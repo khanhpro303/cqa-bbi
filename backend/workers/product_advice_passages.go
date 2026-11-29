@@ -12,15 +12,18 @@ import (
 
 const (
 	advicePassageRunes = 575
-	adviceWebsiteRunes = 2300
-	advicePassageLimit = 5
+	adviceWebsiteRunes = 2800
+	advicePassageLimit = 16
+	adviceBoldHeading  = 7 // Beyond Markdown's maximum of six heading levels.
 )
 
 var (
-	adviceFeatureHeading = regexp.MustCompile(`\b(?:dac diem|dac tinh|tinh nang|thong so|ky thuat|uu diem|thiet ke|chat lieu|cau tao|cong nghe|tieu chuan|chung nhan|features|specifications|materials|construction|certification)\b`)
+	adviceFeatureHeading = regexp.MustCompile(`\b(?:thong tin chi tiet|chi tiet san pham|dac diem|dac tinh|tinh nang|thong so|ky thuat|uu diem|thiet ke|chat lieu|cau tao|cong nghe|tieu chuan|chung nhan|features|specifications|materials|construction|certification)\b`)
 	adviceOtherHeading   = regexp.MustCompile(`^(?:san pham (?:lien quan|tuong tu|hot|noi bat|ban chay)|co the ban quan tam|gioi thieu ve xuat xu|danh gia|binh luan|doi tac|cac chinh sach|chinh sach|lien he|ho tro truc tuyen|related products|you may also like|reviews|customer reviews|shipping policy)\b`)
-	adviceStandardTerms  = regexp.MustCompile(`\b(?:tieu chuan|chung nhan|dat chuan|en [0-9]{3,}|ece [0-9]{2,}|dot fmvss|level [0-9]|wr rating|ce certified|certified)\b`)
-	adviceFeatureTerms   = regexp.MustCompile(`\b(?:co cao|mat ca|got chan|ngon chan|phan quang|da bo|chong (?:tham|nuoc|truot|va dap|mai mon|tia uv)|thoang khi|lot (?:bang|vai|thao roi)|vat lieu|chat lieu|thong gio|pinlock|carbon|abs|polycarbonate|polyester|gore tex|waterproof|reflective|breathable|impact protection|leather|ventilation|abrasion resistant)\b`)
+	adviceStandardTerms  = regexp.MustCompile(`\b(?:en [0-9]{3,}|ece [0-9]{2,}|dot fmvss|level [0-9]|wr rating|ce certified)\b`)
+	adviceFeatureTerms   = regexp.MustCompile(`\b(?:co cao|mat ca|got chan|ngon chan|phan quang|da bo|chong (?:tham|nuoc|truot|va dap|mai mon|tia uv|tray|uv|mo)|thoang khi|lot (?:bang|vai|thao roi)|thao lot khan cap|khang khuan|vat lieu|chat lieu|kinh am|khoa (?:lay|kinh)|day quai|khe (?:lay )?gio|thoat gio|chan gio cam|thong gio|pinlock|carbon|kpa|abs|polycarbonate|polyester|gore tex|bluetooth|intercom|touring urban|waterproof|reflective|breathable|impact protection|leather|ventilation|abrasion resistant)\b`)
+	adviceNavigationLine = regexp.MustCompile(`^(?:[-*]\s+)?!?\[[^\]]*\]\(https?://[^\s)]+(?:\s+"[^"]*")?\)$`)
+	adviceCatalogLine    = regexp.MustCompile(`^(?:color|size|sku|ma sku|mau sac|kich co|gia|gia ban|con hang|het hang)(?:\s*[|:]|$)`)
 )
 
 // productAdvicePassages selects source excerpts from across the stored page.
@@ -32,31 +35,42 @@ func productAdvicePassages(source string) []string {
 	}
 	var candidates []passage
 	seen := make(map[string]bool)
-	featureSection, ignoredHeadingDepth := false, 0
+	featureSection, headingDepth, ignoredHeadingDepth := false, 0, 0
 	for line := range strings.SplitSeq(source, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		if line == "" || adviceNavigationLine.MatchString(line) || strings.Trim(line, "| :-") == "" {
 			continue
 		}
-		if title := strings.TrimLeft(line, "#"); title != line && strings.HasPrefix(title, " ") {
-			depth := len(line) - len(title)
-			if ignoredHeadingDepth > 0 && depth > ignoredHeadingDepth {
-				continue
+		title, depth := adviceSectionHeading(line)
+		if depth != 0 {
+			bold := depth == adviceBoldHeading
+			if bold {
+				depth = headingDepth + 1
 			}
 			heading := strings.Join(adviceTokens(title), " ")
+			featureHeading := adviceFeatureHeading.MatchString(heading)
+			if ignoredHeadingDepth > 0 && (bold || depth > ignoredHeadingDepth || (depth == ignoredHeadingDepth && !featureHeading)) {
+				continue
+			}
+			if !bold {
+				headingDepth = depth
+			}
 			ignoredHeadingDepth = 0
 			if adviceOtherHeading.MatchString(heading) {
 				ignoredHeadingDepth = depth
 			}
-			featureSection = adviceFeatureHeading.MatchString(heading)
+			featureSection = featureHeading
 			if ignoredHeadingDepth > 0 || (!adviceStandardTerms.MatchString(heading) && !adviceFeatureTerms.MatchString(heading)) {
 				continue
 			}
 			line = title
 		}
-		if ignoredHeadingDepth > 0 {
+		if ignoredHeadingDepth > 0 || strings.Contains(line, "₫") || (!featureSection && adviceCatalogLine.MatchString(strings.TrimLeft(strings.ToLower(line), "| -*"))) {
 			continue
 		}
+		// Compact spec rows and labelled feature bullets carry more evidence per
+		// line than an introductory sentence. Retain the original wording.
+		structured := strings.HasPrefix(line, "|") || strings.HasPrefix(line, "- **") || strings.HasPrefix(line, "* **")
 		for _, chunk := range knowledge.SplitChunks(line, advicePassageRunes, 0) {
 			chunk = engine.UntrustedText(chunk)
 			if chunk == "" || seen[chunk] {
@@ -66,7 +80,9 @@ func productAdvicePassages(source string) []string {
 			normalized := strings.Join(adviceTokens(chunk), " ")
 			score := 8*len(adviceStandardTerms.FindAllStringIndex(normalized, 2)) +
 				3*len(adviceFeatureTerms.FindAllStringIndex(normalized, 4))
-			if featureSection {
+			if structured {
+				score += 3
+			} else if featureSection {
 				score += 2
 			}
 			candidates = append(candidates, passage{chunk, score})
@@ -91,4 +107,20 @@ func productAdvicePassages(source string) []string {
 		}
 	}
 	return selected
+}
+
+// Firecrawl sometimes renders section titles as bold standalone lines
+// instead of Markdown headings, including the start of related products.
+func adviceSectionHeading(line string) (string, int) {
+	if title := strings.TrimLeft(line, "#"); title != line && len(line)-len(title) <= 6 && strings.HasPrefix(title, " ") {
+		return strings.TrimSpace(title), len(line) - len(title)
+	}
+	if strings.HasPrefix(line, "**") && strings.HasSuffix(line, "**") && strings.Count(line, "**") == 2 {
+		title := strings.Trim(line, "*")
+		normalized := strings.Join(adviceTokens(title), " ")
+		if adviceFeatureHeading.MatchString(normalized) || adviceOtherHeading.MatchString(normalized) {
+			return title, adviceBoldHeading
+		}
+	}
+	return "", 0
 }

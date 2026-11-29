@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+func TestProductAdviceGroundingSurvivesTenantStyle(t *testing.T) {
+	rule, ok := LookupTaskPrompt(PromptProductAdvice)
+	if !ok {
+		t.Fatal("product advice task prompt missing")
+	}
+	style := "Xưng em và trả lời ngắn gọn."
+	prompt := ComposeTaskPrompt(style, rule.Format, nil)
+	for _, want := range []string{style, "Giữ nguyên tên bộ phận", "căn cứ", "đúng mẫu", "thiết kế chờ lắp", "Dùng ERP"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("product advice prompt lost %q", want)
+		}
+	}
+}
+
 func TestTaskPromptsRegistry(t *testing.T) {
 	seen := map[string]bool{}
 	for _, p := range TaskPrompts() {

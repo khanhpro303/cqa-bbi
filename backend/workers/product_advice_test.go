@@ -237,7 +237,7 @@ func TestFindProductAdviceMySQL(t *testing.T) {
 	}
 
 	accessory := models.CachedProduct{ID: pkg.NewUUID(), TenantID: tenant, MA: "SKU903", MA_CHA: "PARENT901", TEN_DONG_BO_WEB: "Phụ kiện LS2", NHAN_HIEU_NAME: "LS2", LIST_TEN_NHOM_VTHH: "Phụ kiện"}
-	accessoryProfile := models.ProductAdvisory{ID: pkg.NewUUID(), TenantID: tenant, ParentCode: "PARENT901", WebName: accessory.TEN_DONG_BO_WEB, Notes: "Phụ tùng thay thế cho SKU901"}
+	accessoryProfile := models.ProductAdvisory{ID: pkg.NewUUID(), TenantID: tenant, ParentCode: "PARENT901", WebName: accessory.TEN_DONG_BO_WEB, Notes: "Phụ tùng thay thế cho SKU901, tương thích FF399"}
 	accessoryImage := models.ProductAdvisoryImage{ID: pkg.NewUUID(), TenantID: tenant, ProductAdvisoryID: accessoryProfile.ID, Enabled: true}
 	for _, seed := range []any{&accessory, &accessoryProfile, &accessoryImage} {
 		if err := testDB.Create(seed).Error; err != nil {
@@ -259,5 +259,14 @@ func TestFindProductAdviceMySQL(t *testing.T) {
 		if err != nil || len(profiles) != 1 || profiles[0].ID != wanted || len(profiles[0].VariantCodes) != 1 || profiles[0].VariantCodes[0] != sku {
 			t.Fatalf("SKU %s matched the wrong product line: %+v (%v)", sku, profiles, err)
 		}
+	}
+	profilesForModel, err := findProductAdvice(context.Background(), &perm, "Tư vấn LS2 FF399", adviceImageLimit)
+	if err != nil || len(profilesForModel) != 1 || profilesForModel[0].ID != good {
+		t.Fatalf("exact model mixed with accessory mentions: %+v (%v)", profilesForModel, err)
+	}
+	perm.Groups[0].Resources[0].ProductGroups = []string{"mũ", "giày", "phụ kiện"}
+	comparison, comparisonImages, err := PersonalZaloProductAdvice(context.Background(), &perm, "So sánh LS2 FF399 với Goby")
+	if err != nil || len(comparisonImages) > 0 || !strings.Contains(comparison, rows[0].TEN_DONG_BO_WEB) || !strings.Contains(comparison, rows[3].TEN_DONG_BO_WEB) {
+		t.Fatalf("comparison needs both catalog profiles: %q (%v)", comparison, err)
 	}
 }
