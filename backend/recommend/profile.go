@@ -122,10 +122,14 @@ func LoadProfiles(ctx context.Context, gdb *gorm.DB, tenantID string, codes []st
 	return out, nil
 }
 
-// mergeProfiles combines a customer's several codes (shops) into one taste.
-func mergeProfiles(profiles []Profile) Profile {
-	if len(profiles) == 1 {
-		return profiles[0]
+// MergeProfiles combines a customer's several codes (shops) into one
+// taste; nil when there is none.
+func MergeProfiles(profiles []Profile) *Profile {
+	switch len(profiles) {
+	case 0:
+		return nil
+	case 1:
+		return &profiles[0]
 	}
 	var acc accumulator
 	shares := map[string]float64{}
@@ -146,7 +150,7 @@ func mergeProfiles(profiles []Profile) Profile {
 	}
 	merged.Vector = acc.mean()
 	merged.Segments = topSegments(shares, 10)
-	return merged
+	return &merged
 }
 
 func topSegments(weights map[string]float64, n int) []Segment {

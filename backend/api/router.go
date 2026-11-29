@@ -426,6 +426,13 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.PUT("/settings/ai-agents", middleware.RequireRole("owner", "admin"), handlers.SaveAIAgentSettings)
 			tenant.POST("/settings/ai-agents/migrate", middleware.RequireRole("owner", "admin"), handlers.MigrateAIAgents)
 			tenant.GET("/ai-agent-tools", middleware.RequirePermission("ai_agents", "r"), handlers.ListAIAgentTools)
+			// Product recommendations (package recommend): settings, nightly refresh status, test console.
+			tenant.GET("/recommendations/settings", middleware.RequirePermission("ai_agents", "r"), handlers.GetRecommendSettings)
+			tenant.PUT("/recommendations/settings", middleware.RequirePermission("ai_agents", "w"), handlers.SaveRecommendSettings)
+			tenant.GET("/recommendations/status", middleware.RequirePermission("ai_agents", "r"), handlers.GetRecommendStatus)
+			tenant.POST("/recommendations/refresh", middleware.RequirePermission("ai_agents", "w"), middleware.RateLimit(4), handlers.RefreshRecommendations)
+			tenant.GET("/recommendations/customers", middleware.RequirePermission("ai_agents", "r"), middleware.RequirePermission("orders", "r"), handlers.ListRecommendCustomers)
+			tenant.POST("/recommendations/test", middleware.RequirePermission("ai_agents", "r"), middleware.RequirePermission("orders", "r"), middleware.RateLimit(30), handlers.TestRecommendations)
 			tenant.GET("/ai-agents", middleware.RequirePermission("ai_agents", "r"), handlers.ListAIAgents)
 			tenant.POST("/ai-agents", middleware.RequirePermission("ai_agents", "w"), handlers.CreateAIAgent)
 			tenant.GET("/ai-agents/:agentId", middleware.RequirePermission("ai_agents", "r"), handlers.GetAIAgent)

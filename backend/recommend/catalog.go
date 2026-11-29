@@ -305,3 +305,35 @@ func loadSKUVectors(ctx context.Context, gdb *gorm.DB, tenantID string) (map[str
 		}).Error
 	return out, lifecycle, err
 }
+
+// Resolve finds the line a user's product text names: an exact SKU, parent
+// code or line name, else the shortest line name containing the text. ""
+// when nothing matches (callers may then try the fuzzy product matcher).
+func (c *Catalog) Resolve(text string) string {
+	t := strings.TrimSpace(text)
+	if t == "" {
+		return ""
+	}
+	if k := c.LineOfSKU(t); k != "" {
+		return k
+	}
+	if k := c.LineOfParent(t); k != "" {
+		return k
+	}
+	needle := foldText(t)
+	best := ""
+	for _, l := range c.Lines {
+		name := foldText(l.Key)
+		if name == needle {
+			return l.Key
+		}
+		if len([]rune(needle)) >= 3 && strings.Contains(name, needle) && (best == "" || len(l.Key) < len(best)) {
+			best = l.Key
+		}
+	}
+	return best
+}
+
+func foldText(s string) string {
+	return strings.Join(strings.Fields(strings.ToLower(s)), " ")
+}

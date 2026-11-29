@@ -1,0 +1,349 @@
+package recommend
+
+import (
+	"errors"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/vietbui/chat-quality-agent/db/models"
+)
+
+var now = time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+
+func row(ma, maCha, web, groups, brand string, price float64) models.CachedProduct {
+	return models.CachedProduct{MA: ma, MA_CHA: maCha, TEN_DONG_BO_WEB: web, LIST_TEN_NHOM_VTHH: groups, NHAN_HIEU_NAME: brand, DON_GIA_BAN: price}
+}
+
+func buy(code, sku string, daysAgo int, qty float64) models.CustomerPurchase {
+	return models.CustomerPurchase{CustomerCode: code, SKU: sku, OrderDate: now.AddDate(0, 0, -daysAgo), Quantity: qty, Amount: qty * 100, OrderRef: "SO" + sku}
+}
+
+// fixture: a small helmet catalog in a 3-d "embedding" space.
+func fixture() *Catalog {
+	rows := []models.CachedProduct{
+		row("A1", "PA", "Fullface A", "Fullface", "LS2", 1_000_000),
+		row("A2", "PA", "Fullface A", "Fullface", "LS2", 1_000_000),
+		row("B1", "PB", "Fullface B Pro", "Fullface", "LS2", 1_500_000),
+		row("C1", "PC", "Fullface C Lite", "Fullface", "LS2", 800_000),
+		row("D1", "PD", "Touring D", "Touring", "LS2", 2_000_000),
+		row("E1", "PE", "Half E", "Half", "EGO", 400_000),
+		row("F1", "PF", "Half F", "Half", "EGO", 380_000),
+		row("G1", "PG", "Half G Lux", "Half", "EGO", 3_000_000),
+		row("H1", "PH", "Fullface H", "Fullface", "LS2", 0),
+		row("K1", "PK", "Promo K", "KM2603", "LS2", 10),
+		row("A1_DK", "PA_DK", "Fullface A", "", "", 0),
+	}
+	vec := map[string][]float32{
+		"A1": {1, 0, 0}, "A2": {1, 0.02, 0},
+		"B1": {0.97, 0.1, 0},
+		"C1": {0.95, 0.15, 0},
+		"D1": {0.96, 0.12, 0.05},
+		"E1": {0, 1, 0},
+		"F1": {0.1, 0.95, 0},
+		"G1": {0.05, 0.98, 0.1},
+		"H1": {0.99, 0.05, 0},
+		"K1": {1, 0, 0},
+	}
+	return BuildCatalog(rows, vec, map[string]string{"C1": "Mới (1-6 tháng)"}, DefaultSettings().ExcludedGroups)
+}
+
+func keys(items []Item) []string {
+	out := make([]string, len(items))
+	for i, it := range items {
+		out[i] = it.Line
+	}
+	return out
+}
+
+func has(items []Item, line string) bool {
+	for _, it := range items {
+		if it.Line == line {
+			return true
+		}
+	}
+	return false
+}
+
+func TestBuildCatalogGroupsVariantsAndMapsDKCopies(t *testing.T) {
+	c := fixture()
+	if c.Line("Fullface A") == nil || len(c.Line("Fullface A").Variants) != 2 {
+		t.Fatalf("Fullface A should hold its 2 real variants, got %+v", c.Line("Fullface A"))
+	}
+	if got := c.LineOfSKU("A1_DK"); got != "Fullface A" {
+		t.Errorf("DK copy maps to %q, want Fullface A", got)
+	}
+	if c.Line("Promo K") != nil {
+		t.Error("excluded group KM2603 must not become a line")
+	}
+	if !c.Line("Fullface C Lite").New {
+		t.Error("C1 is in the Mới bucket")
+	}
+	if got := c.Resolve("fullface b"); got != "Fullface B Pro" {
+		t.Errorf("Resolve partial name = %q", got)
+	}
+	if got := c.Resolve("PB"); got != "Fullface B Pro" {
+		t.Errorf("Resolve parent = %q", got)
+	}
+	if got := c.Resolve("ff"); got != "" {
+		t.Errorf("two-letter text must not match by substring, got %q", got)
+	}
+}
+
+func TestUpsellFromBasket(t *testing.T) {
+	res, err := Recommend(Request{Catalog: fixture(), Settings: DefaultSettings(), Basket: []string{"Fullface A"}, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Query != "basket" {
+		t.Errorf("query = %s", res.Query)
+	}
+	if !has(res.Upsell, "Fullface B Pro") {
+		t.Errorf("B is the same kind and 50%% dearer: upsell %v", keys(res.Upsell))
+	}
+	if has(res.Upsell, "Touring D") {
+		t.Error("D is another group: no upsell while same group is required")
+	}
+	// C is cheaper but a new model: still not an upsell (price must not drop).
+	if has(res.Upsell, "Fullface C Lite") {
+		t.Error("cheaper line must not be an upsell")
+	}
+	if has(res.Similar, "Fullface A") || has(res.Upsell, "Fullface A") {
+		t.Error("line in the order must be dropped")
+	}
+	if has(res.Similar, "Fullface H") {
+		t.Error("unpriced line must be dropped")
+	}
+	if res.Dropped[DropInOrder] != 1 || res.Dropped[DropUnpriced] != 1 {
+		t.Errorf("dropped = %v", res.Dropped)
+	}
+	up := res.Upsell[0]
+	if up.Anchor != "Fullface A" || up.PriceUpliftPct != 50 {
+		t.Errorf("upsell item = %+v", up)
+	}
+	for _, it := range res.Similar {
+		if has(res.Upsell, it.Line) {
+			t.Errorf("%s listed twice", it.Line)
+		}
+	}
+}
+
+func TestUpsellAllowsOtherGroupWhenSwitchedOff(t *testing.T) {
+	s := DefaultSettings()
+	s.UpsellRequireSameGroup = false
+	res, _ := Recommend(Request{Catalog: fixture(), Settings: s, Basket: []string{"Fullface A"}, Now: now})
+	if !has(res.Upsell, "Touring D") {
+		t.Errorf("upsell %v should include D", keys(res.Upsell))
+	}
+}
+
+func TestNewModelCountsAsUpsellAtSamePrice(t *testing.T) {
+	rows := []models.CachedProduct{
+		row("X1", "PX", "Line X", "G", "B", 1_000_000),
+		row("Y1", "PY", "Line Y", "G", "B", 1_000_000),
+	}
+	c := BuildCatalog(rows, map[string][]float32{"X1": {1, 0}, "Y1": {0.99, 0.1}}, map[string]string{"Y1": "Mới (1-6 tháng)"}, nil)
+	res, _ := Recommend(Request{Catalog: c, Settings: DefaultSettings(), Basket: []string{"Line X"}, Now: now})
+	if !has(res.Upsell, "Line Y") {
+		t.Fatalf("new model at the same price is an upsell, got %v", keys(res.Upsell))
+	}
+}
+
+func TestHardRules(t *testing.T) {
+	c := fixture()
+	purchases := []models.CustomerPurchase{buy("KH1", "B1", 1, 2), buy("KH1", "A1_DK", 200, 5)}
+	stock := map[string]float64{"C1": 0, "D1": 3, "B1": 9, "E1": 4, "F1": 1, "G1": 2, "A1": 5}
+	res, err := Recommend(Request{
+		Catalog: c, Settings: DefaultSettings(), Purchases: purchases, Basket: []string{"Fullface A"}, Stock: stock, Now: now,
+		Allowed: func(v Variant) bool { return v.Brand != "EGO" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := append(append(append([]Item{}, res.Upsell...), res.Expand...), res.Similar...)
+	for _, it := range all {
+		switch it.Line {
+		case "Fullface B Pro":
+			t.Error("bought 1 day ago: must be dropped")
+		case "Fullface C Lite":
+			t.Error("out of stock: must be dropped")
+		case "Half E", "Half F", "Half G Lux":
+			t.Error("outside the caller's brands: must be dropped")
+		}
+		if it.InStock == nil || !*it.InStock {
+			t.Errorf("%s: stock was checked, in_stock must be true", it.Line)
+		}
+	}
+	if res.Dropped[DropRecent] != 1 || res.Dropped[DropOutOfStock] != 1 || res.Dropped[DropOutOfScope] != 3 {
+		t.Errorf("dropped = %v", res.Dropped)
+	}
+	if !res.HasHistory {
+		t.Error("history expected")
+	}
+}
+
+func TestUnknownStockKeepsLines(t *testing.T) {
+	res, _ := Recommend(Request{Catalog: fixture(), Settings: DefaultSettings(), Basket: []string{"Fullface A"}, Now: now})
+	if res.StockChecked {
+		t.Error("no stock map: not checked")
+	}
+	for _, it := range res.Similar {
+		if it.InStock != nil {
+			t.Errorf("%s: in_stock must be unset when stock is unknown", it.Line)
+		}
+	}
+}
+
+func TestExpandRangeFromHistory(t *testing.T) {
+	c := fixture()
+	purchases := []models.CustomerPurchase{
+		buy("KH1", "E1", 30, 20), buy("KH1", "E1", 90, 20), buy("KH1", "A1", 60, 2),
+	}
+	src := tasteSources{catalog: c, stored: map[string]models.RecSKUVector{}, vectors: map[string][]float32{}, excluded: map[string]bool{}}
+	row, ok := BuildTaste("KH1", purchases, src, DefaultSettings().Lambda(), now)
+	if !ok {
+		t.Fatal("taste not built")
+	}
+	vec, _ := DecodeVector(row.Vector, row.Dims)
+	profile := &Profile{CustomerCode: "KH1", Vector: vec}
+	res, err := Recommend(Request{Catalog: c, Settings: DefaultSettings(), Profile: profile, Purchases: purchases, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Query != "customer" {
+		t.Errorf("query = %s", res.Query)
+	}
+	if !has(res.Expand, "Half F") {
+		t.Errorf("Half F: top group, never bought, in price band: expand %v", keys(res.Expand))
+	}
+	if has(res.Expand, "Half G Lux") {
+		t.Error("Half G at 3M is far outside the customer's Half price band (400k ±30%)")
+	}
+	if has(res.Expand, "Half E") || has(res.Expand, "Fullface A") {
+		t.Error("lines already bought are not range expansion")
+	}
+	if len(res.TopGroups) == 0 || res.TopGroups[0].Group != "Half" {
+		t.Errorf("top groups = %v", res.TopGroups)
+	}
+	// Without a basket the anchors are the most bought lines: E is the top.
+	if len(res.Anchors) == 0 || res.Anchors[0] != "Half E" {
+		t.Errorf("anchors = %v", res.Anchors)
+	}
+	if !has(res.Upsell, "Half G Lux") {
+		t.Errorf("G is an upgrade of the customer's usual E: upsell %v", keys(res.Upsell))
+	}
+}
+
+func TestNoSignal(t *testing.T) {
+	_, err := Recommend(Request{Catalog: fixture(), Settings: DefaultSettings(), Now: now})
+	if !errors.Is(err, ErrNoSignal) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTasteWeightsRecentOrdersMore(t *testing.T) {
+	c := fixture()
+	src := tasteSources{catalog: c, stored: map[string]models.RecSKUVector{}, vectors: map[string][]float32{}, excluded: map[string]bool{}}
+	// Same quantity: Fullface A today, Half E two years ago.
+	purchases := []models.CustomerPurchase{buy("KH", "A1", 0, 10), buy("KH", "E1", 730, 10)}
+	row, ok := BuildTaste("KH", purchases, src, DefaultSettings().Lambda(), now)
+	if !ok {
+		t.Fatal("no taste")
+	}
+	v, _ := DecodeVector(row.Vector, row.Dims)
+	if dot(v, c.Line("Fullface A").Vector) <= dot(v, c.Line("Half E").Vector) {
+		t.Errorf("recent purchase must dominate: %v", v)
+	}
+	// e^(-ln2/90*730) ≈ 0.0036: the old order nearly vanishes.
+	if w := decayWeight(DefaultSettings().Lambda(), now, now.AddDate(0, 0, -90), math.E-1); math.Abs(w-0.5) > 1e-9 {
+		t.Errorf("half-life weight = %v, want 0.5", w)
+	}
+}
+
+func TestTasteUsesStoredVectorsOfDiscontinuedSKUs(t *testing.T) {
+	c := fixture()
+	src := tasteSources{
+		catalog:  c,
+		stored:   map[string]models.RecSKUVector{"OLD1": {MA: "OLD1", Groups: "Half"}, "PROMO": {MA: "PROMO", Groups: "KM2603"}},
+		vectors:  map[string][]float32{"OLD1": {0, 1, 0}, "PROMO": {0, 0, 1}},
+		excluded: map[string]bool{"km2603": true},
+	}
+	row, ok := BuildTaste("KH", []models.CustomerPurchase{buy("KH", "OLD1", 10, 3), buy("KH", "PROMO", 10, 100)}, src, DefaultSettings().Lambda(), now)
+	if !ok {
+		t.Fatal("no taste")
+	}
+	v, _ := DecodeVector(row.Vector, row.Dims)
+	if v[2] > 1e-6 {
+		t.Errorf("excluded-group purchases must not shape taste: %v", v)
+	}
+	if v[1] < 0.99 {
+		t.Errorf("discontinued SKU vector should count: %v", v)
+	}
+}
+
+func TestSettingsAndVectors(t *testing.T) {
+	if err := DefaultSettings().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := DefaultSettings()
+	bad.UserWeight = 1.5
+	if bad.Validate() == nil {
+		t.Error("user_weight 1.5 must fail")
+	}
+	v := []float32{0.1, -2, 3.5}
+	got, err := DecodeVector(EncodeVector(v), 3)
+	if err != nil || got[1] != -2 || got[2] != 3.5 {
+		t.Errorf("roundtrip = %v %v", got, err)
+	}
+	if _, err := DecodeVector(EncodeVector(v), 4); err == nil {
+		t.Error("wrong dims must fail")
+	}
+	if m := mix([]float32{1, 0}, 0.4, []float32{0, 1}); m[1] <= m[0] {
+		t.Errorf("basket gets 60%%: %v", m)
+	}
+}
+
+func TestMergeProfiles(t *testing.T) {
+	if MergeProfiles(nil) != nil {
+		t.Error("nil for none")
+	}
+	last := now
+	p := MergeProfiles([]Profile{
+		{CustomerCode: "A", Vector: []float32{1, 0}, Orders: 3, Segments: []Segment{{"G1", 1}}},
+		{CustomerCode: "B", Vector: []float32{0, 1}, Orders: 1, Segments: []Segment{{"G2", 1}}, LastOrderAt: &last},
+	})
+	if p.Orders != 4 || p.Segments[0].Group != "G1" || p.LastOrderAt == nil || p.Vector[0] <= p.Vector[1] {
+		t.Errorf("merged = %+v", p)
+	}
+}
+
+func TestSummarize(t *testing.T) {
+	c := fixture()
+	purchases := []models.CustomerPurchase{
+		buy("KH", "A1", 10, 2), buy("KH", "A2", 40, 3), buy("KH", "E1", 5, 1),
+		{CustomerCode: "KH", SKU: "GONE9", ProductName: "Mũ Cũ X - Đen - L", OrderDate: now.AddDate(0, 0, -20), Quantity: 4},
+		buy("KH", "B1", 500, 9), // outside 12 months
+	}
+	s := Summarize([]string{"KH"}, purchases, c, 12, 10, 2, false, now)
+	if s.Orders != 4 || s.Quantity != 10 {
+		t.Errorf("orders=%d qty=%v", s.Orders, s.Quantity)
+	}
+	if s.TopLines[0].Line != "Fullface A" || s.TopLines[0].Orders != 2 || s.TopLines[0].Quantity != 5 {
+		t.Errorf("top line = %+v", s.TopLines[0])
+	}
+	var gone *LineSummary
+	for i := range s.TopLines {
+		if s.TopLines[i].Line == "Mũ Cũ X" {
+			gone = &s.TopLines[i]
+		}
+	}
+	if gone == nil || gone.OnSale {
+		t.Errorf("discontinued line = %+v", gone)
+	}
+	if s.Amount != 0 || s.TopLines[0].Amount != 0 {
+		t.Error("amounts hidden for customers")
+	}
+	if len(s.RecentOrders) != 2 || s.RecentOrders[0].Date != now.AddDate(0, 0, -5).Format(dateLayout) {
+		t.Errorf("recent = %+v", s.RecentOrders)
+	}
+}

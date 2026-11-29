@@ -51,13 +51,18 @@ var toolCatalog = []ToolInfo{
 	{Name: "draft_order_cancel", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
 	{Name: "search_knowledge", Group: ToolGroupKnowledge, Tiers: bothTiers},
 	{Name: "complaint_record", Group: ToolGroupComplaints, Tiers: bothTiers, Writes: true},
+	{Name: ToolRecommendProducts, Group: ToolGroupProducts, Tiers: bothTiers},
+	{Name: ToolPurchaseHistory, Group: ToolGroupOrders, Tiers: bothTiers},
 }
 
 // Tool names the prompt composer and the worker look for.
 const (
 	ToolComplaintRecord = "complaint_record"
 	ToolLookupOrder     = "lookup_order"
-	toolCartPrefix      = "order_cart_"
+	// Product recommendations (package recommend).
+	ToolRecommendProducts = "recommend_products"
+	ToolPurchaseHistory   = "customer_purchase_history"
+	toolCartPrefix        = "order_cart_"
 )
 
 // Catalog returns a copy of the tool catalog.

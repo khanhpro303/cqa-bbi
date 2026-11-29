@@ -46,6 +46,10 @@ var toolRules = map[string]ruleNeed{
 	// The search_knowledge tool description: the MCP server lists the tool
 	// only to agents that have it.
 	engine.PromptKnowledgeTool: needKnowledge,
+	// Tool descriptions of the recommender: listed only to agents that
+	// have the tool.
+	engine.PromptRecommendTool:       {tools: []string{ToolRecommendProducts}},
+	engine.PromptPurchaseHistoryTool: {tools: []string{ToolPurchaseHistory}},
 
 	engine.PromptComplaintBot:            needComplaints,
 	engine.PromptPZComplaintRules:        needComplaints,
