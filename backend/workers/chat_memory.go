@@ -136,3 +136,43 @@ func withoutForeignImages(payload ZaloWebhookPayload) ZaloWebhookPayload {
 	payload.Message.Attachments = atts
 	return payload
 }
+
+// recordGroupLineOutsideSession keeps a Zalo OA group message that no
+// chatbot session took (staff and customer talking among themselves) in the
+// conversation of record, so the daily operations report sees the whole
+// group. Only signed webhooks are stored; no AI runs and no session is
+// opened or touched.
+func recordGroupLineOutsideSession(ctx context.Context, tenantID, channelID string, payload ZaloWebhookPayload, zaloGroupID, groupName, text, senderName string, staff bool) {
+	if !chatmemory.Enabled() || !payload.SignatureVerified || zaloGroupID == "" {
+		return
+	}
+	if payload.EventName != "user_send_group_text" && payload.EventName != "user_send_group_image" {
+		return
+	}
+	stored := withoutForeignImages(payload)
+	contentType := "text"
+	var attachments interface{}
+	if len(stored.Message.Attachments) > 0 {
+		attachments = stored.Message.Attachments
+		if strings.TrimSpace(payload.Message.Text) == "" {
+			contentType = stored.Message.Attachments[0].Type
+		}
+	}
+	chatmemory.RecordGroupLine(ctx, chatmemory.GroupLine{
+		TenantID:    tenantID,
+		ChannelID:   channelID,
+		ZaloGroupID: zaloGroupID,
+		GroupName:   groupName,
+		SenderID:    payload.Sender.ID,
+		SenderName:  senderName,
+		Staff:       staff,
+		Inbound: chatmemory.Inbound{
+			MessageID:   payload.Message.MsgID,
+			Text:        text,
+			ContentType: contentType,
+			Attachments: attachments,
+			SentAt:      webhookTime(payload.Timestamp),
+			Raw:         stored,
+		},
+	})
+}

@@ -898,6 +898,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if activeSessionID == "" {
 			start := zaloSessionStartFor(meta, userText, botAccountMentioned, staffGated, groupAssistant)
 			if start == zaloSessionStayClosed {
+				recordGroupLineOutsideSession(ctx, matchedChannel.TenantID, matchedChannel.ID, payload, matchedGroup.ZaloGroupID,
+					matchedGroup.Name, messageText, memSenderName, isWhitelisted)
 				log.Printf("[zalo-drop] reason=no_session sender=%s key=%s", payload.Sender.ID, sessionKey)
 				return nil
 			}
@@ -976,6 +978,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				// Not answered, but part of the group's conversation.
 				rememberGroupLine(ctx, sessionKey, newGroupLine(groupName, groupRole, userText), true, sessionTTL)
 			}
+			recordGroupLineOutsideSession(ctx, matchedChannel.TenantID, matchedChannel.ID, payload, matchedGroup.ZaloGroupID,
+				matchedGroup.Name, messageText, memSenderName, false)
 			log.Printf("[zalo-drop] reason=unverified_sender sender=%s tenant=%s (active session, not whitelisted/customer)", payload.Sender.ID, matchedChannel.TenantID)
 			return nil
 		}
