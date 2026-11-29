@@ -51,7 +51,7 @@ type Request struct {
 	// Allowed limits variants to the caller's product scope (nil = all).
 	Allowed func(Variant) bool
 	// StockVisible limits the stock shown on items to variants in the
-	// caller's inventory scope (nil = all); filtering uses all stock.
+	// caller's inventory scope (nil = all); filtering uses visible stock.
 	StockVisible func(Variant) bool
 	Goal         string
 	Now          time.Time
@@ -114,7 +114,14 @@ func Recommend(r Request) (Result, error) {
 		now = time.Now()
 	}
 	res := Result{Dropped: map[string]int{}, StockChecked: r.Stock != nil, Upsell: []Item{}, Expand: []Item{}, Similar: []Item{}}
-	stats := lineStats(r.Purchases, c.LineOfSKU, s.Lambda(), now)
+	lineOf := c.LineOfSKU
+	profile := r.Profile
+	if r.Allowed != nil {
+		// Rebuild taste and segments from purchases visible in this scope.
+		profile = nil
+		lineOf = func(sku string) string { return c.LineOfSKUFor(sku, r.Allowed) }
+	}
+	stats := lineStats(r.Purchases, lineOf, s.Lambda(), now)
 	res.HasHistory = len(stats) > 0 || len(r.Purchases) > 0
 
 	// Every line as the caller sees it: only variants in their product
@@ -150,15 +157,15 @@ func Recommend(r Request) (Result, error) {
 	}
 	basketVec := basketAcc.mean()
 	var taste []float32
-	if r.Profile != nil {
-		taste = r.Profile.Vector
+	if profile != nil {
+		taste = profile.Vector
 	}
 	if len(taste) != 0 && len(taste) != c.Dims {
 		taste = nil // vectors from another embedding model: rebuild pending
 	}
 	if taste == nil && len(stats) > 0 {
 		// History newer than the nightly profile: decay it on the fly.
-		taste = tasteFromStats(c, stats)
+		taste = tasteFromStats(c, stats, view)
 	}
 	q := mix(taste, s.UserWeight, basketVec)
 	switch {
@@ -290,12 +297,6 @@ func Recommend(r Request) (Result, error) {
 
 	// Layer 3.2b: Expand range. Lines of the customer's top groups, inside
 	// their usual price range there, that they never bought.
-	profile := r.Profile
-	if r.Allowed != nil {
-		// Stored segments count groups the caller may not see: recompute
-		// them from the history as the caller sees it.
-		profile = nil
-	}
 	segments := topGroupsFor(profile, c, stats, s.ExpandTopGroups, view)
 	res.TopGroups = segments
 	if wants(r.Goal, GoalExpand) && len(stats) > 0 && len(segments) > 0 {
@@ -410,10 +411,10 @@ var vnZone = func() *time.Location {
 
 // tasteFromStats is the taste vector of history that has no stored profile
 // yet: the decayed weight of each bought line on its line vector.
-func tasteFromStats(c *Catalog, stats map[string]*LineStat) []float32 {
+func tasteFromStats(c *Catalog, stats map[string]*LineStat, view func(*Line) *Line) []float32 {
 	var acc accumulator
 	for key, st := range stats {
-		if l := c.Line(key); l != nil && len(l.Vector) == c.Dims && st.Weight > 0 {
+		if l := view(c.Line(key)); l != nil && len(l.Vector) == c.Dims && st.Weight > 0 {
 			acc.add(l.Vector, st.Weight)
 		}
 	}

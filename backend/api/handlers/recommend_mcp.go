@@ -246,8 +246,7 @@ type recommendInput struct {
 	Allowed   func(recommend.Variant) bool
 	Stock     func(ctx context.Context) map[string]float64
 	ShowStock bool
-	// HideStock drops even the in-stock flag (the caller may not see
-	// inventory); out-of-stock lines are still left out.
+	// HideStock skips inventory lookup and stock-based filtering.
 	HideStock bool
 	// StockVisible limits stock flags to variants in the caller's
 	// inventory scope (nil = all).
@@ -307,7 +306,7 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 		return nil, errors.New("Chưa thể đọc lịch sử mua hàng. Vui lòng thử lại sau.")
 	}
 	var stock map[string]float64
-	if in.Stock != nil {
+	if !in.HideStock && in.Stock != nil {
 		stock = in.Stock(ctx)
 	}
 	req := recommend.Request{

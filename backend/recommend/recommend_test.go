@@ -537,6 +537,33 @@ func TestScopedSegmentsIgnoreHiddenGroups(t *testing.T) {
 	}
 }
 
+func TestScopedTasteIgnoresHiddenPurchasesAndStoredProfile(t *testing.T) {
+	c := BuildCatalog([]models.CachedProduct{
+		row("A", "P", "Shared", "Allowed", "Brand", 100),
+		row("B", "P", "Shared", "Hidden", "Brand", 100),
+		row("C", "PC", "Visible", "Allowed", "Brand", 100),
+	}, map[string][]float32{"A": {1, 0}, "B": {0, 1}, "C": {1, 0}}, nil, nil)
+	req := Request{
+		Catalog: c, Settings: DefaultSettings(), Goal: GoalSimilar, Now: now,
+		Allowed:   func(v Variant) bool { return v.Groups == "Allowed" },
+		Profile:   &Profile{Vector: []float32{0, 1}},
+		Purchases: []models.CustomerPurchase{buy("KH", "B", 1, 100)},
+	}
+	if _, err := Recommend(req); !errors.Is(err, ErrNoSignal) {
+		t.Fatalf("only hidden purchases should give no signal, got %v", err)
+	}
+	req.Purchases = append(req.Purchases, buy("KH", "A", 30, 1))
+	res, err := Recommend(req)
+	if err != nil || res.Query != "customer" || len(res.Similar) != 2 {
+		t.Fatalf("visible purchase should produce two suggestions, got %+v, %v", res, err)
+	}
+	for _, item := range res.Similar {
+		if item.Similarity != 1 {
+			t.Errorf("similarity for %s = %f, want 1 from the visible variant", item.Line, item.Similarity)
+		}
+	}
+}
+
 func TestUpsellReasonFollowsTheRule(t *testing.T) {
 	rows := []models.CachedProduct{
 		row("A1", "PA", "Base", "Fullface", "LS2", 1_000_000),
