@@ -7,6 +7,7 @@ import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
 import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
+import ToolHelp from '../components/ai-agents/ToolHelp.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import AIEngines from '../views/AIEngines.vue'
 import { useAuthStore } from '../stores/auth'
@@ -278,6 +279,14 @@ describe('Agent editor', () => {
     }))
     expect(wrapper.emitted('saved')?.[0]?.[0]).toMatchObject({ id: 'new' })
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
+  })
+
+  it('puts an info button beside every tool it lists', async () => {
+    const wrapper = shallowMount(AgentEditorDialog, { props: { ...base, modelValue: true, agentId: '' }, ...stubs })
+    await flushPromises()
+    const names = wrapper.findAllComponents(ToolHelp).map(c => c.props('name'))
+    // draft_order_create is hidden and not selected, so it is not listed.
+    expect(names.sort()).toEqual(['complaint_record', 'find_customer', 'lookup_debt'])
   })
 
   it('shows a backend field error next to the field', async () => {
