@@ -53,20 +53,28 @@ func ListTenantUsers(c *gin.Context) {
 // primaryOwnerID is the tenant's first owner (earliest account). Other owners
 // cannot demote, remove or reset that person, so a co-owner can never lock
 // the founder out.
-func primaryOwnerID(tenantID string) string {
+func primaryOwnerID(tenantID string) (string, error) {
 	var id string
-	db.DB.Table("user_tenants").
+	err := db.DB.Table("user_tenants").
 		Select("user_tenants.user_id").
 		Joins("JOIN users ON users.id = user_tenants.user_id").
 		Where("user_tenants.tenant_id = ? AND user_tenants.role = ?", tenantID, "owner").
 		Order("users.created_at ASC, users.id ASC").
 		Limit(1).
-		Scan(&id)
-	return id
+		Scan(&id).Error
+	return id, err
 }
 
 func protectPrimaryOwner(c *gin.Context, tenantID, targetUserID string) bool {
-	if targetUserID != primaryOwnerID(tenantID) || targetUserID == middleware.GetUserID(c) {
+	if targetUserID == middleware.GetUserID(c) {
+		return true
+	}
+	ownerID, err := primaryOwnerID(tenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "owner_lookup_failed"})
+		return false
+	}
+	if targetUserID != ownerID {
 		return true
 	}
 	log.Printf("[security] primary owner protected: user=%s target=%s tenant=%s path=%s", middleware.GetUserID(c), targetUserID, tenantID, c.Request.URL.Path)
@@ -82,7 +90,7 @@ func normalizeMemberPermissions(raw string) (string, bool) {
 		return "", true
 	}
 	var perms map[string]string
-	if err := json.Unmarshal([]byte(raw), &perms); err != nil {
+	if err := json.Unmarshal([]byte(raw), &perms); err != nil || perms == nil {
 		return "", false
 	}
 	known := map[string]bool{}

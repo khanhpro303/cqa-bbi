@@ -147,7 +147,7 @@ const router = createRouter({
           path: 'crm',
           name: 'crm',
           component: () => import('../views/CRM.vue'),
-          meta: { perm: 'crm' },
+          meta: { anyPerm: ['crm', 'orders'] },
         },
         {
           path: 'users',

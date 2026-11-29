@@ -16,7 +16,7 @@ func TestExpandLegacyMemberPermissions(t *testing.T) {
 	}
 	want := map[string]string{
 		"channels": "r", "messages": "rw", "jobs": "r", "settings": "rwd",
-		"crm": "rw", "orders": "rw", "knowledge": "rw", "ai_agents": "rw", "logs": "rw",
+		"crm": "r", "orders": "rw", "knowledge": "rw", "ai_agents": "rw", "logs": "rw",
 		"cases": "rw", "reports": "r",
 	}
 	for k, v := range want {
@@ -42,7 +42,7 @@ func TestExpandLegacyKeepsExplicitGroups(t *testing.T) {
 }
 
 func TestExpandLegacyIgnoresEmptyAndInvalid(t *testing.T) {
-	for _, in := range []string{"", "{"} {
+	for _, in := range []string{"", "{", "null", " null "} {
 		if out, changed := ExpandLegacyMemberPermissions(in); changed || out != in {
 			t.Errorf("%q should be untouched", in)
 		}

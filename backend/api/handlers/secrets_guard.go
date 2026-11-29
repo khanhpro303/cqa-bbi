@@ -39,19 +39,19 @@ func secretSettingChanged(tenantID, key, value string) bool {
 		return true
 	}
 	var count int64
-	db.DB.Model(&models.AppSetting{}).Where("tenant_id = ? AND setting_key = ?", tenantID, key).Count(&count)
-	return count > 0
+	err := db.DB.Model(&models.AppSetting{}).Where("tenant_id = ? AND setting_key = ?", tenantID, key).Count(&count).Error
+	return err != nil || count > 0
 }
 
 // plainSettingChanged reports whether a submitted connection value (URL,
 // database, username) would point stored credentials somewhere new. It
 // compares with the stored value, or fallback when nothing is stored,
-// ignoring spaces and a trailing slash. An empty submission only drops the
-// override back to the deployment default, so it is not a change.
+// ignoring spaces and a trailing slash. An empty submission clears the
+// override, so compare the resulting fallback with the current endpoint.
 func plainSettingChanged(tenantID, key, value, fallback string) bool {
 	submitted := normalizeSettingValue(value)
 	if submitted == "" {
-		return false
+		submitted = normalizeSettingValue(fallback)
 	}
 	stored := getPlainSetting(tenantID, key)
 	if stored == "" {

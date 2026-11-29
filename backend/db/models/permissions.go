@@ -1,6 +1,9 @@
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Member permission groups (user_tenants.permissions JSON keys). Each value is
 // a subset of "rwd". Owner and admin bypass these checks.
@@ -30,7 +33,7 @@ var MemberPermissionGroups = []string{
 // filled; a group already present (even empty) is left alone. It returns the
 // new JSON and whether anything changed.
 //
-//	settings  → crm, orders, knowledge, ai_agents, logs (same letters)
+//	settings  → crm (read only), orders, knowledge, ai_agents, logs
 //	messages  → cases (same letters)
 //	jobs r + messages r → reports r
 func ExpandLegacyMemberPermissions(permissions string) (string, bool) {
@@ -38,7 +41,7 @@ func ExpandLegacyMemberPermissions(permissions string) (string, bool) {
 		return permissions, false
 	}
 	perms := map[string]string{}
-	if err := json.Unmarshal([]byte(permissions), &perms); err != nil {
+	if err := json.Unmarshal([]byte(permissions), &perms); err != nil || perms == nil {
 		return permissions, false
 	}
 	changed := false
@@ -50,7 +53,9 @@ func ExpandLegacyMemberPermissions(permissions string) (string, bool) {
 		changed = true
 	}
 	settings := readWrite(perms[PermSettings])
-	for _, key := range []string{PermCRM, PermOrders, PermKnowledge, PermAIAgents, PermLogs} {
+	// Existing settings write access did not allow editing groups or sending campaigns.
+	fill(PermCRM, strings.Trim(settings, "w"))
+	for _, key := range []string{PermOrders, PermKnowledge, PermAIAgents, PermLogs} {
 		fill(key, settings)
 	}
 	fill(PermCases, readWrite(perms[PermMessages]))

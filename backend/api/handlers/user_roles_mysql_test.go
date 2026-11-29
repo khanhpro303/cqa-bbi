@@ -62,7 +62,7 @@ func (f roleFixture) call(handler gin.HandlerFunc, caller, callerRole, target, b
 	c, _ := gin.CreateTestContext(w)
 	c.Request = httptest.NewRequest(http.MethodPut, "/", bytes.NewBufferString(body))
 	c.Request.Header.Set("Content-Type", "application/json")
-	c.Params = gin.Params{{Key: "userId", Value: target}}
+	c.Params = gin.Params{{Key: "userId", Value: target}, {Key: "tenantId", Value: f.tenant}}
 	c.Set("tenant_id", f.tenant)
 	c.Set("tenant_role", callerRole)
 	c.Set("user_id", f.users[caller])
@@ -151,5 +151,36 @@ func TestSecretGuardsMySQL(t *testing.T) {
 	c, _ = newCtx("owner")
 	if !requireOwnerForSecrets(c, true, "test") {
 		t.Fatal("owner must pass")
+	}
+}
+
+func TestAdminConnectionPolicySaveMySQL(t *testing.T) {
+	f := newRoleFixture(t)
+	const url = "https://erp.example.test"
+	upsertSetting(f.tenant, "erp_api_url", url, nil)
+	upsertSetting(f.tenant, "erp_api_token", "", []byte("fixture"))
+	upsertSetting(f.tenant, "astradb_api_endpoint", url, nil)
+	for _, tc := range []struct {
+		name    string
+		handler gin.HandlerFunc
+		body    string
+		want    int
+	}{
+		{"keep omitted ERP token", SaveERPSettings, `{"url":"https://erp.example.test","public_active":"false","private_active":"false"}`, http.StatusOK},
+		{"reject explicit ERP token clear", SaveERPSettings, `{"url":"https://erp.example.test","token":"","public_active":"false","private_active":"false"}`, http.StatusForbidden},
+		{"reject ERP URL clear", SaveERPSettings, `{"url":"","public_active":"false","private_active":"false"}`, http.StatusForbidden},
+		{"keep omitted Astra URL", SaveAIEnginesSettings, `{"system_prompt":"fixture"}`, http.StatusOK},
+		{"reject Astra URL clear", SaveAIEnginesSettings, `{"astradb_api_endpoint":""}`, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := f.call(tc.handler, "admin", "admin", "", tc.body); got != tc.want {
+				t.Fatalf("status = %d, want %d", got, tc.want)
+			}
+		})
+	}
+	if getPlainSetting(f.tenant, "erp_api_url") != url ||
+		getPlainSetting(f.tenant, "astradb_api_endpoint") != url ||
+		!secretSettingChanged(f.tenant, "erp_api_token", "") {
+		t.Fatal("admin policy save altered connection settings")
 	}
 }
