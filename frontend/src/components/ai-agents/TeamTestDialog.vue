@@ -65,8 +65,9 @@
           <template v-if="result.reply !== undefined">
             <v-divider class="my-3" />
             <div class="reply-text text-body-2" data-testid="test-reply-text">{{ result.reply || $t('ag_test_empty_reply') }}</div>
-            <div v-if="result.usage" class="text-caption text-medium-emphasis mt-2">
-              {{ result.usage.model || result.runtime }} · {{ result.usage.input_tokens + result.usage.output_tokens }} tokens{{ result.usage.estimated ? ` (${$t('ag_test_estimated')})` : '' }} · ${{ result.usage.cost_usd.toFixed(4) }}
+            <div v-if="result.usage" class="d-flex align-center flex-wrap ga-1 text-caption text-medium-emphasis mt-2">
+              <AIProviderIcon v-if="result.usage.provider" :provider="result.usage.provider" :size="14" variant="mark" />
+              <span>{{ result.usage.model || result.runtime }} · {{ result.usage.input_tokens + result.usage.output_tokens }} tokens{{ result.usage.estimated ? ` (${$t('ag_test_estimated')})` : '' }} · ${{ result.usage.cost_usd.toFixed(4) }}</span>
             </div>
           </template>
         </v-card>
@@ -79,6 +80,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import AIProviderIcon from '../AIProviderIcon.vue'
 import type { Team } from './types'
 
 interface Brief { id: string, key: string, name: string }

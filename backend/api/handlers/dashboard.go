@@ -41,9 +41,24 @@ func dashboardDateRange(now time.Time, fromDate, toDate string, loc *time.Locati
 	return from.UTC(), to.UTC(), nil
 }
 
+const dashboardRecentActivityLimit = 25
+
 func dashboardQCResults(database *gorm.DB, tenantID string, from, to time.Time) *gorm.DB {
 	return database.Model(&models.JobResult{}).
 		Where("tenant_id = ? AND result_type = ? AND created_at >= ? AND created_at < ?", tenantID, "qc_violation", from, to)
+}
+
+func dashboardRecentQCQuery(database *gorm.DB, tenantID string, from, to time.Time) *gorm.DB {
+	return dashboardQCResults(database, tenantID, from, to).
+		Order("created_at DESC").Limit(dashboardRecentActivityLimit)
+}
+
+func dashboardRecentClassificationQuery(database *gorm.DB, tenantID string, from, to time.Time) *gorm.DB {
+	return database.Model(&models.JobResult{}).
+		Select("job_results.*, conversations.customer_name").
+		Joins("LEFT JOIN conversations ON conversations.id = job_results.conversation_id").
+		Where("job_results.tenant_id = ? AND job_results.result_type = 'classification_tag' AND job_results.created_at >= ? AND job_results.created_at < ?", tenantID, from, to).
+		Order("job_results.created_at DESC").Limit(dashboardRecentActivityLimit)
 }
 
 func GetDashboard(c *gin.Context) {
@@ -92,8 +107,7 @@ func GetDashboard(c *gin.Context) {
 
 	// QC Alerts: only qc_violation (real quality issues)
 	var qcAlerts []models.JobResult
-	dashboardQCResults(db.DB, tenantID, from, to).
-		Order("created_at DESC").Limit(5).Find(&qcAlerts)
+	dashboardRecentQCQuery(db.DB, tenantID, from, to).Find(&qcAlerts)
 
 	// Classification recent: only classification_tag
 	type ClassificationItem struct {
@@ -101,11 +115,7 @@ func GetDashboard(c *gin.Context) {
 		CustomerName string `json:"customer_name"`
 	}
 	var classRecent []ClassificationItem
-	db.DB.Model(&models.JobResult{}).
-		Select("job_results.*, conversations.customer_name").
-		Joins("LEFT JOIN conversations ON conversations.id = job_results.conversation_id").
-		Where("job_results.tenant_id = ? AND job_results.result_type = 'classification_tag' AND job_results.created_at >= ? AND job_results.created_at < ?", tenantID, from, to).
-		Order("job_results.created_at DESC").Limit(10).Find(&classRecent)
+	dashboardRecentClassificationQuery(db.DB, tenantID, from, to).Find(&classRecent)
 
 	// AI cost
 	var costPeriod float64

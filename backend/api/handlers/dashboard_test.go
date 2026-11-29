@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -57,5 +58,26 @@ func TestDashboardQCCountScope(t *testing.T) {
 	}
 	if len(stmt.Vars) != 4 || stmt.Vars[0] != "tenant-a" || stmt.Vars[1] != "qc_violation" || stmt.Vars[2] != from || stmt.Vars[3] != to {
 		t.Fatalf("wrong QC scope: %v", stmt.Vars)
+	}
+}
+
+func TestDashboardRecentActivityLimits(t *testing.T) {
+	database, err := gorm.Open(mysql.New(mysql.Config{DSN: "test:test@tcp(localhost:1)/test", SkipInitializeWithVersion: true}), &gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := time.Date(2026, 9, 15, 17, 0, 0, 0, time.UTC)
+	to := from.Add(24 * time.Hour)
+
+	var qcAlerts []models.JobResult
+	qcStmt := dashboardRecentQCQuery(database, "tenant-a", from, to).Find(&qcAlerts).Statement
+	if !strings.Contains(qcStmt.SQL.String(), "LIMIT ?") || len(qcStmt.Vars) == 0 || qcStmt.Vars[len(qcStmt.Vars)-1] != dashboardRecentActivityLimit {
+		t.Fatalf("expected QC recent query limit %d, got sql=%s vars=%v", dashboardRecentActivityLimit, qcStmt.SQL.String(), qcStmt.Vars)
+	}
+
+	var classRecent []models.JobResult
+	classStmt := dashboardRecentClassificationQuery(database, "tenant-a", from, to).Find(&classRecent).Statement
+	if !strings.Contains(classStmt.SQL.String(), "LIMIT ?") || len(classStmt.Vars) == 0 || classStmt.Vars[len(classStmt.Vars)-1] != dashboardRecentActivityLimit {
+		t.Fatalf("expected classification recent query limit %d, got sql=%s vars=%v", dashboardRecentActivityLimit, classStmt.SQL.String(), classStmt.Vars)
 	}
 }

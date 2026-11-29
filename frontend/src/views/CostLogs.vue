@@ -6,13 +6,28 @@
       <v-card-text class="d-flex ga-3 pb-0 flex-wrap">
         <v-select
           v-model="filterProvider"
-          :items="['claude', 'gemini', 'openai', 'openrouter', '9router']"
+          :items="providerFilterItems"
           :label="$t('ai_provider')"
           density="compact"
           clearable
-          style="max-width: 200px"
+          style="max-width: 220px"
           @update:model-value="loadLogs"
-        />
+        >
+          <template #selection="{ item }">
+            <div class="d-flex align-center ga-2 text-truncate">
+              <AIProviderIcon :provider="item.value" :size="18" variant="mark" />
+              <span class="text-truncate">{{ item.title }}</span>
+            </div>
+          </template>
+          <template #item="{ props: itemProps, item }">
+            <v-list-item v-bind="itemProps" :title="undefined">
+              <template #prepend>
+                <AIProviderIcon :provider="item.value" :size="18" variant="mark" class="mr-3" />
+              </template>
+              <v-list-item-title>{{ item.title }}</v-list-item-title>
+            </v-list-item>
+          </template>
+        </v-select>
         <v-text-field v-model="dateFrom" type="date" :label="$t('date_from')" density="compact" style="max-width: 160px" @change="loadLogs" />
         <v-text-field v-model="dateTo" type="date" :label="$t('date_to')" density="compact" style="max-width: 160px" @change="loadLogs" />
       </v-card-text>
@@ -34,7 +49,10 @@
           <tr v-for="log in logs" :key="log.id">
             <td class="text-caption">{{ formatTime(log.created_at) }}</td>
             <td>
-              <v-chip size="x-small" :color="providerColor(log.provider)" variant="tonal">{{ log.provider }}</v-chip>
+              <v-chip size="x-small" :color="providerMeta(log.provider).color" variant="tonal">
+                <AIProviderIcon v-if="log.provider" :provider="log.provider" :size="14" variant="mark" class="mr-1" />
+                {{ providerMeta(log.provider).label }}
+              </v-chip>
             </td>
             <td class="text-body-2">{{ log.model }}</td>
             <td class="text-right text-body-2">{{ log.input_tokens?.toLocaleString() }}</td>
@@ -64,9 +82,16 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '../api'
+import AIProviderIcon from '../components/AIProviderIcon.vue'
+import { providerOptions } from '../composables/aiModelCatalog'
+import { aiProviderMeta } from '../utils/aiProvider'
 
 const route = useRoute()
 const tenantId = computed(() => route.params.tenantId as string)
+const providerFilterItems = providerOptions.map(option => ({
+  title: aiProviderMeta(option.value).label,
+  value: option.value,
+}))
 
 const logs = ref<any[]>([])
 const page = ref(1)
@@ -102,18 +127,7 @@ function formatTime(d: string) {
   return `${dd}/${mm}/${dt.getFullYear()} ${hh}:${mi}`
 }
 
-function providerColor(provider: string) {
-  switch (provider) {
-    case 'claude':
-      return 'deep-purple'
-    case 'gemini':
-      return 'blue'
-    case 'openai':
-      return 'green'
-    case 'openrouter':
-      return 'orange'
-    default:
-      return 'grey'
-  }
+function providerMeta(provider: string) {
+  return aiProviderMeta(provider)
 }
 </script>

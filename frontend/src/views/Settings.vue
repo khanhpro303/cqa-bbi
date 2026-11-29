@@ -42,6 +42,7 @@
             >
               <v-expansion-panel-title>
                 <div class="d-flex align-center flex-wrap ga-2">
+                  <AIProviderIcon :provider="option.value" :size="20" variant="mark" />
                   <span class="font-weight-medium">{{ option.title }}</span>
                   <v-chip size="x-small" :color="creds.apiKeys[option.value] ? 'success' : 'grey'" variant="tonal">
                     {{ creds.apiKeys[option.value] ? $t(option.value === '9router' ? 'ai_token_saved' : 'ai_key_saved') : $t('ai_key_missing') }}
@@ -112,15 +113,40 @@
             <v-table density="compact" class="mb-3 catalog-table">
               <tbody>
                 <tr data-testid="ai-catalog-9router">
-                  <td class="font-weight-medium">9router</td>
+                  <td class="font-weight-medium">
+                    <span class="d-inline-flex align-center ga-2">
+                      <AIProviderIcon provider="9router" :size="18" variant="mark" />
+                      <span>9router</span>
+                    </span>
+                  </td>
                   <td class="text-medium-emphasis">{{ nineRouterCatalogMessage }}</td>
                 </tr>
                 <tr data-testid="ai-catalog-openrouter">
-                  <td class="font-weight-medium">OpenRouter (free)</td>
+                  <td class="font-weight-medium">
+                    <span class="d-inline-flex align-center ga-2">
+                      <AIProviderIcon provider="openrouter" :size="18" variant="mark" />
+                      <span>OpenRouter (free)</span>
+                    </span>
+                  </td>
                   <td class="text-medium-emphasis">{{ openRouterCatalogMessage }}</td>
                 </tr>
                 <tr>
-                  <td class="font-weight-medium">Claude, Gemini, OpenAI</td>
+                  <td>
+                    <div class="d-flex align-center flex-wrap ga-3 font-weight-medium">
+                      <span class="d-inline-flex align-center ga-1">
+                        <AIProviderIcon provider="claude" :size="16" variant="mark" />
+                        <span>Claude</span>
+                      </span>
+                      <span class="d-inline-flex align-center ga-1">
+                        <AIProviderIcon provider="gemini" :size="16" variant="mark" />
+                        <span>Gemini</span>
+                      </span>
+                      <span class="d-inline-flex align-center ga-1">
+                        <AIProviderIcon provider="openai" :size="16" variant="mark" />
+                        <span>OpenAI</span>
+                      </span>
+                    </div>
+                  </td>
                   <td class="text-medium-emphasis">{{ $t('ai_catalog_builtin') }}</td>
                 </tr>
               </tbody>
@@ -225,6 +251,7 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import AIProviderIcon from '../components/AIProviderIcon.vue'
 import FacebookAccountManager from '../components/FacebookAccountManager.vue'
 import NotificationRoutesSettings from '../components/settings/NotificationRoutesSettings.vue'
 import { notificationRoutesText } from '../components/settings/notificationRoutesLocale'
@@ -540,6 +567,6 @@ defineExpose({ creds, drafts, saveProvider, testProvider, refreshCatalogs, analy
 
 <style scoped>
 .catalog-table :deep(td:first-child) {
-  width: 200px;
+  width: 260px;
 }
 </style>

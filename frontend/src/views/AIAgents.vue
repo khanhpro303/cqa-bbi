@@ -87,7 +87,11 @@
               </td>
               <td>
                 <div class="text-body-2">{{ a.runtime === 'native' ? $t('ag_runtime_native') : 'Langflow' }}</div>
-                <div class="text-caption text-medium-emphasis">{{ a.langflow_flow_id ? $t('ag_own_flow') : $t('ag_engine_flow') }}</div>
+                <div v-if="a.runtime === 'native'" class="d-inline-flex align-center ga-1 text-caption text-medium-emphasis mt-1">
+                  <AIProviderIcon v-if="a.provider" :provider="a.provider" :size="14" variant="mark" />
+                  <span>{{ [a.provider, a.model].filter(Boolean).join(' / ') || '—' }}</span>
+                </div>
+                <div v-else class="text-caption text-medium-emphasis">{{ a.langflow_flow_id ? $t('ag_own_flow') : $t('ag_engine_flow') }}</div>
               </td>
               <td>
                 <div class="d-flex flex-wrap ga-1">
@@ -286,6 +290,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import AIProviderIcon from '../components/AIProviderIcon.vue'
 import { useAuthStore } from '../stores/auth'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
 import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'

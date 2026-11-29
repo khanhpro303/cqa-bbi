@@ -1280,8 +1280,9 @@
                   </div>
                 </v-col>
                 <v-col cols="auto" v-if="analysisModel">
-                  <v-chip size="small" color="teal-darken-2" variant="flat" class="font-weight-bold">
-                    {{ analysisProvider }} / {{ analysisModel }}
+                  <v-chip size="small" color="teal-darken-2" variant="tonal" class="font-weight-bold">
+                    <AIProviderIcon v-if="analysisProvider" :provider="analysisProvider" :size="15" variant="mark" class="mr-1" />
+                    <span>{{ [analysisProvider, analysisModel].filter(Boolean).join(' / ') }}</span>
                   </v-chip>
                 </v-col>
               </v-row>
@@ -1355,6 +1356,7 @@ import ProductGroupRequiredModal from '../components/erp-permissions/ProductGrou
 import CampaignList from '../components/crm-campaigns/CampaignList.vue'
 import CampaignDashboard from '../components/crm-campaigns/CampaignDashboard.vue'
 import CRMOrderTracking from '../components/CRMOrderTracking.vue'
+import AIProviderIcon from '../components/AIProviderIcon.vue'
 import { findEndpointsMissingGroups, findEndpointsMissingBrands } from '../utils/erp-permission-validation'
 
 const route = useRoute()

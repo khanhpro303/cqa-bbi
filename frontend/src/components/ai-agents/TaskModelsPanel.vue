@@ -23,7 +23,22 @@
             :disabled="!canEdit || savingDefault"
             data-testid="tm-default-provider"
             @update:model-value="selectDefaultProvider($event)"
-          />
+          >
+            <template #selection="{ item }">
+              <div class="d-flex align-center ga-2 text-truncate">
+                <AIProviderIcon :provider="item.value" :size="18" variant="mark" />
+                <span class="text-truncate">{{ item.title }}</span>
+              </div>
+            </template>
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" :title="undefined">
+                <template #prepend>
+                  <AIProviderIcon :provider="item.value" :size="18" variant="mark" class="mr-3" />
+                </template>
+                <v-list-item-title>{{ item.title }}</v-list-item-title>
+              </v-list-item>
+            </template>
+          </v-select>
         </v-col>
         <v-col cols="12" md="7">
           <v-combobox
@@ -41,7 +56,16 @@
             clearable
             data-testid="tm-default-model"
             @update:model-value="defaultDraft.model = $event ?? ''"
-          />
+          >
+            <template #subheader="{ props: subheaderProps }">
+              <v-list-subheader>
+                <span class="d-inline-flex align-center ga-2">
+                  <AIProviderIcon v-if="isKnownBrand(subheaderTitle(subheaderProps))" :provider="subheaderTitle(subheaderProps)" :size="15" variant="mark" />
+                  <span>{{ subheaderTitle(subheaderProps) }}</span>
+                </span>
+              </v-list-subheader>
+            </template>
+          </v-combobox>
         </v-col>
       </v-row>
       <div v-if="canEdit" class="d-flex align-center flex-wrap ga-3 mt-3">
@@ -118,7 +142,19 @@
                 persistent-hint
                 :hint="flowSelectionHint(role)"
                 class="mb-3"
-              />
+              >
+                <template v-if="flowSelections[role]?.provider" #prepend-inner>
+                  <AIProviderIcon :provider="flowSelections[role]!.provider" :size="16" variant="mark" class="mr-1" />
+                </template>
+                <template #item="{ props: itemProps, item }">
+                  <v-list-item v-bind="itemProps" :title="undefined">
+                    <template v-if="item.provider" #prepend>
+                      <AIProviderIcon :provider="item.provider" :size="18" variant="mark" class="mr-3" />
+                    </template>
+                    <v-list-item-title>{{ item.title }}</v-list-item-title>
+                  </v-list-item>
+                </template>
+              </v-autocomplete>
               <v-btn
                 v-if="canEdit"
                 color="primary"
@@ -161,7 +197,10 @@
                 <td class="text-no-wrap">{{ a.runtime === 'native' ? $t('ag_runtime_native') : 'Langflow' }}</td>
                 <td>
                   <template v-if="a.runtime === 'native'">
-                    <span class="text-body-2">{{ [a.provider, a.model].filter(Boolean).join(' / ') || '—' }}</span>
+                    <span class="d-inline-flex align-center ga-2 text-body-2">
+                      <AIProviderIcon v-if="a.provider" :provider="a.provider" :size="16" variant="mark" />
+                      <span>{{ [a.provider, a.model].filter(Boolean).join(' / ') || '—' }}</span>
+                    </span>
                   </template>
                   <template v-else>
                     <div class="text-body-2">{{ agentFlowLabel(a) }}</div>
@@ -210,7 +249,22 @@
                   hide-details="auto"
                   :disabled="!canEdit || savingTaskSettings"
                   @update:model-value="selectTaskProvider(task, $event)"
-                />
+                >
+                  <template #selection="{ item }">
+                    <div class="d-flex align-center ga-2 text-truncate">
+                      <AIProviderIcon v-if="item.value" :provider="item.value" :size="18" variant="mark" />
+                      <span class="text-truncate">{{ item.title }}</span>
+                    </div>
+                  </template>
+                  <template #item="{ props: itemProps, item }">
+                    <v-list-item v-bind="itemProps" :title="undefined">
+                      <template v-if="item.value" #prepend>
+                        <AIProviderIcon :provider="item.value" :size="18" variant="mark" class="mr-3" />
+                      </template>
+                      <v-list-item-title>{{ item.title }}</v-list-item-title>
+                    </v-list-item>
+                  </template>
+                </v-select>
               </v-col>
               <v-col cols="12" sm="7" md="5">
                 <v-combobox
@@ -228,7 +282,16 @@
                   density="compact"
                   clearable
                   @update:model-value="task.model = $event ?? ''"
-                />
+                >
+                  <template #subheader="{ props: subheaderProps }">
+                    <v-list-subheader>
+                      <span class="d-inline-flex align-center ga-2">
+                        <AIProviderIcon v-if="isKnownBrand(subheaderTitle(subheaderProps))" :provider="subheaderTitle(subheaderProps)" :size="15" variant="mark" />
+                        <span>{{ subheaderTitle(subheaderProps) }}</span>
+                      </span>
+                    </v-list-subheader>
+                  </template>
+                </v-combobox>
               </v-col>
             </v-row>
           </div>
@@ -253,6 +316,8 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import AIProviderIcon from '../AIProviderIcon.vue'
+import { normalizeAIProvider } from '../../utils/aiProvider'
 import type { Agent } from './types'
 import {
   type AIProvider,
@@ -322,6 +387,14 @@ const defaultProviderItems = computed(() => providerOptions.map(option => ({
   title: creds.apiKeys[option.value] ? option.title : `${option.title} (${t('tm_no_key_short')})`,
   value: option.value,
 })))
+
+function subheaderTitle(props: Record<string, unknown>) {
+  return typeof props.title === 'string' ? props.title : ''
+}
+
+function isKnownBrand(label?: string | null) {
+  return normalizeAIProvider(label) !== 'other'
+}
 
 function providerName(provider: AIProvider | '') {
   return providerOptions.find(option => option.value === provider)?.title || provider

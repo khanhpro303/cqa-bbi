@@ -412,7 +412,7 @@
                   <div v-if="hasQcMetadata(latestQcSnapshot)" class="qc-snapshot-meta mb-2">
                     <span v-if="latestQcSnapshot.sourceMessageCount != null"><v-icon size="14">mdi-message-text-outline</v-icon> {{ latestQcSnapshot.sourceMessageCount }} tin nhắn</span>
                     <span v-if="latestQcSnapshot.sourceLastMessageAt"><v-icon size="14">mdi-clock-outline</v-icon> Dữ liệu đến {{ formatTime(latestQcSnapshot.sourceLastMessageAt) }}</span>
-                    <span v-if="qcModelLabel(latestQcSnapshot)"><v-icon size="14">mdi-robot-outline</v-icon> {{ qcModelLabel(latestQcSnapshot) }}</span>
+                    <span v-if="qcModelLabel(latestQcSnapshot)"><AIProviderIcon :provider="latestQcSnapshot.aiProvider" :size="14" variant="mark" /> {{ qcModelLabel(latestQcSnapshot) }}</span>
                     <span v-if="latestQcSnapshot.transcriptSHA256" :title="latestQcSnapshot.transcriptSHA256"><v-icon size="14">mdi-fingerprint</v-icon> {{ shortHash(latestQcSnapshot.transcriptSHA256) }}</span>
                   </div>
                   <v-btn v-if="latestQcSnapshot.violations.length > 0" size="x-small" variant="text" color="primary" @click="toggleQcExpand(latestQcSnapshot.jobRunId)">
@@ -465,7 +465,7 @@
                         <div v-if="hasQcMetadata(snapshot)" class="qc-snapshot-meta mb-2">
                           <span v-if="snapshot.sourceMessageCount != null"><v-icon size="14">mdi-message-text-outline</v-icon> {{ snapshot.sourceMessageCount }} tin nhắn</span>
                           <span v-if="snapshot.sourceLastMessageAt"><v-icon size="14">mdi-clock-outline</v-icon> Dữ liệu đến {{ formatTime(snapshot.sourceLastMessageAt) }}</span>
-                          <span v-if="qcModelLabel(snapshot)"><v-icon size="14">mdi-robot-outline</v-icon> {{ qcModelLabel(snapshot) }}</span>
+                          <span v-if="qcModelLabel(snapshot)"><AIProviderIcon :provider="snapshot.aiProvider" :size="14" variant="mark" /> {{ qcModelLabel(snapshot) }}</span>
                           <span v-if="snapshot.transcriptSHA256" :title="snapshot.transcriptSHA256"><v-icon size="14">mdi-fingerprint</v-icon> {{ shortHash(snapshot.transcriptSHA256) }}</span>
                         </div>
                         <v-btn v-if="snapshot.violations.length > 0" size="x-small" variant="text" color="primary" @click="toggleQcExpand(snapshot.jobRunId)">
@@ -557,6 +557,7 @@ import { channelTypeColor, channelTypeLabel } from '../utils/channel'
 import { buildQcTimeline, type QcSnapshot } from '../utils/qc-evaluation'
 import MessengerJourneyPanel from '../components/MessengerJourneyPanel.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
+import AIProviderIcon from '../components/AIProviderIcon.vue'
 
 const route = useRoute()
 const router = useRouter()

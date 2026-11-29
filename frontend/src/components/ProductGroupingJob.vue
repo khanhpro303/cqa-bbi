@@ -16,7 +16,13 @@
       <div class="text-subtitle-1 font-weight-bold mb-4"><v-icon start size="small">mdi-information</v-icon>{{ t('job_info') }}</div>
       <div class="info-grid">
         <div><div class="info-label">{{ t('job_type') }}</div><v-chip color="primary" variant="tonal" size="small">{{ t('pg_task_type') }}</v-chip></div>
-        <div><div class="info-label">{{ t('ai_model') }}</div><div class="text-body-2">{{ aiModel || t('pg_tenant_model') }}</div></div>
+        <div>
+          <div class="info-label">{{ t('ai_model') }}</div>
+          <div class="d-inline-flex align-center ga-2 text-body-2">
+            <AIProviderIcon v-if="aiProvider" :provider="aiProvider" :size="16" variant="mark" />
+            <span>{{ aiModel || t('pg_tenant_model') }}</span>
+          </div>
+        </div>
         <div><div class="info-label">{{ t('pg_schedule') }}</div><div class="text-body-2">{{ t('pg_schedule_value') }}</div></div>
         <div><div class="info-label">{{ t('status') }}</div><v-chip :color="job.is_active ? 'success' : 'grey'" variant="tonal" size="small">{{ t(job.is_active ? 'active' : 'inactive') }}</v-chip></div>
         <div><div class="info-label">{{ t('job_input_channels') }}</div><div class="text-body-2">{{ t('pg_input_value') }}</div></div>
@@ -131,6 +137,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import type { JobRun } from '../stores/jobs'
 import { PRODUCT_GROUPING_REQUEST_TIMEOUT_MS, type ProductGroupingReport } from '../utils/product-grouping-report'
+import AIProviderIcon from './AIProviderIcon.vue'
 import api from '../api'
 
 const props = defineProps<{ job: Record<string, any>; tenantId: string }>()
@@ -142,6 +149,7 @@ const canRun = computed(() => authStore.canEdit('jobs') && authStore.canView('me
 const report = ref<ProductGroupingReport | null>(null)
 const runs = ref<JobRun[]>([])
 const historyLoaded = ref(false)
+const aiProvider = ref('')
 const aiModel = ref('')
 const tab = ref('results')
 const loading = ref(false)
@@ -279,12 +287,15 @@ async function save() {
 watch(expanded, () => { sourcePage.value = 1 })
 watch(search, () => { page.value = 1; expanded.value = null })
 watch(() => [props.tenantId, props.job.id], () => {
-  report.value = null; runs.value = []; historyLoaded.value = false; errorsOnly.value = false; search.value = ''; tab.value = 'results'; editing.value = false; saved.value = false; runError.value = ''; runSucceeded.value = false; running.value = false; channelId.value = ''; aiModel.value = ''
+  report.value = null; runs.value = []; historyLoaded.value = false; errorsOnly.value = false; search.value = ''; tab.value = 'results'; editing.value = false; saved.value = false; runError.value = ''; runSucceeded.value = false; running.value = false; channelId.value = ''; aiProvider.value = ''; aiModel.value = ''
   void load()
   if (authStore.canView('settings')) {
     const tenant = props.tenantId
     void api.get(`/tenants/${tenant}/settings`).then(({ data }) => {
-      if (!disposed && tenant === props.tenantId) aiModel.value = [data?.settings?.ai_provider, data?.settings?.ai_model].filter(Boolean).join(' / ')
+      if (!disposed && tenant === props.tenantId) {
+        aiProvider.value = data?.settings?.ai_provider || ''
+        aiModel.value = [data?.settings?.ai_provider, data?.settings?.ai_model].filter(Boolean).join(' / ')
+      }
     }).catch(() => {})
   }
 }, { immediate: true })

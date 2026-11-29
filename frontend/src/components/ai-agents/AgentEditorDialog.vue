@@ -238,7 +238,22 @@
             </v-row>
             <v-row v-if="draft.runtime === 'native'" dense class="mt-2">
               <v-col cols="12" md="4">
-                <v-select v-model="draft.provider" :items="providerItems" :label="$t('ag_field_provider')" :error-messages="errors.provider" :readonly="readonly" />
+                <v-select v-model="draft.provider" :items="providerItems" :label="$t('ag_field_provider')" :error-messages="errors.provider" :readonly="readonly">
+                  <template #selection="{ item }">
+                    <div class="d-flex align-center ga-2 text-truncate">
+                      <AIProviderIcon v-if="item.value" :provider="item.value" :size="18" variant="mark" />
+                      <span class="text-truncate">{{ item.title }}</span>
+                    </div>
+                  </template>
+                  <template #item="{ props: itemProps, item }">
+                    <v-list-item v-bind="itemProps" :title="undefined">
+                      <template v-if="item.value" #prepend>
+                        <AIProviderIcon :provider="item.value" :size="18" variant="mark" class="mr-3" />
+                      </template>
+                      <v-list-item-title>{{ item.title }}</v-list-item-title>
+                    </v-list-item>
+                  </template>
+                </v-select>
               </v-col>
               <v-col cols="12" md="4">
                 <v-text-field v-model="draft.model" :label="$t('ag_field_model')" :error-messages="errors.model" :readonly="readonly" class="font-mono-field" />
@@ -414,6 +429,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import AIProviderIcon from '../AIProviderIcon.vue'
 import type { Agent, AgentRevision, KnowledgeTag, ToolInfo } from './types'
 import { emptyAgent, errorCodeOf, fieldErrorOf } from './types'
 import {

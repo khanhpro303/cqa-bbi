@@ -200,7 +200,7 @@
       <!-- Recent Activity (QC + Classification mixed) -->
       <v-col cols="12" md="7">
         <v-card class="pa-4 h-100 d-flex flex-column">
-          <div class="text-subtitle-1 font-weight-bold mb-3 flex-shrink-0">
+          <div ref="activityHeaderRef" class="text-subtitle-1 font-weight-bold mb-3 flex-shrink-0">
             <v-icon start size="small" color="primary">mdi-bell-ring</v-icon>
             {{ $t('recent_activity') }}
           </div>
@@ -216,30 +216,46 @@
               <span class="dash-skel dash-skel--pill ml-2 flex-shrink-0" style="width: 50px; height: 12px;" />
             </div>
           </div>
-          <div v-else-if="recentActivity.length" class="flex-grow-1">
+          <div
+            v-else-if="recentActivity.length"
+            ref="activityListRef"
+            class="activity-list flex-grow-1"
+            :style="{ gap: `${activityRowGap}px` }"
+          >
             <div
               v-for="item in recentActivity"
               :key="item.id"
-              class="d-flex align-center pa-2 mb-1 rounded"
-              style="cursor: pointer"
-              :style="{ background: item._type === 'qc' ? 'rgba(var(--v-theme-error), 0.08)' : 'rgba(var(--v-theme-on-surface), 0.04)' }"
+              class="activity-row pa-2 rounded"
+              :class="item._type === 'qc' ? 'activity-row--qc' : 'activity-row--class'"
               @click="goToConversation(item.conversation_id, item._type === 'qc' ? 'evaluation' : 'classification')"
             >
               <!-- QC Alert row -->
               <template v-if="item._type === 'qc'">
-                <v-chip size="x-small" :color="item.severity === 'NGHIEM_TRONG' ? 'error' : 'warning'" variant="tonal" class="mr-2 flex-shrink-0">
+                <v-chip
+                  size="x-small"
+                  :color="item.severity === 'NGHIEM_TRONG' ? 'error' : 'warning'"
+                  variant="tonal"
+                  class="activity-badge flex-shrink-0"
+                >
                   {{ item.severity === 'NGHIEM_TRONG' ? 'Nghiêm trọng' : 'Cần cải thiện' }}
                 </v-chip>
-                <span class="text-body-2 flex-grow-1 text-truncate" style="min-width: 0;">{{ item.evidence || item.rule_name }}</span>
+                <span class="text-body-2 activity-evidence" :title="item.evidence || item.rule_name">{{ item.evidence || item.rule_name }}</span>
               </template>
               <!-- Classification row -->
               <template v-else>
-                <span class="text-body-2 font-weight-medium mr-1 text-truncate" style="max-width: 120px; min-width: 0;">{{ item.customer_name || '—' }}</span>
-                <span class="text-caption mr-1 flex-shrink-0 text-grey-darken-1">Phân loại:</span>
-                <v-chip size="x-small" color="deep-purple" variant="tonal" class="mr-1 text-truncate" style="max-width: 140px;">{{ item.rule_name }}</v-chip>
+                <span class="text-body-2 font-weight-medium activity-customer" :title="item.customer_name || '—'">{{ item.customer_name || '—' }}</span>
+                <span class="text-caption activity-label text-grey-darken-1 flex-shrink-0">Phân loại:</span>
+                <v-chip
+                  size="x-small"
+                  color="deep-purple"
+                  variant="tonal"
+                  class="activity-class-chip"
+                  :title="item.rule_name"
+                >
+                  <span class="activity-class-chip__text">{{ item.rule_name }}</span>
+                </v-chip>
               </template>
-              <v-spacer />
-              <span class="text-caption text-grey text-no-wrap ml-2 flex-shrink-0">{{ timeAgo(item.created_at) }}</span>
+              <span class="text-caption text-grey activity-time flex-shrink-0">{{ timeAgo(item.created_at) }}</span>
             </div>
           </div>
           <div v-else class="text-center pa-6 flex-grow-1 d-flex flex-column justify-center align-center">
@@ -251,78 +267,80 @@
 
       <!-- AI Cost + Service Status -->
       <v-col cols="12" md="5">
-        <!-- AI Cost Summary -->
-        <v-card class="pa-4 mb-4">
-          <div class="text-subtitle-1 font-weight-bold mb-3">
-            <v-icon start size="small" color="warning">mdi-currency-usd</v-icon>
-            {{ $t('ai_cost') }}
-          </div>
-          <div class="d-flex ga-4 mb-3">
-            <div>
-              <div class="text-caption text-grey">{{ $t('cost_today') }}</div>
-              <div v-if="showInitialSkeleton" class="text-h6 font-weight-bold dash-skel-line" aria-hidden="true">
-                <span class="dash-skel" style="width: 78px; height: 0.85em;" />
+        <div ref="rightContentRef">
+          <!-- AI Cost Summary -->
+          <v-card class="pa-4 mb-4">
+            <div class="text-subtitle-1 font-weight-bold mb-3">
+              <v-icon start size="small" color="warning">mdi-currency-usd</v-icon>
+              {{ $t('ai_cost') }}
+            </div>
+            <div class="d-flex ga-4 mb-3">
+              <div>
+                <div class="text-caption text-grey">{{ $t('cost_today') }}</div>
+                <div v-if="showInitialSkeleton" class="text-h6 font-weight-bold dash-skel-line" aria-hidden="true">
+                  <span class="dash-skel" style="width: 78px; height: 0.85em;" />
+                </div>
+                <div v-else class="text-h6 font-weight-bold">{{ Math.round(costToday * exchangeRate).toLocaleString('vi-VN') }}đ</div>
               </div>
-              <div v-else class="text-h6 font-weight-bold">{{ Math.round(costToday * exchangeRate).toLocaleString('vi-VN') }}đ</div>
-            </div>
-            <div>
-              <div class="text-caption text-grey">{{ $t('cost_this_month') }}</div>
-              <div v-if="showInitialSkeleton" class="text-h6 font-weight-bold dash-skel-line" aria-hidden="true">
-                <span class="dash-skel" style="width: 88px; height: 0.85em;" />
+              <div>
+                <div class="text-caption text-grey">{{ $t('cost_this_month') }}</div>
+                <div v-if="showInitialSkeleton" class="text-h6 font-weight-bold dash-skel-line" aria-hidden="true">
+                  <span class="dash-skel" style="width: 88px; height: 0.85em;" />
+                </div>
+                <div v-else class="text-h6 font-weight-bold">{{ Math.round(costMonth * exchangeRate).toLocaleString('vi-VN') }}đ</div>
               </div>
-              <div v-else class="text-h6 font-weight-bold">{{ Math.round(costMonth * exchangeRate).toLocaleString('vi-VN') }}đ</div>
             </div>
-          </div>
 
-          <!-- Cost by day table -->
-          <div v-if="showInitialSkeleton" class="dashboard-cost-table-skel" role="status" :aria-label="$t('loading')">
-            <div class="dashboard-cost-table-skel__row dashboard-cost-table-skel__head">
-              <span class="dash-skel dash-skel--pill" style="width: 40px; height: 11px;" />
-              <span class="dash-skel dash-skel--pill" style="width: 48px; height: 11px;" />
-              <span class="dash-skel dash-skel--pill" style="width: 64px; height: 11px;" />
+            <!-- Cost by day table -->
+            <div v-if="showInitialSkeleton" class="dashboard-cost-table-skel" role="status" :aria-label="$t('loading')">
+              <div class="dashboard-cost-table-skel__row dashboard-cost-table-skel__head">
+                <span class="dash-skel dash-skel--pill" style="width: 40px; height: 11px;" />
+                <span class="dash-skel dash-skel--pill" style="width: 48px; height: 11px;" />
+                <span class="dash-skel dash-skel--pill" style="width: 64px; height: 11px;" />
+              </div>
+              <div v-for="n in 5" :key="n" class="dashboard-cost-table-skel__row">
+                <span class="dash-skel dash-skel--pill" style="width: 58px; height: 13px;" />
+                <span class="dash-skel dash-skel--pill" style="width: 46px; height: 13px;" />
+                <span class="dash-skel dash-skel--pill" style="width: 70px; height: 13px;" />
+              </div>
             </div>
-            <div v-for="n in 5" :key="n" class="dashboard-cost-table-skel__row">
-              <span class="dash-skel dash-skel--pill" style="width: 58px; height: 13px;" />
-              <span class="dash-skel dash-skel--pill" style="width: 46px; height: 13px;" />
-              <span class="dash-skel dash-skel--pill" style="width: 70px; height: 13px;" />
-            </div>
-          </div>
-          <v-table v-else-if="costByDay.length" density="compact" class="text-body-2">
-            <thead>
-              <tr>
-                <th>{{ $t('date') }}</th>
-                <th class="text-right">Tokens</th>
-                <th class="text-right">{{ $t('cost') }} (VNĐ)</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="day in costByDay.slice(0, 7)" :key="day.date">
-                <td>{{ formatDashboardDate(day.date, true) }}</td>
-                <td class="text-right text-caption">{{ (day.input_tokens + day.output_tokens).toLocaleString() }}</td>
-                <td class="text-right">{{ Math.round(day.total_cost * exchangeRate).toLocaleString('vi-VN') }}đ</td>
-              </tr>
-            </tbody>
-          </v-table>
-          <div v-else class="text-center text-grey text-caption pa-2">{{ $t('no_data') }}</div>
-        </v-card>
+            <v-table v-else-if="costByDay.length" density="compact" class="text-body-2">
+              <thead>
+                <tr>
+                  <th>{{ $t('date') }}</th>
+                  <th class="text-right">Tokens</th>
+                  <th class="text-right">{{ $t('cost') }} (VNĐ)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="day in costByDay.slice(0, 7)" :key="day.date">
+                  <td>{{ formatDashboardDate(day.date, true) }}</td>
+                  <td class="text-right text-caption">{{ (day.input_tokens + day.output_tokens).toLocaleString() }}</td>
+                  <td class="text-right">{{ Math.round(day.total_cost * exchangeRate).toLocaleString('vi-VN') }}đ</td>
+                </tr>
+              </tbody>
+            </v-table>
+            <div v-else class="text-center text-grey text-caption pa-2">{{ $t('no_data') }}</div>
+          </v-card>
 
-        <!-- Service Status -->
-        <v-card class="pa-4">
-          <div class="text-subtitle-1 font-weight-bold mb-3">
-            <v-icon start size="small" color="success">mdi-check-circle</v-icon>
-            {{ $t('service_status') }}
-          </div>
-          <v-list density="compact">
-            <v-list-item v-for="svc in services" :key="svc.name" class="px-0">
-              <v-list-item-title class="text-body-2">{{ svc.name }}</v-list-item-title>
-              <template #append>
-                <v-chip size="x-small" :color="svc.ok ? 'success' : 'error'" variant="tonal">
-                  {{ svc.ok ? $t('normal') : $t('error') }}
-                </v-chip>
-              </template>
-            </v-list-item>
-          </v-list>
-        </v-card>
+          <!-- Service Status -->
+          <v-card class="pa-4">
+            <div class="text-subtitle-1 font-weight-bold mb-3">
+              <v-icon start size="small" color="success">mdi-check-circle</v-icon>
+              {{ $t('service_status') }}
+            </div>
+            <v-list density="compact">
+              <v-list-item v-for="svc in services" :key="svc.name" class="px-0">
+                <v-list-item-title class="text-body-2">{{ svc.name }}</v-list-item-title>
+                <template #append>
+                  <v-chip size="x-small" :color="svc.ok ? 'success' : 'error'" variant="tonal" class="flex-shrink-0 text-no-wrap">
+                    {{ svc.ok ? $t('normal') : $t('error') }}
+                  </v-chip>
+                </template>
+              </v-list-item>
+            </v-list>
+          </v-card>
+        </div>
       </v-col>
     </v-row>
 
@@ -362,7 +380,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -372,6 +390,12 @@ import AiCostCarousel from '../components/dashboard/AiCostCarousel.vue'
 import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
 import DailyTrendChart from '../components/dashboard/DailyTrendChart.vue'
 import DashboardChartSkeleton from '../components/dashboard/DashboardChartSkeleton.vue'
+import {
+  BASE_ACTIVITY_ROW_GAP,
+  DEFAULT_ACTIVITY_LIMIT,
+  DEFAULT_ACTIVITY_ROW_HEIGHT,
+  computeActivityCapacity,
+} from '../components/dashboard/activityLayout'
 import {
   readCachedBannerOffsets,
   readCachedDemoStatus,
@@ -430,14 +454,22 @@ const stats = ref([
 
 const qcAlerts = ref<any[]>([])
 const classRecent = ref<any[]>([])
+const activityHeaderRef = ref<HTMLElement | null>(null)
+const activityListRef = ref<HTMLElement | null>(null)
+const rightContentRef = ref<HTMLElement | null>(null)
+const activityLimit = ref(DEFAULT_ACTIVITY_LIMIT)
+const activityRowGap = ref(BASE_ACTIVITY_ROW_GAP)
 
-const recentActivity = computed(() => {
+const allRecentActivity = computed(() => {
   const qc = qcAlerts.value.map(a => ({ ...a, _type: 'qc' }))
   const cls = classRecent.value.map(a => ({ ...a, _type: 'class' }))
   return [...qc, ...cls]
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-    .slice(0, 10)
 })
+
+const recentActivity = computed(() =>
+  allRecentActivity.value.slice(0, activityLimit.value)
+)
 
 const costToday = ref(0)
 const costMonth = ref(0)
@@ -617,15 +649,100 @@ watch(tenantId, (id) => {
   exchangeRate.value = 26000
   qcAlerts.value = []
   classRecent.value = []
+  activityLimit.value = DEFAULT_ACTIVITY_LIMIT
+  activityRowGap.value = BASE_ACTIVITY_ROW_GAP
   messagesByDay.value = []
   channelCounts.value = []
   loadDemoStatus()
   loadDashboard()
 })
 
+let activityResizeObserver: ResizeObserver | null = null
+
+function updateActivityCapacity() {
+  const headerEl = activityHeaderRef.value
+  const listEl = activityListRef.value
+  const rightEl = rightContentRef.value
+  if (!headerEl || !listEl || !rightEl) {
+    activityLimit.value = DEFAULT_ACTIVITY_LIMIT
+    activityRowGap.value = BASE_ACTIVITY_ROW_GAP
+    return
+  }
+
+  const activityCardEl = headerEl.parentElement
+  const activityColEl = activityCardEl?.parentElement
+  const rightColEl = rightEl.parentElement
+  if (!activityCardEl || !activityColEl || !rightColEl) {
+    activityLimit.value = DEFAULT_ACTIVITY_LIMIT
+    activityRowGap.value = BASE_ACTIVITY_ROW_GAP
+    return
+  }
+
+  const leftColRect = activityColEl.getBoundingClientRect()
+  const rightColRect = rightColEl.getBoundingClientRect()
+  const rightRect = rightEl.getBoundingClientRect()
+  const isSideBySide =
+    rightRect.height > 0 &&
+    leftColRect.width > 0 &&
+    rightColRect.width > 0 &&
+    Math.abs(leftColRect.top - rightColRect.top) < 8 &&
+    (rightColRect.left >= leftColRect.right - 8 || leftColRect.left >= rightColRect.right - 8)
+
+  if (!isSideBySide) {
+    activityLimit.value = DEFAULT_ACTIVITY_LIMIT
+    activityRowGap.value = BASE_ACTIVITY_ROW_GAP
+    return
+  }
+
+  const cardRect = activityCardEl.getBoundingClientRect()
+  const listRect = listEl.getBoundingClientRect()
+  const cardStyle = typeof getComputedStyle === 'function' ? getComputedStyle(activityCardEl) : null
+  const paddingBottom = cardStyle ? parseFloat(cardStyle.paddingBottom) : NaN
+  const borderBottom = cardStyle ? parseFloat(cardStyle.borderBottomWidth) : NaN
+  const bottomChrome =
+    (Number.isFinite(paddingBottom) ? paddingBottom : 16) +
+    (Number.isFinite(borderBottom) ? borderBottom : 0)
+  const topChrome = Math.max(0, listRect.top - cardRect.top)
+
+  const firstRow = listEl.querySelector('.activity-row') as HTMLElement | null
+  const measuredRowHeight = firstRow ? firstRow.getBoundingClientRect().height : 0
+  const rowHeight = measuredRowHeight > 0 ? measuredRowHeight : DEFAULT_ACTIVITY_ROW_HEIGHT
+
+  const { limit, rowGap } = computeActivityCapacity({
+    isSideBySide,
+    rightColumnHeight: rightRect.height,
+    topChromeHeight: topChrome,
+    bottomChromeHeight: bottomChrome,
+    rowHeight,
+    totalItems: allRecentActivity.value.length,
+  })
+  activityLimit.value = limit
+  activityRowGap.value = rowGap
+}
+
+watch(
+  [dashboardLoaded, () => costByDay.value.length, () => allRecentActivity.value.length],
+  () => {
+    updateActivityCapacity()
+  },
+  { flush: 'post' }
+)
+
 onMounted(() => {
   loadDemoStatus()
   loadDashboard()
+  if (typeof ResizeObserver !== 'undefined') {
+    activityResizeObserver = new ResizeObserver(() => {
+      updateActivityCapacity()
+    })
+    if (rightContentRef.value) activityResizeObserver.observe(rightContentRef.value)
+    if (activityHeaderRef.value) activityResizeObserver.observe(activityHeaderRef.value)
+  }
+})
+
+onBeforeUnmount(() => {
+  activityResizeObserver?.disconnect()
+  activityResizeObserver = null
 })
 
 function timeAgo(dateStr: string) {
@@ -656,6 +773,91 @@ function goToConversation(convId: string, tab?: string) {
 .dashboard-activity-skel {
   min-height: 36px;
   background: rgba(var(--v-theme-on-surface), 0.03);
+}
+
+.activity-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.activity-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.activity-row--qc {
+  background: rgba(var(--v-theme-error), 0.08);
+}
+
+.activity-row--qc:hover {
+  background: rgba(var(--v-theme-error), 0.13);
+}
+
+.activity-row--class {
+  background: rgba(var(--v-theme-on-surface), 0.04);
+}
+
+.activity-row--class:hover {
+  background: rgba(var(--v-theme-on-surface), 0.08);
+}
+
+.activity-badge {
+  white-space: nowrap;
+}
+
+.activity-evidence {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-customer {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: clamp(72px, 30%, 200px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-label {
+  white-space: nowrap;
+}
+
+.activity-class-chip {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.activity-class-chip :deep(.v-chip__content) {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.activity-class-chip__text {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-time {
+  margin-left: auto;
+  padding-left: 4px;
+  white-space: nowrap;
 }
 
 .dashboard-cost-table-skel__row {
