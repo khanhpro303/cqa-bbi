@@ -121,7 +121,7 @@ func main() {
 	})
 
 	// Start worker pool (Asynq server)
-	workerPool := workers.NewWorkerPool(cfg, handlers.LookupCurrentZaloOrderDelivery)
+	workerPool := workers.NewWorkerPool(cfg, handlers.LookupCurrentZaloOrderDelivery, handlers.HandlePersonalZaloSessionTimeoutTask(cfg))
 	if workerPool != nil {
 		go func() {
 			if err := workerPool.Start(); err != nil {
