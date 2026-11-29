@@ -106,12 +106,12 @@ func (l *Line) scoped(allowed func(Variant) bool) *Line {
 	} else {
 		var acc accumulator
 		for _, p := range out.Parents {
-			acc.add(l.parentVectors[p], 1)
+			acc.add(l.parentVectors[strings.ToUpper(p)], 1)
 		}
 		out.Vector = acc.mean()
 	}
 	for _, cp := range l.Copies {
-		if cp.Parent != "" && contains(out.Parents, cp.Parent) {
+		if cp.Parent != "" && containsFold(out.Parents, cp.Parent) {
 			out.Copies = append(out.Copies, cp)
 		}
 	}
@@ -291,7 +291,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 		if len(l.Parents) > 1 && l.Vector != nil {
 			l.parentVectors = map[string][]float32{}
 			for p, a := range parentAcc[l.Key] {
-				l.parentVectors[p] = a.mean()
+				l.parentVectors[strings.ToUpper(p)] = a.mean()
 			}
 		}
 		sort.Strings(l.Parents)
@@ -462,19 +462,29 @@ const vectorPageSize = 500
 // code or line name, else the shortest line name containing the text. ""
 // when nothing matches (callers may then try the fuzzy product matcher).
 func (c *Catalog) Resolve(text string) string {
+	return c.ResolveFor(text, nil)
+}
+
+// ResolveFor is Resolve for a caller limited to allowed variants (nil =
+// all): a SKU, parent or name outside the scope resolves to "" exactly like
+// an unknown one, and names only match lines the caller can see.
+func (c *Catalog) ResolveFor(text string, allowed func(Variant) bool) string {
 	t := strings.TrimSpace(text)
 	if t == "" {
 		return ""
 	}
-	if k := c.LineOfSKU(t); k != "" {
+	if k := c.LineOfSKUFor(t, allowed); k != "" {
 		return k
 	}
-	if k := c.LineOfParent(t); k != "" {
+	if k := c.lineOfParentFor(t, allowed); k != "" {
 		return k
 	}
 	needle := foldText(t)
 	best := ""
 	for _, l := range c.Lines {
+		if l.scoped(allowed) == nil {
+			continue
+		}
 		name := foldText(l.Key)
 		if name == needle {
 			return l.Key
@@ -484,6 +494,57 @@ func (c *Catalog) Resolve(text string) string {
 		}
 	}
 	return best
+}
+
+// LineOfSKUFor returns the line of a SKU (or of a "_DK" copy) when the
+// caller may see that SKU (the copy's real parent), else "".
+func (c *Catalog) LineOfSKUFor(sku string, allowed func(Variant) bool) string {
+	key := c.LineOfSKU(sku)
+	if key == "" || allowed == nil {
+		return key
+	}
+	l := c.byKey[key]
+	if l == nil {
+		return ""
+	}
+	sku = strings.TrimSpace(sku)
+	for _, v := range l.Variants {
+		if strings.EqualFold(v.SKU, sku) {
+			if allowed(v) {
+				return key
+			}
+			return ""
+		}
+	}
+	for _, cp := range l.Copies {
+		if strings.EqualFold(cp.SKU, sku) {
+			if v := l.scoped(allowed); v != nil && containsFold(v.Parents, cp.Parent) {
+				return key
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// lineOfParentFor returns the line of a parent code (real or "_DK") when
+// the caller may see a variant of that real parent, else "".
+func (c *Catalog) lineOfParentFor(code string, allowed func(Variant) bool) string {
+	key := c.LineOfParent(code)
+	if key == "" || allowed == nil {
+		return key
+	}
+	l := c.byKey[key]
+	if l == nil {
+		return ""
+	}
+	real := engine.RealParentOf(strings.TrimSpace(code))
+	for _, v := range l.Variants {
+		if strings.EqualFold(v.Parent, real) && allowed(v) {
+			return key
+		}
+	}
+	return ""
 }
 
 func foldText(s string) string {

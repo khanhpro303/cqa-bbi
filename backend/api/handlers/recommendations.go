@@ -35,7 +35,7 @@ func GetRecommendSettings(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	var allowed []string
 	if cfg, err := config.Load(); err == nil {
-		allowed = recommend.ParseAllowList(cfg.RecommendSalesTenants)
+		allowed = recommend.AllowedSalesTenants(tenantID, cfg.RecommendSalesTenants)
 	}
 	c.JSON(http.StatusOK, gin.H{"settings": recommend.LoadSettings(tenantID), "defaults": recommend.DefaultSettings(), "sales_tenant": recommend.LoadSalesTenant(tenantID), "sales_tenants_allowed": allowed})
 }
@@ -56,7 +56,7 @@ func SaveRecommendSalesSource(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "config"})
 		return
 	}
-	if err := recommend.SaveSalesTenant(tenantID, req.SalesTenant, recommend.ParseAllowList(cfg.RecommendSalesTenants)); err != nil {
+	if err := recommend.SaveSalesTenant(tenantID, req.SalesTenant, recommend.AllowedSalesTenants(tenantID, cfg.RecommendSalesTenants)); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_sales_tenant", "message": err.Error()})
 		return
 	}
@@ -138,9 +138,10 @@ func ListRecommendCustomers(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_failed"})
 		return
 	}
+	names := cachedCustomerNames(c.Request.Context(), tenantID, rows)
 	out := make([]gin.H, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, gin.H{"customer_code": r.CustomerCode, "name": cachedCustomerName(tenantID, r.CustomerCode), "orders": r.Orders, "lines": r.Lines, "last_order_at": r.LastOrderAt})
+		out = append(out, gin.H{"customer_code": r.CustomerCode, "name": names[strings.ToUpper(r.CustomerCode)], "orders": r.Orders, "lines": r.Lines, "last_order_at": r.LastOrderAt})
 	}
 	c.JSON(http.StatusOK, gin.H{"customers": out})
 }
@@ -257,4 +258,32 @@ func recommendJobID(tenantID string) string {
 // escapeLike escapes LIKE wildcards with '!'.
 func escapeLike(s string) string {
 	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(s)
+}
+
+// cachedCustomerNames looks the profiles' customer names up in one query
+// (customer labels are "CODE" or "CODE - Name").
+func cachedCustomerNames(ctx context.Context, tenantID string, rows []models.CustomerTasteProfile) map[string]string {
+	out := map[string]string{}
+	if len(rows) == 0 {
+		return out
+	}
+	codes := make([]string, 0, len(rows))
+	q := db.DB.WithContext(ctx).Where("tenant_id = ?", tenantID)
+	cond := db.DB.Where("1 = 0")
+	for _, r := range rows {
+		codes = append(codes, r.CustomerCode)
+		cond = cond.Or("ma LIKE ? ESCAPE '!'", escapeLike(r.CustomerCode)+" - %")
+	}
+	cond = cond.Or("ma IN ?", codes)
+	var found []models.CachedCustomer
+	if err := q.Where(cond).Limit(len(rows) * 5).Find(&found).Error; err != nil {
+		return out
+	}
+	for _, f := range found {
+		code := strings.ToUpper(leadingCustomerCode(f.MA))
+		if _, ok := out[code]; !ok {
+			out[code] = strings.TrimSpace(f.HO_VA_TEN)
+		}
+	}
+	return out
 }

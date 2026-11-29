@@ -265,14 +265,15 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 			basket = append(basket, k)
 		}
 	}
+	// Products outside the caller's scope resolve like unknown ones.
 	for _, sku := range in.CartSKUs {
-		add(catalog.LineOfSKU(sku))
+		add(catalog.LineOfSKUFor(sku, in.Allowed))
 	}
 	for _, text := range in.Products {
-		k := catalog.Resolve(text)
+		k := catalog.ResolveFor(text, in.Allowed)
 		if k == "" {
 			if _, maCha, _ := resolveMaChaFuzzy(ctx, in.TenantID, text, engine.ExcludeDKCopies); maCha != "" {
-				k = catalog.LineOfParent(engine.RealParentOf(maCha))
+				k = catalog.ResolveFor(engine.RealParentOf(maCha), in.Allowed)
 			}
 		}
 		if k == "" {
@@ -281,11 +282,7 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 		}
 		add(k)
 	}
-	profiles, err := recommend.LoadProfiles(ctx, db.DB, in.TenantID, in.Codes)
-	if err != nil {
-		return nil, errors.New("Chưa thể đọc hồ sơ khách. Vui lòng thử lại sau.")
-	}
-	purchases, err := recommend.LoadPurchases(ctx, db.DB, in.TenantID, in.Codes)
+	profiles, purchases, err := recommend.LoadCustomerData(ctx, db.DB, in.TenantID, in.Codes)
 	if err != nil {
 		return nil, errors.New("Chưa thể đọc lịch sử mua hàng. Vui lòng thử lại sau.")
 	}

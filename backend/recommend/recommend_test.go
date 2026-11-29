@@ -478,3 +478,78 @@ func TestScopedViewUsesOnlyAllowedParents(t *testing.T) {
 		t.Errorf("scoped vector = %v, want PX1's", v.Vector)
 	}
 }
+
+func TestScopeHidesRestrictedProductsEverywhere(t *testing.T) {
+	rows := []models.CachedProduct{
+		row("X1", "PX1", "Line X", "Fullface", "EGO", 1_000_000), // no vector
+		row("X2", "PX2", "Line X", "Fullface", "LS2", 1_100_000),
+		row("Y1", "PY", "Mu A", "Fullface", "LS2", 900_000),
+		row("Z1", "PZ", "Mu A Pro", "Fullface", "EGO", 950_000),
+	}
+	vec := map[string][]float32{"X2": {1, 0, 0}, "Y1": {0.9, 0.1, 0}, "Z1": {0.95, 0.05, 0}}
+	c := BuildCatalog(rows, vec, nil, nil)
+	ego := func(v Variant) bool { return v.Brand == "EGO" }
+
+	// Unknown and restricted input look the same.
+	if c.ResolveFor("Y1", ego) != "" || c.ResolveFor("PY", ego) != "" || c.ResolveFor("X2", ego) != "" {
+		t.Error("a restricted SKU or parent resolved")
+	}
+	if got := c.ResolveFor("Mu A", ego); got != "Mu A Pro" {
+		t.Errorf("name match = %q, want the visible Mu A Pro", got)
+	}
+	if c.ResolveFor("Mu A", nil) != "Mu A" {
+		t.Error("unscoped exact name should still win")
+	}
+
+	// The EGO view of Line X has no vector: dropped, never scored 0.
+	res, err := Recommend(Request{Catalog: c, Settings: DefaultSettings(), Basket: []string{"Mu A Pro"}, Allowed: ego, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has(res.Similar, "Line X") || has(res.Expand, "Line X") || res.Dropped[DropNoVector] != 1 {
+		t.Errorf("line without a visible vector: similar=%v dropped=%v", keys(res.Similar), res.Dropped)
+	}
+	if len(res.InFocus) != 1 || res.InFocus[0] != "Mu A Pro" {
+		t.Errorf("in focus = %v", res.InFocus)
+	}
+}
+
+func TestScopedSegmentsIgnoreHiddenGroups(t *testing.T) {
+	c := fixture()
+	p := &Profile{Vector: []float32{0, 1, 0}, Segments: []Segment{{"Half", 0.8}, {"Fullface", 0.2}}}
+	s := DefaultSettings()
+	s.ExpandTopGroups = 1
+	noHalf := func(v Variant) bool { return v.Groups != "Half" }
+	res, err := Recommend(Request{Catalog: c, Settings: s, Profile: p, Purchases: []models.CustomerPurchase{buy("KH", "A1", 30, 2), buy("KH", "E1", 30, 9)}, Allowed: noHalf, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range res.TopGroups {
+		if g.Group == "Half" {
+			t.Error("a hidden group was named in top groups")
+		}
+	}
+}
+
+func TestUpsellReasonFollowsTheRule(t *testing.T) {
+	rows := []models.CachedProduct{
+		row("A1", "PA", "Base", "Fullface", "LS2", 1_000_000),
+		row("N1", "PN", "Newer", "Fullface", "LS2", 1_046_000),
+	}
+	vec := map[string][]float32{"A1": {1, 0, 0}, "N1": {0.99, 0.1, 0}}
+	c := BuildCatalog(rows, vec, map[string]string{"N1": "Mới (1-6 tháng)"}, nil)
+	res, err := Recommend(Request{Catalog: c, Settings: DefaultSettings(), Basket: []string{"Base"}, Goal: GoalUpsell, Now: now})
+	if err != nil || len(res.Upsell) != 1 {
+		t.Fatalf("upsell = %+v %v", res.Upsell, err)
+	}
+	if got := res.Upsell[0].Reason; got[:len("Mẫu mới")] != "Mẫu mới" {
+		t.Errorf("a new model 4.6%% pricier (under the 5%% rule) should read as new model, got %q", got)
+	}
+}
+
+func TestAllowedSalesTenants(t *testing.T) {
+	got := AllowedSalesTenants("t1", "bbi, t2:other, t1:mine,,bbi")
+	if len(got) != 2 || got[0] != "bbi" || got[1] != "mine" {
+		t.Errorf("allowed = %v", got)
+	}
+}

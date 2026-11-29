@@ -101,12 +101,12 @@ var ErrRunning = errors.New("đang có một lần làm mới khác chạy")
 // begin takes the tenant's refresh locks: a process mutex and a MySQL named
 // lock, so two servers (replicas, an overlapping deploy) never refresh the
 // same tenant at once. ErrRunning when either is held.
-func (rn *Runner) begin(ctx context.Context, tenantID string) (func(), error) {
+func (rn *Runner) begin(ctx context.Context, tenantID string) (*refreshHold, error) {
 	lock := refreshLock(tenantID)
 	if !lock.TryLock() {
 		return nil, ErrRunning
 	}
-	dbRelease, ok, err := acquireDBLock(ctx, db.DB, "cqa_recommend:"+tenantID)
+	lk, ok, err := acquireDBLock(ctx, db.DB, "cqa_recommend:"+tenantID)
 	if err != nil {
 		lock.Unlock()
 		return nil, fmt.Errorf("khoá làm mới: %w", err)
@@ -115,39 +115,51 @@ func (rn *Runner) begin(ctx context.Context, tenantID string) (func(), error) {
 		lock.Unlock()
 		return nil, ErrRunning
 	}
-	return func() {
-		dbRelease()
-		lock.Unlock()
-	}, nil
+	return &refreshHold{db: lk, local: lock}, nil
 }
+
+// refreshHold is a tenant's pair of refresh locks.
+type refreshHold struct {
+	db    *dbLock
+	local *sync.Mutex
+}
+
+func (h *refreshHold) release() {
+	h.db.Release()
+	h.local.Unlock()
+}
+
+// ErrLockLost: the database lock was lost mid-refresh (its connection
+// dropped), so another server may be refreshing; nothing is published.
+var ErrLockLost = errors.New("mất khoá làm mới (kết nối MySQL bị ngắt); bỏ kết quả lần này")
 
 // Refresh runs layer 1 for a tenant: copy product vectors, pull the sales
 // history window, rebuild every taste profile. It stores and returns the
 // status; err is set when the refresh could not finish.
 func (rn *Runner) Refresh(ctx context.Context, tenantID string) (Status, error) {
-	release, err := rn.begin(ctx, tenantID)
+	hold, err := rn.begin(ctx, tenantID)
 	if err != nil {
 		return Status{}, err
 	}
-	defer release()
-	return rn.refresh(ctx, tenantID)
+	defer hold.release()
+	return rn.refresh(ctx, tenantID, hold)
 }
 
 // Start takes the locks now and refreshes in the background; ErrRunning
 // when a refresh is already under way here or on another server.
 func (rn *Runner) Start(tenantID string) error {
-	release, err := rn.begin(context.Background(), tenantID)
+	hold, err := rn.begin(context.Background(), tenantID)
 	if err != nil {
 		return err
 	}
 	go func() {
-		defer release()
-		_, _ = rn.refresh(context.Background(), tenantID)
+		defer hold.release()
+		_, _ = rn.refresh(context.Background(), tenantID, hold)
 	}()
 	return nil
 }
 
-func (rn *Runner) refresh(ctx context.Context, tenantID string) (Status, error) {
+func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHold) (Status, error) {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
 
@@ -213,6 +225,10 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string) (Status, error) 
 	if err != nil {
 		dropStaged(tenantID, run.RunID)
 		return fail("tính vector khẩu vị", err)
+	}
+	if !hold.db.Held(ctx) {
+		dropStaged(tenantID, run.RunID)
+		return fail("lưu vector khẩu vị", ErrLockLost)
 	}
 	if err := CommitRefresh(ctx, db.DB, tenantID, profiles, run); err != nil {
 		// The COMMIT may have reached MySQL even though its reply did not.

@@ -55,8 +55,9 @@ func LoadSalesTenant(tenantID string) string {
 }
 
 // SaveSalesTenant links (or with "" unlinks) the tenant to a sales-warehouse
-// tenant_code. allowed is the server's allow-list (RECOMMEND_SALES_TENANTS):
-// an owner can only pick one of those. Changing the link hides the history
+// tenant_code. allowed is the server's allow-list (RECOMMEND_SALES_TENANTS)
+// as AllowedSalesTenants returns it for this tenant: an owner can only pick
+// one of those. Changing the link hides the history
 // and profiles of the old source at once; the next refresh deletes them.
 func SaveSalesTenant(tenantID, code string, allowed []string) error {
 	code = strings.TrimSpace(code)
@@ -88,11 +89,20 @@ func SaveSalesTenant(tenantID, code string, allowed []string) error {
 	})
 }
 
-// ParseAllowList splits a comma-separated allow-list.
-func ParseAllowList(raw string) []string {
+// AllowedSalesTenants reads the server allow-list RECOMMEND_SALES_TENANTS
+// for one tenant. Entries are "code" (any tenant of this server may link
+// it: a single-company install) or "<tenant id>:code" (only that tenant).
+func AllowedSalesTenants(tenantID, raw string) []string {
 	var out []string
 	for _, p := range strings.Split(raw, ",") {
-		if p = strings.TrimSpace(p); p != "" {
+		p = strings.TrimSpace(p)
+		if i := strings.Index(p, ":"); i >= 0 {
+			if strings.TrimSpace(p[:i]) != tenantID {
+				continue
+			}
+			p = strings.TrimSpace(p[i+1:])
+		}
+		if p != "" && !contains(out, p) {
 			out = append(out, p)
 		}
 	}

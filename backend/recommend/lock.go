@@ -4,14 +4,28 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"sync"
+	"time"
 
 	"gorm.io/gorm"
 )
 
-// acquireDBLock takes a MySQL named lock (GET_LOCK, no wait) on a connection
-// of its own and keeps it until release. ok is false when another session
-// holds it. The lock also ends if that connection drops.
-func acquireDBLock(ctx context.Context, gdb *gorm.DB, name string) (release func(), ok bool, err error) {
+// dbLock is a MySQL named lock (GET_LOCK) held on a connection of its own.
+// MySQL frees it if that connection drops, so it is pinged while held and
+// checked again before anything is published.
+type dbLock struct {
+	name string
+	conn *sql.Conn
+	mu   sync.Mutex // one statement at a time on conn
+	stop chan struct{}
+	done chan struct{}
+}
+
+const dbLockPing = time.Minute
+
+// acquireDBLock takes the lock without waiting. ok is false when another
+// session holds it.
+func acquireDBLock(ctx context.Context, gdb *gorm.DB, name string) (lk *dbLock, ok bool, err error) {
 	sqlDB, err := gdb.DB()
 	if err != nil {
 		return nil, false, err
@@ -29,10 +43,50 @@ func acquireDBLock(ctx context.Context, gdb *gorm.DB, name string) (release func
 		conn.Close()
 		return nil, false, nil
 	}
-	return func() {
-		if _, err := conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK(?)", name); err != nil {
-			log.Printf("[recommend] release lock %s: %v", name, err)
+	lk = &dbLock{name: name, conn: conn, stop: make(chan struct{}), done: make(chan struct{})}
+	go lk.keepAlive()
+	return lk, true, nil
+}
+
+func (lk *dbLock) keepAlive() {
+	defer close(lk.done)
+	t := time.NewTicker(dbLockPing)
+	defer t.Stop()
+	for {
+		select {
+		case <-lk.stop:
+			return
+		case <-t.C:
+			lk.mu.Lock()
+			err := lk.conn.PingContext(context.Background())
+			lk.mu.Unlock()
+			if err != nil {
+				log.Printf("[recommend] lock %s connection lost: %v", lk.name, err)
+				return
+			}
 		}
-		conn.Close()
-	}, true, nil
+	}
+}
+
+// Held reports whether this connection still owns the lock.
+func (lk *dbLock) Held(ctx context.Context) bool {
+	lk.mu.Lock()
+	defer lk.mu.Unlock()
+	var mine sql.NullInt64
+	if err := lk.conn.QueryRowContext(ctx, "SELECT IS_USED_LOCK(?) = CONNECTION_ID()", lk.name).Scan(&mine); err != nil {
+		return false
+	}
+	return mine.Valid && mine.Int64 == 1
+}
+
+// Release frees the lock and its connection.
+func (lk *dbLock) Release() {
+	close(lk.stop)
+	<-lk.done
+	lk.mu.Lock()
+	defer lk.mu.Unlock()
+	if _, err := lk.conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK(?)", lk.name); err != nil {
+		log.Printf("[recommend] release lock %s: %v", lk.name, err)
+	}
+	lk.conn.Close()
 }

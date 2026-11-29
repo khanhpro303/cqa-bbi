@@ -154,14 +154,25 @@ func TestRefreshEndToEndMySQL(t *testing.T) {
 	}
 
 	// A second refresh while one holds the lock is refused.
-	release, err := runner.begin(ctx, tenant)
+	hold, err := runner.begin(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !hold.db.Held(ctx) {
+		t.Error("lock not held after begin")
 	}
 	if _, err := runner.Refresh(ctx, tenant); !errors.Is(err, ErrRunning) {
 		t.Errorf("concurrent refresh err = %v", err)
 	}
-	release()
+	// Another server: same MySQL lock, different process mutex.
+	other, ok, err := acquireDBLock(ctx, db.DB, "cqa_recommend:"+tenant)
+	if err != nil || ok {
+		t.Errorf("second session got the lock: ok=%v err=%v", ok, err)
+		if other != nil {
+			other.Release()
+		}
+	}
+	hold.release()
 
 	// A pull that comes back empty keeps the previous run and profiles.
 	good := runner.History

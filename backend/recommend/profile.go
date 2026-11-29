@@ -2,6 +2,7 @@ package recommend
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"log"
@@ -14,6 +15,9 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// maxSegments is how many top product groups a profile keeps.
+const maxSegments = 10
 
 // skuVectorRetention keeps vectors of SKUs that left the catalog this long,
 // so old purchases still shape a customer's taste.
@@ -100,6 +104,26 @@ type Profile struct {
 	LastOrderAt  *time.Time
 }
 
+// LoadCustomerData reads the customers' profiles and purchases from one
+// snapshot (a read-only REPEATABLE READ transaction), so a refresh or an
+// unlink between the two reads cannot mix two runs or two sources.
+func LoadCustomerData(ctx context.Context, gdb *gorm.DB, tenantID string, codes []string) ([]Profile, []models.CustomerPurchase, error) {
+	if len(codes) == 0 {
+		return nil, nil, nil
+	}
+	var profiles []Profile
+	var purchases []models.CustomerPurchase
+	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		if profiles, err = LoadProfiles(ctx, tx, tenantID, codes); err != nil {
+			return err
+		}
+		purchases, err = LoadPurchases(ctx, tx, tenantID, codes)
+		return err
+	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	return profiles, purchases, err
+}
+
 // LoadProfiles reads the stored profiles of the codes; missing ones are left
 // out.
 func LoadProfiles(ctx context.Context, gdb *gorm.DB, tenantID string, codes []string) ([]Profile, error) {
@@ -111,7 +135,8 @@ func LoadProfiles(ctx context.Context, gdb *gorm.DB, tenantID string, codes []st
 		upper[i] = strings.ToUpper(strings.TrimSpace(c))
 	}
 	var rows []models.CustomerTasteProfile
-	if err := gdb.WithContext(ctx).Where("tenant_id = ? AND customer_code IN ?", tenantID, upper).Find(&rows).Error; err != nil {
+	// Only profiles of the run readers see (an unlink or a swap moves it).
+	if err := gdb.WithContext(ctx).Where("tenant_id = ? AND customer_code IN ? AND run_id = "+activeRunSQL, tenantID, upper, tenantID).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]Profile, 0, len(rows))
@@ -155,7 +180,7 @@ func MergeProfiles(profiles []Profile, dims int) *Profile {
 		}
 	}
 	merged.Vector = acc.mean()
-	merged.Segments = topSegments(shares, 10)
+	merged.Segments = topSegments(shares, maxSegments)
 	return &merged
 }
 
@@ -260,7 +285,7 @@ func BuildTaste(code string, purchases []models.CustomerPurchase, src tasteSourc
 			last = p.OrderDate
 		}
 	}
-	segments, _ := json.Marshal(topSegments(weights, 10))
+	segments, _ := json.Marshal(topSegments(weights, maxSegments))
 	row := models.CustomerTasteProfile{
 		CustomerCode: code, Dims: len(vec), Vector: EncodeVector(vec), Orders: len(orders), Lines: len(stats),
 		VectorSKUs: vectorKeys, Segments: string(segments), UpdatedAt: now,

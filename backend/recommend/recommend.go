@@ -179,16 +179,17 @@ func Recommend(r Request) (Result, error) {
 			res.Dropped[DropInOrder]++
 			continue
 		}
+		if l = view(full); l == nil {
+			res.Dropped[DropOutOfScope]++
+			continue
+		}
+		// The caller's view may lack a vector the full line has.
 		if l.Vector == nil {
 			res.Dropped[DropNoVector]++
 			continue
 		}
 		if st := stats[l.Key]; st != nil && s.RecentDays > 0 && st.Last.Format(dateLayout) >= recentCut {
 			res.Dropped[DropRecent]++
-			continue
-		}
-		if l = view(full); l == nil {
-			res.Dropped[DropOutOfScope]++
 			continue
 		}
 		if l.PriceMin <= 0 {
@@ -243,6 +244,7 @@ func Recommend(r Request) (Result, error) {
 			}
 			var best *Line
 			var bestSim float64
+			var bestPricier bool
 			for _, a := range anchors {
 				if a.Vector == nil || a.PriceMin <= 0 || a.Key == cand.line.Key {
 					continue
@@ -254,12 +256,12 @@ func Recommend(r Request) (Result, error) {
 				if s.UpsellRequireSameGroup && !overlapFold(cand.line.Groups, a.Groups) {
 					continue
 				}
-				pricier := cand.line.PriceMin >= a.PriceMin*(1+s.UpsellMinPriceUplift)
+				pricier := cand.line.PriceMin >= a.PriceMin*(1+s.UpsellMinPriceUplift) && cand.line.PriceMin > a.PriceMin
 				newer := cand.line.New && !a.New && cand.line.PriceMin >= a.PriceMin
 				if !pricier && !newer {
 					continue
 				}
-				best, bestSim = a, sim
+				best, bestSim, bestPricier = a, sim, pricier
 			}
 			if best == nil {
 				continue
@@ -267,7 +269,7 @@ func Recommend(r Request) (Result, error) {
 			it := item(cand, r.Stock != nil)
 			it.Anchor, it.AnchorSimilarity = best.Key, round3(bestSim)
 			it.PriceUpliftPct = math.Round((cand.line.PriceMin/best.PriceMin - 1) * 100)
-			if it.PriceUpliftPct >= s.UpsellMinPriceUplift*100 && it.PriceUpliftPct > 0 {
+			if bestPricier {
 				it.Reason = fmt.Sprintf("Cùng loại với %s, dòng cao cấp hơn (giá từ %s, cao hơn khoảng %.0f%%).", best.Key, money(cand.line.PriceMin), it.PriceUpliftPct)
 			} else {
 				it.Reason = fmt.Sprintf("Mẫu mới cùng loại với %s (giá từ %s).", best.Key, money(cand.line.PriceMin))
@@ -279,7 +281,13 @@ func Recommend(r Request) (Result, error) {
 
 	// Layer 3.2b: Expand range. Lines of the customer's top groups, inside
 	// their usual price range there, that they never bought.
-	segments := topGroupsFor(r.Profile, c, stats, s.ExpandTopGroups, view)
+	profile := r.Profile
+	if r.Allowed != nil {
+		// Stored segments count groups the caller may not see: recompute
+		// them from the history as the caller sees it.
+		profile = nil
+	}
+	segments := topGroupsFor(profile, c, stats, s.ExpandTopGroups, view)
 	res.TopGroups = segments
 	if wants(r.Goal, GoalExpand) && len(stats) > 0 && len(segments) > 0 {
 		bands := groupPriceBands(c, stats, view)
@@ -344,6 +352,9 @@ func closest(l *Line, among []*Line) (*Line, float64) {
 	var best *Line
 	var bestSim float64
 	for _, a := range among {
+		if len(a.Vector) == 0 {
+			continue
+		}
 		if sim := dot(l.Vector, a.Vector); best == nil || sim > bestSim {
 			best, bestSim = a, sim
 		}
@@ -412,7 +423,7 @@ func topGroupsFor(p *Profile, c *Catalog, stats map[string]*LineStat, n int, vie
 				}
 			}
 		}
-		segs = topSegments(weights, 10)
+		segs = topSegments(weights, maxSegments)
 	}
 	if len(segs) > n {
 		segs = segs[:n]

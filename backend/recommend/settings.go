@@ -110,8 +110,8 @@ func (s Settings) Validate() error {
 		return fmt.Errorf("upsell_min_price_uplift must be between 0 and 10")
 	case s.RecentDays < 0 || s.RecentDays > 90:
 		return fmt.Errorf("recent_days must be between 0 and 90")
-	case s.ExpandTopGroups < 1 || s.ExpandTopGroups > 20:
-		return fmt.Errorf("expand_top_groups must be between 1 and 20")
+	case s.ExpandTopGroups < 1 || s.ExpandTopGroups > maxSegments:
+		return fmt.Errorf("expand_top_groups must be between 1 and 10")
 	case s.ExpandPriceTolerance < 0 || s.ExpandPriceTolerance > 5:
 		return fmt.Errorf("expand_price_tolerance must be between 0 and 5")
 	case s.MaxPerStream < 1 || s.MaxPerStream > 20:
