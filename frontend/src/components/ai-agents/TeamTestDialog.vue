@@ -1,27 +1,55 @@
 <template>
-  <v-dialog :model-value="modelValue" max-width="760" scrollable @update:model-value="v => emit('update:modelValue', v)">
+  <v-dialog :model-value="modelValue" max-width="780" scrollable @update:model-value="v => emit('update:modelValue', v)">
     <v-card data-testid="team-test">
-      <v-card-title class="d-flex align-center">
-        <v-icon color="primary" size="20" class="mr-2">mdi-play-circle-outline</v-icon>
-        <span class="text-truncate">{{ $t('ag_test_title', { name: team?.name || '' }) }}</span>
-        <v-spacer />
-        <v-btn icon="mdi-close" variant="text" size="small" density="comfortable" :aria-label="$t('cancel')" @click="emit('update:modelValue', false)" />
+      <v-card-title class="editor-header d-flex align-center">
+        <div class="header-icon mr-3">
+          <v-icon color="primary" size="20">mdi-play-circle-outline</v-icon>
+        </div>
+        <span class="editor-title text-truncate flex-grow-1">{{ $t('ag_test_title', { name: team?.name || '' }) }}</span>
+        <v-btn icon="mdi-close" variant="text" size="small" density="comfortable" class="ml-2 flex-shrink-0" :aria-label="$t('cancel')" @click="emit('update:modelValue', false)" />
       </v-card-title>
       <v-divider />
 
-      <v-card-text>
-        <div class="text-body-2 text-medium-emphasis mb-3">{{ $t('ag_test_intro') }}</div>
+      <v-card-text class="test-body">
+        <div class="test-intro mb-4">{{ $t('ag_test_intro') }}</div>
 
-        <div class="d-flex flex-wrap align-center ga-3 mb-3">
-          <v-btn-toggle v-model="audience" mandatory density="compact" variant="outlined" color="primary" divided data-testid="test-audience">
-            <v-btn value="customer">{{ $t('ag_sender_customer') }}</v-btn>
-            <v-btn value="staff" :disabled="!canStaff">{{ $t('ag_sender_staff') }}</v-btn>
+        <div class="test-controls mb-4">
+          <v-btn-toggle
+            v-model="audience"
+            mandatory
+            variant="text"
+            density="comfortable"
+            class="segmented-toggle"
+            data-testid="test-audience"
+          >
+            <v-btn
+              value="customer"
+              rounded="md"
+              variant="text"
+              class="segmented-btn"
+              :class="{ 'segmented-btn--active': audience === 'customer' }"
+            >
+              <v-icon start size="16">mdi-account-group-outline</v-icon>
+              {{ $t('ag_sender_customer') }}
+            </v-btn>
+            <v-btn
+              value="staff"
+              rounded="md"
+              variant="text"
+              class="segmented-btn"
+              :class="{ 'segmented-btn--active': audience === 'staff' }"
+              :disabled="!canStaff"
+            >
+              <v-icon start size="16">mdi-badge-account-outline</v-icon>
+              {{ $t('ag_sender_staff') }}
+            </v-btn>
           </v-btn-toggle>
+
           <v-select
             v-model="currentAgent"
             :items="currentItems"
             :label="$t('ag_test_current')"
-            density="compact"
+            density="comfortable"
             variant="outlined"
             hide-details
             class="current-select"
@@ -32,40 +60,69 @@
         <v-textarea
           v-model="message"
           :label="$t('ag_test_message')"
-          rows="2"
+          rows="3"
+          max-rows="6"
           auto-grow
           counter="2000"
+          density="comfortable"
           variant="outlined"
+          class="mb-2"
           data-testid="test-message"
           @keydown.enter.exact.prevent="run"
         />
-        <div class="d-flex flex-wrap align-center ga-2">
-          <v-switch v-model="reply" :label="$t('ag_test_reply')" color="primary" density="compact" hide-details inset data-testid="test-reply" />
-          <v-spacer />
-          <v-btn variant="text" :disabled="running || (!result && !currentAgent)" @click="restart">{{ $t('ag_test_restart') }}</v-btn>
-          <v-btn color="primary" variant="flat" prepend-icon="mdi-send" :loading="running" :disabled="!message.trim()" data-testid="test-run" @click="run">{{ $t('ag_test_run') }}</v-btn>
+
+        <div class="test-actions">
+          <div class="status-pill" :class="{ 'status-pill--active': reply }">
+            <v-switch
+              v-model="reply"
+              :label="$t('ag_test_reply')"
+              color="primary"
+              density="compact"
+              hide-details
+              inset
+              data-testid="test-reply"
+            />
+          </div>
+          <div class="test-action-btns">
+            <v-btn
+              variant="outlined"
+              class="action-btn"
+              :disabled="running || (!result && !currentAgent)"
+              @click="restart"
+            >{{ $t('ag_test_restart') }}</v-btn>
+            <v-btn
+              color="primary"
+              variant="flat"
+              class="action-btn"
+              prepend-icon="mdi-send"
+              :loading="running"
+              :disabled="!message.trim()"
+              data-testid="test-run"
+              @click="run"
+            >{{ $t('ag_test_run') }}</v-btn>
+          </div>
         </div>
-        <div v-if="reply" class="text-caption text-medium-emphasis mt-1">{{ $t('ag_test_reply_hint') }}</div>
+        <div v-if="reply" class="field-hint mt-2">{{ $t('ag_test_reply_hint') }}</div>
 
         <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mt-4" data-testid="test-error">{{ error }}</v-alert>
 
         <v-alert v-if="result?.silent" type="warning" variant="tonal" density="compact" class="mt-4" data-testid="test-silent">
           {{ $t(`ag_silent_warning_${audience}`) }}
         </v-alert>
-        <v-card v-else-if="result" variant="tonal" class="pa-3 mt-4" data-testid="test-result">
+        <v-card v-else-if="result" variant="outlined" class="result-card pa-4 mt-4" data-testid="test-result">
           <div class="d-flex flex-wrap align-center ga-2">
-            <span class="text-medium-emphasis">{{ $t('ag_test_answered_by') }}</span>
+            <span class="text-body-2 text-medium-emphasis">{{ $t('ag_test_answered_by') }}</span>
             <v-chip color="primary" variant="flat" size="small" data-testid="test-agent">{{ result.agent?.name }}</v-chip>
-            <span class="text-caption text-medium-emphasis">{{ reasonText(result.reason) }}</span>
+            <span class="field-hint">{{ reasonText(result.reason) }}</span>
           </div>
-          <div v-if="result.router_reason" class="text-body-2 mt-2" data-testid="test-router-reason">“{{ result.router_reason }}”</div>
-          <div class="text-caption text-medium-emphasis mt-2">
+          <div v-if="result.router_reason" class="router-reason text-body-2 mt-3" data-testid="test-router-reason">“{{ result.router_reason }}”</div>
+          <div class="field-hint mt-2">
             {{ $t('ag_test_candidates') }}: {{ (result.candidates || []).map(c => c.name).join(', ') }}
           </div>
           <template v-if="result.reply !== undefined">
             <v-divider class="my-3" />
-            <div class="reply-text text-body-2" data-testid="test-reply-text">{{ result.reply || $t('ag_test_empty_reply') }}</div>
-            <div v-if="result.usage" class="d-flex align-center flex-wrap ga-1 text-caption text-medium-emphasis mt-2">
+            <div class="reply-box text-body-2" data-testid="test-reply-text">{{ result.reply || $t('ag_test_empty_reply') }}</div>
+            <div v-if="result.usage" class="d-flex align-center flex-wrap ga-1 field-hint tabular mt-2">
               <span v-if="result.usage.provider" class="d-inline-flex align-center ga-1">
                 <AIProviderIcon :provider="result.usage.provider" :size="14" variant="mark" />
                 <span>{{ result.usage.provider }}</span>
@@ -186,11 +243,174 @@ defineExpose({ run, result, currentAgent, audience, message, reply })
 </script>
 
 <style scoped>
-.current-select {
-  min-width: 220px;
-  max-width: 320px;
+.editor-header {
+  padding: 16px 24px;
 }
-.reply-text {
+.header-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(var(--v-theme-primary), 0.1);
+  flex-shrink: 0;
+}
+.editor-title {
+  font-size: 1.125rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.test-body {
+  padding: 20px 24px 24px;
+}
+.test-body :deep(.v-field__input) {
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.test-body :deep(.v-label) {
+  font-size: 0.875rem;
+}
+.test-body :deep(.v-input__details) {
+  padding-top: 5px;
+}
+.test-body :deep(.v-messages__message) {
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+.test-intro {
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: rgba(var(--v-theme-on-surface), 0.7);
+}
+.field-hint {
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: rgba(var(--v-theme-on-surface), 0.62);
+}
+.test-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.segmented-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  height: auto !important;
+  min-height: 44px;
+  padding: 4px;
+  gap: 4px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 10px !important;
+  background: rgba(var(--v-theme-on-surface), 0.035);
+  overflow: visible;
+  max-width: 100%;
+}
+.segmented-toggle :deep(.segmented-btn) {
+  height: 34px !important;
+  min-width: 0;
+  padding: 0 13px !important;
+  border: 1px solid transparent !important;
+  border-radius: 7px !important;
+  font-size: 0.84375rem;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: normal;
+  text-transform: none;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  background: transparent;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.segmented-toggle :deep(.segmented-btn:hover:not(.segmented-btn--active):not(:disabled)) {
+  color: rgba(var(--v-theme-on-surface), 0.92);
+  background: rgba(var(--v-theme-on-surface), 0.04);
+}
+.segmented-toggle :deep(.segmented-btn--active) {
+  color: rgb(var(--v-theme-primary)) !important;
+  font-weight: 600;
+  background: rgb(var(--v-theme-surface)) !important;
+  border-color: rgba(var(--v-theme-primary), 0.28) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.segmented-toggle :deep(.segmented-btn--active .v-btn__overlay) {
+  opacity: 0 !important;
+}
+.current-select {
+  flex: 1 1 240px;
+  min-width: 220px;
+}
+.test-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 10px;
+  background: rgba(var(--v-theme-on-surface), 0.025);
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.status-pill--active {
+  border-color: rgba(var(--v-theme-primary), 0.28);
+  background: rgba(var(--v-theme-primary), 0.04);
+}
+.status-pill :deep(.v-label) {
+  font-size: 0.875rem;
+  font-weight: 500;
+  opacity: 1;
+}
+.test-action-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.action-btn {
+  min-height: 40px;
+  min-width: 96px;
+}
+.result-card {
+  border-radius: 10px;
+  background: rgba(var(--v-theme-on-surface), 0.025);
+}
+.router-reason {
+  border-left: 3px solid rgba(var(--v-theme-primary), 0.4);
+  padding-left: 10px;
+  color: rgba(var(--v-theme-on-surface), 0.82);
+}
+.reply-box {
   white-space: pre-wrap;
+  word-break: break-word;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: rgb(var(--v-theme-surface));
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  line-height: 1.6;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 600px) {
+  .editor-header {
+    padding: 14px 16px;
+  }
+  .test-body {
+    padding: 16px;
+  }
+  .status-pill,
+  .test-action-btns {
+    width: 100%;
+  }
+  .test-action-btns {
+    justify-content: flex-end;
+  }
 }
 </style>
