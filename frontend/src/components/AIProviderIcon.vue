@@ -52,21 +52,23 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { aiProviderMeta } from '../utils/aiProvider'
+import { aiProviderMeta, type AIProviderBrandMeta } from '../utils/aiProvider'
 
 const props = withDefaults(defineProps<{
   provider?: string | null
+  metaOverride?: AIProviderBrandMeta
   size?: number | string
   variant?: 'mark' | 'badge'
   alt?: string
 }>(), {
   provider: '',
+  metaOverride: undefined,
   size: 18,
   variant: 'mark',
   alt: '',
 })
 
-const meta = computed(() => aiProviderMeta(props.provider))
+const meta = computed(() => props.metaOverride ?? aiProviderMeta(props.provider))
 const numericSize = computed(() => {
   const parsed = Number(props.size)
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 18

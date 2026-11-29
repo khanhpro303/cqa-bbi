@@ -87,9 +87,17 @@
               </td>
               <td>
                 <div class="text-body-2">{{ a.runtime === 'native' ? $t('ag_runtime_native') : 'Langflow' }}</div>
-                <div v-if="a.runtime === 'native'" class="d-inline-flex align-center ga-1 text-caption text-medium-emphasis mt-1">
-                  <AIProviderIcon v-if="a.provider" :provider="a.provider" :size="14" variant="mark" />
-                  <span>{{ [a.provider, a.model].filter(Boolean).join(' / ') || '—' }}</span>
+                <div v-if="a.runtime === 'native'" class="d-inline-flex align-center flex-wrap ga-1 text-caption text-medium-emphasis mt-1">
+                  <span v-if="a.provider" class="d-inline-flex align-center ga-1">
+                    <AIProviderIcon :provider="a.provider" :size="14" variant="mark" />
+                    <span>{{ a.provider }}</span>
+                  </span>
+                  <span v-if="a.provider && a.model">{{ ' / ' }}</span>
+                  <span v-if="a.model" class="d-inline-flex align-center ga-1">
+                    <AIModelIcon :model="a.model" :provider="a.provider" :size="14" />
+                    <span>{{ a.model }}</span>
+                  </span>
+                  <span v-if="!a.provider && !a.model">—</span>
                 </div>
                 <div v-else class="text-caption text-medium-emphasis">{{ a.langflow_flow_id ? $t('ag_own_flow') : $t('ag_engine_flow') }}</div>
               </td>
@@ -291,6 +299,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
+import AIModelIcon from '../components/AIModelIcon.vue'
 import { useAuthStore } from '../stores/auth'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
 import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'

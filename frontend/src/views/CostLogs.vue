@@ -14,10 +14,11 @@
           @update:model-value="loadLogs"
         >
           <template #selection="{ item }">
-            <div class="d-flex align-center ga-2 text-truncate">
+            <div v-if="item?.value" class="d-flex align-center ga-2 text-truncate">
               <AIProviderIcon :provider="item.value" :size="18" variant="mark" />
               <span class="text-truncate">{{ item.title }}</span>
             </div>
+            <span v-else-if="item?.title" class="text-truncate">{{ item.title }}</span>
           </template>
           <template #item="{ props: itemProps, item }">
             <v-list-item v-bind="itemProps" :title="undefined">
@@ -54,7 +55,12 @@
                 {{ providerMeta(log.provider).label }}
               </v-chip>
             </td>
-            <td class="text-body-2">{{ log.model }}</td>
+            <td class="text-body-2">
+              <span v-if="log.model" class="d-inline-flex align-center ga-2">
+                <AIModelIcon :model="log.model" :provider="log.provider" :size="16" />
+                <span>{{ log.model }}</span>
+              </span>
+            </td>
             <td class="text-right text-body-2">{{ log.input_tokens?.toLocaleString() }}</td>
             <td class="text-right text-body-2">{{ log.output_tokens?.toLocaleString() }}</td>
             <td class="text-right text-body-2">${{ log.cost_usd?.toFixed(4) }}</td>
@@ -83,6 +89,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '../api'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
+import AIModelIcon from '../components/AIModelIcon.vue'
 import { providerOptions } from '../composables/aiModelCatalog'
 import { aiProviderMeta } from '../utils/aiProvider'
 
@@ -98,7 +105,7 @@ const page = ref(1)
 const total = ref(0)
 const perPage = 20
 const exchangeRate = ref(26000)
-const filterProvider = ref('')
+const filterProvider = ref<string | null>(null)
 const dateFrom = ref('')
 const dateTo = ref('')
 const totalPages = computed(() => Math.ceil(total.value / perPage))

@@ -19,8 +19,16 @@
         <div>
           <div class="info-label">{{ t('ai_model') }}</div>
           <div class="d-inline-flex align-center ga-2 text-body-2">
-            <AIProviderIcon v-if="aiProvider" :provider="aiProvider" :size="16" variant="mark" />
-            <span>{{ aiModel || t('pg_tenant_model') }}</span>
+            <span v-if="aiProvider" class="d-inline-flex align-center ga-1">
+              <AIProviderIcon :provider="aiProvider" :size="16" variant="mark" />
+              <span>{{ aiProvider }}</span>
+            </span>
+            <span v-if="aiProvider && aiModelName" class="text-medium-emphasis">{{ ' / ' }}</span>
+            <span v-if="aiModelName" class="d-inline-flex align-center ga-1">
+              <AIModelIcon :model="aiModelName" :provider="aiProvider" :size="16" />
+              <span>{{ aiModelName }}</span>
+            </span>
+            <span v-if="!aiProvider && !aiModelName">{{ aiModel || t('pg_tenant_model') }}</span>
           </div>
         </div>
         <div><div class="info-label">{{ t('pg_schedule') }}</div><div class="text-body-2">{{ t('pg_schedule_value') }}</div></div>
@@ -138,6 +146,7 @@ import { useAuthStore } from '../stores/auth'
 import type { JobRun } from '../stores/jobs'
 import { PRODUCT_GROUPING_REQUEST_TIMEOUT_MS, type ProductGroupingReport } from '../utils/product-grouping-report'
 import AIProviderIcon from './AIProviderIcon.vue'
+import AIModelIcon from './AIModelIcon.vue'
 import api from '../api'
 
 const props = defineProps<{ job: Record<string, any>; tenantId: string }>()
@@ -150,6 +159,7 @@ const report = ref<ProductGroupingReport | null>(null)
 const runs = ref<JobRun[]>([])
 const historyLoaded = ref(false)
 const aiProvider = ref('')
+const aiModelName = ref('')
 const aiModel = ref('')
 const tab = ref('results')
 const loading = ref(false)
@@ -287,13 +297,14 @@ async function save() {
 watch(expanded, () => { sourcePage.value = 1 })
 watch(search, () => { page.value = 1; expanded.value = null })
 watch(() => [props.tenantId, props.job.id], () => {
-  report.value = null; runs.value = []; historyLoaded.value = false; errorsOnly.value = false; search.value = ''; tab.value = 'results'; editing.value = false; saved.value = false; runError.value = ''; runSucceeded.value = false; running.value = false; channelId.value = ''; aiProvider.value = ''; aiModel.value = ''
+  report.value = null; runs.value = []; historyLoaded.value = false; errorsOnly.value = false; search.value = ''; tab.value = 'results'; editing.value = false; saved.value = false; runError.value = ''; runSucceeded.value = false; running.value = false; channelId.value = ''; aiProvider.value = ''; aiModelName.value = ''; aiModel.value = ''
   void load()
   if (authStore.canView('settings')) {
     const tenant = props.tenantId
     void api.get(`/tenants/${tenant}/settings`).then(({ data }) => {
       if (!disposed && tenant === props.tenantId) {
         aiProvider.value = data?.settings?.ai_provider || ''
+        aiModelName.value = data?.settings?.ai_model || ''
         aiModel.value = [data?.settings?.ai_provider, data?.settings?.ai_model].filter(Boolean).join(' / ')
       }
     }).catch(() => {})

@@ -256,7 +256,11 @@
                 </v-select>
               </v-col>
               <v-col cols="12" md="4">
-                <v-text-field v-model="draft.model" :label="$t('ag_field_model')" :error-messages="errors.model" :readonly="readonly" class="font-mono-field" />
+                <v-text-field v-model="draft.model" :label="$t('ag_field_model')" :error-messages="errors.model" :readonly="readonly" class="font-mono-field">
+                  <template v-if="draft.model?.trim()" #prepend-inner>
+                    <AIModelIcon :model="draft.model" :provider="draft.provider" :size="16" class="mr-1" />
+                  </template>
+                </v-text-field>
               </v-col>
               <v-col cols="6" md="2">
                 <v-text-field
@@ -430,6 +434,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import AIProviderIcon from '../AIProviderIcon.vue'
+import AIModelIcon from '../AIModelIcon.vue'
 import type { Agent, AgentRevision, KnowledgeTag, ToolInfo } from './types'
 import { emptyAgent, errorCodeOf, fieldErrorOf } from './types'
 import {

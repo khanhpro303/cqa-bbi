@@ -57,6 +57,9 @@
             data-testid="tm-default-model"
             @update:model-value="defaultDraft.model = $event ?? ''"
           >
+            <template v-if="defaultDraft.model.trim()" #prepend-inner>
+              <AIModelIcon :model="defaultDraft.model" :provider="defaultDraft.provider" :size="16" class="mr-1" />
+            </template>
             <template #subheader="{ props: subheaderProps }">
               <v-list-subheader>
                 <span class="d-inline-flex align-center ga-2">
@@ -64,6 +67,14 @@
                   <span>{{ subheaderTitle(subheaderProps) }}</span>
                 </span>
               </v-list-subheader>
+            </template>
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" :title="undefined">
+                <template #prepend>
+                  <AIModelIcon :model="comboboxItemModel(item)" :provider="defaultDraft.provider" :size="18" class="mr-3" />
+                </template>
+                <v-list-item-title>{{ comboboxItemTitle(item) }}</v-list-item-title>
+              </v-list-item>
             </template>
           </v-combobox>
         </v-col>
@@ -143,15 +154,30 @@
                 :hint="flowSelectionHint(role)"
                 class="mb-3"
               >
-                <template v-if="flowSelections[role]?.provider" #prepend-inner>
-                  <AIProviderIcon :provider="flowSelections[role]!.provider" :size="16" variant="mark" class="mr-1" />
+                <template v-if="flowSelections[role]?.provider || flowSelections[role]?.name" #prepend-inner>
+                  <span class="d-inline-flex align-center ga-1 mr-1">
+                    <AIProviderIcon v-if="flowSelections[role]?.provider" :provider="flowSelections[role]!.provider" :size="16" variant="mark" />
+                    <AIModelIcon
+                      v-if="flowSelections[role]?.name && (!flowSelections[role]?.provider || normalizeAIModelBrand(flowSelections[role]!.name, flowSelections[role]!.provider) !== normalizeAIProvider(flowSelections[role]!.provider))"
+                      :model="flowSelections[role]!.name"
+                      :provider="flowSelections[role]!.provider"
+                      :size="16"
+                    />
+                  </span>
                 </template>
                 <template #item="{ props: itemProps, item }">
                   <v-list-item v-bind="itemProps" :title="undefined">
-                    <template v-if="item.provider" #prepend>
-                      <AIProviderIcon :provider="item.provider" :size="18" variant="mark" class="mr-3" />
-                    </template>
-                    <v-list-item-title>{{ item.title }}</v-list-item-title>
+                    <v-list-item-title>
+                      <span class="d-inline-flex align-center ga-2">
+                        <AIModelIcon :model="item.name" :provider="item.provider" :size="16" />
+                        <span>{{ item.name }}</span>
+                        <template v-if="item.provider">
+                          <span class="text-medium-emphasis">·</span>
+                          <AIProviderIcon :provider="item.provider" :size="16" variant="mark" />
+                          <span class="text-medium-emphasis">{{ item.provider }}</span>
+                        </template>
+                      </span>
+                    </v-list-item-title>
                   </v-list-item>
                 </template>
               </v-autocomplete>
@@ -197,9 +223,17 @@
                 <td class="text-no-wrap">{{ a.runtime === 'native' ? $t('ag_runtime_native') : 'Langflow' }}</td>
                 <td>
                   <template v-if="a.runtime === 'native'">
-                    <span class="d-inline-flex align-center ga-2 text-body-2">
-                      <AIProviderIcon v-if="a.provider" :provider="a.provider" :size="16" variant="mark" />
-                      <span>{{ [a.provider, a.model].filter(Boolean).join(' / ') || '—' }}</span>
+                    <span class="d-inline-flex align-center flex-wrap ga-1 text-body-2">
+                      <span v-if="a.provider" class="d-inline-flex align-center ga-1">
+                        <AIProviderIcon :provider="a.provider" :size="16" variant="mark" />
+                        <span>{{ a.provider }}</span>
+                      </span>
+                      <span v-if="a.provider && a.model" class="text-medium-emphasis">{{ ' / ' }}</span>
+                      <span v-if="a.model" class="d-inline-flex align-center ga-1">
+                        <AIModelIcon :model="a.model" :provider="a.provider" :size="16" />
+                        <span>{{ a.model }}</span>
+                      </span>
+                      <span v-if="!a.provider && !a.model">—</span>
                     </span>
                   </template>
                   <template v-else>
@@ -283,6 +317,9 @@
                   clearable
                   @update:model-value="task.model = $event ?? ''"
                 >
+                  <template v-if="task.model.trim()" #prepend-inner>
+                    <AIModelIcon :model="task.model" :provider="task.provider" :size="16" class="mr-1" />
+                  </template>
                   <template #subheader="{ props: subheaderProps }">
                     <v-list-subheader>
                       <span class="d-inline-flex align-center ga-2">
@@ -290,6 +327,14 @@
                         <span>{{ subheaderTitle(subheaderProps) }}</span>
                       </span>
                     </v-list-subheader>
+                  </template>
+                  <template #item="{ props: itemProps, item }">
+                    <v-list-item v-bind="itemProps" :title="undefined">
+                      <template #prepend>
+                        <AIModelIcon :model="comboboxItemModel(item)" :provider="task.provider" :size="18" class="mr-3" />
+                      </template>
+                      <v-list-item-title>{{ comboboxItemTitle(item) }}</v-list-item-title>
+                    </v-list-item>
                   </template>
                 </v-combobox>
               </v-col>
@@ -317,7 +362,8 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import AIProviderIcon from '../AIProviderIcon.vue'
-import { normalizeAIProvider } from '../../utils/aiProvider'
+import AIModelIcon from '../AIModelIcon.vue'
+import { normalizeAIModelBrand, normalizeAIProvider } from '../../utils/aiProvider'
 import type { Agent } from './types'
 import {
   type AIProvider,
@@ -390,6 +436,22 @@ const defaultProviderItems = computed(() => providerOptions.map(option => ({
 
 function subheaderTitle(props: Record<string, unknown>) {
   return typeof props.title === 'string' ? props.title : ''
+}
+
+function comboboxItemModel(item: unknown): string {
+  if (typeof item === 'string') return item
+  if (!item || typeof item !== 'object') return ''
+  const record = item as { value?: unknown; title?: unknown; raw?: { value?: unknown; title?: unknown } }
+  const val = record.value ?? record.raw?.value ?? record.title ?? record.raw?.title
+  return typeof val === 'string' ? val : ''
+}
+
+function comboboxItemTitle(item: unknown): string {
+  if (typeof item === 'string') return item
+  if (!item || typeof item !== 'object') return ''
+  const record = item as { title?: unknown; value?: unknown; raw?: { title?: unknown; value?: unknown } }
+  const label = record.title ?? record.raw?.title ?? record.value ?? record.raw?.value
+  return typeof label === 'string' ? label : ''
 }
 
 function isKnownBrand(label?: string | null) {

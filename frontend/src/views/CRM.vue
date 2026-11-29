@@ -1281,8 +1281,17 @@
                 </v-col>
                 <v-col cols="auto" v-if="analysisModel">
                   <v-chip size="small" color="teal-darken-2" variant="tonal" class="font-weight-bold">
-                    <AIProviderIcon v-if="analysisProvider" :provider="analysisProvider" :size="15" variant="mark" class="mr-1" />
-                    <span>{{ [analysisProvider, analysisModel].filter(Boolean).join(' / ') }}</span>
+                    <span class="d-inline-flex align-center ga-1">
+                      <span v-if="analysisProvider" class="d-inline-flex align-center ga-1">
+                        <AIProviderIcon :provider="analysisProvider" :size="15" variant="mark" />
+                        <span>{{ analysisProvider }}</span>
+                      </span>
+                      <span v-if="analysisProvider && analysisModel">{{ ' / ' }}</span>
+                      <span v-if="analysisModel" class="d-inline-flex align-center ga-1">
+                        <AIModelIcon :model="analysisModel" :provider="analysisProvider" :size="15" />
+                        <span>{{ analysisModel }}</span>
+                      </span>
+                    </span>
                   </v-chip>
                 </v-col>
               </v-row>
@@ -1357,6 +1366,7 @@ import CampaignList from '../components/crm-campaigns/CampaignList.vue'
 import CampaignDashboard from '../components/crm-campaigns/CampaignDashboard.vue'
 import CRMOrderTracking from '../components/CRMOrderTracking.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
+import AIModelIcon from '../components/AIModelIcon.vue'
 import { findEndpointsMissingGroups, findEndpointsMissingBrands } from '../utils/erp-permission-validation'
 
 const route = useRoute()

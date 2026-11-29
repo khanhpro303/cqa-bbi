@@ -412,7 +412,17 @@
                   <div v-if="hasQcMetadata(latestQcSnapshot)" class="qc-snapshot-meta mb-2">
                     <span v-if="latestQcSnapshot.sourceMessageCount != null"><v-icon size="14">mdi-message-text-outline</v-icon> {{ latestQcSnapshot.sourceMessageCount }} tin nhắn</span>
                     <span v-if="latestQcSnapshot.sourceLastMessageAt"><v-icon size="14">mdi-clock-outline</v-icon> Dữ liệu đến {{ formatTime(latestQcSnapshot.sourceLastMessageAt) }}</span>
-                    <span v-if="qcModelLabel(latestQcSnapshot)"><AIProviderIcon :provider="latestQcSnapshot.aiProvider" :size="14" variant="mark" /> {{ qcModelLabel(latestQcSnapshot) }}</span>
+                    <span v-if="qcModelLabel(latestQcSnapshot)" class="d-inline-flex align-center ga-1">
+                      <span v-if="latestQcSnapshot.aiProvider" class="d-inline-flex align-center ga-1">
+                        <AIProviderIcon :provider="latestQcSnapshot.aiProvider" :size="14" variant="mark" />
+                        <span>{{ latestQcSnapshot.aiProvider }}</span>
+                      </span>
+                      <span v-if="latestQcSnapshot.aiProvider && latestQcSnapshot.aiModel">{{ ' · ' }}</span>
+                      <span v-if="latestQcSnapshot.aiModel" class="d-inline-flex align-center ga-1">
+                        <AIModelIcon :model="latestQcSnapshot.aiModel" :provider="latestQcSnapshot.aiProvider" :size="14" />
+                        <span>{{ latestQcSnapshot.aiModel }}</span>
+                      </span>
+                    </span>
                     <span v-if="latestQcSnapshot.transcriptSHA256" :title="latestQcSnapshot.transcriptSHA256"><v-icon size="14">mdi-fingerprint</v-icon> {{ shortHash(latestQcSnapshot.transcriptSHA256) }}</span>
                   </div>
                   <v-btn v-if="latestQcSnapshot.violations.length > 0" size="x-small" variant="text" color="primary" @click="toggleQcExpand(latestQcSnapshot.jobRunId)">
@@ -465,7 +475,17 @@
                         <div v-if="hasQcMetadata(snapshot)" class="qc-snapshot-meta mb-2">
                           <span v-if="snapshot.sourceMessageCount != null"><v-icon size="14">mdi-message-text-outline</v-icon> {{ snapshot.sourceMessageCount }} tin nhắn</span>
                           <span v-if="snapshot.sourceLastMessageAt"><v-icon size="14">mdi-clock-outline</v-icon> Dữ liệu đến {{ formatTime(snapshot.sourceLastMessageAt) }}</span>
-                          <span v-if="qcModelLabel(snapshot)"><AIProviderIcon :provider="snapshot.aiProvider" :size="14" variant="mark" /> {{ qcModelLabel(snapshot) }}</span>
+                          <span v-if="qcModelLabel(snapshot)" class="d-inline-flex align-center ga-1">
+                            <span v-if="snapshot.aiProvider" class="d-inline-flex align-center ga-1">
+                              <AIProviderIcon :provider="snapshot.aiProvider" :size="14" variant="mark" />
+                              <span>{{ snapshot.aiProvider }}</span>
+                            </span>
+                            <span v-if="snapshot.aiProvider && snapshot.aiModel">{{ ' · ' }}</span>
+                            <span v-if="snapshot.aiModel" class="d-inline-flex align-center ga-1">
+                              <AIModelIcon :model="snapshot.aiModel" :provider="snapshot.aiProvider" :size="14" />
+                              <span>{{ snapshot.aiModel }}</span>
+                            </span>
+                          </span>
                           <span v-if="snapshot.transcriptSHA256" :title="snapshot.transcriptSHA256"><v-icon size="14">mdi-fingerprint</v-icon> {{ shortHash(snapshot.transcriptSHA256) }}</span>
                         </div>
                         <v-btn v-if="snapshot.violations.length > 0" size="x-small" variant="text" color="primary" @click="toggleQcExpand(snapshot.jobRunId)">
@@ -558,6 +578,7 @@ import { buildQcTimeline, type QcSnapshot } from '../utils/qc-evaluation'
 import MessengerJourneyPanel from '../components/MessengerJourneyPanel.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
+import AIModelIcon from '../components/AIModelIcon.vue'
 
 const route = useRoute()
 const router = useRouter()

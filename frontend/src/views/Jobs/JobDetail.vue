@@ -134,9 +134,17 @@
         </v-col>
         <v-col cols="6" sm="3" v-if="job.job_type !== 'chatbot_toggle' && job.job_type !== 'erp_product_cache' && job.job_type !== 'erp_customer_cache'">
           <div class="text-caption text-grey">{{ $t('ai_model') }}</div>
-          <div class="d-inline-flex align-center ga-2 text-body-2">
-            <AIProviderIcon v-if="tenantAIProvider" :provider="tenantAIProvider" :size="16" variant="mark" />
-            <span>{{ [tenantAIProvider, tenantAIModel].filter(Boolean).join(' / ') || '—' }}</span>
+          <div class="d-inline-flex align-center flex-wrap ga-1 text-body-2">
+            <span v-if="tenantAIProvider" class="d-inline-flex align-center ga-1">
+              <AIProviderIcon :provider="tenantAIProvider" :size="16" variant="mark" />
+              <span>{{ tenantAIProvider }}</span>
+            </span>
+            <span v-if="tenantAIProvider && tenantAIModel" class="text-medium-emphasis">{{ ' / ' }}</span>
+            <span v-if="tenantAIModel" class="d-inline-flex align-center ga-1">
+              <AIModelIcon :model="tenantAIModel" :provider="tenantAIProvider" :size="16" />
+              <span>{{ tenantAIModel }}</span>
+            </span>
+            <span v-if="!tenantAIProvider && !tenantAIModel">—</span>
           </div>
         </v-col>
         <v-col cols="6" sm="3" v-else-if="job.job_type === 'erp_product_cache'">
@@ -1257,6 +1265,7 @@ import ExcludeParentsManageModal from '../../components/erp-exclusions/ExcludePa
 import ExcludeCustomersImportModal from '../../components/erp-exclusions/ExcludeCustomersImportModal.vue'
 import ExcludeCustomersManageModal from '../../components/erp-exclusions/ExcludeCustomersManageModal.vue'
 import AIProviderIcon from '../../components/AIProviderIcon.vue'
+import AIModelIcon from '../../components/AIModelIcon.vue'
 import NotificationProviderIcon from '../../components/settings/NotificationProviderIcon.vue'
 import { useNotificationRoutes } from '../../composables/useNotificationRoutes'
 import { resolveOutputBrand } from '../../utils/notificationProvider'

@@ -4,13 +4,14 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
+import AIModelIcon from '../components/AIModelIcon.vue'
 import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import TeamTestDialog from '../components/ai-agents/TeamTestDialog.vue'
 import ProductGroupingJob from '../components/ProductGroupingJob.vue'
 import { resetAIModelCatalog } from '../composables/aiModelCatalog'
 import { useAuthStore } from '../stores/auth'
-import { aiProviderMeta, normalizeAIProvider } from '../utils/aiProvider'
+import { aiModelMeta, aiProviderMeta, normalizeAIModelBrand, normalizeAIProvider } from '../utils/aiProvider'
 import AIAgents from '../views/AIAgents.vue'
 import CostLogs from '../views/CostLogs.vue'
 import Settings from '../views/Settings.vue'
@@ -55,6 +56,14 @@ const VListItemStub = defineComponent({
     slots.default?.(),
   ]),
 })
+const VTextFieldStub = defineComponent({
+  name: 'VTextField',
+  props: ['modelValue', 'label'],
+  setup: (_, { slots, attrs }) => () => h('div', { ...attrs, class: 'v-text-field-stub' }, [
+    slots['prepend-inner'] ? h('div', { class: 'v-text-field-prepend' }, slots['prepend-inner']()) : null,
+    slots.default?.(),
+  ]),
+})
 const VSelectStub = defineComponent({
   name: 'VSelect',
   props: ['modelValue', 'items', 'label', 'disabled', 'readonly'],
@@ -62,7 +71,10 @@ const VSelectStub = defineComponent({
     const items = (props.items || []).map((raw: any) => (
       typeof raw === 'string' ? { title: raw, value: raw } : raw
     ))
-    const selected = items.find((item: any) => item.value === props.modelValue)
+    const hasValue = props.modelValue !== null && props.modelValue !== undefined
+    const selected = hasValue
+      ? (items.find((item: any) => item.value === props.modelValue) ?? { title: String(props.modelValue), value: props.modelValue })
+      : null
     return h('div', { ...attrs, class: 'v-select-stub' }, [
       selected && slots.selection ? h('div', { class: 'v-select-selection' }, slots.selection({ item: selected })) : null,
       h('div', { class: 'v-select-items' }, items.map((item: any) => (
@@ -84,14 +96,18 @@ const VAutocompleteStub = defineComponent({
 const VComboboxStub = defineComponent({
   name: 'VCombobox',
   props: ['modelValue', 'items', 'label'],
-  setup: (props, { slots, attrs }) => () => h('div', { ...attrs, class: 'v-combobox-stub' }, (
-    (props.items || []).map((item: any) => {
+  setup: (props, { slots, attrs }) => () => h('div', { ...attrs, class: 'v-combobox-stub' }, [
+    slots['prepend-inner'] ? h('div', { class: 'v-combobox-prepend' }, slots['prepend-inner']()) : null,
+    h('div', { class: 'v-combobox-items' }, (props.items || []).map((item: any) => {
       if (item.type === 'subheader' && slots.subheader) {
         return h('div', { class: 'v-combobox-subheader' }, slots.subheader({ props: item }))
       }
+      if (slots.item) {
+        return h('div', { class: 'v-combobox-item' }, slots.item({ item, props: {} }))
+      }
       return h('div', { class: 'v-combobox-item' }, item.title)
-    })
-  )),
+    })),
+  ]),
 })
 
 const commonStubs = {
@@ -130,7 +146,7 @@ const commonStubs = {
   VTable: { template: '<table><slot /></table>' },
   VTabs: PassThrough,
   VTextarea: PassThrough,
-  VTextField: PassThrough,
+  VTextField: VTextFieldStub,
   VTooltip: PassThrough,
 }
 
@@ -192,6 +208,49 @@ describe('AI provider brand logos', () => {
     })
     expect(fallback.find('img').exists()).toBe(false)
     expect(fallback.get('.v-icon-stub').text()).toBe('mdi-robot-outline')
+  })
+
+  it('infers model family brands and renders plain AIModelIcon marks without badge wrappers', () => {
+    expect(normalizeAIModelBrand('gpt-5.4', 'openai')).toBe('openai')
+    expect(normalizeAIModelBrand('cx/gpt-5.6-luna', '9router')).toBe('openai')
+    expect(normalizeAIModelBrand('gemini-4-hydrogen', '9router')).toBe('gemini')
+    expect(normalizeAIModelBrand('anthropic/claude-sonnet-4-6', 'openrouter')).toBe('claude')
+    expect(normalizeAIModelBrand('meta-llama/llama-3.3-70b', 'openrouter')).toBe('meta')
+    expect(normalizeAIModelBrand('deepseek/deepseek-chat', 'openrouter')).toBe('deepseek')
+    expect(normalizeAIModelBrand('qwen/qwen-2.5-72b', 'openrouter')).toBe('qwen')
+    expect(normalizeAIModelBrand('mistralai/mixtral-8x22b', 'openrouter')).toBe('mistral')
+    expect(normalizeAIModelBrand('x-ai/grok-3', 'openrouter')).toBe('grok')
+    expect(normalizeAIModelBrand('z-ai/glm-4.5', 'openrouter')).toBe('glm')
+    expect(normalizeAIModelBrand('custom-model', 'claude')).toBe('claude')
+    expect(normalizeAIModelBrand('custom-model', '9router')).toBe('other')
+    expect(aiModelMeta('custom-model', '9router').icon).toBe('mdi-creation-outline')
+
+    const expectedModels: Array<[string, string, string]> = [
+      ['gpt-5.4', 'openai', '/assets/brand/openai-logo.svg'],
+      ['claude-sonnet-4-6', 'claude', '/assets/brand/claude-logo.svg'],
+      ['gemini-4-hydrogen', '9router', '/assets/brand/gemini-logo.svg'],
+      ['meta/llama:free', 'openrouter', '/assets/brand/meta-mark.svg'],
+      ['deepseek/deepseek-r1', 'openrouter', '/assets/brand/deepseek-logo.svg'],
+      ['qwen/qwq-32b', 'openrouter', '/assets/brand/qwen-logo.svg'],
+      ['mistral/codestral-latest', 'openrouter', '/assets/brand/mistral-logo.svg'],
+      ['x-ai/grok-3-mini', 'openrouter', '/assets/brand/grok-logo.svg'],
+      ['z-ai/glm-4.5-air', 'openrouter', '/assets/brand/zhipu-logo.svg'],
+    ]
+    for (const [model, provider, src] of expectedModels) {
+      const wrapper = mount(AIModelIcon, {
+        props: { model, provider, size: 16 },
+        global: { stubs: { VAvatar: VAvatarStub, VIcon: VIconStub } },
+      })
+      expect(wrapper.find('.ai-provider-badge').exists()).toBe(false)
+      expect(wrapper.get('img').attributes('src')).toBe(src)
+    }
+
+    const fallbackModel = mount(AIModelIcon, {
+      props: { model: 'unlisted-custom', provider: '9router', size: 16 },
+      global: { stubs: { VAvatar: VAvatarStub, VIcon: VIconStub } },
+    })
+    expect(fallbackModel.find('img').exists()).toBe(false)
+    expect(fallbackModel.get('.v-icon-stub').text()).toBe('mdi-creation-outline')
   })
 
   it('renders provider logos in Settings > AI configuration panels and catalogs table', async () => {
@@ -261,6 +320,10 @@ describe('AI provider brand logos', () => {
       '/assets/brand/9router-logo.svg',
     ])
 
+    // Unselected filter stays empty (never renders the fallback robot icon).
+    expect(wrapper.find('.v-select-selection').exists()).toBe(false)
+    expect(wrapper.find('.v-select-stub .v-icon-stub').exists()).toBe(false)
+
     const rowImgs = wrapper.findAll('tbody .v-chip-stub img').map(img => img.attributes('src'))
     expect(rowImgs).toEqual([
       '/assets/brand/9router-logo.svg',
@@ -270,6 +333,17 @@ describe('AI provider brand logos', () => {
       '/assets/brand/openrouter-logo.svg',
     ])
     expect(wrapper.find('tbody .v-chip-stub .v-icon-stub').text()).toBe('mdi-robot-outline')
+
+    const modelCellImgs = wrapper.findAll('tbody td:nth-child(3) img').map(img => img.attributes('src'))
+    expect(modelCellImgs).toEqual([
+      '/assets/brand/openai-logo.svg',
+      '/assets/brand/claude-logo.svg',
+      '/assets/brand/openai-logo.svg',
+      '/assets/brand/gemini-logo.svg',
+      '/assets/brand/meta-mark.svg',
+    ])
+    expect(wrapper.findAll('tbody td:nth-child(3) .v-chip-stub')).toHaveLength(0)
+    expect(wrapper.find('tbody td:nth-child(3) .v-icon-stub').text()).toBe('mdi-creation-outline')
   })
 
   it('renders provider logos across TaskModelsPanel dropdowns, flow selectors, subheaders, and native agent rows', async () => {
@@ -322,7 +396,7 @@ describe('AI provider brand logos', () => {
                 managed: true,
                 options: [
                   { name: 'gpt-5.4', provider: 'OpenAI' },
-                  { name: 'claude-sonnet-4-6', provider: 'Anthropic' },
+                  { name: 'gemini-4-hydrogen', provider: '9router' },
                 ],
               },
             },
@@ -353,7 +427,13 @@ describe('AI provider brand logos', () => {
 
     expect(wrapper.get('[data-testid="tm-default-provider"] .v-select-selection img').attributes('src')).toBe('/assets/brand/9router-logo.svg')
     expect(wrapper.findAll('[data-testid="tm-default-provider"] .v-select-items img')).toHaveLength(5)
+    expect(wrapper.get('[data-testid="tm-default-model"] .v-combobox-prepend img').attributes('src')).toBe('/assets/brand/openai-logo.svg')
     expect(wrapper.findAll('[data-testid="tm-default-model"] .v-combobox-subheader img').map(img => img.attributes('src'))).toEqual([
+      '/assets/brand/openai-logo.svg',
+      '/assets/brand/gemini-logo.svg',
+      '/assets/brand/claude-logo.svg',
+    ])
+    expect(wrapper.findAll('[data-testid="tm-default-model"] .v-combobox-item img').map(img => img.attributes('src'))).toEqual([
       '/assets/brand/openai-logo.svg',
       '/assets/brand/gemini-logo.svg',
       '/assets/brand/claude-logo.svg',
@@ -361,14 +441,19 @@ describe('AI provider brand logos', () => {
     expect(wrapper.get('[data-testid="ai-flow-internal"] .v-autocomplete-prepend img').attributes('src')).toBe('/assets/brand/openai-logo.svg')
     expect(wrapper.findAll('[data-testid="ai-flow-internal"] .v-autocomplete-items img').map(img => img.attributes('src'))).toEqual([
       '/assets/brand/openai-logo.svg',
-      '/assets/brand/claude-logo.svg',
+      '/assets/brand/openai-logo.svg',
+      '/assets/brand/gemini-logo.svg',
+      '/assets/brand/9router-logo.svg',
     ])
-    expect(wrapper.get('[data-testid="tm-agent-cong-no"] img').attributes('src')).toBe('/assets/brand/9router-logo.svg')
+    expect(wrapper.findAll('[data-testid="tm-agent-cong-no"] img').map(img => img.attributes('src'))).toEqual([
+      '/assets/brand/9router-logo.svg',
+      '/assets/brand/openai-logo.svg',
+    ])
     expect(wrapper.get('[data-testid="ai-task-qc"] .v-select-selection img').attributes('src')).toBe('/assets/brand/openai-logo.svg')
     expect(wrapper.find('[data-testid="ai-task-intent"] .v-select-selection img').exists()).toBe(false)
   })
 
-  it('renders provider logos in AgentEditorDialog, AIAgents, TeamTestDialog, and ProductGroupingJob', async () => {
+  it('renders provider and model icons in AgentEditorDialog, AIAgents, TeamTestDialog, and ProductGroupingJob', async () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     useAuthStore().tenantPerms = { role: 'owner', permissions: { jobs: 'rwd', messages: 'r', settings: 'r' } }
@@ -389,8 +474,10 @@ describe('AI provider brand logos', () => {
     })
     ;(editor.vm as any).draft.runtime = 'native'
     ;(editor.vm as any).draft.provider = 'claude'
+    ;(editor.vm as any).draft.model = 'claude-sonnet-4-6'
     await flushPromises()
     expect(editor.get('.v-select-selection img').attributes('src')).toBe('/assets/brand/claude-logo.svg')
+    expect(editor.get('.v-text-field-prepend img').attributes('src')).toBe('/assets/brand/claude-logo.svg')
     expect(editor.findAll('.v-select-items img').map(img => img.attributes('src'))).toEqual([
       '/assets/brand/openai-logo.svg',
       '/assets/brand/claude-logo.svg',
@@ -438,7 +525,10 @@ describe('AI provider brand logos', () => {
       },
     })
     await flushPromises()
-    expect(agentsPage.get('[data-testid="agent-row-nat"] img').attributes('src')).toBe('/assets/brand/gemini-logo.svg')
+    expect(agentsPage.findAll('[data-testid="agent-row-nat"] img').map(img => img.attributes('src'))).toEqual([
+      '/assets/brand/gemini-logo.svg',
+      '/assets/brand/gemini-logo.svg',
+    ])
 
     const testDialog = mount(TeamTestDialog, {
       props: { modelValue: true, tenantId: 'tenant-1', team: null, canStaff: false },
@@ -452,10 +542,13 @@ describe('AI provider brand logos', () => {
       reason: 'team_default',
       candidates: [],
       reply: 'Xin chào',
-      usage: { provider: 'openai', model: 'gpt-5-mini', input_tokens: 10, output_tokens: 5, estimated: false, cost_usd: 0.001 },
+      usage: { provider: '9router', model: 'gemini-4-hydrogen', input_tokens: 10, output_tokens: 5, estimated: false, cost_usd: 0.001 },
     }
     await flushPromises()
-    expect(testDialog.get('[data-testid="test-result"] img').attributes('src')).toBe('/assets/brand/openai-logo.svg')
+    expect(testDialog.findAll('[data-testid="test-result"] img').map(img => img.attributes('src'))).toEqual([
+      '/assets/brand/9router-logo.svg',
+      '/assets/brand/gemini-logo.svg',
+    ])
 
     const grouping = mount(ProductGroupingJob, {
       props: {
@@ -469,6 +562,9 @@ describe('AI provider brand logos', () => {
       },
     })
     await flushPromises()
-    expect(grouping.get('img').attributes('src')).toBe('/assets/brand/openrouter-logo.svg')
+    expect(grouping.findAll('img').map(img => img.attributes('src'))).toEqual([
+      '/assets/brand/openrouter-logo.svg',
+      '/assets/brand/meta-mark.svg',
+    ])
   })
 })

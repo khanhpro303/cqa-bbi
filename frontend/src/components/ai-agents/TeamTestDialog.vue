@@ -66,8 +66,16 @@
             <v-divider class="my-3" />
             <div class="reply-text text-body-2" data-testid="test-reply-text">{{ result.reply || $t('ag_test_empty_reply') }}</div>
             <div v-if="result.usage" class="d-flex align-center flex-wrap ga-1 text-caption text-medium-emphasis mt-2">
-              <AIProviderIcon v-if="result.usage.provider" :provider="result.usage.provider" :size="14" variant="mark" />
-              <span>{{ result.usage.model || result.runtime }} · {{ result.usage.input_tokens + result.usage.output_tokens }} tokens{{ result.usage.estimated ? ` (${$t('ag_test_estimated')})` : '' }} · ${{ result.usage.cost_usd.toFixed(4) }}</span>
+              <span v-if="result.usage.provider" class="d-inline-flex align-center ga-1">
+                <AIProviderIcon :provider="result.usage.provider" :size="14" variant="mark" />
+                <span>{{ result.usage.provider }}</span>
+              </span>
+              <span v-if="result.usage.provider && (result.usage.model || result.runtime)">{{ ' / ' }}</span>
+              <span class="d-inline-flex align-center ga-1">
+                <AIModelIcon v-if="result.usage.model" :model="result.usage.model" :provider="result.usage.provider" :size="14" />
+                <span>{{ result.usage.model || result.runtime }}</span>
+              </span>
+              <span>{{ ' · ' }}{{ result.usage.input_tokens + result.usage.output_tokens }} tokens{{ result.usage.estimated ? ` (${$t('ag_test_estimated')})` : '' }} · ${{ result.usage.cost_usd.toFixed(4) }}</span>
             </div>
           </template>
         </v-card>
@@ -81,6 +89,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import AIProviderIcon from '../AIProviderIcon.vue'
+import AIModelIcon from '../AIModelIcon.vue'
 import type { Team } from './types'
 
 interface Brief { id: string, key: string, name: string }
