@@ -7,10 +7,13 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/robfig/cron/v3"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/recommend"
 )
 
@@ -137,4 +140,54 @@ func TestRecommendations(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, body)
+}
+
+const defaultRecommendCron = "30 1 * * *"
+
+// SaveRecommendSchedule turns the nightly refresh job on or off and sets its
+// time. The page keeps one job of type product_recommendations per tenant;
+// it also shows on the Jobs page.
+func SaveRecommendSchedule(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
+	var req struct {
+		Enabled bool   `json:"enabled"`
+		Cron    string `json:"cron"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_body"})
+		return
+	}
+	expr := strings.TrimSpace(req.Cron)
+	if expr == "" {
+		expr = defaultRecommendCron
+	}
+	if _, err := cron.ParseStandard(expr); err != nil || len(strings.Fields(expr)) != 5 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_cron", "message": "Lịch chạy cần đúng 5 trường cron, ví dụ 30 1 * * *."})
+		return
+	}
+	now := time.Now()
+	var job models.Job
+	err := db.DB.Where("tenant_id = ? AND job_type = ?", tenantID, recommend.JobType).Order("created_at").First(&job).Error
+	if err != nil {
+		job = models.Job{
+			ID: pkg.NewUUID(), TenantID: tenantID, Name: "Gợi ý sản phẩm: làm mới hằng đêm", JobType: recommend.JobType,
+			Description:     "Đồng bộ vector sản phẩm, lịch sử nhập hàng 24 tháng và vector khẩu vị của từng khách.",
+			InputChannelIDs: "[]", RulesConfig: "[]", Outputs: "[]", OutputSchedule: "instant",
+			ScheduleType: "cron", ScheduleCron: expr, IsActive: req.Enabled, NotifyOnError: false,
+			CreatedAt: now, UpdatedAt: now,
+		}
+		if err := db.DB.Create(&job).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "save_failed"})
+			return
+		}
+		// GORM skips a false bool that has a column default on insert.
+		db.DB.Model(&job).Update("is_active", req.Enabled)
+	} else {
+		db.DB.Model(&job).Updates(map[string]interface{}{"schedule_type": "cron", "schedule_cron": expr, "is_active": req.Enabled, "updated_at": now})
+	}
+	if sched := engine.GetDefaultScheduler(); sched != nil {
+		sched.ReloadJobs()
+	}
+	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "recommend.schedule.updated", "job", job.ID, "Lịch làm mới gợi ý sản phẩm: "+expr, "", c.ClientIP())
+	c.JSON(http.StatusOK, gin.H{"job_id": job.ID, "enabled": req.Enabled, "cron": expr})
 }

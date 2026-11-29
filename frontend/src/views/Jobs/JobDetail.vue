@@ -14,7 +14,7 @@
         </v-tooltip>
         <v-btn v-else variant="outlined" prepend-icon="mdi-pencil" size="small" :to="`/${tenantId}/jobs/${jobId}/edit`" class="ml-2">{{ $t('edit') }}</v-btn>
 
-        <template v-if="job?.job_type !== 'chatbot_toggle' && job?.job_type !== 'erp_product_cache' && job?.job_type !== 'erp_customer_cache' && job?.job_type !== 'ops_daily_report'">
+        <template v-if="job?.job_type !== 'chatbot_toggle' && job?.job_type !== 'erp_product_cache' && job?.job_type !== 'erp_customer_cache' && job?.job_type !== 'ops_daily_report' && job?.job_type !== 'product_recommendations'">
           <v-tooltip v-if="!mdAndUp" text="Chạy thử" location="bottom">
             <template #activator="{ props }">
               <v-btn v-bind="props" variant="outlined" color="primary" icon="mdi-test-tube" size="small" :loading="isJobRunning" :disabled="isJobRunning" @click="testRun" />
@@ -129,7 +129,7 @@
         <v-col cols="6" sm="3">
           <div class="text-caption text-grey">{{ $t('job_type') }}</div>
           <v-chip size="small" :color="job.job_type === 'qc_analysis' ? 'primary' : job.job_type === 'classification' ? 'secondary' : (job.job_type === 'erp_product_cache' || job.job_type === 'erp_customer_cache' ? 'info' : 'warning')" variant="tonal">
-            {{ job.job_type === 'ops_daily_report' ? 'Báo cáo vận hành' : job.job_type === 'qc_analysis' ? $t('job_qc') : job.job_type === 'classification' ? $t('job_classification') : (job.job_type === 'erp_product_cache' ? $t('job_erp_product_cache') : (job.job_type === 'erp_customer_cache' ? $t('job_erp_customer_cache') : $t('job_chatbot_toggle'))) }}
+            {{ job.job_type === 'product_recommendations' ? 'Gợi ý sản phẩm' : job.job_type === 'ops_daily_report' ? 'Báo cáo vận hành' : job.job_type === 'qc_analysis' ? $t('job_qc') : job.job_type === 'classification' ? $t('job_classification') : (job.job_type === 'erp_product_cache' ? $t('job_erp_product_cache') : (job.job_type === 'erp_customer_cache' ? $t('job_erp_customer_cache') : $t('job_chatbot_toggle'))) }}
           </v-chip>
         </v-col>
         <v-col cols="6" sm="3" v-if="job.job_type !== 'chatbot_toggle' && job.job_type !== 'erp_product_cache' && job.job_type !== 'erp_customer_cache'">

@@ -51,8 +51,8 @@ var toolCatalog = []ToolInfo{
 	{Name: "draft_order_cancel", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
 	{Name: "search_knowledge", Group: ToolGroupKnowledge, Tiers: bothTiers},
 	{Name: "complaint_record", Group: ToolGroupComplaints, Tiers: bothTiers, Writes: true},
-	{Name: ToolRecommendProducts, Group: ToolGroupProducts, Tiers: bothTiers},
-	{Name: ToolPurchaseHistory, Group: ToolGroupOrders, Tiers: bothTiers},
+	{Name: "recommend_products", Group: ToolGroupProducts, Tiers: bothTiers},
+	{Name: "customer_purchase_history", Group: ToolGroupOrders, Tiers: bothTiers},
 }
 
 // Tool names the prompt composer and the worker look for.

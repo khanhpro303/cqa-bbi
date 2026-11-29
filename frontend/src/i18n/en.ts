@@ -1306,6 +1306,7 @@ export default {
   cc_actor_bot: "Bot",
   cc_actor_summary: "Session summary",
   nav_knowledge: "Chatbot documents",
+  nav_recommendations: "Product suggestions",
   kb_page_desc: "Manage policies, guides, and other documents the chatbot uses to answer questions.",
   kb_section_documents: "General documents",
   kb_section_products: "Products",

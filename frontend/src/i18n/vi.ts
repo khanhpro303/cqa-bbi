@@ -1306,6 +1306,7 @@ export default {
   cc_actor_bot: "Bot",
   cc_actor_summary: "Tóm tắt phiên",
   nav_knowledge: "Tài liệu chatbot",
+  nav_recommendations: "Gợi ý sản phẩm",
   kb_page_desc: "Quản lý chính sách, hướng dẫn và các tài liệu chatbot dùng để trả lời.",
   kb_section_documents: "Tài liệu chung",
   kb_section_products: "Sản phẩm",
