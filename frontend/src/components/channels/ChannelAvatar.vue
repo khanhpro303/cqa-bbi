@@ -14,9 +14,9 @@
     />
   </v-avatar>
 
-  <!-- Personal Zalo renders the linked account's avatar when valid, falling back to an icon -->
+  <!-- Linked accounts render their avatar when valid, falling back to the channel icon -->
   <v-avatar
-    v-else-if="canRenderPersonalAvatar"
+    v-else-if="canRenderChannelAvatar"
     :size="size"
     v-bind="$attrs"
   >
@@ -30,7 +30,7 @@
     >
       <template #placeholder>
         <v-icon :color="placeholderIconColor" :size="placeholderIconSize">
-          mdi-cellphone-link
+          {{ bareIconName }}
         </v-icon>
       </template>
     </v-img>
@@ -92,8 +92,8 @@ const isZaloOa = computed(() => isZaloOaChannel(props.channelType))
 const resolvedAvatarUrl = computed(() => normalizeAvatarUrl(props.avatarUrl))
 const failureKey = computed(() => avatarFailureKey(props.channelId, resolvedAvatarUrl.value))
 
-const canRenderPersonalAvatar = computed(() => {
-  if (props.channelType !== 'personal_zalo_import') return false
+const canRenderChannelAvatar = computed(() => {
+  if (props.channelType !== 'personal_zalo_import' && props.channelType !== 'facebook') return false
   if (!resolvedAvatarUrl.value || !isSupportedAvatarUrl(resolvedAvatarUrl.value)) return false
   return !failedAvatarKeys.value[failureKey.value]
 })
@@ -107,6 +107,7 @@ const altText = computed(() => {
   if (props.name) return props.name
   if (isZaloOa.value) return 'Zalo OA'
   if (props.channelType === 'personal_zalo_import') return 'Zalo cá nhân'
+  if (props.channelType === 'facebook') return 'Messenger'
   return props.channelType
 })
 
@@ -117,7 +118,7 @@ const numericSize = computed(() => {
 
 const badgeIconSize = computed(() => Math.max(14, Math.round(numericSize.value / 2)))
 const placeholderIconSize = computed(() => (props.variant === 'bare' ? props.size : badgeIconSize.value))
-const placeholderIconColor = computed(() => (props.variant === 'bare' ? 'teal' : 'teal'))
+const placeholderIconColor = computed(() => bareIconColor.value)
 
 const bareIconName = computed(() => {
   if (props.channelType === 'facebook') return 'mdi-facebook-messenger'
