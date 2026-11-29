@@ -134,8 +134,10 @@
               <v-chip v-if="team.is_default" size="x-small" color="primary" variant="tonal">{{ $t('ag_team_default_badge') }}</v-chip>
               <v-chip v-if="!team.is_active" size="x-small" color="grey" variant="tonal">{{ $t('ag_inactive') }}</v-chip>
               <v-spacer />
-              <v-btn v-if="canEdit && team.members.length" size="small" variant="text" prepend-icon="mdi-play-circle-outline" :data-testid="`team-test-${team.id}`" @click="openTest(team)">{{ $t('ag_test_open') }}</v-btn>
-              <v-btn size="small" variant="text" :prepend-icon="canEdit ? 'mdi-pencil' : 'mdi-eye-outline'" @click="openTeam(team)">{{ canEdit ? $t('edit') : $t('ag_view') }}</v-btn>
+              <div class="d-flex align-center ga-2">
+                <v-btn v-if="canEdit && team.members.length" size="small" variant="tonal" color="primary" prepend-icon="mdi-play-circle-outline" :data-testid="`team-test-${team.id}`" @click="openTest(team)">{{ $t('ag_test_open') }}</v-btn>
+                <v-btn size="small" variant="outlined" :prepend-icon="canEdit ? 'mdi-pencil' : 'mdi-eye-outline'" @click="openTeam(team)">{{ canEdit ? $t('edit') : $t('ag_view') }}</v-btn>
+              </div>
             </div>
             <div class="text-caption text-medium-emphasis persona-preview mb-3">
               {{ team.persona_prompt ? team.persona_prompt : $t('ag_team_no_persona') }}
