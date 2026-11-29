@@ -55,7 +55,8 @@ func (CustomerPurchase) TableName() string { return "customer_purchases" }
 // the recommender) plus the product groups they buy most, rebuilt nightly.
 type CustomerTasteProfile struct {
 	TenantID     string `gorm:"type:char(36);primaryKey" json:"tenant_id"`
-	CustomerCode string `gorm:"type:varchar(100);primaryKey" json:"customer_code"`
+	// Binary collation, like customer_purchases: codes match exactly.
+	CustomerCode string `gorm:"type:varchar(100) COLLATE utf8mb4_bin;primaryKey" json:"customer_code"`
 	// RunID is the purchases run the profile was built from; a refresh
 	// deletes profiles of other runs when it publishes.
 	RunID       string     `gorm:"type:char(36);not null;default:''" json:"run_id"`

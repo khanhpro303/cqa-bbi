@@ -35,7 +35,7 @@ func GetRecommendSettings(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	var allowed []string
 	if cfg, err := config.Load(); err == nil {
-		allowed = recommend.AllowedSalesTenants(tenantID, cfg.RecommendSalesTenants)
+		allowed, _ = recommend.AllowedSalesTenants(tenantID, cfg.RecommendSalesTenants)
 	}
 	c.JSON(http.StatusOK, gin.H{"settings": recommend.LoadSettings(tenantID), "defaults": recommend.DefaultSettings(), "sales_tenant": recommend.LoadSalesTenant(tenantID), "sales_tenants_allowed": allowed})
 }
@@ -56,7 +56,12 @@ func SaveRecommendSalesSource(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "config"})
 		return
 	}
-	if err := recommend.SaveSalesTenant(tenantID, req.SalesTenant, recommend.AllowedSalesTenants(tenantID, cfg.RecommendSalesTenants)); err != nil {
+	allowed, err := recommend.AllowedSalesTenants(tenantID, cfg.RecommendSalesTenants)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_failed"})
+		return
+	}
+	if err := recommend.SaveSalesTenant(tenantID, req.SalesTenant, allowed); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_sales_tenant", "message": err.Error()})
 		return
 	}

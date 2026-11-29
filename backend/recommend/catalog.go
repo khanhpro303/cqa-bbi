@@ -24,6 +24,9 @@ type Variant struct {
 	Price  float64
 	// New: the SKU is in the "Mới" (first 1-6 months) lifecycle bucket.
 	New bool
+	// vector is the SKU's unit vector, kept only on lines whose variants
+	// differ in group or brand (where a product scope can split the line).
+	vector []float32
 }
 
 // LineCopy is an ERP "_DK" copy of a line's SKU: never offered, but its stock
@@ -31,6 +34,8 @@ type Variant struct {
 type LineCopy struct {
 	SKU    string
 	Parent string
+	Groups string // the copy's own raw groups and brand, for scope checks
+	Brand  string
 }
 
 // Line is a product line (web name, or parent code when the SKU has none):
@@ -50,9 +55,9 @@ type Line struct {
 	New bool
 	// Copies are the line's "_DK" copy SKUs.
 	Copies []LineCopy
-	// parentVectors are per-parent mean vectors, kept only for lines with
-	// several parents so a caller limited to some of them gets their vector.
-	parentVectors map[string][]float32
+	// mixed: variants differ in group or brand, so they carry their own
+	// vectors for scoped views.
+	mixed bool
 }
 
 // scoped returns the line as a caller limited to allowed variants sees it:
@@ -79,7 +84,7 @@ func (l *Line) scoped(allowed func(Variant) bool) *Line {
 		if v.New {
 			out.New = true
 		}
-		if p := strings.TrimSpace(v.Parent); p != "" && !contains(out.Parents, p) {
+		if p := strings.TrimSpace(v.Parent); p != "" && !containsFold(out.Parents, p) {
 			out.Parents = append(out.Parents, p)
 		}
 		for _, g := range SplitGroups(v.Groups) {
@@ -100,13 +105,13 @@ func (l *Line) scoped(allowed func(Variant) bool) *Line {
 		}
 	}
 	sort.Strings(out.Parents)
-	// Vector and stock come from the kept parents only.
-	if l.parentVectors == nil {
+	// Vector and stock come from the kept variants only.
+	if !l.mixed {
 		out.Vector = l.Vector
 	} else {
 		var acc accumulator
-		for _, p := range out.Parents {
-			acc.add(l.parentVectors[strings.ToUpper(p)], 1)
+		for _, v := range kept {
+			acc.add(v.vector, 1)
 		}
 		out.Vector = acc.mean()
 	}
@@ -199,7 +204,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 	c.Dims = dominantDims(rows, vectors)
 	var copies []models.CachedProduct
 	acc := map[string]*accumulator{}
-	parentAcc := map[string]map[string]*accumulator{}
+	excludedParents := map[string]bool{}
 	for _, r := range rows {
 		if strings.TrimSpace(r.MA) == "" {
 			continue
@@ -209,6 +214,9 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 			continue
 		}
 		if isExcluded(r.LIST_TEN_NHOM_VTHH) {
+			if p := strings.TrimSpace(r.MA_CHA); p != "" {
+				excludedParents[strings.ToUpper(p)] = true
+			}
 			continue
 		}
 		key := lineKeyOf(r.TEN_DONG_BO_WEB, r.MA_CHA, r.MA)
@@ -220,7 +228,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 			acc[key] = &accumulator{}
 		}
 		parent := strings.TrimSpace(r.MA_CHA)
-		if parent != "" && !contains(line.Parents, parent) {
+		if parent != "" && !containsFold(line.Parents, parent) {
 			line.Parents = append(line.Parents, parent)
 		}
 		for _, g := range SplitGroups(r.LIST_TEN_NHOM_VTHH) {
@@ -251,13 +259,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 		if v := vectors[strings.TrimSpace(r.MA)]; len(v) > 0 && len(v) == c.Dims {
 			unit := normalize(v)
 			acc[key].add(unit, 1)
-			if parentAcc[key] == nil {
-				parentAcc[key] = map[string]*accumulator{}
-			}
-			if parentAcc[key][parent] == nil {
-				parentAcc[key][parent] = &accumulator{}
-			}
-			parentAcc[key][parent].add(unit, 1)
+			line.Variants[len(line.Variants)-1].vector = unit
 		}
 	}
 	// "_DK" copies hold stock of the real line and appear in sales history.
@@ -268,17 +270,22 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 			continue
 		}
 		real := engine.RealParentOf(r.MA_CHA)
-		key := c.parentLine[strings.ToUpper(real)]
-		if key == "" {
-			if k := strings.TrimSpace(r.TEN_DONG_BO_WEB); k != "" && c.byKey[k] != nil {
-				key = k
+		var key string
+		if real != "" {
+			// Only through its real parent: a copy of an excluded or unknown
+			// parent must not join another line by sharing its web name.
+			if excludedParents[strings.ToUpper(real)] {
+				continue
 			}
+			key = c.parentLine[strings.ToUpper(real)]
+		} else if k := strings.TrimSpace(r.TEN_DONG_BO_WEB); k != "" && c.byKey[k] != nil {
+			key = k
 		}
 		if key == "" {
 			continue
 		}
 		c.skuLine[strings.ToUpper(strings.TrimSpace(r.MA))] = key
-		c.byKey[key].Copies = append(c.byKey[key].Copies, LineCopy{SKU: strings.TrimSpace(r.MA), Parent: real})
+		c.byKey[key].Copies = append(c.byKey[key].Copies, LineCopy{SKU: strings.TrimSpace(r.MA), Parent: real, Groups: r.LIST_TEN_NHOM_VTHH, Brand: r.NHAN_HIEU_NAME})
 		if p := strings.TrimSpace(r.MA_CHA); p != "" {
 			c.parentLine[strings.ToUpper(p)] = key
 		}
@@ -288,16 +295,28 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 		if c.Dims > 0 && len(l.Vector) != c.Dims {
 			l.Vector = nil
 		}
-		if len(l.Parents) > 1 && l.Vector != nil {
-			l.parentVectors = map[string][]float32{}
-			for p, a := range parentAcc[l.Key] {
-				l.parentVectors[strings.ToUpper(p)] = a.mean()
+		l.mixed = mixedScope(l.Variants)
+		if !l.mixed || l.Vector == nil {
+			for i := range l.Variants {
+				l.Variants[i].vector = nil // not needed: every scope keeps all or none
 			}
 		}
 		sort.Strings(l.Parents)
 	}
 	sort.Slice(c.Lines, func(i, j int) bool { return c.Lines[i].Key < c.Lines[j].Key })
 	return c
+}
+
+// mixedScope reports whether a product scope (groups, brand, parent) could
+// keep some variants of the line and drop others.
+func mixedScope(vs []Variant) bool {
+	same := func(a, b string) bool { return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b)) }
+	for _, v := range vs[1:] {
+		if !same(v.Groups, vs[0].Groups) || !same(v.Brand, vs[0].Brand) || !same(v.Parent, vs[0].Parent) {
+			return true
+		}
+	}
+	return false
 }
 
 // dominantDims is the vector length most of the catalog's SKUs have: after a

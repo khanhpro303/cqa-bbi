@@ -102,19 +102,23 @@ func SaveSalesTenant(tenantID, code string, allowed []string) error {
 // AllowedSalesTenants reads the server allow-list RECOMMEND_SALES_TENANTS
 // for one tenant. Entries are "<tenant id>:code" (only that tenant) or a bare
 // "code", which counts only while the server hosts a single tenant.
-func AllowedSalesTenants(tenantID, raw string) []string {
-	return allowedSalesTenants(tenantID, raw, singleTenantServer())
+func AllowedSalesTenants(tenantID, raw string) ([]string, error) {
+	single, err := singleTenantServer()
+	if err != nil {
+		return nil, err
+	}
+	return allowedSalesTenants(tenantID, raw, single), nil
 }
 
 // singleTenantServer: bare codes in the allow-list only apply when the
 // server hosts one tenant; on a shared server each entry must name its
 // tenant.
-func singleTenantServer() bool {
+func singleTenantServer() (bool, error) {
 	var n int64
 	if err := db.DB.Model(&models.Tenant{}).Count(&n).Error; err != nil {
-		return false
+		return false, err
 	}
-	return n <= 1
+	return n <= 1, nil
 }
 
 func allowedSalesTenants(tenantID, raw string, bareOK bool) []string {
@@ -369,9 +373,15 @@ func activeRunLocked(ctx context.Context, gdb *gorm.DB, tenantID string) (Active
 	return a, err
 }
 
+// purgeTimeout bounds one cleanup so a stuck MySQL cannot hold the
+// tenant's refresh lock forever.
+const purgeTimeout = 5 * time.Minute
+
 // purgeRuns deletes purchases rows of the tenant matching cond, in chunks so
 // no long lock is held.
 func purgeRuns(ctx context.Context, gdb *gorm.DB, tenantID, cond string, args ...any) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), purgeTimeout)
+	defer cancel()
 	for {
 		res := gdb.WithContext(ctx).Where("tenant_id = ?", tenantID).Where(cond, args...).Limit(5000).Delete(&models.CustomerPurchase{})
 		if res.Error != nil {

@@ -563,3 +563,50 @@ func TestAllowedSalesTenants(t *testing.T) {
 		t.Errorf("shared server allowed = %v", got)
 	}
 }
+
+func TestCopyOfExcludedParentDoesNotJoinByWebName(t *testing.T) {
+	rows := []models.CachedProduct{
+		row("A1", "PA", "Shared Name", "Fullface", "LS2", 1_000_000),
+		row("K1", "PK", "Shared Name", "KM2603", "LS2", 10),
+		row("K1_DK", "PK_DK", "Shared Name", "", "", 0),
+		row("Z1_DK", "", "Shared Name", "", "", 0), // no parent: web name is all it has
+	}
+	c := BuildCatalog(rows, map[string][]float32{"A1": {1, 0, 0}}, nil, []string{"KM2603"})
+	if c.LineOfSKU("K1_DK") != "" {
+		t.Error("the copy of an excluded parent joined a line by web name")
+	}
+	if c.LineOfSKU("Z1_DK") != "Shared Name" {
+		t.Error("a parentless copy should still map by web name")
+	}
+}
+
+func TestMixedLineScopedVectorAndStock(t *testing.T) {
+	rows := []models.CachedProduct{
+		row("R1", "PR1", "Mixed", "Fullface", "LS2", 1_000_000),
+		row("R2", "PR2", "Mixed", "Fullface", "LS2", 1_000_000),
+		row("OK1", "", "Mixed", "Half", "EGO", 900_000), // allowed, blank parent
+		row("B1", "PB", "Base", "Half", "EGO", 800_000),
+	}
+	vec := map[string][]float32{"R1": {1, 0, 0}, "R2": {1, 0, 0}, "OK1": {0, 1, 0}, "B1": {0.1, 0.99, 0}}
+	c := BuildCatalog(rows, vec, nil, nil)
+	ego := func(v Variant) bool { return v.Brand == "EGO" }
+	v := c.Line("Mixed").scoped(ego)
+	if v == nil || len(v.Vector) == 0 || v.Vector[1] < 0.99 {
+		t.Fatalf("scoped vector = %+v, want OK1's", v)
+	}
+	// Stock outside the caller's inventory scope neither shows nor drops.
+	stock := map[string]float64{"R1": 5, "OK1": 0, "B1": 3}
+	helmetsOnly := func(v Variant) bool { return v.Groups == "Fullface" }
+	res, err := Recommend(Request{Catalog: c, Settings: DefaultSettings(), Basket: []string{"Base"}, Stock: stock, Allowed: ego, StockVisible: helmetsOnly, Goal: GoalSimilar, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(res.Similar, "Mixed") {
+		t.Fatalf("line dropped by stock the caller cannot see: %v %v", keys(res.Similar), res.Dropped)
+	}
+	for _, it := range res.Similar {
+		if it.Stock != nil || it.InStock != nil {
+			t.Errorf("stock shown outside the inventory scope: %+v", it)
+		}
+	}
+}

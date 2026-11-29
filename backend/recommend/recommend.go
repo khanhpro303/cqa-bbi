@@ -115,7 +115,7 @@ func Recommend(r Request) (Result, error) {
 	}
 	res := Result{Dropped: map[string]int{}, StockChecked: r.Stock != nil, Upsell: []Item{}, Expand: []Item{}, Similar: []Item{}}
 	stats := lineStats(r.Purchases, c.LineOfSKU, s.Lambda(), now)
-	res.HasHistory = len(stats) > 0
+	res.HasHistory = len(stats) > 0 || len(r.Purchases) > 0
 
 	// Every line as the caller sees it: only variants in their product
 	// scope, prices and codes from those. nil = out of scope.
@@ -213,13 +213,15 @@ func Recommend(r Request) (Result, error) {
 					sum += qty
 				}
 			}
-			if s.RequireStock && sum <= 0 {
-				res.Dropped[DropOutOfStock]++
-				continue
-			}
 			stock = &sum
 			if r.StockVisible != nil {
+				// Outside the caller's inventory scope stock is unknown to
+				// them: neither shown nor used to drop the line.
 				stock = visibleStock(l, r.Stock, r.StockVisible)
+			}
+			if s.RequireStock && stock != nil && *stock <= 0 {
+				res.Dropped[DropOutOfStock]++
+				continue
 			}
 		}
 		valid = append(valid, scored{line: l, sim: dot(q, l.Vector), stock: stock})
@@ -375,7 +377,7 @@ func visibleStock(l *Line, stock map[string]float64, visible func(Variant) bool)
 		return nil
 	}
 	for _, cp := range l.Copies {
-		if containsFold(parents, cp.Parent) {
+		if containsFold(parents, cp.Parent) && visible(Variant{SKU: cp.SKU, Parent: cp.Parent, Groups: cp.Groups, Brand: cp.Brand}) {
 			if q := stock[cp.SKU]; q > 0 {
 				sum += q
 			}
@@ -448,7 +450,18 @@ func topBoughtLines(c *Catalog, stats map[string]*LineStat, n int, view func(*Li
 func topGroupsFor(p *Profile, c *Catalog, stats map[string]*LineStat, n int, view func(*Line) *Line) []Segment {
 	segs := []Segment(nil)
 	if p != nil {
-		segs = p.Segments
+		// Stored segments may name a group now excluded or without lines.
+		live := map[string]bool{}
+		for _, l := range c.Lines {
+			for _, g := range l.Groups {
+				live[strings.ToLower(g)] = true
+			}
+		}
+		for _, sg := range p.Segments {
+			if live[strings.ToLower(sg.Group)] {
+				segs = append(segs, sg)
+			}
+		}
 	}
 	if len(segs) == 0 {
 		weights := map[string]float64{}

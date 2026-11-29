@@ -184,9 +184,18 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 		log.Printf("[recommend] refresh tenant=%s failed at %s: %v", tenantID, step, err)
 		return st, fmt.Errorf("%s", st.Error)
 	}
-	if st.SalesTenant != "" && rn.AllowList != nil && !contains(AllowedSalesTenants(tenantID, rn.AllowList()), st.SalesTenant) {
+	revoked := false
+	if st.SalesTenant != "" && rn.AllowList != nil {
+		allowed, err := AllowedSalesTenants(tenantID, rn.AllowList())
+		if err != nil {
+			// Unknown, not revoked: keep the data in use.
+			return fail("kiểm tra danh sách mã DB bán hàng", err)
+		}
+		revoked = !contains(allowed, st.SalesTenant)
+	}
+	if revoked {
 		// The operator revoked this link: read nothing, publish nothing new.
-		st.Warnings = append(st.Warnings, "Mã tenant DB bán hàng \""+st.SalesTenant+"\" không còn trong danh sách máy chủ cho phép (RECOMMEND_SALES_TENANTS): bỏ qua lịch sử.")
+		st.Warnings = append(st.Warnings, "Mã tenant DB bán hàng \""+link+"\" không còn trong danh sách máy chủ cho phép (RECOMMEND_SALES_TENANTS): bỏ qua lịch sử.")
 		st.SalesTenant = ""
 	}
 	linked := st.SalesTenant != ""
