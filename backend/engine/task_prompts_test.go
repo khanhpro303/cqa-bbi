@@ -12,7 +12,9 @@ func TestProductAdviceGroundingSurvivesTenantStyle(t *testing.T) {
 	}
 	style := "Xưng em và trả lời ngắn gọn."
 	prompt := ComposeTaskPrompt(style, rule.Format, nil)
-	for _, want := range []string{style, "Giữ nguyên tên bộ phận", "căn cứ", "đúng mẫu", "thiết kế chờ lắp", "Dùng ERP"} {
+	for _, want := range []string{style, "Giữ nguyên tên bộ phận", "căn cứ", "đúng mẫu", "thiết kế chờ lắp", "Dùng ERP",
+		"đọc toàn bộ bài gốc", "không gọi tìm kiếm vector", "khách hỏi một tính năng cụ thể", "bài gốc còn thiếu ngữ cảnh",
+		"Nếu phiên không nhận được bài gốc, dùng nguồn tài liệu được phép của phiên"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("product advice prompt lost %q", want)
 		}
