@@ -58,12 +58,16 @@ type Runner struct {
 	// embedding store is not set up.
 	Vectors func(tenantID string) VectorFetcher
 	Now     func() time.Time
+	// AllowList returns RECOMMEND_SALES_TENANTS; each run re-checks the
+	// stored link against it (nil skips the check, in tests).
+	AllowList func() string
 }
 
 // NewRunner builds the production runner from the app config.
 func NewRunner(cfg *config.Config) *Runner {
 	pg := PostgresHistory{URL: cfg.PostgresURL}
 	return &Runner{
+		AllowList: func() string { return cfg.RecommendSalesTenants },
 		History:   pg,
 		Lifecycle: pg,
 		Vectors: func(tenantID string) VectorFetcher {
@@ -171,7 +175,8 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 	st := Status{StartedAt: now}
 	since := now.AddDate(0, -s.HistoryMonths, 0)
 	st.HistorySince = since.Format(dateLayout)
-	st.SalesTenant = LoadSalesTenant(tenantID)
+	link, err := loadSalesTenant(db.DB, tenantID)
+	st.SalesTenant = link
 	fail := func(step string, err error) (Status, error) {
 		st.Error = step + ": " + err.Error()
 		st.FinishedAt = rn.Now()
@@ -179,9 +184,17 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 		log.Printf("[recommend] refresh tenant=%s failed at %s: %v", tenantID, step, err)
 		return st, fmt.Errorf("%s", st.Error)
 	}
+	if st.SalesTenant != "" && rn.AllowList != nil && !contains(AllowedSalesTenants(tenantID, rn.AllowList()), st.SalesTenant) {
+		// The operator revoked this link: read nothing, publish nothing new.
+		st.Warnings = append(st.Warnings, "Mã tenant DB bán hàng \""+st.SalesTenant+"\" không còn trong danh sách máy chủ cho phép (RECOMMEND_SALES_TENANTS): bỏ qua lịch sử.")
+		st.SalesTenant = ""
+	}
 	linked := st.SalesTenant != ""
 	if !linked {
 		st.Warnings = append(st.Warnings, "Tenant chưa được gắn với DB bán hàng (chủ sở hữu đặt ở trang Gợi ý sản phẩm): bỏ qua lịch sử nhập hàng và vòng đời sản phẩm.")
+	}
+	if err != nil {
+		return fail("đọc trạng thái dữ liệu", err)
 	}
 	prev, err := LoadActiveRun(ctx, db.DB, tenantID)
 	if err != nil {
@@ -233,9 +246,13 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 		dropStaged(tenantID, run.RunID)
 		return fail("lưu vector khẩu vị", ErrLockLost)
 	}
-	if err := CommitRefresh(ctx, db.DB, tenantID, profiles, run, prev); err != nil {
-		// The COMMIT may have reached MySQL even though its reply did not.
-		if cur, lerr := LoadActiveRun(context.WithoutCancel(ctx), db.DB, tenantID); lerr != nil || cur.RunID != run.RunID || run.RunID == "" {
+	if err := CommitRefresh(ctx, db.DB, tenantID, profiles, run, prev, link, now); err != nil {
+		// The COMMIT may have reached MySQL even though its reply did not:
+		// read the pointer under a lock so a finishing commit is seen.
+		probeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cur, lerr := activeRunLocked(probeCtx, db.DB, tenantID)
+		cancel()
+		if lerr != nil || cur.RunID != run.RunID || run.RunID == "" {
 			dropStaged(tenantID, run.RunID)
 			return fail("lưu vector khẩu vị", err)
 		}
@@ -256,8 +273,9 @@ func dropStaged(tenantID, runID string) {
 	if runID == "" {
 		return
 	}
-	ctx := context.Background()
-	cur, err := LoadActiveRun(ctx, db.DB, tenantID)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cur, err := activeRunLocked(ctx, db.DB, tenantID)
 	if err != nil || cur.RunID == runID || cur.PrevRunID == runID {
 		return
 	}

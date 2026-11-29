@@ -120,7 +120,13 @@ func handleRecommendTool(ctx context.Context, tenantID, agentType, permissionTok
 	}
 	// The fuzzy product match may call a model: log its cost to this chat.
 	ctx = engine.WithAIUsageScope(ctx, erpUsageScope(permissions))
-	inventoryAllowed, _, _ := permissions.IsResourceAllowed("inventory")
+	inventoryAllowed, _, inventoryGroups := permissions.IsResourceAllowed("inventory")
+	var stockVisible func(recommend.Variant) bool
+	if inventoryBrands, allInventoryBrands := permissions.ResolveBrandFilter("inventory"); inventoryAllowed && (len(inventoryGroups) > 0 || !allInventoryBrands) {
+		stockVisible = func(v recommend.Variant) bool {
+			return engine.WarehouseProductAllowed(v.Groups, v.Brand, inventoryGroups, inventoryBrands, allInventoryBrands)
+		}
+	}
 	var body gin.H
 	if name == agents.ToolPurchaseHistory {
 		body, err = runPurchaseHistory(ctx, tenantID, codes, args.Months, agentType == "private")
@@ -128,7 +134,7 @@ func handleRecommendTool(ctx context.Context, tenantID, agentType, permissionTok
 		in := recommendInput{
 			TenantID: tenantID, Codes: codes, Products: args.Products, Goal: args.Goal, Limit: args.Limit,
 			CartSKUs: openCartSKUs(ctx, permissions), Allowed: recommendAllowed(permissions), Stock: liveStock(tenantID, cfg),
-			ShowStock: agentType == "private" && inventoryAllowed, HideStock: !inventoryAllowed,
+			ShowStock: !hideStockQuantity(permissions) && inventoryAllowed, HideStock: !inventoryAllowed, StockVisible: stockVisible,
 		}
 		body, err = runRecommendation(ctx, in)
 	}
@@ -182,7 +188,12 @@ func recommendCustomerCodes(permissions *engine.GroupPermissionContext, requeste
 	return []string{requested}, nil
 }
 
+// recommendAllowed is the caller's product scope as a variant filter; nil
+// when the products resource is not narrowed (full catalog).
 func recommendAllowed(permissions *engine.GroupPermissionContext) func(recommend.Variant) bool {
+	if _, _, _, filtered := productScope(permissions); !filtered {
+		return nil
+	}
 	allowed := cartProductAllowed(permissions)
 	return func(v recommend.Variant) bool {
 		return allowed(models.CachedProduct{MA: v.SKU, MA_CHA: v.Parent, LIST_TEN_NHOM_VTHH: v.Groups, NHAN_HIEU_NAME: v.Brand})
@@ -238,6 +249,9 @@ type recommendInput struct {
 	// HideStock drops even the in-stock flag (the caller may not see
 	// inventory); out-of-stock lines are still left out.
 	HideStock bool
+	// StockVisible limits stock flags to variants in the caller's
+	// inventory scope (nil = all).
+	StockVisible func(recommend.Variant) bool
 	// Debug keeps scores and drop counts (the page's test console).
 	Debug bool
 }
@@ -298,7 +312,7 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 	}
 	req := recommend.Request{
 		Catalog: catalog, Settings: s, Purchases: purchases, Basket: basket,
-		Stock: stock, Allowed: in.Allowed, Goal: goal, Now: time.Now(),
+		Stock: stock, Allowed: in.Allowed, StockVisible: in.StockVisible, Goal: goal, Now: time.Now(),
 	}
 	if p := recommend.MergeProfiles(profiles, catalog.Dims); p != nil {
 		req.Profile = p

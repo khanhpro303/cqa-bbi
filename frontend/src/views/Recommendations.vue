@@ -346,6 +346,7 @@ async function refreshNow() {
   refreshing.value = true
   try {
     await api.post(`${base.value}/refresh`)
+    if (unmounted) return
     toast('Đang làm mới. Trang sẽ cập nhật trong vài phút.')
     // Poll only the status (unsaved edits in the form stay) for up to 40
     // minutes, the job's time limit.

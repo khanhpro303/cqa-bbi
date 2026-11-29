@@ -101,6 +101,7 @@ func TestRefreshEndToEndMySQL(t *testing.T) {
 		t.Fatalf("unlinked status = %+v", st)
 	}
 	allow := []string{"bbi"}
+	runner.AllowList = func() string { return tenant + ":bbi" }
 	if err := SaveSalesTenant(tenant, "bbi'; --", allow); err == nil {
 		t.Fatal("bad sales tenant accepted")
 	}
@@ -155,7 +156,7 @@ func TestRefreshEndToEndMySQL(t *testing.T) {
 
 	// A commit from a refresh that started before another one published is
 	// refused (fence on the active run).
-	if err := CommitRefresh(ctx, db.DB, tenant, nil, ActiveRun{RunID: "late", SalesTenant: "bbi"}, ActiveRun{RunID: "stale"}); !errors.Is(err, ErrRunMoved) {
+	if err := CommitRefresh(ctx, db.DB, tenant, nil, ActiveRun{RunID: "late", SalesTenant: "bbi"}, ActiveRun{RunID: "stale"}, "bbi", time.Now()); !errors.Is(err, ErrRunMoved) {
 		t.Errorf("stale commit err = %v", err)
 	}
 	if a, _ := LoadActiveRun(ctx, db.DB, tenant); a.RunID != active.RunID {
@@ -224,6 +225,19 @@ func TestRefreshEndToEndMySQL(t *testing.T) {
 	}
 	if res.Query != "customer+basket" || !has(res.Upsell, "Fullface B Pro") {
 		t.Errorf("result = %+v", res)
+	}
+
+	// The operator revokes the link: the next run reads no history.
+	runner.AllowList = func() string { return "" }
+	if st, err := runner.Refresh(ctx, tenant); err != nil || st.Purchases != 0 || st.SalesTenant != "" {
+		t.Errorf("refresh after revocation = %+v %v", st, err)
+	}
+	if got, _ := LoadPurchases(ctx, db.DB, tenant, []string{"KH1"}); len(got) != 0 {
+		t.Errorf("history still readable after revocation = %d", len(got))
+	}
+	runner.AllowList = func() string { return tenant + ":bbi" }
+	if _, err := runner.Refresh(ctx, tenant); err != nil {
+		t.Fatal(err)
 	}
 
 	// Switching the source hides the old company's data at once.

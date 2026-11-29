@@ -50,8 +50,11 @@ type Request struct {
 	Stock map[string]float64
 	// Allowed limits variants to the caller's product scope (nil = all).
 	Allowed func(Variant) bool
-	Goal    string
-	Now     time.Time
+	// StockVisible limits the stock shown on items to variants in the
+	// caller's inventory scope (nil = all); filtering uses all stock.
+	StockVisible func(Variant) bool
+	Goal         string
+	Now          time.Time
 }
 
 // Item is one suggested line.
@@ -95,7 +98,7 @@ type Result struct {
 type scored struct {
 	line  *Line
 	sim   float64
-	stock *float64
+	stock *float64 // shown on the item; nil when not visible
 }
 
 func wants(goal, stream string) bool {
@@ -215,6 +218,9 @@ func Recommend(r Request) (Result, error) {
 				continue
 			}
 			stock = &sum
+			if r.StockVisible != nil {
+				stock = visibleStock(l, r.Stock, r.StockVisible)
+			}
 		}
 		valid = append(valid, scored{line: l, sim: dot(q, l.Vector), stock: stock})
 	}
@@ -256,8 +262,8 @@ func Recommend(r Request) (Result, error) {
 				if s.UpsellRequireSameGroup && !overlapFold(cand.line.Groups, a.Groups) {
 					continue
 				}
-				// Half a đồng of slack absorbs float error (1.14 × 100.000).
-				pricier := cand.line.PriceMin >= a.PriceMin*(1+s.UpsellMinPriceUplift)-0.5 && cand.line.PriceMin > a.PriceMin
+				// A relative 1e-12 absorbs float error (1.14 × 100.000).
+				pricier := cand.line.PriceMin*(1+1e-12) >= a.PriceMin*(1+s.UpsellMinPriceUplift) && cand.line.PriceMin > a.PriceMin
 				newer := cand.line.New && !a.New && cand.line.PriceMin >= a.PriceMin
 				if !pricier && !newer {
 					continue
@@ -347,6 +353,35 @@ func item(sc scored, stockChecked bool) Item {
 		it.Stock = &v
 	}
 	return it
+}
+
+// visibleStock sums stock of the variants (and their parents' _DK copies)
+// the caller may see; nil when none.
+func visibleStock(l *Line, stock map[string]float64, visible func(Variant) bool) *float64 {
+	var sum float64
+	var parents []string
+	seen := false
+	for _, v := range l.Variants {
+		if !visible(v) {
+			continue
+		}
+		seen = true
+		parents = append(parents, v.Parent)
+		if q := stock[v.SKU]; q > 0 {
+			sum += q
+		}
+	}
+	if !seen {
+		return nil
+	}
+	for _, cp := range l.Copies {
+		if containsFold(parents, cp.Parent) {
+			if q := stock[cp.SKU]; q > 0 {
+				sum += q
+			}
+		}
+	}
+	return &sum
 }
 
 func closest(l *Line, among []*Line) (*Line, float64) {

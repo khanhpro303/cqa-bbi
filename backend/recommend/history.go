@@ -45,13 +45,21 @@ const SalesSourceKey = "recommend_sales_tenant"
 var salesTenantPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,50}$`)
 
 // LoadSalesTenant returns the tenant's sales-warehouse tenant_code, "" when
-// not linked.
+// not linked or unreadable.
 func LoadSalesTenant(tenantID string) string {
-	var row models.AppSetting
-	if err := db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, SalesSourceKey).First(&row).Error; err != nil {
-		return ""
+	code, _ := loadSalesTenant(db.DB, tenantID)
+	return code
+}
+
+func loadSalesTenant(gdb *gorm.DB, tenantID string) (string, error) {
+	var rows []models.AppSetting
+	if err := gdb.Where("tenant_id = ? AND setting_key = ?", tenantID, SalesSourceKey).Limit(1).Find(&rows).Error; err != nil {
+		return "", err
 	}
-	return strings.TrimSpace(row.ValuePlain)
+	if len(rows) == 0 {
+		return "", nil
+	}
+	return strings.TrimSpace(rows[0].ValuePlain), nil
 }
 
 // SaveSalesTenant links (or with "" unlinks) the tenant to a sales-warehouse
@@ -75,7 +83,9 @@ func SaveSalesTenant(tenantID, code string, allowed []string) error {
 			return fmt.Errorf("mã %q không nằm trong danh sách máy chủ cho phép (RECOMMEND_SALES_TENANTS)", code)
 		}
 	}
-	if code == LoadSalesTenant(tenantID) {
+	if current, err := loadSalesTenant(db.DB, tenantID); err != nil {
+		return err
+	} else if code == current {
 		return nil
 	}
 	return db.DB.Transaction(func(tx *gorm.DB) error {
@@ -340,6 +350,23 @@ func checkStaged(prev ActiveRun, rows, months int, salesTenant string) error {
 		return nil // another source, or a shorter window
 	}
 	return fmt.Errorf("DB bán hàng chỉ trả %d dòng, ít hơn một nửa lần trước (%d); giữ dữ liệu cũ", rows, prev.Rows)
+}
+
+// activeRunLocked reads the pointer with a shared lock, so it waits for a
+// commit that is still finishing instead of reading the old value.
+func activeRunLocked(ctx context.Context, gdb *gorm.DB, tenantID string) (ActiveRun, error) {
+	var a ActiveRun
+	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var rows []models.AppSetting
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("tenant_id = ? AND setting_key = ?", tenantID, activeRunKey).Limit(1).Find(&rows).Error; err != nil {
+			return err
+		}
+		if len(rows) > 0 && rows[0].ValuePlain != "" {
+			return json.Unmarshal([]byte(rows[0].ValuePlain), &a)
+		}
+		return nil
+	})
+	return a, err
 }
 
 // purgeRuns deletes purchases rows of the tenant matching cond, in chunks so

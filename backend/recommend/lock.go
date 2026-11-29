@@ -21,7 +21,10 @@ type dbLock struct {
 	done chan struct{}
 }
 
-const dbLockPing = time.Minute
+const (
+	dbLockPing    = time.Minute
+	dbLockTimeout = 10 * time.Second // per statement on the lock connection
+)
 
 // acquireDBLock takes the lock without waiting. ok is false when another
 // session holds it.
@@ -58,7 +61,9 @@ func (lk *dbLock) keepAlive() {
 			return
 		case <-t.C:
 			lk.mu.Lock()
-			err := lk.conn.PingContext(context.Background())
+			ctx, cancel := context.WithTimeout(context.Background(), dbLockTimeout)
+			err := lk.conn.PingContext(ctx)
+			cancel()
 			lk.mu.Unlock()
 			if err != nil {
 				log.Printf("[recommend] lock %s connection lost: %v", lk.name, err)
@@ -72,6 +77,8 @@ func (lk *dbLock) keepAlive() {
 func (lk *dbLock) Held(ctx context.Context) bool {
 	lk.mu.Lock()
 	defer lk.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, dbLockTimeout)
+	defer cancel()
 	var mine sql.NullInt64
 	if err := lk.conn.QueryRowContext(ctx, "SELECT IS_USED_LOCK(?) = CONNECTION_ID()", lk.name).Scan(&mine); err != nil {
 		return false
@@ -85,7 +92,9 @@ func (lk *dbLock) Release() {
 	<-lk.done
 	lk.mu.Lock()
 	defer lk.mu.Unlock()
-	if _, err := lk.conn.ExecContext(context.Background(), "SELECT RELEASE_LOCK(?)", lk.name); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), dbLockTimeout)
+	defer cancel()
+	if _, err := lk.conn.ExecContext(ctx, "SELECT RELEASE_LOCK(?)", lk.name); err != nil {
 		log.Printf("[recommend] release lock %s: %v", lk.name, err)
 	}
 	lk.conn.Close()

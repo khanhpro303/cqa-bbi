@@ -290,7 +290,7 @@ func BuildTaste(code string, purchases []models.CustomerPurchase, src tasteSourc
 		if p.Quantity <= 0 {
 			continue
 		}
-		orders[p.OrderDate.Format("2006-01-02")] = true
+		orders[p.OrderDate.In(vnZone).Format("2006-01-02")] = true
 		if p.OrderDate.After(last) {
 			last = p.OrderDate
 		}
@@ -368,7 +368,12 @@ var ErrRunMoved = errors.New("một lần làm mới khác đã công bố dữ 
 // checking the sales source is still the one the run read. Rows of runs other
 // than the new and the previous one are deleted afterwards (the caller holds
 // the tenant's refresh lock, so no other run is being staged).
-func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles []models.CustomerTasteProfile, run, prev ActiveRun) error {
+//
+// link is the stored sales source the refresh saw (it differs from
+// run.SalesTenant when the operator revoked it). started is when the refresh
+// began: only rows synced before it are purged, so a later refresh's staged
+// rows survive even if this one lost its lock.
+func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles []models.CustomerTasteProfile, run, prev ActiveRun, link string, started time.Time) error {
 	now := time.Now()
 	for i := range profiles {
 		profiles[i].RunID, profiles[i].UpdatedAt = run.RunID, now
@@ -382,7 +387,7 @@ func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles 
 		if len(src) > 0 {
 			current = strings.TrimSpace(src[0].ValuePlain)
 		}
-		if current != run.SalesTenant {
+		if current != link {
 			return ErrSourceChanged
 		}
 		// Fence: the run in use must still be the one this refresh started
@@ -420,6 +425,6 @@ func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles 
 			keep = append(keep, id)
 		}
 	}
-	purgeRuns(context.WithoutCancel(ctx), gdb, tenantID, "run_id NOT IN ?", keep)
+	purgeRuns(context.WithoutCancel(ctx), gdb, tenantID, "run_id NOT IN ? AND synced_at < ?", keep, started)
 	return nil
 }

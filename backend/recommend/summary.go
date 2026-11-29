@@ -74,7 +74,7 @@ func Summarize(codes []string, purchases []models.CustomerPurchase, c *Catalog, 
 		if p.OrderDate.Before(cut) || p.Quantity <= 0 {
 			continue
 		}
-		day := p.OrderDate.Format(dateLayout)
+		day := p.OrderDate.In(vnZone).Format(dateLayout)
 		out.Quantity += p.Quantity
 		out.Amount += p.Amount
 		if out.FirstOrder == "" || day < out.FirstOrder {
