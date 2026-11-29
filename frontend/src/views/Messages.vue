@@ -608,7 +608,7 @@ const channelById = computed(() => {
 })
 
 function channelAvatarUrlFor(channelId?: string, channelType?: string): string {
-  if (channelType !== 'personal_zalo_import' || !channelId) return ''
+  if (!channelId || (channelType !== 'personal_zalo_import' && channelType !== 'facebook')) return ''
   return channelById.value[channelId]?.avatar_url || ''
 }
 

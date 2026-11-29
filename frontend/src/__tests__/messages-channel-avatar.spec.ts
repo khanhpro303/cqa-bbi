@@ -154,7 +154,8 @@ describe('Messages channel placeholders and avatars', () => {
     Object.values(mocks).forEach((mock) => mock.mockReset())
   })
 
-  it('renders Zalo logo for zalo_oa, personal avatar for personal_zalo_import, and messenger icon for facebook', async () => {
+  it('renders channel avatars in conversation rows and detail headers', async () => {
+    const facebookAvatarUrl = 'https://scontent.example.fbcdn.net/fanpage.jpg'
     const channels: Channel[] = [
       {
         id: 'ch-oa',
@@ -193,6 +194,7 @@ describe('Messages channel placeholders and avatars', () => {
         channel_type: 'facebook',
         name: 'Fanpage BBI',
         external_id: 'fb-1',
+        avatar_url: facebookAvatarUrl,
         is_active: true,
         supports_auto_reply: false,
         auto_reply_enabled: false,
@@ -252,9 +254,10 @@ describe('Messages channel placeholders and avatars', () => {
     const pzImg = items[1]!.find('.list-item-prepend').getComponent(VImgStub)
     expect(pzImg.props('src')).toBe('https://s120-ava-talk.zadn.vn/personal.jpg')
 
-    // 3. Facebook keeps messenger icon
-    const fbIcon = items[2]!.find('.list-item-prepend').getComponent(VIconStub)
-    expect(fbIcon.text().trim()).toBe('mdi-facebook-messenger')
+    const facebookAvatar = items[2]!.find('.list-item-prepend')
+    const fbImg = facebookAvatar.getComponent(VImgStub)
+    expect(fbImg.props('src')).toBe(facebookAvatarUrl)
+    expect(fbImg.props('alt')).toBe('Fanpage BBI')
 
     // Selecting Zalo OA conversation shows Zalo logo in detail header
     await items[0]!.trigger('click')
@@ -267,6 +270,15 @@ describe('Messages channel placeholders and avatars', () => {
     await flushPromises()
     await nextTick()
     expect(wrapper.find('.v-card-title-stub').getComponent(VImgStub).props('src')).toBe('https://s120-ava-talk.zadn.vn/personal.jpg')
+
+    await items[2]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.v-card-title-stub').getComponent(VImgStub).props('src')).toBe(facebookAvatarUrl)
+
+    fbImg.vm.$emit('error')
+    await nextTick()
+    expect(facebookAvatar.findComponent(VImgStub).exists()).toBe(false)
+    expect(facebookAvatar.getComponent(VIconStub).text().trim()).toBe('mdi-facebook-messenger')
 
     wrapper.unmount()
   })
@@ -352,14 +364,17 @@ describe('Messages channel placeholders and avatars', () => {
     wrapper.unmount()
   })
 
-  it('falls back to mdi-cellphone-link badge for personal_zalo_import when avatar_url is missing or broken', async () => {
+  it.each([
+    { channelType: 'personal_zalo_import', iconName: 'mdi-cellphone-link', color: 'teal' },
+    { channelType: 'facebook', iconName: 'mdi-facebook-messenger', color: 'blue' },
+  ])('falls back to an icon for $channelType when avatar_url is missing', async ({ channelType, iconName, color }) => {
     const channels: Channel[] = [
       {
-        id: 'ch-pz-no-ava',
+        id: 'ch-no-avatar',
         tenant_id: 'tenant-1',
-        channel_type: 'personal_zalo_import',
-        name: 'Zalo Cá Nhân',
-        external_id: 'pz-2',
+        channel_type: channelType,
+        name: 'Kênh BBI',
+        external_id: 'ch-2',
         is_active: true,
         supports_auto_reply: true,
         auto_reply_enabled: true,
@@ -373,10 +388,10 @@ describe('Messages channel placeholders and avatars', () => {
 
     const conversations: Conversation[] = [
       {
-        id: 'conv-pz-no-ava',
-        channel_id: 'ch-pz-no-ava',
-        channel_name: 'Zalo Cá Nhân',
-        channel_type: 'personal_zalo_import',
+        id: 'conv-no-avatar',
+        channel_id: 'ch-no-avatar',
+        channel_name: 'Kênh BBI',
+        channel_type: channelType,
         customer_name: 'Khách A',
         last_message_at: '2026-11-27T08:00:00Z',
         message_count: 1,
@@ -390,8 +405,8 @@ describe('Messages channel placeholders and avatars', () => {
     const prepend = wrapper.find('.v-list-item-stub .list-item-prepend')
     expect(prepend.findComponent(VImgStub).exists()).toBe(false)
     const icon = prepend.getComponent(VIconStub)
-    expect(icon.text().trim()).toBe('mdi-cellphone-link')
-    expect(prepend.getComponent(VAvatarStub).props('color')).toBe('teal')
+    expect(icon.text().trim()).toBe(iconName)
+    expect(prepend.getComponent(VAvatarStub).props('color')).toBe(color)
 
     wrapper.unmount()
   })
