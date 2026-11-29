@@ -114,7 +114,7 @@
         <v-chip v-if="testResult && testResult.idx === idx" :color="testResult.success ? 'success' : 'error'" size="small" variant="tonal" class="ml-2">
           {{ testResult.message }}
         </v-chip>
-        <div v-if="isOutputTestable(output) && !testPassed[idx] && isOutputValid(output)" class="text-caption text-warning ml-2">
+        <div v-if="output.type === 'zalo' && !testPassed[idx] && isOutputValid(output)" class="text-caption text-warning ml-2">
           Cần test gửi thành công trước khi tiếp tục
         </div>
       </div>
@@ -298,6 +298,7 @@ const outputs = ref<OutputItem[]>([])
 const testingOutput = ref<OutputItem | null>(null)
 const testResult = ref<{ idx: number; success: boolean; message: string } | null>(null)
 const testPassed = ref<boolean[]>([])
+const savedRouteIDs = new WeakMap<OutputItem, string>()
 const internalUpdate = ref(false)
 
 function isOutputValid(output: OutputItem): boolean {
@@ -323,7 +324,8 @@ function resetTest(idx: number) {
 // Sync validation state to parent form
 function syncValidation() {
   const allPassed = outputs.value.every((output, i) => {
-    return testPassed.value[i] || (isOutputValid(output) && !isOutputTestable(output))
+    if (output.route_id) return savedRouteIDs.get(output) === output.route_id || isOutputValid(output)
+    return output.type === 'zalo' ? testPassed.value[i] : isLegacyOutput(output)
   })
   form.value.outputs_validated = allPassed
 }
@@ -338,8 +340,10 @@ function tryParseOutputs() {
       if (Array.isArray(parsed) && parsed.length > 0) {
         internalUpdate.value = true
         outputs.value = parsed.map((o: any) => ({ ...o, template: o.template || 'default' }))
-        // Mark existing outputs as tested (edit mode — they were saved before)
-        testPassed.value = parsed.map(() => true)
+        for (const output of outputs.value) {
+          if (output.route_id) savedRouteIDs.set(output, output.route_id)
+        }
+        testPassed.value = outputs.value.map(output => output.type === 'zalo')
         syncValidation()
       }
     } catch { /* ignore */ }

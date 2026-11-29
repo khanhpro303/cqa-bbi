@@ -113,7 +113,8 @@ it('preserves legacy credentials until the user selects a central route', async 
   expect(saved.smtp_host).toBeUndefined()
   expect(saved.smtp_pass).toBeUndefined()
   expect(saved.to).toBeUndefined()
-  expect(form.outputs_validated).toBe(false)
+  expect(form.outputs_validated).toBe(true)
+  expect(api.post).not.toHaveBeenCalled()
 
   const testButton = wrapper.findAll('button').find(button => button.text().includes('Test gửi'))!
   await testButton.trigger('click')
