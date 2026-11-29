@@ -86,7 +86,7 @@ Chọn một hoặc nhiều đường gửi SMTP, Resend hoặc Telegram đã b�
 - Mặc định: Tự động tạo báo cáo tổng hợp + danh sách vấn đề
 - Tùy chỉnh: Viết template riêng với các biến: `job_name`, `total`, `passed`, `failed`, `issues`, `content`, `link` (bọc trong dấu ngoặc nhọn kép)
 
-Bấm **Test gửi** để kiểm tra đầu ra mới trước khi tiếp tục.
+Với đường gửi dùng chung, có thể lưu ngay sau khi chọn hoặc bấm **Test gửi** để kiểm tra. Với nhóm Zalo mới, bấm **Test gửi** trước khi tiếp tục.
 
 ### Bước 5: Lịch chạy
 
