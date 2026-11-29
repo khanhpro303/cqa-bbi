@@ -1,10 +1,12 @@
 # Thông báo
 
-CQA gửi kết quả phân tích qua **Telegram** và/hoặc **Email** sau mỗi lần chạy công việc.
+CQA hỗ trợ gửi email tự động cho kết quả phân tích, tác vụ chạy lỗi và chiến dịch gửi lỗi.
 
 ## Cấu hình thông báo
 
-Thông báo được cấu hình trong bước 4 khi [tạo công việc](/usage/jobs). Mỗi công việc có thể có nhiều kênh thông báo riêng.
+Quản trị viên tạo đường gửi dùng chung tại **Cài đặt → Thông báo**. Mỗi đường có tên, người nhận hoặc nhóm nhận và trạng thái bật/tắt riêng. CQA lưu các khóa và mật khẩu dưới dạng mã hóa.
+
+Chọn đường gửi trong bước 4 khi tạo tác vụ AI hoặc trong **Cảnh báo lỗi chiến dịch** của kênh Zalo OA. Mỗi tác vụ có thể chọn nhiều đường. Cấu hình cũ tiếp tục gửi theo thông tin đã lưu cho đến khi được thay bằng đường dùng chung. [Tạo tác vụ](/usage/jobs)
 
 ## Telegram
 
@@ -23,7 +25,7 @@ Thông báo được cấu hình trong bước 4 khi [tạo công việc](/usage
    - Xem URL trên thanh địa chỉ, ví dụ: `https://web.telegram.org/k/#-1001234567890`
    - **Group ID** = số sau dấu `#` (bao gồm dấu `-`, ví dụ `-1001234567890`)
 
-3. **Nhập vào CQA**:
+3. **Tạo đường Telegram trong Cài đặt → Thông báo**:
    - Bot Token: paste token từ BotFather
    - Group ID: paste Group ID (bao gồm dấu trừ)
    - Bấm **Gửi thử** để kiểm tra
@@ -43,12 +45,20 @@ Link trong thông báo dùng URL từ **Cài đặt > Chung > [URL ứng dụng]
 
 ## Email
 
-### Thiết lập
+### Resend trong Cài đặt → Thông báo
+
+1. Xác minh tên miền gửi trên Resend và tạo API key có quyền **Sending access** cho tên miền đó. [Xác minh tên miền](https://resend.com/docs/dashboard/domains/introduction) · [Quản lý API key](https://resend.com/docs/dashboard/api-keys/introduction)
+2. Thêm đường **Resend**, đặt tên rồi nhập API key, địa chỉ gửi và các địa chỉ nhận. Ví dụ địa chỉ gửi là `CQA <notifications@example.com>`.
+3. Lưu rồi bấm **Gửi thử** để kiểm tra nhà cung cấp tiếp nhận email. Bật đường gửi và chọn đường đó trong tác vụ hoặc cấu hình cảnh báo chiến dịch.
+
+### SMTP
+
+Thêm đường **SMTP** trong **Cài đặt → Thông báo** để dùng SMTP cùng với hoặc thay cho Resend. Đường dùng chung hỗ trợ máy chủ SMTP công khai có TLS.
 
 | Trường | Ví dụ | Ghi chú |
 |--------|-------|---------|
 | SMTP Host | `smtp.gmail.com` | Server gửi email |
-| SMTP Port | `587` | TLS: 587, SSL: 465 |
+| SMTP Port | `587` | STARTTLS trên 587 hoặc 2525, TLS trực tiếp trên 465 |
 | Username | `bot@company.com` | Tài khoản email |
 | Password | `app-password` | Với Gmail dùng App Password |
 | Email gửi | `bot@company.com` | Địa chỉ hiển thị |

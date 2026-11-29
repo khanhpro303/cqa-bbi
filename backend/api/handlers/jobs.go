@@ -542,13 +542,14 @@ func ListJobRuns(c *gin.Context) {
 }
 
 func TestOutput(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
 	var req struct {
 		Type      string `json:"type" binding:"required,oneof=telegram email zalo"`
+		RouteID   string `json:"route_id" binding:"omitempty,uuid"`
 		BotToken  string `json:"bot_token"`
 		ChatID    string `json:"chat_id"`
 		ChannelID string `json:"channel_id"` // zalo: OA channel
 		GroupID   string `json:"group_id"`   // zalo: CRM group
-		// Email fields can be added later
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
@@ -556,6 +557,19 @@ func TestOutput(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
+	tenantID := middleware.GetTenantID(c)
+	if req.RouteID != "" {
+		destination, err := notifications.ResolveDestination(ctx, tenantID, notifications.OutputConfig{Type: req.Type, RouteID: req.RouteID})
+		if err == nil {
+			err = destination.SendTest(ctx)
+		}
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "message": "Test notification accepted"})
+		return
+	}
 
 	switch req.Type {
 	case "telegram":
@@ -570,8 +584,9 @@ func TestOutput(c *gin.Context) {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "message": "Telegram message sent"})
+	case "email":
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Select an email route in tenant settings"})
 	case "zalo":
-		tenantID := middleware.GetTenantID(c)
 		notifier, err := notifications.BuildZaloGroupNotifier(tenantID, req.ChannelID, req.GroupID)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

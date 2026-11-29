@@ -12,6 +12,7 @@
       class="mb-2"
     />
     <div class="text-caption text-grey mb-4">Khi tác vụ chạy lỗi, gửi cảnh báo tới tất cả đầu ra đã cấu hình bên dưới (Telegram / Email / Zalo).</div>
+    <NotificationRouteStatus :tenant-id="tenantId" :statuses="providerStatuses" :loading="routesLoading" :failed="routeLoadError" @retry="loadRoutes" />
 
     <v-card v-for="(output, idx) in outputs" :key="idx" variant="outlined" class="pa-4 mb-3">
       <div class="d-flex align-center mb-3">
@@ -27,39 +28,17 @@
       </div>
 
       <v-select
-        v-model="output.type"
-        :items="[{ title: $t('output_telegram'), value: 'telegram' }, { title: $t('output_email'), value: 'email' }, { title: 'Zalo (nhóm GMF)', value: 'zalo' }]"
-        label="Type"
+        :model-value="deliverySelection(output)"
+        :items="deliveryItems(output)"
+        label="Đường gửi"
         density="compact"
         class="mb-2"
-        @update:model-value="resetTest(idx)"
+        :loading="routesLoading"
+        @update:model-value="selectDelivery(output, idx, $event)"
       />
 
-      <!-- Telegram -->
-      <template v-if="output.type === 'telegram'">
-        <v-text-field
-          v-model="output.bot_token"
-          :label="$t('bot_token')"
-          :rules="[v => !!v || 'Bot Token là bắt buộc']"
-          density="compact"
-          class="mb-2"
-          hint="Token của Telegram Bot (lấy từ @BotFather)"
-          persistent-hint
-          @update:model-value="resetTest(idx)"
-        />
-        <v-text-field
-          v-model="output.chat_id"
-          label="Group ID"
-          :rules="[v => !!v || 'Group ID là bắt buộc']"
-          density="compact"
-          hint="Thêm bot @RawDataBot vào group Telegram, bot sẽ gửi lại Group ID (số âm, ví dụ: -1001234567890)"
-          persistent-hint
-          @update:model-value="resetTest(idx)"
-        />
-      </template>
-
       <!-- Zalo (nhóm GMF) -->
-      <template v-else-if="output.type === 'zalo'">
+      <template v-if="output.type === 'zalo'">
         <v-select
           v-model="output.channel_id"
           :items="zaloChannelOptions"
@@ -86,19 +65,10 @@
         />
       </template>
 
-      <!-- Email -->
-      <template v-else>
-        <v-row dense>
-          <v-col cols="8"><v-text-field v-model="output.smtp_host" :label="$t('smtp_host')" :rules="[v => !!v || 'Bắt buộc']" density="compact" @update:model-value="resetTest(idx)" /></v-col>
-          <v-col cols="4"><v-text-field v-model="output.smtp_port" :label="$t('smtp_port')" type="number" :rules="[v => !!v || 'Bắt buộc']" density="compact" @update:model-value="resetTest(idx)" /></v-col>
-        </v-row>
-        <v-row dense>
-          <v-col cols="6"><v-text-field v-model="output.smtp_user" :label="$t('smtp_user')" density="compact" /></v-col>
-          <v-col cols="6"><v-text-field v-model="output.smtp_pass" :label="$t('smtp_pass')" type="password" density="compact" /></v-col>
-        </v-row>
-        <v-text-field v-model="output.from" :label="$t('email_from')" :rules="[v => !!v || 'Bắt buộc']" density="compact" class="mb-2" @update:model-value="resetTest(idx)" />
-        <v-text-field v-model="output.to" :label="$t('email_to')" :rules="[v => !!v || 'Bắt buộc']" density="compact" hint="Nhiều email cách nhau bằng dấu phẩy" persistent-hint @update:model-value="resetTest(idx)" />
-      </template>
+      <!-- Tenant notification route -->
+      <v-alert v-else-if="isLegacyOutput(output)" type="info" variant="tonal" density="compact" class="mb-3">
+        Đầu ra này đang dùng cấu hình riêng đã lưu. Chọn đường gửi mới để chuyển sang cấu hình dùng chung.
+      </v-alert>
 
       <!-- Template -->
       <v-divider class="my-3" />
@@ -134,8 +104,8 @@
           variant="outlined"
           size="small"
           color="primary"
-          :loading="testingIdx === idx"
-          :disabled="!isOutputValid(output)"
+          :loading="testingOutput === output"
+          :disabled="!!testingOutput || !isOutputTestable(output) || !isOutputValid(output)"
           @click="testSend(idx)"
         >
           <v-icon start size="small">mdi-send-check</v-icon>
@@ -144,7 +114,7 @@
         <v-chip v-if="testResult && testResult.idx === idx" :color="testResult.success ? 'success' : 'error'" size="small" variant="tonal" class="ml-2">
           {{ testResult.message }}
         </v-chip>
-        <div v-if="!testPassed[idx] && isOutputValid(output)" class="text-caption text-warning ml-2">
+        <div v-if="isOutputTestable(output) && !testPassed[idx] && isOutputValid(output)" class="text-caption text-warning ml-2">
           Cần test gửi thành công trước khi tiếp tục
         </div>
       </div>
@@ -162,11 +132,14 @@ import { ref, watch, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import NotificationRouteStatus from '../settings/NotificationRouteStatus.vue'
+import { routeOptions, useNotificationRoutes, type NotificationRouteOption } from '../../composables/useNotificationRoutes'
 
 const route = useRoute()
 const { t } = useI18n()
 const tenantId = computed(() => route.params.tenantId as string)
 const form = defineModel<Record<string, any>>('form', { required: true })
+const { routes, availableRoutes, providerStatuses, loading: routesLoading, loadError: routeLoadError, loadRoutes } = useNotificationRoutes(tenantId)
 
 // Notify-on-error toggle (defaults to true when the job has no explicit value).
 const notifyOnError = computed({
@@ -176,6 +149,7 @@ const notifyOnError = computed({
 
 interface OutputItem {
   type: string
+  route_id?: string
   bot_token?: string
   chat_id?: string
   smtp_host?: string
@@ -266,35 +240,95 @@ function onZaloChannelChange(output: OutputItem, idx: number) {
   resetTest(idx)
 }
 
+function routeType(provider: NotificationRouteOption['provider']): string {
+  return provider === 'telegram' ? 'telegram' : 'email'
+}
+
+function deliveryItems(output: OutputItem) {
+  const items = routeOptions(routes.value, output.route_id)
+  items.push({ title: 'Zalo OA · Nhóm GMF', value: '__zalo__', props: { disabled: false } })
+  if (isLegacyOutput(output)) {
+    items.unshift({ title: `Cấu hình riêng cũ · ${output.type === 'telegram' ? 'Telegram' : 'SMTP'}`, value: '__legacy__', props: { disabled: false } })
+  }
+  return items
+}
+
+function isLegacyOutput(output: OutputItem): boolean {
+  if (output.type === 'zalo' || output.route_id) return false
+  return !!(output.bot_token || output.chat_id || output.smtp_host || output.smtp_port || output.smtp_user || output.smtp_pass || output.from || output.to)
+}
+
+function clearInlineCredentials(output: OutputItem) {
+  delete output.bot_token
+  delete output.chat_id
+  delete output.smtp_host
+  delete output.smtp_port
+  delete output.smtp_user
+  delete output.smtp_pass
+  delete output.from
+  delete output.to
+}
+
+function deliverySelection(output: OutputItem) {
+  if (isLegacyOutput(output)) return '__legacy__'
+  if (output.type === 'zalo') return '__zalo__'
+  return output.route_id || null
+}
+
+function selectDelivery(output: OutputItem, idx: number, selection?: string) {
+  if (!selection || selection === '__legacy__') return
+  if (selection === '__zalo__') {
+    clearInlineCredentials(output)
+    delete output.route_id
+    output.type = 'zalo'
+    resetTest(idx)
+    return
+  }
+  const selected = availableRoutes.value.find(route => route.id === selection)
+  if (!selected) return
+  output.type = routeType(selected.provider)
+  output.route_id = selection
+  delete output.channel_id
+  delete output.group_id
+  clearInlineCredentials(output)
+  resetTest(idx)
+}
+
 const outputs = ref<OutputItem[]>([])
-const testingIdx = ref<number | null>(null)
+const testingOutput = ref<OutputItem | null>(null)
 const testResult = ref<{ idx: number; success: boolean; message: string } | null>(null)
 const testPassed = ref<boolean[]>([])
 const internalUpdate = ref(false)
 
 function isOutputValid(output: OutputItem): boolean {
-  if (output.type === 'telegram') {
-    return !!(output.bot_token?.trim() && output.chat_id?.trim())
-  }
-  if (output.type === 'email') {
-    return !!(output.smtp_host?.trim() && output.smtp_port && output.from?.trim() && output.to?.trim())
-  }
   if (output.type === 'zalo') {
     return !!(output.channel_id?.trim() && output.group_id?.trim())
   }
-  return false
+  if (output.route_id) {
+    return availableRoutes.value.some(route => route.id === output.route_id && routeType(route.provider) === output.type)
+  }
+  return isLegacyOutput(output)
+}
+
+function isOutputTestable(output: OutputItem): boolean {
+  return output.type === 'zalo' || !!output.route_id
 }
 
 function resetTest(idx: number) {
   testPassed.value[idx] = false
+  if (testResult.value?.idx === idx) testResult.value = null
   syncValidation()
 }
 
 // Sync validation state to parent form
 function syncValidation() {
-  const allPassed = outputs.value.length === 0 || outputs.value.every((_, i) => testPassed.value[i])
+  const allPassed = outputs.value.every((output, i) => {
+    return testPassed.value[i] || (isOutputValid(output) && !isOutputTestable(output))
+  })
   form.value.outputs_validated = allPassed
 }
+
+watch([availableRoutes, routesLoading], syncValidation)
 
 function tryParseOutputs() {
   if (outputs.value.length > 0) return
@@ -332,7 +366,10 @@ watch(outputs, (val) => {
 }, { deep: true })
 
 function addOutput() {
-  outputs.value.push({ type: 'telegram', bot_token: '', chat_id: '', template: 'default' })
+  const route = availableRoutes.value[0]
+  outputs.value.push(route
+    ? { type: routeType(route.provider), route_id: route.id, template: 'default' }
+    : { type: 'zalo', channel_id: '', group_id: '', template: 'default' })
   testPassed.value.push(false)
   syncValidation()
 }
@@ -343,28 +380,35 @@ function removeOutput(idx: number) {
   syncValidation()
 }
 
+function outputTestPayload(output: OutputItem) {
+  if (output.type === 'zalo') return { type: output.type, channel_id: output.channel_id, group_id: output.group_id }
+  return { type: output.type, route_id: output.route_id }
+}
+
 async function testSend(idx: number) {
   const output = outputs.value[idx]
-  testingIdx.value = idx
+  if (testingOutput.value || !output || !isOutputTestable(output) || !isOutputValid(output)) return
+  const targetTenant = tenantId.value
+  const payload = outputTestPayload(output)
+  testingOutput.value = output
   testResult.value = null
+  let success = false
+  let message: string
   try {
-    await api.post(`/tenants/${tenantId.value}/test-output`, {
-      type: output.type,
-      bot_token: output.bot_token,
-      chat_id: output.chat_id,
-      channel_id: output.channel_id,
-      group_id: output.group_id,
-    })
-    testResult.value = { idx, success: true, message: 'Gửi thành công!' }
-    testPassed.value[idx] = true
-    syncValidation()
+    await api.post(`/tenants/${targetTenant}/test-output`, payload)
+    success = true
+    message = 'Đường gửi đã tiếp nhận thông báo thử.'
   } catch (err: any) {
-    const msg = err.response?.data?.error || 'Gửi thất bại'
-    testResult.value = { idx, success: false, message: msg }
-    testPassed.value[idx] = false
-    syncValidation()
+    message = err.response?.data?.error || 'Gửi thất bại'
   } finally {
-    testingIdx.value = null
+    testingOutput.value = null
   }
+  const currentIdx = outputs.value.indexOf(output)
+  if (currentIdx < 0 || targetTenant !== tenantId.value || !isOutputTestable(output) ||
+    JSON.stringify(payload) !== JSON.stringify(outputTestPayload(output))) return
+
+  testResult.value = { idx: currentIdx, success, message }
+  testPassed.value[currentIdx] = success
+  syncValidation()
 }
 </script>

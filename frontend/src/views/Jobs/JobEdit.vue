@@ -84,7 +84,7 @@
         <v-btn variant="text" :to="`/${tenantId}/jobs/${jobId}`" class="mr-2">
           {{ $t('cancel') }}
         </v-btn>
-        <v-btn color="primary" :loading="saving" @click="saveJob">
+        <v-btn color="primary" :loading="saving" :disabled="form.outputs_validated === false" @click="saveJob">
           <v-icon start>mdi-content-save</v-icon>
           {{ $t('save_job') }}
         </v-btn>
@@ -176,6 +176,7 @@ onMounted(async () => {
 })
 
 async function saveJob() {
+  if (form.value.outputs_validated === false) return
   saving.value = true
   try {
     const isErpCache = form.value.job_type === 'erp_product_cache' || form.value.job_type === 'erp_customer_cache'

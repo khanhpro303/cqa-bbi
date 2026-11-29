@@ -113,24 +113,17 @@ func parseCampaignAlertOutputs(metadata string) []notifications.OutputConfig {
 	for _, o := range m.Outputs {
 		switch o.Type {
 		case "telegram":
-			if strings.TrimSpace(o.BotToken) != "" && strings.TrimSpace(o.ChatID) != "" {
+			if o.RouteID != "" || (strings.TrimSpace(o.BotToken) != "" && strings.TrimSpace(o.ChatID) != "") {
 				out = append(out, o)
 			}
 		case "email":
-			if strings.TrimSpace(o.SMTPHost) != "" && strings.TrimSpace(o.From) != "" && strings.TrimSpace(o.To) != "" {
+			hasSMTP := strings.TrimSpace(o.SMTPHost) != "" && strings.TrimSpace(o.From) != "" && strings.TrimSpace(o.To) != ""
+			if o.RouteID != "" || hasSMTP {
 				out = append(out, o)
 			}
 		}
 	}
 	return out
-}
-
-// campaignAlertRecipient returns the human-facing destination for a log row.
-func campaignAlertRecipient(out notifications.OutputConfig) string {
-	if out.Type == "email" {
-		return out.To
-	}
-	return out.ChatID
 }
 
 // shouldSendCampaignAlert reports whether the scheduler path may send a failure
@@ -224,10 +217,10 @@ func (b *campaignBroadcast) notifyFailures(ctx context.Context, failedRuns []mod
 	// 2) Extra Telegram/Email outputs.
 	const subject = "[CQA] Cảnh báo lỗi gửi chiến dịch"
 	for _, out := range extraOutputs {
-		notifier, nErr := notifications.NotifierFor(b.tenantID, out)
+		destination, nErr := notifications.ResolveDestination(ctx, b.tenantID, out)
 		if nErr != nil {
 			log.Printf("[campaign-alert] campaign %s build %s notifier failed: %v", b.campaign.ID, out.Type, nErr)
-			recordCampaignAlertLog(b.tenantID, b.campaign.ID, out.Type, campaignAlertRecipient(out), subject, "", "failed", nErr.Error())
+			recordCampaignAlertLog(b.tenantID, b.campaign.ID, out.Type, destination.Recipient, subject, "", "failed", nErr.Error())
 			continue
 		}
 		// Email is HTML — convert newlines so the message renders.
@@ -236,11 +229,11 @@ func (b *campaignBroadcast) notifyFailures(ctx context.Context, failedRuns []mod
 			body = strings.ReplaceAll(msg, "\n", "<br>")
 		}
 		status, errMsg := "sent", ""
-		if sErr := notifier.Send(ctx, subject, body); sErr != nil {
+		if sErr := destination.Notifier.Send(ctx, subject, body); sErr != nil {
 			status, errMsg = "failed", sErr.Error()
 			log.Printf("[campaign-alert] campaign %s %s alert send failed: %v", b.campaign.ID, out.Type, sErr)
 		}
-		recordCampaignAlertLog(b.tenantID, b.campaign.ID, out.Type, campaignAlertRecipient(out), subject, body, status, errMsg)
+		recordCampaignAlertLog(b.tenantID, b.campaign.ID, out.Type, destination.Recipient, subject, body, status, errMsg)
 	}
 }
 

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/channels"
@@ -30,7 +32,12 @@ func NewTelegramNotifier(botToken, chatID string) *TelegramNotifier {
 	return &TelegramNotifier{
 		botToken: botToken,
 		chatID:   chatID,
-		client:   &http.Client{Timeout: 30 * time.Second},
+		client: &http.Client{
+			Timeout: 30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 }
 
@@ -84,17 +91,20 @@ func (t *TelegramNotifier) sendMessage(ctx context.Context, text string) error {
 
 	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(payloadBytes))
 	if err != nil {
-		return fmt.Errorf("create telegram request: %w", err)
+		return errors.New("invalid Telegram bot configuration")
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := t.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("telegram send failed: %w", err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.New("could not reach Telegram")
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
 		return fmt.Errorf("read telegram response: %w", err)
 	}
@@ -104,11 +114,15 @@ func (t *TelegramNotifier) sendMessage(ctx context.Context, text string) error {
 		Description string `json:"description"`
 	}
 	if err := json.Unmarshal(respBody, &result); err != nil {
-		return fmt.Errorf("parse telegram response: %w", err)
+		return fmt.Errorf("invalid Telegram response (HTTP %d)", resp.StatusCode)
 	}
 
 	if !result.OK {
-		return fmt.Errorf("telegram api error: %s", result.Description)
+		description := result.Description
+		if t.botToken != "" {
+			description = strings.ReplaceAll(description, t.botToken, "[redacted]")
+		}
+		return fmt.Errorf("telegram api error: %s", description)
 	}
 
 	return nil
@@ -118,19 +132,22 @@ func (t *TelegramNotifier) HealthCheck(ctx context.Context) error {
 	url := fmt.Sprintf(telegramAPIBase, t.botToken, "getMe")
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
-		return fmt.Errorf("create telegram health check request: %w", err)
+		return errors.New("invalid Telegram bot configuration")
 	}
 
 	resp, err := t.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("telegram health check failed: %w", err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.New("could not reach Telegram")
 	}
 	defer resp.Body.Close()
 
 	var result struct {
 		OK bool `json:"ok"`
 	}
-	json.NewDecoder(resp.Body).Decode(&result)
+	json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&result)
 
 	if !result.OK {
 		return fmt.Errorf("telegram bot not accessible")
