@@ -97,6 +97,7 @@ func ListChannels(c *gin.Context) {
 	}
 	if cfg, err := config.Load(); err == nil {
 		enrichPersonalZaloAvatars(c.Request.Context(), tenantID, results, cfg.PersonalZaloGatewayBaseURL)
+		facebookPageAvatars.enrich(c.Request.Context(), cfg, channels, results)
 	}
 	c.JSON(http.StatusOK, results)
 }
