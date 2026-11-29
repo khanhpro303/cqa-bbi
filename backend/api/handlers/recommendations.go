@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -31,7 +33,11 @@ func SetRecommendRunner(r *recommend.Runner) { recommendRunner = r }
 // GetRecommendSettings returns the tenant's settings and the defaults.
 func GetRecommendSettings(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
-	c.JSON(http.StatusOK, gin.H{"settings": recommend.LoadSettings(tenantID), "defaults": recommend.DefaultSettings(), "sales_tenant": recommend.LoadSalesTenant(tenantID)})
+	var allowed []string
+	if cfg, err := config.Load(); err == nil {
+		allowed = recommend.ParseAllowList(cfg.RecommendSalesTenants)
+	}
+	c.JSON(http.StatusOK, gin.H{"settings": recommend.LoadSettings(tenantID), "defaults": recommend.DefaultSettings(), "sales_tenant": recommend.LoadSalesTenant(tenantID), "sales_tenants_allowed": allowed})
 }
 
 // SaveRecommendSalesSource links the tenant to its tenant_code in the sales
@@ -45,11 +51,17 @@ func SaveRecommendSalesSource(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_body"})
 		return
 	}
-	if err := recommend.SaveSalesTenant(tenantID, req.SalesTenant); err != nil {
+	cfg, err := config.Load()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "config"})
+		return
+	}
+	if err := recommend.SaveSalesTenant(tenantID, req.SalesTenant, recommend.ParseAllowList(cfg.RecommendSalesTenants)); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_sales_tenant", "message": err.Error()})
 		return
 	}
 	code := strings.TrimSpace(req.SalesTenant)
+	recommend.InvalidateCatalog(tenantID)
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "recommend.sales_source.updated", "settings", recommend.SalesSourceKey, "Gắn DB bán hàng cho gợi ý sản phẩm: "+code, "", c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{"sales_tenant": code})
 }
@@ -84,6 +96,8 @@ func GetRecommendStatus(c *gin.Context) {
 	var jobs []models.Job
 	db.DB.Select("id, name, schedule_type, schedule_cron, is_active, last_run_at, last_run_status").
 		Where("tenant_id = ? AND job_type = ?", tenantID, recommend.JobType).Find(&jobs)
+	// The page's own job first: it is the one the schedule form edits.
+	sort.SliceStable(jobs, func(i, j int) bool { return jobs[i].ID == recommendJobID(tenantID) && jobs[j].ID != jobs[i].ID })
 	c.JSON(http.StatusOK, gin.H{
 		"status": recommend.LoadStatus(tenantID),
 		"counts": recommend.LoadCounts(c.Request.Context(), tenantID),
@@ -98,13 +112,14 @@ func RefreshRecommendations(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "unavailable"})
 		return
 	}
-	if recommendRunner.Running(tenantID) {
-		c.JSON(http.StatusConflict, gin.H{"error": "running", "message": "Đang có một lần làm mới chạy, chờ xong rồi thử lại."})
+	if err := recommendRunner.Start(tenantID); err != nil {
+		if errors.Is(err, recommend.ErrRunning) {
+			c.JSON(http.StatusConflict, gin.H{"error": "running", "message": "Đang có một lần làm mới chạy, chờ xong rồi thử lại."})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "refresh_failed", "message": err.Error()})
 		return
 	}
-	go func() {
-		_, _ = recommendRunner.Refresh(context.Background(), tenantID)
-	}()
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "recommend.refresh", "job", recommend.JobType, "Làm mới dữ liệu gợi ý sản phẩm", "", c.ClientIP())
 	c.JSON(http.StatusAccepted, gin.H{"started": true})
 }

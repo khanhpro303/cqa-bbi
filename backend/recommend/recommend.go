@@ -81,7 +81,9 @@ type Result struct {
 	Expand  []Item `json:"expand"`
 	Similar []Item `json:"similar"`
 	// Query says what the query vector was built from.
-	Query        string         `json:"query"`
+	Query string `json:"query"`
+	// InFocus are the basket lines the caller may see.
+	InFocus      []string       `json:"in_focus,omitempty"`
 	Anchors      []string       `json:"anchors,omitempty"`
 	TopGroups    []Segment      `json:"top_groups,omitempty"`
 	Candidates   int            `json:"candidates"`
@@ -138,6 +140,7 @@ func Recommend(r Request) (Result, error) {
 		}
 		inBasket[l.Key] = true
 		if v := view(l); v != nil {
+			res.InFocus = append(res.InFocus, v.Key)
 			basketLines = append(basketLines, v)
 			basketAcc.add(v.Vector, 1)
 		}
@@ -201,8 +204,8 @@ func Recommend(r Request) (Result, error) {
 					sum += qty
 				}
 			}
-			for _, sku := range l.CopySKUs {
-				if qty := r.Stock[sku]; qty > 0 {
+			for _, cp := range l.Copies {
+				if qty := r.Stock[cp.SKU]; qty > 0 {
 					sum += qty
 				}
 			}

@@ -55,13 +55,48 @@ func LoadSalesTenant(tenantID string) string {
 }
 
 // SaveSalesTenant links (or with "" unlinks) the tenant to a sales-warehouse
-// tenant_code.
-func SaveSalesTenant(tenantID, code string) error {
+// tenant_code. allowed is the server's allow-list (RECOMMEND_SALES_TENANTS):
+// an owner can only pick one of those. Changing the link hides the history
+// and profiles of the old source at once; the next refresh deletes them.
+func SaveSalesTenant(tenantID, code string, allowed []string) error {
 	code = strings.TrimSpace(code)
-	if code != "" && !salesTenantPattern.MatchString(code) {
-		return fmt.Errorf("mã tenant bán hàng chỉ gồm chữ, số, dấu chấm, gạch ngang, gạch dưới (tối đa 50 ký tự)")
+	if code != "" {
+		if !salesTenantPattern.MatchString(code) {
+			return fmt.Errorf("mã tenant bán hàng chỉ gồm chữ, số, dấu chấm, gạch ngang, gạch dưới (tối đa 50 ký tự)")
+		}
+		ok := false
+		for _, a := range allowed {
+			if strings.TrimSpace(a) == code {
+				ok = true
+			}
+		}
+		if !ok {
+			return fmt.Errorf("mã %q không nằm trong danh sách máy chủ cho phép (RECOMMEND_SALES_TENANTS)", code)
+		}
 	}
-	return upsertSetting(db.DB, tenantID, SalesSourceKey, code)
+	if code == LoadSalesTenant(tenantID) {
+		return nil
+	}
+	return db.DB.Transaction(func(tx *gorm.DB) error {
+		if err := upsertSetting(tx, tenantID, SalesSourceKey, code); err != nil {
+			return err
+		}
+		if err := setActiveRun(tx, tenantID, ActiveRun{}); err != nil {
+			return err
+		}
+		return tx.Where("tenant_id = ?", tenantID).Delete(&models.CustomerTasteProfile{}).Error
+	})
+}
+
+// ParseAllowList splits a comma-separated allow-list.
+func ParseAllowList(raw string) []string {
+	var out []string
+	for _, p := range strings.Split(raw, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func upsertSetting(gdb *gorm.DB, tenantID, key, value string) error {
@@ -193,22 +228,30 @@ func (p PostgresHistory) purchases(ctx context.Context, tx *sql.Tx, salesTenant 
 // activeRunKey is the app_settings key of the purchases run readers see.
 const activeRunKey = "recommend_active_run"
 
-// ActiveRun is the purchases run in use.
+// ActiveRun is the purchases run in use. PrevRunID is kept one more refresh
+// so a reader that started before a swap still finds its rows.
 type ActiveRun struct {
-	RunID string `json:"run_id"`
-	Rows  int    `json:"rows"`
-	Since string `json:"since"`
+	RunID       string `json:"run_id"`
+	PrevRunID   string `json:"prev_run_id,omitempty"`
+	Rows        int    `json:"rows"`
+	Since       string `json:"since"`
+	Months      int    `json:"months,omitempty"`
+	SalesTenant string `json:"sales_tenant,omitempty"`
 }
 
 // LoadActiveRun returns the purchases run in use, zero before the first
 // successful refresh.
-func LoadActiveRun(ctx context.Context, gdb *gorm.DB, tenantID string) ActiveRun {
-	var row models.AppSetting
+func LoadActiveRun(ctx context.Context, gdb *gorm.DB, tenantID string) (ActiveRun, error) {
+	var rows []models.AppSetting
 	var a ActiveRun
-	if err := gdb.WithContext(ctx).Where("tenant_id = ? AND setting_key = ?", tenantID, activeRunKey).First(&row).Error; err == nil {
-		_ = json.Unmarshal([]byte(row.ValuePlain), &a)
+	if err := gdb.WithContext(ctx).Where("tenant_id = ? AND setting_key = ?", tenantID, activeRunKey).Limit(1).Find(&rows).Error; err != nil {
+		return a, err
 	}
-	return a
+	if len(rows) == 0 || rows[0].ValuePlain == "" {
+		return a, nil
+	}
+	err := json.Unmarshal([]byte(rows[0].ValuePlain), &a)
+	return a, err
 }
 
 func setActiveRun(tx *gorm.DB, tenantID string, a ActiveRun) error {
@@ -257,17 +300,17 @@ func StageHistory(ctx context.Context, gdb *gorm.DB, tenantID, salesTenant strin
 }
 
 // checkStaged refuses a staged run that looks like a broken pull: no rows at
-// all, or under half the rows of the run in use when the window did not
-// shrink by more than a month.
-func checkStaged(prev ActiveRun, rows int, since time.Time) error {
+// all, or under half the rows of the run in use from the same source when
+// the history window was not shortened in the settings.
+func checkStaged(prev ActiveRun, rows, months int, salesTenant string) error {
 	if rows == 0 {
 		return fmt.Errorf("DB bán hàng trả 0 dòng; giữ dữ liệu cũ")
 	}
-	if prev.Rows == 0 || rows*2 >= prev.Rows {
+	if prev.RunID == "" || prev.Rows == 0 || rows*2 >= prev.Rows {
 		return nil
 	}
-	if prevSince, err := time.Parse(dateLayout, prev.Since); err == nil && since.Sub(prevSince) > 31*24*time.Hour {
-		return nil // the window was shortened in the settings
+	if prev.SalesTenant != salesTenant || (prev.Months > 0 && months < prev.Months) {
+		return nil // another source, or a shorter window
 	}
 	return fmt.Errorf("DB bán hàng chỉ trả %d dòng, ít hơn một nửa lần trước (%d); giữ dữ liệu cũ", rows, prev.Rows)
 }
@@ -295,6 +338,10 @@ func truncate(s string, n int) string {
 	return string(r[:n])
 }
 
+// activeRunSQL selects the run id readers see, in the same statement as the
+// rows, so a swap between two queries cannot hand out a deleted run.
+const activeRunSQL = `(SELECT JSON_UNQUOTE(JSON_EXTRACT(s.value_plain, '$.run_id')) FROM app_settings s WHERE s.tenant_id = ? AND s.setting_key = '` + activeRunKey + `')`
+
 // LoadPurchases returns the customers' stored purchases from the run in use,
 // oldest first.
 func LoadPurchases(ctx context.Context, gdb *gorm.DB, tenantID string, codes []string) ([]models.CustomerPurchase, error) {
@@ -302,44 +349,56 @@ func LoadPurchases(ctx context.Context, gdb *gorm.DB, tenantID string, codes []s
 	if len(codes) == 0 {
 		return rows, nil
 	}
-	run := LoadActiveRun(ctx, gdb, tenantID).RunID
-	if run == "" {
-		return rows, nil
-	}
 	upper := make([]string, len(codes))
 	for i, c := range codes {
 		upper[i] = strings.ToUpper(strings.TrimSpace(c))
 	}
-	err := gdb.WithContext(ctx).Where("tenant_id = ? AND run_id = ? AND customer_code IN ?", tenantID, run, upper).Order("order_date").Find(&rows).Error
+	err := gdb.WithContext(ctx).Where("tenant_id = ? AND customer_code IN ? AND run_id = "+activeRunSQL, tenantID, upper, tenantID).
+		Order("order_date").Find(&rows).Error
 	return rows, err
 }
 
-// loadRunPurchases returns every purchase of a run, by customer then date,
-// paging on the id.
-func loadRunPurchases(ctx context.Context, gdb *gorm.DB, tenantID, runID string) (map[string][]models.CustomerPurchase, error) {
-	out := map[string][]models.CustomerPurchase{}
+// eachCustomerPurchases calls fn with every customer's purchases of a run,
+// one customer at a time (oldest first), paging on (customer_code, id) so
+// memory holds one page and one customer.
+func eachCustomerPurchases(ctx context.Context, gdb *gorm.DB, tenantID, runID string, fn func(code string, purchases []models.CustomerPurchase) error) error {
 	if runID == "" {
-		return out, nil
+		return nil
 	}
-	var after uint64
+	const page = 5000
+	var cur string
+	var buf []models.CustomerPurchase
+	emit := func() error {
+		if len(buf) == 0 {
+			return nil
+		}
+		sort.SliceStable(buf, func(i, j int) bool { return buf[i].OrderDate.Before(buf[j].OrderDate) })
+		err := fn(cur, buf)
+		buf = nil
+		return err
+	}
+	afterCode, afterID := "", uint64(0)
 	for {
 		var batch []models.CustomerPurchase
-		if err := gdb.WithContext(ctx).Where("tenant_id = ? AND run_id = ? AND id > ?", tenantID, runID, after).
-			Order("id").Limit(10000).Find(&batch).Error; err != nil {
-			return nil, err
+		if err := gdb.WithContext(ctx).Where("tenant_id = ? AND run_id = ? AND (customer_code > ? OR (customer_code = ? AND id > ?))", tenantID, runID, afterCode, afterCode, afterID).
+			Order("customer_code, id").Limit(page).Find(&batch).Error; err != nil {
+			return err
 		}
 		for _, p := range batch {
-			out[p.CustomerCode] = append(out[p.CustomerCode], p)
+			if p.CustomerCode != cur {
+				if err := emit(); err != nil {
+					return err
+				}
+				cur = p.CustomerCode
+			}
+			buf = append(buf, p)
 		}
-		if len(batch) < 10000 {
-			break
+		if len(batch) < page {
+			return emit()
 		}
-		after = batch[len(batch)-1].ID
+		last := batch[len(batch)-1]
+		afterCode, afterID = last.CustomerCode, last.ID
 	}
-	for _, list := range out {
-		sort.SliceStable(list, func(i, j int) bool { return list[i].OrderDate.Before(list[j].OrderDate) })
-	}
-	return out, nil
 }
 
 // LineStat is what a customer bought of one line.

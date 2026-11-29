@@ -297,12 +297,16 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 		Catalog: catalog, Settings: s, Purchases: purchases, Basket: basket,
 		Stock: stock, Allowed: in.Allowed, Goal: goal, Now: time.Now(),
 	}
-	if p := recommend.MergeProfiles(profiles); p != nil {
+	if p := recommend.MergeProfiles(profiles, catalog.Dims); p != nil {
 		req.Profile = p
 	}
 	res, err := recommend.Recommend(req)
 	if errors.Is(err, recommend.ErrNoSignal) {
-		body := gin.H{"status": "no_signal", "message": "Chưa có lịch sử nhập hàng của khách và chưa xác định được sản phẩm đang bàn. Hãy hỏi khách đang quan tâm mẫu nào rồi gọi lại với products."}
+		msg := "Chưa có lịch sử nhập hàng của khách và chưa xác định được sản phẩm đang bàn. Hãy hỏi khách đang quan tâm mẫu nào rồi gọi lại với products."
+		if len(purchases) > 0 {
+			msg = "Khách có lịch sử nhập hàng nhưng các dòng đã nhập không còn trong danh mục gợi ý, và chưa xác định được sản phẩm đang bàn. Hãy hỏi khách đang quan tâm mẫu nào rồi gọi lại với products."
+		}
+		body := gin.H{"status": "no_signal", "message": msg}
 		if len(unresolved) > 0 {
 			body["unresolved_products"] = unresolved
 		}
@@ -326,8 +330,8 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 		"based_on":    res.Query,
 		"has_history": res.HasHistory,
 	}
-	if len(basket) > 0 {
-		body["products_in_focus"] = basket
+	if len(res.InFocus) > 0 {
+		body["products_in_focus"] = res.InFocus
 	}
 	if len(unresolved) > 0 {
 		body["unresolved_products"] = unresolved

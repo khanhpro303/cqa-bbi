@@ -22,6 +22,15 @@ type Variant struct {
 	Groups string // raw LIST_TEN_NHOM_VTHH, for the caller's product scope
 	Brand  string
 	Price  float64
+	// New: the SKU is in the "Mới" (first 1-6 months) lifecycle bucket.
+	New bool
+}
+
+// LineCopy is an ERP "_DK" copy of a line's SKU: never offered, but its stock
+// is the line's stock too. Parent is the real parent code it copies.
+type LineCopy struct {
+	SKU    string
+	Parent string
 }
 
 // Line is a product line (web name, or parent code when the SKU has none):
@@ -39,9 +48,11 @@ type Line struct {
 	Vector []float32
 	// New: a variant is in the "Mới" (first 1-6 months) lifecycle bucket.
 	New bool
-	// CopySKUs are the line's ERP "_DK" copy SKUs: never offered, but their
-	// stock is the line's stock too.
-	CopySKUs []string
+	// Copies are the line's "_DK" copy SKUs.
+	Copies []LineCopy
+	// parentVectors are per-parent mean vectors, kept only for lines with
+	// several parents so a caller limited to some of them gets their vector.
+	parentVectors map[string][]float32
 }
 
 // scoped returns the line as a caller limited to allowed variants sees it:
@@ -63,8 +74,11 @@ func (l *Line) scoped(allowed func(Variant) bool) *Line {
 	case len(kept) == len(l.Variants):
 		return l
 	}
-	out := &Line{Key: l.Key, Vector: l.Vector, New: l.New, CopySKUs: l.CopySKUs, Variants: kept}
+	out := &Line{Key: l.Key, Variants: kept}
 	for _, v := range kept {
+		if v.New {
+			out.New = true
+		}
 		if p := strings.TrimSpace(v.Parent); p != "" && !contains(out.Parents, p) {
 			out.Parents = append(out.Parents, p)
 		}
@@ -86,6 +100,21 @@ func (l *Line) scoped(allowed func(Variant) bool) *Line {
 		}
 	}
 	sort.Strings(out.Parents)
+	// Vector and stock come from the kept parents only.
+	if l.parentVectors == nil {
+		out.Vector = l.Vector
+	} else {
+		var acc accumulator
+		for _, p := range out.Parents {
+			acc.add(l.parentVectors[p], 1)
+		}
+		out.Vector = acc.mean()
+	}
+	for _, cp := range l.Copies {
+		if cp.Parent != "" && contains(out.Parents, cp.Parent) {
+			out.Copies = append(out.Copies, cp)
+		}
+	}
 	return out
 }
 
@@ -170,6 +199,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 	c.Dims = dominantDims(rows, vectors)
 	var copies []models.CachedProduct
 	acc := map[string]*accumulator{}
+	parentAcc := map[string]map[string]*accumulator{}
 	for _, r := range rows {
 		if strings.TrimSpace(r.MA) == "" {
 			continue
@@ -209,16 +239,25 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 				line.PriceMax = p
 			}
 		}
-		line.Variants = append(line.Variants, Variant{SKU: strings.TrimSpace(r.MA), Parent: parent, Groups: r.LIST_TEN_NHOM_VTHH, Brand: r.NHAN_HIEU_NAME, Price: r.DON_GIA_BAN})
+		isNew := IsNewLifecycle(lifecycle[strings.TrimSpace(r.MA)])
+		line.Variants = append(line.Variants, Variant{SKU: strings.TrimSpace(r.MA), Parent: parent, Groups: r.LIST_TEN_NHOM_VTHH, Brand: r.NHAN_HIEU_NAME, Price: r.DON_GIA_BAN, New: isNew})
 		c.skuLine[strings.ToUpper(strings.TrimSpace(r.MA))] = key
 		if parent != "" {
 			c.parentLine[strings.ToUpper(parent)] = key
 		}
-		if IsNewLifecycle(lifecycle[strings.TrimSpace(r.MA)]) {
+		if isNew {
 			line.New = true
 		}
 		if v := vectors[strings.TrimSpace(r.MA)]; len(v) > 0 && len(v) == c.Dims {
-			acc[key].add(normalize(v), 1)
+			unit := normalize(v)
+			acc[key].add(unit, 1)
+			if parentAcc[key] == nil {
+				parentAcc[key] = map[string]*accumulator{}
+			}
+			if parentAcc[key][parent] == nil {
+				parentAcc[key][parent] = &accumulator{}
+			}
+			parentAcc[key][parent].add(unit, 1)
 		}
 	}
 	// "_DK" copies hold stock of the real line and appear in sales history.
@@ -239,7 +278,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 			continue
 		}
 		c.skuLine[strings.ToUpper(strings.TrimSpace(r.MA))] = key
-		c.byKey[key].CopySKUs = append(c.byKey[key].CopySKUs, strings.TrimSpace(r.MA))
+		c.byKey[key].Copies = append(c.byKey[key].Copies, LineCopy{SKU: strings.TrimSpace(r.MA), Parent: real})
 		if p := strings.TrimSpace(r.MA_CHA); p != "" {
 			c.parentLine[strings.ToUpper(p)] = key
 		}
@@ -248,6 +287,12 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 		l.Vector = acc[l.Key].mean()
 		if c.Dims > 0 && len(l.Vector) != c.Dims {
 			l.Vector = nil
+		}
+		if len(l.Parents) > 1 && l.Vector != nil {
+			l.parentVectors = map[string][]float32{}
+			for p, a := range parentAcc[l.Key] {
+				l.parentVectors[p] = a.mean()
+			}
 		}
 		sort.Strings(l.Parents)
 	}
@@ -314,6 +359,7 @@ const catalogTTL = 30 * time.Minute
 type catalogEntry struct {
 	catalog *Catalog
 	loaded  time.Time
+	groups  string // the excluded groups it was built with
 }
 
 var (
@@ -328,15 +374,16 @@ var (
 // LoadCatalog returns the tenant's catalog, rebuilt from MySQL at most every
 // catalogTTL or after InvalidateCatalog. Concurrent callers share one build.
 func LoadCatalog(ctx context.Context, tenantID string, excludedGroups []string) (*Catalog, error) {
+	groups := strings.Join(excludedGroups, "\x00")
 	catalogMu.Lock()
 	entry, ok := catalogCache[tenantID]
 	gen := catalogGen[tenantID]
 	catalogMu.Unlock()
-	if ok && time.Since(entry.loaded) < catalogTTL {
+	if ok && entry.groups == groups && time.Since(entry.loaded) < catalogTTL {
 		return entry.catalog, nil
 	}
-	key := fmt.Sprintf("%s/%d/%s", tenantID, gen, strings.Join(excludedGroups, "\x00"))
-	v, err, _ := catalogFlight.Do(key, func() (any, error) {
+	key := fmt.Sprintf("%s/%d/%s", tenantID, gen, groups)
+	ch := catalogFlight.DoChan(key, func() (any, error) {
 		// Detached from one caller's cancellation: others wait on it too.
 		buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
@@ -346,15 +393,20 @@ func LoadCatalog(ctx context.Context, tenantID string, excludedGroups []string) 
 		}
 		catalogMu.Lock()
 		if catalogGen[tenantID] == gen {
-			catalogCache[tenantID] = catalogEntry{catalog: c, loaded: time.Now()}
+			catalogCache[tenantID] = catalogEntry{catalog: c, loaded: time.Now(), groups: groups}
 		}
 		catalogMu.Unlock()
 		return c, nil
 	})
-	if err != nil {
-		return nil, err
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-ch:
+		if r.Err != nil {
+			return nil, r.Err
+		}
+		return r.Val.(*Catalog), nil
 	}
-	return v.(*Catalog), nil
 }
 
 // InvalidateCatalog drops the cached catalog of a tenant.

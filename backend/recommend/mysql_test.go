@@ -2,6 +2,7 @@ package recommend
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -99,10 +100,14 @@ func TestRefreshEndToEndMySQL(t *testing.T) {
 	if st.Purchases != 0 || st.Lifecycles != 0 || len(st.Warnings) == 0 {
 		t.Fatalf("unlinked status = %+v", st)
 	}
-	if err := SaveSalesTenant(tenant, "bbi'; --"); err == nil {
+	allow := []string{"bbi"}
+	if err := SaveSalesTenant(tenant, "bbi'; --", allow); err == nil {
 		t.Fatal("bad sales tenant accepted")
 	}
-	if err := SaveSalesTenant(tenant, "bbi"); err != nil {
+	if err := SaveSalesTenant(tenant, "other", allow); err == nil {
+		t.Fatal("sales tenant outside the allow-list accepted")
+	}
+	if err := SaveSalesTenant(tenant, "bbi", allow); err != nil {
 		t.Fatal(err)
 	}
 	st, err = runner.Refresh(ctx, tenant)
@@ -126,15 +131,37 @@ func TestRefreshEndToEndMySQL(t *testing.T) {
 		t.Errorf("C1 row = %+v", c1)
 	}
 
-	// A second run replaces the window instead of appending.
-	if _, err := runner.Refresh(ctx, tenant); err != nil {
-		t.Fatal(err)
+	// Later runs replace the window: the previous run is kept one more
+	// refresh for readers mid-swap, older ones are deleted.
+	for range 2 {
+		if _, err := runner.Refresh(ctx, tenant); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var n int64
 	db.DB.Model(&models.CustomerPurchase{}).Where("tenant_id = ?", tenant).Count(&n)
-	if n != 3 {
-		t.Errorf("purchases after rerun = %d (old runs not purged)", n)
+	if n != 6 {
+		t.Errorf("stored purchases after reruns = %d, want current + previous run (6)", n)
 	}
+	if got, _ := LoadPurchases(ctx, db.DB, tenant, []string{"KH1"}); len(got) != 3 {
+		t.Errorf("readable purchases = %d", len(got))
+	}
+	var stale int64
+	active, _ := LoadActiveRun(ctx, db.DB, tenant)
+	db.DB.Model(&models.CustomerTasteProfile{}).Where("tenant_id = ? AND run_id <> ?", tenant, active.RunID).Count(&stale)
+	if stale != 0 || active.PrevRunID == "" || active.SalesTenant != "bbi" {
+		t.Errorf("active run = %+v, stale profiles = %d", active, stale)
+	}
+
+	// A second refresh while one holds the lock is refused.
+	release, err := runner.begin(ctx, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Refresh(ctx, tenant); !errors.Is(err, ErrRunning) {
+		t.Errorf("concurrent refresh err = %v", err)
+	}
+	release()
 
 	// A pull that comes back empty keeps the previous run and profiles.
 	good := runner.History
@@ -171,12 +198,30 @@ func TestRefreshEndToEndMySQL(t *testing.T) {
 		t.Error("catalog from MySQL lost lifecycle or vectors")
 	}
 	purchases, _ := LoadPurchases(ctx, db.DB, tenant, []string{"KH1"})
-	res, err := Recommend(Request{Catalog: cat, Settings: LoadSettings(tenant), Profile: MergeProfiles(profiles), Purchases: purchases, Basket: []string{"Fullface A"}, Now: time.Now()})
+	res, err := Recommend(Request{Catalog: cat, Settings: LoadSettings(tenant), Profile: MergeProfiles(profiles, cat.Dims), Purchases: purchases, Basket: []string{"Fullface A"}, Now: time.Now()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.Query != "customer+basket" || !has(res.Upsell, "Fullface B Pro") {
 		t.Errorf("result = %+v", res)
+	}
+
+	// Switching the source hides the old company's data at once.
+	if err := SaveSalesTenant(tenant, "", allow); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := LoadPurchases(ctx, db.DB, tenant, []string{"KH1"}); len(got) != 0 {
+		t.Errorf("purchases readable after unlinking = %d", len(got))
+	}
+	if got, _ := LoadProfiles(ctx, db.DB, tenant, []string{"KH1"}); len(got) != 0 {
+		t.Errorf("profiles readable after unlinking = %d", len(got))
+	}
+	if _, err := runner.Refresh(ctx, tenant); err != nil {
+		t.Fatal(err)
+	}
+	db.DB.Model(&models.CustomerPurchase{}).Where("tenant_id = ?", tenant).Count(&n)
+	if n != 0 {
+		t.Errorf("rows left after an unlinked refresh = %d", n)
 	}
 
 	// Settings round trip.

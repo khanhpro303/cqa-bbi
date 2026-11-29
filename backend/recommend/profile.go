@@ -3,6 +3,7 @@ package recommend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"sort"
 	"strings"
@@ -127,11 +128,11 @@ func LoadProfiles(ctx context.Context, gdb *gorm.DB, tenantID string, codes []st
 
 // MergeProfiles combines a customer's several codes (shops) into one
 // taste; nil when there is none.
-func MergeProfiles(profiles []Profile) *Profile {
-	switch len(profiles) {
-	case 0:
+func MergeProfiles(profiles []Profile, dims int) *Profile {
+	if len(profiles) == 0 {
 		return nil
-	case 1:
+	}
+	if len(profiles) == 1 && (dims == 0 || len(profiles[0].Vector) == dims) {
 		return &profiles[0]
 	}
 	var acc accumulator
@@ -142,7 +143,9 @@ func MergeProfiles(profiles []Profile) *Profile {
 		if w <= 0 {
 			w = 1
 		}
-		acc.add(p.Vector, w)
+		if dims == 0 || len(p.Vector) == dims {
+			acc.add(p.Vector, w)
+		}
 		for _, s := range p.Segments {
 			shares[s.Group] += s.Share * w
 		}
@@ -297,46 +300,57 @@ func BuildProfiles(ctx context.Context, gdb *gorm.DB, tenantID, runID string, s 
 	for _, g := range s.ExcludedGroups {
 		src.excluded[strings.ToLower(strings.TrimSpace(g))] = true
 	}
-	byCustomer, err := loadRunPurchases(ctx, gdb, tenantID, runID)
+	var out []models.CustomerTasteProfile
+	err = eachCustomerPurchases(ctx, gdb, tenantID, runID, func(code string, purchases []models.CustomerPurchase) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		row, ok := BuildTaste(code, purchases, src, s.Lambda(), now)
+		if ok {
+			row.TenantID, row.RunID = tenantID, runID
+			out = append(out, row)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	codes := make([]string, 0, len(byCustomer))
-	for code := range byCustomer {
-		codes = append(codes, code)
-	}
-	sort.Strings(codes)
-	out := make([]models.CustomerTasteProfile, 0, len(codes))
-	for _, code := range codes {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		row, ok := BuildTaste(code, byCustomer[code], src, s.Lambda(), now)
-		if !ok {
-			continue
-		}
-		row.TenantID = tenantID
-		out = append(out, row)
 	}
 	return out, nil
 }
 
-// CommitRefresh writes the new profiles, deletes the profiles of customers
-// no longer in the history and points readers at the new purchases run, in
-// one transaction. Rows of older runs are deleted afterwards.
+// ErrSourceChanged: the tenant's sales source was changed while the refresh
+// ran; its data is not published.
+var ErrSourceChanged = errors.New("mã tenant DB bán hàng vừa đổi trong lúc làm mới; bỏ kết quả lần này")
+
+// CommitRefresh writes the new profiles, deletes the profiles of other runs
+// and points readers at the new purchases run, in one transaction, after
+// checking the sales source is still the one the run read. Rows of runs other
+// than the new and the previous one are deleted afterwards (the caller holds
+// the tenant's refresh lock, so no other run is being staged).
 func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles []models.CustomerTasteProfile, run ActiveRun) error {
-	stamp := time.Now().UTC().Truncate(time.Second)
+	now := time.Now()
 	for i := range profiles {
-		profiles[i].UpdatedAt = stamp
+		profiles[i].RunID, profiles[i].UpdatedAt = run.RunID, now
 	}
 	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var src []models.AppSetting
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND setting_key = ?", tenantID, SalesSourceKey).Limit(1).Find(&src).Error; err != nil {
+			return err
+		}
+		current := ""
+		if len(src) > 0 {
+			current = strings.TrimSpace(src[0].ValuePlain)
+		}
+		if current != run.SalesTenant {
+			return ErrSourceChanged
+		}
 		for start := 0; start < len(profiles); start += 200 {
 			end := min(start+200, len(profiles))
 			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(profiles[start:end]).Error; err != nil {
 				return err
 			}
 		}
-		if err := tx.Where("tenant_id = ? AND updated_at < ?", tenantID, stamp).Delete(&models.CustomerTasteProfile{}).Error; err != nil {
+		if err := tx.Where("tenant_id = ? AND run_id <> ?", tenantID, run.RunID).Delete(&models.CustomerTasteProfile{}).Error; err != nil {
 			return err
 		}
 		return setActiveRun(tx, tenantID, run)
@@ -344,6 +358,6 @@ func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles 
 	if err != nil {
 		return err
 	}
-	purgeRuns(context.WithoutCancel(ctx), gdb, tenantID, "run_id <> ?", run.RunID)
+	purgeRuns(context.WithoutCancel(ctx), gdb, tenantID, "run_id NOT IN ?", []string{run.RunID, run.PrevRunID})
 	return nil
 }

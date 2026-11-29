@@ -40,7 +40,7 @@ type CustomerPurchase struct {
 	RunID        string    `gorm:"type:char(36);not null;default:'';index:idx_cpur_run_customer,priority:2" json:"run_id"`
 	CustomerCode string    `gorm:"type:varchar(100);not null;index:idx_cpur_run_customer,priority:3" json:"customer_code"`
 	OrderRef     string    `gorm:"type:varchar(100);not null;default:''" json:"order_ref"`
-	OrderDate    time.Time `gorm:"not null;index:idx_cpur_run_customer,priority:4" json:"order_date"`
+	OrderDate    time.Time `gorm:"not null" json:"order_date"`
 	SKU          string    `gorm:"type:varchar(100);not null" json:"sku"`
 	ProductName  string    `gorm:"type:varchar(255);not null;default:''" json:"product_name"`
 	Quantity     float64   `gorm:"type:decimal(15,3);not null;default:0" json:"quantity"`
@@ -55,6 +55,9 @@ func (CustomerPurchase) TableName() string { return "customer_purchases" }
 type CustomerTasteProfile struct {
 	TenantID     string     `gorm:"type:char(36);primaryKey" json:"tenant_id"`
 	CustomerCode string     `gorm:"type:varchar(100);primaryKey" json:"customer_code"`
+	// RunID is the purchases run the profile was built from; a refresh
+	// deletes profiles of other runs when it publishes.
+	RunID        string     `gorm:"type:char(36);not null;default:''" json:"run_id"`
 	Dims         int        `gorm:"not null;default:0" json:"dims"`
 	Vector       []byte     `gorm:"type:mediumblob" json:"-"`
 	Orders       int        `gorm:"not null;default:0" json:"orders"`

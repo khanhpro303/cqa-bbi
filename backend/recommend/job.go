@@ -98,15 +98,56 @@ func (rn *Runner) Running(tenantID string) bool {
 // ErrRunning is returned when a refresh of the tenant is already under way.
 var ErrRunning = errors.New("đang có một lần làm mới khác chạy")
 
+// begin takes the tenant's refresh locks: a process mutex and a MySQL named
+// lock, so two servers (replicas, an overlapping deploy) never refresh the
+// same tenant at once. ErrRunning when either is held.
+func (rn *Runner) begin(ctx context.Context, tenantID string) (func(), error) {
+	lock := refreshLock(tenantID)
+	if !lock.TryLock() {
+		return nil, ErrRunning
+	}
+	dbRelease, ok, err := acquireDBLock(ctx, db.DB, "cqa_recommend:"+tenantID)
+	if err != nil {
+		lock.Unlock()
+		return nil, fmt.Errorf("khoá làm mới: %w", err)
+	}
+	if !ok {
+		lock.Unlock()
+		return nil, ErrRunning
+	}
+	return func() {
+		dbRelease()
+		lock.Unlock()
+	}, nil
+}
+
 // Refresh runs layer 1 for a tenant: copy product vectors, pull the sales
 // history window, rebuild every taste profile. It stores and returns the
 // status; err is set when the refresh could not finish.
 func (rn *Runner) Refresh(ctx context.Context, tenantID string) (Status, error) {
-	lock := refreshLock(tenantID)
-	if !lock.TryLock() {
-		return Status{}, ErrRunning
+	release, err := rn.begin(ctx, tenantID)
+	if err != nil {
+		return Status{}, err
 	}
-	defer lock.Unlock()
+	defer release()
+	return rn.refresh(ctx, tenantID)
+}
+
+// Start takes the locks now and refreshes in the background; ErrRunning
+// when a refresh is already under way here or on another server.
+func (rn *Runner) Start(tenantID string) error {
+	release, err := rn.begin(context.Background(), tenantID)
+	if err != nil {
+		return err
+	}
+	go func() {
+		defer release()
+		_, _ = rn.refresh(context.Background(), tenantID)
+	}()
+	return nil
+}
+
+func (rn *Runner) refresh(ctx context.Context, tenantID string) (Status, error) {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
 
@@ -126,6 +167,10 @@ func (rn *Runner) Refresh(ctx context.Context, tenantID string) (Status, error) 
 	linked := st.SalesTenant != ""
 	if !linked {
 		st.Warnings = append(st.Warnings, "Tenant chưa được gắn với DB bán hàng (chủ sở hữu đặt ở trang Gợi ý sản phẩm): bỏ qua lịch sử nhập hàng và vòng đời sản phẩm.")
+	}
+	prev, err := LoadActiveRun(ctx, db.DB, tenantID)
+	if err != nil {
+		return fail("đọc trạng thái dữ liệu", err)
 	}
 
 	lifecycle := map[string]string{}
@@ -147,31 +192,35 @@ func (rn *Runner) Refresh(ctx context.Context, tenantID string) (Status, error) 
 		st.Warnings = append(st.Warnings, "Chưa cấu hình kho vector sản phẩm (Astra): dùng vector đã lưu.")
 	}
 
-	run := LoadActiveRun(ctx, db.DB, tenantID)
+	// Unlinked: publish an empty run (no history, no profiles).
+	run := ActiveRun{}
 	if linked {
 		runID, n, err := StageHistory(ctx, db.DB, tenantID, st.SalesTenant, since, rn.History)
 		if err != nil {
 			return fail("đọc lịch sử bán hàng", err)
 		}
-		if err := checkStaged(run, n, since); err != nil {
-			purgeRuns(context.WithoutCancel(ctx), db.DB, tenantID, "run_id = ?", runID)
+		run = ActiveRun{RunID: runID, Rows: n, Since: st.HistorySince, Months: s.HistoryMonths, SalesTenant: st.SalesTenant}
+		if prev.SalesTenant == st.SalesTenant {
+			run.PrevRunID = prev.RunID
+		}
+		if err := checkStaged(prev, n, s.HistoryMonths, st.SalesTenant); err != nil {
+			dropStaged(tenantID, runID)
 			return fail("đọc lịch sử bán hàng", err)
 		}
-		run = ActiveRun{RunID: runID, Rows: n, Since: st.HistorySince}
 	}
 	st.Purchases = run.Rows
 	profiles, err := BuildProfiles(ctx, db.DB, tenantID, run.RunID, s, now)
 	if err != nil {
-		if linked {
-			purgeRuns(context.WithoutCancel(ctx), db.DB, tenantID, "run_id = ?", run.RunID)
-		}
+		dropStaged(tenantID, run.RunID)
 		return fail("tính vector khẩu vị", err)
 	}
 	if err := CommitRefresh(ctx, db.DB, tenantID, profiles, run); err != nil {
-		if linked {
-			purgeRuns(context.WithoutCancel(ctx), db.DB, tenantID, "run_id = ?", run.RunID)
+		// The COMMIT may have reached MySQL even though its reply did not.
+		if cur, lerr := LoadActiveRun(context.WithoutCancel(ctx), db.DB, tenantID); lerr != nil || cur.RunID != run.RunID || run.RunID == "" {
+			dropStaged(tenantID, run.RunID)
+			return fail("lưu vector khẩu vị", err)
 		}
-		return fail("lưu vector khẩu vị", err)
+		log.Printf("[recommend] tenant=%s commit reported %v but run %s is active: treating as published", tenantID, err, run.RunID)
 	}
 	st.Profiles = len(profiles)
 	InvalidateCatalog(tenantID)
@@ -180,6 +229,20 @@ func (rn *Runner) Refresh(ctx context.Context, tenantID string) (Status, error) 
 	saveStatus(db.DB, tenantID, st)
 	log.Printf("[recommend] refresh tenant=%s vectors=%d purchases=%d profiles=%d", tenantID, st.SKUVectors, st.Purchases, st.Profiles)
 	return st, nil
+}
+
+// dropStaged deletes an unpublished run's rows, unless readers already point
+// at it (or that cannot be checked).
+func dropStaged(tenantID, runID string) {
+	if runID == "" {
+		return
+	}
+	ctx := context.Background()
+	cur, err := LoadActiveRun(ctx, db.DB, tenantID)
+	if err != nil || cur.RunID == runID || cur.PrevRunID == runID {
+		return
+	}
+	purgeRuns(ctx, db.DB, tenantID, "run_id = ?", runID)
 }
 
 // Run is the Jobs page entry point.
@@ -243,7 +306,8 @@ type Counts struct {
 func LoadCounts(ctx context.Context, tenantID string) Counts {
 	var c Counts
 	db.DB.WithContext(ctx).Model(&models.RecSKUVector{}).Where("tenant_id = ?", tenantID).Count(&c.SKUVectors)
-	run := LoadActiveRun(ctx, db.DB, tenantID).RunID
+	active, _ := LoadActiveRun(ctx, db.DB, tenantID)
+	run := active.RunID
 	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.Purchases)
 	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Distinct("customer_code").Count(&c.Customers)
 	db.DB.WithContext(ctx).Model(&models.CustomerTasteProfile{}).Where("tenant_id = ?", tenantID).Count(&c.Profiles)

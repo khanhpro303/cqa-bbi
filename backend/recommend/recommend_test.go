@@ -304,16 +304,24 @@ func TestSettingsAndVectors(t *testing.T) {
 }
 
 func TestMergeProfiles(t *testing.T) {
-	if MergeProfiles(nil) != nil {
+	if MergeProfiles(nil, 0) != nil {
 		t.Error("nil for none")
 	}
 	last := now
 	p := MergeProfiles([]Profile{
 		{CustomerCode: "A", Vector: []float32{1, 0}, Orders: 3, Segments: []Segment{{"G1", 1}}},
 		{CustomerCode: "B", Vector: []float32{0, 1}, Orders: 1, Segments: []Segment{{"G2", 1}}, LastOrderAt: &last},
-	})
+	}, 2)
 	if p.Orders != 4 || p.Segments[0].Group != "G1" || p.LastOrderAt == nil || p.Vector[0] <= p.Vector[1] {
 		t.Errorf("merged = %+v", p)
+	}
+	// A profile from another embedding size is left out, whatever its order.
+	p = MergeProfiles([]Profile{
+		{CustomerCode: "OLD", Vector: []float32{1, 0, 0}, Orders: 9},
+		{CustomerCode: "NEW", Vector: []float32{0, 1}, Orders: 1},
+	}, 2)
+	if len(p.Vector) != 2 || p.Vector[1] < 0.99 {
+		t.Errorf("merged across sizes = %+v", p)
 	}
 }
 
@@ -442,7 +450,31 @@ func TestCatalogDominantDimsAndExcludedCopies(t *testing.T) {
 	if c.Line("Line A").Vector != nil {
 		t.Error("a vector of the minority length must not be used")
 	}
-	if c.LineOfSKU("A1_DK") != "" || len(c.Line("Line A").CopySKUs) != 0 {
+	if c.LineOfSKU("A1_DK") != "" || len(c.Line("Line A").Copies) != 0 {
 		t.Error("a copy filed under an excluded group must be skipped")
+	}
+}
+
+func TestScopedViewUsesOnlyAllowedParents(t *testing.T) {
+	rows := []models.CachedProduct{
+		row("X1", "PX1", "Line X", "Fullface", "LS2", 1_000_000),
+		row("X2", "PX2", "Line X", "Fullface", "LS2", 1_000_000),
+		row("X2_DK", "PX2_DK", "Line X", "", "", 0),
+	}
+	vec := map[string][]float32{"X1": {1, 0, 0}, "X2": {0, 1, 0}}
+	c := BuildCatalog(rows, vec, map[string]string{"X2": "Mới (1-6 tháng)"}, nil)
+	full := c.Line("Line X")
+	if !full.New || len(full.Copies) != 1 {
+		t.Fatalf("full line = %+v", full)
+	}
+	v := full.scoped(func(v Variant) bool { return v.Parent == "PX1" })
+	if v.New {
+		t.Error("the new-model flag of a restricted variant leaked")
+	}
+	if len(v.Copies) != 0 {
+		t.Error("the _DK stock of a restricted parent leaked")
+	}
+	if v.Vector[0] < 0.99 {
+		t.Errorf("scoped vector = %v, want PX1's", v.Vector)
 	}
 }

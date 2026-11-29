@@ -34,7 +34,7 @@
       <div class="d-flex align-center flex-wrap ga-3 mb-3">
         <v-text-field v-model="salesTenant" :disabled="!isOwner" label="Mã tenant trong DB bán hàng" density="compact" hide-details style="max-width: 260px" placeholder="vd: bbi" />
         <v-btn v-if="isOwner" variant="text" color="primary" :loading="savingSales" @click="saveSalesTenant">Lưu</v-btn>
-        <span class="text-caption text-grey">Chỉ chủ sở hữu đặt. Job chỉ đọc lịch sử bán hàng (tenant_code trong cloudify_sale_details) của mã này; để trống thì không đọc lịch sử.</span>
+        <span class="text-caption text-grey">Chỉ chủ sở hữu đặt, trong các mã máy chủ cho phép<span v-if="salesAllowed.length"> ({{ salesAllowed.join(', ') }})</span>. Job chỉ đọc lịch sử bán hàng của mã này; để trống thì không đọc lịch sử. Đổi mã sẽ ẩn ngay dữ liệu của mã cũ.</span>
       </div>
       <div class="d-flex align-center flex-wrap ga-3">
         <v-switch v-model="schedule.enabled" :disabled="!canEdit" color="primary" hide-details density="compact" label="Tự làm mới hằng đêm" />
@@ -191,6 +191,8 @@ const canEdit = computed(() => authStore.canEdit('ai_agents'))
 const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
 const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 const salesTenant = ref('')
+const salesAllowed = ref<string[]>([])
+let unmounted = false
 const savingSales = ref(false)
 
 const settings = ref<any>({ excluded_groups: [] })
@@ -287,8 +289,9 @@ async function load() {
     settings.value = { ...s.data.settings, excluded_groups: s.data.settings.excluded_groups || [] }
     defaults.value = s.data.defaults
     salesTenant.value = s.data.sales_tenant || ''
-    const jobs = st.jobs || []
-    const job = jobs.find((j: any) => j.is_active) || jobs[0]
+    salesAllowed.value = s.data.sales_tenants_allowed || []
+    // The server lists the page's own job first.
+    const job = (st.jobs || [])[0]
     if (job) schedule.value = { enabled: !!job.is_active, cron: job.schedule_cron || '30 1 * * *' }
   } catch (e) {
     loadError.value = errText(e)
@@ -354,6 +357,7 @@ async function refreshNow() {
       } catch {
         // keep polling
       }
+      if (unmounted) return
       if (status.value.finished_at !== before || Date.now() - started > 40 * 60000) {
         refreshing.value = false
         pollTimer = undefined
@@ -406,6 +410,7 @@ watch(isAdmin, (v) => {
   if (v && !customers.value.length) loadCustomers('')
 }, { immediate: true })
 onBeforeUnmount(() => {
+  unmounted = true
   clearTimeout(pollTimer)
   clearTimeout(customerTimer)
 })
