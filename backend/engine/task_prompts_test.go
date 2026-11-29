@@ -187,3 +187,25 @@ func TestMessageTemplatesDocumentTheirPlaceholders(t *testing.T) {
 		}
 	}
 }
+
+// Knowledge prompts: the editable rules come first, then the fixed step
+// whose length the code enforces.
+func TestKnowledgePromptsComposeRulesThenStep(t *testing.T) {
+	summary, ok := LookupTaskPrompt(PromptKnowledgeSummary)
+	if !ok || summary.Group != "knowledge" {
+		t.Fatalf("knowledge summary prompt = %+v", summary)
+	}
+	for _, step := range []string{KnowledgeSummaryNotesStep, KnowledgeSummaryFinalStep, KnowledgeProductSummaryStep} {
+		got := KnowledgeSummaryPrompt("", step)
+		if !strings.HasPrefix(got, summary.Instructions) || !strings.HasSuffix(got, step) {
+			t.Errorf("summary prompt for step %q = %q", step, got)
+		}
+		if !strings.Contains(summary.Format, step) {
+			t.Errorf("format shown in AI Engine lacks step %q", step)
+		}
+	}
+	caption := BuildTaskPrompt("", PromptKnowledgeImageCaption, nil)
+	if !strings.Contains(caption, "Không đoán chi tiết") || !strings.HasSuffix(caption, "tối đa 450 ký tự.") {
+		t.Errorf("caption prompt = %q", caption)
+	}
+}

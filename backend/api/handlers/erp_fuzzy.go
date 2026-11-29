@@ -3,119 +3,12 @@ package handlers
 import (
 	"context"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/vietbui/chat-quality-agent/ai"
-	"github.com/vietbui/chat-quality-agent/config"
-	"github.com/vietbui/chat-quality-agent/db"
-	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"gorm.io/gorm"
 )
-
-// getAIClient creates an AI provider client based on tenant settings
-// (provider, model, API key, optional base URL). Used by every fuzzy
-// matching path that needs to ask an LLM for a single best-of-N pick.
-func getAIClient(ctx context.Context, tenantID, task string) (ai.AIProvider, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return nil, err
-	}
-	resolved, err := engine.ResolveTenantAIProvider(tenantID, cfg, task)
-	if err != nil {
-		return nil, err
-	}
-	if resolved.Client == nil {
-		return nil, fmt.Errorf("API key not configured for provider %s", resolved.Provider)
-	}
-	return resolved.Client, nil
-}
-
-// fuzzyMatchMaChaWithLLM uses the LLM to find the best matching ma_cha
-// from the local cached_products table when SQL LIKE returns no results.
-// The prompt includes a representative ten_dong_bo_web + ten per ma_cha so
-// the LLM can bridge name-level variations (e.g. "Storm 3" ↔ "Storm III",
-// "mu bao hiem" ↔ "mũ bảo hiểm") in addition to code-format variants.
-//
-// scopes narrow the candidate parents (e.g. engine.ExcludeDKCopies for
-// catalog lookups, where "_DK" copy parents would take slots from real lines).
-func fuzzyMatchMaChaWithLLM(ctx context.Context, tenantID, keyword string, scopes ...func(*gorm.DB) *gorm.DB) (string, error) {
-	type maChaCandidate struct {
-		MaCha        string `gorm:"column:ma_cha"`
-		TenDongBoWeb string `gorm:"column:ten_dong_bo_web"`
-		Ten          string `gorm:"column:ten"`
-	}
-	var candidates []maChaCandidate
-	err := db.DB.WithContext(ctx).Scopes(scopes...).
-		Table((&models.CachedProduct{}).TableName()).
-		Select("ma_cha, MAX(ten_dong_bo_web) AS ten_dong_bo_web, MAX(ten) AS ten").
-		Where("tenant_id = ? AND ma_cha != ''", tenantID).
-		Group("ma_cha").
-		Scan(&candidates).Error
-	if err != nil || len(candidates) == 0 {
-		return "", fmt.Errorf("no ma_cha candidates found: %w", err)
-	}
-
-	const fuzzyCandidateCap = 1500
-	if len(candidates) > fuzzyCandidateCap {
-		log.Printf("[fuzzy] tenant=%s has %d ma_cha, truncating to %d for LLM prompt",
-			tenantID, len(candidates), fuzzyCandidateCap)
-		candidates = candidates[:fuzzyCandidateCap]
-	}
-
-	aiClient, err := getAIClient(ctx, tenantID, engine.PromptProductCodeMatch)
-	if err != nil || aiClient == nil {
-		return "", fmt.Errorf("AI client not available: %w", err)
-	}
-
-	lines := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		webName := strings.TrimSpace(c.TenDongBoWeb)
-		ten := strings.TrimSpace(c.Ten)
-		label := webName
-		if label == "" {
-			label = ten
-		}
-		if label == "" {
-			lines = append(lines, c.MaCha)
-			continue
-		}
-		if webName != "" && ten != "" && !strings.EqualFold(webName, ten) {
-			label = webName + " — " + ten
-		}
-		lines = append(lines, fmt.Sprintf("%s | %s", c.MaCha, label))
-	}
-
-	systemPrompt := engine.BuildTaskPrompt(tenantID, engine.PromptProductCodeMatch, map[string]string{
-		"keyword":    strconv.Quote(keyword),
-		"candidates": strings.Join(lines, "\n"),
-	})
-
-	llmCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	resp, err := aiClient.AnalyzeChat(llmCtx, systemPrompt, keyword)
-	if err != nil {
-		return "", err
-	}
-
-	matched := strings.TrimSpace(resp.Content)
-	matched = strings.Trim(matched, "`'\"")
-	if matched == "" || strings.EqualFold(matched, "NONE") {
-		return "", nil
-	}
-
-	for _, c := range candidates {
-		if strings.EqualFold(c.MaCha, matched) {
-			return c.MaCha, nil
-		}
-	}
-
-	return "", nil
-}
 
 // fuzzyMatchAttributesWithLLM resolves user-supplied attribute filters
 // (typed in Vietnamese / mixed language) against the canonical stored
@@ -137,8 +30,8 @@ func fuzzyMatchAttributesWithLLM(
 		return "", "", "", nil
 	}
 
-	aiClient, clientErr := getAIClient(ctx, tenantID, engine.PromptAttributeMatch)
-	if clientErr != nil || aiClient == nil {
+	resolved, clientErr := engine.ResolveTaskClient(tenantID, engine.PromptAttributeMatch)
+	if clientErr != nil {
 		return "", "", "", fmt.Errorf("AI client not available: %w", clientErr)
 	}
 
@@ -157,7 +50,8 @@ func fuzzyMatchAttributesWithLLM(
 	llmCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	resp, llmErr := aiClient.AnalyzeChat(llmCtx, systemPrompt, "Map thuộc tính theo hướng dẫn.")
+	resp, llmErr := resolved.Client.AnalyzeChat(llmCtx, systemPrompt, "Map thuộc tính theo hướng dẫn.")
+	engine.RecordAITask(ctx, tenantID, engine.PromptAttributeMatch, resolved, resp, llmErr)
 	if llmErr != nil {
 		return "", "", "", llmErr
 	}

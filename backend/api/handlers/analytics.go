@@ -9,6 +9,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/gorm"
 )
@@ -48,7 +49,7 @@ const legacyAgentCostLabel = "Bot AI Engine (chưa dùng agent)"
 //
 // GET /tenants/:tenantId/analytics/ai-cost
 //
-//	?group_by=day|channel|employee|agent  (default day)
+//	?group_by=day|channel|employee|agent|task  (default day)
 //	&source=job|chatbot|all         (default all)
 //	&segment=public|private|all     (default all)
 //	&from=YYYY-MM-DD&to=YYYY-MM-DD
@@ -57,9 +58,9 @@ func GetAICostAnalytics(c *gin.Context) {
 
 	groupBy := c.DefaultQuery("group_by", "day")
 	switch groupBy {
-	case "day", "channel", "employee", "agent":
+	case "day", "channel", "employee", "agent", "task":
 	default:
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid group_by (day|channel|employee|agent)"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid group_by (day|channel|employee|agent|task)"})
 		return
 	}
 
@@ -138,6 +139,29 @@ func GetAICostAnalytics(c *gin.Context) {
 			Group("ai_usage_logs.agent_key").
 			Order("total_cost DESC").
 			Scan(&rows)
+	case "task":
+		// Spend by AI task (classifiers, summaries, ...). Bot reply turns and
+		// rows logged before tasks were recorded share one bar.
+		type taskRow struct {
+			Task         string  `gorm:"column:task"`
+			TotalCost    float64 `gorm:"column:total_cost"`
+			InputTokens  int64   `gorm:"column:input_tokens"`
+			OutputTokens int64   `gorm:"column:output_tokens"`
+			CallCount    int64   `gorm:"column:call_count"`
+		}
+		var taskRows []taskRow
+		base().
+			Select("COALESCE(ai_usage_logs.task, '') as task, " + aggCols).
+			Group("COALESCE(ai_usage_logs.task, '')").
+			Order("total_cost DESC").
+			Scan(&taskRows)
+		rows = make([]aiCostRow, 0, len(taskRows))
+		for _, tr := range taskRows {
+			rows = append(rows, aiCostRow{
+				Label: aiTaskCostLabel(tr.Task), TotalCost: tr.TotalCost,
+				InputTokens: tr.InputTokens, OutputTokens: tr.OutputTokens, CallCount: tr.CallCount,
+			})
+		}
 	case "employee":
 		// Employee breakdown only applies to chatbot spend (jobs have no sender).
 		// Group by the stable sender_external_id (not the display name) so that
@@ -278,4 +302,25 @@ func resolveEmployeeNames(tenantID string, ids []string) map[string]string {
 	}
 
 	return out
+}
+
+// botTurnCostLabel names spend with no task: the bot's own reply turns
+// (Langflow or a native agent) and rows logged before tasks were recorded.
+const botTurnCostLabel = "Bot trả lời khách (và dữ liệu cũ)"
+
+// aiTaskCostLabel names a task the way the Model tác vụ tab does, else the
+// AI Engine prompt title, else the key itself.
+func aiTaskCostLabel(task string) string {
+	if task == "" {
+		return botTurnCostLabel
+	}
+	for _, option := range engine.AITaskModelOptions() {
+		if option.Key == task {
+			return option.Label
+		}
+	}
+	if p, ok := engine.LookupTaskPrompt(task); ok && p.Title != "" {
+		return p.Title
+	}
+	return task
 }

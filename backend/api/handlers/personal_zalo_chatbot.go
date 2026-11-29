@@ -185,6 +185,15 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			c.Status(http.StatusNoContent)
 			return
 		}
+		// AI calls of this turn (coordinator, group classifier, the flow
+		// itself) are billed to the channel and sender in the cost logs.
+		usageAgentType := "public"
+		if identity.AgentType == "private" && req.ThreadType == personalZaloThreadUser {
+			usageAgentType = "private"
+		}
+		usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName,
+			AgentType: usageAgentType, AgentKey: agentPlan.AgentKey()}
+		ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
 		addressed := req.ThreadType == personalZaloThreadUser || personalZaloGroupMessageAddressed(req, sessionConfig)
 		var inferredComplaint bool
 		groupTurn := preparePersonalZaloGroupTurn(ctx, channel, sessionConfig, req, addressed, func(ctx context.Context, tenantID, input string) bool {

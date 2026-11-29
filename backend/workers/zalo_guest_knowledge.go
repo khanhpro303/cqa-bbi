@@ -91,7 +91,7 @@ func handleZaloOAGuestKnowledge(
 	}
 
 	if canAnswer && (reply != engine.GuestKnowledgeVerificationReply || result.HasUsage) {
-		logChatbotAIUsage(channel.TenantID, channel.ID, payload.Sender.ID, "", "public", "", plan.AgentKey(), result, text, result.Text)
+		logChatbotAIUsage(channel.TenantID, channel.ID, payload.Sender.ID, "", "public", "", plan.AgentKey(), "", result, text, result.Text)
 	}
 	return nil
 }

@@ -1120,6 +1120,16 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// The agent that answered this chat's last turn keeps it until the
 		// coordinator decides otherwise (below, once the intent is known).
 		agentPlan.Stick(ctx, workKey)
+		// AI task calls of this turn (classifiers, coordinator, small talk,
+		// lookups) are billed to the channel and sender in the cost logs.
+		usageAgentType := "public"
+		if turnTier == agents.TierPrivate {
+			usageAgentType = "private"
+		}
+		ctx = engine.WithAIUsageScope(ctx, engine.AIUsageScope{
+			ChannelID: matchedChannel.ID, SenderExternalID: payload.Sender.ID, SenderName: whitelistRec.Name,
+			AgentType: usageAgentType, GroupID: matchedGroup.ID, AgentKey: agentPlan.AgentKey(),
+		})
 
 		// Real-time intent classification for active sessions. Skip it when the
 		// previous turn was a backend-pushed prompt awaiting this reply: the
@@ -1352,7 +1362,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					if isWhitelisted {
 						casualAgentType = "private"
 					}
-					go logChatbotAIUsage(matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, whitelistRec.Name, casualAgentType, "", "", reply.Result, reply.Prompt, reply.Text)
+					go logChatbotAIUsage(matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, whitelistRec.Name, casualAgentType, "", "", engine.PromptCasualReply, reply.Result, reply.Prompt, reply.Text)
 				}
 				switch {
 				case err != nil:
@@ -2306,8 +2316,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if res.Provider == "" || res.Model == "" {
 				flowProvider, flowModel = langflowClient.FlowModelForUsage(context.Background(), lfCfg.APIURL, lfCfg.APIKey, flowIDToUse)
 			}
-			res.Provider, res.Model = resolveChatbotPricing(res, flowProvider, flowModel)
-			logChatbotAIUsage(matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, whitelistRec.Name, agentType, matchedGroup.ID, agentPlan.AgentKey(), res, systemPromptToUse+langflowInput, res.Text)
+			res.Provider, res.Model = engine.ResolveLangflowPricing(res, flowProvider, flowModel)
+			logChatbotAIUsage(matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, whitelistRec.Name, agentType, matchedGroup.ID, agentPlan.AgentKey(), "", res, systemPromptToUse+langflowInput, res.Text)
 		}(lfRes)
 
 		if strings.TrimSpace(replyText) == "" {
@@ -2974,6 +2984,7 @@ func classifyWithTaskPrompt(ctx context.Context, tenantID, promptKey, input stri
 	defer cancel()
 
 	resp, err := resolved.Client.AnalyzeChat(testCtx, systemPrompt, input)
+	engine.RecordAITask(ctx, tenantID, promptKey, resolved, resp, err)
 	if err != nil {
 		return "", err
 	}
@@ -3094,45 +3105,12 @@ func parseAttachmentText(atts []ZaloWebhookAttachment) string {
 	return sb.String()
 }
 
-// getAIClient creates an AI provider client based on tenant settings.
-func getAIClient(ctx context.Context, tenantID, task string) (ai.AIProvider, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return nil, err
-	}
-	resolved, err := engine.ResolveTenantAIProvider(tenantID, cfg, task)
-	if err != nil {
-		return nil, err
-	}
-	if resolved.Client == nil {
-		return nil, fmt.Errorf("API key not configured for provider %s", resolved.Provider)
-	}
-	return resolved.Client, nil
-}
-
-// resolveChatbotPricing fills incomplete metadata from the flow that ran.
-// Response model snapshots take precedence over the configured model.
-func resolveChatbotPricing(res engine.LangflowResult, flowProvider, flowModel string) (provider, model string) {
-	provider, model = ai.NormalizeProvider(res.Provider), strings.TrimSpace(res.Model)
-	flowProvider = ai.NormalizeProvider(flowProvider)
-	if model == "" && (provider == "" || provider == flowProvider) {
-		model = flowModel
-	}
-	if provider == "" {
-		provider = ai.ProviderForModel(model)
-		if model != "" && (model == flowModel || strings.HasPrefix(model, flowModel+"-20")) && flowProvider != "" {
-			provider = flowProvider
-		}
-	}
-	return provider, model
-}
-
 // logChatbotAIUsage records the estimated (or real) AI spend for a single Zalo
 // OA chatbot turn. It never blocks the reply path: failures are only logged.
 // When the Langflow response carried real token usage it is used verbatim;
 // otherwise tokens are estimated from text length (a lower bound, since history
 // and RAG context injected inside Langflow are invisible to the backend).
-func logChatbotAIUsage(tenantID, channelID, senderID, senderName, agentType, groupID, agentKey string, res engine.LangflowResult, promptText, replyText string) {
+func logChatbotAIUsage(tenantID, channelID, senderID, senderName, agentType, groupID, agentKey, task string, res engine.LangflowResult, promptText, replyText string) {
 	provider, model := res.Provider, res.Model
 	inTok, outTok := res.InputTokens, res.OutputTokens
 
@@ -3159,6 +3137,7 @@ func logChatbotAIUsage(tenantID, channelID, senderID, senderName, agentType, gro
 		AgentType:        agentType,
 		GroupID:          groupID,
 		AgentKey:         agentKey,
+		Task:             task,
 		Provider:         provider,
 		Model:            model,
 		InputTokens:      inTok,
@@ -3192,89 +3171,9 @@ func resolveSenderDisplayName(tenantID, zaloUserID string) string {
 	return ""
 }
 
-// fuzzyMatchMaChaWithLLM uses the LLM to find the best matching ma_cha
-// from the local cached_products table when SQL LIKE returns no results.
-// The prompt includes a representative ten_dong_bo_web + ten per ma_cha so
-// the LLM can bridge name-level variations (e.g. "Storm 3" ↔ "Storm III",
-// "mu bao hiem" ↔ "mũ bảo hiểm") in addition to code-format variants.
-func fuzzyMatchMaChaWithLLM(ctx context.Context, tenantID, keyword string) (string, error) {
-	type maChaCandidate struct {
-		MaCha        string `gorm:"column:ma_cha"`
-		TenDongBoWeb string `gorm:"column:ten_dong_bo_web"`
-		Ten          string `gorm:"column:ten"`
-	}
-	var candidates []maChaCandidate
-	err := db.DB.WithContext(ctx).
-		Table((&models.CachedProduct{}).TableName()).
-		Select("ma_cha, MAX(ten_dong_bo_web) AS ten_dong_bo_web, MAX(ten) AS ten").
-		Where("tenant_id = ? AND ma_cha != ''", tenantID).
-		Group("ma_cha").
-		Scan(&candidates).Error
-	if err != nil || len(candidates) == 0 {
-		return "", fmt.Errorf("no ma_cha candidates found: %w", err)
-	}
-
-	const fuzzyCandidateCap = 1500
-	if len(candidates) > fuzzyCandidateCap {
-		log.Printf("[fuzzy] tenant=%s has %d ma_cha, truncating to %d for LLM prompt",
-			tenantID, len(candidates), fuzzyCandidateCap)
-		candidates = candidates[:fuzzyCandidateCap]
-	}
-
-	aiClient, err := getAIClient(ctx, tenantID, engine.PromptProductCodeMatch)
-	if err != nil || aiClient == nil {
-		return "", fmt.Errorf("AI client not available: %w", err)
-	}
-
-	lines := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		webName := strings.TrimSpace(c.TenDongBoWeb)
-		ten := strings.TrimSpace(c.Ten)
-		label := webName
-		if label == "" {
-			label = ten
-		}
-		if label == "" {
-			lines = append(lines, c.MaCha)
-			continue
-		}
-		if webName != "" && ten != "" && !strings.EqualFold(webName, ten) {
-			label = webName + " — " + ten
-		}
-		lines = append(lines, fmt.Sprintf("%s | %s", c.MaCha, label))
-	}
-
-	systemPrompt := engine.BuildTaskPrompt(tenantID, engine.PromptProductCodeMatch, map[string]string{
-		"keyword":    strconv.Quote(keyword),
-		"candidates": strings.Join(lines, "\n"),
-	})
-
-	llmCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	resp, err := aiClient.AnalyzeChat(llmCtx, systemPrompt, keyword)
-	if err != nil {
-		return "", err
-	}
-
-	matched := strings.TrimSpace(resp.Content)
-	matched = strings.Trim(matched, "`'\"")
-	if matched == "" || strings.EqualFold(matched, "NONE") {
-		return "", nil
-	}
-
-	for _, c := range candidates {
-		if strings.EqualFold(c.MaCha, matched) {
-			return c.MaCha, nil
-		}
-	}
-
-	return "", nil
-}
-
 // extractInventoryQueryKeyword uses LLM to identify if the message is asking for stock, and extracts the keyword.
 func extractInventoryQueryKeyword(ctx context.Context, tenantID, message string) (bool, string, error) {
-	aiClient, err := getAIClient(ctx, tenantID, engine.PromptInventoryKeyword)
+	resolved, err := engine.ResolveTaskClient(tenantID, engine.PromptInventoryKeyword)
 	if err != nil {
 		log.Printf("[worker] Failed to get AI client for extractInventoryQueryKeyword: %v", err)
 		return false, "", nil
@@ -3285,7 +3184,8 @@ func extractInventoryQueryKeyword(ctx context.Context, tenantID, message string)
 	testCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
-	resp, err := aiClient.AnalyzeChat(testCtx, systemPrompt, message)
+	resp, err := resolved.Client.AnalyzeChat(testCtx, systemPrompt, message)
+	engine.RecordAITask(ctx, tenantID, engine.PromptInventoryKeyword, resolved, resp, err)
 	if err != nil {
 		return false, "", err
 	}
@@ -3328,7 +3228,7 @@ func searchProductsByWebNameFromCache(ctx context.Context, tenantID, keyword str
 
 	// Fallback to LLM fuzzy matching if SQL LIKE returned no results
 	if len(products) == 0 {
-		matchedMaCha, llmErr := fuzzyMatchMaChaWithLLM(ctx, tenantID, keyword)
+		matchedMaCha, llmErr := engine.MatchProductCodeWithLLM(ctx, tenantID, keyword)
 		if llmErr != nil {
 			log.Printf("[worker] LLM fuzzy matching failed for keyword '%s': %v", keyword, llmErr)
 		} else if matchedMaCha != "" {

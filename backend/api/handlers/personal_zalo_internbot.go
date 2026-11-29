@@ -90,6 +90,9 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		return http.StatusNoContent
 	}
 
+	// Internbot drafts are customer turns too: bill their AI calls to them.
+	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"}
+	ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
 	handover := personalZaloHandoverRequested(req.Text)
 	if !handover && customercases.EnabledFor(channel.Metadata) {
 		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)

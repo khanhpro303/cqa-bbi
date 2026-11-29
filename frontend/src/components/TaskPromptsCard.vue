@@ -188,6 +188,7 @@ const groupLabels: Record<string, string> = {
   erp: 'task_prompt_group_erp',
   complaints: 'task_prompt_group_complaints',
   personal_zalo: 'task_prompt_group_personal_zalo',
+  knowledge: 'task_prompt_group_knowledge',
 }
 
 const search = ref<string | null>('')

@@ -162,10 +162,10 @@ var describeImage = func(ctx context.Context, tenantID, channelID string, img ai
 		text = "Lời khách: " + c
 	}
 	resp, err := vision.AnalyzeImages(ctx, engine.BuildTaskPrompt(tenantID, engine.PromptImageReader, nil), text, []ai.ImageInput{img})
+	engine.RecordAITask(engine.WithAIUsageChannel(ctx, channelID), tenantID, engine.PromptImageReader, resolved, resp, err)
 	if err != nil {
 		return "", err
 	}
-	customercases.LogUsage(tenantID, channelID, resolved.Provider, resolved.Model, resp)
 	return strings.TrimSpace(resp.Content), nil
 }
 

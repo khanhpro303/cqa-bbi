@@ -58,7 +58,11 @@ type AIUsageLog struct {
 	GroupID string `gorm:"type:char(36)" json:"group_id"`
 	// AgentKey is the specialist agent (ai_agents.key) that answered a
 	// chatbot turn; empty for jobs and for the AI Engine bot.
-	AgentKey     string    `gorm:"type:varchar(64)" json:"agent_key"`
+	AgentKey string `gorm:"type:varchar(64)" json:"agent_key"`
+	// Task is the AI task (engine.AITaskModelOptions key) the spend belongs
+	// to, e.g. chatbot_intent_classifier; empty for a reply turn of the bot
+	// itself (Langflow or a native agent) and for rows logged before tasks.
+	Task         string    `gorm:"type:varchar(64)" json:"task"`
 	Provider     string    `gorm:"type:varchar(20)" json:"provider"`
 	Model        string    `gorm:"type:varchar(100)" json:"model"`
 	InputTokens  int       `gorm:"default:0" json:"input_tokens"`

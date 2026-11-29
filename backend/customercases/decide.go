@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 const decideTimeout = 20 * time.Second
@@ -173,35 +171,11 @@ func callTenantModel(ctx context.Context, tenantID, channelID, system, input str
 	} else {
 		resp, err = resolved.Client.AnalyzeChat(callCtx, system, input)
 	}
+	engine.RecordAITask(engine.WithAIUsageChannel(ctx, channelID), tenantID, engine.PromptComplaintMatch, resolved, resp, err)
 	if err != nil {
 		return "", err
 	}
-	LogUsage(tenantID, channelID, resolved.Provider, resolved.Model, resp)
 	return resp.Content, nil
-}
-
-// LogUsage records the AI spend of a chatbot side task (case decision,
-// image reading) in the cost logs.
-func LogUsage(tenantID, channelID, provider, model string, resp ai.AIResponse) {
-	if db.DB == nil {
-		return
-	}
-	if resp.Provider != "" {
-		provider = resp.Provider
-	}
-	if resp.Model != "" {
-		model = resp.Model
-	}
-	resp.Provider, resp.Model = provider, model
-	row := models.AIUsageLog{
-		ID: pkg.NewUUID(), TenantID: tenantID, Provider: provider, Model: model,
-		Source: "chatbot", ChannelID: channelID, InputTokens: resp.InputTokens, OutputTokens: resp.OutputTokens,
-		CostUSD:   resp.UsageCostUSD(),
-		CreatedAt: time.Now(),
-	}
-	if err := db.DB.Create(&row).Error; err != nil {
-		log.Printf("[cases] usage log: %v", err)
-	}
 }
 
 func location(tenantID string) *time.Location {

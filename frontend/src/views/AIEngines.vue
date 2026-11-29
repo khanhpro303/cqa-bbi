@@ -115,7 +115,7 @@
       <v-text-field
         :model-value="langflow.systemPromptCrmAnalysis"
         :label="$t('crm_system_prompt_crm_analysis')"
-        placeholder="Nhấn để thiết lập prompt phân tích CRM..."
+        placeholder="Đang dùng prompt mặc định. Nhấn để xem và sửa..."
         :hint="$t('crm_system_prompt_crm_analysis_hint')"
         persistent-hint
         density="comfortable"
@@ -516,6 +516,14 @@
           >
             {{ $t('messenger_insights_restore_default') }}
           </v-btn>
+          <v-btn
+            v-if="promptModalType === 'crm_analysis' && crmAnalysisDefaultPrompt"
+            variant="text"
+            data-testid="crm-prompt-restore-default"
+            @click="promptModalText = crmAnalysisDefaultPrompt"
+          >
+            {{ $t('messenger_insights_restore_default') }}
+          </v-btn>
           <v-btn variant="outlined" @click="promptModalOpen = false">
             {{ promptModalReadonly ? $t('ag_close') : $t('cancel') }}
           </v-btn>
@@ -570,6 +578,7 @@ const promptModalOpen = ref(false)
 const promptModalType = ref<'public' | 'internal' | 'crm_analysis' | 'messenger_insights'>('public')
 const promptModalText = ref('')
 const messengerInsightsDefaultPrompt = ref('')
+const crmAnalysisDefaultPrompt = ref('')
 
 // While specialist agents answer chats, the two chatbot prompts here are the
 // copy the agents were made from and the rollback for turning agents off:
@@ -587,7 +596,8 @@ function openPromptModal(type: 'public' | 'internal' | 'crm_analysis' | 'messeng
   } else if (type === 'messenger_insights') {
     promptModalText.value = langflow.systemPromptMessengerInsights
   } else {
-    promptModalText.value = langflow.systemPromptCrmAnalysis
+    // Unedited: start from the default the backend uses.
+    promptModalText.value = langflow.systemPromptCrmAnalysis || crmAnalysisDefaultPrompt.value
   }
   promptModalOpen.value = true
 }
@@ -604,7 +614,9 @@ function savePromptModal() {
   } else if (promptModalType.value === 'messenger_insights') {
     langflow.systemPromptMessengerInsights = promptModalText.value
   } else {
-    langflow.systemPromptCrmAnalysis = promptModalText.value
+    // Saving the default unchanged keeps following future default updates.
+    const text = promptModalText.value
+    langflow.systemPromptCrmAnalysis = text.trim() === crmAnalysisDefaultPrompt.value.trim() ? '' : text
   }
   promptModalOpen.value = false
 }
@@ -693,6 +705,7 @@ async function loadSettings() {
     langflow.systemPromptCrmAnalysis = settings.ai_engine_system_prompt_crm_analysis || ''
     langflow.systemPromptMessengerInsights = settings.ai_engine_system_prompt_messenger_insights || ''
     messengerInsightsDefaultPrompt.value = settings.ai_engine_system_prompt_messenger_insights_default || ''
+    crmAnalysisDefaultPrompt.value = settings.ai_engine_system_prompt_crm_analysis_default || ''
 
     if (settings.ai_engine_langflow_token) {
       langflow.token = settings.ai_engine_langflow_token

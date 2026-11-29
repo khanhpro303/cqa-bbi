@@ -980,29 +980,22 @@ func AnalyzeZaloCustomerChat(c *gin.Context) {
 	transcript := sb.String()
 
 	// 6. Get active AI client
-	aiClient, err := getAIClientForTenant(c.Request.Context(), tenantID, engine.AITaskCRMAnalysis)
+	resolved, err := engine.ResolveTaskClient(tenantID, engine.AITaskCRMAnalysis)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "failed_to_initialize_ai_client", "details": err.Error()})
 		return
 	}
 
-	// 7. Get system prompt for customer analysis
+	// 7. System prompt: the AI Engine edit, else the default shown there.
 	var promptSetting models.AppSetting
-	systemPrompt := `Bạn là một chuyên gia phân tích hành vi khách hàng và hỗ trợ CRM.
-Hãy phân tích lịch sử trò chuyện của khách hàng sau đây và cung cấp một báo cáo phân tích chi tiết.
-Báo cáo phân tích phải cấu trúc rõ ràng bằng tiếng Việt, bao gồm các phần sau:
-1. **Tóm tắt nhu cầu chính**: Khách hàng thường hỏi về dòng sản phẩm/dịch vụ nào? Hành vi mua sắm chính của họ là gì?
-2. **Đánh giá thái độ & tính cách**: Thái độ của họ ra sao (vui vẻ, khó tính, gấp gáp...)? Có gặp vấn đề/khiếu nại gì chưa được giải quyết ổn thỏa không?
-3. **Đề xuất chiến lược CSKH**: Đề xuất cách tiếp cận bán hàng, tư vấn sản phẩm, chương trình ưu đãi cụ thể để tối ưu hóa tỷ lệ chuyển đổi hoặc giữ chân khách hàng này.
-
-Hãy viết chuyên nghiệp dưới dạng Markdown, có tiêu đề và gạch đầu dòng rõ ràng.`
-
-	if err := db.DB.Where("tenant_id = ? AND setting_key = 'ai_engine_system_prompt_crm_analysis'", tenantID).First(&promptSetting).Error; err == nil && promptSetting.ValuePlain != "" {
+	systemPrompt := engine.DefaultCRMAnalysisPrompt
+	if err := db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, engine.CRMAnalysisPromptSettingKey).First(&promptSetting).Error; err == nil && strings.TrimSpace(promptSetting.ValuePlain) != "" {
 		systemPrompt = promptSetting.ValuePlain
 	}
 
 	// 8. Analyze with AI
-	aiResp, err := aiClient.AnalyzeChat(c.Request.Context(), systemPrompt, transcript)
+	aiResp, err := resolved.Client.AnalyzeChat(c.Request.Context(), systemPrompt, transcript)
+	engine.RecordAITask(engine.WithAIUsageScope(c.Request.Context(), engine.AIUsageScope{Source: "job"}), tenantID, engine.AITaskCRMAnalysis, resolved, aiResp, err)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "ai_analysis_failed", "details": err.Error()})
 		return

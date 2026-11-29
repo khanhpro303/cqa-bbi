@@ -89,6 +89,8 @@ var standalonePrompts = []string{
 	engine.PromptProductCodeMatch,
 	engine.PromptAttributeMatch,
 	engine.PromptOrderApproval,
+	engine.PromptKnowledgeSummary,
+	engine.PromptKnowledgeImageCaption,
 }
 
 // UsesRule reports whether the task prompt key belongs in the answering
