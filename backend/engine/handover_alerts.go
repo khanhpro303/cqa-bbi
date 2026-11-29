@@ -40,6 +40,9 @@ type HandoverAlert struct {
 	// window) when set: a complaint turn whose case alert failed is its own
 	// alert, not a repeat of the user's last one.
 	DedupeKey string
+	// Reason replaces the default reason line of an unanswered-question
+	// handover (the bot found no grounded answer).
+	Reason string
 }
 
 // ParseHandoverAlertGroupID returns the CRM group that receives handover

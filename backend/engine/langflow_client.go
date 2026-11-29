@@ -260,6 +260,14 @@ func (l *LangflowClient) RunFlow(ctx context.Context, sessionID, zaloUserID, mes
 // systemPrompt, when non-empty, overrides the agent's SYSTEM_PROMPT global
 // variable for this request via a tweak; empty means "use the Langflow default".
 func (l *LangflowClient) RunFlowWithOverrides(ctx context.Context, sessionID, zaloUserID, message, apiURL, apiKey, flowID, systemPrompt string) (string, error) {
+	text, err := l.runFlowWithOverrides(ctx, sessionID, zaloUserID, message, apiURL, apiKey, flowID, systemPrompt)
+	if err == nil {
+		l.recordFlowUsage(ctx, apiURL, apiKey, flowID, systemPrompt+"\n"+message, LangflowResult{Text: text})
+	}
+	return text, err
+}
+
+func (l *LangflowClient) runFlowWithOverrides(ctx context.Context, sessionID, zaloUserID, message, apiURL, apiKey, flowID, systemPrompt string) (string, error) {
 	if apiURL == "" || flowID == "" {
 		return "", fmt.Errorf("langflow integration is not configured")
 	}
@@ -496,7 +504,11 @@ func (l *LangflowClient) RunFlowWithCustomerUsage(ctx context.Context, sessionID
 		extraHeaders.Set(langflowERPAgentTokenHeader, agentToken)
 	}
 
-	return l.sendAndParseWithHeaders(ctx, url, apiKey, payload, extraHeaders)
+	res, err := l.sendAndParseWithHeaders(ctx, url, apiKey, payload, extraHeaders)
+	if err == nil {
+		l.recordFlowUsage(ctx, apiURL, apiKey, flowID, systemPrompt+"\n"+message, res)
+	}
+	return res, err
 }
 
 // sendAndParse marshals the payload, performs the Langflow HTTP call, and parses

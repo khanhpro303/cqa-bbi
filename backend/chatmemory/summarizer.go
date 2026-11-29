@@ -791,6 +791,10 @@ func (s *Service) callTenantLLM(ctx context.Context, tenantID, system, input str
 	} else {
 		resp, err = resolved.Client.AnalyzeChat(callCtx, system, input)
 	}
+	if err != nil {
+		// A call that answered is billed per session by the caller (logUsage).
+		engine.RecordAITask(ctx, tenantID, engine.PromptChatMemorySummary, resolved, resp, err)
+	}
 	provider, model := resolved.Provider, resolved.Model
 	if resp.Provider != "" {
 		provider = resp.Provider
@@ -848,6 +852,7 @@ func logUsage(sess models.ChatSession, provider, model string, resp ai.AIRespons
 		ID:               pkg.NewUUID(),
 		TenantID:         sess.TenantID,
 		Source:           "job",
+		Task:             engine.PromptChatMemorySummary,
 		ChannelID:        sess.ChannelID,
 		SenderExternalID: sess.ZaloUserID,
 		SenderName:       sess.CustomerName,

@@ -132,6 +132,7 @@ const views = {
   channel: { label: 'cost_view_channel', title: 'cost_by_channel_chart' },
   employee: { label: 'cost_view_employee', title: 'cost_by_employee_chart' },
   agent: { label: 'cost_view_agent', title: 'cost_by_agent_chart' },
+  task: { label: 'cost_view_task', title: 'cost_by_task_chart' },
 } as const
 
 const sources = { all: 'source_all', job: 'source_job', chatbot: 'source_chatbot' } as const
@@ -149,7 +150,7 @@ const source = ref<keyof typeof sources>('all')
 const segment = ref<keyof typeof segments>('all')
 const loading = ref(true)
 const reload = ref(0)
-const rows = reactive<Record<GroupBy, CostRow[] | null>>({ day: [], channel: [], employee: [], agent: [] })
+const rows = reactive<Record<GroupBy, CostRow[] | null>>({ day: [], channel: [], employee: [], agent: [], task: [] })
 
 const title = computed(() => t(views[view.value].title))
 const playbackLabel = computed(() => t(playing.value ? 'cost_slideshow_pause' : 'cost_slideshow_play'))

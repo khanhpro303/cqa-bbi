@@ -48,6 +48,7 @@ func TenantAsk(cfg *config.Config, tenantID string) AskFunc {
 			return "", nil
 		}
 		resp, err := resolved.Client.AnalyzeChat(ctx, systemPrompt, input)
+		engine.RecordAITask(ctx, tenantID, engine.PromptAgentRouter, resolved, resp, err)
 		if err != nil {
 			return "", err
 		}

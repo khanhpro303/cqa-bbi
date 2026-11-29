@@ -168,6 +168,8 @@ func ERPQuery(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden_token"})
 		return
 	}
+	// AI matching done for this tool call is billed to the chat turn.
+	c.Request = c.Request.WithContext(engine.WithAIUsageScope(c.Request.Context(), erpUsageScope(permCtx)))
 	if permCtx.AgentKey != "" {
 		toolName := c.GetString(erpMCPToolContextKey)
 		if toolName == "" || !permCtx.ToolAllowed(toolName) {
@@ -297,7 +299,7 @@ func ERPQuery(c *gin.Context) {
 		//   - B (searchProductWebGroupsFromCache) probes via LIKE web/ten
 		//   - >1 group → disambiguation list, return
 		//   - 1 group  → use B's ma_cha directly, no re-LIKE, no LLM
-		//   - 0 group  → LLM fuzzy (name-aware, see fuzzyMatchMaChaWithLLM)
+		//   - 0 group  → LLM fuzzy (name-aware, see engine.MatchProductCodeWithLLM)
 		// Empty search → return empty + source=empty_search_use_knowledge so
 		// the agent falls back to the knowledge base (no catalog dump).
 		var cachedData []map[string]interface{}
@@ -1182,7 +1184,7 @@ func searchProductsFromCache(ctx context.Context, tenantID, search string, limit
 
 	// 1. If it's a full name, attempt LLM fuzzy matching immediately
 	if isFullName(search) {
-		matchedMaCha, llmErr := fuzzyMatchMaChaWithLLM(ctx, tenantID, search)
+		matchedMaCha, llmErr := engine.MatchProductCodeWithLLM(ctx, tenantID, search)
 		if llmErr == nil && matchedMaCha != "" {
 			log.Printf("[handler] Direct LLM fuzzy matched full name '%s' to ma_cha '%s'", search, matchedMaCha)
 			err = db.DB.WithContext(ctx).
@@ -1218,7 +1220,7 @@ func searchProductsFromCache(ctx context.Context, tenantID, search string, limit
 
 		// Fallback to LLM fuzzy matching if both LIKE passes returned no results
 		if len(products) == 0 && search != "" {
-			matchedMaCha, llmErr := fuzzyMatchMaChaWithLLM(ctx, tenantID, search)
+			matchedMaCha, llmErr := engine.MatchProductCodeWithLLM(ctx, tenantID, search)
 			if llmErr != nil {
 				log.Printf("[handler] LLM fuzzy matching failed for keyword '%s': %v", search, llmErr)
 			} else if matchedMaCha != "" {
@@ -4035,7 +4037,7 @@ func resolveMaChaFuzzy(ctx context.Context, tenantID, search string, candidateSc
 		}
 	}
 
-	m, llmErr := fuzzyMatchMaChaWithLLM(ctx, tenantID, search, candidateScopes...)
+	m, llmErr := engine.MatchProductCodeWithLLM(ctx, tenantID, search, candidateScopes...)
 	if llmErr != nil {
 		log.Printf("[resolve_macha_fuzzy] LLM fuzzy match failed for '%s': %v", search, llmErr)
 	} else if m != "" {
@@ -4230,6 +4232,12 @@ func storePendingDisambiguationOptions(ctx context.Context, tenantID string, per
 		timeoutMinutes = cfg.ChatbotSessionTimeout
 	}
 	engine.StorePendingOptions(ctx, sessionKey, buttons, timeoutMinutes)
+}
+
+// erpUsageScope bills the AI task calls of an ERP tool call (product code
+// and attribute matching) to the chat turn its signed permission token names.
+func erpUsageScope(p *engine.GroupPermissionContext) engine.AIUsageScope {
+	return engine.AIUsageScope{ChannelID: p.ChannelID, SenderExternalID: p.ZaloUserID, AgentType: p.AgentType, AgentKey: p.AgentKey}
 }
 
 // loadZaloOAAdapterFor returns the Zalo OA adapter for the exact channel the

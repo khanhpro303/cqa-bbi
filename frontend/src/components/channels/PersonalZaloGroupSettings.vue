@@ -76,12 +76,21 @@
       data-testid="personal-zalo-handover-staff"
       @update:model-value="selectStaff"
     />
+
+    <v-divider class="my-4" />
+    <AIFailureAlertSettings
+      v-model:alerts-enabled="settings.ai_failure_alerts_enabled"
+      v-model:handover-enabled="settings.ai_failure_handover_enabled"
+      v-model:outputs="settings.ai_failure_alert_outputs"
+      :tenant-id="props.tenantId"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import api from '../../api'
+import AIFailureAlertSettings from './AIFailureAlertSettings.vue'
 import type { Channel } from '../../stores/channels'
 import {
   personalZaloHandoverGroupOptions,

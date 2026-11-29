@@ -90,6 +90,9 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		return http.StatusNoContent
 	}
 
+	// Internbot drafts are customer turns too: bill their AI calls to them.
+	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"}
+	ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
 	handover := personalZaloHandoverRequested(req.Text)
 	if !handover && customercases.EnabledFor(channel.Metadata) {
 		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)
@@ -107,7 +110,18 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			return http.StatusServiceUnavailable
 		}
 		if err != nil {
-			return http.StatusBadGateway
+			reportPersonalZaloAIFailure(ctx, req, err)
+			if !engine.AIFailureHandoverEnabled(channel.Metadata) {
+				return http.StatusBadGateway
+			}
+			// The supervisors are the people to hand to: they get the
+			// customer's message with the handover sentence.
+			result = personalZaloAIResult{handover: true}
+			if ctx.Err() != nil {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+				defer cancel()
+			}
 		}
 		handover = result.handover || strings.TrimSpace(result.reply) == personalZaloAIHandoverMarker
 	}

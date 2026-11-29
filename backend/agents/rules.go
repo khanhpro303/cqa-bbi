@@ -72,6 +72,7 @@ var sharedRules = []string{
 var messageTemplates = []string{
 	engine.PromptPZInternbotFrame,
 	engine.PromptPZInternbotHandover,
+	engine.PromptAIFailureAlert,
 }
 
 var standalonePrompts = []string{
@@ -89,6 +90,11 @@ var standalonePrompts = []string{
 	engine.PromptProductCodeMatch,
 	engine.PromptAttributeMatch,
 	engine.PromptOrderApproval,
+	engine.PromptKnowledgeSummary,
+	engine.PromptKnowledgeImageCaption,
+	engine.PromptOpsReportDigest,
+	engine.PromptOpsReportZaloOverview,
+	engine.PromptOpsReportMessengerNote,
 }
 
 // UsesRule reports whether the task prompt key belongs in the answering

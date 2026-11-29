@@ -45,6 +45,7 @@ func GetSettings(c *gin.Context) {
 		}
 	}
 	result[ai.MessengerInsightsPromptSettingKey+"_default"] = ai.DefaultMessengerInsightsPrompt()
+	result[engine.CRMAnalysisPromptSettingKey+"_default"] = engine.DefaultCRMAnalysisPrompt
 	if strings.TrimSpace(result[ai.MessengerInsightsPromptSettingKey]) == "" {
 		result[ai.MessengerInsightsPromptSettingKey] = ai.DefaultMessengerInsightsPrompt()
 	}

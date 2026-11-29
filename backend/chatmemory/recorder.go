@@ -464,3 +464,79 @@ func firstNonEmpty(values ...string) string {
 	}
 	return ""
 }
+
+// GroupLine is one message posted in a Zalo OA group while no chatbot
+// session is open (staff talking to the customer, a customer asking a
+// colleague...). Staff marks a whitelisted employee.
+type GroupLine struct {
+	TenantID    string
+	ChannelID   string
+	ZaloGroupID string
+	GroupName   string
+	SenderID    string
+	SenderName  string
+	Staff       bool
+	Inbound
+}
+
+// RecordGroupLine stores a group message that reached no chatbot session, so
+// the conversation of record (and the daily operations report) holds the
+// whole group chat, not only the parts the bot took part in. It touches no
+// chat session: the summarizer, profiles and alerts stay limited to bot
+// sessions. Errors are logged, never returned.
+func RecordGroupLine(ctx context.Context, line GroupLine) {
+	if !Enabled() || line.TenantID == "" || line.ChannelID == "" || line.ZaloGroupID == "" {
+		return
+	}
+	if strings.TrimSpace(line.Text) == "" && line.Attachments == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	if line.SentAt.IsZero() {
+		line.SentAt = time.Now()
+	}
+	if line.ContentType == "" {
+		line.ContentType = "text"
+	}
+	senderType, source := "customer", "customer"
+	if line.Staff {
+		senderType, source = "agent", "staff"
+	}
+	raw := map[string]interface{}{
+		"cqa_live":       true,
+		"cqa_source":     source,
+		"cqa_no_session": true,
+	}
+	if line.Raw != nil {
+		raw["webhook"] = line.Raw
+	}
+	attachments := "[]"
+	if line.Attachments != nil {
+		if b, err := json.Marshal(line.Attachments); err == nil && string(b) != "null" {
+			attachments = string(b)
+		}
+	}
+	t := Turn{TenantID: line.TenantID, ChannelID: line.ChannelID, ZaloUserID: line.SenderID, ZaloGroupID: line.ZaloGroupID, GroupName: line.GroupName}
+	if db.DB == nil {
+		return
+	}
+	tx := db.DB.WithContext(ctx)
+	convID, err := ensureConversation(tx, t, line.SentAt)
+	if err == nil {
+		_, err = insertMessage(tx, line.TenantID, convID, recordedMessage{
+			ExternalID:  line.MessageID,
+			SenderType:  senderType,
+			SenderName:  line.SenderName,
+			SenderExtID: line.SenderID,
+			Content:     line.Text,
+			ContentType: line.ContentType,
+			Attachments: attachments,
+			SentAt:      line.SentAt,
+			Raw:         raw,
+		})
+	}
+	if err != nil {
+		log.Printf("[chat-memory] record group line group=%s: %v", line.ZaloGroupID, err)
+	}
+}

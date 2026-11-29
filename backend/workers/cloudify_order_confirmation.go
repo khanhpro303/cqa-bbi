@@ -259,6 +259,7 @@ func classifyOrderApproval(ctx context.Context, cfg *config.Config, tenantID, co
 	classifyCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	result, err := resolved.Client.AnalyzeChat(classifyCtx, prompt, string(payload))
+	engine.RecordAITask(ctx, tenantID, engine.AITaskOrderApproval, resolved, result, err)
 	if err != nil {
 		return false, err
 	}

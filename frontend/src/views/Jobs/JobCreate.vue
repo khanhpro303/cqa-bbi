@@ -21,6 +21,7 @@
         <template #[`item.3`]>
           <StepChatbotChannels v-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
           <StepConfirm v-else-if="isErpCache" v-model:form="form" />
+          <StepOpsReport v-else-if="form.job_type === 'ops_daily_report'" v-model:form="form" />
           <StepRules v-else v-model:form="form" />
         </template>
         <template #[`item.4`]>
@@ -61,7 +62,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDisplay } from 'vuetify'
 import { useI18n } from 'vue-i18n'
@@ -70,6 +71,7 @@ import StepType from '../../components/JobWizard/StepType.vue'
 import StepInput from '../../components/JobWizard/StepInput.vue'
 import StepChatbotChannels from '../../components/JobWizard/StepChatbotChannels.vue'
 import StepRules from '../../components/JobWizard/StepRules.vue'
+import StepOpsReport from '../../components/JobWizard/StepOpsReport.vue'
 import { isClassificationConfigValid, createMessengerInsightsConfig, serializeClassificationConfig } from '../../utils/classification-config'
 import StepOutput from '../../components/JobWizard/StepOutput.vue'
 import StepOutputSchedule from '../../components/JobWizard/StepOutputSchedule.vue'
@@ -113,10 +115,12 @@ const canProceed = computed(() => {
     }
   }
 
+  const isOps = form.value.job_type === 'ops_daily_report'
   switch (step.value) {
     case 1: return form.value.name.trim().length >= 2
-    case 2: return form.value.input_channel_ids.length > 0
+    case 2: return isOps || form.value.input_channel_ids.length > 0
     case 3: {
+      if (isOps) return true
       if (form.value.job_type === 'classification') {
         return isClassificationConfigValid(form.value.rules_config)
       }
@@ -125,7 +129,7 @@ const canProceed = computed(() => {
     case 4: {
       try {
         const outputs = JSON.parse(form.value.outputs || '[]')
-        if (outputs.length === 0) return true // optional — no output configured
+        if (outputs.length === 0) return form.value.job_type !== 'ops_daily_report' // the report needs a recipient
         // All outputs must have valid fields AND pass test
         return form.value.outputs_validated === true
       } catch { return false }
@@ -185,6 +189,16 @@ const form = ref({
   schedule_cron: '0 7 * * *',
 })
 
+watch(() => form.value.job_type, (type, previous) => {
+  if (type === 'ops_daily_report') {
+    form.value.schedule_type = 'cron'
+    form.value.schedule_cron = '0 8 * * *'
+    if (!form.value.description) form.value.description = 'Báo cáo vận hành hằng ngày cho trưởng phòng Sale và CS.'
+  } else if (previous === 'ops_daily_report') {
+    form.value.rules_config = '[]'
+  }
+})
+
 if (route.query.template === 'messenger-insights') {
   form.value.job_type = 'classification'
   form.value.rules_config = serializeClassificationConfig(createMessengerInsightsConfig())
@@ -230,7 +244,8 @@ async function submitJob() {
       // per-channel selection (which may itself be ['global'] = all OA channels).
       input_channel_ids: isErpCache.value ? ['global'] : form.value.input_channel_ids,
       outputs: isSpecialJob ? [] : JSON.parse(form.value.outputs || '[]'),
-      rules_config: form.value.job_type === 'classification' ? JSON.parse(form.value.rules_config) : (isSpecialJob ? [] : undefined),
+      rules_config: form.value.job_type === 'classification' || form.value.job_type === 'ops_daily_report' ? JSON.parse(form.value.rules_config) : (isSpecialJob ? [] : undefined),
+      output_schedule: form.value.job_type === 'ops_daily_report' ? 'instant' : form.value.output_schedule,
       output_at: form.value.output_at || undefined,
     }
     await jobStore.createJob(tenantId.value, payload)

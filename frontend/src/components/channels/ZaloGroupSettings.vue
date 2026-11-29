@@ -74,6 +74,14 @@
     />
 
     <v-divider class="my-3" />
+    <AIFailureAlertSettings
+      v-model:alerts-enabled="settings.ai_failure_alerts_enabled"
+      v-model:handover-enabled="settings.ai_failure_handover_enabled"
+      v-model:outputs="settings.ai_failure_alert_outputs"
+      :tenant-id="props.tenantId"
+    />
+
+    <v-divider class="my-3" />
     <div class="text-body-2 font-weight-medium mb-1">{{ $t('chat_memory_settings_title') }}</div>
     <v-switch
       v-model="settings.chat_memory_issue_alerts"
@@ -100,6 +108,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import api from '../../api'
+import AIFailureAlertSettings from './AIFailureAlertSettings.vue'
 import CampaignAlertOutputs from './CampaignAlertOutputs.vue'
 import type { ZaloGroupSettings } from './zaloGroupSettings'
 

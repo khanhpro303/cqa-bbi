@@ -185,6 +185,15 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			c.Status(http.StatusNoContent)
 			return
 		}
+		// AI calls of this turn (coordinator, group classifier, the flow
+		// itself) are billed to the channel and sender in the cost logs.
+		usageAgentType := "public"
+		if identity.AgentType == "private" && req.ThreadType == personalZaloThreadUser {
+			usageAgentType = "private"
+		}
+		usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName,
+			AgentType: usageAgentType, AgentKey: agentPlan.AgentKey()}
+		ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
 		addressed := req.ThreadType == personalZaloThreadUser || personalZaloGroupMessageAddressed(req, sessionConfig)
 		var inferredComplaint bool
 		groupTurn := preparePersonalZaloGroupTurn(ctx, channel, sessionConfig, req, addressed, func(ctx context.Context, tenantID, input string) bool {
@@ -236,6 +245,7 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
 		}
 		generation := personalZaloAIResult{reply: turn.Reply, handover: handover, complaint: complaints && turn.RunFlow}
+		handoverReason := ""
 		if turn.RunFlow && !handover {
 			flowCtx := ctx
 			if generation.complaint {
@@ -254,8 +264,22 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 				return
 			}
 			if err != nil && !generation.complaint {
-				c.JSON(http.StatusBadGateway, gin.H{"error": "chatbot_reply_failed"})
-				return
+				reportPersonalZaloAIFailure(ctx, req, err)
+				// A customer the bot failed goes to staff, as when they ask
+				// for a person, when the channel has someone to hand to.
+				if guest || !(addressed || !groupTurn.Staff) || !personalZaloAIFailureHandover(channel.Metadata) {
+					c.JSON(http.StatusBadGateway, gin.H{"error": "chatbot_reply_failed"})
+					return
+				}
+				generation, err = personalZaloAIResult{handover: true}, nil
+				handoverReason = personalZaloAIFailureReason
+				if ctx.Err() != nil {
+					// The flow used up the turn's time: keep enough to
+					// recheck the channel and reach staff.
+					var cancelHandover context.CancelFunc
+					ctx, cancelHandover = context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+					defer cancelHandover()
+				}
 			}
 			if !generation.complaint {
 				generation.reply = personalZaloStripHandoverMarker(generation.reply)
@@ -335,7 +359,7 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 		if handover {
 			closePersonalZaloSession(ctx, req)
 			clearPersonalZaloStaffFollowup(ctx, req)
-			reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req)
+			reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req, handoverReason)
 		}
 		if reply == "" {
 			if flowErr != nil {

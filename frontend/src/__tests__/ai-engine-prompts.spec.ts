@@ -91,4 +91,29 @@ describe('Messenger insights prompt settings', () => {
     expect(mocks.put.mock.calls.at(-1)?.[1].system_prompt_messenger_insights).toBe('')
     wrapper.unmount()
   })
+
+  it('opens an unedited CRM prompt on the backend default and keeps following it', async () => {
+    mocks.get.mockReset().mockImplementation(async (url: string) => ({
+      data: url.endsWith('/settings') ? { settings: {
+        ai_engine_system_prompt_crm_analysis_default: 'CRM default',
+      } } : [],
+    }))
+    const wrapper = await mountSettings()
+    const vm = wrapper.vm as any
+    vm.openPromptModal('crm_analysis')
+    expect(vm.promptModalText).toBe('CRM default')
+    vm.savePromptModal()
+    await vm.save()
+    expect(mocks.put.mock.calls.at(-1)?.[1].system_prompt_crm_analysis).toBe('')
+    vm.openPromptModal('crm_analysis')
+    vm.promptModalText = 'CRM edited'
+    vm.savePromptModal()
+    await vm.save()
+    expect(mocks.put.mock.calls.at(-1)?.[1].system_prompt_crm_analysis).toBe('CRM edited')
+    vm.openPromptModal('crm_analysis')
+    await wrapper.vm.$nextTick()
+    await wrapper.get('[data-testid="crm-prompt-restore-default"]').trigger('click')
+    expect(vm.promptModalText).toBe('CRM default')
+    wrapper.unmount()
+  })
 })

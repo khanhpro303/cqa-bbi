@@ -851,6 +851,7 @@ func handleCartTool(ctx context.Context, tenantID, agentType, permissionToken st
 	if permissions.PersonalZalo {
 		return result(gin.H{"error": "forbidden_scope", "message": "Kênh Zalo cá nhân hỗ trợ tra cứu ERP. Vui lòng dùng Zalo OA để thao tác giỏ hàng."}, true)
 	}
+	ctx = engine.WithAIUsageScope(ctx, erpUsageScope(permissions))
 	if !isERPActive(tenantID, agentType) {
 		return result(gin.H{"error": "erp_inactive", "message": "Tích hợp ERP đang tắt."}, true)
 	}

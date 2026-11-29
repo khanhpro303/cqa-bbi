@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/opsreport"
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/xuri/excelize/v2"
@@ -30,7 +31,7 @@ var jobCancelFuncs sync.Map
 type CreateJobRequest struct {
 	Name            string          `json:"name" binding:"required,min=2,max=255"`
 	Description     string          `json:"description"`
-	JobType         string          `json:"job_type" binding:"required,oneof=qc_analysis classification chatbot_toggle erp_product_cache erp_customer_cache"`
+	JobType         string          `json:"job_type" binding:"required,oneof=qc_analysis classification chatbot_toggle erp_product_cache erp_customer_cache ops_daily_report"`
 	InputChannelIDs []string        `json:"input_channel_ids"`
 	RulesContent    string          `json:"rules_content"`
 	RulesConfig     json.RawMessage `json:"rules_config"`
@@ -70,6 +71,13 @@ func CreateJob(c *gin.Context) {
 		}
 		if req.Outputs == nil || len(req.Outputs) == 0 || string(req.Outputs) == "null" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "outputs is required for this job type"})
+			return
+		}
+	}
+
+	if req.JobType == opsreport.JobType {
+		if req.Outputs == nil || len(req.Outputs) == 0 || string(req.Outputs) == "null" || string(req.Outputs) == "[]" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "Báo cáo vận hành cần ít nhất một nơi nhận"})
 			return
 		}
 	}

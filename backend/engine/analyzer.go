@@ -457,6 +457,9 @@ func (a *Analyzer) runJobInternalExt(ctx context.Context, job models.Job, maxCon
 	if job.JobType == "erp_customer_cache" {
 		return a.runERPCustomerCacheJob(ctx, job)
 	}
+	if runner, ok := jobRunner(job.JobType); ok {
+		return runner(ctx, job)
+	}
 
 	now := time.Now()
 	run := models.JobRun{
@@ -683,6 +686,7 @@ func (a *Analyzer) runJobInternalExt(ctx context.Context, job models.Job, maxCon
 					TenantID:     job.TenantID,
 					JobID:        job.ID,
 					JobRunID:     run.ID,
+					Task:         job.JobType,
 					Provider:     aiResp.Provider,
 					Model:        aiResp.Model,
 					InputTokens:  aiResp.InputTokens,
@@ -1497,6 +1501,7 @@ func (a *Analyzer) runBatchMode(ctx context.Context, provider ai.AIProvider, job
 			TenantID:     job.TenantID,
 			JobID:        job.ID,
 			JobRunID:     run.ID,
+			Task:         job.JobType,
 			Provider:     aiResp.Provider,
 			Model:        aiResp.Model,
 			InputTokens:  aiResp.InputTokens,

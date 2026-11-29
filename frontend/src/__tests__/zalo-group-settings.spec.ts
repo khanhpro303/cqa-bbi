@@ -50,6 +50,21 @@ describe('Zalo group settings', () => {
     })
   })
 
+  it('treats missing AI failure switches as on and saves only what changed', () => {
+    const original = { session_keyword: 'Chào Bull' }
+    const settings = readZaloGroupSettings(original)
+    expect(settings.ai_failure_alerts_enabled).toBe(true)
+    expect(settings.ai_failure_handover_enabled).toBe(true)
+    expect(zaloGroupSettingsPatch(settings, original)).toEqual({})
+
+    settings.ai_failure_handover_enabled = false
+    settings.ai_failure_alert_outputs = [{ type: 'telegram', bot_token: 't', chat_id: '1' }]
+    expect(zaloGroupSettingsPatch(settings, original)).toEqual({
+      ai_failure_handover_enabled: false,
+      ai_failure_alert_outputs: [{ type: 'telegram', bot_token: 't', chat_id: '1' }],
+    })
+  })
+
   it('treats a missing staff switch as on and only saves staff settings the user changed', () => {
     const original = { session_keyword: 'Chào Bull' }
     const settings = readZaloGroupSettings(original)

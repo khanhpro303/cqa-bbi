@@ -1,4 +1,6 @@
+import type { AlertOutput } from './CampaignAlertOutputs.vue'
 import {
+  readAlertOutputs,
   readComplaintResolvedDays,
   readComplaintStreams,
   normalizeStreams,
@@ -12,6 +14,9 @@ export interface PersonalZaloGroupSettings {
   group_bot_names: string
   handover_alert_group_id: string
   personal_zalo_handover_staff_id: string
+  ai_failure_alerts_enabled: boolean
+  ai_failure_handover_enabled: boolean
+  ai_failure_alert_outputs: AlertOutput[]
   complaint_cases: boolean
   complaint_resolved_days: number
   complaint_streams: ComplaintStream[]
@@ -70,6 +75,9 @@ export function readPersonalZaloGroupSettings(metadata: Record<string, unknown> 
     personal_zalo_handover_staff_id: typeof metadata.personal_zalo_handover_staff_id === 'string'
       ? metadata.personal_zalo_handover_staff_id
       : '',
+    ai_failure_alerts_enabled: metadata.ai_failure_alerts_enabled !== false,
+    ai_failure_handover_enabled: metadata.ai_failure_handover_enabled !== false,
+    ai_failure_alert_outputs: readAlertOutputs(metadata.ai_failure_alert_outputs),
     complaint_cases: metadata.complaint_cases === true,
     complaint_resolved_days: readComplaintResolvedDays(metadata.complaint_resolved_days),
     complaint_streams: readComplaintStreams(metadata.complaint_streams),
@@ -87,6 +95,9 @@ export function personalZaloGroupSettingsPatch(settings: PersonalZaloGroupSettin
     personal_zalo_handover_staff_id: settings.handover_alert_group_id
       ? ''
       : settings.personal_zalo_handover_staff_id || '',
+    ai_failure_alerts_enabled: settings.ai_failure_alerts_enabled,
+    ai_failure_handover_enabled: settings.ai_failure_handover_enabled,
+    ai_failure_alert_outputs: settings.ai_failure_alert_outputs,
     complaint_cases: settings.complaint_cases,
     complaint_resolved_days: readComplaintResolvedDays(Number(settings.complaint_resolved_days)),
     complaint_streams: normalizeStreams(settings.complaint_streams),

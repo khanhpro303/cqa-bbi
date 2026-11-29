@@ -15,8 +15,10 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/knowledge"
+	"github.com/vietbui/chat-quality-agent/opsreport"
 	"github.com/vietbui/chat-quality-agent/pancakelabels"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
@@ -111,6 +113,12 @@ func main() {
 	// tools directly (no Langflow). Registered before the worker starts so
 	// no turn of a native agent falls back to Langflow at boot.
 	agents.RegisterRuntime(agents.RuntimeNative, native.New(cfg, native.MCPClient{Handler: handlers.ERPMCPHandler()}))
+	// Daily operations report job (Jobs page type ops_daily_report).
+	opsRunner := opsreport.NewRunner(cfg)
+	engine.RegisterJobRunner(opsreport.JobType, func(ctx context.Context, job models.Job) (*models.JobRun, error) {
+		run, _, err := opsRunner.Run(ctx, job, "", true)
+		return run, err
+	})
 
 	// Start worker pool (Asynq server)
 	workerPool := workers.NewWorkerPool(cfg, handlers.LookupCurrentZaloOrderDelivery)

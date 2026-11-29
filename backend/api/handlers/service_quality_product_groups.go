@@ -1011,7 +1011,7 @@ func defaultProductGroupingDependencies(database *gorm.DB, jobs ...models.Job) p
 		},
 		logUsage: func(ctx context.Context, tenantID string, response ai.AIResponse) {
 			_ = database.WithContext(ctx).Create(&models.AIUsageLog{
-				ID: pkg.NewUUID(), TenantID: tenantID, Source: "job", Provider: response.Provider, Model: response.Model,
+				ID: pkg.NewUUID(), TenantID: tenantID, Source: "job", Task: engine.AITaskProductGrouping, Provider: response.Provider, Model: response.Model,
 				InputTokens: response.InputTokens, OutputTokens: response.OutputTokens,
 				CostUSD: response.UsageCostUSD(), CreatedAt: time.Now(),
 			}).Error
@@ -1031,7 +1031,7 @@ func defaultProductGroupingDependencies(database *gorm.DB, jobs ...models.Job) p
 	}
 	deps.logUsage = func(ctx context.Context, tenantID string, response ai.AIResponse) {
 		err := withProductGroupingJob(ctx, database, job, func(tx *gorm.DB) error {
-			return tx.Create(&models.AIUsageLog{ID: pkg.NewUUID(), TenantID: tenantID, JobID: job.ID, JobRunID: run.ID, Source: "job", Provider: response.Provider, Model: response.Model, InputTokens: response.InputTokens, OutputTokens: response.OutputTokens, CostUSD: response.UsageCostUSD(), CreatedAt: time.Now()}).Error
+			return tx.Create(&models.AIUsageLog{ID: pkg.NewUUID(), TenantID: tenantID, JobID: job.ID, JobRunID: run.ID, Source: "job", Task: engine.AITaskProductGrouping, Provider: response.Provider, Model: response.Model, InputTokens: response.InputTokens, OutputTokens: response.OutputTokens, CostUSD: response.UsageCostUSD(), CreatedAt: time.Now()}).Error
 		})
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			log.Printf("[service-quality] grouping usage write failed: %v", err)

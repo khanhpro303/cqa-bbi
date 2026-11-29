@@ -47,6 +47,14 @@
           </div>
         </template>
       </v-radio>
+      <v-radio value="ops_daily_report">
+        <template #label>
+          <div>
+            <div class="font-weight-medium">Báo cáo vận hành hằng ngày</div>
+            <div class="text-caption text-grey">Gửi trưởng phòng Sale/CS: tóm tắt từng nhóm khách Zalo (vấn đề, khiếu nại, đơn đã xác nhận) và chart Messenger theo tiềm năng, chất lượng CSKH.</div>
+          </div>
+        </template>
+      </v-radio>
       <v-radio value="erp_customer_cache">
         <template #label>
           <div>

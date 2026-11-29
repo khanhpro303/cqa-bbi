@@ -42,7 +42,7 @@ func TestSummarizePassagesCoversLongDocument(t *testing.T) {
 		}
 		return ai.AIResponse{Content: strings.Join(found, " | ")}, nil
 	}
-	got, err := summarizePassages(context.Background(), call, "Sổ tay BBI", sections)
+	got, err := summarizePassages(context.Background(), call, "", "Sổ tay BBI", sections)
 	if err != nil || got != strings.Join(markers, " | ") || calls.Load() != 4 {
 		t.Fatalf("summary = %q, calls = %d, err = %v", got, calls.Load(), err)
 	}

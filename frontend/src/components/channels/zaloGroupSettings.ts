@@ -57,6 +57,10 @@ export function readComplaintResolvedDays(raw: unknown) {
   return Math.min(n, MAX_COMPLAINT_RESOLVED_DAYS)
 }
 
+export function readAlertOutputs(raw: unknown): AlertOutput[] {
+  return Array.isArray(raw) ? (raw as AlertOutput[]).map((output) => ({ ...output })) : []
+}
+
 export function readZaloGroupSettings(metadata: Record<string, unknown> = {}) {
   return {
     group_assistant_mode: metadata.group_assistant_mode === true,
@@ -64,10 +68,11 @@ export function readZaloGroupSettings(metadata: Record<string, unknown> = {}) {
     group_bot_names: typeof metadata.group_bot_names === 'string' ? metadata.group_bot_names : '',
     campaign_alerts_enabled: metadata.campaign_alerts_enabled === true,
     campaign_alert_group_id: typeof metadata.campaign_alert_group_id === 'string' ? metadata.campaign_alert_group_id : '',
-    campaign_alert_outputs: Array.isArray(metadata.campaign_alert_outputs)
-      ? (metadata.campaign_alert_outputs as AlertOutput[]).map((output) => ({ ...output }))
-      : [],
+    campaign_alert_outputs: readAlertOutputs(metadata.campaign_alert_outputs),
     handover_alert_group_id: typeof metadata.handover_alert_group_id === 'string' ? metadata.handover_alert_group_id : '',
+    ai_failure_alerts_enabled: metadata.ai_failure_alerts_enabled !== false,
+    ai_failure_handover_enabled: metadata.ai_failure_handover_enabled !== false,
+    ai_failure_alert_outputs: readAlertOutputs(metadata.ai_failure_alert_outputs),
     chat_memory_issue_alerts: metadata.chat_memory_issue_alerts !== false,
     chat_memory_profile_in_prompt: metadata.chat_memory_profile_in_prompt === true,
     complaint_cases: metadata.complaint_cases === true,

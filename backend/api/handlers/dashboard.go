@@ -241,14 +241,15 @@ func ListNotificationLogs(c *gin.Context) {
 	}
 
 	// Optional origin filter: "job" (AI task outputs), "campaign" (CRM campaign
-	// failure alerts) or "handover" (chatbot handover-to-staff alerts). Any other
+	// failure alerts), "handover" (chatbot handover-to-staff alerts) or
+	// "ai_failure" (AI-is-failing alerts). Any other
 	// value is ignored so the list stays unfiltered.
 	// scope is applied to a fresh builder for both the count and page queries so
 	// GORM never carries statement state between them.
 	source := c.Query("source")
 	scope := func(q *gorm.DB) *gorm.DB {
 		q = q.Where("tenant_id = ?", tenantID)
-		if source == "job" || source == "campaign" || source == "handover" {
+		if source == "job" || source == "campaign" || source == "handover" || source == "ai_failure" {
 			q = q.Where("source = ?", source)
 		}
 		return q

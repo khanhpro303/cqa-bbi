@@ -52,7 +52,8 @@
             {{ $t('job_wizard_step_rules') }}
           </v-expansion-panel-title>
           <v-expansion-panel-text>
-            <StepRules v-model:form="form" />
+            <StepOpsReport v-if="form.job_type === 'ops_daily_report'" v-model:form="form" />
+            <StepRules v-else v-model:form="form" />
           </v-expansion-panel-text>
         </v-expansion-panel>
 
@@ -105,6 +106,7 @@ import StepType from '../../components/JobWizard/StepType.vue'
 import StepInput from '../../components/JobWizard/StepInput.vue'
 import StepChatbotChannels from '../../components/JobWizard/StepChatbotChannels.vue'
 import StepRules from '../../components/JobWizard/StepRules.vue'
+import StepOpsReport from '../../components/JobWizard/StepOpsReport.vue'
 import StepOutput from '../../components/JobWizard/StepOutput.vue'
 import StepOutputSchedule from '../../components/JobWizard/StepOutputSchedule.vue'
 

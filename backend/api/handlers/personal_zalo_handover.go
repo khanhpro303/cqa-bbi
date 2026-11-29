@@ -87,7 +87,40 @@ func resolvePersonalZaloHandoverDestination(ctx context.Context, tenantID, group
 	return target, nil
 }
 
-func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, observers ...engine.HandoverDeliveryObserver) string {
+// personalZaloAIFailureReason is the reason staff read when a turn reaches
+// them because the bot failed to answer it.
+const personalZaloAIFailureReason = "Bot gặp lỗi kỹ thuật nên chưa trả lời được."
+
+// personalZaloAIFailureHandover reports whether a turn the bot failed to
+// answer can go to staff: the channel hands such turns over and names a
+// recipient.
+func personalZaloAIFailureHandover(metadata string) bool {
+	var m struct {
+		GroupID string `json:"handover_alert_group_id"`
+		StaffID string `json:"personal_zalo_handover_staff_id"`
+	}
+	if err := json.Unmarshal([]byte(metadata), &m); err != nil {
+		return false
+	}
+	return engine.AIFailureHandoverEnabled(metadata) && (strings.TrimSpace(m.GroupID) != "" || strings.TrimSpace(m.StaffID) != "")
+}
+
+// reportPersonalZaloAIFailure reports a failed customer turn of a personal
+// Zalo channel (bot or Internbot draft) to staff.
+func reportPersonalZaloAIFailure(ctx context.Context, req personalZaloChatbotRequest, err error) {
+	customer := strings.TrimSpace(req.SenderName)
+	if customer == "" {
+		customer = req.SenderID
+	}
+	engine.ReportAIFailure(ctx, engine.AIFailure{
+		TenantID: req.TenantID, ChannelID: req.ChannelID, Task: engine.AIFailureBotTask, Provider: "langflow",
+		Err: err, Urgent: true, Customer: customer,
+	})
+}
+
+// sendPersonalZaloHandover alerts the channel's handover recipient; reason,
+// when set, says why the turn reached staff.
+func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, reason string, observers ...engine.HandoverDeliveryObserver) string {
 	var metadata struct {
 		GroupID string `json:"handover_alert_group_id"`
 		StaffID string `json:"personal_zalo_handover_staff_id"`
@@ -143,7 +176,7 @@ func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel m
 	adapter.SetSentObserver(nil)
 
 	alert := engine.HandoverAlert{
-		TenantID: channel.TenantID, Channel: channel, ZaloUserID: req.SenderID, Message: req.Text,
+		TenantID: channel.TenantID, Channel: channel, ZaloUserID: req.SenderID, Message: req.Text, Reason: reason,
 	}
 	if req.ThreadType == "group" {
 		alert.ChatGroup = req.ThreadID
@@ -182,7 +215,7 @@ func validatePersonalZaloChatbotMetadata(ctx context.Context, tenantID string, m
 			return errors.New("session_timeout_minutes must be a whole number from 0 to 1440")
 		}
 	}
-	for _, key := range []string{"personal_zalo_group_reply_enabled", "group_assistant_mode", "group_staff_call_only", customercases.MetaEnabled} {
+	for _, key := range []string{"personal_zalo_group_reply_enabled", "group_assistant_mode", "group_staff_call_only", customercases.MetaEnabled, engine.MetaAIFailureAlerts, engine.MetaAIFailureHandover} {
 		if value, exists := metadata[key]; exists {
 			if _, ok := value.(bool); !ok {
 				return fmt.Errorf("%s must be true or false", key)

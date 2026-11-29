@@ -21,6 +21,9 @@
           <v-btn value="handover" size="small" variant="outlined">
             <v-icon start size="small">mdi-account-alert-outline</v-icon>Chuyển nhân viên
           </v-btn>
+          <v-btn value="ai_failure" size="small" variant="outlined" data-testid="notif-source-ai-failure">
+            <v-icon start size="small">mdi-alert-circle-outline</v-icon>AI lỗi
+          </v-btn>
         </v-btn-toggle>
 
         <DeleteLogsDialog
@@ -131,7 +134,7 @@ const perPage = 20
 const totalPages = computed(() => Math.ceil(total.value / perPage))
 const snackbar = ref(false)
 const snackbarText = ref('')
-const sourceFilter = ref<'all' | 'job' | 'campaign' | 'handover'>('all')
+const sourceFilter = ref<'all' | 'job' | 'campaign' | 'handover' | 'ai_failure'>('all')
 
 // channelMeta maps a stored channel_type to a human label + chip color. The two
 // Zalo variants are deliberately distinct: a job pushes into a GMF group ("zalo"),
@@ -160,6 +163,9 @@ function sourceMeta(log: NotificationLog): { label: string; color: string; icon:
   }
   if (source === 'handover') {
     return { label: 'Chuyển nhân viên', color: 'red', icon: 'mdi-account-alert-outline' }
+  }
+  if (source === 'ai_failure') {
+    return { label: 'AI lỗi', color: 'orange', icon: 'mdi-alert-circle-outline' }
   }
   return { label: 'Tác vụ AI', color: 'indigo', icon: 'mdi-robot-outline' }
 }

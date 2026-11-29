@@ -14,7 +14,7 @@
         </v-tooltip>
         <v-btn v-else variant="outlined" prepend-icon="mdi-pencil" size="small" :to="`/${tenantId}/jobs/${jobId}/edit`" class="ml-2">{{ $t('edit') }}</v-btn>
 
-        <template v-if="job?.job_type !== 'chatbot_toggle' && job?.job_type !== 'erp_product_cache' && job?.job_type !== 'erp_customer_cache'">
+        <template v-if="job?.job_type !== 'chatbot_toggle' && job?.job_type !== 'erp_product_cache' && job?.job_type !== 'erp_customer_cache' && job?.job_type !== 'ops_daily_report'">
           <v-tooltip v-if="!mdAndUp" text="Chạy thử" location="bottom">
             <template #activator="{ props }">
               <v-btn v-bind="props" variant="outlined" color="primary" icon="mdi-test-tube" size="small" :loading="isJobRunning" :disabled="isJobRunning" @click="testRun" />
@@ -23,17 +23,21 @@
           <v-btn v-else variant="outlined" color="primary" prepend-icon="mdi-test-tube" size="small" :loading="isJobRunning" :disabled="isJobRunning" class="ml-2" @click="testRun">Chạy thử (3 hội thoại)</v-btn>
         </template>
 
+        <template v-if="job?.job_type !== 'ops_daily_report'">
         <v-tooltip v-if="!mdAndUp" text="Chạy ngay" location="bottom">
           <template #activator="{ props }">
             <v-btn v-bind="props" color="primary" icon="mdi-play" size="small" :loading="triggering || isJobRunning" @click="openRunDialog" />
           </template>
         </v-tooltip>
         <v-btn v-else color="primary" prepend-icon="mdi-play" size="small" :loading="triggering || isJobRunning" class="ml-2" @click="openRunDialog">{{ $t('run_now') }}</v-btn>
+        </template>
 
         <v-btn v-if="isJobRunning" color="error" variant="outlined" prepend-icon="mdi-stop" size="small" class="ml-1 ml-sm-2" :loading="cancelling" @click="cancelJob">{{ mdAndUp ? 'Dừng' : '' }}</v-btn>
       </template>
       </div>
     </div>
+
+    <OpsReportJobCard v-if="job?.job_type === 'ops_daily_report'" :job-id="jobId" :tenant-id="tenantId" :can-edit="authStore.canEdit('jobs')" class="mb-4" @ran="refreshAfterOpsReport" />
 
     <!-- Run options dialog -->
     <v-dialog v-model="runDialog" max-width="560">
@@ -125,7 +129,7 @@
         <v-col cols="6" sm="3">
           <div class="text-caption text-grey">{{ $t('job_type') }}</div>
           <v-chip size="small" :color="job.job_type === 'qc_analysis' ? 'primary' : job.job_type === 'classification' ? 'secondary' : (job.job_type === 'erp_product_cache' || job.job_type === 'erp_customer_cache' ? 'info' : 'warning')" variant="tonal">
-            {{ job.job_type === 'qc_analysis' ? $t('job_qc') : job.job_type === 'classification' ? $t('job_classification') : (job.job_type === 'erp_product_cache' ? $t('job_erp_product_cache') : (job.job_type === 'erp_customer_cache' ? $t('job_erp_customer_cache') : $t('job_chatbot_toggle'))) }}
+            {{ job.job_type === 'ops_daily_report' ? 'Báo cáo vận hành' : job.job_type === 'qc_analysis' ? $t('job_qc') : job.job_type === 'classification' ? $t('job_classification') : (job.job_type === 'erp_product_cache' ? $t('job_erp_product_cache') : (job.job_type === 'erp_customer_cache' ? $t('job_erp_customer_cache') : $t('job_chatbot_toggle'))) }}
           </v-chip>
         </v-col>
         <v-col cols="6" sm="3" v-if="job.job_type !== 'chatbot_toggle' && job.job_type !== 'erp_product_cache' && job.job_type !== 'erp_customer_cache'">
@@ -1234,6 +1238,7 @@
 
 <script setup lang="ts">
 import ProductGroupingJob from '../../components/ProductGroupingJob.vue'
+import OpsReportJobCard from '../../components/ops-report/OpsReportJobCard.vue'
 import { emptyAnalysisRunReason } from '../../utils/analysis-run'
 import { formatJobSchedule } from '../../utils/job-schedule'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
@@ -1538,6 +1543,10 @@ function getAttachmentUrl(att: any): string {
   if (att.local_path) return `/api/v1/files/${att.local_path}`
   return att.url || ''
 }
+async function refreshAfterOpsReport() {
+  await jobStore.fetchJobRuns(tenantId.value, jobId.value)
+}
+
 async function loadAuthImage(url: string) {
   if (!url || authImageCache.value[url]) return
   if (!url.startsWith('/api/')) { authImageCache.value[url] = url; return }

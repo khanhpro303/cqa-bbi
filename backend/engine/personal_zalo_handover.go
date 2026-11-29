@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db"
@@ -16,6 +17,9 @@ func NotifyPersonalZaloHandover(ctx context.Context, sender unansweredHandoverSe
 		location = time.Local
 	}
 	body := BuildHandoverAlertMessage(alert, time.Now().In(location))
+	if reason := strings.TrimSpace(alert.Reason); reason != "" {
+		body += "\nLý do: " + reason
+	}
 	return notifyUnansweredHandoverRecipients(ctx, db.RedisClient, sender, alert.Channel, turnID, body,
 		[]unansweredHandoverDestination{{id: recipient, isGroup: isGroup}}, onAttempt...)
 }
