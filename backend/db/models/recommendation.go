@@ -54,7 +54,7 @@ func (CustomerPurchase) TableName() string { return "customer_purchases" }
 // CustomerTasteProfile is a customer's time-decay taste vector (layer 1.1 of
 // the recommender) plus the product groups they buy most, rebuilt nightly.
 type CustomerTasteProfile struct {
-	TenantID     string `gorm:"type:char(36);primaryKey" json:"tenant_id"`
+	TenantID string `gorm:"type:char(36);primaryKey" json:"tenant_id"`
 	// Binary collation, like customer_purchases: codes match exactly.
 	CustomerCode string `gorm:"type:varchar(100) COLLATE utf8mb4_bin;primaryKey" json:"customer_code"`
 	// RunID is the purchases run the profile was built from; a refresh
