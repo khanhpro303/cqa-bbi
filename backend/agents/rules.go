@@ -72,6 +72,7 @@ var sharedRules = []string{
 var messageTemplates = []string{
 	engine.PromptPZInternbotFrame,
 	engine.PromptPZInternbotHandover,
+	engine.PromptAIFailureAlert,
 }
 
 var standalonePrompts = []string{

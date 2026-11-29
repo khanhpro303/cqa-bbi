@@ -150,7 +150,7 @@ func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channe
 	if recorded {
 		observe = customercases.CaseFallbackObserver(alertCtx, req.TenantID, turnID)
 	}
-	handoverReply := sendPersonalZaloHandover(alertCtx, cfg, channel, req, observe)
+	handoverReply := sendPersonalZaloHandover(alertCtx, cfg, channel, req, "", observe)
 	if recorded {
 		if handoverReply != personalZaloHandoverUnavailable {
 			return personalZaloCaseRecorded + " Em đã chuyển thông tin cho nhân viên phụ trách ạ.", true

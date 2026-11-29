@@ -67,6 +67,10 @@ func handleZaloOAGuestKnowledge(
 	}
 	if err != nil {
 		if isLastAttempt(ctx) || engine.IsPermanentLangflowError(err) {
+			engine.ReportAIFailure(ctx, engine.AIFailure{
+				TenantID: channel.TenantID, ChannelID: channel.ID, Task: engine.PromptGuestKnowledge,
+				Provider: "langflow", Model: flow.FlowID, Err: err, Urgent: true, Customer: payload.Sender.ID,
+			})
 			if sendErr := adapter.SendMessage(ctx, payload.Sender.ID, botUnavailableMessage); sendErr != nil {
 				log.Printf("[worker] failed to send guest knowledge fallback: %v", sendErr)
 			}

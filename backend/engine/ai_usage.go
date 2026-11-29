@@ -57,15 +57,20 @@ func WithAIUsageChannel(ctx context.Context, channelID string) context.Context {
 
 // RecordAITask is where every AI task call (classifiers, router, matching,
 // summaries...) reports once it has finished: it logs the spend of a call
-// that answered in ai_usage_logs under the task key, and logs a failed call
-// with one greppable line. resolved names the model the call was sent to;
+// that answered in ai_usage_logs under the task key, and hands a failed call
+// to ReportAIFailure (log line, and a staff alert when it keeps failing). resolved names the model the call was sent to;
 // the provider's own answer wins when it names one.
 func RecordAITask(ctx context.Context, tenantID, task string, resolved TenantAIProvider, resp ai.AIResponse, err error) {
+	scope, _ := AIUsageScopeFrom(ctx)
 	if err != nil {
-		log.Printf("[ai-task] tenant=%s task=%s provider=%s model=%s failed: %v", tenantID, task, resolved.Provider, resolved.Model, err)
+		// Side tasks fall back on their own; staff hear about it when it
+		// keeps happening or the key/model is refused.
+		ReportAIFailure(ctx, AIFailure{
+			TenantID: tenantID, ChannelID: scope.ChannelID, Task: task, Provider: resolved.Provider, Model: resolved.Model,
+			Err: err, Urgent: IsPermanentAIError(err),
+		})
 		return
 	}
-	scope, _ := AIUsageScopeFrom(ctx)
 	LogAITaskUsage(tenantID, task, scope, resolved.Provider, resolved.Model, resp)
 }
 

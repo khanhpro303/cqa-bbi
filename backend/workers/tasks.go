@@ -1285,6 +1285,9 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 
 		unansweredEnabled := meta.UnansweredHandoverEnabled && payload.SignatureVerified && !complaintHandover && publicChat
+		// A verified customer the bot failed to answer goes to staff: the
+		// same destination as unanswered questions.
+		aiFailureHandover := engine.AIFailureHandoverEnabled(matchedChannel.Metadata) && payload.SignatureVerified && publicChat
 		directOrder := orderLookup && unansweredEnabled && intent == "IN_SCOPE" &&
 			(orderPeriod || isCurrentOrderDeliveryTurn(input, history))
 		if groupAssistant {
@@ -1403,7 +1406,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return nil
 		}
 
-		requestUnansweredHelp := func() string {
+		requestUnansweredHelp := func(reason string) string {
 			// Keep internal alerts out of chatbot history. This adapter still
 			// coordinates token rotation through the same channel store.
 			staffAdapter := zalotoken.NewAdapter(matchedChannel.ID, zaloCreds, cfg.EncryptionKey)
@@ -1414,7 +1417,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			alert := engine.HandoverAlert{
 				TenantID: matchedChannel.TenantID, Channel: *matchedChannel,
-				ZaloUserID: payload.Sender.ID, ChatGroup: matchedGroup.Name, Message: question,
+				ZaloUserID: payload.Sender.ID, ChatGroup: matchedGroup.Name, Message: question, Reason: reason,
 			}
 			if isCustomer {
 				alert.CustomerName = customerRec.Name
@@ -1426,7 +1429,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		sendStockFailure := func(err error) error {
 			reply := stockLookupFailureMessage(err)
 			if unansweredEnabled && errors.Is(err, errNoVisibleStock) {
-				reply = requestUnansweredHelp()
+				reply = requestUnansweredHelp("")
 			}
 			return sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply)
 		}
@@ -2209,7 +2212,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 						rememberOrderPeriodChoice(ctx, orderPeriodKey, sessionTTL)
 					}
 					if unresolved {
-						reply += "\n" + requestUnansweredHelp()
+						reply += "\n" + requestUnansweredHelp("")
 					}
 				}
 			}
@@ -2249,6 +2252,43 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if knowledgeImages {
 			langflowInput, systemPromptToUse = engine.AddKnowledgeImageInstruction(matchedChannel.TenantID, langflowInput, systemPromptToUse)
 		}
+		// botFailureReply tells staff the bot failed this customer (an error
+		// on the last attempt, or an empty answer) and, when the channel
+		// hands such turns over, passes the question to them; it returns
+		// what the customer is told.
+		botFailureReply := func(failure error, empty bool) string {
+			provider, model := "langflow", flowIDToUse
+			if strings.HasPrefix(flowSource, "native:") {
+				provider, model = agentPlan.Selection.Agent.Provider, agentPlan.Selection.Agent.Model
+				if model == "" {
+					model = flowSource
+				}
+			}
+			customer := whitelistRec.Name
+			if isCustomer && customerRec.Name != "" {
+				customer = customerRec.Name
+			}
+			if customer == "" {
+				customer = payload.Sender.ID
+			}
+			engine.ReportAIFailure(ctx, engine.AIFailure{
+				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, Task: engine.AIFailureBotTask,
+				Provider: provider, Model: model, Err: failure, Empty: empty, Urgent: !empty, Customer: customer,
+			})
+			fallback := botUnavailableMessage
+			if empty {
+				fallback = botEmptyAnswerMessage
+			}
+			if !aiFailureHandover {
+				return fallback
+			}
+			reason := "Bot gặp lỗi kỹ thuật nên chưa trả lời được."
+			if empty {
+				reason = "Bot không trả về câu trả lời."
+			}
+			return requestUnansweredHelp(reason)
+		}
+
 		// 2. Answer the turn. An agent on the native runtime calls its own
 		// model and MCP tools directly, with the same prompt, tokens and
 		// conversation; everything else calls Langflow (passing Zalo Sender ID
@@ -2293,7 +2333,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// Permanent failures get the fallback immediately.
 			if isLastAttempt(ctx) || engine.IsPermanentLangflowError(err) || errors.Is(err, agents.ErrPermanent) {
 				log.Printf("[zalo-drop] reason=langflow_error sender=%s flow=%s flow_source=%s key_source=%s err=%v", payload.Sender.ID, flowIDToUse, flowSource, lfCfg.APIKeySource, err)
-				if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, botUnavailableMessage); sendErr != nil {
+				reply := botFailureReply(err, false)
+				if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply); sendErr != nil {
 					log.Printf("[worker] failed to send langflow-error fallback: %v", sendErr)
 				}
 				return fmt.Errorf("langflow error: %w: %w", err, asynq.SkipRetry)
@@ -2322,7 +2363,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		if strings.TrimSpace(replyText) == "" {
 			log.Printf("[zalo-drop] reason=langflow_empty sender=%s flow=%s", payload.Sender.ID, flowIDToUse)
-			if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, botEmptyAnswerMessage); sendErr != nil {
+			if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, botFailureReply(nil, true)); sendErr != nil {
 				log.Printf("[worker] failed to send empty-answer fallback: %v", sendErr)
 			}
 			return nil
@@ -2379,7 +2420,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				if recorded {
 					replyText = caseRecordedReply
 				} else {
-					replyText = requestUnansweredHelp()
+					replyText = requestUnansweredHelp("")
 				}
 			}
 		}
