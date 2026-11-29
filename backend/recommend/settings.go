@@ -86,7 +86,7 @@ func DefaultSettings() Settings {
 		ExpandPriceTolerance:   0.3,
 		MaxPerStream:           5,
 		RequireStock:           true,
-		ExcludedGroups:         []string{"KM2603", "Sample", "Dịch Vụ", "Vật Tư"},
+		ExcludedGroups:         []string{"KM2603", "Sample", "Dịch Vụ", "Vật Tư", "Bán thành phẩm", "Công cụ dụng cụ"},
 	}
 }
 

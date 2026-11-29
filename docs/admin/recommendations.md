@@ -13,7 +13,7 @@ Job loại `product_recommendations` (bật ở trang Gợi ý sản phẩm, m�
    Mỗi lần chạy ghi một bản mới (`run_id`) mà bot chưa thấy; chỉ khi tính xong mọi vector khẩu vị mới chuyển sang bản mới trong một transaction (con trỏ `recommend_active_run` trong app_settings, vector khẩu vị cũng mang `run_id`). Bản trước được giữ thêm một lần chạy cho các lượt đọc đang dở, bản cũ hơn bị xoá. Bot đọc lịch sử bằng một câu SQL kèm con trỏ nên không đọc phải bản đang bị xoá. Mỗi tenant chỉ một lần làm mới tại một thời điểm, kể cả khi chạy nhiều máy chủ (khoá MySQL `GET_LOCK`). Lần chạy lỗi, trả 0 dòng, hoặc ít hơn một nửa lần trước (khi không rút ngắn số tháng) thì giữ nguyên dữ liệu cũ và báo lỗi trên trang.
 3. **Vector khẩu vị**: với mỗi khách, trung bình có trọng số các vector dòng đã nhập, trọng số mỗi (dòng, ngày) là `e^(-λ·Δt) · ln(1 + số lượng)`, `λ = ln 2 / chu kỳ bán rã`. Nhóm hàng nhập nhiều nhất cũng được lưu. Bảng `customer_taste_profiles`.
 
-Mã `_DK` được gom về dòng thật. Nhóm hàng trong "Nhóm hàng không bao giờ gợi ý" (mặc định KM2603, Sample, Dịch Vụ, Vật Tư) không thành dòng gợi ý và không tính vào khẩu vị.
+Mã `_DK` được gom về dòng thật. Nhóm hàng trong "Nhóm hàng không bao giờ gợi ý" (mặc định KM2603, Sample, Dịch Vụ, Vật Tư, Bán thành phẩm, Công cụ dụng cụ) không thành dòng gợi ý và không tính vào khẩu vị.
 
 ## Lúc chat (tầng 2.1 và 3)
 
