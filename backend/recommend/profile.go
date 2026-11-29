@@ -211,20 +211,30 @@ func topSegments(weights map[string]float64, n int) []Segment {
 // tasteSources resolves a purchased SKU to a vector key, its vector and its
 // groups: the catalog line when the SKU is still sold, else the SKU's own
 // stored vector (discontinued products still say something about taste).
+// tasteSources maps a sold SKU to what it says about taste: its catalog
+// line, or for a SKU that left the catalog its stored vector ("~SKU").
+// stored and vectors are keyed by upper-case SKU.
 type tasteSources struct {
 	catalog  *Catalog
 	stored   map[string]models.RecSKUVector
 	vectors  map[string][]float32
 	excluded map[string]bool
+	// active are the upper-case SKUs still in cached_products: one that is
+	// not on a catalog line was left out on purpose (excluded group,
+	// unmapped "_DK" copy) and must not come back through its old vector.
+	active map[string]bool
 }
 
 func (t tasteSources) key(sku string) string {
 	if k := t.catalog.LineOfSKU(sku); k != "" {
 		return k
 	}
-	sku = strings.TrimSpace(sku)
+	sku = strings.ToUpper(strings.TrimSpace(sku))
+	if t.active[sku] {
+		return ""
+	}
 	row, ok := t.stored[sku]
-	if !ok || len(t.vectors[sku]) == 0 {
+	if !ok || len(t.vectors[sku]) == 0 || engine.IsDKCopy(row.MA, row.MaCha) {
 		return ""
 	}
 	for _, g := range SplitGroups(row.Groups) {
@@ -312,15 +322,18 @@ func BuildProfiles(ctx context.Context, gdb *gorm.DB, tenantID, runID string, s 
 		return nil, err
 	}
 	catalog := BuildCatalog(products, vectors, lifecycle, s.ExcludedGroups)
-	src := tasteSources{catalog: catalog, stored: map[string]models.RecSKUVector{}, vectors: map[string][]float32{}, excluded: map[string]bool{}}
+	src := tasteSources{catalog: catalog, stored: map[string]models.RecSKUVector{}, vectors: map[string][]float32{}, excluded: map[string]bool{}, active: map[string]bool{}}
+	for _, p := range products {
+		src.active[strings.ToUpper(strings.TrimSpace(p.MA))] = true
+	}
 	for ma, v := range vectors {
 		// A taste vector must live in the catalog's space to be compared.
 		if len(v) == catalog.Dims {
-			src.vectors[ma] = v
+			src.vectors[strings.ToUpper(ma)] = v
 		}
 	}
 	for _, r := range storedRows {
-		src.stored[r.MA] = r
+		src.stored[strings.ToUpper(r.MA)] = r
 	}
 	for _, g := range s.ExcludedGroups {
 		src.excluded[strings.ToLower(strings.TrimSpace(g))] = true
@@ -347,12 +360,15 @@ func BuildProfiles(ctx context.Context, gdb *gorm.DB, tenantID, runID string, s 
 // ran; its data is not published.
 var ErrSourceChanged = errors.New("mã tenant DB bán hàng vừa đổi trong lúc làm mới; bỏ kết quả lần này")
 
+// ErrRunMoved: another refresh published since this one started.
+var ErrRunMoved = errors.New("một lần làm mới khác đã công bố dữ liệu trong lúc chạy; bỏ kết quả lần này")
+
 // CommitRefresh writes the new profiles, deletes the profiles of other runs
 // and points readers at the new purchases run, in one transaction, after
 // checking the sales source is still the one the run read. Rows of runs other
 // than the new and the previous one are deleted afterwards (the caller holds
 // the tenant's refresh lock, so no other run is being staged).
-func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles []models.CustomerTasteProfile, run ActiveRun) error {
+func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles []models.CustomerTasteProfile, run, prev ActiveRun) error {
 	now := time.Now()
 	for i := range profiles {
 		profiles[i].RunID, profiles[i].UpdatedAt = run.RunID, now
@@ -369,6 +385,21 @@ func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles 
 		if current != run.SalesTenant {
 			return ErrSourceChanged
 		}
+		// Fence: the run in use must still be the one this refresh started
+		// from (another server cannot have published meanwhile).
+		var ptr []models.AppSetting
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND setting_key = ?", tenantID, activeRunKey).Limit(1).Find(&ptr).Error; err != nil {
+			return err
+		}
+		var cur ActiveRun
+		if len(ptr) > 0 && ptr[0].ValuePlain != "" {
+			if err := json.Unmarshal([]byte(ptr[0].ValuePlain), &cur); err != nil {
+				return err
+			}
+		}
+		if cur.RunID != prev.RunID {
+			return ErrRunMoved
+		}
 		for start := 0; start < len(profiles); start += 200 {
 			end := min(start+200, len(profiles))
 			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(profiles[start:end]).Error; err != nil {
@@ -383,6 +414,12 @@ func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles 
 	if err != nil {
 		return err
 	}
-	purgeRuns(context.WithoutCancel(ctx), gdb, tenantID, "run_id NOT IN ?", []string{run.RunID, run.PrevRunID})
+	keep := []string{"-"} // never empty: NOT IN () is invalid
+	for _, id := range []string{run.RunID, run.PrevRunID} {
+		if id != "" {
+			keep = append(keep, id)
+		}
+	}
+	purgeRuns(context.WithoutCancel(ctx), gdb, tenantID, "run_id NOT IN ?", keep)
 	return nil
 }

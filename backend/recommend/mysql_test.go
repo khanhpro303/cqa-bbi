@@ -153,6 +153,15 @@ func TestRefreshEndToEndMySQL(t *testing.T) {
 		t.Errorf("active run = %+v, stale profiles = %d", active, stale)
 	}
 
+	// A commit from a refresh that started before another one published is
+	// refused (fence on the active run).
+	if err := CommitRefresh(ctx, db.DB, tenant, nil, ActiveRun{RunID: "late", SalesTenant: "bbi"}, ActiveRun{RunID: "stale"}); !errors.Is(err, ErrRunMoved) {
+		t.Errorf("stale commit err = %v", err)
+	}
+	if a, _ := LoadActiveRun(ctx, db.DB, tenant); a.RunID != active.RunID {
+		t.Errorf("active run moved by a refused commit: %+v", a)
+	}
+
 	// A second refresh while one holds the lock is refused.
 	hold, err := runner.begin(ctx, tenant)
 	if err != nil {

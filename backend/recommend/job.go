@@ -24,7 +24,8 @@ const JobType = "product_recommendations"
 // StatusKey is the app_settings key holding the last refresh's Status.
 const StatusKey = "recommend_status"
 
-const runTimeout = 40 * time.Minute
+// runTimeout stays under the 30 minutes the scheduler gives a job.
+const runTimeout = 28 * time.Minute
 
 // Status is the outcome of the last refresh, shown on the page.
 type Status struct {
@@ -148,7 +149,9 @@ func (rn *Runner) Refresh(ctx context.Context, tenantID string) (Status, error) 
 // Start takes the locks now and refreshes in the background; ErrRunning
 // when a refresh is already under way here or on another server.
 func (rn *Runner) Start(tenantID string) error {
-	hold, err := rn.begin(context.Background(), tenantID)
+	lockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	hold, err := rn.begin(lockCtx, tenantID)
 	if err != nil {
 		return err
 	}
@@ -230,7 +233,7 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 		dropStaged(tenantID, run.RunID)
 		return fail("lưu vector khẩu vị", ErrLockLost)
 	}
-	if err := CommitRefresh(ctx, db.DB, tenantID, profiles, run); err != nil {
+	if err := CommitRefresh(ctx, db.DB, tenantID, profiles, run, prev); err != nil {
 		// The COMMIT may have reached MySQL even though its reply did not.
 		if cur, lerr := LoadActiveRun(context.WithoutCancel(ctx), db.DB, tenantID); lerr != nil || cur.RunID != run.RunID || run.RunID == "" {
 			dropStaged(tenantID, run.RunID)
@@ -324,6 +327,9 @@ func LoadCounts(ctx context.Context, tenantID string) Counts {
 	db.DB.WithContext(ctx).Model(&models.RecSKUVector{}).Where("tenant_id = ?", tenantID).Count(&c.SKUVectors)
 	active, _ := LoadActiveRun(ctx, db.DB, tenantID)
 	run := active.RunID
+	if run == "" {
+		run = "-" // matches no row
+	}
 	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.Purchases)
 	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Distinct("customer_code").Count(&c.Customers)
 	db.DB.WithContext(ctx).Model(&models.CustomerTasteProfile{}).Where("tenant_id = ?", tenantID).Count(&c.Profiles)

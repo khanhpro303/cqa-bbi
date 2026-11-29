@@ -188,7 +188,7 @@ func Recommend(r Request) (Result, error) {
 			res.Dropped[DropNoVector]++
 			continue
 		}
-		if st := stats[l.Key]; st != nil && s.RecentDays > 0 && st.Last.Format(dateLayout) >= recentCut {
+		if st := stats[l.Key]; st != nil && s.RecentDays > 0 && st.Last.In(vnZone).Format(dateLayout) >= recentCut {
 			res.Dropped[DropRecent]++
 			continue
 		}
@@ -256,7 +256,8 @@ func Recommend(r Request) (Result, error) {
 				if s.UpsellRequireSameGroup && !overlapFold(cand.line.Groups, a.Groups) {
 					continue
 				}
-				pricier := cand.line.PriceMin >= a.PriceMin*(1+s.UpsellMinPriceUplift) && cand.line.PriceMin > a.PriceMin
+				// Half a đồng of slack absorbs float error (1.14 × 100.000).
+				pricier := cand.line.PriceMin >= a.PriceMin*(1+s.UpsellMinPriceUplift)-0.5 && cand.line.PriceMin > a.PriceMin
 				newer := cand.line.New && !a.New && cand.line.PriceMin >= a.PriceMin
 				if !pricier && !newer {
 					continue

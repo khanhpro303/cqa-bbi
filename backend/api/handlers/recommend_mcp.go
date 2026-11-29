@@ -118,6 +118,9 @@ func handleRecommendTool(ctx context.Context, tenantID, agentType, permissionTok
 			return result(gin.H{"status": "error", "message": "Tài khoản này không được tra cứu sản phẩm qua chatbot."}, true)
 		}
 	}
+	// The fuzzy product match may call a model: log its cost to this chat.
+	ctx = engine.WithAIUsageScope(ctx, erpUsageScope(permissions))
+	inventoryAllowed, _, _ := permissions.IsResourceAllowed("inventory")
 	var body gin.H
 	if name == agents.ToolPurchaseHistory {
 		body, err = runPurchaseHistory(ctx, tenantID, codes, args.Months, agentType == "private")
@@ -125,7 +128,7 @@ func handleRecommendTool(ctx context.Context, tenantID, agentType, permissionTok
 		in := recommendInput{
 			TenantID: tenantID, Codes: codes, Products: args.Products, Goal: args.Goal, Limit: args.Limit,
 			CartSKUs: openCartSKUs(ctx, permissions), Allowed: recommendAllowed(permissions), Stock: liveStock(tenantID, cfg),
-			ShowStock: agentType == "private",
+			ShowStock: agentType == "private" && inventoryAllowed, HideStock: !inventoryAllowed,
 		}
 		body, err = runRecommendation(ctx, in)
 	}
@@ -232,6 +235,9 @@ type recommendInput struct {
 	Allowed   func(recommend.Variant) bool
 	Stock     func(ctx context.Context) map[string]float64
 	ShowStock bool
+	// HideStock drops even the in-stock flag (the caller may not see
+	// inventory); out-of-stock lines are still left out.
+	HideStock bool
 	// Debug keeps scores and drop counts (the page's test console).
 	Debug bool
 }
@@ -312,10 +318,13 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !in.ShowStock {
+	if !in.ShowStock || in.HideStock {
 		for _, list := range [][]recommend.Item{res.Upsell, res.Expand, res.Similar} {
 			for i := range list {
 				list[i].Stock = nil
+				if in.HideStock {
+					list[i].InStock = nil
+				}
 			}
 		}
 	}
@@ -333,7 +342,7 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 	if len(unresolved) > 0 {
 		body["unresolved_products"] = unresolved
 	}
-	if !res.StockChecked {
+	if !res.StockChecked && !in.HideStock {
 		body["stock_note"] = "Chưa kiểm tra được tồn kho lúc này: xác nhận còn hàng trước khi chốt."
 	}
 	if in.Debug {

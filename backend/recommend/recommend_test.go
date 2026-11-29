@@ -263,12 +263,18 @@ func TestTasteWeightsRecentOrdersMore(t *testing.T) {
 func TestTasteUsesStoredVectorsOfDiscontinuedSKUs(t *testing.T) {
 	c := fixture()
 	src := tasteSources{
-		catalog:  c,
-		stored:   map[string]models.RecSKUVector{"OLD1": {MA: "OLD1", Groups: "Half"}, "PROMO": {MA: "PROMO", Groups: "KM2603"}},
-		vectors:  map[string][]float32{"OLD1": {0, 1, 0}, "PROMO": {0, 0, 1}},
+		catalog: c,
+		stored: map[string]models.RecSKUVector{
+			"OLD1": {MA: "OLD1", Groups: "Half"}, "PROMO": {MA: "PROMO", Groups: "KM2603"},
+			"K9_DK": {MA: "K9_DK", MaCha: "PK9_DK"}, "LIVE": {MA: "LIVE", Groups: "Half"},
+		},
+		vectors:  map[string][]float32{"OLD1": {0, 1, 0}, "PROMO": {0, 0, 1}, "K9_DK": {0, 0, 1}, "LIVE": {0, 0, 1}},
 		excluded: map[string]bool{"km2603": true},
+		active:   map[string]bool{"LIVE": true},
 	}
-	row, ok := BuildTaste("KH", []models.CustomerPurchase{buy("KH", "OLD1", 10, 3), buy("KH", "PROMO", 10, 100)}, src, DefaultSettings().Lambda(), now)
+	// old1 in lower case still finds its stored vector; an unmapped _DK copy
+	// and an active SKU left off the catalog never count.
+	row, ok := BuildTaste("KH", []models.CustomerPurchase{buy("KH", "old1", 10, 3), buy("KH", "PROMO", 10, 100), buy("KH", "K9_DK", 10, 50), buy("KH", "LIVE", 10, 50)}, src, DefaultSettings().Lambda(), now)
 	if !ok {
 		t.Fatal("no taste")
 	}
@@ -548,8 +554,12 @@ func TestUpsellReasonFollowsTheRule(t *testing.T) {
 }
 
 func TestAllowedSalesTenants(t *testing.T) {
-	got := AllowedSalesTenants("t1", "bbi, t2:other, t1:mine,,bbi")
+	got := allowedSalesTenants("t1", "bbi, t2:other, t1:mine,,bbi", true)
 	if len(got) != 2 || got[0] != "bbi" || got[1] != "mine" {
 		t.Errorf("allowed = %v", got)
+	}
+	// On a shared server a bare code is nobody's.
+	if got := allowedSalesTenants("t1", "bbi, t1:mine", false); len(got) != 1 || got[0] != "mine" {
+		t.Errorf("shared server allowed = %v", got)
 	}
 }

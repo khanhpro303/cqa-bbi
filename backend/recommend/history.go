@@ -90,9 +90,24 @@ func SaveSalesTenant(tenantID, code string, allowed []string) error {
 }
 
 // AllowedSalesTenants reads the server allow-list RECOMMEND_SALES_TENANTS
-// for one tenant. Entries are "code" (any tenant of this server may link
-// it: a single-company install) or "<tenant id>:code" (only that tenant).
+// for one tenant. Entries are "<tenant id>:code" (only that tenant) or a bare
+// "code", which counts only while the server hosts a single tenant.
 func AllowedSalesTenants(tenantID, raw string) []string {
+	return allowedSalesTenants(tenantID, raw, singleTenantServer())
+}
+
+// singleTenantServer: bare codes in the allow-list only apply when the
+// server hosts one tenant; on a shared server each entry must name its
+// tenant.
+func singleTenantServer() bool {
+	var n int64
+	if err := db.DB.Model(&models.Tenant{}).Count(&n).Error; err != nil {
+		return false
+	}
+	return n <= 1
+}
+
+func allowedSalesTenants(tenantID, raw string, bareOK bool) []string {
 	var out []string
 	for _, p := range strings.Split(raw, ",") {
 		p = strings.TrimSpace(p)
@@ -101,6 +116,8 @@ func AllowedSalesTenants(tenantID, raw string) []string {
 				continue
 			}
 			p = strings.TrimSpace(p[i+1:])
+		} else if !bareOK {
+			continue
 		}
 		if p != "" && !contains(out, p) {
 			out = append(out, p)
@@ -350,7 +367,8 @@ func truncate(s string, n int) string {
 
 // activeRunSQL selects the run id readers see, in the same statement as the
 // rows, so a swap between two queries cannot hand out a deleted run.
-const activeRunSQL = `(SELECT JSON_UNQUOTE(JSON_EXTRACT(s.value_plain, '$.run_id')) FROM app_settings s WHERE s.tenant_id = ? AND s.setting_key = '` + activeRunKey + `')`
+// An empty run id is NULL, so it matches no row.
+const activeRunSQL = `(SELECT NULLIF(JSON_UNQUOTE(JSON_EXTRACT(s.value_plain, '$.run_id')), '') FROM app_settings s WHERE s.tenant_id = ? AND s.setting_key = '` + activeRunKey + `')`
 
 // LoadPurchases returns the customers' stored purchases from the run in use,
 // oldest first.
@@ -438,7 +456,7 @@ func lineStats(purchases []models.CustomerPurchase, lineOf func(sku string) stri
 		if line == "" {
 			continue
 		}
-		k := dayKey{line, p.OrderDate.Format("2006-01-02")}
+		k := dayKey{line, p.OrderDate.In(vnZone).Format("2006-01-02")}
 		net[k] += p.Quantity
 		amount[line] += p.Amount
 		dates[k] = p.OrderDate

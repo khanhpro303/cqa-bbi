@@ -37,8 +37,9 @@ type CustomerPurchase struct {
 	// RunID is the refresh that wrote the row. Readers only see the run in
 	// the app_settings pointer recommend_active_run, so a refresh swaps its
 	// rows in at once and a failed one leaves the previous data in place.
-	RunID        string    `gorm:"type:char(36);not null;default:'';index:idx_cpur_run_customer,priority:2" json:"run_id"`
-	CustomerCode string    `gorm:"type:varchar(100);not null;index:idx_cpur_run_customer,priority:3" json:"customer_code"`
+	RunID string `gorm:"type:char(36);not null;default:'';index:idx_cpur_run_customer,priority:2" json:"run_id"`
+	// Binary collation: the profile build pages and groups by exact code.
+	CustomerCode string    `gorm:"type:varchar(100) COLLATE utf8mb4_bin;not null;index:idx_cpur_run_customer,priority:3" json:"customer_code"`
 	OrderRef     string    `gorm:"type:varchar(100);not null;default:''" json:"order_ref"`
 	OrderDate    time.Time `gorm:"not null" json:"order_date"`
 	SKU          string    `gorm:"type:varchar(100);not null" json:"sku"`
@@ -53,19 +54,19 @@ func (CustomerPurchase) TableName() string { return "customer_purchases" }
 // CustomerTasteProfile is a customer's time-decay taste vector (layer 1.1 of
 // the recommender) plus the product groups they buy most, rebuilt nightly.
 type CustomerTasteProfile struct {
-	TenantID     string     `gorm:"type:char(36);primaryKey" json:"tenant_id"`
-	CustomerCode string     `gorm:"type:varchar(100);primaryKey" json:"customer_code"`
+	TenantID     string `gorm:"type:char(36);primaryKey" json:"tenant_id"`
+	CustomerCode string `gorm:"type:varchar(100);primaryKey" json:"customer_code"`
 	// RunID is the purchases run the profile was built from; a refresh
 	// deletes profiles of other runs when it publishes.
-	RunID        string     `gorm:"type:char(36);not null;default:''" json:"run_id"`
-	Dims         int        `gorm:"not null;default:0" json:"dims"`
-	Vector       []byte     `gorm:"type:mediumblob" json:"-"`
-	Orders       int        `gorm:"not null;default:0" json:"orders"`
-	Lines        int        `gorm:"not null;default:0" json:"lines"`
-	VectorSKUs   int        `gorm:"not null;default:0" json:"vector_skus"`
-	LastOrderAt  *time.Time `json:"last_order_at"`
-	Segments     string     `gorm:"type:text" json:"-"`
-	UpdatedAt    time.Time  `gorm:"not null" json:"updated_at"`
+	RunID       string     `gorm:"type:char(36);not null;default:''" json:"run_id"`
+	Dims        int        `gorm:"not null;default:0" json:"dims"`
+	Vector      []byte     `gorm:"type:mediumblob" json:"-"`
+	Orders      int        `gorm:"not null;default:0" json:"orders"`
+	Lines       int        `gorm:"not null;default:0" json:"lines"`
+	VectorSKUs  int        `gorm:"not null;default:0" json:"vector_skus"`
+	LastOrderAt *time.Time `json:"last_order_at"`
+	Segments    string     `gorm:"type:text" json:"-"`
+	UpdatedAt   time.Time  `gorm:"not null" json:"updated_at"`
 }
 
 func (CustomerTasteProfile) TableName() string { return "customer_taste_profiles" }
