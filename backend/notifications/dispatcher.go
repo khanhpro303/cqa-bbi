@@ -192,6 +192,17 @@ func (d *Dispatcher) buildErrorBody(job models.Job, run models.JobRun, outputTyp
 
 // parseOutputs unmarshals job.Outputs, tolerating a double-encoded (string-wrapped)
 // JSON array.
+// ParseOutputs reads a job's outputs JSON.
+func ParseOutputs(raw string) ([]OutputConfig, error) { return parseOutputs(raw) }
+
+// AppBaseURL is the app address used for links in notifications.
+func AppBaseURL(tenantID string) string { return (&Dispatcher{}).getBaseURL(tenantID) }
+
+// LogJobNotification records one job output send in the notification logs.
+func LogJobNotification(job models.Job, runID, channelType, recipient, subject, body, status, errMsg string) {
+	(&Dispatcher{}).writeNotificationLog(job, runID, channelType, recipient, subject, body, status, errMsg)
+}
+
 func parseOutputs(raw string) ([]OutputConfig, error) {
 	var outputs []OutputConfig
 	if err := json.Unmarshal([]byte(raw), &outputs); err != nil {

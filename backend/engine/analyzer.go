@@ -457,6 +457,9 @@ func (a *Analyzer) runJobInternalExt(ctx context.Context, job models.Job, maxCon
 	if job.JobType == "erp_customer_cache" {
 		return a.runERPCustomerCacheJob(ctx, job)
 	}
+	if runner, ok := jobRunner(job.JobType); ok {
+		return runner(ctx, job)
+	}
 
 	now := time.Now()
 	run := models.JobRun{

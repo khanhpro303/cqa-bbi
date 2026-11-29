@@ -1214,6 +1214,8 @@ export default {
   task_prompt_group_complaints: "Khiếu nại (ghi case, vấn đề cũ hay mới)",
   task_prompt_group_personal_zalo: "Zalo cá nhân (chat riêng, nhóm, Internbot)",
   task_prompt_group_knowledge: "Kho tri thức (tóm tắt, mô tả ảnh)",
+  task_prompt_group_reports: "Báo cáo vận hành hằng ngày",
+  nav_ops_reports: "Báo cáo vận hành",
   task_prompt_group_alerts: "Cảnh báo hệ thống (gửi nhân viên)",
   ai_failure_settings_title: "Khi AI bị lỗi",
   ai_failure_alerts_enabled: "Báo nhân viên khi AI lỗi",

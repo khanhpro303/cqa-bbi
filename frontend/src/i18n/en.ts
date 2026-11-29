@@ -1214,6 +1214,8 @@ export default {
   task_prompt_group_complaints: "Complaints (cases, same or new problem)",
   task_prompt_group_personal_zalo: "Personal Zalo (direct chats, groups, Internbot)",
   task_prompt_group_knowledge: "Knowledge base (summaries, image captions)",
+  task_prompt_group_reports: "Daily operations report",
+  nav_ops_reports: "Ops reports",
   task_prompt_group_alerts: "System alerts (sent to staff)",
   ai_failure_settings_title: "When the AI fails",
   ai_failure_alerts_enabled: "Alert staff when the AI fails",

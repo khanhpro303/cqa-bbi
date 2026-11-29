@@ -125,6 +125,7 @@ func AutoMigrate() error {
 		&models.OrderAction{},
 		&models.OrderCart{},
 		&models.CustomerCase{},
+		&models.OpsReport{},
 		&models.CustomerCaseEvent{},
 		&models.CustomerCaseAlert{},
 		&models.CustomerImageFile{},

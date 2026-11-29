@@ -102,6 +102,12 @@ const router = createRouter({
           meta: { perm: 'settings' },
         },
         {
+          path: 'ops-reports',
+          name: 'ops-reports',
+          component: () => import('../views/OpsReports.vue'),
+          meta: { perm: 'jobs' },
+        },
+        {
           path: 'chat-memory',
           name: 'chat-memory',
           component: () => import('../views/ChatMemory.vue'),

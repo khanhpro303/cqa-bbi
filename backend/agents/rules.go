@@ -92,6 +92,9 @@ var standalonePrompts = []string{
 	engine.PromptOrderApproval,
 	engine.PromptKnowledgeSummary,
 	engine.PromptKnowledgeImageCaption,
+	engine.PromptOpsReportDigest,
+	engine.PromptOpsReportZaloOverview,
+	engine.PromptOpsReportMessengerNote,
 }
 
 // UsesRule reports whether the task prompt key belongs in the answering
