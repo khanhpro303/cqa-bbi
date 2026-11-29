@@ -82,6 +82,7 @@
       v-model:alerts-enabled="settings.ai_failure_alerts_enabled"
       v-model:handover-enabled="settings.ai_failure_handover_enabled"
       v-model:outputs="settings.ai_failure_alert_outputs"
+      :tenant-id="props.tenantId"
     />
   </div>
 </template>

@@ -10,7 +10,7 @@
       color="primary"
       data-testid="ai-failure-alerts-enabled"
     />
-    <CampaignAlertOutputs v-if="alertsEnabled" v-model="outputs" />
+    <CampaignAlertOutputs v-if="alertsEnabled" v-model="outputs" :tenant-id="tenantId" />
     <v-switch
       v-model="handoverEnabled"
       :label="$t('ai_failure_handover_enabled')"
@@ -29,6 +29,7 @@ import CampaignAlertOutputs, { type AlertOutput } from './CampaignAlertOutputs.v
 
 // The alert goes to the channel's handover recipient (set above); outputs
 // add Telegram/email copies. Both switches are on unless turned off.
+defineProps<{ tenantId: string }>()
 const alertsEnabled = defineModel<boolean>('alertsEnabled', { required: true })
 const handoverEnabled = defineModel<boolean>('handoverEnabled', { required: true })
 const outputs = defineModel<AlertOutput[]>('outputs', { required: true })

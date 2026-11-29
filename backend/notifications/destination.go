@@ -20,6 +20,16 @@ func ResolveDestination(ctx context.Context, tenantID string, output OutputConfi
 	return Destination{Notifier: notifier, Recipient: recipientFor(output)}, err
 }
 
+// NotifierFor builds the notifier of one output (a saved route or inline
+// Telegram/email/Zalo settings) for senders outside the job dispatcher.
+func NotifierFor(tenantID string, output OutputConfig) (Notifier, error) {
+	destination, err := ResolveDestination(context.Background(), tenantID, output)
+	if err != nil {
+		return nil, err
+	}
+	return destination.Notifier, nil
+}
+
 // TestRoute sends a test from Settings to the stored destination, including routes
 // that are configured and paused for automatic sending.
 func TestRoute(ctx context.Context, tenantID, routeID string) error {
