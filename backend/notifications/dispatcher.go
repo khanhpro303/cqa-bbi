@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 // OutputConfig represents a single output destination from job.outputs JSON.
 type OutputConfig struct {
 	Type           string `json:"type"`            // "telegram" | "email"
+	RouteID        string `json:"route_id"`        // reusable tenant notification route
 	BotToken       string `json:"bot_token"`       // telegram
 	ChatID         string `json:"chat_id"`         // telegram
 	SMTPHost       string `json:"smtp_host"`       // email
@@ -29,6 +31,35 @@ type OutputConfig struct {
 	CustomTemplate string `json:"custom_template"` // user-defined template (HTML)
 	ChannelID      string `json:"channel_id"`      // zalo: OA channel id
 	GroupID        string `json:"group_id"`        // zalo: CRM group id (resolved to zalo_group_id)
+}
+
+// UnmarshalJSON accepts numeric SMTP ports saved by older job forms as strings.
+func (cfg *OutputConfig) UnmarshalJSON(data []byte) error {
+	type outputConfig OutputConfig
+	fields := struct {
+		*outputConfig
+		SMTPPort json.RawMessage `json:"smtp_port"`
+	}{outputConfig: (*outputConfig)(cfg)}
+	if err := json.Unmarshal(data, &fields); err != nil || len(fields.SMTPPort) == 0 {
+		return err
+	}
+	if fields.SMTPPort[0] != '"' {
+		return json.Unmarshal(fields.SMTPPort, &cfg.SMTPPort)
+	}
+	var port string
+	if err := json.Unmarshal(fields.SMTPPort, &port); err != nil {
+		return err
+	}
+	if port == "" {
+		cfg.SMTPPort = 0
+		return nil
+	}
+	parsed, err := strconv.Atoi(port)
+	if err != nil {
+		return fmt.Errorf("smtp_port must be an integer: %w", err)
+	}
+	cfg.SMTPPort = parsed
+	return nil
 }
 
 // Dispatcher sends notifications for job results and logs every send.
@@ -64,9 +95,10 @@ func (d *Dispatcher) SendJobResults(ctx context.Context, job models.Job, run mod
 	subject := fmt.Sprintf("[CQA] %s - %d issues found", job.Name, issues)
 
 	for _, output := range outputs {
-		notifier, err := d.createNotifier(job.TenantID, output)
+		destination, err := ResolveDestination(ctx, job.TenantID, output)
 		if err != nil {
 			log.Printf("[dispatcher] create notifier failed for %s: %v", output.Type, err)
+			d.writeNotificationLog(job, run.ID, output.Type, destination.Recipient, subject, "", "failed", err.Error())
 			continue
 		}
 
@@ -80,7 +112,7 @@ func (d *Dispatcher) SendJobResults(ctx context.Context, job models.Job, run mod
 			body = d.renderCustomTemplate(output.CustomTemplate, job.Name, total, passed, failed, issues, defaultBody, link)
 		}
 
-		sendErr := notifier.Send(ctx, subject, body)
+		sendErr := destination.Notifier.Send(ctx, subject, body)
 		status := "sent"
 		errMsg := ""
 		if sendErr != nil {
@@ -89,7 +121,7 @@ func (d *Dispatcher) SendJobResults(ctx context.Context, job models.Job, run mod
 			log.Printf("[dispatcher] send failed for %s: %v", output.Type, sendErr)
 		}
 
-		d.writeNotificationLog(job, run.ID, output, subject, body, status, errMsg)
+		d.writeNotificationLog(job, run.ID, output.Type, destination.Recipient, subject, body, status, errMsg)
 	}
 
 	// Mark results as notified
@@ -117,9 +149,10 @@ func (d *Dispatcher) SendJobError(ctx context.Context, job models.Job, run model
 	link := fmt.Sprintf("%s/%s/jobs/%s", d.getBaseURL(job.TenantID), job.TenantID, job.ID)
 
 	for _, output := range outputs {
-		notifier, nErr := d.createNotifier(job.TenantID, output)
+		destination, nErr := ResolveDestination(ctx, job.TenantID, output)
 		if nErr != nil {
 			log.Printf("[dispatcher] create notifier failed for %s: %v", output.Type, nErr)
+			d.writeNotificationLog(job, run.ID, output.Type, destination.Recipient, subject, "", "failed", nErr.Error())
 			continue
 		}
 
@@ -131,13 +164,13 @@ func (d *Dispatcher) SendJobError(ctx context.Context, job models.Job, run model
 			body = d.renderCustomTemplate(output.CustomTemplate, job.Name, 0, 0, 0, 0, defaultBody, link)
 		}
 
-		sendErr := notifier.Send(ctx, subject, body)
+		sendErr := destination.Notifier.Send(ctx, subject, body)
 		status, errMsg := "sent", ""
 		if sendErr != nil {
 			status, errMsg = "failed", sendErr.Error()
 			log.Printf("[dispatcher] error-alert send failed for %s: %v", output.Type, sendErr)
 		}
-		d.writeNotificationLog(job, run.ID, output, subject, body, status, errMsg)
+		d.writeNotificationLog(job, run.ID, output.Type, destination.Recipient, subject, body, status, errMsg)
 	}
 	return nil
 }
@@ -187,16 +220,16 @@ func recipientFor(cfg OutputConfig) string {
 }
 
 // writeNotificationLog persists a single send outcome (best-effort).
-func (d *Dispatcher) writeNotificationLog(job models.Job, runID string, output OutputConfig, subject, body, status, errMsg string) {
+func (d *Dispatcher) writeNotificationLog(job models.Job, runID, channelType, recipient, subject, body, status, errMsg string) {
 	now := time.Now()
 	db.DB.Create(&models.NotificationLog{
 		ID:           pkg.NewUUID(),
 		TenantID:     job.TenantID,
 		JobID:        job.ID,
 		JobRunID:     runID,
-		ChannelType:  output.Type,
+		ChannelType:  channelType,
 		Source:       "job",
-		Recipient:    recipientFor(output),
+		Recipient:    recipient,
 		Subject:      subject,
 		Body:         body,
 		Status:       status,
@@ -204,13 +237,6 @@ func (d *Dispatcher) writeNotificationLog(job models.Job, runID string, output O
 		SentAt:       now,
 		CreatedAt:    now,
 	})
-}
-
-// NotifierFor builds a Notifier for a single output config (telegram/email/zalo).
-// Exposed for callers outside the dispatcher (e.g. campaign failure alerts) that
-// need to send through the same notifier set.
-func NotifierFor(tenantID string, cfg OutputConfig) (Notifier, error) {
-	return (&Dispatcher{}).createNotifier(tenantID, cfg)
 }
 
 func (d *Dispatcher) createNotifier(tenantID string, cfg OutputConfig) (Notifier, error) {

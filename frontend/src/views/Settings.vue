@@ -11,7 +11,7 @@
               :key="tab.value"
               :active="activeTab === tab.value"
               :prepend-icon="tab.icon"
-              :title="$t(tab.label)"
+              :title="tab.value === 'notifications' ? notificationRoutesTabLabel : $t(tab.label)"
               rounded="lg"
               color="primary"
               @click="activeTab = tab.value"
@@ -211,6 +211,8 @@
         <v-card v-if="activeTab === 'facebook'" class="pa-4 pa-sm-6">
           <FacebookAccountManager :active="activeTab === 'facebook'" show-unavailable />
         </v-card>
+
+        <NotificationRoutesSettings v-if="activeTab === 'notifications'" :tenant-id="tenantId" />
       </v-col>
     </v-row>
 
@@ -224,6 +226,8 @@ import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import FacebookAccountManager from '../components/FacebookAccountManager.vue'
+import NotificationRoutesSettings from '../components/settings/NotificationRoutesSettings.vue'
+import { notificationRoutesText } from '../components/settings/notificationRoutesLocale'
 import {
   type AIProvider,
   clearNineRouterModels,
@@ -236,10 +240,15 @@ import {
 } from '../composables/aiModelCatalog'
 
 const route = useRoute()
-const { t } = useI18n()
+const i18n = useI18n()
+const t = i18n.t
+const locale = i18n.locale ?? ref('vi')
 const tenantId = computed(() => route.params.tenantId as string)
 
-const activeTab = ref(typeof route.query.facebook_link === 'string' ? 'facebook' : 'ai')
+const settingsTabs = ['ai', 'analysis', 'notifications', 'general', 'facebook']
+const requestedTab = typeof route.query.tab === 'string' && settingsTabs.includes(route.query.tab) ? route.query.tab : ''
+const activeTab = ref(typeof route.query.facebook_link === 'string' ? 'facebook' : requestedTab || 'ai')
+const notificationRoutesTabLabel = computed(() => notificationRoutesText(locale.value, 'tab'))
 const snackbar = ref(false)
 const snackText = ref('')
 const snackColor = ref('success')
@@ -249,6 +258,7 @@ const savingGeneral = ref(false)
 const tabs = [
   { label: 'ai_config', value: 'ai', icon: 'mdi-robot' },
   { label: 'analysis_settings', value: 'analysis', icon: 'mdi-chart-bar' },
+  { label: '', value: 'notifications', icon: 'mdi-send-circle-outline' },
   { label: 'general', value: 'general', icon: 'mdi-cog' },
   { label: 'facebook_account', value: 'facebook', icon: 'mdi-facebook' },
 ]
