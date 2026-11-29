@@ -7,6 +7,15 @@ export const AUDIENCES: Audience[] = ['customer', 'staff', 'all']
 // Order of tool groups in the editor.
 export const TOOL_GROUP_ORDER = ['products', 'orders', 'debt', 'customers', 'knowledge', 'complaints']
 
+// i18n keys for a tool's short name and its plain-language explanation.
+// Every tool in backend/agents/catalog.go needs both (ai-agents-tool-help.spec).
+export function toolLabelKey(name: string): string {
+  return `ag_tool_${name}`
+}
+export function toolHelpKey(name: string): string {
+  return `ag_tool_help_${name}`
+}
+
 export const CHAT_CHANNEL_TYPES = ['zalo_oa', 'personal_zalo_import']
 
 // audienceTiers maps who an agent serves to the security tiers its tools
