@@ -95,8 +95,7 @@ var aiFailureSenderFor = func(oa models.Channel) (aiFailureSender, error) {
 	return adapter, nil
 }
 
-// aiFailureNotifierFor builds a Telegram/email notifier; tests replace it.
-var aiFailureNotifierFor = notifications.NotifierFor
+var aiFailureDestinationFor = notifications.ResolveDestination
 
 // metaSwitch reads a boolean metadata key that is on when missing.
 func metaSwitch(metadata, key string) bool {
@@ -139,11 +138,11 @@ func parseAlertOutputs(metadata, key string) []notifications.OutputConfig {
 	for _, o := range outputs {
 		switch o.Type {
 		case "telegram":
-			if strings.TrimSpace(o.BotToken) != "" && strings.TrimSpace(o.ChatID) != "" {
+			if strings.TrimSpace(o.RouteID) != "" || strings.TrimSpace(o.BotToken) != "" && strings.TrimSpace(o.ChatID) != "" {
 				out = append(out, o)
 			}
 		case "email":
-			if strings.TrimSpace(o.SMTPHost) != "" && strings.TrimSpace(o.From) != "" && strings.TrimSpace(o.To) != "" {
+			if strings.TrimSpace(o.RouteID) != "" || strings.TrimSpace(o.SMTPHost) != "" && strings.TrimSpace(o.From) != "" && strings.TrimSpace(o.To) != "" {
 				out = append(out, o)
 			}
 		}
@@ -217,8 +216,8 @@ func ReportAIFailure(ctx context.Context, f AIFailure) {
 	if errors.Is(f.Err, context.Canceled) {
 		return // the caller gave up (request closed); not an AI fault
 	}
-	log.Printf("[ai-failure] tenant=%s channel=%s task=%s provider=%s model=%s empty=%v: %v",
-		f.TenantID, f.ChannelID, f.Task, f.Provider, f.Model, f.Empty, f.Err)
+	log.Printf("[ai-failure] tenant=%s channel=%s task=%s provider=%s model=%s empty=%v: %s",
+		f.TenantID, f.ChannelID, f.Task, f.Provider, f.Model, f.Empty, aiFailureErrorText(f))
 	if f.TenantID == "" || f.ChannelID == "" || db.DB == nil {
 		return // background work: its own page shows the error
 	}
@@ -276,16 +275,15 @@ func deliverAIFailureAlert(ctx context.Context, f AIFailure) bool {
 		delivered = sendErr == nil
 	}
 	for _, out := range parseAlertOutputs(channel.Metadata, MetaAIFailureOutputs) {
-		recipient := out.ChatID
 		text := body
 		if out.Type == "email" {
-			recipient, text = out.To, strings.ReplaceAll(body, "\n", "<br>")
+			text = strings.ReplaceAll(body, "\n", "<br>")
 		}
-		notifier, err := aiFailureNotifierFor(f.TenantID, out)
+		destination, err := aiFailureDestinationFor(ctx, f.TenantID, out)
 		if err == nil {
-			err = notifier.Send(ctx, aiFailureSubject, text)
+			err = destination.Notifier.Send(ctx, aiFailureSubject, text)
 		}
-		recordAIFailureLog(ctx, f.TenantID, out.Type, recipient, text, err)
+		recordAIFailureLog(ctx, f.TenantID, out.Type, destination.Recipient, text, err)
 		delivered = delivered || err == nil
 	}
 	return delivered

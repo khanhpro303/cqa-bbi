@@ -613,7 +613,7 @@ const navItems = computed(() => {
     { icon: 'mdi-forum', label: 'nav_messages', route: `${base}/messages`, exact: false, perm: 'messages' },
     { icon: 'mdi-headset', label: 'nav_service_quality', route: `${base}/service-quality`, exact: false, perm: 'messages' },
     { icon: 'mdi-account-heart-outline', label: 'nav_chat_memory', route: `${base}/chat-memory`, exact: false, perm: 'messages' },
-    { icon: 'mdi-file-chart-outline', label: 'nav_ops_reports', route: `${base}/ops-reports`, exact: false, perm: 'jobs' },
+    { icon: 'mdi-file-chart-outline', label: 'nav_ops_reports', route: `${base}/ops-reports`, exact: false, perm: 'jobs', readPerm: 'messages' },
     { icon: 'mdi-robot', label: 'nav_jobs', route: `${base}/jobs`, exact: false, perm: 'jobs' },
     { icon: 'mdi-text-box-search', label: 'activity_logs', route: `${base}/activity-logs`, exact: false, perm: 'settings' },
     { icon: 'mdi-currency-usd', label: 'cost_logs', route: `${base}/cost-logs`, exact: false, perm: 'settings' },
@@ -626,7 +626,8 @@ const navItems = computed(() => {
     { icon: 'mdi-account-group', label: 'nav_users', route: `${base}/users`, exact: false, perm: 'settings' },
     { icon: 'mdi-cog', label: 'nav_settings', route: `${base}/settings`, exact: false, perm: 'settings' },
   ]
-  return all.filter(item => !item.perm || authStore.canView(item.perm))
+  return all.filter(item => (!item.perm || authStore.canView(item.perm)) &&
+    (!item.readPerm || authStore.canView(item.readPerm)))
 })
 
 const isItemActive = (item: any) => {

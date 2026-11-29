@@ -153,7 +153,8 @@ func DeliverToOutputs(ctx context.Context, job models.Job, runID string, r *Repo
 		return d
 	}
 	opts := ParseOptions(job.RulesConfig)
-	parts := Messages(r, opts, ReportLink(job.TenantID, reportID))
+	reportLink := ReportLink(job.TenantID, reportID)
+	parts := Messages(r, opts, reportLink)
 	subject := "[CQA] Báo cáo vận hành ngày " + r.Date
 	var chart []byte
 	chartTried := false
@@ -166,16 +167,13 @@ func DeliverToOutputs(ctx context.Context, job models.Job, runID string, r *Repo
 			continue
 		}
 		var sendErr error
-		var bodyLog string
 		if out.Type == "email" {
-			bodyLog = strings.Join(parts, "\n\n")
-			sendErr = dest.Notifier.Send(ctx, subject, ForOutput("email", bodyLog))
+			sendErr = dest.Notifier.Send(ctx, subject, ForOutput("email", strings.Join(parts, "\n\n")))
 		} else {
 			for _, part := range parts {
 				if sendErr = dest.Notifier.Send(ctx, "", ForOutput(out.Type, part)); sendErr != nil {
 					break
 				}
-				bodyLog += part + "\n\n"
 			}
 			if sendErr == nil && opts.chartImage() && r.Messenger.Included {
 				if img, ok := dest.Notifier.(imageSender); ok {
@@ -188,9 +186,7 @@ func DeliverToOutputs(ctx context.Context, job models.Job, runID string, r *Repo
 					}
 					if len(chart) > 0 {
 						if err := img.SendImage(ctx, chart, "bao-cao-messenger-"+r.Date+".png"); err != nil {
-							bodyLog += "(biểu đồ lỗi: " + err.Error() + ")"
-						} else {
-							bodyLog += "[biểu đồ Messenger]"
+							log.Printf("[opsreport] sending the Messenger chart for report %s failed: %v", reportID, err)
 						}
 					}
 				}
@@ -204,7 +200,7 @@ func DeliverToOutputs(ctx context.Context, job models.Job, runID string, r *Repo
 		} else {
 			d.Sent++
 		}
-		notifications.LogJobNotification(job, runID, out.Type, dest.Recipient, subject, bodyLog, status, errMsg)
+		notifications.LogJobNotification(job, runID, out.Type, dest.Recipient, subject, reportLink, status, errMsg)
 	}
 	return d
 }

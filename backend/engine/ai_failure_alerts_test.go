@@ -63,9 +63,10 @@ func TestAIFailureErrorTextHidesSecretsAndClips(t *testing.T) {
 }
 
 func TestParseAlertOutputsDropsIncomplete(t *testing.T) {
-	metadata := `{"ai_failure_alert_outputs":[{"type":"telegram","bot_token":"t","chat_id":"1"},{"type":"telegram","bot_token":"t"},{"type":"email","smtp_host":"h","from":"a@x","to":"b@x"},{"type":"sms"}]}`
+	metadata := `{"ai_failure_alert_outputs":[{"type":"telegram","bot_token":"t","chat_id":"1"},{"type":"telegram","bot_token":"t"},{"type":"email","smtp_host":"h","from":"a@x","to":"b@x"},{"type":"email","route_id":"resend-route"},{"type":"telegram","route_id":"telegram-route"},{"type":"sms","route_id":"irrelevant"}]}`
 	outputs := parseAlertOutputs(metadata, MetaAIFailureOutputs)
-	if len(outputs) != 2 || outputs[0].Type != "telegram" || outputs[1].Type != "email" {
+	if len(outputs) != 4 || outputs[0].Type != "telegram" || outputs[1].Type != "email" ||
+		outputs[2].RouteID != "resend-route" || outputs[3].RouteID != "telegram-route" {
 		t.Fatalf("outputs = %+v", outputs)
 	}
 	if len(parseAlertOutputs(metadata, "campaign_alert_outputs")) != 0 {
@@ -183,17 +184,20 @@ func TestMySQLAIFailureAlertReachesChannelAlertGroup(t *testing.T) {
 	resetAIFailureLocal()
 	sender := &fakeAIFailureSender{groups: map[string]string{}, dms: map[string]string{}}
 	var usedOA []string
-	savedSender, savedNotifier := aiFailureSenderFor, aiFailureNotifierFor
+	savedSender, savedDestination := aiFailureSenderFor, aiFailureDestinationFor
 	aiFailureSenderFor = func(oa models.Channel) (aiFailureSender, error) {
 		usedOA = append(usedOA, oa.ID)
 		return sender, nil
 	}
 	var mails []string
-	aiFailureNotifierFor = func(string, notifications.OutputConfig) (notifications.Notifier, error) {
-		return fakeAIFailureNotifier{sent: &mails}, nil
+	aiFailureDestinationFor = func(_ context.Context, gotTenant string, output notifications.OutputConfig) (notifications.Destination, error) {
+		if gotTenant != tenant || output.RouteID != "saved-email" {
+			t.Fatalf("unexpected destination: tenant=%q route=%q", gotTenant, output.RouteID)
+		}
+		return notifications.Destination{Notifier: fakeAIFailureNotifier{sent: &mails}, Recipient: "ops@example.test"}, nil
 	}
 	t.Cleanup(func() {
-		aiFailureSenderFor, aiFailureNotifierFor = savedSender, savedNotifier
+		aiFailureSenderFor, aiFailureDestinationFor = savedSender, savedDestination
 		db.RedisClient = savedRedis
 		resetAIFailureLocal()
 		db.DB.Where("tenant_id = ?", tenant).Delete(&models.NotificationLog{})
@@ -209,7 +213,7 @@ func TestMySQLAIFailureAlertReachesChannelAlertGroup(t *testing.T) {
 	now := time.Now()
 	oa := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, ChannelType: "zalo_oa", Name: "OA chính", ExternalID: "oa-main", IsActive: true, CredentialsEncrypted: []byte("x"), CreatedAt: now, UpdatedAt: now}
 	group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, Name: "Quản lý", ZaloGroupID: "zg-managers", ChannelID: oa.ID, CreatedAt: now, UpdatedAt: now}
-	oa.Metadata = `{"handover_alert_group_id":"` + group.ID + `","ai_failure_alert_outputs":[{"type":"email","smtp_host":"h","from":"a@x","to":"ops@x"}]}`
+	oa.Metadata = `{"handover_alert_group_id":"` + group.ID + `","ai_failure_alert_outputs":[{"type":"email","route_id":"saved-email"}]}`
 	personal := models.Channel{ID: pkg.NewUUID(), TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Zalo Lan", ExternalID: "pz-lan", IsActive: true, CredentialsEncrypted: []byte("x"), CreatedAt: now, UpdatedAt: now}
 	staff := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: oa.ID, ZaloUserID: "staff-uid", Name: "Hùng", Status: "active", CreatedAt: now, UpdatedAt: now}
 	personal.Metadata = `{"personal_zalo_handover_staff_id":"` + staff.ID + `"}`
@@ -270,5 +274,10 @@ func TestMySQLAIFailureAlertReachesChannelAlertGroup(t *testing.T) {
 	db.DB.Where("tenant_id = ? AND source = ?", tenant, aiFailureSource).Find(&logs)
 	if len(logs) != 5 { // bot and side task (zalo + email each), personal
 		t.Fatalf("notification logs = %d; want 5", len(logs))
+	}
+	for _, entry := range logs {
+		if entry.ChannelType == "email" && entry.Recipient != "ops@example.test" {
+			t.Fatalf("email log recipient = %q", entry.Recipient)
+		}
 	}
 }

@@ -105,7 +105,7 @@ const router = createRouter({
           path: 'ops-reports',
           name: 'ops-reports',
           component: () => import('../views/OpsReports.vue'),
-          meta: { perm: 'jobs' },
+          meta: { perm: 'jobs', readPerm: 'messages' },
         },
         {
           path: 'chat-memory',
@@ -232,7 +232,9 @@ router.beforeEach(async (to) => {
     const perm = to.meta.perm as string | undefined
     if (perm) {
       const action = to.meta.permAction === 'w' ? 'w' : 'r'
-      if (!hasTenantPermission(permissions, perm, action)) {
+      const readPerm = to.meta.readPerm as string | undefined
+      if (!hasTenantPermission(permissions, perm, action) ||
+          (readPerm && !hasTenantPermission(permissions, readPerm, 'r'))) {
         permissionDeniedMsg = 'Bạn không có quyền truy cập trang này'
         return { path: `/${tid}` }
       }

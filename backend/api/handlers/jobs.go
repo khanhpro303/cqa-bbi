@@ -19,8 +19,8 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
-	"github.com/vietbui/chat-quality-agent/opsreport"
 	"github.com/vietbui/chat-quality-agent/notifications"
+	"github.com/vietbui/chat-quality-agent/opsreport"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/xuri/excelize/v2"
 )
@@ -76,6 +76,10 @@ func CreateJob(c *gin.Context) {
 	}
 
 	if req.JobType == opsreport.JobType {
+		middleware.RequirePermission("messages", "r")(c)
+		if c.IsAborted() {
+			return
+		}
 		if req.Outputs == nil || len(req.Outputs) == 0 || string(req.Outputs) == "null" || string(req.Outputs) == "[]" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "Báo cáo vận hành cần ít nhất một nơi nhận"})
 			return
@@ -189,6 +193,13 @@ func UpdateJob(c *gin.Context) {
 	if job.JobType == productGroupingJobType {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Tác vụ cố định; chỉ sửa prompt trong tab Prompt hệ thống."})
 		return
+	}
+
+	if job.JobType == opsreport.JobType || raw["type"] == opsreport.JobType {
+		middleware.RequirePermission("messages", "r")(c)
+		if c.IsAborted() {
+			return
+		}
 	}
 
 	// Filter to allowed fields only — prevents mass assignment of tenant_id, id, etc.
@@ -360,6 +371,10 @@ func TestRunJob(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Tác vụ này chạy tự động khi mở treemap trong Chất lượng CSKH."})
 		return
 	}
+	if job.JobType == opsreport.JobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy chạy từ mục Báo cáo vận hành của công việc này."})
+		return
+	}
 
 	// Run in background (async) — AI calls can take 30-120s and SDK may not respect context timeout
 	go func() {
@@ -394,6 +409,10 @@ func TriggerJob(c *gin.Context) {
 
 	if job.JobType == productGroupingJobType {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Tác vụ này chạy tự động khi mở treemap trong Chất lượng CSKH."})
+		return
+	}
+	if job.JobType == opsreport.JobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy chạy từ mục Báo cáo vận hành của công việc này."})
 		return
 	}
 

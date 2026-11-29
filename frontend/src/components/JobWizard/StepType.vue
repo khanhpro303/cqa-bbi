@@ -47,7 +47,7 @@
           </div>
         </template>
       </v-radio>
-      <v-radio value="ops_daily_report">
+      <v-radio v-if="authStore.canView('messages')" value="ops_daily_report">
         <template #label>
           <div>
             <div class="font-weight-medium">Báo cáo vận hành hằng ngày</div>
@@ -68,6 +68,9 @@
 </template>
 
 <script setup lang="ts">
+import { useAuthStore } from '../../stores/auth'
+
+const authStore = useAuthStore()
 defineProps<{ namePlaceholder?: string }>()
 const form = defineModel<Record<string, any>>('form', { required: true })
 </script>

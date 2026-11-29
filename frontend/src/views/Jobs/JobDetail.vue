@@ -6,7 +6,7 @@
       <v-btn icon="mdi-arrow-left" variant="text" size="small" :to="`/${tenantId}/jobs`" class="flex-shrink-0" />
       <h1 class="text-subtitle-1 text-md-h5 font-weight-bold ml-1 flex-grow-1 text-truncate" style="min-width: 0;">{{ job?.name || '...' }}</h1>
       <div class="d-flex align-center flex-shrink-0 ga-1">
-      <template v-if="authStore.canEdit('jobs')">
+      <template v-if="authStore.canEdit('jobs') && (job?.job_type !== 'ops_daily_report' || authStore.canView('messages'))">
         <v-tooltip v-if="!mdAndUp" text="Sửa" location="bottom">
           <template #activator="{ props }">
             <v-btn v-bind="props" variant="outlined" icon="mdi-pencil" size="small" :to="`/${tenantId}/jobs/${jobId}/edit`" />
@@ -37,7 +37,7 @@
       </div>
     </div>
 
-    <OpsReportJobCard v-if="job?.job_type === 'ops_daily_report'" :job-id="jobId" :tenant-id="tenantId" :can-edit="authStore.canEdit('jobs')" class="mb-4" @ran="refreshAfterOpsReport" />
+    <OpsReportJobCard v-if="job?.job_type === 'ops_daily_report' && authStore.canView('messages')" :job-id="jobId" :tenant-id="tenantId" :can-edit="authStore.canEdit('jobs')" class="mb-4" @ran="refreshAfterOpsReport" />
 
     <!-- Run options dialog -->
     <v-dialog v-model="runDialog" max-width="560">

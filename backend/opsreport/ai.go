@@ -29,6 +29,8 @@ const (
 // ErrNoAI means the task has no usable model/key.
 var ErrNoAI = errors.New("chưa cấu hình model AI cho tác vụ báo cáo")
 
+var errReportAI = errors.New("không gọi được model AI cho báo cáo")
+
 // AskFunc calls the model of one AI task. Tests replace it.
 type AskFunc func(ctx context.Context, tenantID, task, system, input string) (string, error)
 
@@ -38,7 +40,8 @@ func TaskAsker(cfg *config.Config) AskFunc {
 	return func(ctx context.Context, tenantID, task, system, input string) (string, error) {
 		resolved, err := engine.ResolveTenantAIProvider(tenantID, cfg, task)
 		if err != nil {
-			return "", err
+			engine.ReportAIFailure(ctx, engine.AIFailure{TenantID: tenantID, Task: task, Err: err})
+			return "", errReportAI
 		}
 		if resolved.Client == nil {
 			return "", ErrNoAI
@@ -46,7 +49,10 @@ func TaskAsker(cfg *config.Config) AskFunc {
 		resp, err := resolved.Client.AnalyzeChat(ctx, system, input)
 		engine.RecordAITask(engine.WithAIUsageScope(ctx, engine.AIUsageScope{Source: "job"}), tenantID, task, resolved, resp, err)
 		if err != nil {
-			return "", err
+			if ctx.Err() != nil {
+				return "", ctx.Err()
+			}
+			return "", errReportAI
 		}
 		return strings.TrimSpace(resp.Content), nil
 	}
