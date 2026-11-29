@@ -307,7 +307,7 @@ const route = useRoute()
 const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
 const base = computed(() => `/tenants/${tenantId.value}/knowledge`)
-const canEdit = computed(() => authStore.canEdit('settings'))
+const canEdit = computed(() => authStore.canEdit('knowledge'))
 const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role || ''))
 
 const section = ref<'documents' | 'products'>('documents')

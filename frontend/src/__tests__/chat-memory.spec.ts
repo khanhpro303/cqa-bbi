@@ -4,8 +4,9 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import ChatMemory from '../views/ChatMemory.vue'
 import { highestSeverity, issueTypeLabelKey, parseIssues } from '../components/chat-memory/labels'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), push: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), push: vi.fn(), perms: { cases: true, messages: true } as Record<string, boolean> }))
 vi.mock('../api', () => ({ default: mocks }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canView: (resource: string) => !!mocks.perms[resource] }) }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: {} }),
   useRouter: () => ({ push: mocks.push }),
@@ -14,6 +15,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 describe('ChatMemory page', () => {
   beforeEach(() => {
+    mocks.perms = { cases: true, messages: true }
     mocks.push.mockReset()
     mocks.get.mockReset().mockImplementation(async (url: string) => {
       if (url.endsWith('/profiles')) {
@@ -28,6 +30,14 @@ describe('ChatMemory page', () => {
     await flushPromises()
     expect((wrapper.vm as any).tab).toBe('cases')
     expect(mocks.get).not.toHaveBeenCalledWith('/tenants/tenant-1/chat-memory/profiles', expect.anything())
+  })
+
+  it('opens on profiles for a member who cannot see complaint cases', async () => {
+    mocks.perms = { cases: false, messages: true }
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    expect((wrapper.vm as any).tab).toBe('profiles')
+    expect(wrapper.find('[data-testid="tab-cases"]').exists()).toBe(false)
   })
 
   it('loads profiles and renders the profile fields with labels', async () => {

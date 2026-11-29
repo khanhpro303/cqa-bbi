@@ -476,7 +476,7 @@
           v-if="currentTab === 'order_tracking'"
           :key="tenantId"
           :tenant-id="tenantId"
-          :can-attach-evidence="authStore.canEdit('settings')"
+          :can-attach-evidence="authStore.canEdit('orders')"
         />
       </v-window-item>
 

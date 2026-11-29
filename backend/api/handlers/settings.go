@@ -86,9 +86,9 @@ func GetSettings(c *gin.Context) {
 	}
 
 	// The ERP agent tokens are bearer credentials for /erp/query and
-	// /mcp/erp (the private one reaches debt, orders and customers). Only
-	// owner/admin see them in clear; members with settings access get a mask.
-	if !middleware.IsTenantManager(c) {
+	// /mcp/erp (the private one reaches debt, orders and customers). Like
+	// other secrets they are owner-only; everyone else gets a mask.
+	if middleware.GetTenantRole(c) != "owner" {
 		for _, key := range []string{"ai_agent_erp_token_public", "ai_agent_erp_token_private", "ai_agent_erp_token"} {
 			if result[key] != "" {
 				result[key] = "••••••••"
@@ -172,6 +172,11 @@ func SaveAISettings(c *gin.Context) {
 	providerBaseURLKey := ai.ProviderBaseURLSettingKey(req.Provider)
 	baseURL := strings.TrimSpace(req.BaseURL)
 	apiKeyChanged := !req.ModelOnly && !isMaskedSecret(req.APIKey)
+	baseURLChanged := !req.ModelOnly && providerBaseURLKey != "" &&
+		plainSettingChanged(tenantID, providerBaseURLKey, baseURL, "")
+	if !requireOwnerForSecrets(c, apiKeyChanged || baseURLChanged, "ai_provider_credentials") {
+		return
+	}
 	var encrypted []byte
 	if apiKeyChanged {
 		encrypted, err = pkg.Encrypt([]byte(req.APIKey), cfg.EncryptionKey)
@@ -367,6 +372,19 @@ func SaveAIEnginesSettings(c *gin.Context) {
 		return
 	}
 	cfg, _ := config.Load()
+
+	defaultLangflowURL := ""
+	if cfg != nil {
+		defaultLangflowURL = cfg.LangflowAPIURL
+	}
+	if !requireOwnerForSecrets(c,
+		plainSettingChanged(tenantID, "ai_engine_langflow_url", req.LangflowBaseURL, defaultLangflowURL) ||
+			secretSettingChanged(tenantID, "ai_engine_langflow_token", req.LangflowToken) ||
+			plainSettingChanged(tenantID, "astradb_api_endpoint", req.AstraDBAPIEndpoint, "") ||
+			secretSettingChanged(tenantID, "astradb_token", req.AstraDBToken),
+		"ai_engine_connection") {
+		return
+	}
 
 	// Audit: hash prompt cũ để ghi cũ→mới (không bao giờ log nội dung prompt).
 	oldPrompt := getPlainSetting(tenantID, "ai_engine_system_prompt")

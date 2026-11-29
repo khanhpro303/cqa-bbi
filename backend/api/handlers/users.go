@@ -1,9 +1,11 @@
 package handlers
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -48,6 +50,54 @@ func ListTenantUsers(c *gin.Context) {
 	c.JSON(http.StatusOK, results)
 }
 
+// primaryOwnerID is the tenant's first owner (earliest account). Other owners
+// cannot demote, remove or reset that person, so a co-owner can never lock
+// the founder out.
+func primaryOwnerID(tenantID string) string {
+	var id string
+	db.DB.Table("user_tenants").
+		Select("user_tenants.user_id").
+		Joins("JOIN users ON users.id = user_tenants.user_id").
+		Where("user_tenants.tenant_id = ? AND user_tenants.role = ?", tenantID, "owner").
+		Order("users.created_at ASC, users.id ASC").
+		Limit(1).
+		Scan(&id)
+	return id
+}
+
+func protectPrimaryOwner(c *gin.Context, tenantID, targetUserID string) bool {
+	if targetUserID != primaryOwnerID(tenantID) || targetUserID == middleware.GetUserID(c) {
+		return true
+	}
+	log.Printf("[security] primary owner protected: user=%s target=%s tenant=%s path=%s", middleware.GetUserID(c), targetUserID, tenantID, c.Request.URL.Path)
+	c.JSON(http.StatusForbidden, gin.H{"error": "primary_owner_protected", "message": "Không thể thay đổi owner chính của workspace."})
+	return false
+}
+
+// normalizeMemberPermissions validates the permission JSON and fills groups
+// an older client did not send (see models.ExpandLegacyMemberPermissions).
+func normalizeMemberPermissions(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", true
+	}
+	var perms map[string]string
+	if err := json.Unmarshal([]byte(raw), &perms); err != nil {
+		return "", false
+	}
+	known := map[string]bool{}
+	for _, g := range models.MemberPermissionGroups {
+		known[g] = true
+	}
+	for key, value := range perms {
+		if !known[key] || strings.Trim(value, "rwd") != "" {
+			return "", false
+		}
+	}
+	expanded, _ := models.ExpandLegacyMemberPermissions(raw)
+	return expanded, true
+}
+
 func permissionsIf(show bool, permissions string) string {
 	if show {
 		return permissions
@@ -71,6 +121,19 @@ func InviteUser(c *gin.Context) {
 	}
 	if err := validatePasswordComplexity(req.Password); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "weak_password", "message": err.Error()})
+		return
+	}
+	permissions, ok := normalizeMemberPermissions(req.Permissions)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_permissions"})
+		return
+	}
+	if req.Role != "member" {
+		permissions = ""
+	}
+	// Only owners create admins.
+	if req.Role == "admin" && middleware.GetTenantRole(c) != "owner" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "admin_cannot_manage_owner_or_admin"})
 		return
 	}
 
@@ -105,7 +168,7 @@ func InviteUser(c *gin.Context) {
 		UserID:      user.ID,
 		TenantID:    tenantID,
 		Role:        req.Role,
-		Permissions: req.Permissions,
+		Permissions: permissions,
 	}
 	db.DB.Create(&ut)
 
@@ -147,14 +210,24 @@ func UpdateUserRole(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user_not_in_tenant"})
 		return
 	}
-	if currentRole == "admin" && (targetUT.Role == "owner" || targetUT.Role == "admin") {
+	// Admins may only edit members' permissions; they cannot promote anyone
+	// or touch owners/admins.
+	if currentRole == "admin" && (targetUT.Role != "member" || req.Role != "member") {
 		c.JSON(http.StatusForbidden, gin.H{"error": "admin_cannot_manage_owner_or_admin"})
+		return
+	}
+	if req.Role != "owner" && !protectPrimaryOwner(c, tenantID, userID) {
+		return
+	}
+	permissions, ok := normalizeMemberPermissions(req.Permissions)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_permissions"})
 		return
 	}
 
 	updates := map[string]interface{}{"role": req.Role}
-	if req.Permissions != "" {
-		updates["permissions"] = req.Permissions
+	if permissions != "" {
+		updates["permissions"] = permissions
 	}
 	db.DB.Model(&models.UserTenant{}).
 		Where("user_id = ? AND tenant_id = ?", userID, tenantID).
@@ -188,6 +261,9 @@ func ResetUserPassword(c *gin.Context) {
 	}
 	// Same hierarchy as role changes: an admin may only reset members.
 	// Without this an admin could set the owner's password and sign in as them.
+	if !protectPrimaryOwner(c, tenantID, userID) {
+		return
+	}
 	if middleware.GetTenantRole(c) == "admin" && (ut.Role == "owner" || ut.Role == "admin") {
 		log.Printf("[security] password reset denied: user=%s target=%s target_role=%s tenant=%s", middleware.GetUserID(c), userID, ut.Role, tenantID)
 		c.JSON(http.StatusForbidden, gin.H{"error": "admin_cannot_manage_owner_or_admin"})
@@ -229,6 +305,9 @@ func RemoveUserFromTenant(c *gin.Context) {
 	// Can't remove self
 	if userID == currentUserID {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "cannot_remove_self"})
+		return
+	}
+	if !protectPrimaryOwner(c, tenantID, userID) {
 		return
 	}
 

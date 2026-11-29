@@ -83,6 +83,16 @@ func SaveERPSettings(c *gin.Context) {
 
 	cfg, _ := config.Load()
 
+	if !requireOwnerForSecrets(c,
+		plainSettingChanged(tenantID, "erp_api_url", req.URL, "") ||
+			plainSettingChanged(tenantID, "erp_api_db", req.DBName, "") ||
+			plainSettingChanged(tenantID, "erp_api_username", req.Username, "") ||
+			secretSettingChanged(tenantID, "erp_api_password", req.Password) ||
+			secretSettingChanged(tenantID, "erp_api_token", req.Token),
+		"erp_connection") {
+		return
+	}
+
 	// Audit: chụp giá trị cũ trước khi ghi đè để so sánh cũ→mới.
 	oldURL := getPlainSetting(tenantID, "erp_api_url")
 	oldDB := getPlainSetting(tenantID, "erp_api_db")

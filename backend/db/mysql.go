@@ -161,6 +161,9 @@ func AutoMigrate() error {
 	if err := migrateMessengerOrderOutcomePrompts(); err != nil {
 		return fmt.Errorf("migrate Messenger Insights order-outcome prompts: %w", err)
 	}
+	if err := migrateMemberPermissionGroups(); err != nil {
+		return fmt.Errorf("migrate member permission groups: %w", err)
+	}
 
 	// Clean up deprecated database schema from older versions
 	cleanupDeprecatedSchema()
@@ -174,6 +177,41 @@ func AutoMigrate() error {
 
 	log.Println("Database migration completed")
 	return nil
+}
+
+const memberPermissionGroupsMigrationKey = "migration_member_permission_groups_v1"
+
+// migrateMemberPermissionGroups splits the original four member permission
+// groups into the finer ones (see models.ExpandLegacyMemberPermissions) once,
+// so every member keeps exactly the access they had before.
+func migrateMemberPermissionGroups() error {
+	return DB.Transaction(func(tx *gorm.DB) error {
+		claim := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.DataMigration{
+			Key: memberPermissionGroupsMigrationKey,
+		})
+		if claim.Error != nil {
+			return claim.Error
+		}
+		if claim.RowsAffected == 0 {
+			return nil
+		}
+		var members []models.UserTenant
+		if err := tx.Where("role = ?", "member").Find(&members).Error; err != nil {
+			return err
+		}
+		for _, ut := range members {
+			expanded, changed := models.ExpandLegacyMemberPermissions(ut.Permissions)
+			if !changed {
+				continue
+			}
+			if err := tx.Model(&models.UserTenant{}).
+				Where("user_id = ? AND tenant_id = ?", ut.UserID, ut.TenantID).
+				Update("permissions", expanded).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 const messengerOrderOutcomePromptMigrationKey = "migration_messenger_order_outcome_prompt_v1"

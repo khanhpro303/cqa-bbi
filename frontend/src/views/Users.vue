@@ -47,7 +47,7 @@
                 </td>
                 <td>
                   <v-btn
-                    v-if="isOwner && u.role === 'member' && u.user_id !== authStore.user?.id"
+                    v-if="canManageMembers && u.role === 'member' && u.user_id !== authStore.user?.id"
                     icon="mdi-shield-edit"
                     size="small"
                     variant="text"
@@ -164,16 +164,25 @@
             <v-text-field v-model="inviteForm.name" :label="$t('display_name')" class="mb-2" :rules="[v => !!v || $t('validation_required')]" />
             <v-text-field v-model="inviteForm.email" label="Email" type="email" class="mb-2" :rules="[v => !!v || $t('validation_required'), v => /.+@.+\..+/.test(v) || 'Email invalid']" />
             <v-text-field v-model="inviteForm.password" :label="$t('password')" type="password" class="mb-2" :rules="[v => !!v || $t('validation_required'), v => v.length >= 6 || $t('password_too_short')]" />
-            <v-select v-model="inviteForm.role" :items="roleOptions" :label="$t('role')" class="mb-2" />
+            <v-select v-model="inviteForm.role" :items="inviteRoleOptions" :label="$t('role')" class="mb-2" />
 
             <!-- Member permissions -->
             <div v-if="inviteForm.role === 'member'" class="mt-2">
               <div class="text-subtitle-2 mb-2">{{ $t('permissions') }}</div>
+              <v-select
+                :model-value="matchingPreset(inviteForm.permissions)"
+                :items="presetOptions"
+                label="Mẫu phân quyền"
+                density="compact"
+                class="mb-2"
+                data-testid="invite-preset"
+                @update:model-value="applyPreset(inviteForm.permissions, $event)"
+              />
               <v-table density="compact">
                 <thead><tr><th>{{ $t('feature') }}</th><th>{{ $t('view') }}</th><th>{{ $t('edit') }}</th></tr></thead>
                 <tbody>
                   <tr v-for="feat in permissionFeatures" :key="feat.key">
-                    <td class="text-body-2">{{ feat.label }}</td>
+                    <td class="text-body-2" :title="feat.hint">{{ feat.label }}</td>
                     <td><v-checkbox-btn v-model="inviteForm.permissions[feat.key]" true-value="r" false-value="" density="compact" /></td>
                     <td><v-checkbox-btn v-model="inviteForm.permissions[feat.key]" true-value="rw" :false-value="inviteForm.permissions[feat.key] === 'rw' ? 'r' : ''" density="compact" /></td>
                   </tr>
@@ -315,11 +324,20 @@
       <v-card>
         <v-card-title>{{ $t('permissions') }} — {{ permTarget?.name }}</v-card-title>
         <v-card-text>
+          <v-select
+            :model-value="matchingPreset(editPerms)"
+            :items="presetOptions"
+            label="Mẫu phân quyền"
+            density="compact"
+            class="mb-2"
+            data-testid="edit-preset"
+            @update:model-value="applyPreset(editPerms, $event)"
+          />
           <v-table density="compact">
             <thead><tr><th>{{ $t('feature') }}</th><th>{{ $t('view') }}</th><th>{{ $t('edit') }}</th></tr></thead>
             <tbody>
               <tr v-for="feat in permissionFeatures" :key="feat.key">
-                <td class="text-body-2">{{ feat.label }}</td>
+                <td class="text-body-2" :title="feat.hint">{{ feat.label }}</td>
                 <td><v-checkbox-btn v-model="editPerms[feat.key]" true-value="r" false-value="" density="compact" /></td>
                 <td><v-checkbox-btn v-model="editPerms[feat.key]" true-value="rw" :false-value="editPerms[feat.key] === 'rw' ? 'r' : ''" density="compact" /></td>
               </tr>
@@ -362,6 +380,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUserStore, type TenantUser } from '../stores/users'
+import { PERMISSION_GROUPS, PERMISSION_PRESETS, DEFAULT_MEMBER_PRESET, matchingPreset, parsePermissions, presetPermissions } from '../utils/memberPermissions'
 import { useChannelStore } from '../stores/channels'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
@@ -373,9 +392,10 @@ const { t } = useI18n()
 const route = useRoute()
 const userStore = useUserStore()
 const authStore = useAuthStore()
-// Mirrors the backend: only owners change roles/permissions or remove users;
-// admins may reset passwords of members only.
+// Mirrors the backend: only owners change roles or remove users; admins may
+// edit members' permissions and reset members' passwords.
 const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
+const canManageMembers = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 function canResetPassword(u: TenantUser): boolean {
   if (u.user_id === authStore.user?.id) return false
   return isOwner.value || u.role === 'member'
@@ -408,14 +428,19 @@ const roleOptions = [
 
 const inviteDialog = ref(false)
 const inviting = ref(false)
-const inviteForm = ref({ name: '', email: '', password: '', role: 'member', permissions: { channels: 'r', messages: 'r', jobs: 'r', settings: '' } as Record<string, string> })
-const createFormRef = ref<any>(null)
-const permissionFeatures = [
-  { key: 'channels', label: 'Kênh chat' },
-  { key: 'messages', label: 'Tin nhắn' },
-  { key: 'jobs', label: 'Công việc' },
-  { key: 'settings', label: 'Cài đặt' },
+const inviteForm = ref({ name: '', email: '', password: '', role: 'member', permissions: presetPermissions(DEFAULT_MEMBER_PRESET) as Record<string, string> })
+// Only owners create admins (the backend enforces it too).
+const inviteRoleOptions = computed(() => isOwner.value ? roleOptions.filter(r => r.value !== 'owner') : roleOptions.filter(r => r.value === 'member'))
+const presetOptions = [
+  ...PERMISSION_PRESETS.map(p => ({ title: p.label, value: p.key })),
+  { title: 'Tùy chỉnh', value: '' },
 ]
+function applyPreset(target: Record<string, string>, key: string | null) {
+  const perms = key ? presetPermissions(key) : null
+  if (perms) Object.assign(target, perms)
+}
+const createFormRef = ref<any>(null)
+const permissionFeatures = PERMISSION_GROUPS
 
 const removeDialog = ref(false)
 const removeTarget = ref<TenantUser | null>(null)
@@ -542,7 +567,7 @@ async function doInvite() {
     }
     await userStore.inviteUser(tenantId.value, payload)
     inviteDialog.value = false
-    inviteForm.value = { name: '', email: '', password: '', role: 'member', permissions: { channels: 'r', messages: 'r', jobs: 'r', settings: '' } }
+    inviteForm.value = { name: '', email: '', password: '', role: 'member', permissions: presetPermissions(DEFAULT_MEMBER_PRESET) as Record<string, string> }
     showSnack('User created', 'success')
   } catch (err: any) {
     showSnack(friendlyError(err), 'error')
@@ -579,11 +604,7 @@ async function doRemove() {
 
 function openPermissions(u: TenantUser) {
   permTarget.value = u
-  try {
-    editPerms.value = u.permissions ? JSON.parse(u.permissions) : { channels: 'r', messages: 'r', jobs: 'r', settings: '' }
-  } catch {
-    editPerms.value = { channels: 'r', messages: 'r', jobs: 'r', settings: '' }
-  }
+  editPerms.value = parsePermissions(u.permissions)
   permDialog.value = true
 }
 
