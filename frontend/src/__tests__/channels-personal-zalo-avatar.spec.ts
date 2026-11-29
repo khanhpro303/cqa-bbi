@@ -150,7 +150,7 @@ function mountChannels(channels: Channel[]) {
   })
 }
 
-describe('Channels personal Zalo avatar rendering', () => {
+describe('Channels avatar rendering', () => {
   beforeEach(() => {
     Object.values(mocks).forEach((mock) => mock.mockReset())
   })
@@ -221,10 +221,51 @@ describe('Channels personal Zalo avatar rendering', () => {
     wrapper.unmount()
   })
 
+  it('renders a Messenger fanpage avatar with Messenger placeholder fallback', async () => {
+    const avatarUrl = 'https://platform-lookaside.fbsbx.com/platform/profilepic/avatar.jpg'
+    const wrapper = mountChannels([
+      makeChannel({ id: 'ch-fb', channel_type: 'facebook', name: 'BBI Fanpage', avatar_url: ` ${avatarUrl} ` }),
+    ])
+    await flushPromises()
+
+    const card = wrapper.get('article.v-card-stub')
+    const avatar = card.getComponent(VAvatarStub)
+    expect(avatar.props('size')).toBe('32')
+
+    const img = avatar.getComponent(VImgStub)
+    expect(img.props('src')).toBe(avatarUrl)
+    expect(img.props('alt')).toBe('BBI Fanpage')
+    const placeholder = img.get('.v-img-placeholder-stub .v-icon-stub')
+    expect(placeholder.text().trim()).toBe('mdi-facebook-messenger')
+    expect(placeholder.attributes('data-color')).toBe('indigo')
+
+    wrapper.unmount()
+  })
+
+  it('falls back to the Messenger icon when the fanpage avatar fails to load', async () => {
+    const wrapper = mountChannels([
+      makeChannel({ id: 'ch-fb', channel_type: 'facebook', avatar_url: 'https://cdn.example.com/broken-fb.jpg' }),
+    ])
+    await flushPromises()
+
+    const card = wrapper.get('article.v-card-stub')
+    card.getComponent(VImgStub).vm.$emit('error')
+    await nextTick()
+
+    expect(card.findComponent(VAvatarStub).exists()).toBe(false)
+    const fallbackIcon = card.getComponent(VIconStub)
+    expect(fallbackIcon.text().trim()).toBe('mdi-facebook-messenger')
+    expect(fallbackIcon.props('color')).toBe('indigo')
+    expect(fallbackIcon.props('size')).toBe('32')
+
+    wrapper.unmount()
+  })
+
   it.each([
     { label: 'missing avatar_url', channel: makeChannel({ avatar_url: undefined }), icon: 'mdi-cellphone-link', color: 'teal' },
     { label: 'unsafe avatar_url scheme', channel: makeChannel({ avatar_url: 'javascript:alert(1)' }), icon: 'mdi-cellphone-link', color: 'teal' },
-    { label: 'facebook channel', channel: makeChannel({ id: 'ch-fb', channel_type: 'facebook', avatar_url: 'https://cdn.example.com/fb.jpg' }), icon: 'mdi-facebook-messenger', color: 'indigo' },
+    { label: 'facebook missing avatar_url', channel: makeChannel({ id: 'ch-fb', channel_type: 'facebook', avatar_url: undefined }), icon: 'mdi-facebook-messenger', color: 'indigo' },
+    { label: 'facebook unsafe avatar_url scheme', channel: makeChannel({ id: 'ch-fb', channel_type: 'facebook', avatar_url: 'javascript:alert(1)' }), icon: 'mdi-facebook-messenger', color: 'indigo' },
   ])('renders fallback icon for $label', async ({ channel, icon, color }) => {
     const wrapper = mountChannels([channel])
     await flushPromises()
