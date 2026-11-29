@@ -101,7 +101,7 @@
                         <td :data-label="t('pg_conversation')"><router-link :to="{ path: `/${tenantId}/messages`, query: { conv: source.conversation_id, channel_id: source.channel_id } }" class="font-weight-medium">{{ source.customer_name || source.conversation_id }}</router-link><div class="text-caption text-medium-emphasis">{{ source.channel_name }}</div><div class="text-caption text-medium-emphasis">{{ formatDate(source.insight_at) }}</div><p v-if="source.summary" class="text-body-2 mt-2 detail-copy">{{ source.summary }}</p></td>
                         <td :data-label="t('pg_keyword_evidence')"><div v-for="(product, index) in source.matched_products" :key="index" class="mb-2"><div class="font-weight-medium">{{ product.name }}<span v-if="product.sku" class="text-caption text-medium-emphasis"> · {{ product.sku }}</span></div><blockquote v-if="product.evidence" class="evidence mt-1">{{ product.evidence }}</blockquote><span v-else class="text-caption text-medium-emphasis">{{ t('pg_no_evidence') }}</span></div></td>
                         <td :data-label="t('pg_lead_assessment')"><v-chip :color="leadColor(source.lead_quality?.level)" size="x-small" variant="tonal">{{ leadLabel(source.lead_quality?.level) }}</v-chip><p class="text-body-2 mt-2 detail-copy">{{ source.lead_quality?.reason || t('pg_no_reason') }}</p><blockquote v-if="source.lead_quality?.evidence" class="evidence mt-2">{{ source.lead_quality.evidence }}</blockquote></td>
-                        <td :data-label="t('pg_quality_assessment')"><template v-if="source.quality_analysis"><v-chip :color="source.quality_analysis.verdict === 'PASS' ? 'success' : source.quality_analysis.verdict === 'FAIL' ? 'error' : 'grey'" variant="tonal" size="x-small">{{ verdictLabel(source.quality_analysis.verdict) }}</v-chip><span v-if="source.quality_analysis.score != null" class="text-caption ml-2">{{ source.quality_analysis.score }}/100</span><v-chip v-if="source.quality_analysis_stale" color="warning" variant="tonal" size="x-small" class="ml-1">{{ t('pg_stale_quality') }}</v-chip><div v-if="source.quality_analysis.job_name || source.quality_analysis.evaluated_at" class="text-caption text-medium-emphasis mt-2">{{ source.quality_analysis.job_name }} · {{ formatDate(source.quality_analysis.evaluated_at) }}</div><p class="text-body-2 mt-2 detail-copy">{{ source.quality_analysis.review || t('pg_no_review') }}</p><div v-for="(violation, index) in source.quality_analysis.violations || []" :key="index" class="mt-2 detail-copy text-body-2"><strong>{{ violation.rule_name }}</strong><span v-if="violation.severity" class="text-caption ml-1">({{ violation.severity }})</span><p v-if="violation.explanation">{{ violation.explanation }}</p><p v-if="violation.suggestion" class="mt-1">{{ t('pg_suggestion') }} {{ violation.suggestion }}</p><blockquote v-if="violation.evidence" class="evidence mt-1">{{ violation.evidence }}</blockquote></div></template><span v-else class="text-caption text-medium-emphasis">{{ t('pg_no_quality') }}</span></td>
+                        <td :data-label="t('pg_quality_assessment')"><template v-if="source.quality_analysis"><v-chip :color="source.quality_analysis.verdict === 'PASS' ? 'success' : source.quality_analysis.verdict === 'FAIL' ? 'error' : 'grey'" variant="tonal" size="x-small">{{ verdictLabel(source.quality_analysis.verdict) }}</v-chip><span v-if="source.quality_analysis.score != null" class="text-caption ml-2">{{ source.quality_analysis.score }}/100</span><v-chip v-if="source.quality_analysis_stale" color="warning" variant="tonal" size="x-small" class="ml-1">{{ t('pg_stale_quality') }}</v-chip><div v-if="source.quality_analysis.job_name || source.quality_analysis.evaluated_at" class="text-caption text-medium-emphasis mt-2">{{ source.quality_analysis.job_name }} · {{ formatDate(source.quality_analysis.evaluated_at) }}</div><p class="text-body-2 mt-2 detail-copy">{{ source.quality_analysis.review || t('pg_no_review') }}</p><div v-for="(violation, index) in source.quality_analysis.violations || []" :key="index" class="mt-2 detail-copy text-body-2"><strong>{{ violation.rule_name }}</strong><span v-if="violation.severity" class="text-caption ml-1">({{ violation.severity }})</span><p v-if="violation.explanation">{{ violation.explanation }}</p><p v-if="violation.suggestion" class="mt-1">{{ t('pg_suggestion') }} {{ violation.suggestion }}</p><EvidenceTranscript v-if="violation.evidence" class="mt-1" :evidence="violation.evidence" :tone="violation.severity === 'NGHIEM_TRONG' ? 'error' : 'warning'" v-bind="evidenceChannel(source.channel_id, { channelType: 'facebook', channelName: source.channel_name })" :customer-name="source.customer_name" /></div></template><span v-else class="text-caption text-medium-emphasis">{{ t('pg_no_quality') }}</span></td>
                       </tr></tbody>
                     </v-table>
                     <v-pagination v-if="group.sources.length > sourcePageSize" v-model="sourcePage" :length="Math.ceil(group.sources.length / sourcePageSize)" :total-visible="5" density="compact" class="mt-3" />
@@ -140,16 +140,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, toRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import type { JobRun } from '../stores/jobs'
 import { PRODUCT_GROUPING_REQUEST_TIMEOUT_MS, type ProductGroupingReport } from '../utils/product-grouping-report'
 import AIProviderIcon from './AIProviderIcon.vue'
 import AIModelIcon from './AIModelIcon.vue'
+import EvidenceTranscript from './EvidenceTranscript.vue'
+import { useEvidenceChannels } from '../composables/useEvidenceChannels'
 import api from '../api'
 
 const props = defineProps<{ job: Record<string, any>; tenantId: string }>()
+const { ensureEvidenceChannels, evidenceChannel } = useEvidenceChannels(toRef(props, 'tenantId'))
+ensureEvidenceChannels()
 const emit = defineEmits<{ updated: [job: Record<string, any>] }>()
 const { t, locale } = useI18n()
 const authStore = useAuthStore()

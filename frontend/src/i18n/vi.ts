@@ -1610,4 +1610,5 @@ export default {
   dp_clear_key: "Xoá key",
   kb_parser_local: "Đang đọc tài liệu bằng thư viện nội bộ (không OCR, bảng phức tạp có thể lộn thứ tự). Cấu hình Unstructured trong",
   kb_parser_builtin: "thư viện nội bộ",
+  evidence_chat_title: 'Trích đoạn hội thoại',
 }

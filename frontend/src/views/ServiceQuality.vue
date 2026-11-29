@@ -462,7 +462,14 @@
                     </v-chip>
                     <strong class="text-body-2">{{ violation.rule_name }}</strong>
                   </div>
-                  <blockquote v-if="violation.evidence" class="quality-analysis-evidence">{{ violation.evidence }}</blockquote>
+                  <EvidenceTranscript
+                    v-if="violation.evidence"
+                    class="quality-analysis-evidence"
+                    :evidence="violation.evidence"
+                    :tone="qualityViolationColor(violation.severity)"
+                    v-bind="evidenceChannel(selectedRow.channel_id, { channelType: 'facebook', channelName: selectedRow.channel_name })"
+                    :customer-name="selectedRow.customer_name"
+                  />
                   <p v-if="violation.explanation" class="text-body-2 text-medium-emphasis mb-1">{{ violation.explanation }}</p>
                   <p v-if="violation.suggestion" class="text-body-2 text-success mb-0">
                     <v-icon size="small" class="mr-1">mdi-lightbulb</v-icon>{{ violation.suggestion }}
@@ -574,6 +581,8 @@
 import MetaLabelsPanel from '../components/MetaLabelsPanel.vue'
 import ServiceQualityCharts from '../components/ServiceQualityCharts.vue'
 import InsightWordcloudPanel from '../components/InsightWordcloudPanel.vue'
+import EvidenceTranscript from '../components/EvidenceTranscript.vue'
+import { useEvidenceChannels } from '../composables/useEvidenceChannels'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -683,6 +692,7 @@ const numberLocale = computed(() => locale.value === 'en' ? 'en-US' : 'vi-VN')
 const route = useRoute()
 const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
+const { ensureEvidenceChannels, evidenceChannel } = useEvidenceChannels(tenantId)
 const loading = ref(false)
 const report = ref<Report | null>(null)
 const reportScope = ref({ from: '', to: '', channel_id: '' })
@@ -1233,6 +1243,7 @@ watch(tenantId, () => {
 
 onMounted(() => {
   loadReport(true)
+  ensureEvidenceChannels()
   refreshTimer = window.setInterval(() => loadReport(false), 60_000)
 })
 
@@ -1392,11 +1403,6 @@ onBeforeUnmount(() => {
 
 .quality-analysis-evidence {
   margin: 10px 0 6px;
-  padding: 10px 12px;
-  border-left: 3px solid rgb(var(--v-theme-primary));
-  border-radius: 4px;
-  background: rgba(var(--v-theme-primary), 0.08);
-  overflow-wrap: anywhere;
 }
 
 .quality-analysis-panels :deep(.v-expansion-panel-title__overlay) {

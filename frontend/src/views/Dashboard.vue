@@ -239,7 +239,7 @@
                 >
                   {{ item.severity === 'NGHIEM_TRONG' ? 'Nghiêm trọng' : 'Cần cải thiện' }}
                 </v-chip>
-                <span class="text-body-2 activity-evidence" :title="item.evidence || item.rule_name">{{ item.evidence || item.rule_name }}</span>
+                <span class="text-body-2 activity-evidence" :title="evidencePreview(item.evidence) || item.rule_name">{{ evidencePreview(item.evidence) || item.rule_name }}</span>
               </template>
               <!-- Classification row -->
               <template v-else>
@@ -404,6 +404,7 @@ import {
 } from '../components/dashboard/dashboardCache'
 import { formatDashboardDate } from '../components/dashboard/chartDate'
 import { ZALO_LOGO_URL, isZaloOaChannel } from '../utils/channel'
+import { evidencePreview } from '../utils/evidence-transcript'
 import '../components/dashboard/dashboard-charts.css'
 import '../components/dashboard/dashboard-skeleton.css'
 

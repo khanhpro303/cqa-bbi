@@ -436,9 +436,16 @@
                         </v-chip>
                         <span class="font-weight-medium text-body-2">{{ v.rule_name }}</span>
                       </div>
-                      <div class="text-body-2 bg-orange-lighten-5 pa-2 rounded" style="font-size: 13px; border-left: 3px solid #ff9800;">
-                        {{ v.evidence }}
-                      </div>
+                      <EvidenceTranscript
+                        v-if="v.evidence"
+                        :evidence="v.evidence"
+                        :tone="v.severity === 'NGHIEM_TRONG' ? 'error' : 'warning'"
+                        :channel-type="selectedConvChannelType"
+                        :channel-id="selectedConvChannelId"
+                        :channel-avatar-url="selectedConvAvatarUrl"
+                        :channel-name="selectedConvChannelName"
+                        :customer-name="conversationStore.currentConversation?.customer_name"
+                      />
                     </div>
                   </div>
                   <template v-if="qcHistory.length > 0">
@@ -499,7 +506,16 @@
                               </v-chip>
                               <span class="font-weight-medium text-body-2">{{ v.rule_name }}</span>
                             </div>
-                            <div class="text-body-2 bg-orange-lighten-5 pa-2 rounded" style="font-size: 13px; border-left: 3px solid #ff9800;">{{ v.evidence }}</div>
+                            <EvidenceTranscript
+                              v-if="v.evidence"
+                              :evidence="v.evidence"
+                              :tone="v.severity === 'NGHIEM_TRONG' ? 'error' : 'warning'"
+                              :channel-type="selectedConvChannelType"
+                              :channel-id="selectedConvChannelId"
+                              :channel-avatar-url="selectedConvAvatarUrl"
+                              :channel-name="selectedConvChannelName"
+                              :customer-name="conversationStore.currentConversation?.customer_name"
+                            />
                           </div>
                         </div>
                       </v-card-text>
@@ -577,6 +593,7 @@ import { channelTypeColor, channelTypeLabel } from '../utils/channel'
 import { buildQcTimeline, type QcSnapshot } from '../utils/qc-evaluation'
 import MessengerJourneyPanel from '../components/MessengerJourneyPanel.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
+import EvidenceTranscript from '../components/EvidenceTranscript.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 
