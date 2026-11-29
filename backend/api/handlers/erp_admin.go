@@ -26,11 +26,11 @@ func SaveERPSettings(c *gin.Context) {
 	tenantID := c.Param("tenantId")
 	var req struct {
 		// Shared connection
-		URL      string `json:"url"`
-		DBName   string `json:"db"` // Cloudify database name
-		Username string `json:"username"`
-		Password string `json:"password"`
-		Token    string `json:"token"` // optional API token (alternative to password)
+		URL      string  `json:"url"`
+		DBName   string  `json:"db"` // Cloudify database name
+		Username string  `json:"username"`
+		Password string  `json:"password"`
+		Token    *string `json:"token"` // omitted leaves the optional API token unchanged
 
 		// Public bot config
 		PublicActive        string `json:"public_active" binding:"required,oneof=true false"`
@@ -83,6 +83,17 @@ func SaveERPSettings(c *gin.Context) {
 
 	cfg, _ := config.Load()
 
+	isOwner := middleware.GetTenantRole(c) == "owner"
+	if !isOwner && !requireOwnerForSecrets(c,
+		plainSettingChanged(tenantID, "erp_api_url", req.URL, "") ||
+			plainSettingChanged(tenantID, "erp_api_db", req.DBName, "") ||
+			plainSettingChanged(tenantID, "erp_api_username", req.Username, "") ||
+			secretSettingChanged(tenantID, "erp_api_password", req.Password) ||
+			(req.Token != nil && secretSettingChanged(tenantID, "erp_api_token", *req.Token)),
+		"erp_connection") {
+		return
+	}
+
 	// Audit: chụp giá trị cũ trước khi ghi đè để so sánh cũ→mới.
 	oldURL := getPlainSetting(tenantID, "erp_api_url")
 	oldDB := getPlainSetting(tenantID, "erp_api_db")
@@ -90,47 +101,49 @@ func SaveERPSettings(c *gin.Context) {
 	oldPublicActive := getPlainSetting(tenantID, "erp_public_active")
 	oldPrivateActive := getPlainSetting(tenantID, "erp_private_active")
 	passwordChanged := req.Password != "" && !isMaskedSecret(req.Password)
-	tokenChanged := req.Token != "" && !isMaskedSecret(req.Token)
+	tokenChanged := req.Token != nil && *req.Token != "" && !isMaskedSecret(*req.Token)
 
 	// ── Connection (shared) ──────────────────────────────────────────────
-	if req.URL != "" {
-		upsertSetting(tenantID, "erp_api_url", req.URL, nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = 'erp_api_url'", tenantID).Delete(&models.AppSetting{})
-	}
-
-	if req.DBName != "" {
-		upsertSetting(tenantID, "erp_api_db", req.DBName, nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = 'erp_api_db'", tenantID).Delete(&models.AppSetting{})
-	}
-
-	if req.Username != "" {
-		upsertSetting(tenantID, "erp_api_username", req.Username, nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = 'erp_api_username'", tenantID).Delete(&models.AppSetting{})
-	}
-
-	if req.Password != "" && !isMaskedSecret(req.Password) {
-		encrypted, err := pkg.Encrypt([]byte(req.Password), cfg.EncryptionKey)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "encryption_failed"})
-			return
+	if isOwner {
+		if req.URL != "" {
+			upsertSetting(tenantID, "erp_api_url", req.URL, nil)
+		} else {
+			db.DB.Where("tenant_id = ? AND setting_key = 'erp_api_url'", tenantID).Delete(&models.AppSetting{})
 		}
-		upsertSetting(tenantID, "erp_api_password", "", encrypted)
-	} else if req.Password == "" {
-		db.DB.Where("tenant_id = ? AND setting_key = 'erp_api_password'", tenantID).Delete(&models.AppSetting{})
-	}
 
-	if req.Token != "" && !isMaskedSecret(req.Token) {
-		encrypted, err := pkg.Encrypt([]byte(req.Token), cfg.EncryptionKey)
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "encryption_failed"})
-			return
+		if req.DBName != "" {
+			upsertSetting(tenantID, "erp_api_db", req.DBName, nil)
+		} else {
+			db.DB.Where("tenant_id = ? AND setting_key = 'erp_api_db'", tenantID).Delete(&models.AppSetting{})
 		}
-		upsertSetting(tenantID, "erp_api_token", "", encrypted)
-	} else if req.Token == "" {
-		db.DB.Where("tenant_id = ? AND setting_key = 'erp_api_token'", tenantID).Delete(&models.AppSetting{})
+
+		if req.Username != "" {
+			upsertSetting(tenantID, "erp_api_username", req.Username, nil)
+		} else {
+			db.DB.Where("tenant_id = ? AND setting_key = 'erp_api_username'", tenantID).Delete(&models.AppSetting{})
+		}
+
+		if req.Password != "" && !isMaskedSecret(req.Password) {
+			encrypted, err := pkg.Encrypt([]byte(req.Password), cfg.EncryptionKey)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "encryption_failed"})
+				return
+			}
+			upsertSetting(tenantID, "erp_api_password", "", encrypted)
+		} else if req.Password == "" {
+			db.DB.Where("tenant_id = ? AND setting_key = 'erp_api_password'", tenantID).Delete(&models.AppSetting{})
+		}
+
+		if tokenChanged {
+			encrypted, err := pkg.Encrypt([]byte(*req.Token), cfg.EncryptionKey)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "encryption_failed"})
+				return
+			}
+			upsertSetting(tenantID, "erp_api_token", "", encrypted)
+		} else if req.Token != nil && *req.Token == "" {
+			db.DB.Where("tenant_id = ? AND setting_key = 'erp_api_token'", tenantID).Delete(&models.AppSetting{})
+		}
 	}
 
 	// ── Public bot ────────────────────────────────────────────────────────
@@ -198,19 +211,19 @@ func SaveERPSettings(c *gin.Context) {
 	uid, uemail, ip := middleware.GetUserID(c), middleware.GetUserEmail(c), c.ClientIP()
 
 	var changed []string
-	if req.URL != oldURL {
+	if isOwner && req.URL != oldURL {
 		changed = append(changed, "url")
 	}
-	if req.DBName != oldDB {
+	if isOwner && req.DBName != oldDB {
 		changed = append(changed, "db")
 	}
-	if req.Username != oldUsername {
+	if isOwner && req.Username != oldUsername {
 		changed = append(changed, "username")
 	}
-	if passwordChanged {
+	if isOwner && passwordChanged {
 		changed = append(changed, "password (đã đổi)")
 	}
-	if tokenChanged {
+	if isOwner && tokenChanged {
 		changed = append(changed, "token (đã đổi)")
 	}
 	if len(changed) > 0 {

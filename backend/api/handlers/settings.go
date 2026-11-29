@@ -86,9 +86,9 @@ func GetSettings(c *gin.Context) {
 	}
 
 	// The ERP agent tokens are bearer credentials for /erp/query and
-	// /mcp/erp (the private one reaches debt, orders and customers). Only
-	// owner/admin see them in clear; members with settings access get a mask.
-	if !middleware.IsTenantManager(c) {
+	// /mcp/erp (the private one reaches debt, orders and customers). Like
+	// other secrets they are owner-only; everyone else gets a mask.
+	if middleware.GetTenantRole(c) != "owner" {
 		for _, key := range []string{"ai_agent_erp_token_public", "ai_agent_erp_token_private", "ai_agent_erp_token"} {
 			if result[key] != "" {
 				result[key] = "••••••••"
@@ -172,6 +172,9 @@ func SaveAISettings(c *gin.Context) {
 	providerBaseURLKey := ai.ProviderBaseURLSettingKey(req.Provider)
 	baseURL := strings.TrimSpace(req.BaseURL)
 	apiKeyChanged := !req.ModelOnly && !isMaskedSecret(req.APIKey)
+	if !requireOwnerForSecrets(c, !req.ModelOnly, "ai_provider_credentials") {
+		return
+	}
 	var encrypted []byte
 	if apiKeyChanged {
 		encrypted, err = pkg.Encrypt([]byte(req.APIKey), cfg.EncryptionKey)
@@ -340,21 +343,21 @@ func SaveAnalysisSettings(c *gin.Context) {
 func SaveAIEnginesSettings(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	var req struct {
-		LangflowBaseURL               string  `json:"langflow_base_url"`
+		LangflowBaseURL               *string `json:"langflow_base_url"`
 		LangflowFlowID                string  `json:"langflow_flow_id"`
 		LangflowPublicFlowID          string  `json:"langflow_public_flow_id"`
-		LangflowToken                 string  `json:"langflow_token"`
+		LangflowToken                 *string `json:"langflow_token"`
 		SystemPrompt                  string  `json:"system_prompt"`
 		SystemPromptInternal          string  `json:"system_prompt_internal"`
 		SystemPromptCrmAnalysis       string  `json:"system_prompt_crm_analysis"`
 		SystemPromptMessengerInsights *string `json:"system_prompt_messenger_insights"`
 
 		// Astra DB configuration
-		AstraDBAPIEndpoint       string `json:"astradb_api_endpoint"`
-		AstraDBToken             string `json:"astradb_token"`
-		AstraDBKeyspace          string `json:"astradb_keyspace"`
-		AstraDBProductCollection string `json:"astradb_product_collection"`
-		AstraDBCollection        string `json:"astradb_collection"`
+		AstraDBAPIEndpoint       *string `json:"astradb_api_endpoint"`
+		AstraDBToken             *string `json:"astradb_token"`
+		AstraDBKeyspace          string  `json:"astradb_keyspace"`
+		AstraDBProductCollection string  `json:"astradb_product_collection"`
+		AstraDBCollection        string  `json:"astradb_collection"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
@@ -368,16 +371,32 @@ func SaveAIEnginesSettings(c *gin.Context) {
 	}
 	cfg, _ := config.Load()
 
+	defaultLangflowURL := ""
+	if cfg != nil {
+		defaultLangflowURL = cfg.LangflowAPIURL
+	}
+	isOwner := middleware.GetTenantRole(c) == "owner"
+	if !isOwner && !requireOwnerForSecrets(c,
+		(req.LangflowBaseURL != nil && plainSettingChanged(tenantID, "ai_engine_langflow_url", *req.LangflowBaseURL, defaultLangflowURL)) ||
+			(req.LangflowToken != nil && secretSettingChanged(tenantID, "ai_engine_langflow_token", *req.LangflowToken)) ||
+			(req.AstraDBAPIEndpoint != nil && plainSettingChanged(tenantID, "astradb_api_endpoint", *req.AstraDBAPIEndpoint, "")) ||
+			(req.AstraDBToken != nil && secretSettingChanged(tenantID, "astradb_token", *req.AstraDBToken)),
+		"ai_engine_connection") {
+		return
+	}
+
 	// Audit: hash prompt cũ để ghi cũ→mới (không bao giờ log nội dung prompt).
 	oldPrompt := getPlainSetting(tenantID, "ai_engine_system_prompt")
 	oldPromptInternal := getPlainSetting(tenantID, "ai_engine_system_prompt_internal")
 	oldMessengerPrompt := getPlainSetting(tenantID, ai.MessengerInsightsPromptSettingKey)
 
 	// Base URL
-	if req.LangflowBaseURL != "" {
-		upsertSetting(tenantID, "ai_engine_langflow_url", req.LangflowBaseURL, nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_langflow_url").Delete(&models.AppSetting{})
+	if isOwner && req.LangflowBaseURL != nil {
+		if *req.LangflowBaseURL != "" {
+			upsertSetting(tenantID, "ai_engine_langflow_url", *req.LangflowBaseURL, nil)
+		} else {
+			db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_langflow_url").Delete(&models.AppSetting{})
+		}
 	}
 
 	// Flow ID
@@ -454,24 +473,28 @@ func SaveAIEnginesSettings(c *gin.Context) {
 	}
 
 	// Token
-	if req.LangflowToken != "" {
-		if !isMaskedSecret(req.LangflowToken) {
-			encrypted, err := pkg.Encrypt([]byte(req.LangflowToken), cfg.EncryptionKey)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "encryption_failed"})
-				return
+	if isOwner && req.LangflowToken != nil {
+		if *req.LangflowToken != "" {
+			if !isMaskedSecret(*req.LangflowToken) {
+				encrypted, err := pkg.Encrypt([]byte(*req.LangflowToken), cfg.EncryptionKey)
+				if err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "encryption_failed"})
+					return
+				}
+				upsertSetting(tenantID, "ai_engine_langflow_token", "", encrypted)
 			}
-			upsertSetting(tenantID, "ai_engine_langflow_token", "", encrypted)
+		} else {
+			db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_langflow_token").Delete(&models.AppSetting{})
 		}
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_langflow_token").Delete(&models.AppSetting{})
 	}
 
 	// Astra DB API Endpoint
-	if req.AstraDBAPIEndpoint != "" {
-		upsertSetting(tenantID, "astradb_api_endpoint", strings.TrimRight(req.AstraDBAPIEndpoint, "/"), nil)
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = 'astradb_api_endpoint'", tenantID).Delete(&models.AppSetting{})
+	if isOwner && req.AstraDBAPIEndpoint != nil {
+		if *req.AstraDBAPIEndpoint != "" {
+			upsertSetting(tenantID, "astradb_api_endpoint", strings.TrimRight(*req.AstraDBAPIEndpoint, "/"), nil)
+		} else {
+			db.DB.Where("tenant_id = ? AND setting_key = 'astradb_api_endpoint'", tenantID).Delete(&models.AppSetting{})
+		}
 	}
 
 	// Astra DB Keyspace
@@ -496,17 +519,19 @@ func SaveAIEnginesSettings(c *gin.Context) {
 	}
 
 	// Astra DB Token
-	if req.AstraDBToken != "" {
-		if !isMaskedSecret(req.AstraDBToken) {
-			encrypted, err := pkg.Encrypt([]byte(req.AstraDBToken), cfg.EncryptionKey)
-			if err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{"error": "encryption_failed"})
-				return
+	if isOwner && req.AstraDBToken != nil {
+		if *req.AstraDBToken != "" {
+			if !isMaskedSecret(*req.AstraDBToken) {
+				encrypted, err := pkg.Encrypt([]byte(*req.AstraDBToken), cfg.EncryptionKey)
+				if err != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "encryption_failed"})
+					return
+				}
+				upsertSetting(tenantID, "astradb_token", "", encrypted)
 			}
-			upsertSetting(tenantID, "astradb_token", "", encrypted)
+		} else {
+			db.DB.Where("tenant_id = ? AND setting_key = 'astradb_token'", tenantID).Delete(&models.AppSetting{})
 		}
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = 'astradb_token'", tenantID).Delete(&models.AppSetting{})
 	}
 
 	uid, uemail, ip := middleware.GetUserID(c), middleware.GetUserEmail(c), c.ClientIP()

@@ -4,13 +4,13 @@
     <div class="text-grey-darken-1 mb-4">{{ $t('cm_page_desc') }}</div>
 
     <v-tabs v-model="tab" class="mb-4" color="primary">
-      <v-tab value="cases" data-testid="tab-cases">{{ $t('cm_tab_cases') }}</v-tab>
-      <v-tab value="profiles" data-testid="tab-profiles">{{ $t('cm_tab_profiles') }}</v-tab>
-      <v-tab value="sessions" data-testid="tab-sessions">{{ $t('cm_tab_sessions') }}</v-tab>
+      <v-tab v-if="canCases" value="cases" data-testid="tab-cases">{{ $t('cm_tab_cases') }}</v-tab>
+      <v-tab v-if="canMessages" value="profiles" data-testid="tab-profiles">{{ $t('cm_tab_profiles') }}</v-tab>
+      <v-tab v-if="canMessages" value="sessions" data-testid="tab-sessions">{{ $t('cm_tab_sessions') }}</v-tab>
     </v-tabs>
 
     <!-- Complaint cases -->
-    <v-card v-if="tab === 'cases'" class="pa-4">
+    <v-card v-if="tab === 'cases' && canCases" class="pa-4">
       <CasesPanel :tenant-id="tenantId" @open-session="openSessionById" @open-conversation="openConversation" />
     </v-card>
 
@@ -215,6 +215,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import { useAuthStore } from '../stores/auth'
 import SessionTable from '../components/chat-memory/SessionTable.vue'
 import CasesPanel from '../components/chat-memory/CasesPanel.vue'
 import {
@@ -228,8 +229,15 @@ const { t } = useI18n()
 const tenantId = computed(() => route.params.tenantId as string)
 const perPage = 20
 
+const authStore = useAuthStore()
+// Complaint cases and chat history are separate permission groups.
+const canCases = computed(() => authStore.canView('cases'))
+const canMessages = computed(() => authStore.canView('messages'))
+const requestedTab = route.query.tab === 'sessions' ? 'sessions' : route.query.tab === 'profiles' ? 'profiles' : 'cases'
 const tab = ref<'cases' | 'profiles' | 'sessions'>(
-  route.query.tab === 'sessions' ? 'sessions' : route.query.tab === 'profiles' ? 'profiles' : 'cases',
+  requestedTab === 'cases' && !canCases.value ? 'profiles'
+    : requestedTab !== 'cases' && !canMessages.value ? 'cases'
+      : requestedTab,
 )
 
 const profiles = ref<ChatProfile[]>([])

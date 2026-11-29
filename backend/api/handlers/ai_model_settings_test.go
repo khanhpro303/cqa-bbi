@@ -74,7 +74,8 @@ func TestMySQLAITaskModelsUseScopedProviderCredentials(t *testing.T) {
 	router := gin.New()
 	tenant := router.Group("/tenants/:tenantId", func(c *gin.Context) {
 		c.Set("tenant_id", c.Param("tenantId"))
-		c.Set("tenant_role", "admin")
+		// Provider keys and base URLs are owner-only.
+		c.Set("tenant_role", "owner")
 	})
 	tenant.PUT("/settings/ai", middleware.RequirePermission("settings", "w"), SaveAISettings)
 	tenant.PUT("/settings/ai/tasks", middleware.RequirePermission("settings", "w"), SaveAITaskModels)

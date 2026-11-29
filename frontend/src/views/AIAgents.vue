@@ -37,7 +37,7 @@
         <v-icon start size="small">mdi-connection</v-icon>{{ $t('ag_tab_channels') }}
         <v-chip size="x-small" class="ml-2" variant="tonal">{{ channelRows.length }}</v-chip>
       </v-tab>
-      <v-tab value="models" data-testid="tab-models">
+      <v-tab v-if="authStore.canView('settings')" value="models" data-testid="tab-models">
         <v-icon start size="small">mdi-tune-variant</v-icon>{{ $t('ag_tab_models') }}
       </v-tab>
     </v-tabs>
@@ -46,10 +46,10 @@
 
     <!-- Task models: also used by the AI Engine bot, so it works with agents off -->
     <TaskModelsPanel
-      v-if="tab === 'models'"
+      v-if="tab === 'models' && authStore.canView('settings')"
       :key="tenantId"
       :tenant-id="tenantId"
-      :can-edit="canEdit"
+      :can-edit="authStore.canEdit('settings')"
       :agents="agents"
       @notify="showSnack"
       @open-agent="openAgent"
@@ -318,7 +318,7 @@ const { t } = useI18n()
 const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
 
-const canEdit = computed(() => authStore.canEdit('settings'))
+const canEdit = computed(() => authStore.canEdit('ai_agents'))
 const canSwitch = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role || ''))
 
 const tab = ref<'agents' | 'teams' | 'channels' | 'models'>('agents')

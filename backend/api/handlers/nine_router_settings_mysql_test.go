@@ -37,7 +37,7 @@ func TestMySQLNineRouterSettingsKeepCredentialScope(t *testing.T) {
 	baseURL := server.URL + "/v1"
 
 	router := gin.New()
-	router.Use(func(c *gin.Context) { c.Set("tenant_id", "tenant-router") })
+	router.Use(func(c *gin.Context) { c.Set("tenant_id", "tenant-router"); c.Set("tenant_role", "owner") }) // provider keys are owner-only
 	router.PUT("/ai", SaveAISettings)
 	router.PUT("/ai/tasks", SaveAITaskModels)
 	router.POST("/ai/test", TestAIKey)

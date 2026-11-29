@@ -607,27 +607,29 @@ watch(() => route.query.facebook_link, (result) => {
 const navItems = computed(() => {
   if (!tenantId.value) return []
   const base = `/${tenantId.value}`
-  const all = [
+  type NavEntry = { icon: string; label: string; route: string; exact: boolean; perm: string | null; readPerm?: string; anyPerm?: string[] }
+  const all: NavEntry[] = [
     { icon: 'mdi-view-dashboard', label: 'nav_home', route: base, exact: true, perm: null },
     { icon: 'mdi-connection', label: 'nav_channels', route: `${base}/channels`, exact: false, perm: 'channels' },
     { icon: 'mdi-forum', label: 'nav_messages', route: `${base}/messages`, exact: false, perm: 'messages' },
     { icon: 'mdi-headset', label: 'nav_service_quality', route: `${base}/service-quality`, exact: false, perm: 'messages' },
-    { icon: 'mdi-account-heart-outline', label: 'nav_chat_memory', route: `${base}/chat-memory`, exact: false, perm: 'messages' },
-    { icon: 'mdi-file-chart-outline', label: 'nav_ops_reports', route: `${base}/ops-reports`, exact: false, perm: 'jobs', readPerm: 'messages' },
+    { icon: 'mdi-account-heart-outline', label: 'nav_chat_memory', route: `${base}/chat-memory`, exact: false, perm: null, anyPerm: ['messages', 'cases'] },
+    { icon: 'mdi-file-chart-outline', label: 'nav_ops_reports', route: `${base}/ops-reports`, exact: false, perm: 'reports' },
     { icon: 'mdi-robot', label: 'nav_jobs', route: `${base}/jobs`, exact: false, perm: 'jobs' },
-    { icon: 'mdi-text-box-search', label: 'activity_logs', route: `${base}/activity-logs`, exact: false, perm: 'settings' },
-    { icon: 'mdi-currency-usd', label: 'cost_logs', route: `${base}/cost-logs`, exact: false, perm: 'settings' },
-    { icon: 'mdi-bell-ring', label: 'nav_notification_logs', route: `${base}/notifications`, exact: false, perm: 'jobs' },
+    { icon: 'mdi-text-box-search', label: 'activity_logs', route: `${base}/activity-logs`, exact: false, perm: 'logs' },
+    { icon: 'mdi-currency-usd', label: 'cost_logs', route: `${base}/cost-logs`, exact: false, perm: 'logs' },
+    { icon: 'mdi-bell-ring', label: 'nav_notification_logs', route: `${base}/notifications`, exact: false, perm: null, anyPerm: ['jobs', 'logs'] },
     { icon: 'mdi-api', label: 'nav_mcp', route: `${base}/mcp`, exact: false, perm: 'settings' },
     { icon: 'mdi-brain', label: 'nav_ai_engines', route: `${base}/ai-engines`, exact: false, perm: 'settings' },
-    { icon: 'mdi-account-network-outline', label: 'nav_ai_agents', route: `${base}/ai-agents`, exact: false, perm: 'settings' },
-    { icon: 'mdi-book-open-variant', label: 'nav_knowledge', route: `${base}/knowledge`, exact: false, perm: 'settings' },
-    { icon: 'mdi-account-box-multiple', label: 'nav_crm', route: `${base}/crm`, exact: false, perm: 'settings' },
+    { icon: 'mdi-account-network-outline', label: 'nav_ai_agents', route: `${base}/ai-agents`, exact: false, perm: 'ai_agents' },
+    { icon: 'mdi-book-open-variant', label: 'nav_knowledge', route: `${base}/knowledge`, exact: false, perm: 'knowledge' },
+    { icon: 'mdi-account-box-multiple', label: 'nav_crm', route: `${base}/crm`, exact: false, perm: null, anyPerm: ['crm', 'orders'] },
     { icon: 'mdi-account-group', label: 'nav_users', route: `${base}/users`, exact: false, perm: 'settings' },
     { icon: 'mdi-cog', label: 'nav_settings', route: `${base}/settings`, exact: false, perm: 'settings' },
   ]
   return all.filter(item => (!item.perm || authStore.canView(item.perm)) &&
-    (!item.readPerm || authStore.canView(item.readPerm)))
+    (!item.readPerm || authStore.canView(item.readPerm)) &&
+    (!item.anyPerm || item.anyPerm.some(p => authStore.canView(p))))
 })
 
 const isItemActive = (item: any) => {
@@ -728,7 +730,7 @@ async function fetchPendingCustomers() {
     pendingCustomers.value = []
     return
   }
-  if (authStore.canView('settings')) {
+  if (authStore.canView('crm')) {
     try {
       const { data } = await api.get(`/tenants/${tenantId.value}/crm/customers`)
       if (Array.isArray(data)) {
@@ -762,7 +764,7 @@ watch(tenantId, (newId) => {
     startPolling()
     // Campaigns sit under CRM (settings permission); members without it
     // would only get a 403.
-    if (authStore.canView('settings')) campaignWarningsStore.fetchWarnings(newId)
+    if (authStore.canView('crm')) campaignWarningsStore.fetchWarnings(newId)
   } else {
     stopPolling()
     pendingCustomers.value = []

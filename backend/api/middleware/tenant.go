@@ -81,7 +81,7 @@ func RequireRole(roles ...string) gin.HandlerFunc {
 
 // HasPermission reports whether a tenant role + member permissions JSON grant
 // action on resource. Owner and admin always pass. resource is one of
-// "channels", "jobs", "messages", "settings"; action is "r", "w" or "d".
+// models.MemberPermissionGroups; action is "r", "w" or "d".
 func HasPermission(role, permissions, resource, action string) bool {
 	if role == "owner" || role == "admin" {
 		return true
@@ -110,7 +110,7 @@ func IsTenantManager(c *gin.Context) bool {
 }
 
 // RequirePermission checks role (owner/admin always pass) or member permission for a resource+action.
-// resource: "channels", "jobs", "messages", "settings"
+// resource: one of models.MemberPermissionGroups
 // action: "r" (read), "w" (write), "d" (delete)
 func RequirePermission(resource, action string) gin.HandlerFunc {
 	return func(c *gin.Context) {

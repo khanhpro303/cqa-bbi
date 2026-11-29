@@ -5,7 +5,7 @@
       <v-spacer class="d-none d-sm-block" />
       
       <!-- Action buttons depending on active tab -->
-      <template v-if="currentTab === 'campaigns'">
+      <template v-if="canEditCRM && currentTab === 'campaigns'">
         <v-btn
           color="primary"
           prepend-icon="mdi-bullhorn-outline"
@@ -14,40 +14,40 @@
           {{ $t('campaign_create') }}
         </v-btn>
       </template>
-      <v-btn v-else-if="currentTab === 'groups'" color="primary" prepend-icon="mdi-plus-box" @click="openCreateGroupDialog()">
+      <v-btn v-else-if="canEditCRM && currentTab === 'groups'" color="primary" prepend-icon="mdi-plus-box" @click="openCreateGroupDialog()">
         Thêm nhóm mới
       </v-btn>
-      <v-btn v-else-if="currentTab !== 'order_tracking'" color="teal" prepend-icon="mdi-account-plus" @click="openInviteDialog">
+      <v-btn v-else-if="canEditCRM && currentTab !== 'order_tracking'" color="teal" prepend-icon="mdi-account-plus" @click="openInviteDialog">
         Tạo mã kích hoạt khách
       </v-btn>
     </div>
 
     <!-- Navigation Tabs -->
     <v-tabs v-model="currentTab" color="primary" class="mb-4" show-arrows>
-      <v-tab value="groups">
+      <v-tab v-if="canViewCRM" value="groups">
         <v-icon start>mdi-account-group</v-icon>
         {{ $t('crm_groups') }}
       </v-tab>
-      <v-tab value="customers">
+      <v-tab v-if="canViewCRM" value="customers">
         <v-icon start>mdi-account-check</v-icon>
         {{ $t('crm_customers') }}
       </v-tab>
-      <v-tab value="cloudify_customers">
+      <v-tab v-if="canViewCRM" value="cloudify_customers">
         <v-icon start>mdi-database-outline</v-icon>
         {{ $t('crm_cloudify_customers') }}
       </v-tab>
-      <v-tab value="order_tracking">
+      <v-tab v-if="canViewOrders" value="order_tracking">
         <v-icon start>mdi-package-variant-closed-check</v-icon>
         {{ $t('crm_order_tracking') }}
       </v-tab>
-      <v-tab value="approvals">
+      <v-tab v-if="canViewCRM" value="approvals">
         <v-icon start>mdi-account-clock</v-icon>
         {{ $t('crm_approvals') }}
         <v-chip v-if="pendingApprovalCount > 0" color="error" size="x-small" class="ml-2 font-weight-bold">
           {{ pendingApprovalCount }}
         </v-chip>
       </v-tab>
-      <v-tab value="campaigns">
+      <v-tab v-if="canViewCRM" value="campaigns">
         <v-icon start>mdi-bullhorn-outline</v-icon>
         {{ $t('crm_campaigns') }}
       </v-tab>
@@ -57,7 +57,7 @@
     <v-window v-model="currentTab">
       
       <!-- TAB 1: CRM GROUPS (GMF) -->
-      <v-window-item value="groups" class="pt-2">
+      <v-window-item v-if="canViewCRM" value="groups" class="pt-2">
         <v-card v-if="showPersonalRoster" :loading="loadingPersonalRoster" class="mb-4">
           <v-card-title class="text-subtitle-1">Nhóm Zalo cá nhân chưa gắn mã khách</v-card-title>
           <v-card-text>
@@ -214,7 +214,7 @@
       </v-window-item>
 
       <!-- TAB 2: ACTIVE ZALO CUSTOMERS -->
-      <v-window-item value="customers" class="pt-2">
+      <v-window-item v-if="canViewCRM" value="customers" class="pt-2">
         <v-card :loading="loadingCustomers">
           <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
           <v-table density="comfortable">
@@ -251,7 +251,7 @@
                 </td>
                 <td class="text-caption">{{ new Date(c.updated_at).toLocaleString() }}</td>
                 <td>
-                  <v-btn v-if="authStore.canEdit('settings')" icon="mdi-robot" size="small" color="primary" variant="text" @click="openAIAnalysis(c)" title="Phân tích AI" class="mr-1" />
+                  <v-btn v-if="authStore.canEdit('crm')" icon="mdi-robot" size="small" color="primary" variant="text" @click="openAIAnalysis(c)" title="Phân tích AI" class="mr-1" />
                   <v-btn icon="mdi-delete" size="small" color="error" variant="text" @click="deleteCustomer(c.id)" title="Xóa khách hàng" />
                 </td>
               </tr>
@@ -268,7 +268,7 @@
       </v-window-item>
 
       <!-- TAB 2.5: CLOUDIFY CUSTOMERS -->
-      <v-window-item value="cloudify_customers" class="pt-2">
+      <v-window-item v-if="canViewCRM" value="cloudify_customers" class="pt-2">
         <v-card :loading="loadingCloudifyCustomers">
           <v-card-title class="d-flex align-center flex-wrap ga-2 py-3 px-4">
             <v-text-field
@@ -382,7 +382,7 @@
 
 
       <!-- TAB 3: CUSTOMER APPROVALS -->
-      <v-window-item value="approvals" class="pt-2">
+      <v-window-item v-if="canViewCRM" value="approvals" class="pt-2">
         <v-card :loading="loadingCustomers" class="mb-6">
           <v-card-title class="text-subtitle-1 font-weight-bold pb-0">Chờ phê duyệt mã khách hàng</v-card-title>
           <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
@@ -471,17 +471,17 @@
         </v-card>
       </v-window-item>
 
-      <v-window-item value="order_tracking" class="pt-2">
+      <v-window-item v-if="canViewOrders" value="order_tracking" class="pt-2">
         <CRMOrderTracking
           v-if="currentTab === 'order_tracking'"
           :key="tenantId"
           :tenant-id="tenantId"
-          :can-attach-evidence="authStore.canEdit('settings')"
+          :can-attach-evidence="authStore.canEdit('orders')"
         />
       </v-window-item>
 
       <!-- TAB 5: CRM CAMPAIGNS (Chiến dịch CRM) -->
-      <v-window-item value="campaigns" class="pt-2">
+      <v-window-item v-if="canViewCRM" value="campaigns" class="pt-2">
         <v-tabs v-model="campaignSubtab" color="primary" class="mb-4">
           <v-tab value="dashboard">
             <v-icon start>mdi-view-dashboard-outline</v-icon>
@@ -1384,17 +1384,22 @@ const isOwnerOrAdmin = computed(() => {
 // reserved for the app owner, since it force-resets live bot conversations.
 const isOwner = computed(() => authStore.tenantPerms?.role === 'owner')
 
-const VALID_TABS = ['groups', 'customers', 'cloudify_customers', 'order_tracking', 'approvals', 'campaigns']
-const currentTab = ref(
-  VALID_TABS.includes(route.query.tab as string) ? (route.query.tab as string) : 'groups',
-)
-// Deep-link support: the global warning bell navigates here with ?tab=campaigns.
-watch(
-  () => route.query.tab,
-  (tab) => {
-    if (typeof tab === 'string' && VALID_TABS.includes(tab)) currentTab.value = tab
-  },
-)
+const canViewCRM = computed(() => authStore.canView('crm'))
+const canViewOrders = computed(() => authStore.canView('orders'))
+const canEditCRM = computed(() => authStore.canEdit('crm'))
+const crmTabs = ['groups', 'customers', 'cloudify_customers', 'approvals', 'campaigns']
+const accessibleTabs = computed(() => [
+  ...(canViewCRM.value ? crmTabs : []),
+  ...(canViewOrders.value ? ['order_tracking'] : []),
+])
+const currentTab = ref('')
+watch([() => route.query.tab, accessibleTabs], ([tab, tabs]) => {
+  if (typeof tab === 'string' && tabs.includes(tab)) {
+    currentTab.value = tab
+  } else if (!tabs.includes(currentTab.value)) {
+    currentTab.value = tabs[0] ?? ''
+  }
+}, { immediate: true })
 const memberTab = ref('employees')
 
 // Chiến dịch CRM — subtab: 'dashboard' | 'management'
@@ -1657,9 +1662,10 @@ watch(cloudifySearch, () => {
 })
 
 onMounted(async () => {
+  if (!canViewCRM.value) return
   window.addEventListener('crm-data-updated', fetchCustomers)
   await userStore.fetchUsers(tenantId.value)
-  await channelStore.fetchChannels(tenantId.value)
+  if (authStore.canView('channels')) await channelStore.fetchChannels(tenantId.value)
   await fetchWhitelistStaff()
   await fetchGroups()
   await fetchCustomers()
@@ -1679,6 +1685,7 @@ onUnmounted(() => {
 })
 
 useTenantEventRefresh(() => tenantId.value, 'crm_group_members_updated', async () => {
+  if (!canViewCRM.value) return
   const group = activeGroup.value
   const requests = [fetchGroups(true)]
   if (membersDialog.value && group?.zalo_group_id) {

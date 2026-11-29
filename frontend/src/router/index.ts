@@ -93,31 +93,31 @@ const router = createRouter({
           path: 'activity-logs',
           name: 'activity-logs',
           component: () => import('../views/ActivityLogs.vue'),
-          meta: { perm: 'settings' },
+          meta: { perm: 'logs' },
         },
         {
           path: 'cost-logs',
           name: 'cost-logs',
           component: () => import('../views/CostLogs.vue'),
-          meta: { perm: 'settings' },
+          meta: { perm: 'logs' },
         },
         {
           path: 'ops-reports',
           name: 'ops-reports',
           component: () => import('../views/OpsReports.vue'),
-          meta: { perm: 'jobs', readPerm: 'messages' },
+          meta: { perm: 'reports' },
         },
         {
           path: 'chat-memory',
           name: 'chat-memory',
           component: () => import('../views/ChatMemory.vue'),
-          meta: { perm: 'messages' },
+          meta: { anyPerm: ['messages', 'cases'] },
         },
         {
           path: 'notifications',
           name: 'notifications',
           component: () => import('../views/NotificationLogs.vue'),
-          meta: { perm: 'jobs' },
+          meta: { anyPerm: ['jobs', 'logs'] },
         },
         {
           path: 'mcp',
@@ -129,7 +129,7 @@ const router = createRouter({
           path: 'knowledge',
           name: 'knowledge',
           component: () => import('../views/Knowledge.vue'),
-          meta: { perm: 'settings' },
+          meta: { perm: 'knowledge' },
         },
         {
           path: 'ai-engines',
@@ -141,13 +141,13 @@ const router = createRouter({
           path: 'ai-agents',
           name: 'ai-agents',
           component: () => import('../views/AIAgents.vue'),
-          meta: { perm: 'settings' },
+          meta: { perm: 'ai_agents' },
         },
         {
           path: 'crm',
           name: 'crm',
           component: () => import('../views/CRM.vue'),
-          meta: { perm: 'settings' },
+          meta: { anyPerm: ['crm', 'orders'] },
         },
         {
           path: 'users',
@@ -230,6 +230,11 @@ router.beforeEach(async (to) => {
 
     // Check permission for tenant routes
     const perm = to.meta.perm as string | undefined
+    const anyPerm = to.meta.anyPerm as string[] | undefined
+    if (anyPerm && !anyPerm.some(p => hasTenantPermission(permissions, p, 'r'))) {
+      permissionDeniedMsg = 'Bạn không có quyền truy cập trang này'
+      return { path: `/${tid}` }
+    }
     if (perm) {
       const action = to.meta.permAction === 'w' ? 'w' : 'r'
       const readPerm = to.meta.readPerm as string | undefined

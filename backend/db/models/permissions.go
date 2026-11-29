@@ -1,0 +1,96 @@
+package models
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+// Member permission groups (user_tenants.permissions JSON keys). Each value is
+// a subset of "rwd". Owner and admin bypass these checks.
+const (
+	PermChannels  = "channels"  // Kênh chat
+	PermMessages  = "messages"  // Hội thoại: tin nhắn, chất lượng dịch vụ, chat memory
+	PermCases     = "cases"     // Khiếu nại (Insights khách)
+	PermReports   = "reports"   // Báo cáo vận hành
+	PermJobs      = "jobs"      // Công việc phân tích
+	PermCRM       = "crm"       // CRM: nhóm, khách, chiến dịch
+	PermOrders    = "orders"    // Theo dõi đơn hàng
+	PermKnowledge = "knowledge" // Knowledge, tư vấn sản phẩm
+	PermAIAgents  = "ai_agents" // Agents AI, bộ điều phối, prompt AI Engine
+	PermLogs      = "logs"      // Nhật ký hoạt động, chi phí
+	PermSettings  = "settings"  // Cấu hình hệ thống
+)
+
+// MemberPermissionGroups lists every group in display order.
+var MemberPermissionGroups = []string{
+	PermChannels, PermMessages, PermCases, PermReports, PermJobs, PermCRM,
+	PermOrders, PermKnowledge, PermAIAgents, PermLogs, PermSettings,
+}
+
+// ExpandLegacyMemberPermissions adds the groups split out of the original
+// four (channels, messages, jobs, settings) so nobody loses access when the
+// finer groups start being enforced. Only groups missing from the JSON are
+// filled; a group already present (even empty) is left alone. It returns the
+// new JSON and whether anything changed.
+//
+//	settings  → crm (read only), orders, knowledge, ai_agents, logs
+//	messages  → cases (same letters)
+//	jobs r + messages r → reports r
+func ExpandLegacyMemberPermissions(permissions string) (string, bool) {
+	if permissions == "" {
+		return permissions, false
+	}
+	perms := map[string]string{}
+	if err := json.Unmarshal([]byte(permissions), &perms); err != nil || perms == nil {
+		return permissions, false
+	}
+	changed := false
+	fill := func(key, value string) {
+		if _, ok := perms[key]; ok {
+			return
+		}
+		perms[key] = value
+		changed = true
+	}
+	settings := readWrite(perms[PermSettings])
+	// Existing settings write access did not allow editing groups or sending campaigns.
+	fill(PermCRM, strings.Trim(settings, "w"))
+	for _, key := range []string{PermOrders, PermKnowledge, PermAIAgents, PermLogs} {
+		fill(key, settings)
+	}
+	fill(PermCases, readWrite(perms[PermMessages]))
+	reports := ""
+	if hasLetter(perms[PermJobs], 'r') && hasLetter(perms[PermMessages], 'r') {
+		reports = "r"
+	}
+	fill(PermReports, reports)
+	if !changed {
+		return permissions, false
+	}
+	out, err := json.Marshal(perms)
+	if err != nil {
+		return permissions, false
+	}
+	return string(out), true
+}
+
+// readWrite keeps only r and w; delete rights are never inherited.
+func readWrite(value string) string {
+	out := ""
+	if hasLetter(value, 'r') {
+		out += "r"
+	}
+	if hasLetter(value, 'w') {
+		out += "w"
+	}
+	return out
+}
+
+func hasLetter(value string, letter rune) bool {
+	for _, r := range value {
+		if r == letter {
+			return true
+		}
+	}
+	return false
+}

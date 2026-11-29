@@ -41,7 +41,7 @@ export const useAuthStore = defineStore('auth', () => {
       const { data } = await api.get(`/tenants/${tenantId}/me`)
       let perms: Record<string, string> = {}
       if (data.permissions) {
-        try { perms = JSON.parse(data.permissions) } catch { perms = {} }
+        try { perms = JSON.parse(data.permissions) || {} } catch { perms = {} }
       }
       return { role: data.role || '', permissions: perms }
     } catch {
