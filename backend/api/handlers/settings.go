@@ -85,6 +85,17 @@ func GetSettings(c *gin.Context) {
 		result["ai_agent_erp_token_private"] = newToken
 	}
 
+	// The ERP agent tokens are bearer credentials for /erp/query and
+	// /mcp/erp (the private one reaches debt, orders and customers). Only
+	// owner/admin see them in clear; members with settings access get a mask.
+	if !middleware.IsTenantManager(c) {
+		for _, key := range []string{"ai_agent_erp_token_public", "ai_agent_erp_token_private", "ai_agent_erp_token"} {
+			if result[key] != "" {
+				result[key] = "••••••••"
+			}
+		}
+	}
+
 	// Also get tenant info
 	var tenant models.Tenant
 	db.DB.First(&tenant, "id = ?", tenantID)

@@ -760,7 +760,9 @@ function stopPolling() {
 watch(tenantId, (newId) => {
   if (newId) {
     startPolling()
-    campaignWarningsStore.fetchWarnings(newId)
+    // Campaigns sit under CRM (settings permission); members without it
+    // would only get a 403.
+    if (authStore.canView('settings')) campaignWarningsStore.fetchWarnings(newId)
   } else {
     stopPolling()
     pendingCustomers.value = []

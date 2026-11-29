@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -47,8 +48,16 @@ func handleToolsCall(c *gin.Context, params json.RawMessage) (interface{}, *RPCE
 		if tenantID == "" {
 			return errResult("tenant_id is required")
 		}
-		if !mcpVerifyTenantAccess(userID, tenantID) {
+		ut, ok := mcpTenantMembership(userID, tenantID)
+		if !ok {
 			return errResult("access denied: you don't have access to this tenant")
+		}
+		// MCP sits outside TenantContext: apply the same member permissions
+		// the web API uses, so a member without "messages" cannot read chats
+		// here either.
+		if resource, action, needs := mcpToolPermission(call.Name); needs &&
+			!middleware.HasPermission(ut.Role, ut.Permissions, resource, action) {
+			return errResult("access denied: missing permission " + resource + ":" + action)
 		}
 	}
 
@@ -96,10 +105,31 @@ func errResult(msg string) (interface{}, *RPCError) {
 	return ToolResult{Content: []ToolContent{{Type: "text", Text: msg}}, IsError: true}, nil
 }
 
-func mcpVerifyTenantAccess(userID, tenantID string) bool {
-	var count int64
-	db.DB.Model(&models.UserTenant{}).Where("user_id = ? AND tenant_id = ?", userID, tenantID).Count(&count)
-	return count > 0
+func mcpTenantMembership(userID, tenantID string) (models.UserTenant, bool) {
+	var ut models.UserTenant
+	if err := db.DB.Where("user_id = ? AND tenant_id = ?", userID, tenantID).First(&ut).Error; err != nil {
+		return ut, false
+	}
+	return ut, true
+}
+
+// mcpToolPermission maps each tenant tool to the web permission it mirrors.
+// Unknown tools fall through to the dispatcher's "Unknown tool" error.
+func mcpToolPermission(tool string) (resource, action string, needs bool) {
+	switch tool {
+	case "cqa_get_tenant":
+		return "", "", false
+	case "cqa_list_channels":
+		return "channels", "r", true
+	case "cqa_list_conversations", "cqa_get_messages", "cqa_search_messages", "cqa_get_stats":
+		return "messages", "r", true
+	case "cqa_list_jobs", "cqa_get_job_results", "cqa_search_violations", "cqa_get_notification_logs":
+		return "jobs", "r", true
+	case "cqa_trigger_job":
+		return "jobs", "w", true
+	default:
+		return "", "", false
+	}
 }
 
 func getLimit(args map[string]interface{}, defaultVal int) int {

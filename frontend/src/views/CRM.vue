@@ -251,7 +251,7 @@
                 </td>
                 <td class="text-caption">{{ new Date(c.updated_at).toLocaleString() }}</td>
                 <td>
-                  <v-btn icon="mdi-robot" size="small" color="primary" variant="text" @click="openAIAnalysis(c)" title="Phân tích AI" class="mr-1" />
+                  <v-btn v-if="authStore.canEdit('settings')" icon="mdi-robot" size="small" color="primary" variant="text" @click="openAIAnalysis(c)" title="Phân tích AI" class="mr-1" />
                   <v-btn icon="mdi-delete" size="small" color="error" variant="text" @click="deleteCustomer(c.id)" title="Xóa khách hàng" />
                 </td>
               </tr>

@@ -302,7 +302,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.POST("/service-quality/:conversationId/resolve", middleware.RequirePermission("messages", "w"), handlers.ResolveServiceConversation)
 			tenant.POST("/service-quality/:conversationId/reanalyse", middleware.RequirePermission("jobs", "w"), handlers.ReanalyseServiceConversation)
 			tenant.GET("/dashboard", handlers.GetDashboard)
-			tenant.GET("/analytics/ai-cost", handlers.GetAICostAnalytics)
+			tenant.GET("/analytics/ai-cost", middleware.RequirePermission("settings", "r"), handlers.GetAICostAnalytics)
 
 			// Jobs
 			tenant.POST("/jobs/product-grouping", middleware.RequireRole("owner", "admin"), handlers.CreateProductGroupingJob)
@@ -331,11 +331,11 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.POST("/test-output", middleware.RequirePermission("jobs", "w"), middleware.RateLimit(12), handlers.TestOutput)
 
 			// Activity Logs
-			tenant.GET("/activity-logs", handlers.ListActivityLogs)
+			tenant.GET("/activity-logs", middleware.RequirePermission("settings", "r"), handlers.ListActivityLogs)
 			tenant.DELETE("/activity-logs", middleware.RequireRole("owner", "admin"), handlers.DeleteActivityLogs)
 
 			// Cost Logs
-			tenant.GET("/cost-logs", handlers.ListCostLogs)
+			tenant.GET("/cost-logs", middleware.RequirePermission("settings", "r"), handlers.ListCostLogs)
 
 			// Users (tenant members management)
 			tenant.GET("/users", handlers.ListTenantUsers)
@@ -345,7 +345,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.DELETE("/users/:userId", middleware.RequireRole("owner"), handlers.RemoveUserFromTenant)
 
 			// Zalo Whitelist
-			tenant.GET("/zalo-whitelist", handlers.ListZaloWhitelist)
+			tenant.GET("/zalo-whitelist", middleware.RequireAnyPermission("settings:r", "channels:r"), handlers.ListZaloWhitelist)
 			tenant.GET("/events", handlers.StreamTenantEvents)
 			tenant.POST("/zalo-whitelist", middleware.RequireRole("owner", "admin"), handlers.AddZaloWhitelist)
 			tenant.POST("/zalo-whitelist/invite", middleware.RequireRole("owner", "admin"), handlers.InviteZaloWhitelist)
@@ -356,7 +356,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.GET("/crm/order-tracking/:id", middleware.RequirePermission("settings", "r"), handlers.GetCRMTrackedOrder(cfg))
 			tenant.GET("/crm/order-tracking/:id/evidence", middleware.RequirePermission("settings", "r"), handlers.GetCRMOrderConfirmationEvidence)
 			tenant.POST("/crm/order-tracking/:id/evidence", middleware.RequirePermission("settings", "w"), handlers.UploadCRMOrderConfirmationEvidence)
-			tenant.GET("/crm/groups", handlers.ListCRMGroups)
+			tenant.GET("/crm/groups", middleware.RequireAnyPermission("settings:r", "channels:r", "jobs:r"), handlers.ListCRMGroups)
 			tenant.GET("/crm/groups/personal-zalo-conversations", middleware.RequireRole("owner", "admin"), handlers.ListUnlinkedPersonalZaloCRMConversations)
 			tenant.POST("/crm/groups", middleware.RequireRole("owner", "admin"), handlers.CreateCRMGroup)
 			tenant.PUT("/crm/groups/:id", middleware.RequireRole("owner", "admin"), handlers.UpdateCRMGroup)
@@ -364,29 +364,29 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.POST("/crm/groups/:id/restore", middleware.RequireRole("owner", "admin"), handlers.RestoreCRMGroup)
 			tenant.DELETE("/crm/groups/:id", middleware.RequireRole("owner"), handlers.DeleteCRMGroup)
 			tenant.POST("/crm/groups/:id/clear-session", middleware.RequireRole("owner"), handlers.ClearCRMGroupSession)
-			tenant.GET("/crm/groups/:id/members", handlers.ListGroupMembers)
+			tenant.GET("/crm/groups/:id/members", middleware.RequirePermission("settings", "r"), handlers.ListGroupMembers)
 			tenant.POST("/crm/groups/:id/members", middleware.RequireRole("owner", "admin"), handlers.AddGroupMembers)
 			tenant.DELETE("/crm/groups/:id/members", middleware.RequireRole("owner", "admin"), handlers.RemoveGroupMembers)
-			tenant.GET("/crm/groups/:id/pending-invites", handlers.ListGroupPendingInvites)
+			tenant.GET("/crm/groups/:id/pending-invites", middleware.RequirePermission("settings", "r"), handlers.ListGroupPendingInvites)
 			tenant.POST("/crm/groups/:id/accept-invite", middleware.RequireRole("owner", "admin"), handlers.AcceptGroupPendingInvite)
 			tenant.POST("/crm/groups/:id/reject-invite", middleware.RequireRole("owner", "admin"), handlers.RejectGroupPendingInvite)
 			tenant.POST("/crm/groups/:id/invite-customer", middleware.RequireRole("owner", "admin"), handlers.InviteGMFGroupCustomer)
-			tenant.GET("/crm/groups/:id/erp/endpoints", handlers.ListGroupERPEndpoints)
+			tenant.GET("/crm/groups/:id/erp/endpoints", middleware.RequirePermission("settings", "r"), handlers.ListGroupERPEndpoints)
 			tenant.PUT("/crm/groups/:id/erp/endpoints", middleware.RequireRole("owner", "admin"), handlers.SaveGroupERPEndpoints)
 			tenant.POST("/crm/groups/:id/erp/endpoints/toggle", middleware.RequireRole("owner", "admin"), handlers.ToggleGroupERPEndpoint)
 
-			tenant.GET("/crm/customers", handlers.ListZaloCustomers)
+			tenant.GET("/crm/customers", middleware.RequirePermission("settings", "r"), handlers.ListZaloCustomers)
 			tenant.POST("/crm/customers/invite", middleware.RequireRole("owner", "admin"), handlers.InviteZaloCustomer)
 			tenant.POST("/crm/customers/:id/approve", middleware.RequireRole("owner", "admin"), handlers.ApproveZaloCustomer)
 			tenant.DELETE("/crm/customers/:id", middleware.RequireRole("owner", "admin"), handlers.DeleteZaloCustomer)
-			tenant.POST("/crm/customers/:id/ai-analysis", handlers.AnalyzeZaloCustomerChat)
+			tenant.POST("/crm/customers/:id/ai-analysis", middleware.RequirePermission("settings", "w"), middleware.RateLimit(6), handlers.AnalyzeZaloCustomerChat)
 
-			tenant.GET("/crm/cloudify-customers", handlers.ListCloudifyCustomers(cfg))
+			tenant.GET("/crm/cloudify-customers", middleware.RequirePermission("settings", "r"), handlers.ListCloudifyCustomers(cfg))
 			tenant.POST("/crm/cloudify-customers/assign-phone", middleware.RequireRole("owner", "admin"), handlers.AssignCloudifyCustomerPhone(cfg))
 
 			// CRM Campaigns (Chiến dịch CRM)
-			tenant.GET("/crm/campaigns/stats", handlers.GetCampaignStats)
-			tenant.GET("/crm/campaigns", handlers.ListCampaigns)
+			tenant.GET("/crm/campaigns/stats", middleware.RequirePermission("settings", "r"), handlers.GetCampaignStats)
+			tenant.GET("/crm/campaigns", middleware.RequirePermission("settings", "r"), handlers.ListCampaigns)
 			tenant.POST("/crm/campaigns/upload", middleware.RequireRole("owner", "admin"), handlers.UploadCampaignImages)
 			tenant.POST("/crm/campaigns", middleware.RequireRole("owner", "admin"), handlers.CreateCampaign)
 			tenant.PUT("/crm/campaigns/:id", middleware.RequireRole("owner", "admin"), handlers.UpdateCampaign)
@@ -394,10 +394,10 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.POST("/crm/campaigns/:id/status", middleware.RequireRole("owner", "admin"), handlers.SetCampaignStatus)
 			tenant.POST("/crm/campaigns/:id/send-now", middleware.RequireRole("owner", "admin"), handlers.SendNow)
 
-			tenant.GET("/crm/customer-profiles", handlers.ListCustomerCodes(cfg))
-			tenant.GET("/crm/gmf-packages", handlers.ListGMFPackages)
-			tenant.GET("/crm/list-ten-nhom-vthh", handlers.GetListTenNhomVthh)
-			tenant.GET("/crm/list-nhan-hieu", handlers.GetListNhanHieu)
+			tenant.GET("/crm/customer-profiles", middleware.RequirePermission("settings", "r"), handlers.ListCustomerCodes(cfg))
+			tenant.GET("/crm/gmf-packages", middleware.RequirePermission("settings", "r"), handlers.ListGMFPackages)
+			tenant.GET("/crm/list-ten-nhom-vthh", middleware.RequirePermission("settings", "r"), handlers.GetListTenNhomVthh)
+			tenant.GET("/crm/list-nhan-hieu", middleware.RequirePermission("settings", "r"), handlers.GetListNhanHieu)
 
 			// Job all results + export
 			tenant.GET("/jobs/:jobId/results", middleware.RequirePermission("jobs", "r"), handlers.ListAllJobResults)
@@ -533,7 +533,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.PUT("/erp/customer-codes/exclusions", middleware.RequirePermission("settings", "w"), handlers.PutCustomerCodeExclusions)
 
 			// Notification logs
-			tenant.GET("/notification-logs", handlers.ListNotificationLogs)
+			tenant.GET("/notification-logs", middleware.RequirePermission("jobs", "r"), handlers.ListNotificationLogs)
 			tenant.DELETE("/notification-logs", middleware.RequireRole("owner", "admin"), handlers.DeleteNotificationLogs)
 
 			// Demo data

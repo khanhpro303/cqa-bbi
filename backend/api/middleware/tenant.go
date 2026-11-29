@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -78,6 +79,36 @@ func RequireRole(roles ...string) gin.HandlerFunc {
 	}
 }
 
+// HasPermission reports whether a tenant role + member permissions JSON grant
+// action on resource. Owner and admin always pass. resource is one of
+// "channels", "jobs", "messages", "settings"; action is "r", "w" or "d".
+func HasPermission(role, permissions, resource, action string) bool {
+	if role == "owner" || role == "admin" {
+		return true
+	}
+	if role != "member" || permissions == "" {
+		return false
+	}
+	var permMap map[string]string
+	if err := json.Unmarshal([]byte(permissions), &permMap); err != nil {
+		return false
+	}
+	resourcePerms, ok := permMap[resource]
+	return ok && containsChar(resourcePerms, action)
+}
+
+// HasTenantPermission checks the permission for the tenant resolved by
+// TenantContext on this request.
+func HasTenantPermission(c *gin.Context, resource, action string) bool {
+	return HasPermission(GetTenantRole(c), c.GetString("tenant_permissions"), resource, action)
+}
+
+// IsTenantManager reports whether the request's tenant role is owner or admin.
+func IsTenantManager(c *gin.Context) bool {
+	role := GetTenantRole(c)
+	return role == "owner" || role == "admin"
+}
+
 // RequirePermission checks role (owner/admin always pass) or member permission for a resource+action.
 // resource: "channels", "jobs", "messages", "settings"
 // action: "r" (read), "w" (write), "d" (delete)
@@ -100,13 +131,37 @@ func RequirePermission(resource, action string) gin.HandlerFunc {
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "invalid_permissions"})
 			return
 		}
-		resourcePerms, ok := permMap[resource]
-		if !ok || !containsChar(resourcePerms, action) {
+		if !HasPermission(role, perms, resource, action) {
 			log.Printf("[security] permission denied: user=%s resource=%s action=%s path=%s", GetUserID(c), resource, action, c.Request.URL.Path)
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
 			return
 		}
 		c.Next()
+	}
+}
+
+// RequireAnyPermission passes when any one of the "resource:action" pairs is
+// granted, e.g. RequireAnyPermission("settings:r", "channels:r"). Use it for
+// read endpoints that several pages share.
+func RequireAnyPermission(pairs ...string) gin.HandlerFunc {
+	type grant struct{ resource, action string }
+	grants := make([]grant, 0, len(pairs))
+	for _, pair := range pairs {
+		resource, action, ok := strings.Cut(pair, ":")
+		if !ok || resource == "" || action == "" {
+			panic("RequireAnyPermission: invalid pair " + pair)
+		}
+		grants = append(grants, grant{resource, action})
+	}
+	return func(c *gin.Context) {
+		for _, g := range grants {
+			if HasTenantPermission(c, g.resource, g.action) {
+				c.Next()
+				return
+			}
+		}
+		log.Printf("[security] permission denied: user=%s required_any=%v path=%s", GetUserID(c), pairs, c.Request.URL.Path)
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
 	}
 }
 
