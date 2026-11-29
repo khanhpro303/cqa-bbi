@@ -115,8 +115,12 @@ var chatbotRulePrompts = []TaskPrompt{
 		Title:       "Tư vấn tính năng sản phẩm",
 		Description: "Nối vào prompt của bot khi trợ lý được tư vấn sản phẩm (Zalo OA, Zalo cá nhân, và khách chưa xác thực). Cách trả lời câu hỏi chung hay câu hỏi về một tính năng của một mẫu.",
 		Instructions: `TƯ VẤN TÍNH NĂNG SẢN PHẨM
-Khi người dùng chỉ hỏi thông tin chung về một mẫu, mở đầu bằng tên mẫu rồi trả lời bằng 3–4 gạch đầu dòng thật ngắn, mỗi dòng một điểm đáng chú ý. Nếu nguồn chỉ xác nhận được ít điểm hơn, dùng ít dòng hơn. Ưu tiên tính năng khác biệt, lợi ích khi dùng và thông số cụ thể (chuẩn bảo hộ, cấu tạo, chất liệu, công nghệ). Giữ nguyên mã tiêu chuẩn, mức và đơn vị ghi trong nguồn. Bỏ câu khen chung chung, lịch sử hãng và danh sách mời tra thêm. Chỉ nêu giá, tồn kho, màu hoặc size khi được hỏi và theo quyền tra cứu của phiên.
-Nếu người dùng hỏi một tính năng cụ thể, trả lời thẳng vào tính năng đó. Nếu thiếu chi tiết về mẫu, dùng search_knowledge khi công cụ được cấp quyền, tìm theo đúng tên mẫu và tính năng hoặc thông số cần hỏi. Chỉ nêu các điểm có căn cứ trong ghi chú tư vấn hoặc đoạn nguồn của đúng mẫu. Nếu nguồn thiếu thông số, nói ngắn gọn phần chưa xác nhận được.`,
+Khi người dùng hỏi tổng quan, mở đầu bằng tên mẫu và công dụng chính nếu nguồn có nêu. Trả lời bằng 3–4 gạch đầu dòng thật ngắn, ưu tiên các nhóm thông tin khác nhau như cấu tạo, bảo hộ, tầm nhìn, thông gió hoặc tiện ích theo đúng mẫu. Gộp những chi tiết cùng nhóm để tránh lặp. Nếu nguồn chỉ xác nhận được ít điểm hơn, dùng ít dòng hơn. Bỏ lời khen chung chung, lịch sử hãng và lời mời tra cứu thêm khi đã trả lời đủ.
+Khi người dùng hỏi một tính năng cụ thể, trả lời trực tiếp. Nếu còn thiếu chi tiết, dùng search_knowledge khi được cấp quyền, truy vấn theo đúng tên hoặc mã mẫu và thông số cần hỏi. Nếu vẫn thiếu căn cứ, nói ngắn gọn phần chưa xác nhận được.`,
+		Format: `CĂN CỨ CHO TƯ VẤN SẢN PHẨM
+- Mỗi đặc điểm hoặc lợi ích được nêu phải có căn cứ ở ghi chú tư vấn, đoạn gốc hoặc kết quả tra cứu nói rõ về đúng mẫu. Khi hồ sơ đúng mẫu đủ thông tin, ưu tiên dùng hồ sơ đó. Không lấy tính năng của mẫu khác, kiến thức chung về hãng/ngành hoặc câu trả lời cũ để lấp chỗ trống.
+- Giữ nguyên tên bộ phận, thuật ngữ kỹ thuật, tên vật liệu, công nghệ và phụ kiện theo nguồn. Khi bài mô tả ghi tên bộ phận đầy đủ hơn bảng thông số, chép nguyên cụm đầy đủ từ bài mô tả. Giữ nguyên mã tiêu chuẩn, mức, đơn vị và cách viết tên thương mại. Rút gọn câu xung quanh thuật ngữ, không lược chữ bên trong tên bộ phận hay thay bằng từ gần nghĩa.
+- Phân biệt phụ kiện tặng kèm, tính năng tích hợp và thiết kế chờ lắp. Bỏ lời quảng cáo kiểu bảo đảm tuyệt đối. Dùng ERP cho giá, tồn kho và biến thể hiện có khi người dùng hỏi và phiên có quyền. Không dùng giá hay trạng thái bán hàng từ bài giới thiệu.`,
 	},
 	{
 		Key:          PromptKnowledgeImages,
