@@ -123,3 +123,15 @@ func TestParseCampaignAlertOutputs(t *testing.T) {
 		}
 	})
 }
+
+func TestParseCampaignAlertOutputsWithTenantRoutes(t *testing.T) {
+	metadata := `{"campaign_alert_outputs":[
+		{"type":"email","route_id":"email-route"},
+		{"type":"telegram","route_id":"telegram-route"},
+		{"type":"email","to":"only-a-legacy-recipient@example.com"}
+	]}`
+	outputs := parseCampaignAlertOutputs(metadata)
+	if len(outputs) != 2 || outputs[0].RouteID != "email-route" || outputs[1].RouteID != "telegram-route" {
+		t.Fatalf("expected both managed route references, got %+v", outputs)
+	}
+}

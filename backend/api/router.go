@@ -322,7 +322,8 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.GET("/jobs/:jobId/erp-customer-cache", middleware.RequirePermission("jobs", "r"), handlers.GetJobERPCustomerCache)
 			tenant.DELETE("/jobs/:jobId/erp-customer-cache", middleware.RequirePermission("jobs", "d"), handlers.ClearJobERPCustomerCache)
 			tenant.GET("/jobs/:jobId/runs/:runId/results", middleware.RequirePermission("jobs", "r"), handlers.ListJobResults)
-			tenant.POST("/test-output", middleware.RequirePermission("jobs", "w"), handlers.TestOutput)
+			tenant.GET("/notification-routes/options", handlers.ListNotificationRouteOptions)
+			tenant.POST("/test-output", middleware.RequirePermission("jobs", "w"), middleware.RateLimit(12), handlers.TestOutput)
 
 			// Activity Logs
 			tenant.GET("/activity-logs", handlers.ListActivityLogs)
@@ -402,6 +403,11 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			// Settings
 			tenant.GET("/settings", middleware.RequirePermission("settings", "r"), handlers.GetSettings)
 			tenant.PUT("/settings", middleware.RequirePermission("settings", "w"), handlers.SaveSetting)
+			tenant.GET("/settings/notification-routes", middleware.RequirePermission("settings", "r"), handlers.ListNotificationRoutes)
+			tenant.POST("/settings/notification-routes", middleware.RequireRole("owner", "admin"), handlers.CreateNotificationRoute)
+			tenant.PUT("/settings/notification-routes/:routeId", middleware.RequireRole("owner", "admin"), handlers.UpdateNotificationRoute)
+			tenant.PATCH("/settings/notification-routes/:routeId", middleware.RequireRole("owner", "admin"), handlers.SetNotificationRouteEnabled)
+			tenant.POST("/settings/notification-routes/:routeId/test", middleware.RequireRole("owner", "admin"), middleware.RateLimit(6), handlers.TestNotificationRoute)
 			tenant.PUT("/settings/ai", middleware.RequirePermission("settings", "w"), handlers.SaveAISettings)
 			tenant.GET("/settings/ai/tasks", middleware.RequirePermission("settings", "r"), handlers.ListAITaskModels)
 			tenant.PUT("/settings/ai/tasks", middleware.RequirePermission("settings", "w"), handlers.SaveAITaskModels)

@@ -80,24 +80,13 @@ Bấm **Thêm nhãn** để thêm nhiều nhãn.
 
 ### Bước 4: Thông báo đầu ra
 
-Cấu hình nơi nhận kết quả phân tích. Có thể thêm nhiều kênh thông báo:
-
-**Telegram:**
-- **Bot Token**: Tạo bot tại [@BotFather](https://t.me/BotFather), lấy token
-- **Group ID**: Thêm bot vào group, gửi tin nhắn, vào [@RawDataBot](https://t.me/RawDataBot) để lấy Group ID (số âm)
-
-**Email:**
-- **SMTP Host**: Ví dụ `smtp.gmail.com`
-- **SMTP Port**: `587` (TLS) hoặc `465` (SSL)
-- **Username / Password**: Tài khoản SMTP (với Gmail dùng App Password)
-- **Email gửi**: Địa chỉ email gửi đi
-- **Email nhận**: Có thể nhập nhiều email, cách nhau bằng dấu phẩy
+Chọn một hoặc nhiều đường gửi SMTP, Resend hoặc Telegram đã bật tại **Cài đặt → Thông báo**. Thông tin kết nối và nơi nhận được quản lý tại đó. Với Zalo, chọn kênh OA và nhóm GMF trong tác vụ. [Cấu hình đường gửi](/usage/notifications)
 
 **Tùy chỉnh nội dung thông báo:**
 - Mặc định: Tự động tạo báo cáo tổng hợp + danh sách vấn đề
 - Tùy chỉnh: Viết template riêng với các biến: `job_name`, `total`, `passed`, `failed`, `issues`, `content`, `link` (bọc trong dấu ngoặc nhọn kép)
 
-Bấm **Gửi thử** để kiểm tra — phải thấy tin nhắn test trước khi tiếp tục.
+Với đường gửi dùng chung, có thể lưu ngay sau khi chọn hoặc bấm **Test gửi** để kiểm tra. Với nhóm Zalo mới, bấm **Test gửi** trước khi tiếp tục.
 
 ### Bước 5: Lịch chạy
 

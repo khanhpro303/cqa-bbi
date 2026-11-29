@@ -34,7 +34,7 @@ func GetSettings(c *gin.Context) {
 
 	result := make(map[string]string)
 	for _, s := range settings {
-		if s.SettingKey == "erp_global_method_permissions" {
+		if s.SettingKey == "erp_global_method_permissions" || strings.HasPrefix(s.SettingKey, "notification-route:") {
 			continue
 		}
 		if s.ValuePlain != "" {

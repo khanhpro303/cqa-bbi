@@ -53,7 +53,11 @@
       :hint="$t('campaign_alert_group_hint')"
       persistent-hint
     />
-    <CampaignAlertOutputs v-if="settings.campaign_alerts_enabled" v-model="settings.campaign_alert_outputs" />
+    <CampaignAlertOutputs
+      v-if="settings.campaign_alerts_enabled"
+      v-model="settings.campaign_alert_outputs"
+      :tenant-id="props.tenantId"
+    />
 
     <v-divider class="my-3" />
     <div class="text-body-2 font-weight-medium mb-1">{{ $t('handover_alert_settings_title') }}</div>
