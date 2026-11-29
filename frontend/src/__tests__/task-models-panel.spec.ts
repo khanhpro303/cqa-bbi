@@ -250,4 +250,37 @@ describe('Task models panel (Agents AI)', () => {
     expect(wrapper.find('[data-testid="tm-default-save"]').exists()).toBe(false)
     wrapper.unmount()
   })
+
+  it('uses outlined inputs, top-aligned task rows, and a padded sticky save bar on missing model', async () => {
+    const flow = {
+      role: 'internal', flow_id: 'flow-1', name: 'BBI_RAG_Bot_Int',
+      model: 'gpt-5.4', provider: 'OpenAI', managed: true,
+      options: [{ name: 'gpt-5.4', provider: 'OpenAI' }], shared_roles: [],
+    }
+    mocks.get.mockImplementation(routeGet({
+      '/tenants/tenant-1/settings/ai/flows': { flows: { internal: flow } },
+    }))
+    const wrapper = await mountPanel()
+    const vm = wrapper.vm as any
+
+    expect(wrapper.get('[data-testid="tm-default-model"]').attributes('variant')).toBe('outlined')
+    expect(wrapper.get('[data-testid="ai-flow-internal"] v-autocomplete-stub').attributes('variant')).toBe('outlined')
+
+    const taskRow = wrapper.get('[data-testid="ai-task-message_intent"]')
+    expect(taskRow.get('v-row-stub').attributes('align')).toBe('start')
+    expect(taskRow.get('v-select-stub').attributes('variant')).toBe('outlined')
+    expect(taskRow.get('v-combobox-stub').attributes('variant')).toBe('outlined')
+    expect(taskRow.get('v-combobox-stub').attributes('error')).toBe('false')
+
+    vm.selectTaskProvider(vm.taskAISettings[0], '9router')
+    await flushPromises()
+
+    expect(taskRow.get('v-combobox-stub').attributes('error')).toBe('true')
+    const saveDock = wrapper.get('.tm-save-dock')
+    const saveBar = saveDock.get('.tm-save-bar')
+    expect(saveBar.classes()).toContain('px-4')
+    expect(saveBar.get('[data-testid="save-ai-task-settings"]').attributes('disabled')).toBeDefined()
+    expect(saveBar.text()).toContain('tm_model_required')
+    wrapper.unmount()
+  })
 })

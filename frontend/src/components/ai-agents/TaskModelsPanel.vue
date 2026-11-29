@@ -13,11 +13,12 @@
       <div class="text-subtitle-1 font-weight-bold mb-1">{{ $t('tm_default_title') }}</div>
       <div class="text-body-2 text-medium-emphasis mb-4">{{ $t('tm_default_desc') }}</div>
       <v-row dense>
-        <v-col cols="12" md="5">
+        <v-col cols="12" md="5" class="mb-1 mb-md-0">
           <v-select
             :model-value="defaultDraft.provider"
             :label="$t('tm_provider')"
             :items="defaultProviderItems"
+            variant="outlined"
             density="compact"
             hide-details="auto"
             :disabled="!canEdit || savingDefault"
@@ -51,6 +52,7 @@
             :loading="isCatalogLoading(defaultDraft.provider)"
             :disabled="!canEdit || savingDefault"
             :hint="providerHint(defaultDraft.provider, false)"
+            variant="outlined"
             persistent-hint
             density="compact"
             clearable
@@ -125,7 +127,7 @@
 
         <v-row v-else-if="hasFlowSettings">
           <v-col v-for="role in flowRoles" :key="role" cols="12" lg="6">
-            <v-card variant="outlined" class="pa-4 h-100" :data-testid="`ai-flow-${role}`">
+            <v-card variant="outlined" class="pa-4 h-100 d-flex flex-column" :data-testid="`ai-flow-${role}`">
               <div class="d-flex align-start justify-space-between ga-2 mb-1">
                 <div class="text-subtitle-2 font-weight-bold">{{ flowRoleLabel(role) }}</div>
                 <v-chip size="small" :color="flowSettings[role]?.managed ? 'success' : 'warning'" variant="tonal">
@@ -149,6 +151,7 @@
                 return-object
                 :disabled="!canEdit || !flowSettings[role]?.managed || !!savingFlowRole"
                 :loading="savingFlowRole === role"
+                variant="outlined"
                 density="compact"
                 persistent-hint
                 :hint="flowSelectionHint(role)"
@@ -185,6 +188,7 @@
                 v-if="canEdit"
                 color="primary"
                 variant="tonal"
+                class="align-self-start mt-auto"
                 :loading="savingFlowRole === role"
                 :disabled="!canSaveFlow(role) || !!savingFlowRole"
                 :data-testid="`save-ai-flow-${role}`"
@@ -265,8 +269,8 @@
             :data-testid="`ai-task-${task.key}`"
           >
             <v-divider v-if="index > 0" class="my-3" />
-            <v-row dense align="center">
-              <v-col cols="12" md="4">
+            <v-row dense align="start">
+              <v-col cols="12" md="4" class="mb-1 mb-md-0">
                 <div class="text-body-2 font-weight-medium">{{ task.label }}</div>
                 <div class="d-flex align-center flex-wrap ga-1 mt-1">
                   <span class="text-caption text-medium-emphasis">{{ task.capability === 'vision' ? $t('tm_cap_vision') : $t('tm_cap_text') }}</span>
@@ -274,11 +278,12 @@
                   <v-chip v-else-if="isTaskChanged(task)" size="x-small" color="warning" variant="tonal">{{ $t('tm_unsaved') }}</v-chip>
                 </div>
               </v-col>
-              <v-col cols="12" sm="5" md="3">
+              <v-col cols="12" sm="5" md="3" class="mb-1 mb-sm-0">
                 <v-select
                   :model-value="task.provider"
                   :label="$t('tm_provider')"
                   :items="taskProviderOptions"
+                  variant="outlined"
                   density="compact"
                   hide-details="auto"
                   :disabled="!canEdit || savingTaskSettings"
@@ -312,6 +317,8 @@
                   :disabled="!canEdit || !task.provider || savingTaskSettings"
                   :placeholder="task.provider ? $t('tm_model_placeholder') : defaultLabel"
                   :hint="taskModelHint(task)"
+                  :error="isTaskMissingModel(task)"
+                  variant="outlined"
                   persistent-hint
                   density="compact"
                   clearable
@@ -343,15 +350,21 @@
         </v-card>
       </template>
 
-      <div v-if="canEdit && (taskChanges.length || hasInvalidTaskSettings)" class="tm-save-bar d-flex align-center flex-wrap ga-3 py-3">
-        <v-btn
-          color="primary"
-          :loading="savingTaskSettings"
-          :disabled="hasInvalidTaskSettings || !taskChanges.length"
-          data-testid="save-ai-task-settings"
-          @click="saveTaskAISettings"
-        >{{ taskChanges.length ? $t('tm_save_n', { n: taskChanges.length }) : $t('tm_save') }}</v-btn>
-        <span v-if="hasInvalidTaskSettings" class="text-caption text-error">{{ $t('tm_model_required') }}</span>
+      <div v-if="canEdit && (taskChanges.length || hasInvalidTaskSettings)" class="tm-save-dock">
+        <v-card class="tm-save-bar d-flex align-center flex-wrap ga-3 px-4 py-3 px-sm-5" elevation="4">
+          <v-btn
+            color="primary"
+            variant="flat"
+            :loading="savingTaskSettings"
+            :disabled="hasInvalidTaskSettings || !taskChanges.length"
+            data-testid="save-ai-task-settings"
+            @click="saveTaskAISettings"
+          >{{ taskChanges.length ? $t('tm_save_n', { n: taskChanges.length }) : $t('tm_save') }}</v-btn>
+          <span v-if="hasInvalidTaskSettings" class="d-inline-flex align-center ga-1 text-caption text-error font-weight-medium">
+            <v-icon size="16">mdi-alert-circle-outline</v-icon>
+            <span>{{ $t('tm_model_required') }}</span>
+          </span>
+        </v-card>
       </div>
     </div>
   </div>
@@ -544,7 +557,11 @@ const taskSections = computed(() => {
   ].filter(section => section.groups.length)
 })
 
-const hasInvalidTaskSettings = computed(() => taskAISettings.value.some(task => task.provider && !task.model.trim()))
+function isTaskMissingModel(task: TaskAISetting) {
+  return !!(task.provider && !task.model.trim())
+}
+
+const hasInvalidTaskSettings = computed(() => taskAISettings.value.some(isTaskMissingModel))
 const taskChanges = computed(() => taskAISettings.value.flatMap(task => {
   const model = task.provider ? task.model.trim() : ''
   const saved = savedTaskModels.value.get(task.key)
@@ -770,11 +787,20 @@ defineExpose({
 </script>
 
 <style scoped>
-.tm-save-bar {
+.tm-save-dock {
   position: sticky;
   bottom: 0;
-  z-index: 2;
-  background: rgb(var(--v-theme-background));
-  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  z-index: 4;
+  padding-top: 4px;
+  padding-bottom: 12px;
+  background: linear-gradient(
+    to bottom,
+    rgba(var(--v-theme-background), 0) 0%,
+    rgb(var(--v-theme-background)) 26px
+  );
+}
+
+.tm-save-bar {
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 </style>
