@@ -132,6 +132,12 @@ const router = createRouter({
           meta: { perm: 'knowledge' },
         },
         {
+          path: 'recommendations',
+          name: 'recommendations',
+          component: () => import('../views/Recommendations.vue'),
+          meta: { perm: 'ai_agents' },
+        },
+        {
           path: 'ai-engines',
           name: 'ai-engines',
           component: () => import('../views/AIEngines.vue'),

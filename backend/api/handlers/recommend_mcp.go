@@ -1,0 +1,389 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
+	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/recommend"
+)
+
+// The recommender's MCP tools: recommend_products (upsell, expand range,
+// similar lines) and customer_purchase_history. Both read the customer's
+// sales history, so the customer follows the same scope rules as
+// lookup_order; candidate products follow the caller's product scope.
+
+const (
+	recommendMaxProducts  = 10
+	historyDefaultMonths  = 12
+	historyTopN           = 10
+	historyRecentOrders   = 5
+	recommendStockTimeout = 20 * time.Second
+)
+
+func recommendMCPTool(tenantID string) erpMCPTool {
+	return erpMCPTool{
+		Name:        agents.ToolRecommendProducts,
+		Description: engine.TaskPromptInstructions(tenantID, engine.PromptRecommendTool),
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"products": map[string]any{
+					"type": "array", "maxItems": recommendMaxProducts,
+					"items":       map[string]any{"type": "string"},
+					"description": "Tên dòng, mã cha hoặc SKU của các sản phẩm đang bàn (ngoài giỏ hàng đang lên, giỏ được tự tính). Bỏ trống để gợi ý theo lịch sử nhập của khách.",
+				},
+				"goal":          map[string]any{"type": "string", "enum": []string{recommend.GoalAll, recommend.GoalUpsell, recommend.GoalExpand, recommend.GoalSimilar}, "description": "all (mặc định), upsell, expand hoặc similar."},
+				"customer_code": map[string]any{"type": "string", "description": "Mã khách hàng khi nhân viên tra hộ, hoặc khi khách có nhiều mã muốn chọn một. Khách tự hỏi thì bỏ trống."},
+				"limit":         map[string]any{"type": "integer", "description": "Số dòng tối đa mỗi nhóm (1-10)."},
+			},
+			"additionalProperties": false,
+		},
+	}
+}
+
+func purchaseHistoryMCPTool(tenantID string) erpMCPTool {
+	return erpMCPTool{
+		Name:        agents.ToolPurchaseHistory,
+		Description: engine.TaskPromptInstructions(tenantID, engine.PromptPurchaseHistoryTool),
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"customer_code": map[string]any{"type": "string", "description": "Mã khách hàng khi nhân viên tra hộ, hoặc khi khách có nhiều mã muốn chọn một. Khách tự hỏi thì bỏ trống."},
+				"months":        map[string]any{"type": "integer", "description": "Số tháng gần nhất cần xem (1-24, mặc định 12)."},
+			},
+			"additionalProperties": false,
+		},
+	}
+}
+
+func recommendTools(tenantID string) []erpMCPTool {
+	return []erpMCPTool{recommendMCPTool(tenantID), purchaseHistoryMCPTool(tenantID)}
+}
+
+func isRecommendTool(name string) bool {
+	return name == agents.ToolRecommendProducts || name == agents.ToolPurchaseHistory
+}
+
+type recommendArgs struct {
+	Products     []string `json:"products"`
+	Goal         string   `json:"goal"`
+	CustomerCode string   `json:"customer_code"`
+	Limit        int      `json:"limit"`
+	Months       int      `json:"months"`
+}
+
+// handleRecommendTool verifies the turn's token and runs one recommender
+// tool.
+func handleRecommendTool(ctx context.Context, tenantID, agentType, permissionToken, name string, rawArgs map[string]json.RawMessage) gin.H {
+	result := func(body any, failed bool) gin.H {
+		data, _ := json.Marshal(body)
+		return erpMCPResult(data, failed)
+	}
+	if permissionToken == "" {
+		return result(gin.H{"error": "forbidden_token"}, true)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return result(gin.H{"error": "unavailable"}, true)
+	}
+	permissions, err := engine.VerifyPermissionToken(permissionToken, cfg.EncryptionKey)
+	if err != nil || permissions.TenantID != tenantID || permissions.AgentType != agentType {
+		return result(gin.H{"error": "forbidden_token", "message": "Token phân quyền không hợp lệ hoặc đã hết hạn."}, true)
+	}
+	if !isERPActive(tenantID, agentType) {
+		return result(gin.H{"error": "erp_inactive", "message": "Tích hợp ERP đang tắt."}, true)
+	}
+	var args recommendArgs
+	if data, err := json.Marshal(rawArgs); err != nil || json.Unmarshal(data, &args) != nil {
+		return result(gin.H{"error": "invalid_arguments", "message": "Tham số không hợp lệ."}, true)
+	}
+	codes, err := recommendCustomerCodes(permissions, args.CustomerCode, name == agents.ToolPurchaseHistory)
+	if err != nil {
+		writeAuditLog(tenantID, permissions, name, "", nil, args.CustomerCode, 403, 0, "")
+		return result(gin.H{"status": "error", "message": err.Error()}, true)
+	}
+	if name == agents.ToolRecommendProducts {
+		if allowed, _, _ := permissions.IsResourceAllowed("products"); !allowed {
+			return result(gin.H{"status": "error", "message": "Tài khoản này không được tra cứu sản phẩm qua chatbot."}, true)
+		}
+	}
+	// The fuzzy product match may call a model: log its cost to this chat.
+	ctx = engine.WithAIUsageScope(ctx, erpUsageScope(permissions))
+	inventoryAllowed, _, inventoryGroups := permissions.IsResourceAllowed("inventory")
+	var stockVisible func(recommend.Variant) bool
+	if inventoryBrands, allInventoryBrands := permissions.ResolveBrandFilter("inventory"); inventoryAllowed && (len(inventoryGroups) > 0 || !allInventoryBrands) {
+		stockVisible = func(v recommend.Variant) bool {
+			return engine.WarehouseProductAllowed(v.Groups, v.Brand, inventoryGroups, inventoryBrands, allInventoryBrands)
+		}
+	}
+	var body gin.H
+	if name == agents.ToolPurchaseHistory {
+		body, err = runPurchaseHistory(ctx, tenantID, codes, args.Months, agentType == "private")
+	} else {
+		in := recommendInput{
+			TenantID: tenantID, Codes: codes, Products: args.Products, Goal: args.Goal, Limit: args.Limit,
+			CartSKUs: openCartSKUs(ctx, permissions), Allowed: recommendAllowed(permissions), Stock: liveStock(tenantID, cfg),
+			ShowStock: !hideStockQuantity(permissions) && inventoryAllowed, HideStock: !inventoryAllowed, StockVisible: stockVisible,
+		}
+		body, err = runRecommendation(ctx, in)
+	}
+	if err != nil {
+		writeAuditLog(tenantID, permissions, name, "", nil, strings.Join(codes, ","), 400, 0, "")
+		return result(gin.H{"status": "error", "message": err.Error()}, true)
+	}
+	writeAuditLog(tenantID, permissions, name, "", nil, strings.Join(codes, ","), 200, 1, "")
+	return result(body, false)
+}
+
+// recommendCustomerCodes returns whose history the turn may read. Both tiers
+// need the "orders" resource. A customer reads their own codes (one of them
+// when they name it); staff name a customer within their order scope, or
+// read none (products only). required: the tool is useless without a
+// customer (purchase history), so a missing orders permission is an error
+// even when no code was named.
+func recommendCustomerCodes(permissions *engine.GroupPermissionContext, requested string, required bool) ([]string, error) {
+	requested = leadingCustomerCode(strings.TrimSpace(requested))
+	allowed, scope, _ := permissions.IsResourceAllowed("orders")
+	if !allowed {
+		if requested != "" || required {
+			return nil, errors.New("Tài khoản này không được xem lịch sử mua hàng của khách.")
+		}
+		return nil, nil
+	}
+	own := ownCustomerCodesLeading(permissions, permissions.TenantID)
+	if permissions.AgentType != "private" {
+		if requested == "" {
+			return own, nil
+		}
+		if !codesContain(own, requested) {
+			return nil, errors.New("Mã khách hàng này không thuộc tài khoản đang chat.")
+		}
+		return []string{requested}, nil
+	}
+	if requested == "" {
+		return nil, nil
+	}
+	var allowedCodes []string
+	if scope == "assigned" {
+		var groupIDs []string
+		for _, g := range permissions.Groups {
+			groupIDs = append(groupIDs, g.GroupID)
+		}
+		allowedCodes, _ = resolveGroupCustomerCodes(permissions.TenantID, groupIDs)
+	}
+	if !isOrderAuthorized(requested, scope, own, allowedCodes) {
+		return nil, errors.New("Bạn không có quyền xem lịch sử mua hàng của khách hàng này.")
+	}
+	return []string{requested}, nil
+}
+
+// recommendAllowed is the caller's product scope as a variant filter; nil
+// when the products resource is not narrowed (full catalog).
+func recommendAllowed(permissions *engine.GroupPermissionContext) func(recommend.Variant) bool {
+	if _, _, _, filtered := productScope(permissions); !filtered {
+		return nil
+	}
+	allowed := cartProductAllowed(permissions)
+	return func(v recommend.Variant) bool {
+		return allowed(models.CachedProduct{MA: v.SKU, MA_CHA: v.Parent, LIST_TEN_NHOM_VTHH: v.Groups, NHAN_HIEU_NAME: v.Brand})
+	}
+}
+
+// openCartSKUs are the SKUs of the chat's open cart: the order being built.
+func openCartSKUs(ctx context.Context, permissions *engine.GroupPermissionContext) []string {
+	if permissions.ChannelID == "" || permissions.ZaloUserID == "" {
+		return nil
+	}
+	workKey := engine.BuildSessionKey(permissions.ChannelID, permissions.ZaloUserID, permissions.ZaloGroupID)
+	_, state, ok := orderactions.OpenCart(ctx, permissions.TenantID, workKey)
+	if !ok {
+		return nil
+	}
+	skus := make([]string, 0, len(state.Lines))
+	for _, l := range state.Lines {
+		skus = append(skus, l.SKU)
+	}
+	return skus
+}
+
+// liveStock reads main-warehouse stock through the cart's short cache; nil
+// when Cloudify is not reachable.
+func liveStock(tenantID string, cfg *config.Config) func(ctx context.Context) map[string]float64 {
+	return func(ctx context.Context) map[string]float64 {
+		erpURL, erpDB, erpLogin, erpPassword, err := loadCloudifyCredentials(tenantID, cfg)
+		if err != nil || erpURL == "" || erpLogin == "" || erpPassword == "" {
+			return nil
+		}
+		client := &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: erpLogin, Password: erpPassword}
+		ctx, cancel := context.WithTimeout(ctx, recommendStockTimeout)
+		defer cancel()
+		totals, ok := cartStock.get(ctx, tenantID, client)
+		if !ok {
+			return nil
+		}
+		return totals
+	}
+}
+
+type recommendInput struct {
+	TenantID  string
+	Codes     []string
+	Products  []string
+	CartSKUs  []string
+	Goal      string
+	Limit     int
+	Allowed   func(recommend.Variant) bool
+	Stock     func(ctx context.Context) map[string]float64
+	ShowStock bool
+	// HideStock skips inventory lookup and stock-based filtering.
+	HideStock bool
+	// StockVisible limits stock flags to variants in the caller's
+	// inventory scope (nil = all).
+	StockVisible func(recommend.Variant) bool
+	// Debug keeps scores and drop counts (the page's test console).
+	Debug bool
+}
+
+func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
+	s := recommend.LoadSettings(in.TenantID)
+	if in.Limit > 0 {
+		s.MaxPerStream = min(in.Limit, 10)
+	}
+	goal := strings.ToLower(strings.TrimSpace(in.Goal))
+	switch goal {
+	case "", recommend.GoalAll, recommend.GoalUpsell, recommend.GoalExpand, recommend.GoalSimilar:
+	default:
+		return nil, errors.New("goal phải là all, upsell, expand hoặc similar.")
+	}
+	if len(in.Products) > recommendMaxProducts {
+		in.Products = in.Products[:recommendMaxProducts]
+	}
+	catalog, err := recommend.LoadCatalog(ctx, in.TenantID, s.ExcludedGroups)
+	if err != nil {
+		return nil, errors.New("Chưa thể đọc danh mục sản phẩm. Vui lòng thử lại sau.")
+	}
+	if catalog.VectorLines() == 0 {
+		return nil, errors.New("Gợi ý sản phẩm chưa sẵn sàng: chưa có vector sản phẩm (cần chạy job Gợi ý sản phẩm).")
+	}
+	var basket, unresolved []string
+	seen := map[string]bool{}
+	add := func(k string) {
+		if k != "" && !seen[k] {
+			seen[k] = true
+			basket = append(basket, k)
+		}
+	}
+	// Products outside the caller's scope resolve like unknown ones.
+	for _, sku := range in.CartSKUs {
+		add(catalog.LineOfSKUFor(sku, in.Allowed))
+	}
+	for _, text := range in.Products {
+		k := catalog.ResolveFor(text, in.Allowed)
+		if k == "" {
+			if _, maCha, _ := resolveMaChaFuzzy(ctx, in.TenantID, text, engine.ExcludeDKCopies); maCha != "" {
+				k = catalog.ResolveFor(engine.RealParentOf(maCha), in.Allowed)
+			}
+		}
+		if k == "" {
+			unresolved = append(unresolved, text)
+			continue
+		}
+		add(k)
+	}
+	profiles, purchases, err := recommend.LoadCustomerData(ctx, db.DB, in.TenantID, in.Codes)
+	if err != nil {
+		return nil, errors.New("Chưa thể đọc lịch sử mua hàng. Vui lòng thử lại sau.")
+	}
+	var stock map[string]float64
+	if !in.HideStock && in.Stock != nil {
+		stock = in.Stock(ctx)
+	}
+	req := recommend.Request{
+		Catalog: catalog, Settings: s, Purchases: purchases, Basket: basket,
+		Stock: stock, Allowed: in.Allowed, StockVisible: in.StockVisible, Goal: goal, Now: time.Now(),
+	}
+	if p := recommend.MergeProfiles(profiles, catalog.Dims); p != nil {
+		req.Profile = p
+	}
+	res, err := recommend.Recommend(req)
+	if errors.Is(err, recommend.ErrNoSignal) {
+		msg := "Chưa có lịch sử nhập hàng của khách và chưa xác định được sản phẩm đang bàn. Hãy hỏi khách đang quan tâm mẫu nào rồi gọi lại với products."
+		if len(purchases) > 0 {
+			msg = "Khách có lịch sử nhập hàng nhưng các dòng đã nhập không còn trong danh mục gợi ý, và chưa xác định được sản phẩm đang bàn. Hãy hỏi khách đang quan tâm mẫu nào rồi gọi lại với products."
+		}
+		body := gin.H{"status": "no_signal", "message": msg}
+		if len(unresolved) > 0 {
+			body["unresolved_products"] = unresolved
+		}
+		return body, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !in.ShowStock || in.HideStock {
+		for _, list := range [][]recommend.Item{res.Upsell, res.Expand, res.Similar} {
+			for i := range list {
+				list[i].Stock = nil
+				if in.HideStock {
+					list[i].InStock = nil
+				}
+			}
+		}
+	}
+	body := gin.H{
+		"status":      "success",
+		"upsell":      res.Upsell,
+		"expand":      res.Expand,
+		"similar":     res.Similar,
+		"based_on":    res.Query,
+		"has_history": res.HasHistory,
+	}
+	if len(res.InFocus) > 0 {
+		body["products_in_focus"] = res.InFocus
+	}
+	if len(unresolved) > 0 {
+		body["unresolved_products"] = unresolved
+	}
+	if !res.StockChecked && !in.HideStock {
+		body["stock_note"] = "Chưa kiểm tra được tồn kho lúc này: xác nhận còn hàng trước khi chốt."
+	}
+	if in.Debug {
+		body["debug"] = gin.H{"anchors": res.Anchors, "top_groups": res.TopGroups, "candidates": res.Candidates, "dropped": res.Dropped, "stock_checked": res.StockChecked, "customer_codes": in.Codes}
+	}
+	return body, nil
+}
+
+func runPurchaseHistory(ctx context.Context, tenantID string, codes []string, months int, withAmounts bool) (gin.H, error) {
+	if len(codes) == 0 {
+		return gin.H{"status": "no_customer", "message": "Chưa xác định được khách hàng. Nhân viên cần truyền customer_code; khách cần xác thực tài khoản có mã khách hàng."}, nil
+	}
+	if months <= 0 {
+		months = historyDefaultMonths
+	}
+	months = min(months, 24)
+	s := recommend.LoadSettings(tenantID)
+	catalog, err := recommend.LoadCatalog(ctx, tenantID, s.ExcludedGroups)
+	if err != nil {
+		return nil, errors.New("Chưa thể đọc danh mục sản phẩm. Vui lòng thử lại sau.")
+	}
+	purchases, err := recommend.LoadPurchases(ctx, db.DB, tenantID, codes)
+	if err != nil {
+		return nil, errors.New("Chưa thể đọc lịch sử mua hàng. Vui lòng thử lại sau.")
+	}
+	sum := recommend.Summarize(codes, purchases, catalog, months, historyTopN, historyRecentOrders, withAmounts, time.Now())
+	if sum.Orders == 0 {
+		return gin.H{"status": "success", "message": "Không có đơn nhập hàng nào trong khoảng thời gian này.", "history": sum}, nil
+	}
+	return gin.H{"status": "success", "history": sum}, nil
+}

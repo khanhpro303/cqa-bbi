@@ -77,6 +77,9 @@ type Config struct {
 
 	// Postgres Connection URL
 	PostgresURL string
+	// RecommendSalesTenants lists the sales-warehouse tenant_code values a
+	// tenant owner may link on the recommendations page (comma separated).
+	RecommendSalesTenants string
 
 	// Astra DB Integration
 	AstraDBAPIEndpoint       string
@@ -159,6 +162,7 @@ func Load() (*Config, error) {
 		LangflowEmbeddingBaseURL:     strings.TrimRight(getEnv("LANGFLOW_EMBEDDING_BASE_URL", ""), "/"),
 		RedisURL:                     getEnv("REDIS_URL", "redis://localhost:6379/0"),
 		PostgresURL:                  getEnv("POSTGRES_URL", "postgresql://bbikhai:Kdoan4801@103.130.218.163:5432/bbi"),
+		RecommendSalesTenants:        getEnv("RECOMMEND_SALES_TENANTS", "bbi"),
 		AstraDBAPIEndpoint:           strings.TrimRight(getEnv("ASTRA_DB_API_ENDPOINT", ""), "/"),
 		AstraDBToken:                 getEnv("ASTRA_DB_TOKEN", ""),
 		AstraDBKeyspace:              getEnv("ASTRA_DB_KEYSPACE", ""),

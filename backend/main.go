@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/knowledge"
 	"github.com/vietbui/chat-quality-agent/opsreport"
+	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/vietbui/chat-quality-agent/pancakelabels"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
@@ -119,6 +120,12 @@ func main() {
 		run, _, err := opsRunner.Run(ctx, job, "", true)
 		return run, err
 	})
+
+	// Product recommendations: nightly refresh of taste vectors (Jobs page
+	// type product_recommendations) and the page's manual refresh.
+	recRunner := recommend.NewRunner(cfg)
+	engine.RegisterJobRunner(recommend.JobType, recRunner.Run)
+	handlers.SetRecommendRunner(recRunner)
 
 	// Start worker pool (Asynq server)
 	workerPool := workers.NewWorkerPool(cfg, handlers.LookupCurrentZaloOrderDelivery, handlers.HandlePersonalZaloSessionTimeoutTask(cfg))

@@ -26,9 +26,13 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 	for _, tool := range erpMCPOrderTools {
 		served[tool.Name] = true
 	}
+	for _, tool := range recommendTools("fixture") {
+		served[tool.Name] = true
+	}
 	listed := map[string]bool{}
 	for _, agentType := range []string{"public", "private"} {
 		tools := append(erpMCPToolsForAgent(agentType), listedOrderTools()...)
+		tools = append(tools, recommendTools("fixture")...)
 		for _, tool := range append(tools, knowledgeMCPTool("fixture"), complaintMCPTool()) {
 			listed[tool.Name] = true
 		}

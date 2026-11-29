@@ -159,6 +159,7 @@ func ERPMCP(c *gin.Context) {
 		}
 		tools := append(erpMCPToolsForAgent(agentType), listedOrderTools()...)
 		tools = append(tools, knowledgeMCPTool(tenantID), complaintMCPTool())
+		tools = append(tools, recommendTools(tenantID)...)
 		reply(gin.H{"tools": turn.filter(tools)})
 	case "tools/call":
 		var params struct {
@@ -187,6 +188,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if preview {
 			fail(-32602, "Tool unavailable in knowledge preview")
+			return
+		}
+		if isRecommendTool(params.Name) {
+			reply(handleRecommendTool(c.Request.Context(), tenantID, agentType, c.GetHeader("X-Permission-Token"), params.Name, params.Arguments))
 			return
 		}
 		if tool, ok := findCartTool(params.Name); ok {
