@@ -27,6 +27,10 @@ func ListTenantUsers(c *gin.Context) {
 	var userTenants []models.UserTenant
 	db.DB.Where("tenant_id = ?", tenantID).Find(&userTenants)
 
+	// Name/email/role feed pickers on several pages (case assignee, channel
+	// account owners, agent revisions); the permission map is only for the
+	// Users page.
+	showPermissions := middleware.HasTenantPermission(c, "settings", "r")
 	var results []TenantUserResponse
 	for _, ut := range userTenants {
 		var user models.User
@@ -36,12 +40,19 @@ func ListTenantUsers(c *gin.Context) {
 				Email:       user.Email,
 				Name:        user.Name,
 				Role:        ut.Role,
-				Permissions: ut.Permissions,
+				Permissions: permissionsIf(showPermissions, ut.Permissions),
 			})
 		}
 	}
 
 	c.JSON(http.StatusOK, results)
+}
+
+func permissionsIf(show bool, permissions string) string {
+	if show {
+		return permissions
+	}
+	return ""
 }
 
 func InviteUser(c *gin.Context) {
@@ -173,6 +184,13 @@ func ResetUserPassword(c *gin.Context) {
 	var ut models.UserTenant
 	if err := db.DB.Where("user_id = ? AND tenant_id = ?", userID, tenantID).First(&ut).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user_not_in_tenant"})
+		return
+	}
+	// Same hierarchy as role changes: an admin may only reset members.
+	// Without this an admin could set the owner's password and sign in as them.
+	if middleware.GetTenantRole(c) == "admin" && (ut.Role == "owner" || ut.Role == "admin") {
+		log.Printf("[security] password reset denied: user=%s target=%s target_role=%s tenant=%s", middleware.GetUserID(c), userID, ut.Role, tenantID)
+		c.JSON(http.StatusForbidden, gin.H{"error": "admin_cannot_manage_owner_or_admin"})
 		return
 	}
 

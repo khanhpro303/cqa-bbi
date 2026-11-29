@@ -372,7 +372,7 @@
           </div>
         </v-card>
       </v-col>
-      <v-col cols="12" lg="6">
+      <v-col v-if="authStore.canView('settings')" cols="12" lg="6">
         <AiCostCarousel :tenant-id="tenantId" :exchange-rate="exchangeRate" />
       </v-col>
     </v-row>

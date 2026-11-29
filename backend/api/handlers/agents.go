@@ -14,8 +14,10 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
-// verifyTenantAccess checks user has access to the specified tenant.
-func verifyTenantAccess(c *gin.Context, tenantID string) bool {
+// verifyTenantAccess checks user has access to the specified tenant and that
+// their tenant role/permissions grant resource+action. The agent API sits
+// outside TenantContext, so it must apply member permissions itself.
+func verifyTenantAccess(c *gin.Context, tenantID, resource, action string) bool {
 	userID := middleware.GetUserID(c)
 	var ut models.UserTenant
 	if db.DB.Where("user_id = ? AND tenant_id = ?", userID, tenantID).First(&ut).Error != nil {
@@ -23,7 +25,29 @@ func verifyTenantAccess(c *gin.Context, tenantID string) bool {
 		c.JSON(http.StatusForbidden, gin.H{"error": "tenant_access_denied"})
 		return false
 	}
+	if !middleware.HasPermission(ut.Role, ut.Permissions, resource, action) {
+		log.Printf("[security] agent API permission denied: user=%s tenant=%s resource=%s action=%s", userID, tenantID, resource, action)
+		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
+		return false
+	}
 	return true
+}
+
+// agentRunPermission is what running each agent needs: sync pulls from
+// channels, qc/classify spend AI money like a job run.
+func agentRunPermission(agentName string) (string, string) {
+	if agentName == "cqa.sync" {
+		return "channels", "w"
+	}
+	return "jobs", "w"
+}
+
+// agentQueryPermission is what reading each agent's data needs.
+func agentQueryPermission(agentName string) (string, string) {
+	if agentName == "cqa.sync" {
+		return "messages", "r"
+	}
+	return "jobs", "r"
 }
 
 // Agent capability descriptor for Company OS discovery.
@@ -80,7 +104,8 @@ func AgentRun(c *gin.Context) {
 	}
 
 	// Verify user has access to the requested tenant
-	if !verifyTenantAccess(c, req.TenantID) {
+	resource, action := agentRunPermission(agentName)
+	if !verifyTenantAccess(c, req.TenantID, resource, action) {
 		return
 	}
 
@@ -111,7 +136,8 @@ func AgentQuery(c *gin.Context) {
 	}
 
 	// Verify user has access to the requested tenant
-	if !verifyTenantAccess(c, tenantID) {
+	resource, action := agentQueryPermission(agentName)
+	if !verifyTenantAccess(c, tenantID, resource, action) {
 		return
 	}
 

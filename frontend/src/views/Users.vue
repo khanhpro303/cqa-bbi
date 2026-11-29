@@ -41,13 +41,13 @@
                     variant="plain"
                     hide-details
                     style="max-width: 140px"
-                    :disabled="u.user_id === authStore.user?.id"
+                    :disabled="!isOwner || u.user_id === authStore.user?.id"
                     @update:model-value="changeRole(u.user_id, $event)"
                   />
                 </td>
                 <td>
                   <v-btn
-                    v-if="u.role === 'member' && u.user_id !== authStore.user?.id"
+                    v-if="isOwner && u.role === 'member' && u.user_id !== authStore.user?.id"
                     icon="mdi-shield-edit"
                     size="small"
                     variant="text"
@@ -55,7 +55,7 @@
                     title="Phân quyền"
                   />
                   <v-btn
-                    v-if="u.user_id !== authStore.user?.id"
+                    v-if="canResetPassword(u)"
                     icon="mdi-lock-reset"
                     size="small"
                     variant="text"
@@ -63,7 +63,7 @@
                     title="Đặt lại mật khẩu"
                   />
                   <v-btn
-                    v-if="u.user_id !== authStore.user?.id"
+                    v-if="isOwner && u.user_id !== authStore.user?.id"
                     icon="mdi-delete"
                     size="small"
                     color="error"
@@ -373,6 +373,13 @@ const { t } = useI18n()
 const route = useRoute()
 const userStore = useUserStore()
 const authStore = useAuthStore()
+// Mirrors the backend: only owners change roles/permissions or remove users;
+// admins may reset passwords of members only.
+const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
+function canResetPassword(u: TenantUser): boolean {
+  if (u.user_id === authStore.user?.id) return false
+  return isOwner.value || u.role === 'member'
+}
 const channelStore = useChannelStore()
 const tenantId = computed(() => route.params.tenantId as string)
 
