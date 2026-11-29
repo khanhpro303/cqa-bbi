@@ -1,0 +1,324 @@
+package recommend
+
+import (
+	"context"
+	"encoding/json"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// skuVectorRetention keeps vectors of SKUs that left the catalog this long,
+// so old purchases still shape a customer's taste.
+const skuVectorRetention = 3 * 365 * 24 * time.Hour
+
+// VectorFetcher streams the tenant's SKU vectors (engine.EachProductVector).
+type VectorFetcher func(ctx context.Context, fn func(engine.ProductVector) error) error
+
+// SyncSKUVectors copies every SKU vector from the product embedding store into
+// rec_sku_vectors with the SKU's current line, groups and brand. SKUs no
+// longer in the store keep their row until skuVectorRetention passes.
+func SyncSKUVectors(ctx context.Context, gdb *gorm.DB, tenantID string, fetch VectorFetcher, lifecycle map[string]string) (int, error) {
+	var rows []models.CachedProduct
+	if err := gdb.WithContext(ctx).Where("tenant_id = ?", tenantID).Find(&rows).Error; err != nil {
+		return 0, err
+	}
+	catalog := BuildCatalog(rows, nil, nil, nil)
+	meta := map[string]models.CachedProduct{}
+	for _, r := range rows {
+		meta[strings.TrimSpace(r.MA)] = r
+	}
+	now := time.Now()
+	var batch []models.RecSKUVector
+	total := 0
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		err := gdb.WithContext(ctx).Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "ma"}},
+			DoUpdates: clause.AssignmentColumns([]string{"ma_cha", "line_key", "product_groups", "brand", "lifecycle", "dims", "vector", "label_hash", "last_seen_at", "updated_at"}),
+		}).Create(&batch).Error
+		total += len(batch)
+		batch = batch[:0]
+		return err
+	}
+	err := fetch(ctx, func(v engine.ProductVector) error {
+		ma := strings.TrimSpace(v.MA)
+		unit := normalize(v.Vector)
+		if ma == "" || unit == nil {
+			return nil
+		}
+		row := models.RecSKUVector{TenantID: tenantID, MA: truncate(ma, 100), MaCha: truncate(strings.TrimSpace(v.MaCha), 100),
+			Dims: len(unit), Vector: EncodeVector(unit), LabelHash: truncate(v.LabelHash, 32), LastSeenAt: now, UpdatedAt: now,
+			Lifecycle: truncate(lifecycle[ma], 60)}
+		if m, ok := meta[ma]; ok {
+			row.LineKey = truncate(catalog.LineOfSKU(ma), 255)
+			if row.LineKey == "" {
+				row.LineKey = truncate(lineKeyOf(m.TEN_DONG_BO_WEB, m.MA_CHA, m.MA), 255)
+			}
+			row.Groups = truncate(m.LIST_TEN_NHOM_VTHH, 500)
+			row.Brand = truncate(strings.TrimSpace(m.NHAN_HIEU_NAME), 255)
+		}
+		batch = append(batch, row)
+		if len(batch) >= 200 {
+			return flush()
+		}
+		return nil
+	})
+	if err != nil {
+		return total, err
+	}
+	if err := flush(); err != nil {
+		return total, err
+	}
+	gdb.WithContext(ctx).Where("tenant_id = ? AND last_seen_at < ?", tenantID, now.Add(-skuVectorRetention)).Delete(&models.RecSKUVector{})
+	return total, nil
+}
+
+// Segment is one product group's share of a customer's decayed purchases.
+type Segment struct {
+	Group string  `json:"group"`
+	Share float64 `json:"share"`
+}
+
+// Profile is a customer's stored taste.
+type Profile struct {
+	CustomerCode string
+	Vector       []float32
+	Segments     []Segment
+	Orders       int
+	LastOrderAt  *time.Time
+}
+
+// LoadProfiles reads the stored profiles of the codes; missing ones are left
+// out.
+func LoadProfiles(ctx context.Context, gdb *gorm.DB, tenantID string, codes []string) ([]Profile, error) {
+	if len(codes) == 0 {
+		return nil, nil
+	}
+	upper := make([]string, len(codes))
+	for i, c := range codes {
+		upper[i] = strings.ToUpper(strings.TrimSpace(c))
+	}
+	var rows []models.CustomerTasteProfile
+	if err := gdb.WithContext(ctx).Where("tenant_id = ? AND customer_code IN ?", tenantID, upper).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make([]Profile, 0, len(rows))
+	for _, r := range rows {
+		p := Profile{CustomerCode: r.CustomerCode, Orders: r.Orders, LastOrderAt: r.LastOrderAt}
+		if v, err := DecodeVector(r.Vector, r.Dims); err == nil {
+			p.Vector = v
+		}
+		_ = json.Unmarshal([]byte(r.Segments), &p.Segments)
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// mergeProfiles combines a customer's several codes (shops) into one taste.
+func mergeProfiles(profiles []Profile) Profile {
+	if len(profiles) == 1 {
+		return profiles[0]
+	}
+	var acc accumulator
+	shares := map[string]float64{}
+	var merged Profile
+	for _, p := range profiles {
+		w := float64(p.Orders)
+		if w <= 0 {
+			w = 1
+		}
+		acc.add(p.Vector, w)
+		for _, s := range p.Segments {
+			shares[s.Group] += s.Share * w
+		}
+		merged.Orders += p.Orders
+		if p.LastOrderAt != nil && (merged.LastOrderAt == nil || p.LastOrderAt.After(*merged.LastOrderAt)) {
+			merged.LastOrderAt = p.LastOrderAt
+		}
+	}
+	merged.Vector = acc.mean()
+	merged.Segments = topSegments(shares, 10)
+	return merged
+}
+
+func topSegments(weights map[string]float64, n int) []Segment {
+	var total float64
+	for _, w := range weights {
+		total += w
+	}
+	if total <= 0 {
+		return nil
+	}
+	out := make([]Segment, 0, len(weights))
+	for g, w := range weights {
+		out = append(out, Segment{Group: g, Share: w / total})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Share != out[j].Share {
+			return out[i].Share > out[j].Share
+		}
+		return out[i].Group < out[j].Group
+	})
+	if len(out) > n {
+		out = out[:n]
+	}
+	return out
+}
+
+// tasteSources resolves a purchased SKU to a vector key, its vector and its
+// groups: the catalog line when the SKU is still sold, else the SKU's own
+// stored vector (discontinued products still say something about taste).
+type tasteSources struct {
+	catalog  *Catalog
+	stored   map[string]models.RecSKUVector
+	vectors  map[string][]float32
+	excluded map[string]bool
+}
+
+func (t tasteSources) key(sku string) string {
+	if k := t.catalog.LineOfSKU(sku); k != "" {
+		return k
+	}
+	sku = strings.TrimSpace(sku)
+	row, ok := t.stored[sku]
+	if !ok || len(t.vectors[sku]) == 0 {
+		return ""
+	}
+	for _, g := range SplitGroups(row.Groups) {
+		if t.excluded[strings.ToLower(g)] {
+			return ""
+		}
+	}
+	return "~" + sku
+}
+
+func (t tasteSources) vector(key string) []float32 {
+	if strings.HasPrefix(key, "~") {
+		return t.vectors[key[1:]]
+	}
+	if l := t.catalog.Line(key); l != nil {
+		return l.Vector
+	}
+	return nil
+}
+
+func (t tasteSources) groups(key string) []string {
+	if strings.HasPrefix(key, "~") {
+		return SplitGroups(t.stored[key[1:]].Groups)
+	}
+	if l := t.catalog.Line(key); l != nil {
+		return l.Groups
+	}
+	return nil
+}
+
+// BuildTaste computes one customer's profile from their purchases.
+func BuildTaste(code string, purchases []models.CustomerPurchase, src tasteSources, lambda float64, now time.Time) (models.CustomerTasteProfile, bool) {
+	stats := lineStats(purchases, src.key, lambda, now)
+	var acc accumulator
+	weights := map[string]float64{}
+	vectorKeys := 0
+	for key, s := range stats {
+		if acc.add(src.vector(key), s.Weight) {
+			vectorKeys++
+		}
+		groups := src.groups(key)
+		for _, g := range groups {
+			weights[g] += s.Weight / float64(len(groups))
+		}
+	}
+	vec := acc.mean()
+	if vec == nil {
+		return models.CustomerTasteProfile{}, false
+	}
+	orders := map[string]bool{}
+	var last time.Time
+	for _, p := range purchases {
+		if p.Quantity <= 0 {
+			continue
+		}
+		orders[p.OrderDate.Format("2006-01-02")] = true
+		if p.OrderDate.After(last) {
+			last = p.OrderDate
+		}
+	}
+	segments, _ := json.Marshal(topSegments(weights, 10))
+	row := models.CustomerTasteProfile{
+		CustomerCode: code, Dims: len(vec), Vector: EncodeVector(vec), Orders: len(orders), Lines: len(stats),
+		VectorSKUs: vectorKeys, Segments: string(segments), UpdatedAt: now,
+	}
+	if !last.IsZero() {
+		row.LastOrderAt = &last
+	}
+	return row, true
+}
+
+// BuildProfiles rebuilds every customer's taste profile of the tenant from
+// the stored purchases and vectors. Customers without purchases lose theirs.
+func BuildProfiles(ctx context.Context, gdb *gorm.DB, tenantID string, s Settings, now time.Time) (int, error) {
+	var products []models.CachedProduct
+	if err := gdb.WithContext(ctx).Where("tenant_id = ?", tenantID).Find(&products).Error; err != nil {
+		return 0, err
+	}
+	vectors, lifecycle, err := loadSKUVectors(ctx, gdb, tenantID)
+	if err != nil {
+		return 0, err
+	}
+	var storedRows []models.RecSKUVector
+	if err := gdb.WithContext(ctx).Select("tenant_id, ma, ma_cha, line_key, product_groups, brand").Where("tenant_id = ?", tenantID).Find(&storedRows).Error; err != nil {
+		return 0, err
+	}
+	src := tasteSources{catalog: BuildCatalog(products, vectors, lifecycle, s.ExcludedGroups), stored: map[string]models.RecSKUVector{}, vectors: vectors, excluded: map[string]bool{}}
+	for _, r := range storedRows {
+		src.stored[r.MA] = r
+	}
+	for _, g := range s.ExcludedGroups {
+		src.excluded[strings.ToLower(strings.TrimSpace(g))] = true
+	}
+
+	var codes []string
+	if err := gdb.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ?", tenantID).Distinct().Pluck("customer_code", &codes).Error; err != nil {
+		return 0, err
+	}
+	built := 0
+	keep := map[string]bool{}
+	for _, code := range codes {
+		if err := ctx.Err(); err != nil {
+			return built, err
+		}
+		purchases, err := LoadPurchases(ctx, gdb, tenantID, []string{code})
+		if err != nil {
+			return built, err
+		}
+		row, ok := BuildTaste(code, purchases, src, s.Lambda(), now)
+		if !ok {
+			continue
+		}
+		row.TenantID = tenantID
+		if err := gdb.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
+			return built, err
+		}
+		keep[code] = true
+		built++
+	}
+	var existing []string
+	gdb.WithContext(ctx).Model(&models.CustomerTasteProfile{}).Where("tenant_id = ?", tenantID).Pluck("customer_code", &existing)
+	var stale []string
+	for _, c := range existing {
+		if !keep[c] {
+			stale = append(stale, c)
+		}
+	}
+	if len(stale) > 0 {
+		gdb.WithContext(ctx).Where("tenant_id = ? AND customer_code IN ?", tenantID, stale).Delete(&models.CustomerTasteProfile{})
+	}
+	return built, nil
+}

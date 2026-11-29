@@ -134,6 +134,9 @@ func AutoMigrate() error {
 		&models.AIAgentRevision{},
 		&models.AITeam{},
 		&models.AITeamMember{},
+		&models.RecSKUVector{},
+		&models.CustomerPurchase{},
+		&models.CustomerTasteProfile{},
 	)
 	if err != nil {
 		return fmt.Errorf("auto-migrate: %w", err)
