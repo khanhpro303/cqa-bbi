@@ -176,27 +176,32 @@
                     >{{ groupAllSelected(g.group) ? $t('ag_tools_none') : $t('ag_tools_all') }}</v-btn>
                   </div>
                   <div v-if="groupHint(g.group)" class="field-hint mb-2">{{ groupHint(g.group) }}</div>
-                  <v-checkbox
+                  <div
                     v-for="t in g.tools"
                     :key="t.info.name"
-                    v-model="draft.tools"
-                    :value="t.info.name"
-                    :disabled="readonly || (!t.usable && !draft.tools.includes(t.info.name))"
-                    density="compact"
-                    hide-details
-                    color="primary"
-                    class="tool-checkbox"
-                    :data-testid="`tool-${t.info.name}`"
+                    class="tool-row"
                   >
-                    <template #label>
-                      <span class="tool-label">
-                        <span class="tool-name">{{ toolLabel(t.info.name) }}</span>
-                        <code class="tool-code">{{ t.info.name }}</code>
-                        <v-chip v-if="t.info.writes" size="x-small" color="warning" variant="tonal">{{ $t('ag_tool_writes') }}</v-chip>
-                        <v-chip v-if="!t.usable" size="x-small" color="error" variant="tonal">{{ $t('ag_tool_not_for_audience') }}</v-chip>
-                      </span>
-                    </template>
-                  </v-checkbox>
+                    <v-checkbox
+                      v-model="draft.tools"
+                      :value="t.info.name"
+                      :disabled="readonly || (!t.usable && !draft.tools.includes(t.info.name))"
+                      density="compact"
+                      hide-details
+                      color="primary"
+                      class="tool-checkbox"
+                      :data-testid="`tool-${t.info.name}`"
+                    >
+                      <template #label>
+                        <span class="tool-label">
+                          <span class="tool-name">{{ toolLabel(t.info.name) }}</span>
+                          <code class="tool-code">{{ t.info.name }}</code>
+                          <v-chip v-if="t.info.writes" size="x-small" color="warning" variant="tonal">{{ $t('ag_tool_writes') }}</v-chip>
+                          <v-chip v-if="!t.usable" size="x-small" color="error" variant="tonal">{{ $t('ag_tool_not_for_audience') }}</v-chip>
+                        </span>
+                      </template>
+                    </v-checkbox>
+                    <ToolHelp :name="t.info.name" />
+                  </div>
                 </v-card>
               </v-col>
             </v-row>
@@ -435,11 +440,12 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import AIProviderIcon from '../AIProviderIcon.vue'
 import AIModelIcon from '../AIModelIcon.vue'
+import ToolHelp from './ToolHelp.vue'
 import type { Agent, AgentRevision, KnowledgeTag, ToolInfo } from './types'
 import { emptyAgent, errorCodeOf, fieldErrorOf } from './types'
 import {
   AGENT_KEY_PATTERN, AUDIENCES, FLOW_ID_PATTERN, MAX_PROMPT_CHARS,
-  diffLines, diffStats, groupTools, normalizeTags, slugify, unusableTools,
+  diffLines, diffStats, groupTools, normalizeTags, slugify, toolLabelKey, unusableTools,
 } from './agentRules'
 
 const props = defineProps<{
@@ -517,7 +523,7 @@ function serialize(a: Agent): string {
 const dirty = computed(() => snapshot.value !== '' && serialize(draft.value) !== snapshot.value)
 
 function toolLabel(name: string): string {
-  const key = `ag_tool_${name}`
+  const key = toolLabelKey(name)
   return te(key) ? t(key) : name
 }
 function audienceIcon(audience: string): string {
@@ -893,7 +899,13 @@ defineExpose({ draft, errors, save, validate, restoreRevision, loadRevisions, re
 .tool-group-card {
   border-radius: 10px;
 }
+.tool-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
 .tool-checkbox {
+  flex: 0 1 auto;
   margin-top: 2px;
 }
 .tool-label {
