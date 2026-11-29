@@ -1,10 +1,10 @@
 <template>
   <v-card class="pa-4 pa-sm-6" data-testid="notification-routes-settings">
-    <div class="d-flex align-start flex-wrap ga-3 mb-5">
-      <div class="flex-grow-1">
-        <div class="text-subtitle-1 font-weight-bold mb-1">
-          <v-icon start size="small">mdi-send-circle-outline</v-icon>
-          {{ tr('title') }}
+    <div class="notification-header mb-5">
+      <div class="notification-header__copy">
+        <div class="d-flex align-center ga-2 text-subtitle-1 font-weight-bold mb-1">
+          <v-icon size="20" color="primary">mdi-bell-cog-outline</v-icon>
+          <span>{{ tr('title') }}</span>
         </div>
         <div class="text-body-2 text-medium-emphasis">{{ tr('intro') }}</div>
       </div>
@@ -12,6 +12,7 @@
         v-if="canManage"
         color="primary"
         prepend-icon="mdi-plus"
+        class="notification-header__cta"
         data-testid="notification-route-add"
         @click="openCreate()"
       >{{ tr('add') }}</v-btn>
@@ -33,99 +34,151 @@
         v-for="provider in providers"
         :key="provider.value"
         variant="outlined"
-        class="pa-4"
+        class="pa-4 pa-sm-5 notification-provider-card"
         :data-testid="`notification-provider-${provider.value}`"
       >
-        <div class="d-flex align-start flex-wrap ga-3 mb-3">
-          <v-avatar :color="provider.color" variant="tonal" size="38">
-            <v-icon size="20">{{ provider.icon }}</v-icon>
-          </v-avatar>
-          <div class="flex-grow-1">
-            <div class="d-flex align-center flex-wrap ga-2">
-              <span class="font-weight-bold">{{ provider.title }}</span>
-              <v-chip size="x-small" variant="tonal" :color="providerStatus(provider.value).color">
-                {{ providerStatus(provider.value).label }}
-              </v-chip>
+        <div class="provider-card-header">
+          <div class="provider-card-identity">
+            <NotificationProviderIcon :provider="provider.value" :size="40" variant="badge" />
+            <div class="provider-card-copy">
+              <div class="d-flex align-center flex-wrap ga-2">
+                <span class="text-subtitle-1 font-weight-bold">{{ provider.title }}</span>
+                <v-chip size="x-small" variant="tonal" :color="providerStatus(provider.value).color">
+                  {{ providerStatus(provider.value).label }}
+                </v-chip>
+              </div>
+              <div class="text-body-2 text-medium-emphasis mt-1">{{ tr(provider.description) }}</div>
             </div>
-            <div class="text-body-2 text-medium-emphasis mt-1">{{ tr(provider.description) }}</div>
           </div>
           <v-btn
             v-if="canManage"
-            variant="tonal"
+            variant="outlined"
             size="small"
             prepend-icon="mdi-plus"
+            class="provider-add-btn"
             :data-testid="`notification-route-add-${provider.value}`"
             @click="openCreate(provider.value)"
           >{{ tr('add') }}</v-btn>
         </div>
 
-        <v-divider class="mb-2" />
-        <div v-if="routesFor(provider.value).length === 0" class="text-body-2 text-medium-emphasis py-3">
-          {{ tr('noRoutes') }}
+        <v-divider class="my-3" />
+
+        <div v-if="routesFor(provider.value).length === 0" class="notification-route-empty text-body-2 text-medium-emphasis">
+          <div class="notification-route-icon-slot d-none d-sm-flex">
+            <v-icon size="18" color="medium-emphasis">mdi-routes</v-icon>
+          </div>
+          <span>{{ tr('noRoutes') }}</span>
         </div>
-        <v-list v-else lines="two" bg-color="transparent" class="pa-0">
-          <v-list-item
+
+        <div v-else class="notification-routes-list">
+          <div
             v-for="routeItem in routesFor(provider.value)"
             :key="routeItem.id"
-            class="px-0 notification-route-row"
+            class="notification-route-row"
             :data-testid="`notification-route-${routeItem.id}`"
           >
-            <template #prepend>
-              <v-icon :color="routeItem.enabled && routeItem.configured ? 'success' : 'grey'">
-                {{ routeItem.enabled && routeItem.configured ? 'mdi-check-circle' : 'mdi-circle-outline' }}
-              </v-icon>
-            </template>
-            <v-list-item-title class="font-weight-medium">{{ routeItem.name }}</v-list-item-title>
-            <v-list-item-subtitle>
-              {{ destinationLabel(routeItem) }}
-            </v-list-item-subtitle>
-            <template #append>
-              <div class="d-flex align-center flex-wrap justify-end ga-2">
-                <v-chip size="x-small" variant="tonal" :color="routeStatus(routeItem).color">
-                  {{ routeStatus(routeItem).label }}
-                </v-chip>
-                <v-switch
-                  v-if="canManage"
-                  :model-value="routeItem.enabled"
-                  color="primary"
-                  density="compact"
-                  hide-details
-                  :disabled="pendingRouteId === routeItem.id || !routeItem.configured"
-                  :aria-label="`${tr('enableRoute')} ${routeItem.name}`"
-                  @update:model-value="toggleRoute(routeItem, Boolean($event))"
-                />
+            <div class="notification-route-main">
+              <div class="notification-route-icon-slot">
+                <v-icon size="20" :color="routeStatusIcon(routeItem).color">
+                  {{ routeStatusIcon(routeItem).icon }}
+                </v-icon>
+              </div>
+              <div class="notification-route-info">
+                <div class="notification-route-title-line">
+                  <span class="notification-route-name font-weight-medium text-body-2">{{ routeItem.name }}</span>
+                  <v-chip
+                    size="x-small"
+                    variant="tonal"
+                    :color="routeStatus(routeItem).color"
+                    class="notification-route-status-chip"
+                  >
+                    {{ routeStatus(routeItem).label }}
+                  </v-chip>
+                </div>
+                <div
+                  class="notification-route-dest text-caption text-medium-emphasis"
+                  :title="destinationTitle(routeItem)"
+                >
+                  <v-icon size="14" class="flex-shrink-0">{{ destinationIcon(routeItem) }}</v-icon>
+                  <span class="text-truncate">{{ destinationLabel(routeItem) }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="canManage" class="notification-route-actions">
+              <v-switch
+                :model-value="routeItem.enabled"
+                color="primary"
+                density="compact"
+                hide-details
+                class="notification-route-switch"
+                :disabled="pendingRouteId === routeItem.id || !routeItem.configured"
+                :aria-label="`${tr('enableRoute')} ${routeItem.name}`"
+                @update:model-value="toggleRoute(routeItem, Boolean($event))"
+              />
+              <v-divider vertical class="notification-route-divider d-none d-sm-block" />
+              <div class="notification-route-buttons">
                 <v-btn
-                  v-if="canManage"
-                  variant="text"
+                  variant="outlined"
                   size="small"
+                  prepend-icon="mdi-send-check-outline"
+                  class="notification-route-btn"
                   :loading="testingRouteId === routeItem.id"
                   :disabled="!!pendingRouteId || !routeItem.configured"
                   @click="testRoute(routeItem)"
                 >{{ tr('test') }}</v-btn>
-                <v-btn v-if="canManage" variant="text" size="small" :disabled="pendingRouteId === routeItem.id" @click="openEdit(routeItem)">{{ tr('edit') }}</v-btn>
+                <v-btn
+                  variant="tonal"
+                  size="small"
+                  prepend-icon="mdi-pencil-outline"
+                  class="notification-route-btn"
+                  :disabled="pendingRouteId === routeItem.id"
+                  @click="openEdit(routeItem)"
+                >{{ tr('edit') }}</v-btn>
               </div>
-            </template>
-          </v-list-item>
-        </v-list>
+            </div>
+          </div>
+        </div>
       </v-card>
     </div>
 
     <v-dialog v-model="dialogOpen" max-width="620" persistent :aria-label="dialogTitle">
       <v-card>
-        <v-card-title>{{ dialogTitle }}</v-card-title>
-        <v-card-text>
+        <v-card-title class="d-flex align-center ga-3 pt-4 px-5">
+          <NotificationProviderIcon :provider="draft.provider" :size="26" variant="badge" />
+          <span class="text-truncate">{{ dialogTitle }}</span>
+          <v-spacer />
+          <v-btn icon="mdi-close" variant="text" size="small" :disabled="saving" :aria-label="tr('close')" @click="closeDialog" />
+        </v-card-title>
+        <v-divider />
+        <v-card-text class="pt-4 px-5">
           <v-alert v-if="formError" type="error" variant="tonal" density="compact" class="mb-4">
             {{ formError }}
           </v-alert>
-          <v-text-field v-model="draft.name" :label="tr('routeName')" autocomplete="off" class="mb-2" />
+          <v-text-field v-model="draft.name" :label="tr('routeName')" autocomplete="off" class="mb-3" />
           <v-select
             v-model="draft.provider"
             :label="tr('provider')"
             :items="providerItems"
             :disabled="Boolean(editingId)"
             class="mb-2"
-          />
-          <v-switch v-model="draft.enabled" :label="tr('enableRoute')" color="primary" class="mb-2" />
+          >
+            <template #selection="{ item }">
+              <div class="d-flex align-center ga-2">
+                <NotificationProviderIcon :provider="item.value" :size="18" variant="mark" />
+                <span>{{ item.title }}</span>
+              </div>
+            </template>
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" :title="undefined">
+                <template #prepend>
+                  <NotificationProviderIcon :provider="item.value" :size="20" variant="mark" class="mr-3" />
+                </template>
+                <v-list-item-title>{{ item.title }}</v-list-item-title>
+              </v-list-item>
+            </template>
+          </v-select>
+          <v-switch v-model="draft.enabled" :label="tr('enableRoute')" color="primary" class="mb-3" hide-details />
 
           <template v-if="draft.provider === 'resend'">
             <v-text-field v-model="draft.from" :label="tr('sender')" :hint="tr('senderHint')" persistent-hint class="mb-3" />
@@ -133,15 +186,17 @@
             <v-text-field
               v-model="draft.secret"
               :label="tr('resendKey')"
-              type="password"
+              :type="showSecret ? 'text' : 'password'"
+              :append-inner-icon="showSecret ? 'mdi-eye-off' : 'mdi-eye'"
               autocomplete="new-password"
               :hint="secretHint"
               persistent-hint
+              @click:append-inner="showSecret = !showSecret"
             />
           </template>
 
           <template v-else-if="draft.provider === 'smtp'">
-            <v-row dense>
+            <v-row dense class="mb-1">
               <v-col cols="12" sm="8"><v-text-field v-model="draft.smtp_host" :label="tr('smtpHost')" /></v-col>
               <v-col cols="12" sm="4">
                 <v-select
@@ -153,35 +208,46 @@
                 />
               </v-col>
             </v-row>
-            <v-text-field v-model="draft.smtp_user" :label="tr('smtpUser')" autocomplete="username" />
-            <v-text-field v-model="draft.from" :label="tr('sender')" />
+            <v-text-field v-model="draft.smtp_user" :label="tr('smtpUser')" autocomplete="username" class="mb-3" />
+            <v-text-field v-model="draft.from" :label="tr('sender')" class="mb-3" />
             <v-text-field v-model="draft.to" :label="tr('recipient')" :hint="tr('recipientHint')" persistent-hint class="mb-3" />
             <v-text-field
               v-model="draft.secret"
               :label="tr('smtpPassword')"
-              type="password"
+              :type="showSecret ? 'text' : 'password'"
+              :append-inner-icon="showSecret ? 'mdi-eye-off' : 'mdi-eye'"
               autocomplete="new-password"
               :hint="secretHint"
               persistent-hint
+              @click:append-inner="showSecret = !showSecret"
             />
           </template>
 
           <template v-else>
-            <v-text-field v-model="draft.chat_id" :label="tr('telegramChatId')" class="mb-3" />
+            <v-text-field
+              v-model="draft.chat_id"
+              :label="tr('telegramChatId')"
+              :hint="tr('telegramChatIdHint')"
+              persistent-hint
+              class="mb-3"
+            />
             <v-text-field
               v-model="draft.secret"
               :label="tr('telegramToken')"
-              type="password"
+              :type="showSecret ? 'text' : 'password'"
+              :append-inner-icon="showSecret ? 'mdi-eye-off' : 'mdi-eye'"
               autocomplete="new-password"
               :hint="secretHint"
               persistent-hint
+              @click:append-inner="showSecret = !showSecret"
             />
           </template>
         </v-card-text>
-        <v-card-actions>
+        <v-divider />
+        <v-card-actions class="px-5 py-3">
           <v-spacer />
           <v-btn variant="text" :disabled="saving" @click="closeDialog">{{ tr('close') }}</v-btn>
-          <v-btn color="primary" :loading="saving" @click="saveRoute">{{ tr('save') }}</v-btn>
+          <v-btn color="primary" variant="flat" :loading="saving" @click="saveRoute">{{ tr('save') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -195,6 +261,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
+import NotificationProviderIcon from './NotificationProviderIcon.vue'
 import { notificationRoutesText, type NotificationRoutesMessageKey } from './notificationRoutesLocale'
 
 type Provider = 'smtp' | 'resend' | 'telegram'
@@ -233,10 +300,10 @@ const auth = useAuthStore()
 const canManage = computed(() => ['owner', 'admin'].includes(auth.tenantPerms.role))
 const tr = (key: NotificationRoutesMessageKey) => notificationRoutesText(locale.value, key)
 
-const providers: Array<{ value: Provider; title: string; icon: string; color: string; description: NotificationRoutesMessageKey }> = [
-  { value: 'smtp', title: 'SMTP', icon: 'mdi-email-fast-outline', color: 'blue', description: 'smtpDescription' },
-  { value: 'resend', title: 'Resend', icon: 'mdi-email-sync-outline', color: 'purple', description: 'resendDescription' },
-  { value: 'telegram', title: 'Telegram', icon: 'mdi-send-outline', color: 'cyan', description: 'telegramDescription' },
+const providers: Array<{ value: Provider; title: string; description: NotificationRoutesMessageKey }> = [
+  { value: 'smtp', title: 'SMTP', description: 'smtpDescription' },
+  { value: 'resend', title: 'Resend', description: 'resendDescription' },
+  { value: 'telegram', title: 'Telegram', description: 'telegramDescription' },
 ]
 const providerItems = providers.map(provider => ({ title: provider.title, value: provider.value }))
 
@@ -244,6 +311,7 @@ const routes = ref<NotificationRoute[]>([])
 const loading = ref(false)
 const loadError = ref(false)
 const dialogOpen = ref(false)
+const showSecret = ref(false)
 const editingId = ref('')
 const editingHasSecret = ref(false)
 const originalSMTP = ref<{ host: string; port: number; user: string }>()
@@ -301,9 +369,29 @@ function routeStatus(route: NotificationRoute) {
   return route.enabled ? { label: tr('enabled'), color: 'success' } : { label: tr('disabled'), color: 'warning' }
 }
 
+function routeStatusIcon(route: NotificationRoute) {
+  if (!route.configured) return { icon: 'mdi-alert-circle-outline', color: 'error' }
+  return route.enabled
+    ? { icon: 'mdi-check-circle', color: 'success' }
+    : { icon: 'mdi-pause-circle-outline', color: 'warning' }
+}
+
 function destinationLabel(route: NotificationRoute) {
   if (route.provider === 'telegram') return route.chat_id || tr('unknownDestination')
   return route.to || tr('unknownDestination')
+}
+
+function destinationIcon(route: NotificationRoute) {
+  return route.provider === 'telegram' ? 'mdi-account-group-outline' : 'mdi-email-outline'
+}
+
+function destinationTitle(route: NotificationRoute) {
+  const dest = destinationLabel(route)
+  if (route.provider === 'smtp' && route.smtp_host) {
+    return `${route.smtp_host}:${route.smtp_port || 587} · ${dest}`
+  }
+  if (route.from) return `${route.from} → ${dest}`
+  return dest
 }
 
 const dialogTitle = computed(() => editingId.value ? `${tr('edit')} ${draft.name}` : tr('add'))
@@ -328,6 +416,7 @@ function openCreate(provider: Provider = 'resend') {
   editingHasSecret.value = false
   originalSMTP.value = undefined
   formError.value = ''
+  showSecret.value = false
   replaceDraft(emptyDraft(provider))
   dialogOpen.value = true
 }
@@ -338,6 +427,7 @@ function openEdit(route: NotificationRoute) {
   editingHasSecret.value = route.has_secret
   originalSMTP.value = { host: route.smtp_host || '', port: route.smtp_port || 587, user: route.smtp_user || '' }
   formError.value = ''
+  showSecret.value = false
   replaceDraft({
     name: route.name,
     provider: route.provider,
@@ -357,6 +447,7 @@ function closeDialog() {
   if (saving.value) return
   dialogOpen.value = false
   formError.value = ''
+  showSecret.value = false
 }
 
 function routePayload() {
@@ -455,14 +546,202 @@ defineExpose({
 </script>
 
 <style scoped>
-.notification-route-row :deep(.v-list-item__append) {
-  max-width: 60%;
+.notification-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
 }
 
-@media (max-width: 700px) {
-  .notification-route-row :deep(.v-list-item__append) {
-    max-width: 100%;
-    margin-inline-start: 8px;
+.notification-header__copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.notification-header__cta {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.provider-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.provider-card-identity {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.provider-card-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.provider-add-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.notification-route-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0 2px;
+}
+
+.notification-routes-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.notification-route-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+}
+
+.notification-route-row + .notification-route-row {
+  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
+.notification-route-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.notification-route-icon-slot {
+  width: 40px;
+  flex: 0 0 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.notification-route-info {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.notification-route-title-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.notification-route-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.notification-route-status-chip {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.notification-route-dest {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.notification-route-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.notification-route-switch {
+  flex: 0 0 auto;
+}
+
+.notification-route-switch :deep(.v-selection-control) {
+  min-height: 28px;
+}
+
+.notification-route-switch :deep(.v-switch__track) {
+  margin: 0;
+}
+
+.notification-route-divider {
+  height: 20px;
+  align-self: center;
+}
+
+.notification-route-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.notification-route-btn {
+  white-space: nowrap;
+  letter-spacing: normal;
+}
+
+@media (max-width: 640px) {
+  .notification-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .notification-header__cta {
+    align-self: flex-start;
+  }
+
+  .provider-card-header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .provider-add-btn {
+    align-self: flex-start;
+    margin-left: 52px;
+  }
+
+  .notification-route-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 0;
+  }
+
+  .notification-route-actions {
+    padding-left: 52px;
+    justify-content: space-between;
+    width: 100%;
+  }
+}
+
+@media (max-width: 420px) {
+  .provider-add-btn {
+    margin-left: 0;
+  }
+
+  .notification-route-actions {
+    padding-left: 0;
   }
 }
 </style>

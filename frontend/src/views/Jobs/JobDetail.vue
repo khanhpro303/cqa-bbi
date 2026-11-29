@@ -167,8 +167,9 @@
         <v-col cols="6" sm="3" v-if="job.job_type !== 'chatbot_toggle' && job.job_type !== 'erp_product_cache' && job.job_type !== 'erp_customer_cache'">
           <div class="text-caption text-grey">{{ $t('job_output') }}</div>
           <div class="d-flex flex-wrap ga-1">
-            <v-chip v-for="(o, i) in parsedOutputs" :key="i" size="x-small" variant="tonal" :prepend-icon="o.type === 'telegram' ? 'mdi-send' : 'mdi-email'">
-              {{ o.type === 'telegram' ? 'Telegram' : 'Email' }}
+            <v-chip v-for="(o, i) in parsedOutputs" :key="i" size="x-small" :color="outputBrand(o).color" variant="tonal">
+              <NotificationProviderIcon :provider="outputBrand(o).kind" :size="14" variant="mark" class="mr-1" />
+              {{ outputBrand(o).label }}
             </v-chip>
             <span v-if="!parsedOutputs.length" class="text-body-2 text-grey">—</span>
           </div>
@@ -1252,6 +1253,9 @@ import ExcludeParentsImportModal from '../../components/erp-exclusions/ExcludePa
 import ExcludeParentsManageModal from '../../components/erp-exclusions/ExcludeParentsManageModal.vue'
 import ExcludeCustomersImportModal from '../../components/erp-exclusions/ExcludeCustomersImportModal.vue'
 import ExcludeCustomersManageModal from '../../components/erp-exclusions/ExcludeCustomersManageModal.vue'
+import NotificationProviderIcon from '../../components/settings/NotificationProviderIcon.vue'
+import { useNotificationRoutes } from '../../composables/useNotificationRoutes'
+import { resolveOutputBrand } from '../../utils/notificationProvider'
 
 interface ParentSKURow {
   parent_sku: string
@@ -1281,6 +1285,10 @@ const jobStore = useJobStore()
 const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
 const jobId = computed(() => route.params.jobId as string)
+const { routes: notificationRoutes } = useNotificationRoutes(tenantId)
+function outputBrand(output: { type?: string; route_id?: string }) {
+  return resolveOutputBrand(output, notificationRoutes.value)
+}
 const job = ref<Record<string, any> | null>(null)
 const tenantAIProvider = ref('')
 const tenantAIModel = ref('')

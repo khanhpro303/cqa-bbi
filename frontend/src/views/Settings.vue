@@ -258,7 +258,7 @@ const savingGeneral = ref(false)
 const tabs = [
   { label: 'ai_config', value: 'ai', icon: 'mdi-robot' },
   { label: 'analysis_settings', value: 'analysis', icon: 'mdi-chart-bar' },
-  { label: '', value: 'notifications', icon: 'mdi-send-circle-outline' },
+  { label: '', value: 'notifications', icon: 'mdi-bell-cog-outline' },
   { label: 'general', value: 'general', icon: 'mdi-cog' },
   { label: 'facebook_account', value: 'facebook', icon: 'mdi-facebook' },
 ]

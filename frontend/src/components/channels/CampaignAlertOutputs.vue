@@ -4,8 +4,9 @@
     <NotificationRouteStatus :tenant-id="props.tenantId" :statuses="providerStatuses" :loading="routesLoading" :failed="routeLoadError" @retry="loadRoutes" />
     <v-card v-for="(o, idx) in model" :key="idx" variant="outlined" class="pa-3 mb-2">
       <div class="d-flex align-center mb-2">
-        <v-chip size="x-small" :color="o.type === 'telegram' ? 'blue' : 'orange'" variant="tonal">
-          {{ o.type === 'telegram' ? 'Telegram' : 'Email' }}
+        <v-chip size="x-small" :color="outputBrand(o).color" variant="tonal">
+          <NotificationProviderIcon :provider="outputBrand(o).kind" :size="14" variant="mark" class="mr-1" />
+          {{ outputBrand(o).label }}
         </v-chip>
         <v-spacer />
         <v-btn icon="mdi-close" size="x-small" variant="text" @click="remove(idx)" />
@@ -20,7 +21,27 @@
         hide-details
         :loading="routesLoading"
         @update:model-value="selectRoute(o, $event)"
-      />
+      >
+        <template #selection="{ item }">
+          <div class="d-flex align-center ga-2 text-truncate">
+            <NotificationProviderIcon
+              v-if="item.provider"
+              :provider="item.provider"
+              :size="15"
+              variant="mark"
+            />
+            <span class="text-truncate">{{ item.title }}</span>
+          </div>
+        </template>
+        <template #item="{ props: itemProps, item }">
+          <v-list-item v-bind="itemProps" :title="undefined">
+            <template v-if="item.provider" #prepend>
+              <NotificationProviderIcon :provider="item.provider" :size="18" variant="mark" class="mr-3" />
+            </template>
+            <v-list-item-title>{{ item.title }}</v-list-item-title>
+          </v-list-item>
+        </template>
+      </v-select>
 
       <v-alert v-if="isLegacy(o)" type="info" variant="tonal" density="compact" class="mb-3">
         Đầu ra cũ đang dùng cấu hình riêng đã lưu. Chọn đường gửi để chuyển sang cấu hình dùng chung.
@@ -36,8 +57,10 @@
 
 <script setup lang="ts">
 import { toRef } from 'vue'
+import NotificationProviderIcon from '../settings/NotificationProviderIcon.vue'
 import NotificationRouteStatus from '../settings/NotificationRouteStatus.vue'
 import { routeOptions, useNotificationRoutes, type NotificationRouteOption } from '../../composables/useNotificationRoutes'
+import { resolveOutputBrand } from '../../utils/notificationProvider'
 
 export interface AlertOutput {
   type: string
@@ -70,10 +93,19 @@ function routeType(provider: NotificationRouteOption['provider']) {
   return provider === 'telegram' ? 'telegram' : 'email'
 }
 
+function outputBrand(output: AlertOutput) {
+  return resolveOutputBrand(output, routes.value)
+}
+
 function routeItems(output: AlertOutput) {
   const items = routeOptions(routes.value, output.route_id)
   if (isLegacy(output)) {
-    items.unshift({ title: `Cấu hình riêng cũ · ${output.type === 'telegram' ? 'Telegram' : 'SMTP'}`, value: '__legacy__', props: { disabled: false } })
+    items.unshift({
+      title: `Cấu hình riêng cũ · ${output.type === 'telegram' ? 'Telegram' : 'SMTP'}`,
+      value: '__legacy__',
+      provider: output.type === 'telegram' ? 'telegram' : 'smtp',
+      props: { disabled: false },
+    })
   }
   return items
 }

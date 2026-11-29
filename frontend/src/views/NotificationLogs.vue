@@ -58,6 +58,7 @@
               </td>
               <td>
                 <v-chip size="x-small" :color="channelMeta(log.channel_type).color" variant="tonal">
+                  <NotificationProviderIcon :provider="channelMeta(log.channel_type).kind" :size="14" variant="mark" class="mr-1" />
                   {{ channelMeta(log.channel_type).label }}
                 </v-chip>
               </td>
@@ -108,6 +109,8 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import DeleteLogsDialog from '../components/DeleteLogsDialog.vue'
+import NotificationProviderIcon from '../components/settings/NotificationProviderIcon.vue'
+import { notificationBrandMeta, type NotificationBrandKind } from '../utils/notificationProvider'
 
 interface NotificationLog {
   id: string
@@ -139,18 +142,22 @@ const sourceFilter = ref<'all' | 'job' | 'campaign' | 'handover' | 'ai_failure'>
 // channelMeta maps a stored channel_type to a human label + chip color. The two
 // Zalo variants are deliberately distinct: a job pushes into a GMF group ("zalo"),
 // while a campaign failure alert targets the campaign's Zalo OA group ("zalo_oa").
-function channelMeta(type: string): { label: string; color: string } {
+function channelMeta(type: string): { kind: NotificationBrandKind; label: string; color: string } {
   switch (type) {
     case 'telegram':
-      return { label: 'Telegram', color: 'blue' }
+      return { kind: 'telegram', label: 'Telegram', color: notificationBrandMeta('telegram').color }
+    case 'resend':
+      return { kind: 'resend', label: 'Resend', color: notificationBrandMeta('resend').color }
+    case 'smtp':
+      return { kind: 'smtp', label: 'SMTP', color: notificationBrandMeta('smtp').color }
     case 'email':
-      return { label: 'Email', color: 'teal' }
+      return { kind: 'email', label: 'Email', color: 'teal' }
     case 'zalo':
-      return { label: 'Zalo (nhóm GMF)', color: 'orange' }
+      return { kind: 'zalo', label: 'Zalo (nhóm GMF)', color: 'orange' }
     case 'zalo_oa':
-      return { label: 'Zalo (chiến dịch)', color: 'deep-orange' }
+      return { kind: 'zalo_oa', label: 'Zalo (chiến dịch)', color: 'deep-orange' }
     default:
-      return { label: type, color: 'grey' }
+      return { kind: 'email', label: type, color: 'grey' }
   }
 }
 

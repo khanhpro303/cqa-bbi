@@ -159,4 +159,21 @@ describe('tenant notification route settings', () => {
     expect(api.post).not.toHaveBeenCalled()
     wrapper.unmount()
   })
+
+  it('renders provider brand icons and keeps route info separated from the single-line action controls', async () => {
+    const wrapper = mountSettings()
+    await flushPromises()
+
+    const providerIcons = wrapper.findAll('notification-provider-icon-stub').map(el => el.attributes('provider'))
+    expect(providerIcons).toContain('smtp')
+    expect(providerIcons).toContain('resend')
+    expect(providerIcons).toContain('telegram')
+
+    const resendRow = wrapper.get('[data-testid="notification-route-resend-1"]')
+    expect(resendRow.find('.notification-route-main').exists()).toBe(true)
+    expect(resendRow.find('.notification-route-info .notification-route-status-chip').exists()).toBe(true)
+    expect(resendRow.find('.notification-route-actions .notification-route-switch').exists()).toBe(true)
+    expect(resendRow.findAll('.notification-route-actions .notification-route-btn')).toHaveLength(2)
+    wrapper.unmount()
+  })
 })

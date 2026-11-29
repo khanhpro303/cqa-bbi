@@ -16,8 +16,9 @@
 
     <v-card v-for="(output, idx) in outputs" :key="idx" variant="outlined" class="pa-4 mb-3">
       <div class="d-flex align-center mb-3">
-        <v-chip :color="outputTypeColor(output.type)" variant="tonal" size="small">
-          {{ outputTypeLabel(output.type) }}
+        <v-chip :color="outputBrand(output).color" variant="tonal" size="small">
+          <NotificationProviderIcon :provider="outputBrand(output).kind" :size="15" variant="mark" class="mr-2" />
+          {{ outputBrandLabel(output) }}
         </v-chip>
         <v-chip v-if="testPassed[idx]" color="success" variant="tonal" size="x-small" class="ml-2">
           <v-icon start size="x-small">mdi-check</v-icon>
@@ -35,7 +36,27 @@
         class="mb-2"
         :loading="routesLoading"
         @update:model-value="selectDelivery(output, idx, $event)"
-      />
+      >
+        <template #selection="{ item }">
+          <div class="d-flex align-center ga-2 text-truncate">
+            <NotificationProviderIcon
+              v-if="item.provider"
+              :provider="item.provider"
+              :size="16"
+              variant="mark"
+            />
+            <span class="text-truncate">{{ item.title }}</span>
+          </div>
+        </template>
+        <template #item="{ props: itemProps, item }">
+          <v-list-item v-bind="itemProps" :title="undefined">
+            <template v-if="item.provider" #prepend>
+              <NotificationProviderIcon :provider="item.provider" :size="18" variant="mark" class="mr-3" />
+            </template>
+            <v-list-item-title>{{ item.title }}</v-list-item-title>
+          </v-list-item>
+        </template>
+      </v-select>
 
       <!-- Zalo (nhóm GMF) -->
       <template v-if="output.type === 'zalo'">
@@ -132,8 +153,10 @@ import { ref, watch, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import NotificationProviderIcon from '../settings/NotificationProviderIcon.vue'
 import NotificationRouteStatus from '../settings/NotificationRouteStatus.vue'
 import { routeOptions, useNotificationRoutes, type NotificationRouteOption } from '../../composables/useNotificationRoutes'
+import { resolveOutputBrand } from '../../utils/notificationProvider'
 
 const route = useRoute()
 const { t } = useI18n()
@@ -164,15 +187,15 @@ interface OutputItem {
   custom_template?: string
 }
 
-function outputTypeColor(type: string): string {
-  if (type === 'telegram') return 'blue'
-  if (type === 'zalo') return 'green'
-  return 'orange'
+function outputBrand(output: OutputItem) {
+  return resolveOutputBrand(output, routes.value)
 }
-function outputTypeLabel(type: string): string {
-  if (type === 'telegram') return t('output_telegram')
-  if (type === 'zalo') return 'Zalo (nhóm GMF)'
-  return t('output_email')
+
+function outputBrandLabel(output: OutputItem): string {
+  const brand = outputBrand(output)
+  if (brand.kind === 'telegram') return t('output_telegram')
+  if (brand.kind === 'email') return t('output_email')
+  return brand.label
 }
 
 const templateHelpText = `Biến có thể dùng:
@@ -246,9 +269,14 @@ function routeType(provider: NotificationRouteOption['provider']): string {
 
 function deliveryItems(output: OutputItem) {
   const items = routeOptions(routes.value, output.route_id)
-  items.push({ title: 'Zalo OA · Nhóm GMF', value: '__zalo__', props: { disabled: false } })
+  items.push({ title: 'Zalo OA · Nhóm GMF', value: '__zalo__', provider: 'zalo', props: { disabled: false } })
   if (isLegacyOutput(output)) {
-    items.unshift({ title: `Cấu hình riêng cũ · ${output.type === 'telegram' ? 'Telegram' : 'SMTP'}`, value: '__legacy__', props: { disabled: false } })
+    items.unshift({
+      title: `Cấu hình riêng cũ · ${output.type === 'telegram' ? 'Telegram' : 'SMTP'}`,
+      value: '__legacy__',
+      provider: output.type === 'telegram' ? 'telegram' : 'smtp',
+      props: { disabled: false },
+    })
   }
   return items
 }

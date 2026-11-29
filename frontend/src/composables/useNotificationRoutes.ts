@@ -13,11 +13,19 @@ export interface NotificationRouteOption {
 
 export const notificationProviderLabels = { smtp: 'SMTP', resend: 'Resend', telegram: 'Telegram' }
 
-export function routeOptions(routes: NotificationRouteOption[], selected?: string) {
-  const items = routes.map(route => ({
+export interface NotificationRouteSelectItem {
+  title: string
+  value: string
+  provider?: NotificationRouteProvider | 'zalo'
+  props: { disabled: boolean }
+}
+
+export function routeOptions(routes: NotificationRouteOption[], selected?: string): NotificationRouteSelectItem[] {
+  const items: NotificationRouteSelectItem[] = routes.map(route => ({
     title: `${route.name} · ${notificationProviderLabels[route.provider]}` +
       (!route.configured ? ' · Chưa cấu hình' : !route.enabled ? ' · Đang tắt' : ''),
     value: route.id,
+    provider: route.provider,
     props: { disabled: !route.enabled || !route.configured },
   }))
   if (selected && !items.some(item => item.value === selected)) {
@@ -36,6 +44,7 @@ export function useNotificationRoutes(tenantId: MaybeRef<string>) {
   const providerStatuses = computed(() => (Object.keys(notificationProviderLabels) as NotificationRouteProvider[]).map(provider => {
     const configured = routes.value.filter(route => route.provider === provider && route.configured)
     return {
+      key: provider,
       provider: notificationProviderLabels[provider],
       status: configured.some(route => route.enabled) ? 'Đang bật' : configured.length ? 'Đang tắt' : 'Chưa cấu hình',
     }
