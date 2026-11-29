@@ -1,5 +1,5 @@
-// Package recommend suggests products for upsell and "similar product"
-// advice (phase 1 of the recommender):
+// Package recommend suggests products for upsell, cross-sell and reorder
+// reminders. Phase 1:
 //
 //   - Layer 1.1, nightly: each customer's taste vector is the time-decayed
 //     mean of the product vectors of what they bought over the history
@@ -12,6 +12,19 @@
 //     and outside the caller's product scope; the rest split into an Upsell
 //     stream (same kind, higher price) and an Expand stream (a product group
 //     the customer buys a lot, a line they never bought).
+//
+// Phase 2:
+//
+//   - Layer 1.2, nightly: each customer's repurchase cycle per line (mean
+//     days between order days, quantity per order, due/overdue/lapsed) and
+//     RFM quintile scores.
+//   - Layer 1.3, nightly: a pairwise co-occurrence matrix over order days of
+//     the last months, kept as rules A → B with P(B|A) and lift.
+//   - Layer 2.2, in the chat: a Reminder stream (lines due by the
+//     customer's cycle) and a Cobuy stream (lines bought with the order's).
+//   - Layer 4: a Top list scored w1·basket + w2·vector + w3·urgency +
+//     w4·price (selling price stands in for margin), each item with a
+//     suggested quantity and reason labels.
 //
 // Product vectors come from the Astra product embedding collection the
 // product search already uses, copied locally by the nightly job. Sales
@@ -69,7 +82,45 @@ type Settings struct {
 	// ExcludedGroups are product groups never recommended (promotions,
 	// samples, services, supplies).
 	ExcludedGroups []string `json:"excluded_groups"`
+
+	// Layer 1.2: repurchase cycles. A line needs CycleMinOrders order days
+	// to have a cycle. With r = days since the last order / mean interval,
+	// the line is due soon from r ≥ CycleDueSoonRatio, overdue from r ≥ 1
+	// and lapsed (the customer stopped buying it) from r ≥ CycleLapsedRatio.
+	CycleMinOrders    int     `json:"cycle_min_orders"`
+	CycleDueSoonRatio float64 `json:"cycle_due_soon_ratio"`
+	CycleLapsedRatio  float64 `json:"cycle_lapsed_ratio"`
+	// ReminderIncludeLapsed also lists lapsed lines in the reminder stream.
+	ReminderIncludeLapsed bool `json:"reminder_include_lapsed"`
+
+	// Layer 1.3: basket co-occurrence over the last CobuyMonths. A rule
+	// A → B needs CobuyMinSupport shared order days, P(B|A) ≥
+	// CobuyMinConfidence and lift ≥ CobuyMinLift. Order days with more than
+	// CobuyMaxBasketLines lines (stock-up orders) are skipped.
+	CobuyMonths         int     `json:"cobuy_months"`
+	CobuyMinSupport     int     `json:"cobuy_min_support"`
+	CobuyMinConfidence  float64 `json:"cobuy_min_confidence"`
+	CobuyMinLift        float64 `json:"cobuy_min_lift"`
+	CobuyMaxBasketLines int     `json:"cobuy_max_basket_lines"`
+
+	// Layer 4.1: the combined list. Score = Σ weight·signal / Σ weight.
+	Weights ScoreWeights `json:"weights"`
+	// TopN is how many lines the combined list keeps.
+	TopN int `json:"top_n"`
 }
+
+// ScoreWeights weigh the four signals of the combined list, each in [0, 1]:
+// Basket = P(bought with the order's lines), Vector = taste/basket
+// similarity, Urgency = how due the repurchase cycle is, Price = the line's
+// selling price (higher first; the recommender has no margin data).
+type ScoreWeights struct {
+	Basket  float64 `json:"basket"`
+	Vector  float64 `json:"vector"`
+	Urgency float64 `json:"urgency"`
+	Price   float64 `json:"price"`
+}
+
+func (w ScoreWeights) sum() float64 { return w.Basket + w.Vector + w.Urgency + w.Price }
 
 // DefaultSettings are the values before a tenant changes anything.
 func DefaultSettings() Settings {
@@ -87,8 +138,20 @@ func DefaultSettings() Settings {
 		MaxPerStream:           5,
 		RequireStock:           true,
 		ExcludedGroups:         []string{"KM2603", "Sample", "Dịch Vụ", "Vật Tư", "Bán thành phẩm", "Công cụ dụng cụ"},
+		CycleMinOrders:         3,
+		CycleDueSoonRatio:      0.8,
+		CycleLapsedRatio:       3,
+		CobuyMonths:            6,
+		CobuyMinSupport:        3,
+		CobuyMinConfidence:     0.05,
+		CobuyMinLift:           1.2,
+		CobuyMaxBasketLines:    60,
+		Weights:                ScoreWeights{Basket: 0.35, Vector: 0.25, Urgency: 0.3, Price: 0.1},
+		TopN:                   8,
 	}
 }
+
+func unit(f float64) bool { return f >= 0 && f <= 1 }
 
 // Lambda is the decay rate per day.
 func (s Settings) Lambda() float64 { return math.Ln2 / s.HalfLifeDays }
@@ -118,6 +181,28 @@ func (s Settings) Validate() error {
 		return fmt.Errorf("max_per_stream must be between 1 and 20")
 	case len(s.ExcludedGroups) > 50:
 		return fmt.Errorf("excluded_groups allows at most 50 groups")
+	case s.CycleMinOrders < 2 || s.CycleMinOrders > 50:
+		return fmt.Errorf("cycle_min_orders must be between 2 and 50")
+	case s.CycleDueSoonRatio < 0.1 || s.CycleDueSoonRatio > 1:
+		return fmt.Errorf("cycle_due_soon_ratio must be between 0.1 and 1")
+	case s.CycleLapsedRatio < 1.1 || s.CycleLapsedRatio > 20:
+		return fmt.Errorf("cycle_lapsed_ratio must be between 1.1 and 20")
+	case s.CobuyMonths < 1 || s.CobuyMonths > 24:
+		return fmt.Errorf("cobuy_months must be between 1 and 24")
+	case s.CobuyMinSupport < 1 || s.CobuyMinSupport > 1000:
+		return fmt.Errorf("cobuy_min_support must be between 1 and 1000")
+	case s.CobuyMinConfidence < 0 || s.CobuyMinConfidence > 1:
+		return fmt.Errorf("cobuy_min_confidence must be between 0 and 1")
+	case s.CobuyMinLift < 0 || s.CobuyMinLift > 100:
+		return fmt.Errorf("cobuy_min_lift must be between 0 and 100")
+	case s.CobuyMaxBasketLines < 2 || s.CobuyMaxBasketLines > 300:
+		return fmt.Errorf("cobuy_max_basket_lines must be between 2 and 300")
+	case !unit(s.Weights.Basket) || !unit(s.Weights.Vector) || !unit(s.Weights.Urgency) || !unit(s.Weights.Price):
+		return fmt.Errorf("weights must each be between 0 and 1")
+	case s.Weights.sum() <= 0:
+		return fmt.Errorf("at least one weight must be above 0")
+	case s.TopN < 1 || s.TopN > 20:
+		return fmt.Errorf("top_n must be between 1 and 20")
 	}
 	return nil
 }

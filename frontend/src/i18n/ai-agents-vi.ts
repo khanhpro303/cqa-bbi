@@ -128,7 +128,7 @@ export default {
   ag_tool_help_draft_order_cancel: 'Bot huỷ một đơn đã có khi người đang chat xác nhận. Đơn không bị xoá mà chuyển sang trạng thái huỷ.',
   ag_tool_help_search_knowledge: 'Bot đọc các tài liệu bạn đã đưa vào mục Tài liệu chatbot (chính sách, hướng dẫn, câu hỏi thường gặp) để trả lời đúng theo đó.',
   ag_tool_help_complaint_record: 'Khi khách báo lỗi hoặc phàn nàn, bot ghi lại thành một vụ khiếu nại và báo nhân viên xử lý. Khách nhắc lại chuyện cũ thì bot gộp vào vụ cũ, không tạo vụ mới.',
-  ag_tool_help_recommend_products: 'Bot gợi ý thêm mẫu hợp với khách: mẫu cao cấp hơn cùng loại, mẫu mới trong nhóm hàng khách hay nhập, hoặc mẫu gần giống khi hàng khách hỏi đã hết. Dựa trên lịch sử nhập và giỏ hàng.',
+  ag_tool_help_recommend_products: 'Bot gợi ý thêm mẫu hợp với khách: nhắc dòng đến hạn nhập lại theo chu kỳ của khách, hàng khách khác hay nhập kèm, mẫu cao cấp hơn cùng loại, mẫu mới trong nhóm hàng khách hay nhập, hoặc mẫu gần giống khi hàng đã hết. Có số lượng gợi ý và lý do. Dựa trên lịch sử nhập và giỏ hàng.',
   ag_tool_help_customer_purchase_history: 'Bot xem khách đã nhập những mẫu nào, nhóm hàng nào và lần gần nhất khi nào, để trả lời câu hỏi kiểu "lần trước tôi lấy mẫu gì".',
   ag_section_runtime: 'Chạy trên',
   ag_field_runtime: 'Runtime',

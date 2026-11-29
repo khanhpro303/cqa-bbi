@@ -316,3 +316,106 @@ func fixtureVectors() map[string][]float32 {
 		"E1": {0, 1, 0}, "F1": {0.1, 0.95, 0}, "A1_DK": {1, 0, 0},
 	}
 }
+
+func TestRefreshCyclesAndCobuyMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	ctx := context.Background()
+	tenant := pkg.NewUUID()
+	t.Cleanup(func() {
+		for _, m := range append([]any{&models.CachedProduct{}, &models.RecSKUVector{}, &models.CustomerPurchase{}, &models.CustomerTasteProfile{}, &models.AppSetting{}}, runModels...) {
+			db.DB.Where("tenant_id = ?", tenant).Delete(m)
+		}
+	})
+	nowTS := time.Now()
+	for _, r := range fixtureRows() {
+		r.ID, r.TenantID, r.CreatedAt, r.UpdatedAt = pkg.NewUUID(), tenant, nowTS, nowTS
+		if err := db.DB.Create(&r).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var hist fakeHistory
+	add := func(code string, n, gap, last int, skus ...string) {
+		for i := range n {
+			for _, sku := range skus {
+				hist = append(hist, Purchase{CustomerCode: code, OrderRef: fmt.Sprintf("%s-%d", code, i), OrderDate: nowTS.AddDate(0, 0, -(last + i*gap)), SKU: sku, Quantity: 4, Amount: 1e6})
+			}
+		}
+	}
+	add("KH1", 4, 14, 16, "A1", "E1") // A with E: 4 baskets, overdue cycle
+	add("KH2", 3, 20, 5, "A2", "E1")
+	add("KH3", 3, 30, 10, "A1")
+	add("KH4", 3, 30, 10, "F1")
+	vectors := fixtureVectors()
+	runner := &Runner{
+		History: hist,
+		Vectors: func(string) VectorFetcher {
+			return func(_ context.Context, fn func(engine.ProductVector) error) error {
+				for ma, v := range vectors {
+					if err := fn(engine.ProductVector{MA: ma, LabelHash: "h", Vector: v}); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+		},
+		Now:       time.Now,
+		AllowList: func() string { return tenant + ":bbi" },
+	}
+	if err := SaveSalesTenant(tenant, "bbi", []string{"bbi"}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := runner.Refresh(ctx, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 13 baskets: A in 10, E in 7, A+E in 7 → lift 7·13/70 = 1.3 both ways.
+	if st.Baskets != 13 || st.CobuyRules != 2 || st.Cycles != 6 {
+		t.Fatalf("status = %+v", st)
+	}
+	assoc, err := LoadAssoc(ctx, db.DB, tenant)
+	if err != nil || assoc == nil {
+		t.Fatalf("assoc %v err %v", assoc, err)
+	}
+	rules := assoc.Pairs["Fullface A"]
+	if len(rules) != 1 || rules[0].Line != "Half E" || rules[0].Confidence != 0.7 || rules[0].AvgQty != 4 {
+		t.Errorf("rules of Fullface A = %+v", rules)
+	}
+	if la := assoc.Lines["Half E"]; la.Baskets != 7 || la.Customers != 2 || la.MedianQty != 4 {
+		t.Errorf("line stats Half E = %+v", la)
+	}
+	var cyc []models.CustomerRepurchase
+	db.DB.Where("tenant_id = ? AND customer_code = ?", tenant, "KH1").Order("line_key").Find(&cyc)
+	if len(cyc) != 2 || cyc[0].LineKey != "Fullface A" || cyc[0].IntervalDays != 14 || cyc[0].Status != CycleOverdue || cyc[0].AvgQty != 4 {
+		t.Errorf("KH1 cycles = %+v", cyc)
+	}
+	var prof models.CustomerTasteProfile
+	db.DB.Where("tenant_id = ? AND customer_code = ?", tenant, "KH1").First(&prof)
+	if prof.RFM == "" || prof.RFMSegment == "" || prof.Frequency != 4 {
+		t.Errorf("KH1 RFM = %q %q f=%d", prof.RFM, prof.RFMSegment, prof.Frequency)
+	}
+
+	// Reruns keep the current and previous run's rows; the cache follows.
+	for range 2 {
+		if _, err := runner.Refresh(ctx, tenant); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var n int64
+	db.DB.Model(&models.RecCobuy{}).Where("tenant_id = ?", tenant).Count(&n)
+	if n != 4 {
+		t.Errorf("stored rules after reruns = %d, want 2 runs × 2", n)
+	}
+	again, _ := LoadAssoc(ctx, db.DB, tenant)
+	active, _ := LoadActiveRun(ctx, db.DB, tenant)
+	if again == nil || again.RunID != active.RunID || again.RunID == assoc.RunID {
+		t.Errorf("assoc cache run %v, active %s", again, active.RunID)
+	}
+
+	// Unlinking hides everything at once.
+	if err := SaveSalesTenant(tenant, "", []string{"bbi"}); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := LoadAssoc(ctx, db.DB, tenant); a != nil {
+		t.Errorf("assoc after unlink = %+v", a)
+	}
+}

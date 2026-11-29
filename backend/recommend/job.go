@@ -29,16 +29,21 @@ const runTimeout = 28 * time.Minute
 
 // Status is the outcome of the last refresh, shown on the page.
 type Status struct {
-	StartedAt    time.Time `json:"started_at"`
-	FinishedAt   time.Time `json:"finished_at"`
-	OK           bool      `json:"ok"`
-	Error        string    `json:"error,omitempty"`
-	Warnings     []string  `json:"warnings,omitempty"`
-	SKUVectors   int       `json:"sku_vectors"`
-	Purchases    int       `json:"purchases"`
-	Profiles     int       `json:"profiles"`
-	Lifecycles   int       `json:"lifecycles"`
-	HistorySince string    `json:"history_since"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at"`
+	OK         bool      `json:"ok"`
+	Error      string    `json:"error,omitempty"`
+	Warnings   []string  `json:"warnings,omitempty"`
+	SKUVectors int       `json:"sku_vectors"`
+	Purchases  int       `json:"purchases"`
+	Profiles   int       `json:"profiles"`
+	Lifecycles int       `json:"lifecycles"`
+	// Cycles, CobuyRules and Baskets are the sizes of layers 1.2 and 1.3.
+	Cycles         int    `json:"cycles"`
+	CobuyRules     int    `json:"cobuy_rules"`
+	Baskets        int    `json:"baskets"`
+	SkippedBaskets int    `json:"skipped_baskets,omitempty"`
+	HistorySince   string `json:"history_since"`
 	// SalesTenant is the sales-warehouse tenant_code the history came
 	// from, "" when the tenant is not linked.
 	SalesTenant string `json:"sales_tenant,omitempty"`
@@ -246,10 +251,17 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 		}
 	}
 	st.Purchases = run.Rows
-	profiles, err := BuildProfiles(ctx, db.DB, tenantID, run.RunID, s, now)
+	built, err := BuildModels(ctx, db.DB, tenantID, run.RunID, s, now)
 	if err != nil {
 		dropStaged(tenantID, run.RunID)
 		return fail("tính vector khẩu vị", err)
+	}
+	profiles := built.Profiles
+	if run.RunID != "" {
+		if err := StageModels(ctx, db.DB, built); err != nil {
+			dropStaged(tenantID, run.RunID)
+			return fail("lưu chu kỳ nhập và ma trận mua kèm", err)
+		}
 	}
 	if !hold.db.Held(ctx) {
 		dropStaged(tenantID, run.RunID)
@@ -268,11 +280,15 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 		log.Printf("[recommend] tenant=%s commit reported %v but run %s is active: treating as published", tenantID, err, run.RunID)
 	}
 	st.Profiles = len(profiles)
+	st.Cycles, st.CobuyRules, st.Baskets, st.SkippedBaskets = len(built.Cycles), len(built.Cobuy), built.Baskets, built.SkippedBaskets
+	if built.SkippedBaskets > 0 {
+		st.Warnings = append(st.Warnings, fmt.Sprintf("Bỏ qua %d ngày nhập có hơn %d dòng khi tính ma trận mua kèm (đơn gom hàng).", built.SkippedBaskets, s.CobuyMaxBasketLines))
+	}
 	InvalidateCatalog(tenantID)
 	st.OK = true
 	st.FinishedAt = rn.Now()
 	saveStatus(db.DB, tenantID, st)
-	log.Printf("[recommend] refresh tenant=%s vectors=%d purchases=%d profiles=%d", tenantID, st.SKUVectors, st.Purchases, st.Profiles)
+	log.Printf("[recommend] refresh tenant=%s vectors=%d purchases=%d profiles=%d cycles=%d cobuy=%d", tenantID, st.SKUVectors, st.Purchases, st.Profiles, st.Cycles, st.CobuyRules)
 	return st, nil
 }
 
@@ -289,6 +305,7 @@ func dropStaged(tenantID, runID string) {
 		return
 	}
 	purgeRuns(ctx, db.DB, tenantID, "run_id = ?", runID)
+	purgeModels(ctx, db.DB, tenantID, "run_id = ?", runID)
 }
 
 // Run is the Jobs page entry point.
@@ -300,7 +317,7 @@ func (rn *Runner) Run(ctx context.Context, job models.Job) (*models.JobRun, erro
 	}
 	st, err := rn.Refresh(ctx, job.TenantID)
 	status := "success"
-	msg := fmt.Sprintf("Gợi ý sản phẩm: %d vector SKU, %d dòng lịch sử, %d khách có vector khẩu vị", st.SKUVectors, st.Purchases, st.Profiles)
+	msg := fmt.Sprintf("Gợi ý sản phẩm: %d vector SKU, %d dòng lịch sử, %d khách có vector khẩu vị, %d chu kỳ nhập, %d luật mua kèm", st.SKUVectors, st.Purchases, st.Profiles, st.Cycles, st.CobuyRules)
 	updates := map[string]interface{}{}
 	if err != nil {
 		status = "error"
@@ -346,6 +363,8 @@ type Counts struct {
 	Purchases   int64 `json:"purchases"`
 	Customers   int64 `json:"customers"`
 	Profiles    int64 `json:"profiles"`
+	Cycles      int64 `json:"cycles"`
+	CobuyRules  int64 `json:"cobuy_rules"`
 }
 
 // LoadCounts reads how much data the recommender has.
@@ -360,6 +379,8 @@ func LoadCounts(ctx context.Context, tenantID string) Counts {
 	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.Purchases)
 	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Distinct("customer_code").Count(&c.Customers)
 	db.DB.WithContext(ctx).Model(&models.CustomerTasteProfile{}).Where("tenant_id = ?", tenantID).Count(&c.Profiles)
+	db.DB.WithContext(ctx).Model(&models.CustomerRepurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.Cycles)
+	db.DB.WithContext(ctx).Model(&models.RecCobuy{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.CobuyRules)
 	if cat, err := LoadCatalog(ctx, tenantID, LoadSettings(tenantID).ExcludedGroups); err == nil {
 		c.Lines, c.VectorLines = len(cat.Lines), cat.VectorLines()
 	}

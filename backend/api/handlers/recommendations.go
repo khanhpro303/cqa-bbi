@@ -135,7 +135,7 @@ func ListRecommendCustomers(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	q := strings.TrimSpace(c.Query("q"))
 	var rows []models.CustomerTasteProfile
-	query := db.DB.WithContext(c.Request.Context()).Select("customer_code, orders, lines, last_order_at").Where("tenant_id = ?", tenantID)
+	query := db.DB.WithContext(c.Request.Context()).Select("customer_code, orders, lines, last_order_at, rfm, rfm_segment").Where("tenant_id = ?", tenantID)
 	if q != "" {
 		query = query.Where("customer_code LIKE ? ESCAPE '!'", "%"+escapeLike(strings.ToUpper(q))+"%")
 	}
@@ -143,10 +143,15 @@ func ListRecommendCustomers(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_failed"})
 		return
 	}
-	names := cachedCustomerNames(c.Request.Context(), tenantID, rows)
+	codes := make([]string, 0, len(rows))
+	for _, r := range rows {
+		codes = append(codes, r.CustomerCode)
+	}
+	names := cachedCustomerNames(c.Request.Context(), tenantID, codes)
 	out := make([]gin.H, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, gin.H{"customer_code": r.CustomerCode, "name": names[strings.ToUpper(r.CustomerCode)], "orders": r.Orders, "lines": r.Lines, "last_order_at": r.LastOrderAt})
+		out = append(out, gin.H{"customer_code": r.CustomerCode, "name": names[strings.ToUpper(r.CustomerCode)], "orders": r.Orders, "lines": r.Lines, "last_order_at": r.LastOrderAt,
+			"rfm": r.RFM, "rfm_segment": r.RFMSegment})
 	}
 	c.JSON(http.StatusOK, gin.H{"customers": out})
 }
@@ -265,23 +270,22 @@ func escapeLike(s string) string {
 	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(s)
 }
 
-// cachedCustomerNames looks the profiles' customer names up in one query
-// (customer labels are "CODE" or "CODE - Name").
-func cachedCustomerNames(ctx context.Context, tenantID string, rows []models.CustomerTasteProfile) map[string]string {
+// cachedCustomerNames looks the customers' names up in one query (customer
+// labels are "CODE" or "CODE - Name").
+func cachedCustomerNames(ctx context.Context, tenantID string, codes []string) map[string]string {
 	out := map[string]string{}
-	if len(rows) == 0 {
+	codes = uniqueStrings(codes)
+	if len(codes) == 0 {
 		return out
 	}
-	codes := make([]string, 0, len(rows))
 	q := db.DB.WithContext(ctx).Where("tenant_id = ?", tenantID)
 	cond := db.DB.Where("1 = 0")
-	for _, r := range rows {
-		codes = append(codes, r.CustomerCode)
-		cond = cond.Or("ma LIKE ? ESCAPE '!'", escapeLike(r.CustomerCode)+" - %")
+	for _, code := range codes {
+		cond = cond.Or("ma LIKE ? ESCAPE '!'", escapeLike(code)+" - %")
 	}
 	cond = cond.Or("ma IN ?", codes)
 	var found []models.CachedCustomer
-	if err := q.Where(cond).Limit(len(rows) * 5).Find(&found).Error; err != nil {
+	if err := q.Where(cond).Limit(len(codes) * 5).Find(&found).Error; err != nil {
 		return out
 	}
 	for _, f := range found {
@@ -291,4 +295,97 @@ func cachedCustomerNames(ctx context.Context, tenantID string, rows []models.Cus
 		}
 	}
 	return out
+}
+
+func uniqueStrings(in []string) []string {
+	seen := map[string]bool{}
+	out := in[:0:0]
+	for _, v := range in {
+		if v != "" && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// recommendRowLimit caps the page's cycle and rule tables.
+const recommendRowLimit = 200
+
+// ListRepurchaseCycles lists the customers' repurchase cycles (layer 1.2) of
+// the run in use, most urgent first. status: due (due soon or overdue),
+// due_soon, overdue, lapsed, not_due or empty for all; q matches the
+// customer code or the line.
+func ListRepurchaseCycles(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
+	ctx := c.Request.Context()
+	base := db.DB.WithContext(ctx).Model(&models.CustomerRepurchase{}).Where("tenant_id = ? AND run_id = "+recommend.ActiveRunSQL, tenantID, tenantID)
+	var counts []struct {
+		Status string
+		N      int64
+	}
+	if err := base.Session(&gorm.Session{}).Select("status, COUNT(*) AS n").Group("status").Scan(&counts).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_failed"})
+		return
+	}
+	query := base.Session(&gorm.Session{})
+	switch status := c.Query("status"); status {
+	case "":
+	case "due":
+		query = query.Where("status IN ?", []string{recommend.CycleDueSoon, recommend.CycleOverdue})
+	case recommend.CycleDueSoon, recommend.CycleOverdue, recommend.CycleLapsed, recommend.CycleNotDue:
+		query = query.Where("status = ?", status)
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_status"})
+		return
+	}
+	if q := strings.TrimSpace(c.Query("q")); q != "" {
+		like := "%" + escapeLike(q) + "%"
+		query = query.Where("(customer_code LIKE ? ESCAPE '!' OR line_key LIKE ? ESCAPE '!')", "%"+escapeLike(strings.ToUpper(q))+"%", like)
+	}
+	var rows []models.CustomerRepurchase
+	if err := query.Order("urgency DESC, next_due_at ASC, id ASC").Limit(recommendRowLimit).Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_failed"})
+		return
+	}
+	codes := make([]string, 0, len(rows))
+	for _, r := range rows {
+		codes = append(codes, r.CustomerCode)
+	}
+	names := cachedCustomerNames(ctx, tenantID, codes)
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, gin.H{"customer_code": r.CustomerCode, "name": names[strings.ToUpper(r.CustomerCode)], "line": r.LineKey, "orders": r.OrderDays,
+			"interval_days": r.IntervalDays, "variation": r.Variation, "avg_qty": r.AvgQty, "last_order_at": r.LastOrderAt, "next_due_at": r.NextDueAt,
+			"status": r.Status, "urgency": r.Urgency})
+	}
+	byStatus := gin.H{}
+	for _, ct := range counts {
+		byStatus[ct.Status] = ct.N
+	}
+	c.JSON(http.StatusOK, gin.H{"cycles": out, "counts": byStatus, "limit": recommendRowLimit})
+}
+
+// ListCobuyRules lists the "bought together" rules (layer 1.3) of the run in
+// use; q matches either line.
+func ListCobuyRules(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
+	query := db.DB.WithContext(c.Request.Context()).Where("tenant_id = ? AND run_id = "+recommend.ActiveRunSQL, tenantID, tenantID)
+	if q := strings.TrimSpace(c.Query("q")); q != "" {
+		like := "%" + escapeLike(q) + "%"
+		query = query.Where("(line_a LIKE ? ESCAPE '!' OR line_b LIKE ? ESCAPE '!')", like, like)
+	}
+	order := "pair_baskets DESC, confidence DESC, id ASC"
+	switch c.Query("sort") {
+	case "confidence":
+		order = "confidence DESC, pair_baskets DESC, id ASC"
+	case "lift":
+		order = "lift DESC, pair_baskets DESC, id ASC"
+	}
+	var rows []models.RecCobuy
+	if err := query.Order(order).Limit(recommendRowLimit).Find(&rows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"rules": rows, "limit": recommendRowLimit})
 }

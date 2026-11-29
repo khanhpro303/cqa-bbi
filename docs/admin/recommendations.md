@@ -1,6 +1,6 @@
-# Gợi ý sản phẩm (upsell, mở rộng mã, tương tự)
+# Gợi ý sản phẩm (tổng hợp, nhắc nhập lại, mua kèm, upsell, mở rộng mã, tương tự)
 
-Giai đoạn 1 của bộ gợi ý: tầng 1.1 (vector khẩu vị theo thời gian), tầng 2.1 (query vector động) và tầng 3 (lọc quy tắc, chia luồng). Code ở `backend/recommend`, trang `/:tenant/recommendations`.
+Bộ gợi ý 4 tầng. Giai đoạn 1: tầng 1.1 (vector khẩu vị theo thời gian), 2.1 (query vector động) và 3 (lọc quy tắc, chia luồng). Giai đoạn 2: tầng 1.2 (chu kỳ nhập lại và RFM), 1.3 (ma trận mua kèm), 2.2 (nhắc nhập lại và mua kèm lúc chat), 4.1 (điểm tổng hợp) và 4.2 (số lượng gợi ý và lý do). Code ở `backend/recommend`, trang `/:tenant/recommendations`.
 
 ## Dữ liệu (job đêm, tầng 1.1)
 
@@ -12,10 +12,14 @@ Job loại `product_recommendations` (bật ở trang Gợi ý sản phẩm, m�
 2. **Lịch sử bán hàng**: đọc (read-only, giới hạn 300 giây) `cloudify.cloudify_sale_details` trong DB `bbi` qua `POSTGRES_URL`, chỉ `model_goc = 'sale.document'`, `so_luong_ban > 0`, `don_gia > 0`, trong N tháng (mặc định 24). Mã khách = phần trước " - " của `ma_khach_hang`. Trả hàng chưa tính (khoảng 4% doanh số).
    Mỗi lần chạy ghi một bản mới (`run_id`) mà bot chưa thấy; chỉ khi tính xong mọi vector khẩu vị mới chuyển sang bản mới trong một transaction (con trỏ `recommend_active_run` trong app_settings, vector khẩu vị cũng mang `run_id`). Bản trước được giữ thêm một lần chạy cho các lượt đọc đang dở, bản cũ hơn bị xoá. Bot đọc lịch sử bằng một câu SQL kèm con trỏ nên không đọc phải bản đang bị xoá. Mỗi tenant chỉ một lần làm mới tại một thời điểm, kể cả khi chạy nhiều máy chủ (khoá MySQL `GET_LOCK`). Lần chạy lỗi, trả 0 dòng, hoặc ít hơn một nửa lần trước (khi không rút ngắn số tháng) thì giữ nguyên dữ liệu cũ và báo lỗi trên trang.
 3. **Vector khẩu vị**: với mỗi khách, trung bình có trọng số các vector dòng đã nhập, trọng số mỗi (dòng, ngày) là `e^(-λ·Δt) · ln(1 + số lượng)`, `λ = ln 2 / chu kỳ bán rã`. Nhóm hàng nhập nhiều nhất cũng được lưu. Bảng `customer_taste_profiles`.
+4. **Chu kỳ nhập lại (tầng 1.2)**: với mỗi (khách, dòng) có ít nhất 3 ngày nhập (số lượng ròng dương theo ngày lịch Việt Nam): chu kỳ = (ngày cuối − ngày đầu) / (số lần − 1), số lượng trung bình mỗi lần, độ đều (hệ số biến thiên khoảng cách), ngày đến hạn = lần cuối + chu kỳ. Với r = số ngày từ lần cuối / chu kỳ: *chưa đến hạn* khi r < 0.8, *sắp đến hạn* khi r ≥ 0.8, *quá hạn* khi r ≥ 1, *đã ngừng nhập* khi r ≥ 3 (các ngưỡng chỉnh ở trang). Bảng `customer_repurchase_cycles`. **RFM**: số ngày từ lần nhập cuối, số ngày nhập và doanh số 12 tháng, chấm 1–5 theo ngũ phân vị giữa các khách của tenant (ví dụ `R4F5M3`) và tên nhóm (Khách VIP, Khách trung thành, Khách mới / ít nhập, Có nguy cơ rời bỏ, Lâu không nhập, Cần chăm sóc), lưu cùng vector khẩu vị.
+5. **Ma trận mua kèm (tầng 1.3)**: một giỏ = các dòng một khách nhập trong cùng một ngày, trong 6 tháng gần nhất; giỏ hơn 60 dòng (đơn gom hàng) bị bỏ. Đếm số giỏ có A, có B, có cả hai; luật A → B giữ khi có ít nhất 3 giỏ chung, P(B|A) ≥ 5% và lift = P(B|A) / P(B) ≥ 1.2; mỗi dòng A giữ 20 luật có P(B|A) cao nhất, kèm số lượng B trung bình khi mua kèm. Bảng `rec_cobuy`. Bảng `rec_line_stats` giữ số giỏ, số khách, số lượng trung bình và trung vị mỗi lần của từng dòng trên toàn bộ khách (dùng gợi ý số lượng cho khách chưa nhập dòng đó).
+
+Chu kỳ, luật mua kèm và thống kê dòng được tính từ cùng bản lịch sử, ghi dưới `run_id` của bản đó và chỉ hiện khi con trỏ chuyển sang bản mới (cùng lúc với vector khẩu vị); bản cũ bị xoá theo cùng quy tắc với lịch sử.
 
 Mã `_DK` được gom về dòng thật. Nhóm hàng trong "Nhóm hàng không bao giờ gợi ý" (mặc định KM2603, Sample, Dịch Vụ, Vật Tư, Bán thành phẩm, Công cụ dụng cụ) không thành dòng gợi ý và không tính vào khẩu vị.
 
-## Lúc chat (tầng 2.1 và 3)
+## Lúc chat (tầng 2.1 đến 4.2)
 
 MCP tool `recommend_products` (gán cho trợ lý ở Agents AI; bot một prompt cũ có sẵn mọi tool):
 
@@ -25,17 +29,23 @@ MCP tool `recommend_products` (gán cho trợ lý ở Agents AI; bot một promp
 - **Upsell**: so với mốc (sản phẩm đang bàn, hoặc 3 dòng khách nhập nhiều nhất), cosine ≥ 0.85, cùng nhóm hàng (tuỳ chọn), giá bán thấp nhất cao hơn ít nhất 5%, hoặc là mẫu "Mới" không rẻ hơn. Xếp theo query.
 - **Mở rộng mã**: trong top ứng viên, thuộc các nhóm hàng khách nhập nhiều nhất, khách chưa từng nhập, giá nằm trong khoảng giá khách hay nhập ở nhóm đó ± 30%.
 - **Tương tự**: phần còn lại của top ứng viên.
+- **Nhắc nhập lại (tầng 2.2)**: chu kỳ của khách tính ngay từ lịch sử (theo phạm vi sản phẩm của người hỏi), các dòng *sắp đến hạn* hoặc *quá hạn* (tuỳ chọn cả *đã ngừng nhập*), gấp nhất trước. Luồng này không áp dụng quy tắc "vừa nhập trong N ngày" (chu kỳ đã quyết định), các lọc cứng khác vẫn áp dụng.
+- **Mua kèm (tầng 2.2)**: luật A → B của các sản phẩm đang bàn; nếu chưa có sản phẩm nào thì dùng 3 dòng khách nhập nhiều nhất làm mốc và chỉ lấy dòng khách chưa từng nhập. Nhiều mốc cùng chỉ vào B thì điểm = 1 − Π(1 − P(B|A)).
+- **Danh sách tổng hợp `top` (tầng 4.1)**: mọi dòng có ít nhất một tín hiệu (trong top ứng viên tương đồng, có chu kỳ đang tới hạn, có luật mua kèm, hoặc là upsell) được chấm `Điểm = (w1·Mua kèm + w2·Tương đồng + w3·Đến hạn + w4·Giá bán) / (w1 + w2 + w3 + w4)`, mỗi tín hiệu trong [0, 1]: Mua kèm = điểm ở trên; Tương đồng = cosine với query chuẩn hoá trong danh sách ứng viên (cao nhất = 1, thấp nhất = 0); Đến hạn = 0 khi mới qua nửa chu kỳ, tăng dần tới 1 ở ngày đến hạn, giữ 1 khi quá hạn, 0.2 khi đã ngừng; Giá bán = log giá chuẩn hoá trong các dòng được chấm (thay biên lợi nhuận theo quyết định của người dùng). Mặc định w = 0.35 / 0.25 / 0.3 / 0.1, giữ 8 dòng.
+- **Số lượng gợi ý và lý do (tầng 4.2)**: `suggested_qty` = trung bình 5 lần nhập gần nhất của khách cho dòng đó; khách chưa nhập thì số lượng trung bình khi mua kèm với sản phẩm đang bàn; không có thì trung vị mỗi lần nhập của các khách khác (`qty_basis` cho biết nguồn). Mỗi dòng có `labels` (Đến hạn nhập lại, Quá hạn nhập lại, Đã ngừng nhập, Nhập định kỳ, Hay mua kèm, Cao cấp hơn, Mẫu mới, Mở rộng nhóm hàng, Hợp khẩu vị) và `reason` bằng lời.
+
+Một dòng chỉ xuất hiện ở một luồng (thứ tự: nhắc nhập lại, mua kèm, upsell, mở rộng mã, tương tự); `top` là bảng xếp hạng chung nên có thể trùng các luồng. `goal` nhận `all`, `top`, `reminder`, `cobuy`, `upsell`, `expand`, `similar`. Điểm từng tín hiệu chỉ hiện ở ô thử trên trang, bot chỉ thấy điểm tổng.
 
 Lịch sử chỉ được đọc khi nhóm quyền của người hỏi bật "Đơn hàng" (cả bot khách và bot nội bộ); không có quyền này thì `recommend_products` chỉ dựa vào sản phẩm đang bàn. Khách tự hỏi chỉ đọc lịch sử của mã KH của mình; nhân viên tra hộ theo phạm vi quyền "Đơn hàng" như `lookup_order`. Giá, mã cha, nhóm, vector, cờ "mẫu mới" và tồn của một dòng chỉ tính từ các biến thể nằm trong phạm vi "Sản phẩm" của người hỏi; mã hoặc tên sản phẩm ngoài phạm vi được coi như không tồn tại; nhóm hàng mạnh của khách cũng tính lại theo phạm vi; sản phẩm đang bàn ngoài phạm vi không thành mốc gợi ý. Tồn của dòng gồm cả tồn của mã `_DK`. Khách không thấy số tồn. "Vừa nhập trong N ngày" tính theo ngày lịch ở Việt Nam.
 
-MCP tool `customer_purchase_history` tóm tắt 12 tháng (tối đa 24): số ngày nhập, nhóm hàng và dòng nhập nhiều, vài đơn gần đây. Doanh số chỉ hiện cho nhân viên.
+MCP tool `customer_purchase_history` tóm tắt 12 tháng (tối đa 24): số ngày nhập, nhóm hàng và dòng nhập nhiều, vài đơn gần đây, và `repurchase_cycles` (10 chu kỳ gấp nhất). Doanh số và `customer_segment` (RFM) chỉ hiện cho nhân viên.
 
-Cách bot dùng hai tool (khi nào gợi ý, nói thế nào) là mô tả tool, sửa ở AI Engine: "Gợi ý sản phẩm (upsell, mở rộng mã, tương tự)" và "Lịch sử nhập hàng của khách". Sau khi deploy cần làm mới danh sách MCP Tools trong các flow Langflow nếu còn dùng bot một prompt.
+Cách bot dùng hai tool (khi nào gợi ý, nói thế nào) là mô tả tool, sửa ở AI Engine: "Gợi ý sản phẩm (tổng hợp, nhắc nhập lại, mua kèm, upsell)" và "Lịch sử nhập hàng của khách". Tenant đã sửa mô tả này trước giai đoạn 2 vẫn giữ bản đã sửa: bấm khôi phục mặc định hoặc tự thêm các nhóm `top`, `reminder`, `cobuy` để bot biết dùng. Sau khi deploy cần làm mới danh sách MCP Tools trong các flow Langflow nếu còn dùng bot một prompt.
 
 ## Trang Gợi ý sản phẩm
 
-Quyền `ai_agents` (xem/sửa). Ô thử và danh sách khách chỉ dành cho chủ sở hữu và quản trị (đọc được lịch sử mọi khách). Mã tenant DB bán hàng chỉ chủ sở hữu sửa. Nút làm mới trả lỗi 409 nếu đang có lần chạy khác; trang chỉ tải lại trạng thái trong lúc chờ nên không mất thông số đang sửa. Trang có: trạng thái và số liệu, lịch chạy đêm, nút làm mới ngay, các thông số trên, và ô thử chạy như nhân viên (thấy điểm tương đồng, số dòng bị loại theo từng lý do).
+Quyền `ai_agents` (xem/sửa). Ô thử và danh sách khách chỉ dành cho chủ sở hữu và quản trị (đọc được lịch sử mọi khách). Mã tenant DB bán hàng chỉ chủ sở hữu sửa. Nút làm mới trả lỗi 409 nếu đang có lần chạy khác; trang chỉ tải lại trạng thái trong lúc chờ nên không mất thông số đang sửa. Trang có: trạng thái và số liệu, lịch chạy đêm, nút làm mới ngay, các thông số trên (gồm ngưỡng chu kỳ, ngưỡng mua kèm, 4 trọng số và số dòng tổng hợp), bảng **Chu kỳ nhập lại của khách** (lọc Cần nhắc / Quá hạn / Sắp đến hạn / Đã ngừng / Chưa đến hạn, tìm theo mã KH hoặc dòng, tối đa 200 dòng), bảng **Ma trận mua kèm** (tìm theo dòng, xếp theo số giỏ chung, P(B|A) hoặc lift), và ô thử chạy như nhân viên (danh sách tổng hợp với điểm từng tín hiệu, các luồng, chu kỳ và RFM của khách, số dòng bị loại theo từng lý do). Hai bảng chỉ dành cho chủ sở hữu và quản trị.
 
-## Chưa làm (giai đoạn sau)
+## Chưa làm
 
-Tầng 1.2 (chu kỳ nhập lại), 1.3 (mua kèm), 4 (chấm điểm tổng hợp, gợi ý số lượng). Upsell theo biên lợi nhuận: dữ liệu `lai_gop` theo dòng còn nhiễu, người dùng chọn so theo giá bán.
+Chủ động nhắn khách khi đến hạn (job gửi tin): bảng chu kỳ đã sẵn, cần quyết định kênh và tần suất. Upsell và điểm theo biên lợi nhuận: dữ liệu `lai_gop` theo dòng còn nhiễu, người dùng chọn so theo giá bán. FP-Growth cho tập nhiều hơn 2 dòng: hiện chỉ dùng cặp (A → B), đủ cho gợi ý mua kèm.
