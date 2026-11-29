@@ -11,6 +11,7 @@ import { PRODUCT_GROUPING_REQUEST_TIMEOUT_MS } from '../utils/product-grouping-r
 const mocks = vi.hoisted(() => ({ auth: { tenantPerms: { role: 'admin', permissions: { jobs: 'rwd' } }, canEdit: vi.fn(() => true), canView: vi.fn((_resource: string) => true) }, jobs: { jobs: [] as any[], fetchJobs: vi.fn(), deleteJob: vi.fn() }, get: vi.fn(), post: vi.fn(), put: vi.fn(), route: { params: { tenantId: 'tenant-a' } } }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => mocks.auth }))
 vi.mock('../stores/jobs', () => ({ useJobStore: () => mocks.jobs }))
+vi.mock('../stores/channels', () => ({ useChannelStore: () => ({ channels: [], fetchChannels: async () => {} }) }))
 vi.mock('../api', () => ({ default: { get: mocks.get, post: mocks.post, put: mocks.put } }))
 vi.mock('vue-router', () => ({ useRoute: () => mocks.route }))
 const Container = defineComponent({ setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()) })

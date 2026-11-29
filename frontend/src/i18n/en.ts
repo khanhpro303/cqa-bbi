@@ -1610,4 +1610,5 @@ export default {
   dp_clear_key: "Remove key",
   kb_parser_local: "Documents are read with the built-in reader (no OCR; complex tables may come out of order). Set up Unstructured in",
   kb_parser_builtin: "built-in reader",
+  evidence_chat_title: 'Conversation excerpt',
 }

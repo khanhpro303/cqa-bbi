@@ -10,6 +10,7 @@ import ServiceQuality from '../views/ServiceQuality.vue'
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), canEditJobs: false }))
 vi.mock('../api', () => ({ default: { get: mocks.get, post: mocks.post } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-one' } }) }))
+vi.mock('../stores/channels', () => ({ useChannelStore: () => ({ channels: [], fetchChannels: async () => {} }) }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: (resource: string) => resource === 'jobs' && mocks.canEditJobs, canView: () => false }) }))
 
 const Container = defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) })

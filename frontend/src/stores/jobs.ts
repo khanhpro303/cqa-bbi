@@ -49,6 +49,7 @@ export interface JobResult {
   created_at: string
   conversation_date?: string
   customer_name?: string
+  channel_id?: string
 }
 
 export const useJobStore = defineStore('jobs', () => {

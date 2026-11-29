@@ -921,9 +921,14 @@
                       </v-chip>
                       <span class="font-weight-medium text-body-2">{{ v.rule_name }}</span>
                     </div>
-                    <div class="text-body-2 bg-orange-lighten-5 pa-2 rounded mb-1" style="font-size: 13px; border-left: 3px solid #ff9800;">
-                      {{ v.evidence }}
-                    </div>
+                    <EvidenceTranscript
+                      v-if="v.evidence"
+                      class="mb-1"
+                      :evidence="v.evidence"
+                      :tone="v.severity === 'NGHIEM_TRONG' ? 'error' : 'warning'"
+                      v-bind="evidenceChannel(group.channelId)"
+                      :customer-name="group.customerName"
+                    />
                     <div v-if="parseDetail(v.detail)?.explanation" class="text-caption text-grey-darken-1">
                       {{ parseDetail(v.detail).explanation }}
                     </div>
@@ -1128,7 +1133,14 @@
                   </v-chip>
                   <span class="font-weight-medium text-body-2">{{ v.rule_name }}</span>
                 </div>
-                <div class="text-body-2 bg-orange-lighten-5 pa-2 rounded mb-1" style="font-size: 13px; border-left: 3px solid #ff9800;">{{ v.evidence }}</div>
+                <EvidenceTranscript
+                  v-if="v.evidence"
+                  class="mb-1"
+                  :evidence="v.evidence"
+                  :tone="v.severity === 'NGHIEM_TRONG' ? 'error' : 'warning'"
+                  v-bind="evidenceChannel(dialogGroup.channelId)"
+                  :customer-name="dialogGroup.customerName"
+                />
                 <div v-if="parseDetail(v.detail)?.explanation" class="text-caption text-grey-darken-1">{{ parseDetail(v.detail).explanation }}</div>
                 <div v-if="parseDetail(v.detail)?.suggestion" class="text-caption text-success mt-1">
                   <v-icon size="x-small" class="mr-1">mdi-lightbulb</v-icon>{{ parseDetail(v.detail).suggestion }}
@@ -1260,6 +1272,8 @@ import { useJobStore, type JobResult } from '../../stores/jobs'
 import { useAuthStore } from '../../stores/auth'
 import api from '../../api'
 import ChatAttachmentLink from '../../components/ChatAttachmentLink.vue'
+import EvidenceTranscript from '../../components/EvidenceTranscript.vue'
+import { useEvidenceChannels } from '../../composables/useEvidenceChannels'
 import ExcludeParentsImportModal from '../../components/erp-exclusions/ExcludeParentsImportModal.vue'
 import ExcludeParentsManageModal from '../../components/erp-exclusions/ExcludeParentsManageModal.vue'
 import ExcludeCustomersImportModal from '../../components/erp-exclusions/ExcludeCustomersImportModal.vue'
@@ -1297,6 +1311,7 @@ const { mdAndUp } = useDisplay()
 const jobStore = useJobStore()
 const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
+const { ensureEvidenceChannels, evidenceChannel } = useEvidenceChannels(tenantId)
 const jobId = computed(() => route.params.jobId as string)
 const { routes: notificationRoutes } = useNotificationRoutes(tenantId)
 function outputBrand(output: { type?: string; route_id?: string }) {
@@ -1699,6 +1714,7 @@ const filteredGroupedResults = computed(() => {
 interface ConversationGroup {
   conversationId: string
   customerName: string
+  channelId: string
   conversationDate: string
   verdict: string
   score: number | null
@@ -1790,6 +1806,7 @@ const groupedResults = computed<ConversationGroup[]>(() => {
       groups.set(cid, {
         conversationId: cid,
         customerName: r.customer_name || '',
+        channelId: r.channel_id || '',
         conversationDate: r.conversation_date || r.created_at,
         verdict: 'PASS',
         score: null,
@@ -1999,6 +2016,7 @@ onMounted(async () => {
   job.value = await jobStore.fetchJob(tenantId.value, jobId.value)
   if (job.value?.job_type === 'messenger_product_groups') return
   if (job.value?.job_type === 'classification') resultFilter.value = 'classified'
+  if (job.value?.job_type === 'qc_analysis' || job.value?.job_type === 'classification') ensureEvidenceChannels()
   if (job.value?.job_type === 'chatbot_toggle') activeTab.value = 'history'
   if (job.value?.job_type === 'erp_product_cache') {
     activeTab.value = 'erp_cache'

@@ -645,6 +645,7 @@ type JobResultWithConvDate struct {
 	models.JobResult
 	ConversationDate *time.Time `json:"conversation_date"`
 	CustomerName     string     `json:"customer_name"`
+	ChannelID        string     `json:"channel_id"`
 }
 
 // ListAllJobResults returns all results across all runs for a job.
@@ -664,7 +665,7 @@ func ListAllJobResults(c *gin.Context) {
 
 	var results []JobResultWithConvDate
 	db.DB.Model(&models.JobResult{}).
-		Select("job_results.*, (SELECT MIN(m.sent_at) FROM messages m WHERE m.conversation_id = job_results.conversation_id) as conversation_date, conversations.customer_name as customer_name").
+		Select("job_results.*, (SELECT MIN(m.sent_at) FROM messages m WHERE m.conversation_id = job_results.conversation_id) as conversation_date, conversations.customer_name as customer_name, conversations.channel_id as channel_id").
 		Joins("LEFT JOIN conversations ON conversations.id = job_results.conversation_id").
 		Where("job_results.job_run_id IN ? AND job_results.tenant_id = ?", runIDs, tenantID).
 		Order("job_results.created_at DESC").
@@ -768,7 +769,7 @@ func ExportJobResults(c *gin.Context) {
 	var results []JobResultWithConvDate
 	if len(runIDs) > 0 {
 		db.DB.Model(&models.JobResult{}).
-			Select("job_results.*, (SELECT MIN(m.sent_at) FROM messages m WHERE m.conversation_id = job_results.conversation_id) as conversation_date, conversations.customer_name as customer_name").
+			Select("job_results.*, (SELECT MIN(m.sent_at) FROM messages m WHERE m.conversation_id = job_results.conversation_id) as conversation_date, conversations.customer_name as customer_name, conversations.channel_id as channel_id").
 			Joins("LEFT JOIN conversations ON conversations.id = job_results.conversation_id").
 			Where("job_results.job_run_id IN ? AND job_results.tenant_id = ?", runIDs, tenantID).
 			Order("job_results.created_at DESC").
