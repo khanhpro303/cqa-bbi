@@ -347,3 +347,102 @@ func TestSummarize(t *testing.T) {
 		t.Errorf("recent = %+v", s.RecentOrders)
 	}
 }
+
+func TestDKCopyStockCountsForLine(t *testing.T) {
+	c := fixture()
+	// Real variants empty, the _DK copy holds the goods.
+	stock := map[string]float64{"A1_DK": 4, "B1": 1, "C1": 1, "D1": 1, "E1": 1, "F1": 1, "G1": 1}
+	res, err := Recommend(Request{Catalog: c, Settings: DefaultSettings(), Basket: []string{"Half E"}, Stock: stock, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, list := range [][]Item{res.Upsell, res.Expand, res.Similar} {
+		for _, it := range list {
+			if it.Line == "Fullface A" && (it.Stock == nil || *it.Stock != 4) {
+				t.Errorf("Fullface A stock = %v, want the copy's 4", it.Stock)
+			}
+		}
+	}
+	if res.Dropped[DropOutOfStock] != 0 {
+		t.Errorf("dropped out of stock = %d (the copy's stock was ignored)", res.Dropped[DropOutOfStock])
+	}
+}
+
+func TestScopedLineShowsOnlyAllowedVariants(t *testing.T) {
+	rows := []models.CachedProduct{
+		row("X1", "PX1", "Line X", "Fullface", "LS2", 1_000_000),
+		row("X2", "PX2", "Line X", "Fullface|Premium", "LS2", 2_500_000),
+		row("Y1", "PY", "Line Y", "Fullface", "LS2", 900_000),
+	}
+	c := BuildCatalog(rows, map[string][]float32{"X1": {1, 0, 0}, "X2": {1, 0, 0}, "Y1": {0.99, 0.1, 0}}, nil, nil)
+	allowed := func(v Variant) bool { return v.SKU != "X2" }
+	res, err := Recommend(Request{Catalog: c, Settings: DefaultSettings(), Basket: []string{"Line Y"}, Allowed: allowed, Goal: GoalSimilar, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Similar) != 1 || res.Similar[0].Line != "Line X" {
+		t.Fatalf("similar = %v", keys(res.Similar))
+	}
+	it := res.Similar[0]
+	if it.PriceTo != 1_000_000 || it.ParentCode != "PX1" || containsFold(it.Groups, "Premium") {
+		t.Errorf("out-of-scope variant leaked into %+v", it)
+	}
+	// A basket line outside the scope is not an anchor and not named.
+	res, err = Recommend(Request{Catalog: c, Settings: DefaultSettings(), Basket: []string{"Line Y"}, Allowed: func(v Variant) bool { return v.SKU != "Y1" }, Now: now})
+	if !errors.Is(err, ErrNoSignal) {
+		t.Errorf("out-of-scope basket should give no signal, got %v %+v", err, res)
+	}
+}
+
+func TestTasteFromHistoryWithoutProfile(t *testing.T) {
+	c := fixture()
+	res, err := Recommend(Request{Catalog: c, Settings: DefaultSettings(), Purchases: []models.CustomerPurchase{buy("KH1", "E1", 20, 10)}, Now: now})
+	if err != nil {
+		t.Fatalf("history without a stored profile should still work: %v", err)
+	}
+	if res.Query != "customer" {
+		t.Errorf("query = %q", res.Query)
+	}
+}
+
+func TestRecentWindowCountsVietnamDays(t *testing.T) {
+	c := fixture()
+	s := DefaultSettings()
+	s.RecentDays = 1
+	// 2026-11-28 17:30 UTC is 00:30 on 11-29 in Vietnam; the order was on
+	// 11-27, two Vietnamese days earlier, so it is not "recent".
+	at := time.Date(2026, 11, 28, 17, 30, 0, 0, time.UTC)
+	p := models.CustomerPurchase{CustomerCode: "KH1", SKU: "F1", OrderDate: time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC), Quantity: 1}
+	res, err := Recommend(Request{Catalog: c, Settings: s, Purchases: []models.CustomerPurchase{p}, Basket: []string{"Half E"}, Now: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Dropped[DropRecent] != 0 {
+		t.Error("an order two Vietnamese days ago is outside a 1-day window")
+	}
+	p.OrderDate = time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	res, _ = Recommend(Request{Catalog: c, Settings: s, Purchases: []models.CustomerPurchase{p}, Basket: []string{"Half E"}, Now: at})
+	if res.Dropped[DropRecent] != 1 {
+		t.Error("yesterday (Vietnam) is inside a 1-day window")
+	}
+}
+
+func TestCatalogDominantDimsAndExcludedCopies(t *testing.T) {
+	rows := []models.CachedProduct{
+		row("A1", "PA", "Line A", "Fullface", "LS2", 1),
+		row("B1", "PB", "Line B", "Fullface", "LS2", 1),
+		row("C1", "PC", "Line C", "Fullface", "LS2", 1),
+		row("A1_DK", "PA_DK", "Line A", "KM2603", "", 0),
+	}
+	vec := map[string][]float32{"A1": {1, 0}, "B1": {1, 0, 0}, "C1": {0, 1, 0}}
+	c := BuildCatalog(rows, vec, nil, []string{"KM2603"})
+	if c.Dims != 3 {
+		t.Errorf("dims = %d, want the majority 3", c.Dims)
+	}
+	if c.Line("Line A").Vector != nil {
+		t.Error("a vector of the minority length must not be used")
+	}
+	if c.LineOfSKU("A1_DK") != "" || len(c.Line("Line A").CopySKUs) != 0 {
+		t.Error("a copy filed under an excluded group must be skipped")
+	}
+}

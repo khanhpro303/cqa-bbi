@@ -2,6 +2,7 @@ package recommend
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -33,7 +34,10 @@ func connectTestMySQL(t *testing.T) {
 
 type fakeHistory []Purchase
 
-func (f fakeHistory) Purchases(_ context.Context, since time.Time, fn func(Purchase) error) error {
+func (f fakeHistory) Purchases(_ context.Context, salesTenant string, since time.Time, fn func(Purchase) error) error {
+	if salesTenant != "bbi" {
+		return fmt.Errorf("unexpected sales tenant %q", salesTenant)
+	}
 	for _, p := range f {
 		if p.OrderDate.Before(since) {
 			continue
@@ -87,7 +91,21 @@ func TestRefreshEndToEndMySQL(t *testing.T) {
 		},
 		Now: time.Now,
 	}
+	// Not linked to the sales warehouse: vectors only, history skipped.
 	st, err := runner.Refresh(ctx, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Purchases != 0 || st.Lifecycles != 0 || len(st.Warnings) == 0 {
+		t.Fatalf("unlinked status = %+v", st)
+	}
+	if err := SaveSalesTenant(tenant, "bbi'; --"); err == nil {
+		t.Fatal("bad sales tenant accepted")
+	}
+	if err := SaveSalesTenant(tenant, "bbi"); err != nil {
+		t.Fatal(err)
+	}
+	st, err = runner.Refresh(ctx, tenant)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +133,25 @@ func TestRefreshEndToEndMySQL(t *testing.T) {
 	var n int64
 	db.DB.Model(&models.CustomerPurchase{}).Where("tenant_id = ?", tenant).Count(&n)
 	if n != 3 {
-		t.Errorf("purchases after rerun = %d", n)
+		t.Errorf("purchases after rerun = %d (old runs not purged)", n)
+	}
+
+	// A pull that comes back empty keeps the previous run and profiles.
+	good := runner.History
+	runner.History = fakeHistory{}
+	if _, err := runner.Refresh(ctx, tenant); err == nil {
+		t.Error("empty pull accepted")
+	}
+	runner.History = good
+	if got, _ := LoadPurchases(ctx, db.DB, tenant, []string{"KH1"}); len(got) != 3 {
+		t.Errorf("purchases after rejected pull = %d", len(got))
+	}
+	if st := LoadStatus(tenant); st.OK || st.Error == "" {
+		t.Errorf("status after rejected pull = %+v", st)
+	}
+	db.DB.Model(&models.CustomerTasteProfile{}).Where("tenant_id = ?", tenant).Count(&n)
+	if n != 1 {
+		t.Errorf("profiles after rejected pull = %d", n)
 	}
 
 	profiles, err := LoadProfiles(ctx, db.DB, tenant, []string{"kh1"})
@@ -155,6 +191,31 @@ func TestRefreshEndToEndMySQL(t *testing.T) {
 	s.UserWeight = 2
 	if SaveSettings(tenant, s) == nil {
 		t.Error("invalid settings saved")
+	}
+}
+
+// More stored vectors than one page of loadSKUVectors.
+func TestLoadSKUVectorsPagesMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	ctx := context.Background()
+	tenant := pkg.NewUUID()
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", tenant).Delete(&models.RecSKUVector{}) })
+	const total = vectorPageSize*2 + 37
+	now := time.Now()
+	rows := make([]models.RecSKUVector, 0, total)
+	for i := range total {
+		v := normalize([]float32{1, float32(i), 0})
+		rows = append(rows, models.RecSKUVector{TenantID: tenant, MA: fmt.Sprintf("SKU%05d", i), Dims: 3, Vector: EncodeVector(v), LastSeenAt: now, UpdatedAt: now})
+	}
+	if err := db.DB.CreateInBatches(rows, 200).Error; err != nil {
+		t.Fatal(err)
+	}
+	vectors, _, err := loadSKUVectors(ctx, db.DB, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(vectors) != total {
+		t.Fatalf("loaded %d vectors, want %d", len(vectors), total)
 	}
 }
 

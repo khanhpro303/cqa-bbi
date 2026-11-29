@@ -31,6 +31,11 @@
       <v-alert v-for="w in status.warnings || []" :key="w" type="warning" variant="tonal" density="compact" class="mt-2">{{ w }}</v-alert>
 
       <v-divider class="my-4" />
+      <div class="d-flex align-center flex-wrap ga-3 mb-3">
+        <v-text-field v-model="salesTenant" :disabled="!isOwner" label="Mã tenant trong DB bán hàng" density="compact" hide-details style="max-width: 260px" placeholder="vd: bbi" />
+        <v-btn v-if="isOwner" variant="text" color="primary" :loading="savingSales" @click="saveSalesTenant">Lưu</v-btn>
+        <span class="text-caption text-grey">Chỉ chủ sở hữu đặt. Job chỉ đọc lịch sử bán hàng (tenant_code trong cloudify_sale_details) của mã này; để trống thì không đọc lịch sử.</span>
+      </div>
       <div class="d-flex align-center flex-wrap ga-3">
         <v-switch v-model="schedule.enabled" :disabled="!canEdit" color="primary" hide-details density="compact" label="Tự làm mới hằng đêm" />
         <v-text-field v-model="schedule.cron" :disabled="!canEdit" label="Lịch (cron, giờ của tenant)" density="compact" hide-details style="max-width: 220px" placeholder="30 1 * * *" />
@@ -99,8 +104,8 @@
       </div>
     </v-card>
 
-    <!-- Test console -->
-    <v-card variant="outlined" class="pa-4">
+    <!-- Test console (owner/admin: it reads any customer's history) -->
+    <v-card v-if="isAdmin" variant="outlined" class="pa-4">
       <div class="text-subtitle-1 font-weight-bold mb-1">Thử gợi ý</div>
       <div class="text-caption text-grey mb-3">Chạy như nhân viên tra hộ (thấy số tồn và điểm). Bỏ trống khách để thử khách chưa có lịch sử.</div>
       <v-row dense>
@@ -173,7 +178,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
@@ -183,6 +188,10 @@ const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
 const base = computed(() => `/tenants/${tenantId.value}/recommendations`)
 const canEdit = computed(() => authStore.canEdit('ai_agents'))
+const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
+const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
+const salesTenant = ref('')
+const savingSales = ref(false)
 
 const settings = ref<any>({ excluded_groups: [] })
 const defaults = ref<any>(null)
@@ -264,18 +273,38 @@ function droppedText(d: Record<string, number> | undefined) {
   return parts.length ? parts.join(', ') : 'không'
 }
 
+async function loadStatus() {
+  const { data } = await api.get(`${base.value}/status`)
+  status.value = data.status || {}
+  counts.value = data.counts || {}
+  return data
+}
+
 async function load() {
   loadError.value = ''
   try {
-    const [s, st] = await Promise.all([api.get(`${base.value}/settings`), api.get(`${base.value}/status`)])
+    const [s, st] = await Promise.all([api.get(`${base.value}/settings`), loadStatus()])
     settings.value = { ...s.data.settings, excluded_groups: s.data.settings.excluded_groups || [] }
     defaults.value = s.data.defaults
-    status.value = st.data.status || {}
-    counts.value = st.data.counts || {}
-    const job = (st.data.jobs || [])[0]
+    salesTenant.value = s.data.sales_tenant || ''
+    const jobs = st.jobs || []
+    const job = jobs.find((j: any) => j.is_active) || jobs[0]
     if (job) schedule.value = { enabled: !!job.is_active, cron: job.schedule_cron || '30 1 * * *' }
   } catch (e) {
     loadError.value = errText(e)
+  }
+}
+
+async function saveSalesTenant() {
+  savingSales.value = true
+  try {
+    const { data } = await api.put(`${base.value}/sales-source`, { sales_tenant: salesTenant.value })
+    salesTenant.value = data.sales_tenant || ''
+    toast('Đã lưu. Áp dụng từ lần làm mới tiếp theo.')
+  } catch (e) {
+    toast(errText(e), 'error')
+  } finally {
+    savingSales.value = false
   }
 }
 
@@ -309,25 +338,32 @@ async function saveSchedule() {
   }
 }
 
+let pollTimer: ReturnType<typeof setTimeout> | undefined
 async function refreshNow() {
   refreshing.value = true
   try {
     await api.post(`${base.value}/refresh`)
     toast('Đang làm mới. Trang sẽ cập nhật trong vài phút.')
-    // Poll the status for up to 10 minutes.
+    // Poll only the status (unsaved edits in the form stay) for up to 40
+    // minutes, the job's time limit.
     const started = Date.now()
     const before = status.value.finished_at
     const poll = async () => {
-      await load()
-      if (status.value.finished_at !== before || Date.now() - started > 600000) {
+      try {
+        await loadStatus()
+      } catch {
+        // keep polling
+      }
+      if (status.value.finished_at !== before || Date.now() - started > 40 * 60000) {
         refreshing.value = false
+        pollTimer = undefined
         return
       }
-      setTimeout(poll, 10000)
+      pollTimer = setTimeout(poll, 10000)
     }
-    setTimeout(poll, 10000)
-  } catch (e) {
-    toast(errText(e), 'error')
+    pollTimer = setTimeout(poll, 10000)
+  } catch (e: any) {
+    toast(e?.response?.status === 409 ? 'Đang có một lần làm mới chạy, chờ xong rồi thử lại.' : errText(e), 'error')
     refreshing.value = false
   }
 }
@@ -365,8 +401,12 @@ async function runTest() {
   }
 }
 
-onMounted(() => {
-  load()
-  if (authStore.canView('orders')) loadCustomers('')
+onMounted(load)
+watch(isAdmin, (v) => {
+  if (v && !customers.value.length) loadCustomers('')
+}, { immediate: true })
+onBeforeUnmount(() => {
+  clearTimeout(pollTimer)
+  clearTimeout(customerTimer)
 })
 </script>

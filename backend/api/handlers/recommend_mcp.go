@@ -108,7 +108,7 @@ func handleRecommendTool(ctx context.Context, tenantID, agentType, permissionTok
 	if data, err := json.Marshal(rawArgs); err != nil || json.Unmarshal(data, &args) != nil {
 		return result(gin.H{"error": "invalid_arguments", "message": "Tham số không hợp lệ."}, true)
 	}
-	codes, err := recommendCustomerCodes(permissions, args.CustomerCode)
+	codes, err := recommendCustomerCodes(permissions, args.CustomerCode, name == agents.ToolPurchaseHistory)
 	if err != nil {
 		writeAuditLog(tenantID, permissions, name, "", nil, args.CustomerCode, 403, 0, "")
 		return result(gin.H{"status": "error", "message": err.Error()}, true)
@@ -137,11 +137,21 @@ func handleRecommendTool(ctx context.Context, tenantID, agentType, permissionTok
 	return result(body, false)
 }
 
-// recommendCustomerCodes returns whose history the turn may read. A
-// customer reads their own codes (one of them when they name it); staff
-// name a customer within their order scope, or read none (products only).
-func recommendCustomerCodes(permissions *engine.GroupPermissionContext, requested string) ([]string, error) {
+// recommendCustomerCodes returns whose history the turn may read. Both tiers
+// need the "orders" resource. A customer reads their own codes (one of them
+// when they name it); staff name a customer within their order scope, or
+// read none (products only). required: the tool is useless without a
+// customer (purchase history), so a missing orders permission is an error
+// even when no code was named.
+func recommendCustomerCodes(permissions *engine.GroupPermissionContext, requested string, required bool) ([]string, error) {
 	requested = leadingCustomerCode(strings.TrimSpace(requested))
+	allowed, scope, _ := permissions.IsResourceAllowed("orders")
+	if !allowed {
+		if requested != "" || required {
+			return nil, errors.New("Tài khoản này không được xem lịch sử mua hàng của khách.")
+		}
+		return nil, nil
+	}
 	own := ownCustomerCodesLeading(permissions, permissions.TenantID)
 	if permissions.AgentType != "private" {
 		if requested == "" {
@@ -154,10 +164,6 @@ func recommendCustomerCodes(permissions *engine.GroupPermissionContext, requeste
 	}
 	if requested == "" {
 		return nil, nil
-	}
-	allowed, scope, _ := permissions.IsResourceAllowed("orders")
-	if !allowed {
-		return nil, errors.New("Tài khoản này không được xem lịch sử mua hàng của khách.")
 	}
 	var allowedCodes []string
 	if scope == "assigned" {

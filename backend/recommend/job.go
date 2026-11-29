@@ -3,6 +3,7 @@ package recommend
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -15,7 +16,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // JobType is the Jobs page type of the nightly refresh (layer 1).
@@ -28,16 +28,19 @@ const runTimeout = 40 * time.Minute
 
 // Status is the outcome of the last refresh, shown on the page.
 type Status struct {
-	StartedAt   time.Time `json:"started_at"`
-	FinishedAt  time.Time `json:"finished_at"`
-	OK          bool      `json:"ok"`
-	Error       string    `json:"error,omitempty"`
-	Warnings    []string  `json:"warnings,omitempty"`
-	SKUVectors  int       `json:"sku_vectors"`
-	Purchases   int       `json:"purchases"`
-	Profiles    int       `json:"profiles"`
-	Lifecycles  int       `json:"lifecycles"`
-	HistorySice string    `json:"history_since"`
+	StartedAt    time.Time `json:"started_at"`
+	FinishedAt   time.Time `json:"finished_at"`
+	OK           bool      `json:"ok"`
+	Error        string    `json:"error,omitempty"`
+	Warnings     []string  `json:"warnings,omitempty"`
+	SKUVectors   int       `json:"sku_vectors"`
+	Purchases    int       `json:"purchases"`
+	Profiles     int       `json:"profiles"`
+	Lifecycles   int       `json:"lifecycles"`
+	HistorySince string    `json:"history_since"`
+	// SalesTenant is the sales-warehouse tenant_code the history came
+	// from, "" when the tenant is not linked.
+	SalesTenant string `json:"sales_tenant,omitempty"`
 }
 
 // Lifecycler reads SKU lifecycle buckets.
@@ -77,14 +80,31 @@ func NewRunner(cfg *config.Config) *Runner {
 
 var refreshLocks sync.Map // tenantID → *sync.Mutex
 
+func refreshLock(tenantID string) *sync.Mutex {
+	lockAny, _ := refreshLocks.LoadOrStore(tenantID, &sync.Mutex{})
+	return lockAny.(*sync.Mutex)
+}
+
+// Running reports whether a refresh of the tenant is under way.
+func (rn *Runner) Running(tenantID string) bool {
+	lock := refreshLock(tenantID)
+	if lock.TryLock() {
+		lock.Unlock()
+		return false
+	}
+	return true
+}
+
+// ErrRunning is returned when a refresh of the tenant is already under way.
+var ErrRunning = errors.New("đang có một lần làm mới khác chạy")
+
 // Refresh runs layer 1 for a tenant: copy product vectors, pull the sales
 // history window, rebuild every taste profile. It stores and returns the
 // status; err is set when the refresh could not finish.
 func (rn *Runner) Refresh(ctx context.Context, tenantID string) (Status, error) {
-	lockAny, _ := refreshLocks.LoadOrStore(tenantID, &sync.Mutex{})
-	lock := lockAny.(*sync.Mutex)
+	lock := refreshLock(tenantID)
 	if !lock.TryLock() {
-		return Status{}, fmt.Errorf("đang có một lần làm mới khác chạy")
+		return Status{}, ErrRunning
 	}
 	defer lock.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
@@ -94,7 +114,8 @@ func (rn *Runner) Refresh(ctx context.Context, tenantID string) (Status, error) 
 	now := rn.Now()
 	st := Status{StartedAt: now}
 	since := now.AddDate(0, -s.HistoryMonths, 0)
-	st.HistorySice = since.Format(dateLayout)
+	st.HistorySince = since.Format(dateLayout)
+	st.SalesTenant = LoadSalesTenant(tenantID)
 	fail := func(step string, err error) (Status, error) {
 		st.Error = step + ": " + err.Error()
 		st.FinishedAt = rn.Now()
@@ -102,9 +123,13 @@ func (rn *Runner) Refresh(ctx context.Context, tenantID string) (Status, error) 
 		log.Printf("[recommend] refresh tenant=%s failed at %s: %v", tenantID, step, err)
 		return st, fmt.Errorf("%s", st.Error)
 	}
+	linked := st.SalesTenant != ""
+	if !linked {
+		st.Warnings = append(st.Warnings, "Tenant chưa được gắn với DB bán hàng (chủ sở hữu đặt ở trang Gợi ý sản phẩm): bỏ qua lịch sử nhập hàng và vòng đời sản phẩm.")
+	}
 
 	lifecycle := map[string]string{}
-	if rn.Lifecycle != nil {
+	if rn.Lifecycle != nil && linked {
 		if m, err := rn.Lifecycle.Lifecycles(ctx); err != nil {
 			st.Warnings = append(st.Warnings, "Không đọc được vòng đời sản phẩm: "+err.Error())
 		} else {
@@ -121,16 +146,34 @@ func (rn *Runner) Refresh(ctx context.Context, tenantID string) (Status, error) 
 	} else {
 		st.Warnings = append(st.Warnings, "Chưa cấu hình kho vector sản phẩm (Astra): dùng vector đã lưu.")
 	}
-	n, err := ReplaceHistory(ctx, db.DB, tenantID, since, rn.History)
-	if err != nil {
-		return fail("đọc lịch sử bán hàng", err)
+
+	run := LoadActiveRun(ctx, db.DB, tenantID)
+	if linked {
+		runID, n, err := StageHistory(ctx, db.DB, tenantID, st.SalesTenant, since, rn.History)
+		if err != nil {
+			return fail("đọc lịch sử bán hàng", err)
+		}
+		if err := checkStaged(run, n, since); err != nil {
+			purgeRuns(context.WithoutCancel(ctx), db.DB, tenantID, "run_id = ?", runID)
+			return fail("đọc lịch sử bán hàng", err)
+		}
+		run = ActiveRun{RunID: runID, Rows: n, Since: st.HistorySince}
 	}
-	st.Purchases = n
-	profiles, err := BuildProfiles(ctx, db.DB, tenantID, s, now)
+	st.Purchases = run.Rows
+	profiles, err := BuildProfiles(ctx, db.DB, tenantID, run.RunID, s, now)
 	if err != nil {
+		if linked {
+			purgeRuns(context.WithoutCancel(ctx), db.DB, tenantID, "run_id = ?", run.RunID)
+		}
 		return fail("tính vector khẩu vị", err)
 	}
-	st.Profiles = profiles
+	if err := CommitRefresh(ctx, db.DB, tenantID, profiles, run); err != nil {
+		if linked {
+			purgeRuns(context.WithoutCancel(ctx), db.DB, tenantID, "run_id = ?", run.RunID)
+		}
+		return fail("lưu vector khẩu vị", err)
+	}
+	st.Profiles = len(profiles)
 	InvalidateCatalog(tenantID)
 	st.OK = true
 	st.FinishedAt = rn.Now()
@@ -171,12 +214,7 @@ func (rn *Runner) Run(ctx context.Context, job models.Job) (*models.JobRun, erro
 
 func saveStatus(gdb *gorm.DB, tenantID string, st Status) {
 	raw, _ := json.Marshal(st)
-	now := time.Now()
-	row := models.AppSetting{ID: pkg.NewUUID(), TenantID: tenantID, SettingKey: StatusKey, ValuePlain: string(raw), CreatedAt: now, UpdatedAt: now}
-	if err := gdb.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
-		DoUpdates: clause.AssignmentColumns([]string{"value_plain", "updated_at"}),
-	}).Create(&row).Error; err != nil {
+	if err := upsertSetting(gdb, tenantID, StatusKey, string(raw)); err != nil {
 		log.Printf("[recommend] save status: %v", err)
 	}
 }
@@ -205,8 +243,9 @@ type Counts struct {
 func LoadCounts(ctx context.Context, tenantID string) Counts {
 	var c Counts
 	db.DB.WithContext(ctx).Model(&models.RecSKUVector{}).Where("tenant_id = ?", tenantID).Count(&c.SKUVectors)
-	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ?", tenantID).Count(&c.Purchases)
-	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ?", tenantID).Distinct("customer_code").Count(&c.Customers)
+	run := LoadActiveRun(ctx, db.DB, tenantID).RunID
+	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.Purchases)
+	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Distinct("customer_code").Count(&c.Customers)
 	db.DB.WithContext(ctx).Model(&models.CustomerTasteProfile{}).Where("tenant_id = ?", tenantID).Count(&c.Profiles)
 	if cat, err := LoadCatalog(ctx, tenantID, LoadSettings(tenantID).ExcludedGroups); err == nil {
 		c.Lines, c.VectorLines = len(cat.Lines), cat.VectorLines()

@@ -29,14 +29,18 @@ func (RecSKUVector) TableName() string { return "rec_sku_vectors" }
 
 // CustomerPurchase is one order line of a customer's sales history, pulled
 // read-only from the company sales database by the nightly recommendation
-// job. The job replaces the rows of its whole window on each run, so
-// cancelled or edited orders drop out.
+// job. Each run writes the whole window again, so cancelled or edited orders
+// drop out.
 type CustomerPurchase struct {
-	ID           uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
-	TenantID     string    `gorm:"type:char(36);not null;index:idx_cpur_tenant_customer,priority:1;index:idx_cpur_tenant_date,priority:1" json:"tenant_id"`
-	CustomerCode string    `gorm:"type:varchar(100);not null;index:idx_cpur_tenant_customer,priority:2" json:"customer_code"`
+	ID       uint64 `gorm:"primaryKey;autoIncrement" json:"id"`
+	TenantID string `gorm:"type:char(36);not null;index:idx_cpur_run_customer,priority:1" json:"tenant_id"`
+	// RunID is the refresh that wrote the row. Readers only see the run in
+	// the app_settings pointer recommend_active_run, so a refresh swaps its
+	// rows in at once and a failed one leaves the previous data in place.
+	RunID        string    `gorm:"type:char(36);not null;default:'';index:idx_cpur_run_customer,priority:2" json:"run_id"`
+	CustomerCode string    `gorm:"type:varchar(100);not null;index:idx_cpur_run_customer,priority:3" json:"customer_code"`
 	OrderRef     string    `gorm:"type:varchar(100);not null;default:''" json:"order_ref"`
-	OrderDate    time.Time `gorm:"not null;index:idx_cpur_tenant_customer,priority:3;index:idx_cpur_tenant_date,priority:2" json:"order_date"`
+	OrderDate    time.Time `gorm:"not null;index:idx_cpur_run_customer,priority:4" json:"order_date"`
 	SKU          string    `gorm:"type:varchar(100);not null" json:"sku"`
 	ProductName  string    `gorm:"type:varchar(255);not null;default:''" json:"product_name"`
 	Quantity     float64   `gorm:"type:decimal(15,3);not null;default:0" json:"quantity"`

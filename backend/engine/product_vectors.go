@@ -21,6 +21,10 @@ func AstraProductEmbeddingConfig(endpoint, token, keyspace, collection string) (
 	return cfg, cfg.configured()
 }
 
+// maxProductVectorPages bounds one EachProductVector walk: Astra pages hold 20
+// documents, so this allows 100k SKUs.
+const maxProductVectorPages = 5000
+
 // EachProductVector pages through every SKU document of the tenant in the
 // product embedding collection with its $vector and calls fn for each one.
 // The recommender keeps a local copy of these vectors (see package
@@ -30,9 +34,12 @@ func EachProductVector(ctx context.Context, cfg ProductEmbeddingConfig, tenantID
 		return fmt.Errorf("product vectors: astra not configured")
 	}
 	var pageState string
-	for {
+	for page := 0; ; page++ {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if page >= maxProductVectorPages {
+			return fmt.Errorf("product vectors: more than %d pages, stopped (page state loop?)", maxProductVectorPages)
 		}
 		options := map[string]interface{}{}
 		if pageState != "" {

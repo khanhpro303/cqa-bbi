@@ -3,6 +3,7 @@ package recommend
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -77,7 +78,9 @@ func SyncSKUVectors(ctx context.Context, gdb *gorm.DB, tenantID string, fetch Ve
 	if err := flush(); err != nil {
 		return total, err
 	}
-	gdb.WithContext(ctx).Where("tenant_id = ? AND last_seen_at < ?", tenantID, now.Add(-skuVectorRetention)).Delete(&models.RecSKUVector{})
+	if err := gdb.WithContext(ctx).Where("tenant_id = ? AND last_seen_at < ?", tenantID, now.Add(-skuVectorRetention)).Delete(&models.RecSKUVector{}).Error; err != nil {
+		log.Printf("[recommend] prune old SKU vectors tenant=%s: %v", tenantID, err)
+	}
 	return total, nil
 }
 
@@ -265,64 +268,82 @@ func BuildTaste(code string, purchases []models.CustomerPurchase, src tasteSourc
 	return row, true
 }
 
-// BuildProfiles rebuilds every customer's taste profile of the tenant from
-// the stored purchases and vectors. Customers without purchases lose theirs.
-func BuildProfiles(ctx context.Context, gdb *gorm.DB, tenantID string, s Settings, now time.Time) (int, error) {
+// BuildProfiles computes the taste profile of every customer in a purchases
+// run, in memory. Nothing is written: CommitRefresh does that.
+func BuildProfiles(ctx context.Context, gdb *gorm.DB, tenantID, runID string, s Settings, now time.Time) ([]models.CustomerTasteProfile, error) {
 	var products []models.CachedProduct
 	if err := gdb.WithContext(ctx).Where("tenant_id = ?", tenantID).Find(&products).Error; err != nil {
-		return 0, err
+		return nil, err
 	}
 	vectors, lifecycle, err := loadSKUVectors(ctx, gdb, tenantID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	var storedRows []models.RecSKUVector
 	if err := gdb.WithContext(ctx).Select("tenant_id, ma, ma_cha, line_key, product_groups, brand").Where("tenant_id = ?", tenantID).Find(&storedRows).Error; err != nil {
-		return 0, err
+		return nil, err
 	}
-	src := tasteSources{catalog: BuildCatalog(products, vectors, lifecycle, s.ExcludedGroups), stored: map[string]models.RecSKUVector{}, vectors: vectors, excluded: map[string]bool{}}
+	catalog := BuildCatalog(products, vectors, lifecycle, s.ExcludedGroups)
+	src := tasteSources{catalog: catalog, stored: map[string]models.RecSKUVector{}, vectors: map[string][]float32{}, excluded: map[string]bool{}}
+	for ma, v := range vectors {
+		// A taste vector must live in the catalog's space to be compared.
+		if len(v) == catalog.Dims {
+			src.vectors[ma] = v
+		}
+	}
 	for _, r := range storedRows {
 		src.stored[r.MA] = r
 	}
 	for _, g := range s.ExcludedGroups {
 		src.excluded[strings.ToLower(strings.TrimSpace(g))] = true
 	}
-
-	var codes []string
-	if err := gdb.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ?", tenantID).Distinct().Pluck("customer_code", &codes).Error; err != nil {
-		return 0, err
+	byCustomer, err := loadRunPurchases(ctx, gdb, tenantID, runID)
+	if err != nil {
+		return nil, err
 	}
-	built := 0
-	keep := map[string]bool{}
+	codes := make([]string, 0, len(byCustomer))
+	for code := range byCustomer {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	out := make([]models.CustomerTasteProfile, 0, len(codes))
 	for _, code := range codes {
 		if err := ctx.Err(); err != nil {
-			return built, err
+			return nil, err
 		}
-		purchases, err := LoadPurchases(ctx, gdb, tenantID, []string{code})
-		if err != nil {
-			return built, err
-		}
-		row, ok := BuildTaste(code, purchases, src, s.Lambda(), now)
+		row, ok := BuildTaste(code, byCustomer[code], src, s.Lambda(), now)
 		if !ok {
 			continue
 		}
 		row.TenantID = tenantID
-		if err := gdb.WithContext(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
-			return built, err
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+// CommitRefresh writes the new profiles, deletes the profiles of customers
+// no longer in the history and points readers at the new purchases run, in
+// one transaction. Rows of older runs are deleted afterwards.
+func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles []models.CustomerTasteProfile, run ActiveRun) error {
+	stamp := time.Now().UTC().Truncate(time.Second)
+	for i := range profiles {
+		profiles[i].UpdatedAt = stamp
+	}
+	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for start := 0; start < len(profiles); start += 200 {
+			end := min(start+200, len(profiles))
+			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(profiles[start:end]).Error; err != nil {
+				return err
+			}
 		}
-		keep[code] = true
-		built++
-	}
-	var existing []string
-	gdb.WithContext(ctx).Model(&models.CustomerTasteProfile{}).Where("tenant_id = ?", tenantID).Pluck("customer_code", &existing)
-	var stale []string
-	for _, c := range existing {
-		if !keep[c] {
-			stale = append(stale, c)
+		if err := tx.Where("tenant_id = ? AND updated_at < ?", tenantID, stamp).Delete(&models.CustomerTasteProfile{}).Error; err != nil {
+			return err
 		}
+		return setActiveRun(tx, tenantID, run)
+	})
+	if err != nil {
+		return err
 	}
-	if len(stale) > 0 {
-		gdb.WithContext(ctx).Where("tenant_id = ? AND customer_code IN ?", tenantID, stale).Delete(&models.CustomerTasteProfile{})
-	}
-	return built, nil
+	purgeRuns(context.WithoutCancel(ctx), gdb, tenantID, "run_id <> ?", run.RunID)
+	return nil
 }

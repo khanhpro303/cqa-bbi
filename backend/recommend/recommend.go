@@ -112,18 +112,35 @@ func Recommend(r Request) (Result, error) {
 	stats := lineStats(r.Purchases, c.LineOfSKU, s.Lambda(), now)
 	res.HasHistory = len(stats) > 0
 
+	// Every line as the caller sees it: only variants in their product
+	// scope, prices and codes from those. nil = out of scope.
+	views := map[string]*Line{}
+	view := func(l *Line) *Line {
+		if l == nil {
+			return nil
+		}
+		v, ok := views[l.Key]
+		if !ok {
+			v = l.scoped(r.Allowed)
+			views[l.Key] = v
+		}
+		return v
+	}
+
 	// Layer 2.1: query vector.
 	inBasket := map[string]bool{}
 	var basketAcc accumulator
 	var basketLines []*Line
 	for _, k := range r.Basket {
 		l := c.Line(k)
-		if l == nil || inBasket[k] {
+		if l == nil || inBasket[l.Key] {
 			continue
 		}
-		inBasket[k] = true
-		basketLines = append(basketLines, l)
-		basketAcc.add(l.Vector, 1)
+		inBasket[l.Key] = true
+		if v := view(l); v != nil {
+			basketLines = append(basketLines, v)
+			basketAcc.add(v.Vector, 1)
+		}
 	}
 	basketVec := basketAcc.mean()
 	var taste []float32
@@ -132,6 +149,10 @@ func Recommend(r Request) (Result, error) {
 	}
 	if len(taste) != 0 && len(taste) != c.Dims {
 		taste = nil // vectors from another embedding model: rebuild pending
+	}
+	if taste == nil && len(stats) > 0 {
+		// History newer than the nightly profile: decay it on the fly.
+		taste = tasteFromStats(c, stats)
 	}
 	q := mix(taste, s.UserWeight, basketVec)
 	switch {
@@ -145,10 +166,12 @@ func Recommend(r Request) (Result, error) {
 		return res, ErrNoSignal
 	}
 
-	// Layer 3.1: hard rules, then rank what is left by similarity.
-	recentCut := now.Add(-time.Duration(s.RecentDays) * 24 * time.Hour)
+	// Layer 3.1: hard rules, then rank what is left by similarity. "Bought
+	// in the last N days" counts calendar days in Vietnam.
+	recentCut := now.In(vnZone).AddDate(0, 0, -s.RecentDays).Format(dateLayout)
 	var valid []scored
-	for _, l := range c.Lines {
+	for _, full := range c.Lines {
+		l := full
 		if inBasket[l.Key] {
 			res.Dropped[DropInOrder]++
 			continue
@@ -157,29 +180,29 @@ func Recommend(r Request) (Result, error) {
 			res.Dropped[DropNoVector]++
 			continue
 		}
-		if st := stats[l.Key]; st != nil && s.RecentDays > 0 && !st.Last.Before(recentCut) {
+		if st := stats[l.Key]; st != nil && s.RecentDays > 0 && st.Last.Format(dateLayout) >= recentCut {
 			res.Dropped[DropRecent]++
+			continue
+		}
+		if l = view(full); l == nil {
+			res.Dropped[DropOutOfScope]++
 			continue
 		}
 		if l.PriceMin <= 0 {
 			res.Dropped[DropUnpriced]++
 			continue
 		}
-		var allowed []Variant
-		for _, v := range l.Variants {
-			if r.Allowed == nil || r.Allowed(v) {
-				allowed = append(allowed, v)
-			}
-		}
-		if len(allowed) == 0 {
-			res.Dropped[DropOutOfScope]++
-			continue
-		}
 		var stock *float64
 		if r.Stock != nil {
+			// The line's "_DK" copies hold stock of the same goods.
 			var sum float64
-			for _, v := range allowed {
+			for _, v := range l.Variants {
 				if qty := r.Stock[v.SKU]; qty > 0 {
+					sum += qty
+				}
+			}
+			for _, sku := range l.CopySKUs {
+				if qty := r.Stock[sku]; qty > 0 {
 					sum += qty
 				}
 			}
@@ -205,7 +228,7 @@ func Recommend(r Request) (Result, error) {
 	// ranked by the query.
 	anchors := basketLines
 	if len(anchors) == 0 {
-		anchors = topBoughtLines(c, stats, 3)
+		anchors = topBoughtLines(c, stats, 3, view)
 	}
 	for _, a := range anchors {
 		res.Anchors = append(res.Anchors, a.Key)
@@ -253,10 +276,10 @@ func Recommend(r Request) (Result, error) {
 
 	// Layer 3.2b: Expand range. Lines of the customer's top groups, inside
 	// their usual price range there, that they never bought.
-	segments := topGroupsFor(r.Profile, c, stats, s.ExpandTopGroups)
+	segments := topGroupsFor(r.Profile, c, stats, s.ExpandTopGroups, view)
 	res.TopGroups = segments
 	if wants(r.Goal, GoalExpand) && len(stats) > 0 && len(segments) > 0 {
-		bands := groupPriceBands(c, stats)
+		bands := groupPriceBands(c, stats, view)
 		for _, cand := range top {
 			if len(res.Expand) >= s.MaxPerStream {
 				break
@@ -325,12 +348,32 @@ func closest(l *Line, among []*Line) (*Line, float64) {
 	return best, bestSim
 }
 
+// vnZone is where order days and "recent" are counted.
+var vnZone = func() *time.Location {
+	if loc, err := time.LoadLocation("Asia/Ho_Chi_Minh"); err == nil {
+		return loc
+	}
+	return time.FixedZone("ICT", 7*3600)
+}()
+
+// tasteFromStats is the taste vector of history that has no stored profile
+// yet: the decayed weight of each bought line on its line vector.
+func tasteFromStats(c *Catalog, stats map[string]*LineStat) []float32 {
+	var acc accumulator
+	for key, st := range stats {
+		if l := c.Line(key); l != nil && len(l.Vector) == c.Dims && st.Weight > 0 {
+			acc.add(l.Vector, st.Weight)
+		}
+	}
+	return acc.mean()
+}
+
 // topBoughtLines are the customer's most weighted lines still in the
-// catalog with a vector and a price.
-func topBoughtLines(c *Catalog, stats map[string]*LineStat, n int) []*Line {
+// catalog with a vector and a price, as the caller sees them.
+func topBoughtLines(c *Catalog, stats map[string]*LineStat, n int, view func(*Line) *Line) []*Line {
 	list := make([]*LineStat, 0, len(stats))
 	for _, st := range stats {
-		if l := c.Line(st.Key); l != nil && l.Vector != nil && l.PriceMin > 0 {
+		if l := view(c.Line(st.Key)); l != nil && l.Vector != nil && l.PriceMin > 0 {
 			list = append(list, st)
 		}
 	}
@@ -345,14 +388,14 @@ func topBoughtLines(c *Catalog, stats map[string]*LineStat, n int) []*Line {
 		if len(out) >= n {
 			break
 		}
-		out = append(out, c.Line(st.Key))
+		out = append(out, view(c.Line(st.Key)))
 	}
 	return out
 }
 
 // topGroupsFor takes the stored segments, or computes them from the history
 // when the profile is missing (built before the nightly run).
-func topGroupsFor(p *Profile, c *Catalog, stats map[string]*LineStat, n int) []Segment {
+func topGroupsFor(p *Profile, c *Catalog, stats map[string]*LineStat, n int, view func(*Line) *Line) []Segment {
 	segs := []Segment(nil)
 	if p != nil {
 		segs = p.Segments
@@ -360,7 +403,7 @@ func topGroupsFor(p *Profile, c *Catalog, stats map[string]*LineStat, n int) []S
 	if len(segs) == 0 {
 		weights := map[string]float64{}
 		for key, st := range stats {
-			if l := c.Line(key); l != nil {
+			if l := view(c.Line(key)); l != nil {
 				for _, g := range l.Groups {
 					weights[g] += st.Weight / float64(len(l.Groups))
 				}
@@ -376,10 +419,10 @@ func topGroupsFor(p *Profile, c *Catalog, stats map[string]*LineStat, n int) []S
 
 type priceBand struct{ min, max float64 }
 
-func groupPriceBands(c *Catalog, stats map[string]*LineStat) map[string]priceBand {
+func groupPriceBands(c *Catalog, stats map[string]*LineStat, view func(*Line) *Line) map[string]priceBand {
 	out := map[string]priceBand{}
 	for key := range stats {
-		l := c.Line(key)
+		l := view(c.Line(key))
 		if l == nil || l.PriceMin <= 0 {
 			continue
 		}

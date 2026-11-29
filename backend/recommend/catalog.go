@@ -2,6 +2,7 @@ package recommend
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 )
 
@@ -37,6 +39,54 @@ type Line struct {
 	Vector []float32
 	// New: a variant is in the "Mới" (first 1-6 months) lifecycle bucket.
 	New bool
+	// CopySKUs are the line's ERP "_DK" copy SKUs: never offered, but their
+	// stock is the line's stock too.
+	CopySKUs []string
+}
+
+// scoped returns the line as a caller limited to allowed variants sees it:
+// parents, groups, brand and prices come from those variants only. nil when
+// none is allowed. allowed nil keeps the line as is.
+func (l *Line) scoped(allowed func(Variant) bool) *Line {
+	if allowed == nil {
+		return l
+	}
+	var kept []Variant
+	for _, v := range l.Variants {
+		if allowed(v) {
+			kept = append(kept, v)
+		}
+	}
+	switch {
+	case len(kept) == 0:
+		return nil
+	case len(kept) == len(l.Variants):
+		return l
+	}
+	out := &Line{Key: l.Key, Vector: l.Vector, New: l.New, CopySKUs: l.CopySKUs, Variants: kept}
+	for _, v := range kept {
+		if p := strings.TrimSpace(v.Parent); p != "" && !contains(out.Parents, p) {
+			out.Parents = append(out.Parents, p)
+		}
+		for _, g := range SplitGroups(v.Groups) {
+			if !containsFold(out.Groups, g) {
+				out.Groups = append(out.Groups, g)
+			}
+		}
+		if out.Brand == "" {
+			out.Brand = strings.TrimSpace(v.Brand)
+		}
+		if v.Price > 0 {
+			if out.PriceMin == 0 || v.Price < out.PriceMin {
+				out.PriceMin = v.Price
+			}
+			if v.Price > out.PriceMax {
+				out.PriceMax = v.Price
+			}
+		}
+	}
+	sort.Strings(out.Parents)
+	return out
 }
 
 // Catalog is the recommender's view of the product cache.
@@ -117,6 +167,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 		}
 		return false
 	}
+	c.Dims = dominantDims(rows, vectors)
 	var copies []models.CachedProduct
 	acc := map[string]*accumulator{}
 	for _, r := range rows {
@@ -166,15 +217,17 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 		if IsNewLifecycle(lifecycle[strings.TrimSpace(r.MA)]) {
 			line.New = true
 		}
-		if v := vectors[strings.TrimSpace(r.MA)]; len(v) > 0 {
-			if c.Dims == 0 {
-				c.Dims = len(v)
-			}
+		if v := vectors[strings.TrimSpace(r.MA)]; len(v) > 0 && len(v) == c.Dims {
 			acc[key].add(normalize(v), 1)
 		}
 	}
 	// "_DK" copies hold stock of the real line and appear in sales history.
 	for _, r := range copies {
+		// A copy filed under an excluded group (a promotion copy...) says
+		// nothing about the real line.
+		if isExcluded(r.LIST_TEN_NHOM_VTHH) {
+			continue
+		}
 		real := engine.RealParentOf(r.MA_CHA)
 		key := c.parentLine[strings.ToUpper(real)]
 		if key == "" {
@@ -186,6 +239,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 			continue
 		}
 		c.skuLine[strings.ToUpper(strings.TrimSpace(r.MA))] = key
+		c.byKey[key].CopySKUs = append(c.byKey[key].CopySKUs, strings.TrimSpace(r.MA))
 		if p := strings.TrimSpace(r.MA_CHA); p != "" {
 			c.parentLine[strings.ToUpper(p)] = key
 		}
@@ -199,6 +253,25 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 	}
 	sort.Slice(c.Lines, func(i, j int) bool { return c.Lines[i].Key < c.Lines[j].Key })
 	return c
+}
+
+// dominantDims is the vector length most of the catalog's SKUs have: after a
+// change of embedding model the store briefly holds two lengths, and the
+// majority wins instead of whichever map entry came first.
+func dominantDims(rows []models.CachedProduct, vectors map[string][]float32) int {
+	count := map[int]int{}
+	for _, r := range rows {
+		if v := vectors[strings.TrimSpace(r.MA)]; len(v) > 0 {
+			count[len(v)]++
+		}
+	}
+	best, bestN := 0, 0
+	for d, n := range count {
+		if n > bestN || (n == bestN && d > best) {
+			best, bestN = d, n
+		}
+	}
+	return best
 }
 
 // IsNewLifecycle reports whether a lifecycle bucket is the newest one.
@@ -246,31 +319,49 @@ type catalogEntry struct {
 var (
 	catalogMu    sync.Mutex
 	catalogCache = map[string]catalogEntry{}
+	// catalogGen counts invalidations per tenant: a build that started
+	// before one is not stored.
+	catalogGen    = map[string]uint64{}
+	catalogFlight singleflight.Group
 )
 
 // LoadCatalog returns the tenant's catalog, rebuilt from MySQL at most every
-// catalogTTL or after InvalidateCatalog.
+// catalogTTL or after InvalidateCatalog. Concurrent callers share one build.
 func LoadCatalog(ctx context.Context, tenantID string, excludedGroups []string) (*Catalog, error) {
 	catalogMu.Lock()
 	entry, ok := catalogCache[tenantID]
+	gen := catalogGen[tenantID]
 	catalogMu.Unlock()
 	if ok && time.Since(entry.loaded) < catalogTTL {
 		return entry.catalog, nil
 	}
-	c, err := buildCatalogFromDB(ctx, db.DB, tenantID, excludedGroups)
+	key := fmt.Sprintf("%s/%d/%s", tenantID, gen, strings.Join(excludedGroups, "\x00"))
+	v, err, _ := catalogFlight.Do(key, func() (any, error) {
+		// Detached from one caller's cancellation: others wait on it too.
+		buildCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+		c, err := buildCatalogFromDB(buildCtx, db.DB, tenantID, excludedGroups)
+		if err != nil {
+			return nil, err
+		}
+		catalogMu.Lock()
+		if catalogGen[tenantID] == gen {
+			catalogCache[tenantID] = catalogEntry{catalog: c, loaded: time.Now()}
+		}
+		catalogMu.Unlock()
+		return c, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	catalogMu.Lock()
-	catalogCache[tenantID] = catalogEntry{catalog: c, loaded: time.Now()}
-	catalogMu.Unlock()
-	return c, nil
+	return v.(*Catalog), nil
 }
 
 // InvalidateCatalog drops the cached catalog of a tenant.
 func InvalidateCatalog(tenantID string) {
 	catalogMu.Lock()
 	delete(catalogCache, tenantID)
+	catalogGen[tenantID]++
 	catalogMu.Unlock()
 }
 
@@ -286,25 +377,34 @@ func buildCatalogFromDB(ctx context.Context, gdb *gorm.DB, tenantID string, excl
 	return BuildCatalog(rows, vectors, lifecycle, excludedGroups), nil
 }
 
-// loadSKUVectors reads the tenant's stored SKU vectors and lifecycle buckets.
+// loadSKUVectors reads the tenant's stored SKU vectors and lifecycle buckets,
+// paging on the primary key (FindInBatches needs a single-column key).
 func loadSKUVectors(ctx context.Context, gdb *gorm.DB, tenantID string) (map[string][]float32, map[string]string, error) {
 	out := map[string][]float32{}
 	lifecycle := map[string]string{}
-	var batch []models.RecSKUVector
-	err := gdb.WithContext(ctx).Model(&models.RecSKUVector{}).Where("tenant_id = ?", tenantID).
-		FindInBatches(&batch, 500, func(tx *gorm.DB, _ int) error {
-			for _, r := range batch {
-				if v, err := DecodeVector(r.Vector, r.Dims); err == nil {
-					out[r.MA] = v
-				}
-				if r.Lifecycle != "" {
-					lifecycle[r.MA] = r.Lifecycle
-				}
+	after := ""
+	for {
+		var batch []models.RecSKUVector
+		if err := gdb.WithContext(ctx).Where("tenant_id = ? AND ma > ?", tenantID, after).
+			Order("ma").Limit(vectorPageSize).Find(&batch).Error; err != nil {
+			return nil, nil, err
+		}
+		for _, r := range batch {
+			if v, err := DecodeVector(r.Vector, r.Dims); err == nil {
+				out[r.MA] = v
 			}
-			return nil
-		}).Error
-	return out, lifecycle, err
+			if r.Lifecycle != "" {
+				lifecycle[r.MA] = r.Lifecycle
+			}
+		}
+		if len(batch) < vectorPageSize {
+			return out, lifecycle, nil
+		}
+		after = batch[len(batch)-1].MA
+	}
 }
+
+const vectorPageSize = 500
 
 // Resolve finds the line a user's product text names: an exact SKU, parent
 // code or line name, else the shortest line name containing the text. ""
