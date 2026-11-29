@@ -92,3 +92,33 @@ func TestResetUserPasswordHierarchyMySQL(t *testing.T) {
 		t.Fatalf("owner resetting admin = %d, want 200", code)
 	}
 }
+
+func TestAgentQueryUsesRequestedResourceMySQL(t *testing.T) {
+	tenant := connectAgentsConsoleMySQL(t)
+	user := models.User{ID: pkg.NewUUID(), PasswordHash: "fixture"}
+	user.Email = user.ID + "@example.test"
+	if err := db.DB.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Delete(&user) })
+	membership := models.UserTenant{UserID: user.ID, TenantID: tenant, Role: "member", Permissions: `{"messages":"r","jobs":"r"}`}
+	if err := db.DB.Create(&membership).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Delete(&membership) })
+
+	router := gin.New()
+	router.GET("/:agentName", func(c *gin.Context) {
+		c.Set("user_id", user.ID)
+		AgentQuery(c)
+	})
+	for agent, resource := range map[string]string{
+		"cqa.sync": "conversations", "cqa.qc": "violations", "cqa.classify": "tags",
+	} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+agent+"?tenant_id="+tenant+"&resource="+resource, nil))
+		if w.Code != http.StatusOK {
+			t.Errorf("%s resource %s = %d, want 200: %s", agent, resource, w.Code, w.Body)
+		}
+	}
+}

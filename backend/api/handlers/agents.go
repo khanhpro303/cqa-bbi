@@ -136,8 +136,8 @@ func AgentQuery(c *gin.Context) {
 	}
 
 	// Verify user has access to the requested tenant
-	resource, action := agentQueryPermission(agentName)
-	if !verifyTenantAccess(c, tenantID, resource, action) {
+	permissionResource, action := agentQueryPermission(agentName)
+	if !verifyTenantAccess(c, tenantID, permissionResource, action) {
 		return
 	}
 
