@@ -20,7 +20,7 @@ const stubs = {
     'VCheckbox', 'VChip', 'VCol', 'VDivider', 'VForm', 'VIcon', 'VImg', 'VList', 'VListItem',
     'VListItemSubtitle', 'VListItemTitle', 'VPagination', 'VProgressCircular', 'VRow', 'VSelect',
     'VSnackbar', 'VSpacer', 'VSwitch', 'VTab', 'VTable', 'VTabs', 'VTextField', 'VTextarea',
-    'VWindow', 'VWindowItem', 'CampaignList', 'CampaignDashboard', 'ProductGroupRequiredModal',
+    'VWindow', 'VWindowItem', 'CRMOrderTracking', 'CampaignList', 'CampaignDashboard', 'ProductGroupRequiredModal',
   ].map(name => [name, true])),
   VBtn: defineComponent({
     emits: ['click'],
@@ -58,8 +58,10 @@ it('refreshes the group count and open member dialog after an addition and after
     body: new ReadableStream<Uint8Array>({ start(controller) { streams.push({ controller, signal }) } }),
   })))
 
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
   wrapper = mount(CRM, {
-    global: { plugins: [createPinia()], mocks: { $t: (key: string) => key }, stubs, renderStubDefaultSlot: true },
+    global: { plugins: [pinia], mocks: { $t: (key: string) => key }, stubs, renderStubDefaultSlot: true },
   })
   await flushPromises()
   expect(wrapper.find('[aria-label="0 Khách hàng"]').exists()).toBe(true)
@@ -107,9 +109,11 @@ it('links a synced personal Zalo group with the existing CRM customer code selec
     emits: ['update:modelValue', 'update:search'],
     setup: props => () => h('div', { 'data-model': String(props.modelValue ?? '') }),
   })
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
   wrapper = mount(CRM, {
     global: {
-      plugins: [createPinia()], mocks: { $t: (key: string) => key },
+      plugins: [pinia], mocks: { $t: (key: string) => key },
       stubs: { ...stubs, VForm: form, VAutocomplete: autocomplete }, renderStubDefaultSlot: true,
     },
   })
@@ -183,4 +187,19 @@ it('shows a newly discovered personal Zalo group in CRM and assigns a customer b
     name: source.name, description: '', customer_codes: ['S084'], personal_zalo_group_id: source.zalo_group_id, channel_id: source.channel_id,
   })
   await vi.waitFor(() => expect(wrapper!.find(action).exists()).toBe(false))
+})
+
+it('shows only order tracking for an orders-only member', async () => {
+  vi.mocked(api.get).mockClear()
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'member', permissions: { orders: 'r' } }
+  wrapper = mount(CRM, {
+    global: { plugins: [pinia], mocks: { $t: (key: string) => key }, stubs, renderStubDefaultSlot: true },
+  })
+  await flushPromises()
+  expect(wrapper.text()).toContain('crm_order_tracking')
+  expect(wrapper.text()).not.toContain('crm_groups')
+  expect(vi.mocked(api.get).mock.calls.some(([url]) => url.startsWith('/tenants/tenant/'))).toBe(false)
 })

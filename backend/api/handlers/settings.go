@@ -394,9 +394,9 @@ func SaveAIEnginesSettings(c *gin.Context) {
 	if isOwner && req.LangflowBaseURL != nil {
 		if *req.LangflowBaseURL != "" {
 			upsertSetting(tenantID, "ai_engine_langflow_url", *req.LangflowBaseURL, nil)
+		} else {
+			db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_langflow_url").Delete(&models.AppSetting{})
 		}
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_langflow_url").Delete(&models.AppSetting{})
 	}
 
 	// Flow ID
@@ -483,18 +483,18 @@ func SaveAIEnginesSettings(c *gin.Context) {
 				}
 				upsertSetting(tenantID, "ai_engine_langflow_token", "", encrypted)
 			}
+		} else {
+			db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_langflow_token").Delete(&models.AppSetting{})
 		}
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_engine_langflow_token").Delete(&models.AppSetting{})
 	}
 
 	// Astra DB API Endpoint
 	if isOwner && req.AstraDBAPIEndpoint != nil {
 		if *req.AstraDBAPIEndpoint != "" {
 			upsertSetting(tenantID, "astradb_api_endpoint", strings.TrimRight(*req.AstraDBAPIEndpoint, "/"), nil)
+		} else {
+			db.DB.Where("tenant_id = ? AND setting_key = 'astradb_api_endpoint'", tenantID).Delete(&models.AppSetting{})
 		}
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = 'astradb_api_endpoint'", tenantID).Delete(&models.AppSetting{})
 	}
 
 	// Astra DB Keyspace
@@ -529,9 +529,9 @@ func SaveAIEnginesSettings(c *gin.Context) {
 				}
 				upsertSetting(tenantID, "astradb_token", "", encrypted)
 			}
+		} else {
+			db.DB.Where("tenant_id = ? AND setting_key = 'astradb_token'", tenantID).Delete(&models.AppSetting{})
 		}
-	} else {
-		db.DB.Where("tenant_id = ? AND setting_key = 'astradb_token'", tenantID).Delete(&models.AppSetting{})
 	}
 
 	uid, uemail, ip := middleware.GetUserID(c), middleware.GetUserEmail(c), c.ClientIP()
