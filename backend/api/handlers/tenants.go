@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,7 +12,9 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/recommend"
 	"gorm.io/gorm"
 )
 
@@ -167,8 +170,18 @@ func UpdateTenant(c *gin.Context) {
 
 func DeleteTenant(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
+	release, err := recommend.LockTenantDeletion(c.Request.Context(), tenantID)
+	if errors.Is(err, recommend.ErrRunning) {
+		c.JSON(http.StatusConflict, gin.H{"error": "recommend_refresh_running", "message": "Tenant đang làm mới dữ liệu gợi ý. Hãy thử lại sau khi job kết thúc."})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "tenant_delete_failed"})
+		return
+	}
+	defer release()
 	var convIDs []string
-	err := db.DB.Transaction(func(tx *gorm.DB) error {
+	err = db.DB.Transaction(func(tx *gorm.DB) error {
 		channelIDs, err := tenantJourneyChannelIDs(tx, tenantID)
 		if err != nil {
 			return err
@@ -218,6 +231,9 @@ func DeleteTenant(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "tenant_delete_failed"})
 		return
+	}
+	if sched := engine.GetDefaultScheduler(); sched != nil {
+		sched.ReloadJobs()
 	}
 	_ = os.RemoveAll(filepath.Join("/var/lib/cqa/files", tenantID))
 

@@ -282,24 +282,38 @@ func LoadAssoc(ctx context.Context, gdb *gorm.DB, tenantID string) (*Assoc, erro
 }
 
 // readAssoc reads one run's rules and line sales in one read-only
-// snapshot, so a purge running meanwhile cannot hand out half a run. A run
-// holds at most cobuyTopPerLine rules per line: one query each.
+// snapshot, so a purge running meanwhile cannot hand out half a run.
 func readAssoc(ctx context.Context, gdb *gorm.DB, tenantID, runID string) (*Assoc, error) {
 	a := &Assoc{RunID: runID, Pairs: map[string][]CobuyPair{}, Lines: map[string]LineAgg{}}
 	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var rows []models.RecCobuy
-		if err := tx.Where("tenant_id = ? AND run_id = ?", tenantID, runID).Order("line_a, confidence DESC, id").Find(&rows).Error; err != nil {
-			return err
+		const pageSize = 5000
+		var lastID uint64
+		for {
+			var rows []models.RecCobuy
+			if err := tx.Where("tenant_id = ? AND run_id = ? AND id > ?", tenantID, runID, lastID).Order("id").Limit(pageSize).Find(&rows).Error; err != nil {
+				return err
+			}
+			for _, r := range rows {
+				a.Pairs[r.LineA] = append(a.Pairs[r.LineA], CobuyPair{Line: r.LineB, PairBaskets: r.PairBaskets, Confidence: r.Confidence, Lift: r.Lift, AvgQty: r.AvgQtyB})
+				lastID = r.ID
+			}
+			if len(rows) < pageSize {
+				break
+			}
 		}
-		for _, r := range rows {
-			a.Pairs[r.LineA] = append(a.Pairs[r.LineA], CobuyPair{Line: r.LineB, PairBaskets: r.PairBaskets, Confidence: r.Confidence, Lift: r.Lift, AvgQty: r.AvgQtyB})
-		}
-		var lines []models.RecLineStat
-		if err := tx.Where("tenant_id = ? AND run_id = ?", tenantID, runID).Find(&lines).Error; err != nil {
-			return err
-		}
-		for _, l := range lines {
-			a.Lines[l.LineKey] = LineAgg{Baskets: l.Baskets, Customers: l.Customers, AvgQty: l.AvgQty, MedianQty: l.MedianQty}
+		lastID = 0
+		for {
+			var lines []models.RecLineStat
+			if err := tx.Where("tenant_id = ? AND run_id = ? AND id > ?", tenantID, runID, lastID).Order("id").Limit(pageSize).Find(&lines).Error; err != nil {
+				return err
+			}
+			for _, l := range lines {
+				a.Lines[l.LineKey] = LineAgg{Baskets: l.Baskets, Customers: l.Customers, AvgQty: l.AvgQty, MedianQty: l.MedianQty}
+				lastID = l.ID
+			}
+			if len(lines) < pageSize {
+				break
+			}
 		}
 		return nil
 	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})

@@ -119,6 +119,29 @@ var ErrRunning = errors.New("đang có một lần làm mới khác chạy")
 // lock, so two servers (replicas, an overlapping deploy) never refresh the
 // same tenant at once. ErrRunning when either is held.
 func (rn *Runner) begin(ctx context.Context, tenantID string) (*refreshHold, error) {
+	hold, err := lockRefresh(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var tenant models.Tenant
+	if err := db.DB.WithContext(ctx).Select("id").First(&tenant, "id = ?", tenantID).Error; err != nil {
+		hold.release()
+		return nil, fmt.Errorf("kiểm tra tenant trước khi làm mới: %w", err)
+	}
+	return hold, nil
+}
+
+// LockTenantDeletion serializes deleting a tenant with its recommendation
+// refresh. The caller must release the lock after its delete transaction.
+func LockTenantDeletion(ctx context.Context, tenantID string) (func(), error) {
+	hold, err := lockRefresh(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return hold.release, nil
+}
+
+func lockRefresh(ctx context.Context, tenantID string) (*refreshHold, error) {
 	lock := refreshLock(tenantID)
 	if !lock.TryLock() {
 		return nil, ErrRunning

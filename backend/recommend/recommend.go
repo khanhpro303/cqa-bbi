@@ -301,7 +301,9 @@ func Recommend(r Request) (Result, error) {
 			if r.StockVisible != nil {
 				// Outside the caller's inventory scope stock is unknown to
 				// them: neither shown nor used to drop the line.
-				stock = visibleStock(l, r.Stock, r.StockVisible)
+				stock = visibleStock(l, r.Stock, func(v Variant) bool {
+					return (r.Allowed == nil || r.Allowed(v)) && r.StockVisible(v)
+				})
 			}
 			if s.RequireStock && stock != nil && *stock <= 0 {
 				res.Dropped[DropOutOfStock]++
@@ -343,7 +345,15 @@ func Recommend(r Request) (Result, error) {
 	// quantity customers usually take).
 	whole := func(key string) bool {
 		full := c.Line(key)
-		return full != nil && view(full) == full
+		if full == nil || view(full) != full {
+			return false
+		}
+		for _, cp := range full.Copies {
+			if r.Allowed != nil && !r.Allowed(Variant{SKU: cp.SKU, Parent: cp.Parent, Groups: cp.Groups, Brand: cp.Brand}) {
+				return false
+			}
+		}
+		return true
 	}
 
 	// 4.2: the quantity to pre-fill. The customer's recent orders of the

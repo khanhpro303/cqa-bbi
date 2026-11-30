@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 // Needs MySQL 8, e.g.
@@ -31,6 +32,39 @@ func connectTestMySQL(t *testing.T) {
 		if err := db.AutoMigrate(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func createRecommendTestTenant(t *testing.T) string {
+	t.Helper()
+	id := pkg.NewUUID()
+	if err := db.DB.Create(&models.Tenant{ID: id, Name: id, Slug: id, Settings: "{}"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Where("id = ?", id).Delete(&models.Tenant{}) })
+	return id
+}
+
+func TestTenantDeletionRefreshLockMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	tenant := createRecommendTestTenant(t)
+	ctx := context.Background()
+	runner := &Runner{}
+	release, err := LockTenantDeletion(ctx, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.Start(tenant); !errors.Is(err, ErrRunning) {
+		release()
+		t.Fatalf("refresh during tenant deletion: %v", err)
+	}
+	if err := db.DB.Where("id = ?", tenant).Delete(&models.Tenant{}).Error; err != nil {
+		release()
+		t.Fatal(err)
+	}
+	release()
+	if err := runner.Start(tenant); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("refresh after tenant deletion: %v", err)
 	}
 }
 
@@ -58,7 +92,7 @@ func (f fakeLifecycle) Lifecycles(context.Context) (map[string]string, error) { 
 func TestRefreshEndToEndMySQL(t *testing.T) {
 	connectTestMySQL(t)
 	ctx := context.Background()
-	tenant := pkg.NewUUID()
+	tenant := createRecommendTestTenant(t)
 	t.Cleanup(func() {
 		for _, m := range []any{&models.CachedProduct{}, &models.RecSKUVector{}, &models.CustomerPurchase{}, &models.CustomerTasteProfile{}, &models.AppSetting{}} {
 			db.DB.Where("tenant_id = ?", tenant).Delete(m)
@@ -321,7 +355,7 @@ func fixtureVectors() map[string][]float32 {
 func TestRefreshCyclesAndCobuyMySQL(t *testing.T) {
 	connectTestMySQL(t)
 	ctx := context.Background()
-	tenant := pkg.NewUUID()
+	tenant := createRecommendTestTenant(t)
 	t.Cleanup(func() {
 		for _, m := range append([]any{&models.CachedProduct{}, &models.RecSKUVector{}, &models.CustomerPurchase{}, &models.CustomerTasteProfile{}, &models.AppSetting{}}, runModels...) {
 			db.DB.Where("tenant_id = ?", tenant).Delete(m)

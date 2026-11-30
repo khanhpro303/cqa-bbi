@@ -71,6 +71,10 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	if err := database.Create(&rules).Error; err != nil {
 		t.Fatal(err)
 	}
+	profile := models.CustomerTasteProfile{TenantID: tenant, CustomerCode: "KH1", RunID: "run-new", Orders: 4, Lines: 2, RFM: "R5F4M4", RFMSegment: "Khách VIP", UpdatedAt: now}
+	if err := database.Create(&profile).Error; err != nil {
+		t.Fatal(err)
+	}
 	gin.SetMode(gin.TestMode)
 	call := func(h gin.HandlerFunc, url string) (int, map[string]any) {
 		w := httptest.NewRecorder()
@@ -82,7 +86,12 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 		_ = json.Unmarshal(w.Body.Bytes(), &body)
 		return w.Code, body
 	}
-	code, body := call(ListRepurchaseCycles, "/cycles?status=due")
+	// "lines" is a reserved word in MySQL: the picker query must quote it.
+	code, body := call(ListRecommendCustomers, "/customers")
+	if picked, _ := body["customers"].([]any); code != 200 || len(picked) != 1 || picked[0].(map[string]any)["lines"] != float64(2) {
+		t.Fatalf("customer picker %d %v", code, body)
+	}
+	code, body = call(ListRepurchaseCycles, "/cycles?status=due")
 	list, _ := body["cycles"].([]any)
 	if code != 200 || len(list) != 2 || list[0].(map[string]any)["customer_code"] != "KH1" {
 		t.Fatalf("due cycles %d %v", code, body)
@@ -96,16 +105,6 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	if code, _ = call(ListRepurchaseCycles, "/cycles?status=bogus"); code != 400 {
 		t.Errorf("bad status code %d", code)
 	}
-	// The customer picker ("lines" is a reserved word in MySQL 8).
-	prof := models.CustomerTasteProfile{TenantID: tenant, CustomerCode: "KH1", Orders: 4, Lines: 2, RFM: "R5F4M4", RFMSegment: "Khách VIP", UpdatedAt: now}
-	if err := database.Create(&prof).Error; err != nil {
-		t.Fatal(err)
-	}
-	code, body = call(ListRecommendCustomers, "/customers?q=kh")
-	if cs, _ := body["customers"].([]any); code != 200 || len(cs) != 1 || cs[0].(map[string]any)["rfm_segment"] != "Khách VIP" || cs[0].(map[string]any)["lines"] != float64(2) {
-		t.Errorf("customers %d %v", code, body)
-	}
-	database.Where("tenant_id = ?", tenant).Delete(&models.CustomerTasteProfile{})
 	code, body = call(ListCobuyRules, "/cobuy?q=fullface")
 	got, _ := body["rules"].([]any)
 	if code != 200 || len(got) != 1 || got[0].(map[string]any)["line_b"] != "Half E" {
@@ -115,7 +114,8 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	ctx := context.Background()
 	products := []models.CachedProduct{
 		{ID: pkg.NewUUID(), TenantID: tenant, MA: "A1", MA_CHA: "PA", TEN_DONG_BO_WEB: "Fullface A", DON_GIA_BAN: 1_000_000},
-		{ID: pkg.NewUUID(), TenantID: tenant, MA: "E1", MA_CHA: "PE", TEN_DONG_BO_WEB: "Half E", DON_GIA_BAN: 500_000},
+		{ID: pkg.NewUUID(), TenantID: tenant, MA: "E1", MA_CHA: "PE", TEN_DONG_BO_WEB: "Half E", LIST_TEN_NHOM_VTHH: "Visible Group", DON_GIA_BAN: 500_000},
+		{ID: pkg.NewUUID(), TenantID: tenant, MA: "E2", MA_CHA: "AA", TEN_DONG_BO_WEB: "Half E", LIST_TEN_NHOM_VTHH: "Hidden Group", DON_GIA_BAN: 600_000},
 	}
 	if err := database.Create(&products).Error; err != nil {
 		t.Fatal(err)
@@ -160,12 +160,18 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	}
 	// Staff whose product scope excludes A1 see neither its orders nor its
 	// cycle.
-	history, err = runPurchaseHistory(ctx, tenant, []string{"KH1"}, 6, true, func(v recommend.Variant) bool { return v.SKU != "A1" })
+	history, err = runPurchaseHistory(ctx, tenant, []string{"KH1"}, 6, true, func(v recommend.Variant) bool { return v.SKU == "E1" })
 	if err != nil {
 		t.Fatal(err)
 	}
 	sum := history["history"].(recommend.HistorySummary)
-	if history["repurchase_cycles"] != nil || len(sum.TopLines) != 1 || sum.TopLines[0].Line != "Half E" {
-		t.Fatalf("scoped history = %+v cycles %+v", sum.TopLines, history["repurchase_cycles"])
+	if history["repurchase_cycles"] != nil || history["customer_segment"] != nil ||
+		len(sum.TopLines) != 1 || sum.TopLines[0].Line != "Half E" || sum.TopLines[0].ParentCode != "PE" ||
+		len(sum.TopGroups) != 1 || sum.TopGroups[0].Group != "Visible Group" {
+		t.Fatalf("scoped history = %+v cycles %+v segment %+v", sum, history["repurchase_cycles"], history["customer_segment"])
+	}
+	fullHistory, err := runPurchaseHistory(ctx, tenant, []string{"KH1"}, 6, true, nil)
+	if err != nil || fullHistory["customer_segment"] == nil {
+		t.Fatalf("staff with full product scope should receive RFM: %v, %v", fullHistory, err)
 	}
 }

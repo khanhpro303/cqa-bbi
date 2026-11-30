@@ -16,7 +16,7 @@
       <div class="d-flex align-center flex-wrap ga-2 mb-2">
         <v-icon color="primary">mdi-robot-outline</v-icon>
         <div class="text-subtitle-1 font-weight-bold">Tác vụ chạy tự động</div>
-        <v-chip v-if="status.finished_at" size="small" :color="status.ok ? 'success' : 'error'" variant="tonal">
+        <v-chip v-if="status.finished_at && !status.finished_at.startsWith('0001-')" size="small" :color="status.ok ? 'success' : 'error'" variant="tonal">
           {{ status.ok ? 'Chạy xong lần cuối' : 'Lỗi lần cuối' }}: {{ formatTime(status.finished_at) }}
         </v-chip>
         <v-chip v-else size="small" variant="tonal">Chưa chạy lần nào</v-chip>
