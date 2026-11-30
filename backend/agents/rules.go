@@ -99,6 +99,7 @@ var standalonePrompts = []string{
 	engine.PromptOpsReportDigest,
 	engine.PromptOpsReportZaloOverview,
 	engine.PromptOpsReportMessengerNote,
+	engine.PromptCRMGroupCustomerMatch,
 }
 
 // UsesRule reports whether the task prompt key belongs in the answering

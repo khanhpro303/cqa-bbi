@@ -1,0 +1,95 @@
+// @vitest-environment happy-dom
+import { flushPromises, mount } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+import PersonalZaloBulkLinkDialog from '../components/crm/PersonalZaloBulkLinkDialog.vue'
+
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
+vi.mock('../api', () => ({ default: api }))
+
+const passthrough = { template: '<div><slot /></div>' }
+const stubs = {
+  VDialog: passthrough,
+  VCard: { template: '<div v-bind="$attrs"><slot /></div>' },
+  VCardTitle: passthrough,
+  VCardSubtitle: passthrough,
+  VCardText: passthrough,
+  VCardActions: passthrough,
+  VDivider: true,
+  VSpacer: true,
+  VTable: { template: '<table><slot /></table>' },
+  VTextField: true,
+  VBtnToggle: passthrough,
+  VAlert: { template: '<div role="alert"><slot /></div>' },
+  VChip: { template: '<span v-bind="$attrs"><slot /></span>' },
+  VBtn: { props: ['disabled', 'loading'], emits: ['click'], template: '<button v-bind="$attrs" :disabled="disabled" @click="$emit(\'click\')"><slot /></button>' },
+  VCheckboxBtn: { props: ['modelValue', 'disabled'], emits: ['update:modelValue'], template: '<input type="checkbox" :checked="modelValue" :disabled="disabled" @change="$emit(\'update:modelValue\', $event.target.checked)" />' },
+  VAutocomplete: { props: ['modelValue'], emits: ['update:modelValue'], template: '<div v-bind="$attrs" class="codes">{{ (modelValue || []).join(",") }}</div>' },
+}
+
+const items = [
+  { key: 'c:1', name: 'S062 - LS22 Q7', channel_id: 'ch', channel_name: 'Zalo A', zalo_group_id: '9001',
+    suggestion: { customers: [{ code: 'S062', name: 'Cửa hàng Minh Phát' }], source: 'rule_code', confidence: 'high' } },
+  { key: 'c:2', name: 'Anh Long Biên Hòa', channel_id: 'ch', channel_name: 'Zalo A', zalo_group_id: '9002' },
+  { key: 'r:ch:9003', name: 'Nhóm bạn bè', channel_id: 'ch', channel_name: 'Zalo A', zalo_group_id: '9003' },
+]
+
+function mountDialog() {
+  return mount(PersonalZaloBulkLinkDialog, {
+    props: { modelValue: true, tenantId: 't1', customerCodes: ['S062', 'S063'] },
+    global: { stubs },
+  })
+}
+
+describe('Gắn mã KH hàng loạt', () => {
+  it('pre-fills rule matches, asks the AI only for the rest, and links what staff approve', async () => {
+    api.get.mockResolvedValueOnce({ data: { items, customer_count: 3, ai_available: true, limited: false } })
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    expect(api.get).toHaveBeenCalledWith('/tenants/t1/crm/groups/personal-zalo-link-suggestions')
+    const first = wrapper.get('[data-testid="crm-bulk-row-c:1"]')
+    expect(first.get('[data-testid="crm-bulk-codes-c:1"]').text()).toBe('S062')
+    expect(first.text()).toContain('Mã có trong tên nhóm')
+    expect((first.get('input').element as HTMLInputElement).checked).toBe(true)
+    expect(wrapper.get('[data-testid="crm-bulk-ai"]').text()).toContain('2 nhóm')
+
+    api.post.mockResolvedValueOnce({ data: { failed_calls: 0, suggestions: {
+      'c:2': { customers: [{ code: 'S063', name: 'Đại lý Hoàng Long' }], source: 'ai', confidence: 'medium', reason: 'Long gần Hoàng Long' },
+      'r:ch:9003': { customers: [], source: 'ai', confidence: 'low', reason: 'Không giống khách nào' },
+    } } })
+    await wrapper.get('[data-testid="crm-bulk-ai"]').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenLastCalledWith('/tenants/t1/crm/groups/personal-zalo-link-suggestions/ai', {
+      groups: [{ key: 'c:2', name: 'Anh Long Biên Hòa' }, { key: 'r:ch:9003', name: 'Nhóm bạn bè' }],
+    })
+    const second = wrapper.get('[data-testid="crm-bulk-row-c:2"]')
+    expect(second.get('[data-testid="crm-bulk-codes-c:2"]').text()).toBe('S063')
+    expect(second.text()).toContain('AI: cần xem lại')
+    expect(second.text()).toContain('Long gần Hoàng Long')
+    // An unsure AI guess waits for staff to tick it.
+    expect((second.get('input').element as HTMLInputElement).checked).toBe(false)
+    expect(wrapper.get('[data-testid="crm-bulk-submit"]').text()).toContain('1 nhóm')
+
+    await second.get('input').setValue(true)
+    api.post.mockResolvedValueOnce({ data: { linked: 1, results: [
+      { key: 'c:1', ok: true, group_id: 'g1' },
+      { key: 'c:2', ok: false, error: 'crm_group_already_linked', details: 'Nhóm Zalo này đã thuộc nhóm CRM "X".' },
+    ] } })
+    await wrapper.get('[data-testid="crm-bulk-submit"]').trigger('click')
+    await flushPromises()
+    expect(api.post).toHaveBeenLastCalledWith('/tenants/t1/crm/groups/personal-zalo-bulk-link', {
+      items: [{ key: 'c:1', name: 'S062 - LS22 Q7', codes: ['S062'] }, { key: 'c:2', name: 'Anh Long Biên Hòa', codes: ['S063'] }],
+    })
+    expect(wrapper.find('[data-testid="crm-bulk-row-c:1"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="crm-bulk-row-c:2"]').text()).toContain('đã thuộc nhóm CRM')
+    expect(wrapper.emitted('linked')?.[0]).toEqual([1])
+  })
+
+  it('explains when AI suggestions are not set up', async () => {
+    api.get.mockResolvedValueOnce({ data: { items, customer_count: 3, ai_available: false, limited: false } })
+    const wrapper = mountDialog()
+    await flushPromises()
+    expect(wrapper.get('[data-testid="crm-bulk-ai"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('Model tác vụ')
+  })
+})

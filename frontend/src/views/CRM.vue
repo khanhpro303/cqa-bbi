@@ -93,6 +93,17 @@
                 class="personal-roster-search"
               />
               <v-btn
+                size="small"
+                color="primary"
+                variant="tonal"
+                prepend-icon="mdi-playlist-check"
+                class="flex-shrink-0"
+                data-testid="crm-open-bulk-link"
+                @click="openBulkLink"
+              >
+                Gắn mã hàng loạt
+              </v-btn>
+              <v-btn
                 :icon="personalRosterExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
                 size="small"
                 variant="text"
@@ -1445,6 +1456,14 @@
       v-model="groupFilterModal"
       :resources="missingGroupResources"
     />
+
+    <PersonalZaloBulkLinkDialog
+      v-if="bulkLinkDialog"
+      v-model="bulkLinkDialog"
+      :tenant-id="tenantId"
+      :customer-codes="customerCodes"
+      @linked="onBulkLinked"
+    />
   </div>
 </template>
 
@@ -1461,6 +1480,7 @@ import ProductGroupRequiredModal from '../components/erp-permissions/ProductGrou
 import CampaignList from '../components/crm-campaigns/CampaignList.vue'
 import CampaignDashboard from '../components/crm-campaigns/CampaignDashboard.vue'
 import CRMOrderTracking from '../components/CRMOrderTracking.vue'
+import PersonalZaloBulkLinkDialog from '../components/crm/PersonalZaloBulkLinkDialog.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import { findEndpointsMissingGroups, findEndpointsMissingBrands } from '../utils/erp-permission-validation'
@@ -1797,6 +1817,18 @@ useTenantEventRefresh(() => tenantId.value, 'crm_personal_zalo_groups_updated', 
 
 // Load Groups from Backend
 let groupListRequest = 0
+
+// Gắn mã hàng loạt: many existing personal Zalo groups at once.
+const bulkLinkDialog = ref(false)
+function openBulkLink() {
+  if (!customerCodes.value.length) void fetchCustomerCodes()
+  bulkLinkDialog.value = true
+}
+function onBulkLinked(count: number) {
+  personalRosterRevision.value++
+  void fetchGroups(true)
+  showSnack(`Đã gắn mã KH cho ${count} nhóm Zalo`, 'success')
+}
 
 async function fetchGroups(background = false) {
   const request = ++groupListRequest
@@ -2684,7 +2716,7 @@ function getGroupBrands(resource: string): string {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 0 1 340px;
+  flex: 0 1 500px;
   min-width: 240px;
   max-width: 100%;
 }
