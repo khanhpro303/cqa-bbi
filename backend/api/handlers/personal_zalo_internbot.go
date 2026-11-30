@@ -183,10 +183,43 @@ func personalZaloInternbotIdentity(ctx context.Context, channel models.Channel, 
 	if req.ThreadType == personalZaloThreadGroup {
 		// Owners and linked staff; a customer link cannot authorize a group query.
 		staff, err := isPersonalZaloGroupStaff(ctx, channel, req.SenderID)
-		return personalZaloERPIdentity{}, staff, err
+		if staff || err != nil {
+			return personalZaloERPIdentity{}, staff, err
+		}
+		// A group linked to a CRM group with a mã KH is that customer's
+		// care group: the draft looks up data for the group's customer, as
+		// a Zalo OA group chat does. Only staff read the draft.
+		groupID, err := personalZaloInternbotCRMGroup(ctx, channel, req.ThreadID)
+		if groupID == "" || err != nil {
+			return personalZaloERPIdentity{}, false, err
+		}
+		return personalZaloERPIdentity{AgentType: "public", ID: "crm-group:" + groupID, CRMGroupID: groupID}, false, nil
 	}
 	identity, err := resolvePersonalZaloERPIdentity(ctx, channel, req)
 	return identity, identity.AgentType == "private", err
+}
+
+// personalZaloInternbotCRMGroup returns the CRM group linked to a personal
+// Zalo group chat of this channel that serves at least one mã KH, or "".
+// Archived CRM groups are skipped by the model's soft-delete scope.
+func personalZaloInternbotCRMGroup(ctx context.Context, channel models.Channel, zaloGroupID string) (string, error) {
+	var groups []models.CRMGroup
+	err := db.DB.WithContext(ctx).Select("id", "customer_code").
+		Where("tenant_id = ? AND zalo_group_id = ? AND channel_id = ?", channel.TenantID, zaloGroupID, channel.ID).
+		Limit(2).Find(&groups).Error
+	if err != nil || len(groups) != 1 {
+		return "", err
+	}
+	if strings.TrimSpace(groups[0].CustomerCode) != "" {
+		return groups[0].ID, nil
+	}
+	var codes int64
+	err = db.DB.WithContext(ctx).Model(&models.CRMGroupCustomerCode{}).
+		Where("tenant_id = ? AND group_id = ? AND TRIM(customer_code) <> ''", channel.TenantID, groups[0].ID).Count(&codes).Error
+	if err != nil || codes == 0 {
+		return "", err
+	}
+	return groups[0].ID, nil
 }
 
 func (ai personalZaloAI) internbotScope(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest,

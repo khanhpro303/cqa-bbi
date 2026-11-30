@@ -36,6 +36,7 @@ describe('Internbot capabilities panel', () => {
       agents_enabled: false,
       guest: { status: 'ready', tools: ['search_knowledge'], agents: [] },
       verified: { status: 'ready', tools: ['search_products', 'lookup_order', 'search_knowledge'], agents: [] },
+      crm_group: { status: 'ready', tools: ['lookup_debt', 'search_knowledge'], agents: [] },
       blocked: [
         { name: 'order_cart_update', reason: 'personal_zalo' },
         { name: 'complaint_record', reason: 'internbot_escalates' },
@@ -52,6 +53,9 @@ describe('Internbot capabilities panel', () => {
     expect(verified.text()).toContain('Tìm sản phẩm')
     expect(verified.text()).toContain('Tra đơn hàng')
     expect(verified.find('[data-help="lookup_order"]').exists()).toBe(true)
+    const crmGroup = wrapper.get('[data-testid="internbot-caps-crm_group"]')
+    expect(crmGroup.text()).toContain(vi_.internbot_caps_crm_group_title)
+    expect(crmGroup.find('[data-testid="internbot-cap-crm_group-lookup_debt"]').exists()).toBe(true)
     const blocked = wrapper.get('[data-testid="internbot-caps-blocked"]')
     expect(blocked.text()).toContain('Thêm, sửa giỏ hàng')
     expect(blocked.text()).toContain('Ghi khiếu nại')
@@ -63,6 +67,7 @@ describe('Internbot capabilities panel', () => {
       agents_enabled: true,
       guest: { status: 'no_document_agent', tools: [], agents: [] },
       verified: { status: 'erp_off', tools: ['search_knowledge'], agents: ['Tư vấn'] },
+      crm_group: { status: 'erp_off', tools: ['search_knowledge'], agents: ['Tư vấn'] },
       blocked: [],
     } })
     const wrapper = mountCaps()

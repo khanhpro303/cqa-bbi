@@ -345,6 +345,54 @@ func ResolvePersonalZaloERPPermissions(ctx context.Context, tenantID, channelID,
 	return permissions, nil
 }
 
+// ResolvePersonalZaloGroupERPPermissions scopes a personal Zalo group chat to
+// the CRM group linked to it (CRM → Nhóm Zalo): the group's mã KH and the
+// group's ERP permissions, as a Zalo OA group chat gets them. senderID is who
+// asked; their own customer link plays no part. A group with no mã KH or no
+// ERP permissions returns no Groups: the turn then reads documents only.
+func ResolvePersonalZaloGroupERPPermissions(ctx context.Context, tenantID, channelID, senderID, zaloGroupID, crmGroupID string) (GroupPermissionContext, error) {
+	permissions := GroupPermissionContext{
+		TenantID: tenantID, ChannelID: channelID, ZaloUserID: senderID, ZaloGroupID: zaloGroupID,
+		AgentType: "public", PersonalZalo: true,
+	}
+	if db.DB == nil || tenantID == "" || channelID == "" || senderID == "" || zaloGroupID == "" || crmGroupID == "" {
+		return permissions, errors.New("ERP permission context is unavailable")
+	}
+	database := db.DB.WithContext(ctx)
+	// The normal (non-archived) scope: an archived CRM group grants nothing.
+	var group models.CRMGroup
+	if err := database.Select("id", "name", "customer_code").
+		Where("id = ? AND tenant_id = ? AND zalo_group_id = ? AND channel_id = ?", crmGroupID, tenantID, zaloGroupID, channelID).
+		Take(&group).Error; err != nil {
+		return permissions, fmt.Errorf("load CRM group: %w", err)
+	}
+	var rows []models.CRMGroupCustomerCode
+	if err := database.Where("tenant_id = ? AND group_id = ? AND TRIM(customer_code) <> ''", tenantID, group.ID).
+		Order("is_primary DESC, customer_code ASC").Find(&rows).Error; err != nil {
+		return permissions, fmt.Errorf("load CRM group customer codes: %w", err)
+	}
+	for _, row := range rows {
+		permissions.CustomerCodes = append(permissions.CustomerCodes, strings.TrimSpace(row.CustomerCode))
+	}
+	if len(permissions.CustomerCodes) == 0 && strings.TrimSpace(group.CustomerCode) != "" {
+		permissions.CustomerCodes = []string{strings.TrimSpace(group.CustomerCode)}
+	}
+	if len(permissions.CustomerCodes) == 0 {
+		return permissions, nil
+	}
+	permissions.CustomerCode = permissions.CustomerCodes[0]
+	var endpoints []models.ERPEndpoint
+	if err := database.Where("tenant_id = ? AND group_id = ?", tenantID, group.ID).Order("resource").Find(&endpoints).Error; err != nil {
+		return permissions, fmt.Errorf("load CRM group ERP permissions: %w", err)
+	}
+	grant := GroupPermission{GroupID: group.ID, GroupName: group.Name}
+	for _, endpoint := range endpoints {
+		grant.Resources = append(grant.Resources, customerGroupPermission(endpoint))
+	}
+	permissions.Groups = []GroupPermission{grant}
+	return permissions, nil
+}
+
 // ---------------------------------------------------------------------------
 // SignPermissionToken — creates HMAC-SHA256 signed JWT from permissions
 // ---------------------------------------------------------------------------

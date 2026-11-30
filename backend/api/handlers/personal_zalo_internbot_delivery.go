@@ -178,7 +178,7 @@ func authorizePersonalZaloInternbotContent(ctx context.Context, channel models.C
 			credential == "" || personalZaloIdentityDigest(credential) != claims.Credential {
 			return false, nil
 		}
-		current, err := engine.ResolvePersonalZaloERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, identity.AgentType, identity.Customer)
+		current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
 		if err != nil || personalZaloPermissionsHash(current) != claims.Permissions {
 			return false, err
 		}

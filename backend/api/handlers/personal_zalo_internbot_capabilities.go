@@ -45,10 +45,13 @@ type internbotBlockedTool struct {
 }
 
 type internbotCapabilities struct {
-	AgentsEnabled bool                   `json:"agents_enabled"`
-	Guest         internbotAudience      `json:"guest"`
-	Verified      internbotAudience      `json:"verified"`
-	Blocked       []internbotBlockedTool `json:"blocked"`
+	AgentsEnabled bool              `json:"agents_enabled"`
+	Guest         internbotAudience `json:"guest"`
+	Verified      internbotAudience `json:"verified"`
+	// CRMGroup is a group chat linked to a CRM group with a mã KH: the draft
+	// runs the same grant as a verified customer, scoped to the group's mã KH.
+	CRMGroup internbotAudience      `json:"crm_group"`
+	Blocked  []internbotBlockedTool `json:"blocked"`
 }
 
 // internbotDraftRefusedTool reports tools an Internbot draft never gets to
@@ -99,9 +102,11 @@ func internbotCapabilitiesFor(tenantID string, settings map[string]models.AppSet
 	}
 	out.Guest = internbotGuestAudience(tenantID, flow, plan)
 	out.Verified = internbotVerifiedAudience(tenantID, settings, flow, plan)
+	out.CRMGroup = internbotVerifiedAudience(tenantID, settings, flow, plan)
 	if !personalZaloChatbotMasterEnabled(settings) {
 		out.Guest = internbotAudience{Status: internbotChatbotOff, Tools: []string{}, Agents: out.Guest.Agents}
 		out.Verified = internbotAudience{Status: internbotChatbotOff, Tools: []string{}, Agents: out.Verified.Agents}
+		out.CRMGroup = internbotAudience{Status: internbotChatbotOff, Tools: []string{}, Agents: out.CRMGroup.Agents}
 	}
 	return out
 }
@@ -122,9 +127,10 @@ func internbotGuestAudience(tenantID string, flow engine.LangflowConfig, plan ag
 	return internbotAudience{Status: internbotReady, Tools: tools, Agents: internbotAgentNames(plan)}
 }
 
-// internbotVerifiedAudience follows a verified customer's 1:1 draft
-// (preparePersonalZaloDirectGrant): the ERP token when ERP is on, else a
-// knowledge preview token.
+// internbotVerifiedAudience follows the draft of a verified customer's 1:1
+// chat and of a CRM group chat, which personalZaloInternbotIdentity both
+// gives a public identity (preparePersonalZaloDirectGrant): the ERP token
+// when ERP is on, else a knowledge preview token.
 func internbotVerifiedAudience(tenantID string, settings map[string]models.AppSetting, flow engine.LangflowConfig, plan agents.Plan) internbotAudience {
 	if plan.Mode == agents.ModeSilent {
 		return internbotAudience{Status: internbotNoAgent, Tools: []string{}, Agents: []string{}}

@@ -73,7 +73,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 	erpAgentToken := ""
 	if agentToken := personalZaloERPAgentToken(settings, identity.AgentType); agentToken != "" {
 		var err error
-		permissions, err = engine.ResolvePersonalZaloERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, identity.AgentType, identity.Customer)
+		permissions, err = resolvePersonalZaloIdentityPermissions(ctx, req, identity)
 		if err != nil {
 			return grant, err
 		}
@@ -153,7 +153,7 @@ func (g personalZaloDirectGrant) stillAuthorized(ctx context.Context, req person
 	if !erpActiveForRole(settings, identity.AgentType) {
 		return false
 	}
-	current, err := engine.ResolvePersonalZaloERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, identity.AgentType, identity.Customer)
+	current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
 	return err == nil && g.grantHash == personalZaloPermissionsHash(current)
 }
 

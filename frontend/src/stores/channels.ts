@@ -92,6 +92,7 @@ export interface InternbotCapabilities {
   agents_enabled: boolean
   guest: InternbotAudience
   verified: InternbotAudience
+  crm_group: InternbotAudience
   blocked: { name: string; reason: 'personal_zalo' | 'internbot_escalates' }[]
 }
 

@@ -129,7 +129,7 @@ func checkPersonalZaloDelivery(c *gin.Context, ctx context.Context, key string, 
 				c.Status(http.StatusNoContent)
 				return
 			}
-			current, err := engine.ResolvePersonalZaloERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, identity.AgentType, identity.Customer)
+			current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
 			if err != nil {
 				c.Status(http.StatusServiceUnavailable)
 				return

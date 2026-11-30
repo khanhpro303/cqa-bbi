@@ -59,6 +59,7 @@
             <ul class="internbot-caps-list text-body-2">
               <li>{{ $t('internbot_caps_vs_chatbot_draft') }}</li>
               <li>{{ $t('internbot_caps_vs_chatbot_staff') }}</li>
+              <li>{{ $t('internbot_caps_vs_chatbot_crm_group') }}</li>
               <li>{{ $t('internbot_caps_vs_chatbot_handover') }}</li>
             </ul>
           </section>
@@ -88,8 +89,9 @@ const failed = ref(false)
 
 const audiences = computed(() => caps.value ? [
   { key: 'guest', title: 'internbot_caps_guest_title', hint: 'internbot_caps_guest_hint', audience: caps.value.guest },
+  { key: 'crm_group', title: 'internbot_caps_crm_group_title', hint: 'internbot_caps_crm_group_hint', audience: caps.value.crm_group },
   { key: 'verified', title: 'internbot_caps_verified_title', hint: 'internbot_caps_verified_hint', audience: caps.value.verified },
-] : [])
+].filter(section => section.audience) : [])
 
 const blockedGroups = computed(() => {
   const groups: { reason: string; names: string[] }[] = []

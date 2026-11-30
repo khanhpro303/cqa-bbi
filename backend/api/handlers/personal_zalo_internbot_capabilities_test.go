@@ -57,6 +57,10 @@ func TestInternbotCapabilitiesLegacy(t *testing.T) {
 	if got.Verified.Status != internbotReady || !reflect.DeepEqual(got.Verified.Tools, wantVerified) {
 		t.Fatalf("verified = %+v, want %v", got.Verified, wantVerified)
 	}
+	// A CRM group chat runs the same grant, scoped to the group's mã KH.
+	if !reflect.DeepEqual(got.CRMGroup, got.Verified) {
+		t.Fatalf("crm group = %+v, want the verified customer's tools", got.CRMGroup)
+	}
 	blocked := map[string]string{}
 	for _, b := range got.Blocked {
 		blocked[b.Name] = b.Reason
