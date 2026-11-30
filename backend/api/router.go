@@ -271,6 +271,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			personalZaloIdentity.GET("", handlers.ListPersonalZaloIdentityLinks)
 			personalZaloIdentity.GET("/options", handlers.ListPersonalZaloIdentityOptions)
 			personalZaloIdentity.GET("/direct-conversations", handlers.ListPersonalZaloStaffConversations)
+			personalZaloIdentity.GET("/group-senders", handlers.ListPersonalZaloGroupSenders)
 			personalZaloIdentity.POST("", handlers.InvitePersonalZaloIdentity)
 			personalZaloIdentity.POST("/approve-staff", handlers.ApprovePersonalZaloStaffLink)
 			personalZaloIdentity.DELETE("/:linkId", handlers.DeletePersonalZaloIdentityLink)

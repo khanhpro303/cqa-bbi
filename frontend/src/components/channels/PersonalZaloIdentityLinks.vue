@@ -1,12 +1,12 @@
 <template>
-  <v-card class="pa-4 mb-4">
+  <v-card id="personal-zalo-staff" class="pa-4 mb-4">
     <div class="d-flex align-center flex-wrap ga-2 mb-2">
       <h2 ref="sectionHeading" tabindex="-1" class="text-subtitle-1 font-weight-bold">
         <v-icon start size="small">mdi-account-check-outline</v-icon>
         {{ $t('personal_zalo_identity_title') }}
       </h2>
       <v-spacer />
-      <v-btn v-if="accountBound" size="small" variant="tonal"
+      <v-btn v-if="accountBound && pairingEnabled" size="small" variant="tonal"
         :prepend-icon="quickLink ? 'mdi-key-outline' : 'mdi-link-variant'"
         :disabled="busy" @click="toggleQuickLink">
         {{ $t(quickLink ? 'personal_zalo_identity_use_code' : 'personal_zalo_identity_quick_link') }}
@@ -122,6 +122,10 @@ type IdentityKind = 'staff' | 'customer'
 type IdentityOption = { id: string; name: string; channel_name?: string; customer_code?: string }
 type IdentityOptions = { staff: IdentityOption[]; customers: IdentityOption[]; pairing_enabled: boolean }
 type DirectConversation = { id: string; name: string; sender_id: string }
+type GroupSender = { sender_id: string; name: string; group_name?: string }
+// A person to link: a synced 1:1 chat ("c:" + id) or a sender seen in a
+// customer group ("g:" + Zalo ID). Staff often only talk in groups.
+type StaffCandidate = { key: string; title: string }
 type IdentityLink = {
   id: string
   kind: IdentityKind
@@ -146,7 +150,7 @@ const approvalNotice = ref<{ id: string; name: string } | null>(null)
 const conversationId = ref<string | null>(null)
 const conversationSearch = ref('')
 const staffSearch = ref('')
-const conversations = ref<DirectConversation[]>([])
+const conversations = ref<StaffCandidate[]>([])
 const searching = ref(false)
 const conversationError = ref(false)
 const conversationRefresh = ref(0)
@@ -172,9 +176,9 @@ const targetOptions = computed(() => sourceOptions(kind.value).map((person) => (
   title: [person.name, person.channel_name || person.customer_code].filter(Boolean).join(' · '),
   value: person.id,
 })))
-const conversationOptions = computed(() => conversations.value.map((conversation) => ({
-  title: conversation.name ? `${conversation.name} · ${conversation.sender_id}` : conversation.sender_id,
-  value: conversation.id,
+const conversationOptions = computed(() => conversations.value.map((candidate) => ({
+  title: candidate.title,
+  value: candidate.key,
 })))
 const selectedConversation = computed(() => conversationOptions.value.find((item) => item.value === conversationId.value))
 const selectedStaff = computed(() => targetOptions.value.find((item) => item.value === targetId.value))
@@ -232,6 +236,11 @@ async function refresh() {
     if (optionsResult.status === 'fulfilled') {
       const nextOptions = optionsResult.value.data
       options.value = { ...nextOptions, staff: nextOptions.staff || [], customers: nextOptions.customers || [] }
+      // Codes need Chatbot auto-reply (off under Internbot); linking works always.
+      if (!pairingEnabled.value && !quickLink.value) {
+        quickLink.value = true
+        selectKind('staff')
+      }
     } else {
       options.value = { staff: [], customers: [], pairing_enabled: false }
     }
@@ -264,13 +273,31 @@ watch([quickLink, conversationSearch, conversationRefresh], ([open, search], pre
   searching.value = true
   const timer = setTimeout(async () => {
     try {
-      const { data } = await api.get<DirectConversation[]>(`${endpoint.value}/direct-conversations`, {
-        params: { q: selectedLabel ? '' : search },
-        signal: controller.signal,
-      })
+      const request = { params: { q: selectedLabel ? '' : search }, signal: controller.signal }
+      const [direct, groups] = await Promise.allSettled([
+        api.get<DirectConversation[]>(`${endpoint.value}/direct-conversations`, request),
+        api.get<GroupSender[]>(`${endpoint.value}/group-senders`, request),
+      ])
       if (controller.signal.aborted) return
-      const retained = conversations.value.find((conversation) => conversation.id === conversationId.value)
-      conversations.value = retained && !data.some((conversation) => conversation.id === retained.id) ? [retained, ...data] : data
+      if (direct.status === 'rejected' && groups.status === 'rejected') throw direct.reason
+      const directChats = direct.status === 'fulfilled' ? direct.value.data || [] : []
+      const directSenders = new Set(directChats.map((chat) => chat.sender_id))
+      const data: StaffCandidate[] = [
+        ...directChats.map((chat) => ({
+          key: `c:${chat.id}`,
+          title: chat.name ? `${chat.name} · ${chat.sender_id}` : chat.sender_id,
+        })),
+        ...(groups.status === 'fulfilled' ? groups.value.data || [] : [])
+          .filter((sender) => !directSenders.has(sender.sender_id))
+          .map((sender) => ({
+            key: `g:${sender.sender_id}`,
+            title: [sender.name, sender.group_name ? t('personal_zalo_identity_in_group', { group: sender.group_name }) : '',
+              sender.sender_id].filter(Boolean).join(' · '),
+          })),
+      ]
+      const retained = conversations.value.find((candidate) => candidate.key === conversationId.value)
+      conversations.value = retained && !data.some((candidate) => candidate.key === retained.key) ? [retained, ...data] : data
+      if (direct.status === 'rejected' || groups.status === 'rejected') conversationError.value = true
     } catch {
       if (!controller.signal.aborted) conversationError.value = true
     } finally {
@@ -296,8 +323,12 @@ async function approve() {
   approvalNotice.value = null
   const name = targetName('staff', targetId.value)
   try {
+    const selected = conversationId.value || ''
+    const source = selected.startsWith('g:')
+      ? { group_sender_id: selected.slice(2) }
+      : { conversation_id: selected.replace(/^c:/, '') }
     const { data: link } = await api.post<IdentityLink>(`${endpoint.value}/approve-staff`, {
-      conversation_id: conversationId.value,
+      ...source,
       target_id: targetId.value,
     })
     links.value = [link, ...links.value.filter((existing) => existing.id !== link.id)]
