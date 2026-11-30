@@ -110,6 +110,84 @@ test('a newer QR login fences a stale reconnect completion', async (t) => {
   assert.equal(saved?.status, 'connected');
 });
 
+test('refreshes the connected account avatar without a new login and retries after a profile error', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { account, pool, store } = await fixture(t);
+  const listener = new LifecycleListener();
+  const connectedApi = api('10001', listener);
+  let avatar = 'https://example.test/original.jpg';
+  let failProfile = false;
+  const profileLookup = t.mock.method(connectedApi, 'getUserInfo', async () => {
+    if (failProfile) throw new Error('profile temporarily unavailable');
+    return { changed_profiles: { '10001_0': { avatar } } };
+  });
+  const login = t.mock.method(Zalo.prototype, 'login', async () => connectedApi);
+  await pool.reconnect(account.id, session);
+  listener.emit('connected');
+  const initial = await store.getAccount(account.id);
+  assert.equal(initial?.avatarUrl, avatar);
+
+  failProfile = true;
+  t.mock.timers.tick(5 * 60_000);
+  await new Promise(setImmediate);
+  assert.equal(profileLookup.mock.callCount(), 2);
+  assert.equal((await store.getAccount(account.id))?.avatarUrl, avatar);
+
+  failProfile = false;
+  avatar = 'https://example.test/updated.jpg';
+  const saveAvatar = store.setAccountAvatar.bind(store);
+  let notifySaved!: () => void;
+  const saved = new Promise<void>((resolve) => { notifySaved = resolve; });
+  t.mock.method(store, 'setAccountAvatar', async (...args: Parameters<typeof saveAvatar>) => {
+    await saveAvatar(...args);
+    notifySaved();
+  });
+  t.mock.timers.tick(5 * 60_000);
+  await saved;
+
+  const updated = await store.getAccount(account.id);
+  assert.equal(updated?.avatarUrl, avatar);
+  assert.equal(updated?.updatedAt, initial?.updatedAt);
+  assert.equal(updated?.status, 'connected');
+  assert.equal(login.mock.callCount(), 1);
+  assert.equal(listener.stopped, 0);
+
+  await listener.close(1008);
+  t.mock.timers.tick(5 * 60_000);
+  assert.equal(profileLookup.mock.callCount(), 3);
+});
+
+test('a profile request from a replaced connection cannot overwrite the new connection avatar', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { account, pool, store } = await fixture(t);
+  const original = api('10001');
+  let finishProfile!: (value: unknown) => void;
+  const pendingProfile = new Promise((resolve) => { finishProfile = resolve; });
+  const getUserInfo = t.mock.method(original, 'getUserInfo', async () =>
+    getUserInfo.mock.callCount() > 1 ? pendingProfile : {});
+  const replacement = api('10001');
+  const newAvatar = 'https://example.test/current.jpg';
+  t.mock.method(replacement, 'getUserInfo', async () => ({ changed_profiles: { '10001': { avatar: newAvatar } } }));
+  t.mock.method(Zalo.prototype, 'login', async () => original);
+  t.mock.method(Zalo.prototype, 'loginQR', async () => replacement);
+  const saveAvatar = t.mock.method(store, 'setAccountAvatar');
+
+  await pool.reconnect(account.id, session);
+  original.listener.emit('connected');
+  t.mock.timers.tick(5 * 60_000);
+  assert.equal(getUserInfo.mock.callCount(), 2);
+
+  await pool.loginQR(account.id);
+  const current = await store.getAccount(account.id);
+  const getAccount = t.mock.method(store, 'getAccount', async () => current);
+  finishProfile({ changed_profiles: { '10001': { avatar: 'https://example.test/stale.jpg' } } });
+  await getUserInfo.mock.calls[1].result;
+  await new Promise(setImmediate);
+  getAccount.mock.restore();
+  assert.equal(saveAvatar.mock.callCount(), 0);
+  assert.equal((await store.getAccount(account.id))?.avatarUrl, newAvatar);
+});
+
 test('manual reconnect cancels scheduled reconnect and owns retry policy', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { account, pool } = await fixture(t);

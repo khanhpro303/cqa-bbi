@@ -1,6 +1,7 @@
 import { computed, type Ref } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import { useChannelStore, type Channel } from '../stores/channels'
+import { useChannelAvatarRefresh } from './useChannelAvatarRefresh'
 
 export interface EvidenceChannelProps {
   channelType: string
@@ -14,6 +15,11 @@ export interface EvidenceChannelProps {
 export function useEvidenceChannels(tenantId: Ref<string>) {
   const channelStore = useChannelStore()
   const authStore = useAuthStore()
+  const refreshChannelAvatars = computed(() =>
+    authStore.canView('channels') &&
+    channelStore.channels.some(channel => channel.channel_type === 'personal_zalo_import'),
+  )
+  const channelAvatarUrl = useChannelAvatarRefresh(tenantId, refreshChannelAvatars)
 
   const byId = computed(() => {
     const map: Record<string, Channel> = {}
@@ -38,7 +44,7 @@ export function useEvidenceChannels(tenantId: Ref<string>) {
     return {
       channelType: channel?.channel_type || fallback.channelType || '',
       channelId: channelId || '',
-      channelAvatarUrl: channel?.avatar_url || fallback.channelAvatarUrl || '',
+      channelAvatarUrl: channelAvatarUrl(channelId || '', channel?.avatar_url || fallback.channelAvatarUrl || ''),
       channelName: channel?.name || fallback.channelName || '',
     }
   }

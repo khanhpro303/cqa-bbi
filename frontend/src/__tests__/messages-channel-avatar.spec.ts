@@ -29,7 +29,7 @@ vi.mock('vuetify', () => ({
   useDisplay: () => ({ mdAndUp: ref(true) }),
 }))
 vi.mock('../stores/auth', () => ({
-  useAuthStore: () => ({ canEdit: () => true }),
+  useAuthStore: () => ({ canView: () => true, canEdit: () => true }),
 }))
 vi.mock('../components/MessengerJourneyPanel.vue', () => ({
   default: defineComponent({ setup: () => () => null }),

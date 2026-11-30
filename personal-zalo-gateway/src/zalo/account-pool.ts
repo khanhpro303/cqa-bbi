@@ -32,6 +32,15 @@ const require = createRequire(import.meta.url);
 const { Zalo } = require('zca-js') as { Zalo: new (opts: { logging: boolean; selfListen?: boolean }) => any };
 const outboundMessageId = /^\d{1,128}$/;
 const retryableCloseCodes = new Set([1001, 1006, 1011, 1012, 1013]);
+const avatarRefreshIntervalMs = 5 * 60_000;
+
+type ZaloProfile = {
+  avatar?: string;
+  zaloName?: string;
+  zalo_name?: string;
+  displayName?: string;
+  display_name?: string;
+};
 
 interface ZaloInstance {
   generation: number;
@@ -40,6 +49,7 @@ interface ZaloInstance {
   status: 'connected' | 'disconnected' | 'qr_pending' | 'connecting';
   listenerClosed?: boolean;
   listenerOpened?: boolean;
+  avatarRefreshTimer?: ReturnType<typeof setTimeout>;
   chatbot?: ChatbotSession;
   rosterGroupNames?: Map<string, string>;
 }
@@ -319,18 +329,16 @@ export class ZaloAccountPool {
       throw new Error('account_identity_mismatch');
     }
     let displayName = '';
-    let avatarUrl = '';
+    let avatarUrl = boundAccount.avatarUrl;
     try {
-      const userInfo = await api.getUserInfo(ownId);
-      const profiles = userInfo?.changed_profiles || {};
-      const profile = profiles[ownId] || profiles[`${ownId}_0`];
+      const profile = await getOwnProfile(api, ownId);
       displayName =
         profile?.zaloName ||
         profile?.zalo_name ||
         profile?.displayName ||
         profile?.display_name ||
         '';
-      avatarUrl = profile?.avatar || '';
+      if (typeof profile?.avatar === 'string') avatarUrl = profile.avatar.trim();
     } catch (error) {
       logger.warn(`[zalo:${accountId}] getOwnProfile failed`, error);
     }
@@ -373,10 +381,12 @@ export class ZaloAccountPool {
       onConnected: () => {
         instance.listenerClosed = false;
         instance.listenerOpened = true;
+        this.scheduleAvatarRefresh(accountId, ownId, instance);
         if (chatbot) this.requestRosterRefresh(accountId, instance, true);
       },
       onDisconnected: (id, code) => {
         instance.listenerClosed = true;
+        clearTimeout(instance.avatarRefreshTimer);
         if (this.instances.get(id) !== instance) return Promise.resolve();
         return this.handleDisconnect(id, instance, code);
       },
@@ -397,6 +407,33 @@ export class ZaloAccountPool {
       this.rosterIntervals.set(accountId, interval);
       void this.trackOperation(this.drainChatbotQueue(accountId, ownId, instance))
         .catch((error) => logger.error(`[zalo:${accountId}] chatbot recovery drain failed`, error));
+    }
+  }
+
+  private scheduleAvatarRefresh(accountId: string, ownId: string, instance: ZaloInstance): void {
+    if (instance.avatarRefreshTimer || this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) return;
+    instance.avatarRefreshTimer = setTimeout(() => {
+      const refresh = this.refreshAvatar(accountId, ownId, instance).finally(() => {
+        instance.avatarRefreshTimer = undefined;
+        this.scheduleAvatarRefresh(accountId, ownId, instance);
+      });
+      void this.trackOperation(refresh);
+    }, avatarRefreshIntervalMs);
+    instance.avatarRefreshTimer.unref();
+  }
+
+  private async refreshAvatar(accountId: string, ownId: string, instance: ZaloInstance): Promise<void> {
+    if (this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) return;
+    try {
+      const profile = await getOwnProfile(instance.api, ownId);
+      if (typeof profile?.avatar !== 'string') return;
+      const avatarUrl = profile.avatar.trim();
+      const account = await this.store.getAccount(accountId);
+      if (this.shuttingDown || !this.canSendChatbotReply(accountId, instance) ||
+          !this.chatbotAccountMatches(account, ownId) || (account.avatarUrl ?? '') === avatarUrl) return;
+      await this.store.setAccountAvatar(accountId, ownId, avatarUrl);
+    } catch (error) {
+      logger.warn(`[zalo:${accountId}] avatar refresh failed`, error);
     }
   }
 
@@ -1075,6 +1112,7 @@ export class ZaloAccountPool {
   }
 
   private stopInstance(accountId: string, instance?: ZaloInstance): void {
+    clearTimeout(instance?.avatarRefreshTimer);
     if (!instance?.api?.listener) return;
     try {
       instance.api.listener.stop();
@@ -1124,6 +1162,14 @@ export class ZaloAccountPool {
     void operation.then(cleanup, cleanup);
     return operation;
   }
+}
+
+async function getOwnProfile(
+  api: { getUserInfo(userId: string): Promise<{ changed_profiles?: Record<string, ZaloProfile> } | undefined> },
+  ownId: string,
+): Promise<ZaloProfile | undefined> {
+  const profiles = (await api.getUserInfo(ownId))?.changed_profiles;
+  return profiles?.[ownId] ?? profiles?.[`${ownId}_0`];
 }
 
 function chatbotThreadKey(threadType: IncomingGatewayMessage['threadType'], threadId: string, senderUid = ''): string {

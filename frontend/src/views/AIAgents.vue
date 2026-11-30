@@ -181,7 +181,7 @@
 
             <div v-if="team.channels.length" class="d-flex flex-wrap ga-1 mt-1">
               <v-chip v-for="ch in team.channels" :key="ch.id" size="small" variant="outlined">
-                <ChannelAvatar :channel-type="ch.channel_type" :channel-id="ch.id" :avatar-url="ch.avatar_url" size="18" variant="bare" class="mr-1" aria-hidden="true" />
+                <ChannelAvatar :channel-type="ch.channel_type" :channel-id="ch.id" :avatar-url="channelAvatarUrl(ch)" size="18" variant="bare" class="mr-1" aria-hidden="true" />
                 {{ ch.name }}
               </v-chip>
             </div>
@@ -224,7 +224,7 @@
             <tr v-for="row in channelRows" :key="row.channel.id" :data-testid="`channel-row-${row.channel.id}`">
               <td class="py-2">
                 <div class="d-flex align-center ga-2">
-                  <ChannelAvatar :channel-type="row.channel.channel_type" :channel-id="row.channel.id" :avatar-url="row.channel.avatar_url" size="28" variant="bare" class="flex-shrink-0" aria-hidden="true" />
+                  <ChannelAvatar :channel-type="row.channel.channel_type" :channel-id="row.channel.id" :avatar-url="channelAvatarUrl(row.channel)" size="28" variant="bare" class="flex-shrink-0" aria-hidden="true" />
                   <div>
                     <div class="font-weight-medium">{{ row.channel.name }}</div>
                     <div class="text-caption text-medium-emphasis">{{ $t(`ag_channel_type_${row.channel.channel_type}`) }}</div>
@@ -311,6 +311,7 @@ import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import type { Agent, AgentSettings, KnowledgeTag, Team, TeamChannel, ToolInfo } from '../components/ai-agents/types'
 import { pickAgent } from '../components/ai-agents/agentRules'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
+import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 
 const route = useRoute()
 const router = useRouter()
@@ -331,6 +332,10 @@ const catalog = ref<ToolInfo[]>([])
 const runtimes = ref<string[]>(['langflow'])
 const agents = ref<Agent[]>([])
 const teams = ref<Team[]>([])
+const refreshChannelAvatars = computed(() =>
+  authStore.canView('ai_agents') && teams.value.some(team => team.channels.some(channel => channel.channel_type === 'personal_zalo_import')),
+)
+const refreshedChannelAvatarUrl = useChannelAvatarRefresh(tenantId, refreshChannelAvatars, 'ai-teams')
 const userNames = ref<Record<string, string>>({})
 // null until the server lists document tags (older servers have no list).
 const knowledgeTags = ref<KnowledgeTag[] | null>(null)
@@ -343,6 +348,13 @@ const editingTeam = computed(() => teams.value.find(team => team.id === editingT
 const testDialog = ref(false)
 const testingTeam = ref<Team | null>(null)
 const savingChannel = ref('')
+
+function channelAvatarUrl(channel: TeamChannel): string {
+  return refreshedChannelAvatarUrl(
+    channel.id,
+    channel.avatar_url || '',
+  )
+}
 
 const snackbar = ref(false)
 const snackText = ref('')

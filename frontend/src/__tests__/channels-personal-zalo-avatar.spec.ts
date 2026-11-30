@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h, nextTick } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import Channels from '../views/Channels.vue'
+import { channelAvatarRefreshIntervalMs } from '../composables/useChannelAvatarRefresh'
 import { useChannelStore, type Channel } from '../stores/channels'
 
 const mocks = vi.hoisted(() => ({
@@ -31,7 +32,7 @@ vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key }),
 }))
 vi.mock('../stores/auth', () => ({
-  useAuthStore: () => ({ canEdit: () => true, tenantPerms: mocks.tenantPermissions() }),
+  useAuthStore: () => ({ canView: () => true, canEdit: () => true, tenantPerms: mocks.tenantPermissions() }),
 }))
 
 const Container = defineComponent({
@@ -194,31 +195,36 @@ describe('Channels avatar rendering', () => {
     wrapper.unmount()
   })
 
-  it('falls back to mdi-cellphone-link icon when avatar image fails to load and recovers on a new URL', async () => {
+  it('recovers from a failed avatar image when the open page receives the updated URL', async () => {
     const brokenUrl = 'https://s120-ava-talk.zadn.vn/broken.jpg'
     const fixedUrl = 'https://s120-ava-talk.zadn.vn/fixed.jpg'
+    vi.useFakeTimers()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     const wrapper = mountChannels([makeChannel({ avatar_url: brokenUrl })])
-    await flushPromises()
+    try {
+      await flushPromises()
 
-    const card = wrapper.get('article.v-card-stub')
-    card.getComponent(VImgStub).vm.$emit('error', brokenUrl)
-    await nextTick()
+      const card = wrapper.get('article.v-card-stub')
+      card.getComponent(VImgStub).vm.$emit('error', brokenUrl)
+      await nextTick()
 
-    expect(card.findComponent(VAvatarStub).exists()).toBe(false)
-    const fallbackIcon = card.getComponent(VIconStub)
-    expect(fallbackIcon.text().trim()).toBe('mdi-cellphone-link')
-    expect(fallbackIcon.props('color')).toBe('teal')
-    expect(fallbackIcon.props('size')).toBe('32')
+      expect(card.findComponent(VAvatarStub).exists()).toBe(false)
+      const fallbackIcon = card.getComponent(VIconStub)
+      expect(fallbackIcon.text().trim()).toBe('mdi-cellphone-link')
+      expect(fallbackIcon.props('color')).toBe('teal')
+      expect(fallbackIcon.props('size')).toBe('32')
 
-    // A refreshed channel payload with a new avatar_url should attempt rendering again
-    const store = useChannelStore()
-    store.channels[0] = makeChannel({ avatar_url: fixedUrl })
-    await nextTick()
+      mocks.get.mockResolvedValueOnce({ data: [makeChannel({ avatar_url: fixedUrl })] })
+      await vi.advanceTimersByTimeAsync(channelAvatarRefreshIntervalMs)
 
-    expect(card.findComponent(VAvatarStub).exists()).toBe(true)
-    expect(card.getComponent(VImgStub).props('src')).toBe(fixedUrl)
-
-    wrapper.unmount()
+      expect(card.findComponent(VAvatarStub).exists()).toBe(true)
+      expect(card.getComponent(VImgStub).props('src')).toBe(fixedUrl)
+      expect(useChannelStore().channels[0]?.avatar_url).toBe(brokenUrl)
+    } finally {
+      wrapper.unmount()
+      hidden.mockRestore()
+      vi.useRealTimers()
+    }
   })
 
   it('renders a Messenger fanpage avatar with Messenger placeholder fallback', async () => {

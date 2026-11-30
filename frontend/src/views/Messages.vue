@@ -596,6 +596,7 @@ import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import EvidenceTranscript from '../components/EvidenceTranscript.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
+import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 
 const route = useRoute()
 const router = useRouter()
@@ -606,6 +607,11 @@ const authStore = useAuthStore()
 const { t } = useI18n()
 
 const tenantId = computed(() => route.params.tenantId as string)
+const refreshChannelAvatars = computed(() =>
+  authStore.canView('channels') &&
+  channelStore.channels.some(channel => channel.channel_type === 'personal_zalo_import'),
+)
+const refreshedChannelAvatarUrl = useChannelAvatarRefresh(tenantId, refreshChannelAvatars)
 
 const loading = ref(false)
 const loadingMessages = ref(false)
@@ -626,7 +632,10 @@ const channelById = computed(() => {
 
 function channelAvatarUrlFor(channelId?: string, channelType?: string): string {
   if (!channelId || (channelType !== 'personal_zalo_import' && channelType !== 'facebook')) return ''
-  return channelById.value[channelId]?.avatar_url || ''
+  const listedAvatarUrl = channelById.value[channelId]?.avatar_url || ''
+  return channelType === 'personal_zalo_import'
+    ? refreshedChannelAvatarUrl(channelId, listedAvatarUrl)
+    : listedAvatarUrl
 }
 
 const selectedConvAvatarUrl = computed(() =>

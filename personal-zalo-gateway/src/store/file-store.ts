@@ -129,6 +129,16 @@ export class GatewayStore {
     });
   }
 
+  async setAccountAvatar(accountId: string, ownId: string, avatarUrl: string): Promise<void> {
+    await this.updateState((state) => {
+      const account = state.accounts[accountId];
+      if (account?.status === 'connected' && account.zaloUid === ownId && account.accountExternalId === ownId) {
+        // The CRM uses updatedAt to select the latest account binding for a channel.
+        account.avatarUrl = avatarUrl;
+      }
+    });
+  }
+
   async recordIncomingMessage(
     accountId: string,
     message: IncomingGatewayMessage,

@@ -493,6 +493,7 @@ describe('AI provider brand logos', () => {
         return { data: { agents: [{ id: 'a1', key: 'nat', name: 'Native Bot', description: '', audience: 'customer', runtime: 'native', langflow_flow_id: '', provider: 'gemini', model: 'gemini-2.5-flash', tools: [], knowledge_tags: [], options: {}, is_active: true }] } }
       }
       if (url.endsWith('/ai-teams')) return { data: { teams: [] } }
+      if (url.endsWith('/channels')) return { data: [] }
       if (url.endsWith('/users')) return { data: [] }
       if (url.endsWith('/knowledge/tags')) return { data: { tags: [] } }
       if (url.endsWith('/settings')) return { data: { settings: { ai_provider: 'openrouter', ai_model: 'meta/llama:free' } } }

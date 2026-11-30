@@ -14,7 +14,7 @@
             <ChannelAvatar
               :channel-type="ch.channel_type"
               :channel-id="ch.id"
-              :avatar-url="ch.avatar_url"
+              :avatar-url="channelAvatarUrl(ch.id, ch.avatar_url)"
               :name="ch.name"
               size="32"
               variant="bare"
@@ -335,6 +335,7 @@ import ChannelEditDialog from '../components/channels/ChannelEditDialog.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import PersonalZaloBotModePicker from '../components/channels/PersonalZaloBotModePicker.vue'
 import { readPersonalZaloBotSettings, type PersonalZaloBotMode } from '../components/channels/personalZaloBotSettings'
+import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 
 const route = useRoute()
 const router = useRouter()
@@ -343,6 +344,11 @@ const channelStore = useChannelStore()
 const chatbotStore = useChatbotStore()
 const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
+const refreshChannelAvatars = computed(() =>
+  authStore.canView('channels') &&
+  channelStore.channels.some(channel => channel.channel_type === 'personal_zalo_import'),
+)
+const channelAvatarUrl = useChannelAvatarRefresh(tenantId, refreshChannelAvatars)
 
 const showDialog = ref(false)
 const editDialog = ref(false)

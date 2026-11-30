@@ -444,6 +444,7 @@ import ChannelEditDialog from '../../components/channels/ChannelEditDialog.vue'
 import PersonalZaloIdentityLinks from '../../components/channels/PersonalZaloIdentityLinks.vue'
 import PersonalZaloApprovals from '../../components/channels/PersonalZaloApprovals.vue'
 import { readPersonalZaloBotSettings } from '../../components/channels/personalZaloBotSettings'
+import { channelAvatarRefreshIntervalMs } from '../../composables/useChannelAvatarRefresh'
 
 const route = useRoute()
 const router = useRouter()
@@ -520,6 +521,7 @@ const gatewayState = ref<PersonalZaloGatewayState>({
 const gatewayLoading = ref(false)
 const gatewayActionLoading = ref<'connect' | 'reconnect' | 'sync' | ''>('')
 let gatewayPollTimer: number | null = null
+let gatewayAvatarRefreshing = false
 
 function formatDateTime(d: string) {
   const dt = new Date(d)
@@ -635,10 +637,32 @@ function updateGatewayPolling() {
   clearGatewayPolling()
   if (unmounted || !isPersonalZalo.value) return
   if (!gatewayState.value.gateway_reachable || !gatewayState.value.gateway_configured) return
-  if (!gatewayAccount.value || !['qr_pending', 'connecting'].includes(gatewayAccount.value.status)) return
+  const status = gatewayAccount.value?.status
+  if (status === 'connected') {
+    gatewayPollTimer = window.setInterval(() => void refreshConnectedGatewayAvatar(), channelAvatarRefreshIntervalMs)
+    return
+  }
+  if (status !== 'qr_pending' && status !== 'connecting') return
   gatewayPollTimer = window.setInterval(() => {
     void loadGatewayState(false)
   }, 3000)
+}
+
+async function refreshConnectedGatewayAvatar() {
+  const current = gatewayAccount.value
+  if (unmounted || document.hidden || gatewayAvatarRefreshing || current?.status !== 'connected') return
+  gatewayAvatarRefreshing = true
+  try {
+    const state = await channelStore.fetchPersonalZaloGatewayState(tenantId.value, channelId.value)
+    const updated = state.account
+    if (!unmounted && gatewayAccount.value === current && updated?.id === current.id && updated.status === 'connected') {
+      current.avatar_url = updated.avatar_url
+    }
+  } catch {
+    // Keep the last avatar while the gateway is temporarily unavailable.
+  } finally {
+    gatewayAvatarRefreshing = false
+  }
 }
 
 async function loadGatewayState(showSpinner = true) {
