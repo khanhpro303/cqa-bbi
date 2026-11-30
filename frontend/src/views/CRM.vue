@@ -59,7 +59,13 @@
       <!-- TAB 1: CRM GROUPS (GMF) -->
       <v-window-item v-if="canViewCRM" value="groups" class="pt-2">
         <v-card v-if="showPersonalRoster" :loading="loadingPersonalRoster" class="mb-4">
-          <v-card-title class="text-subtitle-1">Nhóm Zalo cá nhân chưa gắn mã khách</v-card-title>
+          <v-card-title class="text-subtitle-1 d-flex align-center flex-wrap ga-2">
+            Nhóm Zalo cá nhân chưa gắn mã khách
+            <v-spacer />
+            <v-btn size="small" color="primary" variant="tonal" prepend-icon="mdi-playlist-check" data-testid="crm-open-bulk-link" @click="openBulkLink">
+              Gắn mã hàng loạt
+            </v-btn>
+          </v-card-title>
           <v-card-text>
             <v-text-field
               v-model="personalRosterSearch"
@@ -1349,6 +1355,14 @@
       v-model="groupFilterModal"
       :resources="missingGroupResources"
     />
+
+    <PersonalZaloBulkLinkDialog
+      v-if="bulkLinkDialog"
+      v-model="bulkLinkDialog"
+      :tenant-id="tenantId"
+      :customer-codes="customerCodes"
+      @linked="onBulkLinked"
+    />
   </div>
 </template>
 
@@ -1365,6 +1379,7 @@ import ProductGroupRequiredModal from '../components/erp-permissions/ProductGrou
 import CampaignList from '../components/crm-campaigns/CampaignList.vue'
 import CampaignDashboard from '../components/crm-campaigns/CampaignDashboard.vue'
 import CRMOrderTracking from '../components/CRMOrderTracking.vue'
+import PersonalZaloBulkLinkDialog from '../components/crm/PersonalZaloBulkLinkDialog.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import { findEndpointsMissingGroups, findEndpointsMissingBrands } from '../utils/erp-permission-validation'
@@ -1700,6 +1715,18 @@ useTenantEventRefresh(() => tenantId.value, 'crm_personal_zalo_groups_updated', 
 
 // Load Groups from Backend
 let groupListRequest = 0
+
+// Gắn mã hàng loạt: many existing personal Zalo groups at once.
+const bulkLinkDialog = ref(false)
+function openBulkLink() {
+  if (!customerCodes.value.length) void fetchCustomerCodes()
+  bulkLinkDialog.value = true
+}
+function onBulkLinked(count: number) {
+  personalRosterRevision.value++
+  void fetchGroups(true)
+  showSnack(`Đã gắn mã KH cho ${count} nhóm Zalo`, 'success')
+}
 
 async function fetchGroups(background = false) {
   const request = ++groupListRequest

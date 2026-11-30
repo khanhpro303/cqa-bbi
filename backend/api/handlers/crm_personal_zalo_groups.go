@@ -49,7 +49,18 @@ func ListUnlinkedPersonalZaloCRMConversations(c *gin.Context) {
 		listUnlinkedPersonalZaloRosterGroups(c, search)
 		return
 	}
-	query := personalZaloCRMConversations(db.DB.WithContext(c.Request.Context()), middleware.GetTenantID(c)).
+	conversations, err := unlinkedPersonalZaloConversations(db.DB.WithContext(c.Request.Context()), middleware.GetTenantID(c), search, 50)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_personal_zalo_conversations"})
+		return
+	}
+	c.JSON(http.StatusOK, conversations)
+}
+
+// unlinkedPersonalZaloConversations lists synced personal Zalo group chats
+// with no CRM group (archived ones included), newest first.
+func unlinkedPersonalZaloConversations(database *gorm.DB, tenantID, search string, limit int) ([]personalZaloCRMConversation, error) {
+	query := personalZaloCRMConversations(database, tenantID).
 		Where(`NOT EXISTS (
 			SELECT 1 FROM crm_groups AS crm_group
 			WHERE crm_group.tenant_id = conversation.tenant_id
@@ -60,16 +71,15 @@ func ListUnlinkedPersonalZaloCRMConversations(c *gin.Context) {
 		query = query.Where("conversation.customer_name LIKE ? ESCAPE '!' OR conversation.external_conversation_id = ?", pattern, personalZaloGroupConversationPrefix+search)
 	}
 	conversations := make([]personalZaloCRMConversation, 0)
-	if err := query.Order("conversation.last_message_at DESC, conversation.id").Limit(50).Find(&conversations).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_personal_zalo_conversations"})
-		return
+	if err := query.Order("conversation.last_message_at DESC, conversation.id").Limit(limit).Find(&conversations).Error; err != nil {
+		return nil, err
 	}
 	for i := range conversations {
 		if strings.TrimSpace(conversations[i].Name) == "" {
 			conversations[i].Name = conversations[i].ZaloGroupID
 		}
 	}
-	c.JSON(http.StatusOK, conversations)
+	return conversations, nil
 }
 
 type personalZaloCRMRosterGroup struct {
@@ -80,7 +90,18 @@ type personalZaloCRMRosterGroup struct {
 }
 
 func listUnlinkedPersonalZaloRosterGroups(c *gin.Context, search string) {
-	database := db.DB.WithContext(c.Request.Context())
+	groups, err := unlinkedPersonalZaloRosterGroups(db.DB.WithContext(c.Request.Context()), middleware.GetTenantID(c), search, 50)
+	if err != nil {
+		log.Printf("[crm] failed to list unlinked personal Zalo groups: %v", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_personal_zalo_groups"})
+		return
+	}
+	c.JSON(http.StatusOK, groups)
+}
+
+// unlinkedPersonalZaloRosterGroups lists the groups the tenant's personal
+// Zalo accounts are in (fresh rosters only) that have no CRM group.
+func unlinkedPersonalZaloRosterGroups(database *gorm.DB, tenantID, search string, limit int) ([]personalZaloCRMRosterGroup, error) {
 	ranked := database.Table("personal_zalo_internbot_rosters AS roster").
 		Select(`pg.zalo_group_id, COALESCE(NULLIF(pg.name, ''), pg.zalo_group_id) AS name,
 			channel.id AS channel_id, channel.name AS channel_name,
@@ -88,7 +109,7 @@ func listUnlinkedPersonalZaloRosterGroups(c *gin.Context, search string) {
 				ORDER BY (pg.name IS NULL OR pg.name = ''), roster.captured_at DESC, channel.id) AS group_rank`).
 		Joins("JOIN channels AS channel ON channel.id = roster.channel_id AND channel.external_id = roster.account_external_id").
 		Joins("CROSS JOIN JSON_TABLE(roster.`groups`, '$[*]' COLUMNS (zalo_group_id VARCHAR(64) PATH '$.id', name VARCHAR(255) PATH '$.name')) AS pg").
-		Where("channel.tenant_id = ? AND channel.channel_type = ? AND channel.is_active = ?", middleware.GetTenantID(c), "personal_zalo_import", true).
+		Where("channel.tenant_id = ? AND channel.channel_type = ? AND channel.is_active = ?", tenantID, "personal_zalo_import", true).
 		Where("COALESCE(JSON_UNQUOTE(JSON_EXTRACT(channel.metadata, '$.sync_scope')), '') <> 'direct'").
 		Where("roster.captured_at >= ?", time.Now().UTC().Add(-internbotRosterMaxAge)).
 		Where(`NOT EXISTS (SELECT 1 FROM crm_groups AS crm_group
@@ -99,19 +120,43 @@ func listUnlinkedPersonalZaloRosterGroups(c *gin.Context, search string) {
 	}
 	groups := make([]personalZaloCRMRosterGroup, 0)
 	if err := database.Table("(?) AS roster_groups", ranked).Select("zalo_group_id, name, channel_id, channel_name").
-		Where("group_rank = 1").Order("name, zalo_group_id").Limit(50).Find(&groups).Error; err != nil {
-		log.Printf("[crm] failed to list unlinked personal Zalo groups: %v", err)
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_personal_zalo_groups"})
-		return
+		Where("group_rank = 1").Order("name, zalo_group_id").Limit(limit).Find(&groups).Error; err != nil {
+		return nil, err
 	}
-	c.JSON(http.StatusOK, groups)
+	return groups, nil
 }
 
 func linkPersonalZaloCRMGroup(c *gin.Context, tenantID, conversationID, channelID, zaloGroupID, name, description string, codes []string) {
-	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > 255 || len(conversationID) > 36 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+	group, err := createPersonalZaloCRMGroup(c, tenantID, conversationID, channelID, zaloGroupID, name, description, codes)
+	if err != nil {
+		var linkErr *personalZaloLinkError
+		if errors.As(err, &linkErr) {
+			c.JSON(linkErr.status, gin.H{"error": linkErr.code, "details": linkErr.details})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_link_personal_zalo_group"})
 		return
+	}
+	c.JSON(http.StatusCreated, group)
+}
+
+// personalZaloLinkError is a refusal to link a personal Zalo group, shown to
+// staff as it is.
+type personalZaloLinkError struct {
+	status  int
+	code    string
+	details string
+}
+
+func (e *personalZaloLinkError) Error() string { return e.code }
+
+// createPersonalZaloCRMGroup links a synced group chat (conversationID) or a
+// group of a personal account's fresh roster (channelID + zaloGroupID) to a
+// new CRM group serving codes. The Zalo group itself is not changed.
+func createPersonalZaloCRMGroup(c *gin.Context, tenantID, conversationID, channelID, zaloGroupID, name, description string, codes []string) (models.CRMGroup, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || utf8.RuneCountInString(name) > 255 || len(conversationID) > 36 || len(codes) == 0 {
+		return models.CRMGroup{}, &personalZaloLinkError{http.StatusBadRequest, "invalid_request", ""}
 	}
 
 	var group models.CRMGroup
@@ -166,23 +211,19 @@ func linkPersonalZaloCRMGroup(c *gin.Context, tenantID, conversationID, channelI
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		if conversationID == "" {
-			c.JSON(http.StatusNotFound, gin.H{"error": "personal_zalo_group_not_found", "details": "Không tìm thấy nhóm trong danh sách hiện tại của tài khoản Zalo cá nhân."})
-			return
+			return group, &personalZaloLinkError{http.StatusNotFound, "personal_zalo_group_not_found", "Không tìm thấy nhóm trong danh sách hiện tại của tài khoản Zalo cá nhân."}
 		}
-		c.JSON(http.StatusNotFound, gin.H{"error": "personal_zalo_group_conversation_not_found", "details": "Không tìm thấy hội thoại nhóm Zalo cá nhân đã đồng bộ."})
-		return
+		return group, &personalZaloLinkError{http.StatusNotFound, "personal_zalo_group_conversation_not_found", "Không tìm thấy hội thoại nhóm Zalo cá nhân đã đồng bộ."}
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_link_personal_zalo_group"})
-		return
+		return group, err
 	}
 	if existing.ID != "" {
 		details := fmt.Sprintf("Nhóm Zalo này đã thuộc nhóm CRM %q.", existing.Name)
 		if existing.ArchivedAt.Valid {
 			details += " Hãy khôi phục nhóm CRM đã lưu trữ để tiếp tục sử dụng."
 		}
-		c.JSON(http.StatusConflict, gin.H{"error": "crm_group_already_linked", "details": details})
-		return
+		return group, &personalZaloLinkError{http.StatusConflict, "crm_group_already_linked", details}
 	}
 
 	group.CustomerCodes = codes
@@ -190,5 +231,5 @@ func linkPersonalZaloCRMGroup(c *gin.Context, tenantID, conversationID, channelI
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm_group.create", "crm_group", group.ID,
 		fmt.Sprintf("Liên kết nhóm Zalo cá nhân %q (zalo_group_id=%s, khách=%s)", group.Name, group.ZaloGroupID, group.CustomerCode), "", c.ClientIP())
 	realtime.Publish(context.WithoutCancel(c.Request.Context()), tenantID, realtime.EventCRMPersonalZaloGroupsUpdated)
-	c.JSON(http.StatusCreated, group)
+	return group, nil
 }

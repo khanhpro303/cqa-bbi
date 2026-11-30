@@ -1253,6 +1253,7 @@ export default {
   task_prompt_group_personal_zalo: "Zalo cá nhân (chat riêng, nhóm, Internbot)",
   task_prompt_group_knowledge: "Kho tri thức (tóm tắt, mô tả ảnh)",
   task_prompt_group_reports: "Báo cáo vận hành hằng ngày",
+  task_prompt_group_crm: "CRM (gợi ý mã KH cho nhóm Zalo)",
   nav_ops_reports: "Báo cáo vận hành",
   task_prompt_group_alerts: "Cảnh báo hệ thống (gửi nhân viên)",
   ai_failure_settings_title: "Khi AI bị lỗi",
