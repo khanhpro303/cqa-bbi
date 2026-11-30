@@ -66,6 +66,7 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 		p = *current
 	}
 	attachPersonalZaloComplaintGrant(&p, req)
+	p.Simulate = g.simulate
 	if identity.AgentType == "private" && req.ThreadType == personalZaloThreadUser {
 		p.ComplaintStaffID = identity.ID
 		p.ComplaintCustomerCode = target.code

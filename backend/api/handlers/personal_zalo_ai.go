@@ -143,8 +143,25 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		var response engine.LangflowResult
 		var err error
 		if options.draft {
-			var permission, prompt string
-			if plan.KeepGuestCandidates(false) {
+			var permission, prompt, guide string
+			complaints := options.complaint && plan.KeepGuestCandidates(true) && plan.Allows(agents.ToolComplaintRecord)
+			if complaints {
+				// The chatbot's guest complaint grant, simulated (Internbot).
+				p := engine.GroupPermissionContext{
+					TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID, AgentType: "public",
+					PersonalZalo: true, Simulate: true,
+				}
+				attachPersonalZaloComplaintGrant(&p, req)
+				plan.Sign(&p)
+				var signErr error
+				if permission, signErr = engine.SignPermissionToken(p, ai.cfg.EncryptionKey); signErr != nil {
+					result.settingsError = true
+					return result, signErr
+				}
+				guide = personalZaloComplaintGuide(ctx, req, "")
+				prompt = strings.TrimSpace(plan.BasePrompt(settings["ai_engine_system_prompt"].ValuePlain) + "\n\n" +
+					engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft))
+			} else if plan.KeepGuestCandidates(false) {
 				var scopeErr error
 				permission, _, scopeErr = personalZaloAgentScope(ai.cfg, req, "public", plan, true)
 				if scopeErr != nil {
@@ -155,7 +172,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 					engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft))
 			}
 			response, err = engine.RunPersonalZaloGuestDraft(flowCtx, ai.scoped, flow, ai.cfg.EncryptionKey,
-				req.TenantID, options.scope, req.Text, permission, prompt, plan.GuestKnowledgeRules())
+				req.TenantID, options.scope, req.Text, permission, prompt, guide, complaints, plan.GuestKnowledgeRules())
 		} else {
 			response, err = runPersonalZaloGuest(flowCtx, ai.scoped, ai.cfg, flow, req, options.scope, options.complaint, false, plan)
 		}
@@ -192,7 +209,9 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			}
 		}
 		grant, err := preparePersonalZaloDirectGrant(ctx, ai.cfg, req, options.identity, flow, options.scope, settings, plan)
-		if err == nil && options.complaint && !options.draft {
+		if err == nil && options.complaint {
+			// An Internbot draft simulates the complaint write.
+			grant.simulate = options.draft
 			err = grant.allowComplaints(ctx, ai.cfg.EncryptionKey, req, options.identity, target)
 		}
 		if err != nil {

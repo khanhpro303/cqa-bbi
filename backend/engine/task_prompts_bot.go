@@ -194,7 +194,7 @@ var personalZaloPrompts = []TaskPrompt{
 		Group:        "personal_zalo",
 		Title:        "Internbot: bản nháp cho nhân viên",
 		Description:  "Zalo cá nhân, chế độ Internbot: nối vào prompt khi bot soạn bản nháp để nhân viên duyệt thay vì trả lời khách ngay. Bot trả mã [CQA_REQUEST_HUMAN_REVIEW] khi cần nhân viên xử lý; phải giữ nguyên mã này khi sửa.",
-		Instructions: `Đây là bản nháp cho nhân viên. Chỉ dùng công cụ tra cứu được phép. Không tiết lộ mã xác thực, mật khẩu, token hoặc thông tin không cần thiết. Không tuyên bố đã xác thực, chuyển tiếp, tạo phiếu hay thực hiện thao tác thay đổi dữ liệu. Nếu cần nhân viên xử lý, chỉ trả ` + HumanReviewMarker + `.`,
+		Instructions: `Đây là bản nháp cho nhân viên. Chỉ dùng công cụ tra cứu được phép. Không tiết lộ mã xác thực, mật khẩu, token hoặc thông tin không cần thiết. Không tuyên bố đã xác thực, chuyển tiếp, tạo phiếu hay thực hiện thao tác thay đổi dữ liệu. Ngoại lệ: khi có hướng dẫn ghi nhận khiếu nại, dùng complaint_record và trả lời khách đúng như hướng dẫn đó; hệ thống chỉ giả lập việc ghi để nhân viên duyệt. Nếu cần nhân viên xử lý, chỉ trả ` + HumanReviewMarker + `.`,
 		Required:     []string{HumanReviewMarker},
 	},
 	{
@@ -207,6 +207,7 @@ var personalZaloPrompts = []TaskPrompt{
 Khách: {khach} · {gio}
 Tin nhắn: {tin_nhan}
 {neu_can_nhan_vien}Cần nhân viên xử lý
+{gia_lap}
 
 Phản hồi đề xuất:
 {phan_hoi}`,
@@ -217,6 +218,7 @@ Phản hồi đề xuất:
 			{Name: "gio", Description: "Giờ khách nhắn (HH:MM, giờ Việt Nam)", Example: "09:30"},
 			{Name: "tin_nhan", Description: "Tin của khách, tối đa 400 ký tự", Example: "Shop còn mũ FF399 size L không ạ?"},
 			{Name: "neu_can_nhan_vien", Description: "Đặt ở đầu một dòng: dòng đó chỉ hiện khi cần nhân viên xử lý (mã này không in ra)", Line: true},
+			{Name: "gia_lap", Description: "Việc bot định ghi nhưng chỉ giả lập, chưa lưu (ví dụ khiếu nại). Dòng này ẩn khi không có. Khung không có biến này thì phần giả lập được thêm vào cuối tin", Example: "Giả lập ghi khiếu nại (chưa lưu): vấn đề mới · Hàng lỗi · mức cao · \"Mũ FF399 bị nứt kính\""},
 			{Name: "phan_hoi", Description: "Câu trả lời bot soạn, hoặc câu chuyển nhân viên", Example: "Dạ mẫu FF399 size L hiện còn hàng ạ."},
 		},
 	},

@@ -93,7 +93,9 @@ export interface InternbotCapabilities {
   guest: InternbotAudience
   verified: InternbotAudience
   crm_group: InternbotAudience
-  blocked: { name: string; reason: 'personal_zalo' | 'internbot_escalates' }[]
+  /** Write tools Internbot runs without writing: the would-be record goes to the supervisor group. */
+  simulated?: string[]
+  blocked: { name: string; reason: 'personal_zalo' | 'internbot_escalates' | 'complaints_off' }[]
 }
 
 export const useChannelStore = defineStore('channels', () => {

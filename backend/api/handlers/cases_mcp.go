@@ -88,8 +88,11 @@ func handleComplaintTool(ctx context.Context, tenantID, agentType, permissionTok
 		return result(gin.H{"error": "invalid_arguments", "message": "Tham số không hợp lệ."}, true)
 	}
 	report, refusal := complaintReport(ctx, permissions, args)
+	if refusal == "" && permissions.Simulate {
+		return result(simulateComplaint(ctx, permissions, report))
+	}
 	if refusal != "" {
-		if permissions.PersonalZalo && permissions.ZaloGroupID == "" && permissions.AgentType == "private" &&
+		if !permissions.Simulate && permissions.PersonalZalo && permissions.ZaloGroupID == "" && permissions.AgentType == "private" &&
 			permissions.Complaints && permissions.ComplaintTurnID != "" && db.RedisClient != nil {
 			_ = db.RedisClient.Set(ctx, personalZaloComplaintRefusalKey(permissions.ComplaintTurnID), refusal, time.Minute).Err()
 		}
@@ -167,7 +170,16 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 			meta, _ := decodeMetadataObject(ch.Metadata)
 			scope, _ := meta["sync_scope"].(string)
 			groups, _ := meta["personal_zalo_group_reply_enabled"].(bool)
-			if ch.ChannelType != "personal_zalo_import" || !ch.IsActive || !ch.PersonalZaloAutoReplyEnabled ||
+			if p.Simulate {
+				// Internbot drafts: the channel's own Internbot switch, not
+				// the auto-reply and group-reply settings, decides.
+				if ch.ChannelType != "personal_zalo_import" || !ch.IsActive || ch.PersonalZaloAutoReplyEnabled {
+					return customercases.Report{}, complaintsOffMessage
+				}
+				if mode, err := decodePersonalZaloInternbotConfig(ch.Metadata); err != nil || mode.Mode != "internbot" || !mode.Enabled {
+					return customercases.Report{}, complaintsOffMessage
+				}
+			} else if ch.ChannelType != "personal_zalo_import" || !ch.IsActive || !ch.PersonalZaloAutoReplyEnabled ||
 				(p.ZaloGroupID == "" && scope == "group") || (p.ZaloGroupID != "" && (!groups || scope == "direct")) {
 				return customercases.Report{}, complaintsOffMessage
 			}

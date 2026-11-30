@@ -75,8 +75,12 @@ type GroupPermissionContext struct {
 	KnowledgeTags []string `json:"knowledge_tags,omitempty"`
 	// DryRun marks a test-console turn: no tool that writes data or
 	// messages the customer may run.
-	DryRun bool              `json:"dry_run,omitempty"`
-	Groups []GroupPermission `json:"groups"`
+	DryRun bool `json:"dry_run,omitempty"`
+	// Simulate marks an Internbot draft turn: complaint_record runs its
+	// decision but writes nothing and alerts no one; what it would have
+	// recorded goes to the supervisor group with the draft.
+	Simulate bool              `json:"simulate,omitempty"`
+	Groups   []GroupPermission `json:"groups"`
 }
 
 // ToolAllowed reports whether the turn's agent may call the MCP tool name.

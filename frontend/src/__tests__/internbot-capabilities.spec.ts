@@ -37,9 +37,9 @@ describe('Internbot capabilities panel', () => {
       guest: { status: 'ready', tools: ['search_knowledge'], agents: [] },
       verified: { status: 'ready', tools: ['search_products', 'lookup_order', 'search_knowledge'], agents: [] },
       crm_group: { status: 'ready', tools: ['lookup_debt', 'search_knowledge'], agents: [] },
+      simulated: ['complaint_record'],
       blocked: [
         { name: 'order_cart_update', reason: 'personal_zalo' },
-        { name: 'complaint_record', reason: 'internbot_escalates' },
       ],
     } })
     const wrapper = mountCaps()
@@ -58,7 +58,14 @@ describe('Internbot capabilities panel', () => {
     expect(crmGroup.find('[data-testid="internbot-cap-crm_group-lookup_debt"]').exists()).toBe(true)
     const blocked = wrapper.get('[data-testid="internbot-caps-blocked"]')
     expect(blocked.text()).toContain('Thêm, sửa giỏ hàng')
-    expect(blocked.text()).toContain('Ghi khiếu nại')
+    expect(blocked.text()).not.toContain('Ghi khiếu nại')
+    // Complaints are simulated: same as the chatbot, nothing saved.
+    const simulated = wrapper.get('[data-testid="internbot-caps-simulated"]')
+    expect(simulated.text()).toContain('Ghi khiếu nại')
+    expect(simulated.text()).toContain(vi_.internbot_caps_simulated_title)
+    expect(simulated.find('[data-help="complaint_record"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain(vi_.internbot_caps_vs_chatbot_simulated)
+    expect(wrapper.text()).not.toContain(vi_.internbot_caps_vs_chatbot_handover)
     expect(wrapper.find('[data-testid="internbot-caps-status"]').exists()).toBe(false)
   })
 
@@ -68,7 +75,7 @@ describe('Internbot capabilities panel', () => {
       guest: { status: 'no_document_agent', tools: [], agents: [] },
       verified: { status: 'erp_off', tools: ['search_knowledge'], agents: ['Tư vấn'] },
       crm_group: { status: 'erp_off', tools: ['search_knowledge'], agents: ['Tư vấn'] },
-      blocked: [],
+      blocked: [{ name: 'complaint_record', reason: 'complaints_off' }],
     } })
     const wrapper = mountCaps()
     await flushPromises()
@@ -78,6 +85,9 @@ describe('Internbot capabilities panel', () => {
     const verified = wrapper.get('[data-testid="internbot-caps-verified"]')
     expect(verified.text()).toContain(vi_.internbot_caps_status_erp_off)
     expect(verified.text()).toContain('Tư vấn')
+    expect(wrapper.find('[data-testid="internbot-caps-simulated"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="internbot-caps-blocked"]').text()).toContain(vi_.internbot_caps_blocked_complaints_off)
+    expect(wrapper.text()).toContain(vi_.internbot_caps_vs_chatbot_handover)
   })
 
   it('offers a retry when loading fails', async () => {
@@ -91,7 +101,8 @@ describe('Internbot capabilities panel', () => {
     const statuses = ['chatbot_off', 'no_agent', 'no_document_agent', 'knowledge_not_configured', 'flow_not_configured', 'erp_off']
     for (const messages of [vi_, en] as Record<string, unknown>[]) {
       for (const s of statuses) expect(messages[`internbot_caps_status_${s}`]).toBeTruthy()
-      for (const r of ['personal_zalo', 'internbot_escalates']) expect(messages[`internbot_caps_blocked_${r}`]).toBeTruthy()
+      for (const k of ['simulated_title', 'simulated_hint', 'vs_chatbot_simulated']) expect(messages[`internbot_caps_${k}`]).toBeTruthy()
+      for (const r of ['personal_zalo', 'internbot_escalates', 'complaints_off']) expect(messages[`internbot_caps_blocked_${r}`]).toBeTruthy()
     }
   })
 })

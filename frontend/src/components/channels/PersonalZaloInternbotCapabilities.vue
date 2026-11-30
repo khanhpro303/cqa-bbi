@@ -42,6 +42,16 @@
             </div>
           </section>
 
+          <section v-if="caps.simulated?.length" class="internbot-caps-section" data-testid="internbot-caps-simulated">
+            <div class="text-subtitle-2">{{ $t('internbot_caps_simulated_title') }}</div>
+            <div class="text-caption text-medium-emphasis mb-2">{{ $t('internbot_caps_simulated_hint') }}</div>
+            <div class="internbot-caps-tools">
+              <span v-for="name in caps.simulated" :key="name" class="internbot-caps-tool internbot-caps-tool--sim" :data-testid="`internbot-cap-simulated-${name}`">
+                <v-icon size="14" color="info" class="mr-1">mdi-flask-outline</v-icon>{{ toolLabel(name) }}<ToolHelp :name="name" />
+              </span>
+            </div>
+          </section>
+
           <section v-if="caps.blocked.length" class="internbot-caps-section" data-testid="internbot-caps-blocked">
             <div class="text-subtitle-2">{{ $t('internbot_caps_blocked_title') }}</div>
             <div v-for="group in blockedGroups" :key="group.reason" class="mt-1">
@@ -60,7 +70,7 @@
               <li>{{ $t('internbot_caps_vs_chatbot_draft') }}</li>
               <li>{{ $t('internbot_caps_vs_chatbot_staff') }}</li>
               <li>{{ $t('internbot_caps_vs_chatbot_crm_group') }}</li>
-              <li>{{ $t('internbot_caps_vs_chatbot_handover') }}</li>
+              <li>{{ $t(caps.simulated?.length ? 'internbot_caps_vs_chatbot_simulated' : 'internbot_caps_vs_chatbot_handover') }}</li>
             </ul>
           </section>
         </template>
@@ -146,6 +156,9 @@ onMounted(() => { void load() })
   border-radius: 999px;
   font-size: 0.8125rem;
   background: rgba(var(--v-theme-success), 0.08);
+}
+.internbot-caps-tool--sim {
+  background: rgba(var(--v-theme-info), 0.1);
 }
 .internbot-caps-tool--off {
   background: rgba(var(--v-theme-on-surface), 0.05);

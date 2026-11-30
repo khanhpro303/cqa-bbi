@@ -1,0 +1,204 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/redis/go-redis/v9"
+
+	"github.com/vietbui/chat-quality-agent/customercases"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
+)
+
+func TestFormatInternbotSimulations(t *testing.T) {
+	got := formatInternbotSimulations([]internbotSimulation{
+		{Kind: "complaint", Action: customercases.ActionCreated, Type: "product_defect", Severity: "high", Title: "Kính nứt", Stream: "Bảo hành", CustomerCode: "KH01"},
+		{Kind: "complaint", Action: customercases.ActionFollowup, Type: "delivery", Severity: "medium", Title: "Hỏi lại", CaseTitle: "Giao trễ", CaseStatus: customercases.StatusOpen},
+		{Kind: "complaint", Action: customercases.ActionReopened, Type: "other", Severity: "low", Title: "Lại hỏng", CaseTitle: "Gọng gãy"},
+		{Kind: "order"},
+	})
+	lines := strings.Split(got, "\n")
+	if len(lines) != 3 {
+		t.Fatalf("lines = %q", lines)
+	}
+	for i, want := range [][]string{
+		{"Giả lập ghi khiếu nại (chưa lưu): vấn đề mới", customercases.TypeLabel("product_defect"), "mức cao", `"Kính nứt"`, "luồng Bảo hành", "mã KH KH01"},
+		{`gộp vào vấn đề cũ "Giao trễ"`, "mức vừa", `"Hỏi lại"`},
+		{`mở lại vấn đề đã xử lý "Gọng gãy"`, "mức thấp"},
+	} {
+		for _, part := range want {
+			if !strings.Contains(lines[i], part) {
+				t.Errorf("line %d %q lacks %q", i, lines[i], part)
+			}
+		}
+	}
+	if formatInternbotSimulations(nil) != "" {
+		t.Error("no simulation must give an empty block")
+	}
+}
+
+// The draft shows what would have been recorded: through {gia_lap} in the
+// default frame, and at the end of a frame saved before it existed.
+func TestPersonalZaloInternbotDraftShowsSimulation(t *testing.T) {
+	req := personalZaloChatbotRequest{ThreadType: "user", ThreadID: "456", SenderID: "456", SenderName: "An", Text: "kính nứt",
+		SentAt: time.Date(2026, 11, 28, 2, 5, 0, 0, time.UTC)}
+	sim := "Giả lập ghi khiếu nại (chưa lưu): vấn đề mới"
+	got := formatPersonalZaloInternbotDraft(req, "Dạ em ghi nhận ạ.", true, sim)
+	want := "Internbot · Chat 1:1\nKhách: An · 09:05\nTin nhắn: kính nứt\nCần nhân viên xử lý\n" + sim + "\n\nPhản hồi đề xuất:\nDạ em ghi nhận ạ."
+	if got != want {
+		t.Fatalf("draft:\n%q\nwant\n%q", got, want)
+	}
+	if got := formatPersonalZaloInternbotDraft(req, "Dạ.", false, ""); strings.Contains(got, "gia_lap") || strings.Contains(got, "Giả lập") {
+		t.Fatalf("draft without a simulation = %q", got)
+	}
+	old := "{khach}: {tin_nhan}\n> {phan_hoi}"
+	if got := fillPersonalZaloInternbotDraft(old, req, "Dạ.", true, sim); got != "An: kính nứt\n> Dạ.\n\n"+sim {
+		t.Fatalf("old frame draft = %q", got)
+	}
+}
+
+func testRedis(t *testing.T) {
+	t.Helper()
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	if err := client.Ping(t.Context()).Err(); err != nil {
+		t.Fatal(err)
+	}
+	saved := db.RedisClient
+	db.RedisClient = client
+	t.Cleanup(func() { db.RedisClient = saved; _ = client.Close() })
+}
+
+// complaint_record on a simulated turn answers the bot like the real tool,
+// keeps what it would record for the draft, and records nothing.
+func TestSimulateComplaintKeepsTheWouldBeRecord(t *testing.T) {
+	testRedis(t)
+	withoutTenantPrompts(t)
+	var previewed []customercases.Report
+	saved := previewComplaint
+	previewComplaint = func(_ context.Context, r customercases.Report) (customercases.Outcome, error) {
+		previewed = append(previewed, r)
+		return customercases.Outcome{Action: customercases.ActionFollowup, Stream: "Bảo hành",
+			Case: models.CustomerCase{ID: "case-1", Title: "Kính nứt (mã ticket 66656)", Status: customercases.StatusInProgress}}, nil
+	}
+	t.Cleanup(func() { previewComplaint = saved })
+
+	turn := "turn-sim-" + time.Now().Format("150405.000000000")
+	p := &engine.GroupPermissionContext{TenantID: "t", ChannelID: "c", AgentType: "public", PersonalZalo: true, Simulate: true,
+		Complaints: true, ComplaintTurnID: turn}
+	report := customercases.Report{TenantID: "t", ChannelID: "c", SubjectType: "user", SubjectID: "zu", Type: "product_defect",
+		Severity: "high", Detail: "Kính nứt khi nhận", CustomerCode: "KH01"}
+	body, isErr := simulateComplaint(t.Context(), p, report)
+	if isErr || body["status"] != "success" || body["action"] != customercases.ActionFollowup || body["staff_notified"] != true || body["case"] == nil {
+		t.Fatalf("body = %+v, error %v", body, isErr)
+	}
+	if len(previewed) != 1 {
+		t.Fatalf("previews = %d", len(previewed))
+	}
+
+	// In a group the bot gets the guest answer, as the real tool gives.
+	group := *p
+	group.ZaloGroupID, group.GroupGuest = "g1", true
+	body, _ = simulateComplaint(t.Context(), &group, report)
+	if body["action"] != "recorded" || body["case"] != nil || body["note"] != guestNote {
+		t.Fatalf("group body = %+v", body)
+	}
+
+	sims := takeInternbotSimulations(t.Context(), turn)
+	if len(sims) != 2 || sims[0].CaseTitle != "Kính nứt" || sims[0].Title != "Kính nứt khi nhận" || sims[0].Stream != "Bảo hành" || sims[0].CustomerCode != "KH01" {
+		t.Fatalf("simulations = %+v", sims)
+	}
+	if again := takeInternbotSimulations(t.Context(), turn); len(again) != 0 {
+		t.Fatalf("simulations kept after take: %+v", again)
+	}
+}
+
+// The real complaint_record handler, on an Internbot draft's token: the same
+// report and decision, nothing recorded, the would-be record kept for the
+// draft. The Internbot switch decides, not the chatbot's auto-reply.
+func TestComplaintToolSimulatesForInternbotMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	testRedis(t)
+	t.Setenv("JWT_SECRET", stockFixtureSigningKey)
+	t.Setenv("ENCRYPTION_KEY", stockFixtureSigningKey)
+	t.Setenv("DB_PASSWORD", "fixture")
+	saved := db.DB
+	if err := db.Connect(dsn, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB = saved })
+	orig := recordComplaint
+	records := 0
+	recordComplaint = func(context.Context, customercases.Report) (customercases.Outcome, error) {
+		records++
+		return customercases.Outcome{}, nil
+	}
+	t.Cleanup(func() { recordComplaint = orig })
+
+	tenant, channel := pkg.NewUUID(), pkg.NewUUID()
+	now := time.Now()
+	db.DB.Create(&models.Tenant{ID: tenant, Name: "t", Slug: "t-" + tenant[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now})
+	db.DB.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "true", CreatedAt: now, UpdatedAt: now})
+	internbotOn := `{"complaint_cases":true,"chatbot_mode":"internbot","internbot_enabled":true}`
+	if err := db.DB.Create(&models.Channel{ID: channel, TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Zalo", IsActive: true,
+		CredentialsEncrypted: []byte("x"), Metadata: internbotOn, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	turn := "turn-" + tenant
+	p := engine.GroupPermissionContext{TenantID: tenant, ChannelID: channel, AgentType: "public", ZaloUserID: "zu-1",
+		PersonalZalo: true, Complaints: true, ComplaintTurnID: turn, Simulate: true}
+	call := func(p engine.GroupPermissionContext) string {
+		token, err := engine.SignPermissionToken(p, stockFixtureSigningKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(handleComplaintTool(context.Background(), tenant, "public", token, map[string]json.RawMessage{
+			"type": json.RawMessage(`"product_defect"`), "title": json.RawMessage(`"Kính nứt"`), "detail": json.RawMessage(`"Kính nứt khi nhận"`)}))
+		return string(b)
+	}
+
+	out := call(p)
+	if !strings.Contains(out, `\"status\":\"success\"`) || strings.Contains(out, "chưa bật") || records != 0 {
+		t.Fatalf("simulated call: records=%d %s", records, out)
+	}
+	var cases int64
+	db.DB.Model(&models.CustomerCase{}).Where("tenant_id = ?", tenant).Count(&cases)
+	if cases != 0 {
+		t.Fatalf("simulation recorded %d cases", cases)
+	}
+	sims := takeInternbotSimulations(context.Background(), turn)
+	if len(sims) != 1 || sims[0].Action != customercases.ActionCreated || sims[0].Title != "Kính nứt" {
+		t.Fatalf("simulations = %+v", sims)
+	}
+
+	// Without Simulate, the chatbot's own switch (auto-reply off) refuses.
+	real := p
+	real.Simulate = false
+	if out := call(real); !strings.Contains(out, "chưa bật") || records != 0 {
+		t.Fatalf("real call on an Internbot channel: records=%d %s", records, out)
+	}
+	// Internbot switched off: the simulation is refused too.
+	db.DB.Model(&models.Channel{}).Where("id = ?", channel).Update("metadata", `{"complaint_cases":true,"chatbot_mode":"internbot","internbot_enabled":false}`)
+	if out := call(p); !strings.Contains(out, "chưa bật") {
+		t.Fatalf("Internbot off: %s", out)
+	}
+	if sims := takeInternbotSimulations(context.Background(), turn); len(sims) != 0 {
+		t.Fatalf("refused simulation kept: %+v", sims)
+	}
+}

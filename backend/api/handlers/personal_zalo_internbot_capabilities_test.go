@@ -42,7 +42,7 @@ func internbotAgentPlan(members ...agents.Agent) agents.Plan {
 
 func TestInternbotCapabilitiesLegacy(t *testing.T) {
 	withoutTenantPrompts(t)
-	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy})
+	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy}, true)
 	if got.AgentsEnabled {
 		t.Fatal("agents reported on in legacy mode")
 	}
@@ -70,8 +70,26 @@ func TestInternbotCapabilitiesLegacy(t *testing.T) {
 			t.Errorf("%s blocked reason = %q, want %q", name, blocked[name], internbotBlockedPersonal)
 		}
 	}
-	if blocked["complaint_record"] != internbotBlockedEscalates {
-		t.Errorf("complaint_record blocked reason = %q", blocked["complaint_record"])
+	// Complaints are simulated: the would-be record goes to the supervisor group.
+	if _, ok := blocked["complaint_record"]; ok || !reflect.DeepEqual(got.Simulated, []string{"complaint_record"}) {
+		t.Errorf("simulated = %v, complaint_record blocked = %q", got.Simulated, blocked["complaint_record"])
+	}
+}
+
+func TestInternbotCapabilitiesComplaintsOff(t *testing.T) {
+	withoutTenantPrompts(t)
+	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy}, false)
+	if len(got.Simulated) != 0 {
+		t.Errorf("simulated = %v with complaints off", got.Simulated)
+	}
+	found := false
+	for _, b := range got.Blocked {
+		if b.Name == "complaint_record" {
+			found = b.Reason == internbotBlockedComplaintsOff
+		}
+	}
+	if !found {
+		t.Errorf("complaint_record not blocked as complaints_off: %+v", got.Blocked)
 	}
 }
 
@@ -80,9 +98,12 @@ func TestInternbotCapabilitiesLegacy(t *testing.T) {
 // leaves one out.
 func TestInternbotCapabilitiesCoverEveryCatalogTool(t *testing.T) {
 	withoutTenantPrompts(t)
-	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy})
+	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy}, true)
 	seen := map[string]bool{}
 	for _, name := range got.Verified.Tools {
+		seen[name] = true
+	}
+	for _, name := range got.Simulated {
 		seen[name] = true
 	}
 	for _, b := range got.Blocked {
@@ -100,7 +121,7 @@ func TestInternbotCapabilitiesCoverEveryCatalogTool(t *testing.T) {
 
 func TestInternbotCapabilitiesERPOff(t *testing.T) {
 	withoutTenantPrompts(t)
-	got := internbotCapabilitiesFor("tenant", internbotTestSettings(false), internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy})
+	got := internbotCapabilitiesFor("tenant", internbotTestSettings(false), internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy}, true)
 	if got.Verified.Status != internbotERPOff || !reflect.DeepEqual(got.Verified.Tools, []string{"search_knowledge"}) {
 		t.Fatalf("verified = %+v, want documents only with erp_off", got.Verified)
 	}
@@ -110,7 +131,7 @@ func TestInternbotCapabilitiesUnconfiguredFlows(t *testing.T) {
 	withoutTenantPrompts(t)
 	flow := internbotTestFlow()
 	flow.PublicFlowID = ""
-	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), flow, agents.Plan{Mode: agents.ModeLegacy})
+	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), flow, agents.Plan{Mode: agents.ModeLegacy}, true)
 	if got.Guest.Status != internbotKnowledgeNotSet || len(got.Guest.Tools) != 0 {
 		t.Errorf("guest = %+v, want knowledge_not_configured", got.Guest)
 	}
@@ -123,7 +144,7 @@ func TestInternbotCapabilitiesChatbotOff(t *testing.T) {
 	withoutTenantPrompts(t)
 	settings := internbotTestSettings(true)
 	settings["chatbot_active"] = models.AppSetting{ValuePlain: "false"}
-	got := internbotCapabilitiesFor("tenant", settings, internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy})
+	got := internbotCapabilitiesFor("tenant", settings, internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy}, true)
 	if got.Guest.Status != internbotChatbotOff || got.Verified.Status != internbotChatbotOff || len(got.Verified.Tools) != 0 {
 		t.Fatalf("got %+v, want everything off", got)
 	}
@@ -133,12 +154,15 @@ func TestInternbotCapabilitiesFollowAgentTools(t *testing.T) {
 	withoutTenantPrompts(t)
 	sales := agents.Agent{Key: "sales", Name: "Bán hàng", Tools: []string{"search_products", "order_cart_update", "complaint_record"}}
 	docs := agents.Agent{Key: "docs", Name: "Tư vấn", Tools: []string{"search_knowledge", "lookup_order"}}
-	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), internbotAgentPlan(sales, docs))
+	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), internbotAgentPlan(sales, docs), true)
 	if !got.AgentsEnabled {
 		t.Fatal("agents reported off")
 	}
 	if want := []string{"search_products", "lookup_order", "search_knowledge"}; !reflect.DeepEqual(got.Verified.Tools, want) {
 		t.Errorf("verified tools = %v, want %v", got.Verified.Tools, want)
+	}
+	if !reflect.DeepEqual(got.Simulated, []string{"complaint_record"}) {
+		t.Errorf("simulated = %v, want the sales agent's complaint_record", got.Simulated)
 	}
 	if want := []string{"Bán hàng", "Tư vấn"}; !reflect.DeepEqual(got.Verified.Agents, want) {
 		t.Errorf("verified agents = %v, want %v", got.Verified.Agents, want)
@@ -152,18 +176,22 @@ func TestInternbotCapabilitiesFollowAgentTools(t *testing.T) {
 func TestInternbotCapabilitiesAgentsWithoutDocuments(t *testing.T) {
 	withoutTenantPrompts(t)
 	sales := agents.Agent{Key: "sales", Name: "Bán hàng", Tools: []string{"search_products"}}
-	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), internbotAgentPlan(sales))
+	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), internbotAgentPlan(sales), true)
 	if got.Guest.Status != internbotNoDocumentAgent || len(got.Guest.Tools) != 0 {
 		t.Errorf("guest = %+v, want no_document_agent", got.Guest)
 	}
 	if !reflect.DeepEqual(got.Verified.Tools, []string{"search_products"}) {
 		t.Errorf("verified tools = %v", got.Verified.Tools)
 	}
+	// No agent records complaints: they are handed to the supervisor group.
+	if len(got.Simulated) != 0 {
+		t.Errorf("simulated = %v, want none", got.Simulated)
+	}
 }
 
 func TestInternbotCapabilitiesSilentTeam(t *testing.T) {
 	withoutTenantPrompts(t)
-	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), agents.Plan{Mode: agents.ModeSilent})
+	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), agents.Plan{Mode: agents.ModeSilent}, true)
 	if got.Guest.Status != internbotNoAgent || got.Verified.Status != internbotNoAgent {
 		t.Fatalf("got %+v, want no_agent for both", got)
 	}

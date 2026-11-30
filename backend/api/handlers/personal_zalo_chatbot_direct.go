@@ -38,7 +38,10 @@ type personalZaloDirectGrant struct {
 	prompt         string
 	complaintGuide string
 	draftGuide     string
-	showImages     bool
+	// simulate signs the complaint grant for an Internbot draft: the
+	// complaint is previewed, not recorded.
+	simulate   bool
+	showImages bool
 	// productAdvice adds the product advice rule (the agent has product
 	// tools, or the AI Engine bot answers).
 	productAdvice     bool

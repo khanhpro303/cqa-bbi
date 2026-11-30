@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -93,11 +94,18 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	// Internbot drafts are customer turns too: bill their AI calls to them.
 	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"}
 	ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
-	handover := personalZaloHandoverRequested(req.Text)
-	if !handover && customercases.EnabledFor(channel.Metadata) {
+	// With complaint handling on, the draft runs the chatbot's complaint
+	// flow (complaint_record and its guide), simulated: nothing is written
+	// and the supervisors see what would have been recorded. A bot that
+	// cannot record complaints hands the turn over, as before.
+	plan := personalZaloAgentPlan(ctx, req, identity)
+	complaints := customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
+	handover := !complaints && personalZaloHandoverRequested(req.Text)
+	if !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
 		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)
 	}
 	var result personalZaloAIResult
+	var simulated []internbotSimulation
 	if !handover {
 		scope, err := ai.internbotScope(ctx, channel, req, mode)
 		if err != nil {
@@ -105,7 +113,9 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 		result, err = ai.generate(ctx, ctx, channel, req, settings, personalZaloAIOptions{
 			scope: scope, identity: identity, guest: identity.AgentType == "", draft: true,
+			complaint: complaints, plan: plan,
 		})
+		simulated = takeInternbotSimulations(ctx, personalZaloComplaintTurnID(req))
 		if result.settingsError {
 			return http.StatusServiceUnavailable
 		}
@@ -124,6 +134,12 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			}
 		}
 		handover = result.handover || strings.TrimSpace(result.reply) == personalZaloAIHandoverMarker
+		// As the chatbot does after its complaint flow: a complaint the bot
+		// did not record, or a request for a person, is handed over.
+		if complaints && !handover && len(simulated) == 0 &&
+			(personalZaloHandoverRequested(req.Text) || workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)) {
+			handover = true
+		}
 	}
 	if handover {
 		result.reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
@@ -159,7 +175,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		images = personalZaloKnowledgeReplyImages(ctx, req.TenantID, identity.AgentType, result.images.knowledgeIDs)
 	}
 	delivery, err := buildPersonalZaloInternbotDelivery(ai.cfg.EncryptionKey, req, mode, identity, result.grant,
-		formatPersonalZaloInternbotDraft(req, result.reply, handover), images)
+		formatPersonalZaloInternbotDraft(req, result.reply, handover || len(simulated) > 0, formatInternbotSimulations(simulated)), images)
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}
@@ -248,11 +264,18 @@ func (ai personalZaloAI) internbotScope(ctx context.Context, channel models.Chan
 
 // formatPersonalZaloInternbotDraft fills the tenant's frame (edited in AI
 // Engine) for the supervisor group.
-func formatPersonalZaloInternbotDraft(req personalZaloChatbotRequest, reply string, handover bool) string {
-	return fillPersonalZaloInternbotDraft(engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotFrame), req, reply, handover)
+func formatPersonalZaloInternbotDraft(req personalZaloChatbotRequest, reply string, handover bool, simulated string) string {
+	return fillPersonalZaloInternbotDraft(engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotFrame), req, reply, handover, simulated)
 }
 
-func fillPersonalZaloInternbotDraft(frame string, req personalZaloChatbotRequest, reply string, handover bool) string {
+// fillPersonalZaloInternbotDraft fills frame. simulated is the {gia_lap}
+// block (what the bot would have written); a frame saved before that
+// variable existed gets it at the end.
+func fillPersonalZaloInternbotDraft(frame string, req personalZaloChatbotRequest, reply string, handover bool, simulated string) string {
+	simulated = strings.TrimSpace(simulated)
+	if simulated != "" && !strings.Contains(frame, "{gia_lap}") {
+		frame = strings.TrimRight(frame, "\n") + "\n\n{gia_lap}"
+	}
 	source := strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(req.SourceName)), " ")
 	if source == "" {
 		source = "Chat 1:1"
@@ -272,6 +295,11 @@ func fillPersonalZaloInternbotDraft(frame string, req personalZaloChatbotRequest
 		"tin_nhan": clipPersonalZaloInternbotText(req.Text, 400),
 	}
 	show := map[string]bool{"neu_can_nhan_vien": handover}
+	if simulated == "" {
+		show["gia_lap"] = false
+	} else {
+		vars["gia_lap"] = clipPersonalZaloInternbotText(simulated, 600)
+	}
 	vars["phan_hoi"] = ""
 	empty := engine.FillMessageTemplate(frame, vars, show)
 	vars["phan_hoi"] = "x"
