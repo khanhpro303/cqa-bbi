@@ -203,3 +203,47 @@ it('shows only order tracking for an orders-only member', async () => {
   expect(wrapper.text()).not.toContain('crm_groups')
   expect(vi.mocked(api.get).mock.calls.some(([url]) => url.startsWith('/tenants/tenant/'))).toBe(false)
 })
+
+it('renders the personal Zalo roster count, group ID, collapse toggle, and auto-expands on search', async () => {
+  const source = { zalo_group_id: '9001', name: 'Nhóm test UI', channel_id: 'personal', channel_name: 'Tài khoản Zalo mẫu' }
+  const personalChannel = { id: source.channel_id, channel_type: 'personal_zalo_import', name: source.channel_name, is_active: true }
+  vi.mocked(api.get).mockImplementation(async (url) => {
+    if (url.endsWith('/channels')) return { data: [personalChannel] }
+    if (url.endsWith('/crm/groups/personal-zalo-conversations')) return { data: [source] }
+    return { data: [] }
+  })
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  const listItem = defineComponent({
+    props: ['title', 'subtitle'],
+    setup: (_, { slots }) => () => h('div', [slots.prepend?.(), slots.title?.(), slots.subtitle?.(), slots.append?.()]),
+  })
+  const textField = defineComponent({
+    props: ['modelValue', 'placeholder'],
+    emits: ['update:modelValue'],
+    setup: (props, { emit }) => () => h('input', {
+      value: props.modelValue,
+      placeholder: props.placeholder,
+      onInput: (e: Event) => emit('update:modelValue', (e.target as HTMLInputElement).value),
+    }),
+  })
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
+  wrapper = mount(CRM, {
+    global: {
+      plugins: [pinia], mocks: { $t: (key: string) => key },
+      stubs: { ...stubs, VListItem: listItem, VTextField: textField }, renderStubDefaultSlot: true,
+    },
+  })
+  await vi.waitFor(() => expect(wrapper!.text()).toContain('ID: 9001'))
+  expect(wrapper.get('.personal-roster-count').text()).toBe('1')
+  expect(wrapper.text()).toContain('Tài khoản Zalo mẫu')
+
+  const toggle = wrapper.get('[aria-label="Thu gọn danh sách"]')
+  expect(toggle.attributes('aria-expanded')).toBe('true')
+  await toggle.trigger('click')
+  expect(wrapper.get('[aria-label="Mở rộng danh sách"]').attributes('aria-expanded')).toBe('false')
+
+  await wrapper.get('input[placeholder="Tìm theo tên hoặc ID nhóm"]').setValue('9001')
+  expect(wrapper.get('[aria-label="Thu gọn danh sách"]').attributes('aria-expanded')).toBe('true')
+})
