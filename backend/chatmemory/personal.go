@@ -132,6 +132,8 @@ func touchPersonalSession(ctx context.Context, t PersonalTurn) error {
 	if t.At.IsZero() || t.At.After(time.Now().Add(time.Minute)) {
 		t.At = time.Now()
 	}
+	// Match MySQL's datetime(3) precision before comparing a stored turn.
+	t.At = t.At.Round(time.Millisecond)
 	subjectType, subjectID := t.subject()
 	lock, _ := convLocks.LoadOrStore("personal|"+t.TenantID+"|"+t.ChannelID+"|"+subjectType+"|"+subjectID, make(chan struct{}, 1))
 	ch := lock.(chan struct{})

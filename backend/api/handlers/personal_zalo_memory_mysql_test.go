@@ -32,7 +32,8 @@ func TestPersonalZaloChatMemoryMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	now := time.Now()
+	// MySQL rounds this value up when it stores the first turn at millisecond precision.
+	now := time.Now().Truncate(time.Millisecond).Add(900 * time.Microsecond)
 	last := now.Add(-48 * time.Hour)
 	for _, ch := range []models.Channel{off, on} {
 		profile := models.ChatCustomerProfile{ID: "prof-" + ch.ID, TenantID: tenant, ChannelID: ch.ID, SubjectType: "group", SubjectID: "5001",
