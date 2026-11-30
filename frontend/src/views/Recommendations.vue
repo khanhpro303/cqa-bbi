@@ -17,7 +17,7 @@
     <v-card variant="outlined" class="pa-4 mb-4">
       <div class="d-flex align-center flex-wrap ga-2 mb-3">
         <div class="text-subtitle-1 font-weight-bold">Dữ liệu</div>
-        <v-chip v-if="status.finished_at" size="small" :color="status.ok ? 'success' : 'error'" variant="tonal">
+        <v-chip v-if="status.finished_at && !status.finished_at.startsWith('0001-')" size="small" :color="status.ok ? 'success' : 'error'" variant="tonal">
           {{ status.ok ? 'Làm mới lần cuối' : 'Lỗi lần cuối' }}: {{ formatTime(status.finished_at) }}
         </v-chip>
         <v-chip v-else size="small" variant="tonal">Chưa làm mới lần nào</v-chip>
