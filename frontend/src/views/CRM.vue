@@ -58,39 +58,135 @@
       
       <!-- TAB 1: CRM GROUPS (GMF) -->
       <v-window-item v-if="canViewCRM" value="groups" class="pt-2">
-        <v-card v-if="showPersonalRoster" :loading="loadingPersonalRoster" class="mb-4">
-          <v-card-title class="text-subtitle-1">Nhóm Zalo cá nhân chưa gắn mã khách</v-card-title>
-          <v-card-text>
-            <v-text-field
-              v-model="personalRosterSearch"
-              label="Tìm theo tên hoặc ID nhóm"
+        <v-card v-if="showPersonalRoster" :loading="loadingPersonalRoster" class="personal-roster-card mb-4">
+          <div class="personal-roster-header">
+            <div class="personal-roster-heading">
+              <div class="personal-roster-icon" aria-hidden="true">
+                <v-icon color="primary" size="18">mdi-account-group-outline</v-icon>
+              </div>
+              <div class="personal-roster-title-wrap">
+                <h2 class="personal-roster-title">Nhóm Zalo cá nhân chưa gắn mã khách</h2>
+                <v-chip
+                  v-if="!loadingPersonalRoster && !personalRosterError"
+                  size="small"
+                  :color="personalRosterGroups.length ? 'primary' : (personalRosterSearch ? 'grey' : 'success')"
+                  variant="tonal"
+                  class="personal-roster-count font-weight-bold"
+                >
+                  {{ personalRosterGroups.length }}
+                </v-chip>
+              </div>
+            </div>
+
+            <div class="personal-roster-controls">
+              <v-text-field
+                v-model="personalRosterSearch"
+                placeholder="Tìm theo tên hoặc ID nhóm"
+                aria-label="Tìm theo tên hoặc ID nhóm"
+                prepend-inner-icon="mdi-magnify"
+                variant="outlined"
+                density="compact"
+                single-line
+                clearable
+                hide-details
+                maxlength="128"
+                class="personal-roster-search"
+              />
+              <v-btn
+                :icon="personalRosterExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
+                size="small"
+                variant="text"
+                density="comfortable"
+                color="medium-emphasis"
+                class="flex-shrink-0"
+                :aria-expanded="personalRosterExpanded"
+                :aria-label="personalRosterExpanded ? 'Thu gọn danh sách' : 'Mở rộng danh sách'"
+                @click="personalRosterExpanded = !personalRosterExpanded"
+              />
+            </div>
+          </div>
+
+          <div v-show="personalRosterExpanded">
+            <v-divider />
+
+            <div v-if="personalRosterError" class="personal-roster-state personal-roster-state--error" role="alert">
+              <v-icon size="18" color="error" class="flex-shrink-0">mdi-alert-circle-outline</v-icon>
+              <span>Không thể tải danh sách nhóm Zalo cá nhân.</span>
+            </div>
+
+            <div v-else-if="loadingPersonalRoster && personalRosterGroups.length === 0" class="personal-roster-state">
+              <v-progress-circular indeterminate size="18" width="2" color="primary" class="flex-shrink-0" />
+              <span>Đang tải danh sách nhóm Zalo cá nhân...</span>
+            </div>
+
+            <div v-else-if="!loadingPersonalRoster && personalRosterGroups.length === 0" class="personal-roster-state">
+              <v-icon
+                size="18"
+                :color="personalRosterSearch ? 'medium-emphasis' : 'success'"
+                class="flex-shrink-0"
+              >
+                {{ personalRosterSearch ? 'mdi-magnify-close' : 'mdi-check-circle-outline' }}
+              </v-icon>
+              <span>
+                {{ personalRosterSearch ? 'Không tìm thấy nhóm phù hợp.' : 'Chưa có nhóm Zalo cá nhân cần gắn mã khách.' }}
+              </span>
+            </div>
+
+            <v-list
+              v-else-if="personalRosterGroups.length"
               density="compact"
-              clearable
-              hide-details
-              maxlength="128"
-            />
-            <p v-if="personalRosterError" class="mt-3 text-error" role="alert">Không thể tải danh sách nhóm Zalo cá nhân.</p>
-            <p v-else-if="!loadingPersonalRoster && personalRosterGroups.length === 0" class="mt-3 text-medium-emphasis">
-              {{ personalRosterSearch ? 'Không tìm thấy nhóm phù hợp.' : 'Chưa có nhóm Zalo cá nhân cần gắn mã khách.' }}
-            </p>
-            <v-list v-else-if="personalRosterGroups.length" density="compact">
+              prepend-gap="12"
+              class="personal-roster-list py-0"
+            >
               <v-list-item
                 v-for="group in personalRosterGroups"
                 :key="group.zalo_group_id"
                 :title="group.name"
                 :subtitle="group.channel_name"
+                class="personal-roster-item"
               >
+                <template #prepend>
+                  <div class="personal-roster-avatar" aria-hidden="true">
+                    <v-icon size="16" color="primary">mdi-message-text-outline</v-icon>
+                  </div>
+                </template>
+                <template #title>
+                  <span class="personal-roster-item-name" :title="group.name">{{ group.name }}</span>
+                </template>
+                <template #subtitle>
+                  <div class="personal-roster-meta">
+                    <span v-if="group.channel_name" class="personal-roster-channel" :title="group.channel_name">
+                      <v-icon size="13" class="personal-roster-meta-icon">mdi-account-outline</v-icon>
+                      <span class="text-truncate">{{ group.channel_name }}</span>
+                    </span>
+                    <span v-if="group.channel_name" class="personal-roster-meta-sep" aria-hidden="true">·</span>
+                    <code class="personal-roster-id" :title="`ID nhóm: ${group.zalo_group_id}`">ID: {{ group.zalo_group_id }}</code>
+                  </div>
+                </template>
                 <template #append>
-                  <v-btn variant="text" color="primary" :aria-label="`Gắn mã khách cho ${group.name}`" @click="openCreateGroupDialog(group)">
+                  <v-btn
+                    variant="tonal"
+                    color="primary"
+                    size="small"
+                    prepend-icon="mdi-tag-plus-outline"
+                    class="personal-roster-action text-none font-weight-medium"
+                    :aria-label="`Gắn mã khách cho ${group.name}`"
+                    @click="openCreateGroupDialog(group)"
+                  >
                     Gắn mã khách
                   </v-btn>
                 </template>
               </v-list-item>
             </v-list>
-            <p v-if="personalRosterGroups.length === 50" class="text-caption text-medium-emphasis">
-              Hiển thị tối đa 50 nhóm. Tìm theo tên hoặc ID để xem nhóm khác.
-            </p>
-          </v-card-text>
+
+            <template v-if="personalRosterGroups.length === 50">
+              <v-divider />
+              <div class="personal-roster-footer">
+                <v-icon size="15" class="flex-shrink-0">mdi-information-outline</v-icon>
+                <span>Hiển thị tối đa 50 nhóm. Tìm theo tên hoặc ID để xem nhóm khác.</span>
+              </div>
+            </template>
+          </div>
         </v-card>
         <v-card :loading="loadingGroups">
           <div class="d-flex align-center flex-wrap ga-3 px-3 pt-3">
@@ -1435,6 +1531,7 @@ const personalRosterSearch = ref('')
 const personalRosterError = ref(false)
 const loadingPersonalRoster = ref(false)
 const personalRosterRevision = ref(0)
+const personalRosterExpanded = ref(true)
 const groupSource = ref<'oa' | 'personal'>('oa')
 const personalConversationID = ref<string | null>(null)
 const selectedPersonalGroup = ref<SyncedPersonalGroup | null>(null)
@@ -1953,6 +2050,10 @@ const purgeTarget = ref<any>(null)
 const purgeDissolveZalo = ref(false)
 
 watch(groupView, () => fetchGroups())
+
+watch(personalRosterSearch, (search) => {
+  if (search?.trim()) personalRosterExpanded.value = true
+})
 
 watch([showPersonalRoster, currentTab, tenantId, personalRosterSearch, personalRosterRevision],
   ([show, tab, tenant, search], previous, onCleanup) => {
@@ -2524,6 +2625,258 @@ function getGroupBrands(resource: string): string {
 </script>
 
 <style scoped>
+.personal-roster-card {
+  overflow: hidden;
+}
+
+.personal-roster-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  padding: 12px 16px;
+}
+
+.personal-roster-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.personal-roster-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: rgba(var(--v-theme-primary), 0.1);
+  flex-shrink: 0;
+}
+
+.personal-roster-title-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.personal-roster-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: normal;
+  color: rgba(var(--v-theme-on-surface), 0.9);
+}
+
+.personal-roster-count {
+  font-size: 0.75rem;
+  height: 22px;
+  padding: 0 8px;
+}
+
+.personal-roster-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 340px;
+  min-width: 240px;
+  max-width: 100%;
+}
+
+.personal-roster-search :deep(.v-field) {
+  font-size: 0.875rem;
+  border-radius: 8px;
+}
+
+.personal-roster-search :deep(.v-field__input) {
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.personal-roster-search :deep(input::placeholder) {
+  font-size: 0.875rem;
+  opacity: 0.7;
+}
+
+.personal-roster-search :deep(.v-field__prepend-inner .v-icon) {
+  font-size: 18px;
+  opacity: 0.65;
+}
+
+.personal-roster-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 16px;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+}
+
+.personal-roster-state--error {
+  color: rgb(var(--v-theme-error));
+  background: rgba(var(--v-theme-error), 0.06);
+}
+
+.personal-roster-list {
+  max-height: 312px;
+  overflow-y: auto;
+  background: transparent;
+}
+
+.personal-roster-list :deep(.v-list-item) {
+  min-height: 54px;
+  padding: 9px 16px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
+.personal-roster-list :deep(.v-list-item:last-child) {
+  border-bottom: none;
+}
+
+.personal-roster-list :deep(.v-list-item__content) {
+  min-width: 0;
+}
+
+.personal-roster-list :deep(.v-list-item__prepend > .v-list-item__spacer) {
+  width: 12px;
+}
+
+.personal-roster-list :deep(.v-list-item__append) {
+  margin-inline-start: 12px;
+}
+
+.personal-roster-list :deep(.v-list-item__append > .v-list-item__spacer) {
+  display: none;
+}
+
+.personal-roster-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: rgba(var(--v-theme-primary), 0.08);
+  flex-shrink: 0;
+}
+
+.personal-roster-list :deep(.v-list-item-title) {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: normal;
+  color: rgba(var(--v-theme-on-surface), 0.9);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.personal-roster-item-name {
+  display: inline;
+}
+
+.personal-roster-list :deep(.v-list-item-subtitle) {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.4;
+  letter-spacing: normal;
+  opacity: 1;
+  color: rgba(var(--v-theme-on-surface), 0.64);
+  margin-top: 2px;
+}
+
+.personal-roster-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.personal-roster-channel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.personal-roster-meta-icon {
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+
+.personal-roster-meta-sep {
+  opacity: 0.5;
+}
+
+.personal-roster-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.71875rem;
+  line-height: 1.35;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(var(--v-theme-on-surface), 0.05);
+  color: rgba(var(--v-theme-on-surface), 0.72);
+}
+
+.personal-roster-action {
+  height: 30px !important;
+  padding: 0 12px !important;
+  font-size: 0.8125rem;
+  letter-spacing: normal;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.personal-roster-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+  background: rgba(var(--v-theme-on-surface), 0.02);
+}
+
+@media (max-width: 640px) {
+  .personal-roster-header {
+    padding: 12px;
+  }
+
+  .personal-roster-controls {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .personal-roster-list :deep(.v-list-item) {
+    padding: 9px 12px;
+  }
+
+  .personal-roster-list :deep(.v-list-item-title) {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow-wrap: anywhere;
+  }
+
+  .personal-roster-action {
+    padding: 0 10px !important;
+    font-size: 0.75rem;
+  }
+}
+
 .v-table {
   border-radius: 4px;
 }
