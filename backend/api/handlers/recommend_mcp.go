@@ -132,7 +132,7 @@ func handleRecommendTool(ctx context.Context, tenantID, agentType, permissionTok
 	}
 	var body gin.H
 	if name == agents.ToolPurchaseHistory {
-		body, err = runPurchaseHistory(ctx, tenantID, codes, args.Months, agentType == "private")
+		body, err = runPurchaseHistory(ctx, tenantID, codes, args.Months, agentType == "private", recommendAllowed(permissions))
 	} else {
 		in := recommendInput{
 			TenantID: tenantID, Codes: codes, Products: args.Products, Goal: args.Goal, Limit: args.Limit,
@@ -275,9 +275,6 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 	if err != nil {
 		return nil, errors.New("Chưa thể đọc danh mục sản phẩm. Vui lòng thử lại sau.")
 	}
-	if catalog.VectorLines() == 0 {
-		return nil, errors.New("Gợi ý sản phẩm chưa sẵn sàng: chưa có vector sản phẩm (cần chạy job Gợi ý sản phẩm).")
-	}
 	var basket, unresolved []string
 	seen := map[string]bool{}
 	add := func(k string) {
@@ -303,15 +300,18 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 		}
 		add(k)
 	}
-	profiles, purchases, err := recommend.LoadCustomerData(ctx, db.DB, in.TenantID, in.Codes)
+	snap, err := recommend.LoadCustomerSnapshot(ctx, db.DB, in.TenantID, in.Codes)
 	if err != nil {
 		return nil, errors.New("Chưa thể đọc lịch sử mua hàng. Vui lòng thử lại sau.")
 	}
+	profiles, purchases := snap.Profiles, snap.Purchases
 	var stock map[string]float64
 	if !in.HideStock && in.Stock != nil {
 		stock = in.Stock(ctx)
 	}
-	assoc, err := recommend.LoadAssoc(ctx, db.DB, in.TenantID)
+	// The basket rules of the run the history came from, not of a run
+	// published since.
+	assoc, err := recommend.LoadAssoc(ctx, db.DB, in.TenantID, snap.RunID)
 	if err != nil {
 		// Bought-together rules are optional: go on without them.
 		log.Printf("[recommend] load co-occurrence tenant=%s: %v", in.TenantID, err)
@@ -370,6 +370,9 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 	if len(unresolved) > 0 {
 		body["unresolved_products"] = unresolved
 	}
+	if catalog.VectorLines() == 0 {
+		body["vector_note"] = "Chưa có vector sản phẩm: chỉ có nhắc nhập lại và mua kèm, chưa có gợi ý tương tự hay upsell."
+	}
 	if !res.StockChecked && !in.HideStock {
 		body["stock_note"] = "Chưa kiểm tra được tồn kho lúc này: xác nhận còn hàng trước khi chốt."
 	}
@@ -384,7 +387,9 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 	return body, nil
 }
 
-func runPurchaseHistory(ctx context.Context, tenantID string, codes []string, months int, withAmounts bool) (gin.H, error) {
+// allowed is the caller's product scope for the repurchase cycles (nil =
+// all).
+func runPurchaseHistory(ctx context.Context, tenantID string, codes []string, months int, withAmounts bool, allowed func(recommend.Variant) bool) (gin.H, error) {
 	if len(codes) == 0 {
 		return gin.H{"status": "no_customer", "message": "Chưa xác định được khách hàng. Nhân viên cần truyền customer_code; khách cần xác thực tài khoản có mã khách hàng."}, nil
 	}
@@ -407,8 +412,9 @@ func runPurchaseHistory(ctx context.Context, tenantID string, codes []string, mo
 		return gin.H{"status": "success", "message": "Không có đơn nhập hàng nào trong khoảng thời gian này.", "history": sum}, nil
 	}
 	body := gin.H{"status": "success", "history": sum}
-	// Layer 1.2: the lines the customer buys on a cycle, most due first.
-	cycles := recommend.CustomerCycles(purchases, catalog, s, now)
+	// Layer 1.2: the lines the customer buys on a cycle, most due first,
+	// over the asked months and within the caller's product scope.
+	cycles := recommend.CustomerCycles(purchases, catalog, allowed, now.AddDate(0, -months, 0), s, now)
 	if len(cycles) > historyTopN {
 		cycles = cycles[:historyTopN]
 	}

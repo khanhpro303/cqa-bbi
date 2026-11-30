@@ -135,7 +135,7 @@ func ListRecommendCustomers(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	q := strings.TrimSpace(c.Query("q"))
 	var rows []models.CustomerTasteProfile
-	query := db.DB.WithContext(c.Request.Context()).Select("customer_code, orders, lines, last_order_at, rfm, rfm_segment").Where("tenant_id = ?", tenantID)
+	query := db.DB.WithContext(c.Request.Context()).Select("customer_code, orders, `lines`, last_order_at, rfm, rfm_segment").Where("tenant_id = ?", tenantID)
 	if q != "" {
 		query = query.Where("customer_code LIKE ? ESCAPE '!'", "%"+escapeLike(strings.ToUpper(q))+"%")
 	}
@@ -191,7 +191,7 @@ func TestRecommendations(c *gin.Context) {
 		return
 	}
 	if req.WithHistory && len(codes) > 0 {
-		if hist, err := runPurchaseHistory(ctx, tenantID, codes, historyDefaultMonths, true); err == nil {
+		if hist, err := runPurchaseHistory(ctx, tenantID, codes, historyDefaultMonths, true, nil); err == nil {
 			body["history"] = hist["history"]
 		}
 	}

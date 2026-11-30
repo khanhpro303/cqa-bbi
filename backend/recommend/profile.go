@@ -115,20 +115,38 @@ type Profile struct {
 // snapshot (a read-only REPEATABLE READ transaction), so a refresh or an
 // unlink between the two reads cannot mix two runs or two sources.
 func LoadCustomerData(ctx context.Context, gdb *gorm.DB, tenantID string, codes []string) ([]Profile, []models.CustomerPurchase, error) {
-	if len(codes) == 0 {
-		return nil, nil, nil
-	}
-	var profiles []Profile
-	var purchases []models.CustomerPurchase
+	snap, err := LoadCustomerSnapshot(ctx, gdb, tenantID, codes)
+	return snap.Profiles, snap.Purchases, err
+}
+
+// CustomerSnapshot is what one read of a customer's data saw, with the run
+// it came from (the run whose basket rules go with it).
+type CustomerSnapshot struct {
+	Profiles  []Profile
+	Purchases []models.CustomerPurchase
+	RunID     string
+}
+
+// LoadCustomerSnapshot reads the active run id, the customers' profiles and
+// purchases in one read-only REPEATABLE READ transaction.
+func LoadCustomerSnapshot(ctx context.Context, gdb *gorm.DB, tenantID string, codes []string) (CustomerSnapshot, error) {
+	var snap CustomerSnapshot
 	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var err error
-		if profiles, err = LoadProfiles(ctx, tx, tenantID, codes); err != nil {
+		run, err := LoadActiveRun(ctx, tx, tenantID)
+		if err != nil {
 			return err
 		}
-		purchases, err = LoadPurchases(ctx, tx, tenantID, codes)
+		snap.RunID = run.RunID
+		if len(codes) == 0 {
+			return nil
+		}
+		if snap.Profiles, err = LoadProfiles(ctx, tx, tenantID, codes); err != nil {
+			return err
+		}
+		snap.Purchases, err = LoadPurchases(ctx, tx, tenantID, codes)
 		return err
 	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	return profiles, purchases, err
+	return snap, err
 }
 
 // LoadProfiles reads the stored profiles of the codes; missing ones are left
@@ -294,10 +312,9 @@ func BuildTaste(code string, purchases []models.CustomerPurchase, src tasteSourc
 			weights[g] += s.Weight / float64(len(groups))
 		}
 	}
+	// A customer with no product vector still gets a row (Dims 0): it
+	// carries their RFM scores and groups.
 	vec := acc.mean()
-	if vec == nil {
-		return models.CustomerTasteProfile{}, false
-	}
 	orders := map[string]bool{}
 	var last time.Time
 	for _, p := range purchases {
@@ -309,10 +326,16 @@ func BuildTaste(code string, purchases []models.CustomerPurchase, src tasteSourc
 			last = p.OrderDate
 		}
 	}
+	if len(orders) == 0 {
+		return models.CustomerTasteProfile{}, false
+	}
 	segments, _ := json.Marshal(topSegments(weights, maxSegments))
 	row := models.CustomerTasteProfile{
-		CustomerCode: code, Dims: len(vec), Vector: EncodeVector(vec), Orders: len(orders), Lines: len(stats),
+		CustomerCode: code, Orders: len(orders), Lines: len(stats),
 		VectorSKUs: vectorKeys, Segments: string(segments), UpdatedAt: now,
+	}
+	if vec != nil {
+		row.Dims, row.Vector = len(vec), EncodeVector(vec)
 	}
 	if !last.IsZero() {
 		row.LastOrderAt = &last
@@ -332,6 +355,8 @@ type Built struct {
 	// Baskets counted for co-occurrence, and those skipped as too large.
 	Baskets        int
 	SkippedBaskets int
+	// ApproximatePairs: too many distinct pairs, rare ones were dropped.
+	ApproximatePairs bool
 }
 
 // BuildModels computes, in memory, every customer's taste profile with RFM
@@ -372,7 +397,8 @@ func BuildModels(ctx context.Context, gdb *gorm.DB, tenantID, runID string, s Se
 	counter := newCobuyCounter(s.CobuyMaxBasketLines)
 	lines := newLineAggregator()
 	rfm := map[string]rfmValue{}
-	cobuyCut := now.In(vnZone).AddDate(0, -s.CobuyMonths, 0).Format(dateLayout)
+	// The window cannot reach past the history the run read.
+	cobuyCut := now.In(vnZone).AddDate(0, -min(s.CobuyMonths, s.HistoryMonths), 0).Format(dateLayout)
 	err = eachCustomerPurchases(ctx, gdb, tenantID, runID, func(code string, purchases []models.CustomerPurchase) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -382,7 +408,7 @@ func BuildModels(ctx context.Context, gdb *gorm.DB, tenantID, runID string, s Se
 			row.TenantID, row.RunID = tenantID, runID
 			out.Profiles = append(out.Profiles, row)
 		}
-		if v, ok := rfmOf(purchases, now); ok {
+		if v, ok := rfmOf(purchases, now, rfmWindow(s)); ok {
 			rfm[code] = v
 		}
 		// Cycles and baskets count lines still sold (the catalog's lines).
@@ -410,7 +436,7 @@ func BuildModels(ctx context.Context, gdb *gorm.DB, tenantID, runID string, s Se
 	scoreRFM(out.Profiles, rfm)
 	out.Cobuy = counter.rows(tenantID, runID, s)
 	out.Lines = lines.rows(tenantID, runID)
-	out.Baskets, out.SkippedBaskets = counter.baskets, counter.skipped
+	out.Baskets, out.SkippedBaskets, out.ApproximatePairs = len(counter.baskets), counter.skipped, counter.approximate
 	return out, nil
 }
 
@@ -456,9 +482,8 @@ var ErrRunMoved = errors.New("một lần làm mới khác đã công bố dữ 
 // CommitRefresh writes the new profiles, deletes the profiles of other runs
 // and points readers at the new purchases run (and the cycles and basket
 // rules StageModels wrote under it), in one transaction, after
-// checking the sales source is still the one the run read. Rows of runs other
-// than the new and the previous one are deleted afterwards (the caller holds
-// the tenant's refresh lock, so no other run is being staged).
+// checking the sales source is still the one the run read. PurgeOldRuns
+// deletes older runs' rows afterwards.
 //
 // link is the stored sales source the refresh saw (it differs from
 // run.SalesTenant when the operator revoked it). started is when the refresh
@@ -507,9 +532,14 @@ func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles 
 		}
 		return setActiveRun(tx, tenantID, run)
 	})
-	if err != nil {
-		return err
-	}
+	return err
+}
+
+// PurgeOldRuns deletes purchases, cycles and basket rules of runs other than
+// the published one and its predecessor, written before started. The caller
+// checks it still holds the tenant's refresh lock first, so no later
+// refresh is staging rows.
+func PurgeOldRuns(ctx context.Context, gdb *gorm.DB, tenantID string, run ActiveRun, started time.Time) {
 	keep := []string{"-"} // never empty: NOT IN () is invalid
 	for _, id := range []string{run.RunID, run.PrevRunID} {
 		if id != "" {
@@ -518,5 +548,4 @@ func CommitRefresh(ctx context.Context, gdb *gorm.DB, tenantID string, profiles 
 	}
 	purgeRuns(context.WithoutCancel(ctx), gdb, tenantID, "run_id NOT IN ? AND synced_at < ?", keep, started)
 	purgeModels(context.WithoutCancel(ctx), gdb, tenantID, "run_id NOT IN ? AND created_at < ?", keep, started)
-	return nil
 }

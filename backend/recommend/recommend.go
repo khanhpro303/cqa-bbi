@@ -288,6 +288,11 @@ func Recommend(r Request) (Result, error) {
 				}
 			}
 			for _, cp := range l.Copies {
+				// A copy outside the caller's product scope is not theirs
+				// to count, even on a line they may see.
+				if r.Allowed != nil && !r.Allowed(Variant{SKU: cp.SKU, Parent: cp.Parent, Groups: cp.Groups, Brand: cp.Brand}) {
+					continue
+				}
 				if qty := r.Stock[cp.SKU]; qty > 0 {
 					sum += qty
 				}
@@ -310,13 +315,17 @@ func Recommend(r Request) (Result, error) {
 			res.Dropped[DropNoVector]++
 			continue
 		}
+		if q != nil {
+			// Kept for lines bought lately too: the combined list may still
+			// score them when their cycle is due.
+			sc.sim = dot(q, l.Vector)
+			base[l.Key] = sc
+		}
 		if recent(l.Key) {
 			res.Dropped[DropRecent]++
 			continue
 		}
 		if q != nil {
-			sc.sim = dot(q, l.Vector)
-			base[l.Key] = sc
 			valid = append(valid, sc)
 		}
 	}
@@ -328,6 +337,15 @@ func Recommend(r Request) (Result, error) {
 	res.Candidates = len(top)
 	picked := map[string]bool{}
 
+	// Rules count sales of whole lines; a caller who sees only part of a
+	// line would get figures from variants hidden from them, so such lines
+	// take no part (neither as anchor nor as suggestion, nor for the
+	// quantity customers usually take).
+	whole := func(key string) bool {
+		full := c.Line(key)
+		return full != nil && view(full) == full
+	}
+
 	// 4.2: the quantity to pre-fill. The customer's recent orders of the
 	// line, else what customers take with the order's lines, else the
 	// line's usual order across customers.
@@ -337,7 +355,7 @@ func Recommend(r Request) (Result, error) {
 			it.SuggestedQty, it.QtyBasis = roundQty(recentQty(stats[it.Line])), QtyCustomer
 		case pair != nil && pair.AvgQty > 0:
 			it.SuggestedQty, it.QtyBasis = roundQty(pair.AvgQty), QtyBoughtWith
-		case r.Assoc != nil && r.Assoc.Lines[it.Line].MedianQty > 0:
+		case r.Assoc != nil && r.Assoc.Lines[it.Line].MedianQty > 0 && whole(it.Line):
 			it.SuggestedQty, it.QtyBasis = roundQty(r.Assoc.Lines[it.Line].MedianQty), QtyAllCustomers
 		}
 		if it.SuggestedQty == 0 {
@@ -389,12 +407,15 @@ func Recommend(r Request) (Result, error) {
 	cobuy := map[string]*cobuyHit{}
 	if r.Assoc != nil {
 		for _, a := range cobuyAnchors {
+			if !whole(a.Key) {
+				continue
+			}
 			rules := r.Assoc.Pairs[a.Key]
 			if len(rules) > 0 {
 				res.CobuyAnchors = append(res.CobuyAnchors, a.Key)
 			}
 			for _, p := range rules {
-				if inBasket[p.Line] || (fromHistory && stats[p.Line] != nil) {
+				if inBasket[p.Line] || (fromHistory && stats[p.Line] != nil) || !whole(p.Line) {
 					continue
 				}
 				h := cobuy[p.Line]
@@ -569,20 +590,27 @@ func combined(r Request, base map[string]scored, top []scored, cycles map[string
 	if w.sum() <= 0 {
 		w = DefaultSettings().Weights
 	}
-	vecNorm := map[string]float64{}
+	// Similarity scaled over the candidate list; lines outside it (or
+	// bought lately, so never ranked) score by the same scale, floored at 0.
+	var hi, lo float64
 	if len(top) > 0 {
-		hi, lo := top[0].sim, top[len(top)-1].sim
-		for _, sc := range top {
-			v := 1.0
-			if hi > lo {
-				v = (sc.sim - lo) / (hi - lo)
+		hi, lo = top[0].sim, top[len(top)-1].sim
+	}
+	vecPart := func(sc scored) float64 {
+		switch {
+		case len(top) == 0 || sc.line.Vector == nil:
+			return 0
+		case hi <= lo:
+			if sc.sim >= hi {
+				return 1
 			}
-			vecNorm[sc.line.Key] = v
+			return 0
 		}
+		return math.Max(0, math.Min(1, (sc.sim-lo)/(hi-lo)))
 	}
 	keys := map[string]bool{}
-	for k := range vecNorm {
-		keys[k] = true
+	for _, sc := range top {
+		keys[sc.line.Key] = true
 	}
 	for k, cy := range cycles {
 		if cy.Urgency > 0 {
@@ -611,11 +639,12 @@ func combined(r Request, base map[string]scored, top []scored, cycles map[string
 		if cy != nil {
 			urgency = cy.Urgency
 		}
-		// Bought in the last days and not due again: nothing to suggest.
-		if recent(k) && urgency == 0 {
+		// Bought in the last days: only worth suggesting again once its
+		// cycle says it is due (as the reminder stream does).
+		if recent(k) && (cy == nil || !cy.due(s)) {
 			continue
 		}
-		e := entry{sc: sc, parts: ScoreParts{Vector: vecNorm[k], Urgency: urgency}}
+		e := entry{sc: sc, parts: ScoreParts{Vector: vecPart(sc), Urgency: urgency}}
 		if h := cobuy[k]; h != nil {
 			e.parts.Basket = h.score
 		}

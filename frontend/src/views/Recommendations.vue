@@ -261,6 +261,7 @@
             {{ result.debug?.candidates }} ứng viên · loại bỏ: {{ droppedText(result.debug?.dropped) }}
             <span v-if="!result.debug?.stock_checked" class="text-warning"> · chưa kiểm tra được tồn kho</span>
             <span v-if="!result.debug?.cobuy_loaded" class="text-warning"> · chưa có ma trận mua kèm</span>
+            <span v-if="result.vector_note" class="text-warning"> · {{ result.vector_note }}</span>
           </div>
           <v-alert v-if="result.unresolved_products?.length" type="warning" variant="tonal" density="compact" class="mt-2">
             Không nhận ra: {{ result.unresolved_products.join(', ') }}
@@ -517,31 +518,36 @@ function droppedText(d: Record<string, number> | undefined) {
 }
 
 let cycleTimer: ReturnType<typeof setTimeout> | undefined
+// Request counters: only the latest answer may fill a table.
+let cycleSeq = 0
+let cobuySeq = 0
 async function loadCycles() {
+  const seq = ++cycleSeq
   cyclesLoading.value = true
   try {
     const { data } = await api.get(`${base.value}/cycles`, { params: { status: cycleStatus.value, q: cycleQuery.value || '' } })
-    if (unmounted) return
+    if (unmounted || seq !== cycleSeq) return
     cycles.value = data.cycles || []
     cycleCounts.value = data.counts || {}
     cycleLimit.value = data.limit || 200
   } catch {
-    cycles.value = []
+    if (seq === cycleSeq) cycles.value = []
   } finally {
-    cyclesLoading.value = false
+    if (seq === cycleSeq) cyclesLoading.value = false
   }
 }
 let cobuyTimer: ReturnType<typeof setTimeout> | undefined
 async function loadCobuy() {
+  const seq = ++cobuySeq
   cobuyLoading.value = true
   try {
     const { data } = await api.get(`${base.value}/cobuy`, { params: { q: cobuyQuery.value || '', sort: cobuySort.value } })
-    if (unmounted) return
+    if (unmounted || seq !== cobuySeq) return
     cobuyRules.value = data.rules || []
   } catch {
-    cobuyRules.value = []
+    if (seq === cobuySeq) cobuyRules.value = []
   } finally {
-    cobuyLoading.value = false
+    if (seq === cobuySeq) cobuyLoading.value = false
   }
 }
 watch([cycleStatus, cycleQuery], () => {

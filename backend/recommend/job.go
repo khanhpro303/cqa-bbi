@@ -268,19 +268,38 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 		return fail("lưu vector khẩu vị", ErrLockLost)
 	}
 	if err := CommitRefresh(ctx, db.DB, tenantID, profiles, run, prev, link, now); err != nil {
-		// The COMMIT may have reached MySQL even though its reply did not:
-		// read the pointer under a lock so a finishing commit is seen.
-		probeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		cur, lerr := activeRunLocked(probeCtx, db.DB, tenantID)
-		cancel()
-		if lerr != nil || cur.RunID != run.RunID || run.RunID == "" {
+		if errors.Is(err, ErrSourceChanged) || errors.Is(err, ErrRunMoved) {
 			dropStaged(tenantID, run.RunID)
 			return fail("lưu vector khẩu vị", err)
 		}
-		log.Printf("[recommend] tenant=%s commit reported %v but run %s is active: treating as published", tenantID, err, run.RunID)
+		// The COMMIT may have reached MySQL even though its reply did not:
+		// read the pointer under a lock so a finishing commit is seen. An
+		// unlinked run is "" and counts as published when the pointer is
+		// empty too.
+		probeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cur, lerr := activeRunLocked(probeCtx, db.DB, tenantID)
+		cancel()
+		if lerr != nil || cur.RunID != run.RunID || (run.RunID == "" && prev.RunID == "") {
+			dropStaged(tenantID, run.RunID)
+			return fail("lưu vector khẩu vị", err)
+		}
+		log.Printf("[recommend] tenant=%s commit reported %v but run %q is active: treating as published", tenantID, err, run.RunID)
 	}
-	st.Profiles = len(profiles)
+	if hold.db.Held(ctx) {
+		PurgeOldRuns(ctx, db.DB, tenantID, run, now)
+	} else {
+		log.Printf("[recommend] tenant=%s lost the refresh lock after publishing: old runs are purged by the next refresh", tenantID)
+	}
+	st.Profiles = 0
+	for _, p := range profiles {
+		if p.Dims > 0 {
+			st.Profiles++
+		}
+	}
 	st.Cycles, st.CobuyRules, st.Baskets, st.SkippedBaskets = len(built.Cycles), len(built.Cobuy), built.Baskets, built.SkippedBaskets
+	if built.ApproximatePairs {
+		st.Warnings = append(st.Warnings, "Quá nhiều cặp sản phẩm khác nhau: ma trận mua kèm bỏ bớt các cặp hiếm (luật phổ biến vẫn đúng). Có thể tăng số giỏ chung tối thiểu hoặc giảm số tháng.")
+	}
 	if built.SkippedBaskets > 0 {
 		st.Warnings = append(st.Warnings, fmt.Sprintf("Bỏ qua %d ngày nhập có hơn %d dòng khi tính ma trận mua kèm (đơn gom hàng).", built.SkippedBaskets, s.CobuyMaxBasketLines))
 	}
@@ -378,7 +397,7 @@ func LoadCounts(ctx context.Context, tenantID string) Counts {
 	}
 	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.Purchases)
 	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Distinct("customer_code").Count(&c.Customers)
-	db.DB.WithContext(ctx).Model(&models.CustomerTasteProfile{}).Where("tenant_id = ?", tenantID).Count(&c.Profiles)
+	db.DB.WithContext(ctx).Model(&models.CustomerTasteProfile{}).Where("tenant_id = ? AND dims > 0", tenantID).Count(&c.Profiles)
 	db.DB.WithContext(ctx).Model(&models.CustomerRepurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.Cycles)
 	db.DB.WithContext(ctx).Model(&models.RecCobuy{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.CobuyRules)
 	if cat, err := LoadCatalog(ctx, tenantID, LoadSettings(tenantID).ExcludedGroups); err == nil {

@@ -2,6 +2,7 @@ package recommend
 
 import (
 	"testing"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -21,7 +22,7 @@ func every(code, sku string, n, gap, lastAgo int, qty ...float64) []models.Custo
 
 func cycleOf(t *testing.T, purchases []models.CustomerPurchase, line string) Cycle {
 	t.Helper()
-	for _, c := range CustomerCycles(purchases, fixture(), DefaultSettings(), now) {
+	for _, c := range CustomerCycles(purchases, fixture(), nil, time.Time{}, DefaultSettings(), now) {
 		if c.Line == line {
 			return c
 		}
@@ -51,14 +52,14 @@ func TestCycleStatuses(t *testing.T) {
 		t.Errorf("lapsed urgency = %v", c.Urgency)
 	}
 	// Two order days are not a cycle (minimum 3).
-	if got := CustomerCycles(every("KH", "A1", 2, 14, 3), fixture(), DefaultSettings(), now); len(got) != 0 {
+	if got := CustomerCycles(every("KH", "A1", 2, 14, 3), fixture(), nil, time.Time{}, DefaultSettings(), now); len(got) != 0 {
 		t.Errorf("2 orders gave cycles %+v", got)
 	}
 	// Two SKUs of one line on one day are one order day; a return nets out.
 	p := every("KH", "A1", 3, 10, 5)
 	p = append(p, buy("KH", "A2", 5, 3), buy("KH", "A1", 15, -10))
 	// Days 25 and 5 remain (day 15 nets to 0): two order days, no cycle.
-	if got := CustomerCycles(p, fixture(), DefaultSettings(), now); len(got) != 0 {
+	if got := CustomerCycles(p, fixture(), nil, time.Time{}, DefaultSettings(), now); len(got) != 0 {
 		t.Errorf("netted history gave cycles %+v", got)
 	}
 	p = append(p, buy("KH", "A2", 35, 1))
@@ -220,8 +221,8 @@ func TestCobuyCounterRules(t *testing.T) {
 	c.add(b("A"))
 	c.add(b("B", "C"))
 	c.add(b("A", "B", "C", "D")) // above 3 lines: skipped
-	if c.baskets != 5 || c.skipped != 1 {
-		t.Fatalf("baskets %d skipped %d", c.baskets, c.skipped)
+	if len(c.baskets) != 5 || c.skipped != 1 {
+		t.Fatalf("baskets %d skipped %d", len(c.baskets), c.skipped)
 	}
 	s := DefaultSettings()
 	s.CobuyMinSupport, s.CobuyMinLift, s.CobuyMinConfidence = 2, 0, 0
@@ -259,10 +260,11 @@ func TestScoreRFM(t *testing.T) {
 	}
 	profiles := []models.CustomerTasteProfile{{CustomerCode: "A"}, {CustomerCode: "D"}, {CustomerCode: "E"}, {CustomerCode: "Z"}}
 	scoreRFM(profiles, values)
-	if profiles[0].RFM != "R5F5M5" || profiles[0].RFMSegment != "Khách VIP" {
+	// F and M rank only the 4 customers who bought in the window.
+	if profiles[0].RFM != "R5F4M4" || profiles[0].RFMSegment != "Khách VIP" {
 		t.Errorf("A = %+v", profiles[0])
 	}
-	if profiles[1].RFM != "R2F3M3" || profiles[1].RFMSegment != "Có nguy cơ rời bỏ" {
+	if profiles[1].RFM != "R2F2M2" || profiles[1].RFMSegment != "Lâu không nhập" {
 		t.Errorf("D = %+v", profiles[1])
 	}
 	if profiles[2].RFM != "R1F1M1" || profiles[2].RFMSegment != "Lâu không nhập" {
@@ -286,5 +288,79 @@ func TestPhase2SettingsValidate(t *testing.T) {
 	s.CycleLapsedRatio = 1
 	if s.Validate() == nil {
 		t.Error("lapsed ratio 1 accepted")
+	}
+}
+
+func TestRFMDormantCustomersDoNotLiftOneOrderBuyers(t *testing.T) {
+	values := map[string]rfmValue{"new": {recency: 1, frequency: 1, monetary: 5e4}, "big": {recency: 3, frequency: 30, monetary: 9e8}}
+	for i := range 8 {
+		values[string(rune('a'+i))] = rfmValue{recency: 500}
+	}
+	profiles := []models.CustomerTasteProfile{{CustomerCode: "new"}}
+	scoreRFM(profiles, values)
+	if profiles[0].RFM != "R5F1M1" || profiles[0].RFMSegment == "Khách VIP" {
+		t.Errorf("one small order = %+v", profiles[0])
+	}
+}
+
+func TestTopSkipsRecentLineNotYetDue(t *testing.T) {
+	// Every 5 days, last 3 days ago: urgency > 0 but not due; RecentDays 3.
+	p := every("KH", "E1", 5, 5, 3)
+	res, err := Recommend(Request{Catalog: fixture(), Settings: DefaultSettings(), Purchases: p, Goal: GoalTop, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has(res.Top, "Half E") {
+		t.Errorf("recent, not due line in top: %v", keys(res.Top))
+	}
+	// Every 2 days, last 2 days ago: due, so it may come back, with its
+	// similarity scored.
+	p = every("KH", "E1", 5, 2, 2)
+	res, _ = Recommend(Request{Catalog: fixture(), Settings: DefaultSettings(), Purchases: p, Goal: GoalTop, Now: now})
+	var found bool
+	for _, it := range res.Top {
+		if it.Line == "Half E" {
+			found = true
+			if it.ScoreParts.Vector == 0 {
+				t.Errorf("due recent line lost its similarity: %+v", it.ScoreParts)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("due line missing from top: %v", keys(res.Top))
+	}
+}
+
+func TestCobuySkipsLinesPartlyOutOfScope(t *testing.T) {
+	// The caller sees A2 but not A1: Fullface A is partly hidden, so its
+	// rules (counted on the whole line) are not used.
+	allowed := func(v Variant) bool { return v.SKU != "A1" }
+	res, err := Recommend(Request{Catalog: fixture(), Settings: DefaultSettings(), Basket: []string{"Fullface A", "Half F"}, Assoc: cobuyAssoc(), Allowed: allowed, Goal: GoalCobuy, Now: now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has(res.Cobuy, "Half E") || !has(res.Cobuy, "Touring D") {
+		t.Errorf("scoped cobuy = %v", keys(res.Cobuy))
+	}
+}
+
+func TestCustomerCyclesHonorScopeAndWindow(t *testing.T) {
+	p := append(every("KH", "A1", 4, 30, 10), every("KH", "E1", 4, 7, 2)...)
+	got := CustomerCycles(p, fixture(), func(v Variant) bool { return v.SKU != "A1" }, time.Time{}, DefaultSettings(), now)
+	if len(got) != 1 || got[0].Line != "Half E" {
+		t.Errorf("scoped cycles = %+v", got)
+	}
+	got = CustomerCycles(p, fixture(), nil, now.AddDate(0, -1, 0), DefaultSettings(), now)
+	if len(got) != 1 || got[0].Line != "Half E" {
+		t.Errorf("1-month cycles = %+v (A1 has one order in the month)", got)
+	}
+}
+
+func TestNextDueIsFirstOverdueDay(t *testing.T) {
+	// Days 7, 5, 2 ago... gaps 2 and 3: interval 2.5, last 0 days ago.
+	p := []models.CustomerPurchase{buy("KH", "E1", 5, 1), buy("KH", "E1", 3, 1), buy("KH", "E1", 0, 1)}
+	c := cycleOf(t, p, "Half E")
+	if c.NextDue != now.In(vnZone).AddDate(0, 0, 3).Format(dateLayout) {
+		t.Errorf("next due = %s for interval %v", c.NextDue, c.IntervalDays)
 	}
 }

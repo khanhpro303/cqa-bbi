@@ -25,7 +25,7 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal("connect to test MySQL")
 	}
-	if err := database.AutoMigrate(&models.AppSetting{}, &models.CustomerRepurchase{}, &models.RecCobuy{}, &models.CachedCustomer{}); err != nil {
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.CustomerRepurchase{}, &models.RecCobuy{}, &models.CachedCustomer{}, &models.CustomerTasteProfile{}); err != nil {
 		t.Fatal(err)
 	}
 	previousDB := db.DB
@@ -33,7 +33,7 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	tenant := pkg.NewUUID()
 	t.Cleanup(func() {
 		db.DB = previousDB
-		for _, m := range []any{&models.AppSetting{}, &models.CustomerRepurchase{}, &models.RecCobuy{}} {
+		for _, m := range []any{&models.AppSetting{}, &models.CustomerRepurchase{}, &models.RecCobuy{}, &models.CustomerTasteProfile{}} {
 			database.Where("tenant_id = ?", tenant).Delete(m)
 		}
 		if sqlDB, err := database.DB(); err == nil {
@@ -87,6 +87,15 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	}
 	if code, _ = call(ListRepurchaseCycles, "/cycles?status=bogus"); code != 400 {
 		t.Errorf("bad status code %d", code)
+	}
+	// The customer picker ("lines" is a reserved word in MySQL 8).
+	prof := models.CustomerTasteProfile{TenantID: tenant, CustomerCode: "KH1", Orders: 4, Lines: 2, RFM: "R5F4M4", RFMSegment: "Khách VIP", UpdatedAt: now}
+	if err := database.Create(&prof).Error; err != nil {
+		t.Fatal(err)
+	}
+	code, body = call(ListRecommendCustomers, "/customers?q=kh")
+	if cs, _ := body["customers"].([]any); code != 200 || len(cs) != 1 || cs[0].(map[string]any)["rfm_segment"] != "Khách VIP" || cs[0].(map[string]any)["lines"] != float64(2) {
+		t.Errorf("customers %d %v", code, body)
 	}
 	code, body = call(ListCobuyRules, "/cobuy?q=fullface")
 	got, _ := body["rules"].([]any)
