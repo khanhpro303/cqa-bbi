@@ -39,7 +39,8 @@ const (
 	// groupCodeAIWorkers is how many AI calls run at once.
 	groupCodeAIWorkers = 3
 	groupCodeAITimeout = 45 * time.Second
-	// groupCodeMaxRuleCodes: a name matching more codes than this is noise.
+	// groupCodeMaxRuleCodes bounds ambiguous name matches and AI choices. Explicit
+	// code stems are allowed to expand to every ERP variant of that code.
 	groupCodeMaxRuleCodes = 5
 )
 
@@ -68,6 +69,7 @@ type groupCodeSuggestion struct {
 type groupCodeIndex struct {
 	customers []groupCodeCustomer
 	byCode    map[string][]int
+	byPhrase  map[string][]int
 	byName    map[string][]int
 	byToken   map[string][]int
 }
@@ -75,6 +77,10 @@ type groupCodeIndex struct {
 // foldGroupText lowercases, strips Vietnamese marks and turns every
 // non-letter, non-digit into a single space.
 func foldGroupText(s string) string {
+	return foldGroupTextWithUnderscores(s, false)
+}
+
+func foldGroupTextWithUnderscores(s string, preserveUnderscores bool) string {
 	var b strings.Builder
 	space := true
 	for _, r := range norm.NFD.String(strings.ToLower(s)) {
@@ -84,7 +90,7 @@ func foldGroupText(s string) string {
 		case r == 'đ':
 			r = 'd'
 		}
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || (preserveUnderscores && r == '_') {
 			b.WriteRune(r)
 			space = false
 		} else if !space {
@@ -98,6 +104,25 @@ func foldGroupText(s string) string {
 // compactCode is a code with only its letters and digits, lowercased.
 func compactCode(code string) string {
 	return strings.ReplaceAll(foldGroupText(code), " ", "")
+}
+
+// branchStem recognizes an explicit identifier such as S062_1. The
+// underscore keeps it distinct from the standalone ERP code S0621.
+func branchStem(word string) (string, bool) {
+	stem, branch, ok := strings.Cut(word, "_")
+	return stem, ok && isLetterDigitCode(stem) && isDigits(branch)
+}
+
+func groupCodeWords(s string) []string {
+	var out []string
+	for _, word := range strings.Fields(foldGroupTextWithUnderscores(s, true)) {
+		if _, ok := branchStem(word); ok {
+			out = append(out, word)
+		} else {
+			out = append(out, strings.FieldsFunc(word, func(r rune) bool { return r == '_' })...)
+		}
+	}
+	return out
 }
 
 // groupNameStopwords are words of group names that say nothing about the customer.
@@ -146,12 +171,88 @@ func usableCode(compact string) bool {
 	return !digits || len(compact) >= 5
 }
 
+// leadingCodeAliases returns only code-shaped prefixes at the beginning of an
+// ERP code. This lets an explicit stem such as S052 select S052 plus labelled
+// variants such as "S052 - Phượt 4P", while keeping S0520 a different stem.
+// Split codes such as KH-001 are indexed as KH001 as well.
+func leadingCodeAliases(words []string) []string {
+	if len(words) == 0 {
+		return nil
+	}
+	if stem, ok := branchStem(words[0]); ok {
+		return []string{stem, words[0]}
+	}
+	var aliases []string
+	if isLetterDigitCode(words[0]) {
+		aliases = append(aliases, words[0])
+	}
+	if len(words) > 1 && isLetters(words[0]) && isDigits(words[1]) && usableCode(words[0]+words[1]) {
+		aliases = append(aliases, words[0]+words[1])
+	}
+	return aliases
+}
+
+func isLetterDigitCode(s string) bool {
+	if !usableCode(s) {
+		return false
+	}
+	seenDigit := false
+	for _, r := range s {
+		switch {
+		case unicode.IsLetter(r) && !seenDigit:
+		case unicode.IsDigit(r):
+			seenDigit = true
+		default:
+			return false
+		}
+	}
+	return seenDigit
+}
+
+func isLetters(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsLetter(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsDigit(r) {
+			return false
+		}
+	}
+	return true
+}
+
 func newGroupCodeIndex(customers []groupCodeCustomer) *groupCodeIndex {
-	idx := &groupCodeIndex{customers: customers, byCode: map[string][]int{}, byName: map[string][]int{}, byToken: map[string][]int{}}
+	idx := &groupCodeIndex{customers: customers, byCode: map[string][]int{}, byPhrase: map[string][]int{}, byName: map[string][]int{}, byToken: map[string][]int{}}
 	for i, c := range customers {
 		code := compactCode(c.Code)
-		if usableCode(code) {
+		words := groupCodeWords(c.Code)
+		if len(words) == 0 {
+			continue
+		}
+		_, branch := branchStem(words[0])
+		if !branch && usableCode(code) {
 			idx.byCode[code] = append(idx.byCode[code], i)
+			if len(words) > 1 && len(words) <= 3 {
+				phrase := strings.Join(words, " ")
+				idx.byPhrase[phrase] = append(idx.byPhrase[phrase], i)
+			}
+		}
+		for _, alias := range leadingCodeAliases(words) {
+			if alias != code && !slices.Contains(idx.byCode[alias], i) {
+				idx.byCode[alias] = append(idx.byCode[alias], i)
+			}
 		}
 		name := foldGroupText(c.Name)
 		for _, key := range []string{name, stripBusinessPrefix(name)} {
@@ -185,30 +286,41 @@ func (idx *groupCodeIndex) customersOf(indexes []int) []suggestedCustomer {
 // "KH 001"), else a customer's full name in it. It returns nil when neither
 // is found.
 func (idx *groupCodeIndex) ruleMatch(groupName string) *groupCodeSuggestion {
-	words := strings.Fields(foldGroupText(groupName))
+	words := groupCodeWords(groupName)
 	var found []int
 	seen := map[int]bool{}
-	add := func(key string) {
-		for _, i := range idx.byCode[key] {
+	addIndexes := func(indexes []int) {
+		for _, i := range indexes {
 			if !seen[i] {
 				seen[i] = true
 				found = append(found, i)
 			}
 		}
 	}
+	add := func(key string) { addIndexes(idx.byCode[key]) }
 	for i, w := range words {
 		add(w)
-		if i+1 < len(words) {
+		if _, branch := branchStem(w); branch {
+			continue
+		}
+		for end := i + 2; end <= min(i+3, len(words)); end++ {
+			addIndexes(idx.byPhrase[strings.Join(words[i:end], " ")])
+		}
+		// Keep support for legacy split codes such as KH-001, which fold to
+		// "kh 001". Do not combine an alphanumeric root and a following
+		// number: "S062 - 1 đội" still means the S062 family.
+		if i+1 < len(words) && isLetters(w) && isDigits(words[i+1]) {
 			add(w + words[i+1])
 		}
-		if i+2 < len(words) {
-			add(w + words[i+1] + words[i+2])
+	}
+	if len(found) > 0 {
+		confidence := groupCodeConfidenceHigh
+		if len(found) > groupCodeMaxRuleCodes {
+			confidence = groupCodeConfidenceMedium
 		}
+		return &groupCodeSuggestion{Customers: idx.customersOf(found), Source: groupCodeSourceCode, Confidence: confidence}
 	}
-	if len(found) > 0 && len(found) <= groupCodeMaxRuleCodes {
-		return &groupCodeSuggestion{Customers: idx.customersOf(found), Source: groupCodeSourceCode, Confidence: groupCodeConfidenceHigh}
-	}
-	padded := " " + strings.Join(words, " ") + " "
+	padded := " " + foldGroupText(groupName) + " "
 	found, seen = nil, map[int]bool{}
 	for name, list := range idx.byName {
 		if strings.Contains(padded, " "+name+" ") {
@@ -295,8 +407,9 @@ type groupCodeAIAnswer struct {
 	} `json:"groups"`
 }
 
-// aiSuggest asks the model about groups, groupCodeAIBatch per call. A group
-// with no look-alike customer is not sent. The result maps a group's key to
+// aiSuggest applies deterministic rules first, then asks the model about the
+// remaining groups, groupCodeAIBatch per call. A group with no look-alike
+// customer is not sent. The result maps a group's key to
 // its suggestion; a group the model found nothing for gets an empty one with
 // the model's reason. errs counts failed calls.
 func (idx *groupCodeIndex) aiSuggest(ctx context.Context, tenantID string, groups []groupCodeAIRequest) (map[string]groupCodeSuggestion, int, error) {
@@ -307,6 +420,10 @@ func (idx *groupCodeIndex) aiSuggest(ctx context.Context, tenantID string, group
 	}
 	var items []item
 	for _, g := range groups {
+		if suggestion := idx.ruleMatch(g.Name); suggestion != nil {
+			out[g.Key] = *suggestion
+			continue
+		}
 		candidates := idx.lookalikes(g.Name, groupCodeAICandidates)
 		if len(candidates) == 0 {
 			out[g.Key] = groupCodeSuggestion{Customers: []suggestedCustomer{}, Source: groupCodeSourceAI, Confidence: groupCodeConfidenceLow,
@@ -356,14 +473,27 @@ func (idx *groupCodeIndex) aiSuggest(ctx context.Context, tenantID string, group
 					continue
 				}
 				it := batch[a.So-1]
-				allowed := map[string]int{}
+				allowedExact := map[string]int{}
+				allowedFolded := map[string]int{}
+				foldedCounts := map[string]int{}
 				for _, i := range it.candidates {
-					allowed[strings.ToLower(strings.TrimSpace(idx.customers[i].Code))] = i
+					code := strings.TrimSpace(idx.customers[i].Code)
+					folded := strings.ToLower(code)
+					allowedExact[code] = i
+					allowedFolded[folded] = i
+					foldedCounts[folded]++
 				}
 				var picked []int
 				taken := map[int]bool{}
 				for _, code := range a.Codes {
-					if i, ok := allowed[strings.ToLower(strings.TrimSpace(code))]; ok && !taken[i] && len(picked) < groupCodeMaxRuleCodes {
+					code = strings.TrimSpace(code)
+					i, ok := allowedExact[code]
+					if !ok {
+						folded := strings.ToLower(code)
+						i, ok = allowedFolded[folded]
+						ok = ok && foldedCounts[folded] == 1
+					}
+					if ok && !taken[i] && len(picked) < groupCodeMaxRuleCodes {
 						taken[i] = true
 						picked = append(picked, i)
 					}
@@ -372,8 +502,13 @@ func (idx *groupCodeIndex) aiSuggest(ctx context.Context, tenantID string, group
 				if confidence != groupCodeConfidenceHigh && confidence != groupCodeConfidenceMedium {
 					confidence = groupCodeConfidenceLow
 				}
+				reason := oneLine(a.Reason, 200)
+				if len(a.Codes) > 0 && len(picked) == 0 {
+					confidence = groupCodeConfidenceLow
+					reason = "AI trả về mã không thuộc danh sách ứng viên."
+				}
 				out[it.req.Key] = groupCodeSuggestion{Customers: idx.customersOf(picked), Source: groupCodeSourceAI,
-					Confidence: confidence, Reason: oneLine(a.Reason, 200)}
+					Confidence: confidence, Reason: reason}
 			}
 		}(batch)
 	}

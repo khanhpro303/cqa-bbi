@@ -98,9 +98,21 @@
                   closable-chips
                   hide-details
                   no-data-text="Không tìm thấy mã KH"
+                  :aria-label="`Mã khách hàng cho ${row.name}`"
                   :data-testid="`crm-bulk-codes-${row.key}`"
-                  @update:model-value="row.checked = row.codes.length > 0"
-                />
+                  @keydown.capture="guardHiddenCodeKeyboard"
+                  @update:model-value="updateCodeApproval(row)"
+                >
+                  <template #chip="{ index }">
+                    <CodeSelection
+                      v-if="index === 0"
+                      :codes="row.codes"
+                      :disabled="row.status === 'linked' || linking"
+                      :test-id="`crm-bulk-code-selection-${row.key}`"
+                      @remove="removeCode(row, $event)"
+                    />
+                  </template>
+                </v-autocomplete>
               </td>
               <td>
                 <template v-if="row.suggestion">
@@ -143,7 +155,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import api from '../../api'
 
 // PersonalZaloBulkLinkDialog links many existing personal Zalo groups to
@@ -178,6 +190,120 @@ const emit = defineEmits<{ 'update:modelValue': [boolean]; linked: [number] }>()
 
 const AI_CHUNK = 40
 const LINK_CHUNK = 100
+const CHIP_GAP = 4
+
+function fittedCodeCount(availableWidth: number, chipWidths: number[], overflowWidth: number) {
+  if (!chipWidths.length || availableWidth <= 0) return chipWidths.length
+
+  let used = 0
+  let fitted = 0
+  for (let count = 0; count <= chipWidths.length; count++) {
+    const needsOverflow = count < chipWidths.length
+    const required = used + (needsOverflow && count ? CHIP_GAP : 0) + (needsOverflow ? overflowWidth : 0)
+    if (required <= availableWidth) fitted = count
+    if (!needsOverflow) break
+    used += (count ? CHIP_GAP : 0) + chipWidths[count]!
+  }
+  return fitted
+}
+
+const CodeSelection = defineComponent({
+  name: 'CodeSelection',
+  props: {
+    codes: { type: Array as () => string[], required: true },
+    disabled: { type: Boolean, default: false },
+    testId: { type: String, required: true },
+  },
+  emits: { remove: (_code: string) => true },
+  setup(props, { emit }) {
+    const root = ref<HTMLElement | null>(null)
+    const visibleCount = ref(props.codes.length)
+    const measuring = ref(false)
+    let resizeObserver: ResizeObserver | undefined
+    let measureVersion = 0
+
+    async function measure() {
+      const version = ++measureVersion
+      measuring.value = true
+      await nextTick()
+      if (version !== measureVersion || !root.value) return
+
+      const availableWidth = root.value.getBoundingClientRect().width
+      const chipWidths = [...root.value.querySelectorAll<HTMLElement>('[data-measure-code]')]
+        .map(element => element.getBoundingClientRect().width)
+      const overflowWidth = root.value.querySelector<HTMLElement>('[data-measure-overflow]')
+        ?.getBoundingClientRect().width || 0
+      visibleCount.value = fittedCodeCount(availableWidth, chipWidths, overflowWidth)
+      measuring.value = false
+    }
+
+    watch(() => props.codes, () => void measure(), { deep: true })
+    onMounted(() => {
+      void measure()
+      if (typeof ResizeObserver !== 'undefined' && root.value) {
+        resizeObserver = new ResizeObserver(() => void measure())
+        resizeObserver.observe(root.value)
+      }
+    })
+    onBeforeUnmount(() => resizeObserver?.disconnect())
+
+    function codeChip(code: string, measure = false) {
+      const children = [h('span', { class: 'crm-code-selection__text' }, code)]
+      if (!measure && !props.disabled) {
+        children.push(h('button', {
+          type: 'button',
+          class: 'crm-code-selection__close',
+          'aria-label': `Bỏ mã khách hàng ${code}`,
+          onClick: (event: MouseEvent) => {
+            event.preventDefault()
+            event.stopPropagation()
+            emit('remove', code)
+          },
+        }, [h('span', { 'aria-hidden': 'true' }, '×')]))
+      } else if (measure) {
+        children.push(h('span', { class: 'crm-code-selection__close', 'aria-hidden': 'true' }, '×'))
+      }
+      return h('span', {
+        key: measure ? `measure-${code}` : code,
+        class: 'crm-code-selection__chip',
+        'aria-label': measure ? undefined : `Mã khách hàng ${code}`,
+        'data-measure-code': measure ? '' : undefined,
+      }, children)
+    }
+
+    return () => {
+      const shown = props.codes.slice(0, visibleCount.value)
+      const hidden = props.codes.slice(visibleCount.value)
+      const children = shown.map(code => codeChip(code))
+
+      if (hidden.length) {
+        children.push(h('span', {
+          key: 'overflow',
+          class: 'crm-code-selection__overflow',
+          title: hidden.join(', '),
+          'aria-label': `Còn ${hidden.length} mã đã chọn: ${hidden.join(', ')}`,
+        }, `+${hidden.length}`))
+      }
+
+      if (measuring.value) {
+        children.push(h('div', { class: 'crm-code-selection__measure', 'aria-hidden': 'true' }, [
+          ...props.codes.map(code => codeChip(code, true)),
+          h('span', {
+            key: 'measure-overflow',
+            class: 'crm-code-selection__overflow',
+            'data-measure-overflow': '',
+          }, `+${props.codes.length}`),
+        ]))
+      }
+
+      return h('div', {
+        ref: root,
+        class: 'crm-code-selection',
+        'data-testid': props.testId,
+      }, children)
+    }
+  },
+})
 
 const rows = ref<Row[]>([])
 const loading = ref(false)
@@ -218,7 +344,9 @@ const summary = computed(() => {
 
 // Rows whose suggestion is sure enough start checked; staff still review.
 function preChecked(s?: Suggestion) {
-  return !!s?.customers.length && (s.source !== 'ai' || s.confidence === 'high')
+  if (!s?.customers.length) return false
+  if (s.source === 'rule_name') return true
+  return s.confidence === 'high'
 }
 
 function applySuggestion(row: Row, s: Suggestion) {
@@ -230,14 +358,14 @@ function applySuggestion(row: Row, s: Suggestion) {
 }
 
 function sourceLabel(s: Suggestion) {
-  if (s.source === 'rule_code') return 'Mã có trong tên nhóm'
+  if (s.source === 'rule_code') return s.confidence === 'high' ? 'Mã có trong tên nhóm' : 'Mã trong tên · cần xem lại'
   if (s.source === 'rule_name') return 'Trùng tên khách'
   if (!s.customers.length) return 'AI: không tìm được'
   return { high: 'AI: khá chắc', medium: 'AI: cần xem lại', low: 'AI: chỉ là đoán' }[s.confidence]
 }
 
 function sourceColor(s: Suggestion) {
-  if (s.source === 'rule_code') return 'success'
+  if (s.source === 'rule_code') return s.confidence === 'high' ? 'success' : 'warning'
   if (s.source === 'rule_name') return 'teal'
   if (!s.customers.length) return 'grey'
   return { high: 'info', medium: 'warning', low: 'grey' }[s.confidence]
@@ -245,6 +373,25 @@ function sourceColor(s: Suggestion) {
 
 function checkVisible(on: boolean) {
   for (const r of visible.value) if (r.codes.length) r.checked = on
+}
+
+function removeCode(row: Row, code: string) {
+  row.codes = row.codes.filter(value => value !== code)
+  updateCodeApproval(row)
+}
+
+function updateCodeApproval(row: Row) {
+  const needsApproval = row.suggestion?.source === 'rule_code' && row.suggestion.confidence !== 'high'
+  row.checked = row.codes.length > 0 && (!needsApproval || row.checked)
+}
+
+function guardHiddenCodeKeyboard(event: KeyboardEvent) {
+  if (!['ArrowLeft', 'Backspace', 'Delete'].includes(event.key)) return
+  const input = event.target
+  const control = event.currentTarget as HTMLElement
+  if (!(input instanceof HTMLInputElement) || input.value || !control.querySelector('.crm-code-selection__overflow')) return
+  event.preventDefault()
+  event.stopPropagation()
 }
 
 async function load() {
@@ -351,5 +498,87 @@ watch(() => props.modelValue, open => { if (open) void load() }, { immediate: tr
   vertical-align: top;
   padding-top: 10px !important;
   padding-bottom: 10px !important;
+}
+
+:global(.crm-code-selection) {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+:global(.crm-code-selection__chip),
+:global(.crm-code-selection__overflow) {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(var(--v-theme-on-surface), 0.08);
+  color: rgba(var(--v-theme-on-surface), 0.87);
+  font-size: 14px;
+  line-height: 1;
+  padding-inline: 12px;
+}
+
+:global(.crm-code-selection__chip) {
+  padding-inline-end: 6px;
+}
+
+:global(.crm-code-selection__close) {
+  display: inline-grid;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-inline-start: 4px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  background: rgba(var(--v-theme-on-surface), 0.62);
+  color: rgb(var(--v-theme-surface));
+  cursor: pointer;
+  font: inherit;
+}
+
+:global(.crm-code-selection__close:focus-visible) {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 1px;
+}
+
+:global(.crm-code-selection__measure) {
+  position: absolute;
+  display: flex;
+  gap: 4px;
+  visibility: hidden;
+  pointer-events: none;
+  width: max-content;
+}
+
+:global(.crm-code-selection__measure > *) {
+  flex: none;
+}
+
+:deep(.v-autocomplete .v-field__input) {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+
+:deep(.v-autocomplete__selection:first-child) {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+:deep(.v-autocomplete .v-field--dirty:not(.v-field--focused) .v-field__input > input) {
+  flex: 0 1 0;
+  width: 0;
+  padding-inline: 0;
 }
 </style>

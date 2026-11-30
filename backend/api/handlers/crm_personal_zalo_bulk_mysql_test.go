@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +41,8 @@ func TestBulkLinkPersonalZaloGroupsMySQL(t *testing.T) {
 			{ID: "cc1", TenantID: tenant, MA: "S062", HO_VA_TEN: "Cửa hàng Minh Phát", CreatedAt: now, UpdatedAt: now},
 			{ID: "cc2", TenantID: tenant, MA: "S063", HO_VA_TEN: "Đại lý Hoàng Long", CreatedAt: now, UpdatedAt: now},
 			{ID: "cc3", TenantID: tenant, MA: "KH-001", HO_VA_TEN: "Shop Nón Xanh", CreatedAt: now, UpdatedAt: now},
+			{ID: "cc4", TenantID: tenant, MA: "S062_1 - G Sports", HO_VA_TEN: "G Sports", CreatedAt: now, UpdatedAt: now},
+			{ID: "cc5", TenantID: tenant, MA: "LS22 - LS2 Store", HO_VA_TEN: "LS2 Store", CreatedAt: now, UpdatedAt: now},
 		},
 		// The account's roster also has 9001 (already listed from the
 		// chat) and 9101, which has no synced chat yet.
@@ -77,11 +80,22 @@ func TestBulkLinkPersonalZaloGroupsMySQL(t *testing.T) {
 	for _, it := range listed.Items {
 		byKey[it.Key] = it
 	}
-	if len(listed.Items) != 3 || listed.CustomerCount != 3 {
+	if len(listed.Items) != 3 || listed.CustomerCount != 5 {
 		t.Fatalf("items = %+v", listed.Items)
 	}
-	if s := byKey["c:chat-s062"].Suggestion; s == nil || s.Source != groupCodeSourceCode || s.Customers[0].Code != "S062" {
+	wantCodes := []string{"LS22 - LS2 Store", "S062", "S062_1 - G Sports"}
+	s := byKey["c:chat-s062"].Suggestion
+	if s == nil || s.Source != groupCodeSourceCode {
 		t.Errorf("S062 suggestion = %+v", s)
+	} else {
+		codes := make([]string, 0, len(s.Customers))
+		for _, customer := range s.Customers {
+			codes = append(codes, customer.Code)
+		}
+		slices.Sort(codes)
+		if !slices.Equal(codes, wantCodes) {
+			t.Errorf("S062 and LS22 suggestions = %v, want %v", codes, wantCodes)
+		}
 	}
 	if s := byKey["r:personal-a:9101"].Suggestion; s == nil || s.Customers[0].Code != "KH-001" {
 		t.Errorf("roster group suggestion = %+v", s)
@@ -106,7 +120,7 @@ func TestBulkLinkPersonalZaloGroupsMySQL(t *testing.T) {
 	}
 
 	res = request(http.MethodPost, "/bulk", `{"items":[
-		{"key":"c:chat-s062","name":"S062 - LS22 Q7","codes":["s062"]},
+		{"key":"c:chat-s062","name":"S062 - LS22 Q7","codes":["s062","S062_1 - G Sports","LS22 - LS2 Store"]},
 		{"key":"r:personal-a:9101","name":"KH 001 Nón Xanh","codes":["KH-001","S063"]},
 		{"key":"c:chat-long","name":"Anh Long","codes":["S999"]},
 		{"key":"c:chat-linked","name":"Đã có","codes":["S063"]},
@@ -127,6 +141,9 @@ func TestBulkLinkPersonalZaloGroupsMySQL(t *testing.T) {
 	var g models.CRMGroup
 	if err := database.Where("tenant_id = ? AND zalo_group_id = ?", tenant, "9001").Take(&g).Error; err != nil || g.CustomerCode != "S062" || g.ChannelID != "personal-a" {
 		t.Fatalf("9001 group = %+v %v (code spelled as in ERP)", g, err)
+	}
+	if codes := db.GetGroupCustomerCodes(tenant, []string{g.ID}); !slices.Equal(codes, wantCodes) {
+		t.Fatalf("9001 group codes = %v, want %v", codes, wantCodes)
 	}
 	if codes := db.GetGroupCustomerCodes(tenant, []string{out.Results[1].GroupID}); len(codes) != 2 {
 		t.Fatalf("roster group codes = %v", codes)

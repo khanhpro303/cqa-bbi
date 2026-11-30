@@ -20,10 +20,18 @@ const stubs = {
   VTextField: true,
   VBtnToggle: passthrough,
   VAlert: { template: '<div role="alert"><slot /></div>' },
-  VChip: { template: '<span v-bind="$attrs"><slot /></span>' },
+  VChip: {
+    props: ['closable', 'disabled', 'closeLabel', 'text'],
+    emits: ['click:close'],
+    template: '<span v-bind="$attrs"><slot>{{ text }}</slot><button v-if="closable" type="button" :disabled="disabled" :aria-label="closeLabel" @click="$emit(\'click:close\')" /></span>',
+  },
   VBtn: { props: ['disabled', 'loading'], emits: ['click'], template: '<button v-bind="$attrs" :disabled="disabled" @click="$emit(\'click\')"><slot /></button>' },
   VCheckboxBtn: { props: ['modelValue', 'disabled'], emits: ['update:modelValue'], template: '<input type="checkbox" :checked="modelValue" :disabled="disabled" @change="$emit(\'update:modelValue\', $event.target.checked)" />' },
-  VAutocomplete: { props: ['modelValue'], emits: ['update:modelValue'], template: '<div v-bind="$attrs" class="codes">{{ (modelValue || []).join(",") }}</div>' },
+  VAutocomplete: {
+    props: ['modelValue'],
+    emits: ['update:modelValue'],
+    template: '<div v-bind="$attrs" class="codes"><slot v-if="modelValue?.length" name="chip" :index="0" /></div>',
+  },
 }
 
 const items = [
@@ -48,7 +56,7 @@ describe('Gắn mã KH hàng loạt', () => {
 
     expect(api.get).toHaveBeenCalledWith('/tenants/t1/crm/groups/personal-zalo-link-suggestions')
     const first = wrapper.get('[data-testid="crm-bulk-row-c:1"]')
-    expect(first.get('[data-testid="crm-bulk-codes-c:1"]').text()).toBe('S062')
+    expect(first.get('.crm-code-selection__text').text()).toBe('S062')
     expect(first.text()).toContain('Mã có trong tên nhóm')
     expect((first.get('input').element as HTMLInputElement).checked).toBe(true)
     expect(wrapper.get('[data-testid="crm-bulk-ai"]').text()).toContain('2 nhóm')
@@ -63,7 +71,7 @@ describe('Gắn mã KH hàng loạt', () => {
       groups: [{ key: 'c:2', name: 'Anh Long Biên Hòa' }, { key: 'r:ch:9003', name: 'Nhóm bạn bè' }],
     })
     const second = wrapper.get('[data-testid="crm-bulk-row-c:2"]')
-    expect(second.get('[data-testid="crm-bulk-codes-c:2"]').text()).toBe('S063')
+    expect(second.get('.crm-code-selection__text').text()).toBe('S063')
     expect(second.text()).toContain('AI: cần xem lại')
     expect(second.text()).toContain('Long gần Hoàng Long')
     // An unsure AI guess waits for staff to tick it.
@@ -111,5 +119,84 @@ describe('Gắn mã KH hàng loạt', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="crm-bulk-ai"]').attributes('disabled')).toBeDefined()
     expect(wrapper.text()).toContain('Model tác vụ')
+  })
+
+  it('pre-fills broad code matches but leaves medium-confidence rows for staff approval', async () => {
+    api.get.mockResolvedValueOnce({ data: {
+      items: [{
+        ...items[0],
+        suggestion: {
+          customers: [
+            { code: 'S062', name: 'Cửa hàng chính' },
+            { code: 'S062_1', name: 'Chi nhánh 1' },
+            { code: 'S062_2', name: 'Chi nhánh 2' },
+          ],
+          source: 'rule_code',
+          confidence: 'medium',
+        },
+      }],
+      customer_count: 3,
+      ai_available: false,
+      limited: false,
+    } })
+
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    const row = wrapper.get('[data-testid="crm-bulk-row-c:1"]')
+    expect(row.findAll('.crm-code-selection__text').map(item => item.text())).toEqual(['S062', 'S062_1', 'S062_2'])
+    expect(row.text()).toContain('Mã trong tên · cần xem lại')
+    expect((row.get('input').element as HTMLInputElement).checked).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps selected codes on one line and replaces codes that do not fit with +N', async () => {
+    const originalRect = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      const width = this.hasAttribute('data-measure-code')
+        ? 62
+        : this.hasAttribute('data-measure-overflow')
+          ? 36
+          : this.getAttribute('data-testid')?.startsWith('crm-bulk-code-selection-')
+            ? 110
+            : 0
+      return { width, height: 24, top: 0, right: width, bottom: 24, left: 0, x: 0, y: 0, toJSON: () => ({}) }
+    }
+
+    try {
+      api.get.mockResolvedValueOnce({ data: {
+        items: [{
+          ...items[0],
+          suggestion: {
+            customers: [
+              { code: 'S062', name: 'Cửa hàng Minh Phát' },
+              { code: 'S062_1', name: 'Chi nhánh 1' },
+              { code: 'LS22', name: 'Đại lý LS22' },
+            ],
+            source: 'rule_code',
+            confidence: 'high',
+          },
+        }],
+        customer_count: 3,
+        ai_available: false,
+        limited: false,
+      } })
+
+      const wrapper = mountDialog()
+      await flushPromises()
+
+      const selection = wrapper.get('[data-testid="crm-bulk-code-selection-c:1"]')
+      expect(selection.classes()).toContain('crm-code-selection')
+      expect(selection.get('.crm-code-selection__text').text()).toBe('S062')
+      expect(selection.get('.crm-code-selection__overflow').text()).toBe('+2')
+      expect(selection.get('[aria-label^="Còn 2 mã đã chọn"]')).toBeTruthy()
+      await selection.get('[aria-label="Bỏ mã khách hàng S062"]').trigger('click')
+      await flushPromises()
+      expect(selection.get('.crm-code-selection__text').text()).toBe('S062_1')
+      expect(selection.get('.crm-code-selection__overflow').text()).toBe('+1')
+      wrapper.unmount()
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = originalRect
+    }
   })
 })
