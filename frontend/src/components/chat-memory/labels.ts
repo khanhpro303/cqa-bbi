@@ -10,6 +10,25 @@ export interface ChatProfile {
   sessions_count: number
   last_session_id: string
   last_session_at: string | null
+  channel_name?: string
+  channel_kind?: ChannelKind | ''
+}
+
+/** Which bot a memory row comes from. */
+export type ChannelKind = 'zalo_oa' | 'personal_zalo' | 'internbot'
+
+/** A channel that keeps chat memory, for the channel filter. */
+export interface ChatMemoryChannel {
+  id: string
+  name: string
+  kind: ChannelKind
+}
+
+export function channelKindColor(kind?: string) {
+  if (kind === 'internbot') return 'deep-purple'
+  if (kind === 'personal_zalo') return 'teal'
+  if (kind === 'zalo_oa') return 'primary'
+  return 'grey'
 }
 
 export interface ChatSession {
@@ -33,6 +52,9 @@ export interface ChatSession {
   issues: string
   summary_error?: string
   alerted_at: string | null
+  source?: string
+  channel_name?: string
+  channel_kind?: ChannelKind | ''
 }
 
 export interface SessionIssue {

@@ -5,6 +5,7 @@
       <tr>
         <th>{{ $t('cm_time') }}</th>
         <th v-if="!compact">{{ $t('cm_customer') }}</th>
+        <th v-if="!compact">{{ $t('cm_channel') }}</th>
         <th>{{ $t('cm_summary') }}</th>
         <th>{{ $t('cm_issues') }}</th>
         <th>{{ $t('cm_status') }}</th>
@@ -17,6 +18,7 @@
           <div class="font-weight-medium">{{ s.customer_name || s.subject_id }}</div>
           <div v-if="s.customer_code" class="text-caption text-medium-emphasis">{{ s.customer_code }}</div>
         </td>
+        <td v-if="!compact"><ChannelBadge :kind="s.channel_kind" :name="s.channel_name" /></td>
         <td class="summary-cell">{{ s.summary || '—' }}</td>
         <td>
           <v-chip
@@ -31,7 +33,7 @@
         <td>{{ $t(`cm_status_${s.status}`) }}</td>
       </tr>
       <tr v-if="!loading && sessions.length === 0">
-        <td :colspan="compact ? 4 : 5" class="text-center text-medium-emphasis py-6">{{ $t('cm_no_sessions') }}</td>
+        <td :colspan="compact ? 4 : 6" class="text-center text-medium-emphasis py-6">{{ $t('cm_no_sessions') }}</td>
       </tr>
     </tbody>
     </v-table>
@@ -40,6 +42,7 @@
 
 <script setup lang="ts">
 import { type ChatSession, parseIssues, highestSeverity, severityColor } from './labels'
+import ChannelBadge from './ChannelBadge.vue'
 
 defineProps<{ sessions: ChatSession[]; loading?: boolean; compact?: boolean }>()
 defineEmits<{ (e: 'open', s: ChatSession): void }>()
