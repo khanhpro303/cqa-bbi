@@ -89,7 +89,7 @@
       <div class="d-flex align-center flex-wrap ga-2 mb-3">
         <div class="text-subtitle-1 font-weight-bold"><v-icon start size="small">mdi-chart-line</v-icon>{{ metricTitle }} qua các lần chạy</div>
         <v-spacer />
-        <v-btn-toggle v-model="metric" mandatory density="compact" variant="outlined" color="primary" divided>
+        <v-btn-toggle v-model="metric" class="metric-toggle" mandatory density="compact" variant="outlined" color="primary" divided>
           <v-btn v-for="m in metrics" :key="m.value" :value="m.value" size="small">{{ m.short }}</v-btn>
         </v-btn-toggle>
       </div>
@@ -100,8 +100,8 @@
       </div>
     </v-card>
 
-    <v-card>
-      <v-tabs v-model="tab" color="primary">
+    <v-card class="results-card">
+      <v-tabs v-model="tab" class="results-tabs" color="primary">
         <v-tab v-if="canSeeCustomers" value="cycles" prepend-icon="mdi-calendar-refresh">Khách cần nhắc nhập</v-tab>
         <v-tab v-if="canSeeCobuy" value="cobuy" prepend-icon="mdi-cart-plus">Hàng hay mua kèm</v-tab>
         <v-tab value="history" prepend-icon="mdi-history">Lịch sử chạy</v-tab>
@@ -110,95 +110,94 @@
 
       <div v-if="tab === 'cycles'" class="pa-4">
         <div class="d-flex align-center flex-wrap ga-2 mb-2">
-          <v-chip-group v-model="cycleStatus" mandatory selected-class="text-primary">
+          <v-chip-group v-model="cycleStatus" column mandatory selected-class="text-primary">
             <v-chip v-for="f in cycleFilters" :key="f.value" :value="f.value" size="small" variant="outlined">
               {{ f.title }}<span v-if="f.count != null" class="ml-1 text-grey">({{ num(f.count) }})</span>
             </v-chip>
           </v-chip-group>
           <v-spacer />
           <v-text-field v-model="cycleQuery" density="compact" variant="outlined" hide-details clearable prepend-inner-icon="mdi-magnify" placeholder="Mã KH hoặc tên dòng" class="search-field" />
+          <v-btn v-if="cycleTableSort" size="small" variant="text" @click="cycleTableSort = null">Bỏ sắp xếp</v-btn>
         </div>
         <p class="text-caption text-medium-emphasis mb-3">
           Ví dụ: khách nhập một dòng trung bình 14 ngày một lần, lần cuối cách đây 12 ngày, thì dòng đó "Sắp đến hạn"; quá 14 ngày là "Quá hạn".
-          Gấp nhất ở trên, tối đa {{ num(cycleLimit) }} dòng.
+          Mặc định xếp theo độ gấp, tối đa {{ num(cycleLimit) }} dòng.
         </p>
-        <div class="table-scroll">
-          <v-table density="compact" hover class="rec-table">
-            <thead>
-              <tr><th>Khách</th><th>Dòng sản phẩm</th><th class="text-right">Bao lâu nhập 1 lần</th><th class="text-right">Số lần đã nhập</th><th class="text-right">SL trung bình/ngày nhập</th><th>Lần cuối</th><th>Nên nhập lại từ</th><th>Trạng thái</th></tr>
-            </thead>
-            <tbody>
-              <tr v-if="cyclesLoading"><td colspan="8" class="text-grey table-empty-cell">Đang tải...</td></tr>
-              <tr v-else-if="cyclesError"><td colspan="8" class="text-error table-empty-cell">{{ cyclesError }}</td></tr>
-              <tr v-else-if="!cycles.length"><td colspan="8" class="text-grey table-empty-cell">Không có dòng nào.</td></tr>
-              <tr v-for="r in cycles" v-else :key="r.customer_code + '\0' + r.line">
-                <td>
-                  <div class="cell-ellipsis cell-customer" :title="customerTitle(r)">
+        <div class="results-table-panel">
+          <table class="results-table rec-table cycle-table" role="table" aria-label="Khách cần nhắc nhập">
+            <RecommendationTableHeader :columns="cycleColumns" :sort="cycleTableSort" @sort="cycleTableSort = nextTableSort(cycleTableSort, $event)" />
+            <tbody role="rowgroup">
+              <tr role="row" v-if="cyclesLoading"><td role="cell" colspan="8" class="text-grey table-empty-cell">Đang tải...</td></tr>
+              <tr role="row" v-else-if="cyclesError"><td role="cell" colspan="8" class="text-error table-empty-cell">{{ cyclesError }}</td></tr>
+              <tr role="row" v-else-if="!cycles.length"><td role="cell" colspan="8" class="text-grey table-empty-cell">Không có dòng nào.</td></tr>
+              <tr role="row" class="result-row" v-for="r in sortedCycles" v-else :key="r.customer_code + '\0' + r.line">
+                <td :data-label="cycleColumns.customer_code" role="cell">
+                  <div class="cell-customer" :title="customerTitle(r)">
                     <span class="font-weight-medium">{{ r.customer_code }}</span><span v-if="customerName(r.customer_code, r.name)" class="text-medium-emphasis"> · {{ customerName(r.customer_code, r.name) }}</span>
                   </div>
                 </td>
-                <td><div class="cell-ellipsis cell-line" :title="r.line">{{ r.line }}</div></td>
-                <td class="text-right tabular">
+                <td :data-label="cycleColumns.line" role="cell"><div class="cell-line" :title="r.line">{{ r.line }}</div></td>
+                <td :data-label="cycleColumns.interval_days" role="cell" class="text-right tabular">
                   <span v-if="r.variation > 0.5" class="text-medium-emphasis mr-1" title="Các lần nhập không đều">~</span>{{ dec(r.interval_days) }} ngày
                 </td>
-                <td class="text-right tabular">{{ num(r.orders) }}</td>
-                <td class="text-right tabular" :title="dec(r.avg_qty, 3)">{{ dec(r.avg_qty, 0) }}</td>
-                <td class="tabular">{{ formatDate(r.last_order_at) }}</td>
-                <td class="tabular">{{ formatDate(r.next_due_at) }}</td>
-                <td><v-chip size="small" :color="cycleColor(r.status)" variant="tonal">{{ cycleName(r.status) }}</v-chip></td>
+                <td :data-label="cycleColumns.orders" role="cell" class="text-right tabular">{{ num(r.orders) }}</td>
+                <td :data-label="cycleColumns.avg_qty" role="cell" class="text-right tabular" :title="dec(r.avg_qty, 3)">{{ dec(r.avg_qty, 0) }}</td>
+                <td :data-label="cycleColumns.last_order_at" role="cell" class="tabular">{{ formatDate(r.last_order_at) }}</td>
+                <td :data-label="cycleColumns.next_due_at" role="cell" class="tabular">{{ formatDate(r.next_due_at) }}</td>
+                <td :data-label="cycleColumns.status" role="cell"><v-chip size="small" :color="cycleColor(r.status)" variant="tonal">{{ cycleName(r.status) }}</v-chip></td>
               </tr>
             </tbody>
-          </v-table>
+          </table>
         </div>
       </div>
 
       <div v-else-if="tab === 'cobuy'" class="pa-4">
         <div class="d-flex align-center flex-wrap ga-2 mb-2">
-          <v-select v-model="cobuySort" :items="cobuySorts" density="compact" variant="outlined" hide-details class="sort-select" />
+          <v-select v-model="cobuySort" :items="cobuySorts" label="Ưu tiên cặp" density="compact" variant="outlined" hide-details class="sort-select" />
           <v-spacer />
           <v-text-field v-model="cobuyQuery" density="compact" variant="outlined" hide-details clearable prepend-inner-icon="mdi-magnify" placeholder="Tên dòng" class="search-field" />
+          <v-btn v-if="cobuyTableSort" size="small" variant="text" @click="cobuyTableSort = null">Bỏ sắp xếp</v-btn>
         </div>
         <p class="text-caption text-medium-emphasis mb-3">
           Cách đọc: "Khi nhập A thì 70% cũng nhập B" nghĩa là cứ 10 lần khách nhập dòng A thì 7 lần họ nhập thêm dòng B trong cùng ngày.
           "Gấp mấy lần bình thường" lớn hơn 1 là hai dòng đi cùng nhau thật, không phải do B bán chạy sẵn. Tối đa {{ num(cobuyLimit) }} cặp.
         </p>
-        <div class="table-scroll">
-          <v-table density="compact" hover class="rec-table">
-            <thead>
-              <tr><th>Khi khách nhập (A)</th><th>Thường nhập kèm (B)</th><th class="text-right">Tỉ lệ nhập kèm</th><th class="text-right">Gấp mấy lần bình thường</th><th class="text-right">Số lần nhập chung</th><th class="text-right">Số lần nhập A</th><th class="text-right">SL B trung bình/lần mua kèm</th></tr>
-            </thead>
-            <tbody>
-              <tr v-if="cobuyLoading"><td colspan="7" class="text-grey table-empty-cell">Đang tải...</td></tr>
-              <tr v-else-if="cobuyError"><td colspan="7" class="text-error table-empty-cell">{{ cobuyError }}</td></tr>
-              <tr v-else-if="!cobuyRules.length"><td colspan="7" class="text-grey table-empty-cell">Chưa có cặp nào. Hãy chạy tác vụ, hoặc nới ngưỡng "Hàng hay mua kèm" ở trang Thông số gợi ý.</td></tr>
-              <tr v-for="r in cobuyRules" v-else :key="r.line_a + '\0' + r.line_b">
-                <td><div class="cell-ellipsis cell-line" :title="r.line_a">{{ r.line_a }}</div></td>
-                <td><div class="cell-ellipsis cell-line" :title="r.line_b">{{ r.line_b }}</div></td>
-                <td class="text-right tabular">{{ pct(r.confidence) }}</td>
-                <td class="text-right tabular">{{ dec(r.lift) }}×</td>
-                <td class="text-right tabular">{{ num(r.pair_baskets) }}</td>
-                <td class="text-right tabular">{{ num(r.a_baskets) }}</td>
-                <td class="text-right tabular" :title="dec(r.avg_qty_b, 3)">{{ dec(r.avg_qty_b, 0) }}</td>
+        <div class="results-table-panel">
+          <table class="results-table rec-table cobuy-table" role="table" aria-label="Hàng hay mua kèm">
+            <RecommendationTableHeader :columns="cobuyColumns" :sort="cobuyTableSort" @sort="cobuyTableSort = nextTableSort(cobuyTableSort, $event)" />
+            <tbody role="rowgroup">
+              <tr role="row" v-if="cobuyLoading"><td role="cell" colspan="7" class="text-grey table-empty-cell">Đang tải...</td></tr>
+              <tr role="row" v-else-if="cobuyError"><td role="cell" colspan="7" class="text-error table-empty-cell">{{ cobuyError }}</td></tr>
+              <tr role="row" v-else-if="!cobuyRules.length"><td role="cell" colspan="7" class="text-grey table-empty-cell">Chưa có cặp nào. Hãy chạy tác vụ, hoặc nới ngưỡng "Hàng hay mua kèm" ở trang Thông số gợi ý.</td></tr>
+              <tr role="row" class="result-row" v-for="r in sortedCobuyRules" v-else :key="r.line_a + '\0' + r.line_b">
+                <td :data-label="cobuyColumns.line_a" role="cell"><div class="cell-line" :title="r.line_a">{{ r.line_a }}</div></td>
+                <td :data-label="cobuyColumns.line_b" role="cell"><div class="cell-line" :title="r.line_b">{{ r.line_b }}</div></td>
+                <td :data-label="cobuyColumns.confidence" role="cell" class="text-right tabular">{{ pct(r.confidence) }}</td>
+                <td :data-label="cobuyColumns.lift" role="cell" class="text-right tabular">{{ dec(r.lift) }}×</td>
+                <td :data-label="cobuyColumns.pair_baskets" role="cell" class="text-right tabular">{{ num(r.pair_baskets) }}</td>
+                <td :data-label="cobuyColumns.a_baskets" role="cell" class="text-right tabular">{{ num(r.a_baskets) }}</td>
+                <td :data-label="cobuyColumns.avg_qty_b" role="cell" class="text-right tabular" :title="dec(r.avg_qty_b, 3)">{{ dec(r.avg_qty_b, 0) }}</td>
               </tr>
             </tbody>
-          </v-table>
+          </table>
         </div>
       </div>
 
       <div v-else class="pa-4">
-        <div class="d-flex align-center justify-space-between ga-3 mb-3">
-          <p class="text-caption text-medium-emphasis mb-0">Các lần chạy gần đây, mới nhất ở trên.</p>
+        <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-3">
+          <p class="text-caption text-medium-emphasis mb-0">Mặc định hiển thị lần chạy mới nhất trước.</p>
+          <v-btn v-if="historyTableSort" size="small" variant="text" @click="historyTableSort = null">Bỏ sắp xếp</v-btn>
           <v-switch v-model="errorsOnly" label="Chỉ lần lỗi" color="error" density="compact" hide-details class="flex-grow-0" />
         </div>
-        <div v-if="displayedRuns.length" class="table-scroll">
-          <v-table density="comfortable" hover class="history-table">
-            <thead><tr><th>Bắt đầu</th><th>Trạng thái</th><th>Thời gian chạy</th><th>Kết quả</th></tr></thead>
-            <tbody>
-              <tr v-for="item in displayedRuns" :key="item.id">
-                <td class="text-no-wrap tabular">{{ formatTime(item.started_at) }}</td>
-                <td class="text-no-wrap"><v-chip :color="statusColor(item.status)" size="small" variant="tonal">{{ statusLabel(item.status) }}</v-chip></td>
-                <td class="text-no-wrap tabular">{{ runDuration(item) }}</td>
-                <td class="history-result">
+        <div v-if="displayedRuns.length" class="results-table-panel">
+          <table class="results-table history-table" role="table" aria-label="Lịch sử chạy">
+            <RecommendationTableHeader :columns="historyColumns" :sort="historyTableSort" @sort="historyTableSort = nextTableSort(historyTableSort, $event)" />
+            <tbody role="rowgroup">
+              <tr role="row" class="result-row" v-for="item in sortedRuns" :key="item.id">
+                <td :data-label="historyColumns.started_at" role="cell" class="tabular">{{ formatTime(item.started_at) }}</td>
+                <td :data-label="historyColumns.status" role="cell"><v-chip :color="statusColor(item.status)" size="small" variant="tonal">{{ statusLabel(item.status) }}</v-chip></td>
+                <td :data-label="historyColumns.duration" role="cell" class="tabular">{{ runDuration(item) }}</td>
+                <td :data-label="historyColumns.result" role="cell" class="history-result">
                   <div v-if="item.error_message" class="text-error error-text" role="alert">{{ item.error_message }}</div>
                   <template v-else-if="item.status === 'success'">
                     <div class="text-body-2">{{ runText(item) }}</div>
@@ -208,7 +207,7 @@
                 </td>
               </tr>
             </tbody>
-          </v-table>
+          </table>
         </div>
         <div v-else class="empty-state text-medium-emphasis"><v-icon size="36">mdi-history</v-icon><span>{{ errorsOnly ? 'Không có lần chạy lỗi.' : 'Chưa chạy lần nào. Bấm Chạy ngay để chạy lần đầu.' }}</span></div>
       </div>
@@ -248,9 +247,10 @@ import { useRouter } from 'vue-router'
 import { Line } from 'vue-chartjs'
 import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler } from 'chart.js'
 import { useTheme } from 'vuetify'
+import RecommendationTableHeader from './RecommendationTableHeader.vue'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
-import { cronDailyTime, dailyTimeCron, describeSchedule, parseRunSummary, trendPoints, type RecommendRun, type TrendMetric } from '../utils/recommend-job'
+import { cronDailyTime, dailyTimeCron, describeSchedule, nextTableSort, parseRunSummary, sortTableRows, trendPoints, type RecommendRun, type TableSort, type TrendMetric } from '../utils/recommend-job'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler)
 
@@ -410,6 +410,31 @@ const cobuySorts = [
 const cobuyLoading = ref(false)
 const cobuyError = ref('')
 
+const cycleColumns = {
+  customer_code: 'Khách', line: 'Dòng sản phẩm', interval_days: 'Bao lâu nhập 1 lần', orders: 'Số ngày có nhập',
+  avg_qty: 'SL trung bình/ngày nhập', last_order_at: 'Lần cuối', next_due_at: 'Nên nhập lại từ', status: 'Trạng thái',
+}
+const cobuyColumns = {
+  line_a: 'Khi khách nhập (A)', line_b: 'Thường nhập kèm (B)', confidence: 'Tỉ lệ nhập kèm', lift: 'Gấp mấy lần bình thường',
+  pair_baskets: 'Số lần nhập chung', a_baskets: 'Số lần nhập A', avg_qty_b: 'SL B trung bình/lần mua kèm',
+}
+const historyColumns = { started_at: 'Bắt đầu', status: 'Trạng thái', duration: 'Thời gian chạy', result: 'Kết quả' }
+const cycleTableSort = ref<TableSort | null>(null)
+const cobuyTableSort = ref<TableSort | null>(null)
+const historyTableSort = ref<TableSort | null>(null)
+const sortedCycles = computed(() => sortTableRows(cycles.value, cycleTableSort.value, (row, column) => {
+  if (column === 'last_order_at' || column === 'next_due_at') return dateValue(row[column])
+  if (column === 'status') return cycleName(row.status)
+  return row[column]
+}))
+const sortedCobuyRules = computed(() => sortTableRows(cobuyRules.value, cobuyTableSort.value, (row, column) => row[column]))
+const sortedRuns = computed(() => sortTableRows(displayedRuns.value, historyTableSort.value, (row, column) => {
+  if (column === 'started_at') return dateValue(row.started_at)
+  if (column === 'status') return statusLabel(row.status)
+  if (column === 'duration') return runSeconds(row)
+  return row.error_message || (row.status === 'success' ? runText(row) : row.status === 'running' ? 'Đang chạy...' : null)
+}))
+
 const scheduleOpen = ref(false)
 const advanced = ref(false)
 const savingSchedule = ref(false)
@@ -422,6 +447,7 @@ function pct(v: number) { return `${Math.round((v || 0) * 100)}%` }
 function isValidDate(t?: string | null): t is string {
   return !!t && !String(t).startsWith('0001-') && Number.isFinite(new Date(t).getTime())
 }
+function dateValue(t?: string | null) { return isValidDate(t) ? Date.parse(t) : null }
 function formatDate(t?: string | null) {
   return isValidDate(t)
     ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t))
@@ -439,10 +465,14 @@ function shortTime(t: string) {
 function isFailure(s?: string) { return ['error', 'failed', 'partial_error'].includes(s || '') }
 function statusColor(s?: string) { return s === 'success' ? 'success' : isFailure(s) ? 'error' : s === 'running' ? 'info' : 'grey' }
 function statusLabel(s?: string) { return s === 'success' ? 'Thành công' : isFailure(s) ? 'Lỗi' : s === 'running' ? 'Đang chạy' : s === 'cancelled' ? 'Đã huỷ' : 'Không rõ' }
+function runSeconds(r: RecommendRun) {
+  const start = dateValue(r.started_at)
+  const finish = dateValue(r.finished_at)
+  return start == null || finish == null ? null : Math.max(0, Math.round((finish - start) / 1000))
+}
 function runDuration(r: RecommendRun) {
-  if (!isValidDate(r.finished_at) || !isValidDate(r.started_at)) return '—'
-  const s = Math.max(0, Math.round((new Date(r.finished_at).getTime() - new Date(r.started_at).getTime()) / 1000))
-  if (!Number.isFinite(s)) return '—'
+  const s = runSeconds(r)
+  if (s == null) return '—'
   return s >= 60 ? `${Math.floor(s / 60)} phút${s % 60 ? ` ${s % 60} giây` : ''}` : `${s} giây`
 }
 function runText(r: RecommendRun) {
@@ -544,6 +574,7 @@ async function loadCobuy() {
 }
 watch([cycleStatus, cycleQuery], () => { clearTimeout(cycleTimer); cycleTimer = setTimeout(loadCycles, 300) })
 watch([cobuyQuery, cobuySort], () => { clearTimeout(cobuyTimer); cobuyTimer = setTimeout(loadCobuy, 300) })
+watch(cobuySort, () => { cobuyTableSort.value = null })
 watch(tab, (t) => {
   if (t === 'cycles' && !cycles.value.length) void loadCycles()
   if (t === 'cobuy' && !cobuyRules.value.length) void loadCobuy()
@@ -604,6 +635,7 @@ async function saveSchedule() {
 
 watch(() => [props.tenantId, props.job.id], () => {
   runs.value = []; status.value = {}; counts.value = {}; cycles.value = []; cobuyRules.value = []
+  cycleTableSort.value = null; cobuyTableSort.value = null; historyTableSort.value = null
   salesTenant.value = ''; savedSalesTenant.value = ''; salesAllowed.value = []
   tab.value = canSeeCustomers.value ? 'cycles' : canSeeCobuy.value ? 'cobuy' : 'history'
   void load()
@@ -622,21 +654,51 @@ onUnmounted(() => { disposed = true; clearTimeout(pollTimer); clearTimeout(cycle
 .stat-value { font-size: 24px; font-weight: 700; line-height: 1.3; }
 .stat-content .v-icon { opacity: .65; }
 .chart-box { height: 260px; }
-.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-.rec-table :deep(th), .rec-table :deep(td) { white-space: nowrap; vertical-align: middle; }
-.rec-table :deep(tbody tr), .rec-table :deep(tbody td) { height: 44px; }
-.rec-table :deep(td.table-empty-cell) { white-space: normal; }
-.history-table :deep(th) { white-space: nowrap; }
-.history-table :deep(td) { vertical-align: middle; padding-top: 10px !important; padding-bottom: 10px !important; }
-.history-result { min-width: 280px; }
-.cell-ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cell-customer { max-width: clamp(160px, 18vw, 240px); }
-.cell-line { max-width: clamp(160px, 20vw, 260px); }
+.metric-toggle { max-width: 100%; height: auto; flex-wrap: wrap; }
+.results-card { container-type: inline-size; }
+.results-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 14px; }
+.results-table :deep(th), .results-table td { vertical-align: middle; overflow-wrap: anywhere; }
+.results-table :deep(th) { font-size: 13px; font-weight: 600; background: rgba(var(--v-theme-on-surface), .04); }
+.results-table td { padding: 10px 8px; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.result-row:hover { background: rgba(var(--v-theme-on-surface), .035); }
+.results-table :deep(.v-chip) { max-width: 100%; height: auto; min-height: 24px; white-space: normal; }
 .tabular { font-variant-numeric: tabular-nums; }
-.search-field { flex: 0 0 260px; max-width: 100%; }
+.search-field { flex: 0 0 260px; min-width: 0; max-width: 100%; }
 .sort-select { flex: 0 1 285px; min-width: 220px; max-width: 100%; }
 .error-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .empty-state { padding: 36px 16px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px; text-align: center; }
+@container (min-width: 741px) {
+  .cycle-table :deep(th:nth-child(1)) { width: 16%; }
+  .cycle-table :deep(th:nth-child(2)) { width: 21%; }
+  .cycle-table :deep(th:last-child) { width: 14%; }
+  .cobuy-table :deep(th:nth-child(-n+2)) { width: 19%; }
+  .history-table :deep(th:last-child) { width: 52%; }
+}
+@container (max-width: 740px) {
+  .results-tabs { height: auto; }
+  .results-tabs :deep(.v-slide-group__content) { flex: 1 1 0; min-width: 0; flex-wrap: wrap; }
+  .results-tabs :deep(.v-tab) { flex: 1 1 auto; }
+  .results-table, .results-table :deep(thead), .results-table tbody, .results-table tbody > tr, .results-table td { display: block; }
+  .results-table :deep(thead > tr), .results-table .result-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr));
+  }
+  .results-table :deep(thead > tr) { gap: 4px; margin-bottom: 12px; }
+  .results-table :deep(th) { display: block; border-radius: 4px; }
+  .result-row { margin-bottom: 8px; padding: 4px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 6px; }
+  .results-table td { min-width: 0; border: 0; }
+  .results-table td.text-right { text-align: left !important; }
+  .results-table td[data-label]::before {
+    display: block;
+    margin-bottom: 2px;
+    color: rgba(var(--v-theme-on-surface), .68);
+    font-size: 12px;
+    font-weight: 600;
+    content: attr(data-label);
+    content: attr(data-label) / '';
+  }
+  .history-result { grid-column: 1 / -1; }
+}
 @media (max-width: 960px) { .info-grid, .scorecards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; } }
 @media (max-width: 600px) { .search-field { flex: 1 1 100%; } .sort-select { flex: 1 1 100%; min-width: 0; } }
 @media (max-width: 480px) { .job-header h1 { font-size: 20px !important; } .info-grid, .scorecards { gap: 12px; } .info-label { font-size: 12px; } }
