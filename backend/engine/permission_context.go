@@ -54,7 +54,9 @@ type GroupPermissionContext struct {
 	// Staff reporting in personal Zalo 1:1 uses a verified customer target
 	// independent of the code and permissions used for ERP lookups.
 	ComplaintCustomerCode string `json:"complaint_customer_code,omitempty"`
-	ComplaintStaffID      string `json:"complaint_staff_id,omitempty"`
+	// ComplaintCRMGroupID pins an Internbot simulation to the CRM group.
+	ComplaintCRMGroupID string `json:"complaint_crm_group_id,omitempty"`
+	ComplaintStaffID    string `json:"complaint_staff_id,omitempty"`
 	// UnansweredLookupID is unique to the current signed chatbot attempt.
 	UnansweredLookupID string `json:"unanswered_lookup_id,omitempty"`
 	// Complaints: complaint handling is on for this turn (channel switch and
@@ -75,8 +77,12 @@ type GroupPermissionContext struct {
 	KnowledgeTags []string `json:"knowledge_tags,omitempty"`
 	// DryRun marks a test-console turn: no tool that writes data or
 	// messages the customer may run.
-	DryRun bool              `json:"dry_run,omitempty"`
-	Groups []GroupPermission `json:"groups"`
+	DryRun bool `json:"dry_run,omitempty"`
+	// Simulate marks an Internbot draft turn: complaint_record runs its
+	// decision but writes nothing and alerts no one; what it would have
+	// recorded goes to the supervisor group with the draft.
+	Simulate bool              `json:"simulate,omitempty"`
+	Groups   []GroupPermission `json:"groups"`
 }
 
 // ToolAllowed reports whether the turn's agent may call the MCP tool name.
@@ -342,6 +348,54 @@ func ResolvePersonalZaloERPPermissions(ctx context.Context, tenantID, channelID,
 		group := &permissions.Groups[byGroup[endpoint.GroupID]]
 		group.Resources = append(group.Resources, customerGroupPermission(endpoint))
 	}
+	return permissions, nil
+}
+
+// ResolvePersonalZaloGroupERPPermissions scopes a personal Zalo group chat to
+// the CRM group linked to it (CRM → Nhóm Zalo): the group's mã KH and the
+// group's ERP permissions, as a Zalo OA group chat gets them. senderID is who
+// asked; their own customer link plays no part. A group with no mã KH or no
+// ERP permissions returns no Groups: the turn then reads documents only.
+func ResolvePersonalZaloGroupERPPermissions(ctx context.Context, tenantID, channelID, senderID, zaloGroupID, crmGroupID string) (GroupPermissionContext, error) {
+	permissions := GroupPermissionContext{
+		TenantID: tenantID, ChannelID: channelID, ZaloUserID: senderID, ZaloGroupID: zaloGroupID,
+		AgentType: "public", PersonalZalo: true,
+	}
+	if db.DB == nil || tenantID == "" || channelID == "" || senderID == "" || zaloGroupID == "" || crmGroupID == "" {
+		return permissions, errors.New("ERP permission context is unavailable")
+	}
+	database := db.DB.WithContext(ctx)
+	// The normal (non-archived) scope: an archived CRM group grants nothing.
+	var group models.CRMGroup
+	if err := database.Select("id", "name", "customer_code").
+		Where("id = ? AND tenant_id = ? AND zalo_group_id = ? AND channel_id = ?", crmGroupID, tenantID, zaloGroupID, channelID).
+		Take(&group).Error; err != nil {
+		return permissions, fmt.Errorf("load CRM group: %w", err)
+	}
+	var rows []models.CRMGroupCustomerCode
+	if err := database.Where("tenant_id = ? AND group_id = ? AND TRIM(customer_code) <> ''", tenantID, group.ID).
+		Order("is_primary DESC, customer_code ASC").Find(&rows).Error; err != nil {
+		return permissions, fmt.Errorf("load CRM group customer codes: %w", err)
+	}
+	for _, row := range rows {
+		permissions.CustomerCodes = append(permissions.CustomerCodes, strings.TrimSpace(row.CustomerCode))
+	}
+	if len(permissions.CustomerCodes) == 0 && strings.TrimSpace(group.CustomerCode) != "" {
+		permissions.CustomerCodes = []string{strings.TrimSpace(group.CustomerCode)}
+	}
+	if len(permissions.CustomerCodes) == 0 {
+		return permissions, nil
+	}
+	permissions.CustomerCode = permissions.CustomerCodes[0]
+	var endpoints []models.ERPEndpoint
+	if err := database.Where("tenant_id = ? AND group_id = ?", tenantID, group.ID).Order("resource").Find(&endpoints).Error; err != nil {
+		return permissions, fmt.Errorf("load CRM group ERP permissions: %w", err)
+	}
+	grant := GroupPermission{GroupID: group.ID, GroupName: group.Name}
+	for _, endpoint := range endpoints {
+		grant.Resources = append(grant.Resources, customerGroupPermission(endpoint))
+	}
+	permissions.Groups = []GroupPermission{grant}
 	return permissions, nil
 }
 

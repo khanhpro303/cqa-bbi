@@ -66,6 +66,18 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 		p = *current
 	}
 	attachPersonalZaloComplaintGrant(&p, req)
+	p.Simulate = g.simulate
+	if p.Simulate && identity.CRMGroupID != "" {
+		group, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+		if err != nil {
+			return err
+		}
+		if group.CustomerCode == "" {
+			return nil
+		}
+		p.ComplaintCRMGroupID, p.ComplaintCustomerCode = identity.CRMGroupID, group.CustomerCode
+		g.complaintCRMCode = group.CustomerCode
+	}
 	if identity.AgentType == "private" && req.ThreadType == personalZaloThreadUser {
 		p.ComplaintStaffID = identity.ID
 		p.ComplaintCustomerCode = target.code

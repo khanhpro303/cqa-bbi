@@ -74,9 +74,11 @@ func RunPersonalZaloGuestKnowledge(ctx context.Context, client *LangflowClient, 
 }
 
 // RunPersonalZaloGuestDraft uses the guest knowledge grant with the tenant's
-// public writing instructions. It cannot enable tools that change records.
-func RunPersonalZaloGuestDraft(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, publicPrompt string, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledge(ctx, client, flow, key, tenantID, scope, text, permission, "", PromptPZKnowledgeImages, publicPrompt, false, rules)
+// public writing instructions. complaints adds the complaint guide; the
+// permission then carries a simulated complaint grant (Internbot), so no
+// record is changed.
+func RunPersonalZaloGuestDraft(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, publicPrompt, guide string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
+	return runGuestKnowledge(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, publicPrompt, complaints, rules)
 }
 
 func guestKnowledgePrompt(tenantID string, rules GuestKnowledgeRules) string {

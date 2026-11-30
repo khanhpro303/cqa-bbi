@@ -7,6 +7,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
@@ -28,7 +29,9 @@ const (
 	internbotERPOff           = "erp_off"
 	internbotBlockedPersonal  = "personal_zalo"
 	internbotBlockedEscalates = "internbot_escalates"
-	internbotAgentType        = "public"
+	// internbotBlockedComplaintsOff: the channel's complaint handling is off.
+	internbotBlockedComplaintsOff = "complaints_off"
+	internbotAgentType            = "public"
 )
 
 type internbotAudience struct {
@@ -45,19 +48,28 @@ type internbotBlockedTool struct {
 }
 
 type internbotCapabilities struct {
-	AgentsEnabled bool                   `json:"agents_enabled"`
-	Guest         internbotAudience      `json:"guest"`
-	Verified      internbotAudience      `json:"verified"`
-	Blocked       []internbotBlockedTool `json:"blocked"`
+	AgentsEnabled bool              `json:"agents_enabled"`
+	Guest         internbotAudience `json:"guest"`
+	Verified      internbotAudience `json:"verified"`
+	// CRMGroup is a group chat linked to a CRM group with a mã KH: the draft
+	// runs the same grant as a verified customer, scoped to the group's mã KH.
+	CRMGroup internbotAudience `json:"crm_group"`
+	// Simulated are write tools Internbot runs without writing: what they
+	// would record goes to the supervisor group with the draft.
+	Simulated []string               `json:"simulated"`
+	Blocked   []internbotBlockedTool `json:"blocked"`
 }
 
-// internbotDraftRefusedTool reports tools an Internbot draft never gets to
-// use although the customer's tier has them. Drafts do not record
-// complaints: generateInternbotDelivery hands a complaint to the supervisor
-// group instead, and personalZaloAI.generate signs no complaint permission
-// for a draft (options.draft), so complaint_record is refused.
-func internbotDraftRefusedTool(name string) bool {
+// internbotSimulatedTool reports write tools an Internbot draft runs as a
+// simulation (GroupPermissionContext.Simulate, see simulateComplaint): only
+// complaint_record, when the channel's complaint handling is on. Without it
+// generateInternbotDelivery hands complaints to the supervisor group.
+func internbotSimulatedTool(name string) bool {
 	return name == agents.ToolComplaintRecord
+}
+
+func internbotReadTool(name string) bool {
+	return !personalZaloRefusedTool(name) && !internbotSimulatedTool(name)
 }
 
 // GetPersonalZaloInternbotCapabilities answers what Internbot can look up on
@@ -84,24 +96,39 @@ func GetPersonalZaloInternbotCapabilities(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internbot_capabilities_unavailable"})
 		return
 	}
-	c.JSON(http.StatusOK, internbotCapabilitiesFor(channel.TenantID, settings, engine.ResolveTenantLangflowConfig(settings, cfg), plan))
+	c.JSON(http.StatusOK, internbotCapabilitiesFor(channel.TenantID, settings, engine.ResolveTenantLangflowConfig(settings, cfg), plan,
+		customercases.EnabledFor(channel.Metadata)))
 }
 
-func internbotCapabilitiesFor(tenantID string, settings map[string]models.AppSetting, flow engine.LangflowConfig, plan agents.Plan) internbotCapabilities {
-	out := internbotCapabilities{AgentsEnabled: plan.Mode != agents.ModeLegacy, Blocked: []internbotBlockedTool{}}
-	for _, tool := range erpMCPListedTools(tenantID, internbotAgentType, false, false) {
+// internbotCapabilitiesFor describes Internbot on a channel. complaintsOn is
+// the channel's complaint handling switch.
+func internbotCapabilitiesFor(tenantID string, settings map[string]models.AppSetting, flow engine.LangflowConfig, plan agents.Plan, complaintsOn bool) internbotCapabilities {
+	out := internbotCapabilities{AgentsEnabled: plan.Mode != agents.ModeLegacy, Simulated: []string{}, Blocked: []internbotBlockedTool{}}
+	listed := erpMCPListedTools(tenantID, internbotAgentType, false, false)
+	simulated := map[string]bool{}
+	if complaintsOn && plan.Mode != agents.ModeSilent && personalZaloChatbotMasterEnabled(settings) {
+		for _, name := range internbotUsableTools(plan, listed, false, internbotSimulatedTool) {
+			simulated[name] = true
+			out.Simulated = append(out.Simulated, name)
+		}
+	}
+	for _, tool := range listed {
 		switch {
 		case personalZaloRefusedTool(tool.Name):
 			out.Blocked = append(out.Blocked, internbotBlockedTool{Name: tool.Name, Reason: internbotBlockedPersonal})
-		case internbotDraftRefusedTool(tool.Name):
+		case internbotSimulatedTool(tool.Name) && !complaintsOn:
+			out.Blocked = append(out.Blocked, internbotBlockedTool{Name: tool.Name, Reason: internbotBlockedComplaintsOff})
+		case internbotSimulatedTool(tool.Name) && !simulated[tool.Name]:
 			out.Blocked = append(out.Blocked, internbotBlockedTool{Name: tool.Name, Reason: internbotBlockedEscalates})
 		}
 	}
 	out.Guest = internbotGuestAudience(tenantID, flow, plan)
 	out.Verified = internbotVerifiedAudience(tenantID, settings, flow, plan)
+	out.CRMGroup = internbotVerifiedAudience(tenantID, settings, flow, plan)
 	if !personalZaloChatbotMasterEnabled(settings) {
 		out.Guest = internbotAudience{Status: internbotChatbotOff, Tools: []string{}, Agents: out.Guest.Agents}
 		out.Verified = internbotAudience{Status: internbotChatbotOff, Tools: []string{}, Agents: out.Verified.Agents}
+		out.CRMGroup = internbotAudience{Status: internbotChatbotOff, Tools: []string{}, Agents: out.CRMGroup.Agents}
 	}
 	return out
 }
@@ -118,13 +145,14 @@ func internbotGuestAudience(tenantID string, flow engine.LangflowConfig, plan ag
 	if !engine.GuestKnowledgeConfigured(flow) {
 		return internbotAudience{Status: internbotKnowledgeNotSet, Tools: []string{}, Agents: internbotAgentNames(plan)}
 	}
-	tools := internbotUsableTools(plan, erpMCPListedTools(tenantID, internbotAgentType, true, false), true)
+	tools := internbotUsableTools(plan, erpMCPListedTools(tenantID, internbotAgentType, true, false), true, internbotReadTool)
 	return internbotAudience{Status: internbotReady, Tools: tools, Agents: internbotAgentNames(plan)}
 }
 
-// internbotVerifiedAudience follows a verified customer's 1:1 draft
-// (preparePersonalZaloDirectGrant): the ERP token when ERP is on, else a
-// knowledge preview token.
+// internbotVerifiedAudience follows the draft of a verified customer's 1:1
+// chat and of a CRM group chat, which personalZaloInternbotIdentity both
+// gives a public identity (preparePersonalZaloDirectGrant): the ERP token
+// when ERP is on, else a knowledge preview token.
 func internbotVerifiedAudience(tenantID string, settings map[string]models.AppSetting, flow engine.LangflowConfig, plan agents.Plan) internbotAudience {
 	if plan.Mode == agents.ModeSilent {
 		return internbotAudience{Status: internbotNoAgent, Tools: []string{}, Agents: []string{}}
@@ -138,17 +166,17 @@ func internbotVerifiedAudience(tenantID string, settings map[string]models.AppSe
 		if source != engine.LangflowSourceTenant || flow.APIKeySource != engine.LangflowSourceTenant {
 			return internbotAudience{Status: internbotERPOff, Tools: []string{}, Agents: names}
 		}
-		tools := internbotUsableTools(plan, erpMCPListedTools(tenantID, internbotAgentType, true, false), false)
+		tools := internbotUsableTools(plan, erpMCPListedTools(tenantID, internbotAgentType, true, false), false, internbotReadTool)
 		return internbotAudience{Status: internbotERPOff, Tools: tools, Agents: names}
 	}
-	tools := internbotUsableTools(plan, erpMCPListedTools(tenantID, internbotAgentType, false, false), false)
+	tools := internbotUsableTools(plan, erpMCPListedTools(tenantID, internbotAgentType, false, false), false, internbotReadTool)
 	return internbotAudience{Status: internbotReady, Tools: tools, Agents: names}
 }
 
-// internbotUsableTools keeps the listed tools a Personal Zalo customer turn
-// may call: through each candidate agent's signed scope when agents are on,
-// without the tools Personal Zalo or a draft refuses.
-func internbotUsableTools(plan agents.Plan, listed []erpMCPTool, dryRun bool) []string {
+// internbotUsableTools keeps the listed tools keep accepts that a Personal
+// Zalo customer turn may call: through each candidate agent's signed scope
+// when agents are on.
+func internbotUsableTools(plan agents.Plan, listed []erpMCPTool, dryRun bool, keep func(string) bool) []string {
 	scopes := []engine.GroupPermissionContext{{AgentType: internbotAgentType, PersonalZalo: true, DryRun: dryRun}}
 	if plan.Mode == agents.ModeAgent {
 		scopes = scopes[:0]
@@ -168,7 +196,7 @@ func internbotUsableTools(plan agents.Plan, listed []erpMCPTool, dryRun bool) []
 	}
 	out := []string{}
 	for _, tool := range listed {
-		if allowed[tool.Name] && !personalZaloRefusedTool(tool.Name) && !internbotDraftRefusedTool(tool.Name) {
+		if allowed[tool.Name] && keep(tool.Name) {
 			out = append(out, tool.Name)
 		}
 	}

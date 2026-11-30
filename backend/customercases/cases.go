@@ -112,6 +112,9 @@ type Outcome struct {
 	Case   models.CustomerCase
 	// Reason is the decision model's reason (empty for a first case).
 	Reason string
+	// Stream is the name of the stream a Preview would file the report
+	// under ("" when none).
+	Stream string
 	// StaffNotified: staff were alerted about this report, or about the
 	// case recently enough that no new alert was needed.
 	StaffNotified bool
@@ -166,23 +169,9 @@ var ErrInvalid = errors.New("report needs a tenant, a chat and a description")
 // Record records a problem: it joins the matching earlier case or opens a
 // new one, and alerts staff. Alert failures never fail the report.
 func Record(ctx context.Context, r Report) (Outcome, error) {
-	r.Type = ValidType(r.Type)
-	r.Severity = ValidSeverity(r.Severity)
-	r.Title = truncate(strings.TrimSpace(r.Title), 200)
-	r.Detail = truncate(strings.TrimSpace(r.Detail), 4000)
-	r.Evidence = truncate(strings.TrimSpace(r.Evidence), 1000)
-	r.CustomerCode = strings.TrimSpace(r.CustomerCode)
-	if r.Source == "" {
-		r.Source = SourceBot
-	}
-	if r.Title == "" {
-		r.Title = truncate(firstLine(r.Detail), 200)
-	}
-	if r.TenantID == "" || r.SubjectID == "" || (r.Title == "" && r.Detail == "") {
-		return Outcome{}, ErrInvalid
-	}
-	if db.DB == nil {
-		return Outcome{}, errors.New("database not initialised")
+	r, err := normalizeReport(r)
+	if err != nil {
+		return Outcome{}, err
 	}
 	// The lock is held through the alert, so two reports cannot both find
 	// the follow-up cooldown expired and alert twice.
@@ -206,6 +195,78 @@ func Record(ctx context.Context, r Report) (Outcome, error) {
 			Where("id = ?", out.eventID).Update("staff_notified", true)
 	}
 	return out, nil
+}
+
+// Preview is what Record would do with r, without writing a case or event or
+// alerting anyone: the same candidates and the same decision model. Internbot
+// shows it to the supervisors instead of recording. A new problem returns an
+// unsaved case (no ID) holding the report's fields; Stream is the stream's
+// name the report would be filed under.
+func Preview(ctx context.Context, r Report) (Outcome, error) {
+	r, err := normalizeReport(r)
+	if err != nil {
+		return Outcome{}, err
+	}
+	matchCode := r.CustomerCode
+	if r.SubjectOnly {
+		matchCode = ""
+	}
+	r.settings = channelSettings(ctx, r.TenantID, r.ChannelID)
+	candidates, err := candidateCases(ctx, r.TenantID, r.SubjectType, r.SubjectID, matchCode, r.settings.ResolvedWindow(), r.MatchCustomerOnly)
+	if err != nil {
+		return Outcome{}, err
+	}
+	out := Outcome{Action: ActionCreated, Case: models.CustomerCase{
+		TenantID: r.TenantID, ChannelID: r.ChannelID, CustomerCode: r.CustomerCode, Type: r.Type,
+		Severity: r.Severity, Title: r.Title, Status: StatusOpen, CreatedAt: time.Now(),
+	}}
+	matched := -1
+	if len(candidates) > 0 || len(r.settings.Streams) > 0 {
+		d, err := Decide(ctx, r, candidates, r.settings.Streams)
+		if err != nil {
+			log.Printf("[cases] preview decision failed for %s/%s (%v); showing a new case", r.SubjectType, r.SubjectID, err)
+		}
+		matched, out.Reason = d.Index, d.Reason
+		if st, ok := r.settings.Stream(d.Stream); ok {
+			out.Stream = st.Name
+		}
+	}
+	if matched >= 0 && matched < len(candidates) {
+		out.Case, out.Action = candidates[matched], ActionFollowup
+		if !IsOpen(out.Case.Status) {
+			out.Action = ActionReopened
+		}
+		if out.Case.Stream != "" {
+			out.Stream = out.Case.Stream
+			if stream, ok := r.settings.Stream(out.Case.Stream); ok {
+				out.Stream = stream.Name
+			}
+		}
+	}
+	return out, nil
+}
+
+// normalizeReport trims and validates r as Record stores it.
+func normalizeReport(r Report) (Report, error) {
+	r.Type = ValidType(r.Type)
+	r.Severity = ValidSeverity(r.Severity)
+	r.Title = truncate(strings.TrimSpace(r.Title), 200)
+	r.Detail = truncate(strings.TrimSpace(r.Detail), 4000)
+	r.Evidence = truncate(strings.TrimSpace(r.Evidence), 1000)
+	r.CustomerCode = strings.TrimSpace(r.CustomerCode)
+	if r.Source == "" {
+		r.Source = SourceBot
+	}
+	if r.Title == "" {
+		r.Title = truncate(firstLine(r.Detail), 200)
+	}
+	if r.TenantID == "" || r.SubjectID == "" || (r.Title == "" && r.Detail == "") {
+		return r, ErrInvalid
+	}
+	if db.DB == nil {
+		return r, errors.New("database not initialised")
+	}
+	return r, nil
 }
 
 // decideAndWrite matches the report against the candidates and writes it,

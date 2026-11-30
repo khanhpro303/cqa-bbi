@@ -38,7 +38,11 @@ type personalZaloDirectGrant struct {
 	prompt         string
 	complaintGuide string
 	draftGuide     string
-	showImages     bool
+	// simulate signs the complaint grant for an Internbot draft: the
+	// complaint is previewed, not recorded.
+	simulate         bool
+	complaintCRMCode string
+	showImages       bool
 	// productAdvice adds the product advice rule (the agent has product
 	// tools, or the AI Engine bot answers).
 	productAdvice     bool
@@ -73,7 +77,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 	erpAgentToken := ""
 	if agentToken := personalZaloERPAgentToken(settings, identity.AgentType); agentToken != "" {
 		var err error
-		permissions, err = engine.ResolvePersonalZaloERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, identity.AgentType, identity.Customer)
+		permissions, err = resolvePersonalZaloIdentityPermissions(ctx, req, identity)
 		if err != nil {
 			return grant, err
 		}
@@ -153,7 +157,7 @@ func (g personalZaloDirectGrant) stillAuthorized(ctx context.Context, req person
 	if !erpActiveForRole(settings, identity.AgentType) {
 		return false
 	}
-	current, err := engine.ResolvePersonalZaloERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, identity.AgentType, identity.Customer)
+	current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
 	return err == nil && g.grantHash == personalZaloPermissionsHash(current)
 }
 

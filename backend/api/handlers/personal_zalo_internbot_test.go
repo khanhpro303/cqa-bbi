@@ -276,7 +276,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 func TestPersonalZaloInternbotDraftFitsZaloTextLimit(t *testing.T) {
 	draft := formatPersonalZaloInternbotDraft(personalZaloChatbotRequest{
 		ThreadType: "group", ThreadID: "789", Text: strings.Repeat("😃", 400), SentAt: time.Now(),
-	}, strings.Repeat("🛡", 2000), true)
+	}, strings.Repeat("🛡", 2000), true, "")
 	if personalZaloTextBoundary(draft, personalZaloTextLimit) != len(draft) || !strings.HasSuffix(draft, "…") {
 		t.Fatal("draft exceeded the Zalo UTF-16 limit or lost its truncation marker")
 	}
@@ -307,7 +307,7 @@ func TestPersonalZaloInternbotDefaultFrameMatchesTheOldDraft(t *testing.T) {
 			}
 			want := "Internbot · " + source + "\nKhách: " + sender + " · 09:05\nTin nhắn: " +
 				clipPersonalZaloInternbotText(req.Text, 400) + status + "\n\nPhản hồi đề xuất:\n" + reply
-			if got := formatPersonalZaloInternbotDraft(req, reply, handover); got != want {
+			if got := formatPersonalZaloInternbotDraft(req, reply, handover, ""); got != want {
 				t.Fatalf("handover=%v draft:\n%q\nwant\n%q", handover, got, want)
 			}
 		}
@@ -318,15 +318,15 @@ func TestPersonalZaloInternbotCustomFrame(t *testing.T) {
 	req := personalZaloChatbotRequest{ThreadType: "user", ThreadID: "456", SenderID: "456", SenderName: "An", Text: "giá?",
 		SentAt: time.Date(2026, 11, 28, 2, 5, 0, 0, time.UTC)}
 	frame := "[{gio}] {khach}: {tin_nhan}\n⚠️ {neu_can_nhan_vien}Gọi khách ngay\n> {phan_hoi}\n({nhom})"
-	if got := fillPersonalZaloInternbotDraft(frame, req, "Dạ 100k ạ.", false); got != "[09:05] An: giá?\n> Dạ 100k ạ.\n(Chat 1:1)" {
+	if got := fillPersonalZaloInternbotDraft(frame, req, "Dạ 100k ạ.", false, ""); got != "[09:05] An: giá?\n> Dạ 100k ạ.\n(Chat 1:1)" {
 		t.Fatalf("draft = %q", got)
 	}
-	if got := fillPersonalZaloInternbotDraft(frame, req, "Nhờ nhân viên.", true); got != "[09:05] An: giá?\n⚠️ Gọi khách ngay\n> Nhờ nhân viên.\n(Chat 1:1)" {
+	if got := fillPersonalZaloInternbotDraft(frame, req, "Nhờ nhân viên.", true, ""); got != "[09:05] An: giá?\n⚠️ Gọi khách ngay\n> Nhờ nhân viên.\n(Chat 1:1)" {
 		t.Fatalf("handover draft = %q", got)
 	}
 	// A reply placed mid-frame, or twice, still fits the Zalo limit and the
 	// text after it survives.
-	got := fillPersonalZaloInternbotDraft("{phan_hoi}\n---\n{phan_hoi}\nHết", req, strings.Repeat("🛡", 2000), false)
+	got := fillPersonalZaloInternbotDraft("{phan_hoi}\n---\n{phan_hoi}\nHết", req, strings.Repeat("🛡", 2000), false, "")
 	if personalZaloTextBoundary(got, personalZaloTextLimit) != len(got) || !strings.HasSuffix(got, "…\nHết") {
 		t.Fatalf("long draft does not fit or lost its ending: %d bytes, ends %q", len(got), got[len(got)-12:])
 	}

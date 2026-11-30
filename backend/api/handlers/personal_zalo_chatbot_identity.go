@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
 )
 
@@ -37,6 +38,20 @@ type personalZaloERPIdentity struct {
 	AgentType string
 	Customer  models.ZaloCustomer
 	ID        string
+	// CRMGroupID is set when the turn is scoped to the CRM group linked to
+	// a personal Zalo group chat (Internbot): ERP permissions then come from
+	// that group's mã KH, not from the sender (see
+	// engine.ResolvePersonalZaloGroupERPPermissions).
+	CRMGroupID string
+}
+
+// resolvePersonalZaloIdentityPermissions resolves the ERP permissions a
+// personal Zalo turn of identity runs with.
+func resolvePersonalZaloIdentityPermissions(ctx context.Context, req personalZaloChatbotRequest, identity personalZaloERPIdentity) (engine.GroupPermissionContext, error) {
+	if identity.CRMGroupID != "" {
+		return engine.ResolvePersonalZaloGroupERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, req.ThreadID, identity.CRMGroupID)
+	}
+	return engine.ResolvePersonalZaloERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, identity.AgentType, identity.Customer)
 }
 
 func personalZaloIdentityAccountMatches(channel models.Channel, req personalZaloChatbotRequest) bool {

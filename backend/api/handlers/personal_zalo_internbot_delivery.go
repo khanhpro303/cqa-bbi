@@ -28,15 +28,16 @@ type personalZaloInternbotDelivery struct {
 
 type personalZaloInternbotClaims struct {
 	jwt.RegisteredClaims
-	GroupID     string `json:"group_id"`
-	Version     string `json:"version"`
-	IdentityID  string `json:"identity,omitempty"`
-	Permissions string `json:"permissions,omitempty"`
-	Credential  string `json:"credential,omitempty"`
-	Part        string `json:"part"`
-	Digest      string `json:"hash"`
-	ImageID     string `json:"image_id,omitempty"`
-	Product     bool   `json:"product,omitempty"`
+	GroupID           string `json:"group_id"`
+	Version           string `json:"version"`
+	IdentityID        string `json:"identity,omitempty"`
+	Permissions       string `json:"permissions,omitempty"`
+	Credential        string `json:"credential,omitempty"`
+	ComplaintCustomer string `json:"complaint_customer,omitempty"`
+	Part              string `json:"part"`
+	Digest            string `json:"hash"`
+	ImageID           string `json:"image_id,omitempty"`
+	Product           bool   `json:"product,omitempty"`
 }
 
 func personalZaloInternbotSigningKey(key string) []byte {
@@ -62,6 +63,9 @@ func buildPersonalZaloInternbotDelivery(key string, req personalZaloChatbotReque
 		},
 		GroupID: mode.SupervisorGroupID, Version: mode.Version, IdentityID: identity.ID,
 		Part: "text", Digest: personalZaloIdentityDigest(text),
+	}
+	if grant.complaintCRMCode != "" {
+		claims.ComplaintCustomer = personalZaloIdentityDigest(grant.complaintCRMCode)
 	}
 	if grant.turnID != "" {
 		claims.Permissions = grant.grantHash
@@ -172,13 +176,22 @@ func authorizePersonalZaloInternbotContent(ctx context.Context, channel models.C
 	}
 
 	var permissions *engine.GroupPermissionContext
+	if claims.ComplaintCustomer != "" {
+		if identity.CRMGroupID == "" {
+			return false, nil
+		}
+		current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+		if err != nil || current.CustomerCode == "" || personalZaloIdentityDigest(current.CustomerCode) != claims.ComplaintCustomer {
+			return false, err
+		}
+	}
 	if claims.Permissions != "" {
 		credential := strings.TrimSpace(settings["ai_agent_erp_token_public"].ValuePlain)
 		if identity.AgentType != "public" || !erpActiveForRole(settings, identity.AgentType) ||
 			credential == "" || personalZaloIdentityDigest(credential) != claims.Credential {
 			return false, nil
 		}
-		current, err := engine.ResolvePersonalZaloERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, identity.AgentType, identity.Customer)
+		current, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
 		if err != nil || personalZaloPermissionsHash(current) != claims.Permissions {
 			return false, err
 		}

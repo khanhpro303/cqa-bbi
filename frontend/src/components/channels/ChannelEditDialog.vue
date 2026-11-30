@@ -18,9 +18,9 @@
           <v-tab v-if="isZaloChatbotChannel" :id="dialogId + '-complaints-tab'" value="complaints" :aria-controls="dialogId + '-complaints'">{{ $t('complaint_settings_tab') }}</v-tab>
         </v-tabs>
 
-        <div style="max-height: 60vh; overflow-y: auto;" class="px-1">
+        <div class="edit-dialog-scroll">
           <v-window v-model="editTab">
-            <v-window-item :id="dialogId + '-general'" value="general" role="tabpanel" :aria-labelledby="dialogId + '-general-tab'" class="pt-3">
+            <v-window-item :id="dialogId + '-general'" value="general" role="tabpanel" :aria-labelledby="dialogId + '-general-tab'" class="px-1 pt-3 pb-1">
               <v-text-field v-model="editForm.name" :label="$t('channel_name')" class="mb-3" />
               <v-switch v-model="editForm.is_active" :label="$t('active')" color="primary" density="compact" class="mb-3" />
               <template v-if="editChannelType === 'personal_zalo_import'">
@@ -45,7 +45,7 @@
                   <v-alert v-else type="info" variant="tonal" density="compact" class="mb-3">
                     {{ $t('personal_zalo_internbot_save_mode_first') }}
                   </v-alert>
-                  <PersonalZaloInternbotCapabilities :key="`caps-${editChannelId}`" :tenant-id="tenantId" :channel-id="initialChannel.id" class="mt-3" />
+                  <PersonalZaloInternbotCapabilities :key="`caps-${editChannelId}`" :tenant-id="tenantId" :channel-id="initialChannel.id" class="mt-3 mb-5" />
                 </template>
               </template>
               <v-select
@@ -96,7 +96,7 @@
               />
             </v-window-item>
 
-            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-chatbot'" value="chatbot" role="tabpanel" :aria-labelledby="dialogId + '-chatbot-tab'" class="pt-3">
+            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-chatbot'" value="chatbot" role="tabpanel" :aria-labelledby="dialogId + '-chatbot-tab'" class="px-1 pt-3 pb-1">
               <div class="text-subtitle-2 mb-2">{{ $t('session_config') }}</div>
               <v-alert v-if="editChannelType === 'personal_zalo_import'" type="info" variant="tonal" density="compact" class="mb-3">
                 {{ $t('personal_zalo_session_hint') }}
@@ -130,7 +130,7 @@
                 {{ $t('langflow_legacy_override_notice') }}
               </v-alert>
             </v-window-item>
-            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-groups'" value="groups" role="tabpanel" :aria-labelledby="dialogId + '-groups-tab'" class="pt-3">
+            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-groups'" value="groups" role="tabpanel" :aria-labelledby="dialogId + '-groups-tab'" class="px-1 pt-3 pb-1">
               <ZaloGroupSettings
                 v-if="open && initialChannel?.channel_type === 'zalo_oa'"
                 :key="editChannelId"
@@ -145,7 +145,7 @@
                 :tenant-id="tenantId"
               />
             </v-window-item>
-            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-complaints'" value="complaints" role="tabpanel" :aria-labelledby="dialogId + '-complaints-tab'" class="pt-3">
+            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-complaints'" value="complaints" role="tabpanel" :aria-labelledby="dialogId + '-complaints-tab'" class="px-1 pt-3 pb-1">
               <ComplaintCaseSettings
                 v-if="open && initialChannel && (initialChannel.channel_type === 'zalo_oa' || initialChannel.channel_type === 'personal_zalo_import')"
                 :key="editChannelId"
@@ -453,3 +453,11 @@ async function saveEdit() {
   }
 }
 </script>
+
+<style scoped>
+.edit-dialog-scroll {
+  max-height: 60vh;
+  overflow-y: auto;
+  padding: 2px 10px 8px 4px;
+}
+</style>

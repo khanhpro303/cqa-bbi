@@ -88,8 +88,11 @@ func handleComplaintTool(ctx context.Context, tenantID, agentType, permissionTok
 		return result(gin.H{"error": "invalid_arguments", "message": "Tham số không hợp lệ."}, true)
 	}
 	report, refusal := complaintReport(ctx, permissions, args)
+	if refusal == "" && permissions.Simulate {
+		return result(simulateComplaint(ctx, permissions, report))
+	}
 	if refusal != "" {
-		if permissions.PersonalZalo && permissions.ZaloGroupID == "" && permissions.AgentType == "private" &&
+		if !permissions.Simulate && permissions.PersonalZalo && permissions.ZaloGroupID == "" && permissions.AgentType == "private" &&
 			permissions.Complaints && permissions.ComplaintTurnID != "" && db.RedisClient != nil {
 			_ = db.RedisClient.Set(ctx, personalZaloComplaintRefusalKey(permissions.ComplaintTurnID), refusal, time.Minute).Err()
 		}
@@ -149,6 +152,14 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		}
 		r.TurnID, r.Retry = p.ComplaintTurnID, true
 	}
+	if p.Simulate && p.ComplaintCRMGroupID != "" {
+		current, err := engine.ResolvePersonalZaloGroupERPPermissions(ctx, p.TenantID, p.ChannelID, p.ZaloUserID, p.ZaloGroupID, p.ComplaintCRMGroupID)
+		if err != nil || current.CustomerCode == "" || current.CustomerCode != p.ComplaintCustomerCode {
+			return customercases.Report{}, "Liên kết khách hàng của nhóm đã thay đổi."
+		}
+		r.CustomerCode, r.SubjectOnly, r.MatchCustomerOnly = current.CustomerCode, false, true
+		r.SubjectType, r.SubjectID = "group", p.ZaloGroupID
+	}
 	if personalDirectStaff && (p.ComplaintCustomerCode == "" || p.ComplaintStaffID == "" || db.DB == nil) {
 		return customercases.Report{}, personalZaloComplaintNeedCode
 	}
@@ -167,7 +178,16 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 			meta, _ := decodeMetadataObject(ch.Metadata)
 			scope, _ := meta["sync_scope"].(string)
 			groups, _ := meta["personal_zalo_group_reply_enabled"].(bool)
-			if ch.ChannelType != "personal_zalo_import" || !ch.IsActive || !ch.PersonalZaloAutoReplyEnabled ||
+			if p.Simulate {
+				// Internbot drafts: the channel's own Internbot switch, not
+				// the auto-reply and group-reply settings, decides.
+				if ch.ChannelType != "personal_zalo_import" || !ch.IsActive || ch.PersonalZaloAutoReplyEnabled {
+					return customercases.Report{}, complaintsOffMessage
+				}
+				if mode, err := decodePersonalZaloInternbotConfig(ch.Metadata); err != nil || mode.Mode != "internbot" || !mode.Enabled {
+					return customercases.Report{}, complaintsOffMessage
+				}
+			} else if ch.ChannelType != "personal_zalo_import" || !ch.IsActive || !ch.PersonalZaloAutoReplyEnabled ||
 				(p.ZaloGroupID == "" && scope == "group") || (p.ZaloGroupID != "" && (!groups || scope == "direct")) {
 				return customercases.Report{}, complaintsOffMessage
 			}
