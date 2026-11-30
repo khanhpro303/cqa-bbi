@@ -20,6 +20,8 @@ import (
 )
 
 const (
+	personalZaloReviewRosterOnEnableKey = "chatbot_review_roster_on_enable"
+
 	personalZaloPending  = "pending"
 	personalZaloApproved = "approved"
 	personalZaloRejected = "rejected"
@@ -302,6 +304,7 @@ func personalZaloRosterChanges(channelID string, snapshot personalZaloRosterSnap
 
 func updatePersonalZaloAutoReply(ctx context.Context, previous models.Channel, updates map[string]interface{}, patch personalZaloInternbotPatch) (bool, error) {
 	enable, _ := updates["personal_zalo_auto_reply_enabled"].(bool)
+	enablingChatbot := enable && !previous.PersonalZaloAutoReplyEnabled
 	active := previous.IsActive
 	if nextActive, exists := updates["is_active"].(bool); exists {
 		active = nextActive
@@ -320,7 +323,7 @@ func updatePersonalZaloAutoReply(ctx context.Context, previous models.Channel, u
 	verifyInternbot := next.SupervisorGroupID != "" &&
 		(next.SupervisorGroupID != current.SupervisorGroupID || (next.Enabled && next.Version != current.Version))
 	var baseline personalZaloRosterSnapshot
-	if (enable && !previous.PersonalZaloAutoReplyEnabled) || verifyInternbot {
+	if enablingChatbot || verifyInternbot {
 		baseline, err = loadFreshPersonalZaloRoster(ctx, previous)
 		if err != nil {
 			return false, err
@@ -356,7 +359,9 @@ func updatePersonalZaloAutoReply(ctx context.Context, previous models.Channel, u
 				next.SupervisorAccountID = channel.ExternalID
 			}
 		}
-		if patch.present() || next.Version != current.Version {
+		botConfigChanged := patch.present() || next.Version != current.Version
+		var reviewRoster bool
+		if botConfigChanged || enablingChatbot {
 			raw := channel.Metadata
 			if merged, ok := updates["metadata"].(string); ok {
 				raw = merged
@@ -365,16 +370,36 @@ func updatePersonalZaloAutoReply(ctx context.Context, previous models.Channel, u
 			if err != nil {
 				return err
 			}
-			writePersonalZaloInternbotConfig(metadata, next)
-			encoded, _ := json.Marshal(metadata)
-			updates["metadata"] = string(encoded)
+			if botConfigChanged {
+				writePersonalZaloInternbotConfig(metadata, next)
+			}
+			// Changing modes and enabling Chatbot are separate requests.
+			if current.Mode == personalZaloInternbotMode && next.Mode == personalZaloChatbotMode {
+				metadata[personalZaloReviewRosterOnEnableKey] = true
+			}
+			reviewRoster, _ = metadata[personalZaloReviewRosterOnEnableKey].(bool)
+			if enablingChatbot && reviewRoster {
+				delete(metadata, personalZaloReviewRosterOnEnableKey)
+			}
+			if botConfigChanged || (enablingChatbot && reviewRoster) {
+				encoded, _ := json.Marshal(metadata)
+				updates["metadata"] = string(encoded)
+			}
 		}
-		if enable && !channel.PersonalZaloAutoReplyEnabled {
+		if enablingChatbot {
 			if channel.ExternalID != "" && channel.ExternalID != baseline.AccountExternalID {
 				return errPersonalZaloRosterConflict
 			}
 			updates["external_id"] = baseline.AccountExternalID
-			changed, err = reconcilePersonalZaloRoster(tx, channel.ID, baseline, true)
+			var previousRosterCount int64
+			if reviewRoster {
+				if err := tx.Model(&models.PersonalZaloRosterState{}).
+					Where("channel_id = ? AND account_external_id = ?", channel.ID, baseline.AccountExternalID).
+					Count(&previousRosterCount).Error; err != nil {
+					return err
+				}
+			}
+			changed, err = reconcilePersonalZaloRoster(tx, channel.ID, baseline, previousRosterCount == 0)
 			if err != nil {
 				return err
 			}

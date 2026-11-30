@@ -66,7 +66,7 @@ func (patch personalZaloInternbotPatch) present() bool {
 
 func internbotPatchFromMetadata(metadata map[string]any) (personalZaloInternbotPatch, error) {
 	var patch personalZaloInternbotPatch
-	for _, key := range []string{"internbot_config_version", "internbot_activated_at", "internbot_supervisor_account_id"} {
+	for _, key := range []string{"internbot_config_version", "internbot_activated_at", "internbot_supervisor_account_id", personalZaloReviewRosterOnEnableKey} {
 		if _, exists := metadata[key]; exists {
 			return patch, errInvalidPersonalZaloInternbotSettings
 		}
