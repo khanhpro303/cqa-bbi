@@ -115,9 +115,10 @@
               {{ f.title }}<span v-if="f.count != null" class="ml-1 text-grey">({{ num(f.count) }})</span>
             </v-chip>
           </v-chip-group>
-          <v-spacer />
-          <v-text-field v-model="cycleQuery" density="compact" variant="outlined" hide-details clearable prepend-inner-icon="mdi-magnify" placeholder="Mã KH hoặc tên dòng" class="search-field" />
-          <v-btn v-if="cycleTableSort" size="small" variant="text" @click="cycleTableSort = null">Bỏ sắp xếp</v-btn>
+          <div class="results-actions">
+            <v-text-field v-model="cycleQuery" density="compact" variant="outlined" hide-details clearable prepend-inner-icon="mdi-magnify" placeholder="Mã KH hoặc tên dòng" class="search-field" />
+            <v-btn v-if="cycleTableSort" size="small" variant="text" class="text-medium-emphasis" @click="cycleTableSort = null">Bỏ sắp xếp</v-btn>
+          </div>
         </div>
         <p class="text-caption text-medium-emphasis mb-3">
           Ví dụ: khách nhập một dòng trung bình 14 ngày một lần, lần cuối cách đây 12 ngày, thì dòng đó "Sắp đến hạn"; quá 14 ngày là "Quá hạn".
@@ -125,7 +126,7 @@
         </p>
         <div class="results-table-panel">
           <table class="results-table rec-table cycle-table" role="table" aria-label="Khách cần nhắc nhập">
-            <RecommendationTableHeader :columns="cycleColumns" :sort="cycleTableSort" @sort="cycleTableSort = nextTableSort(cycleTableSort, $event)" />
+            <RecommendationTableHeader :columns="cycleColumns" :sort="cycleTableSort" :numeric-columns="['interval_days', 'orders', 'avg_qty']" @sort="cycleTableSort = nextTableSort(cycleTableSort, $event)" />
             <tbody role="rowgroup">
               <tr role="row" v-if="cyclesLoading"><td role="cell" colspan="8" class="text-grey table-empty-cell">Đang tải...</td></tr>
               <tr role="row" v-else-if="cyclesError"><td role="cell" colspan="8" class="text-error table-empty-cell">{{ cyclesError }}</td></tr>
@@ -154,9 +155,10 @@
       <div v-else-if="tab === 'cobuy'" class="pa-4">
         <div class="d-flex align-center flex-wrap ga-2 mb-2">
           <v-select v-model="cobuySort" :items="cobuySorts" label="Ưu tiên cặp" density="compact" variant="outlined" hide-details class="sort-select" />
-          <v-spacer />
-          <v-text-field v-model="cobuyQuery" density="compact" variant="outlined" hide-details clearable prepend-inner-icon="mdi-magnify" placeholder="Tên dòng" class="search-field" />
-          <v-btn v-if="cobuyTableSort" size="small" variant="text" @click="cobuyTableSort = null">Bỏ sắp xếp</v-btn>
+          <div class="results-actions">
+            <v-text-field v-model="cobuyQuery" density="compact" variant="outlined" hide-details clearable prepend-inner-icon="mdi-magnify" placeholder="Tên dòng" class="search-field" />
+            <v-btn v-if="cobuyTableSort" size="small" variant="text" class="text-medium-emphasis" @click="cobuyTableSort = null">Bỏ sắp xếp</v-btn>
+          </div>
         </div>
         <p class="text-caption text-medium-emphasis mb-3">
           Cách đọc: "Khi nhập A thì 70% cũng nhập B" nghĩa là cứ 10 lần khách nhập dòng A thì 7 lần họ nhập thêm dòng B trong cùng ngày.
@@ -164,7 +166,7 @@
         </p>
         <div class="results-table-panel">
           <table class="results-table rec-table cobuy-table" role="table" aria-label="Hàng hay mua kèm">
-            <RecommendationTableHeader :columns="cobuyColumns" :sort="cobuyTableSort" @sort="cobuyTableSort = nextTableSort(cobuyTableSort, $event)" />
+            <RecommendationTableHeader :columns="cobuyColumns" :sort="cobuyTableSort" :numeric-columns="['confidence', 'lift', 'pair_baskets', 'a_baskets', 'avg_qty_b']" @sort="cobuyTableSort = nextTableSort(cobuyTableSort, $event)" />
             <tbody role="rowgroup">
               <tr role="row" v-if="cobuyLoading"><td role="cell" colspan="7" class="text-grey table-empty-cell">Đang tải...</td></tr>
               <tr role="row" v-else-if="cobuyError"><td role="cell" colspan="7" class="text-error table-empty-cell">{{ cobuyError }}</td></tr>
@@ -186,7 +188,7 @@
       <div v-else class="pa-4">
         <div class="d-flex align-center justify-space-between flex-wrap ga-3 mb-3">
           <p class="text-caption text-medium-emphasis mb-0">Mặc định hiển thị lần chạy mới nhất trước.</p>
-          <v-btn v-if="historyTableSort" size="small" variant="text" @click="historyTableSort = null">Bỏ sắp xếp</v-btn>
+          <v-btn v-if="historyTableSort" size="small" variant="text" class="text-medium-emphasis" @click="historyTableSort = null">Bỏ sắp xếp</v-btn>
           <v-switch v-model="errorsOnly" label="Chỉ lần lỗi" color="error" density="compact" hide-details class="flex-grow-0" />
         </div>
         <div v-if="displayedRuns.length" class="results-table-panel">
@@ -658,12 +660,19 @@ onUnmounted(() => { disposed = true; clearTimeout(pollTimer); clearTimeout(cycle
 .results-card { container-type: inline-size; }
 .results-table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 14px; }
 .results-table :deep(th), .results-table td { vertical-align: middle; overflow-wrap: anywhere; }
-.results-table :deep(th) { font-size: 13px; font-weight: 600; background: rgba(var(--v-theme-on-surface), .04); }
+.results-table :deep(th) {
+  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgba(var(--v-theme-on-surface), .035);
+  color: rgba(var(--v-theme-on-surface), .75);
+  font-size: 12px;
+  font-weight: 600;
+}
 .results-table td { padding: 10px 8px; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .result-row:hover { background: rgba(var(--v-theme-on-surface), .035); }
 .results-table :deep(.v-chip) { max-width: 100%; height: auto; min-height: 24px; white-space: normal; }
 .tabular { font-variant-numeric: tabular-nums; }
-.search-field { flex: 0 0 260px; min-width: 0; max-width: 100%; }
+.results-actions { display: flex; align-items: center; gap: 8px; max-width: 100%; margin-inline-start: auto; }
+.search-field { flex: 1 1 260px; width: 260px; min-width: 0; max-width: 100%; }
 .sort-select { flex: 0 1 285px; min-width: 220px; max-width: 100%; }
 .error-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .empty-state { padding: 36px 16px; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px; text-align: center; }
@@ -684,7 +693,7 @@ onUnmounted(() => { disposed = true; clearTimeout(pollTimer); clearTimeout(cycle
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr));
   }
   .results-table :deep(thead > tr) { gap: 4px; margin-bottom: 12px; }
-  .results-table :deep(th) { display: block; border-radius: 4px; }
+  .results-table :deep(th) { display: block; border: 0; border-radius: 4px; }
   .result-row { margin-bottom: 8px; padding: 4px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 6px; }
   .results-table td { min-width: 0; border: 0; }
   .results-table td.text-right { text-align: left !important; }
@@ -700,6 +709,6 @@ onUnmounted(() => { disposed = true; clearTimeout(pollTimer); clearTimeout(cycle
   .history-result { grid-column: 1 / -1; }
 }
 @media (max-width: 960px) { .info-grid, .scorecards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; } }
-@media (max-width: 600px) { .search-field { flex: 1 1 100%; } .sort-select { flex: 1 1 100%; min-width: 0; } }
+@media (max-width: 600px) { .results-actions { width: 100%; } .sort-select { flex: 1 1 100%; min-width: 0; } }
 @media (max-width: 480px) { .job-header h1 { font-size: 20px !important; } .info-grid, .scorecards { gap: 12px; } .info-label { font-size: 12px; } }
 </style>
