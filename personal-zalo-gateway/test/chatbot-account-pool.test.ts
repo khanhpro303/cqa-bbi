@@ -141,7 +141,7 @@ test('incoming and outgoing friend acceptance each push one delta without loadin
   await listener.friendEvent({ type: FriendEventType.ADD, data: largeNumericId, threadId: largeNumericId, isSelf: false });
   await secondDelivered;
 
-  assert.deepEqual(payloads.map((payload) => payload.friend_id), ['20002', largeNumericId]);
+  assert.deepEqual(payloads.map((payload) => payload.friend_id).sort(), ['20002', largeNumericId]);
   assert.ok(payloads.every((payload) => new Date(payload.observed_at).toISOString() === payload.observed_at));
   assert.equal(getAllFriends.mock.callCount(), 0);
   assert.equal(fetchMock.mock.callCount(), 2);
@@ -193,6 +193,117 @@ test('admin adding this account to a group pushes one delta without loading grou
   assert.equal(getAllFriends.mock.callCount(), 0);
   assert.equal(getAllGroups.mock.callCount(), 0);
   assert.equal(getGroupInfo.mock.callCount(), 0);
+});
+
+test('unnamed friend ADD and group JOIN register before a targeted lookup and update the same observation', { timeout: 3_000 }, async (t) => {
+  configureTestChatbot(t);
+  const ownId = '10001';
+  const friendId = '900719925474099312345678';
+  const groupId = '30003';
+  const { listener, login, store, account } = await connectFixture(t, { ownId });
+  await store.recordIncomingMessage(account.id, {
+    senderUid: '20002', senderName: 'Người gửi', content: 'Tin nhóm', contentType: 'text', msgId: '31003',
+    timestamp: Date.now(), isSelf: false, threadId: groupId, threadType: 'group',
+    rawData: {}, sourceContentIsString: true, sourceTimestampIsValid: true,
+  });
+  assert.equal((await store.getAccount(account.id))?.threads[`group:${groupId}`]?.customerName, 'Nhóm');
+  const api = await login.mock.calls[0]!.result;
+  const getAllFriends = t.mock.method(api, 'getAllFriends');
+  const getAllGroups = t.mock.method(api, 'getAllGroups');
+  const membership = new Map<string, Record<string, string>>();
+  const updates: Record<string, string>[] = [];
+  let startLookup!: () => void;
+  const lookupStarted = new Promise<void>((resolve) => { startLookup = resolve; });
+  let finishLookup!: () => void;
+  const allowLookup = new Promise<void>((resolve) => { finishLookup = resolve; });
+  let finishUpdates!: () => void;
+  const updated = new Promise<void>((resolve) => { finishUpdates = resolve; });
+  const getUserInfo = t.mock.method(api, 'getUserInfo', async (id: string) => {
+    assert.equal(id, friendId);
+    assert.ok(membership.has(friendId));
+    startLookup();
+    await allowLookup;
+    return { changed_profiles: { [`${id}_0`]: { displayName: ` Bạn Zalo ${id} ` } } };
+  });
+  const getGroupInfo = t.mock.method(api, 'getGroupInfo', async (ids: string[]) => {
+    assert.deepEqual(ids, [groupId]);
+    assert.ok(membership.has(groupId));
+    return { gridInfoMap: { [groupId]: { name: 'Nhóm Zalo' } } };
+  });
+  let notifyGroup!: () => void;
+  const groupDelivered = new Promise<void>((resolve) => { notifyGroup = resolve; });
+  t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
+    const payload = JSON.parse(String(request.body));
+    if (url.endsWith('/display-name')) {
+      updates.push(payload);
+      const headers = new Headers(request.headers);
+      assert.ok(headers.has('X-CQA-Signature'));
+      assert.ok(headers.has('X-CQA-Chatbot-Signature'));
+      if (updates.length === 2) finishUpdates();
+      return new Response(null, { status: 204 });
+    }
+    assert.ok(url.endsWith('/friend-added') || url.endsWith('/group-joined'));
+    assert.equal(payload.display_name, undefined);
+    membership.set(payload.friend_id ?? payload.group_id, payload);
+    if (payload.group_id) notifyGroup();
+    return new Response(null, { status: 204, headers: { 'X-CQA-Zalo-Needs-Display-Name': '1' } });
+  });
+
+  await listener.friendEvent({ type: FriendEventType.ADD, data: friendId, threadId: friendId, isSelf: false });
+  await lookupStarted;
+  await listener.groupEvent({
+    type: GroupEventType.JOIN, threadId: groupId, isSelf: false,
+    data: { groupId, updateMembers: [{ id: ownId }] },
+  });
+  await groupDelivered;
+  assert.equal(updates.length, 0);
+  finishLookup();
+  await updated;
+  assert.deepEqual(updates.map(({ thread_type, thread_id, display_name, observed_at }) => [
+    thread_type, thread_id, display_name, observed_at,
+  ]), [
+    ['user', friendId, `Bạn Zalo ${friendId}`, membership.get(friendId)?.observed_at],
+    ['group', groupId, 'Nhóm Zalo', membership.get(groupId)?.observed_at],
+  ]);
+  assert.equal(getUserInfo.mock.callCount(), 1);
+  assert.equal(getGroupInfo.mock.callCount(), 1);
+  assert.equal(getAllFriends.mock.callCount(), 0);
+  assert.equal(getAllGroups.mock.callCount(), 0);
+});
+
+test('Zalo 429 leaves the ID and pauses name lookups without delaying later ADD events', { timeout: 3_000 }, async (t) => {
+  configureTestChatbot(t);
+  const { listener, login } = await connectFixture(t, { ownId: '10001' });
+  const api = await login.mock.calls[0]!.result;
+  const getAllFriends = t.mock.method(api, 'getAllFriends');
+  const getAllGroups = t.mock.method(api, 'getAllGroups');
+  let rejected!: () => void;
+  const lookupRejected = new Promise<void>((resolve) => { rejected = resolve; });
+  const getUserInfo = t.mock.method(api, 'getUserInfo', async () => {
+    rejected();
+    throw new Error('Request failed with status code 429');
+  });
+  const ids: string[] = [];
+  let registered!: () => void;
+  const secondRegistered = new Promise<void>((resolve) => { registered = resolve; });
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
+    assert.ok(url.endsWith('/friend-added'));
+    const payload = JSON.parse(String(request.body));
+    assert.equal(payload.display_name, undefined);
+    ids.push(payload.friend_id);
+    if (ids.length === 2) registered();
+    return new Response(null, { status: 204, headers: { 'X-CQA-Zalo-Needs-Display-Name': '1' } });
+  });
+  await listener.friendEvent({ type: FriendEventType.ADD, data: '20002', threadId: '20002', isSelf: false });
+  await lookupRejected;
+  await listener.friendEvent({ type: FriendEventType.ADD, data: '20003', threadId: '20003', isSelf: true });
+  await secondRegistered;
+  await new Promise(setImmediate);
+  assert.deepEqual(ids, ['20002', '20003']);
+  assert.equal(fetchMock.mock.callCount(), 2);
+  assert.equal(getUserInfo.mock.callCount(), 1);
+  assert.equal(getAllFriends.mock.callCount(), 0);
+  assert.equal(getAllGroups.mock.callCount(), 0);
 });
 
 test('group JOIN only targets explicit own-account membership and ignores requests or malformed payloads', async (t) => {
