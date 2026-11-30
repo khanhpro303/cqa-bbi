@@ -39,11 +39,18 @@ type Status struct {
 	Profiles   int       `json:"profiles"`
 	Lifecycles int       `json:"lifecycles"`
 	// Cycles, CobuyRules and Baskets are the sizes of layers 1.2 and 1.3.
-	Cycles         int    `json:"cycles"`
-	CobuyRules     int    `json:"cobuy_rules"`
-	Baskets        int    `json:"baskets"`
-	SkippedBaskets int    `json:"skipped_baskets,omitempty"`
-	HistorySince   string `json:"history_since"`
+	Cycles         int `json:"cycles"`
+	CobuyRules     int `json:"cobuy_rules"`
+	Baskets        int `json:"baskets"`
+	SkippedBaskets int `json:"skipped_baskets,omitempty"`
+	// Customers bought in the history window; DueCustomers have at least
+	// one line due soon or overdue (the reminder list), over DueCycles
+	// lines, OverdueCycles of them already overdue.
+	Customers     int    `json:"customers"`
+	DueCustomers  int    `json:"due_customers"`
+	DueCycles     int    `json:"due_cycles"`
+	OverdueCycles int    `json:"overdue_cycles"`
+	HistorySince  string `json:"history_since"`
 	// SalesTenant is the sales-warehouse tenant_code the history came
 	// from, "" when the tenant is not linked.
 	SalesTenant string `json:"sales_tenant,omitempty"`
@@ -178,22 +185,6 @@ func (rn *Runner) Refresh(ctx context.Context, tenantID string) (Status, error) 
 	return rn.refresh(ctx, tenantID, hold)
 }
 
-// Start takes the locks now and refreshes in the background; ErrRunning
-// when a refresh is already under way here or on another server.
-func (rn *Runner) Start(tenantID string) error {
-	lockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	hold, err := rn.begin(lockCtx, tenantID)
-	if err != nil {
-		return err
-	}
-	go func() {
-		defer hold.release()
-		_, _ = rn.refresh(context.Background(), tenantID, hold)
-	}()
-	return nil
-}
-
 func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHold) (Status, error) {
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
@@ -318,7 +309,11 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 		if p.Dims > 0 {
 			st.Profiles++
 		}
+		if p.Orders > 0 {
+			st.Customers++
+		}
 	}
+	st.DueCustomers, st.DueCycles, st.OverdueCycles = dueCounts(built.Cycles)
 	st.Cycles, st.CobuyRules, st.Baskets, st.SkippedBaskets = len(built.Cycles), len(built.Cobuy), built.Baskets, built.SkippedBaskets
 	if built.SkippedBaskets > 0 {
 		st.Warnings = append(st.Warnings, fmt.Sprintf("Bỏ qua %d ngày nhập có hơn %d dòng khi tính ma trận mua kèm (đơn gom hàng).", built.SkippedBaskets, s.CobuyMaxBasketLines))
@@ -347,16 +342,97 @@ func dropStaged(tenantID, runID string) {
 	purgeModels(ctx, db.DB, tenantID, "run_id = ?", runID)
 }
 
-// Run is the Jobs page entry point.
+// dueCounts counts the reminder list: customers with a line due soon or
+// overdue, those lines, and the overdue ones among them.
+func dueCounts(cycles []models.CustomerRepurchase) (customers, due, overdue int) {
+	seen := map[string]bool{}
+	for _, c := range cycles {
+		if c.Status != CycleDueSoon && c.Status != CycleOverdue {
+			continue
+		}
+		due++
+		if c.Status == CycleOverdue {
+			overdue++
+		}
+		if !seen[c.CustomerCode] {
+			seen[c.CustomerCode] = true
+			customers++
+		}
+	}
+	return customers, due, overdue
+}
+
+// Run is the scheduler's entry point: it records the refresh as a job run.
 func (rn *Runner) Run(ctx context.Context, job models.Job) (*models.JobRun, error) {
+	hold, err := rn.begin(ctx, job.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer hold.release()
+	run, err := rn.newRun(job)
+	if err != nil {
+		return nil, err
+	}
+	st, err := rn.refresh(ctx, job.TenantID, hold)
+	return rn.finishRun(job, run, st, err)
+}
+
+// StartJob takes the locks now, records a job run and refreshes in the
+// background ("Chạy ngay"); ErrRunning when a refresh is already under way
+// here or on another server, and then no run is recorded.
+func (rn *Runner) StartJob(job models.Job) error {
+	lockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	hold, err := rn.begin(lockCtx, job.TenantID)
+	if err != nil {
+		return err
+	}
+	run, err := rn.newRun(job)
+	if err != nil {
+		hold.release()
+		return err
+	}
+	go func() {
+		defer hold.release()
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("[recommend] refresh tenant=%s panicked: %v", job.TenantID, r)
+				_, _ = rn.finishRun(job, run, Status{}, fmt.Errorf("lỗi không mong muốn: %v", r))
+			}
+		}()
+		st, err := rn.refresh(context.Background(), job.TenantID, hold)
+		_, _ = rn.finishRun(job, run, st, err)
+	}()
+	return nil
+}
+
+func (rn *Runner) newRun(job models.Job) (*models.JobRun, error) {
 	now := rn.Now()
 	run := models.JobRun{ID: pkg.NewUUID(), JobID: job.ID, TenantID: job.TenantID, StartedAt: now, Status: "running", Summary: "{}", CreatedAt: now}
 	if err := db.DB.Create(&run).Error; err != nil {
 		return nil, fmt.Errorf("failed to create job run: %w", err)
 	}
-	st, err := rn.Refresh(ctx, job.TenantID)
+	return &run, nil
+}
+
+// RunSummary is a refresh's JobRun.Summary: the job dashboard charts these
+// numbers across runs. The conversations_* keys keep the Jobs list columns
+// filled.
+func RunSummary(msg string, st Status) map[string]interface{} {
+	return map[string]interface{}{
+		"message": msg, "warnings": st.Warnings,
+		"sku_vectors": st.SKUVectors, "purchases": st.Purchases, "customers": st.Customers, "profiles": st.Profiles,
+		"cycles": st.Cycles, "due_customers": st.DueCustomers, "due_cycles": st.DueCycles, "overdue_cycles": st.OverdueCycles,
+		"cobuy_rules": st.CobuyRules, "baskets": st.Baskets, "skipped_baskets": st.SkippedBaskets,
+		"history_since": st.HistorySince, "sales_tenant": st.SalesTenant,
+		"conversations_found": st.Purchases, "conversations_analyzed": st.Profiles, "conversations_passed": st.Profiles,
+	}
+}
+
+func (rn *Runner) finishRun(job models.Job, run *models.JobRun, st Status, err error) (*models.JobRun, error) {
 	status := "success"
-	msg := fmt.Sprintf("Gợi ý sản phẩm: %d vector SKU, %d dòng lịch sử, %d khách có vector khẩu vị, %d chu kỳ nhập, %d luật mua kèm", st.SKUVectors, st.Purchases, st.Profiles, st.Cycles, st.CobuyRules)
+	msg := fmt.Sprintf("Gợi ý sản phẩm: %d khách cần nhắc nhập (%d dòng), %d chu kỳ nhập, %d luật mua kèm, %d khách có vector khẩu vị, %d dòng lịch sử",
+		st.DueCustomers, st.DueCycles, st.Cycles, st.CobuyRules, st.Profiles, st.Purchases)
 	updates := map[string]interface{}{}
 	if err != nil {
 		status = "error"
@@ -364,17 +440,14 @@ func (rn *Runner) Run(ctx context.Context, job models.Job) (*models.JobRun, erro
 		updates["error_message"] = err.Error()
 		run.ErrorMessage = err.Error()
 	}
-	summary, _ := json.Marshal(map[string]interface{}{
-		"message": msg, "warnings": st.Warnings,
-		"conversations_found": st.Purchases, "conversations_analyzed": st.Profiles, "conversations_passed": st.Profiles,
-	})
+	summary, _ := json.Marshal(RunSummary(msg, st))
 	finished := rn.Now()
 	updates["status"], updates["finished_at"], updates["summary"] = status, &finished, string(summary)
-	db.DB.Model(&run).Updates(updates)
+	db.DB.Model(run).Updates(updates)
 	run.Status, run.FinishedAt, run.Summary = status, &finished, string(summary)
 	db.DB.Model(&models.Job{}).Where("id = ?", job.ID).Updates(map[string]interface{}{"last_run_at": &finished, "last_run_status": status, "updated_at": finished})
 	db.LogActivity(job.TenantID, "", "system", "job.run.completed", "job", job.ID, fmt.Sprintf("Job '%s': %s", job.Name, msg), "", "")
-	return &run, err
+	return run, err
 }
 
 func saveStatus(gdb *gorm.DB, tenantID string, st Status) {
@@ -404,6 +477,9 @@ type Counts struct {
 	Profiles    int64 `json:"profiles"`
 	Cycles      int64 `json:"cycles"`
 	CobuyRules  int64 `json:"cobuy_rules"`
+	// DueCustomers have a line due soon or overdue, over DueCycles lines.
+	DueCustomers int64 `json:"due_customers"`
+	DueCycles    int64 `json:"due_cycles"`
 }
 
 // LoadCounts reads how much data the recommender has.
@@ -420,6 +496,9 @@ func LoadCounts(ctx context.Context, tenantID string) Counts {
 	db.DB.WithContext(ctx).Model(&models.CustomerTasteProfile{}).Where("tenant_id = ? AND dims > 0", tenantID).Count(&c.Profiles)
 	db.DB.WithContext(ctx).Model(&models.CustomerRepurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.Cycles)
 	db.DB.WithContext(ctx).Model(&models.RecCobuy{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.CobuyRules)
+	due := db.DB.WithContext(ctx).Model(&models.CustomerRepurchase{}).Where("tenant_id = ? AND run_id = ? AND status IN ?", tenantID, run, []string{CycleDueSoon, CycleOverdue})
+	due.Session(&gorm.Session{}).Count(&c.DueCycles)
+	due.Session(&gorm.Session{}).Distinct("customer_code").Count(&c.DueCustomers)
 	if cat, err := LoadCatalog(ctx, tenantID, LoadSettings(tenantID).ExcludedGroups); err == nil {
 		c.Lines, c.VectorLines = len(cat.Lines), cat.VectorLines()
 	}

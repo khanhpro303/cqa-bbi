@@ -22,6 +22,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/opsreport"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -375,6 +376,10 @@ func TestRunJob(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy chạy từ mục Báo cáo vận hành của công việc này."})
 		return
 	}
+	if job.JobType == recommend.JobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy chạy từ mục Gợi ý sản phẩm của công việc này."})
+		return
+	}
 
 	// Run in background (async) — AI calls can take 30-120s and SDK may not respect context timeout
 	go func() {
@@ -413,6 +418,15 @@ func TriggerJob(c *gin.Context) {
 	}
 	if job.JobType == opsreport.JobType {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy chạy từ mục Báo cáo vận hành của công việc này."})
+		return
+	}
+
+	if job.JobType == recommend.JobType {
+		if !middleware.HasTenantPermission(c, "ai_agents", "w") {
+			c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
+			return
+		}
+		startRecommendJob(c, job)
 		return
 	}
 

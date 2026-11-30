@@ -110,14 +110,68 @@ func GetRecommendStatus(c *gin.Context) {
 	})
 }
 
-// RefreshRecommendations starts layer 1 now, in the background.
-func RefreshRecommendations(c *gin.Context) {
+// recommendJobTemplate is the tenant's refresh job as the page creates it.
+func recommendJobTemplate(tenantID, cronExpr string, enabled bool) models.Job {
+	now := time.Now()
+	return models.Job{
+		ID: recommendJobID(tenantID), TenantID: tenantID, Name: "Gợi ý sản phẩm: làm mới hằng đêm", JobType: recommend.JobType,
+		Description: "Mỗi lần chạy đọc lại lịch sử nhập hàng của khách để tính: khách nào sắp đến hạn nhập lại, " +
+			"hàng nào hay được mua kèm nhau, khẩu vị của từng khách. Bot dùng kết quả của lần chạy gần nhất khi gợi ý sản phẩm.",
+		InputChannelIDs: "[]", RulesConfig: "[]", Outputs: "[]", OutputSchedule: "instant",
+		ScheduleType: "cron", ScheduleCron: cronExpr, IsActive: enabled, NotifyOnError: false,
+		CreatedAt: now, UpdatedAt: now,
+	}
+}
+
+// ensureRecommendJob returns the tenant's refresh job, creating the page's
+// own job (schedule off) when there is none.
+func ensureRecommendJob(tenantID string) (models.Job, error) {
+	var job models.Job
+	err := db.DB.Where("tenant_id = ? AND job_type = ?", tenantID, recommend.JobType).
+		Order(clause.Expr{SQL: "id = ? DESC", Vars: []interface{}{recommendJobID(tenantID)}}).First(&job).Error
+	if err == nil {
+		return job, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return job, err
+	}
+	job = recommendJobTemplate(tenantID, defaultRecommendCron, false)
+	// Insert and clear the GORM bool defaults before a scheduler can see
+	// the job. An existing row, including a concurrently scheduled one, wins.
+	err = db.DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&job)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 1 {
+			if err := tx.Model(&models.Job{}).Where("id = ?", job.ID).Updates(map[string]interface{}{"is_active": false, "notify_on_error": false}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Where("id = ? AND tenant_id = ?", job.ID, tenantID).First(&job).Error
+	})
+	return job, err
+}
+
+// EnsureRecommendJob returns the id of the tenant's refresh job (the job
+// dashboard), creating it with the schedule off when missing.
+func EnsureRecommendJob(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
+	job, err := ensureRecommendJob(tenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "save_failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"job_id": job.ID})
+}
+
+// startRecommendJob starts a recorded refresh of the job now.
+func startRecommendJob(c *gin.Context, job models.Job) {
 	if recommendRunner == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "unavailable"})
 		return
 	}
-	if err := recommendRunner.Start(tenantID); err != nil {
+	if err := recommendRunner.StartJob(job); err != nil {
 		if errors.Is(err, recommend.ErrRunning) {
 			c.JSON(http.StatusConflict, gin.H{"error": "running", "message": "Đang có một lần làm mới chạy, chờ xong rồi thử lại."})
 			return
@@ -125,8 +179,20 @@ func RefreshRecommendations(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "refresh_failed", "message": err.Error()})
 		return
 	}
-	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "recommend.refresh", "job", recommend.JobType, "Làm mới dữ liệu gợi ý sản phẩm", "", c.ClientIP())
-	c.JSON(http.StatusAccepted, gin.H{"started": true})
+	db.LogActivity(job.TenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "recommend.refresh", "job", job.ID, "Làm mới dữ liệu gợi ý sản phẩm", "", c.ClientIP())
+	c.JSON(http.StatusAccepted, gin.H{"started": true, "job_id": job.ID})
+}
+
+// RefreshRecommendations starts layer 1 now, in the background, recorded as
+// a run of the tenant's refresh job.
+func RefreshRecommendations(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
+	job, err := ensureRecommendJob(tenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "refresh_failed"})
+		return
+	}
+	startRecommendJob(c, job)
 }
 
 // ListRecommendCustomers lists customers with a taste profile for the test
@@ -208,6 +274,7 @@ func SaveRecommendSchedule(c *gin.Context) {
 	var req struct {
 		Enabled bool   `json:"enabled"`
 		Cron    string `json:"cron"`
+		JobID   string `json:"job_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_body"})
@@ -221,29 +288,29 @@ func SaveRecommendSchedule(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_cron", "message": "Lịch chạy cần đúng 5 trường cron, ví dụ 30 1 * * *."})
 		return
 	}
-	now := time.Now()
-	// One job per tenant under a fixed id, so two saves at once cannot make
-	// two jobs.
-	job := models.Job{
-		ID: recommendJobID(tenantID), TenantID: tenantID, Name: "Gợi ý sản phẩm: làm mới hằng đêm", JobType: recommend.JobType,
-		Description:     "Đồng bộ vector sản phẩm, lịch sử nhập hàng 24 tháng và vector khẩu vị của từng khách.",
-		InputChannelIDs: "[]", RulesConfig: "[]", Outputs: "[]", OutputSchedule: "instant",
-		ScheduleType: "cron", ScheduleCron: expr, IsActive: req.Enabled, NotifyOnError: false,
-		CreatedAt: now, UpdatedAt: now,
+	var job models.Job
+	var err error
+	if req.JobID == "" {
+		job, err = ensureRecommendJob(tenantID)
+	} else {
+		err = db.DB.Where("id = ? AND tenant_id = ? AND job_type = ?", req.JobID, tenantID, recommend.JobType).First(&job).Error
 	}
-	err := db.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"schedule_type", "schedule_cron", "updated_at"}),
-		}).Create(&job).Error; err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "job_not_found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "save_failed"})
+		return
+	}
+	err = db.DB.Transaction(func(tx *gorm.DB) error {
+		// Keep the same job ID and run history when changing its schedule.
+		if err := tx.Model(&job).Updates(map[string]interface{}{
+			"schedule_type": "cron", "schedule_cron": expr, "is_active": req.Enabled,
+		}).Error; err != nil {
 			return err
 		}
-		// GORM skips a false bool that has a column default on insert.
-		if err := tx.Model(&models.Job{}).Where("id = ?", job.ID).Update("is_active", req.Enabled).Error; err != nil {
-			return err
-		}
-		// Any other job of this type (made on the Jobs page) would run the
-		// same refresh again.
+		// Any other recommendation job for this tenant should remain off.
 		return tx.Model(&models.Job{}).Where("tenant_id = ? AND job_type = ? AND id <> ?", tenantID, recommend.JobType, job.ID).
 			Update("is_active", false).Error
 	})

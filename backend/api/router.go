@@ -433,6 +433,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.PUT("/recommendations/sales-source", middleware.RequireRole("owner"), handlers.SaveRecommendSalesSource)
 			tenant.PUT("/recommendations/schedule", middleware.RequirePermission("ai_agents", "w"), handlers.SaveRecommendSchedule)
 			tenant.POST("/recommendations/refresh", middleware.RequirePermission("ai_agents", "w"), middleware.RateLimit(4), handlers.RefreshRecommendations)
+			tenant.POST("/recommendations/job", middleware.RequirePermission("ai_agents", "w"), middleware.RequirePermission("jobs", "r"), handlers.EnsureRecommendJob)
 			tenant.GET("/recommendations/customers", middleware.RequireRole("owner", "admin"), middleware.RequirePermission("ai_agents", "r"), middleware.RequirePermission("orders", "r"), handlers.ListRecommendCustomers)
 			tenant.GET("/recommendations/cycles", middleware.RequireRole("owner", "admin"), middleware.RequirePermission("ai_agents", "r"), middleware.RequirePermission("orders", "r"), handlers.ListRepurchaseCycles)
 			tenant.GET("/recommendations/cobuy", middleware.RequireRole("owner", "admin"), middleware.RequirePermission("ai_agents", "r"), handlers.ListCobuyRules)
