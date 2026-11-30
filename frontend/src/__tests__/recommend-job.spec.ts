@@ -272,7 +272,7 @@ describe('RecommendationJob tables formatting and layout', () => {
     created_at: '2026-11-29T00:00:00Z',
   }
 
-  it('formats cycles table on single lines without redundant customer code prefix or jagged decimals', async () => {
+  it('formats the cycle data and sorts by name, number of purchase days, and date', async () => {
     mocks.get.mockImplementation(async (url: string) => {
       if (url.endsWith('/recommendations/settings')) return { data: structuredClone(sampleSettings) }
       if (url.endsWith('/recommendations/status')) return { data: structuredClone(sampleStatus) }
@@ -343,6 +343,37 @@ describe('RecommendationJob tables formatting and layout', () => {
     expect(r2[4]!.attributes('title')).toBe('0,25')
     expect(r2[5]!.text()).toBe('24/09/2025')
     expect(r2[6]!.text()).toBe('17/02/2026')
+
+    const table = wrapper.get('table.cycle-table')
+    const firstCustomer = () => table.get('tbody tr .cell-customer').text()
+    const headers = table.findAll('th')
+    const product = headers[1]!
+    const orderDays = headers[3]!
+    const lastOrder = headers[5]!
+    expect(orderDays.text()).toContain('Số ngày có nhập')
+    expect(r1[3]!.attributes('data-label')).toBe('Số ngày có nhập')
+
+    await product.get('button').trigger('click')
+    expect(product.attributes('aria-sort')).toBe('ascending')
+    expect(firstCustomer()).toBe('S052')
+    await product.get('button').trigger('click')
+    expect(product.attributes('aria-sort')).toBe('descending')
+    expect(firstCustomer()).toContain('S096')
+
+    await orderDays.get('button').trigger('click')
+    expect(product.attributes('aria-sort')).toBeUndefined()
+    expect(firstCustomer()).toContain('S096')
+    await orderDays.get('button').trigger('click')
+    expect(firstCustomer()).toBe('S052')
+
+    await lastOrder.get('button').trigger('click')
+    expect(firstCustomer()).toBe('S052')
+    await lastOrder.get('button').trigger('click')
+    expect(firstCustomer()).toContain('S096')
+    await lastOrder.get('button').trigger('click')
+    await wrapper.findAll('button').find(button => button.text() === 'Bỏ sắp xếp')!.trigger('click')
+    expect(lastOrder.attributes('aria-sort')).toBeUndefined()
+    expect(firstCustomer()).toContain('S096')
   })
 
   it('formats cobuy rules and run history tables cleanly and guards zero timestamps', async () => {
@@ -362,6 +393,14 @@ describe('RecommendationJob tables formatting and layout', () => {
                 pair_baskets: 1024,
                 a_baskets: 1500,
                 avg_qty_b: 1234.567,
+              },
+              {
+                line_a: 'Quần LS2', line_b: 'Giày LS2', confidence: 0.41, lift: 1.6,
+                pair_baskets: 11, a_baskets: 27, avg_qty_b: 2.49,
+              },
+              {
+                line_a: 'Áo LS2', line_b: 'Găng LS2', confidence: 0.52, lift: 1.9,
+                pair_baskets: 14, a_baskets: 27, avg_qty_b: 2.4,
               },
             ],
             limit: 200,
@@ -407,6 +446,13 @@ describe('RecommendationJob tables formatting and layout', () => {
     expect(wrapper.get('table.rec-table thead').text()).toContain('SL B trung bình/lần mua kèm')
     expect(cobuyCells[6]!.text()).toBe('1.235')
     expect(cobuyCells[6]!.attributes('title')).toBe('1.234,567')
+    const cobuy = wrapper.get('table.cobuy-table')
+    const quantityHeader = cobuy.get('th:last-child button')
+    await quantityHeader.trigger('click')
+    expect(cobuy.findAll('tbody tr td:first-child').map(cell => cell.text())).toEqual(['Áo LS2', 'Quần LS2', 'Mũ Fullface LS2 FF800 Storm II'])
+    expect(cobuy.findAll('tbody tr td:last-child').map(cell => cell.text())).toEqual(['2', '2', '1.235'])
+    await quantityHeader.trigger('click')
+    expect(cobuy.get('tbody tr td').text()).toBe('Mũ Fullface LS2 FF800 Storm II')
 
     await wrapper.get('button[value="history"]').trigger('click')
     await flushPromises()
@@ -415,6 +461,12 @@ describe('RecommendationJob tables formatting and layout', () => {
     expect(histRows[0]!.findAll('td')[2]!.text()).toBe('2 phút')
     expect(histRows[0]!.findAll('td')[3]!.text()).toContain('1.200 dòng lịch sử')
     expect(histRows[1]!.findAll('td')[2]!.text()).toBe('—')
+    const history = wrapper.get('table.history-table')
+    const startedHeader = history.get('th:first-child button')
+    await startedHeader.trigger('click')
+    expect(history.get('tbody tr td').text()).toContain('29/11/2026')
+    await startedHeader.trigger('click')
+    expect(history.get('tbody tr td').text()).toContain('30/11/2026')
   })
 
   it('hides customer and cobuy tabs when ai_agents view permission is missing', async () => {

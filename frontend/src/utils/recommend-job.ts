@@ -26,6 +26,31 @@ export interface RecommendRunSummary {
   sales_tenant?: string
 }
 
+export interface TableSort {
+  column: string
+  direction: 'ascending' | 'descending'
+}
+
+export function nextTableSort(current: TableSort | null, column: string): TableSort {
+  const reverse = current?.column === column && current.direction === 'ascending'
+  return { column, direction: reverse ? 'descending' : 'ascending' }
+}
+
+const vietnameseSort = new Intl.Collator('vi-VN', { numeric: true })
+
+export function sortTableRows<Row>(rows: Row[], sort: TableSort | null, value: (row: Row, column: string) => string | number | null | undefined): Row[] {
+  if (!sort) return rows
+  const direction = sort.direction === 'ascending' ? 1 : -1
+  return [...rows].sort((a, b) => {
+    const left = value(a, sort.column)
+    const right = value(b, sort.column)
+    if (left == null) return right == null ? 0 : 1
+    if (right == null) return -1
+    if (typeof left === 'number' && typeof right === 'number') return direction * (left - right)
+    return direction * vietnameseSort.compare(String(left), String(right))
+  })
+}
+
 export function parseRunSummary(raw: string | null | undefined): RecommendRunSummary {
   if (!raw) return {}
   try {
