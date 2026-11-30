@@ -203,21 +203,21 @@ func loadPersonalZaloInternbotRoster(query *gorm.DB, channel models.Channel) (pe
 	return snapshot, err
 }
 
-// Caller holds the channel row lock, the same lock used for configuration changes.
-func savePersonalZaloInternbotRoster(tx *gorm.DB, channel models.Channel, snapshot personalZaloInternbotGroupSnapshot) (personalZaloInternbotGroupSnapshot, error) {
-	current, err := loadPersonalZaloInternbotRoster(tx, channel)
-	if err != nil || !snapshot.CapturedAt.After(current.CapturedAt) {
-		return current, err
+// Returns the current and previous catalog snapshots. Caller holds the channel row lock.
+func savePersonalZaloInternbotRoster(tx *gorm.DB, channel models.Channel, snapshot personalZaloInternbotGroupSnapshot) (personalZaloInternbotGroupSnapshot, personalZaloInternbotGroupSnapshot, error) {
+	previous, err := loadPersonalZaloInternbotRoster(tx, channel)
+	if err != nil || !snapshot.CapturedAt.After(previous.CapturedAt) {
+		return previous, previous, err
 	}
 	groups, err := json.Marshal(snapshot.Groups)
 	if err != nil {
-		return current, err
+		return previous, previous, err
 	}
 	row := models.PersonalZaloInternbotRoster{
 		ChannelID: channel.ID, AccountExternalID: snapshot.AccountExternalID, CapturedAt: snapshot.CapturedAt, Groups: string(groups),
 	}
 	err = tx.Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns([]string{"account_external_id", "captured_at", "groups"})}).Create(&row).Error
-	return snapshot, err
+	return snapshot, previous, err
 }
 
 func personalZaloInternbotGroupPresent(ctx context.Context, channel models.Channel, groupID string) (bool, error) {
@@ -263,8 +263,24 @@ func GetPersonalZaloInternbotGroups(c *gin.Context) {
 					if latest.ExternalID != live.AccountExternalID {
 						return errPersonalZaloRosterConflict
 					}
-					snapshot, err = savePersonalZaloInternbotRoster(tx, latest, snapshot)
-					return err
+					var previous personalZaloInternbotGroupSnapshot
+					snapshot, previous, err = savePersonalZaloInternbotRoster(tx, latest, snapshot)
+					if err != nil || previous.CapturedAt.IsZero() || !latest.IsActive {
+						return err
+					}
+					mode, err := decodePersonalZaloInternbotConfig(latest.Metadata)
+					if err != nil || mode.Mode != personalZaloInternbotMode || !mode.Enabled {
+						return err
+					}
+					// Preserve the pre-upgrade membership before a manual refresh replaces the catalog.
+					groupIDs := make(map[string]bool, len(previous.Groups))
+					for _, group := range previous.Groups {
+						groupIDs[group.ID] = true
+					}
+					encoded, _ := json.Marshal(groupIDs)
+					return tx.Model(&models.PersonalZaloRosterState{}).
+						Where("channel_id = ? AND account_external_id = ? AND (group_ids IS NULL OR group_ids = '')", latest.ID, latest.ExternalID).
+						UpdateColumn("group_ids", string(encoded)).Error
 				})
 			}
 		}

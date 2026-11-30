@@ -21,6 +21,7 @@ type PersonalZaloRosterState struct {
 	ChannelID         string    `gorm:"type:char(36);primaryKey"`
 	AccountExternalID string    `gorm:"type:varchar(64);primaryKey"`
 	CapturedAt        time.Time `gorm:"type:datetime(3);not null"`
+	GroupIDs          string    `gorm:"type:mediumtext"`
 
 	Channel Channel `gorm:"foreignKey:ChannelID;constraint:OnDelete:CASCADE"`
 }

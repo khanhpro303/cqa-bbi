@@ -59,11 +59,13 @@ func TestPersonalZaloRosterChangesTrackKnownGroupsInInternbot(t *testing.T) {
 		{ThreadType: personalZaloThreadGroup, ThreadID: "333"},
 		{ThreadType: personalZaloThreadGroup, ThreadID: "444"},
 		{ThreadType: personalZaloThreadUser, ThreadID: "555"},
+		{ThreadType: personalZaloThreadGroup, ThreadID: "666"},
 	}}
-	changes := personalZaloRosterChanges(channel, snapshot, false, true, existing)
-	if len(changes) != 2 || changes[0].ThreadID != "555" || changes[0].Status != personalZaloPending || !changes[0].Present ||
-		changes[1].ThreadID != "222" || changes[1].Status != personalZaloPending || changes[1].Present {
-		t.Fatalf("expected the new friend pending and the departed group hidden, got %+v", changes)
+	changes := personalZaloRosterChanges(channel, snapshot, false, func(id string) bool { return id == "444" }, existing)
+	if len(changes) != 3 || changes[0].ThreadID != "555" || changes[0].Status != personalZaloPending || !changes[0].Present ||
+		changes[1].ThreadID != "666" || changes[1].Status != personalZaloPending || !changes[1].Present ||
+		changes[2].ThreadID != "222" || changes[2].Status != personalZaloPending || changes[2].Present {
+		t.Fatalf("expected the new friend and group pending and the departed group hidden, got %+v", changes)
 	}
 }
 
@@ -123,8 +125,11 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	router.GET("/channels/:channelId/approvals", GetPersonalZaloApprovals)
 	router.PUT("/channels/:channelId/approvals/:threadType/:threadId", DecidePersonalZaloApproval)
 	router.GET("/pending-approval-channels", GetPendingPersonalZaloApprovalChannels)
+	router.GET("/channels/:channelId/groups", GetPersonalZaloInternbotGroups)
 	router.POST("/roster", IngestPersonalZaloRoster)
-	router.POST("/roster/friend-added", middleware.InternalHMACAuth(middleware.PersonalZaloChatbotSecretResolver(key, gatewaySecret), 5*time.Minute), IngestPersonalZaloFriendAdded)
+	auth := middleware.InternalHMACAuth(middleware.PersonalZaloChatbotSecretResolver(key, gatewaySecret), 5*time.Minute)
+	router.POST("/roster/friend-added", auth, IngestPersonalZaloFriendAdded)
+	router.POST("/roster/group-joined", auth, IngestPersonalZaloGroupJoined)
 	router.POST("/thread-access", CheckPersonalZaloGroupThreadAccess)
 
 	send := func(method, path, tenantID, role string, payload any, want int) *httptest.ResponseRecorder {
@@ -299,21 +304,21 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	updateMetadata(`{"chatbot_mode":"internbot"}`)
 	expectEvent()
 	expectPendingNotice(0)
+	historicalGroup := personalZaloRosterEntry{"group", "808", "Joined before enabling Internbot"}
+	existing = append(existing, historicalGroup)
+	setRoster(start.Add(6*time.Millisecond), append(existing, chatbotFriend)...)
 	updateMetadata(`{"supervisor_group_id":"333","internbot_enabled":true}`)
 	expectEvent()
 	expectPendingNotice(1)
-
-	friendAdded := func(accountID, friendID string, observedAt time.Time, want int, secrets ...string) {
+	postMembership := func(route string, payload gin.H, want int, secrets ...string) {
 		t.Helper()
 		channelSignatureSecret, gatewaySignatureSecret := importSecret, gatewaySecret
 		if len(secrets) != 0 {
 			channelSignatureSecret, gatewaySignatureSecret = secrets[0], secrets[1]
 		}
 		requestID := pkg.NewUUID()
-		body, err := json.Marshal(gin.H{
-			"request_id": requestID, "tenant_id": tenant, "channel_id": channelID,
-			"account_external_id": accountID, "friend_id": friendID, "observed_at": observedAt,
-		})
+		payload["request_id"], payload["tenant_id"], payload["channel_id"] = requestID, tenant, channelID
+		body, err := json.Marshal(payload)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,7 +329,7 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 			mac.Write(body)
 			return hex.EncodeToString(mac.Sum(nil))
 		}
-		request := httptest.NewRequest(http.MethodPost, "/roster/friend-added", bytes.NewReader(body))
+		request := httptest.NewRequest(http.MethodPost, route, bytes.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("X-CQA-Request-Id", requestID)
 		request.Header.Set("X-CQA-Timestamp", timestamp)
@@ -333,8 +338,18 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)
 		if response.Code != want {
-			t.Fatalf("friend-added returned %d, want %d: %s", response.Code, want, response.Body)
+			t.Fatalf("%s returned %d, want %d: %s", route, response.Code, want, response.Body)
 		}
+	}
+	friendAdded := func(accountID, friendID string, observedAt time.Time, want int, secrets ...string) {
+		t.Helper()
+		postMembership("/roster/friend-added", gin.H{"account_external_id": accountID, "friend_id": friendID, "observed_at": observedAt}, want, secrets...)
+	}
+	groupJoined := func(accountID string, group personalZaloRosterEntry, observedAt time.Time, want int, secrets ...string) {
+		t.Helper()
+		postMembership("/roster/group-joined", gin.H{
+			"account_external_id": accountID, "group_id": group.ThreadID, "display_name": group.DisplayName, "observed_at": observedAt,
+		}, want, secrets...)
 	}
 	observedAt := time.Now().UTC().Truncate(time.Millisecond).Add(time.Millisecond)
 	friendAdded(account, internbotFriendA.ThreadID, observedAt, http.StatusUnauthorized, "invalid", gatewaySecret)
@@ -351,8 +366,7 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	list(personalZaloPending, 2)
 
 	// A capture already in flight when ADD arrived cannot hide the new friend.
-	untrackedGroup := personalZaloRosterEntry{"group", "888", "Group joined in Internbot"}
-	setRoster(observedAt.Add(-time.Millisecond), append(existing, chatbotFriend, untrackedGroup)...)
+	setRoster(observedAt.Add(-time.Millisecond), append(existing, chatbotFriend)...)
 	push(*liveRoster.Load())
 	expectPendingNotice(2)
 
@@ -382,22 +396,57 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	list(personalZaloApproved, 4)
 	list(personalZaloRejected, 1)
 
-	// The periodic roster still discovers a friend whose socket event was missed.
-	fallbackFriend := personalZaloRosterEntry{"user", "999", "Recovered by periodic scan"}
-	withFallback := append(existing, chatbotFriend, internbotFriendA, internbotFriendB, fallbackFriend)
-	setRoster(observedAt.Add(3*time.Millisecond), withFallback...)
-	push(*liveRoster.Load())
+	joinedGroup := personalZaloRosterEntry{"group", "888", "Group joined in Internbot"}
+	groupJoined(account, joinedGroup, observedAt.Add(3*time.Millisecond), http.StatusUnauthorized, importSecret, "invalid")
+	groupJoined("999", joinedGroup, observedAt.Add(3*time.Millisecond), http.StatusNoContent)
+	groupJoined(account, historicalGroup, observedAt.Add(3*time.Millisecond), http.StatusNoContent)
+	expectPendingNotice(2)
+	groupJoined(account, joinedGroup, observedAt.Add(3*time.Millisecond), http.StatusNoContent)
 	expectEvent()
 	expectPendingNotice(3)
+	var foundGroup bool
+	for _, item := range list(personalZaloPending, 3) {
+		if item.ThreadType == "group" && item.ThreadID == joinedGroup.ThreadID && item.DisplayName == joinedGroup.DisplayName {
+			foundGroup = true
+		}
+	}
+	if !foundGroup {
+		t.Fatal("joined group did not appear in pending approvals before the next roster")
+	}
+	groupJoined(account, joinedGroup, observedAt.Add(4*time.Millisecond), http.StatusNoContent)
+	expectPendingNotice(3)
+
+	// The periodic roster still discovers friends and groups whose socket events were missed.
+	fallbackFriend := personalZaloRosterEntry{"user", "999", "Recovered by periodic scan"}
+	fallbackGroup := personalZaloRosterEntry{"group", "889", "Group recovered by periodic scan"}
+	withFallback := append(existing, chatbotFriend, internbotFriendA, internbotFriendB, fallbackFriend, joinedGroup, fallbackGroup)
+	setRoster(observedAt.Add(5*time.Millisecond), withFallback...)
+	// On upgrade, a group-picker refresh can see a missed JOIN before the periodic push.
+	if err := database.Model(&models.PersonalZaloRosterState{}).Where("channel_id = ?", channelID).Update("group_ids", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	groups := send(http.MethodGet, path+"/groups?refresh=true", tenant, "admin", nil, http.StatusOK)
+	if !bytes.Contains(groups.Body.Bytes(), []byte(fallbackGroup.DisplayName)) {
+		t.Fatalf("manual refresh did not return the missed group: %s", groups.Body)
+	}
+	expectPendingNotice(3)
+	push(*liveRoster.Load())
+	expectEvent()
+	expectPendingNotice(5)
+	for _, item := range list(personalZaloPending, 5) {
+		if item.ThreadID == historicalGroup.ThreadID {
+			t.Fatal("an existing Internbot group was treated as a new join")
+		}
+	}
 
 	updateMetadata(`{"chatbot_mode":"chatbot"}`)
 	expectEvent()
 	expectPendingNotice(0)
-	setRoster(observedAt.Add(4*time.Millisecond), withFallback...)
+	setRoster(observedAt.Add(6*time.Millisecond), withFallback...)
 	toggle(true, "admin", http.StatusOK)
 	expectEvent()
-	expectPendingNotice(3)
-	list(personalZaloPending, 3)
+	expectPendingNotice(6)
+	list(personalZaloPending, 6)
 	list(personalZaloApproved, 4)
 	list(personalZaloRejected, 1)
 	groupAccess(time.Now(), http.StatusOK)
