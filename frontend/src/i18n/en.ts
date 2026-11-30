@@ -623,7 +623,7 @@ export default {
   personal_zalo_approval_title: 'Personal Zalo access review',
   personal_zalo_approval_notice: '{count} personal Zalo contact or group is pending review | {count} personal Zalo contacts or groups are pending review',
   personal_zalo_approval_open_channel: 'Review {name} ({count})',
-  personal_zalo_approval_hint: 'Approve or reject contacts and groups discovered while chatbot auto-reply is enabled.',
+  personal_zalo_approval_hint: 'Review new contacts and groups here. Decisions apply when Chatbot sends direct replies.',
   personal_zalo_approval_pending: 'Pending',
   personal_zalo_approval_approved: 'Approved',
   personal_zalo_approval_rejected: 'Rejected',

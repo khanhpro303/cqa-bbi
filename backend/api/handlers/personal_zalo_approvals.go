@@ -72,10 +72,14 @@ func GetPendingPersonalZaloApprovalChannels(c *gin.Context) {
 	err := db.DB.WithContext(c.Request.Context()).Table("channels AS channel").
 		Select("channel.id AS channel_id, channel.name, COUNT(*) AS count").
 		Joins("JOIN personal_zalo_thread_approvals AS approval ON approval.channel_id = channel.id AND approval.account_external_id = channel.external_id").
-		Where("channel.tenant_id = ? AND channel.channel_type = ? AND channel.is_active = ? AND channel.personal_zalo_auto_reply_enabled = ?",
-			middleware.GetTenantID(c), "personal_zalo_import", true, true).
-		Where("COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(channel.metadata, '$.chatbot_mode')), 'null'), ?) = ?",
-			personalZaloChatbotMode, personalZaloChatbotMode).
+		Where("channel.tenant_id = ? AND channel.channel_type = ? AND channel.is_active = ?",
+			middleware.GetTenantID(c), "personal_zalo_import", true).
+		Where(`(
+			(COALESCE(NULLIF(JSON_UNQUOTE(JSON_EXTRACT(channel.metadata, '$.chatbot_mode')), 'null'), ?) = ?
+				AND channel.personal_zalo_auto_reply_enabled = ?)
+			OR (JSON_UNQUOTE(JSON_EXTRACT(channel.metadata, '$.chatbot_mode')) = ?
+				AND JSON_CONTAINS(channel.metadata, 'true', '$.internbot_enabled') = 1)
+		)`, personalZaloChatbotMode, personalZaloChatbotMode, true, personalZaloInternbotMode).
 		Where("approval.status = ? AND approval.present = ?", personalZaloPending, true).
 		Group("channel.id, channel.name").Order("channel.name, channel.id").
 		Find(&channels).Error

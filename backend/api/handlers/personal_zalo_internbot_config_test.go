@@ -174,6 +174,11 @@ func TestPersonalZaloInternbotRosterAndConfigurationMySQL(t *testing.T) {
 	if !active.Enabled || active.SupervisorAccountID != account || active.ActivatedAt.IsZero() || active.Version == "" {
 		t.Fatalf("valid activation was not bound to the account and config version: %+v", active)
 	}
+	if err := database.Model(&models.PersonalZaloThreadApproval{}).
+		Where("channel_id = ? AND status = ? AND present = ?", channelID, personalZaloApproved, true).
+		Count(&count).Error; err != nil || count != 3 {
+		t.Fatalf("first activation did not seed the existing roster: %d, %v", count, err)
+	}
 	if present, err := personalZaloInternbotGroupPresent(context.Background(), channel, group.ThreadID); err != nil || !present {
 		t.Fatalf("selected group missing: %v, %v", present, err)
 	}
@@ -187,8 +192,10 @@ func TestPersonalZaloInternbotRosterAndConfigurationMySQL(t *testing.T) {
 	}
 	update(`{"chatbot_mode":"chatbot"}`, http.StatusOK)
 	call(http.MethodPut, path, tenant, "owner", gin.H{"auto_reply_enabled": true}, http.StatusOK)
-	if err := database.Model(&models.PersonalZaloThreadApproval{}).Where("channel_id = ? AND status = ?", channelID, personalZaloApproved).Count(&count).Error; err != nil || count != 2 {
-		t.Fatalf("first Chatbot baseline did not approve known groups: %d, %v", count, err)
+	if err := database.Model(&models.PersonalZaloThreadApproval{}).
+		Where("channel_id = ? AND status = ? AND present = ?", channelID, personalZaloApproved, true).
+		Count(&count).Error; err != nil || count != 2 {
+		t.Fatalf("Chatbot did not retain the known groups from the original roster: %d, %v", count, err)
 	}
 	if err := database.Where("id = ?", channelID).Delete(&models.Channel{}).Error; err != nil {
 		t.Fatalf("roster foreign key blocked channel deletion: %v", err)

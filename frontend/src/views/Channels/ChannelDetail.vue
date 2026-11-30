@@ -325,7 +325,7 @@
     </v-card>
 
     <PersonalZaloApprovals
-      v-if="isPersonalZalo && !isInternbot && canReviewPersonalZaloApprovals"
+      v-if="showPersonalZaloApprovals"
       :key="`${tenantId}:${channelId}`"
       :tenant-id="tenantId"
       :channel-id="channelId"
@@ -468,7 +468,10 @@ const metadata = computed(() => {
   try { return JSON.parse(channel.value?.metadata || '{}') } catch { return {} }
 })
 const canReviewPersonalZaloApprovals = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
-const isInternbot = computed(() => isPersonalZalo.value && readPersonalZaloBotSettings(channel.value?.metadata).chatbot_mode === 'internbot')
+const personalZaloBotSettings = computed(() => readPersonalZaloBotSettings(channel.value?.metadata))
+const isInternbot = computed(() => isPersonalZalo.value && personalZaloBotSettings.value.chatbot_mode === 'internbot')
+const showPersonalZaloApprovals = computed(() => isPersonalZalo.value && canReviewPersonalZaloApprovals.value &&
+  (!isInternbot.value || (Boolean(channel.value?.is_active) && personalZaloBotSettings.value.internbot_enabled)))
 const canManageInternbot = computed(() => canReviewPersonalZaloApprovals.value && authStore.canEdit('channels'))
 
 const syncing = ref(false)
@@ -852,6 +855,16 @@ watch([syncPage, syncStatusFilter], loadSyncHistory, { immediate: true })
 
 watch(() => gatewayAccount.value?.status, () => {
   updateGatewayPolling()
+})
+
+watch(() => route.hash, async (hash) => {
+  if (hash !== '#personal-zalo-approvals' || showPersonalZaloApprovals.value ||
+      !isPersonalZalo.value || !canReviewPersonalZaloApprovals.value) return
+  try {
+    await refreshChannel()
+  } catch {
+    syncResult.value = { type: 'warning', message: t('personal_zalo_approval_load_error') }
+  }
 })
 
 onMounted(async () => {

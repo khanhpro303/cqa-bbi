@@ -622,7 +622,7 @@ export default {
   personal_zalo_approval_title: 'Duyệt truy cập Zalo cá nhân',
   personal_zalo_approval_notice: 'Có {count} bạn bè hoặc nhóm Zalo cá nhân đang chờ duyệt',
   personal_zalo_approval_open_channel: 'Duyệt kênh {name} ({count})',
-  personal_zalo_approval_hint: 'Bạn bè và nhóm mới cần được duyệt khi bật tự động trả lời. Nếu từ chối, bot sẽ im lặng trong cuộc chat đó.',
+  personal_zalo_approval_hint: 'Bạn bè và nhóm mới có thể được duyệt trước tại đây. Quyết định sẽ được áp dụng khi Chatbot trả lời trực tiếp.',
   personal_zalo_approval_pending: 'Chờ duyệt',
   personal_zalo_approval_approved: 'Đã duyệt',
   personal_zalo_approval_rejected: 'Đã từ chối',
