@@ -267,6 +267,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			personalZaloApprovals.PUT("/:threadType/:threadId", handlers.DecidePersonalZaloApproval)
 			tenant.GET("/personal-zalo/approvals/pending", middleware.RequireRole("owner", "admin"), handlers.GetPendingPersonalZaloApprovalChannels)
 			tenant.GET("/channels/:channelId/personal-zalo/groups", middleware.RequireRole("owner", "admin"), handlers.GetPersonalZaloInternbotGroups)
+			tenant.GET("/channels/:channelId/personal-zalo/internbot-capabilities", middleware.RequireRole("owner", "admin"), handlers.GetPersonalZaloInternbotCapabilities)
 			personalZaloIdentity := tenant.Group("/channels/:channelId/personal-zalo/identity-links", middleware.RequireRole("owner", "admin"))
 			personalZaloIdentity.GET("", handlers.ListPersonalZaloIdentityLinks)
 			personalZaloIdentity.GET("/options", handlers.ListPersonalZaloIdentityOptions)
