@@ -213,15 +213,21 @@ export function recentThreadMessages(account: GatewayAccountRecord, message: Inc
   const thread = account.threads?.[`${message.threadType}:${message.threadId}`];
   if (!thread) return [];
   const since = message.timestamp - recentMessageWindowMs;
+  // The store appends reconnect history in arrival order, not sent order.
+  const currentIndex = thread.messageOrder.indexOf(message.msgId);
+  const candidates = thread.messageOrder.flatMap((id, index) => {
+    const record = thread.messages[id];
+    if (!record || id === message.msgId || record.deletedAt) return [];
+    const sentAt = Date.parse(record.sentAt);
+    if (!Number.isFinite(sentAt) || sentAt < since || sentAt > message.timestamp) return [];
+    if (sentAt === message.timestamp && currentIndex >= 0 && index > currentIndex) return [];
+    return [{ id, index, record, sentAt }];
+  });
+  candidates.sort((a, b) => b.sentAt - a.sentAt || b.index - a.index);
+
   const out: RecentThreadMessage[] = [];
   let total = 0;
-  for (let i = thread.messageOrder.length - 1; i >= 0 && out.length < recentMessageLimit; i--) {
-    const id = thread.messageOrder[i]!;
-    const record = thread.messages[id];
-    if (!record || id === message.msgId || record.deletedAt) continue;
-    const sentAt = Date.parse(record.sentAt);
-    if (!Number.isFinite(sentAt) || sentAt > message.timestamp) continue;
-    if (sentAt < since) break;
+  for (const { id, record, sentAt } of candidates) {
     let text = recentMessageText(record.content, record.contentType);
     if (!text) continue;
     if (text.length > recentMessageChars) text = `${text.slice(0, recentMessageChars).replace(/[\uD800-\uDBFF]$/, '')}…`;
@@ -238,6 +244,7 @@ export function recentThreadMessages(account: GatewayAccountRecord, message: Inc
     if (total + size > recentMessagesBytes) break;
     total += size;
     out.push(entry);
+    if (out.length === recentMessageLimit) break;
   }
   return out.reverse();
 }

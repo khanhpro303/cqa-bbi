@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"html"
 	"strings"
 	"time"
 
@@ -32,7 +33,9 @@ func internbotConversation(ctx context.Context, channel models.Channel, req pers
 	if len(lines) == 0 {
 		return ""
 	}
-	return engine.BuildTaskPrompt(req.TenantID, engine.PromptPZInternbotRecent, map[string]string{"doan_chat": strings.Join(lines, "\n")})
+	return engine.BuildTaskPrompt(req.TenantID, engine.PromptPZInternbotRecent, map[string]string{
+		"doan_chat": html.EscapeString(strings.Join(lines, "\n")),
+	})
 }
 
 func internbotConversationLines(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) []string {

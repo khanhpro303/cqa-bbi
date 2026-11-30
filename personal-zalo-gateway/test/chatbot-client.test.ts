@@ -359,7 +359,7 @@ test('buildChatbotRequest sends the thread so far, staff replies included', () =
     ...account,
     threads: { 'user:20002': {
       externalId: '20002', threadType: 'user', externalUserId: '20002', customerName: 'Khách hàng', lastMessageAt: at(0),
-      metadata: {}, messages, messageOrder: Object.keys(messages), pending: false,
+      metadata: {}, messages, messageOrder: ['staff', 'long', '30003', 'q', 'gone', 'photo', 'rich', 'old'], pending: false,
     } },
   };
   const payload = JSON.parse(buildChatbotRequest(withThread, message(now), deployment, now)!.body);

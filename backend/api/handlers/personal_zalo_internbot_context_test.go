@@ -45,6 +45,12 @@ func TestInternbotConversationShowsTheRealThread(t *testing.T) {
 		!strings.Contains(prompt, "câu của nhân viên là đúng") {
 		t.Fatalf("prompt:\n%s", prompt)
 	}
+	direct.RecentMessages[1].SenderName = "An & Bình"
+	direct.RecentMessages[1].Text = "Giá của mẫu <L>?"
+	prompt = internbotConversation(context.Background(), models.Channel{}, direct)
+	if !strings.Contains(prompt, "Khách An &amp; Bình: Giá của mẫu &lt;L&gt;?") {
+		t.Fatalf("prompt must escape chat text and names:\n%s", prompt)
+	}
 
 	// In a group, linked staff are marked as staff, other members as customers.
 	group := direct
