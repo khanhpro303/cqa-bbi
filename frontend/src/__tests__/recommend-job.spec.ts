@@ -1,5 +1,169 @@
-import { describe, expect, it } from 'vitest'
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { cronDailyTime, dailyTimeCron, describeSchedule, parseRunSummary, trendPoints } from '../utils/recommend-job'
+import Recommendations from '../views/Recommendations.vue'
+import RecommendationJob from '../components/RecommendationJob.vue'
+
+const mocks = vi.hoisted(() => ({
+  auth: {
+    tenantPerms: { role: 'owner', permissions: { jobs: 'rwd', ai_agents: 'rw', orders: 'r' } },
+    canEdit: vi.fn(() => true),
+    canView: vi.fn(() => true),
+  },
+  get: vi.fn(),
+  post: vi.fn(),
+  put: vi.fn(),
+  route: { params: { tenantId: 'tenant-a' } },
+  router: { push: vi.fn(), replace: vi.fn() },
+}))
+
+vi.mock('../stores/auth', () => ({ useAuthStore: () => mocks.auth }))
+vi.mock('../api', () => ({ default: { get: mocks.get, post: mocks.post, put: mocks.put } }))
+vi.mock('vue-router', () => ({ useRoute: () => mocks.route, useRouter: () => mocks.router }))
+vi.mock('vue-chartjs', () => ({
+  Line: defineComponent({ name: 'LineChart', setup: () => () => h('div', { 'data-testid': 'trend-chart' }) }),
+}))
+vi.mock('vuetify', () => ({
+  useTheme: () => ({ current: { value: { colors: { primary: '#d32f2f' } } } }),
+}))
+
+const Container = defineComponent({ setup: (_, { slots, attrs }) => () => h('div', attrs, slots.default?.()) })
+const Table = defineComponent({ setup: (_, { slots, attrs }) => () => h('table', attrs, slots.default?.()) })
+const Button = defineComponent({
+  props: ['disabled', 'icon', 'to', 'loading'],
+  setup: (props, { slots, attrs }) => () =>
+    h('button', { ...attrs, disabled: props.disabled, 'data-icon': props.icon, 'data-to': props.to }, slots.default?.()),
+})
+const Field = defineComponent({
+  props: ['modelValue', 'label', 'type', 'disabled'],
+  emits: ['update:modelValue'],
+  setup: (props, { emit }) => () =>
+    h('input', {
+      value: props.modelValue,
+      'aria-label': props.label,
+      type: props.type || 'text',
+      disabled: props.disabled,
+      onInput: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).value),
+    }),
+})
+const Dialog = defineComponent({
+  props: ['modelValue'],
+  setup: (props, { slots }) => () => (props.modelValue ? h('section', { role: 'dialog' }, slots.default?.()) : null),
+})
+const Tabs = defineComponent({
+  emits: ['update:modelValue'],
+  setup: (_, { slots, emit }) => () =>
+    h('div', {
+      onClick: (event: Event) => {
+        const value = (event.target as HTMLElement).getAttribute('value')
+        if (value) emit('update:modelValue', value)
+      },
+    }, slots.default?.()),
+})
+
+const wrappers: VueWrapper[] = []
+
+function mountView(component: any, props: Record<string, unknown> = {}) {
+  const wrapper = mount(component, {
+    props,
+    global: {
+      stubs: {
+        VAlert: Container,
+        VAutocomplete: Field,
+        VBtn: Button,
+        VBtnToggle: Container,
+        VCard: Container,
+        VCardActions: Container,
+        VCardText: Container,
+        VCardTitle: Container,
+        VChip: Container,
+        VChipGroup: Container,
+        VCol: Container,
+        VCombobox: Field,
+        VDialog: Dialog,
+        VDivider: Container,
+        VIcon: Container,
+        VRow: Container,
+        VSelect: Field,
+        VSlider: Field,
+        VSnackbar: Dialog,
+        VSpacer: Container,
+        VSwitch: Field,
+        VTab: Button,
+        VTable: Table,
+        VTabs: Tabs,
+        VTextField: Field,
+      },
+    },
+  })
+  wrappers.push(wrapper)
+  return wrapper
+}
+
+const sampleSettings = {
+  settings: {
+    history_months: 24,
+    half_life_days: 90,
+    recent_days: 3,
+    user_weight: 0.4,
+    candidates: 20,
+    max_per_stream: 5,
+    expand_top_groups: 3,
+    expand_price_tolerance: 0.3,
+    require_stock: true,
+    excluded_groups: [],
+    upsell_min_similarity: 0.85,
+    upsell_min_price_uplift: 0.05,
+    upsell_require_same_group: true,
+    cycle_min_orders: 3,
+    cycle_due_soon_ratio: 0.8,
+    cycle_lapsed_ratio: 3,
+    reminder_include_lapsed: false,
+    cobuy_months: 6,
+    cobuy_min_support: 3,
+    cobuy_min_confidence: 0.05,
+    cobuy_min_lift: 1.2,
+    cobuy_max_basket_lines: 60,
+    top_n: 8,
+    weights: { basket: 0.35, vector: 0.25, urgency: 0.3, price: 0.1 },
+  },
+  defaults: { history_months: 24 },
+  sales_tenant: 'bbi',
+  sales_tenants_allowed: ['bbi', 'other'],
+}
+
+const sampleStatus = {
+  status: {
+    finished_at: '2026-11-30T00:06:50Z',
+    ok: true,
+    history_since: '2024-11-30',
+  },
+  counts: { due_customers: 4, due_cycles: 7, cycles: 12, customers: 10, cobuy_rules: 8, profiles: 9, lines: 30, vector_lines: 28 },
+  jobs: [{ id: 'rec-job-1' }],
+}
+
+beforeEach(() => {
+  mocks.auth.tenantPerms.role = 'owner'
+  mocks.auth.canEdit.mockReturnValue(true)
+  mocks.auth.canView.mockReturnValue(true)
+  mocks.get.mockReset().mockImplementation(async (url: string) => {
+    if (url.endsWith('/recommendations/settings')) return { data: structuredClone(sampleSettings) }
+    if (url.endsWith('/recommendations/status')) return { data: structuredClone(sampleStatus) }
+    if (url.endsWith('/recommendations/cycles')) return { data: { cycles: [], counts: {}, limit: 200 } }
+    if (url.endsWith('/recommendations/cobuy')) return { data: { rules: [] } }
+    if (url.endsWith('/recommendations/customers')) return { data: { customers: [] } }
+    if (url.endsWith('/runs')) return { data: [] }
+    return { data: {} }
+  })
+  mocks.post.mockReset().mockResolvedValue({ data: {} })
+  mocks.put.mockReset().mockImplementation(async (_url: string, body: any) => ({ data: { sales_tenant: body.sales_tenant?.trim() || '' } }))
+})
+
+afterEach(() => {
+  wrappers.splice(0).forEach(w => w.unmount())
+})
 
 describe('recommend job helpers', () => {
   it('converts between a daily cron and a time', () => {
@@ -32,5 +196,67 @@ describe('recommend job helpers', () => {
     expect(trendPoints(runs, 'due_customers').map(p => p.value)).toEqual([9, 12])
     expect(trendPoints(runs, 'due_customers', 1).map(p => p.value)).toEqual([12])
     expect(parseRunSummary('not json')).toEqual({})
+  })
+})
+
+describe('Recommendations page and RecommendationJob detail separation', () => {
+  it('omits the automated task and data source card from Recommendations view', async () => {
+    const wrapper = mountView(Recommendations)
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Thông số gợi ý')
+    expect(wrapper.text()).not.toContain('Tác vụ chạy tự động')
+    expect(wrapper.text()).not.toContain('Mở tác vụ')
+    expect(wrapper.find('input[aria-label="Mã tenant trong DB bán hàng"]').exists()).toBe(false)
+    expect(mocks.get.mock.calls.some(([url]) => String(url).endsWith('/recommendations/status'))).toBe(false)
+  })
+
+  it('renders full job info, last run fallback, and editable sales tenant source inside RecommendationJob', async () => {
+    const job = {
+      id: 'rec-job-1',
+      name: 'Gợi ý sản phẩm: làm mới hằng đêm',
+      is_active: false,
+      schedule_cron: '30 1 * * *',
+      last_run_at: null,
+      last_run_status: '',
+      created_at: '2026-11-29T00:00:00Z',
+    }
+    const wrapper = mountView(RecommendationJob, { job, tenantId: 'tenant-a' })
+    await flushPromises()
+
+    // Falls back to status.finished_at / status.ok when no JobRun record exists yet
+    expect(wrapper.text()).toContain('Thành công')
+    expect(wrapper.text()).toContain('Lịch sử bán hàng của mã bbi')
+    expect(wrapper.text()).toContain('(bbi, other)')
+    expect(wrapper.text()).toContain('Bot không tự tính lại mỗi lần chat')
+
+    const input = wrapper.get('input[aria-label="Mã tenant trong DB bán hàng"]')
+    expect((input.element as HTMLInputElement).disabled).toBe(false)
+    await input.setValue('other')
+    const saveBtn = wrapper.findAll('button').find(b => b.text() === 'Lưu')!
+    await saveBtn.trigger('click')
+    await flushPromises()
+
+    expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-a/recommendations/sales-source', { sales_tenant: 'other' })
+    expect(wrapper.text()).toContain('Lịch sử bán hàng của mã other')
+  })
+
+  it('disables sales tenant editing for non-owner roles in RecommendationJob', async () => {
+    mocks.auth.tenantPerms.role = 'admin'
+    const job = {
+      id: 'rec-job-1',
+      name: 'Gợi ý sản phẩm: làm mới hằng đêm',
+      is_active: true,
+      schedule_cron: '30 1 * * *',
+      last_run_at: '2026-11-30T00:06:50Z',
+      last_run_status: 'success',
+      created_at: '2026-11-29T00:00:00Z',
+    }
+    const wrapper = mountView(RecommendationJob, { job, tenantId: 'tenant-a' })
+    await flushPromises()
+
+    const input = wrapper.get('input[aria-label="Mã tenant trong DB bán hàng"]')
+    expect((input.element as HTMLInputElement).disabled).toBe(true)
+    expect(wrapper.findAll('button').find(b => b.text() === 'Lưu')).toBeUndefined()
   })
 })

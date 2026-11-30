@@ -219,7 +219,7 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 	}
 	linked := st.SalesTenant != ""
 	if !linked {
-		st.Warnings = append(st.Warnings, "Tenant chưa được gắn với DB bán hàng (chủ sở hữu đặt ở trang Gợi ý sản phẩm): bỏ qua lịch sử nhập hàng và vòng đời sản phẩm.")
+		st.Warnings = append(st.Warnings, "Tenant chưa được gắn với DB bán hàng (chủ sở hữu đặt ở chi tiết tác vụ Gợi ý sản phẩm): bỏ qua lịch sử nhập hàng và vòng đời sản phẩm.")
 	}
 	if err != nil {
 		return fail("đọc trạng thái dữ liệu", err)

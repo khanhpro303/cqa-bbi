@@ -11,35 +11,6 @@
 
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
 
-    <!-- The nightly job and its data live on the job dashboard -->
-    <v-card variant="outlined" class="pa-4 mb-4">
-      <div class="d-flex align-center flex-wrap ga-2 mb-2">
-        <v-icon color="primary">mdi-robot-outline</v-icon>
-        <div class="text-subtitle-1 font-weight-bold">Tác vụ chạy tự động</div>
-        <v-chip v-if="status.finished_at && !status.finished_at.startsWith('0001-')" size="small" :color="status.ok ? 'success' : 'error'" variant="tonal">
-          {{ status.ok ? 'Chạy xong lần cuối' : 'Lỗi lần cuối' }}: {{ formatTime(status.finished_at) }}
-        </v-chip>
-        <v-chip v-else size="small" variant="tonal">Chưa chạy lần nào</v-chip>
-        <v-spacer />
-        <v-btn v-if="jobId || (canEdit && authStore.canView('jobs'))" color="primary" variant="tonal" prepend-icon="mdi-open-in-app" :loading="openingJob" @click="openJob">Mở tác vụ</v-btn>
-      </div>
-      <div class="text-body-2 text-grey-darken-1">
-        Bot không tự tính lại mỗi lần chat mà dùng kết quả của tác vụ "Gợi ý sản phẩm" (mục Công việc). Ở trang tác vụ bạn xem được số khách cần nhắc nhập,
-        các cặp hàng hay mua kèm, biểu đồ qua các lần chạy, lịch sử chạy, đổi lịch chạy và bấm Chạy ngay.
-      </div>
-
-      <v-divider class="my-4" />
-      <div class="text-subtitle-2 font-weight-bold mb-1">Nguồn dữ liệu</div>
-      <div class="d-flex align-center flex-wrap ga-3">
-        <v-text-field v-model="salesTenant" :disabled="!isOwner" label="Mã tenant trong DB bán hàng" density="compact" hide-details style="max-width: 260px" placeholder="vd: bbi" />
-        <v-btn v-if="isOwner" variant="text" color="primary" :loading="savingSales" @click="saveSalesTenant">Lưu</v-btn>
-      </div>
-      <div class="text-caption text-grey mt-1">
-        Tác vụ chỉ đọc lịch sử bán hàng của mã này. Chỉ chủ sở hữu đổi được, và chỉ chọn trong các mã máy chủ cho phép<span v-if="salesAllowed.length"> ({{ salesAllowed.join(', ') }})</span>.
-        Để trống thì bot không biết lịch sử mua của khách. Đổi mã thì dữ liệu của mã cũ bị ẩn ngay.
-      </div>
-    </v-card>
-
     <!-- Settings -->
     <v-card variant="outlined" class="pa-4 mb-4">
       <div class="text-subtitle-1 font-weight-bold mb-1">Thông số gợi ý</div>
@@ -310,27 +281,19 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
-const router = useRouter()
 const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
 const base = computed(() => `/tenants/${tenantId.value}/recommendations`)
 const canEdit = computed(() => authStore.canEdit('ai_agents'))
-const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
 const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
-const salesTenant = ref('')
-const salesAllowed = ref<string[]>([])
-const savingSales = ref(false)
 
 const settings = ref<any>({ excluded_groups: [], weights: { basket: 0, vector: 0, urgency: 0, price: 0 } })
 const defaults = ref<any>(null)
-const status = ref<any>({})
-const jobId = ref('')
-const openingJob = ref(false)
 const loadError = ref('')
 const saving = ref(false)
 const snack = ref({ show: false, text: '', color: 'success' })
@@ -413,9 +376,6 @@ function toast(text: string, color = 'success') {
 function errText(e: any) {
   return e?.response?.data?.message || e?.response?.data?.error || e?.message || 'Lỗi'
 }
-function formatTime(t: string) {
-  return t ? new Date(t).toLocaleString('vi-VN') : ''
-}
 function pct(v: number) {
   return `${Math.round((v || 0) * 100)}%`
 }
@@ -442,53 +402,14 @@ function droppedText(d: Record<string, number> | undefined) {
   return parts.length ? parts.join(', ') : 'không'
 }
 
-async function loadStatus() {
-  const { data } = await api.get(`${base.value}/status`)
-  status.value = data.status || {}
-  // The server lists the page's own job first.
-  jobId.value = (data.jobs || [])[0]?.id || ''
-  return data
-}
-
-async function openJob() {
-  openingJob.value = true
-  try {
-    let id = jobId.value
-    if (!id) {
-      const { data } = await api.post(`${base.value}/job`)
-      id = data.job_id
-    }
-    await router.push(`/${tenantId.value}/jobs/${id}`)
-  } catch (e) {
-    toast(errText(e), 'error')
-  } finally {
-    openingJob.value = false
-  }
-}
-
 async function load() {
   loadError.value = ''
   try {
-    const [s] = await Promise.all([api.get(`${base.value}/settings`), loadStatus()])
-    settings.value = normalizeSettings(s.data.settings)
-    defaults.value = s.data.defaults
-    salesTenant.value = s.data.sales_tenant || ''
-    salesAllowed.value = s.data.sales_tenants_allowed || []
+    const { data } = await api.get(`${base.value}/settings`)
+    settings.value = normalizeSettings(data.settings)
+    defaults.value = data.defaults
   } catch (e) {
     loadError.value = errText(e)
-  }
-}
-
-async function saveSalesTenant() {
-  savingSales.value = true
-  try {
-    const { data } = await api.put(`${base.value}/sales-source`, { sales_tenant: salesTenant.value })
-    salesTenant.value = data.sales_tenant || ''
-    toast('Đã lưu. Áp dụng từ lần chạy tác vụ tiếp theo.')
-  } catch (e) {
-    toast(errText(e), 'error')
-  } finally {
-    savingSales.value = false
   }
 }
 

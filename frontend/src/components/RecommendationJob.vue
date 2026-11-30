@@ -22,15 +22,15 @@
         <div>
           <div class="info-label">Lần chạy cuối</div>
           <div class="text-body-2">
-            {{ formatTime(latestRun?.started_at || job.last_run_at) }}
-            <v-chip v-if="latestRun?.status || job.last_run_status" :color="statusColor(latestRun?.status || job.last_run_status)" variant="tonal" size="x-small">{{ statusLabel(latestRun?.status || job.last_run_status) }}</v-chip>
+            {{ formatTime(lastRunAt) }}
+            <v-chip v-if="lastRunStatus" :color="statusColor(lastRunStatus)" variant="tonal" size="x-small">{{ statusLabel(lastRunStatus) }}</v-chip>
           </div>
         </div>
         <div>
           <div class="info-label">Nguồn dữ liệu</div>
           <div class="text-body-2">
-            <template v-if="salesTenant">Lịch sử bán hàng của mã <b>{{ salesTenant }}</b></template>
-            <span v-else class="text-warning">Chưa gắn DB bán hàng (chủ sở hữu đặt ở trang Thông số gợi ý)</span>
+            <template v-if="savedSalesTenant">Lịch sử bán hàng của mã <b>{{ savedSalesTenant }}</b></template>
+            <span v-else class="text-warning">Chưa gắn DB bán hàng</span>
           </div>
         </div>
         <div><div class="info-label">Khoảng lịch sử</div><div class="text-body-2">{{ historyText }}</div></div>
@@ -38,9 +38,32 @@
         <div><div class="info-label">Ngày tạo</div><div class="text-body-2">{{ formatTime(job.created_at) }}</div></div>
       </div>
       <p class="text-caption text-medium-emphasis mt-4 mb-0">
+        Bot không tự tính lại mỗi lần chat mà dùng kết quả của lần chạy thành công gần nhất.
         Mỗi lần chạy, tác vụ đọc lại lịch sử nhập hàng của khách rồi tính ba thứ: khách nào sắp đến hạn nhập lại, hàng nào hay được mua kèm nhau,
-        và "khẩu vị" của từng khách (họ hay nhập loại hàng nào). Bot luôn dùng kết quả của lần chạy thành công gần nhất.
+        và "khẩu vị" của từng khách (họ hay nhập loại hàng nào).
       </p>
+
+      <template v-if="authStore.canView('ai_agents')">
+        <v-divider class="my-4" />
+        <div class="text-subtitle-2 font-weight-bold mb-2">Nguồn dữ liệu</div>
+        <div class="d-flex align-center flex-wrap ga-3">
+          <v-text-field
+            v-model="salesTenant"
+            :disabled="!isOwner"
+            label="Mã tenant trong DB bán hàng"
+            density="compact"
+            variant="outlined"
+            hide-details
+            style="max-width: 260px"
+            placeholder="vd: bbi"
+          />
+          <v-btn v-if="isOwner" variant="tonal" color="primary" :loading="savingSales" @click="saveSalesTenant">Lưu</v-btn>
+        </div>
+        <div class="text-caption text-medium-emphasis mt-2">
+          Tác vụ chỉ đọc lịch sử bán hàng của mã này. Chỉ chủ sở hữu đổi được, và chỉ chọn trong các mã máy chủ cho phép<span v-if="salesAllowed.length"> ({{ salesAllowed.join(', ') }})</span>.
+          Để trống thì bot không biết lịch sử mua của khách. Đổi mã thì dữ liệu của mã cũ bị ẩn ngay.
+        </div>
+      </template>
     </v-card>
 
     <div class="scorecards mb-4">
@@ -54,9 +77,9 @@
     </div>
 
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4" role="alert">{{ loadError }}</v-alert>
-    <v-alert v-if="latestRun && isFailure(latestRun.status)" type="error" variant="tonal" class="mb-4" data-testid="latest-run-error">
-      <div class="font-weight-bold">Lần chạy gần nhất bị lỗi · {{ formatTime(latestRun.started_at) }}</div>
-      <div class="error-text mt-1">{{ latestRun.error_message || 'Không rõ lỗi' }}</div>
+    <v-alert v-if="latestError" type="error" variant="tonal" class="mb-4" data-testid="latest-run-error">
+      <div class="font-weight-bold">Lần chạy gần nhất bị lỗi · {{ formatTime(latestError.at) }}</div>
+      <div class="error-text mt-1">{{ latestError.message }}</div>
       <div class="text-caption mt-1">Bot vẫn dùng kết quả của lần chạy thành công trước đó.</div>
     </v-alert>
     <v-alert v-if="isRunning" type="info" variant="tonal" class="mb-4">Đang chạy. Thường mất vài phút; trang tự cập nhật khi xong.</v-alert>
@@ -220,6 +243,7 @@ const emit = defineEmits<{ updated: [job: Record<string, any>] }>()
 const router = useRouter()
 const theme = useTheme()
 const authStore = useAuthStore()
+const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
 const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 // Customers' cycles are their purchase history: owner/admin with orders.
 const canSeeCustomers = computed(() => isAdmin.value && authStore.canView('orders'))
@@ -230,6 +254,9 @@ const base = computed(() => `/tenants/${props.tenantId}/recommendations`)
 const status = ref<any>({})
 const counts = ref<any>({})
 const salesTenant = ref('')
+const savedSalesTenant = ref('')
+const salesAllowed = ref<string[]>([])
+const savingSales = ref(false)
 const historyMonths = ref(0)
 const runs = ref<RecommendRun[]>([])
 const loading = ref(false)
@@ -242,9 +269,35 @@ let disposed = false
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 
 const latestRun = computed(() => runs.value[0])
+const statusFinishedAt = computed(() => {
+  const t = status.value?.finished_at
+  return t && !String(t).startsWith('0001-') ? String(t) : ''
+})
+const lastRunAt = computed(() => latestRun.value?.started_at || props.job.last_run_at || statusFinishedAt.value || '')
+const lastRunStatus = computed(() => {
+  if (latestRun.value?.status) return latestRun.value.status
+  if (props.job.last_run_status) return props.job.last_run_status
+  if (statusFinishedAt.value) return status.value?.ok ? 'success' : 'error'
+  return ''
+})
+const latestError = computed(() => {
+  if (latestRun.value && isFailure(latestRun.value.status)) {
+    return { at: latestRun.value.started_at, message: latestRun.value.error_message || 'Không rõ lỗi' }
+  }
+  if (!latestRun.value && statusFinishedAt.value && !status.value?.ok) {
+    return { at: statusFinishedAt.value, message: status.value?.error || 'Không rõ lỗi' }
+  }
+  return null
+})
 const isRunning = computed(() => runs.value.some(r => r.status === 'running'))
 const displayedRuns = computed(() => errorsOnly.value ? runs.value.filter(r => isFailure(r.status)) : runs.value)
-const latestWarnings = computed(() => latestRun.value?.status === 'success' ? parseRunSummary(latestRun.value.summary).warnings || [] : [])
+const latestWarnings = computed(() => {
+  if (latestRun.value) {
+    return latestRun.value.status === 'success' ? parseRunSummary(latestRun.value.summary).warnings || [] : []
+  }
+  if (statusFinishedAt.value && status.value?.ok) return status.value?.warnings || []
+  return []
+})
 const historyText = computed(() => {
   const since = status.value.history_since
   if (historyMonths.value && since) return `${historyMonths.value} tháng gần nhất (từ ${formatDate(since)})`
@@ -372,12 +425,28 @@ async function load() {
   }
   if (settingsRes.status === 'fulfilled') {
     salesTenant.value = settingsRes.value.data.sales_tenant || ''
+    savedSalesTenant.value = salesTenant.value
+    salesAllowed.value = settingsRes.value.data.sales_tenants_allowed || []
     historyMonths.value = settingsRes.value.data.settings?.history_months || 0
   }
   loading.value = false
   if (tab.value === 'cycles') void loadCycles()
   if (tab.value === 'cobuy') void loadCobuy()
   if (isRunning.value) pollTimer = setTimeout(() => void load(), 5000)
+}
+
+async function saveSalesTenant() {
+  savingSales.value = true
+  try {
+    const { data } = await api.put(`${base.value}/sales-source`, { sales_tenant: salesTenant.value })
+    salesTenant.value = data.sales_tenant || ''
+    savedSalesTenant.value = salesTenant.value
+    toast('Đã lưu. Áp dụng từ lần chạy tác vụ tiếp theo.')
+  } catch (e) {
+    toast(errText(e), 'error')
+  } finally {
+    savingSales.value = false
+  }
 }
 
 let cycleSeq = 0
@@ -478,6 +547,7 @@ async function saveSchedule() {
 
 watch(() => [props.tenantId, props.job.id], () => {
   runs.value = []; status.value = {}; counts.value = {}; cycles.value = []; cobuyRules.value = []
+  salesTenant.value = ''; savedSalesTenant.value = ''; salesAllowed.value = []
   tab.value = canSeeCustomers.value ? 'cycles' : 'history'
   void load()
 }, { immediate: true })
