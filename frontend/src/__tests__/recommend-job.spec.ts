@@ -287,7 +287,7 @@ describe('RecommendationJob tables formatting and layout', () => {
                 interval_days: 148,
                 variation: 0.72,
                 orders: 3,
-                avg_qty: 1.667,
+                avg_qty: 1.727,
                 last_order_at: '2025-10-04T00:00:00+07:00',
                 next_due_at: '2026-03-01T00:00:00+07:00',
                 status: 'overdue',
@@ -319,6 +319,7 @@ describe('RecommendationJob tables formatting and layout', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('(1.164)')
+    expect(wrapper.get('table.rec-table thead').text()).toContain('SL trung bình/ngày nhập')
     const rows = wrapper.findAll('table.rec-table tbody tr')
     expect(rows).toHaveLength(2)
 
@@ -328,7 +329,8 @@ describe('RecommendationJob tables formatting and layout', () => {
     expect(r1[1]!.get('.cell-line').text()).toBe('Quần LS2 Vento Lady')
     expect(r1[2]!.text().replace(/\s+/g, ' ').trim()).toBe('~148 ngày')
     expect(r1[3]!.text()).toBe('3')
-    expect(r1[4]!.text()).toBe('1,7')
+    expect(r1[4]!.text()).toBe('2')
+    expect(r1[4]!.attributes('title')).toBe('1,727')
     expect(r1[5]!.text()).toBe('04/10/2025')
     expect(r1[6]!.text()).toBe('01/03/2026')
     expect(r1[7]!.text()).toBe('Quá hạn')
@@ -337,7 +339,8 @@ describe('RecommendationJob tables formatting and layout', () => {
     expect(r2[0]!.get('.cell-customer').text()).toBe('S052')
     expect(r2[2]!.text().replace(/\s+/g, ' ').trim()).toBe('146 ngày')
     expect(r2[3]!.text()).toBe('1.200')
-    expect(r2[4]!.text()).toBe('0,25')
+    expect(r2[4]!.text()).toBe('0')
+    expect(r2[4]!.attributes('title')).toBe('0,25')
     expect(r2[5]!.text()).toBe('24/09/2025')
     expect(r2[6]!.text()).toBe('17/02/2026')
   })
@@ -358,7 +361,7 @@ describe('RecommendationJob tables formatting and layout', () => {
                 lift: 2.333,
                 pair_baskets: 1024,
                 a_baskets: 1500,
-                avg_qty_b: 1.667,
+                avg_qty_b: 1234.567,
               },
             ],
             limit: 200,
@@ -401,7 +404,9 @@ describe('RecommendationJob tables formatting and layout', () => {
     expect(cobuyCells[3]!.text()).toBe('2,3×')
     expect(cobuyCells[4]!.text()).toBe('1.024')
     expect(cobuyCells[5]!.text()).toBe('1.500')
-    expect(cobuyCells[6]!.text()).toBe('1,7')
+    expect(wrapper.get('table.rec-table thead').text()).toContain('SL B trung bình/lần mua kèm')
+    expect(cobuyCells[6]!.text()).toBe('1.235')
+    expect(cobuyCells[6]!.attributes('title')).toBe('1.234,567')
 
     await wrapper.get('button[value="history"]').trigger('click')
     await flushPromises()

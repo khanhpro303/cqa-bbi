@@ -125,7 +125,7 @@
         <div class="table-scroll">
           <v-table density="compact" hover class="rec-table">
             <thead>
-              <tr><th>Khách</th><th>Dòng sản phẩm</th><th class="text-right">Bao lâu nhập 1 lần</th><th class="text-right">Số lần đã nhập</th><th class="text-right">SL mỗi lần</th><th>Lần cuối</th><th>Nên nhập lại từ</th><th>Trạng thái</th></tr>
+              <tr><th>Khách</th><th>Dòng sản phẩm</th><th class="text-right">Bao lâu nhập 1 lần</th><th class="text-right">Số lần đã nhập</th><th class="text-right">SL trung bình/ngày nhập</th><th>Lần cuối</th><th>Nên nhập lại từ</th><th>Trạng thái</th></tr>
             </thead>
             <tbody>
               <tr v-if="cyclesLoading"><td colspan="8" class="text-grey table-empty-cell">Đang tải...</td></tr>
@@ -142,7 +142,7 @@
                   <span v-if="r.variation > 0.5" class="text-medium-emphasis mr-1" title="Các lần nhập không đều">~</span>{{ dec(r.interval_days) }} ngày
                 </td>
                 <td class="text-right tabular">{{ num(r.orders) }}</td>
-                <td class="text-right tabular">{{ dec(r.avg_qty) }}</td>
+                <td class="text-right tabular" :title="dec(r.avg_qty, 3)">{{ dec(r.avg_qty, 0) }}</td>
                 <td class="tabular">{{ formatDate(r.last_order_at) }}</td>
                 <td class="tabular">{{ formatDate(r.next_due_at) }}</td>
                 <td><v-chip size="small" :color="cycleColor(r.status)" variant="tonal">{{ cycleName(r.status) }}</v-chip></td>
@@ -165,7 +165,7 @@
         <div class="table-scroll">
           <v-table density="compact" hover class="rec-table">
             <thead>
-              <tr><th>Khi khách nhập (A)</th><th>Thường nhập kèm (B)</th><th class="text-right">Tỉ lệ nhập kèm</th><th class="text-right">Gấp mấy lần bình thường</th><th class="text-right">Số lần nhập chung</th><th class="text-right">Số lần nhập A</th><th class="text-right">SL B mỗi lần</th></tr>
+              <tr><th>Khi khách nhập (A)</th><th>Thường nhập kèm (B)</th><th class="text-right">Tỉ lệ nhập kèm</th><th class="text-right">Gấp mấy lần bình thường</th><th class="text-right">Số lần nhập chung</th><th class="text-right">Số lần nhập A</th><th class="text-right">SL B trung bình/lần mua kèm</th></tr>
             </thead>
             <tbody>
               <tr v-if="cobuyLoading"><td colspan="7" class="text-grey table-empty-cell">Đang tải...</td></tr>
@@ -178,7 +178,7 @@
                 <td class="text-right tabular">{{ dec(r.lift) }}×</td>
                 <td class="text-right tabular">{{ num(r.pair_baskets) }}</td>
                 <td class="text-right tabular">{{ num(r.a_baskets) }}</td>
-                <td class="text-right tabular">{{ dec(r.avg_qty_b) }}</td>
+                <td class="text-right tabular" :title="dec(r.avg_qty_b, 3)">{{ dec(r.avg_qty_b, 0) }}</td>
               </tr>
             </tbody>
           </v-table>
