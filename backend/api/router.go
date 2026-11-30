@@ -202,6 +202,10 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<10)
 		c.Next()
 	}, personalZaloAuth, handlers.IngestPersonalZaloGroupJoined)
+	r.POST("/api/internal/imports/personal-zalo/roster/display-name", func(c *gin.Context) {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2<<10)
+		c.Next()
+	}, personalZaloAuth, handlers.UpdatePersonalZaloApprovalDisplayName)
 
 	abzInternal := r.Group("/api/internal/abz")
 	abzInternal.Use(middleware.ABZExportHMACAuth(cfg.ABZExportSecret, cfg.ABZExportTenantID, 5*time.Minute))

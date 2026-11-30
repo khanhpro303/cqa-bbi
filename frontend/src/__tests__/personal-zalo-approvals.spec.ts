@@ -64,6 +64,20 @@ it('loads pending approvals, refreshes on SSE, and submits an explicit decision'
   expect(wrapper.text()).toContain(en.personal_zalo_approval_empty)
 })
 
+it('shows the Zalo ID immediately and uses the name from a later realtime refresh', async () => {
+  api.get.mockResolvedValueOnce({ data: { items: [{ ...group, display_name: '' }], total: 1 } })
+  const wrapper = mountApprovals()
+  await flushPromises()
+  expect(wrapper.text()).toContain(group.thread_id)
+  expect(wrapper.text()).not.toContain(group.display_name)
+
+  const [, , refresh] = eventRefresh.mock.calls[0]!
+  await refresh()
+  expect(wrapper.text()).toContain(group.display_name)
+  expect(wrapper.findAll('button').some((button) => button.text() === en.personal_zalo_approval_approve)).toBe(true)
+  expect(api.put).not.toHaveBeenCalled()
+})
+
 it('refreshes and keeps the conflict notice when another admin already made a decision', async () => {
   const wrapper = mountApprovals()
   await flushPromises()

@@ -22,9 +22,42 @@ interface RosterAPI {
   getGroupInfo(ids: string[]): Promise<{ gridInfoMap?: Record<string, { name?: string }> }>;
 }
 
+type ProfileNames = Partial<Record<'displayName' | 'zaloName' | 'display_name' | 'zalo_name', string>>;
+
+interface RosterNameAPI extends Pick<RosterAPI, 'getGroupInfo'> {
+  getUserInfo(uid: string): Promise<{ changed_profiles?: Record<string, ProfileNames> } | undefined>;
+}
+
 const zaloID = /^\d{1,64}$/;
 const friendsPageSize = 20_000;
 const maxRosterSize = 25_000;
+
+export function normalizeRosterDisplayName(name: unknown, id: string): string | undefined {
+  if (typeof name !== 'string') return;
+  const normalized = Array.from(name.trim()).slice(0, 255).join('');
+  if (normalized && normalized !== id) return normalized;
+}
+
+export function cachedRosterThreadName(account: GatewayAccountRecord, type: ThreadType, id: string): string | undefined {
+  const name = normalizeRosterDisplayName(account.threads[`${type}:${id}`]?.customerName, id);
+  // The conversation store uses this placeholder until it sees a named group message.
+  return type === 'group' && name === 'Nhóm' ? undefined : name;
+}
+
+export async function lookupRosterDisplayName(api: RosterNameAPI, type: ThreadType, id: string): Promise<string | undefined> {
+  if (type === 'group') {
+    const groups = await withTimeout(api.getGroupInfo([id]), 3_000);
+    return normalizeRosterDisplayName(groups?.gridInfoMap?.[id]?.name, id);
+  }
+  const users = await withTimeout(api.getUserInfo(id), 3_000);
+  const profiles = users?.changed_profiles;
+  for (const profile of [profiles?.[id], profiles?.[`${id}_0`]]) {
+    for (const value of [profile?.displayName, profile?.zaloName, profile?.display_name, profile?.zalo_name]) {
+      const name = normalizeRosterDisplayName(value, id);
+      if (name) return name;
+    }
+  }
+}
 
 async function withTimeout<T>(operation: Promise<T>, milliseconds: number): Promise<T> {
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -80,15 +113,15 @@ export async function captureRoster(
     uniqueFriends.set(friend.userId, { thread_type: 'user', thread_id: friend.userId, display_name: typeof name === 'string' ? name : undefined });
   }
   for (const id of groupIDs) {
-    const name = account.threads[`group:${id}`]?.customerName;
-    if (name && name !== id) groupNames.set(id, name);
+    const name = cachedRosterThreadName(account, 'group', id);
+    if (name) groupNames.set(id, name);
   }
   const missingNames = groupIDs.filter((id) => !groupNames.has(id)).slice(0, 50);
   if (missingNames.length > 0) {
     // Names are optional. A group details outage should not hide memberships.
     const info = await withTimeout(api.getGroupInfo(missingNames), 2_000).catch(() => undefined);
     for (const id of missingNames) {
-      const name = info?.gridInfoMap?.[id]?.name;
+      const name = normalizeRosterDisplayName(info?.gridInfoMap?.[id]?.name, id);
       if (name) groupNames.set(id, name);
     }
   }
@@ -108,16 +141,23 @@ async function postRoster(
   data: RosterSnapshot | { account_external_id: string; check_only: true } | {
     account_external_id: string;
     friend_id: string;
+    display_name?: string;
     observed_at: string;
   } | {
     account_external_id: string;
     group_id: string;
     display_name?: string;
     observed_at: string;
+  } | {
+    account_external_id: string;
+    thread_type: ThreadType;
+    thread_id: string;
+    display_name: string;
+    observed_at: string;
   },
   deployment: PersonalZaloChatbotConfig,
   route = 'roster',
-): Promise<number> {
+): Promise<Response> {
   const base = chatbotEndpoint(deployment.baseUrl);
   if (!base) throw new Error('invalid_roster_endpoint');
   const endpoint = base.replace(/\/chatbot\/personal-zalo$/, `/imports/personal-zalo/${route}`);
@@ -125,7 +165,7 @@ async function postRoster(
   const body = JSON.stringify({ request_id: requestId, tenant_id: account.tenantId, channel_id: account.channelId, ...data });
   const now = Date.now();
   const signed = signInternalRequestBody(account.importSecret, body, requestId, now);
-  const response = await fetch(endpoint, {
+  return fetch(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -138,7 +178,6 @@ async function postRoster(
     redirect: 'error',
     signal: AbortSignal.timeout(5_000),
   });
-  return response.status;
 }
 
 export async function pushRosterSnapshot(
@@ -146,7 +185,7 @@ export async function pushRosterSnapshot(
   snapshot: RosterSnapshot,
   deployment: PersonalZaloChatbotConfig,
 ): Promise<void> {
-  const status = await postRoster(account, snapshot, deployment);
+  const { status } = await postRoster(account, snapshot, deployment);
   if (status !== 204) throw new Error(`roster_push_http_${status}`);
 }
 
@@ -155,7 +194,8 @@ export async function pushFriendAdded(
   friendId: string,
   observedAt: string,
   deployment: PersonalZaloChatbotConfig,
-): Promise<void> {
+  displayName?: string,
+): Promise<boolean> {
   const observedTime = Date.parse(observedAt);
   if (typeof account.accountExternalId !== 'string' || typeof friendId !== 'string' ||
       !zaloID.test(account.accountExternalId) || !zaloID.test(friendId) ||
@@ -163,12 +203,14 @@ export async function pushFriendAdded(
       !Number.isFinite(observedTime) || new Date(observedTime).toISOString() !== observedAt) {
     throw new Error('invalid_zalo_friend_added');
   }
-  const status = await postRoster(account, {
+  const response = await postRoster(account, {
     account_external_id: account.accountExternalId,
     friend_id: friendId,
+    display_name: normalizeRosterDisplayName(displayName, friendId),
     observed_at: observedAt,
   }, deployment, 'roster/friend-added');
-  if (status !== 204) throw new Error(`friend_added_push_http_${status}`);
+  if (response.status !== 204) throw new Error(`friend_added_push_http_${response.status}`);
+  return response.headers.get('X-CQA-Zalo-Needs-Display-Name') === '1';
 }
 
 export async function pushGroupJoined(
@@ -177,7 +219,7 @@ export async function pushGroupJoined(
   displayName: string | undefined,
   observedAt: string,
   deployment: PersonalZaloChatbotConfig,
-): Promise<void> {
+): Promise<boolean> {
   const observedTime = Date.parse(observedAt);
   if (typeof account.accountExternalId !== 'string' || typeof groupId !== 'string' ||
       !zaloID.test(account.accountExternalId) || !zaloID.test(groupId) ||
@@ -186,17 +228,36 @@ export async function pushGroupJoined(
       !Number.isFinite(observedTime) || new Date(observedTime).toISOString() !== observedAt) {
     throw new Error('invalid_zalo_group_joined');
   }
-  const status = await postRoster(account, {
+  const response = await postRoster(account, {
     account_external_id: account.accountExternalId,
     group_id: groupId,
-    ...(displayName === undefined ? {} : { display_name: displayName.trim() }),
+    display_name: normalizeRosterDisplayName(displayName, groupId),
     observed_at: observedAt,
   }, deployment, 'roster/group-joined');
-  if (status !== 204) throw new Error(`group_joined_push_http_${status}`);
+  if (response.status !== 204) throw new Error(`group_joined_push_http_${response.status}`);
+  return response.headers.get('X-CQA-Zalo-Needs-Display-Name') === '1';
+}
+
+export async function pushRosterDisplayName(
+  account: GatewayAccountRecord,
+  type: ThreadType,
+  id: string,
+  name: string,
+  observedAt: string,
+  deployment: PersonalZaloChatbotConfig,
+): Promise<void> {
+  const { status } = await postRoster(account, {
+    account_external_id: account.accountExternalId,
+    thread_type: type,
+    thread_id: id,
+    display_name: name,
+    observed_at: observedAt,
+  }, deployment, 'roster/display-name');
+  if (status !== 204) throw new Error(`roster_display_name_http_${status}`);
 }
 
 export async function probeRoster(account: GatewayAccountRecord, deployment: PersonalZaloChatbotConfig): Promise<boolean> {
-  const status = await postRoster(account, { account_external_id: account.accountExternalId, check_only: true }, deployment);
+  const { status } = await postRoster(account, { account_external_id: account.accountExternalId, check_only: true }, deployment);
   if (status === 204) return false;
   if (status !== 200) throw new Error(`roster_probe_http_${status}`);
   return true;

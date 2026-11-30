@@ -119,6 +119,7 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	router.Use(func(c *gin.Context) {
 		c.Set("tenant_id", c.GetHeader("Test-Tenant"))
 		c.Set("tenant_role", c.GetHeader("Test-Role"))
+		c.Set("user_id", "zalo-approval-reviewer")
 		c.Set("internal_request_id", "fixture-request")
 	})
 	router.PUT("/channels/:channelId", UpdateChannel)
@@ -130,6 +131,7 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	auth := middleware.InternalHMACAuth(middleware.PersonalZaloChatbotSecretResolver(key, gatewaySecret), 5*time.Minute)
 	router.POST("/roster/friend-added", auth, IngestPersonalZaloFriendAdded)
 	router.POST("/roster/group-joined", auth, IngestPersonalZaloGroupJoined)
+	router.POST("/roster/display-name", auth, UpdatePersonalZaloApprovalDisplayName)
 	router.POST("/thread-access", CheckPersonalZaloGroupThreadAccess)
 
 	send := func(method, path, tenantID, role string, payload any, want int) *httptest.ResponseRecorder {
@@ -310,7 +312,7 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	updateMetadata(`{"supervisor_group_id":"333","internbot_enabled":true}`)
 	expectEvent()
 	expectPendingNotice(1)
-	postMembership := func(route string, payload gin.H, want int, secrets ...string) {
+	postMembership := func(route string, payload gin.H, want int, secrets ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		channelSignatureSecret, gatewaySignatureSecret := importSecret, gatewaySecret
 		if len(secrets) != 0 {
@@ -340,16 +342,31 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 		if response.Code != want {
 			t.Fatalf("%s returned %d, want %d: %s", route, response.Code, want, response.Body)
 		}
+		return response
 	}
-	friendAdded := func(accountID, friendID string, observedAt time.Time, want int, secrets ...string) {
+	friendAdded := func(accountID, friendID string, observedAt time.Time, want int, secrets ...string) string {
 		t.Helper()
-		postMembership("/roster/friend-added", gin.H{"account_external_id": accountID, "friend_id": friendID, "observed_at": observedAt}, want, secrets...)
+		return postMembership("/roster/friend-added", gin.H{"account_external_id": accountID, "friend_id": friendID, "observed_at": observedAt}, want, secrets...).Header().Get(personalZaloNeedsDisplayNameHeader)
 	}
-	groupJoined := func(accountID string, group personalZaloRosterEntry, observedAt time.Time, want int, secrets ...string) {
+	groupJoined := func(accountID string, group personalZaloRosterEntry, observedAt time.Time, want int, secrets ...string) string {
 		t.Helper()
-		postMembership("/roster/group-joined", gin.H{
+		return postMembership("/roster/group-joined", gin.H{
 			"account_external_id": accountID, "group_id": group.ThreadID, "display_name": group.DisplayName, "observed_at": observedAt,
+		}, want, secrets...).Header().Get(personalZaloNeedsDisplayNameHeader)
+	}
+	updateName := func(accountID, kind, threadID, name string, at time.Time, want int, secrets ...string) {
+		t.Helper()
+		postMembership("/roster/display-name", gin.H{
+			"account_external_id": accountID, "thread_type": kind, "thread_id": threadID, "display_name": name, "observed_at": at,
 		}, want, secrets...)
+	}
+	readApproval := func(kind, id string) models.PersonalZaloThreadApproval {
+		t.Helper()
+		var approval models.PersonalZaloThreadApproval
+		if err := database.Take(&approval, "channel_id = ? AND account_external_id = ? AND thread_type = ? AND thread_id = ?", channelID, account, kind, id).Error; err != nil {
+			t.Fatal(err)
+		}
+		return approval
 	}
 	observedAt := time.Now().UTC().Truncate(time.Millisecond).Add(time.Millisecond)
 	friendAdded(account, internbotFriendA.ThreadID, observedAt, http.StatusUnauthorized, "invalid", gatewaySecret)
@@ -360,10 +377,15 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	expectPendingNotice(1)
 
 	// ADD creates an approval even before Zalo's next roster capture.
-	friendAdded(account, internbotFriendA.ThreadID, observedAt, http.StatusNoContent)
+	if got := friendAdded(account, internbotFriendA.ThreadID, observedAt, http.StatusNoContent); got != "1" {
+		t.Fatalf("unnamed new friend lookup header = %q, want 1", got)
+	}
 	expectEvent()
 	expectPendingNotice(2)
 	list(personalZaloPending, 2)
+	if row := readApproval("user", internbotFriendA.ThreadID); row.DisplayName != "" || row.Status != personalZaloPending {
+		t.Fatalf("expected unnamed approval before lookup: %+v", row)
+	}
 
 	// A capture already in flight when ADD arrived cannot hide the new friend.
 	setRoster(observedAt.Add(-time.Millisecond), append(existing, chatbotFriend)...)
@@ -386,11 +408,35 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	friendAdded(account, internbotFriendA.ThreadID, observedAt.Add(2*time.Millisecond), http.StatusNoContent)
+	if got := friendAdded(account, internbotFriendA.ThreadID, observedAt.Add(2*time.Millisecond), http.StatusNoContent); got != "" {
+		t.Fatalf("duplicate ADD requested another name lookup: %q", got)
+	}
+	approvedBefore := readApproval("user", internbotFriendA.ThreadID)
+	updateName(account, "user", internbotFriendA.ThreadID, "Unsigned name", observedAt, http.StatusUnauthorized, importSecret, "invalid")
+	updateName("999", "user", internbotFriendA.ThreadID, "Foreign name", observedAt, http.StatusNoContent)
+	updateName(account, "user", internbotFriendA.ThreadID, "Stale name", observedAt.Add(-time.Millisecond), http.StatusNoContent)
 	select {
 	case event := <-duplicateEvents:
-		t.Fatalf("duplicate ADD emitted an event: %s", event)
+		t.Fatalf("duplicate ADD or mismatched name emitted an event: %s", event)
 	default:
+	}
+	updateName(account, "user", internbotFriendA.ThreadID, internbotFriendA.DisplayName, observedAt, http.StatusNoContent)
+	expectEvent()
+	select {
+	case event := <-duplicateEvents:
+		if event != realtime.EventPersonalZaloApprovalsUpdated {
+			t.Fatalf("unexpected name update event: %s", event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("name update did not publish an approval update")
+	}
+	updateName(account, "user", internbotFriendA.ThreadID, "Replacement name", observedAt, http.StatusNoContent)
+	approvedAfter := readApproval("user", internbotFriendA.ThreadID)
+	if approvedAfter.DisplayName != internbotFriendA.DisplayName || approvedBefore.Status != personalZaloApproved || approvedBefore.DecidedBy != "zalo-approval-reviewer" ||
+		approvedAfter.Status != approvedBefore.Status || approvedAfter.DecidedAt == nil || approvedBefore.DecidedAt == nil ||
+		!approvedAfter.DecidedAt.Equal(*approvedBefore.DecidedAt) || approvedAfter.DecidedBy != approvedBefore.DecidedBy ||
+		!approvedAfter.FirstSeenAt.Equal(approvedBefore.FirstSeenAt) || approvedAfter.Present != approvedBefore.Present {
+		t.Fatalf("updating a name changed approval state: before=%+v after=%+v", approvedBefore, approvedAfter)
 	}
 	expectPendingNotice(2)
 	list(personalZaloApproved, 4)
@@ -401,7 +447,16 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	groupJoined("999", joinedGroup, observedAt.Add(3*time.Millisecond), http.StatusNoContent)
 	groupJoined(account, historicalGroup, observedAt.Add(3*time.Millisecond), http.StatusNoContent)
 	expectPendingNotice(2)
-	groupJoined(account, joinedGroup, observedAt.Add(3*time.Millisecond), http.StatusNoContent)
+	groupObservation := personalZaloRosterEntry{"group", joinedGroup.ThreadID, ""}
+	if got := groupJoined(account, groupObservation, observedAt.Add(3*time.Millisecond), http.StatusNoContent); got != "1" {
+		t.Fatalf("unnamed new group lookup header = %q, want 1", got)
+	}
+	expectEvent()
+	expectPendingNotice(3)
+	if row := readApproval("group", joinedGroup.ThreadID); row.DisplayName != "" || row.Status != personalZaloPending {
+		t.Fatalf("expected unnamed pending group before lookup: %+v", row)
+	}
+	updateName(account, "group", joinedGroup.ThreadID, joinedGroup.DisplayName, observedAt.Add(3*time.Millisecond), http.StatusNoContent)
 	expectEvent()
 	expectPendingNotice(3)
 	var foundGroup bool

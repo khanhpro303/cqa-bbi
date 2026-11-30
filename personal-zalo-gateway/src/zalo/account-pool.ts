@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { personalZaloChatbotConfig } from '../config.js';
+import { personalZaloChatbotConfig, type PersonalZaloChatbotConfig } from '../config.js';
 import { logger } from '../logger.js';
 import type { GatewayStore } from '../store/file-store.js';
 import type {
@@ -11,6 +11,7 @@ import type {
   GatewayInternbotReply,
   IncomingGatewayMessage,
   SessionData,
+  ThreadType,
 } from '../types.js';
 import {
   acknowledgePersonalZaloChatbotDelivery,
@@ -26,8 +27,9 @@ import {
 import { FloodDetector, RateLimiter, SelfEchoShield } from '../chatbot/zalo-message-guards.js';
 import { attachZaloListener, type ChatbotSelfMessage } from './listener.js';
 import {
-  captureRoster, hasGroupMembership, probeRoster, pushFriendAdded as pushFriendAddedObservation,
-  pushGroupJoined as pushGroupJoinedObservation, pushRosterSnapshot,
+  cachedRosterThreadName, captureRoster, hasGroupMembership, lookupRosterDisplayName, normalizeRosterDisplayName, probeRoster,
+  pushFriendAdded as pushFriendAddedObservation, pushGroupJoined as pushGroupJoinedObservation,
+  pushRosterDisplayName, pushRosterSnapshot,
   type RosterSnapshot,
 } from './roster.js';
 
@@ -38,6 +40,11 @@ const outboundMessageId = /^\d{1,128}$/;
 const retryableCloseCodes = new Set([1001, 1006, 1011, 1012, 1013]);
 const avatarRefreshIntervalMs = 5 * 60_000;
 const maxRosterDeltasInFlight = 100;
+const maxRosterNameLookups = 32;
+const rosterNameRateLimitCooldownMs = 60_000;
+const maxRosterNameLookupAgeMs = 110_000;
+
+type RosterAccountBinding = Pick<GatewayAccountRecord, 'id' | 'accountExternalId' | 'tenantId' | 'channelId' | 'importSecret'>;
 
 type RosterDelta = {
   kind: 'friend-added';
@@ -68,6 +75,7 @@ interface ZaloInstance {
   avatarRefreshTimer?: ReturnType<typeof setTimeout>;
   chatbot?: ChatbotSession;
   rosterGroupNames?: Map<string, string>;
+  rosterNameCooldownUntil?: number;
 }
 
 export interface PoolHealthSnapshot {
@@ -169,6 +177,8 @@ export class ZaloAccountPool {
   private readonly rosterRunning = new Set<string>();
   private readonly rosterRequested = new Set<string>();
   private readonly rosterDeltasInFlight = new Set<string>();
+  private readonly rosterNameLookups = new Set<string>();
+  private readonly rosterNameQueues = new Map<string, Promise<void>>();
   private shuttingDown = false;
 
   constructor(private readonly store: GatewayStore) {}
@@ -1046,14 +1056,76 @@ export class ZaloAccountPool {
     const account = await this.store.getAccount(accountId);
     if (!this.canSendChatbotReply(accountId, instance) || !this.chatbotAccountMatches(account, ownId) ||
         delta.threadId === account.accountExternalId) return;
-    if (delta.kind === 'friend-added') {
-      await pushFriendAddedObservation(account, delta.threadId, delta.observedAt, deployment);
-      return;
+    const type = delta.kind === 'friend-added' ? 'user' : 'group';
+    const cachedName = cachedRosterThreadName(account, type, delta.threadId);
+    const name = delta.kind === 'group-joined'
+      ? normalizeRosterDisplayName(delta.displayName, delta.threadId)
+        ?? normalizeRosterDisplayName(instance.rosterGroupNames?.get(delta.threadId), delta.threadId) ?? cachedName
+      : cachedName;
+    const needsName = type === 'user'
+      ? await pushFriendAddedObservation(account, delta.threadId, delta.observedAt, deployment, name)
+      : await pushGroupJoinedObservation(account, delta.threadId, name, delta.observedAt, deployment);
+    if (!this.canSendChatbotReply(accountId, instance)) return;
+    if (type === 'group' && name) (instance.rosterGroupNames ??= new Map()).set(delta.threadId, name);
+    if (needsName && !name) {
+      const { id, tenantId, channelId, accountExternalId, importSecret } = account;
+      this.queueRosterNameLookup({ id, tenantId, channelId, accountExternalId, importSecret }, instance, type, delta, deployment);
     }
-    await pushGroupJoinedObservation(account, delta.threadId, delta.displayName, delta.observedAt, deployment);
-    if (delta.displayName && this.canSendChatbotReply(accountId, instance)) {
-      (instance.rosterGroupNames ??= new Map()).set(delta.threadId, delta.displayName);
-    }
+  }
+
+  private queueRosterNameLookup(
+    binding: RosterAccountBinding,
+    instance: ZaloInstance,
+    type: ThreadType,
+    { threadId, observedAt }: RosterDelta,
+    deployment: PersonalZaloChatbotConfig,
+  ): void {
+    const key = `${binding.id}:${type}:${threadId}:${observedAt}`;
+    if (this.rosterNameLookups.has(key) || this.rosterNameLookups.size >= maxRosterNameLookups) return;
+    this.rosterNameLookups.add(key);
+    const previous = this.rosterNameQueues.get(binding.id) ?? Promise.resolve();
+    const operation = previous.then(async () => {
+      // Leave time for the Zalo read and CRM write before the observation expires.
+      const now = Date.now();
+      if ((instance.rosterNameCooldownUntil ?? 0) > now || now - Date.parse(observedAt) > maxRosterNameLookupAgeMs) return;
+      if (!await this.currentRosterLookupAccount(binding, instance)) return;
+      let name: string | undefined;
+      try {
+        name = await lookupRosterDisplayName(instance.api, type, threadId);
+      } catch (error) {
+        // The SDK represents HTTP 429 as text and API errors with a code. A timed
+        // out SDK request can still be running, so also pause on that path.
+        if (error instanceof Error && (error.message === 'zalo_roster_timeout' || /\b429\b/.test(error.message) ||
+            ('code' in error && (error.code === 429 || error.code === '429')))) {
+          instance.rosterNameCooldownUntil = Date.now() + rosterNameRateLimitCooldownMs;
+        }
+        return;
+      }
+      if (!name) return;
+      const latest = await this.currentRosterLookupAccount(binding, instance);
+      if (!latest) return;
+      await pushRosterDisplayName(latest, type, threadId, name, observedAt, deployment);
+      if (type === 'group' && this.canSendChatbotReply(binding.id, instance)) {
+        const names = instance.rosterGroupNames ??= new Map();
+        if (!names.has(threadId)) names.set(threadId, name);
+      }
+    }).catch((error) => {
+      logger.warn(`[zalo:${binding.id}] approval display name update failed`, error);
+    }).finally(() => {
+      this.rosterNameLookups.delete(key);
+      if (this.rosterNameQueues.get(binding.id) === operation) this.rosterNameQueues.delete(binding.id);
+    });
+    this.rosterNameQueues.set(binding.id, operation);
+    void this.trackOperation(operation);
+  }
+
+  private async currentRosterLookupAccount(binding: RosterAccountBinding, instance: ZaloInstance): Promise<GatewayAccountRecord | undefined> {
+    if (this.shuttingDown || !this.canSendChatbotReply(binding.id, instance)) return;
+    const account = await this.store.getAccount(binding.id);
+    if (this.shuttingDown || !this.canSendChatbotReply(binding.id, instance) ||
+        !this.chatbotAccountMatches(account, binding.accountExternalId) || account.tenantId !== binding.tenantId ||
+        account.channelId !== binding.channelId || account.importSecret !== binding.importSecret) return;
+    return account;
   }
 
   private clearRosterRefresh(accountId: string): void {

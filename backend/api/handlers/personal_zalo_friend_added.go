@@ -16,6 +16,8 @@ import (
 	"gorm.io/gorm"
 )
 
+const personalZaloNeedsDisplayNameHeader = "X-CQA-Zalo-Needs-Display-Name"
+
 func IngestPersonalZaloFriendAdded(c *gin.Context) {
 	ingestPersonalZaloMembershipAdded(c, personalZaloThreadUser)
 }
@@ -36,9 +38,13 @@ func ingestPersonalZaloMembershipAdded(c *gin.Context, threadType string) {
 		ObservedAt        time.Time `json:"observed_at"`
 	}
 	bindErr := c.ShouldBindJSON(&req)
-	threadID, errorCode, displayName := req.FriendID, "invalid_friend_added", ""
+	threadID, errorCode := req.FriendID, "invalid_friend_added"
 	if threadType == personalZaloThreadGroup {
-		threadID, errorCode, displayName = req.GroupID, "invalid_group_joined", strings.TrimSpace(req.DisplayName)
+		threadID, errorCode = req.GroupID, "invalid_group_joined"
+	}
+	displayName := strings.TrimSpace(req.DisplayName)
+	if displayName == threadID {
+		displayName = ""
 	}
 	now := time.Now()
 	if bindErr != nil || !personalZaloUIDPattern.MatchString(req.AccountExternalID) ||
@@ -53,7 +59,7 @@ func ingestPersonalZaloMembershipAdded(c *gin.Context, threadType string) {
 	}
 	observedAt := req.ObservedAt.UTC().Truncate(time.Millisecond)
 	ctx := c.Request.Context()
-	var changed bool
+	var changed, needsDisplayName bool
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		channel, err := lockPersonalZaloRosterChannel(tx, req.TenantID, req.ChannelID)
 		if err != nil || !channel.IsActive || channel.ExternalID != req.AccountExternalID {
@@ -120,6 +126,7 @@ func ingestPersonalZaloMembershipAdded(c *gin.Context, threadType string) {
 			err = tx.Model(&row).Updates(updates).Error
 		}
 		changed = err == nil
+		needsDisplayName = changed && displayName == "" && strings.TrimSpace(row.DisplayName) == ""
 		return err
 	})
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -128,9 +135,16 @@ func ingestPersonalZaloMembershipAdded(c *gin.Context, threadType string) {
 		return
 	}
 	if err == nil && changed {
-		eventCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		defer cancel()
-		realtime.Publish(eventCtx, req.TenantID, realtime.EventPersonalZaloApprovalsUpdated)
+		publishPersonalZaloMembershipChange(ctx, req.TenantID)
+		if needsDisplayName {
+			c.Header(personalZaloNeedsDisplayNameHeader, "1")
+		}
 	}
 	c.Status(http.StatusNoContent)
+}
+
+func publishPersonalZaloMembershipChange(ctx context.Context, tenantID string) {
+	eventCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	realtime.Publish(eventCtx, tenantID, realtime.EventPersonalZaloApprovalsUpdated)
 }
