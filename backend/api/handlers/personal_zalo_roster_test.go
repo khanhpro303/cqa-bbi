@@ -93,6 +93,7 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	router.PUT("/channels/:channelId", UpdateChannel)
 	router.GET("/channels/:channelId/approvals", GetPersonalZaloApprovals)
 	router.PUT("/channels/:channelId/approvals/:threadType/:threadId", DecidePersonalZaloApproval)
+	router.GET("/pending-approval-channels", GetPendingPersonalZaloApprovalChannels)
 	router.POST("/roster", IngestPersonalZaloRoster)
 	router.POST("/thread-access", CheckPersonalZaloGroupThreadAccess)
 
@@ -135,7 +136,7 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 		}{"fixture-request", tenant, channelID, snapshot}
 		send(http.MethodPost, "/roster", tenant, "admin", payload, http.StatusNoContent)
 	}
-	list := func(status string, wantTotal int) {
+	list := func(status string, wantTotal int) []models.PersonalZaloThreadApproval {
 		t.Helper()
 		w := send(http.MethodGet, path+"/approvals?status="+status, tenant, "admin", nil, http.StatusOK)
 		var page struct {
@@ -146,6 +147,7 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 			page.Total != wantTotal || len(page.Items) != wantTotal {
 			t.Fatalf("%s: got %s, want %d items: %v", status, w.Body, wantTotal, err)
 		}
+		return page.Items
 	}
 	decision := func(kind, id, status, expected string, want int) {
 		t.Helper()
@@ -226,4 +228,66 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	list(personalZaloApproved, 2)
 	list(personalZaloRejected, 1)
 	list(personalZaloPending, 1)
+
+	decision("group", newGroup.ThreadID, personalZaloApproved, personalZaloPending, http.StatusNoContent)
+	expectEvent()
+	groupAccess(time.Now(), http.StatusOK)
+
+	expectPendingNotice := func(want int) {
+		t.Helper()
+		w := send(http.MethodGet, "/pending-approval-channels", tenant, "admin", nil, http.StatusOK)
+		var notice struct {
+			Channels []struct {
+				ChannelID string `json:"channel_id"`
+				Count     int    `json:"count"`
+			} `json:"channels"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &notice); err != nil {
+			t.Fatal(err)
+		}
+		if want == 0 && len(notice.Channels) == 0 {
+			return
+		}
+		if want == 0 || len(notice.Channels) != 1 || notice.Channels[0].ChannelID != channelID || notice.Channels[0].Count != want {
+			t.Fatalf("approval notice: got %s, want %d pending for channel %s", w.Body, want, channelID)
+		}
+	}
+	updateMetadata := func(metadata string) {
+		t.Helper()
+		send(http.MethodPut, path, tenant, "admin", gin.H{"metadata": metadata}, http.StatusOK)
+	}
+	existing := []personalZaloRosterEntry{oldFriend, newFriend, newGroup, offFriend}
+	chatbotFriend := personalZaloRosterEntry{"user", "555", "Added in Chatbot"}
+	internbotFriendA := personalZaloRosterEntry{"user", "666", "First added in Internbot"}
+	internbotFriendB := personalZaloRosterEntry{"user", "777", "Second added in Internbot"}
+	setRoster(start.Add(5*time.Millisecond), append(existing, chatbotFriend)...)
+	push(*liveRoster.Load())
+	expectEvent()
+	list(personalZaloPending, 1)
+	expectPendingNotice(1)
+
+	updateMetadata(`{"chatbot_mode":"internbot"}`)
+	expectEvent()
+	updateMetadata(`{"supervisor_group_id":"333","internbot_enabled":true}`)
+	setRoster(start.Add(6*time.Millisecond), append(existing, chatbotFriend, internbotFriendA, internbotFriendB)...)
+	push(*liveRoster.Load())
+	list(personalZaloPending, 1)
+	expectPendingNotice(0)
+
+	updateMetadata(`{"chatbot_mode":"chatbot"}`)
+	expectEvent()
+	expectPendingNotice(0)
+	toggle(true, "admin", http.StatusOK)
+	expectEvent()
+	expectPendingNotice(3)
+	pending := list(personalZaloPending, 3)
+	for _, item := range pending {
+		if item.ThreadType != "user" || item.DecidedAt != nil ||
+			(item.ThreadID != chatbotFriend.ThreadID && item.ThreadID != internbotFriendA.ThreadID && item.ThreadID != internbotFriendB.ThreadID) {
+			t.Fatalf("unexpected pending approval: %+v", item)
+		}
+	}
+	list(personalZaloApproved, 3)
+	list(personalZaloRejected, 1)
+	groupAccess(time.Now(), http.StatusOK)
 }
