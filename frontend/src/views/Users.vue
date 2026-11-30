@@ -82,6 +82,16 @@
         <v-alert v-if="activeZaloOAs.length === 0" type="warning" variant="tonal" class="mb-4">
           {{ $t('users_no_active_zalo_oa_alert') }}
         </v-alert>
+        <v-alert type="info" variant="tonal" density="compact" icon="mdi-account-switch-outline" class="mb-4">
+          {{ $t('users_whitelist_personal_zalo_note', { section: $t('personal_zalo_identity_title') }) }}
+          <div v-if="personalZaloChannels.length" class="d-flex flex-wrap ga-2 mt-2">
+            <v-btn v-for="channel in personalZaloChannels" :key="channel.id" size="small" variant="tonal"
+              prepend-icon="mdi-account-check-outline"
+              :to="{ name: 'channel-detail', params: { tenantId, channelId: channel.id }, hash: '#personal-zalo-staff' }">
+              {{ channel.name }}
+            </v-btn>
+          </div>
+        </v-alert>
 
         <v-card>
           <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
@@ -419,6 +429,9 @@ const whitelistFormRef = ref<any>(null)
 const activeZaloOAs = computed(() => {
   return channelStore.channels.filter((c: any) => c.channel_type === 'zalo_oa' && c.is_active)
 })
+// Personal Zalo IDs differ from OA IDs: staff are linked per channel there.
+const personalZaloChannels = computed(() =>
+  channelStore.channels.filter((c: any) => c.channel_type === 'personal_zalo_import' && c.is_active))
 
 const roleOptions = [
   { title: 'Owner', value: 'owner' },

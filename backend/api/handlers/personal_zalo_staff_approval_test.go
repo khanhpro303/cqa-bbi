@@ -41,6 +41,7 @@ func TestPersonalZaloStaffApprovalMySQL(t *testing.T) {
 		{ID: "pending-oa-staff", TenantID: tenant, ChannelID: oa.ID, ZaloUserID: "10002", Status: "active", Name: "Ngọc An"},
 		{ID: "other-oa-staff", TenantID: foreignTenant, ChannelID: otherOA.ID, ZaloUserID: "10003", Status: "active"},
 		{ID: "conflicting-local-staff", TenantID: tenant, ChannelID: channel.ID, ZaloUserID: "1000", Status: "active"},
+		{ID: "group-oa-staff", TenantID: tenant, ChannelID: oa.ID, ZaloUserID: "7672574419284968011", Status: "active", Name: "Sales Admin 1"},
 	} {
 		if err := database.Create(&employee).Error; err != nil {
 			t.Fatal(err)
@@ -81,6 +82,7 @@ func TestPersonalZaloStaffApprovalMySQL(t *testing.T) {
 		c.Set("tenant_role", c.GetHeader("X-Test-Role"))
 	}, middleware.RequireRole("owner", "admin"))
 	routes.GET("/direct-conversations", ListPersonalZaloStaffConversations)
+	routes.GET("/group-senders", ListPersonalZaloGroupSenders)
 	routes.POST("/approve-staff", ApprovePersonalZaloStaffLink)
 	routes.DELETE("/:linkId", DeletePersonalZaloIdentityLink)
 	call := func(method, suffix, role, body string, want int) []byte {
@@ -163,9 +165,55 @@ func TestPersonalZaloStaffApprovalMySQL(t *testing.T) {
 	call(http.MethodDelete, "/"+pending.ID, "admin", "", http.StatusNoContent)
 	approve("owner", "eligible", "pending-oa-staff", http.StatusOK)
 	assertIdentity("private", "pending-oa-staff")
+
+	// Staff who only talk in customer groups: the OA whitelist ID never
+	// matches their personal Zalo ID, so an admin links the group sender.
+	groupMessage := models.Message{ID: "group-staff-msg", TenantID: tenant, ConversationID: "group", ExternalMessageID: "group-staff",
+		SenderType: "customer", SenderName: "Bbi Hậu", SentAt: time.Now(), Attachments: "[]",
+		RawData: `{"sender_uid":"801","thread_id":"800"}`}
+	staleMessage := models.Message{ID: "group-stale-msg", TenantID: tenant, ConversationID: "group", ExternalMessageID: "group-stale",
+		SenderType: "customer", SenderName: "Khách cũ", SentAt: time.Now().Add(-200 * 24 * time.Hour), Attachments: "[]",
+		RawData: `{"sender_uid":"802","thread_id":"800"}`}
+	for _, msg := range []models.Message{groupMessage, staleMessage} {
+		if err := database.Create(&msg).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	call(http.MethodGet, "/group-senders", "member", "", http.StatusForbidden)
+	for _, search := range []string{"", "?q=H%E1%BA%ADu", "?q=801", "?q=456", "?q=802"} {
+		var senders []struct {
+			SenderID string `json:"sender_id"`
+		}
+		if err := json.Unmarshal(call(http.MethodGet, "/group-senders"+search, "owner", "", http.StatusOK), &senders); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]int{"": 2, "?q=H%E1%BA%ADu": 1, "?q=801": 1, "?q=456": 0, "?q=802": 0}[search]
+		if len(senders) != want || (want == 1 && senders[0].SenderID != "801") {
+			t.Fatalf("group search %q returned %+v, want %d", search, senders, want)
+		}
+	}
+	approveGroup := func(sender string, want int) {
+		t.Helper()
+		call(http.MethodPost, "/approve-staff", "admin", fmt.Sprintf(`{"group_sender_id":%q,"target_id":"group-oa-staff"}`, sender), want)
+	}
+	call(http.MethodPost, "/approve-staff", "admin", `{"conversation_id":"eligible","group_sender_id":"801","target_id":"group-oa-staff"}`, http.StatusBadRequest)
+	call(http.MethodPost, "/approve-staff", "admin", `{"target_id":"group-oa-staff"}`, http.StatusBadRequest)
+	for _, invalid := range []string{"456", "802", "100", "abc"} {
+		approveGroup(invalid, http.StatusNotFound)
+	}
+	if staff, err := isPersonalZaloGroupStaff(t.Context(), channel, "801"); err != nil || staff {
+		t.Fatalf("unlinked group sender staff=%t err=%v", staff, err)
+	}
+	approveGroup("801", http.StatusOK)
+	for sender, want := range map[string]bool{"801": true, "800": false, "456": true} {
+		if staff, err := isPersonalZaloGroupStaff(t.Context(), channel, sender); err != nil || staff != want {
+			t.Fatalf("group staff %s = %t, %v; want %t", sender, staff, err, want)
+		}
+	}
+
 	var approvals int64
 	if err := database.Model(&models.ActivityLog{}).Where("action = ? AND resource_id = ?", "personal_zalo.staff_approved", channel.ID).
-		Count(&approvals).Error; err != nil || approvals != 2 {
+		Count(&approvals).Error; err != nil || approvals != 3 {
 		t.Fatalf("approval audit count = %d, err %v", approvals, err)
 	}
 }

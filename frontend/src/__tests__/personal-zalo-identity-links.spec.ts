@@ -75,12 +75,13 @@ describe('personal Zalo identity link management', () => {
     } })
     const wrapper = mountLinks(true, false)
     await flushPromises()
-    await wrapper.findAll('button').find((button) => button.text() === en.personal_zalo_identity_quick_link)!.trigger('click')
+    // Codes cannot work with pairing off (Internbot): the link form opens by itself.
+    expect(wrapper.findAll('button').some((button) => button.text() === en.personal_zalo_identity_use_code)).toBe(false)
     const directChat = wrapper.get(`select[aria-label="${en.personal_zalo_identity_direct_chat}"]`)
     const staff = wrapper.get(`select[aria-label="${en.personal_zalo_identity_staff}"]`)
     await vi.waitFor(() => expect(directChat.text()).toContain('Lâm Khải · 1024'))
     expect(staff.text()).toContain('Lâm Khải · BBI')
-    await directChat.setValue('direct-chat')
+    await directChat.setValue('c:direct-chat')
     await staff.setValue('staff')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
@@ -91,6 +92,34 @@ describe('personal Zalo identity link management', () => {
     expect(wrapper.find(`input[aria-label="${en.personal_zalo_identity_command}"]`).exists()).toBe(false)
   })
 
+  it('links a staff member seen only in a customer group', async () => {
+    api.get.mockImplementation(async (path: string) => {
+      if (path.endsWith('/options')) return { data: { staff: [{ id: 'staff', name: 'Sales Admin 1', channel_name: 'BBI' }] } }
+      if (path.endsWith('/direct-conversations')) return { data: [{ id: 'chat', name: 'An', sender_id: '1024' }] }
+      if (path.endsWith('/group-senders')) {
+        return { data: [
+          { sender_id: '1024', name: 'An', group_name: 'S062' },
+          { sender_id: '2048', name: 'Bbi Hậu', group_name: 'S062 - LS22' },
+        ] }
+      }
+      return { data: [] }
+    })
+    api.post.mockResolvedValue({ data: {
+      id: 'link', kind: 'staff', target_id: 'staff', expires_at: expiresAt, verified_at: '2026-11-30T00:00:00Z', sender_id: '2048',
+    } })
+    const wrapper = mountLinks(true, false)
+    await flushPromises()
+    const [sender, staff] = wrapper.findAllComponents({ name: 'TestSelect' })
+    await vi.waitFor(() => expect(sender.text()).toContain('Bbi Hậu · in group S062 - LS22 · 2048'))
+    expect(sender.findAll('option')).toHaveLength(2)
+    await sender.setValue('g:2048')
+    await staff.setValue('staff')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(api.post).toHaveBeenCalledWith(`${endpoint}/approve-staff`, { group_sender_id: '2048', target_id: 'staff' })
+    expect(wrapper.text()).toContain('Sales Admin 1 is now linked to this channel.')
+  })
+
   it('requires a new selection when the admin edits a selected chat or staff search', async () => {
     api.get.mockImplementation(async (path: string) => {
       if (path.endsWith('/options')) return { data: { staff: [{ id: 'staff', name: 'An' }] } }
@@ -99,11 +128,10 @@ describe('personal Zalo identity link management', () => {
     })
     const wrapper = mountLinks()
     await flushPromises()
-    await wrapper.findAll('button').find((button) => button.text() === en.personal_zalo_identity_quick_link)!.trigger('click')
     const [chat, staff] = wrapper.findAllComponents({ name: 'TestSelect' })
     const approve = () => wrapper.get('form').trigger('submit')
     await vi.waitFor(() => expect(chat.text()).toContain('An · 1024'))
-    await chat.setValue('chat')
+    await chat.setValue('c:chat')
     await staff.setValue('staff')
     chat.vm.$emit('update:search', 'different chat')
     await approve()
@@ -111,7 +139,7 @@ describe('personal Zalo identity link management', () => {
     expect(chat.text()).not.toContain('An · 1024')
     await vi.waitFor(() => expect(api.get).toHaveBeenCalledWith(`${endpoint}/direct-conversations`,
       expect.objectContaining({ params: { q: 'different chat' } })))
-    await chat.setValue('chat')
+    await chat.setValue('c:chat')
     chat.vm.$emit('update:search', 'An · 1024')
     staff.vm.$emit('update:search', 'different staff')
     await approve()
@@ -158,14 +186,14 @@ describe('personal Zalo identity link management', () => {
     expect(wrapper.text()).toContain(en.personal_zalo_identity_pending)
   })
 
-  it.each([[false, true], [true, false]])('blocks issuance when channel ready = %s and backend ready = %s', async (channelReady, enabled) => {
+  it.each([[false, true], [true, false]])('offers linking instead of codes when channel ready = %s and backend ready = %s', async (channelReady, enabled) => {
     api.get.mockImplementation(async (path: string) => ({ data: path.endsWith('/options') ? {
       pairing_enabled: enabled, staff: [{ id: 'staff', name: 'An' }], customers: [],
     } : [] }))
     const wrapper = mountLinks(true, channelReady)
     await flushPromises()
-    expect(wrapper.text()).toContain(en.personal_zalo_identity_prerequisites)
-    expect((wrapper.get(`select[aria-label="${en.personal_zalo_identity_person}"]`).element as HTMLSelectElement).disabled).toBe(true)
+    expect(wrapper.find(`select[aria-label="${en.personal_zalo_identity_person}"]`).exists()).toBe(false)
+    expect(wrapper.text()).toContain(en.personal_zalo_identity_quick_help)
     await wrapper.get('form').trigger('submit')
     expect(api.post).not.toHaveBeenCalled()
   })

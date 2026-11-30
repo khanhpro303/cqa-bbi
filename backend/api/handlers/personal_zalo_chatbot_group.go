@@ -82,23 +82,37 @@ func preparePersonalZaloGroupTurn(ctx context.Context, channel models.Channel, s
 	return turn
 }
 
+// isPersonalZaloGroupStaff tells whether a group sender is one of our staff:
+// a CQA member who owns the Zalo account, or a person an admin linked to a
+// whitelist profile for this account ("Xác thực người dùng chatbot" on the
+// channel page). Zalo OA user IDs are scoped to the OA, so an OA whitelist ID
+// never equals the same person's personal Zalo ID; only the link maps them.
 func isPersonalZaloGroupStaff(ctx context.Context, channel models.Channel, senderID string) (bool, error) {
 	owners, err := decodePersonalZaloAccountOwners(channel.Metadata)
 	if err != nil {
 		return false, err
 	}
 	for _, owner := range owners {
-		if owner.AccountExternalID == senderID && owner.UserID != "" {
-			var member models.UserTenant
-			err := db.DB.WithContext(ctx).Select("user_id").
-				Where("tenant_id = ? AND user_id = ?", channel.TenantID, owner.UserID).Take(&member).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return false, nil
-			}
-			return err == nil, err
+		if owner.AccountExternalID != senderID || owner.UserID == "" {
+			continue
 		}
+		var member models.UserTenant
+		err := db.DB.WithContext(ctx).Select("user_id").
+			Where("tenant_id = ? AND user_id = ?", channel.TenantID, owner.UserID).Take(&member).Error
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return false, err
+		}
+		break // A former member can still hold a staff link.
 	}
-	return false, nil
+	// The link is stored for the sender's 1:1 identity on this account. A
+	// customer link alone grants nothing in a group.
+	direct := personalZaloChatbotRequest{TenantID: channel.TenantID, ChannelID: channel.ID,
+		AccountExternalID: channel.ExternalID, ThreadType: personalZaloThreadUser, ThreadID: senderID, SenderID: senderID}
+	identity, err := resolvePersonalZaloERPIdentity(ctx, channel, direct)
+	return identity.AgentType == "private", err
 }
 
 func personalZaloGroupSpeaker(req personalZaloChatbotRequest, staff bool) string {

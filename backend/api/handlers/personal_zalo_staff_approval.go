@@ -65,12 +65,69 @@ func ListPersonalZaloStaffConversations(c *gin.Context) {
 	c.JSON(http.StatusOK, conversations)
 }
 
+// personalZaloGroupSenderWindow bounds how far back group messages count as
+// evidence of a sender, which also keeps the admin search cheap.
+const personalZaloGroupSenderWindow = 180 * 24 * time.Hour
+
+const personalZaloGroupSenderUID = "JSON_UNQUOTE(JSON_EXTRACT(messages.raw_data, '$.sender_uid'))"
+
+// Staff often never chat 1:1 with the account but talk in customer groups.
+// The gateway stores the sender UID of every incoming group message, so a
+// person seen there can be linked to a whitelist profile by an admin too.
+func personalZaloGroupSenders(database *gorm.DB, channel models.Channel, now time.Time) *gorm.DB {
+	return database.Table("messages").
+		Joins("JOIN conversations ON conversations.id = messages.conversation_id AND conversations.tenant_id = messages.tenant_id").
+		Where("conversations.tenant_id = ? AND conversations.channel_id = ?", channel.TenantID, channel.ID).
+		Where("JSON_UNQUOTE(JSON_EXTRACT(conversations.metadata, '$.account_external_id')) = ?", channel.ExternalID).
+		Where("JSON_UNQUOTE(JSON_EXTRACT(conversations.metadata, '$.thread_type')) = ?", personalZaloThreadGroup).
+		Where("messages.sender_type = ? AND messages.sent_at >= ?", "customer", now.Add(-personalZaloGroupSenderWindow)).
+		Where(personalZaloGroupSenderUID+" REGEXP ? AND "+personalZaloGroupSenderUID+" <> ?",
+			personalZaloUIDPattern.String(), channel.ExternalID)
+}
+
+func ListPersonalZaloGroupSenders(c *gin.Context) {
+	channel, ok := personalZaloIdentityAdminChannel(c)
+	if !ok {
+		return
+	}
+	if !personalZaloUIDPattern.MatchString(channel.ExternalID) {
+		c.JSON(http.StatusConflict, gin.H{"error": "personal_zalo_account_not_bound"})
+		return
+	}
+	type result struct {
+		SenderID  string `json:"sender_id"`
+		Name      string `json:"name"`
+		GroupName string `json:"group_name"`
+	}
+	senders := make([]result, 0)
+	query := personalZaloGroupSenders(db.DB.WithContext(c.Request.Context()), channel, time.Now().UTC())
+	if search := strings.TrimSpace(c.Query("q")); search != "" {
+		if len(search) > 512 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+			return
+		}
+		escaped := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(search)
+		query = query.Where("messages.sender_name LIKE ? ESCAPE '!' OR "+personalZaloGroupSenderUID+" = ?",
+			"%"+escaped+"%", search)
+	}
+	err := query.Select(personalZaloGroupSenderUID + " AS sender_id, MAX(messages.sender_name) AS name, " +
+		"MAX(conversations.customer_name) AS group_name, MAX(messages.sent_at) AS last_seen").
+		Group("sender_id").Order("last_seen DESC, sender_id").Limit(30).Scan(&senders).Error
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_identity_unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, senders)
+}
+
 func ApprovePersonalZaloStaffLink(c *gin.Context) {
+	// One source of evidence: a synced 1:1 chat, or a sender seen in a group.
 	var req struct {
-		ConversationID string `json:"conversation_id" binding:"required,max=36"`
+		ConversationID string `json:"conversation_id" binding:"omitempty,max=36"`
+		GroupSenderID  string `json:"group_sender_id" binding:"omitempty,max=64"`
 		TargetID       string `json:"target_id" binding:"required,max=36"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil || (req.ConversationID == "") == (req.GroupSenderID == "") {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
@@ -91,20 +148,13 @@ func ApprovePersonalZaloStaffLink(c *gin.Context) {
 		if _, err := loadPersonalZaloIdentitySource(tx, channel, personalZaloStaffIdentity, req.TargetID); err != nil {
 			return err
 		}
-		var conversation models.Conversation
-		err := personalZaloStaffConversations(tx, channel).Select("conversations.external_user_id").
-			Where("conversations.id = ?", req.ConversationID).Take(&conversation).Error
+		senderID, err := personalZaloStaffEvidence(tx, channel, req.ConversationID, req.GroupSenderID, now)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			errorCode = "personal_zalo_identity_conversation_not_found"
 			return err
 		}
 		if err != nil {
 			return err
-		}
-		senderID := conversation.ExternalUserID
-		if !personalZaloUIDPattern.MatchString(senderID) {
-			errorCode = "personal_zalo_identity_conversation_not_found"
-			return gorm.ErrRecordNotFound
 		}
 		var localStaff models.ZaloWhitelist
 		err = tx.Select("id").Where("tenant_id = ? AND channel_id = ? AND zalo_user_id = ? AND status = ?",
@@ -136,6 +186,39 @@ func ApprovePersonalZaloStaffLink(c *gin.Context) {
 	default:
 		c.JSON(http.StatusOK, link)
 	}
+}
+
+// personalZaloStaffEvidence returns the sender UID the gateway recorded for
+// the chosen 1:1 chat or group sender, or gorm.ErrRecordNotFound.
+func personalZaloStaffEvidence(tx *gorm.DB, channel models.Channel, conversationID, groupSenderID string, now time.Time) (string, error) {
+	var senderID string
+	if conversationID != "" {
+		var conversation models.Conversation
+		err := personalZaloStaffConversations(tx, channel).Select("conversations.external_user_id").
+			Where("conversations.id = ?", conversationID).Take(&conversation).Error
+		if err != nil {
+			return "", err
+		}
+		senderID = conversation.ExternalUserID
+	} else {
+		if !personalZaloUIDPattern.MatchString(groupSenderID) {
+			return "", gorm.ErrRecordNotFound
+		}
+		var seen []string
+		err := personalZaloGroupSenders(tx, channel, now).Where(personalZaloGroupSenderUID+" = ?", groupSenderID).
+			Select(personalZaloGroupSenderUID + " AS sender_id").Limit(1).Scan(&seen).Error
+		if err != nil {
+			return "", err
+		}
+		if len(seen) == 0 {
+			return "", gorm.ErrRecordNotFound
+		}
+		senderID = groupSenderID
+	}
+	if !personalZaloUIDPattern.MatchString(senderID) {
+		return "", gorm.ErrRecordNotFound
+	}
+	return senderID, nil
 }
 
 func savePersonalZaloStaffApproval(tx *gorm.DB, channel models.Channel, targetID, senderID string, now time.Time) (models.PersonalZaloIdentityLink, bool, error) {

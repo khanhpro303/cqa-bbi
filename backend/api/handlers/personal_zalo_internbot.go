@@ -181,15 +181,9 @@ func personalZaloInternbotEligible(ctx context.Context, channel models.Channel, 
 
 func personalZaloInternbotIdentity(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) (personalZaloERPIdentity, bool, error) {
 	if req.ThreadType == personalZaloThreadGroup {
+		// Owners and linked staff; a customer link cannot authorize a group query.
 		staff, err := isPersonalZaloGroupStaff(ctx, channel, req.SenderID)
-		if staff || err != nil {
-			return personalZaloERPIdentity{}, staff, err
-		}
-		// The same Personal Zalo sender ID can have a staff link in a 1:1
-		// conversation. A customer link alone cannot authorize a group query.
-		req.ThreadType, req.ThreadID = personalZaloThreadUser, req.SenderID
-		identity, err := resolvePersonalZaloERPIdentity(ctx, channel, req)
-		return personalZaloERPIdentity{}, identity.AgentType == "private", err
+		return personalZaloERPIdentity{}, staff, err
 	}
 	identity, err := resolvePersonalZaloERPIdentity(ctx, channel, req)
 	return identity, identity.AgentType == "private", err
