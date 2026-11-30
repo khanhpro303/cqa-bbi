@@ -22,6 +22,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/opsreport"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -373,6 +374,12 @@ func TestRunJob(c *gin.Context) {
 	}
 	if job.JobType == opsreport.JobType {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy chạy từ mục Báo cáo vận hành của công việc này."})
+		return
+	}
+	if job.JobType == recommend.JobType {
+		// Takes the refresh lock before answering, so a second click gets 409
+		// instead of an error run.
+		startRecommendJob(c, job)
 		return
 	}
 

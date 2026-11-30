@@ -4,7 +4,7 @@ Bộ gợi ý 4 tầng. Giai đoạn 1: tầng 1.1 (vector khẩu vị theo th�
 
 ## Dữ liệu (job đêm, tầng 1.1)
 
-Job loại `product_recommendations` (bật ở trang Gợi ý sản phẩm, mặc định `30 1 * * *`, cũng hiện ở trang Công việc; mỗi tenant một job cố định, các job cùng loại khác bị tắt) làm 3 việc:
+Job loại `product_recommendations` (tác vụ "Gợi ý sản phẩm" ở trang Công việc; nút "Mở tác vụ" ở trang Gợi ý sản phẩm tạo job nếu chưa có, lịch tắt, mặc định `30 1 * * *`; mỗi tenant một job cố định, lưu lịch thì các job cùng loại khác bị tắt) làm 3 việc:
 
 **Gắn DB bán hàng (bắt buộc, chỉ chủ sở hữu):** ô "Mã tenant trong DB bán hàng" ở trang Gợi ý sản phẩm, ví dụ `bbi`. Chỉ chọn được mã nằm trong biến môi trường máy chủ `RECOMMEND_SALES_TENANTS` (phân cách bằng dấu phẩy, mặc định `bbi`). Mục `<tenant id>:ma` chỉ cho đúng tenant đó; mục chỉ có `ma` chỉ có hiệu lực khi máy chủ có đúng một tenant (cài một công ty như hiện nay). Máy chủ dùng chung nhiều công ty phải ghi rõ tenant cho từng mã. Nhóm quyền không bật "Tồn kho" thì bot không thấy cờ còn hàng/số tồn. Job chỉ đọc `cloudify_sale_details` có `tenant_code` bằng mã này, và chỉ đọc vòng đời SKU khi tenant đã gắn (bảng vòng đời không có cột tenant). Để trống thì job chỉ đồng bộ vector, không đọc lịch sử. Đổi hoặc bỏ mã thì lịch sử và vector khẩu vị của mã cũ bị ẩn ngay; lần làm mới tiếp theo xoá hẳn, và một lần làm mới đang chạy với mã cũ sẽ không được công bố.
 
@@ -42,9 +42,20 @@ MCP tool `customer_purchase_history` tóm tắt 12 tháng (tối đa 24): số n
 
 Cách bot dùng hai tool (khi nào gợi ý, nói thế nào) là mô tả tool, sửa ở AI Engine: "Gợi ý sản phẩm (tổng hợp, nhắc nhập lại, mua kèm, upsell)" và "Lịch sử nhập hàng của khách". Tenant đã sửa mô tả này trước giai đoạn 2 vẫn giữ bản đã sửa: bấm khôi phục mặc định hoặc tự thêm các nhóm `top`, `reminder`, `cobuy` để bot biết dùng. Sau khi deploy cần làm mới danh sách MCP Tools trong các flow Langflow nếu còn dùng bot một prompt.
 
+## Trang tác vụ "Gợi ý sản phẩm" (dashboard)
+
+Trang chi tiết của job trong mục Công việc (quyền `jobs`). Có:
+
+- **Thông tin tác vụ**: lịch chạy viết bằng lời ("Hằng ngày lúc 01:30"), bật/tắt, lần chạy cuối, mã DB bán hàng, khoảng lịch sử, đầu ra (công cụ `recommend_products`).
+- **4 thẻ số liệu** của bản dữ liệu bot đang dùng: khách cần nhắc nhập (có ít nhất một dòng sắp đến hạn hoặc quá hạn, kèm số dòng), chu kỳ nhập đã tính (kèm số khách có lịch sử), cặp hàng hay mua kèm, khách đã có "khẩu vị" (kèm số dòng sản phẩm và số dòng có vector). Cần quyền `ai_agents` xem.
+- **Biểu đồ qua các lần chạy** thành công gần nhất (tối đa 30), chọn một chỉ số: khách cần nhắc, chu kỳ, mua kèm, khẩu vị. Số liệu lấy từ `summary` của từng lần chạy (`due_customers`, `due_cycles`, `overdue_cycles`, `cycles`, `cobuy_rules`, `profiles`, `customers`, `purchases`, `sku_vectors`, `baskets`); các lần chạy trước bản này không có số nên không lên biểu đồ.
+- **Tab**: Khách cần nhắc nhập (chủ sở hữu/quản trị có quyền "Đơn hàng"; lọc Cần nhắc / Quá hạn / Sắp đến hạn / Có vẻ đã ngừng nhập / Chưa đến hạn, tìm theo mã KH hoặc dòng, tối đa 200 dòng), Hàng hay mua kèm (chủ sở hữu/quản trị; xếp theo số lần nhập chung, tỉ lệ nhập kèm hoặc lift), Lịch sử chạy (thời gian, kết quả, cảnh báo, lỗi; lọc chỉ lần lỗi).
+- **Chạy ngay** (quyền `jobs` sửa): lấy khoá làm mới trước khi trả lời; đang có lần chạy khác thì trả 409 và không ghi lần chạy lỗi. Mỗi lần chạy, kể cả từ nút này, ghi vào lịch sử chạy. Trang tự tải lại 5 giây một lần khi có lần đang chạy.
+- **Sửa lịch chạy** (quyền `ai_agents` sửa): bật/tắt và giờ chạy hằng ngày, hoặc cron 5 trường cho người rành kỹ thuật.
+
 ## Trang Gợi ý sản phẩm
 
-Quyền `ai_agents` (xem/sửa). Ô thử và danh sách khách chỉ dành cho chủ sở hữu và quản trị (đọc được lịch sử mọi khách). Mã tenant DB bán hàng chỉ chủ sở hữu sửa. Nút làm mới trả lỗi 409 nếu đang có lần chạy khác; trang chỉ tải lại trạng thái trong lúc chờ nên không mất thông số đang sửa. Trang có: trạng thái và số liệu, lịch chạy đêm, nút làm mới ngay, các thông số trên (gồm ngưỡng chu kỳ, ngưỡng mua kèm, 4 trọng số và số dòng tổng hợp), bảng **Chu kỳ nhập lại của khách** (lọc Cần nhắc / Quá hạn / Sắp đến hạn / Đã ngừng / Chưa đến hạn, tìm theo mã KH hoặc dòng, tối đa 200 dòng), bảng **Ma trận mua kèm** (tìm theo dòng, xếp theo số giỏ chung, P(B|A) hoặc lift), và ô thử chạy như nhân viên (danh sách tổng hợp với điểm từng tín hiệu, các luồng, chu kỳ và RFM của khách, số dòng bị loại theo từng lý do). Hai bảng chỉ dành cho chủ sở hữu và quản trị.
+Quyền `ai_agents` (xem/sửa). Chỉ còn cấu hình và ô thử; số liệu, bảng chu kỳ, bảng mua kèm, lịch và nút chạy đã chuyển sang trang tác vụ (nút "Mở tác vụ"). Mã tenant DB bán hàng chỉ chủ sở hữu sửa. Thông số chia 6 nhóm, mỗi ô có giải thích bằng lời thường, ví dụ cụ thể và giá trị mặc định: đọc lịch sử, khẩu vị và mã mới, mời mẫu cao cấp hơn, nhắc nhập lại theo chu kỳ, hàng hay mua kèm, xếp hạng danh sách chính (4 trọng số: hay mua kèm, hợp khẩu vị, đến lúc nhập lại, giá bán cao). Ô thử chạy như nhân viên (danh sách tổng hợp với điểm từng tín hiệu, các luồng, chu kỳ và RFM của khách, số dòng bị loại theo từng lý do) chỉ dành cho chủ sở hữu và quản trị. `POST /recommendations/refresh` vẫn còn cho tương thích và cũng ghi một lần chạy của job.
 
 ## Chưa làm
 

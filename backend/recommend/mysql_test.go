@@ -2,6 +2,7 @@ package recommend
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -372,6 +373,13 @@ func TestRefreshCyclesAndCobuyMySQL(t *testing.T) {
 	if st.Baskets != 13 || st.CobuyRules != 2 || st.Cycles != 6 {
 		t.Fatalf("status = %+v", st)
 	}
+	// KH1 is overdue on both lines; the others are mid-cycle.
+	if st.Customers != 4 || st.DueCustomers != 1 || st.DueCycles != 2 || st.OverdueCycles != 2 {
+		t.Errorf("due counts = customers %d due %d/%d overdue %d", st.Customers, st.DueCustomers, st.DueCycles, st.OverdueCycles)
+	}
+	if c := LoadCounts(ctx, tenant); c.DueCustomers != 1 || c.DueCycles != 2 {
+		t.Errorf("stored due counts = %+v", c)
+	}
 	assoc, err := LoadAssoc(ctx, db.DB, tenant)
 	if err != nil || assoc == nil {
 		t.Fatalf("assoc %v err %v", assoc, err)
@@ -420,5 +428,77 @@ func TestRefreshCyclesAndCobuyMySQL(t *testing.T) {
 	}
 	if a, _ := LoadAssoc(ctx, db.DB, tenant); a != nil {
 		t.Errorf("assoc after unlink = %+v", a)
+	}
+}
+
+func TestRefreshJobRunsMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	ctx := context.Background()
+	tenant := pkg.NewUUID()
+	now := time.Now()
+	if err := db.DB.Create(&models.Tenant{ID: tenant, Name: "t", Slug: "rec-" + tenant[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	job := models.Job{ID: pkg.NewUUID(), TenantID: tenant, Name: "Gợi ý", JobType: JobType, InputChannelIDs: "[]", RulesConfig: "[]", Outputs: "[]",
+		OutputSchedule: "instant", ScheduleType: "cron", ScheduleCron: "30 1 * * *", CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := db.DB.Create(&job).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, m := range append([]any{&models.Job{}, &models.JobRun{}, &models.ActivityLog{}, &models.AppSetting{}, &models.CustomerTasteProfile{}}, runModels...) {
+			db.DB.Where("tenant_id = ?", tenant).Delete(m)
+		}
+		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
+	})
+	runner := &Runner{Vectors: func(string) VectorFetcher { return nil }, Now: time.Now}
+
+	// A scheduled run records its numbers for the dashboard chart.
+	run, err := runner.Run(ctx, job)
+	if err != nil || run.Status != "success" {
+		t.Fatalf("run = %+v, err %v", run, err)
+	}
+	var summary map[string]any
+	if err := json.Unmarshal([]byte(run.Summary), &summary); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"due_customers", "cycles", "cobuy_rules", "profiles", "purchases", "message"} {
+		if _, ok := summary[k]; !ok {
+			t.Errorf("summary misses %q: %v", k, summary)
+		}
+	}
+
+	// "Chạy ngay" while a refresh holds the lock: 409-style error, no run.
+	hold, err := runner.begin(ctx, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runner.StartJob(job); !errors.Is(err, ErrRunning) {
+		t.Errorf("StartJob while running = %v", err)
+	}
+	hold.release()
+	var n int64
+	db.DB.Model(&models.JobRun{}).Where("job_id = ?", job.ID).Count(&n)
+	if n != 1 {
+		t.Errorf("job runs = %d, want 1", n)
+	}
+
+	// Otherwise it records a run that finishes in the background.
+	if err := runner.StartJob(job); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var runs []models.JobRun
+		db.DB.Where("job_id = ?", job.ID).Order("started_at DESC").Find(&runs)
+		if len(runs) == 2 && runs[0].Status == "success" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("background run did not finish: %+v", runs)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	for runner.Running(tenant) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
 	}
 }
