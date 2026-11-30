@@ -1,5 +1,5 @@
 <template>
-  <v-dialog :model-value="modelValue" max-width="1120" scrollable @update:model-value="emit('update:modelValue', $event)">
+  <v-dialog :model-value="modelValue" max-width="1120" scrollable :persistent="linking" @update:model-value="emit('update:modelValue', $event)">
     <v-card data-testid="crm-bulk-link">
       <v-card-title class="px-6 pt-6 pb-1 font-weight-bold">Gắn mã KH hàng loạt cho nhóm Zalo cá nhân</v-card-title>
       <v-card-subtitle class="px-6 text-wrap">
@@ -126,12 +126,12 @@
       <v-card-actions class="px-6 py-4">
         <span class="text-body-2" data-testid="crm-bulk-summary">{{ summary }}</span>
         <v-spacer />
-        <v-btn variant="text" @click="emit('update:modelValue', false)">Đóng</v-btn>
+        <v-btn variant="text" :disabled="linking" @click="emit('update:modelValue', false)">Đóng</v-btn>
         <v-btn
           color="primary"
           variant="flat"
           :loading="linking"
-          :disabled="!checked.length || aiBusy"
+          :disabled="!checked.length || aiBusy || linking"
           data-testid="crm-bulk-submit"
           @click="link"
         >
@@ -177,6 +177,7 @@ const props = defineProps<{ modelValue: boolean; tenantId: string; customerCodes
 const emit = defineEmits<{ 'update:modelValue': [boolean]; linked: [number] }>()
 
 const AI_CHUNK = 40
+const LINK_CHUNK = 100
 
 const rows = ref<Row[]>([])
 const loading = ref(false)
@@ -302,32 +303,43 @@ async function askAI() {
 }
 
 async function link() {
-  const items = checked.value
+  if (linking.value) return
+  const items = checked.value.map(row => ({
+    row, input: { key: row.key, name: row.name, codes: [...row.codes] },
+  }))
+  const endpoint = `/tenants/${props.tenantId}/crm/groups/personal-zalo-bulk-link`
   linking.value = true
+  let totalLinked = 0
   try {
-    const { data } = await api.post<{ results: { key: string; ok: boolean; error?: string; details?: string }[]; linked: number }>(
-      `/tenants/${props.tenantId}/crm/groups/personal-zalo-bulk-link`,
-      { items: items.map(r => ({ key: r.key, name: r.name, codes: r.codes })) })
-    const byKey = new Map(data.results.map(r => [r.key, r]))
-    for (const row of items) {
-      const res = byKey.get(row.key)
-      if (res?.ok) {
-        row.status = 'linked'
-        row.checked = false
-      } else {
-        row.status = 'failed'
-        row.error = res?.details || 'Chưa gắn được nhóm này.'
+    for (let offset = 0; offset < items.length; offset += LINK_CHUNK) {
+      const chunk = items.slice(offset, offset + LINK_CHUNK)
+      try {
+        const { data } = await api.post<{ results: { key: string; ok: boolean; details?: string }[]; linked: number }>(
+          endpoint, { items: chunk.map(item => item.input) })
+        const byKey = new Map(data.results.map(result => [result.key, result]))
+        for (const { row } of chunk) {
+          const result = byKey.get(row.key)
+          if (result?.ok) {
+            row.status = 'linked'
+            row.checked = false
+          } else {
+            row.status = 'failed'
+            row.error = result?.details || 'Chưa gắn được nhóm này.'
+          }
+        }
+        totalLinked += data.linked
+        linkedCount.value += data.linked
+      } catch {
+        for (const { row } of chunk) {
+          row.status = 'failed'
+          row.error = 'Chưa gắn được, thử lại sau.'
+        }
+        break
       }
-    }
-    linkedCount.value += data.linked
-    if (data.linked) emit('linked', data.linked)
-  } catch {
-    for (const row of items) {
-      row.status = 'failed'
-      row.error = 'Chưa gắn được, thử lại sau.'
     }
   } finally {
     linking.value = false
+    if (totalLinked) emit('linked', totalLinked)
   }
 }
 

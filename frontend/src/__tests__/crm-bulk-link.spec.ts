@@ -85,6 +85,26 @@ describe('Gắn mã KH hàng loạt', () => {
     expect(wrapper.emitted('linked')?.[0]).toEqual([1])
   })
 
+  it('links more than 100 approved groups in separate requests', async () => {
+    const many = Array.from({ length: 101 }, (_, i) => ({ ...items[0], key: `c:batch-${i}` }))
+    api.get.mockResolvedValueOnce({ data: { items: many, customer_count: 3, ai_available: false, limited: false } })
+    api.post.mockResolvedValueOnce({ data: {
+      linked: 100, results: many.slice(0, 100).map(row => ({ key: row.key, ok: true })),
+    } })
+    api.post.mockResolvedValueOnce({ data: { linked: 1, results: [{ key: many[100]!.key, ok: true }] } })
+
+    const wrapper = mountDialog()
+    await flushPromises()
+    const callCount = api.post.mock.calls.length
+    await wrapper.get('[data-testid="crm-bulk-submit"]').trigger('click')
+    await flushPromises()
+
+    expect(api.post.mock.calls.slice(callCount).map(([, body]) => body.items.length)).toEqual([100, 1])
+    expect(wrapper.emitted('linked')).toEqual([[101]])
+    expect(wrapper.get('[data-testid="crm-bulk-summary"]').text()).toContain('đã gắn 101 nhóm')
+    wrapper.unmount()
+  })
+
   it('explains when AI suggestions are not set up', async () => {
     api.get.mockResolvedValueOnce({ data: { items, customer_count: 3, ai_available: false, limited: false } })
     const wrapper = mountDialog()
