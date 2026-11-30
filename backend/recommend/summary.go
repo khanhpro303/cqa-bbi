@@ -58,6 +58,7 @@ type OrderLineSum struct {
 const dateLayout = "2006-01-02"
 
 // Summarize condenses purchases of the last months into the bot's view.
+// Items of excluded groups (promotions, supplies...) are left out.
 // withAmounts keeps sales values (staff only).
 func Summarize(codes []string, purchases []models.CustomerPurchase, c *Catalog, months, topN, recent int, withAmounts bool, now time.Time) HistorySummary {
 	out := HistorySummary{CustomerCodes: codes, Months: months, TopGroups: []GroupSummary{}, TopLines: []LineSummary{}, RecentOrders: []OrderSummary{}}
@@ -71,7 +72,7 @@ func Summarize(codes []string, purchases []models.CustomerPurchase, c *Catalog, 
 	days := map[string]*OrderSummary{}
 	var groupTotal float64
 	for _, p := range purchases {
-		if p.OrderDate.Before(cut) || p.Quantity <= 0 {
+		if p.OrderDate.Before(cut) || p.Quantity <= 0 || c.IsExcludedSKU(p.SKU) {
 			continue
 		}
 		day := p.OrderDate.In(vnZone).Format(dateLayout)
@@ -152,6 +153,7 @@ func Summarize(codes []string, purchases []models.CustomerPurchase, c *Catalog, 
 		if groupTotal > 0 {
 			g.Share = round3(g.Quantity / groupTotal)
 		}
+		g.Quantity = round3(g.Quantity)
 		out.TopGroups = append(out.TopGroups, *g)
 	}
 	sort.Slice(out.TopGroups, func(i, j int) bool {

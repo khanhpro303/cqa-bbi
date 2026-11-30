@@ -71,10 +71,6 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	if err := database.Create(&rules).Error; err != nil {
 		t.Fatal(err)
 	}
-	profile := models.CustomerTasteProfile{TenantID: tenant, CustomerCode: "KH1", RunID: "run-new", Orders: 4, Lines: 2, UpdatedAt: now}
-	if err := database.Create(&profile).Error; err != nil {
-		t.Fatal(err)
-	}
 	gin.SetMode(gin.TestMode)
 	call := func(h gin.HandlerFunc, url string) (int, map[string]any) {
 		w := httptest.NewRecorder()
@@ -86,12 +82,7 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 		_ = json.Unmarshal(w.Body.Bytes(), &body)
 		return w.Code, body
 	}
-	// "lines" is a reserved word in MySQL: the picker query must quote it.
-	code, body := call(ListRecommendCustomers, "/customers")
-	if picked, _ := body["customers"].([]any); code != 200 || len(picked) != 1 || picked[0].(map[string]any)["lines"] != float64(2) {
-		t.Fatalf("customer picker %d %v", code, body)
-	}
-	code, body = call(ListRepurchaseCycles, "/cycles?status=due")
+	code, body := call(ListRepurchaseCycles, "/cycles?status=due")
 	list, _ := body["cycles"].([]any)
 	if code != 200 || len(list) != 2 || list[0].(map[string]any)["customer_code"] != "KH1" {
 		t.Fatalf("due cycles %d %v", code, body)

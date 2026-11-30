@@ -131,8 +131,11 @@ type Catalog struct {
 	skuLine map[string]string
 	// parentLine maps parent codes (real and "_DK") to the line.
 	parentLine map[string]string
-	Dims       int
-	BuiltAt    time.Time
+	// excludedSKU holds SKUs of excluded groups (promotions, samples,
+	// supplies...), "_DK" copies included: they are not products.
+	excludedSKU map[string]bool
+	Dims        int
+	BuiltAt     time.Time
 }
 
 // Line returns the line with key k.
@@ -141,6 +144,11 @@ func (c *Catalog) Line(k string) *Line { return c.byKey[k] }
 // LineOfSKU returns the line key of a cached SKU, "" when unknown.
 func (c *Catalog) LineOfSKU(sku string) string {
 	return c.skuLine[strings.ToUpper(strings.TrimSpace(sku))]
+}
+
+// IsExcludedSKU reports whether sku belongs to an excluded product group.
+func (c *Catalog) IsExcludedSKU(sku string) bool {
+	return c.excludedSKU[strings.ToUpper(strings.TrimSpace(sku))]
 }
 
 // LineOfParent returns the line key of a parent code, "" when unknown.
@@ -188,7 +196,7 @@ func lineKeyOf(webName, maCha, ma string) string {
 // excluded groups are left out; "_DK" copies are mapped to their real line
 // but never become variants.
 func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lifecycle map[string]string, excludedGroups []string) *Catalog {
-	c := &Catalog{byKey: map[string]*Line{}, skuLine: map[string]string{}, parentLine: map[string]string{}, BuiltAt: time.Now()}
+	c := &Catalog{byKey: map[string]*Line{}, skuLine: map[string]string{}, parentLine: map[string]string{}, excludedSKU: map[string]bool{}, BuiltAt: time.Now()}
 	excluded := map[string]bool{}
 	for _, g := range excludedGroups {
 		excluded[strings.ToLower(strings.TrimSpace(g))] = true
@@ -217,6 +225,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 			if p := strings.TrimSpace(r.MA_CHA); p != "" {
 				excludedParents[strings.ToUpper(p)] = true
 			}
+			c.excludedSKU[strings.ToUpper(strings.TrimSpace(r.MA))] = true
 			continue
 		}
 		key := lineKeyOf(r.TEN_DONG_BO_WEB, r.MA_CHA, r.MA)
@@ -267,6 +276,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 		// A copy filed under an excluded group (a promotion copy...) says
 		// nothing about the real line.
 		if isExcluded(r.LIST_TEN_NHOM_VTHH) {
+			c.excludedSKU[strings.ToUpper(strings.TrimSpace(r.MA))] = true
 			continue
 		}
 		real := engine.RealParentOf(r.MA_CHA)
@@ -275,6 +285,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 			// Only through its real parent: a copy of an excluded or unknown
 			// parent must not join another line by sharing its web name.
 			if excludedParents[strings.ToUpper(real)] {
+				c.excludedSKU[strings.ToUpper(strings.TrimSpace(r.MA))] = true
 				continue
 			}
 			key = c.parentLine[strings.ToUpper(real)]

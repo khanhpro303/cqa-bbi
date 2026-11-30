@@ -362,6 +362,28 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
+// Items of excluded groups (promotions, supplies...) are not products the
+// customer buys: thousands of them must not swell the total or the lists.
+func TestSummarizeSkipsExcludedGroups(t *testing.T) {
+	c := fixture()
+	purchases := []models.CustomerPurchase{
+		buy("KH", "A1", 10, 2),
+		{CustomerCode: "KH", SKU: "K1", ProductName: "Promo K", OrderDate: now.AddDate(0, 0, -3), Quantity: 5000},
+	}
+	s := Summarize([]string{"KH"}, purchases, c, 12, 10, 5, false, now)
+	if s.Quantity != 2 || s.Orders != 1 {
+		t.Errorf("qty=%v orders=%d, excluded items counted", s.Quantity, s.Orders)
+	}
+	for _, l := range s.TopLines {
+		if l.Line == "Promo K" {
+			t.Errorf("excluded line listed: %+v", l)
+		}
+	}
+	if len(s.RecentOrders) != 1 || len(s.RecentOrders[0].Items) != 1 {
+		t.Errorf("recent = %+v", s.RecentOrders)
+	}
+}
+
 func TestDKCopyStockCountsForLine(t *testing.T) {
 	c := fixture()
 	// Real variants empty, the _DK copy holds the goods.
