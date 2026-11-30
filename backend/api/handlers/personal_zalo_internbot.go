@@ -114,7 +114,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 		result, err = ai.generate(ctx, ctx, channel, req, settings, personalZaloAIOptions{
 			scope: scope, identity: identity, guest: identity.AgentType == "", draft: true,
-			complaint: complaints, plan: plan,
+			complaint: complaints, plan: plan, conversation: internbotConversation(ctx, channel, req),
 		})
 		var simulationErr error
 		if complaints {

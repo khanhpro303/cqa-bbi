@@ -337,3 +337,49 @@ test('abandons a CQA response above the wire size limit', async (t) => {
   assert.equal(await requestPersonalZaloChatbotReply(account, message(Date.now())), null);
   assert.equal(cancelled, true);
 });
+
+test('buildChatbotRequest sends the thread so far, staff replies included', () => {
+  const now = Date.parse('2026-11-26T06:00:00.000Z');
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  const record = (id: string, minutes: number, extra: Partial<GatewayAccountRecord['threads'][string]['messages'][string]>) => ({
+    externalId: id, senderType: 'customer' as const, senderName: 'Khách hàng', content: '', contentType: 'text',
+    attachments: [], sentAt: at(minutes), rawData: { sender_uid: '20002' }, ...extra,
+  });
+  const messages = {
+    old: record('old', 25 * 60, { content: 'tin hôm qua' }),
+    q: record('q', 10, { content: 'Mũ FF399 size L còn không?' }),
+    staff: record('staff', 8, { senderType: 'agent', senderName: 'Tư vấn', content: 'Dạ còn ạ, giá 1.2tr', rawData: { sender_uid: '10001' } }),
+    gone: record('gone', 7, { content: 'đã thu hồi', deletedAt: at(6) }),
+    photo: record('photo', 6, { contentType: 'image', content: '{"href":"https://x"}' }),
+    rich: record('rich', 5, { contentType: 'rich', content: '{"a":1}' }),
+    long: record('long', 4, { content: 'a'.repeat(600) }),
+    '30003': record('30003', 0, { content: 'Xin chào' }),
+  };
+  const withThread: GatewayAccountRecord = {
+    ...account,
+    threads: { 'user:20002': {
+      externalId: '20002', threadType: 'user', externalUserId: '20002', customerName: 'Khách hàng', lastMessageAt: at(0),
+      metadata: {}, messages, messageOrder: ['staff', 'long', '30003', 'q', 'gone', 'photo', 'rich', 'old'], pending: false,
+    } },
+  };
+  const payload = JSON.parse(buildChatbotRequest(withThread, message(now), deployment, now)!.body);
+  assert.deepEqual(payload.recent_messages.map((m: { message_id: string }) => m.message_id), ['q', 'staff', 'photo', 'long']);
+  assert.deepEqual(payload.recent_messages[1], {
+    message_id: 'staff', sender_id: '10001', sender_name: 'Tư vấn', from_account: true,
+    text: 'Dạ còn ạ, giá 1.2tr', sent_at: at(8),
+  });
+  assert.equal(payload.recent_messages[2].text, '[ảnh]');
+  assert.equal(payload.recent_messages[3].text.length, 501);
+
+  // The context stays small enough for CQA's request limit, newest kept.
+  const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) =>
+    [`m${i}`, record(`m${i}`, 60 - i, { content: 'ữ'.repeat(490) })]));
+  const big = { ...withThread, threads: { 'user:20002': { ...withThread.threads['user:20002']!, messages: many, messageOrder: Object.keys(many) } } };
+  const bigRequest = buildChatbotRequest(big, { ...message(now), content: 'ữ'.repeat(2_000) }, deployment, now)!;
+  const recent = JSON.parse(bigRequest.body).recent_messages;
+  assert.ok(recent.length >= 3 && recent.at(-1).message_id === 'm39');
+  assert.ok(Buffer.byteLength(bigRequest.body) < 16 << 10);
+
+  // A thread with nothing before the current message sends no context.
+  assert.equal(JSON.parse(buildChatbotRequest(account, message(now), deployment, now)!.body).recent_messages, undefined);
+});

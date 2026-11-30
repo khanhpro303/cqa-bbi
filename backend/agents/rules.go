@@ -70,6 +70,7 @@ var sharedRules = []string{
 	engine.PromptPZNoERP,
 	engine.PromptPZHandover,
 	engine.PromptPZInternbotDraft,
+	engine.PromptPZInternbotRecent,
 	engine.PromptPZGuestChannelLead,
 }
 
