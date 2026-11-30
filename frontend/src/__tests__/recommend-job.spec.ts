@@ -260,3 +260,166 @@ describe('Recommendations page and RecommendationJob detail separation', () => {
     expect(wrapper.findAll('button').find(b => b.text() === 'Lưu')).toBeUndefined()
   })
 })
+
+describe('RecommendationJob tables formatting and layout', () => {
+  const baseJob = {
+    id: 'rec-job-1',
+    name: 'Gợi ý sản phẩm: làm mới hằng đêm',
+    is_active: true,
+    schedule_cron: '30 1 * * *',
+    last_run_at: '2026-11-30T00:06:50Z',
+    last_run_status: 'success',
+    created_at: '2026-11-29T00:00:00Z',
+  }
+
+  it('formats cycles table on single lines without redundant customer code prefix or jagged decimals', async () => {
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/recommendations/settings')) return { data: structuredClone(sampleSettings) }
+      if (url.endsWith('/recommendations/status')) return { data: structuredClone(sampleStatus) }
+      if (url.endsWith('/recommendations/cycles')) {
+        return {
+          data: {
+            cycles: [
+              {
+                customer_code: 'S096',
+                name: 'S096 - Trần Minh Sáng',
+                line: 'Quần LS2 Vento Lady',
+                interval_days: 148,
+                variation: 0.72,
+                orders: 3,
+                avg_qty: 1.667,
+                last_order_at: '2025-10-04T00:00:00+07:00',
+                next_due_at: '2026-03-01T00:00:00+07:00',
+                status: 'overdue',
+              },
+              {
+                customer_code: 'S052',
+                name: '',
+                line: 'Găng LS2 Jet II Man',
+                interval_days: 146,
+                variation: 0.2,
+                orders: 1200,
+                avg_qty: 0.25,
+                last_order_at: '2025-09-24T00:00:00+07:00',
+                next_due_at: '2026-02-17T00:00:00+07:00',
+                status: 'due_soon',
+              },
+            ],
+            counts: { overdue: 968, due_soon: 196, lapsed: 1371, not_due: 1012 },
+            limit: 200,
+          },
+        }
+      }
+      if (url.endsWith('/recommendations/cobuy')) return { data: { rules: [], limit: 200 } }
+      if (url.endsWith('/runs')) return { data: [] }
+      return { data: {} }
+    })
+
+    const wrapper = mountView(RecommendationJob, { job: baseJob, tenantId: 'tenant-a' })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('(1.164)')
+    const rows = wrapper.findAll('table.rec-table tbody tr')
+    expect(rows).toHaveLength(2)
+
+    const r1 = rows[0]!.findAll('td')
+    expect(r1[0]!.get('.cell-customer').text()).toBe('S096 · Trần Minh Sáng')
+    expect(r1[0]!.get('.cell-customer').attributes('title')).toBe('S096 - Trần Minh Sáng')
+    expect(r1[1]!.get('.cell-line').text()).toBe('Quần LS2 Vento Lady')
+    expect(r1[2]!.text().replace(/\s+/g, ' ').trim()).toBe('~148 ngày')
+    expect(r1[3]!.text()).toBe('3')
+    expect(r1[4]!.text()).toBe('1,7')
+    expect(r1[5]!.text()).toBe('04/10/2025')
+    expect(r1[6]!.text()).toBe('01/03/2026')
+    expect(r1[7]!.text()).toBe('Quá hạn')
+
+    const r2 = rows[1]!.findAll('td')
+    expect(r2[0]!.get('.cell-customer').text()).toBe('S052')
+    expect(r2[2]!.text().replace(/\s+/g, ' ').trim()).toBe('146 ngày')
+    expect(r2[3]!.text()).toBe('1.200')
+    expect(r2[4]!.text()).toBe('0,25')
+    expect(r2[5]!.text()).toBe('24/09/2025')
+    expect(r2[6]!.text()).toBe('17/02/2026')
+  })
+
+  it('formats cobuy rules and run history tables cleanly and guards zero timestamps', async () => {
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/recommendations/settings')) return { data: structuredClone(sampleSettings) }
+      if (url.endsWith('/recommendations/status')) return { data: structuredClone(sampleStatus) }
+      if (url.endsWith('/recommendations/cycles')) return { data: { cycles: [], counts: {}, limit: 200 } }
+      if (url.endsWith('/recommendations/cobuy')) {
+        return {
+          data: {
+            rules: [
+              {
+                line_a: 'Mũ Fullface LS2 FF800 Storm II',
+                line_b: 'Kính chắn gió LS2 FF800',
+                confidence: 0.684,
+                lift: 2.333,
+                pair_baskets: 1024,
+                a_baskets: 1500,
+                avg_qty_b: 1.667,
+              },
+            ],
+            limit: 200,
+          },
+        }
+      }
+      if (url.endsWith('/runs')) {
+        return {
+          data: [
+            {
+              id: 'run-2',
+              started_at: '2026-11-30T00:00:00Z',
+              finished_at: '2026-11-30T00:02:00Z',
+              status: 'success',
+              summary: JSON.stringify({ due_customers: 4, cycles: 12, cobuy_rules: 8, profiles: 9, purchases: 1200 }),
+              error_message: '',
+            },
+            {
+              id: 'run-1',
+              started_at: '2026-11-29T00:00:00Z',
+              finished_at: '0001-01-01T00:00:00Z',
+              status: 'running',
+              summary: '',
+              error_message: '',
+            },
+          ],
+        }
+      }
+      return { data: {} }
+    })
+
+    const wrapper = mountView(RecommendationJob, { job: baseJob, tenantId: 'tenant-a' })
+    await flushPromises()
+
+    await wrapper.get('button[value="cobuy"]').trigger('click')
+    await flushPromises()
+    const cobuyCells = wrapper.findAll('table.rec-table tbody tr')[0]!.findAll('td')
+    expect(cobuyCells[0]!.get('.cell-line').attributes('title')).toBe('Mũ Fullface LS2 FF800 Storm II')
+    expect(cobuyCells[2]!.text()).toBe('68%')
+    expect(cobuyCells[3]!.text()).toBe('2,3×')
+    expect(cobuyCells[4]!.text()).toBe('1.024')
+    expect(cobuyCells[5]!.text()).toBe('1.500')
+    expect(cobuyCells[6]!.text()).toBe('1,7')
+
+    await wrapper.get('button[value="history"]').trigger('click')
+    await flushPromises()
+    const histRows = wrapper.findAll('table.history-table tbody tr')
+    expect(histRows).toHaveLength(2)
+    expect(histRows[0]!.findAll('td')[2]!.text()).toBe('2 phút')
+    expect(histRows[0]!.findAll('td')[3]!.text()).toContain('1.200 dòng lịch sử')
+    expect(histRows[1]!.findAll('td')[2]!.text()).toBe('—')
+  })
+
+  it('hides customer and cobuy tabs when ai_agents view permission is missing', async () => {
+    mocks.auth.canView.mockImplementation((perm?: string) => perm !== 'ai_agents')
+    const wrapper = mountView(RecommendationJob, { job: baseJob, tenantId: 'tenant-a' })
+    await flushPromises()
+
+    const tabTexts = wrapper.findAll('button').map(b => b.text())
+    expect(tabTexts).not.toContain('Khách cần nhắc nhập')
+    expect(tabTexts).not.toContain('Hàng hay mua kèm')
+    expect(tabTexts).toContain('Lịch sử chạy')
+  })
+})
