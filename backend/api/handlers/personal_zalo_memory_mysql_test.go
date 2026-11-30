@@ -54,9 +54,15 @@ func TestPersonalZaloChatMemoryMySQL(t *testing.T) {
 
 	cfg := &config.Config{}
 	cfg.ChatMemory.Enabled = true
+	// Each turn comes a little after the last: a turn older than the chat's
+	// latest session is ignored, and MySQL rounds the stored time, so equal
+	// times would make the order depend on that rounding.
+	turns := 0
 	req := func(ch models.Channel) personalZaloChatbotRequest {
+		turns++
 		return personalZaloChatbotRequest{TenantID: tenant, ChannelID: ch.ID, AccountExternalID: ch.ExternalID,
-			ThreadType: personalZaloThreadGroup, ThreadID: "5001", SenderID: "222", SourceName: "Nhóm Minh Phát", SentAt: now}
+			ThreadType: personalZaloThreadGroup, ThreadID: "5001", SenderID: "222", SourceName: "Nhóm Minh Phát",
+			SentAt: now.Add(time.Duration(turns) * 10 * time.Millisecond)}
 	}
 	ctx := context.Background()
 	if got := personalZaloChatMemory(ctx, cfg, off, req(off), personalZaloERPIdentity{}, models.ChatSessionSourcePersonalZalo); got != "" {

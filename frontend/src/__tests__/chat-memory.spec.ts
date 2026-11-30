@@ -62,6 +62,26 @@ describe('ChatMemory page', () => {
     expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/chat-memory/sessions', { params: expect.objectContaining({ issues: 'high', page: 1 }) })
   })
 
+  it('labels each row with its channel and filters by channel', async () => {
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/sessions')) {
+        return { data: { data: [{ id: 's1', channel_id: 'pz-1', subject_type: 'user', subject_id: 'u1', status: 'summarized', issues: '[]', channel_name: 'Zalo Lan', channel_kind: 'internbot' }], total: 1,
+          channels: [{ id: 'oa-1', name: 'BBI OA', kind: 'zalo_oa' }, { id: 'pz-1', name: 'Zalo Lan', kind: 'internbot' }] } }
+      }
+      return { data: { data: [], total: 0 } }
+    })
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.loadSessions(1)
+    expect(vm.channelOptions.map((o: any) => o.title)).toEqual(['all', 'BBI OA · cm_kind_zalo_oa', 'Zalo Lan · cm_kind_internbot'])
+    vm.sessionChannel = 'pz-1'
+    await vm.loadSessions(1)
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/chat-memory/sessions', { params: expect.objectContaining({ channel_id: 'pz-1' }) })
+    await vm.openProfile({ id: 'p1', channel_id: 'pz-1', subject_type: 'user', subject_id: 'u1' })
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/chat-memory/sessions', { params: expect.objectContaining({ channel_id: 'pz-1', subject_id: 'u1' }) })
+  })
+
   it('opens the source conversation in Messages', async () => {
     const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
     ;(wrapper.vm as any).openConversation({ conversation_id: 'conv-1', channel_id: 'personal-1' })

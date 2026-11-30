@@ -31,6 +31,9 @@
         <v-col cols="12" md="3">
           <v-select v-model="profileType" :items="subjectTypeOptions" :label="$t('cm_subject_type')" density="compact" hide-details @update:model-value="loadProfiles(1)" />
         </v-col>
+        <v-col cols="12" md="3">
+          <v-select v-model="profileChannel" :items="channelOptions" :label="$t('cm_channel')" density="compact" hide-details data-testid="profile-channel-filter" @update:model-value="loadProfiles(1)" />
+        </v-col>
       </v-row>
       <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
         <v-table density="comfortable" hover style="min-width: 600px;">
@@ -38,6 +41,7 @@
           <tr>
             <th>{{ $t('cm_customer') }}</th>
             <th>{{ $t('cm_subject_type') }}</th>
+            <th>{{ $t('cm_channel') }}</th>
             <th class="text-right">{{ $t('cm_sessions_count') }}</th>
             <th>{{ $t('cm_last_session') }}</th>
             <th>{{ $t('cm_card') }}</th>
@@ -50,12 +54,13 @@
               <div v-if="p.customer_code" class="text-caption text-medium-emphasis">{{ p.customer_code }}</div>
             </td>
             <td>{{ p.subject_type === 'group' ? $t('cm_group_chat') : $t('cm_direct_chat') }}</td>
+            <td><ChannelBadge :kind="p.channel_kind" :name="p.channel_name" /></td>
             <td class="text-right">{{ p.sessions_count }}</td>
             <td>{{ formatDateTime(p.last_session_at) }}</td>
             <td class="card-cell">{{ p.card }}</td>
           </tr>
           <tr v-if="!loadingProfiles && profiles.length === 0">
-            <td colspan="5" class="text-center text-medium-emphasis py-6">{{ $t('cm_no_profiles') }}</td>
+            <td colspan="6" class="text-center text-medium-emphasis py-6">{{ $t('cm_no_profiles') }}</td>
           </tr>
         </tbody>
         </v-table>
@@ -73,6 +78,9 @@
         </v-col>
         <v-col cols="12" md="3">
           <v-select v-model="statusFilter" :items="statusOptions" :label="$t('cm_status')" density="compact" hide-details @update:model-value="loadSessions(1)" />
+        </v-col>
+        <v-col cols="12" md="3">
+          <v-select v-model="sessionChannel" :items="channelOptions" :label="$t('cm_channel')" density="compact" hide-details data-testid="session-channel-filter" @update:model-value="loadSessions(1)" />
         </v-col>
         <v-col cols="12" md="3" class="d-flex align-center">
           <v-switch v-model="alertedOnly" :label="$t('cm_alerted_only')" density="compact" color="primary" hide-details @update:model-value="loadSessions(1)" />
@@ -217,9 +225,10 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import SessionTable from '../components/chat-memory/SessionTable.vue'
+import ChannelBadge from '../components/chat-memory/ChannelBadge.vue'
 import CasesPanel from '../components/chat-memory/CasesPanel.vue'
 import {
-  type ChatProfile, type ChatSession, type CustomerCase, type TranscriptLine,
+  type ChatProfile, type ChatSession, type CustomerCase, type TranscriptLine, type ChatMemoryChannel,
   parseIssues, parseList, issueTypeLabelKey, severityColor, sentimentColor, profileFieldKeys,
 } from '../components/chat-memory/labels'
 
@@ -245,6 +254,7 @@ const profileTotal = ref(0)
 const profilePage = ref(1)
 const profileQuery = ref('')
 const profileType = ref('')
+const profileChannel = ref('')
 const loadingProfiles = ref(false)
 
 const sessions = ref<ChatSession[]>([])
@@ -253,6 +263,10 @@ const sessionPage = ref(1)
 const issueFilter = ref(route.query.issues === 'high' ? 'high' : '')
 const statusFilter = ref('')
 const alertedOnly = ref(false)
+const sessionChannel = ref('')
+// Channels that keep chat memory (Zalo OA, personal Zalo chatbot, Internbot),
+// as the lists return them, for the channel filter.
+const memoryChannels = ref<ChatMemoryChannel[]>([])
 const loadingSessions = ref(false)
 
 const profileDialog = ref(false)
@@ -277,6 +291,10 @@ const subjectTypeOptions = computed(() => [
   { title: t('cm_direct_chat'), value: 'user' },
   { title: t('cm_group_chat'), value: 'group' },
 ])
+const channelOptions = computed(() => [
+  { title: t('all'), value: '' },
+  ...memoryChannels.value.map(ch => ({ title: `${ch.name} · ${t(`cm_kind_${ch.kind}`)}`, value: ch.id })),
+])
 const issueOptions = computed(() => [
   { title: t('all'), value: '' },
   { title: t('cm_issue_any'), value: 'any' },
@@ -298,9 +316,13 @@ async function loadProfiles(page = profilePage.value) {
   loadingProfiles.value = true
   try {
     const { data } = await api.get(`/tenants/${tenantId.value}/chat-memory/profiles`, {
-      params: { page, per_page: perPage, q: profileQuery.value || undefined, subject_type: profileType.value || undefined },
+      params: {
+        page, per_page: perPage, q: profileQuery.value || undefined, subject_type: profileType.value || undefined,
+        channel_id: profileChannel.value || undefined,
+      },
     })
     profiles.value = data?.data || []
+    if (Array.isArray(data?.channels)) memoryChannels.value = data.channels
     profileTotal.value = data?.total || 0
   } catch {
     notify(t('cm_load_failed'), 'error')
@@ -325,9 +347,11 @@ async function loadSessions(page = sessionPage.value) {
         issues: issueFilter.value || undefined,
         status: statusFilter.value || undefined,
         alerted: alertedOnly.value ? 'true' : undefined,
+        channel_id: sessionChannel.value || undefined,
       },
     })
     sessions.value = data?.data || []
+    if (Array.isArray(data?.channels)) memoryChannels.value = data.channels
     sessionTotal.value = data?.total || 0
   } catch {
     notify(t('cm_load_failed'), 'error')
@@ -343,7 +367,7 @@ async function openProfile(p: ChatProfile) {
   profileSessions.value = []
   try {
     const { data } = await api.get(`/tenants/${tenantId.value}/chat-memory/sessions`, {
-      params: { subject_type: p.subject_type, subject_id: p.subject_id, per_page: 10 },
+      params: { subject_type: p.subject_type, subject_id: p.subject_id, channel_id: p.channel_id, per_page: 10 },
     })
     profileSessions.value = data?.data || []
   } finally {
@@ -457,7 +481,7 @@ onMounted(() => {
   else if (tab.value === 'profiles') loadProfiles(1)
 })
 
-defineExpose({ loadProfiles, loadSessions, profileRows, openSession, openSessionById, openConversation, sessions, profiles, issueFilter, tab })
+defineExpose({ loadProfiles, loadSessions, profileRows, openSession, openSessionById, openConversation, openProfile, sessions, profiles, issueFilter, tab, sessionChannel, profileChannel, channelOptions })
 </script>
 
 <style scoped>

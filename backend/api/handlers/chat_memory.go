@@ -61,7 +61,8 @@ func ListChatProfiles(c *gin.Context) {
 	var rows []models.ChatCustomerProfile
 	scope(db.DB.Model(&models.ChatCustomerProfile{})).Order("last_session_at DESC").
 		Offset((page - 1) * perPage).Limit(perPage).Find(&rows)
-	c.JSON(http.StatusOK, gin.H{"data": rows, "total": total, "page": page, "per_page": perPage})
+	channels, byID := chatMemoryChannels(tenantID)
+	c.JSON(http.StatusOK, gin.H{"data": chatProfileViews(rows, byID), "channels": channels, "total": total, "page": page, "per_page": perPage})
 }
 
 // DeleteChatProfile removes a customer profile (e.g. on the customer's
@@ -132,7 +133,8 @@ func ListChatSessions(c *gin.Context) {
 	var rows []models.ChatSession
 	scope(db.DB.Model(&models.ChatSession{})).Order("last_activity_at DESC").
 		Offset((page - 1) * perPage).Limit(perPage).Find(&rows)
-	c.JSON(http.StatusOK, gin.H{"data": rows, "total": total, "page": page, "per_page": perPage})
+	channels, byID := chatMemoryChannels(tenantID)
+	c.JSON(http.StatusOK, gin.H{"data": chatSessionViews(rows, byID), "channels": channels, "total": total, "page": page, "per_page": perPage})
 }
 
 // GetChatSessionMessages returns a session's transcript.
