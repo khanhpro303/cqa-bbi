@@ -119,6 +119,11 @@ export class GatewayStore {
         ...changes,
         updatedAt: nowISO(),
       };
+      // An import failure can arrive while the connection is being recovered.
+      if (changes.syncBlockedReason && account.status !== 'connected' &&
+          account.lastError && account.lastError !== account.syncBlockedReason) {
+        next.lastError = account.lastError;
+      }
       state.accounts[accountId] = next;
       return next;
     });
@@ -208,7 +213,9 @@ export class GatewayStore {
 
       account.threads[threadKey] = conversation;
       account.updatedAt = nowISO();
-      account.lastError = '';
+      if (account.status === 'connected') {
+        account.lastError = '';
+      }
       return historyOnly ? inserted : firstLive;
     });
   }
@@ -445,7 +452,9 @@ export class GatewayStore {
       }
 
       account.lastImportedAt = syncedAt;
-      account.lastError = '';
+      if (account.status === 'connected' || account.lastError === account.syncBlockedReason) {
+        account.lastError = '';
+      }
       delete account.syncBlockedReason;
       delete account.syncBlockedAt;
       account.updatedAt = syncedAt;

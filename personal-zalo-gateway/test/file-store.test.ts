@@ -54,6 +54,43 @@ test('GatewayStore deduplicates messages and builds pending sync batches', async
   assert.equal(nextBatch, null);
 });
 
+test('late history and import updates preserve a disconnected account connection error', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-sync-errors-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const store = new GatewayStore(path.join(dir, 'state.json'));
+  await store.init();
+  const { id } = await store.saveAccount({
+    tenantId: 'tenant', channelId: 'channel', importEndpoint: 'http://localhost/import', importSecret: 'test',
+  });
+  const connectionError = 'QR expired. Start a new login.';
+  const importError = 'Import channel is unavailable';
+  const syncedAt = '2026-04-08T00:05:00.000Z';
+  await store.setAccountRuntime(id, { lastError: connectionError });
+
+  await store.recordIncomingMessage(id, {
+    senderUid: 'u-1', senderName: 'Alice', content: 'hello', contentType: 'text',
+    msgId: 'm-1', timestamp: Date.parse(syncedAt), isSelf: false, threadId: 'u-1', threadType: 'user',
+  }, false, true);
+  assert.equal((await store.getAccount(id))?.lastError, connectionError);
+
+  await store.setAccountRuntime(id, { lastError: importError, syncBlockedReason: importError, syncBlockedAt: syncedAt });
+  const blocked = await store.getAccount(id);
+  assert.equal(blocked?.lastError, connectionError);
+  assert.equal(blocked?.syncBlockedReason, importError);
+
+  await store.markBatchSynced(id, { 'user:u-1': ['m-1'] }, syncedAt);
+  const synced = await store.getAccount(id);
+  assert.equal(synced?.lastError, connectionError);
+  assert.equal(synced?.syncBlockedReason, undefined);
+  assert.equal(synced?.lastImportedAt, syncedAt);
+
+  await store.setAccountRuntime(id, { lastError: '' });
+  await store.setAccountRuntime(id, { lastError: importError, syncBlockedReason: importError });
+  assert.equal((await store.getAccount(id))?.lastError, importError);
+  await store.markBatchSynced(id, {}, syncedAt);
+  assert.equal((await store.getAccount(id))?.lastError, '');
+});
+
 test('recoverChatbotTurns never replays an interrupted CQA request or Zalo send', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-recovery-'));
   const store = new GatewayStore(path.join(dir, 'state.json'));
