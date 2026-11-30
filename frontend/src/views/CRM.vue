@@ -376,112 +376,199 @@
 
       <!-- TAB 2.5: CLOUDIFY CUSTOMERS -->
       <v-window-item v-if="canViewCRM" value="cloudify_customers" class="pt-2">
-        <v-card :loading="loadingCloudifyCustomers">
-          <v-card-title class="d-flex align-center flex-wrap ga-2 py-3 px-4">
-            <v-text-field
-              v-model="cloudifySearch"
-              prepend-inner-icon="mdi-magnify"
-              label="Tìm kiếm khách hàng..."
-              single-line
-              flat
-              hide-details
-              variant="outlined"
-              density="compact"
-              style="max-width: 320px;"
-            />
-            <v-spacer />
+        <v-card :loading="loadingCloudifyCustomers" class="cloudify-card">
+          <div class="cloudify-toolbar">
+            <div class="cloudify-toolbar-filters">
+              <v-text-field
+                v-model="cloudifySearch"
+                prepend-inner-icon="mdi-magnify"
+                placeholder="Tìm mã KH, tên, SĐT, địa chỉ..."
+                aria-label="Tìm kiếm khách hàng Cloudify"
+                single-line
+                clearable
+                hide-details
+                variant="outlined"
+                density="compact"
+                class="cloudify-search"
+              />
+              <v-select
+                v-model="cloudifyStatusFilter"
+                :items="cloudifyStatusOptions"
+                item-title="title"
+                item-value="value"
+                aria-label="Lọc theo trạng thái liên kết"
+                density="compact"
+                variant="outlined"
+                hide-details
+                class="cloudify-status-filter"
+              />
+            </div>
+
             <v-btn
               color="teal"
               prepend-icon="mdi-refresh"
               variant="tonal"
-              size="small"
-              class="text-none font-weight-medium"
+              :loading="loadingCloudifyCustomers"
+              class="cloudify-toolbar-btn text-none font-weight-medium"
               @click="fetchCloudifyCustomers"
             >
               Lấy lại dữ liệu
             </v-btn>
-          </v-card-title>
-          <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
-          <v-table density="compact">
-            <thead>
-              <tr>
-                <th style="width: 90px;">Mã KH</th>
-                <th style="min-width: 180px;">Tên KH</th>
-                <th>Địa chỉ</th>
-                <th style="width: 80px;">Miền</th>
-                <th style="width: 120px;">SĐT Cloudify</th>
-                <th style="width: 100px;">SĐT CQA</th>
-                <th style="width: 110px;">Trạng thái</th>
-                <th style="width: 130px;">Verify</th>
-                <th style="width: 90px;" class="text-center">Hành động</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="c in paginatedCloudifyCustomers" :key="c.customer_code">
-                <td>
-                  <div class="text-truncate" style="max-width: 85px;" :title="c.customer_code">
-                    <v-chip color="success" size="small" variant="flat" class="font-weight-black text-truncate" style="max-width: 100%;">
-                      {{ c.customer_code }}
-                    </v-chip>
-                  </div>
-                </td>
-                <td class="font-weight-bold">{{ c.name }}</td>
-                <td>
-                  <div class="text-body-2 text-grey-darken-1 text-truncate" style="max-width: 320px;" :title="c.address">
-                    {{ c.address || '—' }}
-                  </div>
-                </td>
-                <td>
-                  <v-chip v-if="c.region" size="x-small" color="blue-grey" variant="outlined">{{ c.region }}</v-chip>
-                  <span v-else>—</span>
-                </td>
-                <td>{{ c.cloudify_phone || '—' }}</td>
-                <td class="font-weight-bold text-teal">{{ c.cqa_phone || '—' }}</td>
-                <td>
-                  <v-chip v-if="c.zalo_user_id" color="success" size="x-small" class="font-weight-bold" variant="flat">
-                    Đã liên kết
-                  </v-chip>
-                  <v-chip v-else-if="c.cqa_phone" color="warning" size="x-small" class="font-weight-bold" variant="outlined">
-                    Chờ quét QR
-                  </v-chip>
-                  <v-chip v-else color="grey-lighten-1" size="x-small" variant="flat">
-                    Chưa thiết lập
-                  </v-chip>
-                </td>
-                <td>
-                  <div v-if="c.verify_token" class="d-flex align-center ga-1">
-                    <code class="text-caption bg-teal-lighten-5 text-teal px-1 rounded font-weight-bold">
-                      verify {{ c.verify_token }}
-                    </code>
-                    <v-btn icon="mdi-qrcode" size="x-small" color="teal" variant="text" @click="showCloudifyQR(c)" title="Xem mã QR kích hoạt" />
-                  </div>
-                  <span v-else>—</span>
-                </td>
-                <td class="text-center">
-                  <v-btn icon="mdi-cellphone-link" size="small" color="teal" variant="text" @click="openAssignPhoneDialog(c)" title="Gán số điện thoại thủ công" />
-                </td>
-              </tr>
-              <tr v-if="filteredCloudifyCustomers.length === 0 && !loadingCloudifyCustomers">
-                <td colspan="9" class="text-center py-8 text-grey text-body-2">
-                  <v-icon size="40" color="grey-lighten-1" class="mb-2">mdi-account-search-outline</v-icon>
-                  <div>Không tìm thấy khách hàng nào.</div>
-                </td>
-              </tr>
-            </tbody>
-          </v-table>
           </div>
           <v-divider />
-          <div class="d-flex align-center justify-space-between py-2 px-4 flex-wrap ga-2">
-            <div class="text-caption text-grey">
-              Hiển thị {{ paginatedCloudifyCustomers.length }} / {{ filteredCloudifyCustomers.length }} khách hàng
+
+          <div class="cloudify-table-wrap">
+            <v-table density="comfortable" hover class="cloudify-table">
+              <thead>
+                <tr>
+                  <th scope="col" class="cloudify-col-code">Mã KH</th>
+                  <th scope="col" class="cloudify-col-name">Tên KH</th>
+                  <th scope="col" class="cloudify-col-address">Địa chỉ</th>
+                  <th scope="col" class="cloudify-col-region">Miền</th>
+                  <th scope="col" class="cloudify-col-phone">SĐT Cloudify</th>
+                  <th scope="col" class="cloudify-col-phone">SĐT CQA</th>
+                  <th scope="col" class="cloudify-col-status">Trạng thái</th>
+                  <th scope="col" class="cloudify-col-verify">Verify</th>
+                  <th v-if="canEditCRM" scope="col" class="cloudify-col-actions text-right">Hành động</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="c in paginatedCloudifyCustomers" :key="c.customer_code">
+                  <td class="cloudify-col-code">
+                    <v-chip
+                      color="success"
+                      size="small"
+                      variant="flat"
+                      class="cloudify-code-chip font-weight-bold"
+                    >
+                      {{ c.customer_code }}
+                    </v-chip>
+                  </td>
+                  <td class="cloudify-col-name">
+                    <span v-if="c.name" class="font-weight-semibold cloudify-name-text">{{ c.name }}</span>
+                    <span v-else class="text-medium-emphasis">—</span>
+                  </td>
+                  <td class="cloudify-col-address">
+                    <div v-if="c.address" class="cloudify-address-text text-medium-emphasis">
+                      {{ c.address }}
+                    </div>
+                    <span v-else class="text-medium-emphasis">—</span>
+                  </td>
+                  <td class="cloudify-col-region">
+                    <v-chip
+                      v-if="c.region"
+                      size="small"
+                      density="comfortable"
+                      color="blue-grey"
+                      variant="outlined"
+                      class="cloudify-region-chip"
+                    >
+                      {{ c.region }}
+                    </v-chip>
+                    <span v-else class="text-medium-emphasis">—</span>
+                  </td>
+                  <td class="cloudify-col-phone cloudify-phone-num">
+                    <span v-if="c.cloudify_phone">{{ c.cloudify_phone }}</span>
+                    <span v-else class="text-medium-emphasis">—</span>
+                  </td>
+                  <td class="cloudify-col-phone cloudify-phone-num">
+                    <span v-if="c.cqa_phone" class="font-weight-semibold text-teal">{{ c.cqa_phone }}</span>
+                    <span v-else class="text-medium-emphasis">—</span>
+                  </td>
+                  <td class="cloudify-col-status">
+                    <v-chip
+                      v-if="c.zalo_user_id"
+                      color="success"
+                      size="small"
+                      density="comfortable"
+                      variant="tonal"
+                      class="cloudify-status-chip font-weight-medium"
+                    >
+                      Đã liên kết
+                    </v-chip>
+                    <v-chip
+                      v-else-if="c.cqa_phone"
+                      color="warning"
+                      size="small"
+                      density="comfortable"
+                      variant="tonal"
+                      class="cloudify-status-chip font-weight-medium"
+                    >
+                      Chờ quét QR
+                    </v-chip>
+                    <v-chip
+                      v-else
+                      color="grey"
+                      size="small"
+                      density="comfortable"
+                      variant="tonal"
+                      class="cloudify-status-chip font-weight-medium"
+                    >
+                      Chưa thiết lập
+                    </v-chip>
+                  </td>
+                  <td class="cloudify-col-verify">
+                    <div v-if="c.verify_token" class="cloudify-verify-wrap">
+                      <code class="cloudify-verify-code">verify {{ c.verify_token }}</code>
+                      <v-btn
+                        icon="mdi-qrcode"
+                        size="small"
+                        density="comfortable"
+                        color="teal"
+                        variant="tonal"
+                        class="cloudify-qr-btn"
+                        aria-label="Xem mã QR kích hoạt"
+                        title="Xem mã QR kích hoạt"
+                        @click="showCloudifyQR(c)"
+                      />
+                    </div>
+                    <span v-else class="text-medium-emphasis">—</span>
+                  </td>
+                  <td v-if="canEditCRM" class="cloudify-col-actions text-right">
+                    <v-btn
+                      size="small"
+                      color="teal"
+                      variant="tonal"
+                      prepend-icon="mdi-cellphone-link"
+                      class="cloudify-action-btn text-none font-weight-medium"
+                      :aria-label="`${c.cqa_phone ? 'Đổi SĐT' : 'Gán SĐT'} cho ${c.name || c.customer_code}`"
+                      @click="openAssignPhoneDialog(c)"
+                    >
+                      {{ c.cqa_phone ? 'Đổi SĐT' : 'Gán SĐT' }}
+                    </v-btn>
+                  </td>
+                </tr>
+                <tr v-if="filteredCloudifyCustomers.length === 0 && !loadingCloudifyCustomers">
+                  <td :colspan="canEditCRM ? 9 : 8" class="text-center py-8 text-medium-emphasis text-body-2">
+                    <v-icon size="40" color="grey-lighten-1" class="mb-2">mdi-account-search-outline</v-icon>
+                    <div>{{ cloudifySearch || cloudifyStatusFilter !== 'all' ? 'Không tìm thấy khách hàng phù hợp.' : 'Chưa có dữ liệu khách hàng Cloudify.' }}</div>
+                  </td>
+                </tr>
+              </tbody>
+            </v-table>
+          </div>
+          <v-divider />
+          <div class="cloudify-footer">
+            <div class="text-caption text-medium-emphasis">
+              <template v-if="filteredCloudifyCustomers.length === 0">
+                Hiển thị 0 / {{ cloudifyCustomers.length }} khách hàng
+              </template>
+              <template v-else-if="cloudifyPageCount > 1">
+                Hiển thị {{ cloudifyRangeStart }}–{{ cloudifyRangeEnd }} / {{ filteredCloudifyCustomers.length }} khách hàng
+              </template>
+              <template v-else>
+                Hiển thị {{ paginatedCloudifyCustomers.length }} / {{ filteredCloudifyCustomers.length }} khách hàng
+              </template>
             </div>
             <v-pagination
+              v-if="cloudifyPageCount > 1"
               v-model="cloudifyPage"
               :length="cloudifyPageCount"
               :total-visible="5"
-              density="compact"
+              density="comfortable"
               size="small"
               active-color="teal"
+              class="cloudify-pagination"
             />
           </div>
         </v-card>
@@ -1012,19 +1099,25 @@
     <!-- Dialog 4.5: Gán SĐT thủ công -->
     <v-dialog v-model="assignPhoneDialog" max-width="480">
       <v-card>
-        <v-card-title class="px-6 pt-6 pb-2 font-weight-bold">Gán số điện thoại khách hàng</v-card-title>
+        <v-card-title class="px-6 pt-6 pb-2 font-weight-bold text-h6 d-flex align-center">
+          <span>Gán số điện thoại khách hàng</span>
+          <v-spacer />
+          <v-btn icon="mdi-close" variant="text" size="small" density="comfortable" aria-label="Đóng" @click="assignPhoneDialog = false" />
+        </v-card-title>
         <v-card-text class="px-6 py-2">
-          <div class="bg-grey-lighten-4 pa-3 rounded mb-4">
-            <div class="text-caption text-grey">Khách hàng:</div>
-            <div class="font-weight-bold text-primary">{{ assignForm.name }} ({{ assignForm.customer_code }})</div>
+          <div class="assign-customer-banner pa-3 rounded-lg mb-4">
+            <div class="text-caption text-medium-emphasis mb-1">Khách hàng:</div>
+            <div class="font-weight-bold text-primary">
+              {{ assignForm.name ? `${assignForm.name} (${assignForm.customer_code})` : assignForm.customer_code }}
+            </div>
           </div>
-          <v-form ref="assignFormRef">
+          <v-form ref="assignFormRef" @submit.prevent="assignCustomerPhone">
             <v-text-field
               v-model="assignForm.phone_number"
               label="Số điện thoại liên kết (CQA) *"
               hint="Ví dụ: 0987654321"
               persistent-hint
-              :rules="[v => !!v || 'Vui lòng nhập số điện thoại', v => /^[0-9]{9,11}$/.test(v) || 'Số điện thoại không hợp lệ']"
+              :rules="[v => !!(v && v.trim()) || 'Vui lòng nhập số điện thoại', v => /^[0-9]{9,11}$/.test((v || '').trim()) || 'Số điện thoại không hợp lệ']"
               variant="outlined"
               density="comfortable"
             />
@@ -1032,8 +1125,8 @@
         </v-card-text>
         <v-card-actions class="px-6 pb-6 pt-2">
           <v-spacer />
-          <v-btn variant="text" @click="assignPhoneDialog = false">Hủy</v-btn>
-          <v-btn color="teal" :loading="assigningPhone" @click="assignCustomerPhone">Xác nhận</v-btn>
+          <v-btn variant="text" class="text-none font-weight-medium" @click="assignPhoneDialog = false">Hủy</v-btn>
+          <v-btn color="teal" variant="flat" class="text-none font-weight-medium px-4" :loading="assigningPhone" @click="assignCustomerPhone">Xác nhận</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -1096,7 +1189,7 @@
           </div>
         </v-card-text>
         <v-card-actions class="px-6 pb-6 pt-2 justify-center">
-          <v-btn color="teal" variant="elevated" class="px-6" @click="qrDialog = false; fetchCustomers()">Hoàn tất</v-btn>
+          <v-btn color="teal" variant="flat" class="px-6 text-none font-weight-medium" @click="qrDialog = false; fetchCustomers()">Hoàn tất</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -1661,6 +1754,13 @@ const inviteFormRef = ref<any>(null)
 const cloudifyCustomers = ref<any[]>([])
 const loadingCloudifyCustomers = ref(false)
 const cloudifySearch = ref('')
+const cloudifyStatusFilter = ref<'all' | 'linked' | 'pending_qr' | 'unconfigured'>('all')
+const cloudifyStatusOptions = [
+  { title: 'Tất cả trạng thái', value: 'all' },
+  { title: 'Đã liên kết', value: 'linked' },
+  { title: 'Chờ quét QR', value: 'pending_qr' },
+  { title: 'Chưa thiết lập', value: 'unconfigured' },
+]
 const cloudifyPage = ref(1)
 const cloudifyPerPage = ref(10)
 const assignPhoneDialog = ref(false)
@@ -1751,17 +1851,29 @@ const availableCustomers = computed(() => {
   )
 })
 
+function getCloudifyCustomerStatus(c: any): 'linked' | 'pending_qr' | 'unconfigured' {
+  if (c?.zalo_user_id) return 'linked'
+  if (c?.cqa_phone) return 'pending_qr'
+  return 'unconfigured'
+}
+
 const filteredCloudifyCustomers = computed(() => {
-  if (!cloudifySearch.value) return cloudifyCustomers.value
-  const query = cloudifySearch.value.toLowerCase()
-  return cloudifyCustomers.value.filter(c => 
-    c.customer_code.toLowerCase().includes(query) ||
-    c.name.toLowerCase().includes(query) ||
-    (c.address && c.address.toLowerCase().includes(query)) ||
-    (c.region && c.region.toLowerCase().includes(query)) ||
-    (c.cloudify_phone && c.cloudify_phone.includes(query)) ||
-    (c.cqa_phone && c.cqa_phone.includes(query))
-  )
+  const query = (cloudifySearch.value || '').trim().toLowerCase()
+  return cloudifyCustomers.value.filter(c => {
+    if (cloudifyStatusFilter.value !== 'all' && getCloudifyCustomerStatus(c) !== cloudifyStatusFilter.value) {
+      return false
+    }
+    if (!query) return true
+    return (
+      (c.customer_code && String(c.customer_code).toLowerCase().includes(query)) ||
+      (c.name && String(c.name).toLowerCase().includes(query)) ||
+      (c.address && String(c.address).toLowerCase().includes(query)) ||
+      (c.region && String(c.region).toLowerCase().includes(query)) ||
+      (c.cloudify_phone && String(c.cloudify_phone).includes(query)) ||
+      (c.cqa_phone && String(c.cqa_phone).includes(query)) ||
+      (c.verify_token && String(c.verify_token).toLowerCase().includes(query))
+    )
+  })
 })
 
 const cloudifyPageCount = computed(() => {
@@ -1774,8 +1886,23 @@ const paginatedCloudifyCustomers = computed(() => {
   return filteredCloudifyCustomers.value.slice(start, end)
 })
 
-watch(cloudifySearch, () => {
+const cloudifyRangeStart = computed(() => {
+  if (filteredCloudifyCustomers.value.length === 0) return 0
+  return (cloudifyPage.value - 1) * cloudifyPerPage.value + 1
+})
+
+const cloudifyRangeEnd = computed(() => {
+  return Math.min(cloudifyPage.value * cloudifyPerPage.value, filteredCloudifyCustomers.value.length)
+})
+
+watch([cloudifySearch, cloudifyStatusFilter], () => {
   cloudifyPage.value = 1
+})
+
+watch(cloudifyPageCount, (count) => {
+  if (count > 0 && cloudifyPage.value > count) {
+    cloudifyPage.value = count
+  }
 })
 
 onMounted(async () => {
@@ -1895,20 +2022,26 @@ async function fetchCloudifyCustomers() {
 function openAssignPhoneDialog(c: any) {
   assignForm.value = {
     customer_code: c.customer_code,
-    name: c.name,
+    name: c.name || '',
     phone_number: c.cqa_phone || c.cloudify_phone || ''
   }
   assignPhoneDialog.value = true
 }
 
 async function assignCustomerPhone() {
-  if (!assignFormRef.value) return
-  const { valid } = await assignFormRef.value.validate()
-  if (!valid) return
+  if (!canEditCRM.value || !assignFormRef.value || assigningPhone.value) return
 
   assigningPhone.value = true
   try {
-    await api.post(`/tenants/${tenantId.value}/crm/cloudify-customers/assign-phone`, assignForm.value)
+    assignForm.value.phone_number = (assignForm.value.phone_number || '').trim()
+    const { valid } = await assignFormRef.value.validate()
+    if (!valid) return
+
+    const form = assignForm.value
+    await api.post(`/tenants/${tenantId.value}/crm/cloudify-customers/assign-phone`, {
+      ...form,
+      name: form.name.trim() || form.customer_code,
+    })
     showSnack('Gán số điện thoại khách hàng thành công', 'success')
     assignPhoneDialog.value = false
     await fetchCloudifyCustomers()
@@ -1942,7 +2075,7 @@ function openQrDialog(inviteData: any, selectedChannel?: any) {
 
 function showCloudifyQR(c: any) {
   openQrDialog({
-    name: c.name,
+    name: c.name || c.customer_code,
     verify_token: c.verify_token
   })
 }
@@ -3097,6 +3230,255 @@ function getGroupBrands(resource: string): string {
 .v-theme--dark .graph-arrow-label {
   background-color: #1a1a1a;
 }
+
+.cloudify-card {
+  overflow: hidden;
+}
+
+.cloudify-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.cloudify-toolbar-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.cloudify-search {
+  flex: 1 1 240px;
+  max-width: 340px;
+  min-width: 200px;
+}
+
+.cloudify-status-filter {
+  flex: 0 1 190px;
+  min-width: 165px;
+}
+
+.cloudify-search :deep(.v-field),
+.cloudify-status-filter :deep(.v-field) {
+  font-size: 0.875rem;
+  border-radius: 8px;
+}
+
+.cloudify-search :deep(.v-field__input),
+.cloudify-status-filter :deep(.v-field__input) {
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.cloudify-search :deep(input::placeholder) {
+  font-size: 0.875rem;
+  opacity: 0.7;
+}
+
+.cloudify-search :deep(.v-field__prepend-inner .v-icon) {
+  font-size: 18px;
+  opacity: 0.65;
+}
+
+.cloudify-toolbar-btn {
+  height: 38px !important;
+  padding: 0 16px !important;
+  font-size: 0.875rem !important;
+  font-weight: 500;
+  letter-spacing: normal;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.cloudify-table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.cloudify-table :deep(table) {
+  width: 100%;
+}
+
+.cloudify-table :deep(thead th) {
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  background: rgba(var(--v-theme-on-surface), 0.025);
+  letter-spacing: normal;
+}
+
+.cloudify-table :deep(th),
+.cloudify-table :deep(td) {
+  padding: 10px 12px;
+  vertical-align: middle;
+  font-size: 0.875rem;
+}
+
+.cloudify-table :deep(tbody tr > td) {
+  height: auto;
+}
+
+.cloudify-table :deep(th:first-child),
+.cloudify-table :deep(td:first-child) {
+  padding-inline-start: 16px;
+}
+
+.cloudify-table :deep(th:last-child),
+.cloudify-table :deep(td:last-child) {
+  padding-inline-end: 16px;
+}
+
+.cloudify-col-code,
+.cloudify-col-region,
+.cloudify-col-phone,
+.cloudify-col-status,
+.cloudify-col-verify,
+.cloudify-col-actions {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.cloudify-code-chip {
+  width: max-content;
+  max-width: 260px;
+  height: auto !important;
+  min-height: 24px;
+  padding: 3px 10px !important;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  letter-spacing: normal;
+  white-space: normal;
+  overflow: visible;
+}
+
+.cloudify-code-chip :deep(.v-chip__content) {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+  overflow-wrap: break-word;
+}
+
+.cloudify-col-name {
+  min-width: 160px;
+}
+
+.cloudify-name-text {
+  display: block;
+  line-height: 1.4;
+  overflow-wrap: break-word;
+}
+
+.cloudify-col-address {
+  min-width: 220px;
+}
+
+.cloudify-address-text {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.cloudify-phone-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.cloudify-region-chip,
+.cloudify-status-chip {
+  max-width: none;
+  white-space: nowrap;
+  letter-spacing: normal;
+}
+
+.cloudify-region-chip :deep(.v-chip__content),
+.cloudify-status-chip :deep(.v-chip__content) {
+  overflow: visible;
+  text-overflow: unset;
+}
+
+.cloudify-verify-wrap {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.cloudify-verify-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(0, 150, 136, 0.1);
+  color: #00796b;
+  white-space: nowrap;
+}
+
+.v-theme--dark .cloudify-verify-code {
+  background: rgba(77, 182, 172, 0.16);
+  color: #80cbc4;
+}
+
+.cloudify-qr-btn {
+  flex-shrink: 0;
+}
+
+.cloudify-action-btn {
+  height: 30px !important;
+  padding: 0 12px !important;
+  font-size: 0.8125rem !important;
+  font-weight: 500;
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+
+.cloudify-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 16px;
+}
+
+.cloudify-pagination :deep(.v-btn) {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: normal;
+}
+
+.assign-customer-banner {
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
+@media (max-width: 640px) {
+  .cloudify-toolbar {
+    padding: 12px;
+  }
+
+  .cloudify-search,
+  .cloudify-status-filter,
+  .cloudify-toolbar-btn {
+    flex: 1 1 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .cloudify-footer {
+    padding: 10px 12px;
+  }
+}
+
 @keyframes dataflow {
   0% { background-position: 100% 0; }
   100% { background-position: -100% 0; }

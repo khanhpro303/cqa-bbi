@@ -41,6 +41,11 @@
   <meta name="twitter:image:alt" content="BBI CRM Agent — Quản lý hội thoại, CRM và trợ lý AI" />
 
   <title>BBI CRM Agent</title>
+  <!-- Declare Vuetify 4 cascade layer precedence before Vite's split component stylesheets
+       so core resets (e.g. button { font: inherit }) never override component typography. -->
+  <style>
+    @layer vuetify-core, vuetify-components, vuetify-overrides, vuetify-utilities, vuetify-final;
+  </style>
 </head>
 
 <body>
