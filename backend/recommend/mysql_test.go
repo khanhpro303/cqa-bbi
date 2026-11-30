@@ -54,7 +54,7 @@ func TestTenantDeletionRefreshLockMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := runner.Start(tenant); !errors.Is(err, ErrRunning) {
+	if err := runner.StartJob(models.Job{ID: pkg.NewUUID(), TenantID: tenant, JobType: JobType}); !errors.Is(err, ErrRunning) {
 		release()
 		t.Fatalf("refresh during tenant deletion: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestTenantDeletionRefreshLockMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	if err := runner.Start(tenant); !errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := runner.StartJob(models.Job{ID: pkg.NewUUID(), TenantID: tenant, JobType: JobType}); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("refresh after tenant deletion: %v", err)
 	}
 }
