@@ -69,8 +69,11 @@ func RunGuestKnowledgeWithScope(ctx context.Context, client *LangflowClient, flo
 // RunPersonalZaloGuestKnowledge uses the public knowledge grant and the
 // Personal Zalo attachment policy. The optional complaint permission is
 // scoped to the current turn.
-func RunPersonalZaloGuestKnowledge(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledge(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, "", complaints, rules)
+//
+// memory is what earlier sessions taught about this chat (chatmemory
+// PromptContext), added to the prompt; "" adds nothing.
+func RunPersonalZaloGuestKnowledge(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, memory string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, "", memory, complaints, rules)
 }
 
 // RunPersonalZaloGuestDraft uses the guest knowledge grant with the tenant's
@@ -96,6 +99,10 @@ func guestKnowledgePrompt(tenantID string, rules GuestKnowledgeRules) string {
 }
 
 func runGuestKnowledge(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, imagePromptKey, publicPrompt string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, imagePromptKey, publicPrompt, "", complaints, rules)
+}
+
+func runGuestKnowledgeWithMemory(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, imagePromptKey, publicPrompt, memory string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
 	if !complaints && guestKnowledgeRequiresVerification(text) {
 		return LangflowResult{Text: GuestKnowledgeVerificationReply}, nil
 	}
@@ -120,6 +127,9 @@ func runGuestKnowledge(ctx context.Context, client *LangflowClient, flow Langflo
 	}
 	if complaints {
 		prompt += "\n\n" + TaskPromptText(tenantID, PromptPZGuestComplaint) + "\n\n" + guide
+	}
+	if memory = strings.TrimSpace(memory); memory != "" {
+		prompt += "\n\n" + memory
 	}
 	input := text
 	if rules.Knowledge {

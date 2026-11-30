@@ -13,6 +13,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -216,7 +217,7 @@ func validatePersonalZaloChatbotMetadata(ctx context.Context, tenantID string, m
 			return errors.New("session_timeout_minutes must be a whole number from 0 to 1440")
 		}
 	}
-	for _, key := range []string{"personal_zalo_group_reply_enabled", "group_assistant_mode", "group_staff_call_only", "session_timeout_notice", customercases.MetaEnabled, engine.MetaAIFailureAlerts, engine.MetaAIFailureHandover} {
+	for _, key := range []string{"personal_zalo_group_reply_enabled", "group_assistant_mode", "group_staff_call_only", "session_timeout_notice", customercases.MetaEnabled, engine.MetaAIFailureAlerts, engine.MetaAIFailureHandover, chatmemory.MetaProfileInPrompt} {
 		if value, exists := metadata[key]; exists {
 			if _, ok := value.(bool); !ok {
 				return fmt.Errorf("%s must be true or false", key)

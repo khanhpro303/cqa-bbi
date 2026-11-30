@@ -17,6 +17,7 @@ export interface PersonalZaloGroupSettings {
   ai_failure_alerts_enabled: boolean
   ai_failure_handover_enabled: boolean
   ai_failure_alert_outputs: AlertOutput[]
+  chat_memory_profile_in_prompt: boolean
   complaint_cases: boolean
   complaint_resolved_days: number
   complaint_streams: ComplaintStream[]
@@ -78,6 +79,7 @@ export function readPersonalZaloGroupSettings(metadata: Record<string, unknown> 
     ai_failure_alerts_enabled: metadata.ai_failure_alerts_enabled !== false,
     ai_failure_handover_enabled: metadata.ai_failure_handover_enabled !== false,
     ai_failure_alert_outputs: readAlertOutputs(metadata.ai_failure_alert_outputs),
+    chat_memory_profile_in_prompt: metadata.chat_memory_profile_in_prompt === true,
     complaint_cases: metadata.complaint_cases === true,
     complaint_resolved_days: readComplaintResolvedDays(metadata.complaint_resolved_days),
     complaint_streams: readComplaintStreams(metadata.complaint_streams),
@@ -98,6 +100,7 @@ export function personalZaloGroupSettingsPatch(settings: PersonalZaloGroupSettin
     ai_failure_alerts_enabled: settings.ai_failure_alerts_enabled,
     ai_failure_handover_enabled: settings.ai_failure_handover_enabled,
     ai_failure_alert_outputs: settings.ai_failure_alert_outputs,
+    chat_memory_profile_in_prompt: settings.chat_memory_profile_in_prompt,
     complaint_cases: settings.complaint_cases,
     complaint_resolved_days: readComplaintResolvedDays(Number(settings.complaint_resolved_days)),
     complaint_streams: normalizeStreams(settings.complaint_streams),

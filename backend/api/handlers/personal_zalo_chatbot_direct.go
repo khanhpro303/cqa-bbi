@@ -38,6 +38,9 @@ type personalZaloDirectGrant struct {
 	prompt         string
 	complaintGuide string
 	draftGuide     string
+	// memory is the chat's profile card and last session summary, added to
+	// the prompt (never in place of it).
+	memory string
 	// simulate signs the complaint grant for an Internbot draft: the
 	// complaint is previewed, not recorded.
 	simulate         bool
@@ -187,6 +190,9 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow *engine.Langf
 			}
 			prompt += "\n\n" + handover
 		}
+	}
+	if g.memory != "" && prompt != "" {
+		prompt += "\n\n" + g.memory
 	}
 	if g.complaintGuide != "" {
 		prompt = strings.TrimSpace(prompt + "\n\n" + g.complaintGuide)

@@ -157,7 +157,9 @@ func (s *Service) RunOnce(ctx context.Context) {
 	cutoff := time.Now().Add(-s.idleThreshold())
 	var due []models.ChatSession
 	err := db.DB.WithContext(ctx).
-		Where("(status = 'open' AND last_activity_at < ?) OR (status = 'summarizing' AND updated_at < ?)", cutoff, time.Now().Add(-staleClaimAfter)).
+		// A personal Zalo session also waits for its tail and the import.
+		Where("(status = 'open' AND source = '' AND last_activity_at < ?) OR (status = 'open' AND source <> '' AND last_activity_at < ? AND updated_at < ?) OR (status = 'summarizing' AND updated_at < ?)",
+			cutoff, time.Now().Add(-personalSummarizeAfter), time.Now().Add(-personalImportRetry), time.Now().Add(-staleClaimAfter)).
 		Where("attempts < ?", maxSummaryAttempts).
 		Order("last_activity_at ASC").Limit(summarizeBatch).Find(&due).Error
 	if err != nil {
@@ -225,10 +227,33 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 		})
 		return err
 	}
+	if IsPersonal(sess) {
+		if sess.AgentType == "private" {
+			// Staff turns delimit customer sessions without creating a profile.
+			return db.DB.WithContext(ctx).Model(&sess).Update("status", "skipped").Error
+		}
+		if sess.SubjectType == "group" {
+			code, err := PersonalGroupCustomerCode(ctx, sess.TenantID, sess.ChannelID, sess.SubjectID)
+			if err != nil && !errors.Is(err, errAmbiguousPersonalGroupCustomer) {
+				return fail(err)
+			}
+			if err != nil || code != sess.CustomerCode {
+				return db.DB.WithContext(ctx).Model(&sess).Update("status", "skipped").Error
+			}
+		}
+	}
 
 	msgs, err := sessionMessages(ctx, sess)
 	if err != nil {
 		return fail(err)
+	}
+	if personalWaitsForImport(sess, msgs) && time.Since(sess.LastActivityAt) < personalImportMaxWait {
+		// Not a failed attempt: try again once the import has run.
+		db.DB.Model(&models.ChatSession{}).Where("id = ?", sess.ID).Updates(map[string]interface{}{
+			"status": "open", "attempts": gorm.Expr("GREATEST(attempts - 1, 0)"),
+			"summary_error": errWaitingForImport.Error(), "updated_at": time.Now(),
+		})
+		return nil
 	}
 	if customerTurns(msgs) < 2 {
 		// Only the trigger word (or nothing): nothing to learn from.
@@ -239,12 +264,17 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 	}
 
 	var profile models.ChatCustomerProfile
-	hasProfile := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ?",
-		sess.TenantID, sess.ChannelID, sess.SubjectType, sess.SubjectID).First(&profile).Error == nil
+	profileQuery := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ?",
+		sess.TenantID, sess.ChannelID, sess.SubjectType, sess.SubjectID)
+	if IsPersonal(sess) {
+		profileQuery = profileQuery.Where("BINARY COALESCE(customer_code, '') = BINARY ?", sess.CustomerCode)
+	}
+	hasProfile := profileQuery.First(&profile).Error == nil
 	if !hasProfile {
 		// A new Zalo group for a customer who had one before (the old CRM
 		// group was archived or deleted) starts from that customer's profile.
-		if seed, ok := profileByCustomerCode(ctx, sess.TenantID, sess.SubjectType, sess.CustomerCode, sess.ChannelID, sess.SubjectID); ok {
+		if seed, ok := profileByCustomerCode(ctx, sess.TenantID, sess.SubjectType, sess.CustomerCode, sess.ChannelID, sess.SubjectID); ok &&
+			(!IsPersonal(sess) || seed.CustomerCode == sess.CustomerCode) {
 			profile = seed
 		}
 	}
@@ -291,6 +321,10 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 // left out of the session alert, so a failed write or alert never loses one.
 func (s *Service) recordCases(ctx context.Context, sess models.ChatSession, msgs []models.Message, r SummaryResult) map[int]bool {
 	handled := map[int]bool{}
+	if IsPersonal(sess) {
+		// Imported messages lack the OA webhook provenance required here.
+		return handled
+	}
 	var ch models.Channel
 	if err := db.DB.WithContext(ctx).Select("id, metadata").Where("id = ?", sess.ChannelID).First(&ch).Error; err != nil {
 		return handled
@@ -386,6 +420,18 @@ func SessionMessages(ctx context.Context, sess models.ChatSession) ([]models.Mes
 }
 
 func sessionMessages(ctx context.Context, sess models.ChatSession) ([]models.Message, error) {
+	from, to := sess.StartedAt.Add(-time.Minute), sess.LastActivityAt.Add(time.Minute)
+	if IsPersonal(sess) {
+		var err error
+		from, to, err = personalTranscriptWindow(ctx, &sess)
+		if err != nil {
+			return nil, err
+		}
+		if sess.ConversationID == "" {
+			// Not imported yet: an empty transcript waits for the import.
+			return nil, nil
+		}
+	}
 	if sess.ConversationID == "" {
 		return nil, errors.New("session has no conversation")
 	}
@@ -393,7 +439,7 @@ func sessionMessages(ctx context.Context, sess models.ChatSession) ([]models.Mes
 	err := db.DB.WithContext(ctx).
 		Select("id, sender_type, sender_name, content, content_type, sent_at, raw_data").
 		Where("tenant_id = ? AND conversation_id = ? AND sent_at BETWEEN ? AND ?",
-			sess.TenantID, sess.ConversationID, sess.StartedAt.Add(-time.Minute), sess.LastActivityAt.Add(time.Minute)).
+			sess.TenantID, sess.ConversationID, from, to).
 		Order("sent_at ASC, id ASC").Limit(maxTranscriptMsgs).Find(&msgs).Error
 	return msgs, err
 }
@@ -434,6 +480,9 @@ func BuildSummaryInput(sess models.ChatSession, currentProfile string, msgs []mo
 	var lines []string
 	for _, m := range msgs {
 		text := strings.TrimSpace(m.Content)
+		if IsPersonal(sess) {
+			text = engine.UntrustedText(engine.RedactPersonalZaloSecrets(text))
+		}
 		if text == "" {
 			continue
 		}
@@ -441,7 +490,12 @@ func BuildSummaryInput(sess models.ChatSession, currentProfile string, msgs []mo
 			text = "[tin dạng thẻ/danh sách] " + text
 		}
 		text = strings.ReplaceAll(truncate(text, maxMessageChars), "\n", " ")
-		lines = append(lines, fmt.Sprintf("[%s] %s: %s", m.SentAt.In(loc).Format("02/01 15:04"), speakerLabel(m), text))
+		speaker := speakerLabel(m)
+		if IsPersonal(sess) {
+			speaker = personalSpeaker(sess, m)
+			speaker = engine.UntrustedText(engine.RedactPersonalZaloSecrets(speaker))
+		}
+		lines = append(lines, fmt.Sprintf("[%s] %s: %s", m.SentAt.In(loc).Format("02/01 15:04"), speaker, text))
 	}
 	total := 0
 	start := len(lines)
@@ -456,13 +510,23 @@ func BuildSummaryInput(sess models.ChatSession, currentProfile string, msgs []mo
 	if sess.SubjectType == "group" {
 		b.WriteString("nhóm Zalo")
 		if sess.CustomerName != "" {
-			b.WriteString(" \"" + sess.CustomerName + "\"")
+			name := sess.CustomerName
+			if IsPersonal(sess) {
+				name = engine.UntrustedText(engine.RedactPersonalZaloSecrets(name))
+			}
+			b.WriteString(" \"" + name + "\"")
 		}
 	} else {
 		b.WriteString("chat riêng 1-1")
 	}
 	if sess.AgentType == "private" {
 		b.WriteString(" (bot nội bộ cho nhân viên)")
+	}
+	switch sess.Source {
+	case models.ChatSessionSourcePersonalZalo:
+		b.WriteString(", Zalo cá nhân (tin của tài khoản là nhân viên hoặc bot trả lời)")
+	case models.ChatSessionSourceInternbot:
+		b.WriteString(", Zalo cá nhân (nhân viên trả lời; bot chỉ soạn nháp riêng cho nhân viên, nháp không có trong đoạn chat)")
 	}
 	b.WriteString("\n\nHỒ SƠ HIỆN TẠI:\n")
 	if strings.TrimSpace(currentProfile) == "" || currentProfile == "null" {
@@ -563,7 +627,7 @@ func upsertProfile(ctx context.Context, sess models.ChatSession, existing models
 	if hasProfile && existing.CustomerName != "" && row.CustomerName == "" {
 		row.CustomerName = existing.CustomerName
 	}
-	if hasProfile && existing.CustomerCode != "" && row.CustomerCode == "" {
+	if hasProfile && !IsPersonal(sess) && existing.CustomerCode != "" && row.CustomerCode == "" {
 		row.CustomerCode = existing.CustomerCode
 	}
 	return db.DB.WithContext(ctx).Clauses(clause.OnConflict{
@@ -593,7 +657,9 @@ func sessionAlertIssues(r SummaryResult, handled map[int]bool) []engine.SessionI
 
 func (s *Service) alertIssues(ctx context.Context, sess models.ChatSession, r SummaryResult, handled map[int]bool) {
 	serious := sessionAlertIssues(r, handled)
-	if len(serious) == 0 {
+	if len(serious) == 0 || IsPersonal(sess) {
+		// Session alerts go out through the Zalo OA; personal Zalo chats
+		// keep their issues in the summary and the cases.
 		return
 	}
 	var ch models.Channel
@@ -734,26 +800,45 @@ func (s *Service) ApplyVectorRetention(ctx context.Context) {
 // customerCode is the chat's mã KH: a group chat with no memory of its own
 // inherits the profile and last summary of earlier groups of the same mã KH.
 func PromptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string) string {
+	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, false)
+}
+
+// PersonalPromptContext reads customer memory under this chat's current code.
+func PersonalPromptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string) string {
+	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, true)
+}
+
+func promptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, personal bool) string {
 	if db.DB == nil || subjectID == "" {
 		return ""
 	}
 	var p models.ChatCustomerProfile
-	hasCard := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ?",
-		tenantID, channelID, subjectType, subjectID).First(&p).Error == nil && strings.TrimSpace(p.Card) != ""
 	since := time.Now().AddDate(0, 0, -promptContextMaxDays)
+	profileQuery := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ?",
+		tenantID, channelID, subjectType, subjectID)
+	lastQuery := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ? AND status = 'summarized' AND summarized_at > ?",
+		tenantID, channelID, subjectType, subjectID, since)
+	if personal {
+		profileQuery = profileQuery.Where("BINARY COALESCE(customer_code, '') = BINARY ?", customerCode)
+		lastQuery = lastQuery.Where("BINARY COALESCE(customer_code, '') = BINARY ? AND agent_type = 'public' AND source IN ?",
+			customerCode, []string{models.ChatSessionSourcePersonalZalo, models.ChatSessionSourceInternbot})
+	}
+	hasCard := profileQuery.First(&p).Error == nil && strings.TrimSpace(p.Card) != ""
 	var last models.ChatSession
-	hasLast := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ? AND status = 'summarized' AND summarized_at > ?",
-		tenantID, channelID, subjectType, subjectID, since).
-		Order("last_activity_at DESC").First(&last).Error == nil
+	hasLast := lastQuery.Order("last_activity_at DESC").First(&last).Error == nil
 	if !hasCard && !hasLast && inheritsByCustomerCode(subjectType, customerCode) {
 		// Nothing known about this Zalo group yet: fall back to what earlier
 		// groups of the same mã KH taught (e.g. after a group was recreated).
-		if seed, ok := profileByCustomerCode(ctx, tenantID, subjectType, customerCode, channelID, subjectID); ok && strings.TrimSpace(seed.Card) != "" {
+		if seed, ok := profileByCustomerCode(ctx, tenantID, subjectType, customerCode, channelID, subjectID); ok &&
+			(!personal || seed.CustomerCode == customerCode) && strings.TrimSpace(seed.Card) != "" {
 			p, hasCard = seed, true
 		}
-		hasLast = db.DB.WithContext(ctx).Where("tenant_id = ? AND subject_type = ? AND customer_code = ? AND status = 'summarized' AND summarized_at > ?",
-			tenantID, subjectType, strings.TrimSpace(customerCode), since).
-			Order("last_activity_at DESC").First(&last).Error == nil
+		fallback := db.DB.WithContext(ctx).Where("tenant_id = ? AND subject_type = ? AND customer_code = ? AND status = 'summarized' AND summarized_at > ?",
+			tenantID, subjectType, strings.TrimSpace(customerCode), since)
+		if personal {
+			fallback = fallback.Where("BINARY customer_code = BINARY ? AND agent_type <> 'private'", customerCode)
+		}
+		hasLast = fallback.Order("last_activity_at DESC").First(&last).Error == nil
 	}
 	if !hasCard && !hasLast {
 		return ""
