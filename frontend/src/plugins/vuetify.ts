@@ -41,6 +41,19 @@ export default createVuetify({
     VBtn: {
       rounded: 'lg',
     },
+    VBtnGroup: {
+      rounded: 'lg',
+      VBtn: {
+        // Override global VBtn rounded:'lg' so grouped buttons square inner corners cleanly.
+        rounded: null,
+      },
+    },
+    VBtnToggle: {
+      rounded: 'lg',
+      VBtn: {
+        rounded: null,
+      },
+    },
     VTextField: {
       variant: 'outlined',
       density: 'comfortable',
