@@ -124,7 +124,7 @@
         </p>
         <v-table density="compact" class="rec-table">
           <thead>
-            <tr><th>Khách</th><th>Dòng sản phẩm</th><th class="text-right">Bao lâu nhập 1 lần</th><th class="text-right">Số lần đã nhập</th><th class="text-right">SL mỗi lần</th><th>Lần cuối</th><th>Nên nhập lại từ</th><th>Trạng thái</th></tr>
+            <tr><th>Khách</th><th>Dòng sản phẩm</th><th class="text-right">Bao lâu nhập 1 lần</th><th class="text-right">Số lần đã nhập</th><th class="text-right">SL trung bình/ngày nhập</th><th>Lần cuối</th><th>Nên nhập lại từ</th><th>Trạng thái</th></tr>
           </thead>
           <tbody>
             <tr v-if="cyclesLoading"><td colspan="8" class="text-grey">Đang tải...</td></tr>
@@ -135,7 +135,7 @@
               <td>{{ r.line }}</td>
               <td class="text-right">{{ r.interval_days }} ngày<span v-if="r.variation > 0.5" class="text-caption text-grey" title="Các lần nhập không đều"> ~</span></td>
               <td class="text-right">{{ r.orders }}</td>
-              <td class="text-right">{{ r.avg_qty }}</td>
+              <td class="text-right" :title="num(r.avg_qty)">{{ num(r.avg_qty, 0) }}</td>
               <td>{{ formatDate(r.last_order_at) }}</td>
               <td>{{ formatDate(r.next_due_at) }}</td>
               <td><v-chip size="x-small" :color="cycleColor(r.status)" variant="tonal">{{ cycleName(r.status) }}</v-chip></td>
@@ -156,7 +156,7 @@
         </p>
         <v-table density="compact" class="rec-table">
           <thead>
-            <tr><th>Khi khách nhập (A)</th><th>Thường nhập kèm (B)</th><th class="text-right">Tỉ lệ nhập kèm</th><th class="text-right">Gấp mấy lần bình thường</th><th class="text-right">Số lần nhập chung</th><th class="text-right">Số lần nhập A</th><th class="text-right">SL B mỗi lần</th></tr>
+            <tr><th>Khi khách nhập (A)</th><th>Thường nhập kèm (B)</th><th class="text-right">Tỉ lệ nhập kèm</th><th class="text-right">Gấp mấy lần bình thường</th><th class="text-right">Số lần nhập chung</th><th class="text-right">Số lần nhập A</th><th class="text-right">SL B trung bình/lần mua kèm</th></tr>
           </thead>
           <tbody>
             <tr v-if="cobuyLoading"><td colspan="7" class="text-grey">Đang tải...</td></tr>
@@ -165,7 +165,7 @@
             <tr v-for="r in cobuyRules" v-else :key="r.line_a + '→' + r.line_b">
               <td>{{ r.line_a }}</td><td>{{ r.line_b }}</td>
               <td class="text-right">{{ pct(r.confidence) }}</td><td class="text-right">{{ r.lift }}×</td>
-              <td class="text-right">{{ r.pair_baskets }}</td><td class="text-right">{{ r.a_baskets }}</td><td class="text-right">{{ r.avg_qty_b }}</td>
+              <td class="text-right">{{ r.pair_baskets }}</td><td class="text-right">{{ r.a_baskets }}</td><td class="text-right" :title="num(r.avg_qty_b)">{{ num(r.avg_qty_b, 0) }}</td>
             </tr>
           </tbody>
         </v-table>
@@ -304,7 +304,8 @@ const historyText = computed(() => {
   return historyMonths.value ? `${historyMonths.value} tháng gần nhất` : '—'
 })
 
-const num = (v: any) => (typeof v === 'number' ? v.toLocaleString('vi-VN') : '—')
+const num = (v: any, maximumFractionDigits = 3) =>
+  (typeof v === 'number' ? v.toLocaleString('vi-VN', { maximumFractionDigits }) : '—')
 const tiles = computed(() => [
   { label: 'Khách cần nhắc nhập', value: num(counts.value.due_customers), icon: 'mdi-account-clock', color: 'warning', hint: `${num(counts.value.due_cycles)} dòng sắp đến hạn hoặc quá hạn` },
   { label: 'Chu kỳ nhập đã tính', value: num(counts.value.cycles), icon: 'mdi-calendar-refresh', color: 'primary', hint: `Từ ${num(counts.value.customers)} khách có lịch sử nhập` },

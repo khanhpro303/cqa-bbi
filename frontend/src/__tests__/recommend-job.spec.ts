@@ -241,6 +241,41 @@ describe('Recommendations page and RecommendationJob detail separation', () => {
     expect(wrapper.text()).toContain('Lịch sử bán hàng của mã other')
   })
 
+  it('rounds average quantities in both tabs and shows Vietnamese decimals on hover', async () => {
+    const defaultGet = mocks.get.getMockImplementation()!
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/recommendations/cycles')) {
+        return { data: { cycles: [{
+          customer_code: 'S084', line: 'LS2 OF603 Carbon', orders: 11, interval_days: 39.3,
+          avg_qty: 1.727, last_order_at: '2026-09-01', next_due_at: '2026-10-11', status: 'overdue',
+        }], counts: {}, limit: 200 } }
+      }
+      if (url.endsWith('/recommendations/cobuy')) {
+        return { data: { rules: [{
+          line_a: 'LS2 OF603 Carbon', line_b: 'Kính LS2', confidence: 0.7, lift: 1.5,
+          pair_baskets: 7, a_baskets: 10, avg_qty_b: 1234.567,
+        }] } }
+      }
+      return defaultGet(url)
+    })
+
+    const wrapper = mountView(RecommendationJob, { job: { id: 'rec-job-1' }, tenantId: 'tenant-a' })
+    await flushPromises()
+
+    expect(wrapper.get('thead').text()).toContain('SL trung bình/ngày nhập')
+    const cycleQuantity = wrapper.get('tbody td:nth-child(5)')
+    expect(cycleQuantity.text()).toBe('2')
+    expect(cycleQuantity.attributes('title')).toBe('1,727')
+
+    await wrapper.get('button[value="cobuy"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('thead').text()).toContain('SL B trung bình/lần mua kèm')
+    const cobuyQuantity = wrapper.get('tbody td:nth-child(7)')
+    expect(cobuyQuantity.text()).toBe('1.235')
+    expect(cobuyQuantity.attributes('title')).toBe('1.234,567')
+  })
+
   it('disables sales tenant editing for non-owner roles in RecommendationJob', async () => {
     mocks.auth.tenantPerms.role = 'admin'
     const job = {
