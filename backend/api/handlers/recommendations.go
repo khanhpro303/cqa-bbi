@@ -74,7 +74,7 @@ func SaveRecommendSalesSource(c *gin.Context) {
 // SaveRecommendSettings validates and stores the settings.
 func SaveRecommendSettings(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
-	var s recommend.Settings
+	s := recommend.LoadSettings(tenantID)
 	if err := c.ShouldBindJSON(&s); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_body"})
 		return
@@ -184,7 +184,7 @@ func TestRecommendations(c *gin.Context) {
 	defer cancel()
 	body, err := runRecommendation(ctx, recommendInput{
 		TenantID: tenantID, Codes: codes, Products: req.Products, Goal: req.Goal, Limit: req.Limit,
-		Stock: liveStock(tenantID, cfg), ShowStock: true, Debug: true,
+		Stock: liveStock(tenantID, cfg), ShowStock: true, UseSalesStats: true, Debug: true,
 	})
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "recommend_failed", "message": err.Error()})

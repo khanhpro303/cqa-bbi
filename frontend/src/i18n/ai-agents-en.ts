@@ -128,7 +128,7 @@ export default {
   ag_tool_help_draft_order_cancel: 'The bot cancels an existing order once the person chatting confirms. The order is not deleted; its status changes to cancelled.',
   ag_tool_help_search_knowledge: 'The bot reads the documents you added under Chatbot documents (policies, guides, FAQs) and answers according to them.',
   ag_tool_help_complaint_record: 'When a customer reports a problem or complains, the bot records it as a complaint case and tells staff. If the customer brings up the same issue again, the bot adds it to the existing case instead of opening a new one.',
-  ag_tool_help_recommend_products: 'The bot suggests products for the customer: lines due for reorder, items often bought together, a better model, a new line in a group they buy, or a similar one when out of stock. With a suggested quantity and reason.',
+  ag_tool_help_recommend_products: 'Suggests products from purchase history and the cart: items due for reorder, bought together, upgrades, new lines, or similar models. Includes reasons and suggested quantities when available.',
   ag_tool_help_customer_purchase_history: 'The bot looks up which products and product groups the customer bought and when they last ordered, to answer questions like "what did I get last time".',
   ag_section_runtime: 'Runs on',
   ag_field_runtime: 'Runtime',

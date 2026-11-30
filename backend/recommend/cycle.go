@@ -59,14 +59,14 @@ func cyclesOf(stats map[string]*LineStat, s Settings, now time.Time) []Cycle {
 		if n < s.CycleMinOrders || n < 2 {
 			continue
 		}
-		first, last := dayNumber(st.Orders[0].Day), dayNumber(st.Orders[n-1].Day)
+		first, last := st.Orders[0].N, st.Orders[n-1].N
 		interval := float64(last-first) / float64(n-1)
 		if interval <= 0 {
 			continue
 		}
 		var sq float64
 		for i := 1; i < n; i++ {
-			g := float64(dayNumber(st.Orders[i].Day)-dayNumber(st.Orders[i-1].Day)) - interval
+			g := float64(st.Orders[i].N-st.Orders[i-1].N) - interval
 			sq += g * g
 		}
 		var qty float64

@@ -372,8 +372,7 @@ func TestRefreshCyclesAndCobuyMySQL(t *testing.T) {
 	if st.Baskets != 13 || st.CobuyRules != 2 || st.Cycles != 6 {
 		t.Fatalf("status = %+v", st)
 	}
-	first, _ := LoadActiveRun(ctx, db.DB, tenant)
-	assoc, err := LoadAssoc(ctx, db.DB, tenant, first.RunID)
+	assoc, err := LoadAssoc(ctx, db.DB, tenant)
 	if err != nil || assoc == nil {
 		t.Fatalf("assoc %v err %v", assoc, err)
 	}
@@ -407,7 +406,7 @@ func TestRefreshCyclesAndCobuyMySQL(t *testing.T) {
 		t.Errorf("stored rules after reruns = %d, want 2 runs × 2", n)
 	}
 	active, _ := LoadActiveRun(ctx, db.DB, tenant)
-	again, _ := LoadAssoc(ctx, db.DB, tenant, active.RunID)
+	again, _ := LoadAssoc(ctx, db.DB, tenant)
 	if again == nil || again.RunID != active.RunID || again.RunID == assoc.RunID {
 		t.Errorf("assoc cache run %v, active %s", again, active.RunID)
 	}
@@ -416,11 +415,10 @@ func TestRefreshCyclesAndCobuyMySQL(t *testing.T) {
 	if err := SaveSalesTenant(tenant, "", []string{"bbi"}); err != nil {
 		t.Fatal(err)
 	}
-	if snap, _ := LoadCustomerSnapshot(ctx, db.DB, tenant, []string{"KH1"}); snap.RunID != "" || len(snap.Purchases) != 0 {
-		t.Errorf("snapshot after unlink = %+v", snap)
+	if _, purchases, run, _ := LoadCustomerData(ctx, db.DB, tenant, []string{"KH1"}); run != "" || len(purchases) != 0 {
+		t.Errorf("customer data after unlink: run %q, %d purchases", run, len(purchases))
 	}
-	// The purged run's rules are gone: nothing to serve.
-	if a, _ := LoadAssoc(ctx, db.DB, tenant, assoc.RunID); a != nil {
-		t.Errorf("assoc of a purged run = %+v", a)
+	if a, _ := LoadAssoc(ctx, db.DB, tenant); a != nil {
+		t.Errorf("assoc after unlink = %+v", a)
 	}
 }

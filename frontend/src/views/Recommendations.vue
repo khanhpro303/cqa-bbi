@@ -186,6 +186,7 @@
         </thead>
         <tbody>
           <tr v-if="cyclesLoading"><td colspan="8" class="text-grey">Đang tải...</td></tr>
+          <tr v-else-if="cyclesError"><td colspan="8" class="text-error">{{ cyclesError }}</td></tr>
           <tr v-else-if="!cycles.length"><td colspan="8" class="text-grey">Không có dòng nào.</td></tr>
           <tr v-for="r in cycles" v-else :key="r.customer_code + r.line">
             <td>{{ r.customer_code }}<div v-if="r.name" class="text-caption text-grey">{{ r.name }}</div></td>
@@ -216,6 +217,7 @@
         </thead>
         <tbody>
           <tr v-if="cobuyLoading"><td colspan="7" class="text-grey">Đang tải...</td></tr>
+          <tr v-else-if="cobuyError"><td colspan="7" class="text-error">{{ cobuyError }}</td></tr>
           <tr v-else-if="!cobuyRules.length"><td colspan="7" class="text-grey">Chưa có luật nào (cần chạy làm mới, hoặc nới ngưỡng ở Thông số).</td></tr>
           <tr v-for="r in cobuyRules" v-else :key="r.line_a + '→' + r.line_b">
             <td>{{ r.line_a }}</td><td>{{ r.line_b }}</td>
@@ -261,7 +263,6 @@
             {{ result.debug?.candidates }} ứng viên · loại bỏ: {{ droppedText(result.debug?.dropped) }}
             <span v-if="!result.debug?.stock_checked" class="text-warning"> · chưa kiểm tra được tồn kho</span>
             <span v-if="!result.debug?.cobuy_loaded" class="text-warning"> · chưa có ma trận mua kèm</span>
-            <span v-if="result.vector_note" class="text-warning"> · {{ result.vector_note }}</span>
           </div>
           <v-alert v-if="result.unresolved_products?.length" type="warning" variant="tonal" density="compact" class="mt-2">
             Không nhận ra: {{ result.unresolved_products.join(', ') }}
@@ -453,6 +454,7 @@ const cycleLimit = ref(200)
 const cycleStatus = ref('due')
 const cycleQuery = ref('')
 const cyclesLoading = ref(false)
+const cyclesError = ref('')
 const cycleFilters = computed(() => [
   { title: 'Cần nhắc', value: 'due', count: (cycleCounts.value.due_soon || 0) + (cycleCounts.value.overdue || 0) },
   { title: 'Quá hạn', value: 'overdue', count: cycleCounts.value.overdue || 0 },
@@ -470,6 +472,7 @@ const cobuySorts = [
   { title: 'Lift cao nhất', value: 'lift' },
 ]
 const cobuyLoading = ref(false)
+const cobuyError = ref('')
 
 const test = ref<{ customer: string | null; products: string[]; goal: string }>({ customer: null, products: [], goal: 'all' })
 const customers = ref<any[]>([])
@@ -518,43 +521,48 @@ function droppedText(d: Record<string, number> | undefined) {
 }
 
 let cycleTimer: ReturnType<typeof setTimeout> | undefined
-// Request counters: only the latest answer may fill a table.
-let cycleSeq = 0
-let cobuySeq = 0
+let cycleRequest = 0
 async function loadCycles() {
-  const seq = ++cycleSeq
+  const request = ++cycleRequest
   cyclesLoading.value = true
+  cyclesError.value = ''
   try {
     const { data } = await api.get(`${base.value}/cycles`, { params: { status: cycleStatus.value, q: cycleQuery.value || '' } })
-    if (unmounted || seq !== cycleSeq) return
+    if (unmounted || request !== cycleRequest) return
     cycles.value = data.cycles || []
     cycleCounts.value = data.counts || {}
     cycleLimit.value = data.limit || 200
-  } catch {
-    if (seq === cycleSeq) cycles.value = []
+  } catch (error) {
+    if (!unmounted && request === cycleRequest) cyclesError.value = errText(error)
   } finally {
-    if (seq === cycleSeq) cyclesLoading.value = false
+    if (!unmounted && request === cycleRequest) cyclesLoading.value = false
   }
 }
 let cobuyTimer: ReturnType<typeof setTimeout> | undefined
+let cobuyRequest = 0
 async function loadCobuy() {
-  const seq = ++cobuySeq
+  const request = ++cobuyRequest
   cobuyLoading.value = true
+  cobuyError.value = ''
   try {
     const { data } = await api.get(`${base.value}/cobuy`, { params: { q: cobuyQuery.value || '', sort: cobuySort.value } })
-    if (unmounted || seq !== cobuySeq) return
+    if (unmounted || request !== cobuyRequest) return
     cobuyRules.value = data.rules || []
-  } catch {
-    if (seq === cobuySeq) cobuyRules.value = []
+  } catch (error) {
+    if (!unmounted && request === cobuyRequest) cobuyError.value = errText(error)
   } finally {
-    if (seq === cobuySeq) cobuyLoading.value = false
+    if (!unmounted && request === cobuyRequest) cobuyLoading.value = false
   }
 }
 watch([cycleStatus, cycleQuery], () => {
+  cycleRequest++
+  cyclesLoading.value = true
   clearTimeout(cycleTimer)
   cycleTimer = setTimeout(loadCycles, 300)
 })
 watch([cobuyQuery, cobuySort], () => {
+  cobuyRequest++
+  cobuyLoading.value = true
   clearTimeout(cobuyTimer)
   cobuyTimer = setTimeout(loadCobuy, 300)
 })

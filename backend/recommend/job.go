@@ -297,9 +297,6 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 		}
 	}
 	st.Cycles, st.CobuyRules, st.Baskets, st.SkippedBaskets = len(built.Cycles), len(built.Cobuy), built.Baskets, built.SkippedBaskets
-	if built.ApproximatePairs {
-		st.Warnings = append(st.Warnings, "Quá nhiều cặp sản phẩm khác nhau: ma trận mua kèm bỏ bớt các cặp hiếm (luật phổ biến vẫn đúng). Có thể tăng số giỏ chung tối thiểu hoặc giảm số tháng.")
-	}
 	if built.SkippedBaskets > 0 {
 		st.Warnings = append(st.Warnings, fmt.Sprintf("Bỏ qua %d ngày nhập có hơn %d dòng khi tính ma trận mua kèm (đơn gom hàng).", built.SkippedBaskets, s.CobuyMaxBasketLines))
 	}

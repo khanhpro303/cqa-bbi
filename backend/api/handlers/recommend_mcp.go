@@ -134,9 +134,11 @@ func handleRecommendTool(ctx context.Context, tenantID, agentType, permissionTok
 	if name == agents.ToolPurchaseHistory {
 		body, err = runPurchaseHistory(ctx, tenantID, codes, args.Months, agentType == "private", recommendAllowed(permissions))
 	} else {
+		ordersAllowed, _, _ := permissions.IsResourceAllowed("orders")
 		in := recommendInput{
 			TenantID: tenantID, Codes: codes, Products: args.Products, Goal: args.Goal, Limit: args.Limit,
-			CartSKUs: openCartSKUs(ctx, permissions), Allowed: recommendAllowed(permissions), Stock: liveStock(tenantID, cfg),
+			UseSalesStats: ordersAllowed,
+			CartSKUs:      openCartSKUs(ctx, permissions), Allowed: recommendAllowed(permissions), Stock: liveStock(tenantID, cfg),
 			ShowStock: !hideStockQuantity(permissions) && inventoryAllowed, HideStock: !inventoryAllowed, StockVisible: stockVisible,
 		}
 		body, err = runRecommendation(ctx, in)
@@ -249,6 +251,8 @@ type recommendInput struct {
 	Allowed   func(recommend.Variant) bool
 	Stock     func(ctx context.Context) map[string]float64
 	ShowStock bool
+	// UseSalesStats allows tenant purchase aggregates for this caller.
+	UseSalesStats bool
 	// HideStock skips inventory lookup and stock-based filtering.
 	HideStock bool
 	// StockVisible limits stock flags to variants in the caller's
@@ -300,22 +304,29 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 		}
 		add(k)
 	}
-	snap, err := recommend.LoadCustomerSnapshot(ctx, db.DB, in.TenantID, in.Codes)
+	profiles, purchases, historyRunID, err := recommend.LoadCustomerData(ctx, db.DB, in.TenantID, in.Codes)
 	if err != nil {
 		return nil, errors.New("Chưa thể đọc lịch sử mua hàng. Vui lòng thử lại sau.")
 	}
-	profiles, purchases := snap.Profiles, snap.Purchases
 	var stock map[string]float64
 	if !in.HideStock && in.Stock != nil {
 		stock = in.Stock(ctx)
 	}
-	// The basket rules of the run the history came from, not of a run
-	// published since.
-	assoc, err := recommend.LoadAssoc(ctx, db.DB, in.TenantID, snap.RunID)
-	if err != nil {
-		// Bought-together rules are optional: go on without them.
-		log.Printf("[recommend] load co-occurrence tenant=%s: %v", in.TenantID, err)
-		assoc = nil
+	var assoc *recommend.Assoc
+	if in.UseSalesStats {
+		assoc, err = recommend.LoadAssoc(ctx, db.DB, in.TenantID)
+		if err != nil {
+			// Bought-together rules are optional.
+			log.Printf("[recommend] load co-occurrence tenant=%s: %v", in.TenantID, err)
+		}
+		// A refresh or source change during the request may have published
+		// new rules. Use only the rules from the customer's snapshot.
+		if assoc != nil && len(in.Codes) > 0 && assoc.RunID != historyRunID {
+			assoc = nil
+		}
+	}
+	if catalog.VectorLines() == 0 && len(purchases) == 0 && (assoc == nil || len(assoc.Pairs) == 0 || len(basket) == 0) {
+		return nil, errors.New("Gợi ý sản phẩm chưa sẵn sàng: cần làm mới dữ liệu gợi ý sản phẩm.")
 	}
 	req := recommend.Request{
 		Catalog: catalog, Settings: s, Purchases: purchases, Basket: basket, Assoc: assoc,
@@ -370,9 +381,6 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 	if len(unresolved) > 0 {
 		body["unresolved_products"] = unresolved
 	}
-	if catalog.VectorLines() == 0 {
-		body["vector_note"] = "Chưa có vector sản phẩm: chỉ có nhắc nhập lại và mua kèm, chưa có gợi ý tương tự hay upsell."
-	}
 	if !res.StockChecked && !in.HideStock {
 		body["stock_note"] = "Chưa kiểm tra được tồn kho lúc này: xác nhận còn hàng trước khi chốt."
 	}
@@ -387,8 +395,8 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 	return body, nil
 }
 
-// allowed is the caller's product scope for the repurchase cycles (nil =
-// all).
+// allowed is the caller's product scope (nil = all): purchases of products
+// outside it, or no longer in the catalog to check, are left out.
 func runPurchaseHistory(ctx context.Context, tenantID string, codes []string, months int, withAmounts bool, allowed func(recommend.Variant) bool) (gin.H, error) {
 	if len(codes) == 0 {
 		return gin.H{"status": "no_customer", "message": "Chưa xác định được khách hàng. Nhân viên cần truyền customer_code; khách cần xác thực tài khoản có mã khách hàng."}, nil
@@ -402,19 +410,22 @@ func runPurchaseHistory(ctx context.Context, tenantID string, codes []string, mo
 	if err != nil {
 		return nil, errors.New("Chưa thể đọc danh mục sản phẩm. Vui lòng thử lại sau.")
 	}
-	profiles, purchases, err := recommend.LoadCustomerData(ctx, db.DB, tenantID, codes)
+	profiles, purchases, _, err := recommend.LoadCustomerData(ctx, db.DB, tenantID, codes)
 	if err != nil {
 		return nil, errors.New("Chưa thể đọc lịch sử mua hàng. Vui lòng thử lại sau.")
 	}
 	now := time.Now()
+	cutoff := now.AddDate(0, -months, 0)
+	purchases = slices.DeleteFunc(purchases, func(p models.CustomerPurchase) bool {
+		return p.OrderDate.Before(cutoff) || (allowed != nil && catalog.LineOfSKUFor(p.SKU, allowed) == "")
+	})
 	sum := recommend.Summarize(codes, purchases, catalog, months, historyTopN, historyRecentOrders, withAmounts, now)
 	if sum.Orders == 0 {
 		return gin.H{"status": "success", "message": "Không có đơn nhập hàng nào trong khoảng thời gian này.", "history": sum}, nil
 	}
 	body := gin.H{"status": "success", "history": sum}
-	// Layer 1.2: the lines the customer buys on a cycle, most due first,
-	// over the asked months and within the caller's product scope.
-	cycles := recommend.CustomerCycles(purchases, catalog, allowed, now.AddDate(0, -months, 0), s, now)
+	// Layer 1.2: the lines the customer buys on a cycle, most due first.
+	cycles := recommend.CustomerCycles(purchases, catalog, allowed, time.Time{}, s, now)
 	if len(cycles) > historyTopN {
 		cycles = cycles[:historyTopN]
 	}
@@ -423,7 +434,12 @@ func runPurchaseHistory(ctx context.Context, tenantID string, codes []string, mo
 	}
 	// The RFM segment is an internal label: staff only.
 	if p := recommend.MergeProfiles(profiles, 0); withAmounts && p != nil && p.RFM != "" {
-		body["customer_segment"] = gin.H{"segment": p.RFMSegment, "rfm": p.RFM, "days_since_last_order": p.RecencyDays, "order_days_12m": p.Frequency, "sales_12m": p.Monetary}
+		seg := gin.H{"segment": p.RFMSegment, "rfm": p.RFM, "days_since_last_order": p.RecencyDays, "order_days_12m": p.Frequency}
+		if allowed == nil {
+			// The total covers every product: not for a narrowed scope.
+			seg["sales_12m"] = p.Monetary
+		}
+		body["customer_segment"] = seg
 	}
 	return body, nil
 }

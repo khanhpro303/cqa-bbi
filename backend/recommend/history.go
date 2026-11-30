@@ -503,6 +503,8 @@ type LineStat struct {
 // DayQty is a line's net quantity on one order day (Vietnam calendar).
 type DayQty struct {
 	Day string
+	// N numbers the day (days since 1970), for gaps without re-parsing.
+	N   int
 	At  time.Time
 	Qty float64
 }
@@ -547,7 +549,7 @@ func lineStats(purchases []models.CustomerPurchase, lineOf func(sku string) stri
 			s.Last = d
 		}
 		s.Weight += decayWeight(lambda, now, d, q)
-		s.Orders = append(s.Orders, DayQty{Day: k.day, At: d, Qty: q})
+		s.Orders = append(s.Orders, DayQty{Day: k.day, N: dayNumber(k.day), At: d, Qty: q})
 	}
 	for line, s := range out {
 		s.Amount = amount[line]

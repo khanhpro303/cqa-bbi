@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/recommend"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -25,7 +27,12 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	if err != nil {
 		t.Fatal("connect to test MySQL")
 	}
-	if err := database.AutoMigrate(&models.AppSetting{}, &models.CustomerRepurchase{}, &models.RecCobuy{}, &models.CachedCustomer{}, &models.CustomerTasteProfile{}); err != nil {
+	tables := []any{
+		&models.AppSetting{}, &models.CustomerRepurchase{}, &models.RecCobuy{}, &models.RecLineStat{},
+		&models.CachedCustomer{}, &models.CachedProduct{}, &models.RecSKUVector{},
+		&models.CustomerPurchase{}, &models.CustomerTasteProfile{},
+	}
+	if err := database.AutoMigrate(tables...); err != nil {
 		t.Fatal(err)
 	}
 	previousDB := db.DB
@@ -33,7 +40,8 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	tenant := pkg.NewUUID()
 	t.Cleanup(func() {
 		db.DB = previousDB
-		for _, m := range []any{&models.AppSetting{}, &models.CustomerRepurchase{}, &models.RecCobuy{}, &models.CustomerTasteProfile{}} {
+		recommend.InvalidateCatalog(tenant)
+		for _, m := range tables {
 			database.Where("tenant_id = ?", tenant).Delete(m)
 		}
 		if sqlDB, err := database.DB(); err == nil {
@@ -97,9 +105,67 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	if cs, _ := body["customers"].([]any); code != 200 || len(cs) != 1 || cs[0].(map[string]any)["rfm_segment"] != "Khách VIP" || cs[0].(map[string]any)["lines"] != float64(2) {
 		t.Errorf("customers %d %v", code, body)
 	}
+	database.Where("tenant_id = ?", tenant).Delete(&models.CustomerTasteProfile{})
 	code, body = call(ListCobuyRules, "/cobuy?q=fullface")
 	got, _ := body["rules"].([]any)
 	if code != 200 || len(got) != 1 || got[0].(map[string]any)["line_b"] != "Half E" {
 		t.Errorf("rules %d %v", code, body)
+	}
+
+	ctx := context.Background()
+	products := []models.CachedProduct{
+		{ID: pkg.NewUUID(), TenantID: tenant, MA: "A1", MA_CHA: "PA", TEN_DONG_BO_WEB: "Fullface A", DON_GIA_BAN: 1_000_000},
+		{ID: pkg.NewUUID(), TenantID: tenant, MA: "E1", MA_CHA: "PE", TEN_DONG_BO_WEB: "Half E", DON_GIA_BAN: 500_000},
+	}
+	if err := database.Create(&products).Error; err != nil {
+		t.Fatal(err)
+	}
+	in := recommendInput{TenantID: tenant, Products: []string{"A1"}, Goal: recommend.GoalCobuy, UseSalesStats: true}
+	result, err := runRecommendation(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if items := result["cobuy"].([]recommend.Item); len(items) != 1 || items[0].Line != "Half E" {
+		t.Fatalf("bought-together rules should work without vectors: %+v", items)
+	}
+	in.UseSalesStats = false
+	if _, err := runRecommendation(ctx, in); err == nil {
+		t.Fatal("product-only recommendation must not use sales rules as a fallback")
+	}
+
+	var purchases []models.CustomerPurchase
+	for _, days := range []int{45, 75, 105} {
+		purchases = append(purchases, models.CustomerPurchase{TenantID: tenant, RunID: "run-new", CustomerCode: "KH1", SKU: "A1",
+			OrderDate: now.AddDate(0, 0, -days), Quantity: 3, SyncedAt: now})
+	}
+	purchases = append(purchases, models.CustomerPurchase{TenantID: tenant, RunID: "run-new", CustomerCode: "KH1", SKU: "E1",
+		OrderDate: now.AddDate(0, 0, -4), Quantity: 3, SyncedAt: now})
+	if err := database.Create(&purchases).Error; err != nil {
+		t.Fatal(err)
+	}
+	history, err := runPurchaseHistory(ctx, tenant, []string{"KH1"}, 1, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if history["repurchase_cycles"] != nil {
+		t.Fatalf("one-month history included an older cycle: %+v", history["repurchase_cycles"])
+	}
+	history, err = runPurchaseHistory(ctx, tenant, []string{"KH1"}, 6, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cycles, _ := history["repurchase_cycles"].([]recommend.Cycle)
+	if len(cycles) != 1 || cycles[0].Line != "Fullface A" {
+		t.Fatalf("six-month history should include Fullface A's cycle: %+v", cycles)
+	}
+	// Staff whose product scope excludes A1 see neither its orders nor its
+	// cycle.
+	history, err = runPurchaseHistory(ctx, tenant, []string{"KH1"}, 6, true, func(v recommend.Variant) bool { return v.SKU != "A1" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := history["history"].(recommend.HistorySummary)
+	if history["repurchase_cycles"] != nil || len(sum.TopLines) != 1 || sum.TopLines[0].Line != "Half E" {
+		t.Fatalf("scoped history = %+v cycles %+v", sum.TopLines, history["repurchase_cycles"])
 	}
 }

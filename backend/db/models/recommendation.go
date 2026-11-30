@@ -86,8 +86,8 @@ func (CustomerTasteProfile) TableName() string { return "customer_taste_profiles
 // read only for the run in recommend_active_run, like customer_purchases.
 type CustomerRepurchase struct {
 	ID           uint64 `gorm:"primaryKey;autoIncrement" json:"-"`
-	TenantID     string `gorm:"type:char(36);not null;index:idx_crep_run_customer,priority:1;index:idx_crep_run_status,priority:1" json:"-"`
-	RunID        string `gorm:"type:char(36);not null;default:'';index:idx_crep_run_customer,priority:2;index:idx_crep_run_status,priority:2" json:"-"`
+	TenantID     string `gorm:"type:char(36);not null;index:idx_crep_run_customer,priority:1;index:idx_crep_run_status,priority:1;index:idx_crep_run_urgency,priority:1" json:"-"`
+	RunID        string `gorm:"type:char(36);not null;default:'';index:idx_crep_run_customer,priority:2;index:idx_crep_run_status,priority:2;index:idx_crep_run_urgency,priority:2" json:"-"`
 	CustomerCode string `gorm:"type:varchar(100) COLLATE utf8mb4_bin;not null;index:idx_crep_run_customer,priority:3" json:"customer_code"`
 	LineKey      string `gorm:"type:varchar(255);not null" json:"line"`
 	OrderDays    int    `gorm:"not null;default:0" json:"orders"`
@@ -100,7 +100,7 @@ type CustomerRepurchase struct {
 	NextDueAt   time.Time `gorm:"not null" json:"next_due_at"`
 	// Status as of the refresh: not_due, due_soon, overdue or lapsed.
 	Status    string    `gorm:"type:varchar(20);not null;default:'';index:idx_crep_run_status,priority:3" json:"status"`
-	Urgency   float64   `gorm:"type:decimal(6,3);not null;default:0" json:"urgency"`
+	Urgency   float64   `gorm:"type:decimal(6,3);not null;default:0;index:idx_crep_run_urgency,priority:3" json:"urgency"`
 	CreatedAt time.Time `gorm:"not null" json:"-"`
 }
 
@@ -112,11 +112,11 @@ func (CustomerRepurchase) TableName() string { return "customer_repurchase_cycle
 // customer_purchases.
 type RecCobuy struct {
 	ID          uint64    `gorm:"primaryKey;autoIncrement" json:"-"`
-	TenantID    string    `gorm:"type:char(36);not null;index:idx_rcob_run_line,priority:1" json:"-"`
-	RunID       string    `gorm:"type:char(36);not null;default:'';index:idx_rcob_run_line,priority:2" json:"-"`
+	TenantID    string    `gorm:"type:char(36);not null;index:idx_rcob_run_line,priority:1;index:idx_rcob_run_pairs,priority:1" json:"-"`
+	RunID       string    `gorm:"type:char(36);not null;default:'';index:idx_rcob_run_line,priority:2;index:idx_rcob_run_pairs,priority:2" json:"-"`
 	LineA       string    `gorm:"type:varchar(255);not null;index:idx_rcob_run_line,priority:3" json:"line_a"`
 	LineB       string    `gorm:"type:varchar(255);not null" json:"line_b"`
-	PairBaskets int       `gorm:"not null;default:0" json:"pair_baskets"`
+	PairBaskets int       `gorm:"not null;default:0;index:idx_rcob_run_pairs,priority:3" json:"pair_baskets"`
 	ABaskets    int       `gorm:"not null;default:0" json:"a_baskets"`
 	BBaskets    int       `gorm:"not null;default:0" json:"b_baskets"`
 	Confidence  float64   `gorm:"type:decimal(7,4);not null;default:0" json:"confidence"`

@@ -1,6 +1,8 @@
 package recommend
 
 import (
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -215,14 +217,13 @@ func TestCobuyCounterRules(t *testing.T) {
 		}
 		return out
 	}
-	c.add(b("A", "B"))
-	c.add(b("A", "B"))
-	c.add(b("A", "C"))
-	c.add(b("A"))
-	c.add(b("B", "C"))
-	c.add(b("A", "B", "C", "D")) // above 3 lines: skipped
-	if len(c.baskets) != 5 || c.skipped != 1 {
-		t.Fatalf("baskets %d skipped %d", len(c.baskets), c.skipped)
+	for _, items := range [][]basketItem{b("A", "B"), b("A", "B"), b("A", "C"), b("A"), b("B", "C"), b("A", "B", "C", "D")} {
+		if err := c.add(items, cobuyMaxPairs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c.baskets != 5 || c.skipped != 1 {
+		t.Fatalf("baskets %d skipped %d", c.baskets, c.skipped)
 	}
 	s := DefaultSettings()
 	s.CobuyMinSupport, s.CobuyMinLift, s.CobuyMinConfidence = 2, 0, 0
@@ -247,6 +248,48 @@ func TestCobuyCounterRules(t *testing.T) {
 	s.CobuyMinLift = 1.2
 	if rows := c.rows("t", "r", s); len(rows) != 0 {
 		t.Errorf("lift < 1.2 must be filtered: %+v", rows)
+	}
+}
+
+func TestCobuyCounterCapacity(t *testing.T) {
+	c := newCobuyCounter(3)
+	a, b, d := basketItem{line: "A"}, basketItem{line: "B"}, basketItem{line: "D"}
+	for range 2 {
+		if err := c.add([]basketItem{a, b}, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.add([]basketItem{a, d}, 1); !errors.Is(err, errCobuyCapacity) {
+		t.Fatalf("expected capacity error, got %v", err)
+	}
+	if len(c.pairs) != 1 {
+		t.Fatalf("pair cap exceeded: %d", len(c.pairs))
+	}
+}
+
+func TestCobuyCounterKeepsBestRules(t *testing.T) {
+	c := newCobuyCounter(2)
+	for i := cobuyTopPerLine + 1; i >= 0; i-- {
+		items := []basketItem{{line: "A"}, {line: fmt.Sprintf("B%02d", i)}}
+		if err := c.add(items, cobuyMaxPairs); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := DefaultSettings()
+	s.CobuyMinSupport, s.CobuyMinLift, s.CobuyMinConfidence = 1, 0, 0
+	rows := c.rows("tenant", "run", s)
+	var n int
+	for _, row := range rows {
+		if row.LineA != "A" {
+			continue
+		}
+		if want := fmt.Sprintf("B%02d", n); row.LineB != want {
+			t.Fatalf("rule %d: got %s, want %s", n, row.LineB, want)
+		}
+		n++
+	}
+	if n != cobuyTopPerLine {
+		t.Fatalf("got %d rules, want %d", n, cobuyTopPerLine)
 	}
 }
 

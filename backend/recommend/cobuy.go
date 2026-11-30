@@ -3,15 +3,24 @@ package recommend
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"slices"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"golang.org/x/sync/singleflight"
 	"gorm.io/gorm"
 )
 
-// cobuyTopPerLine caps the rules kept for each line A.
-const cobuyTopPerLine = 20
+const (
+	cobuyTopPerLine = 20
+	cobuyMaxPairs   = 1_000_000
+	cobuyMaxUpdates = 50_000_000
+)
+
+var errCobuyCapacity = errors.New("lịch sử vượt giới hạn tính mua kèm; hãy giảm số tháng hoặc kích thước giỏ mua kèm")
 
 // basketItem is one line of a basket (a customer's order day).
 type basketItem struct {
@@ -24,33 +33,21 @@ type pairAgg struct {
 	qLo, qHi float64 // quantities of the lower and higher line id
 }
 
-// basketEntry is a basket line by line id.
-type basketEntry struct {
-	id  int32
-	qty float32
-}
-
-// maxPairEntries bounds the pair map. Past it, pairs seen fewer than a
-// rising floor of times are dropped (lossy counting): rare pairs may be
-// undercounted, frequent ones stay exact enough to rank.
-const maxPairEntries = 2_000_000
-
-// cobuyCounter builds a sparse co-occurrence matrix over baskets (layer
-// 1.3). Baskets are kept compactly so pairs are counted in a second pass
-// only between lines that can reach the minimum support (a pair is never
-// more frequent than either of its lines).
+// cobuyCounter counts lines and line pairs over baskets (layer 1.3): a
+// sparse co-occurrence matrix keyed by line ids.
 type cobuyCounter struct {
-	maxLines    int
-	idx         map[string]int32
-	keys        []string
-	single      []int32
-	baskets     [][]basketEntry
-	skipped     int
-	approximate bool
+	maxLines int
+	idx      map[string]int32
+	keys     []string
+	single   []int32
+	pairs    map[uint64]pairAgg
+	updates  int
+	baskets  int
+	skipped  int
 }
 
 func newCobuyCounter(maxLines int) *cobuyCounter {
-	return &cobuyCounter{maxLines: maxLines, idx: map[string]int32{}}
+	return &cobuyCounter{maxLines: maxLines, idx: map[string]int32{}, pairs: map[uint64]pairAgg{}}
 }
 
 func (c *cobuyCounter) id(line string) int32 {
@@ -64,70 +61,52 @@ func (c *cobuyCounter) id(line string) int32 {
 	return i
 }
 
-// add counts one basket; its lines must be distinct.
-func (c *cobuyCounter) add(items []basketItem) {
+// add counts a basket of distinct lines. On a capacity error the caller
+// must discard the whole counter so that no partial results are published.
+func (c *cobuyCounter) add(items []basketItem, maxPairs int) error {
 	if len(items) == 0 {
-		return
+		return nil
 	}
 	if len(items) > c.maxLines {
 		c.skipped++
-		return
+		return nil
 	}
-	b := make([]basketEntry, len(items))
+	c.updates += len(items) * (len(items) - 1) / 2
+	if c.updates > cobuyMaxUpdates {
+		return errCobuyCapacity
+	}
+	c.baskets++
+	ids := make([]int32, len(items))
 	for i, it := range items {
-		b[i] = basketEntry{id: c.id(it.line), qty: float32(it.qty)}
-		c.single[b[i].id]++
+		ids[i] = c.id(it.line)
+		c.single[ids[i]]++
 	}
-	c.baskets = append(c.baskets, b)
-}
-
-// countPairs counts pairs of lines bought in at least minSupport baskets.
-func (c *cobuyCounter) countPairs(minSupport int) map[uint64]pairAgg {
-	pairs := map[uint64]pairAgg{}
-	var floor int32 = 1
-	ids := make([]basketEntry, 0, c.maxLines)
-	for _, b := range c.baskets {
-		ids = ids[:0]
-		for _, e := range b {
-			if int(c.single[e.id]) >= minSupport {
-				ids = append(ids, e)
+	for i := 0; i < len(ids); i++ {
+		for j := i + 1; j < len(ids); j++ {
+			a, b, qa, qb := ids[i], ids[j], items[i].qty, items[j].qty
+			if a > b {
+				a, b, qa, qb = b, a, qb, qa
 			}
-		}
-		for i := 0; i < len(ids); i++ {
-			for j := i + 1; j < len(ids); j++ {
-				a, bb := ids[i], ids[j]
-				if a.id > bb.id {
-					a, bb = bb, a
-				}
-				k := uint64(a.id)<<32 | uint64(bb.id)
-				p := pairs[k]
-				p.n++
-				p.qLo += float64(a.qty)
-				p.qHi += float64(bb.qty)
-				pairs[k] = p
+			k := uint64(a)<<32 | uint64(b)
+			p, exists := c.pairs[k]
+			if !exists && len(c.pairs) >= maxPairs {
+				return errCobuyCapacity
 			}
-		}
-		if len(pairs) > maxPairEntries {
-			c.approximate = true
-			for k, p := range pairs {
-				if p.n <= floor {
-					delete(pairs, k)
-				}
-			}
-			if len(pairs) > maxPairEntries/2 {
-				floor++
-			}
+			p.n++
+			p.qLo += qa
+			p.qHi += qb
+			c.pairs[k] = p
 		}
 	}
-	return pairs
+	return nil
 }
 
 // rows turns the counts into rules A → B that pass the thresholds, the
 // cobuyTopPerLine most confident per A.
 func (c *cobuyCounter) rows(tenantID, runID string, s Settings) []models.RecCobuy {
 	byA := map[int32][]models.RecCobuy{}
-	n := float64(len(c.baskets))
-	for k, p := range c.countPairs(s.CobuyMinSupport) {
+	n := float64(c.baskets)
+	for k, p := range c.pairs {
 		if int(p.n) < s.CobuyMinSupport {
 			continue
 		}
@@ -142,36 +121,46 @@ func (c *cobuyCounter) rows(tenantID, runID string, s Settings) []models.RecCobu
 			if conf < s.CobuyMinConfidence || lift < s.CobuyMinLift {
 				continue
 			}
-			byA[d.a] = append(byA[d.a], models.RecCobuy{
+			rule := models.RecCobuy{
 				TenantID: tenantID, RunID: runID, LineA: truncate(c.keys[d.a], 255), LineB: truncate(c.keys[d.b], 255),
 				PairBaskets: int(p.n), ABaskets: int(sa), BBaskets: int(sb),
 				Confidence: round4(conf), Lift: round3(lift), AvgQtyB: round3(d.qb / float64(p.n)),
-			})
+			}
+			list := byA[d.a]
+			i := sort.Search(len(list), func(i int) bool { return betterCobuy(rule, list[i]) })
+			if i == cobuyTopPerLine {
+				continue
+			}
+			if len(list) == cobuyTopPerLine {
+				copy(list[i+1:], list[i:len(list)-1])
+				list[i] = rule
+			} else {
+				list = slices.Insert(list, i, rule)
+			}
+			byA[d.a] = list
 		}
 	}
 	var out []models.RecCobuy
 	for _, list := range byA {
-		sort.Slice(list, func(i, j int) bool {
-			if list[i].Confidence != list[j].Confidence {
-				return list[i].Confidence > list[j].Confidence
-			}
-			if list[i].Lift != list[j].Lift {
-				return list[i].Lift > list[j].Lift
-			}
-			return list[i].LineB < list[j].LineB
-		})
-		if len(list) > cobuyTopPerLine {
-			list = list[:cobuyTopPerLine]
-		}
 		out = append(out, list...)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].LineA != out[j].LineA {
 			return out[i].LineA < out[j].LineA
 		}
-		return out[i].Confidence > out[j].Confidence
+		return betterCobuy(out[i], out[j])
 	})
 	return out
+}
+
+func betterCobuy(a, b models.RecCobuy) bool {
+	if a.Confidence != b.Confidence {
+		return a.Confidence > b.Confidence
+	}
+	if a.Lift != b.Lift {
+		return a.Lift > b.Lift
+	}
+	return a.LineB < b.LineB
 }
 
 func round4(f float64) float64 { return float64(int64(f*10000+0.5)) / 10000 }
@@ -240,36 +229,66 @@ type Assoc struct {
 	Lines map[string]LineAgg
 }
 
+var assocFlight singleflight.Group
+
 var assocCache = struct {
 	sync.Mutex
 	m map[string]*Assoc
 }{m: map[string]*Assoc{}}
 
-// LoadAssoc returns the basket data of runID (the run the caller read the
-// customer's history from), cached per tenant; nil when the run has none or
-// is gone. Pointer and rows are read in one snapshot, so a purge running
-// meanwhile cannot hand out half a run.
-func LoadAssoc(ctx context.Context, gdb *gorm.DB, tenantID, runID string) (*Assoc, error) {
-	if runID == "" {
+// LoadAssoc returns the basket data of the tenant's run in use, cached until
+// a refresh publishes another run; nil when there is none.
+func LoadAssoc(ctx context.Context, gdb *gorm.DB, tenantID string) (*Assoc, error) {
+	run, err := LoadActiveRun(ctx, gdb, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if run.RunID == "" {
 		return nil, nil
 	}
 	assocCache.Lock()
 	a := assocCache.m[tenantID]
 	assocCache.Unlock()
-	if a != nil && a.RunID == runID {
+	if a != nil && a.RunID == run.RunID {
 		return a, nil
 	}
-	a = &Assoc{RunID: runID, Pairs: map[string][]CobuyPair{}, Lines: map[string]LineAgg{}}
-	active := ""
-	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		cur, err := LoadActiveRun(ctx, tx, tenantID)
-		if err != nil {
-			return err
+	result := assocFlight.DoChan(tenantID+"/"+run.RunID, func() (any, error) {
+		assocCache.Lock()
+		a := assocCache.m[tenantID]
+		assocCache.Unlock()
+		if a != nil && a.RunID == run.RunID {
+			return a, nil
 		}
-		active = cur.RunID
-		// At most cobuyTopPerLine rules per line: one read.
+		// Other callers can still use the load if this request is canceled.
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		a, err := readAssoc(loadCtx, gdb, tenantID, run.RunID)
+		if err == nil {
+			assocCache.Lock()
+			assocCache.m[tenantID] = a
+			assocCache.Unlock()
+		}
+		return a, err
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-result:
+		if r.Err != nil {
+			return nil, r.Err
+		}
+		return r.Val.(*Assoc), nil
+	}
+}
+
+// readAssoc reads one run's rules and line sales in one read-only
+// snapshot, so a purge running meanwhile cannot hand out half a run. A run
+// holds at most cobuyTopPerLine rules per line: one query each.
+func readAssoc(ctx context.Context, gdb *gorm.DB, tenantID, runID string) (*Assoc, error) {
+	a := &Assoc{RunID: runID, Pairs: map[string][]CobuyPair{}, Lines: map[string]LineAgg{}}
+	err := gdb.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var rows []models.RecCobuy
-		if err := tx.Where("tenant_id = ? AND run_id = ?", tenantID, runID).Find(&rows).Error; err != nil {
+		if err := tx.Where("tenant_id = ? AND run_id = ?", tenantID, runID).Order("line_a, confidence DESC, id").Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, r := range rows {
@@ -286,18 +305,6 @@ func LoadAssoc(ctx context.Context, gdb *gorm.DB, tenantID, runID string) (*Asso
 	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return nil, err
-	}
-	if len(a.Pairs) == 0 && len(a.Lines) == 0 {
-		return nil, nil
-	}
-	for _, list := range a.Pairs {
-		sort.Slice(list, func(i, j int) bool { return list[i].Confidence > list[j].Confidence })
-	}
-	// Cache only the run readers see now; an older run is served once.
-	if runID == active {
-		assocCache.Lock()
-		assocCache.m[tenantID] = a
-		assocCache.Unlock()
 	}
 	return a, nil
 }
