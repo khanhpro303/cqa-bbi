@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,19 +17,34 @@ import (
 )
 
 func IngestPersonalZaloFriendAdded(c *gin.Context) {
+	ingestPersonalZaloMembershipAdded(c, personalZaloThreadUser)
+}
+
+func IngestPersonalZaloGroupJoined(c *gin.Context) {
+	ingestPersonalZaloMembershipAdded(c, personalZaloThreadGroup)
+}
+
+func ingestPersonalZaloMembershipAdded(c *gin.Context, threadType string) {
 	var req struct {
 		RequestID         string    `json:"request_id" binding:"required,max=64"`
 		TenantID          string    `json:"tenant_id" binding:"required,max=36"`
 		ChannelID         string    `json:"channel_id" binding:"required,max=36"`
 		AccountExternalID string    `json:"account_external_id"`
 		FriendID          string    `json:"friend_id"`
+		GroupID           string    `json:"group_id"`
+		DisplayName       string    `json:"display_name" binding:"max=255"`
 		ObservedAt        time.Time `json:"observed_at"`
 	}
+	bindErr := c.ShouldBindJSON(&req)
+	threadID, errorCode, displayName := req.FriendID, "invalid_friend_added", ""
+	if threadType == personalZaloThreadGroup {
+		threadID, errorCode, displayName = req.GroupID, "invalid_group_joined", strings.TrimSpace(req.DisplayName)
+	}
 	now := time.Now()
-	if c.ShouldBindJSON(&req) != nil || !personalZaloUIDPattern.MatchString(req.AccountExternalID) ||
-		!personalZaloUIDPattern.MatchString(req.FriendID) || req.FriendID == req.AccountExternalID ||
+	if bindErr != nil || !personalZaloUIDPattern.MatchString(req.AccountExternalID) ||
+		!validPersonalZaloApprovalThread(threadType, threadID) || threadID == req.AccountExternalID ||
 		now.Sub(req.ObservedAt) > 2*time.Minute || req.ObservedAt.After(now.Add(30*time.Second)) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_friend_added"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": errorCode})
 		return
 	}
 	if c.GetString("internal_request_id") != req.RequestID {
@@ -56,7 +73,11 @@ func IngestPersonalZaloFriendAdded(c *gin.Context) {
 
 		// The channel lock also serializes this write with snapshots and decisions.
 		var state models.PersonalZaloRosterState
-		err = tx.Where("channel_id = ? AND account_external_id = ?", channel.ID, channel.ExternalID).Take(&state).Error
+		stateColumns := []string{"captured_at"}
+		if threadType == personalZaloThreadGroup {
+			stateColumns = append(stateColumns, "group_ids")
+		}
+		err = tx.Select(stateColumns).Where("channel_id = ? AND account_external_id = ?", channel.ID, channel.ExternalID).Take(&state).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
@@ -65,12 +86,21 @@ func IngestPersonalZaloFriendAdded(c *gin.Context) {
 		}
 		var row models.PersonalZaloThreadApproval
 		err = tx.Where("channel_id = ? AND account_external_id = ? AND thread_type = ? AND thread_id = ?",
-			channel.ID, channel.ExternalID, personalZaloThreadUser, req.FriendID).Take(&row).Error
+			channel.ID, channel.ExternalID, threadType, threadID).Take(&row).Error
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
+			if threadType == personalZaloThreadGroup && state.GroupIDs != "" {
+				var groupIDs map[string]bool
+				if err := json.Unmarshal([]byte(state.GroupIDs), &groupIDs); err != nil {
+					return err
+				}
+				if groupIDs[threadID] {
+					return nil
+				}
+			}
 			row = models.PersonalZaloThreadApproval{
-				ChannelID: channel.ID, AccountExternalID: channel.ExternalID, ThreadType: personalZaloThreadUser,
-				ThreadID: req.FriendID, Status: personalZaloPending, Present: true, FirstSeenAt: observedAt,
+				ChannelID: channel.ID, AccountExternalID: channel.ExternalID, ThreadType: threadType,
+				ThreadID: threadID, DisplayName: displayName, Status: personalZaloPending, Present: true, FirstSeenAt: observedAt,
 			}
 			err = tx.Create(&row).Error
 		case err != nil:
@@ -79,6 +109,9 @@ func IngestPersonalZaloFriendAdded(c *gin.Context) {
 			return nil
 		default:
 			updates := map[string]any{"present": true, "first_seen_at": observedAt}
+			if displayName != "" {
+				updates["display_name"] = displayName
+			}
 			if row.Status == personalZaloApproved {
 				updates["status"] = personalZaloPending
 				updates["decided_at"] = nil
@@ -90,7 +123,7 @@ func IngestPersonalZaloFriendAdded(c *gin.Context) {
 		return err
 	})
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		log.Printf("[personal-zalo] failed to record new friend for channel %s: %v", req.ChannelID, err)
+		log.Printf("[personal-zalo] failed to record new %s membership for channel %s: %v", threadType, req.ChannelID, err)
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_roster_unavailable"})
 		return
 	}

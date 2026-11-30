@@ -19,6 +19,7 @@ func TestPersonalZaloApprovalRoutesRequireAuthentication(t *testing.T) {
 		{http.MethodPut, base + "/group/123"},
 		{http.MethodPost, "/api/internal/imports/personal-zalo/roster"},
 		{http.MethodPost, "/api/internal/imports/personal-zalo/roster/friend-added"},
+		{http.MethodPost, "/api/internal/imports/personal-zalo/roster/group-joined"},
 		{http.MethodPost, "/api/internal/chatbot/personal-zalo/thread-access"},
 	} {
 		w := httptest.NewRecorder()

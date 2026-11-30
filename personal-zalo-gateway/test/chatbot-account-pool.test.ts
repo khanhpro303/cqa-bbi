@@ -10,7 +10,7 @@ import { GatewayStore } from '../src/store/file-store.js';
 import type { IncomingGatewayMessage } from '../src/types.js';
 import { ZaloAccountPool } from '../src/zalo/account-pool.js';
 
-const { FriendEventType, Zalo } = createRequire(import.meta.url)('zca-js');
+const { FriendEventType, GroupEventType, initializeGroupEvent, Zalo } = createRequire(import.meta.url)('zca-js');
 const session = { cookie: [], imei: 'test-device', userAgent: 'test-agent' };
 const deliveryToken = 'test-delivery-token-at-least-16';
 
@@ -56,6 +56,12 @@ class TestListener extends EventEmitter {
   async friendEvent(event: unknown) {
     for (const handleFriendEvent of this.rawListeners('friend_event')) {
       await handleFriendEvent.call(this, event);
+    }
+  }
+
+  async groupEvent(event: unknown) {
+    for (const handleGroupEvent of this.rawListeners('group_event')) {
+      await handleGroupEvent.call(this, event);
     }
   }
 
@@ -145,6 +151,86 @@ test('incoming and outgoing friend acceptance each push one delta without loadin
   await listener.friendEvent({ type: FriendEventType.ADD, data: '10001', threadId: '10001', isSelf: false });
   await new Promise(setImmediate);
   assert.equal(fetchMock.mock.callCount(), 2);
+});
+
+test('admin adding this account to a group pushes one delta without loading group roster or profile', async (t) => {
+  configureTestChatbot(t);
+  const ownId = '10001';
+  const groupId = '30003';
+  const longGroupName = `Nhóm ${'😀'.repeat(300)}`;
+  const getAllFriends = t.mock.fn(async () => []);
+  let delivered!: () => void;
+  const delivery = new Promise<void>((resolve) => { delivered = resolve; });
+  const payloads: Record<string, unknown>[] = [];
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
+    assert.equal(url, 'http://app:8080/api/internal/imports/personal-zalo/roster/group-joined');
+    payloads.push(JSON.parse(String(request.body)));
+    delivered();
+    return new Response(null, { status: 204 });
+  });
+  const { listener, login } = await connectFixture(t, { ownId, getAllFriends });
+  const api = await login.mock.calls[0]!.result;
+  const getAllGroups = t.mock.method(api, 'getAllGroups');
+  const getGroupInfo = t.mock.method(api, 'getGroupInfo');
+
+  await listener.groupEvent(initializeGroupEvent(ownId, {
+    group_id: groupId,
+    groupName: longGroupName,
+    sourceId: '20002',
+    updateMembers: [{ id: ownId, dName: 'Bot', avatar: '', type: 0, avatar_25: '' }],
+  }, GroupEventType.JOIN, 'join'));
+  await delivery;
+
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.deepEqual(payloads.map(({ group_id, display_name, account_external_id }) => ({
+    group_id, display_name, account_external_id,
+  })), [{
+    group_id: groupId,
+    display_name: Array.from(longGroupName).slice(0, 255).join(''),
+    account_external_id: ownId,
+  }]);
+  assert.equal(Array.from(String(payloads[0]?.display_name)).length, 255);
+  assert.equal(getAllFriends.mock.callCount(), 0);
+  assert.equal(getAllGroups.mock.callCount(), 0);
+  assert.equal(getGroupInfo.mock.callCount(), 0);
+});
+
+test('group JOIN only targets explicit own-account membership and ignores requests or malformed payloads', async (t) => {
+  configureTestChatbot(t);
+  const ownId = '10001';
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }));
+  const { listener } = await connectFixture(t, { ownId });
+
+  const addsSomebodyElse = initializeGroupEvent(ownId, {
+    groupId: '30003',
+    groupName: 'Nhóm mới',
+    sourceId: ownId,
+    updateMembers: [{ id: '20002', dName: 'Người khác', avatar: '', type: 0, avatar_25: '' }],
+  }, GroupEventType.JOIN, 'join');
+  assert.equal(addsSomebodyElse.isSelf, true, 'zca-js marks the event self because sourceId is ownId');
+  await listener.groupEvent(addsSomebodyElse);
+  await listener.groupEvent(initializeGroupEvent(ownId, {
+    groupId: '30003', uids: [ownId], totalPending: 1, time: String(Date.now()),
+  }, GroupEventType.JOIN_REQUEST, 'join_request'));
+  await listener.groupEvent({
+    type: GroupEventType.JOIN, threadId: '30003', isSelf: true,
+    data: { groupId: '30003', sourceId: ownId },
+  });
+  await listener.groupEvent({
+    type: GroupEventType.JOIN, threadId: 'bad-group', isSelf: true,
+    data: { groupId: 'bad-group', updateMembers: [{ id: ownId }] },
+  });
+  await listener.groupEvent({
+    type: GroupEventType.JOIN, threadId: '30003', isSelf: true,
+    data: { groupId: '30004', updateMembers: [{ id: ownId }] },
+  });
+  await listener.groupEvent({
+    type: GroupEventType.JOIN, threadId: '30003', isSelf: true,
+    data: { groupId: '30003', group_id: '30004', updateMembers: [{ id: ownId }] },
+  });
+  await new Promise(setImmediate);
+
+  assert.equal(fetchMock.mock.callCount(), 0);
 });
 
 test('a new direct text requests one CQA reply and sends it to the same Zalo user', async (t) => {

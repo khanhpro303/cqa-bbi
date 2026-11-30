@@ -6,13 +6,51 @@ import type { IncomingGatewayMessage, ThreadType } from '../types.js';
 import { detectContentType, messageContentToString } from './helpers.js';
 
 const require = createRequire(import.meta.url);
-const { FriendEventType } = require('zca-js') as {
+const { FriendEventType, GroupEventType } = require('zca-js') as {
   FriendEventType: { ADD: number; REMOVE: number };
+  GroupEventType: { JOIN: string; JOIN_REQUEST: string };
 };
 
 interface FriendEvent {
   type: number;
   threadId: unknown;
+}
+
+interface GroupEvent {
+  type: string;
+  threadId: unknown;
+  data?: unknown;
+}
+
+const zaloID = /^\d{1,64}$/;
+
+function joinedGroupForAccount(event: GroupEvent, ownId: string): { groupId: string; displayName?: string } | undefined {
+  if (event.type !== GroupEventType.JOIN || typeof event.threadId !== 'string' || !zaloID.test(event.threadId)) {
+    return undefined;
+  }
+  const data = event.data;
+  if (!data || typeof data !== 'object' || !Array.isArray((data as { updateMembers?: unknown }).updateMembers)) {
+    return undefined;
+  }
+  const { groupId, group_id: groupIdAlias } = data as { groupId?: unknown; group_id?: unknown };
+  if (groupId !== undefined && groupIdAlias !== undefined && groupId !== groupIdAlias) return undefined;
+  const payloadGroupId = groupId ?? groupIdAlias;
+  if (typeof payloadGroupId !== 'string' || !zaloID.test(payloadGroupId) || payloadGroupId !== event.threadId) {
+    return undefined;
+  }
+  const updateMembers = (data as { updateMembers: unknown[] }).updateMembers;
+  const joinedSelf = updateMembers.some((member) => {
+    if (!member || typeof member !== 'object') return false;
+    const id = (member as { id?: unknown }).id;
+    return typeof id === 'string' && zaloID.test(id) && id === ownId;
+  });
+  if (!joinedSelf) return undefined;
+  const name = (data as { groupName?: unknown }).groupName;
+  const normalizedName = typeof name === 'string' ? name.trim() : '';
+  return {
+    groupId: event.threadId,
+    displayName: normalizedName ? Array.from(normalizedName).slice(0, 255).join('') : undefined,
+  };
 }
 
 async function resolveZaloName(api: any, uid: string): Promise<{ zaloName: string; avatar: string }> {
@@ -47,6 +85,7 @@ async function resolveGroupName(api: any, groupId: string): Promise<string> {
 
 export interface ListenerContext {
   accountId: string;
+  ownId: string;
   api: any;
   store: GatewayStore;
   onDisconnected: (accountId: string, code: number, reason: string) => Promise<void>;
@@ -55,6 +94,7 @@ export interface ListenerContext {
   onLiveMessage?: (message: IncomingGatewayMessage) => Promise<void>;
   onSelfMessage?: (threadId: string, threadType: ThreadType, message: ChatbotSelfMessage) => void | Promise<void>;
   onFriendAdded?: (friendId: string, observedAt: string) => void | Promise<void>;
+  onGroupJoined?: (groupId: string, displayName: string | undefined, observedAt: string) => void | Promise<void>;
   onRosterEvent?: () => void | Promise<void>;
 }
 
@@ -139,7 +179,8 @@ function parseExplicitZaloTimestamp(value: unknown): number | null {
 
 export function attachZaloListener(ctx: ListenerContext): void {
   const {
-    accountId, api, store, onConnected, onDisconnected, onLiveMessage, onSelfMessage, onFriendAdded, onRosterEvent,
+    accountId, ownId, api, store, onConnected, onDisconnected, onLiveMessage, onSelfMessage, onFriendAdded,
+    onGroupJoined, onRosterEvent,
   } = ctx;
   const listener = api.listener;
   const isCurrent = ctx.isCurrent ?? (() => true);
@@ -186,7 +227,7 @@ export function attachZaloListener(ctx: ListenerContext): void {
     if (!isCurrent()) return;
     if (event.type === FriendEventType.ADD) {
       const observedAt = new Date().toISOString();
-      if (typeof event.threadId === 'string' && /^\d{1,64}$/.test(event.threadId)) {
+      if (typeof event.threadId === 'string' && zaloID.test(event.threadId)) {
         void onFriendAdded?.(event.threadId, observedAt);
       }
       return;
@@ -195,7 +236,19 @@ export function attachZaloListener(ctx: ListenerContext): void {
     // reconciles from the authoritative roster so revocations are preserved.
     if (event.type === FriendEventType.REMOVE) void onRosterEvent?.();
   });
-  listener.on('group_event', () => { void onRosterEvent?.(); });
+  listener.on('group_event', (event: GroupEvent) => {
+    if (!isCurrent()) return;
+    const joined = joinedGroupForAccount(event, ownId);
+    if (joined) {
+      void onGroupJoined?.(joined.groupId, joined.displayName, new Date().toISOString());
+      return;
+    }
+    // JOIN for another member (including when sourceId/isSelf points at this
+    // account) and JOIN_REQUEST do not change this account's membership.
+    // Malformed JOIN payloads are recovered by bounded periodic reconciliation.
+    if (event.type === GroupEventType.JOIN || event.type === GroupEventType.JOIN_REQUEST) return;
+    void onRosterEvent?.();
+  });
 
   listener.on('old_messages', async (messages: any[]) => {
     try {

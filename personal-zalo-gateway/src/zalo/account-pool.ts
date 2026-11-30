@@ -26,7 +26,8 @@ import {
 import { FloodDetector, RateLimiter, SelfEchoShield } from '../chatbot/zalo-message-guards.js';
 import { attachZaloListener, type ChatbotSelfMessage } from './listener.js';
 import {
-  captureRoster, hasGroupMembership, probeRoster, pushFriendAdded as pushFriendAddedObservation, pushRosterSnapshot,
+  captureRoster, hasGroupMembership, probeRoster, pushFriendAdded as pushFriendAddedObservation,
+  pushGroupJoined as pushGroupJoinedObservation, pushRosterSnapshot,
   type RosterSnapshot,
 } from './roster.js';
 
@@ -36,7 +37,18 @@ const { Zalo } = require('zca-js') as { Zalo: new (opts: { logging: boolean; sel
 const outboundMessageId = /^\d{1,128}$/;
 const retryableCloseCodes = new Set([1001, 1006, 1011, 1012, 1013]);
 const avatarRefreshIntervalMs = 5 * 60_000;
-const maxFriendAddsInFlight = 100;
+const maxRosterDeltasInFlight = 100;
+
+type RosterDelta = {
+  kind: 'friend-added';
+  threadId: string;
+  observedAt: string;
+} | {
+  kind: 'group-joined';
+  threadId: string;
+  displayName?: string;
+  observedAt: string;
+};
 
 type ZaloProfile = {
   avatar?: string;
@@ -156,7 +168,7 @@ export class ZaloAccountPool {
   private readonly rosterIntervals = new Map<string, ReturnType<typeof setInterval>>();
   private readonly rosterRunning = new Set<string>();
   private readonly rosterRequested = new Set<string>();
-  private readonly friendAddsInFlight = new Set<string>();
+  private readonly rosterDeltasInFlight = new Set<string>();
   private shuttingDown = false;
 
   constructor(private readonly store: GatewayStore) {}
@@ -380,6 +392,7 @@ export class ZaloAccountPool {
     if (chatbot) await this.store.recoverChatbotTurns(accountId);
     attachZaloListener({
       accountId,
+      ownId,
       api,
       store: this.store,
       isCurrent: () => !this.shuttingDown && this.instances.get(accountId) === instance && !instance.listenerClosed,
@@ -405,7 +418,15 @@ export class ZaloAccountPool {
           }
         : undefined,
       onFriendAdded: chatbot
-        ? (friendId, observedAt) => this.requestFriendAdded(accountId, ownId, instance, friendId, observedAt)
+        ? (threadId, observedAt) => this.requestRosterDelta(accountId, ownId, instance, {
+            kind: 'friend-added', threadId, observedAt,
+          })
+        : undefined,
+      onGroupJoined: chatbot
+        ? (groupId, displayName, observedAt) =>
+            this.requestRosterDelta(accountId, ownId, instance, {
+              kind: 'group-joined', threadId: groupId, displayName, observedAt,
+            })
         : undefined,
       onRosterEvent: chatbot ? () => this.requestRosterRefresh(accountId, instance) : undefined,
     });
@@ -994,40 +1015,45 @@ export class ZaloAccountPool {
     }
   }
 
-  private requestFriendAdded(
+  private requestRosterDelta(
     accountId: string,
     ownId: string,
     instance: ZaloInstance,
-    friendId: string,
-    observedAt: string,
+    delta: RosterDelta,
   ): void {
-    if (this.shuttingDown || friendId === ownId || !this.canSendChatbotReply(accountId, instance)) return;
-    const key = `${accountId}:${friendId}`;
-    if (this.friendAddsInFlight.has(key) || this.friendAddsInFlight.size >= maxFriendAddsInFlight) return;
-    this.friendAddsInFlight.add(key);
-    const operation = this.pushFriendAdded(accountId, ownId, instance, friendId, observedAt)
+    if (this.shuttingDown || delta.threadId === ownId || !this.canSendChatbotReply(accountId, instance)) return;
+    const key = `${delta.kind}:${accountId}:${delta.threadId}`;
+    if (this.rosterDeltasInFlight.has(key) || this.rosterDeltasInFlight.size >= maxRosterDeltasInFlight) return;
+    this.rosterDeltasInFlight.add(key);
+    const operation = this.pushRosterDelta(accountId, ownId, instance, delta)
       .catch((error) => {
         // The bounded periodic roster reconciliation remains the fallback for
         // a missed socket event or a failed delta delivery.
-        logger.warn(`[zalo:${accountId}] friend-added delivery failed; periodic roster will reconcile`, error);
+        logger.warn(`[zalo:${accountId}] ${delta.kind} delivery failed; periodic roster will reconcile`, error);
       })
-      .finally(() => { this.friendAddsInFlight.delete(key); });
+      .finally(() => { this.rosterDeltasInFlight.delete(key); });
     void this.trackOperation(operation);
   }
 
-  private async pushFriendAdded(
+  private async pushRosterDelta(
     accountId: string,
     ownId: string,
     instance: ZaloInstance,
-    friendId: string,
-    observedAt: string,
+    delta: RosterDelta,
   ): Promise<void> {
     const deployment = personalZaloChatbotConfig();
     if (!deployment || !this.canSendChatbotReply(accountId, instance)) return;
     const account = await this.store.getAccount(accountId);
     if (!this.canSendChatbotReply(accountId, instance) || !this.chatbotAccountMatches(account, ownId) ||
-        friendId === account.accountExternalId) return;
-    await pushFriendAddedObservation(account, friendId, observedAt, deployment);
+        delta.threadId === account.accountExternalId) return;
+    if (delta.kind === 'friend-added') {
+      await pushFriendAddedObservation(account, delta.threadId, delta.observedAt, deployment);
+      return;
+    }
+    await pushGroupJoinedObservation(account, delta.threadId, delta.displayName, delta.observedAt, deployment);
+    if (delta.displayName && this.canSendChatbotReply(accountId, instance)) {
+      (instance.rosterGroupNames ??= new Map()).set(delta.threadId, delta.displayName);
+    }
   }
 
   private clearRosterRefresh(accountId: string): void {

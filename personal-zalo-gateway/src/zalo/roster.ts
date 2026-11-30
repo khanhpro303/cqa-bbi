@@ -109,6 +109,11 @@ async function postRoster(
     account_external_id: string;
     friend_id: string;
     observed_at: string;
+  } | {
+    account_external_id: string;
+    group_id: string;
+    display_name?: string;
+    observed_at: string;
   },
   deployment: PersonalZaloChatbotConfig,
   route = 'roster',
@@ -164,6 +169,30 @@ export async function pushFriendAdded(
     observed_at: observedAt,
   }, deployment, 'roster/friend-added');
   if (status !== 204) throw new Error(`friend_added_push_http_${status}`);
+}
+
+export async function pushGroupJoined(
+  account: GatewayAccountRecord,
+  groupId: string,
+  displayName: string | undefined,
+  observedAt: string,
+  deployment: PersonalZaloChatbotConfig,
+): Promise<void> {
+  const observedTime = Date.parse(observedAt);
+  if (typeof account.accountExternalId !== 'string' || typeof groupId !== 'string' ||
+      !zaloID.test(account.accountExternalId) || !zaloID.test(groupId) ||
+      groupId === account.accountExternalId ||
+      (displayName !== undefined && (typeof displayName !== 'string' || !displayName.trim())) ||
+      !Number.isFinite(observedTime) || new Date(observedTime).toISOString() !== observedAt) {
+    throw new Error('invalid_zalo_group_joined');
+  }
+  const status = await postRoster(account, {
+    account_external_id: account.accountExternalId,
+    group_id: groupId,
+    ...(displayName === undefined ? {} : { display_name: displayName.trim() }),
+    observed_at: observedAt,
+  }, deployment, 'roster/group-joined');
+  if (status !== 204) throw new Error(`group_joined_push_http_${status}`);
 }
 
 export async function probeRoster(account: GatewayAccountRecord, deployment: PersonalZaloChatbotConfig): Promise<boolean> {
