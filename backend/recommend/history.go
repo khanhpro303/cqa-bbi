@@ -382,10 +382,27 @@ const purgeTimeout = 5 * time.Minute
 func purgeRuns(ctx context.Context, gdb *gorm.DB, tenantID, cond string, args ...any) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), purgeTimeout)
 	defer cancel()
+	purgeTable(ctx, gdb, &models.CustomerPurchase{}, tenantID, cond, args...)
+}
+
+// runModels are the per-run tables built from the purchases (their rows
+// carry created_at where purchases carry synced_at).
+var runModels = []any{&models.CustomerRepurchase{}, &models.RecCobuy{}, &models.RecLineStat{}}
+
+// purgeModels deletes rows of the per-run model tables matching cond.
+func purgeModels(ctx context.Context, gdb *gorm.DB, tenantID, cond string, args ...any) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), purgeTimeout)
+	defer cancel()
+	for _, m := range runModels {
+		purgeTable(ctx, gdb, m, tenantID, cond, args...)
+	}
+}
+
+func purgeTable(ctx context.Context, gdb *gorm.DB, model any, tenantID, cond string, args ...any) {
 	for {
-		res := gdb.WithContext(ctx).Where("tenant_id = ?", tenantID).Where(cond, args...).Limit(5000).Delete(&models.CustomerPurchase{})
+		res := gdb.WithContext(ctx).Where("tenant_id = ?", tenantID).Where(cond, args...).Limit(5000).Delete(model)
 		if res.Error != nil {
-			log.Printf("[recommend] purge purchases tenant=%s: %v", tenantID, res.Error)
+			log.Printf("[recommend] purge %T tenant=%s: %v", model, tenantID, res.Error)
 			return
 		}
 		if res.RowsAffected < 5000 {
@@ -405,7 +422,10 @@ func truncate(s string, n int) string {
 // activeRunSQL selects the run id readers see, in the same statement as the
 // rows, so a swap between two queries cannot hand out a deleted run.
 // An empty run id is NULL, so it matches no row.
-const activeRunSQL = `(SELECT NULLIF(JSON_UNQUOTE(JSON_EXTRACT(s.value_plain, '$.run_id')), '') FROM app_settings s WHERE s.tenant_id = ? AND s.setting_key = '` + activeRunKey + `')`
+const activeRunSQL = ActiveRunSQL
+
+// ActiveRunSQL is activeRunSQL for other packages: bind the tenant id.
+const ActiveRunSQL = `(SELECT NULLIF(JSON_UNQUOTE(JSON_EXTRACT(s.value_plain, '$.run_id')), '') FROM app_settings s WHERE s.tenant_id = ? AND s.setting_key = '` + activeRunKey + `')`
 
 // LoadPurchases returns the customers' stored purchases from the run in use,
 // oldest first.
@@ -476,6 +496,15 @@ type LineStat struct {
 	Last     time.Time
 	// Weight is the decayed weight Σ e^(-λΔt)·ln(1+qty) over order days.
 	Weight float64
+	// Orders are the order days with a positive net quantity, oldest first.
+	Orders []DayQty
+}
+
+// DayQty is a line's net quantity on one order day (Vietnam calendar).
+type DayQty struct {
+	Day string
+	At  time.Time
+	Qty float64
 }
 
 // lineStats nets each (line, day) and keeps lines with a positive total.
@@ -518,9 +547,11 @@ func lineStats(purchases []models.CustomerPurchase, lineOf func(sku string) stri
 			s.Last = d
 		}
 		s.Weight += decayWeight(lambda, now, d, q)
+		s.Orders = append(s.Orders, DayQty{Day: k.day, At: d, Qty: q})
 	}
 	for line, s := range out {
 		s.Amount = amount[line]
+		sort.Slice(s.Orders, func(i, j int) bool { return s.Orders[i].Day < s.Orders[j].Day })
 	}
 	return out
 }

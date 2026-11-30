@@ -67,7 +67,79 @@ type CustomerTasteProfile struct {
 	VectorSKUs  int        `gorm:"not null;default:0" json:"vector_skus"`
 	LastOrderAt *time.Time `json:"last_order_at"`
 	Segments    string     `gorm:"type:text" json:"-"`
-	UpdatedAt   time.Time  `gorm:"not null" json:"updated_at"`
+	// RFM (layer 1.2): days since the last order, order days and net sales
+	// over the last 12 months, their 1-5 quintile scores across the
+	// tenant's customers ("R4F5M3") and the segment name they give.
+	RecencyDays int       `gorm:"not null;default:0" json:"recency_days"`
+	Frequency   int       `gorm:"not null;default:0" json:"frequency"`
+	Monetary    float64   `gorm:"type:decimal(18,2);not null;default:0" json:"monetary"`
+	RFM         string    `gorm:"column:rfm;type:varchar(12);not null;default:''" json:"rfm"`
+	RFMSegment  string    `gorm:"column:rfm_segment;type:varchar(60);not null;default:''" json:"rfm_segment"`
+	UpdatedAt   time.Time `gorm:"not null" json:"updated_at"`
 }
 
 func (CustomerTasteProfile) TableName() string { return "customer_taste_profiles" }
+
+// CustomerRepurchase is a customer's buying cycle for one product line
+// (layer 1.2): how many days apart they order it on average, how much per
+// order, and whether the next order is due. Rebuilt by every refresh and
+// read only for the run in recommend_active_run, like customer_purchases.
+type CustomerRepurchase struct {
+	ID           uint64 `gorm:"primaryKey;autoIncrement" json:"-"`
+	TenantID     string `gorm:"type:char(36);not null;index:idx_crep_run_customer,priority:1;index:idx_crep_run_status,priority:1" json:"-"`
+	RunID        string `gorm:"type:char(36);not null;default:'';index:idx_crep_run_customer,priority:2;index:idx_crep_run_status,priority:2" json:"-"`
+	CustomerCode string `gorm:"type:varchar(100) COLLATE utf8mb4_bin;not null;index:idx_crep_run_customer,priority:3" json:"customer_code"`
+	LineKey      string `gorm:"type:varchar(255);not null" json:"line"`
+	OrderDays    int    `gorm:"not null;default:0" json:"orders"`
+	// IntervalDays is the mean inter-purchase time in calendar days.
+	IntervalDays float64 `gorm:"type:decimal(10,2);not null;default:0" json:"interval_days"`
+	// Variation is the coefficient of variation of the gaps (0 = regular).
+	Variation   float64   `gorm:"type:decimal(8,3);not null;default:0" json:"variation"`
+	AvgQty      float64   `gorm:"type:decimal(15,3);not null;default:0" json:"avg_qty"`
+	LastOrderAt time.Time `gorm:"not null" json:"last_order_at"`
+	NextDueAt   time.Time `gorm:"not null" json:"next_due_at"`
+	// Status as of the refresh: not_due, due_soon, overdue or lapsed.
+	Status    string    `gorm:"type:varchar(20);not null;default:'';index:idx_crep_run_status,priority:3" json:"status"`
+	Urgency   float64   `gorm:"type:decimal(6,3);not null;default:0" json:"urgency"`
+	CreatedAt time.Time `gorm:"not null" json:"-"`
+}
+
+func (CustomerRepurchase) TableName() string { return "customer_repurchase_cycles" }
+
+// RecCobuy is one "bought together" rule A → B from multi-line orders of the
+// last months (layer 1.3): Confidence = P(B|A), Lift = P(B|A) / P(B). A
+// basket is one customer's order day. Rows of one run, like
+// customer_purchases.
+type RecCobuy struct {
+	ID          uint64    `gorm:"primaryKey;autoIncrement" json:"-"`
+	TenantID    string    `gorm:"type:char(36);not null;index:idx_rcob_run_line,priority:1" json:"-"`
+	RunID       string    `gorm:"type:char(36);not null;default:'';index:idx_rcob_run_line,priority:2" json:"-"`
+	LineA       string    `gorm:"type:varchar(255);not null;index:idx_rcob_run_line,priority:3" json:"line_a"`
+	LineB       string    `gorm:"type:varchar(255);not null" json:"line_b"`
+	PairBaskets int       `gorm:"not null;default:0" json:"pair_baskets"`
+	ABaskets    int       `gorm:"not null;default:0" json:"a_baskets"`
+	BBaskets    int       `gorm:"not null;default:0" json:"b_baskets"`
+	Confidence  float64   `gorm:"type:decimal(7,4);not null;default:0" json:"confidence"`
+	Lift        float64   `gorm:"type:decimal(12,3);not null;default:0" json:"lift"`
+	AvgQtyB     float64   `gorm:"type:decimal(15,3);not null;default:0" json:"avg_qty_b"`
+	CreatedAt   time.Time `gorm:"not null" json:"-"`
+}
+
+func (RecCobuy) TableName() string { return "rec_cobuy" }
+
+// RecLineStat is how a product line sells across all customers over the
+// history window: order days, customers and the usual quantity per order
+// (the suggested quantity for a customer who never bought it).
+type RecLineStat struct {
+	ID        uint64    `gorm:"primaryKey;autoIncrement" json:"-"`
+	TenantID  string    `gorm:"type:char(36);not null;index:idx_rlst_run,priority:1" json:"-"`
+	RunID     string    `gorm:"type:char(36);not null;default:'';index:idx_rlst_run,priority:2" json:"-"`
+	LineKey   string    `gorm:"type:varchar(255);not null" json:"line"`
+	Baskets   int       `gorm:"not null;default:0" json:"baskets"`
+	Customers int       `gorm:"not null;default:0" json:"customers"`
+	AvgQty    float64   `gorm:"type:decimal(15,3);not null;default:0" json:"avg_qty"`
+	MedianQty float64   `gorm:"type:decimal(15,3);not null;default:0" json:"median_qty"`
+	CreatedAt time.Time `gorm:"not null" json:"-"`
+}
+
+func (RecLineStat) TableName() string { return "rec_line_stats" }

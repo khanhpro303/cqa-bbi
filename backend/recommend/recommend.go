@@ -13,11 +13,17 @@ import (
 
 // Goals the caller may ask for.
 const (
-	GoalAll     = "all"
-	GoalUpsell  = "upsell"
-	GoalExpand  = "expand"
-	GoalSimilar = "similar"
+	GoalAll      = "all"
+	GoalUpsell   = "upsell"
+	GoalExpand   = "expand"
+	GoalSimilar  = "similar"
+	GoalReminder = "reminder"
+	GoalCobuy    = "cobuy"
+	GoalTop      = "top"
 )
+
+// Goals lists every goal, for validation and tool schemas.
+var Goals = []string{GoalAll, GoalTop, GoalReminder, GoalCobuy, GoalUpsell, GoalExpand, GoalSimilar}
 
 // Drop reasons counted by layer 3.
 const (
@@ -27,6 +33,27 @@ const (
 	DropOutOfScope = "out_of_scope"
 	DropOutOfStock = "out_of_stock"
 	DropNoVector   = "no_vector"
+)
+
+// Reason labels (layer 4.2): short tags on every item saying why it is
+// suggested.
+const (
+	LabelDue     = "Đến hạn nhập lại"
+	LabelOverdue = "Quá hạn nhập lại"
+	LabelLapsed  = "Đã ngừng nhập"
+	LabelCobuy   = "Hay mua kèm"
+	LabelUpsell  = "Cao cấp hơn"
+	LabelNew     = "Mẫu mới"
+	LabelExpand  = "Mở rộng nhóm hàng"
+	LabelTaste   = "Hợp khẩu vị"
+	LabelRegular = "Nhập định kỳ"
+)
+
+// Where a suggested quantity comes from.
+const (
+	QtyCustomer     = "customer_recent_orders"
+	QtyBoughtWith   = "bought_with_order_lines"
+	QtyAllCustomers = "all_customers_median"
 )
 
 // ErrNoSignal: neither the customer's history nor the chat gives a product
@@ -45,6 +72,8 @@ type Request struct {
 	// Basket are line keys of the current order or the products the chat
 	// is about.
 	Basket []string
+	// Assoc is the nightly co-occurrence rules and line sales (nil = none).
+	Assoc *Assoc
 	// Stock is orderable stock by SKU at the main warehouse; nil when it
 	// could not be read (lines are then kept, marked unchecked).
 	Stock map[string]float64
@@ -55,6 +84,14 @@ type Request struct {
 	StockVisible func(Variant) bool
 	Goal         string
 	Now          time.Time
+}
+
+// ScoreParts are an item's signals in the combined list, each in [0, 1].
+type ScoreParts struct {
+	Basket  float64 `json:"basket"`
+	Vector  float64 `json:"vector"`
+	Urgency float64 `json:"urgency"`
+	Price   float64 `json:"price"`
 }
 
 // Item is one suggested line.
@@ -68,26 +105,49 @@ type Item struct {
 	New        bool     `json:"new_model,omitempty"`
 	InStock    *bool    `json:"in_stock,omitempty"`
 	Stock      *float64 `json:"stock,omitempty"`
-	// Similarity is the cosine with the query vector (layer 2.1).
+	// Similarity is the cosine with the query vector (layer 2.1); 0 when
+	// the line was not ranked by it.
 	Similarity float64 `json:"similarity"`
 	// Anchor is the product this suggestion upgrades or resembles.
 	Anchor           string  `json:"anchor,omitempty"`
 	AnchorSimilarity float64 `json:"anchor_similarity,omitempty"`
 	PriceUpliftPct   float64 `json:"price_uplift_pct,omitempty"`
 	GroupShare       float64 `json:"group_share,omitempty"`
-	Reason           string  `json:"reason"`
+	// Cycle is the customer's repurchase cycle for the line (reminders).
+	Cycle *Cycle `json:"cycle,omitempty"`
+	// BoughtWith is the order line customers often buy this with, and
+	// CobuyConfidence the share of its orders that include this line.
+	BoughtWith      string  `json:"bought_with,omitempty"`
+	CobuyConfidence float64 `json:"cobuy_confidence,omitempty"`
+	CobuyLift       float64 `json:"cobuy_lift,omitempty"`
+	// SuggestedQty pre-fills the quantity (layer 4.2); QtyBasis says from
+	// what.
+	SuggestedQty float64 `json:"suggested_qty,omitempty"`
+	QtyBasis     string  `json:"qty_basis,omitempty"`
+	// Score and ScoreParts rank the combined list (layer 4.1).
+	Score      float64     `json:"score,omitempty"`
+	ScoreParts *ScoreParts `json:"score_parts,omitempty"`
+	Labels     []string    `json:"labels,omitempty"`
+	Reason     string      `json:"reason"`
 }
 
 // Result holds the streams and how they were made.
 type Result struct {
-	Upsell  []Item `json:"upsell"`
-	Expand  []Item `json:"expand"`
-	Similar []Item `json:"similar"`
+	// Top is the combined, scored list (layer 4.1).
+	Top      []Item `json:"top"`
+	Reminder []Item `json:"reminder"`
+	Cobuy    []Item `json:"cobuy"`
+	Upsell   []Item `json:"upsell"`
+	Expand   []Item `json:"expand"`
+	Similar  []Item `json:"similar"`
 	// Query says what the query vector was built from.
 	Query string `json:"query"`
 	// InFocus are the basket lines the caller may see.
-	InFocus      []string       `json:"in_focus,omitempty"`
-	Anchors      []string       `json:"anchors,omitempty"`
+	InFocus      []string `json:"in_focus,omitempty"`
+	Anchors      []string `json:"anchors,omitempty"`
+	CobuyAnchors []string `json:"cobuy_anchors,omitempty"`
+	// Cycles are the customer's repurchase cycles in the caller's scope.
+	Cycles       []Cycle        `json:"cycles,omitempty"`
 	TopGroups    []Segment      `json:"top_groups,omitempty"`
 	Candidates   int            `json:"candidates"`
 	Dropped      map[string]int `json:"dropped"`
@@ -105,7 +165,15 @@ func wants(goal, stream string) bool {
 	return goal == "" || goal == GoalAll || goal == stream
 }
 
-// Recommend runs layers 2.1 and 3 for one request.
+// cobuyHit is a line customers buy with the anchors: the noisy-or of the
+// rules' confidences and the most confident rule.
+type cobuyHit struct {
+	score  float64
+	anchor string
+	pair   CobuyPair
+}
+
+// Recommend runs layers 2.1 to 4.2 for one request.
 func Recommend(r Request) (Result, error) {
 	s := r.Settings
 	c := r.Catalog
@@ -113,7 +181,7 @@ func Recommend(r Request) (Result, error) {
 	if now.IsZero() {
 		now = time.Now()
 	}
-	res := Result{Dropped: map[string]int{}, StockChecked: r.Stock != nil, Upsell: []Item{}, Expand: []Item{}, Similar: []Item{}}
+	res := Result{Dropped: map[string]int{}, StockChecked: r.Stock != nil, Top: []Item{}, Reminder: []Item{}, Cobuy: []Item{}, Upsell: []Item{}, Expand: []Item{}, Similar: []Item{}}
 	lineOf := c.LineOfSKU
 	profile := r.Profile
 	if r.Allowed != nil {
@@ -175,13 +243,26 @@ func Recommend(r Request) (Result, error) {
 		res.Query = "basket"
 	case taste != nil:
 		res.Query = "customer"
+	case len(basketLines) > 0:
+		// Products without vectors: only bought-together rules apply.
+		res.Query = "basket_rules"
+	case len(stats) > 0:
+		// History without vectors: only repurchase cycles apply.
+		res.Query = "history"
 	default:
 		return res, ErrNoSignal
 	}
 
-	// Layer 3.1: hard rules, then rank what is left by similarity. "Bought
-	// in the last N days" counts calendar days in Vietnam.
+	// Layer 3.1: hard rules. base holds every line the caller may be
+	// offered (in scope, priced, in stock, not in the order); the vector
+	// streams also need a vector and no purchase in the last N days (Vietnam
+	// calendar days). Reminders ignore that rule: their cycle decides.
 	recentCut := now.In(vnZone).AddDate(0, 0, -s.RecentDays).Format(dateLayout)
+	recent := func(key string) bool {
+		st := stats[key]
+		return st != nil && s.RecentDays > 0 && st.Last.In(vnZone).Format(dateLayout) >= recentCut
+	}
+	base := map[string]scored{}
 	var valid []scored
 	for _, full := range c.Lines {
 		l := full
@@ -191,15 +272,6 @@ func Recommend(r Request) (Result, error) {
 		}
 		if l = view(full); l == nil {
 			res.Dropped[DropOutOfScope]++
-			continue
-		}
-		// The caller's view may lack a vector the full line has.
-		if l.Vector == nil {
-			res.Dropped[DropNoVector]++
-			continue
-		}
-		if st := stats[l.Key]; st != nil && s.RecentDays > 0 && st.Last.In(vnZone).Format(dateLayout) >= recentCut {
-			res.Dropped[DropRecent]++
 			continue
 		}
 		if l.PriceMin <= 0 {
@@ -231,7 +303,22 @@ func Recommend(r Request) (Result, error) {
 				continue
 			}
 		}
-		valid = append(valid, scored{line: l, sim: dot(q, l.Vector), stock: stock})
+		sc := scored{line: l, stock: stock}
+		base[l.Key] = sc
+		// The caller's view may lack a vector the full line has.
+		if l.Vector == nil {
+			res.Dropped[DropNoVector]++
+			continue
+		}
+		if recent(l.Key) {
+			res.Dropped[DropRecent]++
+			continue
+		}
+		if q != nil {
+			sc.sim = dot(q, l.Vector)
+			base[l.Key] = sc
+			valid = append(valid, sc)
+		}
 	}
 	sort.SliceStable(valid, func(i, j int) bool { return valid[i].sim > valid[j].sim })
 	top := valid
@@ -241,55 +328,173 @@ func Recommend(r Request) (Result, error) {
 	res.Candidates = len(top)
 	picked := map[string]bool{}
 
+	// 4.2: the quantity to pre-fill. The customer's recent orders of the
+	// line, else what customers take with the order's lines, else the
+	// line's usual order across customers.
+	suggest := func(it *Item, pair *CobuyPair) {
+		switch {
+		case stats[it.Line] != nil:
+			it.SuggestedQty, it.QtyBasis = roundQty(recentQty(stats[it.Line])), QtyCustomer
+		case pair != nil && pair.AvgQty > 0:
+			it.SuggestedQty, it.QtyBasis = roundQty(pair.AvgQty), QtyBoughtWith
+		case r.Assoc != nil && r.Assoc.Lines[it.Line].MedianQty > 0:
+			it.SuggestedQty, it.QtyBasis = roundQty(r.Assoc.Lines[it.Line].MedianQty), QtyAllCustomers
+		}
+		if it.SuggestedQty == 0 {
+			it.QtyBasis = ""
+		}
+	}
+
+	// Layer 1.2 at query time: the customer's cycles in the caller's view.
+	cycles := map[string]*Cycle{}
+	for _, cy := range cyclesOf(stats, s, now) {
+		if view(c.Line(cy.Line)) == nil {
+			continue
+		}
+		res.Cycles = append(res.Cycles, cy)
+	}
+	for i := range res.Cycles {
+		cycles[res.Cycles[i].Line] = &res.Cycles[i]
+	}
+
+	// Layer 2.2a: Reminder. Lines due by the customer's own cycle.
+	if wants(r.Goal, GoalReminder) {
+		for i := range res.Cycles {
+			cy := res.Cycles[i]
+			if len(res.Reminder) >= s.MaxPerStream {
+				break
+			}
+			sc, ok := base[cy.Line]
+			if !ok || !cy.due(s) {
+				continue
+			}
+			it := item(sc, r.Stock != nil)
+			it.Cycle = &cy
+			it.Labels = []string{cycleLabel(cy.Status)}
+			it.Reason = cycleReason(cy)
+			suggest(&it, nil)
+			res.Reminder = append(res.Reminder, it)
+			picked[cy.Line] = true
+		}
+	}
+
+	// Layer 2.2b: Bought together. Rules from the order's lines, else from
+	// the lines the customer buys most (then only lines new to them).
+	cobuyAnchors := basketLines
+	fromHistory := false
+	if len(cobuyAnchors) == 0 {
+		cobuyAnchors = topBoughtLines(c, stats, 3, view, false)
+		fromHistory = true
+	}
+	cobuy := map[string]*cobuyHit{}
+	if r.Assoc != nil {
+		for _, a := range cobuyAnchors {
+			rules := r.Assoc.Pairs[a.Key]
+			if len(rules) > 0 {
+				res.CobuyAnchors = append(res.CobuyAnchors, a.Key)
+			}
+			for _, p := range rules {
+				if inBasket[p.Line] || (fromHistory && stats[p.Line] != nil) {
+					continue
+				}
+				h := cobuy[p.Line]
+				if h == nil {
+					h = &cobuyHit{}
+					cobuy[p.Line] = h
+				}
+				h.score = 1 - (1-h.score)*(1-p.Confidence)
+				if p.Confidence > h.pair.Confidence || (p.Confidence == h.pair.Confidence && a.Key < h.anchor) {
+					h.pair, h.anchor = p, a.Key
+				}
+			}
+		}
+	}
+	cobuyKeys := make([]string, 0, len(cobuy))
+	for k := range cobuy {
+		cobuyKeys = append(cobuyKeys, k)
+	}
+	sort.Slice(cobuyKeys, func(i, j int) bool {
+		a, b := cobuy[cobuyKeys[i]], cobuy[cobuyKeys[j]]
+		if a.score != b.score {
+			return a.score > b.score
+		}
+		return cobuyKeys[i] < cobuyKeys[j]
+	})
+	cobuyItem := func(sc scored, h *cobuyHit) Item {
+		it := item(sc, r.Stock != nil)
+		it.BoughtWith, it.CobuyConfidence, it.CobuyLift = h.anchor, round3(h.pair.Confidence), round3(h.pair.Lift)
+		it.Reason = cobuyReason(h, fromHistory)
+		pair := h.pair
+		suggest(&it, &pair)
+		return it
+	}
+	if wants(r.Goal, GoalCobuy) {
+		for _, k := range cobuyKeys {
+			if len(res.Cobuy) >= s.MaxPerStream {
+				break
+			}
+			sc, ok := base[k]
+			if !ok || picked[k] || recent(k) {
+				continue
+			}
+			it := cobuyItem(sc, cobuy[k])
+			it.Labels = []string{LabelCobuy}
+			res.Cobuy = append(res.Cobuy, it)
+			picked[k] = true
+		}
+	}
+
 	// Layer 3.2a: Upsell. Anchors are the order's products, else the lines
 	// the customer buys most. Every valid line is checked against them (an
 	// upgrade of one product need not rank high for the whole query), then
 	// ranked by the query.
 	anchors := basketLines
 	if len(anchors) == 0 {
-		anchors = topBoughtLines(c, stats, 3, view)
+		anchors = topBoughtLines(c, stats, 3, view, true)
 	}
 	for _, a := range anchors {
 		res.Anchors = append(res.Anchors, a.Key)
 	}
-	if wants(r.Goal, GoalUpsell) {
-		for _, cand := range valid {
-			if len(res.Upsell) >= s.MaxPerStream {
-				break
-			}
-			var best *Line
-			var bestSim float64
-			var bestPricier bool
-			for _, a := range anchors {
-				if a.Vector == nil || a.PriceMin <= 0 || a.Key == cand.line.Key {
-					continue
-				}
-				sim := dot(cand.line.Vector, a.Vector)
-				if sim < s.UpsellMinSimilarity || sim <= bestSim {
-					continue
-				}
-				if s.UpsellRequireSameGroup && !overlapFold(cand.line.Groups, a.Groups) {
-					continue
-				}
-				// A relative 1e-12 absorbs float error (1.14 × 100.000).
-				pricier := cand.line.PriceMin*(1+1e-12) >= a.PriceMin*(1+s.UpsellMinPriceUplift) && cand.line.PriceMin > a.PriceMin
-				newer := cand.line.New && !a.New && cand.line.PriceMin >= a.PriceMin
-				if !pricier && !newer {
-					continue
-				}
-				best, bestSim, bestPricier = a, sim, pricier
-			}
-			if best == nil {
+	upsells := map[string]Item{}
+	for _, cand := range valid {
+		var best *Line
+		var bestSim float64
+		var bestPricier bool
+		for _, a := range anchors {
+			if a.Vector == nil || a.PriceMin <= 0 || a.Key == cand.line.Key {
 				continue
 			}
-			it := item(cand, r.Stock != nil)
-			it.Anchor, it.AnchorSimilarity = best.Key, round3(bestSim)
-			it.PriceUpliftPct = math.Round((cand.line.PriceMin/best.PriceMin - 1) * 100)
-			if bestPricier {
-				it.Reason = fmt.Sprintf("Cùng loại với %s, dòng cao cấp hơn (giá từ %s, cao hơn khoảng %.0f%%).", best.Key, money(cand.line.PriceMin), it.PriceUpliftPct)
-			} else {
-				it.Reason = fmt.Sprintf("Mẫu mới cùng loại với %s (giá từ %s).", best.Key, money(cand.line.PriceMin))
+			sim := dot(cand.line.Vector, a.Vector)
+			if sim < s.UpsellMinSimilarity || sim <= bestSim {
+				continue
 			}
+			if s.UpsellRequireSameGroup && !overlapFold(cand.line.Groups, a.Groups) {
+				continue
+			}
+			// A relative 1e-12 absorbs float error (1.14 × 100.000).
+			pricier := cand.line.PriceMin*(1+1e-12) >= a.PriceMin*(1+s.UpsellMinPriceUplift) && cand.line.PriceMin > a.PriceMin
+			newer := cand.line.New && !a.New && cand.line.PriceMin >= a.PriceMin
+			if !pricier && !newer {
+				continue
+			}
+			best, bestSim, bestPricier = a, sim, pricier
+		}
+		if best == nil {
+			continue
+		}
+		it := item(cand, r.Stock != nil)
+		it.Anchor, it.AnchorSimilarity = best.Key, round3(bestSim)
+		it.PriceUpliftPct = math.Round((cand.line.PriceMin/best.PriceMin - 1) * 100)
+		if bestPricier {
+			it.Labels = []string{LabelUpsell}
+			it.Reason = fmt.Sprintf("Cùng loại với %s, dòng cao cấp hơn (giá từ %s, cao hơn khoảng %.0f%%).", best.Key, money(cand.line.PriceMin), it.PriceUpliftPct)
+		} else {
+			it.Labels = []string{LabelNew}
+			it.Reason = fmt.Sprintf("Mẫu mới cùng loại với %s (giá từ %s).", best.Key, money(cand.line.PriceMin))
+		}
+		suggest(&it, nil)
+		upsells[cand.line.Key] = it
+		if wants(r.Goal, GoalUpsell) && len(res.Upsell) < s.MaxPerStream && !picked[cand.line.Key] {
 			res.Upsell = append(res.Upsell, it)
 			picked[cand.line.Key] = true
 		}
@@ -314,7 +519,9 @@ func Recommend(r Request) (Result, error) {
 			}
 			it := item(cand, r.Stock != nil)
 			it.GroupShare = round3(seg.Share)
+			it.Labels = []string{LabelExpand}
 			it.Reason = fmt.Sprintf("Thuộc nhóm %s (khoảng %.0f%% lượng nhập của khách), khách chưa nhập dòng này.", seg.Group, seg.Share*100)
+			suggest(&it, nil)
 			res.Expand = append(res.Expand, it)
 			picked[cand.line.Key] = true
 		}
@@ -329,18 +536,203 @@ func Recommend(r Request) (Result, error) {
 			if picked[cand.line.Key] {
 				continue
 			}
-			it := item(cand, r.Stock != nil)
-			if a, sim := closest(cand.line, basketLines); a != nil {
-				it.Anchor, it.AnchorSimilarity = a.Key, round3(sim)
-				it.Reason = fmt.Sprintf("Gần giống %s.", a.Key)
-			} else {
-				it.Reason = "Hợp với các dòng khách hay nhập."
-			}
+			it := similarItem(cand, basketLines, r.Stock != nil)
+			suggest(&it, nil)
 			res.Similar = append(res.Similar, it)
 			picked[cand.line.Key] = true
 		}
 	}
+
+	// Layer 4.1: one list scored on all signals.
+	if wants(r.Goal, GoalTop) {
+		res.Top = combined(r, base, top, cycles, cobuy, upsells, basketLines, recent, func(it *Item, h *cobuyHit) {
+			if h != nil {
+				pair := h.pair
+				suggest(it, &pair)
+				return
+			}
+			suggest(it, nil)
+		}, fromHistory)
+	}
 	return res, nil
+}
+
+// combined scores every line some signal points at (layer 4.1):
+// Score = Σ wᵢ·signalᵢ / Σ wᵢ with Basket = the bought-together score,
+// Vector = similarity scaled over the candidate list (best = 1, the last
+// candidate = 0), Urgency = the cycle's urgency and Price = log selling
+// price scaled over the scored lines.
+func combined(r Request, base map[string]scored, top []scored, cycles map[string]*Cycle, cobuy map[string]*cobuyHit,
+	upsells map[string]Item, basketLines []*Line, recent func(string) bool, suggest func(*Item, *cobuyHit), fromHistory bool) []Item {
+	s := r.Settings
+	w := s.Weights
+	if w.sum() <= 0 {
+		w = DefaultSettings().Weights
+	}
+	vecNorm := map[string]float64{}
+	if len(top) > 0 {
+		hi, lo := top[0].sim, top[len(top)-1].sim
+		for _, sc := range top {
+			v := 1.0
+			if hi > lo {
+				v = (sc.sim - lo) / (hi - lo)
+			}
+			vecNorm[sc.line.Key] = v
+		}
+	}
+	keys := map[string]bool{}
+	for k := range vecNorm {
+		keys[k] = true
+	}
+	for k, cy := range cycles {
+		if cy.Urgency > 0 {
+			keys[k] = true
+		}
+	}
+	for k := range cobuy {
+		keys[k] = true
+	}
+	for k := range upsells {
+		keys[k] = true
+	}
+	type entry struct {
+		sc    scored
+		parts ScoreParts
+	}
+	var list []entry
+	minP, maxP := math.Inf(1), math.Inf(-1)
+	for k := range keys {
+		sc, ok := base[k]
+		if !ok {
+			continue
+		}
+		cy := cycles[k]
+		urgency := 0.0
+		if cy != nil {
+			urgency = cy.Urgency
+		}
+		// Bought in the last days and not due again: nothing to suggest.
+		if recent(k) && urgency == 0 {
+			continue
+		}
+		e := entry{sc: sc, parts: ScoreParts{Vector: vecNorm[k], Urgency: urgency}}
+		if h := cobuy[k]; h != nil {
+			e.parts.Basket = h.score
+		}
+		lp := math.Log(sc.line.PriceMin)
+		minP, maxP = math.Min(minP, lp), math.Max(maxP, lp)
+		list = append(list, e)
+	}
+	for i := range list {
+		lp := math.Log(list[i].sc.line.PriceMin)
+		list[i].parts.Price = 0.5
+		if maxP > minP {
+			list[i].parts.Price = (lp - minP) / (maxP - minP)
+		}
+	}
+	score := func(p ScoreParts) float64 {
+		return (w.Basket*p.Basket + w.Vector*p.Vector + w.Urgency*p.Urgency + w.Price*p.Price) / w.sum()
+	}
+	sort.SliceStable(list, func(i, j int) bool {
+		a, b := score(list[i].parts), score(list[j].parts)
+		if a != b {
+			return a > b
+		}
+		return list[i].sc.line.Key < list[j].sc.line.Key
+	})
+	out := []Item{}
+	for _, e := range list {
+		if len(out) >= s.TopN {
+			break
+		}
+		k := e.sc.line.Key
+		it := item(e.sc, r.Stock != nil)
+		p := e.parts
+		p.Basket, p.Vector, p.Urgency, p.Price = round3(p.Basket), round3(p.Vector), round3(p.Urgency), round3(p.Price)
+		it.Score, it.ScoreParts = round3(score(e.parts)), &p
+		var reasons []string
+		if cy := cycles[k]; cy != nil && cy.Urgency > 0 {
+			c := *cy
+			it.Cycle = &c
+			if c.Status == CycleNotDue {
+				it.Labels = append(it.Labels, LabelRegular)
+			} else {
+				it.Labels = append(it.Labels, cycleLabel(c.Status))
+			}
+			reasons = append(reasons, cycleReason(c))
+		}
+		h := cobuy[k]
+		if h != nil {
+			it.BoughtWith, it.CobuyConfidence, it.CobuyLift = h.anchor, round3(h.pair.Confidence), round3(h.pair.Lift)
+			it.Labels = append(it.Labels, LabelCobuy)
+			reasons = append(reasons, cobuyReason(h, fromHistory))
+		}
+		if u, ok := upsells[k]; ok {
+			it.Anchor, it.AnchorSimilarity, it.PriceUpliftPct = u.Anchor, u.AnchorSimilarity, u.PriceUpliftPct
+			it.Labels = append(it.Labels, u.Labels...)
+			reasons = append(reasons, u.Reason)
+		}
+		if len(reasons) == 0 {
+			sim := similarItem(e.sc, basketLines, r.Stock != nil)
+			it.Anchor, it.AnchorSimilarity = sim.Anchor, sim.AnchorSimilarity
+			it.Labels = append(it.Labels, LabelTaste)
+			reasons = append(reasons, sim.Reason)
+		}
+		it.Reason = strings.Join(reasons, " ")
+		suggest(&it, h)
+		out = append(out, it)
+	}
+	return out
+}
+
+func similarItem(cand scored, basketLines []*Line, stockChecked bool) Item {
+	it := item(cand, stockChecked)
+	it.Labels = []string{LabelTaste}
+	if a, sim := closest(cand.line, basketLines); a != nil {
+		it.Anchor, it.AnchorSimilarity = a.Key, round3(sim)
+		it.Reason = fmt.Sprintf("Gần giống %s.", a.Key)
+	} else {
+		it.Reason = "Hợp với các dòng khách hay nhập."
+	}
+	return it
+}
+
+func cycleLabel(status string) string {
+	switch status {
+	case CycleOverdue:
+		return LabelOverdue
+	case CycleLapsed:
+		return LabelLapsed
+	}
+	return LabelDue
+}
+
+func cycleReason(c Cycle) string {
+	every := fmt.Sprintf("khách nhập khoảng %s ngày một lần (%d lần), lần cuối %d ngày trước", trimFloat(c.IntervalDays), c.Orders, c.DaysSince)
+	switch c.Status {
+	case CycleOverdue:
+		return "Quá hạn nhập lại: " + every + "."
+	case CycleLapsed:
+		return "Có vẻ đã ngừng nhập: " + every + "."
+	case CycleDueSoon:
+		return "Sắp đến hạn nhập lại: " + every + "."
+	}
+	return "Khách nhập đều dòng này, sắp tới kỳ: " + every + "."
+}
+
+func cobuyReason(h *cobuyHit, fromHistory bool) string {
+	if fromHistory {
+		return fmt.Sprintf("Khách hay nhập %s; các đại lý nhập %s thường lấy kèm dòng này (%.0f%% lần nhập), khách chưa nhập.", h.anchor, h.anchor, h.pair.Confidence*100)
+	}
+	return fmt.Sprintf("Thường được nhập kèm %s (%.0f%% lần nhập %s có dòng này).", h.anchor, h.pair.Confidence*100, h.anchor)
+}
+
+// trimFloat prints 14 or 14.5.
+func trimFloat(f float64) string {
+	if f == math.Trunc(f) {
+		return fmt.Sprintf("%.0f", f)
+	}
+	return fmt.Sprintf("%.1f", f)
 }
 
 func item(sc scored, stockChecked bool) Item {
@@ -422,11 +814,12 @@ func tasteFromStats(c *Catalog, stats map[string]*LineStat, view func(*Line) *Li
 }
 
 // topBoughtLines are the customer's most weighted lines still in the
-// catalog with a vector and a price, as the caller sees them.
-func topBoughtLines(c *Catalog, stats map[string]*LineStat, n int, view func(*Line) *Line) []*Line {
+// catalog with a price (and a vector when needVector), as the caller sees
+// them.
+func topBoughtLines(c *Catalog, stats map[string]*LineStat, n int, view func(*Line) *Line, needVector bool) []*Line {
 	list := make([]*LineStat, 0, len(stats))
 	for _, st := range stats {
-		if l := view(c.Line(st.Key)); l != nil && l.Vector != nil && l.PriceMin > 0 {
+		if l := view(c.Line(st.Key)); l != nil && (l.Vector != nil || !needVector) && l.PriceMin > 0 {
 			list = append(list, st)
 		}
 	}
