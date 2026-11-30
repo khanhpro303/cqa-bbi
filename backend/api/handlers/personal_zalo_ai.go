@@ -42,6 +42,9 @@ type personalZaloAIOptions struct {
 	staffGroupComplaint bool
 	canHandover         bool
 	draft               bool
+	// conversation is the thread so far for an Internbot draft
+	// (internbotConversation), added to the draft's prompt.
+	conversation string
 	// plan is who answers (see personalZaloAgentPlan); zero means decide here.
 	plan agents.Plan
 }
@@ -171,6 +174,9 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 				prompt = strings.TrimSpace(plan.BasePrompt(settings["ai_engine_system_prompt"].ValuePlain) + "\n\n" +
 					engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft))
 			}
+			if options.conversation != "" {
+				prompt = strings.TrimSpace(prompt + "\n\n" + options.conversation)
+			}
 			response, err = engine.RunPersonalZaloGuestDraft(flowCtx, ai.scoped, flow, ai.cfg.EncryptionKey,
 				req.TenantID, options.scope, req.Text, permission, prompt, guide, complaints, plan.GuestKnowledgeRules())
 		} else {
@@ -220,6 +226,9 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		}
 		if options.draft {
 			grant.draftGuide = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft)
+			if options.conversation != "" {
+				grant.draftGuide += "\n\n" + options.conversation
+			}
 		}
 		if target.raw != "" {
 			result.caseTurnID = target.pending.TurnID

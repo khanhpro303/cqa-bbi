@@ -173,6 +173,8 @@ export function buildChatbotRequest(
     if (senderName) payload.sender_name = senderName;
     if (sourceName) payload.source_name = sourceName;
     if (message.threadType === 'user') payload.multiple_images = true;
+    const recent = recentThreadMessages(account, message);
+    if (recent.length) payload.recent_messages = recent;
   }
   if (botMentioned) payload.bot_mentioned = true;
   if (wakeText !== undefined) payload.group_wake_text = wakeText;
@@ -187,6 +189,68 @@ export function buildChatbotRequest(
   const signed = signInternalRequestBody(account.importSecret, body, requestId, now);
   const chatbotSignature = signInternalRequestBody(deployment.secret, body, requestId, now).signature;
   return { url, body, ...signed, chatbotSignature };
+}
+
+// The conversation so far, as it really happened: what the customer and other
+// members wrote and what the shop's account answered (staff included), so an
+// Internbot draft follows the thread rather than only its own earlier drafts.
+const recentMessageLimit = 15;
+const recentMessageChars = 500;
+// CQA caps a turn request at 16 KiB, and the message itself can take 6 KiB.
+const recentMessagesBytes = 6_000;
+const recentMessageWindowMs = 24 * 60 * 60 * 1000;
+
+export interface RecentThreadMessage {
+  message_id: string;
+  sender_id: string;
+  sender_name: string;
+  from_account: boolean;
+  text: string;
+  sent_at: string;
+}
+
+export function recentThreadMessages(account: GatewayAccountRecord, message: IncomingGatewayMessage): RecentThreadMessage[] {
+  const thread = account.threads?.[`${message.threadType}:${message.threadId}`];
+  if (!thread) return [];
+  const since = message.timestamp - recentMessageWindowMs;
+  const out: RecentThreadMessage[] = [];
+  let total = 0;
+  for (let i = thread.messageOrder.length - 1; i >= 0 && out.length < recentMessageLimit; i--) {
+    const id = thread.messageOrder[i]!;
+    const record = thread.messages[id];
+    if (!record || id === message.msgId || record.deletedAt) continue;
+    const sentAt = Date.parse(record.sentAt);
+    if (!Number.isFinite(sentAt) || sentAt > message.timestamp) continue;
+    if (sentAt < since) break;
+    let text = recentMessageText(record.content, record.contentType);
+    if (!text) continue;
+    if (text.length > recentMessageChars) text = `${text.slice(0, recentMessageChars).replace(/[\uD800-\uDBFF]$/, '')}…`;
+    const senderId = typeof record.rawData?.sender_uid === 'string' ? record.rawData.sender_uid : '';
+    const entry: RecentThreadMessage = {
+      message_id: id.slice(0, 128),
+      sender_id: zaloUID.test(senderId) ? senderId : '',
+      sender_name: chatbotDisplayName(record.senderName),
+      from_account: record.senderType === 'agent',
+      text,
+      sent_at: new Date(sentAt).toISOString(),
+    };
+    const size = Buffer.byteLength(JSON.stringify(entry)) + 1;
+    if (total + size > recentMessagesBytes) break;
+    total += size;
+    out.push(entry);
+  }
+  return out.reverse();
+}
+
+const recentMediaLabels: Record<string, string> = {
+  image: '[ảnh]', sticker: '[sticker]', video: '[video]', voice: '[tin nhắn thoại]', gif: '[ảnh động]',
+  file: '[tệp]', location: '[vị trí]', contact_card: '[danh thiếp]',
+};
+
+function recentMessageText(content: string, contentType: string): string {
+  if (recentMediaLabels[contentType]) return recentMediaLabels[contentType]!;
+  if (contentType && contentType !== 'text' && contentType !== 'link') return '';
+  return (content || '').replace(/\s+/g, ' ').trim();
 }
 
 function chatbotDisplayName(value: string | undefined): string {

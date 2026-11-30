@@ -184,7 +184,9 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 		middleware.PersonalZaloChatbotSecretResolver(cfg.EncryptionKey, os.Getenv("PERSONAL_ZALO_CHATBOT_SECRET")), 5*time.Minute,
 	)
 	personalZaloChatbot := r.Group("/api/internal/chatbot/personal-zalo", func(c *gin.Context) {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+		// A turn carries the recent thread too (recent_messages, at most
+		// 6 KB from the gateway); the rest is headroom.
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
 		c.Next()
 	}, personalZaloAuth)
 	personalZaloChatbot.POST("", handlers.NewPersonalZaloChatbotHandler(cfg))

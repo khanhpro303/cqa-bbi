@@ -49,6 +49,18 @@ type personalZaloChatbotRequest struct {
 	DeliveryToken     string    `json:"delivery_token,omitempty" binding:"omitempty,max=4096"`
 	DeliveryPart      string    `json:"delivery_part,omitempty" binding:"omitempty,oneof=text image"`
 	DeliveryDigest    string    `json:"delivery_digest,omitempty" binding:"omitempty,len=64,hexadecimal"`
+	// RecentMessages is the thread before this message, oldest first, as the
+	// gateway stored it (staff replies from the account included).
+	RecentMessages []personalZaloRecentMessage `json:"recent_messages,omitempty" binding:"omitempty,max=30,dive"`
+}
+
+type personalZaloRecentMessage struct {
+	MessageID   string    `json:"message_id" binding:"max=128"`
+	SenderID    string    `json:"sender_id" binding:"max=64"`
+	SenderName  string    `json:"sender_name" binding:"max=128"`
+	FromAccount bool      `json:"from_account"`
+	Text        string    `json:"text" binding:"max=2000"`
+	SentAt      time.Time `json:"sent_at"`
 }
 
 // NewPersonalZaloChatbotHandler receives live text turns from the
