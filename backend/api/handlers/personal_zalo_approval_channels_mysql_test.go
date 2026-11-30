@@ -53,7 +53,9 @@ func TestPendingPersonalZaloApprovalChannelsMySQL(t *testing.T) {
 	addChannel("Empty", tenant, "330", "personal_zalo_import", `{}`, true, true)
 	addChannel("Off", tenant, "440", "personal_zalo_import", `{}`, true, false)
 	addChannel("Inactive", tenant, "550", "personal_zalo_import", `{}`, false, true)
-	addChannel("Internbot", tenant, "660", "personal_zalo_import", `{"chatbot_mode":"internbot"}`, true, true)
+	addChannel("Internbot", tenant, "660", "personal_zalo_import", `{"chatbot_mode":"internbot","internbot_enabled":true}`, true, false)
+	addChannel("Paused Internbot", tenant, "661", "personal_zalo_import", `{"chatbot_mode":"internbot","internbot_enabled":false}`, true, true)
+	addChannel("Inactive Internbot", tenant, "662", "personal_zalo_import", `{"chatbot_mode":"internbot","internbot_enabled":true}`, false, false)
 	addChannel("OA", tenant, "770", "zalo_oa", `{}`, true, true)
 	addChannel("Other", otherTenant, "880", "personal_zalo_import", `{}`, true, true)
 	addApproval("Sales", "110", "user", "1", personalZaloPending, true)
@@ -66,6 +68,8 @@ func TestPendingPersonalZaloApprovalChannelsMySQL(t *testing.T) {
 	addApproval("Off", "440", "user", "1", personalZaloPending, true)
 	addApproval("Inactive", "550", "user", "1", personalZaloPending, true)
 	addApproval("Internbot", "660", "user", "1", personalZaloPending, true)
+	addApproval("Paused Internbot", "661", "user", "1", personalZaloPending, true)
+	addApproval("Inactive Internbot", "662", "user", "1", personalZaloPending, true)
 	addApproval("OA", "770", "user", "1", personalZaloPending, true)
 	addApproval("Other", "880", "user", "1", personalZaloPending, true)
 
@@ -102,7 +106,7 @@ func TestPendingPersonalZaloApprovalChannelsMySQL(t *testing.T) {
 	}
 
 	request(tenant, "member", http.StatusForbidden)
-	if got, want := request(tenant, "admin", http.StatusOK), []channelSummary{{"Sales", "Sales", 2}, {"Support", "Support", 1}}; !reflect.DeepEqual(got, want) {
+	if got, want := request(tenant, "admin", http.StatusOK), []channelSummary{{"Internbot", "Internbot", 1}, {"Sales", "Sales", 2}, {"Support", "Support", 1}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("admin channels = %+v, want %+v", got, want)
 	}
 	if got, want := request(otherTenant, "owner", http.StatusOK), []channelSummary{{"Other", "Other", 1}}; !reflect.DeepEqual(got, want) {

@@ -79,6 +79,10 @@ const stubs = {
   VSwitch: toggleStub,
   VCheckbox: toggleStub,
   FacebookPageConnect: true,
+  PersonalZaloApprovals: {
+    props: ['focusReview'],
+    template: '<aside data-testid="personal-zalo-approvals" :data-focus-review="String(focusReview)" />',
+  },
 }
 
 const tenant = '/tenants/tenant'
@@ -139,8 +143,44 @@ async function mountPage(detail: boolean, canEdit = true, cachedChannel?: Channe
   const wrapper = mount(detail ? ChannelDetail : Channels, { global: { plugins: [pinia, router, i18n], stubs } })
   unmount = () => wrapper.unmount()
   await flushPromises()
-  return { wrapper, channelStore }
+  return { wrapper, channelStore, router }
 }
+
+it.each([
+  ['active Internbot for an admin', 'internbot', true, true, 'admin', true],
+  ['paused Internbot for an admin', 'internbot', true, false, 'admin', false],
+  ['inactive Internbot for an admin', 'internbot', false, true, 'admin', false],
+  ['active Internbot for a member', 'internbot', true, true, 'member', false],
+  ['Chatbot for an admin', 'chatbot', true, false, 'admin', true],
+] as const)('shows personal Zalo approvals for %s', async (_name, mode, active, internbotEnabled, role, visible) => {
+  storedChannel = {
+    ...personal,
+    is_active: active,
+    metadata: JSON.stringify({ ...originalMetadata, chatbot_mode: mode, internbot_enabled: internbotEnabled }),
+  }
+  const { wrapper } = await mountPage(true, true, undefined, role)
+  expect(wrapper.find('[data-testid="personal-zalo-approvals"]').exists()).toBe(visible)
+})
+
+it('refreshes stale Internbot metadata before opening approvals from the global notice', async () => {
+  storedChannel = {
+    ...personal,
+    metadata: JSON.stringify({ ...originalMetadata, chatbot_mode: 'internbot', internbot_enabled: false }),
+  }
+  const { wrapper, router } = await mountPage(true, true, undefined, 'admin')
+  expect(wrapper.find('[data-testid="personal-zalo-approvals"]').exists()).toBe(false)
+
+  storedChannel = {
+    ...storedChannel,
+    metadata: JSON.stringify({ ...originalMetadata, chatbot_mode: 'internbot', internbot_enabled: true }),
+  }
+  await router.push('/tenant/channels/personal#personal-zalo-approvals')
+  await flushPromises()
+
+  const approvals = wrapper.get('[data-testid="personal-zalo-approvals"]')
+  expect(approvals.attributes('data-focus-review')).toBe('true')
+  expect(api.get).toHaveBeenLastCalledWith(channelPath)
+})
 
 const editButton = 'button[aria-label="' + en.edit_channel + '"]'
 const field = (label: string) => '[aria-label="' + label + '"]'

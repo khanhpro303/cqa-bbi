@@ -43,6 +43,24 @@ func TestPersonalZaloRosterSnapshotValidation(t *testing.T) {
 	}
 }
 
+func TestPersonalZaloRosterChangesTrackKnownGroupsInInternbot(t *testing.T) {
+	const channel, account = "channel", "111"
+	existing := []models.PersonalZaloThreadApproval{
+		{ThreadType: personalZaloThreadGroup, ThreadID: "222", Status: personalZaloPending, Present: true},
+		{ThreadType: personalZaloThreadGroup, ThreadID: "333", Status: personalZaloApproved, Present: true},
+	}
+	snapshot := personalZaloRosterSnapshot{AccountExternalID: account, CapturedAt: time.Now(), Entries: []personalZaloRosterEntry{
+		{ThreadType: personalZaloThreadGroup, ThreadID: "333"},
+		{ThreadType: personalZaloThreadGroup, ThreadID: "444"},
+		{ThreadType: personalZaloThreadUser, ThreadID: "555"},
+	}}
+	changes := personalZaloRosterChanges(channel, snapshot, false, true, existing)
+	if len(changes) != 2 || changes[0].ThreadID != "555" || changes[0].Status != personalZaloPending || !changes[0].Present ||
+		changes[1].ThreadID != "222" || changes[1].Status != personalZaloPending || changes[1].Present {
+		t.Fatalf("expected the new friend pending and the departed group hidden, got %+v", changes)
+	}
+}
+
 func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.PersonalZaloRosterState{}, &models.PersonalZaloThreadApproval{}, &models.PersonalZaloInternbotRoster{}, &models.AppSetting{}, &models.CRMGroup{}); err != nil {
@@ -268,16 +286,21 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 
 	updateMetadata(`{"chatbot_mode":"internbot"}`)
 	expectEvent()
+	expectPendingNotice(0)
 	updateMetadata(`{"supervisor_group_id":"333","internbot_enabled":true}`)
-	setRoster(start.Add(6*time.Millisecond), append(existing, chatbotFriend, internbotFriendA, internbotFriendB)...)
-	push(*liveRoster.Load())
-	list(personalZaloPending, 1)
-	expectPendingNotice(0)
-
-	updateMetadata(`{"chatbot_mode":"chatbot"}`)
 	expectEvent()
-	expectPendingNotice(0)
-	toggle(true, "admin", http.StatusOK)
+	expectPendingNotice(1)
+
+	// The gateway posts a fresh roster when a friendship is accepted.
+	untrackedGroup := personalZaloRosterEntry{"group", "888", "Group joined in Internbot"}
+	setRoster(start.Add(6*time.Millisecond), append(existing, chatbotFriend, internbotFriendA, untrackedGroup)...)
+	push(*liveRoster.Load())
+	expectEvent()
+	expectPendingNotice(2)
+	list(personalZaloPending, 2)
+
+	setRoster(start.Add(7*time.Millisecond), append(existing, chatbotFriend, internbotFriendA, internbotFriendB)...)
+	push(*liveRoster.Load())
 	expectEvent()
 	expectPendingNotice(3)
 	pending := list(personalZaloPending, 3)
@@ -287,7 +310,23 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 			t.Fatalf("unexpected pending approval: %+v", item)
 		}
 	}
-	list(personalZaloApproved, 3)
+	push(*liveRoster.Load())
+	expectPendingNotice(3)
+	decision("user", internbotFriendA.ThreadID, personalZaloApproved, personalZaloPending, http.StatusNoContent)
+	expectEvent()
+	expectPendingNotice(2)
+	list(personalZaloApproved, 4)
+	list(personalZaloRejected, 1)
+
+	updateMetadata(`{"chatbot_mode":"chatbot"}`)
+	expectEvent()
+	expectPendingNotice(0)
+	setRoster(start.Add(8*time.Millisecond), append(existing, chatbotFriend, internbotFriendA, internbotFriendB)...)
+	toggle(true, "admin", http.StatusOK)
+	expectEvent()
+	expectPendingNotice(2)
+	list(personalZaloPending, 2)
+	list(personalZaloApproved, 4)
 	list(personalZaloRejected, 1)
 	groupAccess(time.Now(), http.StatusOK)
 }
