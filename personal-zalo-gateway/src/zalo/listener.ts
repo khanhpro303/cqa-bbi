@@ -1,8 +1,19 @@
+import { createRequire } from 'node:module';
 import { logger } from '../logger.js';
 import { isChatbotEligibleMessage } from '../chatbot/cqa-chatbot-client.js';
 import type { GatewayStore } from '../store/file-store.js';
 import type { IncomingGatewayMessage, ThreadType } from '../types.js';
 import { detectContentType, messageContentToString } from './helpers.js';
+
+const require = createRequire(import.meta.url);
+const { FriendEventType } = require('zca-js') as {
+  FriendEventType: { ADD: number; REMOVE: number };
+};
+
+interface FriendEvent {
+  type: number;
+  threadId: unknown;
+}
 
 async function resolveZaloName(api: any, uid: string): Promise<{ zaloName: string; avatar: string }> {
   try {
@@ -43,6 +54,7 @@ export interface ListenerContext {
   isCurrent?: () => boolean;
   onLiveMessage?: (message: IncomingGatewayMessage) => Promise<void>;
   onSelfMessage?: (threadId: string, threadType: ThreadType, message: ChatbotSelfMessage) => void | Promise<void>;
+  onFriendAdded?: (friendId: string, observedAt: string) => void | Promise<void>;
   onRosterEvent?: () => void | Promise<void>;
 }
 
@@ -126,7 +138,9 @@ function parseExplicitZaloTimestamp(value: unknown): number | null {
 }
 
 export function attachZaloListener(ctx: ListenerContext): void {
-  const { accountId, api, store, onConnected, onDisconnected, onLiveMessage, onSelfMessage, onRosterEvent } = ctx;
+  const {
+    accountId, api, store, onConnected, onDisconnected, onLiveMessage, onSelfMessage, onFriendAdded, onRosterEvent,
+  } = ctx;
   const listener = api.listener;
   const isCurrent = ctx.isCurrent ?? (() => true);
 
@@ -168,9 +182,19 @@ export function attachZaloListener(ctx: ListenerContext): void {
     }
   });
 
-  // zca-js emits these as hints. The authoritative membership is always a
-  // fresh getAllFriends/getAllGroups snapshot, never the event payload.
-  listener.on('friend_event', () => { void onRosterEvent?.(); });
+  listener.on('friend_event', (event: FriendEvent) => {
+    if (!isCurrent()) return;
+    if (event.type === FriendEventType.ADD) {
+      const observedAt = new Date().toISOString();
+      if (typeof event.threadId === 'string' && /^\d{1,64}$/.test(event.threadId)) {
+        void onFriendAdded?.(event.threadId, observedAt);
+      }
+      return;
+    }
+    // REQUEST only announces an invitation, not a friendship. REMOVE still
+    // reconciles from the authoritative roster so revocations are preserved.
+    if (event.type === FriendEventType.REMOVE) void onRosterEvent?.();
+  });
   listener.on('group_event', () => { void onRosterEvent?.(); });
 
   listener.on('old_messages', async (messages: any[]) => {

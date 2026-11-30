@@ -105,12 +105,17 @@ export async function captureRoster(
 
 async function postRoster(
   account: GatewayAccountRecord,
-  data: RosterSnapshot | { account_external_id: string; check_only: true },
+  data: RosterSnapshot | { account_external_id: string; check_only: true } | {
+    account_external_id: string;
+    friend_id: string;
+    observed_at: string;
+  },
   deployment: PersonalZaloChatbotConfig,
+  route = 'roster',
 ): Promise<number> {
   const base = chatbotEndpoint(deployment.baseUrl);
   if (!base) throw new Error('invalid_roster_endpoint');
-  const endpoint = base.replace(/\/chatbot\/personal-zalo$/, '/imports/personal-zalo/roster');
+  const endpoint = base.replace(/\/chatbot\/personal-zalo$/, `/imports/personal-zalo/${route}`);
   const requestId = randomUUID();
   const body = JSON.stringify({ request_id: requestId, tenant_id: account.tenantId, channel_id: account.channelId, ...data });
   const now = Date.now();
@@ -138,6 +143,27 @@ export async function pushRosterSnapshot(
 ): Promise<void> {
   const status = await postRoster(account, snapshot, deployment);
   if (status !== 204) throw new Error(`roster_push_http_${status}`);
+}
+
+export async function pushFriendAdded(
+  account: GatewayAccountRecord,
+  friendId: string,
+  observedAt: string,
+  deployment: PersonalZaloChatbotConfig,
+): Promise<void> {
+  const observedTime = Date.parse(observedAt);
+  if (typeof account.accountExternalId !== 'string' || typeof friendId !== 'string' ||
+      !zaloID.test(account.accountExternalId) || !zaloID.test(friendId) ||
+      friendId === account.accountExternalId ||
+      !Number.isFinite(observedTime) || new Date(observedTime).toISOString() !== observedAt) {
+    throw new Error('invalid_zalo_friend_added');
+  }
+  const status = await postRoster(account, {
+    account_external_id: account.accountExternalId,
+    friend_id: friendId,
+    observed_at: observedAt,
+  }, deployment, 'roster/friend-added');
+  if (status !== 204) throw new Error(`friend_added_push_http_${status}`);
 }
 
 export async function probeRoster(account: GatewayAccountRecord, deployment: PersonalZaloChatbotConfig): Promise<boolean> {
