@@ -2,7 +2,11 @@ package handlers
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -10,7 +14,9 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
 )
 
@@ -67,9 +73,14 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	const tenant, channelID, account = "zalo-approvals-tenant", "zalo-approvals-channel", "111"
+	const key, importSecret, gatewaySecret = "0123456789abcdef0123456789abcdef", "zalo-friend-fixture-import-secret", "zalo-friend-fixture-gateway-secret"
+	credentials, err := pkg.Encrypt([]byte(`{"import_secret":"`+importSecret+`"}`), key)
+	if err != nil {
+		t.Fatal(err)
+	}
 	createFacebookOAuthTenant(t, database, tenant)
 	channel := models.Channel{ID: channelID, TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: account,
-		Name: "Bound Zalo", Metadata: `{"personal_zalo_group_reply_enabled":true}`, CredentialsEncrypted: []byte("fixture")}
+		Name: "Bound Zalo", Metadata: `{"personal_zalo_group_reply_enabled":true}`, CredentialsEncrypted: credentials}
 	if err := database.Create(&channel).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +124,7 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	router.PUT("/channels/:channelId/approvals/:threadType/:threadId", DecidePersonalZaloApproval)
 	router.GET("/pending-approval-channels", GetPendingPersonalZaloApprovalChannels)
 	router.POST("/roster", IngestPersonalZaloRoster)
+	router.POST("/roster/friend-added", middleware.InternalHMACAuth(middleware.PersonalZaloChatbotSecretResolver(key, gatewaySecret), 5*time.Minute), IngestPersonalZaloFriendAdded)
 	router.POST("/thread-access", CheckPersonalZaloGroupThreadAccess)
 
 	send := func(method, path, tenantID, role string, payload any, want int) *httptest.ResponseRecorder {
@@ -291,16 +303,60 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	expectEvent()
 	expectPendingNotice(1)
 
-	// The gateway posts a fresh roster when a friendship is accepted.
-	untrackedGroup := personalZaloRosterEntry{"group", "888", "Group joined in Internbot"}
-	setRoster(start.Add(6*time.Millisecond), append(existing, chatbotFriend, internbotFriendA, untrackedGroup)...)
-	push(*liveRoster.Load())
+	friendAdded := func(accountID, friendID string, observedAt time.Time, want int, secrets ...string) {
+		t.Helper()
+		channelSignatureSecret, gatewaySignatureSecret := importSecret, gatewaySecret
+		if len(secrets) != 0 {
+			channelSignatureSecret, gatewaySignatureSecret = secrets[0], secrets[1]
+		}
+		requestID := pkg.NewUUID()
+		body, err := json.Marshal(gin.H{
+			"request_id": requestID, "tenant_id": tenant, "channel_id": channelID,
+			"account_external_id": accountID, "friend_id": friendID, "observed_at": observedAt,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		timestamp := fmt.Sprint(time.Now().Unix())
+		sign := func(secret string) string {
+			mac := hmac.New(sha256.New, []byte(secret))
+			fmt.Fprintf(mac, "%s.%s.", timestamp, requestID)
+			mac.Write(body)
+			return hex.EncodeToString(mac.Sum(nil))
+		}
+		request := httptest.NewRequest(http.MethodPost, "/roster/friend-added", bytes.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-CQA-Request-Id", requestID)
+		request.Header.Set("X-CQA-Timestamp", timestamp)
+		request.Header.Set("X-CQA-Signature", sign(channelSignatureSecret))
+		request.Header.Set("X-CQA-Chatbot-Signature", sign(gatewaySignatureSecret))
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != want {
+			t.Fatalf("friend-added returned %d, want %d: %s", response.Code, want, response.Body)
+		}
+	}
+	observedAt := time.Now().UTC().Truncate(time.Millisecond).Add(time.Millisecond)
+	friendAdded(account, internbotFriendA.ThreadID, observedAt, http.StatusUnauthorized, "invalid", gatewaySecret)
+	friendAdded(account, internbotFriendA.ThreadID, observedAt, http.StatusUnauthorized, importSecret, "invalid")
+	friendAdded(account, account, observedAt, http.StatusBadRequest)
+	friendAdded("999", internbotFriendA.ThreadID, observedAt, http.StatusNoContent)
+	friendAdded(account, internbotFriendA.ThreadID, start, http.StatusNoContent)
+	expectPendingNotice(1)
+
+	// ADD creates an approval even before Zalo's next roster capture.
+	friendAdded(account, internbotFriendA.ThreadID, observedAt, http.StatusNoContent)
 	expectEvent()
 	expectPendingNotice(2)
 	list(personalZaloPending, 2)
 
-	setRoster(start.Add(7*time.Millisecond), append(existing, chatbotFriend, internbotFriendA, internbotFriendB)...)
+	// A capture already in flight when ADD arrived cannot hide the new friend.
+	untrackedGroup := personalZaloRosterEntry{"group", "888", "Group joined in Internbot"}
+	setRoster(observedAt.Add(-time.Millisecond), append(existing, chatbotFriend, untrackedGroup)...)
 	push(*liveRoster.Load())
+	expectPendingNotice(2)
+
+	friendAdded(account, internbotFriendB.ThreadID, observedAt.Add(time.Millisecond), http.StatusNoContent)
 	expectEvent()
 	expectPendingNotice(3)
 	pending := list(personalZaloPending, 3)
@@ -310,22 +366,38 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 			t.Fatalf("unexpected pending approval: %+v", item)
 		}
 	}
-	push(*liveRoster.Load())
-	expectPendingNotice(3)
 	decision("user", internbotFriendA.ThreadID, personalZaloApproved, personalZaloPending, http.StatusNoContent)
 	expectEvent()
+	duplicateEvents, err := realtime.Subscribe(t.Context(), tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	friendAdded(account, internbotFriendA.ThreadID, observedAt.Add(2*time.Millisecond), http.StatusNoContent)
+	select {
+	case event := <-duplicateEvents:
+		t.Fatalf("duplicate ADD emitted an event: %s", event)
+	default:
+	}
 	expectPendingNotice(2)
 	list(personalZaloApproved, 4)
 	list(personalZaloRejected, 1)
 
+	// The periodic roster still discovers a friend whose socket event was missed.
+	fallbackFriend := personalZaloRosterEntry{"user", "999", "Recovered by periodic scan"}
+	withFallback := append(existing, chatbotFriend, internbotFriendA, internbotFriendB, fallbackFriend)
+	setRoster(observedAt.Add(3*time.Millisecond), withFallback...)
+	push(*liveRoster.Load())
+	expectEvent()
+	expectPendingNotice(3)
+
 	updateMetadata(`{"chatbot_mode":"chatbot"}`)
 	expectEvent()
 	expectPendingNotice(0)
-	setRoster(start.Add(8*time.Millisecond), append(existing, chatbotFriend, internbotFriendA, internbotFriendB)...)
+	setRoster(observedAt.Add(4*time.Millisecond), withFallback...)
 	toggle(true, "admin", http.StatusOK)
 	expectEvent()
-	expectPendingNotice(2)
-	list(personalZaloPending, 2)
+	expectPendingNotice(3)
+	list(personalZaloPending, 3)
 	list(personalZaloApproved, 4)
 	list(personalZaloRejected, 1)
 	groupAccess(time.Now(), http.StatusOK)

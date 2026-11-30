@@ -318,7 +318,8 @@ func personalZaloRosterChanges(channelID string, snapshot personalZaloRosterSnap
 		changes = append(changes, row)
 	}
 	for _, row := range byKey {
-		if row.Present {
+		// An in-flight snapshot can predate a friend added by the live listener.
+		if row.Present && row.FirstSeenAt.Before(snapshot.CapturedAt) {
 			row.Present = false
 			changes = append(changes, row)
 		}

@@ -10,7 +10,7 @@ import { GatewayStore } from '../src/store/file-store.js';
 import type { IncomingGatewayMessage } from '../src/types.js';
 import { ZaloAccountPool } from '../src/zalo/account-pool.js';
 
-const { Zalo } = createRequire(import.meta.url)('zca-js');
+const { FriendEventType, Zalo } = createRequire(import.meta.url)('zca-js');
 const session = { cookie: [], imei: 'test-device', userAgent: 'test-agent' };
 const deliveryToken = 'test-delivery-token-at-least-16';
 
@@ -53,12 +53,23 @@ class TestListener extends EventEmitter {
     }
   }
 
+  async friendEvent(event: unknown) {
+    for (const handleFriendEvent of this.rawListeners('friend_event')) {
+      await handleFriendEvent.call(this, event);
+    }
+  }
+
   stop() {}
 }
 
 async function connectFixture(
   t: TestContext,
-  options: { ownId?: string; groupIds?: string[]; sendMessage?: (text: string, threadId: string, type: number) => Promise<unknown> } = {},
+  options: {
+    ownId?: string;
+    groupIds?: string[];
+    getAllFriends?: (count: number, page: number) => Promise<unknown>;
+    sendMessage?: (text: string, threadId: string, type: number) => Promise<unknown>;
+  } = {},
 ) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-pool-'));
   const stateFile = path.join(dir, 'state.json');
@@ -77,6 +88,7 @@ async function connectFixture(
     listener,
     getOwnId: () => options.ownId || 'test-account',
     getUserInfo: async () => ({}),
+    getAllFriends: options.getAllFriends || (async () => []),
     getAllGroups: async () => ({ gridVerMap: Object.fromEntries((options.groupIds ?? []).map((id) => [id, '1'])) }),
     getGroupInfo: async () => ({ gridInfoMap: {} }),
     sendMessage: options.sendMessage || (async () => ({})),
@@ -90,6 +102,50 @@ async function connectFixture(
   assert.equal((await store.getAccount(account.id))?.status, 'connected');
   return { account, stateFile, store, listener, login, pool };
 }
+
+test('incoming and outgoing friend acceptance each push one delta without loading the Zalo roster', async (t) => {
+  configureTestChatbot(t);
+  const getAllFriends = t.mock.fn(async () => []);
+  const payloads: Record<string, string>[] = [];
+  let notifySecond!: () => void;
+  const secondDelivered = new Promise<void>((resolve) => { notifySecond = resolve; });
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
+    assert.equal(url, 'http://app:8080/api/internal/imports/personal-zalo/roster/friend-added');
+    payloads.push(JSON.parse(String(request.body)));
+    if (payloads.length === 2) notifySecond();
+    return new Response(null, { status: 204 });
+  });
+  const { listener } = await connectFixture(t, { ownId: '10001', getAllFriends });
+
+  await listener.friendEvent({
+    type: FriendEventType.REQUEST,
+    data: { fromUid: '20002', toUid: '10001', src: 0, message: '' },
+    threadId: '10001',
+    isSelf: false,
+  });
+  await listener.friendEvent({ type: FriendEventType.ADD, data: '20002', threadId: '20002', isSelf: false });
+
+  const largeNumericId = '900719925474099312345678';
+  await listener.friendEvent({
+    type: FriendEventType.REQUEST,
+    data: { fromUid: '10001', toUid: largeNumericId, src: 0, message: '' },
+    threadId: largeNumericId,
+    isSelf: true,
+  });
+  await listener.friendEvent({ type: FriendEventType.ADD, data: largeNumericId, threadId: largeNumericId, isSelf: false });
+  await secondDelivered;
+
+  assert.deepEqual(payloads.map((payload) => payload.friend_id), ['20002', largeNumericId]);
+  assert.ok(payloads.every((payload) => new Date(payload.observed_at).toISOString() === payload.observed_at));
+  assert.equal(getAllFriends.mock.callCount(), 0);
+  assert.equal(fetchMock.mock.callCount(), 2);
+
+  await listener.friendEvent({ type: FriendEventType.ADD, data: 'bad-id', threadId: 'bad-id', isSelf: false });
+  await listener.friendEvent({ type: FriendEventType.ADD, data: 20003, threadId: 20003, isSelf: false });
+  await listener.friendEvent({ type: FriendEventType.ADD, data: '10001', threadId: '10001', isSelf: false });
+  await new Promise(setImmediate);
+  assert.equal(fetchMock.mock.callCount(), 2);
+});
 
 test('a new direct text requests one CQA reply and sends it to the same Zalo user', async (t) => {
   t.after(() => {
