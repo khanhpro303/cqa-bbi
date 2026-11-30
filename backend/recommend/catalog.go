@@ -527,7 +527,7 @@ func (c *Catalog) ResolveFor(text string, allowed func(Variant) bool) string {
 }
 
 // LineOfSKUFor returns the line of a SKU (or of a "_DK" copy) when the
-// caller may see that SKU (the copy's real parent), else "".
+// caller may see that SKU and, for a copy, its real parent, else "".
 func (c *Catalog) LineOfSKUFor(sku string, allowed func(Variant) bool) string {
 	key := c.LineOfSKU(sku)
 	if key == "" || allowed == nil {
@@ -548,7 +548,8 @@ func (c *Catalog) LineOfSKUFor(sku string, allowed func(Variant) bool) string {
 	}
 	for _, cp := range l.Copies {
 		if strings.EqualFold(cp.SKU, sku) {
-			if v := l.scoped(allowed); v != nil && containsFold(v.Parents, cp.Parent) {
+			if v := l.scoped(allowed); v != nil && containsFold(v.Parents, cp.Parent) &&
+				allowed(Variant{SKU: cp.SKU, Parent: cp.Parent, Groups: cp.Groups, Brand: cp.Brand}) {
 				return key
 			}
 			return ""

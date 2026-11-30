@@ -338,7 +338,7 @@ func TestSummarize(t *testing.T) {
 		{CustomerCode: "KH", SKU: "GONE9", ProductName: "Mũ Cũ X - Đen - L", OrderDate: now.AddDate(0, 0, -20), Quantity: 4},
 		buy("KH", "B1", 500, 9), // outside 12 months
 	}
-	s := Summarize([]string{"KH"}, purchases, c, 12, 10, 2, false, now)
+	s := Summarize([]string{"KH"}, purchases, c, 12, 10, 2, false, nil, now)
 	if s.Orders != 4 || s.Quantity != 10 {
 		t.Errorf("orders=%d qty=%v", s.Orders, s.Quantity)
 	}
@@ -370,7 +370,7 @@ func TestSummarizeSkipsExcludedGroups(t *testing.T) {
 		buy("KH", "A1", 10, 2),
 		{CustomerCode: "KH", SKU: "K1", ProductName: "Promo K", OrderDate: now.AddDate(0, 0, -3), Quantity: 5000},
 	}
-	s := Summarize([]string{"KH"}, purchases, c, 12, 10, 5, false, now)
+	s := Summarize([]string{"KH"}, purchases, c, 12, 10, 5, false, nil, now)
 	if s.Quantity != 2 || s.Orders != 1 {
 		t.Errorf("qty=%v orders=%d, excluded items counted", s.Quantity, s.Orders)
 	}
@@ -402,6 +402,33 @@ func TestDKCopyStockCountsForLine(t *testing.T) {
 	if res.Dropped[DropOutOfStock] != 0 {
 		t.Errorf("dropped out of stock = %d (the copy's stock was ignored)", res.Dropped[DropOutOfStock])
 	}
+}
+
+func TestDKCopyRequiresProductScopeWithInventoryScope(t *testing.T) {
+	c := fixture()
+	allowed := func(v Variant) bool { return v.SKU != "A1_DK" }
+	if got := c.LineOfSKUFor("A1_DK", allowed); got != "" {
+		t.Fatalf("product-hidden copy resolved to %q", got)
+	}
+	stock := map[string]float64{"A1": 2, "A1_DK": 4, "B1": 1, "C1": 1, "D1": 1, "E1": 1, "F1": 1, "G1": 1}
+	settings := DefaultSettings()
+	settings.MaxPerStream = 10
+	res, err := Recommend(Request{
+		Catalog: c, Settings: settings, Basket: []string{"Half E"}, Stock: stock, Allowed: allowed,
+		StockVisible: func(Variant) bool { return true }, Goal: GoalSimilar, Now: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range res.Similar {
+		if it.Line == "Fullface A" {
+			if it.Stock == nil || *it.Stock != 2 {
+				t.Fatalf("Fullface A stock = %v; expected stock of visible variants only", it.Stock)
+			}
+			return
+		}
+	}
+	t.Fatalf("Fullface A missing from similar lines: %v", keys(res.Similar))
 }
 
 func TestScopedLineShowsOnlyAllowedVariants(t *testing.T) {

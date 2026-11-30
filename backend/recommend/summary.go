@@ -60,7 +60,7 @@ const dateLayout = "2006-01-02"
 // Summarize condenses purchases of the last months into the bot's view.
 // Items of excluded groups (promotions, supplies...) are left out.
 // withAmounts keeps sales values (staff only).
-func Summarize(codes []string, purchases []models.CustomerPurchase, c *Catalog, months, topN, recent int, withAmounts bool, now time.Time) HistorySummary {
+func Summarize(codes []string, purchases []models.CustomerPurchase, c *Catalog, months, topN, recent int, withAmounts bool, allowed func(Variant) bool, now time.Time) HistorySummary {
 	out := HistorySummary{CustomerCodes: codes, Months: months, TopGroups: []GroupSummary{}, TopLines: []LineSummary{}, RecentOrders: []OrderSummary{}}
 	cut := now.AddDate(0, -months, 0)
 	type lineAgg struct {
@@ -70,10 +70,22 @@ func Summarize(codes []string, purchases []models.CustomerPurchase, c *Catalog, 
 	lines := map[string]*lineAgg{}
 	groups := map[string]*GroupSummary{}
 	days := map[string]*OrderSummary{}
+	scopedLines := map[string]*Line{}
 	var groupTotal float64
 	for _, p := range purchases {
 		if p.OrderDate.Before(cut) || p.Quantity <= 0 || c.IsExcludedSKU(p.SKU) {
 			continue
+		}
+		key := c.LineOfSKUFor(p.SKU, allowed)
+		if key == "" && allowed != nil {
+			continue
+		}
+		line, seen := scopedLines[key]
+		if !seen {
+			if full := c.Line(key); full != nil {
+				line = full.scoped(allowed)
+			}
+			scopedLines[key] = line
 		}
 		day := p.OrderDate.In(vnZone).Format(dateLayout)
 		out.Quantity += p.Quantity
@@ -84,7 +96,6 @@ func Summarize(codes []string, purchases []models.CustomerPurchase, c *Catalog, 
 		if day > out.LastOrder {
 			out.LastOrder = day
 		}
-		key := c.LineOfSKU(p.SKU)
 		onSale := key != ""
 		if key == "" {
 			key = productLineName(p.ProductName, p.SKU)
@@ -92,8 +103,8 @@ func Summarize(codes []string, purchases []models.CustomerPurchase, c *Catalog, 
 		la := lines[key]
 		if la == nil {
 			la = &lineAgg{LineSummary: LineSummary{Line: key, OnSale: onSale}, days: map[string]bool{}}
-			if l := c.Line(key); l != nil && len(l.Parents) > 0 {
-				la.ParentCode = l.Parents[0]
+			if line != nil && len(line.Parents) > 0 {
+				la.ParentCode = line.Parents[0]
 			}
 			lines[key] = la
 		}
@@ -103,14 +114,14 @@ func Summarize(codes []string, purchases []models.CustomerPurchase, c *Catalog, 
 		if day > la.Last {
 			la.Last = day
 		}
-		if l := c.Line(key); l != nil {
-			for _, g := range l.Groups {
+		if line != nil {
+			for _, g := range line.Groups {
 				gs := groups[g]
 				if gs == nil {
 					gs = &GroupSummary{Group: g}
 					groups[g] = gs
 				}
-				share := p.Quantity / float64(len(l.Groups))
+				share := p.Quantity / float64(len(line.Groups))
 				gs.Quantity += share
 				groupTotal += share
 				if day > gs.Last {

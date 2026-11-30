@@ -59,14 +59,14 @@ func cyclesOf(stats map[string]*LineStat, s Settings, now time.Time) []Cycle {
 		if n < s.CycleMinOrders || n < 2 {
 			continue
 		}
-		first, last := dayNumber(st.Orders[0].Day), dayNumber(st.Orders[n-1].Day)
+		first, last := st.Orders[0].N, st.Orders[n-1].N
 		interval := float64(last-first) / float64(n-1)
 		if interval <= 0 {
 			continue
 		}
 		var sq float64
 		for i := 1; i < n; i++ {
-			g := float64(dayNumber(st.Orders[i].Day)-dayNumber(st.Orders[i-1].Day)) - interval
+			g := float64(st.Orders[i].N-st.Orders[i-1].N) - interval
 			sq += g * g
 		}
 		var qty float64
@@ -78,7 +78,8 @@ func cyclesOf(stats map[string]*LineStat, s Settings, now time.Time) []Cycle {
 		c := Cycle{
 			Line: key, Orders: n, IntervalDays: round1(interval), Variation: round3(math.Sqrt(sq/float64(n-1)) / interval),
 			AvgQty: round3(qty / float64(n)), LastOrder: st.Orders[n-1].Day, DaysSince: since,
-			NextDue: time.Unix(int64(last)*86400, 0).UTC().AddDate(0, 0, int(math.Round(interval))).Format(dateLayout),
+			// The first day the line counts as overdue (since ≥ interval).
+			NextDue: time.Unix(int64(last)*86400, 0).UTC().AddDate(0, 0, int(math.Ceil(interval))).Format(dateLayout),
 			Status:  cycleStatus(ratio, s), Urgency: round3(cycleUrgency(ratio, s)), lastAt: st.Orders[n-1].At,
 		}
 		out = append(out, c)
@@ -169,8 +170,12 @@ func roundQty(q float64) float64 {
 func round1(f float64) float64 { return math.Round(f*10) / 10 }
 
 // RFM scoring (layer 1.2): each customer's recency, frequency and monetary
-// value over rfmMonths, scored 1-5 by quintile across the tenant.
+// value over rfmMonths (or the shorter history window), scored 1-5 by
+// quintile across the tenant.
 const rfmMonths = 12
+
+// rfmWindow is the RFM window in months for the settings.
+func rfmWindow(s Settings) int { return min(rfmMonths, s.HistoryMonths) }
 
 type rfmValue struct {
 	recency   int
@@ -179,8 +184,8 @@ type rfmValue struct {
 }
 
 // rfmOf measures one customer's purchases.
-func rfmOf(purchases []models.CustomerPurchase, now time.Time) (rfmValue, bool) {
-	cut := now.AddDate(0, -rfmMonths, 0)
+func rfmOf(purchases []models.CustomerPurchase, now time.Time, months int) (rfmValue, bool) {
+	cut := now.AddDate(0, -months, 0)
 	days := map[string]bool{}
 	var last time.Time
 	var v rfmValue
@@ -219,11 +224,15 @@ func scoreRFM(profiles []models.CustomerTasteProfile, values map[string]rfmValue
 	if len(values) == 0 {
 		return
 	}
+	// F and M rank only customers who bought in the window: the many
+	// dormant zeros would otherwise lift every one-order customer to F4-F5.
 	var rs, fs, ms []float64
 	for _, v := range values {
 		rs = append(rs, -float64(v.recency)) // more recent scores higher
-		fs = append(fs, float64(v.frequency))
-		ms = append(ms, v.monetary)
+		if v.frequency > 0 {
+			fs = append(fs, float64(v.frequency))
+			ms = append(ms, v.monetary)
+		}
 	}
 	sort.Float64s(rs)
 	sort.Float64s(fs)
@@ -263,8 +272,18 @@ func rfmSegment(r, f int) string {
 	return "Cần chăm sóc"
 }
 
-// CustomerCycles are the repurchase cycles of a customer's purchases on the
-// catalog's lines, most urgent first.
-func CustomerCycles(purchases []models.CustomerPurchase, c *Catalog, s Settings, now time.Time) []Cycle {
-	return cyclesOf(lineStats(purchases, c.LineOfSKU, s.Lambda(), now), s, now)
+// CustomerCycles are the repurchase cycles of a customer's purchases since
+// a date (zero = all) on the catalog's lines the caller may see (allowed nil
+// = all), most urgent first.
+func CustomerCycles(purchases []models.CustomerPurchase, c *Catalog, allowed func(Variant) bool, since time.Time, s Settings, now time.Time) []Cycle {
+	if !since.IsZero() {
+		kept := make([]models.CustomerPurchase, 0, len(purchases))
+		for _, p := range purchases {
+			if !p.OrderDate.Before(since) {
+				kept = append(kept, p)
+			}
+		}
+		purchases = kept
+	}
+	return cyclesOf(lineStats(purchases, func(sku string) string { return c.LineOfSKUFor(sku, allowed) }, s.Lambda(), now), s, now)
 }

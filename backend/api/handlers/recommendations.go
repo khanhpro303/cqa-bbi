@@ -191,7 +191,7 @@ func TestRecommendations(c *gin.Context) {
 		return
 	}
 	if req.WithHistory && len(codes) > 0 {
-		if hist, err := runPurchaseHistory(ctx, tenantID, codes, historyDefaultMonths, true); err == nil {
+		if hist, err := runPurchaseHistory(ctx, tenantID, codes, historyDefaultMonths, true, nil); err == nil {
 			body["history"] = hist["history"]
 		}
 	}

@@ -112,6 +112,29 @@ var ErrRunning = errors.New("đang có một lần làm mới khác chạy")
 // lock, so two servers (replicas, an overlapping deploy) never refresh the
 // same tenant at once. ErrRunning when either is held.
 func (rn *Runner) begin(ctx context.Context, tenantID string) (*refreshHold, error) {
+	hold, err := lockRefresh(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	var tenant models.Tenant
+	if err := db.DB.WithContext(ctx).Select("id").First(&tenant, "id = ?", tenantID).Error; err != nil {
+		hold.release()
+		return nil, fmt.Errorf("kiểm tra tenant trước khi làm mới: %w", err)
+	}
+	return hold, nil
+}
+
+// LockTenantDeletion serializes deleting a tenant with its recommendation
+// refresh. The caller must release the lock after its delete transaction.
+func LockTenantDeletion(ctx context.Context, tenantID string) (func(), error) {
+	hold, err := lockRefresh(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return hold.release, nil
+}
+
+func lockRefresh(ctx context.Context, tenantID string) (*refreshHold, error) {
 	lock := refreshLock(tenantID)
 	if !lock.TryLock() {
 		return nil, ErrRunning
@@ -268,18 +291,34 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 		return fail("lưu vector khẩu vị", ErrLockLost)
 	}
 	if err := CommitRefresh(ctx, db.DB, tenantID, profiles, run, prev, link, now); err != nil {
-		// The COMMIT may have reached MySQL even though its reply did not:
-		// read the pointer under a lock so a finishing commit is seen.
-		probeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		cur, lerr := activeRunLocked(probeCtx, db.DB, tenantID)
-		cancel()
-		if lerr != nil || cur.RunID != run.RunID || run.RunID == "" {
+		if errors.Is(err, ErrSourceChanged) || errors.Is(err, ErrRunMoved) {
 			dropStaged(tenantID, run.RunID)
 			return fail("lưu vector khẩu vị", err)
 		}
-		log.Printf("[recommend] tenant=%s commit reported %v but run %s is active: treating as published", tenantID, err, run.RunID)
+		// The COMMIT may have reached MySQL even though its reply did not:
+		// read the pointer under a lock so a finishing commit is seen. An
+		// unlinked run is "" and counts as published when the pointer is
+		// empty too.
+		probeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cur, lerr := activeRunLocked(probeCtx, db.DB, tenantID)
+		cancel()
+		if lerr != nil || cur.RunID != run.RunID || (run.RunID == "" && prev.RunID == "") {
+			dropStaged(tenantID, run.RunID)
+			return fail("lưu vector khẩu vị", err)
+		}
+		log.Printf("[recommend] tenant=%s commit reported %v but run %q is active: treating as published", tenantID, err, run.RunID)
 	}
-	st.Profiles = len(profiles)
+	if hold.db.Held(ctx) {
+		PurgeOldRuns(ctx, db.DB, tenantID, run, now)
+	} else {
+		log.Printf("[recommend] tenant=%s lost the refresh lock after publishing: old runs are purged by the next refresh", tenantID)
+	}
+	st.Profiles = 0
+	for _, p := range profiles {
+		if p.Dims > 0 {
+			st.Profiles++
+		}
+	}
 	st.Cycles, st.CobuyRules, st.Baskets, st.SkippedBaskets = len(built.Cycles), len(built.Cobuy), built.Baskets, built.SkippedBaskets
 	if built.SkippedBaskets > 0 {
 		st.Warnings = append(st.Warnings, fmt.Sprintf("Bỏ qua %d ngày nhập có hơn %d dòng khi tính ma trận mua kèm (đơn gom hàng).", built.SkippedBaskets, s.CobuyMaxBasketLines))
@@ -378,7 +417,7 @@ func LoadCounts(ctx context.Context, tenantID string) Counts {
 	}
 	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.Purchases)
 	db.DB.WithContext(ctx).Model(&models.CustomerPurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Distinct("customer_code").Count(&c.Customers)
-	db.DB.WithContext(ctx).Model(&models.CustomerTasteProfile{}).Where("tenant_id = ?", tenantID).Count(&c.Profiles)
+	db.DB.WithContext(ctx).Model(&models.CustomerTasteProfile{}).Where("tenant_id = ? AND dims > 0", tenantID).Count(&c.Profiles)
 	db.DB.WithContext(ctx).Model(&models.CustomerRepurchase{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.Cycles)
 	db.DB.WithContext(ctx).Model(&models.RecCobuy{}).Where("tenant_id = ? AND run_id = ?", tenantID, run).Count(&c.CobuyRules)
 	if cat, err := LoadCatalog(ctx, tenantID, LoadSettings(tenantID).ExcludedGroups); err == nil {

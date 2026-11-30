@@ -71,7 +71,7 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	if err := database.Create(&rules).Error; err != nil {
 		t.Fatal(err)
 	}
-	profile := models.CustomerTasteProfile{TenantID: tenant, CustomerCode: "KH1", RunID: "run-new", Orders: 4, Lines: 2, UpdatedAt: now}
+	profile := models.CustomerTasteProfile{TenantID: tenant, CustomerCode: "KH1", RunID: "run-new", Orders: 4, Lines: 2, RFM: "R5F4M4", RFMSegment: "Khách VIP", UpdatedAt: now}
 	if err := database.Create(&profile).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,8 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	ctx := context.Background()
 	products := []models.CachedProduct{
 		{ID: pkg.NewUUID(), TenantID: tenant, MA: "A1", MA_CHA: "PA", TEN_DONG_BO_WEB: "Fullface A", DON_GIA_BAN: 1_000_000},
-		{ID: pkg.NewUUID(), TenantID: tenant, MA: "E1", MA_CHA: "PE", TEN_DONG_BO_WEB: "Half E", DON_GIA_BAN: 500_000},
+		{ID: pkg.NewUUID(), TenantID: tenant, MA: "E1", MA_CHA: "PE", TEN_DONG_BO_WEB: "Half E", LIST_TEN_NHOM_VTHH: "Visible Group", DON_GIA_BAN: 500_000},
+		{ID: pkg.NewUUID(), TenantID: tenant, MA: "E2", MA_CHA: "AA", TEN_DONG_BO_WEB: "Half E", LIST_TEN_NHOM_VTHH: "Hidden Group", DON_GIA_BAN: 600_000},
 	}
 	if err := database.Create(&products).Error; err != nil {
 		t.Fatal(err)
@@ -142,19 +143,35 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	if err := database.Create(&purchases).Error; err != nil {
 		t.Fatal(err)
 	}
-	history, err := runPurchaseHistory(ctx, tenant, []string{"KH1"}, 1, false)
+	history, err := runPurchaseHistory(ctx, tenant, []string{"KH1"}, 1, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if history["repurchase_cycles"] != nil {
 		t.Fatalf("one-month history included an older cycle: %+v", history["repurchase_cycles"])
 	}
-	history, err = runPurchaseHistory(ctx, tenant, []string{"KH1"}, 6, false)
+	history, err = runPurchaseHistory(ctx, tenant, []string{"KH1"}, 6, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cycles, _ := history["repurchase_cycles"].([]recommend.Cycle)
 	if len(cycles) != 1 || cycles[0].Line != "Fullface A" {
 		t.Fatalf("six-month history should include Fullface A's cycle: %+v", cycles)
+	}
+	// Staff whose product scope excludes A1 see neither its orders nor its
+	// cycle.
+	history, err = runPurchaseHistory(ctx, tenant, []string{"KH1"}, 6, true, func(v recommend.Variant) bool { return v.SKU == "E1" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := history["history"].(recommend.HistorySummary)
+	if history["repurchase_cycles"] != nil || history["customer_segment"] != nil ||
+		len(sum.TopLines) != 1 || sum.TopLines[0].Line != "Half E" || sum.TopLines[0].ParentCode != "PE" ||
+		len(sum.TopGroups) != 1 || sum.TopGroups[0].Group != "Visible Group" {
+		t.Fatalf("scoped history = %+v cycles %+v segment %+v", sum, history["repurchase_cycles"], history["customer_segment"])
+	}
+	fullHistory, err := runPurchaseHistory(ctx, tenant, []string{"KH1"}, 6, true, nil)
+	if err != nil || fullHistory["customer_segment"] == nil {
+		t.Fatalf("staff with full product scope should receive RFM: %v, %v", fullHistory, err)
 	}
 }

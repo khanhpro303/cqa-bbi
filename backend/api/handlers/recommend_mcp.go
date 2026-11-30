@@ -132,7 +132,7 @@ func handleRecommendTool(ctx context.Context, tenantID, agentType, permissionTok
 	}
 	var body gin.H
 	if name == agents.ToolPurchaseHistory {
-		body, err = runPurchaseHistory(ctx, tenantID, codes, args.Months, agentType == "private")
+		body, err = runPurchaseHistory(ctx, tenantID, codes, args.Months, agentType == "private", recommendAllowed(permissions))
 	} else {
 		ordersAllowed, _, _ := permissions.IsResourceAllowed("orders")
 		in := recommendInput{
@@ -395,7 +395,9 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 	return body, nil
 }
 
-func runPurchaseHistory(ctx context.Context, tenantID string, codes []string, months int, withAmounts bool) (gin.H, error) {
+// allowed is the caller's product scope (nil = all): purchases of products
+// outside it, or no longer in the catalog to check, are left out.
+func runPurchaseHistory(ctx context.Context, tenantID string, codes []string, months int, withAmounts bool, allowed func(recommend.Variant) bool) (gin.H, error) {
 	if len(codes) == 0 {
 		return gin.H{"status": "no_customer", "message": "Chưa xác định được khách hàng. Nhân viên cần truyền customer_code; khách cần xác thực tài khoản có mã khách hàng."}, nil
 	}
@@ -414,24 +416,21 @@ func runPurchaseHistory(ctx context.Context, tenantID string, codes []string, mo
 	}
 	now := time.Now()
 	cutoff := now.AddDate(0, -months, 0)
-	purchases = slices.DeleteFunc(purchases, func(p models.CustomerPurchase) bool {
-		return p.OrderDate.Before(cutoff)
-	})
-	sum := recommend.Summarize(codes, purchases, catalog, months, historyTopN, historyRecentOrders, withAmounts, now)
+	sum := recommend.Summarize(codes, purchases, catalog, months, historyTopN, historyRecentOrders, withAmounts, allowed, now)
 	if sum.Orders == 0 {
 		return gin.H{"status": "success", "message": "Không có đơn nhập hàng nào trong khoảng thời gian này.", "history": sum}, nil
 	}
 	body := gin.H{"status": "success", "history": sum}
 	// Layer 1.2: the lines the customer buys on a cycle, most due first.
-	cycles := recommend.CustomerCycles(purchases, catalog, s, now)
+	cycles := recommend.CustomerCycles(purchases, catalog, allowed, cutoff, s, now)
 	if len(cycles) > historyTopN {
 		cycles = cycles[:historyTopN]
 	}
 	if len(cycles) > 0 {
 		body["repurchase_cycles"] = cycles
 	}
-	// The RFM segment is an internal label: staff only.
-	if p := recommend.MergeProfiles(profiles, 0); withAmounts && p != nil && p.RFM != "" {
+	// The tenant-wide RFM segment requires staff access to all products.
+	if p := recommend.MergeProfiles(profiles, 0); withAmounts && allowed == nil && p != nil && p.RFM != "" {
 		body["customer_segment"] = gin.H{"segment": p.RFMSegment, "rfm": p.RFM, "days_since_last_order": p.RecencyDays, "order_days_12m": p.Frequency, "sales_12m": p.Monetary}
 	}
 	return body, nil
