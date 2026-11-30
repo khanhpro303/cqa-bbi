@@ -45,6 +45,7 @@
                   <v-alert v-else type="info" variant="tonal" density="compact" class="mb-3">
                     {{ $t('personal_zalo_internbot_save_mode_first') }}
                   </v-alert>
+                  <PersonalZaloInternbotCapabilities :key="`caps-${editChannelId}`" :tenant-id="tenantId" :channel-id="initialChannel.id" class="mt-3" />
                 </template>
               </template>
               <v-select
@@ -185,6 +186,7 @@ import ComplaintCaseSettings from './ComplaintCaseSettings.vue'
 import PersonalZaloBotModePicker from './PersonalZaloBotModePicker.vue'
 import PersonalZaloGroupSettings from './PersonalZaloGroupSettings.vue'
 import PersonalZaloInternbotSettings from './PersonalZaloInternbotSettings.vue'
+import PersonalZaloInternbotCapabilities from './PersonalZaloInternbotCapabilities.vue'
 import ZaloGroupSettings from './ZaloGroupSettings.vue'
 import { readPersonalZaloBotSettings, type PersonalZaloBotMode } from './personalZaloBotSettings'
 import { personalZaloGroupSettingsPatch, readPersonalZaloGroupSettings } from './personalZaloGroupSettings'

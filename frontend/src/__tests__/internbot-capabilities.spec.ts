@@ -1,0 +1,92 @@
+// @vitest-environment happy-dom
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { describe, expect, it, vi } from 'vitest'
+import { createI18n } from 'vue-i18n'
+import vi_ from '../i18n/vi'
+import en from '../i18n/en'
+import PersonalZaloInternbotCapabilities from '../components/channels/PersonalZaloInternbotCapabilities.vue'
+
+const api = vi.hoisted(() => ({ get: vi.fn() }))
+vi.mock('../api', () => ({ default: api }))
+
+const passthrough = { template: '<div><slot /></div>' }
+const stubs = {
+  VExpansionPanels: passthrough,
+  VExpansionPanel: { template: '<div v-bind="$attrs"><slot /></div>' },
+  VExpansionPanelTitle: passthrough,
+  VExpansionPanelText: passthrough,
+  VAlert: { template: '<div role="alert"><slot /><slot name="append" /></div>' },
+  VBtn: { template: '<button @click="$emit(\'click\')"><slot /></button>' },
+  VIcon: true,
+  ToolHelp: { props: ['name'], template: '<i :data-help="name" />' },
+}
+
+function mountCaps() {
+  const i18n = createI18n({ legacy: false, locale: 'vi', messages: { vi: vi_, en } })
+  return mount(PersonalZaloInternbotCapabilities, {
+    props: { tenantId: 't1', channelId: 'c1' },
+    global: { plugins: [createPinia(), i18n], stubs },
+  })
+}
+
+describe('Internbot capabilities panel', () => {
+  it('lists what each audience can use, what is blocked, with the tool explanations', async () => {
+    api.get.mockResolvedValueOnce({ data: {
+      agents_enabled: false,
+      guest: { status: 'ready', tools: ['search_knowledge'], agents: [] },
+      verified: { status: 'ready', tools: ['search_products', 'lookup_order', 'search_knowledge'], agents: [] },
+      blocked: [
+        { name: 'order_cart_update', reason: 'personal_zalo' },
+        { name: 'complaint_record', reason: 'internbot_escalates' },
+      ],
+    } })
+    const wrapper = mountCaps()
+    await flushPromises()
+
+    expect(api.get).toHaveBeenCalledWith('/tenants/t1/channels/c1/personal-zalo/internbot-capabilities')
+    const guest = wrapper.get('[data-testid="internbot-caps-guest"]')
+    expect(guest.text()).toContain('Tìm tài liệu')
+    expect(guest.find('[data-testid="internbot-cap-guest-search_products"]').exists()).toBe(false)
+    const verified = wrapper.get('[data-testid="internbot-caps-verified"]')
+    expect(verified.text()).toContain('Tìm sản phẩm')
+    expect(verified.text()).toContain('Tra đơn hàng')
+    expect(verified.find('[data-help="lookup_order"]').exists()).toBe(true)
+    const blocked = wrapper.get('[data-testid="internbot-caps-blocked"]')
+    expect(blocked.text()).toContain('Thêm, sửa giỏ hàng')
+    expect(blocked.text()).toContain('Ghi khiếu nại')
+    expect(wrapper.find('[data-testid="internbot-caps-status"]').exists()).toBe(false)
+  })
+
+  it('explains why an audience gets less, and which agents answer', async () => {
+    api.get.mockResolvedValueOnce({ data: {
+      agents_enabled: true,
+      guest: { status: 'no_document_agent', tools: [], agents: [] },
+      verified: { status: 'erp_off', tools: ['search_knowledge'], agents: ['Tư vấn'] },
+      blocked: [],
+    } })
+    const wrapper = mountCaps()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain(vi_.internbot_caps_agents_on)
+    expect(wrapper.get('[data-testid="internbot-caps-guest"]').text()).toContain(vi_.internbot_caps_status_no_document_agent)
+    const verified = wrapper.get('[data-testid="internbot-caps-verified"]')
+    expect(verified.text()).toContain(vi_.internbot_caps_status_erp_off)
+    expect(verified.text()).toContain('Tư vấn')
+  })
+
+  it('offers a retry when loading fails', async () => {
+    api.get.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mountCaps()
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain(vi_.internbot_caps_unavailable)
+  })
+
+  it('has a Vietnamese and English text for every audience status', () => {
+    const statuses = ['chatbot_off', 'no_agent', 'no_document_agent', 'knowledge_not_configured', 'flow_not_configured', 'erp_off']
+    for (const messages of [vi_, en] as Record<string, unknown>[]) {
+      for (const s of statuses) expect(messages[`internbot_caps_status_${s}`]).toBeTruthy()
+      for (const r of ['personal_zalo', 'internbot_escalates']) expect(messages[`internbot_caps_blocked_${r}`]).toBeTruthy()
+    }
+  })
+})

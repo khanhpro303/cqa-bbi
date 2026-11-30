@@ -100,8 +100,7 @@ func runGuestKnowledge(ctx context.Context, client *LangflowClient, flow Langflo
 	if !rules.Knowledge && !complaints {
 		return LangflowResult{Text: GuestKnowledgeUnavailableReply}, nil
 	}
-	if flow.APIURL == "" || flow.APIKey == "" || flow.PublicFlowID == "" || sameGuestFlowID(flow.FlowID, flow.PublicFlowID) ||
-		flow.PublicFlowIDSource != LangflowSourceTenant || flow.APIKeySource != LangflowSourceTenant || key == "" || tenantID == "" || scope == "" {
+	if !GuestKnowledgeConfigured(flow) || key == "" || tenantID == "" || scope == "" {
 		return LangflowResult{}, ErrGuestKnowledgeNotConfigured
 	}
 	token, err := SignKnowledgePreviewToken(key, tenantID, "public")
@@ -136,6 +135,14 @@ func runGuestKnowledge(ctx context.Context, client *LangflowClient, flow Langflo
 		result.Text = GuestKnowledgeUnavailableReply
 	}
 	return result, nil
+}
+
+// GuestKnowledgeConfigured reports whether the tenant set up its own public
+// flow and API key, which unverified guests are answered from. Without them a
+// guest gets GuestKnowledgeUnavailableReply.
+func GuestKnowledgeConfigured(flow LangflowConfig) bool {
+	return flow.APIURL != "" && flow.APIKey != "" && flow.PublicFlowID != "" && !sameGuestFlowID(flow.FlowID, flow.PublicFlowID) &&
+		flow.PublicFlowIDSource == LangflowSourceTenant && flow.APIKeySource == LangflowSourceTenant
 }
 
 func sameGuestFlowID(a, b string) bool {

@@ -66,16 +66,12 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 	}
 	grant.flowID = flowID
 	grant.prompt = strings.TrimSpace(plan.BasePrompt(settings[promptKey].ValuePlain))
-	agentToken := strings.TrimSpace(settings["ai_agent_erp_token_"+identity.AgentType].ValuePlain)
-	if identity.AgentType == "private" && agentToken == "" {
-		agentToken = strings.TrimSpace(settings["ai_agent_erp_token"].ValuePlain)
-	}
 	permissions := engine.GroupPermissionContext{
 		TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID,
 		AgentType: identity.AgentType, PersonalZalo: true,
 	}
 	erpAgentToken := ""
-	if agentToken != "" && erpActiveForRole(settings, identity.AgentType) {
+	if agentToken := personalZaloERPAgentToken(settings, identity.AgentType); agentToken != "" {
 		var err error
 		permissions, err = engine.ResolvePersonalZaloERPPermissions(ctx, req.TenantID, req.ChannelID, req.SenderID, identity.AgentType, identity.Customer)
 		if err != nil {
@@ -126,6 +122,20 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		return grant, errors.New("specialist scoped agent token is unavailable")
 	}
 	return grant, nil
+}
+
+// personalZaloERPAgentToken is the ERP MCP credential a verified 1:1 turn of
+// agentType runs with, or "" when ERP is off for that role or has no token;
+// the turn then reads documents only.
+func personalZaloERPAgentToken(settings map[string]models.AppSetting, agentType string) string {
+	token := strings.TrimSpace(settings["ai_agent_erp_token_"+agentType].ValuePlain)
+	if agentType == "private" && token == "" {
+		token = strings.TrimSpace(settings["ai_agent_erp_token"].ValuePlain)
+	}
+	if token == "" || !erpActiveForRole(settings, agentType) {
+		return ""
+	}
+	return token
 }
 
 func personalZaloPermissionsHash(permissions engine.GroupPermissionContext) string {

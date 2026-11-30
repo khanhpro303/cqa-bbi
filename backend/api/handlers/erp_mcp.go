@@ -70,6 +70,32 @@ func erpMCPToolsForAgent(agentType string) []erpMCPTool {
 	return tools
 }
 
+// erpMCPListedTools is the tools/list answer before the turn's agent narrows
+// it. A knowledge preview token (an unverified guest, or a verified customer
+// while ERP is off) reads documents only, plus complaint_record on a signed
+// Personal Zalo complaint turn.
+func erpMCPListedTools(tenantID, agentType string, preview, personalComplaint bool) []erpMCPTool {
+	if preview {
+		tools := []erpMCPTool{knowledgeMCPTool(tenantID)}
+		if personalComplaint {
+			tools = append(tools, complaintMCPTool())
+		}
+		return tools
+	}
+	tools := append(erpMCPToolsForAgent(agentType), listedOrderTools()...)
+	tools = append(tools, knowledgeMCPTool(tenantID), complaintMCPTool())
+	return append(tools, recommendTools(tenantID)...)
+}
+
+// personalZaloRefusedTool reports whether Personal Zalo turns may never call
+// a tool, whoever chats and whichever agent answers: the order cart and order
+// changes run on the Zalo OA only.
+func personalZaloRefusedTool(name string) bool {
+	_, cart := findCartTool(name)
+	_, order := findOrderTool(name)
+	return cart || order
+}
+
 const erpMCPToolContextKey = "erp_mcp_tool"
 
 func ERPMCP(c *gin.Context) {
@@ -149,18 +175,7 @@ func ERPMCP(c *gin.Context) {
 	case "ping":
 		reply(gin.H{})
 	case "tools/list":
-		if preview {
-			tools := []erpMCPTool{knowledgeMCPTool(tenantID)}
-			if personalComplaint {
-				tools = append(tools, complaintMCPTool())
-			}
-			reply(gin.H{"tools": turn.filter(tools)})
-			return
-		}
-		tools := append(erpMCPToolsForAgent(agentType), listedOrderTools()...)
-		tools = append(tools, knowledgeMCPTool(tenantID), complaintMCPTool())
-		tools = append(tools, recommendTools(tenantID)...)
-		reply(gin.H{"tools": turn.filter(tools)})
+		reply(gin.H{"tools": turn.filter(erpMCPListedTools(tenantID, agentType, preview, personalComplaint))})
 	case "tools/call":
 		var params struct {
 			Name      string                     `json:"name"`
@@ -400,6 +415,9 @@ func (t mcpTurn) refuse(name string) string {
 	}
 	if t.permissions.DryRun && agents.ToolWrites(name) {
 		return `{"error":"dry_run","message":"Đang chạy thử: công cụ ghi dữ liệu không được gọi."}`
+	}
+	if t.permissions.PersonalZalo && personalZaloRefusedTool(name) {
+		return `{"error":"forbidden_scope","message":"Kênh Zalo cá nhân chỉ hỗ trợ tra cứu ERP. Vui lòng dùng Zalo OA để đặt, sửa hoặc huỷ đơn."}`
 	}
 	return ""
 }

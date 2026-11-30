@@ -77,6 +77,24 @@ export interface PersonalZaloGroupsResponse {
   supervisor_available?: boolean
 }
 
+export type InternbotAudienceStatus = 'ready' | 'chatbot_off' | 'no_agent' | 'no_document_agent' |
+  'knowledge_not_configured' | 'flow_not_configured' | 'erp_off'
+
+export interface InternbotAudience {
+  status: InternbotAudienceStatus
+  tools: string[]
+  agents: string[]
+}
+
+// What Internbot can look up on a channel with today's settings
+// (GET /channels/:id/personal-zalo/internbot-capabilities).
+export interface InternbotCapabilities {
+  agents_enabled: boolean
+  guest: InternbotAudience
+  verified: InternbotAudience
+  blocked: { name: string; reason: 'personal_zalo' | 'internbot_escalates' }[]
+}
+
 export const useChannelStore = defineStore('channels', () => {
   const channels = ref<Channel[]>([])
   const accountOwners = ref<PersonalZaloAccountOwner[]>([])
@@ -185,6 +203,11 @@ export const useChannelStore = defineStore('channels', () => {
     return data
   }
 
+  async function fetchInternbotCapabilities(tenantId: string, channelId: string): Promise<InternbotCapabilities> {
+    const { data } = await api.get<InternbotCapabilities>(`/tenants/${tenantId}/channels/${channelId}/personal-zalo/internbot-capabilities`)
+    return data
+  }
+
   async function connectPersonalZaloGateway(tenantId: string, channelId: string): Promise<PersonalZaloGatewayState> {
     const { data } = await api.post(`/tenants/${tenantId}/channels/${channelId}/personal-zalo-gateway/connect`)
     return data
@@ -217,6 +240,7 @@ export const useChannelStore = defineStore('channels', () => {
     updateAccountOwners,
     fetchPersonalZaloGatewayState,
     fetchPersonalZaloGroups,
+    fetchInternbotCapabilities,
     connectPersonalZaloGateway,
     reconnectPersonalZaloGateway,
     syncPersonalZaloGateway,
