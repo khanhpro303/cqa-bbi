@@ -157,7 +157,9 @@ func (s *Service) RunOnce(ctx context.Context) {
 	cutoff := time.Now().Add(-s.idleThreshold())
 	var due []models.ChatSession
 	err := db.DB.WithContext(ctx).
-		Where("(status = 'open' AND last_activity_at < ?) OR (status = 'summarizing' AND updated_at < ?)", cutoff, time.Now().Add(-staleClaimAfter)).
+		// A personal Zalo session also waits for its tail and the import.
+		Where("(status = 'open' AND source = '' AND last_activity_at < ?) OR (status = 'open' AND source <> '' AND last_activity_at < ? AND updated_at < ?) OR (status = 'summarizing' AND updated_at < ?)",
+			cutoff, time.Now().Add(-personalSummarizeAfter), time.Now().Add(-personalImportRetry), time.Now().Add(-staleClaimAfter)).
 		Where("attempts < ?", maxSummaryAttempts).
 		Order("last_activity_at ASC").Limit(summarizeBatch).Find(&due).Error
 	if err != nil {
@@ -230,6 +232,14 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 	if err != nil {
 		return fail(err)
 	}
+	if personalWaitsForImport(sess, msgs) && time.Since(sess.LastActivityAt) < personalImportMaxWait {
+		// Not a failed attempt: try again once the import has run.
+		db.DB.Model(&models.ChatSession{}).Where("id = ?", sess.ID).Updates(map[string]interface{}{
+			"status": "open", "attempts": gorm.Expr("GREATEST(attempts - 1, 0)"),
+			"summary_error": errWaitingForImport.Error(), "updated_at": time.Now(),
+		})
+		return nil
+	}
 	if customerTurns(msgs) < 2 {
 		// Only the trigger word (or nothing): nothing to learn from.
 		db.DB.Model(&models.ChatSession{}).Where("id = ?", sess.ID).Updates(map[string]interface{}{
@@ -295,8 +305,9 @@ func (s *Service) recordCases(ctx context.Context, sess models.ChatSession, msgs
 	if err := db.DB.WithContext(ctx).Select("id, metadata").Where("id = ?", sess.ChannelID).First(&ch).Error; err != nil {
 		return handled
 	}
-	if !customercases.EnabledFor(ch.Metadata) || sess.AgentType == "private" {
-		// The staff bot's sessions are staff talking to the bot.
+	if !customercases.EnabledFor(ch.Metadata) || sess.AgentType == "private" || sess.Source == models.ChatSessionSourceInternbot {
+		// The staff bot's sessions are staff talking to the bot; Internbot
+		// only drafts for supervisors and never records a real case.
 		return handled
 	}
 	if !customerMessagesVerified(msgs) {
@@ -386,6 +397,14 @@ func SessionMessages(ctx context.Context, sess models.ChatSession) ([]models.Mes
 }
 
 func sessionMessages(ctx context.Context, sess models.ChatSession) ([]models.Message, error) {
+	from, to := sess.StartedAt.Add(-time.Minute), sess.LastActivityAt.Add(time.Minute)
+	if IsPersonal(sess) {
+		from, to = personalTranscriptWindow(ctx, &sess)
+		if sess.ConversationID == "" {
+			// Not imported yet: an empty transcript waits for the import.
+			return nil, nil
+		}
+	}
 	if sess.ConversationID == "" {
 		return nil, errors.New("session has no conversation")
 	}
@@ -393,7 +412,7 @@ func sessionMessages(ctx context.Context, sess models.ChatSession) ([]models.Mes
 	err := db.DB.WithContext(ctx).
 		Select("id, sender_type, sender_name, content, content_type, sent_at, raw_data").
 		Where("tenant_id = ? AND conversation_id = ? AND sent_at BETWEEN ? AND ?",
-			sess.TenantID, sess.ConversationID, sess.StartedAt.Add(-time.Minute), sess.LastActivityAt.Add(time.Minute)).
+			sess.TenantID, sess.ConversationID, from, to).
 		Order("sent_at ASC, id ASC").Limit(maxTranscriptMsgs).Find(&msgs).Error
 	return msgs, err
 }
@@ -441,7 +460,11 @@ func BuildSummaryInput(sess models.ChatSession, currentProfile string, msgs []mo
 			text = "[tin dạng thẻ/danh sách] " + text
 		}
 		text = strings.ReplaceAll(truncate(text, maxMessageChars), "\n", " ")
-		lines = append(lines, fmt.Sprintf("[%s] %s: %s", m.SentAt.In(loc).Format("02/01 15:04"), speakerLabel(m), text))
+		speaker := speakerLabel(m)
+		if IsPersonal(sess) {
+			speaker = personalSpeaker(sess, m)
+		}
+		lines = append(lines, fmt.Sprintf("[%s] %s: %s", m.SentAt.In(loc).Format("02/01 15:04"), speaker, text))
 	}
 	total := 0
 	start := len(lines)
@@ -463,6 +486,12 @@ func BuildSummaryInput(sess models.ChatSession, currentProfile string, msgs []mo
 	}
 	if sess.AgentType == "private" {
 		b.WriteString(" (bot nội bộ cho nhân viên)")
+	}
+	switch sess.Source {
+	case models.ChatSessionSourcePersonalZalo:
+		b.WriteString(", Zalo cá nhân (tin của tài khoản là nhân viên hoặc bot trả lời)")
+	case models.ChatSessionSourceInternbot:
+		b.WriteString(", Zalo cá nhân (nhân viên trả lời; bot chỉ soạn nháp riêng cho nhân viên, nháp không có trong đoạn chat)")
 	}
 	b.WriteString("\n\nHỒ SƠ HIỆN TẠI:\n")
 	if strings.TrimSpace(currentProfile) == "" || currentProfile == "null" {
@@ -593,7 +622,9 @@ func sessionAlertIssues(r SummaryResult, handled map[int]bool) []engine.SessionI
 
 func (s *Service) alertIssues(ctx context.Context, sess models.ChatSession, r SummaryResult, handled map[int]bool) {
 	serious := sessionAlertIssues(r, handled)
-	if len(serious) == 0 {
+	if len(serious) == 0 || IsPersonal(sess) {
+		// Session alerts go out through the Zalo OA; personal Zalo chats
+		// keep their issues in the summary and the cases.
 		return
 	}
 	var ch models.Channel

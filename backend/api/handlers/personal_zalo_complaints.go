@@ -107,10 +107,10 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 	return nil
 }
 
-func runPersonalZaloGuest(ctx context.Context, client *engine.LangflowClient, cfg *config.Config, flow engine.LangflowConfig, req personalZaloChatbotRequest, scope string, complaints, staffGroup bool, plan agents.Plan) (engine.LangflowResult, error) {
+func runPersonalZaloGuest(ctx context.Context, client *engine.LangflowClient, cfg *config.Config, flow engine.LangflowConfig, req personalZaloChatbotRequest, scope string, complaints, staffGroup bool, plan agents.Plan, memory string) (engine.LangflowResult, error) {
 	rules := plan.GuestKnowledgeRules()
 	if !complaints && (!rules.Knowledge || plan.Mode != agents.ModeAgent) {
-		return engine.RunPersonalZaloGuestKnowledge(ctx, client, flow, cfg.EncryptionKey, req.TenantID, scope, req.Text, "", "", false, rules)
+		return engine.RunPersonalZaloGuestKnowledge(ctx, client, flow, cfg.EncryptionKey, req.TenantID, scope, req.Text, "", "", memory, false, rules)
 	}
 	p := engine.GroupPermissionContext{
 		TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID, AgentType: "public", PersonalZalo: true,
@@ -134,7 +134,7 @@ func runPersonalZaloGuest(ctx context.Context, client *engine.LangflowClient, cf
 		return engine.LangflowResult{}, err
 	}
 	return engine.RunPersonalZaloGuestKnowledge(ctx, client, flow, cfg.EncryptionKey, req.TenantID, scope,
-		req.Text, permission, guide, complaints, rules)
+		req.Text, permission, guide, memory, complaints, rules)
 }
 
 func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, turnID, reply string, forceHandover, staffGroup bool) (string, bool) {

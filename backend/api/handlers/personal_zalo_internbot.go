@@ -105,6 +105,9 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
 		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)
 	}
+	// The chat's memory session counts every customer turn Internbot saw,
+	// handed over or not, like the chatbot's sessions.
+	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
 	var result personalZaloAIResult
 	var simulated []internbotSimulation
 	if !handover {
@@ -114,7 +117,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 		result, err = ai.generate(ctx, ctx, channel, req, settings, personalZaloAIOptions{
 			scope: scope, identity: identity, guest: identity.AgentType == "", draft: true,
-			complaint: complaints, plan: plan, conversation: internbotConversation(ctx, channel, req),
+			complaint: complaints, plan: plan, conversation: internbotConversation(ctx, channel, req), memory: memory,
 		})
 		var simulationErr error
 		if complaints {

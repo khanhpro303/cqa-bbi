@@ -1,0 +1,87 @@
+package handlers
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vietbui/chat-quality-agent/chatmemory"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db/models"
+)
+
+// Both personal Zalo bots keep a memory session per chat; Internbot always
+// reads the chat's card, the chatbot only when the channel turns on "Bot
+// dùng hồ sơ khách", as on the Zalo OA. A group chat carries the linked CRM
+// group's mã KH.
+func TestPersonalZaloChatMemoryMySQL(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.ChatSession{},
+		&models.ChatCustomerProfile{}, &models.Conversation{}, &models.AppSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	chatmemory.SetEnabled(true)
+	defer chatmemory.SetEnabled(false)
+	const tenant, account = "pz-memory-tenant", "111"
+	createFacebookOAuthTenant(t, database, tenant)
+	off := models.Channel{ID: "pz-memory-off", TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: account, Name: "A", Metadata: "{}", CredentialsEncrypted: []byte("x")}
+	on := models.Channel{ID: "pz-memory-on", TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "112", Name: "B", Metadata: `{"chat_memory_profile_in_prompt":true}`, CredentialsEncrypted: []byte("x")}
+	for _, ch := range []models.Channel{off, on} {
+		if err := database.Create(&ch).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	last := now.Add(-48 * time.Hour)
+	for _, ch := range []models.Channel{off, on} {
+		profile := models.ChatCustomerProfile{ID: "prof-" + ch.ID, TenantID: tenant, ChannelID: ch.ID, SubjectType: "group", SubjectID: "5001",
+			Profile: "{}", Card: "Đại lý xưng anh, hay lấy FF399.", SessionsCount: 1, LastSessionAt: &last, CreatedAt: now, UpdatedAt: now}
+		if err := database.Create(&profile).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	group := models.CRMGroup{ID: "grp-mem", TenantID: tenant, Name: "Minh Phát", ZaloGroupID: "5001", ChannelID: off.ID, CreatedAt: now, UpdatedAt: now}
+	if err := database.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&models.CRMGroupCustomerCode{ID: "gcc-mem", TenantID: tenant, GroupID: group.ID, CustomerCode: "KH01", IsPrimary: true, CreatedAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{}
+	cfg.ChatMemory.Enabled = true
+	req := func(ch models.Channel) personalZaloChatbotRequest {
+		return personalZaloChatbotRequest{TenantID: tenant, ChannelID: ch.ID, AccountExternalID: ch.ExternalID,
+			ThreadType: personalZaloThreadGroup, ThreadID: "5001", SenderID: "222", SourceName: "Nhóm Minh Phát", SentAt: now}
+	}
+	ctx := context.Background()
+	if got := personalZaloChatMemory(ctx, cfg, off, req(off), personalZaloERPIdentity{}, models.ChatSessionSourcePersonalZalo); got != "" {
+		t.Fatalf("chatbot with the switch off read memory: %q", got)
+	}
+	if got := personalZaloChatMemory(ctx, cfg, off, req(off), personalZaloERPIdentity{}, models.ChatSessionSourceInternbot); !strings.Contains(got, "hay lấy FF399") {
+		t.Fatalf("Internbot memory = %q", got)
+	}
+	if got := personalZaloChatMemory(ctx, cfg, on, req(on), personalZaloERPIdentity{}, models.ChatSessionSourcePersonalZalo); !strings.Contains(got, "<ho_so_khach>") {
+		t.Fatalf("chatbot with the switch on = %q", got)
+	}
+	var sessions []models.ChatSession
+	database.Where("tenant_id = ?", tenant).Order("source, channel_id").Find(&sessions)
+	if len(sessions) != 3 {
+		t.Fatalf("sessions = %d, want one per channel and bot", len(sessions))
+	}
+	for _, s := range sessions {
+		if s.SubjectType != "group" || s.SubjectID != "5001" || s.CustomerName != "Nhóm Minh Phát" {
+			t.Fatalf("session = %+v", s)
+		}
+		if wantCode := map[string]string{off.ID: "KH01", on.ID: ""}[s.ChannelID]; s.CustomerCode != wantCode {
+			t.Fatalf("session %s code = %q, want %q", s.ChannelID, s.CustomerCode, wantCode)
+		}
+	}
+
+	// Memory off in the server config: nothing is recorded or read.
+	cfg.ChatMemory.Enabled = false
+	if got := personalZaloChatMemory(ctx, cfg, on, req(on), personalZaloERPIdentity{}, models.ChatSessionSourcePersonalZalo); got != "" {
+		t.Fatalf("memory disabled = %q", got)
+	}
+}

@@ -278,9 +278,11 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 				flowCtx, cancelFlow = context.WithDeadline(ctx, deadline.Add(-10*time.Second))
 				defer cancelFlow()
 			}
+			memory := personalZaloChatMemory(ctx, cfg, channel, req, identity, models.ChatSessionSourcePersonalZalo)
 			generation, err = ai.generate(ctx, flowCtx, channel, req, settings, personalZaloAIOptions{
 				scope: turn.FlowScope, identity: identity, guest: guest, complaint: generation.complaint,
 				canHandover: addressed || !groupTurn.Staff, staffGroupComplaint: staffGroupComplaint, plan: agentPlan,
+				memory: memory,
 			})
 			if generation.settingsError {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_settings_unavailable"})

@@ -45,6 +45,9 @@ type personalZaloAIOptions struct {
 	// conversation is the thread so far for an Internbot draft
 	// (internbotConversation), added to the draft's prompt.
 	conversation string
+	// memory is what earlier sessions taught about this chat
+	// (personalZaloChatMemory), added to the prompt.
+	memory string
 	// plan is who answers (see personalZaloAgentPlan); zero means decide here.
 	plan agents.Plan
 }
@@ -174,13 +177,16 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 				prompt = strings.TrimSpace(plan.BasePrompt(settings["ai_engine_system_prompt"].ValuePlain) + "\n\n" +
 					engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft))
 			}
+			if options.memory != "" {
+				prompt = strings.TrimSpace(prompt + "\n\n" + options.memory)
+			}
 			if options.conversation != "" {
 				prompt = strings.TrimSpace(prompt + "\n\n" + options.conversation)
 			}
 			response, err = engine.RunPersonalZaloGuestDraft(flowCtx, ai.scoped, flow, ai.cfg.EncryptionKey,
 				req.TenantID, options.scope, req.Text, permission, prompt, guide, complaints, plan.GuestKnowledgeRules())
 		} else {
-			response, err = runPersonalZaloGuest(flowCtx, ai.scoped, ai.cfg, flow, req, options.scope, options.complaint, false, plan)
+			response, err = runPersonalZaloGuest(flowCtx, ai.scoped, ai.cfg, flow, req, options.scope, options.complaint, false, plan, options.memory)
 		}
 		if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
 			result.reply = engine.GuestKnowledgeUnavailableReply
@@ -226,9 +232,15 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		}
 		if options.draft {
 			grant.draftGuide = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotDraft)
+			if options.memory != "" {
+				grant.draftGuide += "\n\n" + options.memory
+			}
 			if options.conversation != "" {
 				grant.draftGuide += "\n\n" + options.conversation
 			}
+		}
+		if !options.draft {
+			grant.memory = options.memory
 		}
 		if target.raw != "" {
 			result.caseTurnID = target.pending.TurnID
@@ -271,7 +283,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			strings.TrimSpace(result.reply) == personalZaloAIHandoverMarker
 		return result, err
 	case options.complaint && flow.PublicFlowIDSource == engine.LangflowSourceTenant && flow.APIKeySource == engine.LangflowSourceTenant:
-		response, err := runPersonalZaloGuest(flowCtx, ai.scoped, ai.cfg, flow, req, options.scope, true, options.staffGroupComplaint, plan)
+		response, err := runPersonalZaloGuest(flowCtx, ai.scoped, ai.cfg, flow, req, options.scope, true, options.staffGroupComplaint, plan, options.memory)
 		result.reply, _ = engine.ParseKnowledgeImageReply(response.Text, 0)
 		return result, err
 	default:
@@ -286,6 +298,10 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			instruction = personalZaloHandoverPrompt(channel)
 			if instruction != "" {
 				prompt += "\n\n" + instruction
+			}
+			// Never the whole prompt: an empty one keeps the flow's own.
+			if options.memory != "" {
+				prompt += "\n\n" + options.memory
 			}
 		}
 		input := req.Text

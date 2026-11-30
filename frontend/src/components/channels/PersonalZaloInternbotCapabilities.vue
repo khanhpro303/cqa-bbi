@@ -150,6 +150,7 @@
                 <li>{{ $t('internbot_caps_vs_chatbot_draft') }}</li>
                 <li>{{ $t('internbot_caps_vs_chatbot_staff') }}</li>
                 <li>{{ $t('internbot_caps_vs_chatbot_crm_group') }}</li>
+                <li>{{ $t('internbot_caps_vs_chatbot_memory') }}</li>
                 <li>{{ $t(caps.simulated?.length ? 'internbot_caps_vs_chatbot_simulated' : 'internbot_caps_vs_chatbot_handover') }}</li>
               </ul>
             </section>

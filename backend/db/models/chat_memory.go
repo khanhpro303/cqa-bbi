@@ -21,7 +21,11 @@ type ChatSession struct {
 	CustomerName string `gorm:"type:varchar(255)" json:"customer_name"`
 	CustomerCode string `gorm:"type:varchar(50);index:idx_chatsess_tenant_code,priority:2" json:"customer_code"`
 	// AgentType is "public" (customer bot) or "private" (staff bot).
-	AgentType      string    `gorm:"type:varchar(20)" json:"agent_type"`
+	AgentType string `gorm:"type:varchar(20)" json:"agent_type"`
+	// Source is "" for a Zalo OA session recorded live by the worker, or
+	// SourcePersonalZalo / SourceInternbot for a personal Zalo chat, whose
+	// messages arrive later through the gateway import.
+	Source         string    `gorm:"type:varchar(20);not null;default:''" json:"source"`
 	StartedAt      time.Time `gorm:"not null" json:"started_at"`
 	LastActivityAt time.Time `gorm:"not null;index:idx_chatsess_status_activity,priority:3" json:"last_activity_at"`
 	InboundCount   int       `gorm:"default:0" json:"inbound_count"`
@@ -51,6 +55,12 @@ type ChatSession struct {
 }
 
 func (ChatSession) TableName() string { return "chat_sessions" }
+
+// ChatSession sources (see ChatSession.Source).
+const (
+	ChatSessionSourcePersonalZalo = "personal_zalo"
+	ChatSessionSourceInternbot    = "internbot"
+)
 
 // ChatCustomerProfile is the running profile of one chat subject (a Zalo user
 // or a GMF group), updated after each summarized session.
