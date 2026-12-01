@@ -609,7 +609,9 @@ test('S062–LS22 replay groups each customer turn and includes the staff update
     await listener.message(message);
   };
   const waitFor = async (condition: () => boolean) => {
-    for (let attempt = 0; !condition() && attempt < 1_000; attempt++) {
+    // The events run on a fake clock, but the queue still reads and writes a real file.
+    const deadline = performance.now() + 3_000;
+    while (!condition() && performance.now() < deadline) {
       t.mock.timers.tick(0);
       await new Promise(setImmediate);
     }
