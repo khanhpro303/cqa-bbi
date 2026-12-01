@@ -153,7 +153,7 @@ func TestTurnRuleDefaults(t *testing.T) {
 		PromptUnansweredHandover: {"chỉ trả nguyên văn " + HumanReviewMarker + " trên một dòng"},
 		PromptBusinessScope:      {"OUT_OF_SCOPE", "Bitcoin"},
 		PromptGuestKnowledge:     {"chỉ trả đúng một dòng " + GuestVerificationMarker},
-		PromptPZHandover:         {"chỉ trả đúng " + HumanReviewMarker + " trên một dòng"},
+		PromptPZHandover:         {"trả đúng " + HumanReviewMarker + " ở dòng đầu", "thêm một dòng ngắn nêu việc nhân viên cần làm"},
 		PromptPZStaffNoCode:      {"Chỉ trả " + ComplaintCodeMarker + "."},
 		PromptOrderApproval:      {"Return exactly CONFIRMED", "Return NONE"},
 	}

@@ -40,6 +40,7 @@ func TestBuildHandoverAlertMessage(t *testing.T) {
 		CustomerCode: "KH001",
 		ChatGroup:    "Shop Minh",
 		Message:      "  hàng giao sai màu, gọi lại cho tôi  ",
+		StaffAction:  "Xác nhận màu giao và gọi lại cho khách.",
 	}, at)
 	for _, want := range []string{
 		"Khách cần nhân viên hỗ trợ",
@@ -48,6 +49,7 @@ func TestBuildHandoverAlertMessage(t *testing.T) {
 		"Nhóm chat: Shop Minh",
 		"Zalo ID: u-123",
 		`Tin nhắn: "hàng giao sai màu, gọi lại cho tôi"`,
+		"Việc cần làm: Xác nhận màu giao và gọi lại cho khách.",
 		"09:05 18/11/2026",
 	} {
 		if !strings.Contains(msg, want) {
@@ -62,7 +64,7 @@ func TestBuildHandoverAlertMessageUnknownCustomerAndLongQuote(t *testing.T) {
 	if !strings.Contains(msg, "Khách: (chưa xác minh)") {
 		t.Errorf("expected unverified-customer fallback, got: %s", msg)
 	}
-	if strings.Contains(msg, "Mã KH:") || strings.Contains(msg, "Nhóm chat:") {
+	if strings.Contains(msg, "Mã KH:") || strings.Contains(msg, "Nhóm chat:") || strings.Contains(msg, "Việc cần làm:") {
 		t.Errorf("expected empty optional lines to be omitted, got: %s", msg)
 	}
 	if !strings.Contains(msg, strings.Repeat("á", handoverAlertMaxQuote)+"…") || strings.Contains(msg, strings.Repeat("á", handoverAlertMaxQuote+1)) {

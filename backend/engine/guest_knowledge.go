@@ -72,8 +72,8 @@ func RunGuestKnowledgeWithScope(ctx context.Context, client *LangflowClient, flo
 //
 // memory is what earlier sessions taught about this chat (chatmemory
 // PromptContext), added to the prompt; "" adds nothing.
-func RunPersonalZaloGuestKnowledge(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, memory string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, "", memory, complaints, false, rules)
+func RunPersonalZaloGuestKnowledge(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, memory, handoverGuide string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, handoverGuide, memory, complaints, false, rules)
 }
 
 // RunPersonalZaloGuestDraft uses the guest knowledge grant with the tenant's

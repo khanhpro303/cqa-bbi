@@ -119,9 +119,32 @@ func reportPersonalZaloAIFailure(ctx context.Context, req personalZaloChatbotReq
 	})
 }
 
+// Keep the flow's own system prompt when no override is configured.
+func addPersonalZaloHandoverGuide(input, prompt, guide string) (string, string) {
+	if guide == "" {
+		return input, prompt
+	}
+	if prompt == "" {
+		return guide + "\n\nTin nhắn hiện tại:\n" + input, prompt
+	}
+	return input, prompt + "\n\n" + guide
+}
+
+func parsePersonalZaloHandover(reply string) (bool, string) {
+	first, rest, _ := strings.Cut(strings.TrimSpace(reply), "\n")
+	if strings.Trim(strings.TrimSpace(first), "*`") != engine.HumanReviewMarker {
+		// A malformed handover must not expose its internal note as a customer-facing reply.
+		return strings.Contains(reply, engine.HumanReviewMarker), ""
+	}
+	action, _, _ := strings.Cut(strings.TrimSpace(rest), "\n")
+	action = strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(
+		customercases.StripRefs(personalZaloStripHandoverMarker(action)))), " ")
+	return true, clipPersonalZaloInternbotText(action, 240)
+}
+
 // sendPersonalZaloHandover alerts the channel's handover recipient; reason,
 // when set, says why the turn reached staff.
-func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, reason string, observers ...engine.HandoverDeliveryObserver) string {
+func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, reason, staffAction string, observers ...engine.HandoverDeliveryObserver) string {
 	var metadata struct {
 		GroupID string `json:"handover_alert_group_id"`
 		StaffID string `json:"personal_zalo_handover_staff_id"`
@@ -177,7 +200,7 @@ func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel m
 	adapter.SetSentObserver(nil)
 
 	alert := engine.HandoverAlert{
-		TenantID: channel.TenantID, Channel: channel, ZaloUserID: req.SenderID, Message: req.Text, Reason: reason,
+		TenantID: channel.TenantID, Channel: channel, ZaloUserID: req.SenderID, Message: req.Text, Reason: reason, StaffAction: staffAction,
 	}
 	if req.ThreadType == "group" {
 		alert.ChatGroup = req.ThreadID

@@ -154,7 +154,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 				defer cancel()
 			}
 		}
-		modelHandover, action := parsePersonalZaloInternbotHandover(result.reply)
+		modelHandover, action := parsePersonalZaloHandover(result.reply)
 		handover = simulationErr != nil || result.handover || modelHandover
 		staffAction = action
 		// As the chatbot does after its complaint flow: a complaint the bot
@@ -283,18 +283,6 @@ func (ai personalZaloAI) internbotScope(ctx context.Context, channel models.Chan
 		return "", err
 	}
 	return personalZaloSessionFlowScope(req, base+":"+id), nil
-}
-
-func parsePersonalZaloInternbotHandover(reply string) (bool, string) {
-	first, rest, _ := strings.Cut(strings.TrimSpace(reply), "\n")
-	if strings.Trim(strings.TrimSpace(first), "*`") != engine.HumanReviewMarker {
-		// A malformed handover must not expose its internal note as the customer draft.
-		return strings.Contains(reply, engine.HumanReviewMarker), ""
-	}
-	action, _, _ := strings.Cut(strings.TrimSpace(rest), "\n")
-	action = strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(
-		customercases.StripRefs(personalZaloStripHandoverMarker(action)))), " ")
-	return true, clipPersonalZaloInternbotText(action, 240)
 }
 
 // formatPersonalZaloInternbotDraft fills the tenant's frame (edited in AI

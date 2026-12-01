@@ -269,7 +269,8 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
 		}
 		generation := personalZaloAIResult{reply: turn.Reply, handover: handover, complaint: complaints && turn.RunFlow}
-		handoverReason := ""
+		handoverReason, staffAction := "", ""
+		canHandover := addressed || !groupTurn.Staff
 		if turn.RunFlow && !handover {
 			flowCtx := ctx
 			if generation.complaint {
@@ -282,7 +283,7 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			memory := personalZaloChatMemory(ctx, cfg, channel, req, identity, models.ChatSessionSourcePersonalZalo)
 			generation, err = ai.generate(ctx, flowCtx, channel, req, settings, personalZaloAIOptions{
 				scope: turn.FlowScope, identity: identity, guest: guest, complaint: generation.complaint,
-				canHandover: addressed || !groupTurn.Staff, staffGroupComplaint: staffGroupComplaint, plan: agentPlan,
+				canHandover: canHandover, staffGroupComplaint: staffGroupComplaint, plan: agentPlan,
 				memory: memory,
 			})
 			if generation.settingsError {
@@ -307,8 +308,12 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 					defer cancelHandover()
 				}
 			}
-			if !generation.complaint {
-				generation.reply = personalZaloStripHandoverMarker(generation.reply)
+			if modelHandover, action := parsePersonalZaloHandover(generation.reply); modelHandover {
+				generation.reply = ""
+				if canHandover && (generation.complaint || personalZaloHasHandoverDestination(channel)) {
+					generation.handover = true
+					staffAction = action
+				}
 			}
 		}
 		reply, imageSelection, directGrant := generation.reply, generation.images, generation.grant
@@ -375,8 +380,8 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			if generation.caseText != "" {
 				caseReq.Text = generation.caseText
 			}
-			reply, discardImages = finishPersonalZaloComplaint(ctx, cfg, latestChannel, caseReq, generation.caseTurnID, reply,
-				inferredComplaint || requestedHandover || handover || reply == personalZaloAIHandoverMarker, staffGroupComplaint)
+			reply, discardImages = finishPersonalZaloComplaint(ctx, cfg, latestChannel, caseReq, generation.caseTurnID, reply, staffAction,
+				inferredComplaint || requestedHandover || handover, staffGroupComplaint)
 			handover = false
 			if discardImages {
 				imageSelection = personalZaloImageSelection{}
@@ -385,7 +390,7 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 		if handover {
 			closePersonalZaloSession(ctx, req)
 			clearPersonalZaloStaffFollowup(ctx, req)
-			reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req, handoverReason)
+			reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req, handoverReason, staffAction)
 		}
 		if reply == "" {
 			if flowErr != nil {

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -38,6 +40,9 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	const secret = "test-personal-zalo-channel-secret"
 	const gatewaySecret = "test-deployment-gateway-signing-secret"
 	const imageID = "cea6c2f1-40bc-4c42-a256-e2f676d24e9d"
+	const staffGroupID = "fixture-staff-group"
+	const staffZaloID = "2001"
+	const staffAction = "Kiểm tra dữ liệu và phản hồi khách."
 	const gobyQuestion = "Bull ơi, cho tôi thông tin giày goby với"
 	const gobyAnswer = "Dạ, LS2 Goby Man có 3 điểm nổi bật ạ.\n• CE EN 13634:2017, mức 2|2|2|2 WR.\n• Cổ cao bảo vệ mắt cá, gót và ngón chân.\n• Da bò và chi tiết phản quang."
 	var pngData bytes.Buffer
@@ -45,6 +50,10 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	credentials, err := pkg.Encrypt([]byte(`{"import_secret":"`+secret+`"}`), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oaCredentials, err := pkg.Encrypt([]byte(`{"access_token":"fixture-oa-token"}`), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +105,10 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				return
 			}
 			*row = channel
+		case *[]models.Channel:
+			if slices.Contains(q.Statement.Vars, any("fixture-oa")) {
+				*row = []models.Channel{{ID: "fixture-oa", CredentialsEncrypted: oaCredentials}}
+			}
 		case *models.PersonalZaloThreadApproval:
 			if !slices.Contains(q.Statement.Vars, any(channel.ID)) ||
 				!slices.Contains(q.Statement.Vars, any(channel.ExternalID)) ||
@@ -179,7 +192,11 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			}
 			*row = []models.ERPEndpoint{ep}
 		case *models.CRMGroup:
-			q.AddError(gorm.ErrRecordNotFound)
+			if !slices.Contains(q.Statement.Vars, any(staffGroupID)) {
+				q.AddError(gorm.ErrRecordNotFound)
+				return
+			}
+			*row = models.CRMGroup{ID: staffGroupID, ChannelID: "fixture-oa", ZaloGroupID: staffZaloID}
 		case *[]models.KnowledgeDocumentImage:
 			imageReads++
 			if !strings.Contains(q.Statement.SQL.String(), "d.audience = ?") ||
@@ -247,6 +264,12 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				t.Error("guest flow did not receive only the public knowledge credential and guest prompt")
 			}
 			reply = gobyAnswer
+			if requestHandover.Load() {
+				if !strings.Contains(prompt, "Nếu xác định được đầu việc") {
+					t.Error("guest flow did not receive the shared handover rule")
+				}
+				reply = personalZaloAIHandoverMarker + "\n" + staffAction
+			}
 		} else if (staff || customerERP.Load()) && !erpPaused.Load() {
 			sessionDuringERP.Store(input.SessionID)
 			if disableERPDuringNextTurn.Swap(false) {
@@ -292,7 +315,12 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				t.Error("Langflow did not receive a public knowledge-only token")
 			}
 			if requestHandover.Load() {
-				reply = personalZaloAIHandoverMarker
+				tweak, _ := input.Tweaks["Agent-fixture"].(map[string]any)
+				prompt, _ := tweak["system_prompt"].(string)
+				if channel.Metadata != "{}" && !strings.Contains(prompt, "Nếu xác định được đầu việc") {
+					t.Error("verified flow did not receive the shared handover rule")
+				}
+				reply = personalZaloAIHandoverMarker + "\n" + staffAction
 			} else if !strings.HasPrefix(input.Text, "Tra giúp sản phẩm\n\n") || !strings.Contains(input.Text, "search_knowledge") {
 				t.Error("Langflow did not receive the knowledge-image instructions")
 			}
@@ -531,10 +559,81 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	readsBeforeHandover := imageReads
 	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusOK ||
 		!strings.Contains(response.Body.String(), personalZaloHandoverUnavailable) || strings.Contains(response.Body.String(), imageID) ||
+		strings.Contains(response.Body.String(), staffAction) || strings.Contains(response.Body.String(), personalZaloAIHandoverMarker) ||
 		imageReads != readsBeforeHandover {
-		t.Fatalf("handover must suppress image. status=%d body=%s", response.Code, response.Body.String())
+		t.Fatalf("handover must suppress images and internal output. status=%d body=%s", response.Code, response.Body.String())
 	}
 
+	channel.Metadata = "{}"
+	fresh.RequestID, fresh.MessageID = "handover-without-target", "msg-no-target"
+	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusNoContent || response.Body.Len() != 0 {
+		t.Fatalf("handover without a recipient exposed internal output: status=%d body=%s", response.Code, response.Body.String())
+	}
+
+	channel.Metadata = `{"handover_alert_group_id":"unavailable-group"}`
+	customerVerified.Store(false)
+	guestERP := fresh
+	guestERP.RequestID, guestERP.MessageID, guestERP.Text = "guest-erp-with-handover", "msg-guest-erp", "Kiểm tra đơn hàng giúp em ạ"
+	beforeGuestERP := flowCalls.Load()
+	if response := submit(guestERP, secret, gatewaySecret); response.Code != http.StatusOK ||
+		!strings.Contains(response.Body.String(), engine.GuestKnowledgeVerificationReply) || flowCalls.Load() != beforeGuestERP {
+		t.Fatalf("guest ERP must ask for verification before calling Langflow: status=%d body=%s", response.Code, response.Body.String())
+	}
+	guestHandover := fresh
+	guestHandover.RequestID, guestHandover.MessageID, guestHandover.Text = "guest-handover", "msg-guest-handover", gobyQuestion
+	if response := submit(guestHandover, secret, gatewaySecret); response.Code != http.StatusOK ||
+		!strings.Contains(response.Body.String(), personalZaloHandoverUnavailable) ||
+		strings.Contains(response.Body.String(), staffAction) || strings.Contains(response.Body.String(), personalZaloAIHandoverMarker) {
+		t.Fatalf("guest handover exposed internal output: status=%d body=%s", response.Code, response.Body.String())
+	}
+	customerVerified.Store(true)
+	t.Run("sends action to staff only", func(t *testing.T) {
+		addr := os.Getenv("TEST_REDIS_ADDR")
+		if addr == "" {
+			t.Skip("TEST_REDIS_ADDR not set")
+		}
+		client := redis.NewClient(&redis.Options{Addr: addr})
+		originalRedis := db.RedisClient
+		db.RedisClient = client
+		t.Cleanup(func() { db.RedisClient = originalRedis; _ = client.Close() })
+
+		var alertText string
+		originalTransport := http.DefaultTransport
+		http.DefaultTransport = roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Hostname() != "openapi.zalo.me" {
+				return originalTransport.RoundTrip(r)
+			}
+			var payload struct {
+				Recipient struct {
+					GroupID string `json:"group_id"`
+				} `json:"recipient"`
+				Message struct {
+					Text string `json:"text"`
+				} `json:"message"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload.Recipient.GroupID != staffZaloID {
+				t.Errorf("handoff alert sent to the wrong recipient: %q, err: %v", payload.Recipient.GroupID, err)
+			}
+			alertText = payload.Message.Text
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(fmt.Sprintf(`{"error":0,"data":{"group_id":%q,"message_id":"fixture-alert"}}`, staffZaloID)))}, nil
+		})
+		t.Cleanup(func() { http.DefaultTransport = originalTransport })
+
+		channel.Metadata = `{"handover_alert_group_id":"fixture-staff-group"}`
+		t.Cleanup(func() { channel.Metadata = `{"handover_alert_group_id":"unavailable-group"}` })
+		req := fresh
+		req.RequestID = uuid.NewString()
+		req.MessageID = req.RequestID
+		res := submit(req, secret, gatewaySecret)
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "em đã chuyển tin này") ||
+			strings.Contains(res.Body.String(), staffAction) || strings.Contains(res.Body.String(), personalZaloAIHandoverMarker) {
+			t.Fatalf("customer response = %d %s", res.Code, res.Body)
+		}
+		if !strings.Contains(alertText, req.Text) || !strings.Contains(alertText, "Việc cần làm: "+staffAction) ||
+			strings.Contains(alertText, personalZaloAIHandoverMarker) {
+			t.Fatalf("staff alert = %q", alertText)
+		}
+	})
 	requestHandover.Store(false)
 	customerERP.Store(true)
 	fresh.RequestID = "verified-customer-erp"
