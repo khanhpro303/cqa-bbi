@@ -437,7 +437,7 @@ func sessionMessages(ctx context.Context, sess models.ChatSession) ([]models.Mes
 	}
 	var msgs []models.Message
 	err := db.DB.WithContext(ctx).
-		Select("id, sender_type, sender_name, content, content_type, sent_at, raw_data").
+		Select("id, conversation_id, external_message_id, sender_type, sender_name, content, content_type, attachments, sent_at, raw_data").
 		Where("tenant_id = ? AND conversation_id = ? AND sent_at BETWEEN ? AND ?",
 			sess.TenantID, sess.ConversationID, from, to).
 		Order("sent_at ASC, id ASC").Limit(maxTranscriptMsgs).Find(&msgs).Error

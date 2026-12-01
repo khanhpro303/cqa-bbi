@@ -183,7 +183,7 @@
     </v-dialog>
 
     <!-- Session dialog -->
-    <v-dialog v-model="sessionDialog" max-width="900px" scrollable aria-labelledby="chat-session-title">
+    <v-dialog v-model="sessionDialog" max-width="900px" scrollable aria-labelledby="chat-session-title" @after-leave="restoreSessionFocus">
       <v-card v-if="selectedSession" class="session-dialog-card">
         <v-card-title class="session-dialog-header">
           <v-icon>mdi-forum-outline</v-icon>
@@ -343,6 +343,7 @@ const confirmDelete = ref(false)
 const deleting = ref(false)
 
 const sessionDialog = ref(false)
+let sessionOpener: HTMLElement | null = null
 const selectedSession = ref<ChatSession | null>(null)
 const transcript = ref<TranscriptLine[]>([])
 const loadingTranscript = ref(false)
@@ -361,14 +362,25 @@ const sessionEvidenceChannel = computed(() => {
     customerName: session?.customer_name,
   }
 })
+const transcriptPlaceholders: Record<string, string> = {
+  image: 'cm_image_unavailable',
+  file: 'cm_file_unavailable',
+  sticker: 'cm_sticker',
+  rich: 'cm_rich_message',
+}
 const transcriptMessages = computed<EvidenceMessage[]>(() => transcript.value.map(message => {
   const atMs = Date.parse(message.sent_at)
+  const attachments = message.attachments || []
+  const notice = message.content_type === 'recalled'
+  const placeholder = !attachments.length && transcriptPlaceholders[message.content_type]
   return {
     at: message.sent_at,
     atMs: Number.isFinite(atMs) ? atMs : null,
     name: speakerLabel(message),
     role: message.speaker === 'customer' ? 'customer' : 'agent',
-    text: message.content,
+    text: notice ? t('cm_message_recalled') : message.content || (placeholder ? t(placeholder) : ''),
+    attachments,
+    notice,
   }
 }))
 
@@ -499,6 +511,9 @@ async function deleteProfile() {
 }
 
 async function openSession(s: ChatSession) {
+  if (!sessionDialog.value && document.activeElement instanceof HTMLElement) {
+    sessionOpener = document.activeElement
+  }
   const request = ++transcriptRequest
   selectedSession.value = s
   sessionDialog.value = true
@@ -513,6 +528,12 @@ async function openSession(s: ChatSession) {
   } finally {
     if (request === transcriptRequest) loadingTranscript.value = false
   }
+}
+
+function restoreSessionFocus() {
+  if (sessionDialog.value) return
+  sessionOpener?.focus({ preventScroll: true })
+  sessionOpener = null
 }
 
 async function openSessionById(id: string) {
@@ -647,7 +668,11 @@ defineExpose({ loadProfiles, loadSessions, profileRows, openSession, openSession
 .session-dialog-body { display: grid; align-content: start; gap: 16px; overflow-wrap: anywhere; }
 .session-meta { display: grid; gap: 4px; }
 .session-meta :deep(.channel-badge-name) { max-width: none; white-space: normal; }
-.session-summary-text { white-space: pre-wrap; }
+.session-summary-text {
+  color: rgb(var(--v-theme-on-surface));
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
 .session-summary-panel :deep(.v-chip) {
   height: auto;
   min-height: 24px;

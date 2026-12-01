@@ -42,7 +42,7 @@ func TestPersonalZaloLegacyAttachmentPayloads(t *testing.T) {
 		{"text fallback", "file", "unsupported payload", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := personalZaloMessageAttachments(models.Message{ContentType: tc.kind, Content: tc.content, Attachments: "[]"})
+			got := PersonalZaloMessageAttachments(models.Message{ContentType: tc.kind, Content: tc.content, Attachments: "[]"})
 			if tc.wantURL == "" {
 				if len(got) != 0 {
 					t.Fatalf("unexpected attachments: %+v", got)

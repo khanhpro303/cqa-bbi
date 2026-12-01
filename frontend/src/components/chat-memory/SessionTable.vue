@@ -32,6 +32,7 @@
           <button
             type="button"
             class="session-summary"
+            aria-haspopup="dialog"
             :class="{ 'text-medium-emphasis': !s.summary }"
             :title="s.summary || undefined"
             :aria-label="s.summary ? undefined : `${$t('cm_transcript')} · ${name}`"
@@ -102,6 +103,10 @@ function formatDateTime(v?: string | null) {
   vertical-align: middle;
 }
 .session-summary {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  color: rgb(var(--v-theme-on-surface));
   display: block;
   width: 100%;
   min-height: 32px;

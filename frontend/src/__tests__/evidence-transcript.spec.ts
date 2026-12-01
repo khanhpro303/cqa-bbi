@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import EvidenceTranscript from '../components/EvidenceTranscript.vue'
 import { evidencePreview, formatEvidenceTime, initialsOf, parseEvidenceTranscript } from '../utils/evidence-transcript'
+
+const mocks = vi.hoisted(() => ({ get: vi.fn() }))
+vi.mock('../api', () => ({ default: mocks }))
 
 describe('parseEvidenceTranscript', () => {
   it('splits several transcript lines joined into one string', () => {
@@ -65,11 +68,14 @@ describe('formatting helpers', () => {
 })
 
 describe('EvidenceTranscript', () => {
-  const i18n = createI18n({ legacy: false, locale: 'vi', messages: { vi: { evidence_chat_title: 'Trích đoạn hội thoại' } } })
+  const i18n = createI18n({ legacy: false, locale: 'vi', messages: { vi: {
+    evidence_chat_title: 'Trích đoạn hội thoại', cm_transcript_image: 'Ảnh trong tin nhắn',
+    cm_open_image: 'Mở ảnh trong tab mới', cm_image_loading: 'Đang tải ảnh…', cm_image_unavailable: 'Không tải được ảnh',
+  } } })
   const stubs = { ChannelAvatar: { template: '<span class="channel-avatar" />' }, VAvatar: { template: '<span class="initials"><slot /></span>' }, VIcon: true }
   const mountIt = (props: Record<string, unknown>) => mount(EvidenceTranscript, { props, global: { plugins: [i18n], stubs } })
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-11-29T07:00:00Z')) })
-  afterEach(() => { vi.useRealTimers() })
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
   it('renders a bubble per message, agent on the outgoing side', () => {
     const wrapper = mountIt({
@@ -118,5 +124,44 @@ describe('EvidenceTranscript', () => {
     expect(wrapper.get('.evidence-chat--zalo').attributes('aria-label')).toBe('Nội dung phiên')
     expect(wrapper.get('.is-incoming .evidence-chat__bubble').element.textContent).toBe(text)
     expect(wrapper.get('.is-outgoing .evidence-chat__bubble').text()).toBe('Dạ em kiểm tra ạ')
+  })
+
+  it('shows a recall notice and loads the archived image before the Zalo URL', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const local_path = 'tenant/conv/personal-zalo/photo.jpg'
+    const url = 'https://photo-stal-1.zdn.vn/gr/jpg/photo.jpg'
+    mocks.get.mockResolvedValueOnce({ data: new Blob([], { type: 'image/jpeg' }) })
+    const message = { at: '', atMs: null, name: 'Lan', role: 'customer' }
+    const wrapper = mountIt({
+      channelType: 'personal_zalo_import',
+      transcript: [
+        { ...message, text: 'Tin nhắn đã được thu hồi', notice: true },
+        { ...message, text: '', attachments: [{ type: 'image', local_path, url }] },
+      ],
+    })
+    expect(wrapper.get('.evidence-chat__bubble--notice').text()).toBe('Tin nhắn đã được thu hồi')
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith('/files/' + local_path, expect.objectContaining({ responseType: 'blob' }))
+    expect(wrapper.get('img').attributes('src')).toMatch(/^blob:/)
+    await wrapper.get('img').trigger('error')
+    expect(wrapper.get('img').attributes('src')).toBe(url)
+    await wrapper.get('img').trigger('error')
+    expect(wrapper.text()).toContain('Không tải được ảnh')
+    wrapper.unmount()
+  })
+
+  it('does not open a response with an unsafe image MIME type as a blob', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    mocks.get.mockResolvedValueOnce({ data: new Blob(['<svg/>'], { type: 'image/svg+xml' }) })
+    const wrapper = mountIt({
+      transcript: [{
+        at: '', atMs: null, name: 'Lan', role: 'customer', text: '',
+        attachments: [{ type: 'image', local_path: 'tenant/conv/image.svg' }],
+      }],
+    })
+    await flushPromises()
+    expect(wrapper.find('a').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Không tải được ảnh')
+    wrapper.unmount()
   })
 })

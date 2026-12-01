@@ -53,6 +53,12 @@ class TestListener extends EventEmitter {
     }
   }
 
+  async undo(event: unknown) {
+    for (const handleUndo of this.rawListeners('undo')) {
+      await handleUndo.call(this, event);
+    }
+  }
+
   async friendEvent(event: unknown) {
     for (const handleFriendEvent of this.rawListeners('friend_event')) {
       await handleFriendEvent.call(this, event);
@@ -552,6 +558,31 @@ function groupMessage(msgId: string, senderId = '20002', threadId = '50005') {
     data: { uidFrom: senderId, content: 'bot ơi tư vấn giúp', msgType: 'webchat', msgId, ts: String(Date.now()) },
   };
 }
+
+test('a live group recall marks the original and syncs one notice without invoking the bot', async (t) => {
+  configureTestChatbot(t);
+  const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 200 }));
+  const { listener, store, account } = await connectFixture(t);
+  const original = groupMessage('731205');
+  await listener.oldMessages([original]);
+  const event = {
+    isGroup: true, threadId: original.threadId, isSelf: false,
+    data: {
+      ...original.data, msgId: '731206',
+      content: { globalMsgId: 731205, cliMsgId: 962501, deleteMsg: 0 },
+    },
+  };
+  await listener.undo(event);
+  await listener.undo(event);
+
+  const batch = await store.nextSyncBatch(account.id, 10, 10);
+  const group = batch?.conversations[0];
+  assert.equal(group?.conversation.thread_type, 'group');
+  assert.deepEqual(group?.messages.map(message => message.external_id), ['731205', 'recall:50005:731205']);
+  assert.equal(group?.messages[0]?.raw_data?.deleted, true);
+  assert.equal(group?.messages[1]?.raw_data?.message_type, 'recall');
+  assert.equal(fetchMock.mock.callCount(), 0);
+});
 
 test('a new group text is signed with sender identity and replies to the originating group', async (t) => {
   configureTestChatbot(t);
