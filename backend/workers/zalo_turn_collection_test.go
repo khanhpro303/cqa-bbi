@@ -1,0 +1,205 @@
+package workers
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hibiken/asynq"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/vietbui/chat-quality-agent/conversationturn"
+	"github.com/vietbui/chat-quality-agent/db"
+)
+
+func zaloTurnTestPayload(event, sender, msgID, text string, signed bool) ZaloWebhookPayload {
+	var payload ZaloWebhookPayload
+	payload.EventName = event
+	payload.Sender.ID = sender
+	payload.Recipient.ID = "oa-1"
+	payload.Message.MsgID = msgID
+	payload.Message.Text = text
+	payload.SignatureVerified = signed
+	return payload
+}
+
+func TestZaloTurnPublicTaskClearsInternalMarkers(t *testing.T) {
+	payload := zaloTurnTestPayload("user_send_text", "customer", "m1", "hello", true)
+	payload.CollectedTurn = true
+	payload.CollectedMsgIDs = []string{"forged"}
+	task, err := NewZaloWebhookTask(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got ZaloWebhookPayload
+	if err := json.Unmarshal(task.Payload(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.CollectedTurn || len(got.CollectedMsgIDs) != 0 {
+		t.Fatalf("public task retained internal markers: %+v", got)
+	}
+}
+
+func TestZaloTurnEligibilityRequiresSignedText(t *testing.T) {
+	valid := zaloTurnTestPayload("user_send_text", "customer", "m1", "hello", true)
+	if !eligibleZaloTurnText(valid) {
+		t.Fatal("signed direct text should be eligible")
+	}
+	group := zaloTurnTestPayload("user_send_group_text", "customer", "m2", "hello", true)
+	if !eligibleZaloTurnText(group) {
+		t.Fatal("signed group text should be eligible")
+	}
+	for name, mutate := range map[string]func(*ZaloWebhookPayload){
+		"unsigned":  func(p *ZaloWebhookPayload) { p.SignatureVerified = false },
+		"image":     func(p *ZaloWebhookPayload) { p.EventName = "user_send_image" },
+		"empty":     func(p *ZaloWebhookPayload) { p.Message.Text = " " },
+		"collected": func(p *ZaloWebhookPayload) { p.CollectedTurn = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := valid
+			mutate(&p)
+			if eligibleZaloTurnText(p) {
+				t.Fatalf("%s payload should stay on immediate path", name)
+			}
+		})
+	}
+}
+
+func TestZaloTurnCollectionKeySeparatesBoundaries(t *testing.T) {
+	base := zaloTurnCollectionKey("tenant-a", "channel-a", "group-a", "sender-a", "session-a")
+	for _, got := range []string{
+		zaloTurnCollectionKey("tenant-b", "channel-a", "group-a", "sender-a", "session-a"),
+		zaloTurnCollectionKey("tenant-a", "channel-b", "group-a", "sender-a", "session-a"),
+		zaloTurnCollectionKey("tenant-a", "channel-a", "group-b", "sender-a", "session-a"),
+		zaloTurnCollectionKey("tenant-a", "channel-a", "group-a", "sender-b", "session-a"),
+		zaloTurnCollectionKey("tenant-a", "channel-a", "group-a", "sender-a", "session-b"),
+	} {
+		if got == base {
+			t.Fatalf("collection key crossed a tenant/channel/thread/sender boundary: %s", got)
+		}
+	}
+}
+
+func TestZaloTurnMergePreservesOrder(t *testing.T) {
+	first := zaloTurnTestPayload("user_send_text", "customer", "m1", "Danh sách gồm:", true)
+	second := zaloTurnTestPayload("user_send_text", "customer", "m2", "3 mũ FF805", true)
+	got, ok := mergeZaloTurn(zaloTurnState{Messages: []ZaloWebhookPayload{first, second}})
+	if !ok || got.Message.Text != "Danh sách gồm:\n3 mũ FF805" {
+		t.Fatalf("merged payload = %#v, ok=%v", got.Message.Text, ok)
+	}
+	if !got.CollectedTurn || strings.Join(got.CollectedMsgIDs, ",") != "m1,m2" || !strings.HasPrefix(got.Message.MsgID, "turn-") {
+		t.Fatalf("merged metadata = %+v", got)
+	}
+}
+
+func TestZaloTurnRedisCollectionExtendsQuietPeriod(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	redisClient := redis.NewClient(&redis.Options{Addr: addr})
+	asynqClient := asynq.NewClient(asynq.RedisClientOpt{Addr: addr})
+	previous := db.RedisClient
+	db.RedisClient = redisClient
+	t.Cleanup(func() {
+		db.RedisClient = previous
+		_ = asynqClient.Close()
+		_ = redisClient.Close()
+	})
+
+	ctx := context.Background()
+	first := zaloTurnTestPayload("user_send_text", "customer-integration", "m1", "Em gửi danh sách", true)
+	key := zaloTurnCollectionKey("tenant-test", "channel-test", "group-test", first.Sender.ID, "session-1")
+	t.Cleanup(func() { redisClient.Del(ctx, key) })
+	collected, err := collectZaloTextTurn(ctx, asynqClient, first, "tenant-test", "channel-test", "group-test", "session-1")
+	if err != nil || !collected {
+		t.Fatalf("first collect = %v, %v", collected, err)
+	}
+	var initial zaloTurnState
+	raw, err := redisClient.Get(ctx, key).Bytes()
+	if err != nil || json.Unmarshal(raw, &initial) != nil {
+		t.Fatalf("read initial state: %v", err)
+	}
+
+	second := zaloTurnTestPayload("user_send_group_text", first.Sender.ID, "m2", "Tất cả đều mới", true)
+	collected, err = collectZaloTextTurn(ctx, asynqClient, second, "tenant-test", "channel-test", "group-test", "session-1")
+	if err != nil || !collected {
+		t.Fatalf("continuation collect = %v, %v", collected, err)
+	}
+	var continued zaloTurnState
+	raw, err = redisClient.Get(ctx, key).Bytes()
+	if err != nil || json.Unmarshal(raw, &continued) != nil {
+		t.Fatalf("read continued state: %v", err)
+	}
+	if len(continued.Messages) != 2 || continued.Version != initial.Version+1 {
+		t.Fatalf("continued state = %+v", continued)
+	}
+	delay := time.Until(time.UnixMilli(continued.DueAtMS))
+	if delay < conversationturn.ContinuationWait-5*time.Second || delay > conversationturn.ContinuationWait+5*time.Second {
+		t.Fatalf("continuation quiet period = %v, want about %v", delay, conversationturn.ContinuationWait)
+	}
+
+	// Seal generation one as the flush handler does. A new bubble must start a
+	// fresh generation, so retained Asynq task IDs from the previous window can
+	// never suppress it.
+	markDue := func(state zaloTurnState) {
+		t.Helper()
+		state.DueAtMS = time.Now().Add(-time.Second).UnixMilli()
+		data, err := json.Marshal(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := redisClient.Set(ctx, key, data, time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := zaloTurnFlushPayload{Key: key, Generation: continued.Generation, Version: continued.Version}
+	if _, _, sealed, err := sealZaloTurnVersion(ctx, request); err != nil || sealed {
+		t.Fatalf("early flush sealed=%v err=%v", sealed, err)
+	}
+	markDue(continued)
+	_, sealedKey, sealed, err := sealZaloTurnVersion(ctx, request)
+	if err != nil || !sealed {
+		t.Fatalf("seal first generation = %v, %v", sealed, err)
+	}
+	t.Cleanup(func() { redisClient.Del(ctx, sealedKey) })
+	third := zaloTurnTestPayload("user_send_group_text", first.Sender.ID, "m3", "Bổ sung kiện lớn", true)
+	collected, err = collectZaloTextTurn(ctx, asynqClient, third, "tenant-test", "channel-test", "group-test", "session-1")
+	if err != nil || !collected {
+		t.Fatalf("new generation collect = %v, %v", collected, err)
+	}
+	var next zaloTurnState
+	raw, err = redisClient.Get(ctx, key).Bytes()
+	if err != nil || json.Unmarshal(raw, &next) != nil {
+		t.Fatalf("read next generation: %v", err)
+	}
+	if next.Generation == continued.Generation {
+		t.Fatalf("rapid subsequent turn reused generation %q", next.Generation)
+	}
+
+	// A stale flush racing an append cannot seal the old subset. Only the new
+	// version may move the complete state into the durable outbox.
+	stale := zaloTurnFlushPayload{Key: key, Generation: next.Generation, Version: next.Version}
+	fourth := zaloTurnTestPayload("user_send_group_text", first.Sender.ID, "m4", "Và hàng chưa sử dụng", true)
+	collected, err = collectZaloTextTurn(ctx, asynqClient, fourth, "tenant-test", "channel-test", "group-test", "session-1")
+	if err != nil || !collected {
+		t.Fatalf("racing append = %v, %v", collected, err)
+	}
+	if _, _, sealed, err := sealZaloTurnVersion(ctx, stale); err != nil || sealed {
+		t.Fatalf("stale version sealed=%v err=%v", sealed, err)
+	}
+	raw, err = redisClient.Get(ctx, key).Bytes()
+	if err != nil || json.Unmarshal(raw, &next) != nil {
+		t.Fatalf("read appended generation: %v", err)
+	}
+	latest := zaloTurnFlushPayload{Key: key, Generation: next.Generation, Version: next.Version}
+	markDue(next)
+	sealedState, latestSealedKey, sealed, err := sealZaloTurnVersion(ctx, latest)
+	if err != nil || !sealed || len(sealedState.Messages) != 2 {
+		t.Fatalf("latest seal = messages:%d sealed:%v err:%v", len(sealedState.Messages), sealed, err)
+	}
+	t.Cleanup(func() { redisClient.Del(ctx, latestSealedKey) })
+}

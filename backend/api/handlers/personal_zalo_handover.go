@@ -8,13 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"regexp"
 	"strings"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -25,15 +26,8 @@ import (
 
 const personalZaloHandoverUnavailable = "Dạ, em chưa chuyển được tin này. Anh/chị vui lòng nhắn trực tiếp cho nhân viên phụ trách giúp em ạ."
 
-var personalZaloHandoverPhrase = regexp.MustCompile(`(?:^|[^\pL\pN])(?:gặp|nói chuyện với|kết nối với|chuyển(?: tiếp)?(?: cho| sang| tới)?|nhờ|gọi) (?:em |mình |tôi |anh |chị )?(?:đến |cho |với )?(?:nhân viên|người hỗ trợ|tư vấn viên)(?:$|[^\pL\pN])`)
-
 func personalZaloHandoverRequested(text string) bool {
-	normalized := strings.Join(strings.Fields(strings.ToLower(norm.NFC.String(text))), " ")
-	switch strings.Trim(normalized, " .!?") {
-	case "nhân viên", "chuyển nhân viên", "gặp nhân viên", "nói chuyện với nhân viên":
-		return true
-	}
-	return personalZaloHandoverPhrase.MatchString(normalized)
+	return conversationturn.HumanRequested(text)
 }
 
 type personalZaloHandoverDestination struct {
@@ -198,6 +192,18 @@ func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel m
 	}
 	adapter := zalotoken.NewAdapter(target.channel.ID, credentials, cfg.EncryptionKey)
 	adapter.SetSentObserver(nil)
+	details := engine.ZaloHandoverContext{}
+	deadline, limited := ctx.Deadline()
+	if req.SupportsTurnCollection && (!limited || time.Until(deadline) > 7*time.Second) {
+		var history string
+		if req.ThreadType == personalZaloThreadGroup {
+			history = strings.Join(internbotConversationLines(ctx, channel, req), "\n")
+		}
+		details = engine.DescribeZaloHandover(ctx, channel.TenantID, req.Text, history)
+		if staffAction == "" {
+			staffAction = details.StaffAction
+		}
+	}
 
 	alert := engine.HandoverAlert{
 		TenantID: channel.TenantID, Channel: channel, ZaloUserID: req.SenderID, Message: req.Text, Reason: reason, StaffAction: staffAction,
@@ -214,7 +220,7 @@ func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel m
 		}
 	}
 	if engine.NotifyPersonalZaloHandover(ctx, adapter, alert, target.id, target.isGroup, hex.EncodeToString(turnHash[:]), onAttempt) {
-		return "Dạ, em đã chuyển tin này cho nhân viên phụ trách hỗ trợ anh/chị ạ."
+		return details.ConfirmedReply("Dạ, em đã chuyển tin này cho nhân viên phụ trách hỗ trợ anh/chị ạ.")
 	}
 	return personalZaloHandoverUnavailable
 }

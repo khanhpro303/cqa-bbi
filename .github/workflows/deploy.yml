@@ -20,6 +20,15 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
       mysql:
         image: mysql:8.0
         env:
@@ -67,6 +76,22 @@ jobs:
         run: |
           npm ci
           npx vitest run
+          npm run build
+      - name: Verify Zalo turn collection against Redis
+        working-directory: backend
+        env:
+          TEST_REDIS_ADDR: 127.0.0.1:6379
+        run: go test ./conversationturn ./api/handlers ./workers -run 'Test(Wait|PersonalZaloInternbotSignedDelivery|ZaloTurn)' -count=1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: personal-zalo-gateway/package-lock.json
+      - name: Test and build Personal Zalo gateway
+        working-directory: personal-zalo-gateway
+        run: |
+          npm ci
+          npm test
           npm run build
 
   deploy:

@@ -8,6 +8,7 @@ import {
   chatbotEndpoint,
   isChatbotEligibleMessage,
   requestPersonalZaloChatbotReply,
+  requestPersonalZaloChatbotTurn,
 } from '../src/chatbot/cqa-chatbot-client.js';
 import type { GatewayAccountRecord, IncomingGatewayMessage } from '../src/types.js';
 
@@ -220,13 +221,15 @@ test('a group delivery receipt preserves the original identity and is independen
   assert.ok(receipt);
   const initialBody = JSON.parse(initial.body);
   const receiptBody = JSON.parse(receipt.body);
-  const { supports_internbot, sender_name, source_name, ...originalTurn } = initialBody;
+  const { supports_internbot, supports_internbot_collection, supports_turn_collection, sender_name, source_name, ...originalTurn } = initialBody;
   assert.notEqual(receipt.requestId, initial.requestId);
   assert.deepEqual(
     { ...receiptBody, request_id: initialBody.request_id, delivery_receipt: undefined },
     { ...originalTurn, delivery_receipt: undefined },
   );
   assert.equal(supports_internbot, true);
+  assert.equal(supports_internbot_collection, true);
+  assert.equal(supports_turn_collection, true);
   assert.equal(sender_name, 'Khách hàng');
   assert.equal(source_name, undefined);
   assert.equal(receiptBody.delivery_receipt, deliveryReceipt);
@@ -271,6 +274,21 @@ test('CQA 204, failures and oversized replies do not produce a reply', async (t)
   const headers = fetchMock.mock.calls[0]?.arguments[1]?.headers as Record<string, string>;
   assert.equal(headers['X-CQA-Chatbot-Signature']?.length, 64);
   assert.equal(JSON.stringify(headers).includes(deployment.secret), false);
+});
+
+test('CQA binds shared collection to the reported chatbot mode', async (t) => {
+  t.after(() => {
+    delete process.env.PERSONAL_ZALO_CHATBOT_BASE_URL;
+    delete process.env.PERSONAL_ZALO_CHATBOT_SECRET;
+  });
+  process.env.PERSONAL_ZALO_CHATBOT_BASE_URL = deployment.baseUrl;
+  process.env.PERSONAL_ZALO_CHATBOT_SECRET = deployment.secret;
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    conversation_defer: { mode: 'chatbot', idle_ms: 20_000, max_wait_ms: 420_000 },
+  }, { status: 202 }));
+  assert.deepEqual(await requestPersonalZaloChatbotTurn(account, message(Date.now())), {
+    outcome: 'conversation_defer', mode: 'chatbot', idleMs: 20_000, maxWaitMs: 420_000,
+  });
 });
 
 test('direct delivery authorization is freshly signed and binds the exact outbound digest', async (t) => {

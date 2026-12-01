@@ -88,6 +88,9 @@ var standalonePrompts = []string{
 	engine.PromptBusinessScope, // added to the classifiers' prompts
 	engine.PromptAgentRouter,
 	engine.PromptGroupClassifier,
+	engine.PromptZaloHandoverContext,
+	engine.PromptPZInternbotHandoverDraft,
+	engine.PromptPZInternbotWork,
 	engine.PromptCasualReply,
 	engine.PromptInventoryKeyword,
 	engine.PromptImageReader,

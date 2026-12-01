@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -87,8 +88,11 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	var classifierCalls atomic.Int32
 	const staffWait = "Để chị liên hệ bên giao hàng rồi báo em sau nhé"
 	const staffQuestion = "Em xác nhận gửi về địa chỉ cũ giúp chị nhé"
+	const shopQuestion = "C định gửi bên DVVC nào vậy ạ?"
+	const shopWait = "Xem phí trước để kho xin duyệt xong rồi mình hẵng bấm đặt nha."
+	const warehouseQuestion = "Mình check giúp em xem kho bên nào nếu ship không qua thì bên em chủ động chở sang ạ"
+	const shopStaffID = "90009"
 	classifier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		classifierCalls.Add(1)
 		var requestBody struct {
 			Messages []struct {
 				Content string `json:"content"`
@@ -99,10 +103,37 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		if !strings.Contains(requestBody.Messages[0].Content, "Xác định tin mới đang đáp lại ai") {
+		system, input := requestBody.Messages[0].Content, requestBody.Messages[1].Content
+		writeModel := func(content string) { _, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, content) }
+		if strings.Contains(system, "Chỉ xuất ba dòng trên") {
+			reply := "Phản hồi dự phòng cho kiểm thử định dạng cũ."
+			if strings.Contains(input, "Spx ý em") {
+				if !strings.Contains(input, "Nhân viên Mia: "+shopWait) || !strings.Contains(input, "Nhân viên Mia: "+shopQuestion) || !strings.Contains(input, "64,55,51") {
+					t.Errorf("S062 handoff did not see the packaging and staff's later reply: %q", input)
+				}
+				reply = engine.HumanReviewMarker + "\nPhản hồi khách: Dạ, em ghi nhận kiện 64 × 55 × 51 và danh sách hàng lỗi. Em nhờ kho xác nhận cách gửi phù hợp ạ.\nViệc cần làm: Kiểm tra cách gửi và chờ kho duyệt trước khi đặt."
+			}
+			writeModel(reply)
+			return
+		}
+		if strings.Contains(system, "Xác định lượt khách đang xử lý có thực sự nối tiếp") {
+			_, candidates, _ := strings.Cut(input, "\n- ")
+			ref, _, _ := strings.Cut(candidates, " ")
+			decision := internbotWorkDecision{}
+			if strings.Contains(input, warehouseQuestion) {
+				decision = internbotWorkDecision{Ref: ref, Evidence: warehouseQuestion,
+					Brief: "Kiện 64 × 55 × 51, hàng chưa qua sử dụng. Bổ sung găng Snow Man 2XL bị lỗi. Nhờ kho/bảo hành xác nhận cách gửi và kho nhận trực tiếp nếu hãng vận chuyển không nhận."}
+			} else if strings.Contains(input, shopQuestion) && strings.Contains(input, "Spx ý em") {
+				decision = internbotWorkDecision{Ref: ref, Evidence: shopQuestion, CurrentEvidence: "Spx ý em"}
+			}
+			data, _ := json.Marshal(decision)
+			writeModel(string(data))
+			return
+		}
+		classifierCalls.Add(1)
+		if !strings.Contains(system, "Xác định tin mới đang đáp lại ai") {
 			t.Error("the classifier prompt did not include the contextual decision rule")
 		}
-		input := requestBody.Messages[1].Content
 		if !strings.HasPrefix(input, "Chế độ Zalo cá nhân: Internbot\n") {
 			t.Errorf("invalid classifier mode: %q", input)
 		}
@@ -116,7 +147,13 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		if strings.Contains(input, "Dạ em hiểu ý chị rồi") {
 			label = "UNRECOGNIZED"
 		}
-		_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, fmt.Sprintf(`{"label":%q}`, label))
+		if strings.Contains(input, "Nhóm thử") || strings.Contains(input, "Spx ý em") || strings.Contains(input, warehouseQuestion) {
+			label = "CASUAL"
+			if strings.Contains(input, "Toàn bộ lượt khách theo thứ tự:") && strings.Contains(input, "Ff805 3 mũ") && !strings.Contains(input, warehouseQuestion) {
+				label = "HANDOVER"
+			}
+		}
+		writeModel(fmt.Sprintf(`{"label":%q}`, label))
 	}))
 	t.Cleanup(classifier.Close)
 	var changedDuringAI, changeOnNextCall atomic.Bool
@@ -157,7 +194,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				{SettingKey: "ai_api_key_openrouter", ValuePlain: "fixture"},
 			}
 		case *models.ZaloWhitelist:
-			if !staff {
+			if !staff && !slices.Contains(q.Statement.Vars, any(shopStaffID)) {
 				q.AddError(gorm.ErrRecordNotFound)
 				return
 			}
@@ -459,6 +496,100 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	if calls := flowCalls.Load(); calls != wantFlowCalls {
 		t.Fatalf("Langflow executions = %d, want %d", calls, wantFlowCalls)
 	}
+	t.Run("S062–LS22 replay", func(t *testing.T) {
+		if redisAddr == "" {
+			t.Skip("TEST_REDIS_ADDR not set")
+		}
+		mode.Mode, mode.Enabled = personalZaloInternbotMode, true
+		mode.ActivatedAt = now.Add(-20 * time.Minute)
+		channel.PersonalZaloAutoReplyEnabled = false
+		anchor := now.Add(-210 * time.Second)
+		start := group
+		start.ThreadID, start.SenderID, start.MessageID = "62022", "345", "106"
+		start.SupportsTurnCollection = true
+		start.SourceName, start.Text, start.SentAt = "S062 - LS22 - BBI Scoyco VN", "Spx ý em", now
+		calls := classifierCalls.Load()
+		post("", start, "", http.StatusAccepted)
+		if calls != classifierCalls.Load() {
+			t.Fatal("collection negotiation must not ask the model")
+		}
+		member := func(id, sender, name, message string, seconds int) personalZaloRecentMessage {
+			return personalZaloRecentMessage{MessageID: id, SenderID: sender, SenderName: name,
+				FromAccount: sender == channel.ExternalID, Text: message, SentAt: anchor.Add(time.Duration(seconds) * time.Second)}
+		}
+		start.SchemaVersion, start.SentAt = personalZaloInternbotProtocol, anchor
+		start.TurnCollectionMode = "internbot"
+		start.TurnMessages = []personalZaloRecentMessage{
+			member("101", "345", "Khách A", "Ff805 3 mũ, E31 đen bóng S-M, 1 đôi ADV nâu sz 43, găng Snow Man 2XL lỗi trả hãng", -82),
+			member("102", "345", "Khách A", "Gồm có các sản phẩm này em à @Bbi Mia", -64),
+			member("106", "345", "Khách A", start.Text, 0),
+		}
+		start.RecentMessages = []personalZaloRecentMessage{
+			member("103", "456", "Khách B", "Kích thước 64,55,51 ạ", -26),
+			member("104", "456", "Khách B", "Em đóng thành 1 kiện to rồi", -16),
+			member("105", shopStaffID, "Mia", shopQuestion, -14),
+			member("107", "678", "Khách C", "SPX không nhận bưu phẩm to", 43),
+			member("108", shopStaffID, "Mia", shopWait, 75),
+			member("109", shopStaffID, "Mia", "Nếu k đóng nguyên kiện to được mình đóng mũ từng kiện nhỏ giúp em", 97),
+		}
+		stateless := start
+		stateless.SchemaVersion = "personal-zalo-chatbot-v2"
+		stateless.TurnCollectionMode = ""
+		post("", stateless, "", http.StatusNoContent)
+		invalid := start
+		invalid.TurnMessages = append([]personalZaloRecentMessage(nil), start.TurnMessages...)
+		invalid.TurnMessages[0].SenderID = "456"
+		post("", invalid, "", http.StatusNoContent)
+
+		ctx := context.Background()
+		workKey := internbotWorkKey(start)
+		if err := db.RedisClient.Del(ctx, workKey).Err(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.RedisClient.Del(ctx, workKey).Err() })
+		first := decode(post("", start, "", http.StatusOK))
+		if !strings.Contains(first.Text, "em ghi nhận kiện 64 × 55 × 51") || !strings.Contains(first.Text, "chờ kho duyệt trước khi đặt") || strings.Contains(first.Text, "Dạ chị tạo bên SPX") {
+			t.Fatalf("unexpected contextual draft: %q", first.Text)
+		}
+		state, err := readInternbotWork(ctx, db.RedisClient, workKey)
+		if err != nil || len(state.Items) != 1 || !strings.Contains(first.Text, state.Items[0].Ref) {
+			t.Fatalf("missing first work item: %+v, %v", state, err)
+		}
+		ref := state.Items[0].Ref
+		follow := start
+		follow.SenderID, follow.MessageID, follow.Text = "456", "113", "Và 1 đôi Snow Man sz 2XL lỗi trả hãng ạ"
+		follow.TurnMessages = []personalZaloRecentMessage{
+			member("110", "456", "Khách B", "Em xin báo lại tình trạng 4 mũ: FF805 hỏng ron nước, E31 hỏng khóa, ADV đứt dây thít.", -214),
+			member("111", "456", "Khách B", "Tất cả sản phẩm đều mới chưa qua sử dụng ạ", -198),
+			member("112", "456", "Khách B", warehouseQuestion, -47),
+			member("113", "456", "Khách B", follow.Text, 0),
+		}
+		follow.RecentMessages = []personalZaloRecentMessage{member("114", shopStaffID, "Mia", "Anh ơi, check thông tin trước giúp em nha.", 62)}
+		update := decode(post("", follow, "", http.StatusOK))
+		if !strings.Contains(update.Text, ref) || !strings.Contains(update.Text, "kho nhận trực tiếp") || strings.Contains(update.Text, "Phản hồi đề xuất") {
+			t.Fatalf("expected internal-only update on the same work item: %q", update.Text)
+		}
+		retry := decode(post("", follow, "", http.StatusOK))
+		state, err = readInternbotWork(ctx, db.RedisClient, workKey)
+		if err != nil || len(state.Items) != 1 || len(state.Receipts) != 2 || state.Items[0].Ref != ref || retry.Text != update.Text {
+			t.Fatalf("duplicate or split item on retry: %+v, %v", state, err)
+		}
+
+		answer := start
+		answer.MessageID = "115"
+		answer.TurnMessages = []personalZaloRecentMessage{member("115", "345", "Khách A", "Spx ý em", 0)}
+		post("", answer, "", http.StatusNoContent)
+
+		other := start
+		other.SchemaVersion, other.MessageID, other.SentAt = "personal-zalo-chatbot-v2", "116", now
+		other.Text = "Cho em gặp nhân viên để kiểm tra tiền cọc của đơn khác ạ"
+		other.TurnMessages, other.RecentMessages, other.TurnCollectionMode = nil, nil, ""
+		otherDraft := decode(post("", other, "", http.StatusOK))
+		state, err = readInternbotWork(ctx, db.RedisClient, workKey)
+		if err != nil || len(state.Items) != 2 || !strings.Contains(otherDraft.Text, "tiền cọc của đơn khác") || strings.Contains(otherDraft.Text, ref) {
+			t.Fatalf("an unrelated explicit handoff must run immediately and open separate work: %q, %+v, %v", otherDraft.Text, state, err)
+		}
+	})
 }
 
 func TestPersonalZaloInternbotDraftFitsZaloTextLimit(t *testing.T) {

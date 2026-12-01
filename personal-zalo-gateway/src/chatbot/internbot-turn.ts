@@ -1,0 +1,20 @@
+import type { IncomingGatewayMessage } from '../types.js';
+
+const maxMembers = 15;
+const maxTextBytes = 6_000;
+const maxCollectionMs = 7 * 60_000;
+
+export function fitsInternbotTurn(members: readonly IncomingGatewayMessage[], message: IncomingGatewayMessage): boolean {
+  return members.length < maxMembers &&
+    members.every((member) => Math.abs(member.timestamp - message.timestamp) <= maxCollectionMs) &&
+    members.reduce((bytes, member) => bytes + Buffer.byteLength(member.content.trim()), 0) +
+      Buffer.byteLength(message.content.trim()) <= maxTextBytes;
+}
+
+// Flush the current collection for an explicit request to speak with staff.
+// The backend still decides how to route and handle the collected messages.
+export function requestsPersonalZaloStaff(text: string): boolean {
+  const normalized = text.normalize('NFC').toLowerCase().trim().replace(/\s+/g, ' ');
+  if (normalized.replace(/^[ .!?]+|[ .!?]+$/g, '') === 'nhân viên') return true;
+  return /(?:^|[^\p{L}\p{N}])(?:gặp|nói chuyện với|kết nối với|chuyển(?: tiếp)?(?: cho| sang| tới)?|nhờ|gọi) (?:em |mình |tôi |anh |chị )?(?:đến |cho |với )?(?:nhân viên|người hỗ trợ|tư vấn viên)(?:$|[^\p{L}\p{N}])/u.test(normalized);
+}

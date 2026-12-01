@@ -70,7 +70,7 @@ export interface GatewayAccountRecord {
   chatbotTurns?: Record<string, GatewayChatbotTurnRecord>;
 }
 
-export type GatewayChatbotTurnStatus = 'captured' | 'pending' | 'processing' | 'ready' | 'internbot_ready' | 'sending' | 'unknown' | 'failed' | 'expired';
+export type GatewayChatbotTurnStatus = 'captured' | 'pending' | 'processing' | 'collecting' | 'ready' | 'internbot_ready' | 'sending' | 'unknown' | 'failed' | 'expired';
 
 export interface GatewayChatbotReplyImage {
   filename: string;
@@ -95,6 +95,13 @@ export interface GatewayInternbotReply {
 
 export interface GatewayChatbotTurnRecord {
   message: IncomingGatewayMessage;
+  // Internbot keeps the durable record under the first message's key while
+  // `message` advances to the latest member, which is the request anchor.
+  internbotTurnMessages?: IncomingGatewayMessage[];
+  internbotCollectUntil?: string;
+  internbotCollectBy?: string;
+  turnCollectionMode?: 'chatbot' | 'internbot';
+  turnImmediateKeywords?: string[];
   tenantId: string;
   channelId: string;
   accountExternalId: string;

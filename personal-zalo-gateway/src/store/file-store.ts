@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { fitsInternbotTurn, requestsPersonalZaloStaff } from '../chatbot/internbot-turn.js';
 import { logger } from '../logger.js';
 import type {
   AccountSyncBatch,
@@ -263,6 +264,120 @@ export class GatewayStore {
     });
   }
 
+  async queueGroupChatbotTurn(
+    accountId: string,
+    message: IncomingGatewayMessage,
+    idleMs: number,
+  ): Promise<{ turnKey: string; collecting: boolean } | null> {
+    return this.updateState((state) => {
+      const turns = state.accounts[accountId]?.chatbotTurns;
+      if (!turns) return null;
+      const capturedKey = chatbotTurnKey(message);
+      const captured = turns[capturedKey];
+      if (captured?.status !== 'captured') return null;
+      const now = Date.now();
+      for (const [turnKey, turn] of Object.entries(turns)) {
+        if (turn.status !== 'collecting' || turn.message.threadType !== message.threadType ||
+            turn.message.threadId !== message.threadId || turn.message.senderUid !== message.senderUid ||
+            !turn.internbotCollectBy || !turn.internbotCollectUntil || !turn.internbotTurnMessages) continue;
+        if (now >= Date.parse(turn.internbotCollectUntil)) continue;
+        if (isImmediateTurnMessage(turn, message)) {
+          turn.internbotCollectUntil = new Date(now).toISOString();
+          continue;
+        }
+        if (!fitsInternbotTurn(turn.internbotTurnMessages, message)) {
+          turn.internbotCollectUntil = new Date(now).toISOString();
+          continue;
+        }
+        addInternbotMember(turn, message);
+        turn.manuallyAnswered ||= captured.manuallyAnswered;
+        const collectUntil = requestsPersonalZaloStaff(message.content) ? now :
+          Math.min(now + idleMs, Date.parse(turn.internbotCollectBy));
+        turn.internbotCollectUntil = new Date(collectUntil).toISOString();
+        turn.updatedAt = nowISO();
+        if (capturedKey !== turnKey) delete turns[capturedKey];
+        return { turnKey, collecting: true };
+      }
+      captured.status = 'pending';
+      captured.updatedAt = nowISO();
+      return { turnKey: capturedKey, collecting: false };
+    });
+  }
+
+  async deferInternbotTurn(
+    accountId: string,
+    turnKey: string,
+    idleMs: number,
+    maxWaitMs: number,
+    continuationIdleMs: number,
+    mode: 'chatbot' | 'internbot',
+    immediateKeywords?: string[],
+  ): Promise<string | null> {
+    return this.updateState((state) => {
+      const turns = state.accounts[accountId]?.chatbotTurns;
+      const turn = turns?.[turnKey];
+      if (!turns || !turn || turn.status !== 'processing' || turn.internbotTurnMessages) return null;
+      const now = Date.now();
+      const collectBy = Math.max(now, Date.parse(turn.createdAt) + maxWaitMs);
+      turn.status = 'collecting';
+      turn.turnCollectionMode = mode;
+      turn.turnImmediateKeywords = immediateKeywords;
+      turn.internbotTurnMessages = [turn.message];
+      let flush = false;
+      for (const [candidateKey, candidate] of Object.entries(turns)) {
+        if (candidate.status !== 'pending' || candidate.internbotTurnMessages ||
+            candidate.message.threadType !== turn.message.threadType || candidate.message.threadId !== turn.message.threadId ||
+            candidate.message.senderUid !== turn.message.senderUid || Date.parse(candidate.createdAt) > collectBy) continue;
+        if (isImmediateTurnMessage(turn, candidate.message) || !fitsInternbotTurn(turn.internbotTurnMessages, candidate.message)) {
+          flush = true;
+          break;
+        }
+        addInternbotMember(turn, candidate.message);
+        turn.manuallyAnswered ||= candidate.manuallyAnswered;
+        delete turns[candidateKey];
+        if (requestsPersonalZaloStaff(candidate.message.content)) {
+          flush = true;
+          break;
+        }
+      }
+      const waitMs = turn.internbotTurnMessages.length > 1 ? continuationIdleMs : idleMs;
+      const collectUntil = Math.min(flush ? now : now + waitMs, collectBy);
+      turn.internbotCollectBy = new Date(collectBy).toISOString();
+      turn.internbotCollectUntil = new Date(collectUntil).toISOString();
+      turn.updatedAt = nowISO();
+      return turn.internbotCollectUntil;
+    });
+  }
+
+  async releaseDueInternbotTurns(accountId: string, now = Date.now()): Promise<string | null> {
+    const account = await this.getAccount(accountId);
+    const nextDue = nextInternbotCollection(account?.chatbotTurns);
+    if (nextDue === null || Date.parse(nextDue) > now) return nextDue;
+    return this.updateState((state) => {
+      const current = state.accounts[accountId];
+      const turns = current?.chatbotTurns;
+      if (!current || !turns) return null;
+      for (const [key, turn] of Object.entries(turns)) {
+        if (turn.status !== 'collecting' || !turn.internbotCollectUntil) continue;
+        const due = Date.parse(turn.internbotCollectUntil);
+        if (due <= now) {
+          const thread = current.threads[buildThreadKey(turn.message.threadType, turn.message.threadId)];
+          const members = turn.internbotTurnMessages?.filter((member) => !thread?.messages[member.msgId]?.deletedAt);
+          const anchor = members?.at(-1);
+          if (!anchor) {
+            delete turns[key];
+            continue;
+          }
+          turn.message = anchor;
+          turn.internbotTurnMessages = members;
+          turn.status = 'pending';
+          turn.updatedAt = nowISO();
+        }
+      }
+      return nextInternbotCollection(turns);
+    });
+  }
+
   async discardChatbotTurn(accountId: string, message: IncomingGatewayMessage): Promise<void> {
     await this.updateState((state) => {
       delete state.accounts[accountId]?.chatbotTurns?.[chatbotTurnKey(message)];
@@ -339,7 +454,9 @@ export class GatewayStore {
       if (!turns) return;
       for (const [messageId, turn] of Object.entries(turns)) {
         if (turn.message.threadType !== threadType || turn.message.threadId !== threadId) continue;
-        if (turn.status === 'captured' || turn.status === 'pending' || turn.status === 'processing') {
+        if (turn.status === 'collecting' && turn.turnCollectionMode === 'chatbot') {
+          delete turns[messageId];
+        } else if (turn.status === 'captured' || turn.status === 'pending' || turn.status === 'processing' || turn.status === 'collecting') {
           turn.manuallyAnswered = true;
         } else if ((turn.status === 'ready' || turn.status === 'sending') && !turn.internbotReply) {
           delete turns[messageId];
@@ -504,4 +621,28 @@ export class GatewayStore {
 
 function chatbotTurnKey(message: IncomingGatewayMessage): string {
   return [message.threadType, message.threadId, message.senderUid, message.msgId].join(':');
+}
+
+function addInternbotMember(turn: GatewayChatbotTurnRecord, message: IncomingGatewayMessage): void {
+  const members = turn.internbotTurnMessages!;
+  members.push(message);
+  members.sort((a, b) => a.timestamp - b.timestamp);
+  turn.message = members.at(-1)!;
+}
+
+function isImmediateTurnMessage(turn: GatewayChatbotTurnRecord, message: IncomingGatewayMessage): boolean {
+  const text = message.content.trim().normalize('NFC').toLowerCase();
+  if (/^verify\s/i.test(text)) return true;
+  if (turn.turnCollectionMode !== 'chatbot') return false;
+  return /^\d+$/.test(text) || Boolean(turn.turnImmediateKeywords?.some((keyword) =>
+    keyword.trim().normalize('NFC').toLowerCase() === text));
+}
+
+function nextInternbotCollection(turns?: Record<string, GatewayChatbotTurnRecord>): string | null {
+  let next: string | null = null;
+  for (const turn of Object.values(turns ?? {})) {
+    const due = turn.internbotCollectUntil;
+    if (turn.status === 'collecting' && due && (!next || due < next)) next = due;
+  }
+  return next;
 }

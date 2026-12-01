@@ -12,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 func TestNormalizePersonalZaloChatbotRequest(t *testing.T) {
@@ -114,16 +115,33 @@ func TestPersonalZaloConfiguredSessions(t *testing.T) {
 	t.Cleanup(func() { _ = client.Del(context.Background(), keys...).Err() })
 
 	base.Text = "tư vấn giúp tôi"
+	if !personalZaloCanCollectTurn(t.Context(), session, base) {
+		t.Fatal("an ordinary turn before a managed session opens should be collectable")
+	}
 	beforeOpen, err := planPersonalZaloTurn(t.Context(), session, base, false)
 	if err != nil || beforeOpen.RunFlow || beforeOpen.Reply != "" {
 		t.Fatalf("turn before open = %+v, err=%v", beforeOpen, err)
 	}
 	base.Text = "chào bot"
+	if personalZaloCanCollectTurn(t.Context(), session, base) {
+		t.Fatal("a session command must bypass turn collection")
+	}
 	opened, err := planPersonalZaloTurn(t.Context(), session, base, false)
 	if err != nil || opened.RunFlow || opened.Reply != "xin chào" || opened.FlowScope == "" {
 		t.Fatalf("open turn = %+v, err=%v", opened, err)
 	}
 	base.Text = "tư vấn giúp tôi"
+	if !personalZaloCanCollectTurn(t.Context(), session, base) {
+		t.Fatal("ordinary follow-ups in an active session should still be collectable")
+	}
+	workKey := engine.BuildSessionKey(base.ChannelID, base.SenderID, "")
+	if err := client.Set(t.Context(), workKey+engine.PendingOptionsSuffix, `[]`, time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	keys = append(keys, workKey+engine.PendingOptionsSuffix)
+	if personalZaloCanCollectTurn(t.Context(), session, base) {
+		t.Fatal("a pending numbered interaction must bypass turn collection")
+	}
 	active, err := planPersonalZaloTurn(t.Context(), session, base, false)
 	if err != nil || !active.RunFlow || active.FlowScope != opened.FlowScope {
 		t.Fatalf("active turn = %+v, err=%v; opened=%+v", active, err, opened)

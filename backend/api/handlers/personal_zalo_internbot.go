@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -54,7 +56,11 @@ func (ai personalZaloAI) handleInternbotTurn(c *gin.Context, ctx context.Context
 	if settings.Mode != "internbot" {
 		return false
 	}
-	if status := ai.generateInternbotDelivery(c, ctx, req, channel, settings); status != http.StatusOK {
+	if req.TurnCollectionMode != "" && req.TurnCollectionMode != "internbot" {
+		c.Status(http.StatusNoContent)
+		return true
+	}
+	if status := ai.generateInternbotDelivery(c, ctx, req, channel, settings); !c.Writer.Written() {
 		c.Status(status)
 	}
 	return true
@@ -69,6 +75,9 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if !eligible {
 		return http.StatusNoContent
 	}
+	if len(req.InternbotTurnMessages) > 0 && req.InternbotTurnMessages[0].SentAt.Before(mode.ActivatedAt) {
+		return http.StatusNoContent
+	}
 	if _, verification := personalZaloVerificationCommand(req.Text); verification {
 		return http.StatusNoContent
 	}
@@ -79,7 +88,17 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	originalRequest := req
 	hasTaggedPeople := req.ThreadType == personalZaloThreadGroup && req.InternbotText != ""
 	if hasTaggedPeople {
-		req.Text = strings.TrimSpace(redactPersonalZaloInternbotSecrets(req.InternbotText))
+		annotated := strings.TrimSpace(redactPersonalZaloInternbotSecrets(req.InternbotText))
+		if len(req.InternbotTurnMessages) > 1 {
+			parts := make([]string, 0, len(req.InternbotTurnMessages))
+			for _, message := range req.InternbotTurnMessages[:len(req.InternbotTurnMessages)-1] {
+				parts = append(parts, strings.TrimSpace(redactPersonalZaloInternbotSecrets(message.Text)))
+			}
+			parts = append(parts, annotated)
+			req.Text = strings.Join(parts, "\n")
+		} else {
+			req.Text = annotated
+		}
 		if req.Text == "" {
 			return http.StatusNoContent
 		}
@@ -99,6 +118,15 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if staff {
 		return http.StatusNoContent
 	}
+	requestedHandover := personalZaloHandoverRequested(req.Text)
+	if req.SupportsTurnCollection &&
+		len(req.InternbotTurnMessages) == 0 && !requestedHandover {
+		c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
+			"mode": "internbot", "idle_ms": conversationturn.Wait(req.Text, personalZaloTurnContinues(req)).Milliseconds(),
+			"max_wait_ms": conversationturn.MaxWait.Milliseconds(),
+		}})
+		return http.StatusAccepted
+	}
 
 	// Internbot drafts are customer turns too: bill their AI calls to them.
 	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"}
@@ -109,32 +137,39 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	// cannot record complaints hands the turn over, as before.
 	plan := personalZaloAgentPlan(ctx, req, identity)
 	complaints := customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
-	requestedHandover := personalZaloHandoverRequested(req.Text)
-	// Count every customer turn in chat memory, including those needing no draft.
+	// Mark the collected customer turn even when it needs no draft.
 	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
 	lines := internbotConversationLines(ctx, channel, req)
+	workContext := strings.TrimSpace(internbotWorkContext(ctx, req))
 	classifyGroup := req.ThreadType == personalZaloThreadGroup && !req.BotMentioned && !requestedHandover
 	label := ""
 	if classifyGroup {
-		label = workers.ClassifyPersonalZaloGroupTurn(ctx, req.TenantID,
-			personalZaloGroupClassifierInput("Internbot", req, false, personalZaloGroupClassifierHistory(lines), nil))
-		if label == "CASUAL" {
-			return http.StatusNoContent
+		classifierLines := append([]string(nil), lines...)
+		if workContext != "" {
+			classifierLines = append(classifierLines, workContext)
 		}
+		label = workers.ClassifyPersonalZaloGroupTurn(ctx, req.TenantID,
+			internbotGroupClassifierInput(req, classifierLines))
 	}
 	handover := !complaints && (requestedHandover || label == "HANDOVER")
-	if !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
+	if label != "CASUAL" && !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
 		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)
 	}
 	var result personalZaloAIResult
 	var simulated []internbotSimulation
 	var staffAction string
-	if !handover {
+	if !handover && label != "CASUAL" {
 		scope, err := ai.internbotScope(ctx, channel, req, mode)
 		if err != nil {
 			return http.StatusServiceUnavailable
 		}
 		conversation := internbotConversation(req.TenantID, lines)
+		if workContext != "" {
+			conversation = strings.TrimSpace(conversation + "\n\n" + workContext)
+		}
+		if req.ThreadType == personalZaloThreadGroup {
+			conversation += "\n\n" + internbotGroupTurnGuide + internbotCollectedContext(req)
+		}
 		if hasTaggedPeople {
 			conversation = strings.TrimSpace(personalZaloInternbotTagGuide + "\n\n" + conversation)
 		}
@@ -169,28 +204,18 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 				defer cancel()
 			}
 		}
-		modelHandover, action := parsePersonalZaloHandover(result.reply)
+		modelHandover, customerReply, action := parsePersonalZaloInternbotHandover(result.reply)
 		handover = simulationErr != nil || result.handover || modelHandover
 		staffAction = action
-		if classifyGroup && label == "" && !handover && len(simulated) == 0 &&
-			strings.TrimSpace(result.reply) == personalZaloInternbotQuietMarker {
-			return http.StatusNoContent
-		}
 		// As the chatbot does after its complaint flow: a complaint the bot
 		// did not record, or a request for a person, is handed over.
 		if complaints && !handover && len(simulated) == 0 &&
 			(requestedHandover || label == "HANDOVER" || workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)) {
 			handover = true
 		}
-	}
-	if handover {
-		result.reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
-		result.images = personalZaloImageSelection{}
-	}
-	result.reply = strings.TrimSpace(redactPersonalZaloInternbotSecrets(
-		customercases.StripRefs(personalZaloStripHandoverMarker(result.reply))))
-	if result.reply == "" {
-		return http.StatusNoContent
+		if handover {
+			result.reply = customerReply
+		}
 	}
 
 	// Delivery authorization repeats these checks immediately before each send.
@@ -212,17 +237,69 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		return http.StatusNoContent
 	}
 
-	images := personalZaloProductReplyImages(ctx, result.grant.advicePermissions, result.images.products)
-	if len(images) == 0 {
-		images = personalZaloKnowledgeReplyImages(ctx, req.TenantID, identity.AgentType, result.images.knowledgeIDs)
+	work, skip, err := internbotRecordWorkItem(ctx, req, lines, handover, staffAction)
+	if err != nil {
+		return http.StatusServiceUnavailable
 	}
-	delivery, err := buildPersonalZaloInternbotDelivery(ai.cfg.EncryptionKey, req, mode, identity, result.grant,
-		formatPersonalZaloInternbotDraft(originalRequest, result.reply, handover || len(simulated) > 0, formatInternbotSimulations(simulated), staffAction), images)
+	if skip {
+		return http.StatusNoContent
+	}
+	var text string
+	var images []personalZaloKnowledgeImage
+	if work.Update && len(simulated) == 0 {
+		text = formatPersonalZaloInternbotWorkNote(req, work.Text)
+		result.grant = personalZaloDirectGrant{}
+	} else {
+		if handover && strings.TrimSpace(result.reply) == "" {
+			reply, action := draftPersonalZaloInternbotHandover(ctx, req, lines)
+			result.reply = reply
+			if staffAction == "" {
+				staffAction = action
+			}
+			if result.reply == "" {
+				result.reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
+			}
+		}
+		result.reply = strings.TrimSpace(redactPersonalZaloInternbotSecrets(
+			customercases.StripRefs(personalZaloStripHandoverMarker(result.reply))))
+		if result.reply == "" || (label != "CASUAL" && !handover && len(simulated) == 0 && result.reply == personalZaloInternbotQuietMarker) {
+			return http.StatusNoContent
+		}
+		if work.Text != "" {
+			staffAction = strings.TrimSpace(work.Text + "\n" + staffAction)
+		}
+		if !handover {
+			images = personalZaloProductReplyImages(ctx, result.grant.advicePermissions, result.images.products)
+			if len(images) == 0 {
+				images = personalZaloKnowledgeReplyImages(ctx, req.TenantID, identity.AgentType, result.images.knowledgeIDs)
+			}
+		}
+		text = formatPersonalZaloInternbotDraft(originalRequest, result.reply, handover || len(simulated) > 0, formatInternbotSimulations(simulated), staffAction)
+	}
+	delivery, err := buildPersonalZaloInternbotDelivery(ai.cfg.EncryptionKey, req, mode, identity, result.grant, text, images)
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}
 	c.JSON(http.StatusOK, gin.H{"internbot_delivery": delivery})
 	return http.StatusOK
+}
+
+func formatPersonalZaloInternbotWorkNote(req personalZaloChatbotRequest, note string) string {
+	source := strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(req.SourceName)), " ")
+	if source == "" {
+		source = "Chat 1:1"
+		if req.ThreadType == personalZaloThreadGroup {
+			source = "Nhóm " + req.ThreadID
+		}
+	}
+	sender := strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(req.SenderName)), " ")
+	if sender == "" {
+		sender = req.SenderID
+	}
+	at := req.SentAt.In(time.FixedZone("ICT", 7*60*60)).Format("15:04")
+	text := fmt.Sprintf("Internbot · %s\nKhách: %s · %s\nCập nhật đầu việc:\n%s", source, sender, at,
+		strings.TrimSpace(redactPersonalZaloInternbotSecrets(note)))
+	return clipPersonalZaloInternbotText(text, personalZaloTextLimit)
 }
 
 func personalZaloInternbotEligible(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest,
