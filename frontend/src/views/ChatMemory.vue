@@ -183,54 +183,68 @@
     </v-dialog>
 
     <!-- Session dialog -->
-    <v-dialog v-model="sessionDialog" max-width="900px">
-      <v-card v-if="selectedSession">
-        <v-card-title class="d-flex align-center">
-          <v-icon start>mdi-forum-outline</v-icon>
-          {{ selectedSession.customer_name || selectedSession.subject_id }}
-          <v-spacer />
-          <v-btn icon="mdi-close" variant="text" size="small" @click="sessionDialog = false" />
+    <v-dialog v-model="sessionDialog" max-width="900px" scrollable aria-labelledby="chat-session-title">
+      <v-card v-if="selectedSession" class="session-dialog-card">
+        <v-card-title class="session-dialog-header">
+          <v-icon>mdi-forum-outline</v-icon>
+          <h2 id="chat-session-title" class="text-h6">{{ selectedSession.customer_name || selectedSession.subject_id }}</h2>
+          <v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t('cm_close')" @click="sessionDialog = false" />
         </v-card-title>
-        <v-card-text>
-          <div class="text-caption text-medium-emphasis mb-3">
-            {{ formatDateTime(selectedSession.started_at) }} – {{ formatDateTime(selectedSession.last_activity_at) }}
-            · {{ statusLabel(selectedSession.status) }}
-            <span v-if="customerCodes(selectedSession).length"> · {{ customerCodes(selectedSession).join(', ') }}</span>
-            <span v-if="selectedSession.alerted_at"> · {{ $t('cm_alerted_at') }} {{ formatDateTime(selectedSession.alerted_at) }}</span>
+        <v-divider />
+        <v-card-text class="session-dialog-body">
+          <div class="session-meta text-caption text-medium-emphasis">
+            <div class="d-flex align-center flex-wrap ga-2">
+              <ChannelBadge :kind="selectedSession.channel_kind" :name="selectedSession.channel_name" :title="selectedSession.channel_name" />
+              <v-chip size="small" variant="tonal">{{ statusLabel(selectedSession.status) }}</v-chip>
+            </div>
+            <div>{{ formatDateTime(selectedSession.started_at) }} – {{ formatDateTime(selectedSession.last_activity_at) }}</div>
+            <div v-if="sessionCustomerCodes">{{ sessionCustomerCodes }}</div>
+            <div v-if="selectedSession.alerted_at">{{ $t('cm_alerted_at') }} {{ formatDateTime(selectedSession.alerted_at) }}</div>
           </div>
-          <template v-if="selectedSession.summary">
-            <div class="text-subtitle-2 mb-1">{{ $t('cm_summary') }}</div>
-            <p class="mb-3">{{ selectedSession.summary }}</p>
-            <div class="d-flex flex-wrap ga-2 mb-3">
+          <v-sheet v-if="selectedSession.summary" border rounded="lg" class="session-summary-panel pa-3">
+            <h3 class="text-subtitle-2 mb-1">{{ $t('cm_summary') }}</h3>
+            <p class="session-summary-text">{{ selectedSession.summary }}</p>
+            <div class="d-flex flex-wrap align-center ga-2 mt-2">
               <v-chip v-if="selectedSession.outcome" size="small" variant="tonal">{{ outcomeLabel(selectedSession.outcome) }}</v-chip>
               <v-chip v-if="selectedSession.sentiment" size="small" variant="tonal" :color="sentimentColor(selectedSession.sentiment)">{{ sentimentLabel(selectedSession.sentiment) }}</v-chip>
               <v-chip v-for="i in parseList(selectedSession.intents)" :key="'i' + i" size="small" variant="outlined">{{ i }}</v-chip>
               <v-chip v-for="p in parseList(selectedSession.products)" :key="'p' + p" size="small" variant="outlined" prepend-icon="mdi-package-variant">{{ p }}</v-chip>
             </div>
-          </template>
-          <v-alert v-if="selectedSession.summary_error" type="warning" variant="tonal" density="compact" class="mb-3">{{ selectedSession.summary_error }}</v-alert>
-          <template v-if="parseIssues(selectedSession.issues).length">
-            <div class="text-subtitle-2 mb-1">{{ $t('cm_issues') }}</div>
-            <v-list density="compact" class="mb-3 py-0" border rounded>
-              <v-list-item v-for="(is, idx) in parseIssues(selectedSession.issues)" :key="idx">
-                <template #prepend>
-                  <v-chip size="x-small" :color="severityColor(is.severity)" class="mr-2">{{ severityLabel(is.severity) }}</v-chip>
-                </template>
-                <v-list-item-title>{{ issueTypeLabel(is.type) }}: {{ is.detail }}</v-list-item-title>
-                <v-list-item-subtitle v-if="is.evidence">“{{ is.evidence }}”</v-list-item-subtitle>
-              </v-list-item>
-            </v-list>
-          </template>
-          <div class="text-subtitle-2 mb-1">{{ $t('cm_transcript') }}</div>
-          <div v-if="loadingTranscript" class="text-center py-4"><v-progress-circular indeterminate size="24" /></div>
-          <div v-else class="transcript">
-            <div v-for="m in transcript" :key="m.id" class="mb-2" :class="m.speaker === 'customer' ? 'text-left' : 'text-right'">
-              <div class="text-caption text-medium-emphasis">{{ speakerLabel(m) }} · {{ formatTime(m.sent_at) }}</div>
-              <div class="bubble d-inline-block pa-2 rounded" :class="`bubble-${m.speaker}`">{{ m.content }}</div>
-            </div>
-            <div v-if="transcript.length === 0" class="text-medium-emphasis">—</div>
-          </div>
+          </v-sheet>
+          <v-alert v-if="selectedSession.summary_error" type="warning" variant="tonal" density="compact">{{ selectedSession.summary_error }}</v-alert>
+          <section v-if="sessionIssues.length">
+            <h3 class="text-subtitle-2 mb-2">{{ $t('cm_issues') }}</h3>
+            <ul class="session-issue-list">
+              <li v-for="(issue, idx) in sessionIssues" :key="idx" class="pa-3 rounded-lg border">
+                <div class="d-flex align-center flex-wrap ga-2 mb-1">
+                  <v-chip size="x-small" :color="severityColor(issue.severity)">{{ severityLabel(issue.severity) }}</v-chip>
+                  <span class="font-weight-medium">{{ issueTypeLabel(issue.type) }}</span>
+                </div>
+                <p>{{ issue.detail }}</p>
+                <EvidenceTranscript
+                  v-if="issue.evidence"
+                  :evidence="issue.evidence"
+                  :tone="issue.severity === 'high' ? 'error' : issue.severity === 'medium' ? 'warning' : 'neutral'"
+                  v-bind="sessionEvidenceChannel"
+                  class="mt-2"
+                />
+              </li>
+            </ul>
+          </section>
+          <section>
+            <h3 v-if="loadingTranscript || transcriptFailed || !transcriptMessages.length" class="text-subtitle-2 mb-2">{{ $t('cm_transcript') }}</h3>
+            <div v-if="loadingTranscript" class="text-center py-4"><v-progress-circular indeterminate size="24" /></div>
+            <v-alert v-else-if="transcriptFailed" density="compact" type="warning" variant="tonal">{{ $t('cm_load_failed') }}</v-alert>
+            <EvidenceTranscript
+              v-else-if="transcriptMessages.length"
+              :transcript="transcriptMessages"
+              :heading="$t('cm_transcript')"
+              v-bind="sessionEvidenceChannel"
+            />
+            <div v-else class="text-medium-emphasis">—</div>
+          </section>
         </v-card-text>
+        <v-divider />
         <v-card-actions>
           <v-btn
             v-if="['summarized', 'skipped', 'failed'].includes(selectedSession.status)"
@@ -258,7 +272,9 @@ import { useAuthStore } from '../stores/auth'
 import SessionTable from '../components/chat-memory/SessionTable.vue'
 import ChannelBadge from '../components/chat-memory/ChannelBadge.vue'
 import CasesPanel from '../components/chat-memory/CasesPanel.vue'
+import EvidenceTranscript from '../components/EvidenceTranscript.vue'
 import RecommendationInsightsPanel from '../components/chat-memory/RecommendationInsightsPanel.vue'
+import type { EvidenceMessage } from '../utils/evidence-transcript'
 import {
   type ChatProfile, type ChatSession, type CustomerCase, type TranscriptLine, type ChatMemoryChannel,
   customerCodes, parseIssues, parseList, issueTypeLabelKey, severityColor, sentimentColor, profileFieldKeys,
@@ -330,7 +346,31 @@ const sessionDialog = ref(false)
 const selectedSession = ref<ChatSession | null>(null)
 const transcript = ref<TranscriptLine[]>([])
 const loadingTranscript = ref(false)
+const transcriptFailed = ref(false)
+let transcriptRequest = 0
 const resummarizing = ref(false)
+const sessionCustomerCodes = computed(() => selectedSession.value ? customerCodes(selectedSession.value).join(', ') : '')
+const sessionIssues = computed(() => parseIssues(selectedSession.value?.issues))
+const sessionEvidenceChannel = computed(() => {
+  const session = selectedSession.value
+  const kind = session?.channel_kind || session?.source
+  return {
+    channelType: kind === 'personal_zalo' || kind === 'internbot' ? 'personal_zalo_import' : 'zalo_oa',
+    channelId: session?.channel_id,
+    channelName: session?.channel_name,
+    customerName: session?.customer_name,
+  }
+})
+const transcriptMessages = computed<EvidenceMessage[]>(() => transcript.value.map(message => {
+  const atMs = Date.parse(message.sent_at)
+  return {
+    at: message.sent_at,
+    atMs: Number.isFinite(atMs) ? atMs : null,
+    name: speakerLabel(message),
+    role: message.speaker === 'customer' ? 'customer' : 'agent',
+    text: message.content,
+  }
+}))
 
 const snack = ref(false)
 const snackText = ref('')
@@ -459,15 +499,19 @@ async function deleteProfile() {
 }
 
 async function openSession(s: ChatSession) {
+  const request = ++transcriptRequest
   selectedSession.value = s
   sessionDialog.value = true
   loadingTranscript.value = true
+  transcriptFailed.value = false
   transcript.value = []
   try {
-    const { data } = await api.get(`/tenants/${tenantId.value}/chat-memory/sessions/${s.id}/messages`)
-    transcript.value = data?.messages || []
+    const { data } = await api.get<{ messages: TranscriptLine[] }>(`/tenants/${tenantId.value}/chat-memory/sessions/${s.id}/messages`)
+    if (request === transcriptRequest) transcript.value = data?.messages || []
+  } catch {
+    if (request === transcriptRequest) transcriptFailed.value = true
   } finally {
-    loadingTranscript.value = false
+    if (request === transcriptRequest) loadingTranscript.value = false
   }
 }
 
@@ -546,10 +590,6 @@ function formatDateTime(v?: string | null) {
   if (!v) return '—'
   return new Date(v).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })
 }
-function formatTime(v: string) {
-  return new Date(v).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
-}
-
 watch(tenantId, () => {
   clearTimeout(sessionTimer)
   recommendCustomerRequest.value = null
@@ -596,16 +636,25 @@ defineExpose({ loadProfiles, loadSessions, profileRows, openSession, openSession
   text-overflow: ellipsis;
 }
 .cursor-pointer { cursor: pointer; }
-.transcript {
-  max-height: 420px;
-  overflow-y: auto;
+.session-dialog-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: normal;
 }
-.bubble {
-  max-width: 80%;
-  white-space: pre-wrap;
-  text-align: left;
+.session-dialog-header h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.session-dialog-header > :is(.v-icon, .v-btn) { flex-shrink: 0; }
+.session-dialog-body { display: grid; align-content: start; gap: 16px; overflow-wrap: anywhere; }
+.session-meta { display: grid; gap: 4px; }
+.session-meta :deep(.channel-badge-name) { max-width: none; white-space: normal; }
+.session-summary-text { white-space: pre-wrap; }
+.session-summary-panel :deep(.v-chip) {
+  height: auto;
+  min-height: 24px;
+  max-width: 100%;
+  padding-block: 3px;
+  white-space: normal;
 }
-.bubble-customer { background: rgba(128, 128, 128, 0.12); }
-.bubble-bot { background: rgba(33, 150, 243, 0.12); }
-.bubble-staff { background: rgba(76, 175, 80, 0.14); }
+.session-summary-panel :deep(.v-chip__content) { min-width: 0; }
+.session-issue-list { display: grid; gap: 8px; list-style: none; padding: 0; }
 </style>

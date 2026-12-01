@@ -4,11 +4,11 @@
     class="evidence-chat"
     :class="[`evidence-chat--${platform}`, `evidence-chat--${tone}`]"
     role="log"
-    :aria-label="t('evidence_chat_title')"
+    :aria-label="heading || t('evidence_chat_title')"
   >
     <div class="evidence-chat__head">
       <v-icon size="13">{{ platformIcon }}</v-icon>
-      <span>{{ t('evidence_chat_title') }}</span>
+      <span>{{ heading || t('evidence_chat_title') }}</span>
     </div>
     <template v-for="row in rows" :key="row.key">
       <div v-if="row.timeLabel" class="evidence-chat__time" :title="row.message.at">
@@ -61,6 +61,8 @@ import {
 
 const props = withDefaults(defineProps<{
   evidence?: string | null
+  transcript?: readonly EvidenceMessage[]
+  heading?: string
   channelType?: string
   channelId?: string
   channelAvatarUrl?: string | null
@@ -87,6 +89,7 @@ const platform = computed(() => {
 const platformIcon = computed(() => (platform.value === 'zalo' ? 'mdi-chat-processing-outline' : 'mdi-facebook-messenger'))
 
 const messages = computed(() => {
+  if (props.transcript?.length) return props.transcript
   const parsed = parseEvidenceTranscript(props.evidence, { customerName: props.customerName, agentName: props.channelName })
   return parsed && parsed.length ? parsed : null
 })
