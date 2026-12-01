@@ -76,10 +76,38 @@ func preparePersonalZaloGroupTurn(ctx context.Context, channel models.Channel, s
 
 	turn := personalZaloGroupTurn{Staff: staff, Speaker: speaker}
 	if !addressed {
-		input := personalZaloGroupContext("tin_gan_day", recent) + "Tin mới: " + speaker + ": " + personalZaloGroupText(req.Text)
+		var botReplies []string
+		if history := internbotConversationLines(ctx, channel, req); len(history) > 0 {
+			for _, line := range recent {
+				if strings.HasPrefix(line, "Bot → ") {
+					botReplies = append(botReplies, line)
+				}
+			}
+			recent = personalZaloGroupClassifierHistory(history)
+		}
+		input := personalZaloGroupClassifierInput("Chatbot", req, staff, recent, botReplies)
 		turn.Inferred = needsReply(ctx, req.TenantID, input)
 	}
 	return turn
+}
+
+func personalZaloGroupClassifierHistory(lines []string) []string {
+	history := make([]string, len(lines))
+	for i, line := range lines {
+		history[i] = engine.UntrustedText(line)
+	}
+	return history
+}
+
+func personalZaloGroupClassifierInput(mode string, req personalZaloChatbotRequest, staff bool, recent, botReplies []string) string {
+	speaker := personalZaloGroupSpeaker(req, staff)
+	if name := personalZaloGroupText(redactPersonalZaloInternbotSecrets(req.SenderName)); name != "" {
+		speaker += " " + name
+	}
+	return "Chế độ Zalo cá nhân: " + mode + "\n" +
+		personalZaloGroupContext("tin_gan_day", recent) +
+		personalZaloGroupContext("tin_bot_da_gui", botReplies) +
+		"Tin mới: " + speaker + ": " + personalZaloGroupText(redactPersonalZaloInternbotSecrets(req.Text))
 }
 
 // isPersonalZaloGroupStaff tells whether a group sender is one of our staff:
