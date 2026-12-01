@@ -5,7 +5,7 @@
         <v-icon color="primary" class="mr-2">mdi-bullhorn-outline</v-icon>
         {{ form.id ? $t('campaign_edit') : $t('campaign_create') }}
         <v-spacer />
-        <v-btn icon="mdi-close" variant="text" size="small" @click="close" />
+        <v-btn icon="mdi-close" variant="text" size="small" :disabled="!!saving" @click="close" />
       </v-card-title>
       <v-divider />
 
@@ -14,6 +14,17 @@
           <!-- Step 1: General -->
           <template #item.1>
             <v-form ref="form1Ref" class="pt-2">
+              <v-select
+                v-model="campaignKind"
+                :items="campaignKinds"
+                item-title="title"
+                item-value="value"
+                :label="$t('campaign_kind')"
+                :disabled="!!form.id"
+                variant="outlined"
+                density="comfortable"
+                class="mb-1"
+              />
               <v-text-field
                 v-model="form.name"
                 :label="$t('campaign_name') + ' *'"
@@ -46,7 +57,8 @@
           <!-- Step 2: Message -->
           <template #item.2>
             <v-form ref="form2Ref" class="pt-2">
-              <MessageComposer ref="composerRef" v-model="form.message" :groups="groups" />
+              <CampaignOfferFields v-if="form.offer" v-model="form.offer" />
+              <MessageComposer ref="composerRef" v-model="form.message" :groups="groups" :media-only="!!form.offer" />
             </v-form>
           </template>
 
@@ -54,13 +66,17 @@
           <template #item.3>
             <v-form ref="form3Ref" class="pt-2">
               <p class="text-caption text-grey-darken-1 mb-3">{{ $t('campaign_schedule_hint') }}</p>
+              <v-alert v-if="form.offer" type="info" variant="tonal" density="compact" class="mb-3 text-body-2">
+                {{ $t('campaign_offer_schedule_hint') }}
+              </v-alert>
 
               <SegmentScheduleRow
                 v-for="(seg, i) in form.segments"
                 :key="seg.id"
                 v-model="form.segments[i]"
                 :index="i"
-                :groups="groups"
+                :groups="scheduleGroups"
+                :offer-mode="!!form.offer"
                 @remove="removeSegment(i)"
               />
 
@@ -83,6 +99,14 @@
               >
                 {{ $t('campaign_add_segment') }}
               </v-btn>
+              <CampaignOfferPreview
+                v-if="form.offer"
+                :offer="form.offer"
+                :groups="offerPreviewGroups"
+                :channel-id="form.channelId"
+                :link="form.message.link"
+                :disabled="!!saving"
+              />
             </v-form>
           </template>
         </v-stepper>
@@ -105,10 +129,10 @@
           {{ $t('next') }}
         </v-btn>
         <template v-else>
-          <v-btn variant="tonal" color="blue-grey" :loading="saving === 'draft'" @click="submit('draft')">
+          <v-btn variant="tonal" color="blue-grey" :loading="saving === 'draft'" :disabled="saving === 'active'" @click="submit('draft')">
             {{ $t('campaign_save_draft') }}
           </v-btn>
-          <v-btn color="primary" :loading="saving === 'active'" @click="submit('active')">
+          <v-btn color="primary" :loading="saving === 'active'" :disabled="saving === 'draft'" @click="submit('active')">
             {{ $t('campaign_activate') }}
           </v-btn>
         </template>
@@ -118,18 +142,21 @@
 </template>
 
 <script setup lang="ts">
+import { isAxiosError } from 'axios'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import CampaignOfferFields from './CampaignOfferFields.vue'
+import CampaignOfferPreview from './CampaignOfferPreview.vue'
 import MessageComposer from './MessageComposer.vue'
 import SegmentScheduleRow from './SegmentScheduleRow.vue'
 import { saveCampaign, setCampaignStatus } from './campaignsApi'
-import type { Campaign, CampaignFormState, CampaignSegment, SelectOption } from './types'
+import type { Campaign, CampaignFormState, CampaignGroupOption, CampaignSegment, SelectOption } from './types'
 
-const { t } = useI18n()
+const { t, te } = useI18n()
 
 const props = defineProps<{
   modelValue: boolean
-  groups: SelectOption[]
+  groups: CampaignGroupOption[]
   channels: SelectOption[]
   editing?: Campaign | null
 }>()
@@ -155,7 +182,7 @@ const saving = ref<false | 'draft' | 'active'>(false)
 
 const stepLabels = computed(() => [
   t('campaign_section_general'),
-  t('campaign_section_message'),
+  t(form.value.offer ? 'campaign_offer_section' : 'campaign_section_message'),
   t('campaign_section_schedule'),
 ])
 
@@ -180,13 +207,43 @@ function emptyForm(): CampaignFormState {
 }
 
 const form = ref<CampaignFormState>(emptyForm())
+const campaignKinds = computed(() => [
+  { value: 'broadcast', title: t('campaign_kind_broadcast') },
+  { value: 'offer', title: t('campaign_kind_offer') },
+])
+const campaignKind = computed<'broadcast' | 'offer'>({
+  get: () => form.value.offer ? 'offer' : 'broadcast',
+  set: (kind) => {
+    if (kind === campaignKind.value) return
+    form.value.offer = kind === 'offer' ? {
+      sku: '',
+      historyMonths: 12,
+      greetingTemplate: t('campaign_offer_default_greeting'),
+      prompt: t('campaign_offer_default_prompt'),
+      sourceType: 'manual',
+      maxReminders: 0,
+    } : undefined
+    form.value.segments = form.value.segments.map((segment) => ({
+      ...segment,
+      scheduleKind: kind === 'offer' ? 'once' : 'recurring',
+    }))
+  },
+})
+const scheduleGroups = computed(() => {
+  if (!form.value.offer) return props.groups
+  return props.groups.filter((group) => group.zaloGroupId && (!group.channelId || group.channelId === form.value.channelId))
+})
+const offerPreviewGroups = computed(() => {
+  const selected = new Set(form.value.segments.map((segment) => segment.groupId))
+  return scheduleGroups.value.filter((group) => selected.has(group.id))
+})
 
 function newSegment(): CampaignSegment {
   return {
     id: `seg_${Math.random().toString(36).slice(2, 9)}`,
     groupId: '',
     groupName: '',
-    scheduleKind: 'recurring',
+    scheduleKind: form.value.offer ? 'once' : 'recurring',
     cron: '0 9 * * *',
     mentionMode: 'none',
     mentionUserIds: [],
@@ -207,6 +264,7 @@ function resetForm() {
       name: props.editing.name,
       description: props.editing.description ?? '',
       channelId: props.editing.channelId,
+      offer: props.editing.offer ? { ...props.editing.offer } : undefined,
       message: {
         ...props.editing.message,
         mentionMode: tagSeg?.mentionMode ?? 'none',
@@ -242,20 +300,37 @@ async function next() {
   if (step.value === 2) {
     const { valid } = (await form2Ref.value?.validate()) || { valid: false }
     // Fallback guard in case the composer's required rule is absent.
-    if (!valid || !form.value.message.text.trim()) return
+    if (!valid || (!form.value.offer && !form.value.message.text.trim())) return
     step.value = 3
   }
 }
 
 async function submit(target: 'draft' | 'active') {
-  const { valid } = (await form3Ref.value?.validate()) || { valid: false }
-  if (!valid) return
-  if (form.value.segments.length === 0) {
-    emit('error', 'campaign_no_segment_error')
-    return
-  }
+  if (saving.value) return
   saving.value = target
   try {
+    const { valid } = (await form3Ref.value?.validate()) || { valid: false }
+    if (!valid) return
+    const segments = form.value.segments
+    if (segments.length === 0) {
+      emit('error', 'campaign_no_segment_error')
+      return
+    }
+    const offer = form.value.offer
+    if (offer) {
+      if (new Set(segments.map((segment) => segment.groupId)).size !== segments.length) {
+        emit('error', 'campaign_offer_error_invalid_segments')
+        return
+      }
+      if (offer.maxReminders && !segments.some((segment) => segment.scheduleKind === 'recurring')) {
+        emit('error', 'campaign_offer_schedule_reminder_required')
+        return
+      }
+      if ((target === 'active' || props.editing?.status === 'active') && !offerScheduleCanActivate(segments)) {
+        emit('error', 'campaign_offer_error_invalid_schedule')
+        return
+      }
+    }
     // Upload any pending images first, then persist the campaign with their paths.
     try {
       await composerRef.value?.commit()
@@ -270,10 +345,19 @@ async function submit(target: 'draft' | 'active') {
     // apply it per-segment. Mirror the message-level mode/members onto every
     // segment so the contract is unchanged. "selected" IDs only resolve in the
     // group they belong to; other groups simply tag no one for those IDs.
-    const tagMode = form.value.message.mentionMode ?? 'none'
+    const tagMode = offer ? 'none' : form.value.message.mentionMode ?? 'none'
     const tagIds = tagMode === 'selected' ? (form.value.message.mentionUserIds ?? []) : []
-    form.value = {
+    const payload: CampaignFormState = {
       ...form.value,
+      message: offer
+        ? { text: '', link: form.value.message.link, images: form.value.message.images }
+        : form.value.message,
+      offer: offer ? {
+        ...offer,
+        historyMonths: Number(offer.historyMonths),
+        maxReminders: Number(offer.maxReminders || 0),
+        reminderPrompt: offer.maxReminders ? offer.reminderPrompt : undefined,
+      } : undefined,
       segments: form.value.segments.map((s) => ({
         ...s,
         mentionMode: tagMode,
@@ -281,7 +365,8 @@ async function submit(target: 'draft' | 'active') {
       })),
     }
 
-    let saved = await saveCampaign(form.value)
+    let saved = await saveCampaign(payload)
+    form.value.id = saved.id
 
     // Editing an active campaign onto a missing/disabled channel auto-pauses it
     // server-side (UpdateCampaign). Surface why instead of a silent status flip.
@@ -308,11 +393,23 @@ async function submit(target: 'draft' | 'active') {
     }
     emit('saved', saved)
     open.value = false
-  } catch {
-    emit('error', 'campaign_save_error')
+  } catch (error) {
+    const code = isAxiosError<{ error?: string }>(error) ? error.response?.data?.error : undefined
+    const key = code?.startsWith('offer_') ? `campaign_offer_error_${code.slice(6)}` : ''
+    emit('error', key && te(key) ? key : 'campaign_save_error')
   } finally {
     saving.value = false
   }
+}
+
+function offerScheduleCanActivate(segments: CampaignSegment[]) {
+  const now = Date.now()
+  const previouslySaved = props.editing?.segments ?? []
+  const runnable = (segment: CampaignSegment) => segment.scheduleKind === 'recurring' || Date.parse(segment.runAt ?? '') > now
+  const completed = (segment: CampaignSegment) => previouslySaved.some((saved) =>
+    saved.id === segment.id && saved.scheduleKind === 'once' && Boolean(saved.runAt) && saved.runAt === segment.runAt && !saved.nextRunAt,
+  )
+  return segments.some(runnable) && segments.every((segment) => runnable(segment) || completed(segment))
 }
 
 function close() {

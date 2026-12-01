@@ -45,8 +45,11 @@ type campaignBroadcast struct {
 	// reminderContent is the optional text-only "nhắc lại" message. When non-empty,
 	// a segment that already has a successful run sends this instead of the main
 	// content (and without images) — see fireSegment.
-	reminderContent string
-	tenantID        string
+	reminderContent   string
+	tenantID          string
+	cfg               *config.Config
+	manual            bool
+	offerImagesLoaded bool
 }
 
 // prepareCampaignBroadcast loads the campaign + segments, runs the channel guard
@@ -68,7 +71,10 @@ func prepareCampaignBroadcast(ctx context.Context, campaignID, tenantID string) 
 		return nil, ErrCampaignChannelInactive
 	}
 
-	cfg, _ := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, errors.New("campaign_config_unavailable")
+	}
 	credBytes, err := pkg.Decrypt(channel.CredentialsEncrypted, cfg.EncryptionKey)
 	if err != nil {
 		return nil, errors.New("failed_to_decrypt_channel_credentials")
@@ -78,15 +84,20 @@ func prepareCampaignBroadcast(ctx context.Context, campaignID, tenantID string) 
 		return nil, errors.New("failed_to_parse_channel_credentials")
 	}
 	adapter := zalotoken.NewAdapter(channel.ID, zaloCreds, cfg.EncryptionKey)
+	var attachmentIDs []string
+	if campaign.Offer == nil {
+		attachmentIDs = uploadCampaignImages(ctx, adapter, campaign.Images())
+	}
 
 	return &campaignBroadcast{
 		campaign:        &campaign,
 		channel:         &channel,
 		adapter:         adapter,
 		content:         buildBroadcastContent(&campaign),
-		attachmentIDs:   uploadCampaignImages(ctx, adapter, campaign.Images()),
+		attachmentIDs:   attachmentIDs,
 		reminderContent: strings.TrimSpace(campaign.MessageReminderText),
 		tenantID:        tenantID,
+		cfg:             cfg,
 	}, nil
 }
 
@@ -127,7 +138,7 @@ func uploadCampaignImages(ctx context.Context, adapter *channels.ZaloOAAdapter, 
 // CampaignRun row. Mirrors the inner loop of the original SendNow handler. It
 // also returns the persisted run so callers can drive failure alerts off
 // run.Status / run.ErrorMessage without re-querying.
-func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.CampaignSegment) (sent, fail int, run models.CampaignRun) {
+func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.CampaignSegment, claimed *models.CampaignRun) (sent, fail int, run models.CampaignRun) {
 	run = models.CampaignRun{
 		ID:         uuid.New().String(),
 		TenantID:   b.tenantID,
@@ -136,14 +147,9 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 		StartedAt:  time.Now(),
 		Status:     "running",
 	}
-
-	// Pick the message for this send: the main content (+images) on the first
-	// successful delivery to this group, the text-only reminder on every later
-	// send. A campaign with no reminder text always sends the main content.
-	content, attachmentIDs := pickContent(
-		b.content, b.attachmentIDs, b.reminderContent,
-		segmentHasSuccessfulRun(b.tenantID, seg.ID),
-	)
+	if claimed != nil {
+		run = *claimed
+	}
 
 	var group models.CRMGroup
 	gErr := db.DB.Where("id = ? AND tenant_id = ?", seg.GroupID, b.tenantID).First(&group).Error
@@ -157,7 +163,12 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 	case group.ZaloGroupID == "":
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "group_has_no_zalo_group"
 		fail = 1
+	case b.campaign.Offer != nil:
+		b.fireOffer(ctx, group, seg, &run)
+		sent, fail = run.SentCount, run.FailCount
 	default:
+		content, attachmentIDs := pickContent(b.content, b.attachmentIDs, b.reminderContent,
+			segmentHasSuccessfulRun(b.tenantID, seg.ID))
 		// Tag (mention) members in this segment's group. WHO is per-segment
 		// (seg.MentionMode/MentionUserIDs); WHERE is per-message (campaign
 		// MentionPlacement/MentionGreeting). Applied to whichever text we send
@@ -174,7 +185,14 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 	}
 	finished := time.Now()
 	run.FinishedAt = &finished
-	db.DB.Create(&run)
+	if claimed == nil {
+		db.DB.Create(&run)
+	} else if err := db.DB.Model(&run).Updates(map[string]any{
+		"status": run.Status, "sent_count": run.SentCount, "fail_count": run.FailCount,
+		"error_message": run.ErrorMessage, "finished_at": finished,
+	}).Error; err != nil {
+		log.Printf("[campaign] finalize offer run %s: %v", run.ID, err)
+	}
 	return sent, fail, run
 }
 
@@ -232,13 +250,17 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 	if err != nil {
 		return 0, 0, err
 	}
+	b.manual = true
 
 	consumedOnce := false
 	hasFutureRun := false
 	var failedRuns []models.CampaignRun
 	for i := range b.campaign.Segments {
 		seg := b.campaign.Segments[i]
-		s, f, run := b.fireSegment(ctx, seg)
+		if b.campaign.Offer != nil && ctx.Err() != nil {
+			return sent, fail, ctx.Err()
+		}
+		s, f, run := b.fireSegment(ctx, seg, nil)
 		sent += s
 		fail += f
 		if run.Status == "error" {
@@ -246,6 +268,10 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 		}
 
 		if seg.ScheduleKind == "once" {
+			if b.campaign.Offer != nil && (f > 0 || ctx.Err() != nil || run.ErrorMessage == "offer_destination_changed") {
+				hasFutureRun = hasFutureRun || (seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()))
+				continue
+			}
 			// Sending manually completes the one-time job: mark it consumed so the
 			// scheduler won't fire it again at its RunAt (mirrors fireCampaignSegment).
 			db.DB.Model(&models.CampaignSegment{}).Where("id = ?", seg.ID).Update("next_run_at", nil)
@@ -254,6 +280,9 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 			hasFutureRun = true
 		}
 	}
+	if b.campaign.Offer != nil && ctx.Err() != nil {
+		return sent, fail, ctx.Err()
+	}
 
 	// A campaign whose only schedule was a one-time send is finished once that send
 	// is consumed; one that still has recurring segments keeps running.
@@ -261,10 +290,23 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 	if consumedOnce && !hasFutureRun {
 		status = "done"
 	}
-	db.DB.Model(b.campaign).Updates(map[string]interface{}{"status": status, "updated_at": time.Now()})
+	previousStatus := b.campaign.Status
+	statusUpdate := db.DB.Model(b.campaign)
+	if b.campaign.Offer != nil {
+		statusUpdate = statusUpdate.Where("status = ? AND updated_at = ?", previousStatus, b.campaign.UpdatedAt)
+		if status == "done" {
+			statusUpdate = statusUpdate.Where("NOT EXISTS (?)", db.DB.Model(&models.CampaignRun{}).Select("1").
+				Where("tenant_id = ? AND campaign_id = ? AND status = ?", tenantID, campaignID, "running"))
+		}
+	}
+	statusChanged := false
+	if b.campaign.Offer == nil || previousStatus != status {
+		updated := statusUpdate.Updates(map[string]interface{}{"status": status, "updated_at": time.Now()})
+		statusChanged = updated.RowsAffected > 0 && previousStatus != status
+	}
 
 	// Drop any pending OneTimeJob for the once-segments we just consumed.
-	if consumedOnce {
+	if consumedOnce || (b.campaign.Offer != nil && statusChanged) {
 		if sched := GetDefaultScheduler(); sched != nil {
 			sched.ReloadCampaignJobs()
 		}

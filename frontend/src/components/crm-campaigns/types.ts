@@ -55,6 +55,30 @@ export interface CampaignMessage {
   mentionGroupId?: string
 }
 
+export type CampaignOfferSource = 'manual' | 'document' | 'website'
+
+export interface CampaignOffer {
+  sku: string
+  historyMonths: number
+  greetingTemplate: string
+  prompt: string
+  sourceType: CampaignOfferSource
+  productMarkdown?: string
+  documentId?: string
+  websiteUrl?: string
+  sourceFilename?: string
+  reminderPrompt?: string
+  maxReminders?: number
+}
+
+export interface CampaignOfferPreview {
+  eligible: number
+  skipped: number
+  customers: { name: string; eligible: boolean; reason: string }[]
+  draft?: string
+  draftError?: string
+}
+
 export interface Campaign {
   id: string
   name: string
@@ -62,6 +86,7 @@ export interface Campaign {
   channelId: string // Zalo OA channel
   status: CampaignStatus
   message: CampaignMessage
+  offer?: CampaignOffer
   segments: CampaignSegment[]
   sentThisMonth: number
   createdAt: string
@@ -84,6 +109,8 @@ export interface CampaignStats {
   upcomingRuns: number
   byDay: { date: string; sent: number }[]
   recent: CampaignRecentRow[]
+  lastRunStatus?: string
+  lastRunError?: string
 }
 
 export interface CampaignRecentRow {
@@ -99,6 +126,11 @@ export interface CampaignRecentRow {
 export interface SelectOption {
   id: string
   name: string
+}
+
+export interface CampaignGroupOption extends SelectOption {
+  channelId?: string
+  zaloGroupId?: string
 }
 
 // One taggable member of a GMF group, resolved live from Zalo + CRM names.
@@ -123,5 +155,6 @@ export interface CampaignFormState {
   description: string
   channelId: string
   message: CampaignMessage
+  offer?: CampaignOffer
   segments: CampaignSegment[]
 }

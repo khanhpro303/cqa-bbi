@@ -27,13 +27,14 @@
             variant="outlined"
             density="comfortable"
             prepend-inner-icon="mdi-account-group"
-            :rules="[v => !!v || $t('campaign_group_required')]"
+            :rules="[v => !!v || $t('campaign_group_required'), v => !offerMode || groups.some(group => group.id === v) || $t('campaign_offer_error_group_unavailable')]"
+            :no-data-text="offerMode ? $t('campaign_offer_no_groups') : undefined"
             hide-details="auto"
           />
         </v-col>
         <v-col cols="12" sm="6">
           <v-radio-group v-model="scheduleKind" inline hide-details>
-            <v-radio value="recurring" :label="$t('campaign_schedule_recurring')" />
+            <v-radio value="recurring" :label="$t(offerMode ? 'campaign_offer_schedule_recurring' : 'campaign_schedule_recurring')" />
             <v-radio value="once" :label="$t('campaign_schedule_once')" />
           </v-radio-group>
         </v-col>
@@ -51,6 +52,7 @@
             v-model="onceDate"
             type="date"
             :label="$t('campaign_once_date')"
+            :rules="offerMode ? [v => !!v || $t('campaign_offer_schedule_date_required')] : []"
             variant="outlined"
             density="comfortable"
             class="date-time-field"
@@ -74,13 +76,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import CronPicker from '../CronPicker.vue'
 import type { CampaignSegment, ScheduleKind, SelectOption } from './types'
 
 const props = defineProps<{
   index: number
   groups: SelectOption[]
+  offerMode?: boolean
 }>()
 
 defineEmits<{ remove: [] }>()
@@ -110,16 +113,24 @@ const cron = computed({
 })
 
 // Split the stored ISO `runAt` into date + time inputs.
+const pendingOfferTime = ref('09:00')
 const onceDate = computed({
   get: () => model.value.runAt?.split('T')[0] ?? '',
-  set: (v) => patch({ runAt: combine(v, onceTime.value) }),
+  set: (v) => {
+    const time = onceTime.value
+    if (props.offerMode) pendingOfferTime.value = time
+    patch({ runAt: combine(v, time) })
+  },
 })
 const onceTime = computed({
   get: () => {
     const t = model.value.runAt?.split('T')[1]
-    return t ? t.slice(0, 5) : '09:00'
+    return t ? t.slice(0, 5) : props.offerMode ? pendingOfferTime.value : '09:00'
   },
-  set: (v) => patch({ runAt: combine(onceDate.value, v) }),
+  set: (v) => {
+    if (props.offerMode) pendingOfferTime.value = v || '09:00'
+    patch({ runAt: combine(onceDate.value, v) })
+  },
 })
 
 // Build a stable RFC3339 string that preserves the wall-clock time the user

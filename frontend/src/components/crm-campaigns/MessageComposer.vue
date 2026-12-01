@@ -2,6 +2,7 @@
   <div>
     <!-- Message body -->
     <v-textarea
+      v-if="!mediaOnly"
       ref="bodyField"
       v-model="text"
       :label="$t('campaign_message_content')"
@@ -25,7 +26,7 @@
         {{ $t('campaign_insert_link') }}
       </v-btn>
       <v-spacer />
-      <span class="text-caption" :class="overLimit ? 'text-error font-weight-bold' : 'text-grey-darken-1'">
+      <span v-if="!mediaOnly" class="text-caption" :class="overLimit ? 'text-error font-weight-bold' : 'text-grey-darken-1'">
         {{ runeCount.toLocaleString() }} / {{ ZALO_MAX_TEXT_RUNES.toLocaleString() }}
       </span>
     </div>
@@ -45,7 +46,7 @@
     </v-expand-transition>
 
     <v-alert
-      v-if="overLimit"
+      v-if="!mediaOnly && overLimit"
       type="warning"
       variant="tonal"
       density="compact"
@@ -55,7 +56,7 @@
     </v-alert>
 
     <!-- Reminder message (text-only) for follow-up sends -->
-    <div class="mt-3">
+    <div v-if="!mediaOnly" class="mt-3">
       <v-btn
         size="small"
         variant="tonal"
@@ -68,7 +69,7 @@
     </div>
 
     <v-expand-transition>
-      <div v-if="showReminderField" class="mt-2">
+      <div v-if="!mediaOnly && showReminderField" class="mt-2">
         <v-textarea
           v-model="reminderText"
           :label="$t('campaign_reminder_label')"
@@ -95,13 +96,14 @@
     </v-expand-transition>
 
     <!-- Tag thành viên — gom toàn bộ cấu hình tag tại đây; mock render bên dưới -->
-    <v-divider class="my-3" />
-    <div class="d-flex align-center flex-wrap ga-2 mb-2">
+    <v-divider v-if="!mediaOnly" class="my-3" />
+    <div v-if="!mediaOnly" class="d-flex align-center flex-wrap ga-2 mb-2">
       <v-icon size="18" class="text-primary">mdi-at</v-icon>
       <span class="text-subtitle-2 font-weight-medium">{{ $t('campaign_mention_mode_title') }}</span>
     </div>
 
     <v-btn-toggle
+      v-if="!mediaOnly"
       v-model="mentionMode"
       mandatory
       divided
@@ -122,7 +124,7 @@
 
     <!-- Khi 'Không tag' thì ẩn toàn bộ phần vị trí/lời chào/nhóm xem trước -->
     <v-expand-transition>
-      <div v-if="mentionMode !== 'none'" class="tag-config mt-3">
+      <div v-if="!mediaOnly && mentionMode !== 'none'" class="tag-config mt-3">
         <!-- Nhóm xem trước: tải thành viên thật để render mock đúng tên -->
         <div class="d-flex align-center ga-2">
           <v-select
@@ -302,21 +304,23 @@
     <div v-if="error" class="text-caption text-error mt-1">{{ error }}</div>
 
     <!-- Zalo preview bubble -->
-    <div class="text-caption text-grey-darken-1 mt-4 mb-1">{{ $t('campaign_preview') }}</div>
-    <div class="zalo-preview">
-      <div class="zalo-bubble">
-        <v-img
-          v-for="it in items"
-          :key="it.key"
-          :src="it.url"
-          cover
-          max-height="160"
-          class="zalo-img"
-        />
-        <div class="zalo-text" v-text="previewText || $t('campaign_preview_empty')" />
-        <a v-if="link" class="zalo-link" :href="link" target="_blank" rel="noopener">{{ link }}</a>
+    <template v-if="!mediaOnly">
+      <div class="text-caption text-grey-darken-1 mt-4 mb-1">{{ $t('campaign_preview') }}</div>
+      <div class="zalo-preview">
+        <div class="zalo-bubble">
+          <v-img
+            v-for="it in items"
+            :key="it.key"
+            :src="it.url"
+            cover
+            max-height="160"
+            class="zalo-img"
+          />
+          <div class="zalo-text" v-text="previewText || $t('campaign_preview_empty')" />
+          <a v-if="link" class="zalo-link" :href="link" target="_blank" rel="noopener">{{ link }}</a>
+        </div>
       </div>
-    </div>
+    </template>
   </div>
 </template>
 
@@ -351,7 +355,7 @@ const MAX_IMAGE_BYTES = 2 * 1024 * 1024
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 
 const model = defineModel<CampaignMessage>({ required: true })
-const props = defineProps<{ groups: SelectOption[] }>()
+const props = defineProps<{ groups: SelectOption[]; mediaOnly?: boolean }>()
 const { t } = useI18n()
 
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -430,9 +434,9 @@ async function loadMembers(force = false): Promise<void> {
 
 // Load members whenever the preview group changes (or a mode needing them turns on).
 watch(
-  [mentionGroupId, mentionMode],
-  ([gid, mode]) => {
-    if (gid && (mode === 'selected' || mode === 'all')) void loadMembers()
+  [mentionGroupId, mentionMode, () => props.mediaOnly],
+  ([gid, mode, mediaOnly]) => {
+    if (!mediaOnly && gid && (mode === 'selected' || mode === 'all')) void loadMembers()
   },
   { immediate: true },
 )

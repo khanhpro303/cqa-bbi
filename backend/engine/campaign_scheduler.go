@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-co-op/gocron/v2"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -137,8 +138,15 @@ func (s *Scheduler) fireCampaignSegment(segmentID string) {
 		log.Printf("[scheduler] campaign %s segment %s prepare failed: %v", campaign.ID, segmentID, err)
 		return
 	}
+	var claimed *models.CampaignRun
+	if campaign.Offer != nil {
+		claimed = claimScheduledCampaignOffer(ctx, campaign, seg, time.Now())
+		if claimed == nil {
+			return
+		}
+	}
 
-	sent, fail, run := b.fireSegment(ctx, seg)
+	sent, fail, run := b.fireSegment(ctx, seg, claimed)
 	log.Printf("[scheduler] campaign %s segment %s fired: sent=%d fail=%d", campaign.ID, segmentID, sent, fail)
 
 	// Proactively alert on failure. Each segment is its own job, so apply the
@@ -150,9 +158,53 @@ func (s *Scheduler) fireCampaignSegment(segmentID string) {
 	}
 
 	// Advance NextRunAt so the dashboard "upcoming runs" stays accurate.
-	if seg.ScheduleKind == "once" {
+	if campaign.Offer != nil {
+		if seg.ScheduleKind == "once" {
+			db.DB.Model(&models.Campaign{}).Where("id = ? AND tenant_id = ? AND status = ?", campaign.ID, campaign.TenantID, "active").
+				Where("NOT EXISTS (?)", db.DB.Model(&models.CampaignSegment{}).Select("1").Where("campaign_id = ? AND next_run_at IS NOT NULL", campaign.ID)).
+				Where("NOT EXISTS (?)", db.DB.Model(&models.CampaignRun{}).Select("1").Where("tenant_id = ? AND campaign_id = ? AND status = ?", campaign.TenantID, campaign.ID, "running")).
+				Update("status", "done")
+		}
+	} else if seg.ScheduleKind == "once" {
 		db.DB.Model(&seg).Update("next_run_at", nil) // consumed
 	} else if loc, lerr := time.LoadLocation(tenantTimezone(campaign.TenantID)); lerr == nil {
 		db.DB.Model(&seg).Update("next_run_at", nextCampaignRun(seg.Cron, loc))
 	}
+}
+
+// claimScheduledCampaignOffer advances the occurrence before drafting. Reloads
+// and competing schedulers can observe the same due segment, but only one can claim it.
+func claimScheduledCampaignOffer(ctx context.Context, campaign models.Campaign, seg models.CampaignSegment, now time.Time) *models.CampaignRun {
+	if seg.NextRunAt == nil || seg.NextRunAt.After(now) {
+		return nil
+	}
+	var next *time.Time
+	if seg.ScheduleKind == "recurring" {
+		loc, err := time.LoadLocation(tenantTimezone(campaign.TenantID))
+		if err != nil {
+			return nil
+		}
+		next = nextCampaignRun(seg.Cron, loc)
+		if next == nil {
+			return nil
+		}
+	}
+	var run *models.CampaignRun
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		claim := tx.Model(&models.CampaignSegment{}).
+			Where("id = ? AND campaign_id = ? AND next_run_at = ?", seg.ID, campaign.ID, *seg.NextRunAt).
+			Where("EXISTS (?)", tx.Model(&models.Campaign{}).Select("1").Where("id = ? AND tenant_id = ? AND status = ?", campaign.ID, campaign.TenantID, "active")).
+			Update("next_run_at", next)
+		if claim.Error != nil || claim.RowsAffected != 1 {
+			return claim.Error
+		}
+		run = &models.CampaignRun{ID: uuid.New().String(), TenantID: campaign.TenantID, CampaignID: campaign.ID,
+			SegmentID: seg.ID, StartedAt: now, Status: "running"}
+		return tx.Create(run).Error
+	})
+	if err != nil {
+		log.Printf("[scheduler] claim offer segment %s: %v", seg.ID, err)
+		return nil
+	}
+	return run
 }

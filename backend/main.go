@@ -19,8 +19,8 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/knowledge"
 	"github.com/vietbui/chat-quality-agent/opsreport"
-	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/vietbui/chat-quality-agent/pancakelabels"
+	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
 
@@ -85,6 +85,7 @@ func main() {
 	go engine.RunPersonalZaloAttachmentArchive(importCtx)
 
 	// Start scheduler
+	engine.RegisterCampaignOfferSources(recommend.MatchSalesOffer, handlers.LoadCampaignOfferDocumentText)
 	scheduler, err := engine.NewScheduler(cfg)
 	if err != nil {
 		log.Fatalf("Failed to create scheduler: %v", err)
