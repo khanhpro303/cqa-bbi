@@ -103,4 +103,20 @@ describe('EvidenceTranscript', () => {
     expect(wrapper.find('.evidence-chat').exists()).toBe(false)
     expect(wrapper.find('blockquote').text()).toBe('Nhân viên không trả lời')
   })
+
+  it('renders structured Zalo messages without parsing timestamps from their text', () => {
+    const at = '2026-11-28T13:37:29+07:00'
+    const text = 'Ngày gửi: [2026-12-01T08:30:00+07:00]\nKiểm tra giúp em nhé'
+    const wrapper = mountIt({
+      transcript: [
+        { at, atMs: Date.parse(at), name: 'Cường', role: 'customer', text },
+        { at, atMs: Date.parse(at), name: 'Lan', role: 'agent', text: 'Dạ em kiểm tra ạ' },
+      ],
+      channelType: 'personal_zalo_import',
+      heading: 'Nội dung phiên',
+    })
+    expect(wrapper.get('.evidence-chat--zalo').attributes('aria-label')).toBe('Nội dung phiên')
+    expect(wrapper.get('.is-incoming .evidence-chat__bubble').element.textContent).toBe(text)
+    expect(wrapper.get('.is-outgoing .evidence-chat__bubble').text()).toBe('Dạ em kiểm tra ạ')
+  })
 })

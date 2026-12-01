@@ -1,53 +1,78 @@
 <template>
-  <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
-    <v-table density="comfortable" hover style="min-width: 600px;">
+  <v-table density="comfortable" hover class="session-table" :class="{ 'session-table--compact': compact }">
+    <colgroup>
+      <col class="time-column" />
+      <col v-if="!compact" class="customer-column" />
+      <col v-if="!compact" class="channel-column" />
+      <col />
+      <col class="issues-column" />
+      <col class="status-column" />
+    </colgroup>
     <thead>
       <tr>
-        <th>{{ $t('cm_time') }}</th>
-        <th v-if="!compact">{{ $t('cm_customer') }}</th>
-        <th v-if="!compact">{{ $t('cm_channel') }}</th>
-        <th>{{ $t('cm_summary') }}</th>
-        <th>{{ $t('cm_issues') }}</th>
-        <th>{{ $t('cm_status') }}</th>
+        <th scope="col">{{ $t('cm_time') }}</th>
+        <th v-if="!compact" scope="col">{{ $t('cm_customer') }}</th>
+        <th v-if="!compact" scope="col">{{ $t('cm_channel') }}</th>
+        <th scope="col">{{ $t('cm_summary') }}</th>
+        <th scope="col">{{ $t('cm_issues') }}</th>
+        <th scope="col">{{ $t('cm_status') }}</th>
       </tr>
     </thead>
     <tbody>
-      <tr v-for="s in sessions" :key="s.id" class="cursor-pointer" :data-testid="`session-${s.id}`" @click="$emit('open', s)">
+      <tr v-for="{ session: s, name, codes, issueCount, severity } in rows" :key="s.id" class="session-row" :data-testid="`session-${s.id}`" @click="$emit('open', s)">
         <td class="text-no-wrap">{{ formatDateTime(s.last_activity_at) }}</td>
         <td v-if="!compact">
-          <div class="font-weight-medium">{{ s.customer_name || s.subject_id }}</div>
-          <div v-if="customerCodes(s).length" class="text-caption text-medium-emphasis code-list">
-            {{ customerCodes(s).join(', ') }}
+          <div class="font-weight-medium text-truncate" :title="name">{{ name }}</div>
+          <div v-if="codes" class="text-caption text-medium-emphasis text-truncate" :title="codes">{{ codes }}</div>
+        </td>
+        <td v-if="!compact">
+          <ChannelBadge :kind="s.channel_kind" :name="s.channel_name" :title="s.channel_name" />
+        </td>
+        <td>
+          <button
+            type="button"
+            class="session-summary"
+            :class="{ 'text-medium-emphasis': !s.summary }"
+            :title="s.summary || undefined"
+            :aria-label="s.summary ? undefined : `${$t('cm_transcript')} · ${name}`"
+            @click.stop="$emit('open', s)"
+          ><span class="session-summary-preview">{{ s.summary || '—' }}</span></button>
+        </td>
+        <td>
+          <div class="session-issues">
+            <v-chip v-if="issueCount" size="x-small" :color="severityColor(severity)">
+              {{ issueCount }} · {{ $t(`cm_severity_${severity}`) }}
+            </v-chip>
+            <v-icon v-if="s.alerted_at" size="small" color="warning" :title="$t('cm_alerted_at')">mdi-bell-ring</v-icon>
           </div>
         </td>
-        <td v-if="!compact"><ChannelBadge :kind="s.channel_kind" :name="s.channel_name" /></td>
-        <td class="summary-cell">{{ s.summary || '—' }}</td>
-        <td>
-          <v-chip
-            v-if="parseIssues(s.issues).length"
-            size="x-small"
-            :color="severityColor(highestSeverity(parseIssues(s.issues)))"
-          >
-            {{ parseIssues(s.issues).length }} · {{ $t(`cm_severity_${highestSeverity(parseIssues(s.issues))}`) }}
-          </v-chip>
-          <v-icon v-if="s.alerted_at" size="small" color="warning" class="ml-1" :title="$t('cm_alerted_at')">mdi-bell-ring</v-icon>
-        </td>
-        <td>{{ $t(`cm_status_${s.status}`) }}</td>
+        <td class="session-status">{{ $t(`cm_status_${s.status}`) }}</td>
       </tr>
       <tr v-if="!loading && sessions.length === 0">
         <td :colspan="compact ? 4 : 6" class="text-center text-medium-emphasis py-6">{{ $t('cm_no_sessions') }}</td>
       </tr>
     </tbody>
-    </v-table>
-  </div>
+  </v-table>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { type ChatSession, customerCodes, parseIssues, highestSeverity, severityColor } from './labels'
 import ChannelBadge from './ChannelBadge.vue'
 
-defineProps<{ sessions: ChatSession[]; loading?: boolean; compact?: boolean }>()
+const props = defineProps<{ sessions: ChatSession[]; loading?: boolean; compact?: boolean }>()
 defineEmits<{ (e: 'open', s: ChatSession): void }>()
+
+const rows = computed(() => props.sessions.map(session => {
+  const issues = parseIssues(session.issues)
+  return {
+    session,
+    name: session.customer_name || session.subject_id,
+    codes: customerCodes(session).join(', '),
+    issueCount: issues.length,
+    severity: highestSeverity(issues),
+  }
+}))
 
 function formatDateTime(v?: string | null) {
   if (!v) return '—'
@@ -56,17 +81,43 @@ function formatDateTime(v?: string | null) {
 </script>
 
 <style scoped>
-.summary-cell {
-  max-width: 480px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.session-table :deep(table) {
+  min-width: 54rem;
+  table-layout: fixed;
 }
-.cursor-pointer { cursor: pointer; }
-.code-list {
-  max-width: 260px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.session-table--compact :deep(table) { min-width: 34rem; }
+.time-column { width: 7rem; }
+.customer-column { width: 25%; }
+.channel-column { width: 8.5rem; }
+.issues-column { width: 9.25rem; }
+.status-column { width: 9.5rem; }
+
+.session-table :deep(.v-table__wrapper > table > :is(thead, tbody) > tr > :is(th, td)) {
+  padding-inline: 12px;
 }
+.session-row { cursor: pointer; }
+.session-table :deep(.v-table__wrapper > table > tbody > .session-row > td) {
+  height: 56px;
+  padding-block: 4px;
+  vertical-align: middle;
+}
+.session-summary {
+  display: block;
+  width: 100%;
+  min-height: 32px;
+  padding-block: 2px;
+  text-align: start;
+}
+.session-summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.session-summary-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 18px;
+}
+.session-issues { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.session-issues > * { flex-shrink: 0; }
+.session-status { line-height: 1.25; overflow-wrap: anywhere; }
 </style>
