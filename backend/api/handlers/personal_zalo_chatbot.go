@@ -41,6 +41,7 @@ type personalZaloChatbotRequest struct {
 	Text              string    `json:"text"`
 	BotMentioned      bool      `json:"bot_mentioned,omitempty"`
 	GroupWakeText     *string   `json:"group_wake_text,omitempty"`
+	InternbotText     string    `json:"internbot_text,omitempty"` // Group question after interpreting native Zalo tags.
 	MultipleImages    bool      `json:"multiple_images,omitempty"`
 	SupportsInternbot bool      `json:"supports_internbot,omitempty"`
 	SourceName        string    `json:"source_name,omitempty" binding:"max=128"`

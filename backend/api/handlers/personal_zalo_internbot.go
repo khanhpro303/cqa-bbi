@@ -21,6 +21,7 @@ import (
 )
 
 const personalZaloInternbotProtocol = "personal-zalo-internbot-v1"
+const personalZaloInternbotTagGuide = `Trong tin nhắn hiện tại, mỗi đoạn [tag Zalo: "…"] chứa tên hiển thị của một người được gắn thẻ. Hãy đọc tên đó như một tên riêng. Nếu khách dùng tag để gọi người đó, hãy trả lời phần họ hỏi sau lời gọi. Nếu câu hỏi nói về người được tag, hãy giữ tên đó làm ngữ cảnh.`
 
 func redactPersonalZaloInternbotSecrets(text string) string {
 	return engine.RedactPersonalZaloSecrets(redactPersonalZaloPairingCodes(text))
@@ -73,6 +74,14 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if req.Text == "" {
 		return http.StatusNoContent
 	}
+	originalRequest := req
+	hasTaggedPeople := req.ThreadType == personalZaloThreadGroup && req.InternbotText != ""
+	if hasTaggedPeople {
+		req.Text = strings.TrimSpace(redactPersonalZaloInternbotSecrets(req.InternbotText))
+		if req.Text == "" {
+			return http.StatusNoContent
+		}
+	}
 
 	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, ai.settingKeys...)
 	if err != nil {
@@ -112,9 +121,13 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		if err != nil {
 			return http.StatusServiceUnavailable
 		}
+		conversation := internbotConversation(ctx, channel, req)
+		if hasTaggedPeople {
+			conversation = strings.TrimSpace(personalZaloInternbotTagGuide + "\n\n" + conversation)
+		}
 		result, err = ai.generate(ctx, ctx, channel, req, settings, personalZaloAIOptions{
 			scope: scope, identity: identity, guest: identity.AgentType == "", draft: true,
-			complaint: complaints, plan: plan, conversation: internbotConversation(ctx, channel, req), memory: memory,
+			complaint: complaints, plan: plan, conversation: conversation, memory: memory,
 		})
 		var simulationErr error
 		if complaints {
@@ -182,7 +195,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		images = personalZaloKnowledgeReplyImages(ctx, req.TenantID, identity.AgentType, result.images.knowledgeIDs)
 	}
 	delivery, err := buildPersonalZaloInternbotDelivery(ai.cfg.EncryptionKey, req, mode, identity, result.grant,
-		formatPersonalZaloInternbotDraft(req, result.reply, handover || len(simulated) > 0, formatInternbotSimulations(simulated)), images)
+		formatPersonalZaloInternbotDraft(originalRequest, result.reply, handover || len(simulated) > 0, formatInternbotSimulations(simulated)), images)
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}
