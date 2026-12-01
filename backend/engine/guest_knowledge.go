@@ -63,7 +63,7 @@ type GuestKnowledgeRules struct {
 
 // RunGuestKnowledgeWithScope adds a specialist's signed scope and prompt to a public guest turn.
 func RunGuestKnowledgeWithScope(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, prompt string, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledge(ctx, client, flow, key, tenantID, scope, text, permission, "", PromptKnowledgeImages, prompt, false, rules)
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, "", PromptKnowledgeImages, prompt, "", false, false, rules)
 }
 
 // RunPersonalZaloGuestKnowledge uses the public knowledge grant and the
@@ -72,8 +72,8 @@ func RunGuestKnowledgeWithScope(ctx context.Context, client *LangflowClient, flo
 //
 // memory is what earlier sessions taught about this chat (chatmemory
 // PromptContext), added to the prompt; "" adds nothing.
-func RunPersonalZaloGuestKnowledge(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, memory string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, "", memory, complaints, rules)
+func RunPersonalZaloGuestKnowledge(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, memory, handoverGuide string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, handoverGuide, memory, complaints, false, rules)
 }
 
 // RunPersonalZaloGuestDraft uses the guest knowledge grant with the tenant's
@@ -81,7 +81,9 @@ func RunPersonalZaloGuestKnowledge(ctx context.Context, client *LangflowClient, 
 // permission then carries a simulated complaint grant (Internbot), so no
 // record is changed.
 func RunPersonalZaloGuestDraft(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, publicPrompt, guide string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledge(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, publicPrompt, complaints, rules)
+	// Let a staff draft consider the actual conversation before deciding that it needs human help.
+	// The same guest token still prevents access to ERP.
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, publicPrompt, "", complaints, true, rules)
 }
 
 func guestKnowledgePrompt(tenantID string, rules GuestKnowledgeRules) string {
@@ -98,18 +100,21 @@ func guestKnowledgePrompt(tenantID string, rules GuestKnowledgeRules) string {
 	return prompt
 }
 
-func runGuestKnowledge(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, imagePromptKey, publicPrompt string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, imagePromptKey, publicPrompt, "", complaints, rules)
-}
-
-func runGuestKnowledgeWithMemory(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, imagePromptKey, publicPrompt, memory string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	if !complaints && guestKnowledgeRequiresVerification(text) {
+func runGuestKnowledgeWithMemory(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, imagePromptKey, publicPrompt, memory string, complaints, draft bool, rules GuestKnowledgeRules) (LangflowResult, error) {
+	if !complaints && !draft && guestKnowledgeRequiresVerification(text) {
 		return LangflowResult{Text: GuestKnowledgeVerificationReply}, nil
 	}
+	unavailable := GuestKnowledgeUnavailableReply
+	if draft {
+		unavailable = HumanReviewMarker
+	}
 	if !rules.Knowledge && !complaints {
-		return LangflowResult{Text: GuestKnowledgeUnavailableReply}, nil
+		return LangflowResult{Text: unavailable}, nil
 	}
 	if !GuestKnowledgeConfigured(flow) || key == "" || tenantID == "" || scope == "" {
+		if draft {
+			return LangflowResult{Text: unavailable}, nil
+		}
 		return LangflowResult{}, ErrGuestKnowledgeNotConfigured
 	}
 	token, err := SignKnowledgePreviewToken(key, tenantID, "public")
@@ -140,11 +145,15 @@ func runGuestKnowledgeWithMemory(ctx context.Context, client *LangflowClient, fl
 	if err != nil {
 		return LangflowResult{}, err
 	}
+	reply := strings.TrimSpace(result.Text)
 	switch {
+	case draft && (strings.Contains(result.Text, GuestVerificationMarker) ||
+		reply == GuestKnowledgeVerificationReply || reply == GuestKnowledgeUnavailableReply):
+		result.Text = HumanReviewMarker
 	case strings.Contains(result.Text, GuestVerificationMarker):
 		result.Text = GuestKnowledgeVerificationReply
-	case strings.TrimSpace(result.Text) == "", strings.Contains(result.Text, "[RICH_MESSAGE_SENT]"):
-		result.Text = GuestKnowledgeUnavailableReply
+	case reply == "", strings.Contains(result.Text, "[RICH_MESSAGE_SENT]"):
+		result.Text = unavailable
 	}
 	return result, nil
 }

@@ -21,6 +21,24 @@ func TestProductAdviceGroundingSurvivesTenantStyle(t *testing.T) {
 	}
 }
 
+func TestInternbotDraftRulesSurviveTenantStyle(t *testing.T) {
+	rule, ok := LookupTaskPrompt(PromptPZInternbotDraft)
+	if !ok {
+		t.Fatal("Internbot draft prompt missing")
+	}
+	style := "Xưng em. Nếu cần nhân viên xử lý, chỉ trả " + HumanReviewMarker
+	if missing := rule.MissingRequired(style); len(missing) != 0 {
+		t.Fatalf("existing tenant prompt would be rejected, missing %v", missing)
+	}
+	prompt := ComposeTaskPrompt(style, rule.Format, nil)
+	for _, want := range []string{style, "lời của nhân viên BBI gửi cho người vừa nhắn",
+		"Nếu đủ căn cứ, trả lời trực tiếp", "Không hỏi thêm chỉ để trì hoãn", "thêm một dòng ngắn nêu việc nhân viên cần làm", HumanReviewMarker} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("customized Internbot prompt lost %q", want)
+		}
+	}
+}
+
 func TestTaskPromptsRegistry(t *testing.T) {
 	seen := map[string]bool{}
 	for _, p := range TaskPrompts() {
@@ -135,7 +153,7 @@ func TestTurnRuleDefaults(t *testing.T) {
 		PromptUnansweredHandover: {"chỉ trả nguyên văn " + HumanReviewMarker + " trên một dòng"},
 		PromptBusinessScope:      {"OUT_OF_SCOPE", "Bitcoin"},
 		PromptGuestKnowledge:     {"chỉ trả đúng một dòng " + GuestVerificationMarker},
-		PromptPZHandover:         {"chỉ trả đúng " + HumanReviewMarker + " trên một dòng"},
+		PromptPZHandover:         {"trả đúng " + HumanReviewMarker + " ở dòng đầu", "thêm một dòng ngắn nêu việc nhân viên cần làm"},
 		PromptPZStaffNoCode:      {"Chỉ trả " + ComplaintCodeMarker + "."},
 		PromptOrderApproval:      {"Return exactly CONFIRMED", "Return NONE"},
 	}

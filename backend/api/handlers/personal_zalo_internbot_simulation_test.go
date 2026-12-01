@@ -50,16 +50,16 @@ func TestPersonalZaloInternbotDraftShowsSimulation(t *testing.T) {
 	req := personalZaloChatbotRequest{ThreadType: "user", ThreadID: "456", SenderID: "456", SenderName: "An", Text: "kính nứt",
 		SentAt: time.Date(2026, 11, 28, 2, 5, 0, 0, time.UTC)}
 	sim := "Giả lập ghi khiếu nại (chưa lưu): vấn đề mới"
-	got := formatPersonalZaloInternbotDraft(req, "Dạ em ghi nhận ạ.", true, sim)
+	got := formatPersonalZaloInternbotDraft(req, "Dạ em ghi nhận ạ.", true, sim, "")
 	want := "Internbot · Chat 1:1\nKhách: An · 09:05\nTin nhắn: kính nứt\nCần nhân viên xử lý\n" + sim + "\n\nPhản hồi đề xuất:\nDạ em ghi nhận ạ."
 	if got != want {
 		t.Fatalf("draft:\n%q\nwant\n%q", got, want)
 	}
-	if got := formatPersonalZaloInternbotDraft(req, "Dạ.", false, ""); strings.Contains(got, "gia_lap") || strings.Contains(got, "Giả lập") {
+	if got := formatPersonalZaloInternbotDraft(req, "Dạ.", false, "", ""); strings.Contains(got, "gia_lap") || strings.Contains(got, "Giả lập") {
 		t.Fatalf("draft without a simulation = %q", got)
 	}
 	old := "{khach}: {tin_nhan}\n> {phan_hoi}"
-	if got := fillPersonalZaloInternbotDraft(old, req, "Dạ.", true, sim); got != "An: kính nứt\n> Dạ.\n\n"+sim {
+	if got := fillPersonalZaloInternbotDraft(old, req, "Dạ.", true, sim, ""); got != "An: kính nứt\n> Dạ.\n\n"+sim {
 		t.Fatalf("old frame draft = %q", got)
 	}
 }

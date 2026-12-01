@@ -42,6 +42,19 @@ func TestGuestKnowledgeWithoutAnEligibleAgentBypassesLangflow(t *testing.T) {
 	}
 }
 
+func TestInternbotGuestDraftWithoutFlowNeedsStaff(t *testing.T) {
+	const text = "Kiểm tra đơn hàng giúp em ạ"
+	rules := GuestKnowledgeRules{Knowledge: true}
+	draft, err := RunPersonalZaloGuestDraft(t.Context(), nil, LangflowConfig{}, "", "", "", text, "", "", "", false, rules)
+	if err != nil || draft.Text != HumanReviewMarker {
+		t.Fatalf("guest draft without a flow got %q, %v", draft.Text, err)
+	}
+	reply, err := RunPersonalZaloGuestKnowledge(t.Context(), nil, LangflowConfig{}, "", "", "", text, "", "", "", "", false, rules)
+	if err != nil || reply.Text != GuestKnowledgeVerificationReply {
+		t.Fatalf("ordinary guest turn got %q, %v", reply.Text, err)
+	}
+}
+
 func TestGuestComplaintOnlyPromptDoesNotRequireDocumentSearch(t *testing.T) {
 	prompt := guestKnowledgePrompt("", GuestKnowledgeRules{})
 	if !strings.Contains(prompt, "complaint_record") || !strings.Contains(prompt, GuestVerificationMarker) ||

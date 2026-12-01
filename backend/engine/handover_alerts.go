@@ -43,6 +43,8 @@ type HandoverAlert struct {
 	// Reason replaces the default reason line of an unanswered-question
 	// handover (the bot found no grounded answer).
 	Reason string
+	// StaffAction is an optional next step shown only to the internal recipient.
+	StaffAction string
 }
 
 // ParseHandoverAlertGroupID returns the CRM group that receives handover
@@ -88,6 +90,9 @@ func BuildHandoverAlertMessage(a HandoverAlert, at time.Time) string {
 		quote = string(r[:handoverAlertMaxQuote]) + "…"
 	}
 	fmt.Fprintf(&b, "Tin nhắn: \"%s\"\n", quote)
+	if action := strings.TrimSpace(a.StaffAction); action != "" {
+		fmt.Fprintf(&b, "Việc cần làm: %s\n", action)
+	}
 	fmt.Fprintf(&b, "Thời điểm: %s", at.Format("15:04 02/01/2006"))
 	return b.String()
 }

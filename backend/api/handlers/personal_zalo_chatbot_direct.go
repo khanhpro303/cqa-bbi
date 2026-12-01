@@ -38,6 +38,7 @@ type personalZaloDirectGrant struct {
 	prompt         string
 	complaintGuide string
 	draftGuide     string
+	handoverGuide  string
 	// memory is the chat's profile card and last session summary, added to
 	// the prompt (never in place of it).
 	memory string
@@ -184,16 +185,15 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow *engine.Langf
 		if g.turnID == "" {
 			prompt += " " + engine.TaskPromptText(req.TenantID, engine.PromptPZNoERP)
 		}
-		if handover := personalZaloHandoverPrompt(channel); handover != "" {
-			if g.complaintGuide != "" {
-				handover = engine.TaskPromptText(req.TenantID, engine.PromptPZHandoverComplaintLead) + " " + handover
-			}
-			prompt += "\n\n" + handover
-		}
 	}
 	if g.memory != "" && prompt != "" {
 		prompt += "\n\n" + g.memory
 	}
+	handoverGuide := g.handoverGuide
+	if handoverGuide != "" && g.complaintGuide != "" {
+		handoverGuide = engine.TaskPromptText(req.TenantID, engine.PromptPZHandoverComplaintLead) + " " + handoverGuide
+	}
+	input, prompt = addPersonalZaloHandoverGuide(input, prompt, handoverGuide)
 	if g.complaintGuide != "" {
 		prompt = strings.TrimSpace(prompt + "\n\n" + g.complaintGuide)
 	}
