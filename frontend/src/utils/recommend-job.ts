@@ -101,3 +101,216 @@ export function trendPoints(runs: RecommendRun[], metric: TrendMetric, limit = 3
     .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime())
     .slice(-limit)
 }
+
+export interface CustomerGroupShare {
+  group: string
+  share: number
+}
+
+export interface DueLinePreview {
+  line: string
+  status: string
+  next_due_at: string
+  avg_qty: number
+}
+
+export interface CustomerInsightRow {
+  customer_code: string
+  name: string
+  region?: string
+  has_vector: boolean
+  orders: number
+  lines: number
+  last_order_at: string | null
+  recency_days: number
+  frequency: number
+  monetary: number
+  rfm: string
+  rfm_segment: string
+  top_groups: CustomerGroupShare[]
+  cycles_count: number
+  overdue_count: number
+  due_soon_count: number
+  lapsed_count: number
+  due_lines: DueLinePreview[]
+}
+
+export interface RFMSegmentSummary {
+  segment: string
+  customers: number
+  due_customers: number
+  vector_customers: number
+  monetary: number
+}
+
+export interface CycleStatusSummary {
+  cycles: number
+  customers: number
+}
+
+export const CYCLE_STATUS_LABELS: Record<string, string> = {
+  due_soon: 'Sắp đến hạn',
+  overdue: 'Quá hạn',
+  lapsed: 'Có vẻ đã ngừng nhập',
+  not_due: 'Chưa đến hạn',
+}
+
+export const CYCLE_STATUS_COLORS: Record<string, string> = {
+  due_soon: 'warning',
+  overdue: 'error',
+  lapsed: 'grey',
+  not_due: 'success',
+}
+
+export function cycleStatusLabel(status: string): string {
+  return CYCLE_STATUS_LABELS[status] || status
+}
+
+export function cycleStatusColor(status: string): string {
+  return CYCLE_STATUS_COLORS[status] || 'grey'
+}
+
+export const RFM_SEGMENT_COLORS: Record<string, string> = {
+  'Khách VIP': 'success',
+  'Khách trung thành': 'primary',
+  'Khách mới / ít nhập': 'info',
+  'Cần chăm sóc': 'teal',
+  'Có nguy cơ rời bỏ': 'warning',
+  'Lâu không nhập': 'grey',
+}
+
+export function rfmSegmentColor(segment?: string | null): string {
+  return RFM_SEGMENT_COLORS[(segment || '').trim()] || 'grey'
+}
+
+export const RECOMMEND_STREAMS = [
+  { key: 'reminder', title: 'Nhắc nhập lại', icon: 'mdi-calendar-refresh' },
+  { key: 'cobuy', title: 'Mua kèm', icon: 'mdi-cart-plus' },
+  { key: 'upsell', title: 'Upsell', icon: 'mdi-trending-up' },
+  { key: 'expand', title: 'Mở rộng mã', icon: 'mdi-shape-plus' },
+  { key: 'similar', title: 'Tương tự', icon: 'mdi-auto-fix' },
+] as const
+
+const QTY_BASIS_LABELS: Record<string, string> = {
+  customer_recent_orders: 'TB 5 lần gần nhất',
+  bought_with_order_lines: 'khi mua kèm',
+  all_customers_median: 'phổ biến ở khách khác',
+}
+
+export function qtyBasisLabel(basis: string): string {
+  return QTY_BASIS_LABELS[basis] || basis
+}
+
+const QUERY_SOURCE_LABELS: Record<string, string> = {
+  'customer+basket': 'khẩu vị khách + sản phẩm đang bàn',
+  basket: 'chỉ sản phẩm đang bàn',
+  customer: 'chỉ khẩu vị khách',
+  basket_rules: 'sản phẩm đang bàn chưa có vector (chỉ luật mua kèm)',
+  history: 'lịch sử chưa có vector (chỉ chu kỳ nhập)',
+}
+
+export function querySourceLabel(query: string): string {
+  return QUERY_SOURCE_LABELS[query] || query
+}
+
+const DROP_REASON_LABELS: Record<string, string> = {
+  in_order: 'đang trong đơn',
+  recent_purchase: 'vừa nhập',
+  unpriced: 'chưa có giá',
+  out_of_scope: 'ngoài phạm vi',
+  out_of_stock: 'hết hàng',
+  no_vector: 'chưa có vector',
+}
+
+export function droppedSummaryText(dropped?: Record<string, number>): string {
+  const parts = Object.entries(dropped || {})
+    .filter(([, count]) => count > 0)
+    .map(([key, count]) => `${count} ${DROP_REASON_LABELS[key] || key}`)
+  return parts.length ? parts.join(', ') : 'không'
+}
+
+export function formatRecommendNumber(v: unknown): string {
+  return typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('vi-VN') : '—'
+}
+
+export function formatRecommendDecimal(v: unknown, maxDigits?: number): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—'
+  const digits = maxDigits ?? (v > 0 && v < 1 ? 2 : 1)
+  return v.toLocaleString('vi-VN', { maximumFractionDigits: digits })
+}
+
+export function formatRecommendPercent(v?: number | null): string {
+  return `${Math.round((v || 0) * 100)}%`
+}
+
+export function formatRecommendMoney(v?: number | null): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—'
+  return `${Math.round(v).toLocaleString('vi-VN')}đ`
+}
+
+export function formatCompactMoney(v?: number | null): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return '—'
+  const abs = Math.abs(v)
+  if (abs >= 1_000_000_000) return `${(v / 1_000_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} tỷ`
+  if (abs >= 1_000_000) return `${(v / 1_000_000).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} tr`
+  return `${Math.round(v).toLocaleString('vi-VN')}đ`
+}
+
+export function formatRecommendPriceRange(item: { price_from?: number; price_to?: number }): string {
+  const from = item.price_from || 0
+  const to = item.price_to || 0
+  if (!to || to === from) return formatRecommendMoney(from)
+  return `${formatRecommendMoney(from)} – ${formatRecommendMoney(to)}`
+}
+
+export function cleanCustomerName(code?: string | null, name?: string | null): string {
+  const trimmed = (name || '').trim()
+  if (!trimmed) return ''
+  const c = (code || '').trim()
+  if (c) {
+    const upper = trimmed.toUpperCase()
+    const cUpper = c.toUpperCase()
+    if (upper === cUpper) return ''
+    for (const sep of [' - ', ' — ', ' – ']) {
+      if (upper.startsWith(cUpper + sep)) {
+        return trimmed.slice(c.length + sep.length).trim()
+      }
+    }
+  }
+  return trimmed
+}
+
+export function formatCustomerTitle(code?: string | null, name?: string | null): string {
+  const clean = cleanCustomerName(code, name)
+  return clean ? `${code} - ${clean}` : code || ''
+}
+
+export function isValidRecommendDate(t?: string | null): t is string {
+  return !!t && !String(t).startsWith('0001-') && Number.isFinite(new Date(t).getTime())
+}
+
+export function recommendDateValue(t?: string | null): number | null {
+  return isValidRecommendDate(t) ? Date.parse(t) : null
+}
+
+export function formatRecommendDate(t?: string | null): string {
+  return isValidRecommendDate(t)
+    ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t))
+    : '—'
+}
+
+export function formatRecommendTime(t?: string | null): string {
+  if (!isValidRecommendDate(t)) return '—'
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(t))
+}
+
+export function recommendErrText(e: any): string {
+  return e?.response?.data?.message || e?.response?.data?.error || e?.message || 'Lỗi'
+}

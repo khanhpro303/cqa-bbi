@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/recommend/offerdata"
 	"gorm.io/gorm"
 )
 
@@ -507,9 +507,5 @@ func LoadCounts(ctx context.Context, tenantID string) Counts {
 
 // NormalizeCustomerCode reduces "CODE - Name" labels to the code.
 func NormalizeCustomerCode(code string) string {
-	code = strings.TrimSpace(code)
-	if i := strings.Index(code, " - "); i > 0 {
-		code = code[:i]
-	}
-	return strings.ToUpper(strings.TrimSpace(code))
+	return offerdata.NormalizeCustomerCode(code)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"sort"
@@ -259,6 +260,12 @@ func TestRecommendations(c *gin.Context) {
 	if req.WithHistory && len(codes) > 0 {
 		if hist, err := runPurchaseHistory(ctx, tenantID, codes, historyDefaultMonths, true, nil); err == nil {
 			body["history"] = hist["history"]
+			if body["repurchase_cycles"] == nil && hist["repurchase_cycles"] != nil {
+				body["repurchase_cycles"] = hist["repurchase_cycles"]
+			}
+			if body["customer_segment"] == nil && hist["customer_segment"] != nil {
+				body["customer_segment"] = hist["customer_segment"]
+			}
 		}
 	}
 	c.JSON(http.StatusOK, body)
@@ -337,10 +344,15 @@ func escapeLike(s string) string {
 	return strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(s)
 }
 
-// cachedCustomerNames looks the customers' names up in one query (customer
-// labels are "CODE" or "CODE - Name").
-func cachedCustomerNames(ctx context.Context, tenantID string, codes []string) map[string]string {
-	out := map[string]string{}
+type customerMeta struct {
+	Name   string
+	Region string
+}
+
+// cachedCustomerMeta looks the customers' names and regions up in one query
+// (customer labels are "CODE" or "CODE - Name").
+func cachedCustomerMeta(ctx context.Context, tenantID string, codes []string) map[string]customerMeta {
+	out := map[string]customerMeta{}
 	codes = uniqueStrings(codes)
 	if len(codes) == 0 {
 		return out
@@ -357,11 +369,386 @@ func cachedCustomerNames(ctx context.Context, tenantID string, codes []string) m
 	}
 	for _, f := range found {
 		code := strings.ToUpper(leadingCustomerCode(f.MA))
-		if _, ok := out[code]; !ok {
-			out[code] = strings.TrimSpace(f.HO_VA_TEN)
+		cur := out[code]
+		if cur.Name == "" {
+			cur.Name = strings.TrimSpace(f.HO_VA_TEN)
 		}
+		if cur.Region == "" {
+			cur.Region = strings.TrimSpace(f.REGION)
+		}
+		out[code] = cur
 	}
 	return out
+}
+
+// cachedCustomerNames looks the customers' names up in one query (customer
+// labels are "CODE" or "CODE - Name").
+func cachedCustomerNames(ctx context.Context, tenantID string, codes []string) map[string]string {
+	meta := cachedCustomerMeta(ctx, tenantID, codes)
+	out := make(map[string]string, len(meta))
+	for k, v := range meta {
+		out[k] = v.Name
+	}
+	return out
+}
+
+func searchCustomerCodes(ctx context.Context, tenantID, q string) []string {
+	like := "%" + escapeLike(q) + "%"
+	var found []models.CachedCustomer
+	if err := db.DB.WithContext(ctx).Select("ma").
+		Where("tenant_id = ? AND (ho_va_ten LIKE ? ESCAPE '!' OR ma LIKE ? ESCAPE '!')", tenantID, like, like).
+		Limit(500).Find(&found).Error; err != nil {
+		return nil
+	}
+	codes := make([]string, 0, len(found))
+	for _, f := range found {
+		if code := strings.ToUpper(leadingCustomerCode(f.MA)); code != "" {
+			codes = append(codes, code)
+		}
+	}
+	return uniqueStrings(codes)
+}
+
+func parseCustomerSegments(raw string) []recommend.Segment {
+	if strings.TrimSpace(raw) == "" {
+		return []recommend.Segment{}
+	}
+	var out []recommend.Segment
+	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
+		return []recommend.Segment{}
+	}
+	return out
+}
+
+type rfmSegmentAggRow struct {
+	RFMSegment      string  `gorm:"column:rfm_segment"`
+	Customers       int64   `gorm:"column:customers"`
+	VectorCustomers int64   `gorm:"column:vector_customers"`
+	Monetary        float64 `gorm:"column:monetary"`
+}
+
+type rfmSegmentSummary struct {
+	Segment         string  `json:"segment"`
+	Customers       int64   `json:"customers"`
+	DueCustomers    int64   `json:"due_customers"`
+	VectorCustomers int64   `json:"vector_customers"`
+	Monetary        float64 `json:"monetary"`
+}
+
+type cycleStatusSummary struct {
+	Cycles    int64 `json:"cycles"`
+	Customers int64 `json:"customers"`
+}
+
+var rfmSegmentOrder = []string{
+	"Khách VIP",
+	"Khách trung thành",
+	"Khách mới / ít nhập",
+	"Cần chăm sóc",
+	"Có nguy cơ rời bỏ",
+	"Lâu không nhập",
+}
+
+func buildRFMSegmentSummary(rows []rfmSegmentAggRow, dueMap map[string]int64) []rfmSegmentSummary {
+	bySeg := make(map[string]rfmSegmentSummary, len(rows))
+	var extras []string
+	for _, r := range rows {
+		seg := strings.TrimSpace(r.RFMSegment)
+		cur := bySeg[seg]
+		cur.Segment = seg
+		cur.Customers += r.Customers
+		cur.VectorCustomers += r.VectorCustomers
+		cur.Monetary += r.Monetary
+		cur.DueCustomers += dueMap[r.RFMSegment]
+		bySeg[seg] = cur
+		known := false
+		for _, k := range rfmSegmentOrder {
+			if k == seg {
+				known = true
+				break
+			}
+		}
+		if !known {
+			extras = append(extras, seg)
+		}
+	}
+	sort.Strings(extras)
+	out := make([]rfmSegmentSummary, 0, len(bySeg))
+	for _, k := range rfmSegmentOrder {
+		if item, ok := bySeg[k]; ok {
+			out = append(out, item)
+		}
+	}
+	for _, k := range uniqueStrings(extras) {
+		if item, ok := bySeg[k]; ok {
+			out = append(out, item)
+		}
+	}
+	if item, ok := bySeg[""]; ok {
+		out = append(out, item)
+	}
+	return out
+}
+
+func loadCustomerInsightBreakdowns(ctx context.Context, tenantID, runID string) ([]rfmSegmentSummary, map[string]cycleStatusSummary, error) {
+	var segRows []rfmSegmentAggRow
+	if err := db.DB.WithContext(ctx).Table("customer_taste_profiles").
+		Select("rfm_segment, COUNT(*) AS customers, SUM(CASE WHEN dims > 0 THEN 1 ELSE 0 END) AS vector_customers, COALESCE(SUM(monetary), 0) AS monetary").
+		Where("tenant_id = ? AND run_id = ?", tenantID, runID).
+		Group("rfm_segment").Scan(&segRows).Error; err != nil {
+		return nil, nil, err
+	}
+	var dueSegRows []struct {
+		RFMSegment   string `gorm:"column:rfm_segment"`
+		DueCustomers int64  `gorm:"column:due_customers"`
+	}
+	if err := db.DB.WithContext(ctx).Table("customer_repurchase_cycles AS c").
+		Select("p.rfm_segment, COUNT(DISTINCT c.customer_code) AS due_customers").
+		Joins("JOIN customer_taste_profiles AS p ON p.tenant_id = c.tenant_id AND p.run_id = c.run_id AND p.customer_code = c.customer_code").
+		Where("c.tenant_id = ? AND c.run_id = ? AND c.status IN ?", tenantID, runID, []string{recommend.CycleDueSoon, recommend.CycleOverdue}).
+		Group("p.rfm_segment").Scan(&dueSegRows).Error; err != nil {
+		return nil, nil, err
+	}
+	dueMap := make(map[string]int64, len(dueSegRows))
+	for _, d := range dueSegRows {
+		dueMap[d.RFMSegment] = d.DueCustomers
+	}
+
+	var cycRows []struct {
+		Status    string `gorm:"column:status"`
+		Cycles    int64  `gorm:"column:cycles"`
+		Customers int64  `gorm:"column:customers"`
+	}
+	if err := db.DB.WithContext(ctx).Table("customer_repurchase_cycles").
+		Select("status, COUNT(*) AS cycles, COUNT(DISTINCT customer_code) AS customers").
+		Where("tenant_id = ? AND run_id = ?", tenantID, runID).
+		Group("status").Scan(&cycRows).Error; err != nil {
+		return nil, nil, err
+	}
+	cycleSummary := make(map[string]cycleStatusSummary, len(cycRows))
+	for _, r := range cycRows {
+		cycleSummary[r.Status] = cycleStatusSummary{Cycles: r.Cycles, Customers: r.Customers}
+	}
+	return buildRFMSegmentSummary(segRows, dueMap), cycleSummary, nil
+}
+
+// ListRecommendCustomerInsights returns the Insights khách overview:
+// RFM segment breakdown, cycle status breakdown, and a paginated customer list
+// with taste groups and repurchase urgency.
+func ListRecommendCustomerInsights(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
+	ctx := c.Request.Context()
+	page, perPage := pageParams(c)
+	filter := strings.TrimSpace(c.Query("filter"))
+	sortBy := strings.TrimSpace(c.Query("sort"))
+	segment := strings.TrimSpace(c.Query("segment"))
+	q := strings.TrimSpace(c.Query("q"))
+
+	switch filter {
+	case "", "all", "due", "overdue", "due_soon", "lapsed", "with_profile":
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_filter"})
+		return
+	}
+	var orderClause string
+	switch sortBy {
+	case "", "urgency":
+		orderClause = "COALESCE(cyc.overdue_count, 0) DESC, COALESCE(cyc.due_soon_count, 0) DESC, COALESCE(cyc.max_urgency, 0) DESC, p.monetary DESC, p.orders DESC, p.customer_code ASC"
+	case "monetary":
+		orderClause = "p.monetary DESC, p.orders DESC, p.customer_code ASC"
+	case "orders":
+		orderClause = "p.frequency DESC, p.orders DESC, p.monetary DESC, p.customer_code ASC"
+	case "recent":
+		orderClause = "p.recency_days ASC, p.monetary DESC, p.customer_code ASC"
+	case "due_count":
+		orderClause = "(COALESCE(cyc.overdue_count, 0) + COALESCE(cyc.due_soon_count, 0)) DESC, COALESCE(cyc.overdue_count, 0) DESC, p.monetary DESC, p.customer_code ASC"
+	case "code":
+		orderClause = "p.customer_code ASC"
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_sort"})
+		return
+	}
+
+	active, err := recommend.LoadActiveRun(ctx, db.DB, tenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_failed"})
+		return
+	}
+	if active.RunID == "" {
+		c.JSON(http.StatusOK, gin.H{
+			"customers":     []gin.H{},
+			"total":         0,
+			"page":          page,
+			"per_page":      perPage,
+			"rfm_segments":  []rfmSegmentSummary{},
+			"cycle_summary": map[string]cycleStatusSummary{},
+		})
+		return
+	}
+
+	rfmSegments, cycleSummary, err := loadCustomerInsightBreakdowns(ctx, tenantID, active.RunID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_failed"})
+		return
+	}
+
+	cycleAggSQL := `LEFT JOIN (
+		SELECT customer_code,
+			COUNT(*) AS cycles_count,
+			SUM(CASE WHEN status = 'overdue' THEN 1 ELSE 0 END) AS overdue_count,
+			SUM(CASE WHEN status = 'due_soon' THEN 1 ELSE 0 END) AS due_soon_count,
+			SUM(CASE WHEN status = 'lapsed' THEN 1 ELSE 0 END) AS lapsed_count,
+			MAX(urgency) AS max_urgency
+		FROM customer_repurchase_cycles
+		WHERE tenant_id = ? AND run_id = ?
+		GROUP BY customer_code
+	) cyc ON cyc.customer_code = p.customer_code`
+
+	applyFilters := func(tx *gorm.DB, includeCycleJoin bool) *gorm.DB {
+		tx = tx.Where("p.tenant_id = ? AND p.run_id = ?", tenantID, active.RunID)
+		if includeCycleJoin {
+			tx = tx.Joins(cycleAggSQL, tenantID, active.RunID)
+		}
+		if segment != "" {
+			tx = tx.Where("p.rfm_segment = ?", segment)
+		}
+		if q != "" {
+			codeLike := "%" + escapeLike(strings.ToUpper(q)) + "%"
+			matchedCodes := searchCustomerCodes(ctx, tenantID, q)
+			if len(matchedCodes) > 0 {
+				tx = tx.Where("(p.customer_code LIKE ? ESCAPE '!' OR p.customer_code IN ?)", codeLike, matchedCodes)
+			} else {
+				tx = tx.Where("p.customer_code LIKE ? ESCAPE '!'", codeLike)
+			}
+		}
+		switch filter {
+		case "due":
+			tx = tx.Where("(COALESCE(cyc.overdue_count, 0) + COALESCE(cyc.due_soon_count, 0)) > 0")
+		case "overdue":
+			tx = tx.Where("COALESCE(cyc.overdue_count, 0) > 0")
+		case "due_soon":
+			tx = tx.Where("COALESCE(cyc.due_soon_count, 0) > 0")
+		case "lapsed":
+			tx = tx.Where("COALESCE(cyc.lapsed_count, 0) > 0")
+		case "with_profile":
+			tx = tx.Where("p.dims > 0")
+		}
+		return tx
+	}
+
+	needCycleJoinForCount := filter == "due" || filter == "overdue" || filter == "due_soon" || filter == "lapsed"
+	var total int64
+	if err := applyFilters(db.DB.WithContext(ctx).Table("customer_taste_profiles AS p"), needCycleJoinForCount).Count(&total).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_failed"})
+		return
+	}
+
+	type insightRow struct {
+		CustomerCode string     `gorm:"column:customer_code"`
+		Dims         int        `gorm:"column:dims"`
+		Orders       int        `gorm:"column:orders"`
+		Lines        int        `gorm:"column:lines"`
+		LastOrderAt  *time.Time `gorm:"column:last_order_at"`
+		Segments     string     `gorm:"column:segments"`
+		RecencyDays  int        `gorm:"column:recency_days"`
+		Frequency    int        `gorm:"column:frequency"`
+		Monetary     float64    `gorm:"column:monetary"`
+		RFM          string     `gorm:"column:rfm"`
+		RFMSegment   string     `gorm:"column:rfm_segment"`
+		CyclesCount  int64      `gorm:"column:cycles_count"`
+		OverdueCount int64      `gorm:"column:overdue_count"`
+		DueSoonCount int64      `gorm:"column:due_soon_count"`
+		LapsedCount  int64      `gorm:"column:lapsed_count"`
+	}
+
+	var rows []insightRow
+	offset := (page - 1) * perPage
+	if int64(offset) < total {
+		err := applyFilters(db.DB.WithContext(ctx).Table("customer_taste_profiles AS p"), true).
+			Select(`p.customer_code, p.dims, p.orders, p.` + "`lines`" + `, p.last_order_at, p.segments,
+				p.recency_days, p.frequency, p.monetary, p.rfm, p.rfm_segment,
+				COALESCE(cyc.cycles_count, 0) AS cycles_count,
+				COALESCE(cyc.overdue_count, 0) AS overdue_count,
+				COALESCE(cyc.due_soon_count, 0) AS due_soon_count,
+				COALESCE(cyc.lapsed_count, 0) AS lapsed_count`).
+			Order(orderClause).Offset(offset).Limit(perPage).Scan(&rows).Error
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "load_failed"})
+			return
+		}
+	}
+
+	codes := make([]string, 0, len(rows))
+	for _, r := range rows {
+		codes = append(codes, r.CustomerCode)
+	}
+	meta := cachedCustomerMeta(ctx, tenantID, codes)
+
+	type dueLinePreview struct {
+		Line      string    `json:"line"`
+		Status    string    `json:"status"`
+		NextDueAt time.Time `json:"next_due_at"`
+		AvgQty    float64   `json:"avg_qty"`
+	}
+	dueByCustomer := map[string][]dueLinePreview{}
+	if len(codes) > 0 {
+		var dueRows []models.CustomerRepurchase
+		if err := db.DB.WithContext(ctx).
+			Select("customer_code, line_key, status, next_due_at, avg_qty").
+			Where("tenant_id = ? AND run_id = ? AND customer_code IN ? AND status IN ?",
+				tenantID, active.RunID, codes, []string{recommend.CycleOverdue, recommend.CycleDueSoon}).
+			Order("urgency DESC, next_due_at ASC, id ASC").
+			Find(&dueRows).Error; err == nil {
+			for _, d := range dueRows {
+				key := strings.ToUpper(d.CustomerCode)
+				if len(dueByCustomer[key]) >= 3 {
+					continue
+				}
+				dueByCustomer[key] = append(dueByCustomer[key], dueLinePreview{
+					Line: d.LineKey, Status: d.Status, NextDueAt: d.NextDueAt, AvgQty: d.AvgQty,
+				})
+			}
+		}
+	}
+
+	out := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		key := strings.ToUpper(r.CustomerCode)
+		m := meta[key]
+		dueLines := dueByCustomer[key]
+		if dueLines == nil {
+			dueLines = []dueLinePreview{}
+		}
+		out = append(out, gin.H{
+			"customer_code":  r.CustomerCode,
+			"name":           m.Name,
+			"region":         m.Region,
+			"has_vector":     r.Dims > 0,
+			"orders":         r.Orders,
+			"lines":          r.Lines,
+			"last_order_at":  r.LastOrderAt,
+			"recency_days":   r.RecencyDays,
+			"frequency":      r.Frequency,
+			"monetary":       r.Monetary,
+			"rfm":            r.RFM,
+			"rfm_segment":    r.RFMSegment,
+			"top_groups":     parseCustomerSegments(r.Segments),
+			"cycles_count":   r.CyclesCount,
+			"overdue_count":  r.OverdueCount,
+			"due_soon_count": r.DueSoonCount,
+			"lapsed_count":   r.LapsedCount,
+			"due_lines":      dueLines,
+		})
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"customers":     out,
+		"total":         total,
+		"page":          page,
+		"per_page":      perPage,
+		"rfm_segments":  rfmSegments,
+		"cycle_summary": cycleSummary,
+	})
 }
 
 func uniqueStrings(in []string) []string {

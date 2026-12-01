@@ -1,20 +1,38 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { reactive } from 'vue'
 import ChatMemory from '../views/ChatMemory.vue'
 import { highestSeverity, issueTypeLabelKey, parseIssues } from '../components/chat-memory/labels'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn(), push: vi.fn(), perms: { cases: true, messages: true } as Record<string, boolean> }))
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  delete: vi.fn(),
+  push: vi.fn(),
+  role: 'member',
+  query: {} as Record<string, string>,
+  perms: { cases: true, messages: true } as Record<string, boolean>,
+}))
 vi.mock('../api', () => ({ default: mocks }))
-vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canView: (resource: string) => !!mocks.perms[resource] }) }))
+vi.mock('../stores/auth', () => ({
+  useAuthStore: () => ({
+    tenantPerms: { role: mocks.role, permissions: {} },
+    canView: (resource: string) => mocks.role === 'owner' || mocks.role === 'admin' || !!mocks.perms[resource],
+  }),
+}))
+const routeParams = reactive({ tenantId: 'tenant-1' })
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: {} }),
+  useRoute: () => ({ params: routeParams, query: mocks.query }),
   useRouter: () => ({ push: mocks.push }),
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 describe('ChatMemory page', () => {
   beforeEach(() => {
+    routeParams.tenantId = 'tenant-1'
+    mocks.role = 'member'
+    mocks.query = {}
     mocks.perms = { cases: true, messages: true }
     mocks.push.mockReset()
     mocks.get.mockReset().mockImplementation(async (url: string) => {
@@ -114,6 +132,42 @@ describe('ChatMemory page', () => {
       name: 'messages', params: { tenantId: 'tenant-1' },
       query: { conv: 'conv-1', channel_id: 'personal-1', tab: 'messages' },
     })
+  })
+
+  it('shows the recommendation insights tab only for owner/admin and opens it via query or profile link', async () => {
+    const memberWrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    expect(memberWrapper.find('[data-testid="tab-recommendations"]').exists()).toBe(false)
+
+    mocks.role = 'owner'
+    mocks.query = { tab: 'recommendations' }
+    const ownerWrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    expect(ownerWrapper.find('[data-testid="tab-recommendations"]').exists()).toBe(true)
+    expect((ownerWrapper.vm as any).tab).toBe('recommendations')
+
+    ;(ownerWrapper.vm as any).tab = 'profiles'
+    ;(ownerWrapper.vm as any).openCustomerRecommendations({ customer_code: 'S096', customer_name: 'Trần Minh Sáng' })
+    await flushPromises()
+    expect((ownerWrapper.vm as any).tab).toBe('recommendations')
+  })
+  it('clears the active recommendation customer when switching companies', async () => {
+    mocks.role = 'owner'
+    mocks.query = { tab: 'recommendations' }
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    ;(wrapper.vm as any).openCustomerRecommendations({ customer_code: 'S096', customer_name: 'Trần Minh Sáng' })
+    await flushPromises()
+    const firstPanel = wrapper.findComponent({ name: 'RecommendationInsightsPanel' })
+    expect(firstPanel.props('customerRequest')).toMatchObject({ code: 'S096' })
+    const oldPanel = firstPanel.vm
+
+    routeParams.tenantId = 'tenant-2'
+    await flushPromises()
+    const nextPanel = wrapper.findComponent({ name: 'RecommendationInsightsPanel' })
+    expect(nextPanel.vm).not.toBe(oldPanel)
+    expect(nextPanel.props('tenantId')).toBe('tenant-2')
+    expect(nextPanel.props('customerRequest')).toBeNull()
+    wrapper.unmount()
   })
 })
 

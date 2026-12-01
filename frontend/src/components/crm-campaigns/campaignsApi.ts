@@ -6,6 +6,8 @@ import router from '../../router'
 import type {
   Campaign,
   CampaignFormState,
+  CampaignOffer,
+  CampaignOfferPreview,
   CampaignStats,
   GroupMember,
   GroupMembersResponse,
@@ -58,6 +60,35 @@ export async function listCampaigns(): Promise<Campaign[]> {
   return data ?? []
 }
 
+export async function listCampaignOfferDocuments(query: string, signal: AbortSignal, id?: string) {
+  const { data } = await api.get<{ documents: { id: string; title: string }[] }>(`${base()}/offer/documents`, {
+    params: { q: query || undefined, id },
+    signal,
+  })
+  return data.documents
+}
+
+export async function scrapeCampaignOfferSource(url: string, signal: AbortSignal) {
+  const { data } = await api.post<{ markdown: string; title: string }>(`${base()}/offer/scrape`, { url }, { signal, timeout: 90_000 })
+  return data
+}
+
+export async function extractCampaignOfferSource(file: File, signal: AbortSignal) {
+  const formData = new FormData()
+  formData.append('file', file)
+  const { data } = await api.post<{ markdown: string }>(`${base()}/offer/extract`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    signal,
+    timeout: 90_000,
+  })
+  return data.markdown
+}
+
+export async function previewCampaignOffer(offer: CampaignOffer, groupId: string, channelId: string, link: string | undefined, signal: AbortSignal) {
+  const { data } = await api.post<CampaignOfferPreview>(`${base()}/offer/preview`, { offer, groupId, channelId, link }, { signal, timeout: 90_000 })
+  return data
+}
+
 // uploadCampaignImages sends the picked image files (multipart field "images")
 // and returns their stored tenant-relative paths, in input order.
 export async function uploadCampaignImages(files: File[]): Promise<string[]> {
@@ -91,9 +122,9 @@ export async function deleteCampaign(id: string): Promise<void> {
   await api.delete(`${base()}/${id}`)
 }
 
-export async function sendNow(id: string): Promise<{ sent: number }> {
-  const { data } = await api.post<{ sent: number; fail: number }>(`${base()}/${id}/send-now`)
-  return { sent: data.sent }
+export async function sendNow(id: string, offer = false): Promise<{ sent: number; fail: number }> {
+  const { data } = await api.post<{ sent: number; fail: number }>(`${base()}/${id}/send-now`, undefined, offer ? { timeout: 240_000 } : undefined)
+  return { sent: data.sent, fail: data.fail ?? 0 }
 }
 
 export async function getStats(

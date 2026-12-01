@@ -356,6 +356,16 @@ func (e *ZaloAPIError) Error() string {
 	return fmt.Sprintf("zalo api error %d: %s", e.Code, e.Message)
 }
 
+// zaloJSONAPIError preserves the JSON adapter's error text while exposing the
+// explicit Zalo rejection to callers that distinguish it from transport errors.
+type zaloJSONAPIError struct{ rejection *ZaloAPIError }
+
+func (e *zaloJSONAPIError) Error() string {
+	return fmt.Sprintf("zalo api json error %d: %s", e.rejection.Code, e.rejection.Message)
+}
+
+func (e *zaloJSONAPIError) Unwrap() error { return e.rejection }
+
 // IsZaloQuotaError reports whether err is Zalo saying the OA used up its API
 // call quota. Further calls fail the same way until the quota resets.
 func IsZaloQuotaError(err error) bool {
@@ -774,7 +784,7 @@ func (z *ZaloOAAdapter) doRequestJSON(ctx context.Context, method, apiURL string
 			// without this the actual error code (e.g. over-length text) is
 			// invisible and the failure looks like a successful send.
 			log.Printf("[zalo] JSON API %s rejected: error=%v message=%q body=%s", apiURL, errCode, msg, string(respBody))
-			return nil, fmt.Errorf("zalo api json error %v: %s", errCode, msg)
+			return nil, &zaloJSONAPIError{rejection: &ZaloAPIError{Code: int(errCode), Message: msg}}
 		}
 
 		return result, nil

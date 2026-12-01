@@ -12,6 +12,9 @@
       <v-divider />
 
       <v-card-text style="max-height: 74vh">
+        <v-alert v-if="lastOfferRunError && !loading" type="warning" variant="tonal" density="compact" class="mb-3">
+          {{ lastOfferRunError }}
+        </v-alert>
         <CampaignDashboardPanel
           :stats="stats"
           :loading="loading"
@@ -30,19 +33,21 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import CampaignDashboardPanel from './CampaignDashboardPanel.vue'
 import { useCampaignDateRange } from './useCampaignDateRange'
 import { getStats } from './campaignsApi'
-import type { CampaignStats } from './types'
+import type { Campaign, CampaignStats } from './types'
 
 const props = defineProps<{
   modelValue: boolean
-  campaign: { id: string; name: string } | null
+  campaign: Pick<Campaign, 'id' | 'name' | 'offer'> | null
 }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean] }>()
 
 const { dateFrom, dateTo, datePreset, presets, applyPreset, setFrom, setTo } = useCampaignDateRange()
+const { t, te } = useI18n()
 
 const open = ref(props.modelValue)
 watch(() => props.modelValue, (v) => { open.value = v; if (v) load() })
@@ -50,14 +55,27 @@ watch(open, (v) => emit('update:modelValue', v))
 
 const loading = ref(false)
 const stats = ref<CampaignStats | null>(null)
+let requestId = 0
+const lastOfferRunError = computed(() => {
+  if (!props.campaign?.offer || !stats.value) return ''
+  const { lastRunStatus, lastRunError } = stats.value
+  if (!lastRunError && lastRunStatus !== 'error') return ''
+  const key = lastRunError?.startsWith('offer_') ? `campaign_offer_run_${lastRunError.slice(6)}` : ''
+  return t(key && te(key) ? key : 'campaign_offer_run_failed')
+})
 
 async function load() {
-  if (!props.campaign) return
+  const campaignId = props.campaign?.id
+  if (!campaignId) return
+  const id = ++requestId
   loading.value = true
   try {
-    stats.value = await getStats(dateFrom.value, dateTo.value, props.campaign.id)
+    const data = await getStats(dateFrom.value, dateTo.value, campaignId)
+    if (id === requestId) stats.value = data
+  } catch {
+    if (id === requestId) stats.value = null
   } finally {
-    loading.value = false
+    if (id === requestId) loading.value = false
   }
 }
 

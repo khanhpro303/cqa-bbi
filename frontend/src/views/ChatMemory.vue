@@ -3,10 +3,11 @@
     <h1 class="text-h5 font-weight-bold mb-2">{{ $t('nav_chat_memory') }}</h1>
     <div class="text-grey-darken-1 mb-4">{{ $t('cm_page_desc') }}</div>
 
-    <v-tabs v-model="tab" class="mb-4" color="primary">
+    <v-tabs v-model="tab" class="mb-4" color="primary" show-arrows>
       <v-tab v-if="canCases" value="cases" data-testid="tab-cases">{{ $t('cm_tab_cases') }}</v-tab>
       <v-tab v-if="canMessages" value="profiles" data-testid="tab-profiles">{{ $t('cm_tab_profiles') }}</v-tab>
       <v-tab v-if="canMessages" value="sessions" data-testid="tab-sessions">{{ $t('cm_tab_sessions') }}</v-tab>
+      <v-tab v-if="canRecommendations" value="recommendations" data-testid="tab-recommendations">{{ $t('cm_tab_recommendations') }}</v-tab>
     </v-tabs>
 
     <!-- Complaint cases -->
@@ -92,6 +93,16 @@
       </div>
     </v-card>
 
+    <!-- Product recommendation insights dashboard -->
+    <RecommendationInsightsPanel
+      v-if="tab === 'recommendations' && canRecommendations"
+      :key="tenantId"
+      :tenant-id="tenantId"
+      :can-view-jobs="canViewJobs"
+      :can-view-agents="canViewAgents"
+      :customer-request="recommendCustomerRequest"
+    />
+
     <!-- Profile dialog -->
     <v-dialog v-model="profileDialog" max-width="900px">
       <v-card v-if="selectedProfile">
@@ -134,6 +145,13 @@
         </v-card-text>
         <v-card-actions>
           <v-btn color="error" variant="text" prepend-icon="mdi-delete" @click="confirmDelete = true">{{ $t('cm_delete_profile') }}</v-btn>
+          <v-btn
+            v-if="canRecommendations && selectedProfile.customer_code"
+            color="primary"
+            variant="tonal"
+            prepend-icon="mdi-lightbulb-on-outline"
+            @click="openCustomerRecommendations(selectedProfile)"
+          >{{ $t('cm_view_customer_recommendations') }}</v-btn>
           <v-spacer />
           <v-btn variant="outlined" @click="profileDialog = false">{{ $t('cm_close') }}</v-btn>
         </v-card-actions>
@@ -227,6 +245,7 @@ import { useAuthStore } from '../stores/auth'
 import SessionTable from '../components/chat-memory/SessionTable.vue'
 import ChannelBadge from '../components/chat-memory/ChannelBadge.vue'
 import CasesPanel from '../components/chat-memory/CasesPanel.vue'
+import RecommendationInsightsPanel from '../components/chat-memory/RecommendationInsightsPanel.vue'
 import {
   type ChatProfile, type ChatSession, type CustomerCase, type TranscriptLine, type ChatMemoryChannel,
   parseIssues, parseList, issueTypeLabelKey, severityColor, sentimentColor, profileFieldKeys,
@@ -239,14 +258,31 @@ const tenantId = computed(() => route.params.tenantId as string)
 const perPage = 20
 
 const authStore = useAuthStore()
-// Complaint cases and chat history are separate permission groups.
+// Complaint cases, chat history, and product recommendation insights have separate permissions.
 const canCases = computed(() => authStore.canView('cases'))
 const canMessages = computed(() => authStore.canView('messages'))
-const requestedTab = route.query.tab === 'sessions' ? 'sessions' : route.query.tab === 'profiles' ? 'profiles' : 'cases'
-const tab = ref<'cases' | 'profiles' | 'sessions'>(
-  requestedTab === 'cases' && !canCases.value ? 'profiles'
-    : requestedTab !== 'cases' && !canMessages.value ? 'cases'
-      : requestedTab,
+const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role || ''))
+const canRecommendations = computed(() => isAdmin.value && authStore.canView('ai_agents') && authStore.canView('orders'))
+const canViewJobs = computed(() => authStore.canView('jobs'))
+const canViewAgents = computed(() => authStore.canView('ai_agents'))
+
+type InsightTab = 'cases' | 'profiles' | 'sessions' | 'recommendations'
+function resolveTab(requested: unknown): InsightTab {
+  if (requested === 'recommendations' && canRecommendations.value) return 'recommendations'
+  if (requested === 'sessions' && canMessages.value) return 'sessions'
+  if (requested === 'profiles' && canMessages.value) return 'profiles'
+  if (requested === 'cases' && canCases.value) return 'cases'
+  if (canCases.value) return 'cases'
+  if (canMessages.value) return 'profiles'
+  if (canRecommendations.value) return 'recommendations'
+  return 'cases'
+}
+const tab = ref<InsightTab>(resolveTab(route.query.tab))
+let recommendRequestSeq = 0
+const recommendCustomerRequest = ref<{ code: string; name?: string; seq: number } | null>(
+  typeof route.query.customer === 'string' && route.query.customer.trim() && canRecommendations.value
+    ? { code: route.query.customer.trim(), seq: ++recommendRequestSeq }
+    : null,
 )
 
 const profiles = ref<ChatProfile[]>([])
@@ -434,6 +470,17 @@ function openConversation(c: CustomerCase) {
   })
 }
 
+function openCustomerRecommendations(p: ChatProfile) {
+  if (!p.customer_code || !canRecommendations.value) return
+  profileDialog.value = false
+  recommendCustomerRequest.value = {
+    code: p.customer_code,
+    name: p.customer_name || undefined,
+    seq: ++recommendRequestSeq,
+  }
+  tab.value = 'recommendations'
+}
+
 async function resummarize() {
   if (!selectedSession.value) return
   resummarizing.value = true
@@ -482,16 +529,34 @@ function formatTime(v: string) {
   return new Date(v).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
 }
 
+watch(tenantId, () => {
+  recommendCustomerRequest.value = null
+})
 watch(tab, v => {
   if (v === 'sessions' && sessions.value.length === 0) loadSessions(1)
   if (v === 'profiles' && profiles.value.length === 0) loadProfiles(1)
 })
+watch(
+  () => route.query.tab,
+  next => {
+    if (next) tab.value = resolveTab(next)
+  },
+)
+watch(
+  () => route.query.customer,
+  next => {
+    if (typeof next === 'string' && next.trim() && canRecommendations.value) {
+      recommendCustomerRequest.value = { code: next.trim(), seq: ++recommendRequestSeq }
+      tab.value = 'recommendations'
+    }
+  },
+)
 onMounted(() => {
   if (tab.value === 'sessions') loadSessions(1)
   else if (tab.value === 'profiles') loadProfiles(1)
 })
 
-defineExpose({ loadProfiles, loadSessions, profileRows, openSession, openSessionById, openConversation, openProfile, sessions, profiles, issueFilter, tab, sessionChannel, profileChannel, channelOptions })
+defineExpose({ loadProfiles, loadSessions, profileRows, openSession, openSessionById, openConversation, openProfile, openCustomerRecommendations, canRecommendations, sessions, profiles, issueFilter, tab, sessionChannel, profileChannel, channelOptions })
 </script>
 
 <style scoped>

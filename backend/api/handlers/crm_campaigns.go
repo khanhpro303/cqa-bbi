@@ -62,15 +62,16 @@ type campaignSegmentDTO struct {
 }
 
 type campaignDTO struct {
-	ID            string               `json:"id"`
-	Name          string               `json:"name"`
-	Description   string               `json:"description,omitempty"`
-	ChannelID     string               `json:"channelId"`
-	Status        string               `json:"status"`
-	Message       campaignMessageDTO   `json:"message"`
-	Segments      []campaignSegmentDTO `json:"segments"`
-	SentThisMonth int                  `json:"sentThisMonth"`
-	CreatedAt     string               `json:"createdAt"`
+	ID            string                      `json:"id"`
+	Name          string                      `json:"name"`
+	Description   string                      `json:"description,omitempty"`
+	ChannelID     string                      `json:"channelId"`
+	Status        string                      `json:"status"`
+	Offer         *models.CampaignOfferConfig `json:"offer,omitempty"`
+	Message       campaignMessageDTO          `json:"message"`
+	Segments      []campaignSegmentDTO        `json:"segments"`
+	SentThisMonth int                         `json:"sentThisMonth"`
+	CreatedAt     string                      `json:"createdAt"`
 }
 
 type campaignFormSegment struct {
@@ -96,7 +97,8 @@ type campaignFormBody struct {
 		MentionPlacement string   `json:"mentionPlacement"`
 		MentionGreeting  string   `json:"mentionGreeting"`
 	} `json:"message"`
-	Segments []campaignFormSegment `json:"segments"`
+	Segments []campaignFormSegment       `json:"segments"`
+	Offer    *models.CampaignOfferConfig `json:"offer"`
 }
 
 // ---- Handlers ----
@@ -136,6 +138,9 @@ func CreateCampaign(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "too_many_images"})
 		return
 	}
+	if !validateCampaignOfferForm(c, tenantID, &body) {
+		return
+	}
 
 	now := time.Now()
 	campaign := models.Campaign{
@@ -148,6 +153,7 @@ func CreateCampaign(c *gin.Context) {
 		MessageText:         body.Message.Text,
 		MessageLink:         body.Message.Link,
 		MessageImages:       images,
+		Offer:               body.Offer,
 		MessageReminderText: body.Message.ReminderText,
 		MentionPlacement:    normalizeMentionPlacement(body.Message.MentionPlacement),
 		MentionGreeting:     strings.TrimSpace(body.Message.MentionGreeting),
@@ -190,6 +196,13 @@ func UpdateCampaign(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "campaign_not_found"})
 		return
 	}
+	if (campaign.Offer == nil) != (body.Offer == nil) {
+		c.JSON(http.StatusConflict, gin.H{"error": "offer_campaign_type_locked"})
+		return
+	}
+	if !validateCampaignOfferForm(c, tenantID, &body) {
+		return
+	}
 
 	campaign.Name = body.Name
 	campaign.Description = body.Description
@@ -197,6 +210,7 @@ func UpdateCampaign(c *gin.Context) {
 	campaign.MessageText = body.Message.Text
 	campaign.MessageLink = body.Message.Link
 	campaign.MessageImages = images
+	campaign.Offer = body.Offer
 	campaign.MessageReminderText = body.Message.ReminderText
 	campaign.MentionPlacement = normalizeMentionPlacement(body.Message.MentionPlacement)
 	campaign.MentionGreeting = strings.TrimSpace(body.Message.MentionGreeting)
@@ -220,10 +234,19 @@ func UpdateCampaign(c *gin.Context) {
 		if e := tx.Save(&campaign).Error; e != nil {
 			return e
 		}
+		var previousSegments []models.CampaignSegment
+		if body.Offer != nil {
+			if e := tx.Where("campaign_id = ?", campaign.ID).Find(&previousSegments).Error; e != nil {
+				return e
+			}
+		}
 		if e := tx.Where("campaign_id = ?", campaign.ID).Delete(&models.CampaignSegment{}).Error; e != nil {
 			return e
 		}
 		segs := buildSegments(campaign.ID, body.Segments, tenantID)
+		if body.Offer != nil {
+			preserveConsumedOfferSchedules(segs, body.Segments, previousSegments)
+		}
 		if len(segs) > 0 {
 			if e := tx.Create(&segs).Error; e != nil {
 				return e
@@ -266,6 +289,11 @@ func DeleteCampaign(c *gin.Context) {
 		}
 		if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignRun{}).Error; e != nil {
 			return e
+		}
+		if campaign.Offer != nil {
+			if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignOfferDelivery{}).Error; e != nil {
+				return e
+			}
 		}
 		return tx.Where("id = ? AND tenant_id = ?", id, tenantID).Delete(&models.Campaign{}).Error
 	}); err != nil {
@@ -311,6 +339,10 @@ func SetCampaignStatus(c *gin.Context) {
 	// engine.prepareCampaignBroadcast (channel_inactive) — the campaign looks
 	// "active" while silently sending nothing. Block it at the source instead.
 	if req.Status == "active" {
+		if campaign.Offer != nil && campaign.Status != "active" && !canActivateCampaignOffer(campaign.Segments, time.Now()) {
+			c.JSON(http.StatusConflict, gin.H{"error": "offer_invalid_schedule"})
+			return
+		}
 		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID); err != nil {
 			switch {
 			case errors.Is(err, engine.ErrCampaignChannelNotFound):
@@ -562,6 +594,12 @@ func GetCampaignStats(c *gin.Context) {
 			"fail":      failTotal,
 			"lastRunAt": lastRun,
 		}}
+		if campaign.Offer != nil && len(runs) > 0 {
+			stats["lastRunStatus"] = runs[0].Status
+			if runs[0].ErrorMessage != "" {
+				stats["lastRunError"] = runs[0].ErrorMessage
+			}
+		}
 		c.JSON(http.StatusOK, stats)
 		return
 	}
@@ -655,6 +693,7 @@ func toCampaignDTO(c *models.Campaign, groupNames map[string]string, sentThisMon
 		Description: c.Description,
 		ChannelID:   c.ChannelID,
 		Status:      c.Status,
+		Offer:       c.Offer,
 		Message: campaignMessageDTO{
 			Text:             c.MessageText,
 			Link:             c.MessageLink,

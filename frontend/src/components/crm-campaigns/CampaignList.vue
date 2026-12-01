@@ -29,6 +29,9 @@
             <td class="py-3">
               <div class="font-weight-bold text-primary">{{ c.name }}</div>
               <div class="text-caption text-grey-darken-1">{{ c.description || '—' }}</div>
+              <div v-if="c.offer" class="text-caption text-medium-emphasis mt-1">
+                {{ $t('campaign_kind_offer') }} · {{ c.offer.sku }}
+              </div>
             </td>
             <td>
               <v-chip :color="statusColor(c.status)" size="small" variant="flat" class="font-weight-bold">
@@ -131,13 +134,18 @@
     <v-dialog v-model="sendConfirmOpen" max-width="460">
       <v-card>
         <v-card-title class="text-subtitle-1 font-weight-bold px-6 pt-5">
-          {{ $t('campaign_send_early_title') }}
+          {{ $t(sendConfirmInfo ? 'campaign_send_early_title' : 'campaign_offer_send_title') }}
         </v-card-title>
         <v-card-text class="px-6 pb-0">
-          <v-alert type="warning" variant="tonal" density="comfortable" class="mb-3">
-            {{ $t('campaign_send_early_warning', { time: sendConfirmInfo?.time ?? '', group: sendConfirmInfo?.groupName ?? '' }) }}
-          </v-alert>
-          <div class="text-body-2 text-grey-darken-1">{{ $t('campaign_send_early_note') }}</div>
+          <template v-if="sendConfirmInfo">
+            <v-alert type="warning" variant="tonal" density="comfortable" class="mb-3">
+              {{ $t('campaign_send_early_warning', { time: sendConfirmInfo.time, group: sendConfirmInfo.groupName }) }}
+            </v-alert>
+            <div class="text-body-2 text-grey-darken-1">{{ $t('campaign_send_early_note') }}</div>
+          </template>
+          <div v-if="sendConfirm?.offer" class="text-body-2 text-medium-emphasis mt-2">
+            {{ $t('campaign_offer_send_note') }}
+          </div>
         </v-card-text>
         <v-card-actions class="px-6 pb-5 pt-3 ga-2">
           <v-spacer />
@@ -154,6 +162,7 @@
 </template>
 
 <script setup lang="ts">
+import { isAxiosError } from 'axios'
 import { ref, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -168,7 +177,7 @@ import {
 import api from '../../api'
 import { useChannelStore } from '../../stores/channels'
 import { useCampaignWarningsStore } from '../../stores/campaignWarnings'
-import type { Campaign, CampaignStatus, SelectOption } from './types'
+import type { Campaign, CampaignGroupOption, CampaignStatus, SelectOption } from './types'
 
 const emit = defineEmits<{ notify: [text: string, color: string]; changed: [] }>()
 
@@ -180,14 +189,19 @@ const warningsStore = useCampaignWarningsStore()
 
 // Real reference data — GMF groups and Zalo OA channels (all of them, including
 // deactivated ones, so the user can still see/pick them and get warned).
-const groups = ref<SelectOption[]>([])
+const groups = ref<CampaignGroupOption[]>([])
 const channels = ref<SelectOption[]>([])
 const inactiveChannelIds = ref<Set<string>>(new Set())
 
 async function loadReferenceData() {
   try {
-    const { data } = await api.get<{ id: string; name: string }[]>(`/tenants/${tenantId.value}/crm/groups`)
-    groups.value = (data ?? []).map((g) => ({ id: g.id, name: g.name }))
+    const { data } = await api.get<{ id: string; name: string; channel_id?: string; zalo_group_id?: string }[]>(`/tenants/${tenantId.value}/crm/groups`)
+    groups.value = (data ?? []).map((group) => ({
+      id: group.id,
+      name: group.name,
+      channelId: group.channel_id,
+      zaloGroupId: group.zalo_group_id,
+    }))
   } catch {
     groups.value = []
   }
@@ -288,7 +302,7 @@ const sendConfirmInfo = computed(() =>
 function onSendNow(c: Campaign) {
   // Warn before sending a one-time campaign ahead of its scheduled time;
   // otherwise (recurring, or already due) send immediately as before.
-  if (earliestPendingOnce(c)) {
+  if (c.offer || earliestPendingOnce(c)) {
     sendConfirm.value = c
     return
   }
@@ -305,14 +319,25 @@ async function confirmSendNow() {
 async function doSendNow(c: Campaign) {
   busyId.value = c.id
   try {
-    const { sent } = await sendNow(c.id)
+    const { sent, fail } = await sendNow(c.id, !!c.offer)
     await load()
     emit('changed')
-    emit('notify', `Đã gửi ${sent.toLocaleString()} tin`, 'success')
-  } catch (e: any) {
+    if (c.offer && fail > 0) {
+      emit('notify', t('campaign_offer_send_partial', { sent, fail }), 'warning')
+    } else if (c.offer && sent === 0) {
+      emit('notify', t('campaign_offer_send_none'), 'warning')
+    } else {
+      emit('notify', `Đã gửi ${sent.toLocaleString()} tin`, 'success')
+    }
+  } catch (error) {
+    const e = isAxiosError<{ error?: string }>(error) ? error : undefined
     const code = e?.response?.data?.error
     if (code === 'channel_inactive' || code === 'channel_not_found') {
       emit('notify', t('campaign_send_channel_inactive'), 'error')
+    } else if (c.offer && e && (!e.response || [502, 503, 504].includes(e.response.status))) {
+      emit('notify', t('campaign_offer_send_unknown'), 'warning')
+      await load()
+      emit('changed')
     } else {
       emit('notify', 'Gửi thất bại', 'error')
     }
@@ -334,6 +359,8 @@ async function onToggle(c: Campaign, status: CampaignStatus) {
     const code = e?.response?.data?.error
     if (code === 'channel_inactive' || code === 'channel_not_found') {
       emit('notify', t('campaign_activate_channel_inactive'), 'error')
+    } else if (c.offer && code === 'offer_invalid_schedule') {
+      emit('notify', t('campaign_offer_error_invalid_schedule'), 'error')
     } else {
       emit('notify', t('campaign_status_update_failed'), 'error')
     }
