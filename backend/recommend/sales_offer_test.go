@@ -127,6 +127,45 @@ func TestSalesOfferMatchesRecentFrequentAnchorsAndClassifiesMissingHistory(t *te
 	}
 }
 
+func TestSalesOfferMatchesExactPurchaseBelowTopAnchors(t *testing.T) {
+	settings := DefaultSettings()
+	settings.UpsellRequireSameGroup = false
+	product := func(line, brand, group string, vector []float32) salesOfferLine {
+		return salesOfferLine{SalesOfferProduct: SalesOfferProduct{Line: line, Brand: brand, Groups: []string{group}}, vector: vector}
+	}
+	target := product("Target", "LS2", "3/4", []float32{1, 0})
+	lines := map[string]salesOfferLine{
+		"A": product("Fullface", "LS2", "Fullface", []float32{0, 1}),
+		"B": product("Gloves", "LS2", "Gloves", []float32{0, 1}),
+		"C": product("Accessories", "LS2", "Accessories", []float32{0, 1}),
+	}
+	purchases := []models.CustomerPurchase{
+		buy("S1", "A", 2, 5), buy("S1", "B", 3, 5), buy("S1", "C", 4, 5), buy("S1", "D", 90, 1),
+	}
+	for _, tc := range []struct {
+		name string
+		line salesOfferLine
+		want string
+	}{
+		{"exact line in same group", target, "same_product_line"},
+		{"same name in different group", product("Target", "LS2", "Fullface", []float32{1, 0}), "products_not_similar"},
+		{"similar line in same group", product("Similar", "LS2", "3/4", []float32{1, 0}), "products_not_similar"},
+		{"same name from different brand", product("Target", "EGO", "3/4", []float32{1, 0}), "products_not_similar"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lines["D"] = tc.line
+			match := matchSalesOfferCustomer(target, lines, purchases, settings, now)
+			wantEligible := tc.want == "same_product_line"
+			if match.Eligible != wantEligible || match.Reason != tc.want || match.Similarity != nil {
+				t.Fatalf("expected %s, got %+v", tc.want, match)
+			}
+			if wantEligible && (match.MatchedProduct == nil || match.MatchedProduct.Line != target.Line || match.MatchedProduct.PurchaseDays != 1) {
+				t.Fatalf("expected the exact historical purchase as evidence, got %+v", match.MatchedProduct)
+			}
+		})
+	}
+}
+
 func TestSalesOfferCutoffUsesVietnamCalendar(t *testing.T) {
 	now := time.Date(2024, 3, 30, 18, 30, 0, 0, time.UTC) // March 31 in Vietnam.
 	if got := salesOfferCutoff(now, 1).Format(time.RFC3339); got != "2024-02-29T00:00:00+07:00" {

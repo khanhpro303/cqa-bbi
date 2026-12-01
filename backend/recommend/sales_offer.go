@@ -366,7 +366,8 @@ func matchSalesOfferCustomer(target salesOfferLine, lines map[string]salesOfferL
 		return ranked[i].Key < ranked[j].Key
 	})
 	brands := make(map[string]string)
-	var compared, bestPriority int
+	targetBrand := foldText(target.Brand)
+	var sameBrandRank, bestPriority int
 	var bestSim float64
 	out.Reason = "brand_not_purchased"
 	for _, stat := range ranked {
@@ -382,11 +383,19 @@ func matchSalesOfferCustomer(target salesOfferLine, lines map[string]salesOfferL
 		if len(out.TopProducts) < salesOfferTopProducts {
 			out.TopProducts = append(out.TopProducts, insight)
 		}
-		if brand != foldText(target.Brand) || compared >= salesOfferAnchors {
+		if brand != targetBrand {
 			continue
 		}
-		compared++
+		sameBrandRank++
+		// Only exact historical matches may qualify beyond the usual anchors.
+		beyondAnchors := sameBrandRank > salesOfferAnchors
+		if beyondAnchors && line.Line != target.Line {
+			continue
+		}
 		reason, priority, similarity := salesOfferSimilarity(target, line, settings)
+		if beyondAnchors && reason != "same_product_line" {
+			continue
+		}
 		if priority > 0 && (priority > bestPriority || (priority == bestPriority && similarity > bestSim)) {
 			bestPriority, bestSim = priority, similarity
 			out.Eligible, out.Reason, out.MatchedProduct = true, reason, &insight
@@ -397,7 +406,7 @@ func matchSalesOfferCustomer(target salesOfferLine, lines map[string]salesOfferL
 			}
 		}
 	}
-	if !out.Eligible && compared > 0 {
+	if !out.Eligible && sameBrandRank > 0 {
 		out.Reason = "products_not_similar"
 	}
 	for _, brand := range brands {
