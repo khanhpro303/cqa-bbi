@@ -26,14 +26,12 @@ const (
 // isInternbotGroupStaff is isPersonalZaloGroupStaff; replaced in tests.
 var isInternbotGroupStaff = isPersonalZaloGroupStaff
 
-// internbotConversation is the PZInternbotRecent prompt filled with the
-// thread before req, or "" when there is none.
-func internbotConversation(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) string {
-	lines := internbotConversationLines(ctx, channel, req)
+// internbotConversation fills the draft prompt with the lines already read for classification.
+func internbotConversation(tenantID string, lines []string) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return engine.BuildTaskPrompt(req.TenantID, engine.PromptPZInternbotRecent, map[string]string{
+	return engine.BuildTaskPrompt(tenantID, engine.PromptPZInternbotRecent, map[string]string{
 		"doan_chat": html.EscapeString(strings.Join(lines, "\n")),
 	})
 }

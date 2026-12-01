@@ -19,13 +19,7 @@ func PersonalZaloComplaintNeedsHandover(ctx context.Context, tenantID, message s
 // PersonalZaloGroupNeedsReply uses the same editable classifier as OA.
 // Explicit calls and session keywords are handled by the personal channel.
 func PersonalZaloGroupNeedsReply(ctx context.Context, tenantID, input string) (reply, handover bool) {
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	content, err := classifyWithTaskPrompt(ctx, tenantID, engine.PromptGroupClassifier, input, false)
-	if err != nil {
-		return false, false
-	}
-	switch parseGroupIntent(content) {
+	switch ClassifyPersonalZaloGroupTurn(ctx, tenantID, input) {
 	case "HANDOVER":
 		return true, true
 	case "IN_SCOPE", "OUT_OF_SCOPE":
@@ -33,4 +27,16 @@ func PersonalZaloGroupNeedsReply(ctx context.Context, tenantID, input string) (r
 	default:
 		return false, false
 	}
+}
+
+// ClassifyPersonalZaloGroupTurn returns an empty label if the model did not
+// make a decision. An unavailable classifier is different from CASUAL.
+func ClassifyPersonalZaloGroupTurn(ctx context.Context, tenantID, input string) string {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	content, err := classifyWithTaskPrompt(ctx, tenantID, engine.PromptGroupClassifier, input, false)
+	if err != nil {
+		return ""
+	}
+	return parseGroupIntent(content)
 }

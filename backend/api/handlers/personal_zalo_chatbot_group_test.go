@@ -78,7 +78,8 @@ func TestPersonalZaloGroupAssistantRouting(t *testing.T) {
 		if current == "" {
 			current = input
 		}
-		return strings.Contains(current, "còn hàng")
+		return strings.Contains(current, "còn hàng") || (strings.Contains(current, "Dạ em nghe rồi") &&
+			strings.Contains(input, "Xác nhận giúp chị địa chỉ giao cũ nhé"))
 	}
 	prepare := func(req personalZaloChatbotRequest, addressed bool) personalZaloGroupTurn {
 		return preparePersonalZaloGroupTurn(ctx, channel, session, req, addressed, classify)
@@ -154,6 +155,26 @@ func TestPersonalZaloGroupAssistantRouting(t *testing.T) {
 	second, err := planPersonalZaloTurn(ctx, session, req, true)
 	if err != nil || !second.RunFlow || first.FlowScope == second.FlowScope {
 		t.Fatalf("assistant must keep per-sender AI sessions: %+v %v", second, err)
+	}
+
+	req.MessageID, req.Text, req.SentAt = "002", "Dạ em nghe rồi", time.Now()
+	req.RecentMessages = []personalZaloRecentMessage{{
+		MessageID: "staff-wait", SenderID: "456", SenderName: "Mia", SentAt: req.SentAt.Add(-2 * time.Minute),
+		Text: "@Khách để chị liên hệ bên giao hàng rồi báo em sau nhé",
+	}}
+	classified := len(classifierInputs)
+	if turn := prepare(req, false); turn.Inferred || len(classifierInputs) != classified+1 ||
+		!strings.Contains(classifierInputs[classified], "Nhân viên Mia: "+req.RecentMessages[0].Text) ||
+		!strings.Contains(classifierInputs[classified], "Chế độ Zalo cá nhân: Chatbot") {
+		t.Fatalf("the classifier must see the staff reply and decide whether to stay silent: %+v", turn)
+	}
+	if lines := client.LRange(ctx, logKey, 0, -1).Val(); len(lines) == 0 || !strings.HasSuffix(lines[len(lines)-1], ": "+req.Text) {
+		t.Fatalf("the acknowledgment must remain in the group history: %q", lines)
+	}
+	req.MessageID = "003"
+	req.RecentMessages[0].Text = "Xác nhận giúp chị địa chỉ giao cũ nhé"
+	if turn := prepare(req, false); !turn.Inferred || len(classifierInputs) != classified+2 {
+		t.Fatal("the same words must proceed if the classifier sees a business confirmation")
 	}
 }
 

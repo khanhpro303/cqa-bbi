@@ -40,14 +40,14 @@ func TestInternbotConversationShowsTheRealThread(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("lines:\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	prompt := internbotConversation(context.Background(), models.Channel{}, direct)
+	prompt := internbotConversation(direct.TenantID, got)
 	if !strings.Contains(prompt, "<doan_chat_gan_day>\n"+strings.Join(want, "\n")+"\n</doan_chat_gan_day>") ||
 		!strings.Contains(prompt, "câu của nhân viên là đúng") {
 		t.Fatalf("prompt:\n%s", prompt)
 	}
 	direct.RecentMessages[1].SenderName = "An & Bình"
 	direct.RecentMessages[1].Text = "Giá của mẫu <L>?"
-	prompt = internbotConversation(context.Background(), models.Channel{}, direct)
+	prompt = internbotConversation(direct.TenantID, internbotConversationLines(context.Background(), models.Channel{}, direct))
 	if !strings.Contains(prompt, "Khách An &amp; Bình: Giá của mẫu &lt;L&gt;?") {
 		t.Fatalf("prompt must escape chat text and names:\n%s", prompt)
 	}
@@ -66,7 +66,7 @@ func TestInternbotConversationShowsTheRealThread(t *testing.T) {
 
 	// No thread, no prompt.
 	direct.RecentMessages = nil
-	if internbotConversation(context.Background(), models.Channel{}, direct) != "" {
+	if internbotConversation(direct.TenantID, internbotConversationLines(context.Background(), models.Channel{}, direct)) != "" {
 		t.Fatal("prompt without a thread")
 	}
 }

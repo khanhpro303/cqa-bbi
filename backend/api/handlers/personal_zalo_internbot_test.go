@@ -34,6 +34,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	const importSecret = "test-internbot-personal-zalo-channel-secret"
 	const gatewaySecret = "test-internbot-deployment-gateway-signing-secret"
 	const base = "/api/internal/chatbot/personal-zalo"
+	t.Setenv("JWT_SECRET", gatewaySecret)
+	t.Setenv("ENCRYPTION_KEY", key)
+	t.Setenv("DB_PASSWORD", "fixture")
 	credentials, err := pkg.Encrypt([]byte(`{"import_secret":"`+importSecret+`"}`), key)
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +74,41 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 
 	roster := `[{"id":"777","name":"Giám thị"}]`
 	staff := false
+	var classifierCalls atomic.Int32
+	const staffWait = "Để chị liên hệ bên giao hàng rồi báo em sau nhé"
+	const staffQuestion = "Em xác nhận gửi về địa chỉ cũ giúp chị nhé"
+	classifier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		classifierCalls.Add(1)
+		var requestBody struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&requestBody); err != nil || len(requestBody.Messages) != 2 {
+			t.Error("invalid classifier request")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if !strings.Contains(requestBody.Messages[0].Content, "Xác định tin mới đang đáp lại ai") {
+			t.Error("the classifier prompt did not include the contextual decision rule")
+		}
+		input := requestBody.Messages[1].Content
+		if !strings.HasPrefix(input, "Chế độ Zalo cá nhân: Internbot\n") {
+			t.Errorf("invalid classifier mode: %q", input)
+		}
+		label := "IN_SCOPE"
+		if strings.Contains(input, "Dạ em nghe rồi") && !strings.Contains(input, "Nhân viên Mia: "+staffQuestion) {
+			label = "CASUAL"
+		}
+		if strings.Contains(input, staffWait) && !strings.Contains(input, "Nhân viên Mia: "+staffWait) {
+			t.Errorf("classifier did not see the preceding staff line: %q", input)
+		}
+		if strings.Contains(input, "Dạ em hiểu ý chị rồi") {
+			label = "UNRECOGNIZED"
+		}
+		_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, fmt.Sprintf(`{"label":%q}`, label))
+	}))
+	t.Cleanup(classifier.Close)
 	var changedDuringAI, changeOnNextCall atomic.Bool
 	if err := database.Callback().Query().After("gorm:query").Register("test:internbot", func(q *gorm.DB) {
 		switch row := q.Statement.Dest.(type) {
@@ -104,6 +142,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				{SettingKey: "ai_engine_system_prompt", ValuePlain: "Hướng dẫn tiếng Việt của tenant"},
 				{SettingKey: "ai_engine_langflow_public_flow_id", ValuePlain: "tenant-public"},
 				{SettingKey: "ai_engine_langflow_token", ValuePlain: "tenant-flow-key"},
+				{SettingKey: "ai_provider", ValuePlain: "openrouter"},
+				{SettingKey: "ai_base_url", ValuePlain: classifier.URL},
+				{SettingKey: "ai_api_key_openrouter", ValuePlain: "fixture"},
 			}
 		case *models.ZaloWhitelist:
 			if !staff {
@@ -151,7 +192,15 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" || r.Header.Get("X-LANGFLOW-GLOBAL-VAR-ERP_PERMISSION_TOKEN") != "" {
 			t.Error("unverified customer did not get a knowledge-only credential")
 		}
-		_, _ = fmt.Fprint(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":"Đây là phản hồi thử."}}}]}]}`)
+		reply := "Đây là phản hồi thử."
+		switch requestBody.Input {
+		case "Dạ em hiểu ý chị rồi":
+			if !strings.Contains(prompt, personalZaloInternbotQuietMarker) || !strings.Contains(prompt, "Nhân viên Mia: "+staffWait) {
+				t.Error("the draft model did not receive the fallback decision rule and context")
+			}
+			reply = personalZaloInternbotQuietMarker
+		}
+		_, _ = fmt.Fprintf(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, reply)
 	}))
 	t.Cleanup(flow.Close)
 	router := gin.New()
@@ -234,13 +283,47 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		t.Fatalf("group handover simulation missing from supervisor: %q", groupDraft.Text)
 	}
 	checkDelivery(group, groupDraft, "777", personalZaloIdentityDigest(groupDraft.Text), http.StatusOK)
+	acknowledgment := group
+	acknowledgment.Text, acknowledgment.MessageID = "Dạ em nghe rồi", "group-ack"
+	classified, generated := classifierCalls.Load(), flowCalls.Load()
+	post("", acknowledgment, "", http.StatusNoContent)
+	acknowledgment.RecentMessages = []personalZaloRecentMessage{{
+		MessageID: "staff-wait", SenderID: "123", SenderName: "Mia", FromAccount: true,
+		SentAt: now.Add(-2 * time.Minute), Text: staffWait,
+	}}
+	post("", acknowledgment, "", http.StatusNoContent)
+	if classifierCalls.Load() != classified+2 || flowCalls.Load() != generated {
+		t.Fatal("the model must classify both acknowledgments without running draft generation")
+	}
 	wantFlowCalls := int32(2)
 	if redisAddr != "" {
+		confirmation := acknowledgment
+		confirmation.MessageID = "group-confirmation"
+		confirmation.RecentMessages = []personalZaloRecentMessage{{
+			MessageID: "staff-question", SenderID: "123", SenderName: "Mia", FromAccount: true,
+			SentAt: now.Add(-time.Minute), Text: staffQuestion,
+		}}
+		draft := decode(post("", confirmation, "", http.StatusOK))
+		if !strings.Contains(draft.Text, "Đây là phản hồi thử.") || flowInput.Load() != confirmation.Text {
+			t.Fatalf("an acknowledgment answering a request for confirmation should reach Langflow: %q", draft.Text)
+		}
+		fallback := acknowledgment
+		fallback.MessageID, fallback.Text = "group-fallback", "Dạ em hiểu ý chị rồi"
+		post("", fallback, "", http.StatusNoContent)
+
+		called := acknowledgment
+		called.MessageID, called.BotMentioned = "group-bot-mentioned", true
+		classified := classifierCalls.Load()
+		post("", called, "", http.StatusOK)
+		if classifierCalls.Load() != classified {
+			t.Fatal("a native bot mention must bypass group classification")
+		}
+
 		groupQuestion := group
 		groupQuestion.SchemaVersion = personalZaloInternbotProtocol
 		groupQuestion.InternbotText = `[tag Zalo: "@Bbi Hậu"] hàng kí gửi gì e nhỉ`
 		groupQuestion.Text, groupQuestion.MessageID = "@Bbi Hậu hàng kí gửi gì e nhỉ", "group-2"
-		draft := decode(post("", groupQuestion, "", http.StatusOK))
+		draft = decode(post("", groupQuestion, "", http.StatusOK))
 		if input := flowInput.Load(); input != groupQuestion.InternbotText {
 			t.Fatalf("Langflow got %q, want the question with its annotated Zalo tag", input)
 		}
@@ -253,7 +336,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		groupQuestion.SchemaVersion = "personal-zalo-chatbot-v2"
 		groupQuestion.InternbotText = ""
 		checkDelivery(groupQuestion, draft, "777", personalZaloIdentityDigest(draft.Text), http.StatusOK)
-		wantFlowCalls++
+		wantFlowCalls += 4
 	}
 	supervisor := group
 	supervisor.ThreadID = "777"
