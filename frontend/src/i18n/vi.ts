@@ -1187,6 +1187,7 @@ export default {
   cm_kind_personal_zalo: "Zalo cá nhân",
   cm_kind_internbot: "Internbot",
   cm_search_profiles: "Tìm theo tên, mã KH hoặc Zalo ID",
+  cm_search_sessions: "Tìm phiên theo tên nhóm, mã KH hoặc Zalo ID",
   cm_subject_type: "Loại chat",
   cm_direct_chat: "Chat 1-1",
   cm_group_chat: "Nhóm Zalo",

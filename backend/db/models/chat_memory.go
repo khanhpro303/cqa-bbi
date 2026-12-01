@@ -20,6 +20,8 @@ type ChatSession struct {
 	ZaloGroupID  string `gorm:"type:varchar(255)" json:"zalo_group_id"`
 	CustomerName string `gorm:"type:varchar(255)" json:"customer_name"`
 	CustomerCode string `gorm:"type:varchar(50);index:idx_chatsess_tenant_code,priority:2" json:"customer_code"`
+	// CustomerCodes snapshots the linked codes for a shared Internbot group.
+	CustomerCodes []string `gorm:"type:json;serializer:json" json:"customer_codes,omitempty"`
 	// AgentType is "public" (customer bot) or "private" (staff bot).
 	AgentType string `gorm:"type:varchar(20)" json:"agent_type"`
 	// Source is "" for a Zalo OA session recorded live by the worker, or
@@ -65,13 +67,14 @@ const (
 // ChatCustomerProfile is the running profile of one chat subject (a Zalo user
 // or a GMF group), updated after each summarized session.
 type ChatCustomerProfile struct {
-	ID           string `gorm:"type:char(36);primaryKey" json:"id"`
-	TenantID     string `gorm:"type:char(36);not null;uniqueIndex:uq_chatprofile_subject,priority:1;index:idx_chatprofile_tenant_code,priority:1" json:"tenant_id"`
-	ChannelID    string `gorm:"type:char(36);not null;uniqueIndex:uq_chatprofile_subject,priority:2" json:"channel_id"`
-	SubjectType  string `gorm:"type:varchar(10);not null;uniqueIndex:uq_chatprofile_subject,priority:3" json:"subject_type"`
-	SubjectID    string `gorm:"type:varchar(255);not null;uniqueIndex:uq_chatprofile_subject,priority:4" json:"subject_id"`
-	CustomerName string `gorm:"type:varchar(255)" json:"customer_name"`
-	CustomerCode string `gorm:"type:varchar(50);index:idx_chatprofile_tenant_code,priority:2" json:"customer_code"`
+	ID            string   `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID      string   `gorm:"type:char(36);not null;uniqueIndex:uq_chatprofile_subject,priority:1;index:idx_chatprofile_tenant_code,priority:1" json:"tenant_id"`
+	ChannelID     string   `gorm:"type:char(36);not null;uniqueIndex:uq_chatprofile_subject,priority:2" json:"channel_id"`
+	SubjectType   string   `gorm:"type:varchar(10);not null;uniqueIndex:uq_chatprofile_subject,priority:3" json:"subject_type"`
+	SubjectID     string   `gorm:"type:varchar(255);not null;uniqueIndex:uq_chatprofile_subject,priority:4" json:"subject_id"`
+	CustomerName  string   `gorm:"type:varchar(255)" json:"customer_name"`
+	CustomerCode  string   `gorm:"type:varchar(50);index:idx_chatprofile_tenant_code,priority:2" json:"customer_code"`
+	CustomerCodes []string `gorm:"type:json;serializer:json" json:"customer_codes,omitempty"`
 	// Profile is the structured JSON profile (traits with evidence).
 	Profile string `gorm:"type:json" json:"profile"`
 	// Card is the short text (<= 500 chars) that may be given to the chatbot.

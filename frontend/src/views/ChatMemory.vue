@@ -52,7 +52,7 @@
           <tr v-for="p in profiles" :key="p.id" class="cursor-pointer" @click="openProfile(p)">
             <td>
               <div class="font-weight-medium">{{ p.customer_name || p.subject_id }}</div>
-              <div v-if="p.customer_code" class="text-caption text-medium-emphasis">{{ p.customer_code }}</div>
+            <div v-if="customerCodes(p).length" class="text-caption text-medium-emphasis code-list">{{ customerCodes(p).join(', ') }}</div>
             </td>
             <td>{{ p.subject_type === 'group' ? $t('cm_group_chat') : $t('cm_direct_chat') }}</td>
             <td><ChannelBadge :kind="p.channel_kind" :name="p.channel_name" /></td>
@@ -74,16 +74,28 @@
     <!-- Sessions -->
     <v-card v-if="tab === 'sessions'" class="pa-4">
       <v-row dense class="mb-2">
-        <v-col cols="12" md="3">
+        <v-col cols="12" md="4">
+          <v-text-field
+            v-model="sessionQuery"
+            :label="$t('cm_search_sessions')"
+            prepend-inner-icon="mdi-magnify"
+            density="compact"
+            clearable
+            hide-details
+            data-testid="session-search"
+            @update:model-value="debouncedSessions"
+          />
+        </v-col>
+        <v-col cols="12" md="2">
           <v-select v-model="issueFilter" :items="issueOptions" :label="$t('cm_issue_filter')" density="compact" hide-details data-testid="issue-filter" @update:model-value="loadSessions(1)" />
         </v-col>
-        <v-col cols="12" md="3">
+        <v-col cols="12" md="2">
           <v-select v-model="statusFilter" :items="statusOptions" :label="$t('cm_status')" density="compact" hide-details @update:model-value="loadSessions(1)" />
         </v-col>
-        <v-col cols="12" md="3">
+        <v-col cols="12" md="2">
           <v-select v-model="sessionChannel" :items="channelOptions" :label="$t('cm_channel')" density="compact" hide-details data-testid="session-channel-filter" @update:model-value="loadSessions(1)" />
         </v-col>
-        <v-col cols="12" md="3" class="d-flex align-center">
+        <v-col cols="12" md="2" class="d-flex align-center">
           <v-switch v-model="alertedOnly" :label="$t('cm_alerted_only')" density="compact" color="primary" hide-details @update:model-value="loadSessions(1)" />
         </v-col>
       </v-row>
@@ -115,7 +127,7 @@
         <v-card-text>
           <div class="text-caption text-medium-emphasis mb-3">
             {{ selectedProfile.subject_type === 'group' ? $t('cm_group_chat') : $t('cm_direct_chat') }}
-            <span v-if="selectedProfile.customer_code"> · {{ selectedProfile.customer_code }}</span>
+            <span v-if="customerCodes(selectedProfile).length"> · {{ customerCodes(selectedProfile).join(', ') }}</span>
             · {{ $t('cm_sessions_count') }}: {{ selectedProfile.sessions_count }}
           </div>
           <div class="text-subtitle-2 mb-1">{{ $t('cm_card') }}</div>
@@ -183,6 +195,7 @@
           <div class="text-caption text-medium-emphasis mb-3">
             {{ formatDateTime(selectedSession.started_at) }} – {{ formatDateTime(selectedSession.last_activity_at) }}
             · {{ statusLabel(selectedSession.status) }}
+            <span v-if="customerCodes(selectedSession).length"> · {{ customerCodes(selectedSession).join(', ') }}</span>
             <span v-if="selectedSession.alerted_at"> · {{ $t('cm_alerted_at') }} {{ formatDateTime(selectedSession.alerted_at) }}</span>
           </div>
           <template v-if="selectedSession.summary">
@@ -237,7 +250,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -248,7 +261,7 @@ import CasesPanel from '../components/chat-memory/CasesPanel.vue'
 import RecommendationInsightsPanel from '../components/chat-memory/RecommendationInsightsPanel.vue'
 import {
   type ChatProfile, type ChatSession, type CustomerCase, type TranscriptLine, type ChatMemoryChannel,
-  parseIssues, parseList, issueTypeLabelKey, severityColor, sentimentColor, profileFieldKeys,
+  customerCodes, parseIssues, parseList, issueTypeLabelKey, severityColor, sentimentColor, profileFieldKeys,
 } from '../components/chat-memory/labels'
 
 const route = useRoute()
@@ -296,6 +309,7 @@ const loadingProfiles = ref(false)
 const sessions = ref<ChatSession[]>([])
 const sessionTotal = ref(0)
 const sessionPage = ref(1)
+const sessionQuery = ref('')
 const issueFilter = ref(route.query.issues === 'high' ? 'high' : '')
 const statusFilter = ref('')
 const alertedOnly = ref(false)
@@ -377,6 +391,12 @@ function debouncedProfiles() {
 }
 
 let sessionRequest = 0
+let sessionTimer: ReturnType<typeof setTimeout> | undefined
+function debouncedSessions() {
+  clearTimeout(sessionTimer)
+  sessionTimer = setTimeout(() => loadSessions(1), 300)
+}
+
 async function loadSessions(page = sessionPage.value) {
   const request = ++sessionRequest
   sessionPage.value = page
@@ -385,6 +405,7 @@ async function loadSessions(page = sessionPage.value) {
     const { data } = await api.get(`/tenants/${tenantId.value}/chat-memory/sessions`, {
       params: {
         page, per_page: perPage,
+        q: sessionQuery.value || undefined,
         issues: issueFilter.value || undefined,
         status: statusFilter.value || undefined,
         alerted: alertedOnly.value ? 'true' : undefined,
@@ -530,6 +551,7 @@ function formatTime(v: string) {
 }
 
 watch(tenantId, () => {
+  clearTimeout(sessionTimer)
   recommendCustomerRequest.value = null
 })
 watch(tab, v => {
@@ -555,11 +577,18 @@ onMounted(() => {
   if (tab.value === 'sessions') loadSessions(1)
   else if (tab.value === 'profiles') loadProfiles(1)
 })
+onUnmounted(() => clearTimeout(sessionTimer))
 
-defineExpose({ loadProfiles, loadSessions, profileRows, openSession, openSessionById, openConversation, openProfile, openCustomerRecommendations, canRecommendations, sessions, profiles, issueFilter, tab, sessionChannel, profileChannel, channelOptions })
+defineExpose({ loadProfiles, loadSessions, profileRows, openSession, openSessionById, openConversation, openProfile, openCustomerRecommendations, canRecommendations, sessions, profiles, issueFilter, tab, sessionQuery, sessionChannel, profileChannel, channelOptions })
 </script>
 
 <style scoped>
+.code-list {
+  max-width: 260px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .card-cell {
   max-width: 420px;
   white-space: nowrap;

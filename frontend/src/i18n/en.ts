@@ -1187,6 +1187,7 @@ export default {
   cm_kind_personal_zalo: "Personal Zalo",
   cm_kind_internbot: "Internbot",
   cm_search_profiles: "Search by name, customer code or Zalo ID",
+  cm_search_sessions: "Search sessions by group name, customer code or Zalo ID",
   cm_subject_type: "Chat type",
   cm_direct_chat: "1:1 chat",
   cm_group_chat: "Zalo group",

@@ -16,7 +16,9 @@
         <td class="text-no-wrap">{{ formatDateTime(s.last_activity_at) }}</td>
         <td v-if="!compact">
           <div class="font-weight-medium">{{ s.customer_name || s.subject_id }}</div>
-          <div v-if="s.customer_code" class="text-caption text-medium-emphasis">{{ s.customer_code }}</div>
+          <div v-if="customerCodes(s).length" class="text-caption text-medium-emphasis code-list">
+            {{ customerCodes(s).join(', ') }}
+          </div>
         </td>
         <td v-if="!compact"><ChannelBadge :kind="s.channel_kind" :name="s.channel_name" /></td>
         <td class="summary-cell">{{ s.summary || '—' }}</td>
@@ -41,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-import { type ChatSession, parseIssues, highestSeverity, severityColor } from './labels'
+import { type ChatSession, customerCodes, parseIssues, highestSeverity, severityColor } from './labels'
 import ChannelBadge from './ChannelBadge.vue'
 
 defineProps<{ sessions: ChatSession[]; loading?: boolean; compact?: boolean }>()
@@ -61,4 +63,10 @@ function formatDateTime(v?: string | null) {
   text-overflow: ellipsis;
 }
 .cursor-pointer { cursor: pointer; }
+.code-list {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 </style>
