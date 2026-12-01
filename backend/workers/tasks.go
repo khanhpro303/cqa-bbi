@@ -77,6 +77,7 @@ func isDisambiguationReply(text string) bool {
 
 const (
 	TypeZaloWebhook    = "zalo:webhook"
+	typeZaloTurnFlush  = "zalo:turn-flush"
 	TypeSessionTimeout = "session:timeout"
 )
 
@@ -118,6 +119,11 @@ type ZaloWebhookPayload struct {
 	// SignatureVerified: the webhook handler checked Zalo's signature on
 	// this event. Always overwritten by the handler, never read from Zalo.
 	SignatureVerified bool `json:"cqa_signature_verified,omitempty"`
+	// CollectedTurn is set only by the internal turn collector. The public
+	// task constructor clears it so webhook JSON can never bypass collection.
+	CollectedTurn      bool     `json:"cqa_collected_turn,omitempty"`
+	CollectedMsgIDs    []string `json:"cqa_collected_msg_ids,omitempty"`
+	CollectedSessionID string   `json:"cqa_collected_session_id,omitempty"`
 }
 
 // complaintTurnID is the turn id for a Zalo message, stable across retries
@@ -137,6 +143,9 @@ func complaintTurnID(channelID string, p ZaloWebhookPayload) string {
 
 // NewZaloWebhookTask creates a new task for processing a Zalo webhook
 func NewZaloWebhookTask(payload ZaloWebhookPayload) (*asynq.Task, error) {
+	payload.CollectedTurn = false
+	payload.CollectedMsgIDs = nil
+	payload.CollectedSessionID = ""
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -896,6 +905,13 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return fmt.Errorf("read current Zalo session: %w", err)
 			}
 		}
+		// A delayed collected turn belongs to the exact session in which its
+		// source bubbles arrived. Never reopen a closed session or carry it into
+		// a newer session after an explicit end/timeout.
+		if payload.CollectedTurn && payload.CollectedSessionID != activeSessionID {
+			log.Printf("[zalo-turn] dropping collected turn for stale session %s (current %s)", payload.CollectedSessionID, activeSessionID)
+			return nil
+		}
 
 		sessionTTL := time.Duration(meta.SessionTimeout)*time.Minute + time.Minute
 		if activeSessionID == "" {
@@ -1024,7 +1040,11 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		memTurn := chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
 			payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, customerCode,
 			isWhitelisted && matchedGroup.ZaloGroupID == "")
-		ctx = startChatMemoryTurn(ctx, memTurn, payload, userText, memSenderName, imageAttachments(images)...)
+		if payload.CollectedTurn {
+			ctx = chatmemory.WithTurn(ctx, memTurn)
+		} else {
+			ctx = startChatMemoryTurn(ctx, memTurn, payload, userText, memSenderName, imageAttachments(images)...)
+		}
 
 		// Has session. Check for end word.
 		if matchesSessionKeyword(userText, meta.SessionEndKeyword) {
@@ -1080,7 +1100,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Legacy raw history in Astra, read by the flow's history retriever.
 		// Off by default: the flow's own history store already writes each
 		// turn, and chat memory keeps the full transcript in MySQL.
-		if cfg.AstraRawChatHistoryWrite {
+		if cfg.AstraRawChatHistoryWrite && !payload.CollectedTurn {
 			go func() {
 				err := engine.SaveChatMessage(context.Background(), meta.AstraDBAPIEndpoint, meta.AstraDBToken, meta.AstraDBKeyspace, meta.AstraDBCollection, engine.ChatMessage{
 					ZaloUserID: payload.Sender.ID,
@@ -1103,6 +1123,20 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				engine.ResetCasualStreak(ctx, workKey)
 			}
 			return err
+		}
+
+		// Ordinary text often arrives as several consecutive bubbles. Persist
+		// each real bubble above, but delay AI processing until the sender has
+		// paused. Interactive replies and explicit bot calls remain immediate.
+		if !payload.CollectedTurn && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
+			!matchesSessionKeyword(userText, meta.SessionKeyword) && !zaloTurnHasInteractiveState(ctx, workKey, userText) {
+			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID)
+			if err != nil {
+				return fmt.Errorf("collect Zalo OA turn: %w", err)
+			}
+			if collected {
+				return nil
+			}
 		}
 
 		// Specialist agents: when the tenant has turned them on, the channel's
@@ -1321,9 +1355,15 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				alert.CustomerName = customerRec.Name
 				alert.CustomerCode = customerCode
 			}
+			handoverHistory := intentClassifierInput(history(), userText)
+			if matchedGroup.ZaloGroupID != "" {
+				handoverHistory = renderGroupLines(recentGroupLines(ctx, sessionKey))
+			}
+			handoverContext := engine.DescribeZaloHandover(ctx, matchedChannel.TenantID, userText, handoverHistory)
+			alert.StaffAction = handoverContext.StaffAction
 			handoverMsg := handoverNoStaffMessage
 			if engine.NotifyHandover(ctx, adapter, alert) {
-				handoverMsg = handoverStaffNotifiedMessage
+				handoverMsg = handoverContext.ConfirmedReply(handoverStaffNotifiedMessage)
 			}
 			var sendErr error
 			if matchedGroup.ZaloGroupID != "" {

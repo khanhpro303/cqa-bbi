@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -50,9 +51,18 @@ type personalZaloChatbotRequest struct {
 	DeliveryToken     string    `json:"delivery_token,omitempty" binding:"omitempty,max=4096"`
 	DeliveryPart      string    `json:"delivery_part,omitempty" binding:"omitempty,oneof=text image"`
 	DeliveryDigest    string    `json:"delivery_digest,omitempty" binding:"omitempty,len=64,hexadecimal"`
-	// RecentMessages is the thread before this message, oldest first, as the
-	// gateway stored it (staff replies from the account included).
+	// RecentMessages contains the group history or direct chat, oldest first.
+	// A collected turn can include replies sent while Internbot was waiting.
 	RecentMessages []personalZaloRecentMessage `json:"recent_messages,omitempty" binding:"omitempty,max=30,dive"`
+
+	SupportsInternbotCollection bool                        `json:"supports_internbot_collection,omitempty"`
+	SupportsTurnCollection      bool                        `json:"supports_turn_collection,omitempty"`
+	TurnCollectionMode          string                      `json:"turn_collection_mode,omitempty" binding:"omitempty,oneof=chatbot internbot"`
+	TurnMessages                []personalZaloRecentMessage `json:"turn_messages,omitempty" binding:"omitempty,max=15,dive"`
+	// InternbotTurnMessages is one customer's collected speaking turn, oldest
+	// first and including the request's anchor message as the final entry. Only
+	// the Internbot protocol accepts it.
+	InternbotTurnMessages []personalZaloRecentMessage `json:"internbot_turn_messages,omitempty" binding:"omitempty,max=15,dive"`
 }
 
 type personalZaloRecentMessage struct {
@@ -88,7 +98,6 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		req.Text = strings.TrimSpace(req.Text)
-		age := time.Since(req.SentAt)
 		preflight := req.DeliveryToken != "" || req.DeliveryPart != "" || req.DeliveryDigest != ""
 		internbotOnly := req.SchemaVersion == personalZaloInternbotProtocol
 		if internbotOnly {
@@ -101,13 +110,24 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 				req.SchemaVersion = "personal-zalo-chatbot-v2"
 			}
 		}
-		if (req.Text == "" && !req.BotMentioned) || personalZaloTextBoundary(req.Text, personalZaloTextLimit) != len(req.Text) ||
-			!personalZaloUIDPattern.MatchString(req.AccountExternalID) || !normalizePersonalZaloChatbotRequest(&req) ||
+		validText := (req.Text != "" || req.BotMentioned) && personalZaloTextBoundary(req.Text, personalZaloTextLimit) == len(req.Text)
+		validRequest := normalizePersonalZaloChatbotRequest(&req)
+		if len(req.TurnMessages) > 0 {
+			req.InternbotTurnMessages = req.TurnMessages
+		}
+		validInternbotTurn := normalizePersonalZaloInternbotTurn(&req, internbotOnly)
+		maxAge := 2 * time.Minute
+		if len(req.InternbotTurnMessages) > 0 {
+			maxAge = 8 * time.Minute
+		}
+		age := time.Since(req.SentAt)
+		if !validText || !validRequest || !validInternbotTurn ||
+			!personalZaloUIDPattern.MatchString(req.AccountExternalID) ||
 			((req.BotMentioned || req.GroupWakeText != nil) && req.ThreadType != personalZaloThreadGroup) ||
 			(req.GroupWakeText != nil && personalZaloTextBoundary(*req.GroupWakeText, personalZaloTextLimit) != len(*req.GroupWakeText)) ||
 			(req.ThreadType == personalZaloThreadUser && req.SchemaVersion != personalZaloDirectProtocol) ||
 			(preflight && (req.ThreadType != personalZaloThreadUser || req.DeliveryToken == "" || req.DeliveryPart == "" || req.DeliveryDigest == "")) ||
-			(!preflight && req.DeliveryReceipt == "" && (age > 2*time.Minute || age < -30*time.Second)) ||
+			(!preflight && req.DeliveryReceipt == "" && (age > maxAge || age < -30*time.Second)) ||
 			(req.DeliveryReceipt != "" && req.ThreadType != personalZaloThreadGroup) {
 			c.Status(http.StatusNoContent)
 			return
@@ -123,6 +143,10 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 				c.Status(http.StatusNoContent)
 				return
 			}
+		}
+		if req.TurnCollectionMode == "internbot" {
+			c.Status(http.StatusNoContent)
+			return
 		}
 		channel, enabled, err := personalZaloChatbotChannel(ctx, req)
 		if err != nil {
@@ -204,6 +228,15 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 		if agentPlan.Mode == agents.ModeSilent {
 			log.Printf("[agents] personal Zalo channel %s: no agent serves this sender here; staying silent (%s)", req.ChannelID, agentPlan.LogFields())
 			c.Status(http.StatusNoContent)
+			return
+		}
+		if req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !conversationturn.HumanRequested(req.Text) &&
+			personalZaloCanCollectTurn(ctx, sessionConfig, req) {
+			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
+				"mode": "chatbot", "idle_ms": conversationturn.Wait(req.Text, personalZaloTurnContinues(req)).Milliseconds(),
+				"max_wait_ms":        conversationturn.MaxWait.Milliseconds(),
+				"immediate_keywords": strings.Split(sessionConfig.SessionKeyword+";"+sessionConfig.SessionEndKeyword, ";"),
+			}})
 			return
 		}
 		// AI calls of this turn (coordinator, group classifier, the flow
@@ -425,6 +458,39 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 		}
 		c.JSON(http.StatusOK, response)
 	}
+}
+
+func personalZaloCanCollectTurn(ctx context.Context, session personalZaloSessionConfig, req personalZaloChatbotRequest) bool {
+	if _, verify := personalZaloVerificationCommand(req.Text); verify {
+		return false
+	}
+	if _, numeric, _ := engine.ResolveNumericSelection(req.Text, nil); numeric {
+		return false
+	}
+	if personalZaloMatchesKeyword(req.Text, session.SessionKeyword) || personalZaloMatchesKeyword(req.Text, session.SessionEndKeyword) {
+		return false
+	}
+	if db.RedisClient == nil {
+		return true
+	}
+	groupID := ""
+	if req.ThreadType == personalZaloThreadGroup {
+		groupID = req.ThreadID
+	}
+	workKey := engine.BuildSessionKey(req.ChannelID, req.SenderID, groupID)
+	keys := []string{
+		workKey + engine.PendingOptionsSuffix,
+		workKey + engine.AwaitingVariantLineSuffix,
+		workKey + engine.AwaitingFollowupSuffix,
+		workKey + engine.AwaitingOrderCustomerSuffix,
+		workKey + engine.AwaitingDebtCustomerSuffix,
+	}
+	active, err := db.RedisClient.Get(ctx, personalZaloSessionKey(req)).Result()
+	if err == nil && active != "" {
+		keys = append(keys, personalZaloSessionFlowScope(req, active)+personalZaloStockMenuSuffix)
+	}
+	pending, err := db.RedisClient.Exists(ctx, keys...).Result()
+	return err == nil && pending == 0
 }
 
 type personalZaloKnowledgeImage struct {

@@ -41,6 +41,7 @@ export interface PersonalZaloInternbotReply {
 export type PersonalZaloChatbotResult =
   | { outcome: 'reply'; reply: PersonalZaloChatbotReply }
   | { outcome: 'internbot_reply'; reply: PersonalZaloInternbotReply }
+  | { outcome: 'conversation_defer'; mode: 'chatbot' | 'internbot'; idleMs: number; maxWaitMs: number; immediateKeywords?: string[] }
   | { outcome: 'no_reply' }
   | { outcome: 'retryable'; error: string }
   | { outcome: 'unknown'; error: string };
@@ -134,6 +135,9 @@ export function buildChatbotRequest(
   now = Date.now(),
   deliveryRequest?: DeliveryRequest,
   internbotOnly = false,
+  internbotTurnMessages: IncomingGatewayMessage[] = [],
+  trustedQueued = false,
+  collectionMode?: 'chatbot' | 'internbot',
 ): {
   url: string;
   requestId: string;
@@ -144,7 +148,10 @@ export function buildChatbotRequest(
 } | null {
   // A receipt follows a turn that already passed the freshness check. Keep
   // signing it at the current time while retaining the original sent_at.
-  const eligibilityNow = deliveryRequest ? message.timestamp : now;
+  const grouped = internbotTurnMessages.length > 0;
+  if (grouped !== trustedQueued || (grouped && (!collectionMode || deliveryRequest ||
+      now - message.timestamp > internbotCollectedMaxAgeMs))) return null;
+  const eligibilityNow = deliveryRequest || trustedQueued ? message.timestamp : now;
   if (!isChatbotEligibleMessage(message, eligibilityNow)) return null;
   const url = chatbotEndpoint(deployment.baseUrl);
   const accountExternalId = account.accountExternalId || account.zaloUid || '';
@@ -177,16 +184,28 @@ export function buildChatbotRequest(
   };
   if (!deliveryRequest) {
     payload.supports_internbot = true;
+    payload.supports_turn_collection = true;
+    if (message.threadType === 'group') payload.supports_internbot_collection = true;
     if (draftText) payload.internbot_text = draftText;
     const senderName = chatbotDisplayName(message.senderName);
     const sourceName = message.threadType === 'group' ? chatbotDisplayName(message.groupName) : senderName;
     if (senderName) payload.sender_name = senderName;
     if (sourceName) payload.source_name = sourceName;
     if (message.threadType === 'user') payload.multiple_images = true;
-    const recent = recentThreadMessages(account, message);
+    if (grouped) {
+      payload.turn_collection_mode = collectionMode;
+      payload.turn_messages = internbotTurnMessages.map((member) =>
+        internbotTurnMessage(member, member.msgId === message.msgId ? text.trim() : member.content.trim()));
+      payload.internbot_turn_messages = internbotTurnMessages.map((member) =>
+        internbotTurnMessage(member, member.msgId === message.msgId ? text.trim() : member.content.trim()));
+    }
+    const memberIDs = new Set(internbotTurnMessages.map((member) => member.msgId));
+    const recent = recentThreadMessages(account, message, memberIDs, grouped ? now : message.timestamp);
     if (recent.length) payload.recent_messages = recent;
   }
-  if (botMentioned) payload.bot_mentioned = true;
+  if (botMentioned || (grouped && internbotTurnMessages.some((member) => groupMentionTurn(member, accountExternalId).botMentioned))) {
+    payload.bot_mentioned = true;
+  }
   if (wakeText !== undefined) payload.group_wake_text = wakeText;
   if (deliveryRequest?.kind === 'group_receipt') payload.delivery_receipt = deliveryRequest.receipt;
   if (deliveryRequest?.kind === 'direct_authorization' || deliveryRequest?.kind === 'internbot_authorization') {
@@ -195,7 +214,19 @@ export function buildChatbotRequest(
     payload.delivery_digest = deliveryRequest.digest;
   }
   if (deliveryRequest?.kind === 'internbot_authorization') payload.supervisor_group_id = deliveryRequest.groupId;
-  const body = JSON.stringify(payload);
+  let body = JSON.stringify(payload);
+  // The signed endpoint caps requests at 32 KiB. Keep the collected messages
+  // intact and trim the oldest optional context first if escaped text is large.
+  if (grouped && Buffer.byteLength(body) > 32 * 1024) {
+    delete payload.internbot_text;
+    const recent = payload.recent_messages as RecentThreadMessage[] | undefined;
+    body = JSON.stringify(payload);
+    while (recent?.length && Buffer.byteLength(body) > 32 * 1024) {
+      recent.shift();
+      body = JSON.stringify(payload);
+    }
+    if (Buffer.byteLength(body) > 32 * 1024) return null;
+  }
   const signed = signInternalRequestBody(account.importSecret, body, requestId, now);
   const chatbotSignature = signInternalRequestBody(deployment.secret, body, requestId, now).signature;
   return { url, body, ...signed, chatbotSignature };
@@ -206,9 +237,10 @@ export function buildChatbotRequest(
 // Internbot draft follows the thread rather than only its own earlier drafts.
 const recentMessageLimit = 15;
 const recentMessageChars = 500;
-// CQA caps a turn request at 16 KiB, and the message itself can take 6 KiB.
+// Keep room for the current message, collected turn and signed request envelope.
 const recentMessagesBytes = 6_000;
 const recentMessageWindowMs = 24 * 60 * 60 * 1000;
+const internbotCollectedMaxAgeMs = 8 * 60_000;
 
 export interface RecentThreadMessage {
   message_id: string;
@@ -219,7 +251,12 @@ export interface RecentThreadMessage {
   sent_at: string;
 }
 
-export function recentThreadMessages(account: GatewayAccountRecord, message: IncomingGatewayMessage): RecentThreadMessage[] {
+export function recentThreadMessages(
+  account: GatewayAccountRecord,
+  message: IncomingGatewayMessage,
+  excludedMessageIDs: ReadonlySet<string> = new Set(),
+  through = message.timestamp,
+): RecentThreadMessage[] {
   const thread = account.threads?.[`${message.threadType}:${message.threadId}`];
   if (!thread) return [];
   const since = message.timestamp - recentMessageWindowMs;
@@ -227,10 +264,10 @@ export function recentThreadMessages(account: GatewayAccountRecord, message: Inc
   const currentIndex = thread.messageOrder.indexOf(message.msgId);
   const candidates = thread.messageOrder.flatMap((id, index) => {
     const record = thread.messages[id];
-    if (!record || id === message.msgId || record.deletedAt) return [];
+    if (!record || id === message.msgId || excludedMessageIDs.has(id) || record.deletedAt) return [];
     const sentAt = Date.parse(record.sentAt);
-    if (!Number.isFinite(sentAt) || sentAt < since || sentAt > message.timestamp) return [];
-    if (sentAt === message.timestamp && currentIndex >= 0 && index > currentIndex) return [];
+    if (!Number.isFinite(sentAt) || sentAt < since || sentAt > through) return [];
+    if (through === message.timestamp && sentAt === message.timestamp && currentIndex >= 0 && index > currentIndex) return [];
     return [{ id, index, record, sentAt }];
   });
   candidates.sort((a, b) => b.sentAt - a.sentAt || b.index - a.index);
@@ -257,6 +294,17 @@ export function recentThreadMessages(account: GatewayAccountRecord, message: Inc
     if (out.length === recentMessageLimit) break;
   }
   return out.reverse();
+}
+
+function internbotTurnMessage(message: IncomingGatewayMessage, text: string): RecentThreadMessage {
+  return {
+    message_id: message.msgId.slice(0, 128),
+    sender_id: zaloUID.test(message.senderUid) ? message.senderUid : '',
+    sender_name: chatbotDisplayName(message.senderName),
+    from_account: false,
+    text,
+    sent_at: new Date(message.timestamp).toISOString(),
+  };
 }
 
 const recentMediaLabels: Record<string, string> = {
@@ -295,10 +343,15 @@ export async function requestPersonalZaloChatbotTurn(
   account: GatewayAccountRecord,
   message: IncomingGatewayMessage,
   internbotOnly = false,
+  internbotTurnMessages: IncomingGatewayMessage[] = [],
+  trustedQueued = false,
+  collectionMode?: 'chatbot' | 'internbot',
 ): Promise<PersonalZaloChatbotResult> {
   const deployment = personalZaloChatbotConfig();
   if (!deployment) return { outcome: 'no_reply' };
-  const request = buildChatbotRequest(account, message, deployment, Date.now(), undefined, internbotOnly);
+  const request = buildChatbotRequest(
+    account, message, deployment, Date.now(), undefined, internbotOnly, internbotTurnMessages, trustedQueued, collectionMode,
+  );
   if (!request) return { outcome: 'no_reply' };
 
   const controller = new AbortController();
@@ -318,6 +371,14 @@ export async function requestPersonalZaloChatbotTurn(
       redirect: 'error',
     });
     if (response.status === 204 || (internbotOnly && response.status === 400)) return { outcome: 'no_reply' };
+    if (response.status === 202) {
+      const payload = await readReplyPayload(response);
+      const deferred = decodeConversationDefer(payload?.conversation_defer) ?? decodeLegacyInternbotDefer(payload?.internbot_defer);
+      return deferred ?? { outcome: 'unknown', error: 'invalid_cqa_conversation_defer' };
+    }
+    if (internbotTurnMessages.length > 0 && response.status === 503) {
+      return { outcome: 'retryable', error: 'cqa_internbot_unavailable' };
+    }
     if (!response.ok) {
       logger.warn(`[chatbot] CQA rejected personal Zalo turn with HTTP ${response.status}`);
       return { outcome: 'unknown', error: `cqa_http_${response.status}` };
@@ -359,6 +420,25 @@ export async function requestPersonalZaloChatbotTurn(
   }
 }
 
+function decodeConversationDefer(value: unknown): Extract<PersonalZaloChatbotResult, { outcome: 'conversation_defer' }> | null {
+  if (!value || typeof value !== 'object') return null;
+  const idleMs = Reflect.get(value, 'idle_ms');
+  const maxWaitMs = Reflect.get(value, 'max_wait_ms');
+  const mode = Reflect.get(value, 'mode');
+  if (!Number.isInteger(idleMs) || !Number.isInteger(maxWaitMs) ||
+      (mode !== 'chatbot' && mode !== 'internbot') || idleMs < 1_000 || idleMs > 240_000 || maxWaitMs < idleMs || maxWaitMs > 600_000) return null;
+  const rawKeywords: unknown = Reflect.get(value, 'immediate_keywords');
+  const immediateKeywords = Array.isArray(rawKeywords)
+    ? rawKeywords.filter((item): item is string => typeof item === 'string' && item.length <= 255).slice(0, 256)
+    : undefined;
+  return { outcome: 'conversation_defer', mode, idleMs, maxWaitMs, ...(immediateKeywords?.length ? { immediateKeywords } : {}) };
+}
+
+function decodeLegacyInternbotDefer(value: unknown) {
+  if (!value || typeof value !== 'object') return null;
+  return decodeConversationDefer({ ...value, mode: 'internbot' });
+}
+
 function isDefinitelyUnsentTransportError(error: unknown): boolean {
   const code = (error as { cause?: { code?: unknown } })?.cause?.code;
   return code === 'ECONNREFUSED' || code === 'ENETUNREACH' || code === 'EHOSTUNREACH' || code === 'EAI_AGAIN';
@@ -370,6 +450,8 @@ async function readReplyPayload(response: Response): Promise<{
   images?: unknown;
   delivery_receipt?: unknown;
   internbot_delivery?: unknown;
+  internbot_defer?: unknown;
+  conversation_defer?: unknown;
 } | null> {
   const reader = response.body?.getReader();
   if (!reader) return null;

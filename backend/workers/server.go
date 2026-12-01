@@ -51,6 +51,7 @@ func NewWorkerPool(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryL
 
 	// Register handlers
 	mux.HandleFunc(TypeZaloWebhook, HandleZaloWebhookTask(cfg, langflowClient, lookupOrderDelivery))
+	mux.HandleFunc(typeZaloTurnFlush, HandleZaloTurnFlushTask(cfg))
 	mux.HandleFunc(TypeSessionTimeout, HandleSessionTimeoutTask(cfg))
 	if personalZaloSessionTimeout != nil {
 		mux.HandleFunc(TypePersonalZaloSessionTimeout, personalZaloSessionTimeout)

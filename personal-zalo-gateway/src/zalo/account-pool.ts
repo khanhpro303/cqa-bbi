@@ -43,6 +43,7 @@ const maxRosterDeltasInFlight = 100;
 const maxRosterNameLookups = 32;
 const rosterNameRateLimitCooldownMs = 60_000;
 const maxRosterNameLookupAgeMs = 110_000;
+const internbotContinuationIdleMs = 210_000;
 
 type RosterAccountBinding = Pick<GatewayAccountRecord, 'id' | 'accountExternalId' | 'tenantId' | 'channelId' | 'importSecret'>;
 
@@ -111,6 +112,8 @@ interface ChatbotSession {
   rescanRequested?: boolean;
   wakeDrain?: () => void;
   waiters: Map<string, { promise: Promise<void>; resolve: () => void }>;
+  collectionTimer?: ReturnType<typeof setTimeout>;
+  collectionWakeAt?: number;
   guards: AccountChatbotGuards;
 }
 
@@ -535,10 +538,11 @@ export class ZaloAccountPool {
     }
     const activeOfType = [...chatbot.threads.values()].filter((active) => active.threadType === message.threadType).length;
     const canStartImmediately = !existing && activeOfType < 3;
-    const messageId = await this.store.activateChatbotTurn(accountId, message);
+    const groupTurn = await this.store.queueGroupChatbotTurn(accountId, message, internbotContinuationIdleMs);
+    const messageId = groupTurn?.turnKey;
     if (!messageId) return;
     let waiter: { promise: Promise<void>; resolve: () => void } | undefined;
-    if (canStartImmediately) {
+    if (canStartImmediately && !groupTurn?.collecting) {
       let resolve!: () => void;
       const promise = new Promise<void>((done) => { resolve = done; });
       waiter = { promise, resolve };
@@ -558,6 +562,8 @@ export class ZaloAccountPool {
     const drain = async () => {
       while (this.canSendChatbotReply(accountId, instance)) {
         chatbot.rescanRequested = false;
+        const nextCollection = await this.store.releaseDueInternbotTurns(accountId);
+        this.scheduleInternbotCollection(accountId, ownId, instance, nextCollection);
         const turns = await this.store.listChatbotTurns(accountId);
         for (const [messageId, turn] of turns) {
           if (!isQueuedChatbotTurn(turn)) continue;
@@ -588,8 +594,8 @@ export class ZaloAccountPool {
             });
           chatbot.tasks.add(task);
         }
-        if (chatbot.tasks.size === 0) return;
         if (chatbot.rescanRequested) continue;
+        if (chatbot.tasks.size === 0) return;
         await Promise.race([
           ...chatbot.tasks,
           new Promise<void>((resolve) => { chatbot.wakeDrain = resolve; }),
@@ -605,6 +611,35 @@ export class ZaloAccountPool {
     return chatbot.drainPromise;
   }
 
+  private scheduleInternbotCollection(
+    accountId: string,
+    ownId: string,
+    instance: ZaloInstance,
+    collectUntil: string | null,
+  ): void {
+    const chatbot = instance.chatbot;
+    if (!chatbot) return;
+    const due = collectUntil ? Date.parse(collectUntil) : NaN;
+    if (!Number.isFinite(due)) {
+      clearTimeout(chatbot.collectionTimer);
+      chatbot.collectionTimer = undefined;
+      chatbot.collectionWakeAt = undefined;
+      return;
+    }
+    if (chatbot.collectionTimer && chatbot.collectionWakeAt === due) return;
+    clearTimeout(chatbot.collectionTimer);
+    chatbot.collectionWakeAt = due;
+    chatbot.collectionTimer = setTimeout(() => {
+      chatbot.collectionTimer = undefined;
+      chatbot.collectionWakeAt = undefined;
+      if (!this.canSendChatbotReply(accountId, instance)) return;
+      chatbot.rescanRequested = true;
+      chatbot.wakeDrain?.();
+      void this.trackOperation(this.drainChatbotQueue(accountId, ownId, instance));
+    }, Math.max(0, due - Date.now()));
+    chatbot.collectionTimer.unref();
+  }
+
   private async processChatbotTurn(
     accountId: string,
     ownId: string,
@@ -614,7 +649,11 @@ export class ZaloAccountPool {
     initial: GatewayChatbotTurnRecord,
   ): Promise<void> {
     const message = initial.message;
-    if (initial.status === 'pending' && !isChatbotEligibleMessage(message)) {
+    const collectedMessages = initial.internbotTurnMessages ?? [];
+    const collectBy = initial.internbotCollectBy ? Date.parse(initial.internbotCollectBy) : NaN;
+    const fresh = collectedMessages.length > 0 ? Number.isFinite(collectBy) && Date.now() <= collectBy + 60_000 :
+      isChatbotEligibleMessage(message);
+    if (initial.status === 'pending' && !fresh) {
       await this.store.updateChatbotTurn(accountId, messageId, 'expired', { lastError: 'chatbot_turn_expired_before_dispatch' });
       return;
     }
@@ -646,8 +685,14 @@ export class ZaloAccountPool {
         await this.store.transitionChatbotTurn(accountId, messageId, 'processing', 'pending');
         return;
       }
-      const requestTurn = (current: GatewayAccountRecord) => requestPersonalZaloChatbotTurn(current, message,
-        Boolean(active.manuallyAnswered || current.chatbotTurns?.[messageId]?.manuallyAnswered));
+      const requestTurn = (current: GatewayAccountRecord) => requestPersonalZaloChatbotTurn(
+        current,
+        message,
+        initial.turnCollectionMode === 'internbot' || Boolean(active.manuallyAnswered || current.chatbotTurns?.[messageId]?.manuallyAnswered),
+        collectedMessages,
+        collectedMessages.length > 0,
+        initial.turnCollectionMode,
+      );
       let result = await requestTurn(latestAccount);
       for (let attempt = 1; result.outcome === 'retryable' && attempt < 3; attempt++) {
         await delay(attempt * 250);
@@ -663,7 +708,8 @@ export class ZaloAccountPool {
         }
         result = await requestTurn(retryAccount);
       }
-      if (active.cancelled || (result.outcome !== 'internbot_reply' && active.manuallyAnswered)) {
+      if (active.cancelled ||
+          (result.outcome !== 'internbot_reply' && result.outcome !== 'conversation_defer' && active.manuallyAnswered)) {
         await this.store.completeChatbotTurn(accountId, messageId);
         return;
       }
@@ -677,6 +723,14 @@ export class ZaloAccountPool {
       }
       if (result.outcome === 'retryable') {
         await this.store.updateChatbotTurn(accountId, messageId, 'failed', { lastError: result.error });
+        return;
+      }
+      if (result.outcome === 'conversation_defer') {
+        if (!await this.store.deferInternbotTurn(
+          accountId, messageId, result.idleMs, result.maxWaitMs, internbotContinuationIdleMs, result.mode, result.immediateKeywords,
+        )) {
+          await this.store.updateChatbotTurn(accountId, messageId, 'failed', { lastError: 'invalid_internbot_collection' });
+        }
         return;
       }
       reply = result.reply;
@@ -1155,7 +1209,7 @@ export class ZaloAccountPool {
         0,
       ),
       queuedChatbotTurns: turns.filter((turn) =>
-        isQueuedChatbotTurn(turn) || ['captured', 'processing', 'sending'].includes(turn.status)).length,
+        isQueuedChatbotTurn(turn) || ['captured', 'processing', 'collecting', 'sending'].includes(turn.status)).length,
       unknownChatbotTurns: turns.filter((turn) => turn.status === 'unknown').length,
       failedChatbotTurns: turns.filter((turn) => turn.status === 'failed' || turn.status === 'expired').length,
     };
@@ -1255,6 +1309,7 @@ export class ZaloAccountPool {
 
   private stopInstance(accountId: string, instance?: ZaloInstance): void {
     clearTimeout(instance?.avatarRefreshTimer);
+    clearTimeout(instance?.chatbot?.collectionTimer);
     if (!instance?.api?.listener) return;
     try {
       instance.api.listener.stop();
