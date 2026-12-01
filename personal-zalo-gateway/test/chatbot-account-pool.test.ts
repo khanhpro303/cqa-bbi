@@ -563,13 +563,13 @@ test('a live group recall marks the original and syncs one notice without invoki
   configureTestChatbot(t);
   const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 200 }));
   const { listener, store, account } = await connectFixture(t);
-  const original = groupMessage('8547689189320');
+  const original = groupMessage('731205');
   await listener.oldMessages([original]);
   const event = {
     isGroup: true, threadId: original.threadId, isSelf: false,
     data: {
-      ...original.data, msgId: '8547689189321',
-      content: { globalMsgId: 8547689189320, cliMsgId: 1796088243319, deleteMsg: 0 },
+      ...original.data, msgId: '731206',
+      content: { globalMsgId: 731205, cliMsgId: 962501, deleteMsg: 0 },
     },
   };
   await listener.undo(event);
@@ -578,7 +578,7 @@ test('a live group recall marks the original and syncs one notice without invoki
   const batch = await store.nextSyncBatch(account.id, 10, 10);
   const group = batch?.conversations[0];
   assert.equal(group?.conversation.thread_type, 'group');
-  assert.deepEqual(group?.messages.map(message => message.external_id), ['8547689189320', 'recall:50005:8547689189320']);
+  assert.deepEqual(group?.messages.map(message => message.external_id), ['731205', 'recall:50005:731205']);
   assert.equal(group?.messages[0]?.raw_data?.deleted, true);
   assert.equal(group?.messages[1]?.raw_data?.message_type, 'recall');
   assert.equal(fetchMock.mock.callCount(), 0);

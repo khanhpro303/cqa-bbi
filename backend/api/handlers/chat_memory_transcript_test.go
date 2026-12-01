@@ -9,9 +9,9 @@ import (
 func TestChatSessionTranscriptPersonalZaloRecallAndMedia(t *testing.T) {
 	const archive = "tenant/conversation/personal-zalo/photo.jpg"
 	const remote = "https://photo-stal-1.zdn.vn/gr/jpg/photo.jpg"
-	const recall = `{"globalMsgId":8547689189320,"cliMsgId":1796088243319,"deleteMsg":0,"srcId":"4566","destId":"8843"}`
+	const recall = `{"globalMsgId":731205,"cliMsgId":962501,"deleteMsg":0,"srcId":"4566","destId":"8843"}`
 	rows := chatSessionTranscript([]models.Message{
-		{ID: "original", ExternalMessageID: "8547689189320", ContentType: "image", Content: "recalled photo"},
+		{ID: "original", ExternalMessageID: "731205", ContentType: "image", Content: "recalled photo"},
 		{ID: "old-recall", SenderType: "customer", SenderName: "Bảo hành", ContentType: "rich", Content: recall},
 		{ID: "live-recall", ContentType: "rich", Content: recall},
 		{ID: "archive", ContentType: "image", Content: `{"description":"Danh sách hàng ký gửi"}`,
