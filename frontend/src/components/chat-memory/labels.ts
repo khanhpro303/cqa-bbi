@@ -5,6 +5,7 @@ export interface ChatProfile {
   subject_id: string
   customer_name: string
   customer_code: string
+  customer_codes?: string[]
   profile: string
   card: string
   sessions_count: number
@@ -38,6 +39,7 @@ export interface ChatSession {
   subject_id: string
   customer_name: string
   customer_code: string
+  customer_codes?: string[]
   agent_type: string
   started_at: string
   last_activity_at: string
@@ -62,6 +64,12 @@ export interface SessionIssue {
   severity: string
   detail: string
   evidence?: string
+}
+
+export function customerCodes(row: { customer_code?: string; customer_codes?: string[] }): string[] {
+  const codes = Array.isArray(row.customer_codes) ? row.customer_codes : []
+  const values = codes.length ? codes : [row.customer_code || '']
+  return [...new Set(values.map(code => code.trim()).filter(Boolean))]
 }
 
 export interface TranscriptLine {

@@ -233,11 +233,11 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 			return db.DB.WithContext(ctx).Model(&sess).Update("status", "skipped").Error
 		}
 		if sess.SubjectType == "group" {
-			code, err := PersonalGroupCustomerCode(ctx, sess.TenantID, sess.ChannelID, sess.SubjectID)
+			matches, err := personalSessionGroupScopeMatches(ctx, sess)
 			if err != nil && !errors.Is(err, errAmbiguousPersonalGroupCustomer) {
 				return fail(err)
 			}
-			if err != nil || code != sess.CustomerCode {
+			if err != nil || !matches {
 				return db.DB.WithContext(ctx).Model(&sess).Update("status", "skipped").Error
 			}
 		}
@@ -267,7 +267,7 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 	profileQuery := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ?",
 		sess.TenantID, sess.ChannelID, sess.SubjectType, sess.SubjectID)
 	if IsPersonal(sess) {
-		profileQuery = profileQuery.Where("BINARY COALESCE(customer_code, '') = BINARY ?", sess.CustomerCode)
+		profileQuery = personalCustomerScope(profileQuery, sess.CustomerCode, sess.CustomerCodes)
 	}
 	hasProfile := profileQuery.First(&profile).Error == nil
 	if !hasProfile {
@@ -615,6 +615,7 @@ func upsertProfile(ctx context.Context, sess models.ChatSession, existing models
 		SubjectID:     sess.SubjectID,
 		CustomerName:  sess.CustomerName,
 		CustomerCode:  sess.CustomerCode,
+		CustomerCodes: sess.CustomerCodes,
 		Profile:       profileJSON,
 		Card:          card,
 		SessionsCount: 1,
@@ -632,11 +633,11 @@ func upsertProfile(ctx context.Context, sess models.ChatSession, existing models
 	}
 	return db.DB.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "tenant_id"}, {Name: "channel_id"}, {Name: "subject_type"}, {Name: "subject_id"}},
-		DoUpdates: clause.Assignments(map[string]interface{}{
+		DoUpdates: append(clause.Assignments(map[string]interface{}{
 			"profile": profileJSON, "card": card, "customer_name": row.CustomerName, "customer_code": row.CustomerCode,
 			"sessions_count": gorm.Expr("sessions_count + 1"), "last_session_id": sess.ID, "last_session_at": last,
 			"model": model, "updated_at": now,
-		}),
+		}), clause.AssignmentColumns([]string{"customer_codes"})...),
 	}).Create(&row).Error
 }
 
@@ -800,15 +801,15 @@ func (s *Service) ApplyVectorRetention(ctx context.Context) {
 // customerCode is the chat's mã KH: a group chat with no memory of its own
 // inherits the profile and last summary of earlier groups of the same mã KH.
 func PromptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string) string {
-	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, false)
+	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, false, nil)
 }
 
-// PersonalPromptContext reads customer memory under this chat's current code.
-func PersonalPromptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string) string {
-	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, true)
+// PersonalPromptContext reads memory under this chat's current customer scope.
+func PersonalPromptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, sharedCodes ...string) string {
+	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, true, sharedCodes)
 }
 
-func promptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, personal bool) string {
+func promptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, personal bool, sharedCodes []string) string {
 	if db.DB == nil || subjectID == "" {
 		return ""
 	}
@@ -819,14 +820,14 @@ func promptContext(ctx context.Context, tenantID, channelID, subjectType, subjec
 	lastQuery := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ? AND status = 'summarized' AND summarized_at > ?",
 		tenantID, channelID, subjectType, subjectID, since)
 	if personal {
-		profileQuery = profileQuery.Where("BINARY COALESCE(customer_code, '') = BINARY ?", customerCode)
-		lastQuery = lastQuery.Where("BINARY COALESCE(customer_code, '') = BINARY ? AND agent_type = 'public' AND source IN ?",
-			customerCode, []string{models.ChatSessionSourcePersonalZalo, models.ChatSessionSourceInternbot})
+		profileQuery = personalCustomerScope(profileQuery, customerCode, sharedCodes)
+		lastQuery = personalCustomerScope(lastQuery, customerCode, sharedCodes).
+			Where("agent_type = 'public' AND source IN ?", []string{models.ChatSessionSourcePersonalZalo, models.ChatSessionSourceInternbot})
 	}
 	hasCard := profileQuery.First(&p).Error == nil && strings.TrimSpace(p.Card) != ""
 	var last models.ChatSession
 	hasLast := lastQuery.Order("last_activity_at DESC").First(&last).Error == nil
-	if !hasCard && !hasLast && inheritsByCustomerCode(subjectType, customerCode) {
+	if !hasCard && !hasLast && len(sharedCodes) == 0 && inheritsByCustomerCode(subjectType, customerCode) {
 		// Nothing known about this Zalo group yet: fall back to what earlier
 		// groups of the same mã KH taught (e.g. after a group was recreated).
 		if seed, ok := profileByCustomerCode(ctx, tenantID, subjectType, customerCode, channelID, subjectID); ok &&

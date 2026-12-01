@@ -22,7 +22,17 @@ func personalZaloChatMemory(ctx context.Context, cfg *config.Config, channel mod
 	if cfg == nil || !cfg.ChatMemory.Enabled {
 		return ""
 	}
-	code, err := personalZaloChatCustomerCode(ctx, channel, req, identity)
+	var code string
+	var sharedCodes []string
+	var err error
+	if source == models.ChatSessionSourceInternbot && req.ThreadType == personalZaloThreadGroup {
+		sharedCodes, err = chatmemory.PersonalGroupCustomerCodes(ctx, channel.TenantID, channel.ID, req.ThreadID)
+		if len(sharedCodes) == 1 {
+			code, sharedCodes = sharedCodes[0], nil
+		}
+	} else {
+		code, err = personalZaloChatCustomerCode(ctx, channel, req, identity)
+	}
 	if err != nil {
 		return ""
 	}
@@ -39,7 +49,7 @@ func personalZaloChatMemory(ctx context.Context, cfg *config.Config, channel mod
 	chatmemory.TouchPersonalSession(ctx, chatmemory.PersonalTurn{
 		TenantID: req.TenantID, ChannelID: req.ChannelID, Source: source,
 		ThreadType: req.ThreadType, ThreadID: req.ThreadID, SenderID: req.SenderID,
-		Name: name, CustomerCode: code, AgentType: agentType, At: req.SentAt,
+		Name: name, CustomerCode: code, CustomerCodes: sharedCodes, AgentType: agentType, At: req.SentAt,
 	})
 	if agentType == "private" || (source != models.ChatSessionSourceInternbot && !chatmemory.ChannelSettingsFrom(channel.Metadata).ProfileInPrompt) {
 		return ""
@@ -48,7 +58,7 @@ func personalZaloChatMemory(ctx context.Context, cfg *config.Config, channel mod
 	if req.ThreadType == personalZaloThreadGroup {
 		subjectType = "group"
 	}
-	return chatmemory.PersonalPromptContext(ctx, req.TenantID, req.ChannelID, subjectType, req.ThreadID, code)
+	return chatmemory.PersonalPromptContext(ctx, req.TenantID, req.ChannelID, subjectType, req.ThreadID, code, sharedCodes...)
 }
 
 // personalZaloChatCustomerCode is the chat's mã KH: the verified customer's

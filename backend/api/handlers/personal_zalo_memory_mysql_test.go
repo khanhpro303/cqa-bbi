@@ -2,12 +2,14 @@ package handlers
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
@@ -91,11 +93,25 @@ func TestPersonalZaloChatMemoryMySQL(t *testing.T) {
 	if got := personalZaloChatMemory(ctx, cfg, off, newReq, personalZaloERPIdentity{}, models.ChatSessionSourceInternbot); !strings.Contains(got, "hay lấy FF399") {
 		t.Fatalf("replacement group did not inherit same-customer memory: %q", got)
 	}
-	if err := database.Create(&models.CRMGroupCustomerCode{ID: "gcc-mem-extra", TenantID: tenant, GroupID: newGroup.ID, CustomerCode: "KH03"}).Error; err != nil {
+	if _, err := db.SetGroupCustomerCodes(database, tenant, newGroup.ID, []string{"KH03", "KH01"}, "KH01"); err != nil {
 		t.Fatal(err)
 	}
+	if err := database.Model(&newGroup).Update("customer_code", "STALE").Error; err != nil {
+		t.Fatal(err)
+	}
+	newReq.SentAt = now.Add(time.Second)
 	if got := personalZaloChatMemory(ctx, cfg, off, newReq, personalZaloERPIdentity{}, models.ChatSessionSourceInternbot); got != "" {
-		t.Fatalf("group serving multiple codes received customer memory: %q", got)
+		t.Fatalf("shared group received memory from a single-code group: %q", got)
+	}
+	personalZaloChatMemory(ctx, cfg, off, newReq, personalZaloERPIdentity{}, models.ChatSessionSourcePersonalZalo)
+	var sharedSessions []models.ChatSession
+	if err := database.Where("tenant_id = ? AND channel_id = ? AND subject_id = ? AND customer_codes IS NOT NULL",
+		tenant, off.ID, newGroup.ZaloGroupID).Find(&sharedSessions).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(sharedSessions) != 1 || sharedSessions[0].Source != models.ChatSessionSourceInternbot ||
+		sharedSessions[0].CustomerCode != "" || !slices.Equal(sharedSessions[0].CustomerCodes, []string{"KH01", "KH03"}) {
+		t.Fatalf("shared group sessions = %+v", sharedSessions)
 	}
 	const mappingID = "gcc-mem"
 	if err := database.Model(&models.CRMGroupCustomerCode{}).Where("id = ?", mappingID).Update("customer_code", "KH02").Error; err != nil {

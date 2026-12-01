@@ -51,8 +51,7 @@ func ListChatProfiles(c *gin.Context) {
 			tx = tx.Where("subject_type = ?", subjectType)
 		}
 		if q != "" {
-			like := "%" + q + "%"
-			tx = tx.Where("customer_name LIKE ? OR customer_code LIKE ? OR subject_id = ?", like, like, q)
+			tx = searchChatMemory(tx, q)
 		}
 		return tx
 	}
@@ -63,6 +62,12 @@ func ListChatProfiles(c *gin.Context) {
 		Offset((page - 1) * perPage).Limit(perPage).Find(&rows)
 	channels, byID := chatMemoryChannels(tenantID)
 	c.JSON(http.StatusOK, gin.H{"data": chatProfileViews(rows, byID), "channels": channels, "total": total, "page": page, "per_page": perPage})
+}
+
+func searchChatMemory(tx *gorm.DB, q string) *gorm.DB {
+	like := "%" + q + "%"
+	return tx.Where(`(customer_name LIKE ? OR customer_code LIKE ? OR subject_id = ?
+		OR JSON_CONTAINS(LOWER(CAST(customer_codes AS CHAR CHARACTER SET utf8mb4)), JSON_QUOTE(LOWER(?))))`, like, like, q, q)
 }
 
 // DeleteChatProfile removes a customer profile (e.g. on the customer's
@@ -86,13 +91,14 @@ func DeleteChatProfile(c *gin.Context) {
 
 // ListChatSessions lists chatbot sessions. Query: id (one session),
 // subject_type + subject_id
-// (one customer or group), channel_id, status, issues ("any" or "high"),
+// (one customer or group), q (name, customer code or Zalo id), channel_id, status, issues ("any" or "high"),
 // alerted ("true"), from / to (YYYY-MM-DD, last activity).
 func ListChatSessions(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	page, perPage := pageParams(c)
 	subjectType, subjectID := c.Query("subject_type"), c.Query("subject_id")
 	channelID, status, issues := c.Query("channel_id"), c.Query("status"), c.Query("issues")
+	q := strings.TrimSpace(c.Query("q"))
 	alerted := c.Query("alerted") == "true"
 	from, to := c.Query("from"), c.Query("to")
 	sessionID := c.Query("id")
@@ -106,6 +112,9 @@ func ListChatSessions(c *gin.Context) {
 		}
 		if channelID != "" {
 			tx = tx.Where("channel_id = ?", channelID)
+		}
+		if q != "" {
+			tx = searchChatMemory(tx, q)
 		}
 		switch status {
 		case "open", "summarizing", "summarized", "skipped", "failed":

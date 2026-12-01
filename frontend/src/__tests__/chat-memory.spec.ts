@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { reactive } from 'vue'
 import ChatMemory from '../views/ChatMemory.vue'
-import { highestSeverity, issueTypeLabelKey, parseIssues } from '../components/chat-memory/labels'
+import { customerCodes, highestSeverity, issueTypeLabelKey, parseIssues } from '../components/chat-memory/labels'
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -78,6 +78,17 @@ describe('ChatMemory page', () => {
     vm.issueFilter = 'high'
     await vm.loadSessions(1)
     expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/chat-memory/sessions', { params: expect.objectContaining({ issues: 'high', page: 1 }) })
+  })
+
+  it('searches sessions by group name or customer code', async () => {
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.sessionQuery = 'S062'
+    await vm.loadSessions(1)
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/chat-memory/sessions', {
+      params: expect.objectContaining({ q: 'S062', page: 1 }),
+    })
   })
 
   it('labels each row with its channel and filters by channel', async () => {
@@ -179,5 +190,10 @@ describe('chat memory labels', () => {
     expect(issueTypeLabelKey('delivery')).toBe('cm_issue_type_delivery')
     expect(issueTypeLabelKey('x')).toBe('cm_issue_type_other')
     expect(parseIssues('not json')).toEqual([])
+  })
+
+  it('shows every shared customer code and keeps single-code compatibility', () => {
+    expect(customerCodes({ customer_code: '', customer_codes: ['S062', 'S063', 'S062'] })).toEqual(['S062', 'S063'])
+    expect(customerCodes({ customer_code: 'S084' })).toEqual(['S084'])
   })
 })

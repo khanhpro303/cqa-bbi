@@ -2,8 +2,10 @@ package chatmemory
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -58,10 +60,11 @@ type PersonalTurn struct {
 	ThreadID   string
 	SenderID   string
 	// Name is the customer's name (1:1) or the group's name.
-	Name         string
-	CustomerCode string
-	AgentType    string
-	At           time.Time
+	Name          string
+	CustomerCode  string
+	CustomerCodes []string
+	AgentType     string
+	At            time.Time
 }
 
 func (t PersonalTurn) subject() (subjectType, subjectID string) {
@@ -82,33 +85,73 @@ var errAmbiguousPersonalGroupCustomer = errors.New("personal Zalo group has more
 // PersonalGroupCustomerCode returns the active CRM group's single customer
 // code. A shared group can mention multiple customers' private details.
 func PersonalGroupCustomerCode(ctx context.Context, tenantID, channelID, groupID string) (string, error) {
+	codes, err := PersonalGroupCustomerCodes(ctx, tenantID, channelID, groupID)
+	if err != nil || len(codes) == 0 {
+		return "", err
+	}
+	if len(codes) > 1 {
+		return "", errAmbiguousPersonalGroupCustomer
+	}
+	return codes[0], nil
+}
+
+// PersonalGroupCustomerCodes returns the codes linked to one active CRM group.
+// Read the group and its code links together so a relink cannot mix states.
+func PersonalGroupCustomerCodes(ctx context.Context, tenantID, channelID, groupID string) ([]string, error) {
 	if db.DB == nil {
-		return "", errors.New("personal Zalo customer scope unavailable")
+		return nil, errors.New("personal Zalo customer scope unavailable")
 	}
-	tx := db.DB.WithContext(ctx)
-	var groups []models.CRMGroup
-	if err := tx.Select("id", "customer_code").
-		Where("tenant_id = ? AND channel_id = ? AND zalo_group_id = ?", tenantID, channelID, groupID).
-		Limit(2).Find(&groups).Error; err != nil || len(groups) == 0 {
-		return "", err
+	var links []struct {
+		ID, CustomerCode, LinkedCode string
 	}
-	if len(groups) > 1 {
-		return "", errAmbiguousPersonalGroupCustomer
+	if err := db.DB.WithContext(ctx).Model(&models.CRMGroup{}).
+		Select("crm_groups.id, crm_groups.customer_code, COALESCE(codes.customer_code, '') AS linked_code").
+		Joins("LEFT JOIN crm_group_customer_codes AS codes ON codes.tenant_id = crm_groups.tenant_id AND codes.group_id = crm_groups.id").
+		Where("crm_groups.tenant_id = ? AND crm_groups.channel_id = ? AND crm_groups.zalo_group_id = ?", tenantID, channelID, groupID).
+		Find(&links).Error; err != nil || len(links) == 0 {
+		return nil, err
 	}
-	var codes []string
-	if err := tx.Model(&models.CRMGroupCustomerCode{}).
-		Where("tenant_id = ? AND group_id = ? AND TRIM(customer_code) <> ''", tenantID, groups[0].ID).
-		Limit(2).Pluck("customer_code", &codes).Error; err != nil {
-		return "", err
+	codes := make([]string, 0, len(links))
+	for _, link := range links {
+		if link.ID != links[0].ID {
+			return nil, errAmbiguousPersonalGroupCustomer
+		}
+		if code := strings.TrimSpace(link.LinkedCode); code != "" {
+			codes = append(codes, code)
+		}
 	}
-	legacy := strings.TrimSpace(groups[0].CustomerCode)
-	if len(codes) > 1 || (len(codes) == 1 && legacy != "" && legacy != strings.TrimSpace(codes[0])) {
-		return "", errAmbiguousPersonalGroupCustomer
+	slices.Sort(codes)
+	codes = slices.Compact(codes)
+	legacy := strings.TrimSpace(links[0].CustomerCode)
+	if len(codes) == 0 {
+		if legacy != "" {
+			return []string{legacy}, nil
+		}
+		return nil, nil
 	}
-	if len(codes) == 1 {
-		return strings.TrimSpace(codes[0]), nil
+	if len(codes) == 1 && legacy != "" && legacy != codes[0] {
+		return nil, errAmbiguousPersonalGroupCustomer
 	}
-	return legacy, nil
+	return codes, nil
+}
+
+// personalCustomerScope limits prompt and profile reuse to the exact set of
+// codes in the same group. A shared summary can contain details from any code.
+func personalCustomerScope(tx *gorm.DB, code string, sharedCodes []string) *gorm.DB {
+	if len(sharedCodes) == 0 {
+		return tx.Where("customer_codes IS NULL AND BINARY COALESCE(customer_code, '') = BINARY ?", code)
+	}
+	encoded, _ := json.Marshal(sharedCodes)
+	return tx.Where("JSON_LENGTH(customer_codes) = ? AND JSON_CONTAINS(customer_codes, ?)", len(sharedCodes), string(encoded))
+}
+
+func personalSessionGroupScopeMatches(ctx context.Context, sess models.ChatSession) (bool, error) {
+	if len(sess.CustomerCodes) == 0 {
+		code, err := PersonalGroupCustomerCode(ctx, sess.TenantID, sess.ChannelID, sess.SubjectID)
+		return code == sess.CustomerCode, err
+	}
+	codes, err := PersonalGroupCustomerCodes(ctx, sess.TenantID, sess.ChannelID, sess.SubjectID)
+	return slices.Equal(codes, sess.CustomerCodes), err
 }
 
 // TouchPersonalSession opens or extends the memory session of a personal
@@ -157,7 +200,8 @@ func touchPersonalSession(ctx context.Context, t PersonalTurn) error {
 	}
 	now := time.Now()
 	if err == nil && latest.Status == "open" && latest.Source == t.Source && latest.AgentType == t.AgentType &&
-		latest.CustomerCode == t.CustomerCode && t.At.Sub(latest.LastActivityAt) < personalSessionGap {
+		latest.CustomerCode == t.CustomerCode && slices.Equal(latest.CustomerCodes, t.CustomerCodes) &&
+		t.At.Sub(latest.LastActivityAt) < personalSessionGap {
 		updates := map[string]interface{}{
 			"last_activity_at": gorm.Expr("GREATEST(last_activity_at, ?)", t.At),
 			"inbound_count":    gorm.Expr("inbound_count + 1"),
@@ -182,6 +226,7 @@ func touchPersonalSession(ctx context.Context, t PersonalTurn) error {
 		SubjectID:      subjectID,
 		CustomerName:   t.Name,
 		CustomerCode:   t.CustomerCode,
+		CustomerCodes:  t.CustomerCodes,
 		AgentType:      t.AgentType,
 		Source:         t.Source,
 		StartedAt:      t.At,
