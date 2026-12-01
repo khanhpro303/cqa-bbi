@@ -119,6 +119,8 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	}
 
 	var flowCalls atomic.Int32
+	var flowInput atomic.Value
+	var flowPrompt atomic.Value
 	flow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = fmt.Fprint(w, `{"data":{"nodes":[{"id":"Agent-fixture","data":{"node":{"template":{"system_prompt":{}}}}}]}}`)
@@ -132,13 +134,16 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			t.Error("Internbot did not resolve the existing tenant Langflow configuration")
 		}
 		var requestBody struct {
+			Input  string         `json:"input_value"`
 			Tweaks map[string]any `json:"tweaks"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&requestBody); err != nil {
 			t.Error(err)
 		}
+		flowInput.Store(requestBody.Input)
 		agent, _ := requestBody.Tweaks["Agent-fixture"].(map[string]any)
 		prompt, _ := agent["system_prompt"].(string)
+		flowPrompt.Store(prompt)
 		if !strings.Contains(prompt, "Hướng dẫn tiếng Việt của tenant") || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") {
 			t.Error("draft prompt omitted tenant instructions or guest restrictions")
 		}
@@ -233,9 +238,20 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	if redisAddr != "" {
 		groupQuestion := group
 		groupQuestion.SchemaVersion = personalZaloInternbotProtocol
-		groupQuestion.Text, groupQuestion.MessageID = "Giới thiệu mẫu mũ", "group-2"
+		groupQuestion.InternbotText = `[tag Zalo: "@Bbi Hậu"] hàng kí gửi gì e nhỉ`
+		groupQuestion.Text, groupQuestion.MessageID = "@Bbi Hậu hàng kí gửi gì e nhỉ", "group-2"
 		draft := decode(post("", groupQuestion, "", http.StatusOK))
+		if input := flowInput.Load(); input != groupQuestion.InternbotText {
+			t.Fatalf("Langflow got %q, want the question with its annotated Zalo tag", input)
+		}
+		if prompt, _ := flowPrompt.Load().(string); !strings.Contains(prompt, personalZaloInternbotTagGuide) {
+			t.Fatal("Langflow did not receive instructions for interpreting Zalo tags")
+		}
+		if !strings.Contains(draft.Text, groupQuestion.Text) {
+			t.Fatalf("supervisor draft omitted the original Zalo message: %q", draft.Text)
+		}
 		groupQuestion.SchemaVersion = "personal-zalo-chatbot-v2"
+		groupQuestion.InternbotText = ""
 		checkDelivery(groupQuestion, draft, "777", personalZaloIdentityDigest(draft.Text), http.StatusOK)
 		wantFlowCalls++
 	}

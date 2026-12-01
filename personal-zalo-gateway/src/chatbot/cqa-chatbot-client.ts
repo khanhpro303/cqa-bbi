@@ -103,19 +103,28 @@ function groupMentionTurn(message: IncomingGatewayMessage, accountExternalId: st
   let botMentioned = false;
   let text = '';
   let wakeText = '';
+  let internbotText = '';
+  let personMentioned = false;
   let end = 0;
   for (const { uid, pos, len } of spans.sort((a, b) => a.pos - b.pos)) {
     if (pos < end) continue;
     const ownTag = uid === accountExternalId;
     const beforeTag = content.slice(end, pos);
+    const tag = content.slice(pos, pos + len);
+    const visibleTag = ownTag ? ' ' : tag;
+    const personTag = !ownTag && zaloUID.test(uid) && uid !== message.threadId && tag.startsWith('@') && tag.length > 1;
     wakeText += beforeTag + ' ';
-    text += beforeTag + (ownTag ? ' ' : content.slice(pos, pos + len));
+    text += beforeTag + visibleTag;
+    internbotText += beforeTag + (personTag ? `[tag Zalo: ${JSON.stringify(tag)}]` : visibleTag);
+    personMentioned ||= personTag;
     botMentioned ||= ownTag;
     end = pos + len;
   }
-  wakeText = (wakeText + content.slice(end)).trim();
-  if (!botMentioned) return { text: content, wakeText };
-  return { botMentioned, text: wakeText ? (text + content.slice(end)).trim() : '' };
+  const tail = content.slice(end);
+  wakeText = (wakeText + tail).trim();
+  const draftText = personMentioned ? (internbotText + tail).trim() : undefined;
+  if (!botMentioned) return { text: content, wakeText, draftText };
+  return { botMentioned, text: wakeText ? (text + tail).trim() : '', draftText };
 }
 
 export function buildChatbotRequest(
@@ -140,7 +149,7 @@ export function buildChatbotRequest(
   const url = chatbotEndpoint(deployment.baseUrl);
   const accountExternalId = account.accountExternalId || account.zaloUid || '';
   if (!url || deployment.secret.length < 32 || !zaloUID.test(accountExternalId)) return null;
-  const { botMentioned, text, wakeText } = groupMentionTurn(message, accountExternalId);
+  const { botMentioned, text, wakeText, draftText } = groupMentionTurn(message, accountExternalId);
   if (!botMentioned && !(wakeText ?? text).trim()) return null;
 
   const requestId = randomUUID();
@@ -168,6 +177,7 @@ export function buildChatbotRequest(
   };
   if (!deliveryRequest) {
     payload.supports_internbot = true;
+    if (draftText) payload.internbot_text = draftText;
     const senderName = chatbotDisplayName(message.senderName);
     const sourceName = message.threadType === 'group' ? chatbotDisplayName(message.groupName) : senderName;
     if (senderName) payload.sender_name = senderName;

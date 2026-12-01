@@ -166,6 +166,42 @@ test('group tags wake only the addressed account and do not act as configured na
   assert.equal(JSON.parse(plainText.body).bot_mentioned, undefined);
 });
 
+test('Internbot separates native Zalo tags from the group question', () => {
+  const now = Date.now();
+  const tag = '@Bbi Hậu';
+  const question = 'hàng kí gửi gì e nhỉ';
+  const group: IncomingGatewayMessage = {
+    ...message(now), threadType: 'group', threadId: '50005',
+    content: `${tag} ${question}`,
+    mentions: [{ uid: '20003', pos: 0, len: tag.length }],
+  };
+  const request = buildChatbotRequest(account, group, deployment, now, undefined, true);
+  assert.ok(request);
+  const payload = JSON.parse(request.body);
+  assert.equal(payload.text, group.content);
+  assert.equal(payload.internbot_text, `[tag Zalo: "${tag}"] ${question}`);
+
+  const otherTag = '@Lan';
+  const prefix = `${tag} 😀 kiểm tra hàng của `;
+  const mixed = buildChatbotRequest(account, {
+    ...group, content: `${prefix}${otherTag} giúp em`, mentions: [
+      { uid: '20004', pos: prefix.length, len: otherTag.length },
+      ...group.mentions!,
+    ],
+  }, deployment, now);
+  assert.ok(mixed);
+  assert.equal(JSON.parse(mixed.body).internbot_text,
+    `[tag Zalo: "${tag}"] 😀 kiểm tra hàng của [tag Zalo: "${otherTag}"] giúp em`);
+
+  const aboutPerson = buildChatbotRequest(account, { ...group, content: `${tag} phụ trách kho nào?` }, deployment, now);
+  assert.ok(aboutPerson);
+  assert.equal(JSON.parse(aboutPerson.body).internbot_text, `[tag Zalo: "${tag}"] phụ trách kho nào?`);
+
+  const typed = buildChatbotRequest(account, { ...group, mentions: undefined }, deployment, now);
+  assert.ok(typed);
+  assert.equal(JSON.parse(typed.body).internbot_text, undefined);
+});
+
 test('a group delivery receipt preserves the original identity and is independently signed', async (t) => {
   t.after(() => {
     delete process.env.PERSONAL_ZALO_CHATBOT_BASE_URL;
