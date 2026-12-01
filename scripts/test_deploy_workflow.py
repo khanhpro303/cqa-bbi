@@ -70,8 +70,12 @@ class DeployWorkflowTest(unittest.TestCase):
             self.assertIn("- '{}'".format(path), self.workflow)
 
     def test_database_backup_precedes_container_recreation(self):
+        image_verified = self.rollout.index('new_images[$service]=$(docker image inspect')
+        transfer_removed = self.rollout.index('rm -- "$stage/images.tar.gz"')
         backup = self.rollout.index("docker exec cqa-db sh -c")
         archive_verified = self.rollout.index('gzip -t "$backup_dir/database.sql.gz.partial"')
+        self.assertLess(image_verified, transfer_removed)
+        self.assertLess(transfer_removed, backup)
         rollout_started = self.rollout.index("rollout_started=1")
         recreate = self.rollout.index(
             '"${compose[@]}" up -d --no-build', rollout_started

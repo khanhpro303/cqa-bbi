@@ -259,6 +259,10 @@ for service in "${services[@]}"; do
   rollback_tags[$service]="$container:rollback-$run_id"
 done
 
+# The verified images now live in Docker. Release the transfer archive before
+# the database backup and the following disk reserve check.
+rm -- "$stage/images.tar.gz"
+
 provision_personal_zalo_chatbot_secret
 provision_personal_zalo_gateway_admin_secret
 
