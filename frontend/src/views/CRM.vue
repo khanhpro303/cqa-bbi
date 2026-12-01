@@ -230,7 +230,7 @@
             </span>
           </div>
           <div class="crm-groups-table-container">
-            <v-table density="comfortable" class="crm-groups-table">
+            <v-table density="compact" class="crm-groups-table">
               <thead>
                 <tr>
                   <th scope="col" class="crm-col-name">Tên nhóm</th>
@@ -244,17 +244,39 @@
                 <tr v-for="g in tableGroups" :key="g.id">
                   <td class="crm-col-name py-2">
                     <div class="crm-group-title-row">
-                      <span class="font-weight-bold text-primary crm-group-name">{{ g.name }}</span>
-                      <v-chip v-if="g.zalo_group_id" size="x-small" color="success" class="font-weight-bold crm-group-badge" variant="flat">
-                        <v-icon start size="10">mdi-message-text-outline</v-icon>
-                        {{ isPersonalZaloGroup(g) ? 'Đã liên kết Zalo cá nhân' : 'Đã liên kết Zalo GMF' }}
+                      <span class="font-weight-bold text-primary crm-group-name text-truncate" :title="g.name">{{ g.name }}</span>
+                      <v-chip v-if="g.zalo_group_id" size="x-small" color="success" class="font-weight-bold flex-shrink-0" variant="flat"
+                        role="img" :aria-label="isPersonalZaloGroup(g) ? 'Đã liên kết Zalo cá nhân' : 'Đã liên kết Zalo GMF'">
+                        <v-icon size="12">mdi-message-text-outline</v-icon>
+                        <span class="crm-group-zalo-label ms-1">{{ isPersonalZaloGroup(g) ? 'Zalo cá nhân' : 'Zalo GMF' }}</span>
                       </v-chip>
-                      <v-chip v-if="g.channel" size="x-small" color="blue-grey" class="font-weight-bold crm-group-badge" variant="outlined">
-                        {{ isPersonalZaloGroup(g) ? g.channel.name : `OA: ${g.channel.name}` }}
+                      <v-chip v-if="g.channel" size="x-small" color="blue-grey" class="font-weight-bold crm-group-account" variant="outlined" :title="g.channel.name">
+                        <span class="text-truncate">{{ isPersonalZaloGroup(g) ? g.channel.name : `OA: ${g.channel.name}` }}</span>
                       </v-chip>
-                      <v-chip v-for="code in groupCodes(g)" :key="code" size="x-small" color="indigo" class="font-weight-bold crm-group-badge" variant="flat">
-                        Mã KH: {{ code }}
-                      </v-chip>
+                      <v-dialog v-if="groupCodes(g).length" max-width="440" scrollable :aria-labelledby="`crm-group-codes-${g.id}`">
+                        <template #activator="{ props: activatorProps }">
+                          <v-btn v-bind="activatorProps" size="x-small" color="indigo" variant="tonal" rounded="pill"
+                            class="crm-group-codes text-none"
+                            :aria-label="`Xem ${groupCodes(g).length} mã khách hàng của ${g.name}`">
+                            <span class="crm-group-code-preview text-truncate">{{ groupCodes(g)[0] }}</span>
+                            <span v-if="groupCodes(g).length > 1" class="ms-1 font-weight-bold">+{{ groupCodes(g).length - 1 }}</span>
+                          </v-btn>
+                        </template>
+                        <template #default="{ isActive }">
+                          <v-card>
+                            <v-card-title :id="`crm-group-codes-${g.id}`">Mã khách hàng</v-card-title>
+                            <v-card-text tabindex="0">
+                              <p class="mb-2 font-weight-medium">{{ g.name }}</p>
+                              <ul class="crm-group-code-list ps-4">
+                                <li v-for="code in groupCodes(g)" :key="code">{{ code }}</li>
+                              </ul>
+                            </v-card-text>
+                            <v-card-actions class="justify-end">
+                              <v-btn @click="isActive.value = false">Đóng</v-btn>
+                            </v-card-actions>
+                          </v-card>
+                        </template>
+                      </v-dialog>
                     </div>
                   </td>
                   <td class="crm-col-desc text-body-2 text-grey-darken-1 py-2">
@@ -3071,22 +3093,47 @@ function getGroupBrands(resource: string): string {
 }
 
 .crm-col-name {
-  min-width: 240px;
+  min-width: 300px;
 }
 
 .crm-group-title-row {
+  container-type: inline-size;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
+  gap: 6px;
 }
 
 .crm-group-name {
+  min-width: 0;
   line-height: 1.35;
 }
 
-.crm-group-badge {
-  max-width: 100%;
+.crm-group-account {
+  max-width: min(25%, 8rem);
+}
+
+.crm-group-account :deep(.v-chip__content) {
+  min-width: 0;
+}
+
+.crm-group-codes {
+  flex-shrink: 0;
+  min-width: 0;
+  padding-inline: 8px;
+}
+
+.crm-group-code-preview {
+  max-width: clamp(3rem, 20cqi, 8rem);
+}
+
+.crm-group-code-list {
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 360px) {
+  .crm-group-zalo-label {
+    display: none;
+  }
 }
 
 .crm-col-desc {

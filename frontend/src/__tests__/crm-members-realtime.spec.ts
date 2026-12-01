@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, ref } from 'vue'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import CRM from '../views/CRM.vue'
@@ -37,6 +37,45 @@ afterEach(() => {
   wrapper?.unmount()
   wrapper = undefined
   vi.unstubAllGlobals()
+})
+
+it('keeps linked CRM customer codes compact and opens the full list', async () => {
+  const codes = Array.from({ length: 19 }, (_, index) => `S${index + 1} - Cửa hàng ${index + 1}`)
+  vi.mocked(api.get).mockImplementation(async url => ({ data: url.endsWith('/crm/groups') ? [
+    { id: 'many', name: 'Nhóm nhiều mã', customer_codes: codes },
+    { id: 'legacy', name: 'Nhóm một mã', customer_code: 'S084' },
+    { id: 'empty', name: 'Nhóm chưa gắn' },
+  ] : [] }))
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  const dialog = defineComponent({
+    setup(_, { slots }) {
+      const isActive = ref(false)
+      return () => slots.activator ? [
+        slots.activator({ props: { onClick: () => { isActive.value = true } } }),
+        isActive.value ? h('div', { role: 'dialog' }, slots.default?.({ isActive })) : null,
+      ] : null
+    },
+  })
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
+  wrapper = mount(CRM, {
+    global: {
+      plugins: [pinia], mocks: { $t: (key: string) => key },
+      stubs: { ...stubs, VDialog: dialog }, renderStubDefaultSlot: true,
+    },
+  })
+  await flushPromises()
+
+  const summary = wrapper.get('button[aria-label="Xem 19 mã khách hàng của Nhóm nhiều mã"]')
+  expect(summary.get('.crm-group-code-preview').text()).toBe(codes[0])
+  expect(summary.text()).toContain('+18')
+  expect(wrapper.get('button[aria-label="Xem 1 mã khách hàng của Nhóm một mã"]').text()).toBe('S084')
+  expect(wrapper.findAll('.crm-group-codes')).toHaveLength(2)
+  expect(wrapper.text()).not.toContain(codes[18])
+
+  await summary.trigger('click')
+  expect(wrapper.get('[role="dialog"]').findAll('li').map(item => item.text())).toEqual(codes)
 })
 
 it('refreshes the group count and open member dialog after an addition and after coming online', async () => {
