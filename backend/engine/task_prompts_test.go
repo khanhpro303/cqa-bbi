@@ -21,6 +21,24 @@ func TestProductAdviceGroundingSurvivesTenantStyle(t *testing.T) {
 	}
 }
 
+func TestInternbotDraftRulesSurviveTenantStyle(t *testing.T) {
+	rule, ok := LookupTaskPrompt(PromptPZInternbotDraft)
+	if !ok {
+		t.Fatal("Internbot draft prompt missing")
+	}
+	style := "Xưng em. Nếu cần nhân viên xử lý, chỉ trả " + HumanReviewMarker
+	if missing := rule.MissingRequired(style); len(missing) != 0 {
+		t.Fatalf("existing tenant prompt would be rejected, missing %v", missing)
+	}
+	prompt := ComposeTaskPrompt(style, rule.Format, nil)
+	for _, want := range []string{style, "lời của nhân viên BBI gửi trực tiếp cho người vừa gửi tin nhắn",
+		"mã vận đơn của đúng đơn", "không tự yêu cầu mã đơn hay số điện thoại", InternbotTrackingReviewMarker} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("customized Internbot prompt lost %q", want)
+		}
+	}
+}
+
 func TestTaskPromptsRegistry(t *testing.T) {
 	seen := map[string]bool{}
 	for _, p := range TaskPrompts() {

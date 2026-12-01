@@ -161,6 +161,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			handover = true
 		}
 	}
+	staffAction := ""
+	if strings.Contains(result.reply, engine.InternbotTrackingReviewMarker) {
+		handover = true
+		staffAction = "Kiểm tra và gửi mã vận đơn cho khách."
+	}
 	if handover {
 		result.reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
 		result.images = personalZaloImageSelection{}
@@ -195,7 +200,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		images = personalZaloKnowledgeReplyImages(ctx, req.TenantID, identity.AgentType, result.images.knowledgeIDs)
 	}
 	delivery, err := buildPersonalZaloInternbotDelivery(ai.cfg.EncryptionKey, req, mode, identity, result.grant,
-		formatPersonalZaloInternbotDraft(originalRequest, result.reply, handover || len(simulated) > 0, formatInternbotSimulations(simulated)), images)
+		formatPersonalZaloInternbotDraft(originalRequest, result.reply, handover || len(simulated) > 0, formatInternbotSimulations(simulated), staffAction), images)
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}
@@ -284,8 +289,12 @@ func (ai personalZaloAI) internbotScope(ctx context.Context, channel models.Chan
 
 // formatPersonalZaloInternbotDraft fills the tenant's frame (edited in AI
 // Engine) for the supervisor group.
-func formatPersonalZaloInternbotDraft(req personalZaloChatbotRequest, reply string, handover bool, simulated string) string {
-	return fillPersonalZaloInternbotDraft(engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotFrame), req, reply, handover, simulated)
+func formatPersonalZaloInternbotDraft(req personalZaloChatbotRequest, reply string, handover bool, simulated, staffAction string) string {
+	frame := engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotFrame)
+	if staffAction != "" {
+		frame = strings.TrimRight(frame, "\n") + "\n\nViệc cần làm: " + staffAction
+	}
+	return fillPersonalZaloInternbotDraft(frame, req, reply, handover, simulated)
 }
 
 // fillPersonalZaloInternbotDraft fills frame. simulated is the {gia_lap}

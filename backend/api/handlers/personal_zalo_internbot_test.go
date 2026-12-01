@@ -24,6 +24,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -34,6 +35,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	const importSecret = "test-internbot-personal-zalo-channel-secret"
 	const gatewaySecret = "test-internbot-deployment-gateway-signing-secret"
 	const base = "/api/internal/chatbot/personal-zalo"
+	const usageModel = "internbot-signed-delivery-fixture"
 	credentials, err := pkg.Encrypt([]byte(`{"import_secret":"`+importSecret+`"}`), key)
 	if err != nil {
 		t.Fatal(err)
@@ -50,7 +52,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 
 	database, err := gorm.Open(mysql.New(mysql.Config{
 		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,
-	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +63,14 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	originalDB := db.DB
 	db.DB = database
 	t.Cleanup(func() { db.DB = originalDB; _ = pool.Close() })
+	usageLogged := make(chan struct{}, 1)
+	if err := database.Callback().Create().After("gorm:create").Register("test:internbot-usage", func(q *gorm.DB) {
+		if row, ok := q.Statement.Dest.(*models.AIUsageLog); ok && row.Model == usageModel {
+			usageLogged <- struct{}{}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	redisAddr := os.Getenv("TEST_REDIS_ADDR")
 	if redisAddr != "" {
 		client := redis.NewClient(&redis.Options{Addr: redisAddr})
@@ -144,16 +154,42 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		agent, _ := requestBody.Tweaks["Agent-fixture"].(map[string]any)
 		prompt, _ := agent["system_prompt"].(string)
 		flowPrompt.Store(prompt)
-		if !strings.Contains(prompt, "Hướng dẫn tiếng Việt của tenant") || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") {
-			t.Error("draft prompt omitted tenant instructions or guest restrictions")
+		if !strings.Contains(prompt, "Hướng dẫn tiếng Việt của tenant") || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") ||
+			!strings.Contains(prompt, engine.InternbotTrackingReviewMarker) {
+			t.Error("draft prompt omitted tenant instructions, guest restrictions, or the tracking rule")
 		}
 		token := r.Header.Get("X-LANGFLOW-GLOBAL-VAR-CQA_ERP_AGENT_TOKEN")
 		if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" || r.Header.Get("X-LANGFLOW-GLOBAL-VAR-ERP_PERMISSION_TOKEN") != "" {
 			t.Error("unverified customer did not get a knowledge-only credential")
 		}
-		_, _ = fmt.Fprint(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":"Đây là phản hồi thử."}}}]}]}`)
+		reply := "Đây là phản hồi thử."
+		switch requestBody.Input {
+		case "@Bbi Hậu chị ơi cho em xin mã vận đơn với ạ":
+			reply = "**" + engine.InternbotTrackingReviewMarker + "**"
+		case "Chị kiểm tra đơn giúp em, cho em xin mã vận đơn với ạ":
+			reply = engine.GuestVerificationMarker
+		case "Gửi lại mã vận đơn cho em ạ":
+			reply = engine.HumanReviewMarker
+		case "Cho em xin mã vận đơn của đơn DH01 ạ":
+			reply = "Dạ, mã vận đơn của đơn DH01 là GHN123456 ạ."
+		}
+		_, _ = fmt.Fprintf(w, `{"provider":"openai","model":%q,"input_tokens":1,"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, usageModel, reply)
 	}))
 	t.Cleanup(flow.Close)
+	t.Cleanup(func() {
+		// Langflow logs usage asynchronously. Keep the fixture DB installed until
+		// each successful mock run has reached its usage insert.
+		deadline := time.NewTimer(5 * time.Second)
+		defer deadline.Stop()
+		for range flowCalls.Load() {
+			select {
+			case <-usageLogged:
+			case <-deadline.C:
+				t.Error("timed out waiting for Langflow usage logs")
+				return
+			}
+		}
+	})
 	router := gin.New()
 	auth := middleware.InternalHMACAuth(middleware.PersonalZaloChatbotSecretResolver(key, gatewaySecret), 5*time.Minute)
 	cfg := &config.Config{EncryptionKey: key, LangflowAPIURL: flow.URL, LangflowFlowID: "internal-flow"}
@@ -234,7 +270,38 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		t.Fatalf("group handover simulation missing from supervisor: %q", groupDraft.Text)
 	}
 	checkDelivery(group, groupDraft, "777", personalZaloIdentityDigest(groupDraft.Text), http.StatusOK)
-	wantFlowCalls := int32(2)
+	for _, question := range []string{
+		"@Bbi Hậu chị ơi cho em xin mã vận đơn với ạ",
+		"Chị kiểm tra đơn giúp em, cho em xin mã vận đơn với ạ",
+		"Gửi lại mã vận đơn cho em ạ",
+	} {
+		tracking := direct
+		tracking.Text, tracking.MessageID = question, uuid.NewString()
+		trackingDraft := decode(post("", tracking, "", http.StatusOK))
+		if !strings.Contains(trackingDraft.Text, "Tin nhắn: "+question) ||
+			!strings.Contains(trackingDraft.Text, "Cần nhân viên xử lý") ||
+			!strings.Contains(trackingDraft.Text, "Phản hồi đề xuất:\nDạ, em xin phép nhờ nhân viên phụ trách tiếp tục hỗ trợ anh/chị ạ.") ||
+			!strings.Contains(trackingDraft.Text, "Việc cần làm: Kiểm tra và gửi mã vận đơn cho khách.") ||
+			strings.Contains(trackingDraft.Text, engine.InternbotTrackingReviewMarker) {
+			t.Fatalf("tracking review omitted the staff action, customer reply, or original message: %q", trackingDraft.Text)
+		}
+		checkDelivery(tracking, trackingDraft, "777", personalZaloIdentityDigest(trackingDraft.Text), http.StatusOK)
+	}
+	confirmed := direct
+	confirmed.Text, confirmed.MessageID = "Cho em xin mã vận đơn của đơn DH01 ạ", "tracking-confirmed"
+	confirmed.RecentMessages = []personalZaloRecentMessage{{
+		MessageID: "staff-tracking", FromAccount: true, SentAt: now.Add(-time.Minute),
+		Text: "Mã vận đơn của đơn DH01 là GHN123456",
+	}}
+	confirmedDraft := decode(post("", confirmed, "", http.StatusOK))
+	if !strings.Contains(confirmedDraft.Text, "Phản hồi đề xuất:\nDạ, mã vận đơn của đơn DH01 là GHN123456 ạ.") ||
+		strings.Contains(confirmedDraft.Text, "Cần nhân viên xử lý") || strings.Contains(confirmedDraft.Text, "Việc cần làm") {
+		t.Fatalf("confirmed tracking draft should be a customer reply: %q", confirmedDraft.Text)
+	}
+	if prompt, _ := flowPrompt.Load().(string); !strings.Contains(prompt, "Nhân viên: "+confirmed.RecentMessages[0].Text) {
+		t.Fatal("Langflow did not receive the employee's tracking confirmation")
+	}
+	wantFlowCalls := int32(6)
 	if redisAddr != "" {
 		groupQuestion := group
 		groupQuestion.SchemaVersion = personalZaloInternbotProtocol
@@ -292,9 +359,10 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 func TestPersonalZaloInternbotDraftFitsZaloTextLimit(t *testing.T) {
 	draft := formatPersonalZaloInternbotDraft(personalZaloChatbotRequest{
 		ThreadType: "group", ThreadID: "789", Text: strings.Repeat("😃", 400), SentAt: time.Now(),
-	}, strings.Repeat("🛡", 2000), true, "")
-	if personalZaloTextBoundary(draft, personalZaloTextLimit) != len(draft) || !strings.HasSuffix(draft, "…") {
-		t.Fatal("draft exceeded the Zalo UTF-16 limit or lost its truncation marker")
+	}, strings.Repeat("🛡", 2000), true, "", "Kiểm tra và gửi mã vận đơn cho khách.")
+	if personalZaloTextBoundary(draft, personalZaloTextLimit) != len(draft) ||
+		!strings.HasSuffix(draft, "…\n\nViệc cần làm: Kiểm tra và gửi mã vận đơn cho khách.") {
+		t.Fatal("draft exceeded the Zalo UTF-16 limit or lost the truncation marker or staff action")
 	}
 }
 
@@ -323,7 +391,7 @@ func TestPersonalZaloInternbotDefaultFrameMatchesTheOldDraft(t *testing.T) {
 			}
 			want := "Internbot · " + source + "\nKhách: " + sender + " · 09:05\nTin nhắn: " +
 				clipPersonalZaloInternbotText(req.Text, 400) + status + "\n\nPhản hồi đề xuất:\n" + reply
-			if got := formatPersonalZaloInternbotDraft(req, reply, handover, ""); got != want {
+			if got := formatPersonalZaloInternbotDraft(req, reply, handover, "", ""); got != want {
 				t.Fatalf("handover=%v draft:\n%q\nwant\n%q", handover, got, want)
 			}
 		}

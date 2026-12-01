@@ -28,8 +28,9 @@ var (
 		`|ton bao nhieu|so luong ton|con (?:hang|size|mau|san hang)` +
 		`|(?:tra|xem|kiem tra) don|don (?:hang )?(?:cua|hom nay|den dau|toi dau|sap giao)|don nao sap giao` +
 		`|(?:tra|xem|kiem tra) cong no|cong no cua|no bao nhieu)\b`)
-	guestERPTopic = regexp.MustCompile(`\b(?:bao gia|don gia|gia (?:ban|si|le)|ton kho|het hang|trang thai don|cong no)\b`)
-	guestPolicy   = regexp.MustCompile(`\b(?:chinh sach|quy trinh|quy dinh|nghia la gi)\b`)
+	guestERPTopic            = regexp.MustCompile(`\b(?:bao gia|don gia|gia (?:ban|si|le)|ton kho|het hang|trang thai don|cong no)\b`)
+	guestPolicy              = regexp.MustCompile(`\b(?:chinh sach|quy trinh|quy dinh|nghia la gi)\b`)
+	internbotTrackingRequest = regexp.MustCompile(`\b(?:(?:xin|gui|cho) (?:(?:em|toi|minh|anh|chi) )?(?:xin )?|tra(?: cuu)? |kiem tra |lay )(?:lai )?ma van don\b`)
 )
 
 func guestKnowledgeRequiresVerification(text string) bool {
@@ -63,7 +64,7 @@ type GuestKnowledgeRules struct {
 
 // RunGuestKnowledgeWithScope adds a specialist's signed scope and prompt to a public guest turn.
 func RunGuestKnowledgeWithScope(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, prompt string, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledge(ctx, client, flow, key, tenantID, scope, text, permission, "", PromptKnowledgeImages, prompt, false, rules)
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, "", PromptKnowledgeImages, prompt, "", false, false, rules)
 }
 
 // RunPersonalZaloGuestKnowledge uses the public knowledge grant and the
@@ -73,7 +74,7 @@ func RunGuestKnowledgeWithScope(ctx context.Context, client *LangflowClient, flo
 // memory is what earlier sessions taught about this chat (chatmemory
 // PromptContext), added to the prompt; "" adds nothing.
 func RunPersonalZaloGuestKnowledge(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, memory string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, "", memory, complaints, rules)
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, "", memory, complaints, false, rules)
 }
 
 // RunPersonalZaloGuestDraft uses the guest knowledge grant with the tenant's
@@ -81,7 +82,10 @@ func RunPersonalZaloGuestKnowledge(ctx context.Context, client *LangflowClient, 
 // permission then carries a simulated complaint grant (Internbot), so no
 // record is changed.
 func RunPersonalZaloGuestDraft(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, publicPrompt, guide string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledge(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, publicPrompt, complaints, rules)
+	// Tracking drafts can use a code already shared in the conversation or ask staff to check.
+	// The same guest token still prevents access to ERP.
+	trackingDraft := internbotTrackingRequest.MatchString(normalizedEvidenceText(text))
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, publicPrompt, "", complaints, trackingDraft, rules)
 }
 
 func guestKnowledgePrompt(tenantID string, rules GuestKnowledgeRules) string {
@@ -98,18 +102,20 @@ func guestKnowledgePrompt(tenantID string, rules GuestKnowledgeRules) string {
 	return prompt
 }
 
-func runGuestKnowledge(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, imagePromptKey, publicPrompt string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, imagePromptKey, publicPrompt, "", complaints, rules)
-}
-
-func runGuestKnowledgeWithMemory(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, imagePromptKey, publicPrompt, memory string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	if !complaints && guestKnowledgeRequiresVerification(text) {
+func runGuestKnowledgeWithMemory(ctx context.Context, client *LangflowClient, flow LangflowConfig, key, tenantID, scope, text, permission, guide, imagePromptKey, publicPrompt, memory string, complaints, trackingDraft bool, rules GuestKnowledgeRules) (LangflowResult, error) {
+	if !complaints && !trackingDraft && guestKnowledgeRequiresVerification(text) {
 		return LangflowResult{Text: GuestKnowledgeVerificationReply}, nil
 	}
 	if !rules.Knowledge && !complaints {
+		if trackingDraft {
+			return LangflowResult{Text: InternbotTrackingReviewMarker}, nil
+		}
 		return LangflowResult{Text: GuestKnowledgeUnavailableReply}, nil
 	}
 	if !GuestKnowledgeConfigured(flow) || key == "" || tenantID == "" || scope == "" {
+		if trackingDraft {
+			return LangflowResult{Text: InternbotTrackingReviewMarker}, nil
+		}
 		return LangflowResult{}, ErrGuestKnowledgeNotConfigured
 	}
 	token, err := SignKnowledgePreviewToken(key, tenantID, "public")
@@ -140,11 +146,18 @@ func runGuestKnowledgeWithMemory(ctx context.Context, client *LangflowClient, fl
 	if err != nil {
 		return LangflowResult{}, err
 	}
+	reply := strings.TrimSpace(result.Text)
 	switch {
+	case trackingDraft && (strings.Contains(result.Text, GuestVerificationMarker) ||
+		reply == GuestKnowledgeVerificationReply || reply == GuestKnowledgeUnavailableReply || reply == HumanReviewMarker):
+		result.Text = InternbotTrackingReviewMarker
 	case strings.Contains(result.Text, GuestVerificationMarker):
 		result.Text = GuestKnowledgeVerificationReply
-	case strings.TrimSpace(result.Text) == "", strings.Contains(result.Text, "[RICH_MESSAGE_SENT]"):
+	case reply == "", strings.Contains(result.Text, "[RICH_MESSAGE_SENT]"):
 		result.Text = GuestKnowledgeUnavailableReply
+		if trackingDraft {
+			result.Text = InternbotTrackingReviewMarker
+		}
 	}
 	return result, nil
 }
