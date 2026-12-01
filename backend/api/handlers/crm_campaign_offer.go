@@ -254,7 +254,7 @@ func PreviewCampaignOffer(cfg *config.Config) gin.HandlerFunc {
 		defer cancel()
 		var group models.CRMGroup
 		err := db.DB.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenantID, body.GroupID).First(&group).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (group.ZaloGroupID == "" || (group.ChannelID != "" && group.ChannelID != body.ChannelID))) {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "offer_group_unavailable"})
 			return
 		}

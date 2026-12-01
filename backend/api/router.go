@@ -458,6 +458,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.POST("/recommendations/refresh", middleware.RequirePermission("ai_agents", "w"), middleware.RateLimit(4), handlers.RefreshRecommendations)
 			tenant.POST("/recommendations/job", middleware.RequirePermission("ai_agents", "w"), middleware.RequirePermission("jobs", "r"), handlers.EnsureRecommendJob)
 			tenant.GET("/recommendations/customers", middleware.RequireRole("owner", "admin"), middleware.RequirePermission("ai_agents", "r"), middleware.RequirePermission("orders", "r"), handlers.ListRecommendCustomers)
+			tenant.GET("/recommendations/customer-insights", middleware.RequireRole("owner", "admin"), middleware.RequirePermission("ai_agents", "r"), middleware.RequirePermission("orders", "r"), handlers.ListRecommendCustomerInsights)
 			tenant.GET("/recommendations/cycles", middleware.RequireRole("owner", "admin"), middleware.RequirePermission("ai_agents", "r"), middleware.RequirePermission("orders", "r"), handlers.ListRepurchaseCycles)
 			tenant.GET("/recommendations/cobuy", middleware.RequireRole("owner", "admin"), middleware.RequirePermission("ai_agents", "r"), handlers.ListCobuyRules)
 			tenant.POST("/recommendations/test", middleware.RequireRole("owner", "admin"), middleware.RequirePermission("ai_agents", "r"), middleware.RequirePermission("orders", "r"), middleware.RateLimit(30), handlers.TestRecommendations)

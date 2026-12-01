@@ -112,7 +112,7 @@ func campaignOfferAudience(ctx context.Context, cfg *config.Config, group models
 		return product, nil, err
 	}
 	var accounts []models.CachedCustomer
-	if err := query.Select("ma", "ho_va_ten").Where("tenant_id = ? AND ma IN ?", group.TenantID, codes).
+	if err := query.Select("ma", "ho_va_ten").Where("tenant_id = ? AND TRIM(SUBSTRING_INDEX(ma, ' - ', 1)) IN ?", group.TenantID, codes).
 		Order("updated_at DESC, id ASC").Find(&accounts).Error; err != nil {
 		return product, nil, err
 	}
@@ -202,9 +202,13 @@ type offerProfile struct {
 func (w *campaignOfferWriter) profile(ctx context.Context, code string) (offerProfile, error) {
 	var profile offerProfile
 	var row models.ChatCustomerProfile
+	profileChannelID := w.group.ChannelID
+	if profileChannelID == "" {
+		profileChannelID = w.channelID
+	}
 	err := db.DB.WithContext(ctx).Select("profile").
 		Where("tenant_id = ? AND customer_code = ? AND (subject_type = ? OR (subject_type = ? AND subject_id = ? AND channel_id = ?))",
-			w.group.TenantID, code, "user", "group", w.group.ZaloGroupID, w.channelID).
+			w.group.TenantID, code, "user", "group", w.group.ZaloGroupID, profileChannelID).
 		Order("last_session_at DESC, updated_at DESC").First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return profile, nil

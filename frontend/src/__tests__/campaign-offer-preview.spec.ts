@@ -19,6 +19,7 @@ const offer: CampaignOffer = {
   productMarkdown: 'Thông tin SKU ERP-1',
 }
 const nextGroup = { id: 'gmf-2', name: 'Nhóm GMF 2' }
+const personalGroup = { id: 'personal-1', name: 'Nhóm Zalo cá nhân', channelId: 'personal-zalo-1' }
 const delayedSample: PreviewResult = {
   eligible: 1,
   skipped: 2,
@@ -63,6 +64,33 @@ describe('CRM offer preview', () => {
       await flushPromises()
       expect(api.previewCampaignOffer.mock.calls[1]?.[1]).toBe('gmf-2')
       expect(wrapper.text()).toContain('Nhóm chưa có khách hàng liên kết với hồ sơ ERP.')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('previews a CRM group with no scheduled delivery group', async () => {
+    api.previewCampaignOffer.mockResolvedValueOnce({ eligible: 0, skipped: 0, customers: [] })
+    const wrapper = mountPreview()
+    try {
+      await wrapper.setProps({ groups: [personalGroup] })
+      await wrapper.get('button').trigger('click')
+      await flushPromises()
+      expect(api.previewCampaignOffer.mock.calls[0]?.[1]).toBe(personalGroup.id)
+      expect(wrapper.text()).toContain('Thao tác này không gửi tin và không thay đổi nhóm nhận tin.')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('prefers the scheduled GMF group over the initial option', async () => {
+    api.previewCampaignOffer.mockResolvedValueOnce({ eligible: 0, skipped: 0, customers: [] })
+    const wrapper = mountPreview()
+    try {
+      await wrapper.setProps({ groups: [personalGroup, nextGroup], preferredGroupId: nextGroup.id })
+      await wrapper.get('button').trigger('click')
+      expect(api.previewCampaignOffer.mock.calls[0]?.[1]).toBe(nextGroup.id)
+      await flushPromises()
     } finally {
       wrapper.unmount()
     }

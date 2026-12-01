@@ -65,6 +65,16 @@
           <!-- Step 3: Schedule & segments -->
           <template #item.3>
             <v-form ref="form3Ref" class="pt-2">
+              <CampaignOfferPreview
+                v-if="form.offer"
+                :offer="form.offer"
+                :groups="groups"
+                :preferred-group-id="preferredOfferPreviewGroupId"
+                :channel-id="form.channelId"
+                :link="form.message.link"
+                :disabled="!!saving"
+                class="mb-4"
+              />
               <p class="text-caption text-grey-darken-1 mb-3">{{ $t('campaign_schedule_hint') }}</p>
               <v-alert v-if="form.offer" type="info" variant="tonal" density="compact" class="mb-3 text-body-2">
                 {{ $t('campaign_offer_schedule_hint') }}
@@ -99,14 +109,6 @@
               >
                 {{ $t('campaign_add_segment') }}
               </v-btn>
-              <CampaignOfferPreview
-                v-if="form.offer"
-                :offer="form.offer"
-                :groups="offerPreviewGroups"
-                :channel-id="form.channelId"
-                :link="form.message.link"
-                :disabled="!!saving"
-              />
             </v-form>
           </template>
         </v-stepper>
@@ -233,10 +235,9 @@ const scheduleGroups = computed(() => {
   if (!form.value.offer) return props.groups
   return props.groups.filter((group) => group.zaloGroupId && (!group.channelId || group.channelId === form.value.channelId))
 })
-const offerPreviewGroups = computed(() => {
-  const selected = new Set(form.value.segments.map((segment) => segment.groupId))
-  return scheduleGroups.value.filter((group) => selected.has(group.id))
-})
+const preferredOfferPreviewGroupId = computed(() => form.value.segments
+  .find((segment) => scheduleGroups.value.some((group) => group.id === segment.groupId))?.groupId,
+)
 
 function newSegment(): CampaignSegment {
   return {

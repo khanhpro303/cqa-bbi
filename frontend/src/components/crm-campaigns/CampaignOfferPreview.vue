@@ -1,7 +1,8 @@
 <template>
-  <v-card variant="outlined" class="mt-4">
+  <v-card variant="outlined">
     <v-card-text>
-      <div class="text-subtitle-2 mb-3">{{ $t('campaign_preview') }}</div>
+      <div class="text-subtitle-2 mb-1">{{ $t('campaign_preview') }}</div>
+      <p class="text-body-2 text-medium-emphasis mb-3">{{ $t('campaign_offer_preview_scope') }}</p>
       <p v-if="!groups.length" class="text-body-2 text-medium-emphasis">
         {{ $t('campaign_offer_preview_required') }}
       </p>
@@ -61,7 +62,7 @@
 
 <script setup lang="ts">
 import { isAxiosError } from 'axios'
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { previewCampaignOffer } from './campaignsApi'
 import type { CampaignOffer, CampaignOfferPreview, SelectOption } from './types'
@@ -70,20 +71,26 @@ const props = defineProps<{
   offer: CampaignOffer
   channelId: string
   groups: SelectOption[]
+  preferredGroupId?: string
   link?: string
   disabled?: boolean
 }>()
 
 const { t, te } = useI18n()
-const groupId = ref('')
+const chosenGroupId = ref('')
+const groupId = computed({
+  get: () => {
+    if (props.groups.some((group) => group.id === chosenGroupId.value)) return chosenGroupId.value
+    const preferred = props.groups.find((group) => group.id === props.preferredGroupId)
+    return preferred?.id ?? props.groups[0]?.id ?? ''
+  },
+  set: (id: string) => { chosenGroupId.value = id },
+})
 const preview = ref<CampaignOfferPreview>()
 const loading = ref(false)
 const error = ref('')
 let request: AbortController | undefined
 
-watch(() => props.groups, (groups) => {
-  if (!groups.some((group) => group.id === groupId.value)) groupId.value = groups[0]?.id ?? ''
-}, { immediate: true })
 watch([groupId, () => props.offer, () => props.channelId, () => props.link], clearPreview, { deep: true })
 onBeforeUnmount(clearPreview)
 

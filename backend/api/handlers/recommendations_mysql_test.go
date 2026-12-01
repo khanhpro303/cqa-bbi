@@ -71,8 +71,19 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	if err := database.Create(&rules).Error; err != nil {
 		t.Fatal(err)
 	}
-	profile := models.CustomerTasteProfile{TenantID: tenant, CustomerCode: "KH1", RunID: "run-new", Orders: 4, Lines: 2, RFM: "R5F4M4", RFMSegment: "Khách VIP", UpdatedAt: now}
-	if err := database.Create(&profile).Error; err != nil {
+	profiles := []models.CustomerTasteProfile{
+		{TenantID: tenant, CustomerCode: "KH1", RunID: "run-new", Dims: 4, Orders: 4, Lines: 2, Segments: `[{"group":"Fullface","share":0.75}]`, RecencyDays: 5, Frequency: 4, Monetary: 5_000_000, RFM: "R5F4M4", RFMSegment: "Khách VIP", UpdatedAt: now},
+		{TenantID: tenant, CustomerCode: "KH2", RunID: "run-new", Dims: 0, Orders: 2, Lines: 1, Segments: `[{"group":"Half","share":1}]`, RecencyDays: 12, Frequency: 2, Monetary: 1_200_000, RFM: "R4F2M2", RFMSegment: "Khách mới / ít nhập", UpdatedAt: now},
+		{TenantID: tenant, CustomerCode: "KH9", RunID: "run-old", Dims: 4, Orders: 9, Lines: 3, RFM: "R5F5M5", RFMSegment: "Khách VIP", UpdatedAt: now},
+	}
+	if err := database.Create(&profiles).Error; err != nil {
+		t.Fatal(err)
+	}
+	cached := []models.CachedCustomer{
+		{ID: pkg.NewUUID(), TenantID: tenant, MA: "KH1 - Minh Anh", HO_VA_TEN: "Minh Anh", REGION: "Miền Nam", CreatedAt: now, UpdatedAt: now},
+		{ID: pkg.NewUUID(), TenantID: tenant, MA: "KH2", HO_VA_TEN: "Bảo Long", REGION: "Miền Bắc", CreatedAt: now, UpdatedAt: now},
+	}
+	if err := database.Create(&cached).Error; err != nil {
 		t.Fatal(err)
 	}
 	gin.SetMode(gin.TestMode)
@@ -88,8 +99,29 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 	}
 	// "lines" is a reserved word in MySQL: the picker query must quote it.
 	code, body := call(ListRecommendCustomers, "/customers")
-	if picked, _ := body["customers"].([]any); code != 200 || len(picked) != 1 || picked[0].(map[string]any)["lines"] != float64(2) {
+	if picked, _ := body["customers"].([]any); code != 200 || len(picked) != 2 || picked[0].(map[string]any)["lines"] != float64(2) {
 		t.Fatalf("customer picker %d %v", code, body)
+	}
+	code, body = call(ListRecommendCustomerInsights, "/customer-insights")
+	if items, _ := body["customers"].([]any); code != 200 || body["total"] != float64(2) || len(items) != 2 {
+		t.Fatalf("customer insights %d %v", code, body)
+	} else {
+		first := items[0].(map[string]any)
+		if first["customer_code"] != "KH1" || first["name"] != "Minh Anh" || first["region"] != "Miền Nam" || first["overdue_count"] != float64(1) {
+			t.Errorf("first customer insight = %v", first)
+		}
+		if segs, _ := body["rfm_segments"].([]any); len(segs) != 2 || segs[0].(map[string]any)["segment"] != "Khách VIP" {
+			t.Errorf("rfm_segments = %v", body["rfm_segments"])
+		}
+	}
+	if code, body = call(ListRecommendCustomerInsights, "/customer-insights?q=Minh"); code != 200 || body["total"] != float64(1) {
+		t.Errorf("search by cached customer name = %d %v", code, body)
+	}
+	if code, body = call(ListRecommendCustomerInsights, "/customer-insights?filter=due_soon"); code != 200 || body["total"] != float64(1) {
+		t.Errorf("filter due_soon = %d %v", code, body)
+	}
+	if code, _ = call(ListRecommendCustomerInsights, "/customer-insights?filter=bogus"); code != 400 {
+		t.Errorf("bad filter code %d", code)
 	}
 	code, body = call(ListRepurchaseCycles, "/cycles?status=due")
 	list, _ := body["cycles"].([]any)
