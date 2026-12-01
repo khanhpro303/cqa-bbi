@@ -98,8 +98,8 @@ func TestRecommendCycleAndCobuyTablesMySQL(t *testing.T) {
 		return w.Code, body
 	}
 	// "lines" is a reserved word in MySQL: the picker query must quote it.
-	code, body := call(ListRecommendCustomers, "/customers")
-	if picked, _ := body["customers"].([]any); code != 200 || len(picked) != 2 || picked[0].(map[string]any)["lines"] != float64(2) {
+	code, body := call(ListRecommendCustomers, "/customers?q=KH1")
+	if picked, _ := body["customers"].([]any); code != 200 || len(picked) != 1 || picked[0].(map[string]any)["lines"] != float64(2) {
 		t.Fatalf("customer picker %d %v", code, body)
 	}
 	code, body = call(ListRecommendCustomerInsights, "/customer-insights")
