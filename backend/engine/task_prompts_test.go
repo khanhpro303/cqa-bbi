@@ -31,8 +31,8 @@ func TestInternbotDraftRulesSurviveTenantStyle(t *testing.T) {
 		t.Fatalf("existing tenant prompt would be rejected, missing %v", missing)
 	}
 	prompt := ComposeTaskPrompt(style, rule.Format, nil)
-	for _, want := range []string{style, "lời của nhân viên BBI gửi trực tiếp cho người vừa gửi tin nhắn",
-		"mã vận đơn của đúng đơn", "không tự yêu cầu mã đơn hay số điện thoại", InternbotTrackingReviewMarker} {
+	for _, want := range []string{style, "lời của nhân viên BBI gửi cho người vừa nhắn",
+		"Nếu đủ căn cứ, trả lời trực tiếp", "Không hỏi thêm chỉ để trì hoãn", "thêm một dòng ngắn nêu việc nhân viên cần làm", HumanReviewMarker} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("customized Internbot prompt lost %q", want)
 		}

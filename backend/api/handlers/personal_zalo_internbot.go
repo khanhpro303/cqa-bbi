@@ -116,6 +116,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
 	var result personalZaloAIResult
 	var simulated []internbotSimulation
+	var staffAction string
 	if !handover {
 		scope, err := ai.internbotScope(ctx, channel, req, mode)
 		if err != nil {
@@ -153,18 +154,15 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 				defer cancel()
 			}
 		}
-		handover = simulationErr != nil || result.handover || strings.TrimSpace(result.reply) == personalZaloAIHandoverMarker
+		modelHandover, action := parsePersonalZaloInternbotHandover(result.reply)
+		handover = simulationErr != nil || result.handover || modelHandover
+		staffAction = action
 		// As the chatbot does after its complaint flow: a complaint the bot
 		// did not record, or a request for a person, is handed over.
 		if complaints && !handover && len(simulated) == 0 &&
 			(personalZaloHandoverRequested(req.Text) || workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)) {
 			handover = true
 		}
-	}
-	staffAction := ""
-	if strings.Contains(result.reply, engine.InternbotTrackingReviewMarker) {
-		handover = true
-		staffAction = "Kiểm tra và gửi mã vận đơn cho khách."
 	}
 	if handover {
 		result.reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
@@ -287,23 +285,33 @@ func (ai personalZaloAI) internbotScope(ctx context.Context, channel models.Chan
 	return personalZaloSessionFlowScope(req, base+":"+id), nil
 }
 
+func parsePersonalZaloInternbotHandover(reply string) (bool, string) {
+	first, rest, _ := strings.Cut(strings.TrimSpace(reply), "\n")
+	if strings.Trim(strings.TrimSpace(first), "*`") != engine.HumanReviewMarker {
+		// A malformed handover must not expose its internal note as the customer draft.
+		return strings.Contains(reply, engine.HumanReviewMarker), ""
+	}
+	action, _, _ := strings.Cut(strings.TrimSpace(rest), "\n")
+	action = strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(
+		customercases.StripRefs(personalZaloStripHandoverMarker(action)))), " ")
+	return true, clipPersonalZaloInternbotText(action, 240)
+}
+
 // formatPersonalZaloInternbotDraft fills the tenant's frame (edited in AI
 // Engine) for the supervisor group.
 func formatPersonalZaloInternbotDraft(req personalZaloChatbotRequest, reply string, handover bool, simulated, staffAction string) string {
-	frame := engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotFrame)
-	if staffAction != "" {
-		frame = strings.TrimRight(frame, "\n") + "\n\nViệc cần làm: " + staffAction
-	}
-	return fillPersonalZaloInternbotDraft(frame, req, reply, handover, simulated)
+	return fillPersonalZaloInternbotDraft(engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotFrame), req, reply, handover, simulated, staffAction)
 }
 
-// fillPersonalZaloInternbotDraft fills frame. simulated is the {gia_lap}
-// block (what the bot would have written); a frame saved before that
-// variable existed gets it at the end.
-func fillPersonalZaloInternbotDraft(frame string, req personalZaloChatbotRequest, reply string, handover bool, simulated string) string {
+// fillPersonalZaloInternbotDraft adds internal notes to the supervisor frame
+// and reserves room for them before clipping the customer-facing reply.
+func fillPersonalZaloInternbotDraft(frame string, req personalZaloChatbotRequest, reply string, handover bool, simulated, staffAction string) string {
 	simulated = strings.TrimSpace(simulated)
 	if simulated != "" && !strings.Contains(frame, "{gia_lap}") {
 		frame = strings.TrimRight(frame, "\n") + "\n\n{gia_lap}"
+	}
+	if staffAction != "" {
+		frame = strings.TrimRight(frame, "\n") + "\n\nViệc cần làm: {viec_can_lam}"
 	}
 	source := strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(req.SourceName)), " ")
 	if source == "" {
@@ -321,7 +329,7 @@ func fillPersonalZaloInternbotDraft(frame string, req personalZaloChatbotRequest
 	// limit, shared when the frame repeats it.
 	vars := map[string]string{
 		"nhom": source, "khach": sender, "gio": req.SentAt.In(location).Format("15:04"),
-		"tin_nhan": clipPersonalZaloInternbotText(req.Text, 400),
+		"tin_nhan": clipPersonalZaloInternbotText(req.Text, 400), "viec_can_lam": staffAction,
 	}
 	show := map[string]bool{"neu_can_nhan_vien": handover}
 	if simulated == "" {

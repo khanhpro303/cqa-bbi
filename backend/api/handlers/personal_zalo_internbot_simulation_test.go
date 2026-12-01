@@ -59,7 +59,7 @@ func TestPersonalZaloInternbotDraftShowsSimulation(t *testing.T) {
 		t.Fatalf("draft without a simulation = %q", got)
 	}
 	old := "{khach}: {tin_nhan}\n> {phan_hoi}"
-	if got := fillPersonalZaloInternbotDraft(old, req, "Dạ.", true, sim); got != "An: kính nứt\n> Dạ.\n\n"+sim {
+	if got := fillPersonalZaloInternbotDraft(old, req, "Dạ.", true, sim, ""); got != "An: kính nứt\n> Dạ.\n\n"+sim {
 		t.Fatalf("old frame draft = %q", got)
 	}
 }

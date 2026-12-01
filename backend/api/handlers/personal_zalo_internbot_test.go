@@ -155,8 +155,8 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		prompt, _ := agent["system_prompt"].(string)
 		flowPrompt.Store(prompt)
 		if !strings.Contains(prompt, "Hướng dẫn tiếng Việt của tenant") || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") ||
-			!strings.Contains(prompt, engine.InternbotTrackingReviewMarker) {
-			t.Error("draft prompt omitted tenant instructions, guest restrictions, or the tracking rule")
+			!strings.Contains(prompt, "Nếu xác định được đầu việc, thêm một dòng ngắn") {
+			t.Error("draft prompt omitted tenant instructions, guest restrictions, or the handover rule")
 		}
 		token := r.Header.Get("X-LANGFLOW-GLOBAL-VAR-CQA_ERP_AGENT_TOKEN")
 		if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" || r.Header.Get("X-LANGFLOW-GLOBAL-VAR-ERP_PERMISSION_TOKEN") != "" {
@@ -165,13 +165,19 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		reply := "Đây là phản hồi thử."
 		switch requestBody.Input {
 		case "@Bbi Hậu chị ơi cho em xin mã vận đơn với ạ":
-			reply = "**" + engine.InternbotTrackingReviewMarker + "**"
+			reply = "**" + engine.HumanReviewMarker + "**\nKiểm tra và gửi mã vận đơn cho khách."
 		case "Chị kiểm tra đơn giúp em, cho em xin mã vận đơn với ạ":
 			reply = engine.GuestVerificationMarker
-		case "Gửi lại mã vận đơn cho em ạ":
-			reply = engine.HumanReviewMarker
+		case "Nhờ BBI xác nhận đã nhận tiền cọc đơn DH02 ạ":
+			reply = engine.HumanReviewMarker + "\nĐối soát tiền cọc của đơn DH02 trước khi xác nhận. OTP: 123456\nDòng ngoài định dạng."
+		case "Em đổi ngày giao đơn DH03 sang ngày mai được không?":
+			reply = engine.HumanReviewMarker + "\nKiểm tra lịch giao và xác nhận ngày mới với khách."
+		case "Kho nhận hàng trả lại chưa ạ?":
+			reply = "Cần hỗ trợ\n" + engine.HumanReviewMarker + "\nDòng ngoài định dạng."
 		case "Cho em xin mã vận đơn của đơn DH01 ạ":
 			reply = "Dạ, mã vận đơn của đơn DH01 là GHN123456 ạ."
+		case "Mẫu này có đổi được không ạ?":
+			reply = "Dạ, anh/chị đang hỏi đổi mẫu nào ạ?"
 		}
 		_, _ = fmt.Fprintf(w, `{"provider":"openai","model":%q,"input_tokens":1,"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, usageModel, reply)
 	}))
@@ -270,22 +276,34 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		t.Fatalf("group handover simulation missing from supervisor: %q", groupDraft.Text)
 	}
 	checkDelivery(group, groupDraft, "777", personalZaloIdentityDigest(groupDraft.Text), http.StatusOK)
-	for _, question := range []string{
-		"@Bbi Hậu chị ơi cho em xin mã vận đơn với ạ",
-		"Chị kiểm tra đơn giúp em, cho em xin mã vận đơn với ạ",
-		"Gửi lại mã vận đơn cho em ạ",
+	for _, tc := range []struct {
+		question string
+		action   string
+	}{
+		{"@Bbi Hậu chị ơi cho em xin mã vận đơn với ạ", "Kiểm tra và gửi mã vận đơn cho khách."},
+		{"Chị kiểm tra đơn giúp em, cho em xin mã vận đơn với ạ", ""},
+		{"Nhờ BBI xác nhận đã nhận tiền cọc đơn DH02 ạ", "Đối soát tiền cọc của đơn DH02 trước khi xác nhận."},
+		{"Em đổi ngày giao đơn DH03 sang ngày mai được không?", "Kiểm tra lịch giao và xác nhận ngày mới với khách."},
+		{"Kho nhận hàng trả lại chưa ạ?", ""},
 	} {
-		tracking := direct
-		tracking.Text, tracking.MessageID = question, uuid.NewString()
-		trackingDraft := decode(post("", tracking, "", http.StatusOK))
-		if !strings.Contains(trackingDraft.Text, "Tin nhắn: "+question) ||
-			!strings.Contains(trackingDraft.Text, "Cần nhân viên xử lý") ||
-			!strings.Contains(trackingDraft.Text, "Phản hồi đề xuất:\nDạ, em xin phép nhờ nhân viên phụ trách tiếp tục hỗ trợ anh/chị ạ.") ||
-			!strings.Contains(trackingDraft.Text, "Việc cần làm: Kiểm tra và gửi mã vận đơn cho khách.") ||
-			strings.Contains(trackingDraft.Text, engine.InternbotTrackingReviewMarker) {
-			t.Fatalf("tracking review omitted the staff action, customer reply, or original message: %q", trackingDraft.Text)
+		request := direct
+		request.Text, request.MessageID = tc.question, uuid.NewString()
+		draft := decode(post("", request, "", http.StatusOK))
+		if !strings.Contains(draft.Text, "Tin nhắn: "+tc.question) ||
+			!strings.Contains(draft.Text, "Cần nhân viên xử lý") ||
+			!strings.Contains(draft.Text, "Phản hồi đề xuất:\nDạ, em xin phép nhờ nhân viên phụ trách tiếp tục hỗ trợ anh/chị ạ.") ||
+			strings.Contains(draft.Text, engine.HumanReviewMarker) ||
+			strings.Contains(draft.Text, "123456") || strings.Contains(draft.Text, "Dòng ngoài định dạng.") {
+			t.Fatalf("invalid handover draft: %q", draft.Text)
 		}
-		checkDelivery(tracking, trackingDraft, "777", personalZaloIdentityDigest(trackingDraft.Text), http.StatusOK)
+		if tc.action == "" {
+			if strings.Contains(draft.Text, "Việc cần làm:") {
+				t.Fatalf("bare handover should not invent a staff action: %q", draft.Text)
+			}
+		} else if !strings.Contains(draft.Text, "Việc cần làm: "+tc.action) {
+			t.Fatalf("missing staff action %q in %q", tc.action, draft.Text)
+		}
+		checkDelivery(request, draft, "777", personalZaloIdentityDigest(draft.Text), http.StatusOK)
 	}
 	confirmed := direct
 	confirmed.Text, confirmed.MessageID = "Cho em xin mã vận đơn của đơn DH01 ạ", "tracking-confirmed"
@@ -301,7 +319,14 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	if prompt, _ := flowPrompt.Load().(string); !strings.Contains(prompt, "Nhân viên: "+confirmed.RecentMessages[0].Text) {
 		t.Fatal("Langflow did not receive the employee's tracking confirmation")
 	}
-	wantFlowCalls := int32(6)
+	clarification := direct
+	clarification.Text, clarification.MessageID = "Mẫu này có đổi được không ạ?", "needs-detail"
+	clarificationDraft := decode(post("", clarification, "", http.StatusOK))
+	if !strings.Contains(clarificationDraft.Text, "Phản hồi đề xuất:\nDạ, anh/chị đang hỏi đổi mẫu nào ạ?") ||
+		strings.Contains(clarificationDraft.Text, "Cần nhân viên xử lý") || strings.Contains(clarificationDraft.Text, "Việc cần làm") {
+		t.Fatalf("answerable request with missing details should ask one clarifying question: %q", clarificationDraft.Text)
+	}
+	wantFlowCalls := int32(9)
 	if redisAddr != "" {
 		groupQuestion := group
 		groupQuestion.SchemaVersion = personalZaloInternbotProtocol
@@ -359,9 +384,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 func TestPersonalZaloInternbotDraftFitsZaloTextLimit(t *testing.T) {
 	draft := formatPersonalZaloInternbotDraft(personalZaloChatbotRequest{
 		ThreadType: "group", ThreadID: "789", Text: strings.Repeat("😃", 400), SentAt: time.Now(),
-	}, strings.Repeat("🛡", 2000), true, "", "Kiểm tra và gửi mã vận đơn cho khách.")
+	}, strings.Repeat("🛡", 2000), true, "", "Kiểm tra lại trước khi xác nhận với khách.")
 	if personalZaloTextBoundary(draft, personalZaloTextLimit) != len(draft) ||
-		!strings.HasSuffix(draft, "…\n\nViệc cần làm: Kiểm tra và gửi mã vận đơn cho khách.") {
+		!strings.HasSuffix(draft, "…\n\nViệc cần làm: Kiểm tra lại trước khi xác nhận với khách.") {
 		t.Fatal("draft exceeded the Zalo UTF-16 limit or lost the truncation marker or staff action")
 	}
 }
@@ -402,15 +427,15 @@ func TestPersonalZaloInternbotCustomFrame(t *testing.T) {
 	req := personalZaloChatbotRequest{ThreadType: "user", ThreadID: "456", SenderID: "456", SenderName: "An", Text: "giá?",
 		SentAt: time.Date(2026, 11, 28, 2, 5, 0, 0, time.UTC)}
 	frame := "[{gio}] {khach}: {tin_nhan}\n⚠️ {neu_can_nhan_vien}Gọi khách ngay\n> {phan_hoi}\n({nhom})"
-	if got := fillPersonalZaloInternbotDraft(frame, req, "Dạ 100k ạ.", false, ""); got != "[09:05] An: giá?\n> Dạ 100k ạ.\n(Chat 1:1)" {
+	if got := fillPersonalZaloInternbotDraft(frame, req, "Dạ 100k ạ.", false, "", ""); got != "[09:05] An: giá?\n> Dạ 100k ạ.\n(Chat 1:1)" {
 		t.Fatalf("draft = %q", got)
 	}
-	if got := fillPersonalZaloInternbotDraft(frame, req, "Nhờ nhân viên.", true, ""); got != "[09:05] An: giá?\n⚠️ Gọi khách ngay\n> Nhờ nhân viên.\n(Chat 1:1)" {
+	if got := fillPersonalZaloInternbotDraft(frame, req, "Nhờ nhân viên.", true, "", "Kiểm tra mục {phan_hoi}."); got != "[09:05] An: giá?\n⚠️ Gọi khách ngay\n> Nhờ nhân viên.\n(Chat 1:1)\n\nViệc cần làm: Kiểm tra mục {phan_hoi}." {
 		t.Fatalf("handover draft = %q", got)
 	}
 	// A reply placed mid-frame, or twice, still fits the Zalo limit and the
 	// text after it survives.
-	got := fillPersonalZaloInternbotDraft("{phan_hoi}\n---\n{phan_hoi}\nHết", req, strings.Repeat("🛡", 2000), false, "")
+	got := fillPersonalZaloInternbotDraft("{phan_hoi}\n---\n{phan_hoi}\nHết", req, strings.Repeat("🛡", 2000), false, "", "")
 	if personalZaloTextBoundary(got, personalZaloTextLimit) != len(got) || !strings.HasSuffix(got, "…\nHết") {
 		t.Fatalf("long draft does not fit or lost its ending: %d bytes, ends %q", len(got), got[len(got)-12:])
 	}

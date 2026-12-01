@@ -42,12 +42,12 @@ func TestGuestKnowledgeWithoutAnEligibleAgentBypassesLangflow(t *testing.T) {
 	}
 }
 
-func TestInternbotGuestTrackingDraftWithoutFlowNeedsStaff(t *testing.T) {
-	const text = "Chị ơi cho em xin mã vận đơn của đơn DH01 ạ"
+func TestInternbotGuestDraftWithoutFlowNeedsStaff(t *testing.T) {
+	const text = "Kiểm tra đơn hàng giúp em ạ"
 	rules := GuestKnowledgeRules{Knowledge: true}
 	draft, err := RunPersonalZaloGuestDraft(t.Context(), nil, LangflowConfig{}, "", "", "", text, "", "", "", false, rules)
-	if err != nil || draft.Text != InternbotTrackingReviewMarker {
-		t.Fatalf("tracking draft without a flow got %q, %v", draft.Text, err)
+	if err != nil || draft.Text != HumanReviewMarker {
+		t.Fatalf("guest draft without a flow got %q, %v", draft.Text, err)
 	}
 	reply, err := RunPersonalZaloGuestKnowledge(t.Context(), nil, LangflowConfig{}, "", "", "", text, "", "", "", false, rules)
 	if err != nil || reply.Text != GuestKnowledgeVerificationReply {
