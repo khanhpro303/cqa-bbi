@@ -39,7 +39,20 @@
         </div>
         <div class="evidence-chat__stack">
           <div v-if="row.groupStart && row.displayName" class="evidence-chat__name">{{ row.displayName }}</div>
-          <div class="evidence-chat__bubble" :title="row.exactTime || undefined">{{ row.message.text }}</div>
+          <div class="evidence-chat__bubble" :class="{ 'evidence-chat__bubble--notice': row.message.notice }" :title="row.exactTime || undefined">
+            <div v-if="row.message.text">{{ row.message.text }}</div>
+            <div v-if="row.message.attachments?.length" class="evidence-chat__attachments">
+              <template v-for="(attachment, index) in row.message.attachments" :key="index">
+                <ChatTranscriptImage v-if="attachment.type === 'image' || attachment.type === 'photo' || attachment.type?.startsWith('image/')" :attachment="attachment" />
+                <ChatAttachmentLink
+                  v-else
+                  :file-name="attachment.name || t('cm_attachment')"
+                  :local-path="attachment.local_path"
+                  :external-url="attachment.url"
+                />
+              </template>
+            </div>
+          </div>
         </div>
       </div>
     </template>
@@ -51,6 +64,8 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ChannelAvatar from './channels/ChannelAvatar.vue'
+import ChatAttachmentLink from './ChatAttachmentLink.vue'
+import ChatTranscriptImage from './chat-memory/ChatTranscriptImage.vue'
 import {
   avatarColorOf,
   formatEvidenceTime,
@@ -217,8 +232,8 @@ const rows = computed<Row[]>(() => {
 .evidence-chat--zalo .evidence-chat__time span {
   padding: 2px 10px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.18);
-  color: #fff;
+  background: rgba(var(--v-theme-on-surface), 0.1);
+  color: rgb(var(--v-theme-on-surface));
 }
 
 .evidence-chat__system {
@@ -275,6 +290,11 @@ const rows = computed<Row[]>(() => {
 }
 .is-incoming .evidence-chat__bubble { background: var(--chat-in-bg); color: var(--chat-in-fg); }
 .is-outgoing .evidence-chat__bubble { background: var(--chat-out-bg); color: var(--chat-out-fg); }
+.evidence-chat__bubble--notice { font-style: italic; }
+.evidence-chat__attachments { display: grid; gap: 6px; justify-items: start; min-width: 0; }
+.evidence-chat__attachments:not(:first-child) { margin-top: 6px; }
+.evidence-chat__attachments :deep(.v-chip) { max-width: 100%; }
+.evidence-chat__attachments :deep(.v-chip__content) { overflow: hidden; text-overflow: ellipsis; }
 
 /* Messenger joins bubbles of one burst by tightening the inner corners. */
 .is-incoming:not(.is-group-start) .evidence-chat__bubble { border-top-left-radius: var(--chat-tight); }

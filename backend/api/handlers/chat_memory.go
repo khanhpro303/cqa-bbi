@@ -159,25 +159,16 @@ func GetChatSessionMessages(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"session": sess, "messages": []interface{}{}})
 		return
 	}
-	type line struct {
-		ID          string    `json:"id"`
-		Speaker     string    `json:"speaker"` // customer | bot | staff
-		SenderName  string    `json:"sender_name"`
-		Content     string    `json:"content"`
-		ContentType string    `json:"content_type"`
-		SentAt      time.Time `json:"sent_at"`
-	}
-	out := make([]line, 0, len(msgs))
-	for _, m := range msgs {
-		speaker := "staff"
-		if m.SenderType == "customer" {
-			speaker = "customer"
-		} else if chatmemory.IsBotMessage(m) {
-			speaker = "bot"
+	personal := chatmemory.IsPersonal(sess)
+	var laterRecalls map[string]bool
+	if personal && len(msgs) > 0 {
+		laterRecalls, err = chatSessionRecalls(c.Request.Context(), sess, msgs)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "transcript_unavailable"})
+			return
 		}
-		out = append(out, line{ID: m.ID, Speaker: speaker, SenderName: m.SenderName, Content: m.Content, ContentType: m.ContentType, SentAt: m.SentAt})
 	}
-	c.JSON(http.StatusOK, gin.H{"session": sess, "messages": out})
+	c.JSON(http.StatusOK, gin.H{"session": sess, "messages": chatSessionTranscript(msgs, personal, laterRecalls)})
 }
 
 // ResummarizeChatSession queues a session to be summarized again (after a

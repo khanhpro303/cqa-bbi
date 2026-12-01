@@ -22,6 +22,13 @@ interface GroupEvent {
   data?: unknown;
 }
 
+interface RecallEvent {
+  threadId: string;
+  isGroup: boolean;
+  isSelf: boolean;
+  data?: { content?: { globalMsgId?: number | string; deleteMsg?: number } };
+}
+
 const zaloID = /^\d{1,64}$/;
 
 function joinedGroupForAccount(event: GroupEvent, ownId: string): { groupId: string; displayName?: string } | undefined {
@@ -262,10 +269,19 @@ export function attachZaloListener(ctx: ListenerContext): void {
     }
   });
 
-  listener.on('undo', async (data: any) => {
-    const msgId = String(data?.data?.msgId || data?.msgId || '');
-    if (!msgId || !isCurrent()) return;
-    await store.markMessageDeleted(accountId, msgId);
+  listener.on('undo', async (event: RecallEvent) => {
+    const target = String(event?.data?.content?.globalMsgId ?? '');
+    if (!isCurrent() || !/^\d+$/.test(target) || target === '0' || !event.threadId) return;
+    try {
+      await store.markMessageDeleted(accountId, target);
+      await persistMessage(store, accountId, api, {
+        ...event,
+        type: event.isGroup ? 1 : 0,
+        data: { ...event.data, msgId: `recall:${event.threadId}:${target}`, msgType: 'recall' },
+      }, false, isCurrent);
+    } catch (error) {
+      logger.error(`[zalo:${accountId}] undo listener failed`, error);
+    }
   });
 
   listener.on('closed', (code: number, reason: string) => {

@@ -1,3 +1,5 @@
+import type { TranscriptAttachment } from '../../utils/evidence-transcript'
+
 export interface ChatProfile {
   id: string
   channel_id: string
@@ -78,6 +80,7 @@ export interface TranscriptLine {
   sender_name: string
   content: string
   content_type: string
+  attachments?: TranscriptAttachment[]
   sent_at: string
 }
 

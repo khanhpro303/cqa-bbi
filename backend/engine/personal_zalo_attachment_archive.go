@@ -139,7 +139,7 @@ func archivePersonalZaloBatch(ctx context.Context, database *gorm.DB, archive pe
 }
 
 func archivePersonalZaloMessage(ctx context.Context, archive personalZaloAttachmentStore, tenantID string, message models.Message) ([]channels.Attachment, bool, bool) {
-	attachments := personalZaloMessageAttachments(message)
+	attachments := PersonalZaloMessageAttachments(message)
 	downloaded, retry := false, false
 	for index, attachment := range attachments {
 		if attachment.LocalPath != "" || attachment.URL == "" || (attachment.Type != "image" && attachment.Type != "file") {
@@ -156,7 +156,9 @@ func archivePersonalZaloMessage(ctx context.Context, archive personalZaloAttachm
 	return attachments, downloaded, retry
 }
 
-func personalZaloMessageAttachments(message models.Message) []channels.Attachment {
+// PersonalZaloMessageAttachments prefers imported attachments and extracts CDN
+// references from older imports that still carry the original Zalo payload.
+func PersonalZaloMessageAttachments(message models.Message) []channels.Attachment {
 	var attachments []channels.Attachment
 	if err := json.Unmarshal([]byte(message.Attachments), &attachments); err == nil && len(attachments) > 0 {
 		return attachments

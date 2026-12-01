@@ -8,12 +8,21 @@
 
 export type EvidenceRole = 'customer' | 'agent' | 'system' | 'unknown'
 
+export interface TranscriptAttachment {
+  type: string
+  name?: string
+  local_path?: string
+  url?: string
+}
+
 export interface EvidenceMessage {
   at: string
   atMs: number | null
   name: string
   role: EvidenceRole
   text: string
+  attachments?: readonly TranscriptAttachment[]
+  notice?: boolean
 }
 
 export interface EvidenceParseHints {
