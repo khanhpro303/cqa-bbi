@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { reactive } from 'vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
-import { resetAIModelCatalog } from '../composables/aiModelCatalog'
+import { parseProviderCredentials, resetAIModelCatalog } from '../composables/aiModelCatalog'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
@@ -14,9 +15,9 @@ const taskResponse = {
   default_provider: 'claude',
   default_model: 'claude-sonnet-4-6',
   tasks: [
-    { key: 'message_intent', label: 'Phân loại ý định tin nhắn', group: 'Chatbot', capability: 'text', provider: '', model: '' },
-    { key: 'image_reader', label: 'Đọc ảnh khách gửi', group: 'Chatbot', capability: 'vision', provider: 'openai', model: 'gpt-5-mini' },
-    { key: 'cloudify_order_approval', label: 'Nhận diện duyệt đơn Cloudify', group: 'ERP', capability: 'text', provider: '', model: '' },
+    { key: 'message_intent', label: 'Phân loại ý định tin nhắn', group: 'Chatbot', capability: 'text', provider: '', model: '', fallbacks: [] as { provider: string; model: string }[] },
+    { key: 'image_reader', label: 'Đọc ảnh khách gửi', group: 'Chatbot', capability: 'vision', provider: 'openai', model: 'gpt-5-mini', fallbacks: [] as { provider: string; model: string }[] },
+    { key: 'cloudify_order_approval', label: 'Nhận diện duyệt đơn Cloudify', group: 'ERP', capability: 'text', provider: '', model: '', fallbacks: [] as { provider: string; model: string }[] },
   ],
 }
 
@@ -86,6 +87,39 @@ describe('Task models panel (Agents AI)', () => {
     wrapper.unmount()
   })
 
+  it('loads the inline priorities and keeps a draft when credentials change the default', async () => {
+    const credentials = reactive(parseProviderCredentials(savedSettings))
+    const wrapper = await mountPanel({ tasksOnly: true, credentials })
+    const vm = wrapper.vm as any
+    const inheritedTask = vm.taskAISettings[0]
+    vm.addTaskFallback(inheritedTask)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="ai-task-message_intent-priority-2"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="tm-default"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="ai-flow-model-settings"]').exists()).toBe(false)
+    expect(mocks.get.mock.calls.map(([url]) => url)).toEqual(['/tenants/tenant-1/settings/ai/tasks'])
+
+    credentials.defaultProvider = 'gemini'
+    credentials.defaultModel = 'gemini-2.5-flash'
+    await flushPromises()
+
+    expect(inheritedTask.fallbacks).toEqual([{ provider: 'gemini', model: 'gemini-2.5-flash' }])
+    expect(wrapper.find('[data-testid="ai-task-message_intent-duplicate-provider"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('uses the task API default model when a legacy provider has no explicit model', async () => {
+    mocks.get.mockImplementation(routeGet({ '/tenants/tenant-1/settings/ai/tasks': {
+      ...taskResponse, default_provider: 'openai', default_model: 'gpt-5-mini',
+    } }))
+    const credentials = reactive(parseProviderCredentials({}))
+    const wrapper = await mountPanel({ tasksOnly: true, credentials })
+    Object.assign(credentials, parseProviderCredentials({ ai_provider: 'openai' }))
+    await flushPromises()
+    expect((wrapper.vm as any).defaultSaved).toMatchObject({ provider: 'openai', model: 'gpt-5-mini' })
+    wrapper.unmount()
+  })
+
   it('saves per-task provider and model overrides', async () => {
     const wrapper = await mountPanel()
     const vm = wrapper.vm as any
@@ -93,7 +127,7 @@ describe('Task models panel (Agents AI)', () => {
     expect(vm.taskAISettings[0].model).toBe('gemini-2.5-flash')
     await vm.saveTaskAISettings()
     expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai/tasks', {
-      tasks: [{ key: 'message_intent', provider: 'gemini', model: 'gemini-2.5-flash' }],
+      tasks: [{ key: 'message_intent', provider: 'gemini', model: 'gemini-2.5-flash', fallbacks: [] }],
     })
     wrapper.unmount()
   })
@@ -104,7 +138,121 @@ describe('Task models panel (Agents AI)', () => {
     vm.selectTaskProvider(vm.taskAISettings[1], '')
     expect(vm.taskAISettings[1]).toEqual(expect.objectContaining({ provider: '', model: '' }))
     await vm.saveTaskAISettings()
-    expect(mocks.put.mock.calls.at(-1)?.[1].tasks[0]).toEqual({ key: 'image_reader', provider: '', model: '' })
+    expect(mocks.put.mock.calls.at(-1)?.[1].tasks[0]).toEqual({ key: 'image_reader', provider: '', model: '', fallbacks: [] })
+    wrapper.unmount()
+  })
+
+  it('adds, reorders, and saves fallback providers in priority order', async () => {
+    const response = structuredClone(taskResponse)
+    response.tasks[1].fallbacks = [
+      { provider: 'openrouter', model: 'openrouter/free' },
+      { provider: 'gemini', model: 'gemini-2.5-flash' },
+    ]
+    mocks.get.mockImplementation(routeGet({ '/tenants/tenant-1/settings/ai/tasks': response }))
+    const wrapper = await mountPanel()
+    const vm = wrapper.vm as any
+    const task = vm.taskAISettings[1]
+
+    expect(task.fallbacks.map((choice: any) => choice.provider)).toEqual(['openrouter', 'gemini'])
+    expect(wrapper.findAll('[data-testid^="ai-task-image_reader-priority-"]')).toHaveLength(3)
+
+    vm.moveTaskPriority(task, 1, 0)
+    expect(task.provider).toBe('openrouter')
+    expect(task.fallbacks.map((choice: any) => choice.provider)).toEqual(['openai', 'gemini'])
+    await vm.saveTaskAISettings()
+
+    expect(mocks.put.mock.calls.at(-1)?.[1].tasks).toEqual([{
+      key: 'image_reader',
+      provider: 'openrouter',
+      model: 'openrouter/free',
+      fallbacks: [
+        { provider: 'openai', model: 'gpt-5-mini' },
+        { provider: 'gemini', model: 'gemini-2.5-flash' },
+      ],
+    }])
+    wrapper.unmount()
+  })
+
+  it('reorders explicit providers through DOM drag events', async () => {
+    const response = structuredClone(taskResponse)
+    response.tasks[1].fallbacks = [
+      { provider: 'openrouter', model: 'openrouter/free' },
+      { provider: 'gemini', model: 'gemini-2.5-flash' },
+    ]
+    mocks.get.mockImplementation(routeGet({ '/tenants/tenant-1/settings/ai/tasks': response }))
+    const wrapper = await mountPanel()
+    const dataTransfer = {
+      effectAllowed: 'none',
+      dropEffect: 'none',
+      setData: vi.fn(),
+      getData: vi.fn(),
+    }
+
+    const fallback = wrapper.get('[data-testid="ai-task-image_reader-priority-2"] .task-priority-handle')
+    await fallback.trigger('dragstart', { dataTransfer })
+    const primary = wrapper.get('[data-testid="ai-task-image_reader-priority-1"]')
+    await primary.trigger('dragover', { dataTransfer })
+    await primary.trigger('drop', { dataTransfer })
+
+    const task = (wrapper.vm as any).taskAISettings[1]
+    expect(dataTransfer.setData).toHaveBeenCalledWith('text/plain', 'image_reader:1')
+    expect(task.provider).toBe('openrouter')
+    expect(task.fallbacks.map((choice: any) => choice.provider)).toEqual(['openai', 'gemini'])
+    wrapper.unmount()
+  })
+
+  it('keeps an inherited default at priority one and supports explicit fallback controls', async () => {
+    const wrapper = await mountPanel()
+    const vm = wrapper.vm as any
+    const task = vm.taskAISettings[0]
+
+    vm.addTaskFallback(task)
+    expect(task.fallbacks).toEqual([{ provider: 'gemini', model: 'gemini-2.5-flash' }])
+    expect(vm.moveTaskPriority(task, 1, 0)).toBeUndefined()
+    expect(task.provider).toBe('')
+    vm.selectPriorityProvider(task, 1, 'openrouter')
+    expect(task.fallbacks[0]).toEqual({ provider: 'openrouter', model: 'openrouter/free' })
+    vm.removeTaskFallback(task, 0)
+    expect(task.fallbacks).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('blocks inheriting a provider already used as fallback and marks duplicates after a default change', async () => {
+    const response = structuredClone(taskResponse)
+    response.tasks[1].fallbacks = [{ provider: 'claude', model: 'claude-sonnet-4-6' }]
+    response.tasks[0].fallbacks = [{ provider: 'openai', model: 'gpt-5-mini' }]
+    mocks.get.mockImplementation(routeGet({ '/tenants/tenant-1/settings/ai/tasks': response }))
+    mocks.put.mockResolvedValue({ data: { message: 'saved' } })
+    const wrapper = await mountPanel()
+    const vm = wrapper.vm as any
+
+    vm.selectTaskProvider(vm.taskAISettings[1], '')
+    expect(vm.taskAISettings[1].provider).toBe('openai')
+
+    vm.selectDefaultProvider('openai')
+    vm.defaultDraft.model = 'gpt-5-mini'
+    await vm.saveDefault()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="ai-task-message_intent-duplicate-provider"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="save-ai-task-settings"]').attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('loads fallback catalogs after task settings recover', async () => {
+    mocks.get.mockImplementation(routeGet({
+      '/tenants/tenant-1/settings/ai/tasks': { throw: { response: { data: { error: 'temporary error' } } } },
+    }))
+    const wrapper = await mountPanel()
+    const recovered = structuredClone(taskResponse)
+    recovered.tasks[0].fallbacks = [{ provider: 'openrouter', model: 'openrouter/free' }]
+    mocks.get.mockImplementation(routeGet({
+      '/tenants/tenant-1/settings/ai/tasks': recovered,
+      '/tenants/tenant-1/settings/ai/openrouter-models': { models: [] },
+    }))
+
+    await (wrapper.vm as any).loadTaskAISettings()
+    await flushPromises()
+    expect(mocks.get.mock.calls.some(([url]) => url.endsWith('/settings/ai/openrouter-models'))).toBe(true)
     wrapper.unmount()
   })
 

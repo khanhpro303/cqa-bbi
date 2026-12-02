@@ -28,6 +28,7 @@ type AITaskModel struct {
 type AITaskModelSetting struct {
 	Key string `json:"key"`
 	AITaskModel
+	Fallbacks []AITaskModel `json:"fallbacks"`
 }
 
 type AITaskModelOption struct {
@@ -97,4 +98,50 @@ func ParseAITaskModel(value string) (AITaskModel, error) {
 		return AITaskModel{}, err
 	}
 	return NormalizeAITaskModel(setting)
+}
+
+// NormalizeAITaskModelSetting validates the ordered provider chain for one
+// task. The top-level model may be empty to inherit the tenant default, while
+// every fallback must explicitly select a provider and model.
+func NormalizeAITaskModelSetting(value AITaskModelSetting) (AITaskModelSetting, error) {
+	primary, err := NormalizeAITaskModel(value.AITaskModel)
+	if err != nil {
+		return value, err
+	}
+	value.AITaskModel = primary
+	providers := make(map[string]bool, len(value.Fallbacks)+1)
+	if primary.Provider != "" {
+		providers[primary.Provider] = true
+	}
+	for i, fallback := range value.Fallbacks {
+		normalized, err := NormalizeAITaskModel(fallback)
+		if err != nil {
+			return value, fmt.Errorf("provider dự phòng %d: %w", i+1, err)
+		}
+		if normalized.Provider == "" {
+			return value, fmt.Errorf("provider dự phòng %d phải chọn nhà cung cấp và model", i+1)
+		}
+		if providers[normalized.Provider] {
+			return value, fmt.Errorf("nhà cung cấp %s bị lặp trong thứ tự ưu tiên", normalized.Provider)
+		}
+		providers[normalized.Provider] = true
+		value.Fallbacks[i] = normalized
+	}
+	if value.Fallbacks == nil {
+		value.Fallbacks = []AITaskModel{}
+	}
+	return value, nil
+}
+
+// ParseAITaskModelSetting accepts both legacy {provider, model} values and the
+// current value with an ordered fallbacks array.
+func ParseAITaskModelSetting(value string) (AITaskModelSetting, error) {
+	if strings.TrimSpace(value) == "" {
+		return AITaskModelSetting{Fallbacks: []AITaskModel{}}, nil
+	}
+	var setting AITaskModelSetting
+	if err := json.Unmarshal([]byte(value), &setting); err != nil {
+		return AITaskModelSetting{}, err
+	}
+	return NormalizeAITaskModelSetting(setting)
 }

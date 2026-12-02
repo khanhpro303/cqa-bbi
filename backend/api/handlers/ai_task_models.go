@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -34,12 +35,13 @@ func ListAITaskModels(c *gin.Context) {
 	provider := getSettingValue(settings, "ai_provider", "claude")
 	model := getSettingValue(settings, "ai_model", ai.DefaultModel(provider))
 	for i, task := range tasks {
-		var err error
-		tasks[i].AITaskModel, err = engine.ParseAITaskModel(getSettingValue(settings, engine.AITaskModelSettingPrefix+task.Key, ""))
+		parsed, err := engine.ParseAITaskModelSetting(getSettingValue(settings, engine.AITaskModelSettingPrefix+task.Key, ""))
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "invalid_stored_ai_task_model", "task": task.Key})
 			return
 		}
+		parsed.Key = task.Key
+		tasks[i].AITaskModelSetting = parsed
 	}
 	c.JSON(http.StatusOK, gin.H{"tasks": tasks, "default_provider": provider, "default_model": model})
 }
@@ -71,32 +73,42 @@ func SaveAITaskModels(c *gin.Context) {
 		return
 	}
 	defaultProvider := getSettingValue(settingRows, "ai_provider", "claude")
+	if invalidKey, err := validateEffectiveAITaskProviders(tasks, defaultProvider); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_ai_task_model", "task": invalidKey, "details": err.Error()})
+		return
+	}
 	hasKey := make(map[string]bool, len(settingRows))
 	for _, setting := range settingRows {
 		hasKey[setting.SettingKey] = len(setting.ValueEncrypted) > 0 || setting.ValuePlain != ""
 	}
 	for _, task := range tasks {
-		if task.Provider == "" {
-			continue
+		models := append([]engine.AITaskModel{}, task.Fallbacks...)
+		if task.Provider != "" {
+			models = append([]engine.AITaskModel{task.AITaskModel}, models...)
 		}
-		canUseLegacyKey := task.Provider == defaultProvider && len(ai.ProviderAPIKeySettingKeys(task.Provider)) > 1 && hasKey["ai_api_key"]
-		if !hasKey[ai.ProviderAPIKeySettingKey(task.Provider)] && !canUseLegacyKey {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "no_api_key_configured", "task": task.Key, "provider": task.Provider,
-				"details": "Hãy lưu khóa API cho nhà cung cấp đã chọn trước khi lưu tác vụ."})
-			return
+		for _, model := range models {
+			canUseLegacyKey := model.Provider == defaultProvider && len(ai.ProviderAPIKeySettingKeys(model.Provider)) > 1 && hasKey["ai_api_key"]
+			if !hasKey[ai.ProviderAPIKeySettingKey(model.Provider)] && !canUseLegacyKey {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "no_api_key_configured", "task": task.Key, "provider": model.Provider,
+					"details": "Hãy lưu khóa API cho nhà cung cấp đã chọn trước khi lưu tác vụ."})
+				return
+			}
 		}
 	}
 
 	err = database.Transaction(func(tx *gorm.DB) error {
 		for _, task := range tasks {
 			key := engine.AITaskModelSettingPrefix + task.Key
-			if task.Provider == "" {
+			if task.Provider == "" && len(task.Fallbacks) == 0 {
 				if err := tx.Where("tenant_id = ? AND setting_key = ?", tenantID, key).Delete(&models.AppSetting{}).Error; err != nil {
 					return err
 				}
 				continue
 			}
-			value, err := json.Marshal(task.AITaskModel)
+			value, err := json.Marshal(struct {
+				engine.AITaskModel
+				Fallbacks []engine.AITaskModel `json:"fallbacks"`
+			}{AITaskModel: task.AITaskModel, Fallbacks: task.Fallbacks})
 			if err != nil {
 				return err
 			}
@@ -136,12 +148,27 @@ func validateAITaskModelChanges(changes []engine.AITaskModelSetting) ([]engine.A
 			return nil, change.Key, errors.New("tác vụ không hợp lệ hoặc được gửi lặp")
 		}
 		delete(known, change.Key)
-		value, err := engine.NormalizeAITaskModel(change.AITaskModel)
+		value, err := engine.NormalizeAITaskModelSetting(change)
 		if err != nil {
 			return nil, change.Key, err
 		}
-		changes[i].AITaskModel = value
+		changes[i] = value
 	}
 	slices.SortFunc(changes, func(a, b engine.AITaskModelSetting) int { return strings.Compare(a.Key, b.Key) })
 	return changes, "", nil
+}
+
+func validateEffectiveAITaskProviders(tasks []engine.AITaskModelSetting, defaultProvider string) (string, error) {
+	defaultProvider = strings.ToLower(strings.TrimSpace(defaultProvider))
+	for _, task := range tasks {
+		if task.Provider != "" {
+			continue
+		}
+		for _, fallback := range task.Fallbacks {
+			if fallback.Provider == defaultProvider {
+				return task.Key, fmt.Errorf("nhà cung cấp %s bị lặp với cấu hình AI chung ở ưu tiên 1", defaultProvider)
+			}
+		}
+	}
+	return "", nil
 }

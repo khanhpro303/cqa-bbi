@@ -37,11 +37,38 @@ func resolveTenantAIProvider(tenantID string, cfg *config.Config, task string, f
 	if err != nil {
 		return TenantAIProvider{}, err
 	}
-	override, err := ParseAITaskModel(byKey[taskKey].ValuePlain)
+	setting, err := ParseAITaskModelSetting(byKey[taskKey].ValuePlain)
 	if err != nil {
 		return TenantAIProvider{}, fmt.Errorf("AI task %s: %w", task, err)
 	}
-	return buildTenantAIProvider(byKey, cfg, "AI task "+task, override, fallback, useLegacyOpenAIKey)
+	label := "AI task " + task
+	primary, primaryErr := buildTenantAIProvider(byKey, cfg, label, setting.AITaskModel, fallback, useLegacyOpenAIKey)
+	if len(setting.Fallbacks) == 0 {
+		return primary, primaryErr
+	}
+
+	var candidates []ai.ProviderCandidate
+	var resolveErrors []error
+	addCandidate := func(resolved TenantAIProvider, err error) {
+		if err != nil {
+			resolveErrors = append(resolveErrors, fmt.Errorf("%s: %w", resolved.Provider, err))
+		} else if resolved.Client != nil {
+			candidates = append(candidates, ai.ProviderCandidate{Client: resolved.Client, Provider: resolved.Provider, Model: resolved.Model})
+		}
+	}
+	addCandidate(primary, primaryErr)
+	for _, backup := range setting.Fallbacks {
+		// An inherited tenant default may have moved to this provider after saving.
+		if backup.Provider != primary.Provider {
+			addCandidate(buildTenantAIProvider(byKey, cfg, label, backup, fallback, useLegacyOpenAIKey))
+		}
+	}
+	if len(candidates) == 0 {
+		return primary, errors.Join(resolveErrors...)
+	}
+	return TenantAIProvider{
+		Client: ai.NewFallbackProvider(candidates), Provider: candidates[0].Provider, Model: candidates[0].Model,
+	}, nil
 }
 
 // ResolveTenantAIModel builds a client for an explicit provider and model

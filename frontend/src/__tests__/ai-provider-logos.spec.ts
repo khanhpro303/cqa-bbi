@@ -265,6 +265,7 @@ describe('AI provider brand logos', () => {
 
     const wrapper = mount(Settings, {
       global: {
+        plugins: [createPinia()],
         mocks: { $t: (key: string) => key },
         stubs: { ...commonStubs, FacebookAccountManager: PassThrough },
       },

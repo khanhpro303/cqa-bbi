@@ -60,8 +60,8 @@ func withRetry(ctx context.Context, provider string, fn func() (AIResponse, erro
 		}
 		lastErr = err
 
-		if !retryableError(err) {
-			return AIResponse{}, err // non-retryable, fail immediately
+		if (ctx.Value(fallbackAvailableKey{}) == true && canFailOver(err)) || !retryableError(err) {
+			return AIResponse{}, err
 		}
 	}
 

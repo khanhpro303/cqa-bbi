@@ -28,7 +28,7 @@
           </div>
           <div class="text-body-2 text-medium-emphasis mb-4">
             {{ $t('ai_keys_intro') }}
-            <router-link :to="{ path: `/${tenantId}/ai-agents`, query: { tab: 'models' } }" data-testid="ai-task-models-link">{{ $t('ai_keys_models_link') }}</router-link>.
+            <a href="#ai-task-provider-priorities" @click.prevent="focusProviderPriorities">{{ $t('tm_priority_title') }}</a>
           </div>
 
           <v-expansion-panels v-model="openProviders" multiple variant="accordion" class="mb-6">
@@ -181,6 +181,24 @@
           </div>
         </v-card>
 
+        <section
+          v-if="activeTab === 'ai'"
+          id="ai-task-provider-priorities"
+          ref="providerPriorities"
+          aria-labelledby="ai-task-provider-priorities-title"
+          tabindex="-1"
+          class="mt-6 ai-task-provider-priorities"
+        >
+          <TaskModelsPanel
+            :key="tenantId"
+            :tenant-id="tenantId"
+            :can-edit="authStore.canEdit('settings')"
+            :credentials="creds"
+            tasks-only
+            @notify="(text, color) => showSnack(text, color ?? 'success')"
+          />
+        </section>
+
         <!-- General -->
         <!-- Analysis Settings -->
         <v-card v-if="activeTab === 'analysis'" class="pa-4 pa-sm-6">
@@ -273,8 +291,10 @@ import { useI18n } from 'vue-i18n'
 import api from '../api'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import FacebookAccountManager from '../components/FacebookAccountManager.vue'
+import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import NotificationRoutesSettings from '../components/settings/NotificationRoutesSettings.vue'
 import { notificationRoutesText } from '../components/settings/notificationRoutesLocale'
+import { useAuthStore } from '../stores/auth'
 import {
   type AIProvider,
   clearNineRouterModels,
@@ -288,6 +308,7 @@ import {
 } from '../composables/aiModelCatalog'
 
 const route = useRoute()
+const authStore = useAuthStore()
 const i18n = useI18n()
 const t = i18n.t
 const locale = i18n.locale ?? ref('vi')
@@ -296,6 +317,7 @@ const tenantId = computed(() => route.params.tenantId as string)
 const settingsTabs = ['ai', 'analysis', 'notifications', 'general', 'facebook']
 const requestedTab = typeof route.query.tab === 'string' && settingsTabs.includes(route.query.tab) ? route.query.tab : ''
 const activeTab = ref(typeof route.query.facebook_link === 'string' ? 'facebook' : requestedTab || 'ai')
+const providerPriorities = ref<HTMLElement | null>(null)
 const notificationRoutesTabLabel = computed(() => notificationRoutesText(locale.value, 'tab'))
 const snackbar = ref(false)
 const snackText = ref('')
@@ -310,6 +332,11 @@ const tabs = [
   { label: 'general', value: 'general', icon: 'mdi-cog' },
   { label: 'facebook_account', value: 'facebook', icon: 'mdi-facebook' },
 ]
+
+function focusProviderPriorities() {
+  providerPriorities.value?.focus({ preventScroll: true })
+  providerPriorities.value?.scrollIntoView({ block: 'start' })
+}
 
 // ---- provider settings ----
 type ProviderDraft = { apiKey: string; baseUrl: string; model: string; customUrl: boolean; showKey: boolean; saving: boolean; testing: boolean }
@@ -605,6 +632,10 @@ defineExpose({ creds, drafts, saveProvider, testProvider, refreshCatalogs, analy
 </script>
 
 <style scoped>
+.ai-task-provider-priorities {
+  scroll-margin-top: 64px;
+}
+
 .catalog-table :deep(td:first-child) {
   width: 260px;
 }
