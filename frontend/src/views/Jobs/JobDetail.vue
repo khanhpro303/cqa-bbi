@@ -7,7 +7,11 @@
       <v-btn icon="mdi-arrow-left" variant="text" size="small" :to="`/${tenantId}/jobs`" class="flex-shrink-0" />
       <h1 class="text-subtitle-1 text-md-h5 font-weight-bold ml-1 flex-grow-1 text-truncate" style="min-width: 0;">{{ job?.name || '...' }}</h1>
       <div class="d-flex align-center flex-shrink-0 ga-1">
-      <template v-if="authStore.canEdit('jobs') && (job?.job_type !== 'ops_daily_report' || authStore.canView('messages'))">
+      <v-btn v-if="isPromotionSyncJob && authStore.canView('crm')" variant="outlined" size="small"
+        :to="{ name: 'crm', params: { tenantId }, query: { tab: 'customers' } }">
+        Khuyến mãi B2B trong CRM
+      </v-btn>
+      <template v-if="!isPromotionSyncJob && authStore.canEdit('jobs') && (job?.job_type !== 'ops_daily_report' || authStore.canView('messages'))">
         <v-tooltip v-if="!mdAndUp" text="Sửa" location="bottom">
           <template #activator="{ props }">
             <v-btn v-bind="props" variant="outlined" icon="mdi-pencil" size="small" :to="`/${tenantId}/jobs/${jobId}/edit`" />
@@ -129,11 +133,16 @@
       <v-row dense>
         <v-col cols="6" sm="3">
           <div class="text-caption text-grey">{{ $t('job_type') }}</div>
-          <v-chip size="small" :color="job.job_type === 'qc_analysis' ? 'primary' : job.job_type === 'classification' ? 'secondary' : (job.job_type === 'erp_product_cache' || job.job_type === 'erp_customer_cache' ? 'info' : 'warning')" variant="tonal">
+          <v-chip v-if="isPromotionSyncJob" size="small" color="info" variant="tonal">Đồng bộ khuyến mãi B2B</v-chip>
+          <v-chip v-else size="small" :color="job.job_type === 'qc_analysis' ? 'primary' : job.job_type === 'classification' ? 'secondary' : (job.job_type === 'erp_product_cache' || job.job_type === 'erp_customer_cache' ? 'info' : 'warning')" variant="tonal">
             {{ job.job_type === 'product_recommendations' ? 'Gợi ý sản phẩm' : job.job_type === 'ops_daily_report' ? 'Báo cáo vận hành' : job.job_type === 'qc_analysis' ? $t('job_qc') : job.job_type === 'classification' ? $t('job_classification') : (job.job_type === 'erp_product_cache' ? $t('job_erp_product_cache') : (job.job_type === 'erp_customer_cache' ? $t('job_erp_customer_cache') : $t('job_chatbot_toggle'))) }}
           </v-chip>
         </v-col>
-        <v-col cols="6" sm="3" v-if="job.job_type !== 'chatbot_toggle' && job.job_type !== 'erp_product_cache' && job.job_type !== 'erp_customer_cache'">
+        <v-col v-if="isPromotionSyncJob" cols="6" sm="3">
+          <div class="text-caption text-grey">Nguồn dữ liệu</div>
+          <div class="text-body-2 font-weight-medium">CDP</div>
+        </v-col>
+        <v-col cols="6" sm="3" v-else-if="job.job_type !== 'chatbot_toggle' && job.job_type !== 'erp_product_cache' && job.job_type !== 'erp_customer_cache'">
           <div class="text-caption text-grey">{{ $t('ai_model') }}</div>
           <div class="d-inline-flex align-center flex-wrap ga-1 text-body-2">
             <span v-if="tenantAIProvider" class="d-inline-flex align-center ga-1">
@@ -172,11 +181,11 @@
             {{ job.is_active ? $t('active') : $t('inactive') }}
           </v-chip>
         </v-col>
-        <v-col cols="6" sm="3" v-if="job.job_type !== 'chatbot_toggle' && job.job_type !== 'erp_product_cache' && job.job_type !== 'erp_customer_cache'">
+        <v-col cols="6" sm="3" v-if="!isPromotionSyncJob && job.job_type !== 'chatbot_toggle' && job.job_type !== 'erp_product_cache' && job.job_type !== 'erp_customer_cache'">
           <div class="text-caption text-grey">{{ $t('job_input_channels') }}</div>
           <div class="text-body-2">{{ parsedChannelCount }} kênh</div>
         </v-col>
-        <v-col cols="6" sm="3" v-if="job.job_type !== 'chatbot_toggle' && job.job_type !== 'erp_product_cache' && job.job_type !== 'erp_customer_cache'">
+        <v-col cols="6" sm="3" v-if="!isPromotionSyncJob && job.job_type !== 'chatbot_toggle' && job.job_type !== 'erp_product_cache' && job.job_type !== 'erp_customer_cache'">
           <div class="text-caption text-grey">{{ $t('job_output') }}</div>
           <div class="d-flex flex-wrap ga-1">
             <v-chip v-for="(o, i) in parsedOutputs" :key="i" size="x-small" :color="outputBrand(o).color" variant="tonal">
@@ -202,7 +211,7 @@
     </v-card>
 
     <!-- Progress bar for running job -->
-    <v-alert v-if="currentRunProgress" type="info" variant="tonal" class="mb-4">
+    <v-alert v-if="!isPromotionSyncJob && currentRunProgress" type="info" variant="tonal" class="mb-4">
       <v-progress-linear :model-value="progressPercent" color="primary" height="8" rounded class="mb-2" />
       <div class="text-body-2">
         Đang phân tích {{ currentRunProgress.analyzed }}/{{ currentRunProgress.total }} cuộc hội thoại
@@ -212,7 +221,7 @@
     </v-alert>
 
     <!-- KPI Stat Cards: QC -->
-    <v-row class="mb-4" v-if="groupedResults.length && !isClassification">
+    <v-row class="mb-4" v-if="!isPromotionSyncJob && groupedResults.length && !isClassification">
       <v-col cols="6" sm="3">
         <v-card class="pa-4">
           <div class="d-flex justify-space-between align-center">
@@ -297,7 +306,7 @@
     </v-row>
 
     <!-- Trend Chart (QC only) -->
-    <v-card class="pa-4 mb-4" v-if="jobStore.jobResults.length > 0 && !isClassification && job?.job_type !== 'chatbot_toggle'">
+    <v-card class="pa-4 mb-4" v-if="!isPromotionSyncJob && jobStore.jobResults.length > 0 && !isClassification && job?.job_type !== 'chatbot_toggle'">
       <div class="text-subtitle-1 font-weight-bold mb-3">
         <v-icon start size="small">mdi-chart-line</v-icon>
         {{ $t('job_trend') }}
@@ -310,7 +319,7 @@
     <!-- Tabbed Content: History + Results -->
     <v-card class="pa-4">
       <v-tabs v-model="activeTab" density="compact" class="mb-3">
-        <v-tab value="results" v-if="job?.job_type !== 'chatbot_toggle' && job?.job_type !== 'erp_product_cache' && job?.job_type !== 'erp_customer_cache'">
+        <v-tab value="results" v-if="!isPromotionSyncJob && job?.job_type !== 'chatbot_toggle' && job?.job_type !== 'erp_product_cache' && job?.job_type !== 'erp_customer_cache'">
           <v-icon start size="small">mdi-magnify</v-icon>
           {{ $t('tab_results') }}
         </v-tab>
@@ -684,7 +693,7 @@
       </div>
 
       <!-- Tab: Results -->
-      <div v-if="activeTab === 'results' && job?.job_type !== 'chatbot_toggle' && job?.job_type !== 'erp_product_cache' && job?.job_type !== 'erp_customer_cache'">
+      <div v-if="activeTab === 'results' && !isPromotionSyncJob && job?.job_type !== 'chatbot_toggle' && job?.job_type !== 'erp_product_cache' && job?.job_type !== 'erp_customer_cache'">
         <!-- Filter + toolbar in one row -->
         <div class="d-flex align-center flex-wrap ga-2 mb-3">
           <!-- Filter chips: Classification -->
@@ -953,7 +962,7 @@
 
       <!-- Tab: Run History -->
       <div v-if="activeTab === 'history'">
-        <div class="d-flex align-center flex-wrap ga-2 mb-3">
+        <div v-if="!isPromotionSyncJob" class="d-flex align-center flex-wrap ga-2 mb-3">
           <v-spacer />
           <v-btn variant="outlined" size="small" prepend-icon="mdi-delete-sweep" color="error" @click="clearRunsDialog = true">
             Xóa lịch sử chạy
@@ -962,7 +971,7 @@
 
         <v-table v-if="jobStore.jobRuns.length" density="compact">
           <thead>
-            <tr v-if="job?.job_type === 'chatbot_toggle' || job?.job_type === 'erp_product_cache' || job?.job_type === 'erp_customer_cache'">
+            <tr v-if="isPromotionSyncJob || job?.job_type === 'chatbot_toggle' || job?.job_type === 'erp_product_cache' || job?.job_type === 'erp_customer_cache'">
               <th>Thời gian chạy</th>
               <th>Trạng thái</th>
               <th>Hoạt động</th>
@@ -986,9 +995,16 @@
                   {{ emptyAnalysisRunReason(run.status, run.summary) ? 'Không có dữ liệu' : run.status }}
                 </v-chip>
               </td>
-              <template v-if="job?.job_type === 'chatbot_toggle' || job?.job_type === 'erp_product_cache' || job?.job_type === 'erp_customer_cache'">
+              <template v-if="isPromotionSyncJob || job?.job_type === 'chatbot_toggle' || job?.job_type === 'erp_product_cache' || job?.job_type === 'erp_customer_cache'">
                 <td class="text-body-2">
-                  <template v-if="job?.job_type === 'erp_product_cache'">
+                  <template v-if="isPromotionSyncJob">
+                    <span v-if="run.status === 'running'">Đang đồng bộ từ CDP</span>
+                    <span v-else-if="parseSummary(run.summary).program_count != null">
+                      Đã đồng bộ {{ parseSummary(run.summary).program_count }} chương trình
+                    </span>
+                    <span v-else>{{ parseSummary(run.summary).message || '—' }}</span>
+                  </template>
+                  <template v-else-if="job?.job_type === 'erp_product_cache'">
                     <span v-if="run.status === 'running'">Đang đồng bộ sản phẩm từ ERP...</span>
                     <span v-else>{{ parseSummary(run.summary).message || 'Đã đồng bộ sản phẩm từ ERP' }}</span>
                   </template>
@@ -1320,6 +1336,7 @@ function outputBrand(output: { type?: string; route_id?: string }) {
   return resolveOutputBrand(output, notificationRoutes.value)
 }
 const job = ref<Record<string, any> | null>(null)
+const isPromotionSyncJob = computed(() => job.value?.job_type === 'b2b_promotion_sync')
 const tenantAIProvider = ref('')
 const tenantAIModel = ref('')
 const isClassification = computed(() => job.value?.job_type === 'classification')
@@ -2017,6 +2034,12 @@ async function clearERPCustomerCache() {
 onMounted(async () => {
   job.value = await jobStore.fetchJob(tenantId.value, jobId.value)
   if (job.value?.job_type === 'messenger_product_groups' || job.value?.job_type === 'product_recommendations') return
+  if (isPromotionSyncJob.value) {
+    activeTab.value = 'history'
+    await jobStore.fetchJobRuns(tenantId.value, jobId.value)
+    if (isJobRunning.value) startPolling()
+    return
+  }
   if (job.value?.job_type === 'classification') resultFilter.value = 'classified'
   if (job.value?.job_type === 'qc_analysis' || job.value?.job_type === 'classification') ensureEvidenceChannels()
   if (job.value?.job_type === 'chatbot_toggle') activeTab.value = 'history'
@@ -2051,7 +2074,7 @@ function startPolling() {
       await jobStore.fetchJobRuns(tenantId.value, jobId.value)
       if (!isJobRunning.value) {
         // Job finished — fetch final results
-        await jobStore.fetchAllJobResults(tenantId.value, jobId.value)
+        if (!isPromotionSyncJob.value) await jobStore.fetchAllJobResults(tenantId.value, jobId.value)
         job.value = await jobStore.fetchJob(tenantId.value, jobId.value)
         stopPolling()
         return

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"log"
+	"os"
+	"strings"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/native"
@@ -20,6 +22,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/knowledge"
 	"github.com/vietbui/chat-quality-agent/opsreport"
 	"github.com/vietbui/chat-quality-agent/pancakelabels"
+	"github.com/vietbui/chat-quality-agent/promotions"
 	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
@@ -83,6 +86,15 @@ func main() {
 	defer stopImports()
 	go handlers.RunProductAdvisoryImportWorker(importCtx, cfg)
 	go engine.RunPersonalZaloAttachmentArchive(importCtx)
+
+	// A separate, opt-in read-only CDP connection supplies CRM promotions.
+	var cdpPromotions promotions.Source
+	promotionTenant := strings.TrimSpace(os.Getenv("CDP_PROMOTIONS_TENANT_ID"))
+	if promotionTenant != "" {
+		cdpPromotions = promotions.NewCDPSource(os.Getenv("CDP_PROMOTIONS_READONLY_URL"))
+	}
+	handlers.SetPromotionService(promotions.New(db.DB, cdpPromotions).ForTenant(promotionTenant))
+	engine.RegisterJobRunner(handlers.PromotionJobType, handlers.RunPromotionJob)
 
 	// Start scheduler
 	engine.RegisterCampaignOfferSources(recommend.MatchSalesOffer, handlers.LoadCampaignOfferDocumentText)

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -43,6 +44,7 @@ func newERPMCPTool(name, description, resource string, required []string, fields
 const erpLookupToolInstruction = " Khi lookup_outcome=no_visible_match, dùng customer_message theo nội dung khách hỏi và dừng tra mục đó. Không yêu cầu gửi lại mã hoặc ảnh, không tra lại qua search_knowledge. Kết quả này không xác nhận tồn kho hay sự tồn tại của sản phẩm."
 
 var erpMCPTools = []erpMCPTool{
+	promotionMCPTool(),
 	newERPMCPTool("search_products", "Tìm dòng sản phẩm, giá, hoặc các dòng trùng tên. search là tên hoặc mã người dùng hỏi. intent là price hoặc stock. Tool này không trả tồn kho: hỏi tồn của cả dòng thì gọi tiếp inventory_by_line với line_name là web_name tìm được, không lấy parent_codes để gọi inventory_by_sku."+erpLookupToolInstruction, "products", []string{"search"}, "search", "limit", "intent", "exact_web_name", "color", "size", "brand", "parent_code"),
 	newERPMCPTool("search_product_variants", "Tra màu, size hoặc giá biến thể của mã cha đã xác định. include_stock đính kèm tồn khả dụng 1.KHO-TONG khi tra được. Biến thể thiếu ton_kho chưa có kết quả tồn."+erpLookupToolInstruction, "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock"),
 	newERPMCPTool("inventory_by_sku", "Tra tồn khả dụng 1.KHO-TONG của MỘT biến thể. Khi chỉ có tên dòng và thuộc tính màu/size, dùng search cùng color/size/brand để phân giải SKU. Hỏi tồn của cả dòng thì dùng inventory_by_line; nếu lỡ truyền mã cha, hệ thống trả tổng cả dòng."+erpLookupToolInstruction, "inventory", nil, "sku", "search", "limit", "parent_code", "exact_web_name", "color", "size", "brand"),
@@ -83,6 +85,9 @@ func erpMCPListedTools(tenantID, agentType string, preview, personalComplaint bo
 		return tools
 	}
 	tools := append(erpMCPToolsForAgent(agentType), listedOrderTools()...)
+	if !promotionService.ConfiguredFor(tenantID) {
+		tools = slices.DeleteFunc(tools, func(tool erpMCPTool) bool { return tool.Name == agents.ToolB2BPromotions })
+	}
 	tools = append(tools, knowledgeMCPTool(tenantID), complaintMCPTool())
 	return append(tools, recommendTools(tenantID)...)
 }
@@ -209,6 +214,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if preview {
 			fail(-32602, "Tool unavailable in knowledge preview")
+			return
+		}
+		if params.Name == agents.ToolB2BPromotions {
+			reply(handlePromotionTool(c.Request.Context(), turn.permissions, params.Arguments))
 			return
 		}
 		if isRecommendTool(params.Name) {

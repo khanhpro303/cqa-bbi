@@ -191,6 +191,10 @@ func UpdateJob(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "job_not_found"})
 		return
 	}
+	if job.JobType == PromotionJobType || raw["type"] == PromotionJobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
+		return
+	}
 	if job.JobType == productGroupingJobType {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Tác vụ cố định; chỉ sửa prompt trong tab Prompt hệ thống."})
 		return
@@ -265,6 +269,10 @@ func DeleteJob(c *gin.Context) {
 		return
 	}
 
+	if job.JobType == PromotionJobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
+		return
+	}
 	if job.JobType == productGroupingJobType {
 		if !isProductGroupingAdmin(c) {
 			c.JSON(http.StatusForbidden, gin.H{"error": "insufficient_role"})
@@ -368,6 +376,10 @@ func TestRunJob(c *gin.Context) {
 		return
 	}
 
+	if job.JobType == PromotionJobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
+		return
+	}
 	if job.JobType == productGroupingJobType {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Tác vụ này chạy tự động khi mở treemap trong Chất lượng CSKH."})
 		return
@@ -412,6 +424,10 @@ func TriggerJob(c *gin.Context) {
 		return
 	}
 
+	if job.JobType == PromotionJobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
+		return
+	}
 	if job.JobType == productGroupingJobType {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Tác vụ này chạy tự động khi mở treemap trong Chất lượng CSKH."})
 		return

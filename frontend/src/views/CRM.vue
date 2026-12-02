@@ -378,6 +378,15 @@
 
       <!-- TAB 2: ACTIVE ZALO CUSTOMERS -->
       <v-window-item v-if="canViewCRM" value="customers" class="pt-2">
+        <CRMPromotions
+          v-if="currentTab === 'customers'"
+          :key="tenantId"
+          :tenant-id="tenantId"
+          :customer-codes="customerCodes"
+          :can-manage="isOwnerOrAdmin"
+          :can-view-jobs="authStore.canView('jobs')"
+          class="mb-4"
+        />
         <v-card :loading="loadingCustomers">
           <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
           <v-table density="comfortable">
@@ -1730,6 +1739,7 @@ import ProductGroupRequiredModal from '../components/erp-permissions/ProductGrou
 import CampaignList from '../components/crm-campaigns/CampaignList.vue'
 import CampaignDashboard from '../components/crm-campaigns/CampaignDashboard.vue'
 import CRMOrderTracking from '../components/CRMOrderTracking.vue'
+import CRMPromotions from '../components/crm/CRMPromotions.vue'
 import PersonalZaloBulkLinkDialog from '../components/crm/PersonalZaloBulkLinkDialog.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'

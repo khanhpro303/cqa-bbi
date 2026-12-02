@@ -9,6 +9,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/promotions"
 )
 
 // withoutTenantPrompts makes tool descriptions use the default prompts:
@@ -98,6 +99,9 @@ func TestInternbotCapabilitiesComplaintsOff(t *testing.T) {
 // leaves one out.
 func TestInternbotCapabilitiesCoverEveryCatalogTool(t *testing.T) {
 	withoutTenantPrompts(t)
+	previous := promotionService
+	promotionService = promotions.New(nil, promotions.NewCDPSource("host=fixture.invalid")).ForTenant("tenant")
+	t.Cleanup(func() { promotionService = previous })
 	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy}, true)
 	seen := map[string]bool{}
 	for _, name := range got.Verified.Tools {
