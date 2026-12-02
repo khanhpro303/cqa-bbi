@@ -31,6 +31,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/zaloimage"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -325,6 +326,10 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				t.Error("Langflow did not receive the knowledge-image instructions")
 			}
 			reply += "\n[KB_IMAGE:" + imageID + "]"
+		} else if strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nKhách gửi ảnh đính kèm.") {
+			if !strings.Contains(input.Text, testPersonalPhotoDescription) {
+				t.Error("Langflow did not get the input photo description")
+			}
 		} else if token != "" || (!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nTra giúp sản phẩm") &&
 			!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nĐúng rồi ạ")) ||
 			!strings.Contains(input.Text, "XỬ LÝ TIN NỐI TIẾP TRÊN ZALO") {
@@ -686,6 +691,40 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		t.Fatalf("an in-flight turn may not deliver after the sender loses access: %s", response.Body.String())
 	}
 
+	t.Run("photo-only chatbot turn and delivery", func(t *testing.T) {
+		channel.Metadata, publicFlow = "", "public-flow"
+		staffVerified.Store(false)
+		customerVerified.Store(true)
+		customerERP.Store(false)
+		tenantCredentials.Store(false)
+		erpPaused.Store(false)
+		reads := 0
+		stubPersonalPhotoReader(t, testPersonalPhotoDescription, func(_ []zaloimage.PersonalPhoto) { reads++ })
+		request := fresh
+		request.RequestID, request.MessageID, request.Text = "photo-chatbot", "700", ""
+		request.SentAt = time.Now()
+		request.ImageAttachments = []personalZaloPhoto{{URL: testPersonalPhotoURL}}
+		denied := request
+		denied.RequestID = "photo-chatbot-denied"
+		denyApproval.Store(true)
+		rejected := submit(denied, secret, gatewaySecret)
+		denyApproval.Store(false)
+		if rejected.Code != http.StatusNoContent || reads != 0 {
+			t.Fatalf("unapproved photo was processed: status=%d, reads=%d", rejected.Code, reads)
+		}
+		got := submit(request, secret, gatewaySecret)
+		var reply struct {
+			Text  string `json:"reply"`
+			Token string `json:"delivery_token"`
+		}
+		if err := json.Unmarshal(got.Body.Bytes(), &reply); got.Code != http.StatusOK || err != nil || reply.Token == "" || reads != 1 {
+			t.Fatalf("photo turn status=%d reads=%d body=%s err=%v", got.Code, reads, got.Body, err)
+		}
+		request.ImageAttachments = nil
+		request.DeliveryToken, request.DeliveryPart, request.DeliveryDigest = reply.Token, "text", personalZaloIdentityDigest(reply.Text)
+		checkSend(request, "photo-chatbot-validation", http.StatusOK)
+	})
+
 	t.Run("configured session gates direct replies", func(t *testing.T) {
 		addr := os.Getenv("TEST_REDIS_ADDR")
 		if addr == "" {
@@ -749,6 +788,14 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		send("follow-up", gobyQuestion, http.StatusOK, gobyAnswer, 1)
 		send("close", "kết thúc", http.StatusOK, "Hẹn gặp lại", 0)
 		send("closed-follow-up", gobyQuestion, http.StatusNoContent, "", 0)
+		closedPhoto := req
+		closedPhoto.RequestID, closedPhoto.MessageID, closedPhoto.Text = "closed-photo", "701", ""
+		closedPhoto.SentAt = time.Now()
+		closedPhoto.ImageAttachments = []personalZaloPhoto{{URL: testPersonalPhotoURL}}
+		stubPersonalPhotoReader(t, "", func(_ []zaloimage.PersonalPhoto) { t.Error("closed session read a customer's photo") })
+		if got := submit(closedPhoto, secret, gatewaySecret); got.Code != http.StatusNoContent {
+			t.Fatalf("closed photo should stay silent: %d %s", got.Code, got.Body)
+		}
 		send("reopen", "bắt đầu", http.StatusOK, "Mời anh/chị đặt câu hỏi", 0)
 		if err := client.Expire(t.Context(), sessionKey, -time.Second).Err(); err != nil {
 			t.Fatal(err)

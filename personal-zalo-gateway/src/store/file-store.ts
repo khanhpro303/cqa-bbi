@@ -189,7 +189,7 @@ export class GatewayStore {
           historyOnly: historyOnly || undefined,
           senderType: message.isSelf ? 'agent' : 'customer',
           senderName: message.senderName || '',
-          content: message.content || '',
+          content: message.persistedContent ?? message.content ?? '',
           contentType: message.contentType || 'text',
           attachments: message.attachments || [],
           sentAt,

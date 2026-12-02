@@ -21,6 +21,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
 
 const (
@@ -269,12 +270,19 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 		})
 		return nil
 	}
-	if customerTurns(msgs) < 2 {
+	turns := customerTurns(msgs)
+	if IsPersonal(sess) {
+		turns = personalCustomerTurns(msgs)
+	}
+	if turns < 2 {
 		// Only the trigger word (or nothing): nothing to learn from.
 		db.DB.Model(&models.ChatSession{}).Where("id = ?", sess.ID).Updates(map[string]interface{}{
 			"status": "skipped", "updated_at": time.Now(),
 		})
 		return nil
+	}
+	if IsPersonal(sess) {
+		msgs = enrichPersonalSummaryImages(ctx, s.cfg, sess, msgs)
 	}
 
 	revision, err := profileRevision(db.DB.WithContext(ctx), sess.TenantID)
@@ -507,10 +515,170 @@ func sessionMessages(ctx context.Context, sess models.ChatSession) ([]models.Mes
 	return msgs, err
 }
 
+const maxPersonalSummaryImages = 12
+
+var describePersonalSummaryImages = zaloimage.DescribePersonal
+
+// enrichPersonalSummaryImages replaces Personal Zalo's raw customer-photo
+// payload with bounded vision context before the transcript reaches the
+// summary model. The imported messages and their archive metadata are not
+// changed.
+func enrichPersonalSummaryImages(ctx context.Context, cfg *config.Config, sess models.ChatSession, msgs []models.Message) []models.Message {
+	enriched := append([]models.Message(nil), msgs...)
+	type candidate struct {
+		message int
+		part    int
+		photo   zaloimage.PersonalPhoto
+	}
+	var candidates []candidate
+	captions := make(map[int]string)
+	descriptions := make(map[int][]string)
+	for i, message := range enriched {
+		if message.SenderType != "customer" || message.ContentType != "image" {
+			continue
+		}
+		caption := personalImageCaption(message.Content)
+		captions[i] = caption
+		addPhoto := func(url, localPath string) {
+			part := len(descriptions[i])
+			descriptions[i] = append(descriptions[i], "chưa đọc được nội dung ảnh")
+			candidates = append(candidates, candidate{
+				message: i,
+				part:    part,
+				photo: zaloimage.PersonalPhoto{
+					URL:            url,
+					LocalPath:      localPath,
+					ConversationID: message.ConversationID,
+					Caption:        caption,
+				},
+			})
+		}
+		for _, attachment := range engine.PersonalZaloMessageAttachments(message) {
+			if attachment.Type == "image" && (attachment.URL != "" || attachment.LocalPath != "") {
+				addPhoto(attachment.URL, attachment.LocalPath)
+			}
+		}
+		if len(descriptions[i]) == 0 {
+			if url := zaloimage.PersonalPhotoPreviewURL(message.Content); url != "" {
+				addPhoto(url, "")
+			}
+		}
+		if len(descriptions[i]) == 0 && caption == "" {
+			descriptions[i] = []string{"chưa đọc được nội dung ảnh"}
+		}
+	}
+	if len(candidates) > 0 {
+		if len(candidates) > maxPersonalSummaryImages {
+			candidates = candidates[len(candidates)-maxPersonalSummaryImages:]
+		}
+		photos := make([]zaloimage.PersonalPhoto, len(candidates))
+		for i := range candidates {
+			photos[i] = candidates[len(candidates)-1-i].photo
+		}
+
+		readCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
+		imageDescriptions := describePersonalSummaryImages(readCtx, cfg, sess.TenantID, sess.ChannelID, photos)
+		cancel()
+		for i := range candidates {
+			ref := candidates[len(candidates)-1-i]
+			if i >= len(imageDescriptions) {
+				continue
+			}
+			description := strings.Join(strings.Fields(imageDescriptions[i]), " ")
+			if description != "" {
+				descriptions[ref.message][ref.part] = description
+			}
+		}
+	}
+	for message, caption := range captions {
+		enriched[message].Content = personalImageSummary(caption, descriptions[message])
+	}
+	return enriched
+}
+
+func personalImageSummary(caption string, descriptions []string) string {
+	caption = strings.Join(strings.Fields(caption), " ")
+	if len(descriptions) > maxPersonalSummaryImages {
+		descriptions = descriptions[len(descriptions)-maxPersonalSummaryImages:]
+	}
+	count := len(descriptions)
+	if caption != "" {
+		count++
+	}
+	if count == 0 {
+		return "[Ảnh: chưa đọc được nội dung]"
+	}
+	entryBudget := (maxMessageChars - (count - 1)) / count
+	entries := make([]string, 0, count)
+	if caption != "" {
+		entries = append(entries, boundedImageSummaryEntry("Lời kèm ảnh", caption, entryBudget))
+	}
+	for i, description := range descriptions {
+		label := "Ảnh"
+		if len(descriptions) > 1 {
+			label = fmt.Sprintf("Ảnh %d", i+1)
+		}
+		entries = append(entries, boundedImageSummaryEntry(label,
+			strings.Join(strings.Fields(description), " "), entryBudget))
+	}
+	return strings.Join(entries, "\n")
+}
+
+func boundedImageSummaryEntry(label, text string, budget int) string {
+	prefix, suffix := "["+label+": ", "]"
+	available := budget - len([]rune(prefix)) - len([]rune(suffix))
+	if available < 1 {
+		return truncateWithin("["+label+"]", budget)
+	}
+	return prefix + truncateWithin(text, available) + suffix
+}
+
+func truncateWithin(text string, budget int) string {
+	runes := []rune(text)
+	if len(runes) <= budget {
+		return text
+	}
+	if budget <= 1 {
+		return "…"
+	}
+	return string(runes[:budget-1]) + "…"
+}
+
+func personalImageCaption(content string) string {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return ""
+	}
+	var payload struct {
+		Caption     string "json:\"caption\""
+		Description string "json:\"description\""
+	}
+	if json.Unmarshal([]byte(content), &payload) == nil {
+		for _, value := range []string{payload.Caption, payload.Description} {
+			if value = strings.TrimSpace(value); value != "" {
+				return truncate(value, maxMessageChars)
+			}
+		}
+		return ""
+	}
+	return truncate(content, maxMessageChars)
+}
+
 func customerTurns(msgs []models.Message) int {
 	n := 0
 	for _, m := range msgs {
 		if m.SenderType == "customer" && strings.TrimSpace(m.Content) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+func personalCustomerTurns(msgs []models.Message) int {
+	n := 0
+	for _, message := range msgs {
+		if message.SenderType == "customer" &&
+			(strings.TrimSpace(message.Content) != "" || message.ContentType == "image") {
 			n++
 		}
 	}

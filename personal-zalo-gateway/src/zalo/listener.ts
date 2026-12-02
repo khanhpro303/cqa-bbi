@@ -3,7 +3,12 @@ import { logger } from '../logger.js';
 import { isChatbotEligibleMessage } from '../chatbot/cqa-chatbot-client.js';
 import type { GatewayStore } from '../store/file-store.js';
 import type { IncomingGatewayMessage, ThreadType } from '../types.js';
-import { detectContentType, messageContentToString } from './helpers.js';
+import {
+  detectContentType,
+  imageAttachmentsFromContent,
+  imageCaptionFromContent,
+  messageContentToString,
+} from './helpers.js';
 
 const require = createRequire(import.meta.url);
 const { FriendEventType, GroupEventType } = require('zca-js') as {
@@ -139,7 +144,13 @@ async function persistMessage(
   }
 
   const rawContent = message.data?.content;
-  
+  const contentType = detectContentType(message.data?.msgType, rawContent);
+  const attachments = contentType === 'image' ? imageAttachmentsFromContent(rawContent) : [];
+  const content = contentType === 'image'
+    ? imageCaptionFromContent(rawContent)
+    : messageContentToString(rawContent);
+  const persistedContent = contentType === 'image' ? messageContentToString(rawContent) : undefined;
+
   const explicitTimestamp = parseExplicitZaloTimestamp(message.data?.ts);
   let fallbackTimestamp = Number(message.data?.time || message.timestamp || message.time ||
     String(message.data?.cliMsgId || '').split('_')[0]);
@@ -148,8 +159,8 @@ async function persistMessage(
   const incomingMessage: IncomingGatewayMessage = {
     senderUid,
     senderName,
-    content: messageContentToString(rawContent),
-    contentType: detectContentType(message.data?.msgType, rawContent),
+    content,
+    contentType,
     msgId: String(message.data?.msgId || ''),
     timestamp: explicitTimestamp ?? (Number.isFinite(fallbackTimestamp) && fallbackTimestamp > 0 &&
       fallbackTimestamp <= 8.64e15 ? fallbackTimestamp : Date.now()),
@@ -158,12 +169,13 @@ async function persistMessage(
     threadType,
     groupName,
     mentions: queueChatbotTurn && isGroup && Array.isArray(message.data?.mentions) ? message.data.mentions : undefined,
-    attachments: [],
+    attachments,
     rawData: {
       message_type: message.data?.msgType || '',
     },
     sourceContentIsString: typeof rawContent === 'string',
     sourceTimestampIsValid: explicitTimestamp !== null,
+    persistedContent,
   };
   if (!isCurrent()) return { inserted: false, message: incomingMessage };
   const inserted = await store.recordIncomingMessage(

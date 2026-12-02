@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,8 +49,14 @@ func normalizePersonalZaloInternbotTurn(req *personalZaloChatbotRequest, internb
 	var previous time.Time
 	for i, message := range turn {
 		text := strings.TrimSpace(message.Text)
+		anchor := i == len(turn)-1
+		photos := message.ImageAttachments
+		if anchor && len(photos) == 0 {
+			photos = req.ImageAttachments
+		}
 		if !personalZaloCollectedMessageID.MatchString(message.MessageID) || message.SenderID != req.SenderID ||
-			message.FromAccount || text == "" || personalZaloTextBoundary(text, personalZaloTextLimit) != len(text) ||
+			message.FromAccount || (text == "" && !personalZaloHasPhoto(photos)) ||
+			personalZaloTextBoundary(text, personalZaloTextLimit) != len(text) ||
 			message.SentAt.IsZero() || (!previous.IsZero() && message.SentAt.Before(previous)) {
 			return false
 		}
@@ -62,10 +69,13 @@ func normalizePersonalZaloInternbotTurn(req *personalZaloChatbotRequest, internb
 		if total > conversationturn.MaxTextBytes {
 			return false
 		}
-		if i == len(turn)-1 && (message.MessageID != req.MessageID || !message.SentAt.Equal(req.SentAt) || text != req.Text) {
+		if anchor && (message.MessageID != req.MessageID || !message.SentAt.Equal(req.SentAt) ||
+			text != req.Text || !slices.Equal(photos, req.ImageAttachments)) {
 			return false
 		}
-		parts = append(parts, text)
+		if text != "" {
+			parts = append(parts, text)
+		}
 	}
 	if turn[len(turn)-1].SentAt.Sub(turn[0].SentAt) > conversationturn.MaxWait {
 		return false
@@ -104,7 +114,7 @@ func draftPersonalZaloInternbotHandover(ctx context.Context, req personalZaloCha
 	}
 	prompt := engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandoverDraft)
 	input := "Tin nhắn nhóm theo thứ tự:\n" + strings.Join(personalZaloGroupClassifierHistory(lines), "\n") +
-		"\n\nLượt khách cần xử lý: " + engine.UntrustedText(req.Text) + internbotCollectedContext(req)
+		"\n\nLượt khách cần xử lý: " + engine.UntrustedText(req.Text) + internbotCollectedContext(req) + req.ImageContext
 	modelCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	response, err := resolved.Client.AnalyzeChat(modelCtx, prompt, input)

@@ -506,6 +506,26 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	if calls := flowCalls.Load(); calls != wantFlowCalls {
 		t.Fatalf("Langflow executions = %d, want %d", calls, wantFlowCalls)
 	}
+	t.Run("collected photo-only Internbot turn and delivery", func(t *testing.T) {
+		mode.Mode, mode.Enabled = personalZaloInternbotMode, true
+		channel.PersonalZaloAutoReplyEnabled = false
+		stubPersonalPhotoReader(t, testPersonalPhotoDescription, nil)
+		request := direct
+		request.MessageID, request.Text = "733", ""
+		request.SupportsTurnCollection, request.TurnCollectionMode = true, "internbot"
+		request.ImageAttachments = []personalZaloPhoto{{URL: testPersonalPhotoURL}}
+		request.TurnMessages = []personalZaloRecentMessage{{
+			MessageID: request.MessageID, SenderID: request.SenderID, SentAt: request.SentAt,
+		}}
+		delivery := decode(post("", request, "", http.StatusOK))
+		prompt, _ := flowPrompt.Load().(string)
+		if !strings.Contains(prompt, testPersonalPhotoDescription) || flowInput.Load() != "Khách gửi ảnh đính kèm." {
+			t.Fatal("Internbot draft did not receive photo evidence as turn context")
+		}
+		request.TurnMessages, request.ImageAttachments = nil, nil
+		request.TurnCollectionMode = ""
+		checkDelivery(request, delivery, "777", personalZaloIdentityDigest(delivery.Text), http.StatusOK)
+	})
 	t.Run("S062–LS22 replay", func(t *testing.T) {
 		if redisAddr == "" {
 			t.Skip("TEST_REDIS_ADDR not set")

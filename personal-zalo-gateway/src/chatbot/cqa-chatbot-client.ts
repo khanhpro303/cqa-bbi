@@ -3,6 +3,7 @@ import { personalZaloChatbotConfig, type PersonalZaloChatbotConfig } from '../co
 import { logger } from '../logger.js';
 import { signInternalRequestBody } from '../sync/cqa-client.js';
 import type { GatewayAccountRecord, IncomingGatewayMessage } from '../types.js';
+import { imageAttachmentsFromContent, imageCaptionFromContent } from '../zalo/helpers.js';
 
 const chatbotTimeoutMs = 55_000;
 const deliveryReceiptTimeoutMs = 5_000;
@@ -15,6 +16,7 @@ const friendSystemEvent = /^(bạn và .* đã trở thành bạn bè|các bạn
 const zaloUID = /^\d{1,64}$/;
 const zaloMessageID = /^\d{1,128}$/;
 const receiptUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const maxInboundImages = 4;
 
 export interface ChatbotReplyImage {
   filename: `${string}.${string}`;
@@ -70,23 +72,48 @@ export function chatbotEndpoint(baseUrl: string): string | null {
 export function isChatbotEligibleMessage(message: IncomingGatewayMessage, now = Date.now()): boolean {
   const text = message.content.trim();
   const ageMs = now - message.timestamp;
+  const messageType = typeof message.rawData?.message_type === 'string' ? message.rawData.message_type : '';
+  const images = inboundImageAttachments(message.attachments);
+  const validText = message.contentType === 'text' && messageType === 'webchat' &&
+    message.sourceContentIsString === true && text.length > 0 && !friendSystemEvent.test(text);
+  const validImage = message.contentType === 'image' && /(?:photo|image)/i.test(messageType) && images.length > 0;
   const validThread = message.threadType === 'user'
     ? message.threadId === message.senderUid
     : message.threadType === 'group' && message.threadId !== message.senderUid;
   return validThread &&
     !message.isSelf &&
-    message.sourceContentIsString === true &&
     message.sourceTimestampIsValid === true &&
-    message.contentType === 'text' &&
-    message.rawData?.message_type === 'webchat' &&
+    (validText || validImage) &&
     zaloUID.test(message.senderUid) &&
     zaloUID.test(message.threadId) &&
     zaloMessageID.test(message.msgId) &&
-    text.length > 0 &&
     message.content.length <= 2_000 &&
     ageMs <= 120_000 &&
-    ageMs >= -30_000 &&
-    !friendSystemEvent.test(text);
+    ageMs >= -30_000;
+}
+
+function inboundImageAttachments(attachments: IncomingGatewayMessage['attachments']): Array<{ url: string }> {
+  const out: Array<{ url: string }> = [];
+  const seen = new Set<string>();
+  for (const attachment of attachments ?? []) {
+    if (attachment.type !== 'image' || typeof attachment.url !== 'string') continue;
+    const url = attachment.url.trim();
+    if (!url || url.length > 2_048 || seen.has(url)) continue;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password ||
+        (parsed.port && parsed.port !== '443')) continue;
+      parsed.hash = '';
+      const normalized = parsed.toString();
+      if (seen.has(normalized)) continue;
+      seen.add(normalized);
+      out.push({ url: normalized });
+      if (out.length === maxInboundImages) break;
+    } catch {
+      continue;
+    }
+  }
+  return out;
 }
 
 function groupMentionTurn(message: IncomingGatewayMessage, accountExternalId: string) {
@@ -156,8 +183,13 @@ export function buildChatbotRequest(
   const url = chatbotEndpoint(deployment.baseUrl);
   const accountExternalId = account.accountExternalId || account.zaloUid || '';
   if (!url || deployment.secret.length < 32 || !zaloUID.test(accountExternalId)) return null;
-  const { botMentioned, text, wakeText, draftText } = groupMentionTurn(message, accountExternalId);
-  if (!botMentioned && !(wakeText ?? text).trim()) return null;
+  const mentionTurn = groupMentionTurn(message, accountExternalId);
+  const botMentioned = mentionTurn.botMentioned;
+  const text = mentionTurn.text.trim();
+  const wakeText = mentionTurn.wakeText?.trim();
+  const draftText = mentionTurn.draftText;
+  const anchorImages = inboundImageAttachments(message.attachments);
+  if (!botMentioned && !(wakeText ?? text).trim() && anchorImages.length === 0) return null;
 
   const requestId = randomUUID();
   if (deliveryRequest?.kind === 'group_receipt' &&
@@ -182,6 +214,7 @@ export function buildChatbotRequest(
     sent_at: new Date(message.timestamp).toISOString(),
     text,
   };
+  if (anchorImages.length && !deliveryRequest) payload.image_attachments = anchorImages;
   if (!deliveryRequest) {
     payload.supports_internbot = true;
     payload.supports_turn_collection = true;
@@ -194,10 +227,13 @@ export function buildChatbotRequest(
     if (message.threadType === 'user') payload.multiple_images = true;
     if (grouped) {
       payload.turn_collection_mode = collectionMode;
-      payload.turn_messages = internbotTurnMessages.map((member) =>
-        internbotTurnMessage(member, member.msgId === message.msgId ? text.trim() : member.content.trim()));
-      payload.internbot_turn_messages = internbotTurnMessages.map((member) =>
-        internbotTurnMessage(member, member.msgId === message.msgId ? text.trim() : member.content.trim()));
+      const collected = collectedTurnMessages(internbotTurnMessages, message.msgId, text, anchorImages.length);
+      payload.turn_messages = collected;
+      // The server normalizes turn_messages into the legacy Internbot field.
+      // Avoid duplicating long signed photo URLs in the 32 KiB request body.
+      if (!anchorImages.length && !collected.some((member) => member.image_attachments?.length)) {
+        payload.internbot_turn_messages = collected;
+      }
     }
     const memberIDs = new Set(internbotTurnMessages.map((member) => member.msgId));
     const recent = recentThreadMessages(account, message, memberIDs, grouped ? now : message.timestamp);
@@ -218,6 +254,7 @@ export function buildChatbotRequest(
   // The signed endpoint caps requests at 32 KiB. Keep the collected messages
   // intact and trim the oldest optional context first if escaped text is large.
   if (grouped && Buffer.byteLength(body) > 32 * 1024) {
+    delete payload.internbot_turn_messages;
     delete payload.internbot_text;
     const recent = payload.recent_messages as RecentThreadMessage[] | undefined;
     body = JSON.stringify(payload);
@@ -240,6 +277,7 @@ const recentMessageChars = 500;
 // Keep room for the current message, collected turn and signed request envelope.
 const recentMessagesBytes = 6_000;
 const recentMessageWindowMs = 24 * 60 * 60 * 1000;
+const recentImageWindowMs = 10 * 60 * 1000;
 const internbotCollectedMaxAgeMs = 8 * 60_000;
 
 export interface RecentThreadMessage {
@@ -249,6 +287,7 @@ export interface RecentThreadMessage {
   from_account: boolean;
   text: string;
   sent_at: string;
+  image_attachments?: Array<{ url: string }>;
 }
 
 export function recentThreadMessages(
@@ -274,6 +313,7 @@ export function recentThreadMessages(
 
   const out: RecentThreadMessage[] = [];
   let total = 0;
+  let remainingRecentImages = maxInboundImages;
   for (const { id, record, sentAt } of candidates) {
     let text = recentMessageText(record.content, record.contentType);
     if (!text) continue;
@@ -290,6 +330,22 @@ export function recentThreadMessages(
     const size = Buffer.byteLength(JSON.stringify(entry)) + 1;
     if (total + size > recentMessagesBytes) break;
     total += size;
+    if (record.contentType === 'image' && !entry.from_account && senderId === message.senderUid &&
+        sentAt >= message.timestamp - recentImageWindowMs && sentAt <= message.timestamp && remainingRecentImages > 0) {
+      let attachments = record.attachments;
+      if (!attachments?.some((attachment) => attachment.type === 'image')) {
+        try {
+          attachments = imageAttachmentsFromContent(JSON.parse(record.content));
+        } catch {
+          attachments = [];
+        }
+      }
+      const images = inboundImageAttachments(attachments).slice(0, remainingRecentImages);
+      if (images.length) {
+        entry.image_attachments = images;
+        remainingRecentImages -= images.length;
+      }
+    }
     out.push(entry);
     if (out.length === recentMessageLimit) break;
   }
@@ -297,7 +353,7 @@ export function recentThreadMessages(
 }
 
 function internbotTurnMessage(message: IncomingGatewayMessage, text: string): RecentThreadMessage {
-  return {
+  const entry: RecentThreadMessage = {
     message_id: message.msgId.slice(0, 128),
     sender_id: zaloUID.test(message.senderUid) ? message.senderUid : '',
     sender_name: chatbotDisplayName(message.senderName),
@@ -305,6 +361,33 @@ function internbotTurnMessage(message: IncomingGatewayMessage, text: string): Re
     text,
     sent_at: new Date(message.timestamp).toISOString(),
   };
+  const images = inboundImageAttachments(message.attachments);
+  if (images.length) entry.image_attachments = images;
+  return entry;
+}
+
+function collectedTurnMessages(
+  members: IncomingGatewayMessage[],
+  anchorMessageID: string,
+  anchorText: string,
+  anchorImageCount: number,
+): RecentThreadMessage[] {
+  let remainingImages = Math.max(0, maxInboundImages - anchorImageCount);
+  return members.flatMap((member) => {
+    const entry = internbotTurnMessage(
+      member,
+      member.msgId === anchorMessageID ? anchorText.trim() : member.content.trim(),
+    );
+    if (member.msgId === anchorMessageID || !entry.image_attachments?.length || remainingImages === 0) {
+      delete entry.image_attachments;
+      // Once the four-photo budget is full, an empty photo-only member has no
+      // usable context left. Exclude it while keeping text and the anchor.
+      return entry.text || member.msgId === anchorMessageID ? [entry] : [];
+    }
+    entry.image_attachments = entry.image_attachments.slice(0, remainingImages);
+    remainingImages -= entry.image_attachments.length;
+    return [entry];
+  });
 }
 
 const recentMediaLabels: Record<string, string> = {
@@ -313,7 +396,22 @@ const recentMediaLabels: Record<string, string> = {
 };
 
 function recentMessageText(content: string, contentType: string): string {
-  if (recentMediaLabels[contentType]) return recentMediaLabels[contentType]!;
+  if (recentMediaLabels[contentType]) {
+    const caption = (content || '').replace(/\s+/g, ' ').trim();
+    if (contentType === 'image' && caption) {
+      try {
+        const legacyMedia = JSON.parse(caption);
+        if (!legacyMedia || typeof legacyMedia !== 'object') return caption;
+        const description = imageCaptionFromContent(legacyMedia);
+        if (description.trim()) {
+          return description.replace(/\s+/g, ' ').trim();
+        }
+      } catch {
+        return caption;
+      }
+    }
+    return recentMediaLabels[contentType]!;
+  }
   if (contentType && contentType !== 'text' && contentType !== 'link') return '';
   return (content || '').replace(/\s+/g, ' ').trim();
 }
