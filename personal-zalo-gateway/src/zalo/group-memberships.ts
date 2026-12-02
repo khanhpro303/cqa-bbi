@@ -3,6 +3,7 @@ export type GroupMembershipStatus = 'ready' | 'partial' | 'stale' | 'unavailable
 export interface GroupMembershipMember {
   id: string;
   name: string;
+  avatar?: string;
 }
 
 export interface GroupMembership {
@@ -78,22 +79,32 @@ function profileName(profile: unknown): string {
   return '';
 }
 
-function memberCandidates(info: GroupInfo): { ids: string[]; trusted: Set<string>; names: Map<string, string> } {
+function profileAvatar(profile: unknown): string {
+  if (!profile || typeof profile !== 'object') return '';
+  const values = profile as Record<string, unknown>;
+  for (const key of ['avatar', 'avatar_25']) {
+    const value = values[key];
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return '';
+}
+
+function memberCandidates(info: GroupInfo): { ids: string[]; trusted: Set<string>; currentProfiles: Map<string, unknown> } {
   const current = Array.isArray(info.currentMems) ? info.currentMems : [];
   const currentIDs = normalizedIDs(current.map((member) =>
     member && typeof member === 'object' ? (member as { id?: unknown }).id : undefined));
   const trusted = new Set([...normalizedIDs(info.memberIds), ...currentIDs]);
-  const names = new Map<string, string>();
+  const currentProfiles = new Map<string, unknown>();
   for (const member of current) {
     if (!member || typeof member !== 'object') continue;
     const values = member as Record<string, unknown>;
     const id = normalizeZaloID(values.id);
-    if (id) names.set(id, profileName(values));
+    if (id) currentProfiles.set(id, values);
   }
   return {
     ids: [...new Set([...trusted, ...normalizedIDs(info.memVerList)])],
     trusted,
-    names,
+    currentProfiles,
   };
 }
 
@@ -133,7 +144,7 @@ export async function readGroupMemberships(
       continue;
     }
     const restricted = info.setting?.lockViewMember === 1;
-    const candidates = restricted ? { ids: [], trusted: new Set<string>(), names: new Map<string, string>() } : memberCandidates(info);
+    const candidates = restricted ? { ids: [], trusted: new Set<string>(), currentProfiles: new Map<string, unknown>() } : memberCandidates(info);
     const complete = info.hasMoreMember === 0 && candidates.ids.length === total;
     const group: GroupMembership = {
       group_id: groupID,
@@ -159,7 +170,13 @@ export async function readGroupMemberships(
       }
       group.members = candidates.ids
         .filter((id) => candidates.trusted.has(id) || profiles.has(id))
-        .map((id) => ({ id, name: profileName(profiles.get(id)) || candidates.names.get(id) || '' }));
+        .map((id) => {
+          const profile = profiles.get(id);
+          const current = candidates.currentProfiles.get(id);
+          const name = profileName(profile) || profileName(current);
+          const avatar = profileAvatar(profile) || profileAvatar(current);
+          return avatar ? { id, name, avatar } : { id, name };
+        });
       if (group.members.length !== candidates.ids.length) group.status = 'partial';
     }
     groups.push(group);

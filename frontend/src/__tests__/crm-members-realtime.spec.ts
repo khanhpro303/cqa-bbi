@@ -337,8 +337,9 @@ it('shows live personal Zalo totals and opens the read-only CRM identity breakdo
       group_id: 's062', total: 13, status: 'ready', captured_at: '2026-12-02T12:15:00Z',
       staff_count: 4, customer_count: 0, unverified_count: 9,
       members: [
-        { id: '1001', name: 'Nhân viên A', role: 'staff' },
-        { id: '1002', name: 'Khách chưa xác minh', role: 'unverified' },
+        { id: '1001', name: 'Nhân viên A', role: 'staff', avatar: 'https://example.test/staff.jpg' },
+        { id: '1002', name: 'Khách chưa xác minh', role: 'unverified', avatar: 'https://example.test/other.jpg' },
+        { id: '1003', name: 'Nhân viên B', role: 'staff' },
       ],
     } }
     if (url.endsWith('/crm/groups/s079/personal-members')) return { data: {
@@ -352,13 +353,22 @@ it('shows live personal Zalo totals and opens the read-only CRM identity breakdo
   const listItem = defineComponent({
     setup: (_, { slots }) => () => h('div', [slots.prepend?.(), slots.default?.(), slots.append?.()]),
   })
+  const memberImage = defineComponent({
+    inheritAttrs: false,
+    setup: (_, { attrs, slots }) => {
+      const failed = ref(false)
+      return () => h('div', { class: 'member-image' }, failed.value
+        ? slots.error?.()
+        : h('img', { ...attrs, onError: () => { failed.value = true } }))
+    },
+  })
   const pinia = createPinia()
   useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
   wrapper = mount(CRM, {
     attachTo: document.body,
     global: {
       plugins: [pinia], mocks: { $t: (key: string) => key },
-      stubs: { ...stubs, VListItem: listItem }, renderStubDefaultSlot: true,
+      stubs: { ...stubs, VListItem: listItem, VImg: memberImage }, renderStubDefaultSlot: true,
     },
   })
 
@@ -383,6 +393,12 @@ it('shows live personal Zalo totals and opens the read-only CRM identity breakdo
   expect(wrapper.text()).toContain('9 Chưa xác minh')
   expect(wrapper.text()).toContain('Nhân viên A')
   expect(wrapper.text()).toContain('Khách chưa xác minh')
+  const staffAvatar = wrapper.get('img[src="https://example.test/staff.jpg"]')
+  expect(staffAvatar.attributes('alt')).toBe('')
+  expect(wrapper.find('[src="https://example.test/other.jpg"]').exists()).toBe(false)
+  expect(wrapper.findAll('v-avatar-stub').some(avatar => avatar.text() === 'mdi-badge-account-outline')).toBe(true)
+  await staffAvatar.trigger('error')
+  expect(wrapper.get('.member-image').text()).toContain('mdi-badge-account-outline')
   expect(wrapper.text()).not.toContain('Zalo ID: 1001')
 
   await wrapper.findAll('button').find(button => button.text() === 'Đóng')!.trigger('click')

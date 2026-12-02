@@ -39,9 +39,10 @@ type personalZaloCRMMemberSummary struct {
 }
 
 type personalZaloCRMMember struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Role string `json:"role"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Role   string `json:"role"`
+	Avatar string `json:"avatar,omitempty"`
 }
 
 type personalZaloCRMMemberDetail struct {
@@ -54,9 +55,11 @@ type personalZaloCRMMemberDetail struct {
 
 type personalZaloGatewayMemberSnapshot struct {
 	personalZaloCRMMemberSummary
-	Members []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
+	AccountAvatar string `json:"-"`
+	Members       []struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Avatar string `json:"avatar"`
 	} `json:"members"`
 }
 
@@ -151,8 +154,9 @@ func loadPersonalZaloCRMMemberSnapshots(ctx context.Context, baseURL, tenantID s
 		return result
 	}
 	type channelResponse struct {
-		requested map[string][]string
-		snapshots []personalZaloGatewayMemberSnapshot
+		requested     map[string][]string
+		snapshots     []personalZaloGatewayMemberSnapshot
+		accountAvatar string
 	}
 	replies := make(chan channelResponse, len(byChannel))
 	var parallel errgroup.Group
@@ -183,7 +187,7 @@ func loadPersonalZaloCRMMemberSnapshots(ctx context.Context, baseURL, tenantID s
 			}
 			err := personalZaloGatewayJSONContext(ctx, baseURL, http.MethodGet, path, nil, &response)
 			if err == nil && response.AccountExternalID == externalID {
-				replies <- channelResponse{requested: requested, snapshots: response.Groups}
+				replies <- channelResponse{requested: requested, snapshots: response.Groups, accountAvatar: account.AvatarURL}
 			}
 			return nil
 		})
@@ -195,6 +199,7 @@ func loadPersonalZaloCRMMemberSnapshots(ctx context.Context, baseURL, tenantID s
 			for _, groupID := range response.requested[snapshot.GroupID] {
 				bound := snapshot
 				bound.GroupID = groupID
+				bound.AccountAvatar = response.accountAvatar
 				result[groupID] = normalizePersonalZaloCRMMemberSnapshot(bound)
 			}
 		}
@@ -227,12 +232,14 @@ func classifyPersonalZaloCRMMembers(database *gorm.DB, channel models.Channel, s
 		return detail, nil
 	}
 	ids := make([]string, 0, len(snapshot.Members))
-	seen := make(map[string]bool, len(snapshot.Members))
+	profileAvatars := make(map[string]string, len(snapshot.Members))
 	for _, member := range snapshot.Members {
-		if personalZaloUIDPattern.MatchString(member.ID) && !seen[member.ID] {
-			seen[member.ID] = true
+		if _, seen := profileAvatars[member.ID]; !seen && personalZaloUIDPattern.MatchString(member.ID) {
+			profileAvatars[member.ID] = member.Avatar
 			ids = append(ids, member.ID)
-			detail.Members = append(detail.Members, personalZaloCRMMember{ID: member.ID, Name: member.Name, Role: "unverified"})
+			detail.Members = append(detail.Members, personalZaloCRMMember{
+				ID: member.ID, Name: member.Name, Role: "unverified",
+			})
 		}
 	}
 	if len(ids) > *detail.Total {
@@ -272,6 +279,10 @@ func classifyPersonalZaloCRMMembers(database *gorm.DB, channel models.Channel, s
 		switch member.Role {
 		case personalZaloStaffIdentity:
 			detail.StaffCount++
+			member.Avatar = personalZaloMemberAvatar(profileAvatars[member.ID], identity.Avatar)
+			if member.Avatar == "" && member.ID == channel.ExternalID {
+				member.Avatar = personalZaloMemberAvatar(snapshot.AccountAvatar)
+			}
 		case personalZaloCustomerIdentity:
 			detail.CustomerCount++
 		default:
@@ -281,21 +292,35 @@ func classifyPersonalZaloCRMMembers(database *gorm.DB, channel models.Channel, s
 	return detail, nil
 }
 
+func personalZaloMemberAvatar(candidates ...string) string {
+	for _, candidate := range candidates {
+		candidate = strings.TrimSpace(candidate)
+		if len(candidate) > 2048 {
+			continue
+		}
+		parsed, err := url.Parse(candidate)
+		if err == nil && parsed.Scheme == "https" && parsed.Hostname() != "" && parsed.User == nil {
+			return candidate
+		}
+	}
+	return ""
+}
+
 func loadPersonalZaloCRMMemberIdentities(database *gorm.DB, channel models.Channel, ids []string) (map[string]personalZaloCRMMember, error) {
 	// Personal Zalo IDs are compared within the connected account. An OA UID
 	// becomes usable here through a verified link to an active whitelist record.
 	var localStaff []personalZaloCRMMember
 	if err := database.Model(&models.ZaloWhitelist{}).
-		Select("zalo_user_id AS id, name").
+		Select("zalo_user_id AS id, name, avatar").
 		Where("tenant_id = ? AND channel_id = ? AND status = ? AND zalo_user_id IN ?", channel.TenantID, channel.ID, "active", ids).
 		Scan(&localStaff).Error; err != nil {
 		return nil, err
 	}
 	var linked []personalZaloCRMMember
-	staff := personalZaloStaffOptions(database, channel).Select("zalo_whitelist.id, zalo_whitelist.name")
+	staff := personalZaloStaffOptions(database, channel).Select("zalo_whitelist.id, zalo_whitelist.name, zalo_whitelist.avatar")
 	customers := personalZaloCustomerOptions(database, channel.TenantID).Select("id, name")
 	if err := personalZaloIdentityLinks(database, channel).
-		Select("sender_id AS id, kind AS role, COALESCE(staff.name, customer.name) AS name").
+		Select("sender_id AS id, kind AS role, COALESCE(staff.name, customer.name) AS name, COALESCE(staff.avatar, '') AS avatar").
 		Joins("LEFT JOIN (?) AS staff ON kind = ? AND staff.id = target_id", staff, personalZaloStaffIdentity).
 		Joins("LEFT JOIN (?) AS customer ON kind = ? AND customer.id = target_id", customers, personalZaloCustomerIdentity).
 		Where("verified_at IS NOT NULL AND sender_id IN ? AND (staff.id IS NOT NULL OR customer.id IS NOT NULL)", ids).
