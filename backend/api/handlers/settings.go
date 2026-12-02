@@ -145,8 +145,10 @@ func SaveAISettings(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_provider"})
 		return
 	}
-	if req.ModelOnly {
+	if req.ModelOnly || req.Provider == "openrouter" || req.Provider == "9router" {
 		req.Model = strings.TrimSpace(req.Model)
+	}
+	if req.ModelOnly {
 		if req.Model == "" || req.CredentialsOnly {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "model_required"})
 			return
@@ -156,7 +158,6 @@ func SaveAISettings(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_base_url", "details": err.Error()})
 			return
 		}
-		req.Model = strings.TrimSpace(req.Model)
 		if !req.CredentialsOnly && req.Model == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "model_required"})
 			return
@@ -185,13 +186,14 @@ func SaveAISettings(c *gin.Context) {
 	}
 
 	var oldProvider, oldModel string
+	var defaultModelChanged bool
 	missingKey, nineRouterURLChanged := false, false
 	var baseURLError error
 	err = db.DB.WithContext(c.Request.Context()).Transaction(func(tx *gorm.DB) error {
 		var existing []models.AppSetting
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("tenant_id = ? AND setting_key IN ?", tenantID,
-				[]string{"ai_provider", "ai_model", "ai_base_url", providerKey, providerBaseURLKey, "ai_api_key"}).
+				[]string{"ai_provider", "ai_model", "ai_base_url", providerKey, providerBaseURLKey, "ai_api_key", ai.OpenRouterModelSettingKey}).
 			Find(&existing).Error; err != nil {
 			return err
 		}
@@ -244,8 +246,24 @@ func SaveAISettings(c *gin.Context) {
 		if !req.CredentialsOnly || oldProvider == req.Provider {
 			put("ai_base_url", baseURL, nil)
 		}
+		if req.Provider == "openrouter" && req.Model != "" {
+			put(ai.OpenRouterModelSettingKey, req.Model, nil)
+		}
+		if req.Model != "" && (!req.CredentialsOnly || (req.Provider == "openrouter" && oldProvider == req.Provider)) {
+			put("ai_model", req.Model, nil)
+			defaultModelChanged = req.Model != oldModel
+		} else if !req.CredentialsOnly && oldProvider != req.Provider {
+			model := ai.DefaultModel(req.Provider)
+			if req.Provider == "openrouter" {
+				model = getSettingValue(existing, ai.OpenRouterModelSettingKey, model)
+			}
+			put("ai_model", model, nil)
+		}
 		if !req.CredentialsOnly {
 			if oldProvider != req.Provider && ai.ValidProvider(oldProvider) {
+				if oldProvider == "openrouter" && oldModel != "" && getSettingValue(existing, ai.OpenRouterModelSettingKey, "") == "" {
+					put(ai.OpenRouterModelSettingKey, oldModel, nil)
+				}
 				// Preserve the old provider's endpoint for legacy tenants that
 				// configured it before per-provider URLs were available.
 				prior := models.AppSetting{ID: pkg.NewUUID(), TenantID: tenantID, SettingKey: ai.ProviderBaseURLSettingKey(oldProvider),
@@ -265,11 +283,6 @@ func SaveAISettings(c *gin.Context) {
 				}
 			}
 			put("ai_provider", req.Provider, nil)
-			if req.Model != "" {
-				put("ai_model", req.Model, nil)
-			} else if oldProvider != req.Provider {
-				put("ai_model", ai.DefaultModel(req.Provider), nil)
-			}
 			if req.BatchMode != "" {
 				put("ai_batch_mode", req.BatchMode, nil)
 			}
@@ -300,7 +313,7 @@ func SaveAISettings(c *gin.Context) {
 		db.LogActivity(tenantID, uid, uemail, "ai.provider_changed", "settings", "ai_provider",
 			fmt.Sprintf("AI provider: %s→%s", oldProvider, req.Provider), "", ip)
 	}
-	if !req.CredentialsOnly && req.Model != "" && req.Model != oldModel {
+	if defaultModelChanged {
 		db.LogActivity(tenantID, uid, uemail, "ai.model_changed", "settings", "ai_model",
 			fmt.Sprintf("AI model: %s→%s", oldModel, req.Model), "", ip)
 	}
@@ -743,13 +756,14 @@ func TestAIKey(c *gin.Context) {
 	}
 
 	// Get model + base URL for provider test (allow request override before save)
-	model := ""
-	if req.Model != "" {
-		model = req.Model
-	} else if provider == defaultProvider {
-		var modelSetting models.AppSetting
-		if err := db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "ai_model").First(&modelSetting).Error; err == nil {
-			model = strings.TrimSpace(modelSetting.ValuePlain)
+	model := strings.TrimSpace(req.Model)
+	if model == "" && provider == defaultProvider {
+		model = strings.TrimSpace(getPlainSetting(tenantID, "ai_model"))
+	}
+	if model == "" && provider == "openrouter" {
+		model = strings.TrimSpace(getPlainSetting(tenantID, ai.OpenRouterModelSettingKey))
+		if model == "" {
+			model = ai.OpenRouterDefaultModel
 		}
 	}
 	baseURL := ""
@@ -775,7 +789,11 @@ func TestAIKey(c *gin.Context) {
 	defer cancel()
 	_, err = providerClient.AnalyzeChat(testCtx, "Respond with valid JSON only: {\"ok\": true}", "Ping")
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "api_test_failed", "details": err.Error()})
+		details := err.Error()
+		if provider == "openrouter" {
+			details = fmt.Sprintf("OpenRouter (%s): %s", model, details)
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": "api_test_failed", "details": details})
 		return
 	}
 

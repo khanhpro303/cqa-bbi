@@ -21,8 +21,6 @@
       </v-col>
 
       <v-col cols="12" md="9">
-        <!-- AI Config: provider keys and model lists only. Picking models
-             happens in Agents AI > Model tác vụ. -->
         <v-card v-if="activeTab === 'ai'" class="pa-4 pa-sm-6" data-testid="ai-provider-settings">
           <div class="text-subtitle-1 font-weight-bold mb-1">
             <v-icon start size="small">mdi-robot</v-icon>
@@ -86,6 +84,28 @@
                   :data-testid="`ai-base-url-${option.value}`"
                 />
 
+                <v-combobox
+                  v-if="option.value === 'openrouter'"
+                  :model-value="drafts.openrouter.model"
+                  :items="openRouterModelItems"
+                  item-title="value"
+                  :filter-keys="['title', 'raw.title']"
+                  :label="$t('openrouter_model_label')"
+                  :placeholder="defaultModelByProvider.openrouter"
+                  :hint="$t('openrouter_model_hint')"
+                  :loading="catalog.openRouterStatus === 'loading'"
+                  :return-object="false"
+                  persistent-hint
+                  clearable
+                  class="mb-3"
+                  data-testid="ai-model-openrouter"
+                  @update:model-value="drafts.openrouter.model = $event ?? ''"
+                >
+                  <template #item="{ props: itemProps, item }">
+                    <v-list-item v-bind="itemProps" role="option" :subtitle="item.title === item.value ? undefined : item.title" />
+                  </template>
+                </v-combobox>
+
                 <div class="d-flex flex-wrap ga-2 mt-1">
                   <v-btn
                     color="primary"
@@ -94,14 +114,14 @@
                     :disabled="drafts[option.value].testing"
                     :data-testid="`ai-save-${option.value}`"
                     @click="saveProvider(option.value)"
-                  >{{ $t(option.value === '9router' ? 'nine_router_save_connection' : 'save_ai_provider_credentials') }}</v-btn>
+                  >{{ $t(option.value === '9router' ? 'nine_router_save_connection' : option.value === 'openrouter' ? 'openrouter_save_connection' : 'save_ai_provider_credentials') }}</v-btn>
                   <v-btn
                     variant="outlined"
                     :loading="drafts[option.value].testing"
                     :disabled="drafts[option.value].saving"
                     :data-testid="`ai-test-${option.value}`"
                     @click="testProvider(option.value)"
-                  >{{ $t(option.value === '9router' ? 'ai_test_token' : 'test_api_key') }}</v-btn>
+                  >{{ $t(option.value === '9router' ? 'ai_test_token' : option.value === 'openrouter' ? 'openrouter_test_model' : 'test_api_key') }}</v-btn>
                 </div>
               </v-expansion-panel-text>
             </v-expansion-panel>
@@ -261,6 +281,7 @@ import {
   defaultModelByProvider,
   loadNineRouterModels,
   loadOpenRouterModels,
+  openRouterOptions,
   parseProviderCredentials,
   providerOptions,
   useAIModelCatalog,
@@ -290,15 +311,21 @@ const tabs = [
   { label: 'facebook_account', value: 'facebook', icon: 'mdi-facebook' },
 ]
 
-// ---- provider keys ----
-type ProviderDraft = { apiKey: string; baseUrl: string; customUrl: boolean; showKey: boolean; saving: boolean; testing: boolean }
+// ---- provider settings ----
+type ProviderDraft = { apiKey: string; baseUrl: string; model: string; customUrl: boolean; showKey: boolean; saving: boolean; testing: boolean }
 
 const catalog = useAIModelCatalog()
 const creds = reactive(parseProviderCredentials({}))
 const drafts = reactive(Object.fromEntries(providerOptions.map(({ value }) => [value, {
-  apiKey: '', baseUrl: '', customUrl: false, showKey: false, saving: false, testing: false,
+  apiKey: '', baseUrl: '', model: value === 'openrouter' ? creds.openRouterModel : '', customUrl: false, showKey: false, saving: false, testing: false,
 }])) as Record<AIProvider, ProviderDraft>)
 const openProviders = ref<AIProvider[]>([])
+const openRouterModelItems = computed(() => {
+  const items = openRouterOptions(catalog.openRouter)
+  const freeRouter = defaultModelByProvider.openrouter
+  if (!items.some(item => item.value === freeRouter)) items.unshift({ title: freeRouter, value: freeRouter })
+  return items
+})
 
 const baseURLPlaceholders: Record<AIProvider, string> = {
   claude: 'https://api.anthropic.com',
@@ -327,6 +354,7 @@ function resetDraft(provider: AIProvider) {
   draft.apiKey = creds.apiKeys[provider] || ''
   draft.baseUrl = creds.baseURLs[provider] || ''
   draft.customUrl = !!draft.baseUrl
+  if (provider === 'openrouter') draft.model = creds.openRouterModel
 }
 
 const sameURL = (a: string, b: string) => a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '')
@@ -354,20 +382,27 @@ async function saveProvider(provider: AIProvider) {
     showSnack('Vui lòng nhập Base URL', 'error')
     return
   }
-  const submitted = { apiKey: draft.apiKey, baseUrl: draft.baseUrl, customUrl: draft.customUrl }
+  const openRouterModel = provider === 'openrouter' ? draft.model.trim() : undefined
+  if (openRouterModel === '') {
+    showSnack(t('openrouter_model_required'), 'error')
+    return
+  }
+  const submitted = { apiKey: draft.apiKey, baseUrl: draft.baseUrl, customUrl: draft.customUrl, model: draft.model }
   draft.saving = true
   try {
     // The first key saved when the default provider has none becomes the
     // default, so a new tenant works without a trip to Model tác vụ.
     const becomeDefault = provider !== creds.defaultProvider && !creds.apiKeys[creds.defaultProvider] && provider !== '9router'
+    const model = openRouterModel ?? (becomeDefault ? defaultModelByProvider[provider] : undefined)
     await api.put(`/tenants/${saveTenant}/settings/ai`, {
       provider,
       api_key: draft.apiKey,
       base_url: baseURL,
-      ...(becomeDefault ? { model: defaultModelByProvider[provider] } : { credentials_only: true }),
+      ...(!becomeDefault && { credentials_only: true }),
+      ...(model !== undefined && { model }),
     })
     if (tenantId.value !== saveTenant || !await loadSettings([]) || tenantId.value !== saveTenant) return
-    if (draft.apiKey === submitted.apiKey && draft.baseUrl === submitted.baseUrl && draft.customUrl === submitted.customUrl) {
+    if (draft.apiKey === submitted.apiKey && draft.baseUrl === submitted.baseUrl && draft.customUrl === submitted.customUrl && draft.model === submitted.model) {
       resetDraft(provider)
     }
     if (becomeDefault) {
@@ -414,14 +449,18 @@ async function testProvider(provider: AIProvider) {
       showSnack('Vui lòng nhập Base URL', 'error')
       return
     }
-    // The default provider is tested with the saved default model.
+    const model = provider === 'openrouter' ? draft.model.trim() : provider === creds.defaultProvider ? '' : defaultModelByProvider[provider]
+    if (provider === 'openrouter' && !model) {
+      showSnack(t('openrouter_model_required'), 'error')
+      return
+    }
     const { data } = await api.post(`/tenants/${tenantId.value}/settings/ai/test`, {
       provider,
       api_key: draft.apiKey,
       base_url: baseURL,
-      model: provider === creds.defaultProvider ? '' : defaultModelByProvider[provider],
+      model,
     })
-    showSnack(`${data.provider}: ${data.message}`, 'success')
+    showSnack(provider === 'openrouter' ? t('openrouter_test_model_ok', { model }) : `${data.provider}: ${data.message}`, 'success')
   } catch (err: any) {
     showSnack(failureText(err), 'error')
   } finally {

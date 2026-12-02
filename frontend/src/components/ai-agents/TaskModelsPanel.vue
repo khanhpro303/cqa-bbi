@@ -478,7 +478,9 @@ function providerName(provider: AIProvider | '') {
 function selectDefaultProvider(provider: AIProvider) {
   if (provider === defaultDraft.provider) return
   defaultDraft.provider = provider
-  defaultDraft.model = provider === defaultSaved.provider ? defaultSaved.model : defaultModelByProvider[provider]
+  defaultDraft.model = provider === defaultSaved.provider
+    ? defaultSaved.model
+    : provider === 'openrouter' ? creds.openRouterModel : defaultModelByProvider[provider]
   ensureCatalog(provider)
 }
 
@@ -498,6 +500,7 @@ async function saveDefault() {
     defaultDraft.model = model
     creds.defaultProvider = provider
     creds.defaultModel = model
+    if (provider === 'openrouter') creds.openRouterModel = model
     emit('notify', t('tm_default_saved'), 'success')
   } catch (err: any) {
     const failure = err.response?.data

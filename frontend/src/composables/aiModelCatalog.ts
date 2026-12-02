@@ -47,7 +47,7 @@ export const defaultModelByProvider: Record<AIProvider, string> = {
   claude: 'claude-sonnet-4-6',
   gemini: 'gemini-2.5-flash',
   openai: 'gpt-5.4-mini',
-  openrouter: 'meta-llama/llama-3.3-70b-instruct:free',
+  openrouter: 'openrouter/free',
   '9router': '',
 }
 
@@ -59,6 +59,7 @@ export type NineRouterModel = { id: string; vision?: boolean }
 export type ProviderCredentials = {
   defaultProvider: AIProvider
   defaultModel: string
+  openRouterModel: string
   apiKeys: Record<AIProvider, string>
   baseURLs: Record<AIProvider, string>
 }
@@ -77,9 +78,12 @@ export function parseProviderCredentials(settings: Record<string, string> | unde
   if (!apiKeys[defaultProvider] && s.ai_api_key && defaultProvider !== 'openrouter' && defaultProvider !== '9router') {
     apiKeys[defaultProvider] = s.ai_api_key
   }
+  const savedOpenRouterModel = s.ai_model_openrouter || defaultModelByProvider.openrouter
+  const defaultModel = s.ai_model || (defaultProvider === 'openrouter' ? savedOpenRouterModel : defaultModelByProvider[defaultProvider])
   return {
     defaultProvider,
-    defaultModel: s.ai_model || defaultModelByProvider[defaultProvider],
+    defaultModel,
+    openRouterModel: defaultProvider === 'openrouter' ? defaultModel : savedOpenRouterModel,
     apiKeys,
     baseURLs,
   }
