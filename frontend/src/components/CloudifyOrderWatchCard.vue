@@ -159,14 +159,12 @@
     </div>
 
     <div class="cloudify-settings-body pa-4 flex-grow-1 overflow-y-auto">
-      <!-- Basic info alert -->
-      <v-alert color="info" variant="tonal" density="compact" class="mb-4 text-caption">
-        Cloudify không có webhook, nên CQA quét đơn trong vài ngày gần đây theo chu kỳ để phát hiện đơn mới
-        hoặc đơn đổi trạng thái. Lần quét đầu tiên chỉ ghi nhận, không nhắn khách.
-      </v-alert>
-
-      <!-- Polling & Window settings -->
-      <div class="text-subtitle-2 font-weight-bold mb-3">1. Chu kỳ & Phạm vi quét</div>
+      <div class="d-flex align-center ga-1 mb-2">
+        <h3 class="text-subtitle-2 font-weight-bold">1. Chu kỳ &amp; Phạm vi quét</h3>
+        <CloudifySettingsHelp title="Chu kỳ và phạm vi quét">
+          CQA quét đơn trong khoảng ngày đã chọn để phát hiện đơn mới hoặc đơn đổi trạng thái. Lần quét đầu tiên chỉ ghi nhận thay đổi.
+        </CloudifySettingsHelp>
+      </div>
       <v-row dense class="mb-3">
         <v-col cols="12" sm="6">
           <v-text-field
@@ -206,10 +204,13 @@
 
       <v-divider class="my-4" />
 
-      <!-- Templates settings -->
-      <div class="text-subtitle-2 font-weight-bold mb-2">2. Mẫu tin nhắn Zalo</div>
-      <div class="text-caption text-grey mb-3">
-        Biến dùng được: <code v-pre>{ma_don}</code> <code v-pre>{khach_hang}</code> <code v-pre>{trang_thai}</code> <code v-pre>{trang_thai_cu}</code> <code v-pre>{tong_tien}</code> <code v-pre>{ngay}</code>. Để trống để dùng mẫu mặc định.
+      <div class="d-flex align-center ga-1 mb-2">
+        <h3 class="text-subtitle-2 font-weight-bold">2. Mẫu tin nhắn Zalo</h3>
+        <CloudifySettingsHelp title="Mẫu tin nhắn Zalo">
+          Các biến dùng được gồm <code v-pre>{ma_don}</code>, <code v-pre>{khach_hang}</code>,
+          <code v-pre>{trang_thai}</code>, <code v-pre>{trang_thai_cu}</code>, <code v-pre>{tong_tien}</code>
+          và <code v-pre>{ngay}</code>. Để trống để dùng mẫu mặc định.
+        </CloudifySettingsHelp>
       </div>
 
       <v-textarea
@@ -242,61 +243,20 @@
 
       <v-divider class="my-4" />
 
-      <section aria-labelledby="cloudify-order-payment-heading">
-        <h3 id="cloudify-order-payment-heading" class="text-subtitle-2 font-weight-bold mb-2">
-          VietQR cho phiếu xác nhận
-        </h3>
-        <p class="text-caption mb-3">
-          Khi đã bật theo dõi và nhắn Zalo, chọn sự kiện “Đơn mới” và điền đủ ba mục để gửi một ảnh có chi tiết đơn và QR chuyển khoản.
-          Nội dung chuyển khoản là mã khách hàng Cloudify. Để trống cả ba mục để gửi tin nhắn văn bản.
-          <a
-            href="https://www.vietqr.io/api-bank/demo"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-primary"
-            aria-label="Tra cứu mã BIN ngân hàng VietQR (mở thẻ mới)"
-          >Tra cứu mã BIN.</a>
-        </p>
-        <v-row dense>
-          <v-col cols="12" sm="6">
-            <v-text-field
-              v-model="paymentForm.payment_bank_bin"
-              label="Mã BIN ngân hàng"
-              placeholder="Ví dụ 970436 (Vietcombank)"
-              inputmode="numeric"
-              maxlength="6"
-              density="compact"
-              variant="outlined"
-              :disabled="!data || saving"
-            />
-          </v-col>
-          <v-col cols="12" sm="6">
-            <v-text-field
-              v-model="paymentForm.payment_account_no"
-              label="Số tài khoản hoặc bí danh"
-              autocomplete="off"
-              maxlength="25"
-              spellcheck="false"
-              density="compact"
-              variant="outlined"
-              :disabled="!data || saving"
-            />
-          </v-col>
-          <v-col cols="12">
-            <v-text-field
-              v-model="paymentForm.payment_account_name"
-              label="Tên chủ tài khoản"
-              autocomplete="off"
-              maxlength="50"
-              density="compact"
-              variant="outlined"
-              :disabled="!data || saving"
-            />
-          </v-col>
-        </v-row>
-      </section>
+      <CloudifyPaymentProfiles
+        v-model:profiles="paymentProfiles"
+        v-model:receipt-profile-id="receiptProfileId"
+        :tenant-id="tenantId"
+        :disabled="!data || saving"
+      />
 
-      <div class="d-flex justify-end mb-4">
+      <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-3" role="alert">
+        {{ error }}
+        <v-btn v-if="paymentConflict" variant="text" size="small" class="mt-1" @click="load()">
+          Tải lại và bỏ bản nháp
+        </v-btn>
+      </v-alert>
+      <div class="d-flex justify-end mt-3 mb-4">
         <v-btn color="primary" :loading="saving" :disabled="!data || saving" @click="save(true)" data-testid="save-watch">
           Lưu cấu hình
         </v-btn>
@@ -304,11 +264,12 @@
 
       <v-divider class="my-4" />
 
-      <!-- Webhook optional setup -->
-      <div class="text-subtitle-2 font-weight-bold mb-1">3. Webhook (tuỳ chọn, để báo trong ~1 giây)</div>
-      <div class="text-caption text-grey mb-3">
-        Nếu Cloudify bật được "Automated Action → Send Webhook Notification" cho đơn bán hàng, dán URL này vào đó.
-        CQA sẽ đọc lại đơn ngay khi nhận tín hiệu thay vì đợi lượt quét.
+      <div class="d-flex align-center ga-1 mb-2">
+        <h3 class="text-subtitle-2 font-weight-bold">3. Webhook</h3>
+        <CloudifySettingsHelp title="Webhook Cloudify">
+          Nếu Cloudify hỗ trợ “Automated Action → Send Webhook Notification” cho đơn bán hàng, dán URL này vào đó.
+          CQA đọc lại đơn ngay khi nhận tín hiệu.
+        </CloudifySettingsHelp>
       </div>
       <div class="d-flex align-center ga-2 mb-4">
         <v-text-field
@@ -327,23 +288,8 @@
 
       <v-divider class="my-4" />
 
-      <!-- Recent events table -->
-      <div class="text-subtitle-2 font-weight-bold mb-2">4. Thay đổi gần đây</div>
-      <v-table v-if="data?.events?.length" density="compact" data-testid="watch-events">
-        <thead>
-          <tr><th>Lúc</th><th>Đơn</th><th>Khách</th><th>Thay đổi</th><th>Gửi Zalo</th></tr>
-        </thead>
-        <tbody>
-          <tr v-for="e in data.events" :key="e.ID">
-            <td class="text-caption">{{ fmt(e.CreatedAt) }}</td>
-            <td>{{ e.OrderCode }}</td>
-            <td>{{ e.CustomerCode }}</td>
-            <td>{{ describe(e) }}</td>
-            <td class="text-caption">{{ deliveryLabel(e) }}</td>
-          </tr>
-        </tbody>
-      </v-table>
-      <div v-else class="text-caption text-grey">Chưa có thay đổi nào.</div>
+      <h3 class="text-subtitle-2 font-weight-bold mb-2">4. Thay đổi gần đây</h3>
+      <CloudifyOrderWatchEvents :events="data?.events ?? []" />
 
       <!-- Footer actions inside panel -->
       <div class="d-flex justify-end ga-2 mt-6 pt-3 border-t">
@@ -360,47 +306,41 @@
 
 <script setup lang="ts">
 import { ref, shallowRef, reactive, computed, onMounted } from 'vue'
+import { isAxiosError } from 'axios'
 import api from '../api'
+import CloudifyOrderWatchEvents, { type CloudifyWatchEvent } from './CloudifyOrderWatchEvents.vue'
+import CloudifyPaymentProfiles, { type CloudifyPaymentProfile } from './CloudifyPaymentProfiles.vue'
+import CloudifySettingsHelp from './CloudifySettingsHelp.vue'
 import { useTenantEventRefresh } from '../composables/useTenantEvents'
 
 const props = defineProps<{ tenantId: string }>()
 
-interface WatchEvent {
-  ID: string; Kind: string; OrderCode: string; CustomerCode: string; PrevStatus: string; Status: string
-  DeliveryStatus: string; DeliveryNote: string; CreatedAt: string
-}
-interface PaymentFields {
-  payment_bank_bin: string
-  payment_account_no: string
-  payment_account_name: string
-}
 interface WatchData {
-  settings: Record<string, any> & Partial<PaymentFields>
+  settings: Record<string, any> & Partial<{
+    payment_profiles: CloudifyPaymentProfile[]
+    receipt_payment_profile_id: string
+    payment_profiles_revision: string
+  }>
   status: { seeded_at: string | null; last_poll_at: string | null; last_ok_at: string | null; last_error: string; last_count: number }
   webhook: { has_secret: boolean; path: string }
-  events: WatchEvent[]
+  events: CloudifyWatchEvent[]
 }
 
-const statusNames: Record<string, string> = { '0': 'Chưa thực hiện', '1': 'Đang thực hiện', '2': 'Hoàn thành', '3': 'Hủy bỏ', '4': 'Đang giao' }
 const kindItems = [
   { title: 'Đơn mới', value: 'created' },
   { title: 'Đổi trạng thái', value: 'status_changed' },
   { title: 'Đơn được sửa', value: 'updated' },
 ]
-const notes: Record<string, string> = {
-  notify_off: 'Chưa bật nhắn khách', kind_off: 'Loại này không báo', stale: 'Quá cũ, bỏ qua',
-  no_zalo_group: 'Mã KH chưa gắn nhóm Zalo', empty_template: 'Mẫu tin trống',
-  order_customer_changed: 'Đơn đã đổi khách hàng', order_code_changed: 'Đơn đã đổi mã',
-  order_cancelled: 'Đơn đã bị hủy', order_total_changed: 'Đơn đã đổi tổng tiền',
-}
-
 const data = ref<WatchData | null>(null)
 const form = reactive<Record<string, any>>({
   watch_enabled: false, notify_enabled: false, notify_kinds: ['created', 'status_changed'], window_days: 7, poll_seconds: 30,
   template_created: '', template_status_changed: '', template_updated: '',
 })
-let savedPayment = normalizePayment({})
-const paymentForm = reactive<PaymentFields>({ ...savedPayment })
+const paymentProfiles = ref<CloudifyPaymentProfile[]>([])
+const receiptProfileId = ref('')
+let savedPayment = ''
+let paymentRevision = ''
+const paymentConflict = ref(false)
 const error = ref('')
 const loadError = ref('')
 const saving = ref(false)
@@ -436,39 +376,40 @@ function toggleKind(kind: string) {
   save()
 }
 
-function normalizePayment(fields: Partial<PaymentFields>): PaymentFields {
+function normalizePayment(profiles: CloudifyPaymentProfile[], receiptId: string) {
   return {
-    payment_bank_bin: fields.payment_bank_bin?.trim() ?? '',
-    payment_account_no: fields.payment_account_no?.trim() ?? '',
-    payment_account_name: fields.payment_account_name?.trim() ?? '',
+    payment_profiles: profiles.map(profile => ({
+      id: profile.id,
+      name: profile.name.trim(),
+      description: profile.description.trim(),
+      bankBin: profile.bankBin.trim(),
+      accountNo: profile.accountNo.trim(),
+      accountName: profile.accountName.trim(),
+    })),
+    receipt_payment_profile_id: receiptId,
   }
 }
 
 function apply(d: WatchData, syncPayment = true) {
   data.value = d
-  const { payment_bank_bin, payment_account_no, payment_account_name, ...watchSettings } = d.settings
+  const {
+    payment_profiles, receipt_payment_profile_id, payment_profiles_revision,
+    payment_bank_bin: _bank, payment_account_no: _account, payment_account_name: _name, ...watchSettings
+  } = d.settings
   Object.assign(form, watchSettings)
   if (syncPayment) {
-    savedPayment = normalizePayment({ payment_bank_bin, payment_account_no, payment_account_name })
-    Object.assign(paymentForm, savedPayment)
+    const payment = normalizePayment(payment_profiles ?? [], receipt_payment_profile_id ?? '')
+    savedPayment = JSON.stringify(payment)
+    paymentProfiles.value = payment.payment_profiles
+    receiptProfileId.value = payment.receipt_payment_profile_id
+    paymentRevision = payment_profiles_revision ?? ''
+    if (paymentConflict.value) error.value = ''
+    paymentConflict.value = false
   }
 }
 
 function fmt(s: string | null) {
   return s ? new Date(s).toLocaleString() : ''
-}
-
-function describe(e: WatchEvent) {
-  if (e.Kind === 'created') return 'Đơn mới'
-  if (e.Kind === 'status_changed') return `${statusNames[e.PrevStatus] || e.PrevStatus} → ${statusNames[e.Status] || e.Status}`
-  return 'Đơn được sửa'
-}
-
-function deliveryLabel(e: WatchEvent) {
-  if (e.DeliveryStatus === 'sent') return 'Đã gửi'
-  if (e.DeliveryStatus === 'pending') return 'Đang chờ gửi'
-  if (e.DeliveryStatus === 'failed') return `Lỗi: ${e.DeliveryNote}`
-  return notes[e.DeliveryNote] || e.DeliveryNote
 }
 
 function message(err: any, fallback: string) {
@@ -504,12 +445,8 @@ useTenantEventRefresh(() => props.tenantId, 'cloudify_orders_updated', () => loa
 
 async function save(fromDialog = false) {
   if (saving.value) return
-  const payment = normalizePayment(paymentForm)
-  const includePayment = fromDialog && (
-    payment.payment_bank_bin !== savedPayment.payment_bank_bin ||
-    payment.payment_account_no !== savedPayment.payment_account_no ||
-    payment.payment_account_name !== savedPayment.payment_account_name
-  )
+  const payment = normalizePayment(paymentProfiles.value, receiptProfileId.value)
+  const includePayment = fromDialog && JSON.stringify(payment) !== savedPayment
   saving.value = true
   error.value = ''
   const request = ++watchRequest
@@ -518,7 +455,7 @@ async function save(fromDialog = false) {
       ...form,
       window_days: Number(form.window_days),
       poll_seconds: Number(form.poll_seconds),
-      ...(includePayment ? payment : {}),
+      ...(includePayment ? { ...payment, payment_profiles_revision: paymentRevision } : {}),
     })
     settingsRevision++
     if (data.value && appliedWatchRequest > request) {
@@ -528,6 +465,7 @@ async function save(fromDialog = false) {
       apply(d, fromDialog)
     }
   } catch (err) {
+    paymentConflict.value = includePayment && isAxiosError(err) && err.response?.status === 409
     error.value = message(err, 'Không lưu được cấu hình.')
   } finally {
     saving.value = false

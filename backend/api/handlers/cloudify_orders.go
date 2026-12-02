@@ -24,6 +24,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -125,17 +126,20 @@ func cloudifyOrderCodeFromBody(body []byte) string {
 }
 
 type cloudifyOrderSettingsBody struct {
-	WatchEnabled       *bool    `json:"watch_enabled"`
-	NotifyEnabled      *bool    `json:"notify_enabled"`
-	NotifyKinds        []string `json:"notify_kinds"`
-	WindowDays         *int     `json:"window_days"`
-	PollSeconds        *int     `json:"poll_seconds"`
-	TplCreated         *string  `json:"template_created"`
-	TplStatus          *string  `json:"template_status_changed"`
-	TplUpdated         *string  `json:"template_updated"`
-	PaymentBankBIN     *string  `json:"payment_bank_bin"`
-	PaymentAccountNo   *string  `json:"payment_account_no"`
-	PaymentAccountName *string  `json:"payment_account_name"`
+	WatchEnabled            *bool                           `json:"watch_enabled"`
+	NotifyEnabled           *bool                           `json:"notify_enabled"`
+	NotifyKinds             []string                        `json:"notify_kinds"`
+	WindowDays              *int                            `json:"window_days"`
+	PollSeconds             *int                            `json:"poll_seconds"`
+	TplCreated              *string                         `json:"template_created"`
+	TplStatus               *string                         `json:"template_status_changed"`
+	TplUpdated              *string                         `json:"template_updated"`
+	PaymentBankBIN          *string                         `json:"payment_bank_bin"`
+	PaymentAccountNo        *string                         `json:"payment_account_no"`
+	PaymentAccountName      *string                         `json:"payment_account_name"`
+	PaymentProfiles         []cloudifyorders.PaymentProfile `json:"payment_profiles"`
+	ReceiptPaymentProfileID *string                         `json:"receipt_payment_profile_id"`
+	PaymentProfilesRevision *string                         `json:"payment_profiles_revision"`
 }
 
 // GetCloudifyOrderWatch returns settings, watcher status and recent events.
@@ -160,17 +164,20 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 	hasSecret := db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, cloudifyorders.KeyWebhookSecret).First(&secret).Error == nil && secret.ValuePlain != ""
 	c.JSON(http.StatusOK, gin.H{
 		"settings": gin.H{
-			"watch_enabled":           settings.WatchEnabled,
-			"notify_enabled":          settings.NotifyEnabled,
-			"notify_kinds":            kinds,
-			"window_days":             settings.WindowDays,
-			"poll_seconds":            int(settings.PollInterval / time.Second),
-			"template_created":        settings.Templates[cloudifyorders.KindCreated],
-			"template_status_changed": settings.Templates[cloudifyorders.KindStatusChanged],
-			"template_updated":        settings.Templates[cloudifyorders.KindUpdated],
-			"payment_bank_bin":        settings.PaymentAccount.BankBIN,
-			"payment_account_no":      settings.PaymentAccount.AccountNo,
-			"payment_account_name":    settings.PaymentAccount.AccountName,
+			"watch_enabled":              settings.WatchEnabled,
+			"notify_enabled":             settings.NotifyEnabled,
+			"notify_kinds":               kinds,
+			"window_days":                settings.WindowDays,
+			"poll_seconds":               int(settings.PollInterval / time.Second),
+			"template_created":           settings.Templates[cloudifyorders.KindCreated],
+			"template_status_changed":    settings.Templates[cloudifyorders.KindStatusChanged],
+			"template_updated":           settings.Templates[cloudifyorders.KindUpdated],
+			"payment_bank_bin":           settings.PaymentAccount.BankBIN,
+			"payment_account_no":         settings.PaymentAccount.AccountNo,
+			"payment_account_name":       settings.PaymentAccount.AccountName,
+			"payment_profiles":           settings.PaymentProfileConfig.Profiles,
+			"receipt_payment_profile_id": settings.PaymentProfileConfig.ReceiptProfileID,
+			"payment_profiles_revision":  settings.PaymentProfilesRevision,
 		},
 		"status": gin.H{
 			"seeded_at":    watch.SeededAt,
@@ -192,6 +199,7 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 func SaveCloudifyOrderWatch(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	var body cloudifyOrderSettingsBody
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 	if c.ShouldBindJSON(&body) != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "dữ liệu không hợp lệ"})
 		return
@@ -248,11 +256,15 @@ func SaveCloudifyOrderWatch(c *gin.Context) {
 			values[key] = strings.TrimSpace(*tpl)
 		}
 	}
-	if err := applyCloudifyPaymentSettings(body, values); err != nil {
+	if err := applyCloudifyPaymentProfileSettings(body, values); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if err := saveCloudifyWatchValues(c.Request.Context(), tenantID, values); err != nil {
+	if err := saveCloudifyWatchSettings(c.Request.Context(), tenantID, values, body.PaymentProfilesRevision); err != nil {
+		if errors.Is(err, errCloudifyPaymentProfilesConflict) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "không lưu được cài đặt"})
 		return
 	}
@@ -283,7 +295,7 @@ func applyCloudifyPaymentSettings(body cloudifyOrderSettingsBody, values map[str
 	return nil
 }
 
-func saveCloudifyWatchValues(ctx context.Context, tenantID string, values map[string]string) error {
+func saveCloudifyWatchValues(database *gorm.DB, tenantID string, values map[string]string) error {
 	if len(values) == 0 {
 		return nil
 	}
@@ -293,7 +305,7 @@ func saveCloudifyWatchValues(ctx context.Context, tenantID string, values map[st
 		rows = append(rows, models.AppSetting{ID: pkg.NewUUID(), TenantID: tenantID, SettingKey: key, ValuePlain: value, CreatedAt: now, UpdatedAt: now})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].SettingKey < rows[j].SettingKey })
-	return db.DB.WithContext(ctx).Clauses(clause.OnConflict{
+	return database.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
 		DoUpdates: clause.AssignmentColumns([]string{"value_plain", "value_encrypted", "updated_at"}),
 	}).Create(&rows).Error

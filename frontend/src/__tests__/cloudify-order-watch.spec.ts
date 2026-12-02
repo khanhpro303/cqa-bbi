@@ -5,10 +5,16 @@ import { defineComponent, h } from 'vue'
 import CloudifyOrderWatchCard from '../components/CloudifyOrderWatchCard.vue'
 
 const puts: any[] = []
+const previews: any[] = []
+const originalProfile = {
+  id: 'legacy-receipt', name: 'Thanh toán đơn hàng', description: 'Dùng trên phiếu xác nhận.',
+  bankBin: '970436', accountNo: '00123456789', accountName: 'Công Ty Bình Minh',
+}
 const payload = () => ({
   settings: {
     watch_enabled: true, notify_enabled: false, notify_kinds: ['created', 'status_changed'], window_days: 7, poll_seconds: 30,
     template_created: 'a', template_status_changed: 'b', template_updated: 'c',
+    payment_profiles: [] as Array<typeof originalProfile>, receipt_payment_profile_id: '', payment_profiles_revision: 'rev-1',
   },
   status: { seeded_at: '2026-11-18T06:00:00Z', last_poll_at: '2026-11-18T06:10:00Z', last_ok_at: '2026-11-18T06:10:00Z', last_error: '', last_count: 12 },
   webhook: { has_secret: false, path: '/api/v1/webhooks/cloudify/tenant' },
@@ -30,10 +36,34 @@ vi.mock('../api', () => ({ default: {
     snapshot = data
     return { data }
   },
-  post: async () => ({ data: { path: '/api/v1/webhooks/cloudify/tenant?secret=s' } }),
+  post: async (url: string, body: unknown) => {
+    if (url.endsWith('/vietqr-preview')) {
+      previews.push(body)
+      return { data: new Blob(['<svg xmlns="http://www.w3.org/2000/svg"/>'], { type: 'image/svg+xml' }) }
+    }
+    return { data: { path: '/api/v1/webhooks/cloudify/tenant?secret=s' } }
+  },
 } }))
 
-const Btn = defineComponent({ emits: ['click'], setup: (_, { slots, emit }) => () => h('button', { onClick: () => emit('click') }, slots.default?.()) })
+const Btn = defineComponent({ emits: ['click'], setup: (_, { slots, emit }) => () => h('button', { onClick: (event: MouseEvent) => emit('click', event) }, slots.default?.()) })
+const Dialog = defineComponent({
+  setup: (_, { slots }) => () => h('div', [
+    slots.activator?.({ props: {} }),
+    slots.default?.({ isActive: { value: true } }),
+  ]),
+})
+const Tooltip = defineComponent({
+  setup: (_, { slots }) => () => h('span', slots.activator?.({ props: {} })),
+})
+const Select = defineComponent({
+  props: { modelValue: [String, Array], label: String, items: Array<{ title: string; value: string }> },
+  emits: ['update:modelValue'],
+  setup: (props, { emit }) => () => h('select', {
+    'aria-label': props.label,
+    value: props.modelValue,
+    onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLSelectElement).value),
+  }, props.items?.map(item => h('option', { value: item.value }, item.title))),
+})
 const TextField = defineComponent({
   props: { modelValue: [Number, String], label: String },
   emits: ['update:modelValue'],
@@ -53,10 +83,14 @@ const Switch = defineComponent({
   }),
 })
 const stubs = {
-  ...Object.fromEntries(['VCard', 'VChip', 'VDialog', 'VIcon', 'VSpacer', 'VAlert', 'VRow', 'VCol', 'VSelect', 'VTextarea', 'VDivider', 'VTable']
+  ...Object.fromEntries(['VCard', 'VCardTitle', 'VCardText', 'VChip', 'VIcon', 'VSpacer', 'VAlert', 'VRow', 'VCol', 'VSheet', 'VDivider', 'VTable', 'VProgressCircular']
     .map(name => [name, true])),
   VBtn: Btn,
+  VDialog: Dialog,
+  VSelect: Select,
+  VTooltip: Tooltip,
   VTextField: TextField,
+  VTextarea: TextField,
   VSwitch: Switch,
 }
 
@@ -77,6 +111,8 @@ afterEach(() => {
   wrapper = undefined
   streams.length = 0
   puts.length = 0
+  previews.length = 0
+  vi.restoreAllMocks()
   saveResponse = undefined
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -89,7 +125,8 @@ describe('Cloudify order watch card', () => {
     expect(wrapper.get('[data-testid="watch-status"]').text()).toContain('12 đơn')
     const events = wrapper.get('[data-testid="watch-events"]').text()
     expect(events).toContain('Đang thực hiện → Đang giao')
-    expect(events).toContain('Chưa bật nhắn khách')
+    expect(events).toContain('Tắt thông báo')
+    expect(wrapper.get('[data-delivery-status="skipped"]').attributes('aria-label')).toContain('Chưa bật nhắn khách')
     expect(events).toContain('Đã gửi')
     await wrapper.get('[data-testid="save-watch"]').trigger('click')
     await flushPromises()
@@ -97,72 +134,87 @@ describe('Cloudify order watch card', () => {
     expect(puts[0]).toMatchObject({ watch_enabled: true, notify_enabled: false, poll_seconds: 30, window_days: 7 })
   })
 
-  it('loads the VietQR account and only submits payment fields on a dialog save', async () => {
-    Object.assign(snapshot.settings, {
-      payment_bank_bin: '970436',
-      payment_account_no: '00123456789',
-      payment_account_name: 'Công Ty Bình Minh',
-    })
+  it('previews unsaved account details and saves named profiles with a receipt choice', async () => {
+    snapshot.settings.payment_profiles = [originalProfile]
+    snapshot.settings.receipt_payment_profile_id = originalProfile.id
+    const objectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:fixture-qr')
+    const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
     await flushPromises()
 
-    const bin = wrapper.get<HTMLInputElement>('input[aria-label="Mã BIN ngân hàng"]')
-    const account = wrapper.get<HTMLInputElement>('input[aria-label="Số tài khoản hoặc bí danh"]')
-    const beneficiary = wrapper.get<HTMLInputElement>('input[aria-label="Tên chủ tài khoản"]')
-    expect(bin.element.value).toBe('970436')
+    const original = wrapper.get('[data-testid="vietqr-profile"]')
+    expect(original.text()).toContain('Thanh toán đơn hàng')
+    await original.get('button[aria-expanded]').trigger('click')
+    const account = original.get<HTMLInputElement>('input[aria-label="Số tài khoản hoặc bí danh"]')
     expect(account.element.value).toBe('00123456789')
-    expect(beneficiary.element.value).toBe('Công Ty Bình Minh')
-
     await account.setValue('001BBI')
+
+    await original.get('[data-testid="preview-vietqr-profile"]').trigger('click')
+    await flushPromises()
+    expect(previews[0]).toEqual({ bankBin: '970436', accountNo: '001BBI', accountName: 'Công Ty Bình Minh', memo: '' })
+    expect(objectUrl).toHaveBeenCalledOnce()
+    expect(wrapper.get('img[alt="Mã VietQR xem trước"]').attributes('src')).toBe('blob:fixture-qr')
+    expect(puts).toHaveLength(0)
+
+    const preview = wrapper.get('[data-testid="vietqr-preview"]')
+    await preview.get('input[aria-label="Số tiền mẫu (₫)"]').setValue('30000')
+    await preview.get('input[aria-label="Nội dung mẫu"]').setValue('KH001')
+    expect(wrapper.find('img[alt="Mã VietQR xem trước"]').exists()).toBe(false)
+    expect(revokeUrl).toHaveBeenCalledWith('blob:fixture-qr')
+    await preview.get('form').trigger('submit')
+    await flushPromises()
+    expect(previews[1]).toMatchObject({ amount: 30000, memo: 'KH001' })
+    await preview.get('button[aria-label="Đóng xem trước VietQR"]').trigger('click')
+
     await wrapper.get('input[data-testid="notify-switch"]').setValue(true)
     await flushPromises()
     expect(puts[0]).toMatchObject({ notify_enabled: true })
-    expect(puts[0]).not.toHaveProperty('payment_account_no')
+    expect(puts[0]).not.toHaveProperty('payment_profiles')
     expect(account.element.value).toBe('001BBI')
+
+    await wrapper.get('[data-testid="add-vietqr-profile"]').trigger('click')
+    const fee = wrapper.findAll('[data-testid="vietqr-profile"]')[1]!
+    await fee.get('input[aria-label="Tên mã"]').setValue('Phí vận chuyển')
+    await fee.get('input[aria-label="Mô tả ngữ cảnh sử dụng"]').setValue('Dùng khi khách cần trả thêm phí vận chuyển.')
+    await fee.get('input[aria-label="Mã BIN ngân hàng"]').setValue('970422')
+    await fee.get('input[aria-label="Số tài khoản hoặc bí danh"]').setValue('123456789')
+    await fee.get('input[aria-label="Tên chủ tài khoản"]').setValue('Công Ty Cầu Vồng')
 
     await wrapper.get('[data-testid="save-watch"]').trigger('click')
     await flushPromises()
     expect(puts[1]).toMatchObject({
-      payment_bank_bin: '970436',
-      payment_account_no: '001BBI',
-      payment_account_name: 'Công Ty Bình Minh',
+      payment_profiles_revision: 'rev-1', receipt_payment_profile_id: originalProfile.id,
+      payment_profiles: [
+        { ...originalProfile, accountNo: '001BBI' },
+        { name: 'Phí vận chuyển', description: 'Dùng khi khách cần trả thêm phí vận chuyển.', bankBin: '970422' },
+      ],
     })
+    expect(puts[1].payment_profiles[1].id).toBeTruthy()
 
-    await bin.setValue('')
-    await account.setValue('')
-    await beneficiary.setValue('')
+    await original.get('[data-testid="remove-vietqr-profile"]').trigger('click')
     await wrapper.get('[data-testid="save-watch"]').trigger('click')
     await flushPromises()
-    expect(puts[2]).toMatchObject({
-      payment_bank_bin: '',
-      payment_account_no: '',
-      payment_account_name: '',
-    })
+    expect(puts[2]).toMatchObject({ receipt_payment_profile_id: '', payment_profiles: [{ name: 'Phí vận chuyển' }] })
   })
 
-  it('preserves another editor’s payment account when saving unrelated settings', async () => {
-    Object.assign(snapshot.settings, {
-      payment_bank_bin: '970436',
-      payment_account_no: '00123456789',
-      payment_account_name: 'Công Ty Bình Minh',
-    })
+  it('preserves another editor’s profiles when saving unrelated settings', async () => {
+    snapshot.settings.payment_profiles = [originalProfile]
+    snapshot.settings.receipt_payment_profile_id = originalProfile.id
     wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
     await flushPromises()
     await wrapper.get('input[aria-label="Chu kỳ quét (giây)"]').setValue('45')
 
     snapshot = payload()
-    Object.assign(snapshot.settings, {
-      payment_bank_bin: '970422',
-      payment_account_no: '987654321',
-      payment_account_name: 'Công Ty Cầu Vồng',
-    })
+    snapshot.settings.payment_profiles = [{ ...originalProfile, bankBin: '970422' }]
+    snapshot.settings.receipt_payment_profile_id = originalProfile.id
+    snapshot.settings.payment_profiles_revision = 'rev-2'
     streams[0]!.controller.enqueue(new TextEncoder().encode('event: cloudify_orders_updated\ndata: {}\n\n'))
     await flushPromises()
 
     await wrapper.get('[data-testid="save-watch"]').trigger('click')
     await flushPromises()
     expect(puts[0]).toMatchObject({ poll_seconds: 45 })
-    expect(Object.keys(puts[0]).filter(key => key.startsWith('payment_'))).toEqual([])
+    expect(puts[0]).not.toHaveProperty('payment_profiles')
     expect(wrapper.get<HTMLInputElement>('input[aria-label="Mã BIN ngân hàng"]').element.value).toBe('970422')
   })
 

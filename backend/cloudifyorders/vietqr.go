@@ -33,7 +33,7 @@ var (
 	vietQRVietnameseD   = strings.NewReplacer("Đ", "D", "đ", "d")
 )
 
-// PaymentAccount identifies the tenant's bank account for order confirmations.
+// PaymentAccount identifies a tenant bank account for VietQR transfers.
 type PaymentAccount struct {
 	BankBIN     string `json:"bankBin"`
 	AccountNo   string `json:"accountNo"`
@@ -42,6 +42,14 @@ type PaymentAccount struct {
 
 func (a PaymentAccount) IsEmpty() bool {
 	return strings.TrimSpace(a.BankBIN) == "" && strings.TrimSpace(a.AccountNo) == "" && strings.TrimSpace(a.AccountName) == ""
+}
+
+func (a PaymentAccount) trimmed() PaymentAccount {
+	return PaymentAccount{
+		BankBIN:     strings.TrimSpace(a.BankBIN),
+		AccountNo:   strings.TrimSpace(a.AccountNo),
+		AccountName: strings.TrimSpace(a.AccountName),
+	}
 }
 
 // Validate checks the input against the offline VietQR SDK's account format.
@@ -77,25 +85,33 @@ func VietQRImage(ctx context.Context, account PaymentAccount, amount int64, cust
 	if len(memo) > vietQRMaxMemo || !vietQRMemoFormat.MatchString(memo) {
 		return nil, "", errors.New("customer code is missing or cannot be encoded exactly as a VietQR transfer memo")
 	}
+	data, err := renderVietQROffline(ctx, account.trimmed(), amount, memo)
+	if err != nil {
+		return nil, "", err
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, "", fmt.Errorf("decode VietQR image: %w", err)
+	}
+	return img, memo, nil
+}
+
+func renderVietQROffline(ctx context.Context, account PaymentAccount, amount int64, memo string) ([]byte, error) {
 	input, err := json.Marshal(struct {
 		PaymentAccount
 		Amount int64  `json:"amount"`
 		Memo   string `json:"memo"`
 	}{
-		PaymentAccount: PaymentAccount{
-			BankBIN:     strings.TrimSpace(account.BankBIN),
-			AccountNo:   strings.TrimSpace(account.AccountNo),
-			AccountName: strings.TrimSpace(account.AccountName),
-		},
-		Amount: amount,
-		Memo:   memo,
+		PaymentAccount: account,
+		Amount:         amount,
+		Memo:           memo,
 	})
 	if err != nil {
-		return nil, "", fmt.Errorf("encode VietQR request: %w", err)
+		return nil, fmt.Errorf("encode VietQR request: %w", err)
 	}
 	helper, err := vietQRHelperPath()
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -104,17 +120,13 @@ func VietQRImage(ctx context.Context, account PaymentAccount, amount int64, cust
 	command.Stdin = bytes.NewReader(input)
 	data, err := command.Output()
 	if err != nil {
-		return nil, "", fmt.Errorf("VietQR image generation failed: %w", err)
+		return nil, fmt.Errorf("VietQR image generation failed: %w", err)
 	}
 	config, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil || config.Width < 1 || config.Width != config.Height || config.Width > 1024 {
-		return nil, "", errors.New("VietQR helper returned an invalid PNG")
+		return nil, errors.New("VietQR helper returned an invalid PNG")
 	}
-	img, err := png.Decode(bytes.NewReader(data))
-	if err != nil {
-		return nil, "", fmt.Errorf("decode VietQR image: %w", err)
-	}
-	return img, memo, nil
+	return data, nil
 }
 
 func vietQRHelperPath() (string, error) {
