@@ -93,6 +93,7 @@ func AutoMigrate() error {
 		&models.JobRun{},
 		&models.JobResult{},
 		&models.AppSetting{},
+		&models.PromotionSync{},
 		&models.DataMigration{},
 		&models.CachedProduct{},
 		&models.ProductAdvisory{},

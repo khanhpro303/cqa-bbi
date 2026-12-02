@@ -52,7 +52,7 @@
               <span v-else class="text-grey text-body-2">—</span>
             </td>
             <td>
-              <div class="d-inline-flex align-center ga-1 text-no-wrap">
+              <div v-if="job.job_type !== 'b2b_promotion_sync'" class="d-inline-flex align-center ga-1 text-no-wrap">
                 <v-btn v-if="job.job_type !== 'messenger_product_groups' && authStore.canEdit('jobs')" icon="mdi-pencil" size="small" variant="text" :to="`/${tenantId}/jobs/${job.id}/edit`" :title="$t('edit')" :aria-label="$t('edit')" />
                 <v-btn v-if="canDelete(job)" icon="mdi-delete" size="small" variant="text" color="error" :title="$t('delete')" :aria-label="$t('delete')" @click="remove(job)" />
               </div>

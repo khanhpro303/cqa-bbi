@@ -398,6 +398,10 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.PUT("/crm/groups/:id/erp/endpoints", middleware.RequireRole("owner", "admin"), handlers.SaveGroupERPEndpoints)
 			tenant.POST("/crm/groups/:id/erp/endpoints/toggle", middleware.RequireRole("owner", "admin"), handlers.ToggleGroupERPEndpoint)
 
+			tenant.GET("/crm/promotions", middleware.RequirePermission("crm", "r"), handlers.ListCRMPromotions)
+			tenant.GET("/crm/promotions/config", middleware.RequireRole("owner", "admin"), handlers.GetCRMPromotionConfig)
+			tenant.PUT("/crm/promotions/config", middleware.RequireRole("owner", "admin"), middleware.RateLimit(12), handlers.SaveCRMPromotionConfig)
+			tenant.POST("/crm/promotions/sync", middleware.RequireRole("owner", "admin"), middleware.RateLimit(6), handlers.RefreshCRMPromotions)
 			tenant.GET("/crm/customers", middleware.RequirePermission("crm", "r"), handlers.ListZaloCustomers)
 			tenant.POST("/crm/customers/invite", middleware.RequirePermission("crm", "w"), handlers.InviteZaloCustomer)
 			tenant.POST("/crm/customers/:id/approve", middleware.RequirePermission("crm", "w"), handlers.ApproveZaloCustomer)

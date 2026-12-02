@@ -142,10 +142,18 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 		t.Errorf("dry run called a write tool: %s", body)
 	}
 
-	// No agent in the token: every tool of the tier, as before agents.
+	// No agent in the token: all visible tools for this tenant. The fixture
+	// does not configure a CDP source.
 	legacy := listNames(signed("", nil, false))
-	if len(legacy) < len(agents.AllToolNames())-1 {
-		t.Errorf("legacy tool list shrank: %v", legacy)
+	var wantLegacy []string
+	for _, tool := range agents.Catalog() {
+		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions {
+			wantLegacy = append(wantLegacy, tool.Name)
+		}
+	}
+	sort.Strings(wantLegacy)
+	if strings.Join(legacy, ",") != strings.Join(wantLegacy, ",") {
+		t.Errorf("legacy tools = %v, want %v", legacy, wantLegacy)
 	}
 	if got := listNames(""); len(got) != len(legacy) {
 		t.Errorf("tool list for a legacy call without a permission token = %v", got)

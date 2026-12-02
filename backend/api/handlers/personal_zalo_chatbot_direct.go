@@ -212,6 +212,16 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow *engine.Langf
 	if g.agentToken != "" && g.productAdvice {
 		input, prompt = engine.AddProductAdviceInstruction(req.TenantID, input, prompt)
 	}
+	if promotionService != nil && promotionService.ConfiguredFor(req.TenantID) && g.advicePermissions != nil &&
+		g.advicePermissions.ToolAllowed(agents.ToolB2BPromotions) {
+		if allowed, _, _ := g.advicePermissions.IsResourceAllowed("products"); allowed {
+			if prompt == "" {
+				input += "\n\n" + promotionAdviceGuide
+			} else {
+				prompt += "\n\n" + promotionAdviceGuide
+			}
+		}
+	}
 	var productCandidates []models.ProductAdvisoryImage
 	if g.advicePermissions != nil {
 		adviceContext, images, err := workers.PersonalZaloProductAdvice(ctx, g.advicePermissions, req.Text)
