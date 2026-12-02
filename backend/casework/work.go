@@ -81,7 +81,7 @@ func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
 			}
 		}
 
-		assigneeID, assigneeName, err := linkedAssignee(tx, input)
+		assignee, err := linkedAssignee(tx, input)
 		if err != nil {
 			return err
 		}
@@ -132,7 +132,7 @@ func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
 			SubjectType: input.ThreadType, SubjectID: input.ThreadID, ZaloUserID: input.SenderID,
 			ReporterName: input.ReporterName, Type: "staff_request", Severity: "medium",
 			Title: input.Title, Detail: input.Detail, Evidence: input.Evidence, Images: "[]",
-			Status: "open", Source: "bot", AssigneeID: assigneeID, AssigneeName: assigneeName, AssigneeZaloID: input.AssigneeZaloID,
+			Status: "open", Source: "bot", AssigneeID: assignee.userID, AssigneeName: assignee.name, AssigneeZaloID: assignee.zaloID,
 			CreatedAt: input.At, UpdatedAt: input.At,
 		}
 		if input.ThreadType == "group" {

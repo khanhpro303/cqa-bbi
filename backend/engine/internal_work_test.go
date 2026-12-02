@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -82,22 +83,28 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 		}
 	}
 	if err := db.DB.AutoMigrate(&models.Channel{}, &models.Tenant{}, &models.User{}, &models.UserTenant{},
-		&models.CustomerCase{}, &models.CustomerCaseEvent{}); err != nil {
+		&models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
 	tenantID, userID := pkg.NewUUID(), pkg.NewUUID()
+	oaID := pkg.NewUUID()
+	oaStaffID, inactiveStaffID, unverifiedStaffID := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	for _, row := range []any{
 		&models.Tenant{ID: tenantID, Name: tenantID, Slug: tenantID, Settings: "{}"},
 		&models.User{ID: userID, Email: userID + "@example.test", Name: "Châu"},
 		&models.UserTenant{UserID: userID, TenantID: tenantID, Role: "member"},
+		&models.Channel{ID: oaID, TenantID: tenantID, Name: "OA whitelist", ChannelType: "zalo_oa", Metadata: "{}", CredentialsEncrypted: []byte("test")},
+		&models.ZaloWhitelist{ID: oaStaffID, TenantID: tenantID, ChannelID: oaID, ZaloUserID: "20008", Name: "Châu", Status: "active"},
+		&models.ZaloWhitelist{ID: inactiveStaffID, TenantID: tenantID, ChannelID: oaID, ZaloUserID: "20009", Name: "Châu", Status: "pending"},
+		&models.ZaloWhitelist{ID: unverifiedStaffID, TenantID: tenantID, ChannelID: oaID, ZaloUserID: "20015", Name: "Châu", Status: "active"},
 	} {
 		if err := db.DB.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Cleanup(func() {
-		for _, row := range []any{&models.CustomerCaseEvent{}, &models.CustomerCase{}, &models.Channel{}, &models.UserTenant{}} {
+		for _, row := range []any{&models.CustomerCaseEvent{}, &models.CustomerCase{}, &models.PersonalZaloIdentityLink{}, &models.ZaloWhitelist{}, &models.Channel{}, &models.UserTenant{}} {
 			db.DB.Where("tenant_id = ?", tenantID).Delete(row)
 		}
 		db.DB.Where("id = ?", userID).Delete(&models.User{})
@@ -113,12 +120,12 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 		t.Run(source, func(t *testing.T) {
 			channelID := pkg.NewUUID()
 			channelType := "personal_zalo_import"
-			metadata := fmt.Sprintf(`{"account_owners":[{"account_external_id":"20003","user_id":%q}]}`, userID)
+			metadata := fmt.Sprintf(`{"account_owners":[{"account_external_id":"20003","user_id":%q}],"internal_work_assignees":[{"zalo_user_id":"20011","user_id":%q}]}`, userID, userID)
 			if source == "zalo_oa" {
 				channelType = "zalo_oa"
 				metadata = fmt.Sprintf(`{"internal_work_assignees":[{"zalo_user_id":"20003","user_id":%q}]}`, userID)
 			}
-			if err := db.DB.Create(&models.Channel{ID: channelID, TenantID: tenantID, Name: source,
+			if err := db.DB.Create(&models.Channel{ID: channelID, TenantID: tenantID, Name: source, ExternalID: "10003",
 				ChannelType: channelType, Metadata: metadata, CredentialsEncrypted: []byte("test")}).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -136,12 +143,61 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 			if err != nil || manual.ID == "" || manual.ID == assigned.ID || manual.WorkRef == "" || manual.AssigneeID != "" {
 				t.Fatalf("manual = %+v, error = %v", manual, err)
 			}
-			turn.Ref, turn.TurnID = "", "third"
-			turn.Mentions = []InternalWorkMention{{UserID: "20004", DisplayName: "Bbi - Châu"}}
-			nativeOnly, err := TrackInternalWork(ctx, turn)
-			if err != nil || nativeOnly.ID == "" || nativeOnly.AssigneeID != "" ||
-				nativeOnly.AssigneeZaloID != "20004" || nativeOnly.AssigneeName != "Bbi - Châu" {
-				t.Fatalf("native-only = %+v, error = %v", nativeOnly, err)
+			if source == "zalo_oa" {
+				turn.TurnID = "oa-native-only"
+				turn.Mentions = []InternalWorkMention{{UserID: "20004", DisplayName: "Bbi - Châu"}}
+				nativeOnly, err := TrackInternalWork(ctx, turn)
+				if err != nil || nativeOnly.ID == "" || nativeOnly.AssigneeID != "" ||
+					nativeOnly.AssigneeZaloID != "20004" || nativeOnly.AssigneeName != "Bbi - Châu" {
+					t.Fatalf("native-only = %+v, error = %v", nativeOnly, err)
+				}
+				return
+			}
+
+			now := time.Now()
+			linkedSender, inactiveSender, wrongAccountSender := "20005", "20006", "20007"
+			unverifiedSender, customerSender := "20012", "20013"
+			for _, row := range []any{
+				&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, ZaloUserID: "20004", Name: "Châu", Status: "active"},
+				&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, ZaloUserID: "20014", Name: "Châu", Status: "pending"},
+				&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, AccountExternalID: "10003",
+					Kind: "staff", TargetID: oaStaffID, SenderID: &linkedSender, VerifiedAt: &now, ExpiresAt: now},
+				&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, AccountExternalID: "10003",
+					Kind: "staff", TargetID: inactiveStaffID, SenderID: &inactiveSender, VerifiedAt: &now, ExpiresAt: now},
+				&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, AccountExternalID: "10004",
+					Kind: "staff", TargetID: oaStaffID, SenderID: &wrongAccountSender, VerifiedAt: &now, ExpiresAt: now},
+				&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, AccountExternalID: "10003",
+					Kind: "staff", TargetID: unverifiedStaffID, SenderID: &unverifiedSender, ExpiresAt: now},
+				&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, AccountExternalID: "10003",
+					Kind: "customer", TargetID: oaStaffID, SenderID: &customerSender, VerifiedAt: &now, ExpiresAt: now},
+			} {
+				if err := db.DB.Create(row).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, tc := range []struct {
+				name, taggedID, wantZaloID, wantUserID, wantName string
+			}{
+				{"active personal whitelist", "20004", "20004", "", "Bbi - Châu"},
+				{"verified staff link", linkedSender, linkedSender, "", "Bbi - Châu"},
+				{"inactive linked staff", inactiveSender, "", "", ""},
+				{"wrong account link", wrongAccountSender, "", "", ""},
+				{"OA ID without personal link", "20008", "", "", ""},
+				{"unknown UID with same display name", "20010", "", "", ""},
+				{"existing CQA work link", "20011", "20011", userID, "Châu"},
+				{"unverified link", unverifiedSender, "", "", ""},
+				{"customer link", customerSender, "", "", ""},
+				{"pending personal whitelist", "20014", "", "", ""},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					turn.TurnID = tc.taggedID
+					turn.Mentions = []InternalWorkMention{{UserID: tc.taggedID, DisplayName: "Bbi - Châu"}}
+					work, err := TrackInternalWork(ctx, turn)
+					if err != nil || work.ID == "" || work.AssigneeZaloID != tc.wantZaloID ||
+						work.AssigneeID != tc.wantUserID || work.AssigneeName != tc.wantName {
+						t.Fatalf("work = %+v, error = %v", work, err)
+					}
+				})
 			}
 		})
 	}
