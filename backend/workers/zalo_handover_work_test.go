@@ -1,9 +1,15 @@
 package workers
 
 import (
+	"context"
 	"testing"
+	"time"
 
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
 )
 
 func TestZaloOAHandoverScopeKeepsS062FollowupsInOneBusinessThread(t *testing.T) {
@@ -34,6 +40,58 @@ func TestZaloOAHandoverScopeKeepsS062FollowupsInOneBusinessThread(t *testing.T) 
 		} else if scope.ThreadID != threadID {
 			t.Fatalf("message %q moved from thread %q to %q", message, threadID, scope.ThreadID)
 		}
+	}
+}
+
+func TestZaloOANativeMentionsRequiresLinkedStaff(t *testing.T) {
+	database, err := gorm.Open(mysql.New(mysql.Config{
+		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,
+	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := database.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := db.DB
+	db.DB = database
+	t.Cleanup(func() { db.DB = previous; _ = pool.Close() })
+	if err := database.Callback().Query().After("gorm:query").Register("test:oa-mentions", func(tx *gorm.DB) {
+		if rows, ok := tx.Statement.Dest.(*[]models.ZaloWhitelist); ok {
+			*rows = []models.ZaloWhitelist{{ZaloUserID: "20003", Name: "Bbi - Châu", Status: "active"}}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := zaloOANativeMentions(context.Background(), "tenant", "channel",
+		"[@10001] nhờ [@20003] xử lý với [@99999]", "10001")
+	if len(got) != 1 || got[0].UserID != "20003" || got[0].DisplayName != "Bbi - Châu" {
+		t.Fatalf("mentions = %+v, want the single linked employee", got)
+	}
+	if got := zaloOANativeMentions(context.Background(), "tenant", "channel", "@Bbi - Châu xử lý giúp"); len(got) != 0 {
+		t.Fatalf("typed display name must not establish identity: %+v", got)
+	}
+}
+
+func TestTrackZaloOAInternalWorkUsesStableInboundIdentity(t *testing.T) {
+	previous := trackZaloOAWork
+	defer func() { trackZaloOAWork = previous }()
+	var got engine.InternalWorkTurn
+	trackZaloOAWork = func(_ context.Context, turn engine.InternalWorkTurn) (models.CustomerCase, error) {
+		got = turn
+		return models.CustomerCase{}, nil
+	}
+	at := time.Date(2026, 12, 2, 9, 30, 0, 0, time.FixedZone("ICT", 7*60*60))
+	trackZaloOAInternalWork(context.Background(), models.Channel{ID: "channel", TenantID: "tenant"},
+		"group", "customer", "turn", "Khách A", "8231461891e0", "[@20003] nhờ xử lý", "lịch sử", "soạn hàng",
+		[]engine.InternalWorkMention{{UserID: "20003", DisplayName: "Bbi - Châu"}}, at, true, false)
+	if got.TenantID != "tenant" || got.ChannelID != "channel" || got.ThreadType != "group" || got.ThreadID != "group" ||
+		got.SenderID != "customer" || got.TurnID != "turn" || got.Source != "zalo_oa" || got.Ref != "8231461891e0" ||
+		got.ReporterName != "Khách A" || got.Text != `[tag Zalo: "Bbi - Châu"] nhờ xử lý` || !got.Handover || !got.At.Equal(at) ||
+		len(got.Mentions) != 1 || got.Mentions[0].UserID != "20003" {
+		t.Fatalf("tracked turn = %+v", got)
 	}
 }
 

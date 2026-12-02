@@ -60,6 +60,20 @@ describe('ChatMemory page', () => {
     expect(mocks.get).not.toHaveBeenCalledWith('/tenants/tenant-1/chat-memory/profiles', expect.anything())
   })
 
+  it('opens internal work from the tab query and limits assignment settings to admins', async () => {
+    mocks.query = { tab: 'internal-work' }
+    const member = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    expect((member.vm as any).tab).toBe('internal-work')
+    expect(member.find('[data-testid="tab-internal-work"]').exists()).toBe(true)
+    expect(member.findComponent({ name: 'CasesPanel' }).props('canManageAssignees')).toBe(false)
+
+    mocks.role = 'owner'
+    const owner = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    expect(owner.findComponent({ name: 'CasesPanel' }).props('canManageAssignees')).toBe(true)
+  })
+
   it('opens on profiles for a member who cannot see complaint cases', async () => {
     mocks.perms = { cases: false, messages: true }
     const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })

@@ -3,9 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import CasesPanel from '../components/chat-memory/CasesPanel.vue'
 import CaseDialog from '../components/chat-memory/CaseDialog.vue'
-import { mergeCaseImages, parseCaseImages, waitingHours } from '../components/chat-memory/labels'
+import InternalWorkAssigneesDialog from '../components/chat-memory/InternalWorkAssigneesDialog.vue'
+import { elapsedMinutes, mergeCaseImages, parseCaseImages, waitingHours } from '../components/chat-memory/labels'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), put: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
@@ -26,6 +27,7 @@ describe('Complaint cases panel', () => {
       return { data: {} }
     })
     mocks.patch.mockReset()
+    mocks.put.mockReset()
   })
 
   it('lists open cases first and filters by status', async () => {
@@ -44,6 +46,78 @@ describe('Complaint cases panel', () => {
     await flushPromises()
     expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/customer-cases', {
       params: expect.objectContaining({ status: 'all', subject_type: 'group', subject_id: 'g1', customer_code: 'KH01' }),
+    })
+  })
+
+  it('loads internal work separately and reports exact processing duration', async () => {
+    const resolved = {
+      ...sampleCase,
+      case_kind: 'internal_work',
+      work_ref: '8231461891e0',
+      work_source: 'internbot',
+      status: 'resolved',
+      created_at: '2026-12-01T01:15:00Z',
+      resolved_at: '2026-12-02T04:45:00Z',
+    }
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/customer-cases')) return { data: { data: [resolved], total: 1, counts: { resolved: 1 }, channels: [] } }
+      if (url.endsWith('/customer-cases/c1')) return { data: { case: resolved, events: [] } }
+      return { data: [] }
+    })
+    const wrapper = shallowMount(CasesPanel, {
+      props: { tenantId: 't1', caseKind: 'internal_work' },
+      global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true },
+    })
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/customer-cases', {
+      params: expect.objectContaining({ case_kind: 'internal_work', status: 'active' }),
+    })
+    expect((wrapper.vm as any).internalWork).toBe(true)
+    expect((wrapper.vm as any).durationLabel(resolved.created_at, resolved.resolved_at)).toBe('iw_days_hours')
+    expect(elapsedMinutes(resolved.created_at, resolved.resolved_at)).toBe(1_650)
+    expect(wrapper.find('[data-testid="internal-work-duration"]').exists()).toBe(true)
+  })
+
+  it('does not label a cancelled internal work item as resolved', async () => {
+    const cancelled = {
+      ...sampleCase,
+      case_kind: 'internal_work',
+      work_ref: 'cancelled',
+      status: 'cancelled',
+      resolved_at: '2026-12-02T04:45:00Z',
+    }
+    mocks.get.mockResolvedValue({ data: { data: [cancelled], total: 1, counts: { cancelled: 1 }, channels: [] } })
+    const wrapper = shallowMount(CasesPanel, {
+      props: { tenantId: 't1', caseKind: 'internal_work' },
+      global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true },
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="internal-work-duration"]').exists()).toBe(false)
+  })
+
+  it('saves Zalo-to-staff assignment mappings per channel', async () => {
+    mocks.get.mockResolvedValue({
+      data: {
+        assignees: [{ zalo_user_id: 'zalo-chau', user_id: 'user-chau' }],
+        users: [{ user_id: 'user-chau', name: 'Châu', email: 'chau@bbi.vn' }],
+      },
+    })
+    mocks.put.mockResolvedValue({ data: { assignees: [{ zalo_user_id: 'zalo-chau', user_id: 'user-chau' }] } })
+    const wrapper = shallowMount(InternalWorkAssigneesDialog, {
+      props: {
+        modelValue: true,
+        tenantId: 't1',
+        channels: [{ id: 'personal-1', name: 'Zalo BBI', channel_type: 'personal_zalo_import' }],
+      },
+      global: { mocks: { $t: (k: string) => k } },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.channelId).toBe('personal-1')
+    expect(vm.assignees).toEqual([{ zalo_user_id: 'zalo-chau', user_id: 'user-chau' }])
+    await vm.save()
+    expect(mocks.put).toHaveBeenCalledWith('/tenants/t1/channels/personal-1/internal-work-assignees', {
+      assignees: [{ zalo_user_id: 'zalo-chau', user_id: 'user-chau' }],
     })
   })
 

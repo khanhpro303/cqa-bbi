@@ -176,6 +176,13 @@ const personalZaloInternbotHandoverFormat = HumanReviewMarker + "\nPhản hồi 
 // personalZaloPrompts are the personal Zalo bot's additions.
 var personalZaloPrompts = []TaskPrompt{
 	{
+		Key:          PromptInternalWork,
+		Group:        "chatbot",
+		Title:        "Zalo phân loại và phân công việc nội bộ",
+		Description:  "Nhận diện yêu cầu cần nhân viên xử lý, nối tiếp việc đang mở và phân công theo tag Zalo có căn cứ.",
+		Instructions: internalWorkInstructions,
+	},
+	{
 		Key:          PromptPZDirectTurn,
 		Group:        "personal_zalo",
 		Title:        "Chat riêng: lời dặn thêm mỗi lượt",

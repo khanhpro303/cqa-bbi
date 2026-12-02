@@ -28,8 +28,17 @@ func ListCustomerCases(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	page, perPage := pageParams(c)
 	status := c.DefaultQuery("status", "active")
+	caseKind := c.DefaultQuery("case_kind", customercases.CaseKindComplaint)
+	if caseKind != customercases.CaseKindComplaint && caseKind != "internal_work" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_case_kind"})
+		return
+	}
 	caseType, severity, stream := c.Query("type"), c.Query("severity"), c.Query("stream")
 	q := strings.TrimSpace(c.Query("q"))
+	if caseKind == "internal_work" {
+		q = strings.TrimSpace(strings.TrimPrefix(q, "#"))
+	}
+
 	subjectType, subjectID := c.Query("subject_type"), c.Query("subject_id")
 	customerCode, channelID := strings.TrimSpace(c.Query("customer_code")), c.Query("channel_id")
 	if stream != "" && channelID == "" {
@@ -45,7 +54,7 @@ func ListCustomerCases(c *gin.Context) {
 	}
 
 	base := func(tx *gorm.DB) *gorm.DB {
-		tx = tx.Where("tenant_id = ?", tenantID)
+		tx = tx.Where("tenant_id = ? AND case_kind = ?", tenantID, caseKind)
 		if subjectID != "" {
 			if customerCode != "" {
 				// A private (guest) case belongs to its own chat only.
@@ -74,7 +83,7 @@ func ListCustomerCases(c *gin.Context) {
 		}
 		if q != "" {
 			like := "%" + q + "%"
-			tx = tx.Where("title LIKE ? OR customer_name LIKE ? OR customer_code LIKE ? OR reporter_name LIKE ?", like, like, like, like)
+			tx = tx.Where("title LIKE ? OR customer_name LIKE ? OR customer_code LIKE ? OR reporter_name LIKE ? OR work_ref LIKE ?", like, like, like, like, like)
 		}
 		return tx
 	}
@@ -122,7 +131,10 @@ func ListCustomerCases(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_cases_failed"})
 		return
 	}
-	streams, err := listComplaintStreamFilters(conn, tenantID, channelID, channels)
+	streams := make([]complaintStreamOption, 0)
+	if caseKind == customercases.CaseKindComplaint {
+		streams, err = listComplaintStreamFilters(conn, tenantID, channelID, channels)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_cases_failed"})
 		return
@@ -166,12 +178,18 @@ func GetCustomerCase(c *gin.Context) {
 	for i, j := 0, len(events)-1; i < j; i, j = i+1, j-1 {
 		events[i], events[j] = events[j], events[i]
 	}
-	response := gin.H{"case": cases[0], "events": events, "streams": complaintStreamOptions(channel)}
-	if alerts, err := customercases.CaseAlerts(ctx, tenantID, cc.ID); err == nil {
-		response["alerts"] = alerts
-	} else {
-		log.Printf("[cases] alert history for case %s: %v", cc.ID, err)
-		response["alerts_unavailable"] = true
+	streams := make([]complaintStreamOption, 0)
+	if cc.CaseKind == customercases.CaseKindComplaint {
+		streams = complaintStreamOptions(channel)
+	}
+	response := gin.H{"case": cases[0], "events": events, "streams": streams}
+	if cc.CaseKind == customercases.CaseKindComplaint {
+		if alerts, err := customercases.CaseAlerts(ctx, tenantID, cc.ID); err == nil {
+			response["alerts"] = alerts
+		} else {
+			log.Printf("[cases] alert history for case %s: %v", cc.ID, err)
+			response["alerts_unavailable"] = true
+		}
 	}
 	c.JSON(http.StatusOK, response)
 }
@@ -237,7 +255,7 @@ func UpdateCustomerCase(c *gin.Context) {
 		event("edit", "Loại: "+customercases.TypeLabel(t))
 	}
 	streamMoved := false
-	if req.Stream != nil && strings.TrimSpace(*req.Stream) != cc.Stream {
+	if cc.CaseKind == customercases.CaseKindComplaint && req.Stream != nil && strings.TrimSpace(*req.Stream) != cc.Stream {
 		s := strings.TrimSpace(*req.Stream)
 		var settings customercases.Settings
 		if cc.ChannelID != "" {
@@ -286,7 +304,7 @@ func UpdateCustomerCase(c *gin.Context) {
 			}
 		}
 	}
-	if req.CustomerUpdate != nil && strings.TrimSpace(*req.CustomerUpdate) != strings.TrimSpace(cc.CustomerUpdate) {
+	if cc.CaseKind == customercases.CaseKindComplaint && req.CustomerUpdate != nil && strings.TrimSpace(*req.CustomerUpdate) != strings.TrimSpace(cc.CustomerUpdate) {
 		u := truncateRunes(strings.TrimSpace(*req.CustomerUpdate), 2000)
 		updates["customer_update"] = u
 		if u == "" {
@@ -324,7 +342,7 @@ func UpdateCustomerCase(c *gin.Context) {
 		return
 	}
 	db.DB.Where("id = ?", cc.ID).First(&cc)
-	if streamMoved && customercases.IsOpen(cc.Status) {
+	if cc.CaseKind == customercases.CaseKindComplaint && streamMoved && customercases.IsOpen(cc.Status) {
 		// The new stream's group hears about the case it now owns.
 		customercases.AlertStreamMoved(c.Request.Context(), cc, actor)
 	}

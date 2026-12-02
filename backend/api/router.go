@@ -264,6 +264,8 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.DELETE("/channels/:channelId", middleware.RequirePermission("channels", "d"), handlers.DeleteChannel)
 			tenant.GET("/channels/:channelId/account-owners", middleware.RequirePermission("channels", "r"), handlers.GetPersonalZaloAccountOwners)
 			tenant.PUT("/channels/:channelId/account-owners", middleware.RequirePermission("channels", "w"), handlers.PutPersonalZaloAccountOwners)
+			tenant.GET("/channels/:channelId/internal-work-assignees", middleware.RequireRole("owner", "admin"), handlers.GetInternalWorkAssignees)
+			tenant.PUT("/channels/:channelId/internal-work-assignees", middleware.RequireRole("owner", "admin"), handlers.PutInternalWorkAssignees)
 			tenant.GET("/channels/:channelId/personal-zalo-gateway", middleware.RequirePermission("channels", "r"), handlers.GetPersonalZaloGatewayState)
 			tenant.POST("/channels/:channelId/personal-zalo-gateway/connect", middleware.RequirePermission("channels", "w"), handlers.ConnectPersonalZaloGateway)
 			tenant.POST("/channels/:channelId/personal-zalo-gateway/reconnect", middleware.RequirePermission("channels", "w"), handlers.ReconnectPersonalZaloGateway)

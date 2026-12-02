@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 )
@@ -142,7 +143,7 @@ func collectZalo(ctx context.Context, database *gorm.DB, tenantID string, channe
 
 	// 3. Complaint cases opened, changed or resolved in the day.
 	var cases []models.CustomerCase
-	if err := database.Where("tenant_id = ? AND channel_id IN ?", tenantID, ids).
+	if err := database.Where("tenant_id = ? AND case_kind = ? AND channel_id IN ?", tenantID, customercases.CaseKindComplaint, ids).
 		Where("(created_at >= ? AND created_at < ?) OR (updated_at >= ? AND updated_at < ?) OR (resolved_at >= ? AND resolved_at < ?)", from, to, from, to, from, to).
 		Order("created_at ASC").Find(&cases).Error; err != nil {
 		return section, fmt.Errorf("complaint cases: %w", err)

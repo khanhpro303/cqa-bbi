@@ -29,10 +29,11 @@ import (
 
 // Case statuses.
 const (
-	StatusOpen       = "open"
-	StatusInProgress = "in_progress"
-	StatusResolved   = "resolved"
-	StatusCancelled  = "cancelled"
+	CaseKindComplaint = "complaint"
+	StatusOpen        = "open"
+	StatusInProgress  = "in_progress"
+	StatusResolved    = "resolved"
+	StatusCancelled   = "cancelled"
 )
 
 // Report sources (also event actors).
@@ -319,7 +320,7 @@ func Candidates(ctx context.Context, tenantID, subjectType, subjectID, customerC
 }
 
 func candidateCases(ctx context.Context, tenantID, subjectType, subjectID, customerCode string, window time.Duration, matchCustomerOnly bool) ([]models.CustomerCase, error) {
-	q := db.DB.WithContext(ctx).Where("tenant_id = ?", tenantID)
+	q := db.DB.WithContext(ctx).Where("tenant_id = ? AND case_kind = ?", tenantID, CaseKindComplaint)
 	if matchCustomerOnly {
 		q = q.Where("customer_code <> '' AND customer_code = ? AND private = ?", customerCode, false)
 	} else if customerCode != "" {
@@ -340,7 +341,7 @@ func OpenCases(ctx context.Context, tenantID, subjectType, subjectID, customerCo
 	if db.DB == nil || tenantID == "" || subjectID == "" {
 		return nil
 	}
-	q := db.DB.WithContext(ctx).Where("tenant_id = ? AND status IN ?", tenantID, []string{StatusOpen, StatusInProgress})
+	q := db.DB.WithContext(ctx).Where("tenant_id = ? AND case_kind = ? AND status IN ?", tenantID, CaseKindComplaint, []string{StatusOpen, StatusInProgress})
 	if customerCode != "" {
 		q = q.Where("((subject_type = ? AND subject_id = ?) OR (customer_code = ? AND private = ?))", subjectType, subjectID, customerCode, false)
 	} else {
@@ -363,8 +364,10 @@ func TurnCaseState(ctx context.Context, tenantID, turnID string) (recorded, noti
 		return false, false
 	}
 	var rows []struct{ StaffNotified bool }
-	db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).Select("staff_notified").
-		Where("tenant_id = ? AND turn_id = ? AND actor = ?", tenantID, turnID, SourceBot).Scan(&rows)
+	db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).Select("customer_case_events.staff_notified").
+		Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id").
+		Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_case_events.actor = ? AND customer_cases.case_kind = ?",
+			tenantID, turnID, SourceBot, CaseKindComplaint).Scan(&rows)
 	notified = len(rows) > 0
 	for _, row := range rows {
 		notified = notified && row.StaffNotified
@@ -376,12 +379,16 @@ func TurnCaseState(ctx context.Context, tenantID, turnID string) (recorded, noti
 // a retried message: the retry must not open or follow up a case again.
 func priorTurnOutcome(ctx context.Context, tenantID, turnID string) (Outcome, bool) {
 	var ev models.CustomerCaseEvent
-	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND turn_id = ? AND actor = ?", tenantID, turnID, SourceBot).
-		Order("created_at DESC").First(&ev).Error; err != nil {
+	if err := db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).
+		Select("customer_case_events.*").
+		Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id").
+		Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_case_events.actor = ? AND customer_cases.case_kind = ?",
+			tenantID, turnID, SourceBot, CaseKindComplaint).
+		Order("customer_case_events.created_at DESC").First(&ev).Error; err != nil {
 		return Outcome{}, false
 	}
 	var c models.CustomerCase
-	if err := db.DB.WithContext(ctx).Where("id = ?", ev.CaseID).First(&c).Error; err != nil {
+	if err := db.DB.WithContext(ctx).Where("id = ? AND case_kind = ?", ev.CaseID, CaseKindComplaint).First(&c).Error; err != nil {
 		return Outcome{}, false
 	}
 	action := ActionFollowup
@@ -420,6 +427,7 @@ func create(ctx context.Context, r Report) (models.CustomerCase, string, error) 
 	now := time.Now()
 	c := models.CustomerCase{
 		ID: pkg.NewUUID(), TenantID: r.TenantID, ChannelID: r.ChannelID,
+		CaseKind:    CaseKindComplaint,
 		SubjectType: r.SubjectType, SubjectID: r.SubjectID, ZaloUserID: r.ZaloUserID, ZaloGroupID: r.ZaloGroupID,
 		ReporterName: truncate(r.ReporterName, 250), CustomerName: truncate(r.CustomerName, 250), CustomerCode: truncate(r.CustomerCode, 60),
 		Type: r.Type, Severity: r.Severity, Title: r.Title, Detail: r.Detail, Evidence: r.Evidence,

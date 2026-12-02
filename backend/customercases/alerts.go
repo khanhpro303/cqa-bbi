@@ -209,7 +209,11 @@ func CaseFallbackObserver(ctx context.Context, tenantID, turnID string) engine.H
 		traceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		var events []models.CustomerCaseEvent
-		if err := db.DB.WithContext(traceCtx).Select("id, case_id").Where("tenant_id = ? AND turn_id = ? AND actor = ? AND staff_notified = ?", tenantID, turnID, SourceBot, false).
+		if err := db.DB.WithContext(traceCtx).Model(&models.CustomerCaseEvent{}).
+			Select("customer_case_events.id, customer_case_events.case_id").
+			Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id").
+			Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_case_events.actor = ? AND customer_case_events.staff_notified = ? AND customer_cases.case_kind = ?",
+				tenantID, turnID, SourceBot, false, CaseKindComplaint).
 			Find(&events).Error; err != nil {
 			log.Printf("[cases] load fallback trace events: %v", err)
 			return

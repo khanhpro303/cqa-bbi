@@ -13,8 +13,13 @@ import "time"
 // problem was recorded and passed on.
 type CustomerCase struct {
 	ID        string `gorm:"type:char(36);primaryKey" json:"id"`
-	TenantID  string `gorm:"type:char(36);not null;index:idx_ccase_tenant_status,priority:1;index:idx_ccase_tenant_subject,priority:1;index:idx_ccase_tenant_code,priority:1;index:idx_ccase_tenant_opened_sess,priority:1" json:"tenant_id"`
+	TenantID  string `gorm:"type:char(36);not null;index:idx_ccase_tenant_status,priority:1;index:idx_ccase_tenant_subject,priority:1;index:idx_ccase_tenant_code,priority:1;index:idx_ccase_tenant_opened_sess,priority:1;index:idx_ccase_tenant_kind_ref,priority:1" json:"tenant_id"`
 	ChannelID string `gorm:"type:char(36);not null;default:''" json:"channel_id"`
+	// CaseKind keeps customer complaints and internal work in the same staff
+	// workflow while preserving their separate queues and reports.
+	CaseKind   string `gorm:"type:varchar(20);not null;default:'complaint';index:idx_ccase_tenant_kind_ref,priority:2" json:"case_kind"`
+	WorkRef    string `gorm:"type:varchar(64);not null;default:'';index:idx_ccase_tenant_kind_ref,priority:3" json:"work_ref,omitempty"`
+	WorkSource string `gorm:"type:varchar(30);not null;default:''" json:"work_source,omitempty"`
 	// SubjectType/SubjectID are the chat the case came from, as in
 	// chat_sessions: "user" + Zalo user id, or "group" + Zalo group id.
 	SubjectType  string `gorm:"type:varchar(10);not null;default:'';index:idx_ccase_tenant_subject,priority:2" json:"subject_type"`
