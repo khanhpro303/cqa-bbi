@@ -28,11 +28,13 @@ const (
 )
 
 var (
-	ErrRunning           = errors.New("đang đồng bộ khuyến mãi")
-	ErrInvalidApprovals  = errors.New("phạm vi khuyến mãi không hợp lệ")
-	ErrSourceUnavailable = errors.New("chưa đọc được nguồn khuyến mãi CDP")
-	ErrNoApprovals       = errors.New("chưa có chương trình B2B được duyệt trong CQA")
-	ErrApprovalsChanged  = errors.New("phạm vi khuyến mãi đã thay đổi trong lúc đồng bộ")
+	ErrRunning                  = errors.New("đang đồng bộ khuyến mãi")
+	ErrInvalidApprovals         = errors.New("phạm vi khuyến mãi không hợp lệ")
+	ErrSourceUnavailable        = errors.New("chưa đọc được nguồn khuyến mãi CDP")
+	ErrApprovalsChanged         = errors.New("phạm vi khuyến mãi đã thay đổi trong lúc đồng bộ")
+	ErrProgramNotDiscovered     = errors.New("chương trình chưa có thể lệ đầy đủ trong lần đồng bộ gần nhất")
+	ErrApprovalRevisionConflict = errors.New("cấu hình duyệt đã thay đổi, vui lòng tải lại")
+	errSnapshotCapacity         = errors.New("promotion snapshot exceeds capacity")
 )
 
 type Approval struct {
@@ -49,18 +51,21 @@ type Item struct {
 }
 
 type LookupRequest struct {
-	CustomerCode string
-	Search       string
-	Items        []Item
-	SubtotalVND  *int64
-	IncludeStale bool
+	CustomerCode   string
+	Search         string
+	Items          []Item
+	SubtotalVND    *int64
+	IncludeStale   bool
+	IncludePending bool // CRM managers only
 }
 
 type Catalog struct {
-	State         string     `json:"state"`
-	LastSuccessAt *time.Time `json:"last_success_at"`
-	LastAttemptAt *time.Time `json:"last_attempt_at"`
-	Programs      []Program  `json:"programs"`
+	State            string     `json:"state"`
+	LastSuccessAt    *time.Time `json:"last_success_at"`
+	LastAttemptAt    *time.Time `json:"last_attempt_at"`
+	Programs         []Program  `json:"programs"`
+	PendingPrograms  []Program  `json:"pending_programs,omitempty"`
+	DiscoveryLimited bool       `json:"discovery_limited,omitempty"`
 }
 
 type Program struct {
@@ -69,6 +74,7 @@ type Program struct {
 	StartsAt      time.Time         `json:"starts_at"`
 	EndsAt        time.Time         `json:"ends_at"`
 	PromotionType string            `json:"promotion_type"`
+	SourceStatus  string            `json:"source_status,omitempty"`
 	Conditions    []Condition       `json:"conditions"`
 	Audience      *Approval         `json:"audience,omitempty"`
 	SKUNames      map[string]string `json:"sku_names,omitempty"`
@@ -93,6 +99,7 @@ type Condition struct {
 }
 
 type Source interface {
+	// A nil filter discovers all unexpired programs. A nonnil filter requests only active matching codes.
 	Fetch(ctx context.Context, programCodes []string) ([]Program, error)
 }
 
@@ -200,7 +207,8 @@ func selectPrograms(programs []Program, approvals []Approval, request LookupRequ
 	results := make([]Program, 0)
 	for _, program := range programs {
 		approval, approved := audiences[program.ProgramCode]
-		if !approved || now.Before(program.StartsAt) || now.After(program.EndsAt) {
+		if !approved || (program.SourceStatus != "" && program.SourceStatus != "active") || len(program.Conditions) == 0 ||
+			now.Before(program.StartsAt) || now.After(program.EndsAt) {
 			continue
 		}
 		if customerCode != "" && !approval.AllCustomers && !containsCode(approval.CustomerCodes, customerCode) {
@@ -229,6 +237,23 @@ func selectPrograms(programs []Program, approvals []Approval, request LookupRequ
 		results = append(results, program)
 	}
 	return results
+}
+
+func selectPendingPrograms(programs []Program, approvals []Approval, search string, now time.Time) []Program {
+	approved := make(map[string]bool, len(approvals))
+	for _, approval := range approvals {
+		approved[approval.ProgramCode] = true
+	}
+	pending := make([]Program, 0)
+	search = searchText(search)
+	for _, program := range programs {
+		if approved[program.ProgramCode] || now.After(program.EndsAt) || !programMatches(program, search) {
+			continue
+		}
+		program.Audience = nil
+		pending = append(pending, program)
+	}
+	return pending
 }
 
 func containsCode(codes []string, code string) bool {

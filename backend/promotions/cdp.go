@@ -17,11 +17,11 @@ const (
 	cdpConnectTimeout = 4 * time.Second
 )
 
-// Program codes come from CQA approvals, not user queries. Pull future-dated
-// active programs too so they can start on time between refreshes.
+// Include future and inactive programs for CRM review. Only CQA approvals
+// and active states make a fetched program available to the AI.
 const cdpSelect = `
 SELECT p.program_code, p.program_name, p.starts_at, p.ends_at,
-       p.promotion_scope, p.promotion_type, COALESCE(p.usage_mode::text, ''), COALESCE(p.warn_if_used, false),
+       p.status, COALESCE(p.promotion_scope::text, ''), COALESCE(p.promotion_type::text, ''), COALESCE(p.usage_mode::text, ''), COALESCE(p.warn_if_used, false),
        NULLIF(BTRIM(p.note), '') IS NOT NULL,
        c.id, COALESCE(c.condition_code, ''), COALESCE(c.min_invoice_amount, 0)::float8,
        COALESCE(c.buy_quantity, 0)::float8, COALESCE(c.buy_target_skus, '[]'::jsonb), COALESCE(c.buy_target_ids, '[]'::jsonb),
@@ -30,7 +30,9 @@ SELECT p.program_code, p.program_name, p.starts_at, p.ends_at,
        COALESCE(c.discount_quantity, 0)::float8, COALESCE(c.discount_target_skus, '[]'::jsonb), COALESCE(c.discount_target_ids, '[]'::jsonb)
 FROM public.za_promotion AS p
 LEFT JOIN public.za_promotion_condition AS c ON c.promotion_id = p.id AND c.deleted_at IS NULL
-WHERE p.program_code = ANY($1::text[]) AND p.status = 'active' AND p.deleted_at IS NULL
+WHERE ($1::text[] IS NULL OR UPPER(BTRIM(p.program_code)) = ANY($1::text[]))
+  AND (p.status = 'active' OR ($1::text[] IS NULL AND p.status = 'inactive'))
+  AND p.deleted_at IS NULL AND p.program_code IS NOT NULL AND p.starts_at IS NOT NULL
   AND p.ends_at >= CURRENT_TIMESTAMP
 ORDER BY p.starts_at, p.program_code, c.sort_order, c.id
 LIMIT $2`
@@ -47,7 +49,7 @@ func NewCDPSource(dsn string) Source {
 
 func (s cdpSource) Fetch(ctx context.Context, programCodes []string) ([]Program, error) {
 	programs := make([]Program, 0)
-	if len(programCodes) == 0 {
+	if programCodes != nil && len(programCodes) == 0 {
 		return programs, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
@@ -72,24 +74,46 @@ func (s cdpSource) Fetch(ctx context.Context, programCodes []string) ([]Program,
 		return nil, ErrSourceUnavailable
 	}
 	defer rows.Close()
+	type sourceEntry struct {
+		index      int
+		rawCode    string
+		incomplete bool
+	}
+	entries := make(map[string]sourceEntry)
 	for count := 1; rows.Next(); count++ {
 		var row cdpRow
-		if count > maxCDPRows || row.scan(rows) != nil || !row.valid() {
+		if count > maxCDPRows {
+			return nil, errSnapshotCapacity
+		}
+		if row.scan(rows) != nil {
 			return nil, ErrSourceUnavailable
 		}
-		condition, err := row.condition()
-		if err != nil {
-			return nil, ErrSourceUnavailable
+		code := normalizedCode(row.code)
+		if !validCode(code) || row.endsAt.Before(row.startsAt) {
+			continue
 		}
-		last := len(programs) - 1
-		if last < 0 || programs[last].ProgramCode != row.code {
+		entry, exists := entries[code]
+		if !exists {
+			entry = sourceEntry{index: len(programs), rawCode: row.code}
 			programs = append(programs, Program{
-				ProgramCode: row.code, ProgramName: strings.Join(strings.Fields(row.name), " "),
+				ProgramCode: code, ProgramName: strings.Join(strings.Fields(row.name), " "),
 				StartsAt: row.startsAt, EndsAt: row.endsAt, PromotionType: row.kind,
+				SourceStatus: row.status, Conditions: []Condition{},
 			})
-			last++
 		}
-		programs[last].Conditions = append(programs[last].Conditions, condition)
+		program := &programs[entry.index]
+		// Treat inconsistent source rows or a code collision as incomplete.
+		// Never surface the remaining valid tiers as if they were the whole rule.
+		if !entry.incomplete {
+			condition, err := row.condition()
+			if entry.rawCode != row.code || program.ProgramName == "" || !row.valid() || err != nil {
+				entry.incomplete = true
+				program.Conditions = []Condition{}
+			} else {
+				program.Conditions = append(program.Conditions, condition)
+			}
+		}
+		entries[code] = entry
 	}
 	if rows.Err() != nil {
 		return nil, ErrSourceUnavailable
@@ -109,19 +133,19 @@ func cdpConnectionConfig(dsn string) (pq.Config, error) {
 }
 
 type cdpRow struct {
-	code, name, scope, kind, usage  string
-	startsAt, endsAt                time.Time
-	warnIfUsed, hasNote             bool
-	conditionID                     sql.NullInt64
-	conditionCode, discountType     string
-	minInvoice, discountValue       float64
-	buyQty, giftQty, discountQty    float64
-	buySKUs, giftSKUs, discountSKUs []byte
-	buyIDs, giftIDs, discountIDs    []byte
+	code, name, status, scope, kind, usage string
+	startsAt, endsAt                       time.Time
+	warnIfUsed, hasNote                    bool
+	conditionID                            sql.NullInt64
+	conditionCode, discountType            string
+	minInvoice, discountValue              float64
+	buyQty, giftQty, discountQty           float64
+	buySKUs, giftSKUs, discountSKUs        []byte
+	buyIDs, giftIDs, discountIDs           []byte
 }
 
 func (row *cdpRow) scan(rows *sql.Rows) error {
-	return rows.Scan(&row.code, &row.name, &row.startsAt, &row.endsAt, &row.scope, &row.kind, &row.usage, &row.warnIfUsed, &row.hasNote,
+	return rows.Scan(&row.code, &row.name, &row.startsAt, &row.endsAt, &row.status, &row.scope, &row.kind, &row.usage, &row.warnIfUsed, &row.hasNote,
 		&row.conditionID, &row.conditionCode, &row.minInvoice, &row.buyQty, &row.buySKUs, &row.buyIDs,
 		&row.giftQty, &row.giftSKUs, &row.giftIDs, &row.discountType, &row.discountValue, &row.discountQty, &row.discountSKUs, &row.discountIDs)
 }

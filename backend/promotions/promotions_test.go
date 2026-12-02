@@ -39,11 +39,11 @@ func TestProgramVisibilityBoundariesAndPrivacy(t *testing.T) {
 	programs := []Program{
 		{ProgramCode: "MATCH", ProgramName: "Mũ tặng kèm", StartsAt: now, EndsAt: now.Add(time.Hour),
 			Conditions: []Condition{{BuySKUs: []string{"X"}}}, SKUNames: map[string]string{"X": "Đồ bảo hộ"}},
-		{ProgramCode: "END", ProgramName: "Mũ tặng kèm", StartsAt: now.Add(-time.Hour), EndsAt: now},
-		{ProgramCode: "OTHER", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour)},
-		{ProgramCode: "FUTURE", StartsAt: now.Add(time.Second), EndsAt: now.Add(time.Hour)},
-		{ProgramCode: "EXPIRED", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(-time.Second)},
-		{ProgramCode: "UNAPPROVED", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour)},
+		{ProgramCode: "END", ProgramName: "Mũ tặng kèm", StartsAt: now.Add(-time.Hour), EndsAt: now, Conditions: []Condition{{BuyQuantity: 1}}},
+		{ProgramCode: "OTHER", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour), Conditions: []Condition{{BuyQuantity: 1}}},
+		{ProgramCode: "FUTURE", StartsAt: now.Add(time.Second), EndsAt: now.Add(time.Hour), Conditions: []Condition{{BuyQuantity: 1}}},
+		{ProgramCode: "EXPIRED", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(-time.Second), Conditions: []Condition{{BuyQuantity: 1}}},
+		{ProgramCode: "UNAPPROVED", StartsAt: now.Add(-time.Hour), EndsAt: now.Add(time.Hour), Conditions: []Condition{{BuyQuantity: 1}}},
 	}
 	approvals := []Approval{
 		{ProgramCode: "MATCH", CustomerCodes: []string{"S052", "S081"}},
@@ -63,6 +63,25 @@ func TestProgramVisibilityBoundariesAndPrivacy(t *testing.T) {
 	got = selectPrograms(programs, approvals, LookupRequest{CustomerCode: "S000", Search: "do bao ho"}, now, true)
 	if len(got) != 0 {
 		t.Fatalf("different customer lookup = %+v", got)
+	}
+}
+
+func TestPendingProgramsOnlyIncludeUndecidedUnexpired(t *testing.T) {
+	now := time.Date(2026, 12, 2, 4, 0, 0, 0, time.UTC)
+	draft := Program{ProgramCode: "DRAFT", ProgramName: "Mũ tặng kèm", SourceStatus: "inactive",
+		StartsAt: now.Add(time.Hour), EndsAt: now.Add(24 * time.Hour), Conditions: []Condition{{BuyQuantity: 1}},
+		Audience: &Approval{ProgramCode: "DRAFT", CustomerCodes: []string{"S052"}},
+	}
+	approved := draft
+	approved.ProgramCode = "APPROVED"
+	expired := draft
+	expired.ProgramCode, expired.StartsAt, expired.EndsAt = "EXPIRED", now.Add(-time.Hour), now.Add(-time.Second)
+	other := draft
+	other.ProgramCode, other.ProgramName = "OTHER", "Không khớp"
+	got := selectPendingPrograms([]Program{draft, approved, expired, other},
+		[]Approval{{ProgramCode: "APPROVED", AllCustomers: true}}, "mu tang kem", now)
+	if len(got) != 1 || got[0].ProgramCode != "DRAFT" || got[0].Audience != nil || len(got[0].Conditions) != 1 {
+		t.Fatalf("pending programs = %+v", got)
 	}
 }
 

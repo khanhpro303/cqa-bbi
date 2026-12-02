@@ -50,6 +50,12 @@ const catalog = {
     conditions: [{ buy_quantity: 5, buy_skus: ['A-01', 'A-02'], buy_quantity_pooled: true, gift_quantity: 1, gift_skus: ['B-01'] }],
   }],
 }
+const pending = {
+  ...catalog.programs[0],
+  program_code: 'NEW-5',
+  program_name: 'CTKM mới từ CDP',
+  audience: undefined,
+}
 
 let wrapper: VueWrapper
 const button = (label: string) => wrapper.findAll('button').find(item => item.text() === label)
@@ -95,6 +101,7 @@ it('distinguishes a stale snapshot from a successfully synced empty catalog', as
 
   expect(wrapper.text()).toContain('Cần xác nhận với nhân viên trước khi áp dụng')
   expect(wrapper.text()).toContain('Mua mũ kèm kính')
+  expect(wrapper.find('ul[aria-label="Đã duyệt · lần đồng bộ gần nhất"]').exists()).toBe(true)
   expect(button('Lịch sử đồng bộ')).toBeUndefined()
 
   await wrapper.get('button[aria-label="Tải lại khuyến mãi B2B"]').trigger('click')
@@ -117,37 +124,99 @@ it('uses product names and flags gift allocation that needs staff confirmation',
   expect(wrapper.text()).not.toContain('Tặng 1 ×')
 })
 
-it('saves an explicit audience and gift multiplier before allowing a manual sync', async () => {
-  get.mockResolvedValueOnce({ data: { ...catalog, state: 'pending', programs: [] } })
-    .mockResolvedValueOnce({ data: { configured: true, approvals: [] } })
+it('preselects a discovered program and saves its explicit audience and gift rules', async () => {
+  const approved = { program_code: 'B2B-5', all_customers: true, customer_codes: [], pool_buy_skus: false, repeat_gifts: false }
+  get.mockResolvedValueOnce({ data: { ...catalog, pending_programs: [pending] } })
+    .mockResolvedValueOnce({ data: { configured: true, approvals: [approved], approval_revision: 0, job: catalog.job } })
     .mockResolvedValue({ data: catalog })
   put.mockResolvedValue({ data: {} })
-  post.mockResolvedValue({ data: { program_count: 1 } })
   await render(true)
 
-  await button('Cấu hình')!.trigger('click')
+  expect(wrapper.get('ul[aria-label="Chờ duyệt"]').text()).toContain('CTKM mới từ CDP')
+  expect(wrapper.get('ul[aria-label="Chờ duyệt"]').text()).toContain('Tặng 1 × B-01')
+  await button('Duyệt cho đại lý')!.trigger('click')
   await flushPromises()
-  await button('Thêm mã chương trình')!.trigger('click')
-  await wrapper.get('input[aria-label="Mã chương trình CDP"]').setValue(' b2b-5 ')
-  await button('Lưu cấu hình')!.trigger('click')
-  expect(wrapper.text()).toContain('chọn đối tượng áp dụng')
+  const dialog = wrapper.get('[role="dialog"]')
+  expect(dialog.text()).toContain('NEW-5')
+  expect(dialog.text()).not.toContain('B2B-5')
+  expect(dialog.find('input[aria-label="Mã chương trình CDP"]').exists()).toBe(false)
+  await button('Lưu phê duyệt')!.trigger('click')
+  expect(wrapper.text()).toContain('Chọn đối tượng áp dụng')
   expect(put).not.toHaveBeenCalled()
 
   await wrapper.get('input[aria-label="Mã khách hàng áp dụng"]').setValue('s001, S002, s001')
   await wrapper.get('input[aria-label="Cộng số lượng mua giữa các SKU đủ điều kiện"]').setValue(true)
   await wrapper.get('input[aria-label="Nhân số quà theo bội số lượng mua"]').setValue(true)
-  await wrapper.get('input[aria-label="Tự động đồng bộ mỗi 10 phút"]').setValue(true)
-  await button('Lưu cấu hình')!.trigger('click')
+  await button('Lưu phê duyệt')!.trigger('click')
   await flushPromises()
   expect(put).toHaveBeenCalledWith(`${endpoint}/config`, {
-    approvals: [{ program_code: 'B2B-5', all_customers: false, customer_codes: ['S001', 'S002'], pool_buy_skus: true, repeat_gifts: true }],
-    schedule_enabled: true,
+    approvals: [approved, { program_code: 'NEW-5', all_customers: false, customer_codes: ['S001', 'S002'], pool_buy_skus: true, repeat_gifts: true }],
+    approval_revision: 0,
   })
+})
+
+it('can request a first discovery before any program has been approved', async () => {
+  get.mockResolvedValueOnce({ data: { ...catalog, state: 'pending', programs: [] } })
+    .mockResolvedValueOnce({ data: { ...catalog, programs: [], pending_programs: [pending] } })
+  post.mockResolvedValue({ data: { program_count: 1 } })
+  await render(true)
 
   await button('Đồng bộ ngay')!.trigger('click')
   await flushPromises()
   expect(post).toHaveBeenCalledWith(`${endpoint}/sync`)
   expect(wrapper.text()).toContain('Đã đồng bộ 1 chương trình')
+  expect(wrapper.get('ul[aria-label="Chờ duyệt"]').text()).toContain('CTKM mới từ CDP')
+})
+
+it('keeps pending programs out of the CRM reader view', async () => {
+  get.mockResolvedValue({ data: { ...catalog, pending_programs: [pending] } })
+  await render(false)
+
+  expect(wrapper.get('ul[aria-label="Đã duyệt và đang áp dụng"]').text()).toContain('Mua mũ kèm kính')
+  expect(wrapper.text()).not.toContain('CTKM mới từ CDP')
+  expect(button('Duyệt cho đại lý')).toBeUndefined()
+})
+
+it('labels inactive and incomplete programs and prevents approval from a stale snapshot', async () => {
+  get.mockResolvedValue({ data: {
+    ...catalog, state: 'stale', pending_programs: [pending, { ...pending, program_code: 'DRAFT-2', source_status: 'inactive', conditions: [] }],
+  } })
+  await render(true)
+
+  expect(wrapper.text()).toContain('Chưa bật trên CDP')
+  expect(wrapper.text()).toContain('Chưa có thể lệ đủ để duyệt')
+  const reviewButtons = wrapper.findAll('button').filter(item => item.text() === 'Duyệt cho đại lý')
+  expect(reviewButtons).toHaveLength(1)
+  expect(reviewButtons[0]?.attributes('disabled')).toBeDefined()
+})
+
+it('warns that a limited discovery is incomplete and keeps approved programs visible', async () => {
+  get.mockResolvedValue({ data: { ...catalog, pending_programs: [], discovery_limited: true } })
+  await render(true)
+
+  expect(wrapper.text()).toContain('vượt giới hạn đồng bộ')
+  expect(wrapper.text()).not.toContain('Chưa có chương trình mới cần duyệt')
+  expect(wrapper.text()).toContain('Mua mũ kèm kính')
+})
+
+it('lets an admin reload the discovery list after an approval conflict', async () => {
+  get.mockResolvedValueOnce({ data: { ...catalog, pending_programs: [pending] } })
+    .mockResolvedValueOnce({ data: { configured: true, approvals: [], approval_revision: 3, job: catalog.job } })
+    .mockResolvedValueOnce({ data: catalog })
+  put.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409, data: { error: 'approvals_changed' } } })
+  await render(true)
+
+  await button('Duyệt cho đại lý')!.trigger('click')
+  await flushPromises()
+  await wrapper.get('input[aria-label="Áp dụng cho tất cả đại lý đã xác minh"]').setValue(true)
+  await button('Lưu phê duyệt')!.trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('Phạm vi duyệt vừa thay đổi')
+  await button('Tải lại danh sách')!.trigger('click')
+  await flushPromises()
+
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  expect(wrapper.text()).toContain('Chưa có chương trình mới cần duyệt')
 })
 
 it('lets an admin turn off an existing schedule after the source is removed', async () => {
@@ -165,4 +234,42 @@ it('lets an admin turn off an existing schedule after the source is removed', as
   await schedule.setValue(false)
   await button('Lưu cấu hình')!.trigger('click')
   expect(put).toHaveBeenCalledWith(`${endpoint}/config`, { approvals: [], schedule_enabled: false })
+})
+
+it('can revoke a previously approved code after it disappears from the current catalog', async () => {
+  get.mockResolvedValueOnce({ data: { ...catalog, programs: [] } })
+    .mockResolvedValueOnce({ data: {
+      configured: true,
+      approvals: [{ program_code: 'EXPIRED-1', all_customers: true, customer_codes: [], repeat_gifts: false }],
+      approval_revision: 7,
+      job: catalog.job,
+    } })
+    .mockResolvedValueOnce({ data: { ...catalog, programs: [] } })
+  put.mockResolvedValue({ data: {} })
+  await render(true)
+
+  await button('Cấu hình')!.trigger('click')
+  await flushPromises()
+  await wrapper.get('button[aria-label="Bỏ duyệt EXPIRED-1"]').trigger('click')
+  await button('Lưu cấu hình')!.trigger('click')
+  await flushPromises()
+
+  expect(put).toHaveBeenCalledWith(`${endpoint}/config`, { approvals: [], approval_revision: 7 })
+})
+
+it('asks for a reload when a pending program was just approved elsewhere', async () => {
+  get.mockResolvedValueOnce({ data: { ...catalog, pending_programs: [pending] } })
+    .mockResolvedValueOnce({ data: {
+      configured: true,
+      approvals: [{ program_code: 'NEW-5', all_customers: true, customer_codes: [], repeat_gifts: false }],
+      approval_revision: 4,
+    } })
+  await render(true)
+
+  await button('Duyệt cho đại lý')!.trigger('click')
+  await flushPromises()
+
+  expect(wrapper.text()).toContain('Chương trình vừa được duyệt')
+  expect(button('Tải lại danh sách')).toBeDefined()
+  expect(button('Lưu phê duyệt')).toBeUndefined()
 })

@@ -84,6 +84,19 @@ func TestCDPReadOnlyFixture(t *testing.T) {
 		!reflect.DeepEqual(conditions[0].BuySKUs, []string{"A1", "A2"}) || conditions[0].GiftQuantity != 1 {
 		t.Fatalf("live conditions = %+v", conditions)
 	}
+	discovered, err := source.Fetch(context.Background(), nil)
+	if err != nil || len(discovered) != 6 {
+		t.Fatalf("discovery = %+v, %v", discovered, err)
+	}
+	byCode := make(map[string]Program, len(discovered))
+	for _, program := range discovered {
+		byCode[program.ProgramCode] = program
+	}
+	if byCode["LIVE"].SourceStatus != "active" || byCode["INACTIVE"].SourceStatus != "inactive" ||
+		len(byCode["INACTIVE"].Conditions) != 1 || len(byCode["UNAPPROVED"].Conditions) != 1 ||
+		len(byCode["DRAFT"].Conditions) != 0 || len(byCode["MALFORMED"].Conditions) != 0 {
+		t.Fatalf("discovery statuses and conditions = %+v", byCode)
+	}
 	programs, err = source.Fetch(context.Background(), []string{"UNKNOWN"})
 	if err != nil || len(programs) != 0 {
 		t.Fatalf("empty filtered query = %+v, %v", programs, err)

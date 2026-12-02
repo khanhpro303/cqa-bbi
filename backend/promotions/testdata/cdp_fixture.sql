@@ -44,7 +44,9 @@ INSERT INTO sample_promotion (id, program_code, program_name, starts_at, ends_at
   (3, 'INACTIVE', 'Đã tắt', NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 hour', 'inactive', NULL),
   (4, 'DELETED', 'Đã xóa', NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 hour', 'active', NOW()),
   (5, 'EXPIRED', 'Đã hết hạn', NOW() - INTERVAL '2 hours', NOW() - INTERVAL '1 hour', 'active', NULL),
-  (6, 'UNAPPROVED', 'Thiếu quyền', NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 hour', 'active', NULL);
+  (6, 'UNAPPROVED', 'Thiếu quyền', NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 hour', 'active', NULL),
+  (7, 'DRAFT', 'Chưa nhập thể lệ', NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 hour', 'inactive', NULL),
+  (8, 'MALFORMED', 'Một bậc không hợp lệ', NOW() - INTERVAL '1 hour', NOW() + INTERVAL '1 hour', 'active', NULL);
 
 UPDATE sample_promotion SET note = 'Additional fixture terms' WHERE id = 2;
 
@@ -56,4 +58,6 @@ INSERT INTO za_promotion_condition (id, promotion_id, condition_code, sort_order
   (5, 3, 'EXCLUDED', 0, 5, '["A1"]', 1, '["B"]', NULL),
   (6, 4, 'EXCLUDED', 0, 5, '["A1"]', 1, '["B"]', NULL),
   (7, 5, 'EXCLUDED', 0, 5, '["A1"]', 1, '["B"]', NULL),
-  (8, 6, 'EXCLUDED', 0, 5, '["A1"]', 1, '["B"]', NULL);
+  (8, 6, 'EXCLUDED', 0, 5, '["A1"]', 1, '["B"]', NULL),
+  (9, 8, 'VALID-TIER', 0, 5, '["A1"]', 1, '["B"]', NULL),
+  (10, 8, 'BROKEN-TIER', 1, 5, '{"wrong":"A1"}', 2, '["B"]', NULL);

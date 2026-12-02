@@ -28,19 +28,20 @@ func (s *Service) WithDB(store *gorm.DB) *Service {
 	return &copy
 }
 
-func (s *Service) Approvals(ctx context.Context, tenantID string) ([]Approval, error) {
+func (s *Service) Approvals(ctx context.Context, tenantID string) ([]Approval, uint64, error) {
 	if !s.matchesTenant(tenantID) {
-		return []Approval{}, nil
+		return []Approval{}, 0, nil
 	}
 	var row models.PromotionSync
-	err := s.db.WithContext(ctx).Select("approvals_json").Take(&row, "tenant_id = ?", tenantID).Error
+	err := s.db.WithContext(ctx).Select("approvals_json", "approvals_revision").Take(&row, "tenant_id = ?", tenantID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return []Approval{}, nil
+		return []Approval{}, 0, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return decodeApprovals(row.ApprovalsJSON)
+	approvals, err := decodeApprovals(row.ApprovalsJSON)
+	return approvals, row.ApprovalsRevision, err
 }
 
 func decodeApprovals(raw string) ([]Approval, error) {
@@ -51,7 +52,7 @@ func decodeApprovals(raw string) ([]Approval, error) {
 	return normalizeApprovals(approvals)
 }
 
-func (s *Service) SaveApprovals(ctx context.Context, tenantID string, proposed []Approval) error {
+func (s *Service) SaveApprovals(ctx context.Context, tenantID string, proposed []Approval, expectedRevision *uint64) error {
 	if !s.matchesTenant(tenantID) {
 		return ErrSourceUnavailable
 	}
@@ -72,20 +73,66 @@ func (s *Service) SaveApprovals(ctx context.Context, tenantID string, proposed [
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&row, "tenant_id = ?", tenantID).Error; err != nil {
 			return err
 		}
-		// MySQL can reorder keys and add spaces inside JSON columns.
+		if expectedRevision != nil && row.ApprovalsRevision != *expectedRevision {
+			return ErrApprovalRevisionConflict
+		}
 		stored, err := decodeApprovals(row.ApprovalsJSON)
 		if err != nil {
 			return err
 		}
+		now := s.now().UTC()
+		if err := validateNewApprovals(row, stored, approvals, now, s.ConfiguredFor(tenantID)); err != nil {
+			return err
+		}
+		// MySQL can reorder keys and add spaces inside JSON columns.
 		canonical, err := json.Marshal(stored)
 		if err != nil || string(canonical) == string(encoded) {
 			return err
 		}
-		return tx.Model(&row).Updates(map[string]any{
-			"approvals_json": string(encoded), "approvals_revision": row.ApprovalsRevision + 1,
-			"last_sync_failed": false,
-		}).Error
+		revision := row.ApprovalsRevision + 1
+		updates := map[string]any{"approvals_json": string(encoded), "approvals_revision": revision}
+		if row.LastSuccessAt != nil && row.SnapshotRevision == row.ApprovalsRevision {
+			// Discovery already fetched the whole catalog. Apply the new
+			// audience immediately without clearing the source freshness state.
+			updates["snapshot_revision"] = revision
+		}
+		return tx.Model(&row).Updates(updates).Error
 	})
+}
+
+func validateNewApprovals(row models.PromotionSync, stored, proposed []Approval, now time.Time, configured bool) error {
+	existing := make(map[string]bool, len(stored))
+	for _, approval := range stored {
+		existing[approval.ProgramCode] = true
+	}
+	var added []string
+	for _, approval := range proposed {
+		if !existing[approval.ProgramCode] {
+			added = append(added, approval.ProgramCode)
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	if !configured || promotionSnapshotState(row, now) != StateCurrent {
+		return ErrProgramNotDiscovered
+	}
+	var programs []Program
+	if err := json.Unmarshal([]byte(row.SnapshotJSON), &programs); err != nil {
+		return fmt.Errorf("decode CQA promotion snapshot: %w", err)
+	}
+	available := make(map[string]bool, len(programs))
+	for _, program := range programs {
+		if len(program.Conditions) > 0 && !now.After(program.EndsAt) {
+			available[program.ProgramCode] = true
+		}
+	}
+	for _, code := range added {
+		if !available[code] {
+			return ErrProgramNotDiscovered
+		}
+	}
+	return nil
 }
 
 func (s *Service) Refresh(ctx context.Context, tenantID string) (int, error) {
@@ -94,62 +141,73 @@ func (s *Service) Refresh(ctx context.Context, tenantID string) (int, error) {
 	}
 	workCtx, cancel := context.WithTimeout(ctx, refreshTimeout)
 	defer cancel()
-	row, approvals, err := s.claimRefresh(workCtx, tenantID)
+	row, err := s.claimRefresh(workCtx, tenantID)
 	if err != nil {
 		return 0, err
 	}
-	codes := make([]string, 0, len(approvals))
-	for _, approval := range approvals {
-		codes = append(codes, approval.ProgramCode)
-	}
-	programs, refreshErr := s.source.Fetch(workCtx, codes)
-	var snapshot []byte
-	if refreshErr == nil {
-		if err := s.enrichSKUNames(workCtx, tenantID, programs); err != nil {
-			return 0, s.finishRefresh(ctx, row, nil, err)
+	snapshot, count, refreshErr := s.fetchSnapshot(workCtx, tenantID, nil)
+	limited := errors.Is(refreshErr, errSnapshotCapacity)
+	if limited && workCtx.Err() == nil {
+		// Keep the approved catalog available when the source has too many
+		// pending programs to publish a complete discovery snapshot.
+		approvals, err := decodeApprovals(row.ApprovalsJSON)
+		if err != nil {
+			return 0, s.finishRefresh(ctx, row, nil, err, false)
 		}
-		snapshot, refreshErr = json.Marshal(programs)
-		if len(snapshot) > maxSnapshotBytes || workCtx.Err() != nil {
-			refreshErr = ErrSourceUnavailable
+		codes := make([]string, 0, len(approvals))
+		for _, approval := range approvals {
+			codes = append(codes, approval.ProgramCode)
 		}
+		snapshot, count, refreshErr = s.fetchSnapshot(workCtx, tenantID, codes)
 	}
-	if err := s.finishRefresh(ctx, row, snapshot, refreshErr); err != nil {
+	if err := s.finishRefresh(ctx, row, snapshot, refreshErr, limited); err != nil {
 		return 0, err
 	}
-	return len(programs), nil
+	return count, nil
 }
 
-func (s *Service) claimRefresh(ctx context.Context, tenantID string) (row models.PromotionSync, approvals []Approval, err error) {
+func (s *Service) fetchSnapshot(ctx context.Context, tenantID string, codes []string) ([]byte, int, error) {
+	if codes != nil && len(codes) == 0 {
+		return []byte("[]"), 0, nil
+	}
+	programs, err := s.source.Fetch(ctx, codes)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := s.enrichSKUNames(ctx, tenantID, programs); err != nil {
+		return nil, 0, err
+	}
+	snapshot, err := json.Marshal(programs)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(snapshot) > maxSnapshotBytes {
+		return nil, 0, errSnapshotCapacity
+	}
+	return snapshot, len(programs), ctx.Err()
+}
+
+func (s *Service) claimRefresh(ctx context.Context, tenantID string) (row models.PromotionSync, err error) {
 	now, token := s.now().UTC(), uuid.NewString()
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		seed := models.PromotionSync{TenantID: tenantID, ApprovalsJSON: "[]", SnapshotJSON: "[]"}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&seed).Error; err != nil {
+			return err
+		}
 		result := tx.Model(&models.PromotionSync{}).Where("tenant_id = ? AND (refresh_lease_until IS NULL OR refresh_lease_until <= ?)", tenantID, now).
 			Updates(map[string]any{"refresh_token": token, "refresh_lease_until": now.Add(refreshLease), "last_attempt_at": now})
 		if result.Error != nil {
 			return result.Error
 		}
-		if err := tx.Take(&row, "tenant_id = ?", tenantID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrNoApprovals
-			}
-			return err
-		}
 		if result.RowsAffected == 0 {
 			return ErrRunning
 		}
-		stored, err := decodeApprovals(row.ApprovalsJSON)
-		if err != nil {
-			return err
-		}
-		if len(stored) == 0 {
-			return ErrNoApprovals
-		}
-		approvals = stored
-		return nil
+		return tx.Take(&row, "tenant_id = ?", tenantID).Error
 	})
-	return row, approvals, err
+	return row, err
 }
 
-func (s *Service) finishRefresh(ctx context.Context, row models.PromotionSync, snapshot []byte, syncErr error) error {
+func (s *Service) finishRefresh(ctx context.Context, row models.PromotionSync, snapshot []byte, syncErr error, discoveryLimited bool) error {
 	// Publish or release the lease even when the source timed out or the caller left.
 	finishCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
@@ -158,6 +216,7 @@ func (s *Service) finishRefresh(ctx context.Context, row models.PromotionSync, s
 	if syncErr == nil {
 		updates["snapshot_json"] = string(snapshot)
 		updates["snapshot_revision"] = row.ApprovalsRevision
+		updates["discovery_limited"] = discoveryLimited
 		updates["last_success_at"] = s.now().UTC()
 	}
 	result := match.Session(&gorm.Session{}).Where("approvals_revision = ?", row.ApprovalsRevision).Updates(updates)
@@ -176,11 +235,20 @@ func (s *Service) finishRefresh(ctx context.Context, row models.PromotionSync, s
 	return nil
 }
 
+func promotionSnapshotState(row models.PromotionSync, now time.Time) string {
+	matched := row.LastSuccessAt != nil && row.ApprovalsRevision == row.SnapshotRevision
+	if !matched {
+		return catalogState(0, false, row.LastSyncFailed)
+	}
+	return catalogState(now.Sub(*row.LastSuccessAt), true, row.LastSyncFailed)
+}
+
 func (s *Service) Lookup(ctx context.Context, tenantID string, request LookupRequest) (Catalog, error) {
 	catalog := Catalog{State: StateUnconfigured, Programs: []Program{}}
 	if !s.ConfiguredFor(tenantID) {
 		return catalog, nil
 	}
+	catalog.State = StatePending
 	var row models.PromotionSync
 	err := s.db.WithContext(ctx).Take(&row, "tenant_id = ?", tenantID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -190,18 +258,16 @@ func (s *Service) Lookup(ctx context.Context, tenantID string, request LookupReq
 		return catalog, err
 	}
 	approvals, err := decodeApprovals(row.ApprovalsJSON)
-	if err != nil || len(approvals) == 0 {
+	if err != nil {
 		return catalog, err
 	}
 	catalog.LastAttemptAt = row.LastAttemptAt
+	catalog.DiscoveryLimited = request.IncludePending && row.DiscoveryLimited
 	now := s.now().UTC()
-	var age time.Duration
-	matched := row.LastSuccessAt != nil && row.ApprovalsRevision == row.SnapshotRevision
-	if matched {
+	catalog.State = promotionSnapshotState(row, now)
+	if row.ApprovalsRevision == row.SnapshotRevision {
 		catalog.LastSuccessAt = row.LastSuccessAt
-		age = now.Sub(*row.LastSuccessAt)
 	}
-	catalog.State = catalogState(age, matched, row.LastSyncFailed)
 	if catalog.State != StateCurrent && !(catalog.State == StateStale && request.IncludeStale) {
 		return catalog, nil
 	}
@@ -210,6 +276,9 @@ func (s *Service) Lookup(ctx context.Context, tenantID string, request LookupReq
 		return catalog, fmt.Errorf("decode CQA promotion snapshot: %w", err)
 	}
 	catalog.Programs = selectPrograms(programs, approvals, request, now, catalog.State == StateCurrent)
+	if request.IncludePending {
+		catalog.PendingPrograms = selectPendingPrograms(programs, approvals, request.Search, now)
+	}
 	return catalog, nil
 }
 
@@ -229,7 +298,7 @@ func (s *Service) enrichSKUNames(ctx context.Context, tenantID string, programs 
 		}
 	}
 	if len(skus) > maxSnapshotSKUs {
-		return ErrSourceUnavailable
+		return errSnapshotCapacity
 	}
 	productNames := make(map[string]string, len(skus))
 	for start := 0; start < len(skus); start += 200 {

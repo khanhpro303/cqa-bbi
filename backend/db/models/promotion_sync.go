@@ -15,5 +15,6 @@ type PromotionSync struct {
 	LastAttemptAt     *time.Time
 	LastSuccessAt     *time.Time
 	LastSyncFailed    bool `gorm:"not null"`
+	DiscoveryLimited  bool `gorm:"not null;default:false"`
 	UpdatedAt         time.Time
 }
