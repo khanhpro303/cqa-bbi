@@ -24,7 +24,7 @@ test('reads the production member shape from memVerList and hydrates profiles on
     hasMoreMember: 0,
     setting: { lockViewMember: 0 },
   }, {
-    '11_0': { displayName: 'Nhân viên A' },
+    '11_0': { displayName: 'Nhân viên A', avatar: ' https://example.test/staff.jpg ' },
     '22_0': { zaloName: 'Khách hàng B' },
     '33_0': { displayName: 'Người C' },
   });
@@ -38,7 +38,7 @@ test('reads the production member shape from memVerList and hydrates profiles on
   const details = await readGroupMemberships(zalo, '11', ['100'], true);
   assert.equal(details.groups[0]?.status, 'ready');
   assert.deepEqual(details.groups[0]?.members, [
-    { id: '11', name: 'Nhân viên A' },
+    { id: '11', name: 'Nhân viên A', avatar: 'https://example.test/staff.jpg' },
     { id: '22', name: 'Khách hàng B' },
     { id: '33', name: 'Người C' },
   ]);
@@ -57,12 +57,13 @@ test('marks incomplete profiles partial without inventing members', async () => 
 
 test('keeps authoritative IDs without inventing names and verifies version-list fallbacks', async () => {
   const zalo = api({
-    totalMember: 2, memberIds: ['11'], currentMems: [], memVerList: ['11_0', '22_0'], hasMoreMember: 0, setting: {},
+    totalMember: 2, memberIds: ['11'], currentMems: [{ id: '11', avatar_25: 'https://example.test/current.jpg' }],
+    memVerList: ['11_0', '22_0'], hasMoreMember: 0, setting: {},
   }, { '22_0': { displayName: 'Đã xác minh' } });
   const result = await readGroupMemberships(zalo, '11', ['100'], true);
   assert.equal(result.groups[0]?.status, 'ready');
   assert.deepEqual(result.groups[0]?.members, [
-    { id: '11', name: '' },
+    { id: '11', name: '', avatar: 'https://example.test/current.jpg' },
     { id: '22', name: 'Đã xác minh' },
   ]);
 });

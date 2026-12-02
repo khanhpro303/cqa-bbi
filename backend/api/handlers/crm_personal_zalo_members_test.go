@@ -37,7 +37,7 @@ func TestPersonalZaloCRMMemberCountsMySQL(t *testing.T) {
 		},
 		&[]models.ZaloWhitelist{
 			{ID: "local-staff", TenantID: tenant, ChannelID: "personal", ZaloUserID: "101", Status: "active", Name: "Local staff"},
-			{ID: "linked-staff", TenantID: tenant, ChannelID: "oa", ZaloUserID: "700", Status: "active", Name: "Linked staff"},
+			{ID: "linked-staff", TenantID: tenant, ChannelID: "oa", ZaloUserID: "700", Status: "active", Name: "Linked staff", Avatar: "https://example.test/staff.jpg"},
 			{ID: "same-number-oa", TenantID: tenant, ChannelID: "oa", ZaloUserID: "104", Status: "active", Name: "Other namespace"},
 		},
 		&[]models.ZaloCustomer{
@@ -62,7 +62,7 @@ func TestPersonalZaloCRMMemberCountsMySQL(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v1/accounts":
 			_ = json.NewEncoder(w).Encode(map[string]any{"accounts": []map[string]string{
-				{"id": "gateway-account", "tenantId": tenant, "channelId": "personal", "accountExternalId": "100", "zaloUid": "100"},
+				{"id": "gateway-account", "tenantId": tenant, "channelId": "personal", "accountExternalId": "100", "zaloUid": "100", "avatarUrl": "https://example.test/bot.jpg"},
 			}})
 		case "/api/v1/accounts/gateway-account/group-memberships":
 			if got := r.URL.Query().Get("ids"); got != "9001" {
@@ -71,8 +71,11 @@ func TestPersonalZaloCRMMemberCountsMySQL(t *testing.T) {
 			group := map[string]any{"group_id": "9001", "total": 6, "captured_at": now, "status": "ready"}
 			if r.URL.Query().Get("details") == "1" {
 				group["members"] = []map[string]string{
-					{"id": "101", "name": "Zalo 101"}, {"id": "102", "name": "Zalo 102"}, {"id": "103", "name": "Zalo 103"},
-					{"id": "104", "name": "Zalo 104"}, {"id": "105", "name": "Zalo 105"},
+					{"id": "101", "name": "Zalo 101", "avatar": "https://example.test/live.jpg"},
+					{"id": "102", "name": "Zalo 102", "avatar": "http://example.test/rejected.jpg"},
+					{"id": "103", "name": "Zalo 103", "avatar": "https://example.test/customer.jpg"},
+					{"id": "104", "name": "Zalo 104", "avatar": "https://example.test/unverified.jpg"},
+					{"id": "105", "name": "Zalo 105"},
 					{"id": "100", "name": "Connected account"},
 				}
 			}
@@ -141,6 +144,15 @@ func TestPersonalZaloCRMMemberCountsMySQL(t *testing.T) {
 				detail.Members[2].Role != "customer" || detail.Members[3].Role != "unverified" || detail.Members[4].Role != "unverified" ||
 				detail.Members[5].Role != ownRole || detail.Members[5].Name != "Connected account" {
 				t.Fatalf("members = %+v", detail.Members)
+			}
+			wantAvatars := []string{"https://example.test/live.jpg", "https://example.test/staff.jpg", "", "", "", ""}
+			if settings.botEnabled {
+				wantAvatars[5] = "https://example.test/bot.jpg"
+			}
+			for i, member := range detail.Members {
+				if member.Avatar != wantAvatars[i] {
+					t.Errorf("member %s avatar = %q, want %q", member.ID, member.Avatar, wantAvatars[i])
+				}
 			}
 		})
 	}
