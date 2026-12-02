@@ -24,10 +24,11 @@ const (
 // Watcher runs one polling loop per tenant that turned the watcher on. A
 // database lease keeps it to one replica per tenant.
 type Watcher struct {
-	DB         *gorm.DB
-	NewFetcher func(tenantID string) (Fetcher, error)
-	Sender     Sender
-	Now        func() time.Time
+	DB                   *gorm.DB
+	NewFetcher           func(tenantID string) (Fetcher, error)
+	Sender               Sender
+	Now                  func() time.Time
+	InternbotDraftSender InternbotDraftSender
 
 	owner   string
 	mu      sync.Mutex
@@ -139,11 +140,23 @@ func (w *Watcher) Tick(ctx context.Context, tenantID string) {
 	}
 	// Finish the delivery batch within the remaining lease window.
 	deliveryCtx, cancel := context.WithTimeout(ctx, deliveryTimeout)
-	defer cancel()
 	if delivered, err := DeliverPending(deliveryCtx, w.DB, tenantID, settings, w.Sender, now); err != nil {
 		log.Printf("[cloudify-orders] tenant %s delivery failed: %v", tenantID, err)
 	} else if delivered > 0 {
 		realtime.Publish(ctx, tenantID, realtime.EventCloudifyOrdersUpdated)
+	}
+	cancel()
+	if w.InternbotDraftSender == nil || ctx.Err() != nil {
+		return
+	}
+	now = w.Now()
+	if !Claim(w.DB, tenantID, w.owner, now, leaseFor) {
+		return
+	}
+	draftCtx, stopDraft := context.WithTimeout(ctx, deliveryTimeout)
+	defer stopDraft()
+	if err := deliverInternbotDrafts(draftCtx, w.DB, tenantID, settings, w.InternbotDraftSender, now); err != nil {
+		log.Printf("[cloudify-orders] tenant %s personal Zalo receipt delivery failed: %v", tenantID, err)
 	}
 }
 

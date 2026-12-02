@@ -21,6 +21,8 @@ function nowISO(): string {
   return new Date().toISOString();
 }
 
+const orderDraftRetentionMs = 2 * 24 * 60 * 60_000;
+
 function buildThreadKey(threadType: string, externalId: string): string {
   return `${threadType}:${externalId}`;
 }
@@ -85,6 +87,7 @@ export class GatewayStore {
         updatedAt: now,
         threads: existing?.threads || {},
         chatbotTurns: existing?.chatbotTurns || {},
+        orderDraftDeliveries: existing?.orderDraftDeliveries || {},
       };
 
       state.accounts[id] = next;
@@ -137,6 +140,61 @@ export class GatewayStore {
         // The CRM uses updatedAt to select the latest account binding for a channel.
         account.avatarUrl = avatarUrl;
       }
+    });
+  }
+
+  async reserveOrderDraftDelivery(
+    accountId: string,
+    deliveryId: string,
+    digest: string,
+    attemptOwner: string,
+  ): Promise<'reserved' | 'sent' | 'in_progress' | 'unknown' | 'conflict' | 'account_not_found'> {
+    return this.updateState((state) => {
+      const account = state.accounts[accountId];
+      if (!account) return 'account_not_found';
+      account.orderDraftDeliveries ??= {};
+      const existing = account.orderDraftDeliveries[deliveryId];
+      if (existing) {
+        if (existing.digest !== digest) return 'conflict';
+        if (existing.status === 'sent') return 'sent';
+        if (existing.status === 'unknown' || existing.attemptOwner !== attemptOwner) return 'unknown';
+        return 'in_progress';
+      }
+      const now = nowISO();
+      const cutoff = new Date(Date.now() - orderDraftRetentionMs).toISOString();
+      for (const [id, entry] of Object.entries(account.orderDraftDeliveries)) {
+        if (entry.updatedAt < cutoff) delete account.orderDraftDeliveries[id];
+      }
+      account.orderDraftDeliveries[deliveryId] = {
+        digest,
+        status: 'sending',
+        attemptOwner,
+        createdAt: now,
+        updatedAt: now,
+      };
+      return 'reserved';
+    });
+  }
+
+  async completeOrderDraftDelivery(
+    accountId: string,
+    deliveryId: string,
+    attemptOwner: string,
+    status: 'sent' | 'unknown',
+  ): Promise<void> {
+    await this.updateState((state) => {
+      const delivery = state.accounts[accountId]?.orderDraftDeliveries?.[deliveryId];
+      if (!delivery || delivery.attemptOwner !== attemptOwner || delivery.status !== 'sending') return;
+      delivery.status = status;
+      delivery.updatedAt = nowISO();
+    });
+  }
+
+  async releaseOrderDraftDelivery(accountId: string, deliveryId: string, attemptOwner: string): Promise<void> {
+    await this.updateState((state) => {
+      const deliveries = state.accounts[accountId]?.orderDraftDeliveries;
+      const delivery = deliveries?.[deliveryId];
+      if (delivery?.status === 'sending' && delivery.attemptOwner === attemptOwner) delete deliveries![deliveryId];
     });
   }
 

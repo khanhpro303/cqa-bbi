@@ -50,7 +50,7 @@ func (CloudifyOrderSnapshot) TableName() string { return "cloudify_order_snapsho
 // change, but only one event row is stored and delivered.
 type CloudifyOrderEvent struct {
 	ID           string `gorm:"type:char(36);primaryKey"`
-	TenantID     string `gorm:"type:char(36);not null;index:idx_coe_tenant_status,priority:1"`
+	TenantID     string `gorm:"type:char(36);not null;index:idx_coe_tenant_status,priority:1;index:idx_coe_internbot_drafts,priority:1"`
 	DedupKey     string `gorm:"type:char(64);not null;uniqueIndex"`
 	Kind         string `gorm:"type:varchar(20);not null"` // created | status_changed | updated
 	Source       string `gorm:"type:varchar(20);not null"` // poll | webhook
@@ -71,6 +71,11 @@ type CloudifyOrderEvent struct {
 	NextAttemptAt  *time.Time
 	DeliveredAt    *time.Time
 	CreatedAt      time.Time `gorm:"index"`
+	// Internbot receipts have their own outbox state, including a checkpoint for each supervisor group.
+	InternbotDraftStatus        string     `gorm:"type:varchar(16);not null;default:'';index:idx_coe_internbot_drafts,priority:2" json:"-"`
+	InternbotDraftAttempts      int        `gorm:"not null;default:0" json:"-"`
+	InternbotDraftNextAttemptAt *time.Time `json:"-"`
+	InternbotDraftProgress      string     `gorm:"type:text" json:"-"`
 }
 
 func (CloudifyOrderEvent) TableName() string { return "cloudify_order_events" }

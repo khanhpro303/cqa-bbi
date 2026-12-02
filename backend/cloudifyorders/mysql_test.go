@@ -330,11 +330,20 @@ func TestZaloGroupSenderRecipients(t *testing.T) {
 	database.Exec("SET FOREIGN_KEY_CHECKS = 0")
 	now := time.Now()
 	tenant := "tenant-1"
+	for _, channel := range []models.Channel{
+		{ID: "c1", TenantID: tenant, ChannelType: "zalo_oa", Name: "OA", ExternalID: "oa-1", Metadata: "{}", CredentialsEncrypted: []byte("test")},
+		{ID: "c-personal", TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Personal", ExternalID: "123", Metadata: "{}", CredentialsEncrypted: []byte("test")},
+	} {
+		if err := database.Create(&channel).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	groups := []models.CRMGroup{
 		{ID: "g-primary", TenantID: tenant, Name: "A", ZaloGroupID: "z1", ChannelID: "c1", CustomerCode: "KH1", CreatedAt: now, UpdatedAt: now},
 		{ID: "g-multi", TenantID: tenant, Name: "B", ZaloGroupID: "z2", ChannelID: "c1", CustomerCode: "KH5", CreatedAt: now, UpdatedAt: now},
 		{ID: "g-unlinked", TenantID: tenant, Name: "C", CustomerCode: "KH1", CreatedAt: now, UpdatedAt: now},
 		{ID: "g-other", TenantID: "tenant-2", Name: "D", ZaloGroupID: "z3", ChannelID: "c2", CustomerCode: "KH1", CreatedAt: now, UpdatedAt: now},
+		{ID: "g-personal", TenantID: tenant, Name: "E", ZaloGroupID: "z4", ChannelID: "c-personal", CustomerCode: "KH1", CreatedAt: now, UpdatedAt: now},
 	}
 	for _, g := range groups {
 		if err := database.Omit("Employees", "Customers", "Channel").Create(&g).Error; err != nil {

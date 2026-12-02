@@ -1,0 +1,220 @@
+package cloudifyorders
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm"
+)
+
+var (
+	ErrInternbotDraftTargetChanged   = errors.New("Internbot draft target changed")
+	ErrInternbotDraftDeliveryUnknown = errors.New("Internbot draft delivery unknown")
+	dealerOrderCode                  = regexp.MustCompile(`^(?:DH|ĐH)[A-Z]*[0-9][A-Z0-9-]*$`)
+)
+
+type InternbotDraftRecipient struct {
+	ChannelID, AccountExternalID, GroupID, ConfigVersion string
+	CustomerDelivery                                     bool
+}
+
+// InternbotDraftSender resolves personal Zalo receipt destinations and rechecks
+// the account and authorized group immediately before sending each page.
+type InternbotDraftSender interface {
+	Recipients(ctx context.Context, tenantID, customerCode string, detectedAt time.Time) ([]InternbotDraftRecipient, error)
+	SendPage(ctx context.Context, tenantID, customerCode string, detectedAt time.Time, recipient InternbotDraftRecipient, deliveryID, filename string, png []byte, caption string) error
+}
+
+type internbotDraftTarget struct {
+	Recipient InternbotDraftRecipient
+	NextPage  int
+	Stopped   string
+}
+
+type internbotDraftProgress struct {
+	LayoutKey string
+	Targets   []internbotDraftTarget
+}
+
+func isDealerOrderDraft(event models.CloudifyOrderEvent) bool {
+	return event.Kind == KindCreated && event.CustomerCode != "" && NormalizeStatus(event.Status) != "3" &&
+		dealerOrderCode.MatchString(strings.ToUpper(strings.TrimSpace(event.OrderCode)))
+}
+
+func deliverInternbotDrafts(ctx context.Context, database *gorm.DB, tenantID string, settings Settings, sender InternbotDraftSender, now time.Time) error {
+	var events []models.CloudifyOrderEvent
+	err := database.WithContext(ctx).Where("tenant_id = ? AND internbot_draft_status = ?", tenantID, DeliveryPending).
+		Where("internbot_draft_next_attempt_at IS NULL OR internbot_draft_next_attempt_at <= ?", now).
+		Order("created_at ASC").Limit(deliveryBatch).Find(&events).Error
+	if err != nil {
+		return err
+	}
+	for _, event := range events {
+		if ctx.Err() != nil {
+			break
+		}
+		status, advanced, err := deliverInternbotDraft(ctx, database, settings, sender, event, now)
+		attempts := event.InternbotDraftAttempts
+		var nextAttempt *time.Time
+		if err != nil {
+			if advanced {
+				attempts = 0
+			} else {
+				attempts++
+			}
+			if attempts >= maxAttempts {
+				status = DeliveryFailed
+			} else {
+				status = DeliveryPending
+				next := now.Add(retryDelay(attempts))
+				nextAttempt = &next
+			}
+			log.Printf("[cloudify-orders] personal Zalo receipt %s: %s: %v", event.ID, status, err)
+		}
+		if err := updateInternbotDraft(ctx, database, event, map[string]any{
+			"internbot_draft_status": status, "internbot_draft_attempts": attempts, "internbot_draft_next_attempt_at": nextAttempt,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Settings, sender InternbotDraftSender, event models.CloudifyOrderEvent, now time.Time) (string, bool, error) {
+	if now.Sub(event.CreatedAt) > staleAfter || settings.PaymentAccount.IsEmpty() || !isDealerOrderDraft(event) {
+		return DeliverySkipped, false, nil
+	}
+	var progress internbotDraftProgress
+	if event.InternbotDraftProgress == "" {
+		recipients, err := sender.Recipients(ctx, event.TenantID, event.CustomerCode, event.CreatedAt)
+		if err != nil {
+			return "", false, err
+		}
+		seen := map[string]bool{}
+		for _, recipient := range recipients {
+			if recipient.CustomerDelivery && !customerOrderNoticeEnabled(settings) {
+				continue
+			}
+			if !seen[recipient.GroupID] {
+				progress.Targets = append(progress.Targets, internbotDraftTarget{Recipient: recipient})
+				seen[recipient.GroupID] = true
+			}
+		}
+		if len(progress.Targets) == 0 {
+			return DeliverySkipped, false, nil
+		}
+	} else if err := json.Unmarshal([]byte(event.InternbotDraftProgress), &progress); err != nil {
+		return "", false, fmt.Errorf("read personal Zalo receipt progress: %w", err)
+	}
+	pages, err := prepareReceipt(ctx, database, event.TenantID, event, settings.PaymentAccount)
+	if err != nil {
+		return "", false, err
+	}
+	layoutKey := receiptLayoutKey(pages, settings.PaymentAccount)
+	if progress.LayoutKey == "" {
+		progress.LayoutKey = layoutKey
+		if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
+			return "", false, err
+		}
+	} else if progress.LayoutKey != layoutKey {
+		return DeliveryFailed, false, nil
+	}
+	var advanced, sent, uncertain bool
+	var retryErr error
+	for i := range progress.Targets {
+		target := &progress.Targets[i]
+		for target.Stopped == "" && target.NextPage < len(pages) {
+			current, err := LoadSettings(database.WithContext(ctx), event.TenantID)
+			if err != nil {
+				return "", advanced, err
+			}
+			if !current.WatchEnabled || current.PaymentAccount != settings.PaymentAccount {
+				return DeliverySkipped, advanced, nil
+			}
+			if target.Recipient.CustomerDelivery && !customerOrderNoticeEnabled(current) {
+				target.Stopped = DeliverySkipped
+				if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
+					return "", advanced, err
+				}
+				break
+			}
+			if reason, err := checkReceiptOrderSnapshot(ctx, database, event.TenantID, event); err != nil || reason != "" {
+				return DeliverySkipped, advanced, err
+			}
+			index := target.NextPage
+			page := pages[index]
+			deliveryID := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d", event.ID, target.Recipient.GroupID, index))))
+			caption := personalOrderReceiptCaption(event, target.Recipient.CustomerDelivery, index+1, len(pages))
+			err = sender.SendPage(ctx, event.TenantID, event.CustomerCode, event.CreatedAt, target.Recipient, deliveryID, page.filename, page.png, caption)
+			switch {
+			case err == nil:
+				target.NextPage++
+				advanced = true
+			case errors.Is(err, ErrInternbotDraftTargetChanged):
+				target.Stopped = DeliverySkipped
+			case errors.Is(err, ErrInternbotDraftDeliveryUnknown):
+				target.Stopped = DeliveryFailed
+			default:
+				retryErr = err
+			}
+			if err != nil && target.Stopped == "" {
+				break
+			}
+			if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
+				return "", advanced, err
+			}
+		}
+		sent = sent || target.NextPage == len(pages)
+		uncertain = uncertain || target.Stopped == DeliveryFailed
+	}
+	switch {
+	case retryErr != nil:
+		return "", advanced, retryErr
+	case uncertain:
+		return DeliveryFailed, advanced, nil
+	case sent:
+		return DeliverySent, advanced, nil
+	default:
+		return DeliverySkipped, advanced, nil
+	}
+}
+
+func customerOrderNoticeEnabled(settings Settings) bool {
+	return settings.NotifyEnabled && settings.NotifyKinds[KindCreated]
+}
+
+func personalOrderReceiptCaption(event models.CloudifyOrderEvent, customerDelivery bool, page, totalPages int) string {
+	heading := "[Internbot] BẢN NHÁP XÁC NHẬN ĐƠN HÀNG"
+	if customerDelivery {
+		heading = "XÁC NHẬN ĐƠN HÀNG"
+	}
+	caption := fmt.Sprintf("%s · %s · KH %s", heading, event.OrderCode, event.CustomerCode)
+	if totalPages > 1 {
+		caption += fmt.Sprintf(" · Trang %d/%d", page, totalPages)
+	}
+	return caption
+}
+
+func saveInternbotDraftProgress(ctx context.Context, database *gorm.DB, event models.CloudifyOrderEvent, progress internbotDraftProgress) error {
+	encoded, err := json.Marshal(progress)
+	if err != nil {
+		return err
+	}
+	return updateInternbotDraft(ctx, database, event, map[string]any{"internbot_draft_progress": string(encoded)})
+}
+
+func updateInternbotDraft(ctx context.Context, database *gorm.DB, event models.CloudifyOrderEvent, fields map[string]any) error {
+	updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	return database.WithContext(updateCtx).Model(&models.CloudifyOrderEvent{}).
+		Where("tenant_id = ? AND id = ? AND internbot_draft_status = ?", event.TenantID, event.ID, DeliveryPending).
+		Updates(fields).Error
+}

@@ -1,5 +1,5 @@
 import { createRequire } from 'node:module';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { personalZaloChatbotConfig, type PersonalZaloChatbotConfig } from '../config.js';
 import { logger } from '../logger.js';
@@ -130,6 +130,15 @@ interface AccountChatbotGuards {
 }
 
 export type SessionNoticeOutcome = 'sent' | 'skipped_busy' | 'skipped_manual' | 'unavailable';
+export type InternbotOrderDraftOutcome =
+  | 'sent'
+  | 'in_progress'
+  | 'binding_mismatch'
+  | 'unavailable'
+  | 'group_absent'
+  | 'roster_unavailable'
+  | 'delivery_conflict'
+  | 'unknown';
 
 const manualReplyMemoryMs = 2 * 24 * 60 * 60_000;
 
@@ -168,6 +177,7 @@ function noteManualReply(active: ActiveChatbotThread): void {
 type ChatbotSendOutcome = 'sent' | 'cancelled' | 'deferred' | 'unknown' | 'failed';
 
 export class ZaloAccountPool {
+  private readonly orderDraftAttemptOwner = randomUUID();
   private readonly instances = new Map<string, ZaloInstance>();
   private readonly disconnectHistory = new Map<string, number[]>();
   private readonly chatbotGuards = new Map<string, AccountChatbotGuards>();
@@ -815,6 +825,104 @@ export class ZaloAccountPool {
       if (input.threadType === 'user' && outboundMessageId.test(id)) chatbot.guards.directEchoIds.recordSent(threadKey, id);
       outcome = 'sent';
     });
+    return outcome;
+  }
+
+  async sendInternbotOrderDraft(accountId: string, input: {
+    tenantId: string;
+    channelId: string;
+    accountExternalId: string;
+    groupId: string;
+    deliveryId: string;
+    filename: string;
+    caption: string;
+    image: Buffer;
+    width: number;
+    height: number;
+    digest: string;
+  }, requestClosed: () => boolean = () => false): Promise<InternbotOrderDraftOutcome> {
+    const instance = this.instances.get(accountId);
+    const chatbot = instance?.chatbot;
+    if (!instance?.api || !chatbot || this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) {
+      return 'unavailable';
+    }
+    const bound = await this.store.getAccount(accountId);
+    if (!bound || bound.tenantId !== input.tenantId || bound.channelId !== input.channelId ||
+        bound.accountExternalId !== input.accountExternalId || bound.zaloUid !== input.accountExternalId) {
+      return 'binding_mismatch';
+    }
+
+    const reservation = await this.store.reserveOrderDraftDelivery(
+      accountId,
+      input.deliveryId,
+      input.digest,
+      this.orderDraftAttemptOwner,
+    );
+    if (reservation === 'sent') return 'sent';
+    if (reservation === 'in_progress') return 'in_progress';
+    if (reservation === 'unknown') return 'unknown';
+    if (reservation !== 'reserved') return reservation === 'conflict' ? 'delivery_conflict' : 'unavailable';
+
+    let outcome: InternbotOrderDraftOutcome = 'unavailable';
+    let invoked = false;
+    try {
+      await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
+        if (requestClosed() || !this.canSendChatbotReply(accountId, instance)) return;
+        let isMember: boolean;
+        try {
+          isMember = await hasGroupMembership(instance.api, input.groupId);
+        } catch {
+          outcome = 'roster_unavailable';
+          return;
+        }
+        if (!isMember) {
+          outcome = 'group_absent';
+          return;
+        }
+        const current = await this.store.getAccount(accountId);
+        if (requestClosed() || this.shuttingDown || !this.canSendChatbotReply(accountId, instance) ||
+            !this.chatbotAccountMatches(current, input.accountExternalId)) return;
+        if (current.tenantId !== input.tenantId || current.channelId !== input.channelId || current.importSecret !== bound.importSecret) {
+          outcome = 'binding_mismatch';
+          return;
+        }
+        chatbot.guards.echoShield.recordSent(chatbotThreadKey('group', input.groupId), input.caption);
+        recordAttempt();
+        invoked = true;
+        await instance.api.sendMessage({
+          msg: input.caption,
+          attachments: [{
+            data: input.image,
+            filename: input.filename,
+            metadata: { totalSize: input.image.length, width: input.width, height: input.height },
+          }],
+        }, input.groupId, 1);
+        await this.store.completeOrderDraftDelivery(
+          accountId,
+          input.deliveryId,
+          this.orderDraftAttemptOwner,
+          'sent',
+        );
+        outcome = 'sent';
+      });
+    } catch (error) {
+      if (invoked) {
+        await this.store.completeOrderDraftDelivery(
+          accountId,
+          input.deliveryId,
+          this.orderDraftAttemptOwner,
+          'unknown',
+        ).catch(() => undefined);
+        logger.warn(`[zalo:${accountId}] Internbot order draft delivery is ambiguous`);
+        outcome = 'unknown';
+      } else {
+        throw error;
+      }
+    } finally {
+      if (!invoked) {
+        await this.store.releaseOrderDraftDelivery(accountId, input.deliveryId, this.orderDraftAttemptOwner);
+      }
+    }
     return outcome;
   }
 

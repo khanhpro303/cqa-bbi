@@ -73,6 +73,9 @@ func Ingest(ctx context.Context, database *gorm.DB, tenantID string, rows []map[
 			}
 			if change.Kind == KindCreated {
 				event.ReceiptData = captureReceipt(rawByFingerprint[change.Order.Fingerprint])
+				if isDealerOrderDraft(event) {
+					event.InternbotDraftStatus = DeliveryPending
+				}
 			}
 			res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "dedup_key"}}, DoNothing: true}).Create(&event)
 			if res.Error != nil {

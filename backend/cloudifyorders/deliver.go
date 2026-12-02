@@ -60,7 +60,9 @@ func (s ZaloGroupSender) Recipients(tenantID, customerCode string) ([]Recipient,
 		return nil, nil
 	}
 	var groups []models.CRMGroup
+	oaChannels := s.DB.Model(&models.Channel{}).Select("id").Where("tenant_id = ? AND channel_type = ?", tenantID, "zalo_oa")
 	err := s.DB.Where("tenant_id = ? AND zalo_group_id <> '' AND channel_id <> ''", tenantID).
+		Where("channel_id IN (?)", oaChannels).
 		Where("UPPER(customer_code) = UPPER(?) OR id IN (?)", code,
 			s.DB.Model(&models.CRMGroupCustomerCode{}).Select("group_id").
 				Where("tenant_id = ? AND UPPER(customer_code) = UPPER(?)", tenantID, code)).

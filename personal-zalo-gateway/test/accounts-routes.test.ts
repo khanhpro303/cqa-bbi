@@ -10,7 +10,10 @@ const adminSecret = 'gateway-admin-test-secret-at-least-32-bytes';
 process.env.PERSONAL_ZALO_GATEWAY_ADMIN_SECRET = adminSecret;
 const { registerAccountRoutes } = await import('../src/routes/accounts.js');
 
-async function fixture(sendSessionNotice: (...args: unknown[]) => Promise<string> = async () => 'sent') {
+async function fixture(
+  sendSessionNotice: (...args: unknown[]) => Promise<string> = async () => 'sent',
+  sendInternbotOrderDraft: (...args: unknown[]) => Promise<string> = async () => 'sent',
+) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-routes-'));
   const store = new GatewayStore(path.join(dir, 'state.json'));
   await store.init();
@@ -19,7 +22,7 @@ async function fixture(sendSessionNotice: (...args: unknown[]) => Promise<string
     channelId: 'channel-1',
     importEndpoint: 'http://app:8080/api/internal/imports/personal-zalo',
     importSecret: 'channel-import-secret',
-    accountExternalId: 'zalo-1',
+    accountExternalId: '10001',
     displayName: 'Zalo account',
   });
   await store.setAccountRuntime(account.id, {
@@ -35,6 +38,7 @@ async function fixture(sendSessionNotice: (...args: unknown[]) => Promise<string
       loginQR: async () => undefined,
       reconnect: async () => undefined,
       sendSessionNotice,
+      sendInternbotOrderDraft,
     } as never,
   });
   return { app, account };
@@ -51,6 +55,75 @@ test('management routes fail closed without a valid bearer token', async () => {
     assert.equal(invalid.statusCode, 401);
   } finally {
     await app.close();
+  }
+});
+
+const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jHioAAAAASUVORK5CYII=';
+const orderDraftPayload = {
+  tenantId: 'tenant-1', channelId: 'channel-1', accountExternalId: '10001', groupId: '50005',
+  deliveryId: 'a'.repeat(64), filename: 'XNDH-ĐH001-KH01-1.png', imageBase64: pngBase64,
+  caption: 'Bản nháp xác nhận đơn DH001',
+};
+
+test('Internbot order drafts require admin auth, strict PNG input and exact account binding', async () => {
+  const calls: unknown[][] = [];
+  const { app, account } = await fixture(undefined, async (...args) => {
+    calls.push(args);
+    return 'sent';
+  });
+  const url = `/api/v1/accounts/${account.id}/orders/receipt`;
+  const headers = { authorization: `Bearer ${adminSecret}` };
+  try {
+    assert.equal((await app.inject({ method: 'POST', url, payload: orderDraftPayload })).statusCode, 401);
+    assert.equal((await app.inject({ method: 'POST', url, headers, payload: {
+      ...orderDraftPayload, deliveryId: 'A'.repeat(64),
+    } })).statusCode, 400);
+    assert.equal((await app.inject({ method: 'POST', url, headers, payload: {
+      ...orderDraftPayload, imageBase64: Buffer.from('not png').toString('base64'),
+    } })).statusCode, 400);
+    assert.equal((await app.inject({ method: 'POST', url, headers, payload: {
+      ...orderDraftPayload, filename: '../../receipt.png',
+    } })).statusCode, 400);
+    const mismatch = await app.inject({ method: 'POST', url, headers, payload: {
+      ...orderDraftPayload, groupId: '50006', accountExternalId: '10002',
+    } });
+    assert.equal(mismatch.statusCode, 409);
+    assert.equal(mismatch.json().error, 'account_binding_mismatch');
+
+    assert.equal((await app.inject({ method: 'POST', url, headers, payload: orderDraftPayload })).statusCode, 204);
+    assert.equal(calls.length, 1);
+    const forwarded = calls[0]?.[1] as Record<string, unknown>;
+    assert.equal(forwarded.width, 1);
+    assert.equal(forwarded.height, 1);
+    assert.ok(Buffer.isBuffer(forwarded.image));
+    assert.equal('imageBase64' in forwarded, false);
+  } finally {
+    await app.close();
+  }
+});
+
+test('Internbot order draft route maps delivery outcomes without claiming uncertain sends succeeded', async () => {
+  const headers = { authorization: `Bearer ${adminSecret}` };
+  const cases = [
+    ['in_progress', 202, undefined],
+    ['unknown', 422, 'order_draft_delivery_unknown'],
+    ['binding_mismatch', 409, 'account_binding_mismatch'],
+    ['group_absent', 409, 'supervisor_group_unavailable'],
+    ['delivery_conflict', 409, 'delivery_id_conflict'],
+    ['unavailable', 503, 'account_not_connected'],
+    ['roster_unavailable', 503, 'supervisor_roster_unavailable'],
+  ] as const;
+  for (const [outcome, status, error] of cases) {
+    const { app, account } = await fixture(undefined, async () => outcome);
+    try {
+      const response = await app.inject({
+        method: 'POST', url: `/api/v1/accounts/${account.id}/orders/receipt`, headers, payload: orderDraftPayload,
+      });
+      assert.equal(response.statusCode, status, outcome);
+      if (error) assert.equal(response.json().error, error);
+    } finally {
+      await app.close();
+    }
   }
 });
 
