@@ -321,12 +321,18 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 					t.Error("verified flow did not receive the shared handover rule")
 				}
 				reply = personalZaloAIHandoverMarker + "\n" + staffAction
-			} else if !strings.HasPrefix(input.Text, "Tra giúp sản phẩm\n\n") || !strings.Contains(input.Text, "search_knowledge") {
+			} else if !strings.Contains(input.Text, "Tin nhắn hiện tại:\nTra giúp sản phẩm") || !strings.Contains(input.Text, "search_knowledge") {
 				t.Error("Langflow did not receive the knowledge-image instructions")
 			}
 			reply += "\n[KB_IMAGE:" + imageID + "]"
-		} else if token != "" || input.Text != "Tra giúp sản phẩm" {
+		} else if token != "" || (!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nTra giúp sản phẩm") &&
+			!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nĐúng rồi ạ")) ||
+			!strings.Contains(input.Text, "XỬ LÝ TIN NỐI TIẾP TRÊN ZALO") {
 			t.Error("legacy Langflow turn unexpectedly changed")
+		}
+		if strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nĐúng rồi ạ") &&
+			strings.Contains(input.Text, "Nhân viên: Anh/chị chọn size M màu đen phải không ạ?") {
+			reply = "Dạ, em ghi nhận anh/chị chọn màu đen ạ."
 		}
 		_, _ = fmt.Fprintf(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, reply)
 	}))
@@ -473,17 +479,23 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		!strings.Contains(response.Body.String(), personalZaloDirectGreeting("public")) || flowCalls.Load() != 1 {
 		t.Fatalf("a greeting must receive the public welcome without calling Langflow (status=%d, calls=%d)", response.Code, flowCalls.Load())
 	}
-	fresh.Text = "Tra giúp sản phẩm"
+	fresh.Text = "Đúng rồi ạ"
 	fresh.RequestID = "valid-turn"
+	fresh.RecentMessages = []personalZaloRecentMessage{
+		{MessageID: "prior-selection", Text: "Nhờ giữ màu đen cho em", SentAt: fresh.SentAt.Add(-2 * time.Minute)},
+		{MessageID: "prior-staff", Text: "Anh/chị chọn size M màu đen phải không ạ?", FromAccount: true, SentAt: fresh.SentAt.Add(-time.Minute)},
+	}
 	if response := submit(fresh, secret, ""); response.Code != http.StatusUnauthorized {
 		t.Fatalf("channel import secret alone returned %d", response.Code)
 	}
-	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"reply":"Chào bạn!"`) || strings.Contains(response.Body.String(), `"images"`) {
+	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"reply":"Dạ, em ghi nhận anh/chị chọn màu đen ạ."`) || strings.Contains(response.Body.String(), `"images"`) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
 	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusConflict || flowCalls.Load() != 2 {
 		t.Fatalf("replay status=%d, Langflow calls=%d", response.Code, flowCalls.Load())
 	}
+	fresh.RecentMessages = nil
+	fresh.Text = "Tra giúp sản phẩm"
 	pauseOnNextTurn.Store(true)
 	fresh.RequestID, fresh.MessageID = "paused-turn", "msg-2"
 	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusNoContent || flowCalls.Load() != 3 {

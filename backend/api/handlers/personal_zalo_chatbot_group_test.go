@@ -173,8 +173,9 @@ func TestPersonalZaloGroupAssistantRouting(t *testing.T) {
 	}
 	req.MessageID = "003"
 	req.RecentMessages[0].Text = "Xác nhận giúp chị địa chỉ giao cũ nhé"
-	if turn := prepare(req, false); !turn.Inferred || len(classifierInputs) != classified+2 {
-		t.Fatal("the same words must proceed if the classifier sees a business confirmation")
+	if turn := prepare(req, false); !turn.Inferred || len(classifierInputs) != classified+2 ||
+		!strings.Contains(turn.Conversation, "Nhân viên Mia: "+req.RecentMessages[0].Text) {
+		t.Fatal("the same words must proceed with the business confirmation context available for the answer")
 	}
 }
 

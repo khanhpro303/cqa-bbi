@@ -88,6 +88,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	var classifierCalls atomic.Int32
 	const staffWait = "Để chị liên hệ bên giao hàng rồi báo em sau nhé"
 	const staffQuestion = "Em xác nhận gửi về địa chỉ cũ giúp chị nhé"
+	const acknowledgmentText = "Đúng rồi ạ"
 	const shopQuestion = "C định gửi bên DVVC nào vậy ạ?"
 	const shopWait = "Xem phí trước để kho xin duyệt xong rồi mình hẵng bấm đặt nha."
 	const warehouseQuestion = "Mình check giúp em xem kho bên nào nếu ship không qua thì bên em chủ động chở sang ạ"
@@ -138,7 +139,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			t.Errorf("invalid classifier mode: %q", input)
 		}
 		label := "IN_SCOPE"
-		if strings.Contains(input, "Dạ em nghe rồi") && !strings.Contains(input, "Nhân viên Mia: "+staffQuestion) {
+		if strings.Contains(input, acknowledgmentText) && !strings.Contains(input, "Nhân viên Mia: "+staffQuestion) {
 			label = "CASUAL"
 		}
 		if strings.Contains(input, staffWait) && !strings.Contains(input, "Nhân viên Mia: "+staffWait) {
@@ -257,10 +258,19 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		case "Mẫu này có đổi được không ạ?":
 			reply = "Dạ, anh/chị đang hỏi đổi mẫu nào ạ?"
 		case "Dạ em hiểu ý chị rồi":
-			if !strings.Contains(prompt, personalZaloInternbotQuietMarker) || !strings.Contains(prompt, "Nhân viên Mia: "+staffWait) {
+			if !strings.Contains(prompt, engine.ZaloQuietReply) || !strings.Contains(prompt, "Nhân viên Mia: "+staffWait) {
 				t.Error("the draft model did not receive the fallback decision rule and context")
 			}
-			reply = personalZaloInternbotQuietMarker
+			reply = engine.ZaloQuietReply
+		case acknowledgmentText:
+			switch {
+			case strings.Contains(prompt, "Nhân viên Mia: "+staffQuestion):
+				reply = "Dạ, em ghi nhận anh/chị xác nhận dùng địa chỉ giao cũ ạ."
+			case !strings.Contains(prompt, engine.ZaloQuietReply):
+				t.Error("the draft model needs the no-reply rule even when classification permits a reply")
+			default:
+				reply = engine.ZaloQuietReply
+			}
 		}
 		_, _ = fmt.Fprintf(w, `{"provider":"openai","model":%q,"input_tokens":1,"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, usageModel, reply)
 	}))
@@ -410,7 +420,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		t.Fatalf("answerable request with missing details should ask one clarifying question: %q", clarificationDraft.Text)
 	}
 	acknowledgment := group
-	acknowledgment.Text, acknowledgment.MessageID = "Dạ em nghe rồi", "group-ack"
+	acknowledgment.Text, acknowledgment.MessageID = acknowledgmentText, "group-ack"
 	classified, generated := classifierCalls.Load(), flowCalls.Load()
 	post("", acknowledgment, "", http.StatusNoContent)
 	acknowledgment.RecentMessages = []personalZaloRecentMessage{{
@@ -430,7 +440,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			SentAt: now.Add(-time.Minute), Text: staffQuestion,
 		}}
 		draft := decode(post("", confirmation, "", http.StatusOK))
-		if !strings.Contains(draft.Text, "Đây là phản hồi thử.") || flowInput.Load() != confirmation.Text {
+		if !strings.Contains(draft.Text, "xác nhận dùng địa chỉ giao cũ") || flowInput.Load() != confirmation.Text {
 			t.Fatalf("an acknowledgment answering a request for confirmation should reach Langflow: %q", draft.Text)
 		}
 		fallback := acknowledgment
@@ -440,7 +450,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		called := acknowledgment
 		called.MessageID, called.BotMentioned = "group-bot-mentioned", true
 		classified := classifierCalls.Load()
-		post("", called, "", http.StatusOK)
+		post("", called, "", http.StatusNoContent)
 		if classifierCalls.Load() != classified {
 			t.Fatal("a native bot mention must bypass group classification")
 		}

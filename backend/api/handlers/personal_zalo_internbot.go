@@ -24,8 +24,6 @@ import (
 
 const personalZaloInternbotProtocol = "personal-zalo-internbot-v1"
 const personalZaloInternbotTagGuide = `Trong tin nhắn hiện tại, mỗi đoạn [tag Zalo: "…"] chứa tên hiển thị của một người được gắn thẻ. Hãy đọc tên đó như một tên riêng. Nếu khách dùng tag để gọi người đó, hãy trả lời phần họ hỏi sau lời gọi. Nếu câu hỏi nói về người được tag, hãy giữ tên đó làm ngữ cảnh.`
-const personalZaloInternbotQuietMarker = "[CQA_INTERNBOT_NO_DRAFT]"
-const personalZaloInternbotGroupFallback = `Xác định có cần soạn nháp trước khi áp dụng hướng dẫn trả lời hoặc dùng công cụ. Đọc tin mới cùng đoạn chat gần đây. Nếu khách chỉ báo đã nghe, cảm ơn, kết thúc hoặc đồng ý chờ người đang xử lý mà không thêm yêu cầu, chỉ trả đúng ` + personalZaloInternbotQuietMarker + ` trên một dòng. Khi thiếu lịch sử, không suy diễn một yêu cầu từ lời đáp xã giao. Nếu khách đang xác nhận điều được hỏi, cung cấp thông tin để tiếp tục xử lý, hoặc có yêu cầu mới, xử lý theo nội dung đó.`
 
 func redactPersonalZaloInternbotSecrets(text string) string {
 	return engine.RedactPersonalZaloSecrets(redactPersonalZaloPairingCodes(text))
@@ -163,7 +161,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		if err != nil {
 			return http.StatusServiceUnavailable
 		}
-		conversation := internbotConversation(req.TenantID, lines)
+		conversation := strings.TrimSpace(personalZaloReplyConversation(req, false, nil, nil) + "\n\n" + internbotConversation(req.TenantID, lines))
 		if workContext != "" {
 			conversation = strings.TrimSpace(conversation + "\n\n" + workContext)
 		}
@@ -172,9 +170,6 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 		if hasTaggedPeople {
 			conversation = strings.TrimSpace(personalZaloInternbotTagGuide + "\n\n" + conversation)
-		}
-		if classifyGroup && label == "" {
-			conversation = strings.TrimSpace(personalZaloInternbotGroupFallback + "\n\n" + conversation)
 		}
 		result, err = ai.generate(ctx, ctx, channel, req, settings, personalZaloAIOptions{
 			scope: scope, identity: identity, guest: identity.AgentType == "", draft: true,
@@ -262,7 +257,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 		result.reply = strings.TrimSpace(redactPersonalZaloInternbotSecrets(
 			customercases.StripRefs(personalZaloStripHandoverMarker(result.reply))))
-		if result.reply == "" || (label != "CASUAL" && !handover && len(simulated) == 0 && result.reply == personalZaloInternbotQuietMarker) {
+		if result.reply == "" || engine.IsZaloQuietReply(result.reply) {
 			return http.StatusNoContent
 		}
 		if work.Text != "" {

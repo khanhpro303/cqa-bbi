@@ -39,6 +39,7 @@ type personalZaloDirectGrant struct {
 	complaintGuide string
 	draftGuide     string
 	handoverGuide  string
+	replyGuide     string
 	// memory is the chat's profile card and last session summary, added to
 	// the prompt (never in place of it).
 	memory string
@@ -222,6 +223,9 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow *engine.Langf
 	}
 	if g.showImages {
 		input, prompt = engine.AddPersonalZaloKnowledgeImageInstruction(req.TenantID, input, prompt)
+	}
+	if g.replyGuide != "" {
+		input, prompt = engine.AddZaloReplyGuide(input, prompt, g.replyGuide)
 	}
 	result, err := langflow.RunFlowWithCustomerUsage(ctx, g.flowScope, g.flowScope, input, g.flow.APIURL, g.flow.APIKey, g.flowID,
 		g.customer, g.permission, g.agentToken, prompt)
