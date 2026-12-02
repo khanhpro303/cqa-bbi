@@ -349,7 +349,7 @@ export class GatewayStore {
         }
         addInternbotMember(turn, message);
         turn.manuallyAnswered ||= captured.manuallyAnswered;
-        const collectUntil = requestsPersonalZaloStaff(message.content) ? now :
+        const collectUntil = turn.turnCollectionMode === 'chatbot' && requestsPersonalZaloStaff(message.content) ? now :
           Math.min(now + idleMs, Date.parse(turn.internbotCollectBy));
         turn.internbotCollectUntil = new Date(collectUntil).toISOString();
         turn.updatedAt = nowISO();
@@ -393,7 +393,7 @@ export class GatewayStore {
         addInternbotMember(turn, candidate.message);
         turn.manuallyAnswered ||= candidate.manuallyAnswered;
         delete turns[candidateKey];
-        if (requestsPersonalZaloStaff(candidate.message.content)) {
+        if (mode === 'chatbot' && requestsPersonalZaloStaff(candidate.message.content)) {
           flush = true;
           break;
         }

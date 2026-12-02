@@ -57,7 +57,7 @@ type personalZaloDirectGrant struct {
 
 // preparePersonalZaloDirectGrant builds a verified 1:1 turn. plan says who
 // answers it: an agent's prompt, flow and tools, or the AI Engine prompt.
-func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, identity personalZaloERPIdentity, flow engine.LangflowConfig, sessionScope string, settings map[string]models.AppSetting, plan agents.Plan) (personalZaloDirectGrant, error) {
+func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, identity personalZaloERPIdentity, flow engine.LangflowConfig, sessionScope string, settings map[string]models.AppSetting, plan agents.Plan, draft bool) (personalZaloDirectGrant, error) {
 	grant := personalZaloDirectGrant{flow: flow, skipStockPick: !plan.Allows("inventory_by_line"),
 		productAdvice: plan.UsesRule(engine.PromptProductAdvice)}
 	if identity.AgentType != "private" && flow.PublicFlowID == "" {
@@ -101,7 +101,11 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		// ERP permissions, which carry no agent.
 		plan.Sign(&permissions)
 		if hasERPGrant {
-			grant.turnID = "personal-zalo-erp:" + uuid.NewString()
+			prefix := "personal-zalo-erp:"
+			if draft {
+				prefix = internbotERPReadPrefix
+			}
+			grant.turnID = prefix + uuid.NewString()
 			permissions.TurnID = grant.turnID
 		}
 		var err error

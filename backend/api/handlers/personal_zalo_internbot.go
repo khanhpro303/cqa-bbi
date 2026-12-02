@@ -116,19 +116,19 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if staff {
 		return http.StatusNoContent
 	}
-	requestedHandover := personalZaloHandoverRequested(req.Text)
-	if req.SupportsTurnCollection &&
-		len(req.InternbotTurnMessages) == 0 && !requestedHandover {
+	// Internbot drafts and collection decisions are customer AI usage.
+	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"}
+	ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
+	if req.SupportsTurnCollection && len(req.InternbotTurnMessages) == 0 {
+		lines := internbotConversationLines(ctx, channel, req)
 		c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
-			"mode": "internbot", "idle_ms": conversationturn.Wait(req.Text, personalZaloTurnContinues(req)).Milliseconds(),
+			"mode": "internbot", "idle_ms": internbotCollectionWait(ctx, req, lines).Milliseconds(),
 			"max_wait_ms": conversationturn.MaxWait.Milliseconds(),
 		}})
 		return http.StatusAccepted
 	}
+	requestedHandover := personalZaloHandoverRequested(req.Text)
 
-	// Internbot drafts are customer turns too: bill their AI calls to them.
-	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"}
-	ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
 	req.ImageContext = personalZaloImageContext(ctx, ai.cfg, req)
 	// With complaint handling on, the draft runs the chatbot's complaint
 	// flow (complaint_record and its guide), simulated: nothing is written
@@ -203,6 +203,14 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		modelHandover, customerReply, action := parsePersonalZaloInternbotHandover(result.reply)
 		handover = simulationErr != nil || result.handover || modelHandover
 		staffAction = action
+		if internbotERPReadBlocked(ctx, result.grant.turnID) {
+			handover = true
+			customerReply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
+			_, staffAction = draftPersonalZaloInternbotHandover(ctx, req, lines, true)
+			if staffAction == "" {
+				staffAction = "Kiểm tra yêu cầu của khách bằng tài khoản được cấp quyền và phản hồi trong cuộc trò chuyện."
+			}
+		}
 		// As the chatbot does after its complaint flow: a complaint the bot
 		// did not record, or a request for a person, is handed over.
 		if complaints && !handover && len(simulated) == 0 &&
@@ -247,7 +255,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		result.grant = personalZaloDirectGrant{}
 	} else {
 		if handover && strings.TrimSpace(result.reply) == "" {
-			reply, action := draftPersonalZaloInternbotHandover(ctx, req, lines)
+			reply, action := draftPersonalZaloInternbotHandover(ctx, req, lines, false)
 			result.reply = reply
 			if staffAction == "" {
 				staffAction = action
@@ -403,11 +411,16 @@ func fillPersonalZaloInternbotDraft(frame string, req personalZaloChatbotRequest
 		sender = req.SenderID
 	}
 	location := time.FixedZone("ICT", 7*60*60)
+	customerMessage := clipPersonalZaloInternbotText(req.Text, 400)
+	if personalZaloTurnHasPhoto(req) {
+		const photo = "[Ảnh đính kèm]"
+		customerMessage = strings.TrimSpace(clipPersonalZaloInternbotText(req.Text, 399-personalZaloUTF16Len(photo)) + " " + photo)
+	}
 	// The reply gets the room the rest of the frame leaves under the Zalo
 	// limit, shared when the frame repeats it.
 	vars := map[string]string{
 		"nhom": source, "khach": sender, "gio": req.SentAt.In(location).Format("15:04"),
-		"tin_nhan": clipPersonalZaloInternbotText(req.Text, 400), "viec_can_lam": staffAction,
+		"tin_nhan": customerMessage, "viec_can_lam": staffAction,
 	}
 	show := map[string]bool{"neu_can_nhan_vien": handover}
 	if simulated == "" {

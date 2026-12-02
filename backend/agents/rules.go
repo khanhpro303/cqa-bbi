@@ -89,6 +89,7 @@ var standalonePrompts = []string{
 	engine.PromptAgentRouter,
 	engine.PromptGroupClassifier,
 	engine.PromptZaloHandoverContext,
+	engine.PromptPZInternbotCollection,
 	engine.PromptPZInternbotHandoverDraft,
 	engine.PromptPZInternbotWork,
 	engine.PromptCasualReply,

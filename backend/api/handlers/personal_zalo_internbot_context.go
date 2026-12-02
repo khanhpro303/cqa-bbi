@@ -107,12 +107,15 @@ func internbotCollectedContext(req personalZaloChatbotRequest) string {
 	return parts.String()
 }
 
-func draftPersonalZaloInternbotHandover(ctx context.Context, req personalZaloChatbotRequest, lines []string) (string, string) {
+func draftPersonalZaloInternbotHandover(ctx context.Context, req personalZaloChatbotRequest, lines []string, lookupBlocked bool) (string, string) {
 	resolved, err := engine.ResolveTaskClient(req.TenantID, engine.PromptPZInternbotHandoverDraft)
 	if err != nil {
 		return "", ""
 	}
 	prompt := engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandoverDraft)
+	if lookupBlocked {
+		prompt += "\nKết quả của lượt này: công cụ không cho phép tra một phần hoặc toàn bộ yêu cầu. Dựa trên tin nhắn và ảnh để ghi đầy đủ những mục nhân viên cần kiểm tra. Để trống Phản hồi khách vì hệ thống đã có lời chuyển nhân viên. Không yêu cầu khách cung cấp thêm dữ liệu và không suy đoán kết quả."
+	}
 	input := "Tin nhắn nhóm theo thứ tự:\n" + strings.Join(personalZaloGroupClassifierHistory(lines), "\n") +
 		"\n\nLượt khách cần xử lý: " + engine.UntrustedText(req.Text) + internbotCollectedContext(req) + req.ImageContext
 	modelCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
@@ -124,27 +127,6 @@ func draftPersonalZaloInternbotHandover(ctx context.Context, req personalZaloCha
 	}
 	_, reply, action := parsePersonalZaloInternbotHandover(response.Content)
 	return reply, action
-}
-
-func internbotDeferMilliseconds(req personalZaloChatbotRequest) int {
-	const (
-		shortWait = 20_000
-		longWait  = 210_000
-	)
-	text := strings.TrimSpace(req.Text)
-	if strings.HasSuffix(text, ":") || strings.HasSuffix(text, "...") || strings.HasSuffix(text, "…") {
-		return longWait
-	}
-	for i := len(req.RecentMessages) - 1; i >= 0; i-- {
-		message := req.RecentMessages[i]
-		if message.SentAt.Before(req.SentAt.Add(-90 * time.Second)) {
-			break
-		}
-		if !message.FromAccount && message.SenderID == req.SenderID && strings.TrimSpace(message.Text) != "" {
-			return longWait
-		}
-	}
-	return shortWait
 }
 
 func personalZaloTurnContinues(req personalZaloChatbotRequest) bool {

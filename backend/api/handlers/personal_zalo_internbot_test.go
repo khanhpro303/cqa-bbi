@@ -23,6 +23,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -37,6 +38,10 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	const gatewaySecret = "test-internbot-deployment-gateway-signing-secret"
 	const base = "/api/internal/chatbot/personal-zalo"
 	const usageModel = "internbot-signed-delivery-fixture"
+	const stockThread = "56000"
+	const stockQuestion = "túi duffal, holldall có sẵn ko ạ"
+	const stockPhoto = "LS2 Duffle 50L và LS2 Holdall 40L"
+	const stockERPToken = "fixture-internbot-public-erp"
 	t.Setenv("JWT_SECRET", gatewaySecret)
 	t.Setenv("ENCRYPTION_KEY", key)
 	t.Setenv("DB_PASSWORD", "fixture")
@@ -106,8 +111,22 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		}
 		system, input := requestBody.Messages[0].Content, requestBody.Messages[1].Content
 		writeModel := func(content string) { _, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, content) }
+		if strings.Contains(system, "Chỉ trả đúng một từ WAIT hoặc READY") {
+			if strings.Contains(input, stockQuestion) && !strings.Contains(input, stockPhoto) {
+				writeModel("WAIT")
+			} else {
+				writeModel("READY")
+			}
+			return
+		}
 		if strings.Contains(system, "Chỉ xuất ba dòng trên") {
 			reply := "Phản hồi dự phòng cho kiểm thử định dạng cũ."
+			if strings.Contains(input, stockQuestion) {
+				if !strings.Contains(input, stockPhoto) || !strings.Contains(system, "công cụ không cho phép tra") {
+					t.Error("blocked lookup handoff lost the image evidence or trusted denial")
+				}
+				reply = engine.HumanReviewMarker + "\nPhản hồi khách: Anh/chị gửi lại tên mẫu giúp em.\nViệc cần làm: Kiểm tra tồn " + stockPhoto + "."
+			}
 			if strings.Contains(input, "Spx ý em") {
 				if !strings.Contains(input, "Nhân viên Mia: "+shopWait) || !strings.Contains(input, "Nhân viên Mia: "+shopQuestion) || !strings.Contains(input, "64,55,51") {
 					t.Errorf("S062 handoff did not see the packaging and staff's later reply: %q", input)
@@ -184,6 +203,18 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				t.Error("supervisor membership query must be scoped to the channel and account")
 			}
 			*row = models.PersonalZaloInternbotRoster{ChannelID: channel.ID, AccountExternalID: channel.ExternalID, CapturedAt: now, Groups: roster}
+		case *[]models.CRMGroup:
+			if slices.Contains(q.Statement.Vars, any(stockThread)) {
+				*row = []models.CRMGroup{{ID: "stock-fixture-group", CustomerCode: "S056"}}
+			}
+		case *models.CRMGroup:
+			*row = models.CRMGroup{ID: "stock-fixture-group", CustomerCode: "S056"}
+		case *[]models.ERPEndpoint:
+			*row = []models.ERPEndpoint{{Resource: "orders", IsEnabled: true, ScopeType: "own"}}
+		case *models.AppSetting:
+			if slices.Contains(q.Statement.Vars, any("ai_agent_erp_token_public")) {
+				*row = models.AppSetting{ValuePlain: stockERPToken}
+			}
 		case *[]models.AppSetting:
 			*row = []models.AppSetting{
 				{SettingKey: "chatbot_active", ValuePlain: "true"},
@@ -193,6 +224,8 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				{SettingKey: "ai_provider", ValuePlain: "openrouter"},
 				{SettingKey: "ai_base_url", ValuePlain: classifier.URL},
 				{SettingKey: "ai_api_key_openrouter", ValuePlain: "fixture"},
+				{SettingKey: "erp_integration_active", ValuePlain: "true"},
+				{SettingKey: "ai_agent_erp_token_public", ValuePlain: stockERPToken},
 			}
 		case *models.ZaloWhitelist:
 			if !staff && !slices.Contains(q.Statement.Vars, any(shopStaffID)) {
@@ -210,6 +243,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	var flowCalls atomic.Int32
 	var flowInput atomic.Value
 	var flowPrompt atomic.Value
+	mcp := ERPMCPHandler()
 	flow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = fmt.Fprint(w, `{"data":{"nodes":[{"id":"Agent-fixture","data":{"node":{"template":{"system_prompt":{}}}}}]}}`)
@@ -233,16 +267,33 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		agent, _ := requestBody.Tweaks["Agent-fixture"].(map[string]any)
 		prompt, _ := agent["system_prompt"].(string)
 		flowPrompt.Store(prompt)
-		if !strings.Contains(prompt, "Hướng dẫn tiếng Việt của tenant") || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") ||
+		if !strings.Contains(prompt, "Hướng dẫn tiếng Việt của tenant") ||
 			!strings.Contains(prompt, "Nếu xác định được đầu việc, thêm một dòng ngắn") {
-			t.Error("draft prompt omitted tenant instructions, guest restrictions, or the handover rule")
+			t.Error("draft prompt omitted tenant instructions or the handover rule")
 		}
 		token := r.Header.Get("X-LANGFLOW-GLOBAL-VAR-CQA_ERP_AGENT_TOKEN")
-		if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" || r.Header.Get("X-LANGFLOW-GLOBAL-VAR-ERP_PERMISSION_TOKEN") != "" {
+		permission := r.Header.Get("X-LANGFLOW-GLOBAL-VAR-ERP_PERMISSION_TOKEN")
+		if requestBody.Input != stockQuestion && (resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" || permission != "" ||
+			!strings.Contains(prompt, "Khách trong phiên này chưa xác thực")) {
 			t.Error("unverified customer did not get a knowledge-only credential")
 		}
 		reply := "Đây là phản hồi thử."
 		switch requestBody.Input {
+		case stockQuestion:
+			if !strings.Contains(prompt, stockPhoto) {
+				t.Error("the single collected stock turn did not receive the photo evidence")
+			}
+			call := httptest.NewRequest(http.MethodPost, "/mcp/erp/"+channel.TenantID, strings.NewReader(
+				`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_products","arguments":{"search":"LS2 Duffle 50L"}}}`))
+			call.Header.Set("Content-Type", "application/json")
+			call.Header.Set("X-Agent-Token", token)
+			call.Header.Set("X-Permission-Token", permission)
+			response := httptest.NewRecorder()
+			mcp.ServeHTTP(response, call)
+			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "forbidden_scope") {
+				t.Errorf("expected a real ERP scope refusal, got %d %s", response.Code, response.Body)
+			}
+			reply = "Quyền tra cứu bị từ chối. Anh/chị gửi mã sản phẩm giúp em ạ."
 		case "@Bbi Hậu chị ơi cho em xin mã vận đơn với ạ":
 			reply = "**" + engine.HumanReviewMarker + "**\nKiểm tra và gửi mã vận đơn cho khách."
 		case "Chị kiểm tra đơn giúp em, cho em xin mã vận đơn với ạ":
@@ -526,6 +577,57 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		request.TurnCollectionMode = ""
 		checkDelivery(request, delivery, "777", personalZaloIdentityDigest(delivery.Text), http.StatusOK)
 	})
+	t.Run("semantic collection and a blocked ERP lookup in the combined text and photo", func(t *testing.T) {
+		mode.ActivatedAt = now.Add(-20 * time.Minute)
+		first := group
+		first.ThreadID, first.SenderID, first.MessageID = stockThread, "56001", "56010"
+		first.Text, first.SentAt, first.SupportsTurnCollection = stockQuestion, now.Add(-time.Minute), true
+		checkWait := func(req personalZaloChatbotRequest, wait time.Duration) {
+			t.Helper()
+			res := post("", req, "", http.StatusAccepted)
+			var body struct {
+				Defer struct {
+					Mode string `json:"mode"`
+					Idle int64  `json:"idle_ms"`
+				} `json:"conversation_defer"`
+			}
+			if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil || body.Defer.Mode != "internbot" || body.Defer.Idle != wait.Milliseconds() {
+				t.Fatalf("wanted an Internbot wait of %v, got %s", wait, res.Body)
+			}
+		}
+		checkWait(first, conversationturn.ContinuationWait)
+		inContext := first
+		inContext.RecentMessages = []personalZaloRecentMessage{{
+			MessageID: "56009", SenderID: channel.ExternalID, FromAccount: true, Text: stockPhoto, SentAt: first.SentAt.Add(-time.Second),
+		}}
+		checkWait(inContext, conversationturn.ShortWait)
+		if redisAddr == "" {
+			t.Skip("TEST_REDIS_ADDR not set for the ERP handoff")
+		}
+		stubPersonalPhotoReader(t, stockPhoto, nil)
+		combined := first
+		combined.SchemaVersion, combined.TurnCollectionMode = personalZaloInternbotProtocol, "internbot"
+		combined.MessageID, combined.Text, combined.SentAt = "56011", "", now
+		combined.ImageAttachments = []personalZaloPhoto{{URL: testPersonalPhotoURL}}
+		combined.TurnMessages = []personalZaloRecentMessage{
+			{MessageID: first.MessageID, SenderID: first.SenderID, Text: first.Text, SentAt: first.SentAt},
+			{MessageID: combined.MessageID, SenderID: combined.SenderID, SentAt: combined.SentAt},
+		}
+		before := flowCalls.Load()
+		delivery := decode(post("", combined, "", http.StatusOK))
+		if flowCalls.Load() != before+1 {
+			t.Fatal("the text and image must reach the draft flow as one turn")
+		}
+		handover := engine.TaskPromptText(channel.TenantID, engine.PromptPZInternbotHandover)
+		for _, want := range []string{stockQuestion + " [Ảnh đính kèm]", "Cần nhân viên xử lý", handover, "Kiểm tra tồn " + stockPhoto} {
+			if !strings.Contains(delivery.Text, want) {
+				t.Errorf("draft missing %q: %s", want, delivery.Text)
+			}
+		}
+		if strings.Contains(delivery.Text, "gửi mã sản phẩm") || strings.Contains(delivery.Text, "gửi lại tên mẫu") || strings.Contains(delivery.Text, "Quyền tra cứu") {
+			t.Fatalf("raw model output escaped the handoff after permission denial: %s", delivery.Text)
+		}
+	})
 	t.Run("S062–LS22 replay", func(t *testing.T) {
 		if redisAddr == "" {
 			t.Skip("TEST_REDIS_ADDR not set")
@@ -541,7 +643,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		calls := classifierCalls.Load()
 		post("", start, "", http.StatusAccepted)
 		if calls != classifierCalls.Load() {
-			t.Fatal("collection negotiation must not ask the model")
+			t.Fatal("collection negotiation must not run the draft classifier")
 		}
 		member := func(id, sender, name, message string, seconds int) personalZaloRecentMessage {
 			return personalZaloRecentMessage{MessageID: id, SenderID: sender, SenderName: name,
@@ -614,10 +716,15 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		other.SchemaVersion, other.MessageID, other.SentAt = "personal-zalo-chatbot-v2", "116", now
 		other.Text = "Cho em gặp nhân viên để kiểm tra tiền cọc của đơn khác ạ"
 		other.TurnMessages, other.RecentMessages, other.TurnCollectionMode = nil, nil, ""
+		post("", other, "", http.StatusAccepted)
+		other.SchemaVersion, other.TurnCollectionMode = personalZaloInternbotProtocol, "internbot"
+		other.TurnMessages = []personalZaloRecentMessage{{
+			MessageID: other.MessageID, SenderID: other.SenderID, Text: other.Text, SentAt: other.SentAt,
+		}}
 		otherDraft := decode(post("", other, "", http.StatusOK))
 		state, err = readInternbotWork(ctx, db.RedisClient, workKey)
 		if err != nil || len(state.Items) != 2 || !strings.Contains(otherDraft.Text, "tiền cọc của đơn khác") || strings.Contains(otherDraft.Text, ref) {
-			t.Fatalf("an unrelated explicit handoff must run immediately and open separate work: %q, %+v, %v", otherDraft.Text, state, err)
+			t.Fatalf("an unrelated explicit handoff must open separate work after collection: %q, %+v, %v", otherDraft.Text, state, err)
 		}
 	})
 }

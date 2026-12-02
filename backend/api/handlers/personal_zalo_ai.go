@@ -227,7 +227,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 				return personalZaloAIResult{handover: true}, nil
 			}
 		}
-		grant, err := preparePersonalZaloDirectGrant(ctx, ai.cfg, req, options.identity, flow, options.scope, settings, plan)
+		grant, err := preparePersonalZaloDirectGrant(ctx, ai.cfg, req, options.identity, flow, options.scope, settings, plan, options.draft)
 		if err == nil && options.complaint {
 			// An Internbot draft simulates the complaint write.
 			grant.simulate = options.draft
