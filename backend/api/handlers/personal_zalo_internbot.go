@@ -139,13 +139,13 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	// Mark the collected customer turn even when it needs no draft.
 	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
 	lines := internbotConversationLines(ctx, channel, req)
-	items, savedWork, err := internbotTurnWork(ctx, req)
+	items, savedWork, previousWork, err := internbotTurnWork(ctx, req)
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}
 	var decision internbotWorkDecision
 	if savedWork == nil {
-		decision = decideInternbotWork(ctx, req, lines, items)
+		decision = decideInternbotWork(ctx, req, lines, items, previousWork)
 	}
 	linked := decision.Ref != "" || (savedWork != nil && (savedWork.Skip || savedWork.Notice.Update))
 	workContext := formatInternbotWorkContext(items, req.SenderID)

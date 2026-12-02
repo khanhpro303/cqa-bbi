@@ -32,6 +32,7 @@ type internbotWorkItem struct {
 
 type internbotWorkReceipt struct {
 	Turn   string              `json:"turn"`
+	Ref    string              `json:"ref,omitempty"`
 	Notice internbotWorkNotice `json:"notice"`
 	Skip   bool                `json:"skip"`
 }
@@ -104,18 +105,18 @@ func readInternbotWork(ctx context.Context, reader redis.Cmdable, key string) (i
 	return state, err
 }
 
-func internbotTurnWork(ctx context.Context, req personalZaloChatbotRequest) ([]internbotWorkItem, *internbotWorkReceipt, error) {
+func internbotTurnWork(ctx context.Context, req personalZaloChatbotRequest) ([]internbotWorkItem, *internbotWorkReceipt, string, error) {
 	if !internbotTracksWork(req) {
-		return nil, nil, nil
+		return nil, nil, "", nil
 	}
 	readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	key := internbotWorkKey(req)
 	state, err := readInternbotWork(readCtx, db.RedisClient, key)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
-	return state.active(time.Now()), state.receipt(internbotWorkTurn(req, key)), nil
+	return state.active(time.Now()), state.receipt(internbotWorkTurn(req, key)), state.previousWork(req, key), nil
 }
 
 func (state internbotWorkState) receipt(turn string) *internbotWorkReceipt {
@@ -125,6 +126,42 @@ func (state internbotWorkState) receipt(turn string) *internbotWorkReceipt {
 		}
 	}
 	return nil
+}
+
+// Only the immediately preceding message by the same sender can break a
+// tie. A later unrelated message with no receipt must not inherit work.
+func (state internbotWorkState) previousWork(req personalZaloChatbotRequest, key string) string {
+	before := req.SentAt
+	if len(req.InternbotTurnMessages) > 0 {
+		before = req.InternbotTurnMessages[0].SentAt
+	}
+	var previous personalZaloRecentMessage
+	for _, message := range req.RecentMessages {
+		if message.SenderID == req.SenderID && !message.FromAccount && message.MessageID != "" &&
+			message.SentAt.Before(before) && message.SentAt.After(previous.SentAt) {
+			previous = message
+		}
+	}
+	if previous.MessageID == "" {
+		return ""
+	}
+	req.MessageID = previous.MessageID
+	receipt := state.receipt(internbotWorkTurn(req, key))
+	if receipt == nil || receipt.Ref != "" {
+		if receipt != nil {
+			return receipt.Ref
+		}
+		return ""
+	}
+	// Earlier receipts stored the reference in the notice only.
+	for _, prefix := range []string{"Việc #", "Cập nhật việc #"} {
+		if note, ok := strings.CutPrefix(receipt.Notice.Text, prefix); ok {
+			if ref, _, ok := strings.Cut(note, " — "); ok {
+				return ref
+			}
+		}
+	}
+	return ""
 }
 
 func (state internbotWorkState) active(now time.Time) []internbotWorkItem {
@@ -156,13 +193,13 @@ func formatInternbotWorkContext(items []internbotWorkItem, sender string) string
 	return context.String()
 }
 
-func decideInternbotWork(ctx context.Context, req personalZaloChatbotRequest, lines []string, items []internbotWorkItem) internbotWorkDecision {
+func decideInternbotWork(ctx context.Context, req personalZaloChatbotRequest, lines []string, items []internbotWorkItem, previousWork string) internbotWorkDecision {
 	if len(items) == 0 {
 		return internbotWorkDecision{}
 	}
 	history := strings.Join(lines, "\n") + "\nNgười nhắn lượt hiện tại: " + personalZaloCurrentSpeaker(req, false) +
 		internbotCollectedContext(req) + req.ImageContext
-	decision := engine.AssessConversationWork(ctx, req.TenantID, engine.PromptPZInternbotWork, req.Text, history, internbotWorkCandidates(items), req.SenderID)
+	decision := engine.AssessConversationWork(ctx, req.TenantID, engine.PromptPZInternbotWork, req.Text, history, internbotWorkCandidates(items), req.SenderID, previousWork)
 	decision.Brief = internbotWorkText(decision.Brief, 550)
 	decision.CustomerReply = internbotWorkText(customercases.StripRefs(decision.CustomerReply), 500)
 	return decision
@@ -205,6 +242,7 @@ func internbotRecordWorkItem(ctx context.Context, req personalZaloChatbotRequest
 		now := time.Now()
 		items := state.active(now)
 		if decision.Ref != "" {
+			decision.PreviousWork = state.previousWork(req, key)
 			match := engine.ValidateConversationWorkMatch(decision, req.Text, internbotWorkCandidates(items), req.SenderID)
 			if match.Ref == "" || match.PriorBrief != decision.PriorBrief {
 				// Another turn changed the context since classification. Retry the turn with fresh evidence.
@@ -258,6 +296,7 @@ func applyInternbotWorkDecision(items []internbotWorkItem, req personalZaloChatb
 		if item.Ref != decision.Ref {
 			continue
 		}
+		receipt.Ref = item.Ref
 		if (decision.Brief == "" || decision.Brief == item.Brief) && decision.CustomerReply == "" {
 			receipt.Skip = true
 			return items, receipt
@@ -291,6 +330,7 @@ func applyInternbotWorkDecision(items []internbotWorkItem, req personalZaloChatb
 	if len(items) > internbotWorkLimit {
 		items = items[len(items)-internbotWorkLimit:]
 	}
+	receipt.Ref = item.Ref
 	receipt.Notice = internbotWorkNotice{Text: "Việc #" + item.Ref + " — " + noticeBrief}
 	return items, receipt
 }

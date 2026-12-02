@@ -155,6 +155,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				if !strings.Contains(candidates, packingAction) || !strings.Contains(input, "người nhắn lượt này đã tham gia việc") {
 					t.Errorf("work matcher did not see the recorded action and participant: %q", input)
 				}
+				if _, focus, ok := strings.Cut(input, "Đầu việc gắn với tin trước ngay của người nhắn này (đã được hệ thống đối chiếu): "); ok {
+					ref, _, _ = strings.Cut(focus, "\n")
+				}
 				decision = internbotWorkDecision{Ref: ref, Evidence: packingAction, ContextOnly: true, CurrentEvidence: "Gấp lắm",
 					Brief: packingUpdate, CustomerReply: packingReply}
 				if strings.Contains(current, "Soạn sớm giúp c với") {
@@ -800,7 +803,18 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				t.Fatalf("first handoff must persist the drafted staff action: %q, %+v, %v", first.Text, state.Items, err)
 			}
 			// Simulate the gap while keeping incoming events within the gateway replay limit.
-			state.Items[0].LastAt = now.Add(-36 * time.Minute)
+			packingAt := now.Add(-36 * time.Minute)
+			state.Items[0].LastAt = packingAt
+			ref := state.Items[0].Ref
+			const stockRef = "f493bb59d0dd"
+			const stockBrief = "Kiểm tra tồn áo và quần Apollo XL và XXL."
+			stockAt := packingAt.Add(-11 * time.Minute)
+			if threadType == personalZaloThreadGroup {
+				stock := internbotWorkItem{Ref: stockRef, Brief: stockBrief, Senders: []string{start.SenderID}, LastAt: stockAt}
+				state.Items = append([]internbotWorkItem{stock}, state.Items...)
+				// A receipt saved by the previous deployed version has only a notice.
+				state.Receipts[0].Ref = ""
+			}
 			data, err := json.Marshal(state)
 			if err != nil {
 				t.Fatal(err)
@@ -808,11 +822,18 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			if err := db.RedisClient.Set(ctx, key, data, internbotWorkLifetime).Err(); err != nil {
 				t.Fatal(err)
 			}
-			ref := state.Items[0].Ref
 			beforeClassifier, beforeFlow, beforeMatcher := classifierCalls.Load(), flowCalls.Load(), workModelCalls.Load()
-			// No recent chat is needed when the handoff already records the work and participant.
 			follow := asTurn(start, "302", "Gấp lắm", now.Add(-time.Minute))
-			follow.RecentMessages = nil
+			wantItems := 1
+			if threadType == personalZaloThreadGroup {
+				wantItems = 2
+				packingMessage := start.TurnMessages[0]
+				packingMessage.SentAt = packingAt
+				follow.RecentMessages = []personalZaloRecentMessage{
+					{MessageID: "300", SenderID: start.SenderID, SentAt: stockAt, Text: stockBrief},
+					packingMessage,
+				}
+			}
 			update := decode(post("", follow, "", http.StatusOK))
 			if !strings.Contains(update.Text, "Cập nhật việc #"+ref) || !strings.Contains(update.Text, packingUpdate) || !strings.Contains(update.Text, packingReply) {
 				t.Fatalf("follow-up should refer to the same work and produce a grounded proposal: %q", update.Text)
@@ -821,10 +842,17 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				t.Fatalf("retries must reuse the saved work decision: %q", retry.Text)
 			}
 			repeated := asTurn(follow, "303", "Soạn sớm giúp c với", now)
+			if threadType == personalZaloThreadGroup {
+				repeated.RecentMessages = append(repeated.RecentMessages, follow.TurnMessages[0])
+			}
 			post("", repeated, "", http.StatusNoContent)
 			state, err = readInternbotWork(ctx, db.RedisClient, key)
-			if err != nil || len(state.Items) != 1 || state.Items[0].Ref != ref || state.Items[0].Brief != packingUpdate || len(state.Receipts) != 3 {
-				t.Fatalf("reminders must keep one item and a receipt per turn: %+v, %v", state, err)
+			if err != nil || len(state.Items) != wantItems || state.Items[wantItems-1].Ref != ref ||
+				state.Items[wantItems-1].Brief != packingUpdate || len(state.Receipts) != 3 {
+				t.Fatalf("reminders must update only the packing item and record one receipt per turn: %+v, %v", state, err)
+			}
+			if wantItems == 2 && (state.Items[0].Ref != stockRef || state.Items[0].Brief != stockBrief) {
+				t.Fatalf("the separate stock check changed: %+v", state.Items[0])
 			}
 			if classifierCalls.Load() != beforeClassifier || flowCalls.Load() != beforeFlow {
 				t.Fatal("matched work reminders cannot enter the group classifier or the generic reply and tool flow")
@@ -839,6 +867,8 @@ func TestInternbotWorkDecisionRequiresEvidenceFromSelectedWork(t *testing.T) {
 	item := internbotWorkItem{Ref: "payment", Senders: []string{"customer-a"}, Brief: brief}
 	other := internbotWorkItem{Ref: "shipping", Senders: []string{"customer-a"}, Brief: "Bên giao hàng đang xác nhận lịch lấy hàng."}
 	contextual := internbotWorkDecision{Ref: item.Ref, Evidence: brief, CurrentEvidence: current, ContextOnly: true}
+	bound, conflicting := contextual, contextual
+	bound.PreviousWork, conflicting.PreviousWork = item.Ref, other.Ref
 	for _, tc := range []struct {
 		name, sender, current string
 		items                 []internbotWorkItem
@@ -847,6 +877,8 @@ func TestInternbotWorkDecisionRequiresEvidenceFromSelectedWork(t *testing.T) {
 	}{
 		{"contextual progress request", "customer-a", current, []internbotWorkItem{item}, contextual, item.Ref},
 		{"same sender has multiple pending items", "customer-a", current, []internbotWorkItem{item, other}, contextual, ""},
+		{"preceding message binds one of several items", "customer-a", current, []internbotWorkItem{item, other}, bound, item.Ref},
+		{"model selection conflicts with preceding message", "customer-a", current, []internbotWorkItem{item, other}, conflicting, ""},
 		{"different sender needs specific evidence", "customer-b", current, []internbotWorkItem{item}, contextual, ""},
 		{"new request cannot use earlier current evidence", "customer-a", "Cho em hỏi giá mẫu mới", []internbotWorkItem{item}, contextual, ""},
 		{"model chose the wrong stored item", "customer-a", current, []internbotWorkItem{other}, contextual, ""},
