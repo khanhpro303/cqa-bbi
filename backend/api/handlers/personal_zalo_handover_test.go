@@ -66,6 +66,18 @@ func TestSendPersonalZaloPreparedHandoverKeepsDuplicateQuiet(t *testing.T) {
 	}
 }
 
+func TestPersonalZaloPreparedHandoverCanReplyWithoutAnotherAlert(t *testing.T) {
+	req := personalZaloChatbotRequest{Text: "Bên mình kiểm tra tới đâu rồi ạ?"}
+	work := engine.ZaloHandoverWork{Matched: true, Confirmed: true, CustomerReply: "Dạ, em ghi nhận chị đang chờ kho xác nhận ạ."}
+	if reply := sendPersonalZaloPreparedHandover(t.Context(), nil, models.Channel{}, req, work); reply != work.CustomerReply {
+		t.Fatalf("reply without another staff alert = %q", reply)
+	}
+	work.NeedsAlert, work.CustomerReply = true, ""
+	if reply := sendPersonalZaloPreparedHandover(t.Context(), nil, models.Channel{Metadata: "{}"}, req, work); reply != "" {
+		t.Fatalf("staff-only update produced a customer reply: %q", reply)
+	}
+}
+
 func TestPersonalZaloMayMatchExistingWorkForQuietAssistantGroupTurn(t *testing.T) {
 	originalRedis := db.RedisClient
 	db.RedisClient = nil
@@ -73,13 +85,11 @@ func TestPersonalZaloMayMatchExistingWorkForQuietAssistantGroupTurn(t *testing.T
 
 	req := personalZaloChatbotRequest{ThreadType: personalZaloThreadGroup, ThreadID: "100", SenderID: "200", Text: "Và 1 đôi Snow Man 2XL lỗi trả hãng ạ"}
 	session := personalZaloSessionConfig{GroupAssistantMode: true}
-	if !personalZaloMayMatchExistingWork(t.Context(), session, req, personalZaloTurn{}, personalZaloGroupTurn{},
-		false, false, false, false, false) {
+	if !personalZaloMayMatchExistingWork(t.Context(), session, req, false, false, false) {
 		t.Fatal("an approved assistant group must try linking a substantive quiet follow-up")
 	}
 	session.GroupAssistantMode = false
-	if personalZaloMayMatchExistingWork(t.Context(), session, req, personalZaloTurn{}, personalZaloGroupTurn{},
-		false, false, false, false, false) {
+	if personalZaloMayMatchExistingWork(t.Context(), session, req, false, false, false) {
 		t.Fatal("an unaddressed group without assistant mode must stay quiet without matching work")
 	}
 }
@@ -89,6 +99,7 @@ func TestPersonalZaloPreparedHandoverFailureIsContextualButComplaintKeepsSentine
 	req := personalZaloChatbotRequest{Text: "Kích thước 64,55,51 ạ"}
 	work := engine.ZaloHandoverWork{
 		Context: engine.ZaloHandoverContext{Topic: "kích thước kiện hàng"}, Matched: true, NeedsAlert: true,
+		CustomerReply: "Dạ em ghi nhận kích thước kiện hàng ạ.",
 	}
 	reply := sendPersonalZaloPreparedHandover(t.Context(), nil, channel, req, work)
 	if !strings.Contains(reply, "chưa xác nhận chuyển được yêu cầu về kích thước kiện hàng") {

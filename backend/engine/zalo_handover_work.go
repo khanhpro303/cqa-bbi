@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -30,15 +29,16 @@ type ZaloHandoverScope struct {
 }
 
 type ZaloHandoverWork struct {
-	Context    ZaloHandoverContext `json:"context"`
-	Ref        string              `json:"ref,omitempty"`
-	Brief      string              `json:"brief,omitempty"`
-	Route      string              `json:"route,omitempty"`
-	Matched    bool                `json:"matched,omitempty"`
-	NeedsAlert bool                `json:"needs_alert,omitempty"`
-	Confirmed  bool                `json:"confirmed,omitempty"`
-	Revision   int                 `json:"revision,omitempty"`
-	key        string
+	Context       ZaloHandoverContext `json:"context"`
+	Ref           string              `json:"ref,omitempty"`
+	Brief         string              `json:"brief,omitempty"`
+	Route         string              `json:"route,omitempty"`
+	Matched       bool                `json:"matched,omitempty"`
+	NeedsAlert    bool                `json:"needs_alert,omitempty"`
+	Confirmed     bool                `json:"confirmed,omitempty"`
+	Revision      int                 `json:"revision,omitempty"`
+	CustomerReply string              `json:"customer_reply,omitempty"`
+	key           string
 }
 
 type zaloWorkItem struct {
@@ -93,12 +93,12 @@ func PrepareZaloHandoverWork(ctx context.Context, scope ZaloHandoverScope, text,
 		if len(state.Items) == 0 && !open {
 			return base
 		}
-		assessment := runZaloHandoverAssessment(ctx, scope.TenantID, text, history, state.candidates(scope.SenderID))
+		assessment := runZaloHandoverAssessment(ctx, scope.TenantID, text, history, formatConversationWork(state.candidates(), scope.SenderID))
 		if action := zaloHandoverPhrase(staffAction, 240); action != "" {
 			assessment.StaffAction = action
 		}
 		base.Context = assessment.ZaloHandoverContext
-		work := state.apply(scope, text, history, turn, now, assessment, base)
+		work := state.apply(scope, text, turn, now, assessment, base)
 		if work.Ref == "" {
 			return work
 		}
@@ -186,6 +186,9 @@ func (state zaloWorkState) prior(turn string) (ZaloHandoverWork, bool) {
 			if item.Ref == work.Ref && (item.Delivered >= work.Revision || item.Revision > work.Revision) {
 				work.NeedsAlert = false
 				work.Confirmed = item.Delivered >= work.Revision
+				if item.Revision > work.Revision {
+					work.CustomerReply = ""
+				}
 			}
 		}
 		return work, true
@@ -193,29 +196,24 @@ func (state zaloWorkState) prior(turn string) (ZaloHandoverWork, bool) {
 	return ZaloHandoverWork{}, false
 }
 
-func (state zaloWorkState) candidates(sender string) string {
-	var out strings.Builder
+func (state zaloWorkState) candidates() []ConversationWorkItem {
+	items := make([]ConversationWorkItem, 0, len(state.Items))
 	for _, item := range state.Items {
-		role := "người gửi mới"
-		for _, participant := range item.Senders {
-			if participant == sender {
-				role = "người gửi đã tham gia"
-				break
-			}
-		}
-		fmt.Fprintf(&out, "- %s (%s): %s\n", item.Ref, role, item.Brief)
+		items = append(items, ConversationWorkItem{Ref: item.Ref, Brief: item.Brief, Senders: item.Senders})
 	}
-	return out.String()
+	return items
 }
 
-func (state *zaloWorkState) apply(scope ZaloHandoverScope, text, history, turn string, now time.Time, assessment zaloHandoverAssessment, work ZaloHandoverWork) ZaloHandoverWork {
+func (state *zaloWorkState) apply(scope ZaloHandoverScope, text, turn string, now time.Time, assessment zaloHandoverAssessment, work ZaloHandoverWork) ZaloHandoverWork {
+	match := ValidateConversationWorkMatch(assessment.ConversationWorkMatch, text, state.candidates(), scope.SenderID)
 	for i, item := range state.Items {
-		if item.Ref != assessment.WorkRef || !assessment.hasLinkEvidence(text, history, item.Brief) {
+		if item.Ref != match.Ref {
 			continue
 		}
 		work.Matched = true
-		if assessment.Brief != "" && assessment.Brief != item.Brief {
-			item.Brief, item.At = assessment.Brief, now
+		work.CustomerReply = match.CustomerReply
+		if match.Brief != "" && match.Brief != item.Brief {
+			item.Brief, item.At = match.Brief, now
 			item.Revision++
 			if len(item.Senders) < zaloWorkLimit && !slices.Contains(item.Senders, scope.SenderID) {
 				item.Senders = append(item.Senders, scope.SenderID)
@@ -238,20 +236,6 @@ func (state *zaloWorkState) apply(scope ZaloHandoverScope, text, history, turn s
 		state.Items = state.Items[len(state.Items)-zaloWorkLimit:]
 	}
 	return state.record(turn, item, work)
-}
-
-func (a zaloHandoverAssessment) hasLinkEvidence(text, history, prior string) bool {
-	if utf8.RuneCountInString(a.Evidence) < 8 {
-		return false
-	}
-	current := zaloHandoverPhrase(text, 1500)
-	previous := zaloHandoverPhrase(history, 3000) + " " + prior
-	linkedQuote := strings.Contains(previous, a.Evidence)
-	if linkedQuote && strings.Contains(current, a.Evidence) {
-		return true
-	}
-	return utf8.RuneCountInString(a.CurrentEvidence) >= 3 && strings.Contains(current, a.CurrentEvidence) &&
-		linkedQuote
 }
 
 func (state *zaloWorkState) record(turn string, item zaloWorkItem, work ZaloHandoverWork) ZaloHandoverWork {
@@ -323,6 +307,9 @@ func (w ZaloHandoverWork) Complete(ctx context.Context, confirmed bool) {
 }
 
 func (w ZaloHandoverWork) Reply(confirmed bool, fallback string) string {
+	if w.Matched && w.CustomerReply != "" && (confirmed || !w.NeedsAlert) {
+		return w.CustomerReply
+	}
 	if w.Context.Topic == "" {
 		return fallback
 	}

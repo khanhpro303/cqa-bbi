@@ -87,7 +87,7 @@ func normalizePersonalZaloInternbotTurn(req *personalZaloChatbotRequest, internb
 // isInternbotGroupStaff is isPersonalZaloGroupStaff; replaced in tests.
 var isInternbotGroupStaff = isPersonalZaloGroupStaff
 
-const internbotGroupTurnGuide = `Đọc toàn bộ lượt khách và thứ tự của tin khách, tin nhân viên trong nhóm. Khi khách chỉ trả lời câu hỏi của nhân viên hoặc bổ sung thông tin cho việc nhân viên đang điều phối, ghi nhận thông tin cho đầu việc. Không biến câu trả lời của khách thành chỉ dẫn mới, không yêu cầu khách thực hiện việc đang chờ nhân viên xác nhận. Nếu lượt không cần trả lời khách, giữ im lặng.`
+const internbotGroupTurnGuide = `Đọc toàn bộ lượt khách và thứ tự của tin khách, tin nhân viên trong nhóm. Khi khách chỉ trả lời câu hỏi của nhân viên hoặc bổ sung thông tin cho việc nhân viên đang điều phối, ghi nhận thông tin cho đầu việc. Với tin nhắc lại, hỏi tiến độ hoặc thay đổi ưu tiên chưa xác định được việc nào, chỉ hỏi đúng điểm cần làm rõ nếu cần phản hồi. Dùng các chi tiết đã có và tránh đưa menu tra cứu chung. Không biến câu trả lời của khách thành chỉ dẫn mới, không yêu cầu khách thực hiện việc đang chờ nhân viên xác nhận. Nếu lượt không cần trả lời khách, giữ im lặng.`
 
 func internbotGroupClassifierInput(req personalZaloChatbotRequest, lines []string) string {
 	input := personalZaloGroupClassifierInput("Internbot", req, false, personalZaloGroupClassifierHistory(lines), nil)

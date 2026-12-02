@@ -261,13 +261,45 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			AgentType: usageAgentType, AgentKey: agentPlan.AgentKey()}
 		ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
 		addressed := req.ThreadType == personalZaloThreadUser || personalZaloGroupMessageAddressed(req, sessionConfig)
+		groupStaff, groupStaffKnown := false, true
+		if req.ThreadType == personalZaloThreadGroup {
+			groupStaff, err = isPersonalZaloGroupStaff(ctx, channel, req.SenderID)
+			if err != nil {
+				groupStaffKnown = false
+				log.Printf("[personal-zalo] could not check staff before matching work for channel %s: %v", channel.ID, err)
+			}
+		}
+		var existingWork engine.ZaloHandoverWork
+		workChecked := false
+		matchExistingWork := func() bool {
+			if workChecked {
+				return existingWork.Matched
+			}
+			workChecked = true
+			if groupStaffKnown && personalZaloMayMatchExistingWork(ctx, sessionConfig, req, guest, groupStaff, addressed) {
+				existingWork = preparePersonalZaloExistingHandover(ctx, channel, req)
+			}
+			return existingWork.Matched
+		}
+		// Direct chats and explicitly addressed group turns can be matched
+		// before any group classifier or general reply generation runs.
+		if addressed {
+			matchExistingWork()
+		}
 		var inferredComplaint bool
 		groupTurn := preparePersonalZaloGroupTurn(ctx, channel, sessionConfig, req, addressed, func(ctx context.Context, tenantID, input string) bool {
+			if matchExistingWork() {
+				return true
+			}
 			req.ImageContext = personalZaloImageContext(ctx, cfg, req)
 			reply, handover := workers.PersonalZaloGroupNeedsReply(ctx, tenantID, input+req.ImageContext)
 			inferredComplaint = handover
 			return reply
 		})
+		if existingWork.Matched && !existingWork.NeedsAlert && existingWork.CustomerReply == "" {
+			c.Status(http.StatusNoContent)
+			return
+		}
 		staffGroupComplaint := groupTurn.Staff && addressed
 		complaintEligible := customercases.EnabledFor(channel.Metadata) && (!groupTurn.Staff || staffGroupComplaint) && req.Text != ""
 		canRouteGuest := !guest || agentPlan.KeepGuestCandidates(complaintEligible)
@@ -276,7 +308,7 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 		}
 		canRouteComplaint := complaintEligible && (agentPlan.Allows(agents.ToolComplaintRecord) || (addressed && agentPlan.NeedsRouting()))
 		requestedHandover := personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff))
-		handover := !canRouteComplaint && !guest && requestedHandover
+		handover := existingWork.Matched || (!canRouteComplaint && !guest && requestedHandover)
 		directSessionRequired := req.ThreadType == personalZaloThreadUser &&
 			strings.TrimSpace(strings.ReplaceAll(sessionConfig.SessionKeyword, ";", "")) != ""
 		var turn personalZaloTurn
@@ -290,18 +322,6 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			}
 			if personalZaloTimeoutNoticeWanted(sessionConfig, req, turn, groupTurn.Staff) {
 				schedulePersonalZaloSessionTimeout(timeoutQueue, sessionConfig, req, turn)
-			}
-		}
-		var existingWork engine.ZaloHandoverWork
-		if personalZaloMayMatchExistingWork(ctx, sessionConfig, req, turn, groupTurn, guest, handover,
-			requestedHandover, inferredComplaint, addressed) {
-			existingWork = preparePersonalZaloExistingHandover(ctx, channel, req)
-			if existingWork.Matched {
-				if !existingWork.NeedsAlert {
-					c.Status(http.StatusNoContent)
-					return
-				}
-				handover = true
 			}
 		}
 		if directSessionRequired && !turn.RunFlow && !existingWork.Matched {
@@ -503,13 +523,12 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 }
 
 func personalZaloMayMatchExistingWork(ctx context.Context, session personalZaloSessionConfig, req personalZaloChatbotRequest,
-	turn personalZaloTurn, groupTurn personalZaloGroupTurn, guest, handover, requestedHandover, inferredComplaint, addressed bool,
+	guest, staff, addressed bool,
 ) bool {
-	if guest || groupTurn.Staff || handover || requestedHandover || inferredComplaint || turn.Reply != "" {
+	if guest || staff {
 		return false
 	}
-	conversationEligible := addressed || groupTurn.Inferred ||
-		(req.ThreadType == personalZaloThreadGroup && session.GroupAssistantMode)
+	conversationEligible := addressed || (req.ThreadType == personalZaloThreadGroup && session.GroupAssistantMode)
 	return conversationEligible && personalZaloCanCollectTurn(ctx, session, req)
 }
 
