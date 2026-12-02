@@ -141,6 +141,62 @@ func TestPersonalZaloDebtReturnsOnlyRequestedCustomers(t *testing.T) {
 	}
 }
 
+func TestPersonalZaloGroupDebtKeepsExactLinkedCodes(t *testing.T) {
+	setupWarehouseFixture(t)
+	codes := []string{"s052", "S052 - Shop", "S052 - Shop consignment"}
+	http.DefaultTransport = warehouseFixtureTransport(func(req *http.Request) (*http.Response, error) {
+		var body string
+		switch req.URL.Path {
+		case "/web/session/authenticate":
+			body = `{"result":{"uid":1,"session_id":"fixture"}}`
+		case "/rest_api/private/th_cong_no_phai_thu/search":
+			if got := req.URL.Query().Get("DS_KHACH_HANG"); got != strings.Join(codes, ",") {
+				t.Errorf("ledger customer filter = %q, want all exact linked codes %q", got, codes)
+			}
+			body = `[
+				{"MA_KHACH_HANG":"S052 - Shop","NO_SAU":42},
+				{"MA_KHACH_HANG":"S052 - Unlinked","NO_SAU":888},
+				{"MA_KHACH_HANG":"S052","NO_SAU":999},
+				{"NO_SAU":555}
+			]`
+		default:
+			t.Fatalf("unexpected endpoint %s", req.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	token, err := engine.SignPermissionToken(engine.GroupPermissionContext{
+		TenantID: stockFixtureTenant, AgentType: "public", PersonalZalo: true,
+		ChannelID: "personal", ZaloGroupID: "5555", ZaloUserID: "123",
+		CustomerCode: codes[0], CustomerCodes: codes,
+		Groups: []engine.GroupPermission{{GroupID: "customer-group", Resources: []engine.ResourcePermission{
+			{Resource: "debt", IsEnabled: true, ScopeType: "own"},
+		}}},
+	}, stockFixtureSigningKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.POST("/erp/:tenantId", ERPQuery)
+	req := httptest.NewRequest(http.MethodPost, "/erp/"+stockFixtureTenant, strings.NewReader(`{"resource":"debt","search":"tháng này"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Agent-Token", "fixture-public-token")
+	req.Header.Set("X-Permission-Token", token)
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+	var reply struct {
+		Data []struct {
+			Code    string  `json:"MA_KHACH_HANG"`
+			Closing float64 `json:"NO_SO_DU_CUOI_KY"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(res.Body.Bytes(), &reply); res.Code != http.StatusOK || err != nil {
+		t.Fatalf("response=%d %s, decode error=%v", res.Code, res.Body, err)
+	}
+	if len(reply.Data) != 1 || reply.Data[0].Code != codes[1] || reply.Data[0].Closing != 42 {
+		t.Fatalf("expected only the linked shop ledger, got %s", res.Body)
+	}
+}
+
 func TestERPMCPPersonalZaloReadsAndRejectsWrites(t *testing.T) {
 	_, calls := setupWarehouseFixture(t)
 	router := gin.New()
