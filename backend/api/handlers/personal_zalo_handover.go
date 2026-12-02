@@ -26,6 +26,8 @@ import (
 
 const personalZaloHandoverUnavailable = "Dạ, em chưa chuyển được tin này. Anh/chị vui lòng nhắn trực tiếp cho nhân viên phụ trách giúp em ạ."
 
+var preparePersonalZaloHandoverWork = engine.PrepareZaloHandoverWork
+
 func personalZaloHandoverRequested(text string) bool {
 	return conversationturn.HumanRequested(text)
 }
@@ -136,9 +138,49 @@ func parsePersonalZaloHandover(reply string) (bool, string) {
 	return true, clipPersonalZaloInternbotText(action, 240)
 }
 
+func personalZaloHandoverScope(channel models.Channel, req personalZaloChatbotRequest) engine.ZaloHandoverScope {
+	return engine.ZaloHandoverScope{
+		TenantID: req.TenantID, ChannelID: channel.ID, ThreadType: req.ThreadType, ThreadID: req.ThreadID,
+		SenderID: req.SenderID, TurnID: req.MessageID, Route: "normal",
+	}
+}
+
+func personalZaloHandoverHistory(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) string {
+	return strings.Join(internbotConversationLines(ctx, channel, req), "\n")
+}
+
+func preparePersonalZaloExistingHandover(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) engine.ZaloHandoverWork {
+	return preparePersonalZaloHandoverWork(ctx, personalZaloHandoverScope(channel, req), req.Text,
+		personalZaloHandoverHistory(ctx, channel, req), "", false)
+}
+
 // sendPersonalZaloHandover alerts the channel's handover recipient; reason,
 // when set, says why the turn reached staff.
 func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, reason, staffAction string, observers ...engine.HandoverDeliveryObserver) string {
+	return sendPersonalZaloHandoverWork(ctx, cfg, channel, req, reason, staffAction, nil, true, observers...)
+}
+
+// sendPersonalZaloComplaintHandover keeps the structured customer-case as the
+// source of truth. It adds contextual wording but does not open a second,
+// generic work reference for the same complaint.
+func sendPersonalZaloComplaintHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, reason, staffAction string, observers ...engine.HandoverDeliveryObserver) string {
+	return sendPersonalZaloHandoverWork(ctx, cfg, channel, req, reason, staffAction, nil, false, observers...)
+}
+
+func sendPersonalZaloPreparedHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, work engine.ZaloHandoverWork) string {
+	return sendPersonalZaloHandoverWork(ctx, cfg, channel, req, "", "", &work, false)
+}
+
+func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, reason, staffAction string, prepared *engine.ZaloHandoverWork, openWork bool, observers ...engine.HandoverDeliveryObserver) string {
+	if prepared != nil && prepared.Matched && !prepared.NeedsAlert {
+		return ""
+	}
+	failureReply := func() string {
+		if prepared != nil {
+			return prepared.Reply(false, personalZaloHandoverUnavailable)
+		}
+		return personalZaloHandoverUnavailable
+	}
 	var metadata struct {
 		GroupID string `json:"handover_alert_group_id"`
 		StaffID string `json:"personal_zalo_handover_staff_id"`
@@ -153,7 +195,7 @@ func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel m
 	}
 	if err := json.Unmarshal([]byte(channel.Metadata), &metadata); err != nil {
 		trace("failed", "destination_unavailable")
-		return personalZaloHandoverUnavailable
+		return failureReply()
 	}
 	groupID, staffID := strings.TrimSpace(metadata.GroupID), strings.TrimSpace(metadata.StaffID)
 	if staffID != "" && groupID == "" {
@@ -161,13 +203,13 @@ func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel m
 	}
 	if groupID == "" && staffID == "" {
 		trace("failed", "alert_group_not_configured")
-		return personalZaloHandoverUnavailable
+		return failureReply()
 	}
 	target, err := resolvePersonalZaloHandoverDestination(ctx, channel.TenantID, groupID, staffID)
 	if err != nil {
 		log.Printf("[personal-zalo-handover] channel %s cannot resolve recipient: %v", channel.ID, err)
 		trace("failed", "destination_unavailable")
-		return personalZaloHandoverUnavailable
+		return failureReply()
 	}
 	if target.isGroup {
 		zaloGroupID = target.id
@@ -175,39 +217,43 @@ func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel m
 	if (target.isGroup && req.ThreadType == "group" && target.id == req.ThreadID) ||
 		(!target.isGroup && (target.id == req.SenderID || target.id == req.AccountExternalID)) {
 		trace("failed", "alert_group_is_source_chat")
-		return personalZaloHandoverUnavailable
+		return failureReply()
 	}
 
 	raw, err := pkg.Decrypt(target.channel.CredentialsEncrypted, cfg.EncryptionKey)
 	if err != nil {
 		log.Printf("[personal-zalo-handover] cannot decrypt OA channel %s", target.channel.ID)
 		trace("failed", "sender_unavailable")
-		return personalZaloHandoverUnavailable
+		return failureReply()
 	}
 	var credentials channels.ZaloOACredentials
 	if err := json.Unmarshal(raw, &credentials); err != nil {
 		log.Printf("[personal-zalo-handover] invalid credentials for OA channel %s", target.channel.ID)
 		trace("failed", "sender_unavailable")
-		return personalZaloHandoverUnavailable
+		return failureReply()
 	}
 	adapter := zalotoken.NewAdapter(target.channel.ID, credentials, cfg.EncryptionKey)
 	adapter.SetSentObserver(nil)
-	details := engine.ZaloHandoverContext{}
+	work := engine.ZaloHandoverWork{}
 	deadline, limited := ctx.Deadline()
-	if req.SupportsTurnCollection && (!limited || time.Until(deadline) > 7*time.Second) {
-		var history string
-		if req.ThreadType == personalZaloThreadGroup {
-			history = strings.Join(internbotConversationLines(ctx, channel, req), "\n")
+	if prepared != nil {
+		work = *prepared
+	} else if !limited || time.Until(deadline) > 7*time.Second {
+		if openWork {
+			work = preparePersonalZaloHandoverWork(ctx, personalZaloHandoverScope(channel, req), req.Text,
+				personalZaloHandoverHistory(ctx, channel, req), staffAction, true)
+		} else {
+			work.Context = engine.DescribeZaloHandover(ctx, channel.TenantID, req.Text,
+				personalZaloHandoverHistory(ctx, channel, req))
 		}
-		details = engine.DescribeZaloHandover(ctx, channel.TenantID, req.Text, history)
-		if staffAction == "" {
-			staffAction = details.StaffAction
-		}
+	}
+	if work.Matched && !work.NeedsAlert {
+		return ""
 	}
 
-	alert := engine.HandoverAlert{
+	alert := work.Apply(engine.HandoverAlert{
 		TenantID: channel.TenantID, Channel: channel, ZaloUserID: req.SenderID, Message: req.Text, Reason: reason, StaffAction: staffAction,
-	}
+	})
 	if req.ThreadType == "group" {
 		alert.ChatGroup = req.ThreadID
 	}
@@ -219,10 +265,17 @@ func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel m
 			trace("sent", "")
 		}
 	}
-	if engine.NotifyPersonalZaloHandover(ctx, adapter, alert, target.id, target.isGroup, hex.EncodeToString(turnHash[:]), onAttempt) {
-		return details.ConfirmedReply("Dạ, em đã chuyển tin này cho nhân viên phụ trách hỗ trợ anh/chị ạ.")
+	deliveryID := work.DeliveryID(hex.EncodeToString(turnHash[:]))
+	confirmed := engine.NotifyPersonalZaloHandover(ctx, adapter, alert, target.id, target.isGroup, deliveryID, onAttempt)
+	work.Complete(ctx, confirmed)
+	if !confirmed && prepared == nil && !openWork {
+		return personalZaloHandoverUnavailable
 	}
-	return personalZaloHandoverUnavailable
+	fallback := personalZaloHandoverUnavailable
+	if confirmed {
+		fallback = "Dạ, em đã chuyển tin này cho nhân viên phụ trách hỗ trợ anh/chị ạ."
+	}
+	return work.Reply(confirmed, fallback)
 }
 
 func validatePersonalZaloChatbotMetadata(ctx context.Context, tenantID string, metadata map[string]interface{}) error {

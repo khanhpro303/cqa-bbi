@@ -45,6 +45,9 @@ type HandoverAlert struct {
 	Reason string
 	// StaffAction is an optional next step shown only to the internal recipient.
 	StaffAction string
+	WorkRef     string
+	WorkSummary string
+	WorkUpdate  bool
 }
 
 // ParseHandoverAlertGroupID returns the CRM group that receives handover
@@ -72,7 +75,13 @@ func ParseHandoverAlertGroupID(metadata string) string {
 // BuildHandoverAlertMessage renders the staff alert. Pure for unit tests.
 func BuildHandoverAlertMessage(a HandoverAlert, at time.Time) string {
 	var b strings.Builder
-	b.WriteString("🔔 Khách cần nhân viên hỗ trợ\n")
+	if a.WorkRef == "" {
+		b.WriteString("🔔 Khách cần nhân viên hỗ trợ\n")
+	} else if a.WorkUpdate {
+		fmt.Fprintf(&b, "🔔 Cập nhật việc #%s\n", a.WorkRef)
+	} else {
+		fmt.Fprintf(&b, "🔔 Khách cần nhân viên hỗ trợ · Việc #%s\n", a.WorkRef)
+	}
 	name := strings.TrimSpace(a.CustomerName)
 	if name == "" {
 		name = "(chưa xác minh)"
@@ -90,6 +99,9 @@ func BuildHandoverAlertMessage(a HandoverAlert, at time.Time) string {
 		quote = string(r[:handoverAlertMaxQuote]) + "…"
 	}
 	fmt.Fprintf(&b, "Tin nhắn: \"%s\"\n", quote)
+	if a.WorkUpdate && a.WorkSummary != "" {
+		fmt.Fprintf(&b, "Tóm tắt đầu việc: %s\n", a.WorkSummary)
+	}
 	if action := strings.TrimSpace(a.StaffAction); action != "" {
 		fmt.Fprintf(&b, "Việc cần làm: %s\n", action)
 	}
@@ -135,33 +147,40 @@ func NotifyHandover(ctx context.Context, sender HandoverGroupSender, a HandoverA
 	if a.DedupeKey != "" {
 		dedupKey = fmt.Sprintf("handover_alert:%s:%s", a.TenantID, a.DedupeKey)
 	}
-	if db.RedisClient != nil {
+	trackReceipt := a.WorkRef != "" && db.RedisClient != nil
+	if db.RedisClient != nil && !trackReceipt {
 		fresh, err := db.RedisClient.SetNX(ctx, dedupKey, "1", handoverAlertDedupWindow).Result()
 		if err == nil && !fresh {
 			log.Printf("[handover-alert] alert for user %s already sent within %s; skipping", a.ZaloUserID, handoverAlertDedupWindow)
 			return true
 		}
 	}
-
 	loc, err := time.LoadLocation(tenantTimezone(a.TenantID))
 	if err != nil || loc == nil {
 		loc = time.Local
 	}
 	msg := BuildHandoverAlertMessage(a, time.Now().In(loc))
-
-	if err := sender.SendGroupMessage(ctx, group.ZaloGroupID, msg); err != nil {
-		log.Printf("[handover-alert] send to group %s failed: %v", group.ZaloGroupID, err)
-		if db.RedisClient != nil {
-			// Let the next complaint retry instead of being swallowed.
-			db.RedisClient.Del(ctx, dedupKey)
+	send := func() error {
+		if err := sender.SendGroupMessage(ctx, group.ZaloGroupID, msg); err != nil {
+			log.Printf("[handover-alert] send to group %s failed: %v", group.ZaloGroupID, err)
+			recordHandoverAlertLog(a, groupID, msg, "failed", err.Error())
+			trace(group.ZaloGroupID, "failed", "delivery_failed")
+			return err
 		}
-		recordHandoverAlertLog(a, groupID, msg, "failed", err.Error())
-		trace(group.ZaloGroupID, "failed", "delivery_failed")
-		return false
+		recordHandoverAlertLog(a, groupID, msg, "sent", "")
+		trace(group.ZaloGroupID, "sent", "")
+		return nil
 	}
-	recordHandoverAlertLog(a, groupID, msg, "sent", "")
-	trace(group.ZaloGroupID, "sent", "")
-	return true
+	if trackReceipt {
+		// A reservation alone cannot put the customer in the confirmed state.
+		return deliverUnansweredHandover(ctx, db.RedisClient, dedupKey+":"+groupID, send)
+	}
+	err = send()
+	if err != nil && db.RedisClient != nil {
+		// Let the next complaint retry instead of being swallowed.
+		db.RedisClient.Del(ctx, dedupKey)
+	}
+	return err == nil
 }
 
 type HandoverDeliveryObserver func(groupID, zaloGroupID, kind, status, errorCode string)

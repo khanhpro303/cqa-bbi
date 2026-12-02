@@ -2,9 +2,13 @@ package handlers
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 func TestPersonalZaloHandoverRequest(t *testing.T) {
@@ -17,6 +21,82 @@ func TestPersonalZaloHandoverRequest(t *testing.T) {
 		if personalZaloHandoverRequested(text) {
 			t.Errorf("unexpected handover for %q", text)
 		}
+	}
+}
+
+func TestPreparePersonalZaloExistingHandoverUsesConversationScope(t *testing.T) {
+	original := preparePersonalZaloHandoverWork
+	t.Cleanup(func() { preparePersonalZaloHandoverWork = original })
+
+	now := time.Now()
+	var gotScope engine.ZaloHandoverScope
+	var gotText, gotHistory string
+	var gotOpen bool
+	preparePersonalZaloHandoverWork = func(_ context.Context, scope engine.ZaloHandoverScope, text, history, _ string, open bool) engine.ZaloHandoverWork {
+		gotScope, gotText, gotHistory, gotOpen = scope, text, history, open
+		return engine.ZaloHandoverWork{Matched: true, NeedsAlert: true, Ref: "work-1"}
+	}
+
+	channel := models.Channel{ID: "channel-1", TenantID: "tenant-1"}
+	req := personalZaloChatbotRequest{
+		TenantID: "tenant-1", ChannelID: channel.ID, ThreadType: personalZaloThreadUser, ThreadID: "123",
+		SenderID: "123", MessageID: "turn-2", SentAt: now, Text: "Kích thước 64,55,51 ạ",
+		RecentMessages: []personalZaloRecentMessage{{MessageID: "turn-1", SenderID: "123", SenderName: "Khách",
+			Text: "Em đóng thành một kiện to rồi", SentAt: now.Add(-time.Minute)}},
+	}
+	work := preparePersonalZaloExistingHandover(t.Context(), channel, req)
+
+	if !work.Matched || work.Ref != "work-1" || gotOpen {
+		t.Fatalf("work = %+v, open = %v; want matched existing work without opening another", work, gotOpen)
+	}
+	if gotScope.TenantID != req.TenantID || gotScope.ChannelID != channel.ID || gotScope.ThreadType != req.ThreadType ||
+		gotScope.ThreadID != req.ThreadID || gotScope.SenderID != req.SenderID || gotScope.TurnID != req.MessageID || gotScope.Route != "normal" {
+		t.Fatalf("scope = %+v", gotScope)
+	}
+	if gotText != req.Text || !strings.Contains(gotHistory, "Em đóng thành một kiện to rồi") {
+		t.Fatalf("text = %q, history = %q", gotText, gotHistory)
+	}
+}
+
+func TestSendPersonalZaloPreparedHandoverKeepsDuplicateQuiet(t *testing.T) {
+	reply := sendPersonalZaloHandoverWork(t.Context(), nil, models.Channel{}, personalZaloChatbotRequest{}, "", "",
+		&engine.ZaloHandoverWork{Matched: true, NeedsAlert: false, Confirmed: true}, false)
+	if reply != "" {
+		t.Fatalf("duplicate work reply = %q; want quiet", reply)
+	}
+}
+
+func TestPersonalZaloMayMatchExistingWorkForQuietAssistantGroupTurn(t *testing.T) {
+	originalRedis := db.RedisClient
+	db.RedisClient = nil
+	t.Cleanup(func() { db.RedisClient = originalRedis })
+
+	req := personalZaloChatbotRequest{ThreadType: personalZaloThreadGroup, ThreadID: "100", SenderID: "200", Text: "Và 1 đôi Snow Man 2XL lỗi trả hãng ạ"}
+	session := personalZaloSessionConfig{GroupAssistantMode: true}
+	if !personalZaloMayMatchExistingWork(t.Context(), session, req, personalZaloTurn{}, personalZaloGroupTurn{},
+		false, false, false, false, false) {
+		t.Fatal("an approved assistant group must try linking a substantive quiet follow-up")
+	}
+	session.GroupAssistantMode = false
+	if personalZaloMayMatchExistingWork(t.Context(), session, req, personalZaloTurn{}, personalZaloGroupTurn{},
+		false, false, false, false, false) {
+		t.Fatal("an unaddressed group without assistant mode must stay quiet without matching work")
+	}
+}
+
+func TestPersonalZaloPreparedHandoverFailureIsContextualButComplaintKeepsSentinel(t *testing.T) {
+	channel := models.Channel{Metadata: `{}`}
+	req := personalZaloChatbotRequest{Text: "Kích thước 64,55,51 ạ"}
+	work := engine.ZaloHandoverWork{
+		Context: engine.ZaloHandoverContext{Topic: "kích thước kiện hàng"}, Matched: true, NeedsAlert: true,
+	}
+	reply := sendPersonalZaloPreparedHandover(t.Context(), nil, channel, req, work)
+	if !strings.Contains(reply, "chưa xác nhận chuyển được yêu cầu về kích thước kiện hàng") {
+		t.Fatalf("prepared failure reply = %q", reply)
+	}
+	complaintReply := sendPersonalZaloComplaintHandover(t.Context(), nil, channel, req, "", "")
+	if complaintReply != personalZaloHandoverUnavailable {
+		t.Fatalf("complaint failure reply = %q; want exact delivery sentinel", complaintReply)
 	}
 }
 
