@@ -52,6 +52,8 @@ type personalZaloChatbotRequest struct {
 	DeliveryPart      string    `json:"delivery_part,omitempty" binding:"omitempty,oneof=text image"`
 	DeliveryDigest    string    `json:"delivery_digest,omitempty" binding:"omitempty,len=64,hexadecimal"`
 
+	Mentions []engine.InternalWorkMention `json:"mentions,omitempty"`
+
 	ImageAttachments []personalZaloPhoto `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 	ImageContext     string              `json:"-"`
 
@@ -76,6 +78,8 @@ type personalZaloRecentMessage struct {
 	FromAccount bool      `json:"from_account"`
 	Text        string    `json:"text" binding:"max=2000"`
 	SentAt      time.Time `json:"sent_at"`
+
+	Mentions []engine.InternalWorkMention `json:"mentions,omitempty"`
 
 	ImageAttachments []personalZaloPhoto `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 }
@@ -239,6 +243,9 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 		agentPlan := personalZaloAgentPlan(ctx, req, identity)
 		if agentPlan.Mode == agents.ModeSilent {
 			log.Printf("[agents] personal Zalo channel %s: no agent serves this sender here; staying silent (%s)", req.ChannelID, agentPlan.LogFields())
+			if req.ThreadType == personalZaloThreadGroup {
+				personalZaloTrackInternalWork(ctx, channel, req, "personal_zalo", "", personalZaloHandoverHistory(ctx, channel, req), "", false)
+			}
 			c.Status(http.StatusNoContent)
 			return
 		}
@@ -297,6 +304,8 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			return reply
 		})
 		if existingWork.Matched && !existingWork.NeedsAlert && existingWork.CustomerReply == "" {
+			personalZaloTrackInternalWork(ctx, channel, req, "personal_zalo", existingWork.Ref,
+				personalZaloHandoverHistory(ctx, channel, req), "", false)
 			c.Status(http.StatusNoContent)
 			return
 		}
@@ -401,9 +410,11 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			}
 			if modelHandover, action := parsePersonalZaloHandover(generation.reply); modelHandover {
 				generation.reply = ""
-				if canHandover && (generation.complaint || personalZaloHasHandoverDestination(channel)) {
-					generation.handover = true
+				if canHandover {
 					staffAction = action
+					if generation.complaint || personalZaloHasHandoverDestination(channel) {
+						generation.handover = true
+					}
 				}
 			}
 		}
@@ -412,6 +423,9 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 		flowErr := err
 		reply = strings.TrimSpace(reply)
 		if !complaintTurn && !handover && reply == "" {
+			personalZaloTrackInternalWork(ctx, channel, req, "personal_zalo",
+				personalZaloHandoverScope(channel, req).InternalWorkReference(),
+				personalZaloHandoverHistory(ctx, channel, req), staffAction, staffAction != "")
 			c.Status(http.StatusNoContent)
 			return
 		}
@@ -477,6 +491,14 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			if discardImages {
 				imageSelection = personalZaloImageSelection{}
 			}
+		}
+		if !complaintTurn {
+			ref := existingWork.Ref
+			if ref == "" {
+				ref = personalZaloHandoverScope(latestChannel, req).InternalWorkReference()
+			}
+			personalZaloTrackInternalWork(ctx, latestChannel, req, "personal_zalo", ref,
+				personalZaloHandoverHistory(ctx, latestChannel, req), staffAction, handover)
 		}
 		if handover {
 			if existingWork.Matched {

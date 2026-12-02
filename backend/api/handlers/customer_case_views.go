@@ -59,7 +59,7 @@ func listComplaintStreamFilters(conn *gorm.DB, tenantID, channelID string, chann
 	// Retired streams remain filterable while staff can only move a ticket
 	// to a stream present in the current channel settings.
 	var history []string
-	if err := conn.Model(&models.CustomerCase{}).Where("tenant_id = ? AND channel_id = ? AND stream <> ''", tenantID, channelID).
+	if err := conn.Model(&models.CustomerCase{}).Where("tenant_id = ? AND case_kind = ? AND channel_id = ? AND stream <> ''", tenantID, customercases.CaseKindComplaint, channelID).
 		Distinct().Order("stream").Pluck("stream", &history).Error; err != nil {
 		return nil, err
 	}

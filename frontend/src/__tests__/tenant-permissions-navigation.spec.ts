@@ -42,3 +42,24 @@ it('keeps active permissions when a canceled tenant navigation finishes later', 
     clearTenantCache()
   }
 })
+
+it('allows a tenant member without messages or cases permission to open internal work', async () => {
+  setActivePinia(createPinia())
+  clearTenantCache()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'cqa_access_token' ? 'local-test-token' : null })
+  api.get.mockImplementation(async (path: string) => {
+    if (path === '/tenants/tenant-internal/me') {
+      return { data: { role: 'member', permissions: '{}' } }
+    }
+    return { data: {} }
+  })
+
+  try {
+    await router.push('/tenant-internal/chat-memory?tab=internal-work')
+    expect(router.currentRoute.value.name).toBe('chat-memory')
+    expect(router.currentRoute.value.query.tab).toBe('internal-work')
+  } finally {
+    vi.unstubAllGlobals()
+    clearTenantCache()
+  }
+})

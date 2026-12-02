@@ -266,6 +266,7 @@ test('group tags wake only the addressed account and do not act as configured na
   const botPayload = JSON.parse(botAndOther.body);
   assert.equal(botPayload.bot_mentioned, true);
   assert.equal(botPayload.text, 'hỏi đơn của @Lan');
+  assert.deepEqual(botPayload.mentions, [{ user_id: '20003', display_name: 'Lan' }]);
 
   const onlyTag = { ...group, content: '@Tên tài khoản' };
   for (const uid of ['-1', '100010', group.threadId]) {
@@ -293,6 +294,7 @@ test('Internbot separates native Zalo tags from the group question', () => {
   const payload = JSON.parse(request.body);
   assert.equal(payload.text, group.content);
   assert.equal(payload.internbot_text, `[tag Zalo: "${tag}"] ${question}`);
+  assert.deepEqual(payload.mentions, [{ user_id: '20003', display_name: 'Bbi Hậu' }]);
 
   const otherTag = '@Lan';
   const prefix = `${tag} 😀 kiểm tra hàng của `;
@@ -305,6 +307,10 @@ test('Internbot separates native Zalo tags from the group question', () => {
   assert.ok(mixed);
   assert.equal(JSON.parse(mixed.body).internbot_text,
     `[tag Zalo: "${tag}"] 😀 kiểm tra hàng của [tag Zalo: "${otherTag}"] giúp em`);
+  assert.deepEqual(JSON.parse(mixed.body).mentions, [
+    { user_id: '20003', display_name: 'Bbi Hậu' },
+    { user_id: '20004', display_name: 'Lan' },
+  ]);
 
   const aboutPerson = buildChatbotRequest(account, { ...group, content: `${tag} phụ trách kho nào?` }, deployment, now);
   assert.ok(aboutPerson);
@@ -313,6 +319,34 @@ test('Internbot separates native Zalo tags from the group question', () => {
   const typed = buildChatbotRequest(account, { ...group, mentions: undefined }, deployment, now);
   assert.ok(typed);
   assert.equal(JSON.parse(typed.body).internbot_text, undefined);
+  assert.equal(JSON.parse(typed.body).mentions, undefined);
+});
+
+test('native person mentions stay attached to each collected turn member', () => {
+  const now = Date.now();
+  const firstTag = '@Bbi - Châu';
+  const secondTag = '@Bbi - Hậu';
+  const group = (msgId: string, timestamp: number, tag: string, uid: string): IncomingGatewayMessage => ({
+    ...message(timestamp),
+    msgId,
+    threadType: 'group',
+    threadId: '50005',
+    content: `${tag} kiểm tra giúp`,
+    mentions: [{ uid, pos: 0, len: tag.length }],
+  });
+  const first = group('30001', now - 500, firstTag, '20003');
+  const anchor = group('30002', now, secondTag, '20004');
+  const request = buildChatbotRequest(
+    account, anchor, deployment, now, undefined, true, [first, anchor], true, 'internbot',
+  );
+  assert.ok(request);
+  const payload = JSON.parse(request.body);
+  assert.deepEqual(payload.mentions, [{ user_id: '20004', display_name: 'Bbi - Hậu' }]);
+  assert.deepEqual(payload.turn_messages.map((member: { mentions?: unknown }) => member.mentions), [
+    [{ user_id: '20003', display_name: 'Bbi - Châu' }],
+    [{ user_id: '20004', display_name: 'Bbi - Hậu' }],
+  ]);
+  assert.deepEqual(payload.internbot_turn_messages, payload.turn_messages);
 });
 
 test('a group delivery receipt preserves the original identity and is independently signed', async (t) => {
@@ -323,7 +357,11 @@ test('a group delivery receipt preserves the original identity and is independen
   process.env.PERSONAL_ZALO_CHATBOT_BASE_URL = deployment.baseUrl;
   process.env.PERSONAL_ZALO_CHATBOT_SECRET = deployment.secret;
   const now = Date.now();
-  const groupMessage = { ...message(now), threadType: 'group' as const, threadId: '50005' };
+  const tag = '@Bbi - Châu';
+  const groupMessage = {
+    ...message(now), threadType: 'group' as const, threadId: '50005', content: `${tag} kiểm tra giúp`,
+    mentions: [{ uid: '20003', pos: 0, len: tag.length }],
+  };
   const deliveryReceipt = '123e4567-e89b-42d3-a456-426614174000';
   const initial = buildChatbotRequest(account, groupMessage, deployment, now);
   const receipt = buildChatbotRequest(account, groupMessage, deployment, now + 1, {
@@ -333,7 +371,10 @@ test('a group delivery receipt preserves the original identity and is independen
   assert.ok(receipt);
   const initialBody = JSON.parse(initial.body);
   const receiptBody = JSON.parse(receipt.body);
-  const { supports_internbot, supports_internbot_collection, supports_turn_collection, sender_name, source_name, ...originalTurn } = initialBody;
+  const {
+    supports_internbot, supports_internbot_collection, supports_turn_collection, sender_name, source_name, mentions,
+    internbot_text, ...originalTurn
+  } = initialBody;
   assert.notEqual(receipt.requestId, initial.requestId);
   assert.deepEqual(
     { ...receiptBody, request_id: initialBody.request_id, delivery_receipt: undefined },
@@ -344,6 +385,9 @@ test('a group delivery receipt preserves the original identity and is independen
   assert.equal(supports_turn_collection, true);
   assert.equal(sender_name, 'Khách hàng');
   assert.equal(source_name, undefined);
+  assert.deepEqual(mentions, [{ user_id: '20003', display_name: 'Bbi - Châu' }]);
+  assert.equal(receiptBody.mentions, undefined);
+  assert.equal(receiptBody.internbot_text, undefined);
   assert.equal(receiptBody.delivery_receipt, deliveryReceipt);
   assert.notEqual(receipt.signature, initial.signature);
 

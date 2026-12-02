@@ -2,7 +2,7 @@
   <v-dialog :model-value="modelValue" max-width="960px" scrollable @update:model-value="v => $emit('update:modelValue', v)">
     <v-card v-if="item">
       <v-card-title class="d-flex align-center">
-        <v-icon start :color="severityColor(item.severity)">mdi-alert-circle-outline</v-icon>
+        <v-icon start :color="internalWork ? 'primary' : severityColor(item.severity)">{{ internalWork ? 'mdi-clipboard-check-outline' : 'mdi-alert-circle-outline' }}</v-icon>
         <span class="text-truncate">{{ item.title }}</span>
         <v-spacer />
         <v-btn icon="mdi-close" variant="text" size="small" @click="$emit('update:modelValue', false)" />
@@ -10,11 +10,15 @@
       <v-card-text>
         <div class="d-flex flex-wrap ga-2 mb-3">
           <v-chip size="small" variant="tonal" :color="caseStatusColor(item.status)">{{ $t(`cc_status_${item.status}`) }}</v-chip>
-          <v-chip size="small" :color="severityColor(item.severity)">{{ $t(`cm_severity_${item.severity}`) }}</v-chip>
-          <v-chip size="small" variant="outlined">{{ $t(issueTypeLabelKey(item.type)) }}</v-chip>
-          <v-chip v-if="item.stream" size="small" variant="outlined" prepend-icon="mdi-source-fork">{{ item.stream_name || streamName(streams, item.stream) }}</v-chip>
-          <v-chip size="small" variant="outlined" prepend-icon="mdi-source-branch">{{ $t(`cc_source_${item.source}`) }}</v-chip>
-          <v-chip v-if="item.followup_count" size="small" color="warning" variant="tonal">{{ $t('cc_followups') }}: {{ item.followup_count }}</v-chip>
+          <v-chip v-if="!internalWork" size="small" :color="severityColor(item.severity)">{{ $t(`cm_severity_${item.severity}`) }}</v-chip>
+          <v-chip v-if="!internalWork" size="small" variant="outlined">{{ $t(issueTypeLabelKey(item.type)) }}</v-chip>
+          <v-chip v-if="!internalWork && item.stream" size="small" variant="outlined" prepend-icon="mdi-source-fork">{{ item.stream_name || streamName(streams, item.stream) }}</v-chip>
+          <v-chip v-if="internalWork && item.work_ref" size="small" variant="outlined" prepend-icon="mdi-pound">{{ item.work_ref }}</v-chip>
+          <v-chip size="small" variant="outlined" prepend-icon="mdi-source-branch">{{ internalWork ? workSourceLabel(item.work_source) : $t(`cc_source_${item.source}`) }}</v-chip>
+          <v-chip v-if="!internalWork && item.followup_count" size="small" color="warning" variant="tonal">{{ $t('cc_followups') }}: {{ item.followup_count }}</v-chip>
+          <v-chip v-if="internalWork && item.status === 'resolved' && item.resolved_at" size="small" color="success" variant="tonal">
+            {{ $t('iw_resolved_in', { d: durationLabel(item.created_at, item.resolved_at) }) }}
+          </v-chip>
         </div>
 
         <v-row dense>
@@ -32,13 +36,13 @@
                 <span class="text-medium-emphasis">{{ $t('cc_source_group') }}:</span> {{ item.source_group_name || item.zalo_group_id }}
               </div>
             </v-sheet>
-            <div class="text-subtitle-2 mb-1">{{ $t('cc_detail') }}</div>
+            <div class="text-subtitle-2 mb-1">{{ $t(internalWork ? 'iw_detail' : 'cc_detail') }}</div>
             <p class="mb-3 pre-wrap">{{ item.detail || '—' }}</p>
             <template v-if="item.evidence">
-              <div class="text-subtitle-2 mb-1">{{ $t('cc_evidence') }}</div>
+              <div class="text-subtitle-2 mb-1">{{ $t(internalWork ? 'iw_evidence' : 'cc_evidence') }}</div>
               <v-sheet class="pa-2 mb-3 rounded pre-wrap" color="surface-variant">“{{ item.evidence }}”</v-sheet>
             </template>
-            <template v-if="images.length">
+            <template v-if="!internalWork && images.length">
               <div class="text-subtitle-2 mb-1">{{ $t('cc_images') }}</div>
               <div class="d-flex flex-wrap ga-2 mb-3">
                 <div v-for="im in images" :key="im.image_id || im.url" class="image-link">
@@ -75,7 +79,7 @@
               </div>
             </template>
             <v-btn
-              v-if="item.conversation_id"
+              v-if="canOpenSource && item.conversation_id"
               variant="text"
               size="small"
               prepend-icon="mdi-message-text-outline"
@@ -84,7 +88,7 @@
               @click="$emit('open-conversation', item)"
             >{{ $t('cc_view_conversation') }}</v-btn>
             <v-btn
-              v-else-if="item.opened_session_id"
+              v-else-if="canOpenSource && item.opened_session_id"
               variant="text"
               size="small"
               prepend-icon="mdi-forum-outline"
@@ -136,12 +140,12 @@
 
           <v-col cols="12" md="5">
             <v-select v-model="form.status" :items="statusOptions" :label="$t('cm_status')" density="compact" class="mb-2" hide-details data-testid="case-status" />
-            <v-row dense class="mb-2">
+            <v-row v-if="!internalWork" dense class="mb-2">
               <v-col cols="6"><v-select v-model="form.severity" :items="severityOptions" :label="$t('cc_severity')" density="compact" hide-details /></v-col>
               <v-col cols="6"><v-select v-model="form.type" :items="typeOptions" :label="$t('cc_type')" density="compact" hide-details /></v-col>
             </v-row>
             <v-select
-              v-if="streamOptions.length > 1"
+              v-if="!internalWork && streamOptions.length > 1"
               v-model="form.stream"
               :items="streamOptions"
               :label="$t('cc_stream')"
@@ -152,6 +156,7 @@
               data-testid="case-stream"
             />
             <v-combobox
+              v-if="!internalWork || canManageAssignees"
               v-model="form.assignee"
               :items="userOptions"
               item-title="title"
@@ -161,8 +166,17 @@
               clearable
               class="mb-2"
               hide-details
+              data-testid="case-assignee"
             />
+            <v-sheet v-else class="pa-3 mb-2 rounded" color="surface-variant" data-testid="case-assignee-readonly">
+              <div class="text-caption text-medium-emphasis">{{ $t('cc_assignee') }}</div>
+              <div>{{ item.assignee_name || '—' }}</div>
+            </v-sheet>
+            <div v-if="internalWork && canManageAssignees && item.assignee_zalo_id" class="text-caption text-medium-emphasis mb-2" data-testid="case-assignee-zalo-id">
+              Zalo ID: {{ item.assignee_zalo_id }}
+            </div>
             <v-textarea
+              v-if="!internalWork"
               v-model="form.customer_update"
               :label="$t('cc_customer_update')"
               :hint="$t('cc_customer_update_hint')"
@@ -173,7 +187,7 @@
               class="mb-3"
               data-testid="case-customer-update"
             />
-            <v-textarea v-model="form.resolution" :label="$t('cc_resolution')" rows="2" auto-grow density="compact" class="mb-2" hide-details />
+            <v-textarea v-model="form.resolution" :label="$t(internalWork ? 'iw_resolution' : 'cc_resolution')" rows="2" auto-grow density="compact" class="mb-2" hide-details />
             <v-textarea v-model="form.note" :label="$t('cc_note')" rows="2" auto-grow density="compact" hide-details />
           </v-col>
         </v-row>
@@ -195,10 +209,18 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import {
   type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
-  issueTypeLabelKey, mergeCaseImages, parseCaseImages, severityColor, streamName,
+  elapsedMinutes, issueTypeLabelKey, mergeCaseImages, parseCaseImages, severityColor, streamName,
 } from './labels'
 
-const props = defineProps<{ modelValue: boolean; tenantId: string; caseId: string; deletedSessionId?: string }>()
+const props = withDefaults(defineProps<{
+  modelValue: boolean
+  tenantId: string
+  caseId: string
+  caseKind?: 'complaint' | 'internal_work'
+  canManageAssignees?: boolean
+  canOpenSource?: boolean
+  deletedSessionId?: string
+}>(), { canOpenSource: true })
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
   (e: 'saved', c: CustomerCase): void
@@ -222,6 +244,9 @@ const activeImageUrl = ref('')
 const imageLoadingId = ref('')
 const imageErrorId = ref('')
 let imageRequest: AbortController | undefined
+const internalWork = computed(() => props.caseKind === 'internal_work' || item.value?.case_kind === 'internal_work')
+const canOpenSource = computed(() => props.canOpenSource !== false)
+const caseEndpoint = computed(() => `/tenants/${props.tenantId}/${internalWork.value ? 'internal-work' : 'customer-cases'}`)
 
 type AssigneeOption = { title: string; value: string }
 const form = reactive({
@@ -318,7 +343,7 @@ async function load(refreshSessionEvidence = false) {
   alertsUnavailable.value = false
   try {
     const { data } = await api.get<{ case: CustomerCase; events: CaseEvent[]; streams: CaseStream[]; alerts: CaseAlert[]; alerts_unavailable?: boolean }>(
-      `/tenants/${props.tenantId}/customer-cases/${props.caseId}`,
+      `${caseEndpoint.value}/${props.caseId}`,
     )
     if (seq !== loadSeq) return
     if (openedCase?.id === data.case.id) {
@@ -335,7 +360,7 @@ async function load(refreshSessionEvidence = false) {
   } catch {
     notify(t('cm_load_failed'), 'error')
   }
-  if (users.value.length === 0) {
+  if (users.value.length === 0 && (!internalWork.value || props.canManageAssignees)) {
     try {
       const { data } = await api.get(`/tenants/${props.tenantId}/users`)
       users.value = Array.isArray(data) ? data : []
@@ -371,7 +396,7 @@ function changedFields(c: CustomerCase) {
   if (form.severity !== c.severity) body.severity = form.severity
   if (form.type !== c.type) body.type = form.type
   if (form.stream !== (c.stream || '')) body.stream = form.stream
-  if (assigneeChanged(c)) Object.assign(body, assigneeFields())
+  if ((!internalWork.value || props.canManageAssignees) && assigneeChanged(c)) Object.assign(body, assigneeFields())
   if (form.customer_update !== (c.customer_update || '')) body.customer_update = form.customer_update
   if (form.resolution !== (c.resolution || '')) body.resolution = form.resolution
   if (form.note.trim()) body.note = form.note
@@ -382,7 +407,7 @@ async function save() {
   if (!item.value) return
   saving.value = true
   try {
-    const { data } = await api.patch(`/tenants/${props.tenantId}/customer-cases/${item.value.id}`, changedFields(item.value))
+    const { data } = await api.patch(`${caseEndpoint.value}/${item.value.id}`, changedFields(item.value))
     notify(t('cc_saved'))
     emit('saved', data.case)
     await load()
@@ -403,6 +428,20 @@ function actorLabel(e: CaseEvent) {
   if (e.actor === 'staff') return e.actor_name || t('cm_speaker_staff')
   return t(`cc_actor_${e.actor}`)
 }
+function durationLabel(createdAt: string, endedAt?: string | null) {
+  const minutes = elapsedMinutes(createdAt, endedAt)
+  if (minutes < 60) return t('cc_minutes', { n: Math.max(1, minutes) })
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return t('cc_hours', { n: hours })
+  const days = Math.floor(hours / 24)
+  const remainingHours = hours % 24
+  return remainingHours ? t('iw_days_hours', { d: days, h: remainingHours }) : t('cc_days', { n: days })
+}
+function workSourceLabel(source?: string) {
+  const key = `iw_source_${source || 'unknown'}`
+  const translated = t(key)
+  return translated === key ? source || t('iw_source_unknown') : translated
+}
 function formatDateTime(v?: string | null) {
   if (!v) return '—'
   return new Date(v).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })
@@ -420,7 +459,7 @@ watch(() => props.deletedSessionId, id => {
 
 onBeforeUnmount(clearCaseImage)
 
-defineExpose({ form, save, item, images, streams, alerts, loadCaseImage, activeImageUrl, imageErrorId })
+defineExpose({ form, save, item, images, streams, alerts, internalWork, durationLabel, loadCaseImage, activeImageUrl, imageErrorId })
 </script>
 
 <style scoped>

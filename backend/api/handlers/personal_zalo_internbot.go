@@ -270,6 +270,8 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			return http.StatusServiceUnavailable
 		}
 	}
+	personalZaloTrackInternalWork(ctx, latest, originalRequest, "internbot", internbotNoticeReference(work),
+		strings.Join(lines, "\n"), staffAction, handover && len(simulated) == 0)
 	if skip {
 		return http.StatusNoContent
 	}

@@ -6,12 +6,20 @@
           {{ s.title }}<span v-if="s.count !== undefined" class="ml-1 text-medium-emphasis">({{ s.count }})</span>
         </v-chip>
       </v-chip-group>
+      <v-spacer />
+      <v-btn
+        v-if="internalWork && canManageAssignees"
+        variant="outlined"
+        prepend-icon="mdi-account-cog-outline"
+        data-testid="internal-work-assignees"
+        @click="assigneeSettings = true"
+      >{{ $t('iw_assignee_settings') }}</v-btn>
     </div>
     <v-row v-if="!compact" dense class="mb-2">
       <v-col cols="12" md="4">
         <v-text-field
           v-model="query"
-          :label="$t('cc_search')"
+          :label="$t(internalWork ? 'iw_search' : 'cc_search')"
           prepend-inner-icon="mdi-magnify"
           density="compact"
           clearable
@@ -22,13 +30,13 @@
       <v-col cols="12" md="2">
         <v-select v-model="channel" :items="channelOptions" :label="$t('cc_channel')" density="compact" hide-details data-testid="case-channel-filter" @update:model-value="selectChannel" />
       </v-col>
-      <v-col v-if="channel && streams.length" cols="12" md="2">
+      <v-col v-if="!internalWork && channel && streams.length" cols="12" md="2">
         <v-select v-model="stream" :items="streamOptions" :label="$t('cc_stream')" density="compact" hide-details data-testid="case-stream-filter" @update:model-value="load(1)" />
       </v-col>
-      <v-col cols="6" :md="channel && streams.length ? 2 : 3">
+      <v-col v-if="!internalWork" cols="6" :md="channel && streams.length ? 2 : 3">
         <v-select v-model="type" :items="typeOptions" :label="$t('cc_type')" density="compact" hide-details @update:model-value="load(1)" />
       </v-col>
-      <v-col cols="6" :md="channel && streams.length ? 2 : 3">
+      <v-col v-if="!internalWork" cols="6" :md="channel && streams.length ? 2 : 3">
         <v-select v-model="severity" :items="severityOptions" :label="$t('cc_severity')" density="compact" hide-details @update:model-value="load(1)" />
       </v-col>
     </v-row>
@@ -36,11 +44,11 @@
     <v-table density="comfortable" hover>
       <thead>
         <tr>
-          <th>{{ $t('cc_severity') }}</th>
-          <th>{{ $t('cc_issue') }}</th>
-          <th v-if="!compact">{{ $t('cm_customer') }}</th>
+          <th v-if="!internalWork">{{ $t('cc_severity') }}</th>
+          <th>{{ $t(internalWork ? 'iw_work' : 'cc_issue') }}</th>
+          <th v-if="!compact">{{ $t(internalWork ? 'iw_source' : 'cm_customer') }}</th>
           <th>{{ $t('cc_opened') }}</th>
-          <th class="text-center">{{ $t('cc_followups') }}</th>
+          <th v-if="!internalWork" class="text-center">{{ $t('cc_followups') }}</th>
           <th>{{ $t('cm_status') }}</th>
           <th v-if="!compact">{{ $t('cc_assignee') }}</th>
         </tr>
@@ -58,11 +66,13 @@
           @keydown.enter.prevent="open(c)"
           @keydown.space.prevent="open(c)"
         >
-          <td><v-chip size="x-small" :color="severityColor(c.severity)">{{ severityLabel(c.severity) }}</v-chip></td>
+          <td v-if="!internalWork"><v-chip size="x-small" :color="severityColor(c.severity)">{{ severityLabel(c.severity) }}</v-chip></td>
           <td class="title-cell">
+            <div v-if="internalWork && c.work_ref" class="text-caption text-primary font-weight-medium">#{{ c.work_ref }}</div>
             <div class="font-weight-medium text-truncate">{{ c.title }}</div>
             <div class="text-caption text-medium-emphasis">
-              {{ $t(issueTypeLabelKey(c.type)) }}
+              <template v-if="internalWork">{{ workSourceLabel(c.work_source) }}</template>
+              <template v-else>{{ $t(issueTypeLabelKey(c.type)) }}</template>
               <span v-if="c.stream"> · <v-icon size="x-small">mdi-source-fork</v-icon> {{ c.stream_name || streamName(streams, c.stream) }}</span>
               <v-icon v-if="parseCaseImages(c.images).length" size="x-small" class="ml-1">mdi-image-outline</v-icon>
               <span v-if="parseCaseImages(c.images).length">{{ parseCaseImages(c.images).length }}</span>
@@ -83,21 +93,29 @@
           <td class="text-no-wrap">
             <div>{{ formatDateTime(c.created_at) }}</div>
             <div v-if="isActive(c.status)" class="text-caption" :class="waitingHours(c.created_at) >= 24 ? 'text-error' : 'text-medium-emphasis'">
-              {{ $t('cc_waiting', { d: waitingLabel(c.created_at) }) }}
+              {{ $t(internalWork ? 'iw_processing' : 'cc_waiting', { d: durationLabel(c.created_at) }) }}
+            </div>
+            <div v-else-if="internalWork && c.status === 'resolved' && c.resolved_at" class="text-caption text-success" data-testid="internal-work-duration">
+              {{ $t('iw_resolved_in', { d: durationLabel(c.created_at, c.resolved_at) }) }}
             </div>
           </td>
-          <td class="text-center">
+          <td v-if="!internalWork" class="text-center">
             <v-chip v-if="c.followup_count" size="x-small" color="warning" variant="tonal">{{ c.followup_count }}</v-chip>
             <span v-else class="text-medium-emphasis">—</span>
           </td>
           <td><v-chip size="small" variant="tonal" :color="caseStatusColor(c.status)">{{ $t(`cc_status_${c.status}`) }}</v-chip></td>
-          <td v-if="!compact">{{ c.assignee_name || '—' }}</td>
+          <td v-if="!compact">
+            <div>{{ c.assignee_name || '—' }}</div>
+            <div v-if="internalWork && canManageAssignees && c.assignee_zalo_id" class="text-caption text-medium-emphasis" data-testid="internal-work-assignee-zalo-id">
+              Zalo ID: {{ c.assignee_zalo_id }}
+            </div>
+          </td>
         </tr>
         <tr v-if="loadFailed">
-          <td :colspan="compact ? 5 : 7" class="text-center text-error py-6" role="alert">{{ $t('cm_load_failed') }}</td>
+          <td :colspan="tableColumns" class="text-center text-error py-6" role="alert">{{ $t('cm_load_failed') }}</td>
         </tr>
         <tr v-else-if="!loading && cases.length === 0">
-          <td :colspan="compact ? 5 : 7" class="text-center text-medium-emphasis py-6">{{ $t('cc_no_cases') }}</td>
+          <td :colspan="tableColumns" class="text-center text-medium-emphasis py-6">{{ $t(internalWork ? 'iw_no_work' : 'cc_no_cases') }}</td>
         </tr>
       </tbody>
     </v-table>
@@ -109,10 +127,19 @@
       v-model="dialog"
       :tenant-id="tenantId"
       :case-id="selectedId"
+      :case-kind="caseKind"
+      :can-manage-assignees="canManageAssignees"
+      :can-open-source="canOpenSource"
       :deleted-session-id="deletedSessionId"
       @saved="load()"
       @open-session="id => emit('open-session', id)"
       @open-conversation="c => emit('open-conversation', c)"
+    />
+    <InternalWorkAssigneesDialog
+      v-if="internalWork && canManageAssignees"
+      v-model="assigneeSettings"
+      :tenant-id="tenantId"
+      :channels="assignableChannels"
     />
   </div>
 </template>
@@ -122,18 +149,22 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import CaseDialog from './CaseDialog.vue'
+import InternalWorkAssigneesDialog from './InternalWorkAssigneesDialog.vue'
 import {
-  type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, issueTypeLabelKey, parseCaseImages, severityColor, streamName, waitingHours,
+  type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, elapsedMinutes, issueTypeLabelKey, parseCaseImages, severityColor, streamName, waitingHours,
 } from './labels'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   tenantId: string
   compact?: boolean
   subjectType?: string
   subjectId?: string
   customerCode?: string
   deletedSessionId?: string
-}>()
+  caseKind?: 'complaint' | 'internal_work'
+  canManageAssignees?: boolean
+  canOpenSource?: boolean
+}>(), { canOpenSource: true })
 const emit = defineEmits<{
   (e: 'open-session', id: string): void
   (e: 'open-conversation', c: CustomerCase): void
@@ -157,6 +188,11 @@ const channel = ref('')
 const channels = ref<CaseChannel[]>([])
 const dialog = ref(false)
 const selectedId = ref('')
+const assigneeSettings = ref(false)
+const internalWork = computed(() => props.caseKind === 'internal_work')
+const collectionEndpoint = computed(() => `/tenants/${props.tenantId}/${internalWork.value ? 'internal-work' : 'customer-cases'}`)
+const tableColumns = computed(() => internalWork.value ? (props.compact ? 3 : 5) : (props.compact ? 5 : 7))
+const assignableChannels = computed(() => channels.value.filter(c => c.channel_type === 'zalo_oa' || c.channel_type === 'personal_zalo_import'))
 
 const statusTabs = computed(() => {
   const c = counts.value
@@ -199,9 +235,10 @@ async function load(p = page.value) {
   loadFailed.value = false
   const seq = ++requestSeq
   try {
-    const { data } = await api.get(`/tenants/${props.tenantId}/customer-cases`, {
+    const { data } = await api.get(collectionEndpoint.value, {
       params: {
         page: p, per_page: perPage, status: status.value,
+        case_kind: props.caseKind || 'complaint',
         q: query.value || undefined, type: type.value || undefined, severity: severity.value || undefined,
         channel_id: channel.value || undefined, stream: channel.value ? (stream.value || undefined) : undefined,
         subject_type: props.subjectType || undefined, subject_id: props.subjectId || undefined,
@@ -249,22 +286,30 @@ function caseSourceType(c: CustomerCase) {
 
 function isActive(s: string) { return s === 'open' || s === 'in_progress' }
 function severityLabel(s: string) { const k = `cm_severity_${s}`; const v = t(k); return v === k ? s : v }
-function waitingLabel(createdAt: string) {
-  const h = waitingHours(createdAt)
-  if (h < 1) return t('cc_minutes', { n: Math.max(1, Math.round(h * 60)) })
-  if (h < 48) return t('cc_hours', { n: Math.floor(h) })
-  return t('cc_days', { n: Math.floor(h / 24) })
+function durationLabel(createdAt: string, endedAt?: string | null) {
+  const minutes = elapsedMinutes(createdAt, endedAt)
+  if (minutes < 60) return t('cc_minutes', { n: Math.max(1, minutes) })
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return t('cc_hours', { n: hours })
+  const days = Math.floor(hours / 24)
+  const remainingHours = hours % 24
+  return remainingHours ? t('iw_days_hours', { d: days, h: remainingHours }) : t('cc_days', { n: days })
+}
+function workSourceLabel(source?: string) {
+  const key = `iw_source_${source || 'unknown'}`
+  const translated = t(key)
+  return translated === key ? source || t('iw_source_unknown') : translated
 }
 function formatDateTime(v?: string | null) {
   if (!v) return '—'
   return new Date(v).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
 }
 
-watch(() => [props.subjectId, props.customerCode], () => load(1))
+watch(() => [props.subjectId, props.customerCode, props.caseKind], () => load(1))
 watch(() => props.deletedSessionId, id => { if (id) void load() })
 onMounted(() => load(1))
 
-defineExpose({ load, cases, status, channel, channelOptions, stream, streamOptions, selectChannel })
+defineExpose({ load, cases, status, channel, channelOptions, stream, streamOptions, selectChannel, internalWork, durationLabel })
 </script>
 
 <style scoped>

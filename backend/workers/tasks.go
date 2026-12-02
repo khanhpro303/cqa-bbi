@@ -885,30 +885,6 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return work.Reply(confirmed, fallback)
 		}
-		handleExistingWork := func(history string) (bool, error) {
-			if !liveHandoverEligible || strings.TrimSpace(userText) == "" ||
-				matchesSessionKeyword(userText, meta.SessionKeyword) || matchesSessionKeyword(userText, meta.SessionEndKeyword) ||
-				zaloTurnHasInteractiveState(ctx, workKey, userText) {
-				return false, nil
-			}
-			work := prepareZaloOAHandoverWork(ctx, zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
-				payload.Sender.ID, turnID, ""), userText, history, "", false)
-			if !work.Matched {
-				return false, nil
-			}
-			reply := work.CustomerReply
-			if work.NeedsAlert {
-				confirmed, hasDestination := deliverHandoverWork(&work, newHandoverAlert(userText, ""), work.Route)
-				work.Complete(ctx, confirmed)
-				if reply != "" {
-					reply = workReply(&work, confirmed, hasDestination, work.Route)
-				}
-			}
-			if reply = customercases.StripRefs(reply); reply != "" {
-				return true, sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply)
-			}
-			return true, nil
-		}
 
 		// Group assistant mode: the bot reads the whole customer group and
 		// answers only when needed (group_assistant.go).
@@ -916,12 +892,12 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		groupName, groupRole := groupSpeaker(isWhitelisted, isCustomer, whitelistRec.Name, customerRec.Name)
 		botAccountMentioned := false
 		groupMessageEvent := payload.EventName == "user_send_group_text" || payload.EventName == "user_send_group_image"
+		botAccountID := strings.TrimSpace(zaloCreds.OAId)
+		if botAccountID == "" {
+			botAccountID = strings.TrimSpace(matchedChannel.ExternalID)
+		}
 		if payload.SignatureVerified && groupMessageEvent && hasGroup && matchedGroup.ZaloGroupID != "" &&
 			matchedGroup.ChannelID == matchedChannel.ID && (isWhitelisted || isCustomer) {
-			botAccountID := strings.TrimSpace(zaloCreds.OAId)
-			if botAccountID == "" {
-				botAccountID = strings.TrimSpace(matchedChannel.ExternalID)
-			}
 			incomingOAID := strings.TrimSpace(payload.OAID)
 			if botAccountID != "" && incomingOAID != "" && incomingOAID != botAccountID {
 				botAccountID = ""
@@ -974,6 +950,51 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		} else if isWhitelisted {
 			memSenderName = whitelistRec.Name
 		}
+		var nativeMentions []engine.InternalWorkMention
+		if liveHandoverEligible && groupMessageEvent && matchedGroup.ZaloGroupID != "" {
+			nativeMentions = zaloOANativeMentions(ctx, matchedChannel.TenantID, matchedChannel.ID, messageText,
+				botAccountID, matchedChannel.ExternalID, payload.OAID)
+		}
+		workTracked := false
+		trackInternalWork := func(ref, text, history, action string, handover, evaluateNew bool) {
+			if workTracked || !liveHandoverEligible || strings.TrimSpace(text) == "" ||
+				(payload.EventName != "user_send_text" && !groupMessageEvent && payload.EventName != "user_send_image") {
+				return
+			}
+			workTracked = true
+			if ref == "" {
+				ref = zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
+					payload.Sender.ID, turnID, "").InternalWorkReference()
+			}
+			trackZaloOAInternalWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, payload.Sender.ID, turnID, memSenderName,
+				ref, text, history, action, nativeMentions, time.Now(), handover, evaluateNew)
+		}
+
+		handleExistingWork := func(history string) (bool, error) {
+			if !liveHandoverEligible || strings.TrimSpace(userText) == "" ||
+				matchesSessionKeyword(userText, meta.SessionKeyword) || matchesSessionKeyword(userText, meta.SessionEndKeyword) ||
+				zaloTurnHasInteractiveState(ctx, workKey, userText) {
+				return false, nil
+			}
+			work := prepareZaloOAHandoverWork(ctx, zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
+				payload.Sender.ID, turnID, ""), userText, history, "", false)
+			if !work.Matched {
+				return false, nil
+			}
+			trackInternalWork(work.Ref, userText, history, work.Context.StaffAction, false, false)
+			reply := work.CustomerReply
+			if work.NeedsAlert {
+				confirmed, hasDestination := deliverHandoverWork(&work, newHandoverAlert(userText, ""), work.Route)
+				work.Complete(ctx, confirmed)
+				if reply != "" {
+					reply = workReply(&work, confirmed, hasDestination, work.Route)
+				}
+			}
+			if reply = customercases.StripRefs(reply); reply != "" {
+				return true, sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply)
+			}
+			return true, nil
+		}
 
 		// Check session
 		var activeSessionID string
@@ -1009,6 +1030,9 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 			}
 			if start == zaloSessionStayClosed {
+				if !matchesSessionKeyword(userText, meta.SessionEndKeyword) && !zaloTurnHasInteractiveState(ctx, workKey, userText) {
+					trackInternalWork("", userText, renderGroupLines(recentGroupLines(ctx, sessionKey)), "", false, groupMessageEvent)
+				}
 				recordGroupLineOutsideSession(ctx, matchedChannel.TenantID, matchedChannel.ID, payload, matchedGroup.ZaloGroupID,
 					matchedGroup.Name, messageText, memSenderName, isWhitelisted)
 				log.Printf("[zalo-drop] reason=no_session sender=%s key=%s", payload.Sender.ID, sessionKey)
@@ -1246,6 +1270,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		if agentPlan.Mode == agents.ModeSilent {
 			// The message is already in chat memory for staff to pick up.
+			trackInternalWork("", userText, renderGroupLines(recentGroupLines(ctx, sessionKey)), "", false, groupMessageEvent)
 			log.Printf("[agents] channel %s sender %s: staying silent (%s)",
 				matchedChannel.ID, payload.Sender.ID, agentPlan.LogFields())
 			return nil
@@ -1478,6 +1503,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					Route:   "normal", NeedsAlert: true,
 				}
 			}
+			trackInternalWork(work.Ref, userText, handoverHistory, work.Context.StaffAction, true, false)
 			if work.Matched && !work.NeedsAlert {
 				return nil
 			}
@@ -1496,7 +1522,14 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return nil
 		}
 
+		// An explicitly tagged employee request can need tracking even when the
+		// assistant also replies. The work classifier checks the actual request.
+		if !complaintHandover && len(nativeMentions) > 0 {
+			defer trackInternalWork("", userText, handoverHistory, "", false, false)
+		}
+
 		if quietGroupCasualTurn(intent, matchedGroup.ZaloGroupID) {
+			trackInternalWork("", userText, handoverHistory, "", false, true)
 			// In a customer group the owner and staff also talk to each other
 			// ("dạ", "ok anh", "chiều giao nhé"). Answering that chatter floods
 			// the group, so the bot stays silent and leaves closing to the idle
@@ -1588,6 +1621,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					Route:   "unanswered", NeedsAlert: true,
 				}
 			}
+			trackInternalWork(work.Ref, question, handoverHistory, work.Context.StaffAction, true, false)
 			if work.Matched && !work.NeedsAlert {
 				return ""
 			}

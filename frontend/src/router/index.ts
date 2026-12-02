@@ -111,7 +111,6 @@ const router = createRouter({
           path: 'chat-memory',
           name: 'chat-memory',
           component: () => import('../views/ChatMemory.vue'),
-          meta: { anyPerm: ['messages', 'cases'] },
         },
         {
           path: 'notifications',

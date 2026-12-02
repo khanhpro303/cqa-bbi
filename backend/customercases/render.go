@@ -178,7 +178,7 @@ func LastBotReportAt(ctx context.Context, tenantID, subjectType, subjectID, zalo
 	var row struct{ At *time.Time }
 	db.DB.WithContext(ctx).Table("customer_case_events AS e").Select("MAX(e.created_at) AS at").
 		Joins("JOIN customer_cases AS c ON c.id = e.case_id").
-		Where("c.tenant_id = ? AND c.subject_type = ? AND c.subject_id = ? AND e.actor = ? AND e.zalo_user_id = ?", tenantID, subjectType, subjectID, SourceBot, zaloUserID).
+		Where("c.tenant_id = ? AND c.case_kind = ? AND c.subject_type = ? AND c.subject_id = ? AND e.actor = ? AND e.zalo_user_id = ?", tenantID, CaseKindComplaint, subjectType, subjectID, SourceBot, zaloUserID).
 		Scan(&row)
 	if row.At == nil {
 		return time.Time{}

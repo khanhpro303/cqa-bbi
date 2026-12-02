@@ -116,7 +116,18 @@ function inboundImageAttachments(attachments: IncomingGatewayMessage['attachment
   return out;
 }
 
-function groupMentionTurn(message: IncomingGatewayMessage, accountExternalId: string) {
+export interface ZaloPersonMention {
+  user_id: string;
+  display_name: string;
+}
+
+function groupMentionTurn(message: IncomingGatewayMessage, accountExternalId: string): {
+  text: string;
+  wakeText?: string;
+  draftText?: string;
+  botMentioned?: boolean;
+  mentions?: ZaloPersonMention[];
+} {
   const { content, mentions } = message;
   if (message.threadType !== 'group' || !Array.isArray(mentions) || mentions.length === 0) {
     return { text: content };
@@ -133,8 +144,10 @@ function groupMentionTurn(message: IncomingGatewayMessage, accountExternalId: st
   let wakeText = '';
   let internbotText = '';
   let personMentioned = false;
+  const personMentions: ZaloPersonMention[] = [];
+  const mentionedUserIDs = new Set<string>();
   let end = 0;
-  for (const { uid, pos, len } of spans.sort((a, b) => a.pos - b.pos)) {
+  for (const { uid, pos, len } of [...spans].sort((a, b) => a.pos - b.pos)) {
     if (pos < end) continue;
     const ownTag = uid === accountExternalId;
     const beforeTag = content.slice(end, pos);
@@ -145,14 +158,22 @@ function groupMentionTurn(message: IncomingGatewayMessage, accountExternalId: st
     text += beforeTag + visibleTag;
     internbotText += beforeTag + (personTag ? `[tag Zalo: ${JSON.stringify(tag)}]` : visibleTag);
     personMentioned ||= personTag;
+    if (personTag && !mentionedUserIDs.has(uid)) {
+      const displayName = chatbotDisplayName(tag.slice(1));
+      if (displayName) {
+        personMentions.push({ user_id: uid, display_name: displayName });
+        mentionedUserIDs.add(uid);
+      }
+    }
     botMentioned ||= ownTag;
     end = pos + len;
   }
   const tail = content.slice(end);
   wakeText = (wakeText + tail).trim();
   const draftText = personMentioned ? (internbotText + tail).trim() : undefined;
-  if (!botMentioned) return { text: content, wakeText, draftText };
-  return { botMentioned, text: wakeText ? (text + tail).trim() : '', draftText };
+  const structuredMentions = personMentions.length ? personMentions : undefined;
+  if (!botMentioned) return { text: content, wakeText, draftText, mentions: structuredMentions };
+  return { botMentioned, text: wakeText ? (text + tail).trim() : '', draftText, mentions: structuredMentions };
 }
 
 export function buildChatbotRequest(
@@ -220,6 +241,7 @@ export function buildChatbotRequest(
     payload.supports_turn_collection = true;
     if (message.threadType === 'group') payload.supports_internbot_collection = true;
     if (draftText) payload.internbot_text = draftText;
+    if (mentionTurn.mentions?.length) payload.mentions = mentionTurn.mentions;
     const senderName = chatbotDisplayName(message.senderName);
     const sourceName = message.threadType === 'group' ? chatbotDisplayName(message.groupName) : senderName;
     if (senderName) payload.sender_name = senderName;
@@ -227,7 +249,9 @@ export function buildChatbotRequest(
     if (message.threadType === 'user') payload.multiple_images = true;
     if (grouped) {
       payload.turn_collection_mode = collectionMode;
-      const collected = collectedTurnMessages(internbotTurnMessages, message.msgId, text, anchorImages.length);
+      const collected = collectedTurnMessages(
+        internbotTurnMessages, message.msgId, text, anchorImages.length, accountExternalId,
+      );
       payload.turn_messages = collected;
       // The server normalizes turn_messages into the legacy Internbot field.
       // Avoid duplicating long signed photo URLs in the 32 KiB request body.
@@ -288,6 +312,7 @@ export interface RecentThreadMessage {
   text: string;
   sent_at: string;
   image_attachments?: Array<{ url: string }>;
+  mentions?: ZaloPersonMention[];
 }
 
 export function recentThreadMessages(
@@ -352,7 +377,11 @@ export function recentThreadMessages(
   return out.reverse();
 }
 
-function internbotTurnMessage(message: IncomingGatewayMessage, text: string): RecentThreadMessage {
+function internbotTurnMessage(
+  message: IncomingGatewayMessage,
+  text: string,
+  accountExternalId: string,
+): RecentThreadMessage {
   const entry: RecentThreadMessage = {
     message_id: message.msgId.slice(0, 128),
     sender_id: zaloUID.test(message.senderUid) ? message.senderUid : '',
@@ -361,6 +390,8 @@ function internbotTurnMessage(message: IncomingGatewayMessage, text: string): Re
     text,
     sent_at: new Date(message.timestamp).toISOString(),
   };
+  const mentions = groupMentionTurn(message, accountExternalId).mentions;
+  if (mentions?.length) entry.mentions = mentions;
   const images = inboundImageAttachments(message.attachments);
   if (images.length) entry.image_attachments = images;
   return entry;
@@ -371,12 +402,14 @@ function collectedTurnMessages(
   anchorMessageID: string,
   anchorText: string,
   anchorImageCount: number,
+  accountExternalId: string,
 ): RecentThreadMessage[] {
   let remainingImages = Math.max(0, maxInboundImages - anchorImageCount);
   return members.flatMap((member) => {
     const entry = internbotTurnMessage(
       member,
       member.msgId === anchorMessageID ? anchorText.trim() : member.content.trim(),
+      accountExternalId,
     );
     if (member.msgId === anchorMessageID || !entry.image_attachments?.length || remainingImages === 0) {
       delete entry.image_attachments;

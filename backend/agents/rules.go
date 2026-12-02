@@ -92,6 +92,7 @@ var standalonePrompts = []string{
 	engine.PromptPZInternbotCollection,
 	engine.PromptPZInternbotHandoverDraft,
 	engine.PromptPZInternbotWork,
+	engine.PromptInternalWork,
 	engine.PromptCasualReply,
 	engine.PromptInventoryKeyword,
 	engine.PromptImageReader,

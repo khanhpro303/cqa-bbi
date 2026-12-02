@@ -31,6 +31,7 @@ func TestCustomerCasesKeepStreamsAndSourceConversationsScopedMySQL(t *testing.T)
 			{ID: "case-oa", TenantID: "case-views", ChannelID: "oa", SubjectType: "group", SubjectID: "group-id", Stream: "warranty", Images: "[]"},
 			{ID: "case-personal", TenantID: "case-views", ChannelID: "personal", SubjectType: "user", SubjectID: "sender", ZaloGroupID: "group-id", Private: true, Stream: "warranty", Images: "[]"},
 			{ID: "case-historical", TenantID: "case-views", ChannelID: "personal", SubjectType: "user", SubjectID: "sender", Stream: "retired", Images: "[]"},
+			{ID: "work-personal", TenantID: "case-views", ChannelID: "personal", CaseKind: "internal_work", WorkRef: "8231461891e0", SubjectType: "group", SubjectID: "group-id", Title: "Soạn hàng", Images: "[]"},
 			{ID: "case-other", TenantID: "other-tenant", ChannelID: "other-oa", Stream: "warranty", Images: "[]"},
 		},
 		&[]models.Conversation{
@@ -48,7 +49,10 @@ func TestCustomerCasesKeepStreamsAndSourceConversationsScopedMySQL(t *testing.T)
 	}
 
 	router := gin.New()
-	router.Use(func(c *gin.Context) { c.Set("tenant_id", "case-views") })
+	router.Use(func(c *gin.Context) {
+		c.Set("tenant_id", "case-views")
+		c.Set("tenant_role", "owner")
+	})
 	router.GET("/cases", ListCustomerCases)
 	router.GET("/cases/:caseId", GetCustomerCase)
 	router.PATCH("/cases/:caseId", UpdateCustomerCase)
@@ -89,6 +93,20 @@ func TestCustomerCasesKeepStreamsAndSourceConversationsScopedMySQL(t *testing.T)
 	if row := byID["case-historical"]; row.SourceGroupName != "" || row.ConversationID != "conv-direct" {
 		t.Fatalf("wrong personal direct case source: %+v", row)
 	}
+	response = request(http.MethodGet, "/cases?case_kind=internal_work&status=all&q=%238231461891e0", "", http.StatusOK)
+	if err := json.Unmarshal(response.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Data) != 1 || list.Data[0].ID != "work-personal" || len(list.Streams) != 0 {
+		t.Fatalf("internal work queue leaked complaint data or streams: %+v", list)
+	}
+	res := request(http.MethodPatch, "/cases/work-personal", `{"status":"resolved","resolution":"Kho đã soạn và báo book ship"}`, http.StatusOK)
+	var resolved struct{ Case models.CustomerCase }
+	if err := json.Unmarshal(res.Body.Bytes(), &resolved); err != nil || resolved.Case.Status != "resolved" ||
+		resolved.Case.ResolvedAt == nil || resolved.Case.Resolution != "Kho đã soạn và báo book ship" {
+		t.Fatalf("resolved internal work = %+v, error = %v", resolved.Case, err)
+	}
+	request(http.MethodGet, "/cases?case_kind=unknown", "", http.StatusBadRequest)
 
 	request(http.MethodGet, "/cases?stream=warranty", "", http.StatusBadRequest)
 	response = request(http.MethodGet, "/cases?channel_id=personal&stream=warranty", "", http.StatusOK)

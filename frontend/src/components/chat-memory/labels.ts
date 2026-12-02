@@ -136,6 +136,9 @@ export interface CaseImage {
 
 export interface CustomerCase {
   id: string
+  case_kind?: 'complaint' | 'internal_work'
+  work_ref?: string
+  work_source?: 'internbot' | 'personal_zalo' | 'zalo_oa'
   channel_id: string
   subject_type: 'user' | 'group'
   subject_id: string
@@ -156,6 +159,7 @@ export interface CustomerCase {
   opened_session_id: string
   assignee_id: string
   assignee_name: string
+  assignee_zalo_id?: string
   customer_update: string
   resolution: string
   followup_count: number
@@ -285,6 +289,15 @@ export function caseEventIcon(kind: string): string {
 // waitingHours is how long a case has waited since it was opened, in hours.
 export function waitingHours(createdAt: string, now = Date.now()): number {
   return Math.max(0, (now - new Date(createdAt).getTime()) / 3_600_000)
+}
+
+// elapsedMinutes uses exact timestamps, so a completed item reports its actual
+// processing duration instead of counting calendar dates.
+export function elapsedMinutes(createdAt: string, endedAt?: string | null, now = Date.now()): number {
+  const start = new Date(createdAt).getTime()
+  const end = endedAt ? new Date(endedAt).getTime() : now
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0
+  return Math.max(0, Math.floor((end - start) / 60_000))
 }
 
 export interface CaseStream {
