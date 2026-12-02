@@ -279,7 +279,19 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 				schedulePersonalZaloSessionTimeout(timeoutQueue, sessionConfig, req, turn)
 			}
 		}
-		if directSessionRequired && !turn.RunFlow {
+		var existingWork engine.ZaloHandoverWork
+		if personalZaloMayMatchExistingWork(ctx, sessionConfig, req, turn, groupTurn, guest, handover,
+			requestedHandover, inferredComplaint, addressed) {
+			existingWork = preparePersonalZaloExistingHandover(ctx, channel, req)
+			if existingWork.Matched {
+				if !existingWork.NeedsAlert {
+					c.Status(http.StatusNoContent)
+					return
+				}
+				handover = true
+			}
+		}
+		if directSessionRequired && !turn.RunFlow && !existingWork.Matched {
 			if turn.Reply == "" {
 				c.Status(http.StatusNoContent)
 				return
@@ -287,7 +299,7 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			// A session keyword takes precedence if it also matches a handover phrase.
 			handover = false
 		}
-		promoteComplaint := !guest && canRouteComplaint && addressed && !turn.RunFlow && turn.Reply == "" &&
+		promoteComplaint := !existingWork.Matched && !guest && canRouteComplaint && addressed && !turn.RunFlow && turn.Reply == "" &&
 			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword) &&
 			(requestedHandover || workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text))
 		if addressed && canRouteGuest && !handover && (turn.RunFlow || promoteComplaint) {
@@ -301,7 +313,7 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			requestedHandover = true
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
 		}
-		generation := personalZaloAIResult{reply: turn.Reply, handover: handover, complaint: complaints && turn.RunFlow}
+		generation := personalZaloAIResult{reply: turn.Reply, handover: handover, complaint: complaints && turn.RunFlow && !existingWork.Matched}
 		handoverReason, staffAction := "", ""
 		canHandover := addressed || !groupTurn.Staff
 		if turn.RunFlow && !handover {
@@ -421,9 +433,13 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			}
 		}
 		if handover {
-			closePersonalZaloSession(ctx, req)
-			clearPersonalZaloStaffFollowup(ctx, req)
-			reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req, handoverReason, staffAction)
+			if existingWork.Matched {
+				reply = sendPersonalZaloPreparedHandover(ctx, cfg, latestChannel, req, existingWork)
+			} else {
+				closePersonalZaloSession(ctx, req)
+				clearPersonalZaloStaffFollowup(ctx, req)
+				reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req, handoverReason, staffAction)
+			}
 		}
 		if reply == "" {
 			if flowErr != nil {
@@ -458,6 +474,17 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 		}
 		c.JSON(http.StatusOK, response)
 	}
+}
+
+func personalZaloMayMatchExistingWork(ctx context.Context, session personalZaloSessionConfig, req personalZaloChatbotRequest,
+	turn personalZaloTurn, groupTurn personalZaloGroupTurn, guest, handover, requestedHandover, inferredComplaint, addressed bool,
+) bool {
+	if guest || groupTurn.Staff || handover || requestedHandover || inferredComplaint || turn.Reply != "" {
+		return false
+	}
+	conversationEligible := addressed || groupTurn.Inferred ||
+		(req.ThreadType == personalZaloThreadGroup && session.GroupAssistantMode)
+	return conversationEligible && personalZaloCanCollectTurn(ctx, session, req)
 }
 
 func personalZaloCanCollectTurn(ctx context.Context, session personalZaloSessionConfig, req personalZaloChatbotRequest) bool {

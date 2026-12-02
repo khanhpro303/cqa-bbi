@@ -77,11 +77,11 @@ jobs:
           npm ci
           npx vitest run
           npm run build
-      - name: Verify Zalo turn collection against Redis
+      - name: Verify Zalo turn collection and handoff against Redis
         working-directory: backend
         env:
           TEST_REDIS_ADDR: 127.0.0.1:6379
-        run: go test ./conversationturn ./api/handlers ./workers -run 'Test(Wait|PersonalZaloInternbotSignedDelivery|ZaloTurn)' -count=1
+        run: go test ./conversationturn ./api/handlers ./workers ./engine -run 'Test(Wait|PersonalZaloInternbotSignedDelivery|PersonalZalo.*Handover|PersonalZaloMayMatchExistingWork|PreparePersonalZaloExistingHandover|SendPersonalZaloPreparedHandover|ZaloTurn|ZaloHandover|ZaloOA.*Handover)' -count=1
       - uses: actions/setup-node@v4
         with:
           node-version: 22

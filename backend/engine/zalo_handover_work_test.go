@@ -1,0 +1,191 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+)
+
+func TestZaloHandoverWorkRejectsUnsupportedMatches(t *testing.T) {
+	assessment := zaloHandoverAssessment{Evidence: "kiện hàng tuần trước", CurrentEvidence: "kiện này"}
+	if assessment.hasLinkEvidence("Em hỏi đơn khác ạ", "Nhân viên đang kiểm tra kiện hàng tuần trước", "") {
+		t.Fatal("a quote from history alone must not link an unrelated turn")
+	}
+	if !assessment.hasLinkEvidence("kiện này còn nguyên hộp ạ", "Nhân viên đang kiểm tra kiện hàng tuần trước", "") {
+		t.Fatal("a quote from each turn should support the link")
+	}
+}
+
+type zaloWorkTestSender struct {
+	err   error
+	calls int
+}
+
+func (s *zaloWorkTestSender) SendGroupMessage(_ context.Context, _, _ string) error {
+	s.calls++
+	return s.err
+}
+
+func TestZaloHandoverWorkStaffDeliveryRequiresConfirmation(t *testing.T) {
+	address := os.Getenv("TEST_REDIS_ADDR")
+	if address == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client := redis.NewClient(&redis.Options{Addr: address})
+	database, err := gorm.Open(mysql.New(mysql.Config{
+		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,
+	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousDB, previousRedis := db.DB, db.RedisClient
+	db.DB, db.RedisClient = database, client
+	t.Cleanup(func() {
+		db.DB, db.RedisClient = previousDB, previousRedis
+		_ = client.Close()
+		if pool, err := database.DB(); err == nil {
+			_ = pool.Close()
+		}
+	})
+	if err := database.Callback().Query().After("gorm:query").Register("test:zalo-work-destination", func(tx *gorm.DB) {
+		if group, ok := tx.Statement.Dest.(*models.CRMGroup); ok {
+			group.ZaloGroupID = "management-room"
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tenant := uuid.NewString()
+	alert := HandoverAlert{TenantID: tenant, Channel: models.Channel{ID: "channel", Metadata: `{"handover_alert_group_id":"staff-group"}`},
+		WorkRef: "reference", WorkSummary: "Staff-only details", WorkUpdate: true, DedupeKey: "zalo-work:failed"}
+	defer client.Del(context.Background(), "handover_alert:"+tenant+":zalo-work:failed:staff-group", "handover_alert:"+tenant+":zalo-work:next:staff-group")
+	sender := &zaloWorkTestSender{err: errors.New("missing provider receipt")}
+	if NotifyHandover(t.Context(), sender, alert) || NotifyHandover(t.Context(), sender, alert) || sender.calls != 1 {
+		t.Fatalf("unconfirmed delivery must not be claimed or resent, got %d sends", sender.calls)
+	}
+	alert.DedupeKey = "zalo-work:next"
+	sender.err = nil
+	if NotifyHandover(t.Context(), sender, alert, HandoverTracking{SourceGroupID: "management-room"}) || sender.calls != 1 {
+		t.Fatal("an internal summary must never be sent to its source chat")
+	}
+	if !NotifyHandover(t.Context(), sender, alert) || !NotifyHandover(t.Context(), sender, alert) || sender.calls != 2 {
+		t.Fatalf("one new revision must deliver once and preserve the receipt, got %d sends", sender.calls)
+	}
+}
+
+func TestZaloHandoverWorkS062LS22Replay(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	if err := client.Ping(t.Context()).Err(); err != nil {
+		t.Fatal(err)
+	}
+	previousRedis, previousAssessment := db.RedisClient, runZaloHandoverAssessment
+	db.RedisClient = client
+	t.Cleanup(func() {
+		db.RedisClient, runZaloHandoverAssessment = previousRedis, previousAssessment
+		_ = client.Close()
+	})
+
+	const first = "FF805 3 mũ, E31 đen bóng S-M, ADV nâu sz 43, găng Snow Man 2XL lỗi trả hãng.\nGồm có các sản phẩm này em à.\nSpx ý em"
+	const history = "16:00:26 Khách: Kích thước 64,55,51 ạ\n16:00:36 Khách: Em đóng thành 1 kiện to rồi\n16:00:38 Nhân viên Mia: C định gửi bên DVVC nào vậy ạ?\n16:01:35 Khách: SPX không nhận bưu phẩm to\n16:02:07 Nhân viên Mia: Xem phí trước để kho xin duyệt xong rồi mình hẵng bấm đặt nha."
+	const more = "Tất cả sản phẩm đều mới chưa qua sử dụng ạ\nMình check giúp em xem kho bên nào nếu ship không qua thì bên em chủ động chở sang ạ\nVà 1 đôi Snow Man sz 2XL lỗi trả hãng ạ"
+	const pending = "kiện hàng gửi bảo hành và phương án vận chuyển"
+	const supplement = "găng Snow Man 2XL và kho nhận trực tiếp"
+	const unrelated = "Cho em hỏi số dư một đơn khác ạ"
+
+	for _, channel := range []struct{ name, route string }{{"personal-chatbot", "normal"}, {"zalo-oa-thieu-du-lieu", "unanswered"}} {
+		t.Run(channel.name, func(t *testing.T) {
+			ctx := t.Context()
+			scope := ZaloHandoverScope{TenantID: uuid.NewString(), ChannelID: channel.name, ThreadType: "group", ThreadID: "6022", SenderID: "101", TurnID: "106", Route: channel.route}
+			key, _ := scope.keys()
+			t.Cleanup(func() { _ = client.Del(context.Background(), key).Err() })
+			var openedRef string
+			repeat := false
+			runZaloHandoverAssessment = func(_ context.Context, _ string, message, surrounding, candidates string) zaloHandoverAssessment {
+				var raw zaloHandoverAssessment
+				switch message {
+				case first:
+					if !strings.Contains(surrounding, "kho xin duyệt xong rồi mình hẵng bấm đặt") {
+						t.Fatal("assistant missed the staff decision attached to the turn")
+					}
+					raw.ZaloHandoverContext = ZaloHandoverContext{Topic: pending, StaffAction: "Xác nhận cách gửi, kiểm tra phí và chờ kho duyệt trước khi đặt."}
+				case more:
+					if !strings.Contains(candidates, openedRef) || (!repeat && !strings.Contains(candidates, "người gửi mới")) {
+						t.Fatal("match lost the existing work or cross-sender context")
+					}
+					raw.WorkRef, raw.Evidence, raw.CurrentEvidence = openedRef, "SPX không nhận bưu phẩm to", "Mình check giúp em xem kho bên nào"
+					raw.ZaloHandoverContext = ZaloHandoverContext{Topic: supplement, StaffAction: "Đối chiếu hàng lỗi và xác nhận kho nhận trực tiếp nếu không gửi được."}
+					if !repeat {
+						raw.Brief = "Kiện 64 × 55 × 51 đang chờ kho duyệt phương án gửi. Khách bổ sung găng Snow Man 2XL lỗi và đề nghị điểm nhận trực tiếp nếu hãng vận chuyển không nhận."
+					}
+				case unrelated:
+					raw.WorkRef, raw.Evidence, raw.CurrentEvidence = openedRef, "SPX không nhận bưu phẩm to", "giá cước SPX"
+				}
+				encoded, _ := json.Marshal(raw)
+				return parseZaloHandoverAssessment(string(encoded))
+			}
+
+			initial := PrepareZaloHandoverWork(ctx, scope, first, history, "", true)
+			openedRef = initial.Ref
+			if openedRef == "" || initial.Matched || !initial.NeedsAlert {
+				t.Fatalf("want a new handoff work item, got %+v", initial)
+			}
+			alert := BuildHandoverAlertMessage(initial.Apply(HandoverAlert{Message: first}), time.Now())
+			if !strings.Contains(alert, openedRef) || !strings.Contains(alert, "chờ kho duyệt trước khi đặt") {
+				t.Fatalf("initial alert lost reference or pending decision: %q", alert)
+			}
+			initial.Complete(ctx, true)
+			if retry := PrepareZaloHandoverWork(ctx, scope, first, history, "", true); retry.NeedsAlert || !retry.Confirmed {
+				t.Fatalf("confirmed alert must not be sent a second time: %+v", retry)
+			}
+
+			follow := scope
+			follow.SenderID, follow.TurnID, follow.Route = "102", "113", "normal"
+			update := PrepareZaloHandoverWork(ctx, follow, more, history, "", false)
+			if !update.Matched || !update.NeedsAlert || update.Ref != openedRef || update.Route != channel.route || update.DeliveryID("") == initial.DeliveryID("") {
+				t.Fatalf("update must use same work and staff route, with a new delivery revision: %+v", update)
+			}
+			body := BuildHandoverAlertMessage(update.Apply(HandoverAlert{Message: more}), time.Now())
+			if !strings.Contains(body, "Cập nhật việc #"+openedRef) || !strings.Contains(body, "kho duyệt phương án gửi") {
+				t.Fatalf("internal update lost the open work or its context: %q", body)
+			}
+			if reply := update.Reply(false, "dự phòng"); strings.Contains(reply, "đã gửi") || !strings.Contains(reply, supplement) {
+				t.Fatalf("unconfirmed send needs a truthful contextual reply: %q", reply)
+			}
+			update.Complete(ctx, false)
+			if retry := PrepareZaloHandoverWork(ctx, follow, more, history, "", false); !retry.NeedsAlert || retry.Confirmed || retry.DeliveryID("") != update.DeliveryID("") {
+				t.Fatalf("unconfirmed retried turn must keep its delivery identity: %+v", retry)
+			}
+			update.Complete(ctx, true)
+			if reply := update.Reply(true, "dự phòng"); !strings.Contains(reply, "đã gửi thêm thông tin về "+supplement) || strings.Contains(reply, openedRef) {
+				t.Fatalf("confirmed update should tell the customer what was added: %q", reply)
+			}
+			repeat = true
+			follow.TurnID = "114"
+			if duplicate := PrepareZaloHandoverWork(ctx, follow, more, history, "", false); !duplicate.Matched || duplicate.NeedsAlert || !duplicate.Confirmed {
+				t.Fatalf("redundant followup should not alert again: %+v", duplicate)
+			}
+			follow.TurnID = "115"
+			if other := PrepareZaloHandoverWork(ctx, follow, unrelated, history, "", true); other.Matched || other.Ref == openedRef || !other.NeedsAlert {
+				t.Fatalf("unrelated request must open a separate work item: %+v", other)
+			}
+			follow.ThreadID = "other"
+			if foreign := PrepareZaloHandoverWork(ctx, follow, more, history, "", false); foreign.Matched || foreign.Ref != "" {
+				t.Fatalf("work must not cross source conversations: %+v", foreign)
+			}
+		})
+	}
+}
