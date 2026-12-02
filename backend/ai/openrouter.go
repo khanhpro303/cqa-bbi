@@ -17,9 +17,9 @@ import (
 // OpenAIProvider: same request and response shapes, Chat Completions only.
 const (
 	OpenRouterBaseURL = "https://openrouter.ai/api/v1"
-	// OpenRouterDefaultModel is used when no model is set. Free models come
-	// and go: the Settings page lists the current free ones.
-	OpenRouterDefaultModel = "meta-llama/llama-3.3-70b-instruct:free"
+	// OpenRouterDefaultModel routes to available free models when none is selected.
+	OpenRouterDefaultModel    = "openrouter/free"
+	OpenRouterModelSettingKey = "ai_model_openrouter"
 )
 
 // NewOpenRouterProvider builds an OpenRouter client. model is an OpenRouter

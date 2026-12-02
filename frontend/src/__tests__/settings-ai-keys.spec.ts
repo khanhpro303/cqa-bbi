@@ -17,7 +17,7 @@ async function mountSettings() {
   const wrapper = shallowMount(Settings, {
     global: {
       stubs: Object.fromEntries([
-        'VAlert', 'VBtn', 'VCard', 'VChip', 'VCol', 'VDivider', 'VIcon', 'VExpansionPanels', 'VExpansionPanel',
+        'VAlert', 'VBtn', 'VCard', 'VChip', 'VCol', 'VCombobox', 'VDivider', 'VIcon', 'VExpansionPanels', 'VExpansionPanel',
         'VExpansionPanelTitle', 'VExpansionPanelText', 'VList', 'VListItem', 'VRow', 'VSelect', 'VSnackbar',
         'VSwitch', 'VTable', 'VTextField', 'RouterLink', 'FacebookAccountManager',
       ].map(name => [name, true])),
@@ -29,7 +29,7 @@ async function mountSettings() {
   return wrapper
 }
 
-describe('Settings > AI configuration (keys only)', () => {
+describe('Settings > AI configuration', () => {
   beforeEach(() => {
     resetAIModelCatalog()
     settings = {
@@ -50,11 +50,13 @@ describe('Settings > AI configuration (keys only)', () => {
     mocks.post.mockReset().mockResolvedValue({ data: { provider: 'openai', message: 'API key works' } })
   })
 
-  it('has no model pickers and links to Agents AI task models', async () => {
+  it('shows a model field for OpenRouter and links to Agents AI task models', async () => {
     const wrapper = await mountSettings()
     expect(wrapper.find('[data-testid="ai-task-model-settings"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="ai-flow-model-settings"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="ai-task-models-link"]').exists()).toBe(true)
+    const modelInput = wrapper.get('[data-testid="ai-provider-openrouter"]').get('[data-testid="ai-model-openrouter"]')
+    expect(modelInput.attributes('item-title')).toBe('value')
     for (const provider of ['claude', 'gemini', 'openai', 'openrouter', '9router']) {
       expect(wrapper.find(`[data-testid="ai-provider-${provider}"]`).exists()).toBe(true)
     }
@@ -114,6 +116,45 @@ describe('Settings > AI configuration (keys only)', () => {
       provider: 'gemini', api_key: 'g-key', base_url: '', model: 'gemini-2.5-flash',
     })
     wrapper.unmount()
+  })
+
+  it('tests an edited OpenRouter model before save and reloads the scoped model afterward', async () => {
+    settings.ai_api_key_openrouter = '••••••••'
+    settings.ai_model_openrouter = 'vendor/previous:free'
+    const wrapper = await mountSettings()
+    const vm = wrapper.vm as any
+    expect(vm.drafts.openrouter.model).toBe('vendor/previous:free')
+
+    await wrapper.getComponent({ name: 'v-combobox' }).vm.$emit('update:modelValue', ' meta-llama/llama-3.3-70b-instruct ')
+    await vm.testProvider('openrouter')
+    const connection = { provider: 'openrouter', api_key: '••••••••', base_url: '', model: 'meta-llama/llama-3.3-70b-instruct' }
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/tenant-1/settings/ai/test', connection)
+
+    settings.ai_model_openrouter = connection.model
+    await vm.saveProvider('openrouter')
+    expect(mocks.put).toHaveBeenLastCalledWith('/tenants/tenant-1/settings/ai', { ...connection, credentials_only: true })
+    expect(vm.drafts.openrouter.model).toBe(connection.model)
+    expect(vm.creds.defaultProvider).toBe('openai')
+    wrapper.unmount()
+  })
+
+  it('shows the existing tenant default when OpenRouter is active and the free router on first setup', async () => {
+    settings = { ai_provider: 'openrouter', ai_model: 'vendor/current:free', ai_api_key_openrouter: '••••••••' }
+    const existing = await mountSettings()
+    expect((existing.vm as any).drafts.openrouter.model).toBe('vendor/current:free')
+    existing.unmount()
+
+    settings = { ai_provider: 'claude' }
+    const fresh = await mountSettings()
+    const vm = fresh.vm as any
+    expect(vm.drafts.openrouter.model).toBe('openrouter/free')
+    vm.drafts.openrouter.apiKey = 'new-key'
+    vm.drafts.openrouter.model = 'vendor/selected:free'
+    await vm.saveProvider('openrouter')
+    expect(mocks.put).toHaveBeenLastCalledWith('/tenants/tenant-1/settings/ai', {
+      provider: 'openrouter', api_key: 'new-key', base_url: '', model: 'vendor/selected:free',
+    })
+    fresh.unmount()
   })
 
   it('requires the 9router endpoint and checks the token by listing its models', async () => {

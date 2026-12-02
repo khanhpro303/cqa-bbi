@@ -134,3 +134,106 @@ func TestMySQLAITaskModelsUseScopedProviderCredentials(t *testing.T) {
 		t.Fatalf("resolve inherited model = %s/%s: %v", resolved.Provider, resolved.Model, err)
 	}
 }
+
+func TestMySQLOpenRouterSettingsTestAndSaveSelectedModel(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.ActivityLog{}); err != nil {
+		t.Fatal(err)
+	}
+	const tenantID = "tenant-a"
+	createFacebookOAuthTenant(t, database, tenantID)
+	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+	t.Setenv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
+	t.Setenv("DB_PASSWORD", "test-password")
+	t.Setenv("CQA_MESSENGER_JOURNEY_ENABLED", "false")
+
+	const retiredModel = "meta-llama/llama-3.3-70b-instruct:free"
+	const paidModel = "meta-llama/llama-3.3-70b-instruct"
+	modelCalls := make(chan string, 10)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Model string }
+		if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "Bearer openrouter-test-key" || json.NewDecoder(r.Body).Decode(&body) != nil {
+			t.Errorf("OpenRouter test called an unexpected endpoint or sent invalid credentials or payload")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		modelCalls <- body.Model
+		if body.Model == retiredModel {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"error":{"message":"This model is unavailable for free; use `+paidModel+`","code":404}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"ok"}}]}`)
+	}))
+	t.Cleanup(proxy.Close)
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set("tenant_id", tenantID)
+		c.Set("tenant_role", "owner")
+	})
+	router.PUT("/ai", SaveAISettings)
+	router.POST("/ai/test", TestAIKey)
+	request := func(method, path string, body map[string]any, wantStatus int) string {
+		t.Helper()
+		payload, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(string(payload)))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != wantStatus {
+			t.Fatalf("%s %s: status %d, want %d: %s", method, path, rec.Code, wantStatus, rec.Body)
+		}
+		return rec.Body.String()
+	}
+	checkModelCall := func(want string) {
+		t.Helper()
+		select {
+		case model := <-modelCalls:
+			if model != want || len(modelCalls) != 0 {
+				t.Fatalf("OpenRouter called %q, want exactly one call to %q", model, want)
+			}
+		default:
+			t.Fatalf("OpenRouter did not receive a call to %q", want)
+		}
+	}
+	request(http.MethodPut, "/ai", map[string]any{"provider": "openai", "api_key": "openai-test-key", "model": "gpt-5-mini"}, http.StatusOK)
+	request(http.MethodPut, "/ai", map[string]any{
+		"provider": "openrouter", "api_key": "openrouter-test-key", "base_url": proxy.URL, "credentials_only": true,
+	}, http.StatusOK)
+	request(http.MethodPost, "/ai/test", map[string]any{"provider": "openrouter"}, http.StatusOK)
+	checkModelCall("openrouter/free")
+	response := request(http.MethodPost, "/ai/test", map[string]any{"provider": "openrouter", "model": retiredModel}, http.StatusBadRequest)
+	checkModelCall(retiredModel)
+	if !strings.Contains(response, retiredModel) || !strings.Contains(response, "unavailable for free") {
+		t.Fatalf("missing model context in OpenRouter error: %s", response)
+	}
+	request(http.MethodPost, "/ai/test", map[string]any{"provider": "openrouter", "model": " " + paidModel + " "}, http.StatusOK)
+	checkModelCall(paidModel)
+	request(http.MethodPut, "/ai", map[string]any{
+		"provider": "openrouter", "api_key": "••••••••", "base_url": proxy.URL, "model": " " + paidModel + " ", "credentials_only": true,
+	}, http.StatusOK)
+	if getPlainSetting(tenantID, "ai_model") != "gpt-5-mini" || getPlainSetting(tenantID, "ai_provider") != "openai" {
+		t.Fatal("saving OpenRouter settings changed the tenant default provider or model")
+	}
+	request(http.MethodPost, "/ai/test", map[string]any{"provider": "openrouter"}, http.StatusOK)
+	checkModelCall(paidModel)
+
+	request(http.MethodPut, "/ai", map[string]any{"provider": "openrouter", "model": retiredModel, "model_only": true}, http.StatusOK)
+	request(http.MethodPut, "/ai", map[string]any{
+		"provider": "openrouter", "api_key": "••••••••", "base_url": proxy.URL, "model": "openrouter/free", "credentials_only": true,
+	}, http.StatusOK)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := engine.ResolveTenantAIProvider(tenantID, cfg, engine.AITaskQC)
+	if err != nil || resolved.Client == nil || resolved.Provider != "openrouter" || resolved.Model != "openrouter/free" {
+		t.Fatalf("resolve inherited OpenRouter model = %s/%s: %v", resolved.Provider, resolved.Model, err)
+	}
+	request(http.MethodPost, "/ai/test", nil, http.StatusOK)
+	checkModelCall("openrouter/free")
+}
