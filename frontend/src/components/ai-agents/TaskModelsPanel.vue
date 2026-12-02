@@ -1,7 +1,8 @@
 <template>
   <div data-testid="panel-models">
     <div class="d-flex align-start flex-wrap ga-3 mb-4">
-      <div class="text-body-2 text-medium-emphasis flex-grow-1" style="min-width: 260px">
+      <h2 v-if="tasksOnly" id="ai-task-provider-priorities-title" class="text-h6 font-weight-bold flex-grow-1">{{ $t('tm_priority_title') }}</h2>
+      <div v-else class="text-body-2 text-medium-emphasis flex-grow-1" style="min-width: 260px">
         {{ $t('tm_intro') }}
         <router-link :to="`/${tenantId}/settings`" data-testid="tm-keys-link">{{ $t('tm_keys_link') }}</router-link>.
       </div>
@@ -9,7 +10,7 @@
     </div>
 
     <!-- Default model -->
-    <v-card class="pa-4 pa-sm-5 mb-5" data-testid="tm-default">
+    <v-card v-if="!tasksOnly" class="pa-4 pa-sm-5 mb-5" data-testid="tm-default">
       <div class="text-subtitle-1 font-weight-bold mb-1">{{ $t('tm_default_title') }}</div>
       <div class="text-body-2 text-medium-emphasis mb-4">{{ $t('tm_default_desc') }}</div>
       <v-row dense>
@@ -111,10 +112,10 @@
 
     <div data-testid="ai-task-model-settings">
       <!-- Around the chatbot -->
-      <div class="text-h6 font-weight-bold mb-1" data-testid="tm-section-chatbot">{{ $t('tm_section_chatbot') }}</div>
-      <div class="text-body-2 text-medium-emphasis mb-3">{{ $t('tm_section_chatbot_desc') }}</div>
+      <div v-if="!tasksOnly" class="text-h6 font-weight-bold mb-1" data-testid="tm-section-chatbot">{{ $t('tm_section_chatbot') }}</div>
+      <div v-if="!tasksOnly" class="text-body-2 text-medium-emphasis mb-3">{{ $t('tm_section_chatbot_desc') }}</div>
 
-      <v-card class="pa-4 pa-sm-5 mb-4" data-testid="ai-flow-model-settings">
+      <v-card v-if="!tasksOnly" class="pa-4 pa-sm-5 mb-4" data-testid="ai-flow-model-settings">
         <div class="d-flex justify-space-between align-center flex-wrap ga-2 mb-1">
           <div class="text-subtitle-1 font-weight-bold">{{ $t('tm_flows_title') }}</div>
         </div>
@@ -200,7 +201,7 @@
         <div v-else-if="!flowSettingsError" class="text-body-2 text-medium-emphasis">{{ $t('tm_flow_missing') }}</div>
       </v-card>
 
-      <v-card v-if="agents.length" class="pa-4 pa-sm-5 mb-4" data-testid="tm-agents">
+      <v-card v-if="!tasksOnly && agents?.length" class="pa-4 pa-sm-5 mb-4" data-testid="tm-agents">
         <div class="text-subtitle-1 font-weight-bold mb-1">{{ $t('tm_agents_title') }}</div>
         <div class="text-body-2 text-medium-emphasis mb-3">{{ $t('tm_agents_desc') }}</div>
         <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
@@ -251,6 +252,8 @@
         </div>
       </v-card>
 
+      <div v-if="taskSections.length" class="text-body-2 text-medium-emphasis mb-3">{{ $t('tm_priority_desc') }}</div>
+
       <template v-for="section in taskSections" :key="section.id">
         <template v-if="section.id === 'other'">
           <div class="text-h6 font-weight-bold mb-1 mt-6" data-testid="tm-section-other">{{ $t('tm_section_other') }}</div>
@@ -269,81 +272,154 @@
             :data-testid="`ai-task-${task.key}`"
           >
             <v-divider v-if="index > 0" class="my-3" />
-            <v-row dense align="start">
-              <v-col cols="12" md="4" class="mb-1 mb-md-0">
+            <v-row dense align="start" class="task-priority-editor">
+              <v-col cols="12" md="3" class="mb-2 mb-md-0">
                 <div class="text-body-2 font-weight-medium">{{ task.label }}</div>
                 <div class="d-flex align-center flex-wrap ga-1 mt-1">
                   <span class="text-caption text-medium-emphasis">{{ task.capability === 'vision' ? $t('tm_cap_vision') : $t('tm_cap_text') }}</span>
                   <v-chip v-if="!task.provider" size="x-small" color="primary" variant="tonal">{{ $t('tm_inherits') }}</v-chip>
-                  <v-chip v-else-if="isTaskChanged(task)" size="x-small" color="warning" variant="tonal">{{ $t('tm_unsaved') }}</v-chip>
+                  <v-chip v-if="isTaskChanged(task)" size="x-small" color="warning" variant="tonal">{{ $t('tm_unsaved') }}</v-chip>
                 </div>
               </v-col>
-              <v-col cols="12" sm="5" md="3" class="mb-1 mb-sm-0">
-                <v-select
-                  :model-value="task.provider"
-                  :label="$t('tm_provider')"
-                  :items="taskProviderOptions"
-                  variant="outlined"
-                  density="compact"
-                  hide-details="auto"
-                  :disabled="!canEdit || savingTaskSettings"
-                  @update:model-value="selectTaskProvider(task, $event)"
+              <v-col cols="12" md="9">
+                <div
+                  v-for="(choice, priorityIndex) in taskPriorityEntries(task)"
+                  :key="choice.provider || 'tenant-default'"
+                  class="task-priority-row"
+                  :class="{
+                    'task-priority-row--dragging': draggedPriority?.taskKey === task.key && draggedPriority.index === priorityIndex,
+                    'task-priority-row--single': !task.fallbacks.length,
+                  }"
+                  :data-priority-provider="choice.provider || 'tenant-default'"
+                  :data-testid="`ai-task-${task.key}-priority-${priorityIndex + 1}`"
+                  @dragover="allowPriorityDrop($event, task, priorityIndex)"
+                  @drop="dropPriority(task, priorityIndex)"
                 >
-                  <template #selection="{ item }">
-                    <div class="d-flex align-center ga-2 text-truncate">
-                      <AIProviderIcon v-if="item.value" :provider="item.value" :size="18" variant="mark" />
-                      <span class="text-truncate">{{ item.title }}</span>
-                    </div>
-                  </template>
-                  <template #item="{ props: itemProps, item }">
-                    <v-list-item v-bind="itemProps" :title="undefined">
-                      <template v-if="item.value" #prepend>
-                        <AIProviderIcon :provider="item.value" :size="18" variant="mark" class="mr-3" />
+                  <div class="task-priority-number" :aria-label="$t('tm_priority_n', { n: priorityIndex + 1 })">{{ priorityIndex + 1 }}</div>
+                  <v-icon
+                    v-if="task.fallbacks.length"
+                    class="task-priority-handle"
+                    :class="{ 'task-priority-handle--disabled': !canDragPriority(task, priorityIndex) }"
+                    :aria-label="$t('tm_drag_priority')"
+                    :draggable="canEdit && !savingTaskSettings && canDragPriority(task, priorityIndex)"
+                    size="20"
+                    @dragstart="startPriorityDrag($event, task, priorityIndex)"
+                    @dragend="draggedPriority = null"
+                  >mdi-drag</v-icon>
+                  <div class="task-priority-fields">
+                    <v-select
+                      :model-value="choice.provider"
+                      :label="$t('tm_provider')"
+                      :items="priorityProviderOptions(task, priorityIndex)"
+                      variant="outlined"
+                      density="compact"
+                      hide-details="auto"
+                      :disabled="!canEdit || savingTaskSettings"
+                      @update:model-value="selectPriorityProvider(task, priorityIndex, $event)"
+                    >
+                      <template #selection="{ item }">
+                        <div class="d-flex align-center ga-2 text-truncate">
+                          <AIProviderIcon v-if="item.value" :provider="item.value" :size="18" variant="mark" />
+                          <span class="text-truncate">{{ item.title }}</span>
+                        </div>
                       </template>
-                      <v-list-item-title>{{ item.title }}</v-list-item-title>
-                    </v-list-item>
-                  </template>
-                </v-select>
-              </v-col>
-              <v-col cols="12" sm="7" md="5">
-                <v-combobox
-                  :model-value="task.model"
-                  :label="$t('tm_model')"
-                  :items="modelItems(task.provider, task.capability === 'vision')"
-                  item-title="title"
-                  item-value="value"
-                  :return-object="false"
-                  :loading="isCatalogLoading(task.provider)"
-                  :disabled="!canEdit || !task.provider || savingTaskSettings"
-                  :placeholder="task.provider ? $t('tm_model_placeholder') : defaultLabel"
-                  :hint="taskModelHint(task)"
-                  :error="isTaskMissingModel(task)"
-                  variant="outlined"
-                  persistent-hint
+                      <template #item="{ props: itemProps, item }">
+                        <v-list-item v-bind="itemProps" :title="undefined">
+                          <template v-if="item.value" #prepend>
+                            <AIProviderIcon :provider="item.value" :size="18" variant="mark" class="mr-3" />
+                          </template>
+                          <v-list-item-title>{{ item.title }}</v-list-item-title>
+                        </v-list-item>
+                      </template>
+                    </v-select>
+                    <v-combobox
+                      :model-value="choice.model"
+                      :label="$t('tm_model')"
+                      :items="modelItems(choice.provider, task.capability === 'vision')"
+                      item-title="title"
+                      item-value="value"
+                      :return-object="false"
+                      :loading="isCatalogLoading(choice.provider)"
+                      :disabled="!canEdit || !choice.provider || savingTaskSettings"
+                      :placeholder="choice.provider ? $t('tm_model_placeholder') : defaultLabel"
+                      :hint="priorityModelHint(choice.provider, task.capability)"
+                      :error="!!choice.provider && !choice.model.trim()"
+                      variant="outlined"
+                      persistent-hint
+                      density="compact"
+                      clearable
+                      @update:model-value="setPriorityModel(task, priorityIndex, $event ?? '')"
+                    >
+                      <template v-if="choice.model.trim()" #prepend-inner>
+                        <AIModelIcon :model="choice.model" :provider="choice.provider" :size="16" class="mr-1" />
+                      </template>
+                      <template #subheader="{ props: subheaderProps }">
+                        <v-list-subheader>
+                          <span class="d-inline-flex align-center ga-2">
+                            <AIProviderIcon v-if="isKnownBrand(subheaderTitle(subheaderProps))" :provider="subheaderTitle(subheaderProps)" :size="15" variant="mark" />
+                            <span>{{ subheaderTitle(subheaderProps) }}</span>
+                          </span>
+                        </v-list-subheader>
+                      </template>
+                      <template #item="{ props: itemProps, item }">
+                        <v-list-item v-bind="itemProps" :title="undefined">
+                          <template #prepend>
+                            <AIModelIcon :model="comboboxItemModel(item)" :provider="choice.provider" :size="18" class="mr-3" />
+                          </template>
+                          <v-list-item-title>{{ comboboxItemTitle(item) }}</v-list-item-title>
+                        </v-list-item>
+                      </template>
+                    </v-combobox>
+                  </div>
+                  <div v-if="canEdit && task.fallbacks.length" class="task-priority-actions">
+                    <v-btn
+                      icon="mdi-arrow-up"
+                      size="x-small"
+                      variant="text"
+                      :aria-label="$t('tm_move_up')"
+                      :disabled="savingTaskSettings || !canMovePriority(task, priorityIndex, priorityIndex - 1)"
+                      data-priority-move="up"
+                      @click="moveTaskPriorityAndFocus($event, task, priorityIndex, priorityIndex - 1)"
+                    />
+                    <v-btn
+                      icon="mdi-arrow-down"
+                      size="x-small"
+                      variant="text"
+                      :aria-label="$t('tm_move_down')"
+                      :disabled="savingTaskSettings || !canMovePriority(task, priorityIndex, priorityIndex + 1)"
+                      data-priority-move="down"
+                      @click="moveTaskPriorityAndFocus($event, task, priorityIndex, priorityIndex + 1)"
+                    />
+                    <v-btn
+                      v-if="priorityIndex > 0"
+                      icon="mdi-close"
+                      size="x-small"
+                      variant="text"
+                      color="error"
+                      :aria-label="$t('tm_remove_fallback')"
+                      :disabled="savingTaskSettings"
+                      @click="removeTaskFallback(task, priorityIndex - 1)"
+                    />
+                  </div>
+                </div>
+                <v-alert
+                  v-if="hasDuplicateTaskProvider(task)"
+                  type="warning"
+                  variant="tonal"
                   density="compact"
-                  clearable
-                  @update:model-value="task.model = $event ?? ''"
-                >
-                  <template v-if="task.model.trim()" #prepend-inner>
-                    <AIModelIcon :model="task.model" :provider="task.provider" :size="16" class="mr-1" />
-                  </template>
-                  <template #subheader="{ props: subheaderProps }">
-                    <v-list-subheader>
-                      <span class="d-inline-flex align-center ga-2">
-                        <AIProviderIcon v-if="isKnownBrand(subheaderTitle(subheaderProps))" :provider="subheaderTitle(subheaderProps)" :size="15" variant="mark" />
-                        <span>{{ subheaderTitle(subheaderProps) }}</span>
-                      </span>
-                    </v-list-subheader>
-                  </template>
-                  <template #item="{ props: itemProps, item }">
-                    <v-list-item v-bind="itemProps" :title="undefined">
-                      <template #prepend>
-                        <AIModelIcon :model="comboboxItemModel(item)" :provider="task.provider" :size="18" class="mr-3" />
-                      </template>
-                      <v-list-item-title>{{ comboboxItemTitle(item) }}</v-list-item-title>
-                    </v-list-item>
-                  </template>
-                </v-combobox>
+                  class="mt-2"
+                  :data-testid="`ai-task-${task.key}-duplicate-provider`"
+                >{{ $t('tm_duplicate_provider') }}</v-alert>
+                <v-btn
+                  v-if="canEdit && canAddTaskFallback(task)"
+                  variant="text"
+                  size="small"
+                  prepend-icon="mdi-plus"
+                  class="mt-1"
+                  :disabled="savingTaskSettings"
+                  :data-testid="`ai-task-${task.key}-add-fallback`"
+                  @click="addTaskFallback(task)"
+                >{{ $t('tm_add_fallback') }}</v-btn>
               </v-col>
             </v-row>
           </div>
@@ -362,7 +438,7 @@
           >{{ taskChanges.length ? $t('tm_save_n', { n: taskChanges.length }) : $t('tm_save') }}</v-btn>
           <span v-if="hasInvalidTaskSettings" class="d-inline-flex align-center ga-1 text-caption text-error font-weight-medium">
             <v-icon size="16">mdi-alert-circle-outline</v-icon>
-            <span>{{ $t('tm_model_required') }}</span>
+            <span>{{ $t(hasDuplicateTaskSettings ? 'tm_duplicate_provider' : 'tm_model_required') }}</span>
           </span>
         </v-card>
       </div>
@@ -371,7 +447,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import AIProviderIcon from '../AIProviderIcon.vue'
@@ -394,7 +470,9 @@ import {
 const props = defineProps<{
   tenantId: string
   canEdit: boolean
-  agents: Agent[]
+  agents?: Agent[]
+  tasksOnly?: boolean
+  credentials?: ProviderCredentials
 }>()
 const emit = defineEmits<{
   (e: 'notify', text: string, color?: string): void
@@ -411,7 +489,9 @@ type TaskAISetting = {
   capability: 'text' | 'vision'
   provider: AIProvider | ''
   model: string
+  fallbacks: TaskModelChoice[]
 }
+type TaskModelChoice = { provider: AIProvider | ''; model: string }
 type FlowRole = 'internal' | 'public'
 type FlowModelOption = { title?: string; name: string; provider: string }
 type FlowAISetting = {
@@ -431,7 +511,7 @@ type FlowAISetting = {
 // other group (analysis, ERP, knowledge base, ...) is "other business work".
 const CHATBOT_GROUP = 'Chatbot'
 
-const creds = reactive<ProviderCredentials>(parseProviderCredentials({}))
+const creds = props.credentials ?? reactive<ProviderCredentials>(parseProviderCredentials({}))
 const loadingCreds = ref(false)
 
 // ---- default model ----
@@ -541,15 +621,11 @@ function providerHint(provider: AIProvider | '', vision: boolean) {
 
 // ---- per-task models ----
 const taskAISettings = ref<TaskAISetting[]>([])
-const savedTaskModels = ref(new Map<string, { provider: AIProvider | ''; model: string }>())
+const savedTaskModels = ref(new Map<string, { provider: AIProvider | ''; model: string; fallbacks: TaskModelChoice[] }>())
 const loadingTaskSettings = ref(false)
 const savingTaskSettings = ref(false)
 const taskSettingsError = ref('')
-
-const taskProviderOptions = computed(() => [
-  { title: t('tm_use_default'), value: '' },
-  ...providerOptions,
-])
+const draggedPriority = ref<{ taskKey: string; index: number } | null>(null)
 
 const taskSections = computed(() => {
   const groups = [...new Set(taskAISettings.value.map(task => task.group))]
@@ -560,17 +636,34 @@ const taskSections = computed(() => {
   ].filter(section => section.groups.length)
 })
 
-function isTaskMissingModel(task: TaskAISetting) {
-  return !!(task.provider && !task.model.trim())
+function taskPriorityEntries(task: TaskAISetting): TaskModelChoice[] {
+  return [{ provider: task.provider, model: task.model }, ...task.fallbacks]
 }
 
-const hasInvalidTaskSettings = computed(() => taskAISettings.value.some(isTaskMissingModel))
+function normalizedFallbacks(task: TaskAISetting): TaskModelChoice[] {
+  return task.fallbacks.map(choice => ({ provider: choice.provider, model: choice.model.trim() }))
+}
+
+function isTaskMissingModel(task: TaskAISetting) {
+  return taskPriorityEntries(task).some(choice => !!choice.provider && !choice.model.trim())
+}
+
+function hasDuplicateTaskProvider(task: TaskAISetting) {
+  const providers = taskPriorityEntries(task).map(choice => choice.provider).filter(Boolean)
+  if (!task.provider) providers.push(defaultSaved.provider)
+  return new Set(providers).size !== providers.length
+}
+
+const hasMissingTaskModel = computed(() => taskAISettings.value.some(isTaskMissingModel))
+const hasDuplicateTaskSettings = computed(() => taskAISettings.value.some(hasDuplicateTaskProvider))
+const hasInvalidTaskSettings = computed(() => hasMissingTaskModel.value || hasDuplicateTaskSettings.value)
 const taskChanges = computed(() => taskAISettings.value.flatMap(task => {
   const model = task.provider ? task.model.trim() : ''
+  const fallbacks = normalizedFallbacks(task)
   const saved = savedTaskModels.value.get(task.key)
-  return task.provider === saved?.provider && model === saved?.model
+  return task.provider === saved?.provider && model === saved?.model && JSON.stringify(fallbacks) === JSON.stringify(saved?.fallbacks || [])
     ? []
-    : [{ key: task.key, provider: task.provider, model }]
+    : [{ key: task.key, provider: task.provider, model, fallbacks }]
 }))
 
 function isTaskChanged(task: TaskAISetting) {
@@ -579,6 +672,7 @@ function isTaskChanged(task: TaskAISetting) {
 
 function selectTaskProvider(task: TaskAISetting, provider: AIProvider | '') {
   if (!provider) {
+    if (task.fallbacks.some(choice => choice.provider === defaultSaved.provider)) return
     task.provider = ''
     task.model = ''
     return
@@ -591,9 +685,120 @@ function selectTaskProvider(task: TaskAISetting, provider: AIProvider | '') {
   ensureCatalog(provider)
 }
 
-function taskModelHint(task: TaskAISetting) {
-  if (!task.provider) return t('tm_using_default', { model: defaultLabel.value || t('tm_default_title') })
-  return providerHint(task.provider, task.capability === 'vision')
+function priorityProviderOptions(task: TaskAISetting, priorityIndex: number) {
+  const current = taskPriorityEntries(task)[priorityIndex]?.provider
+  const used = new Set(taskPriorityEntries(task).map((choice, index) => index === priorityIndex ? '' : choice.provider))
+  if (!task.provider && priorityIndex > 0) used.add(defaultSaved.provider)
+  const options = providerOptions.filter(option => option.value === current || !used.has(option.value))
+  if (priorityIndex !== 0) return options
+  return [{
+    title: t('tm_use_default'),
+    value: '',
+    props: { disabled: task.fallbacks.some(choice => choice.provider === defaultSaved.provider) },
+  }, ...options]
+}
+
+function selectPriorityProvider(task: TaskAISetting, priorityIndex: number, provider: AIProvider | '') {
+  if (priorityIndex === 0) {
+    selectTaskProvider(task, provider)
+    return
+  }
+  if (!provider) return
+  const choice = task.fallbacks[priorityIndex - 1]
+  if (!choice || choice.provider === provider) return
+  choice.provider = provider
+  choice.model = defaultModelByProvider[provider]
+  ensureCatalog(provider)
+}
+
+function setPriorityModel(task: TaskAISetting, priorityIndex: number, model: string) {
+  if (priorityIndex === 0) task.model = model
+  else if (task.fallbacks[priorityIndex - 1]) task.fallbacks[priorityIndex - 1].model = model
+}
+
+function priorityModelHint(provider: AIProvider | '', capability: TaskAISetting['capability']) {
+  if (!provider) return t('tm_using_default', { model: defaultLabel.value || t('tm_default_title') })
+  return providerHint(provider, capability === 'vision')
+}
+
+function canAddTaskFallback(task: TaskAISetting) {
+  const providers = new Set(taskPriorityEntries(task).map(choice => choice.provider).filter(Boolean))
+  if (!task.provider) providers.add(defaultSaved.provider)
+  return providers.size < providerOptions.length
+}
+
+function addTaskFallback(task: TaskAISetting) {
+  const used = new Set(taskPriorityEntries(task).map(choice => choice.provider))
+  if (!task.provider) used.add(defaultSaved.provider)
+  const provider = providerOptions.find(option => !used.has(option.value))?.value
+  if (!provider) return
+  task.fallbacks.push({ provider, model: defaultModelByProvider[provider] })
+  ensureCatalog(provider)
+}
+
+function removeTaskFallback(task: TaskAISetting, fallbackIndex: number) {
+  task.fallbacks.splice(fallbackIndex, 1)
+}
+
+function canMovePriority(task: TaskAISetting, from: number, to: number) {
+  const count = task.fallbacks.length + 1
+  if (from < 0 || from >= count || to < 0 || to >= count || from === to) return false
+  // An inherited tenant default has no standalone provider/model pair, so it
+  // cannot become a fallback row.
+  return !!task.provider || (from !== 0 && to !== 0)
+}
+
+function canDragPriority(task: TaskAISetting, priorityIndex: number) {
+  return taskPriorityEntries(task).some((_, target) => canMovePriority(task, priorityIndex, target))
+}
+
+function moveTaskPriority(task: TaskAISetting, from: number, to: number) {
+  if (!canMovePriority(task, from, to)) return
+  const entries = taskPriorityEntries(task).map(choice => ({ ...choice }))
+  const [moved] = entries.splice(from, 1)
+  entries.splice(to, 0, moved)
+  task.provider = entries[0].provider
+  task.model = entries[0].model
+  task.fallbacks = entries.slice(1)
+}
+
+async function moveTaskPriorityAndFocus(event: MouseEvent, task: TaskAISetting, from: number, to: number) {
+  const providerKey = taskPriorityEntries(task)[from]?.provider || 'tenant-default'
+  const editor = (event.currentTarget as HTMLElement | null)?.closest('.task-priority-editor')
+  if (!canMovePriority(task, from, to)) return
+  moveTaskPriority(task, from, to)
+  await nextTick()
+  const row = editor?.querySelector<HTMLElement>(`[data-priority-provider="${providerKey}"]`)
+  const preferred = to === 0 ? 'down' : to === task.fallbacks.length ? 'up' : (to < from ? 'up' : 'down')
+  const button = row?.querySelector<HTMLButtonElement>(`[data-priority-move="${preferred}"]:not([disabled])`)
+    || row?.querySelector<HTMLButtonElement>('[data-priority-move]:not([disabled])')
+  button?.focus()
+}
+
+function startPriorityDrag(event: DragEvent, task: TaskAISetting, priorityIndex: number) {
+  if (!canDragPriority(task, priorityIndex)) {
+    event.preventDefault()
+    return
+  }
+  draggedPriority.value = { taskKey: task.key, index: priorityIndex }
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', `${task.key}:${priorityIndex}`)
+  }
+}
+
+function allowPriorityDrop(event: DragEvent, task: TaskAISetting, priorityIndex: number) {
+  const dragged = draggedPriority.value
+  if (!dragged || dragged.taskKey !== task.key || !canMovePriority(task, dragged.index, priorityIndex)) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+}
+
+function dropPriority(task: TaskAISetting, priorityIndex: number) {
+  const dragged = draggedPriority.value
+  draggedPriority.value = null
+  if (!dragged || dragged.taskKey !== task.key) return
+  moveTaskPriority(task, dragged.index, priorityIndex)
 }
 
 function applyTaskAISettings(data: any, includeDefault: boolean) {
@@ -614,9 +819,18 @@ function applyTaskAISettings(data: any, includeDefault: boolean) {
         capability: task.capability === 'vision' ? 'vision' : 'text',
         provider: isAIProvider(task.provider) ? task.provider : '',
         model: typeof task.model === 'string' ? task.model : '',
+        fallbacks: Array.isArray(task.fallbacks)
+          ? task.fallbacks
+              .filter((choice: any) => isAIProvider(choice?.provider))
+              .map((choice: any) => ({ provider: choice.provider, model: typeof choice.model === 'string' ? choice.model : '' }))
+          : [],
       })).filter((task: TaskAISetting) => task.key)
     : []
-  savedTaskModels.value = new Map(taskAISettings.value.map(({ key, provider, model }) => [key, { provider, model }]))
+  savedTaskModels.value = new Map(taskAISettings.value.map(({ key, provider, model, fallbacks }) => [key, {
+    provider,
+    model,
+    fallbacks: fallbacks.map(choice => ({ ...choice })),
+  }]))
 }
 
 async function loadTaskAISettings() {
@@ -625,6 +839,7 @@ async function loadTaskAISettings() {
   try {
     const { data } = await api.get(`/tenants/${props.tenantId}/settings/ai/tasks`)
     applyTaskAISettings(data, true)
+    ensureTaskCatalogs()
   } catch (err: any) {
     taskSettingsError.value = err.response?.data?.error || t('tm_tasks_load_failed')
   } finally {
@@ -639,6 +854,7 @@ async function saveTaskAISettings() {
   try {
     const { data } = await api.put(`/tenants/${props.tenantId}/settings/ai/tasks`, { tasks: taskChanges.value })
     applyTaskAISettings(data, false)
+    ensureTaskCatalogs()
     emit('notify', t('tm_saved'), 'success')
   } catch (err: any) {
     taskSettingsError.value = err.response?.data?.details || err.response?.data?.error || t('tm_tasks_save_failed')
@@ -771,11 +987,30 @@ async function loadCredentials() {
 
 const loadingAny = computed(() => loadingCreds.value || loadingTaskSettings.value || loadingFlowSettings.value)
 
-async function loadAll() {
-  await Promise.all([loadCredentials(), loadTaskAISettings(), loadFlowAISettings()])
-  const used = new Set<AIProvider | ''>([defaultDraft.provider, ...taskAISettings.value.map(task => task.provider)])
+function ensureTaskCatalogs() {
+  const used = new Set<AIProvider | ''>([defaultDraft.provider])
+  for (const task of taskAISettings.value) {
+    for (const choice of taskPriorityEntries(task)) used.add(choice.provider)
+  }
   for (const provider of used) ensureCatalog(provider)
 }
+
+async function loadAll() {
+  const requests = [loadTaskAISettings()]
+  if (!props.credentials) requests.push(loadCredentials())
+  if (!props.tasksOnly) requests.push(loadFlowAISettings())
+  await Promise.all(requests)
+  ensureTaskCatalogs()
+}
+
+watch([() => props.credentials?.defaultProvider, () => props.credentials?.defaultModel], ([provider, model]) => {
+  // Credentials can promote a new provider. Keep the task API's model for an
+  // existing provider, since a legacy setting can have no explicit model ID.
+  if (!provider || model === undefined || provider === defaultSaved.provider) return
+  defaultSaved.provider = provider
+  defaultSaved.model = model
+  ensureCatalog(provider)
+})
 
 watch(() => props.tenantId, (next, prev) => {
   if (next && next !== prev) loadAll()
@@ -785,7 +1020,8 @@ onMounted(loadAll)
 
 defineExpose({
   taskAISettings, defaultDraft, defaultSaved, creds, flowSettings, flowSelections, taskSections,
-  selectTaskProvider, saveTaskAISettings, selectDefaultProvider, saveDefault, saveFlowAISetting, modelItems, agentFlowLabel,
+  selectTaskProvider, selectPriorityProvider, setPriorityModel, addTaskFallback, removeTaskFallback, moveTaskPriority,
+  loadTaskAISettings, saveTaskAISettings, selectDefaultProvider, saveDefault, saveFlowAISetting, modelItems, agentFlowLabel,
 })
 </script>
 
@@ -805,5 +1041,69 @@ defineExpose({
 
 .tm-save-bar {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
+.task-priority-row {
+  display: grid;
+  grid-template-columns: 28px 24px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 10px;
+  background: rgb(var(--v-theme-surface));
+  transition: opacity 120ms ease, border-color 120ms ease;
+}
+
+.task-priority-row + .task-priority-row {
+  margin-top: 8px;
+}
+
+.task-priority-row--single {
+  grid-template-columns: 28px minmax(0, 1fr);
+}
+
+.task-priority-row--dragging {
+  opacity: 0.55;
+  border-color: rgb(var(--v-theme-primary));
+}
+
+.task-priority-number {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: rgb(var(--v-theme-on-primary));
+  background: rgb(var(--v-theme-primary));
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.task-priority-handle {
+  margin-top: 4px;
+  cursor: grab;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.task-priority-handle--disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.task-priority-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-priority-actions {
+  display: flex;
+  align-items: center;
+  grid-column: 3;
+  justify-self: end;
+  padding-top: 2px;
 }
 </style>

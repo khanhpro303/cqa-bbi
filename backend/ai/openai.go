@@ -78,7 +78,7 @@ func (o *OpenAIProvider) analyze(ctx context.Context, systemPrompt string, input
 			return resp, nil
 		}
 
-		return AIResponse{}, fmt.Errorf("openai responses failed (%v); chat_completions failed (%v)", err, chatErr)
+		return AIResponse{}, fmt.Errorf("openai responses failed (%v); chat_completions failed (%w)", err, chatErr)
 	})
 }
 
@@ -280,7 +280,7 @@ func (o *OpenAIProvider) doJSONPost(ctx context.Context, url string, reqBody int
 
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("openai api error %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, &providerHTTPError{status: resp.StatusCode, body: strings.TrimSpace(string(body))}
 	}
 
 	return body, nil

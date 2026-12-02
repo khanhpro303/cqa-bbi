@@ -25,6 +25,9 @@ func TestAITaskModelChangesValidateBeforeSaving(t *testing.T) {
 	}{
 		{"clear override", []engine.AITaskModelSetting{{Key: engine.AITaskQC}}, true},
 		{"valid custom model", []engine.AITaskModelSetting{{Key: engine.PromptImageReader, AITaskModel: engine.AITaskModel{Provider: " OpenRouter ", Model: "vendor/model:free"}}}, true},
+		{"valid inherited primary with fallback", []engine.AITaskModelSetting{{Key: engine.AITaskQC, Fallbacks: []engine.AITaskModel{{Provider: "openrouter", Model: "vendor/model:free"}}}}, true},
+		{"duplicate fallback provider", []engine.AITaskModelSetting{{Key: engine.AITaskQC, AITaskModel: engine.AITaskModel{Provider: "openrouter", Model: "vendor/model:free"}, Fallbacks: []engine.AITaskModel{{Provider: "openrouter", Model: "vendor/backup"}}}}, false},
+		{"empty fallback", []engine.AITaskModelSetting{{Key: engine.AITaskQC, Fallbacks: []engine.AITaskModel{{}}}}, false},
 		{"unknown task", []engine.AITaskModelSetting{{Key: "ai_api_key"}}, false},
 		{"duplicate task", []engine.AITaskModelSetting{{Key: engine.AITaskQC}, {Key: engine.AITaskQC}}, false},
 		{"provider without model", []engine.AITaskModelSetting{{Key: engine.AITaskQC, AITaskModel: engine.AITaskModel{Provider: "openai"}}}, false},
@@ -36,6 +39,20 @@ func TestAITaskModelChangesValidateBeforeSaving(t *testing.T) {
 				t.Fatalf("validation error = %v, want valid = %v", err, tt.valid)
 			}
 		})
+	}
+}
+
+func TestAITaskFallbackRejectsInheritedDefaultProvider(t *testing.T) {
+	tasks := []engine.AITaskModelSetting{{
+		Key:       engine.AITaskQC,
+		Fallbacks: []engine.AITaskModel{{Provider: "openai", Model: "gpt-5-mini"}},
+	}}
+	if key, err := validateEffectiveAITaskProviders(tasks, " OpenAI "); err == nil || key != engine.AITaskQC {
+		t.Fatalf("effective duplicate = key %q error %v", key, err)
+	}
+	tasks[0].Fallbacks[0].Provider = "openrouter"
+	if key, err := validateEffectiveAITaskProviders(tasks, "openai"); err != nil || key != "" {
+		t.Fatalf("distinct fallback = key %q error %v", key, err)
 	}
 }
 
@@ -106,9 +123,16 @@ func TestMySQLAITaskModelsUseScopedProviderCredentials(t *testing.T) {
 	if rec := save("tenant-a", "", options); rec.Code != http.StatusOK {
 		t.Fatalf("save provider credentials: %d %s", rec.Code, rec.Body)
 	}
-	override := `{"tasks":[{"key":"qc_analysis","provider":"openrouter","model":"vendor/test-model"}]}`
+	if rec := save("tenant-a", "", `{"provider":"9router","api_key":"test-9router-key","base_url":"https://9router.test/v1","credentials_only":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("save fallback provider credentials: %d %s", rec.Code, rec.Body)
+	}
+	override := `{"tasks":[{"key":"qc_analysis","provider":"openrouter","model":"vendor/test-model","fallbacks":[{"provider":"9router","model":"gpt-5.1"}]}]}`
 	if rec := save("tenant-a", "/tasks", override); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"default_model":"gpt-5-mini"`) {
 		t.Fatalf("save task override: %d %s", rec.Code, rec.Body)
+	}
+	stored, err := engine.ParseAITaskModelSetting(getPlainSetting("tenant-a", engine.AITaskModelSettingPrefix+engine.AITaskQC))
+	if err != nil || len(stored.Fallbacks) != 1 || stored.Fallbacks[0] != (engine.AITaskModel{Provider: "9router", Model: "gpt-5.1"}) {
+		t.Fatalf("stored task fallback = %+v: %v", stored, err)
 	}
 	if rec := save("tenant-b", "/tasks", override); rec.Code != http.StatusBadRequest {
 		t.Fatalf("tenant-b cannot reuse tenant-a provider credentials: %d %s", rec.Code, rec.Body)
@@ -124,6 +148,20 @@ func TestMySQLAITaskModelsUseScopedProviderCredentials(t *testing.T) {
 	reply, err := resolved.Client.AnalyzeChat(context.Background(), "system", "prompt")
 	if err != nil || reply.UsageCostUSD() != 0.002 {
 		t.Fatalf("proxy reply cost = %v: %v", reply.UsageCostUSD(), err)
+	}
+	duplicateDefault := `{"tasks":[{"key":"qc_analysis","provider":"","model":"","fallbacks":[{"provider":"openai","model":"gpt-5-mini"}]}]}`
+	if rec := save("tenant-a", "/tasks", duplicateDefault); rec.Code != http.StatusBadRequest {
+		t.Fatalf("inherited default cannot be repeated as fallback: %d %s", rec.Code, rec.Body)
+	}
+	fallbackOnly := `{"tasks":[{"key":"qc_analysis","provider":"","model":"","fallbacks":[{"provider":"openrouter","model":"vendor/test-model"}]}]}`
+	if rec := save("tenant-a", "/tasks", fallbackOnly); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), `"fallbacks":[{"provider":"openrouter","model":"vendor/test-model"}]`) {
+		t.Fatalf("save fallback-only task setting: %d %s", rec.Code, rec.Body)
+	}
+	stored, err = engine.ParseAITaskModelSetting(getPlainSetting("tenant-a", engine.AITaskModelSettingPrefix+engine.AITaskQC))
+	if err != nil || stored.Provider != "" || len(stored.Fallbacks) != 1 ||
+		stored.Fallbacks[0] != (engine.AITaskModel{Provider: "openrouter", Model: "vendor/test-model"}) {
+		t.Fatalf("stored fallback-only task setting = %+v: %v", stored, err)
 	}
 	clear := `{"tasks":[{"key":"qc_analysis","provider":"","model":""}]}`
 	if rec := save("tenant-a", "/tasks", clear); rec.Code != http.StatusOK {

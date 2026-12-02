@@ -2,10 +2,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import Settings from '../views/Settings.vue'
+import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import { resetAIModelCatalog, useAIModelCatalog } from '../composables/aiModelCatalog'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), canEdit: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: mocks.canEdit }) }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: {} }) }))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : key }),
@@ -32,6 +34,7 @@ async function mountSettings() {
 describe('Settings > AI configuration', () => {
   beforeEach(() => {
     resetAIModelCatalog()
+    mocks.canEdit.mockReset().mockImplementation((resource: string) => resource === 'settings')
     settings = {
       ai_provider: 'openai',
       ai_model: 'gpt-5-mini',
@@ -50,16 +53,24 @@ describe('Settings > AI configuration', () => {
     mocks.post.mockReset().mockResolvedValue({ data: { provider: 'openai', message: 'API key works' } })
   })
 
-  it('shows a model field for OpenRouter and links to Agents AI task models', async () => {
+  it('shows the OpenRouter model field and mounts task priorities inline', async () => {
     const wrapper = await mountSettings()
-    expect(wrapper.find('[data-testid="ai-task-model-settings"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="ai-flow-model-settings"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="ai-task-models-link"]').exists()).toBe(true)
+    const priorities = wrapper.get('#ai-task-provider-priorities').getComponent(TaskModelsPanel)
+    expect(priorities.props()).toMatchObject({ tenantId: 'tenant-1', tasksOnly: true, canEdit: true })
+    expect(priorities.props('credentials')?.apiKeys['9router']).toBe(settings.ai_api_key_9router)
+    expect(wrapper.get('a[href="#ai-task-provider-priorities"]').text()).toBe('tm_priority_title')
     const modelInput = wrapper.get('[data-testid="ai-provider-openrouter"]').get('[data-testid="ai-model-openrouter"]')
     expect(modelInput.attributes('item-title')).toBe('value')
     for (const provider of ['claude', 'gemini', 'openai', 'openrouter', '9router']) {
       expect(wrapper.find(`[data-testid="ai-provider-${provider}"]`).exists()).toBe(true)
     }
+    wrapper.unmount()
+  })
+
+  it('passes read-only settings permission to task priorities', async () => {
+    mocks.canEdit.mockReturnValue(false)
+    const wrapper = await mountSettings()
+    expect(wrapper.getComponent(TaskModelsPanel).props('canEdit')).toBe(false)
     wrapper.unmount()
   })
 
