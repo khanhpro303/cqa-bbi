@@ -11,6 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
 
 type chatSessionLine struct {
@@ -142,19 +143,8 @@ func chatSessionMediaCaption(content string) string {
 }
 
 func chatSessionImagePreview(content string) []channels.Attachment {
-	var image struct {
-		Thumb  string `json:"thumb"`
-		Params string `json:"params"`
-	}
-	_ = json.Unmarshal([]byte(content), &image)
-	var params struct {
-		HD string `json:"hd"`
-	}
-	_ = json.Unmarshal([]byte(image.Params), &params)
-	for _, candidate := range []string{params.HD, image.Thumb} {
-		if channels.AllowedPersonalZaloAttachmentURL(candidate) {
-			return []channels.Attachment{{Type: "image", URL: strings.TrimSpace(candidate)}}
-		}
+	if url := zaloimage.PersonalPhotoPreviewURL(content); url != "" {
+		return []channels.Attachment{{Type: "image", URL: url}}
 	}
 	return nil
 }

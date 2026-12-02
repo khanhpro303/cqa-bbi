@@ -3,6 +3,7 @@ package chatmemory
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
 
 func TestTurnSubject(t *testing.T) {
@@ -95,6 +97,152 @@ func TestBuildSummaryInput(t *testing.T) {
 	}
 	if !strings.Contains(in, `{"address_form":"chị"}`) {
 		t.Fatal("current profile missing")
+	}
+}
+
+func TestEnrichPersonalSummaryImages(t *testing.T) {
+	original := describePersonalSummaryImages
+	t.Cleanup(func() { describePersonalSummaryImages = original })
+	var received []zaloimage.PersonalPhoto
+	describePersonalSummaryImages = func(_ context.Context, _ *config.Config, tenantID, channelID string, photos []zaloimage.PersonalPhoto) []string {
+		if tenantID != "tenant-1" || channelID != "channel-1" {
+			t.Fatalf("scope = %q/%q", tenantID, channelID)
+		}
+		received = append(received, photos...)
+		return []string{"", "Phiếu xuất kho DH-TEST-42, tổng cộng 123.000 đồng"}
+	}
+	msgs := []models.Message{
+		{
+			SenderType: "customer", ConversationID: "conversation-1", ContentType: "image",
+			Content:     "{\"href\":\"https://photo.zdn.vn/one.jpg\",\"description\":\"check giúp em\"}",
+			Attachments: "[{\"type\":\"image\",\"url\":\"https://photo.zdn.vn/one.jpg\",\"local_path\":\"tenant-1/conversation-1/personal-zalo/one.jpg\"}]",
+		},
+		{
+			SenderType: "customer", ConversationID: "conversation-1", ContentType: "image",
+			Content: `{"params":"{\"hd\":\"https://photo.zdn.vn/two.jpg\"}","thumb":"https://photo.zdn.vn/thumb.jpg"}`,
+		},
+		{
+			SenderType: "agent", ConversationID: "conversation-1", ContentType: "image",
+			Content:     "{\"href\":\"https://photo.zdn.vn/staff.jpg\"}",
+			Attachments: "[{\"type\":\"image\",\"url\":\"https://photo.zdn.vn/staff.jpg\"}]",
+		},
+		{
+			SenderType: "customer", ConversationID: "conversation-1", ContentType: "image",
+			Content: "{\"description\":\"ảnh bổ sung\"}",
+		},
+	}
+	enriched := enrichPersonalSummaryImages(context.Background(), &config.Config{},
+		models.ChatSession{TenantID: "tenant-1", ChannelID: "channel-1"}, msgs)
+
+	if len(received) != 2 || received[0].URL != "https://photo.zdn.vn/two.jpg" ||
+		received[1].LocalPath == "" || received[1].Caption != "check giúp em" ||
+		received[1].ConversationID != "conversation-1" {
+		t.Fatalf("photos = %+v", received)
+	}
+	if got := enriched[0].Content; got != "[Lời kèm ảnh: check giúp em]\n[Ảnh: Phiếu xuất kho DH-TEST-42, tổng cộng 123.000 đồng]" {
+		t.Fatalf("first image = %q", got)
+	}
+	if got := enriched[1].Content; got != "[Ảnh: chưa đọc được nội dung ảnh]" {
+		t.Fatalf("second image = %q", got)
+	}
+	if enriched[2].Content != msgs[2].Content {
+		t.Fatal("staff image was enriched")
+	}
+	if got := enriched[3].Content; got != "[Lời kèm ảnh: ảnh bổ sung]" {
+		t.Fatalf("caption-only image = %q", got)
+	}
+	if msgs[0].Content == enriched[0].Content {
+		t.Fatal("source message was mutated")
+	}
+}
+
+func TestEnrichPersonalSummaryImagesKeepsCaptionWhenVisionFails(t *testing.T) {
+	original := describePersonalSummaryImages
+	t.Cleanup(func() { describePersonalSummaryImages = original })
+	describePersonalSummaryImages = func(context.Context, *config.Config, string, string, []zaloimage.PersonalPhoto) []string {
+		return nil
+	}
+	msg := models.Message{
+		SenderType: "customer", ConversationID: "c", ContentType: "image", Content: "phiếu giao hàng",
+		Attachments: "[{\"type\":\"image\",\"url\":\"https://photo.zdn.vn/a.jpg\"}]",
+	}
+	got := enrichPersonalSummaryImages(context.Background(), &config.Config{}, models.ChatSession{}, []models.Message{msg})
+	if len(got) != 1 || got[0].Content != "[Lời kèm ảnh: phiếu giao hàng]\n[Ảnh: chưa đọc được nội dung ảnh]" {
+		t.Fatalf("enriched = %+v", got)
+	}
+}
+
+func TestPersonalImageSummaryKeepsLongCaptionAndEveryOCRInBuildInput(t *testing.T) {
+	original := describePersonalSummaryImages
+	t.Cleanup(func() { describePersonalSummaryImages = original })
+	describePersonalSummaryImages = func(context.Context, *config.Config, string, string, []zaloimage.PersonalPhoto) []string {
+		return []string{
+			"OCR_TWO_KEEP " + strings.Repeat("b", 900),
+			"OCR_ONE_KEEP " + strings.Repeat("a", 900),
+		}
+	}
+	msg := models.Message{
+		SenderType: "customer", SenderName: "Khách", ConversationID: "c", ContentType: "image",
+		Content: "{\"description\":\"CAPTION_KEEP " + strings.Repeat("c", 900) + "\"}",
+		Attachments: "[" +
+			"{\"type\":\"image\",\"url\":\"https://photo.zdn.vn/one.jpg\"}," +
+			"{\"type\":\"image\",\"url\":\"https://photo.zdn.vn/two.jpg\"}" +
+			"]",
+		SentAt: time.Date(2026, 12, 2, 2, 0, 0, 0, time.UTC),
+	}
+	session := models.ChatSession{Source: models.ChatSessionSourcePersonalZalo, SubjectType: "user"}
+	enriched := enrichPersonalSummaryImages(context.Background(), &config.Config{}, session, []models.Message{msg})
+	if got := len([]rune(enriched[0].Content)); got > maxMessageChars {
+		t.Fatalf("enriched content has %d runes", got)
+	}
+	input := BuildSummaryInput(session, "", enriched, time.UTC)
+	for _, marker := range []string{"CAPTION_KEEP", "OCR_ONE_KEEP", "OCR_TWO_KEEP"} {
+		if !strings.Contains(input, marker) {
+			t.Fatalf("summary input lost %s:\n%s", marker, input)
+		}
+	}
+}
+
+func TestEnrichPersonalSummaryImagesPrioritizesNewestPhotos(t *testing.T) {
+	original := describePersonalSummaryImages
+	t.Cleanup(func() { describePersonalSummaryImages = original })
+	var received []zaloimage.PersonalPhoto
+	describePersonalSummaryImages = func(_ context.Context, _ *config.Config, _, _ string, photos []zaloimage.PersonalPhoto) []string {
+		received = append(received, photos...)
+		return make([]string, len(photos))
+	}
+	msgs := make([]models.Message, maxPersonalSummaryImages+1)
+	for i := range msgs {
+		url := fmt.Sprintf("https://photo.zdn.vn/%02d.jpg", i)
+		msgs[i] = models.Message{
+			SenderType: "customer", ConversationID: "c", ContentType: "image",
+			Content:     fmt.Sprintf("{\"href\":%q}", url),
+			Attachments: fmt.Sprintf("[{\"type\":\"image\",\"url\":%q}]", url),
+		}
+	}
+
+	enriched := enrichPersonalSummaryImages(context.Background(), &config.Config{}, models.ChatSession{}, msgs)
+
+	if len(received) != maxPersonalSummaryImages || received[0].URL != "https://photo.zdn.vn/12.jpg" ||
+		received[len(received)-1].URL != "https://photo.zdn.vn/01.jpg" {
+		t.Fatalf("received photos = %+v", received)
+	}
+	if strings.Contains(enriched[0].Content, "href") {
+		t.Fatalf("old media JSON leaked into summary: %q", enriched[0].Content)
+	}
+}
+
+func TestPersonalCustomerTurnsCountsContentlessImages(t *testing.T) {
+	msgs := []models.Message{
+		{SenderType: "customer", ContentType: "image"},
+		{SenderType: "customer", ContentType: "image"},
+		{SenderType: "agent", ContentType: "image"},
+	}
+	if got := personalCustomerTurns(msgs); got != 2 {
+		t.Fatalf("personal customer turns = %d", got)
+	}
+	if got := customerTurns(msgs); got != 0 {
+		t.Fatalf("generic customer turns changed = %d", got)
 	}
 }
 

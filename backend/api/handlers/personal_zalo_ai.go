@@ -148,6 +148,9 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		handoverGuide = personalZaloHandoverPrompt(channel)
 	}
 	replyGuide := strings.TrimSpace(engine.ZaloReplyGuide(options.draft || req.ThreadType == personalZaloThreadGroup) + "\n\n" + options.conversation)
+	if req.Text == "" && personalZaloTurnHasPhoto(req) {
+		req.Text = "Khách gửi ảnh đính kèm."
+	}
 
 	switch {
 	case options.guest:

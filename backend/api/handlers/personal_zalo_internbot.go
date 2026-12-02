@@ -80,7 +80,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		return http.StatusNoContent
 	}
 	req.Text = strings.TrimSpace(redactPersonalZaloInternbotSecrets(req.Text))
-	if req.Text == "" {
+	if req.Text == "" && !personalZaloTurnHasPhoto(req) {
 		return http.StatusNoContent
 	}
 	originalRequest := req
@@ -97,7 +97,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		} else {
 			req.Text = annotated
 		}
-		if req.Text == "" {
+		if req.Text == "" && !personalZaloTurnHasPhoto(req) {
 			return http.StatusNoContent
 		}
 	}
@@ -129,6 +129,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	// Internbot drafts are customer turns too: bill their AI calls to them.
 	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"}
 	ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
+	req.ImageContext = personalZaloImageContext(ctx, ai.cfg, req)
 	// With complaint handling on, the draft runs the chatbot's complaint
 	// flow (complaint_record and its guide), simulated: nothing is written
 	// and the supervisors see what would have been recorded. A bot that

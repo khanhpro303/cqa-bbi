@@ -9,7 +9,7 @@ Sidecar mỏng cho `chat-quality-agent` để ingest `Zalo cá nhân`.
 - auto reconnect khi listener rớt
 - normalize message thành contract import của CQA
 - flush theo batch có HMAC signing sang `/api/internal/imports/personal-zalo`
-- với tin nhắn văn bản 1:1 mới, gọi AI Engine của CQA bằng HMAC rồi gửi phản hồi qua đúng phiên Zalo đang kết nối
+- với tin nhắn văn bản hoặc ảnh mới, gọi AI Engine của CQA bằng HMAC rồi gửi phản hồi qua đúng phiên Zalo đang kết nối
 - chatbot chỉ hoạt động khi có `PERSONAL_ZALO_CHATBOT_BASE_URL` và `PERSONAL_ZALO_CHATBOT_SECRET` dài tối thiểu 32 ký tự
 
 ## API v1
@@ -55,7 +55,7 @@ Các route `/api/v1/accounts` yêu cầu header `Authorization: Bearer <token>`.
 4. Tạo kênh Zalo cá nhân với phạm vi đồng bộ `direct` hoặc `all`, kết nối tài khoản bằng QR và xác nhận trạng thái đã kết nối.
 5. Bật công tắc chatbot toàn tenant, sau đó bật **Tự động trả lời** trên chính kênh Zalo cá nhân.
 6. Trong chi tiết kênh, owner hoặc admin mở **Xác thực người dùng chatbot**, chọn nhân viên trong whitelist hoặc khách đã được duyệt và cấp lệnh `verify`. Gửi lệnh cho đúng người trong hội thoại riêng. Người nhận nhắn lệnh vào kênh Zalo cá nhân để liên kết tài khoản. Mã có hạn và dùng được một lần.
-7. Gửi một tin nhắn văn bản 1:1 mới tới tài khoản. Tin lịch sử, ảnh/tệp, tin do chính tài khoản gửi và bản ghi trùng không kích hoạt chatbot.
+7. Gửi một tin nhắn văn bản hoặc ảnh 1:1 mới tới tài khoản. Tin lịch sử, tệp không phải ảnh, tin do chính tài khoản gửi và bản ghi trùng không kích hoạt chatbot.
 
 **Kênh chat → Chỉnh sửa → Chatbot & Session** cho phép đặt từ khóa mở/đóng phiên, lời chào, lời kết và số phút không hoạt động. Dùng dấu `;` để nhập nhiều từ khóa. Khi đặt từ khóa mở, bot 1:1 chờ từ khóa trước khi bắt đầu phiên. Bỏ trống từ khóa mở để bot trả lời ngay.
 

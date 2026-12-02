@@ -51,6 +51,10 @@ type personalZaloChatbotRequest struct {
 	DeliveryToken     string    `json:"delivery_token,omitempty" binding:"omitempty,max=4096"`
 	DeliveryPart      string    `json:"delivery_part,omitempty" binding:"omitempty,oneof=text image"`
 	DeliveryDigest    string    `json:"delivery_digest,omitempty" binding:"omitempty,len=64,hexadecimal"`
+
+	ImageAttachments []personalZaloPhoto `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
+	ImageContext     string              `json:"-"`
+
 	// RecentMessages contains the group history or direct chat, oldest first.
 	// A collected turn can include replies sent while Internbot was waiting.
 	RecentMessages []personalZaloRecentMessage `json:"recent_messages,omitempty" binding:"omitempty,max=30,dive"`
@@ -72,9 +76,11 @@ type personalZaloRecentMessage struct {
 	FromAccount bool      `json:"from_account"`
 	Text        string    `json:"text" binding:"max=2000"`
 	SentAt      time.Time `json:"sent_at"`
+
+	ImageAttachments []personalZaloPhoto `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 }
 
-// NewPersonalZaloChatbotHandler receives live text turns from the
+// NewPersonalZaloChatbotHandler receives live turns from the
 // authenticated gateway. The gateway owns the Zalo session and sends the reply.
 func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 	ai := newPersonalZaloAI(cfg)
@@ -89,7 +95,7 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 
 	return func(c *gin.Context) {
 		var req personalZaloChatbotRequest
-		if err := c.ShouldBindJSON(&req); err != nil || (req.Text == "" && !req.BotMentioned) {
+		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 			return
 		}
@@ -97,8 +103,12 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "request_id_mismatch"})
 			return
 		}
-		req.Text = strings.TrimSpace(req.Text)
 		preflight := req.DeliveryToken != "" || req.DeliveryPart != "" || req.DeliveryDigest != ""
+		if req.Text == "" && !req.BotMentioned && len(req.ImageAttachments) == 0 && !preflight && req.DeliveryReceipt == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+			return
+		}
+		req.Text = strings.TrimSpace(req.Text)
 		internbotOnly := req.SchemaVersion == personalZaloInternbotProtocol
 		if internbotOnly {
 			if !req.SupportsInternbot || preflight || req.DeliveryReceipt != "" {
@@ -110,7 +120,9 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 				req.SchemaVersion = "personal-zalo-chatbot-v2"
 			}
 		}
-		validText := (req.Text != "" || req.BotMentioned) && personalZaloTextBoundary(req.Text, personalZaloTextLimit) == len(req.Text)
+		validText := (req.Text != "" || req.BotMentioned || personalZaloHasPhoto(req.ImageAttachments) ||
+			preflight || req.DeliveryReceipt != "") &&
+			personalZaloTextBoundary(req.Text, personalZaloTextLimit) == len(req.Text)
 		validRequest := normalizePersonalZaloChatbotRequest(&req)
 		if len(req.TurnMessages) > 0 {
 			req.InternbotTurnMessages = req.TurnMessages
@@ -251,7 +263,8 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 		addressed := req.ThreadType == personalZaloThreadUser || personalZaloGroupMessageAddressed(req, sessionConfig)
 		var inferredComplaint bool
 		groupTurn := preparePersonalZaloGroupTurn(ctx, channel, sessionConfig, req, addressed, func(ctx context.Context, tenantID, input string) bool {
-			reply, handover := workers.PersonalZaloGroupNeedsReply(ctx, tenantID, input)
+			req.ImageContext = personalZaloImageContext(ctx, cfg, req)
+			reply, handover := workers.PersonalZaloGroupNeedsReply(ctx, tenantID, input+req.ImageContext)
 			inferredComplaint = handover
 			return reply
 		})
@@ -317,6 +330,9 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 		handoverReason, staffAction := "", ""
 		canHandover := addressed || !groupTurn.Staff
 		if turn.RunFlow && !handover {
+			if addressed {
+				req.ImageContext = personalZaloImageContext(ctx, cfg, req)
+			}
 			flowCtx := ctx
 			if generation.complaint {
 				// Reserve time to recheck the channel and notify staff on timeout.
@@ -330,6 +346,8 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			if conversation == "" {
 				lines := personalZaloGroupClassifierHistory(internbotConversationLines(ctx, channel, req))
 				conversation = personalZaloReplyConversation(req, groupTurn.Staff, lines, nil)
+			} else {
+				conversation += req.ImageContext
 			}
 			generation, err = ai.generate(ctx, flowCtx, channel, req, settings, personalZaloAIOptions{
 				scope: turn.FlowScope, identity: identity, guest: guest, complaint: generation.complaint,

@@ -95,7 +95,7 @@ func preparePersonalZaloGroupTurn(ctx context.Context, channel models.Channel, s
 
 func personalZaloReplyConversation(req personalZaloChatbotRequest, staff bool, recent, botReplies []string) string {
 	return "Người gửi và giờ gửi tin hiện tại: " + personalZaloCurrentSpeaker(req, staff) + "\n" +
-		personalZaloGroupContext("tin_gan_day", recent) + personalZaloGroupContext("tin_bot_da_gui", botReplies)
+		personalZaloGroupContext("tin_gan_day", recent) + personalZaloGroupContext("tin_bot_da_gui", botReplies) + req.ImageContext
 }
 
 func personalZaloGroupClassifierHistory(lines []string) []string {
@@ -110,7 +110,8 @@ func personalZaloGroupClassifierInput(mode string, req personalZaloChatbotReques
 	return "Chế độ Zalo cá nhân: " + mode + "\n" +
 		personalZaloGroupContext("tin_gan_day", recent) +
 		personalZaloGroupContext("tin_bot_da_gui", botReplies) +
-		"Tin mới: " + personalZaloCurrentSpeaker(req, staff) + ": " + personalZaloGroupText(redactPersonalZaloInternbotSecrets(req.Text))
+		"Tin mới: " + personalZaloCurrentSpeaker(req, staff) + ": " +
+		personalZaloGroupText(redactPersonalZaloInternbotSecrets(req.Text)) + req.ImageContext
 }
 
 func personalZaloCurrentSpeaker(req personalZaloChatbotRequest, staff bool) string {

@@ -107,6 +107,118 @@ test('chatbot eligibility rejects replay-prone and non-customer events', () => {
   for (const candidate of invalid) {
     assert.equal(isChatbotEligibleMessage(candidate, now), false);
   }
+
+  const photo: IncomingGatewayMessage = {
+    ...eligible,
+    content: '',
+    contentType: 'image',
+    rawData: { message_type: 'chat.photo' },
+    sourceContentIsString: false,
+    attachments: [{ type: 'image', url: 'https://photo.zdn.vn/order.jpg#preview' }],
+  };
+  assert.equal(isChatbotEligibleMessage(photo, now), true);
+  assert.equal(isChatbotEligibleMessage({ ...photo, attachments: [] }, now), false);
+  assert.equal(isChatbotEligibleMessage({
+    ...photo,
+    attachments: [{ type: 'image', url: 'http://photo.zdn.vn/order.jpg' }],
+  }, now), false);
+});
+
+test('an image-only turn sends bounded signed image references without fake text', () => {
+  const now = Date.now();
+  const photo: IncomingGatewayMessage = {
+    ...message(now),
+    content: '',
+    contentType: 'image',
+    rawData: { message_type: 'chat.photo' },
+    sourceContentIsString: false,
+    attachments: [
+      { type: 'image', url: 'https://photo.zdn.vn/order.jpg#preview' },
+      { type: 'image', url: 'https://photo.zdn.vn/order.jpg' },
+      { type: 'image', url: 'https://photo.zdn.vn/second.jpg' },
+      { type: 'file', url: 'https://file.zdn.vn/ignored.pdf' },
+      { type: 'image', url: 'https://photo.zdn.vn/third.jpg' },
+      { type: 'image', url: 'https://photo.zdn.vn/fourth.jpg' },
+      { type: 'image', url: 'https://photo.zdn.vn/fifth.jpg' },
+    ],
+  };
+  const request = buildChatbotRequest(account, photo, deployment, now);
+  assert.ok(request);
+  const payload = JSON.parse(request.body);
+  assert.equal(payload.text, '');
+  assert.deepEqual(payload.image_attachments, [
+    { url: 'https://photo.zdn.vn/order.jpg' },
+    { url: 'https://photo.zdn.vn/second.jpg' },
+    { url: 'https://photo.zdn.vn/third.jpg' },
+    { url: 'https://photo.zdn.vn/fourth.jpg' },
+  ]);
+  const authorized = buildChatbotRequest(account, photo, deployment, now, {
+    kind: 'direct_authorization',
+    token: deliveryToken,
+    part: 'text',
+    digest: 'a'.repeat(64),
+  });
+  assert.ok(authorized);
+  assert.equal(JSON.parse(authorized.body).image_attachments, undefined);
+});
+
+test('a collected Internbot turn keeps four unique photos with the anchor first', () => {
+  const now = Date.now();
+  const photo = (msgId: string, timestamp: number, urls: string[]): IncomingGatewayMessage => ({
+    ...message(timestamp),
+    msgId,
+    content: '',
+    contentType: 'image',
+    rawData: { message_type: 'chat.photo' },
+    sourceContentIsString: false,
+    attachments: urls.map((url) => ({ type: 'image', url })),
+  });
+  const earlier = photo('30001', now - 1_000, [
+    'https://photo.zdn.vn/earlier-1.jpg',
+    'https://photo.zdn.vn/earlier-2.jpg',
+    'https://photo.zdn.vn/earlier-3.jpg',
+  ]);
+  const anchor = photo('30003', now, [
+    'https://photo.zdn.vn/anchor-1.jpg',
+    'https://photo.zdn.vn/anchor-2.jpg',
+  ]);
+  const excess = photo('30002', now - 500, ['https://photo.zdn.vn/excess.jpg']);
+  const request = buildChatbotRequest(
+    account, anchor, deployment, now, undefined, true, [earlier, excess, anchor], true, 'internbot',
+  );
+  assert.ok(request);
+  const payload = JSON.parse(request.body);
+  assert.deepEqual(payload.image_attachments, [
+    { url: 'https://photo.zdn.vn/anchor-1.jpg' },
+    { url: 'https://photo.zdn.vn/anchor-2.jpg' },
+  ]);
+  assert.deepEqual(payload.turn_messages[0].image_attachments, [
+    { url: 'https://photo.zdn.vn/earlier-1.jpg' },
+    { url: 'https://photo.zdn.vn/earlier-2.jpg' },
+  ]);
+  assert.deepEqual(payload.turn_messages.map((member: { message_id: string }) => member.message_id), ['30001', '30003']);
+  assert.equal(payload.turn_messages[1].image_attachments, undefined);
+
+  const longPath = 'x'.repeat(1_900);
+  const longURL = (id: string) => `https://photo.zdn.vn/${longPath}-${id}.jpg`;
+  const longEarlier = { ...earlier, content: 'a'.repeat(2_000), attachments: [
+    { type: 'image', url: longURL('earlier-1') },
+    { type: 'image', url: longURL('earlier-2') },
+  ] };
+  const longText = { ...message(now - 500), msgId: '30002', content: 'c'.repeat(1_980) };
+  const longAnchor = { ...anchor, content: 'b'.repeat(2_000), attachments: [
+    { type: 'image', url: longURL('anchor-1') },
+    { type: 'image', url: longURL('anchor-2') },
+  ] };
+  const maxRequest = buildChatbotRequest(
+    account, longAnchor, deployment, now, undefined, true,
+    [longEarlier, longText, longAnchor], true, 'internbot',
+  );
+  assert.ok(maxRequest);
+  const maxPayload = JSON.parse(maxRequest.body);
+  assert.equal(maxPayload.internbot_turn_messages, undefined);
+  assert.equal(maxPayload.turn_messages.length, 3);
+  assert.ok(Buffer.byteLength(maxRequest.body) < 32 * 1024);
 });
 
 test('a fresh group text carries separate group and sender identities', () => {
@@ -401,11 +513,27 @@ test('buildChatbotRequest sends the thread so far, staff replies included', () =
   });
   const messages = {
     old: record('old', 25 * 60, { content: 'tin hôm qua' }),
+    legacyOldPhoto: record('legacyOldPhoto', 11, {
+      contentType: 'image',
+      content: JSON.stringify({ description: 'ảnh cũ', thumb: 'https://photo.zdn.vn/old.jpg' }),
+    }),
     q: record('q', 10, { content: 'Mũ FF399 size L còn không?' }),
     staff: record('staff', 8, { senderType: 'agent', senderName: 'Tư vấn', content: 'Dạ còn ạ, giá 1.2tr', rawData: { sender_uid: '10001' } }),
     gone: record('gone', 7, { content: 'đã thu hồi', deletedAt: at(6) }),
-    photo: record('photo', 6, { contentType: 'image', content: '{"href":"https://x"}' }),
-    rich: record('rich', 5, { contentType: 'rich', content: '{"a":1}' }),
+    photo: record('photo', 6, {
+      contentType: 'image', content: JSON.stringify({ description: 'ảnh phiếu xuất kho' }),
+      attachments: [{ type: 'image', url: 'https://photo.zdn.vn/context.jpg' }],
+    }),
+    photoNoCaption: record('photoNoCaption', 5, {
+      contentType: 'image', content: JSON.stringify({ thumb: 'https://photo.zdn.vn/no-caption.jpg' }),
+      attachments: [],
+    }),
+    otherPhoto: record('otherPhoto', 4.75, {
+      contentType: 'image', content: JSON.stringify({ description: 'ảnh của người khác' }),
+      attachments: [{ type: 'image', url: 'https://photo.zdn.vn/other-sender.jpg' }],
+      rawData: { sender_uid: '90009' },
+    }),
+    rich: record('rich', 4.5, { contentType: 'rich', content: '{"a":1}' }),
     long: record('long', 4, { content: 'a'.repeat(600) }),
     '30003': record('30003', 0, { content: 'Xin chào' }),
   };
@@ -413,21 +541,36 @@ test('buildChatbotRequest sends the thread so far, staff replies included', () =
     ...account,
     threads: { 'user:20002': {
       externalId: '20002', threadType: 'user', externalUserId: '20002', customerName: 'Khách hàng', lastMessageAt: at(0),
-      metadata: {}, messages, messageOrder: ['staff', 'long', '30003', 'q', 'gone', 'photo', 'rich', 'old'], pending: false,
+      metadata: {}, messages,
+      messageOrder: [
+        'staff', 'long', '30003', 'q', 'gone', 'photo', 'photoNoCaption', 'otherPhoto', 'rich', 'legacyOldPhoto', 'old',
+      ],
+      pending: false,
     } },
   };
   const payload = JSON.parse(buildChatbotRequest(withThread, message(now), deployment, now)!.body);
-  assert.deepEqual(payload.recent_messages.map((m: { message_id: string }) => m.message_id), ['q', 'staff', 'photo', 'long']);
-  assert.deepEqual(payload.recent_messages[1], {
+  assert.deepEqual(payload.recent_messages.map((m: { message_id: string }) => m.message_id),
+    ['legacyOldPhoto', 'q', 'staff', 'photo', 'photoNoCaption', 'otherPhoto', 'long']);
+  assert.equal(payload.recent_messages[0].image_attachments, undefined);
+  assert.deepEqual(payload.recent_messages[2], {
     message_id: 'staff', sender_id: '10001', sender_name: 'Tư vấn', from_account: true,
     text: 'Dạ còn ạ, giá 1.2tr', sent_at: at(8),
   });
-  assert.equal(payload.recent_messages[2].text, '[ảnh]');
-  assert.equal(payload.recent_messages[3].text.length, 501);
+  assert.equal(payload.recent_messages[3].text, 'ảnh phiếu xuất kho');
+  assert.deepEqual(payload.recent_messages[3].image_attachments, [{ url: 'https://photo.zdn.vn/context.jpg' }]);
+  assert.equal(payload.recent_messages[4].text, '[ảnh]');
+  assert.deepEqual(payload.recent_messages[4].image_attachments, [{ url: 'https://photo.zdn.vn/no-caption.jpg' }]);
+  assert.equal(payload.recent_messages[5].text, 'ảnh của người khác');
+  assert.equal(payload.recent_messages[5].image_attachments, undefined);
+  assert.equal(payload.recent_messages[6].text.length, 501);
 
   // The context stays small enough for CQA's request limit, newest kept.
+  const longImageURL = (id: number) => `https://photo.zdn.vn/${'x'.repeat(1_900)}-${id}.jpg`;
   const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) =>
-    [`m${i}`, record(`m${i}`, 60 - i, { content: 'ữ'.repeat(490) })]));
+    [`m${i}`, record(`m${i}`, 60 - i, i >= 36 ? {
+      content: 'ữ'.repeat(490), contentType: 'image',
+      attachments: [{ type: 'image', url: longImageURL(i) }],
+    } : { content: 'ữ'.repeat(490) })]));
   const big = { ...withThread, threads: { 'user:20002': { ...withThread.threads['user:20002']!, messages: many, messageOrder: Object.keys(many) } } };
   const bigRequest = buildChatbotRequest(big, { ...message(now), content: 'ữ'.repeat(2_000) }, deployment, now)!;
   const recent = JSON.parse(bigRequest.body).recent_messages;

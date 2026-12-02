@@ -281,7 +281,7 @@ func planPersonalZaloTurn(ctx context.Context, session personalZaloSessionConfig
 		}
 	}
 	flowScope := personalZaloSessionFlowScope(req, active)
-	if group && req.BotMentioned && req.Text == "" {
+	if group && req.BotMentioned && req.Text == "" && !personalZaloTurnHasPhoto(req) {
 		return personalZaloTurn{FlowScope: flowScope, Reply: session.SessionWelcomeMessage, SessionKey: key, SessionID: active}, nil
 	}
 	return personalZaloTurn{FlowScope: flowScope, RunFlow: true, SessionKey: key, SessionID: active}, nil

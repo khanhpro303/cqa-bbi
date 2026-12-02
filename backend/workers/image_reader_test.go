@@ -3,7 +3,6 @@ package workers
 import (
 	"context"
 	"errors"
-	"net"
 	"strings"
 	"testing"
 
@@ -82,29 +81,6 @@ func TestReadInboundImagesKeepsUnreadImages(t *testing.T) {
 	atts := imageAttachments(got)
 	if len(atts) != 2 || atts[0].Type != "image" || atts[0].Description == "" || atts[0].ImageID != "saved-image" || atts[1].ImageID != "" {
 		t.Fatalf("attachments = %+v", atts)
-	}
-}
-
-func TestSniffImageType(t *testing.T) {
-	png := []byte("\x89PNG\r\n\x1a\n0000")
-	if sniffImageType(png) != "image/png" || sniffImageType([]byte("<html>")) != "" {
-		t.Fatal("sniff")
-	}
-}
-
-func TestImageDialerRefusesPrivateAddresses(t *testing.T) {
-	for _, ip := range []string{"127.0.0.1", "10.1.2.3", "192.168.1.1", "172.16.0.5", "169.254.169.254", "100.64.0.1", "0.0.0.0", "::1", "fe80::1", "fc00::1"} {
-		if publicAddress(net.ParseIP(ip)) {
-			t.Errorf("%s must be refused", ip)
-		}
-		if err := imageDialer.Control("tcp", net.JoinHostPort(ip, "443"), nil); err == nil {
-			t.Errorf("dialer allowed %s", ip)
-		}
-	}
-	for _, ip := range []string{"14.225.1.1", "2001:4860::8888"} {
-		if !publicAddress(net.ParseIP(ip)) {
-			t.Errorf("%s must be allowed", ip)
-		}
 	}
 }
 

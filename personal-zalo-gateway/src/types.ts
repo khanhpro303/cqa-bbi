@@ -134,6 +134,7 @@ export interface IncomingGatewayMessage {
   rawData?: Record<string, unknown>;
   sourceContentIsString?: boolean;
   sourceTimestampIsValid?: boolean;
+  persistedContent?: string;
 }
 
 export interface SyncBatchMessage {
