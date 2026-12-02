@@ -61,7 +61,7 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 	calls, failed := 0, false
 	source := promotionFixtureSource(func(_ context.Context, codes []string) ([]promotions.Program, error) {
 		calls++
-		if len(codes) != 1 || codes[0] != "MUA5" {
+		if codes != nil {
 			t.Fatalf("read codes = %v", codes)
 		}
 		if failed {
@@ -104,27 +104,30 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 		return res
 	}
 	base := "/tenants/" + tenantID + "/crm/promotions"
-	const config = `{"approvals":[{"program_code":"mua5","all_customers":false,"customer_codes":["S052"],"repeat_gifts":true,"pool_buy_skus":true}],"schedule_enabled":true}`
+	const config = `{"approvals":[{"program_code":"mua5","all_customers":false,"customer_codes":["S052"],"repeat_gifts":true,"pool_buy_skus":true}],"approval_revision":0}`
 	if res := request(http.MethodPut, base+"/config", config, "member", ""); res.Code != http.StatusForbidden {
 		t.Fatalf("member save: %d %s", res.Code, res.Body)
 	}
-	if res := request(http.MethodPut, base+"/config", config, "admin", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"is_active":true`) {
-		t.Fatalf("admin save: %d %s", res.Code, res.Body)
+	if res := request(http.MethodPut, base+"/config", config, "admin", ""); res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "promotion_not_discovered") {
+		t.Fatalf("cannot approve a code before discovery: %d %s", res.Code, res.Body)
 	}
-	if res := request(http.MethodGet, base, "", "member", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"state":"pending"`) {
-		t.Fatalf("pending catalog: %d %s", res.Code, res.Body)
+	if err := EnsureCRMPromotionJob(context.Background(), tenantID); err != nil {
+		t.Fatal(err)
+	}
+	if res := request(http.MethodGet, base, "", "admin", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"is_active":true`) {
+		t.Fatalf("default discovery schedule: %d %s", res.Code, res.Body)
 	}
 	if res := request(http.MethodPost, base+"/sync", "", "admin", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"program_count":1`) {
-		t.Fatalf("manual sync: %d %s", res.Code, res.Body)
+		t.Fatalf("manual discovery without approvals: %d %s", res.Code, res.Body)
 	}
 	if calls != 1 {
 		t.Fatalf("snapshot sync called source %d times", calls)
 	}
-	if res := request(http.MethodGet, base+"?customer_code=S052", "", "member", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"program_code":"MUA5"`) || strings.Contains(res.Body.String(), `"customer_codes"`) {
-		t.Fatalf("filtered matching CRM data: %d %s", res.Code, res.Body)
+	if res := request(http.MethodGet, base, "", "admin", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"pending_programs":[{"program_code":"MUA5"`) {
+		t.Fatalf("admin discovery queue: %d %s", res.Code, res.Body)
 	}
-	if res := request(http.MethodGet, base+"?customer_code=S999", "", "member", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"programs":[]`) {
-		t.Fatalf("filtered other CRM data: %d %s", res.Code, res.Body)
+	if res := request(http.MethodGet, base, "", "member", ""); res.Code != http.StatusOK || strings.Contains(res.Body.String(), "MUA5") {
+		t.Fatalf("member received unapproved promotion: %d %s", res.Code, res.Body)
 	}
 
 	signed, err := engine.SignPermissionToken(engine.GroupPermissionContext{TenantID: tenantID, AgentType: "public", PersonalZalo: true,
@@ -143,6 +146,28 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 	if res := request(http.MethodPost, toolPath, lookup, "", ""); !strings.Contains(res.Body.String(), "forbidden_token") {
 		t.Fatalf("unverified lookup: %s", res.Body)
 	}
+	if res := request(http.MethodPost, toolPath, lookup, "", signed); strings.Contains(res.Body.String(), "MUA5") || !strings.Contains(res.Body.String(), `\"programs\":[]`) {
+		t.Fatalf("AI received unapproved promotion: %s", res.Body)
+	}
+	const paused = `{"approvals":[],"schedule_enabled":false,"approval_revision":0}`
+	if res := request(http.MethodPut, base+"/config", paused, "admin", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"is_active":false`) {
+		t.Fatalf("pause auto discovery: %d %s", res.Code, res.Body)
+	}
+	if err := EnsureCRMPromotionJob(context.Background(), tenantID); err != nil {
+		t.Fatal(err)
+	}
+	if res := request(http.MethodPut, base+"/config", config, "admin", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"approval_revision":1`) || !strings.Contains(res.Body.String(), `"is_active":false`) {
+		t.Fatalf("admin approved discovered code: %d %s", res.Code, res.Body)
+	}
+	if res := request(http.MethodPut, base+"/config", config, "admin", ""); res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "approvals_changed") {
+		t.Fatalf("stale edit was accepted: %d %s", res.Code, res.Body)
+	}
+	if res := request(http.MethodGet, base+"?customer_code=S052", "", "member", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"program_code":"MUA5"`) || strings.Contains(res.Body.String(), `"customer_codes"`) {
+		t.Fatalf("filtered matching CRM data: %d %s", res.Code, res.Body)
+	}
+	if res := request(http.MethodGet, base+"?customer_code=S999", "", "member", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"programs":[]`) {
+		t.Fatalf("filtered other CRM data: %d %s", res.Code, res.Body)
+	}
 	if res := request(http.MethodPost, toolPath, lookup, "", signed); !strings.Contains(res.Body.String(), `\"earned_gift_quantity\":2`) {
 		t.Fatalf("verified lookup: %s", res.Body)
 	}
@@ -152,7 +177,7 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 	}
 
 	var job models.Job
-	if err := database.First(&job, "id = ?", promotionJobID(tenantID)).Error; err != nil || job.ScheduleCron != promotionSchedule || !job.IsActive {
+	if err := database.First(&job, "id = ?", promotionJobID(tenantID)).Error; err != nil || job.ScheduleCron != promotionSchedule || job.IsActive {
 		t.Fatalf("saved job: %+v, %v", job, err)
 	}
 	failed = true

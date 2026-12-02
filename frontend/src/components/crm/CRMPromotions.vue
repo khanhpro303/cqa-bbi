@@ -19,7 +19,7 @@
             Lịch sử đồng bộ
           </v-btn>
           <v-btn v-if="canManage" size="small" variant="text" prepend-icon="mdi-cog-outline"
-            :disabled="syncing" @click="openConfig">
+            :disabled="syncing" @click="openConfig()">
             Cấu hình
           </v-btn>
           <v-btn v-if="canManage && catalog && catalog.state !== 'unconfigured'" size="small"
@@ -52,59 +52,80 @@
         </v-form>
 
         <template v-if="!loading">
-          <ul v-if="catalog.programs.length" class="promo-list" aria-label="Chương trình khuyến mãi B2B">
-            <li v-for="program in catalog.programs" :key="program.program_code" class="promo-program">
-              <div class="d-flex align-center flex-wrap ga-2">
-                <h3 class="text-body-1 font-weight-bold">{{ program.program_name }}</h3>
-                <v-chip size="x-small" variant="outlined">{{ program.program_code }}</v-chip>
-              </div>
-              <p class="text-caption text-medium-emphasis mt-1">
-                Hiệu lực {{ formatDate(program.starts_at) }} – {{ formatDate(program.ends_at) }}
-              </p>
-              <p v-if="!filters.customerCode && program.audience" class="text-caption text-medium-emphasis mt-1">
-                {{ program.audience.all_customers ? 'Tất cả đại lý đã xác minh' : `Đại lý ${program.audience.customer_codes?.join(', ') || 'được duyệt'}` }}
-              </p>
-              <ul class="promo-conditions mt-2" aria-label="Điều kiện áp dụng">
-                <li v-for="(condition, index) in program.conditions" :key="index" class="text-body-2">
-                  <span v-if="condition.condition_code" class="text-caption text-medium-emphasis mr-2">{{ condition.condition_code }}</span>
-                  <span v-if="condition.buy_quantity || condition.buy_skus?.length">
-                    {{ describePurchase(condition, program.sku_names) }}
-                  </span>
-                  <span v-if="condition.min_invoice_amount">
-                    {{ condition.buy_quantity || condition.buy_skus?.length ? ' · Đơn từ ' : 'Đơn từ ' }}{{ formatMoney(condition.min_invoice_amount) }}
-                  </span>
-                  <span v-if="condition.gift_quantity && condition.gift_skus?.length === 1" class="font-weight-medium">
-                    → Tặng {{ formatNumber(condition.gift_quantity) }} × {{ formatSKUs(condition.gift_skus, program.sku_names) }}
-                  </span>
-                  <span v-else-if="condition.gift_skus?.length" class="font-weight-medium">
-                    → Quà tặng {{ formatSKUs(condition.gift_skus, program.sku_names) }}
-                    <template v-if="condition.gift_quantity"> · Số lượng theo thể lệ {{ formatNumber(condition.gift_quantity) }}</template>
-                  </span>
-                  <span v-else-if="condition.gift_quantity" class="font-weight-medium">
-                    → Tặng {{ formatNumber(condition.gift_quantity) }} món
-                  </span>
-                  <span v-if="condition.discount_value" class="font-weight-medium">
-                    → Giảm {{ condition.discount_type === 'percent' ? `${formatNumber(condition.discount_value)}%` : formatMoney(condition.discount_value) }}
-                    <template v-if="condition.discount_quantity"> cho tối đa {{ formatNumber(condition.discount_quantity) }} món</template>
-                    <template v-if="condition.discount_skus?.length"> thuộc {{ formatSKUs(condition.discount_skus, program.sku_names) }}</template>
-                  </span>
-                  <v-chip v-if="condition.requires_confirmation" size="x-small" color="warning" variant="tonal" class="ml-2">
-                    Cần xác nhận
-                  </v-chip>
-                </li>
-              </ul>
-            </li>
-          </ul>
-          <p v-else-if="catalog.state === 'current'" role="status" class="text-body-2 text-medium-emphasis">
-            Chưa có chương trình phù hợp.
-          </p>
+          <section v-for="group in programGroups" :key="group.pending ? 'pending' : 'approved'" class="mb-4">
+            <h3 class="text-subtitle-2 font-weight-bold mb-2">{{ group.title }}</h3>
+            <v-alert v-if="group.pending && catalog.discovery_limited" type="warning" variant="tonal" density="compact" class="mb-2">
+              Danh sách chờ duyệt chưa đầy đủ vì số chương trình CDP vượt giới hạn đồng bộ.
+            </v-alert>
+            <ul v-if="group.programs.length" class="promo-list" :aria-label="group.title">
+              <li v-for="program in group.programs" :key="program.program_code" class="promo-program">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+                  <div class="d-flex align-center flex-wrap ga-2">
+                    <h4 class="text-body-1 font-weight-bold">{{ program.program_name }}</h4>
+                    <v-chip size="x-small" variant="outlined">{{ program.program_code }}</v-chip>
+                    <v-chip v-if="group.pending && program.source_status === 'inactive'" size="x-small" variant="tonal">
+                      Chưa bật trên CDP
+                    </v-chip>
+                    <v-chip v-else-if="group.pending && Date.parse(program.starts_at) > Date.now()" size="x-small" variant="tonal">
+                      Sắp áp dụng
+                    </v-chip>
+                  </div>
+                  <v-btn v-if="group.pending && program.conditions?.length" size="small" color="primary" variant="tonal"
+                    :disabled="catalog.state !== 'current' || syncing || configLoading" @click="openConfig(program)">
+                    Duyệt cho đại lý
+                  </v-btn>
+                </div>
+                <p class="text-caption text-medium-emphasis mt-1">
+                  Hiệu lực {{ formatDate(program.starts_at) }} – {{ formatDate(program.ends_at) }}
+                </p>
+                <p v-if="!filters.customerCode && program.audience" class="text-caption text-medium-emphasis mt-1">
+                  {{ program.audience.all_customers ? 'Tất cả đại lý đã xác minh' : `Đại lý ${program.audience.customer_codes?.join(', ') || 'được duyệt'}` }}
+                </p>
+                <ul v-if="program.conditions?.length" class="promo-conditions mt-2" aria-label="Điều kiện áp dụng">
+                  <li v-for="(condition, index) in program.conditions" :key="index" class="text-body-2">
+                    <span v-if="condition.condition_code" class="text-caption text-medium-emphasis mr-2">{{ condition.condition_code }}</span>
+                    <span v-if="condition.buy_quantity || condition.buy_skus?.length">
+                      {{ describePurchase(condition, program.sku_names) }}
+                    </span>
+                    <span v-if="condition.min_invoice_amount">
+                      {{ condition.buy_quantity || condition.buy_skus?.length ? ' · Đơn từ ' : 'Đơn từ ' }}{{ formatMoney(condition.min_invoice_amount) }}
+                    </span>
+                    <span v-if="condition.gift_quantity && condition.gift_skus?.length === 1" class="font-weight-medium">
+                      → Tặng {{ formatNumber(condition.gift_quantity) }} × {{ formatSKUs(condition.gift_skus, program.sku_names) }}
+                    </span>
+                    <span v-else-if="condition.gift_skus?.length" class="font-weight-medium">
+                      → Quà tặng {{ formatSKUs(condition.gift_skus, program.sku_names) }}
+                      <template v-if="condition.gift_quantity"> · Số lượng theo thể lệ {{ formatNumber(condition.gift_quantity) }}</template>
+                    </span>
+                    <span v-else-if="condition.gift_quantity" class="font-weight-medium">
+                      → Tặng {{ formatNumber(condition.gift_quantity) }} món
+                    </span>
+                    <span v-if="condition.discount_value" class="font-weight-medium">
+                      → Giảm {{ condition.discount_type === 'percent' ? `${formatNumber(condition.discount_value)}%` : formatMoney(condition.discount_value) }}
+                      <template v-if="condition.discount_quantity"> cho tối đa {{ formatNumber(condition.discount_quantity) }} món</template>
+                      <template v-if="condition.discount_skus?.length"> thuộc {{ formatSKUs(condition.discount_skus, program.sku_names) }}</template>
+                    </span>
+                    <v-chip v-if="condition.requires_confirmation" size="x-small" color="warning" variant="tonal" class="ml-2">
+                      Cần xác nhận
+                    </v-chip>
+                  </li>
+                </ul>
+                <p v-else class="text-caption text-medium-emphasis mt-1">Chưa có thể lệ đủ để duyệt.</p>
+              </li>
+            </ul>
+            <p v-else-if="catalog.state === 'current' && !(group.pending && catalog.discovery_limited)" role="status" class="text-body-2 text-medium-emphasis">
+              {{ group.pending ? 'Chưa có chương trình mới cần duyệt.' : 'Chưa có chương trình phù hợp.' }}
+            </p>
+          </section>
         </template>
       </template>
     </v-card-text>
 
     <v-dialog v-if="canManage" v-model="configOpen" max-width="760" scrollable :persistent="saving" aria-labelledby="promotion-config-title">
       <v-card :loading="configLoading">
-        <v-card-title id="promotion-config-title" tag="h3">Cấu hình khuyến mãi B2B</v-card-title>
+        <v-card-title id="promotion-config-title" tag="h3">
+          {{ reviewProgram ? 'Duyệt chương trình cho đại lý' : 'Cấu hình khuyến mãi B2B' }}
+        </v-card-title>
         <v-card-text>
           <v-alert v-if="configError" type="error" variant="tonal" density="compact" class="mb-3">
             {{ configError }}
@@ -113,17 +134,18 @@
             <v-alert v-if="!configured" type="warning" variant="tonal" density="compact" class="mb-3">
               CQA chưa cấu hình kết nối chỉ đọc tới CDP.
             </v-alert>
-            <v-switch v-model="scheduleEnabled" label="Tự động đồng bộ mỗi 10 phút" color="primary"
+            <v-switch v-if="!reviewProgram" v-model="scheduleEnabled" label="Tự động đồng bộ mỗi 10 phút" color="primary"
               density="compact" hide-details :disabled="saving || (!configured && !scheduleEnabled)" />
-            <p class="text-body-2 text-medium-emphasis my-3">
-              Duyệt mã chương trình CDP đã được xác nhận áp dụng cho đại lý.
+            <p v-if="!reviewProgram && !drafts.length" class="text-body-2 text-medium-emphasis my-3">
+              Chọn chương trình trong danh sách Chờ duyệt để thêm phạm vi áp dụng.
             </p>
-            <div v-for="draft in drafts" :key="draft.id" class="promo-approval">
-              <div class="d-flex align-start ga-2">
-                <v-text-field v-model="draft.programCode" label="Mã chương trình CDP" density="compact"
-                  variant="outlined" hide-details maxlength="100" :disabled="saving" />
-                <v-btn icon="mdi-close" aria-label="Bỏ mã chương trình" size="small" variant="text"
-                  :disabled="saving" @click="drafts = drafts.filter(item => item.id !== draft.id)" />
+            <div v-for="draft in visibleDrafts" :key="draft.programCode" class="promo-approval">
+              <div class="d-flex align-center flex-wrap ga-2">
+                <span class="text-body-2 font-weight-bold">{{ draft.programName || draft.programCode }}</span>
+                <v-chip v-if="draft.programName" size="x-small" variant="outlined">{{ draft.programCode }}</v-chip>
+                <v-spacer />
+                <v-btn v-if="!reviewProgram" icon="mdi-close" :aria-label="`Bỏ duyệt ${draft.programCode}`" title="Bỏ duyệt" size="small" variant="text"
+                  :disabled="saving" @click="drafts = drafts.filter(item => item.programCode !== draft.programCode)" />
               </div>
               <v-checkbox v-model="draft.allCustomers" label="Áp dụng cho tất cả đại lý đã xác minh"
                 density="compact" hide-details :disabled="saving" />
@@ -134,15 +156,15 @@
               <v-checkbox v-model="draft.repeatGifts" label="Nhân số quà theo bội số lượng mua"
                 density="compact" hide-details :disabled="saving" />
             </div>
-            <v-btn size="small" variant="text" prepend-icon="mdi-plus" :disabled="saving" @click="addApproval">
-              Thêm mã chương trình
-            </v-btn>
           </template>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
           <v-btn :disabled="saving" @click="configOpen = false">Đóng</v-btn>
-          <v-btn color="primary" variant="flat" :loading="saving" :disabled="!configLoaded" @click="saveConfig">Lưu cấu hình</v-btn>
+          <v-btn v-if="configConflict" color="primary" variant="flat" @click="reloadAfterConflict">Tải lại danh sách</v-btn>
+          <v-btn v-else color="primary" variant="flat" :loading="saving" :disabled="!configLoaded" @click="saveConfig">
+            {{ reviewProgram ? 'Lưu phê duyệt' : 'Lưu cấu hình' }}
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -150,7 +172,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { isAxiosError } from 'axios'
 import api from '../../api'
 
@@ -182,24 +204,36 @@ type Program = {
   starts_at: string
   ends_at: string
   conditions: Condition[]
+  source_status?: 'active' | 'inactive'
   audience?: Approval
   sku_names?: Record<string, string>
 }
 type Job = { id: string; is_active: boolean }
-type Catalog = { state: CatalogState; last_success_at?: string; programs: Program[]; job?: Job }
-type Config = { configured: boolean; approvals: Approval[]; job?: Job }
-type Draft = { id: number; programCode: string; allCustomers: boolean; customerCodes: string; poolBuySKUs: boolean; repeatGifts: boolean }
+type Catalog = { state: CatalogState; last_success_at?: string; programs: Program[]; pending_programs?: Program[]; discovery_limited?: boolean; job?: Job }
+type Config = { configured: boolean; approvals: Approval[]; approval_revision?: number; job?: Job }
+type Draft = { programCode: string; programName?: string; allCustomers: boolean; customerCodes: string; poolBuySKUs: boolean; repeatGifts: boolean }
 
 const props = defineProps<{ tenantId: string; customerCodes: string[]; canManage: boolean; canViewJobs: boolean }>()
 const status: Record<CatalogState, { label: string; color: string; alert: 'info' | 'warning'; message: string }> = {
-  unconfigured: { label: 'Chưa cấu hình', color: 'grey', alert: 'info', message: 'Cần cấu hình nguồn đọc CDP và duyệt mã chương trình cho đại lý.' },
-  pending: { label: 'Chờ đồng bộ', color: 'info', alert: 'info', message: 'Chưa có lần đồng bộ thành công cho danh sách mã đã duyệt.' },
+  unconfigured: { label: 'Chưa cấu hình', color: 'grey', alert: 'info', message: 'Cần cấu hình nguồn đọc CDP.' },
+  pending: { label: 'Chờ đồng bộ', color: 'info', alert: 'info', message: 'Đang chờ lần đồng bộ đầu tiên từ CDP.' },
   current: { label: 'Đã đồng bộ', color: 'success', alert: 'info', message: '' },
   stale: { label: 'Dữ liệu cũ', color: 'warning', alert: 'warning', message: 'Danh sách dưới đây từ lần đồng bộ thành công gần nhất. Cần xác nhận với nhân viên trước khi áp dụng.' },
   unavailable: { label: 'Chưa có dữ liệu', color: 'warning', alert: 'warning', message: 'Chưa lấy được dữ liệu khuyến mãi từ nguồn CDP.' },
 }
 
 const catalog = ref<Catalog | null>(null)
+const programGroups = computed(() => {
+  const current = catalog.value
+  if (current?.state !== 'current' && current?.state !== 'stale') return []
+  const approved = {
+    title: current.state === 'stale' ? 'Đã duyệt · lần đồng bộ gần nhất' : 'Đã duyệt và đang áp dụng',
+    pending: false,
+    programs: current.programs,
+  }
+  if (!props.canManage) return [approved]
+  return [{ title: 'Chờ duyệt', pending: true, programs: current.pending_programs ?? [] }, approved]
+})
 const loading = ref(false)
 const syncing = ref(false)
 const loadError = ref(false)
@@ -212,11 +246,17 @@ const configOpen = ref(false)
 const configLoading = ref(false)
 const configLoaded = ref(false)
 const configError = ref('')
+const configConflict = ref(false)
 const configured = ref(false)
 const scheduleEnabled = ref(false)
+const savedScheduleEnabled = ref(false)
+const approvalRevision = ref<number>()
 const saving = ref(false)
 const drafts = ref<Draft[]>([])
-let nextDraftId = 0
+const reviewProgram = ref<Program>()
+const visibleDrafts = computed(() => reviewProgram.value
+  ? drafts.value.filter(draft => draft.programCode === reviewProgram.value?.program_code)
+  : drafts.value)
 let listRequest: AbortController | undefined
 let listPolling: number | undefined
 let disposed = false
@@ -298,24 +338,37 @@ async function syncNow() {
   }
 }
 
-async function openConfig() {
-  configOpen.value = true
+async function openConfig(program?: Program) {
   if (configLoading.value) return
+  reviewProgram.value = program
+  configOpen.value = true
   configLoaded.value = false
   configError.value = ''
+  configConflict.value = false
   configLoading.value = true
   try {
     const { data } = await api.get<Config>(`${endpoint()}/config`)
     configured.value = data.configured
-    scheduleEnabled.value = data.job?.is_active ?? false
+    scheduleEnabled.value = savedScheduleEnabled.value = data.job?.is_active ?? false
+    approvalRevision.value = data.approval_revision
+    if (program && data.approvals?.some(approval => approval.program_code === program.program_code)) {
+      configConflict.value = true
+      configError.value = 'Chương trình vừa được duyệt. Tải lại danh sách để xem phạm vi áp dụng.'
+      return
+    }
+    const programNames = new Map(catalog.value?.programs.map(item => [item.program_code, item.program_name]))
+    if (program) programNames.set(program.program_code, program.program_name)
     drafts.value = (data.approvals ?? []).map(approval => ({
-      id: ++nextDraftId,
       programCode: approval.program_code,
+      programName: programNames.get(approval.program_code),
       allCustomers: approval.all_customers,
       customerCodes: approval.customer_codes?.join(', ') || '',
       poolBuySKUs: approval.pool_buy_skus ?? false,
       repeatGifts: approval.repeat_gifts,
     }))
+    if (program) {
+      drafts.value.push({ programCode: program.program_code, programName: program.program_name, allCustomers: false, customerCodes: '', poolBuySKUs: false, repeatGifts: false })
+    }
     configLoaded.value = true
   } catch {
     configError.value = 'Không thể tải cấu hình khuyến mãi B2B.'
@@ -324,36 +377,45 @@ async function openConfig() {
   }
 }
 
-function addApproval() {
-  drafts.value.push({ id: ++nextDraftId, programCode: '', allCustomers: false, customerCodes: '', poolBuySKUs: false, repeatGifts: false })
+function reloadAfterConflict() {
+  configOpen.value = false
+  void loadCatalog()
 }
 
 async function saveConfig() {
   if (saving.value || !configLoaded.value) return
   const approvals = drafts.value.map(draft => ({
-    program_code: draft.programCode.trim().toUpperCase(),
+    program_code: draft.programCode,
     all_customers: draft.allCustomers,
     customer_codes: draft.allCustomers ? [] : [...new Set(draft.customerCodes.split(',').map(code => code.trim().toUpperCase()).filter(Boolean))],
     pool_buy_skus: draft.poolBuySKUs,
     repeat_gifts: draft.repeatGifts,
   }))
-  if (approvals.some(approval => !approval.program_code || (!approval.all_customers && !approval.customer_codes.length))) {
-    configError.value = 'Nhập mã chương trình và chọn đối tượng áp dụng cho từng dòng.'
-    return
-  }
-  if (new Set(approvals.map(approval => approval.program_code)).size !== approvals.length) {
-    configError.value = 'Mỗi mã chương trình chỉ được khai báo một lần.'
+  if (approvals.some(approval => !approval.all_customers && !approval.customer_codes.length)) {
+    configError.value = 'Chọn đối tượng áp dụng cho từng chương trình.'
     return
   }
   saving.value = true
   configError.value = ''
   try {
-    await api.put(`${endpoint()}/config`, { approvals, schedule_enabled: scheduleEnabled.value })
+    await api.put(`${endpoint()}/config`, {
+      approvals,
+      ...(!reviewProgram.value && scheduleEnabled.value !== savedScheduleEnabled.value
+        ? { schedule_enabled: scheduleEnabled.value }
+        : {}),
+      ...(approvalRevision.value === undefined ? {} : { approval_revision: approvalRevision.value }),
+    })
     configOpen.value = false
-    operation.value = { message: 'Đã lưu cấu hình khuyến mãi B2B.', type: 'success' }
+    operation.value = { message: reviewProgram.value ? 'Đã lưu phạm vi tư vấn cho đại lý.' : 'Đã lưu cấu hình khuyến mãi B2B.', type: 'success' }
     await loadCatalog()
-  } catch {
-    configError.value = 'Không thể lưu cấu hình khuyến mãi B2B. Kiểm tra mã và đối tượng áp dụng.'
+  } catch (error) {
+    const code = isAxiosError(error) ? error.response?.data?.error : undefined
+    configConflict.value = code === 'approvals_changed' || code === 'promotion_not_discovered'
+    configError.value = code === 'promotion_not_discovered'
+      ? 'Chương trình chưa có trong bản đồng bộ mới nhất. Tải lại danh sách hoặc đồng bộ từ CDP rồi thử lại.'
+      : code === 'approvals_changed'
+        ? 'Phạm vi duyệt vừa thay đổi. Tải lại danh sách rồi chọn lại phạm vi áp dụng.'
+        : 'Không thể lưu cấu hình khuyến mãi B2B. Kiểm tra đối tượng áp dụng.'
   } finally {
     saving.value = false
   }

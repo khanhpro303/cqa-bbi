@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/native"
@@ -95,6 +96,11 @@ func main() {
 	}
 	handlers.SetPromotionService(promotions.New(db.DB, cdpPromotions).ForTenant(promotionTenant))
 	engine.RegisterJobRunner(handlers.PromotionJobType, handlers.RunPromotionJob)
+	promotionJobCtx, cancelPromotionJob := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := handlers.EnsureCRMPromotionJob(promotionJobCtx, promotionTenant); err != nil {
+		log.Printf("[promotions] could not initialize the discovery schedule: %v", err)
+	}
+	cancelPromotionJob()
 
 	// Start scheduler
 	engine.RegisterCampaignOfferSources(recommend.MatchSalesOffer, handlers.LoadCampaignOfferDocumentText)
