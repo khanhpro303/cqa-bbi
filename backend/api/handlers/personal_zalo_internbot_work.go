@@ -18,6 +18,7 @@ const (
 	internbotWorkLifetime     = 6 * time.Hour
 	internbotWorkLimit        = 8
 	internbotWorkReceiptLimit = 32
+	internbotWorkRequestLimit = 380
 )
 
 // A work item is an internal Internbot draft thread. It does not create a
@@ -38,6 +39,25 @@ type internbotWorkReceipt struct {
 type internbotWorkNotice struct {
 	Text   string `json:"text"`
 	Update bool   `json:"update,omitempty"`
+}
+
+func (notice internbotWorkNotice) draftStaffAction(customerText, action string) string {
+	if notice.Text == "" {
+		return action
+	}
+	// A new work notice already has its action when the brief extends past
+	// the original request. This also applies to notices saved before a retry.
+	heading, brief, hasBrief := strings.Cut(notice.Text, " — ")
+	request := internbotWorkText(customerText, internbotWorkRequestLimit)
+	if !notice.Update && hasBrief && brief != request {
+		// Older notices stored a capped brief. Restore the full action if it matches.
+		action = internbotWorkText(action, 0)
+		if action != "" && brief == summarizeInternbotWork(request, action) {
+			return heading + " — " + strings.TrimSpace(request+" | "+action)
+		}
+		return notice.Text
+	}
+	return strings.TrimSpace(notice.Text + "\n" + action)
 }
 
 type internbotWorkState struct {
@@ -169,6 +189,10 @@ func internbotWorkText(value string, limit int) string {
 	return value
 }
 
+func summarizeInternbotWork(request, action string) string {
+	return internbotWorkText(request+" | "+clipPersonalZaloInternbotText(action, 220), 550)
+}
+
 func internbotRecordWorkItem(ctx context.Context, req personalZaloChatbotRequest, lines []string, handover bool, staffAction string) (internbotWorkNotice, bool, error) {
 	if req.ThreadType != personalZaloThreadGroup || (!req.SupportsTurnCollection && !req.SupportsInternbotCollection) || db.RedisClient == nil {
 		return internbotWorkNotice{}, false, nil
@@ -257,15 +281,17 @@ func applyInternbotWorkDecision(items []internbotWorkItem, req personalZaloChatb
 	if !handover {
 		return items, receipt
 	}
-	brief := internbotWorkText(req.Text, 380)
-	if action := internbotWorkText(staffAction, 220); action != "" {
-		brief = internbotWorkText(brief+" | "+action, 550)
+	brief := internbotWorkText(req.Text, internbotWorkRequestLimit)
+	noticeBrief := brief
+	if action := internbotWorkText(staffAction, 0); action != "" {
+		noticeBrief = strings.TrimSpace(brief + " | " + action)
+		brief = summarizeInternbotWork(brief, action)
 	}
 	item := internbotWorkItem{Ref: turn[:12], Senders: []string{req.SenderID}, Brief: brief, LastAt: now}
 	items = append(items, item)
 	if len(items) > internbotWorkLimit {
 		items = items[len(items)-internbotWorkLimit:]
 	}
-	receipt.Notice = internbotWorkNotice{Text: "Việc #" + item.Ref + " — " + item.Brief}
+	receipt.Notice = internbotWorkNotice{Text: "Việc #" + item.Ref + " — " + noticeBrief}
 	return items, receipt
 }
