@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/notifications"
 	"gorm.io/gorm"
 )
 
@@ -30,9 +29,11 @@ const (
 
 // Recipient is one Zalo group (GMF) that serves the order's customer code.
 type Recipient struct {
-	GroupID   string
-	ChannelID string
-	Name      string
+	GroupID     string
+	ChannelID   string
+	Name        string
+	zaloGroupID string
+	customerMA  string
 }
 
 // Sender finds who to tell about an order and sends the message.
@@ -61,24 +62,19 @@ func (s ZaloGroupSender) Recipients(tenantID, customerCode string) ([]Recipient,
 	}
 	var groups []models.CRMGroup
 	oaChannels := s.DB.Model(&models.Channel{}).Select("id").Where("tenant_id = ? AND channel_type = ?", tenantID, "zalo_oa")
-	err := s.DB.Where("tenant_id = ? AND zalo_group_id <> '' AND channel_id <> ''", tenantID).
-		Where("channel_id IN (?)", oaChannels).
-		Where("UPPER(customer_code) = UPPER(?) OR id IN (?)", code,
-			s.DB.Model(&models.CRMGroupCustomerCode{}).Select("group_id").
-				Where("tenant_id = ? AND UPPER(customer_code) = UPPER(?)", tenantID, code)).
-		Find(&groups).Error
+	err := OrderCustomerGroups(s.DB, tenantID, code).Where("channel_id IN (?)", oaChannels).Find(&groups).Error
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Recipient, 0, len(groups))
 	for _, g := range groups {
-		out = append(out, Recipient{GroupID: g.ID, ChannelID: g.ChannelID, Name: g.Name})
+		out = append(out, Recipient{GroupID: g.ID, ChannelID: g.ChannelID, Name: g.Name, zaloGroupID: g.ZaloGroupID, customerMA: code})
 	}
 	return out, nil
 }
 
 func (s ZaloGroupSender) Send(ctx context.Context, tenantID string, to Recipient, text string) error {
-	notifier, err := notifications.BuildZaloGroupNotifier(tenantID, to.ChannelID, to.GroupID)
+	notifier, err := s.trackedNotifier(ctx, tenantID, to)
 	if err != nil {
 		return err
 	}
@@ -92,12 +88,12 @@ type receiptPage struct {
 }
 
 func (s ZaloGroupSender) SendReceiptPages(ctx context.Context, tenantID string, to Recipient, pages []receiptPage) error {
-	notifier, err := notifications.BuildZaloGroupNotifier(tenantID, to.ChannelID, to.GroupID)
+	_, sendImage, err := s.openTrackedReceipt(ctx, tenantID, to)
 	if err != nil {
 		return err
 	}
 	for _, page := range pages {
-		if err := notifier.SendImage(ctx, page.png, page.filename); err != nil {
+		if _, err := sendImage(ctx, page.png, page.filename); err != nil {
 			return err
 		}
 	}
@@ -158,7 +154,14 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 	if now.Sub(event.CreatedAt) > staleAfter {
 		return DeliverySkipped, "stale"
 	}
-	recipients, err := sender.Recipients(tenantID, event.CustomerCode)
+	ma, err := exactOrderCustomerMA(ctx, database, event)
+	if err != nil {
+		return retryOrFail(event, "customer MA: "+err.Error())
+	}
+	if ma == "" {
+		return DeliverySkipped, "missing_exact_customer_ma"
+	}
+	recipients, err := sender.Recipients(tenantID, ma)
 	if err != nil {
 		return retryOrFail(event, "recipients: "+err.Error())
 	}
@@ -167,14 +170,14 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 	}
 	var send func(Recipient) error
 	tracked, track := sender.(trackedOrderSender)
-	track = track && event.Kind == KindCreated && event.OrderID > 0 && event.OrderCode != "" && event.CustomerCode != ""
+	track = track && event.Kind == KindCreated && event.OrderID > 0 && event.OrderCode != ""
 	isReceipt := event.Kind == KindCreated && event.ReceiptData != "" && !settings.PaymentAccount.IsEmpty()
 	if isReceipt {
 		imageSender, ok := sender.(receiptSender)
 		if !ok {
 			return retryOrFail(event, "image sender unavailable")
 		}
-		pages, err := prepareReceipt(ctx, database, tenantID, event, settings.PaymentAccount)
+		pages, err := prepareReceipt(ctx, database, tenantID, event, ma, settings.PaymentAccount)
 		if err != nil {
 			return retryOrFail(event, "receipt image: "+err.Error())
 		}
@@ -188,7 +191,7 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 		send = func(to Recipient) error { return imageSender.SendReceiptPages(ctx, tenantID, to, pages) }
 		if track {
 			send = func(to Recipient) error {
-				return sendReceiptConfirmation(ctx, database, event, to, tracked, pages, settings.PaymentAccount)
+				return sendReceiptConfirmation(ctx, database, event, ma, to, tracked, pages, settings.PaymentAccount)
 			}
 		}
 	} else {
@@ -199,7 +202,7 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 		send = func(to Recipient) error { return sender.Send(ctx, tenantID, to, text) }
 		if track {
 			send = func(to Recipient) error {
-				return sendOrderConfirmation(ctx, database, event, to, func(current models.CloudifyOrderConfirmation, _ recordReceiptPage) (string, string, error) {
+				return sendOrderConfirmation(ctx, database, event, ma, to, func(current models.CloudifyOrderConfirmation, _ recordReceiptPage) (string, string, error) {
 					if current.ReceiptDelivery != nil {
 						return "", "", errors.New("payment settings changed during receipt delivery")
 					}

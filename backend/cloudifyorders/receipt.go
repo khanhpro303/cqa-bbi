@@ -74,14 +74,14 @@ func receiptRelationLabel(value any) string {
 	return strings.TrimSpace(label)
 }
 
-func prepareReceipt(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent, account PaymentAccount) ([]receiptPage, error) {
+func prepareReceipt(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent, ma string, account PaymentAccount) ([]receiptPage, error) {
 	var details receiptDetails
 	if err := json.Unmarshal([]byte(event.ReceiptData), &details); err != nil || details.Lines == nil {
 		return nil, errors.New("Cloudify order details are unavailable")
 	}
 	order := Order{
 		ID: event.OrderID, Code: event.OrderCode, Date: event.OrderDate, Status: event.Status,
-		CustomerCode: event.CustomerCode, CustomerName: event.CustomerName, Total: event.Total,
+		CustomerCode: ma, CustomerName: event.CustomerName, Total: event.Total,
 	}
 	if math.IsNaN(order.Total) || math.IsInf(order.Total, 0) {
 		return nil, errors.New("invalid Cloudify order total")
@@ -112,9 +112,9 @@ func prepareReceipt(ctx context.Context, database *gorm.DB, tenantID string, eve
 	if orderCode == "" {
 		orderCode = strconv.FormatInt(order.ID, 10)
 	}
-	customerCode := receiptFilenameCode(order.CustomerCode)
+	filenameCustomerCode := receiptFilenameCode(customerCode(order.CustomerCode))
 	for i := range pages {
-		pages[i].filename = fmt.Sprintf("XNDH-%s-%s-%d.png", orderCode, customerCode, i+1)
+		pages[i].filename = fmt.Sprintf("XNDH-%s-%s-%d.png", orderCode, filenameCustomerCode, i+1)
 	}
 	return pages, nil
 }
@@ -151,11 +151,13 @@ func checkReceiptDelivery(ctx context.Context, database *gorm.DB, tenantID strin
 
 func checkReceiptOrderSnapshot(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent) (string, error) {
 	var current models.CloudifyOrderSnapshot
-	if err := database.WithContext(ctx).Select("order_code", "customer_code", "status", "total").
+	if err := database.WithContext(ctx).Select("order_code", "customer_code", "customer_erp_label", "customer_erp_id", "status", "total").
 		Where("tenant_id = ? AND order_id = ?", tenantID, event.OrderID).Take(&current).Error; err != nil {
 		return "", errors.New("cannot recheck the latest Cloudify order snapshot")
 	}
-	if !strings.EqualFold(current.CustomerCode, event.CustomerCode) {
+	if !MatchesConfirmationCustomer(models.CloudifyOrderConfirmation{
+		CustomerCode: event.CustomerCode, CustomerMA: event.CustomerERPLabel, CustomerERPID: event.CustomerERPID,
+	}, current.CustomerCode, current.CustomerERPLabel, current.CustomerERPID) {
 		return "order_customer_changed", nil
 	}
 	if current.OrderCode != event.OrderCode {

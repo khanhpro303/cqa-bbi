@@ -76,7 +76,7 @@ func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebho
 
 	var notices []models.CloudifyOrderConfirmation
 	query := tx.Model(&models.CloudifyOrderConfirmation{}).
-		Select("id", "order_id", "order_code", "customer_code", "outbound_message_id", "receipt_delivery", "confirmed_at").
+		Select("id", "order_id", "order_code", "customer_code", "customer_ma", "customer_erp_id", "outbound_message_id", "receipt_delivery", "confirmed_at").
 		Where("tenant_id = ? AND group_id = ? AND channel_id = ? AND zalo_group_id = ?", channel.TenantID, group.ID, channel.ID, group.ZaloGroupID).
 		Where("delivered_at <= ?", at.Add(2*time.Second))
 	if quote := payload.Message.QuoteMsgID; quote != "" {
@@ -93,18 +93,16 @@ func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebho
 		return false, false, nil
 	}
 
-	customer, err := confirmingCustomer(tx, channel, group, payload.Sender.ID, notice.CustomerCode)
+	ma := notice.CustomerMA
+	if ma == "" {
+		ma = notice.CustomerCode
+	}
+	customer, err := confirmingCustomer(tx, channel, group, payload.Sender.ID, ma, notice.CustomerMA != "")
 	if err != nil || customer == nil {
 		return false, false, err
 	}
-	var snapshot models.CloudifyOrderSnapshot
-	err = tx.Where("tenant_id = ? AND order_id = ?", channel.TenantID, notice.OrderID).Take(&snapshot).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	if matches, err := orderApprovalSnapshotMatches(tx, channel.TenantID, *notice); err != nil || !matches {
 		return false, false, err
-	}
-	if err == nil && (!strings.EqualFold(snapshot.OrderCode, notice.OrderCode) ||
-		!strings.EqualFold(snapshot.CustomerCode, notice.CustomerCode) || cloudifyorders.NormalizeStatus(snapshot.Status) == "3") {
-		return false, false, nil
 	}
 
 	if needsHistory {
@@ -121,8 +119,11 @@ func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebho
 	}
 
 	// Recheck mutable CRM links after network calls before accepting consent.
-	customer, err = confirmingCustomer(tx, channel, group, payload.Sender.ID, notice.CustomerCode)
+	customer, err = confirmingCustomer(tx, channel, group, payload.Sender.ID, ma, notice.CustomerMA != "")
 	if err != nil || customer == nil {
+		return false, false, err
+	}
+	if matches, err := orderApprovalSnapshotMatches(tx, channel.TenantID, *notice); err != nil || !matches {
 		return false, false, err
 	}
 	result := tx.Model(&models.CloudifyOrderConfirmation{}).
@@ -133,6 +134,20 @@ func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebho
 			"text": payload.Message.Text,
 		})
 	return result.RowsAffected == 1, result.RowsAffected == 1, result.Error
+}
+
+func orderApprovalSnapshotMatches(database *gorm.DB, tenantID string, notice models.CloudifyOrderConfirmation) (bool, error) {
+	var snapshot models.CloudifyOrderSnapshot
+	err := database.Where("tenant_id = ? AND order_id = ?", tenantID, notice.OrderID).Take(&snapshot).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return notice.CustomerMA == "", nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return strings.EqualFold(snapshot.OrderCode, notice.OrderCode) &&
+		cloudifyorders.MatchesConfirmationCustomer(notice, snapshot.CustomerCode, snapshot.CustomerERPLabel, snapshot.CustomerERPID) &&
+		cloudifyorders.NormalizeStatus(snapshot.Status) != "3", nil
 }
 
 // A reply anchors to the exact quote, to a single mentioned order, or to the
@@ -183,7 +198,7 @@ func mentionsOrderCode(text, code string) bool {
 	return regexp.MustCompile(pattern).MatchString(text)
 }
 
-func confirmingCustomer(tx *gorm.DB, channel models.Channel, group models.CRMGroup, senderID, orderCustomerCode string) (*models.ZaloCustomer, error) {
+func confirmingCustomer(tx *gorm.DB, channel models.Channel, group models.CRMGroup, senderID, orderCustomerCode string, exactMA bool) (*models.ZaloCustomer, error) {
 	var activeGroup models.CRMGroup
 	if err := tx.Select("id", "customer_code").
 		Where("tenant_id = ? AND id = ? AND channel_id = ? AND zalo_group_id = ?", channel.TenantID, group.ID, channel.ID, group.ZaloGroupID).
@@ -198,7 +213,7 @@ func confirmingCustomer(tx *gorm.DB, channel models.Channel, group models.CRMGro
 		Pluck("customer_code", &groupCodes).Error; err != nil {
 		return nil, err
 	}
-	if !includesCustomerCode(groupCodes, activeGroup.CustomerCode, orderCustomerCode) {
+	if !includesCustomerCode(groupCodes, activeGroup.CustomerCode, orderCustomerCode, exactMA) {
 		return nil, nil
 	}
 	var staff int64
@@ -219,25 +234,24 @@ func confirmingCustomer(tx *gorm.DB, channel models.Channel, group models.CRMGro
 		Pluck("customer_code", &customerCodes).Error; err != nil {
 		return nil, err
 	}
-	if !includesCustomerCode(customerCodes, customer.CustomerCode, orderCustomerCode) {
+	if !includesCustomerCode(customerCodes, customer.CustomerCode, orderCustomerCode, exactMA) {
 		return nil, nil
 	}
 	return customer, nil
 }
 
-func includesCustomerCode(codes []string, primary, want string) bool {
+func includesCustomerCode(codes []string, primary, want string, exactMA bool) bool {
 	if want == "" {
 		return false
 	}
-	if len(codes) == 0 {
-		codes = []string{primary}
+	match := func(code string) bool {
+		code = strings.TrimSpace(code)
+		return code == want || (!exactMA && strings.EqualFold(code, want))
 	}
-	for _, code := range codes {
-		if strings.EqualFold(strings.TrimSpace(code), want) {
-			return true
-		}
+	if (exactMA || len(codes) == 0) && match(primary) {
+		return true
 	}
-	return false
+	return slices.ContainsFunc(codes, match)
 }
 
 func classifyOrderApproval(ctx context.Context, cfg *config.Config, tenantID, code, text string) (bool, error) {

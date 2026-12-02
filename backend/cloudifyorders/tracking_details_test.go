@@ -46,3 +46,30 @@ func TestTrackedOrderDetailsMatchesOrderAndCustomer(t *testing.T) {
 		t.Fatalf("empty optional details got %#v, err=%v", got, err)
 	}
 }
+
+func TestTrackedOrderDetailsKeepExactERPIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		id   int64
+		good any
+		bad  any
+	}{
+		{"many-to-one", 2309, []any{2309, "Chợ Bảo Hộ"}, []any{3213, "S084 - Thuần"}},
+		{"direct MA", 0, "S084 - Chợ Bảo Hộ", "S084 - Thuần"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tracked := models.CloudifyOrderConfirmation{
+				OrderID: 16, OrderCode: "ĐH000016", CustomerCode: "S084", CustomerMA: "S084 - Chợ Bảo Hộ", CustomerERPID: tc.id,
+			}
+			row := sampleRow(16, tracked.OrderCode, "1")
+			row["MA_KHACH_HANG"] = tc.bad
+			if _, err := trackedOrderDetails([]map[string]any{row}, tracked); !errors.Is(err, ErrTrackedOrderNotFound) {
+				t.Fatalf("order moved to another ERP customer: %v", err)
+			}
+			row["MA_KHACH_HANG"] = tc.good
+			if _, err := trackedOrderDetails([]map[string]any{row}, tracked); err != nil {
+				t.Fatalf("matching ERP customer: %v", err)
+			}
+		})
+	}
+}

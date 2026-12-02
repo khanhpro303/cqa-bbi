@@ -82,6 +82,9 @@ type Order struct {
 	Date         string
 	Total        float64
 	Fingerprint  string
+
+	CustomerERPLabel string
+	CustomerERPID    int64
 }
 
 // ParseOrder reads one raw saorders/search row. It returns false for rows
@@ -91,15 +94,23 @@ func ParseOrder(raw map[string]any) (Order, bool) {
 	if !ok || id <= 0 {
 		return Order{}, false
 	}
+	label, customerID := customerERPReference(raw["MA_KHACH_HANG"])
+	var exactLabel string
+	if _, direct := raw["MA_KHACH_HANG"].(string); direct {
+		exactLabel = label
+	}
 	order := Order{
 		ID:           id,
 		Code:         firstString(raw, "MA_HOA_DON", "SO_DON_HANG", "name"),
-		CustomerCode: customerCode(raw["MA_KHACH_HANG"]),
+		CustomerCode: customerCode(label),
 		CustomerName: firstString(raw, "TEN_KHACH_HANG"),
 		Status:       firstString(raw, "TRANG_THAI", "TINH_TRANG"),
 		Date:         firstString(raw, "THOI_GIAN_TAO", "NGAY_LAP"),
 		Total:        orderTotal(raw),
 		Fingerprint:  Fingerprint(raw),
+
+		CustomerERPLabel: exactLabel,
+		CustomerERPID:    customerID,
 	}
 	return order, true
 }
@@ -118,20 +129,29 @@ func Fingerprint(raw map[string]any) string {
 // customerCode reads MA_KHACH_HANG, which Cloudify ships as [id, "CODE"] or
 // [id, "CODE - Name"], and returns the bare code.
 func customerCode(v any) string {
-	var label string
-	switch t := v.(type) {
-	case []any:
-		if len(t) >= 2 {
-			label, _ = t[1].(string)
-		}
-	case string:
-		label = t
-	}
-	label = strings.TrimSpace(label)
+	label, _ := customerERPReference(v)
 	if i := strings.Index(label, " - "); i >= 0 {
 		label = strings.TrimSpace(label[:i])
 	}
 	return label
+}
+
+func customerERPReference(v any) (string, int64) {
+	var label string
+	var id int64
+	switch t := v.(type) {
+	case []any:
+		if len(t) < 2 {
+			return "", 0
+		}
+		label, _ = t[1].(string)
+		if n, ok := asInt64(t[0]); ok && n > 0 {
+			id = n
+		}
+	case string:
+		label = t
+	}
+	return strings.TrimSpace(label), id
 }
 
 // orderTotal sums SO_LUONG × DON_GIA over the lines minus the order discount.

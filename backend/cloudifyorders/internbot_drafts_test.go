@@ -42,6 +42,7 @@ type draftSend struct {
 
 type fakeInternbotDraftSender struct {
 	t          *testing.T
+	customerMA string
 	targets    []InternbotDraftRecipient
 	lookups    int
 	sends      []draftSend
@@ -50,7 +51,7 @@ type fakeInternbotDraftSender struct {
 
 func (s *fakeInternbotDraftSender) Recipients(_ context.Context, tenantID, customerCode string, _ time.Time) ([]InternbotDraftRecipient, error) {
 	s.t.Helper()
-	if tenantID != "dealer" || customerCode != "S084" {
+	if tenantID != "dealer" || customerCode != s.expectedCustomerMA() {
 		s.t.Fatalf("unexpected draft scope: %s / %s", tenantID, customerCode)
 	}
 	s.lookups++
@@ -59,7 +60,7 @@ func (s *fakeInternbotDraftSender) Recipients(_ context.Context, tenantID, custo
 
 func (s *fakeInternbotDraftSender) SendPage(_ context.Context, tenantID, customerCode string, _ time.Time, recipient InternbotDraftRecipient, id, filename string, data []byte, caption string) error {
 	s.t.Helper()
-	if tenantID != "dealer" || customerCode != "S084" || len(id) != 64 {
+	if tenantID != "dealer" || customerCode != s.expectedCustomerMA() || len(id) != 64 {
 		s.t.Fatalf("unexpected page scope or ID: %s / %s / %s", tenantID, customerCode, id)
 	}
 	if _, err := png.DecodeConfig(bytes.NewReader(data)); err != nil {
@@ -71,6 +72,13 @@ func (s *fakeInternbotDraftSender) SendPage(_ context.Context, tenantID, custome
 		return s.pageResult(send)
 	}
 	return nil
+}
+
+func (s *fakeInternbotDraftSender) expectedCustomerMA() string {
+	if s.customerMA != "" {
+		return s.customerMA
+	}
+	return "S084"
 }
 
 func internbotDraftTestDatabase(t *testing.T) *gorm.DB {
@@ -157,6 +165,77 @@ func TestWatcherSendsSameReceiptInChatbotAndInternbotModes(t *testing.T) {
 	if live.group != "personal-customer" || draft.group != "supervisor" || live.filename != draft.filename || live.imageDigest != draft.imageDigest || live.id == draft.id ||
 		strings.Contains(live.caption, "BẢN NHÁP") || !strings.Contains(draft.caption, "BẢN NHÁP") {
 		t.Fatalf("unexpected destinations or captions: %+v", sender.sends)
+	}
+}
+
+func TestOrderReceiptKeepsERPIdentityForSharedCustomerPrefix(t *testing.T) {
+	database := internbotDraftTestDatabase(t)
+	setSetting(t, database, "dealer", KeyNotifyEnabled, "true")
+	if err := database.AutoMigrate(&models.CachedCustomer{}, &models.CloudifyOrderConfirmation{}); err != nil {
+		t.Fatal(err)
+	}
+	customers := []models.CachedCustomer{
+		{ID: "bare", TenantID: "dealer", ERP_ID: 1, MA: "S084"},
+		{ID: "full", TenantID: "dealer", ERP_ID: 2, MA: "S084 - Chợ Bảo Hộ"},
+		{ID: "sibling", TenantID: "dealer", ERP_ID: 3, MA: "S084 - Thuần"},
+		{ID: "other-tenant", TenantID: "other", ERP_ID: 2, MA: "S084 - Other"},
+	}
+	if err := database.Create(&customers).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	settings, err := LoadSettings(database, "dealer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putOrder := func(id int, customer any) models.CloudifyOrderEvent {
+		t.Helper()
+		row := sampleRow(id, fmt.Sprintf("DH900%03d", id), "1")
+		row["MA_KHACH_HANG"] = customer
+		result, err := Ingest(ctx, database, "dealer", []map[string]any{row}, SourcePoll, DiffOptions{}, now)
+		if err != nil || len(result.Events) != 1 {
+			t.Fatalf("ingest = %+v, %v", result, err)
+		}
+		return result.Events[0]
+	}
+	for i, customer := range []any{[]any{2.0, "Chợ Bảo Hộ"}, "S084 - Chợ Bảo Hộ"} {
+		event := putOrder(10+i, customer)
+		sender := &fakeInternbotDraftSender{t: t, customerMA: "S084 - Chợ Bảo Hộ", targets: []InternbotDraftRecipient{{GroupID: "supervisor"}}}
+		if status, _, err := deliverInternbotDraft(ctx, database, settings, sender, event, now); err != nil || status != DeliverySent || len(sender.sends) != 1 {
+			t.Fatalf("valid ERP reference delivery = %s, error = %v, sends = %v", status, err, sender.sends)
+		}
+		if !strings.Contains(sender.sends[0].caption, "S084 - Chợ Bảo Hộ") {
+			t.Fatalf("caption omitted exact MA: %q", sender.sends[0].caption)
+		}
+		oa := &trackedConfirmationImageSender{
+			confirmationImageSender: confirmationImageSender{fakeSender: fakeSender{recipients: map[string][]Recipient{
+				"S084 - Chợ Bảo Hộ": {{GroupID: "oa-correct"}}, "S084": {{GroupID: "oa-wrong"}}, "S084 - Thuần": {{GroupID: "oa-sibling"}},
+			}}},
+			sentPages: map[string][]string{},
+		}
+		if status, note := deliverOne(ctx, database, "dealer", event, settings, oa, now); status != DeliverySent || len(oa.sentPages) != 1 || len(oa.sentPages["oa-correct"]) != 1 {
+			t.Fatalf("OA delivery = %s (%s), pages = %v", status, note, oa.sentPages)
+		}
+		var tracked models.CloudifyOrderConfirmation
+		if err := database.Where("event_id = ?", event.ID).Take(&tracked).Error; err != nil ||
+			tracked.CustomerMA != "S084 - Chợ Bảo Hộ" || tracked.CustomerERPID != event.CustomerERPID {
+			t.Fatalf("OA tracking omitted exact MA or ERP ID: %+v, %v", tracked, err)
+		}
+	}
+	unresolved := putOrder(20, []any{99.0, "S084 - Chợ Bảo Hộ"})
+	sender := &fakeInternbotDraftSender{t: t}
+	if _, _, err := deliverInternbotDraft(ctx, database, settings, sender, unresolved, now); err == nil || sender.lookups != 0 {
+		t.Fatalf("unresolved ID attempted to route via its label: err = %v, lookups = %d", err, sender.lookups)
+	}
+	changed := putOrder(21, []any{2.0, "S084"})
+	if err := database.Model(&models.CloudifyOrderSnapshot{}).Where("tenant_id = ? AND order_id = ?", "dealer", changed.OrderID).
+		Update("customer_erp_id", 3).Error; err != nil {
+		t.Fatal(err)
+	}
+	sender = &fakeInternbotDraftSender{t: t, customerMA: "S084 - Chợ Bảo Hộ", targets: []InternbotDraftRecipient{{GroupID: "supervisor"}}}
+	if status, _, err := deliverInternbotDraft(ctx, database, settings, sender, changed, now); err != nil || status != DeliverySkipped || len(sender.sends) != 0 {
+		t.Fatalf("customer change sharing the same prefix reached a group: %s, %v, %v", status, err, sender.sends)
 	}
 }
 

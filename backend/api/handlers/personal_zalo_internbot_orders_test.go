@@ -86,7 +86,7 @@ func TestPersonalZaloOrderDraftSenderScopesSupervisorToCustomerAccountMySQL(t *t
 	sender := &personalZaloOrderDraftSender{
 		cfg: &config.Config{PersonalZaloGatewayBaseURL: gateway.URL}, database: database,
 	}
-	recipients, err := sender.Recipients(context.Background(), tenantID, "kh01", detectedAt)
+	recipients, err := sender.Recipients(context.Background(), tenantID, "KH01", detectedAt)
 	if err != nil || len(recipients) != 1 {
 		t.Fatalf("recipients = %+v, err = %v", recipients, err)
 	}
@@ -150,6 +150,45 @@ func TestPersonalZaloOrderDraftGatewayStatus(t *testing.T) {
 	}
 }
 
+func TestPersonalZaloCustomerGroupsMatchOnlyTheAssignedERPCodeMySQL(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomerCode{}); err != nil {
+		t.Fatal(err)
+	}
+	const tenantID = "exact-receipt-customer"
+	createFacebookOAuthTenant(t, database, tenantID)
+	channel := models.Channel{ID: "exact-code-channel", TenantID: tenantID, ChannelType: "personal_zalo_import", Name: "Personal",
+		ExternalID: "111", CredentialsEncrypted: []byte("test"), Metadata: `{}`}
+	if err := database.Create(&channel).Error; err != nil {
+		t.Fatal(err)
+	}
+	groups := []models.CRMGroup{
+		{ID: "primary", TenantID: tenantID, ChannelID: channel.ID, Name: "Primary", ZaloGroupID: "555", CustomerCode: "S084 - Chợ Bảo Hộ"},
+		{ID: "secondary", TenantID: tenantID, ChannelID: channel.ID, Name: "Secondary", ZaloGroupID: "556", CustomerCode: "S001"},
+		{ID: "short", TenantID: tenantID, ChannelID: channel.ID, Name: "Short", ZaloGroupID: "557", CustomerCode: "s084"},
+		{ID: "sibling", TenantID: tenantID, ChannelID: channel.ID, Name: "Sibling", ZaloGroupID: "558", CustomerCode: "S084 - Thuần"},
+		{ID: "accent", TenantID: tenantID, ChannelID: channel.ID, Name: "Accent", ZaloGroupID: "559", CustomerCode: "S084 - Cho Bao Ho"},
+	}
+	if err := database.Create(&groups).Error; err != nil {
+		t.Fatal(err)
+	}
+	linked := models.CRMGroupCustomerCode{ID: "linked-full-code", TenantID: tenantID, GroupID: "secondary", CustomerCode: "S084 - Chợ Bảo Hộ"}
+	if err := database.Create(&linked).Error; err != nil {
+		t.Fatal(err)
+	}
+	match, err := personalZaloCustomerGroups(database, tenantID, "S084 - Chợ Bảo Hộ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched := personalZaloCustomerGroupIDs(match)
+	if len(matched) != 2 || !matched["555"] || !matched["556"] {
+		t.Fatalf("unexpected CRM matches for full MA: %v", matched)
+	}
+	if match, err := personalZaloCustomerGroups(database, tenantID, "s084 - chợ bảo hộ"); err != nil || len(match) != 0 {
+		t.Fatalf("ERP MA with different case matched: %v, %v", match, err)
+	}
+}
+
 func TestPersonalZaloOrderReceiptRoutesToApprovedCustomerGroupMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.PersonalZaloThreadApproval{}); err != nil {
@@ -209,7 +248,7 @@ func TestPersonalZaloOrderReceiptRoutesToApprovedCustomerGroupMySQL(t *testing.T
 	t.Cleanup(gateway.Close)
 	t.Setenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET", strings.Repeat("s", 32))
 	sender := &personalZaloOrderDraftSender{cfg: &config.Config{PersonalZaloGatewayBaseURL: gateway.URL}, database: database}
-	recipients, err := sender.Recipients(t.Context(), tenantID, "s084", now)
+	recipients, err := sender.Recipients(t.Context(), tenantID, "S084", now)
 	if err != nil || len(recipients) != 1 || recipients[0].GroupID != approvedGroupID || !recipients[0].CustomerDelivery {
 		t.Fatalf("recipients = %+v, error = %v", recipients, err)
 	}

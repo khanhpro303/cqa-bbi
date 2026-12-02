@@ -34,12 +34,17 @@ func (s ZaloGroupSender) openTrackedReceipt(ctx context.Context, tenantID string
 	if err != nil {
 		return "", nil, err
 	}
-	return notifier.ZaloGroupID(), notifier.SendTrackedImage, nil
+	return notifier.ZaloGroupID(), func(ctx context.Context, png []byte, filename string) (string, error) {
+		if err := s.checkRecipient(ctx, tenantID, to); err != nil {
+			return "", err
+		}
+		return notifier.SendTrackedImage(ctx, png, filename)
+	}, nil
 }
 
-func sendReceiptConfirmation(ctx context.Context, database *gorm.DB, event models.CloudifyOrderEvent, to Recipient, sender trackedOrderSender, pages []receiptPage, account PaymentAccount) error {
+func sendReceiptConfirmation(ctx context.Context, database *gorm.DB, event models.CloudifyOrderEvent, ma string, to Recipient, sender trackedOrderSender, pages []receiptPage, account PaymentAccount) error {
 	layoutKey := receiptLayoutKey(pages, account)
-	return sendOrderConfirmation(ctx, database, event, to, func(current models.CloudifyOrderConfirmation, recordPage recordReceiptPage) (string, string, error) {
+	return sendOrderConfirmation(ctx, database, event, ma, to, func(current models.CloudifyOrderConfirmation, recordPage recordReceiptPage) (string, string, error) {
 		groupID, sendImage, err := sender.openTrackedReceipt(ctx, event.TenantID, to)
 		if err != nil {
 			return "", "", err
@@ -78,27 +83,34 @@ func receiptLayoutKey(pages []receiptPage, account PaymentAccount) string {
 }
 
 func (s ZaloGroupSender) trackedNotifier(ctx context.Context, tenantID string, to Recipient) (*notifications.ZaloNotifier, error) {
-	var group models.CRMGroup
-	if err := s.DB.WithContext(ctx).Where("tenant_id = ? AND id = ? AND channel_id = ?", tenantID, to.GroupID, to.ChannelID).First(&group).Error; err != nil {
+	if err := s.checkRecipient(ctx, tenantID, to); err != nil {
 		return nil, err
 	}
 	notifier, err := notifications.BuildZaloGroupNotifier(tenantID, to.ChannelID, to.GroupID)
 	if err != nil {
 		return nil, err
 	}
-	if group.ZaloGroupID != notifier.ZaloGroupID() {
+	if to.zaloGroupID != notifier.ZaloGroupID() {
 		return nil, errors.New("CRM group changed during order delivery")
 	}
 	return notifier, nil
 }
 
+func (s ZaloGroupSender) checkRecipient(ctx context.Context, tenantID string, to Recipient) error {
+	var group models.CRMGroup
+	return OrderCustomerGroups(s.DB.WithContext(ctx), tenantID, to.customerMA).
+		Where("id = ? AND channel_id = ? AND CAST(zalo_group_id AS BINARY) = CAST(? AS BINARY)", to.GroupID, to.ChannelID, to.zaloGroupID).
+		Select("id").Take(&group).Error
+}
+
 // Store the recipient before sending so a database failure cannot send a
 // notification without first reserving its tracking row. An already completed
 // recipient is skipped if the outbox is retried after a partial DB failure.
-func sendOrderConfirmation(ctx context.Context, database *gorm.DB, event models.CloudifyOrderEvent, to Recipient, send func(models.CloudifyOrderConfirmation, recordReceiptPage) (string, string, error)) error {
+func sendOrderConfirmation(ctx context.Context, database *gorm.DB, event models.CloudifyOrderEvent, ma string, to Recipient, send func(models.CloudifyOrderConfirmation, recordReceiptPage) (string, string, error)) error {
 	tracking := models.CloudifyOrderConfirmation{
 		ID: uuid.NewString(), TenantID: event.TenantID, EventID: event.ID, OrderID: event.OrderID,
 		OrderCode: event.OrderCode, CustomerCode: event.CustomerCode, CustomerName: event.CustomerName,
+		CustomerMA: ma, CustomerERPID: event.CustomerERPID,
 		GroupID: to.GroupID, ChannelID: to.ChannelID, GroupName: to.Name,
 	}
 	if err := database.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&tracking).Error; err != nil {
@@ -107,11 +119,14 @@ func sendOrderConfirmation(ctx context.Context, database *gorm.DB, event models.
 	dbRow := database.Model(&models.CloudifyOrderConfirmation{}).
 		Where("tenant_id = ? AND event_id = ? AND group_id = ?", event.TenantID, event.ID, to.GroupID)
 	var current models.CloudifyOrderConfirmation
-	if err := dbRow.WithContext(ctx).Select("id", "delivered_at", "channel_id", "zalo_group_id", "outbound_message_id", "receipt_delivery").Take(&current).Error; err != nil {
+	if err := dbRow.WithContext(ctx).Select("id", "delivered_at", "channel_id", "zalo_group_id", "outbound_message_id", "receipt_delivery", "customer_ma", "customer_erp_id").Take(&current).Error; err != nil {
 		return fmt.Errorf("load order tracking: %w", err)
 	}
 	if current.DeliveredAt != nil {
 		return nil
+	}
+	if current.CustomerMA != ma || current.CustomerERPID != event.CustomerERPID {
+		return errors.New("ERP customer changed during order delivery")
 	}
 
 	save := func(updates map[string]any) error {

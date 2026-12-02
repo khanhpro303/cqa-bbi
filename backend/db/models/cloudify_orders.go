@@ -41,6 +41,9 @@ type CloudifyOrderSnapshot struct {
 	Fingerprint  string `gorm:"type:char(64);not null"`
 	FirstSeenAt  time.Time
 	UpdatedAt    time.Time
+
+	CustomerERPLabel string `gorm:"column:customer_erp_label;type:text" json:"-"`
+	CustomerERPID    int64  `gorm:"column:customer_erp_id;not null;default:0" json:"-"`
 }
 
 func (CloudifyOrderSnapshot) TableName() string { return "cloudify_order_snapshots" }
@@ -62,6 +65,11 @@ type CloudifyOrderEvent struct {
 	Status       string `gorm:"type:varchar(16);not null;default:''"`
 	OrderDate    string `gorm:"type:varchar(32);not null;default:''"`
 	Total        float64
+
+	// Capture the order's exact ERP customer reference for personal Zalo routing.
+	CustomerERPLabel string `gorm:"column:customer_erp_label;type:text" json:"-"`
+	CustomerERPID    int64  `gorm:"column:customer_erp_id;not null;default:0" json:"-"`
+
 	// ReceiptData holds the created event's line items and discount at detection time.
 	ReceiptData string `gorm:"type:longtext" json:"-"`
 	// DeliveryStatus: pending | sent | skipped | failed.

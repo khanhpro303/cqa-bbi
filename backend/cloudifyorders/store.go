@@ -51,13 +51,14 @@ func Ingest(ctx context.Context, database *gorm.DB, tenantID string, rows []map[
 			snapshots = append(snapshots, models.CloudifyOrderSnapshot{
 				TenantID: tenantID, OrderID: order.ID, OrderCode: truncate(order.Code, 64),
 				CustomerCode: truncate(order.CustomerCode, 64), Status: truncate(order.Status, 16),
+				CustomerERPLabel: order.CustomerERPLabel, CustomerERPID: order.CustomerERPID,
 				OrderDate: truncate(order.Date, 32), Total: order.Total, Fingerprint: order.Fingerprint,
 				FirstSeenAt: now, UpdatedAt: now,
 			})
 		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "order_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"order_code", "customer_code", "status", "order_date", "total", "fingerprint", "updated_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"order_code", "customer_code", "customer_erp_label", "customer_erp_id", "status", "order_date", "total", "fingerprint", "updated_at"}),
 		}).CreateInBatches(&snapshots, 200).Error; err != nil {
 			return err
 		}
@@ -67,6 +68,7 @@ func Ingest(ctx context.Context, database *gorm.DB, tenantID string, rows []map[
 				ID: pkg.NewUUID(), TenantID: tenantID, DedupKey: DedupKey(tenantID, change),
 				Kind: change.Kind, Source: source, OrderID: change.Order.ID,
 				OrderCode: truncate(change.Order.Code, 64), CustomerCode: truncate(change.Order.CustomerCode, 64),
+				CustomerERPLabel: change.Order.CustomerERPLabel, CustomerERPID: change.Order.CustomerERPID,
 				CustomerName: truncate(change.Order.CustomerName, 255), PrevStatus: truncate(change.PrevStatus, 16),
 				Status: truncate(change.Order.Status, 16), OrderDate: truncate(change.Order.Date, 32),
 				Total: change.Order.Total, DeliveryStatus: DeliveryPending, CreatedAt: now,

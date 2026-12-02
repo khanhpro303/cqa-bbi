@@ -160,7 +160,7 @@ func TestDeliverPending(t *testing.T) {
 	tenant := "tenant-1"
 	mk := func(kind, code, customer string, created time.Time) {
 		database.Create(&models.CloudifyOrderEvent{ID: pkg.NewUUID(), TenantID: tenant, DedupKey: pkg.NewUUID(), Kind: kind, Source: SourcePoll,
-			OrderCode: code, CustomerCode: customer, Status: "4", PrevStatus: "1", DeliveryStatus: DeliveryPending, CreatedAt: created})
+			OrderCode: code, CustomerCode: customer, CustomerERPLabel: customer, Status: "4", PrevStatus: "1", DeliveryStatus: DeliveryPending, CreatedAt: created})
 	}
 	mk(KindStatusChanged, "ĐH1", "KH1", now)
 	mk(KindUpdated, "ĐH2", "KH1", now)                   // kind off by default
@@ -204,7 +204,7 @@ func TestDeliverRetriesThenFails(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	tenant := "tenant-1"
 	database.Create(&models.CloudifyOrderEvent{ID: "e1", TenantID: tenant, DedupKey: "k1", Kind: KindCreated, Source: SourcePoll,
-		OrderCode: "ĐH1", CustomerCode: "KH1", DeliveryStatus: DeliveryPending, CreatedAt: now})
+		OrderCode: "ĐH1", CustomerCode: "KH1", CustomerERPLabel: "KH1", DeliveryStatus: DeliveryPending, CreatedAt: now})
 	sender := &fakeSender{recipients: map[string][]Recipient{"KH1": {{GroupID: "g1"}}}, fail: errors.New("zalo down")}
 	on := ParseSettings(map[string]string{KeyNotifyEnabled: "true"})
 	at := now
@@ -351,7 +351,8 @@ func TestZaloGroupSenderRecipients(t *testing.T) {
 		}
 	}
 	database.Create(&models.CRMGroupCustomerCode{ID: "x", TenantID: tenant, GroupID: "g-multi", CustomerCode: "KH1", CreatedAt: now, UpdatedAt: now})
-	got, err := ZaloGroupSender{DB: database}.Recipients(tenant, "kh1")
+	sender := ZaloGroupSender{DB: database}
+	got, err := sender.Recipients(tenant, "KH1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,5 +362,16 @@ func TestZaloGroupSenderRecipients(t *testing.T) {
 	}
 	if len(got) != 2 || !ids["g-primary"] || !ids["g-multi"] {
 		t.Fatalf("recipients = %+v", got)
+	}
+	for _, recipient := range got {
+		if err := sender.checkRecipient(t.Context(), tenant, recipient); err != nil {
+			t.Fatalf("selected recipient failed revalidation: %v", err)
+		}
+		if err := database.Model(&models.CRMGroup{}).Where("id = ?", recipient.GroupID).Update("zalo_group_id", "changed").Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := sender.checkRecipient(t.Context(), tenant, recipient); !errors.Is(err, gorm.ErrRecordNotFound) {
+			t.Fatalf("accepted a changed Zalo destination: %v", err)
+		}
 	}
 }

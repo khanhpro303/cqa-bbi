@@ -33,7 +33,7 @@ type TrackedOrderDetails struct {
 // LookupTrackedOrder asks Cloudify for the recorded order code and accepts
 // a result only if ID, order code and customer code all match the delivered order.
 func LookupTrackedOrder(ctx context.Context, database *gorm.DB, tracked models.CloudifyOrderConfirmation, encryptionKey string) (TrackedOrderDetails, error) {
-	if tracked.OrderID <= 0 || tracked.OrderCode == "" || tracked.CustomerCode == "" {
+	if tracked.OrderID <= 0 || tracked.OrderCode == "" || (tracked.CustomerCode == "" && tracked.CustomerMA == "") {
 		return TrackedOrderDetails{}, ErrTrackedOrderNotFound
 	}
 	fetcher, err := newCloudifyFetcher(database.WithContext(ctx), tracked.TenantID, encryptionKey)
@@ -54,7 +54,8 @@ func trackedOrderDetails(rows []map[string]any, tracked models.CloudifyOrderConf
 	var order Order
 	for _, row := range rows {
 		parsed, ok := ParseOrder(row)
-		if !ok || parsed.ID != tracked.OrderID || !strings.EqualFold(parsed.Code, tracked.OrderCode) || !strings.EqualFold(parsed.CustomerCode, tracked.CustomerCode) {
+		if !ok || parsed.ID != tracked.OrderID || !strings.EqualFold(parsed.Code, tracked.OrderCode) ||
+			!MatchesConfirmationCustomer(tracked, parsed.CustomerCode, parsed.CustomerERPLabel, parsed.CustomerERPID) {
 			continue
 		}
 		if match != nil {
