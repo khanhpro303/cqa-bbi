@@ -129,6 +129,8 @@ type Catalog struct {
 	byKey map[string]*Line
 	// skuLine maps every cached SKU, "_DK" copies included, to its line.
 	skuLine map[string]string
+	// skuImage maps every cached SKU (uppercased) to its LINK_ANH URL.
+	skuImage map[string]string
 	// parentLine maps parent codes (real and "_DK") to the line.
 	parentLine map[string]string
 	// excludedSKU holds SKUs of excluded groups (promotions, samples,
@@ -144,6 +146,25 @@ func (c *Catalog) Line(k string) *Line { return c.byKey[k] }
 // LineOfSKU returns the line key of a cached SKU, "" when unknown.
 func (c *Catalog) LineOfSKU(sku string) string {
 	return c.skuLine[strings.ToUpper(strings.TrimSpace(sku))]
+}
+
+// ImageOfSKU returns the cached image URL for a SKU (falling back to the
+// base SKU for "_DK" copies), or "" when missing.
+func (c *Catalog) ImageOfSKU(sku string) string {
+	if c == nil {
+		return ""
+	}
+	key := strings.ToUpper(strings.TrimSpace(sku))
+	if key == "" {
+		return ""
+	}
+	if img := c.skuImage[key]; img != "" {
+		return img
+	}
+	if base, ok := strings.CutSuffix(key, "_DK"); ok && base != "" {
+		return c.skuImage[base]
+	}
+	return ""
 }
 
 // IsExcludedSKU reports whether sku belongs to an excluded product group.
@@ -196,7 +217,14 @@ func lineKeyOf(webName, maCha, ma string) string {
 // excluded groups are left out; "_DK" copies are mapped to their real line
 // but never become variants.
 func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lifecycle map[string]string, excludedGroups []string) *Catalog {
-	c := &Catalog{byKey: map[string]*Line{}, skuLine: map[string]string{}, parentLine: map[string]string{}, excludedSKU: map[string]bool{}, BuiltAt: time.Now()}
+	c := &Catalog{byKey: map[string]*Line{}, skuLine: map[string]string{}, skuImage: map[string]string{}, parentLine: map[string]string{}, excludedSKU: map[string]bool{}, BuiltAt: time.Now()}
+	recordSKUImage := func(sku, link string) {
+		key := strings.ToUpper(strings.TrimSpace(sku))
+		img := strings.TrimSpace(link)
+		if key != "" && img != "" && c.skuImage[key] == "" {
+			c.skuImage[key] = img
+		}
+	}
 	excluded := map[string]bool{}
 	for _, g := range excludedGroups {
 		excluded[strings.ToLower(strings.TrimSpace(g))] = true
@@ -259,6 +287,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 		isNew := IsNewLifecycle(lifecycle[strings.TrimSpace(r.MA)])
 		line.Variants = append(line.Variants, Variant{SKU: strings.TrimSpace(r.MA), Parent: parent, Groups: r.LIST_TEN_NHOM_VTHH, Brand: r.NHAN_HIEU_NAME, Price: r.DON_GIA_BAN, New: isNew})
 		c.skuLine[strings.ToUpper(strings.TrimSpace(r.MA))] = key
+		recordSKUImage(r.MA, r.LINK_ANH)
 		if parent != "" {
 			c.parentLine[strings.ToUpper(parent)] = key
 		}
@@ -296,6 +325,7 @@ func BuildCatalog(rows []models.CachedProduct, vectors map[string][]float32, lif
 			continue
 		}
 		c.skuLine[strings.ToUpper(strings.TrimSpace(r.MA))] = key
+		recordSKUImage(r.MA, r.LINK_ANH)
 		c.byKey[key].Copies = append(c.byKey[key].Copies, LineCopy{SKU: strings.TrimSpace(r.MA), Parent: real, Groups: r.LIST_TEN_NHOM_VTHH, Brand: r.NHAN_HIEU_NAME})
 		if p := strings.TrimSpace(r.MA_CHA); p != "" {
 			c.parentLine[strings.ToUpper(p)] = key

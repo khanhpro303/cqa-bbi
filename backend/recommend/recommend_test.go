@@ -354,11 +354,55 @@ func TestSummarize(t *testing.T) {
 	if gone == nil || gone.OnSale {
 		t.Errorf("discontinued line = %+v", gone)
 	}
-	if s.Amount != 0 || s.TopLines[0].Amount != 0 {
+	if s.Amount != 0 || s.TopLines[0].Amount != 0 || s.RecentOrders[0].Amount != nil || s.RecentOrders[0].Items[0].Amount != nil {
 		t.Error("amounts hidden for customers")
 	}
 	if len(s.RecentOrders) != 2 || s.RecentOrders[0].Date != now.AddDate(0, 0, -5).Format(dateLayout) {
 		t.Errorf("recent = %+v", s.RecentOrders)
+	}
+}
+
+func TestSummarizeRecentOrdersAmountAndImages(t *testing.T) {
+	rows := []models.CachedProduct{
+		{MA: "A1", MA_CHA: "PA", TEN_DONG_BO_WEB: "Fullface A", LIST_TEN_NHOM_VTHH: "Fullface", NHAN_HIEU_NAME: "LS2", DON_GIA_BAN: 1_000_000, LINK_ANH: "https://cdn.example/a1.jpg"},
+		{MA: "A2", MA_CHA: "PA", TEN_DONG_BO_WEB: "Fullface A", LIST_TEN_NHOM_VTHH: "Fullface", NHAN_HIEU_NAME: "LS2", DON_GIA_BAN: 1_000_000, LINK_ANH: ""},
+		{MA: "A1_DK", MA_CHA: "PA_DK", TEN_DONG_BO_WEB: "Fullface A", LIST_TEN_NHOM_VTHH: "", NHAN_HIEU_NAME: "", DON_GIA_BAN: 0, LINK_ANH: ""},
+	}
+	c := BuildCatalog(rows, map[string][]float32{"A1": {1, 0, 0}}, nil, nil)
+	if got := c.ImageOfSKU("a1_dk"); got != "https://cdn.example/a1.jpg" {
+		t.Errorf("DK image fallback = %q, want A1 url", got)
+	}
+	purchases := []models.CustomerPurchase{
+		{CustomerCode: "KH", OrderRef: "SO-1", SKU: "A1", ProductName: "Fullface A - M", OrderDate: now.AddDate(0, 0, -1), Quantity: 2, Amount: 2000},
+		{CustomerCode: "KH", OrderRef: "SO-2", SKU: "a1", ProductName: "Fullface A - M", OrderDate: now.AddDate(0, 0, -1), Quantity: 1, Amount: 1000},
+		{CustomerCode: "KH", OrderRef: "SO-2", SKU: "A2", ProductName: "Fullface A - L", OrderDate: now.AddDate(0, 0, -1), Quantity: 3, Amount: 2700},
+	}
+	s := Summarize([]string{"KH"}, purchases, c, 12, 10, 5, true, nil, now)
+	if len(s.RecentOrders) != 1 {
+		t.Fatalf("recent orders = %+v", s.RecentOrders)
+	}
+	ord := s.RecentOrders[0]
+	if ord.Amount == nil || *ord.Amount != 5700 || ord.Quantity != 6 || len(ord.Refs) != 2 {
+		t.Fatalf("order summary = %+v", ord)
+	}
+	if len(ord.Items) != 2 {
+		t.Fatalf("expected deduplicated SKU items = 2, got %+v", ord.Items)
+	}
+	if ord.Items[0].SKU != "A1" || ord.Items[0].Quantity != 3 || ord.Items[0].Amount == nil || *ord.Items[0].Amount != 3000 || ord.Items[0].ImageURL != "https://cdn.example/a1.jpg" {
+		t.Errorf("item 0 = %+v", ord.Items[0])
+	}
+	if ord.Items[1].SKU != "A2" || ord.Items[1].Quantity != 3 || ord.Items[1].Amount == nil || *ord.Items[1].Amount != 2700 || ord.Items[1].ImageURL != "" {
+		t.Errorf("item 1 = %+v", ord.Items[1])
+	}
+
+	purchases[2].Amount = -3000
+	zero := Summarize([]string{"KH"}, purchases, c, 12, 10, 5, true, nil, now).RecentOrders[0]
+	if zero.Amount == nil || *zero.Amount != 0 || zero.Items[1].Amount == nil || *zero.Items[1].Amount != -3000 {
+		t.Errorf("expected a known zero total with a negative item amount, got %+v", zero)
+	}
+	public := Summarize([]string{"KH"}, purchases, c, 12, 10, 5, false, nil, now).RecentOrders[0]
+	if public.Amount != nil || public.Items[0].Amount != nil || public.Items[0].ImageURL != "" {
+		t.Errorf("public history exposed staff order details: %+v", public)
 	}
 }
 
