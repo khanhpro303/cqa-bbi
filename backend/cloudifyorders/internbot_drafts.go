@@ -45,7 +45,7 @@ type internbotDraftProgress struct {
 }
 
 func isDealerOrderDraft(event models.CloudifyOrderEvent) bool {
-	return event.Kind == KindCreated && event.CustomerCode != "" && NormalizeStatus(event.Status) != "3" &&
+	return event.Kind == KindCreated && (event.CustomerCode != "" || event.CustomerERPID > 0) && NormalizeStatus(event.Status) != "3" &&
 		dealerOrderCode.MatchString(strings.ToUpper(strings.TrimSpace(event.OrderCode)))
 }
 
@@ -92,9 +92,13 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 	if now.Sub(event.CreatedAt) > staleAfter || settings.PaymentAccount.IsEmpty() || !isDealerOrderDraft(event) {
 		return DeliverySkipped, false, nil
 	}
+	ma, err := exactOrderCustomerMA(ctx, database, event)
+	if err != nil || ma == "" {
+		return DeliverySkipped, false, err
+	}
 	var progress internbotDraftProgress
 	if event.InternbotDraftProgress == "" {
-		recipients, err := sender.Recipients(ctx, event.TenantID, event.CustomerCode, event.CreatedAt)
+		recipients, err := sender.Recipients(ctx, event.TenantID, ma, event.CreatedAt)
 		if err != nil {
 			return "", false, err
 		}
@@ -114,11 +118,11 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 	} else if err := json.Unmarshal([]byte(event.InternbotDraftProgress), &progress); err != nil {
 		return "", false, fmt.Errorf("read personal Zalo receipt progress: %w", err)
 	}
-	pages, err := prepareReceipt(ctx, database, event.TenantID, event, settings.PaymentAccount)
+	pages, err := prepareReceipt(ctx, database, event.TenantID, event, ma, settings.PaymentAccount)
 	if err != nil {
 		return "", false, err
 	}
-	layoutKey := receiptLayoutKey(pages, settings.PaymentAccount)
+	layoutKey := receiptLayoutKey(pages, settings.PaymentAccount) + ":" + ma
 	if progress.LayoutKey == "" {
 		progress.LayoutKey = layoutKey
 		if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
@@ -152,8 +156,8 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 			index := target.NextPage
 			page := pages[index]
 			deliveryID := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%d", event.ID, target.Recipient.GroupID, index))))
-			caption := personalOrderReceiptCaption(event, target.Recipient.CustomerDelivery, index+1, len(pages))
-			err = sender.SendPage(ctx, event.TenantID, event.CustomerCode, event.CreatedAt, target.Recipient, deliveryID, page.filename, page.png, caption)
+			caption := personalOrderReceiptCaption(event.OrderCode, ma, target.Recipient.CustomerDelivery, index+1, len(pages))
+			err = sender.SendPage(ctx, event.TenantID, ma, event.CreatedAt, target.Recipient, deliveryID, page.filename, page.png, caption)
 			switch {
 			case err == nil:
 				target.NextPage++
@@ -191,12 +195,12 @@ func customerOrderNoticeEnabled(settings Settings) bool {
 	return settings.NotifyEnabled && settings.NotifyKinds[KindCreated]
 }
 
-func personalOrderReceiptCaption(event models.CloudifyOrderEvent, customerDelivery bool, page, totalPages int) string {
+func personalOrderReceiptCaption(orderCode, customerMA string, customerDelivery bool, page, totalPages int) string {
 	heading := "[Internbot] BẢN NHÁP XÁC NHẬN ĐƠN HÀNG"
 	if customerDelivery {
 		heading = "XÁC NHẬN ĐƠN HÀNG"
 	}
-	caption := fmt.Sprintf("%s · %s · KH %s", heading, event.OrderCode, event.CustomerCode)
+	caption := fmt.Sprintf("%s · %s · KH %s", heading, orderCode, customerMA)
 	if totalPages > 1 {
 		caption += fmt.Sprintf(" · Trang %d/%d", page, totalPages)
 	}

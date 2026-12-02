@@ -246,11 +246,8 @@ func personalZaloCustomerGroups(database *gorm.DB, tenantID, customerCode string
 		return nil, nil
 	}
 	var groups []models.CRMGroup
-	subquery := database.Model(&models.CRMGroupCustomerCode{}).Select("group_id").
-		Where("tenant_id = ? AND UPPER(TRIM(customer_code)) = UPPER(TRIM(?))", tenantID, customerCode)
-	err := database.Select("id", "zalo_group_id", "channel_id").
-		Where("tenant_id = ? AND TRIM(zalo_group_id) <> ''", tenantID).
-		Where("UPPER(TRIM(customer_code)) = UPPER(TRIM(?)) OR id IN (?)", customerCode, subquery).
+	err := cloudifyorders.OrderCustomerGroups(database, tenantID, customerCode).
+		Select("id", "zalo_group_id", "channel_id").
 		Find(&groups).Error
 	return groups, err
 }

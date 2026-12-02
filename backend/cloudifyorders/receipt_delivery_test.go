@@ -46,7 +46,7 @@ func TestCloudifyLegacyConfirmationKeepsText(t *testing.T) {
 	settings := ParseSettings(map[string]string{
 		KeyNotifyEnabled: "true", KeyPaymentBankBIN: "970415", KeyPaymentAccountNo: "0012345678", KeyPaymentAccountName: "Công ty mẫu",
 	})
-	legacy := models.CloudifyOrderEvent{Kind: KindCreated, OrderCode: "ĐH16", CustomerCode: "KH125", CreatedAt: now}
+	legacy := models.CloudifyOrderEvent{Kind: KindCreated, OrderCode: "ĐH16", CustomerCode: "KH125", CustomerERPLabel: "KH125", CreatedAt: now}
 	status, note := deliverOne(context.Background(), nil, "tenant", legacy, settings, sender, now)
 	if status != DeliverySent || len(sender.sent) != 1 {
 		t.Fatalf("status = %s (%s), messages = %+v", status, note, sender.sent)
@@ -108,6 +108,7 @@ func TestCloudifyReceiptOutbox(t *testing.T) {
 	}
 
 	free := sampleRow(16, "ĐH16", "1")
+	free["MA_KHACH_HANG"] = "KH125"
 	free["DON_DAT_HANG_CHI_TIET"] = []any{map[string]any{"MA_HANG": "SAMPLE", "SO_LUONG": 1.0, "DON_GIA": 0.0}}
 	free["GIAM_GIA_HOA_DON"] = 0.0
 	payable := sampleRow(17, "ĐH17", "1")
@@ -141,7 +142,7 @@ func TestCloudifyReceiptOutbox(t *testing.T) {
 				t.Fatalf("cancelled order verification: skip %q, err %v", skip, err)
 			}
 			if err := database.Model(&models.CloudifyOrderSnapshot{}).Where("tenant_id = ? AND order_id = ?", tenant, 17).
-				Update("customer_code", "KH999").Error; err != nil {
+				Update("customer_erp_id", 999).Error; err != nil {
 				t.Fatal(err)
 			}
 			skip, err = checkReceiptDelivery(ctx, database, tenant, event, settings.PaymentAccount)

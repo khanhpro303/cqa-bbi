@@ -20,6 +20,8 @@ type CloudifyOrderConfirmation struct {
 	DeliveredAt       *time.Time `gorm:"index:idx_coc_tenant_delivery,priority:2;index:idx_coc_group_delivery,priority:3"`
 
 	ReceiptDelivery *CloudifyReceiptDelivery `gorm:"type:json;serializer:json" json:"-"`
+	CustomerMA      string                   `gorm:"column:customer_ma;type:varchar(100);not null;default:''" json:"-"`
+	CustomerERPID   int64                    `gorm:"column:customer_erp_id;not null;default:0" json:"-"`
 
 	ConfirmedAt         *time.Time
 	SenderID            string  `gorm:"type:varchar(255);not null;default:''"`

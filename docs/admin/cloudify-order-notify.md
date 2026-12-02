@@ -53,6 +53,8 @@ Mã trạng thái: `0` Hủy, `1` Đang thực hiện, `2` Hoàn thành, `3` Đa
 
 Khi bộ quét phát hiện đơn mới có mã dạng `DH...` hoặc `ĐH...`, Chatbot và Internbot dùng cùng mẫu ảnh xác nhận và cấu hình VietQR.
 
+Zalo OA, Chatbot và Internbot cùng đối chiếu mã MA đầy đủ trong ERP với mã đã gán cho nhóm trong CRM. Nếu đơn chứa ID khách ERP, CQA tra đúng ID đó trong cache khách hàng. Các mã cùng tiền tố như `S084` và `S084 - Chợ Bảo Hộ` có thể là hai khách ERP riêng.
+
 - **Chatbot** gửi trực tiếp vào nhóm khách đã duyệt, được liên kết đúng mã khách trên đơn trong CRM và do kênh Zalo cá nhân đó phụ trách. Cần bật **Theo dõi đơn hàng Cloudify**, **Nhắn Zalo cho khách**, loại sự kiện **Đơn mới** và trả lời nhóm trên kênh. Nhóm do Zalo OA phụ trách tiếp tục nhận phiếu qua OA.
 - **Internbot** gửi ảnh có chú thích **BẢN NHÁP** vào nhóm giám thị đã chọn. Cần bật **Theo dõi đơn hàng Cloudify** và chế độ **Internbot**. Tài khoản phải có mặt trong nhóm CRM liên kết đúng mã khách, đồng thời nhóm giám thị phải là nhóm nội bộ. Luồng này vẫn chạy khi công tắc **Nhắn Zalo cho khách** tắt.
 
