@@ -80,6 +80,23 @@ describe('ChatMemory page', () => {
     await flushPromises()
     expect((wrapper.vm as any).tab).toBe('profiles')
     expect(wrapper.find('[data-testid="tab-cases"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tab-internal-work"]').exists()).toBe(true)
+  })
+
+  it('shows only internal work to a workspace member without cases or messages permission', async () => {
+    mocks.perms = { cases: false, messages: false }
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    expect((wrapper.vm as any).tab).toBe('internal-work')
+    expect(wrapper.find('[data-testid="tab-internal-work"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="tab-cases"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tab-profiles"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="tab-sessions"]').exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'CasesPanel' }).props()).toMatchObject({
+      caseKind: 'internal_work',
+      canManageAssignees: false,
+      canOpenSource: false,
+    })
   })
 
   it('loads profiles and renders the profile fields with labels', async () => {

@@ -13,11 +13,11 @@ import "time"
 // problem was recorded and passed on.
 type CustomerCase struct {
 	ID        string `gorm:"type:char(36);primaryKey" json:"id"`
-	TenantID  string `gorm:"type:char(36);not null;index:idx_ccase_tenant_status,priority:1;index:idx_ccase_tenant_subject,priority:1;index:idx_ccase_tenant_code,priority:1;index:idx_ccase_tenant_opened_sess,priority:1;index:idx_ccase_tenant_kind_ref,priority:1" json:"tenant_id"`
+	TenantID  string `gorm:"type:char(36);not null;index:idx_ccase_tenant_status,priority:1;index:idx_ccase_tenant_subject,priority:1;index:idx_ccase_tenant_code,priority:1;index:idx_ccase_tenant_opened_sess,priority:1;index:idx_ccase_tenant_kind_ref,priority:1;index:idx_ccase_work_assignee,priority:1" json:"tenant_id"`
 	ChannelID string `gorm:"type:char(36);not null;default:''" json:"channel_id"`
 	// CaseKind keeps customer complaints and internal work in the same staff
 	// workflow while preserving their separate queues and reports.
-	CaseKind   string `gorm:"type:varchar(20);not null;default:'complaint';index:idx_ccase_tenant_kind_ref,priority:2" json:"case_kind"`
+	CaseKind   string `gorm:"type:varchar(20);not null;default:'complaint';index:idx_ccase_tenant_kind_ref,priority:2;index:idx_ccase_work_assignee,priority:2" json:"case_kind"`
 	WorkRef    string `gorm:"type:varchar(64);not null;default:'';index:idx_ccase_tenant_kind_ref,priority:3" json:"work_ref,omitempty"`
 	WorkSource string `gorm:"type:varchar(30);not null;default:''" json:"work_source,omitempty"`
 	// SubjectType/SubjectID are the chat the case came from, as in
@@ -53,7 +53,8 @@ type CustomerCase struct {
 	// Source: bot | summary | staff (who opened it).
 	Source          string `gorm:"type:varchar(20);not null;default:'bot'" json:"source"`
 	OpenedSessionID string `gorm:"type:varchar(100);not null;default:'';index:idx_ccase_tenant_opened_sess,priority:2" json:"opened_session_id"`
-	AssigneeID      string `gorm:"type:char(36);not null;default:''" json:"assignee_id"`
+	AssigneeID      string `gorm:"type:char(36);not null;default:'';index:idx_ccase_work_assignee,priority:3" json:"assignee_id"`
+	AssigneeZaloID  string `gorm:"type:varchar(128);not null;default:''" json:"assignee_zalo_id,omitempty"`
 	AssigneeName    string `gorm:"type:varchar(255);not null;default:''" json:"assignee_name"`
 	// CustomerUpdate is what staff allow the bot to tell the customer about
 	// progress. Internal notes go to case events instead.

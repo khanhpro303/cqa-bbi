@@ -159,6 +159,7 @@ export interface CustomerCase {
   opened_session_id: string
   assignee_id: string
   assignee_name: string
+  assignee_zalo_id?: string
   customer_update: string
   resolution: string
   followup_count: number

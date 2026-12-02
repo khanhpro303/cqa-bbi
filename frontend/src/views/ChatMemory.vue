@@ -5,7 +5,7 @@
 
     <v-tabs v-model="tab" class="mb-4" color="primary" show-arrows>
       <v-tab v-if="canCases" value="cases" data-testid="tab-cases">{{ $t('cm_tab_cases') }}</v-tab>
-      <v-tab v-if="canCases" value="internal-work" data-testid="tab-internal-work">{{ $t('cm_tab_internal_work') }}</v-tab>
+      <v-tab v-if="canInternalWork" value="internal-work" data-testid="tab-internal-work">{{ $t('cm_tab_internal_work') }}</v-tab>
       <v-tab v-if="canMessages" value="profiles" data-testid="tab-profiles">{{ $t('cm_tab_profiles') }}</v-tab>
       <v-tab v-if="canMessages" value="sessions" data-testid="tab-sessions">{{ $t('cm_tab_sessions') }}</v-tab>
       <v-tab v-if="canRecommendations" value="recommendations" data-testid="tab-recommendations">{{ $t('cm_tab_recommendations') }}</v-tab>
@@ -16,11 +16,12 @@
       <CasesPanel :tenant-id="tenantId" :deleted-session-id="deletedSessionId" @open-session="openSessionById" @open-conversation="openConversation" />
     </v-card>
 
-    <v-card v-if="tab === 'internal-work' && canCases" class="pa-4">
+    <v-card v-if="tab === 'internal-work' && canInternalWork" class="pa-4">
       <CasesPanel
         :tenant-id="tenantId"
         case-kind="internal_work"
         :can-manage-assignees="isAdmin"
+        :can-open-source="canMessages"
         :deleted-session-id="deletedSessionId"
         @open-session="openSessionById"
         @open-conversation="openConversation"
@@ -350,6 +351,7 @@ const perPage = 20
 const authStore = useAuthStore()
 // Complaint cases, chat history, and product recommendation insights have separate permissions.
 const canCases = computed(() => authStore.canView('cases'))
+const canInternalWork = computed(() => !!authStore.tenantPerms?.role)
 const canMessages = computed(() => authStore.canView('messages'))
 const canDeleteMemory = computed(() => hasTenantPermission(authStore.tenantPerms, 'messages', 'd'))
 const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role || ''))
@@ -362,12 +364,12 @@ function resolveTab(requested: unknown): InsightTab {
   if (requested === 'recommendations' && canRecommendations.value) return 'recommendations'
   if (requested === 'sessions' && canMessages.value) return 'sessions'
   if (requested === 'profiles' && canMessages.value) return 'profiles'
-  if (requested === 'internal-work' && canCases.value) return 'internal-work'
+  if (requested === 'internal-work' && canInternalWork.value) return 'internal-work'
   if (requested === 'cases' && canCases.value) return 'cases'
   if (canCases.value) return 'cases'
   if (canMessages.value) return 'profiles'
   if (canRecommendations.value) return 'recommendations'
-  return 'cases'
+  return 'internal-work'
 }
 const tab = ref<InsightTab>(resolveTab(route.query.tab))
 let recommendRequestSeq = 0

@@ -35,11 +35,11 @@ var allowedSources = map[string]bool{
 }
 
 type Input struct {
-	TenantID, ChannelID, ThreadType, ThreadID string
-	SenderID, TurnID, Source, Ref, ExistingID string
-	Title, Detail, Evidence                   string
-	AssigneeID, AssigneeName, ReporterName    string
-	At                                        time.Time
+	TenantID, ChannelID, ThreadType, ThreadID  string
+	SenderID, TurnID, Source, Ref, ExistingID  string
+	Title, Detail, Evidence                    string
+	AssigneeName, AssigneeZaloID, ReporterName string
+	At                                         time.Time
 }
 
 func FindOpen(ctx context.Context, tenantID, channelID, threadType, threadID string) ([]models.CustomerCase, error) {
@@ -79,6 +79,11 @@ func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
+		}
+
+		assigneeID, assigneeName, err := linkedAssignee(tx, input)
+		if err != nil {
+			return err
 		}
 
 		query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND case_kind = ? AND channel_id = ? AND subject_type = ? AND subject_id = ?",
@@ -127,7 +132,7 @@ func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
 			SubjectType: input.ThreadType, SubjectID: input.ThreadID, ZaloUserID: input.SenderID,
 			ReporterName: input.ReporterName, Type: "staff_request", Severity: "medium",
 			Title: input.Title, Detail: input.Detail, Evidence: input.Evidence, Images: "[]",
-			Status: "open", Source: "bot", AssigneeID: input.AssigneeID, AssigneeName: input.AssigneeName,
+			Status: "open", Source: "bot", AssigneeID: assigneeID, AssigneeName: assigneeName, AssigneeZaloID: input.AssigneeZaloID,
 			CreatedAt: input.At, UpdatedAt: input.At,
 		}
 		if input.ThreadType == "group" {
@@ -163,7 +168,7 @@ func normalize(input Input) Input {
 	input.Detail = clip(strings.TrimSpace(input.Detail), 4000)
 	input.Evidence = clip(strings.TrimSpace(input.Evidence), 1000)
 	input.ReporterName = clip(strings.TrimSpace(input.ReporterName), 250)
-	input.AssigneeID = strings.TrimSpace(input.AssigneeID)
+	input.AssigneeZaloID = clip(strings.TrimSpace(input.AssigneeZaloID), 128)
 	input.AssigneeName = clip(strings.TrimSpace(input.AssigneeName), 250)
 	if input.At.IsZero() {
 		input.At = time.Now()

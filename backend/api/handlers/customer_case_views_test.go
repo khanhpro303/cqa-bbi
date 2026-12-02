@@ -49,7 +49,10 @@ func TestCustomerCasesKeepStreamsAndSourceConversationsScopedMySQL(t *testing.T)
 	}
 
 	router := gin.New()
-	router.Use(func(c *gin.Context) { c.Set("tenant_id", "case-views") })
+	router.Use(func(c *gin.Context) {
+		c.Set("tenant_id", "case-views")
+		c.Set("tenant_role", "owner")
+	})
 	router.GET("/cases", ListCustomerCases)
 	router.GET("/cases/:caseId", GetCustomerCase)
 	router.PATCH("/cases/:caseId", UpdateCustomerCase)

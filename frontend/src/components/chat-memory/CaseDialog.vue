@@ -79,7 +79,7 @@
               </div>
             </template>
             <v-btn
-              v-if="item.conversation_id"
+              v-if="canOpenSource && item.conversation_id"
               variant="text"
               size="small"
               prepend-icon="mdi-message-text-outline"
@@ -88,7 +88,7 @@
               @click="$emit('open-conversation', item)"
             >{{ $t('cc_view_conversation') }}</v-btn>
             <v-btn
-              v-else-if="item.opened_session_id"
+              v-else-if="canOpenSource && item.opened_session_id"
               variant="text"
               size="small"
               prepend-icon="mdi-forum-outline"
@@ -156,6 +156,7 @@
               data-testid="case-stream"
             />
             <v-combobox
+              v-if="!internalWork || canManageAssignees"
               v-model="form.assignee"
               :items="userOptions"
               item-title="title"
@@ -165,7 +166,15 @@
               clearable
               class="mb-2"
               hide-details
+              data-testid="case-assignee"
             />
+            <v-sheet v-else class="pa-3 mb-2 rounded" color="surface-variant" data-testid="case-assignee-readonly">
+              <div class="text-caption text-medium-emphasis">{{ $t('cc_assignee') }}</div>
+              <div>{{ item.assignee_name || '—' }}</div>
+            </v-sheet>
+            <div v-if="internalWork && canManageAssignees && item.assignee_zalo_id" class="text-caption text-medium-emphasis mb-2" data-testid="case-assignee-zalo-id">
+              Zalo ID: {{ item.assignee_zalo_id }}
+            </div>
             <v-textarea
               v-if="!internalWork"
               v-model="form.customer_update"
@@ -203,7 +212,15 @@ import {
   elapsedMinutes, issueTypeLabelKey, mergeCaseImages, parseCaseImages, severityColor, streamName,
 } from './labels'
 
-const props = defineProps<{ modelValue: boolean; tenantId: string; caseId: string; deletedSessionId?: string }>()
+const props = withDefaults(defineProps<{
+  modelValue: boolean
+  tenantId: string
+  caseId: string
+  caseKind?: 'complaint' | 'internal_work'
+  canManageAssignees?: boolean
+  canOpenSource?: boolean
+  deletedSessionId?: string
+}>(), { canOpenSource: true })
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
   (e: 'saved', c: CustomerCase): void
@@ -227,7 +244,9 @@ const activeImageUrl = ref('')
 const imageLoadingId = ref('')
 const imageErrorId = ref('')
 let imageRequest: AbortController | undefined
-const internalWork = computed(() => item.value?.case_kind === 'internal_work')
+const internalWork = computed(() => props.caseKind === 'internal_work' || item.value?.case_kind === 'internal_work')
+const canOpenSource = computed(() => props.canOpenSource !== false)
+const caseEndpoint = computed(() => `/tenants/${props.tenantId}/${internalWork.value ? 'internal-work' : 'customer-cases'}`)
 
 type AssigneeOption = { title: string; value: string }
 const form = reactive({
@@ -324,7 +343,7 @@ async function load(refreshSessionEvidence = false) {
   alertsUnavailable.value = false
   try {
     const { data } = await api.get<{ case: CustomerCase; events: CaseEvent[]; streams: CaseStream[]; alerts: CaseAlert[]; alerts_unavailable?: boolean }>(
-      `/tenants/${props.tenantId}/customer-cases/${props.caseId}`,
+      `${caseEndpoint.value}/${props.caseId}`,
     )
     if (seq !== loadSeq) return
     if (openedCase?.id === data.case.id) {
@@ -341,7 +360,7 @@ async function load(refreshSessionEvidence = false) {
   } catch {
     notify(t('cm_load_failed'), 'error')
   }
-  if (users.value.length === 0) {
+  if (users.value.length === 0 && (!internalWork.value || props.canManageAssignees)) {
     try {
       const { data } = await api.get(`/tenants/${props.tenantId}/users`)
       users.value = Array.isArray(data) ? data : []
@@ -377,7 +396,7 @@ function changedFields(c: CustomerCase) {
   if (form.severity !== c.severity) body.severity = form.severity
   if (form.type !== c.type) body.type = form.type
   if (form.stream !== (c.stream || '')) body.stream = form.stream
-  if (assigneeChanged(c)) Object.assign(body, assigneeFields())
+  if ((!internalWork.value || props.canManageAssignees) && assigneeChanged(c)) Object.assign(body, assigneeFields())
   if (form.customer_update !== (c.customer_update || '')) body.customer_update = form.customer_update
   if (form.resolution !== (c.resolution || '')) body.resolution = form.resolution
   if (form.note.trim()) body.note = form.note
@@ -388,7 +407,7 @@ async function save() {
   if (!item.value) return
   saving.value = true
   try {
-    const { data } = await api.patch(`/tenants/${props.tenantId}/customer-cases/${item.value.id}`, changedFields(item.value))
+    const { data } = await api.patch(`${caseEndpoint.value}/${item.value.id}`, changedFields(item.value))
     notify(t('cc_saved'))
     emit('saved', data.case)
     await load()

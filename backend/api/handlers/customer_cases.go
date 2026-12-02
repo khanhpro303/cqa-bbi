@@ -5,13 +5,16 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -29,13 +32,16 @@ func ListCustomerCases(c *gin.Context) {
 	page, perPage := pageParams(c)
 	status := c.DefaultQuery("status", "active")
 	caseKind := c.DefaultQuery("case_kind", customercases.CaseKindComplaint)
-	if caseKind != customercases.CaseKindComplaint && caseKind != "internal_work" {
+	if c.GetBool(internalWorkOnlyKey) {
+		caseKind = casework.Kind
+	}
+	if caseKind != customercases.CaseKindComplaint && caseKind != casework.Kind {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_case_kind"})
 		return
 	}
 	caseType, severity, stream := c.Query("type"), c.Query("severity"), c.Query("stream")
 	q := strings.TrimSpace(c.Query("q"))
-	if caseKind == "internal_work" {
+	if caseKind == casework.Kind {
 		q = strings.TrimSpace(strings.TrimPrefix(q, "#"))
 	}
 
@@ -53,8 +59,22 @@ func ListCustomerCases(c *gin.Context) {
 		return
 	}
 
+	if caseKind == casework.Kind && !middleware.IsTenantManager(c) {
+		var assignedChannels []string
+		err := caseAccessQuery(c, conn.Model(&models.CustomerCase{}).
+			Where("tenant_id = ? AND case_kind = ?", tenantID, caseKind)).
+			Distinct().Pluck("channel_id", &assignedChannels).Error
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "load_cases_failed"})
+			return
+		}
+		channels = slices.DeleteFunc(channels, func(ch complaintChannel) bool {
+			return !slices.Contains(assignedChannels, ch.ID)
+		})
+	}
+
 	base := func(tx *gorm.DB) *gorm.DB {
-		tx = tx.Where("tenant_id = ? AND case_kind = ?", tenantID, caseKind)
+		tx = caseAccessQuery(c, tx.Where("tenant_id = ? AND case_kind = ?", tenantID, caseKind))
 		if subjectID != "" {
 			if customerCode != "" {
 				// A private (guest) case belongs to its own chat only.
@@ -149,7 +169,7 @@ func GetCustomerCase(c *gin.Context) {
 	ctx := c.Request.Context()
 	conn := db.DB.WithContext(ctx)
 	var cc models.CustomerCase
-	if err := conn.Where("tenant_id = ? AND id = ?", tenantID, c.Param("caseId")).First(&cc).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := caseAccessQuery(c, conn.Where("tenant_id = ? AND id = ?", tenantID, c.Param("caseId"))).First(&cc).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	} else if err != nil {
@@ -218,8 +238,15 @@ func UpdateCustomerCase(c *gin.Context) {
 		return
 	}
 	var cc models.CustomerCase
-	if err := db.DB.Where("tenant_id = ? AND id = ?", tenantID, c.Param("caseId")).First(&cc).Error; err != nil {
+	conn := db.DB.WithContext(c.Request.Context())
+	if err := caseAccessQuery(c, conn.Where("tenant_id = ? AND id = ?", tenantID, c.Param("caseId"))).First(&cc).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+		return
+	}
+	if cc.CaseKind == casework.Kind && !middleware.IsTenantManager(c) &&
+		(req.AssigneeID != nil || req.AssigneeName != nil || req.Title != nil ||
+			req.Severity != nil || req.Type != nil || req.Stream != nil || req.CustomerUpdate != nil) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
 		return
 	}
 	actor := staffName(c)
@@ -297,6 +324,9 @@ func UpdateCustomerCase(c *gin.Context) {
 		// different assignee.
 		if name != cc.AssigneeName || id != cc.AssigneeID {
 			updates["assignee_name"], updates["assignee_id"] = name, id
+			if cc.CaseKind == casework.Kind {
+				updates["assignee_zalo_id"] = ""
+			}
 			if name == "" {
 				event("assign", "Bỏ người phụ trách")
 			} else {
@@ -326,8 +356,15 @@ func UpdateCustomerCase(c *gin.Context) {
 		return
 	}
 	updates["updated_at"] = now
-	err := db.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&models.CustomerCase{}).Where("id = ?", cc.ID).Updates(updates).Error; err != nil {
+	err := conn.Transaction(func(tx *gorm.DB) error {
+		if cc.CaseKind == casework.Kind {
+			var visible models.CustomerCase
+			if err := caseAccessQuery(c, tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Select("id").Where("tenant_id = ? AND id = ?", tenantID, cc.ID)).Take(&visible).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&models.CustomerCase{}).Where("tenant_id = ? AND id = ?", tenantID, cc.ID).Updates(updates).Error; err != nil {
 			return err
 		}
 		for _, e := range events {
@@ -337,11 +374,18 @@ func UpdateCustomerCase(c *gin.Context) {
 		}
 		return nil
 	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
 		return
 	}
-	db.DB.Where("id = ?", cc.ID).First(&cc)
+	if err := caseAccessQuery(c, conn.Where("tenant_id = ? AND id = ?", tenantID, cc.ID)).First(&cc).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+		return
+	}
 	if cc.CaseKind == customercases.CaseKindComplaint && streamMoved && customercases.IsOpen(cc.Status) {
 		// The new stream's group hears about the case it now owns.
 		customercases.AlertStreamMoved(c.Request.Context(), cc, actor)

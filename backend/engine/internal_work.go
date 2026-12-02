@@ -13,7 +13,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"gorm.io/gorm"
 )
 
 const PromptInternalWork = "zalo_internal_work"
@@ -109,10 +108,9 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 	if decision.Action == "update" {
 		input.ExistingID = candidates[decision.Existing-1].ID
 	} else if decision.Assignee > 0 {
-		input.AssigneeID, input.AssigneeName, err = resolveInternalWorkAssignee(ctx, turn, mentions[decision.Assignee-1].UserID)
-		if err != nil {
-			input.AssigneeID, input.AssigneeName = "", ""
-		}
+		mention := mentions[decision.Assignee-1]
+		input.AssigneeZaloID = mention.UserID
+		input.AssigneeName = RedactPersonalZaloSecrets(mention.DisplayName)
 	}
 	return casework.Save(ctx, input)
 }
@@ -213,57 +211,6 @@ func parseInternalWorkDecision(raw, current string, candidates []models.Customer
 		return internalWorkDecision{}, errors.New("unknown internal work decision")
 	}
 	return decision, nil
-}
-
-func resolveInternalWorkAssignee(ctx context.Context, turn InternalWorkTurn, zaloUserID string) (string, string, error) {
-	var metadata string
-	err := db.DB.WithContext(ctx).Model(&models.Channel{}).Select("metadata").
-		Where("tenant_id = ? AND id = ?", turn.TenantID, turn.ChannelID).Scan(&metadata).Error
-	if err != nil || strings.TrimSpace(metadata) == "" {
-		return "", "", err
-	}
-	var config struct {
-		Assignees []InternalWorkAssignee `json:"internal_work_assignees"`
-		Owners    []struct {
-			ZaloUserID string `json:"account_external_id"`
-			UserID     string `json:"user_id"`
-		} `json:"account_owners"`
-	}
-	if err := json.Unmarshal([]byte(metadata), &config); err != nil {
-		return "", "", err
-	}
-	userID := ""
-	for _, item := range config.Assignees {
-		if item.ZaloUserID == zaloUserID {
-			userID = item.UserID
-			break
-		}
-	}
-	if userID == "" && turn.Source != "zalo_oa" {
-		for _, item := range config.Owners {
-			if item.ZaloUserID == zaloUserID {
-				userID = item.UserID
-				break
-			}
-		}
-	}
-	if userID == "" {
-		return "", "", nil
-	}
-	var user models.User
-	err = db.DB.WithContext(ctx).Model(&models.User{}).Select("users.id", "users.name", "users.email").
-		Joins("JOIN user_tenants ON user_tenants.user_id = users.id AND user_tenants.tenant_id = ?", turn.TenantID).
-		Where("users.id = ?", userID).Take(&user).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return "", "", nil
-	}
-	if err != nil {
-		return "", "", err
-	}
-	if strings.TrimSpace(user.Name) == "" {
-		return user.ID, user.Email, nil
-	}
-	return user.ID, user.Name, nil
 }
 
 // InternalWorkReference derives the same visible reference as the live handover notice.

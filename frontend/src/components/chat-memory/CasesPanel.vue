@@ -104,7 +104,12 @@
             <span v-else class="text-medium-emphasis">—</span>
           </td>
           <td><v-chip size="small" variant="tonal" :color="caseStatusColor(c.status)">{{ $t(`cc_status_${c.status}`) }}</v-chip></td>
-          <td v-if="!compact">{{ c.assignee_name || '—' }}</td>
+          <td v-if="!compact">
+            <div>{{ c.assignee_name || '—' }}</div>
+            <div v-if="internalWork && canManageAssignees && c.assignee_zalo_id" class="text-caption text-medium-emphasis" data-testid="internal-work-assignee-zalo-id">
+              Zalo ID: {{ c.assignee_zalo_id }}
+            </div>
+          </td>
         </tr>
         <tr v-if="loadFailed">
           <td :colspan="tableColumns" class="text-center text-error py-6" role="alert">{{ $t('cm_load_failed') }}</td>
@@ -122,6 +127,9 @@
       v-model="dialog"
       :tenant-id="tenantId"
       :case-id="selectedId"
+      :case-kind="caseKind"
+      :can-manage-assignees="canManageAssignees"
+      :can-open-source="canOpenSource"
       :deleted-session-id="deletedSessionId"
       @saved="load()"
       @open-session="id => emit('open-session', id)"
@@ -146,7 +154,7 @@ import {
   type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, elapsedMinutes, issueTypeLabelKey, parseCaseImages, severityColor, streamName, waitingHours,
 } from './labels'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   tenantId: string
   compact?: boolean
   subjectType?: string
@@ -155,7 +163,8 @@ const props = defineProps<{
   deletedSessionId?: string
   caseKind?: 'complaint' | 'internal_work'
   canManageAssignees?: boolean
-}>()
+  canOpenSource?: boolean
+}>(), { canOpenSource: true })
 const emit = defineEmits<{
   (e: 'open-session', id: string): void
   (e: 'open-conversation', c: CustomerCase): void
@@ -181,6 +190,7 @@ const dialog = ref(false)
 const selectedId = ref('')
 const assigneeSettings = ref(false)
 const internalWork = computed(() => props.caseKind === 'internal_work')
+const collectionEndpoint = computed(() => `/tenants/${props.tenantId}/${internalWork.value ? 'internal-work' : 'customer-cases'}`)
 const tableColumns = computed(() => internalWork.value ? (props.compact ? 3 : 5) : (props.compact ? 5 : 7))
 const assignableChannels = computed(() => channels.value.filter(c => c.channel_type === 'zalo_oa' || c.channel_type === 'personal_zalo_import'))
 
@@ -225,7 +235,7 @@ async function load(p = page.value) {
   loadFailed.value = false
   const seq = ++requestSeq
   try {
-    const { data } = await api.get(`/tenants/${props.tenantId}/customer-cases`, {
+    const { data } = await api.get(collectionEndpoint.value, {
       params: {
         page: p, per_page: perPage, status: status.value,
         case_kind: props.caseKind || 'complaint',

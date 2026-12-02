@@ -60,8 +60,8 @@ describe('Complaint cases panel', () => {
       resolved_at: '2026-12-02T04:45:00Z',
     }
     mocks.get.mockImplementation(async (url: string) => {
-      if (url.endsWith('/customer-cases')) return { data: { data: [resolved], total: 1, counts: { resolved: 1 }, channels: [] } }
-      if (url.endsWith('/customer-cases/c1')) return { data: { case: resolved, events: [] } }
+      if (url.endsWith('/internal-work')) return { data: { data: [resolved], total: 1, counts: { resolved: 1 }, channels: [] } }
+      if (url.endsWith('/internal-work/c1')) return { data: { case: resolved, events: [] } }
       return { data: [] }
     })
     const wrapper = shallowMount(CasesPanel, {
@@ -69,7 +69,7 @@ describe('Complaint cases panel', () => {
       global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true },
     })
     await flushPromises()
-    expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/customer-cases', {
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/internal-work', {
       params: expect.objectContaining({ case_kind: 'internal_work', status: 'active' }),
     })
     expect((wrapper.vm as any).internalWork).toBe(true)
@@ -93,6 +93,64 @@ describe('Complaint cases panel', () => {
     })
     await flushPromises()
     expect(wrapper.find('[data-testid="internal-work-duration"]').exists()).toBe(false)
+  })
+
+  it('uses the internal-work detail API and keeps assignment read-only for members', async () => {
+    const work = {
+      ...sampleCase,
+      case_kind: 'internal_work' as const,
+      assignee_name: 'Bbi - Châu',
+      assignee_zalo_id: '20003',
+    }
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/internal-work/c1')) return { data: { case: work, events: [] } }
+      if (url.endsWith('/users')) throw new Error('members must not load the assignee picker')
+      return { data: [] }
+    })
+    mocks.patch.mockResolvedValue({ data: { case: { ...work, status: 'resolved' } } })
+    const wrapper = shallowMount(CaseDialog, {
+      props: { modelValue: true, tenantId: 't1', caseId: 'c1', caseKind: 'internal_work', canManageAssignees: false, canOpenSource: false },
+      global: { mocks: { $t: (k: string) => k } },
+    })
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/internal-work/c1')
+    expect(mocks.get).not.toHaveBeenCalledWith('/tenants/t1/users')
+    expect(wrapper.find('[data-testid="case-assignee"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="case-assignee-readonly"]').text()).toContain('Bbi - Châu')
+    expect(wrapper.find('[data-testid="case-assignee-zalo-id"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="case-open-session"]').exists()).toBe(false)
+
+    const vm = wrapper.vm as any
+    vm.form.status = 'resolved'
+    vm.form.resolution = 'Đã báo kho'
+    vm.form.assignee = 'Người khác'
+    await vm.save()
+    expect(mocks.patch).toHaveBeenCalledWith('/tenants/t1/internal-work/c1', {
+      status: 'resolved',
+      resolution: 'Đã báo kho',
+    })
+  })
+
+  it('shows native Zalo assignment details and the manual picker to admins', async () => {
+    const work = {
+      ...sampleCase,
+      case_kind: 'internal_work' as const,
+      assignee_name: 'Bbi - Châu',
+      assignee_zalo_id: '20003',
+    }
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/internal-work/c1')) return { data: { case: work, events: [] } }
+      if (url.endsWith('/users')) return { data: [] }
+      return { data: [] }
+    })
+    const wrapper = shallowMount(CaseDialog, {
+      props: { modelValue: true, tenantId: 't1', caseId: 'c1', caseKind: 'internal_work', canManageAssignees: true },
+      global: { mocks: { $t: (k: string) => k } },
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="case-assignee"]').exists()).toBe(true)
+    expect(wrapper.get('[data-testid="case-assignee-zalo-id"]').text()).toContain('20003')
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/users')
   })
 
   it('saves Zalo-to-staff assignment mappings per channel', async () => {

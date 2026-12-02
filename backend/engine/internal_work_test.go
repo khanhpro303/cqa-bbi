@@ -136,6 +136,13 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 			if err != nil || manual.ID == "" || manual.ID == assigned.ID || manual.WorkRef == "" || manual.AssigneeID != "" {
 				t.Fatalf("manual = %+v, error = %v", manual, err)
 			}
+			turn.Ref, turn.TurnID = "", "third"
+			turn.Mentions = []InternalWorkMention{{UserID: "20004", DisplayName: "Bbi - Châu"}}
+			nativeOnly, err := TrackInternalWork(ctx, turn)
+			if err != nil || nativeOnly.ID == "" || nativeOnly.AssigneeID != "" ||
+				nativeOnly.AssigneeZaloID != "20004" || nativeOnly.AssigneeName != "Bbi - Châu" {
+				t.Fatalf("native-only = %+v, error = %v", nativeOnly, err)
+			}
 		})
 	}
 }

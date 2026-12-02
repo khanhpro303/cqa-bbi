@@ -820,7 +820,9 @@ test('a collected turn survives a gateway restart and omits a recalled member', 
   t.mock.timers.tick(209_999);
   assert.equal(calls.length, 1);
   t.mock.timers.tick(1);
-  for (let attempt = 0; calls.length < 2 && attempt < 1_000; attempt++) {
+  // The fake clock releases the timer, but recovery still uses real file I/O.
+  const deadline = performance.now() + 3_000;
+  while (calls.length < 2 && performance.now() < deadline) {
     t.mock.timers.tick(0);
     await new Promise(setImmediate);
   }
