@@ -78,6 +78,37 @@ it('keeps linked CRM customer codes compact and opens the full list', async () =
   expect(wrapper.get('[role="dialog"]').findAll('li').map(item => item.text())).toEqual(codes)
 })
 
+it('opens ERP permissions for a linked personal Zalo CRM group', async () => {
+  const group = {
+    id: 'personal-crm', name: 'Nhóm S052', zalo_group_id: '9001', customer_codes: ['S052'],
+    channel: { channel_type: 'personal_zalo_import', name: 'Zalo cá nhân' },
+  }
+  const endpointsURL = '/tenants/tenant/crm/groups/personal-crm/erp/endpoints'
+  vi.mocked(api.get).mockImplementation(async url => ({
+    data: url === endpointsURL
+      ? { endpoints: [{ resource: 'debt', is_enabled: true, scope_type: 'own' }] }
+      : url.endsWith('/crm/groups') ? [group] : [],
+  }))
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
+  wrapper = mount(CRM, {
+    global: {
+      plugins: [pinia], mocks: { $t: (key: string) => key },
+      stubs, renderStubDefaultSlot: true,
+    },
+  })
+  await flushPromises()
+
+  await wrapper.get('[title="Phân quyền Endpoint & Sơ đồ live"]').trigger('click')
+  await flushPromises()
+
+  expect(api.get).toHaveBeenCalledWith(endpointsURL)
+  expect(wrapper.text()).toContain('Công nợ')
+})
+
 it('refreshes the group count and open member dialog after an addition and after coming online', async () => {
   const customer = { id: 'customer', name: 'Khách mới', zalo_user_id: 'zalo-user', customer_code: 'KH01' }
   let groupCustomers: typeof customer[] = []
