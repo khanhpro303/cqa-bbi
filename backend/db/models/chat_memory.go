@@ -88,3 +88,27 @@ type ChatCustomerProfile struct {
 }
 
 func (ChatCustomerProfile) TableName() string { return "chat_customer_profiles" }
+
+// ChatSessionDeletion keeps a replay receipt, a Personal Zalo transcript
+// boundary where needed, and an outbox for deleting any indexed copy.
+type ChatSessionDeletion struct {
+	Key              string     `gorm:"column:deletion_key;type:char(64);primaryKey"`
+	TenantID         string     `gorm:"type:char(36);not null;index"`
+	SubjectKey       string     `gorm:"type:char(64);index:idx_chatdelete_subject_start,priority:1"`
+	StartedAt        *time.Time `gorm:"index:idx_chatdelete_subject_start,priority:2"`
+	LastActivityAt   *time.Time
+	SessionCreatedAt *time.Time `gorm:"index:idx_chatdelete_subject_start,priority:3"`
+	VectorID         string     `gorm:"type:varchar(100)"`
+	LegacyVectorID   string     `gorm:"type:varchar(100)"`
+	VectorRetryAt    *time.Time `gorm:"index"`
+}
+
+func (ChatSessionDeletion) TableName() string { return "chat_session_deletions" }
+
+// ChatMemoryRevision fences summaries in flight when a profile is removed.
+type ChatMemoryRevision struct {
+	TenantID string `gorm:"type:char(36);primaryKey"`
+	Revision uint64 `gorm:"not null;default:0"`
+}
+
+func (ChatMemoryRevision) TableName() string { return "chat_memory_revisions" }

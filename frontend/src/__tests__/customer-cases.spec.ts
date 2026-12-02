@@ -144,6 +144,25 @@ describe('Complaint cases panel', () => {
     expect(mocks.patch).toHaveBeenCalledWith('/tenants/t1/customer-cases/c1', { note: 'Đã gọi khách' })
   })
 
+  it('refreshes a case that used the deleted session without losing draft changes', async () => {
+    const wrapper = shallowMount(CaseDialog, {
+      props: { modelValue: true, tenantId: 't1', caseId: 'c1' },
+      global: { mocks: { $t: (key: string) => key } },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(wrapper.find('[data-testid="case-open-session"]').exists()).toBe(true)
+    vm.form.note = 'Đã trao đổi với kho'
+
+    mocks.get.mockResolvedValueOnce({ data: { case: { ...sampleCase, detail: '', opened_session_id: '' }, events: [] } })
+    await wrapper.setProps({ deletedSessionId: 's1' })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="case-open-session"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain(sampleCase.detail)
+    expect(vm.form.note).toBe('Đã trao đổi với kho')
+  })
+
   it('does not resend the assignee when only their directory name changed', async () => {
     mocks.get.mockImplementation(async (url: string) => {
       if (url.endsWith('/customer-cases/c1')) return { data: { case: { ...sampleCase, assignee_name: 'Hậu cũ', assignee_id: 'u-staff' }, events: [] } }

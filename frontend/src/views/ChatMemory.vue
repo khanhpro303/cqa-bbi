@@ -12,7 +12,7 @@
 
     <!-- Complaint cases -->
     <v-card v-if="tab === 'cases' && canCases" class="pa-4">
-      <CasesPanel :tenant-id="tenantId" @open-session="openSessionById" @open-conversation="openConversation" />
+      <CasesPanel :tenant-id="tenantId" :deleted-session-id="deletedSessionId" @open-session="openSessionById" @open-conversation="openConversation" />
     </v-card>
 
     <!-- Profiles -->
@@ -148,6 +148,7 @@
             :subject-type="selectedProfile.subject_type"
             :subject-id="selectedProfile.subject_id"
             :customer-code="selectedProfile.customer_code"
+            :deleted-session-id="deletedSessionId"
             class="mb-4"
             @open-session="openSessionById"
             @open-conversation="openConversation"
@@ -156,7 +157,14 @@
           <SessionTable :sessions="profileSessions" :loading="loadingProfileSessions" compact @open="openSession" />
         </v-card-text>
         <v-card-actions>
-          <v-btn color="error" variant="text" prepend-icon="mdi-delete" @click="confirmDelete = true">{{ $t('cm_delete_profile') }}</v-btn>
+          <v-btn
+            v-if="canDeleteMemory"
+            color="error"
+            variant="text"
+            prepend-icon="mdi-delete"
+            data-testid="delete-chat-profile"
+            @click="requestDelete({ kind: 'profile', row: selectedProfile })"
+          >{{ $t('cm_delete_profile') }}</v-btn>
           <v-btn
             v-if="canRecommendations && selectedProfile.customer_code"
             color="primary"
@@ -166,18 +174,6 @@
           >{{ $t('cm_view_customer_recommendations') }}</v-btn>
           <v-spacer />
           <v-btn variant="outlined" @click="profileDialog = false">{{ $t('cm_close') }}</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-
-    <v-dialog v-model="confirmDelete" max-width="420px">
-      <v-card>
-        <v-card-title>{{ $t('cm_delete_profile') }}</v-card-title>
-        <v-card-text>{{ $t('cm_delete_profile_confirm') }}</v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" @click="confirmDelete = false">{{ $t('cancel') }}</v-btn>
-          <v-btn color="error" variant="flat" :loading="deleting" @click="deleteProfile">{{ $t('delete') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -245,7 +241,7 @@
           </section>
         </v-card-text>
         <v-divider />
-        <v-card-actions>
+        <v-card-actions class="flex-wrap">
           <v-btn
             v-if="['summarized', 'skipped', 'failed'].includes(selectedSession.status)"
             variant="text"
@@ -253,8 +249,60 @@
             :loading="resummarizing"
             @click="resummarize"
           >{{ $t('cm_resummarize') }}</v-btn>
+          <v-btn
+            v-if="canDeleteMemory && selectedSession.status === 'summarized'"
+            color="error"
+            variant="text"
+            prepend-icon="mdi-delete"
+            data-testid="delete-chat-session"
+            :disabled="resummarizing"
+            @click="requestDelete({ kind: 'session', row: selectedSession })"
+          >{{ $t('cm_delete_session') }}</v-btn>
           <v-spacer />
           <v-btn variant="outlined" @click="sessionDialog = false">{{ $t('cm_close') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog
+      v-model="confirmDelete"
+      :persistent="deleting"
+      max-width="440px"
+      aria-labelledby="chat-memory-delete-title"
+      aria-describedby="chat-memory-delete-description"
+    >
+      <v-card v-if="deleteTarget">
+        <v-card-title id="chat-memory-delete-title">
+          {{ $t(deleteTarget.kind === 'profile' ? 'cm_delete_profile' : 'cm_delete_session') }}
+        </v-card-title>
+        <v-card-text>
+          <p class="font-weight-medium" style="overflow-wrap: anywhere">
+            {{ deleteTarget.row.customer_name || deleteTarget.row.subject_id }}
+            <span v-if="deleteTarget.row.channel_name"> · {{ deleteTarget.row.channel_name }}</span>
+            <span v-if="deleteTarget.kind === 'session'"> · {{ formatDateTime(deleteTarget.row.started_at) }}</span>
+          </p>
+          <p id="chat-memory-delete-description" class="mt-2">
+            {{ $t(deleteTarget.kind === 'profile' ? 'cm_delete_profile_confirm' : 'cm_delete_session_confirm') }}
+          </p>
+          <v-alert v-if="deleteError" type="error" density="compact" variant="tonal" class="mt-3" role="alert">
+            {{ $t(deleteError) }}
+          </v-alert>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn autofocus variant="text" :disabled="deleting" data-testid="cancel-chat-memory-delete" @click="confirmDelete = false">
+            {{ $t('cancel') }}
+          </v-btn>
+          <v-btn
+            color="error"
+            variant="flat"
+            :loading="deleting"
+            :disabled="deleteError === 'cm_session_delete_conflict'"
+            data-testid="confirm-chat-memory-delete"
+            @click="deleteChatMemory"
+          >
+            {{ $t('delete') }}
+          </v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -264,11 +312,12 @@
 </template>
 
 <script setup lang="ts">
+import { isAxiosError } from 'axios'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
-import { useAuthStore } from '../stores/auth'
+import { hasTenantPermission, useAuthStore } from '../stores/auth'
 import SessionTable from '../components/chat-memory/SessionTable.vue'
 import ChannelBadge from '../components/chat-memory/ChannelBadge.vue'
 import CasesPanel from '../components/chat-memory/CasesPanel.vue'
@@ -290,6 +339,7 @@ const authStore = useAuthStore()
 // Complaint cases, chat history, and product recommendation insights have separate permissions.
 const canCases = computed(() => authStore.canView('cases'))
 const canMessages = computed(() => authStore.canView('messages'))
+const canDeleteMemory = computed(() => hasTenantPermission(authStore.tenantPerms, 'messages', 'd'))
 const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role || ''))
 const canRecommendations = computed(() => isAdmin.value && authStore.canView('ai_agents') && authStore.canView('orders'))
 const canViewJobs = computed(() => authStore.canView('jobs'))
@@ -339,8 +389,18 @@ const profileDialog = ref(false)
 const selectedProfile = ref<ChatProfile | null>(null)
 const profileSessions = ref<ChatSession[]>([])
 const loadingProfileSessions = ref(false)
-const confirmDelete = ref(false)
+
+type ChatMemoryDeleteRecord = { kind: 'profile'; row: ChatProfile } | { kind: 'session'; row: ChatSession }
+const deleteTarget = ref<(ChatMemoryDeleteRecord & { tenantId: string }) | null>(null)
+const deleteError = ref('')
 const deleting = ref(false)
+const deletedSessionId = ref('')
+const confirmDelete = computed({
+  get: () => deleteTarget.value !== null,
+  set: open => {
+    if (!open && !deleting.value) deleteTarget.value = null
+  },
+})
 
 const sessionDialog = ref(false)
 let sessionOpener: HTMLElement | null = null
@@ -494,19 +554,70 @@ async function openProfile(p: ChatProfile) {
   }
 }
 
-async function deleteProfile() {
-  if (!selectedProfile.value) return
+function requestDelete(record: ChatMemoryDeleteRecord) {
+  if (!canDeleteMemory.value || deleting.value) return
+  if (record.kind === 'session' && (record.row.status !== 'summarized' || resummarizing.value)) return
+  deleteError.value = ''
+  deleteTarget.value = { ...record, tenantId: tenantId.value }
+}
+
+async function deleteChatMemory() {
+  const target = deleteTarget.value
+  if (!target || target.tenantId !== tenantId.value || !canDeleteMemory.value || deleting.value) return
+  if (deleteError.value === 'cm_session_delete_conflict') return
   deleting.value = true
+  deleteError.value = ''
+  let vectorCleanupPending = false
   try {
-    await api.delete(`/tenants/${tenantId.value}/chat-memory/profiles/${selectedProfile.value.id}`)
-    confirmDelete.value = false
-    profileDialog.value = false
-    notify(t('cm_profile_deleted'))
-    await loadProfiles()
-  } catch {
-    notify(t('cm_delete_failed'), 'error')
+    const resource = target.kind === 'profile' ? 'profiles' : 'sessions'
+    const { data } = await api.delete<{ vector_cleanup_pending?: boolean }>(
+      `/tenants/${target.tenantId}/chat-memory/${resource}/${encodeURIComponent(target.row.id)}`,
+    )
+    vectorCleanupPending = data?.vector_cleanup_pending === true
+  } catch (error) {
+    let errorKey = target.kind === 'profile' ? 'cm_delete_failed' : 'cm_session_delete_failed'
+    if (target.kind === 'session' && isAxiosError(error) && error.response?.status === 409) {
+      errorKey = 'cm_session_delete_conflict'
+      if (target.tenantId === tenantId.value) {
+        void loadSessions()
+        if (profileDialog.value && selectedProfile.value) void openProfile(selectedProfile.value)
+      }
+    }
+    deleteError.value = errorKey
+    return
   } finally {
     deleting.value = false
+  }
+
+  deleteTarget.value = null
+  if (target.tenantId !== tenantId.value) return
+  const profileMayBeAffected = target.kind === 'session' || selectedProfile.value?.id === target.row.id
+  if (profileMayBeAffected) {
+    profileDialog.value = false
+    selectedProfile.value = null
+    profileSessionsRequest++
+    profileSessions.value = []
+    loadingProfileSessions.value = false
+  }
+  // A session can contribute learned memory to profiles from other groups.
+  profiles.value = target.kind === 'session'
+    ? []
+    : profiles.value.filter(profile => profile.id !== target.row.id)
+  const success = t(target.kind === 'profile' ? 'cm_profile_deleted' : 'cm_session_deleted')
+  notify(vectorCleanupPending ? `${success}. ${t('cm_delete_search_cleanup_pending')}` : success)
+  void loadProfiles(1)
+
+  if (target.kind === 'session') {
+    deletedSessionId.value = target.row.id
+    if (selectedSession.value?.id === target.row.id) {
+      sessionDialog.value = false
+      selectedSession.value = null
+      transcriptRequest++
+      transcript.value = []
+      loadingTranscript.value = false
+    }
+    sessions.value = sessions.value.filter(session => session.id !== target.row.id)
+    void loadSessions(1)
   }
 }
 
@@ -613,6 +724,8 @@ function formatDateTime(v?: string | null) {
 }
 watch(tenantId, () => {
   clearTimeout(sessionTimer)
+  deleteTarget.value = null
+  deletedSessionId.value = ''
   recommendCustomerRequest.value = null
 })
 watch(tab, v => {

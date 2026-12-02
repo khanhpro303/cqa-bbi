@@ -66,6 +66,8 @@ func AutoMigrate() error {
 		&models.Message{},
 		&models.ChatSession{},
 		&models.ChatCustomerProfile{},
+		&models.ChatSessionDeletion{},
+		&models.ChatMemoryRevision{},
 		&models.KnowledgeDocument{},
 		&models.KnowledgeChunk{},
 		&models.KnowledgeDocumentImage{},

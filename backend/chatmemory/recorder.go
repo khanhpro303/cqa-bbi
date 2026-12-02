@@ -444,16 +444,33 @@ func touchSession(tx *gorm.DB, t Turn, convID string, at time.Time, inbound, cou
 		CreatedAt:      now,
 		UpdatedAt:      now,
 	}
-	return tx.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "id"}},
-		DoUpdates: clause.Assignments(map[string]interface{}{
-			"last_activity_at": gorm.Expr("GREATEST(last_activity_at, ?)", at),
-			"started_at":       gorm.Expr("LEAST(started_at, ?)", at),
-			"inbound_count":    gorm.Expr("inbound_count + ?", in),
-			"outbound_count":   gorm.Expr("outbound_count + ?", out),
-			"updated_at":       now,
-		}),
-	}).Create(&sess).Error
+	// Take the session lock before checking the receipt, in the same order
+	// as deletion. A late OA webhook can still record its raw message.
+	return tx.Transaction(func(tx *gorm.DB) error {
+		result := tx.Clauses(clause.OnConflict{
+			Columns: []clause.Column{{Name: "id"}},
+			DoUpdates: clause.Assignments(map[string]interface{}{
+				"last_activity_at": gorm.Expr("GREATEST(last_activity_at, ?)", at),
+				"started_at":       gorm.Expr("LEAST(started_at, ?)", at),
+				"inbound_count":    gorm.Expr("inbound_count + ?", in),
+				"outbound_count":   gorm.Expr("outbound_count + ?", out),
+				"updated_at":       now,
+			}),
+		}).Create(&sess)
+		if result.Error != nil || result.RowsAffected != 1 {
+			return result.Error
+		}
+		var receipt models.ChatSessionDeletion
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("deletion_key").First(&receipt, "deletion_key = ?", deletionKey(t.TenantID, sess.ID)).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return tx.Where("tenant_id = ? AND id = ?", t.TenantID, sess.ID).Delete(&models.ChatSession{}).Error
+	})
 }
 
 func firstNonEmpty(values ...string) string {

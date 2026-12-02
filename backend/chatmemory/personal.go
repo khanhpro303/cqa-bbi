@@ -198,8 +198,20 @@ func touchPersonalSession(ctx context.Context, t PersonalTurn) error {
 	if err == nil && t.At.Before(latest.LastActivityAt) {
 		return nil
 	}
+	var removed models.ChatSessionDeletion
+	removedErr := tx.Select("started_at, last_activity_at, session_created_at").
+		Where("subject_key = ?", chatSubjectKey(t.TenantID, t.ChannelID, subjectType, subjectID)).
+		Order("started_at DESC, session_created_at DESC").Take(&removed).Error
+	if removedErr != nil && !errors.Is(removedErr, gorm.ErrRecordNotFound) {
+		return removedErr
+	}
+	removedIsLatest := removedErr == nil && (err != nil || removed.StartedAt.After(latest.StartedAt) ||
+		(removed.StartedAt.Equal(latest.StartedAt) && removed.SessionCreatedAt.After(latest.CreatedAt)))
+	if removedIsLatest && !t.At.After(*removed.LastActivityAt) {
+		return nil
+	}
 	now := time.Now()
-	if err == nil && latest.Status == "open" && latest.Source == t.Source && latest.AgentType == t.AgentType &&
+	if err == nil && !removedIsLatest && latest.Status == "open" && latest.Source == t.Source && latest.AgentType == t.AgentType &&
 		latest.CustomerCode == t.CustomerCode && slices.Equal(latest.CustomerCodes, t.CustomerCodes) &&
 		t.At.Sub(latest.LastActivityAt) < personalSessionGap {
 		updates := map[string]interface{}{
@@ -286,6 +298,17 @@ func personalTranscriptWindow(ctx context.Context, sess *models.ChatSession) (ti
 	}
 	if err == nil && !next.StartedAt.After(end) {
 		end = next.StartedAt.Add(-time.Millisecond)
+	}
+	var boundary models.ChatSessionDeletion
+	err = tx.Select("started_at").
+		Where("subject_key = ? AND started_at <= ?", chatSubjectKey(sess.TenantID, sess.ChannelID, sess.SubjectType, sess.SubjectID), end).
+		Where("started_at > ? OR (started_at = ? AND session_created_at > ?)", sess.StartedAt, sess.StartedAt, sess.CreatedAt).
+		Order("started_at ASC").Take(&boundary).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return time.Time{}, time.Time{}, err
+	}
+	if err == nil {
+		end = boundary.StartedAt.Add(-time.Millisecond)
 	}
 	return sess.StartedAt, end, nil
 }

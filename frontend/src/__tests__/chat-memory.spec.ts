@@ -11,13 +11,15 @@ const mocks = vi.hoisted(() => ({
   delete: vi.fn(),
   push: vi.fn(),
   role: 'member',
+  messagePermission: 'r',
   query: {} as Record<string, string>,
   perms: { cases: true, messages: true } as Record<string, boolean>,
 }))
 vi.mock('../api', () => ({ default: mocks }))
-vi.mock('../stores/auth', () => ({
+vi.mock('../stores/auth', async importOriginal => ({
+  ...await importOriginal<typeof import('../stores/auth')>(),
   useAuthStore: () => ({
-    tenantPerms: { role: mocks.role, permissions: {} },
+    tenantPerms: { role: mocks.role, permissions: { messages: mocks.messagePermission } },
     canView: (resource: string) => mocks.role === 'owner' || mocks.role === 'admin' || !!mocks.perms[resource],
   }),
 }))
@@ -28,13 +30,21 @@ vi.mock('vue-router', () => ({
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
+const deletionProfile = { id: 'p1', subject_type: 'user', subject_id: 'u1', channel_id: 'oa-1', customer_name: 'Anh Bình' }
+const deletionSession = {
+  ...deletionProfile,
+  id: 's1', status: 'summarized', summary: 'Khách hỏi giao hàng', started_at: '2026-12-01T07:00:00Z',
+}
+
 describe('ChatMemory page', () => {
   beforeEach(() => {
     routeParams.tenantId = 'tenant-1'
     mocks.role = 'member'
+    mocks.messagePermission = 'r'
     mocks.query = {}
     mocks.perms = { cases: true, messages: true }
     mocks.push.mockReset()
+    mocks.delete.mockReset().mockResolvedValue({ data: { ok: true } })
     mocks.get.mockReset().mockImplementation(async (url: string) => {
       if (url.endsWith('/profiles')) {
         return { data: { data: [{ id: 'p1', subject_type: 'user', subject_id: 'u1', customer_name: 'Anh Bình', profile: '{"address_form":"anh","interests":["E-24","FF818"],"custom":"x"}', card: 'Xưng anh', sessions_count: 2 }], total: 1 } }
@@ -143,6 +153,85 @@ describe('ChatMemory page', () => {
       name: 'messages', params: { tenantId: 'tenant-1' },
       query: { conv: 'conv-1', channel_id: 'personal-1', tab: 'messages' },
     })
+  })
+
+  it.each(['r', 'rw'])('hides both delete actions with messages:%s', async permission => {
+    mocks.messagePermission = permission
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    const vm = wrapper.vm as any
+    await vm.openProfile(deletionProfile)
+    await vm.openSession(deletionSession)
+    expect(wrapper.find('[data-testid="delete-chat-profile"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="delete-chat-session"]').exists()).toBe(false)
+  })
+
+  it('deletes a profile only after confirming the identified profile', async () => {
+    mocks.messagePermission = 'rd'
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await (wrapper.vm as any).openProfile(deletionProfile)
+    await wrapper.get('[data-testid="delete-chat-profile"]').trigger('click')
+    expect(wrapper.get('#chat-memory-delete-description').text()).toBe('cm_delete_profile_confirm')
+    expect(wrapper.text()).toContain('Anh Bình')
+    expect(mocks.delete).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="cancel-chat-memory-delete"]').trigger('click')
+    expect(wrapper.find('[data-testid="confirm-chat-memory-delete"]').exists()).toBe(false)
+    expect(mocks.delete).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-testid="delete-chat-profile"]').trigger('click')
+    await wrapper.get('[data-testid="confirm-chat-memory-delete"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.delete).toHaveBeenCalledExactlyOnceWith('/tenants/tenant-1/chat-memory/profiles/p1')
+    expect(wrapper.find('[data-testid="delete-chat-profile"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('cm_profile_deleted')
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/chat-memory/profiles', expect.anything())
+  })
+
+  it('removes the summarized session and refreshes both lists without repeating a pending deletion', async () => {
+    mocks.role = 'owner'
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    const vm = wrapper.vm as any
+    await vm.openProfile({ ...deletionProfile, channel_id: 'oa-2', subject_id: 'g2', subject_type: 'group' })
+    await vm.openSession({ ...deletionSession, status: 'open' })
+    expect(wrapper.find('[data-testid="delete-chat-session"]').exists()).toBe(false)
+
+    type DeleteResponse = { data: { vector_cleanup_pending: boolean } }
+    let finishDelete!: (response: DeleteResponse) => void
+    mocks.delete.mockReturnValueOnce(new Promise<DeleteResponse>(resolve => { finishDelete = resolve }))
+    await vm.openSession(deletionSession)
+    await wrapper.get('[data-testid="delete-chat-session"]').trigger('click')
+    expect(wrapper.get('#chat-memory-delete-description').text()).toBe('cm_delete_session_confirm')
+    const confirm = wrapper.get('[data-testid="confirm-chat-memory-delete"]')
+    await confirm.trigger('click')
+    await confirm.trigger('click')
+    expect(mocks.delete).toHaveBeenCalledExactlyOnceWith('/tenants/tenant-1/chat-memory/sessions/s1')
+
+    mocks.get.mockClear()
+    finishDelete({ data: { vector_cleanup_pending: true } })
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="delete-chat-session"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="delete-chat-profile"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('cm_session_deleted')
+    expect(wrapper.text()).toContain('cm_delete_search_cleanup_pending')
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/chat-memory/profiles', expect.anything())
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/chat-memory/sessions', expect.anything())
+    expect(wrapper.getComponent({ name: 'CasesPanel' }).props('deletedSessionId')).toBe('s1')
+  })
+
+  it('shows a status conflict without clearing the retained session', async () => {
+    mocks.messagePermission = 'rd'
+    mocks.delete.mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await (wrapper.vm as any).openSession(deletionSession)
+    await wrapper.get('[data-testid="delete-chat-session"]').trigger('click')
+    await wrapper.get('[data-testid="confirm-chat-memory-delete"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('cm_session_delete_conflict')
+    await wrapper.get('[data-testid="confirm-chat-memory-delete"]').trigger('click')
+    expect(mocks.delete).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="delete-chat-session"]').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('cm_session_deleted')
   })
 
   it('shows the recommendation insights tab only for owner/admin and opens it via query or profile link', async () => {
