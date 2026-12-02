@@ -1,0 +1,302 @@
+package handlers
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"golang.org/x/sync/errgroup"
+	"gorm.io/gorm"
+)
+
+const (
+	personalZaloCRMMemberBatch = 20
+	personalZaloCRMMemberLimit = 1000
+)
+
+type personalZaloCRMMemberGroup struct {
+	ID                string
+	ZaloGroupID       string
+	ChannelID         string
+	AccountExternalID string
+}
+
+type personalZaloCRMMemberSummary struct {
+	GroupID    string     `json:"group_id"`
+	Total      *int       `json:"total"`
+	CapturedAt *time.Time `json:"captured_at,omitempty"`
+	Status     string     `json:"status"`
+}
+
+type personalZaloCRMMember struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+type personalZaloCRMMemberDetail struct {
+	personalZaloCRMMemberSummary
+	StaffCount      int                     `json:"staff_count"`
+	CustomerCount   int                     `json:"customer_count"`
+	UnverifiedCount int                     `json:"unverified_count"`
+	Members         []personalZaloCRMMember `json:"members"`
+}
+
+type personalZaloGatewayMemberSnapshot struct {
+	personalZaloCRMMemberSummary
+	Members []struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"members"`
+}
+
+func ListPersonalZaloCRMMemberCounts(cfg *config.Config) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ids := strings.Split(c.Query("ids"), ",")
+		if len(ids) > personalZaloCRMMemberBatch {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_group_ids"})
+			return
+		}
+		for _, id := range ids {
+			parsed, err := uuid.Parse(id)
+			if err != nil || parsed.String() != id {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_group_ids"})
+				return
+			}
+		}
+
+		ctx := c.Request.Context()
+		tenantID := middleware.GetTenantID(c)
+		var groups []personalZaloCRMMemberGroup
+		if err := personalZaloCRMMemberGroups(db.DB.WithContext(ctx), tenantID, ids).Find(&groups).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_personal_zalo_groups"})
+			return
+		}
+		snapshots := loadPersonalZaloCRMMemberSnapshots(ctx, cfg.PersonalZaloGatewayBaseURL, tenantID, groups, false)
+		result := make([]personalZaloCRMMemberSummary, 0, len(groups))
+		for _, group := range groups {
+			result = append(result, snapshots[group.ID].personalZaloCRMMemberSummary)
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, gin.H{"groups": result})
+	}
+}
+
+func GetPersonalZaloCRMMembers(cfg *config.Config) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx := c.Request.Context()
+		tenantID := middleware.GetTenantID(c)
+		var groups []personalZaloCRMMemberGroup
+		if err := personalZaloCRMMemberGroups(db.DB.WithContext(ctx), tenantID, []string{c.Param("id")}).Find(&groups).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_load_personal_zalo_group"})
+			return
+		}
+		if len(groups) == 0 {
+			c.JSON(http.StatusNotFound, gin.H{"error": "personal_zalo_group_not_found"})
+			return
+		}
+		group := groups[0]
+		snapshot := loadPersonalZaloCRMMemberSnapshots(ctx, cfg.PersonalZaloGatewayBaseURL, tenantID, groups, true)[group.ID]
+		detail, err := classifyPersonalZaloCRMMembers(db.DB.WithContext(ctx), models.Channel{
+			ID: group.ChannelID, TenantID: tenantID, ExternalID: group.AccountExternalID,
+		}, snapshot)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_member_identity_unavailable"})
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, detail)
+	}
+}
+
+func personalZaloCRMMemberGroups(database *gorm.DB, tenantID string, ids []string) *gorm.DB {
+	return database.Table("crm_groups AS crm_group").
+		Select("crm_group.id, crm_group.zalo_group_id, crm_group.channel_id, channel.external_id AS account_external_id").
+		Joins("JOIN channels AS channel ON channel.id = crm_group.channel_id AND channel.tenant_id = crm_group.tenant_id").
+		Where("crm_group.tenant_id = ? AND crm_group.id IN ? AND crm_group.archived_at IS NULL", tenantID, ids).
+		Where("crm_group.zalo_group_id <> '' AND channel.channel_type = ? AND channel.is_active = ?", "personal_zalo_import", true)
+}
+
+func loadPersonalZaloCRMMemberSnapshots(ctx context.Context, baseURL, tenantID string, groups []personalZaloCRMMemberGroup, details bool) map[string]personalZaloGatewayMemberSnapshot {
+	result := make(map[string]personalZaloGatewayMemberSnapshot, len(groups))
+	byChannel := make(map[string][]personalZaloCRMMemberGroup)
+	for _, group := range groups {
+		result[group.ID] = personalZaloGatewayMemberSnapshot{personalZaloCRMMemberSummary: personalZaloCRMMemberSummary{
+			GroupID: group.ID, Status: "unavailable",
+		}}
+		if personalZaloUIDPattern.MatchString(group.AccountExternalID) && personalZaloUIDPattern.MatchString(group.ZaloGroupID) {
+			byChannel[group.ChannelID] = append(byChannel[group.ChannelID], group)
+		}
+	}
+	if baseURL == "" || len(byChannel) == 0 {
+		return result
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	accounts, err := listPersonalZaloGatewayAccountsContext(ctx, baseURL)
+	if err != nil {
+		return result
+	}
+	type channelResponse struct {
+		requested map[string][]string
+		snapshots []personalZaloGatewayMemberSnapshot
+	}
+	replies := make(chan channelResponse, len(byChannel))
+	var parallel errgroup.Group
+	parallel.SetLimit(4)
+	for channelID, channelGroups := range byChannel {
+		account := findPersonalZaloGatewayAccount(accounts, tenantID, channelID)
+		externalID := channelGroups[0].AccountExternalID
+		if account == nil || account.ID == "" || account.AccountExternalID != externalID || account.ZaloUID != externalID {
+			continue
+		}
+		parallel.Go(func() error {
+			ids := make([]string, 0, len(channelGroups))
+			requested := make(map[string][]string, len(channelGroups))
+			for _, group := range channelGroups {
+				if _, exists := requested[group.ZaloGroupID]; !exists {
+					ids = append(ids, group.ZaloGroupID)
+				}
+				requested[group.ZaloGroupID] = append(requested[group.ZaloGroupID], group.ID)
+			}
+			params := url.Values{"ids": {strings.Join(ids, ",")}}
+			if details {
+				params.Set("details", "1")
+			}
+			path := "/api/v1/accounts/" + url.PathEscape(account.ID) + "/group-memberships?" + params.Encode()
+			var response struct {
+				AccountExternalID string                              `json:"account_external_id"`
+				Groups            []personalZaloGatewayMemberSnapshot `json:"groups"`
+			}
+			err := personalZaloGatewayJSONContext(ctx, baseURL, http.MethodGet, path, nil, &response)
+			if err == nil && response.AccountExternalID == externalID {
+				replies <- channelResponse{requested: requested, snapshots: response.Groups}
+			}
+			return nil
+		})
+	}
+	_ = parallel.Wait()
+	close(replies)
+	for response := range replies {
+		for _, snapshot := range response.snapshots {
+			for _, groupID := range response.requested[snapshot.GroupID] {
+				bound := snapshot
+				bound.GroupID = groupID
+				result[groupID] = normalizePersonalZaloCRMMemberSnapshot(bound)
+			}
+		}
+	}
+	return result
+}
+
+func normalizePersonalZaloCRMMemberSnapshot(snapshot personalZaloGatewayMemberSnapshot) personalZaloGatewayMemberSnapshot {
+	switch snapshot.Status {
+	case "ready", "partial", "stale":
+		if snapshot.Total != nil && *snapshot.Total >= 0 && snapshot.CapturedAt != nil &&
+			len(snapshot.Members) <= personalZaloCRMMemberLimit {
+			if snapshot.Status == "stale" {
+				snapshot.Members = nil
+			}
+			return snapshot
+		}
+	}
+	return personalZaloGatewayMemberSnapshot{personalZaloCRMMemberSummary: personalZaloCRMMemberSummary{
+		GroupID: snapshot.GroupID, Status: "unavailable",
+	}}
+}
+
+func classifyPersonalZaloCRMMembers(database *gorm.DB, channel models.Channel, snapshot personalZaloGatewayMemberSnapshot) (personalZaloCRMMemberDetail, error) {
+	detail := personalZaloCRMMemberDetail{
+		personalZaloCRMMemberSummary: snapshot.personalZaloCRMMemberSummary,
+		Members:                      make([]personalZaloCRMMember, 0, len(snapshot.Members)),
+	}
+	if snapshot.Status != "ready" && snapshot.Status != "partial" {
+		return detail, nil
+	}
+	ids := make([]string, 0, len(snapshot.Members))
+	seen := make(map[string]bool, len(snapshot.Members))
+	for _, member := range snapshot.Members {
+		if personalZaloUIDPattern.MatchString(member.ID) && !seen[member.ID] {
+			seen[member.ID] = true
+			ids = append(ids, member.ID)
+			detail.Members = append(detail.Members, personalZaloCRMMember{ID: member.ID, Name: member.Name, Role: "unverified"})
+		}
+	}
+	if len(ids) > *detail.Total {
+		detail.Status = "partial"
+		detail.Members = detail.Members[:0]
+		return detail, nil
+	}
+	if len(ids) != *detail.Total {
+		detail.Status = "partial"
+	}
+	if len(ids) == 0 {
+		return detail, nil
+	}
+
+	identities, err := loadPersonalZaloCRMMemberIdentities(database, channel, ids)
+	if err != nil {
+		return detail, err
+	}
+	for i := range detail.Members {
+		member := &detail.Members[i]
+		identity, ok := identities[member.ID]
+		if ok {
+			member.Role = identity.Role
+			if identity.Name != "" {
+				member.Name = identity.Name
+			}
+		}
+		switch member.Role {
+		case personalZaloStaffIdentity:
+			detail.StaffCount++
+		case personalZaloCustomerIdentity:
+			detail.CustomerCount++
+		default:
+			detail.UnverifiedCount++
+		}
+	}
+	return detail, nil
+}
+
+func loadPersonalZaloCRMMemberIdentities(database *gorm.DB, channel models.Channel, ids []string) (map[string]personalZaloCRMMember, error) {
+	// Personal Zalo IDs are compared within the connected account. An OA UID
+	// becomes usable here through a verified link to an active whitelist record.
+	var localStaff []personalZaloCRMMember
+	if err := database.Model(&models.ZaloWhitelist{}).
+		Select("zalo_user_id AS id, name").
+		Where("tenant_id = ? AND channel_id = ? AND status = ? AND zalo_user_id IN ?", channel.TenantID, channel.ID, "active", ids).
+		Scan(&localStaff).Error; err != nil {
+		return nil, err
+	}
+	var linked []personalZaloCRMMember
+	staff := personalZaloStaffOptions(database, channel).Select("zalo_whitelist.id, zalo_whitelist.name")
+	customers := personalZaloCustomerOptions(database, channel.TenantID).Select("id, name")
+	if err := personalZaloIdentityLinks(database, channel).
+		Select("sender_id AS id, kind AS role, COALESCE(staff.name, customer.name) AS name").
+		Joins("LEFT JOIN (?) AS staff ON kind = ? AND staff.id = target_id", staff, personalZaloStaffIdentity).
+		Joins("LEFT JOIN (?) AS customer ON kind = ? AND customer.id = target_id", customers, personalZaloCustomerIdentity).
+		Where("verified_at IS NOT NULL AND sender_id IN ? AND (staff.id IS NOT NULL OR customer.id IS NOT NULL)", ids).
+		Order("CASE WHEN kind = 'customer' THEN 0 ELSE 1 END").
+		Scan(&linked).Error; err != nil {
+		return nil, err
+	}
+	identities := make(map[string]personalZaloCRMMember, len(linked)+len(localStaff))
+	for _, row := range linked {
+		identities[row.ID] = row
+	}
+	for _, row := range localStaff {
+		row.Role = personalZaloStaffIdentity
+		identities[row.ID] = row
+	}
+	return identities, nil
+}

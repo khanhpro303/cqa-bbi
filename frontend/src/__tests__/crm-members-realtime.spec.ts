@@ -16,7 +16,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 const stubs = {
   ...Object.fromEntries([
-    'VAutocomplete', 'VAvatar', 'VBtnToggle', 'VCard', 'VCardActions', 'VCardText', 'VCardTitle',
+    'VAlert', 'VAutocomplete', 'VAvatar', 'VBtnToggle', 'VCard', 'VCardActions', 'VCardText', 'VCardTitle',
     'VCheckbox', 'VChip', 'VCol', 'VDivider', 'VForm', 'VIcon', 'VImg', 'VList', 'VListItem',
     'VListItemSubtitle', 'VListItemTitle', 'VPagination', 'VProgressCircular', 'VRow', 'VSelect',
     'VSnackbar', 'VSpacer', 'VSwitch', 'VTab', 'VTable', 'VTabs', 'VTextField', 'VTextarea',
@@ -24,7 +24,7 @@ const stubs = {
   ].map(name => [name, true])),
   VBtn: defineComponent({
     emits: ['click'],
-    setup: (_, { emit, slots }) => () => h('button', { onClick: () => emit('click') }, slots.default?.()),
+    setup: (_, { emit, slots }) => () => h('button', { onClick: (event: MouseEvent) => emit('click', event) }, slots.default?.()),
   }),
   VDialog: defineComponent({
     props: { modelValue: Boolean },
@@ -316,4 +316,77 @@ it('renders the personal Zalo roster count, group ID, collapse toggle, and auto-
 
   await wrapper.get('input[placeholder="Tìm theo tên hoặc ID nhóm"]').setValue('9001')
   expect(wrapper.get('[aria-label="Thu gọn danh sách"]').attributes('aria-expanded')).toBe('true')
+})
+
+it('shows live personal Zalo totals and opens the read-only CRM identity breakdown', async () => {
+  const groups = [
+    { id: 's062', name: 'S062 - LS22', zalo_group_id: '9001', channel: { channel_type: 'personal_zalo_import', name: 'karien đoàn' } },
+    { id: 's079', name: 'S079 - Tài Đạt', zalo_group_id: '9002', channel: { channel_type: 'personal_zalo_import', name: 'karien đoàn' } },
+    { id: 'stale', name: 'Nhóm dữ liệu cũ', zalo_group_id: '9003', channel: { channel_type: 'personal_zalo_import', name: 'karien đoàn' } },
+    { id: 'offline', name: 'Nhóm chưa kết nối', zalo_group_id: '9004', channel: { channel_type: 'personal_zalo_import', name: 'karien đoàn' } },
+  ]
+  vi.mocked(api.get).mockImplementation(async (url) => {
+    if (url.endsWith('/crm/groups')) return { data: groups }
+    if (url.endsWith('/crm/groups/personal/member-counts')) return { data: { groups: [
+      { group_id: 's062', total: 13, status: 'ready', captured_at: '2026-12-02T12:15:00Z' },
+      { group_id: 's079', total: 17, status: 'partial', captured_at: '2026-12-02T12:15:00Z' },
+      { group_id: 'stale', total: 8, status: 'stale', captured_at: '2026-12-01T12:15:00Z' },
+      { group_id: 'offline', total: null, status: 'unavailable' },
+    ] } }
+    if (url.endsWith('/crm/groups/s062/personal-members')) return { data: {
+      group_id: 's062', total: 13, status: 'ready', captured_at: '2026-12-02T12:15:00Z',
+      staff_count: 4, customer_count: 0, unverified_count: 9,
+      members: [
+        { id: '1001', name: 'Nhân viên A', role: 'staff' },
+        { id: '1002', name: 'Khách chưa xác minh', role: 'unverified' },
+      ],
+    } }
+    if (url.endsWith('/crm/groups/s079/personal-members')) return { data: {
+      group_id: 's079', total: 17, status: 'partial', captured_at: '2026-12-02T12:15:00Z',
+      staff_count: 0, customer_count: 0, unverified_count: 0, members: [],
+    } }
+    return { data: [] }
+  })
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  const listItem = defineComponent({
+    setup: (_, { slots }) => () => h('div', [slots.prepend?.(), slots.default?.(), slots.append?.()]),
+  })
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
+  wrapper = mount(CRM, {
+    attachTo: document.body,
+    global: {
+      plugins: [pinia], mocks: { $t: (key: string) => key },
+      stubs: { ...stubs, VListItem: listItem }, renderStubDefaultSlot: true,
+    },
+  })
+
+  await vi.waitFor(() => expect(wrapper!.find('[aria-label="Xem 13 thành viên Zalo của S062 - LS22"]').exists()).toBe(true))
+  const partialButton = wrapper.get('[aria-label="17 thành viên Zalo của S079 - Tài Đạt, danh sách nhận diện chưa đầy đủ"]')
+  expect(partialButton.text()).toContain('17 thành viên')
+  expect(wrapper.get('[aria-label="8 thành viên Zalo của Nhóm dữ liệu cũ, dữ liệu gần nhất"]').text()).toContain('8 thành viên')
+  expect(wrapper.get('[aria-label="Chưa lấy được thành viên Zalo của Nhóm chưa kết nối"]').text()).toContain('Chưa lấy được')
+
+  await partialButton.trigger('click')
+  await vi.waitFor(() => expect(wrapper!.text()).toContain('Chưa tải đủ danh sách thành viên để nhận diện nhân viên và khách hàng.'))
+  expect(wrapper.text()).not.toContain('0 Nhân viên')
+  expect(wrapper.text()).not.toContain('0 Khách hàng')
+  await wrapper.findAll('button').find(button => button.text() === 'Đóng')!.trigger('click')
+  await flushPromises()
+  expect(document.activeElement).toBe(partialButton.element)
+
+  await wrapper.get('[aria-label="Xem 13 thành viên Zalo của S062 - LS22"]').trigger('click')
+  await vi.waitFor(() => expect(wrapper!.text()).toContain('4 Nhân viên'))
+  expect(api.get).toHaveBeenCalledWith('/tenants/tenant/crm/groups/s062/personal-members')
+  expect(wrapper.text()).toContain('0 Khách hàng')
+  expect(wrapper.text()).toContain('9 Chưa xác minh')
+  expect(wrapper.text()).toContain('Nhân viên A')
+  expect(wrapper.text()).toContain('Khách chưa xác minh')
+  expect(wrapper.text()).not.toContain('Zalo ID: 1001')
+
+  await wrapper.findAll('button').find(button => button.text() === 'Đóng')!.trigger('click')
+  await wrapper.findAll('button').find(button => button.text() === 'Đã lưu trữ')!.trigger('click')
+  await vi.waitFor(() => expect(wrapper!.find('[aria-label="Dữ liệu thành viên ngừng đồng bộ khi nhóm S062 - LS22 được lưu trữ"]').exists()).toBe(true))
+  expect(vi.mocked(api.get).mock.calls.filter(([url]) => url.endsWith('/crm/groups/personal/member-counts'))).toHaveLength(1)
 })

@@ -285,7 +285,41 @@
                     </div>
                   </td>
                   <td class="crm-col-members py-2">
-                    <div class="d-flex flex-nowrap ga-1 align-center">
+                    <div v-if="isPersonalZaloGroup(g) && groupView === 'active'" class="d-flex flex-nowrap ga-1 align-center">
+                      <v-btn
+                        size="small"
+                        :color="personalMemberCountColor(g.id)"
+                        variant="tonal"
+                        class="crm-personal-member-button text-none"
+                        :loading="personalMemberCountLoading(g.id)"
+                        :disabled="personalMemberCountLoading(g.id)"
+                        :aria-label="personalMemberCountLabel(g)"
+                        :title="personalMemberCountLabel(g)"
+                        aria-haspopup="dialog"
+                        @click="openPersonalMembersDialog(g, $event)"
+                      >
+                        <v-icon start size="15">mdi-account-group-outline</v-icon>
+                        <span v-if="personalMemberCounts[g.id]?.total !== null && personalMemberCounts[g.id]?.total !== undefined">
+                          {{ personalMemberCounts[g.id].total }} thành viên
+                        </span>
+                        <span v-else-if="personalMemberCounts[g.id]?.status === 'unavailable'">Chưa lấy được</span>
+                        <span v-else>Đang tải</span>
+                        <v-icon v-if="personalMemberCounts[g.id]?.status === 'partial'" end size="14">mdi-alert-circle-outline</v-icon>
+                        <v-icon v-else-if="personalMemberCounts[g.id]?.status === 'stale'" end size="14">mdi-clock-alert-outline</v-icon>
+                      </v-btn>
+                    </div>
+                    <div v-else-if="isPersonalZaloGroup(g)" class="d-flex flex-nowrap ga-1 align-center">
+                      <v-chip
+                        size="small"
+                        color="grey"
+                        variant="tonal"
+                        :aria-label="`Dữ liệu thành viên ngừng đồng bộ khi nhóm ${g.name} được lưu trữ`"
+                      >
+                        <v-icon start size="14">mdi-archive-outline</v-icon>
+                        Không đồng bộ
+                      </v-chip>
+                    </div>
+                    <div v-else class="d-flex flex-nowrap ga-1 align-center">
                       <v-chip
                         size="small"
                         color="blue"
@@ -1030,6 +1064,107 @@
       </v-card>
     </v-dialog>
 
+    <!-- Dialog: Thành viên nhóm Zalo cá nhân (chỉ đọc) -->
+    <v-dialog v-model="personalMembersDialog" max-width="680" scrollable aria-labelledby="personal-zalo-members-title">
+      <v-card>
+        <v-card-title id="personal-zalo-members-title" class="px-6 pt-6 pb-2 font-weight-bold d-flex align-center">
+          <v-icon start color="primary">mdi-account-group-outline</v-icon>
+          Thành viên Zalo: <span class="text-primary ml-1">{{ activePersonalGroup?.name }}</span>
+        </v-card-title>
+        <v-card-text class="px-6 py-3">
+          <div v-if="loadingPersonalMembers" class="text-center py-8" role="status">
+            <v-progress-circular indeterminate color="primary" />
+            <div class="text-caption text-grey mt-2">Đang đối chiếu thành viên với CRM...</div>
+          </div>
+          <template v-else-if="personalMembersDetail">
+            <v-alert
+              v-if="personalMembersDetail.status === 'partial'"
+              type="warning"
+              variant="tonal"
+              density="compact"
+              class="mb-4"
+            >
+              {{ personalMembersDetail.members.length
+                ? 'Zalo chỉ trả một phần danh sách. Các số nhận diện bên dưới được tính trên phần đã đọc được.'
+                : 'Chưa tải đủ danh sách thành viên để nhận diện nhân viên và khách hàng.' }}
+            </v-alert>
+            <v-alert
+              v-else-if="personalMembersDetail.status === 'stale'"
+              type="warning"
+              variant="tonal"
+              density="compact"
+              class="mb-4"
+            >
+              Đây là tổng gần nhất. Cần tài khoản Zalo kết nối lại để tải danh sách và nhận diện từng người.
+            </v-alert>
+            <v-alert
+              v-else-if="personalMembersDetail.status === 'unavailable'"
+              type="info"
+              variant="tonal"
+              density="compact"
+              class="mb-4"
+            >
+              Chưa lấy được dữ liệu thành viên từ tài khoản Zalo đang liên kết.
+            </v-alert>
+
+            <div class="personal-member-summary mb-4">
+              <v-chip color="indigo" variant="tonal">
+                <v-icon start>mdi-account-group-outline</v-icon>
+                {{ personalMembersDetail.total ?? '—' }} Tổng
+              </v-chip>
+              <template v-if="personalMembersDetail.status === 'ready' || (personalMembersDetail.status === 'partial' && personalMembersDetail.members.length > 0)">
+                <v-chip color="blue" variant="tonal">
+                  <v-icon start>mdi-badge-account-outline</v-icon>
+                  {{ personalMembersDetail.staff_count }} Nhân viên
+                </v-chip>
+                <v-chip color="teal" variant="tonal">
+                  <v-icon start>mdi-account-star-outline</v-icon>
+                  {{ personalMembersDetail.customer_count }} Khách hàng
+                </v-chip>
+                <v-chip color="grey-darken-1" variant="tonal">
+                  <v-icon start>mdi-account-question-outline</v-icon>
+                  {{ personalMembersDetail.unverified_count }} Chưa xác minh
+                </v-chip>
+              </template>
+            </div>
+
+            <v-list
+              v-if="(personalMembersDetail.status === 'ready' || personalMembersDetail.status === 'partial') && personalMembersDetail.members.length"
+              density="compact"
+              max-height="380"
+              class="overflow-y-auto border rounded"
+              aria-label="Danh sách thành viên Zalo đã đọc được"
+            >
+              <v-list-item v-for="member in personalMembersDetail.members" :key="member.id">
+                <template #prepend>
+                  <v-icon :color="personalMemberRoleColor(member.role)">{{ personalMemberRoleIcon(member.role) }}</v-icon>
+                </template>
+                <v-list-item-title class="font-weight-medium">{{ member.name || 'Chưa có tên Zalo' }}</v-list-item-title>
+                <template #append>
+                  <v-chip size="x-small" :color="personalMemberRoleColor(member.role)" variant="tonal">
+                    {{ personalMemberRoleLabel(member.role) }}
+                  </v-chip>
+                </template>
+              </v-list-item>
+            </v-list>
+            <div
+              v-else-if="personalMembersDetail.status === 'ready' || personalMembersDetail.status === 'partial'"
+              class="text-center py-6 text-grey text-caption"
+            >
+              Chưa có hồ sơ thành viên nào để hiển thị.
+            </div>
+            <div v-if="personalMembersDetail.captured_at" class="text-caption text-grey mt-3">
+              Cập nhật: {{ new Date(personalMembersDetail.captured_at).toLocaleString() }}
+            </div>
+          </template>
+        </v-card-text>
+        <v-card-actions class="px-6 pb-6 pt-2">
+          <v-spacer />
+          <v-btn color="primary" @click="closePersonalMembersDialog">Đóng</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <!-- Dialog 3: Tạo mã kích hoạt khách mới -->
     <v-dialog v-model="inviteDialog" max-width="450">
       <v-card>
@@ -1735,6 +1870,107 @@ function isPersonalZaloGroup(group: { channel?: { channel_type?: string } }) {
   return group.channel?.channel_type === 'personal_zalo_import'
 }
 
+type PersonalMemberStatus = 'ready' | 'partial' | 'stale' | 'unavailable'
+type PersonalMemberRole = 'staff' | 'customer' | 'unverified'
+type PersonalMemberCount = {
+  group_id: string
+  total: number | null
+  captured_at?: string
+  status: PersonalMemberStatus
+}
+type PersonalMemberDetail = PersonalMemberCount & {
+  staff_count: number
+  customer_count: number
+  unverified_count: number
+  members: Array<{ id: string; name: string; role: PersonalMemberRole }>
+}
+
+const personalMemberCounts = ref<Record<string, PersonalMemberCount>>({})
+const personalMemberCountRequests = ref<string[]>([])
+const personalMembersDialog = ref(false)
+const activePersonalGroup = ref<any>(null)
+const personalMembersDetail = ref<PersonalMemberDetail | null>(null)
+const loadingPersonalMembers = ref(false)
+let personalMemberCountsRequest = 0
+let personalMembersRequest = 0
+let personalMembersTrigger: HTMLElement | null = null
+
+function personalMemberCountLoading(groupID: string) {
+  return personalMemberCountRequests.value.includes(groupID)
+}
+
+function personalMemberCountColor(groupID: string) {
+  const status = personalMemberCounts.value[groupID]?.status
+  if (status === 'partial' || status === 'stale') return 'warning'
+  if (status === 'unavailable') return 'grey'
+  return 'indigo'
+}
+
+function personalMemberCountLabel(group: any) {
+  const count = personalMemberCounts.value[group.id]
+  if (personalMemberCountLoading(group.id) || !count) return `Đang tải tổng thành viên Zalo của ${group.name}`
+  if (count.status === 'unavailable') return `Chưa lấy được thành viên Zalo của ${group.name}`
+  const total = count.total === null ? 'Chưa rõ số' : `${count.total} thành viên Zalo`
+  if (count.status === 'partial') return `${total} của ${group.name}, danh sách nhận diện chưa đầy đủ`
+  if (count.status === 'stale') return `${total} của ${group.name}, dữ liệu gần nhất`
+  return `Xem ${total} của ${group.name}`
+}
+
+function personalMemberRoleLabel(role: PersonalMemberRole) {
+  if (role === 'staff') return 'Nhân viên'
+  if (role === 'customer') return 'Khách hàng'
+  return 'Chưa xác minh'
+}
+
+function personalMemberRoleColor(role: PersonalMemberRole) {
+  if (role === 'staff') return 'blue'
+  if (role === 'customer') return 'teal'
+  return 'grey-darken-1'
+}
+
+function personalMemberRoleIcon(role: PersonalMemberRole) {
+  if (role === 'staff') return 'mdi-badge-account-outline'
+  if (role === 'customer') return 'mdi-account-star-outline'
+  return 'mdi-account-question-outline'
+}
+
+async function openPersonalMembersDialog(group: any, event?: MouseEvent) {
+  const request = ++personalMembersRequest
+  const tenant = tenantId.value
+  personalMembersTrigger = event?.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  activePersonalGroup.value = group
+  personalMembersDetail.value = null
+  loadingPersonalMembers.value = true
+  personalMembersDialog.value = true
+  try {
+    const { data } = await api.get<PersonalMemberDetail>(`/tenants/${tenant}/crm/groups/${group.id}/personal-members`)
+    if (request !== personalMembersRequest || !personalMembersDialog.value || tenantId.value !== tenant || activePersonalGroup.value?.id !== group.id) return
+    personalMembersDetail.value = { ...data, members: Array.isArray(data?.members) ? data.members : [] }
+  } catch {
+    if (request !== personalMembersRequest || !personalMembersDialog.value || tenantId.value !== tenant || activePersonalGroup.value?.id !== group.id) return
+    personalMembersDetail.value = {
+      group_id: group.id, total: personalMemberCounts.value[group.id]?.total ?? null,
+      captured_at: personalMemberCounts.value[group.id]?.captured_at, status: 'unavailable',
+      staff_count: 0, customer_count: 0, unverified_count: 0, members: [],
+    }
+  } finally {
+    if (request === personalMembersRequest && activePersonalGroup.value?.id === group.id) loadingPersonalMembers.value = false
+  }
+}
+
+function closePersonalMembersDialog() {
+  personalMembersDialog.value = false
+}
+
+watch(personalMembersDialog, async open => {
+  if (open) return
+  personalMembersRequest++
+  loadingPersonalMembers.value = false
+  await nextTick()
+  if (personalMembersTrigger?.isConnected) personalMembersTrigger.focus()
+  personalMembersTrigger = null
+})
+
 // groupCodes / customerCodesOf read the multi-code arrays returned by the API,
 // falling back to the legacy single customer_code field for older rows.
 const groupCodes = (g: any): string[] => (g?.customer_codes?.length ? g.customer_codes : (g?.customer_code ? [g.customer_code] : []))
@@ -2231,12 +2467,72 @@ const groupView = ref<'active' | 'archived'>('active')
 const archivedGroups = ref<any[]>([])
 // Pickers elsewhere on the page keep using `groups` (active only).
 const tableGroups = computed(() => (groupView.value === 'archived' ? archivedGroups.value : groups.value))
+const personalMemberGroupKey = computed(() => groups.value
+  .filter(group => isPersonalZaloGroup(group) && group.zalo_group_id)
+  .map(group => group.id)
+  .sort()
+  .join(','))
 const groupBusyId = ref<string | null>(null)
 const purgeDialog = ref(false)
 const purgeTarget = ref<any>(null)
 const purgeDissolveZalo = ref(false)
 
 watch(groupView, () => fetchGroups())
+
+watch([tenantId, personalMemberGroupKey], async ([tenant, groupKey], previous, onCleanup) => {
+  const request = ++personalMemberCountsRequest
+  const ids = groupKey ? groupKey.split(',') : []
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
+  if (previous && tenant !== previous[0]) {
+    personalMembersRequest++
+    personalMembersTrigger = null
+    personalMembersDialog.value = false
+    activePersonalGroup.value = null
+    personalMembersDetail.value = null
+    loadingPersonalMembers.value = false
+    personalMemberCounts.value = {}
+  }
+  personalMemberCountRequests.value = [...ids]
+  if (!tenant || ids.length === 0) return
+  const batches: string[][] = []
+  for (let index = 0; index < ids.length; index += 20) batches.push(ids.slice(index, index + 20))
+  try {
+    const responses = await Promise.allSettled(batches.map(batch => api.get<{ groups?: PersonalMemberCount[] }>(
+      `/tenants/${tenant}/crm/groups/personal/member-counts`, { params: { ids: batch.join(',') } },
+    )))
+    if (cancelled || request !== personalMemberCountsRequest || tenantId.value !== tenant) return
+    const counts: Record<string, PersonalMemberCount> = {}
+    responses.forEach((response, index) => {
+      if (response.status === 'fulfilled') {
+        const returned = new Set<string>()
+        for (const count of response.value.data?.groups || []) {
+          if (batches[index].includes(count.group_id)) {
+            counts[count.group_id] = count
+            returned.add(count.group_id)
+          }
+        }
+        for (const id of batches[index]) {
+          if (!returned.has(id)) counts[id] = { group_id: id, total: null, status: 'unavailable' }
+        }
+      } else {
+        for (const id of batches[index]) {
+          const previousCount = personalMemberCounts.value[id]
+          counts[id] = previousCount?.total !== null && previousCount?.total !== undefined
+            ? { ...previousCount, status: 'stale' }
+            : { group_id: id, total: null, status: 'unavailable' }
+        }
+      }
+    })
+    for (const id of ids) counts[id] ||= { group_id: id, total: null, status: 'unavailable' }
+    personalMemberCounts.value = counts
+  } catch {
+    if (cancelled || request !== personalMemberCountsRequest || tenantId.value !== tenant) return
+    personalMemberCounts.value = Object.fromEntries(ids.map(id => [id, { group_id: id, total: null, status: 'unavailable' }]))
+  } finally {
+    if (!cancelled && request === personalMemberCountsRequest) personalMemberCountRequests.value = []
+  }
+}, { immediate: true })
 
 watch(personalRosterSearch, (search) => {
   if (search?.trim()) personalRosterExpanded.value = true
@@ -3160,6 +3456,17 @@ function getGroupBrands(resource: string): string {
 
 .crm-member-chip {
   flex-shrink: 0;
+}
+
+.crm-personal-member-button {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.personal-member-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .crm-member-label-full {

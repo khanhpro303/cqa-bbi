@@ -61,6 +61,30 @@ function registerAuthorizedAccountRoutes(app: FastifyInstance, deps: AccountRout
     }
   });
 
+  app.get('/api/v1/accounts/:accountId/group-memberships', async (request, reply) => {
+    const { accountId } = request.params as { accountId: string };
+    const account = await deps.store.getAccount(accountId);
+    if (!account) return reply.status(404).send({ error: 'account_not_found' });
+    const query = request.query as { ids?: unknown; details?: unknown };
+    const groupIDs = typeof query.ids === 'string'
+      ? [...new Set(query.ids.split(',').map((id) => id.trim()).filter(Boolean))].sort()
+      : [];
+    if (groupIDs.length === 0 || groupIDs.length > 20 || groupIDs.some((id) => !/^\d{1,64}$/.test(id)) ||
+        (query.details !== undefined && query.details !== '1') || (query.details === '1' && groupIDs.length !== 1)) {
+      return reply.status(400).send({ error: 'invalid_group_membership_query' });
+    }
+    try {
+      return await deps.pool.getGroupMemberships(accountId, groupIDs, query.details === '1');
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : '';
+      const code = reason === 'account_not_connected' || reason === 'account_connection_changed'
+        ? reason
+        : 'group_membership_unavailable';
+      return reply.status(code === 'account_not_connected' || code === 'account_connection_changed' ? 409 : 503)
+        .send({ error: code });
+    }
+  });
+
   app.post('/api/v1/accounts', async (request, reply) => {
     const body = request.body as {
       tenantId?: string;

@@ -32,6 +32,12 @@ import {
   pushRosterDisplayName, pushRosterSnapshot,
   type RosterSnapshot,
 } from './roster.js';
+import {
+  readGroupMemberships,
+  staleGroupMemberships,
+  type GroupMembership,
+  type GroupMembershipSnapshot,
+} from './group-memberships.js';
 
 const require = createRequire(import.meta.url);
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -44,6 +50,9 @@ const maxRosterNameLookups = 32;
 const rosterNameRateLimitCooldownMs = 60_000;
 const maxRosterNameLookupAgeMs = 110_000;
 const internbotContinuationIdleMs = 210_000;
+const groupMembershipCacheMs = 5 * 60_000;
+const groupMembershipStaleMs = 30 * 60_000;
+const maxGroupMembershipCacheEntries = 100;
 
 type RosterAccountBinding = Pick<GatewayAccountRecord, 'id' | 'accountExternalId' | 'tenantId' | 'channelId' | 'importSecret'>;
 
@@ -192,6 +201,11 @@ export class ZaloAccountPool {
   private readonly rosterDeltasInFlight = new Set<string>();
   private readonly rosterNameLookups = new Set<string>();
   private readonly rosterNameQueues = new Map<string, Promise<void>>();
+  private readonly groupMembershipCache = new Map<string, {
+    capturedAt: number;
+    group: GroupMembership;
+  }>();
+  private readonly groupMembershipReads = new Map<string, Promise<GroupMembershipSnapshot>>();
   private shuttingDown = false;
 
   constructor(private readonly store: GatewayStore) {}
@@ -212,6 +226,66 @@ export class ZaloAccountPool {
       throw new Error('account_connection_changed');
     }
     return snapshot;
+  }
+
+  async getGroupMemberships(accountId: string, groupIDs: string[], details: boolean): Promise<GroupMembershipSnapshot> {
+    const account = await this.store.getAccount(accountId);
+    if (!account) throw new Error('account_not_found');
+    const ownId = account.zaloUid || '';
+    const binding = JSON.stringify([account.id, account.tenantId, account.channelId, account.accountExternalId, ownId, account.importSecret]);
+    const now = Date.now();
+    const cached = groupIDs.flatMap((id) => {
+      const entry = this.groupMembershipCache.get(`${binding}:${id}`);
+      return entry ? [entry] : [];
+    });
+    const stale = {
+      account_external_id: ownId,
+      groups: cached.filter((entry) => entry.group.total !== null && now - entry.capturedAt <= groupMembershipStaleMs).map((entry) => entry.group),
+    };
+    const instance = this.instances.get(accountId);
+    if (this.shuttingDown || !instance || !instance.api || !this.canSendChatbotReply(accountId, instance) ||
+        !this.chatbotAccountMatches(account, ownId)) {
+      if (stale.groups.length) return staleGroupMemberships(stale);
+      throw new Error('account_not_connected');
+    }
+    if (!details && cached.length === groupIDs.length && cached.every((entry) => now - entry.capturedAt <= groupMembershipCacheMs)) {
+      return { account_external_id: ownId, groups: cached.map((entry) => entry.group) };
+    }
+    const readKey = `${binding}:${instance.generation}:${details}:${[...groupIDs].sort().join(',')}`;
+    const inFlight = this.groupMembershipReads.get(readKey);
+    if (inFlight) return inFlight;
+
+    const read = readGroupMemberships(instance.api, ownId, groupIDs, details)
+      .catch((error: unknown) => {
+        if (stale.groups.length) return staleGroupMemberships(stale);
+        throw error;
+      })
+      .then(async (snapshot) => {
+        const current = await this.store.getAccount(accountId);
+        if (this.shuttingDown || !this.canSendChatbotReply(accountId, instance) || !this.chatbotAccountMatches(current, ownId) ||
+            current.tenantId !== account.tenantId || current.channelId !== account.channelId ||
+            current.importSecret !== account.importSecret) {
+          throw new Error('account_connection_changed');
+        }
+        for (const group of snapshot.groups) {
+          if (group.status !== 'stale') this.cacheGroupMembership(binding, group);
+        }
+        return snapshot;
+      })
+      .finally(() => { this.groupMembershipReads.delete(readKey); });
+    this.groupMembershipReads.set(readKey, read);
+    return read;
+  }
+
+  private cacheGroupMembership(binding: string, { members: _members, ...group }: GroupMembership): void {
+    const key = `${binding}:${group.group_id}`;
+    const capturedAt = Date.parse(group.captured_at);
+    if ((this.groupMembershipCache.get(key)?.capturedAt ?? 0) > capturedAt) return;
+    this.groupMembershipCache.delete(key);
+    if (this.groupMembershipCache.size >= maxGroupMembershipCacheEntries) {
+      this.groupMembershipCache.delete(this.groupMembershipCache.keys().next().value ?? '');
+    }
+    this.groupMembershipCache.set(key, { capturedAt, group });
   }
 
   async bootstrapReconnects(): Promise<void> {
