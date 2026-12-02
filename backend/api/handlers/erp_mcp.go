@@ -186,6 +186,12 @@ func ERPMCP(c *gin.Context) {
 			return
 		}
 		if refusal := turn.refuse(params.Name); refusal != "" {
+			for _, tool := range erpMCPTools {
+				if tool.Name == params.Name {
+					recordInternbotERPRead(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, true)
+					break
+				}
+			}
 			reply(erpMCPResult([]byte(refusal), true))
 			return
 		}
@@ -245,10 +251,15 @@ func ERPMCP(c *gin.Context) {
 				return
 			}
 			result := rec.Body.Bytes()
-			if rec.Code == http.StatusOK {
+			switch rec.Code {
+			case http.StatusForbidden:
+				recordInternbotERPRead(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, true)
+			case http.StatusOK:
 				result = describeERPProductLookup(tool.resource, result)
 				if unresolvedERPProductResult(tool.resource, result) {
 					recordUnansweredLookup(c.Request.Context(), tenantID, agentType, permissionToken)
+				} else {
+					recordInternbotERPRead(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, false)
 				}
 			}
 			reply(erpMCPResult(result, rec.Code >= 400))

@@ -746,6 +746,54 @@ test('S062–LS22 replay groups each customer turn and includes the staff update
   assert.equal(calls.filter((call) => !!call.internbot_turn_messages).length, 4);
 });
 
+test('Internbot keeps a delayed photo with the same customer’s text after a longer wait decision', async (t) => {
+  configureTestChatbot(t);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-12-02T14:09:00+07:00') });
+  const calls: Array<{
+    message_id: string;
+    turn_messages?: Array<{ message_id: string; text: string }>;
+    image_attachments?: Array<{ url: string }>;
+  }> = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
+    if (!url.endsWith('/api/internal/chatbot/personal-zalo')) return new Response(null, { status: 204 });
+    const payload = JSON.parse(String(request.body));
+    calls.push(payload);
+    if (payload.turn_messages) return new Response(null, { status: 204 });
+    return Response.json({ conversation_defer: {
+      mode: 'internbot', idle_ms: 210_000, max_wait_ms: 420_000,
+    } }, { status: 202 });
+  });
+  const { listener, store, account } = await connectFixture(t, { ownId: '10001' });
+  const waitFor = async (condition: () => Promise<boolean> | boolean) => {
+    const deadline = performance.now() + 3_000;
+    while (performance.now() < deadline) {
+      if (await condition()) return;
+      t.mock.timers.tick(0);
+      await new Promise(setImmediate);
+    }
+    assert.fail('expected the Internbot collection to advance');
+  };
+  const original = groupMessage('56010');
+  const text = 'túi duffal, holldall có sẵn ko ạ';
+  original.data.content = text;
+  await listener.message(original);
+  await waitFor(async () => (await store.listChatbotTurns(account.id)).some(([, turn]) => turn.status === 'collecting'));
+  t.mock.timers.tick(60_000);
+  const originalURL = 'https://photo.zdn.vn/original.jpg';
+  const photo = groupMessage('56011');
+  await listener.message({ ...photo, data: { ...photo.data, msgType: 'chat.photo', content: { oriUrl: originalURL } } });
+  await waitFor(async () => (await store.listChatbotTurns(account.id)).some(([, turn]) => turn.internbotTurnMessages?.length === 2));
+  assert.equal(calls.length, 1, 'only the initial collection negotiation can precede the combined turn');
+
+  t.mock.timers.tick(210_000);
+  await waitFor(() => calls.some((call) => !!call.turn_messages));
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].turn_messages?.map(({ message_id, text }) => ({ message_id, text })), [
+    { message_id: '56010', text }, { message_id: '56011', text: '' },
+  ]);
+  assert.deepEqual(calls[1].image_attachments, [{ url: originalURL }]);
+});
+
 test('a collected turn survives a gateway restart and omits a recalled member', async (t) => {
   configureTestChatbot(t);
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: new Date() });
