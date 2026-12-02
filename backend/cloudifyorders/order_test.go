@@ -151,11 +151,14 @@ func TestParseSettingsDefaultsAndLimits(t *testing.T) {
 }
 
 func TestRender(t *testing.T) {
-	event := models.CloudifyOrderEvent{OrderCode: "ĐH000016", CustomerName: "Shop A", Status: "4", PrevStatus: "1", Total: 2900000, OrderDate: "2026-11-18"}
+	event := models.CloudifyOrderEvent{OrderCode: "ĐH000016", CustomerName: "Shop A", Status: "5", PrevStatus: "1", Total: 2900000, OrderDate: "2026-11-18"}
 	got := Render("{ma_don}|{khach_hang}|{trang_thai_cu}->{trang_thai}|{tong_tien}|{ngay}", event)
 	want := "ĐH000016|Shop A|Đang thực hiện->Đang giao|2.900.000đ|18/11/2026"
 	if got != want {
 		t.Fatalf("got %q want %q", got, want)
+	}
+	if StatusName("4") != "Chờ giao" || StatusName("5") != "Đang giao" {
+		t.Fatalf("status 4=%q status 5=%q", StatusName("4"), StatusName("5"))
 	}
 	if FormatVND(999) != "999đ" || FormatVND(1000) != "1.000đ" || FormatVND(-1234567) != "-1.234.567đ" {
 		t.Fatal("FormatVND")

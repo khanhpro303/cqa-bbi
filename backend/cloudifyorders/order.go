@@ -36,14 +36,16 @@ const (
 
 // statusNames maps BBI's TRANG_THAI codes to the label shown to customers.
 // Keep in sync with api/handlers/erp_orders.go orderStatusName.
-// Confirmed by the user on 2026-11-18. Some rows carry the label itself
-// ("Chưa thực hiện") instead of the code; NormalizeStatus maps it back.
+// Confirmed by live saorders/search checks (4 = Chờ giao, 5 = Đang giao).
+// Some rows carry the label itself ("Chưa thực hiện") instead of the code;
+// NormalizeStatus maps it back.
 var statusNames = map[string]string{
 	"0": "Chưa thực hiện",
 	"1": "Đang thực hiện",
 	"2": "Hoàn thành",
 	"3": "Hủy bỏ",
-	"4": "Đang giao",
+	"4": "Chờ giao",
+	"5": "Đang giao",
 }
 
 // NormalizeStatus returns the TRANG_THAI code for a code or a label.
