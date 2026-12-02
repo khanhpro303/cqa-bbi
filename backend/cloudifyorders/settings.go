@@ -23,12 +23,14 @@ const (
 	KeyPaymentBankBIN     = "cloudify_order_payment_bank_bin"
 	KeyPaymentAccountNo   = "cloudify_order_payment_account_no"
 	KeyPaymentAccountName = "cloudify_order_payment_account_name"
+	KeyPaymentProfiles    = "cloudify_order_payment_profiles"
 )
 
 // AllKeys lists every setting this package reads.
 var AllKeys = []string{
 	KeyWatchEnabled, KeyNotifyEnabled, KeyNotifyKinds, KeyWindowDays, KeyPollSeconds,
 	KeyTplCreated, KeyTplStatus, KeyTplUpdated, KeyPaymentBankBIN, KeyPaymentAccountNo, KeyPaymentAccountName,
+	KeyPaymentProfiles,
 }
 
 // Default templates. Placeholders: {ma_don} {khach_hang} {trang_thai}
@@ -50,29 +52,30 @@ const (
 
 // Settings is the effective per-tenant configuration.
 type Settings struct {
-	WatchEnabled   bool
-	NotifyEnabled  bool
-	NotifyKinds    map[string]bool
-	WindowDays     int
-	PollInterval   time.Duration
-	Templates      map[string]string
-	PaymentAccount PaymentAccount
+	WatchEnabled            bool
+	NotifyEnabled           bool
+	NotifyKinds             map[string]bool
+	WindowDays              int
+	PollInterval            time.Duration
+	Templates               map[string]string
+	PaymentAccount          PaymentAccount
+	PaymentProfileConfig    PaymentProfileConfig
+	PaymentProfilesRevision string
 }
 
 // ParseSettings builds Settings from raw plain values, applying defaults and
 // limits. Customers are messaged only when both switches are on.
 func ParseSettings(values map[string]string) Settings {
+	profiles, revision := parsePaymentProfiles(values)
 	s := Settings{
-		WatchEnabled:  isTrue(values[KeyWatchEnabled]),
-		NotifyEnabled: isTrue(values[KeyNotifyEnabled]),
-		NotifyKinds:   map[string]bool{},
-		WindowDays:    clampInt(values[KeyWindowDays], DefaultWindowDays, 1, MaxWindowDays),
-		PollInterval:  time.Duration(clampInt(values[KeyPollSeconds], DefaultPollSeconds, MinPollSeconds, MaxPollSeconds)) * time.Second,
-		PaymentAccount: PaymentAccount{
-			BankBIN:     values[KeyPaymentBankBIN],
-			AccountNo:   values[KeyPaymentAccountNo],
-			AccountName: values[KeyPaymentAccountName],
-		},
+		WatchEnabled:            isTrue(values[KeyWatchEnabled]),
+		NotifyEnabled:           isTrue(values[KeyNotifyEnabled]),
+		NotifyKinds:             map[string]bool{},
+		WindowDays:              clampInt(values[KeyWindowDays], DefaultWindowDays, 1, MaxWindowDays),
+		PollInterval:            time.Duration(clampInt(values[KeyPollSeconds], DefaultPollSeconds, MinPollSeconds, MaxPollSeconds)) * time.Second,
+		PaymentAccount:          profiles.ReceiptAccount(),
+		PaymentProfileConfig:    profiles,
+		PaymentProfilesRevision: revision,
 		Templates: map[string]string{
 			KindCreated:       orDefault(values[KeyTplCreated], DefaultTplCreated),
 			KindStatusChanged: orDefault(values[KeyTplStatus], DefaultTplStatus),

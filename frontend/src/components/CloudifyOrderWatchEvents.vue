@@ -1,0 +1,199 @@
+<template>
+  <v-table v-if="events.length" density="compact" class="watch-events" aria-label="Thay đổi gần đây" data-testid="watch-events">
+    <thead>
+      <tr><th scope="col">Lúc</th><th scope="col">Đơn</th><th scope="col">Khách</th><th scope="col">Thay đổi</th><th scope="col">Gửi Zalo</th></tr>
+    </thead>
+    <tbody>
+      <tr v-for="event in rows" :key="event.ID">
+        <td class="event-time">
+          <time :datetime="event.CreatedAt">
+            <span>{{ event.time }}</span>
+            <span class="text-medium-emphasis">{{ event.date }}</span>
+          </time>
+        </td>
+        <td>{{ event.OrderCode }}</td>
+        <td>{{ event.CustomerCode }}</td>
+        <td>
+          <v-tooltip v-if="event.change.current" location="top" max-width="320" open-on-focus open-on-click>
+            <template #activator="{ props: activator }">
+              <v-chip v-bind="activator" size="x-small" :color="event.change.color" variant="tonal" tabindex="0" :aria-label="event.change.label">
+                <span class="event-transition">{{ event.change.label }}</span>
+                <span class="event-current">{{ event.change.current }}</span>
+              </v-chip>
+            </template>
+            {{ event.change.label }}
+          </v-tooltip>
+          <v-chip v-else size="x-small" :color="event.change.color" variant="tonal">{{ event.change.label }}</v-chip>
+        </td>
+        <td>
+          <v-tooltip v-if="event.delivery.detail" location="top" max-width="320" open-on-focus open-on-click>
+            <template #activator="{ props: activator }">
+              <v-chip
+                v-bind="activator"
+                size="x-small"
+                :color="event.delivery.color"
+                variant="tonal"
+                tabindex="0"
+                :aria-label="`${event.delivery.label}. ${event.delivery.detail}`"
+                :data-delivery-status="event.DeliveryStatus"
+              >
+                {{ event.delivery.label }}
+              </v-chip>
+            </template>
+            {{ event.delivery.detail }}
+          </v-tooltip>
+          <v-chip v-else size="x-small" :color="event.delivery.color" variant="tonal" :data-delivery-status="event.DeliveryStatus">{{ event.delivery.label }}</v-chip>
+        </td>
+      </tr>
+    </tbody>
+  </v-table>
+  <p v-else class="text-caption text-medium-emphasis">Chưa có thay đổi nào.</p>
+</template>
+
+<script lang="ts">
+export interface CloudifyWatchEvent {
+  ID: string
+  Kind: string
+  OrderCode: string
+  CustomerCode: string
+  PrevStatus: string
+  Status: string
+  DeliveryStatus: string
+  DeliveryNote: string
+  CreatedAt: string
+}
+</script>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+
+const props = defineProps<{ events: CloudifyWatchEvent[] }>()
+
+const statusNames: Record<string, string> = { '0': 'Chưa thực hiện', '1': 'Đang thực hiện', '2': 'Hoàn thành', '3': 'Hủy bỏ', '4': 'Đang giao' }
+const skipReasons: Record<string, { label: string; detail: string }> = {
+  notify_off: { label: 'Tắt thông báo', detail: 'Chưa bật nhắn khách' },
+  kind_off: { label: 'Loại không báo', detail: 'Loại sự kiện này chưa được bật thông báo' },
+  stale: { label: 'Quá cũ', detail: 'Thay đổi quá cũ nên đã bỏ qua' },
+  no_zalo_group: { label: 'Chưa gắn nhóm', detail: 'Mã KH chưa gắn nhóm Zalo' },
+  missing_exact_customer_ma: { label: 'Thiếu mã KH', detail: 'Thiếu mã khách hàng chính xác trên Cloudify' },
+  empty_template: { label: 'Mẫu tin trống', detail: 'Mẫu tin không có nội dung' },
+  order_customer_changed: { label: 'Đổi khách', detail: 'Đơn đã đổi khách hàng' },
+  order_code_changed: { label: 'Đổi mã đơn', detail: 'Đơn đã đổi mã' },
+  order_cancelled: { label: 'Đơn đã hủy', detail: 'Đơn đã bị hủy' },
+  order_total_changed: { label: 'Đổi tổng tiền', detail: 'Đơn đã đổi tổng tiền' },
+  chatbot_order: { label: 'Đơn chatbot', detail: 'Đơn do chatbot tạo' },
+}
+
+const timeFormat = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+const dateFormat = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: '2-digit' })
+
+const rows = computed(() => props.events.map(event => {
+  const date = new Date(event.CreatedAt)
+  const validDate = Number.isFinite(date.getTime())
+  return {
+    ...event,
+    time: validDate ? timeFormat.format(date) : '',
+    date: validDate ? dateFormat.format(date) : '',
+    change: eventChange(event),
+    delivery: deliveryBadge(event),
+  }
+}))
+
+function eventChange(event: CloudifyWatchEvent) {
+  if (event.Kind === 'created') return { label: 'Đơn mới', color: 'info' }
+  if (event.Kind === 'status_changed') {
+    const previous = statusNames[event.PrevStatus] || event.PrevStatus
+    const current = statusNames[event.Status] || event.Status
+    if (previous && current) return { label: `${previous} → ${current}`, current, color: 'secondary' }
+    return { label: current || 'Đổi trạng thái', color: 'secondary' }
+  }
+  return { label: 'Đơn được sửa', color: 'secondary' }
+}
+
+function deliveryBadge(event: CloudifyWatchEvent) {
+  const detail = event.DeliveryNote
+  switch (event.DeliveryStatus) {
+    case 'sent':
+      return detail?.includes(', failed ')
+        ? { label: 'Gửi một phần', color: 'warning', detail: `Gửi một phần · ${detail}` }
+        : { label: 'Đã gửi', color: 'success', detail }
+    case 'pending':
+      return { label: 'Chờ gửi', color: 'info', detail }
+    case 'failed':
+      return { label: 'Gửi lỗi', color: 'error', detail }
+    case 'skipped':
+      return { color: 'default', ...(skipReasons[detail] ?? { label: 'Bỏ qua', detail }) }
+    default:
+      return { label: '—', color: 'default', detail }
+  }
+}
+</script>
+
+<style scoped>
+.watch-events {
+  --v-table-header-height: 32px;
+  --v-table-row-height: 34px;
+  font-size: 0.75rem;
+}
+
+.watch-events :deep(td),
+.watch-events :deep(th) {
+  padding-inline: 5px;
+  white-space: nowrap;
+}
+
+.watch-events :deep(.v-chip) {
+  font-size: 0.69rem;
+  height: 21px;
+  max-width: 190px;
+}
+
+.watch-events :deep(.v-chip__content) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.event-time time {
+  display: grid;
+  line-height: 1.12;
+  font-variant-numeric: tabular-nums;
+}
+
+.event-current {
+  display: none;
+}
+
+@media (max-width: 520px) {
+  .watch-events :deep(table) {
+    table-layout: fixed;
+    font-size: 0.7rem;
+  }
+
+  .watch-events :deep(th:nth-child(1)) { width: 14%; }
+  .watch-events :deep(th:nth-child(2)) { width: 27%; }
+  .watch-events :deep(th:nth-child(3)) { width: 11%; }
+  .watch-events :deep(th:nth-child(4)),
+  .watch-events :deep(th:nth-child(5)) { width: 24%; }
+
+  .watch-events :deep(td),
+  .watch-events :deep(th) {
+    padding-inline: 3px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .event-transition {
+    display: none;
+  }
+
+  .event-current {
+    display: inline;
+  }
+
+  .watch-events :deep(.v-chip) {
+    max-width: 100%;
+    padding-inline: 5px;
+  }
+}
+</style>

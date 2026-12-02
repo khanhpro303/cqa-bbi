@@ -39,7 +39,13 @@ Vào **AI Engine**, mục **Báo đơn hàng Cloudify cho khách qua Zalo**:
 | Quét đơn trong | 7 ngày | Đơn tạo trước khoảng này sẽ không được theo dõi đổi trạng thái. |
 | Báo khi | Đơn mới, Đổi trạng thái | |
 | Mẫu tin | xem `settings.go` | Biến: `{ma_don} {khach_hang} {trang_thai} {trang_thai_cu} {tong_tien} {ngay}` |
-| VietQR cho phiếu xác nhận | chưa cấu hình | Điền mã BIN, số tài khoản hoặc bí danh và tên chủ tài khoản trong **Cấu hình chi tiết**. Khi bật báo đơn mới, CQA gửi một ảnh xác nhận có chi tiết đơn, ảnh sản phẩm có trong cache và QR điền sẵn số tiền và nội dung chuyển khoản. Xóa cả ba mục để dùng lại mẫu tin văn bản. |
+| VietQR thanh toán | chưa cấu hình | Thêm các mã trong **Cấu hình chi tiết** và chọn mã dùng cho phiếu xác nhận. |
+
+## Cấu hình VietQR thanh toán
+
+- Bấm **Thêm mã** và nhập tên, ngữ cảnh sử dụng, mã BIN, số tài khoản hoặc bí danh và tên chủ tài khoản. Ví dụ, tạo một mã để thu tiền đơn hàng và một mã để thu thêm phí vận chuyển. Tên và mô tả được lưu cùng từng mã để tích hợp AI có thể dùng sau này.
+- Bấm **Xem trước** cạnh mã cần kiểm tra. Hộp thoại dựng ảnh từ thông tin đang nhập, kể cả trước khi lưu. Có thể nhập số tiền và nội dung mẫu để kiểm tra QR động. VietQR Quick Link nhận thông tin tài khoản và dữ liệu mẫu để tạo ảnh. Với bí danh dài hơn 19 ký tự, CQA dùng thư viện VietQR trên máy chủ. [Tài liệu VietQR Quick Link](https://www.vietqr.io/qr-dong)
+- Trong **Dùng cho phiếu xác nhận**, chọn mã nhận tiền khi báo đơn mới. CQA dùng mã đó để gửi ảnh có chi tiết đơn, ảnh sản phẩm có trong cache và QR điền sẵn số tiền và nội dung chuyển khoản. Chọn **Gửi tin nhắn văn bản** để dùng mẫu tin. Tài khoản đã cấu hình trước đây tự xuất hiện và được chọn sẵn cho phiếu.
 
 Phiếu xác nhận dùng giá và số lượng ghi nhận lúc tạo đơn. Nếu CQA đã ghi nhận đổi mã khách hàng, đổi mã đơn, hủy đơn hoặc đổi tổng tiền trước khi gửi, phiếu ban đầu được bỏ qua. Đơn mới có tổng tiền bằng 0 được gửi ảnh phiếu xác nhận không kèm QR.
 
@@ -47,7 +53,7 @@ Nội dung chuyển khoản là mã khách hàng Cloudify. Ví dụ, khách hàn
 
 Biến môi trường `CQA_CLOUDIFY_ORDER_WATCH_ENABLED` (mặc định `true`) bật hoặc tắt vòng quét cho cả máy chủ.
 
-Mã trạng thái: `0` Hủy, `1` Đang thực hiện, `2` Hoàn thành, `3` Đang giao.
+Mã trạng thái gồm `0` Chưa thực hiện, `1` Đang thực hiện, `2` Hoàn thành, `3` Hủy bỏ và `4` Đang giao.
 
 ## Phiếu xác nhận qua Zalo cá nhân
 

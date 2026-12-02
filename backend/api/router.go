@@ -559,6 +559,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.PUT("/settings/erp", middleware.RequirePermission("settings", "w"), handlers.SaveERPSettings)
 			tenant.GET("/cloudify-orders", middleware.RequirePermission("settings", "r"), handlers.GetCloudifyOrderWatch)
 			tenant.PUT("/cloudify-orders", middleware.RequirePermission("settings", "w"), handlers.SaveCloudifyOrderWatch)
+			tenant.POST("/cloudify-orders/vietqr-preview", middleware.RequirePermission("settings", "w"), handlers.PreviewCloudifyVietQR)
 			tenant.POST("/cloudify-orders/webhook-secret", middleware.RequireRole("owner"), handlers.RotateCloudifyOrderWebhookSecret)
 			tenant.POST("/cloudify-orders/poll", middleware.RequirePermission("settings", "w"), handlers.PollCloudifyOrdersNow)
 			tenant.POST("/settings/erp/test", middleware.RequireRole("owner"), handlers.TestERPConnection)
