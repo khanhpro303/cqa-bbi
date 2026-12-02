@@ -19,8 +19,12 @@ const payload = () => ({
   status: { seeded_at: '2026-11-18T06:00:00Z', last_poll_at: '2026-11-18T06:10:00Z', last_ok_at: '2026-11-18T06:10:00Z', last_error: '', last_count: 12 },
   webhook: { has_secret: false, path: '/api/v1/webhooks/cloudify/tenant' },
   events: [
-    { ID: 'e1', Kind: 'status_changed', OrderCode: 'ĐH1', CustomerCode: 'KH1', PrevStatus: '1', Status: '4', DeliveryStatus: 'skipped', DeliveryNote: 'notify_off', CreatedAt: '2026-11-18T06:10:00Z' },
+    { ID: 'e1', Kind: 'status_changed', OrderCode: 'ĐH1', CustomerCode: 'KH1', PrevStatus: '1', Status: '5', DeliveryStatus: 'skipped', DeliveryNote: 'notify_off', CreatedAt: '2026-11-18T06:10:00Z' },
     { ID: 'e2', Kind: 'created', OrderCode: 'ĐH2', CustomerCode: 'KH2', PrevStatus: '', Status: '1', DeliveryStatus: 'sent', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
+    { ID: 'e3', Kind: 'status_changed', OrderCode: 'ĐH3', CustomerCode: 'KH3', PrevStatus: '1', Status: '2', DeliveryStatus: 'sent', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
+    { ID: 'e4', Kind: 'status_changed', OrderCode: 'ĐH4', CustomerCode: 'KH4', PrevStatus: '0', Status: '4', DeliveryStatus: 'pending', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
+    { ID: 'e5', Kind: 'status_changed', OrderCode: 'ĐH5', CustomerCode: 'KH5', PrevStatus: '1', Status: '3', DeliveryStatus: 'failed', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
+    { ID: 'e6', Kind: 'updated', OrderCode: 'ĐH6', CustomerCode: 'KH6', PrevStatus: '1', Status: '1', DeliveryStatus: 'skipped', DeliveryNote: 'kind_off', CreatedAt: '2026-11-18T06:10:00Z' },
   ],
 })
 let snapshot: ReturnType<typeof payload>
@@ -125,6 +129,12 @@ describe('Cloudify order watch card', () => {
     expect(wrapper.get('[data-testid="watch-status"]').text()).toContain('12 đơn')
     const events = wrapper.get('[data-testid="watch-events"]').text()
     expect(events).toContain('Đang thực hiện → Đang giao')
+    expect(events).toContain('Đang thực hiện → Hoàn thành')
+    expect(events).toContain('Chưa thực hiện → Chờ giao')
+    expect(events).toContain('Đang thực hiện → Hủy bỏ')
+    expect(events).toContain('Đơn được sửa')
+    const changeChips = wrapper.findAll('[data-testid="watch-events"] tbody tr td:nth-child(4) v-chip-stub')
+    expect(changeChips.map(chip => chip.attributes('color'))).toEqual(['teal', 'info', 'success', 'indigo', 'error', 'purple'])
     expect(events).toContain('Tắt thông báo')
     expect(wrapper.get('[data-delivery-status="skipped"]').attributes('aria-label')).toContain('Chưa bật nhắn khách')
     expect(events).toContain('Đã gửi')

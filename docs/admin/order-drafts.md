@@ -68,7 +68,8 @@ Sau khi deploy, mở node MCP Tools trong các flow Langflow v2 và làm mới d
 | 1 | Đang thực hiện |
 | 2 | Hoàn thành |
 | 3 | Huỷ bỏ |
-| 4 | Đang giao |
+| 4 | Chờ giao |
+| 5 | Đang giao |
 
 Khách chỉ sửa hoặc huỷ được đơn ở trạng thái 0 hoặc 1. Nhân viên sửa được mọi đơn chưa huỷ.
 

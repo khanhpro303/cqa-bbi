@@ -29,7 +29,7 @@ func TestTrackedOrderDetailsMatchesOrderAndCustomer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Status != "4" || got.StatusName != "Đang giao" || got.Total != 2900000 || got.Discount != 10000 || got.Note != "Giao buổi sáng" || len(got.Lines) != 1 {
+	if got.Status != "5" || got.StatusName != "Đang giao" || got.Total != 2900000 || got.Discount != 10000 || got.Note != "Giao buổi sáng" || len(got.Lines) != 1 {
 		t.Fatalf("unexpected details %#v", got)
 	}
 	wantLine := TrackedOrderLine{SKU: "AQ12-7.5", Name: "Bình ắc quy 12V-7.5Ah", Unit: "Bình", Quantity: 6, UnitPrice: 485000, Total: 2910000}

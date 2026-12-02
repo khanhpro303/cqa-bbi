@@ -53,7 +53,7 @@ Nội dung chuyển khoản là mã khách hàng Cloudify. Ví dụ, khách hàn
 
 Biến môi trường `CQA_CLOUDIFY_ORDER_WATCH_ENABLED` (mặc định `true`) bật hoặc tắt vòng quét cho cả máy chủ.
 
-Mã trạng thái gồm `0` Chưa thực hiện, `1` Đang thực hiện, `2` Hoàn thành, `3` Hủy bỏ và `4` Đang giao.
+Mã trạng thái gồm `0` Chưa thực hiện, `1` Đang thực hiện, `2` Hoàn thành, `3` Hủy bỏ, `4` Chờ giao và `5` Đang giao.
 
 ## Phiếu xác nhận qua Zalo cá nhân
 

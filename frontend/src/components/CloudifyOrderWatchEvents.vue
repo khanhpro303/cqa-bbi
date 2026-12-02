@@ -69,7 +69,24 @@ import { computed } from 'vue'
 
 const props = defineProps<{ events: CloudifyWatchEvent[] }>()
 
-const statusNames: Record<string, string> = { '0': 'Chưa thực hiện', '1': 'Đang thực hiện', '2': 'Hoàn thành', '3': 'Hủy bỏ', '4': 'Đang giao' }
+const statusMeta: Record<string, { label: string; color: string }> = {
+  '0': { label: 'Chưa thực hiện', color: 'blue-grey' },
+  '1': { label: 'Đang thực hiện', color: 'warning' },
+  '2': { label: 'Hoàn thành', color: 'success' },
+  '3': { label: 'Hủy bỏ', color: 'error' },
+  '4': { label: 'Chờ giao', color: 'indigo' },
+  '5': { label: 'Đang giao', color: 'teal' },
+}
+
+function resolveStatus(value: string): { label: string; color: string } {
+  const trimmed = value.trim()
+  if (statusMeta[trimmed]) return statusMeta[trimmed]
+  const lowered = trimmed.toLowerCase()
+  for (const meta of Object.values(statusMeta)) {
+    if (meta.label.toLowerCase() === lowered) return meta
+  }
+  return { label: trimmed, color: 'blue-grey' }
+}
 const skipReasons: Record<string, { label: string; detail: string }> = {
   notify_off: { label: 'Tắt thông báo', detail: 'Chưa bật nhắn khách' },
   kind_off: { label: 'Loại không báo', detail: 'Loại sự kiện này chưa được bật thông báo' },
@@ -102,12 +119,12 @@ const rows = computed(() => props.events.map(event => {
 function eventChange(event: CloudifyWatchEvent) {
   if (event.Kind === 'created') return { label: 'Đơn mới', color: 'info' }
   if (event.Kind === 'status_changed') {
-    const previous = statusNames[event.PrevStatus] || event.PrevStatus
-    const current = statusNames[event.Status] || event.Status
-    if (previous && current) return { label: `${previous} → ${current}`, current, color: 'secondary' }
-    return { label: current || 'Đổi trạng thái', color: 'secondary' }
+    const previous = resolveStatus(event.PrevStatus).label
+    const current = resolveStatus(event.Status)
+    if (previous && current.label) return { label: `${previous} → ${current.label}`, current: current.label, color: current.color }
+    return { label: current.label || 'Đổi trạng thái', color: current.color }
   }
-  return { label: 'Đơn được sửa', color: 'secondary' }
+  return { label: 'Đơn được sửa', color: 'purple' }
 }
 
 function deliveryBadge(event: CloudifyWatchEvent) {

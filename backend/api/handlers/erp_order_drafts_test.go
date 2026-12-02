@@ -239,7 +239,7 @@ func TestUpdateDraftMergesIntoFullLineList(t *testing.T) {
 		t.Error("removing the last line must be refused")
 	}
 
-	for status, allowed := range map[string]bool{"0": true, "1": true, "2": false, "3": false, "4": false} {
+	for status, allowed := range map[string]bool{"0": true, "1": true, "2": false, "3": false, "4": false, "5": false} {
 		_, err := buildOrderDraft(context.Background(), permissions, tool, orderDraftArgs{OrderCode: "CQA-TEST", Note: "giao sáng"}, orderDeps(t, status))
 		if (err == nil) != allowed {
 			t.Errorf("customer edit of a status %s order: err=%v, allowed=%v", status, err, allowed)

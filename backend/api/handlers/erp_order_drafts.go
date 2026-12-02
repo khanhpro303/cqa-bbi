@@ -75,7 +75,7 @@ var erpMCPOrderTools = []erpMCPTool{
 				"order_code": map[string]any{"type": "string", "description": "Mã đơn, ví dụ ĐH000016."},
 				"items":      orderDraftItemsSchema,
 				"note":       map[string]any{"type": "string", "description": "Ghi chú mới (thay ghi chú cũ)."},
-				"status":     map[string]any{"type": "string", "enum": []string{"0", "1", "2", "4"}, "description": "Chỉ nhân viên: 0 Chưa thực hiện, 1 Đang thực hiện, 2 Hoàn thành, 4 Đang giao. Huỷ đơn thì dùng draft_order_cancel."},
+				"status":     map[string]any{"type": "string", "enum": []string{"0", "1", "2", "4", "5"}, "description": "Chỉ nhân viên: 0 Chưa thực hiện, 1 Đang thực hiện, 2 Hoàn thành, 4 Chờ giao, 5 Đang giao. Huỷ đơn thì dùng draft_order_cancel."},
 			},
 			"required":             []string{"order_code"},
 			"additionalProperties": false,
@@ -607,7 +607,7 @@ func buildUpdateDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 		return nil, refuse("Chỉ nhân viên mới đổi được trạng thái đơn.")
 	}
 	switch args.Status {
-	case "", orderactions.OrderStatusNotStarted, orderactions.OrderStatusInProgress, orderactions.OrderStatusCompleted, orderactions.OrderStatusDelivering:
+	case "", orderactions.OrderStatusNotStarted, orderactions.OrderStatusInProgress, orderactions.OrderStatusCompleted, orderactions.OrderStatusWaitingDelivery, orderactions.OrderStatusDelivering:
 	default:
 		return nil, refuse("Trạng thái %s không hợp lệ.", args.Status)
 	}

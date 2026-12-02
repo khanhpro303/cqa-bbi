@@ -160,7 +160,7 @@ func TestDeliverPending(t *testing.T) {
 	tenant := "tenant-1"
 	mk := func(kind, code, customer string, created time.Time) {
 		database.Create(&models.CloudifyOrderEvent{ID: pkg.NewUUID(), TenantID: tenant, DedupKey: pkg.NewUUID(), Kind: kind, Source: SourcePoll,
-			OrderCode: code, CustomerCode: customer, CustomerERPLabel: customer, Status: "4", PrevStatus: "1", DeliveryStatus: DeliveryPending, CreatedAt: created})
+			OrderCode: code, CustomerCode: customer, CustomerERPLabel: customer, Status: "5", PrevStatus: "1", DeliveryStatus: DeliveryPending, CreatedAt: created})
 	}
 	mk(KindStatusChanged, "ĐH1", "KH1", now)
 	mk(KindUpdated, "ĐH2", "KH1", now)                   // kind off by default

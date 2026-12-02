@@ -36,8 +36,16 @@
     />
 
     <div v-if="profiles.length" class="d-flex flex-column ga-2">
-      <v-sheet v-for="profile in profiles" :key="profile.id" border rounded data-testid="vietqr-profile">
-        <div class="d-flex align-center ga-1 pa-2">
+      <v-sheet
+        v-for="profile in profiles"
+        :key="profile.id"
+        border
+        rounded="lg"
+        class="profile-card"
+        :class="{ 'profile-card--active': activeId === profile.id }"
+        data-testid="vietqr-profile"
+      >
+        <div class="profile-header">
           <button
             type="button"
             class="d-flex align-center ga-2 text-left flex-grow-1 profile-toggle"
@@ -45,7 +53,11 @@
             :aria-controls="'cloudify-vietqr-' + profile.id"
             @click="activeId = activeId === profile.id ? '' : profile.id"
           >
-            <v-icon size="18">{{ activeId === profile.id ? 'mdi-chevron-down' : 'mdi-chevron-right' }}</v-icon>
+            <span class="profile-chevron-wrap" aria-hidden="true">
+              <v-icon size="18" class="profile-chevron" :class="{ 'profile-chevron--open': activeId === profile.id }">
+                mdi-chevron-right
+              </v-icon>
+            </span>
             <span class="profile-summary">
               <span class="d-block text-body-2 font-weight-medium text-truncate" :title="profile.name">{{ profile.name.trim() || 'Mã VietQR mới' }}</span>
               <span v-if="profile.description && activeId !== profile.id" class="d-block text-caption text-medium-emphasis text-truncate" :title="profile.description">
@@ -72,7 +84,7 @@
           </v-btn>
         </div>
 
-        <div v-show="activeId === profile.id" :id="'cloudify-vietqr-' + profile.id" class="pa-3 border-t">
+        <div v-show="activeId === profile.id" :id="'cloudify-vietqr-' + profile.id" class="pa-3 border-t profile-body">
           <fieldset :disabled="disabled" class="profile-fields">
             <legend class="d-sr-only">Thông tin mã VietQR</legend>
             <v-text-field
@@ -287,9 +299,89 @@ onBeforeUnmount(resetPreviewResult)
 </script>
 
 <style scoped>
-.profile-toggle,
+.profile-card {
+  overflow: hidden;
+  background-color: rgb(var(--v-theme-surface));
+  border-color: rgba(var(--v-border-color), var(--v-border-opacity));
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.profile-card--active {
+  border-color: rgba(var(--v-theme-primary), 0.35);
+}
+
+.profile-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  transition: background-color 0.2s ease;
+}
+
+.profile-card--active .profile-header {
+  background-color: rgba(var(--v-theme-primary), 0.04);
+}
+
+.profile-toggle {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 0;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 8px;
+  color: rgb(var(--v-theme-on-surface));
+  font: inherit;
+  cursor: pointer;
+  min-width: 0;
+  transition: background-color 0.18s ease;
+}
+
+.profile-toggle:hover {
+  background-color: rgba(var(--v-theme-on-surface), 0.04);
+}
+
+.profile-toggle:focus-visible {
+  outline: 2px solid rgba(var(--v-theme-primary), 0.55);
+  outline-offset: 1px;
+}
+
+.profile-chevron-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  color: rgba(var(--v-theme-on-surface), 0.65);
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.profile-toggle:hover .profile-chevron-wrap {
+  background-color: rgba(var(--v-theme-on-surface), 0.06);
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.profile-card--active .profile-chevron-wrap {
+  background-color: rgba(var(--v-theme-primary), 0.12);
+  color: rgb(var(--v-theme-primary));
+}
+
+.profile-chevron {
+  transition: transform 0.2s ease;
+}
+
+.profile-chevron--open {
+  transform: rotate(90deg);
+}
+
 .profile-summary {
   min-width: 0;
+}
+
+.profile-body {
+  background-color: rgba(var(--v-theme-on-surface), 0.015);
 }
 
 .profile-fields {

@@ -46,14 +46,15 @@ const (
 	StatusSuperseded = "superseded"
 )
 
-// Cloudify TRANG_THAI codes, confirmed by the user on 2026-11-18 (see
-// cloudifyorders.StatusName).
+// Cloudify TRANG_THAI codes (see cloudifyorders.StatusName and
+// api/handlers/erp_orders.go orderStatusName).
 const (
-	OrderStatusNotStarted = "0"
-	OrderStatusInProgress = "1"
-	OrderStatusCompleted  = "2"
-	OrderStatusCancelled  = "3"
-	OrderStatusDelivering = "4"
+	OrderStatusNotStarted      = "0"
+	OrderStatusInProgress      = "1"
+	OrderStatusCompleted       = "2"
+	OrderStatusCancelled       = "3"
+	OrderStatusWaitingDelivery = "4"
+	OrderStatusDelivering      = "5"
 )
 
 // DraftTTL is how long a draft waits for the customer's confirmation.
