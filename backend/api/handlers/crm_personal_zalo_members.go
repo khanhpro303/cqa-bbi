@@ -23,10 +23,12 @@ const (
 )
 
 type personalZaloCRMMemberGroup struct {
-	ID                string
-	ZaloGroupID       string
-	ChannelID         string
-	AccountExternalID string
+	ID                           string
+	ZaloGroupID                  string
+	ChannelID                    string
+	AccountExternalID            string
+	ChannelMetadata              string
+	PersonalZaloAutoReplyEnabled bool
 }
 
 type personalZaloCRMMemberSummary struct {
@@ -107,6 +109,7 @@ func GetPersonalZaloCRMMembers(cfg *config.Config) gin.HandlerFunc {
 		snapshot := loadPersonalZaloCRMMemberSnapshots(ctx, cfg.PersonalZaloGatewayBaseURL, tenantID, groups, true)[group.ID]
 		detail, err := classifyPersonalZaloCRMMembers(db.DB.WithContext(ctx), models.Channel{
 			ID: group.ChannelID, TenantID: tenantID, ExternalID: group.AccountExternalID,
+			Metadata: group.ChannelMetadata, PersonalZaloAutoReplyEnabled: group.PersonalZaloAutoReplyEnabled,
 		}, snapshot)
 		if err != nil {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_member_identity_unavailable"})
@@ -119,7 +122,8 @@ func GetPersonalZaloCRMMembers(cfg *config.Config) gin.HandlerFunc {
 
 func personalZaloCRMMemberGroups(database *gorm.DB, tenantID string, ids []string) *gorm.DB {
 	return database.Table("crm_groups AS crm_group").
-		Select("crm_group.id, crm_group.zalo_group_id, crm_group.channel_id, channel.external_id AS account_external_id").
+		Select(`crm_group.id, crm_group.zalo_group_id, crm_group.channel_id,
+			channel.external_id AS account_external_id, channel.metadata AS channel_metadata, channel.personal_zalo_auto_reply_enabled`).
 		Joins("JOIN channels AS channel ON channel.id = crm_group.channel_id AND channel.tenant_id = crm_group.tenant_id").
 		Where("crm_group.tenant_id = ? AND crm_group.id IN ? AND crm_group.archived_at IS NULL", tenantID, ids).
 		Where("crm_group.zalo_group_id <> '' AND channel.channel_type = ? AND channel.is_active = ?", "personal_zalo_import", true)
@@ -247,6 +251,10 @@ func classifyPersonalZaloCRMMembers(database *gorm.DB, channel models.Channel, s
 	if err != nil {
 		return detail, err
 	}
+	bot, configErr := decodePersonalZaloInternbotConfig(channel.Metadata)
+	botEnabled := configErr == nil &&
+		((bot.Mode == personalZaloChatbotMode && channel.PersonalZaloAutoReplyEnabled) ||
+			(bot.Mode == personalZaloInternbotMode && bot.Enabled))
 	for i := range detail.Members {
 		member := &detail.Members[i]
 		identity, ok := identities[member.ID]
@@ -255,6 +263,11 @@ func classifyPersonalZaloCRMMembers(database *gorm.DB, channel models.Channel, s
 			if identity.Name != "" {
 				member.Name = identity.Name
 			}
+		}
+		// The gateway already verified the bound Zalo account. Count it in
+		// the CRM display only when the roster actually contains that UID.
+		if botEnabled && member.ID == channel.ExternalID {
+			member.Role = personalZaloStaffIdentity
 		}
 		switch member.Role {
 		case personalZaloStaffIdentity:

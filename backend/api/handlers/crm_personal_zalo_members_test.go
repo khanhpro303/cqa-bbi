@@ -68,11 +68,12 @@ func TestPersonalZaloCRMMemberCountsMySQL(t *testing.T) {
 			if got := r.URL.Query().Get("ids"); got != "9001" {
 				t.Errorf("gateway group IDs = %q", got)
 			}
-			group := map[string]any{"group_id": "9001", "total": 5, "captured_at": now, "status": "ready"}
+			group := map[string]any{"group_id": "9001", "total": 6, "captured_at": now, "status": "ready"}
 			if r.URL.Query().Get("details") == "1" {
 				group["members"] = []map[string]string{
 					{"id": "101", "name": "Zalo 101"}, {"id": "102", "name": "Zalo 102"}, {"id": "103", "name": "Zalo 103"},
 					{"id": "104", "name": "Zalo 104"}, {"id": "105", "name": "Zalo 105"},
+					{"id": "100", "name": "Connected account"},
 				}
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"account_external_id": "100", "groups": []map[string]any{group}})
@@ -103,20 +104,45 @@ func TestPersonalZaloCRMMemberCountsMySQL(t *testing.T) {
 	if err := json.Unmarshal(get("/groups/personal/member-counts?ids="+groupID+","+otherID, http.StatusOK), &response); err != nil {
 		t.Fatal(err)
 	}
-	if len(response.Groups) != 1 || response.Groups[0].GroupID != groupID || response.Groups[0].Total == nil || *response.Groups[0].Total != 5 {
+	if len(response.Groups) != 1 || response.Groups[0].GroupID != groupID || response.Groups[0].Total == nil || *response.Groups[0].Total != 6 {
 		t.Fatalf("summaries = %+v", response.Groups)
 	}
 	get("/groups/"+otherID+"/personal-members", http.StatusNotFound)
-	var detail personalZaloCRMMemberDetail
-	if err := json.Unmarshal(get("/groups/"+groupID+"/personal-members", http.StatusOK), &detail); err != nil {
-		t.Fatal(err)
-	}
-	if detail.Status != "ready" || detail.StaffCount != 2 || detail.CustomerCount != 1 || detail.UnverifiedCount != 2 {
-		t.Fatalf("detail = %+v", detail)
-	}
-	if len(detail.Members) != 5 || detail.Members[0].Name != "Local staff" || detail.Members[1].Role != "staff" ||
-		detail.Members[2].Role != "customer" || detail.Members[3].Role != "unverified" || detail.Members[4].Role != "unverified" {
-		t.Fatalf("members = %+v", detail.Members)
+	for _, settings := range []struct {
+		name, metadata string
+		autoReply      bool
+		botEnabled     bool
+	}{
+		{name: "import only", metadata: "{}"},
+		{name: "active chatbot", metadata: "{}", autoReply: true, botEnabled: true},
+		{name: "active internbot", metadata: `{"chatbot_mode":"internbot","internbot_enabled":true}`, botEnabled: true},
+		{name: "paused internbot", metadata: `{"chatbot_mode":"internbot","internbot_enabled":false}`},
+	} {
+		t.Run(settings.name, func(t *testing.T) {
+			if err := database.Model(&models.Channel{}).Where("tenant_id = ? AND id = ?", tenant, "personal").
+				UpdateColumns(map[string]any{
+					"metadata": settings.metadata, "personal_zalo_auto_reply_enabled": settings.autoReply,
+				}).Error; err != nil {
+				t.Fatal(err)
+			}
+			var detail personalZaloCRMMemberDetail
+			if err := json.Unmarshal(get("/groups/"+groupID+"/personal-members", http.StatusOK), &detail); err != nil {
+				t.Fatal(err)
+			}
+			staffCount, unverifiedCount, ownRole := 2, 3, "unverified"
+			if settings.botEnabled {
+				staffCount, unverifiedCount, ownRole = 3, 2, "staff"
+			}
+			if detail.Status != "ready" || detail.StaffCount != staffCount ||
+				detail.CustomerCount != 1 || detail.UnverifiedCount != unverifiedCount {
+				t.Fatalf("detail = %+v", detail)
+			}
+			if len(detail.Members) != 6 || detail.Members[0].Name != "Local staff" || detail.Members[1].Role != "staff" ||
+				detail.Members[2].Role != "customer" || detail.Members[3].Role != "unverified" || detail.Members[4].Role != "unverified" ||
+				detail.Members[5].Role != ownRole || detail.Members[5].Name != "Connected account" {
+				t.Fatalf("members = %+v", detail.Members)
+			}
+		})
 	}
 }
 
