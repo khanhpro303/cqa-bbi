@@ -107,7 +107,9 @@ func main() {
 	if cfg.CloudifyOrderWatchEnabled {
 		watcherCtx, stopWatcher := context.WithCancel(context.Background())
 		defer stopWatcher()
-		go cloudifyorders.NewWatcher(db.DB, cfg.EncryptionKey).Run(watcherCtx)
+		watcher := cloudifyorders.NewWatcher(db.DB, cfg.EncryptionKey)
+		watcher.InternbotDraftSender = handlers.NewPersonalZaloOrderDraftSender(cfg)
+		go watcher.Run(watcherCtx)
 		log.Println("[cloudify-orders] order watcher enabled")
 	}
 

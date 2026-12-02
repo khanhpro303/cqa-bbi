@@ -115,6 +115,49 @@ async function connectFixture(
   return { account, stateFile, store, listener, login, pool };
 }
 
+test('Internbot sends caption and receipt only to a joined supervisor group and deduplicates after restart', async (t) => {
+  configureTestChatbot(t);
+  const chatSend = t.mock.fn(async () => ({}));
+  const { account, stateFile, store, pool } = await connectFixture(t, {
+    ownId: '10001', groupIds: ['50005'], sendMessage: chatSend,
+  });
+  const input = {
+    tenantId: 'test-tenant', channelId: 'test-channel', accountExternalId: '10001', groupId: '50005',
+    deliveryId: 'a'.repeat(64), filename: 'XNDH-ĐH900001-S084-1.png', caption: 'Bản nháp DH900001',
+    width: 1, height: 1, image: Buffer.from('fake image bytes'), digest: 'b'.repeat(64),
+  };
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, { ...input, groupId: '99999' }), 'group_absent');
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input, () => true), 'unavailable');
+  assert.equal(chatSend.mock.callCount(), 0);
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
+  assert.equal(chatSend.mock.callCount(), 1);
+  assert.deepEqual(chatSend.mock.calls[0]?.arguments, [{
+    msg: input.caption,
+    attachments: [{ data: input.image, filename: input.filename, metadata: { totalSize: input.image.length, width: 1, height: 1 } }],
+  }, '50005', 1]);
+
+  const unknownId = 'c'.repeat(64);
+  assert.equal(await store.reserveOrderDraftDelivery(account.id, unknownId, input.digest, 'previous-process'), 'reserved');
+  const restartedStore = new GatewayStore(stateFile);
+  assert.equal(await restartedStore.reserveOrderDraftDelivery(account.id, input.deliveryId, input.digest, 'new-process'), 'sent');
+  assert.equal(await restartedStore.reserveOrderDraftDelivery(account.id, unknownId, input.digest, 'new-process'), 'unknown');
+});
+
+test('Internbot does not resend an order draft when Zalo delivery is uncertain', async (t) => {
+  configureTestChatbot(t);
+  const chatSend = t.mock.fn(async () => { throw new Error('simulated Zalo timeout'); });
+  const { account, pool } = await connectFixture(t, { ownId: '10001', groupIds: ['50005'], sendMessage: chatSend });
+  const input = {
+    tenantId: 'test-tenant', channelId: 'test-channel', accountExternalId: '10001', groupId: '50005',
+    deliveryId: 'a'.repeat(64), filename: 'XNDH-DH900001-S084-1.png', caption: 'Bản nháp DH900001',
+    width: 1, height: 1, image: Buffer.from('fake image bytes'), digest: 'b'.repeat(64),
+  };
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'unknown');
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'unknown');
+  assert.equal(chatSend.mock.callCount(), 1);
+});
+
 test('incoming and outgoing friend acceptance each push one delta without loading the Zalo roster', async (t) => {
   configureTestChatbot(t);
   const getAllFriends = t.mock.fn(async () => []);

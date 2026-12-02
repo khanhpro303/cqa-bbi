@@ -146,8 +146,12 @@ func checkReceiptDelivery(ctx context.Context, database *gorm.DB, tenantID strin
 	if settings.PaymentAccount != account {
 		return "", errors.New("payment account changed during preparation")
 	}
+	return checkReceiptOrderSnapshot(ctx, database, tenantID, event)
+}
+
+func checkReceiptOrderSnapshot(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent) (string, error) {
 	var current models.CloudifyOrderSnapshot
-	if err := database.Select("order_code", "customer_code", "status", "total").
+	if err := database.WithContext(ctx).Select("order_code", "customer_code", "status", "total").
 		Where("tenant_id = ? AND order_id = ?", tenantID, event.OrderID).Take(&current).Error; err != nil {
 		return "", errors.New("cannot recheck the latest Cloudify order snapshot")
 	}

@@ -68,6 +68,15 @@ export interface GatewayAccountRecord {
   updatedAt: string;
   threads: Record<string, GatewayConversationRecord>;
   chatbotTurns?: Record<string, GatewayChatbotTurnRecord>;
+  orderDraftDeliveries?: Record<string, GatewayOrderDraftDeliveryRecord>;
+}
+
+export interface GatewayOrderDraftDeliveryRecord {
+  digest: string;
+  status: 'sending' | 'sent' | 'unknown';
+  attemptOwner: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type GatewayChatbotTurnStatus = 'captured' | 'pending' | 'processing' | 'collecting' | 'ready' | 'internbot_ready' | 'sending' | 'unknown' | 'failed' | 'expired';

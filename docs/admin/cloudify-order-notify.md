@@ -34,7 +34,7 @@ Vào **AI Engine**, mục **Báo đơn hàng Cloudify cho khách qua Zalo**:
 | Mục | Mặc định | Ghi chú |
 |---|---|---|
 | Theo dõi đơn hàng Cloudify | tắt | Bật để bắt đầu quét. |
-| Nhắn Zalo cho khách | tắt | Tắt thì vẫn ghi nhận thay đổi nhưng không gửi. Nên bật theo dõi trước, xem bảng "Thay đổi gần đây" một thời gian, rồi mới bật nhắn. |
+| Nhắn Zalo cho khách | tắt | Điều khiển gửi phiếu cho khách qua OA và Chatbot Zalo cá nhân. Tắt thì bộ quét vẫn ghi nhận thay đổi. |
 | Chu kỳ quét | 30 giây | 15 đến 3600 giây. |
 | Quét đơn trong | 7 ngày | Đơn tạo trước khoảng này sẽ không được theo dõi đổi trạng thái. |
 | Báo khi | Đơn mới, Đổi trạng thái | |
@@ -48,6 +48,13 @@ Nội dung chuyển khoản là mã khách hàng Cloudify. Ví dụ, khách hàn
 Biến môi trường `CQA_CLOUDIFY_ORDER_WATCH_ENABLED` (mặc định `true`) bật hoặc tắt vòng quét cho cả máy chủ.
 
 Mã trạng thái: `0` Hủy, `1` Đang thực hiện, `2` Hoàn thành, `3` Đang giao.
+
+## Phiếu xác nhận qua Zalo cá nhân
+
+Khi bộ quét phát hiện đơn mới có mã dạng `DH...` hoặc `ĐH...`, Chatbot và Internbot dùng cùng mẫu ảnh xác nhận và cấu hình VietQR.
+
+- **Chatbot** gửi trực tiếp vào nhóm khách đã duyệt, được liên kết đúng mã khách trên đơn trong CRM và do kênh Zalo cá nhân đó phụ trách. Cần bật **Theo dõi đơn hàng Cloudify**, **Nhắn Zalo cho khách**, loại sự kiện **Đơn mới** và trả lời nhóm trên kênh. Nhóm do Zalo OA phụ trách tiếp tục nhận phiếu qua OA.
+- **Internbot** gửi ảnh có chú thích **BẢN NHÁP** vào nhóm giám thị đã chọn. Cần bật **Theo dõi đơn hàng Cloudify** và chế độ **Internbot**. Tài khoản phải có mặt trong nhóm CRM liên kết đúng mã khách, đồng thời nhóm giám thị phải là nhóm nội bộ. Luồng này vẫn chạy khi công tắc **Nhắn Zalo cho khách** tắt.
 
 ## Webhook (tuỳ chọn, độ trễ khoảng 1 giây)
 
