@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -75,18 +78,39 @@ func searchChatMemory(tx *gorm.DB, q string) *gorm.DB {
 func DeleteChatProfile(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	id := c.Param("profileId")
-	var p models.ChatCustomerProfile
-	if err := db.DB.Where("tenant_id = ? AND id = ?", tenantID, id).First(&p).Error; err != nil {
+	err := chatmemory.DeleteProfile(c.Request.Context(), tenantID, id)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
-	if err := db.DB.Delete(&p).Error; err != nil {
+	if err != nil {
+		log.Printf("[chat-memory] delete profile tenant=%s: %v", tenantID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "delete_failed"})
 		return
 	}
-	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "chat_memory.profile_deleted", "chat_customer_profile", p.ID,
-		fmt.Sprintf("%s %s", p.SubjectType, p.SubjectID), "", c.ClientIP())
+	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "chat_memory.profile_deleted", "chat_customer_profile", id, "", "", c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+// DeleteChatSession removes one summary and queues cleanup of its indexed copy.
+func DeleteChatSession(cfg *config.Config) gin.HandlerFunc {
+	vectorConfigured := chatmemory.NewVectorIndex(cfg) != nil
+	return func(c *gin.Context) {
+		tenantID := middleware.GetTenantID(c)
+		auditID, vectorPending, err := chatmemory.DeleteSummarizedSession(c.Request.Context(), tenantID, c.Param("sessionId"), vectorConfigured)
+		switch {
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+		case errors.Is(err, chatmemory.ErrSessionNotSummarized):
+			c.JSON(http.StatusConflict, gin.H{"error": "session_not_summarized"})
+		case err != nil:
+			log.Printf("[chat-memory] delete session tenant=%s: %v", tenantID, err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "delete_failed"})
+		default:
+			db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "chat_memory.session_deleted", "chat_session", auditID, "", "", c.ClientIP())
+			c.JSON(http.StatusOK, gin.H{"ok": true, "vector_cleanup_pending": vectorPending})
+		}
+	}
 }
 
 // ListChatSessions lists chatbot sessions. Query: id (one session),

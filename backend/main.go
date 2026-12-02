@@ -70,10 +70,10 @@ func main() {
 	chatmemory.SetEnabled(cfg.ChatMemory.Enabled)
 	if cfg.ChatMemory.Enabled {
 		zalotoken.SentObserver = chatmemory.RecordOutbound
-		memoryCtx, stopMemory := context.WithCancel(context.Background())
-		defer stopMemory()
-		chatmemory.NewService(cfg).Start(memoryCtx)
 	}
+	memoryCtx, stopMemory := context.WithCancel(context.Background())
+	defer stopMemory()
+	chatmemory.NewService(cfg).Start(memoryCtx)
 
 	// Chatbot knowledge base: finish indexing that a restart interrupted.
 	knowledge.SetEnvDefaults(cfg.ChatMemory.UnstructuredAPIURL, cfg.ChatMemory.UnstructuredAPIKey)

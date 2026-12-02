@@ -530,8 +530,9 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 
 			// Chat memory: customer profiles and summarized chatbot sessions.
 			tenant.GET("/chat-memory/profiles", middleware.RequirePermission("messages", "r"), handlers.ListChatProfiles)
-			tenant.DELETE("/chat-memory/profiles/:profileId", middleware.RequirePermission("messages", "w"), handlers.DeleteChatProfile)
+			tenant.DELETE("/chat-memory/profiles/:profileId", middleware.RequirePermission("messages", "d"), handlers.DeleteChatProfile)
 			tenant.GET("/chat-memory/sessions", middleware.RequirePermission("messages", "r"), handlers.ListChatSessions)
+			tenant.DELETE("/chat-memory/sessions/:sessionId", middleware.RequirePermission("messages", "d"), handlers.DeleteChatSession(cfg))
 			tenant.GET("/chat-memory/sessions/:sessionId/messages", middleware.RequirePermission("messages", "r"), handlers.GetChatSessionMessages)
 			tenant.POST("/chat-memory/sessions/:sessionId/resummarize", middleware.RequirePermission("messages", "w"), handlers.ResummarizeChatSession)
 			// Complaint cases (Insights khách → Khiếu nại).

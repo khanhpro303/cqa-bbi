@@ -16,7 +16,7 @@ export interface TenantPermissions {
   permissions: Record<string, string> // { channels: "rw", messages: "r", jobs: "", settings: "" }
 }
 
-export function hasTenantPermission(tenant: TenantPermissions, resource: string, action: 'r' | 'w'): boolean {
+export function hasTenantPermission(tenant: TenantPermissions, resource: string, action: 'r' | 'w' | 'd'): boolean {
   return tenant.role === 'owner' || tenant.role === 'admin' || (tenant.permissions[resource] || '').includes(action)
 }
 

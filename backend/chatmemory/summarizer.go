@@ -108,6 +108,20 @@ func (s *Service) Index() VectorIndex { return s.index }
 
 // Start runs the background loops until ctx is cancelled.
 func (s *Service) Start(ctx context.Context) {
+	if s.index != nil {
+		go func() {
+			ticker := time.NewTicker(5 * time.Minute)
+			defer ticker.Stop()
+			for ctx.Err() == nil {
+				s.deletePendingVectors(ctx)
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		}()
+	}
 	if !s.cfg.ChatMemory.Enabled {
 		log.Printf("[chat-memory] disabled (CHAT_MEMORY_ENABLED=false)")
 		return
@@ -263,6 +277,10 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 		return nil
 	}
 
+	revision, err := profileRevision(db.DB.WithContext(ctx), sess.TenantID)
+	if err != nil {
+		return fail(err)
+	}
 	var profile models.ChatCustomerProfile
 	profileQuery := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ?",
 		sess.TenantID, sess.ChannelID, sess.SubjectType, sess.SubjectID)
@@ -291,28 +309,73 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 	}
 	logUsage(sess, provider, model, resp)
 
-	now := time.Now()
+	now := time.Now().Truncate(time.Millisecond)
 	intents, _ := json.Marshal(nonNil(result.Intents))
 	products, _ := json.Marshal(nonNil(result.Products))
 	issues, _ := json.Marshal(nonNilIssues(result.Issues))
-	if err := db.DB.Model(&models.ChatSession{}).Where("id = ?", sess.ID).Updates(map[string]interface{}{
-		"status": "summarized", "summarized_at": now, "summary": result.Summary,
-		"outcome": truncate(result.Outcome, 30), "sentiment": truncate(result.Sentiment, 20),
-		"intents": string(intents), "products": string(products), "issues": string(issues),
-		"summary_model": model, "summary_error": "", "updated_at": now,
-	}).Error; err != nil {
+	published := false
+	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		currentRevision, err := lockProfileRevision(tx, sess.TenantID)
+		if err != nil {
+			return err
+		}
+		current := tx.Model(&models.ChatSession{}).
+			Where("tenant_id = ? AND id = ? AND status = ? AND attempts = ?", sess.TenantID, sess.ID, sess.Status, sess.Attempts)
+		if currentRevision != revision {
+			// The model saw an old profile. Release this claim for a retry
+			// against current memory, without charging a failed attempt.
+			return current.Updates(map[string]interface{}{
+				"status": "open", "attempts": gorm.Expr("GREATEST(attempts - 1, 0)"),
+				"updated_at": now,
+			}).Error
+		}
+		res := current.Updates(map[string]interface{}{
+			"status": "summarized", "summarized_at": now, "summary": result.Summary,
+			"outcome": truncate(result.Outcome, 30), "sentiment": truncate(result.Sentiment, 20),
+			"intents": string(intents), "products": string(products), "issues": string(issues),
+			"summary_model": model, "summary_error": "", "updated_at": now,
+		})
+		if res.Error != nil || res.RowsAffected == 0 {
+			return res.Error
+		}
+		published = true
+		return upsertProfile(tx, sess, profile, hasProfile, result, model)
+	})
+	if err != nil || !published {
 		return err
 	}
 
-	if err := upsertProfile(ctx, sess, profile, hasProfile, result, model); err != nil {
-		log.Printf("[chat-memory] profile update for session %s: %v", sess.ID, err)
-	}
-
-	handled := s.recordCases(ctx, sess, msgs, result)
+	handled := s.recordPublishedCases(ctx, sess, now, msgs, result)
 	if sess.AlertedAt == nil {
 		s.alertIssues(ctx, sess, result, handled)
 	}
 	return nil
+}
+
+// Case recording can copy the published summary. Hold the session lock
+// until it completes, so deletion can remove any copy it leaves behind.
+func (s *Service) recordPublishedCases(ctx context.Context, sess models.ChatSession, summarizedAt time.Time, msgs []models.Message, result SummaryResult) map[int]bool {
+	if IsPersonal(sess) || len(result.Issues) == 0 {
+		return nil
+	}
+	var handled map[int]bool
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var current models.ChatSession
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+			First(&current, "tenant_id = ? AND id = ? AND status = 'summarized' AND summarized_at = ?", sess.TenantID, sess.ID, summarizedAt).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		handled = s.recordCases(ctx, sess, msgs, result)
+		return nil
+	})
+	if err != nil {
+		log.Printf("[chat-memory] record cases for published session %s: %v", sess.ID, err)
+	}
+	return handled
 }
 
 // recordCases sends the session's issues that need staff follow-up to the
@@ -593,7 +656,7 @@ func ParseSummaryResult(content string) (SummaryResult, error) {
 	return r, nil
 }
 
-func upsertProfile(ctx context.Context, sess models.ChatSession, existing models.ChatCustomerProfile, hasProfile bool, r SummaryResult, model string) error {
+func upsertProfile(tx *gorm.DB, sess models.ChatSession, existing models.ChatCustomerProfile, hasProfile bool, r SummaryResult, model string) error {
 	profileJSON := existing.Profile
 	if r.Profile != nil && len(*r.Profile) > 0 && string(*r.Profile) != "null" {
 		profileJSON = string(*r.Profile)
@@ -631,7 +694,7 @@ func upsertProfile(ctx context.Context, sess models.ChatSession, existing models
 	if hasProfile && !IsPersonal(sess) && existing.CustomerCode != "" && row.CustomerCode == "" {
 		row.CustomerCode = existing.CustomerCode
 	}
-	return db.DB.WithContext(ctx).Clauses(clause.OnConflict{
+	return tx.Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "tenant_id"}, {Name: "channel_id"}, {Name: "subject_type"}, {Name: "subject_id"}},
 		DoUpdates: append(clause.Assignments(map[string]interface{}{
 			"profile": profileJSON, "card": card, "customer_name": row.CustomerName, "customer_code": row.CustomerCode,
@@ -720,6 +783,9 @@ func (s *Service) indexPending(ctx context.Context) {
 		return
 	}
 	for _, sess := range pending {
+		if sess.SummarizedAt == nil {
+			continue
+		}
 		text := SummaryIndexText(sess)
 		vec, err := s.embed(ctx, sess.TenantID, text)
 		if err != nil {
@@ -730,14 +796,30 @@ func (s *Service) indexPending(ctx context.Context) {
 			"tenant_id": sess.TenantID, "channel_id": sess.ChannelID, "subject_type": sess.SubjectType,
 			"subject_id": sess.SubjectID, "session_id": sess.ID, "summarized_at": sess.SummarizedAt.UTC().Format(time.RFC3339),
 		}}
-		if err := s.index.Upsert(ctx, []VectorDoc{doc}); err != nil {
+		err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			var current models.ChatSession
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+				First(&current, "tenant_id = ? AND id = ? AND status = 'summarized' AND indexed_at IS NULL AND summarized_at = ?",
+					sess.TenantID, sess.ID, sess.SummarizedAt).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			// Keep the row locked until the remote write returns. Deletion
+			// either stops this upsert or queues a delete after it.
+			if err := s.index.Upsert(ctx, []VectorDoc{doc}); err != nil {
+				return err
+			}
+			return tx.Model(&current).Updates(map[string]interface{}{
+				"vector_id": sess.ID, "indexed_at": time.Now(), "vector_deleted_at": nil,
+			}).Error
+		})
+		if err != nil {
 			log.Printf("[chat-memory] index session %s in %s: %v", sess.ID, s.index.Name(), err)
 			return
 		}
-		now := time.Now()
-		db.DB.Model(&models.ChatSession{}).Where("id = ?", sess.ID).Updates(map[string]interface{}{
-			"vector_id": sess.ID, "indexed_at": now, "vector_deleted_at": nil,
-		})
 	}
 }
 

@@ -198,7 +198,7 @@ import {
   issueTypeLabelKey, mergeCaseImages, parseCaseImages, severityColor, streamName,
 } from './labels'
 
-const props = defineProps<{ modelValue: boolean; tenantId: string; caseId: string }>()
+const props = defineProps<{ modelValue: boolean; tenantId: string; caseId: string; deletedSessionId?: string }>()
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
   (e: 'saved', c: CustomerCase): void
@@ -306,19 +306,28 @@ async function loadCaseImage(image: { image_id?: string }) {
   }
 }
 
-async function load() {
+async function load(refreshSessionEvidence = false) {
   if (!props.caseId) return
   clearCaseImage()
   const seq = ++loadSeq
+  const openedCase = refreshSessionEvidence ? item.value : null
   item.value = null
   events.value = []
   streams.value = []
   alerts.value = []
   alertsUnavailable.value = false
   try {
-    const { data } = await api.get(`/tenants/${props.tenantId}/customer-cases/${props.caseId}`)
+    const { data } = await api.get<{ case: CustomerCase; events: CaseEvent[]; streams: CaseStream[]; alerts: CaseAlert[]; alerts_unavailable?: boolean }>(
+      `/tenants/${props.tenantId}/customer-cases/${props.caseId}`,
+    )
     if (seq !== loadSeq) return
-    fill(data.case)
+    if (openedCase?.id === data.case.id) {
+      // Refresh the linked evidence while keeping the staff draft and its edit baseline.
+      const { detail, evidence, opened_session_id } = data.case
+      item.value = { ...openedCase, detail, evidence, opened_session_id }
+    } else {
+      fill(data.case)
+    }
     events.value = data.events || []
     streams.value = Array.isArray(data.streams) ? data.streams : []
     alerts.value = Array.isArray(data.alerts) ? data.alerts : []
@@ -403,6 +412,11 @@ watch(() => [props.modelValue, props.caseId], ([open]) => {
   clearCaseImage()
   if (open) load()
 }, { immediate: true })
+watch(() => props.deletedSessionId, id => {
+  if (props.modelValue && id && (item.value?.opened_session_id === id || events.value.some(event => event.session_id === id))) {
+    void load(true)
+  }
+})
 
 onBeforeUnmount(clearCaseImage)
 

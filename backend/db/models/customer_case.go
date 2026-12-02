@@ -13,7 +13,7 @@ import "time"
 // problem was recorded and passed on.
 type CustomerCase struct {
 	ID        string `gorm:"type:char(36);primaryKey" json:"id"`
-	TenantID  string `gorm:"type:char(36);not null;index:idx_ccase_tenant_status,priority:1;index:idx_ccase_tenant_subject,priority:1;index:idx_ccase_tenant_code,priority:1" json:"tenant_id"`
+	TenantID  string `gorm:"type:char(36);not null;index:idx_ccase_tenant_status,priority:1;index:idx_ccase_tenant_subject,priority:1;index:idx_ccase_tenant_code,priority:1;index:idx_ccase_tenant_opened_sess,priority:1" json:"tenant_id"`
 	ChannelID string `gorm:"type:char(36);not null;default:''" json:"channel_id"`
 	// SubjectType/SubjectID are the chat the case came from, as in
 	// chat_sessions: "user" + Zalo user id, or "group" + Zalo group id.
@@ -47,7 +47,7 @@ type CustomerCase struct {
 	Status string `gorm:"type:varchar(20);not null;default:'open';index:idx_ccase_tenant_status,priority:2" json:"status"`
 	// Source: bot | summary | staff (who opened it).
 	Source          string `gorm:"type:varchar(20);not null;default:'bot'" json:"source"`
-	OpenedSessionID string `gorm:"type:varchar(100);not null;default:''" json:"opened_session_id"`
+	OpenedSessionID string `gorm:"type:varchar(100);not null;default:'';index:idx_ccase_tenant_opened_sess,priority:2" json:"opened_session_id"`
 	AssigneeID      string `gorm:"type:char(36);not null;default:''" json:"assignee_id"`
 	AssigneeName    string `gorm:"type:varchar(255);not null;default:''" json:"assignee_name"`
 	// CustomerUpdate is what staff allow the bot to tell the customer about
@@ -77,7 +77,7 @@ type CaseImage struct {
 // asking again, a status change, a staff note.
 type CustomerCaseEvent struct {
 	ID       string `gorm:"type:char(36);primaryKey" json:"id"`
-	TenantID string `gorm:"type:char(36);not null" json:"tenant_id"`
+	TenantID string `gorm:"type:char(36);not null;index:idx_ccevent_tenant_sess,priority:1" json:"tenant_id"`
 	CaseID   string `gorm:"type:char(36);not null;index:idx_ccevent_case_time,priority:1" json:"case_id"`
 	// Kind: opened | followup | reopened | linked | status | update | note |
 	// assign | edit.
@@ -85,7 +85,7 @@ type CustomerCaseEvent struct {
 	// Actor: bot | summary | staff.
 	Actor     string `gorm:"type:varchar(20);not null" json:"actor"`
 	ActorName string `gorm:"type:varchar(255);not null;default:''" json:"actor_name"`
-	SessionID string `gorm:"type:varchar(100);not null;default:''" json:"session_id"`
+	SessionID string `gorm:"type:varchar(100);not null;default:'';index:idx_ccevent_tenant_sess,priority:2" json:"session_id"`
 	// ZaloUserID: who reported it (bot and summary events).
 	ZaloUserID string `gorm:"type:varchar(100);not null;default:''" json:"zalo_user_id"`
 	// TurnID: the chat turn that made this report (bot events).

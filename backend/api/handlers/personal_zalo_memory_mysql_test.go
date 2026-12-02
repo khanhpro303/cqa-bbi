@@ -20,7 +20,7 @@ import (
 func TestPersonalZaloChatMemoryMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.ChatSession{},
-		&models.ChatCustomerProfile{}, &models.Conversation{}, &models.AppSetting{}); err != nil {
+		&models.ChatCustomerProfile{}, &models.ChatSessionDeletion{}, &models.Conversation{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}
 	chatmemory.SetEnabled(true)

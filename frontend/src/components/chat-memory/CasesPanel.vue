@@ -109,6 +109,7 @@
       v-model="dialog"
       :tenant-id="tenantId"
       :case-id="selectedId"
+      :deleted-session-id="deletedSessionId"
       @saved="load()"
       @open-session="id => emit('open-session', id)"
       @open-conversation="c => emit('open-conversation', c)"
@@ -131,6 +132,7 @@ const props = defineProps<{
   subjectType?: string
   subjectId?: string
   customerCode?: string
+  deletedSessionId?: string
 }>()
 const emit = defineEmits<{
   (e: 'open-session', id: string): void
@@ -259,6 +261,7 @@ function formatDateTime(v?: string | null) {
 }
 
 watch(() => [props.subjectId, props.customerCode], () => load(1))
+watch(() => props.deletedSessionId, id => { if (id) void load() })
 onMounted(() => load(1))
 
 defineExpose({ load, cases, status, channel, channelOptions, stream, streamOptions, selectChannel })
