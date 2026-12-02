@@ -130,8 +130,7 @@
             <span v-if="customerCodes(selectedProfile).length"> · {{ customerCodes(selectedProfile).join(', ') }}</span>
             · {{ $t('cm_sessions_count') }}: {{ selectedProfile.sessions_count }}
           </div>
-          <div class="text-subtitle-2 mb-1">{{ $t('cm_card') }}</div>
-          <v-sheet class="pa-3 mb-4 rounded" color="surface-variant" style="white-space: pre-wrap">{{ selectedProfile.card || '—' }}</v-sheet>
+          <CustomerMemoryCard :card="selectedProfile.card" class="mb-5" />
           <div class="text-subtitle-2 mb-1">{{ $t('cm_profile') }}</div>
           <v-table density="compact" class="mb-4">
             <tbody>
@@ -322,6 +321,7 @@ import SessionTable from '../components/chat-memory/SessionTable.vue'
 import ChannelBadge from '../components/chat-memory/ChannelBadge.vue'
 import CasesPanel from '../components/chat-memory/CasesPanel.vue'
 import EvidenceTranscript from '../components/EvidenceTranscript.vue'
+import CustomerMemoryCard from '../components/chat-memory/CustomerMemoryCard.vue'
 import RecommendationInsightsPanel from '../components/chat-memory/RecommendationInsightsPanel.vue'
 import type { EvidenceMessage } from '../utils/evidence-transcript'
 import {

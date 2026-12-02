@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import RecommendationInsightsPanel from '../components/chat-memory/RecommendationInsightsPanel.vue'
+import { orderItemCount, orderTotalAmount, orderTotalQuantity, safeProductImageUrl } from '../utils/recommend-job'
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -241,7 +242,18 @@ const sampleDetailResponse = {
     first_order: '2026-01-05',
     last_order: '2026-11-12',
     top_lines: [{ line: 'Quần LS2 Vento Lady', quantity: 10, orders: 5, last_order: '2026-11-06', amount: 22000000, still_sold: true }],
-    recent_orders: [{ date: '2026-11-12', order_refs: ['SO-1001'], items: [{ sku: 'SKU-1', name: 'Quần LS2 Vento Lady - M', quantity: 2 }] }],
+    recent_orders: [
+      {
+        date: '2026-11-12',
+        order_refs: ['SO-1001'],
+        amount: 4200000,
+        quantity: 5,
+        items: [
+          { sku: 'SKU-1', name: 'Quần LS2 Vento Lady - M', quantity: 2, amount: 2400000, image_url: 'https://cdn.example/sku-1.jpg' },
+          { sku: 'SKU-2', name: 'Găng Tay EGO EMG-1 - L', quantity: 3, amount: 1800000, image_url: '' },
+        ],
+      },
+    ],
   },
 }
 
@@ -361,8 +373,88 @@ describe('RecommendationInsightsPanel', () => {
 
     await dialog.get('[data-testid="detail-tab-history"]').trigger('click')
     await flushPromises()
-    expect(dialog.text()).toContain('SO-1001')
-    expect(dialog.text()).toContain('Quần LS2 Vento Lady - M')
+
+    const topLinesSection = dialog.get('[data-testid="history-top-lines-section"]')
+    const recentOrdersSection = dialog.get('[data-testid="history-recent-orders-section"]')
+    expect(topLinesSection.element.compareDocumentPosition(recentOrdersSection.element) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    const invoiceCard = dialog.get('[data-testid="recent-order-card-2026-11-12"]')
+    expect(invoiceCard.text()).toContain('12/11/2026')
+    expect(invoiceCard.text()).toContain('4.200.000đ')
+    expect(invoiceCard.text()).toContain('2 mặt hàng · SL 5')
+    expect(invoiceCard.text()).not.toContain('Quần LS2 Vento Lady - M')
+    expect(invoiceCard.text()).not.toContain('SO-1001')
+
+    await invoiceCard.trigger('click')
+    await flushPromises()
+
+    const mainCard = wrapper.get('[data-testid="customer-detail-card"]')
+    expect(mainCard.classes()).toContain('main-window-disabled')
+    expect(mainCard.attributes('inert')).toBeDefined()
+
+    const sidePanel = wrapper.get('[data-testid="order-detail-side-panel"]')
+    expect(sidePanel.text()).toContain('12/11/2026')
+    expect(sidePanel.text()).toContain('SO-1001')
+    expect(sidePanel.text()).toContain('Quần LS2 Vento Lady - M')
+    expect(sidePanel.text()).toContain('SKU-1')
+    expect(sidePanel.text()).toContain('Găng Tay EGO EMG-1 - L')
+    expect(sidePanel.text()).toContain('SKU-2')
+    expect(sidePanel.findAll('[data-testid="order-sku-item"]')).toHaveLength(2)
+
+    const realImg = sidePanel.get('[data-testid="sku-real-image"]')
+    expect(realImg.attributes('src')).toBe('https://cdn.example/sku-1.jpg')
+    expect(sidePanel.findAll('[data-testid="sku-dummy-image"]')).toHaveLength(1)
+
+    await realImg.trigger('error')
+    await flushPromises()
+    expect(sidePanel.findAll('[data-testid="sku-real-image"]')).toHaveLength(0)
+    expect(sidePanel.findAll('[data-testid="sku-dummy-image"]')).toHaveLength(2)
+
+    await sidePanel.get('[data-testid="close-order-side-panel"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="order-detail-side-panel"]').exists()).toBe(false)
+    expect(mainCard.classes()).not.toContain('main-window-disabled')
+    expect(mainCard.attributes('inert')).toBeUndefined()
+  })
+
+  it('blocks dismissing main dialog while order side panel is open and validates order helper utilities', async () => {
+    expect(orderItemCount({ date: '2026-11-12', items: [{ sku: 'A', name: 'A', quantity: 2 }, { sku: 'B', name: 'B', quantity: 3 }] })).toBe(2)
+    expect(orderTotalQuantity({ date: '2026-11-12', items: [{ sku: 'A', name: 'A', quantity: 2 }, { sku: 'B', name: 'B', quantity: 3 }] })).toBe(5)
+    expect(orderTotalAmount({ date: '2026-11-12', items: [{ sku: 'A', name: 'A', quantity: 2, amount: 1000 }, { sku: 'B', name: 'B', quantity: 1, amount: 500 }] })).toBe(1500)
+    expect(orderTotalAmount({ date: '2026-11-12', amount: 0, items: [{ sku: 'A', name: 'A', quantity: 2, amount: 1000 }] })).toBe(0)
+    expect(orderTotalAmount({ date: '2026-11-12', items: [{ sku: 'A', name: 'A', quantity: 2, amount: -1500 }, { sku: 'B', name: 'B', quantity: 1, amount: 500 }] })).toBe(-1000)
+    expect(orderTotalAmount({ date: '2026-11-12', items: [{ sku: 'A', name: 'A', quantity: 2 }] })).toBeNull()
+    expect(safeProductImageUrl('https://cdn.example/a.jpg')).toBe('https://cdn.example/a.jpg')
+    expect(safeProductImageUrl('/api/v1/img.png')).toBe('/api/v1/img.png')
+    expect(safeProductImageUrl('javascript:alert(1)')).toBe('')
+    expect(safeProductImageUrl('//evil.example/x.png')).toBe('')
+
+    const wrapper = mountPanel()
+    await flushPromises()
+    await wrapper.get('[data-testid="view-customer-S096"]').trigger('click')
+    await flushPromises()
+
+    const dialog = wrapper.get('section[role="dialog"]')
+    await dialog.get('[data-testid="detail-tab-history"]').trigger('click')
+    await flushPromises()
+    await dialog.get('[data-testid="recent-order-card-2026-11-12"]').trigger('click')
+    await flushPromises()
+
+    const mainDialogComp = wrapper.findAllComponents(Dialog)[0]!
+    mainDialogComp.vm.$emit('update:modelValue', false)
+    await flushPromises()
+    expect((wrapper.vm as any).detailOpen).toBe(true)
+    expect(wrapper.find('[data-testid="order-detail-side-panel"]').exists()).toBe(true)
+
+    const sideDialogComp = wrapper.findAllComponents(Dialog)[1]!
+    sideDialogComp.vm.$emit('update:modelValue', false)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="order-detail-side-panel"]').exists()).toBe(false)
+
+    mainDialogComp.vm.$emit('update:modelValue', false)
+    await flushPromises()
+    expect((wrapper.vm as any).detailOpen).toBe(false)
   })
 
   it('switches to history tab gracefully when recommendation engine returns no_signal', async () => {
@@ -380,6 +472,7 @@ describe('RecommendationInsightsPanel', () => {
 
     const dialog = wrapper.get('section[role="dialog"]')
     expect(dialog.text()).toContain('Các dòng đã nhập không còn trong danh mục gợi ý.')
-    expect(dialog.text()).toContain('SO-1001')
+    expect(dialog.text()).toContain('4.200.000đ')
+    expect(dialog.text()).toContain('2 mặt hàng · SL 5')
   })
 })

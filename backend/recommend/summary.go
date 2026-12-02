@@ -43,16 +43,20 @@ type LineSummary struct {
 
 // OrderSummary is one recent order day.
 type OrderSummary struct {
-	Date  string         `json:"date"`
-	Refs  []string       `json:"order_refs,omitempty"`
-	Items []OrderLineSum `json:"items"`
+	Date     string         `json:"date"`
+	Refs     []string       `json:"order_refs,omitempty"`
+	Amount   *float64       `json:"amount,omitempty"`
+	Quantity float64        `json:"quantity,omitempty"`
+	Items    []OrderLineSum `json:"items"`
 }
 
 // OrderLineSum is a product of a recent order.
 type OrderLineSum struct {
-	SKU      string  `json:"sku"`
-	Name     string  `json:"name"`
-	Quantity float64 `json:"quantity"`
+	SKU      string   `json:"sku"`
+	Name     string   `json:"name"`
+	Quantity float64  `json:"quantity"`
+	Amount   *float64 `json:"amount,omitempty"`
+	ImageURL string   `json:"image_url,omitempty"`
 }
 
 const dateLayout = "2006-01-02"
@@ -70,6 +74,7 @@ func Summarize(codes []string, purchases []models.CustomerPurchase, c *Catalog, 
 	lines := map[string]*lineAgg{}
 	groups := map[string]*GroupSummary{}
 	days := map[string]*OrderSummary{}
+	dayItemIdx := map[string]map[string]int{}
 	scopedLines := map[string]*Line{}
 	var groupTotal float64
 	for _, p := range purchases {
@@ -132,12 +137,44 @@ func Summarize(codes []string, purchases []models.CustomerPurchase, c *Catalog, 
 		o := days[day]
 		if o == nil {
 			o = &OrderSummary{Date: day}
+			if withAmounts {
+				o.Amount = new(float64)
+			}
 			days[day] = o
+			dayItemIdx[day] = map[string]int{}
 		}
 		if p.OrderRef != "" && !contains(o.Refs, p.OrderRef) {
 			o.Refs = append(o.Refs, p.OrderRef)
 		}
-		o.Items = append(o.Items, OrderLineSum{SKU: p.SKU, Name: p.ProductName, Quantity: p.Quantity})
+		o.Quantity += p.Quantity
+		if withAmounts {
+			*o.Amount += p.Amount
+		}
+		sku := strings.TrimSpace(p.SKU)
+		skuKey := strings.ToUpper(sku)
+		if idx, ok := dayItemIdx[day][skuKey]; ok {
+			item := &o.Items[idx]
+			item.Quantity += p.Quantity
+			if withAmounts {
+				*item.Amount += p.Amount
+			}
+			if item.Name == "" {
+				item.Name = p.ProductName
+			}
+			continue
+		}
+		item := OrderLineSum{SKU: sku, Name: p.ProductName, Quantity: p.Quantity}
+		if withAmounts {
+			amount := p.Amount
+			item.Amount = &amount
+		}
+		if skuKey != "" {
+			dayItemIdx[day][skuKey] = len(o.Items)
+			if withAmounts && allowed == nil {
+				item.ImageURL = c.ImageOfSKU(sku)
+			}
+		}
+		o.Items = append(o.Items, item)
 	}
 	out.Orders = len(days)
 	for _, la := range lines {

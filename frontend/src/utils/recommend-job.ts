@@ -148,6 +148,22 @@ export interface CycleStatusSummary {
   customers: number
 }
 
+export interface RecentOrderItem {
+  sku: string
+  name: string
+  quantity: number
+  amount?: number
+  image_url?: string
+}
+
+export interface RecentOrderSummary {
+  date: string
+  order_refs?: string[]
+  amount?: number
+  quantity?: number
+  items: RecentOrderItem[]
+}
+
 export const CYCLE_STATUS_LABELS: Record<string, string> = {
   due_soon: 'Sắp đến hạn',
   overdue: 'Quá hạn',
@@ -313,4 +329,44 @@ export function formatRecommendTime(t?: string | null): string {
 
 export function recommendErrText(e: any): string {
   return e?.response?.data?.message || e?.response?.data?.error || e?.message || 'Lỗi'
+}
+
+export function orderItemCount(order?: RecentOrderSummary | null): number {
+  return Array.isArray(order?.items) ? order.items.length : 0
+}
+
+export function orderTotalQuantity(order?: RecentOrderSummary | null): number {
+  if (typeof order?.quantity === 'number' && Number.isFinite(order.quantity) && order.quantity > 0) {
+    return order.quantity
+  }
+  return (order?.items || []).reduce((sum, item) => {
+    const qty = typeof item.quantity === 'number' && Number.isFinite(item.quantity) ? item.quantity : 0
+    return sum + qty
+  }, 0)
+}
+
+export function orderTotalAmount(order?: RecentOrderSummary | null): number | null {
+  if (typeof order?.amount === 'number' && Number.isFinite(order.amount)) {
+    return order.amount
+  }
+  let total: number | null = null
+  for (const item of order?.items ?? []) {
+    if (typeof item.amount === 'number' && Number.isFinite(item.amount)) {
+      total = (total ?? 0) + item.amount
+    }
+  }
+  return total
+}
+
+/** Accept http(s) URLs and safe root-relative paths; reject unsafe schemes. */
+export function safeProductImageUrl(raw?: string | null): string {
+  const value = (raw || '').trim()
+  if (!value) return ''
+  if (value.startsWith('/') && !value.startsWith('//')) return value
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : ''
+  } catch {
+    return ''
+  }
 }

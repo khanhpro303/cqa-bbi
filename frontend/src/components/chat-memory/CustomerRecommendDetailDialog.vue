@@ -1,6 +1,18 @@
 <template>
-  <v-dialog :model-value="modelValue" max-width="1120px" scrollable @update:model-value="emit('update:modelValue', $event)">
-    <v-card v-if="customerCode" class="customer-detail-dialog">
+  <v-dialog
+    :model-value="modelValue"
+    :persistent="isOrderSideOpen"
+    max-width="1120px"
+    scrollable
+    @update:model-value="handleMainDialogToggle"
+  >
+    <v-card
+      v-if="customerCode"
+      class="customer-detail-dialog"
+      :class="{ 'main-window-disabled': isOrderSideOpen }"
+      :inert="isOrderSideOpen"
+      data-testid="customer-detail-card"
+    >
       <v-card-title class="d-flex align-center flex-wrap ga-2 py-3 px-4 border-b">
         <v-icon color="primary" size="22">mdi-lightbulb-on-outline</v-icon>
         <div class="min-width-0">
@@ -17,10 +29,10 @@
           </div>
         </div>
         <v-spacer />
-        <v-btn icon="mdi-close" variant="text" size="small" aria-label="Đóng" @click="emit('update:modelValue', false)" />
+        <v-btn icon="mdi-close" variant="text" size="small" aria-label="Đóng" :disabled="isOrderSideOpen" @click="closeMainDialog" />
       </v-card-title>
 
-      <v-card-text class="pa-4">
+      <v-card-text class="pa-4 detail-dialog-body" data-testid="customer-detail-body">
         <!-- Customer overview strip -->
         <div class="detail-kpis mb-4">
           <v-card variant="outlined" class="pa-3">
@@ -256,7 +268,7 @@
           <!-- Inner Tab 4: 12-Month Purchase History -->
           <div v-else-if="innerTab === 'history'">
             <template v-if="result.history && result.history.orders > 0">
-              <div class="text-body-2 mb-3">
+              <div class="history-summary-bar text-body-2 mb-4">
                 <b>{{ formatRecommendNumber(result.history.orders) }}</b> ngày nhập ·
                 <b>{{ formatRecommendNumber(result.history.quantity) }}</b> sản phẩm ·
                 <b>{{ formatRecommendMoney(result.history.amount) }}</b>
@@ -264,10 +276,17 @@
                   ({{ formatRecommendDate(result.history.first_order) }} – {{ formatRecommendDate(result.history.last_order) }})
                 </span>
               </div>
-              <v-row>
-                <v-col cols="12" md="7">
-                  <div class="text-subtitle-2 font-weight-bold mb-2">Dòng hàng nhập nhiều</div>
-                  <v-table density="compact" class="detail-table border rounded">
+
+              <!-- Top section: full-width table of top product lines -->
+              <section class="mb-5" data-testid="history-top-lines-section">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+                  <div class="text-subtitle-2 font-weight-bold">Dòng hàng nhập nhiều</div>
+                  <span v-if="(result.history.top_lines || []).length" class="text-caption text-medium-emphasis tabular">
+                    {{ formatRecommendNumber((result.history.top_lines || []).length) }} dòng
+                  </span>
+                </div>
+                <div class="table-scroll">
+                  <v-table density="compact" hover class="detail-table history-lines-table border rounded w-100">
                     <thead>
                       <tr>
                         <th>Dòng</th>
@@ -290,24 +309,63 @@
                       </tr>
                     </tbody>
                   </v-table>
-                </v-col>
-                <v-col cols="12" md="5">
-                  <div class="text-subtitle-2 font-weight-bold mb-2">Đơn hàng gần đây</div>
-                  <div v-if="(result.history.recent_orders || []).length">
-                    <v-card v-for="ord in result.history.recent_orders" :key="ord.date" variant="outlined" class="pa-3 mb-2">
-                      <div class="d-flex align-center flex-wrap ga-1 mb-1">
-                        <span class="font-weight-bold text-body-2">{{ formatRecommendDate(ord.date) }}</span>
-                        <v-chip v-for="refCode in ord.order_refs || []" :key="refCode" size="x-small" variant="tonal">{{ refCode }}</v-chip>
-                      </div>
-                      <div v-for="item in ord.items || []" :key="item.sku + item.name" class="d-flex justify-space-between ga-2 text-caption py-1 border-t">
-                        <span class="text-truncate">{{ item.name || item.sku }}</span>
-                        <span class="tabular font-weight-medium text-no-wrap">×{{ formatRecommendNumber(item.quantity) }}</span>
-                      </div>
-                    </v-card>
+                </div>
+              </section>
+
+              <!-- Bottom section: compact invoice cards for recent orders -->
+              <section class="pt-4 border-t" data-testid="history-recent-orders-section">
+                <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3">
+                  <div class="d-flex align-center ga-2">
+                    <div class="text-subtitle-2 font-weight-bold">Đơn hàng gần đây</div>
+                    <v-chip v-if="(result.history.recent_orders || []).length" size="x-small" variant="tonal">
+                      {{ formatRecommendNumber((result.history.recent_orders || []).length) }} ngày
+                    </v-chip>
                   </div>
-                  <div v-else class="text-caption text-medium-emphasis">Không có đơn gần đây.</div>
-                </v-col>
-              </v-row>
+                  <span v-if="(result.history.recent_orders || []).length" class="text-caption text-medium-emphasis">
+                    Chọn ngày để xem chi tiết từng SKU
+                  </span>
+                </div>
+
+                <div v-if="(result.history.recent_orders || []).length" class="invoice-grid">
+                  <button
+                    v-for="ord in result.history.recent_orders"
+                    :key="ord.date"
+                    type="button"
+                    class="invoice-slip"
+                    :class="{ 'invoice-slip-active': selectedOrder?.date === ord.date }"
+                    :disabled="isOrderSideOpen"
+                    :data-testid="`recent-order-card-${ord.date}`"
+                    @click="openOrderDetail(ord, $event.currentTarget)"
+                  >
+                    <div class="invoice-slip-head">
+                      <div class="d-flex align-center ga-2 min-width-0">
+                        <span class="invoice-slip-icon" aria-hidden="true">
+                          <v-icon size="16" color="primary">mdi-receipt-text-outline</v-icon>
+                        </span>
+                        <span class="invoice-slip-date tabular">{{ formatRecommendDate(ord.date) }}</span>
+                      </div>
+                      <span class="invoice-slip-action">
+                        Xem chi tiết
+                        <v-icon size="15">mdi-chevron-right</v-icon>
+                      </span>
+                    </div>
+
+                    <div class="invoice-perforation" aria-hidden="true" />
+
+                    <div class="invoice-slip-body">
+                      <div class="invoice-metric-row">
+                        <span class="invoice-metric-label">Giá trị mặt hàng hiển thị</span>
+                        <span class="invoice-metric-value tabular">{{ orderAmountText(ord) }}</span>
+                      </div>
+                      <div class="invoice-metric-row">
+                        <span class="invoice-metric-label">Số items đã mua</span>
+                        <span class="invoice-metric-value tabular">{{ orderItemsText(ord) }}</span>
+                      </div>
+                    </div>
+                  </button>
+                </div>
+                <div v-else class="text-caption text-medium-emphasis">Không có đơn gần đây.</div>
+              </section>
             </template>
             <div v-else class="text-center text-medium-emphasis py-6">Không có lịch sử nhập hàng trong 12 tháng gần nhất.</div>
           </div>
@@ -316,17 +374,27 @@
 
       <v-card-actions class="px-4 py-3 border-t">
         <v-spacer />
-        <v-btn variant="outlined" @click="emit('update:modelValue', false)">Đóng</v-btn>
+        <v-btn variant="outlined" :disabled="isOrderSideOpen" @click="closeMainDialog">Đóng</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
+
+  <CustomerOrderSidePanel
+    :model-value="isOrderSideOpen"
+    :order="selectedOrder"
+    :customer-title="formatCustomerTitle(customerCode, customer?.name)"
+    @update:model-value="handleSidePanelToggle"
+    @after-leave="restoreOrderFocus"
+  />
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import api from '../../api'
+import CustomerOrderSidePanel from './CustomerOrderSidePanel.vue'
 import {
   type CustomerInsightRow,
+  type RecentOrderSummary,
   RECOMMEND_STREAMS,
   cycleStatusColor,
   cycleStatusLabel,
@@ -338,6 +406,9 @@ import {
   formatRecommendNumber,
   formatRecommendPercent,
   formatRecommendPriceRange,
+  orderItemCount,
+  orderTotalAmount,
+  orderTotalQuantity,
   qtyBasisLabel,
   querySourceLabel,
   recommendErrText,
@@ -360,6 +431,51 @@ const loadError = ref('')
 const result = ref<any>(null)
 const focusProducts = ref<string[]>([])
 const innerTab = ref<'top' | 'streams' | 'cycles' | 'history'>('top')
+const selectedOrder = ref<RecentOrderSummary | null>(null)
+const isOrderSideOpen = computed(() => props.modelValue && selectedOrder.value !== null)
+let orderTrigger: HTMLElement | null = null
+
+function openOrderDetail(order: RecentOrderSummary, trigger?: EventTarget | null) {
+  orderTrigger = trigger instanceof HTMLElement ? trigger : null
+  selectedOrder.value = order
+}
+
+function restoreOrderFocus() {
+  if (props.modelValue && orderTrigger?.isConnected) orderTrigger.focus()
+  orderTrigger = null
+}
+
+function closeOrderDetail() {
+  selectedOrder.value = null
+}
+
+function handleSidePanelToggle(open: boolean) {
+  if (!open) closeOrderDetail()
+}
+
+function handleMainDialogToggle(open: boolean) {
+  if (!open && isOrderSideOpen.value) return
+  emit('update:modelValue', open)
+}
+
+function closeMainDialog() {
+  if (isOrderSideOpen.value) return
+  emit('update:modelValue', false)
+}
+
+function orderAmountText(order: RecentOrderSummary): string {
+  const total = orderTotalAmount(order)
+  return total !== null ? formatRecommendMoney(total) : '—'
+}
+
+function orderItemsText(order: RecentOrderSummary): string {
+  const count = orderItemCount(order)
+  const qty = orderTotalQuantity(order)
+  if (qty > 0) {
+    return `${formatRecommendNumber(count)} mặt hàng · SL ${formatRecommendNumber(qty)}`
+  }
+  return `${formatRecommendNumber(count)} mặt hàng`
+}
 
 const topItems = computed(() => (Array.isArray(result.value?.top) ? result.value.top : []))
 const streamItemTotal = computed(() =>
@@ -411,6 +527,7 @@ async function loadDetail() {
   if (!props.customerCode) return
   const seq = ++requestSeq
   const code = props.customerCode
+  selectedOrder.value = null
   loading.value = true
   loadError.value = ''
   try {
@@ -436,26 +553,47 @@ async function loadDetail() {
   }
 }
 
+watch(innerTab, (tab) => {
+  if (tab !== 'history') selectedOrder.value = null
+})
+
 watch(
   () => [props.modelValue, props.customerCode, props.tenantId] as const,
   ([open, code], prev) => {
-    if (!open || !code) return
+    if (!open) {
+      selectedOrder.value = null
+      return
+    }
+    if (!code) return
     const prevCode = prev?.[1]
     if (code !== prevCode) {
       focusProducts.value = []
       result.value = null
       innerTab.value = 'top'
+      selectedOrder.value = null
     }
     void loadDetail()
   },
   { immediate: true },
 )
 
-defineExpose({ loadDetail, result, innerTab, focusProducts })
+defineExpose({ loadDetail, result, innerTab, focusProducts, selectedOrder, isOrderSideOpen, openOrderDetail, closeOrderDetail })
 </script>
 
 <style scoped>
 .min-width-0 { min-width: 0; }
+.customer-detail-dialog {
+  transition: opacity 0.2s ease, filter 0.2s ease;
+}
+.customer-detail-dialog.main-window-disabled {
+  opacity: 0.42;
+  filter: grayscale(0.15);
+  pointer-events: none;
+  user-select: none;
+}
+.customer-detail-dialog.main-window-disabled .detail-dialog-body {
+  overflow-y: hidden !important;
+}
 .detail-kpis {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -473,15 +611,142 @@ defineExpose({ loadDetail, result, innerTab, focusProducts })
 }
 .tabular { font-variant-numeric: tabular-nums; }
 .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.detail-table thead th {
+  background: rgba(var(--v-theme-on-surface), .035);
+  color: rgba(var(--v-theme-on-surface), .75);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
 .detail-table td {
   vertical-align: top;
   padding-top: 8px !important;
   padding-bottom: 8px !important;
+}
+.history-lines-table {
+  width: 100%;
+}
+.history-summary-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(var(--v-theme-on-surface), .035);
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.invoice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+.invoice-slip {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  text-align: left;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgb(var(--v-theme-surface));
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+  overflow: hidden;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease, background-color 0.16s ease;
+}
+.invoice-slip:hover:not(:disabled) {
+  border-color: rgba(var(--v-theme-primary), 0.55);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
+}
+.invoice-slip:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+.invoice-slip-active {
+  border-color: rgb(var(--v-theme-primary));
+  background: rgba(var(--v-theme-primary), 0.04);
+}
+.invoice-slip:disabled {
+  cursor: default;
+}
+.invoice-slip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 14px 10px;
+}
+.invoice-slip-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(var(--v-theme-primary), 0.09);
+  flex-shrink: 0;
+}
+.invoice-slip-date {
+  font-size: 14px;
+  font-weight: 700;
+}
+.invoice-slip-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgb(var(--v-theme-primary));
+  white-space: nowrap;
+}
+.invoice-perforation {
+  position: relative;
+  margin: 0 12px;
+  border-top: 1px dashed rgba(var(--v-border-color), 0.75);
+}
+.invoice-perforation::before,
+.invoice-perforation::after {
+  content: '';
+  position: absolute;
+  top: -6px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: rgb(var(--v-theme-surface));
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.invoice-perforation::before { left: -18px; }
+.invoice-perforation::after { right: -18px; }
+.invoice-slip-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px 12px;
+}
+.invoice-metric-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.invoice-metric-label {
+  font-size: 12px;
+  color: rgba(var(--v-theme-on-surface), 0.62);
+  flex-shrink: 0;
+}
+.invoice-metric-value {
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
 }
 @media (max-width: 960px) {
   .detail-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 520px) {
   .detail-kpis { grid-template-columns: 1fr; }
+  .invoice-grid { grid-template-columns: 1fr; }
 }
 </style>
