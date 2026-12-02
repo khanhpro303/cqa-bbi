@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -2961,6 +2962,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			data, err = client.SearchPartners(search, limit)
 		}
 	case "debt":
+		exactGroupDebtCodes := permCtx.PersonalZalo && permCtx.AgentType == "public" && permCtx.ZaloGroupID != "" && scopeType == "own"
 		// Shared across the private debt-by-customer state machine (below) and
 		// the legacy resolution that follows: the resolved customer codes and a
 		// flag marking that the private driver already produced them (so the
@@ -3217,7 +3219,11 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 		}
 
 		if !privateDebtResolved {
-			if scopeType == "own" {
+			if exactGroupDebtCodes {
+				// Cloudify matches the full MA. Linked accounts sharing a leading
+				// code can have separate ledgers, so send every signed group code.
+				targetCustomerCodes = permCtx.CustomerCodes
+			} else if scopeType == "own" {
 				// Owner of multiple shops → all their mã KH, joined into
 				// DS_KHACH_HANG so the ledger aggregates across shops.
 				if ownCodes := resolveOwnCustomerCodes(permCtx, tenantID); len(ownCodes) > 0 {
@@ -3324,7 +3330,12 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			mappedData := make([]map[string]interface{}, 0, len(data))
 			for _, item := range data {
 				row := mapDebtItemForLLM(item)
-				if len(targetCustomerCodes) > 0 && !codesContain(targetCustomerCodes, getMapString(row, "MA_KHACH_HANG")) {
+				code := getMapString(row, "MA_KHACH_HANG")
+				if exactGroupDebtCodes {
+					if !slices.Contains(targetCustomerCodes, strings.TrimSpace(code)) {
+						continue
+					}
+				} else if len(targetCustomerCodes) > 0 && !codesContain(targetCustomerCodes, code) {
 					continue
 				}
 				mappedData = append(mappedData, row)
