@@ -261,9 +261,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		if result.reply == "" || engine.IsZaloQuietReply(result.reply) {
 			return http.StatusNoContent
 		}
-		if work.Text != "" {
-			staffAction = strings.TrimSpace(work.Text + "\n" + staffAction)
-		}
+		staffAction = work.draftStaffAction(req.Text, staffAction)
 		if !handover {
 			images = personalZaloProductReplyImages(ctx, result.grant.advicePermissions, result.images.products)
 			if len(images) == 0 {

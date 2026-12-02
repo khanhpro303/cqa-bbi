@@ -622,6 +622,38 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	})
 }
 
+func TestPersonalZaloInternbotDraftShowsWorkActionOnce(t *testing.T) {
+	const workRef = "8231461891e0"
+	const action = "Phối hợp kho soạn 1 áo Apollo XL, 1 áo Apollo XXL, 1 quần Apollo XXL và phản hồi khách khi hàng đã sẵn sàng để book ship về CL."
+	req := personalZaloChatbotRequest{
+		Text: "Nhờ kho soạn 1 áo XL, 1 áo XXL | 1 quần XXL\nXong báo chị book ship về CL nha.",
+	}
+	const workHeading = "Việc cần làm: Việc #" + workRef + " — Nhờ kho soạn 1 áo XL, 1 áo XXL | 1 quần XXL Xong báo chị book ship về CL nha."
+	longAction := action + " " + strings.Repeat("x", 100)
+	legacyNotice := strings.TrimPrefix(workHeading, "Việc cần làm: ") + " | " + clipPersonalZaloInternbotText(longAction, 220)
+	for _, tc := range []struct {
+		name, recordedAction, draftAction, wantSuffix, savedNotice string
+	}{
+		{"recorded action", action, action, " | " + action, ""},
+		{"later draft action", "", action, "\n" + action, ""},
+		{"replayed work", action, "Kiểm tra kho.", " | " + action, ""},
+		{"full action beyond stored brief limit", longAction, longAction, " | " + longAction, ""},
+		{"legacy receipt with clipped action", "", longAction, " | " + longAction, legacyNotice},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, receipt := applyInternbotWorkDecision(nil, req, workRef, time.Now(), true, tc.recordedAction, internbotWorkDecision{})
+			if tc.savedNotice != "" {
+				receipt.Notice.Text = tc.savedNotice
+			}
+			staffAction := receipt.Notice.draftStaffAction(req.Text, tc.draftAction)
+			draft := formatPersonalZaloInternbotDraft(req, "Dạ, em ghi nhận ạ.", true, "", staffAction)
+			if !strings.HasSuffix(draft, workHeading+tc.wantSuffix) || strings.Count(draft, action) != 1 {
+				t.Fatalf("draft should show the work reference and a single complete action: %q", draft)
+			}
+		})
+	}
+}
+
 func TestPersonalZaloInternbotDraftFitsZaloTextLimit(t *testing.T) {
 	draft := formatPersonalZaloInternbotDraft(personalZaloChatbotRequest{
 		ThreadType: "group", ThreadID: "789", Text: strings.Repeat("😃", 400), SentAt: time.Now(),
