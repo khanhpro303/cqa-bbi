@@ -139,8 +139,17 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	// Mark the collected customer turn even when it needs no draft.
 	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
 	lines := internbotConversationLines(ctx, channel, req)
-	workContext := strings.TrimSpace(internbotWorkContext(ctx, req))
-	classifyGroup := req.ThreadType == personalZaloThreadGroup && !req.BotMentioned && !requestedHandover
+	items, savedWork, err := internbotTurnWork(ctx, req)
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	var decision internbotWorkDecision
+	if savedWork == nil {
+		decision = decideInternbotWork(ctx, req, lines, items)
+	}
+	linked := decision.Ref != "" || (savedWork != nil && (savedWork.Skip || savedWork.Notice.Update))
+	workContext := formatInternbotWorkContext(items, req.SenderID)
+	classifyGroup := !linked && req.ThreadType == personalZaloThreadGroup && !req.BotMentioned && !requestedHandover
 	label := ""
 	if classifyGroup {
 		classifierLines := append([]string(nil), lines...)
@@ -150,14 +159,14 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		label = workers.ClassifyPersonalZaloGroupTurn(ctx, req.TenantID,
 			internbotGroupClassifierInput(req, classifierLines))
 	}
-	handover := !complaints && (requestedHandover || label == "HANDOVER")
-	if label != "CASUAL" && !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
+	handover := !linked && !complaints && (requestedHandover || label == "HANDOVER")
+	if !linked && label != "CASUAL" && !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
 		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)
 	}
 	var result personalZaloAIResult
 	var simulated []internbotSimulation
 	var staffAction string
-	if !handover && label != "CASUAL" {
+	if !linked && !handover && label != "CASUAL" {
 		scope, err := ai.internbotScope(ctx, channel, req, mode)
 		if err != nil {
 			return http.StatusServiceUnavailable
@@ -221,6 +230,16 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			result.reply = customerReply
 		}
 	}
+	if handover && strings.TrimSpace(result.reply) == "" {
+		reply, action := draftPersonalZaloInternbotHandover(ctx, req, lines, false)
+		result.reply = reply
+		if staffAction == "" {
+			staffAction = action
+		}
+		if result.reply == "" {
+			result.reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
+		}
+	}
 
 	// Delivery authorization repeats these checks immediately before each send.
 	latest, latestMode, err := personalZaloInternbotChannel(ctx, req)
@@ -241,29 +260,29 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		return http.StatusNoContent
 	}
 
-	work, skip, err := internbotRecordWorkItem(ctx, req, lines, handover, staffAction)
-	if err != nil {
-		return http.StatusServiceUnavailable
+	var work internbotWorkNotice
+	var skip bool
+	if savedWork != nil {
+		work, skip = savedWork.Notice, savedWork.Skip
+	} else {
+		work, skip, err = internbotRecordWorkItem(ctx, req, decision, handover, staffAction)
+		if err != nil {
+			return http.StatusServiceUnavailable
+		}
 	}
 	if skip {
 		return http.StatusNoContent
 	}
 	var text string
 	var images []personalZaloKnowledgeImage
-	if work.Update && len(simulated) == 0 {
-		text = formatPersonalZaloInternbotWorkNote(req, work.Text)
+	if work.Update {
 		result.grant = personalZaloDirectGrant{}
-	} else {
-		if handover && strings.TrimSpace(result.reply) == "" {
-			reply, action := draftPersonalZaloInternbotHandover(ctx, req, lines, false)
-			result.reply = reply
-			if staffAction == "" {
-				staffAction = action
-			}
-			if result.reply == "" {
-				result.reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
-			}
+		if work.CustomerReply == "" {
+			text = formatPersonalZaloInternbotWorkNote(req, work.Text)
+		} else {
+			text = formatPersonalZaloInternbotDraft(originalRequest, work.CustomerReply, true, "", work.Text)
 		}
+	} else {
 		result.reply = strings.TrimSpace(redactPersonalZaloInternbotSecrets(
 			customercases.StripRefs(personalZaloStripHandoverMarker(result.reply))))
 		if result.reply == "" || engine.IsZaloQuietReply(result.reply) {

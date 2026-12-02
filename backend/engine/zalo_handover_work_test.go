@@ -18,13 +18,62 @@ import (
 )
 
 func TestZaloHandoverWorkRejectsUnsupportedMatches(t *testing.T) {
-	assessment := zaloHandoverAssessment{Evidence: "kiện hàng tuần trước", CurrentEvidence: "kiện này"}
-	if assessment.hasLinkEvidence("Em hỏi đơn khác ạ", "Nhân viên đang kiểm tra kiện hàng tuần trước", "") {
-		t.Fatal("a quote from history alone must not link an unrelated turn")
+	items := []ConversationWorkItem{{Ref: "work", Brief: "Nhân viên đang kiểm tra kiện hàng tuần trước", Senders: []string{"customer"}}}
+	assessment := ConversationWorkMatch{Ref: "work", Evidence: "kiện hàng tuần trước", CurrentEvidence: "kiện này"}
+	if ValidateConversationWorkMatch(assessment, "Em hỏi đơn khác ạ", items, "customer").Ref != "" {
+		t.Fatal("a quote from an earlier turn cannot link an unrelated turn")
 	}
-	if !assessment.hasLinkEvidence("kiện này còn nguyên hộp ạ", "Nhân viên đang kiểm tra kiện hàng tuần trước", "") {
-		t.Fatal("a quote from each turn should support the link")
+	if ValidateConversationWorkMatch(assessment, "kiện này còn nguyên hộp ạ", items, "customer").Ref != "work" {
+		t.Fatal("a quote from the selected item and the current turn should support the link")
 	}
+}
+
+func TestZaloHandoverWorkContextualReminder(t *testing.T) {
+	const (
+		text  = "Bên mình xem giúp em đến đâu rồi ạ?"
+		brief = "Chờ nhân viên kiểm tra lịch đổi hàng."
+		reply = "Dạ, em ghi nhận mình đang chờ xác nhận lịch đổi hàng ạ."
+	)
+	now := time.Now()
+	item := zaloWorkItem{Ref: "test-work-ref", Brief: brief, Senders: []string{"customer"}, Revision: 1, Delivered: 1, At: now}
+	assessment := zaloHandoverAssessment{
+		ZaloHandoverContext: ZaloHandoverContext{Topic: "lịch đổi hàng"},
+		ConversationWorkMatch: ConversationWorkMatch{
+			Ref: item.Ref, Evidence: brief, CurrentEvidence: text, ContextOnly: true,
+			Brief: brief + " Khách hỏi tiến độ.", CustomerReply: reply,
+		},
+	}
+	for _, threadType := range []string{"user", "group"} {
+		t.Run(threadType, func(t *testing.T) {
+			scope := ZaloHandoverScope{ThreadType: threadType, SenderID: "customer"}
+			state := zaloWorkState{Items: []zaloWorkItem{item}}
+			work := state.apply(scope, text, "followup-turn", now, assessment, ZaloHandoverWork{})
+			if !work.Matched || work.Ref != item.Ref || !work.NeedsAlert || work.Revision != 2 || len(state.Items) != 1 {
+				t.Fatalf("expected an update of the existing work, got %+v", work)
+			}
+			if work.Reply(true, "") != reply || strings.Contains(work.Reply(false, ""), "đã chuyển") {
+				t.Fatalf("unexpected reply before or after staff delivery: %q / %q", work.Reply(false, ""), work.Reply(true, ""))
+			}
+			state.Items[0].Delivered = 2
+			repeated := assessment
+			repeated.Brief, repeated.CustomerReply = "", ""
+			if work := state.apply(scope, text, "repeat-turn", now, repeated, ZaloHandoverWork{}); !work.Matched || work.NeedsAlert || work.CustomerReply != "" {
+				t.Fatalf("same reminder should remain quiet after delivery: %+v", work)
+			}
+		})
+	}
+	t.Run("ambiguous or unrecognized participant", func(t *testing.T) {
+		other := item
+		other.Ref = "other-work-ref"
+		state := zaloWorkState{Items: []zaloWorkItem{item, other}}
+		if work := state.apply(ZaloHandoverScope{SenderID: "customer"}, text, "", now, assessment, ZaloHandoverWork{}); work.Matched {
+			t.Fatalf("ambiguous reminder linked to %+v", work)
+		}
+		state.Items = state.Items[:1]
+		if work := state.apply(ZaloHandoverScope{SenderID: "another"}, text, "", now, assessment, ZaloHandoverWork{}); work.Matched {
+			t.Fatalf("unrecognized participant linked to %+v", work)
+		}
+	})
 }
 
 type zaloWorkTestSender struct {
@@ -126,13 +175,13 @@ func TestZaloHandoverWorkS062LS22Replay(t *testing.T) {
 					if !strings.Contains(candidates, openedRef) || (!repeat && !strings.Contains(candidates, "người gửi mới")) {
 						t.Fatal("match lost the existing work or cross-sender context")
 					}
-					raw.WorkRef, raw.Evidence, raw.CurrentEvidence = openedRef, "SPX không nhận bưu phẩm to", "Mình check giúp em xem kho bên nào"
+					raw.Ref, raw.Evidence, raw.CurrentEvidence = openedRef, "găng Snow Man 2XL", "Mình check giúp em xem kho bên nào"
 					raw.ZaloHandoverContext = ZaloHandoverContext{Topic: supplement, StaffAction: "Đối chiếu hàng lỗi và xác nhận kho nhận trực tiếp nếu không gửi được."}
 					if !repeat {
 						raw.Brief = "Kiện 64 × 55 × 51 đang chờ kho duyệt phương án gửi. Khách bổ sung găng Snow Man 2XL lỗi và đề nghị điểm nhận trực tiếp nếu hãng vận chuyển không nhận."
 					}
 				case unrelated:
-					raw.WorkRef, raw.Evidence, raw.CurrentEvidence = openedRef, "SPX không nhận bưu phẩm to", "giá cước SPX"
+					raw.Ref, raw.Evidence, raw.CurrentEvidence = openedRef, "găng Snow Man 2XL", "giá cước SPX"
 				}
 				encoded, _ := json.Marshal(raw)
 				return parseZaloHandoverAssessment(string(encoded))

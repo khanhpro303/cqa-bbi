@@ -168,7 +168,14 @@ func sendPersonalZaloComplaintHandover(ctx context.Context, cfg *config.Config, 
 }
 
 func sendPersonalZaloPreparedHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, work engine.ZaloHandoverWork) string {
-	return sendPersonalZaloHandoverWork(ctx, cfg, channel, req, "", "", &work, false)
+	if !work.NeedsAlert {
+		return customercases.StripRefs(work.CustomerReply)
+	}
+	reply := sendPersonalZaloHandoverWork(ctx, cfg, channel, req, "", "", &work, false)
+	if work.CustomerReply == "" {
+		return ""
+	}
+	return customercases.StripRefs(reply)
 }
 
 func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, reason, staffAction string, prepared *engine.ZaloHandoverWork, openWork bool, observers ...engine.HandoverDeliveryObserver) string {

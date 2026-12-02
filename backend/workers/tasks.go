@@ -885,6 +885,30 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return work.Reply(confirmed, fallback)
 		}
+		handleExistingWork := func(history string) (bool, error) {
+			if !liveHandoverEligible || strings.TrimSpace(userText) == "" ||
+				matchesSessionKeyword(userText, meta.SessionKeyword) || matchesSessionKeyword(userText, meta.SessionEndKeyword) ||
+				zaloTurnHasInteractiveState(ctx, workKey, userText) {
+				return false, nil
+			}
+			work := prepareZaloOAHandoverWork(ctx, zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
+				payload.Sender.ID, turnID, ""), userText, history, "", false)
+			if !work.Matched {
+				return false, nil
+			}
+			reply := work.CustomerReply
+			if work.NeedsAlert {
+				confirmed, hasDestination := deliverHandoverWork(&work, newHandoverAlert(userText, ""), work.Route)
+				work.Complete(ctx, confirmed)
+				if reply != "" {
+					reply = workReply(&work, confirmed, hasDestination, work.Route)
+				}
+			}
+			if reply = customercases.StripRefs(reply); reply != "" {
+				return true, sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply)
+			}
+			return true, nil
+		}
 
 		// Group assistant mode: the bot reads the whole customer group and
 		// answers only when needed (group_assistant.go).
@@ -975,29 +999,13 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// still add a size, condition or packing detail without calling the bot
 			// again. Handle only an evidence-backed update to existing handoff work
 			// here; do not reopen the general AI session or expose protected tools.
-			if start == zaloSessionStayClosed && liveHandoverEligible &&
-				userText != "" && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
-				!zaloTurnHasInteractiveState(ctx, workKey, userText) {
-				preHistory := userText
+			if start == zaloSessionStayClosed && liveHandoverEligible {
+				var history string
 				if matchedGroup.ZaloGroupID != "" {
-					preHistory = renderGroupLines(recentGroupLines(ctx, sessionKey))
+					history = renderGroupLines(recentGroupLines(ctx, sessionKey))
 				}
-				work := prepareZaloOAHandoverWork(ctx, zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
-					payload.Sender.ID, turnID, ""), userText, preHistory, "", false)
-				if work.Matched {
-					if !work.NeedsAlert {
-						return nil
-					}
-					confirmed, hasDestination := deliverHandoverWork(&work, newHandoverAlert(userText, ""), work.Route)
-					work.Complete(ctx, confirmed)
-					reply := workReply(&work, confirmed, hasDestination, work.Route)
-					if reply == "" {
-						return nil
-					}
-					if err := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply); err != nil {
-						return fmt.Errorf("failed to send closed-session handover update to Zalo: %w", err)
-					}
-					return nil
+				if handled, err := handleExistingWork(history); handled || err != nil {
+					return err
 				}
 			}
 			if start == zaloSessionStayClosed {
@@ -1281,6 +1289,22 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return chatmemory.RecentTurns(ctx, sessionID, msgID, input, 0)
 		})
+		if liveHandoverEligible {
+			var workHistory strings.Builder
+			if matchedGroup.ZaloGroupID != "" {
+				workHistory.WriteString(renderGroupLines(recentGroupLines(ctx, sessionKey)))
+			} else {
+				for _, turn := range history() {
+					fmt.Fprintf(&workHistory, "%s: %s\n", turn.Speaker, engine.UntrustedText(turn.Text))
+				}
+			}
+			if handled, err := handleExistingWork(workHistory.String() + outboundBatchContext); handled || err != nil {
+				if groupAssistant {
+					rememberGroupLine(ctx, sessionKey, newGroupLine(groupName, groupRole, userText), true, sessionTTL)
+				}
+				return err
+			}
+		}
 		staffTurnKind := staffTurnUngated
 		if staffGated && !botAccountMentioned {
 			staffTurnKind = classifyStaffTurn(ctx, meta, matchedChannel.TenantID, sessionKey, workKey, payload.Sender.ID, userText)
@@ -1470,30 +1494,6 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				log.Printf("[worker] failed to send handover message: %v", sendErr)
 			}
 			return nil
-		}
-
-		// A later bubble can add dimensions, packing, item condition or another
-		// product to an ordinary handoff. Match it only after the signed sender,
-		// session commands, interactive replies and complaint route are settled.
-		// This keeps one work reference across a real conversation without making
-		// casual group chatter or a new issue inherit the previous task.
-		if liveHandoverEligible && !complaintHandover {
-			work := prepareZaloOAHandoverWork(ctx, zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
-				payload.Sender.ID, turnID, ""), userText, handoverHistory, "", false)
-			if work.Matched {
-				if !work.NeedsAlert {
-					log.Printf("[handover-work] turn %s already applied to the open work; suppressing duplicate alert", turnID)
-					return nil
-				}
-				alert := newHandoverAlert(userText, "")
-				confirmed, hasDestination := deliverHandoverWork(&work, alert, work.Route)
-				work.Complete(ctx, confirmed)
-				reply := workReply(&work, confirmed, hasDestination, work.Route)
-				if err := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply); err != nil {
-					return fmt.Errorf("failed to send handover update reply to Zalo: %w", err)
-				}
-				return nil
-			}
 		}
 
 		if quietGroupCasualTurn(intent, matchedGroup.ZaloGroupID) {

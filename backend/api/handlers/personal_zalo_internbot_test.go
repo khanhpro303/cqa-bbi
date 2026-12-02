@@ -98,6 +98,12 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	const shopWait = "Xem phí trước để kho xin duyệt xong rồi mình hẵng bấm đặt nha."
 	const warehouseQuestion = "Mình check giúp em xem kho bên nào nếu ship không qua thì bên em chủ động chở sang ạ"
 	const shopStaffID = "90009"
+	const warehouseWorkEvidence = "Ff805 3 mũ, E31 đen bóng S-M"
+	const packingEvidence = "nhờ kho soạn giúp c 1 áo XL"
+	const packingAction = "Phối hợp kho soạn 1 áo Apollo XL, 1 áo Apollo XXL và 1 quần Apollo XXL. Báo khách khi hàng sẵn sàng để book ship về CL."
+	const packingUpdate = packingAction + " Khách nhắc cần ưu tiên soạn sớm."
+	const packingReply = "Dạ chị, em ghi nhận mình cần soạn gấp áo và quần Apollo đã nhờ. Em xin kiểm tra với kho và báo lại chị để chị đặt ship về CL ạ."
+	var workModelCalls atomic.Int32
 	classifier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var requestBody struct {
 			Messages []struct {
@@ -127,6 +133,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				}
 				reply = engine.HumanReviewMarker + "\nPhản hồi khách: Anh/chị gửi lại tên mẫu giúp em.\nViệc cần làm: Kiểm tra tồn " + stockPhoto + "."
 			}
+			if strings.Contains(input, packingEvidence) {
+				reply = engine.HumanReviewMarker + "\nPhản hồi khách: Dạ chị, em ghi nhận yêu cầu soạn hàng.\nViệc cần làm: " + packingAction
+			}
 			if strings.Contains(input, "Spx ý em") {
 				if !strings.Contains(input, "Nhân viên Mia: "+shopWait) || !strings.Contains(input, "Nhân viên Mia: "+shopQuestion) || !strings.Contains(input, "64,55,51") {
 					t.Errorf("S062 handoff did not see the packaging and staff's later reply: %q", input)
@@ -137,14 +146,29 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			return
 		}
 		if strings.Contains(system, "Xác định lượt khách đang xử lý có thực sự nối tiếp") {
+			workModelCalls.Add(1)
 			_, candidates, _ := strings.Cut(input, "\n- ")
 			ref, _, _ := strings.Cut(candidates, " ")
+			_, current, _ := strings.Cut(input, "Lượt khách đang xử lý:\n")
 			decision := internbotWorkDecision{}
-			if strings.Contains(input, warehouseQuestion) {
-				decision = internbotWorkDecision{Ref: ref, Evidence: warehouseQuestion,
+			if strings.Contains(current, "Gấp lắm") || strings.Contains(current, "Soạn sớm giúp c với") {
+				if !strings.Contains(candidates, packingAction) || !strings.Contains(input, "người nhắn lượt này đã tham gia việc") {
+					t.Errorf("work matcher did not see the recorded action and participant: %q", input)
+				}
+				decision = internbotWorkDecision{Ref: ref, Evidence: packingAction, ContextOnly: true, CurrentEvidence: "Gấp lắm",
+					Brief: packingUpdate, CustomerReply: packingReply}
+				if strings.Contains(current, "Soạn sớm giúp c với") {
+					decision.CurrentEvidence = "Soạn sớm giúp c với"
+					decision.Brief, decision.CustomerReply = "", ""
+				}
+			} else if strings.Contains(input, warehouseQuestion) {
+				decision = internbotWorkDecision{Ref: ref, Evidence: warehouseWorkEvidence, CurrentEvidence: warehouseQuestion,
 					Brief: "Kiện 64 × 55 × 51, hàng chưa qua sử dụng. Bổ sung găng Snow Man 2XL bị lỗi. Nhờ kho/bảo hành xác nhận cách gửi và kho nhận trực tiếp nếu hãng vận chuyển không nhận."}
 			} else if strings.Contains(input, shopQuestion) && strings.Contains(input, "Spx ý em") {
-				decision = internbotWorkDecision{Ref: ref, Evidence: shopQuestion, CurrentEvidence: "Spx ý em"}
+				decision = internbotWorkDecision{Ref: ref, Evidence: "chờ kho duyệt trước khi đặt", CurrentEvidence: "Spx ý em"}
+				if strings.Contains(candidates, "kho nhận trực tiếp") {
+					decision.Evidence = "kho nhận trực tiếp"
+				}
 			}
 			data, _ := json.Marshal(decision)
 			writeModel(string(data))
@@ -166,6 +190,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		}
 		if strings.Contains(input, "Dạ em hiểu ý chị rồi") {
 			label = "UNRECOGNIZED"
+		}
+		if strings.Contains(input, packingEvidence) {
+			label = "HANDOVER"
 		}
 		if strings.Contains(input, "Nhóm thử") || strings.Contains(input, "Spx ý em") || strings.Contains(input, warehouseQuestion) {
 			label = "CASUAL"
@@ -400,6 +427,13 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		ThreadType: "user", ThreadID: "456", SenderID: "456", MessageID: "direct-1",
 		SentAt: now, Text: "Giới thiệu mẫu mũ. OTP: 123456", SenderName: "Khách thử",
 	}
+	if redisAddr != "" {
+		key := internbotWorkKey(direct)
+		if err := db.RedisClient.Del(t.Context(), key).Err(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.RedisClient.Del(context.Background(), key).Err() })
+	}
 	draft := decode(post("", direct, "", http.StatusOK))
 	if !strings.Contains(draft.Text, "Đây là phản hồi thử.") || !strings.Contains(draft.Text, "Khách thử") || strings.Contains(draft.Text, "123456") {
 		t.Fatalf("wrong draft or unredacted source text: %q", draft.Text)
@@ -440,11 +474,12 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			strings.Contains(draft.Text, "123456") || strings.Contains(draft.Text, "Dòng ngoài định dạng.") {
 			t.Fatalf("invalid handover draft: %q", draft.Text)
 		}
+		_, action, _ := strings.Cut(draft.Text, "Việc cần làm: ")
 		if tc.action == "" {
-			if strings.Contains(draft.Text, "Việc cần làm:") {
+			if strings.Contains(action, " | ") {
 				t.Fatalf("bare handover should not invent a staff action: %q", draft.Text)
 			}
-		} else if !strings.Contains(draft.Text, "Việc cần làm: "+tc.action) {
+		} else if !strings.Contains(action, tc.action) {
 			t.Fatalf("missing staff action %q in %q", tc.action, draft.Text)
 		}
 		checkDelivery(request, draft, "777", personalZaloIdentityDigest(draft.Text), http.StatusOK)
@@ -727,6 +762,104 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			t.Fatalf("an unrelated explicit handoff must open separate work after collection: %q, %+v, %v", otherDraft.Text, state, err)
 		}
 	})
+	for _, threadType := range []string{personalZaloThreadGroup, personalZaloThreadUser} {
+		t.Run("work reminders before classification or Langflow/"+threadType, func(t *testing.T) {
+			if redisAddr == "" {
+				t.Skip("TEST_REDIS_ADDR not set")
+			}
+			mode.Mode, mode.Enabled, mode.ActivatedAt = personalZaloInternbotMode, true, now.Add(-45*time.Minute)
+			channel.PersonalZaloAutoReplyEnabled = false
+			start := group
+			start.SchemaVersion, start.ThreadID, start.SenderName = personalZaloInternbotProtocol, "79021", "Masu"
+			start.SourceName = "HỖ TRỢ - S079 - LS21 - LS23 - EG01 - EG05 Tài Đạt"
+			start.SupportsTurnCollection, start.TurnCollectionMode = true, "internbot"
+			start.ThreadType = threadType
+			asTurn := func(req personalZaloChatbotRequest, id, text string, at time.Time) personalZaloChatbotRequest {
+				req.MessageID, req.Text, req.SentAt = id, text, at
+				req.TurnMessages = []personalZaloRecentMessage{{
+					MessageID: id, SenderID: req.SenderID, SenderName: req.SenderName, Text: text, SentAt: at,
+				}}
+				return req
+			}
+			call := "@Bbi - Châu "
+			if threadType == personalZaloThreadUser {
+				start.SenderID = "79021"
+				start.ThreadID, start.SourceName = start.SenderID, ""
+				call = "Nhờ nhân viên hỗ trợ, "
+			}
+			start = asTurn(start, "301", call+packingEvidence+", 1 áo XXL\n1 quần XXL\nXong báo c bookship về CL nhen", now.Add(-2*time.Minute))
+			ctx := t.Context()
+			key := internbotWorkKey(start)
+			if err := db.RedisClient.Del(ctx, key).Err(); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = db.RedisClient.Del(context.Background(), key).Err() })
+			first := decode(post("", start, "", http.StatusOK))
+			state, err := readInternbotWork(ctx, db.RedisClient, key)
+			if err != nil || len(state.Items) != 1 || !strings.Contains(first.Text, packingAction) || !strings.Contains(state.Items[0].Brief, packingAction) {
+				t.Fatalf("first handoff must persist the drafted staff action: %q, %+v, %v", first.Text, state.Items, err)
+			}
+			// Simulate the gap while keeping incoming events within the gateway replay limit.
+			state.Items[0].LastAt = now.Add(-36 * time.Minute)
+			data, err := json.Marshal(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.RedisClient.Set(ctx, key, data, internbotWorkLifetime).Err(); err != nil {
+				t.Fatal(err)
+			}
+			ref := state.Items[0].Ref
+			beforeClassifier, beforeFlow, beforeMatcher := classifierCalls.Load(), flowCalls.Load(), workModelCalls.Load()
+			// No recent chat is needed when the handoff already records the work and participant.
+			follow := asTurn(start, "302", "Gấp lắm", now.Add(-time.Minute))
+			follow.RecentMessages = nil
+			update := decode(post("", follow, "", http.StatusOK))
+			if !strings.Contains(update.Text, "Cập nhật việc #"+ref) || !strings.Contains(update.Text, packingUpdate) || !strings.Contains(update.Text, packingReply) {
+				t.Fatalf("follow-up should refer to the same work and produce a grounded proposal: %q", update.Text)
+			}
+			if retry := decode(post("", follow, "", http.StatusOK)); retry.Text != update.Text || workModelCalls.Load() != beforeMatcher+1 {
+				t.Fatalf("retries must reuse the saved work decision: %q", retry.Text)
+			}
+			repeated := asTurn(follow, "303", "Soạn sớm giúp c với", now)
+			post("", repeated, "", http.StatusNoContent)
+			state, err = readInternbotWork(ctx, db.RedisClient, key)
+			if err != nil || len(state.Items) != 1 || state.Items[0].Ref != ref || state.Items[0].Brief != packingUpdate || len(state.Receipts) != 3 {
+				t.Fatalf("reminders must keep one item and a receipt per turn: %+v, %v", state, err)
+			}
+			if classifierCalls.Load() != beforeClassifier || flowCalls.Load() != beforeFlow {
+				t.Fatal("matched work reminders cannot enter the group classifier or the generic reply and tool flow")
+			}
+		})
+	}
+}
+
+func TestInternbotWorkDecisionRequiresEvidenceFromSelectedWork(t *testing.T) {
+	const brief = "Đang chờ bộ phận kế toán đối soát khoản thanh toán."
+	const current = "Bên mình có cập nhật gì chưa em?"
+	item := internbotWorkItem{Ref: "payment", Senders: []string{"customer-a"}, Brief: brief}
+	other := internbotWorkItem{Ref: "shipping", Senders: []string{"customer-a"}, Brief: "Bên giao hàng đang xác nhận lịch lấy hàng."}
+	contextual := internbotWorkDecision{Ref: item.Ref, Evidence: brief, CurrentEvidence: current, ContextOnly: true}
+	for _, tc := range []struct {
+		name, sender, current string
+		items                 []internbotWorkItem
+		decision              internbotWorkDecision
+		want                  string
+	}{
+		{"contextual progress request", "customer-a", current, []internbotWorkItem{item}, contextual, item.Ref},
+		{"same sender has multiple pending items", "customer-a", current, []internbotWorkItem{item, other}, contextual, ""},
+		{"different sender needs specific evidence", "customer-b", current, []internbotWorkItem{item}, contextual, ""},
+		{"new request cannot use earlier current evidence", "customer-a", "Cho em hỏi giá mẫu mới", []internbotWorkItem{item}, contextual, ""},
+		{"model chose the wrong stored item", "customer-a", current, []internbotWorkItem{other}, contextual, ""},
+		{"model quoted text outside selected work", "customer-a", current, []internbotWorkItem{{Ref: item.Ref, Senders: item.Senders, Brief: other.Brief}}, contextual, ""},
+		{"specific follow-up can name one of several items", "customer-a", "Khoản thanh toán kế toán đối soát đến đâu rồi em?", []internbotWorkItem{item, other},
+			internbotWorkDecision{Ref: item.Ref, Evidence: "kế toán đối soát", CurrentEvidence: "kế toán đối soát"}, item.Ref},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if decision := engine.ValidateConversationWorkMatch(tc.decision, tc.current, internbotWorkCandidates(tc.items), tc.sender); decision.Ref != tc.want {
+				t.Fatalf("selected work = %q, want %q", decision.Ref, tc.want)
+			}
+		})
+	}
 }
 
 func TestPersonalZaloInternbotDraftShowsWorkActionOnce(t *testing.T) {
