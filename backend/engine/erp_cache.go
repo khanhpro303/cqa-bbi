@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -68,16 +69,7 @@ func (a *Analyzer) runERPProductCacheJob(ctx context.Context, job models.Job) (*
 	var allProducts []map[string]interface{}
 	seenCodes := make(map[string]bool)
 	for _, p := range data {
-		ma := getStringVal(p, "MA")
-		if ma == "" {
-			ma = getStringVal(p, "ma")
-		}
-		if ma == "" {
-			ma = getStringVal(p, "MA_HANG")
-		}
-		if ma == "" {
-			ma = getStringVal(p, "ma_hang")
-		}
+		ma := firstStringVal(p, "MA", "ma", "MA_HANG", "ma_hang")
 		if ma != "" {
 			if !seenCodes[ma] {
 				seenCodes[ma] = true
@@ -92,170 +84,9 @@ func (a *Analyzer) runERPProductCacheJob(ctx context.Context, job models.Job) (*
 
 	// 4. Map products to the cache structure
 	cachedProducts := make([]map[string]interface{}, 0, len(allProducts))
+	createdAtUnix := time.Now().Unix()
 	for _, p := range allProducts {
-		// 1. MA
-		ma := getStringVal(p, "MA")
-		if ma == "" {
-			ma = getStringVal(p, "ma")
-		}
-		if ma == "" {
-			ma = getStringVal(p, "MA_HANG")
-		}
-		if ma == "" {
-			ma = getStringVal(p, "ma_hang")
-		}
-
-		// 2. TEN_DONG_BO_WEB
-		tenDongBoWeb := getStringVal(p, "TEN_DONG_BO_WEB")
-		if tenDongBoWeb == "" {
-			tenDongBoWeb = getStringVal(p, "ten_dong_bo_web")
-		}
-
-		// 3. TEN
-		ten := getStringVal(p, "TEN")
-		if ten == "" {
-			ten = getStringVal(p, "ten")
-		}
-		if ten == "" {
-			ten = getStringVal(p, "TEN_HANG")
-		}
-		if ten == "" {
-			ten = getStringVal(p, "ten_hang")
-		}
-
-		// 4. THUOC_TINH_1
-		thuocTinh1 := getStringVal(p, "THUOC_TINH_1")
-		if thuocTinh1 == "" {
-			thuocTinh1 = getStringVal(p, "thuoc_tinh_1")
-		}
-
-		// 5. THUOC_TINH_2
-		thuocTinh2 := getStringVal(p, "THUOC_TINH_2")
-		if thuocTinh2 == "" {
-			thuocTinh2 = getStringVal(p, "thuoc_tinh_2")
-		}
-
-		// 6. DON_GIA_BAN
-		donGiaBanVal, _ := getFloatVal(p, "DON_GIA_BAN")
-		if donGiaBanVal == 0 {
-			donGiaBanVal, _ = getFloatVal(p, "don_gia_ban")
-		}
-		if donGiaBanVal == 0 {
-			donGiaBanVal, _ = getFloatVal(p, "DON_GIA")
-		}
-		if donGiaBanVal == 0 {
-			donGiaBanVal, _ = getFloatVal(p, "don_gia")
-		}
-
-		// 7. LINK_ANH
-		linkAnh := getStringVal(p, "LINK_ANH")
-		if linkAnh == "" {
-			linkAnh = getStringVal(p, "link_anh")
-		}
-
-		// 8. NHAN_HIEU_NAME (lấy từ list NHAN_HIEU)
-		nhanHieuName := getStringVal(p, "NHAN_HIEU")
-		if nhanHieuName == "" {
-			nhanHieuName = getStringVal(p, "nhan_hieu")
-		}
-		if nhanHieuName == "" {
-			nhanHieuName = getStringVal(p, "NHAN_HIEU_NAME")
-		}
-		if nhanHieuName == "" {
-			nhanHieuName = getStringVal(p, "nhan_hieu_name")
-		}
-
-		// 9. KHO (lấy từ list KHO_NGAM_DINH_ID)
-		kho := getStringVal(p, "KHO_NGAM_DINH_ID")
-		if kho == "" {
-			kho = getStringVal(p, "kho_ngam_dinh_id")
-		}
-		if kho == "" {
-			kho = getStringVal(p, "KHO")
-		}
-		if kho == "" {
-			kho = getStringVal(p, "kho")
-		}
-		if kho == "" {
-			kho = getStringVal(p, "KHOSP")
-		}
-		if kho == "" {
-			kho = getStringVal(p, "khosp")
-		}
-
-		// 10. MA_CHA
-		maCha := getStringVal(p, "MA_CHA")
-		if maCha == "" {
-			maCha = getStringVal(p, "ma_cha")
-		}
-
-		// 11. DVT (lấy từ list DVT_CHINH_ID)
-		dvt := getStringVal(p, "DVT_CHINH_ID")
-		if dvt == "" {
-			dvt = getStringVal(p, "dvt_chinh_id")
-		}
-		if dvt == "" {
-			dvt = getStringVal(p, "DVT")
-		}
-		if dvt == "" {
-			dvt = getStringVal(p, "dvt")
-		}
-
-		// 12. LIST_TEN_NHOM_VTHH
-		listTenNhomVthh := getStringVal(p, "LIST_TEN_NHOM_VTHH")
-		if listTenNhomVthh == "" {
-			listTenNhomVthh = getStringVal(p, "list_ten_nhom_vthh")
-		}
-
-		// Create combined vectorize string for Astra DB auto-embedding
-		vectorizeParts := []string{}
-		if ma != "" {
-			vectorizeParts = append(vectorizeParts, fmt.Sprintf("Mã: %s", ma))
-		}
-		if ten != "" {
-			vectorizeParts = append(vectorizeParts, fmt.Sprintf("Tên: %s", ten))
-		}
-		if tenDongBoWeb != "" {
-			vectorizeParts = append(vectorizeParts, fmt.Sprintf("Đồng bộ web: %s", tenDongBoWeb))
-		}
-		if nhanHieuName != "" {
-			vectorizeParts = append(vectorizeParts, fmt.Sprintf("Nhãn hiệu: %s", nhanHieuName))
-		}
-		if listTenNhomVthh != "" {
-			vectorizeParts = append(vectorizeParts, fmt.Sprintf("Nhóm: %s", listTenNhomVthh))
-		}
-		if dvt != "" {
-			vectorizeParts = append(vectorizeParts, fmt.Sprintf("Đơn vị tính: %s", dvt))
-		}
-		if kho != "" {
-			vectorizeParts = append(vectorizeParts, fmt.Sprintf("Kho: %s", kho))
-		}
-		if thuocTinh1 != "" {
-			vectorizeParts = append(vectorizeParts, fmt.Sprintf("Màu sắc: %s", thuocTinh1))
-		}
-		if thuocTinh2 != "" {
-			vectorizeParts = append(vectorizeParts, fmt.Sprintf("Kích thước: %s", thuocTinh2))
-		}
-		vectorizeStr := strings.Join(vectorizeParts, ". ") + "."
-
-		// Build the clean document with ONLY the requested fields
-		doc := make(map[string]interface{})
-		doc["MA"] = ma
-		doc["TEN_DONG_BO_WEB"] = tenDongBoWeb
-		doc["TEN"] = ten
-		doc["THUOC_TINH_1"] = thuocTinh1
-		doc["THUOC_TINH_2"] = thuocTinh2
-		doc["DON_GIA_BAN"] = donGiaBanVal
-		doc["LINK_ANH"] = linkAnh
-		doc["NHAN_HIEU_NAME"] = nhanHieuName
-		doc["LIST_TEN_NHOM_VTHH"] = listTenNhomVthh
-		doc["KHO"] = kho
-		doc["MA_CHA"] = maCha
-		doc["DVT"] = dvt
-		doc["$vectorize"] = vectorizeStr
-		doc["created_at"] = time.Now().Unix()
-
-		cachedProducts = append(cachedProducts, doc)
+		cachedProducts = append(cachedProducts, buildERPProductCacheDoc(p, erpURL, createdAtUnix))
 	}
 
 	// Extract unique product groups and save to app_settings table
@@ -438,18 +269,148 @@ func loadCloudifyCredentials(tenantID string, cfg *config.Config) (erpURL, erpDB
 	return
 }
 
+const maxProductImageURLLen = 1024
+
+// buildERPProductCacheDoc maps one Cloudify product payload into the normalized
+// document stored in erp_raw_products and cached_products.
+func buildERPProductCacheDoc(p map[string]interface{}, erpURL string, createdAt int64) map[string]interface{} {
+	ma := firstStringVal(p, "MA", "ma", "MA_HANG", "ma_hang")
+	tenDongBoWeb := firstStringVal(p, "TEN_DONG_BO_WEB", "ten_dong_bo_web")
+	ten := firstStringVal(p, "TEN", "ten", "TEN_HANG", "ten_hang")
+	thuocTinh1 := firstStringVal(p, "THUOC_TINH_1", "thuoc_tinh_1")
+	thuocTinh2 := firstStringVal(p, "THUOC_TINH_2", "thuoc_tinh_2")
+	donGiaBanVal := firstFloatVal(p, "DON_GIA_BAN", "don_gia_ban", "DON_GIA", "don_gia")
+	linkAnh := resolveProductImageURL(p, erpURL)
+	nhanHieuName := firstStringVal(p, "NHAN_HIEU", "nhan_hieu", "NHAN_HIEU_NAME", "nhan_hieu_name")
+	kho := firstStringVal(p, "KHO_NGAM_DINH_ID", "kho_ngam_dinh_id", "KHO", "kho", "KHOSP", "khosp")
+	maCha := firstStringVal(p, "MA_CHA", "ma_cha")
+	dvt := firstStringVal(p, "DVT_CHINH_ID", "dvt_chinh_id", "DVT", "dvt")
+	listTenNhomVthh := firstStringVal(p, "LIST_TEN_NHOM_VTHH", "list_ten_nhom_vthh")
+
+	vectorizeFields := []struct {
+		label string
+		value string
+	}{
+		{"Mã", ma},
+		{"Tên", ten},
+		{"Đồng bộ web", tenDongBoWeb},
+		{"Nhãn hiệu", nhanHieuName},
+		{"Nhóm", listTenNhomVthh},
+		{"Đơn vị tính", dvt},
+		{"Kho", kho},
+		{"Màu sắc", thuocTinh1},
+		{"Kích thước", thuocTinh2},
+	}
+	vectorizeParts := make([]string, 0, len(vectorizeFields))
+	for _, f := range vectorizeFields {
+		if f.value != "" {
+			vectorizeParts = append(vectorizeParts, fmt.Sprintf("%s: %s", f.label, f.value))
+		}
+	}
+
+	return map[string]interface{}{
+		"MA":                 ma,
+		"TEN_DONG_BO_WEB":    tenDongBoWeb,
+		"TEN":                ten,
+		"THUOC_TINH_1":       thuocTinh1,
+		"THUOC_TINH_2":       thuocTinh2,
+		"DON_GIA_BAN":        donGiaBanVal,
+		"LINK_ANH":           linkAnh,
+		"NHAN_HIEU_NAME":     nhanHieuName,
+		"LIST_TEN_NHOM_VTHH": listTenNhomVthh,
+		"KHO":                kho,
+		"MA_CHA":             maCha,
+		"DVT":                dvt,
+		"$vectorize":         strings.Join(vectorizeParts, ". ") + ".",
+		"created_at":         createdAt,
+	}
+}
+
+func firstStringVal(m map[string]interface{}, keys ...string) string {
+	for _, key := range keys {
+		if v := getStringVal(m, key); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func firstFloatVal(m map[string]interface{}, keys ...string) float64 {
+	for _, key := range keys {
+		if v, ok := getFloatVal(m, key); ok && v != 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+// resolveProductImageURL extracts a valid product image URL, preferring an
+// explicit LINK_ANH URL and falling back to Cloudify's uploaded binary image URL
+// (image/image_url) when LINK_ANH is empty or Odoo's false sentinel.
+func resolveProductImageURL(p map[string]interface{}, erpURL string) string {
+	for _, key := range []string{"LINK_ANH", "link_anh", "image", "IMAGE", "image_url", "IMAGE_URL"} {
+		raw := coalesceFalse(getStringVal(p, key))
+		if raw == "" {
+			continue
+		}
+		if normalized := normalizeProductImageURL(raw, erpURL); normalized != "" {
+			return normalized
+		}
+	}
+	return ""
+}
+
+func cloudifyWebBaseURL(erpURL string) string {
+	base := strings.TrimRight(strings.TrimSpace(erpURL), "/")
+	if strings.Contains(base, "bbiapi.cloudify.vn") {
+		return strings.Replace(base, "bbiapi.cloudify.vn", "bbi.cloudify.vn", 1)
+	}
+	return base
+}
+
+func normalizeProductImageURL(raw, erpURL string) string {
+	candidate := strings.TrimSpace(raw)
+	if strings.HasPrefix(candidate, "/web/") {
+		if base := cloudifyWebBaseURL(erpURL); base != "" {
+			candidate = base + candidate
+		}
+	}
+	if len(candidate) > maxProductImageURLLen {
+		return ""
+	}
+	parsed, err := url.Parse(candidate)
+	if err != nil || parsed.Host == "" {
+		return ""
+	}
+	if !strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https") {
+		return ""
+	}
+	return candidate
+}
+
 func getStringVal(m map[string]interface{}, key string) string {
 	if val, ok := m[key]; ok && val != nil {
 		switch v := val.(type) {
 		case string:
 			return v
+		case bool:
+			if !v {
+				return ""
+			}
+			return "true"
 		case []interface{}:
 			if len(v) > 1 {
-				if s, ok := v[1].(string); ok {
+				if s, ok := v[1].(string); ok && !strings.EqualFold(strings.TrimSpace(s), "false") {
 					return s
 				}
 			}
 			if len(v) > 0 {
+				if v[0] == nil {
+					return ""
+				}
+				if b, ok := v[0].(bool); ok && !b {
+					return ""
+				}
 				return fmt.Sprintf("%v", v[0])
 			}
 		default:
