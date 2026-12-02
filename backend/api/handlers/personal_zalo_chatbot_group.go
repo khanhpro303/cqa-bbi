@@ -25,9 +25,10 @@ const (
 )
 
 type personalZaloGroupTurn struct {
-	Inferred bool
-	Staff    bool
-	Speaker  string
+	Inferred     bool
+	Staff        bool
+	Speaker      string
+	Conversation string
 }
 
 type personalZaloPendingReply struct {
@@ -75,20 +76,26 @@ func preparePersonalZaloGroupTurn(ctx context.Context, channel models.Channel, s
 	}
 
 	turn := personalZaloGroupTurn{Staff: staff, Speaker: speaker}
-	if !addressed {
-		var botReplies []string
-		if history := internbotConversationLines(ctx, channel, req); len(history) > 0 {
-			for _, line := range recent {
-				if strings.HasPrefix(line, "Bot → ") {
-					botReplies = append(botReplies, line)
-				}
+	var botReplies []string
+	if history := internbotConversationLines(ctx, channel, req); len(history) > 0 {
+		for _, line := range recent {
+			if strings.HasPrefix(line, "Bot → ") {
+				botReplies = append(botReplies, line)
 			}
-			recent = personalZaloGroupClassifierHistory(history)
 		}
+		recent = personalZaloGroupClassifierHistory(history)
+	}
+	turn.Conversation = personalZaloReplyConversation(req, staff, recent, botReplies)
+	if !addressed {
 		input := personalZaloGroupClassifierInput("Chatbot", req, staff, recent, botReplies)
 		turn.Inferred = needsReply(ctx, req.TenantID, input)
 	}
 	return turn
+}
+
+func personalZaloReplyConversation(req personalZaloChatbotRequest, staff bool, recent, botReplies []string) string {
+	return "Người gửi và giờ gửi tin hiện tại: " + personalZaloCurrentSpeaker(req, staff) + "\n" +
+		personalZaloGroupContext("tin_gan_day", recent) + personalZaloGroupContext("tin_bot_da_gui", botReplies)
 }
 
 func personalZaloGroupClassifierHistory(lines []string) []string {
@@ -100,14 +107,22 @@ func personalZaloGroupClassifierHistory(lines []string) []string {
 }
 
 func personalZaloGroupClassifierInput(mode string, req personalZaloChatbotRequest, staff bool, recent, botReplies []string) string {
+	return "Chế độ Zalo cá nhân: " + mode + "\n" +
+		personalZaloGroupContext("tin_gan_day", recent) +
+		personalZaloGroupContext("tin_bot_da_gui", botReplies) +
+		"Tin mới: " + personalZaloCurrentSpeaker(req, staff) + ": " + personalZaloGroupText(redactPersonalZaloInternbotSecrets(req.Text))
+}
+
+func personalZaloCurrentSpeaker(req personalZaloChatbotRequest, staff bool) string {
 	speaker := personalZaloGroupSpeaker(req, staff)
 	if name := personalZaloGroupText(redactPersonalZaloInternbotSecrets(req.SenderName)); name != "" {
 		speaker += " " + name
 	}
-	return "Chế độ Zalo cá nhân: " + mode + "\n" +
-		personalZaloGroupContext("tin_gan_day", recent) +
-		personalZaloGroupContext("tin_bot_da_gui", botReplies) +
-		"Tin mới: " + speaker + ": " + personalZaloGroupText(redactPersonalZaloInternbotSecrets(req.Text))
+	if !req.SentAt.IsZero() {
+		location := time.FixedZone("ICT", 7*60*60)
+		speaker = req.SentAt.In(location).Format("15:04:05") + " " + speaker
+	}
+	return speaker
 }
 
 // isPersonalZaloGroupStaff tells whether a group sender is one of our staff:

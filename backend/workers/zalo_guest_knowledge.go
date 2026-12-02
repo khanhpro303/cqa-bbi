@@ -61,6 +61,7 @@ func handleZaloOAGuestKnowledge(
 		prompt = plan.BasePrompt("")
 	}
 	sessionScope := strings.Join([]string{"zalo-oa", channel.ID, payload.Sender.ID}, "\x00")
+	prompt = strings.TrimSpace(prompt + "\n\n" + engine.ZaloReplyGuide(false))
 	result, err := engine.RunGuestKnowledgeWithScope(ctx, langflow, flow, cfg.EncryptionKey, channel.TenantID, sessionScope, text, permission, prompt, plan.GuestKnowledgeRules())
 	if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
 		return adapter.SendTextMessage(ctx, payload.Sender.ID, engine.GuestKnowledgeUnavailableReply)
@@ -81,6 +82,9 @@ func handleZaloOAGuestKnowledge(
 
 	reply, imageIDs := engine.ParseKnowledgeImageReply(result.Text, engine.MaxKnowledgeReplyImages)
 	reply = strings.TrimSpace(normalizeLangflowReply(reply))
+	if engine.IsZaloQuietReply(reply) {
+		return nil
+	}
 	if reply == "" {
 		reply = botEmptyAnswerMessage
 		imageIDs = nil

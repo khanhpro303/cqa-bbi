@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,7 @@ func TestZaloTurnPublicTaskClearsInternalMarkers(t *testing.T) {
 	payload := zaloTurnTestPayload("user_send_text", "customer", "m1", "hello", true)
 	payload.CollectedTurn = true
 	payload.CollectedMsgIDs = []string{"forged"}
+	payload.CollectedTimeline = []zaloOATimedText{{SentAtMS: 1, Text: "forged"}}
 	task, err := NewZaloWebhookTask(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +40,7 @@ func TestZaloTurnPublicTaskClearsInternalMarkers(t *testing.T) {
 	if err := json.Unmarshal(task.Payload(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.CollectedTurn || len(got.CollectedMsgIDs) != 0 {
+	if got.CollectedTurn || len(got.CollectedMsgIDs) != 0 || len(got.CollectedTimeline) != 0 {
 		t.Fatalf("public task retained internal markers: %+v", got)
 	}
 }
@@ -86,12 +88,17 @@ func TestZaloTurnCollectionKeySeparatesBoundaries(t *testing.T) {
 func TestZaloTurnMergePreservesOrder(t *testing.T) {
 	first := zaloTurnTestPayload("user_send_text", "customer", "m1", "Danh sách gồm:", true)
 	second := zaloTurnTestPayload("user_send_text", "customer", "m2", "3 mũ FF805", true)
-	got, ok := mergeZaloTurn(zaloTurnState{Messages: []ZaloWebhookPayload{first, second}})
+	firstAt := time.Now().Add(-time.Minute).UnixMilli()
+	first.Timestamp, second.Timestamp = strconv.FormatInt(firstAt, 10), strconv.FormatInt(firstAt+1500, 10)
+	got, ok := mergeZaloTurn(zaloTurnState{Messages: []ZaloWebhookPayload{second, first}})
 	if !ok || got.Message.Text != "Danh sách gồm:\n3 mũ FF805" {
 		t.Fatalf("merged payload = %#v, ok=%v", got.Message.Text, ok)
 	}
 	if !got.CollectedTurn || strings.Join(got.CollectedMsgIDs, ",") != "m1,m2" || !strings.HasPrefix(got.Message.MsgID, "turn-") {
 		t.Fatalf("merged metadata = %+v", got)
+	}
+	if len(got.CollectedTimeline) != 2 || got.CollectedTimeline[0].SentAtMS != firstAt || got.CollectedTimeline[1].SentAtMS != firstAt+1500 {
+		t.Fatalf("timeline lost the source timestamps: %+v", got.CollectedTimeline)
 	}
 }
 

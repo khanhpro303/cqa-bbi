@@ -326,10 +326,15 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 				defer cancelFlow()
 			}
 			memory := personalZaloChatMemory(ctx, cfg, channel, req, identity, models.ChatSessionSourcePersonalZalo)
+			conversation := groupTurn.Conversation
+			if conversation == "" {
+				lines := personalZaloGroupClassifierHistory(internbotConversationLines(ctx, channel, req))
+				conversation = personalZaloReplyConversation(req, groupTurn.Staff, lines, nil)
+			}
 			generation, err = ai.generate(ctx, flowCtx, channel, req, settings, personalZaloAIOptions{
 				scope: turn.FlowScope, identity: identity, guest: guest, complaint: generation.complaint,
 				canHandover: canHandover, staffGroupComplaint: staffGroupComplaint, plan: agentPlan,
-				memory: memory,
+				memory: memory, conversation: conversation,
 			})
 			if generation.settingsError {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_settings_unavailable"})
@@ -352,6 +357,9 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 					ctx, cancelHandover = context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 					defer cancelHandover()
 				}
+			}
+			if engine.IsZaloQuietReply(generation.reply) {
+				generation.reply = ""
 			}
 			if modelHandover, action := parsePersonalZaloHandover(generation.reply); modelHandover {
 				generation.reply = ""

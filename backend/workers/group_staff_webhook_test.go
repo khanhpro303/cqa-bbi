@@ -99,8 +99,10 @@ func TestStaffGroupWebhookAnswersInOpeningTurn(t *testing.T) {
 				SessionID string `json:"session_id"`
 			}
 			err := json.NewDecoder(req.Body).Decode(&input)
-			inputStartsWithQuestion := input.Text == wantFlowInput || strings.HasPrefix(input.Text, wantFlowInput+"\n")
-			if err != nil || !inputStartsWithQuestion || strings.Contains(input.Text, "[@oa]") || input.SessionID == "" {
+			_, current, hasGuide := strings.Cut(input.Text, "\n\nTin nhắn hiện tại:\n")
+			if err != nil || !hasGuide || !strings.Contains(input.Text, engine.ZaloQuietReply) ||
+				(current != wantFlowInput && !strings.HasPrefix(current, wantFlowInput+"\n")) ||
+				strings.Contains(current, "[@oa]") || input.SessionID == "" {
 				t.Errorf("opening turn payload = %+v, %v", input, err)
 			}
 			permissions, err := engine.VerifyPermissionToken(req.Header.Get("X-Langflow-Global-Var-ERP_PERMISSION_TOKEN"), key)

@@ -42,8 +42,7 @@ type personalZaloAIOptions struct {
 	staffGroupComplaint bool
 	canHandover         bool
 	draft               bool
-	// conversation is the thread so far for an Internbot draft
-	// (internbotConversation), added to the draft's prompt.
+	// conversation is the recent thread as seen by the sender.
 	conversation string
 	// memory is what earlier sessions taught about this chat
 	// (personalZaloChatMemory), added to the prompt.
@@ -148,6 +147,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	if !options.draft && options.canHandover {
 		handoverGuide = personalZaloHandoverPrompt(channel)
 	}
+	replyGuide := strings.TrimSpace(engine.ZaloReplyGuide(options.draft || req.ThreadType == personalZaloThreadGroup) + "\n\n" + options.conversation)
 
 	switch {
 	case options.guest:
@@ -185,13 +185,12 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			if options.memory != "" {
 				prompt = strings.TrimSpace(prompt + "\n\n" + options.memory)
 			}
-			if options.conversation != "" {
-				prompt = strings.TrimSpace(prompt + "\n\n" + options.conversation)
-			}
+			prompt = strings.TrimSpace(prompt + "\n\n" + replyGuide)
 			response, err = engine.RunPersonalZaloGuestDraft(flowCtx, ai.scoped, flow, ai.cfg.EncryptionKey,
 				req.TenantID, options.scope, req.Text, permission, prompt, guide, complaints, plan.GuestKnowledgeRules())
 		} else {
-			response, err = runPersonalZaloGuest(flowCtx, ai.scoped, ai.cfg, flow, req, options.scope, options.complaint, false, plan, options.memory, handoverGuide)
+			response, err = runPersonalZaloGuest(flowCtx, ai.scoped, ai.cfg, flow, req, options.scope, options.complaint, false, plan, options.memory,
+				strings.TrimSpace(handoverGuide+"\n\n"+replyGuide))
 		}
 		if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
 			result.reply = engine.GuestKnowledgeUnavailableReply
@@ -240,10 +239,8 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			if options.memory != "" {
 				grant.draftGuide += "\n\n" + options.memory
 			}
-			if options.conversation != "" {
-				grant.draftGuide += "\n\n" + options.conversation
-			}
 		}
+		grant.replyGuide = replyGuide
 		if !options.draft {
 			grant.memory = options.memory
 			grant.handoverGuide = handoverGuide
@@ -287,7 +284,8 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		}
 		return result, err
 	case options.complaint && flow.PublicFlowIDSource == engine.LangflowSourceTenant && flow.APIKeySource == engine.LangflowSourceTenant:
-		response, err := runPersonalZaloGuest(flowCtx, ai.scoped, ai.cfg, flow, req, options.scope, true, options.staffGroupComplaint, plan, options.memory, handoverGuide)
+		response, err := runPersonalZaloGuest(flowCtx, ai.scoped, ai.cfg, flow, req, options.scope, true, options.staffGroupComplaint, plan, options.memory,
+			strings.TrimSpace(handoverGuide+"\n\n"+replyGuide))
 		result.reply, _ = engine.ParseKnowledgeImageReply(response.Text, 0)
 		return result, err
 	default:
@@ -304,6 +302,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			}
 		}
 		input, prompt := addPersonalZaloHandoverGuide(req.Text, prompt, handoverGuide)
+		input, prompt = engine.AddZaloReplyGuide(input, prompt, replyGuide)
 		if plan.UsesRule(engine.PromptProductAdvice) {
 			input, prompt = engine.AddProductAdviceInstruction(req.TenantID, input, prompt)
 		}

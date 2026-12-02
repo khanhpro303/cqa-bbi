@@ -190,9 +190,11 @@ func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 	payload := messages[len(messages)-1]
 	parts := make([]string, 0, len(state.Messages))
 	ids := make([]string, 0, len(state.Messages))
+	timeline := make([]zaloOATimedText, 0, len(state.Messages))
 	for _, message := range messages {
 		if text := strings.TrimSpace(message.Message.Text); text != "" {
 			parts = append(parts, text)
+			timeline = append(timeline, zaloOATimedText{SentAtMS: webhookTime(message.Timestamp).UnixMilli(), Text: text})
 		}
 		if id := strings.TrimSpace(message.Message.MsgID); id != "" {
 			ids = append(ids, id)
@@ -209,6 +211,7 @@ func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 	payload.CollectedTurn = true
 	payload.CollectedMsgIDs = ids
 	payload.CollectedSessionID = state.SessionID
+	payload.CollectedTimeline = timeline
 	sum := sha256.Sum256([]byte(strings.Join(ids, "\x00") + "\x00" + text))
 	payload.Message.MsgID = "turn-" + hex.EncodeToString(sum[:16])
 	return payload, text != ""

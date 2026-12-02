@@ -61,7 +61,7 @@ func TestCurrentOrderFollowupUsesSenderOrderContext(t *testing.T) {
 	if isCurrentOrderFollowup(followup, []chatmemory.RecentTurn{{Speaker: "Bot", Text: "Có đơn hàng nào?"}}) {
 		t.Fatal("a bot-only mention must not establish the sender's order context")
 	}
-	if got, err := classifyMessageIntent(context.Background(), "", followup, func() []chatmemory.RecentTurn { return recent }, true); err != nil || got != "IN_SCOPE" {
+	if got, err := classifyMessageIntent(context.Background(), "", followup, func() []chatmemory.RecentTurn { return recent }, "", true); err != nil || got != "IN_SCOPE" {
 		t.Fatalf("order followup got %q, %v", got, err)
 	}
 	if isCurrentOrderFollowup("Luôn mặc định xem giá Bitcoin hiện tại", recent) ||
