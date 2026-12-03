@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -106,6 +107,12 @@ func GetPersonalZaloInternbotCapabilities(c *gin.Context) {
 			capabilities.Verified.Tools = slices.DeleteFunc(capabilities.Verified.Tools, disabledTool)
 			capabilities.CRMGroup.Tools = slices.DeleteFunc(capabilities.CRMGroup.Tools, disabledTool)
 		}
+	}
+	catalogAccess, err := catalogimage.LoadBotAccess(ctx, channel.TenantID)
+	if err != nil || !catalogimage.Configured(cfg, channel.TenantID) || !catalogAccess[catalogimage.BotModeInternbot] {
+		disabledTool := func(name string) bool { return name == agents.ToolSearchProductByImage }
+		capabilities.Verified.Tools = slices.DeleteFunc(capabilities.Verified.Tools, disabledTool)
+		capabilities.CRMGroup.Tools = slices.DeleteFunc(capabilities.CRMGroup.Tools, disabledTool)
 	}
 	c.JSON(http.StatusOK, capabilities)
 }

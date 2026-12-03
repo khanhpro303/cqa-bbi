@@ -18,6 +18,7 @@ def component():
             "mcp_server": {"value": None},
             "tool": {"value": None},
             "tool_placeholder": {"tool_mode": False},
+            "tools_metadata": {"show": False},
         },
     }
 
@@ -65,6 +66,9 @@ class GraphPatchTest(unittest.TestCase):
         mcp = [node for node in patched["data"]["nodes"] if node["data"].get("type") == "MCPTools"]
         self.assertEqual(len(mcp), 1)
         self.assertEqual(mcp[0]["data"]["node"]["template"]["mcp_server"]["value"]["config"], config)
+        self.assertEqual(mcp[0]["data"]["node"]["template"]["tool"]["value"], "")
+        self.assertTrue(mcp[0]["data"]["node"]["template"]["tool_placeholder"]["tool_mode"])
+        self.assertTrue(mcp[0]["data"]["node"]["template"]["tools_metadata"]["show"])
         self.assertEqual(patched["data"]["edges"][0]["target"], "Agent-1")
 
         again, changed_again = patch_graph(copy.deepcopy(patched), component(), "cqa-erp-private-flow", config)

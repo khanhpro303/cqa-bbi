@@ -104,8 +104,14 @@ func RecordZaloOAOutboundContext(ctx context.Context, payload ZaloWebhookPayload
 	defer cancel()
 	key := zaloOAOutboundKey(payload.AppID, oaID, threadType, payload.Recipient.ID)
 	seenKey := fmt.Sprintf("%s:seen:%x", key, sha256.Sum256([]byte(id)))
-	return storeZaloOAOutbound.Run(ctx, db.RedisClient, []string{key, seenKey},
-		at, string(entry), zaloOAOutboundLimit, int(zaloOAOutboundTTL/time.Second)).Err()
+	if err := storeZaloOAOutbound.Run(ctx, db.RedisClient, []string{key, seenKey},
+		at, string(entry), zaloOAOutboundLimit, int(zaloOAOutboundTTL/time.Second)).Err(); err != nil {
+		return err
+	}
+	if strings.HasSuffix(payload.EventName, "_image") {
+		return recordOAOutboundCatalogImage(ctx, key, id, staff, time.UnixMilli(at), imageURLs(payload.Message.Attachments))
+	}
+	return nil
 }
 
 func zaloOABatchContext(ctx context.Context, payload ZaloWebhookPayload, creds channels.ZaloOACredentials, externalID, groupID string) string {

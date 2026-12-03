@@ -36,6 +36,7 @@ var bothTiers = []string{TierPublic, TierPrivate}
 // api/handlers keeps it in step with the server's tool list.
 var toolCatalog = []ToolInfo{
 	{Name: "search_products", Group: ToolGroupProducts, Tiers: bothTiers},
+	{Name: ToolSearchProductByImage, Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "search_product_variants", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "inventory_by_sku", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "inventory_by_line", Group: ToolGroupProducts, Tiers: bothTiers},
@@ -58,9 +59,10 @@ var toolCatalog = []ToolInfo{
 
 // Tool names the prompt composer and the worker look for.
 const (
-	ToolComplaintRecord = "complaint_record"
-	ToolLookupOrder     = "lookup_order"
-	ToolB2BPromotions   = "lookup_b2b_promotions"
+	ToolComplaintRecord      = "complaint_record"
+	ToolLookupOrder          = "lookup_order"
+	ToolB2BPromotions        = "lookup_b2b_promotions"
+	ToolSearchProductByImage = "search_product_by_image"
 	// Product recommendations (package recommend).
 	ToolRecommendProducts = "recommend_products"
 	ToolPurchaseHistory   = "customer_purchase_history"

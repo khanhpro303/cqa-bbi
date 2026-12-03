@@ -2,14 +2,20 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
-	"errors"
+	"encoding/json"
+	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -18,119 +24,23 @@ import (
 	"gorm.io/gorm"
 )
 
-type catalogImageTestCache struct {
-	redis.Cmdable
-	persisted map[string][]byte
-}
-
-func (cache catalogImageTestCache) MGet(_ context.Context, keys ...string) *redis.SliceCmd {
-	values := make([]any, len(keys))
-	for i, key := range keys {
-		if value, ok := cache.persisted[key]; ok {
-			values[i] = string(value)
-		}
-	}
-	return redis.NewSliceResult(values, nil)
-}
-
-func (cache catalogImageTestCache) Set(_ context.Context, key string, value any, _ time.Duration) *redis.StatusCmd {
-	cache.persisted[key] = value.([]byte)
-	return redis.NewStatusResult("OK", nil)
-}
-
-func catalogImageTestContext(ctx context.Context, cache redis.Cmdable, collection string, req personalZaloChatbotRequest, lookup catalogImageLookup) string {
-	return renderCatalogImageTurnMatches(catalogImageTurnMatches(ctx, cache, collection, req, lookup),
-		func(engine.CatalogImageCandidate) bool { return true })
-}
-
-func TestCatalogImageContextReusesOriginalMessage(t *testing.T) {
-	now := time.Date(2026, time.December, 3, 1, 30, 0, 0, time.UTC)
-	cache := catalogImageTestCache{persisted: make(map[string][]byte)}
-	const collection = "catalog_images_trial"
-	imageReq := personalZaloChatbotRequest{
-		TenantID: "tenant-a", ChannelID: "channel-a", AccountExternalID: "777",
-		ThreadID: "thread-a", ThreadType: personalZaloThreadGroup, SenderID: "123",
-		MessageID: "100", SentAt: now, ImageAttachments: []personalZaloPhoto{{URL: testPersonalPhotoURL}},
-	}
-	lookup := func(context.Context, string) ([]engine.CatalogImageCandidate, error) {
-		return []engine.CatalogImageCandidate{
-			{ParentCode: "N17", Name: "Nón N17", Category: "Mũ bảo hiểm", Similarity: 0.94},
-			{ParentCode: "N18", Name: "Nón N18", Category: "Mũ bảo hiểm", Similarity: 0.90},
-		}, nil
-	}
-	catalogImageTurnMatches(t.Context(), cache, collection, imageReq, lookup)
-	inaccessiblePhoto := func(context.Context, string) ([]engine.CatalogImageCandidate, error) {
-		return nil, errors.New("photo no longer downloadable")
-	}
-	followup := imageReq
-	followup.MessageID = "199"
-	followup.ImageAttachments = nil
-	followup.SentAt = now.Add(40 * time.Minute)
-	followup.Text = "còn bé nào 3xl ko em"
-	followup.RecentMessages = []personalZaloRecentMessage{{
-		MessageID: imageReq.MessageID, SenderID: imageReq.SenderID, SentAt: now,
-	}}
-	followup.ImageContext = catalogImageTestContext(t.Context(), cache, collection, followup, inaccessiblePhoto)
-	prompt := personalZaloReplyConversation(followup, false, nil, nil)
-	if !strings.Contains(prompt, "Tin ảnh 100, 08:30:00") || !strings.Contains(prompt, "Nón N17") ||
-		!strings.Contains(prompt, "Nón N18") || !strings.Contains(prompt, "ứng viên") {
-		t.Fatalf("expected the original image candidates in the follow-up prompt, got %q", prompt)
-	}
-	for _, other := range []struct {
-		tenant, channel, thread string
-	}{
-		{"tenant-b", "channel-a", "thread-a"},
-		{"tenant-a", "channel-b", "thread-a"},
-		{"tenant-a", "channel-a", "thread-b"},
-	} {
-		replay := followup
-		replay.TenantID, replay.ChannelID, replay.ThreadID = other.tenant, other.channel, other.thread
-		if evidence := catalogImageTestContext(t.Context(), cache, collection, replay, inaccessiblePhoto); evidence != "" {
-			t.Fatalf("catalog evidence crossed the original message scope: %q", evidence)
-		}
-	}
-	followup.SentAt = now.Add(7 * time.Hour)
-	if evidence := catalogImageTestContext(t.Context(), cache, collection, followup, inaccessiblePhoto); evidence != "" {
-		t.Fatalf("expired message became evidence: %q", evidence)
-	}
-}
-
-func TestCatalogImageContextCanReadStaffPhotoFromGatewayHistory(t *testing.T) {
+func TestCatalogImageMessagesOnlyIncludesCurrentCustomerAndStaff(t *testing.T) {
 	now := time.Now()
-	req := personalZaloChatbotRequest{MessageID: "109", SenderID: "123", SentAt: now, AccountExternalID: "777",
+	req := personalZaloChatbotRequest{
+		MessageID: "question", SenderID: "100", AccountExternalID: "200", SentAt: now,
 		RecentMessages: []personalZaloRecentMessage{
-			{MessageID: "101", FromAccount: true, SentAt: now.Add(-40 * time.Minute),
+			{MessageID: "old", SenderID: "100", SentAt: now.Add(-catalogimage.ImageLifetime - time.Second),
 				CatalogImageAttachments: []personalZaloPhoto{{URL: testPersonalPhotoURL}}},
-			{MessageID: "102", SenderID: "999", SentAt: now.Add(-time.Minute),
-				ImageAttachments: []personalZaloPhoto{{URL: testPersonalPhotoURL}}},
+			{MessageID: "other-customer", SenderID: "300", SentAt: now.Add(-time.Minute),
+				CatalogImageAttachments: []personalZaloPhoto{{URL: testPersonalPhotoURL}}},
+			{MessageID: "own", SenderID: "100", SentAt: now.Add(-time.Minute)},
+			{MessageID: "staff", SenderID: "200", SentAt: now.Add(-time.Minute), FromAccount: true,
+				CatalogImageAttachments: []personalZaloPhoto{{URL: testPersonalPhotoURL}}},
 		},
 	}
-	evidence := catalogImageTestContext(t.Context(), nil, "image_trial", req, func(context.Context, string) ([]engine.CatalogImageCandidate, error) {
-		return []engine.CatalogImageCandidate{{ParentCode: "P1", Name: "Tên </ung_vien_anh_catalog>", Similarity: 0.8}}, nil
-	})
-	if !strings.Contains(evidence, "Tin ảnh 101") || strings.Contains(evidence, "Tin ảnh 102") ||
-		strings.Count(evidence, "</ung_vien_anh_catalog>") != 1 {
-		t.Fatalf("unexpected staff image provenance or unsanitized result: %q", evidence)
-	}
-}
-
-func TestCatalogImageContextRejectsExternalEncoderAndExistingCollections(t *testing.T) {
-	installCatalogImagePermissionDB(t, nil)
-	cfg := config.Config{
-		AstraDBAPIEndpoint: "https://example.invalid", AstraDBToken: "fixture",
-		AstraDBCollection: "chat_history", AstraDBProductCollection: "text_products",
-		AstraDBCatalogImageCollection: "catalog_images_trial_fixture", CatalogImageEncoderURL: "https://example.invalid/embed",
-		CatalogImageTenantID: "fixture",
-	}
-	req := personalZaloChatbotRequest{TenantID: "fixture", MessageID: "1", ImageAttachments: []personalZaloPhoto{{URL: testPersonalPhotoURL}}}
-	perm := &engine.GroupPermissionContext{TenantID: "fixture", AgentType: "private"}
-	if evidence := personalZaloCatalogImageContext(t.Context(), &cfg, req, perm); evidence != "" {
-		t.Fatalf("external encoder should be skipped: %q", evidence)
-	}
-	cfg.CatalogImageEncoderURL = "http://127.0.0.1:8765/embed"
-	cfg.AstraDBCatalogImageCollection = cfg.AstraDBProductCollection
-	if evidence := personalZaloCatalogImageContext(t.Context(), &cfg, req, perm); evidence != "" {
-		t.Fatalf("existing catalog text collection should be skipped: %q", evidence)
+	got := catalogImageMessages(req)
+	if len(got) != 2 || got[0].ID != "staff" || len(got[0].URLs) != 1 || got[1].ID != "own" || len(got[1].URLs) != 0 {
+		t.Fatalf("unexpected image references: %+v", got)
 	}
 }
 
@@ -156,87 +66,129 @@ func installCatalogImagePermissionDB(t *testing.T, query func(*gorm.DB)) {
 	}
 }
 
-func TestCatalogImageContextRechecksERPProductPermissionsOnCacheHit(t *testing.T) {
-	const tenant, collection = "tenant-catalog-permissions", "catalog_images_v1"
-	var queries int
+func TestCatalogImageMCPRespectsERPActivation(t *testing.T) {
 	installCatalogImagePermissionDB(t, func(query *gorm.DB) {
-		rows, ok := query.Statement.Dest.(*[]models.CachedProduct)
-		if !ok {
-			return
+		if rows, ok := query.Statement.Dest.(*[]models.AppSetting); ok {
+			*rows = []models.AppSetting{{SettingKey: "erp_integration_active", ValuePlain: "false"}}
 		}
-		queries++
-		if !slices.Contains(query.Statement.Vars, any(tenant)) || !strings.Contains(query.Statement.SQL.String(), "tenant_id = ? AND ma IN") {
-			t.Errorf("expected tenant-scoped batch SKU lookup, got %s %v", query.Statement.SQL.String(), query.Statement.Vars)
-		}
-		*rows = []models.CachedProduct{
-			{TenantID: tenant, MA: "allowed", MA_CHA: "shared", LIST_TEN_NHOM_VTHH: "Nón", NHAN_HIEU_NAME: "LS2"},
-			{TenantID: tenant, MA: "allowed-copy", MA_CHA: "shared", LIST_TEN_NHOM_VTHH: "Nón", NHAN_HIEU_NAME: "LS2"},
-			{TenantID: tenant, MA: "allowed-2", MA_CHA: "shared", LIST_TEN_NHOM_VTHH: "Nón", NHAN_HIEU_NAME: "LS2"},
-			{TenantID: tenant, MA: "allowed-3", MA_CHA: "shared", LIST_TEN_NHOM_VTHH: "Nón", NHAN_HIEU_NAME: "LS2"},
-			{TenantID: tenant, MA: "allowed-4", MA_CHA: "shared", LIST_TEN_NHOM_VTHH: "Nón", NHAN_HIEU_NAME: "LS2"},
-			{TenantID: tenant, MA: "other-brand-first", MA_CHA: "shared", LIST_TEN_NHOM_VTHH: "Nón", NHAN_HIEU_NAME: "Other"},
-			{TenantID: tenant, MA: "other-brand", MA_CHA: "shared", LIST_TEN_NHOM_VTHH: "Nón", NHAN_HIEU_NAME: "Other"},
-			{TenantID: tenant, MA: "other-group", MA_CHA: "shared", LIST_TEN_NHOM_VTHH: "Găng", NHAN_HIEU_NAME: "LS2"},
-			{TenantID: tenant, MA: "other-parent", MA_CHA: "other", LIST_TEN_NHOM_VTHH: "Nón", NHAN_HIEU_NAME: "LS2"},
+	})
+	permissions := &engine.GroupPermissionContext{TenantID: "tenant", AgentType: "public", ChannelID: "oa", TurnID: "turn"}
+	result := handleCatalogImageTool(t.Context(), permissions, map[string]json.RawMessage{
+		"image_ref": json.RawMessage(`"anh_demo_1"`),
+	})
+	body, err := json.Marshal(result)
+	if err != nil || result["isError"] != true || !strings.Contains(string(body), "forbidden_scope") {
+		t.Fatalf("catalog image MCP accepted an OA turn with ERP off: %s", body)
+	}
+}
+
+func TestCatalogImageToolReusesCacheWithinScope(t *testing.T) {
+	const tenant, collection = "tenant-catalog-permissions", "catalog_images_v1"
+	const channel, account, thread = "channel", "account", "thread"
+	key, _ := catalogimage.SettingKey(catalogimage.BotModePersonalZalo)
+	enabled := true
+	var readCount int
+	installCatalogImagePermissionDB(t, func(query *gorm.DB) {
+		switch rows := query.Statement.Dest.(type) {
+		case *[]models.AppSetting:
+			if enabled {
+				*rows = []models.AppSetting{{SettingKey: key, ValuePlain: "true"}}
+			}
+		case *[]models.CachedProduct:
+			readCount++
+			if !slices.Contains(query.Statement.Vars, any(tenant)) || !strings.Contains(query.Statement.SQL.String(), "tenant_id = ? AND ma IN") {
+				t.Errorf("expected tenant-scoped batch SKU lookup, got %s %v", query.Statement.SQL.String(), query.Statement.Vars)
+			}
+			*rows = []models.CachedProduct{
+				{TenantID: tenant, MA: "allowed", MA_CHA: "parent", LIST_TEN_NHOM_VTHH: "Nón", NHAN_HIEU_NAME: "LS2"},
+				{TenantID: tenant, MA: "other-brand", MA_CHA: "parent", LIST_TEN_NHOM_VTHH: "Nón", NHAN_HIEU_NAME: "Other"},
+				{TenantID: tenant, MA: "other-parent", MA_CHA: "other", LIST_TEN_NHOM_VTHH: "Nón", NHAN_HIEU_NAME: "LS2"},
+			}
 		}
 	})
 	cache := redis.NewClient(&redis.Options{Addr: "127.0.0.1:0"})
-	cache.AddHook(&catalogReplayRedis{values: make(map[string]string)})
+	stored := &catalogReplayRedis{values: make(map[string]string)}
+	cache.AddHook(stored)
 	previousRedis := db.RedisClient
 	db.RedisClient = cache
 	t.Cleanup(func() {
 		db.RedisClient = previousRedis
 		_ = cache.Close()
 	})
-	image := personalZaloChatbotRequest{TenantID: tenant, MessageID: "original", SenderID: "123", SentAt: time.Now(),
-		ImageAttachments: []personalZaloPhoto{{URL: testPersonalPhotoURL}}}
-	lookup := func(context.Context, string) ([]engine.CatalogImageCandidate, error) {
-		return []engine.CatalogImageCandidate{
-			{SKU: "other-brand-first", ParentCode: "shared", Name: "Allowed candidate", Similarity: 0.99},
-			{SKU: "allowed", ParentCode: "shared", Name: "Allowed candidate"},
-			{SKU: "allowed-copy", ParentCode: "shared", Name: "ALLOWED  CANDIDATE"},
-			{SKU: "other-brand", ParentCode: "shared", Name: "Brand restricted"},
-			{SKU: "other-group", ParentCode: "shared", Name: "Group restricted"},
-			{SKU: "other-parent", ParentCode: "shared", Name: "Parent mismatch"},
-			{ParentCode: "shared", Name: "No indexed SKU"},
-			{SKU: "allowed-2", ParentCode: "shared", Name: "Second colorway"},
-			{SKU: "allowed-3", ParentCode: "shared", Name: "Third colorway"},
-			{SKU: "allowed-4", ParentCode: "shared", Name: "Fourth colorway"},
-		}, nil
+	// Seed the message-keyed cache format used before the MCP tool existed.
+	parts, _ := json.Marshal([]string{collection, tenant, channel, account, "user", thread, "original"})
+	stored.values[fmt.Sprintf("zalo_catalog_image:v2:%x", sha256.Sum256(parts))] = `[{"photo":1,"candidates":[
+		{"SKU":"other-brand","ParentCode":"parent","Name":"Brand restricted"},
+		{"SKU":"other-parent","ParentCode":"parent","Name":"Parent mismatch"},
+		{"SKU":"allowed","ParentCode":"parent","Name":"Allowed candidate"}
+	]}]`
+	cfg := &config.Config{
+		CatalogImageTenantID: tenant, AstraDBCatalogImageCollection: collection,
+		AstraDBAPIEndpoint: "https://example.invalid", AstraDBToken: "fixture", CatalogImageEncoderURL: "http://127.0.0.1:0/embed",
 	}
-	catalogImageTurnMatches(t.Context(), cache, collection, image, lookup)
-	followup := personalZaloChatbotRequest{TenantID: tenant, MessageID: "followup", SenderID: image.SenderID, SentAt: image.SentAt.Add(40 * time.Minute),
-		RecentMessages: []personalZaloRecentMessage{{MessageID: image.MessageID, SenderID: image.SenderID, SentAt: image.SentAt}}}
-	cfg := &config.Config{CatalogImageTenantID: tenant, AstraDBCatalogImageCollection: collection, AstraDBAPIEndpoint: "https://example.invalid",
-		AstraDBToken: "fixture", CatalogImageEncoderURL: "http://127.0.0.1:0/embed"}
-	perm := &engine.GroupPermissionContext{TenantID: tenant, AgentType: "public", Groups: []engine.GroupPermission{{
-		GroupID: "g1", Resources: []engine.ResourcePermission{{
-			Resource: "products", IsEnabled: true, ScopeType: "own", ProductGroups: []string{"nón"}, Brands: []string{"ls2"},
+	perm := engine.GroupPermissionContext{
+		TenantID: tenant, AgentType: "public", ChannelID: channel, PersonalZalo: true,
+		ZaloUserID: "user", TurnID: "followup", Groups: []engine.GroupPermission{{
+			GroupID: "g1", Resources: []engine.ResourcePermission{{
+				Resource: "products", IsEnabled: true, ScopeType: "own", ProductGroups: []string{"nón"}, Brands: []string{"ls2"},
+			}},
 		}},
-	}}}
-	got := personalZaloCatalogImageContext(t.Context(), cfg, followup, perm)
-	for _, expected := range []string{"Allowed candidate", "Second colorway", "Third colorway"} {
-		if !strings.Contains(got, expected) {
-			t.Errorf("evidence omitted permitted colorway %q: %q", expected, got)
+	}
+	ctx := t.Context()
+	messages := []catalogimage.Message{{ID: "original", Sender: "khách", SentAt: time.Now().Add(-40 * time.Minute)}}
+	conversation := strings.Join([]string{account, "user", thread}, "\x00")
+	guide, cleanup := catalogimage.PrepareTurn(ctx, cfg, &perm, conversation, messages)
+	defer cleanup()
+	ref := regexp.MustCompile(`anh_[a-f0-9]+_1`).FindString(guide)
+	if ref == "" || readCount != 0 || strings.Contains(guide, "Allowed candidate") {
+		t.Fatalf("preparing the turn should expose only an attachment reference: %q", guide)
+	}
+	search := func(p *engine.GroupPermissionContext, id string) catalogimage.SearchResult {
+		return catalogimage.Search(ctx, cfg, p, id, func(context.Context, string) (ai.ImageInput, error) {
+			t.Error("cached or unauthorized image must not download")
+			return ai.ImageInput{}, fmt.Errorf("unexpected download")
+		})
+	}
+	if got := search(&perm, ref); got.State != "candidates" || len(got.Candidates) != 1 || got.Candidates[0].Name != "Allowed candidate" {
+		t.Fatalf("expected only the visible product from the cache, got %+v", got)
+	}
+	if got := search(&perm, "https://photo.zdn.vn/mock.jpg"); got.State != "image_unavailable" {
+		t.Fatalf("tool accepted an arbitrary URL: %+v", got)
+	}
+	for _, change := range []func(*engine.GroupPermissionContext){
+		func(p *engine.GroupPermissionContext) { p.TurnID = "other-turn" },
+		func(p *engine.GroupPermissionContext) { p.ZaloUserID = "other-user" },
+		func(p *engine.GroupPermissionContext) { p.ChannelID = "other-channel" },
+	} {
+		replay := perm
+		change(&replay)
+		if got := search(&replay, ref); got.State != "image_unavailable" {
+			t.Fatalf("reference was reusable by another turn: %+v", got)
 		}
 	}
-	for _, unexpected := range []string{"restricted", "Parent mismatch", "No indexed SKU", "ALLOWED  CANDIDATE", "0.990", "Fourth colorway"} {
-		if strings.Contains(got, unexpected) {
-			t.Errorf("unexpected evidence %q under current product permissions: %q", unexpected, got)
-		}
+	if leaked, done := catalogimage.PrepareTurn(ctx, cfg, &perm, conversation+"-other", messages); leaked != "" {
+		done()
+		t.Fatalf("cache from another thread was offered: %q", leaked)
 	}
 	perm.Groups[0].Resources[0].Brands = []string{"new-brand"}
-	if got := personalZaloCatalogImageContext(t.Context(), cfg, followup, perm); got != "" {
-		t.Fatalf("cached evidence survived a narrower brand grant: %q", got)
+	if got := search(&perm, ref); got.State != "no_visible_match" {
+		t.Fatalf("cached candidates escaped changed visibility: %+v", got)
 	}
-	perm.Groups[0].Resources[0].IsEnabled = false
-	if got := personalZaloCatalogImageContext(t.Context(), cfg, followup, perm); got != "" {
-		t.Fatalf("cached evidence rendered with a disabled product resource: %q", got)
+	enabled = false
+	if got := search(&perm, ref); got.State != "forbidden_scope" {
+		t.Fatalf("old turn ignored opt-out: %+v", got)
 	}
-	if got := personalZaloCatalogImageContext(t.Context(), cfg, followup, nil); got != "" {
-		t.Fatalf("cached evidence rendered without a verified ERP grant: %q", got)
+	enabled = true
+	perm.AgentKey = "agent-without-tool"
+	if got, done := catalogimage.PrepareTurn(ctx, cfg, &perm, conversation, messages); got != "" {
+		done()
+		t.Fatalf("agent without selected tool was offered references: %q", got)
 	}
-	if queries != 2 {
-		t.Fatalf("SKU lookup count = %d, want 2 permitted turns", queries)
+	perm.AgentTools = []string{agents.ToolSearchProductByImage}
+	if got, done := catalogimage.PrepareTurn(ctx, cfg, &perm, conversation, messages); got == "" {
+		done()
+		t.Fatal("agent with selected tool could not use the cache")
+	} else {
+		done()
 	}
 }

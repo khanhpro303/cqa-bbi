@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -36,7 +37,8 @@ func GetSettings(c *gin.Context) {
 	for _, s := range settings {
 		if s.SettingKey == "erp_global_method_permissions" ||
 			strings.HasPrefix(s.SettingKey, "notification-route:") ||
-			strings.HasPrefix(s.SettingKey, promotionBotKeyPrefix) {
+			strings.HasPrefix(s.SettingKey, promotionBotKeyPrefix) ||
+			catalogimage.IsSettingKey(s.SettingKey) {
 			continue
 		}
 		if s.ValuePlain != "" {

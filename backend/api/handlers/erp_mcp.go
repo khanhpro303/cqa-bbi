@@ -46,6 +46,7 @@ const erpVariantToolDescription = "Tra các biến thể trong một dòng đã 
 
 var erpMCPTools = []erpMCPTool{
 	promotionMCPTool(),
+	catalogImageMCPTool(),
 	newERPMCPTool("search_products", "Tìm dòng sản phẩm, giá, hoặc các dòng trùng tên. search là tên, mã hoặc loại sản phẩm khách hỏi. intent là price hoặc stock. Tool này không trả tồn kho. Nếu cần tồn theo màu hay size, lấy mã cha rồi gọi search_product_variants với include_stock=true. Chỉ dùng inventory_by_line khi cần tồn tổng của dòng."+erpLookupToolInstruction, "products", []string{"search"}, "search", "limit", "intent", "exact_web_name", "color", "size", "brand", "parent_code"),
 	newERPMCPTool("search_product_variants", erpVariantToolDescription+" include_stock đính kèm tồn khả dụng 1.KHO-TONG khi tra được. Biến thể thiếu ton_kho chưa có kết quả tồn."+erpLookupToolInstruction, "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock"),
 	newERPMCPTool("inventory_by_sku", "Tra tồn khả dụng 1.KHO-TONG của MỘT biến thể. Khi chỉ có tên dòng và thuộc tính màu/size, dùng search cùng color/size/brand để phân giải SKU. Hỏi tồn của cả dòng thì dùng inventory_by_line; nếu lỡ truyền mã cha, hệ thống trả tổng cả dòng."+erpLookupToolInstruction, "inventory", nil, "sku", "search", "limit", "parent_code", "exact_web_name", "color", "size", "brand"),
@@ -188,6 +189,9 @@ func ERPMCP(c *gin.Context) {
 			!promotionToolAllowedForBot(c.Request.Context(), turn.permissions) {
 			listed = slices.DeleteFunc(listed, isB2BPromotionTool)
 		}
+		if slices.ContainsFunc(listed, isCatalogImageTool) && !catalogImageMCPVisible(c.Request.Context(), tenantID, turn.permissions) {
+			listed = slices.DeleteFunc(listed, isCatalogImageTool)
+		}
 		reply(gin.H{"tools": listed})
 	case "tools/call":
 		var params struct {
@@ -222,6 +226,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if preview {
 			fail(-32602, "Tool unavailable in knowledge preview")
+			return
+		}
+		if params.Name == agents.ToolSearchProductByImage {
+			reply(handleCatalogImageTool(c.Request.Context(), turn.permissions, params.Arguments))
 			return
 		}
 		if params.Name == agents.ToolB2BPromotions {

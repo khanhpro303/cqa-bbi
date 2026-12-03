@@ -55,7 +55,7 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 	cfg := &config.Config{
 		EncryptionKey: encryptionKey, LangflowAPIKey: "catalog-flow-key", LangflowFlowID: "private-unused",
 	}
-	installTaiDatCatalogReplay(t, cfg, original, os.Getenv("CQA_CAPTURE_CATALOG_REPLAY"))
+	searches := installTaiDatCatalogReplay(t, cfg, original, os.Getenv("CQA_CAPTURE_CATALOG_REPLAY"))
 
 	database, err := gorm.Open(mysql.New(mysql.Config{
 		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,
@@ -93,10 +93,13 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 				{SettingKey: "ai_engine_langflow_public_flow_id", ValuePlain: "catalog-public-flow"},
 				{SettingKey: "ai_engine_langflow_token", ValuePlain: "catalog-flow-key"},
 				{SettingKey: "ai_agent_erp_token_public", ValuePlain: "catalog-public-erp"},
+				{SettingKey: "catalog_image_tool_personal_zalo", ValuePlain: "true"},
 				{SettingKey: "ai_engine_system_prompt", ValuePlain: "Hỗ trợ khách tìm đúng sản phẩm và kiểm tra tồn kho trước khi trả lời."},
 			}
 		case *models.AppSetting:
-			// Agent teams are disabled for this single-bot fixture.
+			if slices.Contains(query.Statement.Vars, any("ai_agent_erp_token_public")) {
+				*row = models.AppSetting{ValuePlain: "catalog-public-erp"}
+			}
 		case *models.ZaloWhitelist:
 			query.AddError(gorm.ErrRecordNotFound)
 		case *[]models.PersonalZaloIdentityLink:
@@ -125,6 +128,7 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 	var captured struct {
 		System string `json:"system"`
 		Input  string `json:"input"`
+		Tool   string `json:"tool_result"`
 	}
 	chatbotReply := taiDatCatalogReplayReply(t, "chatbot", "Dạ, mẫu Frontier G.Titanium Red nhân viên báo hết 3XL; mẫu LS2 MX701 Explorer Carbon – Edge Fluo Orange còn 3XL ạ.")
 	flow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
@@ -157,7 +161,12 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 				}
 			}
 		}
-		_, _ = fmt.Fprintf(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, chatbotReply)
+		reply := "Dạ em đã nhận ảnh ạ."
+		if strings.Contains(captured.Input, taiDatCatalogQuestion) {
+			captured.Tool = runCatalogReplayTool(t, tenantID, captured.System+"\n"+captured.Input, request)
+			reply = chatbotReply
+		}
+		_, _ = fmt.Fprintf(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, reply)
 	}))
 	defer flow.Close()
 	cfg.LangflowAPIURL = flow.URL
@@ -169,7 +178,7 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 	followup.Text = taiDatCatalogQuestion
 	followup.ImageAttachments = nil
 	followup.RecentMessages = []personalZaloRecentMessage{
-		{MessageID: original.MessageID, SenderID: customerID, SentAt: original.SentAt},
+		{MessageID: original.MessageID, SenderID: customerID, SentAt: original.SentAt, CatalogImageAttachments: original.ImageAttachments},
 		{MessageID: "staff-out-of-stock", SenderID: accountID, SenderName: "Nhân viên thử", FromAccount: true,
 			SentAt: original.SentAt.Add(33 * time.Minute), Text: "Dạ con này 3X ko còn anh, anh đổi qua 2X nha"},
 	}
@@ -181,9 +190,9 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 		middleware.InternalHMACAuth(middleware.PersonalZaloChatbotSecretResolver(encryptionKey, gatewaySecret), 5*time.Minute),
 		newPersonalZaloChatbotHandler(cfg, func() time.Time { return replayNow }))
 	first := postSignedCatalogReplayTurn(t, router, path, original, importSecret, gatewaySecret)
-	if first.Code != http.StatusOK || !strings.Contains(captured.System+captured.Input, taiDatCatalogMatch) ||
-		!strings.Contains(captured.System+captured.Input, "Tin ảnh "+original.MessageID) {
-		t.Fatalf("signed chatbot original photo was not matched: status=%d body=%s", first.Code, first.Body)
+	if first.Code != http.StatusOK || searches.Load() != 0 || strings.Contains(captured.System+captured.Input, taiDatCatalogMatch) ||
+		!strings.Contains(captured.System+captured.Input, "tin "+original.MessageID) {
+		t.Fatalf("the original photo should offer a reference without searching: status=%d searches=%d body=%s", first.Code, searches.Load(), first.Body)
 	}
 	replayNow = followup.SentAt
 	response := postSignedCatalogReplayTurn(t, router, path, followup, importSecret, gatewaySecret)
@@ -195,10 +204,15 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 		t.Fatalf("signed chatbot follow-up status=%d body=%s err=%v", response.Code, response.Body, err)
 	}
 	combinedPrompt := captured.System + "\n" + captured.Input
-	for _, expected := range []string{taiDatCatalogQuestion, taiDatCatalogMatch, "SP459968", "Edge Fluo Orange", "Tin ảnh " + original.MessageID,
+	for _, expected := range []string{taiDatCatalogQuestion, "tin " + original.MessageID,
 		"Nhân viên Nhân viên thử: Dạ con này 3X ko còn anh, anh đổi qua 2X nha"} {
 		if !strings.Contains(combinedPrompt, expected) {
 			t.Errorf("Langflow prompt lost %q:\nsystem=%s\ninput=%s", expected, captured.System, captured.Input)
+		}
+	}
+	for _, expected := range []string{taiDatCatalogMatch, "SP459968", "Edge Fluo Orange"} {
+		if !strings.Contains(captured.Tool, expected) || strings.Contains(combinedPrompt, expected) {
+			t.Errorf("expected catalog evidence %q only in the tool response: %s", expected, captured.Tool)
 		}
 	}
 	if captured.System == "" || strings.Contains(captured.System, "Khách trong phiên này chưa xác thực") {

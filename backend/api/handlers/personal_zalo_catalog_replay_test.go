@@ -17,12 +17,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -94,6 +98,15 @@ func (cache *catalogReplayRedis) ProcessHook(next redis.ProcessHook) redis.Proce
 			c.SetVal(true)
 			return nil
 		case *redis.IntCmd:
+			if c.Name() == "exists" {
+				if _, found := cache.values[fmt.Sprint(args[1])]; found {
+					c.SetVal(1)
+					return nil
+				}
+			}
+			if c.Name() == "del" {
+				delete(cache.values, fmt.Sprint(args[1]))
+			}
 			c.SetVal(0)
 			return nil
 		}
@@ -143,7 +156,7 @@ func taiDatCatalogReplayReply(t *testing.T, mode, fallback string) string {
 	return fallback
 }
 
-func installTaiDatCatalogReplay(t *testing.T, cfg *config.Config, original personalZaloChatbotRequest, fixtureDir string) {
+func installTaiDatCatalogReplay(t *testing.T, cfg *config.Config, original personalZaloChatbotRequest, fixtureDir string) *atomic.Int32 {
 	t.Helper()
 	var candidates []json.RawMessage
 	vector := make([]float32, engine.CatalogImageVectorDimension)
@@ -158,7 +171,7 @@ func installTaiDatCatalogReplay(t *testing.T, cfg *config.Config, original perso
 		var tools []erpMCPTool
 		for _, tool := range erpMCPToolsForAgent("public") {
 			switch tool.Name {
-			case "search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line":
+			case "search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", agents.ToolSearchProductByImage:
 				tools = append(tools, tool)
 			}
 		}
@@ -246,7 +259,7 @@ func installTaiDatCatalogReplay(t *testing.T, cfg *config.Config, original perso
 	t.Cleanup(astra.Close)
 	t.Cleanup(func() {
 		if searches.Load() != 1 {
-			t.Errorf("each replay should query the trial index once at the original image, got %d", searches.Load())
+			t.Errorf("each replay should query the trial index once on demand, got %d", searches.Load())
 		}
 	})
 
@@ -263,6 +276,51 @@ func installTaiDatCatalogReplay(t *testing.T, cfg *config.Config, original perso
 	cfg.AstraDBCatalogImageCollection = taiDatCatalogCollection
 	cfg.CatalogImageEncoderURL = installCatalogReplayPhoto(t, vector)
 	cfg.CatalogImageTenantID = original.TenantID
+	t.Setenv("JWT_SECRET", strings.Repeat("x", 32))
+	t.Setenv("ENCRYPTION_KEY", cfg.EncryptionKey)
+	t.Setenv("DB_PASSWORD", "fixture")
+	t.Setenv("ASTRA_DB_API_ENDPOINT", cfg.AstraDBAPIEndpoint)
+	t.Setenv("ASTRA_DB_TOKEN", cfg.AstraDBToken)
+	t.Setenv("ASTRA_DB_KEYSPACE", "")
+	t.Setenv("ASTRA_DB_CATALOG_IMAGE_COLLECTION", cfg.AstraDBCatalogImageCollection)
+	t.Setenv("CATALOG_IMAGE_ENCODER_URL", cfg.CatalogImageEncoderURL)
+	t.Setenv("CATALOG_IMAGE_TENANT_ID", cfg.CatalogImageTenantID)
+	return &searches
+}
+
+func runCatalogReplayTool(t *testing.T, tenantID, prompt string, flowRequest *http.Request) string {
+	t.Helper()
+	ref := regexp.MustCompile(`anh_[a-f0-9]+_1`).FindString(prompt)
+	if ref == "" {
+		t.Errorf("catalog image reference was missing from the prompt: %q", prompt)
+		return ""
+	}
+	router := gin.New()
+	router.POST("/mcp/erp/:tenantId", ERPMCP)
+	request := func(body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/mcp/erp/"+tenantID, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Agent-Token", flowRequest.Header.Get("X-Langflow-Global-Var-CQA_ERP_AGENT_TOKEN"))
+		r.Header.Set("X-Permission-Token", flowRequest.Header.Get("X-Langflow-Global-Var-ERP_PERMISSION_TOKEN"))
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, r)
+		return res
+	}
+	listed := request(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), agents.ToolSearchProductByImage) {
+		t.Errorf("tool discovery did not offer catalog image search to the signed turn: %d %s", listed.Code, listed.Body)
+		return ""
+	}
+	call := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":%q,"arguments":{"image_ref":%q}}}`, agents.ToolSearchProductByImage, ref)
+	var output string
+	for i := 0; i < 2; i++ { // The second call should reuse the same result.
+		res := request(call)
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), taiDatCatalogMatch) || strings.Contains(res.Body.String(), `"isError":true`) {
+			t.Errorf("image MCP did not match the referenced photo: %d %s", res.Code, res.Body)
+		}
+		output = res.Body.String()
+	}
+	return output
 }
 
 func installCatalogReplayPhoto(t *testing.T, vector []float32) string {
