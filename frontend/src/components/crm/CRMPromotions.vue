@@ -90,72 +90,50 @@
             size="small"
             variant="tonal"
             :disabled="loading || syncing"
-            @click="loadCatalog"
+            @click="loadCatalog()"
           />
         </div>
       </div>
-
-      <!-- Compact Operational KPI Strip -->
-      <template v-if="showCatalogControls">
-        <v-divider />
-        <div class="promo-kpi-strip">
-          <button
-            v-if="canManage"
-            type="button"
-            class="promo-kpi-item promo-kpi-item--interactive"
-            :class="{ 'promo-kpi-item--active': viewScope === 'approved' }"
-            @click="toggleScope('approved')"
-          >
-            <div class="promo-kpi-icon promo-kpi-icon--success" aria-hidden="true">
-              <v-icon size="18" color="success">mdi-check-decagram-outline</v-icon>
-            </div>
-            <div class="promo-kpi-content">
-              <span class="promo-kpi-value">{{ formatNumber(approvedCount) }}</span>
-              <span class="promo-kpi-label">{{ isWebDealer ? 'Chương trình đồng bộ' : 'Đã duyệt & áp dụng' }}</span>
-            </div>
-          </button>
-          <div v-else class="promo-kpi-item">
-            <div class="promo-kpi-icon promo-kpi-icon--success" aria-hidden="true">
-              <v-icon size="18" color="success">mdi-check-decagram-outline</v-icon>
-            </div>
-            <div class="promo-kpi-content">
-              <span class="promo-kpi-value">{{ formatNumber(approvedCount) }}</span>
-              <span class="promo-kpi-label">Đã duyệt & áp dụng</span>
-            </div>
-          </div>
-
-          <button
-            v-if="canManage && !isWebDealer"
-            type="button"
-            class="promo-kpi-item promo-kpi-item--interactive"
-            :class="{ 'promo-kpi-item--active': viewScope === 'pending' }"
-            @click="toggleScope('pending')"
-          >
-            <div
-              class="promo-kpi-icon"
-              :class="pendingCount > 0 ? 'promo-kpi-icon--warning' : 'promo-kpi-icon--muted'"
-              aria-hidden="true"
-            >
-              <v-icon size="18" :color="pendingCount > 0 ? 'warning' : 'medium-emphasis'">mdi-clock-outline</v-icon>
-            </div>
-            <div class="promo-kpi-content">
-              <span class="promo-kpi-value">{{ formatNumber(pendingCount) }}</span>
-              <span class="promo-kpi-label">Chờ duyệt đại lý</span>
-            </div>
-          </button>
-
-          <div class="promo-kpi-item">
-            <div class="promo-kpi-icon promo-kpi-icon--info" aria-hidden="true">
-              <v-icon size="18" color="info">mdi-gift-outline</v-icon>
-            </div>
-            <div class="promo-kpi-content">
-              <span class="promo-kpi-value">{{ formatNumber(totalConditionsCount) }}</span>
-              <span class="promo-kpi-label">Thể lệ khuyến mãi</span>
-            </div>
-          </div>
-        </div>
-      </template>
     </v-card>
+
+    <section v-if="showCatalogControls" class="promo-scorecards mb-4" aria-label="Tổng quan khuyến mãi">
+      <button
+        v-if="canManage && !isWebDealer"
+        type="button"
+        class="promo-kpi-item promo-kpi-item--interactive promo-kpi-item--success"
+        :class="{ 'promo-kpi-item--active': viewScope === 'approved' }"
+        :aria-pressed="viewScope === 'approved'"
+        @click="toggleScope('approved')"
+      >
+        <span class="promo-kpi-label">Đã duyệt &amp; áp dụng</span>
+        <span class="promo-kpi-value">{{ formatNumber(approvedCount) }}</span>
+        <span class="promo-kpi-icon" aria-hidden="true"><v-icon size="20">mdi-check-decagram-outline</v-icon></span>
+      </button>
+      <div v-else class="promo-kpi-item promo-kpi-item--success">
+        <span class="promo-kpi-label">{{ isWebDealer ? 'Chương trình đồng bộ' : 'Đã duyệt & áp dụng' }}</span>
+        <span class="promo-kpi-value">{{ formatNumber(approvedCount) }}</span>
+        <span class="promo-kpi-icon" aria-hidden="true"><v-icon size="20">mdi-check-decagram-outline</v-icon></span>
+      </div>
+
+      <button
+        v-if="canManage && !isWebDealer"
+        type="button"
+        class="promo-kpi-item promo-kpi-item--interactive promo-kpi-item--warning"
+        :class="{ 'promo-kpi-item--active': viewScope === 'pending' }"
+        :aria-pressed="viewScope === 'pending'"
+        @click="toggleScope('pending')"
+      >
+        <span class="promo-kpi-label">Chờ duyệt đại lý</span>
+        <span class="promo-kpi-value">{{ formatNumber(pendingCount) }}</span>
+        <span class="promo-kpi-icon" aria-hidden="true"><v-icon size="20">mdi-clock-outline</v-icon></span>
+      </button>
+
+      <div class="promo-kpi-item promo-kpi-item--info">
+        <span class="promo-kpi-label">Thể lệ khuyến mãi</span>
+        <span class="promo-kpi-value">{{ formatNumber(totalConditionsCount) }}</span>
+        <span class="promo-kpi-icon" aria-hidden="true"><v-icon size="20">mdi-format-list-checks</v-icon></span>
+      </div>
+    </section>
 
     <!-- Feedback & State Alerts -->
     <v-alert
@@ -173,11 +151,11 @@
     <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-4">
       <div class="d-flex align-center justify-space-between flex-wrap ga-2">
         <span>Không thể tải danh sách khuyến mãi B2B.</span>
-        <v-btn size="small" variant="text" color="error" @click="loadCatalog">Thử lại</v-btn>
+        <v-btn size="small" variant="text" color="error" @click="loadCatalog()">Thử lại</v-btn>
       </div>
     </v-alert>
 
-    <template v-else-if="catalog">
+    <template v-if="catalog">
       <v-alert
         v-if="catalog.state !== 'current'"
         :type="status[catalog.state].alert"
@@ -256,7 +234,7 @@
       </v-card>
 
       <!-- Program Groups -->
-      <template v-if="!loading">
+      <template v-if="showCatalogControls">
         <section
           v-for="group in visibleProgramGroups"
           :key="group.pending ? 'pending' : 'approved'"
@@ -301,20 +279,19 @@
 
           <ul v-if="group.programs.length" class="promo-grid" :aria-label="group.title">
             <li
-              v-for="program in group.programs"
+              v-for="{ program, category } in group.programs.map(promotionCardInfo)"
               :key="program.program_code"
               class="promo-card"
-              :class="cardModifier(program, group.pending)"
+              :class="`promo-card--${category.tone}`"
             >
               <!-- Card Header -->
               <div class="promo-card-header">
                 <div class="promo-card-title-block">
                   <div class="d-flex align-center flex-wrap ga-2">
-                    <h4 class="text-body-1 font-weight-bold promo-card-title">
-                      {{ program.program_name }}
-                    </h4>
-                  </div>
-                  <div class="d-flex align-center flex-wrap ga-1 mt-1">
+                    <span class="promo-type-label">
+                      <v-icon size="14" aria-hidden="true">{{ category.icon }}</v-icon>
+                      {{ category.label }}
+                    </span>
                     <code class="promo-code-pill">{{ program.program_code }}</code>
                     <v-chip
                       v-if="group.pending && program.source_status === 'inactive'"
@@ -341,6 +318,9 @@
                       Đang hiệu lực
                     </v-chip>
                   </div>
+                  <h4 class="text-body-1 font-weight-bold promo-card-title mt-2">
+                    {{ program.program_name }}
+                  </h4>
                 </div>
 
                 <div class="promo-card-action">
@@ -421,55 +401,83 @@
                     :key="index"
                     class="promo-condition-row"
                   >
-                    <div class="promo-condition-trigger">
-                      <code v-if="condition.condition_code" class="promo-condition-code">
-                        {{ condition.condition_code }}
-                      </code>
-                      <span v-if="condition.buy_quantity || condition.buy_skus?.length || condition.buy_slots?.length">
-                        {{ describePurchase(condition, program.sku_names) }}
-                      </span>
+                    <div v-if="condition.condition_code || condition.min_invoice_amount" class="promo-condition-heading">
+                      <code v-if="condition.condition_code" class="promo-condition-code">{{ condition.condition_code }}</code>
                       <span v-if="condition.min_invoice_amount" class="promo-tabular">
-                        {{ condition.buy_quantity || condition.buy_skus?.length ? ' · Đơn từ ' : 'Đơn từ ' }}{{ formatMoney(condition.min_invoice_amount) }}
+                        Đơn từ {{ formatMoney(condition.min_invoice_amount) }}
                       </span>
                     </div>
+                    <div v-if="condition.buy_quantity || condition.buy_skus?.length || condition.buy_slots?.length" class="promo-rule-block">
+                      <div class="promo-rule-label">{{ describePurchase(condition) }}</div>
+                      <template v-if="condition.buy_slots?.length">
+                        <div v-for="(slot, slotIndex) in condition.buy_slots" :key="slotIndex" class="promo-rule-slot">
+                          <span class="promo-rule-detail">Nhóm {{ slotIndex + 1 }}</span>
+                          <PromoProductGrid :skus="slot" :label="`Sản phẩm mua nhóm ${slotIndex + 1}`" :products="catalog.products" :names="program.sku_names" />
+                        </div>
+                      </template>
+                      <PromoProductGrid
+                        v-else-if="condition.buy_skus?.length"
+                        :skus="condition.buy_skus"
+                        label="Sản phẩm mua"
+                        :products="catalog.products"
+                        :names="program.sku_names"
+                      />
+                    </div>
 
-                    <div
-                      v-if="hasReward(condition)"
-                      class="promo-condition-reward"
-                    >
-                      <span v-if="condition.gift_quantity && condition.gift_skus?.length === 1" class="font-weight-medium promo-reward-text">
-                        → Tặng {{ formatNumber(condition.gift_quantity) }} × {{ formatSKUs(condition.gift_skus, program.sku_names) }}
-                      </span>
-                      <span v-else-if="condition.gift_skus?.length" class="font-weight-medium promo-reward-text">
-                        → Quà tặng {{ formatSKUs(condition.gift_skus, program.sku_names) }}
-                        <template v-if="condition.gift_quantity"> · Số lượng theo thể lệ {{ formatNumber(condition.gift_quantity) }}</template>
-                      </span>
-                      <span v-else-if="condition.gift_quantity" class="font-weight-medium promo-reward-text">
-                        → Tặng {{ formatNumber(condition.gift_quantity) }} món
-                      </span>
-                      <span v-if="condition.discount_value" class="font-weight-medium promo-reward-text promo-tabular">
-                        → Giảm {{ condition.discount_type === 'percent' ? `${formatNumber(condition.discount_value)}%` : formatMoney(condition.discount_value) }}
-                        <template v-if="condition.discount_quantity"> cho tối đa {{ formatNumber(condition.discount_quantity) }} món</template>
-                        <template v-if="condition.discount_skus?.length"> thuộc {{ formatSKUs(condition.discount_skus, program.sku_names) }}</template>
-                      </span>
-                      <span v-if="condition.discount_percent_by_sku && Object.keys(condition.discount_percent_by_sku).length" class="font-weight-medium promo-reward-text">
-                        → Giảm theo lựa chọn {{ describeDiscounts(condition, program.sku_names) }}
-                      </span>
-                      <v-chip v-if="condition.gift_stock_state === 'unavailable'" size="x-small" color="error" variant="tonal">
-                        Quà đang hết hàng
-                      </v-chip>
-                      <v-chip v-else-if="condition.gift_stock_state === 'unknown'" size="x-small" color="warning" variant="tonal">
-                        Chưa xác minh tồn quà
-                      </v-chip>
-                      <v-chip
-                        v-if="condition.requires_confirmation"
-                        size="x-small"
-                        color="warning"
-                        variant="tonal"
-                        class="flex-shrink-0"
-                      >
-                        Cần xác nhận
-                      </v-chip>
+                    <div v-if="hasReward(condition)" class="promo-condition-reward">
+                      <div v-if="condition.gift_quantity || condition.gift_skus?.length" class="promo-rule-block">
+                        <div class="promo-rule-label">
+                          <v-icon size="16" aria-hidden="true">mdi-gift-outline</v-icon>
+                          <span v-if="condition.gift_quantity && (condition.gift_skus?.length ?? 0) <= 1">
+                            Tặng {{ formatNumber(condition.gift_quantity) }} món
+                          </span>
+                          <span v-else>
+                            Quà tặng<template v-if="condition.gift_quantity"> · Số lượng theo thể lệ {{ formatNumber(condition.gift_quantity) }}</template>
+                          </span>
+                        </div>
+                        <PromoProductGrid
+                          v-if="condition.gift_skus?.length"
+                          :skus="condition.gift_skus"
+                          label="Quà tặng"
+                          :products="catalog.products"
+                          :names="program.sku_names"
+                        />
+                      </div>
+                      <div v-if="condition.discount_value || condition.discount_skus?.length || Object.keys(condition.discount_percent_by_sku ?? {}).length" class="promo-rule-block">
+                        <div class="promo-rule-label promo-tabular">
+                          <v-icon size="16" aria-hidden="true">mdi-sale-outline</v-icon>
+                          <span>
+                            <template v-if="condition.discount_value">Giảm {{ condition.discount_type === 'percent' ? `${formatNumber(condition.discount_value)}%` : formatMoney(condition.discount_value) }}</template>
+                            <template v-else>Giảm theo sản phẩm</template>
+                            <template v-if="condition.discount_quantity"> cho tối đa {{ formatNumber(condition.discount_quantity) }} món</template>
+                          </span>
+                        </div>
+                        <PromoProductGrid
+                          v-if="condition.discount_skus?.length || Object.keys(condition.discount_percent_by_sku ?? {}).length"
+                          :skus="[...new Set([...(condition.discount_skus ?? []), ...Object.keys(condition.discount_percent_by_sku ?? {})])]"
+                          label="Sản phẩm giảm giá"
+                          :products="catalog.products"
+                          :names="program.sku_names"
+                          :discounts="condition.discount_percent_by_sku"
+                        />
+                      </div>
+                      <div v-if="condition.requires_confirmation || condition.gift_stock_state === 'unknown' || condition.gift_stock_state === 'unavailable'" class="d-flex align-center flex-wrap ga-1">
+                        <v-chip v-if="condition.gift_stock_state === 'unavailable'" size="x-small" color="error" variant="tonal">
+                          Quà đang hết hàng
+                        </v-chip>
+                        <v-chip v-else-if="condition.gift_stock_state === 'unknown'" size="x-small" color="warning" variant="tonal">
+                          Chưa xác minh tồn quà
+                        </v-chip>
+                        <v-chip
+                          v-if="condition.requires_confirmation"
+                          size="x-small"
+                          color="warning"
+                          variant="tonal"
+                          class="flex-shrink-0"
+                        >
+                          Cần xác nhận
+                        </v-chip>
+                      </div>
                     </div>
                   </li>
                 </ul>
@@ -506,13 +514,6 @@
           </v-card>
         </section>
       </template>
-
-      <!-- Initial loading skeleton -->
-      <div v-else-if="!catalog.programs.length && !(catalog.pending_programs?.length)" class="promo-grid">
-        <v-card v-for="n in 2" :key="n" variant="outlined" class="pa-4">
-          <v-skeleton-loader type="heading, text, list-item-two-line" />
-        </v-card>
-      </div>
     </template>
 
     <!-- Initial loading skeleton before catalog arrives -->
@@ -675,6 +676,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { isAxiosError } from 'axios'
 import api from '../../api'
+import PromoProductGrid, { type PromotionProduct } from './PromoProductGrid.vue'
 
 type PromotionSource = 'mini_app' | 'web_dealer'
 type CatalogState = 'not_ready' | 'unconfigured' | 'pending' | 'current' | 'stale' | 'unavailable'
@@ -709,6 +711,7 @@ type Program = {
   source_id?: string
   program_code: string
   program_name: string
+  promotion_type?: string
   starts_at?: string
   ends_at?: string
   conditions: Condition[]
@@ -731,6 +734,7 @@ type Catalog = {
   pending_programs?: Program[]
   discovery_limited?: boolean
   incomplete_count?: number
+  products?: Record<string, PromotionProduct>
   job?: Job
 }
 type Config = { configured: boolean; approvals: Approval[]; approval_revision?: number; job?: Job }
@@ -872,8 +876,6 @@ const hasDateBound = (iso?: string) => Boolean(iso && Date.parse(iso) > Date.UTC
 const formatDate = (iso: string) => dateFormat.format(new Date(iso))
 const formatNumber = (value: number) => numberFormat.format(value)
 const formatMoney = (value: number) => moneyFormat.format(value)
-const formatSKUs = (skus: string[], names?: Record<string, string>) =>
-  skus.map(sku => names?.[sku] ? `${names[sku]} (${sku})` : sku).join(', ')
 const endpoint = () => `/tenants/${props.tenantId}/crm/promotions`
 const sourceParams = () => isWebDealer.value ? { source: 'web_dealer' } : {}
 const formatValidity = (program: Program) => {
@@ -883,39 +885,45 @@ const formatValidity = (program: Program) => {
 }
 const isUpcoming = (startsAt?: string) => hasDateBound(startsAt) && Date.parse(startsAt!) > Date.now()
 const hasReward = (condition: Condition) =>
-  Boolean(condition.gift_quantity || condition.gift_skus?.length || condition.discount_value ||
+  Boolean(condition.gift_quantity || condition.gift_skus?.length || condition.discount_value || condition.discount_skus?.length ||
+    condition.gift_stock_state === 'unknown' || condition.gift_stock_state === 'unavailable' ||
     Object.keys(condition.discount_percent_by_sku ?? {}).length || condition.requires_confirmation)
 
-function cardModifier(program: Program, pending: boolean) {
-  if (pending) {
-    if (program.source_status === 'inactive' || !program.conditions?.length) return 'promo-card--muted'
-    return 'promo-card--pending'
+function promotionCardInfo(program: Program) {
+  const rules = program.conditions ?? []
+  const hasGift = program.promotion_type?.includes('gift') || rules.some(rule => rule.gift_quantity || rule.gift_skus?.length)
+  const hasDiscount = program.promotion_type?.includes('discount') || rules.some(rule =>
+    rule.discount_value || rule.discount_skus?.length || Object.keys(rule.discount_percent_by_sku ?? {}).length)
+  const isCombo = program.scope === 'product_combo' || rules.some(rule => rule.buy_slots?.length)
+  const isInvoice = program.scope === 'invoice' || rules.some(rule => rule.min_invoice_amount)
+  let category = { tone: 'default', label: 'Khuyến mãi sản phẩm', icon: 'mdi-tag-outline' }
+  if (isCombo) {
+    const label = hasGift ? 'Combo tặng hàng' : hasDiscount ? 'Combo giảm giá' : 'Combo'
+    category = { tone: 'combo', label, icon: 'mdi-layers-outline' }
+  } else if (isInvoice) {
+    const label = hasGift ? 'Đơn hàng nhận quà' : hasDiscount ? 'Giảm giá theo đơn' : 'Theo giá trị đơn'
+    category = { tone: 'invoice', label, icon: 'mdi-receipt-text-outline' }
+  } else if (hasGift) {
+    category = { tone: 'gift', label: hasDiscount ? 'Tặng hàng và giảm giá' : 'Mua hàng tặng hàng', icon: 'mdi-gift-outline' }
+  } else if (hasDiscount) {
+    category = { tone: 'discount', label: 'Mua hàng giảm giá', icon: 'mdi-sale-outline' }
   }
-  return 'promo-card--approved'
+  return { program, category }
 }
 
 function toggleScope(scope: 'pending' | 'approved') {
   viewScope.value = viewScope.value === scope ? 'all' : scope
 }
 
-function describePurchase(condition: Condition, names?: Record<string, string>) {
-  if (condition.buy_slots?.length) {
-    return `Mua đủ bộ ${condition.buy_slots.map((slot, index) => `nhóm ${index + 1}: ${formatSKUs(slot, names)}`).join(' · ')}`
-  }
-  const skus = condition.buy_skus ?? []
-  const products = formatSKUs(skus, names)
-  if (!condition.buy_quantity) return `Hàng mua ${products}`
+function describePurchase(condition: Condition) {
+  if (condition.buy_slots?.length) return 'Mua đủ bộ theo nhóm'
+  if (!condition.buy_quantity) return 'Sản phẩm mua'
+  const skuCount = condition.buy_skus?.length ?? 0
   const quantity = formatNumber(condition.buy_quantity)
-  if (skus.length === 1) return `Mua ${quantity} × ${products}`
-  if (condition.buy_quantity_pooled) return `Mua ${quantity} món trong nhóm ${products}`
-  if (isWebDealer.value) return `Mua đủ ${quantity} món trên cùng một SKU trong nhóm ${products}`
-  return `Ngưỡng mua ${quantity} món${products ? ` · SKU theo thể lệ ${products}` : ''}`
-}
-
-function describeDiscounts(condition: Condition, names?: Record<string, string>) {
-  return Object.entries(condition.discount_percent_by_sku ?? {})
-    .map(([sku, percent]) => `${names?.[sku] ? `${names[sku]} (${sku})` : sku} ${formatNumber(percent)}%`)
-    .join(', ')
+  if (skuCount <= 1) return `Mua ${quantity} món`
+  if (condition.buy_quantity_pooled) return `Mua ${quantity} món trong nhóm`
+  if (isWebDealer.value) return `Mua đủ ${quantity} món trên cùng một SKU trong nhóm`
+  return `Ngưỡng mua ${quantity} món · SKU theo thể lệ`
 }
 
 function changeSource() {
@@ -938,16 +946,17 @@ onUnmounted(() => {
 })
 
 function reloadIfVisible() {
-  if (!loading.value && !syncing.value && !saving.value && document.visibilityState === 'visible') void loadCatalog()
+  if (!listRequest && !syncing.value && !saving.value && document.visibilityState === 'visible') void loadCatalog(true)
 }
 
-async function loadCatalog() {
+async function loadCatalog(background = false) {
   if (disposed) return
   listRequest?.abort()
   const request = new AbortController()
   listRequest = request
-  loading.value = true
-  loadError.value = false
+  const silent = background && Boolean(catalog.value)
+  loading.value = !silent
+  if (!silent) loadError.value = false
   try {
     const { data } = await api.get<Catalog>(endpoint(), {
       params: {
@@ -957,11 +966,17 @@ async function loadCatalog() {
       },
       signal: request.signal,
     })
-    if (!request.signal.aborted) catalog.value = data
+    if (!request.signal.aborted) {
+      catalog.value = data
+      loadError.value = false
+    }
   } catch {
-    if (!request.signal.aborted) loadError.value = true
+    if (!request.signal.aborted && !silent) loadError.value = true
   } finally {
-    if (!request.signal.aborted) loading.value = false
+    if (listRequest === request) {
+      listRequest = undefined
+      loading.value = false
+    }
   }
 }
 
@@ -1133,6 +1148,7 @@ async function saveConfig() {
 }
 
 .promo-title {
+  margin: 0;
   text-wrap: balance;
   line-height: 1.3;
 }
@@ -1148,85 +1164,79 @@ async function saveConfig() {
   gap: 8px;
 }
 
-.promo-kpi-strip {
+.promo-scorecards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 1px;
-  background: rgba(var(--v-border-color), var(--v-border-opacity));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 210px), 1fr));
+  max-width: 740px;
+  gap: 10px;
 }
 
 .promo-kpi-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 20px;
-  background: rgb(var(--v-theme-surface));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  align-content: start;
+  gap: 6px 8px;
+  min-height: 94px;
+  padding: 12px 14px;
   text-align: left;
-  border: 0;
-  transition-property: background-color;
-  transition-duration: 150ms;
-  transition-timing-function: ease-out;
+  border: 1px solid rgba(var(--promo-kpi-tone), 0.25);
+  border-radius: 12px;
+  background: rgba(var(--promo-kpi-tone), 0.06);
+}
+
+.promo-kpi-item--success {
+  --promo-kpi-tone: var(--v-theme-success);
+}
+
+.promo-kpi-item--warning {
+  --promo-kpi-tone: var(--v-theme-warning);
+}
+
+.promo-kpi-item--info {
+  --promo-kpi-tone: var(--v-theme-info);
 }
 
 .promo-kpi-item--interactive {
+  appearance: none;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
 }
 
-.promo-kpi-item--interactive:hover {
-  background: rgba(var(--v-theme-on-surface), 0.03);
+.promo-kpi-item--interactive:hover,
+.promo-kpi-item--active {
+  background: rgba(var(--promo-kpi-tone), 0.13);
+  border-color: rgba(var(--promo-kpi-tone), 0.72);
 }
 
 .promo-kpi-item--interactive:focus-visible {
   outline: 2px solid rgb(var(--v-theme-primary));
-  outline-offset: -2px;
-}
-
-.promo-kpi-item--active {
-  background: rgba(var(--v-theme-primary), 0.06);
+  outline-offset: 2px;
 }
 
 .promo-kpi-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  place-items: center;
+  grid-area: 1 / 2 / span 2;
   width: 34px;
   height: 34px;
-  flex-shrink: 0;
-  border-radius: 8px;
-}
-
-.promo-kpi-icon--success {
-  background: rgba(var(--v-theme-success), 0.12);
-}
-
-.promo-kpi-icon--warning {
-  background: rgba(var(--v-theme-warning), 0.14);
-}
-
-.promo-kpi-icon--info {
-  background: rgba(var(--v-theme-info), 0.12);
-}
-
-.promo-kpi-icon--muted {
-  background: rgba(var(--v-theme-on-surface), 0.06);
-}
-
-.promo-kpi-content {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
+  border-radius: 9px;
+  background: rgba(var(--promo-kpi-tone), 0.15);
+  color: rgb(var(--promo-kpi-tone));
 }
 
 .promo-kpi-value {
-  font-size: 1.125rem;
+  font-size: 1.85rem;
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
 .promo-kpi-label {
-  font-size: 0.75rem;
-  color: rgba(var(--v-theme-on-surface), 0.68);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: rgba(var(--v-theme-on-surface), 0.76);
 }
 
 .promo-toolbar-card {
@@ -1272,6 +1282,10 @@ async function saveConfig() {
   text-wrap: pretty;
 }
 
+.promo-section-header h3 {
+  margin: 0;
+}
+
 .promo-count-chip {
   font-variant-numeric: tabular-nums;
 }
@@ -1279,6 +1293,7 @@ async function saveConfig() {
 .promo-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  align-items: start;
   gap: 16px;
   list-style: none;
   margin: 0;
@@ -1286,14 +1301,16 @@ async function saveConfig() {
 }
 
 .promo-card {
+  --promo-tone: var(--v-theme-on-surface);
+  --promo-accent: rgb(var(--v-theme-on-surface));
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding: 16px;
   border-radius: 12px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-left-width: 4px;
-  background: rgb(var(--v-theme-surface));
+  border: 1px solid rgba(var(--promo-tone), 0.28);
+  border-top: 3px solid rgba(var(--promo-tone), 0.78);
+  background: linear-gradient(rgba(var(--promo-tone), 0.07), transparent 130px), rgb(var(--v-theme-surface));
   overflow-wrap: anywhere;
   transition-property: border-color, box-shadow;
   transition-duration: 150ms;
@@ -1304,16 +1321,41 @@ async function saveConfig() {
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.05);
 }
 
-.promo-card--approved {
-  border-left-color: rgb(var(--v-theme-success));
+.promo-card--gift {
+  --promo-tone: 143, 83, 199;
+  --promo-accent: #6b32a1;
 }
 
-.promo-card--pending {
-  border-left-color: rgb(var(--v-theme-warning));
+.promo-card--discount {
+  --promo-tone: 3, 137, 120;
+  --promo-accent: #096c60;
 }
 
-.promo-card--muted {
-  border-left-color: rgba(var(--v-theme-on-surface), 0.28);
+.promo-card--combo {
+  --promo-tone: 72, 101, 210;
+  --promo-accent: #324fae;
+}
+
+.promo-card--invoice {
+  --promo-tone: 191, 114, 33;
+  --promo-accent: #8b4d0b;
+}
+
+.v-theme--dark .promo-card {
+  --promo-accent: color-mix(in srgb, rgb(var(--promo-tone)), white 52%);
+}
+
+.promo-type-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  background: rgba(var(--promo-tone), 0.12);
+  color: var(--promo-accent);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.3;
 }
 
 .promo-card-header {
@@ -1329,6 +1371,7 @@ async function saveConfig() {
 }
 
 .promo-card-title {
+  margin: 0;
   text-wrap: balance;
   line-height: 1.35;
 }
@@ -1378,8 +1421,7 @@ async function saveConfig() {
 }
 
 .promo-conditions-section {
-  padding-top: 10px;
-  border-top: 1px dashed rgba(var(--v-border-color), var(--v-border-opacity));
+  padding-top: 2px;
 }
 
 .promo-conditions {
@@ -1394,15 +1436,16 @@ async function saveConfig() {
 .promo-condition-row {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: rgba(var(--v-theme-on-surface), 0.03);
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgba(var(--v-theme-on-surface), 0.025);
   font-size: 0.84375rem;
   line-height: 1.45;
 }
 
-.promo-condition-trigger {
+.promo-condition-heading {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
@@ -1419,15 +1462,38 @@ async function saveConfig() {
 }
 
 .promo-condition-reward {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  color: rgb(var(--v-theme-primary));
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 7px;
+  background: rgba(var(--promo-tone), 0.07);
 }
 
-.promo-reward-text {
-  text-wrap: pretty;
+.promo-rule-block,
+.promo-rule-slot {
+  display: grid;
+  gap: 6px;
+}
+
+.promo-rule-slot {
+  padding-inline-start: 8px;
+  border-inline-start: 2px solid rgba(var(--promo-tone), 0.27);
+}
+
+.promo-rule-label {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-weight: 600;
+}
+
+.promo-condition-reward .promo-rule-label {
+  color: var(--promo-accent);
+}
+
+.promo-rule-detail {
+  color: rgba(var(--v-theme-on-surface), 0.68);
+  font-size: 0.75rem;
 }
 
 .promo-incomplete-rule {
@@ -1464,8 +1530,12 @@ async function saveConfig() {
     padding: 14px 16px;
   }
 
-  .promo-kpi-item {
-    padding: 10px 16px;
+  .promo-scorecards {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  }
+
+  .promo-card-header {
+    flex-wrap: wrap;
   }
 
   .promo-filters {

@@ -43,11 +43,13 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 	previousDB, previousService, previousWebDealer := db.DB, promotionService, webDealerPromotionService
 	db.DB = database
 	tenantID := uuid.NewString()
+	otherTenantID := uuid.NewString()
 	now := time.Now()
 	if err := database.Create(&models.Tenant{ID: tenantID, Name: "Fixture", Slug: "promo-" + tenantID[:8], Settings: "{}"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
+		database.Where("tenant_id IN ?", []string{tenantID, otherTenantID}).Delete(&models.CachedProduct{})
 		for _, model := range []any{&models.JobRun{}, &models.Job{}, &models.AppSetting{}, &models.ActivityLog{}, &models.PromotionSync{}, &models.WebDealerPromotionSync{}} {
 			database.Where("tenant_id = ?", tenantID).Delete(model)
 		}
@@ -166,10 +168,22 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 	if res := request(http.MethodPut, base+"/config", config, "admin", ""); res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "approvals_changed") {
 		t.Fatalf("stale edit was accepted: %d %s", res.Code, res.Body)
 	}
+	cached := []models.CachedProduct{
+		{ID: uuid.NewString(), TenantID: tenantID, MA: "A1", TEN: "Mũ trong cache BBI", LINK_ANH: "https://fixture.example/helmet.jpg", DON_GIA_BAN: 1250000},
+		{ID: uuid.NewString(), TenantID: tenantID, MA: "GIFT", TEN: "Kính tặng"},
+		{ID: uuid.NewString(), TenantID: tenantID, MA: "UNRELATED", TEN: "outside-promotion"},
+		{ID: uuid.NewString(), TenantID: otherTenantID, MA: "A2", TEN: "outside-tenant"},
+	}
+	if err := database.Create(&cached).Error; err != nil {
+		t.Fatal(err)
+	}
 	if res := request(http.MethodGet, base+"?customer_code=S052", "", "member", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"program_code":"MUA5"`) || strings.Contains(res.Body.String(), `"customer_codes"`) {
 		t.Fatalf("filtered matching CRM data: %d %s", res.Code, res.Body)
+	} else if body := res.Body.String(); !strings.Contains(body, `"A1":{"name":"Mũ trong cache BBI","image_url":"https://fixture.example/helmet.jpg","retail_price":1250000}`) ||
+		!strings.Contains(body, `"GIFT":{"name":"Kính tặng"}`) || strings.Contains(body, "outside-") {
+		t.Fatalf("CRM product metadata did not match the visible tenant catalog: %s", body)
 	}
-	if res := request(http.MethodGet, base+"?customer_code=S999", "", "member", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"programs":[]`) {
+	if res := request(http.MethodGet, base+"?customer_code=S999", "", "member", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"programs":[]`) || strings.Contains(res.Body.String(), `"products"`) {
 		t.Fatalf("filtered other CRM data: %d %s", res.Code, res.Body)
 	}
 	if res := request(http.MethodPost, toolPath, lookup, "", signed); !strings.Contains(res.Body.String(), `\"earned_gift_quantity\":2`) {
