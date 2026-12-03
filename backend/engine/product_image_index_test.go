@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"math"
 	"net/http"
@@ -121,6 +124,57 @@ func TestCatalogImageIndexCreateUpsertAndSearch(t *testing.T) {
 	options := find["options"].(map[string]interface{})
 	if options["limit"] != float64(catalogImageSearchDocuments) || options["includeSimilarity"] != true {
 		t.Fatalf("search options: %#v", options)
+	}
+}
+
+func TestCatalogImageVerifiesAppearanceWithinSemanticCandidates(t *testing.T) {
+	t.Parallel()
+
+	render := func(gray byte) string {
+		packed := bytes.Repeat([]byte{gray}, catalogAppearanceLength)
+		binary.BigEndian.PutUint16(packed, 1000)
+		return base64.StdEncoding.EncodeToString(packed)
+	}
+	for _, tc := range []struct {
+		name         string
+		rival        string
+		query        string
+		expected     string
+		expectedSKUs []string
+	}{
+		{name: "same render below semantic leaders", rival: render(100), query: render(30), expected: "model-B", expectedSKUs: []string{"photo-SKU", "other-SKU"}},
+		{name: "multiple product lines share a photo", rival: render(30), query: render(30)},
+		{name: "ambiguous semantic-only results"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var cmd struct {
+					Find struct {
+						Projection map[string]int `json:"projection"`
+					} `json:"find"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&cmd); err != nil || (cmd.Find.Projection["appearance"] == 1) != (tc.query != "") {
+					t.Errorf("unexpected catalog projection %v (%v)", cmd.Find.Projection, err)
+				}
+				documents := []map[string]any{
+					{"parent_code": "model-A", "sku": "rival-SKU", "name": "Similar", "$similarity": 0.898, "appearance": tc.rival},
+					{"parent_code": "model-B", "sku": "other-SKU", "name": "Blue", "$similarity": 0.894, "appearance": render(75)},
+					{"parent_code": "model-B", "sku": "photo-SKU", "name": "Red", "$similarity": 0.887, "appearance": render(31)},
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"documents": documents}})
+			}))
+			defer srv.Close()
+			cfg := ProductEmbeddingConfig{AstraEndpoint: srv.URL, AstraToken: "test-token", AstraCollection: "catalog_images_test"}
+			got, err := SearchCatalogImageWithAppearance(t.Context(), cfg, "fixture", CatalogImageEmbedding{Vector: []float32{1}, Appearance: tc.query})
+			if err != nil || len(got) != len(tc.expectedSKUs) {
+				t.Fatalf("got %v (%v) want SKUs %v", got, err, tc.expectedSKUs)
+			}
+			for i, item := range got {
+				if item.ParentCode != tc.expected || item.SKU != tc.expectedSKUs[i] {
+					t.Fatalf("unexpected ranked results: %v", got)
+				}
+			}
+		})
 	}
 }
 

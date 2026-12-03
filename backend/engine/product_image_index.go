@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -9,9 +11,12 @@ import (
 )
 
 const (
-	catalogImageSearchDocuments = 32
+	catalogImageSearchDocuments = 64
 	catalogImageMinSimilarity   = 0.86
 	catalogImageMinParentMargin = 0.015
+	catalogAppearanceLength     = 2 + 24*24*3
+	catalogAppearanceMaxDist    = 0.035
+	catalogAppearanceMinMargin  = 0.02
 )
 
 // CatalogImageCandidate is a catalog product matched by an image vector.
@@ -21,6 +26,11 @@ type CatalogImageCandidate struct {
 	Name       string
 	Category   string
 	Similarity float32
+}
+
+type catalogImageSearchCandidate struct {
+	CatalogImageCandidate
+	appearance string
 }
 
 type catalogImageDocument struct {
@@ -127,6 +137,12 @@ func UpsertCatalogImage(ctx context.Context, cfg ProductEmbeddingConfig, tenantI
 // SearchCatalogImage returns distinct colorways of a confidently matched line.
 // The visible score is Astra's normalized cosine similarity.
 func SearchCatalogImage(ctx context.Context, cfg ProductEmbeddingConfig, tenantID string, vector []float32) ([]CatalogImageCandidate, error) {
+	return SearchCatalogImageWithAppearance(ctx, cfg, tenantID, CatalogImageEmbedding{Vector: vector})
+}
+
+// SearchCatalogImageWithAppearance verifies near-identical catalog renders
+// within the semantic candidates when both photos have a separable foreground.
+func SearchCatalogImageWithAppearance(ctx context.Context, cfg ProductEmbeddingConfig, tenantID string, embedding CatalogImageEmbedding) ([]CatalogImageCandidate, error) {
 	collection, err := validateCatalogImageConfig(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("search catalog image: %w", err)
@@ -135,20 +151,23 @@ func SearchCatalogImage(ctx context.Context, cfg ProductEmbeddingConfig, tenantI
 	if tenantID == "" {
 		return nil, fmt.Errorf("search catalog image: tenant is required")
 	}
-	if err := validateCatalogImageVector(vector); err != nil {
+	if err := validateCatalogImageVector(embedding.Vector); err != nil {
 		return nil, fmt.Errorf("search catalog image: %w", err)
+	}
+	queryAppearance := decodeCatalogAppearance(embedding.Appearance)
+	if embedding.Appearance != "" && queryAppearance == nil {
+		return nil, fmt.Errorf("search catalog image: invalid appearance data")
+	}
+	projection := map[string]int{"sku": 1, "parent_code": 1, "name": 1, "category": 1}
+	if queryAppearance != nil {
+		projection["appearance"] = 1
 	}
 
 	cmd := map[string]interface{}{
 		"find": map[string]interface{}{
-			"filter": map[string]interface{}{"tenant_id": tenantID},
-			"sort":   map[string]interface{}{"$vector": vector},
-			"projection": map[string]interface{}{
-				"sku":         1,
-				"parent_code": 1,
-				"name":        1,
-				"category":    1,
-			},
+			"filter":     map[string]interface{}{"tenant_id": tenantID},
+			"sort":       map[string]interface{}{"$vector": embedding.Vector},
+			"projection": projection,
 			"options": map[string]interface{}{
 				"limit":             catalogImageSearchDocuments,
 				"includeSimilarity": true,
@@ -171,13 +190,14 @@ func SearchCatalogImage(ctx context.Context, cfg ProductEmbeddingConfig, tenantI
 		return nil, fmt.Errorf("search catalog image: malformed response")
 	}
 
-	candidates := make([]CatalogImageCandidate, 0, len(resp.Data.Documents))
+	candidates := make([]catalogImageSearchCandidate, 0, len(resp.Data.Documents))
 	for i, raw := range resp.Data.Documents {
 		var doc struct {
 			SKU        string   `json:"sku"`
 			ParentCode string   `json:"parent_code"`
 			Name       string   `json:"name"`
 			Category   string   `json:"category"`
+			Appearance string   `json:"appearance"`
 			Similarity *float64 `json:"$similarity"`
 		}
 		if err := json.Unmarshal(raw, &doc); err != nil {
@@ -187,15 +207,98 @@ func SearchCatalogImage(ctx context.Context, cfg ProductEmbeddingConfig, tenantI
 		if doc.ParentCode == "" || doc.Similarity == nil || math.IsNaN(*doc.Similarity) || math.IsInf(*doc.Similarity, 0) || *doc.Similarity > math.MaxFloat32 || *doc.Similarity < -math.MaxFloat32 {
 			return nil, fmt.Errorf("search catalog image: malformed document %d", i)
 		}
-		candidates = append(candidates, CatalogImageCandidate{
-			SKU:        strings.TrimSpace(doc.SKU),
-			ParentCode: doc.ParentCode,
-			Name:       strings.TrimSpace(doc.Name),
-			Category:   strings.TrimSpace(doc.Category),
-			Similarity: float32(*doc.Similarity),
+		candidates = append(candidates, catalogImageSearchCandidate{
+			CatalogImageCandidate: CatalogImageCandidate{
+				SKU:        strings.TrimSpace(doc.SKU),
+				ParentCode: doc.ParentCode,
+				Name:       strings.TrimSpace(doc.Name),
+				Category:   strings.TrimSpace(doc.Category),
+				Similarity: float32(*doc.Similarity),
+			},
+			appearance: doc.Appearance,
 		})
 	}
-	return confidentCatalogImageLine(candidates), nil
+	if queryAppearance != nil {
+		if chosen, comparable := matchCatalogAppearance(queryAppearance, candidates); comparable {
+			return chosen, nil
+		}
+	}
+	semantic := make([]CatalogImageCandidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		semantic = append(semantic, candidate.CatalogImageCandidate)
+	}
+	return confidentCatalogImageLine(semantic), nil
+}
+
+func decodeCatalogAppearance(encoded string) []byte {
+	if len(encoded) != base64.StdEncoding.EncodedLen(catalogAppearanceLength) {
+		return nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(decoded) != catalogAppearanceLength || binary.BigEndian.Uint16(decoded) == 0 {
+		return nil
+	}
+	return decoded
+}
+
+func catalogAppearanceDistance(query, candidate []byte) float64 {
+	aspect := float64(binary.BigEndian.Uint16(query)) / float64(binary.BigEndian.Uint16(candidate))
+	difference := 0
+	for i := 2; i < len(query); i++ {
+		delta := int(query[i]) - int(candidate[i])
+		difference += max(delta, -delta)
+	}
+	return float64(difference)/float64((catalogAppearanceLength-2)*255) + 0.2*math.Abs(math.Log(aspect))
+}
+
+// comparable is true when the appearance is a close match, even if two
+// product lines remain indistinguishable and the correct result is to abstain.
+func matchCatalogAppearance(query []byte, candidates []catalogImageSearchCandidate) (chosen []CatalogImageCandidate, comparable bool) {
+	var best CatalogImageCandidate
+	bestDistance := math.Inf(1)
+	perParent := make(map[string]float64)
+	for _, candidate := range candidates {
+		if candidate.Similarity < catalogImageMinSimilarity {
+			continue
+		}
+		appearance := decodeCatalogAppearance(candidate.appearance)
+		if appearance == nil {
+			continue
+		}
+		distance := catalogAppearanceDistance(query, appearance)
+		if previous, ok := perParent[candidate.ParentCode]; !ok || distance < previous {
+			perParent[candidate.ParentCode] = distance
+		}
+		if distance < bestDistance {
+			best = candidate.CatalogImageCandidate
+			bestDistance = distance
+		}
+	}
+	if bestDistance > catalogAppearanceMaxDist {
+		return nil, false
+	}
+	for parent, distance := range perParent {
+		if parent != best.ParentCode && distance-bestDistance < catalogAppearanceMinMargin {
+			return nil, true
+		}
+	}
+	line := []CatalogImageCandidate{best}
+	seen := map[string]struct{}{catalogImageCandidateID(best): {}}
+	for _, candidate := range candidates {
+		if candidate.ParentCode != best.ParentCode || candidate.Similarity < catalogImageMinSimilarity {
+			continue
+		}
+		id := catalogImageCandidateID(candidate.CatalogImageCandidate)
+		if _, exists := seen[id]; !exists {
+			seen[id] = struct{}{}
+			line = append(line, candidate.CatalogImageCandidate)
+		}
+	}
+	return line, true
+}
+
+func catalogImageCandidateID(candidate CatalogImageCandidate) string {
+	return candidate.SKU + "\x00" + normalizeCatalogImageName(candidate.Name)
 }
 
 func confidentCatalogImageLine(candidates []CatalogImageCandidate) []CatalogImageCandidate {
@@ -212,7 +315,7 @@ func confidentCatalogImageLine(candidates []CatalogImageCandidate) []CatalogImag
 			}
 			continue
 		}
-		key := candidate.SKU + "\x00" + normalizeCatalogImageName(candidate.Name)
+		key := catalogImageCandidateID(candidate)
 		if _, exists := seen[key]; exists || candidate.Similarity < catalogImageMinSimilarity {
 			continue
 		}

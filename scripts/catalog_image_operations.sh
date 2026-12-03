@@ -124,8 +124,9 @@ case "$operation" in
       python3 -c '
 import json, sys
 r = json.loads(sys.argv[1])
-if r["sources"] <= 0 or r["remaining"] or r["stale"] or r["failed"]:
-    sys.exit("Finish syncing the catalog before enabling image lookup.")
+if r["sources"] <= 0 or r["remaining"] * 20 > r["sources"] or r["stale"] or r["failed"]:
+    sys.exit("Catalog lookup needs at least 95% coverage and zero stale documents.")
+print("Catalog coverage: {}/{}.".format(r["sources"] - r["remaining"], r["sources"]))
 ' "$report"
     fi
     candidates=$(base64 -d | catalog --query-vector-stdin)

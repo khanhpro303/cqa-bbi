@@ -24,9 +24,9 @@ if "/app/catalog-image-sync" in args:
     if "--query-vector-stdin" in args:
         vector = json.load(sys.stdin)
         assert vector == [0.125] * 512
-        print(json.dumps([{"ParentCode": "MODEL-A", "SKU": "SKU-A"}]))
+        print(json.dumps([{"ParentCode": os.environ.get("TEST_MATCH", "MODEL-A"), "SKU": "SKU-A"}]))
     else:
-        print(json.dumps({"tenant_id": "tenant-a", "sources": 2,
+        print(json.dumps({"tenant_id": "tenant-a", "sources": int(os.environ.get("TEST_SOURCES", "2")),
                           "remaining": int(os.environ.get("TEST_REMAINING", "0")),
                           "stale": 0, "failed": 0}))
 elif any("8080/health" in arg for arg in args):
@@ -90,9 +90,21 @@ class CatalogImageOperationsTest(unittest.TestCase):
     def test_incomplete_catalog_cannot_enable(self):
         result = self.run_operation("enable", TEST_REMAINING="1")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn(b"Finish syncing", result.stderr)
+        self.assertIn(b"at least 95% coverage", result.stderr)
         self.assertEqual((self.workdir / ".env").read_text(), self.original)
         self.assertNotIn(" up -d ", (self.workdir / "calls").read_text())
+
+    def test_bounded_missing_images_require_the_reference_line(self):
+        result = self.run_operation("enable", TEST_REMAINING="5", TEST_SOURCES="100")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"Catalog coverage: 95/100", result.stdout)
+        self.assertIn("--query-vector-stdin", (self.workdir / "calls").read_text())
+
+    def test_wrong_reference_line_cannot_enable_even_with_full_coverage(self):
+        result = self.run_operation("enable", TEST_MATCH="MODEL-B")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"did not identify the expected catalog line", result.stderr)
+        self.assertEqual((self.workdir / ".env").read_text(), self.original)
 
     def test_failed_gateway_activation_restores_original_settings(self):
         result = self.run_operation("enable", TEST_FAIL_GATEWAY="1")

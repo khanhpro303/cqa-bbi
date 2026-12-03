@@ -51,6 +51,12 @@ func TestCatalogImageSyncSourcesDeduplicateSizesAndKeepScopes(t *testing.T) {
 	if err != nil || strings.Contains(string(metadata), "signature") {
 		t.Fatalf("URL must stay outside Astra metadata: %s (%v)", metadata, err)
 	}
+	oldFingerprint := catalogImageFingerprint(selected.ImageID, selected.Name, selected.Category, selected.SKU,
+		selected.imageURL, CatalogImageEncoderRevision)
+	todo, stale := planCatalogImageSync(map[string]catalogImageSource{selected.ID: selected}, map[string]string{selected.ID: oldFingerprint}, false)
+	if len(todo) != 1 || todo[0].ID != selected.ID || len(stale) != 0 {
+		t.Fatalf("appearance migration should refresh the existing document: todo=%v stale=%v", todo, stale)
+	}
 	base.LINK_ANH = "https://cdn.example/new.jpg"
 	updated := catalogImageSources("tenant", []models.CachedProduct{base})
 	if changed := updated[selected.ID]; changed.Fingerprint == "" || changed.Fingerprint == selected.Fingerprint {
@@ -104,19 +110,26 @@ func TestCatalogImageSyncAstraScoping(t *testing.T) {
 				fmt.Fprintf(w, `{"data":{"documents":[{"_id":"operator","parent_code":"LINE"},{"_id":%q,"parent_code":"OTHER"}]}}`, managedCatalogImageID+tenant+":b")
 			}
 		case commands["findOneAndReplace"] != nil:
-			writes.Add(1)
+			write := writes.Add(1)
 			var command struct {
 				Filter      map[string]string `json:"filter"`
 				Replacement struct {
-					ID     string    `json:"_id"`
-					SKU    string    `json:"sku"`
-					Vector []float32 `json:"$vector"`
+					ID         string    `json:"_id"`
+					SKU        string    `json:"sku"`
+					Vector     []float32 `json:"$vector"`
+					Appearance *string   `json:"appearance"`
 				} `json:"replacement"`
 			}
 			err := json.Unmarshal(commands["findOneAndReplace"], &command)
 			if err != nil || command.Filter["tenant_id"] != tenant || command.Filter["_id"] != id ||
 				command.Replacement.ID != id || command.Replacement.SKU != "SKU-A" || len(command.Replacement.Vector) != CatalogImageVectorDimension {
 				t.Errorf("wrong scoped upsert query: %+v (%v)", command, err)
+			}
+			switch {
+			case write == 1 && (command.Replacement.Appearance == nil || *command.Replacement.Appearance != "fixture-profile"):
+				t.Errorf("configured appearance was not saved: %+v", command.Replacement)
+			case write == 2 && command.Replacement.Appearance != nil:
+				t.Errorf("missing appearance field should be omitted: %+v", command.Replacement)
 			}
 			fmt.Fprint(w, `{"data":{"document":null}}`)
 		case commands["deleteMany"] != nil:
@@ -146,8 +159,17 @@ func TestCatalogImageSyncAstraScoping(t *testing.T) {
 		t.Fatalf("managed scope listing = %v, pages=%d (%v)", existing, pages.Load(), err)
 	}
 	doc := catalogImageSyncDocument{ID: id, TenantID: tenant, SKU: "SKU-A", ParentCode: "LINE"}
-	if err := upsertIndexedCatalogImage(t.Context(), cfg, doc, make([]float32, CatalogImageVectorDimension)); err != nil || writes.Load() != 1 {
-		t.Fatalf("scoped upsert writes=%d (%v)", writes.Load(), err)
+	for _, appearance := range []string{"fixture-profile", ""} {
+		embedding := CatalogImageEmbedding{
+			Vector:     make([]float32, CatalogImageVectorDimension),
+			Appearance: appearance,
+		}
+		if err := upsertIndexedCatalogImage(t.Context(), cfg, doc, embedding); err != nil {
+			t.Fatalf("scoped upsert: %v", err)
+		}
+	}
+	if writes.Load() != 2 {
+		t.Fatalf("scoped upsert writes=%d", writes.Load())
 	}
 	stale := make([]string, 21)
 	for i := range stale {

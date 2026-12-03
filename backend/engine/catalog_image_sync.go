@@ -173,9 +173,9 @@ func indexCatalogImages(ctx context.Context, cfg ProductEmbeddingConfig, encoder
 				return workCtx.Err()
 			}
 			image, err := channels.FetchPublicImage(workCtx, source.imageURL)
-			var vector []float32
+			var embedding CatalogImageEmbedding
 			if err == nil {
-				vector, err = encoder.Embed(workCtx, image.Bytes, image.MediaType)
+				embedding, err = encoder.Embed(workCtx, image.Bytes, image.MediaType)
 				if err != nil && !errors.Is(err, errCatalogImageRejected) {
 					return fmt.Errorf("catalog encoder for SKU %s: %w", source.SKU, err)
 				}
@@ -189,7 +189,7 @@ func indexCatalogImages(ctx context.Context, cfg ProductEmbeddingConfig, encoder
 				mu.Unlock()
 				return nil
 			}
-			if err := upsertIndexedCatalogImage(workCtx, cfg, source.catalogImageSyncDocument, vector); err != nil {
+			if err := upsertIndexedCatalogImage(workCtx, cfg, source.catalogImageSyncDocument, embedding); err != nil {
 				return err
 			}
 			mu.Lock()
@@ -256,11 +256,12 @@ func loadIndexedCatalogImages(ctx context.Context, cfg ProductEmbeddingConfig, t
 	}
 }
 
-func upsertIndexedCatalogImage(ctx context.Context, cfg ProductEmbeddingConfig, doc catalogImageSyncDocument, vector []float32) error {
+func upsertIndexedCatalogImage(ctx context.Context, cfg ProductEmbeddingConfig, doc catalogImageSyncDocument, embedding CatalogImageEmbedding) error {
 	replacement := struct {
 		catalogImageSyncDocument
-		Vector []float32 `json:"$vector"`
-	}{doc, vector}
+		Vector     []float32 `json:"$vector"`
+		Appearance string    `json:"appearance,omitempty"`
+	}{doc, embedding.Vector, embedding.Appearance}
 	cmd := map[string]any{"findOneAndReplace": map[string]any{
 		"filter":      map[string]string{"_id": doc.ID, "tenant_id": doc.TenantID},
 		"replacement": replacement,

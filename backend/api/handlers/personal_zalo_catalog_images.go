@@ -72,11 +72,11 @@ func personalZaloCatalogImageContext(ctx context.Context, cfg *config.Config, re
 		if err != nil {
 			return nil, err
 		}
-		vector, err := encoder.Embed(ctx, image.Data, image.MediaType)
+		embedding, err := encoder.Embed(ctx, image.Data, image.MediaType)
 		if err != nil {
 			return nil, err
 		}
-		return engine.SearchCatalogImage(ctx, astra, req.TenantID, vector)
+		return engine.SearchCatalogImageWithAppearance(ctx, astra, req.TenantID, embedding)
 	}
 	readCtx, cancel := context.WithTimeout(ctx, catalogImageLookupBudget)
 	defer cancel()
@@ -258,7 +258,7 @@ func catalogImageMessages(req personalZaloChatbotRequest) []catalogImageMessage 
 func catalogImageMessageKey(collection string, req personalZaloChatbotRequest, messageID string) string {
 	parts, _ := json.Marshal([]string{collection, req.TenantID, req.ChannelID,
 		req.AccountExternalID, req.ThreadType, req.ThreadID, messageID})
-	return fmt.Sprintf("zalo_catalog_image:v1:%x", sha256.Sum256(parts))
+	return fmt.Sprintf("zalo_catalog_image:v2:%x", sha256.Sum256(parts))
 }
 
 func matchCatalogPhotos(ctx context.Context, photos []personalZaloPhoto, lookup catalogImageLookup) ([]catalogImageMatches, bool) {

@@ -15,7 +15,10 @@ import (
 	"gorm.io/gorm"
 )
 
-const managedCatalogImageID = "cqa-photo-v1:"
+const (
+	managedCatalogImageID       = "cqa-photo-v1:"
+	catalogImageProfileRevision = "foreground-grid-v1"
+)
 
 type catalogImageSource struct {
 	catalogImageSyncDocument
@@ -94,7 +97,7 @@ func catalogImageSources(tenantID string, rows []models.CachedProduct) map[strin
 			catalogImageSyncDocument: catalogImageSyncDocument{
 				ID: id, TenantID: tenantID, ImageID: imageID, ParentCode: parent,
 				SKU: sku, Name: name, Category: category,
-				Fingerprint:     catalogImageFingerprint(imageID, name, category, sku, imageURL, CatalogImageEncoderRevision),
+				Fingerprint:     catalogImageFingerprint(imageID, name, category, sku, imageURL, CatalogImageEncoderRevision, catalogImageProfileRevision),
 				EncoderRevision: CatalogImageEncoderRevision,
 			},
 			imageURL: imageURL,
