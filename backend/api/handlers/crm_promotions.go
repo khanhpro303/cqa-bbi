@@ -180,9 +180,11 @@ func ListCRMPromotions(c *gin.Context) {
 }
 
 type crmPromotionProduct struct {
-	Name        string  `json:"name,omitempty"`
-	ImageURL    string  `json:"image_url,omitempty"`
-	RetailPrice float64 `json:"retail_price,omitempty"`
+	Name          string  `json:"name,omitempty"`
+	ImageURL      string  `json:"image_url,omitempty"`
+	RetailPrice   float64 `json:"retail_price,omitempty"`
+	ParentCode    string  `json:"parent_code,omitempty"`
+	ParentWebName string  `json:"parent_web_name,omitempty"`
 }
 
 func crmPromotionProducts(ctx context.Context, tenantID string, catalog promotions.Catalog) (map[string]crmPromotionProduct, error) {
@@ -215,9 +217,11 @@ func crmPromotionProducts(ctx context.Context, tenantID string, catalog promotio
 		}
 	}
 	products := make(map[string]crmPromotionProduct)
+	webNames := make(map[string]string)
+	slices.Sort(skus)
 	for batch := range slices.Chunk(skus, 200) {
 		var rows []models.CachedProduct
-		if err := db.DB.WithContext(ctx).Select("ma", "ten", "ten_dong_bo_web", "link_anh", "don_gia_ban").
+		if err := db.DB.WithContext(ctx).Select("ma", "ma_cha", "ten", "ten_dong_bo_web", "link_anh", "don_gia_ban").
 			Where("tenant_id = ? AND ma IN ?", tenantID, batch).Order("ma, updated_at DESC, id").Find(&rows).Error; err != nil {
 			return products, err
 		}
@@ -239,10 +243,61 @@ func crmPromotionProducts(ctx context.Context, tenantID string, catalog promotio
 			if product.RetailPrice == 0 && row.DON_GIA_BAN > 0 {
 				product.RetailPrice = row.DON_GIA_BAN
 			}
+			if product.ParentCode == "" {
+				product.ParentCode = strings.ToUpper(strings.TrimSpace(row.MA_CHA))
+			}
+			if webNames[sku] == "" {
+				webNames[sku] = strings.TrimSpace(row.TEN_DONG_BO_WEB)
+			}
 			products[sku] = product
 		}
 	}
-	return products, nil
+	return products, fillCRMPromotionParentNames(ctx, tenantID, skus, products, webNames)
+}
+
+func fillCRMPromotionParentNames(ctx context.Context, tenantID string, skus []string, products map[string]crmPromotionProduct, webNames map[string]string) error {
+	fallbackNames := make(map[string]string)
+	var parentCodes []string
+	for _, sku := range skus {
+		parent := products[sku].ParentCode
+		if parent == "" || webNames[parent] != "" {
+			continue
+		}
+		if fallback, seen := fallbackNames[parent]; !seen || fallback == "" {
+			if !seen {
+				parentCodes = append(parentCodes, parent)
+			}
+			fallbackNames[parent] = webNames[sku]
+		}
+	}
+	var lookupErr error
+	for batch := range slices.Chunk(parentCodes, 200) {
+		var rows []models.CachedProduct
+		lookupErr = db.DB.WithContext(ctx).Select("ma", "ten_dong_bo_web").
+			Where("tenant_id = ? AND ma IN ? AND TRIM(ten_dong_bo_web) <> ''", tenantID, batch).
+			Order("ma, updated_at DESC, id").Find(&rows).Error
+		if lookupErr != nil {
+			break
+		}
+		for _, row := range rows {
+			code := strings.ToUpper(strings.TrimSpace(row.MA))
+			if _, requested := fallbackNames[code]; requested && webNames[code] == "" {
+				webNames[code] = strings.TrimSpace(row.TEN_DONG_BO_WEB)
+			}
+		}
+	}
+	for sku, product := range products {
+		parent := product.ParentCode
+		if parent == "" {
+			parent = sku
+		}
+		product.ParentWebName = webNames[parent]
+		if product.ParentWebName == "" {
+			product.ParentWebName = fallbackNames[parent]
+		}
+		products[sku] = product
+	}
+	return lookupErr
 }
 
 func GetCRMPromotionConfig(c *gin.Context) {

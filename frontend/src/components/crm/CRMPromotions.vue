@@ -210,26 +210,43 @@
             </div>
           </v-form>
 
-          <v-btn-toggle
-            v-if="canManage && !isWebDealer"
-            v-model="viewScope"
-            mandatory
-            density="compact"
-            variant="outlined"
-            color="primary"
-            class="promo-scope-toggle"
-            aria-label="Chọn nhóm chương trình hiển thị"
-          >
-            <v-btn value="all" size="small" class="text-none">
-              Tất cả
-            </v-btn>
-            <v-btn value="pending" size="small" class="text-none">
-              Chờ duyệt ({{ formatNumber(pendingCount) }})
-            </v-btn>
-            <v-btn value="approved" size="small" class="text-none">
-              Đã duyệt ({{ formatNumber(approvedCount) }})
-            </v-btn>
-          </v-btn-toggle>
+          <div class="promo-view-options">
+            <v-btn-toggle
+              v-model="productView"
+              mandatory
+              density="compact"
+              variant="outlined"
+              color="primary"
+              aria-label="Cách xem sản phẩm"
+            >
+              <v-btn value="sku" size="small" class="text-none" prepend-icon="mdi-view-grid-outline">
+                Theo SKU
+              </v-btn>
+              <v-btn value="parent" size="small" class="text-none" prepend-icon="mdi-layers-outline">
+                Theo mã cha
+              </v-btn>
+            </v-btn-toggle>
+            <v-btn-toggle
+              v-if="canManage && !isWebDealer"
+              v-model="viewScope"
+              mandatory
+              density="compact"
+              variant="outlined"
+              color="primary"
+              class="promo-scope-toggle"
+              aria-label="Chọn nhóm chương trình hiển thị"
+            >
+              <v-btn value="all" size="small" class="text-none">
+                Tất cả
+              </v-btn>
+              <v-btn value="pending" size="small" class="text-none">
+                Chờ duyệt ({{ formatNumber(pendingCount) }})
+              </v-btn>
+              <v-btn value="approved" size="small" class="text-none">
+                Đã duyệt ({{ formatNumber(approvedCount) }})
+              </v-btn>
+            </v-btn-toggle>
+          </div>
         </div>
       </v-card>
 
@@ -412,7 +429,13 @@
                       <template v-if="condition.buy_slots?.length">
                         <div v-for="(slot, slotIndex) in condition.buy_slots" :key="slotIndex" class="promo-rule-slot">
                           <span class="promo-rule-detail">Nhóm {{ slotIndex + 1 }}</span>
-                          <PromoProductGrid :skus="slot" :label="`Sản phẩm mua nhóm ${slotIndex + 1}`" :products="catalog.products" :names="program.sku_names" />
+                          <PromoProductGrid
+                            :skus="slot"
+                            :label="`Sản phẩm mua nhóm ${slotIndex + 1}`"
+                            :products="catalog.products"
+                            :names="program.sku_names"
+                            :parent-counts="parentCounts.get(program)?.buy"
+                          />
                         </div>
                       </template>
                       <PromoProductGrid
@@ -421,6 +444,7 @@
                         label="Sản phẩm mua"
                         :products="catalog.products"
                         :names="program.sku_names"
+                        :parent-counts="parentCounts.get(program)?.buy"
                       />
                     </div>
 
@@ -441,6 +465,7 @@
                           label="Quà tặng"
                           :products="catalog.products"
                           :names="program.sku_names"
+                          :parent-counts="parentCounts.get(program)?.gift"
                         />
                       </div>
                       <div v-if="condition.discount_value || condition.discount_skus?.length || Object.keys(condition.discount_percent_by_sku ?? {}).length" class="promo-rule-block">
@@ -454,11 +479,12 @@
                         </div>
                         <PromoProductGrid
                           v-if="condition.discount_skus?.length || Object.keys(condition.discount_percent_by_sku ?? {}).length"
-                          :skus="[...new Set([...(condition.discount_skus ?? []), ...Object.keys(condition.discount_percent_by_sku ?? {})])]"
+                          :skus="discountSKUs(condition)"
                           label="Sản phẩm giảm giá"
                           :products="catalog.products"
                           :names="program.sku_names"
                           :discounts="condition.discount_percent_by_sku"
+                          :parent-counts="parentCounts.get(program)?.discount"
                         />
                       </div>
                       <div v-if="condition.requires_confirmation || condition.gift_stock_state === 'unknown' || condition.gift_stock_state === 'unavailable'" class="d-flex align-center flex-wrap ga-1">
@@ -676,7 +702,8 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { isAxiosError } from 'axios'
 import api from '../../api'
-import PromoProductGrid, { type PromotionProduct } from './PromoProductGrid.vue'
+import PromoProductGrid from './PromoProductGrid.vue'
+import { countPromotionParentSKUs, type PromotionProducts } from './promotion-products'
 
 type PromotionSource = 'mini_app' | 'web_dealer'
 type CatalogState = 'not_ready' | 'unconfigured' | 'pending' | 'current' | 'stale' | 'unavailable'
@@ -734,7 +761,7 @@ type Catalog = {
   pending_programs?: Program[]
   discovery_limited?: boolean
   incomplete_count?: number
-  products?: Record<string, PromotionProduct>
+  products?: PromotionProducts
   job?: Job
 }
 type Config = { configured: boolean; approvals: Approval[]; approval_revision?: number; job?: Job }
@@ -805,6 +832,7 @@ const selectedSource = ref<PromotionSource>(props.initialSource ?? 'mini_app')
 const isWebDealer = computed(() => selectedSource.value === 'web_dealer')
 const sourceLabel = computed(() => isWebDealer.value ? 'Web Dealer' : 'Mini App (CDP)')
 const viewScope = ref<ViewScope>('all')
+const productView = ref<'sku' | 'parent'>('sku')
 const search = ref<string | null>('')
 const customerCode = ref<string | null>('')
 const filters = ref({ search: '', customerCode: '' })
@@ -841,6 +869,27 @@ const programGroups = computed(() => {
 const visibleProgramGroups = computed(() => {
   if (!props.canManage || viewScope.value === 'all') return programGroups.value
   return programGroups.value.filter(group => (viewScope.value === 'pending' ? group.pending : !group.pending))
+})
+
+const discountSKUs = (condition: Condition) =>
+  [...new Set([...(condition.discount_skus ?? []), ...Object.keys(condition.discount_percent_by_sku ?? {})])]
+
+const parentCounts = computed(() => {
+  const counts = new Map<Program, { buy: Map<string, number>; gift: Map<string, number>; discount: Map<string, number> }>()
+  if (productView.value !== 'parent') return counts
+
+  const products = catalog.value?.products
+  for (const { programs } of visibleProgramGroups.value) {
+    for (const program of programs) {
+      const conditions = program.conditions ?? []
+      counts.set(program, {
+        buy: countPromotionParentSKUs(conditions.flatMap(rule => rule.buy_slots?.length ? rule.buy_slots.flat() : rule.buy_skus ?? []), products),
+        gift: countPromotionParentSKUs(conditions.flatMap(rule => rule.gift_skus ?? []), products),
+        discount: countPromotionParentSKUs(conditions.flatMap(discountSKUs), products),
+      })
+    }
+  }
+  return counts
 })
 
 const loading = ref(false)
@@ -1267,6 +1316,14 @@ async function saveConfig() {
 
 .promo-scope-toggle {
   flex-shrink: 0;
+}
+
+.promo-view-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .promo-section-header {
