@@ -1,6 +1,6 @@
 # Khuyến mãi B2B trong CQA
 
-**CRM → Khách hàng → Khuyến mãi B2B** hiển thị thể lệ từ CDP. Chủ workspace và quản trị viên duyệt chương trình trong **Chờ duyệt**, đổi phạm vi đại lý và xem lịch sử trong mục **Tác vụ**. Danh sách chương trình đã duyệt có thể lọc theo mã đại lý, tên dòng hoặc SKU.
+**CRM → Khuyến mãi B2B** hiển thị thể lệ từ CDP. Chủ workspace và quản trị viên duyệt chương trình trong **Chờ duyệt**, đổi phạm vi đại lý và xem lịch sử trong mục **Tác vụ**. Danh sách chương trình đã duyệt có thể lọc theo mã đại lý, tên dòng hoặc SKU.
 
 ## Kết nối nguồn
 

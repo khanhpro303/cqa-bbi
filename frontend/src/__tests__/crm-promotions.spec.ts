@@ -26,8 +26,30 @@ const input = (type: 'text' | 'checkbox') => defineComponent({
 })
 
 const stubs = {
-  VAlert: true, VCard: true, VCardActions: true, VCardTitle: true, VCardText: true, VChip: true, VSpacer: true,
-  VBtn: defineComponent({ setup: (_, { attrs, slots }) => () => h('button', attrs, slots.default?.()) }),
+  VAlert: true, VCard: true, VCardActions: true, VCardTitle: true, VCardText: true, VChip: true,
+  VDivider: true, VIcon: true, VSheet: true, VSkeletonLoader: true, VSpacer: true,
+  VBtn: defineComponent({
+    props: ['value', 'disabled', 'loading', 'icon'],
+    emits: ['click'],
+    setup: (props, { attrs, emit, slots }) => () => h('button', {
+      ...attrs,
+      value: props.value,
+      disabled: props.disabled,
+      onClick: (event: MouseEvent) => emit('click', event),
+    }, slots.default?.()),
+  }),
+  VBtnToggle: defineComponent({
+    props: ['modelValue'],
+    emits: ['update:modelValue'],
+    setup: (_, { emit, slots }) => () => h('div', {
+      role: 'group',
+      onClick: (event: Event) => {
+        const btn = (event.target as HTMLElement).closest('button')
+        const value = btn?.getAttribute('value')
+        if (value) emit('update:modelValue', value)
+      },
+    }, slots.default?.()),
+  }),
   VForm: defineComponent({ setup: (_, { slots }) => () => h('form', slots.default?.()) }),
   VDialog: defineComponent({
     props: { modelValue: Boolean },
@@ -360,4 +382,41 @@ it('asks for a reload when a pending program was just approved elsewhere', async
   expect(wrapper.text()).toContain('Chương trình vừa được duyệt')
   expect(button('Tải lại danh sách')).toBeDefined()
   expect(button('Lưu phê duyệt')).toBeUndefined()
+})
+
+it('switches between pending and approved views, clears filters, and opens approved scope editor', async () => {
+  get.mockResolvedValueOnce({ data: { ...catalog, pending_programs: [pending] } })
+    .mockResolvedValueOnce({ data: catalog })
+    .mockResolvedValueOnce({ data: catalog })
+    .mockResolvedValueOnce({ data: {
+      configured: true,
+      approvals: [{ program_code: 'B2B-5', all_customers: false, customer_codes: ['S001', 'S002'], pool_buy_skus: true, repeat_gifts: false }],
+      approval_revision: 2,
+      job: catalog.job,
+    } })
+  await render(true)
+
+  expect(wrapper.find('ul[aria-label="Chờ duyệt"]').exists()).toBe(true)
+  expect(wrapper.find('ul[aria-label="Đã duyệt và đang áp dụng"]').exists()).toBe(true)
+
+  await button('Chờ duyệt (1)')!.trigger('click')
+  expect(wrapper.find('ul[aria-label="Chờ duyệt"]').exists()).toBe(true)
+  expect(wrapper.find('ul[aria-label="Đã duyệt và đang áp dụng"]').exists()).toBe(false)
+
+  await button('Đã duyệt (1)')!.trigger('click')
+  expect(wrapper.find('ul[aria-label="Chờ duyệt"]').exists()).toBe(false)
+  expect(wrapper.find('ul[aria-label="Đã duyệt và đang áp dụng"]').exists()).toBe(true)
+
+  await wrapper.get('input[aria-label="Tên chương trình, sản phẩm hoặc SKU"]').setValue('B2B-5')
+  await wrapper.get('form').trigger('submit')
+  await flushPromises()
+  expect(button('Xóa lọc')).toBeDefined()
+  await button('Xóa lọc')!.trigger('click')
+  await flushPromises()
+  expect(get).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({ params: { search: undefined, customer_code: undefined } }))
+
+  await wrapper.get('button[aria-label="Sửa phạm vi B2B-5"]').trigger('click')
+  await flushPromises()
+  const dialog = wrapper.get('[role="dialog"]')
+  expect(dialog.find('.promo-approval--focused').text()).toContain('B2B-5')
 })

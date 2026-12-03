@@ -905,6 +905,7 @@ export default {
   nav_crm: 'Customer CRM',
   crm_groups: 'CRM Groups',
   crm_customers: 'Zalo Customers',
+  crm_promotions: 'B2B Promotions',
   crm_approvals: 'Customer Approvals',
   crm_customer_code: 'Customer Code',
   crm_group_perms_title: 'Agent Permissions & Live Data Flow Chart:',
