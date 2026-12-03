@@ -42,6 +42,59 @@
               <div class="text-subtitle-2 mb-1">{{ $t(internalWork ? 'iw_evidence' : 'cc_evidence') }}</div>
               <v-sheet class="pa-2 mb-3 rounded pre-wrap" color="surface-variant">“{{ item.evidence }}”</v-sheet>
             </template>
+            <template v-if="internalWork && (workAttachments.length || attachmentsUnavailable)">
+              <div class="text-subtitle-2 mb-1">{{ $t('iw_attachments') }}</div>
+              <div v-if="attachmentsUnavailable" class="text-body-2 text-error mb-3" role="alert">{{ $t('iw_attachments_unavailable') }}</div>
+              <div v-else class="d-flex flex-wrap ga-2 mb-3" data-testid="internal-work-attachments">
+                <div
+                  v-for="attachment in workAttachments"
+                  :key="attachment.id"
+                  :id="`work-attachment-${attachment.id}`"
+                  class="work-attachment rounded border pa-2"
+                  :class="{ 'work-attachment--selected': attachment.id === requestedAttachmentId }"
+                  :aria-current="attachment.id === requestedAttachmentId ? 'true' : undefined"
+                  :data-testid="`work-attachment-${attachment.id}`"
+                >
+                  <template v-if="attachment.type === 'image'">
+                    <a
+                      v-if="activeWorkAttachmentId === attachment.id && activeWorkAttachmentUrl"
+                      :href="activeWorkAttachmentUrl"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      :aria-label="$t('cc_image_full_size')"
+                      data-testid="work-attachment-preview"
+                    >
+                      <img :src="activeWorkAttachmentUrl" :alt="attachment.name || $t('iw_image_attachment')" />
+                    </a>
+                    <v-btn
+                      v-else
+                      variant="outlined"
+                      size="small"
+                      block
+                      prepend-icon="mdi-image-search-outline"
+                      :loading="workAttachmentLoadingId === attachment.id"
+                      :aria-label="$t('iw_view_attachment', { name: attachment.name || $t('iw_image_attachment') })"
+                      data-testid="work-attachment-open"
+                      @click="openWorkAttachment(attachment)"
+                    >{{ attachment.name || $t('iw_image_attachment') }}</v-btn>
+                  </template>
+                  <v-btn
+                    v-else
+                    variant="outlined"
+                    size="small"
+                    block
+                    prepend-icon="mdi-download"
+                    :loading="workAttachmentLoadingId === attachment.id"
+                    :aria-label="$t('iw_download_attachment', { name: attachment.name || $t('iw_file_attachment') })"
+                    data-testid="work-attachment-download"
+                    @click="openWorkAttachment(attachment)"
+                  >{{ attachment.name || $t('iw_file_attachment') }}</v-btn>
+                  <div v-if="workAttachmentErrorId === attachment.id" class="text-error text-caption mt-1" role="status">
+                    {{ $t('attachment_download_failed') }}
+                  </div>
+                </div>
+              </div>
+            </template>
             <template v-if="!internalWork && images.length">
               <div class="text-subtitle-2 mb-1">{{ $t('cc_images') }}</div>
               <div class="d-flex flex-wrap ga-2 mb-3">
@@ -204,7 +257,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import {
@@ -220,6 +273,7 @@ const props = withDefaults(defineProps<{
   canManageAssignees?: boolean
   canOpenSource?: boolean
   deletedSessionId?: string
+  requestedAttachmentId?: string
 }>(), { canOpenSource: true })
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
@@ -244,6 +298,15 @@ const activeImageUrl = ref('')
 const imageLoadingId = ref('')
 const imageErrorId = ref('')
 let imageRequest: AbortController | undefined
+type WorkAttachment = { id: string; type: 'image' | 'file'; name?: string }
+const workAttachments = ref<WorkAttachment[]>([])
+const attachmentsUnavailable = ref(false)
+const activeWorkAttachmentId = ref('')
+const activeWorkAttachmentUrl = ref('')
+const workAttachmentLoadingId = ref('')
+const workAttachmentErrorId = ref('')
+let workAttachmentRequest: AbortController | undefined
+let handledAttachmentKey = ''
 const internalWork = computed(() => props.caseKind === 'internal_work' || item.value?.case_kind === 'internal_work')
 const canOpenSource = computed(() => props.canOpenSource !== false)
 const caseEndpoint = computed(() => `/tenants/${props.tenantId}/${internalWork.value ? 'internal-work' : 'customer-cases'}`)
@@ -306,6 +369,81 @@ function clearCaseImage() {
   imageErrorId.value = ''
 }
 
+function clearWorkAttachment() {
+  workAttachmentRequest?.abort()
+  workAttachmentRequest = undefined
+  if (activeWorkAttachmentUrl.value) URL.revokeObjectURL(activeWorkAttachmentUrl.value)
+  activeWorkAttachmentId.value = ''
+  activeWorkAttachmentUrl.value = ''
+  workAttachmentLoadingId.value = ''
+  workAttachmentErrorId.value = ''
+}
+
+function workAttachmentURL(attachmentId: string): string {
+  return `/tenants/${encodeURIComponent(props.tenantId)}/internal-work/${encodeURIComponent(props.caseId)}/attachments/${encodeURIComponent(attachmentId)}`
+}
+
+function downloadWorkFile(data: Blob, name: string) {
+  const url = URL.createObjectURL(data)
+  try {
+    const link = document.createElement('a')
+    link.href = url
+    link.download = name
+    link.click()
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 0)
+  }
+}
+
+async function openWorkAttachment(attachment: WorkAttachment) {
+  clearWorkAttachment()
+  const request = new AbortController()
+  workAttachmentRequest = request
+  workAttachmentLoadingId.value = attachment.id
+  try {
+    const { data } = await api.get<Blob>(workAttachmentURL(attachment.id), { responseType: 'blob', signal: request.signal })
+    if (request.signal.aborted) return
+    if (attachment.type === 'image') {
+      if (!data.type.startsWith('image/')) throw new Error('Unsupported work attachment type')
+      activeWorkAttachmentId.value = attachment.id
+      activeWorkAttachmentUrl.value = URL.createObjectURL(data)
+    } else {
+      downloadWorkFile(data, attachment.name || t('iw_file_attachment'))
+    }
+  } catch {
+    if (!request.signal.aborted) workAttachmentErrorId.value = attachment.id
+  } finally {
+    if (!request.signal.aborted) workAttachmentLoadingId.value = ''
+    if (workAttachmentRequest === request) workAttachmentRequest = undefined
+  }
+}
+
+async function loadWorkAttachments(seq: number) {
+  workAttachments.value = []
+  attachmentsUnavailable.value = false
+  if (!internalWork.value) return
+  try {
+    const { data } = await api.get<{ data?: WorkAttachment[] }>(`${caseEndpoint.value}/${props.caseId}/attachments`)
+    if (seq !== loadSeq) return
+    const attachmentId = /^[0-9a-f]{32}$/i
+    workAttachments.value = (Array.isArray(data?.data) ? data.data : []).filter(attachment =>
+      attachment && attachmentId.test(attachment.id) && (attachment.type === 'image' || attachment.type === 'file'),
+    )
+    const requested = workAttachments.value.find(attachment => attachment.id === props.requestedAttachmentId)
+    if (!requested) return
+    await nextTick()
+    if (seq !== loadSeq || !props.modelValue || requested.id !== props.requestedAttachmentId) return
+    document.getElementById(`work-attachment-${requested.id}`)?.scrollIntoView?.({ block: 'center' })
+    const key = `${props.caseId}:${requested.id}`
+    if (handledAttachmentKey !== key) {
+      handledAttachmentKey = key
+      await openWorkAttachment(requested)
+    }
+  } catch {
+    if (seq === loadSeq) attachmentsUnavailable.value = true
+  }
+}
+
 async function loadCaseImage(image: { image_id?: string }) {
   const imageId = image.image_id
   const caseId = item.value?.id
@@ -341,6 +479,8 @@ async function load(refreshSessionEvidence = false) {
   streams.value = []
   alerts.value = []
   alertsUnavailable.value = false
+  workAttachments.value = []
+  attachmentsUnavailable.value = false
   try {
     const { data } = await api.get<{ case: CustomerCase; events: CaseEvent[]; streams: CaseStream[]; alerts: CaseAlert[]; alerts_unavailable?: boolean }>(
       `${caseEndpoint.value}/${props.caseId}`,
@@ -357,6 +497,7 @@ async function load(refreshSessionEvidence = false) {
     streams.value = Array.isArray(data.streams) ? data.streams : []
     alerts.value = Array.isArray(data.alerts) ? data.alerts : []
     alertsUnavailable.value = data.alerts_unavailable === true
+    await loadWorkAttachments(seq)
   } catch {
     notify(t('cm_load_failed'), 'error')
   }
@@ -447,19 +588,31 @@ function formatDateTime(v?: string | null) {
   return new Date(v).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
-watch(() => [props.modelValue, props.caseId], ([open]) => {
+watch(() => [props.modelValue, props.tenantId, props.caseId], ([open]) => {
   clearCaseImage()
-  if (open) load()
+  clearWorkAttachment()
+  handledAttachmentKey = ''
+  if (open) void load()
+  else loadSeq++
 }, { immediate: true })
+watch(() => props.requestedAttachmentId, id => {
+  if (id && props.modelValue && item.value?.id === props.caseId) {
+    clearWorkAttachment()
+    void loadWorkAttachments(loadSeq)
+  }
+})
 watch(() => props.deletedSessionId, id => {
   if (props.modelValue && id && (item.value?.opened_session_id === id || events.value.some(event => event.session_id === id))) {
     void load(true)
   }
 })
 
-onBeforeUnmount(clearCaseImage)
+onBeforeUnmount(() => {
+  clearCaseImage()
+  clearWorkAttachment()
+})
 
-defineExpose({ form, save, item, images, streams, alerts, internalWork, durationLabel, loadCaseImage, activeImageUrl, imageErrorId })
+defineExpose({ form, save, item, images, streams, alerts, internalWork, workAttachments, durationLabel, loadCaseImage, openWorkAttachment, activeImageUrl, imageErrorId, activeWorkAttachmentUrl, workAttachmentErrorId })
 </script>
 
 <style scoped>
@@ -475,4 +628,9 @@ defineExpose({ form, save, item, images, streams, alerts, internalWork, duration
   overflow: hidden;
 }
 .image-error { font-size: 0.75rem; line-height: 1.2; }
+.work-attachment { width: 180px; min-width: 0; }
+.work-attachment--selected { border-color: rgb(var(--v-theme-primary)) !important; box-shadow: 0 0 0 1px rgb(var(--v-theme-primary)); }
+.work-attachment a { display: block; }
+.work-attachment img { display: block; width: 100%; max-height: 180px; object-fit: contain; border-radius: 4px; }
+.work-attachment a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 </style>

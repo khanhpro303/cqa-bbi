@@ -81,6 +81,47 @@ func TestZaloWebhookEnforceDropsForgedEvents(t *testing.T) {
 	}
 }
 
+func TestZaloWebhookAcceptsSignedFileAttachments(t *testing.T) {
+	var got []workers.ZaloWebhookPayload
+	zaloWebhookSink = func(p workers.ZaloWebhookPayload) { got = append(got, p) }
+	t.Cleanup(func() { zaloWebhookSink = nil })
+	cfg := &config.Config{ZaloOAWebhookSecret: "oa-secret", ZaloWebhookSignature: "enforce"}
+	router := gin.New()
+	router.POST("/webhooks/zalo", ZaloWebhookHandler(cfg))
+
+	send := func(event, signature string) int {
+		req := httptest.NewRequest(http.MethodPost, "/webhooks/zalo", strings.NewReader(event))
+		req.Header.Set("Content-Type", "application/json")
+		if signature != "" {
+			req.Header.Set("X-ZEvent-Signature", signature)
+		}
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		return res.Code
+	}
+
+	for _, eventName := range []string{"user_send_file", "user_send_group_file"} {
+		t.Run(eventName, func(t *testing.T) {
+			ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
+			body := `{"app_id":"111","event_name":"` + eventName + `","timestamp":"` + ts + `","sender":{"id":"customer"},"recipient":{"id":"destination"},"message":{"msg_id":"` + eventName + `-1","attachments":[{"type":"file","payload":{"url":"https://do55.dlfl.me/file","name":"bang-gia.xlsx","size":"1234","type":"xlsx"}}]}}`
+			if code := send(body, ""); code != http.StatusUnauthorized {
+				t.Fatalf("unsigned file event: got %d, want 401", code)
+			}
+			if code := send(body, zaloMAC("111", body, ts, "oa-secret")); code != http.StatusOK {
+				t.Fatalf("signed file event: got %d, want 200", code)
+			}
+			payload := got[len(got)-1]
+			if !payload.SignatureVerified || payload.EventName != eventName || len(payload.Message.Attachments) != 1 {
+				t.Fatalf("queued payload = %+v", payload)
+			}
+			attachment := payload.Message.Attachments[0]
+			if attachment.Type != "file" || attachment.Payload.URL != "https://do55.dlfl.me/file" || attachment.Payload.Name != "bang-gia.xlsx" {
+				t.Fatalf("queued attachment = %+v", attachment)
+			}
+		})
+	}
+}
+
 // With no secret configured, every webhook is rejected unless the mode is
 // explicitly off.
 func TestZaloWebhookFailsClosedWithoutSecret(t *testing.T) {

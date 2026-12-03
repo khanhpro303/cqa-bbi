@@ -29,7 +29,7 @@ const (
 // archived. Network and storage failures are reported separately for retry.
 var ErrPersonalZaloAttachmentUnavailable = errors.New("personal Zalo attachment unavailable")
 
-var personalZaloFileHost = regexp.MustCompile(`^(file-stal-|do)[0-9]+\.dlfl\.vn$`)
+var personalZaloFileHost = regexp.MustCompile(`^(file-stal-|do)[0-9]+\.dlfl\.(vn|me)$`)
 
 var personalZaloImageExtensions = map[string]string{
 	"image/jpeg": ".jpg",

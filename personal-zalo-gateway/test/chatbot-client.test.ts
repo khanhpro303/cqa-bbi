@@ -10,6 +10,7 @@ import {
   requestPersonalZaloChatbotReply,
   requestPersonalZaloChatbotTurn,
 } from '../src/chatbot/cqa-chatbot-client.js';
+import { fitsInternbotTurn } from '../src/chatbot/internbot-turn.js';
 import type { GatewayAccountRecord, IncomingGatewayMessage } from '../src/types.js';
 
 const account: GatewayAccountRecord = {
@@ -152,6 +153,14 @@ test('an image-only turn sends bounded signed image references without fake text
     { url: 'https://photo.zdn.vn/third.jpg' },
     { url: 'https://photo.zdn.vn/fourth.jpg' },
   ]);
+  assert.deepEqual(payload.source_attachments, [
+    { message_id: '30003', type: 'image', url: 'https://photo.zdn.vn/order.jpg' },
+    { message_id: '30003', type: 'image', url: 'https://photo.zdn.vn/second.jpg' },
+    { message_id: '30003', type: 'file', url: 'https://file.zdn.vn/ignored.pdf' },
+    { message_id: '30003', type: 'image', url: 'https://photo.zdn.vn/third.jpg' },
+    { message_id: '30003', type: 'image', url: 'https://photo.zdn.vn/fourth.jpg' },
+    { message_id: '30003', type: 'image', url: 'https://photo.zdn.vn/fifth.jpg' },
+  ]);
   const authorized = buildChatbotRequest(account, photo, deployment, now, {
     kind: 'direct_authorization',
     token: deliveryToken,
@@ -160,6 +169,42 @@ test('an image-only turn sends bounded signed image references without fake text
   });
   assert.ok(authorized);
   assert.equal(JSON.parse(authorized.body).image_attachments, undefined);
+  assert.equal(JSON.parse(authorized.body).source_attachments, undefined);
+});
+
+test('a file-only turn sends a bounded source reference without exposing raw metadata as text', () => {
+  const now = Date.now();
+  const file: IncomingGatewayMessage = {
+    ...message(now),
+    content: '[Tệp đính kèm: don-hang.pdf]',
+    contentType: 'file',
+    rawData: { message_type: 'chat.file' },
+    sourceContentIsString: false,
+    attachments: [{
+      type: 'file', url: 'https://file-stal-1.dlfl.vn/order.pdf#temporary', name: '../don-hang.pdf',
+    }],
+  };
+  assert.equal(isChatbotEligibleMessage(file, now), true);
+  const request = buildChatbotRequest(account, file, deployment, now);
+  assert.ok(request);
+  const payload = JSON.parse(request.body);
+  assert.equal(payload.text, '[Tệp đính kèm: don-hang.pdf]');
+  assert.equal(payload.image_attachments, undefined);
+  assert.deepEqual(payload.source_attachments, [{
+    message_id: '30003', type: 'file', url: 'https://file-stal-1.dlfl.vn/order.pdf', name: 'don-hang.pdf',
+  }]);
+});
+
+test('turn collection rejects attachment references that would overflow the signed request', () => {
+  const now = Date.now();
+  const media = (msgId: string, suffix: string): IncomingGatewayMessage => ({
+    ...message(now), msgId, attachments: [{
+      type: 'file', url: `https://file-stal-1.dlfl.vn/${'x'.repeat(2_000)}-${suffix}`,
+    }],
+  });
+  const members = Array.from({ length: 5 }, (_, index) => media(String(30_000 + index), String(index)));
+  assert.equal(fitsInternbotTurn(members, media('30006', 'sixth')), false);
+  assert.equal(fitsInternbotTurn(members.slice(0, 2), media('30006', 'third')), true);
 });
 
 test('a collected Internbot turn keeps four unique photos with the anchor first', () => {
@@ -196,8 +241,21 @@ test('a collected Internbot turn keeps four unique photos with the anchor first'
     { url: 'https://photo.zdn.vn/earlier-1.jpg' },
     { url: 'https://photo.zdn.vn/earlier-2.jpg' },
   ]);
-  assert.deepEqual(payload.turn_messages.map((member: { message_id: string }) => member.message_id), ['30001', '30003']);
-  assert.equal(payload.turn_messages[1].image_attachments, undefined);
+  assert.deepEqual(payload.source_attachments, [
+    { message_id: '30003', type: 'image', url: 'https://photo.zdn.vn/anchor-1.jpg' },
+    { message_id: '30003', type: 'image', url: 'https://photo.zdn.vn/anchor-2.jpg' },
+  ]);
+  assert.deepEqual(payload.turn_messages[0].source_attachments, [
+    { message_id: '30001', type: 'image', url: 'https://photo.zdn.vn/earlier-1.jpg' },
+    { message_id: '30001', type: 'image', url: 'https://photo.zdn.vn/earlier-2.jpg' },
+    { message_id: '30001', type: 'image', url: 'https://photo.zdn.vn/earlier-3.jpg' },
+  ]);
+  assert.deepEqual(payload.turn_messages[1].source_attachments, [{
+    message_id: '30002', type: 'image', url: 'https://photo.zdn.vn/excess.jpg',
+  }]);
+  assert.deepEqual(payload.turn_messages[2].source_attachments, payload.source_attachments);
+  assert.deepEqual(payload.turn_messages.map((member: { message_id: string }) => member.message_id), ['30001', '30002', '30003']);
+  assert.equal(payload.turn_messages[2].image_attachments, undefined);
 
   const longPath = 'x'.repeat(1_900);
   const longURL = (id: string) => `https://photo.zdn.vn/${longPath}-${id}.jpg`;

@@ -46,6 +46,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import { useAuthStore } from '../stores/auth'
+import { takeInternalWorkReturnTarget } from '../utils/internal-work-return'
 
 const router = useRouter()
 const route = useRoute()
@@ -70,7 +71,7 @@ onMounted(async () => {
       facebookLoading.value = true
       try {
         await authStore.completeFacebookRedirect()
-        await router.replace('/')
+        await router.replace(takeInternalWorkReturnTarget() || '/')
         return
       } catch (error) {
         setFacebookError(error)
@@ -132,7 +133,7 @@ async function handleLogin() {
   errorMsg.value = ''
   try {
     await authStore.login(email.value, password.value)
-    router.push('/')
+    await router.push(takeInternalWorkReturnTarget() || '/')
   } catch {
     errorMsg.value = t('invalid_credentials')
   } finally {

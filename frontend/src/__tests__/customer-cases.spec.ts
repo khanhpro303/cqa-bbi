@@ -131,6 +131,56 @@ describe('Complaint cases panel', () => {
     })
   })
 
+  it('opens a linked work item directly and loads its exact attachment', async () => {
+    const caseId = '1dd97edf-faba-4de2-bf51-9d2673d68602'
+    const imageId = '27d2a5ad8d384f4f93c3d0f7bc673b81'
+    const fileId = 'f6622d0412214e16931ab92e4fd9be67'
+    const work = { ...sampleCase, id: caseId, case_kind: 'internal_work' as const }
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith(`/internal-work/${caseId}`)) return { data: { case: work, events: [] } }
+      if (url.endsWith(`/internal-work/${caseId}/attachments`)) return {
+        data: { data: [{ id: imageId, type: 'image', name: 'mau-3x.jpg' }, { id: fileId, type: 'file', name: 'bao-gia.pdf' }] },
+      }
+      if (url.endsWith(`/attachments/${imageId}`)) return { data: new Blob(['image'], { type: 'image/jpeg' }) }
+      if (url.endsWith(`/attachments/${fileId}`)) return { data: new Blob(['pdf'], { type: 'application/pdf' }) }
+      return { data: [] }
+    })
+    const createURL = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:work-image').mockReturnValueOnce('blob:work-file')
+    const revokeURL = vi.spyOn(URL, 'revokeObjectURL')
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const wrapper = shallowMount(CaseDialog, {
+      props: {
+        modelValue: true, tenantId: 't1', caseId, caseKind: 'internal_work',
+        requestedAttachmentId: imageId, canManageAssignees: false,
+      },
+      global: { mocks: { $t: (k: string) => k } },
+    })
+    await flushPromises()
+
+    expect(mocks.get).toHaveBeenCalledWith(`/tenants/t1/internal-work/${caseId}/attachments`)
+    expect(mocks.get).toHaveBeenCalledWith(
+      `/tenants/t1/internal-work/${caseId}/attachments/${imageId}`,
+      expect.objectContaining({ responseType: 'blob' }),
+    )
+    expect(wrapper.get('[data-testid="work-attachment-preview"]').attributes('href')).toBe('blob:work-image')
+    expect(wrapper.get(`[data-testid="work-attachment-${imageId}"]`).attributes('aria-current')).toBe('true')
+
+    await wrapper.get('[data-testid="work-attachment-download"]').trigger('click')
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith(
+      `/tenants/t1/internal-work/${caseId}/attachments/${fileId}`,
+      expect.objectContaining({ responseType: 'blob' }),
+    )
+    expect(download).toHaveBeenCalledTimes(1)
+    expect(createURL).toHaveBeenCalledTimes(2)
+
+    wrapper.unmount()
+    expect(revokeURL).toHaveBeenCalledWith('blob:work-image')
+    download.mockRestore()
+    createURL.mockRestore()
+    revokeURL.mockRestore()
+  })
+
   it('shows native Zalo assignment details and the manual picker to admins', async () => {
     const work = {
       ...sampleCase,

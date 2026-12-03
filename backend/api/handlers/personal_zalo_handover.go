@@ -254,12 +254,13 @@ func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, chann
 				personalZaloHandoverHistory(ctx, channel, req))
 		}
 	}
-	if work.Matched && !work.NeedsAlert {
+	if work.Matched && !work.NeedsAlert && req.WorkAttachmentNotice == "" {
 		return ""
 	}
 
 	alert := work.Apply(engine.HandoverAlert{
 		TenantID: channel.TenantID, Channel: channel, ZaloUserID: req.SenderID, Message: req.Text, Reason: reason, StaffAction: staffAction,
+		WorkAttachmentNotice: req.WorkAttachmentNotice,
 	})
 	if req.ThreadType == "group" {
 		alert.ChatGroup = req.ThreadID
@@ -273,6 +274,9 @@ func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, chann
 		}
 	}
 	deliveryID := work.DeliveryID(hex.EncodeToString(turnHash[:]))
+	if req.WorkAttachmentNotice != "" {
+		deliveryID = "work-attachment:" + hex.EncodeToString(turnHash[:])
+	}
 	confirmed := engine.NotifyPersonalZaloHandover(ctx, adapter, alert, target.id, target.isGroup, deliveryID, onAttempt)
 	work.Complete(ctx, confirmed)
 	if !confirmed && prepared == nil && !openWork {

@@ -1,0 +1,50 @@
+package casework
+
+import (
+	"encoding/json"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/vietbui/chat-quality-agent/db/models"
+)
+
+func TestWorkAttachmentNoticeUsesExactOpaqueReference(t *testing.T) {
+	t.Setenv("CQA_PUBLIC_URL", "https://crm.example.test/")
+	work := models.CustomerCase{ID: "work", TenantID: "tenant", Status: "open"}
+	photo := models.WorkAttachmentSource{MessageID: "photo-1", Type: "image", URL: "https://photo.zdn.vn/original.jpg?token=private"}
+	file := models.WorkAttachmentSource{MessageID: "file-2", Type: "file", URL: "https://do55.dlfl.me/archive.xlsx?token=private", Name: "dir\\bảng giá.xlsx"}
+	invalid := models.WorkAttachmentSource{MessageID: "bad", Type: "file", URL: "https://do55.dlfl.me.example.test/archive.xlsx"}
+	duplicate := file
+	duplicate.Name = "other.xlsx"
+	sources := []models.WorkAttachmentSource{invalid, file, duplicate, photo}
+	valid := NormalizeAttachments(sources)
+	if len(valid) != 2 || valid[0].Name != "bảng giá.xlsx" || valid[1].Type != "image" {
+		t.Fatalf("unexpected normalized attachments: %+v", valid)
+	}
+	notice := AttachmentNotice(work, sources)
+	if strings.Contains(notice, "private") || !strings.HasPrefix(notice, "Xem ảnh/tệp gốc: ") {
+		t.Fatalf("unexpected notice: %s", notice)
+	}
+	link, err := url.Parse(strings.TrimPrefix(notice, "Xem ảnh/tệp gốc: "))
+	if err != nil || link.Host != "crm.example.test" || link.Path != "/tenant/chat-memory" || link.Query().Get("case") != work.ID ||
+		link.Query().Get("tab") != "internal-work" || link.Query().Get("attachment") != attachmentID(work.ID, file) {
+		t.Fatalf("notice did not address the exact attachment: %s, %v", notice, err)
+	}
+	if attachmentID(work.ID, file) == attachmentID("other-work", file) || attachmentID(work.ID, file) == attachmentID(work.ID, photo) {
+		t.Fatal("unrelated attachments must have separate IDs")
+	}
+	work.Status = "resolved"
+	if AttachmentNotice(work, sources) != "" {
+		t.Fatal("resolved work should not announce a new upload")
+	}
+}
+
+func TestWorkAttachmentJSONKeepsSourcePrivate(t *testing.T) {
+	data, err := json.Marshal(models.InternalWorkAttachment{
+		ID: "id", Type: "file", Name: "tài liệu.pdf", MessageID: "secret-message", SourceURL: "secret-cdn", LocalPath: "secret-path",
+	})
+	if err != nil || string(data) != `{"id":"id","type":"file","name":"tài liệu.pdf"}` {
+		t.Fatalf("unexpected media response: %s, %v", data, err)
+	}
+}

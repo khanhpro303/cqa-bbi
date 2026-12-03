@@ -2,13 +2,16 @@ import type { IncomingGatewayMessage } from '../types.js';
 
 const maxMembers = 15;
 const maxTextBytes = 6_000;
+const maxAttachmentBytes = 12_000;
 const maxCollectionMs = 7 * 60_000;
 
 export function fitsInternbotTurn(members: readonly IncomingGatewayMessage[], message: IncomingGatewayMessage): boolean {
   return members.length < maxMembers &&
     members.every((member) => Math.abs(member.timestamp - message.timestamp) <= maxCollectionMs) &&
     members.reduce((bytes, member) => bytes + Buffer.byteLength(member.content.trim()), 0) +
-      Buffer.byteLength(message.content.trim()) <= maxTextBytes;
+      Buffer.byteLength(message.content.trim()) <= maxTextBytes &&
+    members.reduce((bytes, member) => bytes + Buffer.byteLength(JSON.stringify(member.attachments ?? [])), 0) +
+      Buffer.byteLength(JSON.stringify(message.attachments ?? [])) <= maxAttachmentBytes;
 }
 
 // Flush the current collection for an explicit request to speak with staff.

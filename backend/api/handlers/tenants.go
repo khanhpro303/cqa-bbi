@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -221,7 +222,7 @@ func DeleteTenant(c *gin.Context) {
 				return err
 			}
 		}
-		for _, model := range []interface{}{&models.JobRun{}, &models.AIUsageLog{}, &models.NotificationLog{}, &models.ActivityLog{}, &models.Job{}, &models.AppSetting{}, &models.Channel{}, &models.UserTenant{}} {
+		for _, model := range []interface{}{&models.JobRun{}, &models.AIUsageLog{}, &models.NotificationLog{}, &models.ActivityLog{}, &models.Job{}, &models.AppSetting{}, &models.Channel{}, &models.UserTenant{}, &models.InternalWorkAttachment{}} {
 			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
 				return err
 			}
@@ -236,6 +237,7 @@ func DeleteTenant(c *gin.Context) {
 		sched.ReloadJobs()
 	}
 	_ = os.RemoveAll(filepath.Join("/var/lib/cqa/files", tenantID))
+	_ = casework.RemoveTenantAttachmentArchive(tenantID)
 
 	c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 }

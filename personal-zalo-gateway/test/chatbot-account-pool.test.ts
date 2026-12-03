@@ -751,8 +751,14 @@ test('Internbot keeps a delayed photo with the same customer’s text after a lo
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.parse('2026-12-02T14:09:00+07:00') });
   const calls: Array<{
     message_id: string;
-    turn_messages?: Array<{ message_id: string; text: string }>;
+    turn_messages?: Array<{
+      message_id: string;
+      text: string;
+      image_attachments?: Array<{ url: string }>;
+      source_attachments?: Array<{ message_id: string; type: string; url: string; name?: string }>;
+    }>;
     image_attachments?: Array<{ url: string }>;
+    source_attachments?: Array<{ message_id: string; type: string; url: string; name?: string }>;
   }> = [];
   t.mock.method(globalThis, 'fetch', async (url: string, request: RequestInit) => {
     if (!url.endsWith('/api/internal/chatbot/personal-zalo')) return new Response(null, { status: 204 });
@@ -783,15 +789,31 @@ test('Internbot keeps a delayed photo with the same customer’s text after a lo
   const photo = groupMessage('56011');
   await listener.message({ ...photo, data: { ...photo.data, msgType: 'chat.photo', content: { oriUrl: originalURL } } });
   await waitFor(async () => (await store.listChatbotTurns(account.id)).some(([, turn]) => turn.internbotTurnMessages?.length === 2));
+  const fileURL = 'https://file-stal-1.dlfl.vn/don-hang.pdf';
+  const file = groupMessage('56012');
+  await listener.message({ ...file, data: { ...file.data, msgType: 'chat.file', content: {
+    href: fileURL, fileName: 'don-hang.pdf',
+  } } });
+  await waitFor(async () => (await store.listChatbotTurns(account.id)).some(([, turn]) => turn.internbotTurnMessages?.length === 3));
   assert.equal(calls.length, 1, 'only the initial collection negotiation can precede the combined turn');
 
   t.mock.timers.tick(210_000);
   await waitFor(() => calls.some((call) => !!call.turn_messages));
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1].turn_messages?.map(({ message_id, text }) => ({ message_id, text })), [
-    { message_id: '56010', text }, { message_id: '56011', text: '' },
+    { message_id: '56010', text },
+    { message_id: '56011', text: '' },
+    { message_id: '56012', text: '[Tệp đính kèm: don-hang.pdf]' },
   ]);
-  assert.deepEqual(calls[1].image_attachments, [{ url: originalURL }]);
+  assert.equal(calls[1].image_attachments, undefined);
+  assert.deepEqual(calls[1].source_attachments, [{
+    message_id: '56012', type: 'file', url: fileURL, name: 'don-hang.pdf',
+  }]);
+  assert.deepEqual(calls[1].turn_messages?.[1].image_attachments, [{ url: originalURL }]);
+  assert.deepEqual(calls[1].turn_messages?.[1].source_attachments, [{
+    message_id: '56011', type: 'image', url: originalURL,
+  }]);
+  assert.deepEqual(calls[1].turn_messages?.[2].source_attachments, calls[1].source_attachments);
 });
 
 test('a collected turn survives a gateway restart and omits a recalled member', async (t) => {

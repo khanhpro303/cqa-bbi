@@ -48,6 +48,8 @@ type HandoverAlert struct {
 	WorkRef     string
 	WorkSummary string
 	WorkUpdate  bool
+	// WorkAttachmentNotice is a staff CRM link to the original customer media.
+	WorkAttachmentNotice string
 }
 
 // ParseHandoverAlertGroupID returns the CRM group that receives handover
@@ -106,6 +108,9 @@ func BuildHandoverAlertMessage(a HandoverAlert, at time.Time) string {
 		fmt.Fprintf(&b, "Việc cần làm: %s\n", action)
 	}
 	fmt.Fprintf(&b, "Thời điểm: %s", at.Format("15:04 02/01/2006"))
+	if a.WorkAttachmentNotice != "" {
+		b.WriteString("\n" + a.WorkAttachmentNotice)
+	}
 	return b.String()
 }
 

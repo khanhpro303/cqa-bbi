@@ -74,6 +74,17 @@ describe('ChatMemory page', () => {
     expect(owner.findComponent({ name: 'CasesPanel' }).props('canManageAssignees')).toBe(true)
   })
 
+  it('passes a validated work and attachment deep link to the internal-work panel', async () => {
+    const caseId = '1dd97edf-faba-4de2-bf51-9d2673d68602'
+    const attachmentId = '27d2a5ad8d384f4f93c3d0f7bc673b81'
+    mocks.query = { tab: 'internal-work', case: caseId, attachment: attachmentId }
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'CasesPanel' }).props()).toMatchObject({
+      caseKind: 'internal_work', initialCaseId: caseId, initialAttachmentId: attachmentId,
+    })
+  })
+
   it('opens on profiles for a member who cannot see complaint cases', async () => {
     mocks.perms = { cases: false, messages: true }
     const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })

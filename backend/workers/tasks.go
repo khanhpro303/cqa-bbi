@@ -123,10 +123,11 @@ type ZaloWebhookPayload struct {
 	SignatureVerified bool `json:"cqa_signature_verified,omitempty"`
 	// CollectedTurn is set only by the internal turn collector. The public
 	// task constructor clears it so webhook JSON can never bypass collection.
-	CollectedTurn      bool              `json:"cqa_collected_turn,omitempty"`
-	CollectedMsgIDs    []string          `json:"cqa_collected_msg_ids,omitempty"`
-	CollectedSessionID string            `json:"cqa_collected_session_id,omitempty"`
-	CollectedTimeline  []zaloOATimedText `json:"cqa_collected_timeline,omitempty"`
+	CollectedTurn      bool                          `json:"cqa_collected_turn,omitempty"`
+	CollectedMsgIDs    []string                      `json:"cqa_collected_msg_ids,omitempty"`
+	CollectedSessionID string                        `json:"cqa_collected_session_id,omitempty"`
+	CollectedTimeline  []zaloOATimedText             `json:"cqa_collected_timeline,omitempty"`
+	CollectedWorkMedia []models.WorkAttachmentSource `json:"cqa_collected_work_media,omitempty"`
 }
 
 // complaintTurnID is the turn id for a Zalo message, stable across retries
@@ -150,6 +151,7 @@ func NewZaloWebhookTask(payload ZaloWebhookPayload) (*asynq.Task, error) {
 	payload.CollectedMsgIDs = nil
 	payload.CollectedSessionID = ""
 	payload.CollectedTimeline = nil
+	payload.CollectedWorkMedia = nil
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -769,7 +771,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		}
 
-		if matchedGroup.ZaloGroupID == "" && (payload.EventName == "user_send_group_text" || payload.EventName == "user_send_group_image") {
+		if matchedGroup.ZaloGroupID == "" && (payload.EventName == "user_send_group_text" || payload.EventName == "user_send_group_image" || payload.EventName == "user_send_group_file") {
 			matchedGroup.ZaloGroupID = payload.Recipient.ID
 		}
 
@@ -855,8 +857,12 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return alert
 		}
-		deliverHandoverWork := func(work *engine.ZaloHandoverWork, alert engine.HandoverAlert, fallbackRoute string) (bool, bool) {
+		deliverHandoverWork := func(work *engine.ZaloHandoverWork, alert engine.HandoverAlert, fallbackRoute, attachmentNotice string) (bool, bool) {
 			alert = work.Apply(alert)
+			if attachmentNotice != "" {
+				alert.WorkAttachmentNotice = attachmentNotice
+				alert.DedupeKey = "work-attachment:" + turnID
+			}
 			route := strings.TrimSpace(work.Route)
 			if route == "" {
 				route = fallbackRoute
@@ -866,8 +872,12 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				// coordinates token rotation through the same channel store.
 				staffAdapter := zalotoken.NewAdapter(matchedChannel.ID, zaloCreds, cfg.EncryptionKey)
 				staffAdapter.SetSentObserver(nil)
+				deliveryID := work.DeliveryID(turnID)
+				if attachmentNotice != "" {
+					deliveryID = alert.DedupeKey
+				}
 				return engine.NotifyUnansweredHandover(ctx, staffAdapter, *matchedChannel,
-					meta.HandoverAlertGroupID, matchedGroup.ZaloGroupID, work.DeliveryID(turnID), alert)
+					meta.HandoverAlertGroupID, matchedGroup.ZaloGroupID, deliveryID, alert)
 			}
 			return engine.NotifyHandover(ctx, adapter, alert, engine.HandoverTracking{
 				SourceGroupID: matchedGroup.ZaloGroupID,
@@ -891,7 +901,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		groupAssistant := groupAssistantOn(meta, matchedGroup.ZaloGroupID, hasGroup, matchedGroup.CustomerCode)
 		groupName, groupRole := groupSpeaker(isWhitelisted, isCustomer, whitelistRec.Name, customerRec.Name)
 		botAccountMentioned := false
-		groupMessageEvent := payload.EventName == "user_send_group_text" || payload.EventName == "user_send_group_image"
+		groupMessageEvent := payload.EventName == "user_send_group_text" || payload.EventName == "user_send_group_image" || payload.EventName == "user_send_group_file"
 		botAccountID := strings.TrimSpace(zaloCreds.OAId)
 		if botAccountID == "" {
 			botAccountID = strings.TrimSpace(matchedChannel.ExternalID)
@@ -955,19 +965,20 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			nativeMentions = zaloOANativeMentions(ctx, matchedChannel.TenantID, matchedChannel.ID, messageText,
 				botAccountID, matchedChannel.ExternalID, payload.OAID)
 		}
+		workAttachments := zaloOAWorkAttachments(payload)
 		workTracked := false
-		trackInternalWork := func(ref, text, history, action string, handover, evaluateNew bool) {
+		trackInternalWork := func(ref, text, history, action string, handover, evaluateNew bool) string {
 			if workTracked || !liveHandoverEligible || strings.TrimSpace(text) == "" ||
-				(payload.EventName != "user_send_text" && !groupMessageEvent && payload.EventName != "user_send_image") {
-				return
+				(payload.EventName != "user_send_text" && !groupMessageEvent && payload.EventName != "user_send_image" && payload.EventName != "user_send_file") {
+				return ""
 			}
 			workTracked = true
 			if ref == "" {
 				ref = zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
 					payload.Sender.ID, turnID, "").InternalWorkReference()
 			}
-			trackZaloOAInternalWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, payload.Sender.ID, turnID, memSenderName,
-				ref, text, history, action, nativeMentions, time.Now(), handover, evaluateNew)
+			return trackZaloOAInternalWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, payload.Sender.ID, turnID, memSenderName,
+				ref, text, history, action, nativeMentions, workAttachments, time.Now(), handover, evaluateNew)
 		}
 
 		handleExistingWork := func(history string) (bool, error) {
@@ -981,14 +992,16 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if !work.Matched {
 				return false, nil
 			}
-			trackInternalWork(work.Ref, userText, history, work.Context.StaffAction, false, false)
+			attachmentNotice := trackInternalWork(work.Ref, userText, history, work.Context.StaffAction, false, false)
 			reply := work.CustomerReply
 			if work.NeedsAlert {
-				confirmed, hasDestination := deliverHandoverWork(&work, newHandoverAlert(userText, ""), work.Route)
+				confirmed, hasDestination := deliverHandoverWork(&work, newHandoverAlert(userText, ""), work.Route, attachmentNotice)
 				work.Complete(ctx, confirmed)
 				if reply != "" {
 					reply = workReply(&work, confirmed, hasDestination, work.Route)
 				}
+			} else if attachmentNotice != "" {
+				deliverHandoverWork(&work, newHandoverAlert(userText, ""), work.Route, attachmentNotice)
 			}
 			if reply = customercases.StripRefs(reply); reply != "" {
 				return true, sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply)
@@ -1121,6 +1134,27 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// Images: the tenant's AI model reads what the customer sent, and the
 		// rest of the turn (classifier, bot, chat memory) sees it as text.
+		memTurn := chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
+			payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, customerCode,
+			isWhitelisted && matchedGroup.ZaloGroupID == "")
+		canCollect := !payload.CollectedTurn && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
+			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
+			!zaloTurnHasInteractiveState(ctx, workKey, userText)
+		if len(workAttachments) > 0 && canCollect {
+			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID)
+			if err != nil {
+				return fmt.Errorf("collect Zalo OA media turn: %w", err)
+			}
+			if collected {
+				var originals []inboundImage
+				for _, original := range imageURLs(payload.Message.Attachments) {
+					originals = append(originals, inboundImage{URL: original})
+				}
+				startChatMemoryTurn(ctx, memTurn, payload, userText, memSenderName, imageAttachments(originals)...)
+				return nil
+			}
+		}
+
 		var images []inboundImage
 		if urls := imageURLs(payload.Message.Attachments); len(urls) > 0 {
 			var archive func(context.Context, string, ai.ImageInput) (string, error)
@@ -1153,9 +1187,6 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// Record this message in the session's chat memory (MySQL). Replies
 		// sent with ctx from here on, including the goodbye, are recorded too.
-		memTurn := chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
-			payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, customerCode,
-			isWhitelisted && matchedGroup.ZaloGroupID == "")
 		if payload.CollectedTurn {
 			ctx = chatmemory.WithTurn(ctx, memTurn)
 		} else {
@@ -1244,8 +1275,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Ordinary text often arrives as several consecutive bubbles. Persist
 		// each real bubble above, but delay AI processing until the sender has
 		// paused. Interactive replies and explicit bot calls remain immediate.
-		if !payload.CollectedTurn && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
-			!matchesSessionKeyword(userText, meta.SessionKeyword) && !zaloTurnHasInteractiveState(ctx, workKey, userText) {
+		if len(workAttachments) == 0 && canCollect && !zaloTurnHasInteractiveState(ctx, workKey, userText) {
 			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID)
 			if err != nil {
 				return fmt.Errorf("collect Zalo OA turn: %w", err)
@@ -1503,11 +1533,14 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					Route:   "normal", NeedsAlert: true,
 				}
 			}
-			trackInternalWork(work.Ref, userText, handoverHistory, work.Context.StaffAction, true, false)
+			attachmentNotice := trackInternalWork(work.Ref, userText, handoverHistory, work.Context.StaffAction, true, false)
 			if work.Matched && !work.NeedsAlert {
+				if attachmentNotice != "" {
+					deliverHandoverWork(&work, alert, "normal", attachmentNotice)
+				}
 				return nil
 			}
-			confirmed, hasDestination := deliverHandoverWork(&work, alert, "normal")
+			confirmed, hasDestination := deliverHandoverWork(&work, alert, "normal", attachmentNotice)
 			work.Complete(ctx, confirmed)
 			handoverMsg := workReply(&work, confirmed, hasDestination, "normal")
 			var sendErr error
@@ -1621,11 +1654,14 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					Route:   "unanswered", NeedsAlert: true,
 				}
 			}
-			trackInternalWork(work.Ref, question, handoverHistory, work.Context.StaffAction, true, false)
+			attachmentNotice := trackInternalWork(work.Ref, question, handoverHistory, work.Context.StaffAction, true, false)
 			if work.Matched && !work.NeedsAlert {
+				if attachmentNotice != "" {
+					deliverHandoverWork(&work, alert, "unanswered", attachmentNotice)
+				}
 				return ""
 			}
-			confirmed, hasDestination := deliverHandoverWork(&work, alert, "unanswered")
+			confirmed, hasDestination := deliverHandoverWork(&work, alert, "unanswered", attachmentNotice)
 			work.Complete(ctx, confirmed)
 			return workReply(&work, confirmed, hasDestination, "unanswered")
 		}
@@ -3370,7 +3406,7 @@ func parseAttachmentText(atts []ZaloWebhookAttachment) string {
 		case "location":
 			sb.WriteString(fmt.Sprintf("\n[Vị trí: vĩ độ %s, kinh độ %s]", att.Payload.Coordinates.Latitude, att.Payload.Coordinates.Longitude))
 		case "file":
-			sb.WriteString(fmt.Sprintf("\n[File: %s, Url: %s, dung lượng: %s byte]", att.Payload.Name, att.Payload.URL, att.Payload.Size))
+			sb.WriteString("\n[Tệp đính kèm]")
 		case "link":
 			// Check if description contains business card JSON
 			if strings.Contains(att.Payload.Description, "phone") && strings.Contains(att.Payload.Description, "qrCodeUrl") {

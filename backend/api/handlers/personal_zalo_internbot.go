@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -80,7 +81,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		return http.StatusNoContent
 	}
 	req.Text = strings.TrimSpace(redactPersonalZaloInternbotSecrets(req.Text))
-	if req.Text == "" && !personalZaloTurnHasPhoto(req) {
+	if req.Text == "" && !personalZaloTurnHasPhoto(req) && len(personalZaloWorkAttachments(req)) == 0 {
 		return http.StatusNoContent
 	}
 	originalRequest := req
@@ -97,7 +98,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		} else {
 			req.Text = annotated
 		}
-		if req.Text == "" && !personalZaloTurnHasPhoto(req) {
+		if req.Text == "" && !personalZaloTurnHasPhoto(req) && len(personalZaloWorkAttachments(req)) == 0 {
 			return http.StatusNoContent
 		}
 	}
@@ -270,8 +271,10 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			return http.StatusServiceUnavailable
 		}
 	}
-	personalZaloTrackInternalWork(ctx, latest, originalRequest, "internbot", internbotNoticeReference(work),
+	trackedWork := personalZaloTrackInternalWork(ctx, latest, originalRequest, "internbot", internbotNoticeReference(work),
 		strings.Join(lines, "\n"), staffAction, handover && len(simulated) == 0)
+	originalRequest.WorkAttachmentNotice = casework.AttachmentNotice(trackedWork, personalZaloWorkAttachments(originalRequest))
+	req.WorkAttachmentNotice = originalRequest.WorkAttachmentNotice
 	if skip {
 		return http.StatusNoContent
 	}
@@ -320,9 +323,13 @@ func formatPersonalZaloInternbotWorkNote(req personalZaloChatbotRequest, note st
 		sender = req.SenderID
 	}
 	at := req.SentAt.In(time.FixedZone("ICT", 7*60*60)).Format("15:04")
-	text := fmt.Sprintf("Internbot · %s\nKhách: %s · %s\nCập nhật đầu việc:\n%s", source, sender, at,
-		strings.TrimSpace(redactPersonalZaloInternbotSecrets(note)))
-	return clipPersonalZaloInternbotText(text, personalZaloTextLimit)
+	prefix := fmt.Sprintf("Internbot · %s\nKhách: %s · %s\nCập nhật đầu việc:\n", source, sender, at)
+	suffix := ""
+	if req.WorkAttachmentNotice != "" {
+		suffix = "\n" + req.WorkAttachmentNotice
+	}
+	text := prefix + strings.TrimSpace(redactPersonalZaloInternbotSecrets(note))
+	return clipPersonalZaloInternbotText(text, personalZaloTextLimit-personalZaloUTF16Len(suffix)) + suffix
 }
 
 func personalZaloInternbotEligible(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest,
@@ -420,6 +427,10 @@ func fillPersonalZaloInternbotDraft(frame string, req personalZaloChatbotRequest
 	if staffAction != "" {
 		frame = strings.TrimRight(frame, "\n") + "\n\nViệc cần làm: {viec_can_lam}"
 	}
+	suffix := ""
+	if req.WorkAttachmentNotice != "" {
+		suffix = "\n\n" + req.WorkAttachmentNotice
+	}
 	source := strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(req.SourceName)), " ")
 	if source == "" {
 		source = "Chat 1:1"
@@ -453,12 +464,13 @@ func fillPersonalZaloInternbotDraft(frame string, req personalZaloChatbotRequest
 	empty := engine.FillMessageTemplate(frame, vars, show)
 	vars["phan_hoi"] = "x"
 	slots := len(engine.FillMessageTemplate(frame, vars, show)) - len(empty)
-	room := personalZaloTextLimit - personalZaloUTF16Len(empty)
+	frameLimit := personalZaloTextLimit - personalZaloUTF16Len(suffix)
+	room := frameLimit - personalZaloUTF16Len(empty)
 	if slots > 1 {
 		room /= slots
 	}
 	vars["phan_hoi"] = clipPersonalZaloInternbotText(reply, room)
-	return clipPersonalZaloInternbotText(engine.FillMessageTemplate(frame, vars, show), personalZaloTextLimit)
+	return clipPersonalZaloInternbotText(engine.FillMessageTemplate(frame, vars, show), frameLimit) + suffix
 }
 
 func personalZaloUTF16Len(value string) int {

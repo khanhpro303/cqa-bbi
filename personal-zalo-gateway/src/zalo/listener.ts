@@ -5,6 +5,8 @@ import type { GatewayStore } from '../store/file-store.js';
 import type { IncomingGatewayMessage, ThreadType } from '../types.js';
 import {
   detectContentType,
+  fileAttachmentsFromContent,
+  fileLabelFromContent,
   imageAttachmentsFromContent,
   imageCaptionFromContent,
   messageContentToString,
@@ -145,11 +147,16 @@ async function persistMessage(
 
   const rawContent = message.data?.content;
   const contentType = detectContentType(message.data?.msgType, rawContent);
-  const attachments = contentType === 'image' ? imageAttachmentsFromContent(rawContent) : [];
+  const attachments = contentType === 'image' ? imageAttachmentsFromContent(rawContent) :
+    contentType === 'file' ? fileAttachmentsFromContent(rawContent) : [];
   const content = contentType === 'image'
     ? imageCaptionFromContent(rawContent)
+    : contentType === 'file'
+      ? fileLabelFromContent(rawContent)
     : messageContentToString(rawContent);
-  const persistedContent = contentType === 'image' ? messageContentToString(rawContent) : undefined;
+  const persistedContent = contentType === 'image' || contentType === 'file'
+    ? messageContentToString(rawContent)
+    : undefined;
 
   const explicitTimestamp = parseExplicitZaloTimestamp(message.data?.ts);
   let fallbackTimestamp = Number(message.data?.time || message.timestamp || message.time ||

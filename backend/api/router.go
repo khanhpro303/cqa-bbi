@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/handlers"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -74,7 +75,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 		// Security: verify user belongs to the tenant owning this file
 		// Path structure: /{tenantID}/{convID}/{filename}
 		pathParts := strings.SplitN(strings.TrimPrefix(cleanPath, "/"), "/", 3)
-		if len(pathParts) < 1 || pathParts[0] == "" {
+		if len(pathParts) < 1 || pathParts[0] == "" || pathParts[0] == casework.AttachmentDirectory {
 			c.JSON(http.StatusForbidden, gin.H{"error": "forbidden"})
 			return
 		}
@@ -554,6 +555,8 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.PATCH("/customer-cases/:caseId", middleware.RequirePermission("cases", "w"), handlers.UpdateCustomerCase)
 			tenant.GET("/internal-work", handlers.InternalWorkOnly, handlers.ListCustomerCases)
 			tenant.GET("/internal-work/:caseId", handlers.InternalWorkOnly, handlers.GetCustomerCase)
+			tenant.GET("/internal-work/:caseId/attachments", handlers.InternalWorkOnly, handlers.ListInternalWorkAttachments)
+			tenant.GET("/internal-work/:caseId/attachments/:attachmentId", handlers.InternalWorkOnly, handlers.GetInternalWorkAttachment)
 			tenant.PATCH("/internal-work/:caseId", handlers.InternalWorkOnly, handlers.UpdateCustomerCase)
 			tenant.GET("/chatbot/health", middleware.RequirePermission("settings", "r"), handlers.GetChatbotHealth)
 			tenant.PUT("/settings/analysis", middleware.RequirePermission("settings", "w"), handlers.SaveAnalysisSettings)
