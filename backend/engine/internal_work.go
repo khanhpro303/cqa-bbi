@@ -59,10 +59,18 @@ const internalWorkInstructions = `Phân loại lượt chat hiện tại cho dan
 - create: khách hoặc nhân viên nhờ người/bộ phận làm việc cụ thể cần theo dõi tới khi xong, ví dụ nhờ kho soạn áo, hẹn kiểm tra rồi phản hồi, phối hợp đổi hàng hoặc gọi xác nhận. Câu hỏi thông tin có thể trả lời ngay, tag để chào, hỏi về người được tag, khiếu nại hoặc chỉ hỏi bot làm việc bot đã thực hiện thì dùng ignore.
 - update: lượt mới bổ sung hoặc sửa dữ kiện có ý nghĩa cho một việc đang mở. Chọn chỉ số existing và giữ các chi tiết cũ còn đúng. Chép nguyên văn chi tiết chung từ việc cũ vào prior_evidence. Cùng nhóm, chủ đề hay người nhắn chưa đủ căn cứ. Cảm ơn, nhắc lại nguyên việc và nói đã xong mà không có dữ kiện mới dùng ignore. Không tự đóng việc.
 - assignee: chỉ với create, chọn đúng một chỉ số tag nếu tin nhắn giao thẳng cho người đó xử lý hoặc điều phối. Ví dụ "@Châu nhờ kho soạn giúp chị" thì chọn Châu; "hàng của @Châu ở đâu?" hoặc nhiều người cùng được nhờ thì để 0. Nếu chỉ nhờ một bộ phận, nhắc tên, không rõ người nhận, hoặc người nhận không có trong danh sách thì để 0 để nhân viên phân công. Chép nguyên văn phần tag và câu nhờ vào assignment_evidence.
-- Evidence là đoạn nguyên văn ngắn trong lượt hiện tại cho thấy yêu cầu hoặc thông tin mới. Title nêu việc ngắn gọn. Detail ghi các dữ kiện có thật, gồm số lượng, sản phẩm và yêu cầu phản hồi.
+- title: đặt tên đầu việc thật ngắn gọn, rõ hành động bằng tiếng Việt (khoảng 4–12 từ, ví dụ "Thêm 1 quần vào đơn CTKM 2 món", "Chốt đơn bao tay đủ 20tr"). Không chép nguyên văn câu chào hỏi, xưng hô hay @tag làm tiêu đề.
+- detail: tóm tắt gọn các dữ kiện thực tế cần xử lý (số lượng, sản phẩm, yêu cầu phản hồi), không lặp lại title.
+- evidence: trích một đoạn ngắn nguyên văn trong lượt hiện tại làm bằng chứng.
 Trả đúng một JSON object {"action":"create|update|ignore","existing":0,"assignee":0,"assignment_evidence":"","prior_evidence":"","title":"","detail":"","evidence":""}. Dùng 0 khi không chọn.`
 
+const internalWorkTitleInstructions = `Đặt tên ngắn gọn cho một đầu việc nội bộ CQA từ tin nhắn hội thoại.
+- Trả về DUY NHẤT một cụm tên việc tiếng Việt rõ nghĩa, dạng hành động/nhiệm vụ (4–12 từ, tối đa 100 ký tự), ví dụ: "Thêm 1 quần vào đơn CTKM 2 món", "Kiểm tra hỗ trợ đơn chờ lâu", "Chốt đơn đặt thêm bao tay đủ 20tr".
+- Chỉ dùng thông tin có thật trong tin nhắn hoặc gợi ý xử lý.
+- Không chép nguyên văn câu trò chuyện, không giữ lời chào/xưng hô ("cho anh", "em ơi", "bé", "nhé", "ạ") hay @tag, không thêm dấu ngoặc kép hay tiền tố như "Tên việc:".`
+
 var classifyInternalWork = runInternalWorkClassifier
+var nameInternalWorkTitle = runInternalWorkTitleSummarizer
 
 // TrackInternalWork stores a staff work item independently of reply and notification delivery.
 func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.CustomerCase, error) {
@@ -93,20 +101,11 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 	}
 	decision, err := classifyInternalWork(classifyCtx, turn, candidates, mentions)
 	if err != nil {
-		// A confirmed handover still gets a manual work item if classification fails.
+		// A confirmed handover still gets a work item if classification fails.
 		if !turn.Handover || ctx.Err() != nil {
 			return models.CustomerCase{}, err
 		}
-		detail := strings.TrimSpace(turn.Text)
-		if strings.TrimSpace(turn.StaffAction) != "" {
-			detail += "\n" + strings.TrimSpace(turn.StaffAction)
-		}
-		decision = internalWorkDecision{Action: "create", Title: zaloHandoverPhrase(turn.Text, 120), Detail: detail}
-		if index := slices.IndexFunc(candidates, func(item models.CustomerCase) bool {
-			return turn.Ref != "" && item.WorkRef == turn.Ref
-		}); index >= 0 {
-			decision.Action, decision.Existing = "update", index+1
-		}
+		decision = fallbackInternalWorkDecision(ctx, turn, candidates)
 	}
 	if decision.Action == "ignore" {
 		if len(turn.Attachments) == 0 {
@@ -122,13 +121,18 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 			if !turn.Handover {
 				return models.CustomerCase{}, nil
 			}
-			decision = internalWorkDecision{Action: "create", Title: zaloHandoverPhrase(turn.Text, 120), Detail: strings.TrimSpace(turn.Text + "\n" + turn.StaffAction)}
+			decision = fallbackInternalWorkDecision(ctx, turn, nil)
 		}
 	}
 	if len(turn.Attachments) > 0 && turn.Ref != "" {
 		if index := slices.IndexFunc(candidates, func(item models.CustomerCase) bool { return item.WorkRef == turn.Ref }); index >= 0 &&
 			(decision.Action != "update" || decision.Existing != index+1) {
 			decision = internalWorkDecision{Action: "update", Existing: index + 1, Title: candidates[index].Title}
+		}
+	}
+	if decision.Action == "create" && shouldRenameInternalWorkTitle(decision.Title, turn.Text) && ctx.Err() == nil {
+		if title := strings.TrimSpace(nameInternalWorkTitle(ctx, turn)); title != "" {
+			decision.Title = title
 		}
 	}
 	input := casework.Input{
@@ -145,6 +149,52 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 		input.AssigneeName = RedactPersonalZaloSecrets(mention.DisplayName)
 	}
 	return casework.Save(ctx, input)
+}
+
+func fallbackInternalWorkDecision(ctx context.Context, turn InternalWorkTurn, candidates []models.CustomerCase) internalWorkDecision {
+	text := strings.TrimSpace(turn.Text)
+	action := strings.TrimSpace(turn.StaffAction)
+	detail := text
+	evidence := ""
+	if action != "" {
+		detail = action
+		if normalizeInternalWorkMatch(text) != normalizeInternalWorkMatch(action) {
+			evidence = text
+		}
+	}
+	title := ""
+	if ctx.Err() == nil {
+		title = strings.TrimSpace(nameInternalWorkTitle(ctx, turn))
+	}
+	if title == "" {
+		if action != "" {
+			title = zaloHandoverPhrase(action, 120)
+		} else {
+			title = zaloHandoverPhrase(text, 120)
+		}
+	}
+	decision := internalWorkDecision{Action: "create", Title: title, Detail: detail, Evidence: evidence}
+	if index := slices.IndexFunc(candidates, func(item models.CustomerCase) bool {
+		return turn.Ref != "" && item.WorkRef == turn.Ref
+	}); index >= 0 {
+		decision.Action, decision.Existing = "update", index+1
+	}
+	return decision
+}
+
+func shouldRenameInternalWorkTitle(title, rawText string) bool {
+	normTitle := normalizeInternalWorkMatch(title)
+	if normTitle == "" {
+		return true
+	}
+	normRaw := normalizeInternalWorkMatch(zaloHandoverPhrase(rawText, 120))
+	if normRaw == "" {
+		return false
+	}
+	if normTitle == normRaw && len([]rune(normRaw)) > 18 {
+		return true
+	}
+	return strings.HasPrefix(normTitle, "@") && strings.HasPrefix(normRaw, normTitle)
 }
 
 func usableInternalWorkMentions(turn InternalWorkTurn) []InternalWorkMention {
@@ -167,6 +217,22 @@ func usableInternalWorkMentions(turn InternalWorkTurn) []InternalWorkMention {
 	return mentions
 }
 
+func resolveInternalWorkClient(tenantID string) (TenantAIProvider, error) {
+	if db.DB != nil && tenantID != "" {
+		var row models.AppSetting
+		err := db.DB.Select("value_plain").
+			Where("tenant_id = ? AND setting_key = ?", tenantID, AITaskModelSettingPrefix+PromptInternalWork).
+			Take(&row).Error
+		if err == nil {
+			if parsed, parseErr := ParseAITaskModelSetting(row.ValuePlain); parseErr == nil &&
+				(parsed.Provider != "" || len(parsed.Fallbacks) > 0) {
+				return ResolveTaskClient(tenantID, PromptInternalWork)
+			}
+		}
+	}
+	return ResolveTaskClient(tenantID, PromptGroupClassifier)
+}
+
 func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candidates []models.CustomerCase, mentions []InternalWorkMention) (internalWorkDecision, error) {
 	var input strings.Builder
 	fmt.Fprintf(&input, "Lượt hiện tại: %s\nBot cần bàn giao: %t\nGợi ý từ bot: %s\nHội thoại gần đây: %s\n",
@@ -180,7 +246,7 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 		fmt.Fprintf(&input, "%d. %s — %s\n", index+1,
 			UntrustedText(item.Title), UntrustedText(zaloHandoverPhrase(item.Detail, 550)))
 	}
-	provider, err := ResolveTaskClient(turn.TenantID, PromptInternalWork)
+	provider, err := resolveInternalWorkClient(turn.TenantID)
 	if err != nil {
 		return internalWorkDecision{}, err
 	}
@@ -194,11 +260,56 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 	return parseInternalWorkDecision(response.Content, turn.Text, candidates, mentions)
 }
 
+func runInternalWorkTitleSummarizer(ctx context.Context, turn InternalWorkTurn) string {
+	provider, err := ResolveTaskClient(turn.TenantID, PromptGroupClassifier)
+	if err != nil || provider.Client == nil {
+		return ""
+	}
+	var input strings.Builder
+	fmt.Fprintf(&input, "Tin nhắn: %s\n", UntrustedText(turn.Text))
+	if action := UntrustedText(turn.StaffAction); action != "" {
+		fmt.Fprintf(&input, "Gợi ý xử lý: %s\n", action)
+	}
+	if history := UntrustedText(zaloHandoverPhrase(turn.History, 500)); history != "" {
+		fmt.Fprintf(&input, "Ngữ cảnh gần đây: %s\n", history)
+	}
+	modelCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	response, err := provider.Client.AnalyzeChat(modelCtx, internalWorkTitleInstructions, input.String())
+	RecordAITask(ctx, turn.TenantID, PromptGroupClassifier, provider, response, err)
+	if err != nil {
+		return ""
+	}
+	return sanitizeInternalWorkTitle(response.Content)
+}
+
+func sanitizeInternalWorkTitle(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		line = strings.TrimPrefix(line, "- ")
+		line = strings.TrimPrefix(line, "* ")
+		for _, prefix := range []string{"Tên việc:", "Tiêu đề:", "Việc cần làm:", "Title:"} {
+			if len(line) >= len(prefix) && strings.EqualFold(line[:len(prefix)], prefix) {
+				line = strings.TrimSpace(line[len(prefix):])
+			}
+		}
+		line = strings.Trim(line, "\"'`“”‘’")
+		line = zaloHandoverPhrase(line, 120)
+		if line != "" {
+			return line
+		}
+	}
+	return ""
+}
+
 func parseInternalWorkDecision(raw, current string, candidates []models.CustomerCase, mentions []InternalWorkMention) (internalWorkDecision, error) {
 	var decision internalWorkDecision
-	raw = strings.TrimSpace(raw)
-	raw = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(raw, "```json"), "```"))
-	if err := json.Unmarshal([]byte(raw), &decision); err != nil {
+	extracted := extractJSONObject(raw)
+	if err := json.Unmarshal([]byte(extracted), &decision); err != nil {
 		return internalWorkDecision{}, err
 	}
 	current = UntrustedText(current)
@@ -208,7 +319,7 @@ func parseInternalWorkDecision(raw, current string, candidates []models.Customer
 	if decision.Action == "ignore" {
 		return internalWorkDecision{Action: "ignore"}, nil
 	}
-	if decision.Title == "" || decision.Detail == "" || decision.Evidence == "" || !strings.Contains(current, decision.Evidence) {
+	if decision.Title == "" || decision.Detail == "" || decision.Evidence == "" || !groundedInternalWorkEvidence(current, decision.Evidence) {
 		return internalWorkDecision{}, errors.New("internal work decision has no grounded description")
 	}
 	switch decision.Action {
@@ -243,6 +354,68 @@ func parseInternalWorkDecision(raw, current string, candidates []models.Customer
 		return internalWorkDecision{}, errors.New("unknown internal work decision")
 	}
 	return decision, nil
+}
+
+func extractJSONObject(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "```") {
+		if idx := strings.Index(raw, "\n"); idx != -1 {
+			raw = raw[idx+1:]
+		}
+		if idx := strings.LastIndex(raw, "```"); idx != -1 {
+			raw = raw[:idx]
+		}
+		raw = strings.TrimSpace(raw)
+	}
+	start := strings.IndexByte(raw, '{')
+	if start == -1 {
+		return raw
+	}
+	depth := 0
+	inString := false
+	escaped := false
+	for i := start; i < len(raw); i++ {
+		ch := raw[i]
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch ch {
+		case '"':
+			inString = true
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return raw[start : i+1]
+			}
+		}
+	}
+	return raw
+}
+
+func normalizeInternalWorkMatch(value string) string {
+	return strings.ToLower(strings.Join(strings.Fields(UntrustedText(value)), " "))
+}
+
+func groundedInternalWorkEvidence(current, evidence string) bool {
+	if strings.Contains(current, evidence) {
+		return true
+	}
+	normCurrent := normalizeInternalWorkMatch(current)
+	normEvidence := normalizeInternalWorkMatch(evidence)
+	return normEvidence != "" && strings.Contains(normCurrent, normEvidence)
 }
 
 // InternalWorkReference derives the same visible reference as the live handover notice.

@@ -205,11 +205,26 @@ func validate(input Input) error {
 	return nil
 }
 
-func addEvent(tx *gorm.DB, work models.CustomerCase, input Input, kind string) error {
-	text := input.Title
-	if input.Detail != "" && input.Detail != input.Title {
-		text += "\n" + input.Detail
+func formatWorkEventText(kind, title, detail string) string {
+	title = strings.TrimSpace(title)
+	detail = strings.TrimSpace(detail)
+	if kind == "opened" {
+		if title != "" {
+			return title
+		}
+		return detail
 	}
+	if detail == "" {
+		return title
+	}
+	if title == "" || title == detail || strings.HasPrefix(detail, title) {
+		return detail
+	}
+	return title + "\n" + detail
+}
+
+func addEvent(tx *gorm.DB, work models.CustomerCase, input Input, kind string) error {
+	text := formatWorkEventText(kind, input.Title, input.Detail)
 	return tx.Create(&models.CustomerCaseEvent{
 		ID: pkg.NewUUID(), TenantID: work.TenantID, CaseID: work.ID, Kind: kind,
 		Actor: "bot", ActorName: input.Source, ZaloUserID: input.SenderID,
