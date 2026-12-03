@@ -19,7 +19,7 @@ on:
         description: Expected catalog parent code for verify and enable
         type: string
       deployed_revision:
-        description: Optional exact deployed revision for read-only diagnostics
+        description: Exact deployed ancestor revision for a diagnostic, verification, or activation
         type: string
 
 permissions:
@@ -62,17 +62,25 @@ jobs:
               ;;
             verify|diagnose|enable)
               [[ "$EXPECTED_PARENT" =~ ^[A-Za-z0-9_-]{1,100}$ ]]
-              [[ "$QUERY_VECTOR" =~ ^[A-Za-z0-9+/=]{1000,20000}$ ]]
+              if [[ ${#QUERY_VECTOR} -lt 1000 || ${#QUERY_VECTOR} -gt 20000 ]] ||
+                ! [[ "$QUERY_VECTOR" =~ ^[A-Za-z0-9+/=]+$ ]]; then
+                echo "Invalid catalog query encoding or length." >&2
+                exit 1
+              fi
               ;;
             *) exit 1 ;;
           esac
-          if [[ "$OPERATION" == diagnose ]]; then
-            DEPLOYED_SHA=${DEPLOYED_SHA:-$TARGET_SHA}
-            [[ "$DEPLOYED_SHA" =~ ^[a-f0-9]{40}$ ]]
-            git merge-base --is-ancestor "$DEPLOYED_SHA" "$TARGET_SHA"
-          else
-            test -z "$DEPLOYED_SHA"
-          fi
+          case "$OPERATION" in
+            diagnose|verify|enable)
+              DEPLOYED_SHA=${DEPLOYED_SHA:-$TARGET_SHA}
+              [[ "$DEPLOYED_SHA" =~ ^[a-f0-9]{40}$ ]]
+              git merge-base --is-ancestor "$DEPLOYED_SHA" "$TARGET_SHA"
+              ;;
+            *)
+              test -z "$DEPLOYED_SHA"
+              DEPLOYED_SHA=$TARGET_SHA
+              ;;
+          esac
           : "${VPS_HOST:?}" "${VPS_USER:?}" "${VPS_KEY:?}"
           ssh_dir=$(mktemp -d)
           trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
@@ -102,4 +110,4 @@ jobs:
           fi
           printf '%s' "$QUERY_VECTOR" |
             ssh "${ssh_options[@]}" -- "$VPS_HOST" \
-              "cd /home/karien/cqa-personal-zalo && test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' && exec bash scripts/catalog_image_operations.sh '$OPERATION' '$TENANT_SLUG' '$EXPECTED_PARENT' '$TARGET_SHA'"
+              "cd /home/karien/cqa-personal-zalo && test \"\$(git rev-parse HEAD)\" = '$DEPLOYED_SHA' && exec bash scripts/catalog_image_operations.sh '$OPERATION' '$TENANT_SLUG' '$EXPECTED_PARENT' '$DEPLOYED_SHA'"

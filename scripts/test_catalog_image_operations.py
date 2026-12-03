@@ -124,9 +124,22 @@ class CatalogImageOperationsTest(unittest.TestCase):
     def test_workflow_uses_main_and_the_exact_deployed_revision(self):
         source = WORKFLOW.read_text()
         self.assertIn("if: github.ref == 'refs/heads/main'", source)
-        self.assertIn('test \\"\\$(git rev-parse HEAD)\\" = \'$TARGET_SHA\'', source)
+        self.assertIn('test \\"\\$(git rev-parse HEAD)\\" = \'$DEPLOYED_SHA\'', source)
+        self.assertIn('git merge-base --is-ancestor "$DEPLOYED_SHA" "$TARGET_SHA"', source)
         self.assertIn("StrictHostKeyChecking=yes", source)
         self.assertNotIn("/send", OPERATIONS.read_text())
+
+    def test_query_validation_handles_production_sized_input(self):
+        source = WORKFLOW.read_text()
+        start = source.index("if [[ ${#QUERY_VECTOR}")
+        checks = source[start:source.index("fi", source.index("exit 1", start)) + 2]
+        for vector, valid in [("A" * 11000, True), ("A" * 20001, False), ("A" * 1500 + "!", False), ("AAAA", False)]:
+            result = subprocess.run(
+                ["bash", "-ec", "QUERY_VECTOR=$1\n" + checks, "fixture", vector],
+                capture_output=True,
+                timeout=3,
+            )
+            self.assertEqual(result.returncode == 0, valid, result.stderr)
 
 
 if __name__ == "__main__":
