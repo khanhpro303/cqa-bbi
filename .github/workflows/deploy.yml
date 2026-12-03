@@ -8,6 +8,7 @@ on:
       - '.github/workflows/deploy.yml'
       - '.github/workflows/catalog-image-index.yml'
       - 'scripts/catalog_image_diagnose.mjs'
+      - 'scripts/test_catalog_image_operations.py'
       - 'scripts/deploy_vps_images.sh'
       - 'scripts/test_deploy_workflow.py'
       - 'scripts/retain_deploy_backups.py'
