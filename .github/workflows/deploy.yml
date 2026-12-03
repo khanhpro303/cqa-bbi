@@ -6,6 +6,8 @@ on:
       - main
     paths-ignore:
       - '.github/workflows/deploy.yml'
+      - '.github/workflows/catalog-image-index.yml'
+      - 'scripts/catalog_image_diagnose.mjs'
       - 'scripts/deploy_vps_images.sh'
       - 'scripts/test_deploy_workflow.py'
       - 'scripts/retain_deploy_backups.py'

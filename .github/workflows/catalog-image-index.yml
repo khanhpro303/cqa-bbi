@@ -7,7 +7,7 @@ on:
         description: Inspect, sync, prune, verify, enable, or disable catalog image lookup
         type: choice
         required: true
-        options: [inspect, sync, prune, verify, enable, disable]
+        options: [inspect, sync, prune, verify, diagnose, enable, disable]
       tenant_slug:
         description: Exact tenant slug
         type: string
@@ -17,6 +17,9 @@ on:
         type: string
       expected_parent:
         description: Expected catalog parent code for verify and enable
+        type: string
+      deployed_revision:
+        description: Optional exact deployed revision for read-only diagnostics
         type: string
 
 permissions:
@@ -35,6 +38,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 20
       - name: Run the catalog operation on the deployed revision
         shell: bash
         env:
@@ -43,6 +47,7 @@ jobs:
           TENANT_SLUG: ${{ inputs.tenant_slug }}
           QUERY_VECTOR: ${{ inputs.query_vector }}
           EXPECTED_PARENT: ${{ inputs.expected_parent }}
+          DEPLOYED_SHA: ${{ inputs.deployed_revision }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USERNAME }}
           VPS_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -55,12 +60,19 @@ jobs:
             inspect|sync|prune|disable)
               test -z "$EXPECTED_PARENT$QUERY_VECTOR"
               ;;
-            verify|enable)
+            verify|diagnose|enable)
               [[ "$EXPECTED_PARENT" =~ ^[A-Za-z0-9_-]{1,100}$ ]]
               [[ "$QUERY_VECTOR" =~ ^[A-Za-z0-9+/=]{1000,20000}$ ]]
               ;;
             *) exit 1 ;;
           esac
+          if [[ "$OPERATION" == diagnose ]]; then
+            DEPLOYED_SHA=${DEPLOYED_SHA:-$TARGET_SHA}
+            [[ "$DEPLOYED_SHA" =~ ^[a-f0-9]{40}$ ]]
+            git merge-base --is-ancestor "$DEPLOYED_SHA" "$TARGET_SHA"
+          else
+            test -z "$DEPLOYED_SHA"
+          fi
           : "${VPS_HOST:?}" "${VPS_USER:?}" "${VPS_KEY:?}"
           ssh_dir=$(mktemp -d)
           trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
@@ -75,6 +87,19 @@ jobs:
             -o HostKeyAlias=cqa-vps-deployment -o StrictHostKeyChecking=yes
             -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key"
           )
+          if [[ "$OPERATION" == diagnose ]]; then
+            {
+              printf 'const vector = %s;\n' "$(printf '%s' "$QUERY_VECTOR" | base64 -d | jq -cer 'if type == "array" and length == 512 and all(.[]; type == "number") then . else error("invalid image vector") end')"
+              printf 'const expectedParent = "%s";\n' "$EXPECTED_PARENT"
+              cat scripts/catalog_image_diagnose.mjs
+            } | ssh "${ssh_options[@]}" -- "$VPS_HOST" \
+              "cd /home/karien/cqa-personal-zalo &&
+                test \"\$(git rev-parse HEAD)\" = '$DEPLOYED_SHA' &&
+                info=\$(docker exec cqa-app /app/catalog-image-sync --tenant-slug '$TENANT_SLUG') &&
+                tenant=\$(printf '%s' \"\$info\" | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"tenant_id\"])') &&
+                exec docker exec -i -e CQA_CATALOG_DIAGNOSTIC_TENANT=\"\$tenant\" cqa-app node --input-type=module -"
+            exit
+          fi
           printf '%s' "$QUERY_VECTOR" |
             ssh "${ssh_options[@]}" -- "$VPS_HOST" \
               "cd /home/karien/cqa-personal-zalo && test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' && exec bash scripts/catalog_image_operations.sh '$OPERATION' '$TENANT_SLUG' '$EXPECTED_PARENT' '$TARGET_SHA'"
