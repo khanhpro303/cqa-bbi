@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 
@@ -96,8 +97,17 @@ func GetPersonalZaloInternbotCapabilities(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internbot_capabilities_unavailable"})
 		return
 	}
-	c.JSON(http.StatusOK, internbotCapabilitiesFor(channel.TenantID, settings, engine.ResolveTenantLangflowConfig(settings, cfg), plan,
-		customercases.EnabledFor(channel.Metadata)))
+	capabilities := internbotCapabilitiesFor(channel.TenantID, settings, engine.ResolveTenantLangflowConfig(settings, cfg), plan,
+		customercases.EnabledFor(channel.Metadata))
+	if promotionService.ConfiguredFor(channel.TenantID) {
+		access, err := loadPromotionBotAccess(ctx, channel.TenantID)
+		if err != nil || !access[promotionBotInternbot] {
+			disabledTool := func(name string) bool { return name == agents.ToolB2BPromotions }
+			capabilities.Verified.Tools = slices.DeleteFunc(capabilities.Verified.Tools, disabledTool)
+			capabilities.CRMGroup.Tools = slices.DeleteFunc(capabilities.CRMGroup.Tools, disabledTool)
+		}
+	}
+	c.JSON(http.StatusOK, capabilities)
 }
 
 // internbotCapabilitiesFor describes Internbot on a channel. complaintsOn is

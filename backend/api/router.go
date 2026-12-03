@@ -436,6 +436,10 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.DELETE("/jobs/:jobId/results", middleware.RequirePermission("jobs", "d"), handlers.ClearJobResults)
 			tenant.DELETE("/jobs/:jobId/runs", middleware.RequirePermission("jobs", "d"), handlers.ClearJobRuns)
 
+			// Workspace bot MCP tools
+			tenant.GET("/mcp/bot-tools", middleware.RequireRole("owner", "admin"), handlers.GetMCPBotTools)
+			tenant.PUT("/mcp/bot-tools/:mode/:tool", middleware.RequireRole("owner", "admin"), middleware.RateLimit(12), handlers.SaveMCPBotTool)
+
 			// Settings
 			tenant.GET("/settings", middleware.RequirePermission("settings", "r"), handlers.GetSettings)
 			tenant.PUT("/settings", middleware.RequirePermission("settings", "w"), handlers.SaveSetting)

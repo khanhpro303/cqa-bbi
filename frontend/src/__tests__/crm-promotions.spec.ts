@@ -2,7 +2,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
+import { createI18n } from 'vue-i18n'
 import CRMPromotions from '../components/crm/CRMPromotions.vue'
+import en from '../i18n/en'
+import viMessages from '../i18n/vi'
 
 const { get, post, put } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }))
 vi.mock('../api', () => ({ default: { get, post, put } }))
@@ -88,7 +91,11 @@ afterEach(() => wrapper?.unmount())
 async function render(canManage: boolean, canViewJobs = true) {
   wrapper = mount(CRMPromotions, {
     props: { tenantId: 'tenant-a', customerCodes: ['S001', 'S002'], canManage, canViewJobs },
-    global: { renderStubDefaultSlot: true, stubs },
+    global: {
+      plugins: [createI18n({ legacy: false, locale: 'vi', messages: { vi: viMessages, en } })],
+      renderStubDefaultSlot: true,
+      stubs,
+    },
   })
   await flushPromises()
 }

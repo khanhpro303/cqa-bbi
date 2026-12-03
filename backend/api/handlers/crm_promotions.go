@@ -135,7 +135,8 @@ func GetCRMPromotionConfig(c *gin.Context) {
 	if approvals == nil {
 		approvals = []promotions.Approval{}
 	}
-	c.JSON(http.StatusOK, gin.H{"configured": promotionService.ConfiguredFor(tenantID), "approvals": approvals, "approval_revision": revision, "job": job})
+	c.JSON(http.StatusOK, gin.H{"configured": promotionService.ConfiguredFor(tenantID), "approvals": approvals,
+		"approval_revision": revision, "job": job})
 }
 
 func SaveCRMPromotionConfig(c *gin.Context) {

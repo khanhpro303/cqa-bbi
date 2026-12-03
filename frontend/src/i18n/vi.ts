@@ -476,6 +476,14 @@ export default {
 
   // MCP
   mcp_connections: 'Kết nối MCP',
+  mcp_bot_tools_tab: 'Công cụ theo bot',
+  mcp_bot_tools_select_bot: 'Chọn bot',
+  mcp_bot_tools_hint: 'Thay đổi được lưu ngay cho bot đã chọn trong workspace này.',
+  mcp_bot_tools_load_failed: 'Không thể tải cấu hình công cụ MCP.',
+  mcp_bot_tools_save_failed: 'Chưa lưu được thay đổi. Hãy thử lại.',
+  mcp_bot_name_zalo_oa: 'Zalo OA',
+  mcp_bot_name_personal_zalo: 'Chatbot Zalo cá nhân',
+  mcp_bot_name_internbot: 'Internbot',
   create_connection: 'Tạo kết nối mới',
   mcp_empty_desc: 'Kết nối MCP cho phép Claude Web/Desktop truy vấn dữ liệu qua giao thức MCP.',
   client_id: 'Client ID',
