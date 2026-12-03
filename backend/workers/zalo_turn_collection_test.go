@@ -14,6 +14,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
 func zaloTurnTestPayload(event, sender, msgID, text string, signed bool) ZaloWebhookPayload {
@@ -32,6 +33,7 @@ func TestZaloTurnPublicTaskClearsInternalMarkers(t *testing.T) {
 	payload.CollectedTurn = true
 	payload.CollectedMsgIDs = []string{"forged"}
 	payload.CollectedTimeline = []zaloOATimedText{{SentAtMS: 1, Text: "forged"}}
+	payload.CollectedWorkMedia = []models.WorkAttachmentSource{{MessageID: "forged"}}
 	task, err := NewZaloWebhookTask(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +42,7 @@ func TestZaloTurnPublicTaskClearsInternalMarkers(t *testing.T) {
 	if err := json.Unmarshal(task.Payload(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.CollectedTurn || len(got.CollectedMsgIDs) != 0 || len(got.CollectedTimeline) != 0 {
+	if got.CollectedTurn || len(got.CollectedMsgIDs) != 0 || len(got.CollectedTimeline) != 0 || len(got.CollectedWorkMedia) != 0 {
 		t.Fatalf("public task retained internal markers: %+v", got)
 	}
 }
@@ -99,6 +101,27 @@ func TestZaloTurnMergePreservesOrder(t *testing.T) {
 	}
 	if len(got.CollectedTimeline) != 2 || got.CollectedTimeline[0].SentAtMS != firstAt || got.CollectedTimeline[1].SentAtMS != firstAt+1500 {
 		t.Fatalf("timeline lost the source timestamps: %+v", got.CollectedTimeline)
+	}
+}
+
+func TestZaloTurnMergeKeepsOriginalImageAndFileMessageIdentities(t *testing.T) {
+	text := zaloTurnTestPayload("user_send_group_text", "customer", "m1", "Anh lấy mẫu này 3X", true)
+	photo := zaloTurnTestPayload("user_send_group_image", "customer", "m2", "", true)
+	file := zaloTurnTestPayload("user_send_group_file", "customer", "m3", "", true)
+	text.Timestamp, photo.Timestamp, file.Timestamp = "001", "002", "003"
+	photo.Message.Attachments = []ZaloWebhookAttachment{{Type: "image"}}
+	photo.Message.Attachments[0].Payload.URL = "https://photo.zdn.vn/original.jpg"
+	file.Message.Attachments = []ZaloWebhookAttachment{{Type: "file"}}
+	file.Message.Attachments[0].Payload.URL = "https://do55.dlfl.me/file.pdf"
+	file.Message.Attachments[0].Payload.Name = "Đơn đặt hàng.pdf"
+	if !eligibleZaloTurnText(photo) || !eligibleZaloTurnText(file) {
+		t.Fatal("Both media messages must be eligible for collection")
+	}
+	merged, ok := mergeZaloTurn(zaloTurnState{Messages: []ZaloWebhookPayload{file, text, photo}})
+	sources := zaloOAWorkAttachments(merged)
+	if !ok || merged.Message.Text != text.Message.Text || len(merged.Message.Attachments) != 2 ||
+		len(sources) != 2 || sources[0].MessageID != "m2" || sources[1].MessageID != "m3" || sources[1].Name != "Đơn đặt hàng.pdf" {
+		t.Fatalf("merged turn lost original media: %+v, %+v", merged, sources)
 	}
 }
 

@@ -297,7 +297,8 @@ func applyInternbotWorkDecision(items []internbotWorkItem, req personalZaloChatb
 			continue
 		}
 		receipt.Ref = item.Ref
-		if (decision.Brief == "" || decision.Brief == item.Brief) && decision.CustomerReply == "" {
+		if (decision.Brief == "" || decision.Brief == item.Brief) && decision.CustomerReply == "" &&
+			len(personalZaloWorkAttachments(req)) == 0 {
 			receipt.Skip = true
 			return items, receipt
 		}

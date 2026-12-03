@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -74,27 +75,60 @@ func renderZaloOAInternalWorkText(text string, mentions []engine.InternalWorkMen
 }
 
 func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupID, senderID, turnID, reporterName,
-	ref, text, history, staffAction string, mentions []engine.InternalWorkMention, at time.Time, handover, evaluateNew bool) {
+	ref, text, history, staffAction string, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource,
+	at time.Time, handover, evaluateNew bool) string {
 	threadType, threadID := "user", strings.TrimSpace(senderID)
 	if groupID = strings.TrimSpace(groupID); groupID != "" {
 		threadType, threadID = "group", groupID
 	}
 	text = renderZaloOAInternalWorkText(text, mentions)
 	if ctx.Err() != nil {
-		return
+		return ""
 	}
 	workCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
-	if _, err := trackZaloOAWork(workCtx, engine.InternalWorkTurn{
+	work, err := trackZaloOAWork(workCtx, engine.InternalWorkTurn{
 		TenantID: channel.TenantID, ChannelID: channel.ID,
 		ThreadType: threadType, ThreadID: threadID, SenderID: strings.TrimSpace(senderID), TurnID: strings.TrimSpace(turnID),
 		Source: "zalo_oa", Ref: strings.TrimSpace(ref), Text: strings.TrimSpace(text), History: strings.TrimSpace(history),
-		StaffAction: strings.TrimSpace(staffAction), ReporterName: strings.TrimSpace(reporterName), Mentions: mentions, At: at, Handover: handover, EvaluateNew: evaluateNew,
-	}); err != nil {
+		StaffAction: strings.TrimSpace(staffAction), ReporterName: strings.TrimSpace(reporterName), Mentions: mentions,
+		Attachments: attachments, At: at, Handover: handover, EvaluateNew: evaluateNew,
+	})
+	if err != nil {
 		// Work persistence must not suppress the existing customer reply or staff
 		// alert. A retry uses the same turn id, so the write stays idempotent.
 		log.Printf("[internal-work] cannot record Zalo OA turn %s: %v", turnID, err)
+		return ""
 	}
+	return casework.AttachmentNotice(work, attachments)
+}
+
+func zaloOAWorkAttachments(payload ZaloWebhookPayload) []models.WorkAttachmentSource {
+	if payload.CollectedTurn {
+		return casework.NormalizeAttachments(payload.CollectedWorkMedia)
+	}
+	messageID := strings.TrimSpace(payload.Message.MsgID)
+	if messageID == "" {
+		messageID = strings.TrimSpace(payload.Message.AlternateID)
+	}
+	attachments := make([]models.WorkAttachmentSource, 0, len(payload.Message.Attachments))
+	for _, attachment := range payload.Message.Attachments {
+		source := models.WorkAttachmentSource{MessageID: messageID, Type: attachment.Type, URL: strings.TrimSpace(attachment.Payload.URL)}
+		switch attachment.Type {
+		case "image":
+			// Prefer the original image. The thumbnail is source evidence only
+			// when Zalo omitted the full-size URL.
+			if source.URL == "" {
+				source.URL = strings.TrimSpace(attachment.Payload.Thumbnail)
+			}
+		case "file":
+			source.Name = strings.TrimSpace(attachment.Payload.Name)
+		default:
+			continue
+		}
+		attachments = append(attachments, source)
+	}
+	return casework.NormalizeAttachments(attachments)
 }
 
 func zaloOALiveWorkEligible(signed, isCustomer, isWhitelisted bool, groupID string, groupMember bool) bool {

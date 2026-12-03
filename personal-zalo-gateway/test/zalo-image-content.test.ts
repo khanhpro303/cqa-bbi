@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { imageAttachmentsFromContent, imageCaptionFromContent } from '../src/zalo/helpers.js';
+import {
+  fileAttachmentsFromContent, fileLabelFromContent, imageAttachmentsFromContent, imageCaptionFromContent,
+} from '../src/zalo/helpers.js';
 
 test('normalizes original Zalo photo references and preserves the real caption', () => {
   const content = {
@@ -40,4 +42,24 @@ test('rejects unsafe photo references before they enter the signed request', () 
     href: 'not a URL',
   }), []);
   assert.equal(imageCaptionFromContent({ description: 42 }), '');
+});
+
+test('normalizes Zalo file references and strips path components from the displayed name', () => {
+  const content = {
+    href: 'https://file-stal-1.dlfl.vn/download/report.pdf#temporary',
+    fileUrl: 'https://file-stal-1.dlfl.vn/fallback.pdf',
+    fileName: 'folder\\Bao cao.pdf',
+  };
+  assert.deepEqual(fileAttachmentsFromContent(content), [{
+    type: 'file', url: 'https://file-stal-1.dlfl.vn/download/report.pdf', name: 'Bao cao.pdf',
+  }]);
+  assert.equal(fileLabelFromContent(content), '[Tệp đính kèm: Bao cao.pdf]');
+});
+
+test('rejects unsafe Zalo file references', () => {
+  assert.deepEqual(fileAttachmentsFromContent({
+    href: 'http://file-stal-1.dlfl.vn/report.pdf',
+    fileUrl: 'https://fixture@file-stal-1.dlfl.vn/report.pdf',
+    fileName: '../report.pdf',
+  }), []);
 });

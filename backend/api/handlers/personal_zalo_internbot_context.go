@@ -51,11 +51,15 @@ func normalizePersonalZaloInternbotTurn(req *personalZaloChatbotRequest, internb
 		text := strings.TrimSpace(message.Text)
 		anchor := i == len(turn)-1
 		photos := message.ImageAttachments
+		attachments, validAttachments := normalizePersonalZaloWorkAttachments(message.SourceAttachments, message.MessageID)
 		if anchor && len(photos) == 0 {
 			photos = req.ImageAttachments
 		}
+		if anchor && len(attachments) == 0 {
+			attachments = req.SourceAttachments
+		}
 		if !personalZaloCollectedMessageID.MatchString(message.MessageID) || message.SenderID != req.SenderID ||
-			message.FromAccount || (text == "" && !personalZaloHasPhoto(photos)) ||
+			message.FromAccount || !validAttachments || (text == "" && !personalZaloHasPhoto(photos) && len(attachments) == 0) ||
 			personalZaloTextBoundary(text, personalZaloTextLimit) != len(text) ||
 			message.SentAt.IsZero() || (!previous.IsZero() && message.SentAt.Before(previous)) {
 			return false
@@ -70,9 +74,10 @@ func normalizePersonalZaloInternbotTurn(req *personalZaloChatbotRequest, internb
 			return false
 		}
 		if anchor && (message.MessageID != req.MessageID || !message.SentAt.Equal(req.SentAt) ||
-			text != req.Text || !slices.Equal(photos, req.ImageAttachments)) {
+			text != req.Text || !slices.Equal(photos, req.ImageAttachments) || !slices.Equal(attachments, req.SourceAttachments)) {
 			return false
 		}
+		turn[i].SourceAttachments = attachments
 		if text != "" {
 			parts = append(parts, text)
 		}

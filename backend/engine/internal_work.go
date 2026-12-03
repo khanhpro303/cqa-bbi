@@ -38,6 +38,7 @@ type InternalWorkTurn struct {
 	TenantID, ChannelID, ThreadType, ThreadID, SenderID, TurnID, Source, Ref string
 	Text, History, StaffAction, ReporterName                                 string
 	Mentions                                                                 []InternalWorkMention
+	Attachments                                                              []models.WorkAttachmentSource
 	At                                                                       time.Time
 	EvaluateNew                                                              bool
 	Handover                                                                 bool
@@ -65,6 +66,10 @@ var classifyInternalWork = runInternalWorkClassifier
 
 // TrackInternalWork stores a staff work item independently of reply and notification delivery.
 func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.CustomerCase, error) {
+	turn.Attachments = casework.NormalizeAttachments(turn.Attachments)
+	if strings.TrimSpace(turn.Text) == "" && len(turn.Attachments) > 0 {
+		turn.Text = "Khách gửi ảnh hoặc tệp đính kèm."
+	}
 	if db.DB == nil || strings.TrimSpace(turn.Text) == "" || turn.TenantID == "" ||
 		turn.ChannelID == "" || turn.ThreadID == "" || turn.TurnID == "" || turn.SenderID == "" {
 		return models.CustomerCase{}, nil
@@ -80,7 +85,13 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 	if !turn.Handover && !turn.EvaluateNew && len(mentions) == 0 && len(candidates) == 0 {
 		return models.CustomerCase{}, nil
 	}
-	decision, err := classifyInternalWork(ctx, turn, candidates, mentions)
+	classifyCtx := ctx
+	if len(turn.Attachments) > 0 && turn.Handover {
+		var cancel context.CancelFunc
+		classifyCtx, cancel = context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+	}
+	decision, err := classifyInternalWork(classifyCtx, turn, candidates, mentions)
 	if err != nil {
 		// A confirmed handover still gets a manual work item if classification fails.
 		if !turn.Handover || ctx.Err() != nil {
@@ -98,12 +109,33 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 		}
 	}
 	if decision.Action == "ignore" {
-		return models.CustomerCase{}, nil
+		if len(turn.Attachments) == 0 {
+			return models.CustomerCase{}, nil
+		}
+		for index, item := range candidates {
+			if turn.Ref != "" && item.WorkRef == turn.Ref {
+				decision = internalWorkDecision{Action: "update", Existing: index + 1, Title: item.Title}
+				break
+			}
+		}
+		if decision.Action == "ignore" {
+			if !turn.Handover {
+				return models.CustomerCase{}, nil
+			}
+			decision = internalWorkDecision{Action: "create", Title: zaloHandoverPhrase(turn.Text, 120), Detail: strings.TrimSpace(turn.Text + "\n" + turn.StaffAction)}
+		}
+	}
+	if len(turn.Attachments) > 0 && turn.Ref != "" {
+		if index := slices.IndexFunc(candidates, func(item models.CustomerCase) bool { return item.WorkRef == turn.Ref }); index >= 0 &&
+			(decision.Action != "update" || decision.Existing != index+1) {
+			decision = internalWorkDecision{Action: "update", Existing: index + 1, Title: candidates[index].Title}
+		}
 	}
 	input := casework.Input{
 		TenantID: turn.TenantID, ChannelID: turn.ChannelID, ThreadType: turn.ThreadType, ThreadID: turn.ThreadID,
 		SenderID: turn.SenderID, TurnID: turn.TurnID, Source: turn.Source, Ref: turn.Ref, At: turn.At,
 		ReporterName: turn.ReporterName, Title: decision.Title, Detail: decision.Detail, Evidence: decision.Evidence,
+		Attachments: turn.Attachments,
 	}
 	if decision.Action == "update" {
 		input.ExistingID = candidates[decision.Existing-1].ID

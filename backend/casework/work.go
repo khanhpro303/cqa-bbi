@@ -40,6 +40,7 @@ type Input struct {
 	Title, Detail, Evidence                    string
 	AssigneeName, AssigneeZaloID, ReporterName string
 	At                                         time.Time
+	Attachments                                []models.WorkAttachmentSource
 }
 
 func FindOpen(ctx context.Context, tenantID, channelID, threadType, threadID string) ([]models.CustomerCase, error) {
@@ -74,7 +75,10 @@ func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
 				Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_cases.case_kind = ?",
 					input.TenantID, input.TurnID, Kind).Order("customer_case_events.created_at DESC").First(&event).Error
 			if err == nil {
-				return tx.Where("tenant_id = ? AND id = ?", input.TenantID, event.CaseID).First(&saved).Error
+				if err := tx.Where("tenant_id = ? AND id = ?", input.TenantID, event.CaseID).First(&saved).Error; err != nil {
+					return err
+				}
+				return saveWorkAttachments(tx, saved, input.Attachments, input.At)
 			}
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
@@ -121,6 +125,9 @@ func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
 			if err := addEvent(tx, current, input, "followup"); err != nil {
 				return err
 			}
+			if err := saveWorkAttachments(tx, current, input.Attachments, input.At); err != nil {
+				return err
+			}
 			return tx.Where("id = ?", current.ID).First(&saved).Error
 		}
 		if !errors.Is(findErr, gorm.ErrRecordNotFound) || input.ExistingID != "" {
@@ -142,6 +149,9 @@ func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
 			return err
 		}
 		saved = current
+		if err := saveWorkAttachments(tx, current, input.Attachments, input.At); err != nil {
+			return err
+		}
 		return addEvent(tx, current, input, "opened")
 	})
 	return saved, err

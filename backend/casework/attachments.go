@@ -1,0 +1,103 @@
+package casework
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"net/url"
+	"os"
+	"path"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
+)
+
+const maxWorkAttachmentsPerTurn = 12
+
+// NormalizeAttachments accepts only original Zalo photo and file references.
+func NormalizeAttachments(sources []models.WorkAttachmentSource) []models.WorkAttachmentSource {
+	var valid []models.WorkAttachmentSource
+	seen := make(map[models.WorkAttachmentSource]struct{})
+	for _, source := range sources {
+		source.MessageID = strings.TrimSpace(source.MessageID)
+		source.URL = strings.TrimSpace(source.URL)
+		if source.MessageID == "" || len(source.MessageID) > 255 || strings.ContainsFunc(source.MessageID, unicode.IsControl) ||
+			(source.Type != "image" && source.Type != "file") || len(source.URL) > 4096 || !channels.AllowedPersonalZaloAttachmentURL(source.URL) {
+			continue
+		}
+		name := strings.TrimSpace(path.Base(strings.ReplaceAll(source.Name, "\\", "/")))
+		name = strings.Map(func(ch rune) rune {
+			if unicode.IsControl(ch) || unicode.Is(unicode.Cf, ch) {
+				return -1
+			}
+			return ch
+		}, name)
+		if name == "" || name == "." || name == ".." || name == "/" {
+			name = "Tệp khách gửi"
+			if source.Type == "image" {
+				name = "Ảnh khách gửi"
+			}
+		}
+		source.Name = ""
+		if _, exists := seen[source]; exists {
+			continue
+		}
+		seen[source] = struct{}{}
+		source.Name = clip(name, 255)
+		valid = append(valid, source)
+		if len(valid) == maxWorkAttachmentsPerTurn {
+			break
+		}
+	}
+	return valid
+}
+
+func attachmentID(caseID string, source models.WorkAttachmentSource) string {
+	digest := sha256.Sum256([]byte(caseID + "\x00" + source.MessageID + "\x00" + source.Type + "\x00" + source.URL))
+	return hex.EncodeToString(digest[:16])
+}
+
+func saveWorkAttachments(tx *gorm.DB, work models.CustomerCase, sources []models.WorkAttachmentSource, at time.Time) error {
+	var rows []models.InternalWorkAttachment
+	for _, source := range NormalizeAttachments(sources) {
+		rows = append(rows, models.InternalWorkAttachment{
+			ID: attachmentID(work.ID, source), TenantID: work.TenantID, CaseID: work.ID, MessageID: source.MessageID,
+			Type: source.Type, Name: source.Name, SourceURL: source.URL, ArchiveAfter: &at, CreatedAt: at,
+		})
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	// Signed source URLs must stay out of SQL error and slow-query logs.
+	return tx.Session(&gorm.Session{Logger: tx.Logger.LogMode(logger.Silent)}).
+		Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
+}
+
+// AttachmentNotice is sent to the normal staff destination after the work is saved.
+func AttachmentNotice(work models.CustomerCase, sources []models.WorkAttachmentSource) string {
+	if work.ID == "" || work.TenantID == "" || work.Status == "resolved" || work.Status == "cancelled" {
+		return ""
+	}
+	attachments := NormalizeAttachments(sources)
+	if len(attachments) == 0 {
+		return ""
+	}
+	origin := strings.TrimSpace(os.Getenv("CQA_PUBLIC_URL"))
+	if origin == "" {
+		origin = "https://crm.bbi.vn"
+	}
+	link, err := url.Parse(origin)
+	if err != nil || link.Scheme != "https" || link.Hostname() == "" || link.User != nil || link.RawQuery != "" || link.Fragment != "" || strings.TrimRight(link.Path, "/") != "" {
+		return ""
+	}
+	link.Path = "/" + work.TenantID + "/chat-memory"
+	link.RawQuery = url.Values{
+		"tab": {"internal-work"}, "case": {work.ID}, "attachment": {attachmentID(work.ID, attachments[0])},
+	}.Encode()
+	return "Xem ảnh/tệp gốc: " + link.String()
+}

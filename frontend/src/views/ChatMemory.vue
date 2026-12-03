@@ -22,6 +22,8 @@
         case-kind="internal_work"
         :can-manage-assignees="isAdmin"
         :can-open-source="canMessages"
+        :initial-case-id="internalWorkCaseId"
+        :initial-attachment-id="internalWorkAttachmentId"
         :deleted-session-id="deletedSessionId"
         @open-session="openSessionById"
         @open-conversation="openConversation"
@@ -372,6 +374,16 @@ function resolveTab(requested: unknown): InsightTab {
   return 'internal-work'
 }
 const tab = ref<InsightTab>(resolveTab(route.query.tab))
+const uuidQuery = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const attachmentQuery = /^[0-9a-f]{32}$/i
+const internalWorkCaseId = computed(() => {
+  const value = route.query.tab === 'internal-work' && typeof route.query.case === 'string' ? route.query.case : ''
+  return uuidQuery.test(value) ? value : ''
+})
+const internalWorkAttachmentId = computed(() => {
+  const value = internalWorkCaseId.value && typeof route.query.attachment === 'string' ? route.query.attachment : ''
+  return attachmentQuery.test(value) ? value : ''
+})
 let recommendRequestSeq = 0
 const recommendCustomerRequest = ref<{ code: string; name?: string; seq: number } | null>(
   typeof route.query.customer === 'string' && route.query.customer.trim() && canRecommendations.value

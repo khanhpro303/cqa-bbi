@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/hibiken/asynq"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
@@ -54,8 +55,10 @@ type personalZaloChatbotRequest struct {
 
 	Mentions []engine.InternalWorkMention `json:"mentions,omitempty"`
 
-	ImageAttachments []personalZaloPhoto `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
-	ImageContext     string              `json:"-"`
+	ImageAttachments     []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
+	SourceAttachments    []models.WorkAttachmentSource `json:"source_attachments,omitempty" binding:"omitempty,max=8,dive"`
+	ImageContext         string                        `json:"-"`
+	WorkAttachmentNotice string                        `json:"-"`
 
 	// RecentMessages contains the group history or direct chat, oldest first.
 	// A collected turn can include replies sent while Internbot was waiting.
@@ -81,7 +84,8 @@ type personalZaloRecentMessage struct {
 
 	Mentions []engine.InternalWorkMention `json:"mentions,omitempty"`
 
-	ImageAttachments []personalZaloPhoto `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
+	ImageAttachments  []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
+	SourceAttachments []models.WorkAttachmentSource `json:"source_attachments,omitempty" binding:"omitempty,max=8,dive"`
 }
 
 // NewPersonalZaloChatbotHandler receives live turns from the
@@ -108,7 +112,7 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		preflight := req.DeliveryToken != "" || req.DeliveryPart != "" || req.DeliveryDigest != ""
-		if req.Text == "" && !req.BotMentioned && len(req.ImageAttachments) == 0 && !preflight && req.DeliveryReceipt == "" {
+		if req.Text == "" && !req.BotMentioned && len(req.ImageAttachments) == 0 && len(req.SourceAttachments) == 0 && !preflight && req.DeliveryReceipt == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 			return
 		}
@@ -124,9 +128,11 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 				req.SchemaVersion = "personal-zalo-chatbot-v2"
 			}
 		}
-		validText := (req.Text != "" || req.BotMentioned || personalZaloHasPhoto(req.ImageAttachments) ||
+		var validSourceAttachments bool
+		req.SourceAttachments, validSourceAttachments = normalizePersonalZaloWorkAttachments(req.SourceAttachments, req.MessageID)
+		validText := (req.Text != "" || req.BotMentioned || personalZaloHasPhoto(req.ImageAttachments) || len(req.SourceAttachments) > 0 ||
 			preflight || req.DeliveryReceipt != "") &&
-			personalZaloTextBoundary(req.Text, personalZaloTextLimit) == len(req.Text)
+			personalZaloTextBoundary(req.Text, personalZaloTextLimit) == len(req.Text) && validSourceAttachments
 		validRequest := normalizePersonalZaloChatbotRequest(&req)
 		if len(req.TurnMessages) > 0 {
 			req.InternbotTurnMessages = req.TurnMessages
@@ -303,6 +309,11 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			inferredComplaint = handover
 			return reply
 		})
+		// A new original photo/file is meaningful follow-up evidence even if
+		// the text itself repeats a work request already known to staff.
+		if existingWork.Matched && len(personalZaloWorkAttachments(req)) > 0 {
+			existingWork.NeedsAlert = true
+		}
 		if existingWork.Matched && !existingWork.NeedsAlert && existingWork.CustomerReply == "" {
 			personalZaloTrackInternalWork(ctx, channel, req, "personal_zalo", existingWork.Ref,
 				personalZaloHandoverHistory(ctx, channel, req), "", false)
@@ -497,8 +508,9 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 			if ref == "" {
 				ref = personalZaloHandoverScope(latestChannel, req).InternalWorkReference()
 			}
-			personalZaloTrackInternalWork(ctx, latestChannel, req, "personal_zalo", ref,
+			trackedWork := personalZaloTrackInternalWork(ctx, latestChannel, req, "personal_zalo", ref,
 				personalZaloHandoverHistory(ctx, latestChannel, req), staffAction, handover)
+			req.WorkAttachmentNotice = casework.AttachmentNotice(trackedWork, personalZaloWorkAttachments(req))
 		}
 		if handover {
 			if existingWork.Matched {

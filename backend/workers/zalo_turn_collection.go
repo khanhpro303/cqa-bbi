@@ -16,9 +16,11 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
@@ -30,7 +32,10 @@ type zaloTurnState struct {
 	DueAtMS    int64                `json:"due_at_ms"`
 	Messages   []ZaloWebhookPayload `json:"messages"`
 	TextBytes  int                  `json:"text_bytes"`
+	MediaBytes int                  `json:"media_bytes,omitempty"`
 }
+
+const zaloTurnMaxMediaBytes = 48 * 1024
 
 type zaloTurnFlushPayload struct {
 	Key        string `json:"key"`
@@ -67,10 +72,16 @@ func newCollectedZaloWebhookTask(payload ZaloWebhookPayload) (*asynq.Task, error
 }
 
 func eligibleZaloTurnText(payload ZaloWebhookPayload) bool {
-	if payload.CollectedTurn || !payload.SignatureVerified || strings.TrimSpace(payload.Message.Text) == "" || len(payload.Message.Attachments) != 0 {
+	if payload.CollectedTurn || !payload.SignatureVerified {
 		return false
 	}
-	return payload.EventName == "user_send_text" || payload.EventName == "user_send_group_text"
+	switch payload.EventName {
+	case "user_send_text", "user_send_group_text":
+		return strings.TrimSpace(payload.Message.Text) != "" && len(payload.Message.Attachments) == 0
+	case "user_send_file", "user_send_group_file", "user_send_image", "user_send_group_image":
+		return len(zaloOAWorkAttachments(payload)) > 0
+	}
+	return false
 }
 
 // zaloTurnHasInteractiveState keeps replies to menus and backend questions on
@@ -98,14 +109,22 @@ func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload Zalo
 		return false, nil
 	}
 	textBytes := len(payload.Message.Text)
-	if textBytes > conversationturn.MaxTextBytes {
+	media, err := json.Marshal(payload.Message.Attachments)
+	if err != nil {
+		return false, err
+	}
+	mediaBytes := 0
+	if len(payload.Message.Attachments) > 0 {
+		mediaBytes = len(media)
+	}
+	if textBytes > conversationturn.MaxTextBytes || mediaBytes > zaloTurnMaxMediaBytes {
 		return false, nil
 	}
 	key := zaloTurnCollectionKey(tenantID, channelID, groupID, payload.Sender.ID, sessionID)
 	now := time.Now()
 	var state zaloTurnState
 	accepted := true
-	err := db.RedisClient.Watch(ctx, func(tx *redis.Tx) error {
+	err = db.RedisClient.Watch(ctx, func(tx *redis.Tx) error {
 		raw, err := tx.Get(ctx, key).Bytes()
 		continuing := err == nil
 		if err != nil && !errors.Is(err, redis.Nil) {
@@ -123,13 +142,15 @@ func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload Zalo
 					return nil
 				}
 			}
-			if len(state.Messages) >= conversationturn.MaxMessages || state.TextBytes+textBytes > conversationturn.MaxTextBytes {
+			if len(state.Messages) >= conversationturn.MaxMessages || state.TextBytes+textBytes > conversationturn.MaxTextBytes ||
+				state.MediaBytes+mediaBytes > zaloTurnMaxMediaBytes {
 				state.DueAtMS = now.UnixMilli()
 				state.Version++
 				accepted = false
 			} else {
 				state.Messages = append(state.Messages, payload)
 				state.TextBytes += textBytes
+				state.MediaBytes += mediaBytes
 				state.Version++
 			}
 		} else {
@@ -137,7 +158,7 @@ func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload Zalo
 			if wait <= 0 {
 				return redis.Nil
 			}
-			state = zaloTurnState{Generation: uuid.NewString(), Version: 1, SessionID: sessionID, FirstAtMS: now.UnixMilli(), Messages: []ZaloWebhookPayload{payload}, TextBytes: textBytes}
+			state = zaloTurnState{Generation: uuid.NewString(), Version: 1, SessionID: sessionID, FirstAtMS: now.UnixMilli(), Messages: []ZaloWebhookPayload{payload}, TextBytes: textBytes, MediaBytes: mediaBytes}
 		}
 
 		if accepted {
@@ -191,6 +212,8 @@ func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 	parts := make([]string, 0, len(state.Messages))
 	ids := make([]string, 0, len(state.Messages))
 	timeline := make([]zaloOATimedText, 0, len(state.Messages))
+	var sources []models.WorkAttachmentSource
+	var attachments []ZaloWebhookAttachment
 	for _, message := range messages {
 		if text := strings.TrimSpace(message.Message.Text); text != "" {
 			parts = append(parts, text)
@@ -198,6 +221,10 @@ func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 		}
 		if id := strings.TrimSpace(message.Message.MsgID); id != "" {
 			ids = append(ids, id)
+		}
+		if original := zaloOAWorkAttachments(message); len(original) > 0 {
+			sources = append(sources, original...)
+			attachments = append(attachments, message.Message.Attachments...)
 		}
 	}
 	text := strings.Join(parts, "\n")
@@ -208,13 +235,15 @@ func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 		}
 	}
 	payload.Message.Text = text
+	payload.Message.Attachments = attachments
 	payload.CollectedTurn = true
 	payload.CollectedMsgIDs = ids
 	payload.CollectedSessionID = state.SessionID
 	payload.CollectedTimeline = timeline
+	payload.CollectedWorkMedia = casework.NormalizeAttachments(sources)
 	sum := sha256.Sum256([]byte(strings.Join(ids, "\x00") + "\x00" + text))
 	payload.Message.MsgID = "turn-" + hex.EncodeToString(sum[:16])
-	return payload, text != ""
+	return payload, text != "" || len(payload.CollectedWorkMedia) > 0
 }
 
 // HandleZaloTurnFlushTask converts the latest version of a durable collection

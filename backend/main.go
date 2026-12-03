@@ -12,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api"
 	"github.com/vietbui/chat-quality-agent/api/handlers"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
@@ -87,6 +88,7 @@ func main() {
 	defer stopImports()
 	go handlers.RunProductAdvisoryImportWorker(importCtx, cfg)
 	go engine.RunPersonalZaloAttachmentArchive(importCtx)
+	go casework.RunAttachmentArchive(importCtx)
 
 	// A separate, opt-in read-only CDP connection supplies CRM promotions.
 	var cdpPromotions promotions.Source

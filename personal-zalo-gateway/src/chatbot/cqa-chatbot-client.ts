@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { personalZaloChatbotConfig, type PersonalZaloChatbotConfig } from '../config.js';
 import { logger } from '../logger.js';
 import { signInternalRequestBody } from '../sync/cqa-client.js';
-import type { GatewayAccountRecord, IncomingGatewayMessage } from '../types.js';
-import { imageAttachmentsFromContent, imageCaptionFromContent } from '../zalo/helpers.js';
+import type { GatewayAccountRecord, GatewayAttachment, IncomingGatewayMessage } from '../types.js';
+import { fileAttachmentsFromContent, imageAttachmentsFromContent, imageCaptionFromContent } from '../zalo/helpers.js';
 
 const chatbotTimeoutMs = 55_000;
 const deliveryReceiptTimeoutMs = 5_000;
@@ -17,6 +17,14 @@ const zaloUID = /^\d{1,64}$/;
 const zaloMessageID = /^\d{1,128}$/;
 const receiptUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const maxInboundImages = 4;
+const maxSourceAttachments = 8;
+
+export interface SourceAttachment {
+  message_id: string;
+  type: 'image' | 'file';
+  url: string;
+  name?: string;
+}
 
 export interface ChatbotReplyImage {
   filename: `${string}.${string}`;
@@ -74,22 +82,53 @@ export function isChatbotEligibleMessage(message: IncomingGatewayMessage, now = 
   const ageMs = now - message.timestamp;
   const messageType = typeof message.rawData?.message_type === 'string' ? message.rawData.message_type : '';
   const images = inboundImageAttachments(message.attachments);
+  const sourceAttachments = inboundSourceAttachments(message.msgId, message.attachments);
   const validText = message.contentType === 'text' && messageType === 'webchat' &&
     message.sourceContentIsString === true && text.length > 0 && !friendSystemEvent.test(text);
   const validImage = message.contentType === 'image' && /(?:photo|image)/i.test(messageType) && images.length > 0;
+  const validFile = message.contentType === 'file' && /(?:file|doc)/i.test(messageType) &&
+    sourceAttachments.some((attachment) => attachment.type === 'file');
   const validThread = message.threadType === 'user'
     ? message.threadId === message.senderUid
     : message.threadType === 'group' && message.threadId !== message.senderUid;
   return validThread &&
     !message.isSelf &&
     message.sourceTimestampIsValid === true &&
-    (validText || validImage) &&
+    (validText || validImage || validFile) &&
     zaloUID.test(message.senderUid) &&
     zaloUID.test(message.threadId) &&
     zaloMessageID.test(message.msgId) &&
     message.content.length <= 2_000 &&
     ageMs <= 120_000 &&
     ageMs >= -30_000;
+}
+
+function inboundSourceAttachments(messageID: string, attachments: GatewayAttachment[] | undefined): SourceAttachment[] {
+  const out: SourceAttachment[] = [];
+  const seen = new Set<string>();
+  if (!zaloMessageID.test(messageID)) return out;
+  for (const attachment of attachments ?? []) {
+    if ((attachment.type !== 'image' && attachment.type !== 'file') || typeof attachment.url !== 'string') continue;
+    const url = attachment.url.trim();
+    if (!url || url.length > 2_048) continue;
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' || parsed.username || parsed.password ||
+          (parsed.port && parsed.port !== '443')) continue;
+      parsed.hash = '';
+      const normalized = parsed.toString();
+      const key = `${attachment.type}\0${normalized}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const name = attachment.name?.trim().replace(/\\/g, '/').split('/').at(-1)
+        ?.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 255).replace(/[\uD800-\uDBFF]$/, '');
+      out.push({ message_id: messageID, type: attachment.type, url: normalized, ...(name ? { name } : {}) });
+      if (out.length === maxSourceAttachments) break;
+    } catch {
+      continue;
+    }
+  }
+  return out;
 }
 
 function inboundImageAttachments(attachments: IncomingGatewayMessage['attachments']): Array<{ url: string }> {
@@ -210,7 +249,8 @@ export function buildChatbotRequest(
   const wakeText = mentionTurn.wakeText?.trim();
   const draftText = mentionTurn.draftText;
   const anchorImages = inboundImageAttachments(message.attachments);
-  if (!botMentioned && !(wakeText ?? text).trim() && anchorImages.length === 0) return null;
+  const anchorSources = inboundSourceAttachments(message.msgId, message.attachments);
+  if (!botMentioned && !(wakeText ?? text).trim() && anchorImages.length === 0 && anchorSources.length === 0) return null;
 
   const requestId = randomUUID();
   if (deliveryRequest?.kind === 'group_receipt' &&
@@ -236,6 +276,7 @@ export function buildChatbotRequest(
     text,
   };
   if (anchorImages.length && !deliveryRequest) payload.image_attachments = anchorImages;
+  if (anchorSources.length && !deliveryRequest) payload.source_attachments = anchorSources;
   if (!deliveryRequest) {
     payload.supports_internbot = true;
     payload.supports_turn_collection = true;
@@ -312,6 +353,7 @@ export interface RecentThreadMessage {
   text: string;
   sent_at: string;
   image_attachments?: Array<{ url: string }>;
+  source_attachments?: SourceAttachment[];
   mentions?: ZaloPersonMention[];
 }
 
@@ -339,6 +381,7 @@ export function recentThreadMessages(
   const out: RecentThreadMessage[] = [];
   let total = 0;
   let remainingRecentImages = maxInboundImages;
+  let remainingSourceAttachments = maxSourceAttachments;
   for (const { id, record, sentAt } of candidates) {
     let text = recentMessageText(record.content, record.contentType);
     if (!text) continue;
@@ -352,9 +395,6 @@ export function recentThreadMessages(
       text,
       sent_at: new Date(sentAt).toISOString(),
     };
-    const size = Buffer.byteLength(JSON.stringify(entry)) + 1;
-    if (total + size > recentMessagesBytes) break;
-    total += size;
     if (record.contentType === 'image' && !entry.from_account && senderId === message.senderUid &&
         sentAt >= message.timestamp - recentImageWindowMs && sentAt <= message.timestamp && remainingRecentImages > 0) {
       let attachments = record.attachments;
@@ -371,6 +411,28 @@ export function recentThreadMessages(
         remainingRecentImages -= images.length;
       }
     }
+    if (!entry.from_account && remainingSourceAttachments > 0 &&
+        (record.contentType === 'image' || record.contentType === 'file')) {
+      let attachments = record.attachments;
+      if (!attachments?.some((attachment) => attachment.type === record.contentType)) {
+        try {
+          const media = JSON.parse(record.content);
+          attachments = record.contentType === 'image'
+            ? imageAttachmentsFromContent(media)
+            : fileAttachmentsFromContent(media);
+        } catch {
+          attachments = [];
+        }
+      }
+      const sources = inboundSourceAttachments(id, attachments).slice(0, remainingSourceAttachments);
+      if (sources.length) {
+        entry.source_attachments = sources;
+        remainingSourceAttachments -= sources.length;
+      }
+    }
+    const size = Buffer.byteLength(JSON.stringify(entry)) + 1;
+    if (total + size > recentMessagesBytes) break;
+    total += size;
     out.push(entry);
     if (out.length === recentMessageLimit) break;
   }
@@ -394,6 +456,8 @@ function internbotTurnMessage(
   if (mentions?.length) entry.mentions = mentions;
   const images = inboundImageAttachments(message.attachments);
   if (images.length) entry.image_attachments = images;
+  const sources = inboundSourceAttachments(message.msgId, message.attachments);
+  if (sources.length) entry.source_attachments = sources;
   return entry;
 }
 
@@ -405,6 +469,9 @@ function collectedTurnMessages(
   accountExternalId: string,
 ): RecentThreadMessage[] {
   let remainingImages = Math.max(0, maxInboundImages - anchorImageCount);
+  const anchor = members.find((member) => member.msgId === anchorMessageID);
+  let remainingSources = Math.max(0, maxSourceAttachments -
+    inboundSourceAttachments(anchorMessageID, anchor?.attachments).length);
   return members.flatMap((member) => {
     const entry = internbotTurnMessage(
       member,
@@ -413,12 +480,22 @@ function collectedTurnMessages(
     );
     if (member.msgId === anchorMessageID || !entry.image_attachments?.length || remainingImages === 0) {
       delete entry.image_attachments;
+      if (member.msgId !== anchorMessageID && entry.source_attachments?.length) {
+        entry.source_attachments = entry.source_attachments.slice(0, remainingSources);
+        remainingSources -= entry.source_attachments.length;
+        if (entry.source_attachments.length === 0) delete entry.source_attachments;
+      }
       // Once the four-photo budget is full, an empty photo-only member has no
-      // usable context left. Exclude it while keeping text and the anchor.
-      return entry.text || member.msgId === anchorMessageID ? [entry] : [];
+      // usable vision context left. Source media still keeps the member useful.
+      return entry.text || entry.source_attachments?.length || member.msgId === anchorMessageID ? [entry] : [];
     }
     entry.image_attachments = entry.image_attachments.slice(0, remainingImages);
     remainingImages -= entry.image_attachments.length;
+    if (entry.source_attachments?.length) {
+      entry.source_attachments = entry.source_attachments.slice(0, remainingSources);
+      remainingSources -= entry.source_attachments.length;
+      if (entry.source_attachments.length === 0) delete entry.source_attachments;
+    }
     return [entry];
   });
 }

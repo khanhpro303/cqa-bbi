@@ -131,6 +131,7 @@
       :can-manage-assignees="canManageAssignees"
       :can-open-source="canOpenSource"
       :deleted-session-id="deletedSessionId"
+      :requested-attachment-id="selectedId === initialCaseId ? initialAttachmentId : ''"
       @saved="load()"
       @open-session="id => emit('open-session', id)"
       @open-conversation="c => emit('open-conversation', c)"
@@ -164,6 +165,8 @@ const props = withDefaults(defineProps<{
   caseKind?: 'complaint' | 'internal_work'
   canManageAssignees?: boolean
   canOpenSource?: boolean
+  initialCaseId?: string
+  initialAttachmentId?: string
 }>(), { canOpenSource: true })
 const emit = defineEmits<{
   (e: 'open-session', id: string): void
@@ -307,6 +310,11 @@ function formatDateTime(v?: string | null) {
 
 watch(() => [props.subjectId, props.customerCode, props.caseKind], () => load(1))
 watch(() => props.deletedSessionId, id => { if (id) void load() })
+watch(() => props.initialCaseId, id => {
+  if (!internalWork.value || !id) return
+  selectedId.value = id
+  dialog.value = true
+}, { immediate: true })
 onMounted(() => load(1))
 
 defineExpose({ load, cases, status, channel, channelOptions, stream, streamOptions, selectChannel, internalWork, durationLabel })

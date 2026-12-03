@@ -31,7 +31,7 @@ export function messageContentToString(content: unknown): string {
   }
 }
 
-function safeImageURL(value: unknown): string | undefined {
+function safeAttachmentURL(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const raw = value.trim();
   if (!raw || raw.length > maxAttachmentURLLength) return undefined;
@@ -65,10 +65,38 @@ export function imageAttachmentsFromContent(content: unknown): GatewayAttachment
   }
   const urls = [media.oriUrl, media.hdUrl, media.rawUrl, paramsHD, media.href, media.thumb, media.url];
   for (const value of urls) {
-    const url = safeImageURL(value);
+    const url = safeAttachmentURL(value);
     if (url) return [{ type: 'image', url }];
   }
   return [];
+}
+
+function fileNameFromContent(content: unknown): string | undefined {
+  if (!content || typeof content !== 'object') return undefined;
+  const media = content as Record<string, unknown>;
+  const raw = typeof media.fileName === 'string' ? media.fileName :
+    typeof media.title === 'string' ? media.title : '';
+  const name = raw.trim().replace(/\\/g, '/').split('/').at(-1)
+    ?.replace(/[\u0000-\u001f\u007f]/g, '').trim();
+  if (!name) return undefined;
+  return name.slice(0, 255).replace(/[\uD800-\uDBFF]$/, '');
+}
+
+export function fileAttachmentsFromContent(content: unknown): GatewayAttachment[] {
+  if (!content || typeof content !== 'object') return [];
+  const media = content as Record<string, unknown>;
+  for (const value of [media.href, media.fileUrl]) {
+    const url = safeAttachmentURL(value);
+    if (!url) continue;
+    const name = fileNameFromContent(content);
+    return [{ type: 'file', url, ...(name ? { name } : {}) }];
+  }
+  return [];
+}
+
+export function fileLabelFromContent(content: unknown): string {
+  const name = fileNameFromContent(content);
+  return name ? `[Tệp đính kèm: ${name}]` : '[Tệp đính kèm]';
 }
 
 export function imageCaptionFromContent(content: unknown): string {

@@ -1,4 +1,5 @@
 import axios from 'axios'
+import { rememberInternalWorkReturnTarget } from '../utils/internal-work-return'
 
 const api = axios.create({
   baseURL: '/api/v1',
@@ -42,6 +43,7 @@ api.interceptors.response.use(
       } catch {
         localStorage.removeItem('cqa_access_token')
         localStorage.removeItem('cqa_refresh_token')
+        rememberInternalWorkReturnTarget(window.location.pathname + window.location.search)
         window.location.href = '/login'
         return Promise.reject(error)
       }
