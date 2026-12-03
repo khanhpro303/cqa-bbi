@@ -169,18 +169,22 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 		t.Fatalf("stale edit was accepted: %d %s", res.Code, res.Body)
 	}
 	cached := []models.CachedProduct{
-		{ID: uuid.NewString(), TenantID: tenantID, MA: "A1", TEN: "Mũ trong cache BBI", LINK_ANH: "https://fixture.example/helmet.jpg", DON_GIA_BAN: 1250000},
-		{ID: uuid.NewString(), TenantID: tenantID, MA: "GIFT", TEN: "Kính tặng"},
+		{ID: uuid.NewString(), TenantID: tenantID, MA: "A1", MA_CHA: " a-parent ", TEN: "Mũ trong cache BBI", TEN_DONG_BO_WEB: "Tên từ biến thể", LINK_ANH: "https://fixture.example/helmet.jpg", DON_GIA_BAN: 1250000},
+		{ID: uuid.NewString(), TenantID: tenantID, MA: "A-PARENT", TEN_DONG_BO_WEB: "Dòng mũ đồng bộ web"},
+		{ID: uuid.NewString(), TenantID: tenantID, MA: "GIFT", MA_CHA: "G-PARENT", TEN: "Kính tặng", TEN_DONG_BO_WEB: "Dòng kính đồng bộ web"},
+		{ID: uuid.NewString(), TenantID: tenantID, MA: "G-SIBLING", MA_CHA: "G-PARENT", TEN_DONG_BO_WEB: "outside-promotion sibling"},
 		{ID: uuid.NewString(), TenantID: tenantID, MA: "UNRELATED", TEN: "outside-promotion"},
 		{ID: uuid.NewString(), TenantID: otherTenantID, MA: "A2", TEN: "outside-tenant"},
+		{ID: uuid.NewString(), TenantID: otherTenantID, MA: "G-PARENT", TEN_DONG_BO_WEB: "outside-tenant parent"},
 	}
 	if err := database.Create(&cached).Error; err != nil {
 		t.Fatal(err)
 	}
 	if res := request(http.MethodGet, base+"?customer_code=S052", "", "member", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"program_code":"MUA5"`) || strings.Contains(res.Body.String(), `"customer_codes"`) {
 		t.Fatalf("filtered matching CRM data: %d %s", res.Code, res.Body)
-	} else if body := res.Body.String(); !strings.Contains(body, `"A1":{"name":"Mũ trong cache BBI","image_url":"https://fixture.example/helmet.jpg","retail_price":1250000}`) ||
-		!strings.Contains(body, `"GIFT":{"name":"Kính tặng"}`) || strings.Contains(body, "outside-") {
+	} else if body := res.Body.String(); !strings.Contains(body, `"A1":{"name":"Mũ trong cache BBI","image_url":"https://fixture.example/helmet.jpg","retail_price":1250000,"parent_code":"A-PARENT","parent_web_name":"Dòng mũ đồng bộ web"}`) ||
+		!strings.Contains(body, `"GIFT":{"name":"Kính tặng","parent_code":"G-PARENT","parent_web_name":"Dòng kính đồng bộ web"}`) ||
+		strings.Contains(body, "outside-") || strings.Contains(body, `"A-PARENT":`) {
 		t.Fatalf("CRM product metadata did not match the visible tenant catalog: %s", body)
 	}
 	if res := request(http.MethodGet, base+"?customer_code=S999", "", "member", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"programs":[]`) || strings.Contains(res.Body.String(), `"products"`) {

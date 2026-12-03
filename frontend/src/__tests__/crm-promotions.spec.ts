@@ -289,6 +289,78 @@ it('keeps the current list mounted through window focus and polling refreshes', 
   }
 })
 
+it('groups by parent in each rule and counts distinct program SKUs separately for buys, gifts and discounts', async () => {
+  const helmet = { parent_code: 'HELMET', parent_web_name: 'Dòng mũ đồng bộ web' }
+  get.mockResolvedValue({ data: {
+    ...catalog,
+    products: {
+      'A-01': { ...helmet, name: 'Mũ đen' },
+      'A-02': { ...helmet, image_url: 'https://example.test/a.jpg' },
+      'A-03': helmet,
+      'B-01': { parent_code: 'VISOR', parent_web_name: 'Dòng kính đồng bộ web' },
+      'B-02': { parent_code: 'VISOR', parent_web_name: 'Dòng kính đồng bộ web' },
+    },
+    programs: [{
+      ...catalog.programs[0],
+      conditions: [
+        { buy_slots: [['A-01', 'A-02', 'A-99'], ['A-03']], gift_quantity: 1, gift_skus: ['B-01'] },
+        { buy_skus: ['A-01'], gift_quantity: 1, gift_skus: ['B-01', 'B-02'], discount_percent_by_sku: { 'A-01': 15 } },
+      ],
+    }],
+  } })
+  await render(false, true, 'web_dealer')
+  await button('Theo mã cha')!.trigger('click')
+
+  const slot = wrapper.get('[aria-label="Sản phẩm mua nhóm 1"]')
+  const [parent, fallback] = slot.findAll('details')
+  expect(parent!.get('.promo-parent-code').text()).toBe('Mã cha HELMET')
+  expect(parent!.get('.promo-parent-name').text()).toBe('Dòng mũ đồng bộ web')
+  expect(parent!.get('.promo-parent-count').text()).toContain('3 SKU trong CTKM')
+  expect(parent!.get('img').attributes('src')).toBe('https://example.test/a.jpg')
+  expect(fallback!.get('.promo-parent-code').text()).toBe('SKU A-99')
+  expect(fallback!.get('.promo-parent-count').text()).toContain('1 SKU trong CTKM')
+  expect(wrapper.get('[aria-label="Sản phẩm mua nhóm 2"] .promo-parent-count').text()).toContain('3 SKU trong CTKM')
+  for (const gift of wrapper.findAll('[aria-label="Quà tặng"]')) {
+    expect(gift.get('.promo-parent-name').text()).toBe('Dòng kính đồng bộ web')
+    expect(gift.get('.promo-parent-count').text()).toContain('2 SKU trong CTKM')
+  }
+
+  parent!.element.setAttribute('open', '')
+  await parent!.trigger('toggle')
+  expect(parent!.text()).toContain('2 SKU ở mục này')
+  expect(parent!.findAll('.promo-product-sku').map(item => item.text())).toEqual(['A-01', 'A-02'])
+  const discounted = wrapper.get('[aria-label="Sản phẩm giảm giá"] details')
+  expect(discounted.get('.promo-parent-count').text()).toContain('1 SKU trong CTKM')
+  discounted.element.setAttribute('open', '')
+  await discounted.trigger('toggle')
+  expect(discounted.get('.promo-product-discount').text()).toBe('−15%')
+
+  await button('Theo SKU')!.trigger('click')
+  expect(wrapper.get('[aria-label="Sản phẩm mua nhóm 1"]').findAll('.promo-product-sku').map(item => item.text())).toEqual(['A-01', 'A-02', 'A-99'])
+  expect(get).toHaveBeenCalledTimes(1)
+})
+
+it('uses the synced discount type to distinguish 80 percent from 80 dong', async () => {
+  const rule = { discount_value: 80, discount_quantity: 1, discount_skus: ['A-01'] }
+  get.mockResolvedValue({ data: {
+    ...catalog,
+    programs: [{
+      ...catalog.programs[0],
+      program_code: 'KM2608',
+      conditions: [
+        { ...rule, condition_code: 'KM2608-01', discount_type: 'percent' },
+        { ...rule, condition_code: 'FIXED-AMOUNT', discount_type: 'amount' },
+      ],
+    }],
+  } })
+  await render(false, true, 'web_dealer')
+
+  const [percent, amount] = wrapper.findAll('.promo-condition-row')
+  expect(percent!.text()).toContain('Giảm 80% cho tối đa 1 món')
+  const dong = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(80)
+  expect(amount!.text()).toContain(`Giảm ${dong} cho tối đa 1 món`)
+})
+
 it('preselects a discovered program and saves its explicit audience and gift rules', async () => {
   const approved = { program_code: 'B2B-5', all_customers: true, customer_codes: [], pool_buy_skus: false, repeat_gifts: false }
   get.mockResolvedValueOnce({ data: { ...catalog, pending_programs: [pending] } })
