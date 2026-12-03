@@ -2,7 +2,7 @@ package models
 
 import "time"
 
-// PromotionSync is CQA's approved audience and last validated CDP snapshot.
+// PromotionSync stores the last validated Mini App snapshot and CQA approvals.
 // Only the holder of RefreshToken can publish a claimed refresh.
 type PromotionSync struct {
 	TenantID          string `gorm:"type:char(36);primaryKey"`
@@ -15,6 +15,12 @@ type PromotionSync struct {
 	LastAttemptAt     *time.Time
 	LastSuccessAt     *time.Time
 	LastSyncFailed    bool `gorm:"not null"`
+	SourceNotReady    bool `gorm:"not null;default:false"`
 	DiscoveryLimited  bool `gorm:"not null;default:false"`
 	UpdatedAt         time.Time
 }
+
+// WebDealerPromotionSync keeps WordPress refreshes and leases separate from CDP.
+type WebDealerPromotionSync PromotionSync
+
+func (WebDealerPromotionSync) TableName() string { return "web_dealer_promotion_syncs" }

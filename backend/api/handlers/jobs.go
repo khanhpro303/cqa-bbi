@@ -191,7 +191,8 @@ func UpdateJob(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "job_not_found"})
 		return
 	}
-	if job.JobType == PromotionJobType || raw["type"] == PromotionJobType {
+	requestedType, _ := raw["type"].(string)
+	if isPromotionJob(job.JobType) || isPromotionJob(requestedType) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
 		return
 	}
@@ -269,7 +270,7 @@ func DeleteJob(c *gin.Context) {
 		return
 	}
 
-	if job.JobType == PromotionJobType {
+	if isPromotionJob(job.JobType) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
 		return
 	}
@@ -376,7 +377,7 @@ func TestRunJob(c *gin.Context) {
 		return
 	}
 
-	if job.JobType == PromotionJobType {
+	if isPromotionJob(job.JobType) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
 		return
 	}
@@ -424,7 +425,7 @@ func TriggerJob(c *gin.Context) {
 		return
 	}
 
-	if job.JobType == PromotionJobType {
+	if isPromotionJob(job.JobType) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": promotionJobManagedMessage})
 		return
 	}

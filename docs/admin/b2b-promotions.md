@@ -1,8 +1,8 @@
 # Khuyến mãi B2B trong CQA
 
-**CRM → Khuyến mãi B2B** hiển thị thể lệ từ CDP. Chủ workspace và quản trị viên duyệt chương trình trong **Chờ duyệt**, đổi phạm vi đại lý và xem lịch sử trong mục **Tác vụ**. Danh sách chương trình đã duyệt có thể lọc theo mã đại lý, tên dòng hoặc SKU.
+**CRM → Khuyến mãi B2B** có hai nguồn **Mini App** và **Web Dealer**. Mỗi nguồn có lịch đồng bộ, lịch sử tác vụ và trạng thái dữ liệu riêng. Có thể lọc chương trình theo mã đại lý, tên dòng hoặc SKU.
 
-## Kết nối nguồn
+## Mini App (CDP)
 
 Đặt hai biến trong môi trường chạy **CQA**.
 
@@ -13,13 +13,29 @@
 
 CQA chạy một truy vấn có tham số trong transaction PostgreSQL `READ ONLY`. Danh sách mã được duyệt, bản đồng bộ, lịch và kết quả chạy lưu trong MySQL của CQA.
 
-## Bật tư vấn
+### Duyệt và bật tư vấn Mini App
 
 1. CQA quét các chương trình chưa hết hạn từ CDP mỗi 10 phút. Lịch tự bật khi CQA tạo tác vụ lần đầu cho workspace đã kết nối. Có thể bấm **Đồng bộ ngay** trong CRM.
 2. Trong **Chờ duyệt**, chọn **Duyệt cho đại lý**, xem thể lệ và chọn tất cả đại lý đã xác minh hoặc nhập các mã KH cụ thể. Chương trình đang tắt hoặc chưa đến ngày bắt đầu sẽ được tư vấn khi CDP bật và đến thời điểm hiệu lực.
 3. Chọn cộng số lượng giữa các SKU khi thể lệ xác nhận được trộn SKU. Chọn nhân quà theo bội số khi thể lệ cho phép, ví dụ mua 10 tặng 2 trong chương trình mua 5 tặng 1.
 4. Với trợ lý đã có danh sách công cụ riêng, bật `lookup_b2b_promotions` trong **Trợ lý AI**. Tra cứu yêu cầu quyền đọc sản phẩm và mã khách đã xác minh. AI chỉ nhận chương trình đã duyệt, còn hiệu lực và đúng phạm vi đại lý.
 
-Chủ workspace và quản trị viên vào **Kết nối MCP → Công cụ theo bot**, chọn **Zalo OA**, **Chatbot Zalo cá nhân** hoặc **Internbot**, rồi bật hoặc tắt **Tra khuyến mãi B2B**. Cấu hình lưu ngay cho bot đã chọn trong workspace. Chatbot Zalo cá nhân và Internbot giữ quyền riêng khi dùng chung một tài khoản Zalo. CQA kiểm tra quyền của bot, quyền của trợ lý và điều kiện áp dụng của chương trình trong mỗi lượt tra cứu.
+## Web Dealer (WordPress)
 
-Lượt đồng bộ lỗi hoặc bản dữ liệu quá 25 phút khiến AI chuyển sang nhờ nhân viên xác nhận. CRM vẫn có thể hiện bản gần nhất với cảnh báo. CQA kiểm tra thời hạn tại thời điểm tra cứu. Với thể lệ có điều kiện bổ sung, thông tin quà chưa rõ hoặc cần kiểm tra lượt sử dụng, nhân viên xác nhận trước khi chốt đơn.
+| Biến | Giá trị |
+| --- | --- |
+| `WP_DEALER_PROMOTIONS_TENANT_ID` | UUID của workspace CQA được phép đọc nguồn này. |
+| `WP_DEALER_DB_DSN` | DSN MySQL của tài khoản chỉ có quyền `SELECT`. Dùng socket được cấp quyền hoặc kết nối riêng có TLS xác minh máy chủ. |
+| `WP_DEALER_TABLE_PREFIX` | `wp_` với `dealertest_dealer` và `dealers_` với `dealer_database`. Mặc định `dealers_`. |
+
+Tài khoản cần đọc các bảng `flhcm_discount_rules`, `flhcm_discount_conditions`, `flhcm_discount_targets`, `posts`, `postmeta`, `users` và `usermeta` theo prefix đã chọn. CQA đọc trong một transaction `READ ONLY`. Nguồn thử nghiệm `dealertest_dealer` dành cho workspace kiểm thử. Nguồn production cần có schema CTKM của plugin trước khi đồng bộ.
+
+CQA lên lịch đọc mỗi 10 phút khi kết nối được gán cho workspace. Chủ workspace và quản trị viên có thể chạy **Đồng bộ ngay** hoặc tắt lịch tại tab **Web Dealer**. Khi thiếu bảng CTKM, tab báo **Nguồn chưa sẵn sàng**. Tab hiển thị chương trình đang chạy và sắp diễn ra theo giờ Việt Nam, gồm các bậc hóa đơn, nhóm SKU, combo và phần trăm giảm từng SKU nếu có.
+
+Phạm vi áp dụng lấy từ WordPress. Danh sách đối tượng trống ở WordPress áp dụng cho mọi đại lý đã xác minh. Danh sách giới hạn chỉ áp dụng với mã Cloudify ánh xạ được. Nếu không ánh xạ được mã nào, CRM hiện cảnh báo và trợ lý bỏ qua chương trình cho mọi lượt tra cứu theo mã đại lý. Thể lệ và phạm vi được cập nhật tại Web Dealer.
+
+## Quyền và dữ liệu AI
+
+Chủ workspace và quản trị viên vào **Kết nối MCP → Công cụ theo bot**, chọn **Zalo OA**, **Chatbot Zalo cá nhân** hoặc **Internbot**, rồi bật hoặc tắt **Tra khuyến mãi B2B**. Cấu hình lưu ngay cho bot đã chọn trong workspace. Chatbot Zalo cá nhân và Internbot giữ quyền riêng khi dùng chung một tài khoản Zalo. CQA kiểm tra quyền của bot, quyền của trợ lý, mã khách đã xác minh và phạm vi sản phẩm trong mỗi lượt tra cứu. `lookup_b2b_promotions` có thể tra từng nguồn bằng `source=mini_app` hoặc `source=web_dealer`. Khi bỏ trống, kết quả ghi rõ nguồn cho từng chương trình.
+
+Lượt đồng bộ lỗi hoặc bản dữ liệu quá 25 phút khiến trợ lý nhờ nhân viên xác nhận chương trình của nguồn đó. CRM vẫn có thể hiện bản gần nhất với cảnh báo. CQA kiểm tra thời hạn tại thời điểm tra cứu. Khi chọn chương trình trên Web Dealer, giỏ hàng WordPress xác định cách phân bổ hàng mua, ưu đãi, tồn quà và điều kiện chốt đơn.

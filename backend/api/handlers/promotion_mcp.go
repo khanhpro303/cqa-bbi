@@ -14,11 +14,12 @@ import (
 	"github.com/vietbui/chat-quality-agent/promotions"
 )
 
-const promotionAdviceGuide = `Khi khách hỏi chương trình khuyến mãi, mua mấy món được tặng gì hoặc đặt hàng theo thể lệ tặng quà, hãy gọi lookup_b2b_promotions để tra cho mã đại lý đang hỏi. Có thể truyền tên dòng, mã SKU hoặc mã chương trình ở search. Chỉ truyền items khi biết đầy đủ SKU và số lượng khách muốn xét. Chỉ truyền subtotal_vnd khi biết giá trị đơn theo thể lệ. Chỉ dùng kết quả state=current của lượt này. Nêu điều kiện, quà và hạn áp dụng theo giờ Việt Nam. Khi chưa xác minh được thể lệ hoặc kết quả yêu cầu xác nhận, báo sẽ nhờ nhân viên kiểm tra. Không cam kết tồn quà, áp quà, cộng dồn ưu đãi hoặc ghi đơn từ kết quả tra cứu.`
+const promotionAdviceGuide = `Khi khách hỏi chương trình khuyến mãi, mua mấy món được tặng gì hoặc đặt hàng theo thể lệ tặng quà, hãy gọi lookup_b2b_promotions cho mã đại lý đang hỏi. Dùng source=web_dealer khi khách hỏi đặt hàng trên Web Dealer, source=mini_app khi hỏi Mini App, và bỏ trống source khi chưa rõ kênh. Nêu đúng kênh theo source của từng chương trình. Có thể tìm theo tên dòng, SKU hoặc mã chương trình. Chỉ truyền items khi biết đầy đủ SKU và số lượng. Chỉ truyền subtotal_vnd khi biết giá trị đơn theo thể lệ, với hóa đơn Web Dealer là tổng theo giá bán lẻ, bỏ hàng quà 0đ. Chỉ dùng chương trình từ nguồn state=current. Với chương trình theo hóa đơn Web Dealer, dùng một bậc cao nhất đạt ngưỡng. Nếu nguồn khách hỏi chưa xác minh được, hoặc thể lệ yêu cầu xác nhận, báo sẽ nhờ nhân viên kiểm tra. Nêu điều kiện, ưu đãi và hạn theo giờ Việt Nam. Việc phân bổ hàng mua, chọn ưu đãi, tồn quà và chốt đơn cần kiểm tra tại kênh đặt hàng. Không cộng dồn các chương trình từ kết quả tra cứu.`
 
 func promotionMCPTool() erpMCPTool {
 	tool := newERPMCPTool(agents.ToolB2BPromotions, promotionAdviceGuide, "products", nil, "search", "customer_code")
 	properties := tool.InputSchema["properties"].(map[string]any)
+	properties["source"] = gin.H{"type": "string", "enum": []string{promotions.SourceMiniApp, promotions.SourceWebDealer}, "description": "Kênh đặt hàng khách muốn tra. Bỏ trống để tra các nguồn đã kết nối."}
 	properties["items"] = gin.H{"type": "array", "description": "Các dòng mua đã xác định đúng SKU và số lượng", "maxItems": 50,
 		"items": gin.H{"type": "object", "additionalProperties": false, "required": []string{"sku", "quantity"},
 			"properties": gin.H{"sku": gin.H{"type": "string"}, "quantity": gin.H{"type": "integer", "minimum": 1}}}}
@@ -78,12 +79,14 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 	}
 	var args struct {
 		Search       string            `json:"search"`
+		Source       string            `json:"source"`
 		CustomerCode string            `json:"customer_code"`
 		Items        []promotions.Item `json:"items"`
 		SubtotalVND  *int64            `json:"subtotal_vnd"`
 	}
 	data, _ := json.Marshal(raw)
-	if json.Unmarshal(data, &args) != nil || len(args.Search) > 300 || len(args.CustomerCode) > 100 || len(args.Items) > 50 || (args.SubtotalVND != nil && *args.SubtotalVND < 0) {
+	if json.Unmarshal(data, &args) != nil || len(args.Search) > 300 || len(args.CustomerCode) > 100 || len(args.Items) > 50 ||
+		(args.SubtotalVND != nil && *args.SubtotalVND < 0) || (args.Source != "" && args.Source != promotions.SourceMiniApp && args.Source != promotions.SourceWebDealer) {
 		return result(gin.H{"error": "invalid_arguments", "message": "Tham số tra khuyến mãi không hợp lệ."}, true)
 	}
 	for _, item := range args.Items {
@@ -96,29 +99,42 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 		return result(gin.H{"state": "customer_code_required", "message": err.Error()}, true)
 	}
 	unavailable := gin.H{"state": "unavailable", "message": "Em nhờ nhân viên kiểm tra chương trình này cho mình."}
-	if promotionService == nil || !promotionService.ConfiguredFor(permissions.TenantID) || !isERPActive(permissions.TenantID, permissions.AgentType) {
+	if !hasPromotionSource(permissions.TenantID) || !isERPActive(permissions.TenantID, permissions.AgentType) {
 		return result(unavailable, false)
 	}
-	catalog, err := promotionService.Lookup(ctx, permissions.TenantID, promotions.LookupRequest{
+	request := promotions.LookupRequest{
 		CustomerCode: code, Search: strings.TrimSpace(args.Search), Items: args.Items, SubtotalVND: args.SubtotalVND,
-	})
-	if err != nil || catalog.State != "current" {
+	}
+	programs, states := lookupPromotionSources(ctx, permissions.TenantID, args.Source, request)
+	if len(states) == 0 {
 		return result(unavailable, false)
 	}
-	catalog.Programs, err = scopePromotionProducts(ctx, permissions, catalog.Programs)
+	current, partial := false, false
+	for _, state := range states {
+		current = current || state == promotions.StateCurrent
+		partial = partial || state != promotions.StateCurrent
+	}
+	if !current {
+		unavailable["source_states"] = states
+		return result(unavailable, false)
+	}
+	programs, err = scopePromotionProducts(ctx, permissions, programs)
 	if err != nil {
 		return result(unavailable, false)
 	}
-	for i := range catalog.Programs {
-		catalog.Programs[i].Audience = nil
+	for i := range programs {
+		programs[i].Audience = nil
 	}
-	body := gin.H{"state": "current", "programs": catalog.Programs, "customer_code": code,
+	body := gin.H{"state": "current", "programs": programs, "customer_code": code, "source_states": states,
 		"message": "Điều kiện và quà cần được xác nhận khi chốt đơn."}
-	if len(catalog.Programs) == 0 {
+	if len(programs) == 0 {
 		body["message"] = "Hiện chưa có chương trình phù hợp với mã đại lý và mặt hàng này."
 	}
-	if len(catalog.Programs) > 10 {
-		body["programs"] = catalog.Programs[:10]
+	if partial {
+		body["message"] = "Kết quả chỉ gồm nguồn đã kiểm tra. Nhờ nhân viên xác nhận khuyến mãi của nguồn chưa cập nhật."
+	}
+	if len(programs) > 10 {
+		body["programs"] = programs[:10]
 		body["has_more"] = true
 	}
 	payload, _ := json.Marshal(body)
@@ -127,6 +143,45 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 	}
 	recordInternbotERPRead(ctx, permissions, agents.ToolB2BPromotions, raw, false)
 	return erpMCPResult(payload, false)
+}
+
+func lookupPromotionSources(ctx context.Context, tenantID, requested string, request promotions.LookupRequest) ([]promotions.Program, map[string]string) {
+	states := map[string]string{}
+	var catalogs [][]promotions.Program
+	for _, jobType := range []string{PromotionJobType, WebDealerPromotionJobType} {
+		source := promotionSourceForJob(jobType)
+		if requested != "" && source.source != requested {
+			continue
+		}
+		if !source.service.ConfiguredFor(tenantID) {
+			if requested == source.source {
+				states[source.source] = promotions.StateUnconfigured
+			}
+			continue
+		}
+		catalog, err := source.service.Lookup(ctx, tenantID, request)
+		if err != nil {
+			states[source.source] = promotions.StateUnavailable
+			continue
+		}
+		states[source.source] = catalog.State
+		if catalog.State == promotions.StateCurrent && len(catalog.Programs) > 0 {
+			catalogs = append(catalogs, catalog.Programs)
+		}
+	}
+	programs := []promotions.Program{}
+	// Interleave sources so both can appear when the tool caps a broad search.
+	for i := 0; len(catalogs) != 0; i++ {
+		remaining := catalogs[:0]
+		for _, catalog := range catalogs {
+			programs = append(programs, catalog[i])
+			if i+1 < len(catalog) {
+				remaining = append(remaining, catalog)
+			}
+		}
+		catalogs = remaining
+	}
+	return programs, states
 }
 
 // A rule is safe to show only if every SKU that it reveals is visible to this
@@ -169,7 +224,7 @@ func scopePromotionProducts(ctx context.Context, permissions *engine.GroupPermis
 	}
 	out := make([]promotions.Program, 0, len(programs))
 	for i, program := range programs {
-		allowed := len(byProgram[i]) > 0
+		allowed := len(byProgram[i]) > 0 || (program.Source == promotions.SourceWebDealer && program.Scope == "invoice" && program.PromotionType == "invoice_discount")
 		for sku := range byProgram[i] {
 			if !visible[sku] {
 				allowed = false

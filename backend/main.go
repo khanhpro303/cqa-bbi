@@ -98,12 +98,32 @@ func main() {
 		cdpPromotions = promotions.NewCDPSource(os.Getenv("CDP_PROMOTIONS_READONLY_URL"))
 	}
 	handlers.SetPromotionService(promotions.New(db.DB, cdpPromotions).ForTenant(promotionTenant))
+	var webDealerSource promotions.Source
+	webDealerTenant := strings.TrimSpace(os.Getenv("WP_DEALER_PROMOTIONS_TENANT_ID"))
+	if webDealerTenant != "" {
+		prefix := strings.TrimSpace(os.Getenv("WP_DEALER_TABLE_PREFIX"))
+		if prefix == "" {
+			prefix = "dealers_"
+		}
+		var configErr error
+		webDealerSource, configErr = promotions.NewWebDealerSource(os.Getenv("WP_DEALER_DB_DSN"), prefix)
+		if configErr != nil {
+			log.Print("[promotions] invalid Web Dealer connection configuration")
+		}
+	}
+	handlers.SetWebDealerPromotionService(promotions.NewWebDealer(db.DB, webDealerSource, webDealerTenant))
 	engine.RegisterJobRunner(handlers.PromotionJobType, handlers.RunPromotionJob)
+	engine.RegisterJobRunner(handlers.WebDealerPromotionJobType, handlers.RunPromotionJob)
 	promotionJobCtx, cancelPromotionJob := context.WithTimeout(context.Background(), 5*time.Second)
 	if err := handlers.EnsureCRMPromotionJob(promotionJobCtx, promotionTenant); err != nil {
 		log.Printf("[promotions] could not initialize the discovery schedule: %v", err)
 	}
 	cancelPromotionJob()
+	webDealerJobCtx, cancelWebDealerJob := context.WithTimeout(context.Background(), 5*time.Second)
+	if err := handlers.EnsureCRMWebDealerPromotionJob(webDealerJobCtx, webDealerTenant); err != nil {
+		log.Printf("[promotions] could not initialize the Web Dealer schedule: %v", err)
+	}
+	cancelWebDealerJob()
 
 	// Start scheduler
 	engine.RegisterCampaignOfferSources(recommend.MatchSalesOffer, handlers.LoadCampaignOfferDocumentText)

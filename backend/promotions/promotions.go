@@ -20,6 +20,10 @@ const (
 	StateCurrent      = "current"
 	StateStale        = "stale"
 	StateUnavailable  = "unavailable"
+	StateNotReady     = "not_ready"
+
+	SourceMiniApp   = "mini_app"
+	SourceWebDealer = "web_dealer"
 
 	snapshotMaxAge = 25 * time.Minute
 	maxApprovals   = 100
@@ -34,6 +38,7 @@ var (
 	ErrApprovalsChanged         = errors.New("phạm vi khuyến mãi đã thay đổi trong lúc đồng bộ")
 	ErrProgramNotDiscovered     = errors.New("chương trình chưa có thể lệ đầy đủ trong lần đồng bộ gần nhất")
 	ErrApprovalRevisionConflict = errors.New("cấu hình duyệt đã thay đổi, vui lòng tải lại")
+	ErrWebDealerNotReady        = errors.New("Web Dealer chưa có dữ liệu thể lệ CTKM theo schema được hỗ trợ")
 	errSnapshotCapacity         = errors.New("promotion snapshot exceeds capacity")
 )
 
@@ -51,51 +56,68 @@ type Item struct {
 }
 
 type LookupRequest struct {
-	CustomerCode   string
-	Search         string
-	Items          []Item
-	SubtotalVND    *int64
-	IncludeStale   bool
-	IncludePending bool // CRM managers only
+	CustomerCode    string
+	Search          string
+	Items           []Item
+	SubtotalVND     *int64
+	IncludeStale    bool
+	IncludePending  bool // CRM managers only
+	IncludeUpcoming bool // CRM only
 }
 
 type Catalog struct {
 	State            string     `json:"state"`
+	Source           string     `json:"source"`
 	LastSuccessAt    *time.Time `json:"last_success_at"`
 	LastAttemptAt    *time.Time `json:"last_attempt_at"`
 	Programs         []Program  `json:"programs"`
 	PendingPrograms  []Program  `json:"pending_programs,omitempty"`
 	DiscoveryLimited bool       `json:"discovery_limited,omitempty"`
+	IncompleteCount  int        `json:"incomplete_count,omitempty"`
 }
 
 type Program struct {
-	ProgramCode   string            `json:"program_code"`
-	ProgramName   string            `json:"program_name"`
-	StartsAt      time.Time         `json:"starts_at"`
-	EndsAt        time.Time         `json:"ends_at"`
-	PromotionType string            `json:"promotion_type"`
-	SourceStatus  string            `json:"source_status,omitempty"`
-	Conditions    []Condition       `json:"conditions"`
-	Audience      *Approval         `json:"audience,omitempty"`
-	SKUNames      map[string]string `json:"sku_names,omitempty"`
+	ProgramCode              string            `json:"program_code"`
+	ProgramName              string            `json:"program_name"`
+	StartsAt                 time.Time         `json:"starts_at,omitzero"`
+	EndsAt                   time.Time         `json:"ends_at,omitzero"`
+	PromotionType            string            `json:"promotion_type"`
+	SourceStatus             string            `json:"source_status,omitempty"`
+	Conditions               []Condition       `json:"conditions"`
+	Audience                 *Approval         `json:"audience,omitempty"`
+	SKUNames                 map[string]string `json:"sku_names,omitempty"`
+	Source                   string            `json:"source,omitempty"`
+	SourceID                 string            `json:"source_id,omitempty"`
+	Scope                    string            `json:"scope,omitempty"`
+	UsageMode                string            `json:"usage_mode,omitempty"`
+	WarnIfUsed               bool              `json:"warn_if_used,omitempty"`
+	MultiplyGiftQuantity     bool              `json:"multiply_gift_quantity,omitempty"`
+	MultiplyDiscountQuantity bool              `json:"multiply_discount_quantity,omitempty"`
+	ExcludeOtherPromotions   bool              `json:"exclude_other_promotions,omitempty"`
+	AudienceUnmapped         bool              `json:"audience_unmapped,omitempty"`
 }
 
 type Condition struct {
-	ConditionCode        string   `json:"condition_code,omitempty"`
-	BuyQuantity          int      `json:"buy_quantity"`
-	BuySKUs              []string `json:"buy_skus"`
-	BuyQuantityPooled    bool     `json:"buy_quantity_pooled,omitempty"`
-	GiftQuantity         int      `json:"gift_quantity"`
-	GiftSKUs             []string `json:"gift_skus"`
-	MinInvoiceAmount     float64  `json:"min_invoice_amount"`
-	DiscountType         string   `json:"discount_type,omitempty"`
-	DiscountValue        float64  `json:"discount_value,omitempty"`
-	DiscountQuantity     int      `json:"discount_quantity,omitempty"`
-	DiscountSKUs         []string `json:"discount_skus,omitempty"`
-	RequiresConfirmation bool     `json:"requires_confirmation,omitempty"`
-	Eligible             *bool    `json:"eligible,omitempty"`
-	MissingQuantity      *int     `json:"missing_quantity,omitempty"`
-	EarnedGiftQuantity   *int     `json:"earned_gift_quantity,omitempty"`
+	ConditionCode        string             `json:"condition_code,omitempty"`
+	BuyQuantity          int                `json:"buy_quantity"`
+	BuySKUs              []string           `json:"buy_skus"`
+	BuyQuantityPooled    bool               `json:"buy_quantity_pooled,omitempty"`
+	GiftQuantity         int                `json:"gift_quantity"`
+	GiftSKUs             []string           `json:"gift_skus"`
+	MinInvoiceAmount     float64            `json:"min_invoice_amount"`
+	DiscountType         string             `json:"discount_type,omitempty"`
+	DiscountValue        float64            `json:"discount_value,omitempty"`
+	DiscountQuantity     int                `json:"discount_quantity,omitempty"`
+	DiscountSKUs         []string           `json:"discount_skus,omitempty"`
+	RequiresConfirmation bool               `json:"requires_confirmation,omitempty"`
+	Eligible             *bool              `json:"eligible,omitempty"`
+	MissingQuantity      *int               `json:"missing_quantity,omitempty"`
+	EarnedGiftQuantity   *int               `json:"earned_gift_quantity,omitempty"`
+	Kind                 string             `json:"kind,omitempty"`
+	BuySlots             [][]string         `json:"buy_slots,omitempty"`
+	DiscountPercentBySKU map[string]float64 `json:"discount_percent_by_sku,omitempty"`
+	GiftStockState       string             `json:"gift_stock_state,omitempty"`
+	ThresholdMet         *bool              `json:"threshold_met,omitempty"`
 }
 
 type Source interface {
@@ -109,6 +131,7 @@ type Service struct {
 	now          func() time.Time
 	tenantID     string
 	tenantScoped bool
+	webDealer    bool
 }
 
 func New(gdb *gorm.DB, source Source) *Service {
@@ -324,6 +347,9 @@ func programMatches(program Program, search string) bool {
 		return true
 	}
 	for _, condition := range program.Conditions {
+		if program.Source == SourceWebDealer && strings.Contains(searchText(condition.ConditionCode), search) {
+			return true
+		}
 		for _, codes := range [][]string{condition.BuySKUs, condition.GiftSKUs, condition.DiscountSKUs} {
 			for _, code := range codes {
 				if strings.Contains(searchText(code), search) || strings.Contains(searchText(program.SKUNames[code]), search) {
