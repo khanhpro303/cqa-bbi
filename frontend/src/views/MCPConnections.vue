@@ -1,51 +1,71 @@
 <template>
   <div>
     <div class="d-flex align-center justify-space-between mb-6">
-      <h1 class="text-h5 font-weight-bold">{{ $t('mcp_connections') }}</h1>
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="createDialog = true">
+      <h1 class="text-h5 font-weight-bold">{{ canManageBotTools ? 'MCP' : $t('mcp_connections') }}</h1>
+      <v-btn v-if="!showBotTools" color="primary" prepend-icon="mdi-plus" @click="createDialog = true">
         {{ $t('create_connection') }}
       </v-btn>
     </div>
 
-    <v-card v-if="clients.length">
-      <v-table density="compact">
-        <thead>
-          <tr>
-            <th>{{ $t('name') }}</th>
-            <th>{{ $t('client_id') }}</th>
-            <th>{{ $t('mcp_redirect_uris') }}</th>
-            <th>{{ $t('scopes') }}</th>
-            <th>{{ $t('mcp_created_at') }}</th>
-            <th>{{ $t('actions') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="client in clients" :key="client.id">
-            <td class="font-weight-medium">{{ client.name }}</td>
-            <td class="text-body-2 font-mono">{{ client.client_id }}</td>
-            <td>
-              <template v-if="parseJSON(client.redirect_uris).length">
-                <v-chip v-for="uri in parseJSON(client.redirect_uris)" :key="uri" size="x-small" variant="tonal" class="mr-1 mb-1">{{ uri }}</v-chip>
-              </template>
-              <span v-else class="text-grey text-caption">{{ $t('mcp_not_configured') }}</span>
-            </td>
-            <td>
-              <v-chip v-for="scope in parseJSON(client.scopes)" :key="scope" size="x-small" variant="tonal" color="primary" class="mr-1">{{ scope }}</v-chip>
-            </td>
-            <td class="text-caption">{{ new Date(client.created_at).toLocaleString('vi-VN') }}</td>
-            <td>
-              <v-btn size="small" variant="text" color="error" @click="revokeClient(client.id)">
-                {{ $t('revoke') }}
-              </v-btn>
-            </td>
-          </tr>
-        </tbody>
-      </v-table>
-    </v-card>
-    <div v-else class="text-center pa-8">
-      <v-icon size="48" color="grey-lighten-1" class="mb-3">mdi-connection</v-icon>
-      <div class="text-grey-darken-1 mb-2">{{ $t('mcp_empty_desc') }}</div>
-      <v-btn color="primary" prepend-icon="mdi-plus" @click="createDialog = true">{{ $t('create_connection') }}</v-btn>
+    <v-tabs v-if="canManageBotTools" v-model="tab" color="primary" class="mb-4" show-arrows>
+      <v-tab id="mcp-connections-tab" value="connections" aria-controls="mcp-connections-panel">
+        <v-icon start size="small">mdi-connection</v-icon>{{ $t('mcp_connections') }}
+      </v-tab>
+      <v-tab id="mcp-bot-tools-tab" value="bot-tools" aria-controls="mcp-bot-tools-panel" data-testid="mcp-bot-tools-tab">
+        <v-icon start size="small">mdi-robot-outline</v-icon>{{ $t('mcp_bot_tools_tab') }}
+      </v-tab>
+    </v-tabs>
+
+    <div
+      :hidden="showBotTools"
+      id="mcp-connections-panel"
+      :role="canManageBotTools ? 'tabpanel' : undefined"
+      :aria-labelledby="canManageBotTools ? 'mcp-connections-tab' : undefined"
+    >
+      <v-card v-if="clients.length">
+        <v-table density="compact">
+          <thead>
+            <tr>
+              <th>{{ $t('name') }}</th>
+              <th>{{ $t('client_id') }}</th>
+              <th>{{ $t('mcp_redirect_uris') }}</th>
+              <th>{{ $t('scopes') }}</th>
+              <th>{{ $t('mcp_created_at') }}</th>
+              <th>{{ $t('actions') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="client in clients" :key="client.id">
+              <td class="font-weight-medium">{{ client.name }}</td>
+              <td class="text-body-2 font-mono">{{ client.client_id }}</td>
+              <td>
+                <template v-if="parseJSON(client.redirect_uris).length">
+                  <v-chip v-for="uri in parseJSON(client.redirect_uris)" :key="uri" size="x-small" variant="tonal" class="mr-1 mb-1">{{ uri }}</v-chip>
+                </template>
+                <span v-else class="text-grey text-caption">{{ $t('mcp_not_configured') }}</span>
+              </td>
+              <td>
+                <v-chip v-for="scope in parseJSON(client.scopes)" :key="scope" size="x-small" variant="tonal" color="primary" class="mr-1">{{ scope }}</v-chip>
+              </td>
+              <td class="text-caption">{{ new Date(client.created_at).toLocaleString('vi-VN') }}</td>
+              <td>
+                <v-btn size="small" variant="text" color="error" @click="revokeClient(client.id)">
+                  {{ $t('revoke') }}
+                </v-btn>
+              </td>
+            </tr>
+          </tbody>
+        </v-table>
+      </v-card>
+      <div v-else class="text-center pa-8">
+        <v-icon size="48" color="grey-lighten-1" class="mb-3">mdi-connection</v-icon>
+        <div class="text-grey-darken-1 mb-2">{{ $t('mcp_empty_desc') }}</div>
+        <v-btn color="primary" prepend-icon="mdi-plus" @click="createDialog = true">{{ $t('create_connection') }}</v-btn>
+      </div>
+    </div>
+
+    <div v-if="canManageBotTools" :hidden="!showBotTools" id="mcp-bot-tools-panel" role="tabpanel" aria-labelledby="mcp-bot-tools-tab">
+      <MCPBotTools :key="tenantId" :tenant-id="tenantId" />
     </div>
 
     <!-- Create Dialog -->
@@ -106,11 +126,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import api from '../api'
 import { useI18n } from 'vue-i18n'
+import MCPBotTools from '../components/mcp/MCPBotTools.vue'
+import { useAuthStore } from '../stores/auth'
 
 const { t } = useI18n()
+const route = useRoute()
+const auth = useAuthStore()
+const tenantId = computed(() => route.params.tenantId as string)
+const canManageBotTools = computed(() => auth.tenantPerms.role === 'owner' || auth.tenantPerms.role === 'admin')
+const tab = ref('connections')
+const showBotTools = computed(() => canManageBotTools.value && tab.value === 'bot-tools')
 const clients = ref<any[]>([])
 const createDialog = ref(false)
 const newName = ref('')

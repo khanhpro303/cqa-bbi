@@ -132,16 +132,11 @@ func GetCRMPromotionConfig(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "promotions_unavailable"})
 		return
 	}
-	botAccess, err := loadPromotionBotAccess(ctx, tenantID)
-	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "promotion_bot_access_unavailable"})
-		return
-	}
 	if approvals == nil {
 		approvals = []promotions.Approval{}
 	}
 	c.JSON(http.StatusOK, gin.H{"configured": promotionService.ConfiguredFor(tenantID), "approvals": approvals,
-		"approval_revision": revision, "job": job, "bot_access": botAccess})
+		"approval_revision": revision, "job": job})
 }
 
 func SaveCRMPromotionConfig(c *gin.Context) {

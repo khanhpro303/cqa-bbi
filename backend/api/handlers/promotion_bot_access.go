@@ -64,10 +64,40 @@ func promotionToolAllowedForBot(ctx context.Context, permissions *engine.GroupPe
 	return err == nil && access[mode]
 }
 
-func SaveCRMPromotionBotAccess(c *gin.Context) {
-	mode := c.Param("mode")
+type mcpBotTool struct {
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+}
+
+type mcpBotToolPolicy struct {
+	Mode  string       `json:"mode"`
+	Tools []mcpBotTool `json:"tools"`
+}
+
+func GetMCPBotTools(c *gin.Context) {
+	access, err := loadPromotionBotAccess(c.Request.Context(), middleware.GetTenantID(c))
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "mcp_bot_tools_unavailable"})
+		return
+	}
+	bots := make([]mcpBotToolPolicy, 0, len(promotionBotModes))
+	for _, mode := range promotionBotModes {
+		bots = append(bots, mcpBotToolPolicy{
+			Mode:  mode,
+			Tools: []mcpBotTool{{Name: agents.ToolB2BPromotions, Enabled: access[mode]}},
+		})
+	}
+	c.JSON(http.StatusOK, gin.H{"bots": bots})
+}
+
+func SaveMCPBotTool(c *gin.Context) {
+	tool, mode := c.Param("tool"), c.Param("mode")
+	if tool != agents.ToolB2BPromotions {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_mcp_bot_tool"})
+		return
+	}
 	if !slices.Contains(promotionBotModes, mode) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_promotion_bot_mode"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_mcp_bot_mode"})
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
@@ -89,10 +119,10 @@ func SaveCRMPromotionBotAccess(c *gin.Context) {
 		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
 		DoUpdates: clause.AssignmentColumns([]string{"value_plain", "updated_at"}),
 	}).Create(&setting).Error; err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "promotion_bot_access_unavailable"})
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "mcp_bot_tools_unavailable"})
 		return
 	}
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm.promotions.bot_access",
 		"setting", mode, "Tra khuyến mãi B2B qua "+mode+": "+value, "", c.ClientIP())
-	c.JSON(http.StatusOK, gin.H{"mode": mode, "enabled": *req.Enabled})
+	c.JSON(http.StatusOK, mcpBotTool{Name: tool, Enabled: *req.Enabled})
 }

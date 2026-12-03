@@ -477,6 +477,14 @@ export default {
 
   // MCP
   mcp_connections: 'MCP Connections',
+  mcp_bot_tools_tab: 'Tools by bot',
+  mcp_bot_tools_select_bot: 'Select bot',
+  mcp_bot_tools_hint: 'Changes save immediately for the selected bot in this workspace.',
+  mcp_bot_tools_load_failed: 'Could not load MCP tool settings.',
+  mcp_bot_tools_save_failed: 'Could not save the change. Try again.',
+  mcp_bot_name_zalo_oa: 'Zalo OA',
+  mcp_bot_name_personal_zalo: 'Personal Zalo Chatbot',
+  mcp_bot_name_internbot: 'Internbot',
   create_connection: 'Create Connection',
   mcp_empty_desc: 'MCP connections allow Claude Web/Desktop to query data via the MCP protocol.',
   client_id: 'Client ID',
@@ -1802,10 +1810,4 @@ export default {
   evidence_chat_title: 'Conversation excerpt',
   rec_add_job: 'Add product suggestions task',
   rec_job_create_error: 'Unable to add product suggestions task.',
-  promo_bot_access_title: 'Bots allowed to look up promotions',
-  promo_bot_access_description: 'Each switch saves immediately. Personal Zalo and Internbot remain independent when they share one Zalo account.',
-  promo_bot_access_zalo_oa: 'Zalo OA',
-  promo_bot_access_personal_zalo: 'Personal Zalo',
-  promo_bot_access_internbot: 'Internbot',
-  promo_bot_access_save_failed: 'Could not update promotion access. The previous setting was restored.',
 }

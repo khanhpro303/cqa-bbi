@@ -476,6 +476,14 @@ export default {
 
   // MCP
   mcp_connections: 'Kết nối MCP',
+  mcp_bot_tools_tab: 'Công cụ theo bot',
+  mcp_bot_tools_select_bot: 'Chọn bot',
+  mcp_bot_tools_hint: 'Thay đổi được lưu ngay cho bot đã chọn trong workspace này.',
+  mcp_bot_tools_load_failed: 'Không thể tải cấu hình công cụ MCP.',
+  mcp_bot_tools_save_failed: 'Chưa lưu được thay đổi. Hãy thử lại.',
+  mcp_bot_name_zalo_oa: 'Zalo OA',
+  mcp_bot_name_personal_zalo: 'Chatbot Zalo cá nhân',
+  mcp_bot_name_internbot: 'Internbot',
   create_connection: 'Tạo kết nối mới',
   mcp_empty_desc: 'Kết nối MCP cho phép Claude Web/Desktop truy vấn dữ liệu qua giao thức MCP.',
   client_id: 'Client ID',
@@ -1802,10 +1810,4 @@ export default {
   evidence_chat_title: 'Trích đoạn hội thoại',
   rec_add_job: 'Thêm tác vụ gợi ý sản phẩm',
   rec_job_create_error: 'Không thể thêm tác vụ gợi ý sản phẩm.',
-  promo_bot_access_title: 'Bot được tra khuyến mãi',
-  promo_bot_access_description: 'Mỗi công tắc được lưu ngay. Zalo cá nhân và Internbot vẫn được kiểm soát độc lập khi dùng chung một tài khoản Zalo.',
-  promo_bot_access_zalo_oa: 'Zalo OA',
-  promo_bot_access_personal_zalo: 'Zalo cá nhân',
-  promo_bot_access_internbot: 'Internbot',
-  promo_bot_access_save_failed: 'Chưa cập nhật được quyền tra khuyến mãi. Trạng thái trước đó đã được giữ lại.',
 }

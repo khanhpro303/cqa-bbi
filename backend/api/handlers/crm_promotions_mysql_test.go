@@ -37,7 +37,7 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 		t.Fatal("connect to test MySQL")
 	}
 	if err := database.AutoMigrate(&models.Tenant{}, &models.Job{}, &models.JobRun{}, &models.AppSetting{},
-		&models.ActivityLog{}, &models.PromotionSync{}, &models.CachedProduct{}); err != nil {
+		&models.ActivityLog{}, &models.PromotionSync{}, &models.CachedProduct{}, &models.ERPEndpoint{}); err != nil {
 		t.Fatal(err)
 	}
 	previousDB, previousService := db.DB, promotionService
@@ -82,16 +82,19 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 	}
 
 	router := gin.New()
-	crm := router.Group("/tenants/:tenantId/crm/promotions", func(c *gin.Context) {
+	tenant := router.Group("/tenants/:tenantId", func(c *gin.Context) {
 		c.Set("tenant_id", c.Param("tenantId"))
 		c.Set("tenant_role", c.GetHeader("X-Fixture-Role"))
-		c.Set("tenant_permissions", `{"crm":"rw","jobs":"rw"}`)
+		c.Set("tenant_permissions", `{"crm":"rw","jobs":"rw","settings":"r"}`)
 	})
+	crm := tenant.Group("/crm/promotions")
 	crm.GET("", middleware.RequirePermission("crm", "r"), ListCRMPromotions)
 	crm.GET("/config", middleware.RequireRole("owner", "admin"), GetCRMPromotionConfig)
 	crm.PUT("/config", middleware.RequireRole("owner", "admin"), SaveCRMPromotionConfig)
-	crm.PUT("/bot-access/:mode", middleware.RequireRole("owner", "admin"), SaveCRMPromotionBotAccess)
 	crm.POST("/sync", middleware.RequireRole("owner", "admin"), RefreshCRMPromotions)
+	tenant.GET("/settings", middleware.RequirePermission("settings", "r"), GetSettings)
+	tenant.GET("/mcp/bot-tools", middleware.RequireRole("owner", "admin"), GetMCPBotTools)
+	tenant.PUT("/mcp/bot-tools/:mode/:tool", middleware.RequireRole("owner", "admin"), SaveMCPBotTool)
 	router.POST("/mcp/erp/:tenantId", ERPMCP)
 	request := func(method, path, body, role, token string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -195,19 +198,26 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	botToolsPath := "/tenants/" + tenantID + "/mcp/bot-tools"
+	if res := request(http.MethodGet, botToolsPath, "", "member", ""); res.Code != http.StatusForbidden {
+		t.Fatalf("member can read tool access: %d", res.Code)
+	}
+	if res := request(http.MethodPut, botToolsPath+"/internbot/search_products", `{"enabled":false}`, "admin", ""); res.Code != http.StatusBadRequest {
+		t.Fatalf("unmanaged tool accepted: %d", res.Code)
+	}
 	disable := `{"enabled":false}`
 	enable := `{"enabled":true}`
-	if res := request(http.MethodPut, base+"/bot-access/internbot", disable, "member", ""); res.Code != http.StatusForbidden {
+	if res := request(http.MethodPut, botToolsPath+"/internbot/lookup_b2b_promotions", disable, "member", ""); res.Code != http.StatusForbidden {
 		t.Fatalf("member can change tool access: %d", res.Code)
 	}
-	if res := request(http.MethodPut, base+"/bot-access/unknown", disable, "admin", ""); res.Code != http.StatusBadRequest {
+	if res := request(http.MethodPut, botToolsPath+"/unknown/lookup_b2b_promotions", disable, "admin", ""); res.Code != http.StatusBadRequest {
 		t.Fatalf("invalid bot mode accepted: %d", res.Code)
 	}
-	if res := request(http.MethodPut, base+"/bot-access/internbot", `{}`, "admin", ""); res.Code != http.StatusBadRequest {
+	if res := request(http.MethodPut, botToolsPath+"/internbot/lookup_b2b_promotions", `{}`, "admin", ""); res.Code != http.StatusBadRequest {
 		t.Fatalf("missing enabled accepted: %d", res.Code)
 	}
 	for _, disabledMode := range promotionBotModes {
-		if res := request(http.MethodPut, base+"/bot-access/"+disabledMode, disable, "admin", ""); res.Code != http.StatusOK {
+		if res := request(http.MethodPut, botToolsPath+"/"+disabledMode+"/lookup_b2b_promotions", disable, "admin", ""); res.Code != http.StatusOK {
 			t.Fatalf("disable %s: %d %s", disabledMode, res.Code, res.Body)
 		}
 		for mode, token := range botTokens {
@@ -222,7 +232,7 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 				t.Fatalf("disabled=%s signed mode=%s wrong call result: %s", disabledMode, mode, response)
 			}
 		}
-		if res := request(http.MethodGet, base+"/config", "", "owner", ""); !strings.Contains(res.Body.String(), `"`+disabledMode+`":false`) {
+		if res := request(http.MethodGet, botToolsPath, "", "owner", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"mode":"`+disabledMode+`","tools":[{"name":"lookup_b2b_promotions","enabled":false}]`) {
 			t.Fatalf("saved switch not reflected in config: %s", res.Body)
 		}
 		// Langflow can still discover the server tool before it receives a
@@ -230,9 +240,13 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 		if res := request(http.MethodPost, toolPath, listTools, "", ""); !strings.Contains(res.Body.String(), "lookup_b2b_promotions") {
 			t.Fatalf("tool discovery unexpectedly bound to a bot mode: %s", res.Body)
 		}
-		if res := request(http.MethodPut, base+"/bot-access/"+disabledMode, enable, "owner", ""); res.Code != http.StatusOK {
+		if res := request(http.MethodPut, botToolsPath+"/"+disabledMode+"/lookup_b2b_promotions", enable, "owner", ""); res.Code != http.StatusOK {
 			t.Fatalf("enable %s: %d %s", disabledMode, res.Code, res.Body)
 		}
+	}
+
+	if res := request(http.MethodGet, "/tenants/"+tenantID+"/settings", "", "member", ""); res.Code != http.StatusOK || strings.Contains(res.Body.String(), promotionBotKeyPrefix) {
+		t.Fatalf("workspace settings expose bot tool policy or are unavailable: HTTP %d", res.Code)
 	}
 
 	var job models.Job
