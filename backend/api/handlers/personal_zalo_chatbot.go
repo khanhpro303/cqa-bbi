@@ -82,6 +82,8 @@ type personalZaloRecentMessage struct {
 	Text        string    `json:"text" binding:"max=2000"`
 	SentAt      time.Time `json:"sent_at"`
 
+	CatalogImageAttachments []personalZaloPhoto `json:"catalog_image_attachments,omitempty" binding:"omitempty,max=4,dive"`
+
 	Mentions []engine.InternalWorkMention `json:"mentions,omitempty"`
 
 	ImageAttachments  []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`

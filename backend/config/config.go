@@ -87,6 +87,10 @@ type Config struct {
 	AstraDBKeyspace          string
 	AstraDBCollection        string
 	AstraDBProductCollection string
+	// The image trial runs only when all three settings are supplied.
+	AstraDBCatalogImageCollection string
+	CatalogImageEncoderURL        string
+	CatalogImageTrialTenantID     string
 
 	// AstraRawChatHistoryWrite keeps the legacy per-message write of every
 	// chat turn into AstraDBCollection from Go. The Langflow flow's own
@@ -179,6 +183,10 @@ func Load() (*Config, error) {
 		ChatbotSessionTimeoutMessage: getEnv("CHATBOT_SESSION_TIMEOUT_MESSAGE", "Nếu bạn không cần mình hỗ trợ gì thêm, mình xin phép dừng cuộc trò chuyện tại đây, nếu cần thì bạn biết kiếm mình sao rồi đó ;)"),
 		ChatbotHistoryRetentionDays:  getEnvInt("CHATBOT_HISTORY_RETENTION_DAYS", 30),
 		GroupPerSenderSessions:       strings.EqualFold(getEnv("CHATBOT_GROUP_PER_SENDER_SESSIONS", "false"), "true"),
+
+		AstraDBCatalogImageCollection: getEnv("ASTRA_DB_CATALOG_IMAGE_COLLECTION", ""),
+		CatalogImageEncoderURL:        getEnv("CATALOG_IMAGE_ENCODER_URL", ""),
+		CatalogImageTrialTenantID:     getEnv("CATALOG_IMAGE_TRIAL_TENANT_ID", ""),
 	}
 
 	if cfg.JWTSecret == "" {

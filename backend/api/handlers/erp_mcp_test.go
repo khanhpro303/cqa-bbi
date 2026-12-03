@@ -50,6 +50,9 @@ func setupWarehouseFixture(t *testing.T) (*pkg.CloudifyClient, *atomic.Int32) {
 	})
 
 	zeroStock := models.CachedProduct{MA: "ZERO-STOCK", MA_CHA: "SP457212_DK", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "Bulldog"}
+	variantInStock := models.CachedProduct{MA: "TAIDAT-RED-3XL", MA_CHA: "TAIDAT-LINE", TEN_DONG_BO_WEB: "Tài Đạt Adventure", THUOC_TINH_1: "Đỏ", THUOC_TINH_2: "3XL", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "LS2"}
+	variantOutOfStock := models.CachedProduct{MA: "TAIDAT-BLACK-XXXL", MA_CHA: "TAIDAT-LINE", TEN_DONG_BO_WEB: "Tài Đạt Adventure", THUOC_TINH_1: "Đen", THUOC_TINH_2: "XXXL", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "LS2"}
+	variantOtherSize := models.CachedProduct{MA: "TAIDAT-WHITE-XXL", MA_CHA: "TAIDAT-LINE", TEN_DONG_BO_WEB: "Tài Đạt Adventure", THUOC_TINH_1: "Trắng", THUOC_TINH_2: "XXL", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "LS2"}
 	products := []models.CachedProduct{
 		{MA: "SP457996", MA_CHA: "SP457204", TEN: "Bulldog DOGO", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "Bulldog"},
 		{MA: "SP458003", MA_CHA: "SP457204", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "Bulldog"},
@@ -68,6 +71,13 @@ func setupWarehouseFixture(t *testing.T) (*pkg.CloudifyClient, *atomic.Int32) {
 		case *[]models.CachedProduct:
 			sql, vars := q.Statement.SQL.String(), q.Statement.Vars
 			switch {
+			case strings.Contains(sql, "LOWER(TRIM(thuoc_tinh_2)) IN") && containsFixtureVar(vars, "TAIDAT-LINE"):
+				for _, alias := range []string{"3xl", "xxxl", "3x"} {
+					if !containsFixtureVar(vars, alias) {
+						t.Errorf("variant query did not expand size alias %q before stock lookup: %s %v", alias, sql, vars)
+					}
+				}
+				*result = []models.CachedProduct{variantInStock, variantOutOfStock}
 			case strings.Contains(sql, "ma_cha IN") && len(vars) == 3 && vars[0] == stockFixtureTenant && vars[1] == stockFixtureTenant && vars[2] == "Bulldog DOGO":
 				*result = products
 			case strings.Contains(sql, "ma_cha IN") && len(vars) == 3 && vars[0] == stockFixtureTenant && vars[1] == stockFixtureTenant && vars[2] == "Dòng thiếu dữ liệu":
@@ -78,6 +88,14 @@ func setupWarehouseFixture(t *testing.T) (*pkg.CloudifyClient, *atomic.Int32) {
 				*result = []models.CachedProduct{zeroStock}
 			case len(vars) == 2 && vars[0] == stockFixtureTenant && vars[1] == missingStock.MA:
 				*result = []models.CachedProduct{missingStock}
+			case len(vars) == 2 && vars[0] == stockFixtureTenant && vars[1] == variantInStock.MA:
+				*result = []models.CachedProduct{variantInStock}
+			case len(vars) == 2 && vars[0] == stockFixtureTenant && vars[1] == variantOutOfStock.MA:
+				*result = []models.CachedProduct{variantOutOfStock}
+			case containsFixtureVar(vars, "%"+variantInStock.MA+"%"):
+				*result = []models.CachedProduct{variantInStock}
+			case containsFixtureVar(vars, "%"+variantOutOfStock.MA+"%"):
+				*result = []models.CachedProduct{variantOutOfStock}
 			case strings.Contains(sql, "ma_cha IN") && len(vars) == 3 && vars[0] == stockFixtureTenant && vars[1] == "SP457204" && vars[2] == "SP457204_DK":
 				// Parent stock reads the parent and its "_DK" copy parent.
 				*result = products[:2]
@@ -118,10 +136,13 @@ func setupWarehouseFixture(t *testing.T) (*pkg.CloudifyClient, *atomic.Int32) {
 
 	var calls atomic.Int32
 	warehouseRows := map[string]string{
-		"SP457996":      `"SO_LUONG_TON":90,"SO_LUONG_TON_KHA_DUNG":"32"`,
-		"SP458003":      `"SO_LUONG_TON":9,"SO_LUONG_TON_KHA_DUNG":4`,
-		"SP457220_DK":   `"SO_LUONG_TON":3,"SO_LUONG_TON_KHA_DUNG":1`,
-		missingStock.MA: `"SO_LUONG_TON":15`,
+		"SP457996":           `"SO_LUONG_TON":90,"SO_LUONG_TON_KHA_DUNG":"32"`,
+		"SP458003":           `"SO_LUONG_TON":9,"SO_LUONG_TON_KHA_DUNG":4`,
+		"SP457220_DK":        `"SO_LUONG_TON":3,"SO_LUONG_TON_KHA_DUNG":1`,
+		missingStock.MA:      `"SO_LUONG_TON":15`,
+		variantInStock.MA:    `"SO_LUONG_TON":7,"SO_LUONG_TON_KHA_DUNG":7`,
+		variantOutOfStock.MA: `"SO_LUONG_TON":0,"SO_LUONG_TON_KHA_DUNG":0`,
+		variantOtherSize.MA:  `"SO_LUONG_TON":5,"SO_LUONG_TON_KHA_DUNG":5`,
 	}
 	previous := http.DefaultTransport
 	client := &pkg.CloudifyClient{BaseURL: "https://warehouse-mcp.test", Login: "fixture-user", Password: os.Getenv("DB_PASSWORD")}
@@ -158,6 +179,15 @@ func setupWarehouseFixture(t *testing.T) (*pkg.CloudifyClient, *atomic.Int32) {
 		client.InvalidateSession()
 	})
 	return client, &calls
+}
+
+func containsFixtureVar(vars []interface{}, want string) bool {
+	for _, value := range vars {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestERPMCPWarehouseAndPermission(t *testing.T) {
@@ -337,6 +367,81 @@ func TestERPMCPWarehousePublicHidesStockQuantity(t *testing.T) {
 				t.Errorf("warehouse requests = %d, want %d", got, tc.wantCalls)
 			}
 		})
+	}
+}
+
+func TestERPMCPProductVariantsFiltersSizeAliasesBeforePublicStockLookup(t *testing.T) {
+	_, calls := setupWarehouseFixture(t)
+	permission, err := engine.SignPermissionToken(engine.GroupPermissionContext{
+		TenantID: stockFixtureTenant, AgentType: "public", ZaloUserID: "fixture-zalo",
+		Groups: []engine.GroupPermission{{GroupID: "public-group", Resources: []engine.ResourcePermission{
+			{Resource: "products", IsEnabled: true, ScopeType: "own", ProductGroups: []string{"mũ"}, Brands: []string{"ls2"}},
+			{Resource: "inventory", IsEnabled: true, ScopeType: "own", ProductGroups: []string{"mũ"}, Brands: []string{"ls2"}},
+		}}},
+	}, stockFixtureSigningKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	router := gin.New()
+	router.POST("/mcp/erp/:tenantId", ERPMCP)
+	request := httptest.NewRequest(http.MethodPost, "/mcp/erp/"+stockFixtureTenant, strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_product_variants","arguments":{"parent_code":"TAIDAT-LINE","size":"size 3XL","include_stock":true}}}`,
+	))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Agent-Token", "fixture-public-token")
+	request.Header.Set("X-Permission-Token", permission)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	var response struct {
+		Result struct {
+			IsError bool `json:"isError"`
+			Content []struct{ Text string }
+		}
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil || recorder.Code != http.StatusOK || response.Result.IsError || len(response.Result.Content) != 1 {
+		t.Fatalf("unexpected variant MCP response: %d %s", recorder.Code, recorder.Body.String())
+	}
+	body := response.Result.Content[0].Text
+	var payload struct {
+		Data []struct {
+			MA          string `json:"ma"`
+			Size        string `json:"size"`
+			InStock     bool   `json:"in_stock"`
+			StockStatus string `json:"stock_status"`
+		} `json:"data"`
+		StockVisibility string `json:"stock_visibility"`
+	}
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatalf("decode variant result: %v: %s", err, body)
+	}
+	if len(payload.Data) != 2 || payload.StockVisibility != "status_only" {
+		t.Fatalf("unexpected status-only variant payload: %s", body)
+	}
+	bySKU := make(map[string]struct {
+		Size, Status string
+		InStock      bool
+	}, len(payload.Data))
+	for _, row := range payload.Data {
+		bySKU[row.MA] = struct {
+			Size, Status string
+			InStock      bool
+		}{row.Size, row.StockStatus, row.InStock}
+	}
+	if got := bySKU["TAIDAT-RED-3XL"]; got.Size != "3XL" || !got.InStock || got.Status != "còn hàng" {
+		t.Errorf("in-stock 3XL alias mismatch: %+v in %s", got, body)
+	}
+	if got := bySKU["TAIDAT-BLACK-XXXL"]; got.Size != "XXXL" || got.InStock || got.Status != "hết hàng" {
+		t.Errorf("out-of-stock XXXL alias mismatch: %+v in %s", got, body)
+	}
+	for _, leaked := range []string{`TAIDAT-WHITE-XXL`, `"ton_kho"`, `"TON_KHO"`, `:7`, `:5`} {
+		if strings.Contains(body, leaked) {
+			t.Errorf("variant response leaked excluded size or stock quantity %q: %s", leaked, body)
+		}
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("warehouse requests = %d, want 2 matching 3XL aliases only", got)
 	}
 }
 

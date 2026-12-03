@@ -682,3 +682,78 @@ test('buildChatbotRequest sends the thread so far, staff replies included', () =
   // A thread with nothing before the current message sends no context.
   assert.equal(JSON.parse(buildChatbotRequest(account, message(now), deployment, now)!.body).recent_messages, undefined);
 });
+
+test('catalog image trial projects only recent same-customer and account-sent images for the matching tenant', (t) => {
+  const previousTrialTenantID = process.env.CATALOG_IMAGE_TRIAL_TENANT_ID;
+  t.after(() => {
+    if (previousTrialTenantID === undefined) delete process.env.CATALOG_IMAGE_TRIAL_TENANT_ID;
+    else process.env.CATALOG_IMAGE_TRIAL_TENANT_ID = previousTrialTenantID;
+  });
+
+  const now = Date.parse('2026-11-26T06:00:00.000Z');
+  const at = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+  const imageRecord = (
+    id: string,
+    minutes: number,
+    senderType: 'customer' | 'agent',
+    senderUID: string,
+  ) => ({
+    externalId: id,
+    senderType,
+    senderName: senderType === 'agent' ? 'Tư vấn' : 'Khách hàng',
+    content: JSON.stringify({ description: id }),
+    contentType: 'image',
+    attachments: [{ type: 'image' as const, url: `https://photo.zdn.vn/${id}.jpg` }],
+    sentAt: at(minutes),
+    rawData: { sender_uid: senderUID },
+  });
+  const messages = {
+    sameCustomer: imageRecord('same-customer', 40, 'customer', '20002'),
+    staff: imageRecord('staff-photo', 120, 'agent', '10001'),
+    boundary: imageRecord('six-hours', 360, 'customer', '20002'),
+    tooOld: imageRecord('too-old', 361, 'customer', '20002'),
+    otherCustomer: imageRecord('other-customer', 30, 'customer', '90009'),
+  };
+  const withThread: GatewayAccountRecord = {
+    ...account,
+    threads: { 'user:20002': {
+      externalId: '20002',
+      threadType: 'user',
+      externalUserId: '20002',
+      customerName: 'Khách hàng',
+      lastMessageAt: at(0),
+      metadata: {},
+      messages,
+      messageOrder: Object.keys(messages),
+      pending: false,
+    } },
+  };
+  type ProjectedRecentMessage = {
+    message_id: string;
+    image_attachments?: Array<{ url: string }>;
+    catalog_image_attachments?: Array<{ url: string }>;
+  };
+  const recentByID = (): Map<string, ProjectedRecentMessage> => new Map(
+    JSON.parse(buildChatbotRequest(withThread, message(now), deployment, now)!.body)
+      .recent_messages.map((entry: ProjectedRecentMessage) => [entry.message_id, entry]),
+  );
+
+  delete process.env.CATALOG_IMAGE_TRIAL_TENANT_ID;
+  assert.ok([...recentByID().values()].every((entry) => entry.catalog_image_attachments === undefined));
+
+  process.env.CATALOG_IMAGE_TRIAL_TENANT_ID = 'another-tenant';
+  assert.ok([...recentByID().values()].every((entry) => entry.catalog_image_attachments === undefined));
+
+  process.env.CATALOG_IMAGE_TRIAL_TENANT_ID = account.tenantId;
+  const enabled = recentByID();
+  assert.deepEqual(enabled.get('sameCustomer')?.catalog_image_attachments,
+    [{ url: 'https://photo.zdn.vn/same-customer.jpg' }]);
+  assert.deepEqual(enabled.get('staff')?.catalog_image_attachments,
+    [{ url: 'https://photo.zdn.vn/staff-photo.jpg' }]);
+  assert.deepEqual(enabled.get('boundary')?.catalog_image_attachments,
+    [{ url: 'https://photo.zdn.vn/six-hours.jpg' }]);
+  assert.equal(enabled.get('tooOld')?.catalog_image_attachments, undefined);
+  assert.equal(enabled.get('otherCustomer')?.catalog_image_attachments, undefined);
+  assert.equal(enabled.get('sameCustomer')?.image_attachments, undefined);
+  assert.equal(enabled.get('staff')?.image_attachments, undefined);
+});

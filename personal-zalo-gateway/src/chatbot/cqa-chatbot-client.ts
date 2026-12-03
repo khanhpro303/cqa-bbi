@@ -301,7 +301,14 @@ export function buildChatbotRequest(
       }
     }
     const memberIDs = new Set(internbotTurnMessages.map((member) => member.msgId));
-    const recent = recentThreadMessages(account, message, memberIDs, grouped ? now : message.timestamp);
+    const catalogImageTrialTenantID = (process.env.CATALOG_IMAGE_TRIAL_TENANT_ID || '').trim();
+    const recent = recentThreadMessages(
+      account,
+      message,
+      memberIDs,
+      grouped ? now : message.timestamp,
+      catalogImageTrialTenantID.length > 0 && catalogImageTrialTenantID === account.tenantId,
+    );
     if (recent.length) payload.recent_messages = recent;
   }
   if (botMentioned || (grouped && internbotTurnMessages.some((member) => groupMentionTurn(member, accountExternalId).botMentioned))) {
@@ -343,6 +350,7 @@ const recentMessageChars = 500;
 const recentMessagesBytes = 6_000;
 const recentMessageWindowMs = 24 * 60 * 60 * 1000;
 const recentImageWindowMs = 10 * 60 * 1000;
+const catalogImageWindowMs = 6 * 60 * 60 * 1000;
 const internbotCollectedMaxAgeMs = 8 * 60_000;
 
 export interface RecentThreadMessage {
@@ -354,6 +362,7 @@ export interface RecentThreadMessage {
   sent_at: string;
   image_attachments?: Array<{ url: string }>;
   source_attachments?: SourceAttachment[];
+  catalog_image_attachments?: Array<{ url: string }>;
   mentions?: ZaloPersonMention[];
 }
 
@@ -362,6 +371,7 @@ export function recentThreadMessages(
   message: IncomingGatewayMessage,
   excludedMessageIDs: ReadonlySet<string> = new Set(),
   through = message.timestamp,
+  catalogImageTrial = false,
 ): RecentThreadMessage[] {
   const thread = account.threads?.[`${message.threadType}:${message.threadId}`];
   if (!thread) return [];
@@ -382,6 +392,7 @@ export function recentThreadMessages(
   let total = 0;
   let remainingRecentImages = maxInboundImages;
   let remainingSourceAttachments = maxSourceAttachments;
+  let remainingCatalogImages = maxInboundImages;
   for (const { id, record, sentAt } of candidates) {
     let text = recentMessageText(record.content, record.contentType);
     if (!text) continue;
@@ -395,8 +406,13 @@ export function recentThreadMessages(
       text,
       sent_at: new Date(sentAt).toISOString(),
     };
-    if (record.contentType === 'image' && !entry.from_account && senderId === message.senderUid &&
-        sentAt >= message.timestamp - recentImageWindowMs && sentAt <= message.timestamp && remainingRecentImages > 0) {
+    const ordinaryImageEligible = !entry.from_account && senderId === message.senderUid &&
+      sentAt >= message.timestamp - recentImageWindowMs && sentAt <= message.timestamp && remainingRecentImages > 0;
+    const catalogImageEligible = catalogImageTrial &&
+      (entry.from_account || senderId === message.senderUid) &&
+      sentAt >= message.timestamp - catalogImageWindowMs && sentAt <= message.timestamp && remainingCatalogImages > 0;
+    let catalogImages: RecentThreadMessage['catalog_image_attachments'];
+    if (record.contentType === 'image' && (ordinaryImageEligible || catalogImageEligible)) {
       let attachments = record.attachments;
       if (!attachments?.some((attachment) => attachment.type === 'image')) {
         try {
@@ -405,10 +421,16 @@ export function recentThreadMessages(
           attachments = [];
         }
       }
-      const images = inboundImageAttachments(attachments).slice(0, remainingRecentImages);
-      if (images.length) {
-        entry.image_attachments = images;
-        remainingRecentImages -= images.length;
+      const images = inboundImageAttachments(attachments);
+      if (ordinaryImageEligible) {
+        const ordinaryImages = images.slice(0, remainingRecentImages);
+        if (ordinaryImages.length) {
+          entry.image_attachments = ordinaryImages;
+          remainingRecentImages -= ordinaryImages.length;
+        }
+      }
+      if (catalogImageEligible && images.length) {
+        catalogImages = images.slice(0, remainingCatalogImages);
       }
     }
     if (!entry.from_account && remainingSourceAttachments > 0 &&
@@ -433,6 +455,14 @@ export function recentThreadMessages(
     const size = Buffer.byteLength(JSON.stringify(entry)) + 1;
     if (total + size > recentMessagesBytes) break;
     total += size;
+    if (catalogImages?.length) {
+      const catalogFieldBytes = Buffer.byteLength(JSON.stringify({ catalog_image_attachments: catalogImages })) - 1;
+      if (total + catalogFieldBytes <= recentMessagesBytes) {
+        entry.catalog_image_attachments = catalogImages;
+        remainingCatalogImages -= catalogImages.length;
+        total += catalogFieldBytes;
+      }
+    }
     out.push(entry);
     if (out.length === recentMessageLimit) break;
   }
