@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -166,10 +168,81 @@ func ListCRMPromotions(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "promotions_unavailable"})
 		return
 	}
+	products, err := crmPromotionProducts(ctx, tenantID, catalog)
+	if err != nil {
+		log.Printf("[crm-promotions] load cached products for tenant %s: %v", tenantID, err)
+	}
 	c.JSON(http.StatusOK, struct {
 		promotions.Catalog
-		Job *promotionJobStatus `json:"job,omitempty"`
-	}{Catalog: catalog, Job: job})
+		Job      *promotionJobStatus            `json:"job,omitempty"`
+		Products map[string]crmPromotionProduct `json:"products,omitempty"`
+	}{Catalog: catalog, Job: job, Products: products})
+}
+
+type crmPromotionProduct struct {
+	Name        string  `json:"name,omitempty"`
+	ImageURL    string  `json:"image_url,omitempty"`
+	RetailPrice float64 `json:"retail_price,omitempty"`
+}
+
+func crmPromotionProducts(ctx context.Context, tenantID string, catalog promotions.Catalog) (map[string]crmPromotionProduct, error) {
+	seen := make(map[string]bool)
+	var skus []string
+	addSKU := func(raw string) {
+		sku := strings.ToUpper(strings.TrimSpace(raw))
+		if sku != "" && !seen[sku] {
+			seen[sku] = true
+			skus = append(skus, sku)
+		}
+	}
+	for _, programs := range [][]promotions.Program{catalog.Programs, catalog.PendingPrograms} {
+		for _, program := range programs {
+			for _, condition := range program.Conditions {
+				for _, group := range [][]string{condition.BuySKUs, condition.GiftSKUs, condition.DiscountSKUs} {
+					for _, sku := range group {
+						addSKU(sku)
+					}
+				}
+				for _, slot := range condition.BuySlots {
+					for _, sku := range slot {
+						addSKU(sku)
+					}
+				}
+				for sku := range condition.DiscountPercentBySKU {
+					addSKU(sku)
+				}
+			}
+		}
+	}
+	products := make(map[string]crmPromotionProduct)
+	for batch := range slices.Chunk(skus, 200) {
+		var rows []models.CachedProduct
+		if err := db.DB.WithContext(ctx).Select("ma", "ten", "ten_dong_bo_web", "link_anh", "don_gia_ban").
+			Where("tenant_id = ? AND ma IN ?", tenantID, batch).Order("ma, updated_at DESC, id").Find(&rows).Error; err != nil {
+			return products, err
+		}
+		for _, row := range rows {
+			sku := strings.ToUpper(strings.TrimSpace(row.MA))
+			if !seen[sku] {
+				continue
+			}
+			product := products[sku]
+			if product.Name == "" {
+				product.Name = strings.TrimSpace(row.TEN)
+				if product.Name == "" {
+					product.Name = strings.TrimSpace(row.TEN_DONG_BO_WEB)
+				}
+			}
+			if product.ImageURL == "" {
+				product.ImageURL = strings.TrimSpace(row.LINK_ANH)
+			}
+			if product.RetailPrice == 0 && row.DON_GIA_BAN > 0 {
+				product.RetailPrice = row.DON_GIA_BAN
+			}
+			products[sku] = product
+		}
+	}
+	return products, nil
 }
 
 func GetCRMPromotionConfig(c *gin.Context) {

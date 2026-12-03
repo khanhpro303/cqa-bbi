@@ -51,6 +51,9 @@ const stubs = {
     }, slots.default?.()),
   }),
   VForm: defineComponent({ setup: (_, { slots }) => () => h('form', slots.default?.()) }),
+  VTooltip: defineComponent({
+    setup: (_, { slots }) => () => [slots.activator?.({ props: {} }), h('div', { role: 'tooltip' }, slots.default?.())],
+  }),
   VDialog: defineComponent({
     props: { modelValue: Boolean },
     setup: (props, { slots }) => () => props.modelValue ? h('div', { role: 'dialog' }, slots.default?.()) : null,
@@ -131,8 +134,10 @@ it('shows Web Dealer as a distinct source with readonly audiences and complete r
   expect(wrapper.text()).toContain('Không có đại lý đủ điều kiện')
   expect(wrapper.text()).toContain('Chưa ánh xạ được mã khách hàng từ Web Dealer')
   expect(wrapper.text()).toContain('1 chương trình có thể lệ thiếu hoặc không hợp lệ')
-  expect(wrapper.text()).toContain('Mua đủ bộ nhóm 1: A-01, A-02 · nhóm 2: B-01')
-  expect(wrapper.text()).toContain('C-01 25%')
+  expect(wrapper.text()).toContain('Mua đủ bộ theo nhóm')
+  expect(wrapper.get('[aria-label="Sản phẩm mua nhóm 1"]').findAll('.promo-product-sku').map(item => item.text())).toEqual(['A-01', 'A-02'])
+  expect(wrapper.get('[aria-label="Sản phẩm mua nhóm 2"]').get('.promo-product-sku').text()).toBe('B-01')
+  expect(wrapper.get('[aria-label="Sản phẩm giảm giá"]').get('.promo-product-discount').text()).toBe('−25%')
   expect(wrapper.text()).toContain('Chưa xác minh tồn quà')
   expect(wrapper.text()).not.toContain('0001')
   expect(wrapper.text()).not.toContain('Chờ duyệt đại lý')
@@ -160,8 +165,10 @@ it('shows conditions and history to a CRM reader and scopes the catalog by custo
   get.mockResolvedValueOnce({ data: catalog }).mockResolvedValueOnce({ data: catalog })
   await render(false)
 
-  expect(wrapper.text()).toContain('Mua 5 món trong nhóm A-01, A-02')
-  expect(wrapper.text()).toContain('Tặng 1 × B-01')
+  expect(wrapper.text()).toContain('Mua 5 món trong nhóm')
+  expect(wrapper.get('[aria-label="Sản phẩm mua"]').findAll('.promo-product')).toHaveLength(2)
+  expect(wrapper.text()).toContain('Tặng 1 món')
+  expect(wrapper.get('[aria-label="Quà tặng"]').get('.promo-product-sku').text()).toBe('B-01')
   expect(wrapper.text()).toContain('08:00')
   expect(wrapper.text()).toContain('Đại lý S001, S002')
   expect(button('Lịch sử đồng bộ')).toBeDefined()
@@ -203,10 +210,83 @@ it('uses product names and flags gift allocation that needs staff confirmation',
   }] } })
   await render(false)
 
-  expect(wrapper.text()).toContain('Quà tặng Kính đen (B-01), Kính xám (B-02)')
-  expect(wrapper.text()).toContain('Ngưỡng mua 5 món · SKU theo thể lệ A-01, A-02')
+  const gifts = wrapper.get('[aria-label="Quà tặng"]')
+  expect(gifts.find('button[aria-label="Kính đen, SKU B-01, giá lẻ chưa có"]').exists()).toBe(true)
+  expect(gifts.find('button[aria-label="Kính xám, SKU B-02, giá lẻ chưa có"]').exists()).toBe(true)
+  expect(wrapper.text()).toContain('Quà tặng · Số lượng theo thể lệ 1')
+  expect(wrapper.text()).toContain('Ngưỡng mua 5 món · SKU theo thể lệ')
   expect(wrapper.text()).toContain('Cần xác nhận')
-  expect(wrapper.text()).not.toContain('Tặng 1 ×')
+  expect(wrapper.text()).not.toContain('Tặng 1 món')
+})
+
+it('uses exact cached products for thumbnails and retail prices and shows a placeholder if the photo fails', async () => {
+  get.mockResolvedValue({ data: {
+    ...catalog,
+    products: {
+      'A-01': { name: 'Mũ bảo hiểm', image_url: 'https://example.test/a.jpg', retail_price: 1200000 },
+      'B-01': { name: 'Kính quà tặng', image_url: 'https://example.test/b.jpg' },
+    },
+    programs: [...catalog.programs, {
+      ...catalog.programs[0],
+      program_code: 'DISCOUNT',
+      promotion_type: 'buy_discount',
+      conditions: [{ buy_quantity: 1, buy_skus: ['A-01'], discount_type: 'percent', discount_value: 10, discount_quantity: 1, discount_skus: ['A-02'] }],
+    }],
+  } })
+  await render(false, true, 'web_dealer')
+
+  expect(wrapper.get('.promo-card--gift').text()).toContain('Mua hàng tặng hàng')
+  const discounted = wrapper.get('.promo-card--discount')
+  expect(discounted.text()).toContain('Giảm 10% cho tối đa 1 món')
+  expect(discounted.get('[aria-label="Sản phẩm giảm giá"]').get('.promo-product-sku').text()).toBe('A-02')
+  const [cached, missing] = wrapper.get('.promo-card--gift [aria-label="Sản phẩm mua"]').findAll('.promo-product')
+  expect(cached!.get('img').attributes('src')).toBe('https://example.test/a.jpg')
+  const formattedPrice = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(1200000)
+  expect(cached!.attributes('aria-label')).toBe(`Mũ bảo hiểm, SKU A-01, giá lẻ ${formattedPrice}`)
+  expect(missing!.find('img').exists()).toBe(false)
+  const gift = wrapper.get('[aria-label="Quà tặng"] .promo-product')
+  await gift.get('img').trigger('error')
+  expect(gift.find('img').exists()).toBe(false)
+  expect(gift.attributes('aria-label')).toContain('Kính quà tặng, SKU B-01')
+  expect(wrapper.get('[aria-label="Tổng quan khuyến mãi"]').findAll('.promo-kpi-item')).toHaveLength(2)
+})
+
+it('keeps the current list mounted through window focus and polling refreshes', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  try {
+    let finishRefresh!: (result: { data: typeof catalog }) => void
+    let failRefresh!: (error: Error) => void
+    get.mockResolvedValueOnce({ data: catalog })
+      .mockReturnValueOnce(new Promise(resolve => { finishRefresh = resolve }))
+      .mockReturnValueOnce(new Promise((_, reject) => { failRefresh = reject }))
+    await render(false)
+    const original = wrapper.get('.promo-card').element
+
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('.promo-card').element).toBe(original)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(get).toHaveBeenCalledTimes(2)
+
+    const updated = { ...catalog, programs: [{ ...catalog.programs[0], program_name: 'Chương trình đã cập nhật' }] }
+    finishRefresh({ data: updated })
+    await flushPromises()
+    expect(wrapper.get('.promo-card').element).toBe(original)
+    expect(wrapper.get('.promo-card').text()).toContain('Chương trình đã cập nhật')
+
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(get).toHaveBeenCalledTimes(3)
+    expect(wrapper.get('.promo-card').element).toBe(original)
+    failRefresh(new Error('Temporary connection error'))
+    await flushPromises()
+    expect(wrapper.get('.promo-card').element).toBe(original)
+    expect(wrapper.text()).not.toContain('Không thể tải danh sách khuyến mãi B2B')
+  } finally {
+    visibility.mockRestore()
+    vi.useRealTimers()
+  }
 })
 
 it('preselects a discovered program and saves its explicit audience and gift rules', async () => {
@@ -218,7 +298,8 @@ it('preselects a discovered program and saves its explicit audience and gift rul
   await render(true)
 
   expect(wrapper.get('ul[aria-label="Chờ duyệt"]').text()).toContain('CTKM mới từ CDP')
-  expect(wrapper.get('ul[aria-label="Chờ duyệt"]').text()).toContain('Tặng 1 × B-01')
+  expect(wrapper.get('ul[aria-label="Chờ duyệt"]').text()).toContain('Tặng 1 món')
+  expect(wrapper.get('ul[aria-label="Chờ duyệt"] [aria-label="Quà tặng"] .promo-product-sku').text()).toBe('B-01')
   await button('Duyệt cho đại lý')!.trigger('click')
   await flushPromises()
   const dialog = wrapper.get('[role="dialog"]')
