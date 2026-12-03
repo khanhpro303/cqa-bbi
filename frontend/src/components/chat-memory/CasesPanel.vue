@@ -1,22 +1,34 @@
 <template>
   <div>
     <div class="d-flex flex-wrap align-center ga-2 mb-3">
-      <v-chip-group v-model="status" mandatory selected-class="text-primary" data-testid="case-status-filter" @update:model-value="load(1)">
-        <v-chip v-for="s in statusTabs" :key="s.value" :value="s.value" variant="outlined" size="small" filter>
-          {{ s.title }}<span v-if="s.count !== undefined" class="ml-1 text-medium-emphasis">({{ s.count }})</span>
+      <v-chip-group v-model="status" mandatory class="cases-status-group" data-testid="case-status-filter" @update:model-value="load(1)">
+        <v-chip
+          v-for="s in statusTabs"
+          :key="s.value"
+          :value="s.value"
+          :variant="status === s.value ? 'tonal' : 'outlined'"
+          :color="status === s.value ? 'primary' : undefined"
+          size="small"
+          rounded="pill"
+          filter
+          class="cases-status-chip"
+        >
+          <span>{{ s.title }}</span>
+          <span v-if="s.count !== undefined" class="ml-1 cases-status-count">({{ s.count }})</span>
         </v-chip>
       </v-chip-group>
       <v-spacer />
       <v-btn
         v-if="internalWork && canManageAssignees"
         variant="outlined"
+        size="small"
         prepend-icon="mdi-account-cog-outline"
         data-testid="internal-work-assignees"
         @click="assigneeSettings = true"
       >{{ $t('iw_assignee_settings') }}</v-btn>
     </div>
     <v-row v-if="!compact" dense class="mb-2">
-      <v-col cols="12" md="4">
+      <v-col cols="12" :md="internalWork ? 8 : 4">
         <v-text-field
           v-model="query"
           :label="$t(internalWork ? 'iw_search' : 'cc_search')"
@@ -27,7 +39,7 @@
           @update:model-value="debouncedLoad"
         />
       </v-col>
-      <v-col cols="12" md="2">
+      <v-col cols="12" :md="internalWork ? 4 : 2">
         <v-select v-model="channel" :items="channelOptions" :label="$t('cc_channel')" density="compact" hide-details data-testid="case-channel-filter" @update:model-value="selectChannel" />
       </v-col>
       <v-col v-if="!internalWork && channel && streams.length" cols="12" md="2">
@@ -41,7 +53,14 @@
       </v-col>
     </v-row>
 
-    <v-table density="comfortable" hover>
+    <v-table density="compact" hover class="cases-table" :class="{ 'cases-table--internal': internalWork }">
+      <colgroup v-if="internalWork">
+        <col :style="{ width: compact ? '56%' : '40%' }" />
+        <col v-if="!compact" style="width: 27%" />
+        <col :style="{ width: compact ? '24%' : '13%' }" />
+        <col :style="{ width: compact ? '20%' : '9%' }" />
+        <col v-if="!compact" style="width: 11%" />
+      </colgroup>
       <thead>
         <tr>
           <th v-if="!internalWork">{{ $t('cc_severity') }}</th>
@@ -57,7 +76,7 @@
         <tr
           v-for="c in cases"
           :key="c.id"
-          class="cursor-pointer"
+          class="cursor-pointer cases-row"
           tabindex="0"
           role="button"
           :aria-label="c.title"
@@ -68,34 +87,60 @@
         >
           <td v-if="!internalWork"><v-chip size="x-small" :color="severityColor(c.severity)">{{ severityLabel(c.severity) }}</v-chip></td>
           <td class="title-cell">
-            <div v-if="internalWork && c.work_ref" class="text-caption text-primary font-weight-medium">#{{ c.work_ref }}</div>
-            <div class="font-weight-medium text-truncate">{{ c.title }}</div>
-            <div class="text-caption text-medium-emphasis">
-              <template v-if="internalWork">{{ workSourceLabel(c.work_source) }}</template>
-              <template v-else>{{ $t(issueTypeLabelKey(c.type)) }}</template>
-              <span v-if="c.stream"> · <v-icon size="x-small">mdi-source-fork</v-icon> {{ c.stream_name || streamName(streams, c.stream) }}</span>
-              <v-icon v-if="parseCaseImages(c.images).length" size="x-small" class="ml-1">mdi-image-outline</v-icon>
-              <span v-if="parseCaseImages(c.images).length">{{ parseCaseImages(c.images).length }}</span>
-            </div>
+            <template v-if="internalWork">
+              <div class="iw-title text-truncate" :title="c.title">{{ c.title }}</div>
+              <div class="iw-badge-row">
+                <span v-if="c.work_ref" class="iw-ref-badge" :title="`#${c.work_ref}`">#{{ c.work_ref }}</span>
+                <span class="iw-source-badge" :class="`iw-source-badge--${c.work_source || 'unknown'}`">
+                  <v-icon size="11" class="mr-1">{{ workSourceIcon(c.work_source) }}</v-icon>{{ workSourceLabel(c.work_source) }}
+                </span>
+                <span v-if="parseCaseImages(c.images).length" class="iw-img-badge">
+                  <v-icon size="11">mdi-image-outline</v-icon>{{ parseCaseImages(c.images).length }}
+                </span>
+              </div>
+            </template>
+            <template v-else>
+              <div class="font-weight-medium text-truncate">{{ c.title }}</div>
+              <div class="text-caption text-medium-emphasis">
+                {{ $t(issueTypeLabelKey(c.type)) }}
+                <span v-if="c.stream"> · <v-icon size="x-small">mdi-source-fork</v-icon> {{ c.stream_name || streamName(streams, c.stream) }}</span>
+                <v-icon v-if="parseCaseImages(c.images).length" size="x-small" class="ml-1">mdi-image-outline</v-icon>
+                <span v-if="parseCaseImages(c.images).length">{{ parseCaseImages(c.images).length }}</span>
+              </div>
+            </template>
           </td>
           <td v-if="!compact" class="customer-cell">
-            <div>{{ c.customer_name || c.reporter_name || c.subject_id }}</div>
-            <div class="text-caption text-medium-emphasis">
-              <span v-if="c.customer_code">{{ c.customer_code }} · </span>{{ caseSourceType(c) }}
-            </div>
-            <div v-if="c.source_group_name || c.zalo_group_id" class="text-caption text-medium-emphasis">
-              {{ $t('cc_source_group') }}: {{ c.source_group_name || c.zalo_group_id }}
-            </div>
-            <div v-if="c.channel_name" class="text-caption text-medium-emphasis">
-              {{ $t('cc_channel') }}: {{ c.channel_name }}
-            </div>
+            <template v-if="internalWork">
+              <div class="iw-party-row">
+                <span class="iw-party-name text-truncate" :title="workPrimaryParty(c)">{{ workPrimaryParty(c) }}</span>
+                <span v-if="c.customer_code" class="iw-code-badge" :title="c.customer_code">{{ c.customer_code }}</span>
+              </div>
+              <div class="iw-origin-row text-truncate" :title="workOriginTitle(c)">
+                <v-icon size="12" class="mr-1 flex-shrink-0">{{ isGroupCase(c) ? 'mdi-account-group-outline' : 'mdi-chat-outline' }}</v-icon>
+                <span class="text-truncate">{{ workOriginSummary(c) }}</span>
+              </div>
+            </template>
+            <template v-else>
+              <div>{{ c.customer_name || c.reporter_name || c.subject_id }}</div>
+              <div class="text-caption text-medium-emphasis">
+                <span v-if="c.customer_code">{{ c.customer_code }} · </span>{{ caseSourceType(c) }}
+              </div>
+              <div v-if="c.source_group_name || c.zalo_group_id" class="text-caption text-medium-emphasis">
+                {{ $t('cc_source_group') }}: {{ c.source_group_name || c.zalo_group_id }}
+              </div>
+              <div v-if="c.channel_name" class="text-caption text-medium-emphasis">
+                {{ $t('cc_channel') }}: {{ c.channel_name }}
+              </div>
+            </template>
           </td>
           <td class="text-no-wrap">
-            <div>{{ formatDateTime(c.created_at) }}</div>
-            <div v-if="isActive(c.status)" class="text-caption" :class="waitingHours(c.created_at) >= 24 ? 'text-error' : 'text-medium-emphasis'">
+            <div class="iw-opened-time tabular-nums">
+              <v-icon v-if="internalWork" size="12" class="mr-1 text-medium-emphasis">mdi-clock-outline</v-icon>{{ formatDateTime(c.created_at) }}
+            </div>
+            <div v-if="isActive(c.status)" class="text-caption iw-subline" :class="waitingHours(c.created_at) >= 24 ? 'text-error font-weight-medium' : 'text-medium-emphasis'">
               {{ $t(internalWork ? 'iw_processing' : 'cc_waiting', { d: durationLabel(c.created_at) }) }}
             </div>
-            <div v-else-if="internalWork && c.status === 'resolved' && c.resolved_at" class="text-caption text-success" data-testid="internal-work-duration">
+            <div v-else-if="internalWork && c.status === 'resolved' && c.resolved_at" class="text-caption text-success iw-subline" data-testid="internal-work-duration">
               {{ $t('iw_resolved_in', { d: durationLabel(c.created_at, c.resolved_at) }) }}
             </div>
           </td>
@@ -103,11 +148,16 @@
             <v-chip v-if="c.followup_count" size="x-small" color="warning" variant="tonal">{{ c.followup_count }}</v-chip>
             <span v-else class="text-medium-emphasis">—</span>
           </td>
-          <td><v-chip size="small" variant="tonal" :color="caseStatusColor(c.status)">{{ $t(`cc_status_${c.status}`) }}</v-chip></td>
-          <td v-if="!compact">
-            <div>{{ c.assignee_name || '—' }}</div>
-            <div v-if="internalWork && canManageAssignees && c.assignee_zalo_id" class="text-caption text-medium-emphasis" data-testid="internal-work-assignee-zalo-id">
-              Zalo ID: {{ c.assignee_zalo_id }}
+          <td class="text-no-wrap">
+            <v-chip v-if="!internalWork" size="small" variant="tonal" :color="caseStatusColor(c.status)">{{ $t(`cc_status_${c.status}`) }}</v-chip>
+            <span v-else class="iw-status-badge" :class="`iw-status-badge--${c.status}`">
+              <span class="iw-status-dot" aria-hidden="true" />{{ $t(`cc_status_${c.status}`) }}
+            </span>
+          </td>
+          <td v-if="!compact" class="assignee-cell">
+            <div class="text-truncate" :class="{ 'text-medium-emphasis': !c.assignee_name }" :title="c.assignee_name || undefined">{{ c.assignee_name || '—' }}</div>
+            <div v-if="internalWork && canManageAssignees && c.assignee_zalo_id" class="text-caption text-medium-emphasis text-truncate iw-zalo-id" data-testid="internal-work-assignee-zalo-id" :title="`Zalo ID: ${c.assignee_zalo_id}`">
+              ID: {{ c.assignee_zalo_id }}
             </div>
           </td>
         </tr>
@@ -152,7 +202,7 @@ import api from '../../api'
 import CaseDialog from './CaseDialog.vue'
 import InternalWorkAssigneesDialog from './InternalWorkAssigneesDialog.vue'
 import {
-  type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, elapsedMinutes, issueTypeLabelKey, parseCaseImages, severityColor, streamName, waitingHours,
+  type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, elapsedMinutes, issueTypeLabelKey, parseCaseImages, severityColor, streamName, waitingHours, workSourceIcon,
 } from './labels'
 
 const props = withDefaults(defineProps<{
@@ -283,8 +333,32 @@ function selectChannel() {
   load(1)
 }
 
+function isGroupCase(c: CustomerCase) {
+  return Boolean(c.zalo_group_id || c.subject_type === 'group')
+}
 function caseSourceType(c: CustomerCase) {
-  return c.zalo_group_id || c.subject_type === 'group' ? t('cm_group_chat') : t('cm_direct_chat')
+  return isGroupCase(c) ? t('cm_group_chat') : t('cm_direct_chat')
+}
+function workPrimaryParty(c: CustomerCase) {
+  const customer = (c.customer_name || '').trim()
+  const group = (c.source_group_name || '').trim()
+  const reporter = (c.reporter_name || '').trim()
+  if (customer && customer !== group) return customer
+  if (reporter) return reporter
+  return customer || c.subject_id || '—'
+}
+function workOriginSummary(c: CustomerCase) {
+  const place = (c.source_group_name || c.zalo_group_id || '').trim() || caseSourceType(c)
+  const channelName = (c.channel_name || '').trim()
+  return channelName ? `${place} · ${channelName}` : place
+}
+function workOriginTitle(c: CustomerCase) {
+  const parts: string[] = []
+  const group = (c.source_group_name || c.zalo_group_id || '').trim()
+  if (group) parts.push(`${t('cc_source_group')}: ${group}`)
+  else parts.push(caseSourceType(c))
+  if (c.channel_name) parts.push(`${t('cc_channel')}: ${c.channel_name}`)
+  return parts.join(' · ')
 }
 
 function isActive(s: string) { return s === 'open' || s === 'in_progress' }
@@ -321,7 +395,221 @@ defineExpose({ load, cases, status, channel, channelOptions, stream, streamOptio
 </script>
 
 <style scoped>
-.title-cell { max-width: 420px; }
+.cases-status-group { row-gap: 4px; }
+.cases-status-chip { font-weight: 500; }
+.cases-status-count { font-variant-numeric: tabular-nums; opacity: 0.78; }
+
+.title-cell { max-width: 420px; min-width: 0; }
 .customer-cell { min-width: 180px; }
 .cursor-pointer { cursor: pointer; }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+
+.cases-table--internal :deep(.v-table__wrapper) {
+  overflow-x: hidden;
+}
+.cases-table--internal :deep(table) {
+  width: 100%;
+  table-layout: fixed;
+}
+.cases-table--internal :deep(thead th) {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: rgba(var(--v-theme-on-surface), 0.68);
+  padding: 8px 10px;
+  white-space: nowrap;
+}
+.cases-table--internal :deep(tbody td) {
+  height: auto !important;
+  min-width: 0;
+  padding: 8px 10px !important;
+  vertical-align: middle;
+}
+.cases-table--internal .title-cell,
+.cases-table--internal .customer-cell,
+.cases-table--internal .assignee-cell {
+  max-width: none;
+  min-width: 0;
+}
+
+.iw-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: rgb(var(--v-theme-on-surface));
+}
+.iw-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 4px;
+}
+.iw-ref-badge {
+  display: inline-flex;
+  align-items: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: rgba(var(--v-theme-on-surface), 0.76);
+  background: rgba(var(--v-theme-on-surface), 0.055);
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  white-space: nowrap;
+}
+.iw-source-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.iw-source-badge--internbot {
+  color: #5e35b1;
+  background: rgba(103, 58, 183, 0.1);
+  border-color: rgba(103, 58, 183, 0.22);
+}
+.iw-source-badge--personal_zalo {
+  color: #00796b;
+  background: rgba(0, 150, 136, 0.1);
+  border-color: rgba(0, 150, 136, 0.22);
+}
+.iw-source-badge--zalo_oa {
+  color: #c62828;
+  background: rgba(211, 47, 47, 0.09);
+  border-color: rgba(211, 47, 47, 0.2);
+}
+.iw-source-badge--unknown {
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  background: rgba(var(--v-theme-on-surface), 0.06);
+  border-color: rgba(var(--v-theme-on-surface), 0.12);
+}
+.iw-img-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 1px 5px;
+  border-radius: 5px;
+  color: rgba(var(--v-theme-on-surface), 0.68);
+  background: rgba(var(--v-theme-on-surface), 0.05);
+}
+
+.iw-party-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.iw-party-name {
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: rgb(var(--v-theme-on-surface));
+}
+.iw-code-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  padding: 1px 6px;
+  border-radius: 5px;
+  color: #1565c0;
+  background: rgba(25, 118, 210, 0.09);
+  border: 1px solid rgba(25, 118, 210, 0.22);
+}
+.iw-origin-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin-top: 3px;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  color: rgba(var(--v-theme-on-surface), 0.64);
+}
+.iw-opened-time {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.iw-subline {
+  font-size: 0.72rem;
+  line-height: 1.3;
+  margin-top: 2px;
+}
+
+.iw-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.iw-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.iw-status-badge--open {
+  color: #c62828;
+  background: rgba(211, 47, 47, 0.1);
+}
+.iw-status-badge--in_progress {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.14);
+}
+.iw-status-badge--resolved {
+  color: #2e7d32;
+  background: rgba(76, 175, 80, 0.12);
+}
+.iw-status-badge--cancelled {
+  color: rgba(var(--v-theme-on-surface), 0.65);
+  background: rgba(var(--v-theme-on-surface), 0.08);
+}
+
+.iw-zalo-id {
+  font-size: 0.7rem;
+  line-height: 1.25;
+}
+
+@media (max-width: 719px) {
+  .cases-table--internal :deep(table),
+  .cases-table--internal :deep(tbody),
+  .cases-table--internal :deep(tr),
+  .cases-table--internal :deep(td) {
+    display: block;
+    width: 100% !important;
+  }
+  .cases-table--internal :deep(thead),
+  .cases-table--internal :deep(colgroup) {
+    display: none;
+  }
+  .cases-table--internal :deep(tbody tr) {
+    border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+  }
+  .cases-table--internal :deep(tbody td) {
+    padding: 3px 0 !important;
+    border-bottom: 0 !important;
+  }
+}
 </style>

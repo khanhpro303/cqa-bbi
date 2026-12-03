@@ -85,7 +85,7 @@ func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupI
 	if ctx.Err() != nil {
 		return ""
 	}
-	workCtx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	workCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	work, err := trackZaloOAWork(workCtx, engine.InternalWorkTurn{
 		TenantID: channel.TenantID, ChannelID: channel.ID,

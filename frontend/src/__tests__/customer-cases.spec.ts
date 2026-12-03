@@ -131,6 +131,77 @@ describe('Complaint cases panel', () => {
     })
   })
 
+  it('renders compact internal-work rows and deduplicates legacy detail/history/reporter text in CaseDialog', async () => {
+    const rawMsg = 'cho anh lấy thêm cái quần nữa dc 2 km dc hen bé'
+    const staffTask = 'Nhân viên tiếp nhận yêu cầu thêm 1 quần vào đơn/CTKM 2 món và chốt mẫu quần khách chọn.'
+    const legacyWork = {
+      ...sampleCase,
+      id: 'iw-legacy',
+      case_kind: 'internal_work' as const,
+      work_ref: '4ae534abffb3',
+      work_source: 'internbot' as const,
+      subject_type: 'group' as const,
+      subject_id: 'zg-1',
+      zalo_group_id: 'zg-1',
+      customer_name: '',
+      customer_code: 'S079',
+      reporter_name: 'Youen Dat',
+      channel_name: 'karien đoàn',
+      source_group_name: 'HỖ TRỢ - S079 Tài Đạt',
+      title: rawMsg,
+      detail: `${rawMsg}\n${staffTask}`,
+      evidence: '',
+      status: 'open',
+      created_at: '2026-12-03T01:27:00Z',
+    }
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/internal-work')) return { data: { data: [legacyWork], total: 1, counts: { open: 1 }, channels: [] } }
+      if (url.endsWith('/internal-work/iw-legacy')) {
+        return {
+          data: {
+            case: legacyWork,
+            events: [
+              { id: 'e-open', kind: 'opened', actor: 'bot', actor_name: 'internbot', text: `${rawMsg}\n${rawMsg}\n${staffTask}`, created_at: '2026-12-03T01:27:00Z' },
+              { id: 'e-note', kind: 'note', actor: 'staff', actor_name: 'Châu', text: 'Đã báo kho kiểm tra size', created_at: '2026-12-03T02:00:00Z' },
+            ],
+          },
+        }
+      }
+      if (url.endsWith('/internal-work/iw-legacy/attachments')) return { data: { data: [] } }
+      return { data: [] }
+    })
+
+    const panel = shallowMount(CasesPanel, {
+      props: { tenantId: 't1', caseKind: 'internal_work' },
+      global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true },
+    })
+    await flushPromises()
+    const rowText = panel.get('[data-testid="case-iw-legacy"]').text()
+    expect(rowText).toContain('#4ae534abffb3')
+    expect(rowText).toContain('S079')
+    expect(rowText).toContain('Youen Dat')
+    expect(rowText).toContain('HỖ TRỢ - S079 Tài Đạt · karien đoàn')
+    expect(rowText).not.toContain('cc_source_group')
+
+    const dialog = shallowMount(CaseDialog, {
+      props: { modelValue: true, tenantId: 't1', caseId: 'iw-legacy', caseKind: 'internal_work', canManageAssignees: false },
+      global: { mocks: { $t: (k: string) => k } },
+    })
+    await flushPromises()
+    const dialogHtml = dialog.html()
+    expect(dialog.find('[data-testid="case-alert-none"]').exists()).toBe(false)
+    expect(dialog.text()).not.toContain('cc_alert_history')
+    expect(dialog.text()).not.toContain('cc_reporter')
+    expect(dialogHtml).not.toContain('surface-variant')
+    expect(dialogHtml).toContain('mdi-clock-outline')
+    expect(dialogHtml).toContain('mdi-calendar-outline')
+    expect((dialog.vm as any).displayDetail).toBe(staffTask)
+    expect(dialog.get('.case-detail-body').text()).toBe(staffTask)
+    const openedEventText = dialog.get('[data-testid="case-event-opened"]').text()
+    expect(openedEventText).not.toContain(staffTask)
+    expect(dialog.get('[data-testid="case-event-note"]').text()).toContain('Đã báo kho kiểm tra size')
+  })
+
   it('opens a linked work item directly and loads its exact attachment', async () => {
     const caseId = '1dd97edf-faba-4de2-bf51-9d2673d68602'
     const imageId = '27d2a5ad8d384f4f93c3d0f7bc673b81'

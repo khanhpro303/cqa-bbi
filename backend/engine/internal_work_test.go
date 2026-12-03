@@ -2,14 +2,21 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
 )
 
 func TestInternalWorkAssignsOnlyAGroundedNativeTag(t *testing.T) {
@@ -200,5 +207,172 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
+func TestParseInternalWorkDecisionHandlesFencedProseAndNormalizedEvidence(t *testing.T) {
+	raw := "Kết quả phân loại:\n```\n" +
+		`{"action":"create","title":"Thêm 1 quần vào đơn CTKM 2 món","detail":"Bổ sung 1 quần vào đơn để đủ điều kiện CTKM 2 món","evidence":"Cho anh lấy thêm   cái quần nữa"}` +
+		"\n```\n"
+	decision, err := parseInternalWorkDecision(raw, "cho anh lấy thêm cái quần nữa dc 2 km dc hen bé", nil, nil)
+	if err != nil {
+		t.Fatalf("unexpected parse error: %v", err)
+	}
+	if decision.Title != "Thêm 1 quần vào đơn CTKM 2 món" || decision.Action != "create" {
+		t.Fatalf("decision = %+v", decision)
+	}
+	if _, err := parseInternalWorkDecision(`{"action":"create","title":"Đổi mũ","detail":"Đổi mũ","evidence":"hoàn toàn không có trong tin"}`,
+		"cho anh lấy thêm cái quần nữa", nil, nil); err == nil {
+		t.Fatal("ungrounded evidence should be rejected")
+	}
+}
+
+func TestFallbackInternalWorkDecisionUsesSmallNamingFlowAndAvoidsDuplication(t *testing.T) {
+	previous := nameInternalWorkTitle
+	t.Cleanup(func() { nameInternalWorkTitle = previous })
+	nameInternalWorkTitle = func(_ context.Context, turn InternalWorkTurn) string {
+		if turn.Text == "" {
+			t.Fatal("expected turn text for naming")
+		}
+		return "Thêm 1 quần vào đơn CTKM 2 món"
+	}
+
+	turn := InternalWorkTurn{
+		Text:        "cho anh lấy thêm cái quần nữa dc 2 km dc hen bé",
+		StaffAction: "Nhân viên tiếp nhận yêu cầu thêm 1 quần vào đơn/CTKM 2 món và chốt mẫu quần khách chọn.",
+		Handover:    true,
+	}
+	decision := fallbackInternalWorkDecision(context.Background(), turn, nil)
+	if decision.Title != "Thêm 1 quần vào đơn CTKM 2 món" {
+		t.Fatalf("title = %q", decision.Title)
+	}
+	if decision.Detail != turn.StaffAction || decision.Evidence != turn.Text {
+		t.Fatalf("detail/evidence duplicated or dropped: %+v", decision)
+	}
+	noAction := fallbackInternalWorkDecision(context.Background(), InternalWorkTurn{Text: turn.Text, Handover: true}, nil)
+	if noAction.Detail != turn.Text || noAction.Evidence != "" {
+		t.Fatalf("without staff action, evidence should stay empty to avoid duplicating detail: %+v", noAction)
+	}
+	if !shouldRenameInternalWorkTitle("cho anh lấy thêm cái quần nữa dc 2 km dc hen bé", turn.Text) {
+		t.Fatal("verbatim raw conversational title should trigger renaming")
+	}
+	if shouldRenameInternalWorkTitle("Thêm 1 quần vào đơn CTKM 2 món", turn.Text) {
+		t.Fatal("concise task title should not be renamed")
+	}
+	if got := sanitizeInternalWorkTitle("Tên việc: \"Chốt đơn bao tay đủ 20tr\""); got != "Chốt đơn bao tay đủ 20tr" {
+		t.Fatalf("sanitized title = %q", got)
+	}
+}
+
+func TestResolveInternalWorkClientInheritsGroupClassifierModel(t *testing.T) {
+	database, err := gorm.Open(mysql.New(mysql.Config{
+		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,
+	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := database.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := db.DB
+	db.DB = database
+	t.Cleanup(func() { db.DB = previous; _ = pool.Close() })
+
+	var internalOverride string
+	if err := database.Callback().Query().After("gorm:query").Register("test:iw-model", func(tx *gorm.DB) {
+		switch dest := tx.Statement.Dest.(type) {
+		case *models.AppSetting:
+			if slices.Contains(tx.Statement.Vars, any(AITaskModelSettingPrefix+PromptInternalWork)) && internalOverride != "" {
+				*dest = models.AppSetting{SettingKey: AITaskModelSettingPrefix + PromptInternalWork, ValuePlain: internalOverride}
+				return
+			}
+			tx.AddError(gorm.ErrRecordNotFound)
+		case *[]models.AppSetting:
+			rows := []models.AppSetting{
+				{SettingKey: "ai_provider", ValuePlain: "openai"},
+				{SettingKey: "ai_model", ValuePlain: "gpt-5"},
+				{SettingKey: "ai_api_key_openai", ValuePlain: "sk-openai"},
+				{SettingKey: "ai_api_key_gemini", ValuePlain: "sk-gemini"},
+				{SettingKey: AITaskModelSettingPrefix + PromptGroupClassifier, ValuePlain: `{"provider":"gemini","model":"gemini-2.5-flash"}`},
+			}
+			if internalOverride != "" {
+				rows = append(rows, models.AppSetting{SettingKey: AITaskModelSettingPrefix + PromptInternalWork, ValuePlain: internalOverride})
+			}
+			*dest = rows
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+	t.Setenv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
+	t.Setenv("DB_PASSWORD", "test-db-password")
+	t.Setenv("OPENAI_API_KEY", "")
+
+	inherited, err := resolveInternalWorkClient("tenant-1")
+	if err != nil || inherited.Provider != "gemini" || inherited.Model != "gemini-2.5-flash" {
+		t.Fatalf("inherited = %+v, err = %v", inherited, err)
+	}
+
+	internalOverride = `{"provider":"openai","model":"gpt-4o-mini"}`
+	explicit, err := resolveInternalWorkClient("tenant-1")
+	if err != nil || explicit.Provider != "openai" || explicit.Model != "gpt-4o-mini" {
+		t.Fatalf("explicit = %+v, err = %v", explicit, err)
+	}
+}
+
+func TestRunInternalWorkTitleSummarizerUsesGroupClassifierModel(t *testing.T) {
+	var seenModel string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		seenModel = body.Model
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"Tên việc: \"Thêm 1 quần vào đơn CTKM 2 món\""}}]}`)
+	}))
+	t.Cleanup(server.Close)
+
+	database, err := gorm.Open(mysql.New(mysql.Config{
+		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,
+	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := database.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := db.DB
+	db.DB = database
+	t.Cleanup(func() { db.DB = previous; _ = pool.Close() })
+
+	if err := database.Callback().Query().After("gorm:query").Register("test:iw-title-model", func(tx *gorm.DB) {
+		if dest, ok := tx.Statement.Dest.(*[]models.AppSetting); ok {
+			*dest = []models.AppSetting{
+				{SettingKey: "ai_provider", ValuePlain: "openai"},
+				{SettingKey: "ai_model", ValuePlain: "gpt-5"},
+				{SettingKey: "ai_api_key_openrouter", ValuePlain: "sk-or"},
+				{SettingKey: "ai_base_url_openrouter", ValuePlain: server.URL},
+				{SettingKey: AITaskModelSettingPrefix + PromptGroupClassifier, ValuePlain: `{"provider":"openrouter","model":"google/gemini-2.5-flash"}`},
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("JWT_SECRET", "0123456789abcdef0123456789abcdef")
+	t.Setenv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
+	t.Setenv("DB_PASSWORD", "test-db-password")
+
+	title := runInternalWorkTitleSummarizer(context.Background(), InternalWorkTurn{
+		TenantID:    "tenant-1",
+		Text:        "cho anh lấy thêm cái quần nữa dc 2 km dc hen bé",
+		StaffAction: "Nhân viên tiếp nhận yêu cầu thêm 1 quần vào đơn/CTKM 2 món.",
+	})
+	if !strings.Contains(seenModel, "gemini-2.5-flash") {
+		t.Fatalf("expected group classifier model, got %q", seenModel)
+	}
+	if title != "Thêm 1 quần vào đơn CTKM 2 món" {
+		t.Fatalf("title = %q", title)
 	}
 }

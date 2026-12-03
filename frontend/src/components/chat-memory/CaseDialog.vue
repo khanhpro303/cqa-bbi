@@ -1,46 +1,99 @@
 <template>
   <v-dialog :model-value="modelValue" max-width="960px" scrollable @update:model-value="v => $emit('update:modelValue', v)">
     <v-card v-if="item">
-      <v-card-title class="d-flex align-center">
-        <v-icon start :color="internalWork ? 'primary' : severityColor(item.severity)">{{ internalWork ? 'mdi-clipboard-check-outline' : 'mdi-alert-circle-outline' }}</v-icon>
-        <span class="text-truncate">{{ item.title }}</span>
-        <v-spacer />
-        <v-btn icon="mdi-close" variant="text" size="small" @click="$emit('update:modelValue', false)" />
+      <v-card-title class="case-dialog-header d-flex align-start ga-2 py-3 px-4">
+        <v-icon class="mt-1 flex-shrink-0" :color="internalWork ? 'primary' : severityColor(item.severity)">
+          {{ internalWork ? 'mdi-clipboard-check-outline' : 'mdi-alert-circle-outline' }}
+        </v-icon>
+        <span class="case-dialog-title">{{ item.title }}</span>
+        <v-btn icon="mdi-close" variant="text" size="small" class="flex-shrink-0" :aria-label="$t('cm_close')" @click="$emit('update:modelValue', false)" />
       </v-card-title>
-      <v-card-text>
-        <div class="d-flex flex-wrap ga-2 mb-3">
+      <v-divider />
+      <v-card-text class="pt-4">
+        <div class="d-flex flex-wrap align-center ga-2 mb-3">
           <v-chip size="small" variant="tonal" :color="caseStatusColor(item.status)">{{ $t(`cc_status_${item.status}`) }}</v-chip>
           <v-chip v-if="!internalWork" size="small" :color="severityColor(item.severity)">{{ $t(`cm_severity_${item.severity}`) }}</v-chip>
           <v-chip v-if="!internalWork" size="small" variant="outlined">{{ $t(issueTypeLabelKey(item.type)) }}</v-chip>
           <v-chip v-if="!internalWork && item.stream" size="small" variant="outlined" prepend-icon="mdi-source-fork">{{ item.stream_name || streamName(streams, item.stream) }}</v-chip>
-          <v-chip v-if="internalWork && item.work_ref" size="small" variant="outlined" prepend-icon="mdi-pound">{{ item.work_ref }}</v-chip>
-          <v-chip size="small" variant="outlined" prepend-icon="mdi-source-branch">{{ internalWork ? workSourceLabel(item.work_source) : $t(`cc_source_${item.source}`) }}</v-chip>
+          <span v-if="internalWork && item.work_ref" class="case-ref-pill">#{{ item.work_ref }}</span>
+          <span v-if="item.customer_code" class="case-code-pill">{{ item.customer_code }}</span>
+          <v-chip
+            size="small"
+            variant="tonal"
+            :color="internalWork ? workSourceColor(item.work_source) : undefined"
+            :prepend-icon="internalWork ? workSourceIcon(item.work_source) : 'mdi-source-branch'"
+          >{{ internalWork ? workSourceLabel(item.work_source) : $t(`cc_source_${item.source}`) }}</v-chip>
           <v-chip v-if="!internalWork && item.followup_count" size="small" color="warning" variant="tonal">{{ $t('cc_followups') }}: {{ item.followup_count }}</v-chip>
-          <v-chip v-if="internalWork && item.status === 'resolved' && item.resolved_at" size="small" color="success" variant="tonal">
+          <v-chip v-if="internalWork && item.status === 'resolved' && item.resolved_at" size="small" color="success" variant="tonal" prepend-icon="mdi-check-circle-outline">
             {{ $t('iw_resolved_in', { d: durationLabel(item.created_at, item.resolved_at) }) }}
           </v-chip>
         </div>
 
         <v-row dense>
           <v-col cols="12" md="7">
-            <div class="text-caption text-medium-emphasis mb-2">
-              {{ item.customer_name || item.reporter_name || item.subject_id }}
-              <span v-if="item.customer_code"> · {{ item.customer_code }}</span>
-              · {{ item.zalo_group_id || item.subject_type === 'group' ? $t('cm_group_chat') : $t('cm_direct_chat') }}
-              <span v-if="item.reporter_name && item.reporter_name !== item.customer_name"> · {{ $t('cc_reporter') }}: {{ item.reporter_name }}</span>
-              · {{ $t('cc_opened') }} {{ formatDateTime(item.created_at) }}
+            <div class="case-meta-bar mb-3">
+              <span class="case-meta-item">
+                <v-icon size="14">mdi-account-outline</v-icon>
+                <span class="font-weight-medium">{{ primaryParty }}</span>
+              </span>
+              <span v-if="showDistinctReporter" class="case-meta-item">
+                <span>{{ $t('cc_reporter') }}: {{ item.reporter_name }}</span>
+              </span>
+              <span class="case-meta-item">
+                <v-icon size="14">{{ isGroupCase ? 'mdi-account-group-outline' : 'mdi-chat-outline' }}</v-icon>
+                <span>{{ isGroupCase ? $t('cm_group_chat') : $t('cm_direct_chat') }}</span>
+              </span>
+              <span class="case-meta-item" :title="`${$t('cc_opened')} ${formatDateTime(item.created_at)}`">
+                <v-icon size="14">mdi-clock-outline</v-icon>
+                <span class="tabular-nums">{{ formatTimeOnly(item.created_at) }}</span>
+                <v-icon size="14" class="ml-1">mdi-calendar-outline</v-icon>
+                <span class="tabular-nums">{{ formatDateOnly(item.created_at) }}</span>
+              </span>
             </div>
-            <v-sheet class="pa-3 mb-3 rounded" color="surface-variant" data-testid="case-source">
-              <div v-if="item.channel_name"><span class="text-medium-emphasis">{{ $t('cc_channel') }}:</span> {{ item.channel_name }}</div>
-              <div v-if="item.source_group_name || item.zalo_group_id">
-                <span class="text-medium-emphasis">{{ $t('cc_source_group') }}:</span> {{ item.source_group_name || item.zalo_group_id }}
+
+            <v-sheet
+              v-if="item.channel_name || item.source_group_name || item.zalo_group_id || (canOpenSource && (item.conversation_id || item.opened_session_id))"
+              class="case-info-card pa-3 mb-3 rounded-lg"
+              data-testid="case-source"
+            >
+              <div v-if="item.channel_name" class="case-source-row">
+                <v-icon size="15" class="case-source-icon">mdi-broadcast</v-icon>
+                <span class="case-source-label">{{ $t('cc_channel') }}:</span>
+                <span class="case-source-value">{{ item.channel_name }}</span>
+              </div>
+              <div v-if="item.source_group_name || item.zalo_group_id" class="case-source-row">
+                <v-icon size="15" class="case-source-icon">mdi-account-group-outline</v-icon>
+                <span class="case-source-label">{{ $t('cc_source_group') }}:</span>
+                <span class="case-source-value">{{ item.source_group_name || item.zalo_group_id }}</span>
+              </div>
+              <div v-if="canOpenSource && (item.conversation_id || item.opened_session_id)" class="mt-2">
+                <v-btn
+                  v-if="item.conversation_id"
+                  variant="tonal"
+                  color="primary"
+                  size="x-small"
+                  prepend-icon="mdi-message-text-outline"
+                  data-testid="case-open-conversation"
+                  @click="$emit('open-conversation', item)"
+                >{{ $t('cc_view_conversation') }}</v-btn>
+                <v-btn
+                  v-else-if="item.opened_session_id"
+                  variant="tonal"
+                  color="primary"
+                  size="x-small"
+                  prepend-icon="mdi-forum-outline"
+                  data-testid="case-open-session"
+                  @click="$emit('open-session', item.opened_session_id)"
+                >{{ $t('cc_view_session') }}</v-btn>
               </div>
             </v-sheet>
-            <div class="text-subtitle-2 mb-1">{{ $t(internalWork ? 'iw_detail' : 'cc_detail') }}</div>
-            <p class="mb-3 pre-wrap">{{ item.detail || '—' }}</p>
-            <template v-if="item.evidence">
-              <div class="text-subtitle-2 mb-1">{{ $t(internalWork ? 'iw_evidence' : 'cc_evidence') }}</div>
-              <v-sheet class="pa-2 mb-3 rounded pre-wrap" color="surface-variant">“{{ item.evidence }}”</v-sheet>
+
+            <div class="case-section-heading mb-1">{{ $t(internalWork ? 'iw_detail' : 'cc_detail') }}</div>
+            <p class="mb-3 pre-wrap text-body-2 case-detail-body">{{ displayDetail || '—' }}</p>
+
+            <template v-if="displayEvidence">
+              <div class="case-section-heading mb-1">{{ $t(internalWork ? 'iw_evidence' : 'cc_evidence') }}</div>
+              <v-sheet class="case-quote-card px-3 py-2 mb-3 pre-wrap text-body-2">“{{ displayEvidence }}”</v-sheet>
             </template>
             <template v-if="internalWork && (workAttachments.length || attachmentsUnavailable)">
               <div class="text-subtitle-2 mb-1">{{ $t('iw_attachments') }}</div>
@@ -131,71 +184,61 @@
                 </div>
               </div>
             </template>
-            <v-btn
-              v-if="canOpenSource && item.conversation_id"
-              variant="text"
-              size="small"
-              prepend-icon="mdi-message-text-outline"
-              class="mb-3 px-0"
-              data-testid="case-open-conversation"
-              @click="$emit('open-conversation', item)"
-            >{{ $t('cc_view_conversation') }}</v-btn>
-            <v-btn
-              v-else-if="canOpenSource && item.opened_session_id"
-              variant="text"
-              size="small"
-              prepend-icon="mdi-forum-outline"
-              class="mb-3 px-0"
-              data-testid="case-open-session"
-              @click="$emit('open-session', item.opened_session_id)"
-            >{{ $t('cc_view_session') }}</v-btn>
-
-            <div class="text-subtitle-2 mb-1">{{ $t('cc_alert_history') }}</div>
-            <div v-if="alertsUnavailable" class="text-body-2 text-error mb-3" role="alert">
-              {{ $t('cc_alert_unavailable') }}
-            </div>
-            <div v-else-if="alerts.length === 0" class="text-body-2 text-medium-emphasis mb-3" data-testid="case-alert-none">
-              {{ $t('cc_alert_none') }}
-            </div>
-            <template v-else>
-              <v-sheet
-                v-for="(alert, index) in alerts"
-                :key="`${alert.created_at}-${index}`"
-                class="pa-2 mb-2 rounded border"
-                :data-testid="`case-alert-${alert.status}`"
-              >
-                <div class="d-flex align-center ga-2">
-                  <v-chip size="x-small" variant="tonal" :color="alert.status === 'sent' ? 'success' : 'error'">
-                    {{ $t(alert.status === 'sent' ? 'cc_alert_sent' : 'cc_alert_failed') }}
-                  </v-chip>
-                  <span class="text-body-2">{{ alert.group_name || alert.zalo_group_id || alert.group_id || $t(alert.kind === 'fallback_staff' ? 'cc_alert_staff' : 'cc_alert_group_unknown') }}</span>
-                  <v-spacer />
-                  <span class="text-caption text-medium-emphasis">{{ formatDateTime(alert.created_at) }}</span>
-                </div>
-                <div v-if="alert.kind === 'fallback' || alert.kind === 'fallback_staff'" class="text-caption text-medium-emphasis">{{ $t('cc_alert_fallback') }}</div>
-                <div v-if="alert.error" class="text-caption text-error mt-1">{{ $t(`cc_alert_error_${alert.error}`, $t('cc_alert_error_delivery_failed')) }}</div>
-              </v-sheet>
+            <template v-if="!internalWork">
+              <div class="case-section-heading mb-1">{{ $t('cc_alert_history') }}</div>
+              <div v-if="alertsUnavailable" class="text-body-2 text-error mb-3" role="alert">
+                {{ $t('cc_alert_unavailable') }}
+              </div>
+              <div v-else-if="alerts.length === 0" class="text-body-2 text-medium-emphasis mb-3" data-testid="case-alert-none">
+                {{ $t('cc_alert_none') }}
+              </div>
+              <template v-else>
+                <v-sheet
+                  v-for="(alert, index) in alerts"
+                  :key="`${alert.created_at}-${index}`"
+                  class="pa-2 mb-2 rounded-lg border"
+                  :data-testid="`case-alert-${alert.status}`"
+                >
+                  <div class="d-flex align-center ga-2">
+                    <v-chip size="x-small" variant="tonal" :color="alert.status === 'sent' ? 'success' : 'error'">
+                      {{ $t(alert.status === 'sent' ? 'cc_alert_sent' : 'cc_alert_failed') }}
+                    </v-chip>
+                    <span class="text-body-2">{{ alert.group_name || alert.zalo_group_id || alert.group_id || $t(alert.kind === 'fallback_staff' ? 'cc_alert_staff' : 'cc_alert_group_unknown') }}</span>
+                    <v-spacer />
+                    <span class="text-caption text-medium-emphasis">{{ formatDateTime(alert.created_at) }}</span>
+                  </div>
+                  <div v-if="alert.kind === 'fallback' || alert.kind === 'fallback_staff'" class="text-caption text-medium-emphasis">{{ $t('cc_alert_fallback') }}</div>
+                  <div v-if="alert.error" class="text-caption text-error mt-1">{{ $t(`cc_alert_error_${alert.error}`, $t('cc_alert_error_delivery_failed')) }}</div>
+                </v-sheet>
+              </template>
             </template>
 
-            <div class="text-subtitle-2 mb-1">{{ $t('cc_history') }}</div>
-            <div class="mb-2">
-              <div v-for="e in events" :key="e.id" class="d-flex ga-2 mb-3" :data-testid="`case-event-${e.kind}`">
-                <v-icon size="small" class="mt-1" color="medium-emphasis">{{ caseEventIcon(e.kind) }}</v-icon>
-                <div>
-                  <div class="text-caption text-medium-emphasis">
-                    {{ $t(`cc_event_${e.kind}`) }} · {{ actorLabel(e) }} · {{ formatDateTime(e.created_at) }}
+            <div class="case-section-heading mb-2">{{ $t('cc_history') }}</div>
+            <div class="case-timeline mb-2">
+              <div v-for="e in events" :key="e.id" class="case-event-row" :data-testid="`case-event-${e.kind}`">
+                <v-icon size="16" class="case-event-icon" color="medium-emphasis">{{ caseEventIcon(e.kind) }}</v-icon>
+                <div class="case-event-content">
+                  <div class="case-event-meta">
+                    <span class="font-weight-medium">{{ $t(`cc_event_${e.kind}`) }}</span>
+                    <span> · {{ actorLabel(e) }} · </span>
+                    <span class="case-meta-inline" :title="formatDateTime(e.created_at)">
+                      <v-icon size="12">mdi-clock-outline</v-icon>
+                      <span class="tabular-nums">{{ formatTimeOnly(e.created_at) }}</span>
+                      <v-icon size="12" class="ml-1">mdi-calendar-outline</v-icon>
+                      <span class="tabular-nums">{{ formatDateOnly(e.created_at) }}</span>
+                    </span>
                   </div>
-                  <div class="pre-wrap text-body-2">{{ e.text }}</div>
+                  <div v-if="eventDisplayText(e)" class="pre-wrap text-body-2 case-event-text">{{ eventDisplayText(e) }}</div>
                 </div>
               </div>
             </div>
           </v-col>
 
           <v-col cols="12" md="5">
-            <v-select v-model="form.status" :items="statusOptions" :label="$t('cm_status')" density="compact" class="mb-2" hide-details data-testid="case-status" />
+            <v-select v-model="form.status" :items="statusOptions" :label="$t('cm_status')" variant="outlined" density="compact" class="mb-2" hide-details data-testid="case-status" />
             <v-row v-if="!internalWork" dense class="mb-2">
-              <v-col cols="6"><v-select v-model="form.severity" :items="severityOptions" :label="$t('cc_severity')" density="compact" hide-details /></v-col>
-              <v-col cols="6"><v-select v-model="form.type" :items="typeOptions" :label="$t('cc_type')" density="compact" hide-details /></v-col>
+              <v-col cols="6"><v-select v-model="form.severity" :items="severityOptions" :label="$t('cc_severity')" variant="outlined" density="compact" hide-details /></v-col>
+              <v-col cols="6"><v-select v-model="form.type" :items="typeOptions" :label="$t('cc_type')" variant="outlined" density="compact" hide-details /></v-col>
             </v-row>
             <v-select
               v-if="!internalWork && streamOptions.length > 1"
@@ -204,6 +247,7 @@
               :label="$t('cc_stream')"
               :hint="$t('cc_stream_hint')"
               persistent-hint
+              variant="outlined"
               density="compact"
               class="mb-2"
               data-testid="case-stream"
@@ -215,15 +259,16 @@
               item-title="title"
               item-value="value"
               :label="$t('cc_assignee')"
+              variant="outlined"
               density="compact"
               clearable
               class="mb-2"
               hide-details
               data-testid="case-assignee"
             />
-            <v-sheet v-else class="pa-3 mb-2 rounded" color="surface-variant" data-testid="case-assignee-readonly">
+            <v-sheet v-else class="case-info-card pa-3 mb-2 rounded-lg" data-testid="case-assignee-readonly">
               <div class="text-caption text-medium-emphasis">{{ $t('cc_assignee') }}</div>
-              <div>{{ item.assignee_name || '—' }}</div>
+              <div class="text-body-2 font-weight-medium">{{ item.assignee_name || '—' }}</div>
             </v-sheet>
             <div v-if="internalWork && canManageAssignees && item.assignee_zalo_id" class="text-caption text-medium-emphasis mb-2" data-testid="case-assignee-zalo-id">
               Zalo ID: {{ item.assignee_zalo_id }}
@@ -236,12 +281,13 @@
               persistent-hint
               rows="3"
               auto-grow
+              variant="outlined"
               density="compact"
               class="mb-3"
               data-testid="case-customer-update"
             />
-            <v-textarea v-model="form.resolution" :label="$t(internalWork ? 'iw_resolution' : 'cc_resolution')" rows="2" auto-grow density="compact" class="mb-2" hide-details />
-            <v-textarea v-model="form.note" :label="$t('cc_note')" rows="2" auto-grow density="compact" hide-details />
+            <v-textarea v-model="form.resolution" :label="$t(internalWork ? 'iw_resolution' : 'cc_resolution')" rows="2" auto-grow variant="outlined" density="compact" class="mb-2" hide-details />
+            <v-textarea v-model="form.note" :label="$t('cc_note')" rows="2" auto-grow variant="outlined" density="compact" hide-details />
           </v-col>
         </v-row>
       </v-card-text>
@@ -262,7 +308,8 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import {
   type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
-  elapsedMinutes, issueTypeLabelKey, mergeCaseImages, parseCaseImages, severityColor, streamName,
+  elapsedMinutes, formatDateOnly, formatTimeOnly, issueTypeLabelKey, mergeCaseImages, normalizeComparableText, parseCaseImages, severityColor, streamName,
+  workSourceColor, workSourceIcon,
 } from './labels'
 
 const props = withDefaults(defineProps<{
@@ -310,6 +357,48 @@ let handledAttachmentKey = ''
 const internalWork = computed(() => props.caseKind === 'internal_work' || item.value?.case_kind === 'internal_work')
 const canOpenSource = computed(() => props.canOpenSource !== false)
 const caseEndpoint = computed(() => `/tenants/${props.tenantId}/${internalWork.value ? 'internal-work' : 'customer-cases'}`)
+const isGroupCase = computed(() => Boolean(item.value?.zalo_group_id || item.value?.subject_type === 'group'))
+const primaryParty = computed(() => {
+  const c = item.value
+  if (!c) return ''
+  const customer = (c.customer_name || '').trim()
+  const group = (c.source_group_name || '').trim()
+  const reporter = (c.reporter_name || '').trim()
+  if (internalWork.value && customer && customer === group && reporter) return reporter
+  return customer || reporter || c.subject_id || '—'
+})
+const showDistinctReporter = computed(() => {
+  const reporter = (item.value?.reporter_name || '').trim()
+  return Boolean(reporter && reporter !== primaryParty.value)
+})
+const displayDetail = computed(() => {
+  const c = item.value
+  if (!c) return ''
+  const raw = (c.detail || '').trim()
+  if (!raw || !internalWork.value) return raw
+  const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  const titleNorm = normalizeComparableText(c.title)
+  const deduped: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const norm = normalizeComparableText(lines[i])
+    if (i === 0 && lines.length > 1 && norm === titleNorm) continue
+    if (deduped.length > 0 && normalizeComparableText(deduped[deduped.length - 1]) === norm) continue
+    deduped.push(lines[i])
+  }
+  return deduped.join('\n') || raw
+})
+const displayEvidence = computed(() => {
+  const c = item.value
+  if (!c) return ''
+  const raw = (c.evidence || '').trim()
+  if (!raw) return ''
+  if (!internalWork.value) return raw
+  const norm = normalizeComparableText(raw)
+  if (norm === normalizeComparableText(c.title) || norm === normalizeComparableText(displayDetail.value)) {
+    return ''
+  }
+  return raw
+})
 
 type AssigneeOption = { title: string; value: string }
 const form = reactive({
@@ -569,6 +658,29 @@ function actorLabel(e: CaseEvent) {
   if (e.actor === 'staff') return e.actor_name || t('cm_speaker_staff')
   return t(`cc_actor_${e.actor}`)
 }
+function eventDisplayText(e: CaseEvent) {
+  const raw = (e.text || '').trim()
+  if (!raw) return ''
+  if (!internalWork.value) return raw
+  const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
+  const seen = new Set<string>()
+  const suppressed = e.kind === 'opened'
+    ? new Set([
+        normalizeComparableText(item.value?.title),
+        normalizeComparableText(displayDetail.value),
+        normalizeComparableText(item.value?.detail),
+        normalizeComparableText(item.value?.evidence),
+      ].filter(Boolean))
+    : new Set<string>()
+  const out: string[] = []
+  for (const line of lines) {
+    const norm = normalizeComparableText(line)
+    if (!norm || seen.has(norm) || suppressed.has(norm)) continue
+    seen.add(norm)
+    out.push(line)
+  }
+  return out.join('\n')
+}
 function durationLabel(createdAt: string, endedAt?: string | null) {
   const minutes = elapsedMinutes(createdAt, endedAt)
   if (minutes < 60) return t('cc_minutes', { n: Math.max(1, minutes) })
@@ -612,11 +724,115 @@ onBeforeUnmount(() => {
   clearWorkAttachment()
 })
 
-defineExpose({ form, save, item, images, streams, alerts, internalWork, workAttachments, durationLabel, loadCaseImage, openWorkAttachment, activeImageUrl, imageErrorId, activeWorkAttachmentUrl, workAttachmentErrorId })
+defineExpose({ form, save, item, images, streams, alerts, internalWork, workAttachments, displayDetail, displayEvidence, durationLabel, loadCaseImage, openWorkAttachment, activeImageUrl, imageErrorId, activeWorkAttachmentUrl, workAttachmentErrorId })
 </script>
 
 <style scoped>
 .pre-wrap { white-space: pre-wrap; }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.case-dialog-header { line-height: 1.35; }
+.case-dialog-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.case-ref-pill {
+  display: inline-flex;
+  align-items: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: rgba(var(--v-theme-on-surface), 0.78);
+  background: rgba(var(--v-theme-on-surface), 0.06);
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
+}
+.case-code-pill {
+  display: inline-flex;
+  align-items: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+  color: #1565c0;
+  background: rgba(25, 118, 210, 0.09);
+  border: 1px solid rgba(25, 118, 210, 0.24);
+}
+.case-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  font-size: 0.8rem;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+}
+.case-meta-item,
+.case-meta-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.case-info-card {
+  background: rgba(var(--v-theme-on-surface), 0.035);
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.11);
+}
+.case-source-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+.case-source-row + .case-source-row { margin-top: 4px; }
+.case-source-icon {
+  align-self: center;
+  color: rgba(var(--v-theme-on-surface), 0.58);
+}
+.case-source-label {
+  color: rgba(var(--v-theme-on-surface), 0.65);
+  font-weight: 500;
+}
+.case-source-value {
+  color: rgb(var(--v-theme-on-surface));
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.case-section-heading {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.76);
+}
+.case-detail-body {
+  line-height: 1.5;
+  color: rgb(var(--v-theme-on-surface));
+}
+.case-quote-card {
+  border-left: 3px solid rgba(var(--v-theme-primary), 0.55);
+  background: rgba(var(--v-theme-on-surface), 0.035);
+  border-radius: 0 8px 8px 0;
+  color: rgba(var(--v-theme-on-surface), 0.88);
+  line-height: 1.45;
+}
+.case-timeline { display: grid; gap: 10px; }
+.case-event-row { display: flex; align-items: flex-start; gap: 8px; }
+.case-event-icon { margin-top: 2px; flex-shrink: 0; }
+.case-event-content { min-width: 0; flex: 1; }
+.case-event-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.76rem;
+  color: rgba(var(--v-theme-on-surface), 0.68);
+}
+.case-event-text { margin-top: 2px; color: rgb(var(--v-theme-on-surface)); }
+
 .image-link { width: 120px; text-decoration: none; color: inherit; }
 .image-link > a { color: inherit; text-decoration: none; }
 .image-desc {

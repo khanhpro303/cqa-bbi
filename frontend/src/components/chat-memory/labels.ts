@@ -272,6 +272,36 @@ export function caseStatusColor(s: string): string {
   return s === 'open' ? 'error' : s === 'in_progress' ? 'warning' : s === 'resolved' ? 'success' : 'grey'
 }
 
+export function workSourceColor(source?: string): string {
+  if (source === 'internbot') return 'deep-purple'
+  if (source === 'personal_zalo') return 'teal'
+  if (source === 'zalo_oa') return 'primary'
+  return 'grey'
+}
+
+export function workSourceIcon(source?: string): string {
+  if (source === 'internbot') return 'mdi-robot-outline'
+  if (source === 'personal_zalo') return 'mdi-account-circle-outline'
+  if (source === 'zalo_oa') return 'mdi-message-badge-outline'
+  return 'mdi-source-branch'
+}
+
+export function normalizeComparableText(value?: string | null): string {
+  return (value || '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+export function formatTimeOnly(v?: string | null): string {
+  if (!v) return '—'
+  return new Date(v).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+}
+
+export function formatDateOnly(v?: string | null, includeYear = true): string {
+  if (!v) return '—'
+  return new Date(v).toLocaleDateString('vi-VN', includeYear
+    ? { day: '2-digit', month: '2-digit', year: 'numeric' }
+    : { day: '2-digit', month: '2-digit' })
+}
+
 export function caseEventIcon(kind: string): string {
   switch (kind) {
     case 'opened': return 'mdi-alert-circle-outline'
