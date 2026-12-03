@@ -42,7 +42,8 @@ func TestInternbotConversationShowsTheRealThread(t *testing.T) {
 	}
 	prompt := internbotConversation(direct.TenantID, got)
 	if !strings.Contains(prompt, "<doan_chat_gan_day>\n"+strings.Join(want, "\n")+"\n</doan_chat_gan_day>") ||
-		!strings.Contains(prompt, "câu của nhân viên là đúng") {
+		!strings.Contains(prompt, "về đúng đối tượng và thời điểm trong tin đó") ||
+		!strings.Contains(prompt, "dùng công cụ được phép để kiểm tra yêu cầu mới") {
 		t.Fatalf("prompt:\n%s", prompt)
 	}
 	direct.RecentMessages[1].SenderName = "An & Bình"

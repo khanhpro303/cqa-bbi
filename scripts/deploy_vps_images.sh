@@ -34,6 +34,14 @@ app_health() {
   docker exec cqa-app wget -q -T 5 -O - http://127.0.0.1:8080/health
 }
 
+catalog_encoder_health() {
+  docker exec cqa-app sh -ec '
+    if [ -n "$CATALOG_IMAGE_ENCODER_URL" ]; then
+      wget --no-proxy -q -T 5 -O /dev/null http://127.0.0.1:8765/health
+    fi
+  '
+}
+
 healthy_revision() {
   python3 -c 'import json, sys; status = json.load(sys.stdin); sys.exit(not (status.get("status") == "ok" and status.get("version") == sys.argv[1]))' "$1"
 }
@@ -311,7 +319,8 @@ done
 healthy=0
 for attempt in $(seq 1 36); do
   if app_health > "$backup_dir/health.pending.json" &&
-    healthy_revision "$revision" < "$backup_dir/health.pending.json" 2>/dev/null; then
+    healthy_revision "$revision" < "$backup_dir/health.pending.json" 2>/dev/null &&
+    catalog_encoder_health; then
     healthy=1
     break
   fi

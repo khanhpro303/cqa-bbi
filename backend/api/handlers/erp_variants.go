@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/vietbui/chat-quality-agent/config"
@@ -38,11 +40,8 @@ func searchVariantsByAttributes(ctx context.Context, tenantID, parentCode, color
 	if c := strings.TrimSpace(color); c != "" {
 		query = query.Where("LOWER(thuoc_tinh_1) LIKE LOWER(?)", "%"+c+"%")
 	}
-	if s := normalizeSizeFilter(size); s != "" {
-		// Size uses exact case-insensitive equality so "L" does not also
-		// match "XL" / "XXL". The agent strips the "size " prefix via
-		// normalizeSizeFilter before the comparison.
-		query = query.Where("LOWER(thuoc_tinh_2) = LOWER(?)", s)
+	if sizes := variantSizeValues(size); len(sizes) > 0 {
+		query = query.Where("LOWER(TRIM(thuoc_tinh_2)) IN ?", sizes)
 	}
 	if b := strings.TrimSpace(brand); b != "" {
 		query = query.Where("LOWER(nhan_hieu_name) LIKE LOWER(?)", "%"+b+"%")
@@ -266,9 +265,9 @@ func normalizeMatchToken(s string) string {
 // Empty filter strings are skipped (do not constrain the result).
 func filterVariantsByAttributes(variants []map[string]interface{}, color, size, brand string) []map[string]interface{} {
 	color = strings.ToLower(strings.TrimSpace(color))
-	size = strings.ToLower(normalizeSizeFilter(size))
+	sizes := variantSizeValues(size)
 	brand = strings.ToLower(strings.TrimSpace(brand))
-	if color == "" && size == "" && brand == "" {
+	if color == "" && len(sizes) == 0 && brand == "" {
 		return variants
 	}
 
@@ -280,11 +279,9 @@ func filterVariantsByAttributes(variants []map[string]interface{}, color, size, 
 				continue
 			}
 		}
-		if size != "" {
-			// Size uses exact case-insensitive equality after normalisation
-			// so "L" does not also match "XL"/"XXL".
+		if len(sizes) > 0 {
 			val := strings.ToLower(strings.TrimSpace(getFirstNonEmptyMapString(v, "THUOC_TINH_2", "thuoc_tinh_2")))
-			if val != size {
+			if !slices.Contains(sizes, val) {
 				continue
 			}
 		}
@@ -334,6 +331,28 @@ func normalizeSizeFilter(raw string) string {
 		}
 	}
 	return s
+}
+
+// variantSizeValues keeps exact size matching while accepting common
+// equivalent labels for extended sizes. Other catalog codes remain literal.
+func variantSizeValues(raw string) []string {
+	size := strings.ToLower(normalizeSizeFilter(raw))
+	if size == "" {
+		return nil
+	}
+	var count int
+	repeated, hasL := strings.CutSuffix(size, "l")
+	numeric, hasX := strings.CutSuffix(repeated, "x")
+	if hasX && len(numeric) == 1 && numeric[0] >= '2' && numeric[0] <= '9' {
+		count = int(numeric[0] - '0')
+	} else if hasL && len(repeated) >= 2 && len(repeated) <= 9 && strings.Trim(repeated, "x") == "" {
+		count = len(repeated)
+	}
+	if count == 0 {
+		return []string{size}
+	}
+	prefix := strconv.Itoa(count) + "x"
+	return []string{prefix + "l", strings.Repeat("x", count) + "l", prefix}
 }
 
 // collectAvailableAttributes returns sorted unique non-empty values of

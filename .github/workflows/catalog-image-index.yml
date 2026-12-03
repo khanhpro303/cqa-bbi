@@ -1,0 +1,80 @@
+name: Manage catalog image index
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Inspect, sync, prune, verify, enable, or disable catalog image lookup
+        type: choice
+        required: true
+        options: [inspect, sync, prune, verify, enable, disable]
+      tenant_slug:
+        description: Exact tenant slug
+        type: string
+        required: true
+      query_vector:
+        description: Base64-encoded JSON image vector for verify and enable
+        type: string
+      expected_parent:
+        description: Expected catalog parent code for verify and enable
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-vps-main
+  cancel-in-progress: false
+
+jobs:
+  catalog:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run the catalog operation on the deployed revision
+        shell: bash
+        env:
+          TARGET_SHA: ${{ github.sha }}
+          OPERATION: ${{ inputs.operation }}
+          TENANT_SLUG: ${{ inputs.tenant_slug }}
+          QUERY_VECTOR: ${{ inputs.query_vector }}
+          EXPECTED_PARENT: ${{ inputs.expected_parent }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USERNAME }}
+          VPS_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$TENANT_SLUG" =~ ^[a-z0-9_-]{1,64}$ ]]
+          case "$OPERATION" in
+            inspect|sync|prune|disable)
+              test -z "$EXPECTED_PARENT$QUERY_VECTOR"
+              ;;
+            verify|enable)
+              [[ "$EXPECTED_PARENT" =~ ^[A-Za-z0-9_-]{1,100}$ ]]
+              [[ "$QUERY_VECTOR" =~ ^[A-Za-z0-9+/=]{1000,20000}$ ]]
+              ;;
+            *) exit 1 ;;
+          esac
+          : "${VPS_HOST:?}" "${VPS_USER:?}" "${VPS_KEY:?}"
+          ssh_dir=$(mktemp -d)
+          trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
+          printf '%s\n' "$VPS_KEY" > "$ssh_dir/key"
+          printf '%s\n' 'cqa-vps-deployment ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIvNjedlYQMH0CGwjOgJjjR0FA0t0138x7NcjLPih5pI' > "$ssh_dir/known_hosts"
+          test "$(ssh-keygen -lf "$ssh_dir/known_hosts" | awk '{print $2}')" = \
+            'SHA256:RBKTIUlSdGXAXXTXwFfui52CWuYadrjGCgW4eL1aLkg'
+          ssh_options=(
+            -T -l "$VPS_USER"
+            -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=12
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=3
+            -o HostKeyAlias=cqa-vps-deployment -o StrictHostKeyChecking=yes
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key"
+          )
+          printf '%s' "$QUERY_VECTOR" |
+            ssh "${ssh_options[@]}" -- "$VPS_HOST" \
+              "cd /home/karien/cqa-personal-zalo && test \"\$(git rev-parse HEAD)\" = '$TARGET_SHA' && exec bash scripts/catalog_image_operations.sh '$OPERATION' '$TENANT_SLUG' '$EXPECTED_PARENT' '$TARGET_SHA'"

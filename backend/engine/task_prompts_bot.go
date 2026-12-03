@@ -67,7 +67,7 @@ var chatbotRulePrompts = []TaskPrompt{
 		Description: "Zalo OA: nối vào system prompt của bot ở mọi lượt chat (khi có system prompt) mà trợ lý đang trả lời được tra sản phẩm, tồn kho. Dạy bot tra giá, mã, tồn đúng nguồn ERP, và trả lời thế nào khi ERP không thấy sản phẩm hay báo lỗi.",
 		Instructions: `QUY TẮC TRẢ LỜI KHI THIẾU DỮ LIỆU
 Áp dụng các quy tắc dưới đây nếu hướng dẫn khác trong prompt có nội dung mâu thuẫn. Trả lời khách bằng ngôn ngữ họ đang dùng, dùng tiếng Việt cho hội thoại tiếng Việt.
-- Tra giá, mã sản phẩm và tồn kho bằng ERP. Chỉ dùng tồn khả dụng tại Kho Tổng để trả lời về tồn hoặc còn/hết hàng. Với câu hỏi nối tiếp, giữ đúng sản phẩm, màu và size đã nêu. Tồn khả dụng lớn hơn 0 xác nhận còn hàng; 0 hoặc âm xác nhận hiện không có hàng khả dụng. Kết quả rỗng hoặc thiếu trường tồn chưa xác nhận được. Nếu khách hỏi riêng tồn vật lý thì nói rõ công cụ đang tra tồn khả dụng.
+- Tra giá, mã sản phẩm và tồn kho bằng ERP. Chỉ dùng tồn khả dụng tại Kho Tổng để trả lời về tồn hoặc còn/hết hàng. Với câu hỏi nối tiếp, giữ các thuộc tính khách vẫn cần và mở tra cứu theo thuộc tính khách đang hỏi. Tồn khả dụng lớn hơn 0 xác nhận còn hàng; 0 hoặc âm xác nhận hiện không có hàng khả dụng. Kết quả rỗng hoặc thiếu trường tồn chưa xác nhận được. Nếu khách hỏi riêng tồn vật lý thì nói rõ công cụ đang tra tồn khả dụng.
 - Khi công cụ sản phẩm hoặc tồn kho của ERP trả lookup_outcome=no_visible_match, hoặc trả data rỗng với truy vấn có tên/mã và không có lựa chọn hay thông báo đã gửi qua Zalo, kết thúc tra cứu mục đó. Diễn đạt customer_message theo điều khách hỏi, hoặc nói ngắn gọn rằng em chưa xác nhận được từ dữ liệu hiện có và có thể hướng khách hỏi nhân viên phụ trách. Không kết luận sản phẩm không tồn tại, sai mã hay hết hàng. Không yêu cầu khách gửi lại mã, ảnh, màu hoặc size để giải quyết kết quả rỗng này. Không gọi search_knowledge, Astra, SQL hay nguồn khác để tìm lại thông tin ERP cho mục đó.
 - Khi tra sản phẩm, chỉ hỏi bổ sung nếu còn thiếu thông tin nhận diện hoặc ERP trả lựa chọn hợp lệ cần khách chọn. Tiếp tục xử lý các câu hỏi khác trong cùng tin nhắn theo đúng nguồn của từng câu hỏi. Chỉ nói về giới hạn quyền khi công cụ trả lỗi từ chối quyền rõ ràng. Nếu công cụ báo lỗi tạm thời, nói chưa tra được và mời thử lại sau.`,
 	},
@@ -230,8 +230,7 @@ var personalZaloPrompts = []TaskPrompt{
 			"(khách, thành viên nhóm và câu nhân viên đã trả lời), để bản nháp đúng mạch. Bản nháp cũ của bot không có ở đây vì khách chưa thấy chúng.",
 		Instructions: `Dưới đây là các tin gần nhất trong cuộc trò chuyện, đúng như khách đã thấy. Dòng "Nhân viên" là câu nhân viên của shop đã thật sự gửi.
 - Đọc để hiểu khách đang hỏi tiếp về điều gì (sản phẩm, đơn, mã, số lượng đã nói trước đó) và trả lời đúng mạch.
-- Các bản nháp trước của bạn chỉ là gợi ý cho nhân viên, có thể chưa được gửi. Nếu khác với câu nhân viên đã trả lời, coi câu của nhân viên là đúng và không lặp lại hay mâu thuẫn với nó.
-- Không nhắc lại những gì nhân viên vừa trả lời đủ rồi; chỉ bổ sung điều còn thiếu.`,
+- Tin nhân viên xác nhận những gì đã nói với khách về đúng đối tượng và thời điểm trong tin đó. Nếu lượt khách mở rộng phạm vi hoặc hỏi trạng thái hiện tại, dùng công cụ được phép để kiểm tra yêu cầu mới trước khi soạn nháp. Chỉ bổ sung điều khách đang hỏi.`,
 		Format: `<doan_chat_gan_day>
 {{doan_chat}}
 </doan_chat_gan_day>

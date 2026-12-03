@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,8 +27,10 @@ func TestSearchVariantsByAttributesAppliesLineScopeBeforeLimit(t *testing.T) {
 		_ = pool.Close()
 	})
 	var sql string
+	var args []any
 	if err := database.Callback().Query().After("gorm:query").Register("fixture:variants", func(q *gorm.DB) {
 		sql = q.Statement.SQL.String()
+		args = slices.Clone(q.Statement.Vars)
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -43,6 +46,54 @@ func TestSearchVariantsByAttributesAppliesLineScopeBeforeLimit(t *testing.T) {
 	}
 	if strings.Index(sql, "ten_dong_bo_web = ?") > strings.Index(sql, "LIMIT") {
 		t.Errorf("line scope must come before LIMIT: %s", sql)
+	}
+	if _, err := searchVariantsByAttributes(t.Context(), "t", "SP000557", "", "size 3XL", "", 10, line); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []any{"3xl", "xxxl", "3x", "SP000557", "t"} {
+		if !slices.Contains(args, want) {
+			t.Errorf("variant SQL arguments %v lack %q", args, want)
+		}
+	}
+	if !strings.Contains(sql, "LOWER(TRIM(thuoc_tinh_2)) IN (?,?,?)") ||
+		strings.Contains(sql, "LOWER(thuoc_tinh_1)") {
+		t.Errorf("size must narrow the existing line before limit while searching any color: %s", sql)
+	}
+}
+
+func TestFilterVariantsByAttributesMatchesEquivalentSizeLabelsOnly(t *testing.T) {
+	rows := []map[string]interface{}{
+		{"THUOC_TINH_1": "Cam", "THUOC_TINH_2": "XXXL"},
+		{"THUOC_TINH_1": "Xanh", "THUOC_TINH_2": "3XL"},
+		{"THUOC_TINH_1": "Trắng", "THUOC_TINH_2": " 3X "},
+		{"THUOC_TINH_1": "Cam", "THUOC_TINH_2": "XXL"},
+		{"THUOC_TINH_1": "Xanh", "THUOC_TINH_2": "4XL"},
+		{"THUOC_TINH_1": "Đen", "THUOC_TINH_2": "XL"},
+		{"THUOC_TINH_1": "Đen", "THUOC_TINH_2": "L"},
+	}
+	for _, tc := range []struct {
+		color, size string
+		want        []int
+	}{
+		{size: "3xl", want: []int{0, 1, 2}},
+		{size: "size 3X", want: []int{0, 1, 2}},
+		{color: "cam", size: "3X", want: []int{0}},
+		{color: "cam", size: "2XL", want: []int{3}},
+		{size: "4XL", want: []int{4}},
+		{size: "L", want: []int{6}},
+		{color: "đen", want: []int{5, 6}},
+	} {
+		got := filterVariantsByAttributes(rows, tc.color, tc.size, "")
+		if len(got) != len(tc.want) {
+			t.Errorf("color %q size %q returned %v", tc.color, tc.size, got)
+			continue
+		}
+		for i, row := range tc.want {
+			if got[i]["THUOC_TINH_2"] != rows[row]["THUOC_TINH_2"] {
+				t.Errorf("color %q size %q returned %v", tc.color, tc.size, got)
+				break
+			}
+		}
 	}
 }
 

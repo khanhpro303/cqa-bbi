@@ -42,11 +42,12 @@ func newERPMCPTool(name, description, resource string, required []string, fields
 }
 
 const erpLookupToolInstruction = " Khi lookup_outcome=no_visible_match, dùng customer_message theo nội dung khách hỏi và dừng tra mục đó. Không yêu cầu gửi lại mã hoặc ảnh, không tra lại qua search_knowledge. Kết quả này không xác nhận tồn kho hay sự tồn tại của sản phẩm."
+const erpVariantToolDescription = "Tra các biến thể trong một dòng đã xác định bằng parent_code. Dùng include_stock=true để tìm biến thể còn hàng theo thuộc tính. Điền size nếu khách giữ size và muốn xem màu nào còn; điền color nếu khách giữ màu và muốn xem size nào còn. Điền cả hai nếu khách yêu cầu cả màu và size."
 
 var erpMCPTools = []erpMCPTool{
 	promotionMCPTool(),
-	newERPMCPTool("search_products", "Tìm dòng sản phẩm, giá, hoặc các dòng trùng tên. search là tên hoặc mã người dùng hỏi. intent là price hoặc stock. Tool này không trả tồn kho: hỏi tồn của cả dòng thì gọi tiếp inventory_by_line với line_name là web_name tìm được, không lấy parent_codes để gọi inventory_by_sku."+erpLookupToolInstruction, "products", []string{"search"}, "search", "limit", "intent", "exact_web_name", "color", "size", "brand", "parent_code"),
-	newERPMCPTool("search_product_variants", "Tra màu, size hoặc giá biến thể của mã cha đã xác định. include_stock đính kèm tồn khả dụng 1.KHO-TONG khi tra được. Biến thể thiếu ton_kho chưa có kết quả tồn."+erpLookupToolInstruction, "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock"),
+	newERPMCPTool("search_products", "Tìm dòng sản phẩm, giá, hoặc các dòng trùng tên. search là tên, mã hoặc loại sản phẩm khách hỏi. intent là price hoặc stock. Tool này không trả tồn kho. Nếu cần tồn theo màu hay size, lấy mã cha rồi gọi search_product_variants với include_stock=true. Chỉ dùng inventory_by_line khi cần tồn tổng của dòng."+erpLookupToolInstruction, "products", []string{"search"}, "search", "limit", "intent", "exact_web_name", "color", "size", "brand", "parent_code"),
+	newERPMCPTool("search_product_variants", erpVariantToolDescription+" include_stock đính kèm tồn khả dụng 1.KHO-TONG khi tra được. Biến thể thiếu ton_kho chưa có kết quả tồn."+erpLookupToolInstruction, "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock"),
 	newERPMCPTool("inventory_by_sku", "Tra tồn khả dụng 1.KHO-TONG của MỘT biến thể. Khi chỉ có tên dòng và thuộc tính màu/size, dùng search cùng color/size/brand để phân giải SKU. Hỏi tồn của cả dòng thì dùng inventory_by_line; nếu lỡ truyền mã cha, hệ thống trả tổng cả dòng."+erpLookupToolInstruction, "inventory", nil, "sku", "search", "limit", "parent_code", "exact_web_name", "color", "size", "brand"),
 	newERPMCPTool("inventory_by_line", "Cộng tồn khả dụng 1.KHO-TONG của các SKU được phép xem thuộc dòng đã xác nhận (line_name là web_name chính xác, ví dụ LS2 FF818). Nếu tên còn mơ hồ, dùng search_products trước."+erpLookupToolInstruction, "inventory", []string{"line_name"}, "line_name"),
 	newERPMCPTool("find_customer", "Tra thông tin khách hàng theo tên hoặc mã trong phạm vi được phép.", "customers", nil, "search", "limit", "partner_id"),
@@ -62,7 +63,7 @@ func erpMCPToolsForAgent(agentType string) []erpMCPTool {
 	for i := range tools {
 		switch tools[i].Name {
 		case "search_product_variants":
-			tools[i].Description = "Tra màu, size hoặc giá biến thể của mã cha đã xác định. include_stock đính kèm trạng thái còn hàng/hết hàng (in_stock, stock_status) tại 1.KHO-TONG khi tra được (không trả số lượng tồn). Biến thể thiếu trạng thái tồn chưa có kết quả tồn." + erpLookupToolInstruction
+			tools[i].Description = erpVariantToolDescription + " include_stock đính kèm trạng thái còn hàng/hết hàng (in_stock, stock_status) tại 1.KHO-TONG khi tra được. Biến thể thiếu trạng thái tồn chưa có kết quả tồn." + erpLookupToolInstruction
 		case "inventory_by_sku":
 			tools[i].Description = "Kiểm tra tình trạng còn hàng hay hết hàng tại 1.KHO-TONG của MỘT biến thể (trả in_stock, stock_status; không nêu số lượng tồn). Khi chỉ có tên dòng và thuộc tính màu/size, dùng search cùng color/size/brand để phân giải SKU. Hỏi tồn của cả dòng thì dùng inventory_by_line; nếu lỡ truyền mã cha, hệ thống trả tình trạng cả dòng." + erpLookupToolInstruction
 		case "inventory_by_line":

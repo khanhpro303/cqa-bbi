@@ -25,6 +25,11 @@ type PersonalPhoto struct {
 
 var downloadPersonalPhoto = NewDownloader(channels.AllowedPersonalZaloAttachmentURL)
 
+// DownloadPersonalPhoto fetches a Zalo attachment using the same restrictions as vision.
+func DownloadPersonalPhoto(ctx context.Context, url string) (ai.ImageInput, error) {
+	return downloadPersonalPhoto(ctx, strings.TrimSpace(url))
+}
+
 // PersonalPhotoPreviewURL reads the fallback URL used by older imported
 // photos that did not carry a structured attachment.
 func PersonalPhotoPreviewURL(content string) string {

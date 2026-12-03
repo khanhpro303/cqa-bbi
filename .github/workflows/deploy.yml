@@ -47,6 +47,8 @@ jobs:
         run: python3 -m unittest discover -s scripts -p test_retain_deploy_backups.py
       - name: Test VPS image deployment script
         run: python3 -m unittest discover -s scripts -p test_deploy_workflow.py
+      - name: Test catalog activation and rollback
+        run: python3 -m unittest discover -s scripts -p test_catalog_image_operations.py
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25'
@@ -121,6 +123,9 @@ jobs:
           docker build --platform linux/amd64 \
             --label "org.opencontainers.image.revision=$TARGET_SHA" \
             --tag "cqa-personal-zalo-gateway:ci-$TARGET_SHA" personal-zalo-gateway
+
+          docker run --rm -i --network none --user node --entrypoint /opt/catalog-encoder/bin/python \
+            "cqa-app:ci-$TARGET_SHA" - < scripts/smoke_catalog_image_encoder.py
 
           bundle_dir="$RUNNER_TEMP/cqa-image-bundle"
           mkdir -p "$bundle_dir"
