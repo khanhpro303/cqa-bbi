@@ -1,2 +1,4 @@
 # Known-benign test fixture URL in backend/channels/zalo_oa_product_images_test.go
 https://user:secret@images.example.com
+# Known-benign rejected URL fixture in backend/engine/catalog_image_sync_test.go
+https://user:password@example.test
