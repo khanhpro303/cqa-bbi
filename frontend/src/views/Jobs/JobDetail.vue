@@ -8,7 +8,7 @@
       <h1 class="text-subtitle-1 text-md-h5 font-weight-bold ml-1 flex-grow-1 text-truncate" style="min-width: 0;">{{ job?.name || '...' }}</h1>
       <div class="d-flex align-center flex-shrink-0 ga-1">
       <v-btn v-if="isPromotionSyncJob && authStore.canView('crm')" variant="outlined" size="small"
-        :to="{ name: 'crm', params: { tenantId }, query: { tab: 'customers' } }">
+        :to="{ name: 'crm', params: { tenantId }, query: { tab: 'promotions', promotion_source: promotionSource } }">
         Khuyến mãi B2B trong CRM
       </v-btn>
       <template v-if="!isPromotionSyncJob && authStore.canEdit('jobs') && (job?.job_type !== 'ops_daily_report' || authStore.canView('messages'))">
@@ -133,14 +133,14 @@
       <v-row dense>
         <v-col cols="6" sm="3">
           <div class="text-caption text-grey">{{ $t('job_type') }}</div>
-          <v-chip v-if="isPromotionSyncJob" size="small" color="info" variant="tonal">Đồng bộ khuyến mãi B2B</v-chip>
+          <v-chip v-if="isPromotionSyncJob" size="small" color="info" variant="tonal">{{ promotionJobLabel }}</v-chip>
           <v-chip v-else size="small" :color="job.job_type === 'qc_analysis' ? 'primary' : job.job_type === 'classification' ? 'secondary' : (job.job_type === 'erp_product_cache' || job.job_type === 'erp_customer_cache' ? 'info' : 'warning')" variant="tonal">
             {{ job.job_type === 'product_recommendations' ? 'Gợi ý sản phẩm' : job.job_type === 'ops_daily_report' ? 'Báo cáo vận hành' : job.job_type === 'qc_analysis' ? $t('job_qc') : job.job_type === 'classification' ? $t('job_classification') : (job.job_type === 'erp_product_cache' ? $t('job_erp_product_cache') : (job.job_type === 'erp_customer_cache' ? $t('job_erp_customer_cache') : $t('job_chatbot_toggle'))) }}
           </v-chip>
         </v-col>
         <v-col v-if="isPromotionSyncJob" cols="6" sm="3">
           <div class="text-caption text-grey">Nguồn dữ liệu</div>
-          <div class="text-body-2 font-weight-medium">CDP</div>
+          <div class="text-body-2 font-weight-medium">{{ promotionSourceLabel }}</div>
         </v-col>
         <v-col cols="6" sm="3" v-else-if="job.job_type !== 'chatbot_toggle' && job.job_type !== 'erp_product_cache' && job.job_type !== 'erp_customer_cache'">
           <div class="text-caption text-grey">{{ $t('ai_model') }}</div>
@@ -998,7 +998,7 @@
               <template v-if="isPromotionSyncJob || job?.job_type === 'chatbot_toggle' || job?.job_type === 'erp_product_cache' || job?.job_type === 'erp_customer_cache'">
                 <td class="text-body-2">
                   <template v-if="isPromotionSyncJob">
-                    <span v-if="run.status === 'running'">Đang đồng bộ từ CDP</span>
+                    <span v-if="run.status === 'running'">Đang đồng bộ từ {{ promotionSourceLabel }}</span>
                     <span v-else-if="parseSummary(run.summary).program_count != null">
                       Đã đồng bộ {{ parseSummary(run.summary).program_count }} chương trình
                     </span>
@@ -1336,7 +1336,10 @@ function outputBrand(output: { type?: string; route_id?: string }) {
   return resolveOutputBrand(output, notificationRoutes.value)
 }
 const job = ref<Record<string, any> | null>(null)
-const isPromotionSyncJob = computed(() => job.value?.job_type === 'b2b_promotion_sync')
+const isPromotionSyncJob = computed(() => job.value?.job_type === 'b2b_promotion_sync' || job.value?.job_type === 'web_dealer_promotion_sync')
+const promotionSource = computed(() => job.value?.job_type === 'web_dealer_promotion_sync' ? 'web_dealer' : 'mini_app')
+const promotionSourceLabel = computed(() => promotionSource.value === 'web_dealer' ? 'Web Dealer' : 'Mini App (CDP)')
+const promotionJobLabel = computed(() => promotionSource.value === 'web_dealer' ? 'Đồng bộ khuyến mãi Web Dealer' : 'Đồng bộ khuyến mãi B2B')
 const tenantAIProvider = ref('')
 const tenantAIModel = ref('')
 const isClassification = computed(() => job.value?.job_type === 'classification')

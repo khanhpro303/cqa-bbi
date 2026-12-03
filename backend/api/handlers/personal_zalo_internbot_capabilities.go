@@ -99,7 +99,7 @@ func GetPersonalZaloInternbotCapabilities(c *gin.Context) {
 	}
 	capabilities := internbotCapabilitiesFor(channel.TenantID, settings, engine.ResolveTenantLangflowConfig(settings, cfg), plan,
 		customercases.EnabledFor(channel.Metadata))
-	if promotionService.ConfiguredFor(channel.TenantID) {
+	if hasPromotionSource(channel.TenantID) {
 		access, err := loadPromotionBotAccess(ctx, channel.TenantID)
 		if err != nil || !access[promotionBotInternbot] {
 			disabledTool := func(name string) bool { return name == agents.ToolB2BPromotions }

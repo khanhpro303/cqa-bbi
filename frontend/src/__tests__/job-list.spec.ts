@@ -96,6 +96,16 @@ describe('JobList single-line table and recommendation task creation', () => {
         last_run_at: '2026-11-30T00:05:07Z',
         last_run_status: 'success',
       },
+      {
+        id: 'dealer-promo-job',
+        tenant_id: 'tenant-a',
+        name: 'Đồng bộ khuyến mãi Web Dealer',
+        description: 'Đọc thể lệ từ WordPress.',
+        job_type: 'web_dealer_promotion_sync',
+        is_active: true,
+        last_run_at: null,
+        last_run_status: '',
+      },
     )
 
     const wrapper = renderJobList()
@@ -105,7 +115,7 @@ describe('JobList single-line table and recommendation task creation', () => {
     expect(headers).toEqual(['Tên công việc', 'Mô tả', 'Trạng thái', 'Chạy lần cuối', 'Thao tác'])
 
     const rows = wrapper.findAll('tbody tr.job-row')
-    expect(rows).toHaveLength(2)
+    expect(rows).toHaveLength(3)
 
     // First row: description sits in its own truncated single-line element, not stacked under the title
     const firstCells = rows[0]!.findAll('td')
@@ -119,6 +129,8 @@ describe('JobList single-line table and recommendation task creation', () => {
     const secondCells = rows[1]!.findAll('td')
     expect(secondCells[1]!.text()).toBe('—')
     expect(secondCells[3]!.get('.text-no-wrap').text()).toContain('success')
+
+    expect(rows[2]!.findAll('td')[4]!.findAll('button')).toHaveLength(0)
   })
 
   it('allows admin to add the product recommendation job when missing and hides button when present', async () => {

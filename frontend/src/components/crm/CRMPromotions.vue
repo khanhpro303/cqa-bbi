@@ -1,5 +1,20 @@
 <template>
   <div class="promo-workspace">
+    <v-btn-toggle
+      v-model="selectedSource"
+      mandatory
+      density="compact"
+      variant="outlined"
+      color="primary"
+      class="promo-source-toggle mb-4"
+      :disabled="syncing || configOpen || configLoading || saving"
+      aria-label="Chọn nguồn chương trình khuyến mãi"
+      @update:model-value="changeSource"
+    >
+      <v-btn value="mini_app" class="text-none">Mini App</v-btn>
+      <v-btn value="web_dealer" class="text-none">Web Dealer</v-btn>
+    </v-btn-toggle>
+
     <!-- Hero / Workspace Status & Actions -->
     <v-card variant="outlined" class="promo-hero-card mb-4" :loading="loading || syncing">
       <div class="promo-hero-top">
@@ -32,7 +47,7 @@
               </v-chip>
             </div>
             <p class="text-caption text-medium-emphasis mt-1 mb-0 promo-subtitle">
-              Nguồn CDP · Đồng bộ thành công {{ catalog?.last_success_at ? formatDate(catalog.last_success_at) : 'chưa có' }}
+              Nguồn {{ sourceLabel }} · Đồng bộ thành công {{ catalog?.last_success_at ? formatDate(catalog.last_success_at) : 'chưa có' }}
             </p>
           </div>
         </div>
@@ -96,7 +111,7 @@
             </div>
             <div class="promo-kpi-content">
               <span class="promo-kpi-value">{{ formatNumber(approvedCount) }}</span>
-              <span class="promo-kpi-label">Đã duyệt & áp dụng</span>
+              <span class="promo-kpi-label">{{ isWebDealer ? 'Chương trình đồng bộ' : 'Đã duyệt & áp dụng' }}</span>
             </div>
           </button>
           <div v-else class="promo-kpi-item">
@@ -110,7 +125,7 @@
           </div>
 
           <button
-            v-if="canManage"
+            v-if="canManage && !isWebDealer"
             type="button"
             class="promo-kpi-item promo-kpi-item--interactive"
             :class="{ 'promo-kpi-item--active': viewScope === 'pending' }"
@@ -173,6 +188,10 @@
         {{ status[catalog.state].message }}
       </v-alert>
 
+      <v-alert v-if="isWebDealer && catalog.incomplete_count" type="warning" variant="tonal" density="compact" class="mb-4">
+        {{ formatNumber(catalog.incomplete_count) }} chương trình có thể lệ thiếu hoặc không hợp lệ. Kiểm tra cấu hình trên Web Dealer để dùng khi tư vấn.
+      </v-alert>
+
       <!-- Filter & View Scope Toolbar -->
       <v-card v-if="showCatalogControls" variant="outlined" class="promo-toolbar-card mb-5">
         <div class="promo-toolbar">
@@ -214,7 +233,7 @@
           </v-form>
 
           <v-btn-toggle
-            v-if="canManage"
+            v-if="canManage && !isWebDealer"
             v-model="viewScope"
             mandatory
             density="compact"
@@ -264,7 +283,9 @@
             <p class="text-caption text-medium-emphasis mb-0 promo-section-caption">
               {{ group.pending
                 ? 'Chương trình mới từ CDP cần chọn đại lý trước khi AI tư vấn.'
-                : 'AI chỉ tư vấn các chương trình đã duyệt, còn hiệu lực và đúng phạm vi đại lý.' }}
+                : isWebDealer
+                  ? 'AI tư vấn theo thể lệ Web Dealer, thời gian hiệu lực và đúng phạm vi đại lý từ nguồn.'
+                  : 'AI chỉ tư vấn các chương trình đã duyệt, còn hiệu lực và đúng phạm vi đại lý.' }}
             </p>
           </div>
 
@@ -335,7 +356,7 @@
                     Duyệt cho đại lý
                   </v-btn>
                   <v-btn
-                    v-else-if="!group.pending && canManage"
+                    v-else-if="!group.pending && canManage && !isWebDealer"
                     icon="mdi-pencil-outline"
                     size="small"
                     variant="text"
@@ -353,7 +374,7 @@
                 <div class="promo-meta-row">
                   <v-icon size="15" class="promo-meta-icon">mdi-calendar-range</v-icon>
                   <span class="promo-meta-text promo-tabular">
-                    Hiệu lực {{ formatDate(program.starts_at) }} – {{ formatDate(program.ends_at) }}
+                    {{ formatValidity(program) }}
                   </span>
                 </div>
                 <div v-if="!filters.customerCode && program.audience" class="promo-meta-row">
@@ -361,8 +382,16 @@
                   <span class="promo-meta-text">
                     {{ program.audience.all_customers
                       ? 'Tất cả đại lý đã xác minh'
-                      : `Đại lý ${program.audience.customer_codes?.join(', ') || 'được duyệt'}` }}
+                      : program.audience_unmapped
+                        ? 'Không có đại lý đủ điều kiện'
+                        : program.audience.customer_codes?.length
+                          ? `Đại lý ${program.audience.customer_codes.join(', ')}`
+                          : 'Đại lý theo danh sách áp dụng' }}
                   </span>
+                </div>
+                <div v-if="isWebDealer && program.audience_unmapped" class="promo-meta-row">
+                  <v-icon size="15" color="warning" class="promo-meta-icon">mdi-account-alert-outline</v-icon>
+                  <span class="promo-meta-text text-warning">Chưa ánh xạ được mã khách hàng từ Web Dealer</span>
                 </div>
                 <div
                   v-if="program.audience && (program.audience.pool_buy_skus || program.audience.repeat_gifts)"
@@ -374,6 +403,13 @@
                   <v-chip v-if="program.audience.repeat_gifts" size="x-small" variant="outlined" color="indigo">
                     Nhân quà theo bội số
                   </v-chip>
+                </div>
+                <div v-if="isWebDealer && (program.usage_mode === 'once' || program.warn_if_used || program.exclude_other_promotions || program.multiply_gift_quantity || program.multiply_discount_quantity)" class="d-flex flex-wrap ga-1 mt-1">
+                  <v-chip v-if="program.usage_mode === 'once'" size="x-small" variant="outlined">Một lần mỗi đại lý</v-chip>
+                  <v-chip v-if="program.warn_if_used" size="x-small" variant="outlined" color="warning">Kiểm tra đã sử dụng</v-chip>
+                  <v-chip v-if="program.exclude_other_promotions" size="x-small" variant="outlined" color="warning">Không cộng dồn CTKM</v-chip>
+                  <v-chip v-if="program.multiply_gift_quantity" size="x-small" variant="outlined" color="indigo">Nhân quà theo bội số</v-chip>
+                  <v-chip v-if="program.multiply_discount_quantity" size="x-small" variant="outlined" color="teal">Nhân lượng giảm theo bội số</v-chip>
                 </div>
               </div>
 
@@ -389,7 +425,7 @@
                       <code v-if="condition.condition_code" class="promo-condition-code">
                         {{ condition.condition_code }}
                       </code>
-                      <span v-if="condition.buy_quantity || condition.buy_skus?.length">
+                      <span v-if="condition.buy_quantity || condition.buy_skus?.length || condition.buy_slots?.length">
                         {{ describePurchase(condition, program.sku_names) }}
                       </span>
                       <span v-if="condition.min_invoice_amount" class="promo-tabular">
@@ -416,6 +452,15 @@
                         <template v-if="condition.discount_quantity"> cho tối đa {{ formatNumber(condition.discount_quantity) }} món</template>
                         <template v-if="condition.discount_skus?.length"> thuộc {{ formatSKUs(condition.discount_skus, program.sku_names) }}</template>
                       </span>
+                      <span v-if="condition.discount_percent_by_sku && Object.keys(condition.discount_percent_by_sku).length" class="font-weight-medium promo-reward-text">
+                        → Giảm theo lựa chọn {{ describeDiscounts(condition, program.sku_names) }}
+                      </span>
+                      <v-chip v-if="condition.gift_stock_state === 'unavailable'" size="x-small" color="error" variant="tonal">
+                        Quà đang hết hàng
+                      </v-chip>
+                      <v-chip v-else-if="condition.gift_stock_state === 'unknown'" size="x-small" color="warning" variant="tonal">
+                        Chưa xác minh tồn quà
+                      </v-chip>
                       <v-chip
                         v-if="condition.requires_confirmation"
                         size="x-small"
@@ -492,7 +537,7 @@
             <v-icon color="primary" size="22">
               {{ reviewProgram ? 'mdi-check-decagram-outline' : 'mdi-cog-outline' }}
             </v-icon>
-            <span>{{ reviewProgram ? 'Duyệt chương trình cho đại lý' : 'Cấu hình khuyến mãi B2B' }}</span>
+            <span>{{ reviewProgram ? 'Duyệt chương trình cho đại lý' : `Cấu hình nguồn ${sourceLabel}` }}</span>
           </span>
           <v-btn
             icon="mdi-close"
@@ -513,7 +558,7 @@
 
           <template v-if="configLoaded">
             <v-alert v-if="!configured" type="warning" variant="tonal" density="compact" class="mb-4">
-              CQA chưa cấu hình kết nối chỉ đọc tới CDP.
+              CQA chưa cấu hình kết nối chỉ đọc tới {{ sourceLabel }}.
             </v-alert>
 
             <v-sheet v-if="!reviewProgram" border rounded="lg" class="pa-3 px-4 mb-4 promo-schedule-box">
@@ -533,16 +578,16 @@
                 <code class="promo-code-pill">{{ reviewProgram.program_code }}</code>
               </div>
               <p class="text-caption text-medium-emphasis mt-1 mb-0 promo-tabular">
-                Hiệu lực {{ formatDate(reviewProgram.starts_at) }} – {{ formatDate(reviewProgram.ends_at) }}
+                {{ formatValidity(reviewProgram) }}
                 · {{ formatNumber(reviewProgram.conditions?.length ?? 0) }} thể lệ áp dụng
               </p>
             </v-sheet>
 
-            <p v-if="!reviewProgram && !drafts.length" class="text-body-2 text-medium-emphasis my-3">
+            <p v-if="!isWebDealer && !reviewProgram && !drafts.length" class="text-body-2 text-medium-emphasis my-3">
               Chọn chương trình trong danh sách Chờ duyệt để thêm phạm vi áp dụng.
             </p>
 
-            <div class="d-flex flex-column ga-3">
+            <div v-if="!isWebDealer" class="d-flex flex-column ga-3">
               <v-sheet
                 v-for="draft in visibleDrafts"
                 :key="draft.programCode"
@@ -615,7 +660,7 @@
             color="primary"
             variant="flat"
             :loading="saving"
-            :disabled="!configLoaded"
+            :disabled="!configLoaded || (isWebDealer && scheduleEnabled === savedScheduleEnabled)"
             @click="saveConfig"
           >
             {{ reviewProgram ? 'Lưu phê duyệt' : 'Lưu cấu hình' }}
@@ -631,7 +676,8 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { isAxiosError } from 'axios'
 import api from '../../api'
 
-type CatalogState = 'unconfigured' | 'pending' | 'current' | 'stale' | 'unavailable'
+type PromotionSource = 'mini_app' | 'web_dealer'
+type CatalogState = 'not_ready' | 'unconfigured' | 'pending' | 'current' | 'stale' | 'unavailable'
 type ViewScope = 'all' | 'pending' | 'approved'
 type Approval = {
   program_code: string
@@ -641,9 +687,11 @@ type Approval = {
   repeat_gifts: boolean
 }
 type Condition = {
+  kind?: string
   condition_code?: string
   buy_quantity?: number
   buy_skus?: string[]
+  buy_slots?: string[][]
   buy_quantity_pooled?: boolean
   gift_quantity?: number
   gift_skus?: string[]
@@ -652,15 +700,26 @@ type Condition = {
   discount_value?: number
   discount_quantity?: number
   discount_skus?: string[]
+  discount_percent_by_sku?: Record<string, number>
+  gift_stock_state?: 'available' | 'unavailable' | 'unknown'
   requires_confirmation?: boolean
 }
 type Program = {
+  source?: PromotionSource
+  source_id?: string
   program_code: string
   program_name: string
-  starts_at: string
-  ends_at: string
+  starts_at?: string
+  ends_at?: string
   conditions: Condition[]
   source_status?: 'active' | 'inactive'
+  scope?: string
+  usage_mode?: string
+  warn_if_used?: boolean
+  multiply_gift_quantity?: boolean
+  multiply_discount_quantity?: boolean
+  exclude_other_promotions?: boolean
+  audience_unmapped?: boolean
   audience?: Approval
   sku_names?: Record<string, string>
 }
@@ -671,6 +730,7 @@ type Catalog = {
   programs: Program[]
   pending_programs?: Program[]
   discovery_limited?: boolean
+  incomplete_count?: number
   job?: Job
 }
 type Config = { configured: boolean; approvals: Approval[]; approval_revision?: number; job?: Job }
@@ -685,25 +745,33 @@ type Draft = {
 
 const props = defineProps<{
   tenantId: string
+  initialSource?: PromotionSource
   customerCodes: string[]
   canManage: boolean
   canViewJobs: boolean
 }>()
 
-const status: Record<CatalogState, { label: string; color: string; icon: string; alert: 'info' | 'warning'; message: string }> = {
+const status = computed<Record<CatalogState, { label: string; color: string; icon: string; alert: 'info' | 'warning'; message: string }>>(() => ({
+  not_ready: {
+    label: 'Nguồn chưa sẵn sàng',
+    color: 'warning',
+    icon: 'mdi-database-alert-outline',
+    alert: 'warning',
+    message: 'Web Dealer chưa có cấu trúc dữ liệu khuyến mãi sẵn sàng để đồng bộ.',
+  },
   unconfigured: {
     label: 'Chưa cấu hình',
     color: 'grey',
     icon: 'mdi-cog-outline',
     alert: 'info',
-    message: 'Cần cấu hình nguồn đọc CDP.',
+    message: `Cần cấu hình kết nối chỉ đọc tới ${sourceLabel.value}.`,
   },
   pending: {
     label: 'Chờ đồng bộ',
     color: 'info',
     icon: 'mdi-clock-outline',
     alert: 'info',
-    message: 'Đang chờ lần đồng bộ đầu tiên từ CDP.',
+    message: `Đang chờ lần đồng bộ đầu tiên từ ${sourceLabel.value}.`,
   },
   current: {
     label: 'Đã đồng bộ',
@@ -724,17 +792,21 @@ const status: Record<CatalogState, { label: string; color: string; icon: string;
     color: 'warning',
     icon: 'mdi-alert-circle-outline',
     alert: 'warning',
-    message: 'Chưa lấy được dữ liệu khuyến mãi từ nguồn CDP.',
+    message: `Chưa lấy được dữ liệu khuyến mãi từ ${sourceLabel.value}.`,
   },
-}
+}))
 
 const catalog = ref<Catalog | null>(null)
+const selectedSource = ref<PromotionSource>(props.initialSource ?? 'mini_app')
+const isWebDealer = computed(() => selectedSource.value === 'web_dealer')
+const sourceLabel = computed(() => isWebDealer.value ? 'Web Dealer' : 'Mini App (CDP)')
 const viewScope = ref<ViewScope>('all')
 const search = ref<string | null>('')
 const customerCode = ref<string | null>('')
 const filters = ref({ search: '', customerCode: '' })
 
-const showCatalogControls = computed(() => catalog.value?.state === 'current' || catalog.value?.state === 'stale')
+const showCatalogControls = computed(() => catalog.value?.state === 'current' || catalog.value?.state === 'stale' ||
+  (catalog.value?.state === 'not_ready' && Boolean(catalog.value.programs.length)))
 const approvedCount = computed(() => catalog.value?.programs.length ?? 0)
 const pendingCount = computed(() => catalog.value?.pending_programs?.length ?? 0)
 const totalConditionsCount = computed(() => {
@@ -750,13 +822,15 @@ const hasActiveFilters = computed(() => Boolean(filters.value.search || filters.
 
 const programGroups = computed(() => {
   const current = catalog.value
-  if (current?.state !== 'current' && current?.state !== 'stale') return []
+  if (current?.state !== 'current' && current?.state !== 'stale' && !(current?.state === 'not_ready' && current.programs.length)) return []
   const approved = {
-    title: current.state === 'stale' ? 'Đã duyệt · lần đồng bộ gần nhất' : 'Đã duyệt và đang áp dụng',
+    title: isWebDealer.value
+      ? (current.state === 'current' ? 'Chương trình từ Web Dealer' : 'Web Dealer · lần đồng bộ gần nhất')
+      : (current.state === 'stale' ? 'Đã duyệt · lần đồng bộ gần nhất' : 'Đã duyệt và đang áp dụng'),
     pending: false,
     programs: current.programs,
   }
-  if (!props.canManage) return [approved]
+  if (!props.canManage || isWebDealer.value) return [approved]
   return [{ title: 'Chờ duyệt', pending: true, programs: current.pending_programs ?? [] }, approved]
 })
 
@@ -794,15 +868,23 @@ let disposed = false
 const dateFormat = new Intl.DateTimeFormat('vi-VN', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' })
 const numberFormat = new Intl.NumberFormat('vi-VN')
 const moneyFormat = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' })
+const hasDateBound = (iso?: string) => Boolean(iso && Date.parse(iso) > Date.UTC(1971, 0, 1))
 const formatDate = (iso: string) => dateFormat.format(new Date(iso))
 const formatNumber = (value: number) => numberFormat.format(value)
 const formatMoney = (value: number) => moneyFormat.format(value)
 const formatSKUs = (skus: string[], names?: Record<string, string>) =>
   skus.map(sku => names?.[sku] ? `${names[sku]} (${sku})` : sku).join(', ')
 const endpoint = () => `/tenants/${props.tenantId}/crm/promotions`
-const isUpcoming = (startsAt: string) => Date.parse(startsAt) > Date.now()
+const sourceParams = () => isWebDealer.value ? { source: 'web_dealer' } : {}
+const formatValidity = (program: Program) => {
+  const starts = hasDateBound(program.starts_at) ? formatDate(program.starts_at!) : 'không giới hạn đầu'
+  const ends = hasDateBound(program.ends_at) ? formatDate(program.ends_at!) : 'không giới hạn cuối'
+  return `Hiệu lực ${starts} – ${ends}`
+}
+const isUpcoming = (startsAt?: string) => hasDateBound(startsAt) && Date.parse(startsAt!) > Date.now()
 const hasReward = (condition: Condition) =>
-  Boolean(condition.gift_quantity || condition.gift_skus?.length || condition.discount_value || condition.requires_confirmation)
+  Boolean(condition.gift_quantity || condition.gift_skus?.length || condition.discount_value ||
+    Object.keys(condition.discount_percent_by_sku ?? {}).length || condition.requires_confirmation)
 
 function cardModifier(program: Program, pending: boolean) {
   if (pending) {
@@ -817,13 +899,30 @@ function toggleScope(scope: 'pending' | 'approved') {
 }
 
 function describePurchase(condition: Condition, names?: Record<string, string>) {
+  if (condition.buy_slots?.length) {
+    return `Mua đủ bộ ${condition.buy_slots.map((slot, index) => `nhóm ${index + 1}: ${formatSKUs(slot, names)}`).join(' · ')}`
+  }
   const skus = condition.buy_skus ?? []
   const products = formatSKUs(skus, names)
   if (!condition.buy_quantity) return `Hàng mua ${products}`
   const quantity = formatNumber(condition.buy_quantity)
   if (skus.length === 1) return `Mua ${quantity} × ${products}`
   if (condition.buy_quantity_pooled) return `Mua ${quantity} món trong nhóm ${products}`
+  if (isWebDealer.value) return `Mua đủ ${quantity} món trên cùng một SKU trong nhóm ${products}`
   return `Ngưỡng mua ${quantity} món${products ? ` · SKU theo thể lệ ${products}` : ''}`
+}
+
+function describeDiscounts(condition: Condition, names?: Record<string, string>) {
+  return Object.entries(condition.discount_percent_by_sku ?? {})
+    .map(([sku, percent]) => `${names?.[sku] ? `${names[sku]} (${sku})` : sku} ${formatNumber(percent)}%`)
+    .join(', ')
+}
+
+function changeSource() {
+  catalog.value = null
+  operation.value = null
+  viewScope.value = 'all'
+  void loadCatalog()
 }
 
 onMounted(() => {
@@ -851,7 +950,11 @@ async function loadCatalog() {
   loadError.value = false
   try {
     const { data } = await api.get<Catalog>(endpoint(), {
-      params: { search: filters.value.search || undefined, customer_code: filters.value.customerCode || undefined },
+      params: {
+        search: filters.value.search || undefined,
+        customer_code: filters.value.customerCode || undefined,
+        ...sourceParams(),
+      },
       signal: request.signal,
     })
     if (!request.signal.aborted) catalog.value = data
@@ -879,11 +982,16 @@ async function syncNow() {
   syncing.value = true
   operation.value = null
   try {
-    const { data } = await api.post<{ program_count: number }>(`${endpoint()}/sync`)
+    const { data } = isWebDealer.value
+      ? await api.post<{ program_count: number }>(`${endpoint()}/sync`, undefined, { params: sourceParams() })
+      : await api.post<{ program_count: number }>(`${endpoint()}/sync`)
     operation.value = { type: 'success', message: `Đã đồng bộ ${formatNumber(data.program_count)} chương trình.` }
   } catch (error) {
-    const running = isAxiosError(error) && error.response?.status === 409
-    operation.value = { type: 'error', message: running ? 'Đang có lần đồng bộ chạy. Vui lòng thử lại sau.' : 'Đồng bộ khuyến mãi chưa thành công.' }
+    const code = isAxiosError(error) ? error.response?.data?.error : undefined
+    let message = 'Đồng bộ khuyến mãi chưa thành công.'
+    if (code === 'running') message = 'Đang có lần đồng bộ chạy. Vui lòng thử lại sau.'
+    if (code === 'source_not_ready') message = 'Web Dealer chưa có cấu trúc dữ liệu khuyến mãi sẵn sàng để đồng bộ.'
+    operation.value = { type: 'error', message }
   } finally {
     await loadCatalog()
     syncing.value = false
@@ -900,7 +1008,9 @@ async function openConfig(program?: Program, focusCode?: string) {
   configConflict.value = false
   configLoading.value = true
   try {
-    const { data } = await api.get<Config>(`${endpoint()}/config`)
+    const { data } = isWebDealer.value
+      ? await api.get<Config>(`${endpoint()}/config`, { params: sourceParams() })
+      : await api.get<Config>(`${endpoint()}/config`)
     configured.value = data.configured
     scheduleEnabled.value = savedScheduleEnabled.value = data.job?.is_active ?? false
     approvalRevision.value = data.approval_revision
@@ -936,7 +1046,7 @@ function reloadAfterConflict() {
 }
 
 async function saveConfig() {
-  if (saving.value || !configLoaded.value) return
+  if (saving.value || !configLoaded.value || (isWebDealer.value && scheduleEnabled.value === savedScheduleEnabled.value)) return
   const approvals = drafts.value.map(draft => ({
     program_code: draft.programCode,
     all_customers: draft.allCustomers,
@@ -951,13 +1061,15 @@ async function saveConfig() {
   saving.value = true
   configError.value = ''
   try {
-    await api.put(`${endpoint()}/config`, {
+    const payload = {
       approvals,
       ...(!reviewProgram.value && scheduleEnabled.value !== savedScheduleEnabled.value
         ? { schedule_enabled: scheduleEnabled.value }
         : {}),
       ...(approvalRevision.value === undefined ? {} : { approval_revision: approvalRevision.value }),
-    })
+    }
+    if (isWebDealer.value) await api.put(`${endpoint()}/config`, payload, { params: sourceParams() })
+    else await api.put(`${endpoint()}/config`, payload)
     configOpen.value = false
     operation.value = { message: reviewProgram.value ? 'Đã lưu phạm vi tư vấn cho đại lý.' : 'Đã lưu cấu hình khuyến mãi B2B.', type: 'success' }
     await loadCatalog()
@@ -979,6 +1091,10 @@ async function saveConfig() {
 .promo-workspace {
   display: flex;
   flex-direction: column;
+}
+
+.promo-source-toggle {
+  align-self: flex-start;
 }
 
 .promo-hero-card {

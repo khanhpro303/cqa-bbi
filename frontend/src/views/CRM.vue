@@ -738,8 +738,9 @@
       <v-window-item v-if="canViewCRM" value="promotions" class="pt-2">
         <CRMPromotions
           v-if="currentTab === 'promotions'"
-          :key="tenantId"
+          :key="`${tenantId}:${route.query.promotion_source || 'mini_app'}`"
           :tenant-id="tenantId"
+          :initial-source="route.query.promotion_source === 'web_dealer' ? 'web_dealer' : 'mini_app'"
           :customer-codes="customerCodes"
           :can-manage="isOwnerOrAdmin"
           :can-view-jobs="authStore.canView('jobs')"

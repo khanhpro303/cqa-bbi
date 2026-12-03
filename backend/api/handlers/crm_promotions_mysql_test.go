@@ -37,10 +37,10 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 		t.Fatal("connect to test MySQL")
 	}
 	if err := database.AutoMigrate(&models.Tenant{}, &models.Job{}, &models.JobRun{}, &models.AppSetting{},
-		&models.ActivityLog{}, &models.PromotionSync{}, &models.CachedProduct{}, &models.ERPEndpoint{}); err != nil {
+		&models.ActivityLog{}, &models.PromotionSync{}, &models.WebDealerPromotionSync{}, &models.CachedProduct{}, &models.ERPEndpoint{}); err != nil {
 		t.Fatal(err)
 	}
-	previousDB, previousService := db.DB, promotionService
+	previousDB, previousService, previousWebDealer := db.DB, promotionService, webDealerPromotionService
 	db.DB = database
 	tenantID := uuid.NewString()
 	now := time.Now()
@@ -48,11 +48,11 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		for _, model := range []any{&models.JobRun{}, &models.Job{}, &models.AppSetting{}, &models.ActivityLog{}, &models.PromotionSync{}} {
+		for _, model := range []any{&models.JobRun{}, &models.Job{}, &models.AppSetting{}, &models.ActivityLog{}, &models.PromotionSync{}, &models.WebDealerPromotionSync{}} {
 			database.Where("tenant_id = ?", tenantID).Delete(model)
 		}
 		database.Where("id = ?", tenantID).Delete(&models.Tenant{})
-		db.DB, promotionService = previousDB, previousService
+		db.DB, promotionService, webDealerPromotionService = previousDB, previousService, previousWebDealer
 		if sqlDB, err := database.DB(); err == nil {
 			_ = sqlDB.Close()
 		}
@@ -266,5 +266,56 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 	var historyCount int64
 	if err := database.Model(&models.JobRun{}).Where("job_id = ?", job.ID).Count(&historyCount).Error; err != nil || historyCount != 2 {
 		t.Fatalf("JobRun history count = %d, %v", historyCount, err)
+	}
+
+	webReady := false
+	SetWebDealerPromotionService(promotions.NewWebDealer(database, promotionFixtureSource(func(context.Context, []string) ([]promotions.Program, error) {
+		if !webReady {
+			return nil, promotions.ErrWebDealerNotReady
+		}
+		return []promotions.Program{{ProgramCode: "MUA5", ProgramName: "Ưu đãi Web", SourceID: "45", SourceStatus: "active",
+			Scope: "invoice", PromotionType: "invoice_discount", Audience: &promotions.Approval{CustomerCodes: []string{"S052"}},
+			Conditions: []promotions.Condition{{MinInvoiceAmount: 500000, DiscountType: "percent", DiscountValue: 5}}}}, nil
+	}), tenantID))
+	const webSource = "?source=web_dealer"
+	if res := request(http.MethodPost, base+"/sync"+webSource, "", "member", ""); res.Code != http.StatusForbidden {
+		t.Fatalf("member synced Web Dealer: %d %s", res.Code, res.Body)
+	}
+	if res := request(http.MethodPut, base+"/config"+webSource, config, "admin", ""); res.Code != http.StatusBadRequest {
+		t.Fatalf("modified Web Dealer audience from CQA: %d %s", res.Code, res.Body)
+	}
+	if res := request(http.MethodPost, base+"/sync"+webSource, "", "admin", ""); res.Code != http.StatusConflict || !strings.Contains(res.Body.String(), "source_not_ready") {
+		t.Fatalf("Web Dealer unready: %d %s", res.Code, res.Body)
+	}
+	webReady = true
+	if res := request(http.MethodPost, base+"/sync"+webSource, "", "admin", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"program_count":1`) {
+		t.Fatalf("Web Dealer sync: %d %s", res.Code, res.Body)
+	}
+	if res := request(http.MethodPut, base+"/config"+webSource, `{"schedule_enabled":false}`, "admin", ""); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"is_active":false`) {
+		t.Fatalf("Web Dealer schedule: %d %s", res.Code, res.Body)
+	}
+	if res := request(http.MethodGet, base+webSource, "", "member", ""); !strings.Contains(res.Body.String(), `"source_id":"45"`) ||
+		strings.Contains(res.Body.String(), "S052") || strings.Contains(res.Body.String(), `"pending_programs"`) {
+		t.Fatalf("Web Dealer CRM catalog: %d %s", res.Code, res.Body)
+	}
+	if res := request(http.MethodGet, base+"?source=unknown", "", "member", ""); res.Code != http.StatusBadRequest {
+		t.Fatalf("unknown source accepted: %d %s", res.Code, res.Body)
+	}
+	failed = false
+	if _, err := RunPromotionJob(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	if res := request(http.MethodPost, toolPath, lookup, "", signed); !strings.Contains(res.Body.String(), `\"source\":\"mini_app\"`) ||
+		!strings.Contains(res.Body.String(), `\"source\":\"web_dealer\"`) || strings.Count(res.Body.String(), `\"program_code\":\"MUA5\"`) != 2 {
+		t.Fatalf("cross-channel same-code lookup: %s", res.Body)
+	}
+	webLookup := strings.Replace(lookup, `"arguments":{`, `"arguments":{"source":"web_dealer",`, 1)
+	if res := request(http.MethodPost, toolPath, webLookup, "", signed); !strings.Contains(res.Body.String(), `\"source\":\"web_dealer\"`) ||
+		strings.Contains(res.Body.String(), "mini_app") {
+		t.Fatalf("Web Dealer-only lookup: %s", res.Body)
+	}
+	SetPromotionService(promotions.New(database, nil).ForTenant(tenantID))
+	if res := request(http.MethodPost, toolPath, listTools, "", signed); !strings.Contains(res.Body.String(), "lookup_b2b_promotions") {
+		t.Fatalf("Web Dealer-only workspace lacks the promotion tool: %s", res.Body)
 	}
 }

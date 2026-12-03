@@ -88,9 +88,9 @@ const button = (label: string) => wrapper.findAll('button').find(item => item.te
 beforeEach(() => vi.resetAllMocks())
 afterEach(() => wrapper?.unmount())
 
-async function render(canManage: boolean, canViewJobs = true) {
+async function render(canManage: boolean, canViewJobs = true, initialSource: 'mini_app' | 'web_dealer' = 'mini_app') {
   wrapper = mount(CRMPromotions, {
-    props: { tenantId: 'tenant-a', customerCodes: ['S001', 'S002'], canManage, canViewJobs },
+    props: { tenantId: 'tenant-a', customerCodes: ['S001', 'S002'], canManage, canViewJobs, initialSource },
     global: {
       plugins: [createI18n({ legacy: false, locale: 'vi', messages: { vi: viMessages, en } })],
       renderStubDefaultSlot: true,
@@ -99,6 +99,62 @@ async function render(canManage: boolean, canViewJobs = true) {
   })
   await flushPromises()
 }
+
+it('shows Web Dealer as a distinct source with readonly audiences and complete rule details', async () => {
+  get.mockResolvedValue({ data: {
+    ...catalog,
+    state: 'not_ready',
+    programs: [{
+      ...catalog.programs[0],
+      source: 'web_dealer',
+      starts_at: undefined,
+      ends_at: undefined,
+      audience_unmapped: true,
+      audience: { all_customers: false, customer_codes: [] },
+      conditions: [{
+        kind: 'combo_buy_discount',
+        buy_slots: [['A-01', 'A-02'], ['B-01']],
+        discount_percent_by_sku: { 'C-01': 25 },
+        gift_stock_state: 'unknown',
+      }],
+    }],
+    pending_programs: [],
+    incomplete_count: 1,
+  } })
+  await render(true, true, 'web_dealer')
+
+  expect(get).toHaveBeenCalledWith(endpoint, expect.objectContaining({ params: expect.objectContaining({ source: 'web_dealer' }) }))
+  expect(wrapper.text()).toContain('Nguồn Web Dealer')
+  expect(wrapper.text()).toContain('Nguồn chưa sẵn sàng')
+  expect(wrapper.text()).toContain('Web Dealer · lần đồng bộ gần nhất')
+  expect(wrapper.text()).toContain('không giới hạn đầu')
+  expect(wrapper.text()).toContain('Không có đại lý đủ điều kiện')
+  expect(wrapper.text()).toContain('Chưa ánh xạ được mã khách hàng từ Web Dealer')
+  expect(wrapper.text()).toContain('1 chương trình có thể lệ thiếu hoặc không hợp lệ')
+  expect(wrapper.text()).toContain('Mua đủ bộ nhóm 1: A-01, A-02 · nhóm 2: B-01')
+  expect(wrapper.text()).toContain('C-01 25%')
+  expect(wrapper.text()).toContain('Chưa xác minh tồn quà')
+  expect(wrapper.text()).not.toContain('0001')
+  expect(wrapper.text()).not.toContain('Chờ duyệt đại lý')
+  expect(wrapper.find('button[aria-label="Sửa phạm vi B2B-5"]').exists()).toBe(false)
+})
+
+it('configures the Web Dealer scheduler without exposing approval controls', async () => {
+  get.mockResolvedValueOnce({ data: { ...catalog, programs: [], pending_programs: [] } })
+    .mockResolvedValueOnce({ data: { configured: true, approvals: [], job: { id: 'wp-job', is_active: false } } })
+    .mockResolvedValue({ data: { ...catalog, programs: [], pending_programs: [] } })
+  put.mockResolvedValue({ data: {} })
+  await render(true, true, 'web_dealer')
+
+  await button('Cấu hình')!.trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('Cấu hình nguồn Web Dealer')
+  expect(wrapper.text()).not.toContain('Mã khách hàng áp dụng')
+  await wrapper.get('input[aria-label="Tự động đồng bộ mỗi 10 phút"]').setValue(true)
+  await button('Lưu cấu hình')!.trigger('click')
+  await flushPromises()
+  expect(put).toHaveBeenCalledWith(`${endpoint}/config`, { approvals: [], schedule_enabled: true }, { params: { source: 'web_dealer' } })
+})
 
 it('shows conditions and history to a CRM reader and scopes the catalog by customer code', async () => {
   get.mockResolvedValueOnce({ data: catalog }).mockResolvedValueOnce({ data: catalog })

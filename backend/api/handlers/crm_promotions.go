@@ -20,35 +20,86 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const PromotionJobType = "b2b_promotion_sync"
+const (
+	PromotionJobType          = "b2b_promotion_sync"
+	WebDealerPromotionJobType = "web_dealer_promotion_sync"
+)
 const promotionSchedule = "*/10 * * * *"
 const promotionJobManagedMessage = "Quản lý tác vụ này tại CRM → Khách hàng → Khuyến mãi B2B."
 
-var promotionService *promotions.Service
+var promotionService, webDealerPromotionService *promotions.Service
 
 // SetPromotionService wires the same tenant catalog into CRM, jobs and AI at startup.
 func SetPromotionService(service *promotions.Service) { promotionService = service }
 
+func SetWebDealerPromotionService(service *promotions.Service) { webDealerPromotionService = service }
+
+type promotionJobSource struct {
+	source, jobType, label, jobName, description string
+	service                                      *promotions.Service
+}
+
+func promotionSourceForJob(jobType string) promotionJobSource {
+	if jobType == WebDealerPromotionJobType {
+		return promotionJobSource{promotions.SourceWebDealer, jobType, "Web Dealer", "Đồng bộ khuyến mãi Web Dealer",
+			"Cập nhật thể lệ và phạm vi đại lý từ WordPress Web Dealer.", webDealerPromotionService}
+	}
+	return promotionJobSource{promotions.SourceMiniApp, PromotionJobType, "CDP", "Đồng bộ khuyến mãi B2B",
+		"Phát hiện chương trình từ CDP và cập nhật khuyến mãi đã duyệt cho đại lý.", promotionService}
+}
+
+func requestedPromotionSource(c *gin.Context) (promotionJobSource, bool) {
+	switch c.Query("source") {
+	case "", promotions.SourceMiniApp:
+		return promotionSourceForJob(PromotionJobType), true
+	case promotions.SourceWebDealer:
+		return promotionSourceForJob(WebDealerPromotionJobType), true
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_source", "message": "Nguồn khuyến mãi không hợp lệ."})
+		return promotionJobSource{}, false
+	}
+}
+
+func hasPromotionSource(tenantID string) bool {
+	return promotionService.ConfiguredFor(tenantID) || webDealerPromotionService.ConfiguredFor(tenantID)
+}
+
+func isPromotionJob(jobType string) bool {
+	return jobType == PromotionJobType || jobType == WebDealerPromotionJobType
+}
+
+func (s promotionJobSource) id(tenantID string) string {
+	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(s.jobType+"/"+tenantID)).String()
+}
+
 func promotionJobID(tenantID string) string {
-	return uuid.NewSHA1(uuid.NameSpaceOID, []byte(PromotionJobType+"/"+tenantID)).String()
+	return promotionSourceForJob(PromotionJobType).id(tenantID)
 }
 
 // EnsureCRMPromotionJob starts discovery for a newly configured workspace while
 // retaining the schedule selected by an operator for an existing job.
 func EnsureCRMPromotionJob(ctx context.Context, tenantID string) error {
-	if !promotionService.ConfiguredFor(tenantID) {
+	return ensurePromotionJob(ctx, tenantID, promotionSourceForJob(PromotionJobType))
+}
+
+func EnsureCRMWebDealerPromotionJob(ctx context.Context, tenantID string) error {
+	return ensurePromotionJob(ctx, tenantID, promotionSourceForJob(WebDealerPromotionJobType))
+}
+
+func ensurePromotionJob(ctx context.Context, tenantID string, source promotionJobSource) error {
+	if !source.service.ConfiguredFor(tenantID) {
 		return nil
 	}
 	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return seedPromotionJob(tx, tenantID)
+		return seedPromotionJob(tx, tenantID, source)
 	})
 }
 
-func seedPromotionJob(tx *gorm.DB, tenantID string) error {
+func seedPromotionJob(tx *gorm.DB, tenantID string, source promotionJobSource) error {
 	now := time.Now()
 	job := models.Job{
-		ID: promotionJobID(tenantID), TenantID: tenantID, Name: "Đồng bộ khuyến mãi B2B", JobType: PromotionJobType,
-		Description:     "Phát hiện chương trình từ CDP và cập nhật khuyến mãi đã duyệt cho đại lý.",
+		ID: source.id(tenantID), TenantID: tenantID, Name: source.jobName, JobType: source.jobType,
+		Description:     source.description,
 		InputChannelIDs: "[]", RulesConfig: "[]", Outputs: "[]", OutputSchedule: "instant",
 		ScheduleType: "cron", ScheduleCron: promotionSchedule, IsActive: true, CreatedAt: now, UpdatedAt: now,
 	}
@@ -66,9 +117,9 @@ type promotionJobStatus struct {
 	LastRunAt     *time.Time `json:"last_run_at"`
 }
 
-func loadPromotionJob(ctx context.Context, tenantID string) (*promotionJobStatus, error) {
+func loadPromotionJob(ctx context.Context, tenantID string, source promotionJobSource) (*promotionJobStatus, error) {
 	var job promotionJobStatus
-	err := db.DB.WithContext(ctx).Model(&models.Job{}).Where("id = ? AND tenant_id = ? AND job_type = ?", promotionJobID(tenantID), tenantID, PromotionJobType).First(&job).Error
+	err := db.DB.WithContext(ctx).Model(&models.Job{}).Where("id = ? AND tenant_id = ? AND job_type = ?", source.id(tenantID), tenantID, source.jobType).First(&job).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}
@@ -77,21 +128,26 @@ func loadPromotionJob(ctx context.Context, tenantID string) (*promotionJobStatus
 
 func ListCRMPromotions(c *gin.Context) {
 	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
-	if promotionService == nil {
+	source, ok := requestedPromotionSource(c)
+	if !ok {
+		return
+	}
+	if source.service == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "promotions_unavailable"})
 		return
 	}
 	request := promotions.LookupRequest{
-		CustomerCode:   leadingCustomerCode(c.Query("customer_code")),
-		Search:         strings.TrimSpace(c.Query("search")),
-		IncludeStale:   true,
-		IncludePending: middleware.IsTenantManager(c),
+		CustomerCode:    leadingCustomerCode(c.Query("customer_code")),
+		Search:          strings.TrimSpace(c.Query("search")),
+		IncludeStale:    true,
+		IncludePending:  source.source == promotions.SourceMiniApp && middleware.IsTenantManager(c),
+		IncludeUpcoming: source.source == promotions.SourceWebDealer,
 	}
 	if len(request.CustomerCode) > 100 || len(request.Search) > 300 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_filter"})
 		return
 	}
-	catalog, err := promotionService.Lookup(ctx, tenantID, request)
+	catalog, err := source.service.Lookup(ctx, tenantID, request)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "promotions_unavailable"})
 		return
@@ -105,7 +161,7 @@ func ListCRMPromotions(c *gin.Context) {
 			catalog.Programs[i].Audience = &displayAudience
 		}
 	}
-	job, err := loadPromotionJob(ctx, tenantID)
+	job, err := loadPromotionJob(ctx, tenantID, source)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "promotions_unavailable"})
 		return
@@ -118,16 +174,25 @@ func ListCRMPromotions(c *gin.Context) {
 
 func GetCRMPromotionConfig(c *gin.Context) {
 	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
-	if promotionService == nil {
+	source, ok := requestedPromotionSource(c)
+	if !ok {
+		return
+	}
+	if source.service == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "promotions_unavailable"})
 		return
 	}
-	approvals, revision, err := promotionService.Approvals(ctx, tenantID)
-	if err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "promotions_unavailable"})
-		return
+	approvals := []promotions.Approval{}
+	var revision uint64
+	if source.source == promotions.SourceMiniApp {
+		var err error
+		approvals, revision, err = source.service.Approvals(ctx, tenantID)
+		if err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "promotions_unavailable"})
+			return
+		}
 	}
-	job, err := loadPromotionJob(ctx, tenantID)
+	job, err := loadPromotionJob(ctx, tenantID, source)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "promotions_unavailable"})
 		return
@@ -135,53 +200,67 @@ func GetCRMPromotionConfig(c *gin.Context) {
 	if approvals == nil {
 		approvals = []promotions.Approval{}
 	}
-	c.JSON(http.StatusOK, gin.H{"configured": promotionService.ConfiguredFor(tenantID), "approvals": approvals,
+	c.JSON(http.StatusOK, gin.H{"source": source.source, "configured": source.service.ConfiguredFor(tenantID), "approvals": approvals,
 		"approval_revision": revision, "job": job})
 }
 
 func SaveCRMPromotionConfig(c *gin.Context) {
 	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
-	if promotionService == nil {
+	source, ok := requestedPromotionSource(c)
+	if !ok {
+		return
+	}
+	if source.service == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "promotions_unavailable"})
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 128<<10)
 	var req struct {
-		Approvals        *[]promotions.Approval `json:"approvals" binding:"required"`
+		Approvals        *[]promotions.Approval `json:"approvals"`
 		ScheduleEnabled  *bool                  `json:"schedule_enabled"`
 		ApprovalRevision *uint64                `json:"approval_revision"`
 	}
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindJSON(&req); err != nil || (source.source == promotions.SourceMiniApp && req.Approvals == nil) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_body", "message": "Cấu hình khuyến mãi không hợp lệ."})
 		return
 	}
-	if req.ScheduleEnabled != nil && *req.ScheduleEnabled && !promotionService.ConfiguredFor(tenantID) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "source_not_configured", "message": "Cần kết nối CDP chỉ đọc để bật lịch."})
+	if source.source == promotions.SourceWebDealer && (req.ScheduleEnabled == nil || (req.Approvals != nil && len(*req.Approvals) > 0)) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_body", "message": "Phạm vi Web Dealer được quản lý trên WordPress. Chọn bật hoặc tắt lịch đồng bộ."})
 		return
 	}
-	id := promotionJobID(tenantID)
+	configured := source.service.ConfiguredFor(tenantID)
+	if req.ScheduleEnabled != nil && *req.ScheduleEnabled && !configured {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "source_not_configured", "message": "Cần kết nối " + source.label + " chỉ đọc để bật lịch."})
+		return
+	}
+	id := source.id(tenantID)
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := promotionService.WithDB(tx).SaveApprovals(ctx, tenantID, *req.Approvals, req.ApprovalRevision); err != nil {
-			if !errors.Is(err, promotions.ErrSourceUnavailable) || req.ScheduleEnabled == nil || *req.ScheduleEnabled || len(*req.Approvals) != 0 {
-				return err
+		job := tx.Model(&models.Job{}).Where("id = ? AND tenant_id = ? AND job_type = ?", id, tenantID, source.jobType)
+		var approvalErr error
+		if source.source == promotions.SourceMiniApp {
+			approvalErr = source.service.WithDB(tx).SaveApprovals(ctx, tenantID, *req.Approvals, req.ApprovalRevision)
+		} else if !configured {
+			approvalErr = promotions.ErrSourceUnavailable
+		}
+		if approvalErr != nil {
+			if !errors.Is(approvalErr, promotions.ErrSourceUnavailable) || req.ScheduleEnabled == nil || *req.ScheduleEnabled || (req.Approvals != nil && len(*req.Approvals) != 0) {
+				return approvalErr
 			}
 			// An existing job can be turned off after the source is unbound.
-			result := tx.Model(&models.Job{}).Where("id = ? AND tenant_id = ? AND job_type = ?", id, tenantID, PromotionJobType).
-				Update("is_active", false)
+			result := job.Update("is_active", false)
 			if result.Error == nil && result.RowsAffected == 0 {
-				return err
+				return approvalErr
 			}
 			return result.Error
 		}
-		if err := seedPromotionJob(tx, tenantID); err != nil || req.ScheduleEnabled == nil {
+		if err := seedPromotionJob(tx, tenantID, source); err != nil || req.ScheduleEnabled == nil {
 			return err
 		}
 		// Use a map because GORM omits false bool values with model defaults.
-		return tx.Model(&models.Job{}).Where("id = ? AND tenant_id = ? AND job_type = ?", id, tenantID, PromotionJobType).
-			Updates(map[string]any{"is_active": *req.ScheduleEnabled, "notify_on_error": false}).Error
+		return job.Updates(map[string]any{"is_active": *req.ScheduleEnabled, "notify_on_error": false}).Error
 	})
 	if errors.Is(err, promotions.ErrSourceUnavailable) {
-		c.JSON(http.StatusForbidden, gin.H{"error": "source_not_configured", "message": "Kết nối CDP chưa được gán cho workspace này."})
+		c.JSON(http.StatusForbidden, gin.H{"error": "source_not_configured", "message": "Kết nối " + source.label + " chưa được gán cho workspace này."})
 		return
 	}
 	if errors.Is(err, promotions.ErrApprovalRevisionConflict) {
@@ -203,22 +282,27 @@ func SaveCRMPromotionConfig(c *gin.Context) {
 	if scheduler := engine.GetDefaultScheduler(); scheduler != nil {
 		scheduler.ReloadJobs()
 	}
-	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm.promotions.configure", "job", id, "Cập nhật cấu hình khuyến mãi B2B", "", c.ClientIP())
+	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm.promotions.configure", "job", id, "Cập nhật cấu hình khuyến mãi "+source.label, "", c.ClientIP())
 	GetCRMPromotionConfig(c)
 }
 
 func RefreshCRMPromotions(c *gin.Context) {
 	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
-	if promotionService == nil || !promotionService.ConfiguredFor(tenantID) {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "source_not_configured", "message": "Chưa cấu hình kết nối CDP chỉ đọc."})
+	source, ok := requestedPromotionSource(c)
+	if !ok {
+		return
+	}
+	if !source.service.ConfiguredFor(tenantID) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "source_not_configured", "message": "Chưa cấu hình kết nối " + source.label + " chỉ đọc."})
 		return
 	}
 	var job models.Job
-	err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND job_type = ?", promotionJobID(tenantID), tenantID, PromotionJobType).First(&job).Error
+	jobID := source.id(tenantID)
+	err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND job_type = ?", jobID, tenantID, source.jobType).First(&job).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		err = EnsureCRMPromotionJob(ctx, tenantID)
+		err = ensurePromotionJob(ctx, tenantID, source)
 		if err == nil {
-			err = db.DB.WithContext(ctx).First(&job, "id = ? AND tenant_id = ? AND job_type = ?", promotionJobID(tenantID), tenantID, PromotionJobType).Error
+			err = db.DB.WithContext(ctx).First(&job, "id = ? AND tenant_id = ? AND job_type = ?", jobID, tenantID, source.jobType).Error
 			if scheduler := engine.GetDefaultScheduler(); err == nil && scheduler != nil {
 				scheduler.ReloadJobs()
 			}
@@ -237,11 +321,15 @@ func RefreshCRMPromotions(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "approvals_changed", "message": "Phạm vi đã thay đổi trong lúc đồng bộ. Vui lòng chạy lại."})
 		return
 	}
+	if errors.Is(err, promotions.ErrWebDealerNotReady) {
+		c.JSON(http.StatusConflict, gin.H{"error": "source_not_ready", "message": err.Error()})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "sync_failed", "message": "Chưa thể đồng bộ khuyến mãi. Xem trạng thái kết nối và thử lại."})
 		return
 	}
-	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm.promotions.sync", "job", job.ID, "Đồng bộ khuyến mãi B2B", "", c.ClientIP())
+	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm.promotions.sync", "job", job.ID, source.jobName, "", c.ClientIP())
 	c.JSON(http.StatusOK, gin.H{"job_id": job.ID, "program_count": count})
 }
 
@@ -254,26 +342,30 @@ func RunPromotionJob(ctx context.Context, job models.Job) (*models.JobRun, error
 }
 
 func syncPromotionJob(ctx context.Context, job models.Job) (*models.JobRun, int, error) {
-	if promotionService == nil || !promotionService.ConfiguredFor(job.TenantID) {
-		return nil, 0, errors.New("CDP promotion source is not configured")
+	source := promotionSourceForJob(job.JobType)
+	if !source.service.ConfiguredFor(job.TenantID) || source.id(job.TenantID) != job.ID {
+		return nil, 0, promotions.ErrSourceUnavailable
 	}
 	started := time.Now()
-	count, refreshErr := promotionService.Refresh(ctx, job.TenantID)
+	count, refreshErr := source.service.Refresh(ctx, job.TenantID)
 	if errors.Is(refreshErr, promotions.ErrRunning) {
 		return nil, 0, refreshErr
 	}
 	finished := time.Now()
-	message := fmt.Sprintf("Đã đọc %d chương trình từ CDP.", count)
+	message := fmt.Sprintf("Đã đọc %d chương trình từ %s.", count, source.label)
 	run := models.JobRun{
 		ID: uuid.NewString(), JobID: job.ID, TenantID: job.TenantID, StartedAt: started,
 		FinishedAt: &finished, Status: "success", CreatedAt: started,
 	}
 	if refreshErr != nil {
 		run.Status = "error"
-		message = "Chưa thể đồng bộ khuyến mãi từ nguồn CDP."
+		message = "Chưa thể đồng bộ khuyến mãi từ nguồn " + source.label + "."
+		if errors.Is(refreshErr, promotions.ErrWebDealerNotReady) {
+			message = refreshErr.Error()
+		}
 		run.ErrorMessage = message
 	}
-	summaryFields := map[string]any{"message": message}
+	summaryFields := map[string]any{"message": message, "source": source.source}
 	if refreshErr == nil {
 		summaryFields["program_count"] = count
 	}
