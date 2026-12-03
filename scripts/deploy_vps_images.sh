@@ -6,8 +6,10 @@ umask 077
 revision=${1:?target revision is required}
 run_id=${2:?GitHub run ID is required}
 stage=${3:?staging directory is required}
+image_bytes=${4:?combined built image size is required}
 [[ "$revision" =~ ^[0-9a-f]{40}$ && "$run_id" =~ ^[1-9][0-9]*$ ]]
 [[ "$stage" =~ ^/home/karien/\.cqa-image-stage\.${run_id}\.[[:alnum:]]+$ ]]
+[[ "$image_bytes" =~ ^[1-9][0-9]{0,11}$ ]]
 [[ -d "$stage" && ! -L "$stage" && -O "$stage" ]]
 
 cd /home/karien/cqa-personal-zalo
@@ -100,17 +102,30 @@ trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' HUP TERM
 
-check_capacity() {
-  for directory in "$PWD" "$backup_root" "$stage" /var/lib/docker; do
-    df -B1 --output=size,avail "$directory" | awk '
+disk_budget_bytes() {
+  df -B1 --output=size,avail "$1" | awk '
       NR == 2 {
         reserve = $1 / 5
         if (reserve < 5368709120) reserve = 5368709120
-        if ($2 - 8589934592 >= reserve) disk_ok = 1
+        printf "%.0f\n", $2 - reserve
+        seen = 1
       }
-      END { exit !disk_ok }
-    ' || { echo "Capacity blocked: disk reserve at $directory." >&2; return 1; }
-  done
+      END { exit !seen }
+    '
+}
+
+require_disk_budget() {
+  local directory=$1 required=$2 available
+  available=$(disk_budget_bytes "$directory")
+  printf 'Disk capacity at %s: %.0f MiB above reserve, %.0f MiB needed.\n' \
+    "$directory" "$(( available / 1048576 ))" "$(( required / 1048576 ))"
+  if (( available < required )); then
+    echo "Capacity blocked: disk reserve at $directory." >&2
+    return 1
+  fi
+}
+
+check_memory_capacity() {
   # The successful off-host rollout used a 2 GiB load/recreate/migration allowance.
   # Keep the same 25%-of-host (minimum 512 MiB) reserve as the previous deploy.
   awk '
@@ -237,7 +252,13 @@ flock -n 9
   cd "$stage"
   [[ "$(sha256sum -- images.tar.gz)" == "$(cat SHA256SUMS)" ]]
 )
-check_capacity
+# Docker can retain image blobs and extraction temporaries during the load.
+# Budget the full image sizes, twice the compressed bundle, and 1 GiB headroom.
+bundle_bytes=$(stat -c '%s' "$stage/images.tar.gz")
+docker_root=$(docker info --format '{{.DockerRootDir}}')
+test -d "$docker_root"
+require_disk_budget "$docker_root" "$(( image_bytes + 2 * bundle_bytes + 1073741824 ))"
+check_memory_capacity
 test "$(docker inspect -f '{{.State.Health.Status}}' cqa-db)" = healthy
 app_health >/dev/null
 previous_commit=$(git rev-parse HEAD)
@@ -293,11 +314,22 @@ if ! git diff --quiet "$previous_commit" "$revision" -- personal-zalo-gateway/ |
   selected+=(personal-zalo-gateway)
 fi
 
-check_capacity
+require_disk_budget "$backup_root" 1073741824
+check_memory_capacity
 mkdir -- "$backup_dir"
 printf '%s\n' "$previous_commit" > "$backup_dir/previous-commit"
-docker exec cqa-db sh -c 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysqldump --user=root --single-transaction --quick --routines --triggers --no-tablespaces --set-gtid-purged=OFF "$MYSQL_DATABASE"' |
-  gzip -1 > "$backup_dir/database.sql.gz.partial"
+backup_budget=$(disk_budget_bytes "$backup_root")
+test "$backup_budget" -ge 1073741824
+(
+  # Keep 512 MiB above the reserve available for rollout even if the dump grew.
+  ulimit -f "$(( (backup_budget - 536870912) / 1024 ))" || exit 1
+  docker exec cqa-db sh -c 'export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"; exec mysqldump --user=root --single-transaction --quick --routines --triggers --no-tablespaces --set-gtid-purged=OFF "$MYSQL_DATABASE"' |
+    gzip -1 > "$backup_dir/database.sql.gz.partial"
+) || {
+  rm -f -- "$backup_dir/database.sql.gz.partial"
+  echo "Database backup failed before rollout." >&2
+  exit 1
+}
 test -s "$backup_dir/database.sql.gz.partial"
 gzip -t "$backup_dir/database.sql.gz.partial"
 mv -- "$backup_dir/database.sql.gz.partial" "$backup_dir/database.sql.gz"
@@ -308,7 +340,9 @@ for service in "${selected[@]}"; do
   test -n "${new_tags[$service]}"
   docker image tag "${old_images[$service]}" "${rollback_tags[$service]}"
 done
-check_capacity
+require_disk_budget "$PWD" 536870912
+require_disk_budget "$docker_root" 536870912
+check_memory_capacity
 echo "Recreating services: ${selected[*]}"
 rollout_started=1
 for service in "${selected[@]}"; do
@@ -400,6 +434,8 @@ if ! public_health; then
   public_health
 fi
 
+require_disk_budget "$docker_root" 0
+require_disk_budget "$backup_root" 0
 mv -- "$backup_dir/health.pending.json" "$backup_dir/health.json"
 echo "Verified revision $revision, $table_count schema tables and public health."
 rollout_started=0

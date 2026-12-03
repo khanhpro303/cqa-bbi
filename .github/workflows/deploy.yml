@@ -129,10 +129,14 @@ jobs:
 
           bundle_dir="$RUNNER_TEMP/cqa-image-bundle"
           mkdir -p "$bundle_dir"
-          docker image save \
+          images=(
             "cqa-app:ci-$TARGET_SHA" \
             "cqa-nginx:ci-$TARGET_SHA" \
-            "cqa-personal-zalo-gateway:ci-$TARGET_SHA" |
+            "cqa-personal-zalo-gateway:ci-$TARGET_SHA"
+          )
+          docker image inspect --format '{{.Size}}' "${images[@]}" |
+            awk '{bytes += $1} END {printf "%.0f\n", bytes}' > "$bundle_dir/image-bytes"
+          docker image save "${images[@]}" |
             gzip -1 > "$bundle_dir/images.tar.gz"
           (
             cd "$bundle_dir"
@@ -184,16 +188,33 @@ jobs:
 
           bundle_dir="$RUNNER_TEMP/cqa-image-bundle"
           transfer_bytes=$(stat -c '%s' "$bundle_dir/images.tar.gz")
+          image_bytes=$(cat "$bundle_dir/image-bytes")
+          [[ "$image_bytes" =~ ^[1-9][0-9]{0,11}$ ]]
           [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ ]]
-          stage=$(ssh "${ssh_options[@]}" -- "$VPS_HOST" "bash -s -- '$GITHUB_RUN_ID' '$transfer_bytes'" <<'STAGE'
+          stage=$(ssh "${ssh_options[@]}" -- "$VPS_HOST" "bash -s -- '$GITHUB_RUN_ID' '$transfer_bytes' '$image_bytes'" <<'STAGE'
           set -eu
           run_id="$1"
           transfer_bytes="$2"
+          image_bytes="$3"
           set -- $(df -B1 /home/karien | awk 'NR==2 {print $2, $4}')
           disk_floor=$(( $1 / 5 ))
           if [ "$disk_floor" -lt 5368709120 ]; then disk_floor=5368709120; fi
           if [ $(( $2 - transfer_bytes )) -lt "$disk_floor" ]; then
             echo 'Capacity blocked: image transfer would consume the disk reserve.' >&2
+            exit 1
+          fi
+          docker_root=$(docker info --format '{{.DockerRootDir}}')
+          test -d "$docker_root"
+          set -- $(df -B1 --output=size,avail "$docker_root" | awk 'NR==2 {print $1, $2}')
+          disk_floor=$(( $1 / 5 ))
+          if [ "$disk_floor" -lt 5368709120 ]; then disk_floor=5368709120; fi
+          needed=$(( image_bytes + 2 * transfer_bytes + 1073741824 ))
+          if [ "$(stat -c %d /home/karien)" = "$(stat -c %d "$docker_root")" ]; then
+            needed=$(( needed + transfer_bytes ))
+          fi
+          echo "Docker disk preflight: $(( ($2 - disk_floor) / 1048576 )) MiB above reserve, $(( needed / 1048576 )) MiB needed." >&2
+          if [ $(( $2 - disk_floor )) -lt "$needed" ]; then
+            echo 'Capacity blocked: expanded images would consume the disk reserve.' >&2
             exit 1
           fi
           stage=$(mktemp -d "/home/karien/.cqa-image-stage.${run_id}.XXXXXXXX")
@@ -212,4 +233,4 @@ jobs:
               "set -eu; cd '$stage'; tar -xf -; test \"\$(find . -mindepth 1 -maxdepth 1 -type f | wc -l)\" -eq 2; sha256sum --check --strict SHA256SUMS"
 
           ssh "${ssh_options[@]}" -- "$VPS_HOST" \
-            "bash -s -- '$TARGET_SHA' '$GITHUB_RUN_ID' '$stage'" < scripts/deploy_vps_images.sh
+            "bash -s -- '$TARGET_SHA' '$GITHUB_RUN_ID' '$stage' '$image_bytes'" < scripts/deploy_vps_images.sh

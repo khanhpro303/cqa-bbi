@@ -66,7 +66,7 @@ class DeployWorkflowTest(unittest.TestCase):
 
     def test_vps_rollout_uses_the_versioned_repo_script(self):
         self.assertIn(
-            '"bash -s -- \'$TARGET_SHA\' \'$GITHUB_RUN_ID\' \'$stage\'" '
+            '"bash -s -- \'$TARGET_SHA\' \'$GITHUB_RUN_ID\' \'$stage\' \'$image_bytes\'" '
             "< scripts/deploy_vps_images.sh",
             self.workflow,
         )
@@ -96,6 +96,38 @@ class DeployWorkflowTest(unittest.TestCase):
         self.assertLess(backup, archive_verified)
         self.assertLess(archive_verified, rollout_started)
         self.assertLess(rollout_started, recreate)
+
+    def test_disk_budget_keeps_the_reserve_and_tracks_each_phase(self):
+        self.assertIn("docker image inspect --format '{{.Size}}'", self.workflow)
+        start = self.rollout.index("disk_budget_bytes()")
+        end = self.rollout.index("check_memory_capacity()", start)
+        budget = self.rollout[start:end]
+        simulation = '''
+df() {
+  printf 'Size Avail\n%s %s\n' "$TEST_DISK_SIZE" "$TEST_FREE_BYTES"
+}
+'''
+        for size, required, free, allowed in [
+            (100_000_000_000, 4_000_000_000, 24_000_000_000, True),
+            (100_000_000_000, 4_000_000_000, 23_999_999_999, False),
+            (20_000_000_000, 4_000_000_000, 9_368_709_119, False),
+        ]:
+            script = simulation + budget + f"\nrequire_disk_budget /tmp {required}"
+            result = subprocess.run(
+                ["bash", "-ec", script],
+                env={"TEST_DISK_SIZE": str(size), "TEST_FREE_BYTES": str(free)},
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode == 0, allowed, result.stderr)
+        pre_load = self.rollout.index("image_bytes + 2 * bundle_bytes + 1073741824")
+        load = self.rollout.index("docker image load")
+        cap = self.rollout.index("ulimit -f")
+        backup = self.rollout.index("mysqldump")
+        rollout = self.rollout.index("rollout_started=1")
+        self.assertLess(pre_load, load)
+        self.assertLess(load, cap)
+        self.assertLess(cap, backup)
+        self.assertLess(backup, rollout)
 
     def test_browser_run_override_follows_the_checked_out_revision(self):
         self.assertIn('compose+=(-f docker-compose.browser-run.yml)', self.rollout)
