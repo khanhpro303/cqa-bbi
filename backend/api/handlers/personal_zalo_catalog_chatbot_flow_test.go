@@ -34,11 +34,11 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 		encryptionKey = "0123456789abcdef0123456789abcdef"
 		importSecret  = "catalog-chatbot-import-secret"
 		gatewaySecret = "catalog-chatbot-gateway-secret-32bytes"
-		tenantID      = "S079"
+		tenantID      = "FIXTURE79"
 		channelID     = "catalog-chatbot-channel"
 		accountID     = "7900"
 		customerID    = "7901"
-		customerCode  = "S079"
+		customerCode  = "FIXTURE79"
 		groupID       = "catalog-buyers"
 	)
 
@@ -171,7 +171,7 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 	followup.Text = taiDatCatalogQuestion
 	followup.RecentMessages = []personalZaloRecentMessage{
 		{MessageID: original.MessageID, SenderID: customerID, SentAt: original.SentAt},
-		{MessageID: "staff-out-of-stock", SenderID: accountID, SenderName: "Tài Đạt", FromAccount: true,
+		{MessageID: "staff-out-of-stock", SenderID: accountID, SenderName: "Nhân viên thử", FromAccount: true,
 			SentAt: original.SentAt.Add(33 * time.Minute), Text: "Dạ con này 3X ko còn anh, anh đổi qua 2X nha"},
 	}
 
@@ -208,7 +208,7 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 	}
 	combinedPrompt := captured.System + "\n" + captured.Input
 	for _, expected := range []string{taiDatCatalogQuestion, taiDatCatalogMatch, "SP459968", "Edge Fluo Orange", "Tin ảnh " + original.MessageID,
-		"Nhân viên Tài Đạt: Dạ con này 3X ko còn anh, anh đổi qua 2X nha"} {
+		"Nhân viên Nhân viên thử: Dạ con này 3X ko còn anh, anh đổi qua 2X nha"} {
 		if !strings.Contains(combinedPrompt, expected) {
 			t.Errorf("Langflow prompt lost %q:\nsystem=%s\ninput=%s", expected, captured.System, captured.Input)
 		}

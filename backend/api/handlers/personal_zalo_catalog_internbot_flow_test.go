@@ -93,11 +93,11 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 				Groups: `[{"id":"777","name":"Giám thị"}]`,
 			}
 		case *[]models.CRMGroup:
-			*row = []models.CRMGroup{{ID: "tai-dat-crm", Name: "Tài Đạt", CustomerCode: "S079"}}
+			*row = []models.CRMGroup{{ID: "tai-dat-crm", Name: "Nhân viên thử", CustomerCode: "FIXTURE79"}}
 		case *models.CRMGroup:
-			*row = models.CRMGroup{ID: "tai-dat-crm", Name: "Tài Đạt", CustomerCode: "S079"}
+			*row = models.CRMGroup{ID: "tai-dat-crm", Name: "Nhân viên thử", CustomerCode: "FIXTURE79"}
 		case *[]models.CRMGroupCustomerCode:
-			*row = []models.CRMGroupCustomerCode{{GroupID: "tai-dat-crm", CustomerCode: "S079", IsPrimary: true}}
+			*row = []models.CRMGroupCustomerCode{{GroupID: "tai-dat-crm", CustomerCode: "FIXTURE79", IsPrimary: true}}
 		case *[]models.ERPEndpoint:
 			*row = []models.ERPEndpoint{
 				{GroupID: "tai-dat-crm", Resource: "products", IsEnabled: true, ScopeType: "own"},
@@ -174,7 +174,7 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		captured.System, _ = agent["system_prompt"].(string)
 		captured.Input = request.Input
 		permission, err := engine.VerifyPermissionToken(r.Header.Get("X-Langflow-Global-Var-ERP_PERMISSION_TOKEN"), encryptionKey)
-		if err != nil || permission.AgentType != "public" || permission.CustomerCode != "S079" {
+		if err != nil || permission.AgentType != "public" || permission.CustomerCode != "FIXTURE79" {
 			t.Errorf("Internbot did not receive the CRM group's ERP grant: %+v (%v)", permission, err)
 		} else {
 			for _, resource := range []string{"products", "inventory"} {
@@ -209,10 +209,10 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
 		ThreadType: personalZaloThreadGroup, ThreadID: original.ThreadID, SenderID: original.SenderID,
 		MessageID: "tai-dat-followup-0910", SentAt: now, Text: taiDatCatalogQuestion,
-		SourceName: "HỖ TRỢ - S079 - LS21 - LS23 - EG01 - EG05 Tài Đạt", SenderName: "Youen Dat",
+		SourceName: "Nhóm hỗ trợ thử", SenderName: "Khách thử",
 		RecentMessages: []personalZaloRecentMessage{
 			{MessageID: original.MessageID, SenderID: original.SenderID, SentAt: original.SentAt},
-			{MessageID: "staff-0903", SenderID: channel.ExternalID, SenderName: "Châu", FromAccount: true,
+			{MessageID: "staff-0903", SenderID: channel.ExternalID, SenderName: "Nhân viên thử", FromAccount: true,
 				SentAt: now.Add(-7 * time.Minute), Text: staffReply},
 		},
 	}
@@ -248,8 +248,8 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"Internbot · HỖ TRỢ - S079 - LS21 - LS23 - EG01 - EG05 Tài Đạt",
-		"Khách: Youen Dat ·", "Tin nhắn: " + taiDatCatalogQuestion,
+		"Internbot · Nhóm hỗ trợ thử",
+		"Khách: Khách thử ·", "Tin nhắn: " + taiDatCatalogQuestion,
 		"Phản hồi đề xuất:\n" + modelReply,
 	} {
 		if !strings.Contains(result.Delivery.Text, want) {
