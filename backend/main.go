@@ -89,6 +89,7 @@ func main() {
 	go handlers.RunProductAdvisoryImportWorker(importCtx, cfg)
 	go engine.RunPersonalZaloAttachmentArchive(importCtx)
 	go casework.RunAttachmentArchive(importCtx)
+	go engine.RunInternalWorkRefinement(importCtx)
 
 	// A separate, opt-in read-only CDP connection supplies CRM promotions.
 	var cdpPromotions promotions.Source

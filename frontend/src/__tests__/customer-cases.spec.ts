@@ -182,6 +182,7 @@ describe('Complaint cases panel', () => {
     expect(rowText).toContain('Youen Dat')
     expect(rowText).toContain('HỖ TRỢ - S079 Tài Đạt · karien đoàn')
     expect(rowText).not.toContain('cc_source_group')
+    expect(panel.find('[data-testid="quick-resolve-iw-legacy"]').exists()).toBe(true)
 
     const dialog = shallowMount(CaseDialog, {
       props: { modelValue: true, tenantId: 't1', caseId: 'iw-legacy', caseKind: 'internal_work', canManageAssignees: false },
@@ -190,6 +191,7 @@ describe('Complaint cases panel', () => {
     await flushPromises()
     const dialogHtml = dialog.html()
     expect(dialog.find('[data-testid="case-alert-none"]').exists()).toBe(false)
+    expect(dialog.text()).toContain('iw_history')
     expect(dialog.text()).not.toContain('cc_alert_history')
     expect(dialog.text()).not.toContain('cc_reporter')
     expect(dialogHtml).not.toContain('surface-variant')
@@ -198,8 +200,70 @@ describe('Complaint cases panel', () => {
     expect((dialog.vm as any).displayDetail).toBe(staffTask)
     expect(dialog.get('.case-detail-body').text()).toBe(staffTask)
     const openedEventText = dialog.get('[data-testid="case-event-opened"]').text()
+    expect(openedEventText).toContain('iw_event_opened')
+    expect(openedEventText).toContain('iw_source_internbot')
     expect(openedEventText).not.toContain(staffTask)
+    expect(openedEventText).not.toContain(rawMsg)
     expect(dialog.get('[data-testid="case-event-note"]').text()).toContain('Đã báo kho kiểm tra size')
+  })
+
+  it('quick-resolves an active internal work item and supports undo without opening the modal', async () => {
+    const activeWork = {
+      ...sampleCase,
+      id: 'iw-open',
+      case_kind: 'internal_work' as const,
+      work_ref: 'de8babd7660e',
+      work_source: 'internbot' as const,
+      status: 'open',
+      title: 'Kiểm tra hỗ trợ găng Rust Man mất 1 chiếc',
+      detail: 'Em xem có hỗ trợ được chị không @Bbi Mia\nChờ từ tháng 3 tới hết năm rồi\nGăng rust man bị mất 1 chiếc bên phải, chỉ còn 1 chiếc bên trái',
+    }
+    const doneWork = { ...activeWork, id: 'iw-done', status: 'resolved' }
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/internal-work')) return { data: { data: [activeWork, doneWork], total: 2, counts: { open: 1, resolved: 1 }, channels: [] } }
+      if (url.endsWith('/internal-work/iw-open')) {
+        return {
+          data: {
+            case: activeWork,
+            events: [
+              { id: 'e-open', kind: 'opened', actor: 'bot', actor_name: 'internbot', text: activeWork.detail, created_at: '2026-12-03T02:48:00Z' },
+              { id: 'e-follow', kind: 'followup', actor: 'bot', actor_name: 'internbot', text: 'Khách gửi thêm ảnh\nKhách gửi thêm ảnh', created_at: '2026-12-03T03:00:00Z' },
+            ],
+          },
+        }
+      }
+      if (url.endsWith('/internal-work/iw-open/attachments')) return { data: { data: [] } }
+      return { data: [] }
+    })
+    mocks.patch.mockResolvedValue({ data: { case: { ...activeWork, status: 'resolved' } } })
+
+    const panel = shallowMount(CasesPanel, {
+      props: { tenantId: 't1', caseKind: 'internal_work' },
+      global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true },
+    })
+    await flushPromises()
+    expect(panel.find('[data-testid="quick-resolve-iw-open"]').exists()).toBe(true)
+    expect(panel.find('[data-testid="quick-resolve-iw-done"]').exists()).toBe(false)
+
+    await panel.get('[data-testid="quick-resolve-iw-open"]').trigger('click')
+    await flushPromises()
+    expect(mocks.patch).toHaveBeenCalledWith('/tenants/t1/internal-work/iw-open', { status: 'resolved' })
+    expect((panel.vm as any).cases).toHaveLength(2)
+
+    await (panel.vm as any).undoQuickResolve()
+    await flushPromises()
+    expect(mocks.patch).toHaveBeenLastCalledWith('/tenants/t1/internal-work/iw-open', { status: 'open' })
+
+    const dialog = shallowMount(CaseDialog, {
+      props: { modelValue: true, tenantId: 't1', caseId: 'iw-open', caseKind: 'internal_work', canManageAssignees: false },
+      global: { mocks: { $t: (k: string) => k } },
+    })
+    await flushPromises()
+    const opened = dialog.get('[data-testid="case-event-opened"]').text()
+    expect(opened).not.toContain('Găng rust man')
+    const followup = dialog.get('[data-testid="case-event-followup"]').text()
+    expect(followup).toContain('iw_event_followup')
+    expect(followup).toContain('Khách gửi thêm ảnh')
   })
 
   it('opens a linked work item directly and loads its exact attachment', async () => {

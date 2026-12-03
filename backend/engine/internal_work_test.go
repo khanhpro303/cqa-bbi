@@ -376,3 +376,165 @@ func TestRunInternalWorkTitleSummarizerUsesGroupClassifierModel(t *testing.T) {
 		t.Fatalf("title = %q", title)
 	}
 }
+
+func TestLooksLikeRawInternalWorkTextCatchesChatOpeningsMentionsAndClippedPrefixes(t *testing.T) {
+	rawSamples := []struct {
+		title string
+		raw   string
+	}{
+		{"cho anh lấy thêm cái quần nữa dc 2 km dc hen bé", "cho anh lấy thêm cái quần nữa dc 2 km dc hen bé"},
+		{"cho anh chọn con này 3x nha", "cho anh chọn con này 3x nha"},
+		{"@Bbi Mia c mới đặt thêm bao tay đủ 20tr chốt đơn đi e nhé", "@Bbi Mia c mới đặt thêm bao tay đủ 20tr chốt đơn đi e nhé"},
+		{
+			"Em xem có hỗ trợ được chị không @Bbi Mia Chờ từ tháng 3 tới hết năm rồi Găng rust man bị mất 1 chiếc bên phải, chỉ còn 1",
+			"Em xem có hỗ trợ được chị không @Bbi Mia\nChờ từ tháng 3 tới hết năm rồi\nGăng rust man bị mất 1 chiếc bên phải, chỉ còn 1 chiếc bên trái",
+		},
+		{"E xem mua được 1 chiếc bên phải k đặt giúp c với, nó là...", "E xem mua được 1 chiếc bên phải k đặt giúp c với, nó là size L"},
+		{"@Bbi Mia hỏi lại giúp m hóa đơn 6675 là gộp những đơ...", "@Bbi Mia hỏi lại giúp m hóa đơn 6675 là gộp những đơn nào"},
+		{"mình kèm vào đơn mới 1 đuôi gió carbon LS2 ff805 được...", "mình kèm vào đơn mới 1 đuôi gió carbon LS2 ff805 được không"},
+	}
+	for _, sample := range rawSamples {
+		if !looksLikeRawInternalWorkText(sample.title, sample.raw) {
+			t.Fatalf("expected raw/fallback title detection for %q", sample.title)
+		}
+	}
+
+	cleanTitles := []string{
+		"Thêm 1 quần vào đơn CTKM 2 món",
+		"Chốt đơn đặt thêm bao tay đủ 20tr",
+		"Kiểm tra hỗ trợ găng Rust Man mất 1 chiếc",
+		"Kiểm tra hóa đơn 6675 gồm các đơn nào",
+		"Kèm đuôi gió carbon LS2 FF805 vào đơn mới",
+		"Soạn hàng",
+	}
+	for _, clean := range cleanTitles {
+		if looksLikeRawInternalWorkText(clean, "cho anh lấy thêm cái quần nữa") {
+			t.Fatalf("clean title %q should not be flagged as raw", clean)
+		}
+	}
+}
+
+func TestParseInternalWorkCopySummaryAndRefinementPlan(t *testing.T) {
+	parsed := parseInternalWorkCopySummary("```json\n{\"title\":\"Kiểm tra găng Rust Man mất 1 chiếc\",\"detail\":\"Kiểm tra đơn chờ từ tháng 3 và phương án hỗ trợ 1 chiếc găng bên phải.\"}\n```", true)
+	if parsed.Title != "Kiểm tra găng Rust Man mất 1 chiếc" ||
+		parsed.Detail != "Kiểm tra đơn chờ từ tháng 3 và phương án hỗ trợ 1 chiếc găng bên phải." {
+		t.Fatalf("parsed summary = %+v", parsed)
+	}
+	plain := parseInternalWorkCopySummary("Chốt đơn bao tay đủ 20tr", true)
+	if plain.Title != "Chốt đơn bao tay đủ 20tr" || plain.Detail != "" {
+		t.Fatalf("plain fallback summary = %+v", plain)
+	}
+
+	// Shape 1: legacy combined detail (raw line + staff action)
+	combined := models.CustomerCase{
+		CaseKind: "internal_work",
+		Title:    "cho anh lấy thêm cái quần nữa dc 2 km dc hen bé",
+		Detail:   "cho anh lấy thêm cái quần nữa dc 2 km dc hen bé\nNhân viên tiếp nhận yêu cầu thêm 1 quần vào đơn/CTKM 2 món.",
+	}
+	plan1 := extractInternalWorkRefinementTurn(combined)
+	if !plan1.needsTitle || !plan1.needsDetail || plan1.extractedAction == "" ||
+		plan1.turn.StaffAction != "Nhân viên tiếp nhận yêu cầu thêm 1 quần vào đơn/CTKM 2 món." {
+		t.Fatalf("combined plan = %+v", plan1)
+	}
+
+	// Shape 3: title holds raw customer message while detail holds handover StaffAction
+	handoffOnly := models.CustomerCase{
+		CaseKind: "internal_work",
+		Title:    "@Bbi Mia c mới đặt thêm bao tay đủ 20tr chốt đơn đi e nhé",
+		Detail:   "Kiểm tra đơn hiện tại, thêm dòng bao tay đủ giá trị 20 triệu và gửi xác nhận chốt đơn cho khách.",
+	}
+	plan2 := extractInternalWorkRefinementTurn(handoffOnly)
+	if !plan2.needsTitle || plan2.needsDetail || plan2.rawText != handoffOnly.Title || plan2.turn.StaffAction != handoffOnly.Detail {
+		t.Fatalf("handoff plan = %+v", plan2)
+	}
+
+	// Clean already-refined item should not re-trigger refinement
+	clean := models.CustomerCase{
+		CaseKind: "internal_work",
+		Title:    "Thêm 1 quần vào đơn CTKM 2 món",
+		Detail:   "Nhân viên tiếp nhận yêu cầu thêm 1 quần vào đơn/CTKM 2 món.",
+		Evidence: "cho anh lấy thêm cái quần nữa dc 2 km dc hen bé",
+	}
+	if internalWorkNeedsRefinement(clean) {
+		t.Fatalf("clean item should not trigger refinement")
+	}
+}
+
+func TestRefineInternalWorkRecordUpdatesDatabaseAndSkipsManualEdits(t *testing.T) {
+	database, err := gorm.Open(mysql.New(mysql.Config{
+		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,
+	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := database.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousDB := db.DB
+	db.DB = database
+	t.Cleanup(func() { db.DB = previousDB; _ = pool.Close() })
+
+	var manualEditCount int64
+	if err := database.Callback().Query().After("gorm:query").Register("test:iw-refine-count", func(tx *gorm.DB) {
+		if dest, ok := tx.Statement.Dest.(*int64); ok {
+			*dest = manualEditCount
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var recordedUpdates []map[string]any
+	if err := database.Callback().Update().Before("gorm:update").Register("test:iw-refine-update", func(tx *gorm.DB) {
+		if updates, ok := tx.Statement.Dest.(map[string]any); ok {
+			recordedUpdates = append(recordedUpdates, updates)
+		}
+		tx.RowsAffected = 1
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	previousSummarizer := summarizeInternalWorkCopy
+	summarizeInternalWorkCopy = func(_ context.Context, turn InternalWorkTurn, includeDetail bool) internalWorkCopySummary {
+		if !includeDetail || !strings.Contains(turn.Text, "Găng rust man") {
+			return internalWorkCopySummary{Title: "Chốt đơn bao tay đủ 20tr"}
+		}
+		return internalWorkCopySummary{
+			Title:  "Hỗ trợ găng Rust Man mất 1 chiếc",
+			Detail: "Kiểm tra đơn chờ từ tháng 3 và phương án hỗ trợ 1 chiếc găng Rust Man bên phải.",
+		}
+	}
+	t.Cleanup(func() { summarizeInternalWorkCopy = previousSummarizer })
+
+	multiLineRaw := models.CustomerCase{
+		ID:       "iw-1",
+		TenantID: "t1",
+		CaseKind: "internal_work",
+		Title:    "Em xem có hỗ trợ được chị không @Bbi Mia Chờ từ tháng 3 tới hết năm rồi Găng rust man bị mất 1 chiếc bên phải, chỉ còn 1",
+		Detail:   "Em xem có hỗ trợ được chị không @Bbi Mia\nChờ từ tháng 3 tới hết năm rồi\nGăng rust man bị mất 1 chiếc bên phải, chỉ còn 1 chiếc bên trái",
+	}
+	updated, err := refineInternalWorkRecord(context.Background(), multiLineRaw)
+	if err != nil || !updated || len(recordedUpdates) != 1 {
+		t.Fatalf("updated = %t, err = %v, updates = %+v", updated, err, recordedUpdates)
+	}
+	u := recordedUpdates[0]
+	if u["title"] != "Hỗ trợ găng Rust Man mất 1 chiếc" ||
+		u["detail"] != "Kiểm tra đơn chờ từ tháng 3 và phương án hỗ trợ 1 chiếc găng Rust Man bên phải." ||
+		u["evidence"] != multiLineRaw.Detail {
+		t.Fatalf("unexpected updates = %+v", u)
+	}
+
+	// When staff manually edited the title ("Tiêu đề: ..."), do not overwrite title!
+	recordedUpdates = nil
+	manualEditCount = 1
+	handoffRaw := models.CustomerCase{
+		ID:       "iw-2",
+		TenantID: "t1",
+		CaseKind: "internal_work",
+		Title:    "@Bbi Mia c mới đặt thêm bao tay đủ 20tr chốt đơn đi e nhé",
+		Detail:   "Kiểm tra đơn hiện tại, thêm dòng bao tay đủ giá trị 20 triệu.",
+	}
+	updated, err = refineInternalWorkRecord(context.Background(), handoffRaw)
+	if err != nil || updated || len(recordedUpdates) != 0 {
+		t.Fatalf("manual title edit should protect item from rename: updated=%t updates=%+v err=%v", updated, recordedUpdates, err)
+	}
+}
