@@ -1242,7 +1242,7 @@ export default {
   cm_status_open: "Open / waiting",
   cm_status_summarizing: "Summarizing",
   cm_status_summarized: "Summarized",
-  cm_status_skipped: "Skipped (too short)",
+  cm_status_skipped: "Skipped",
   cm_status_failed: "Summary failed",
   cm_outcome_answered: "Answered",
   cm_outcome_partially_answered: "Partly answered",
