@@ -301,13 +301,13 @@ export function buildChatbotRequest(
       }
     }
     const memberIDs = new Set(internbotTurnMessages.map((member) => member.msgId));
-    const catalogImageTrialTenantID = (process.env.CATALOG_IMAGE_TRIAL_TENANT_ID || '').trim();
+    const catalogImageTenantID = (process.env.CATALOG_IMAGE_TENANT_ID || '').trim();
     const recent = recentThreadMessages(
       account,
       message,
       memberIDs,
       grouped ? now : message.timestamp,
-      catalogImageTrialTenantID.length > 0 && catalogImageTrialTenantID === account.tenantId,
+      catalogImageTenantID.length > 0 && catalogImageTenantID === account.tenantId,
     );
     if (recent.length) payload.recent_messages = recent;
   }
@@ -371,7 +371,7 @@ export function recentThreadMessages(
   message: IncomingGatewayMessage,
   excludedMessageIDs: ReadonlySet<string> = new Set(),
   through = message.timestamp,
-  catalogImageTrial = false,
+  catalogImageEnabled = false,
 ): RecentThreadMessage[] {
   const thread = account.threads?.[`${message.threadType}:${message.threadId}`];
   if (!thread) return [];
@@ -408,7 +408,7 @@ export function recentThreadMessages(
     };
     const ordinaryImageEligible = !entry.from_account && senderId === message.senderUid &&
       sentAt >= message.timestamp - recentImageWindowMs && sentAt <= message.timestamp && remainingRecentImages > 0;
-    const catalogImageEligible = catalogImageTrial &&
+    const catalogImageEligible = catalogImageEnabled &&
       (entry.from_account || senderId === message.senderUid) &&
       sentAt >= message.timestamp - catalogImageWindowMs && sentAt <= message.timestamp && remainingCatalogImages > 0;
     let catalogImages: RecentThreadMessage['catalog_image_attachments'];

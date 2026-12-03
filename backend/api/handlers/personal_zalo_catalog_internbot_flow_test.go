@@ -1,10 +1,6 @@
 package handlers
 
 import (
-	"bytes"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -56,9 +52,11 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		IsActive: true, CredentialsEncrypted: credentials,
 	}
 	original := personalZaloChatbotRequest{
+		SchemaVersion: personalZaloInternbotProtocol, SupportsInternbot: true, RequestID: uuid.NewString(),
 		TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
 		ThreadType: personalZaloThreadGroup, ThreadID: "79021", SenderID: "79022",
 		MessageID: "tai-dat-image-0830", SentAt: now.Add(-40 * time.Minute),
+		Text: taiDatCatalogPhotoCaption, ImageAttachments: []personalZaloPhoto{{URL: testPersonalPhotoURL}},
 	}
 
 	database, err := gorm.Open(mysql.New(mysql.Config{
@@ -103,6 +101,8 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 				{GroupID: "tai-dat-crm", Resource: "products", IsEnabled: true, ScopeType: "own"},
 				{GroupID: "tai-dat-crm", Resource: "inventory", IsEnabled: true, ScopeType: "own"},
 			}
+		case *[]models.CachedProduct:
+			*row = taiDatCatalogProductRows(channel.TenantID)
 		case *[]models.AppSetting:
 			*row = []models.AppSetting{
 				{SettingKey: "chatbot_active", ValuePlain: "true"},
@@ -139,10 +139,12 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"action\":\"ignore\"}"}}]}`)
 			return
 		}
-		if !strings.Contains(request.Messages[1].Content, taiDatCatalogQuestion) ||
-			!strings.Contains(request.Messages[1].Content, staffReply) ||
-			!strings.Contains(request.Messages[1].Content, taiDatCatalogMatch) {
-			t.Errorf("classifier lost the question, staff stock fact, or catalog match: %s", request.Messages[1].Content)
+		if originalPhoto := strings.Contains(request.Messages[1].Content, taiDatCatalogPhotoCaption); !originalPhoto &&
+			(!strings.Contains(request.Messages[1].Content, taiDatCatalogQuestion) || !strings.Contains(request.Messages[1].Content, staffReply)) {
+			t.Errorf("classifier lost the question or staff stock fact: %s", request.Messages[1].Content)
+		}
+		if strings.Contains(request.Messages[1].Content, taiDatCatalogMatch) || strings.Contains(request.Messages[1].Content, "ung_vien_anh_catalog") {
+			t.Errorf("classifier received catalog metadata before permissions were resolved: %s", request.Messages[1].Content)
 		}
 		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"label\":\"IN_SCOPE\"}"}}]}`)
 	}))
@@ -202,7 +204,8 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 
 	router := gin.New()
 	auth := middleware.InternalHMACAuth(middleware.PersonalZaloChatbotSecretResolver(encryptionKey, gatewaySecret), 5*time.Minute)
-	router.POST(base, auth, NewPersonalZaloChatbotHandler(cfg))
+	replayNow := original.SentAt
+	router.POST(base, auth, newPersonalZaloChatbotHandler(cfg, func() time.Time { return replayNow }))
 
 	followup := personalZaloChatbotRequest{
 		SchemaVersion: personalZaloInternbotProtocol, SupportsInternbot: true,
@@ -216,26 +219,14 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 				SentAt: now.Add(-7 * time.Minute), Text: staffReply},
 		},
 	}
+	first := postSignedCatalogReplayTurn(t, router, base, original, importSecret, gatewaySecret)
+	if first.Code != http.StatusOK || !strings.Contains(captured.System, taiDatCatalogMatch) ||
+		!strings.Contains(captured.System, "Tin ảnh "+original.MessageID) {
+		t.Fatalf("signed Internbot original photo was not matched: status=%d body=%s", first.Code, first.Body)
+	}
 	followup.RequestID = uuid.NewString()
-	body, err := json.Marshal(followup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	timestamp := fmt.Sprint(time.Now().Unix())
-	sign := func(secret string) string {
-		mac := hmac.New(sha256.New, []byte(secret))
-		fmt.Fprintf(mac, "%s.%s.", timestamp, followup.RequestID)
-		mac.Write(body)
-		return hex.EncodeToString(mac.Sum(nil))
-	}
-	request := httptest.NewRequest(http.MethodPost, base, bytes.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-CQA-Request-Id", followup.RequestID)
-	request.Header.Set("X-CQA-Timestamp", timestamp)
-	request.Header.Set("X-CQA-Signature", sign(importSecret))
-	request.Header.Set("X-CQA-Chatbot-Signature", sign(gatewaySecret))
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	replayNow = followup.SentAt
+	response := postSignedCatalogReplayTurn(t, router, base, followup, importSecret, gatewaySecret)
 	if response.Code != http.StatusOK {
 		t.Fatalf("signed Internbot follow-up returned %d: %s", response.Code, response.Body)
 	}
@@ -259,7 +250,7 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 	if result.Reply != "" || result.Delivery.GroupID != mode.SupervisorGroupID || result.Delivery.Token == "" {
 		t.Fatalf("reply must stay in the signed supervisor-only envelope: %s", response.Body)
 	}
-	if flowCalls.Load() != 1 || captured.Input != taiDatCatalogQuestion {
+	if flowCalls.Load() != 2 || captured.Input != taiDatCatalogQuestion {
 		t.Fatalf("Langflow calls=%d input=%q", flowCalls.Load(), captured.Input)
 	}
 	for _, want := range []string{

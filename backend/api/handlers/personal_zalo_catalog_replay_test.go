@@ -2,28 +2,47 @@ package handlers
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
 
 const taiDatCatalogCollection = "catalog_images_trial_20261203_clip"
 const taiDatCatalogMatch = "LS2 MX701 Explorer Carbon – Frontier G.Titanium Red"
 const taiDatCatalogQuestion = "còn bé nào 3xl ko em"
+const taiDatCatalogPhotoCaption = "cho anh chọn con này 3x nha"
+
+func taiDatCatalogProductRows(tenant string) []models.CachedProduct {
+	return []models.CachedProduct{
+		{TenantID: tenant, MA: "SP457288", MA_CHA: "SP459968", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "LS2"},
+		{TenantID: tenant, MA: "SP458691", MA_CHA: "SP459968", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "LS2"},
+		{TenantID: tenant, MA: "SP457291", MA_CHA: "SP459968", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "LS2"},
+	}
+}
 
 // catalogReplayRedis handles cache operations without a Redis daemon.
 type catalogReplayRedis struct {
@@ -127,12 +146,13 @@ func taiDatCatalogReplayReply(t *testing.T, mode, fallback string) string {
 func installTaiDatCatalogReplay(t *testing.T, cfg *config.Config, original personalZaloChatbotRequest, fixtureDir string) {
 	t.Helper()
 	var candidates []json.RawMessage
-	vector := []float32{1, 0, 0}
+	vector := make([]float32, engine.CatalogImageVectorDimension)
+	vector[0] = 1
 	if fixtureDir == "" {
 		candidates = []json.RawMessage{
-			json.RawMessage(`{"name":"LS2 MX701 Explorer Carbon – Frontier G.Titanium Red","parent_code":"SP459968","$similarity":0.8876153}`),
-			json.RawMessage(`{"name":"LS2 MX701 Explorer Carbon – Edge Fluo Orange","parent_code":"SP459968","$similarity":0.8830725}`),
-			json.RawMessage(`{"name":"LS2 MX701 Explorer Carbon – Frontier G.Black Blue","parent_code":"SP459968","$similarity":0.8752456}`),
+			json.RawMessage(`{"_id":"red","name":"LS2 MX701 Explorer Carbon – Frontier G.Titanium Red","parent_code":"SP459968","$similarity":0.8876153}`),
+			json.RawMessage(`{"_id":"orange","name":"LS2 MX701 Explorer Carbon – Edge Fluo Orange","parent_code":"SP459968","$similarity":0.8830725}`),
+			json.RawMessage(`{"_id":"blue","name":"LS2 MX701 Explorer Carbon – Frontier G.Black Blue","parent_code":"SP459968","$similarity":0.8752456}`),
 		}
 	} else {
 		var tools []erpMCPTool
@@ -186,15 +206,23 @@ func installTaiDatCatalogReplay(t *testing.T, cfg *config.Config, original perso
 		}
 		vector = result.Vector
 	}
-	// Asset categories are public catalog metadata. Add them to the query projection
-	// used by the handler because the captured trial only requested name and code.
+	// The trial captured names and parent codes. Supply fixture SKU and category
+	// fields to exercise the same permissions as the production index projection.
+	skus := map[string]string{"red": "SP457288", "orange": "SP458691", "blue": "SP457291", "atlantis": "SP457294"}
 	for i, raw := range candidates {
 		var row map[string]any
 		if err := json.Unmarshal(raw, &row); err != nil {
 			t.Fatal(err)
 		}
 		row["category"] = "Nón bảo hiểm"
-		candidates[i], _ = json.Marshal(row)
+		if id, ok := row["_id"].(string); ok {
+			row["sku"] = skus[id]
+		}
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidates[i] = encoded
 	}
 	var searches atomic.Int32
 	astra := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -233,15 +261,107 @@ func installTaiDatCatalogReplay(t *testing.T, cfg *config.Config, original perso
 	cfg.AstraDBAPIEndpoint = astra.URL
 	cfg.AstraDBToken = "catalog-replay-token"
 	cfg.AstraDBCatalogImageCollection = taiDatCatalogCollection
-	cfg.CatalogImageEncoderURL = "http://127.0.0.1:0/embed"
-	cfg.CatalogImageTrialTenantID = original.TenantID
-	original.ImageAttachments = []personalZaloPhoto{{URL: testPersonalPhotoURL}}
-	out := catalogImageTurnContext(t.Context(), redisClient, taiDatCatalogCollection, original, func(ctx context.Context, _ string) ([]engine.CatalogImageCandidate, error) {
-		return engine.SearchCatalogImage(ctx, engine.ProductEmbeddingConfig{
-			AstraEndpoint: astra.URL, AstraToken: cfg.AstraDBToken, AstraCollection: taiDatCatalogCollection,
-		}, original.TenantID, vector)
-	})
-	if !strings.Contains(out, taiDatCatalogMatch) || !strings.Contains(out, "Tin ảnh "+original.MessageID) {
-		t.Fatalf("original image was not linked to the Astra candidates: %s", out)
+	cfg.CatalogImageEncoderURL = installCatalogReplayPhoto(t, vector)
+	cfg.CatalogImageTenantID = original.TenantID
+}
+
+func installCatalogReplayPhoto(t *testing.T, vector []float32) string {
+	t.Helper()
+	var data []byte
+	if path := os.Getenv("CQA_CATALOG_REPLAY_PHOTO"); path != "" {
+		var err error
+		if data, err = os.ReadFile(path); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		var photo bytes.Buffer
+		if err := png.Encode(&photo, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+			t.Fatal(err)
+		}
+		data = photo.Bytes()
 	}
+	mediaType := http.DetectContentType(data)
+	var downloads, encodes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /photo":
+			downloads.Add(1)
+			w.Header().Set("Content-Type", mediaType)
+			_, _ = w.Write(data)
+		case "POST /embed":
+			encodes.Add(1)
+			body, err := io.ReadAll(r.Body)
+			if err != nil || !bytes.Equal(body, data) || r.Header.Get("Content-Type") != mediaType {
+				t.Errorf("encoder did not receive the original photo bytes and content type: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"model": engine.CatalogImageEncoderModel, "revision": engine.CatalogImageEncoderRevision, "vector": vector,
+			})
+		default:
+			t.Errorf("unexpected photo or encoder request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		if downloads.Load() != 1 || encodes.Load() != 1 {
+			t.Errorf("original photo should be downloaded and embedded once across both turns, got %d downloads and %d embeddings",
+				downloads.Load(), encodes.Load())
+		}
+	})
+	previousDownload, previousDescribe := downloadCatalogImage, describePersonalZaloPhotos
+	downloadCatalogImage = func(ctx context.Context, photoURL string) (ai.ImageInput, error) {
+		if photoURL != testPersonalPhotoURL {
+			return ai.ImageInput{}, fmt.Errorf("unexpected signed photo attachment")
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/photo", nil)
+		if err != nil {
+			return ai.ImageInput{}, err
+		}
+		resp, err := server.Client().Do(req)
+		if err != nil {
+			return ai.ImageInput{}, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return ai.ImageInput{}, fmt.Errorf("fixture photo returned status %d", resp.StatusCode)
+		}
+		body, err := io.ReadAll(resp.Body)
+		return ai.ImageInput{MediaType: resp.Header.Get("Content-Type"), Data: body}, err
+	}
+	// This test exercises catalog matching. Keep the separate image description
+	// model local so it cannot fetch the fixture CDN URL.
+	describePersonalZaloPhotos = func(context.Context, *config.Config, string, string, []zaloimage.PersonalPhoto) []string {
+		return nil
+	}
+	t.Cleanup(func() {
+		downloadCatalogImage, describePersonalZaloPhotos = previousDownload, previousDescribe
+	})
+	return server.URL + "/embed"
+}
+
+func postSignedCatalogReplayTurn(t *testing.T, router http.Handler, path string, turn personalZaloChatbotRequest, importSecret, gatewaySecret string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	timestamp := fmt.Sprint(time.Now().Unix())
+	sign := func(secret string) string {
+		mac := hmac.New(sha256.New, []byte(secret))
+		fmt.Fprintf(mac, "%s.%s.", timestamp, turn.RequestID)
+		mac.Write(body)
+		return hex.EncodeToString(mac.Sum(nil))
+	}
+	request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-CQA-Request-Id", turn.RequestID)
+	request.Header.Set("X-CQA-Timestamp", timestamp)
+	request.Header.Set("X-CQA-Signature", sign(importSecret))
+	request.Header.Set("X-CQA-Chatbot-Signature", sign(gatewaySecret))
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	return response
 }

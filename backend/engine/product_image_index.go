@@ -9,12 +9,14 @@ import (
 )
 
 const (
-	catalogImageSearchDocuments = 12
-	catalogImageSearchResults   = 3
+	catalogImageSearchDocuments = 32
+	catalogImageMinSimilarity   = 0.86
+	catalogImageMinParentMargin = 0.015
 )
 
 // CatalogImageCandidate is a catalog product matched by an image vector.
 type CatalogImageCandidate struct {
+	SKU        string
 	ParentCode string
 	Name       string
 	Category   string
@@ -122,10 +124,8 @@ func UpsertCatalogImage(ctx context.Context, cfg ProductEmbeddingConfig, tenantI
 	return nil
 }
 
-// SearchCatalogImage returns at most three distinct catalog colorways in
-// Astra's similarity order. A colorway is identified by parent code plus its
-// normalized display name; repeated crops or sizes of that colorway collapse,
-// while differently named colorways under one parent remain eligible.
+// SearchCatalogImage returns distinct colorways of a confidently matched line.
+// The visible score is Astra's normalized cosine similarity.
 func SearchCatalogImage(ctx context.Context, cfg ProductEmbeddingConfig, tenantID string, vector []float32) ([]CatalogImageCandidate, error) {
 	collection, err := validateCatalogImageConfig(cfg)
 	if err != nil {
@@ -144,6 +144,7 @@ func SearchCatalogImage(ctx context.Context, cfg ProductEmbeddingConfig, tenantI
 			"filter": map[string]interface{}{"tenant_id": tenantID},
 			"sort":   map[string]interface{}{"$vector": vector},
 			"projection": map[string]interface{}{
+				"sku":         1,
 				"parent_code": 1,
 				"name":        1,
 				"category":    1,
@@ -170,10 +171,10 @@ func SearchCatalogImage(ctx context.Context, cfg ProductEmbeddingConfig, tenantI
 		return nil, fmt.Errorf("search catalog image: malformed response")
 	}
 
-	seen := make(map[string]struct{}, catalogImageSearchResults)
-	out := make([]CatalogImageCandidate, 0, catalogImageSearchResults)
+	candidates := make([]CatalogImageCandidate, 0, len(resp.Data.Documents))
 	for i, raw := range resp.Data.Documents {
 		var doc struct {
+			SKU        string   `json:"sku"`
 			ParentCode string   `json:"parent_code"`
 			Name       string   `json:"name"`
 			Category   string   `json:"category"`
@@ -186,22 +187,39 @@ func SearchCatalogImage(ctx context.Context, cfg ProductEmbeddingConfig, tenantI
 		if doc.ParentCode == "" || doc.Similarity == nil || math.IsNaN(*doc.Similarity) || math.IsInf(*doc.Similarity, 0) || *doc.Similarity > math.MaxFloat32 || *doc.Similarity < -math.MaxFloat32 {
 			return nil, fmt.Errorf("search catalog image: malformed document %d", i)
 		}
-		dedupKey := doc.ParentCode + "\x00" + normalizeCatalogImageName(doc.Name)
-		if _, ok := seen[dedupKey]; ok {
-			continue
-		}
-		seen[dedupKey] = struct{}{}
-		out = append(out, CatalogImageCandidate{
+		candidates = append(candidates, CatalogImageCandidate{
+			SKU:        strings.TrimSpace(doc.SKU),
 			ParentCode: doc.ParentCode,
 			Name:       strings.TrimSpace(doc.Name),
 			Category:   strings.TrimSpace(doc.Category),
 			Similarity: float32(*doc.Similarity),
 		})
-		if len(out) == catalogImageSearchResults {
-			break
-		}
 	}
-	return out, nil
+	return confidentCatalogImageLine(candidates), nil
+}
+
+func confidentCatalogImageLine(candidates []CatalogImageCandidate) []CatalogImageCandidate {
+	if len(candidates) == 0 || candidates[0].Similarity < catalogImageMinSimilarity {
+		return nil
+	}
+	best := candidates[0]
+	seen := make(map[string]struct{}, len(candidates))
+	var colorways []CatalogImageCandidate
+	for _, candidate := range candidates {
+		if candidate.ParentCode != best.ParentCode {
+			if best.Similarity-candidate.Similarity < catalogImageMinParentMargin {
+				return nil
+			}
+			continue
+		}
+		key := candidate.SKU + "\x00" + normalizeCatalogImageName(candidate.Name)
+		if _, exists := seen[key]; exists || candidate.Similarity < catalogImageMinSimilarity {
+			continue
+		}
+		seen[key] = struct{}{}
+		colorways = append(colorways, candidate)
+	}
+	return colorways
 }
 
 func normalizeCatalogImageName(name string) string {

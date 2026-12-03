@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Local-only CLIP image encoder for catalog retrieval trials.
+"""Local CLIP image encoder for catalog retrieval.
 
-The helper never uploads image bytes. The only network access needed is the
-one-time model-weight download performed by Hugging Face Transformers.
+Production uses the vision weights prepared at image build time. Only local
+development and the model preparation step need a model download.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import io
 import json
 import os
 import sys
+import traceback
 from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -22,11 +23,12 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 from PIL import Image, ImageOps, UnidentifiedImageError
-from transformers import AutoProcessor, CLIPModel
+from transformers import AutoImageProcessor, CLIPVisionModelWithProjection
 
 
 MODEL_ID = "openai/clip-vit-base-patch32"
 MODEL_REVISION = "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"
+MODEL_DIMENSION = 512
 MAX_IMAGE_BYTES = int(os.environ.get("IMAGE_ENCODER_MAX_BYTES", str(20 * 1024 * 1024)))
 
 
@@ -78,9 +80,17 @@ def crop_screenshot_photo(image: Image.Image) -> Image.Image:
 
 class Encoder:
     def __init__(self) -> None:
-        self.processor = AutoProcessor.from_pretrained(MODEL_ID, revision=MODEL_REVISION)
-        self.model = CLIPModel.from_pretrained(MODEL_ID, revision=MODEL_REVISION)
+        torch.set_num_threads(2)
+        model_dir = os.environ.get("CATALOG_IMAGE_MODEL_DIR")
+        model_source = model_dir or MODEL_ID
+        options = {"local_files_only": True} if model_dir else {"revision": MODEL_REVISION}
+        self.processor = AutoImageProcessor.from_pretrained(model_source, **options)
+        self.model = CLIPVisionModelWithProjection.from_pretrained(
+            model_source, use_safetensors=bool(model_dir), **options
+        )
         self.model.eval()
+        if self.model.config.projection_dim != MODEL_DIMENSION:
+            raise RuntimeError("unexpected catalog image embedding dimension")
 
     def embed(self, image_bytes: bytes) -> dict[str, Any]:
         if not image_bytes:
@@ -98,9 +108,7 @@ class Encoder:
 
         inputs = self.processor(images=crop_screenshot_photo(image), return_tensors="pt")
         with torch.inference_mode():
-            features = self.model.get_image_features(**inputs)
-            if not isinstance(features, torch.Tensor):
-                features = features.pooler_output
+            features = self.model(**inputs).image_embeds
             normalized = F.normalize(features.float(), p=2, dim=-1)[0].cpu()
 
         vector = normalized.tolist()
@@ -119,6 +127,14 @@ class EmbedHandler(BaseHTTPRequestHandler):
     def setup(self) -> None:
         self.request.settimeout(5)
         super().setup()
+
+    def do_GET(self) -> None:  # noqa: N802 - stdlib handler contract
+        if self.path != "/health":
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "use GET /health"})
+            return
+        self._send_json(HTTPStatus.OK, {
+            "ready": True, "model": MODEL_ID, "revision": MODEL_REVISION, "dimension": MODEL_DIMENSION,
+        })
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib handler contract
         if self.path != "/embed":
@@ -144,6 +160,7 @@ class EmbedHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
         except Exception:
+            traceback.print_exc()
             self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "embedding failed"})
             return
 
@@ -174,6 +191,7 @@ def parse_args() -> argparse.Namespace:
         help="embed files and emit one JSON object per line",
     )
     source.add_argument("--serve", action="store_true", help="serve POST /embed on localhost")
+    source.add_argument("--prepare-model", type=Path, help="save the pinned image-only model locally")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     return parser.parse_args()
@@ -186,6 +204,11 @@ def main() -> int:
         if address.version != 4 or not address.is_loopback:
             raise SystemExit("encoder must listen on a numeric IPv4 loopback address")
     encoder = Encoder()
+
+    if args.prepare_model:
+        encoder.processor.save_pretrained(args.prepare_model)
+        encoder.model.save_pretrained(args.prepare_model)
+        return 0
 
     if args.serve:
         EmbedHandler.encoder = encoder

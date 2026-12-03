@@ -87,10 +87,10 @@ type Config struct {
 	AstraDBKeyspace          string
 	AstraDBCollection        string
 	AstraDBProductCollection string
-	// The image trial runs only when all three settings are supplied.
+	// Catalog image lookup runs only for the configured tenant and collection.
 	AstraDBCatalogImageCollection string
 	CatalogImageEncoderURL        string
-	CatalogImageTrialTenantID     string
+	CatalogImageTenantID          string
 
 	// AstraRawChatHistoryWrite keeps the legacy per-message write of every
 	// chat turn into AstraDBCollection from Go. The Langflow flow's own
@@ -186,7 +186,7 @@ func Load() (*Config, error) {
 
 		AstraDBCatalogImageCollection: getEnv("ASTRA_DB_CATALOG_IMAGE_COLLECTION", ""),
 		CatalogImageEncoderURL:        getEnv("CATALOG_IMAGE_ENCODER_URL", ""),
-		CatalogImageTrialTenantID:     getEnv("CATALOG_IMAGE_TRIAL_TENANT_ID", ""),
+		CatalogImageTenantID:          getEnv("CATALOG_IMAGE_TENANT_ID", ""),
 	}
 
 	if cfg.JWTSecret == "" {

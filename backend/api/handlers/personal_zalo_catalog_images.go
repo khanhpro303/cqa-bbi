@@ -1,29 +1,26 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net"
-	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
 
 const catalogImageLookupBudget = 6 * time.Second
 const catalogImageCacheLifetime = 6 * time.Hour
-const catalogImageEncoderModel = "openai/clip-vit-base-patch32"
-const catalogImageEncoderRevision = "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"
+const catalogImageMaxColorways = 3
+
+var downloadCatalogImage = zaloimage.DownloadPersonalPhoto
 
 type catalogImageMessage struct {
 	id, sender string
@@ -38,29 +35,32 @@ type catalogImageMatches struct {
 
 type catalogImageLookup func(context.Context, string) ([]engine.CatalogImageCandidate, error)
 
-var catalogImageEncoderClient = &http.Client{
-	Transport:     &http.Transport{DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext},
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+type catalogImageTurnMatch struct {
+	message catalogImageMessage
+	images  []catalogImageMatches
 }
 
-func personalZaloCatalogImageContext(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest) string {
+func personalZaloCatalogImageContext(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, perm *engine.GroupPermissionContext) string {
 	if cfg == nil || cfg.AstraDBCatalogImageCollection == "" || cfg.AstraDBAPIEndpoint == "" || cfg.AstraDBToken == "" {
 		return ""
 	}
-	if cfg.CatalogImageTrialTenantID == "" || req.TenantID != cfg.CatalogImageTrialTenantID ||
-		!strings.HasPrefix(cfg.AstraDBCatalogImageCollection, "catalog_images_trial_") {
+	if cfg.CatalogImageTenantID == "" || req.TenantID != cfg.CatalogImageTenantID ||
+		!strings.HasPrefix(cfg.AstraDBCatalogImageCollection, "catalog_images_") {
 		return ""
 	}
 	if cfg.AstraDBCatalogImageCollection == cfg.AstraDBProductCollection ||
 		cfg.AstraDBCatalogImageCollection == cfg.AstraDBCollection {
 		return ""
 	}
-	endpoint, err := url.Parse(cfg.CatalogImageEncoderURL)
-	if err != nil || endpoint.Scheme != "http" || endpoint.User != nil {
+	if perm == nil || perm.TenantID != req.TenantID || db.DB == nil {
 		return ""
 	}
-	ip := net.ParseIP(endpoint.Hostname())
-	if ip == nil || !ip.IsLoopback() {
+	allowed, _, groups := perm.IsResourceAllowed("products")
+	if !allowed {
+		return ""
+	}
+	encoder, err := engine.NewCatalogImageEncoder(cfg.CatalogImageEncoderURL)
+	if err != nil {
 		return ""
 	}
 	astra := engine.ProductEmbeddingConfig{
@@ -68,35 +68,15 @@ func personalZaloCatalogImageContext(ctx context.Context, cfg *config.Config, re
 		AstraKeyspace: cfg.AstraDBKeyspace, AstraCollection: cfg.AstraDBCatalogImageCollection,
 	}
 	lookup := func(ctx context.Context, photoURL string) ([]engine.CatalogImageCandidate, error) {
-		image, err := zaloimage.DownloadPersonalPhoto(ctx, photoURL)
+		image, err := downloadCatalogImage(ctx, photoURL)
 		if err != nil {
 			return nil, err
 		}
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(image.Data))
+		vector, err := encoder.Embed(ctx, image.Data, image.MediaType)
 		if err != nil {
 			return nil, err
 		}
-		request.Header.Set("Content-Type", image.MediaType)
-		response, err := catalogImageEncoderClient.Do(request)
-		if err != nil {
-			return nil, err
-		}
-		defer response.Body.Close()
-		if response.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("catalog image encoder returned HTTP %d", response.StatusCode)
-		}
-		var embedding struct {
-			Model    string    `json:"model"`
-			Revision string    `json:"revision"`
-			Vector   []float32 `json:"vector"`
-		}
-		if err := json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&embedding); err != nil {
-			return nil, err
-		}
-		if embedding.Model != catalogImageEncoderModel || embedding.Revision != catalogImageEncoderRevision || len(embedding.Vector) != 512 {
-			return nil, fmt.Errorf("catalog image encoder does not match the trial index")
-		}
-		return engine.SearchCatalogImage(ctx, astra, req.TenantID, embedding.Vector)
+		return engine.SearchCatalogImage(ctx, astra, req.TenantID, vector)
 	}
 	readCtx, cancel := context.WithTimeout(ctx, catalogImageLookupBudget)
 	defer cancel()
@@ -104,10 +84,15 @@ func personalZaloCatalogImageContext(ctx context.Context, cfg *config.Config, re
 	if db.RedisClient != nil {
 		cache = db.RedisClient
 	}
-	return catalogImageTurnContext(readCtx, cache, astra.AstraCollection, req, lookup)
+	matches := catalogImageTurnMatches(readCtx, cache, astra.AstraCollection, req, lookup)
+	brands, allBrands := perm.ResolveBrandFilter("products")
+	visible := catalogImageVisibleCandidates(readCtx, req.TenantID, matches, groups, brands, allBrands)
+	return renderCatalogImageTurnMatches(matches, func(candidate engine.CatalogImageCandidate) bool {
+		return visible[catalogImageCandidateKey(candidate.SKU, candidate.ParentCode)]
+	})
 }
 
-func catalogImageTurnContext(ctx context.Context, cache redis.Cmdable, collection string, req personalZaloChatbotRequest, lookup catalogImageLookup) string {
+func catalogImageTurnMatches(ctx context.Context, cache redis.Cmdable, collection string, req personalZaloChatbotRequest, lookup catalogImageLookup) []catalogImageTurnMatch {
 	messages := catalogImageMessages(req)
 	keys := make([]string, 0, len(messages))
 	for _, message := range messages {
@@ -117,8 +102,8 @@ func catalogImageTurnContext(ctx context.Context, cache redis.Cmdable, collectio
 	if cache != nil && len(keys) > 0 {
 		cached, _ = cache.MGet(ctx, keys...).Result()
 	}
-	var lines []string
-	matchedMessages, lookedUpMessages := 0, 0
+	var matched []catalogImageTurnMatch
+	lookedUpMessages := 0
 	for i, message := range messages {
 		var matches []catalogImageMatches
 		cacheHit := false
@@ -140,11 +125,78 @@ func catalogImageTurnContext(ctx context.Context, cache redis.Cmdable, collectio
 		if len(matches) == 0 {
 			continue
 		}
-		for _, match := range matches {
-			var candidates []string
+		matched = append(matched, catalogImageTurnMatch{message: message, images: matches})
+		if len(matched) == 2 {
+			break
+		}
+	}
+	return matched
+}
+
+func catalogImageCandidateKey(sku, parent string) string {
+	return strings.ToUpper(strings.TrimSpace(sku)) + "\x00" + strings.ToUpper(strings.TrimSpace(parent))
+}
+
+// Recheck permissions even on a Redis hit because CRM grants and catalog
+// classifications can change while a message's visual candidates are cached.
+func catalogImageVisibleCandidates(ctx context.Context, tenantID string, matches []catalogImageTurnMatch, groups, brands []string, allBrands bool) map[string]bool {
+	skus := make(map[string]struct{})
+	for _, match := range matches {
+		for _, image := range match.images {
+			for _, candidate := range image.Candidates {
+				if sku := strings.TrimSpace(candidate.SKU); sku != "" && strings.TrimSpace(candidate.ParentCode) != "" {
+					skus[sku] = struct{}{}
+				}
+			}
+		}
+	}
+	if len(skus) == 0 {
+		return nil
+	}
+	codes := make([]string, 0, len(skus))
+	for sku := range skus {
+		codes = append(codes, sku)
+	}
+	var rows []models.CachedProduct
+	if err := db.DB.WithContext(ctx).Select("ma", "ma_cha", "list_ten_nhom_vthh", "nhan_hieu_name").
+		Where("tenant_id = ? AND ma IN ?", tenantID, codes).Scopes(engine.ExcludeDKCopies).Find(&rows).Error; err != nil {
+		return nil
+	}
+	visible := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		parent := strings.TrimSpace(row.MA_CHA)
+		if parent == "" {
+			parent = row.MA
+		}
+		key := catalogImageCandidateKey(row.MA, parent)
+		if previous, seen := visible[key]; !seen || previous {
+			visible[key] = engine.WarehouseProductAllowed(row.LIST_TEN_NHOM_VTHH, row.NHAN_HIEU_NAME, groups, brands, allBrands)
+		}
+	}
+	return visible
+}
+
+func renderCatalogImageTurnMatches(matches []catalogImageTurnMatch, visible func(engine.CatalogImageCandidate) bool) string {
+	var lines []string
+	for _, turn := range matches {
+		message := turn.message
+		for _, match := range turn.images {
+			candidates := make([]string, 0, catalogImageMaxColorways)
+			seen := make(map[string]bool, catalogImageMaxColorways)
 			for _, candidate := range match.Candidates {
+				if !visible(candidate) {
+					continue
+				}
+				name := strings.ToLower(strings.Join(strings.Fields(candidate.Name), " "))
+				if seen[name] {
+					continue
+				}
+				seen[name] = true
 				candidates = append(candidates, fmt.Sprintf("%s (%s; loại %s; độ giống %.3f)",
 					candidate.Name, candidate.ParentCode, candidate.Category, candidate.Similarity))
+				if len(candidates) == catalogImageMaxColorways {
+					break
+				}
 			}
 			if len(candidates) == 0 {
 				continue
@@ -153,10 +205,6 @@ func catalogImageTurnContext(ctx context.Context, cache redis.Cmdable, collectio
 				message.id, message.sentAt.In(time.FixedZone("ICT", 7*60*60)).Format("15:04:05"),
 				message.sender, match.Photo, strings.Join(candidates, " | "))
 			lines = append(lines, engine.UntrustedText(engine.RedactPersonalZaloSecrets(line)))
-		}
-		matchedMessages++
-		if matchedMessages == 2 {
-			break
 		}
 	}
 	if len(lines) == 0 {

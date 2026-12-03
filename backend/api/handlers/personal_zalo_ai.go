@@ -243,7 +243,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 				grant.draftGuide += "\n\n" + options.memory
 			}
 		}
-		grant.replyGuide = replyGuide
+		grant.replyGuide = replyGuide + personalZaloCatalogImageContext(flowCtx, ai.cfg, req, grant.advicePermissions)
 		if !options.draft {
 			grant.memory = options.memory
 			grant.handoverGuide = handoverGuide

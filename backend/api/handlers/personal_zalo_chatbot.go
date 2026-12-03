@@ -93,6 +93,10 @@ type personalZaloRecentMessage struct {
 // NewPersonalZaloChatbotHandler receives live turns from the
 // authenticated gateway. The gateway owns the Zalo session and sends the reply.
 func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
+	return newPersonalZaloChatbotHandler(cfg, time.Now)
+}
+
+func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin.HandlerFunc {
 	ai := newPersonalZaloAI(cfg)
 	activationKeys := append([]string{"chatbot_active"}, erpActivationKeys...)
 	// Schedules the idle-timeout message (personal_zalo_session_timeout.go).
@@ -144,7 +148,7 @@ func NewPersonalZaloChatbotHandler(cfg *config.Config) gin.HandlerFunc {
 		if len(req.InternbotTurnMessages) > 0 {
 			maxAge = 8 * time.Minute
 		}
-		age := time.Since(req.SentAt)
+		age := now().Sub(req.SentAt)
 		if !validText || !validRequest || !validInternbotTurn ||
 			!personalZaloUIDPattern.MatchString(req.AccountExternalID) ||
 			((req.BotMentioned || req.GroupWakeText != nil) && req.ThreadType != personalZaloThreadGroup) ||

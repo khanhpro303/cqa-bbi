@@ -51,6 +51,19 @@ class DeployWorkflowTest(unittest.TestCase):
         self.assertNotIn("actions/upload-artifact", self.workflow)
         self.assertNotIn("docker/login-action", self.workflow)
 
+    def test_catalog_encoder_is_local_and_ready_before_rollout_can_succeed(self):
+        build_start = self.workflow.index("- name: Build production images on GitHub Actions")
+        deploy_start = self.workflow.index("- name: Stage images and deploy the exact main revision")
+        build_step = self.workflow[build_start:deploy_start]
+        self.assertIn("--network none --user node --entrypoint /opt/catalog-encoder/bin/python", build_step)
+        self.assertIn("< scripts/smoke_catalog_image_encoder.py", build_step)
+        self.assertIn('if [ -n "$CATALOG_IMAGE_ENCODER_URL" ]; then', self.rollout)
+        self.assertIn("http://127.0.0.1:8765/health", self.rollout)
+        self.assertLess(
+            self.rollout.index("catalog_encoder_health; then"),
+            self.rollout.index('test "$healthy" = 1'),
+        )
+
     def test_vps_rollout_uses_the_versioned_repo_script(self):
         self.assertIn(
             '"bash -s -- \'$TARGET_SHA\' \'$GITHUB_RUN_ID\' \'$stage\'" '

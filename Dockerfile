@@ -25,19 +25,47 @@ COPY backend/ ./
 ARG VERSION=v1
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION}" -o /cqa-server .
+    CGO_ENABLED=0 go build -ldflags="-s -w -X main.version=${VERSION}" -o /cqa-server . && \
+    CGO_ENABLED=0 go build -ldflags="-s -w" -o /catalog-image-sync ./cmd/catalog-image-sync
 
-# Production image
-FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata nodejs
+# PyTorch CPU uses glibc. Keep the encoder in the app's network namespace so
+# image bytes travel only to its numeric loopback endpoint.
+FROM node:22-bookworm-slim AS catalog-encoder-runtime
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates libgomp1 python3 python3-venv tini tzdata wget && \
+    rm -rf /var/lib/apt/lists/*
+ARG TARGETARCH
+RUN --mount=type=cache,target=/root/.cache/pip \
+    case "$TARGETARCH" in \
+      amd64) wheel_arch=x86_64; wheel_sha=cee15855a32ad89a9bb27b8a9d6e07a859dcd2e11ed1b5561f3d6206e31a103b ;; \
+      arm64) wheel_arch=aarch64; wheel_sha=97dc6b0a7cbad2109e615da3eac03df626c61e821e9486438b0248ba896178c6 ;; \
+      *) echo "Unsupported catalog encoder architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac && \
+    python3 -m venv /opt/catalog-encoder && \
+    /opt/catalog-encoder/bin/pip install \
+      "https://download-r2.pytorch.org/whl/cpu/torch-2.15.0%2Bcpu-cp311-cp311-manylinux_2_28_${wheel_arch}.whl#sha256=${wheel_sha}" \
+      'transformers==5.25.1' 'pillow==13.0.0' 'safetensors==0.8.0'
+WORKDIR /app
+COPY scripts/catalog_image_encoder.py /app/catalog_image_encoder.py
+RUN --mount=type=cache,target=/root/.cache/huggingface \
+    HF_HUB_DISABLE_TELEMETRY=1 /opt/catalog-encoder/bin/python /app/catalog_image_encoder.py \
+      --prepare-model /opt/catalog-image-model && \
+    chmod -R a+rX /opt/catalog-image-model
+ENV CATALOG_IMAGE_MODEL_DIR=/opt/catalog-image-model \
+    HF_HUB_OFFLINE=1 \
+    HF_HUB_DISABLE_TELEMETRY=1
+
+FROM catalog-encoder-runtime
 WORKDIR /app
 
 COPY --from=backend-builder /cqa-server /app/cqa-server
+COPY --from=backend-builder /catalog-image-sync /app/catalog-image-sync
 COPY --from=frontend-builder /app/frontend/dist /app/static
 COPY --from=vietqr-builder /app/vietqr-node /app/vietqr-node
+COPY --chmod=0755 scripts/start_cqa_app.sh /app/start-cqa-app
 
 RUN mkdir -p /var/lib/cqa/files
 
 EXPOSE 8080
 
-ENTRYPOINT ["/app/cqa-server"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/start-cqa-app"]

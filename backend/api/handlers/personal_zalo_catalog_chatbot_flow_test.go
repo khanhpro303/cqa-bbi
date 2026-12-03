@@ -1,10 +1,6 @@
 package handlers
 
 import (
-	"bytes"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -55,6 +50,7 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 		SchemaVersion: personalZaloDirectProtocol, RequestID: "catalog-original", TenantID: tenantID,
 		ChannelID: channelID, AccountExternalID: accountID, ThreadType: personalZaloThreadUser,
 		ThreadID: customerID, SenderID: customerID, MessageID: "tai-dat-image-0830", SentAt: now.Add(-40 * time.Minute),
+		Text: taiDatCatalogPhotoCaption, ImageAttachments: []personalZaloPhoto{{URL: testPersonalPhotoURL}},
 	}
 	cfg := &config.Config{
 		EncryptionKey: encryptionKey, LangflowAPIKey: "catalog-flow-key", LangflowFlowID: "private-unused",
@@ -119,6 +115,8 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 				{TenantID: tenantID, GroupID: groupID, Resource: "products", IsEnabled: true, ScopeType: "own", ProductGroups: "Mũ", Brands: "LS2"},
 				{TenantID: tenantID, GroupID: groupID, Resource: "inventory", IsEnabled: true, ScopeType: "own", ProductGroups: "Mũ", Brands: "LS2"},
 			}
+		case *[]models.CachedProduct:
+			*row = taiDatCatalogProductRows(tenantID)
 		}
 	}); err != nil {
 		t.Fatal(err)
@@ -169,6 +167,7 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 	followup.MessageID = "catalog-question-0910"
 	followup.SentAt = now
 	followup.Text = taiDatCatalogQuestion
+	followup.ImageAttachments = nil
 	followup.RecentMessages = []personalZaloRecentMessage{
 		{MessageID: original.MessageID, SenderID: customerID, SentAt: original.SentAt},
 		{MessageID: "staff-out-of-stock", SenderID: accountID, SenderName: "Nhân viên thử", FromAccount: true,
@@ -177,28 +176,17 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 
 	const path = "/api/internal/chatbot/personal-zalo"
 	router := gin.New()
+	replayNow := original.SentAt
 	router.POST(path,
 		middleware.InternalHMACAuth(middleware.PersonalZaloChatbotSecretResolver(encryptionKey, gatewaySecret), 5*time.Minute),
-		NewPersonalZaloChatbotHandler(cfg))
-	body, err := json.Marshal(followup)
-	if err != nil {
-		t.Fatal(err)
+		newPersonalZaloChatbotHandler(cfg, func() time.Time { return replayNow }))
+	first := postSignedCatalogReplayTurn(t, router, path, original, importSecret, gatewaySecret)
+	if first.Code != http.StatusOK || !strings.Contains(captured.System+captured.Input, taiDatCatalogMatch) ||
+		!strings.Contains(captured.System+captured.Input, "Tin ảnh "+original.MessageID) {
+		t.Fatalf("signed chatbot original photo was not matched: status=%d body=%s", first.Code, first.Body)
 	}
-	timestamp := strconv.FormatInt(time.Now().Unix(), 10)
-	sign := func(secret string) string {
-		mac := hmac.New(sha256.New, []byte(secret))
-		fmt.Fprintf(mac, "%s.%s.", timestamp, followup.RequestID)
-		mac.Write(body)
-		return hex.EncodeToString(mac.Sum(nil))
-	}
-	request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("X-CQA-Request-Id", followup.RequestID)
-	request.Header.Set("X-CQA-Timestamp", timestamp)
-	request.Header.Set("X-CQA-Signature", sign(importSecret))
-	request.Header.Set("X-CQA-Chatbot-Signature", sign(gatewaySecret))
-	response := httptest.NewRecorder()
-	router.ServeHTTP(response, request)
+	replayNow = followup.SentAt
+	response := postSignedCatalogReplayTurn(t, router, path, followup, importSecret, gatewaySecret)
 
 	var result struct {
 		Reply string `json:"reply"`

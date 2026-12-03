@@ -684,10 +684,10 @@ test('buildChatbotRequest sends the thread so far, staff replies included', () =
 });
 
 test('catalog image trial projects only recent same-customer and account-sent images for the matching tenant', (t) => {
-  const previousTrialTenantID = process.env.CATALOG_IMAGE_TRIAL_TENANT_ID;
+  const previousCatalogTenantID = process.env.CATALOG_IMAGE_TENANT_ID;
   t.after(() => {
-    if (previousTrialTenantID === undefined) delete process.env.CATALOG_IMAGE_TRIAL_TENANT_ID;
-    else process.env.CATALOG_IMAGE_TRIAL_TENANT_ID = previousTrialTenantID;
+    if (previousCatalogTenantID === undefined) delete process.env.CATALOG_IMAGE_TENANT_ID;
+    else process.env.CATALOG_IMAGE_TENANT_ID = previousCatalogTenantID;
   });
 
   const now = Date.parse('2026-11-26T06:00:00.000Z');
@@ -738,13 +738,13 @@ test('catalog image trial projects only recent same-customer and account-sent im
       .recent_messages.map((entry: ProjectedRecentMessage) => [entry.message_id, entry]),
   );
 
-  delete process.env.CATALOG_IMAGE_TRIAL_TENANT_ID;
+  delete process.env.CATALOG_IMAGE_TENANT_ID;
   assert.ok([...recentByID().values()].every((entry) => entry.catalog_image_attachments === undefined));
 
-  process.env.CATALOG_IMAGE_TRIAL_TENANT_ID = 'another-tenant';
+  process.env.CATALOG_IMAGE_TENANT_ID = 'another-tenant';
   assert.ok([...recentByID().values()].every((entry) => entry.catalog_image_attachments === undefined));
 
-  process.env.CATALOG_IMAGE_TRIAL_TENANT_ID = account.tenantId;
+  process.env.CATALOG_IMAGE_TENANT_ID = account.tenantId;
   const enabled = recentByID();
   assert.deepEqual(enabled.get('sameCustomer')?.catalog_image_attachments,
     [{ url: 'https://photo.zdn.vn/same-customer.jpg' }]);

@@ -13,10 +13,4 @@ python scripts/catalog_image_encoder.py --serve --port 8765
 
 The service accepts raw image bytes at `POST /embed`. The encoder keeps image bytes on the same machine. The Go backend submits the numeric embedding to Astra.
 
-## Connect the trial
-
-- Use `engine.EnsureCatalogImageCollection` with dimension 512 and `engine.UpsertCatalogImage` to index public catalog images. Use a display name that distinguishes colorways within one parent and omits size when the same image covers multiple sizes.
-- Set `ASTRA_DB_CATALOG_IMAGE_COLLECTION` and `CATALOG_IMAGE_ENCODER_URL=http://127.0.0.1:8765/embed` on the local backend. Set `CATALOG_IMAGE_TRIAL_TENANT_ID` to the indexed tenant on both the local backend and gateway.
-- Redis retains catalog candidates for six hours under the original image message ID, scoped to the tenant, channel, account and conversation. The gateway sends at most four catalog photo references from the bounded recent history. A cached result can be reused from the original message ID after its photo URL expires.
-
-The experiment returns candidate colorways. Catalog similarity alone does not establish a SKU or a stock result. The screenshot crop targets large inset light panels, and the trial still needs evaluation on independent photos and unfamiliar products before deployment.
+The screenshot crop targets large inset light panels. For the tenant catalog sync, permission checks and rollout, use the [catalog image index guide](../docs/catalog-image-index.md).

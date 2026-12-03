@@ -40,8 +40,8 @@ func TestCatalogImageIndexCreateUpsertAndSearch(t *testing.T) {
 		case body["find"] != nil:
 			_, _ = w.Write([]byte(`{
 				"data":{"documents":[
-					{"parent_code":"SP459968","name":"LS2 FF900 Đen Đỏ","category":"Nón bảo hiểm","$similarity":0.97},
-					{"parent_code":"SP459968","name":"  ls2 ff900 đen   đỏ ","category":"Nón bảo hiểm","$similarity":0.95},
+				{"sku":"SP459694","parent_code":"SP459968","name":"LS2 FF900 Đen Đỏ","category":"Nón bảo hiểm","$similarity":0.97},
+				{"sku":"SP459694","parent_code":"SP459968","name":"  ls2 ff900 đen   đỏ ","category":"Nón bảo hiểm","$similarity":0.95},
 					{"parent_code":"SP459968","name":"LS2 FF900 Đen Trắng","category":"Nón bảo hiểm","$similarity":0.93},
 					{"parent_code":"SP500001","name":"KYT TT Course Xanh","category":"Nón bảo hiểm","$similarity":0.90},
 					{"parent_code":"SP500002","name":"AGV K1 Đỏ","category":"Nón bảo hiểm","$similarity":0.80}
@@ -71,9 +71,8 @@ func TestCatalogImageIndexCreateUpsertAndSearch(t *testing.T) {
 		t.Fatalf("SearchCatalogImage: %v", err)
 	}
 	want := []CatalogImageCandidate{
-		{ParentCode: "SP459968", Name: "LS2 FF900 Đen Đỏ", Category: "Nón bảo hiểm", Similarity: 0.97},
+		{SKU: "SP459694", ParentCode: "SP459968", Name: "LS2 FF900 Đen Đỏ", Category: "Nón bảo hiểm", Similarity: 0.97},
 		{ParentCode: "SP459968", Name: "LS2 FF900 Đen Trắng", Category: "Nón bảo hiểm", Similarity: 0.93},
-		{ParentCode: "SP500001", Name: "KYT TT Course Xanh", Category: "Nón bảo hiểm", Similarity: 0.90},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("candidates mismatch\n got: %#v\nwant: %#v", got, want)
@@ -122,6 +121,42 @@ func TestCatalogImageIndexCreateUpsertAndSearch(t *testing.T) {
 	options := find["options"].(map[string]interface{})
 	if options["limit"] != float64(catalogImageSearchDocuments) || options["includeSimilarity"] != true {
 		t.Fatalf("search options: %#v", options)
+	}
+}
+
+func TestConfidentCatalogImageLine(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name       string
+		candidates []CatalogImageCandidate
+		want       int
+	}{
+		{name: "no catalog match"},
+		{name: "unrelated image", candidates: []CatalogImageCandidate{{ParentCode: "model-A", Similarity: 0.82}}},
+		{name: "two nearly identical lines", candidates: []CatalogImageCandidate{
+			{ParentCode: "model-A", Name: "red", Similarity: 0.91},
+			{ParentCode: "model-A", Name: "black", Similarity: 0.907},
+			{ParentCode: "model-B", Name: "red", Similarity: 0.904},
+		}},
+		{name: "variants of the same confirmed line", candidates: []CatalogImageCandidate{
+			{ParentCode: "model-A", Name: "red", Similarity: 0.888},
+			{ParentCode: "model-A", Name: "black", Similarity: 0.881},
+			{ParentCode: "model-B", Name: "red", Similarity: 0.869},
+			{ParentCode: "model-A", Name: "blue", Similarity: 0.868},
+		}, want: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := confidentCatalogImageLine(tc.candidates)
+			if len(got) != tc.want {
+				t.Fatalf("got %v, want %d confident candidates", got, tc.want)
+			}
+			for _, candidate := range got {
+				if candidate.ParentCode != tc.candidates[0].ParentCode {
+					t.Fatalf("candidate from another parent: %+v", candidate)
+				}
+			}
+		})
 	}
 }
 
