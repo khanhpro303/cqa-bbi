@@ -279,6 +279,16 @@ export function workSourceColor(source?: string): string {
   return 'grey'
 }
 
+const knownWorkSources = new Set(['internbot', 'personal_zalo', 'zalo_oa'])
+
+export function workSourceText(source: string | undefined, t: (key: string) => string): string {
+  if (source && knownWorkSources.has(source)) return t(`iw_source_${source}`)
+  if (!source) return t('iw_source_unknown')
+  const key = `iw_source_${source}`
+  const translated = t(key)
+  return translated === key ? source : translated
+}
+
 export function workSourceIcon(source?: string): string {
   if (source === 'internbot') return 'mdi-robot-outline'
   if (source === 'personal_zalo') return 'mdi-account-circle-outline'
@@ -287,7 +297,19 @@ export function workSourceIcon(source?: string): string {
 }
 
 export function normalizeComparableText(value?: string | null): string {
-  return (value || '').replace(/\s+/g, ' ').trim().toLowerCase()
+  return (value || '').replace(/\s+/g, ' ').replace(/(?:\.\.\.|…)+$/g, '').trim().toLowerCase()
+}
+
+export function isLineRedundantInRefs(line: string, references: Array<string | null | undefined>): boolean {
+  const normLine = normalizeComparableText(line)
+  if (!normLine) return true
+  for (const ref of references) {
+    const normRef = normalizeComparableText(ref)
+    if (!normRef) continue
+    if (normLine === normRef) return true
+    if (normLine.length >= 12 && (normRef.includes(normLine) || normLine.includes(normRef))) return true
+  }
+  return false
 }
 
 export function formatTimeOnly(v?: string | null): string {

@@ -213,13 +213,13 @@
               </template>
             </template>
 
-            <div class="case-section-heading mb-2">{{ $t('cc_history') }}</div>
+            <div class="case-section-heading mb-2">{{ $t(internalWork ? 'iw_history' : 'cc_history') }}</div>
             <div class="case-timeline mb-2">
               <div v-for="e in events" :key="e.id" class="case-event-row" :data-testid="`case-event-${e.kind}`">
                 <v-icon size="16" class="case-event-icon" color="medium-emphasis">{{ caseEventIcon(e.kind) }}</v-icon>
                 <div class="case-event-content">
                   <div class="case-event-meta">
-                    <span class="font-weight-medium">{{ $t(`cc_event_${e.kind}`) }}</span>
+                    <span class="font-weight-medium">{{ eventKindLabel(e) }}</span>
                     <span> · {{ actorLabel(e) }} · </span>
                     <span class="case-meta-inline" :title="formatDateTime(e.created_at)">
                       <v-icon size="12">mdi-clock-outline</v-icon>
@@ -308,8 +308,8 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import {
   type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
-  elapsedMinutes, formatDateOnly, formatTimeOnly, issueTypeLabelKey, mergeCaseImages, normalizeComparableText, parseCaseImages, severityColor, streamName,
-  workSourceColor, workSourceIcon,
+  elapsedMinutes, formatDateOnly, formatTimeOnly, isLineRedundantInRefs, issueTypeLabelKey, mergeCaseImages, normalizeComparableText, parseCaseImages, severityColor, streamName,
+  workSourceColor, workSourceIcon, workSourceText,
 } from './labels'
 
 const props = withDefaults(defineProps<{
@@ -393,8 +393,7 @@ const displayEvidence = computed(() => {
   const raw = (c.evidence || '').trim()
   if (!raw) return ''
   if (!internalWork.value) return raw
-  const norm = normalizeComparableText(raw)
-  if (norm === normalizeComparableText(c.title) || norm === normalizeComparableText(displayDetail.value)) {
+  if (isLineRedundantInRefs(raw, [c.title, displayDetail.value])) {
     return ''
   }
   return raw
@@ -654,28 +653,28 @@ function notify(text: string, color = 'success') {
   snack.value = true
 }
 
+function eventKindLabel(e: CaseEvent) {
+  if (internalWork.value && e.kind === 'opened') return t('iw_event_opened')
+  if (internalWork.value && e.kind === 'followup') return t('iw_event_followup')
+  return t(`cc_event_${e.kind}`)
+}
 function actorLabel(e: CaseEvent) {
   if (e.actor === 'staff') return e.actor_name || t('cm_speaker_staff')
+  if (internalWork.value && e.actor === 'bot' && item.value?.work_source) return workSourceLabel(item.value.work_source)
   return t(`cc_actor_${e.actor}`)
 }
 function eventDisplayText(e: CaseEvent) {
   const raw = (e.text || '').trim()
   if (!raw) return ''
   if (!internalWork.value) return raw
+  // The initial creation milestone never repeats title/detail/evidence already shown above.
+  if (e.kind === 'opened') return ''
   const lines = raw.split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   const seen = new Set<string>()
-  const suppressed = e.kind === 'opened'
-    ? new Set([
-        normalizeComparableText(item.value?.title),
-        normalizeComparableText(displayDetail.value),
-        normalizeComparableText(item.value?.detail),
-        normalizeComparableText(item.value?.evidence),
-      ].filter(Boolean))
-    : new Set<string>()
   const out: string[] = []
   for (const line of lines) {
     const norm = normalizeComparableText(line)
-    if (!norm || seen.has(norm) || suppressed.has(norm)) continue
+    if (!norm || seen.has(norm)) continue
     seen.add(norm)
     out.push(line)
   }
@@ -691,9 +690,7 @@ function durationLabel(createdAt: string, endedAt?: string | null) {
   return remainingHours ? t('iw_days_hours', { d: days, h: remainingHours }) : t('cc_days', { n: days })
 }
 function workSourceLabel(source?: string) {
-  const key = `iw_source_${source || 'unknown'}`
-  const translated = t(key)
-  return translated === key ? source || t('iw_source_unknown') : translated
+  return workSourceText(source, t)
 }
 function formatDateTime(v?: string | null) {
   if (!v) return '—'

@@ -55,11 +55,12 @@
 
     <v-table density="compact" hover class="cases-table" :class="{ 'cases-table--internal': internalWork }">
       <colgroup v-if="internalWork">
-        <col :style="{ width: compact ? '56%' : '40%' }" />
-        <col v-if="!compact" style="width: 27%" />
-        <col :style="{ width: compact ? '24%' : '13%' }" />
-        <col :style="{ width: compact ? '20%' : '9%' }" />
-        <col v-if="!compact" style="width: 11%" />
+        <col :style="{ width: compact ? '48%' : '35%' }" />
+        <col v-if="!compact" style="width: 23%" />
+        <col :style="{ width: compact ? '22%' : '12%' }" />
+        <col :style="{ width: compact ? '16%' : '10%' }" />
+        <col v-if="!compact" style="width: 10%" />
+        <col :style="{ width: compact ? '14%' : '10%' }" />
       </colgroup>
       <thead>
         <tr>
@@ -70,6 +71,7 @@
           <th v-if="!internalWork" class="text-center">{{ $t('cc_followups') }}</th>
           <th>{{ $t('cm_status') }}</th>
           <th v-if="!compact">{{ $t('cc_assignee') }}</th>
+          <th v-if="internalWork" class="text-right">{{ $t('iw_actions') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -160,6 +162,26 @@
               ID: {{ c.assignee_zalo_id }}
             </div>
           </td>
+          <td v-if="internalWork" class="iw-action-cell text-right text-no-wrap" @click.stop>
+            <v-btn
+              v-if="isActive(c.status)"
+              size="x-small"
+              variant="tonal"
+              color="success"
+              rounded="pill"
+              prepend-icon="mdi-check"
+              class="iw-resolve-btn"
+              :loading="Boolean(resolvingIds[c.id])"
+              :disabled="Boolean(resolvingIds[c.id])"
+              :title="$t('iw_quick_resolve_hint')"
+              :aria-label="$t('iw_quick_resolve_aria', { title: c.title })"
+              :data-testid="`quick-resolve-${c.id}`"
+              @click.stop="quickResolve(c)"
+              @keydown.enter.stop
+              @keydown.space.stop
+            >{{ $t('iw_quick_resolve') }}</v-btn>
+            <span v-else class="text-medium-emphasis">—</span>
+          </td>
         </tr>
         <tr v-if="loadFailed">
           <td :colspan="tableColumns" class="text-center text-error py-6" role="alert">{{ $t('cm_load_failed') }}</td>
@@ -192,6 +214,12 @@
       :tenant-id="tenantId"
       :channels="assignableChannels"
     />
+    <v-snackbar v-model="snack" :color="snackColor" timeout="4000">
+      <span>{{ snackText }}</span>
+      <template v-if="undoTarget" #actions>
+        <v-btn variant="text" size="small" data-testid="quick-resolve-undo" @click="undoQuickResolve">{{ $t('iw_undo') }}</v-btn>
+      </template>
+    </v-snackbar>
   </div>
 </template>
 
@@ -202,7 +230,7 @@ import api from '../../api'
 import CaseDialog from './CaseDialog.vue'
 import InternalWorkAssigneesDialog from './InternalWorkAssigneesDialog.vue'
 import {
-  type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, elapsedMinutes, issueTypeLabelKey, parseCaseImages, severityColor, streamName, waitingHours, workSourceIcon,
+  type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, elapsedMinutes, issueTypeLabelKey, parseCaseImages, severityColor, streamName, waitingHours, workSourceIcon, workSourceText,
 } from './labels'
 
 const props = withDefaults(defineProps<{
@@ -242,9 +270,14 @@ const channels = ref<CaseChannel[]>([])
 const dialog = ref(false)
 const selectedId = ref('')
 const assigneeSettings = ref(false)
+const resolvingIds = ref<Record<string, boolean>>({})
+const snack = ref(false)
+const snackText = ref('')
+const snackColor = ref('success')
+const undoTarget = ref<{ id: string; previousStatus: string } | null>(null)
 const internalWork = computed(() => props.caseKind === 'internal_work')
 const collectionEndpoint = computed(() => `/tenants/${props.tenantId}/${internalWork.value ? 'internal-work' : 'customer-cases'}`)
-const tableColumns = computed(() => internalWork.value ? (props.compact ? 3 : 5) : (props.compact ? 5 : 7))
+const tableColumns = computed(() => internalWork.value ? (props.compact ? 4 : 6) : (props.compact ? 5 : 7))
 const assignableChannels = computed(() => channels.value.filter(c => c.channel_type === 'zalo_oa' || c.channel_type === 'personal_zalo_import'))
 
 const statusTabs = computed(() => {
@@ -373,13 +406,56 @@ function durationLabel(createdAt: string, endedAt?: string | null) {
   return remainingHours ? t('iw_days_hours', { d: days, h: remainingHours }) : t('cc_days', { n: days })
 }
 function workSourceLabel(source?: string) {
-  const key = `iw_source_${source || 'unknown'}`
-  const translated = t(key)
-  return translated === key ? source || t('iw_source_unknown') : translated
+  return workSourceText(source, t)
 }
 function formatDateTime(v?: string | null) {
   if (!v) return '—'
   return new Date(v).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
+}
+
+async function quickResolve(c: CustomerCase) {
+  if (!internalWork.value || !isActive(c.status) || resolvingIds.value[c.id]) return
+  const previousStatus = c.status
+  resolvingIds.value = { ...resolvingIds.value, [c.id]: true }
+  try {
+    await api.patch(`${collectionEndpoint.value}/${c.id}`, { status: 'resolved' })
+    undoTarget.value = { id: c.id, previousStatus }
+    snackText.value = t('iw_quick_resolved_toast', { title: c.title })
+    snackColor.value = 'success'
+    snack.value = true
+    await load()
+  } catch {
+    undoTarget.value = null
+    snackText.value = t('cc_save_failed')
+    snackColor.value = 'error'
+    snack.value = true
+  } finally {
+    const next = { ...resolvingIds.value }
+    delete next[c.id]
+    resolvingIds.value = next
+  }
+}
+
+async function undoQuickResolve() {
+  const target = undoTarget.value
+  if (!target || resolvingIds.value[target.id]) return
+  undoTarget.value = null
+  resolvingIds.value = { ...resolvingIds.value, [target.id]: true }
+  try {
+    await api.patch(`${collectionEndpoint.value}/${target.id}`, { status: target.previousStatus })
+    snackText.value = t('iw_quick_reopened_toast')
+    snackColor.value = 'info'
+    snack.value = true
+    await load()
+  } catch {
+    snackText.value = t('cc_save_failed')
+    snackColor.value = 'error'
+    snack.value = true
+  } finally {
+    const next = { ...resolvingIds.value }
+    delete next[target.id]
+    resolvingIds.value = next
+  }
 }
 
 watch(() => [props.subjectId, props.customerCode, props.caseKind], () => load(1))
@@ -391,7 +467,7 @@ watch(() => props.initialCaseId, id => {
 }, { immediate: true })
 onMounted(() => load(1))
 
-defineExpose({ load, cases, status, channel, channelOptions, stream, streamOptions, selectChannel, internalWork, durationLabel })
+defineExpose({ load, quickResolve, undoQuickResolve, resolvingIds, cases, status, channel, channelOptions, stream, streamOptions, selectChannel, internalWork, durationLabel })
 </script>
 
 <style scoped>
@@ -416,14 +492,19 @@ defineExpose({ load, cases, status, channel, channelOptions, stream, streamOptio
   font-weight: 600;
   letter-spacing: 0.01em;
   color: rgba(var(--v-theme-on-surface), 0.68);
-  padding: 8px 10px;
+  padding: 8px 8px;
   white-space: nowrap;
 }
 .cases-table--internal :deep(tbody td) {
   height: auto !important;
   min-width: 0;
-  padding: 8px 10px !important;
+  padding: 8px 8px !important;
   vertical-align: middle;
+}
+.iw-resolve-btn {
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
 }
 .cases-table--internal .title-cell,
 .cases-table--internal .customer-cell,
@@ -610,6 +691,10 @@ defineExpose({ load, cases, status, channel, channelOptions, stream, streamOptio
   .cases-table--internal :deep(tbody td) {
     padding: 3px 0 !important;
     border-bottom: 0 !important;
+  }
+  .cases-table--internal .iw-action-cell {
+    text-align: left !important;
+    padding-top: 6px !important;
   }
 }
 </style>

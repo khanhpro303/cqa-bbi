@@ -65,12 +65,24 @@ const internalWorkInstructions = `Phân loại lượt chat hiện tại cho dan
 Trả đúng một JSON object {"action":"create|update|ignore","existing":0,"assignee":0,"assignment_evidence":"","prior_evidence":"","title":"","detail":"","evidence":""}. Dùng 0 khi không chọn.`
 
 const internalWorkTitleInstructions = `Đặt tên ngắn gọn cho một đầu việc nội bộ CQA từ tin nhắn hội thoại.
-- Trả về DUY NHẤT một cụm tên việc tiếng Việt rõ nghĩa, dạng hành động/nhiệm vụ (4–12 từ, tối đa 100 ký tự), ví dụ: "Thêm 1 quần vào đơn CTKM 2 món", "Kiểm tra hỗ trợ đơn chờ lâu", "Chốt đơn đặt thêm bao tay đủ 20tr".
+- Trả về DUY NHẤT một cụm tên việc tiếng Việt rõ nghĩa, dạng hành động/nhiệm vụ (4–12 từ, tối đa 90 ký tự), ví dụ: "Thêm 1 quần vào đơn CTKM 2 món", "Kiểm tra hỗ trợ đơn chờ lâu", "Chốt đơn đặt thêm bao tay đủ 20tr".
 - Chỉ dùng thông tin có thật trong tin nhắn hoặc gợi ý xử lý.
-- Không chép nguyên văn câu trò chuyện, không giữ lời chào/xưng hô ("cho anh", "em ơi", "bé", "nhé", "ạ") hay @tag, không thêm dấu ngoặc kép hay tiền tố như "Tên việc:".`
+- Tuyệt đối không chép nguyên văn câu trò chuyện, không giữ lời chào/xưng hô ("cho anh", "em ơi", "em xem", "mình", "bé", "nhé", "nha", "ạ") hay @tag, không thêm dấu ngoặc kép hay tiền tố như "Tên việc:".`
+
+const internalWorkCopyInstructions = `Tóm tắt ngắn gọn một đầu việc nội bộ CQA từ tin nhắn hội thoại.
+Trả về DUY NHẤT một JSON object {"title":"...","detail":"..."}:
+- "title": cụm tên đầu việc tiếng Việt rõ hành động (4–12 từ, tối đa 90 ký tự), ví dụ "Thêm 1 quần vào đơn CTKM 2 món", "Kiểm tra găng Rust Man mất 1 chiếc", "Chốt đơn bao tay đủ 20tr".
+- "detail": 1–2 câu rõ ràng mô tả việc nhân viên cần kiểm tra hoặc xử lý (giữ đủ tên sản phẩm, số lượng, mã hóa đơn/đơn hàng, tình trạng nếu có).
+- Chỉ dùng dữ kiện có thật trong tin nhắn; không giữ lời chào/xưng hô ("cho anh", "em ơi", "em xem", "mình", "nhé", "nha", "ạ") hay @tag.`
+
+type internalWorkCopySummary struct {
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+}
 
 var classifyInternalWork = runInternalWorkClassifier
 var nameInternalWorkTitle = runInternalWorkTitleSummarizer
+var summarizeInternalWorkCopy = runInternalWorkCopySummarizer
 
 // TrackInternalWork stores a staff work item independently of reply and notification delivery.
 func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.CustomerCase, error) {
@@ -96,7 +108,7 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 	classifyCtx := ctx
 	if len(turn.Attachments) > 0 && turn.Handover {
 		var cancel context.CancelFunc
-		classifyCtx, cancel = context.WithTimeout(ctx, 4*time.Second)
+		classifyCtx, cancel = context.WithTimeout(ctx, 6*time.Second)
 		defer cancel()
 	}
 	decision, err := classifyInternalWork(classifyCtx, turn, candidates, mentions)
@@ -130,9 +142,41 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 			decision = internalWorkDecision{Action: "update", Existing: index + 1, Title: candidates[index].Title}
 		}
 	}
-	if decision.Action == "create" && shouldRenameInternalWorkTitle(decision.Title, turn.Text) && ctx.Err() == nil {
-		if title := strings.TrimSpace(nameInternalWorkTitle(ctx, turn)); title != "" {
-			decision.Title = title
+	if decision.Action == "create" {
+		actionText := strings.TrimSpace(turn.StaffAction)
+		rawText := strings.TrimSpace(turn.Text)
+		if actionText != "" && (decision.Detail == "" || looksLikeRawInternalWorkText(decision.Detail, rawText)) {
+			decision.Detail = actionText
+			if decision.Evidence == "" && normalizeInternalWorkMatch(rawText) != normalizeInternalWorkMatch(actionText) {
+				decision.Evidence = rawText
+			}
+		}
+		needTitle := shouldRenameInternalWorkTitle(decision.Title, rawText)
+		needDetail := actionText == "" && looksLikeRawInternalWorkText(decision.Detail, rawText)
+		if (needTitle || needDetail) && ctx.Err() == nil {
+			if needDetail {
+				summary := summarizeInternalWorkCopy(ctx, turn, true)
+				if needTitle && summary.Title != "" {
+					decision.Title = summary.Title
+				} else if needTitle {
+					if title := strings.TrimSpace(nameInternalWorkTitle(ctx, turn)); title != "" {
+						decision.Title = title
+					}
+				}
+				if summary.Detail != "" && normalizeInternalWorkMatch(summary.Detail) != normalizeInternalWorkMatch(rawText) {
+					if decision.Evidence == "" {
+						decision.Evidence = rawText
+					}
+					decision.Detail = summary.Detail
+				}
+			} else if title := strings.TrimSpace(nameInternalWorkTitle(ctx, turn)); title != "" {
+				decision.Title = title
+			}
+		}
+	} else if decision.Action == "update" && decision.Existing >= 1 && decision.Existing <= len(candidates) {
+		existingTitle := candidates[decision.Existing-1].Title
+		if existingTitle != "" && !looksLikeRawInternalWorkText(existingTitle, turn.Text) && looksLikeRawInternalWorkText(decision.Title, turn.Text) {
+			decision.Title = existingTitle
 		}
 	}
 	input := casework.Input{
@@ -148,7 +192,11 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 		input.AssigneeZaloID = mention.UserID
 		input.AssigneeName = RedactPersonalZaloSecrets(mention.DisplayName)
 	}
-	return casework.Save(ctx, input)
+	saved, err := casework.Save(ctx, input)
+	if err == nil && saved.ID != "" && internalWorkNeedsRefinement(saved) {
+		TriggerInternalWorkRefinement()
+	}
+	return saved, err
 }
 
 func fallbackInternalWorkDecision(ctx context.Context, turn InternalWorkTurn, candidates []models.CustomerCase) internalWorkDecision {
@@ -156,45 +204,125 @@ func fallbackInternalWorkDecision(ctx context.Context, turn InternalWorkTurn, ca
 	action := strings.TrimSpace(turn.StaffAction)
 	detail := text
 	evidence := ""
+	title := ""
 	if action != "" {
 		detail = action
 		if normalizeInternalWorkMatch(text) != normalizeInternalWorkMatch(action) {
 			evidence = text
 		}
-	}
-	title := ""
-	if ctx.Err() == nil {
-		title = strings.TrimSpace(nameInternalWorkTitle(ctx, turn))
-	}
-	if title == "" {
-		if action != "" {
-			title = zaloHandoverPhrase(action, 120)
-		} else {
-			title = zaloHandoverPhrase(text, 120)
+		if ctx.Err() == nil {
+			title = strings.TrimSpace(nameInternalWorkTitle(ctx, turn))
 		}
+		if title == "" {
+			title = zaloHandoverPhrase(action, 100)
+		}
+	} else if ctx.Err() == nil {
+		summary := summarizeInternalWorkCopy(ctx, turn, db.DB != nil)
+		title = summary.Title
+		if summary.Detail != "" && normalizeInternalWorkMatch(summary.Detail) != normalizeInternalWorkMatch(text) {
+			detail = summary.Detail
+			evidence = text
+		}
+		if title == "" {
+			title = strings.TrimSpace(nameInternalWorkTitle(ctx, turn))
+		}
+	}
+	if title == "" && action == "" {
+		title = zaloHandoverPhrase(text, 120)
 	}
 	decision := internalWorkDecision{Action: "create", Title: title, Detail: detail, Evidence: evidence}
 	if index := slices.IndexFunc(candidates, func(item models.CustomerCase) bool {
 		return turn.Ref != "" && item.WorkRef == turn.Ref
 	}); index >= 0 {
 		decision.Action, decision.Existing = "update", index+1
+		if existingTitle := candidates[index].Title; existingTitle != "" &&
+			!looksLikeRawInternalWorkText(existingTitle, text) &&
+			looksLikeRawInternalWorkText(decision.Title, text) {
+			decision.Title = existingTitle
+		}
 	}
 	return decision
 }
 
 func shouldRenameInternalWorkTitle(title, rawText string) bool {
-	normTitle := normalizeInternalWorkMatch(title)
-	if normTitle == "" {
-		return true
-	}
-	normRaw := normalizeInternalWorkMatch(zaloHandoverPhrase(rawText, 120))
-	if normRaw == "" {
+	return looksLikeRawInternalWorkText(title, rawText)
+}
+
+func normalizeComparableWorkText(value string) string {
+	norm := normalizeInternalWorkMatch(value)
+	norm = strings.TrimRight(norm, ".… ")
+	return strings.TrimSpace(norm)
+}
+
+func hasZaloAtMention(value string) bool {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
 		return false
 	}
-	if normTitle == normRaw && len([]rune(normRaw)) > 18 {
+	if strings.HasPrefix(trimmed, "@") {
 		return true
 	}
-	return strings.HasPrefix(normTitle, "@") && strings.HasPrefix(normRaw, normTitle)
+	lower := strings.ToLower(trimmed)
+	return strings.Contains(trimmed, " @") || strings.Contains(trimmed, "\n@") || strings.Contains(lower, "[tag zalo:")
+}
+
+func hasConversationalWorkTone(norm string) bool {
+	if norm == "" {
+		return false
+	}
+	for _, prefix := range []string{
+		"cho anh ", "cho em ", "cho e ", "cho chị ", "cho chi ", "cho c ",
+		"em ơi", "em oi", "anh ơi", "anh oi", "chị ơi", "chi oi", "bé ơi", "be oi",
+		"em xem ", "e xem ", "a xem ", "c xem ", "c mới ", "c moi ", "chị mới ", "a mới ",
+		"mình kèm ", "minh kem ", "mình đặt ", "minh dat ", "bên mình ", "ben minh ",
+		"shop ơi", "ad ơi", "alo ", "dạ ", "da ",
+	} {
+		if strings.HasPrefix(norm, prefix) {
+			return true
+		}
+	}
+	if len([]rune(norm)) >= 12 {
+		for _, suffix := range []string{
+			" nha", " nhé", " nhe", " hen", " bé", " ạ", " ah",
+			" giúp anh", " giúp chị", " giúp c", " giúp e", " giúp em", " giúp m",
+			" đi e", " đi em", " với ạ",
+		} {
+			if strings.HasSuffix(norm, suffix) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func looksLikeRawInternalWorkText(candidate, rawText string) bool {
+	normCand := normalizeComparableWorkText(candidate)
+	if normCand == "" {
+		return true
+	}
+	if hasZaloAtMention(candidate) || hasConversationalWorkTone(normCand) {
+		return true
+	}
+	candRunes := len([]rune(normCand))
+	normRaw := normalizeComparableWorkText(rawText)
+	if normRaw != "" {
+		rawRunes := len([]rune(normRaw))
+		if normCand == normRaw && rawRunes > 18 {
+			return true
+		}
+		if candRunes >= 16 && (strings.HasPrefix(normRaw, normCand) || strings.HasPrefix(normCand, normRaw) ||
+			(strings.Contains(normRaw, normCand) && rawRunes > 18)) {
+			return true
+		}
+		for _, line := range strings.Split(rawText, "\n") {
+			normLine := normalizeComparableWorkText(line)
+			if len([]rune(normLine)) >= 14 && candRunes >= 14 &&
+				(strings.HasPrefix(normLine, normCand) || strings.HasPrefix(normCand, normLine)) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func usableInternalWorkMentions(turn InternalWorkTurn) []InternalWorkMention {
@@ -250,7 +378,7 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 	if err != nil {
 		return internalWorkDecision{}, err
 	}
-	modelCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	modelCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	response, err := provider.Client.AnalyzeChat(modelCtx, TaskPromptText(turn.TenantID, PromptInternalWork), input.String())
 	RecordAITask(ctx, turn.TenantID, PromptInternalWork, provider, response, err)
@@ -261,9 +389,13 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 }
 
 func runInternalWorkTitleSummarizer(ctx context.Context, turn InternalWorkTurn) string {
+	return runInternalWorkCopySummarizer(ctx, turn, false).Title
+}
+
+func runInternalWorkCopySummarizer(ctx context.Context, turn InternalWorkTurn, includeDetail bool) internalWorkCopySummary {
 	provider, err := ResolveTaskClient(turn.TenantID, PromptGroupClassifier)
 	if err != nil || provider.Client == nil {
-		return ""
+		return internalWorkCopySummary{}
 	}
 	var input strings.Builder
 	fmt.Fprintf(&input, "Tin nhắn: %s\n", UntrustedText(turn.Text))
@@ -273,14 +405,49 @@ func runInternalWorkTitleSummarizer(ctx context.Context, turn InternalWorkTurn) 
 	if history := UntrustedText(zaloHandoverPhrase(turn.History, 500)); history != "" {
 		fmt.Fprintf(&input, "Ngữ cảnh gần đây: %s\n", history)
 	}
-	modelCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	wantDetail := includeDetail && strings.TrimSpace(turn.StaffAction) == ""
+	instructions := internalWorkTitleInstructions
+	if wantDetail {
+		instructions = internalWorkCopyInstructions
+	}
+	modelCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	response, err := provider.Client.AnalyzeChat(modelCtx, internalWorkTitleInstructions, input.String())
+	response, err := provider.Client.AnalyzeChat(modelCtx, instructions, input.String())
 	RecordAITask(ctx, turn.TenantID, PromptGroupClassifier, provider, response, err)
 	if err != nil {
+		return internalWorkCopySummary{}
+	}
+	return parseInternalWorkCopySummary(response.Content, wantDetail)
+}
+
+func parseInternalWorkCopySummary(raw string, expectDetail bool) internalWorkCopySummary {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return internalWorkCopySummary{}
+	}
+	var parsed internalWorkCopySummary
+	extracted := extractJSONObject(trimmed)
+	if strings.HasPrefix(extracted, "{") && json.Unmarshal([]byte(extracted), &parsed) == nil {
+		parsed.Title = sanitizeInternalWorkTitle(parsed.Title)
+		if expectDetail {
+			parsed.Detail = sanitizeInternalWorkDetail(parsed.Detail)
+		} else {
+			parsed.Detail = ""
+		}
+		if parsed.Title != "" || parsed.Detail != "" {
+			return parsed
+		}
+	}
+	return internalWorkCopySummary{Title: sanitizeInternalWorkTitle(trimmed)}
+}
+
+func sanitizeInternalWorkDetail(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
 		return ""
 	}
-	return sanitizeInternalWorkTitle(response.Content)
+	raw = strings.Trim(raw, "\"'`“”‘’")
+	return zaloHandoverPhrase(raw, 600)
 }
 
 func sanitizeInternalWorkTitle(raw string) string {
@@ -346,7 +513,7 @@ func parseInternalWorkDecision(raw, current string, candidates []models.Customer
 		}
 		prior := candidates[decision.Existing-1]
 		quote := UntrustedText(decision.PriorEvidence)
-		if len([]rune(quote)) < 5 || !strings.Contains(UntrustedText(prior.Title+" "+prior.Detail), quote) {
+		if len([]rune(quote)) < 5 || !groundedInternalWorkEvidence(prior.Title+" "+prior.Detail, quote) {
 			return internalWorkDecision{}, errors.New("internal work update has no evidence from the open case")
 		}
 		decision.Assignee = 0

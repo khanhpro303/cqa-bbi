@@ -101,7 +101,7 @@ func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, 
 			text = "[Tệp đính kèm]"
 		}
 	}
-	workCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	workCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 16*time.Second)
 	defer cancel()
 	work, err := engine.TrackInternalWork(workCtx, engine.InternalWorkTurn{
 		TenantID: req.TenantID, ChannelID: channel.ID, ThreadType: req.ThreadType, ThreadID: req.ThreadID,
