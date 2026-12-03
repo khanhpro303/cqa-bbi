@@ -8,6 +8,7 @@ development and the model preparation step need a model download.
 from __future__ import annotations
 
 import argparse
+import base64
 import io
 import json
 import os
@@ -29,6 +30,7 @@ from transformers import AutoImageProcessor, CLIPVisionModelWithProjection
 MODEL_ID = "openai/clip-vit-base-patch32"
 MODEL_REVISION = "3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268"
 MODEL_DIMENSION = 512
+APPEARANCE_SIZE = 24
 MAX_IMAGE_BYTES = int(os.environ.get("IMAGE_ENCODER_MAX_BYTES", str(20 * 1024 * 1024)))
 
 
@@ -78,6 +80,82 @@ def crop_screenshot_photo(image: Image.Image) -> Image.Image:
     ))
 
 
+def corner_background(image: Image.Image) -> tuple[int, int, int] | None:
+    width, height = image.size
+    size = max(2, min(width, height) // 12)
+    boxes = (
+        (0, 0, size, size), (width - size, 0, width, size),
+        (0, height - size, size, height), (width - size, height - size, width, height),
+    )
+    colors = [image.crop(box).resize((1, 1), Image.Resampling.BOX).getpixel((0, 0)) for box in boxes]
+    background = tuple(sorted(channel)[2] for channel in zip(*colors))
+    if sum(color_distance(color, background) <= 28 for color in colors) < 3:
+        return None
+    return background
+
+
+def color_distance(first: tuple[int, ...], second: tuple[int, ...]) -> int:
+    return max(abs(a - b) for a, b in zip(first, second))
+
+
+def largest_foreground_component(mask: bytearray, width: int, height: int) -> tuple[int, int, int, int, int]:
+    largest = (0, 0, 0, 0, 0)
+    for start in range(len(mask)):
+        if not mask[start]:
+            continue
+        mask[start] = 0
+        pending = deque([start])
+        left = right = start % width
+        top = bottom = start // width
+        area = 0
+        while pending:
+            index = pending.popleft()
+            y, x = divmod(index, width)
+            left, right = min(left, x), max(right, x)
+            top, bottom = min(top, y), max(bottom, y)
+            area += 1
+            for ny in range(max(y - 1, 0), min(y + 2, height)):
+                for nx in range(max(x - 1, 0), min(x + 2, width)):
+                    neighbor = ny * width + nx
+                    if mask[neighbor]:
+                        mask[neighbor] = 0
+                        pending.append(neighbor)
+        if area > largest[0]:
+            largest = area, left, top, right + 1, bottom + 1
+    return largest
+
+
+def foreground_appearance(photo: Image.Image) -> str | None:
+    """Describe isolated catalog renders without screen chrome or image padding."""
+    preview = photo.copy()
+    preview.thumbnail((192, 192))
+    width, height = preview.size
+    if min(width, height) < 12 or (background := corner_background(preview)) is None:
+        return None
+    mask = bytearray(
+        color_distance(pixel, background) >= 42 for pixel in preview.get_flattened_data()
+    )
+    area, left, top, right, bottom = largest_foreground_component(mask, width, height)
+    object_width = right - left
+    object_height = bottom - top
+    if not (
+        0.09 * width * height <= area <= 0.78 * width * height
+        and 0 < left < right < width and 0 < top < bottom < height
+        and area >= 0.25 * object_width * object_height
+        and 0.4 <= object_width / object_height <= 2.5
+    ):
+        return None
+
+    patch = preview.crop((left, top, right, bottom))
+    patch.putdata([
+        pixel if color_distance(pixel, background) >= 30 else (255, 255, 255)
+        for pixel in patch.get_flattened_data()
+    ])
+    patch = patch.resize((APPEARANCE_SIZE, APPEARANCE_SIZE), Image.Resampling.LANCZOS)
+    aspect = round(1_000 * object_width / object_height)
+    return base64.b64encode(aspect.to_bytes(2, "big") + patch.tobytes()).decode("ascii")
+
+
 class Encoder:
     def __init__(self) -> None:
         torch.set_num_threads(2)
@@ -106,19 +184,23 @@ class Encoder:
         except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
             raise ValueError("body is not a supported image") from exc
 
-        inputs = self.processor(images=crop_screenshot_photo(image), return_tensors="pt")
+        photo = crop_screenshot_photo(image)
+        inputs = self.processor(images=photo, return_tensors="pt")
         with torch.inference_mode():
             features = self.model(**inputs).image_embeds
             normalized = F.normalize(features.float(), p=2, dim=-1)[0].cpu()
 
         vector = normalized.tolist()
-        return {
+        result = {
             "model": MODEL_ID,
             "revision": MODEL_REVISION,
             "dimension": len(vector),
             "l2_norm": float(torch.linalg.vector_norm(normalized)),
             "vector": vector,
         }
+        if (appearance := foreground_appearance(photo)) is not None:
+            result["appearance"] = appearance
+        return result
 
 
 class EmbedHandler(BaseHTTPRequestHandler):

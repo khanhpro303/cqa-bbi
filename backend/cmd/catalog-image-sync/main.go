@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,7 +32,7 @@ func run() error {
 	var opts engine.CatalogImageSyncOptions
 	tenantID := flag.String("tenant", "", "exact ERP catalog tenant ID")
 	tenantSlug := flag.String("tenant-slug", "", "resolve tenant ID by exact slug")
-	queryVector := flag.Bool("query-vector-stdin", false, "read one JSON image embedding and query Astra")
+	queryVector := flag.Bool("query-vector-stdin", false, "query Astra with one JSON encoder result or legacy vector from stdin")
 	timeout := flag.Duration("timeout", 3*time.Hour, "overall time limit")
 	flag.StringVar(&opts.ParentCode, "parent-code", "", "limit sync to one exact catalog parent code")
 	flag.BoolVar(&opts.Apply, "apply", false, "create or update the dedicated Astra collection")
@@ -109,16 +110,26 @@ func run() error {
 }
 
 func queryCatalogVector(ctx context.Context, cfg engine.ProductEmbeddingConfig, tenantID string, input io.Reader) ([]engine.CatalogImageCandidate, error) {
-	var vector []float32
-	reader := json.NewDecoder(io.LimitReader(input, 64<<10))
-	if err := reader.Decode(&vector); err != nil {
-		return nil, fmt.Errorf("read image vector: %w", err)
+	const maxEmbeddingBytes = 64 << 10
+	raw, err := io.ReadAll(io.LimitReader(input, maxEmbeddingBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read image embedding: %w", err)
 	}
-	if err := reader.Decode(new(json.RawMessage)); err != io.EOF {
-		return nil, fmt.Errorf("catalog vector input must contain exactly one JSON value")
+	if len(raw) > maxEmbeddingBytes {
+		return nil, fmt.Errorf("catalog image embedding exceeds %d bytes", maxEmbeddingBytes)
 	}
-	if len(vector) != engine.CatalogImageVectorDimension {
+	raw = bytes.TrimSpace(raw)
+	var embedding engine.CatalogImageEmbedding
+	if bytes.HasPrefix(raw, []byte("[")) {
+		err = json.Unmarshal(raw, &embedding.Vector)
+	} else {
+		err = json.Unmarshal(raw, &embedding)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("decode image embedding: %w", err)
+	}
+	if len(embedding.Vector) != engine.CatalogImageVectorDimension {
 		return nil, fmt.Errorf("catalog vector must contain %d values", engine.CatalogImageVectorDimension)
 	}
-	return engine.SearchCatalogImage(ctx, cfg, tenantID, vector)
+	return engine.SearchCatalogImageWithAppearance(ctx, cfg, tenantID, embedding)
 }

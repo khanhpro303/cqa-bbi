@@ -13,7 +13,7 @@ on:
         type: string
         required: true
       query_vector:
-        description: Base64-encoded JSON image vector for verify and enable
+        description: Base64-encoded JSON encoder output for verify and enable
         type: string
       expected_parent:
         description: Expected catalog parent code for verify and enable
@@ -45,7 +45,6 @@ jobs:
           TARGET_SHA: ${{ github.sha }}
           OPERATION: ${{ inputs.operation }}
           TENANT_SLUG: ${{ inputs.tenant_slug }}
-          QUERY_VECTOR: ${{ inputs.query_vector }}
           EXPECTED_PARENT: ${{ inputs.expected_parent }}
           DEPLOYED_SHA: ${{ inputs.deployed_revision }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -54,6 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          QUERY_VECTOR=$(jq -r '.inputs.query_vector // ""' "$GITHUB_EVENT_PATH")
           [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$TENANT_SLUG" =~ ^[a-z0-9_-]{1,64}$ ]]
           case "$OPERATION" in
@@ -89,7 +89,7 @@ jobs:
           )
           if [[ "$OPERATION" == diagnose ]]; then
             {
-              printf 'const vector = %s;\n' "$(printf '%s' "$QUERY_VECTOR" | base64 -d | jq -cer 'if type == "array" and length == 512 and all(.[]; type == "number") then . else error("invalid image vector") end')"
+              printf 'const vector = %s;\n' "$(printf '%s' "$QUERY_VECTOR" | base64 -d | jq -cer 'if type == "object" then .vector else . end | if type == "array" and length == 512 and all(.[]; type == "number") then . else error("invalid image vector") end')"
               printf 'const expectedParent = "%s";\n' "$EXPECTED_PARENT"
               cat scripts/catalog_image_diagnose.mjs
             } | ssh "${ssh_options[@]}" -- "$VPS_HOST" \

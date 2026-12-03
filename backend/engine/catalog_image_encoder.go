@@ -27,6 +27,11 @@ type CatalogImageEncoder struct {
 	client   *http.Client
 }
 
+type CatalogImageEmbedding struct {
+	Vector     []float32 `json:"vector"`
+	Appearance string    `json:"appearance,omitempty"`
+}
+
 // NewCatalogImageEncoder restricts image bytes to the private local encoder.
 func NewCatalogImageEncoder(endpoint string) (*CatalogImageEncoder, error) {
 	u, err := url.Parse(endpoint)
@@ -45,36 +50,39 @@ func NewCatalogImageEncoder(endpoint string) (*CatalogImageEncoder, error) {
 }
 
 // Embed validates that the local runtime uses the exact same model as the index.
-func (e *CatalogImageEncoder) Embed(ctx context.Context, data []byte, mediaType string) ([]float32, error) {
+func (e *CatalogImageEncoder) Embed(ctx context.Context, data []byte, mediaType string) (CatalogImageEmbedding, error) {
+	var embedding struct {
+		CatalogImageEmbedding
+		Model    string `json:"model"`
+		Revision string `json:"revision"`
+	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, e.endpoint, bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return CatalogImageEmbedding{}, err
 	}
 	request.Header.Set("Content-Type", mediaType)
 	response, err := e.client.Do(request)
 	if err != nil {
-		return nil, err
+		return CatalogImageEmbedding{}, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusBadRequest || response.StatusCode == http.StatusRequestEntityTooLarge {
-		return nil, fmt.Errorf("%w (HTTP %d)", errCatalogImageRejected, response.StatusCode)
+		return CatalogImageEmbedding{}, fmt.Errorf("%w (HTTP %d)", errCatalogImageRejected, response.StatusCode)
 	}
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("catalog encoder returned HTTP %d", response.StatusCode)
-	}
-	var embedding struct {
-		Model    string    `json:"model"`
-		Revision string    `json:"revision"`
-		Vector   []float32 `json:"vector"`
+		return CatalogImageEmbedding{}, fmt.Errorf("catalog encoder returned HTTP %d", response.StatusCode)
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 64<<10)).Decode(&embedding); err != nil {
-		return nil, fmt.Errorf("decode catalog embedding: %w", err)
+		return CatalogImageEmbedding{}, fmt.Errorf("decode catalog embedding: %w", err)
 	}
 	if embedding.Model != CatalogImageEncoderModel || embedding.Revision != CatalogImageEncoderRevision || len(embedding.Vector) != CatalogImageVectorDimension {
-		return nil, fmt.Errorf("catalog encoder model, revision, or dimension does not match the index")
+		return CatalogImageEmbedding{}, fmt.Errorf("catalog encoder model, revision, or dimension does not match the index")
 	}
 	if err := validateCatalogImageVector(embedding.Vector); err != nil {
-		return nil, err
+		return CatalogImageEmbedding{}, err
 	}
-	return embedding.Vector, nil
+	if embedding.Appearance != "" && decodeCatalogAppearance(embedding.Appearance) == nil {
+		return CatalogImageEmbedding{}, fmt.Errorf("catalog encoder returned invalid appearance data")
+	}
+	return embedding.CatalogImageEmbedding, nil
 }
