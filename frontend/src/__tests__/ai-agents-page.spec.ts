@@ -31,6 +31,7 @@ vi.mock('vue-i18n', () => ({
 
 const both: Array<'public' | 'private'> = ['public', 'private']
 const tools: ToolInfo[] = [
+  { name: 'search_product_by_image', group: 'products', tiers: both, writes: false },
   { name: 'lookup_debt', group: 'debt', tiers: both, writes: false },
   { name: 'find_customer', group: 'customers', tiers: both, writes: false },
   { name: 'complaint_record', group: 'complaints', tiers: both, writes: true },
@@ -269,13 +270,13 @@ describe('Agent editor', () => {
     const vm = wrapper.vm as any
     vm.draft.name = 'Bot công nợ'
     ;(wrapper.vm as any).$.setupState.onNameInput('Bot công nợ')
-    vm.draft.tools = ['lookup_debt', 'find_customer']
+    vm.draft.tools = ['search_product_by_image', 'lookup_debt', 'find_customer']
     vm.draft.system_prompt = 'Chỉ trả lời công nợ.'
     vm.draft.provider = 'openai'
     await vm.save()
     expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/ai-agents', expect.objectContaining({
       key: 'bot-cong-no', name: 'Bot công nợ', audience: 'customer', runtime: 'langflow',
-      tools: ['lookup_debt', 'find_customer'], provider: '', model: '', system_prompt: 'Chỉ trả lời công nợ.',
+      tools: ['search_product_by_image', 'lookup_debt', 'find_customer'], provider: '', model: '', system_prompt: 'Chỉ trả lời công nợ.',
     }))
     expect(wrapper.emitted('saved')?.[0]?.[0]).toMatchObject({ id: 'new' })
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([false])
@@ -286,7 +287,7 @@ describe('Agent editor', () => {
     await flushPromises()
     const names = wrapper.findAllComponents(ToolHelp).map(c => c.props('name'))
     // draft_order_create is hidden and not selected, so it is not listed.
-    expect(names.sort()).toEqual(['complaint_record', 'find_customer', 'lookup_debt'])
+    expect(names.sort()).toEqual(['complaint_record', 'find_customer', 'lookup_debt', 'search_product_by_image'])
   })
 
   it('shows a backend field error next to the field', async () => {

@@ -50,7 +50,10 @@ func TestInternbotCapabilitiesLegacy(t *testing.T) {
 	if got.Guest.Status != internbotReady || !reflect.DeepEqual(got.Guest.Tools, []string{"search_knowledge"}) {
 		t.Fatalf("guest = %+v, want documents only", got.Guest)
 	}
+	// The HTTP capability handler applies the workspace's bot policy after
+	// this calculation of tools supported by the verified flow.
 	wantVerified := []string{
+		agents.ToolSearchProductByImage,
 		"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line",
 		"find_customer", "lookup_order", "lookup_debt", "search_knowledge",
 		"recommend_products", "customer_purchase_history",

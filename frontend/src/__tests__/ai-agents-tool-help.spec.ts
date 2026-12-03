@@ -24,7 +24,12 @@ function catalogToolNames(): string[] {
   const start = source.indexOf('var toolCatalog = []ToolInfo{')
   const end = source.indexOf('\n}\n', start)
   expect(start).toBeGreaterThan(-1)
-  return [...source.slice(start, end).matchAll(/Name:\s*"([a-z0-9_]+)"/g)].map(m => m[1]!)
+  return [...source.slice(start, end).matchAll(/Name:\s*(?:"([a-z0-9_]+)"|([A-Za-z][A-Za-z0-9]*))/g)].map(match => {
+    if (match[1]) return match[1]
+    const definition = source.match(new RegExp(`\\b${match[2]}\\s*=\\s*"([a-z0-9_]+)"`))
+    expect(definition, `missing string value for ${match[2]}`).not.toBeNull()
+    return definition![1]!
+  })
 }
 
 const vi_ = viMessages as Record<string, string>

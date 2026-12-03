@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/catalogimage"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -19,13 +21,13 @@ import (
 )
 
 const (
-	promotionBotOA        = "zalo_oa"
-	promotionBotPersonal  = "personal_zalo"
-	promotionBotInternbot = "internbot"
+	promotionBotOA        = catalogimage.BotModeZaloOA
+	promotionBotPersonal  = catalogimage.BotModePersonalZalo
+	promotionBotInternbot = catalogimage.BotModeInternbot
 	promotionBotKeyPrefix = "b2b_promotions_tool_"
 )
 
-var promotionBotModes = []string{promotionBotOA, promotionBotPersonal, promotionBotInternbot}
+var promotionBotModes = catalogimage.BotModes()
 
 func isB2BPromotionTool(tool erpMCPTool) bool {
 	return tool.Name == agents.ToolB2BPromotions
@@ -51,17 +53,8 @@ func loadPromotionBotAccess(ctx context.Context, tenantID string) (map[string]bo
 }
 
 func promotionToolAllowedForBot(ctx context.Context, permissions *engine.GroupPermissionContext) bool {
-	mode := promotionBotOA
-	if permissions.PersonalZalo {
-		mode = promotionBotPersonal
-		// The draft path signs the Internbot turn prefix even when complaint
-		// simulation is off. The same channel can later run in Chatbot mode.
-		if strings.HasPrefix(permissions.TurnID, internbotERPReadPrefix) || permissions.Simulate {
-			mode = promotionBotInternbot
-		}
-	}
 	access, err := loadPromotionBotAccess(ctx, permissions.TenantID)
-	return err == nil && access[mode]
+	return err == nil && access[catalogimage.BotModeForPermission(permissions)]
 }
 
 type mcpBotTool struct {
@@ -75,16 +68,31 @@ type mcpBotToolPolicy struct {
 }
 
 func GetMCPBotTools(c *gin.Context) {
-	access, err := loadPromotionBotAccess(c.Request.Context(), middleware.GetTenantID(c))
+	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
+	access, err := loadPromotionBotAccess(ctx, tenantID)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "mcp_bot_tools_unavailable"})
 		return
 	}
+	catalogAccess, err := catalogimage.LoadBotAccess(ctx, tenantID)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "mcp_bot_tools_unavailable"})
+		return
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "mcp_bot_tools_unavailable"})
+		return
+	}
+	catalogConfigured := catalogimage.Configured(cfg, tenantID)
 	bots := make([]mcpBotToolPolicy, 0, len(promotionBotModes))
 	for _, mode := range promotionBotModes {
+		tools := []mcpBotTool{{Name: agents.ToolB2BPromotions, Enabled: access[mode]}}
+		if catalogConfigured {
+			tools = append(tools, mcpBotTool{Name: agents.ToolSearchProductByImage, Enabled: catalogAccess[mode]})
+		}
 		bots = append(bots, mcpBotToolPolicy{
-			Mode:  mode,
-			Tools: []mcpBotTool{{Name: agents.ToolB2BPromotions, Enabled: access[mode]}},
+			Mode: mode, Tools: tools,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"bots": bots})
@@ -92,12 +100,29 @@ func GetMCPBotTools(c *gin.Context) {
 
 func SaveMCPBotTool(c *gin.Context) {
 	tool, mode := c.Param("tool"), c.Param("mode")
-	if tool != agents.ToolB2BPromotions {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_mcp_bot_tool"})
-		return
-	}
 	if !slices.Contains(promotionBotModes, mode) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_mcp_bot_mode"})
+		return
+	}
+	settingKey := ""
+	activity := ""
+	activityEvent := ""
+	switch tool {
+	case agents.ToolB2BPromotions:
+		settingKey = promotionBotKeyPrefix + mode
+		activity = "Tra khuyến mãi B2B qua " + mode
+		activityEvent = "crm.promotions.bot_access"
+	case agents.ToolSearchProductByImage:
+		cfg, err := config.Load()
+		if err != nil || !catalogimage.Configured(cfg, middleware.GetTenantID(c)) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "catalog_image_tool_unavailable"})
+			return
+		}
+		settingKey, _ = catalogimage.SettingKey(mode)
+		activity = "Tìm sản phẩm bằng ảnh qua " + mode
+		activityEvent = "mcp.catalog_image.bot_access"
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_mcp_bot_tool"})
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
@@ -112,7 +137,7 @@ func SaveMCPBotTool(c *gin.Context) {
 	value := strconv.FormatBool(*req.Enabled)
 	now := time.Now()
 	setting := models.AppSetting{
-		ID: uuid.NewString(), TenantID: tenantID, SettingKey: promotionBotKeyPrefix + mode,
+		ID: uuid.NewString(), TenantID: tenantID, SettingKey: settingKey,
 		ValuePlain: value, CreatedAt: now, UpdatedAt: now,
 	}
 	if err := db.DB.WithContext(ctx).Clauses(clause.OnConflict{
@@ -122,7 +147,7 @@ func SaveMCPBotTool(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "mcp_bot_tools_unavailable"})
 		return
 	}
-	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm.promotions.bot_access",
-		"setting", mode, "Tra khuyến mãi B2B qua "+mode+": "+value, "", c.ClientIP())
+	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), activityEvent,
+		"setting", mode, activity+": "+value, "", c.ClientIP())
 	c.JSON(http.StatusOK, mcpBotTool{Name: tool, Enabled: *req.Enabled})
 }

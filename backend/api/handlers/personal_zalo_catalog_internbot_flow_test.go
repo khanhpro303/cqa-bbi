@@ -111,6 +111,7 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 				{SettingKey: "ai_engine_langflow_token", ValuePlain: "catalog-flow-key"},
 				{SettingKey: "ai_provider", ValuePlain: "openrouter"},
 				{SettingKey: "ai_agent_erp_token_public", ValuePlain: "catalog-public-erp"},
+				{SettingKey: "catalog_image_tool_internbot", ValuePlain: "true"},
 				{SettingKey: "erp_integration_active", ValuePlain: "true"},
 			}
 		case *models.AppSetting:
@@ -154,6 +155,7 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 	var captured struct {
 		System string `json:"system"`
 		Input  string `json:"input"`
+		Tool   string `json:"tool_result"`
 	}
 	modelReply := taiDatCatalogReplayReply(t, "internbot", defaultStockReply)
 	flow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -185,12 +187,17 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 				}
 			}
 		}
-		_, _ = fmt.Fprintf(w, `{"provider":"openai","model":"catalog-internbot-fixture","input_tokens":1,"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, modelReply)
+		reply := "Dạ em đã nhận ảnh ạ."
+		if strings.Contains(captured.Input, taiDatCatalogQuestion) {
+			captured.Tool = runCatalogReplayTool(t, channel.TenantID, captured.System+"\n"+captured.Input, r)
+			reply = modelReply
+		}
+		_, _ = fmt.Fprintf(w, `{"provider":"openai","model":"catalog-internbot-fixture","input_tokens":1,"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, reply)
 	}))
 	t.Cleanup(flow.Close)
 
 	cfg := &config.Config{EncryptionKey: encryptionKey, LangflowAPIURL: flow.URL, LangflowFlowID: "catalog-internal"}
-	installTaiDatCatalogReplay(t, cfg, original, os.Getenv("CQA_CAPTURE_CATALOG_REPLAY"))
+	searches := installTaiDatCatalogReplay(t, cfg, original, os.Getenv("CQA_CAPTURE_CATALOG_REPLAY"))
 	// The classifier URL is tenant data in production. Add it after installing the
 	// catalog replay, which only changes image-search and Redis configuration.
 	if err := database.Callback().Query().After("test:catalog-internbot").Register("test:catalog-internbot-classifier", func(q *gorm.DB) {
@@ -214,15 +221,15 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		MessageID: "tai-dat-followup-0910", SentAt: now, Text: taiDatCatalogQuestion,
 		SourceName: "Nhóm hỗ trợ thử", SenderName: "Khách thử",
 		RecentMessages: []personalZaloRecentMessage{
-			{MessageID: original.MessageID, SenderID: original.SenderID, SentAt: original.SentAt},
+			{MessageID: original.MessageID, SenderID: original.SenderID, SentAt: original.SentAt, CatalogImageAttachments: original.ImageAttachments},
 			{MessageID: "staff-0903", SenderID: channel.ExternalID, SenderName: "Nhân viên thử", FromAccount: true,
 				SentAt: now.Add(-7 * time.Minute), Text: staffReply},
 		},
 	}
 	first := postSignedCatalogReplayTurn(t, router, base, original, importSecret, gatewaySecret)
-	if first.Code != http.StatusOK || !strings.Contains(captured.System, taiDatCatalogMatch) ||
-		!strings.Contains(captured.System, "Tin ảnh "+original.MessageID) {
-		t.Fatalf("signed Internbot original photo was not matched: status=%d body=%s", first.Code, first.Body)
+	if first.Code != http.StatusOK || searches.Load() != 0 || strings.Contains(captured.System, taiDatCatalogMatch) ||
+		!strings.Contains(captured.System, "tin "+original.MessageID) {
+		t.Fatalf("the original photo should offer a reference without searching: status=%d searches=%d body=%s", first.Code, searches.Load(), first.Body)
 	}
 	followup.RequestID = uuid.NewString()
 	replayNow = followup.SentAt
@@ -254,11 +261,16 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		t.Fatalf("Langflow calls=%d input=%q", flowCalls.Load(), captured.Input)
 	}
 	for _, want := range []string{
-		taiDatCatalogMatch, "SP459968", "Nón bảo hiểm", "Tin ảnh " + original.MessageID,
+		"tin " + original.MessageID,
 		staffReply, "độ giống không xác minh size, tồn kho hoặc lựa chọn của khách",
 	} {
 		if !strings.Contains(captured.System, want) {
 			t.Errorf("outgoing Langflow system prompt omitted %q: %s", want, captured.System)
+		}
+	}
+	for _, want := range []string{taiDatCatalogMatch, "SP459968", "Nón bảo hiểm"} {
+		if !strings.Contains(captured.Tool, want) || strings.Contains(captured.System, want) {
+			t.Errorf("expected catalog evidence %q only in the tool response: %s", want, captured.Tool)
 		}
 	}
 

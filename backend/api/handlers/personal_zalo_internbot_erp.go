@@ -7,11 +7,12 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
-const internbotERPReadPrefix = "internbot-erp:"
+const internbotERPReadPrefix = catalogimage.InternbotTurnPrefix
 
 // Keep only outcomes for a signed draft attempt, without retaining lookup data.
 // A successful retry of the same lookup can resolve its earlier refusal.

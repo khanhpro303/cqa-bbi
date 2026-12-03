@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -263,7 +264,31 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 		}
 	}
 
-	if res := request(http.MethodGet, "/tenants/"+tenantID+"/settings", "", "member", ""); res.Code != http.StatusOK || strings.Contains(res.Body.String(), promotionBotKeyPrefix) {
+	t.Setenv("CATALOG_IMAGE_TENANT_ID", "")
+	if res := request(http.MethodPut, botToolsPath+"/internbot/"+agents.ToolSearchProductByImage, enable, "admin", ""); res.Code != http.StatusBadRequest {
+		t.Fatalf("catalog image tool accepted before its index is configured: %d %s", res.Code, res.Body)
+	}
+	t.Setenv("ASTRA_DB_API_ENDPOINT", "https://fixture.apps.astra.datastax.com")
+	t.Setenv("ASTRA_DB_TOKEN", "fixture")
+	t.Setenv("ASTRA_DB_COLLECTION", "chat_history_fixture")
+	t.Setenv("ASTRA_DB_PRODUCT_COLLECTION", "products_fixture")
+	t.Setenv("ASTRA_DB_CATALOG_IMAGE_COLLECTION", "catalog_images_fixture")
+	t.Setenv("CATALOG_IMAGE_ENCODER_URL", "http://127.0.0.1:8765/embed")
+	t.Setenv("CATALOG_IMAGE_TENANT_ID", tenantID)
+	if res := request(http.MethodGet, botToolsPath, "", "owner", ""); res.Code != http.StatusOK ||
+		!strings.Contains(res.Body.String(), `"name":"search_product_by_image","enabled":false`) {
+		t.Fatalf("catalog image tool did not default off: %d %s", res.Code, res.Body)
+	}
+	if res := request(http.MethodPut, botToolsPath+"/internbot/"+agents.ToolSearchProductByImage, enable, "owner", ""); res.Code != http.StatusOK {
+		t.Fatalf("enable catalog image tool: %d %s", res.Code, res.Body)
+	}
+	if res := request(http.MethodGet, botToolsPath, "", "owner", ""); res.Code != http.StatusOK ||
+		!strings.Contains(res.Body.String(), `"name":"search_product_by_image","enabled":true`) {
+		t.Fatalf("catalog image tool setting not reflected: %d %s", res.Code, res.Body)
+	}
+
+	if res := request(http.MethodGet, "/tenants/"+tenantID+"/settings", "", "member", ""); res.Code != http.StatusOK ||
+		strings.Contains(res.Body.String(), promotionBotKeyPrefix) || strings.Contains(res.Body.String(), "catalog_image_tool_") {
 		t.Fatalf("workspace settings expose bot tool policy or are unavailable: HTTP %d", res.Code)
 	}
 

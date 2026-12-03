@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
@@ -1740,6 +1742,20 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// The token names the answering agent: the ERP MCP server then lists
 		// and serves only its tools.
 		agentPlan.Sign(&permCtx)
+		catalogImageGuide := ""
+		if payload.SignatureVerified && intent == "IN_SCOPE" && !complaintHandover &&
+			agentPlan.Allows(agents.ToolSearchProductByImage) &&
+			catalogimage.Configured(cfg, matchedChannel.TenantID) && catalogimage.BotToolAllowed(ctx, &permCtx) {
+			_, conversationID := memTurn.Subject()
+			recentImages := recentCatalogImageToolMessages(ctx, matchedChannel.TenantID, matchedChannel.ID,
+				conversationID, payload.Sender.ID, webhookTime(payload.Timestamp))
+			recentImages = append(recentImages, recentOAOutboundCatalogImages(ctx, payload, zaloCreds, matchedChannel.ExternalID, matchedGroup.ZaloGroupID)...)
+			sort.SliceStable(recentImages, func(i, j int) bool { return recentImages[i].SentAt.After(recentImages[j].SentAt) })
+			var cleanup func()
+			catalogImageGuide, cleanup = catalogimage.PrepareTurn(ctx, cfg, &permCtx, workKey,
+				catalogImageToolMessages(payload, recentImages))
+			defer cleanup()
+		}
 		if complaintCases {
 			// A guest's reply goes to the whole group: their own cases (and
 			// staff updates on them) stay out of the prompt.
@@ -2500,7 +2516,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if replyHistory = strings.TrimSpace(replyHistory); replyHistory != "" {
 			replyGuide += "\n\n<tin_gan_day>\n" + replyHistory + "\n</tin_gan_day>"
 		}
-		langflowInput, systemPromptToUse = engine.AddZaloReplyGuide(langflowInput, systemPromptToUse, replyGuide+outboundBatchContext)
+		langflowInput, systemPromptToUse = engine.AddZaloReplyGuide(langflowInput, systemPromptToUse, replyGuide+outboundBatchContext+catalogImageGuide)
 		// botFailureReply tells staff the bot failed this customer (an error
 		// on the last attempt, or an empty answer) and, when the channel
 		// hands such turns over, passes the question to them; it returns

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -243,7 +244,10 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 				grant.draftGuide += "\n\n" + options.memory
 			}
 		}
-		grant.replyGuide = replyGuide + personalZaloCatalogImageContext(flowCtx, ai.cfg, req, grant.advicePermissions)
+		conversationKey := strings.Join([]string{req.AccountExternalID, req.ThreadType, req.ThreadID}, "\x00")
+		catalogGuide, cleanup := catalogimage.PrepareTurn(flowCtx, ai.cfg, grant.advicePermissions, conversationKey, catalogImageMessages(req))
+		defer cleanup()
+		grant.replyGuide = replyGuide + catalogGuide
 		if !options.draft {
 			grant.memory = options.memory
 			grant.handoverGuide = handoverGuide

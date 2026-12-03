@@ -54,16 +54,22 @@ const stubs = {
 
 const endpoint = '/tenants/tenant-a/mcp/bot-tools'
 const toolName = 'lookup_b2b_promotions'
+const imageToolName = 'search_product_by_image'
+const tools = (enabled: boolean) => [
+  { name: toolName, enabled },
+  { name: imageToolName, enabled: false },
+]
 const toolResponse = (enabled = true) => ({ data: { bots: [
-  { mode: 'zalo_oa', tools: [{ name: toolName, enabled: true }] },
-  { mode: 'personal_zalo', tools: [{ name: toolName, enabled }] },
-  { mode: 'internbot', tools: [{ name: toolName, enabled: true }] },
+  { mode: 'zalo_oa', tools: tools(true) },
+  { mode: 'personal_zalo', tools: tools(enabled) },
+  { mode: 'internbot', tools: tools(true) },
 ] } })
 
 let wrapper: VueWrapper
 const toolsTab = () => wrapper.get('[data-testid="mcp-bot-tools-tab"]')
 const selector = () => wrapper.get<HTMLSelectElement>('[data-testid="mcp-bot-select"]')
 const promotionSwitch = () => wrapper.get<HTMLInputElement>('[data-testid="mcp-bot-tool-lookup_b2b_promotions"]')
+const imageSearchSwitch = () => wrapper.get<HTMLInputElement>('[data-testid="mcp-bot-tool-search_product_by_image"]')
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -129,6 +135,22 @@ it('keeps the connection list available for members without exposing bot policy'
   await render()
   expect(wrapper.find('[data-testid="mcp-bot-tools-tab"]').exists()).toBe(false)
   expect(get).toHaveBeenCalledExactlyOnceWith('/mcp/clients')
+})
+
+it('shows image catalog search as an opt-in tool and saves it for the selected bot', async () => {
+  put.mockResolvedValueOnce({ data: { name: imageToolName, enabled: true } })
+  await render()
+  await toolsTab().trigger('click')
+  await selector().setValue('internbot')
+
+  expect(imageSearchSwitch().element.checked).toBe(false)
+  expect(imageSearchSwitch().attributes('aria-label')).toBe('Tìm sản phẩm bằng ảnh')
+  expect(wrapper.text()).toContain('Công cụ này là tùy chọn')
+
+  await imageSearchSwitch().setValue(true)
+  await flushPromises()
+  expect(put).toHaveBeenCalledWith(`${endpoint}/internbot/${imageToolName}`, { enabled: true })
+  expect(imageSearchSwitch().element.checked).toBe(true)
 })
 
 it('shows the policy error and retries the load without displaying guessed values', async () => {
