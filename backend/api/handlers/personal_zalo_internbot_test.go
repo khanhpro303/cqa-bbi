@@ -181,6 +181,10 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			writeModel(`{"action":"ignore"}`)
 			return
 		}
+		if strings.Contains(system, "Đặt tên ngắn gọn cho một đầu việc nội bộ CQA") {
+			writeModel("Kiểm tra tồn các mẫu khách hỏi")
+			return
+		}
 		classifierCalls.Add(1)
 		if !strings.Contains(system, "Xác định tin mới đang đáp lại ai") {
 			t.Error("the classifier prompt did not include the contextual decision rule")
