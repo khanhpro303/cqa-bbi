@@ -1242,7 +1242,7 @@ export default {
   cm_status_open: "Đang mở / chờ tóm tắt",
   cm_status_summarizing: "Đang tóm tắt",
   cm_status_summarized: "Đã tóm tắt",
-  cm_status_skipped: "Bỏ qua (quá ngắn)",
+  cm_status_skipped: "Bỏ qua",
   cm_status_failed: "Lỗi tóm tắt",
   cm_outcome_answered: "Đã trả lời",
   cm_outcome_partially_answered: "Trả lời một phần",

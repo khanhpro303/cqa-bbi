@@ -205,6 +205,7 @@ func claim(ctx context.Context, sess models.ChatSession) bool {
 // SummaryResult is the JSON the summarizer asks the model for.
 type SummaryResult struct {
 	Summary   string           `json:"summary"`
+	NoInsight bool             `json:"no_insight"`
 	Intents   []string         `json:"intents"`
 	Products  []string         `json:"products"`
 	Outcome   string           `json:"outcome"`
@@ -274,12 +275,8 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 	if IsPersonal(sess) {
 		turns = personalCustomerTurns(msgs)
 	}
-	if turns < 2 {
-		// Only the trigger word (or nothing): nothing to learn from.
-		db.DB.Model(&models.ChatSession{}).Where("id = ?", sess.ID).Updates(map[string]interface{}{
-			"status": "skipped", "updated_at": time.Now(),
-		})
-		return nil
+	if turns == 0 {
+		return finishWithoutInsight(ctx, sess)
 	}
 	if IsPersonal(sess) {
 		msgs = enrichPersonalSummaryImages(ctx, s.cfg, sess, msgs)
@@ -316,6 +313,9 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 		return fail(err)
 	}
 	logUsage(sess, provider, model, resp)
+	if turns == 1 && result.NoInsight {
+		return finishWithoutInsight(ctx, sess)
+	}
 
 	now := time.Now().Truncate(time.Millisecond)
 	intents, _ := json.Marshal(nonNil(result.Intents))
@@ -358,6 +358,17 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 		s.alertIssues(ctx, sess, result, handled)
 	}
 	return nil
+}
+
+func finishWithoutInsight(ctx context.Context, sess models.ChatSession) error {
+	status := "skipped"
+	if sess.SummarizedAt != nil {
+		// A re-run with no remaining evidence keeps the last published summary.
+		status = "summarized"
+	}
+	return db.DB.WithContext(ctx).Model(&models.ChatSession{}).
+		Where("tenant_id = ? AND id = ? AND status = ? AND attempts = ?", sess.TenantID, sess.ID, sess.Status, sess.Attempts).
+		Updates(map[string]any{"status": status, "summary_error": ""}).Error
 }
 
 // Case recording can copy the published summary. Hold the session lock
@@ -776,6 +787,7 @@ func BuildSummaryInput(sess models.ChatSession, currentProfile string, msgs []mo
 const summaryOutputFormat = `ĐỊNH DẠNG TRẢ VỀ: DUY NHẤT một đối tượng JSON theo đúng mẫu, không thêm chữ nào khác:
 {
   "summary": "...",
+  "no_insight": false,
   "intents": ["..."],
   "products": ["..."],
   "outcome": "answered | partially_answered | unanswered | handover | order_intent | abandoned | other",
@@ -791,6 +803,10 @@ func SummarySystemPrompt(tenantID string) string {
 		engine.TaskPromptInstructions(tenantID, engine.PromptChatMemorySummary),
 		"HỒ SƠ KHÁCH:\n" + engine.TaskPromptInstructions(tenantID, engine.PromptChatMemoryProfile),
 		"VẤN ĐỀ VÀ MỨC ĐỘ:\n" + engine.TaskPromptInstructions(tenantID, engine.PromptChatMemoryIssues),
+		`PHIÊN CHỈ CÓ MỘT TIN KHÁCH:
+- Chỉ đặt "no_insight": true nếu cả phiên không có thông tin bán hàng hoặc chăm sóc khách, ví dụ chỉ có lời chào, từ gọi bot, lời cảm ơn xã giao hoặc ảnh không đọc được và không có lời nhắn kèm. Vẫn ghi một câu ngắn vào "summary". Không dùng hồ sơ cũ làm bằng chứng rằng phiên này có thông tin.
+- Nếu có thông tin, để "no_insight": false và tóm tắt ngắn gọn. Một câu hỏi về khuyến mãi, yêu cầu đặt hàng, xác nhận có ngữ cảnh hoặc ảnh thể hiện chi tiết đơn đều đủ. Giữ tên/mã sản phẩm, số lượng và trạng thái nếu thấy rõ.
+- Phân biệt ảnh giỏ hàng, yêu cầu đặt hàng, đơn đã xác nhận và đã thanh toán. Chỉ ghi điều có bằng chứng. Nếu khách hỏi và chưa có phản hồi trong phiên, ghi "unanswered" và không tự suy ra lỗi của bot hoặc nhân viên.`,
 	}
 	return engine.ComposeTaskPrompt(strings.Join(parts, "\n\n"), summaryOutputFormat, nil)
 }

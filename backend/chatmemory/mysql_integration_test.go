@@ -198,15 +198,19 @@ func TestPipelineMySQL(t *testing.T) {
 		t.Fatalf("retention: deleted=%v vector_deleted_at=%v", idx.deleted, sess.VectorDeletedAt)
 	}
 
-	// A session with only the trigger word is skipped without a model call.
+	// A session with only the trigger word has no insight to publish.
 	short := Turn{TenantID: tenantID, ChannelID: channelID, SessionID: pkg.NewUUID(), ZaloUserID: userID}
 	RecordInbound(context.Background(), short, Inbound{MessageID: "in-9", Text: "bot", SentAt: start.Add(-time.Hour)})
 	gotInput = ""
+	s.summarize = func(_ context.Context, _, _, input string) (ai.AIResponse, string, string, error) {
+		gotInput = input
+		return ai.AIResponse{Content: `{"summary":"Khách gọi bot.","no_insight":true}`}, "openai", "test-model", nil
+	}
 	s.RunOnce(context.Background())
 	var shortSess models.ChatSession
 	db.DB.Where("id = ?", short.SessionID).First(&shortSess)
-	if shortSess.Status != "skipped" || gotInput != "" {
-		t.Fatalf("short session status = %s", shortSess.Status)
+	if shortSess.Status != "skipped" || shortSess.Summary != "" || !strings.Contains(gotInput, "Khách: bot") {
+		t.Fatalf("trigger-only session status = %s, summary = %q, input = %q", shortSess.Status, shortSess.Summary, gotInput)
 	}
 }
 
