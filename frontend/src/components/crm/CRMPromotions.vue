@@ -121,7 +121,8 @@
       </template>
     </v-card-text>
 
-    <v-dialog v-if="canManage" v-model="configOpen" max-width="760" scrollable :persistent="saving" aria-labelledby="promotion-config-title">
+    <v-dialog v-if="canManage" v-model="configOpen" max-width="760" scrollable
+      :persistent="saving || botAccessLoading.length > 0" aria-labelledby="promotion-config-title">
       <v-card :loading="configLoading">
         <v-card-title id="promotion-config-title" tag="h3">
           {{ reviewProgram ? 'Duyệt chương trình cho đại lý' : 'Cấu hình khuyến mãi B2B' }}
@@ -136,6 +137,21 @@
             </v-alert>
             <v-switch v-if="!reviewProgram" v-model="scheduleEnabled" label="Tự động đồng bộ mỗi 10 phút" color="primary"
               density="compact" hide-details :disabled="saving || (!configured && !scheduleEnabled)" />
+            <section v-if="!reviewProgram && botAccess" class="promo-bot-access mt-4" aria-labelledby="promotion-bot-access-title">
+              <h4 id="promotion-bot-access-title" class="text-body-2 font-weight-bold">
+                {{ $t('promo_bot_access_title') }}
+              </h4>
+              <p class="text-caption text-medium-emphasis mb-2">
+                {{ $t('promo_bot_access_description') }}
+              </p>
+              <v-alert v-if="botAccessError" type="error" variant="tonal" density="compact" class="mb-2">
+                {{ $t('promo_bot_access_save_failed') }}
+              </v-alert>
+              <v-switch v-for="mode in botAccessModes" :key="mode" :model-value="botAccess[mode]"
+                :label="$t(`promo_bot_access_${mode}`)" color="primary" density="compact" hide-details
+                :loading="botAccessLoading.includes(mode)" :disabled="saving || botAccessLoading.includes(mode)"
+                @update:model-value="setBotAccess(mode, Boolean($event))" />
+            </section>
             <p v-if="!reviewProgram && !drafts.length" class="text-body-2 text-medium-emphasis my-3">
               Chọn chương trình trong danh sách Chờ duyệt để thêm phạm vi áp dụng.
             </p>
@@ -160,9 +176,10 @@
         </v-card-text>
         <v-card-actions>
           <v-spacer />
-          <v-btn :disabled="saving" @click="configOpen = false">Đóng</v-btn>
+          <v-btn :disabled="saving || botAccessLoading.length > 0" @click="configOpen = false">Đóng</v-btn>
           <v-btn v-if="configConflict" color="primary" variant="flat" @click="reloadAfterConflict">Tải lại danh sách</v-btn>
-          <v-btn v-else color="primary" variant="flat" :loading="saving" :disabled="!configLoaded" @click="saveConfig">
+          <v-btn v-else color="primary" variant="flat" :loading="saving"
+            :disabled="!configLoaded || botAccessLoading.length > 0" @click="saveConfig">
             {{ reviewProgram ? 'Lưu phê duyệt' : 'Lưu cấu hình' }}
           </v-btn>
         </v-card-actions>
@@ -210,7 +227,9 @@ type Program = {
 }
 type Job = { id: string; is_active: boolean }
 type Catalog = { state: CatalogState; last_success_at?: string; programs: Program[]; pending_programs?: Program[]; discovery_limited?: boolean; job?: Job }
-type Config = { configured: boolean; approvals: Approval[]; approval_revision?: number; job?: Job }
+type BotAccessMode = 'zalo_oa' | 'personal_zalo' | 'internbot'
+type BotAccess = Record<BotAccessMode, boolean>
+type Config = { configured: boolean; approvals: Approval[]; approval_revision?: number; job?: Job; bot_access?: BotAccess }
 type Draft = { programCode: string; programName?: string; allCustomers: boolean; customerCodes: string; poolBuySKUs: boolean; repeatGifts: boolean }
 
 const props = defineProps<{ tenantId: string; customerCodes: string[]; canManage: boolean; canViewJobs: boolean }>()
@@ -254,6 +273,10 @@ const approvalRevision = ref<number>()
 const saving = ref(false)
 const drafts = ref<Draft[]>([])
 const reviewProgram = ref<Program>()
+const botAccessModes: BotAccessMode[] = ['zalo_oa', 'personal_zalo', 'internbot']
+const botAccess = ref<BotAccess | null>(null)
+const botAccessLoading = ref<BotAccessMode[]>([])
+const botAccessError = ref<BotAccessMode | ''>('')
 const visibleDrafts = computed(() => reviewProgram.value
   ? drafts.value.filter(draft => draft.programCode === reviewProgram.value?.program_code)
   : drafts.value)
@@ -345,12 +368,15 @@ async function openConfig(program?: Program) {
   configLoaded.value = false
   configError.value = ''
   configConflict.value = false
+  botAccess.value = null
+  botAccessError.value = ''
   configLoading.value = true
   try {
     const { data } = await api.get<Config>(`${endpoint()}/config`)
     configured.value = data.configured
     scheduleEnabled.value = savedScheduleEnabled.value = data.job?.is_active ?? false
     approvalRevision.value = data.approval_revision
+    botAccess.value = data.bot_access ?? null
     if (program && data.approvals?.some(approval => approval.program_code === program.program_code)) {
       configConflict.value = true
       configError.value = 'Chương trình vừa được duyệt. Tải lại danh sách để xem phạm vi áp dụng.'
@@ -377,13 +403,31 @@ async function openConfig(program?: Program) {
   }
 }
 
+async function setBotAccess(mode: BotAccessMode, enabled: boolean) {
+  const current = botAccess.value
+  if (!current || saving.value || botAccessLoading.value.includes(mode) || current[mode] === enabled) return
+  const previous = current[mode]
+  current[mode] = enabled
+  botAccessLoading.value.push(mode)
+  botAccessError.value = ''
+  try {
+    const { data } = await api.put<{ mode: BotAccessMode; enabled: boolean }>(`${endpoint()}/bot-access/${mode}`, { enabled })
+    current[mode] = data.enabled
+  } catch {
+    current[mode] = previous
+    botAccessError.value = mode
+  } finally {
+    botAccessLoading.value = botAccessLoading.value.filter(item => item !== mode)
+  }
+}
+
 function reloadAfterConflict() {
   configOpen.value = false
   void loadCatalog()
 }
 
 async function saveConfig() {
-  if (saving.value || !configLoaded.value) return
+  if (saving.value || botAccessLoading.value.length || !configLoaded.value) return
   const approvals = drafts.value.map(draft => ({
     program_code: draft.programCode,
     all_customers: draft.allCustomers,

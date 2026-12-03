@@ -1801,4 +1801,10 @@ export default {
   evidence_chat_title: 'Conversation excerpt',
   rec_add_job: 'Add product suggestions task',
   rec_job_create_error: 'Unable to add product suggestions task.',
+  promo_bot_access_title: 'Bots allowed to look up promotions',
+  promo_bot_access_description: 'Each switch saves immediately. Personal Zalo and Internbot remain independent when they share one Zalo account.',
+  promo_bot_access_zalo_oa: 'Zalo OA',
+  promo_bot_access_personal_zalo: 'Personal Zalo',
+  promo_bot_access_internbot: 'Internbot',
+  promo_bot_access_save_failed: 'Could not update promotion access. The previous setting was restored.',
 }

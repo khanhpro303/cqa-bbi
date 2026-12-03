@@ -180,7 +180,14 @@ func ERPMCP(c *gin.Context) {
 	case "ping":
 		reply(gin.H{})
 	case "tools/list":
-		reply(gin.H{"tools": turn.filter(erpMCPListedTools(tenantID, agentType, preview, personalComplaint))})
+		listed := turn.filter(erpMCPListedTools(tenantID, agentType, preview, personalComplaint))
+		// Langflow can discover the server's tools before a customer turn has
+		// a signed grant. Only a signed turn can use a channel's access policy.
+		if turn.permissions != nil && slices.ContainsFunc(listed, isB2BPromotionTool) &&
+			!promotionToolAllowedForBot(c.Request.Context(), turn.permissions) {
+			listed = slices.DeleteFunc(listed, isB2BPromotionTool)
+		}
+		reply(gin.H{"tools": listed})
 	case "tools/call":
 		var params struct {
 			Name      string                     `json:"name"`

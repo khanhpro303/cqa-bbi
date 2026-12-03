@@ -401,6 +401,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.GET("/crm/promotions", middleware.RequirePermission("crm", "r"), handlers.ListCRMPromotions)
 			tenant.GET("/crm/promotions/config", middleware.RequireRole("owner", "admin"), handlers.GetCRMPromotionConfig)
 			tenant.PUT("/crm/promotions/config", middleware.RequireRole("owner", "admin"), middleware.RateLimit(12), handlers.SaveCRMPromotionConfig)
+			tenant.PUT("/crm/promotions/bot-access/:mode", middleware.RequireRole("owner", "admin"), middleware.RateLimit(12), handlers.SaveCRMPromotionBotAccess)
 			tenant.POST("/crm/promotions/sync", middleware.RequireRole("owner", "admin"), middleware.RateLimit(6), handlers.RefreshCRMPromotions)
 			tenant.GET("/crm/customers", middleware.RequirePermission("crm", "r"), handlers.ListZaloCustomers)
 			tenant.POST("/crm/customers/invite", middleware.RequirePermission("crm", "w"), handlers.InviteZaloCustomer)

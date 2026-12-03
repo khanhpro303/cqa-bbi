@@ -2,7 +2,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
+import { createI18n } from 'vue-i18n'
 import CRMPromotions from '../components/crm/CRMPromotions.vue'
+import en from '../i18n/en'
+import viMessages from '../i18n/vi'
 
 const { get, post, put } = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn() }))
 vi.mock('../api', () => ({ default: { get, post, put } }))
@@ -66,7 +69,11 @@ afterEach(() => wrapper?.unmount())
 async function render(canManage: boolean, canViewJobs = true) {
   wrapper = mount(CRMPromotions, {
     props: { tenantId: 'tenant-a', customerCodes: ['S001', 'S002'], canManage, canViewJobs },
-    global: { renderStubDefaultSlot: true, stubs },
+    global: {
+      plugins: [createI18n({ legacy: false, locale: 'vi', messages: { vi: viMessages, en } })],
+      renderStubDefaultSlot: true,
+      stubs,
+    },
   })
   await flushPromises()
 }
@@ -234,6 +241,87 @@ it('lets an admin turn off an existing schedule after the source is removed', as
   await schedule.setValue(false)
   await button('Lưu cấu hình')!.trigger('click')
   expect(put).toHaveBeenCalledWith(`${endpoint}/config`, { approvals: [], schedule_enabled: false })
+})
+
+it('saves promotion access independently for each bot mode and restores only a failed switch', async () => {
+  get.mockResolvedValueOnce({ data: catalog })
+    .mockResolvedValueOnce({ data: {
+      configured: true,
+      approvals: [],
+      job: catalog.job,
+      bot_access: { zalo_oa: true, personal_zalo: true, internbot: true },
+    } })
+  put.mockResolvedValueOnce({ data: { mode: 'personal_zalo', enabled: false } })
+    .mockRejectedValueOnce(new Error('network'))
+  await render(true)
+
+  await button('Cấu hình')!.trigger('click')
+  await flushPromises()
+  const schedule = wrapper.get<HTMLInputElement>('input[aria-label="Tự động đồng bộ mỗi 10 phút"]')
+  const personal = wrapper.get<HTMLInputElement>('input[aria-label="Zalo cá nhân"]')
+  const internbot = wrapper.get<HTMLInputElement>('input[aria-label="Internbot"]')
+
+  await personal.setValue(false)
+  await flushPromises()
+  expect(put).toHaveBeenNthCalledWith(1, `${endpoint}/bot-access/personal_zalo`, { enabled: false })
+  expect(personal.element.checked).toBe(false)
+  expect(schedule.element.checked).toBe(true)
+
+  await internbot.setValue(false)
+  await flushPromises()
+  expect(put).toHaveBeenNthCalledWith(2, `${endpoint}/bot-access/internbot`, { enabled: false })
+  expect(internbot.element.checked).toBe(true)
+  expect(personal.element.checked).toBe(false)
+  expect(schedule.element.checked).toBe(true)
+  expect(wrapper.text()).toContain('Trạng thái trước đó đã được giữ lại')
+})
+
+it('keeps the configuration dialog locked while a bot access update is pending', async () => {
+  let finishUpdate: ((value: { data: { mode: string; enabled: boolean } }) => void) | undefined
+  get.mockResolvedValueOnce({ data: catalog })
+    .mockResolvedValueOnce({ data: {
+      configured: true,
+      approvals: [],
+      job: catalog.job,
+      bot_access: { zalo_oa: true, personal_zalo: true, internbot: true },
+    } })
+  put.mockReturnValueOnce(new Promise(resolve => { finishUpdate = resolve }))
+  await render(true)
+
+  await button('Cấu hình')!.trigger('click')
+  await flushPromises()
+  await wrapper.get<HTMLInputElement>('input[aria-label="Zalo OA"]').setValue(false)
+  await flushPromises()
+
+  expect(button('Đóng')?.attributes('disabled')).toBeDefined()
+  expect(button('Lưu cấu hình')?.attributes('disabled')).toBeDefined()
+  finishUpdate?.({ data: { mode: 'zalo_oa', enabled: false } })
+  await flushPromises()
+  expect(button('Đóng')?.attributes('disabled')).toBeUndefined()
+  expect(button('Lưu cấu hình')?.attributes('disabled')).toBeUndefined()
+})
+
+it('disables bot access switches while the approval configuration is being saved', async () => {
+  get.mockResolvedValueOnce({ data: catalog })
+    .mockResolvedValueOnce({ data: {
+      configured: true,
+      approvals: [],
+      job: catalog.job,
+      bot_access: { zalo_oa: true, personal_zalo: true, internbot: true },
+    } })
+  put.mockReturnValueOnce(new Promise(() => {}))
+  await render(true)
+
+  await button('Cấu hình')!.trigger('click')
+  await flushPromises()
+  await button('Lưu cấu hình')!.trigger('click')
+  await flushPromises()
+
+  expect(wrapper.get('input[aria-label="Zalo OA"]').attributes('disabled')).toBeDefined()
+  expect(wrapper.get('input[aria-label="Zalo cá nhân"]').attributes('disabled')).toBeDefined()
+  expect(wrapper.get('input[aria-label="Internbot"]').attributes('disabled')).toBeDefined()
+  expect(put).toHaveBeenCalledTimes(1)
+  expect(put).toHaveBeenCalledWith(`${endpoint}/config`, { approvals: [] })
 })
 
 it('can revoke a previously approved code after it disappears from the current catalog', async () => {

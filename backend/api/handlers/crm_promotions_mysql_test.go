@@ -90,6 +90,7 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 	crm.GET("", middleware.RequirePermission("crm", "r"), ListCRMPromotions)
 	crm.GET("/config", middleware.RequireRole("owner", "admin"), GetCRMPromotionConfig)
 	crm.PUT("/config", middleware.RequireRole("owner", "admin"), SaveCRMPromotionConfig)
+	crm.PUT("/bot-access/:mode", middleware.RequireRole("owner", "admin"), SaveCRMPromotionBotAccess)
 	crm.POST("/sync", middleware.RequireRole("owner", "admin"), RefreshCRMPromotions)
 	router.POST("/mcp/erp/:tenantId", ERPMCP)
 	request := func(method, path, body, role, token string) *httptest.ResponseRecorder {
@@ -174,6 +175,64 @@ func TestCRMPromotionJobAndSignedMCPMySQL(t *testing.T) {
 	forged := strings.Replace(lookup, `"arguments":{"items":`, `"arguments":{"customer_code":"S999","items":`, 1)
 	if res := request(http.MethodPost, toolPath, forged, "", signed); !strings.Contains(res.Body.String(), "customer_code_required") || strings.Contains(res.Body.String(), "MUA5") {
 		t.Fatalf("other code lookup: %s", res.Body)
+	}
+
+	// All modes share the same promotion tool and scope. The signed turn
+	// distinguishes Chatbot and Internbot on the same Personal Zalo channel.
+	sharedChannelID := uuid.NewString()
+	botTokens := map[string]string{}
+	for _, mode := range promotionBotModes {
+		p := engine.GroupPermissionContext{TenantID: tenantID, ChannelID: sharedChannelID,
+			AgentType: "public", PersonalZalo: mode != promotionBotOA, CustomerCodes: []string{"S052"},
+			Groups: []engine.GroupPermission{{Resources: []engine.ResourcePermission{
+				{Resource: "products", IsEnabled: true, ScopeType: "own", AllBrands: true},
+			}}}}
+		if mode == promotionBotInternbot {
+			p.TurnID = internbotERPReadPrefix + uuid.NewString()
+		}
+		botTokens[mode], err = engine.SignPermissionToken(p, stockFixtureSigningKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	disable := `{"enabled":false}`
+	enable := `{"enabled":true}`
+	if res := request(http.MethodPut, base+"/bot-access/internbot", disable, "member", ""); res.Code != http.StatusForbidden {
+		t.Fatalf("member can change tool access: %d", res.Code)
+	}
+	if res := request(http.MethodPut, base+"/bot-access/unknown", disable, "admin", ""); res.Code != http.StatusBadRequest {
+		t.Fatalf("invalid bot mode accepted: %d", res.Code)
+	}
+	if res := request(http.MethodPut, base+"/bot-access/internbot", `{}`, "admin", ""); res.Code != http.StatusBadRequest {
+		t.Fatalf("missing enabled accepted: %d", res.Code)
+	}
+	for _, disabledMode := range promotionBotModes {
+		if res := request(http.MethodPut, base+"/bot-access/"+disabledMode, disable, "admin", ""); res.Code != http.StatusOK {
+			t.Fatalf("disable %s: %d %s", disabledMode, res.Code, res.Body)
+		}
+		for mode, token := range botTokens {
+			wantTool := mode != disabledMode
+			list := request(http.MethodPost, toolPath, listTools, "", token).Body.String()
+			if strings.Contains(list, "lookup_b2b_promotions") != wantTool || !strings.Contains(list, "search_products") {
+				t.Fatalf("disabled=%s signed mode=%s wrong tool list: %s", disabledMode, mode, list)
+			}
+			response := request(http.MethodPost, toolPath, lookup, "", token).Body.String()
+			if wantTool && !strings.Contains(response, "earned_gift_quantity") ||
+				!wantTool && (!strings.Contains(response, "promotion_tool_disabled") || strings.Contains(response, "MUA5")) {
+				t.Fatalf("disabled=%s signed mode=%s wrong call result: %s", disabledMode, mode, response)
+			}
+		}
+		if res := request(http.MethodGet, base+"/config", "", "owner", ""); !strings.Contains(res.Body.String(), `"`+disabledMode+`":false`) {
+			t.Fatalf("saved switch not reflected in config: %s", res.Body)
+		}
+		// Langflow can still discover the server tool before it receives a
+		// customer turn. Calling it requires a signed grant.
+		if res := request(http.MethodPost, toolPath, listTools, "", ""); !strings.Contains(res.Body.String(), "lookup_b2b_promotions") {
+			t.Fatalf("tool discovery unexpectedly bound to a bot mode: %s", res.Body)
+		}
+		if res := request(http.MethodPut, base+"/bot-access/"+disabledMode, enable, "owner", ""); res.Code != http.StatusOK {
+			t.Fatalf("enable %s: %d %s", disabledMode, res.Code, res.Body)
+		}
 	}
 
 	var job models.Job

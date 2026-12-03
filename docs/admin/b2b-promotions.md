@@ -20,4 +20,6 @@ CQA chạy một truy vấn có tham số trong transaction PostgreSQL `READ ONL
 3. Chọn cộng số lượng giữa các SKU khi thể lệ xác nhận được trộn SKU. Chọn nhân quà theo bội số khi thể lệ cho phép, ví dụ mua 10 tặng 2 trong chương trình mua 5 tặng 1.
 4. Với trợ lý đã có danh sách công cụ riêng, bật `lookup_b2b_promotions` trong **Trợ lý AI**. Tra cứu yêu cầu quyền đọc sản phẩm và mã khách đã xác minh. AI chỉ nhận chương trình đã duyệt, còn hiệu lực và đúng phạm vi đại lý.
 
+Chủ workspace và quản trị viên có thể bật hoặc tắt công cụ trong **Khuyến mãi B2B → Cấu hình → Bot được tra khuyến mãi**. Ba công tắc **Zalo OA**, **Zalo cá nhân** và **Internbot** độc lập, kể cả khi cùng một tài khoản Zalo cá nhân chuyển giữa Chatbot và Internbot. CQA kiểm tra công tắc lúc bot gọi ERP MCP. Quyền của trợ lý và điều kiện áp dụng của chương trình vẫn được kiểm tra trong mỗi lượt tra cứu.
+
 Lượt đồng bộ lỗi hoặc bản dữ liệu quá 25 phút khiến AI chuyển sang nhờ nhân viên xác nhận. CRM vẫn có thể hiện bản gần nhất với cảnh báo. CQA kiểm tra thời hạn tại thời điểm tra cứu. Với thể lệ có điều kiện bổ sung, thông tin quà chưa rõ hoặc cần kiểm tra lượt sử dụng, nhân viên xác nhận trước khi chốt đơn.
