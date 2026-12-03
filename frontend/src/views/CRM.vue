@@ -17,7 +17,7 @@
       <v-btn v-else-if="canEditCRM && currentTab === 'groups'" color="primary" prepend-icon="mdi-plus-box" @click="openCreateGroupDialog()">
         Thêm nhóm mới
       </v-btn>
-      <v-btn v-else-if="canEditCRM && currentTab !== 'order_tracking'" color="teal" prepend-icon="mdi-account-plus" @click="openInviteDialog">
+      <v-btn v-else-if="canEditCRM && currentTab !== 'order_tracking' && currentTab !== 'promotions'" color="teal" prepend-icon="mdi-account-plus" @click="openInviteDialog">
         Tạo mã kích hoạt khách
       </v-btn>
     </div>
@@ -46,6 +46,10 @@
         <v-chip v-if="pendingApprovalCount > 0" color="error" size="x-small" class="ml-2 font-weight-bold">
           {{ pendingApprovalCount }}
         </v-chip>
+      </v-tab>
+      <v-tab v-if="canViewCRM" value="promotions">
+        <v-icon start>mdi-ticket-percent-outline</v-icon>
+        {{ $t('crm_promotions') }}
       </v-tab>
       <v-tab v-if="canViewCRM" value="campaigns">
         <v-icon start>mdi-bullhorn-outline</v-icon>
@@ -378,15 +382,6 @@
 
       <!-- TAB 2: ACTIVE ZALO CUSTOMERS -->
       <v-window-item v-if="canViewCRM" value="customers" class="pt-2">
-        <CRMPromotions
-          v-if="currentTab === 'customers'"
-          :key="tenantId"
-          :tenant-id="tenantId"
-          :customer-codes="customerCodes"
-          :can-manage="isOwnerOrAdmin"
-          :can-view-jobs="authStore.canView('jobs')"
-          class="mb-4"
-        />
         <v-card :loading="loadingCustomers">
           <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
           <v-table density="comfortable">
@@ -736,6 +731,18 @@
           :key="tenantId"
           :tenant-id="tenantId"
           :can-attach-evidence="authStore.canEdit('orders')"
+        />
+      </v-window-item>
+
+      <!-- TAB: B2B PROMOTIONS (Khuyến mãi B2B) -->
+      <v-window-item v-if="canViewCRM" value="promotions" class="pt-2">
+        <CRMPromotions
+          v-if="currentTab === 'promotions'"
+          :key="tenantId"
+          :tenant-id="tenantId"
+          :customer-codes="customerCodes"
+          :can-manage="isOwnerOrAdmin"
+          :can-view-jobs="authStore.canView('jobs')"
         />
       </v-window-item>
 
@@ -1772,7 +1779,7 @@ const isOwner = computed(() => authStore.tenantPerms?.role === 'owner')
 const canViewCRM = computed(() => authStore.canView('crm'))
 const canViewOrders = computed(() => authStore.canView('orders'))
 const canEditCRM = computed(() => authStore.canEdit('crm'))
-const crmTabs = ['groups', 'customers', 'cloudify_customers', 'approvals', 'campaigns']
+const crmTabs = ['groups', 'customers', 'cloudify_customers', 'approvals', 'promotions', 'campaigns']
 const accessibleTabs = computed(() => [
   ...(canViewCRM.value ? crmTabs : []),
   ...(canViewOrders.value ? ['order_tracking'] : []),
