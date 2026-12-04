@@ -87,9 +87,17 @@ export function isReconciliationPDFFilename(name: unknown): name is `${string}.p
   return typeof name === 'string' && reconciliationPDF.test(name);
 }
 
-export function reconciliationPDFFilename(content: unknown): string | undefined {
+const reconciliationDeliverySuffix = '_CQA.pdf';
+
+export function reconciliationDeliveryFilename(sourceFilename: string): string {
+  return sourceFilename.slice(0, -'.pdf'.length) + reconciliationDeliverySuffix;
+}
+
+export function reconciliationDeliveryFilenameFromContent(content: unknown): string | undefined {
   const filename = fileNameFromContent(content);
-  return isReconciliationPDFFilename(filename) ? filename : undefined;
+  if (!filename?.endsWith(reconciliationDeliverySuffix)) return undefined;
+  const sourceFilename = filename.slice(0, -reconciliationDeliverySuffix.length) + '.pdf';
+  return isReconciliationPDFFilename(sourceFilename) ? filename : undefined;
 }
 
 export function fileAttachmentsFromContent(content: unknown): GatewayAttachment[] {

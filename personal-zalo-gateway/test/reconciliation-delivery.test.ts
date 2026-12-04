@@ -17,6 +17,7 @@ const { attachZaloListener } = await import('../src/zalo/listener.js');
 const route = '/api/v1/reconciliation/delivery';
 const pdf = Buffer.from('%PDF-1.7\nsynthetic reconciliation file');
 const filename = 'DoiSoat_Thang7_QA72_XuatNgay_20260914_1519.pdf';
+const uploadedFilename = 'DoiSoat_Thang7_QA72_XuatNgay_20260914_1519_CQA.pdf';
 const grantId = 'c669b493-b56e-4187-9b1b-44bd98dbdb76';
 const reconciliationReply = 'Đối soát tháng 8 có tổng giá trị 12.345.000đ.';
 
@@ -140,7 +141,7 @@ test('reconciliation gateway delivers only once to the live inbound thread and r
   };
   const sendMessage = t.mock.fn(async (..._args: unknown[]) => {
     await state.handleSelfMessage(account.id, chatbot, '20002', 'user', {
-      id: '70007', contentType: 'file', text: JSON.stringify({ title: filename }),
+      id: '70007', contentType: 'file', text: JSON.stringify({ title: uploadedFilename }),
     });
     return { attachment: [{ msgId: '70007' }] };
   });
@@ -180,7 +181,7 @@ test('reconciliation gateway delivers only once to the live inbound thread and r
   assert.equal(sendMessage.mock.callCount(), 1);
   assert.equal(preflight.mock.callCount(), 1);
   assert.deepEqual(sendMessage.mock.calls[0].arguments, [{
-    msg: '', attachments: [{ data: pdf, filename, metadata: { totalSize: pdf.length } }],
+    msg: '', attachments: [{ data: pdf, filename: uploadedFilename, metadata: { totalSize: pdf.length } }],
   }, '20002', 0]);
 
   const revoked = { ...source, msgId: '40004' };
@@ -273,24 +274,32 @@ test('reconciliation reply is one-shot, exact-thread, and fails closed on final 
   assert.equal(sendMessage.mock.callCount(), 1);
 });
 
-test('outbound reconciliation CDN links are excluded from synced chat history', async (t) => {
+test('skill PDF links are redacted on live and replay while manually sent PDFs remain available', async (t) => {
   const { store, account } = await fixture(t);
   const socket = Object.assign(new EventEmitter(), { start: () => undefined });
   attachZaloListener({ accountId: account.id, ownId: '10001', api: { listener: socket }, store,
     onDisconnected: async () => undefined });
-  const content = { title: filename, href: 'https://files.example.invalid/private-pdf' };
+  const content = { title: uploadedFilename, href: 'https://files.example.invalid/private-pdf' };
+  const manualContent = { title: filename, href: 'https://files.example.invalid/manual-pdf' };
   const message = { isSelf: true, type: 0, threadId: '20002', data: {
     msgId: '70007', uidFrom: '10001', msgType: 'share.file', ts: String(Date.now()), content,
   } };
   for (const onMessage of socket.listeners('message')) {
     await onMessage(message);
+    await onMessage({ ...message, data: { ...message.data, msgId: '70009', content: manualContent } });
   }
   for (const onHistory of socket.listeners('old_messages')) {
-    await onHistory([{ ...message, data: { ...message.data, msgId: '70008' } }]);
+    await onHistory([
+      { ...message, data: { ...message.data, msgId: '70008' } },
+      { ...message, data: { ...message.data, msgId: '70010', content: manualContent } },
+    ]);
   }
   const thread = (await store.getAccount(account.id))?.threads['user:20002'];
   assert.equal(thread?.messages['70007'].content, '[Tệp đối soát]');
   assert.deepEqual(thread?.messages['70007'].attachments, []);
   assert.equal(thread?.messages['70008'].content, '[Tệp đối soát]');
   assert.ok(!JSON.stringify(thread).includes('private-pdf'));
+  for (const id of ['70009', '70010']) {
+    assert.deepEqual(thread?.messages[id].attachments, [{ type: 'file', url: manualContent.href, name: filename }]);
+  }
 });

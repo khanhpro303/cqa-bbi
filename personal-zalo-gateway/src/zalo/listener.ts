@@ -10,7 +10,7 @@ import {
   imageAttachmentsFromContent,
   imageCaptionFromContent,
   messageContentToString,
-  reconciliationPDFFilename,
+  reconciliationDeliveryFilenameFromContent,
 } from './helpers.js';
 
 const require = createRequire(import.meta.url);
@@ -148,9 +148,9 @@ async function persistMessage(
 
   const rawContent = message.data?.content;
   const contentType = detectContentType(message.data?.msgType, rawContent);
-  // Outbound report CDN links allow the original file to be downloaded. Keep
-  // the transcript marker, including when reconnecting and importing history.
-  const privateReport = message.isSelf && contentType === 'file' && reconciliationPDFFilename(rawContent);
+  // Retain only a transcript marker for files sent by the reconciliation skill.
+  // The upload suffix identifies those files when replaying history.
+  const privateReport = message.isSelf && contentType === 'file' && reconciliationDeliveryFilenameFromContent(rawContent);
   const attachments = contentType === 'image' ? imageAttachmentsFromContent(rawContent) :
     contentType === 'file' && !privateReport ? fileAttachmentsFromContent(rawContent) : [];
   const content = privateReport ? '[Tệp đối soát]' : contentType === 'image'

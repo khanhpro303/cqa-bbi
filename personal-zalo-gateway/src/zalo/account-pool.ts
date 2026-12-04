@@ -28,7 +28,7 @@ import {
   type PersonalZaloInternbotReply,
 } from '../chatbot/cqa-chatbot-client.js';
 import { FloodDetector, RateLimiter, SelfEchoShield } from '../chatbot/zalo-message-guards.js';
-import { reconciliationPDFFilename } from './helpers.js';
+import { reconciliationDeliveryFilename, reconciliationDeliveryFilenameFromContent } from './helpers.js';
 import { attachZaloListener, type ChatbotSelfMessage } from './listener.js';
 import {
   cachedRosterThreadName, captureRoster, hasGroupMembership, lookupRosterDisplayName, normalizeRosterDisplayName, probeRoster,
@@ -583,7 +583,7 @@ export class ZaloAccountPool {
         active.threadType === threadType && active.threadId === threadId && active.reconciliationFilename);
       if (pending.length > 0) {
         try {
-          const filename = reconciliationPDFFilename(JSON.parse(message.text));
+          const filename = reconciliationDeliveryFilenameFromContent(JSON.parse(message.text));
           if (filename && pending.some((active) => filename === active.reconciliationFilename)) return;
         } catch {
           // Unrecognized file events continue through normal manual-reply detection.
@@ -967,13 +967,14 @@ export class ZaloAccountPool {
       if (!sentAt || unavailable() || !await authorizePersonalZaloReconciliation(account, input, sentAt) || unavailable()) return;
 
       recordAttempt();
-      if ('pdf' in input) active.reconciliationFilename = input.filename;
       try {
         let messageId = '';
         if ('pdf' in input) {
+          const filename = reconciliationDeliveryFilename(input.filename);
+          active.reconciliationFilename = filename;
           const sent: ZaloSendReceipt | undefined = await instance.api.sendMessage({
             msg: '',
-            attachments: [{ data: input.pdf, filename: input.filename, metadata: { totalSize: input.pdf.length } }],
+            attachments: [{ data: input.pdf, filename, metadata: { totalSize: input.pdf.length } }],
           }, input.threadId, input.threadType === 'group' ? 1 : 0);
           messageId = String(sent?.attachment?.[0]?.msgId ?? '');
           if (sent?.attachment?.length !== 1) messageId = '';
