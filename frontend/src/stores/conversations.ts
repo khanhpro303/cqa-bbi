@@ -22,6 +22,7 @@ export interface Message {
   id: string
   sender_type: string
   sender_name: string
+  sender_avatar_url?: string
   content: string
   content_type: string
   attachments: string

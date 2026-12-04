@@ -6,7 +6,7 @@
 
     <v-row>
       <!-- Conversation List -->
-      <v-col v-if="mdAndUp || !selectedConvId" cols="12" :md="selectedConvId ? 5 : 12" :lg="selectedConvId ? 4 : 12">
+      <v-col v-if="mdAndUp || !selectedConvId" cols="12" :md="selectedConvId ? 5 : 12" :lg="selectedConvId ? 4 : 12" class="conversation-list-column">
         <!-- Filters -->
         <v-card class="mb-4" variant="outlined">
           <v-card-text class="pa-3">
@@ -195,7 +195,14 @@
       </v-col>
 
       <!-- Message Detail -->
-      <v-col v-if="selectedConvId" cols="12" md="7" lg="8" class="messages-detail-column">
+      <v-col
+        v-if="selectedConvId"
+        cols="12"
+        md="7"
+        lg="8"
+        class="messages-detail-column"
+        :class="{ 'messages-detail-column--beside-list': mdAndUp }"
+      >
         <v-card variant="outlined" class="messages-detail-card" :data-platform="chatPlatform">
           <!-- Header -->
           <v-card-title class="messages-detail-header">
@@ -286,8 +293,19 @@
                     'message-row--end': groupEnd,
                   }"
                 >
-                  <div v-if="!outgoing && !system" class="message-avatar" aria-hidden="true">
-                    <span v-if="groupEnd">{{ initialsOf(msg.sender_name) }}</span>
+                  <div v-if="!system && (!outgoing || msg.sender_avatar_url)" class="message-avatar" aria-hidden="true">
+                    <template v-if="groupEnd">
+                      <img
+                        v-if="msg.sender_avatar_url && !failedSenderAvatars.has(msg.sender_avatar_url)"
+                        :src="msg.sender_avatar_url"
+                        alt=""
+                        loading="lazy"
+                        decoding="async"
+                        referrerpolicy="no-referrer"
+                        @error="failedSenderAvatars.add(msg.sender_avatar_url)"
+                      />
+                      <span v-else>{{ initialsOf(msg.sender_name) }}</span>
+                    </template>
                   </div>
                   <div class="message-stack">
                     <div v-if="groupStart && msg.sender_name" class="message-sender">{{ msg.sender_name }}</div>
@@ -642,6 +660,7 @@ const selectedConvChannelType = ref('')
 const selectedConvChannelName = ref('')
 const currentPage = ref(1)
 const detailTab = ref('messages')
+const failedSenderAvatars = ref(new Set<string>())
 const chatPlatform = computed(() => {
   const channelType = selectedConvChannelType.value
   if (channelType === 'facebook') return 'messenger'
@@ -662,6 +681,7 @@ const messageRows = computed(() => {
     const system = msg.sender_type === 'system'
     const grouped = previous && !system && !newDay &&
       msg.sender_type === previous.sender_type && msg.sender_name === previous.sender_name &&
+      msg.sender_avatar_url === previous.sender_avatar_url &&
       Math.abs(date.getTime() - (previousDate?.getTime() ?? NaN)) < 10 * 60 * 1000
     previousDate = date
     return {
@@ -1013,6 +1033,7 @@ async function loadConversations() {
 
 async function selectConversation(convId: string, tab?: string) {
   selectedConvId.value = convId
+  failedSenderAvatars.value.clear()
   failedImageSources.value.clear()
   showQcHistory.value = false
   expandedQc.value = {}
@@ -1248,8 +1269,11 @@ onMounted(async () => {
 
 <style scoped>
 .messages-detail-column {
-  align-self: flex-start;
   min-inline-size: 0;
+}
+.messages-detail-column--beside-list {
+  position: relative;
+  align-self: stretch;
 }
 .messages-detail-card {
   --thread-bg: rgb(var(--v-theme-background));
@@ -1265,7 +1289,13 @@ onMounted(async () => {
   --bubble-join: 6px;
   display: flex;
   flex-direction: column;
-  block-size: clamp(340px, calc(100dvh - 138px), 760px);
+  block-size: clamp(300px, calc(100dvh - 162px), 760px);
+}
+.messages-detail-column--beside-list .messages-detail-card {
+  /* Only the list sets the shared row height. The transcript scrolls inside it. */
+  position: absolute;
+  inset: 0;
+  block-size: auto;
 }
 .messages-detail-card[data-platform='messenger'] {
   --thread-bg: rgb(var(--v-theme-surface));
@@ -1431,11 +1461,22 @@ onMounted(async () => {
   flex: 0 0 26px;
   margin-block-end: 14px;
 }
+.message-row--outgoing .message-avatar {
+  order: 1;
+}
+.message-avatar img,
+.message-avatar span {
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: 50%;
+}
+.message-avatar img {
+  display: block;
+  object-fit: cover;
+}
 .message-avatar span {
   display: grid;
-  block-size: 26px;
   place-items: center;
-  border-radius: 50%;
   background: var(--thread-tint);
   color: var(--thread-accent);
   font-size: 0.625rem;
@@ -1529,11 +1570,6 @@ onMounted(async () => {
   display: block;
   min-inline-size: 0;
   overflow-wrap: anywhere;
-}
-@media (max-width: 959px) {
-  .messages-detail-card {
-    block-size: clamp(300px, calc(100dvh - 162px), 760px);
-  }
 }
 @media (max-width: 600px) {
   .messages-detail-header {
