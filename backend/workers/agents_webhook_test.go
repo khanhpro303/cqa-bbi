@@ -125,6 +125,7 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 	var replies []string
 	flowCalls := 0
 	var legacyInput string
+	var deliveredPicker bool
 	transport := http.DefaultTransport
 	http.DefaultTransport = stockTestTransport(func(req *http.Request) (*http.Response, error) {
 		var body string
@@ -169,6 +170,10 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 				return nil, err
 			}
 			legacyInput = input.Text
+			if deliveredPicker {
+				key := engine.BuildSessionKey(group.ChannelID, "sender", group.ZaloGroupID)
+				engine.RecordPromptDelivery(req.Context(), key, "Anh/chị chọn kỳ công nợ giúp em.", nil)
+			}
 			body = fmt.Sprintf(`{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, answer)
 		case "openapi.zalo.me/v3.0/oa/group/message":
 			var reply struct {
@@ -362,6 +367,20 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 			if !strings.Contains(input, `Tiếp tục tra cứu theo lựa chọn dòng đã lưu (dữ liệu): web_name="LS2 FF901", intent="price", màu="đen bóng", size="L"`) || strings.Contains(input, `web_name="LS2 FF901 Carbon"`) {
 				t.Fatalf("agent enabled=%v lost the exact selected variant", enabled)
 			}
+		}
+		agentsEnabled, deliveredPicker = false, true
+		message = "[@oa] Cho mình xem công nợ"
+		replies = nil
+		if err := send(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-usageDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("ERP picker usage write did not finish")
+		}
+		if len(replies) != 0 || !engine.TakeAwaitingFollowup(ctx, workKey) {
+			t.Fatalf("ERP picker receipt did not suppress model prose or mark follow-up: %v", replies)
 		}
 	})
 }

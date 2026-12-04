@@ -385,7 +385,9 @@ func erpAgentTokenFor(tenantID, agentType string) string {
 var agentRouterAsk = agents.TenantAsk
 
 // HandleZaloWebhookTask processes the webhook task.
-func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient, lookupOrderDelivery CurrentOrderDeliveryLookup) asynq.HandlerFunc {
+type PromotionPromptLookup func(context.Context, *engine.GroupPermissionContext) string
+
+func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient, lookupOrderDelivery CurrentOrderDeliveryLookup, promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
 	guestLangflow := engine.NewLangflowPreviewClient(cfg)
 	var asynqClient *asynq.Client
 	if cfg.RedisURL != "" {
@@ -1771,9 +1773,6 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if systemPromptToUse != "" {
 			// Turn rules, editable in AI Engine → task prompts.
 			tenantID := matchedChannel.TenantID
-			if meta.UnansweredHandoverEnabled && agentType == "public" && agentPlan.UsesRule(engine.PromptPublicOrderLookup) {
-				systemPromptToUse += "\n\n" + engine.TaskPromptText(tenantID, engine.PromptPublicOrderLookup)
-			}
 			if permCtx.UnansweredLookupID != "" {
 				systemPromptToUse += "\n\n" + engine.TaskPromptText(tenantID, engine.PromptUnansweredHandover)
 			}
@@ -2494,7 +2493,11 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 
 		if payload.SignatureVerified && intent == "IN_SCOPE" && !complaintHandover && permissionToken != "" && erpAgentToken != "" {
-			langflowInput, systemPromptToUse = engine.AddProductLookupInstruction(langflowInput, systemPromptToUse, &permCtx, false)
+			promotionGuide := ""
+			if len(promotionLookup) > 0 && promotionLookup[0] != nil {
+				promotionGuide = promotionLookup[0](ctx, &permCtx)
+			}
+			langflowInput, systemPromptToUse = engine.AddERPLookupInstructions(langflowInput, systemPromptToUse, &permCtx, false, promotionGuide)
 		}
 
 		var adviceImages []models.ProductAdvisoryImage
@@ -2639,6 +2642,24 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			logChatbotAIUsage(matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, whitelistRec.Name, agentType, matchedGroup.ID, agentPlan.AgentKey(), "", res, systemPromptToUse+langflowInput, res.Text)
 		}(lfRes)
 
+		// A receipt from this turn is authoritative even when the model omits
+		// the marker, returns an empty answer, or describes the picker in prose.
+		rich := strings.Contains(replyText, "[RICH_MESSAGE_SENT]")
+		delivered, undelivered, known := engine.TakePromptDelivery(ctx, workKey)
+		if rich || known {
+			switch {
+			case delivered:
+				log.Printf("[worker] suppressing model reply after ERP picker delivery")
+			case undelivered != "":
+				if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, undelivered); sendErr != nil {
+					return fmt.Errorf("failed to resend ERP prompt to Zalo: %w", sendErr)
+				}
+			case !known:
+				log.Printf("[worker] suppressing model marker without an ERP delivery receipt (sender=%s)", payload.Sender.ID)
+			}
+			engine.StoreAwaitingFollowup(ctx, workKey, meta.SessionTimeout)
+			return nil
+		}
 		if engine.IsZaloQuietReply(replyText) {
 			return nil
 		}
@@ -2651,40 +2672,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return nil
 		}
-
-		// The Agent returns the [RICH_MESSAGE_SENT] sentinel when the backend
-		// already pushed a Zalo rich/disambiguation message during a tool call
-		// (orders/debt date-range prompts, inventory dòng-vs-SKU). Suppress the
-		// Agent's prose so the customer doesn't receive a duplicate — often
-		// hallucinated — answer alongside the backend-pushed prompt.
 		action := isUnansweredHandoverAction(modelText)
-		rich := strings.Contains(replyText, "[RICH_MESSAGE_SENT]")
-		if rich || action {
-			// The Agent says "sent" whether or not the ERP handler's push to Zalo
-			// actually succeeded. Check the handler's receipt: if the push failed,
-			// deliver the prompt ourselves through the channel we already hold.
-			delivered, undelivered, known := engine.TakePromptDelivery(ctx, workKey)
-			if rich || known {
-				switch {
-				case delivered:
-					log.Printf("[worker] suppressing Langflow reply: backend already sent rich message (sentinel, receipt ok)")
-				case undelivered != "":
-					log.Printf("[worker] sentinel but backend push FAILED; resending prompt via worker channel (sender=%s)", payload.Sender.ID)
-					if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, undelivered); sendErr != nil {
-						return fmt.Errorf("failed to resend undelivered prompt to Zalo: %w", sendErr)
-					}
-				case !known:
-					log.Printf("[worker] suppressing Langflow reply on sentinel without delivery receipt (legacy path?) sender=%s", payload.Sender.ID)
-				}
-				// The backend just pushed a prompt expecting the customer's next
-				// message as the answer (debt period, orders date range, inventory
-				// dòng-vs-SKU). Mark the session so that reply — which arrives as
-				// ordinary short text — bypasses the CASUAL classifier once instead
-				// of being dropped as small talk.
-				engine.StoreAwaitingFollowup(ctx, workKey, meta.SessionTimeout)
-				return nil
-			}
-		}
 
 		if !action && strings.Contains(replyText, unansweredHandoverAction) {
 			replyText = botEmptyAnswerMessage

@@ -93,6 +93,13 @@ func erpMCPListedTools(tenantID, agentType string, preview, personalComplaint bo
 	tools := append(erpMCPToolsForAgent(agentType), listedOrderTools()...)
 	if !hasPromotionSource(tenantID) {
 		tools = slices.DeleteFunc(tools, func(tool erpMCPTool) bool { return tool.Name == agents.ToolB2BPromotions })
+	} else {
+		for i := range tools {
+			if isB2BPromotionTool(tools[i]) {
+				tools[i].Description = engine.PromotionAdvice(tenantID, agentType)
+				break
+			}
+		}
 	}
 	tools = append(tools, knowledgeMCPTool(tenantID), complaintMCPTool())
 	return append(tools, recommendTools(tenantID)...)

@@ -1,5 +1,7 @@
 # Luồng truy vấn công nợ khi khách hỏi bot
 
+Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra cứu công nợ**. Lượt đủ quyền ERP và có `lookup_debt` dùng quy tắc theo vai trò. Với câu hỏi công nợ rõ nhưng thiếu kỳ, OA và Chatbot Zalo cá nhân để ERP hỏi kỳ. Internbot dùng tháng này khi soạn bản nháp. Khi chưa rõ khách hỏi công nợ hay tiền còn lại của đơn, bot hỏi một câu làm rõ trước khi tra.
+
 Tài liệu này mô tả end-to-end luồng xử lý khi khách hàng nhắn cho bot một câu hỏi
 **công nợ** trên Zalo OA — ví dụ điển hình: **"công nợ của tôi bao nhiêu?"**. Tài
 liệu bám sát **code hiện tại** (handler `ERPQuery` → hàm `respondWithLiveDataV2`

@@ -2643,11 +2643,15 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			}
 
 			state, hasState := takeOrdersCustomerState(ctxReq, tenantID, permCtx)
-			if hasState && permCtx.PersonalZalo {
+			if hasState && state.Stage != engine.OrderCustomerStageAllTimeRange {
 				state.Codes = scopeApprovedOrdersCodes(state.Codes, scopeType, ownCodes, allowedCodes)
 				hasState = len(state.Codes) != 0
 			}
-			if hasState {
+			customerSearch, recentDays := splitPrivateOrdersSearch(search)
+			orderCode := extractOrderCode(search)
+			allCustomers := isExplicitOrdersAllCustomers(customerSearch)
+			genericCustomer := isPrivateOrdersCustomerQuery(customerSearch)
+			if hasState && orderCode == "" {
 				switch state.Stage {
 				case engine.OrderCustomerStagePick:
 					// "tất cả" is the explicit escape: keep every previously-matched
@@ -2657,7 +2661,11 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					// ("nếu all thì summary hết"). The old code set chosen=state.Codes
 					// here, then fell into the len>1 case below and re-asked the same
 					// pick prompt forever — that loop is the bug this removes.
-					if isAllCustomersReply(search) {
+					if allCustomers {
+						if recentDays > 0 {
+							targetCodes = state.Codes
+							break
+						}
 						storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageTimeRange, Codes: state.Codes})
 						pushPrompt(ordersTimeRangePromptText)
 						ordersPromptResponse()
@@ -2669,7 +2677,11 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					// the pick prompt loops forever (mirror of the debt fix). The
 					// enumerated prompt below lists the real sub-codes so staff can
 					// pick the account that actually holds the orders.
-					if exact := exactCustomerCodePick(search, state.Codes); exact != "" {
+					if exact := exactCustomerCodePick(customerSearch, state.Codes); exact != "" {
+						if recentDays > 0 {
+							targetCodes = []string{exact}
+							break
+						}
 						storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageTimeRange, Codes: []string{exact}})
 						pushPrompt(ordersTimeRangePromptText)
 						ordersPromptResponse()
@@ -2678,7 +2690,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					// Otherwise this turn names a (new) customer. Resolve the reply
 					// against the cache + scope DIRECTLY — not constrained to the
 					// previously-offered set — so any in-scope code advances.
-					chosen := scopeApprovedOrdersCodes(resolveOrdersCustomerCodes(tenantID, search), scopeType, ownCodes, allowedCodes)
+					chosen := scopeApprovedOrdersCodes(resolveOrdersCustomerCodes(tenantID, customerSearch), scopeType, ownCodes, allowedCodes)
 					switch {
 					case len(chosen) == 0:
 						// Nothing in scope resolved — re-list the candidates we have.
@@ -2694,33 +2706,40 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 						ordersPromptResponse()
 						return
 					}
+					if recentDays > 0 {
+						targetCodes = chosen
+						break
+					}
 					storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageTimeRange, Codes: chosen})
 					pushPrompt(ordersTimeRangePromptText)
 					ordersPromptResponse()
 					return
-				case engine.OrderCustomerStageTimeRange:
-					switch {
-					case parseDaysFromSearch(search) > 0:
-						targetCodes = state.Codes // fall through to the date-window query
-					case extractOrderCode(search) != "":
-						// staff pivoted to a specific order code — let the
-						// single-order branch handle it (state already consumed).
-					default:
-						storeOrdersCustomerState(ctxReq, tenantID, permCtx, state)
-						pushPrompt(ordersTimeRangePromptText)
-						ordersPromptResponse()
-						return
+				case engine.OrderCustomerStageTimeRange, engine.OrderCustomerStageAllTimeRange:
+					if genericCustomer && recentDays > 0 {
+						targetCodes = state.Codes
+						break
 					}
+					// A named customer is a new lookup, with or without a date.
+					hasState = false
+				default:
+					hasState = false
 				}
-			} else if extractOrderCode(search) == "" {
+			}
+			if !hasState && orderCode == "" {
 				// No in-flight flow and not a specific order code.
-				if isPrivateOrdersCustomerQuery(search) {
+				if genericCustomer {
 					pushPrompt(ordersCustomerPromptText)
 					ordersPromptResponse()
 					return
 				}
-				if !isAllCustomersReply(search) && len(tokenizeOrdersCustomerQuery(search)) > 0 {
-					approved := scopeApprovedOrdersCodes(resolveOrdersCustomerCodes(tenantID, search), scopeType, ownCodes, allowedCodes)
+				if allCustomers && recentDays == 0 {
+					storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageAllTimeRange})
+					pushPrompt(ordersTimeRangePromptText)
+					ordersPromptResponse()
+					return
+				}
+				if !allCustomers {
+					approved := scopeApprovedOrdersCodes(resolveOrdersCustomerCodes(tenantID, customerSearch), scopeType, ownCodes, allowedCodes)
 					if len(approved) == 0 {
 						writeAuditLog(tenantID, permCtx, resource, scopeType, productGroups, search, http.StatusBadRequest, 0, c.ClientIP())
 						c.JSON(http.StatusBadRequest, gin.H{
@@ -2738,7 +2757,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					}
 					// Exactly one customer. If the staff already gave a window in
 					// the same message, answer now; otherwise ask for the window.
-					if parseDaysFromSearch(search) > 0 {
+					if recentDays > 0 {
 						targetCodes = approved
 					} else {
 						storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageTimeRange, Codes: approved})
@@ -2747,8 +2766,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 						return
 					}
 				}
-				// else: all-customers reply or a bare date window with no
-				// customer → fall through to the scope-wide behaviour below.
+				// An explicit all-customers request with a window keeps the granted scope.
 			}
 		}
 

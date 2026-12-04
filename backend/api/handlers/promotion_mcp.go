@@ -27,6 +27,36 @@ func promotionMCPTool() erpMCPTool {
 	return tool
 }
 
+// PromotionPromptForTurn mirrors the read-time permission and availability checks.
+func PromotionPromptForTurn(ctx context.Context, permissions *engine.GroupPermissionContext) string {
+	if permissions == nil || permissions.GroupGuest || permissions.DryRun || !permissions.ToolAllowed(agents.ToolB2BPromotions) {
+		return ""
+	}
+	if allowed, _, _ := permissions.IsResourceAllowed("products"); !allowed {
+		return ""
+	}
+	if permissions.AgentType != "private" {
+		code := ""
+		if len(permissions.CustomerCodes) > 0 {
+			for _, linked := range permissions.CustomerCodes {
+				if leadingCustomerCode(linked) != "" {
+					code = linked
+					break
+				}
+			}
+		} else {
+			code = permissions.CustomerCode
+		}
+		if permissions.AgentType != "public" || leadingCustomerCode(code) == "" {
+			return ""
+		}
+	}
+	if !hasPromotionSource(permissions.TenantID) || !promotionToolAllowedForBot(ctx, permissions) || !isERPActive(permissions.TenantID, permissions.AgentType) {
+		return ""
+	}
+	return engine.PromotionAdvice(permissions.TenantID, permissions.AgentType)
+}
+
 func promotionCustomerCode(permissions *engine.GroupPermissionContext, requested string) (string, error) {
 	requested = leadingCustomerCode(requested)
 	if permissions.AgentType == "private" {

@@ -1,5 +1,9 @@
 # Luồng truy vấn đơn hàng khi khách hỏi bot
 
+Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra đơn hàng và trạng thái giao hàng**. CQA ghép quy tắc theo vai trò và quyền `lookup_order` cho Zalo OA, Chatbot Zalo cá nhân và Internbot. Nhánh trả lời giao hàng trực tiếp trên OA dùng cùng dữ liệu ERP.
+
+Khi đang chờ chọn kỳ cho một khách mà nhân viên nêu mã/tên khách mới, CQA tra trong phạm vi của khách mới. Lượt chỉ có kỳ sau khi lựa chọn hết hạn sẽ hỏi lại khách. Lượt đã xác nhận “tất cả” tiếp tục theo phạm vi được cấp.
+
 ## Tra đơn trên bot khách
 
 Bot tra ngay đơn phát sinh hôm nay theo giờ Việt Nam khi khách chưa nêu mã đơn

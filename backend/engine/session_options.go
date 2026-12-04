@@ -352,6 +352,8 @@ const (
 	// OrderCustomerStageTimeRange — the customer is resolved; the next turn
 	// supplies the date window (3/5/7 ngày).
 	OrderCustomerStageTimeRange = "timerange"
+	// OrderCustomerStageAllTimeRange records an explicit all-customers choice.
+	OrderCustomerStageAllTimeRange = "all_timerange"
 )
 
 // OrderCustomerState is the cross-turn payload for the private-bot orders flow.
