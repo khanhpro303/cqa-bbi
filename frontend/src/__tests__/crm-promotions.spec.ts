@@ -312,7 +312,7 @@ it('groups by parent in each rule and counts distinct program SKUs separately fo
   await button('Theo mã cha')!.trigger('click')
 
   const slot = wrapper.get('[aria-label="Sản phẩm mua nhóm 1"]')
-  const [parent, fallback] = slot.findAll('details')
+  const [parent, fallback] = slot.findAll('button.promo-parent-card')
   expect(parent!.get('.promo-parent-code').text()).toBe('Mã cha HELMET')
   expect(parent!.get('.promo-parent-name').text()).toBe('Dòng mũ đồng bộ web')
   expect(parent!.get('.promo-parent-count').text()).toContain('3 SKU trong CTKM')
@@ -325,15 +325,18 @@ it('groups by parent in each rule and counts distinct program SKUs separately fo
     expect(gift.get('.promo-parent-count').text()).toContain('2 SKU trong CTKM')
   }
 
-  parent!.element.setAttribute('open', '')
-  await parent!.trigger('toggle')
-  expect(parent!.text()).toContain('2 SKU ở mục này')
-  expect(parent!.findAll('.promo-product-sku').map(item => item.text())).toEqual(['A-01', 'A-02'])
-  const discounted = wrapper.get('[aria-label="Sản phẩm giảm giá"] details')
+  await parent!.trigger('click')
+  const variants = wrapper.get('[role="dialog"]')
+  expect(variants.text()).toContain('2 SKU ở mục này')
+  expect(variants.findAll('.promo-variant-copy code').map(item => item.text())).toEqual(['A-01', 'A-02'])
+  expect(slot.find('.promo-variant-list').exists()).toBe(false)
+  await variants.get('[aria-label="Đóng danh sách SKU"]').trigger('click')
+
+  const discounted = wrapper.get('[aria-label="Sản phẩm giảm giá"] button')
   expect(discounted.get('.promo-parent-count').text()).toContain('1 SKU trong CTKM')
-  discounted.element.setAttribute('open', '')
-  await discounted.trigger('toggle')
-  expect(discounted.get('.promo-product-discount').text()).toBe('−15%')
+  await discounted.trigger('click')
+  expect(wrapper.get('[role="dialog"] .promo-variant-discount').text()).toBe('−15%')
+  await wrapper.get('[aria-label="Đóng danh sách SKU"]').trigger('click')
 
   await button('Theo SKU')!.trigger('click')
   expect(wrapper.get('[aria-label="Sản phẩm mua nhóm 1"]').findAll('.promo-product-sku').map(item => item.text())).toEqual(['A-01', 'A-02', 'A-99'])
@@ -359,6 +362,43 @@ it('uses the synced discount type to distinguish 80 percent from 80 dong', async
   expect(percent!.text()).toContain('Giảm 80% cho tối đa 1 món')
   const dong = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(80)
   expect(amount!.text()).toContain(`Giảm ${dong} cho tối đa 1 món`)
+})
+
+it('paginates long parent groups and searches all variants without reloading the catalog', async () => {
+  const skus = Array.from({ length: 61 }, (_, index) => 'A-' + String(index + 1).padStart(3, '0'))
+  get.mockResolvedValue({ data: {
+    ...catalog,
+    programs: [{ ...catalog.programs[0], conditions: [{ buy_skus: skus }] }],
+    products: Object.fromEntries(skus.map(sku => [sku, {
+      parent_code: 'HELMET',
+      parent_web_name: 'Dòng mũ đồng bộ web',
+      name: sku === 'A-061' ? 'Mũ xanh ngọc' : 'Mũ đen',
+    }])),
+  } })
+  await render(false)
+  await button('Theo mã cha')!.trigger('click')
+
+  const parent = wrapper.get('[aria-label="Sản phẩm mua"] button')
+  await parent.trigger('click')
+  const variants = wrapper.get('[role="dialog"]')
+  expect(variants.findAll('.promo-variant-row')).toHaveLength(24)
+  await variants.get('[aria-label="Trang SKU tiếp theo"]').trigger('click')
+  expect(variants.get('.promo-variant-copy code').text()).toBe('A-025')
+
+  const searchVariants = variants.get('input[aria-label="Tìm theo SKU hoặc tên sản phẩm"]')
+  await searchVariants.setValue('XANH NGỌC')
+  expect(variants.findAll('.promo-variant-row')).toHaveLength(1)
+  expect(variants.get('.promo-variant-copy code').text()).toBe('A-061')
+  await searchVariants.setValue('A-054')
+  expect(variants.get('.promo-variant-copy code').text()).toBe('A-054')
+  await searchVariants.setValue('SKU không tồn tại')
+  expect(variants.get('[role="status"]').text()).toBe('Không tìm thấy SKU phù hợp.')
+
+  await variants.get('[aria-label="Đóng danh sách SKU"]').trigger('click')
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+  await parent.trigger('click')
+  expect(wrapper.get('.promo-variant-copy code').text()).toBe('A-001')
+  expect(get).toHaveBeenCalledTimes(1)
 })
 
 it('preselects a discovered program and saves its explicit audience and gift rules', async () => {

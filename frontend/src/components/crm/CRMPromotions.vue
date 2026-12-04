@@ -170,79 +170,88 @@
         {{ formatNumber(catalog.incomplete_count) }} chương trình có thể lệ thiếu hoặc không hợp lệ. Kiểm tra cấu hình trên Web Dealer để dùng khi tư vấn.
       </v-alert>
 
-      <!-- Filter & View Scope Toolbar -->
       <v-card v-if="showCatalogControls" variant="outlined" class="promo-toolbar-card mb-5">
-        <div class="promo-toolbar">
-          <v-form class="promo-filters" @submit.prevent="applyFilters">
-            <v-text-field
-              v-model="search"
-              label="Tên chương trình, sản phẩm hoặc SKU"
-              prepend-inner-icon="mdi-magnify"
-              density="compact"
-              variant="outlined"
-              hide-details
-              clearable
-              maxlength="128"
-            />
-            <v-combobox
-              v-model="customerCode"
-              :items="customerCodes"
-              label="Mã khách hàng"
-              prepend-inner-icon="mdi-store-outline"
-              density="compact"
-              variant="outlined"
-              hide-details
-              clearable
-              maxlength="100"
-            />
-            <div class="promo-filter-actions">
-              <v-btn type="submit" color="primary" variant="tonal" prepend-icon="mdi-filter-outline">
-                Lọc
-              </v-btn>
-              <v-btn
-                v-if="hasActiveFilters"
-                size="small"
-                variant="text"
-                @click="clearFilters"
-              >
-                Xóa lọc
-              </v-btn>
-            </div>
-          </v-form>
+        <div class="promo-filter-heading">
+          <span class="promo-filter-icon" aria-hidden="true">
+            <v-icon size="20">mdi-tune-variant</v-icon>
+          </span>
+          <h3>Bộ lọc khuyến mãi</h3>
+        </div>
 
-          <div class="promo-view-options">
+        <v-form class="promo-filters" role="search" aria-label="Lọc chương trình khuyến mãi" @submit.prevent="applyFilters">
+          <v-text-field
+            v-model="search"
+            label="Tên chương trình, sản phẩm hoặc SKU"
+            prepend-inner-icon="mdi-magnify"
+            density="comfortable"
+            variant="outlined"
+            hide-details
+            clearable
+            maxlength="128"
+          />
+          <v-combobox
+            v-model="customerCode"
+            :items="customerCodes"
+            label="Mã khách hàng"
+            prepend-inner-icon="mdi-store-outline"
+            density="comfortable"
+            variant="outlined"
+            hide-details
+            clearable
+            maxlength="100"
+          />
+          <div class="promo-filter-actions">
+            <v-btn type="submit" color="primary" variant="flat" class="text-none" prepend-icon="mdi-filter-outline">
+              Lọc
+            </v-btn>
+            <v-btn
+              type="button"
+              variant="text"
+              class="text-none"
+              :disabled="!hasActiveFilters"
+              @click="clearFilters"
+            >
+              Xóa lọc
+            </v-btn>
+          </div>
+        </v-form>
+
+        <div class="promo-view-options">
+          <div class="promo-view-option">
+            <span class="promo-view-label">Cách xem sản phẩm</span>
             <v-btn-toggle
               v-model="productView"
               mandatory
-              density="compact"
-              variant="outlined"
-              color="primary"
+              variant="text"
+              class="promo-view-toggle"
+              role="group"
               aria-label="Cách xem sản phẩm"
             >
-              <v-btn value="sku" size="small" class="text-none" prepend-icon="mdi-view-grid-outline">
+              <v-btn value="sku" size="small" class="text-none" :aria-pressed="productView === 'sku'" prepend-icon="mdi-view-grid-outline">
                 Theo SKU
               </v-btn>
-              <v-btn value="parent" size="small" class="text-none" prepend-icon="mdi-layers-outline">
+              <v-btn value="parent" size="small" class="text-none" :aria-pressed="productView === 'parent'" prepend-icon="mdi-layers-outline">
                 Theo mã cha
               </v-btn>
             </v-btn-toggle>
+          </div>
+          <div v-if="canManage && !isWebDealer" class="promo-view-option">
+            <span class="promo-view-label">Trạng thái chương trình</span>
             <v-btn-toggle
-              v-if="canManage && !isWebDealer"
               v-model="viewScope"
               mandatory
-              density="compact"
-              variant="outlined"
-              color="primary"
-              class="promo-scope-toggle"
+              variant="text"
+              class="promo-view-toggle"
+              role="group"
               aria-label="Chọn nhóm chương trình hiển thị"
             >
-              <v-btn value="all" size="small" class="text-none">
+              <v-btn value="all" size="small" class="text-none" :aria-pressed="viewScope === 'all'">
                 Tất cả
               </v-btn>
-              <v-btn value="pending" size="small" class="text-none">
+              <v-btn value="pending" size="small" class="text-none" :aria-pressed="viewScope === 'pending'">
                 Chờ duyệt ({{ formatNumber(pendingCount) }})
               </v-btn>
-              <v-btn value="approved" size="small" class="text-none">
+              <v-btn value="approved" size="small" class="text-none" :aria-pressed="viewScope === 'approved'">
                 Đã duyệt ({{ formatNumber(approvedCount) }})
               </v-btn>
             </v-btn-toggle>
@@ -1289,41 +1298,169 @@ async function saveConfig() {
 }
 
 .promo-toolbar-card {
-  padding: 12px 16px;
+  container-type: inline-size;
+  padding: 16px clamp(12px, 2vw, 20px);
+  border-color: rgba(var(--v-theme-primary), 0.2);
+  border-radius: 16px;
+  background:
+    radial-gradient(ellipse at top right, rgba(var(--v-theme-primary), 0.09), transparent 65%),
+    rgb(var(--v-theme-surface));
+  transition: border-color 180ms ease, box-shadow 180ms ease;
 }
 
-.promo-toolbar {
+.promo-toolbar-card:focus-within {
+  border-color: rgba(var(--v-theme-primary), 0.45);
+  box-shadow: 0 4px 20px rgba(var(--v-theme-primary), 0.08);
+}
+
+.promo-filter-heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.promo-filter-heading h3 {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.promo-filter-icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  place-items: center;
+  border-radius: 10px;
+  background: rgba(var(--v-theme-primary), 0.12);
+  color: rgb(var(--v-theme-primary));
 }
 
 .promo-filters {
   display: grid;
-  grid-template-columns: minmax(220px, 2fr) minmax(160px, 1fr) auto;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.15fr) auto;
   align-items: center;
-  flex: 1 1 540px;
   gap: 10px;
+}
+
+.promo-filters :deep(.v-field) {
+  background: rgb(var(--v-theme-surface));
+  border-radius: 10px;
 }
 
 .promo-filter-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
-.promo-scope-toggle {
-  flex-shrink: 0;
+.promo-filter-actions :deep(.v-btn) {
+  min-height: 44px;
 }
 
 .promo-view-options {
   display: flex;
   flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 20px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
+.promo-view-option {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px 10px;
   min-width: 0;
+}
+
+.promo-view-label {
+  color: rgba(var(--v-theme-on-surface), 0.76);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.promo-view-toggle {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  padding: 3px;
+  gap: 2px;
+  background: rgba(var(--v-theme-on-surface), 0.06);
+  border-radius: 10px;
+  overflow: visible;
+}
+
+.promo-view-toggle :deep(.v-btn) {
+  min-width: 0;
+  min-height: 34px;
+  height: 100%;
+  padding: 4px 9px;
+  border-radius: 7px !important;
+  letter-spacing: 0;
+}
+
+.promo-view-toggle :deep(.v-btn__content) {
+  min-width: 0;
+  white-space: normal;
+}
+
+.promo-view-toggle :deep(.v-btn--active) {
+  background-color: rgba(var(--v-theme-primary), 0.11);
+  box-shadow: inset 0 0 0 1px rgba(var(--v-theme-primary), 0.3);
+  font-weight: 700;
+}
+
+.promo-view-toggle :deep(.v-btn--active .v-icon) {
+  color: rgb(var(--v-theme-primary));
+}
+
+.promo-view-toggle :deep(.v-btn--active .v-btn__overlay) {
+  opacity: 0;
+}
+
+.promo-view-toggle :deep(.v-btn:focus-visible) {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: -2px;
+}
+
+@container (max-width: 640px) {
+  .promo-filters {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .promo-filter-actions {
+    grid-column: 1 / -1;
+  }
+}
+
+@container (max-width: 440px) {
+  .promo-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .promo-filter-actions :deep(.v-btn:first-child) {
+    flex: 1;
+  }
+
+  .promo-view-option {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .promo-toolbar-card,
+  .promo-toolbar-card :deep(.v-btn) {
+    transition: none;
+  }
 }
 
 .promo-section-header {
@@ -1593,17 +1730,6 @@ async function saveConfig() {
 
   .promo-card-header {
     flex-wrap: wrap;
-  }
-
-  .promo-filters {
-    grid-template-columns: 1fr;
-    flex-basis: 100%;
-  }
-
-  .promo-scope-toggle {
-    width: 100%;
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
   }
 }
 </style>
