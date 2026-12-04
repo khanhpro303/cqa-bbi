@@ -22,15 +22,16 @@ import (
 
 // Audience status values.
 const (
-	internbotReady            = "ready"
-	internbotChatbotOff       = "chatbot_off"
-	internbotNoAgent          = "no_agent"
-	internbotNoDocumentAgent  = "no_document_agent"
-	internbotKnowledgeNotSet  = "knowledge_not_configured"
-	internbotFlowNotSet       = "flow_not_configured"
-	internbotERPOff           = "erp_off"
-	internbotBlockedPersonal  = "personal_zalo"
-	internbotBlockedEscalates = "internbot_escalates"
+	internbotReady               = "ready"
+	internbotChatbotOff          = "chatbot_off"
+	internbotNoAgent             = "no_agent"
+	internbotNoDocumentAgent     = "no_document_agent"
+	internbotKnowledgeNotSet     = "knowledge_not_configured"
+	internbotFlowNotSet          = "flow_not_configured"
+	internbotERPOff              = "erp_off"
+	internbotBlockedPersonal     = "personal_zalo"
+	internbotBlockedEscalates    = "internbot_escalates"
+	internbotBlockedLiveCustomer = "live_customer_only"
 	// internbotBlockedComplaintsOff: the channel's complaint handling is off.
 	internbotBlockedComplaintsOff = "complaints_off"
 	internbotAgentType            = "public"
@@ -131,6 +132,8 @@ func internbotCapabilitiesFor(tenantID string, settings map[string]models.AppSet
 	}
 	for _, tool := range listed {
 		switch {
+		case isKiotVietReconcileTool(tool):
+			out.Blocked = append(out.Blocked, internbotBlockedTool{Name: tool.Name, Reason: internbotBlockedLiveCustomer})
 		case personalZaloRefusedTool(tool.Name):
 			out.Blocked = append(out.Blocked, internbotBlockedTool{Name: tool.Name, Reason: internbotBlockedPersonal})
 		case internbotSimulatedTool(tool.Name) && !complaintsOn:

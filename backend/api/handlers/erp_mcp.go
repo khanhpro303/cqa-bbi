@@ -47,6 +47,7 @@ const erpVariantToolDescription = "Tra các biến thể trong một dòng đã 
 var erpMCPTools = []erpMCPTool{
 	promotionMCPTool(),
 	catalogImageMCPTool(),
+	kiotVietReconcileMCPTool(),
 	newERPMCPTool("search_products", "Tìm dòng sản phẩm, giá, hoặc các dòng trùng tên. search là tên, mã hoặc loại sản phẩm khách hỏi. intent là price hoặc stock. Tool này không trả tồn kho. Nếu cần tồn theo màu hay size, lấy mã cha rồi gọi search_product_variants với include_stock=true. Chỉ dùng inventory_by_line khi cần tồn tổng của dòng."+erpLookupToolInstruction, "products", []string{"search"}, "search", "limit", "intent", "exact_web_name", "color", "size", "brand", "parent_code"),
 	newERPMCPTool("search_product_variants", erpVariantToolDescription+" include_stock đính kèm tồn khả dụng 1.KHO-TONG khi tra được. Biến thể thiếu ton_kho chưa có kết quả tồn."+erpLookupToolInstruction, "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock"),
 	newERPMCPTool("inventory_by_sku", "Tra tồn khả dụng 1.KHO-TONG của MỘT biến thể. Khi chỉ có tên dòng và thuộc tính màu/size, dùng search cùng color/size/brand để phân giải SKU. Hỏi tồn của cả dòng thì dùng inventory_by_line; nếu lỡ truyền mã cha, hệ thống trả tổng cả dòng."+erpLookupToolInstruction, "inventory", nil, "sku", "search", "limit", "parent_code", "exact_web_name", "color", "size", "brand"),
@@ -59,7 +60,7 @@ var erpMCPTools = []erpMCPTool{
 func erpMCPToolsForAgent(agentType string) []erpMCPTool {
 	tools := append([]erpMCPTool{}, erpMCPTools...)
 	if agentType == "private" {
-		return tools
+		return slices.DeleteFunc(tools, isKiotVietReconcileTool)
 	}
 	for i := range tools {
 		switch tools[i].Name {
@@ -76,11 +77,14 @@ func erpMCPToolsForAgent(agentType string) []erpMCPTool {
 
 // erpMCPListedTools is the tools/list answer before the turn's agent narrows
 // it. A knowledge preview token (an unverified guest, or a verified customer
-// while ERP is off) reads documents only, plus complaint_record on a signed
-// Personal Zalo complaint turn.
+// while ERP is off) reads documents and any explicitly signed complaint or
+// KiotViet capability.
 func erpMCPListedTools(tenantID, agentType string, preview, personalComplaint bool) []erpMCPTool {
 	if preview {
 		tools := []erpMCPTool{knowledgeMCPTool(tenantID)}
+		if agentType == agents.TierPublic {
+			tools = append(tools, kiotVietReconcileMCPTool())
+		}
 		if personalComplaint {
 			tools = append(tools, complaintMCPTool())
 		}
@@ -192,6 +196,10 @@ func ERPMCP(c *gin.Context) {
 		if slices.ContainsFunc(listed, isCatalogImageTool) && !catalogImageMCPVisible(c.Request.Context(), tenantID, turn.permissions) {
 			listed = slices.DeleteFunc(listed, isCatalogImageTool)
 		}
+		if slices.ContainsFunc(listed, isKiotVietReconcileTool) &&
+			((preview && turn.permissions == nil) || !kiotVietMCPVisible(c.Request.Context(), tenantID, agentType, turn.permissions)) {
+			listed = slices.DeleteFunc(listed, isKiotVietReconcileTool)
+		}
 		reply(gin.H{"tools": listed})
 	case "tools/call":
 		var params struct {
@@ -222,6 +230,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if params.Name == complaintMCPToolName && (!preview || personalComplaint) {
 			reply(handleComplaintTool(c.Request.Context(), tenantID, agentType, permissionToken, params.Arguments))
+			return
+		}
+		if params.Name == agents.ToolReconcileKiotVietInvoices {
+			reply(handleKiotVietReconcileTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Arguments))
 			return
 		}
 		if preview {
@@ -421,6 +433,9 @@ func (t mcpTurn) filter(tools []erpMCPTool) []erpMCPTool {
 	}
 	out := make([]erpMCPTool, 0, len(tools))
 	for _, tool := range tools {
+		if isKiotVietReconcileTool(tool) && (t.permissions.VerifiedZaloCustomerID == "" || t.permissions.DryRun || t.permissions.Simulate) {
+			continue
+		}
 		if t.permissions.ToolAllowed(tool.Name) && !(t.permissions.DryRun && agents.ToolWrites(tool.Name)) {
 			out = append(out, tool)
 		}
