@@ -14,9 +14,22 @@
           {{ $t('campaign_create') }}
         </v-btn>
       </template>
-      <v-btn v-else-if="canEditCRM && currentTab === 'groups'" color="primary" prepend-icon="mdi-plus-box" @click="openCreateGroupDialog()">
-        Thêm nhóm mới
-      </v-btn>
+      <template v-else-if="canEditCRM && currentTab === 'groups'">
+        <v-btn
+          v-if="isOwnerOrAdmin"
+          color="indigo"
+          variant="tonal"
+          prepend-icon="mdi-playlist-check"
+          class="text-none"
+          data-testid="open-managed-groups"
+          @click="managedGroupsDialog = true"
+        >
+          {{ t('crm_managed_groups_action') }}
+        </v-btn>
+        <v-btn color="primary" prepend-icon="mdi-plus-box" @click="openCreateGroupDialog()">
+          Thêm nhóm mới
+        </v-btn>
+      </template>
       <v-btn v-else-if="canEditCRM && currentTab !== 'order_tracking' && currentTab !== 'promotions'" color="teal" prepend-icon="mdi-account-plus" @click="openInviteDialog">
         Tạo mã kích hoạt khách
       </v-btn>
@@ -257,6 +270,19 @@
                       <v-chip v-if="g.channel" size="x-small" color="blue-grey" class="font-weight-bold crm-group-account" variant="outlined" :title="g.channel.name">
                         <span class="text-truncate">{{ isPersonalZaloGroup(g) ? g.channel.name : `OA: ${g.channel.name}` }}</span>
                       </v-chip>
+                      <v-chip
+                        v-if="g.needs_management"
+                        size="x-small"
+                        :color="g.needs_management_explicit ? 'primary' : 'deep-purple'"
+                        variant="tonal"
+                        prepend-icon="mdi-briefcase-account-outline"
+                        class="font-weight-bold flex-shrink-0"
+                        :title="t(g.needs_management_explicit ? 'crm_managed_group_direct_hint' : 'crm_managed_group_inherited_hint')"
+                        :aria-label="`${t('kiotviet_needs_management')}: ${t(g.needs_management_explicit ? 'crm_managed_groups_direct' : 'crm_managed_groups_inherited')}`"
+                      >
+                        {{ t('kiotviet_needs_management') }}
+                        <span v-if="!g.needs_management_explicit" class="ms-1">· {{ t('crm_managed_groups_inherited') }}</span>
+                      </v-chip>
                       <v-dialog v-if="groupCodes(g).length" max-width="440" scrollable :aria-labelledby="`crm-group-codes-${g.id}`">
                         <template #activator="{ props: activatorProps }">
                           <v-btn v-bind="activatorProps" size="x-small" color="indigo" variant="tonal" rounded="pill"
@@ -382,6 +408,49 @@
 
       <!-- TAB 2: ACTIVE ZALO CUSTOMERS -->
       <v-window-item v-if="canViewCRM" value="customers" class="pt-2">
+        <v-card :loading="loadingManagedUnverified" class="mb-4 managed-unverified-card">
+          <v-card-title class="d-flex align-center flex-wrap ga-2 text-subtitle-1">
+            <v-icon color="warning">mdi-account-question-outline</v-icon>
+            <span>{{ t('crm_managed_unverified_title') }}</span>
+            <v-chip size="small" color="warning" variant="tonal" class="font-weight-bold">
+              {{ managedUnverifiedCustomers.length }}
+            </v-chip>
+          </v-card-title>
+          <v-card-subtitle class="text-wrap pb-3">{{ t('crm_managed_unverified_desc') }}</v-card-subtitle>
+          <v-divider />
+          <v-list v-if="managedUnverifiedCustomers.length" lines="two" class="py-0">
+            <v-list-item v-for="profile in managedUnverifiedCustomers" :key="profile.id" class="py-2">
+              <template #prepend>
+                <v-avatar size="36" color="warning-lighten-4">
+                  <v-icon color="warning-darken-2" size="20">mdi-account-question-outline</v-icon>
+                </v-avatar>
+              </template>
+              <template #title>
+                <div class="d-flex align-center flex-wrap ga-1">
+                  <span class="font-weight-bold">{{ profile.name || profile.zalo_user_id }}</span>
+                  <v-chip color="primary" size="x-small" variant="tonal" prepend-icon="mdi-briefcase-account-outline">
+                    {{ t('kiotviet_needs_management') }}
+                  </v-chip>
+                  <v-chip color="warning" size="x-small" variant="tonal" prepend-icon="mdi-account-alert-outline">
+                    {{ t('crm_unverified') }}
+                  </v-chip>
+                </div>
+              </template>
+              <template #subtitle>
+                <div class="d-flex flex-wrap align-center ga-1 mt-1">
+                  <code class="text-caption">{{ profile.zalo_user_id }}</code>
+                  <v-chip v-for="group in profile.groups" :key="group.id" size="x-small" color="indigo" variant="outlined">
+                    {{ group.name }}
+                  </v-chip>
+                </div>
+              </template>
+            </v-list-item>
+          </v-list>
+          <div v-else-if="!loadingManagedUnverified" class="text-center py-6 text-medium-emphasis text-body-2">
+            <v-icon size="32" class="mb-2">mdi-account-check-outline</v-icon>
+            <div>{{ t('crm_managed_unverified_empty') }}</div>
+          </div>
+        </v-card>
         <v-card :loading="loadingCustomers">
           <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
           <v-table density="comfortable">
@@ -406,9 +475,24 @@
                 </td>
                 <td>
                   <div class="font-weight-bold">{{ c.name }}</div>
-                  <div v-if="c.needs_management" class="d-flex flex-wrap align-center ga-1 mt-1">
-                    <v-chip color="primary" size="x-small" variant="tonal" prepend-icon="mdi-briefcase-account-outline">
+                  <div v-if="c.needs_management || c.managed_via_group" class="d-flex flex-wrap align-center ga-1 mt-1">
+                    <v-chip
+                      color="primary"
+                      size="x-small"
+                      variant="tonal"
+                      prepend-icon="mdi-briefcase-account-outline"
+                      :title="c.managed_via_group && !c.needs_management ? t('crm_managed_customer_inherited_hint') : undefined"
+                    >
                       {{ t('kiotviet_needs_management') }}
+                    </v-chip>
+                    <v-chip
+                      v-if="c.managed_via_group"
+                      color="deep-purple"
+                      size="x-small"
+                      variant="outlined"
+                      :title="t('crm_managed_customer_inherited_hint')"
+                    >
+                      {{ t('crm_managed_customer_inherited') }}
                     </v-chip>
                     <v-chip v-if="c.kiotviet_customer_code" color="indigo" size="x-small" variant="outlined">
                       KiotViet: {{ c.kiotviet_customer_code }}
@@ -1766,6 +1850,13 @@
       :customer="customerForKiotViet"
       @saved="onCustomerKiotVietSaved"
     />
+
+    <ManagedGroupsDialog
+      v-model="managedGroupsDialog"
+      :tenant-id="tenantId"
+      :groups="groups"
+      @saved="onManagedGroupsSaved"
+    />
   </div>
 </template>
 
@@ -1785,6 +1876,7 @@ import CRMOrderTracking from '../components/CRMOrderTracking.vue'
 import CRMPromotions from '../components/crm/CRMPromotions.vue'
 import PersonalZaloBulkLinkDialog from '../components/crm/PersonalZaloBulkLinkDialog.vue'
 import CustomerKiotVietDialog from '../components/crm/CustomerKiotVietDialog.vue'
+import ManagedGroupsDialog from '../components/crm/ManagedGroupsDialog.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import { findEndpointsMissingGroups, findEndpointsMissingBrands } from '../utils/erp-permission-validation'
@@ -2057,12 +2149,26 @@ const processingInvite = ref<string | null>(null)
 // Zalo Customers State
 const customers = ref<any[]>([])
 const loadingCustomers = ref(false)
+type ManagedUnverifiedCustomer = {
+  id: string
+  name?: string
+  zalo_user_id: string
+  groups: Array<{ id: string; name: string }>
+}
+const managedUnverifiedCustomers = ref<ManagedUnverifiedCustomer[]>([])
+const loadingManagedUnverified = ref(false)
+const managedGroupsDialog = ref(false)
 const customerKiotVietDialog = ref(false)
-const customerForKiotViet = ref<{ id: string; name?: string; needs_management?: boolean; kiotviet_customer_code?: string } | null>(null)
+const customerForKiotViet = ref<{ id: string; name?: string; needs_management?: boolean; managed_via_group?: boolean; kiotviet_customer_code?: string } | null>(null)
 
 watch(tenantId, () => {
+  managedGroupsDialog.value = false
   customerKiotVietDialog.value = false
   customerForKiotViet.value = null
+  managedUnverifiedCustomers.value = []
+  customers.value = []
+  groups.value = []
+  if (canViewCRM.value) void Promise.all([fetchGroups(true), fetchCustomers()])
 })
 
 function openCustomerKiotViet(customer: any) {
@@ -2070,11 +2176,21 @@ function openCustomerKiotViet(customer: any) {
   customerKiotVietDialog.value = true
 }
 
-function onCustomerKiotVietSaved(updated: any) {
+async function onCustomerKiotVietSaved(updated: any) {
   const index = customers.value.findIndex(customer => customer.id === updated.id)
   if (index >= 0) customers.value[index] = { ...customers.value[index], ...updated }
   customerForKiotViet.value = null
   showSnack(t('kiotviet_customer_saved'), 'success')
+  await Promise.all([fetchGroups(true), fetchCustomers()])
+}
+
+async function onManagedGroupsSaved(result: { updated: number; pending_roster: number }) {
+  const pending = result.pending_roster > 0
+  showSnack(t(pending ? 'crm_managed_groups_saved_pending' : 'crm_managed_groups_saved', {
+    updated: result.updated,
+    pending: result.pending_roster,
+  }), pending ? 'warning' : 'success')
+  await Promise.all([fetchGroups(true), fetchCustomers()])
 }
 const inviteDialog = ref(false)
 const creatingInvite = ref(false)
@@ -2310,17 +2426,34 @@ async function fetchGroups(background = false) {
   }
 }
 
-// Load Zalo Customers from Backend
+// Load verified and pending managed Zalo customer projections together so the
+// customer tab cannot show mixed tenant data after a route switch.
+let customerListRequest = 0
 async function fetchCustomers() {
+  const request = ++customerListRequest
+  const tenant = tenantId.value
   loadingCustomers.value = true
-  try {
-    const { data } = await api.get(`/tenants/${tenantId.value}/crm/customers`)
-    customers.value = data || []
-  } catch (err) {
+  loadingManagedUnverified.value = true
+  const [customersResult, pendingResult] = await Promise.allSettled([
+    api.get(`/tenants/${tenant}/crm/customers`),
+    api.get<{ customers?: ManagedUnverifiedCustomer[] }>(`/tenants/${tenant}/crm/customers/managed-unverified`),
+  ])
+  if (request !== customerListRequest || tenantId.value !== tenant) return
+  if (customersResult.status === 'fulfilled') {
+    customers.value = customersResult.value.data || []
+  } else {
     showSnack('Không thể tải danh sách khách hàng Zalo', 'error')
-  } finally {
-    loadingCustomers.value = false
   }
+  if (pendingResult.status === 'fulfilled') {
+    managedUnverifiedCustomers.value = Array.isArray(pendingResult.value.data?.customers)
+      ? pendingResult.value.data.customers
+      : []
+  } else {
+    managedUnverifiedCustomers.value = []
+    showSnack('Không thể tải khách cần quản lý chưa xác thực', 'warning')
+  }
+  loadingCustomers.value = false
+  loadingManagedUnverified.value = false
 }
 
 // Load PostgreSQL customer codes
@@ -2545,12 +2678,35 @@ const personalMemberGroupKey = computed(() => groups.value
   .map(group => group.id)
   .sort()
   .join(','))
+const gmfManagedRefreshKey = computed(() => groups.value
+  .filter(group => !isPersonalZaloGroup(group) && group.zalo_group_id && group.channel)
+  .map(group => group.id)
+  .sort()
+  .join(','))
 const groupBusyId = ref<string | null>(null)
 const purgeDialog = ref(false)
 const purgeTarget = ref<any>(null)
 const purgeDissolveZalo = ref(false)
 
 watch(groupView, () => fetchGroups())
+
+let gmfManagedRefreshRequest = 0
+watch([tenantId, currentTab, gmfManagedRefreshKey], async ([tenant, tab, groupKey], _, onCleanup) => {
+  const request = ++gmfManagedRefreshRequest
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
+  if (!tenant || tab !== 'groups' || !groupKey) return
+  const ids = groupKey.split(',')
+  const batches: string[][] = []
+  for (let index = 0; index < ids.length; index += 20) batches.push(ids.slice(index, index + 20))
+  const responses = await Promise.allSettled(batches.map(groupIds => api.post(
+    `/tenants/${tenant}/crm/groups/management/refresh`,
+    { group_ids: groupIds },
+  )))
+  if (cancelled || request !== gmfManagedRefreshRequest || tenantId.value !== tenant || currentTab.value !== 'groups') return
+  if (!responses.some(response => response.status === 'fulfilled')) return
+  await Promise.all([fetchGroups(true), fetchCustomers()])
+}, { immediate: true })
 
 watch([tenantId, personalMemberGroupKey], async ([tenant, groupKey], previous, onCleanup) => {
   const request = ++personalMemberCountsRequest
@@ -2599,6 +2755,9 @@ watch([tenantId, personalMemberGroupKey], async ([tenant, groupKey], previous, o
     })
     for (const id of ids) counts[id] ||= { group_id: id, total: null, status: 'unavailable' }
     personalMemberCounts.value = counts
+    // Fresh personal membership can change inherited management flags. The
+    // watcher key contains IDs only, so this flag-only refresh cannot loop.
+    await fetchGroups(true)
   } catch {
     if (cancelled || request !== personalMemberCountsRequest || tenantId.value !== tenant) return
     personalMemberCounts.value = Object.fromEntries(ids.map(id => [id, { group_id: id, total: null, status: 'unavailable' }]))

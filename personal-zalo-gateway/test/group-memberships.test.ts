@@ -45,6 +45,50 @@ test('reads the production member shape from memVerList and hydrates profiles on
   assert.deepEqual(zalo.calls, [['11', '22', '33']]);
 });
 
+test('reads trusted members for a batch without requesting member profiles', async () => {
+  const calls: string[][] = [];
+  const zalo = {
+    getAllGroups: async () => ({ gridVerMap: { '100': 1, '200': 1 } }),
+    getGroupInfo: async (ids: string[]) => {
+      calls.push(ids);
+      return { gridInfoMap: {
+        '100': {
+          groupId: '100', totalMember: 2, memberIds: ['11', '22'],
+          currentMems: [{ id: '22', displayName: 'Khách B' }], hasMoreMember: 0, setting: {},
+        },
+        '200': {
+          groupId: '200', totalMember: 1,
+          currentMems: [{ id: '33', zaloName: 'Khách C' }], hasMoreMember: 0, setting: {},
+        },
+      } };
+    },
+    getGroupMembersInfo: async () => { throw new Error('must not request profiles'); },
+  };
+
+  const result = await readGroupMemberships(zalo, '11', ['100', '200'], false, true);
+  assert.deepEqual(calls, [['100', '200']]);
+  assert.deepEqual(result.groups.map(({ captured_at: _capturedAt, ...group }) => group), [
+    { group_id: '100', total: 2, status: 'ready', members: [{ id: '11', name: '' }, { id: '22', name: 'Khách B' }] },
+    { group_id: '200', total: 1, status: 'ready', members: [{ id: '33', name: 'Khách C' }] },
+  ]);
+});
+
+test('returns only trusted member rows and marks version-only fallback partial', async () => {
+  const zalo = api({
+    totalMember: 3,
+    memberIds: ['11'],
+    currentMems: [{ id: '11', displayName: 'Đã tin cậy' }],
+    memVerList: ['11_0', '22_0', '33_0'],
+    hasMoreMember: 0,
+    setting: {},
+  }, { '22_0': { displayName: 'Không được dùng' } });
+
+  const result = await readGroupMemberships(zalo, '11', ['100'], false, true);
+  assert.equal(result.groups[0]?.status, 'partial');
+  assert.deepEqual(result.groups[0]?.members, [{ id: '11', name: 'Đã tin cậy' }]);
+  assert.equal(zalo.calls.length, 0);
+});
+
 test('marks incomplete profiles partial without inventing members', async () => {
   const zalo = api({ totalMember: 3, memVerList: ['11_0', '22_0'], hasMoreMember: 1, setting: {} }, {
     '11_0': { displayName: 'Một người' },

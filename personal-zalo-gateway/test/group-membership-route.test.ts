@@ -34,16 +34,19 @@ test('group membership route authenticates, validates and forwards a bounded req
   const headers = { authorization: `Bearer ${adminSecret}` };
   try {
     assert.equal((await app.inject({ url: `${url}?ids=100` })).statusCode, 401);
-    for (const query of ['', '?ids=x', '?ids=100&ids=200', '?ids=100&details=0', '?ids=100&details=1&details=1',
+    for (const query of ['', '?ids=x', '?ids=100&ids=200', '?ids=100&details=0', '?ids=100&members=0',
+      '?ids=100&details=1&details=1', '?ids=100&members=1&members=1', '?ids=100&details=1&members=1',
       '?ids=100,200&details=1', `?ids=${Array.from({ length: 21 }, (_, i) => i + 1).join(',')}`]) {
       const response = await app.inject({ url: url + query, headers });
       assert.equal(response.statusCode, 400, query);
     }
     assert.equal((await app.inject({ url: `${url}?ids=200,100,100`, headers })).statusCode, 200);
     assert.equal((await app.inject({ url: `${url}?ids=100&details=1`, headers })).statusCode, 200);
+    assert.equal((await app.inject({ url: `${url}?ids=200,100&members=1`, headers })).statusCode, 200);
     assert.deepEqual(calls, [
       [account.id, ['100', '200'], false],
       [account.id, ['100'], true],
+      [account.id, ['100', '200'], false, true],
     ]);
   } finally {
     await app.close();

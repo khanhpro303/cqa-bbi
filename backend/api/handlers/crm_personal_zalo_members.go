@@ -85,7 +85,7 @@ func ListPersonalZaloCRMMemberCounts(cfg *config.Config) gin.HandlerFunc {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_personal_zalo_groups"})
 			return
 		}
-		snapshots := loadPersonalZaloCRMMemberSnapshots(ctx, cfg.PersonalZaloGatewayBaseURL, tenantID, groups, false)
+		snapshots, _ := refreshCRMManagementRosters(ctx, cfg, db.DB.WithContext(ctx), tenantID, groups)
 		result := make([]personalZaloCRMMemberSummary, 0, len(groups))
 		for _, group := range groups {
 			result = append(result, snapshots[group.ID].personalZaloCRMMemberSummary)
@@ -109,7 +109,7 @@ func GetPersonalZaloCRMMembers(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		group := groups[0]
-		snapshot := loadPersonalZaloCRMMemberSnapshots(ctx, cfg.PersonalZaloGatewayBaseURL, tenantID, groups, true)[group.ID]
+		snapshot := loadPersonalZaloCRMMemberSnapshots(ctx, cfg.PersonalZaloGatewayBaseURL, tenantID, groups, "details")[group.ID]
 		detail, err := classifyPersonalZaloCRMMembers(db.DB.WithContext(ctx), models.Channel{
 			ID: group.ChannelID, TenantID: tenantID, ExternalID: group.AccountExternalID,
 			Metadata: group.ChannelMetadata, PersonalZaloAutoReplyEnabled: group.PersonalZaloAutoReplyEnabled,
@@ -132,7 +132,7 @@ func personalZaloCRMMemberGroups(database *gorm.DB, tenantID string, ids []strin
 		Where("crm_group.zalo_group_id <> '' AND channel.channel_type = ? AND channel.is_active = ?", "personal_zalo_import", true)
 }
 
-func loadPersonalZaloCRMMemberSnapshots(ctx context.Context, baseURL, tenantID string, groups []personalZaloCRMMemberGroup, details bool) map[string]personalZaloGatewayMemberSnapshot {
+func loadPersonalZaloCRMMemberSnapshots(ctx context.Context, baseURL, tenantID string, groups []personalZaloCRMMemberGroup, mode string) map[string]personalZaloGatewayMemberSnapshot {
 	result := make(map[string]personalZaloGatewayMemberSnapshot, len(groups))
 	byChannel := make(map[string][]personalZaloCRMMemberGroup)
 	for _, group := range groups {
@@ -177,8 +177,8 @@ func loadPersonalZaloCRMMemberSnapshots(ctx context.Context, baseURL, tenantID s
 				requested[group.ZaloGroupID] = append(requested[group.ZaloGroupID], group.ID)
 			}
 			params := url.Values{"ids": {strings.Join(ids, ",")}}
-			if details {
-				params.Set("details", "1")
+			if mode != "" {
+				params.Set(mode, "1")
 			}
 			path := "/api/v1/accounts/" + url.PathEscape(account.ID) + "/group-memberships?" + params.Encode()
 			var response struct {

@@ -228,7 +228,7 @@ export class ZaloAccountPool {
     return snapshot;
   }
 
-  async getGroupMemberships(accountId: string, groupIDs: string[], details: boolean): Promise<GroupMembershipSnapshot> {
+  async getGroupMemberships(accountId: string, groupIDs: string[], details: boolean, members = false): Promise<GroupMembershipSnapshot> {
     const account = await this.store.getAccount(accountId);
     if (!account) throw new Error('account_not_found');
     const ownId = account.zaloUid || '';
@@ -248,14 +248,14 @@ export class ZaloAccountPool {
       if (stale.groups.length) return staleGroupMemberships(stale);
       throw new Error('account_not_connected');
     }
-    if (!details && cached.length === groupIDs.length && cached.every((entry) => now - entry.capturedAt <= groupMembershipCacheMs)) {
+    if (!details && !members && cached.length === groupIDs.length && cached.every((entry) => now - entry.capturedAt <= groupMembershipCacheMs)) {
       return { account_external_id: ownId, groups: cached.map((entry) => entry.group) };
     }
-    const readKey = `${binding}:${instance.generation}:${details}:${[...groupIDs].sort().join(',')}`;
+    const readKey = `${binding}:${instance.generation}:${details}:${members}:${[...groupIDs].sort().join(',')}`;
     const inFlight = this.groupMembershipReads.get(readKey);
     if (inFlight) return inFlight;
 
-    const read = readGroupMemberships(instance.api, ownId, groupIDs, details)
+    const read = readGroupMemberships(instance.api, ownId, groupIDs, details, members)
       .catch((error: unknown) => {
         if (stale.groups.length) return staleGroupMemberships(stale);
         throw error;

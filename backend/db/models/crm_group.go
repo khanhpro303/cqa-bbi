@@ -7,17 +7,23 @@ import (
 )
 
 type CRMGroup struct {
-	ID            string    `gorm:"type:char(36);primaryKey" json:"id"`
-	TenantID      string    `gorm:"type:char(36);not null;index" json:"tenant_id"`
-	Name          string    `gorm:"type:varchar(255);not null" json:"name"`
-	Description   string    `gorm:"type:text" json:"description"`
-	ZaloGroupID   string    `gorm:"type:varchar(255)" json:"zalo_group_id,omitempty"`
-	ZaloGroupLink string    `gorm:"type:text" json:"zalo_group_link,omitempty"`
-	ZaloAssetID   string    `gorm:"type:varchar(255)" json:"zalo_asset_id,omitempty"`
-	ChannelID     string    `gorm:"type:char(36);index" json:"channel_id,omitempty"`
-	CustomerCode  string    `gorm:"type:varchar(50);index" json:"customer_code,omitempty"`
-	CreatedAt     time.Time `gorm:"not null" json:"created_at"`
-	UpdatedAt     time.Time `gorm:"not null" json:"updated_at"`
+	ID            string `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID      string `gorm:"type:char(36);not null;index" json:"tenant_id"`
+	Name          string `gorm:"type:varchar(255);not null" json:"name"`
+	Description   string `gorm:"type:text" json:"description"`
+	ZaloGroupID   string `gorm:"type:varchar(255)" json:"zalo_group_id,omitempty"`
+	ZaloGroupLink string `gorm:"type:text" json:"zalo_group_link,omitempty"`
+	ZaloAssetID   string `gorm:"type:varchar(255)" json:"zalo_asset_id,omitempty"`
+	ChannelID     string `gorm:"type:char(36);index" json:"channel_id,omitempty"`
+	CustomerCode  string `gorm:"type:varchar(50);index" json:"customer_code,omitempty"`
+	// NeedsManagementExplicit is the operator-controlled source of truth for
+	// group-level management. NeedsManagement is the effective value returned
+	// by list APIs after also considering manually managed customers.
+	NeedsManagementExplicit bool       `gorm:"column:needs_management;not null;default:false" json:"needs_management_explicit"`
+	NeedsManagement         bool       `gorm:"-" json:"needs_management"`
+	ManagementRosterAt      *time.Time `gorm:"type:datetime(3)" json:"-"`
+	CreatedAt               time.Time  `gorm:"not null" json:"created_at"`
+	UpdatedAt               time.Time  `gorm:"not null" json:"updated_at"`
 
 	// ArchivedAt is GORM's soft-delete column: archiving a group sets it, and
 	// every normal GORM query then skips the group, so the bot, campaigns,

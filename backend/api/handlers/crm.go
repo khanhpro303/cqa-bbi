@@ -71,6 +71,16 @@ func ListCRMGroups(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_groups"})
 		return
 	}
+	if len(groups) > 0 {
+		managed, err := db.ManagedCustomerGroupIDs(db.DB.WithContext(c.Request.Context()), tenantID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_groups"})
+			return
+		}
+		for i := range groups {
+			groups[i].NeedsManagement = groups[i].NeedsManagementExplicit || managed[groups[i].ID]
+		}
+	}
 	// Enrich with the full mã KH set so the UI can show every shop a group serves
 	// and intersect against customers when assigning members.
 	for i := range groups {
@@ -601,6 +611,20 @@ func ListZaloCustomers(c *gin.Context) {
 		return
 	}
 
+	if len(customers) > 0 {
+		ids := make([]string, 0, len(customers))
+		for _, customer := range customers {
+			ids = append(ids, customer.ID)
+		}
+		inherited, err := db.ManagedViaGroupCustomerIDs(db.DB.WithContext(c.Request.Context()), tenantID, ids)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_customers"})
+			return
+		}
+		for i := range customers {
+			customers[i].ManagedViaGroup = inherited[customers[i].ID]
+		}
+	}
 	// Enrich with the full mã KH set (owners of multiple shops) so the UI shows
 	// every shop and can intersect against a group's codes when assigning members.
 	for i := range customers {
