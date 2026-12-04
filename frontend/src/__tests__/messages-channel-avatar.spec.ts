@@ -23,7 +23,7 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ replace: mocks.replace }),
 }))
 vi.mock('vue-i18n', () => ({
-  useI18n: () => ({ t: (key: string) => key }),
+  useI18n: () => ({ t: (key: string) => key, locale: ref('vi') }),
 }))
 vi.mock('vuetify', () => ({
   useDisplay: () => ({ mdAndUp: ref(true) }),
@@ -262,6 +262,7 @@ describe('Messages channel placeholders and avatars', () => {
     // Selecting Zalo OA conversation shows Zalo logo in detail header
     await items[0]!.trigger('click')
     await flushPromises()
+    expect(wrapper.get('.messages-detail-card').attributes('data-platform')).toBe('zalo')
     const headerTitle = wrapper.find('.v-card-title-stub')
     expect(headerTitle.getComponent(VImgStub).props('src')).toBe('/assets/brand/zalo-logo.svg')
 
@@ -269,10 +270,12 @@ describe('Messages channel placeholders and avatars', () => {
     await items[1]!.trigger('click')
     await flushPromises()
     await nextTick()
+    expect(wrapper.get('.messages-detail-card').attributes('data-platform')).toBe('zalo')
     expect(wrapper.find('.v-card-title-stub').getComponent(VImgStub).props('src')).toBe('https://s120-ava-talk.zadn.vn/personal.jpg')
 
     await items[2]!.trigger('click')
     await flushPromises()
+    expect(wrapper.get('.messages-detail-card').attributes('data-platform')).toBe('messenger')
     expect(wrapper.find('.v-card-title-stub').getComponent(VImgStub).props('src')).toBe(facebookAvatarUrl)
 
     fbImg.vm.$emit('error')
@@ -281,6 +284,93 @@ describe('Messages channel placeholders and avatars', () => {
     expect(facebookAvatar.getComponent(VIconStub).text().trim()).toBe('mdi-facebook-messenger')
 
     wrapper.unmount()
+  })
+
+  it('groups consecutive messages by sender and separates days in the thread', async () => {
+    const sentAt = '2026-11-27T08:00:00Z'
+    const messages: Message[] = [
+      { id: '1', sender_type: 'customer', sender_name: 'Khách hàng', content: 'Xin chào', content_type: 'text', attachments: '[]', sent_at: sentAt },
+      { id: '2', sender_type: 'customer', sender_name: 'Khách hàng', content: 'Còn hàng không?', content_type: 'text', attachments: '[]', sent_at: '2026-11-27T08:01:00Z' },
+      { id: '3', sender_type: 'agent', sender_name: 'BBI', content: 'Còn hàng ạ', content_type: 'text', attachments: '[]', sent_at: '2026-11-27T08:02:00Z' },
+      { id: '4', sender_type: 'agent', sender_name: 'BBI', content: 'Bạn cần thêm thông tin không?', content_type: 'text', attachments: '[]', sent_at: '2026-11-28T08:00:00Z' },
+    ]
+    const wrapper = mountMessages([], [{
+      id: 'conv-1',
+      channel_id: 'ch-fb',
+      channel_name: 'BBI',
+      channel_type: 'facebook',
+      customer_name: 'Khách hàng',
+      last_message_at: messages[3]!.sent_at,
+      message_count: messages.length,
+      created_at: sentAt,
+    }], messages)
+
+    await flushPromises()
+    await wrapper.get('.v-list-item-stub').trigger('click')
+    await flushPromises()
+
+    const thread = wrapper.get('[role="region"][aria-label="nav_messages"]')
+    expect(thread.attributes('tabindex')).toBe('0')
+    expect(thread.findAll('.messages-thread-date')).toHaveLength(2)
+    expect(thread.findAll('.message-sender').map(sender => sender.text())).toEqual(['Khách hàng', 'BBI', 'BBI'])
+    expect(thread.findAll('.message-row--outgoing')).toHaveLength(2)
+    expect(thread.findAll('time').map(time => time.attributes('datetime'))).toEqual(messages.map(message => message.sent_at))
+    wrapper.unmount()
+  })
+
+  it('keeps the latest message visible on resize until the viewer scrolls up', async () => {
+    let onResize: () => void = () => {}
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { onResize = callback }
+      observe() {}
+      disconnect() {}
+    })
+    const sentAt = '2026-11-27T08:00:00Z'
+    const wrapper = mountMessages([], [{
+      id: 'conv-1',
+      channel_id: 'ch-fb',
+      channel_name: 'BBI',
+      channel_type: 'facebook',
+      customer_name: 'Khách hàng',
+      last_message_at: sentAt,
+      message_count: 1,
+      created_at: sentAt,
+    }], [{ id: '1', sender_type: 'customer', sender_name: 'Khách hàng', content: 'Xin chào', content_type: 'text', attachments: '[]', sent_at: sentAt }])
+
+    try {
+      await flushPromises()
+      await wrapper.get('.v-list-item-stub').trigger('click')
+      await flushPromises()
+
+      const thread = wrapper.get<HTMLElement>('.messages-thread')
+      let viewportHeight = 100
+      let scrollTop = 0
+      Object.defineProperties(thread.element, {
+        clientHeight: { get: () => viewportHeight },
+        scrollHeight: { value: 500 },
+        scrollTop: {
+          get: () => scrollTop,
+          set: (value: number) => { scrollTop = Math.min(value, 500 - viewportHeight) },
+        },
+      })
+      onResize()
+      expect(scrollTop).toBe(400)
+
+      viewportHeight = 60
+      thread.element.scrollTop = 415
+      await thread.trigger('scroll')
+      onResize()
+      expect(scrollTop).toBe(440)
+
+      thread.element.scrollTop = 80
+      await thread.trigger('scroll')
+      viewportHeight = 100
+      onResize()
+      expect(scrollTop).toBe(80)
+    } finally {
+      wrapper.unmount()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('renders the saved photo and downloads a stored file by its original name', async () => {

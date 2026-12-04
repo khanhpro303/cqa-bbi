@@ -195,49 +195,52 @@
       </v-col>
 
       <!-- Message Detail -->
-      <v-col v-if="selectedConvId" cols="12" md="7" lg="8" class="d-flex flex-column">
-        <v-card variant="outlined" class="d-flex flex-column messages-detail-card flex-grow-1">
+      <v-col v-if="selectedConvId" cols="12" md="7" lg="8" class="messages-detail-column">
+        <v-card variant="outlined" class="messages-detail-card" :data-platform="chatPlatform">
           <!-- Header -->
-          <v-card-title class="d-flex align-center pa-3 pa-sm-4" style="min-width: 0;">
-            <v-btn icon="mdi-arrow-left" variant="text" size="small" class="d-md-none mr-2 flex-shrink-0" :title="$t('back')" @click="closeConversation" />
+          <v-card-title class="messages-detail-header">
+            <v-btn icon="mdi-arrow-left" variant="text" size="small" class="d-md-none flex-shrink-0" :aria-label="t('back')" :title="t('back')" @click="closeConversation" />
             <ChannelAvatar
               :channel-type="selectedConvChannelType"
               :channel-id="selectedConvChannelId"
               :avatar-url="selectedConvAvatarUrl"
               :name="selectedConvChannelName || conversationStore.currentConversation?.customer_name"
-              size="36"
+              size="40"
               variant="badge"
-              class="mr-3 flex-shrink-0"
+              class="flex-shrink-0"
             />
-            <div class="flex-grow-1 text-truncate" style="min-width: 0;">
-              <div class="text-subtitle-1 font-weight-medium text-truncate">
+            <div class="messages-detail-identity">
+              <div class="messages-detail-name text-truncate">
                 {{ conversationStore.currentConversation?.customer_name || $t('msg_unknown_customer') }}
               </div>
-              <div class="text-caption text-grey text-truncate">
-                <v-chip size="x-small" :color="channelTypeColor(selectedConvChannelType)" variant="tonal" class="mr-1">
-                  {{ channelTypeLabel(selectedConvChannelType, $t) }}
-                </v-chip>
-                <span v-if="selectedConvChannelName" class="mr-1">{{ selectedConvChannelName }} ·</span>
-                {{ conversationStore.currentConversation?.message_count }} {{ $t('msg_messages_count') }}
+              <div class="messages-detail-meta">
+                <span v-if="selectedConvChannelType" class="messages-detail-platform">
+                  {{ chatPlatform === 'messenger' ? 'Messenger' : channelTypeLabel(selectedConvChannelType, t) }}
+                </span>
+                <span v-if="selectedConvChannelName" class="text-truncate" :title="selectedConvChannelName">{{ selectedConvChannelName }}</span>
+                <span v-if="conversationStore.currentConversation" class="messages-detail-count d-none d-sm-inline">
+                  {{ conversationStore.currentConversation.message_count }} {{ t('msg_messages_count') }}
+                </span>
               </div>
             </div>
-            <v-btn icon="mdi-share-variant" variant="text" size="small" color="primary" class="flex-shrink-0" @click="shareConversation" />
-            <v-btn icon="mdi-download" variant="text" size="small" color="primary" class="flex-shrink-0" @click="downloadConversation" />
-            <v-btn icon="mdi-close" variant="text" size="small" class="d-none d-md-inline-flex flex-shrink-0" :title="$t('back')" @click="closeConversation" />
+            <div class="messages-detail-actions">
+              <v-btn icon="mdi-share-variant" variant="text" size="small" :aria-label="t('msg_share_conversation')" :title="t('msg_share_conversation')" @click="shareConversation" />
+              <v-btn icon="mdi-download" variant="text" size="small" :aria-label="t('msg_download_conversation')" :title="t('msg_download_conversation')" @click="downloadConversation" />
+              <v-btn icon="mdi-close" variant="text" size="small" class="d-none d-md-inline-flex" :aria-label="t('msg_close_conversation')" :title="t('msg_close_conversation')" @click="closeConversation" />
+            </div>
           </v-card-title>
 
           <v-divider />
 
-          <MessengerJourneyPanel
-            :tenant-id="tenantId"
-            :conversation-id="selectedConvId"
-          />
+          <div class="messages-detail-journey">
+            <MessengerJourneyPanel :tenant-id="tenantId" :conversation-id="selectedConvId" />
+          </div>
 
           <!-- Tabs: Messages | QC | Classification -->
-          <v-tabs v-model="detailTab" density="compact" class="px-2" style="flex-shrink: 0;">
+          <v-tabs v-model="detailTab" density="compact" class="messages-detail-tabs">
             <v-tab value="messages">
               <v-icon start size="small">mdi-chat</v-icon>
-              Tin nhắn
+              {{ t('nav_messages') }}
             </v-tab>
             <v-tab value="qc">
               <v-icon start size="small">mdi-clipboard-check</v-icon>
@@ -246,7 +249,7 @@
             </v-tab>
             <v-tab value="classification">
               <v-icon start size="small">mdi-tag-multiple</v-icon>
-              Phân loại
+              {{ t('msg_classification') }}
               <v-chip v-if="classGroups.length" size="x-small" color="primary" variant="flat" class="ml-1">{{ classGroups.length }}</v-chip>
             </v-tab>
           </v-tabs>
@@ -254,138 +257,148 @@
           <v-divider />
 
           <!-- Messages tab -->
-          <div v-show="detailTab === 'messages'" ref="messagesContainer" class="flex-grow-1 overflow-y-auto pa-4 messages-tab-content" style="background: rgba(0,0,0,0.02)">
-            <div v-if="loadingMessages" class="text-center py-8">
-              <v-progress-circular indeterminate />
+          <div
+            v-show="detailTab === 'messages'"
+            ref="messagesContainer"
+            class="messages-tab-content messages-thread"
+            role="region"
+            :aria-label="t('nav_messages')"
+            :aria-busy="loadingMessages"
+            tabindex="0"
+          >
+            <div v-if="loadingMessages" class="messages-thread-state" role="status">
+              <v-progress-circular indeterminate size="24" width="2" aria-hidden="true" />
+              <span>{{ t('loading') }}</span>
             </div>
-            <template v-else>
-              <div
-                v-for="msg in conversationStore.messages"
-                :key="msg.id"
-                class="d-flex mb-2"
-                :class="msg.sender_type === 'agent' ? 'justify-end' : 'justify-start'"
-              >
-                <div v-if="archivedMediaCaptions[msg.id] === undefined && reminderMessageMap[msg.id]" class="pa-3 rounded-lg reminder-message-card message-bubble-box">
-                  <div class="reminder-message-chip">
-                    <v-icon size="13" color="deep-orange-darken-2">mdi-calendar-clock</v-icon>
-                    <span>Nhắc hẹn</span>
-                  </div>
-                  <img
-                    v-if="reminderMessageMap[msg.id].imageUrl"
-                    :src="reminderMessageMap[msg.id].imageUrl"
-                    alt="Reminder"
-                    class="reminder-message-image"
-                  />
-                  <div v-if="reminderMessageMap[msg.id].description" class="reminder-message-description">
-                    {{ reminderMessageMap[msg.id].description }}
-                  </div>
-                  <div v-else-if="reminderMessageMap[msg.id].title" class="reminder-message-title">
-                    {{ reminderMessageMap[msg.id].title }}
-                  </div>
-                  <div class="mt-1 text-grey" style="opacity: 0.7; font-size: 10px">
-                    {{ formatMessageTime(msg.sent_at) }}
-                  </div>
-                </div>
-                <div v-else-if="archivedMediaCaptions[msg.id] === undefined && thirdPartyLinkMessageMap[msg.id]" class="pa-3 rounded-lg third-party-link-message-card message-bubble-box">
-                  <div class="third-party-link-chip">
-                    <v-icon size="13" color="indigo-darken-2">mdi-link-variant</v-icon>
-                    <span>Link ngoài</span>
-                  </div>
-                  <div v-if="thirdPartyLinkMessageMap[msg.id].title" class="third-party-link-message-title">
-                    {{ thirdPartyLinkMessageMap[msg.id].title }}
-                  </div>
-                  <div v-if="thirdPartyLinkMessageMap[msg.id].description" class="third-party-link-message-description">
-                    {{ thirdPartyLinkMessageMap[msg.id].description }}
-                  </div>
-                  <img
-                    v-if="thirdPartyLinkMessageMap[msg.id].imageUrl"
-                    :src="thirdPartyLinkMessageMap[msg.id].imageUrl"
-                    alt="Link preview"
-                    class="third-party-link-message-image"
-                  />
-                  <div v-if="thirdPartyLinkMessageMap[msg.id].source" class="third-party-link-message-source">
-                    Nguồn: {{ thirdPartyLinkMessageMap[msg.id].source }}
-                  </div>
-                  <a
-                    :href="thirdPartyLinkMessageMap[msg.id].href"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="third-party-link-message-link"
-                  >
-                    {{ thirdPartyLinkMessageMap[msg.id].href }}
-                  </a>
-                  <div class="mt-1 text-grey" style="opacity: 0.7; font-size: 10px">
-                    {{ formatMessageTime(msg.sent_at) }}
-                  </div>
-                </div>
-                <div v-else-if="archivedMediaCaptions[msg.id] === undefined && imageMessageMap[msg.id]" class="pa-3 rounded-lg image-json-message-card message-bubble-box">
-                  <div v-if="imageMessageMap[msg.id].title" class="image-json-message-title">
-                    {{ imageMessageMap[msg.id].title }}
-                  </div>
-                  <a
-                    :href="imageMessageMap[msg.id].imageUrl"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="image-json-message-link"
-                  >
-                    {{ imageMessageMap[msg.id].imageUrl }}
-                  </a>
-                  <img
-                    :src="imageMessageMap[msg.id].imageUrl"
-                    alt="Attachment"
-                    class="image-json-message-image"
-                    @click="lightboxSrc = imageMessageMap[msg.id].imageUrl"
-                  />
-                  <div class="mt-1 text-grey" style="opacity: 0.7; font-size: 10px">
-                    {{ formatMessageTime(msg.sent_at) }}
-                  </div>
-                </div>
+            <div v-else-if="!messageRows.length" class="messages-thread-state" role="status">
+              <v-icon size="28" aria-hidden="true">mdi-message-text-outline</v-icon>
+              <span>{{ t('msg_empty_conversation') }}</span>
+            </div>
+            <div v-else ref="messagesList">
+              <template v-for="{ msg, dayLabel, groupStart, groupEnd, outgoing, system, clock } in messageRows" :key="msg.id">
+                <div v-if="dayLabel" class="messages-thread-date"><span>{{ dayLabel }}</span></div>
                 <div
-                  v-else
-                  class="pa-2 rounded-lg message-bubble-box"
-                  :class="msg.sender_type === 'agent' ? 'bg-primary text-white' : 'bg-surface'"
-                  :style="msg.sender_type !== 'agent' ? 'border: 1px solid rgba(0,0,0,0.12)' : ''"
+                  class="message-row"
+                  :class="{
+                    'message-row--outgoing': outgoing,
+                    'message-row--system': system,
+                    'message-row--start': groupStart,
+                    'message-row--end': groupEnd,
+                  }"
                 >
-                  <div class="text-caption font-weight-medium" :class="msg.sender_type === 'agent' ? 'text-white' : 'text-primary'" style="font-size: 11px">
-                    {{ msg.sender_name }}
+                  <div v-if="!outgoing && !system" class="message-avatar" aria-hidden="true">
+                    <span v-if="groupEnd">{{ initialsOf(msg.sender_name) }}</span>
                   </div>
-                  <div v-if="displayMessageContentMap[msg.id]" class="text-body-2" style="white-space: pre-wrap; font-size: 13px; line-height: 1.4">{{ displayMessageContentMap[msg.id] }}</div>
-                  <div v-if="msg.content_type === 'sticker'" class="text-caption font-italic">[Sticker]</div>
-                  <div v-if="hasAttachments(msg)" class="mt-1">
-                    <template v-for="(att, i) in parseAttachments(msg)" :key="i">
-                      <div v-if="isImageAttachment(att)" class="mb-1">
-                        <img
-                          v-if="authImageCache[getAttachmentUrl(att)] && authImageCache[getAttachmentUrl(att)] !== 'loading'"
-                          :src="authImageCache[getAttachmentUrl(att)]"
-                          style="max-width: 200px; max-height: 200px; border-radius: 8px; cursor: pointer;"
-                          @click="lightboxSrc = authImageCache[getAttachmentUrl(att)]"
-                          @error="onImageError($event, att)"
-                        />
-                        <v-progress-circular v-else-if="authImageCache[getAttachmentUrl(att)] === 'loading'" indeterminate size="24" width="2" class="ma-2" />
-                        <v-chip v-else-if="!getAttachmentUrl(att)" size="x-small" variant="tonal" color="grey">
-                          <v-icon start size="12">mdi-image</v-icon>
-                          {{ att.name || '[Ảnh]' }}
-                        </v-chip>
+                  <div class="message-stack">
+                    <div v-if="groupStart && msg.sender_name" class="message-sender">{{ msg.sender_name }}</div>
+                    <div v-if="archivedMediaCaptions[msg.id] === undefined && reminderMessageMap[msg.id]" class="pa-3 rounded-lg reminder-message-card message-bubble-box">
+                      <div class="reminder-message-chip">
+                        <v-icon size="13" color="deep-orange-darken-2">mdi-calendar-clock</v-icon>
+                        <span>Nhắc hẹn</span>
                       </div>
-                      <ChatAttachmentLink
-                        v-else
-                        :file-name="att.name || att.type || 'File'"
-                        :local-path="att.local_path"
-                        :external-url="att.url"
+                      <img
+                        v-if="reminderMessageMap[msg.id].imageUrl"
+                        :src="reminderMessageMap[msg.id].imageUrl"
+                        alt="Reminder"
+                        class="reminder-message-image"
                       />
-                    </template>
-                  </div>
-                  <div v-if="!msg.content && msg.content_type === 'attachment' && !hasAttachments(msg)" class="text-caption font-italic">[File đính kèm]</div>
-                  <div class="mt-1" :class="msg.sender_type === 'agent' ? 'text-white-darken-2' : 'text-grey'" style="opacity: 0.6; font-size: 10px">
-                    {{ formatMessageTime(msg.sent_at) }}
+                      <div v-if="reminderMessageMap[msg.id].description" class="reminder-message-description">
+                        {{ reminderMessageMap[msg.id].description }}
+                      </div>
+                      <div v-else-if="reminderMessageMap[msg.id].title" class="reminder-message-title">
+                        {{ reminderMessageMap[msg.id].title }}
+                      </div>
+                    </div>
+                    <div v-else-if="archivedMediaCaptions[msg.id] === undefined && thirdPartyLinkMessageMap[msg.id]" class="pa-3 rounded-lg third-party-link-message-card message-bubble-box">
+                      <div class="third-party-link-chip">
+                        <v-icon size="13" color="indigo-darken-2">mdi-link-variant</v-icon>
+                        <span>Link ngoài</span>
+                      </div>
+                      <div v-if="thirdPartyLinkMessageMap[msg.id].title" class="third-party-link-message-title">
+                        {{ thirdPartyLinkMessageMap[msg.id].title }}
+                      </div>
+                      <div v-if="thirdPartyLinkMessageMap[msg.id].description" class="third-party-link-message-description">
+                        {{ thirdPartyLinkMessageMap[msg.id].description }}
+                      </div>
+                      <img
+                        v-if="thirdPartyLinkMessageMap[msg.id].imageUrl"
+                        :src="thirdPartyLinkMessageMap[msg.id].imageUrl"
+                        alt="Link preview"
+                        class="third-party-link-message-image"
+                      />
+                      <div v-if="thirdPartyLinkMessageMap[msg.id].source" class="third-party-link-message-source">
+                        Nguồn: {{ thirdPartyLinkMessageMap[msg.id].source }}
+                      </div>
+                      <a
+                        :href="thirdPartyLinkMessageMap[msg.id].href"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="third-party-link-message-link"
+                      >
+                        {{ thirdPartyLinkMessageMap[msg.id].href }}
+                      </a>
+                    </div>
+                    <div v-else-if="archivedMediaCaptions[msg.id] === undefined && imageMessageMap[msg.id]" class="pa-3 rounded-lg image-json-message-card message-bubble-box">
+                      <div v-if="imageMessageMap[msg.id].title" class="image-json-message-title">
+                        {{ imageMessageMap[msg.id].title }}
+                      </div>
+                      <a
+                        :href="imageMessageMap[msg.id].imageUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="image-json-message-link"
+                      >
+                        {{ imageMessageMap[msg.id].imageUrl }}
+                      </a>
+                      <button
+                        type="button"
+                        class="message-image-button"
+                        :aria-label="t('cc_view_image')"
+                        @click="openMessageImage(imageMessageMap[msg.id].imageUrl, $event)"
+                      >
+                        <img :src="imageMessageMap[msg.id].imageUrl" alt="" class="image-json-message-image" />
+                      </button>
+                    </div>
+                    <div v-else class="message-bubble-box message-bubble">
+                      <div v-if="displayMessageContentMap[msg.id]" class="message-text">{{ displayMessageContentMap[msg.id] }}</div>
+                      <div v-if="msg.content_type === 'sticker'" class="text-caption font-italic">[Sticker]</div>
+                      <div v-if="hasAttachments(msg)" class="mt-1">
+                        <template v-for="(att, i) in parseAttachments(msg)" :key="i">
+                          <div v-if="isImageAttachment(att)" class="mb-1">
+                            <button
+                              v-if="authImageCache[getAttachmentUrl(att)] && authImageCache[getAttachmentUrl(att)] !== 'loading' && !failedImageSources.has(authImageCache[getAttachmentUrl(att)])"
+                              type="button"
+                              class="message-image-button"
+                              :aria-label="att.name || t('cc_view_image')"
+                              @click="openMessageImage(authImageCache[getAttachmentUrl(att)], $event)"
+                            >
+                              <img :src="authImageCache[getAttachmentUrl(att)]" alt="" class="message-attachment-image" @error="failedImageSources.add(authImageCache[getAttachmentUrl(att)])" />
+                            </button>
+                            <v-progress-circular v-else-if="authImageCache[getAttachmentUrl(att)] === 'loading'" indeterminate size="24" width="2" class="ma-2" />
+                            <v-chip v-else size="x-small" variant="tonal">
+                              <v-icon start size="12">mdi-image</v-icon>
+                              {{ att.name || '[Ảnh]' }}
+                            </v-chip>
+                          </div>
+                          <ChatAttachmentLink
+                            v-else
+                            :file-name="att.name || att.type || 'File'"
+                            :local-path="att.local_path"
+                            :external-url="att.url"
+                          />
+                        </template>
+                      </div>
+                      <div v-if="!msg.content && msg.content_type === 'attachment' && !hasAttachments(msg)" class="text-caption font-italic">[File đính kèm]</div>
+                    </div>
+                    <time v-if="clock" class="message-time" :datetime="msg.sent_at" :title="formatMessageTime(msg.sent_at)">{{ clock }}</time>
                   </div>
                 </div>
-              </div>
-            </template>
+              </template>
+            </div>
           </div>
 
           <!-- QC Evaluation tab -->
-          <div v-show="detailTab === 'qc'" class="flex-grow-1 overflow-y-auto pa-4 messages-tab-content">
+          <div v-show="detailTab === 'qc'" class="messages-tab-content pa-4" role="region" :aria-label="t('evaluate')" tabindex="0">
             <div v-if="loadingEvaluation" class="text-center py-8">
               <v-progress-circular indeterminate />
             </div>
@@ -527,7 +540,7 @@
           </div>
 
           <!-- Classification tab -->
-          <div v-show="detailTab === 'classification'" class="flex-grow-1 overflow-y-auto pa-4 messages-tab-content">
+          <div v-show="detailTab === 'classification'" class="messages-tab-content pa-4" role="region" :aria-label="t('msg_classification')" tabindex="0">
             <div v-if="loadingEvaluation" class="text-center py-8">
               <v-progress-circular indeterminate />
             </div>
@@ -561,16 +574,23 @@
     </v-row>
     <v-snackbar v-model="snackbar" color="success" timeout="2000">{{ snackText }}</v-snackbar>
 
-    <!-- Lightbox overlay -->
-    <div v-if="lightboxSrc" class="lightbox-overlay" @click="lightboxSrc = ''">
-      <img :src="lightboxSrc" class="lightbox-img" @click.stop />
-      <v-btn icon="mdi-close" variant="flat" color="white" size="small" class="lightbox-close" @click="lightboxSrc = ''" />
-    </div>
+    <v-dialog
+      :model-value="Boolean(lightboxSrc)"
+      :aria-label="t('cc_view_image')"
+      max-width="min(92vw, 1100px)"
+      @update:model-value="!$event && (lightboxSrc = '')"
+      @after-leave="restoreLightboxFocus"
+    >
+      <div class="messages-lightbox">
+        <v-btn icon="mdi-close" variant="flat" size="small" :aria-label="t('msg_close_image')" :title="t('msg_close_image')" @click="lightboxSrc = ''" />
+        <img v-if="lightboxSrc" :src="lightboxSrc" :alt="t('cm_attachment')" />
+      </div>
+    </v-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useDisplay } from 'vuetify'
@@ -589,7 +609,8 @@ import {
 } from '../utils/message-render'
 import api from '../api'
 import ChatAttachmentLink from '../components/ChatAttachmentLink.vue'
-import { channelTypeColor, channelTypeLabel } from '../utils/channel'
+import { channelTypeColor, channelTypeLabel, isZaloOaChannel } from '../utils/channel'
+import { initialsOf } from '../utils/evidence-transcript'
 import { buildQcTimeline, type QcSnapshot } from '../utils/qc-evaluation'
 import MessengerJourneyPanel from '../components/MessengerJourneyPanel.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
@@ -604,7 +625,7 @@ const { mdAndUp } = useDisplay()
 const conversationStore = useConversationStore()
 const channelStore = useChannelStore()
 const authStore = useAuthStore()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const tenantId = computed(() => route.params.tenantId as string)
 const refreshChannelAvatars = computed(() =>
@@ -621,6 +642,39 @@ const selectedConvChannelType = ref('')
 const selectedConvChannelName = ref('')
 const currentPage = ref(1)
 const detailTab = ref('messages')
+const chatPlatform = computed(() => {
+  const channelType = selectedConvChannelType.value
+  if (channelType === 'facebook') return 'messenger'
+  if (isZaloOaChannel(channelType) || channelType === 'personal_zalo_import') return 'zalo'
+  return 'default'
+})
+
+const messageRows = computed(() => {
+  const dayFormat = new Intl.DateTimeFormat(locale.value, { dateStyle: 'long' })
+  const clockFormat = new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+  const messages = conversationStore.messages
+  let previousDate: Date | undefined
+  const rows = messages.map((msg, index) => {
+    const date = new Date(msg.sent_at)
+    const validTime = Number.isFinite(date.getTime())
+    const newDay = validTime && date.toDateString() !== previousDate?.toDateString()
+    const previous = messages[index - 1]
+    const system = msg.sender_type === 'system'
+    const grouped = previous && !system && !newDay &&
+      msg.sender_type === previous.sender_type && msg.sender_name === previous.sender_name &&
+      Math.abs(date.getTime() - (previousDate?.getTime() ?? NaN)) < 10 * 60 * 1000
+    previousDate = date
+    return {
+      msg,
+      outgoing: msg.sender_type === 'agent',
+      system,
+      groupStart: !grouped,
+      dayLabel: newDay ? dayFormat.format(date) : '',
+      clock: validTime ? clockFormat.format(date) : '',
+    }
+  })
+  return rows.map((row, index) => ({ ...row, groupEnd: rows[index + 1]?.groupStart ?? true }))
+})
 
 const channelById = computed(() => {
   const map: Record<string, Channel> = {}
@@ -855,9 +909,56 @@ const evaluationFilterOptions = computed(() => [
 ])
 const snackbar = ref(false)
 const lightboxSrc = ref('')
+let lightboxTrigger: HTMLElement | null = null
+
+function openMessageImage(source: string, event: MouseEvent) {
+  lightboxTrigger = event.currentTarget as HTMLElement
+  lightboxSrc.value = source
+}
+
+function restoreLightboxFocus() {
+  lightboxTrigger?.focus({ preventScroll: true })
+  lightboxTrigger = null
+}
+
 const snackText = ref('')
 const searchQuery = ref('')
 const messagesContainer = ref<HTMLElement | null>(null)
+const messagesList = ref<HTMLElement | null>(null)
+
+watch([messagesContainer, messagesList], ([container, list], _, onCleanup) => {
+  if (!container || !list) return
+
+  let pinnedToLatest = true
+  let lastPinnedTop: number | undefined
+  let lastViewportHeight = 0
+  let lastContentHeight = 0
+  function trackScroll() {
+    if (!container?.clientHeight) return
+    const resized = container.clientHeight !== lastViewportHeight || container.scrollHeight !== lastContentHeight
+    // The browser can adjust scrollTop for its anchor before the resize observer runs.
+    if (pinnedToLatest && (resized || container.scrollTop === lastPinnedTop)) return
+    pinnedToLatest = container.scrollHeight - container.clientHeight - container.scrollTop <= 8
+  }
+  function keepLatestVisible() {
+    if (!container?.clientHeight) return
+    lastViewportHeight = container.clientHeight
+    lastContentHeight = container.scrollHeight
+    if (!pinnedToLatest) return
+    scrollToBottom()
+    lastPinnedTop = container.scrollTop
+  }
+
+  keepLatestVisible()
+  const observer = new ResizeObserver(keepLatestVisible)
+  observer.observe(container)
+  observer.observe(list)
+  container.addEventListener('scroll', trackScroll, { passive: true })
+  onCleanup(() => {
+    observer.disconnect()
+    container.removeEventListener('scroll', trackScroll)
+  })
+}, { flush: 'post' })
 
 const perPage = 9
 
@@ -912,6 +1013,7 @@ async function loadConversations() {
 
 async function selectConversation(convId: string, tab?: string) {
   selectedConvId.value = convId
+  failedImageSources.value.clear()
   showQcHistory.value = false
   expandedQc.value = {}
   detailTab.value = tab === 'evaluation' ? 'qc' : tab === 'classification' ? 'classification' : 'messages'
@@ -937,8 +1039,6 @@ async function selectConversation(convId: string, tab?: string) {
         selectedConvChannelName.value = ch.name
       }
     }
-    await nextTick()
-    scrollToBottom()
   } finally {
     loadingMessages.value = false
   }
@@ -1031,6 +1131,7 @@ function getAttachmentUrl(att: any): string {
 
 // Auth image loading: fetch with JWT header, create blob URL
 const authImageCache = ref<Record<string, string>>({})
+const failedImageSources = ref(new Set<string>())
 
 async function loadAuthImage(url: string) {
   if (!url || authImageCache.value[url]) return
@@ -1087,16 +1188,6 @@ function isImageAttachment(att: any): boolean {
   if (!att.type) return false
   const t = att.type.toLowerCase()
   return t.startsWith('image') || t === 'photo' || t === 'gif' || t === 'sticker'
-}
-
-function onImageError(event: Event, att: any) {
-  const img = event.target as HTMLImageElement
-  // Replace broken image with fallback chip
-  const fallback = document.createElement('span')
-  fallback.className = 'v-chip v-chip--size-x-small v-theme--light v-chip--density-default v-chip--variant-tonal'
-  fallback.style.cssText = 'font-size: 10px; padding: 0 8px; height: 24px; display: inline-flex; align-items: center; border-radius: 12px; background: rgba(0,0,0,0.06);'
-  fallback.textContent = att.name || '[Ảnh]'
-  img.replaceWith(fallback)
 }
 
 function parseAttachments(msg: Message) {
@@ -1156,25 +1247,301 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.messages-detail-column {
+  align-self: flex-start;
+  min-inline-size: 0;
+}
 .messages-detail-card {
-  height: 100%;
+  --thread-bg: rgb(var(--v-theme-background));
+  --thread-text: rgb(var(--v-theme-on-surface));
+  --thread-muted: rgba(var(--v-theme-on-surface), 0.72);
+  --thread-accent: var(--thread-text);
+  --thread-tint: rgba(var(--v-theme-on-surface), 0.08);
+  --bubble-in: rgb(var(--v-theme-surface));
+  --bubble-out: rgba(var(--v-theme-primary), 0.12);
+  --bubble-out-text: var(--thread-text);
+  --bubble-border: rgba(var(--v-theme-on-surface), 0.10);
+  --bubble-radius: 13px;
+  --bubble-join: 6px;
+  display: flex;
+  flex-direction: column;
+  block-size: clamp(340px, calc(100dvh - 138px), 760px);
+}
+.messages-detail-card[data-platform='messenger'] {
+  --thread-bg: rgb(var(--v-theme-surface));
+  --thread-accent: #1858b8;
+  --thread-tint: #eaf2ff;
+  --bubble-in: #eef1f5;
+  --bubble-out: #1766d2;
+  --bubble-out-text: #fff;
+  --bubble-border: transparent;
+  --bubble-radius: 20px;
+  --bubble-join: 5px;
+}
+.messages-detail-card[data-platform='zalo'] {
+  --thread-bg: #edf2f8;
+  --thread-accent: #20578e;
+  --thread-tint: #e0eafa;
+  --bubble-in: #fff;
+  --bubble-out: #deedff;
+  --bubble-border: #cedced;
+  --bubble-radius: 10px;
+  --bubble-join: 10px;
+}
+.v-theme--dark .messages-detail-card[data-platform='messenger'] {
+  --thread-accent: #a9cdff;
+  --thread-tint: #203855;
+  --bubble-in: #303740;
+}
+.v-theme--dark .messages-detail-card[data-platform='zalo'] {
+  --thread-bg: #192634;
+  --thread-accent: #b3d9ff;
+  --thread-tint: #2a4055;
+  --bubble-in: #28394a;
+  --bubble-out: #234b6e;
+  --bubble-border: #3e5369;
+}
+.messages-detail-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  min-inline-size: 0;
+  padding: 12px 16px;
+  background: linear-gradient(105deg, var(--thread-tint), transparent 62%);
+}
+.messages-detail-identity {
+  flex: 1;
+  min-inline-size: 0;
+}
+.messages-detail-name {
+  font-size: 0.975rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.messages-detail-meta,
+.messages-detail-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.messages-detail-meta {
+  margin-block-start: 3px;
+  color: var(--thread-muted);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+.messages-detail-platform {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--thread-tint);
+  color: var(--thread-accent);
+  font-weight: 650;
+}
+.messages-detail-count {
+  flex: none;
+}
+.messages-detail-count::before {
+  margin-inline-end: 6px;
+  content: '·';
+}
+.messages-detail-actions {
+  flex: none;
+  gap: 2px;
+  color: var(--thread-accent);
+}
+.messages-detail-card > .v-divider,
+.messages-detail-tabs {
+  flex: none;
+}
+.messages-detail-tabs {
+  padding-inline: 8px;
+}
+.messages-detail-tabs :deep(.v-tab--selected) {
+  color: var(--thread-accent);
+}
+.messages-detail-journey {
+  flex: 0 0 auto;
+  max-block-size: 36%;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 .messages-tab-content {
-  min-height: 0;
+  flex: 1 1 0;
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.messages-thread {
+  padding: 14px clamp(12px, 2.5vw, 28px) 20px;
+  background: var(--thread-bg);
+  color: var(--thread-text);
+  scrollbar-gutter: stable;
+}
+.messages-tab-content:focus-visible,
+.message-image-button:focus-visible {
+  outline: 2px solid var(--thread-accent);
+  outline-offset: -2px;
+}
+.messages-thread-state {
+  display: grid;
+  min-block-size: 100%;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  color: var(--thread-muted);
+  font-size: 0.875rem;
+  text-align: center;
+}
+.messages-thread-date {
+  display: flex;
+  justify-content: center;
+  margin-block: 12px 6px;
+  color: var(--thread-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.messages-thread-date:first-child {
+  margin-block-start: 0;
+}
+.messages-thread-date span {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--thread-tint);
+}
+.message-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-block-start: 3px;
+}
+.message-row--start {
+  margin-block-start: 10px;
+}
+.message-row--outgoing {
+  justify-content: flex-end;
+}
+.message-row--system {
+  justify-content: center;
+  text-align: center;
+}
+.message-avatar {
+  flex: 0 0 26px;
+  margin-block-end: 14px;
+}
+.message-avatar span {
+  display: grid;
+  block-size: 26px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--thread-tint);
+  color: var(--thread-accent);
+  font-size: 0.625rem;
+  font-weight: 700;
+}
+.message-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-inline-size: 0;
+  max-inline-size: min(82%, 38rem);
+  overflow-wrap: anywhere;
+}
+.message-row--outgoing .message-stack {
+  align-items: flex-end;
+}
+.message-row--system .message-stack {
+  align-items: center;
+}
+.message-sender,
+.message-time {
+  margin-inline: 8px;
+  color: var(--thread-muted);
+  font-size: 0.6875rem;
+  line-height: 1.4;
+}
+.message-sender {
+  font-weight: 650;
+}
+.message-time {
+  font-variant-numeric: tabular-nums;
+}
+.message-bubble-box {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.message-bubble {
+  padding: 8px 12px;
+  border: 1px solid var(--bubble-border);
+  border-radius: var(--bubble-radius);
+  background: var(--bubble-in);
+}
+.message-row--outgoing .message-bubble {
+  background: var(--bubble-out);
+  color: var(--bubble-out-text);
+}
+.message-row--system .message-bubble {
+  padding-block: 5px;
+  background: transparent;
+  color: var(--thread-muted);
+  font-style: italic;
+}
+.message-row:not(.message-row--outgoing, .message-row--system, .message-row--start) .message-bubble {
+  border-start-start-radius: var(--bubble-join);
+}
+.message-row:not(.message-row--outgoing, .message-row--system, .message-row--end) .message-bubble {
+  border-end-start-radius: var(--bubble-join);
+}
+.message-row--outgoing:not(.message-row--start) .message-bubble {
+  border-start-end-radius: var(--bubble-join);
+}
+.message-row--outgoing:not(.message-row--end) .message-bubble {
+  border-end-end-radius: var(--bubble-join);
+}
+.message-text {
+  white-space: pre-wrap;
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+.message-image-button {
+  display: block;
+  max-inline-size: 100%;
+  border-radius: 9px;
+  cursor: zoom-in;
+}
+.message-attachment-image {
+  display: block;
+  max-inline-size: min(100%, 240px);
+  max-block-size: 240px;
+  border-radius: inherit;
+  object-fit: contain;
+}
+.message-bubble :deep(.v-chip) {
+  max-inline-size: 100%;
+  height: auto;
+  min-height: 20px;
+  white-space: normal;
+}
+.message-bubble :deep(.v-chip__content) {
+  display: block;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 959px) {
   .messages-detail-card {
-    height: calc(100vh - 100px);
-    height: calc(100dvh - 100px);
+    block-size: clamp(300px, calc(100dvh - 162px), 760px);
   }
 }
-.message-bubble-box {
-  max-width: 75%;
-  word-break: break-word;
-}
 @media (max-width: 600px) {
-  .message-bubble-box {
-    max-width: 88%;
+  .messages-detail-header {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+  .message-stack {
+    max-inline-size: 86%;
   }
 }
 .qc-latest-card {
@@ -1225,30 +1592,19 @@ onMounted(async () => {
 .qc-history-card {
   background: rgba(var(--v-theme-on-surface), 0.018);
 }
-.lightbox-overlay {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 100vw;
-  height: 100vh;
-  background: rgba(0, 0, 0, 0.85);
+.messages-lightbox {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  z-index: 9999;
-  cursor: pointer;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 8px;
 }
-.lightbox-img {
-  max-width: 90vw;
-  max-height: 90vh;
+.messages-lightbox img {
+  align-self: center;
+  max-inline-size: 100%;
+  max-block-size: 80dvh;
   object-fit: contain;
   border-radius: 8px;
-  cursor: default;
-}
-.lightbox-close {
-  position: fixed;
-  top: 16px;
-  right: 16px;
 }
 .reminder-message-card {
   border: 1px solid rgba(251, 140, 0, 0.35);
@@ -1311,7 +1667,7 @@ onMounted(async () => {
   height: auto;
   border-radius: 10px;
   display: block;
-  cursor: pointer;
+  cursor: zoom-in;
 }
 .third-party-link-message-card {
   border: 1px solid rgba(63, 81, 181, 0.3);
