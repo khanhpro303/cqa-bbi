@@ -334,8 +334,7 @@
                         </span>
                         <span v-else-if="personalMemberCounts[g.id]?.status === 'unavailable'">Chưa lấy được</span>
                         <span v-else>Đang tải</span>
-                        <v-icon v-if="personalMemberCounts[g.id]?.status === 'partial'" end size="14">mdi-alert-circle-outline</v-icon>
-                        <v-icon v-else-if="personalMemberCounts[g.id]?.status === 'stale'" end size="14">mdi-clock-alert-outline</v-icon>
+                        <v-icon v-if="personalMemberCounts[g.id]?.status === 'stale'" end size="14">mdi-clock-alert-outline</v-icon>
                       </v-btn>
                     </div>
                     <div v-else-if="isPersonalZaloGroup(g)" class="d-flex flex-nowrap ga-1 align-center">
@@ -2047,7 +2046,7 @@ function personalMemberCountLoading(groupID: string) {
 
 function personalMemberCountColor(groupID: string) {
   const status = personalMemberCounts.value[groupID]?.status
-  if (status === 'partial' || status === 'stale') return 'warning'
+  if (status === 'stale') return 'warning'
   if (status === 'unavailable') return 'grey'
   return 'indigo'
 }
@@ -2057,7 +2056,6 @@ function personalMemberCountLabel(group: any) {
   if (personalMemberCountLoading(group.id) || !count) return `Đang tải tổng thành viên Zalo của ${group.name}`
   if (count.status === 'unavailable') return `Chưa lấy được thành viên Zalo của ${group.name}`
   const total = count.total === null ? 'Chưa rõ số' : `${count.total} thành viên Zalo`
-  if (count.status === 'partial') return `${total} của ${group.name}, danh sách nhận diện chưa đầy đủ`
   if (count.status === 'stale') return `${total} của ${group.name}, dữ liệu gần nhất`
   return `Xem ${total} của ${group.name}`
 }

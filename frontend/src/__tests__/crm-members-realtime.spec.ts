@@ -373,8 +373,10 @@ it('shows live personal Zalo totals and opens the read-only CRM identity breakdo
   })
 
   await vi.waitFor(() => expect(wrapper!.find('[aria-label="Xem 13 thành viên Zalo của S062 - LS22"]').exists()).toBe(true))
-  const partialButton = wrapper.get('[aria-label="17 thành viên Zalo của S079 - Tài Đạt, danh sách nhận diện chưa đầy đủ"]')
+  const partialButton = wrapper.get('[aria-label="Xem 17 thành viên Zalo của S079 - Tài Đạt"]')
   expect(partialButton.text()).toContain('17 thành viên')
+  expect(partialButton.attributes('color')).toBe('indigo')
+  expect(partialButton.text()).not.toContain('mdi-alert-circle-outline')
   expect(wrapper.get('[aria-label="8 thành viên Zalo của Nhóm dữ liệu cũ, dữ liệu gần nhất"]').text()).toContain('8 thành viên')
   expect(wrapper.get('[aria-label="Chưa lấy được thành viên Zalo của Nhóm chưa kết nối"]').text()).toContain('Chưa lấy được')
 
