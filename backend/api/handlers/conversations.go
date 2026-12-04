@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -176,27 +177,33 @@ func GetConversationMessages(c *gin.Context) {
 	db.DB.Where("conversation_id = ? AND tenant_id = ?", conversationID, tenantID).
 		Order("sent_at ASC").
 		Find(&messages)
+	senderAvatars, err := conversationMessageStaffAvatars(db.DB.WithContext(c.Request.Context()), conv, messages)
+	if err != nil {
+		log.Printf("[messages] staff avatar lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
+	}
 
 	type MsgResponse struct {
-		ID          string `json:"id"`
-		SenderType  string `json:"sender_type"`
-		SenderName  string `json:"sender_name"`
-		Content     string `json:"content"`
-		ContentType string `json:"content_type"`
-		Attachments string `json:"attachments"`
-		SentAt      string `json:"sent_at"`
+		ID              string `json:"id"`
+		SenderType      string `json:"sender_type"`
+		SenderName      string `json:"sender_name"`
+		SenderAvatarURL string `json:"sender_avatar_url,omitempty"`
+		Content         string `json:"content"`
+		ContentType     string `json:"content_type"`
+		Attachments     string `json:"attachments"`
+		SentAt          string `json:"sent_at"`
 	}
 
 	results := make([]MsgResponse, len(messages))
 	for i, msg := range messages {
 		results[i] = MsgResponse{
-			ID:          msg.ID,
-			SenderType:  msg.SenderType,
-			SenderName:  msg.SenderName,
-			Content:     msg.Content,
-			ContentType: msg.ContentType,
-			Attachments: msg.Attachments,
-			SentAt:      pkg.ToVN(msg.SentAt).Format("2006-01-02T15:04:05+07:00"),
+			ID:              msg.ID,
+			SenderType:      msg.SenderType,
+			SenderName:      msg.SenderName,
+			SenderAvatarURL: senderAvatars[msg.ID],
+			Content:         msg.Content,
+			ContentType:     msg.ContentType,
+			Attachments:     msg.Attachments,
+			SentAt:          pkg.ToVN(msg.SentAt).Format("2006-01-02T15:04:05+07:00"),
 		}
 	}
 
@@ -214,6 +221,104 @@ func GetConversationMessages(c *gin.Context) {
 		},
 		"messages": results,
 	})
+}
+
+func conversationMessageStaffAvatars(database *gorm.DB, conversation models.Conversation, messages []models.Message) (map[string]string, error) {
+	if len(messages) == 0 {
+		return nil, nil
+	}
+	var channel models.Channel
+	if err := database.Select("id", "tenant_id", "channel_type", "external_id").
+		Where("id = ? AND tenant_id = ?", conversation.ChannelID, conversation.TenantID).Take(&channel).Error; err != nil {
+		return nil, err
+	}
+	if channel.ChannelType != "personal_zalo_import" && channel.ChannelType != "zalo_oa" {
+		return nil, nil
+	}
+	personalZalo := channel.ChannelType == "personal_zalo_import"
+	oaPeer := ""
+	if personalZalo {
+		accountExternalID := parseConversationMetadata(conversation.Metadata).AccountExternalID
+		if accountExternalID != "" && accountExternalID != channel.ExternalID {
+			return nil, nil
+		}
+	} else if conversation.ExternalConversationID == conversation.ExternalUserID {
+		// The OA sync uses the peer's user_id as the key for direct conversations.
+		oaPeer = conversation.ExternalUserID
+	}
+
+	senderByMessage := make(map[string]string)
+	senderIDs := make([]string, 0)
+	seen := make(map[string]struct{})
+	for _, message := range messages {
+		if message.SenderType == "system" {
+			continue
+		}
+		senderID := conversationMessageSenderID(message, personalZalo, oaPeer)
+		if senderID == "" || !personalZaloUIDPattern.MatchString(senderID) {
+			continue
+		}
+		senderByMessage[message.ID] = senderID
+		if _, exists := seen[senderID]; !exists {
+			seen[senderID] = struct{}{}
+			senderIDs = append(senderIDs, senderID)
+		}
+	}
+	if len(senderIDs) == 0 {
+		return nil, nil
+	}
+
+	avatarBySender := make(map[string]string)
+	if personalZalo {
+		identities, err := loadPersonalZaloCRMMemberIdentities(database, channel, senderIDs)
+		if err != nil {
+			return nil, err
+		}
+		for senderID, identity := range identities {
+			if identity.Role == personalZaloStaffIdentity {
+				avatarBySender[senderID] = personalZaloMemberAvatar(identity.Avatar)
+			}
+		}
+	} else {
+		var staff []models.ZaloWhitelist
+		if err := database.Select("zalo_user_id", "avatar").Where("tenant_id = ? AND channel_id = ? AND status = ? AND zalo_user_id IN ?",
+			channel.TenantID, channel.ID, "active", senderIDs).Find(&staff).Error; err != nil {
+			return nil, err
+		}
+		for _, identity := range staff {
+			avatarBySender[identity.ZaloUserID] = personalZaloMemberAvatar(identity.Avatar)
+		}
+	}
+
+	result := make(map[string]string)
+	for messageID, senderID := range senderByMessage {
+		if avatar := avatarBySender[senderID]; avatar != "" {
+			result[messageID] = avatar
+		}
+	}
+	return result, nil
+}
+
+func conversationMessageSenderID(message models.Message, personalZalo bool, oaPeer string) string {
+	if senderID := strings.TrimSpace(message.SenderExternalID); senderID != "" {
+		return senderID
+	}
+	if !personalZalo {
+		if message.SenderType == "customer" {
+			return oaPeer
+		}
+		return ""
+	}
+	if strings.TrimSpace(message.RawData) == "" {
+		return ""
+	}
+	var raw struct {
+		SenderUID string `json:"sender_uid"`
+	}
+	if err := json.Unmarshal([]byte(message.RawData), &raw); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(raw.SenderUID)
 }
 
 type conversationMetadataView struct {

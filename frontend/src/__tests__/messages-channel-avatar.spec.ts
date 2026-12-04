@@ -318,6 +318,43 @@ describe('Messages channel placeholders and avatars', () => {
     wrapper.unmount()
   })
 
+  it('renders Zalo staff photos once per group and falls back to initials when unavailable', async () => {
+    const sentAt = '2026-11-27T08:00:00Z'
+    const staffAvatar = 'https://example.invalid/staff.png'
+    const outgoingAvatar = 'https://example.invalid/outgoing.png'
+    const message = { sender_name: 'Khách Hàng', content: 'Tin nhắn', content_type: 'text', attachments: '[]', sent_at: sentAt }
+    const wrapper = mountMessages([], [{
+      id: 'conv-1',
+      channel_id: 'ch-pz',
+      channel_name: 'BBI',
+      channel_type: 'personal_zalo_import',
+      customer_name: 'Nhóm Zalo',
+      last_message_at: sentAt,
+      message_count: 4,
+      created_at: sentAt,
+    }], [
+      { ...message, id: '1', sender_type: 'customer', sender_avatar_url: staffAvatar },
+      { ...message, id: '2', sender_type: 'customer', sender_avatar_url: staffAvatar },
+      { ...message, id: '3', sender_type: 'customer' },
+      { ...message, id: '4', sender_type: 'agent', sender_name: 'BBI', sender_avatar_url: outgoingAvatar },
+    ])
+
+    await flushPromises()
+    await wrapper.get('.v-list-item-stub').trigger('click')
+    await flushPromises()
+
+    const rows = wrapper.findAll('.message-row')
+    expect(rows[0]!.find('.message-avatar img').exists()).toBe(false)
+    const photo = rows[1]!.get('.message-avatar img')
+    expect(photo.attributes('src')).toBe(staffAvatar)
+    expect(photo.attributes('referrerpolicy')).toBe('no-referrer')
+    expect(rows[2]!.get('.message-avatar').text()).toBe('KH')
+    expect(rows[3]!.get('.message-avatar img').attributes('src')).toBe(outgoingAvatar)
+    await photo.trigger('error')
+    expect(rows[1]!.get('.message-avatar').text()).toBe('KH')
+    wrapper.unmount()
+  })
+
   it('keeps the latest message visible on resize until the viewer scrolls up', async () => {
     let onResize: () => void = () => {}
     vi.stubGlobal('ResizeObserver', class {
