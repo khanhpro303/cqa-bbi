@@ -42,6 +42,7 @@ func TestMySQLCRMGroupArchiveRestoreDelete(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(
 		&models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
+		&models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{},
 		&models.ERPEndpoint{}, &models.ERPGroupRateLimit{}, &models.Campaign{}, &models.CampaignSegment{},
 		&models.OrderCart{}, &models.OrderAction{}, &models.ChatSession{}, &models.ActivityLog{},
 	); err != nil {
@@ -56,6 +57,7 @@ func TestMySQLCRMGroupArchiveRestoreDelete(t *testing.T) {
 		&models.ZaloWhitelist{ID: "wl-1", TenantID: "tenant-a", ChannelID: "ch-1", ZaloUserID: "staff-1", Status: "active", CreatedAt: now, UpdatedAt: now},
 		&models.ZaloCustomer{ID: "cus-1", TenantID: "tenant-a", ZaloUserID: "cust-1", Name: "Khách", Status: "approved", CustomerCode: "KH01", CreatedAt: now, UpdatedAt: now},
 		&models.CRMGroup{ID: "grp-1", TenantID: "tenant-a", Name: "Shop KH01", ZaloGroupID: "zg-1", ChannelID: "ch-1", CustomerCode: "KH01", CreatedAt: now, UpdatedAt: now},
+		&models.CRMGroupZaloMember{GroupID: "grp-1", ChannelID: "ch-1", AccountExternalID: "oa-1", ZaloGroupID: "zg-1", SenderID: "cust-1"},
 		&models.CRMGroupEmployee{GroupID: "grp-1", ZaloWhitelistID: "wl-1"},
 		&models.CRMGroupCustomer{GroupID: "grp-1", ZaloCustomerID: "cus-1"},
 		&models.CRMGroupCustomerCode{ID: "gcc-1", TenantID: "tenant-a", GroupID: "grp-1", CustomerCode: "KH01", IsPrimary: true, CreatedAt: now, UpdatedAt: now},
@@ -72,6 +74,10 @@ func TestMySQLCRMGroupArchiveRestoreDelete(t *testing.T) {
 		if err := database.Create(row).Error; err != nil {
 			t.Fatalf("seed %T: %v", row, err)
 		}
+	}
+
+	if err := database.Model(&models.ZaloCustomer{}).Where("id = ?", "cus-1").Update("needs_management", true).Error; err != nil {
+		t.Fatal(err)
 	}
 
 	// The group receives the channel's handover alerts: archiving is refused.
@@ -124,6 +130,11 @@ func TestMySQLCRMGroupArchiveRestoreDelete(t *testing.T) {
 		t.Fatal("restored group not visible")
 	}
 
+	if w := crmLifecycleCall(t, ListCRMGroups, http.MethodGet, "/", ""); w.Code != http.StatusOK ||
+		!strings.Contains(w.Body.String(), `"needs_management":true`) {
+		t.Fatalf("restored group did not show its inherited label: %s", w.Body.String())
+	}
+
 	if w := crmLifecycleCall(t, ArchiveCRMGroup, http.MethodPost, "/archive", "grp-1"); w.Code != http.StatusOK {
 		t.Fatalf("re-archive: code=%d body=%s", w.Code, w.Body.String())
 	}
@@ -132,6 +143,7 @@ func TestMySQLCRMGroupArchiveRestoreDelete(t *testing.T) {
 	}
 	for _, q := range []*gorm.DB{
 		database.Unscoped().Model(&models.CRMGroup{}).Where("id = ?", "grp-1"),
+		database.Model(&models.CRMGroupZaloMember{}).Where("group_id = ?", "grp-1"),
 		database.Model(&models.CRMGroupEmployee{}).Where("group_id = ?", "grp-1"),
 		database.Model(&models.CRMGroupCustomer{}).Where("group_id = ?", "grp-1"),
 		database.Model(&models.CRMGroupCustomerCode{}).Where("group_id = ?", "grp-1"),
