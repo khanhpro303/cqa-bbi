@@ -17,12 +17,14 @@
       <template v-else-if="canEditCRM && currentTab === 'groups'">
         <v-btn
           v-if="isOwnerOrAdmin"
+          ref="managedGroupsBulkButton"
           color="indigo"
           variant="tonal"
           prepend-icon="mdi-playlist-check"
           class="text-none"
           data-testid="open-managed-groups"
-          @click="managedGroupsDialog = true"
+          aria-haspopup="dialog"
+          @click="openManagedGroupsDialog($event)"
         >
           {{ t('crm_managed_groups_action') }}
         </v-btn>
@@ -334,8 +336,7 @@
                         </span>
                         <span v-else-if="personalMemberCounts[g.id]?.status === 'unavailable'">Chưa lấy được</span>
                         <span v-else>Đang tải</span>
-                        <v-icon v-if="personalMemberCounts[g.id]?.status === 'partial'" end size="14">mdi-alert-circle-outline</v-icon>
-                        <v-icon v-else-if="personalMemberCounts[g.id]?.status === 'stale'" end size="14">mdi-clock-alert-outline</v-icon>
+                        <v-icon v-if="personalMemberCounts[g.id]?.status === 'stale'" end size="14">mdi-clock-alert-outline</v-icon>
                       </v-btn>
                     </div>
                     <div v-else-if="isPersonalZaloGroup(g)" class="d-flex flex-nowrap ga-1 align-center">
@@ -387,6 +388,18 @@
                     <div v-else class="crm-group-actions d-flex align-center justify-end flex-nowrap ga-1">
                       <v-btn v-if="!isPersonalZaloGroup(g) && g.zalo_group_link" icon="mdi-qrcode" size="small" density="comfortable" variant="text" color="success" @click="showGroupQR(g)" title="QR / Link nhóm Zalo" />
                       <v-btn v-if="!isPersonalZaloGroup(g)" icon="mdi-account-cog" size="small" density="comfortable" variant="text" color="teal" @click="openManageMembersDialog(g)" title="Quản lý thành viên" />
+                      <v-btn
+                        v-if="canEditCRM && isOwnerOrAdmin && g.zalo_group_id && !g.needs_management_explicit"
+                        icon="mdi-briefcase-plus-outline"
+                        size="small"
+                        density="comfortable"
+                        variant="text"
+                        color="primary"
+                        :title="t('crm_managed_group_quick_action', { group: g.name })"
+                        :aria-label="t('crm_managed_group_quick_action', { group: g.name })"
+                        aria-haspopup="dialog"
+                        @click="openManagedGroupsDialog($event, g.id)"
+                      />
                       <v-btn icon="mdi-shield-lock-outline" size="small" density="comfortable" variant="text" color="indigo" @click="openGroupPermissionsDialog(g)" title="Phân quyền Endpoint & Sơ đồ live" />
                       <v-btn icon="mdi-pencil" size="small" density="comfortable" variant="text" color="blue" @click="openEditGroupDialog(g)" title="Sửa nhóm" />
                       <v-btn v-if="isOwner && g.zalo_group_id && !isPersonalZaloGroup(g)" icon="mdi-broom" size="small" density="comfortable" variant="text" color="orange-darken-2" :loading="clearingSessionId === g.id" @click="clearGroupSession(g)" title="Xoá sạch cache phiên chat của nhóm GMF" />
@@ -408,15 +421,29 @@
 
       <!-- TAB 2: ACTIVE ZALO CUSTOMERS -->
       <v-window-item v-if="canViewCRM" value="customers" class="pt-2">
-        <v-card :loading="loadingManagedUnverified" class="mb-4 managed-unverified-card">
-          <v-card-title class="d-flex align-center flex-wrap ga-2 text-subtitle-1">
-            <v-icon color="warning">mdi-account-question-outline</v-icon>
-            <span>{{ t('crm_managed_unverified_title') }}</span>
-            <v-chip size="small" color="warning" variant="tonal" class="font-weight-bold">
-              {{ managedUnverifiedCustomers.length }}
-            </v-chip>
-          </v-card-title>
-          <v-card-subtitle class="text-wrap pb-3">{{ t('crm_managed_unverified_desc') }}</v-card-subtitle>
+        <v-card tag="section" :loading="loadingManagedUnverified" class="mb-4" aria-labelledby="crm-managed-unverified-title">
+          <div class="d-flex align-start ga-3 px-4 py-3">
+            <v-avatar size="34" rounded="lg" color="primary" variant="tonal" class="flex-shrink-0" aria-hidden="true">
+              <v-icon size="18">mdi-account-question-outline</v-icon>
+            </v-avatar>
+            <div>
+              <div class="d-flex align-center flex-wrap ga-2">
+                <h2 id="crm-managed-unverified-title" class="text-subtitle-1 font-weight-bold">
+                  {{ t('crm_managed_unverified_title') }}
+                </h2>
+                <v-chip
+                  v-if="!loadingManagedUnverified && !managedUnverifiedError"
+                  size="small"
+                  :color="managedUnverifiedCustomers.length ? 'primary' : undefined"
+                  variant="tonal"
+                  class="font-weight-bold"
+                >
+                  {{ managedUnverifiedCustomers.length }}
+                </v-chip>
+              </div>
+              <p class="text-body-2 text-medium-emphasis mt-1">{{ t('crm_managed_unverified_desc') }}</p>
+            </div>
+          </div>
           <v-divider />
           <v-list v-if="managedUnverifiedCustomers.length" lines="two" class="py-0">
             <v-list-item v-for="profile in managedUnverifiedCustomers" :key="profile.id" class="py-2">
@@ -446,8 +473,11 @@
               </template>
             </v-list-item>
           </v-list>
-          <div v-else-if="!loadingManagedUnverified" class="text-center py-6 text-medium-emphasis text-body-2">
-            <v-icon size="32" class="mb-2">mdi-account-check-outline</v-icon>
+          <v-alert v-else-if="managedUnverifiedError && !loadingManagedUnverified" type="error" variant="tonal" density="compact" class="ma-4">
+            {{ t('crm_managed_unverified_error') }}
+          </v-alert>
+          <div v-else-if="!loadingManagedUnverified" class="text-center py-8 text-medium-emphasis text-body-2">
+            <v-icon size="40" color="grey-lighten-1" class="mb-2" aria-hidden="true">mdi-account-off-outline</v-icon>
             <div>{{ t('crm_managed_unverified_empty') }}</div>
           </div>
         </v-card>
@@ -526,8 +556,8 @@
                 </td>
               </tr>
               <tr v-if="approvedCustomers.length === 0 && !loadingCustomers">
-                <td colspan="7" class="text-center py-8 text-grey text-body-2">
-                  <v-icon size="40" color="grey-lighten-1" class="mb-2">mdi-account-off-outline</v-icon>
+                <td colspan="7" class="text-center py-8 text-medium-emphasis text-body-2">
+                  <v-icon size="40" color="grey-lighten-1" class="mb-2" aria-hidden="true">mdi-account-off-outline</v-icon>
                   <div>Chưa có khách hàng Zalo nào được kích hoạt.</div>
                 </td>
               </tr>
@@ -1855,13 +1885,15 @@
       v-model="managedGroupsDialog"
       :tenant-id="tenantId"
       :groups="groups"
+      :group-id="managedGroupId"
       @saved="onManagedGroupsSaved"
+      @after-leave="restoreManagedGroupsFocus"
     />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick, useTemplateRef } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useUserStore } from '../stores/users'
@@ -2047,7 +2079,7 @@ function personalMemberCountLoading(groupID: string) {
 
 function personalMemberCountColor(groupID: string) {
   const status = personalMemberCounts.value[groupID]?.status
-  if (status === 'partial' || status === 'stale') return 'warning'
+  if (status === 'stale') return 'warning'
   if (status === 'unavailable') return 'grey'
   return 'indigo'
 }
@@ -2057,7 +2089,6 @@ function personalMemberCountLabel(group: any) {
   if (personalMemberCountLoading(group.id) || !count) return `Đang tải tổng thành viên Zalo của ${group.name}`
   if (count.status === 'unavailable') return `Chưa lấy được thành viên Zalo của ${group.name}`
   const total = count.total === null ? 'Chưa rõ số' : `${count.total} thành viên Zalo`
-  if (count.status === 'partial') return `${total} của ${group.name}, danh sách nhận diện chưa đầy đủ`
   if (count.status === 'stale') return `${total} của ${group.name}, dữ liệu gần nhất`
   return `Xem ${total} của ${group.name}`
 }
@@ -2157,7 +2188,11 @@ type ManagedUnverifiedCustomer = {
 }
 const managedUnverifiedCustomers = ref<ManagedUnverifiedCustomer[]>([])
 const loadingManagedUnverified = ref(false)
+const managedUnverifiedError = ref(false)
 const managedGroupsDialog = ref(false)
+const managedGroupId = ref<string | null>(null)
+const managedGroupsBulkButton = useTemplateRef<{ $el: HTMLElement }>('managedGroupsBulkButton')
+let managedGroupsTrigger: HTMLElement | null = null
 const customerKiotVietDialog = ref(false)
 const customerForKiotViet = ref<{ id: string; name?: string; needs_management?: boolean; managed_via_group?: boolean; kiotviet_customer_code?: string } | null>(null)
 
@@ -2166,6 +2201,7 @@ watch(tenantId, () => {
   customerKiotVietDialog.value = false
   customerForKiotViet.value = null
   managedUnverifiedCustomers.value = []
+  managedUnverifiedError.value = false
   customers.value = []
   groups.value = []
   if (canViewCRM.value) void Promise.all([fetchGroups(true), fetchCustomers()])
@@ -2185,6 +2221,7 @@ async function onCustomerKiotVietSaved(updated: any) {
 }
 
 async function onManagedGroupsSaved(result: { updated: number; pending_roster: number }) {
+  if (managedGroupId.value) managedGroupsTrigger = null
   const pending = result.pending_roster > 0
   showSnack(t(pending ? 'crm_managed_groups_saved_pending' : 'crm_managed_groups_saved', {
     updated: result.updated,
@@ -2192,6 +2229,20 @@ async function onManagedGroupsSaved(result: { updated: number; pending_roster: n
   }), pending ? 'warning' : 'success')
   await Promise.all([fetchGroups(true), fetchCustomers()])
 }
+
+function openManagedGroupsDialog(event: Event, groupId: string | null = null) {
+  managedGroupsTrigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null
+  managedGroupId.value = groupId
+  managedGroupsDialog.value = true
+}
+
+function restoreManagedGroupsFocus() {
+  if (managedGroupsDialog.value) return
+  const trigger = managedGroupsTrigger?.isConnected ? managedGroupsTrigger : managedGroupsBulkButton.value?.$el
+  trigger?.focus({ preventScroll: true })
+  managedGroupsTrigger = null
+}
+
 const inviteDialog = ref(false)
 const creatingInvite = ref(false)
 const inviteForm = ref({ name: '', phone_number: '', channel: null as any })
@@ -2450,8 +2501,8 @@ async function fetchCustomers() {
       : []
   } else {
     managedUnverifiedCustomers.value = []
-    showSnack('Không thể tải khách cần quản lý chưa xác thực', 'warning')
   }
+  managedUnverifiedError.value = pendingResult.status === 'rejected'
   loadingCustomers.value = false
   loadingManagedUnverified.value = false
 }
