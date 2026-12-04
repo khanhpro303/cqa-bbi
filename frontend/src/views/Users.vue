@@ -6,7 +6,7 @@
       <v-btn v-if="currentTab === 'users'" color="primary" prepend-icon="mdi-account-plus" @click="inviteDialog = true">
         {{ $t('create_user') }}
       </v-btn>
-      <v-btn v-else color="teal" prepend-icon="mdi-plus" @click="whitelistDialog = true; whitelistForm = { name: '', zalo_user_id: '', mode: 'qr', selectedOA: activeZaloOAs.length > 0 ? activeZaloOAs[0].external_id : '' }">
+      <v-btn v-else color="teal" prepend-icon="mdi-plus" @click="whitelistDialog = true; whitelistForm = { name: '', zalo_user_id: '', mode: 'qr', selectedOA: activeZaloOAs.length > 0 ? activeZaloOAs[0].external_id : '', user_id: '' }">
         {{ $t('users_add_whitelist_btn') }}
       </v-btn>
     </div>
@@ -20,12 +20,13 @@
       <v-window-item value="users" class="pt-2">
         <v-card>
           <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
-            <v-table density="compact" style="min-width: 550px;">
+            <v-table density="compact" style="min-width: 780px;">
             <thead>
               <tr>
                 <th>{{ $t('display_name') }}</th>
                 <th>{{ $t('email') }}</th>
                 <th>{{ $t('role') }}</th>
+                <th>{{ $t('users_whitelist_mapping_col') }}</th>
                 <th>{{ $t('actions') }}</th>
               </tr>
             </thead>
@@ -44,6 +45,68 @@
                     :disabled="!isOwner || u.user_id === authStore.user?.id"
                     @update:model-value="changeRole(u.user_id, $event)"
                   />
+                </td>
+                <td>
+                  <v-autocomplete
+                    v-if="canManageMembers"
+                    :model-value="mappedWhitelistIdsForUser(u.user_id)"
+                    :items="whitelistOptionsForUser(u.user_id)"
+                    item-title="title"
+                    item-value="id"
+                    :placeholder="$t('users_whitelist_pick_staff')"
+                    :no-data-text="$t('users_whitelist_empty')"
+                    multiple
+                    chips
+                    closable-chips
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    style="min-width: 220px; max-width: 320px"
+                    :loading="Boolean(savingUserWhitelist[u.user_id])"
+                    :disabled="Boolean(savingUserWhitelist[u.user_id])"
+                    :data-testid="`user-whitelist-select-${u.user_id}`"
+                    @update:model-value="ids => updateUserWhitelistMappings(u.user_id, ids)"
+                  >
+                    <template #chip="{ props: chipProps, item: chipItem }">
+                      <v-chip v-bind="chipProps" size="small" variant="tonal" color="teal">
+                        <template #prepend>
+                          <v-avatar size="18" color="teal-lighten-4" class="mr-1">
+                            <v-img v-if="chipItem.avatar" :src="chipItem.avatar" cover referrerpolicy="no-referrer" />
+                            <v-icon v-else size="12" color="teal-darken-2">mdi-account</v-icon>
+                          </v-avatar>
+                        </template>
+                        {{ chipItem.name }}
+                      </v-chip>
+                    </template>
+                    <template #item="{ props: itemProps, item: listItem }">
+                      <v-list-item v-bind="itemProps" :disabled="listItem.disabled" :title="undefined">
+                        <template #prepend>
+                          <v-avatar size="26" color="teal-lighten-4" class="mr-2">
+                            <v-img v-if="listItem.avatar" :src="listItem.avatar" cover referrerpolicy="no-referrer" />
+                            <v-icon v-else size="16" color="teal-darken-2">mdi-account</v-icon>
+                          </v-avatar>
+                        </template>
+                        <v-list-item-title>{{ listItem.name }}</v-list-item-title>
+                        <v-list-item-subtitle>
+                          <span v-if="listItem.channelName">OA: {{ listItem.channelName }}</span>
+                          <span v-if="listItem.status !== 'active'">{{ listItem.channelName ? ' · ' : '' }}{{ $t('users_whitelist_status_pending') }}</span>
+                          <span v-if="listItem.mappedOtherUser"> · {{ $t('users_whitelist_mapped_other', { name: listItem.mappedOtherUser }) }}</span>
+                        </v-list-item-subtitle>
+                      </v-list-item>
+                    </template>
+                  </v-autocomplete>
+                  <div v-else class="d-flex flex-wrap ga-1">
+                    <v-chip v-for="w in mappedWhitelistItemsForUser(u.user_id)" :key="w.id" size="small" variant="tonal" color="teal">
+                      <template #prepend>
+                        <v-avatar size="18" color="teal-lighten-4" class="mr-1">
+                          <v-img v-if="safeAvatar(w.avatar)" :src="safeAvatar(w.avatar)" cover referrerpolicy="no-referrer" />
+                          <v-icon v-else size="12" color="teal-darken-2">mdi-account</v-icon>
+                        </v-avatar>
+                      </template>
+                      {{ w.name }}
+                    </v-chip>
+                    <span v-if="mappedWhitelistItemsForUser(u.user_id).length === 0" class="text-medium-emphasis">—</span>
+                  </div>
                 </td>
                 <td>
                   <v-btn
@@ -95,12 +158,13 @@
 
         <v-card>
           <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
-            <v-table density="compact" style="min-width: 650px;">
+            <v-table density="compact" style="min-width: 850px;">
             <thead>
               <tr>
                 <th>{{ $t('users_whitelist_col_avatar') }}</th>
                 <th>{{ $t('users_whitelist_col_name') }}</th>
                 <th>{{ $t('users_whitelist_col_zalo_id') }}</th>
+                <th>{{ $t('users_whitelist_col_system_user') }}</th>
                 <th>{{ $t('users_whitelist_col_status') }}</th>
                 <th>{{ $t('users_whitelist_col_created') }}</th>
                 <th>{{ $t('users_whitelist_col_actions') }}</th>
@@ -110,7 +174,7 @@
               <tr v-for="item in whitelist" :key="item.id">
                 <td>
                   <v-avatar size="32" color="teal-lighten-4">
-                    <v-img v-if="item.avatar" :src="item.avatar" />
+                    <v-img v-if="safeAvatar(item.avatar)" :src="safeAvatar(item.avatar)" cover referrerpolicy="no-referrer" />
                     <v-icon v-else color="teal" size="20">mdi-account</v-icon>
                   </v-avatar>
                 </td>
@@ -122,6 +186,28 @@
                 </td>
                 <td>
                   <code class="text-caption bg-grey-lighten-3 px-1 rounded">{{ item.zalo_user_id || '—' }}</code>
+                </td>
+                <td>
+                  <v-autocomplete
+                    v-if="canManageMembers"
+                    :model-value="item.user_id || null"
+                    :items="systemUserOptions"
+                    item-title="title"
+                    item-value="value"
+                    :placeholder="$t('users_whitelist_select_system_user')"
+                    :no-data-text="$t('users_whitelist_no_system_users')"
+                    clearable
+                    density="compact"
+                    variant="outlined"
+                    hide-details
+                    style="min-width: 210px; max-width: 280px"
+                    :loading="Boolean(savingWhitelistUser[item.id])"
+                    :disabled="Boolean(savingWhitelistUser[item.id])"
+                    :data-testid="`whitelist-user-select-${item.id}`"
+                    @update:model-value="val => mapWhitelistSystemUser(item, val)"
+                  />
+                  <span v-else-if="item.user_id" class="text-body-2">{{ item.user_name || item.user_email || item.user_id }}</span>
+                  <span v-else class="text-medium-emphasis">—</span>
                 </td>
                 <td>
                   <v-chip size="x-small" :color="item.status === 'active' ? 'success' : 'warning'" variant="tonal">
@@ -150,7 +236,7 @@
                 </td>
               </tr>
               <tr v-if="whitelist.length === 0">
-                <td colspan="6" class="text-center py-8 text-grey text-body-2">
+                <td colspan="7" class="text-center py-8 text-grey text-body-2">
                   <v-icon size="40" color="grey-lighten-1" class="mb-2">mdi-shield-account-outline</v-icon>
                   <div>{{ $t('users_whitelist_empty') }}</div>
                   <div class="text-caption text-grey-darken-1 mt-1" style="max-width: 600px; margin: 0 auto;">
@@ -222,6 +308,21 @@
               persistent-hint
               class="mb-4"
               :rules="[v => !!v || $t('validation_required')]"
+            />
+
+            <v-autocomplete
+              v-model="whitelistForm.user_id"
+              :items="systemUserOptions"
+              item-title="title"
+              item-value="value"
+              :label="$t('users_whitelist_system_user_optional')"
+              :hint="$t('users_whitelist_system_user_hint')"
+              persistent-hint
+              clearable
+              density="compact"
+              variant="outlined"
+              class="mb-4"
+              data-testid="whitelist-create-user-select"
             />
 
             <v-radio-group v-model="whitelistForm.mode" inline class="mb-2">
@@ -387,7 +488,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useUserStore, type TenantUser } from '../stores/users'
 import { PERMISSION_GROUPS, PERMISSION_PRESETS, DEFAULT_MEMBER_PRESET, matchingPreset, parsePermissions, presetPermissions } from '../utils/memberPermissions'
@@ -396,6 +497,7 @@ import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import { useI18n } from 'vue-i18n'
 import { useTenantEvents } from '../composables/useTenantEvents'
+import { safeZaloAvatarUrl } from '../components/chat-memory/labels'
 
 const { t } = useI18n()
 
@@ -420,10 +522,46 @@ const whitelist = ref<any[]>([])
 const loadingWhitelist = ref(false)
 const whitelistDialog = ref(false)
 const creatingWhitelist = ref(false)
-const whitelistForm = ref({ name: '', zalo_user_id: '', mode: 'qr', selectedOA: '' })
+const whitelistForm = ref({ name: '', zalo_user_id: '', mode: 'qr', selectedOA: '', user_id: '' })
 const activeInvite = ref<any>(null)
 const qrDialog = ref(false)
 const whitelistFormRef = ref<any>(null)
+const savingWhitelistUser = ref<Record<string, boolean>>({})
+const savingUserWhitelist = ref<Record<string, boolean>>({})
+
+const systemUserOptions = computed(() =>
+  userStore.users.map(u => ({
+    title: u.name ? `${u.name} (${u.email})` : u.email,
+    value: u.user_id,
+  })),
+)
+
+function safeAvatar(url?: string | null): string {
+  return safeZaloAvatarUrl(url)
+}
+
+function mappedWhitelistItemsForUser(userId: string) {
+  return whitelist.value.filter(w => w.user_id === userId)
+}
+
+function mappedWhitelistIdsForUser(userId: string): string[] {
+  return mappedWhitelistItemsForUser(userId).map(w => w.id)
+}
+
+function whitelistOptionsForUser(userId: string) {
+  return whitelist.value.map(w => ({
+    id: w.id,
+    name: w.name,
+    title: w.channel?.name ? `${w.name} (${w.channel.name})` : w.name,
+    avatar: safeAvatar(w.avatar),
+    status: w.status,
+    channelName: w.channel?.name || '',
+    mappedOtherUser: w.user_id && w.user_id !== userId
+      ? (w.user_name || w.user_email || userStore.users.find(u => u.user_id === w.user_id)?.name || w.user_id)
+      : '',
+    disabled: Boolean(w.user_id && w.user_id !== userId),
+  }))
+}
 
 // Computed active Zalo OAs
 const activeZaloOAs = computed(() => {
@@ -473,9 +611,20 @@ const snackText = ref('')
 const snackColor = ref('success')
 
 onMounted(async () => {
-  await userStore.fetchUsers(tenantId.value)
-  await channelStore.fetchChannels(tenantId.value)
-  await fetchWhitelist()
+  await Promise.all([
+    userStore.fetchUsers(tenantId.value),
+    channelStore.fetchChannels(tenantId.value),
+    fetchWhitelist(),
+  ])
+})
+
+watch(tenantId, async next => {
+  if (!next) return
+  await Promise.all([
+    userStore.fetchUsers(next),
+    channelStore.fetchChannels(next),
+    fetchWhitelist(),
+  ])
 })
 
 // Live updates: when an employee pairs their Zalo account ("verify <code>"),
@@ -522,6 +671,7 @@ async function addWhitelist() {
         zalo_user_id: whitelistForm.value.zalo_user_id,
         name: whitelistForm.value.name,
         channel_id: channelId,
+        user_id: whitelistForm.value.user_id || undefined,
       })
       whitelistDialog.value = false
       showSnack(t('users_whitelist_toast_add_direct_success'), 'success')
@@ -531,6 +681,7 @@ async function addWhitelist() {
       const { data } = await api.post(`/tenants/${tenantId.value}/zalo-whitelist/invite`, {
         name: whitelistForm.value.name,
         channel_id: channelId,
+        user_id: whitelistForm.value.user_id || undefined,
       })
       activeInvite.value = data
       
@@ -542,6 +693,56 @@ async function addWhitelist() {
     showSnack(err.response?.data?.error || t('error'), 'error')
   } finally {
     creatingWhitelist.value = false
+  }
+}
+
+async function mapWhitelistSystemUser(item: any, nextUserId: string | null) {
+  const userId = (nextUserId || '').trim()
+  if (userId === (item.user_id || '')) return
+  savingWhitelistUser.value = { ...savingWhitelistUser.value, [item.id]: true }
+  try {
+    const { data } = await api.put(`/tenants/${tenantId.value}/zalo-whitelist/${item.id}/user`, {
+      user_id: userId,
+    })
+    const idx = whitelist.value.findIndex(w => w.id === item.id)
+    if (idx !== -1) {
+      whitelist.value[idx] = { ...whitelist.value[idx], ...data }
+    }
+    showSnack(t(userId ? 'users_whitelist_map_saved' : 'users_whitelist_unmapped'), 'success')
+  } catch (err: any) {
+    showSnack(err.response?.data?.error || t('users_whitelist_map_failed'), 'error')
+  } finally {
+    const next = { ...savingWhitelistUser.value }
+    delete next[item.id]
+    savingWhitelistUser.value = next
+  }
+}
+
+async function updateUserWhitelistMappings(userId: string, nextIds: string[]) {
+  const currentIds = mappedWhitelistIdsForUser(userId)
+  const added = nextIds.filter(id => !currentIds.includes(id))
+  const removed = currentIds.filter(id => !nextIds.includes(id))
+  if (added.length === 0 && removed.length === 0) return
+  savingUserWhitelist.value = { ...savingUserWhitelist.value, [userId]: true }
+  try {
+    for (const id of added) {
+      const { data } = await api.put(`/tenants/${tenantId.value}/zalo-whitelist/${id}/user`, { user_id: userId })
+      const idx = whitelist.value.findIndex(w => w.id === id)
+      if (idx !== -1) whitelist.value[idx] = { ...whitelist.value[idx], ...data }
+    }
+    for (const id of removed) {
+      const { data } = await api.put(`/tenants/${tenantId.value}/zalo-whitelist/${id}/user`, { user_id: '' })
+      const idx = whitelist.value.findIndex(w => w.id === id)
+      if (idx !== -1) whitelist.value[idx] = { ...whitelist.value[idx], ...data }
+    }
+    showSnack(t('users_whitelist_map_saved'), 'success')
+  } catch (err: any) {
+    showSnack(err.response?.data?.error || t('users_whitelist_map_failed'), 'error')
+    await fetchWhitelist(true)
+  } finally {
+    const next = { ...savingUserWhitelist.value }
+    delete next[userId]
+    savingUserWhitelist.value = next
   }
 }
 
@@ -607,7 +808,9 @@ function confirmRemove(u: TenantUser) {
 async function doRemove() {
   if (!removeTarget.value) return
   try {
-    await userStore.removeUser(tenantId.value, removeTarget.value.user_id)
+    const removedId = removeTarget.value.user_id
+    await userStore.removeUser(tenantId.value, removedId)
+    whitelist.value = whitelist.value.map(w => w.user_id === removedId ? { ...w, user_id: '', user_name: '', user_email: '' } : w)
     removeDialog.value = false
     showSnack('User removed', 'success')
   } catch (err: any) {
@@ -680,4 +883,17 @@ function showSnack(text: string, color: string) {
   snackColor.value = color
   snack.value = true
 }
+
+defineExpose({
+  currentTab,
+  whitelist,
+  whitelistForm,
+  whitelistFormRef,
+  addWhitelist,
+  fetchWhitelist,
+  mapWhitelistSystemUser,
+  updateUserWhitelistMappings,
+  whitelistOptionsForUser,
+  mappedWhitelistIdsForUser,
+})
 </script>

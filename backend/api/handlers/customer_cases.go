@@ -178,7 +178,7 @@ func GetCustomerCase(c *gin.Context) {
 	}
 	var channel complaintChannel
 	if cc.ChannelID != "" {
-		err := conn.Model(&models.Channel{}).Select("id, name, channel_type, metadata").Where("tenant_id = ? AND id = ?", tenantID, cc.ChannelID).First(&channel).Error
+		err := conn.Model(&models.Channel{}).Select("id, name, channel_type, external_id, metadata").Where("tenant_id = ? AND id = ?", tenantID, cc.ChannelID).First(&channel).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "load_cases_failed"})
 			return
@@ -215,16 +215,17 @@ func GetCustomerCase(c *gin.Context) {
 }
 
 type caseUpdateRequest struct {
-	Status         *string `json:"status"`
-	Severity       *string `json:"severity"`
-	Type           *string `json:"type"`
-	Stream         *string `json:"stream"`
-	Title          *string `json:"title"`
-	AssigneeID     *string `json:"assignee_id"`
-	AssigneeName   *string `json:"assignee_name"`
-	CustomerUpdate *string `json:"customer_update"`
-	Resolution     *string `json:"resolution"`
-	Note           string  `json:"note"`
+	Status              *string `json:"status"`
+	Severity            *string `json:"severity"`
+	Type                *string `json:"type"`
+	Stream              *string `json:"stream"`
+	Title               *string `json:"title"`
+	AssigneeID          *string `json:"assignee_id"`
+	AssigneeName        *string `json:"assignee_name"`
+	AssigneeWhitelistID *string `json:"assignee_whitelist_id"`
+	CustomerUpdate      *string `json:"customer_update"`
+	Resolution          *string `json:"resolution"`
+	Note                string  `json:"note"`
 }
 
 // UpdateCustomerCase changes a case's status, assignee, what the bot may
@@ -244,7 +245,7 @@ func UpdateCustomerCase(c *gin.Context) {
 		return
 	}
 	if cc.CaseKind == casework.Kind && !middleware.IsTenantManager(c) &&
-		(req.AssigneeID != nil || req.AssigneeName != nil || req.Title != nil ||
+		(req.AssigneeID != nil || req.AssigneeName != nil || req.AssigneeWhitelistID != nil || req.Title != nil ||
 			req.Severity != nil || req.Type != nil || req.Stream != nil || req.CustomerUpdate != nil) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
 		return
@@ -308,7 +309,55 @@ func UpdateCustomerCase(c *gin.Context) {
 		updates["title"] = t
 		event("edit", "Tiêu đề: "+t)
 	}
-	if req.AssigneeName != nil {
+	if cc.CaseKind == casework.Kind && req.AssigneeWhitelistID != nil {
+		wlID := strings.TrimSpace(*req.AssigneeWhitelistID)
+		if wlID == "" {
+			if cc.AssigneeWhitelistID != "" || cc.AssigneeID != "" || cc.AssigneeZaloID != "" || cc.AssigneeName != "" {
+				updates["assignee_whitelist_id"] = ""
+				updates["assignee_id"] = ""
+				updates["assignee_zalo_id"] = ""
+				updates["assignee_name"] = ""
+				event("assign", "Bỏ người phụ trách")
+			}
+		} else {
+			var wl models.ZaloWhitelist
+			if err := conn.Where("tenant_id = ? AND id = ? AND status = ?", tenantID, wlID, "active").First(&wl).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_assignee"})
+				return
+			} else if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
+				return
+			}
+			mappedUserID := strings.TrimSpace(wl.UserID)
+			if mappedUserID == "" {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "assignee_not_mapped"})
+				return
+			}
+			var user models.User
+			if err := conn.Model(&models.User{}).Select("users.id", "users.name", "users.email").
+				Joins("JOIN user_tenants ON user_tenants.user_id = users.id AND user_tenants.tenant_id = ?", tenantID).
+				Where("users.id = ?", mappedUserID).First(&user).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "assignee_not_mapped"})
+				return
+			} else if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
+				return
+			}
+			name := truncateRunes(firstNonEmpty(strings.TrimSpace(wl.Name), strings.TrimSpace(user.Name), user.Email), 250)
+			zaloID := strings.TrimSpace(wl.ZaloUserID)
+			if wl.ID != cc.AssigneeWhitelistID || user.ID != cc.AssigneeID || zaloID != cc.AssigneeZaloID || name != cc.AssigneeName {
+				updates["assignee_whitelist_id"] = wl.ID
+				updates["assignee_id"] = user.ID
+				updates["assignee_zalo_id"] = zaloID
+				updates["assignee_name"] = name
+				if name == "" {
+					event("assign", "Bỏ người phụ trách")
+				} else {
+					event("assign", "Người phụ trách: "+name)
+				}
+			}
+		}
+	} else if req.AssigneeName != nil {
 		name := truncateRunes(strings.TrimSpace(*req.AssigneeName), 250)
 		id := cc.AssigneeID
 		if req.AssigneeID != nil {
@@ -326,6 +375,7 @@ func UpdateCustomerCase(c *gin.Context) {
 			updates["assignee_name"], updates["assignee_id"] = name, id
 			if cc.CaseKind == casework.Kind {
 				updates["assignee_zalo_id"] = ""
+				updates["assignee_whitelist_id"] = ""
 			}
 			if name == "" {
 				event("assign", "Bỏ người phụ trách")
@@ -391,6 +441,14 @@ func UpdateCustomerCase(c *gin.Context) {
 		customercases.AlertStreamMoved(c.Request.Context(), cc, actor)
 	}
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "customer_case.updated", "customer_case", cc.ID, cc.Title, "", c.ClientIP())
+	var channel complaintChannel
+	if cc.ChannelID != "" {
+		_ = conn.Model(&models.Channel{}).Select("id, name, channel_type, external_id, metadata").Where("tenant_id = ? AND id = ?", tenantID, cc.ChannelID).First(&channel).Error
+	}
+	if views, err := buildCustomerCaseViews(conn, tenantID, []models.CustomerCase{cc}, []complaintChannel{channel}); err == nil && len(views) == 1 {
+		c.JSON(http.StatusOK, gin.H{"case": views[0]})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"case": cc})
 }
 

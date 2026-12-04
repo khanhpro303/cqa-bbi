@@ -748,6 +748,12 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		var whitelistRec models.ZaloWhitelist
 		if err := db.DB.Where("tenant_id = ? AND (channel_id = ? OR channel_id = '' OR channel_id IS NULL) AND zalo_user_id = ? AND status = ?", matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, "active").First(&whitelistRec).Error; err == nil {
 			isWhitelisted = true
+			if strings.TrimSpace(whitelistRec.Avatar) == "" {
+				if profile, profileErr := adapter.FetchUserProfile(ctx, payload.Sender.ID); profileErr == nil && strings.TrimSpace(profile.Avatar) != "" {
+					_ = db.DB.Model(&whitelistRec).UpdateColumn("avatar", profile.Avatar).Error
+					whitelistRec.Avatar = profile.Avatar
+				}
+			}
 		}
 
 		isCustomer := false

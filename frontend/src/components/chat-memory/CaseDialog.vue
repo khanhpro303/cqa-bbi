@@ -252,8 +252,51 @@
               class="mb-2"
               data-testid="case-stream"
             />
+            <v-autocomplete
+              v-if="internalWork && canManageAssignees"
+              v-model="form.whitelistAssignee"
+              :items="whitelistAssigneeOptions"
+              item-title="title"
+              item-value="value"
+              return-object
+              :custom-filter="filterWhitelistAssignee"
+              :label="$t('cc_assignee')"
+              :no-data-text="$t('iw_no_mapped_whitelist_assignees')"
+              :hint="whitelistAssignees.length === 0 ? $t('iw_no_mapped_whitelist_assignees_hint') : undefined"
+              :persistent-hint="whitelistAssignees.length === 0"
+              variant="outlined"
+              density="compact"
+              clearable
+              class="mb-2"
+              :hide-details="whitelistAssignees.length > 0"
+              data-testid="case-assignee"
+            >
+              <template #selection="{ item: sel }">
+                <div class="d-flex align-center ga-2 text-truncate">
+                  <v-avatar size="22" :color="safeAvatar(sel.avatar) ? undefined : 'teal-lighten-4'" class="flex-shrink-0">
+                    <v-img v-if="safeAvatar(sel.avatar)" :src="safeAvatar(sel.avatar)" cover referrerpolicy="no-referrer" @error="markDialogAvatarFailed(sel.avatar)" />
+                    <span v-else-if="assigneeInitial(sel.name)" class="text-caption font-weight-bold text-teal-darken-2">{{ assigneeInitial(sel.name) }}</span>
+                    <v-icon v-else size="13" color="teal-darken-2">mdi-account</v-icon>
+                  </v-avatar>
+                  <span class="text-truncate">{{ sel.title }}</span>
+                </div>
+              </template>
+              <template #item="{ props: itemProps, item: listItem }">
+                <v-list-item v-bind="itemProps" :title="undefined">
+                  <template #prepend>
+                    <v-avatar size="28" :color="safeAvatar(listItem.avatar) ? undefined : 'teal-lighten-4'" class="mr-2">
+                      <v-img v-if="safeAvatar(listItem.avatar)" :src="safeAvatar(listItem.avatar)" cover referrerpolicy="no-referrer" @error="markDialogAvatarFailed(listItem.avatar)" />
+                      <span v-else-if="assigneeInitial(listItem.name)" class="text-caption font-weight-bold text-teal-darken-2">{{ assigneeInitial(listItem.name) }}</span>
+                      <v-icon v-else size="15" color="teal-darken-2">mdi-account</v-icon>
+                    </v-avatar>
+                  </template>
+                  <v-list-item-title>{{ listItem.name }}</v-list-item-title>
+                  <v-list-item-subtitle v-if="listItem.subtitle">{{ listItem.subtitle }}</v-list-item-subtitle>
+                </v-list-item>
+              </template>
+            </v-autocomplete>
             <v-combobox
-              v-if="!internalWork || canManageAssignees"
+              v-else-if="!internalWork"
               v-model="form.assignee"
               :items="userOptions"
               item-title="title"
@@ -268,7 +311,14 @@
             />
             <v-sheet v-else class="case-info-card pa-3 mb-2 rounded-lg" data-testid="case-assignee-readonly">
               <div class="text-caption text-medium-emphasis">{{ $t('cc_assignee') }}</div>
-              <div class="text-body-2 font-weight-medium">{{ item.assignee_name || '—' }}</div>
+              <div class="d-flex align-center ga-2 mt-1">
+                <v-avatar v-if="item.assignee_avatar || item.assignee_name" size="24" :color="safeAvatar(item.assignee_avatar) ? undefined : 'teal-lighten-4'" class="flex-shrink-0">
+                  <v-img v-if="safeAvatar(item.assignee_avatar)" :src="safeAvatar(item.assignee_avatar)" :alt="item.assignee_name || ''" cover referrerpolicy="no-referrer" @error="markDialogAvatarFailed(item.assignee_avatar)" />
+                  <span v-else-if="assigneeInitial(item.assignee_name)" class="text-caption font-weight-bold text-teal-darken-2">{{ assigneeInitial(item.assignee_name) }}</span>
+                  <v-icon v-else size="14" color="teal-darken-2">mdi-account</v-icon>
+                </v-avatar>
+                <div class="text-body-2 font-weight-medium">{{ item.assignee_name || '—' }}</div>
+              </div>
             </v-sheet>
             <div v-if="internalWork && canManageAssignees && item.assignee_zalo_id" class="text-caption text-medium-emphasis mb-2" data-testid="case-assignee-zalo-id">
               Zalo ID: {{ item.assignee_zalo_id }}
@@ -307,8 +357,8 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import {
-  type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
-  elapsedMinutes, formatDateOnly, formatTimeOnly, isLineRedundantInRefs, issueTypeLabelKey, mergeCaseImages, normalizeComparableText, parseCaseImages, severityColor, streamName,
+  assigneeInitial, type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, type InternalWorkAssigneeOption, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
+  elapsedMinutes, formatDateOnly, formatTimeOnly, isLineRedundantInRefs, issueTypeLabelKey, mergeCaseImages, normalizeComparableText, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName,
   workSourceColor, workSourceIcon, workSourceText,
 } from './labels'
 
@@ -336,6 +386,9 @@ const streams = ref<CaseStream[]>([])
 const alerts = ref<CaseAlert[]>([])
 const alertsUnavailable = ref(false)
 const users = ref<{ user_id: string; name: string; email: string }[]>([])
+const whitelistAssignees = ref<InternalWorkAssigneeOption[]>([])
+const failedDialogAvatars = ref<Record<string, boolean>>({})
+const initialWhitelistKey = ref('')
 const saving = ref(false)
 const snack = ref(false)
 const snackText = ref('')
@@ -399,10 +452,23 @@ const displayEvidence = computed(() => {
   return raw
 })
 
+const LEGACY_ASSIGNEE_VALUE = '__legacy__'
 type AssigneeOption = { title: string; value: string }
+type WhitelistAssigneePickerItem = {
+  title: string
+  value: string
+  name: string
+  avatar: string
+  subtitle: string
+  userName: string
+  userEmail: string
+  zaloUserId: string
+  legacy?: boolean
+}
 const form = reactive({
   status: '', severity: '', type: '', stream: '',
   assignee: null as AssigneeOption | string | null,
+  whitelistAssignee: null as WhitelistAssigneePickerItem | null,
   customer_update: '', resolution: '', note: '',
 })
 
@@ -431,6 +497,100 @@ const userOptions = computed<AssigneeOption[]>(() => {
   })
 })
 
+function safeAvatar(raw?: string | null): string {
+  const url = safeZaloAvatarUrl(raw)
+  if (!url || failedDialogAvatars.value[url]) return ''
+  return url
+}
+
+function markDialogAvatarFailed(raw?: string | null) {
+  const url = safeZaloAvatarUrl(raw)
+  if (url) failedDialogAvatars.value = { ...failedDialogAvatars.value, [url]: true }
+}
+
+function resolveMatchedWhitelistOption(c: CustomerCase): InternalWorkAssigneeOption | null {
+  const list = whitelistAssignees.value
+  if (c.assignee_whitelist_id) {
+    const exact = list.find(o => o.whitelist_id === c.assignee_whitelist_id)
+    if (exact) return exact
+  }
+  if (c.assignee_zalo_id) {
+    const byZalo = list.filter(o => o.zalo_user_id === c.assignee_zalo_id)
+    if (byZalo.length) return byZalo.find(o => o.channel_id === c.channel_id) || byZalo[0]
+  }
+  if (c.assignee_id) {
+    const byUser = list.filter(o => o.user_id === c.assignee_id)
+    if (byUser.length) return byUser.find(o => o.channel_id === c.channel_id) || byUser[0]
+  }
+  return null
+}
+
+const whitelistAssigneeOptions = computed<WhitelistAssigneePickerItem[]>(() => {
+  const nameCounts = new Map<string, number>()
+  for (const opt of whitelistAssignees.value) {
+    nameCounts.set(opt.name, (nameCounts.get(opt.name) || 0) + 1)
+  }
+  const items: WhitelistAssigneePickerItem[] = whitelistAssignees.value.map(opt => {
+    const duplicate = (nameCounts.get(opt.name) || 0) > 1
+    const title = duplicate && opt.channel_name ? `${opt.name} (${opt.channel_name})` : opt.name
+    const systemLabel = opt.user_name && opt.user_email && opt.user_name !== opt.name
+      ? `${opt.user_name} · ${opt.user_email}`
+      : (opt.user_email || opt.user_name || '')
+    const subtitle = [systemLabel, opt.channel_name].filter(Boolean).join(' · ')
+    return {
+      title,
+      value: opt.whitelist_id,
+      name: opt.name,
+      avatar: opt.avatar || '',
+      subtitle,
+      userName: opt.user_name || '',
+      userEmail: opt.user_email || '',
+      zaloUserId: opt.zalo_user_id || '',
+    }
+  })
+  const c = item.value
+  if (c && internalWork.value && !resolveMatchedWhitelistOption(c) && (c.assignee_name || c.assignee_id || c.assignee_zalo_id)) {
+    const legacyLabel = c.assignee_name || c.assignee_id || c.assignee_zalo_id || ''
+    items.push({
+      title: legacyLabel,
+      value: LEGACY_ASSIGNEE_VALUE,
+      name: legacyLabel,
+      avatar: c.assignee_avatar || '',
+      subtitle: t('iw_assignee_unmapped_current'),
+      userName: '',
+      userEmail: '',
+      zaloUserId: c.assignee_zalo_id || '',
+      legacy: true,
+    })
+  }
+  return items
+})
+
+function filterWhitelistAssignee(_value: string, queryText: string, item?: { raw?: WhitelistAssigneePickerItem }): boolean {
+  const q = (queryText || '').trim().toLowerCase()
+  if (!q) return true
+  const raw = item?.raw ?? (item as unknown as WhitelistAssigneePickerItem | undefined)
+  if (!raw) return false
+  return [raw.title, raw.name, raw.userName, raw.userEmail, raw.zaloUserId, raw.subtitle]
+    .some(field => (field || '').toLowerCase().includes(q))
+}
+
+function syncWhitelistAssigneeSelection(c: CustomerCase) {
+  const matched = resolveMatchedWhitelistOption(c)
+  if (matched) {
+    initialWhitelistKey.value = matched.whitelist_id
+    form.whitelistAssignee = whitelistAssigneeOptions.value.find(o => o.value === matched.whitelist_id) || null
+    return
+  }
+  if (c.assignee_name || c.assignee_id || c.assignee_zalo_id) {
+    initialWhitelistKey.value = LEGACY_ASSIGNEE_VALUE
+    form.whitelistAssignee = whitelistAssigneeOptions.value.find(o => o.value === LEGACY_ASSIGNEE_VALUE) || null
+    return
+  }
+  initialWhitelistKey.value = ''
+  form.whitelistAssignee = null
+}
+
 function fill(c: CustomerCase) {
   item.value = c
   form.status = c.status
@@ -438,6 +598,7 @@ function fill(c: CustomerCase) {
   form.type = c.type
   form.stream = c.stream || ''
   form.assignee = c.assignee_name ? { title: c.assignee_name, value: c.assignee_id } : null
+  syncWhitelistAssigneeSelection(c)
   form.customer_update = c.customer_update || ''
   form.resolution = c.resolution || ''
   form.note = ''
@@ -563,6 +724,10 @@ async function load(refreshSessionEvidence = false) {
   const seq = ++loadSeq
   const openedCase = refreshSessionEvidence ? item.value : null
   item.value = null
+  if (!refreshSessionEvidence) {
+    initialWhitelistKey.value = ''
+    form.whitelistAssignee = null
+  }
   events.value = []
   streams.value = []
   alerts.value = []
@@ -589,7 +754,18 @@ async function load(refreshSessionEvidence = false) {
   } catch {
     notify(t('cm_load_failed'), 'error')
   }
-  if (users.value.length === 0 && (!internalWork.value || props.canManageAssignees)) {
+  if (internalWork.value && props.canManageAssignees) {
+    try {
+      const { data } = await api.get<InternalWorkAssigneeOption[]>(`/tenants/${props.tenantId}/internal-work/assignee-options`)
+      if (seq !== loadSeq) return
+      whitelistAssignees.value = Array.isArray(data) ? data : []
+      if (item.value && !refreshSessionEvidence) {
+        syncWhitelistAssigneeSelection(item.value)
+      }
+    } catch {
+      if (seq === loadSeq) whitelistAssignees.value = []
+    }
+  } else if (!internalWork.value && users.value.length === 0) {
     try {
       const { data } = await api.get(`/tenants/${props.tenantId}/users`)
       users.value = Array.isArray(data) ? data : []
@@ -600,6 +776,11 @@ async function load(refreshSessionEvidence = false) {
 }
 
 function assigneeFields() {
+  if (internalWork.value) {
+    const selected = form.whitelistAssignee
+    if (!selected) return { assignee_whitelist_id: '' }
+    return { assignee_whitelist_id: selected.value }
+  }
   const a = form.assignee
   if (!a) return { assignee_name: '', assignee_id: '' }
   if (typeof a === 'string') return { assignee_name: a.trim(), assignee_id: '' }
@@ -610,6 +791,9 @@ function assigneeFields() {
 // assigneeChanged compares the picked person (by user id when there is one),
 // not the name: a renamed user is still the same assignee.
 function assigneeChanged(c: CustomerCase) {
+  if (internalWork.value) {
+    return (form.whitelistAssignee?.value || '') !== initialWhitelistKey.value
+  }
   const a = form.assignee
   if (!a) return !!(c.assignee_name || c.assignee_id)
   if (typeof a === 'string') return a.trim() !== (c.assignee_name || '') || !!c.assignee_id
@@ -721,7 +905,7 @@ onBeforeUnmount(() => {
   clearWorkAttachment()
 })
 
-defineExpose({ form, save, item, images, streams, alerts, internalWork, workAttachments, displayDetail, displayEvidence, durationLabel, loadCaseImage, openWorkAttachment, activeImageUrl, imageErrorId, activeWorkAttachmentUrl, workAttachmentErrorId })
+defineExpose({ form, save, item, images, streams, alerts, internalWork, workAttachments, whitelistAssignees, whitelistAssigneeOptions, displayDetail, displayEvidence, durationLabel, loadCaseImage, openWorkAttachment, activeImageUrl, imageErrorId, activeWorkAttachmentUrl, workAttachmentErrorId })
 </script>
 
 <style scoped>

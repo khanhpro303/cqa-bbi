@@ -325,6 +325,11 @@ func RemoveUserFromTenant(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "user_not_in_tenant"})
 		return
 	}
+	if hasHandlerTable(db.DB, &models.ZaloWhitelist{}) {
+		_ = db.DB.Model(&models.ZaloWhitelist{}).
+			Where("tenant_id = ? AND user_id = ?", tenantID, userID).
+			Update("user_id", "").Error
+	}
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "user.removed", "user", userID,
 		fmt.Sprintf("Gỡ user %s khỏi tenant", userID), "", c.ClientIP())

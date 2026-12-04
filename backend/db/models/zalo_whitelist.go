@@ -6,6 +6,7 @@ type ZaloWhitelist struct {
 	ID          string    `gorm:"type:char(36);primaryKey" json:"id"`
 	TenantID    string    `gorm:"type:char(36);not null;index" json:"tenant_id"`
 	ChannelID   string    `gorm:"type:char(36);index" json:"channel_id"`
+	UserID      string    `gorm:"type:char(36);not null;default:'';index" json:"user_id"`
 	ZaloUserID  string    `gorm:"type:varchar(255);index" json:"zalo_user_id"`
 	Name        string    `gorm:"type:varchar(255)" json:"name"`
 	Avatar      string    `gorm:"type:text" json:"avatar"`
