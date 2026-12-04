@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"log"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -133,6 +134,21 @@ func isPrivateOrdersCustomerQuery(search string) bool {
 // orders-specific tokenizer. Returns nil on a full cache miss.
 func resolveOrdersCustomerCodes(tenantID, search string) []string {
 	return resolveCachedCustomerCodesFromTokens(tenantID, tokenizeOrdersCustomerQuery(search))
+}
+
+var ordersRecentWindowSuffix = regexp.MustCompile(`(?i)(?:^|\s)(?:[357]\s+ng[aà]y|1\s+tu[aầ]n)(?:\s+(?:g[aầ]n\s+[dđ][aâ]y|qua))?(?:\s+(?:[aạ]|nh[eé]))?[\s.!?,;:]*$`)
+
+func splitPrivateOrdersSearch(search string) (customer string, days int) {
+	search = strings.TrimSpace(search)
+	if suffix := ordersRecentWindowSuffix.FindStringIndex(search); suffix != nil {
+		return strings.TrimSpace(search[:suffix[0]]), parseDaysFromSearch(search[suffix[0]:])
+	}
+	return search, 0
+}
+
+func isExplicitOrdersAllCustomers(search string) bool {
+	return allCustomersReplyWords[foldDebtSearch(search)] ||
+		allCustomersReplyWords[foldDebtSearch(strings.Join(tokenizeOrdersCustomerQuery(search), " "))]
 }
 
 // scopeApprovedOrdersCodes intersects cache-resolved customer codes with the

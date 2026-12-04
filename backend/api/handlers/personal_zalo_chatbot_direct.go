@@ -54,6 +54,7 @@ type personalZaloDirectGrant struct {
 	productAdvice     bool
 	skipStockPick     bool
 	advicePermissions *engine.GroupPermissionContext
+	erpPermissions    *engine.GroupPermissionContext
 }
 
 // preparePersonalZaloDirectGrant builds a verified 1:1 turn. plan says who
@@ -124,6 +125,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		grant.agentToken = erpAgentToken
 		if hasERPGrant {
 			grant.customer = permissions.CustomerCode
+			grant.erpPermissions = &permissions
 		}
 		if hasERPGrant && plan.AllowsGroup(agents.ToolGroupProducts) {
 			grant.advicePermissions = &permissions
@@ -231,16 +233,6 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow *engine.Langf
 	if g.agentToken != "" && g.productAdvice {
 		input, prompt = engine.AddProductAdviceInstruction(req.TenantID, input, prompt)
 	}
-	if hasPromotionSource(req.TenantID) && g.advicePermissions != nil &&
-		g.advicePermissions.ToolAllowed(agents.ToolB2BPromotions) && promotionToolAllowedForBot(ctx, g.advicePermissions) {
-		if allowed, _, _ := g.advicePermissions.IsResourceAllowed("products"); allowed {
-			if prompt == "" {
-				input += "\n\n" + promotionAdviceGuide
-			} else {
-				prompt += "\n\n" + promotionAdviceGuide
-			}
-		}
-	}
 	var productCandidates []models.ProductAdvisoryImage
 	if g.advicePermissions != nil {
 		adviceContext, images, err := workers.PersonalZaloProductAdvice(ctx, g.advicePermissions, req.Text)
@@ -260,6 +252,7 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow *engine.Langf
 	if g.replyGuide != "" {
 		input, prompt = engine.AddZaloReplyGuide(input, prompt, g.replyGuide)
 	}
+	input, prompt = engine.AddERPLookupInstructions(input, prompt, g.erpPermissions, strings.HasPrefix(g.turnID, internbotERPReadPrefix), PromotionPromptForTurn(ctx, g.erpPermissions))
 	result, err := langflow.RunFlowWithCustomerUsage(ctx, g.flowScope, g.flowScope, input, g.flow.APIURL, g.flow.APIKey, g.flowID,
 		g.customer, g.permission, g.agentToken, prompt)
 	if err != nil {

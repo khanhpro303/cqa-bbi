@@ -172,7 +172,7 @@ func main() {
 	handlers.SetRecommendRunner(recRunner)
 
 	// Start worker pool (Asynq server)
-	workerPool := workers.NewWorkerPool(cfg, handlers.LookupCurrentZaloOrderDelivery, handlers.HandlePersonalZaloSessionTimeoutTask(cfg))
+	workerPool := workers.NewWorkerPool(cfg, handlers.LookupCurrentZaloOrderDelivery, handlers.HandlePersonalZaloSessionTimeoutTask(cfg), handlers.PromotionPromptForTurn)
 	if workerPool != nil {
 		go func() {
 			if err := workerPool.Start(); err != nil {

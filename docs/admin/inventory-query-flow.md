@@ -1,5 +1,15 @@
 # Luồng truy vấn tồn kho khi khách hỏi bot
 
+## Prompt tra giá, mã SKU và tồn kho
+
+Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra giá, mã SKU và tồn kho**. CQA ghép quy tắc sau prompt nền dựa trên quyền ERP và các công cụ được cấp cho lượt chat. Hai mục xử lý ERP thiếu dữ liệu và cách báo tồn cho khách vẫn dùng khóa cũ và được ghép cùng quy tắc mới.
+
+- **Zalo OA** giữ thứ tự danh sách do ERP trả. Lượt chọn số có thể trả giá cả dòng hoặc mở bước hỏi tồn dòng/SKU. Nếu lượt ban đầu đã có màu, size hoặc nhãn hiệu, lựa chọn dòng giữ các thuộc tính đó cho lượt tra tiếp theo.
+- **Chatbot Zalo cá nhân** xử lý trực tiếp danh sách tồn theo dòng khi có menu được ký. Với câu hỏi giá hoặc màu/size qua hội thoại, trợ lý dùng tên dòng đã chọn cùng thuộc tính còn hiệu lực.
+- **Internbot** dùng quy tắc tra cứu tương ứng để soạn bản nháp cho nhân viên. Trên luồng khách, chỉ nêu còn hàng hoặc hết hàng khi ERP xác nhận. Số tồn khả dụng chỉ dùng cho vai trò nội bộ mà ERP cấp dữ liệu.
+
+Khi các dòng có tên gần giống hoặc dùng chung mã cha, dùng đúng tên dòng đã chọn để khóa biến thể. Giá, số biến thể và trạng thái tồn là các loại dữ liệu riêng. Kết quả trống chỉ cho biết chưa xác nhận được.
+
 Tài liệu này mô tả end-to-end luồng xử lý khi khách hàng nhắn cho bot một câu
 hỏi **tồn kho** trên Zalo OA. Tài liệu bám sát **code hiện tại** (nhánh
 `respondWithLiveDataV2`, erp.go:1700 + resource `product_variants`).

@@ -50,7 +50,7 @@ func setupWarehouseFixture(t *testing.T) (*pkg.CloudifyClient, *atomic.Int32) {
 	})
 
 	zeroStock := models.CachedProduct{MA: "ZERO-STOCK", MA_CHA: "SP457212_DK", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "Bulldog"}
-	variantInStock := models.CachedProduct{MA: "TAIDAT-RED-3XL", MA_CHA: "TAIDAT-LINE", TEN_DONG_BO_WEB: "Tài Đạt Adventure", THUOC_TINH_1: "Đỏ", THUOC_TINH_2: "3XL", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "LS2"}
+	variantInStock := models.CachedProduct{MA: "TAIDAT-RED-3XL", MA_CHA: "TAIDAT-LINE", TEN_DONG_BO_WEB: "Tài Đạt Adventure", THUOC_TINH_1: "Đỏ", THUOC_TINH_2: "3XL", DON_GIA_BAN: 1_250_000, LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "LS2"}
 	variantOutOfStock := models.CachedProduct{MA: "TAIDAT-BLACK-XXXL", MA_CHA: "TAIDAT-LINE", TEN_DONG_BO_WEB: "Tài Đạt Adventure", THUOC_TINH_1: "Đen", THUOC_TINH_2: "XXXL", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "LS2"}
 	variantOtherSize := models.CachedProduct{MA: "TAIDAT-WHITE-XXL", MA_CHA: "TAIDAT-LINE", TEN_DONG_BO_WEB: "Tài Đạt Adventure", THUOC_TINH_1: "Trắng", THUOC_TINH_2: "XXL", LIST_TEN_NHOM_VTHH: "Mũ", NHAN_HIEU_NAME: "LS2"}
 	products := []models.CachedProduct{
@@ -78,9 +78,14 @@ func setupWarehouseFixture(t *testing.T) (*pkg.CloudifyClient, *atomic.Int32) {
 					}
 				}
 				*result = []models.CachedProduct{variantInStock, variantOutOfStock}
-			case strings.Contains(sql, "ma_cha IN") && len(vars) == 3 && vars[0] == stockFixtureTenant && vars[1] == stockFixtureTenant && vars[2] == "Bulldog DOGO":
+			case strings.Contains(sql, "ten_dong_bo_web = ?") && containsFixtureVar(vars, "Tài Đạt Adventure"):
+				*result = []models.CachedProduct{variantInStock, variantOutOfStock}
+			case strings.Contains(sql, "ma_cha IN") && containsFixtureVar(vars, "Bulldog DOGO"):
+				if len(vars) != 4 || vars[0] != stockFixtureTenant || vars[1] != stockFixtureTenant || vars[2] != "Bulldog DOGO" || vars[3] != "Bulldog DOGO" {
+					t.Errorf("warehouse line query must exclude named siblings that share its parent: %s %v", sql, vars)
+				}
 				*result = products
-			case strings.Contains(sql, "ma_cha IN") && len(vars) == 3 && vars[0] == stockFixtureTenant && vars[1] == stockFixtureTenant && vars[2] == "Dòng thiếu dữ liệu":
+			case strings.Contains(sql, "ma_cha IN") && len(vars) == 4 && vars[0] == stockFixtureTenant && vars[1] == stockFixtureTenant && vars[2] == "Dòng thiếu dữ liệu" && vars[3] == "Dòng thiếu dữ liệu":
 				*result = []models.CachedProduct{products[0], missingStock}
 			case len(vars) == 2 && vars[0] == stockFixtureTenant && vars[1] == "SP457996":
 				*result = products[:1]

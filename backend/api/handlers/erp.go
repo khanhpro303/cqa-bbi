@@ -232,15 +232,7 @@ func ERPQuery(c *gin.Context) {
 		// the disambiguation history and is asking the backend NOT to push
 		// the option list again (which would loop on prefix-overlapping web
 		// names like "FF901" vs "FF901 Carbon").
-		//
-		// Skip it for a variant PRICE call (intent=price + color/size): the agent
-		// sometimes sets exact_web_name=true after the customer picks a COLOUR from
-		// an available_colors list, but keeps the old keyword as search. The exact
-		// path would then look up an exact web_name that never matches ("FF901
-		// Carbon" is a substring, not a web_name) and return "không tìm thấy",
-		// bypassing the pivot. Falling through lets the LIKE path resolve the line
-		// and pivot to the exact SKU + price.
-		if req.ExactWebName && strings.TrimSpace(req.Search) != "" && !isVariantPriceIntent(req.Intent, req.Color, req.Size, req.Brand) {
+		if req.ExactWebName && strings.TrimSpace(req.Search) != "" {
 			search := strings.TrimSpace(req.Search)
 			cachedData, err := searchProductsByExactWebNameFromCache(c.Request.Context(), tenantID, search, exactWebNameLineRowCap, engine.ExcludeDKCopies)
 			if err != nil {
@@ -260,6 +252,22 @@ func ERPQuery(c *gin.Context) {
 				log.Printf("[erp_query] exact web-name %q hit the %d-row cap; price range may be partial", search, exactWebNameLineRowCap)
 			}
 			filteredCached, slim := priceExactWebLine(c.Request.Context(), cachedData, productGroups, brandFilter, allBrands)
+			if isVariantPriceIntent(req.Intent, req.Color, req.Size, req.Brand) {
+				// A locked line remains exact even when the call also carries
+				// attributes. A match on a sibling cannot supply its price.
+				variants := slimVariantsForLLM(filterVariantsByAttributes(filteredCached, req.Color, req.Size, req.Brand))
+				response := gin.H{
+					"status": "success", "resource": "product_variants", "source": "astradb_cache_exact_web",
+					"pivoted_from": "products", "data": variants, "count": len(variants),
+					"parent_codes": collectParentCodesFromProducts(filteredCached),
+				}
+				if len(variants) == 0 {
+					response["available_colors"], response["available_sizes"], response["available_brands"] = collectAvailableAttributes(filteredCached)
+				}
+				writeAuditLog(tenantID, permCtx, "product_variants", scopeType, productGroups, search, http.StatusOK, len(variants), c.ClientIP())
+				c.JSON(http.StatusOK, response)
+				return
+			}
 
 			// The debug push gets only rows the caller may see, capped at the
 			// caller's limit: the read above takes the whole line for pricing.
@@ -363,9 +371,13 @@ func ERPQuery(c *gin.Context) {
 				}
 
 				buttons := engine.BuildStockPickPendingButtons(webNames, req.Intent)
+				if !permCtx.PersonalZalo {
+					buttons = engine.BuildProductVariantLineChoices(webNames, req.Intent, req.Color, req.Size, req.Brand)
+				}
 				if permCtx.PersonalZalo {
-					if allExactWebNames && strings.EqualFold(strings.TrimSpace(req.Intent), engine.StockPickIntentStock) &&
-						strings.TrimSpace(req.Color) == "" && strings.TrimSpace(req.Size) == "" {
+					inventoryAllowed, _, _ := permCtx.IsResourceAllowed("inventory")
+					if allExactWebNames && inventoryAllowed && permCtx.ToolAllowed("inventory_by_line") &&
+						strings.EqualFold(strings.TrimSpace(req.Intent), engine.StockPickIntentStock) && !hasVariantAttribute(req.Color, req.Size, req.Brand) {
 						recordPersonalZaloStockMenu(c.Request.Context(), permCtx, buttons)
 					}
 				} else {
@@ -561,8 +573,20 @@ func ERPQuery(c *gin.Context) {
 			writeAuditLog(tenantID, permCtx, req.Resource, scopeType, productGroups, req.Search, http.StatusBadRequest, 0, c.ClientIP())
 			return
 		}
+		lineWebName := ""
+		if req.ExactWebName {
+			lineWebName = strings.TrimSpace(req.Search)
+			if lineWebName == "" {
+				c.JSON(http.StatusBadRequest, gin.H{
+					"error":   "missing_exact_web_name",
+					"message": "exact_web_name=true yêu cầu search là tên dòng web đã chọn.",
+				})
+				writeAuditLog(tenantID, permCtx, req.Resource, scopeType, productGroups, req.Search, http.StatusBadRequest, 0, c.ClientIP())
+				return
+			}
+		}
 
-		response, err := buildVariantResponse(c.Request.Context(), tenantID, parentCode, req.Color, req.Size, req.Brand, req.Limit, productGroups, brandFilter, allBrands, "")
+		response, err := buildVariantResponse(c.Request.Context(), tenantID, parentCode, req.Color, req.Size, req.Brand, req.Limit, productGroups, brandFilter, allBrands, lineWebName)
 		if err != nil {
 			log.Printf("[erp_query] variant attribute search error: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{
@@ -731,14 +755,7 @@ func shouldPivotToVariant(intent, color, size, brand, resolvedParent string) boo
 	return isVariantPriceIntent(intent, color, size, brand)
 }
 
-// isVariantPriceIntent reports whether a products call is really a PRICE question
-// about ONE concrete variant (intent=price + a color/size/brand). Such a call must
-// NOT be served by the exact-web short-circuit (which answers at the family level
-// and ignores attributes): exact_web_name is for bare web-name picks that carry no
-// color/size. When the agent sets exact_web_name=true but ALSO passes a color/size
-// price question (e.g. picking a colour from an available_colors list), we skip the
-// exact-web path so the request flows into the pivot-capable resolution instead of
-// failing with "không tìm thấy" on a web_name that was never an exact match.
+// isVariantPriceIntent identifies prices requested by color, size or brand.
 func isVariantPriceIntent(intent, color, size, brand string) bool {
 	if !strings.EqualFold(strings.TrimSpace(intent), "price") {
 		return false
@@ -2212,7 +2229,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 		defer cancel()
 		c.Request = c.Request.WithContext(stockCtx)
 
-		if parentCode != "" && search != "" {
+		if !exactWebName && parentCode != "" && search != "" {
 			matchedProducts, errSearch := searchProductsFromCacheWithFilter(c.Request.Context(), tenantID, search, parentCode, 20)
 			if errSearch == nil && len(matchedProducts) > 0 {
 				matchedProducts = filterWarehouseProducts(matchedProducts, productGroups, brandFilter, allBrands)
@@ -2281,6 +2298,8 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			exactRows, errExact := searchProductsByExactWebNameFromCache(c.Request.Context(), tenantID, search, 100)
 			if errExact != nil {
 				log.Printf("[inventory_query] exact web-name search error for tenant=%s search=%s: %v", tenantID, search, errExact)
+				c.JSON(http.StatusBadGateway, gin.H{"error": "catalog_unavailable"})
+				return
 			}
 			exactRows = filterWarehouseProducts(exactRows, productGroups, brandFilter, allBrands)
 
@@ -2293,17 +2312,20 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			// matching variant SKU(s) under this exact line and return their live
 			// stock so the agent answers directly. Mirrors the PRICE-intent guard
 			// (isVariantPriceIntent) at the top products branch, but for stock.
-			if hasVariantAttribute(color, size, brand) {
+			if hasVariantAttribute(color, size, brand) || len(exactRows) == 0 {
 				variantRows := filterVariantsByAttributes(exactRows, color, size, brand)
-				if len(variantRows) > 0 {
-					if resolveVariantStockDirect(c, client, tenantID, permCtx, productGroups, scopeType, search, variantRows) {
-						return
-					}
+				if len(variantRows) > 0 && resolveVariantStockDirect(c, client, tenantID, permCtx, productGroups, scopeType, search, variantRows) {
+					return
 				}
-				// Color/size named but nothing matched under this exact line → fall
-				// through to the picker so the customer still gets a usable next step
-				// instead of silence.
-				log.Printf("[inventory_query] exact-web variant filter matched 0 for '%s' (color=%q size=%q brand=%q); falling back to dòng-vs-SKU picker", search, color, size, brand)
+				// An exact lookup cannot broaden to sibling lines or an unfiltered
+				// SKU when the selected attribute or line has no visible matches.
+				writeAuditLog(tenantID, permCtx, resource, scopeType, productGroups, search, http.StatusOK, 0, c.ClientIP())
+				c.JSON(http.StatusOK, gin.H{
+					"status": "success", "resource": resource, "count": 0, "data": []gin.H{},
+					"lookup_outcome":   "no_visible_match",
+					"customer_message": "Dạ em chưa xác nhận được tồn khả dụng cho dòng và thuộc tính đã chọn ạ.",
+				})
+				return
 			}
 
 			if len(exactRows) > 1 {
@@ -2621,11 +2643,15 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			}
 
 			state, hasState := takeOrdersCustomerState(ctxReq, tenantID, permCtx)
-			if hasState && permCtx.PersonalZalo {
+			if hasState && state.Stage != engine.OrderCustomerStageAllTimeRange {
 				state.Codes = scopeApprovedOrdersCodes(state.Codes, scopeType, ownCodes, allowedCodes)
 				hasState = len(state.Codes) != 0
 			}
-			if hasState {
+			customerSearch, recentDays := splitPrivateOrdersSearch(search)
+			orderCode := extractOrderCode(search)
+			allCustomers := isExplicitOrdersAllCustomers(customerSearch)
+			genericCustomer := isPrivateOrdersCustomerQuery(customerSearch)
+			if hasState && orderCode == "" {
 				switch state.Stage {
 				case engine.OrderCustomerStagePick:
 					// "tất cả" is the explicit escape: keep every previously-matched
@@ -2635,7 +2661,11 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					// ("nếu all thì summary hết"). The old code set chosen=state.Codes
 					// here, then fell into the len>1 case below and re-asked the same
 					// pick prompt forever — that loop is the bug this removes.
-					if isAllCustomersReply(search) {
+					if allCustomers {
+						if recentDays > 0 {
+							targetCodes = state.Codes
+							break
+						}
 						storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageTimeRange, Codes: state.Codes})
 						pushPrompt(ordersTimeRangePromptText)
 						ordersPromptResponse()
@@ -2647,7 +2677,11 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					// the pick prompt loops forever (mirror of the debt fix). The
 					// enumerated prompt below lists the real sub-codes so staff can
 					// pick the account that actually holds the orders.
-					if exact := exactCustomerCodePick(search, state.Codes); exact != "" {
+					if exact := exactCustomerCodePick(customerSearch, state.Codes); exact != "" {
+						if recentDays > 0 {
+							targetCodes = []string{exact}
+							break
+						}
 						storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageTimeRange, Codes: []string{exact}})
 						pushPrompt(ordersTimeRangePromptText)
 						ordersPromptResponse()
@@ -2656,7 +2690,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					// Otherwise this turn names a (new) customer. Resolve the reply
 					// against the cache + scope DIRECTLY — not constrained to the
 					// previously-offered set — so any in-scope code advances.
-					chosen := scopeApprovedOrdersCodes(resolveOrdersCustomerCodes(tenantID, search), scopeType, ownCodes, allowedCodes)
+					chosen := scopeApprovedOrdersCodes(resolveOrdersCustomerCodes(tenantID, customerSearch), scopeType, ownCodes, allowedCodes)
 					switch {
 					case len(chosen) == 0:
 						// Nothing in scope resolved — re-list the candidates we have.
@@ -2672,33 +2706,40 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 						ordersPromptResponse()
 						return
 					}
+					if recentDays > 0 {
+						targetCodes = chosen
+						break
+					}
 					storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageTimeRange, Codes: chosen})
 					pushPrompt(ordersTimeRangePromptText)
 					ordersPromptResponse()
 					return
-				case engine.OrderCustomerStageTimeRange:
-					switch {
-					case parseDaysFromSearch(search) > 0:
-						targetCodes = state.Codes // fall through to the date-window query
-					case extractOrderCode(search) != "":
-						// staff pivoted to a specific order code — let the
-						// single-order branch handle it (state already consumed).
-					default:
-						storeOrdersCustomerState(ctxReq, tenantID, permCtx, state)
-						pushPrompt(ordersTimeRangePromptText)
-						ordersPromptResponse()
-						return
+				case engine.OrderCustomerStageTimeRange, engine.OrderCustomerStageAllTimeRange:
+					if genericCustomer && recentDays > 0 {
+						targetCodes = state.Codes
+						break
 					}
+					// A named customer is a new lookup, with or without a date.
+					hasState = false
+				default:
+					hasState = false
 				}
-			} else if extractOrderCode(search) == "" {
+			}
+			if !hasState && orderCode == "" {
 				// No in-flight flow and not a specific order code.
-				if isPrivateOrdersCustomerQuery(search) {
+				if genericCustomer {
 					pushPrompt(ordersCustomerPromptText)
 					ordersPromptResponse()
 					return
 				}
-				if !isAllCustomersReply(search) && len(tokenizeOrdersCustomerQuery(search)) > 0 {
-					approved := scopeApprovedOrdersCodes(resolveOrdersCustomerCodes(tenantID, search), scopeType, ownCodes, allowedCodes)
+				if allCustomers && recentDays == 0 {
+					storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageAllTimeRange})
+					pushPrompt(ordersTimeRangePromptText)
+					ordersPromptResponse()
+					return
+				}
+				if !allCustomers {
+					approved := scopeApprovedOrdersCodes(resolveOrdersCustomerCodes(tenantID, customerSearch), scopeType, ownCodes, allowedCodes)
 					if len(approved) == 0 {
 						writeAuditLog(tenantID, permCtx, resource, scopeType, productGroups, search, http.StatusBadRequest, 0, c.ClientIP())
 						c.JSON(http.StatusBadRequest, gin.H{
@@ -2716,7 +2757,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					}
 					// Exactly one customer. If the staff already gave a window in
 					// the same message, answer now; otherwise ask for the window.
-					if parseDaysFromSearch(search) > 0 {
+					if recentDays > 0 {
 						targetCodes = approved
 					} else {
 						storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageTimeRange, Codes: approved})
@@ -2725,8 +2766,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 						return
 					}
 				}
-				// else: all-customers reply or a bare date window with no
-				// customer → fall through to the scope-wide behaviour below.
+				// An explicit all-customers request with a window keeps the granted scope.
 			}
 		}
 

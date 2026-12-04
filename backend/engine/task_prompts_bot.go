@@ -20,10 +20,13 @@ const (
 const (
 	PromptMissingDataRules   = "chatbot_missing_data_rules"
 	PromptPublicStockRules   = "chatbot_public_stock_rules"
+	PromptProductLookup      = "chatbot_product_lookup"
 	PromptPublicOrderLookup  = "chatbot_public_order_lookup"
+	PromptDebtLookup         = "chatbot_debt_lookup"
 	PromptUnansweredHandover = "chatbot_unanswered_handover"
 	PromptBusinessScope      = "chatbot_business_scope"
 	PromptProductAdvice      = "chatbot_product_advice"
+	PromptB2BPromotions      = "chatbot_b2b_promotions"
 	PromptKnowledgeImages    = "chatbot_knowledge_images"
 	PromptGuestKnowledge     = "chatbot_guest_knowledge"
 	PromptOrderApproval      = AITaskOrderApproval
@@ -64,7 +67,7 @@ var chatbotRulePrompts = []TaskPrompt{
 		Key:         PromptMissingDataRules,
 		Group:       "chatbot",
 		Title:       "Quy tắc khi ERP không có dữ liệu",
-		Description: "Zalo OA: nối vào system prompt của bot ở mọi lượt chat (khi có system prompt) mà trợ lý đang trả lời được tra sản phẩm, tồn kho. Dạy bot tra giá, mã, tồn đúng nguồn ERP, và trả lời thế nào khi ERP không thấy sản phẩm hay báo lỗi.",
+		Description: "Cách xử lý khi công cụ tra giá, mã hoặc tồn thiếu dữ liệu. Dùng cùng prompt tra sản phẩm trên Zalo OA, Chatbot Zalo cá nhân và Internbot.",
 		Instructions: `QUY TẮC TRẢ LỜI KHI THIẾU DỮ LIỆU
 Áp dụng các quy tắc dưới đây nếu hướng dẫn khác trong prompt có nội dung mâu thuẫn. Trả lời khách bằng ngôn ngữ họ đang dùng, dùng tiếng Việt cho hội thoại tiếng Việt.
 - Tra giá, mã sản phẩm và tồn kho bằng ERP. Chỉ dùng tồn khả dụng tại Kho Tổng để trả lời về tồn hoặc còn/hết hàng. Với câu hỏi nối tiếp, giữ các thuộc tính khách vẫn cần và mở tra cứu theo thuộc tính khách đang hỏi. Tồn khả dụng lớn hơn 0 xác nhận còn hàng; 0 hoặc âm xác nhận hiện không có hàng khả dụng. Kết quả rỗng hoặc thiếu trường tồn chưa xác nhận được. Nếu khách hỏi riêng tồn vật lý thì nói rõ công cụ đang tra tồn khả dụng.
@@ -75,21 +78,41 @@ var chatbotRulePrompts = []TaskPrompt{
 		Key:         PromptPublicStockRules,
 		Group:       "chatbot",
 		Title:       "Tồn kho với khách: chỉ báo còn hay hết hàng",
-		Description: "Zalo OA: nối vào system prompt khi người chat không phải nhân viên và trợ lý đang trả lời được tra sản phẩm, tồn kho. Không cho bot nêu số lượng tồn với khách.",
+		Description: "Cách diễn đạt tồn khả dụng cho khách trên Zalo OA, Chatbot Zalo cá nhân và bản nháp Internbot. Hệ thống giới hạn dữ liệu khách nhìn thấy.",
 		Instructions: `QUY TẮC TRẢ LỜI TỒN KHO CHO KHÁCH HÀNG (BẮT BUỘC)
 Áp dụng quy tắc dưới đây thay cho mọi hướng dẫn khác về số lượng tồn kho khi trả lời khách hàng.
 - Khi trả lời về tồn kho, còn hàng/hết hàng, chọn màu/size hoặc giỏ hàng không đủ tồn: CHỈ báo trạng thái "còn hàng" (khi in_stock=true / còn khả dụng) hoặc "hết hàng" / "hiện không có hàng khả dụng" (khi in_stock=false / hết khả dụng).
 - TUYỆT ĐỐI KHÔNG nêu số lượng tồn kho cụ thể (kể cả tổng tồn dòng, tồn từng màu/size hay số lượng tồn còn lại), ngay cả khi khách hỏi "còn mấy cái / bao nhiêu con". Nếu khách hỏi "còn size nào", chỉ liệt kê tên các size còn hàng hoặc hết hàng.`,
 	},
 	{
+		Key:          PromptProductLookup,
+		Group:        "chatbot",
+		Title:        "Tra giá, mã SKU và tồn kho",
+		Description:  "Dùng chung trên Zalo OA, Chatbot Zalo cá nhân và Internbot theo quyền ERP và công cụ của lượt chat. Điều chỉnh cách trình bày tại đây.",
+		Instructions: `Nêu tên dòng, màu, size, mã SKU, giá và trạng thái tồn khi những thông tin đó đúng với câu hỏi. Khi cần chọn trong danh sách, dùng tên dòng nguyên văn và trình bày để người nhắn dễ chọn.`,
+		Format:       productLookupFixedPolicy + "\n\n" + productSearchPolicy + "\n" + productVariantPolicy + "\n" + productLineStockPolicy + "\n" + productSKUStockPolicy + "\n" + productVariantStockPolicy + "\n\n" + productPublicStockPolicy,
+	},
+	{
 		Key:         PromptPublicOrderLookup,
 		Group:       "chatbot",
-		Title:       "Tra đơn hàng của khách",
-		Description: "Zalo OA: nối vào system prompt cho khách hàng khi kênh bật chuyển câu hỏi chưa trả lời được (unanswered_handover_enabled trong cấu hình kênh) và trợ lý được tra đơn. Dạy bot tra đơn hôm nay trước khi hỏi khoảng ngày.",
-		Instructions: `QUY TẮC ƯU TIÊN TRA ĐƠN HÀNG CỦA KHÁCH
-- Với "đơn hàng nào sắp giao", "đơn nào đang giao" hoặc yêu cầu xem tình trạng đơn hiện tại, trước khi trả lời phải gọi lookup_order. Khi khách chưa nêu mã đơn hay khoảng ngày, dùng search="đơn hàng" để ERP tra các đơn phát sinh hôm nay theo giờ Việt Nam. Không hỏi số ngày trước lần tra đầu.
-- Nếu đang nói về đơn và khách muốn mặc định xem kết quả hiện tại, tra lại hôm nay bằng search="đơn hàng"; đừng lặp lại khoảng 3/5/7 ngày cũ. Dùng khoảng ngày khách vừa chủ động yêu cầu nếu có.
-- Sau khi có kết quả, ưu tiên trạng thái ERP khi nói đơn đang giao hoặc chờ giao. Chỉ nêu ngày hẹn của đơn khi có scheduled_delivery_date. Nếu hôm nay không có kết quả phù hợp, nêu phạm vi đã tra rồi mới gợi ý mở rộng.`,
+		Title:       "Tra đơn hàng và trạng thái giao hàng",
+		Description: "Cách trình bày kết quả cho lượt được tra đơn qua AI trên Zalo OA, Chatbot Zalo cá nhân và Internbot. Chính sách tra cứu cố định được ghép theo vai trò của lượt chat.",
+		Instructions: `CÁCH TRÌNH BÀY KẾT QUẢ TRA ĐƠN
+- Trả lời ngắn gọn bằng ngôn ngữ người nhắn. Nêu trạng thái và khoảng đã tra trước, bổ sung mã đơn, giá trị hoặc dòng hàng khi liên quan đến câu hỏi.
+- Với câu hỏi về nhiều đơn, nêu tổng hoặc số đơn theo trạng thái khi kết quả có tổng hợp. Nếu người nhắn hỏi cụ thể đơn nào, liệt kê tối đa 5 đơn gần nhất phù hợp và ghi rõ nếu danh sách chỉ là một phần của kết quả.`,
+		Format: orderFixedPolicy + "\n" + orderLegacyToolPolicy + "\n\n" + orderPublicHeading + "\n" + orderPublicPolicy + "\n\n" + orderDraftPolicy + "\n\n" + orderPrivatePolicy,
+	},
+	{
+		Key:         PromptDebtLookup,
+		Group:       "chatbot",
+		Title:       "Tra cứu công nợ",
+		Description: "Zalo OA, Chatbot Zalo cá nhân và Internbot: nối động vào prompt khi phiên đã xác thực, có quyền công nợ và agent đang dùng được lookup_debt. Phần này điều chỉnh cách trình bày; quy tắc chọn khách, chọn kỳ và bảo mật được hệ thống giữ cố định theo từng chế độ.",
+		Instructions: `CÁCH TRÌNH BÀY KẾT QUẢ CÔNG NỢ
+- Trả lời ngắn gọn bằng tiếng Việt và chỉ dùng dữ liệu do lookup_debt trả về trong lượt tra cứu hiện tại. Không suy đoán số tiền, kỳ, khách hàng, ngày bắt đầu hay ngày kết thúc còn thiếu.
+- Nêu rõ khách hàng bằng MA_KHACH_HANG và TEN_KHACH_HANG khi công cụ có trả về. Dùng NO_SO_DU_DAU_KY làm nợ đầu kỳ và NO_SO_DU_CUOI_KY làm nợ cuối kỳ; dùng trường nguyên tệ tương ứng khi cần. Không lấy NO_TRUOC hoặc NO_SAU để đổi nghĩa các trường chuẩn.
+- Nêu kỳ đã chọn (tháng này, tháng trước hoặc quý này). Chỉ nêu khoảng ngày tu_ngay–den_ngay khi cả hai trường thực sự có trong kết quả; nếu Cloudify không trả ngày thì chỉ nói tên kỳ đã chọn.
+- Khi kết quả có nhiều mã khách hoặc tài khoản công nợ, trình bày riêng từng mã/tài khoản trong đúng phạm vi công cụ trả về, không gộp nhầm và không bỏ sót. Nếu không có dữ liệu, nói đúng là chưa có dữ liệu trong kỳ đã tra; không tự tạo số dư.`,
+		Format: debtFixedPolicy,
 	},
 	{
 		Key:         PromptUnansweredHandover,
@@ -127,6 +150,21 @@ Khi người dùng hỏi một tính năng cụ thể, trả lời thẳng vào 
 - Với mẫu đã có bài gốc, chỉ gọi search_knowledge hoặc công cụ tìm kiếm vector khi khách hỏi một tính năng cụ thể, bài gốc còn thiếu ngữ cảnh và phiên có quyền tra tài liệu. Quy tắc này được ưu tiên khi mô tả công cụ hướng dẫn tra cứu chung. Nếu phiên không nhận được bài gốc, dùng nguồn tài liệu được phép của phiên. Truy vấn theo đúng tên hoặc mã mẫu và chi tiết khách hỏi. Mỗi đặc điểm hoặc lợi ích phải có căn cứ nói rõ về đúng mẫu. Không lấy tính năng của mẫu khác, kiến thức chung về hãng/ngành hoặc câu trả lời cũ để lấp chỗ trống.
 - Giữ nguyên tên bộ phận, thuật ngữ kỹ thuật, tên vật liệu, công nghệ và phụ kiện theo nguồn. Khi bài mô tả ghi tên bộ phận đầy đủ hơn bảng thông số, chép nguyên cụm đầy đủ từ bài mô tả. Giữ nguyên mã tiêu chuẩn, mức, đơn vị và cách viết tên thương mại. Rút gọn câu xung quanh thuật ngữ, không lược chữ bên trong tên bộ phận hay thay bằng từ gần nghĩa.
 - Phân biệt phụ kiện tặng kèm, tính năng tích hợp và thiết kế chờ lắp. Bỏ lời quảng cáo kiểu bảo đảm tuyệt đối. Dùng ERP cho giá, tồn kho và biến thể hiện có khi người dùng hỏi và phiên có quyền. Không dùng giá hay trạng thái bán hàng từ bài giới thiệu.`,
+	},
+	{
+		Key:         PromptB2BPromotions,
+		Group:       "chatbot",
+		Title:       "Tra cứu khuyến mãi B2B",
+		Description: "Nối vào prompt của Zalo OA, Chatbot Zalo cá nhân và Internbot khi trợ lý có công cụ tra khuyến mãi B2B. Đây là phần quy tắc dùng chung; quy tắc mã đại lý theo vai trò được hệ thống nối riêng.",
+		Instructions: `## Tra cứu khuyến mãi B2B
+
+Khách hoặc nhân viên hỏi CTKM, ưu đãi, giảm giá theo chương trình, mua bao nhiêu được tặng gì hoặc đơn đạt bậc quà nào thì gọi lookup_b2b_promotions ở lượt hiện tại trước khi tư vấn. Dùng source=web_dealer cho Web Dealer và source=mini_app cho Mini App. Khi câu hỏi chưa chỉ rõ kênh hoặc muốn so sánh hai kênh, bỏ trống source và ghi rõ nguồn của từng ưu đãi. Có thể tra theo mã chương trình, SKU hoặc tên dòng.
+
+Chỉ dùng chương trình khi kết quả có state=current và nguồn đó có giá trị current trong source_states. Lịch sử chat, tài liệu và giá bán thông thường không xác nhận thể lệ đang chạy. Nguồn current trả rỗng thì nói chưa tìm thấy chương trình phù hợp trong nguồn đó. Với unavailable, lỗi hoặc chưa cập nhật, nói “chưa xác nhận được chương trình của nguồn này” và đề nghị nhân viên kiểm tra. Tuyệt đối không kết luận nguồn đó không có khuyến mãi. Nếu state=search_required, xin mã chương trình, SKU hoặc tên dòng.
+
+Nêu điều kiện mua, quà hoặc mức giảm và thời hạn theo giờ Việt Nam nếu có. Chỉ truyền SKU, số lượng và giá trị đơn khi đã biết đúng theo thể lệ. Với bậc hóa đơn Web Dealer, dùng tổng theo giá bán lẻ, bỏ dòng quà 0đ và chỉ dùng bậc cao nhất đủ điều kiện. Không cộng dồn ưu đãi giữa các chương trình hay kênh. Xác nhận phân bổ hàng, tồn quà và ưu đãi cuối tại kênh đặt hàng.
+
+Khi hỏi chung chương trình nào đang có, bỏ trống search. Chỉ điền search bằng tên hoặc mã chương trình, tên dòng sản phẩm hay SKU cụ thể mà người hỏi nêu. Tên đại lý và cụm như “khuyến mãi hiện có” không phải từ khóa sản phẩm hay chương trình. Nếu lỡ đưa từ khóa chung và kết quả rỗng, tra lại một lần với đúng nguồn và bỏ trống search.`,
 	},
 	{
 		Key:          PromptKnowledgeImages,

@@ -48,8 +48,8 @@ var erpMCPTools = []erpMCPTool{
 	promotionMCPTool(),
 	catalogImageMCPTool(),
 	kiotVietReconcileMCPTool(),
-	newERPMCPTool("search_products", "Tìm dòng sản phẩm, giá, hoặc các dòng trùng tên. search là tên, mã hoặc loại sản phẩm khách hỏi. intent là price hoặc stock. Tool này không trả tồn kho. Nếu cần tồn theo màu hay size, lấy mã cha rồi gọi search_product_variants với include_stock=true. Chỉ dùng inventory_by_line khi cần tồn tổng của dòng."+erpLookupToolInstruction, "products", []string{"search"}, "search", "limit", "intent", "exact_web_name", "color", "size", "brand", "parent_code"),
-	newERPMCPTool("search_product_variants", erpVariantToolDescription+" include_stock đính kèm tồn khả dụng 1.KHO-TONG khi tra được. Biến thể thiếu ton_kho chưa có kết quả tồn."+erpLookupToolInstruction, "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock"),
+	newERPMCPTool("search_products", "Tìm dòng, mã cha và giá. search là tên hoặc mã khách hỏi. Chọn intent=price (giá), stock (tồn), sku (mã SKU) hoặc price_stock (cả giá và tồn). Tool này không trả tồn kho. Nếu cần tồn theo màu hay size, lấy mã cha rồi gọi search_product_variants với include_stock=true."+erpLookupToolInstruction, "products", []string{"search"}, "search", "limit", "intent", "exact_web_name", "color", "size", "brand", "parent_code"),
+	newERPMCPTool("search_product_variants", erpVariantToolDescription+" Khi đã chọn đúng một dòng web, truyền search là tên dòng đó và exact_web_name=true để không lẫn biến thể của dòng anh em dùng chung parent_code. include_stock đính kèm tồn khả dụng 1.KHO-TONG khi tra được. Biến thể thiếu ton_kho chưa có kết quả tồn."+erpLookupToolInstruction, "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock", "exact_web_name"),
 	newERPMCPTool("inventory_by_sku", "Tra tồn khả dụng 1.KHO-TONG của MỘT biến thể. Khi chỉ có tên dòng và thuộc tính màu/size, dùng search cùng color/size/brand để phân giải SKU. Hỏi tồn của cả dòng thì dùng inventory_by_line; nếu lỡ truyền mã cha, hệ thống trả tổng cả dòng."+erpLookupToolInstruction, "inventory", nil, "sku", "search", "limit", "parent_code", "exact_web_name", "color", "size", "brand"),
 	newERPMCPTool("inventory_by_line", "Cộng tồn khả dụng 1.KHO-TONG của các SKU được phép xem thuộc dòng đã xác nhận (line_name là web_name chính xác, ví dụ LS2 FF818). Nếu tên còn mơ hồ, dùng search_products trước."+erpLookupToolInstruction, "inventory", []string{"line_name"}, "line_name"),
 	newERPMCPTool("find_customer", "Tra thông tin khách hàng theo tên hoặc mã trong phạm vi được phép.", "customers", nil, "search", "limit", "partner_id"),
@@ -93,6 +93,13 @@ func erpMCPListedTools(tenantID, agentType string, preview, personalComplaint bo
 	tools := append(erpMCPToolsForAgent(agentType), listedOrderTools()...)
 	if !hasPromotionSource(tenantID) {
 		tools = slices.DeleteFunc(tools, func(tool erpMCPTool) bool { return tool.Name == agents.ToolB2BPromotions })
+	} else {
+		for i := range tools {
+			if isB2BPromotionTool(tools[i]) {
+				tools[i].Description = engine.PromotionAdvice(tenantID, agentType)
+				break
+			}
+		}
 	}
 	tools = append(tools, knowledgeMCPTool(tenantID), complaintMCPTool())
 	return append(tools, recommendTools(tenantID)...)
@@ -392,6 +399,19 @@ func erpMCPQuery(tool erpMCPTool, args map[string]json.RawMessage) ([]byte, erro
 			payload["exact_sku"] = true
 		} else if len(args["search"]) == 0 && len(args["parent_code"]) == 0 {
 			return nil, &erpMCPArgumentError{"search"}
+		}
+	}
+	if tool.Name == "search_product_variants" {
+		var exactWebName bool
+		if raw, ok := args["exact_web_name"]; ok {
+			_ = json.Unmarshal(raw, &exactWebName)
+		}
+		if exactWebName {
+			var search string
+			if json.Unmarshal(args["search"], &search) != nil || strings.TrimSpace(search) == "" {
+				return nil, &erpMCPArgumentError{"search"}
+			}
+			payload["search"] = strings.TrimSpace(search)
 		}
 	}
 	return json.Marshal(payload)

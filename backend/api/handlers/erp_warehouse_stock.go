@@ -18,7 +18,7 @@ type warehouseStockMode int
 const (
 	// warehouseBySKU reads one exact SKU.
 	warehouseBySKU warehouseStockMode = iota
-	// warehouseByLine sums every SKU under the parent codes of a web line name.
+	// warehouseByLine sums the selected web line, including its unlabelled SKUs.
 	warehouseByLine
 	// warehouseByParent sums every SKU under one parent code (ma_cha).
 	warehouseByParent
@@ -85,7 +85,7 @@ func respondWithWarehouseStock(c *gin.Context, client *pkg.CloudifyClient, permi
 	case warehouseByLine:
 		parents := db.DB.WithContext(ctx).Model(&models.CachedProduct{}).
 			Where("tenant_id = ? AND ten_dong_bo_web = ? AND ma_cha <> ''", tenantID, term).Distinct("ma_cha")
-		query = query.Where("ma_cha IN (?)", parents)
+		query = query.Where("ma_cha IN (?)", parents).Scopes(webLineScope(term))
 	case warehouseByParent:
 		// A parent's line also owns the stock of its "_DK" copy parent, which
 		// the catalog no longer lists separately.

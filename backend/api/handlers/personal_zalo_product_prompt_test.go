@@ -1,0 +1,251 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+)
+
+func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) {
+	const (
+		encryptionKey = "0123456789abcdef0123456789abcdef"
+		tenantID      = "product-prompt-tenant"
+		channelID     = "product-prompt-channel"
+		customerCode  = "PRODUCT001"
+		crmGroupID    = "product-prompt-group"
+		basePrompt    = "AI ENGINE PRODUCT BASE"
+		agentPrompt   = "AGENT PRODUCT BASE"
+		productRule   = "QUY TẮC TRA GIÁ, MÃ SKU VÀ TỒN KHO"
+		draftRule     = "INTERNBOT SOẠN BẢN NHÁP TRA SẢN PHẨM"
+		toolsRule     = "CÔNG CỤ TRA SẢN PHẨM ĐƯỢC CẤP"
+	)
+
+	database, err := gorm.Open(mysql.New(mysql.Config{
+		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,
+	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := database.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousDB := db.DB
+	db.DB = database
+	t.Cleanup(func() {
+		db.DB = previousDB
+		_ = pool.Close()
+	})
+
+	resourcesEnabled := true
+	if err := database.Callback().Query().After("gorm:query").Register("test:personal-zalo-product-prompt", func(query *gorm.DB) {
+		switch row := query.Statement.Dest.(type) {
+		case *models.ZaloCustomer:
+			*row = models.ZaloCustomer{
+				ID: "product-prompt-customer", TenantID: tenantID, Status: "approved", CustomerCode: customerCode,
+			}
+		case *[]string:
+			*row = []string{customerCode}
+		case *[]models.CRMGroup:
+			*row = []models.CRMGroup{{ID: crmGroupID, TenantID: tenantID, Name: "Nhóm tra sản phẩm"}}
+		case *models.CRMGroup:
+			*row = models.CRMGroup{
+				ID: crmGroupID, TenantID: tenantID, Name: "Nhóm tra sản phẩm", CustomerCode: customerCode,
+				ChannelID: channelID, ZaloGroupID: "product-supervisor-group",
+			}
+		case *[]models.CRMGroupCustomerCode:
+			*row = []models.CRMGroupCustomerCode{{
+				TenantID: tenantID, GroupID: crmGroupID, CustomerCode: customerCode, IsPrimary: true,
+			}}
+		case *[]models.ERPEndpoint:
+			if resourcesEnabled {
+				*row = []models.ERPEndpoint{
+					{TenantID: tenantID, GroupID: crmGroupID, Resource: "products", IsEnabled: true, ScopeType: "own", AllBrands: true},
+					{TenantID: tenantID, GroupID: crmGroupID, Resource: "inventory", IsEnabled: true, ScopeType: "own", AllBrands: true},
+				}
+			} else {
+				*row = []models.ERPEndpoint{{
+					TenantID: tenantID, GroupID: crmGroupID, Resource: "debt", IsEnabled: true, ScopeType: "own",
+				}}
+			}
+		case *[]models.CachedProduct:
+			*row = nil
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	type capturedRequest struct {
+		prompt     string
+		permission engine.GroupPermissionContext
+	}
+	var captured capturedRequest
+	flow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.Method == http.MethodGet {
+			_, _ = fmt.Fprint(w, `{"data":{"nodes":[{"id":"Agent-product","data":{"node":{"template":{"system_prompt":{}}}}}]}}`)
+			return
+		}
+		if request.URL.Path != "/api/v1/run/product-public" || request.Header.Get("X-API-Key") != "product-flow-key" {
+			t.Errorf("unexpected Langflow request: %s key=%q", request.URL.Path, request.Header.Get("X-API-Key"))
+		}
+		var payload struct {
+			Tweaks map[string]any `json:"tweaks"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
+			t.Errorf("decode Langflow request: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		agent, _ := payload.Tweaks["Agent-product"].(map[string]any)
+		captured.prompt, _ = agent["system_prompt"].(string)
+		permission, err := engine.VerifyPermissionToken(
+			request.Header.Get("X-Langflow-Global-Var-ERP_PERMISSION_TOKEN"), encryptionKey,
+		)
+		if err != nil {
+			t.Errorf("verify Langflow ERP permission: %v", err)
+		} else {
+			captured.permission = *permission
+		}
+		_, _ = fmt.Fprint(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":"Dạ, em sẽ tra đúng dòng, màu/size, giá và tồn khả dụng ạ."}}}]}]}`)
+	}))
+	t.Cleanup(flow.Close)
+
+	settings := map[string]models.AppSetting{
+		"ai_engine_langflow_url":            {ValuePlain: flow.URL},
+		"ai_engine_langflow_token":          {ValuePlain: "product-flow-key"},
+		"ai_engine_langflow_flow_id":        {ValuePlain: "product-private"},
+		"ai_engine_langflow_public_flow_id": {ValuePlain: "product-public"},
+		"ai_engine_system_prompt":           {ValuePlain: basePrompt},
+		"ai_agent_erp_token_public":         {ValuePlain: "product-public-token"},
+		"erp_integration_active":            {ValuePlain: "true"},
+	}
+	cfg := &config.Config{EncryptionKey: encryptionKey}
+	productTools := []string{"search_products", "search_product_variants", "inventory_by_line", "inventory_by_sku"}
+
+	tests := []struct {
+		name          string
+		draft         bool
+		agent         bool
+		tools         []string
+		resources     bool
+		wantRule      bool
+		wantBase      string
+		wantAgentKey  string
+		wantDraftRule bool
+	}{
+		{name: "chatbot agents off", resources: true, wantRule: true, wantBase: basePrompt},
+		{name: "chatbot agent on", agent: true, tools: productTools, resources: true, wantRule: true, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
+		{name: "chatbot agent without product tools", agent: true, tools: []string{"lookup_order"}, resources: true, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
+		{name: "chatbot product tools without product resources", agent: true, tools: productTools, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
+		{name: "internbot agents off", draft: true, resources: true, wantRule: true, wantBase: basePrompt, wantDraftRule: true},
+		{name: "internbot agent on", draft: true, agent: true, tools: productTools, resources: true, wantRule: true, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantDraftRule: true},
+		{name: "internbot agent without product tools", draft: true, agent: true, tools: []string{"lookup_debt"}, resources: true, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
+		{name: "internbot product tools without product resources", draft: true, agent: true, tools: productTools, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			resourcesEnabled = test.resources
+			captured = capturedRequest{}
+			plan := agents.Plan{Mode: agents.ModeLegacy}
+			if test.agent {
+				agent := agents.Agent{
+					ID: "product-lookup-agent", Key: "product-lookup", Audience: agents.AudienceCustomer,
+					SystemPrompt: agentPrompt, Tools: append([]string(nil), test.tools...), IsActive: true,
+				}
+				plan = agents.Plan{Mode: agents.ModeAgent, Selection: agents.Selection{Agent: agent, Candidates: []agents.Agent{agent}}}
+			}
+
+			req := personalZaloChatbotRequest{
+				TenantID: tenantID, ChannelID: channelID, AccountExternalID: "10001",
+				ThreadType: personalZaloThreadUser, ThreadID: "20002", SenderID: "20002",
+				Text: "Tra giúp giá, mã SKU và tồn màu đen size XL của dòng mũ này.",
+			}
+			identity := personalZaloERPIdentity{
+				ID: "product-prompt-customer", AgentType: "public",
+				Customer: models.ZaloCustomer{ID: "product-prompt-customer", TenantID: tenantID, Status: "approved", CustomerCode: customerCode},
+			}
+			if test.draft {
+				req.ThreadType = personalZaloThreadGroup
+				req.ThreadID = "product-supervisor-group"
+				identity.CRMGroupID = crmGroupID
+			}
+
+			result, err := newPersonalZaloAI(cfg).generate(context.Background(), context.Background(), models.Channel{ID: channelID}, req, settings,
+				personalZaloAIOptions{scope: "product-prompt-session", identity: identity, plan: plan, draft: test.draft})
+			if err != nil {
+				t.Fatalf("generate product lookup reply: %v", err)
+			}
+			if result.reply == "" || captured.prompt == "" {
+				t.Fatalf("actual Langflow generation was not captured: reply=%q prompt=%q", result.reply, captured.prompt)
+			}
+			if !strings.Contains(captured.prompt, test.wantBase) {
+				t.Errorf("base prompt %q was not retained:\n%s", test.wantBase, captured.prompt)
+			}
+			if captured.permission.AgentKey != test.wantAgentKey {
+				t.Errorf("signed agent key = %q, want %q", captured.permission.AgentKey, test.wantAgentKey)
+			}
+			if test.agent && !equalStringSets(captured.permission.AgentTools, test.tools) {
+				t.Errorf("signed tools = %v, want %v", captured.permission.AgentTools, test.tools)
+			}
+			for _, resource := range []string{"products", "inventory"} {
+				allowed, scope, _ := captured.permission.IsResourceAllowed(resource)
+				if test.resources && (!allowed || scope != "own") {
+					t.Errorf("%s permission = %t/%q, want true/own", resource, allowed, scope)
+				}
+				if !test.resources && allowed {
+					t.Errorf("%s permission unexpectedly granted with scope %q", resource, scope)
+				}
+			}
+
+			for _, marker := range []string{productRule, toolsRule} {
+				if got := strings.Count(captured.prompt, marker); test.wantRule && got != 1 {
+					t.Errorf("prompt marker %q count = %d, want 1:\n%s", marker, got, captured.prompt)
+				} else if !test.wantRule && got != 0 {
+					t.Errorf("prompt must not contain %q without both tool and resource scope:\n%s", marker, captured.prompt)
+				}
+			}
+			if got := strings.Count(captured.prompt, draftRule); test.wantDraftRule && got != 1 {
+				t.Errorf("Internbot draft marker count = %d, want 1:\n%s", got, captured.prompt)
+			} else if !test.wantDraftRule && got != 0 {
+				t.Errorf("prompt unexpectedly contains Internbot product draft rule:\n%s", captured.prompt)
+			}
+			if test.wantRule {
+				for _, required := range []string{"search_products", "search_product_variants", "inventory_by_line", "inventory_by_sku", "exact_web_name=true", "include_stock=true", "[RICH_MESSAGE_SENT]"} {
+					if !strings.Contains(captured.prompt, required) {
+						t.Errorf("product lookup prompt omitted %q:\n%s", required, captured.prompt)
+					}
+				}
+			}
+		})
+	}
+}
+
+func equalStringSets(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	remaining := make(map[string]int, len(left))
+	for _, value := range left {
+		remaining[value]++
+	}
+	for _, value := range right {
+		remaining[value]--
+		if remaining[value] < 0 {
+			return false
+		}
+	}
+	return true
+}
