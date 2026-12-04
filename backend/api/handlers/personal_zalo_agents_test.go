@@ -151,6 +151,8 @@ func TestPersonalZaloAgentScopeForGroupAndGuestDraft(t *testing.T) {
 			result, sentPermission, sentAgentToken, err)
 	}
 	if !strings.Contains(sentPrompt, engine.KnowledgeImageMarker) ||
+		strings.Count(sentPrompt, "## Khi lượt chat chưa thể tra cứu khuyến mãi B2B") != 1 ||
+		!strings.Contains(sentPrompt, "xác minh hoặc liên kết mã đại lý") ||
 		strings.Contains(sentPrompt, "TƯ VẤN TÍNH NĂNG SẢN PHẨM") {
 		t.Fatalf("documents-only draft prompt = %q", sentPrompt)
 	}

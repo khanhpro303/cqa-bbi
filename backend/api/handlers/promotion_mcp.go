@@ -28,33 +28,36 @@ func promotionMCPTool() erpMCPTool {
 }
 
 // PromotionPromptForTurn mirrors the read-time permission and availability checks.
-func PromotionPromptForTurn(ctx context.Context, permissions *engine.GroupPermissionContext) string {
-	if permissions == nil || permissions.GroupGuest || permissions.DryRun || !permissions.ToolAllowed(agents.ToolB2BPromotions) {
-		return ""
+func PromotionPromptForTurn(ctx context.Context, permissions *engine.GroupPermissionContext) engine.PromotionTurnGuidance {
+	if permissions == nil || permissions.DryRun {
+		return engine.PromotionTurnGuidance{}
+	}
+	if permissions.AgentType == agents.TierPublic && !hasLinkedPromotionDealerCode(permissions) {
+		return engine.PromotionTurnGuidance{MissingDealerCode: true}
+	}
+	if (permissions.AgentType != agents.TierPublic && permissions.AgentType != agents.TierPrivate) ||
+		permissions.GroupGuest || !permissions.ToolAllowed(agents.ToolB2BPromotions) {
+		return engine.PromotionTurnGuidance{}
 	}
 	if allowed, _, _ := permissions.IsResourceAllowed("products"); !allowed {
-		return ""
-	}
-	if permissions.AgentType != "private" {
-		code := ""
-		if len(permissions.CustomerCodes) > 0 {
-			for _, linked := range permissions.CustomerCodes {
-				if leadingCustomerCode(linked) != "" {
-					code = linked
-					break
-				}
-			}
-		} else {
-			code = permissions.CustomerCode
-		}
-		if permissions.AgentType != "public" || leadingCustomerCode(code) == "" {
-			return ""
-		}
+		return engine.PromotionTurnGuidance{}
 	}
 	if !hasPromotionSource(permissions.TenantID) || !promotionToolAllowedForBot(ctx, permissions) || !isERPActive(permissions.TenantID, permissions.AgentType) {
-		return ""
+		return engine.PromotionTurnGuidance{}
 	}
-	return engine.PromotionAdvice(permissions.TenantID, permissions.AgentType)
+	return engine.PromotionTurnGuidance{Lookup: engine.PromotionAdvice(permissions.TenantID, permissions.AgentType)}
+}
+
+func hasLinkedPromotionDealerCode(permissions *engine.GroupPermissionContext) bool {
+	if len(permissions.CustomerCodes) == 0 {
+		return leadingCustomerCode(permissions.CustomerCode) != ""
+	}
+	for _, code := range permissions.CustomerCodes {
+		if leadingCustomerCode(code) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func promotionCustomerCode(permissions *engine.GroupPermissionContext, requested string) (string, error) {

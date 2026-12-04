@@ -313,6 +313,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		if plan.UsesRule(engine.PromptProductAdvice) {
 			input, prompt = engine.AddProductAdviceInstruction(req.TenantID, input, prompt)
 		}
+		input, prompt = (engine.PromotionTurnGuidance{}).AddFallback(input, prompt)
 		var reply string
 		var err error
 		if plan.Mode == agents.ModeAgent {

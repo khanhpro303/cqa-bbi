@@ -147,6 +147,9 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 					if !strings.HasPrefix(prompt, "Xưng em, gọi anh/chị.\n\nBạn là bot kho.") || !strings.Contains(prompt, "QUY TẮC TRA GIÁ, MÃ SKU VÀ TỒN KHO") {
 						t.Errorf("agent prompt = %q", prompt)
 					}
+					if strings.Count(prompt, "## Khi lượt chat chưa thể tra cứu khuyến mãi B2B") != 1 {
+						t.Error("OA specialist did not receive B2B fallback guidance")
+					}
 				}
 			}
 			if prompts == 0 {
@@ -311,6 +314,9 @@ func TestZaloWebhookAnswersWithAgent(t *testing.T) {
 	agentsEnabled = false
 	if err := send(); err != nil || len(replies) != 1 || replies[0] != answer || !strings.Contains(legacyInput, "QUY TẮC TRA GIÁ, MÃ SKU VÀ TỒN KHO") {
 		t.Errorf("AI Engine product turn: replies=%v input=%q error=%v", replies, legacyInput, err)
+	}
+	if strings.Count(legacyInput, "## Khi lượt chat chưa thể tra cứu khuyến mãi B2B") != 1 {
+		t.Error("OA AI Engine turn did not receive B2B fallback guidance in the input")
 	}
 	select {
 	case <-usageDone:

@@ -191,6 +191,9 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 			if result.reply == "" || captured.prompt == "" {
 				t.Fatalf("actual Langflow generation was not captured: reply=%q prompt=%q", result.reply, captured.prompt)
 			}
+			if got := strings.Count(captured.prompt, "## Khi lượt chat chưa thể tra cứu khuyến mãi B2B"); got != 1 {
+				t.Errorf("B2B fallback prompt count = %d, want 1", got)
+			}
 			if !strings.Contains(captured.prompt, test.wantBase) {
 				t.Errorf("base prompt %q was not retained:\n%s", test.wantBase, captured.prompt)
 			}
