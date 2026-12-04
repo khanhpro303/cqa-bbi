@@ -95,8 +95,6 @@ export default {
   crm_managed_group_direct_hint: 'Needs management was assigned directly to this CRM group.',
   crm_managed_customer_inherited_hint: 'This customer inherits Needs management from a CRM group.',
   crm_managed_unverified_title: 'Unverified customers needing management',
-  crm_managed_unverified_desc: 'Zalo members from managed CRM groups who are awaiting verification.',
-  crm_managed_unverified_empty: 'No managed profiles are waiting for verification.',
   crm_managed_unverified_error: 'Could not load unverified customers needing management.',
   crm_unverified: 'Unverified',
   date_from: 'From Date',

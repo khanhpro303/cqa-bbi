@@ -95,8 +95,6 @@ export default {
   crm_managed_group_direct_hint: 'Nhãn Cần quản lý được gán trực tiếp cho nhóm CRM.',
   crm_managed_customer_inherited_hint: 'Khách kế thừa trạng thái Cần quản lý từ nhóm CRM.',
   crm_managed_unverified_title: 'Khách cần quản lý chưa xác thực',
-  crm_managed_unverified_desc: 'Thành viên Zalo từ nhóm CRM cần quản lý đang chờ xác thực.',
-  crm_managed_unverified_empty: 'Chưa có hồ sơ cần quản lý nào đang chờ xác thực.',
   crm_managed_unverified_error: 'Không thể tải khách cần quản lý chưa xác thực.',
   crm_unverified: 'Chưa xác thực',
   date_from: 'Từ ngày',
