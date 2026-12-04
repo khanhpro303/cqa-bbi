@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { personalZaloChatbotConfig, type PersonalZaloChatbotConfig } from '../config.js';
 import { logger } from '../logger.js';
 import { signInternalRequestBody } from '../sync/cqa-client.js';
-import type { GatewayAccountRecord, GatewayAttachment, IncomingGatewayMessage } from '../types.js';
+import type {
+  GatewayAccountRecord, GatewayAttachment, IncomingGatewayMessage, PersonalReconciliationDelivery,
+  PersonalReconciliationReplyDelivery,
+} from '../types.js';
 import { fileAttachmentsFromContent, imageAttachmentsFromContent, imageCaptionFromContent } from '../zalo/helpers.js';
 
 const chatbotTimeoutMs = 55_000;
@@ -575,6 +578,42 @@ export async function requestPersonalZaloChatbotReply(
 ): Promise<PersonalZaloChatbotReply | null> {
   const result = await requestPersonalZaloChatbotTurn(account, message);
   return result.outcome === 'reply' ? result.reply : null;
+}
+
+export async function authorizePersonalZaloReconciliation(
+  account: GatewayAccountRecord,
+  delivery: PersonalReconciliationDelivery | PersonalReconciliationReplyDelivery,
+  sentAt: string,
+): Promise<boolean> {
+  const deployment = personalZaloChatbotConfig();
+  const endpoint = deployment && chatbotEndpoint(deployment.baseUrl);
+  const now = Date.now();
+  const timeout = Math.min(3_000, delivery.expiresAt - now);
+  if (!deployment || !endpoint || timeout <= 0) return false;
+
+  const requestId = randomUUID();
+  const body = JSON.stringify({
+    schema_version: 'personal-zalo-chatbot-v3', request_id: requestId,
+    tenant_id: delivery.tenantId, channel_id: delivery.channelId, account_external_id: delivery.accountExternalId,
+    thread_type: delivery.threadType, thread_id: delivery.threadId, sender_id: delivery.senderId,
+    message_id: delivery.messageId, sent_at: sentAt, reconciliation_proof: delivery.grantId,
+  });
+  const { timestamp, signature } = signInternalRequestBody(account.importSecret, body, requestId, now);
+  const chatbotSignature = signInternalRequestBody(deployment.secret, body, requestId, now).signature;
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(timeout),
+      headers: {
+        'Content-Type': 'application/json', 'X-CQA-Request-Id': requestId, 'X-CQA-Timestamp': timestamp,
+        'X-CQA-Signature': signature, 'X-CQA-Chatbot-Signature': chatbotSignature,
+      },
+    });
+    if (response.status === 204) return true;
+    void response.body?.cancel().catch(() => undefined);
+  } catch {
+    // A timeout does not authorize delivery, and the proof is never logged.
+  }
+  return false;
 }
 
 export async function requestPersonalZaloChatbotTurn(

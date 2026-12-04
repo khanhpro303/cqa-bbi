@@ -10,6 +10,8 @@ import type {
   GatewayChatbotTurnRecord,
   GatewayInternbotReply,
   IncomingGatewayMessage,
+  PersonalReconciliationDelivery,
+  PersonalReconciliationReplyDelivery,
   SessionData,
   ThreadType,
 } from '../types.js';
@@ -18,6 +20,7 @@ import {
   authorizePersonalZaloChatbotDelivery,
   authorizePersonalZaloGroupAccess,
   authorizePersonalZaloInternbotDelivery,
+  authorizePersonalZaloReconciliation,
   isChatbotEligibleMessage,
   requestPersonalZaloChatbotTurn,
   type ChatbotReplyImage,
@@ -25,6 +28,7 @@ import {
   type PersonalZaloInternbotReply,
 } from '../chatbot/cqa-chatbot-client.js';
 import { FloodDetector, RateLimiter, SelfEchoShield } from '../chatbot/zalo-message-guards.js';
+import { reconciliationDeliveryFilename, reconciliationDeliveryFilenameFromContent } from './helpers.js';
 import { attachZaloListener, type ChatbotSelfMessage } from './listener.js';
 import {
   cachedRosterThreadName, captureRoster, hasGroupMembership, lookupRosterDisplayName, normalizeRosterDisplayName, probeRoster,
@@ -105,6 +109,7 @@ export interface PoolHealthSnapshot {
 interface ActiveChatbotThread {
   cancelled: boolean;
   manuallyAnswered?: boolean;
+  reconciliationFilename?: string;
   mode?: 'chatbot' | 'internbot';
   threadId: string;
   threadType: IncomingGatewayMessage['threadType'];
@@ -139,6 +144,7 @@ interface AccountChatbotGuards {
 }
 
 export type SessionNoticeOutcome = 'sent' | 'skipped_busy' | 'skipped_manual' | 'unavailable';
+type ReconciliationDeliveryOutcome = { status: 'sent'; messageId: string } | { status: 'unknown' | 'unavailable' };
 export type InternbotOrderDraftOutcome =
   | 'sent'
   | 'in_progress'
@@ -571,6 +577,19 @@ export class ZaloAccountPool {
     message: ChatbotSelfMessage,
   ): Promise<void> {
     const threadKey = chatbotThreadKey(threadType, threadId);
+    if (chatbot.guards.directEchoIds.isEcho(threadKey, message.id)) return;
+    if (message.contentType === 'file' && message.text.length <= 4_096) {
+      const pending = [...chatbot.threads.values()].filter((active) =>
+        active.threadType === threadType && active.threadId === threadId && active.reconciliationFilename);
+      if (pending.length > 0) {
+        try {
+          const filename = reconciliationDeliveryFilenameFromContent(JSON.parse(message.text));
+          if (filename && pending.some((active) => filename === active.reconciliationFilename)) return;
+        } catch {
+          // Unrecognized file events continue through normal manual-reply detection.
+        }
+      }
+    }
     if (threadType === 'group') {
       if (chatbot.guards.echoShield.isEcho(threadKey, message.text)) return;
       noteManualActivity(chatbot.guards, threadKey);
@@ -582,7 +601,6 @@ export class ZaloAccountPool {
     }
 
     const active = chatbot.threads.get(threadKey);
-    if (chatbot.guards.directEchoIds.isEcho(threadKey, message.id)) return;
 
     // The socket can receive the echo before sendMessage returns its receipt.
     const pending = active?.pendingEcho;
@@ -902,6 +920,89 @@ export class ZaloAccountPool {
     return outcome;
   }
 
+  async sendReconciliationPDF(input: PersonalReconciliationDelivery, requestClosed: () => boolean): Promise<ReconciliationDeliveryOutcome> {
+    return this.sendReconciliation(input, requestClosed);
+  }
+
+  async sendReconciliationReply(input: PersonalReconciliationReplyDelivery, requestClosed: () => boolean): Promise<ReconciliationDeliveryOutcome> {
+    return this.sendReconciliation(input, requestClosed);
+  }
+
+  private async sendReconciliation(
+    input: PersonalReconciliationDelivery | PersonalReconciliationReplyDelivery,
+    requestClosed: () => boolean,
+  ): Promise<ReconciliationDeliveryOutcome> {
+    const accounts = (await this.store.listAccounts()).filter((account) =>
+      account.tenantId === input.tenantId && account.channelId === input.channelId &&
+      account.accountExternalId === input.accountExternalId);
+    if (accounts.length !== 1) return { status: 'unavailable' };
+    const account = accounts[0];
+    const instance = this.instances.get(account.id);
+    const chatbot = instance?.chatbot;
+    if (!instance?.api || !chatbot || chatbot.guards.ownId !== input.accountExternalId ||
+        !this.chatbotAccountMatches(account, input.accountExternalId)) return { status: 'unavailable' };
+
+    const activeKey = chatbotThreadKey(input.threadType, input.threadId, input.senderId);
+    const active = chatbot.threads.get(activeKey);
+    const unavailable = () => requestClosed() || Date.now() >= input.expiresAt || this.shuttingDown ||
+      !this.canSendChatbotReply(account.id, instance) || !active || active.cancelled || active.manuallyAnswered ||
+      chatbot.threads.get(activeKey) !== active;
+    if (unavailable() || !active) return { status: 'unavailable' };
+
+    let outcome: ReconciliationDeliveryOutcome = { status: 'unavailable' };
+    await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
+      if (unavailable()) return;
+      if (input.threadType === 'group') {
+        let group: GroupMembership | undefined;
+        try {
+          const snapshot = await readGroupMemberships(instance.api, input.accountExternalId, [input.threadId], true);
+          group = snapshot.groups[0];
+        } catch {
+          return;
+        }
+        if (group?.status !== 'ready' || !group.members?.some(({ id }) => id === input.senderId)) return;
+      }
+      if (unavailable()) return;
+      const sentAt = await this.store.reserveReconciliationDelivery(account.id, input, account.importSecret);
+      if (!sentAt || unavailable() || !await authorizePersonalZaloReconciliation(account, input, sentAt) || unavailable()) return;
+
+      recordAttempt();
+      try {
+        let messageId = '';
+        if ('pdf' in input) {
+          const filename = reconciliationDeliveryFilename(input.filename);
+          active.reconciliationFilename = filename;
+          const sent: ZaloSendReceipt | undefined = await instance.api.sendMessage({
+            msg: '',
+            attachments: [{ data: input.pdf, filename, metadata: { totalSize: input.pdf.length } }],
+          }, input.threadId, input.threadType === 'group' ? 1 : 0);
+          messageId = String(sent?.attachment?.[0]?.msgId ?? '');
+          if (sent?.attachment?.length !== 1) messageId = '';
+        } else {
+          chatbot.guards.echoShield.recordSent(chatbotThreadKey(input.threadType, input.threadId), input.reply);
+          if (input.threadType === 'group') {
+            const sent: ZaloSendReceipt | undefined = await instance.api.sendMessage(input.reply, input.threadId, 1);
+            messageId = String(sent?.message?.msgId ?? '');
+          } else {
+            messageId = await this.sendDirectChatbotMessage(chatbot, active, instance, input.threadId, input.reply);
+          }
+        }
+        if (!outboundMessageId.test(messageId)) {
+          outcome = { status: 'unknown' };
+          return;
+        }
+        chatbot.guards.directEchoIds.recordSent(chatbotThreadKey(input.threadType, input.threadId), messageId);
+        outcome = { status: 'sent', messageId };
+      } catch {
+        // A transport failure after calling Zalo may still have delivered it.
+        outcome = { status: 'unknown' };
+      } finally {
+        if ('pdf' in input) delete active.reconciliationFilename;
+      }
+    });
+    return outcome;
+  }
+
   async sendInternbotOrderDraft(accountId: string, input: {
     tenantId: string;
     channelId: string;
@@ -1203,7 +1304,7 @@ export class ZaloAccountPool {
     instance: ZaloInstance,
     threadId: string,
     outbound: ChatbotOutboundMessage,
-  ): Promise<void> {
+  ): Promise<string> {
     const pending: NonNullable<ActiveChatbotThread['pendingEcho']> = {
       candidates: new Set(),
       matches: typeof outbound === 'string'
@@ -1211,11 +1312,13 @@ export class ZaloAccountPool {
         : (event) => event.contentType === 'image' && !event.description,
     };
     active.pendingEcho = pending;
+    let messageId = '';
     try {
       const result: ZaloSendReceipt | undefined = await instance.api.sendMessage(outbound, threadId, 0);
       const receipt = typeof outbound === 'string' ? result?.message : result?.attachment?.[0];
       const id = String(receipt?.msgId ?? '');
       if (outboundMessageId.test(id)) {
+        messageId = id;
         pending.candidates.delete(id);
         chatbot.guards.directEchoIds.recordSent(chatbotThreadKey('user', threadId), id);
       }
@@ -1223,6 +1326,7 @@ export class ZaloAccountPool {
       if (pending.candidates.size > 0) noteManualReply(active);
       active.pendingEcho = undefined;
     }
+    return messageId;
   }
 
   private requestRosterRefresh(accountId: string, instance: ZaloInstance, immediate = false): void {

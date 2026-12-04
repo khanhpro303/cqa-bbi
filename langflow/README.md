@@ -98,3 +98,51 @@ Firecrawl Scrape v2 with the tenant key saved in AI Engine and indexes the
 resulting Markdown. Both Langflow flows search those passages using their
 existing `search_knowledge` tool and public or private agent token. See
 `docs/admin/knowledge-base.md` for the configuration and import steps.
+
+## Đối soát qua Zalo
+
+Agent hiện tại dùng hai tool của [kỹ năng đối soát](reconciliation-flow.md)
+qua MCP ERP. Chọn tool trong cấu hình AI Agent, giữ MCP Tools ở chế độ Tool Mode
+và tắt cache. CQA cấp quyền theo từng lượt Zalo đủ điều kiện và thêm
+[prompt đối soát](reconciliation-system-prompt.md) vào prompt hiện tại.
+Agent tự hiểu câu hỏi, chọn kỳ và chọn tra số hoặc gửi PDF.
+Xem [hồ sơ Compose](../docker/reconciliation/README.md) để cấu hình backend.
+
+### Cấu hình dữ liệu và quyền
+
+1. Bật Drive API và Sheets API cho dự án Google của service account dành cho
+   tính năng này. Cấp Viewer trên thư mục gốc đối soát. Gắn JSON service account
+   vào backend ở chế độ chỉ đọc rồi đặt
+   `ZALO_RECONCILIATION_GOOGLE_CREDENTIALS_FILE` thành đường dẫn trong container.
+2. Đặt `ZALO_RECONCILIATION_TENANT_ID` và
+   `ZALO_RECONCILIATION_DRIVE_ROOT_ID=<DRIVE_FOLDER_ID>`.
+   Chọn hai ô chữ trong mẫu Sheets cho
+   `ZALO_RECONCILIATION_PERIOD_CELL` và `ZALO_RECONCILIATION_CUSTOMER_CELL`.
+   Ô kỳ có thể chứa `2026-08` hoặc một tiêu đề theo mẫu. Với tiêu đề, đặt
+   `ZALO_RECONCILIATION_PERIOD_REGEXP` thành biểu thức khớp cả ô với đúng hai
+   nhóm tên `year` và `month`. Ví dụ mẫu doanh số đặt ô kỳ
+   `TongHop_DoiSoat!B2` và ô mã `TongHop_DoiSoat!B4`. Ô mã khách chứa mã đầy đủ.
+   Ngày `XuatNgay` dùng để chọn bản xuất mới của đúng kỳ. Mỗi bảng tính trong
+   thư mục xuất chỉ chứa dữ liệu được phép chia sẻ với khách ghi trên file, vì Drive xuất cả bảng tính sang PDF.
+3. Đặt `ZALO_RECONCILIATION_SUMMARY_FIELDS` thành mảng JSON chỉ tiêu. Mỗi mục
+   gồm `label`, `range` theo dạng một ô `TênTab!A1` và `unit`. Ví dụ
+   `[{"label":"Doanh số thuần","range":"TongHop_DoiSoat!F4","unit":"VND"},{"label":"Tổng cashback","range":"TongHop_DoiSoat!D23","unit":"VND"}]`
+   dùng các chỉ tiêu của mẫu doanh số. Với mẫu khác, đặt địa chỉ và các
+   chỉ tiêu theo bảng của kế toán. Backend giữ giá trị số để trả lời sau khi kiểm tra quyền hiện tại. Tool trả kỳ và nhãn chỉ tiêu cho Agent.
+4. Rà nhãn **Cần quản lý** trong CRM. Tin nhắn 1:1 cần khách xác thực, có mã
+   và nhãn trực tiếp hoặc kế thừa. Nhóm phải có nhãn trực tiếp. Người hỏi phải
+   là thành viên được xác thực của đúng nhóm và có mã trùng với mã được gán cho
+   nhóm. Mọi thành viên của nhóm nhìn thấy kết quả được gửi vào nhóm.
+5. Bật từng chế độ qua `ZALO_RECONCILIATION_MODES` bằng danh sách
+   `zalo_oa,personal_zalo,internbot`. Để trống sẽ tắt tính năng. Zalo OA yêu cầu
+   webhook ở chế độ `enforce` và đúng OA/App ID. Zalo cá nhân cần bản gateway mới
+   cùng `PERSONAL_ZALO_GATEWAY_ADMIN_SECRET` dùng chung với backend. Dùng phòng
+   thử và dữ liệu mô phỏng khi kiểm tra lần đầu.
+
+PDF tối đa 5 MB. Internbot trả lời phần đối soát được phép trong đúng hội thoại
+nguồn. Các nhiệm vụ khác vẫn đi qua quy trình soạn nháp hiện có.
+
+[Tài liệu Google Drive export](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/export),
+[Google Sheets values.get](https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/get),
+[Zalo OA upload](https://docs.zaloplatforms.com/docs/OA/tin-nhan/quan-ly-tin-nhan/upload-file)
+và [Langflow MCP Tools](https://docs.langflow.org/mcp-tools).

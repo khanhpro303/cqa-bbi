@@ -1751,6 +1751,12 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// The token names the answering agent: the ERP MCP server then lists
 		// and serves only its tools.
 		agentPlan.Sign(&permCtx)
+		reconciliationSkillID, reconciliationGuide, reconciliationCurrent := beginZaloOAReconciliationSkill(
+			ctx, cfg, *matchedChannel, zaloCreds, payload, &permCtx,
+		)
+		if reconciliationSkillID != "" {
+			defer endReconciliationSkill(ctx, reconciliationSkillID)
+		}
 		catalogImageGuide := ""
 		if payload.SignatureVerified && intent == "IN_SCOPE" && !complaintHandover &&
 			agentPlan.Allows(agents.ToolSearchProductByImage) &&
@@ -2443,6 +2449,11 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			langflowInput = groupAssistantInput(unseenGroup, groupName, groupRole, userText)
 		}
 
+		if reconciliationGuide != "" {
+			langflowInput += "\n\nTin nhắn mới nhất đã xác thực: " + reconciliationCurrent
+			langflowInput, systemPromptToUse = engine.AddZaloReplyGuide(langflowInput, systemPromptToUse, reconciliationGuide)
+		}
+
 		// Drop any stale prompt-delivery receipt so this turn's [RICH_MESSAGE_SENT]
 		// is judged only on what the ERP handler did during THIS Langflow call.
 		engine.ClearPromptDelivery(ctx, workKey)
@@ -2610,6 +2621,17 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				lfRes, err = langflowClient.RunFlowWithCustomerUsage(ctx, langflowSessionID, payload.Sender.ID, langflowInput, lfTenantCfg.APIURL, lfTenantCfg.APIKey, fallbackFlow, customerCode, permissionToken, erpAgentToken, systemPromptToUse)
 				flowIDToUse, flowSource = fallbackFlow, fallbackSource
 				lfCfg = lfTenantCfg
+			}
+		}
+		if reconciliationSkillID != "" {
+			skillResult := finishReconciliationSkill(ctx, cfg, reconciliationSkillID)
+			if skillResult.Handled {
+				if skillResult.Reply != "" {
+					if sendErr := sendChatReply(ctx, adapter, skillResult.GroupID, skillResult.SenderID, skillResult.Reply); sendErr != nil {
+						return fmt.Errorf("send reconciliation summary reply: %w", sendErr)
+					}
+				}
+				return nil
 			}
 		}
 		if err != nil {

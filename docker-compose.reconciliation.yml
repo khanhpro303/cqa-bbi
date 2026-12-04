@@ -1,0 +1,19 @@
+services:
+  app:
+    environment:
+      ZALO_RECONCILIATION_TENANT_ID: ${ZALO_RECONCILIATION_TENANT_ID:-}
+      ZALO_RECONCILIATION_DRIVE_ROOT_ID: ${ZALO_RECONCILIATION_DRIVE_ROOT_ID:-}
+      ZALO_RECONCILIATION_GOOGLE_CREDENTIALS_FILE: /run/secrets/zalo-reconciliation-google.json
+      ZALO_RECONCILIATION_PERIOD_CELL: ${ZALO_RECONCILIATION_PERIOD_CELL:-}
+      ZALO_RECONCILIATION_PERIOD_REGEXP: ${ZALO_RECONCILIATION_PERIOD_REGEXP:-}
+      ZALO_RECONCILIATION_CUSTOMER_CELL: ${ZALO_RECONCILIATION_CUSTOMER_CELL:-}
+      ZALO_RECONCILIATION_SUMMARY_FIELDS: ${ZALO_RECONCILIATION_SUMMARY_FIELDS:-}
+      # Empty means disabled. Enable modes only after tenant and Langflow setup.
+      ZALO_RECONCILIATION_MODES: ${ZALO_RECONCILIATION_MODES:-}
+    secrets:
+      - source: zalo_reconciliation_google
+        target: zalo-reconciliation-google.json
+
+secrets:
+  zalo_reconciliation_google:
+    file: ${ZALO_RECONCILIATION_GOOGLE_CREDENTIALS_HOST_FILE:?Set an absolute path to the read-only Google service-account JSON}

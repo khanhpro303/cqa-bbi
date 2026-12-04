@@ -10,6 +10,7 @@ import {
   imageAttachmentsFromContent,
   imageCaptionFromContent,
   messageContentToString,
+  reconciliationDeliveryFilenameFromContent,
 } from './helpers.js';
 
 const require = createRequire(import.meta.url);
@@ -147,14 +148,17 @@ async function persistMessage(
 
   const rawContent = message.data?.content;
   const contentType = detectContentType(message.data?.msgType, rawContent);
+  // Retain only a transcript marker for files sent by the reconciliation skill.
+  // The upload suffix identifies those files when replaying history.
+  const privateReport = message.isSelf && contentType === 'file' && reconciliationDeliveryFilenameFromContent(rawContent);
   const attachments = contentType === 'image' ? imageAttachmentsFromContent(rawContent) :
-    contentType === 'file' ? fileAttachmentsFromContent(rawContent) : [];
-  const content = contentType === 'image'
+    contentType === 'file' && !privateReport ? fileAttachmentsFromContent(rawContent) : [];
+  const content = privateReport ? '[Tệp đối soát]' : contentType === 'image'
     ? imageCaptionFromContent(rawContent)
     : contentType === 'file'
       ? fileLabelFromContent(rawContent)
     : messageContentToString(rawContent);
-  const persistedContent = contentType === 'image' || contentType === 'file'
+  const persistedContent = !privateReport && (contentType === 'image' || contentType === 'file')
     ? messageContentToString(rawContent)
     : undefined;
 

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"strings"
@@ -50,6 +51,10 @@ type personalZaloAIOptions struct {
 	memory string
 	// plan is who answers (see personalZaloAgentPlan); zero means decide here.
 	plan agents.Plan
+	// currentText is the authenticated newest bubble before collected history
+	// is added. Reconciliation intent may be decided from this value only.
+	currentText        string
+	reconciliationMode string
 }
 
 // personalZaloAgentPlan decides who answers a personal Zalo turn. Staff in a
@@ -233,6 +238,17 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			// An Internbot draft simulates the complaint write.
 			grant.simulate = options.draft
 			err = grant.allowComplaints(ctx, ai.cfg.EncryptionKey, req, options.identity, target)
+		}
+		if err == nil && grant.agentToken != "" {
+			var guide string
+			grant.reconciliationID, grant.permission, guide, err = personalZaloReconciliationGuide(
+				ctx, ai.cfg, req, options.currentText, options.reconciliationMode, plan, grant.permission)
+			grant.reconciliationGuide = guide
+			if grant.reconciliationID != "" {
+				current, _ := json.Marshal(redactPersonalZaloPairingCodes(options.currentText))
+				grant.reconciliationCurrent = string(current)
+			}
+			grant.reconciliationConfig = ai.cfg
 		}
 		if err != nil {
 			result.settingsError = true

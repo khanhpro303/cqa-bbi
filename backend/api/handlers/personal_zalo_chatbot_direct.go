@@ -50,12 +50,16 @@ type personalZaloDirectGrant struct {
 	showImages       bool
 	// productAdvice adds the product advice rule (the agent has product
 	// tools, or the AI Engine bot answers).
-	kiotViet          bool
-	productAdvice     bool
-	skipStockPick     bool
-	advicePermissions *engine.GroupPermissionContext
-	erpPermissions    *engine.GroupPermissionContext
-	missingDealerCode bool
+	kiotViet              bool
+	productAdvice         bool
+	skipStockPick         bool
+	advicePermissions     *engine.GroupPermissionContext
+	erpPermissions        *engine.GroupPermissionContext
+	missingDealerCode     bool
+	reconciliationID      string
+	reconciliationGuide   string
+	reconciliationCurrent string
+	reconciliationConfig  *config.Config
 }
 
 // preparePersonalZaloDirectGrant builds a verified 1:1 turn. plan says who
@@ -195,6 +199,7 @@ type personalZaloImageSelection struct {
 }
 
 func (g personalZaloDirectGrant) run(ctx context.Context, langflow *engine.LangflowClient, channel models.Channel, req personalZaloChatbotRequest) (string, personalZaloImageSelection, error) {
+	defer endPersonalZaloReconciliation(context.WithoutCancel(ctx), g.reconciliationID)
 	if g.flowID == "" {
 		return personalZaloERPUnavailable, personalZaloImageSelection{}, nil
 	}
@@ -254,6 +259,10 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow *engine.Langf
 	if g.replyGuide != "" {
 		input, prompt = engine.AddZaloReplyGuide(input, prompt, g.replyGuide)
 	}
+	if g.reconciliationGuide != "" {
+		input += "\n\nTin nhắn mới nhất đã xác thực: " + g.reconciliationCurrent
+		input, prompt = engine.AddZaloReplyGuide(input, prompt, g.reconciliationGuide)
+	}
 	promotion := PromotionPromptForTurn(ctx, g.erpPermissions)
 	if g.erpPermissions == nil {
 		promotion.MissingDealerCode = g.missingDealerCode
@@ -262,6 +271,9 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow *engine.Langf
 	input, prompt = promotion.AddFallback(input, prompt)
 	result, err := langflow.RunFlowWithCustomerUsage(ctx, g.flowScope, g.flowScope, input, g.flow.APIURL, g.flow.APIKey, g.flowID,
 		g.customer, g.permission, g.agentToken, prompt)
+	if _, handled := finishPersonalZaloReconciliation(context.WithoutCancel(ctx), g.reconciliationConfig, g.reconciliationID); handled {
+		return "", personalZaloImageSelection{}, errPersonalZaloReconciliationHandled
+	}
 	if err != nil {
 		return "", personalZaloImageSelection{}, err
 	}

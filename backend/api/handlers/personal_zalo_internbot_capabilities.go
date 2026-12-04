@@ -130,6 +130,11 @@ func internbotCapabilitiesFor(tenantID string, settings map[string]models.AppSet
 			out.Simulated = append(out.Simulated, name)
 		}
 	}
+	// The reconciliation skill uses the live source thread after authorization,
+	// so neither tool is available to a standalone Internbot draft.
+	for _, tool := range reconciliationMCPTools() {
+		out.Blocked = append(out.Blocked, internbotBlockedTool{Name: tool.Name, Reason: internbotBlockedLiveCustomer})
+	}
 	for _, tool := range listed {
 		switch {
 		case isKiotVietReconcileTool(tool):
