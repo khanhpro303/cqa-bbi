@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { fitsInternbotTurn, requestsPersonalZaloStaff } from '../chatbot/internbot-turn.js';
 import { logger } from '../logger.js';
 import type {
@@ -13,6 +13,8 @@ import type {
   GatewayInternbotReply,
   GatewayStoreShape,
   IncomingGatewayMessage,
+  PersonalReconciliationDelivery,
+  PersonalReconciliationReplyDelivery,
   SyncBatchConversation,
   UpsertAccountInput,
 } from '../types.js';
@@ -25,6 +27,10 @@ const orderDraftRetentionMs = 2 * 24 * 60 * 60_000;
 
 function buildThreadKey(threadType: string, externalId: string): string {
   return `${threadType}:${externalId}`;
+}
+
+function reconciliationReplyDigest(text: string): string {
+  return createHash('sha256').update(text.replace(/\r\n?/g, '\n').normalize('NFC').trim()).digest('hex');
 }
 
 export class GatewayStore {
@@ -242,17 +248,20 @@ export class GatewayStore {
 
       const inserted = !conversation.messages[messageID];
       if (inserted) {
+        const digests = conversation.reconciliationReplyDigests;
+        const privateSummary = digests && message.isSelf && message.contentType === 'text' &&
+          Object.hasOwn(digests, reconciliationReplyDigest(message.content));
         conversation.messages[messageID] = {
           externalId: messageID,
           historyOnly: historyOnly || undefined,
           senderType: message.isSelf ? 'agent' : 'customer',
           senderName: message.senderName || '',
-          content: message.persistedContent ?? message.content ?? '',
+          content: privateSummary ? '[Đã gửi số liệu đối soát]' : message.persistedContent ?? message.content ?? '',
           contentType: message.contentType || 'text',
-          attachments: message.attachments || [],
+          attachments: privateSummary ? [] : message.attachments || [],
           sentAt,
           rawData: {
-            ...(message.rawData || {}),
+            ...(privateSummary ? {} : message.rawData),
             sender_uid: message.senderUid,
             thread_id: message.threadId,
           },
@@ -448,23 +457,20 @@ export class GatewayStore {
       .sort((a, b) => a[1].message.timestamp - b[1].message.timestamp);
   }
 
-  async reserveReconciliationDelivery(accountId: string, input: {
-    tenantId: string;
-    channelId: string;
-    accountExternalId: string;
-    threadType: IncomingGatewayMessage['threadType'];
-    threadId: string;
-    senderId: string;
-    messageId: string;
-  }, importSecret: string): Promise<string | null> {
+  async reserveReconciliationDelivery(
+    accountId: string,
+    input: PersonalReconciliationDelivery | PersonalReconciliationReplyDelivery,
+    importSecret: string,
+  ): Promise<string | null> {
     return this.updateState((state) => {
       const account = state.accounts[accountId];
       if (!account || account.status !== 'connected' || account.syncBlockedReason || account.tenantId !== input.tenantId ||
           account.channelId !== input.channelId || account.accountExternalId !== input.accountExternalId ||
           account.zaloUid !== input.accountExternalId || account.importSecret !== importSecret) return null;
 
-      const message = account.threads[buildThreadKey(input.threadType, input.threadId)]?.messages[input.messageId];
-      if (!message || message.deletedAt || message.historyOnly || message.senderType !== 'customer') return null;
+      const thread = account.threads[buildThreadKey(input.threadType, input.threadId)];
+      const message = thread?.messages[input.messageId];
+      if (!thread || !message || message.deletedAt || message.historyOnly || message.senderType !== 'customer') return null;
 
       const turns = Object.values(account.chatbotTurns ?? {}).filter((turn) =>
         turn.status === 'processing' && turn.tenantId === input.tenantId && turn.channelId === input.channelId &&
@@ -475,6 +481,12 @@ export class GatewayStore {
       if (turns.length !== 1 || turns[0].reconciliationDeliveryStarted || turns[0].manuallyAnswered) return null;
 
       turns[0].reconciliationDeliveryStarted = true;
+      // The self echo may precede a receipt or replay after a restart. Save the
+      // digest alongside the reservation, before the final authorization and send.
+      if ('reply' in input) {
+        thread.reconciliationReplyDigests ??= {};
+        thread.reconciliationReplyDigests[reconciliationReplyDigest(input.reply)] = true;
+      }
       return new Date(turns[0].message.timestamp).toISOString();
     });
   }

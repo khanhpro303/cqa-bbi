@@ -38,6 +38,7 @@ export interface GatewayConversationRecord {
   metadata: Record<string, unknown>;
   messages: Record<string, GatewayMessageRecord>;
   messageOrder: string[];
+  reconciliationReplyDigests?: Record<string, true>;
   pending: boolean;
   lastSyncedAt?: string;
 }

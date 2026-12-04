@@ -10,7 +10,9 @@ import { GatewayStore } from '../src/store/file-store.js';
 import type { IncomingGatewayMessage } from '../src/types.js';
 
 const fixtureSigningKey = 'fixture-'.repeat(5);
+const fixtureChatbotSigningKey = 'test-chatbot-'.repeat(3);
 process.env.PERSONAL_ZALO_GATEWAY_ADMIN_SECRET = fixtureSigningKey;
+const { buildChatbotRequest } = await import('../src/chatbot/cqa-chatbot-client.js');
 const { registerAccountRoutes } = await import('../src/routes/accounts.js');
 const { ZaloAccountPool } = await import('../src/zalo/account-pool.js');
 const { attachZaloListener } = await import('../src/zalo/listener.js');
@@ -19,7 +21,7 @@ const pdf = Buffer.from('%PDF-1.7\nsynthetic reconciliation file');
 const filename = 'DoiSoat_Thang7_QA72_XuatNgay_20260914_1519.pdf';
 const uploadedFilename = 'DoiSoat_Thang7_QA72_XuatNgay_20260914_1519_CQA.pdf';
 const grantId = 'c669b493-b56e-4187-9b1b-44bd98dbdb76';
-const reconciliationReply = 'Đối soát tháng 8 có tổng giá trị 12.345.000đ.';
+const reconciliationReply = 'Tóm tắt đối soát tháng 8\nDoanh số 12.345.000đ.';
 
 function signedHeaders(fields: string[], body = pdf) {
   const signature = createHmac('sha256', fixtureSigningKey).update(`zalo-reconciliation-v1\0${fields.join('\0')}\0`).update(body).digest('hex');
@@ -43,7 +45,8 @@ function signedReplyHeaders(fields: string[], body = Buffer.from(reconciliationR
 
 async function fixture(t: TestContext) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-reconciliation-'));
-  const store = new GatewayStore(path.join(dir, 'state.json'));
+  const statePath = path.join(dir, 'state.json');
+  const store = new GatewayStore(statePath);
   await store.init();
   const account = await store.saveAccount({
     tenantId: 'tenant', channelId: 'channel', accountExternalId: '10001',
@@ -57,7 +60,7 @@ async function fixture(t: TestContext) {
     await app.close();
     await fs.rm(dir, { recursive: true, force: true });
   });
-  return { app, pool, store, account };
+  return { app, pool, store, account, statePath };
 }
 
 test('reconciliation requires admin authentication and signs the complete scoped request', async (t) => {
@@ -208,7 +211,7 @@ test('reconciliation reply is one-shot, exact-thread, and fails closed on final 
     if (oldSecret === undefined) delete process.env.PERSONAL_ZALO_CHATBOT_SECRET;
     else process.env.PERSONAL_ZALO_CHATBOT_SECRET = oldSecret;
   });
-  const { app, pool, store, account } = await fixture(t);
+  const { app, pool, store, account, statePath } = await fixture(t);
   const source: IncomingGatewayMessage = {
     senderUid: '20002', senderName: 'Test customer', threadType: 'user', threadId: '20002', msgId: '30003',
     content: 'tháng 8 tổng bao nhiêu', contentType: 'text', isSelf: false, timestamp: Date.now(),
@@ -232,10 +235,18 @@ test('reconciliation reply is one-shot, exact-thread, and fails closed on final 
       directEchoIds: { recordSent: () => undefined, isEcho: () => false },
     },
   };
-  const sendMessage = t.mock.fn(async (...args: unknown[]) => {
-    await state.handleSelfMessage(account.id, chatbot, '20002', 'user', {
-      id: '70007', contentType: 'text', text: args[0],
-    });
+  const socket = Object.assign(new EventEmitter(), { start: () => undefined });
+  attachZaloListener({ accountId: account.id, ownId: '10001', api: { listener: socket }, store,
+    onDisconnected: async () => undefined,
+    onSelfMessage: (threadId, threadType, message) => state.handleSelfMessage(account.id, chatbot, threadId, threadType, message),
+  });
+  const earlyEcho = { isSelf: true, type: 0, threadId: source.threadId, data: {
+    msgId: '70007', uidFrom: '10001', msgType: 'webchat', ts: String(source.timestamp), content: reconciliationReply,
+  } };
+  const sendMessage = t.mock.fn(async (..._args: unknown[]) => {
+    for (const onMessage of socket.listeners('message')) await onMessage(earlyEcho);
+    const saved = await store.getAccount(account.id);
+    assert.equal(saved?.threads['user:20002'].messages['70007'].content, '[Đã gửi số liệu đối soát]');
     return { message: { msgId: '70007' } };
   });
   const preflight = t.mock.method(globalThis, 'fetch', async (_url: string, request: RequestInit) => {
@@ -262,6 +273,43 @@ test('reconciliation reply is one-shot, exact-thread, and fails closed on final 
   assert.deepEqual(sendMessage.mock.calls[0].arguments, [reconciliationReply, '20002', 0]);
   assert.equal(preflight.mock.callCount(), 1);
 
+  // Reload the same state as a new gateway process, with no send receipt or
+  // echo guards in memory. A deferred history event must still be masked.
+  const restarted = new GatewayStore(statePath);
+  const replay = Object.assign(new EventEmitter(), { start: () => undefined });
+  attachZaloListener({ accountId: account.id, ownId: '10001', api: { listener: replay }, store: restarted,
+    onDisconnected: async () => undefined });
+  const manualText = 'Nhân viên gửi giá lẻ 12.345.000đ.';
+  for (const onHistory of replay.listeners('old_messages')) {
+    await onHistory([
+      earlyEcho,
+      { ...earlyEcho, data: { ...earlyEcho.data, msgId: '70008', content: reconciliationReply.normalize('NFD').replace(/\n/g, '\r\n') } },
+      { ...earlyEcho, data: { ...earlyEcho.data, msgId: '70009', content: manualText } },
+      { ...earlyEcho, threadId: '20004', data: { ...earlyEcho.data, msgId: '70010' } },
+    ]);
+  }
+  const reloaded = await restarted.getAccount(account.id);
+  assert.ok(reloaded);
+  assert.equal(reloaded.threads['user:20004'].messages['70010'].content, reconciliationReply);
+  const current = { ...source, msgId: '30004', timestamp: source.timestamp + 10, content: 'còn tháng trước?',
+    rawData: { message_type: 'webchat' },
+  };
+  const historyRequest = buildChatbotRequest(reloaded, current, {
+    baseUrl: 'http://app.invalid', secret: fixtureChatbotSigningKey,
+  }, current.timestamp);
+  assert.ok(historyRequest);
+  const recent = JSON.parse(historyRequest.body).recent_messages;
+  const outbound = Object.fromEntries(recent.filter((message: { from_account: boolean }) => message.from_account)
+    .map((message: { message_id: string; text: string }) => [message.message_id, message.text]));
+  assert.deepEqual(outbound, {
+    '70007': '[Đã gửi số liệu đối soát]', '70008': '[Đã gửi số liệu đối soát]', '70009': manualText,
+  });
+  const batch = await restarted.nextSyncBatch(account.id, 5, 20);
+  const synced = batch?.conversations.find((conversation) => conversation.threadKey === 'user:20002');
+  assert.ok(synced);
+  assert.ok(synced.messages.every((message) => message.content !== reconciliationReply && !message.content.includes('Tóm tắt đối soát')));
+  assert.ok(!JSON.stringify(synced).includes('reconciliationReplyDigests'));
+
   const revoked = { ...source, msgId: '40004' };
   await store.recordIncomingMessage(account.id, revoked, true);
   const revokedTurn = await store.activateChatbotTurn(account.id, revoked);
@@ -272,6 +320,41 @@ test('reconciliation reply is one-shot, exact-thread, and fails closed on final 
   assert.equal((await app.inject({ ...request, headers: signedReplyHeaders(revokedFields) })).statusCode, 409);
   assert.equal(preflight.mock.callCount(), 2);
   assert.equal(sendMessage.mock.callCount(), 1);
+});
+
+test('group reconciliation history supplies only a marker to Chatbot and Internbot', async (t) => {
+  const { store, account } = await fixture(t);
+  const source: IncomingGatewayMessage = {
+    senderUid: '20002', senderName: 'Fixture customer', threadType: 'group', threadId: '50005', msgId: '30003',
+    content: 'Tổng tháng 8 bao nhiêu?', contentType: 'text', isSelf: false, timestamp: Date.now(),
+    sourceContentIsString: true, sourceTimestampIsValid: true, rawData: { message_type: 'webchat' },
+  };
+  await store.recordIncomingMessage(account.id, source, true);
+  const turn = await store.activateChatbotTurn(account.id, source);
+  assert.ok(turn);
+  assert.ok(await store.transitionChatbotTurn(account.id, turn, 'pending', 'processing'));
+  const reserved = await store.reserveReconciliationDelivery(account.id, {
+    tenantId: account.tenantId, channelId: account.channelId, accountExternalId: account.accountExternalId,
+    threadType: source.threadType, threadId: source.threadId, senderId: source.senderUid,
+    messageId: source.msgId, grantId, expiresAt: source.timestamp + 10_000, reply: reconciliationReply,
+  }, account.importSecret);
+  assert.ok(reserved);
+  await store.recordIncomingMessage(account.id, {
+    ...source, msgId: '70007', senderUid: '10001', isSelf: true, content: reconciliationReply,
+    timestamp: source.timestamp + 10,
+  });
+  const snapshot = await store.getAccount(account.id);
+  assert.ok(snapshot);
+  const current = { ...source, msgId: '30004', timestamp: source.timestamp + 20, content: 'cho hỏi thêm tháng trước' };
+  for (const internbot of [false, true]) {
+    const request = buildChatbotRequest(snapshot, current, {
+      baseUrl: 'http://app.invalid', secret: fixtureChatbotSigningKey,
+    }, current.timestamp, undefined, internbot);
+    assert.ok(request);
+    assert.ok(!request.body.includes('12.345.000'));
+    const history = JSON.parse(request.body).recent_messages;
+    assert.equal(history.find((entry: { message_id: string }) => entry.message_id === '70007').text, '[Đã gửi số liệu đối soát]');
+  }
 });
 
 test('skill PDF links are redacted on live and replay while manually sent PDFs remain available', async (t) => {
