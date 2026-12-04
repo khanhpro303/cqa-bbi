@@ -16,7 +16,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
 const stubs = {
   ...Object.fromEntries([
-    'VAlert', 'VAutocomplete', 'VAvatar', 'VBtnToggle', 'VCard', 'VCardActions', 'VCardText', 'VCardTitle',
+    'VAlert', 'VAutocomplete', 'VAvatar', 'VBtnToggle', 'VCard', 'VCardActions', 'VCardSubtitle', 'VCardText', 'VCardTitle',
     'VCheckbox', 'VChip', 'VCol', 'VDivider', 'VForm', 'VIcon', 'VImg', 'VList', 'VListItem',
     'VListItemSubtitle', 'VListItemTitle', 'VPagination', 'VProgressCircular', 'VRow', 'VSelect',
     'VSnackbar', 'VSpacer', 'VSwitch', 'VTab', 'VTable', 'VTabs', 'VTextField', 'VTextarea',
@@ -107,6 +107,76 @@ it('opens ERP permissions for a linked personal Zalo CRM group', async () => {
 
   expect(api.get).toHaveBeenCalledWith(endpointsURL)
   expect(wrapper.text()).toContain('Công nợ')
+})
+
+it('confirms a quick management label for the linked CRM group', async () => {
+  const group = { id: 'linked', name: 'Nhóm xác nhận', zalo_group_id: '9001', customers: [] }
+  vi.mocked(api.get).mockImplementation(async url => ({ data: url.endsWith('/crm/groups') ? [
+    group,
+    { id: 'unlinked', name: 'Nhóm chưa liên kết' },
+    { id: 'assigned', name: 'Nhóm đã gán trực tiếp', zalo_group_id: '9002', needs_management_explicit: true },
+  ] : [] }))
+  vi.mocked(api.post).mockReset().mockResolvedValue({ data: { updated: 1, pending_roster: 0 } })
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  const pinia = createPinia()
+  const auth = useAuthStore(pinia)
+  auth.tenantPerms = { role: 'member', permissions: { crm: 'rw' } }
+  wrapper = mount(CRM, {
+    global: {
+      plugins: [pinia], mocks: { $t: (key: string) => key },
+      stubs, renderStubDefaultSlot: true,
+    },
+  })
+  await flushPromises()
+  const action = '[aria-label="crm_managed_group_quick_action"]'
+  expect(wrapper.find(action).exists()).toBe(false)
+  auth.tenantPerms = { role: 'admin', permissions: {} }
+  await flushPromises()
+  expect(wrapper.findAll(action)).toHaveLength(1)
+
+  await wrapper.get(action).trigger('click')
+  const dialog = wrapper.get('[aria-labelledby="crm-managed-groups-title"]')
+  expect(dialog.text()).toContain(group.name)
+  expect(dialog.find('[data-testid="managed-groups-select"]').exists()).toBe(false)
+  expect(api.post).not.toHaveBeenCalled()
+
+  await dialog.findAll('button').find(button => button.text() === 'cancel')!.trigger('click')
+  expect(api.post).not.toHaveBeenCalled()
+  await wrapper.get(action).trigger('click')
+  await wrapper.get('[data-testid="managed-groups-save"]').trigger('click')
+  expect(api.post).toHaveBeenCalledExactlyOnceWith('/tenants/tenant/crm/groups/management', {
+    group_ids: ['linked'], needs_management: true,
+  })
+})
+
+it.each([false, true])('keeps the managed customer empty and error states distinct (failed: %s)', async (failed) => {
+  vi.mocked(api.get).mockImplementation(async (url) => {
+    if (url.endsWith('/crm/customers/managed-unverified')) {
+      if (failed) throw new Error('Unavailable')
+      return { data: { customers: [] } }
+    }
+    return { data: [] }
+  })
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
+  wrapper = mount(CRM, {
+    global: {
+      plugins: [pinia], mocks: { $t: (key: string) => key },
+      stubs, renderStubDefaultSlot: true,
+    },
+  })
+  await flushPromises()
+  const card = wrapper.get('[aria-labelledby="crm-managed-unverified-title"]')
+  const emptyState = card.find('.text-center.py-8')
+  expect(emptyState.exists()).toBe(!failed)
+  expect(card.text().includes('crm_managed_unverified_error')).toBe(failed)
+  if (!failed) {
+    expect(card.get('v-chip-stub').attributes('color')).toBeUndefined()
+    expect(emptyState.classes()).toEqual(expect.arrayContaining(['text-body-2', 'text-medium-emphasis']))
+  }
 })
 
 it('refreshes the group count and open member dialog after an addition and after coming online', async () => {

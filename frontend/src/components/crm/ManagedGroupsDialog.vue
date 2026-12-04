@@ -1,68 +1,75 @@
 <template>
   <v-dialog
     :model-value="modelValue"
-    max-width="680"
+    :max-width="groupId ? 480 : 680"
     :persistent="saving"
+    aria-labelledby="crm-managed-groups-title"
     @update:model-value="emit('update:modelValue', $event)"
+    @after-leave="emit('afterLeave')"
   >
     <v-card>
-      <v-card-title class="d-flex align-center ga-2">
+      <v-card-title id="crm-managed-groups-title" class="d-flex align-center ga-2 text-wrap">
         <v-icon color="primary">mdi-briefcase-account-outline</v-icon>
-        {{ t('crm_managed_groups_title') }}
+        {{ t(groupId ? 'crm_managed_group_quick_title' : 'crm_managed_groups_title') }}
       </v-card-title>
-      <v-card-subtitle class="text-wrap pb-2">
+      <v-card-subtitle v-if="!groupId" class="text-wrap pb-2">
         {{ t('crm_managed_groups_subtitle') }}
       </v-card-subtitle>
       <v-card-text>
-        <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" role="alert">
-          {{ error }}
+        <v-alert v-if="error || (groupId && !quickGroup)" type="error" variant="tonal" density="compact" class="mb-4" role="alert">
+          {{ error || t('crm_managed_groups_unavailable_group') }}
         </v-alert>
 
-        <v-btn-toggle
-          v-model="mode"
-          mandatory
-          color="primary"
-          variant="outlined"
-          divided
-          class="mb-4 managed-groups-mode"
-          :aria-label="t('crm_managed_groups_mode')"
-        >
-          <v-btn value="add" prepend-icon="mdi-tag-plus-outline">
-            {{ t('crm_managed_groups_add') }}
-          </v-btn>
-          <v-btn value="remove" prepend-icon="mdi-tag-minus-outline">
-            {{ t('crm_managed_groups_remove') }}
-          </v-btn>
-        </v-btn-toggle>
+        <p v-if="quickGroup" class="text-body-1 font-weight-medium" style="overflow-wrap: anywhere">
+          {{ quickGroup.name }}
+        </p>
+        <template v-if="!groupId">
+          <v-btn-toggle
+            v-model="mode"
+            mandatory
+            color="primary"
+            variant="outlined"
+            divided
+            class="mb-4 managed-groups-mode"
+            :aria-label="t('crm_managed_groups_mode')"
+          >
+            <v-btn value="add" prepend-icon="mdi-tag-plus-outline">
+              {{ t('crm_managed_groups_add') }}
+            </v-btn>
+            <v-btn value="remove" prepend-icon="mdi-tag-minus-outline">
+              {{ t('crm_managed_groups_remove') }}
+            </v-btn>
+          </v-btn-toggle>
 
-        <v-autocomplete
-          v-model="selectedGroupIds"
-          :items="availableGroups"
-          item-title="name"
-          item-value="id"
-          :label="t('crm_managed_groups_select')"
-          :hint="t('crm_managed_groups_select_hint')"
-          persistent-hint
-          multiple
-          chips
-          closable-chips
-          clearable
-          :disabled="saving"
-          :error-messages="selectionError"
-          :no-data-text="t('crm_managed_groups_empty')"
-          data-testid="managed-groups-select"
-        >
-          <template #item="{ props: itemProps, item }">
-            <v-list-item v-bind="itemProps" :subtitle="groupSubtitle(item.id)" />
-          </template>
-        </v-autocomplete>
+          <v-autocomplete
+            v-model="selectedGroupIds"
+            :items="availableGroups"
+            item-title="name"
+            item-value="id"
+            :label="t('crm_managed_groups_select')"
+            :hint="t('crm_managed_groups_select_hint')"
+            persistent-hint
+            multiple
+            chips
+            closable-chips
+            clearable
+            :disabled="saving"
+            :error-messages="selectionError"
+            :no-data-text="t('crm_managed_groups_empty')"
+            data-testid="managed-groups-select"
+          >
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" :subtitle="groupSubtitle(item.id)" />
+            </template>
+          </v-autocomplete>
+        </template>
 
-        <v-alert type="info" variant="tonal" density="compact" class="mt-4">
-          {{ mode === 'add' ? t('crm_managed_groups_add_note') : t('crm_managed_groups_remove_note') }}
+        <v-alert v-if="!groupId || quickGroup" type="info" variant="tonal" density="compact" class="mt-4">
+          {{ t(willAssign ? 'crm_managed_groups_add_note' : 'crm_managed_groups_remove_note') }}
         </v-alert>
       </v-card-text>
       <v-card-actions>
-        <span class="text-caption text-medium-emphasis ms-2" aria-live="polite">
+        <span v-if="!groupId" class="text-caption text-medium-emphasis ms-2" aria-live="polite">
           {{ selectedGroupIds.length }}/20
         </span>
         <v-spacer />
@@ -70,11 +77,11 @@
         <v-btn
           color="primary"
           :loading="saving"
-          :disabled="selectedGroupIds.length === 0 || selectedGroupIds.length > 20"
+          :disabled="groupIdsToSave.length === 0 || groupIdsToSave.length > 20"
           data-testid="managed-groups-save"
           @click="save"
         >
-          {{ mode === 'add' ? t('crm_managed_groups_apply') : t('crm_managed_groups_remove_apply') }}
+          {{ t(willAssign ? 'crm_managed_groups_apply' : 'crm_managed_groups_remove_apply') }}
         </v-btn>
       </v-card-actions>
     </v-card>
@@ -103,10 +110,12 @@ const props = defineProps<{
   modelValue: boolean
   tenantId: string
   groups: ManagedGroup[]
+  groupId?: string | null
 }>()
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
   saved: [result: ManagementResult]
+  afterLeave: []
 }>()
 const { t } = useI18n()
 const mode = ref<'add' | 'remove'>('add')
@@ -115,6 +124,14 @@ const saving = ref(false)
 const error = ref('')
 let requestVersion = 0
 
+const quickGroup = computed(() => props.groupId
+  ? props.groups.find(group => group.id === props.groupId && !!group.zalo_group_id)
+  : undefined)
+const groupIdsToSave = computed(() => {
+  if (quickGroup.value) return [quickGroup.value.id]
+  return props.groupId ? [] : selectedGroupIds.value
+})
+const willAssign = computed(() => !!props.groupId || mode.value === 'add')
 const availableGroups = computed(() => props.groups
   .filter(group => !!group.zalo_group_id && (mode.value === 'add' || !!group.needs_management_explicit))
   .sort((left, right) => left.name.localeCompare(right.name, 'vi')))
@@ -142,15 +159,16 @@ function reset() {
 }
 
 async function save() {
-  if (saving.value || selectedGroupIds.value.length === 0 || selectedGroupIds.value.length > 20) return
+  const groupIds = groupIdsToSave.value
+  if (saving.value || groupIds.length === 0 || groupIds.length > 20) return
   const version = ++requestVersion
   const tenant = props.tenantId
   saving.value = true
   error.value = ''
   try {
     const { data } = await api.post<ManagementResult>(`/tenants/${tenant}/crm/groups/management`, {
-      group_ids: selectedGroupIds.value,
-      needs_management: mode.value === 'add',
+      group_ids: groupIds,
+      needs_management: willAssign.value,
     })
     if (version !== requestVersion || tenant !== props.tenantId) return
     emit('saved', {
@@ -167,7 +185,7 @@ async function save() {
   }
 }
 
-watch(() => [props.modelValue, props.tenantId], reset, { immediate: true })
+watch(() => [props.modelValue, props.tenantId, props.groupId], reset, { immediate: true })
 watch(mode, () => {
   selectedGroupIds.value = []
   error.value = ''

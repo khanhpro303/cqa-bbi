@@ -61,3 +61,27 @@ it('assigns a linked CRM group even when it has no verified customers', async ()
     wrapper.unmount()
   }
 })
+
+it('disables quick confirmation if the selected group disappears', async () => {
+  const wrapper = mount(ManagedGroupsDialog, {
+    props: {
+      modelValue: true,
+      tenantId: 'tenant',
+      groupId: 'selected',
+      groups: [{ id: 'selected', name: 'Selected group', zalo_group_id: 'zalo-1' }],
+    },
+    global,
+  })
+  try {
+    expect(wrapper.get('[data-testid="managed-groups-save"]').attributes('disabled')).toBeUndefined()
+    await wrapper.setProps({ groups: [{ id: 'other', name: 'Other group', zalo_group_id: 'zalo-2' }] })
+    const confirm = wrapper.get('[data-testid="managed-groups-save"]')
+    expect(confirm.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-testid="group-picker"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('crm_managed_groups_unavailable_group')
+    await confirm.trigger('click')
+    expect(api.post).not.toHaveBeenCalled()
+  } finally {
+    wrapper.unmount()
+  }
+})
