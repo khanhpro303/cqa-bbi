@@ -1771,14 +1771,6 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if systemPromptToUse != "" {
 			// Turn rules, editable in AI Engine → task prompts.
 			tenantID := matchedChannel.TenantID
-			// A rule about a tool is added only when the answering agent
-			// has that tool (agents.Plan.UsesRule).
-			if agentPlan.UsesRule(engine.PromptMissingDataRules) {
-				systemPromptToUse += "\n\n" + engine.TaskPromptText(tenantID, engine.PromptMissingDataRules)
-			}
-			if agentType != "private" && agentPlan.UsesRule(engine.PromptPublicStockRules) {
-				systemPromptToUse += "\n\n" + engine.TaskPromptText(tenantID, engine.PromptPublicStockRules)
-			}
 			if meta.UnansweredHandoverEnabled && agentType == "public" && agentPlan.UsesRule(engine.PromptPublicOrderLookup) {
 				systemPromptToUse += "\n\n" + engine.TaskPromptText(tenantID, engine.PromptPublicOrderLookup)
 			}
@@ -1802,6 +1794,9 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 							db.RedisClient.Del(ctx, pendingKey)
 							log.Printf("[stock-pick] numeric reply %q resolved to postback %q (workKey=%s, %d pending options)", userText, postback, workKey, len(pendingOptions))
 							userText = postback
+							if continuation := engine.ProductVariantLineContinuation(postback); continuation != "" {
+								userText = continuation
+							}
 						} else {
 							msg := "Vui lòng chọn một số trong danh sách."
 							if matchedGroup.ZaloGroupID != "" {
@@ -1955,8 +1950,10 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// system prompt's "ambiguous → stock" default. The intent travels
 			// inside the postback (baked at list-build time from the Agent's
 			// classification), so the pick replays it verbatim — no keyword guess.
-			if pickIntent == engine.StockPickIntentPrice && agentPlan.Allows("search_products") &&
-				(agentPlan.Mode != agents.ModeAgent || productAllowed) {
+			if pickIntent == engine.StockPickIntentPrice {
+				if !agentPlan.Allows("search_products") || !productAllowed {
+					return noAgentTool()
+				}
 				if priceReply, priceErr := priceRangeReplyByWebName(ctx, matchedChannel.TenantID, &permCtx, webName); priceErr == nil && priceReply != "" {
 					var sendErr error
 					if matchedGroup.ZaloGroupID != "" {
@@ -1969,9 +1966,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					}
 					return nil
 				}
-				// Price lookup failed or returned nothing → fall through to the stock
-				// picker so the customer still gets a usable next step, not silence.
-				log.Printf("[worker] stockpick_web PRICE intent but no price for %q; falling back to stock picker", webName)
+				return sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, "Dạ em chưa xác nhận được giá của dòng đã chọn từ dữ liệu hiện có ạ.")
 			}
 
 			prompt, buttons := engine.BuildExactWebStockPicker(webName)
@@ -2496,6 +2491,10 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				rememberGroupLine(ctx, sessionKey, newGroupLine("Bot", groupRoleBot, reply), true, sessionTTL)
 			}
 			return nil
+		}
+
+		if payload.SignatureVerified && intent == "IN_SCOPE" && !complaintHandover && permissionToken != "" && erpAgentToken != "" {
+			langflowInput, systemPromptToUse = engine.AddProductLookupInstruction(langflowInput, systemPromptToUse, &permCtx, false)
 		}
 
 		var adviceImages []models.ProductAdvisoryImage

@@ -20,6 +20,7 @@ const (
 const (
 	PromptMissingDataRules   = "chatbot_missing_data_rules"
 	PromptPublicStockRules   = "chatbot_public_stock_rules"
+	PromptProductLookup      = "chatbot_product_lookup"
 	PromptPublicOrderLookup  = "chatbot_public_order_lookup"
 	PromptUnansweredHandover = "chatbot_unanswered_handover"
 	PromptBusinessScope      = "chatbot_business_scope"
@@ -64,7 +65,7 @@ var chatbotRulePrompts = []TaskPrompt{
 		Key:         PromptMissingDataRules,
 		Group:       "chatbot",
 		Title:       "Quy tắc khi ERP không có dữ liệu",
-		Description: "Zalo OA: nối vào system prompt của bot ở mọi lượt chat (khi có system prompt) mà trợ lý đang trả lời được tra sản phẩm, tồn kho. Dạy bot tra giá, mã, tồn đúng nguồn ERP, và trả lời thế nào khi ERP không thấy sản phẩm hay báo lỗi.",
+		Description: "Cách xử lý khi công cụ tra giá, mã hoặc tồn thiếu dữ liệu. Dùng cùng prompt tra sản phẩm trên Zalo OA, Chatbot Zalo cá nhân và Internbot.",
 		Instructions: `QUY TẮC TRẢ LỜI KHI THIẾU DỮ LIỆU
 Áp dụng các quy tắc dưới đây nếu hướng dẫn khác trong prompt có nội dung mâu thuẫn. Trả lời khách bằng ngôn ngữ họ đang dùng, dùng tiếng Việt cho hội thoại tiếng Việt.
 - Tra giá, mã sản phẩm và tồn kho bằng ERP. Chỉ dùng tồn khả dụng tại Kho Tổng để trả lời về tồn hoặc còn/hết hàng. Với câu hỏi nối tiếp, giữ các thuộc tính khách vẫn cần và mở tra cứu theo thuộc tính khách đang hỏi. Tồn khả dụng lớn hơn 0 xác nhận còn hàng; 0 hoặc âm xác nhận hiện không có hàng khả dụng. Kết quả rỗng hoặc thiếu trường tồn chưa xác nhận được. Nếu khách hỏi riêng tồn vật lý thì nói rõ công cụ đang tra tồn khả dụng.
@@ -75,11 +76,19 @@ var chatbotRulePrompts = []TaskPrompt{
 		Key:         PromptPublicStockRules,
 		Group:       "chatbot",
 		Title:       "Tồn kho với khách: chỉ báo còn hay hết hàng",
-		Description: "Zalo OA: nối vào system prompt khi người chat không phải nhân viên và trợ lý đang trả lời được tra sản phẩm, tồn kho. Không cho bot nêu số lượng tồn với khách.",
+		Description: "Cách diễn đạt tồn khả dụng cho khách trên Zalo OA, Chatbot Zalo cá nhân và bản nháp Internbot. Hệ thống giới hạn dữ liệu khách nhìn thấy.",
 		Instructions: `QUY TẮC TRẢ LỜI TỒN KHO CHO KHÁCH HÀNG (BẮT BUỘC)
 Áp dụng quy tắc dưới đây thay cho mọi hướng dẫn khác về số lượng tồn kho khi trả lời khách hàng.
 - Khi trả lời về tồn kho, còn hàng/hết hàng, chọn màu/size hoặc giỏ hàng không đủ tồn: CHỈ báo trạng thái "còn hàng" (khi in_stock=true / còn khả dụng) hoặc "hết hàng" / "hiện không có hàng khả dụng" (khi in_stock=false / hết khả dụng).
 - TUYỆT ĐỐI KHÔNG nêu số lượng tồn kho cụ thể (kể cả tổng tồn dòng, tồn từng màu/size hay số lượng tồn còn lại), ngay cả khi khách hỏi "còn mấy cái / bao nhiêu con". Nếu khách hỏi "còn size nào", chỉ liệt kê tên các size còn hàng hoặc hết hàng.`,
+	},
+	{
+		Key:          PromptProductLookup,
+		Group:        "chatbot",
+		Title:        "Tra giá, mã SKU và tồn kho",
+		Description:  "Dùng chung trên Zalo OA, Chatbot Zalo cá nhân và Internbot theo quyền ERP và công cụ của lượt chat. Điều chỉnh cách trình bày tại đây.",
+		Instructions: `Nêu tên dòng, màu, size, mã SKU, giá và trạng thái tồn khi những thông tin đó đúng với câu hỏi. Khi cần chọn trong danh sách, dùng tên dòng nguyên văn và trình bày để người nhắn dễ chọn.`,
+		Format:       productLookupFixedPolicy + "\n\n" + productSearchPolicy + "\n" + productVariantPolicy + "\n" + productLineStockPolicy + "\n" + productSKUStockPolicy + "\n" + productVariantStockPolicy + "\n\n" + productPublicStockPolicy,
 	},
 	{
 		Key:         PromptPublicOrderLookup,

@@ -37,6 +37,7 @@ var toolRules = map[string]ruleNeed{
 	engine.PromptMissingDataRules:  needProducts,
 	engine.PromptPublicStockRules:  needProducts,
 	engine.PromptProductAdvice:     needProducts,
+	engine.PromptProductLookup:     {tools: []string{"search_products", "search_product_variants", "inventory_by_line", "inventory_by_sku"}},
 	engine.PromptPublicOrderLookup: {tools: []string{ToolLookupOrder}},
 	engine.PromptOrderCart:         needCart,
 
