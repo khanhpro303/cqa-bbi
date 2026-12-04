@@ -10,13 +10,14 @@ import "sort"
 
 // Tool groups shown in the configuration UI.
 const (
-	ToolGroupProducts   = "products"
-	ToolGroupOrders     = "orders"
-	ToolGroupDebt       = "debt"
-	ToolGroupCustomers  = "customers"
-	ToolGroupKiotViet   = "kiotviet"
-	ToolGroupKnowledge  = "knowledge"
-	ToolGroupComplaints = "complaints"
+	ToolGroupProducts       = "products"
+	ToolGroupOrders         = "orders"
+	ToolGroupDebt           = "debt"
+	ToolGroupCustomers      = "customers"
+	ToolGroupKiotViet       = "kiotviet"
+	ToolGroupKnowledge      = "knowledge"
+	ToolGroupComplaints     = "complaints"
+	ToolGroupReconciliation = "reconciliation"
 )
 
 // ToolInfo describes one MCP tool of /mcp/erp/:tenantId for agent settings.
@@ -58,6 +59,8 @@ var toolCatalog = []ToolInfo{
 	{Name: "customer_purchase_history", Group: ToolGroupOrders, Tiers: bothTiers},
 	// Staff/all agents may be reused by a public channel. The live MCP scope,
 	// rather than the editable agent audience, enforces verified customer-only use.
+	{Name: "lookup_reconciliation_summary", Group: ToolGroupReconciliation, Tiers: bothTiers},
+	{Name: "send_reconciliation_statement", Group: ToolGroupReconciliation, Tiers: bothTiers, Writes: true},
 	{Name: ToolReconcileKiotVietInvoices, Group: ToolGroupKiotViet, Tiers: bothTiers},
 }
 

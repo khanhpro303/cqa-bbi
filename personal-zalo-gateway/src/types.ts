@@ -102,6 +102,33 @@ export interface GatewayInternbotReply {
   content: GatewayChatbotReply;
 }
 
+export interface PersonalReconciliationDelivery {
+  tenantId: string;
+  channelId: string;
+  accountExternalId: string;
+  threadType: ThreadType;
+  threadId: string;
+  senderId: string;
+  messageId: string;
+  grantId: string;
+  filename: `${string}.pdf`;
+  pdf: Buffer;
+  expiresAt: number;
+}
+
+export interface PersonalReconciliationReplyDelivery {
+  tenantId: string;
+  channelId: string;
+  accountExternalId: string;
+  threadType: ThreadType;
+  threadId: string;
+  senderId: string;
+  messageId: string;
+  grantId: string;
+  reply: string;
+  expiresAt: number;
+}
+
 export interface GatewayChatbotTurnRecord {
   message: IncomingGatewayMessage;
   // Internbot keeps the durable record under the first message's key while
@@ -118,6 +145,7 @@ export interface GatewayChatbotTurnRecord {
   reply?: GatewayChatbotReply;
   internbotReply?: GatewayInternbotReply;
   manuallyAnswered?: boolean;
+  reconciliationDeliveryStarted?: boolean;
   lastError?: string;
   createdAt: string;
   updatedAt: string;

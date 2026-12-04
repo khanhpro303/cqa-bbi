@@ -1,6 +1,7 @@
 import type { GatewayAttachment } from '../types.js';
 
 const maxAttachmentURLLength = 2_048;
+const reconciliationPDF = /^DoiSoat_Thang(?:[1-9]|1[0-2])_[A-Z0-9]{4}_XuatNgay_\d{8}_\d{4}\.pdf$/;
 
 export function detectContentType(msgType: string | undefined, content: unknown): string {
   if (!msgType) return 'text';
@@ -80,6 +81,15 @@ function fileNameFromContent(content: unknown): string | undefined {
     ?.replace(/[\u0000-\u001f\u007f]/g, '').trim();
   if (!name) return undefined;
   return name.slice(0, 255).replace(/[\uD800-\uDBFF]$/, '');
+}
+
+export function isReconciliationPDFFilename(name: unknown): name is `${string}.pdf` {
+  return typeof name === 'string' && reconciliationPDF.test(name);
+}
+
+export function reconciliationPDFFilename(content: unknown): string | undefined {
+  const filename = fileNameFromContent(content);
+  return isReconciliationPDFFilename(filename) ? filename : undefined;
 }
 
 export function fileAttachmentsFromContent(content: unknown): GatewayAttachment[] {

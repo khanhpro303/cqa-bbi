@@ -37,6 +37,10 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 			listed[tool.Name] = true
 		}
 	}
+	for _, tool := range reconciliationMCPTools() {
+		served[tool.Name] = true
+		listed[tool.Name] = true
+	}
 	names := make([]string, 0, len(served))
 	for name := range served {
 		names = append(names, name)
@@ -148,7 +152,7 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 	var wantLegacy []string
 	for _, tool := range agents.Catalog() {
 		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage &&
-			tool.Name != agents.ToolReconcileKiotVietInvoices {
+			tool.Name != agents.ToolReconcileKiotVietInvoices && tool.Group != agents.ToolGroupReconciliation {
 			wantLegacy = append(wantLegacy, tool.Name)
 		}
 	}

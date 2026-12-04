@@ -448,6 +448,37 @@ export class GatewayStore {
       .sort((a, b) => a[1].message.timestamp - b[1].message.timestamp);
   }
 
+  async reserveReconciliationDelivery(accountId: string, input: {
+    tenantId: string;
+    channelId: string;
+    accountExternalId: string;
+    threadType: IncomingGatewayMessage['threadType'];
+    threadId: string;
+    senderId: string;
+    messageId: string;
+  }, importSecret: string): Promise<string | null> {
+    return this.updateState((state) => {
+      const account = state.accounts[accountId];
+      if (!account || account.status !== 'connected' || account.syncBlockedReason || account.tenantId !== input.tenantId ||
+          account.channelId !== input.channelId || account.accountExternalId !== input.accountExternalId ||
+          account.zaloUid !== input.accountExternalId || account.importSecret !== importSecret) return null;
+
+      const message = account.threads[buildThreadKey(input.threadType, input.threadId)]?.messages[input.messageId];
+      if (!message || message.deletedAt || message.historyOnly || message.senderType !== 'customer') return null;
+
+      const turns = Object.values(account.chatbotTurns ?? {}).filter((turn) =>
+        turn.status === 'processing' && turn.tenantId === input.tenantId && turn.channelId === input.channelId &&
+        turn.accountExternalId === input.accountExternalId && turn.message.threadType === input.threadType &&
+        turn.message.threadId === input.threadId && turn.message.senderUid === input.senderId &&
+        turn.message.msgId === input.messageId && !turn.message.isSelf && turn.message.contentType === 'text' &&
+        turn.message.sourceTimestampIsValid === true && turn.message.sourceContentIsString === true);
+      if (turns.length !== 1 || turns[0].reconciliationDeliveryStarted || turns[0].manuallyAnswered) return null;
+
+      turns[0].reconciliationDeliveryStarted = true;
+      return new Date(turns[0].message.timestamp).toISOString();
+    });
+  }
+
   async updateChatbotTurn(
     accountId: string,
     messageId: string,

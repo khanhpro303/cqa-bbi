@@ -53,6 +53,8 @@ type personalZaloChatbotRequest struct {
 	DeliveryPart      string    `json:"delivery_part,omitempty" binding:"omitempty,oneof=text image"`
 	DeliveryDigest    string    `json:"delivery_digest,omitempty" binding:"omitempty,len=64,hexadecimal"`
 
+	ReconciliationProof string `json:"reconciliation_proof,omitempty" binding:"omitempty,uuid4"`
+
 	Mentions []engine.InternalWorkMention `json:"mentions,omitempty"`
 
 	ImageAttachments     []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
@@ -117,6 +119,18 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "request_id_mismatch"})
 			return
 		}
+		if req.ReconciliationProof != "" {
+			if personalZaloReconciliationPreflight(c.Request.Context(), req) {
+				c.Status(http.StatusNoContent)
+			} else {
+				c.JSON(http.StatusForbidden, gin.H{"error": "reconciliation_forbidden"})
+			}
+			return
+		}
+		// Keep the exact current bubble separate from a collected turn. The
+		// reconciliation parser must never interpret history or transformed text
+		// as a fresh request to send a customer document.
+		currentText := strings.TrimSpace(req.Text)
 		preflight := req.DeliveryToken != "" || req.DeliveryPart != "" || req.DeliveryDigest != ""
 		if req.Text == "" && !req.BotMentioned && len(req.ImageAttachments) == 0 && len(req.SourceAttachments) == 0 && !preflight && req.DeliveryReceipt == "" {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
@@ -164,7 +178,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 45*time.Second)
 		defer cancel()
 		if req.SupportsInternbot && !preflight && req.DeliveryReceipt == "" {
-			if ai.handleInternbotTurn(c, ctx, req) {
+			if ai.handleInternbotTurn(c, ctx, req, currentText) {
 				return
 			}
 			if internbotOnly {
@@ -398,8 +412,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			generation, err = ai.generate(ctx, flowCtx, channel, req, settings, personalZaloAIOptions{
 				scope: turn.FlowScope, identity: identity, guest: guest, complaint: generation.complaint,
 				canHandover: canHandover, staffGroupComplaint: staffGroupComplaint, plan: agentPlan,
-				memory: memory, conversation: conversation,
+				memory: memory, conversation: conversation, currentText: currentText,
+				reconciliationMode: personalZaloReconciliationChatbot,
 			})
+			if errors.Is(err, errPersonalZaloReconciliationHandled) {
+				c.Status(http.StatusNoContent)
+				return
+			}
 			if generation.settingsError {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_settings_unavailable"})
 				return

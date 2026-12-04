@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/reconciliation"
 )
 
 type erpMCPTool struct {
@@ -207,6 +208,14 @@ func ERPMCP(c *gin.Context) {
 			((preview && turn.permissions == nil) || !kiotVietMCPVisible(c.Request.Context(), tenantID, agentType, turn.permissions)) {
 			listed = slices.DeleteFunc(listed, isKiotVietReconcileTool)
 		}
+		if !preview && !turn.invalid && agentType == agents.TierPublic {
+			discovery := turn.permissions == nil && reconciliation.Discoverable(tenantID)
+			for _, tool := range reconciliationMCPTools() {
+				if discovery || reconciliation.AvailableForTurn(c.Request.Context(), turn.permissions, tool.Name) {
+					listed = append(listed, tool)
+				}
+			}
+		}
 		reply(gin.H{"tools": listed})
 	case "tools/call":
 		var params struct {
@@ -245,6 +254,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if preview {
 			fail(-32602, "Tool unavailable in knowledge preview")
+			return
+		}
+		if params.Name == reconciliation.ToolName || params.Name == reconciliation.SummaryToolName {
+			reply(handleReconciliationMCPTool(c.Request.Context(), turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		if params.Name == agents.ToolSearchProductByImage {

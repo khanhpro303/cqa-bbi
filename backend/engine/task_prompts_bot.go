@@ -18,18 +18,19 @@ const (
 // Keys of the rules added to a chatbot turn and of the personal Zalo prompts.
 // Their defaults are the texts the code used before they became editable.
 const (
-	PromptMissingDataRules   = "chatbot_missing_data_rules"
-	PromptPublicStockRules   = "chatbot_public_stock_rules"
-	PromptProductLookup      = "chatbot_product_lookup"
-	PromptPublicOrderLookup  = "chatbot_public_order_lookup"
-	PromptDebtLookup         = "chatbot_debt_lookup"
-	PromptUnansweredHandover = "chatbot_unanswered_handover"
-	PromptBusinessScope      = "chatbot_business_scope"
-	PromptProductAdvice      = "chatbot_product_advice"
-	PromptB2BPromotions      = "chatbot_b2b_promotions"
-	PromptKnowledgeImages    = "chatbot_knowledge_images"
-	PromptGuestKnowledge     = "chatbot_guest_knowledge"
-	PromptOrderApproval      = AITaskOrderApproval
+	PromptMissingDataRules    = "chatbot_missing_data_rules"
+	PromptPublicStockRules    = "chatbot_public_stock_rules"
+	PromptProductLookup       = "chatbot_product_lookup"
+	PromptPublicOrderLookup   = "chatbot_public_order_lookup"
+	PromptDebtLookup          = "chatbot_debt_lookup"
+	PromptUnansweredHandover  = "chatbot_unanswered_handover"
+	PromptBusinessScope       = "chatbot_business_scope"
+	PromptProductAdvice       = "chatbot_product_advice"
+	PromptB2BPromotions       = "chatbot_b2b_promotions"
+	PromptReconciliationSkill = "chatbot_reconciliation_skill"
+	PromptKnowledgeImages     = "chatbot_knowledge_images"
+	PromptGuestKnowledge      = "chatbot_guest_knowledge"
+	PromptOrderApproval       = AITaskOrderApproval
 
 	PromptPZDirectTurn            = "personal_zalo_direct_turn"
 	PromptPZNoERP                 = "personal_zalo_no_erp"
@@ -63,6 +64,13 @@ func TaskPromptText(tenantID, key string) string {
 // chatbotRulePrompts are added to the bot's system prompt on a chat turn, or
 // to a classifier, when their condition holds (see each description).
 var chatbotRulePrompts = []TaskPrompt{
+	{
+		Key:          PromptReconciliationSkill,
+		Group:        "chatbot",
+		Title:        "Kỹ năng đối soát trên Zalo",
+		Description:  "Hướng dẫn Agent chọn tra số liệu hoặc gửi PDF khi backend đã cấp quyền đối soát cho lượt Zalo.",
+		Instructions: `Dùng lookup_reconciliation_summary nếu khách hỏi số liệu đối soát. Chỉ dùng send_reconciliation_statement nếu tin nhắn mới nhất yêu cầu nhận file. Hiểu câu hỏi tự nhiên, không yêu cầu cú pháp mẫu. Xác định kỳ theo ngày Việt Nam và ngữ cảnh phù hợp. Hỏi lại nếu kỳ còn mơ hồ hoặc có nhiều mã khách được phép. Chỉ dùng kỳ trước khi khách thật sự hỏi nối tiếp. Khi tra cứu thành công, backend tự hiển thị chỉ tiêu đã xác nhận. Tôn trọng trạng thái của công cụ, không tự tính số, đổi kỳ, chọn người nhận hay tiết lộ thông tin kỹ thuật. Cashback là một chỉ tiêu riêng. Tiếp tục nhiệm vụ của Agent khi tin nhắn ngoài phạm vi đối soát.`,
+	},
 	{
 		Key:         PromptMissingDataRules,
 		Group:       "chatbot",

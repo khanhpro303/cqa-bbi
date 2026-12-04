@@ -42,7 +42,7 @@ func personalZaloInternbotChannel(ctx context.Context, req personalZaloChatbotRe
 	return channel, mode, err
 }
 
-func (ai personalZaloAI) handleInternbotTurn(c *gin.Context, ctx context.Context, req personalZaloChatbotRequest) bool {
+func (ai personalZaloAI) handleInternbotTurn(c *gin.Context, ctx context.Context, req personalZaloChatbotRequest, currentText string) bool {
 	channel, settings, err := personalZaloInternbotChannel(ctx, req)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.Status(http.StatusNoContent)
@@ -59,13 +59,13 @@ func (ai personalZaloAI) handleInternbotTurn(c *gin.Context, ctx context.Context
 		c.Status(http.StatusNoContent)
 		return true
 	}
-	if status := ai.generateInternbotDelivery(c, ctx, req, channel, settings); !c.Writer.Written() {
+	if status := ai.generateInternbotDelivery(c, ctx, req, currentText, channel, settings); !c.Writer.Written() {
 		c.Status(status)
 	}
 	return true
 }
 
-func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.Context, req personalZaloChatbotRequest,
+func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.Context, req personalZaloChatbotRequest, currentText string,
 	channel models.Channel, mode personalZaloInternbotConfig) int {
 	eligible, err := personalZaloInternbotEligible(ctx, channel, req, mode)
 	if err != nil {
@@ -185,7 +185,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		result, err = ai.generate(ctx, ctx, channel, req, settings, personalZaloAIOptions{
 			scope: scope, identity: identity, guest: identity.AgentType == "", draft: true,
 			complaint: complaints, plan: plan, conversation: conversation, memory: memory,
+			currentText: currentText, reconciliationMode: personalZaloReconciliationInternbot,
 		})
+		if errors.Is(err, errPersonalZaloReconciliationHandled) {
+			return http.StatusNoContent
+		}
 		var simulationErr error
 		if complaints {
 			simulated, simulationErr = takeInternbotSimulations(ctx, personalZaloComplaintTurnID(req))
