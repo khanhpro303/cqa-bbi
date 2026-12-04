@@ -113,6 +113,7 @@ export async function readGroupMemberships(
   accountExternalID: string,
   groupIDs: string[],
   details: boolean,
+  members = false,
 ): Promise<GroupMembershipSnapshot> {
   const capturedAt = new Date().toISOString();
   const deadline = Date.now() + membershipReadBudgetMs;
@@ -152,6 +153,14 @@ export async function readGroupMemberships(
       captured_at: capturedAt,
       status: complete ? 'ready' : 'partial',
     };
+
+    if (members && !restricted) {
+      group.members = [...candidates.trusted].map((id) => ({
+        id,
+        name: profileName(candidates.currentProfiles.get(id)),
+      }));
+      if (info.hasMoreMember !== 0 || group.members.length !== total) group.status = 'partial';
+    }
 
     if (details && !restricted && candidates.ids.length > 0) {
       const profiles = new Map<string, unknown>();

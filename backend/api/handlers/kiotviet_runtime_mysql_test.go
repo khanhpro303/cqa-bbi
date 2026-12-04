@@ -173,4 +173,26 @@ func TestKiotVietSignedCustomerScopeMySQL(t *testing.T) {
 	if got := request(oa, call); !strings.Contains(got, "forbidden_scope") || calls != 3 {
 		t.Fatalf("unmanaged customer reached upstream: %s, calls=%d", got, calls)
 	}
+	revokeDuringLookup = false
+	group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenantID, Name: "Managed fixture", ChannelID: oaID, NeedsManagementExplicit: true}
+	if err := db.DB.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	membership := models.CRMGroupCustomer{GroupID: group.ID, ZaloCustomerID: customerID}
+	t.Cleanup(func() {
+		db.DB.Delete(&membership)
+		db.DB.Unscoped().Delete(&group)
+	})
+	if err := db.DB.Create(&membership).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := request(oa, call); !strings.Contains(got, "HD701") || calls != 4 {
+		t.Fatalf("inherited label did not permit the verified customer: %s, calls=%d", got, calls)
+	}
+	if err := db.DB.Model(&group).Update("needs_management", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := request(oa, call); !strings.Contains(got, "forbidden_scope") || calls != 4 {
+		t.Fatalf("removed group designation did not revoke access: %s, calls=%d", got, calls)
+	}
 }

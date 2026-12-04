@@ -121,6 +121,7 @@ func AutoMigrate() error {
 		&models.CRMGroup{},
 		&models.CRMGroupEmployee{},
 		&models.CRMGroupCustomer{},
+		&models.CRMGroupZaloMember{},
 		&models.CRMGroupCustomerCode{},
 		&models.ERPAuditLog{},
 		&models.ERPGroupRateLimit{},

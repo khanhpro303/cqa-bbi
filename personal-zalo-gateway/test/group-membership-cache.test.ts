@@ -25,7 +25,9 @@ test('connected reads are cached and a temporary outage returns only bounded sta
       calls += 1;
       return { gridInfoMap: {
         '100': {
-          groupId: '100', totalMember: 2, memVerList: ['11_0', '22_0'],
+          groupId: '100', totalMember: 2, memberIds: ['11', '22'],
+          currentMems: [{ id: '11', displayName: 'Account' }, { id: '22', displayName: 'Customer' }],
+          memVerList: ['11_0', '22_0'],
           hasMoreMember: 0, setting: { lockViewMember: restricted ? 1 : 0 },
         },
         '200': { groupId: '200', totalMember: 1, memVerList: ['11_0'], hasMoreMember: 0, setting: {} },
@@ -46,10 +48,14 @@ test('connected reads are cached and a temporary outage returns only bounded sta
     assert.equal((await pool.getGroupMemberships(saved.id, ['100', '200'], false)).groups[0]?.status, 'ready');
     assert.equal(calls, 1);
 
+    const members = await pool.getGroupMemberships(saved.id, ['100'], false, true);
+    assert.deepEqual(members.groups[0]?.members, [{ id: '11', name: 'Account' }, { id: '22', name: 'Customer' }]);
+    assert.equal(calls, 2);
+
     instance.status = 'disconnected';
     const stale = await pool.getGroupMemberships(saved.id, ['100'], true);
     assert.deepEqual(stale.groups[0], {
-      group_id: '100', total: 2, captured_at: first.groups[0]?.captured_at, status: 'stale',
+      group_id: '100', total: 2, captured_at: members.groups[0]?.captured_at, status: 'stale',
     });
 
     instance.status = 'connected';

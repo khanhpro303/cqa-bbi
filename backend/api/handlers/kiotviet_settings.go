@@ -191,9 +191,6 @@ func (a kiotVietAdmin) UpdateCustomer(c *gin.Context) {
 		return
 	}
 	code := strings.TrimSpace(req.CustomerCode)
-	if !*req.NeedsManagement {
-		code = ""
-	}
 	if len(code) > 100 {
 		respondKiotVietError(c, http.StatusBadRequest, "invalid_request")
 		return
@@ -203,6 +200,14 @@ func (a kiotVietAdmin) UpdateCustomer(c *gin.Context) {
 	if err := database.Select("id").Take(&approved, "tenant_id = ? AND id = ? AND status = ?", tenantID, customerID, "approved").Error; err != nil {
 		respondKiotVietCustomerWriteError(c, err)
 		return
+	}
+	inherited, err := db.ManagedViaGroupCustomerIDs(database, tenantID, []string{customerID})
+	if err != nil {
+		respondKiotVietCustomerWriteError(c, err)
+		return
+	}
+	if !*req.NeedsManagement && !inherited[customerID] {
+		code = ""
 	}
 	var connection models.KiotVietConnection
 	var kiotCustomerID int64
@@ -227,7 +232,7 @@ func (a kiotVietAdmin) UpdateCustomer(c *gin.Context) {
 			return
 		}
 	}
-	err := database.Transaction(func(tx *gorm.DB) error {
+	err = database.Transaction(func(tx *gorm.DB) error {
 		if code != "" {
 			var current models.KiotVietConnection
 			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("revision").
@@ -245,6 +250,14 @@ func (a kiotVietAdmin) UpdateCustomer(c *gin.Context) {
 		if err := customer.Session(&gorm.Session{}).Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Take(&current).Error; err != nil {
 			return err
 		}
+		currentInheritance, err := db.ManagedViaGroupCustomerIDs(tx, tenantID, []string{customerID})
+		if err != nil {
+			return err
+		}
+		if code != "" && !*req.NeedsManagement && !currentInheritance[customerID] {
+			return errKiotVietConfigChanged
+		}
+		inherited = currentInheritance
 		return customer.Model(&models.ZaloCustomer{}).Updates(map[string]any{
 			"needs_management": *req.NeedsManagement, "kiotviet_customer_code": code,
 			"kiotviet_customer_id": kiotCustomerID, "kiotviet_retailer_id": connection.RetailerID,
@@ -254,7 +267,7 @@ func (a kiotVietAdmin) UpdateCustomer(c *gin.Context) {
 		respondKiotVietCustomerWriteError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"needs_management": *req.NeedsManagement, "kiotviet_customer_code": code})
+	c.JSON(http.StatusOK, gin.H{"needs_management": *req.NeedsManagement, "managed_via_group": inherited[customerID], "kiotviet_customer_code": code})
 }
 
 func kiotVietCredentials(connection models.KiotVietConnection, key string) (kiotviet.Credentials, error) {

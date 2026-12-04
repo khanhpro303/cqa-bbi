@@ -96,3 +96,30 @@ it('removes the linked code when the managed customer label is switched off', as
     wrapper.unmount()
   }
 })
+
+it('keeps KiotViet code editable for an inherited managed customer without setting the direct label', async () => {
+  vi.mocked(api.put).mockResolvedValue({
+    data: { needs_management: false, managed_via_group: true, kiotviet_customer_code: 'KV002' },
+  })
+  const wrapper = mount(CustomerKiotVietDialog, {
+    props: {
+      modelValue: true, tenantId: 'tenant',
+      customer: { id: 'crm-inherited', name: 'Inherited', needs_management: false, managed_via_group: true },
+    },
+    global,
+  })
+  try {
+    expect(wrapper.text()).toContain('kiotviet_managed_via_group_note')
+    const code = wrapper.get<HTMLInputElement>('input[aria-label="kiotviet_customer_code"]')
+    expect(code.attributes('disabled')).toBeUndefined()
+    await code.setValue('KV002')
+    await wrapper.findAll('button').find(item => item.text() === 'save')?.trigger('click')
+    await flushPromises()
+    expect(api.put).toHaveBeenCalledWith('/tenants/tenant/crm/customers/crm-inherited/kiotviet', {
+      needs_management: false, kiotviet_customer_code: 'KV002',
+    })
+    expect(wrapper.emitted('saved')?.[0]?.[0]).toMatchObject({ managed_via_group: true })
+  } finally {
+    wrapper.unmount()
+  }
+})

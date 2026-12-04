@@ -64,9 +64,15 @@ func resolveKiotVietMCPScope(ctx context.Context, tenantID string, permissions *
 		return scope, errKiotVietForbidden
 	}
 	database := db.DB.WithContext(ctx)
-	if err := database.Where("id = ? AND tenant_id = ? AND status = ? AND needs_management = ? AND kiotviet_customer_id > 0",
-		permissions.VerifiedZaloCustomerID, tenantID, "approved", true).Take(&scope.customer).Error; err != nil {
+	if err := database.Where("id = ? AND tenant_id = ? AND status = ? AND kiotviet_customer_id > 0",
+		permissions.VerifiedZaloCustomerID, tenantID, "approved").Take(&scope.customer).Error; err != nil {
 		return scope, errKiotVietForbidden
+	}
+	if !scope.customer.NeedsManagement {
+		managed, err := db.ManagedViaGroupCustomerIDs(database, tenantID, []string{scope.customer.ID})
+		if err != nil || !managed[scope.customer.ID] {
+			return scope, errKiotVietForbidden
+		}
 	}
 	if err := database.Where("tenant_id = ?", tenantID).Take(&scope.connection).Error; err != nil {
 		return scope, errKiotVietUnavailable

@@ -17,6 +17,7 @@ type ZaloCustomer struct {
 
 	// KiotViet reports are opt-in and scoped to a validated customer in one retailer.
 	NeedsManagement      bool   `gorm:"not null;default:false" json:"needs_management"`
+	ManagedViaGroup      bool   `gorm:"-" json:"managed_via_group"`
 	KiotVietCustomerCode string `gorm:"column:kiotviet_customer_code;type:varchar(100);not null;default:''" json:"kiotviet_customer_code,omitempty"`
 	KiotVietCustomerID   int64  `gorm:"column:kiotviet_customer_id;not null;default:0" json:"-"`
 	KiotVietRetailerID   int64  `gorm:"column:kiotviet_retailer_id;not null;default:0" json:"-"`

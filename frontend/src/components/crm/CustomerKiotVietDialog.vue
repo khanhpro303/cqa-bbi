@@ -14,20 +14,30 @@
           v-model="needsManagement"
           :disabled="saving"
           :label="t('kiotviet_needs_management')"
-          :hint="t('kiotviet_needs_management_hint')"
+          :hint="t('kiotviet_needs_management_direct_hint')"
           persistent-hint
           color="primary"
           class="mb-4"
         />
+        <v-alert
+          v-if="customer?.managed_via_group"
+          type="info"
+          variant="tonal"
+          density="compact"
+          class="mb-4"
+          data-testid="managed-via-group-note"
+        >
+          {{ t('kiotviet_managed_via_group_note') }}
+        </v-alert>
         <v-text-field
           v-model="customerCode"
-          :disabled="saving || !needsManagement"
+          :disabled="saving || (!needsManagement && !customer?.managed_via_group)"
           :label="t('kiotviet_customer_code')"
-          :hint="needsManagement ? t('kiotviet_customer_code_hint') : t('kiotviet_customer_code_disabled_hint')"
+          :hint="needsManagement || customer?.managed_via_group ? t('kiotviet_customer_code_hint') : t('kiotviet_customer_code_disabled_hint')"
           persistent-hint
           autocomplete="off"
         />
-        <v-alert v-if="needsManagement && !customerCode.trim()" type="info" variant="tonal" density="compact" class="mt-3">
+        <v-alert v-if="(needsManagement || customer?.managed_via_group) && !customerCode.trim()" type="info" variant="tonal" density="compact" class="mt-3">
           {{ t('kiotviet_customer_pending_link') }}
         </v-alert>
       </v-card-text>
@@ -49,6 +59,7 @@ interface ManagedCustomer {
   id: string
   name?: string
   needs_management?: boolean
+  managed_via_group?: boolean
   kiotviet_customer_code?: string
 }
 
@@ -90,9 +101,10 @@ async function save() {
   const version = ++requestVersion
   const tenant = props.tenantId
   const customerId = props.customer.id
+  const effectivelyManaged = needsManagement.value || !!props.customer.managed_via_group
   const update = {
     needs_management: needsManagement.value,
-    kiotviet_customer_code: needsManagement.value ? customerCode.value.trim() : '',
+    kiotviet_customer_code: effectivelyManaged ? customerCode.value.trim() : '',
   }
   saving.value = true
   error.value = ''
@@ -117,6 +129,6 @@ async function save() {
 
 watch(() => [props.modelValue, props.tenantId, props.customer?.id], reset, { immediate: true })
 watch(needsManagement, enabled => {
-  if (!enabled) customerCode.value = ''
+  if (!enabled && !props.customer?.managed_via_group) customerCode.value = ''
 })
 </script>

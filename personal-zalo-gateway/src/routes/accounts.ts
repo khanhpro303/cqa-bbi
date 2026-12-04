@@ -65,16 +65,20 @@ function registerAuthorizedAccountRoutes(app: FastifyInstance, deps: AccountRout
     const { accountId } = request.params as { accountId: string };
     const account = await deps.store.getAccount(accountId);
     if (!account) return reply.status(404).send({ error: 'account_not_found' });
-    const query = request.query as { ids?: unknown; details?: unknown };
+    const query = request.query as { ids?: unknown; details?: unknown; members?: unknown };
     const groupIDs = typeof query.ids === 'string'
       ? [...new Set(query.ids.split(',').map((id) => id.trim()).filter(Boolean))].sort()
       : [];
     if (groupIDs.length === 0 || groupIDs.length > 20 || groupIDs.some((id) => !/^\d{1,64}$/.test(id)) ||
-        (query.details !== undefined && query.details !== '1') || (query.details === '1' && groupIDs.length !== 1)) {
+        (query.details !== undefined && query.details !== '1') ||
+        (query.members !== undefined && query.members !== '1') ||
+        (query.details === '1' && (groupIDs.length !== 1 || query.members === '1'))) {
       return reply.status(400).send({ error: 'invalid_group_membership_query' });
     }
     try {
-      return await deps.pool.getGroupMemberships(accountId, groupIDs, query.details === '1');
+      return query.members === '1'
+        ? await deps.pool.getGroupMemberships(accountId, groupIDs, false, true)
+        : await deps.pool.getGroupMemberships(accountId, groupIDs, query.details === '1');
     } catch (error) {
       const reason = error instanceof Error ? error.message : '';
       const code = reason === 'account_not_connected' || reason === 'account_connection_changed'

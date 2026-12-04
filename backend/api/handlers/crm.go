@@ -63,7 +63,8 @@ func ListCRMGroups(c *gin.Context) {
 	// ?archived=1 lists the archive (soft-deleted groups) instead of the
 	// active groups.
 	q := db.DB.Preload("Employees").Preload("Customers").Preload("Channel").Where("tenant_id = ?", tenantID)
-	if c.Query("archived") == "1" {
+	archived := c.Query("archived") == "1"
+	if archived {
 		q = q.Unscoped().Where("archived_at IS NOT NULL").Order("archived_at DESC")
 	}
 	var groups []models.CRMGroup
@@ -71,9 +72,19 @@ func ListCRMGroups(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_groups"})
 		return
 	}
+	var managed map[string]bool
+	if !archived && len(groups) > 0 {
+		var err error
+		managed, err = db.ManagedCustomerGroupIDs(db.DB.WithContext(c.Request.Context()), tenantID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_groups"})
+			return
+		}
+	}
 	// Enrich with the full mã KH set so the UI can show every shop a group serves
 	// and intersect against customers when assigning members.
 	for i := range groups {
+		groups[i].NeedsManagement = groups[i].NeedsManagementExplicit || managed[groups[i].ID]
 		groups[i].CustomerCodes = db.GetGroupCustomerCodes(tenantID, []string{groups[i].ID})
 		for j := range groups[i].Customers {
 			groups[i].Customers[j].CustomerCodes = db.GetZaloCustomerCodes(tenantID, groups[i].Customers[j].ID, groups[i].Customers[j].CustomerCode)
@@ -601,6 +612,20 @@ func ListZaloCustomers(c *gin.Context) {
 		return
 	}
 
+	if len(customers) > 0 {
+		ids := make([]string, 0, len(customers))
+		for _, customer := range customers {
+			ids = append(ids, customer.ID)
+		}
+		inherited, err := db.ManagedViaGroupCustomerIDs(db.DB.WithContext(c.Request.Context()), tenantID, ids)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_customers"})
+			return
+		}
+		for i := range customers {
+			customers[i].ManagedViaGroup = inherited[customers[i].ID]
+		}
+	}
 	// Enrich with the full mã KH set (owners of multiple shops) so the UI shows
 	// every shop and can intersect against a group's codes when assigning members.
 	for i := range customers {

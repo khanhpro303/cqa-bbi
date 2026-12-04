@@ -1733,7 +1733,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		nativeRuntime, nativeTurn := agentPlan.NativeRuntime()
 		kiotVietRuntime := nativeTurn || (lfCfg.APIURLSource == engine.LangflowSourceTenant && lfCfg.APIKeySource == engine.LangflowSourceTenant)
 		if payload.SignatureVerified && agentType == agents.TierPublic && matchedChannel.ChannelType == "zalo_oa" &&
-			matchedGroup.ZaloGroupID == "" && isCustomer && customerRec.NeedsManagement && customerRec.KiotVietCustomerID > 0 &&
+			matchedGroup.ZaloGroupID == "" && isCustomer && customerRec.KiotVietCustomerID > 0 &&
 			kiotVietRuntime && agentPlan.Allows(agents.ToolReconcileKiotVietInvoices) {
 			permCtx.VerifiedZaloCustomerID = customerRec.ID
 		}
