@@ -143,11 +143,12 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 	}
 
 	// No agent in the token: all visible tools for this tenant. The fixture
-	// does not configure a CDP source or an image index.
+	// has no CDP source, image index or managed KiotViet customer.
 	legacy := listNames(signed("", nil, false))
 	var wantLegacy []string
 	for _, tool := range agents.Catalog() {
-		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage {
+		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage &&
+			tool.Name != agents.ToolReconcileKiotVietInvoices {
 			wantLegacy = append(wantLegacy, tool.Name)
 		}
 	}

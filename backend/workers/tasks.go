@@ -1728,6 +1728,13 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		permCtx.ChannelID = matchedChannel.ID
 		permCtx.ZaloGroupID = matchedGroup.ZaloGroupID
 		permCtx.GroupGuest = groupGuest
+		nativeRuntime, nativeTurn := agentPlan.NativeRuntime()
+		kiotVietRuntime := nativeTurn || (lfCfg.APIURLSource == engine.LangflowSourceTenant && lfCfg.APIKeySource == engine.LangflowSourceTenant)
+		if payload.SignatureVerified && agentType == agents.TierPublic && matchedChannel.ChannelType == "zalo_oa" &&
+			matchedGroup.ZaloGroupID == "" && isCustomer && customerRec.NeedsManagement && customerRec.KiotVietCustomerID > 0 &&
+			kiotVietRuntime && agentPlan.Allows(agents.ToolReconcileKiotVietInvoices) {
+			permCtx.VerifiedZaloCustomerID = customerRec.ID
+		}
 		permCtx.TurnID = turnID
 		permCtx.Complaints = complaintCases
 		if unansweredEnabled && intent == "IN_SCOPE" && classified != "OUT_OF_SCOPE" {
@@ -2450,6 +2457,12 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// matches this flow (public vs private) and scopes data with the signed
 		// permission token; both reach Langflow as request-scoped global variables.
 		erpAgentToken := erpAgentTokenFor(matchedChannel.TenantID, agentType)
+		if erpAgentToken == "" && permCtx.VerifiedZaloCustomerID != "" && !directOrder {
+			erpAgentToken, err = engine.SignKnowledgePreviewToken(cfg.EncryptionKey, matchedChannel.TenantID, agentType)
+			if err != nil {
+				return fmt.Errorf("sign KiotViet MCP credential: %w", err)
+			}
+		}
 
 		// A clear customer delivery question goes through the same signed ERP
 		// lookup as Langflow before any date picker or model-generated answer.
@@ -2559,7 +2572,6 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// conversation; everything else calls Langflow (passing Zalo Sender ID
 		// as zaloUserID, customerCode, and permissionToken).
 		var lfRes engine.LangflowResult
-		nativeRuntime, nativeTurn := agentPlan.NativeRuntime()
 		if nativeTurn {
 			flowIDToUse, flowSource = "", "native:"+agentPlan.Selection.Agent.Key
 			// A group's conversation is this sender's thread in it, as for

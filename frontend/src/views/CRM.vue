@@ -406,6 +406,14 @@
                 </td>
                 <td>
                   <div class="font-weight-bold">{{ c.name }}</div>
+                  <div v-if="c.needs_management" class="d-flex flex-wrap align-center ga-1 mt-1">
+                    <v-chip color="primary" size="x-small" variant="tonal" prepend-icon="mdi-briefcase-account-outline">
+                      {{ t('kiotviet_needs_management') }}
+                    </v-chip>
+                    <v-chip v-if="c.kiotviet_customer_code" color="indigo" size="x-small" variant="outlined">
+                      KiotViet: {{ c.kiotviet_customer_code }}
+                    </v-chip>
+                  </div>
                 </td>
                 <td>{{ c.phone_number || '—' }}</td>
                 <td>
@@ -418,6 +426,17 @@
                 </td>
                 <td class="text-caption">{{ new Date(c.updated_at).toLocaleString() }}</td>
                 <td>
+                  <v-btn
+                    v-if="isOwnerOrAdmin && canEditCRM"
+                    icon="mdi-store-account-outline"
+                    size="small"
+                    color="indigo"
+                    variant="text"
+                    :title="t('kiotviet_customer_action')"
+                    :aria-label="t('kiotviet_customer_action')"
+                    class="mr-1"
+                    @click="openCustomerKiotViet(c)"
+                  />
                   <v-btn v-if="authStore.canEdit('crm')" icon="mdi-robot" size="small" color="primary" variant="text" @click="openAIAnalysis(c)" title="Phân tích AI" class="mr-1" />
                   <v-btn icon="mdi-delete" size="small" color="error" variant="text" @click="deleteCustomer(c.id)" title="Xóa khách hàng" />
                 </td>
@@ -1740,6 +1759,13 @@
       :customer-codes="customerCodes"
       @linked="onBulkLinked"
     />
+
+    <CustomerKiotVietDialog
+      v-model="customerKiotVietDialog"
+      :tenant-id="tenantId"
+      :customer="customerForKiotViet"
+      @saved="onCustomerKiotVietSaved"
+    />
   </div>
 </template>
 
@@ -1758,6 +1784,7 @@ import CampaignDashboard from '../components/crm-campaigns/CampaignDashboard.vue
 import CRMOrderTracking from '../components/CRMOrderTracking.vue'
 import CRMPromotions from '../components/crm/CRMPromotions.vue'
 import PersonalZaloBulkLinkDialog from '../components/crm/PersonalZaloBulkLinkDialog.vue'
+import CustomerKiotVietDialog from '../components/crm/CustomerKiotVietDialog.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import { findEndpointsMissingGroups, findEndpointsMissingBrands } from '../utils/erp-permission-validation'
@@ -2030,6 +2057,25 @@ const processingInvite = ref<string | null>(null)
 // Zalo Customers State
 const customers = ref<any[]>([])
 const loadingCustomers = ref(false)
+const customerKiotVietDialog = ref(false)
+const customerForKiotViet = ref<{ id: string; name?: string; needs_management?: boolean; kiotviet_customer_code?: string } | null>(null)
+
+watch(tenantId, () => {
+  customerKiotVietDialog.value = false
+  customerForKiotViet.value = null
+})
+
+function openCustomerKiotViet(customer: any) {
+  customerForKiotViet.value = customer
+  customerKiotVietDialog.value = true
+}
+
+function onCustomerKiotVietSaved(updated: any) {
+  const index = customers.value.findIndex(customer => customer.id === updated.id)
+  if (index >= 0) customers.value[index] = { ...customers.value[index], ...updated }
+  customerForKiotViet.value = null
+  showSnack(t('kiotviet_customer_saved'), 'success')
+}
 const inviteDialog = ref(false)
 const creatingInvite = ref(false)
 const inviteForm = ref({ name: '', phone_number: '', channel: null as any })

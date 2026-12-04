@@ -28,7 +28,11 @@ type GroupPermissionContext struct {
 	// the primary for backward-compat; readers prefer CustomerCodes and fall back
 	// to [CustomerCode]. Omitted from old tokens → still decodes.
 	CustomerCodes []string `json:"customer_codes,omitempty"`
-	AgentType     string   `json:"agent_type"` // "public" | "private"
+	// VerifiedZaloCustomerID binds customer-specific integrations to the CRM
+	// identity verified for this exact 1:1 turn. Integrations must re-check the
+	// live record and channel binding before and after every upstream read.
+	VerifiedZaloCustomerID string `json:"verified_zalo_customer_id,omitempty"`
+	AgentType              string `json:"agent_type"` // "public" | "private"
 	// ChannelID / ZaloGroupID pin the exact chat the question came from (set by
 	// the worker before signing). The ERP handler uses them to push prompts
 	// through the same OA and into the same chat (ZaloGroupID "" = 1:1).

@@ -15,6 +15,12 @@ type ZaloCustomer struct {
 	CreatedAt    time.Time `gorm:"not null" json:"created_at"`
 	UpdatedAt    time.Time `gorm:"not null" json:"updated_at"`
 
+	// KiotViet reports are opt-in and scoped to a validated customer in one retailer.
+	NeedsManagement      bool   `gorm:"not null;default:false" json:"needs_management"`
+	KiotVietCustomerCode string `gorm:"column:kiotviet_customer_code;type:varchar(100);not null;default:''" json:"kiotviet_customer_code,omitempty"`
+	KiotVietCustomerID   int64  `gorm:"column:kiotviet_customer_id;not null;default:0" json:"-"`
+	KiotVietRetailerID   int64  `gorm:"column:kiotviet_retailer_id;not null;default:0" json:"-"`
+
 	// CustomerCodes is the full mã KH set (owners of multiple shops), populated
 	// by list handlers from zalo_customer_codes. Not a DB column.
 	CustomerCodes []string `gorm:"-" json:"customer_codes,omitempty"`

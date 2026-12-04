@@ -23,6 +23,7 @@ import (
 )
 
 func SetupRouter(cfg *config.Config) *gin.Engine {
+	kiotViet := handlers.NewKiotVietAdmin(cfg)
 	if cfg.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -404,6 +405,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.PUT("/crm/promotions/config", middleware.RequireRole("owner", "admin"), middleware.RateLimit(12), handlers.SaveCRMPromotionConfig)
 			tenant.POST("/crm/promotions/sync", middleware.RequireRole("owner", "admin"), middleware.RateLimit(6), handlers.RefreshCRMPromotions)
 			tenant.GET("/crm/customers", middleware.RequirePermission("crm", "r"), handlers.ListZaloCustomers)
+			tenant.PUT("/crm/customers/:id/kiotviet", middleware.RequireRole("owner", "admin"), middleware.RequirePermission("crm", "w"), middleware.RateLimit(30), kiotViet.UpdateCustomer)
 			tenant.POST("/crm/customers/invite", middleware.RequirePermission("crm", "w"), handlers.InviteZaloCustomer)
 			tenant.POST("/crm/customers/:id/approve", middleware.RequirePermission("crm", "w"), handlers.ApproveZaloCustomer)
 			tenant.DELETE("/crm/customers/:id", middleware.RequirePermission("crm", "w"), handlers.DeleteZaloCustomer)
@@ -454,6 +456,12 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.PUT("/settings/ai/tasks", middleware.RequirePermission("settings", "w"), handlers.SaveAITaskModels)
 			tenant.GET("/settings/ai/flows", middleware.RequirePermission("settings", "r"), handlers.ListAIFlowModels)
 			tenant.PUT("/settings/ai/flows/:role", middleware.RequirePermission("settings", "w"), handlers.SaveAIFlowModel)
+			kiotVietSettings := tenant.Group("/settings/kiotviet", middleware.RequireRole("owner", "admin"))
+			kiotVietSettings.GET("", kiotViet.Get)
+			kiotVietSettings.POST("/test", middleware.RateLimit(12), kiotViet.Test)
+			kiotVietSettings.PUT("", middleware.RateLimit(12), kiotViet.Save)
+			kiotVietSettings.DELETE("", kiotViet.Disconnect)
+
 			tenant.PUT("/settings/ai-engines", middleware.RequirePermission("settings", "w"), handlers.SaveAIEnginesSettings)
 			tenant.POST("/settings/ai-engines/test", middleware.RequireRole("owner"), handlers.TestLangflowConnection)
 			// Specialist agents and coordinator teams ("Bộ điều phối"). The

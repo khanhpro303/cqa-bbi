@@ -6,6 +6,7 @@
     <!-- Chatbot health: effective runtime config per channel -->
     <ChatbotHealthCard ref="healthCard" :tenant-id="tenantId" />
     <CloudifyOrderWatchCard :tenant-id="tenantId" />
+    <KiotVietSettingsCard :tenant-id="tenantId" />
 
     <!-- Langflow Config -->
     <v-card class="pa-4 pa-sm-6 mb-6" data-testid="langflow-config">
@@ -545,6 +546,7 @@ import api from '../api'
 import ProductGroupRequiredModal from '../components/erp-permissions/ProductGroupRequiredModal.vue'
 import ChatbotHealthCard from '../components/ChatbotHealthCard.vue'
 import CloudifyOrderWatchCard from '../components/CloudifyOrderWatchCard.vue'
+import KiotVietSettingsCard from '../components/settings/KiotVietSettingsCard.vue'
 import TaskPromptsCard from '../components/TaskPromptsCard.vue'
 import DocumentParserCard from '../components/DocumentParserCard.vue'
 import FirecrawlCard from '../components/FirecrawlCard.vue'

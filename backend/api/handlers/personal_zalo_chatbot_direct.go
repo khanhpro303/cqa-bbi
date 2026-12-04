@@ -50,6 +50,7 @@ type personalZaloDirectGrant struct {
 	showImages       bool
 	// productAdvice adds the product advice rule (the agent has product
 	// tools, or the AI Engine bot answers).
+	kiotViet          bool
 	productAdvice     bool
 	skipStockPick     bool
 	advicePermissions *engine.GroupPermissionContext
@@ -89,10 +90,17 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		grant.grantHash = personalZaloPermissionsHash(permissions)
 		erpAgentToken = agentToken
 	}
+	if !draft && identity.AgentType == agents.TierPublic && req.ThreadType == personalZaloThreadUser &&
+		identity.Customer.ID != "" && identity.Customer.NeedsManagement && identity.Customer.KiotVietCustomerID > 0 &&
+		req.SenderID == req.ThreadID && flow.APIURLSource == engine.LangflowSourceTenant &&
+		flow.APIKeySource == engine.LangflowSourceTenant && plan.Allows(agents.ToolReconcileKiotVietInvoices) {
+		permissions.VerifiedZaloCustomerID = identity.Customer.ID
+	}
 	digest := sha256.Sum256([]byte(strings.Join([]string{sessionScope, identity.ID, identity.AgentType, flowID, grant.grantHash}, "\x00")))
 	grant.flowScope = "personal-zalo-" + hex.EncodeToString(digest[:])
 	hasERPGrant := len(permissions.Groups) > 0
-	if hasERPGrant || plan.Mode == agents.ModeAgent {
+	grant.kiotViet = permissions.VerifiedZaloCustomerID != ""
+	if hasERPGrant || grant.kiotViet || plan.Mode == agents.ModeAgent {
 		if cfg.EncryptionKey == "" {
 			return grant, errors.New("specialist permission signing is unavailable")
 		}
@@ -120,6 +128,13 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		if hasERPGrant && plan.AllowsGroup(agents.ToolGroupProducts) {
 			grant.advicePermissions = &permissions
 		}
+	}
+	if grant.kiotViet && grant.agentToken == "" {
+		token, err := signKnowledgePreviewToken(cfg.EncryptionKey, req.TenantID, identity.AgentType)
+		if err != nil {
+			return grant, err
+		}
+		grant.agentToken = token
 	}
 	if cfg.EncryptionKey != "" && flowSource == engine.LangflowSourceTenant && flow.APIKeySource == engine.LangflowSourceTenant {
 		if grant.agentToken == "" {
@@ -188,7 +203,11 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow *engine.Langf
 	if prompt != "" {
 		prompt += "\n\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZDirectTurn)
 		if g.turnID == "" {
-			prompt += " " + engine.TaskPromptText(req.TenantID, engine.PromptPZNoERP)
+			if g.kiotViet {
+				prompt += " Với yêu cầu đối soát KiotViet, dùng reconcile_kiotviet_invoices nếu công cụ có trong lượt này. Với các nghiệp vụ khác, chỉ tư vấn từ tài liệu được phép dùng."
+			} else {
+				prompt += " " + engine.TaskPromptText(req.TenantID, engine.PromptPZNoERP)
+			}
 		}
 	}
 	if g.memory != "" && prompt != "" {
