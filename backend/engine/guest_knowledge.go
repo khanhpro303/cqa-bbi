@@ -139,6 +139,7 @@ func runGuestKnowledgeWithMemory(ctx context.Context, client *LangflowClient, fl
 	input := text
 	if rules.Knowledge {
 		input, prompt = addKnowledgeImageInstruction(input, prompt, TaskPromptText(tenantID, imagePromptKey))
+		input, prompt = (PromotionTurnGuidance{MissingDealerCode: true}).AddFallback(input, prompt)
 	}
 	result, err := client.RunFlowWithCustomerUsage(ctx, session, session, input,
 		flow.APIURL, flow.APIKey, flow.PublicFlowID, "", permission, token, prompt)

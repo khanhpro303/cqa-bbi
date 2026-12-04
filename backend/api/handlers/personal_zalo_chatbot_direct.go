@@ -55,6 +55,7 @@ type personalZaloDirectGrant struct {
 	skipStockPick     bool
 	advicePermissions *engine.GroupPermissionContext
 	erpPermissions    *engine.GroupPermissionContext
+	missingDealerCode bool
 }
 
 // preparePersonalZaloDirectGrant builds a verified 1:1 turn. plan says who
@@ -89,6 +90,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			return grant, err
 		}
 		grant.grantHash = personalZaloPermissionsHash(permissions)
+		grant.missingDealerCode = identity.AgentType == agents.TierPublic && !hasLinkedPromotionDealerCode(&permissions)
 		erpAgentToken = agentToken
 	}
 	if !draft && identity.AgentType == agents.TierPublic && req.ThreadType == personalZaloThreadUser &&
@@ -252,7 +254,12 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow *engine.Langf
 	if g.replyGuide != "" {
 		input, prompt = engine.AddZaloReplyGuide(input, prompt, g.replyGuide)
 	}
-	input, prompt = engine.AddERPLookupInstructions(input, prompt, g.erpPermissions, strings.HasPrefix(g.turnID, internbotERPReadPrefix), PromotionPromptForTurn(ctx, g.erpPermissions))
+	promotion := PromotionPromptForTurn(ctx, g.erpPermissions)
+	if g.erpPermissions == nil {
+		promotion.MissingDealerCode = g.missingDealerCode
+	}
+	input, prompt = engine.AddERPLookupInstructions(input, prompt, g.erpPermissions, strings.HasPrefix(g.turnID, internbotERPReadPrefix), promotion.Lookup)
+	input, prompt = promotion.AddFallback(input, prompt)
 	result, err := langflow.RunFlowWithCustomerUsage(ctx, g.flowScope, g.flowScope, input, g.flow.APIURL, g.flow.APIKey, g.flowID,
 		g.customer, g.permission, g.agentToken, prompt)
 	if err != nil {

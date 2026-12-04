@@ -385,7 +385,7 @@ func erpAgentTokenFor(tenantID, agentType string) string {
 var agentRouterAsk = agents.TenantAsk
 
 // HandleZaloWebhookTask processes the webhook task.
-type PromotionPromptLookup func(context.Context, *engine.GroupPermissionContext) string
+type PromotionPromptLookup func(context.Context, *engine.GroupPermissionContext) engine.PromotionTurnGuidance
 
 func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient, lookupOrderDelivery CurrentOrderDeliveryLookup, promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
 	guestLangflow := engine.NewLangflowPreviewClient(cfg)
@@ -2492,12 +2492,15 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return nil
 		}
 
-		if payload.SignatureVerified && intent == "IN_SCOPE" && !complaintHandover && permissionToken != "" && erpAgentToken != "" {
-			promotionGuide := ""
+		promotionForTurn := payload.SignatureVerified && intent == "IN_SCOPE" && !complaintHandover
+		promotion := engine.PromotionTurnGuidance{
+			MissingDealerCode: agentType == agents.TierPublic && customerCode == "" && len(customerCodes) == 0,
+		}
+		if promotionForTurn && permissionToken != "" && erpAgentToken != "" {
 			if len(promotionLookup) > 0 && promotionLookup[0] != nil {
-				promotionGuide = promotionLookup[0](ctx, &permCtx)
+				promotion = promotionLookup[0](ctx, &permCtx)
 			}
-			langflowInput, systemPromptToUse = engine.AddERPLookupInstructions(langflowInput, systemPromptToUse, &permCtx, false, promotionGuide)
+			langflowInput, systemPromptToUse = engine.AddERPLookupInstructions(langflowInput, systemPromptToUse, &permCtx, false, promotion.Lookup)
 		}
 
 		var adviceImages []models.ProductAdvisoryImage
@@ -2532,6 +2535,9 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			replyGuide += "\n\n<tin_gan_day>\n" + replyHistory + "\n</tin_gan_day>"
 		}
 		langflowInput, systemPromptToUse = engine.AddZaloReplyGuide(langflowInput, systemPromptToUse, replyGuide+outboundBatchContext+catalogImageGuide)
+		if promotionForTurn {
+			langflowInput, systemPromptToUse = promotion.AddFallback(langflowInput, systemPromptToUse)
+		}
 		// botFailureReply tells staff the bot failed this customer (an error
 		// on the last attempt, or an empty answer) and, when the channel
 		// hands such turns over, passes the question to them; it returns
