@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import TaskPromptsCard from '../components/TaskPromptsCard.vue'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
@@ -31,6 +31,8 @@ describe('TaskPromptsCard', () => {
     mocks.put.mockReset().mockImplementation(async (_url: string, body: { value: string }) => ({
       data: { ...prompt('chat_memory_issues', 'chat_memory', true), value: body.value },
     }))
+    mocks.post.mockReset()
+    mocks.delete.mockReset()
   })
 
   it('lists prompts by group and saves an edited prompt', async () => {
@@ -74,6 +76,100 @@ describe('TaskPromptsCard', () => {
     await flushPromises()
     expect(vm.groups.map((g: any) => g.key)).toEqual(['erp'])
     expect(vm.openGroups).toEqual(['erp'])
+  })
+})
+
+describe('TaskPromptsCard custom rules', () => {
+  beforeEach(() => {
+    mocks.get.mockReset().mockResolvedValue({ data: {
+      data: [
+        prompt('chat_memory_summary', 'chat_memory'),
+        prompt('chat_memory_issues', 'chat_memory'),
+        prompt('erp_product_code_match', 'erp'),
+        { ...prompt('alert_message', 'alerts'), kind: 'message' },
+      ],
+      rules: [{ id: 'rule-1', group: 'chat_memory', task_key: 'chat_memory_summary', title: 'Giữ tên SKU', value: 'Không rút gọn SKU.' }],
+    } })
+    mocks.put.mockReset().mockImplementation(async (_url: string, body: any) => ({
+      data: { id: 'rule-1', group: 'erp', ...body },
+    }))
+    mocks.post.mockReset().mockImplementation(async (_url: string, body: any) => ({
+      data: { id: 'rule-2', group: 'chat_memory', ...body },
+    }))
+    mocks.delete.mockReset().mockResolvedValue({ status: 204 })
+  })
+
+  it('lists rules in their task group and excludes message templates from targets', async () => {
+    const wrapper = await mountCard()
+    const vm = wrapper.vm as any
+    expect(wrapper.find('[data-testid="task-prompt-rule-rule-1"]').exists()).toBe(true)
+    expect(vm.groups.find((g: any) => g.key === 'chat_memory').customized).toBe(1)
+    expect(vm.ruleGroupOptions.map((option: any) => option.value)).toEqual(['chat_memory', 'erp'])
+
+    vm.ruleGroup = 'alerts'
+    await flushPromises()
+    expect(vm.ruleTaskOptions).toEqual([])
+  })
+
+  it('creates a rule for the selected task', async () => {
+    const wrapper = await mountCard()
+    const vm = wrapper.vm as any
+    vm.openRuleCreator()
+    vm.ruleGroup = 'chat_memory'
+    vm.ruleTaskKey = 'chat_memory_issues'
+    vm.ruleTitle = 'Ưu tiên lỗi giao hàng'
+    vm.ruleValue = 'Luôn nêu mã vận đơn nếu có.'
+    expect(vm.canSaveRule).toBe(true)
+
+    await vm.saveRule()
+    expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompt-rules', {
+      task_key: 'chat_memory_issues', title: 'Ưu tiên lỗi giao hàng', value: 'Luôn nêu mã vận đơn nếu có.',
+    })
+    expect(vm.rules.some((rule: any) => rule.id === 'rule-2')).toBe(true)
+    expect(vm.ruleEditorOpen).toBe(false)
+  })
+
+  it('updates and deletes an existing rule', async () => {
+    const wrapper = await mountCard()
+    const vm = wrapper.vm as any
+    const item = vm.groups[0].items.find((entry: any) => entry.type === 'rule')
+    vm.openRuleEditor(item)
+    vm.ruleGroup = 'erp'
+    vm.ruleTaskKey = 'erp_product_code_match'
+    vm.ruleTitle = 'Giữ nguyên mã'
+    vm.ruleValue = 'Không thay mã SKU.'
+    await vm.saveRule()
+    expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompt-rules/rule-1', {
+      task_key: 'erp_product_code_match', title: 'Giữ nguyên mã', value: 'Không thay mã SKU.',
+    })
+
+    vm.openRuleEditor({ ...vm.rules[0], type: 'rule', key: 'rule-rule-1', description: '', customized: true })
+    await vm.deleteRule()
+    expect(mocks.delete).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompt-rules/rule-1')
+    expect(vm.rules).toEqual([])
+  })
+
+  it('ignores a rule save that finishes after the tenant changes', async () => {
+    const wrapper = await mountCard()
+    const vm = wrapper.vm as any
+    vm.openRuleEditor(vm.groups[0].items.find((entry: any) => entry.type === 'rule'))
+
+    let finishSave!: (result: { data: typeof vm.rules[number] }) => void
+    const lateRule = { ...vm.rules[0], title: 'Quy tắc tenant cũ' }
+    mocks.put.mockReturnValueOnce(new Promise(resolve => { finishSave = resolve }))
+    const saving = vm.saveRule()
+    expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompt-rules/rule-1', expect.any(Object))
+
+    mocks.get.mockResolvedValueOnce({ data: { data: [prompt('erp_product_code_match', 'erp')], rules: [] } })
+    await wrapper.setProps({ tenantId: 'tenant-2' })
+    await flushPromises()
+    expect(vm.ruleEditorOpen).toBe(false)
+    expect(vm.rules).toEqual([])
+
+    finishSave({ data: lateRule })
+    await saving
+    expect(vm.rules).toEqual([])
+    expect(vm.groups.map((group: any) => group.key)).toEqual(['erp'])
   })
 })
 

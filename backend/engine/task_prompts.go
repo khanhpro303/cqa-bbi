@@ -466,28 +466,46 @@ func LookupTaskPrompt(key string) (TaskPrompt, bool) {
 	return TaskPrompt{}, false
 }
 
-// TaskPromptInstructions returns the tenant's instructions for key, or the
-// default when the tenant has no override.
+// TaskPromptInstructions returns the tenant's override or the default, with
+// any additional rules for this AI task.
 func TaskPromptInstructions(tenantID, key string) string {
 	p, ok := LookupTaskPrompt(key)
 	if !ok {
 		return ""
 	}
-	if tenantID != "" && db.DB != nil {
-		var s models.AppSetting
-		if err := db.DB.Select("value_plain").Where("tenant_id = ? AND setting_key = ?", tenantID, p.SettingKey()).First(&s).Error; err == nil {
-			if v := strings.TrimSpace(s.ValuePlain); v != "" {
-				if missing := p.MissingRequired(v); len(missing) > 0 {
-					// Saved before the marker was required, or written
-					// around the API: the default keeps the feature working.
+	if tenantID == "" || db.DB == nil {
+		return p.Instructions
+	}
+	settingKey := p.SettingKey()
+	query := db.DB.Select("id", "setting_key", "value_plain").Where("tenant_id = ?", tenantID)
+	if p.Kind == TaskKindMessage {
+		query = query.Where("setting_key = ?", settingKey)
+	} else {
+		query = query.Where("(setting_key = ? OR setting_key LIKE ? ESCAPE '!')", settingKey, taskPromptRulePattern(key))
+	}
+	var settings []models.AppSetting
+	if err := query.Order("created_at, id").Find(&settings).Error; err != nil {
+		return p.Instructions
+	}
+	instructions := p.Instructions
+	var rules []string
+	for _, setting := range settings {
+		if setting.SettingKey == settingKey {
+			if value := strings.TrimSpace(setting.ValuePlain); value != "" {
+				if missing := p.MissingRequired(value); len(missing) > 0 {
 					log.Printf("[task-prompts] tenant %s prompt %s lacks %v; using the default", tenantID, key, missing)
-					return p.Instructions
+				} else {
+					instructions = value
 				}
-				return v
 			}
+		} else if rule, ok := readTaskPromptRule(setting); ok && rule.TaskKey == key {
+			rules = append(rules, rule.Value)
 		}
 	}
-	return p.Instructions
+	if len(rules) != 0 {
+		instructions += "\n\nQuy tắc bổ sung cho tác vụ:\n" + strings.Join(rules, "\n\n")
+	}
+	return instructions
 }
 
 // MissingRequired returns the Required entries that instructions lack.

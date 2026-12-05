@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,6 +29,8 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 		basePrompt    = "AI ENGINE PRODUCT BASE"
 		agentPrompt   = "AGENT PRODUCT BASE"
 		productRule   = "QUY TẮC TRA GIÁ, MÃ SKU VÀ TỒN KHO"
+		customRule    = "Xác nhận màu khách yêu cầu khi chọn biến thể."
+		customRuleID  = "product-color-confirmation"
 		draftRule     = "INTERNBOT SOẠN BẢN NHÁP TRA SẢN PHẨM"
 		toolsRule     = "CÔNG CỤ TRA SẢN PHẨM ĐƯỢC CẤP"
 	)
@@ -50,8 +53,18 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 	})
 
 	resourcesEnabled := true
+	customRuleJSON, err := json.Marshal(engine.TaskPromptRule{TaskKey: engine.PromptProductLookup, Title: "Xác nhận màu", Value: customRule})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruleSettingPrefix := "ai-task-rule:" + engine.PromptProductLookup + ":"
+	rulePattern := strings.ReplaceAll(ruleSettingPrefix, "_", "!_") + "%"
 	if err := database.Callback().Query().After("gorm:query").Register("test:personal-zalo-product-prompt", func(query *gorm.DB) {
 		switch row := query.Statement.Dest.(type) {
+		case *[]models.AppSetting:
+			if slices.Contains(query.Statement.Vars, any(tenantID)) && slices.Contains(query.Statement.Vars, any(rulePattern)) {
+				*row = []models.AppSetting{{ID: customRuleID, SettingKey: ruleSettingPrefix + customRuleID, ValuePlain: string(customRuleJSON)}}
+			}
 		case *models.ZaloCustomer:
 			*row = models.ZaloCustomer{
 				ID: "product-prompt-customer", TenantID: tenantID, Status: "approved", CustomerCode: customerCode,
@@ -213,7 +226,7 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 				}
 			}
 
-			for _, marker := range []string{productRule, toolsRule} {
+			for _, marker := range []string{productRule, toolsRule, customRule} {
 				if got := strings.Count(captured.prompt, marker); test.wantRule && got != 1 {
 					t.Errorf("prompt marker %q count = %d, want 1:\n%s", marker, got, captured.prompt)
 				} else if !test.wantRule && got != 0 {

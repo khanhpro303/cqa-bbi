@@ -239,7 +239,13 @@ func ListTaskPrompts(c *gin.Context) {
 		}
 		out = append(out, v)
 	}
-	c.JSON(http.StatusOK, gin.H{"data": out})
+	rules, err := listTaskPromptRules(c.Request.Context(), tenantID)
+	if err != nil {
+		log.Printf("[task-prompts] list custom rules tenant=%s: %v", tenantID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "prompt_rules_load_failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out, "rules": rules})
 }
 
 // SaveTaskPrompt stores the tenant's instructions for one task prompt. An
