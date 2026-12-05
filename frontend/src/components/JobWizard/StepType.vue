@@ -55,6 +55,14 @@
           </div>
         </template>
       </v-radio>
+      <v-radio v-if="authStore.canEdit('crm')" value="reconciliation_send">
+        <template #label>
+          <div>
+            <div class="font-weight-medium">Gửi đối soát định kỳ cho khách</div>
+            <div class="text-caption text-grey">Theo lịch (ví dụ ngày 1 hằng tháng), tự lấy file đối soát đúng mã KH và đúng tháng trên Drive rồi gửi cho khách qua Zalo cá nhân, Zalo OA hoặc email, kèm lời nhắn mẫu hoặc AI soạn riêng.</div>
+          </div>
+        </template>
+      </v-radio>
       <v-radio value="erp_customer_cache">
         <template #label>
           <div>

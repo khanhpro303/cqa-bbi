@@ -105,6 +105,7 @@ function runStatusColor(status: string) {
   if (status === 'success') return 'success'
   if (status === 'running') return 'info'
   if (status === 'cancelled') return 'grey'
+  if (status === 'partial') return 'warning'
   return 'error'
 }
 

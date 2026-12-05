@@ -23,6 +23,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/opsreport"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/recommend"
+	"github.com/vietbui/chat-quality-agent/reconciliationjob"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -32,7 +33,7 @@ var jobCancelFuncs sync.Map
 type CreateJobRequest struct {
 	Name            string          `json:"name" binding:"required,min=2,max=255"`
 	Description     string          `json:"description"`
-	JobType         string          `json:"job_type" binding:"required,oneof=qc_analysis classification chatbot_toggle erp_product_cache erp_customer_cache ops_daily_report"`
+	JobType         string          `json:"job_type" binding:"required,oneof=qc_analysis classification chatbot_toggle erp_product_cache erp_customer_cache ops_daily_report reconciliation_send"`
 	InputChannelIDs []string        `json:"input_channel_ids"`
 	RulesContent    string          `json:"rules_content"`
 	RulesConfig     json.RawMessage `json:"rules_config"`
@@ -88,6 +89,22 @@ func CreateJob(c *gin.Context) {
 	}
 
 	tenantID := middleware.GetTenantID(c)
+
+	if req.JobType == reconciliationjob.JobType {
+		if !requireReconciliationSendEdit(c) {
+			return
+		}
+		cfg, cron, inputChannels, err := normalizeReconciliationSendJob(c.Request.Context(), tenantID, req.RulesConfig)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
+			return
+		}
+		req.RulesConfig = json.RawMessage(cfg.JSON())
+		req.ScheduleType, req.ScheduleCron = "cron", cron
+		req.OutputSchedule, req.OutputCron, req.OutputAt = "none", "", nil
+		req.InputChannelIDs = nil
+		_ = json.Unmarshal([]byte(inputChannels), &req.InputChannelIDs)
+	}
 
 	inputChannelsVal := req.InputChannelIDs
 	if inputChannelsVal == nil {
@@ -216,6 +233,30 @@ func UpdateJob(c *gin.Context) {
 		}
 	}
 
+	// The schedule of a reconciliation send job comes from its config.
+	if job.JobType == reconciliationjob.JobType {
+		if !requireReconciliationSendEdit(c) {
+			return
+		}
+		delete(req, "type")
+		delete(req, "schedule_type")
+		delete(req, "schedule_cron")
+		delete(req, "input_channel_ids")
+		if v, ok := req["rules_config"]; ok {
+			encoded, _ := json.Marshal(v)
+			if s, isString := v.(string); isString {
+				encoded = []byte(s)
+			}
+			cfg, cron, inputChannels, err := normalizeReconciliationSendJob(c.Request.Context(), tenantID, encoded)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
+				return
+			}
+			req["rules_config"] = cfg.JSON()
+			req["schedule_type"], req["schedule_cron"], req["input_channel_ids"] = "cron", cron, inputChannels
+		}
+	}
+
 	// JSON-encode array/object fields that are stored as strings in DB
 	for _, key := range []string{"outputs", "input_channel_ids", "rules_config"} {
 		if v, ok := req[key]; ok {
@@ -286,6 +327,13 @@ func DeleteJob(c *gin.Context) {
 		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "job.delete", "job", jobID, "Deleted job: "+job.Name, "", c.ClientIP())
 		c.JSON(http.StatusOK, gin.H{"message": "deleted"})
 		return
+	}
+
+	if job.JobType == reconciliationjob.JobType {
+		if !requireReconciliationSendEdit(c) {
+			return
+		}
+		db.DB.Where("job_id = ? AND tenant_id = ?", jobID, tenantID).Delete(&models.ReconciliationSend{})
 	}
 
 	// Cascade delete: results → runs → usage logs → notification logs → job
@@ -393,6 +441,10 @@ func TestRunJob(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy chạy từ mục Gợi ý sản phẩm của công việc này."})
 		return
 	}
+	if job.JobType == reconciliationjob.JobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy dùng nút \"Kiểm tra (không gửi)\" trong trang tác vụ."})
+		return
+	}
 
 	// Run in background (async) — AI calls can take 30-120s and SDK may not respect context timeout
 	go func() {
@@ -435,6 +487,10 @@ func TriggerJob(c *gin.Context) {
 	}
 	if job.JobType == opsreport.JobType {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy chạy từ mục Báo cáo vận hành của công việc này."})
+		return
+	}
+	if job.JobType == reconciliationjob.JobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy dùng nút \"Gửi ngay\" trong trang tác vụ."})
 		return
 	}
 
