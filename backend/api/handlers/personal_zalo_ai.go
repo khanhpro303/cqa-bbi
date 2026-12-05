@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/salesmissions"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
 
@@ -268,6 +269,10 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		grant.replyGuide = replyGuide + catalogGuide
 		if p := grant.erpPermissions; p != nil && p.PersonalZaloOrderScope != "" && plan.UsesRule(engine.PromptOrderCart) {
 			grant.replyGuide = workers.AppendOrderCartContext(flowCtx, req.TenantID, chatOrderWorkKey(p), p, grant.replyGuide)
+		}
+		// Sales missions: same guide and brief as the OA bot (no floor price).
+		if p := grant.erpPermissions; p != nil && plan.Mode == agents.ModeAgent && plan.UsesRule(engine.PromptSalesMissionGuide) {
+			grant.replyGuide = salesmissions.AppendPrompt(flowCtx, req.TenantID, p, grant.replyGuide)
 		}
 		if !options.draft {
 			grant.memory = options.memory

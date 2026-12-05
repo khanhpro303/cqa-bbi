@@ -392,6 +392,7 @@ const groupLabels: Record<string, string> = {
   reports: 'task_prompt_group_reports',
   crm: 'task_prompt_group_crm',
   reconciliation: 'task_prompt_group_reconciliation',
+  sales: 'task_prompt_group_sales',
 }
 
 const search = ref<string | null>('')

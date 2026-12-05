@@ -34,6 +34,10 @@ const (
 	internbotBlockedLiveCustomer = "live_customer_only"
 	// internbotBlockedComplaintsOff: the channel's complaint handling is off.
 	internbotBlockedComplaintsOff = "complaints_off"
+	// internbotBlockedSalesMission: Internbot only tries a sales mission's
+	// prices (nothing recorded, no deal closed); live negotiation is the
+	// chatbot's.
+	internbotBlockedSalesMission = "sales_mission"
 	internbotAgentType            = "public"
 )
 
@@ -134,6 +138,9 @@ func internbotCapabilitiesFor(tenantID string, settings map[string]models.AppSet
 	// so neither tool is available to a standalone Internbot draft.
 	for _, tool := range reconciliationMCPTools() {
 		out.Blocked = append(out.Blocked, internbotBlockedTool{Name: tool.Name, Reason: internbotBlockedLiveCustomer})
+	}
+	for _, tool := range salesMissionMCPTools() {
+		out.Blocked = append(out.Blocked, internbotBlockedTool{Name: tool.Name, Reason: internbotBlockedSalesMission})
 	}
 	for _, tool := range listed {
 		switch {

@@ -41,6 +41,10 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		served[tool.Name] = true
 		listed[tool.Name] = true
 	}
+	for _, tool := range salesMissionMCPTools() {
+		served[tool.Name] = true
+		listed[tool.Name] = true
+	}
 	names := make([]string, 0, len(served))
 	for name := range served {
 		names = append(names, name)
@@ -147,12 +151,13 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 	}
 
 	// No agent in the token: all visible tools for this tenant. The fixture
-	// has no CDP source, image index or managed KiotViet customer.
+	// has no CDP source, image index or managed KiotViet customer. Sales
+	// mission tools need an agent and a customer with a mission.
 	legacy := listNames(signed("", nil, false))
 	var wantLegacy []string
 	for _, tool := range agents.Catalog() {
 		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage &&
-			tool.Name != agents.ToolReconcileKiotVietInvoices && tool.Group != agents.ToolGroupReconciliation {
+			tool.Name != agents.ToolReconcileKiotVietInvoices && tool.Group != agents.ToolGroupReconciliation && tool.Group != agents.ToolGroupSales {
 			wantLegacy = append(wantLegacy, tool.Name)
 		}
 	}

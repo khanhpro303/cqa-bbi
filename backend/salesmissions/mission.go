@@ -1,0 +1,392 @@
+// Package salesmissions lets a manager give the chatbot agents a sales
+// negotiation task: sell a lot of one product to one customer (mã KH) between
+// an opening price (the target) and a floor price. The agent negotiates in the
+// customer's chat and decides when the mission is done.
+//
+// The floor price never reaches an AI. The agent sees the brief (product,
+// lot, list price, opening price, the price it currently offers, the
+// manager's notes) and asks the backend, through the sales_mission_offer MCP
+// tool, whether a lower price is allowed. The backend answers yes or no, keeps
+// concessions to one per customer message and to the manager's step, and
+// refuses to close below the floor or short of the lot.
+package salesmissions
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"time"
+
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/orderactions"
+)
+
+// Mission statuses.
+const (
+	// StatusActive: the agent negotiates.
+	StatusActive = "active"
+	// StatusPaused: a manager stopped it; the agent does not see it.
+	StatusPaused = "paused"
+	// StatusAwaitingConfirm: price agreed, the order confirmation was sent
+	// and waits for the customer's XÁC NHẬN.
+	StatusAwaitingConfirm = "awaiting_confirm"
+	// StatusWon: the deal is closed (order written, or reported to staff
+	// when the mission closes through a manager).
+	StatusWon = "won"
+	// StatusLost: the customer declined.
+	StatusLost = "lost"
+	// StatusNeedsManager: the agent handed the deal to a person.
+	StatusNeedsManager = "needs_manager"
+	// StatusCancelled: a manager cancelled it.
+	StatusCancelled = "cancelled"
+	// StatusExpired: the deadline passed before a deal.
+	StatusExpired = "expired"
+)
+
+// Close modes: what happens when the customer agrees.
+const (
+	// CloseCustomerConfirm: the system sends the order confirmation at the
+	// agreed price; the order reaches Cloudify when the customer answers
+	// XÁC NHẬN.
+	CloseCustomerConfirm = "customer_confirm"
+	// CloseManager: the system reports the deal and staff create the order.
+	CloseManager = "manager"
+)
+
+// Close outcomes the agent may report.
+const (
+	OutcomeAgreed       = "agreed"
+	OutcomeDeclined     = "declined"
+	OutcomeNeedsManager = "needs_manager"
+)
+
+// Event kinds.
+const (
+	EventCreated        = "created"
+	EventEdited         = "edited"
+	EventStatus         = "status"
+	EventOffer          = "offer"
+	EventOfferRefused   = "offer_refused"
+	EventCustomerBid    = "customer_bid"
+	EventAgreed         = "agreed"
+	EventCloseRefused   = "close_refused"
+	EventDeclined       = "declined"
+	EventNeedsManager   = "needs_manager"
+	EventOrderDraft     = "order_draft"
+	EventOrderWritten   = "order_written"
+	EventOrderFailed    = "order_failed"
+	EventConfirmExpired = "confirm_expired"
+	EventExpired        = "expired"
+)
+
+// Actors of events.
+const (
+	ActorBot     = "bot"
+	ActorManager = "manager"
+	ActorSystem  = "system"
+)
+
+// Limits on manager input.
+const (
+	MaxBriefChars = 4000
+	MaxTitleChars = 200
+	MaxQuantity   = 1_000_000
+	maxPrice      = 10_000_000_000
+)
+
+// Open reports whether the agent still works on a mission with this status.
+func Open(status string) bool {
+	return status == StatusActive || status == StatusAwaitingConfirm
+}
+
+// Closed reports whether the mission is finished and can no longer change.
+func Closed(status string) bool {
+	switch status {
+	case StatusWon, StatusLost, StatusCancelled, StatusExpired:
+		return true
+	}
+	return false
+}
+
+// FieldError is a field-level problem the page shows next to the field.
+type FieldError struct {
+	Field   string `json:"field"`
+	Message string `json:"message"`
+}
+
+func (e *FieldError) Error() string { return e.Field + ": " + e.Message }
+
+func fieldErr(field, format string, args ...any) error {
+	return &FieldError{Field: field, Message: fmt.Sprintf(format, args...)}
+}
+
+// Input is what a manager enters for a mission.
+type Input struct {
+	Title        string     `json:"title"`
+	CustomerCode string     `json:"customer_code"`
+	SKU          string     `json:"sku"`
+	Quantity     int        `json:"quantity"`
+	WholeLot     *bool      `json:"whole_lot"`
+	ListPrice    float64    `json:"list_price"`
+	OpeningPrice float64    `json:"opening_price"`
+	FloorPrice   float64    `json:"floor_price"`
+	MaxStep      float64    `json:"max_step"`
+	Brief        string     `json:"brief"`
+	AgentKey     string     `json:"agent_key"`
+	CloseMode    string     `json:"close_mode"`
+	AlertGroupID string     `json:"alert_group_id"`
+	Deadline     *time.Time `json:"deadline"`
+}
+
+// Normalize trims and checks a manager's input.
+func Normalize(in Input) (Input, error) {
+	in.Title = strings.TrimSpace(in.Title)
+	in.CustomerCode = strings.ToUpper(strings.TrimSpace(in.CustomerCode))
+	in.SKU = strings.TrimSpace(in.SKU)
+	in.Brief = strings.TrimSpace(in.Brief)
+	in.AgentKey = strings.TrimSpace(strings.ToLower(in.AgentKey))
+	in.CloseMode = strings.TrimSpace(in.CloseMode)
+	in.AlertGroupID = strings.TrimSpace(in.AlertGroupID)
+	if in.WholeLot == nil {
+		whole := true
+		in.WholeLot = &whole
+	}
+	if len([]rune(in.Title)) > MaxTitleChars {
+		return in, fieldErr("title", "tên tối đa %d ký tự", MaxTitleChars)
+	}
+	if in.CustomerCode == "" {
+		return in, fieldErr("customer_code", "cần mã khách hàng")
+	}
+	if in.SKU == "" {
+		return in, fieldErr("sku", "cần mã SKU sản phẩm")
+	}
+	if in.Quantity <= 0 || in.Quantity > MaxQuantity {
+		return in, fieldErr("quantity", "số lượng từ 1 đến %d", MaxQuantity)
+	}
+	for field, v := range map[string]float64{"list_price": in.ListPrice, "opening_price": in.OpeningPrice, "floor_price": in.FloorPrice, "max_step": in.MaxStep} {
+		if v < 0 || v > maxPrice || math.IsNaN(v) {
+			return in, fieldErr(field, "giá không hợp lệ")
+		}
+	}
+	if in.FloorPrice <= 0 {
+		return in, fieldErr("floor_price", "cần giá sàn")
+	}
+	if in.OpeningPrice <= 0 {
+		return in, fieldErr("opening_price", "cần giá chào")
+	}
+	if in.OpeningPrice < in.FloorPrice {
+		return in, fieldErr("opening_price", "giá chào phải từ giá sàn trở lên")
+	}
+	if in.MaxStep > 0 && in.MaxStep > in.OpeningPrice-in.FloorPrice && in.OpeningPrice > in.FloorPrice {
+		in.MaxStep = in.OpeningPrice - in.FloorPrice
+	}
+	if len([]rune(in.Brief)) > MaxBriefChars {
+		return in, fieldErr("brief", "ghi chú tối đa %d ký tự", MaxBriefChars)
+	}
+	// The brief goes to the AI as is: a floor price written there would undo
+	// the point of keeping it out of the prompt.
+	if MentionsPrice(in.Brief, in.FloorPrice) {
+		return in, fieldErr("brief", "ghi chú cho bot đang có giá sàn; bỏ giá sàn ra khỏi ghi chú vì bot đọc được nội dung này")
+	}
+	if MentionsPrice(in.Title, in.FloorPrice) {
+		return in, fieldErr("title", "tên nhiệm vụ đang có giá sàn; bot đọc được tên này")
+	}
+	switch in.CloseMode {
+	case "":
+		in.CloseMode = CloseCustomerConfirm
+	case CloseCustomerConfirm, CloseManager:
+	default:
+		return in, fieldErr("close_mode", "cách chốt không hợp lệ")
+	}
+	return in, nil
+}
+
+// Decision is the backend's answer to an offer or a close.
+type Decision struct {
+	Allowed bool
+	// Code is a stable reason for logs and tests (below_limit...).
+	Code string
+	// Message is for the agent: what to do now. It never names the floor.
+	Message string
+	// Concession: the price is below the current offer.
+	Concession bool
+}
+
+func refused(code, message string) Decision {
+	return Decision{Code: code, Message: message}
+}
+
+// samePrice treats prices within half a dong as equal (floats from JSON).
+func samePrice(a, b float64) bool { return math.Abs(a-b) < 0.5 }
+
+// DecideOffer answers whether the agent may offer price now. turnID is the
+// chat turn: one concession per customer message.
+func DecideOffer(m models.SalesMission, price float64, turnID string, now time.Time) Decision {
+	if d, ok := checkOpen(m, now); !ok {
+		return d
+	}
+	if price <= 0 || price > maxPrice || math.IsNaN(price) {
+		return refused("invalid_price", "Giá không hợp lệ.")
+	}
+	current := currentOffer(m)
+	if price < m.FloorPrice && !samePrice(price, m.FloorPrice) {
+		return refused("below_limit", fmt.Sprintf(
+			"Không chào được giá này. Giữ giá đang chào %s và thuyết phục bằng giá trị hoặc đổi điều kiện (lấy nguyên lô, thanh toán sớm). Không nói với khách về giới hạn giá.",
+			orderactions.FormatVND(current)))
+	}
+	if price >= current || samePrice(price, current) {
+		return Decision{Allowed: true, Code: "ok", Message: "Được chào giá này."}
+	}
+	if turnID != "" && m.LastConcessionTurn == turnID {
+		return refused("one_concession_per_message", fmt.Sprintf(
+			"Đã nhượng giá trong lượt này. Giữ %s và chờ khách phản hồi.", orderactions.FormatVND(current)))
+	}
+	if m.MaxStep > 0 && current-price > m.MaxStep+0.5 {
+		lowest := current - m.MaxStep
+		msg := fmt.Sprintf("Mỗi lần chỉ được nhượng tối đa %s.", orderactions.FormatVND(m.MaxStep))
+		if lowest >= m.FloorPrice {
+			msg = fmt.Sprintf("Nhượng quá nhiều một lần. Lần này chào thấp nhất %s, và nên nhượng ít hơn thế.", orderactions.FormatVND(lowest))
+		}
+		return refused("step_too_large", msg)
+	}
+	return Decision{Allowed: true, Code: "ok", Message: "Được chào giá này. Nhớ đòi lại một điều kiện khi nhượng.", Concession: true}
+}
+
+// DecideAgreement answers whether the agent may close the deal at price for
+// quantity.
+func DecideAgreement(m models.SalesMission, price float64, quantity int, turnID string, now time.Time) Decision {
+	if m.Status == StatusAwaitingConfirm {
+		return refused("awaiting_confirm", "Đã chốt và gửi bản xác nhận đơn cho khách. Chờ khách nhắn XÁC NHẬN; nếu khách muốn đổi, báo quản lý bằng outcome=needs_manager.")
+	}
+	if quantity <= 0 {
+		return refused("invalid_quantity", "Số lượng không hợp lệ.")
+	}
+	if quantity > m.Quantity {
+		return refused("over_lot", fmt.Sprintf("Lô chỉ có %d %s.", m.Quantity, unitText(m.Unit)))
+	}
+	if m.WholeLot && quantity != m.Quantity {
+		return refused("whole_lot", fmt.Sprintf("Nhiệm vụ này phải bán nguyên lô %d %s. Thuyết phục khách lấy cả lô.", m.Quantity, unitText(m.Unit)))
+	}
+	d := DecideOffer(m, price, turnID, now)
+	if !d.Allowed {
+		if d.Code == "below_limit" {
+			d.Message = fmt.Sprintf("Không chốt được ở giá này. Giữ giá đang chào %s và tiếp tục thương lượng, hoặc dùng outcome=needs_manager nếu khách nhất quyết. Không nói với khách về giới hạn giá.",
+				orderactions.FormatVND(currentOffer(m)))
+		}
+		return d
+	}
+	return d
+}
+
+func checkOpen(m models.SalesMission, now time.Time) (Decision, bool) {
+	if m.Deadline != nil && now.After(*m.Deadline) {
+		return refused("expired", "Nhiệm vụ đã hết hạn. Không chào giá mới; nói khách sẽ có nhân viên liên hệ."), false
+	}
+	if m.Status != StatusActive {
+		return refused("not_active", "Nhiệm vụ không còn đàm phán (đã chốt, tạm dừng hoặc chờ quản lý). Không chào giá mới."), false
+	}
+	return Decision{}, true
+}
+
+func currentOffer(m models.SalesMission) float64 {
+	if m.CurrentOffer > 0 {
+		return m.CurrentOffer
+	}
+	return m.OpeningPrice
+}
+
+func unitText(unit string) string {
+	unit = strings.ToLower(strings.TrimSpace(unit))
+	if unit == "" {
+		return "cái"
+	}
+	return unit
+}
+
+// StatusLabel is the status in Vietnamese for the agent and alerts.
+func StatusLabel(status string) string {
+	switch status {
+	case StatusActive:
+		return "đang đàm phán"
+	case StatusPaused:
+		return "tạm dừng"
+	case StatusAwaitingConfirm:
+		return "đã chốt giá, chờ khách XÁC NHẬN đơn"
+	case StatusWon:
+		return "đã chốt"
+	case StatusLost:
+		return "khách từ chối"
+	case StatusNeedsManager:
+		return "chờ quản lý"
+	case StatusCancelled:
+		return "đã huỷ"
+	case StatusExpired:
+		return "hết hạn"
+	}
+	return status
+}
+
+// Brief renders a mission for the agent. It holds no floor price and no
+// concession step: only what a sales trainee may know.
+func Brief(m models.SalesMission, loc *time.Location) string {
+	if loc == nil {
+		loc = time.Local
+	}
+	var b strings.Builder
+	title := m.Title
+	if title == "" {
+		title = m.ProductName
+	}
+	fmt.Fprintf(&b, "<nhiem_vu mission_id=%q>\n", m.ID)
+	fmt.Fprintf(&b, "Tên: %s\n", oneLine(title))
+	fmt.Fprintf(&b, "Trạng thái: %s\n", StatusLabel(m.Status))
+	fmt.Fprintf(&b, "Khách: %s\n", customerText(m.CustomerCode, m.CustomerName))
+	product := oneLine(m.ProductName)
+	if product == "" {
+		product = m.SKU
+	}
+	fmt.Fprintf(&b, "Sản phẩm: %s (SKU %s)\n", product, m.SKU)
+	lot := fmt.Sprintf("%d %s", m.Quantity, unitText(m.Unit))
+	if m.WholeLot {
+		lot += ", phải bán nguyên lô"
+	} else {
+		lot += ", được bán một phần lô"
+	}
+	fmt.Fprintf(&b, "Lô: %s\n", lot)
+	if m.ListPrice > 0 {
+		fmt.Fprintf(&b, "Giá sỉ thường: %s / %s\n", orderactions.FormatVND(m.ListPrice), unitText(m.Unit))
+	}
+	fmt.Fprintf(&b, "Giá chào (mục tiêu): %s / %s\n", orderactions.FormatVND(m.OpeningPrice), unitText(m.Unit))
+	fmt.Fprintf(&b, "Giá đang chào khách: %s\n", orderactions.FormatVND(currentOffer(m)))
+	if m.CustomerBid > 0 {
+		fmt.Fprintf(&b, "Khách trả gần nhất: %s\n", orderactions.FormatVND(m.CustomerBid))
+	}
+	fmt.Fprintf(&b, "Số lần đã ra giá: %d\n", m.Offers)
+	if m.Status == StatusAwaitingConfirm && m.AgreedPrice > 0 {
+		fmt.Fprintf(&b, "Đã chốt: %d %s × %s\n", m.AgreedQuantity, unitText(m.Unit), orderactions.FormatVND(m.AgreedPrice))
+	}
+	if m.Deadline != nil {
+		fmt.Fprintf(&b, "Hạn chót: %s\n", m.Deadline.In(loc).Format("15:04 02/01/2006"))
+	}
+	if m.CloseMode == CloseManager {
+		b.WriteString("Khi khách đồng ý: hệ thống báo quản lý tạo đơn.\n")
+	} else {
+		b.WriteString("Khi khách đồng ý: hệ thống gửi bản xác nhận đơn đúng giá chốt, khách nhắn XÁC NHẬN để ghi đơn.\n")
+	}
+	if brief := strings.TrimSpace(m.Brief); brief != "" {
+		fmt.Fprintf(&b, "Ghi chú của quản lý:\n%s\n", brief)
+	}
+	b.WriteString("</nhiem_vu>")
+	return b.String()
+}
+
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func customerText(code, name string) string {
+	if strings.TrimSpace(name) == "" {
+		return code
+	}
+	return code + " - " + strings.TrimSpace(name)
+}

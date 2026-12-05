@@ -18,6 +18,7 @@ const (
 	ToolGroupKnowledge      = "knowledge"
 	ToolGroupComplaints     = "complaints"
 	ToolGroupReconciliation = "reconciliation"
+	ToolGroupSales          = "sales"
 )
 
 // ToolInfo describes one MCP tool of /mcp/erp/:tenantId for agent settings.
@@ -62,6 +63,10 @@ var toolCatalog = []ToolInfo{
 	{Name: "lookup_reconciliation_summary", Group: ToolGroupReconciliation, Tiers: bothTiers},
 	{Name: "send_reconciliation_statement", Group: ToolGroupReconciliation, Tiers: bothTiers, Writes: true},
 	{Name: ToolReconcileKiotVietInvoices, Group: ToolGroupKiotViet, Tiers: bothTiers},
+	// Sales missions (package salesmissions): listed only on a verified
+	// customer turn whose mã KH has a mission, whatever the agent audience.
+	{Name: ToolSalesMissionOffer, Group: ToolGroupSales, Tiers: bothTiers, Writes: true},
+	{Name: ToolSalesMissionClose, Group: ToolGroupSales, Tiers: bothTiers, Writes: true},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -75,6 +80,9 @@ const (
 	ToolRecommendProducts = "recommend_products"
 	ToolPurchaseHistory   = "customer_purchase_history"
 	toolCartPrefix        = "order_cart_"
+	// Sales missions (package salesmissions).
+	ToolSalesMissionOffer = "sales_mission_offer"
+	ToolSalesMissionClose = "sales_mission_close"
 )
 
 // Catalog returns a copy of the tool catalog.

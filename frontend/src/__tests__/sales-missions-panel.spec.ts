@@ -1,0 +1,90 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import SalesMissionsPanel from '../components/ai-agents/SalesMissionsPanel.vue'
+import viMessages from '../i18n/ai-agents-vi'
+import enMessages from '../i18n/ai-agents-en'
+
+const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
+vi.mock('../api', () => ({ default: mocks }))
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : key,
+    te: (key: string) => key in viMessages,
+  }),
+}))
+
+const mission = {
+  id: 'm1', title: 'Xả lô FF800 2205', customer_code: 'S062', customer_name: 'Minh Anh', sku: 'FF800-2205', product_name: 'LS2 FF800',
+  unit: 'Cái', quantity: 100, whole_lot: true, list_price: 2030000, opening_price: 1700000, floor_price: 1500000, max_step: 70000,
+  brief: '', agent_key: '', close_mode: 'customer_confirm', alert_group_id: '', status: 'active', deadline: null, current_offer: 1650000,
+  customer_bid: 1400000, offers: 2, agreed_price: 0, agreed_quantity: 0, order_code: '', outcome: '',
+}
+
+function routeGet(options: Record<string, unknown>) {
+  return async (url: string) => {
+    if (url === '/tenants/t1/sales-missions') return { data: { missions: [mission] } }
+    if (url === '/tenants/t1/sales-missions/options') return { data: options }
+    if (url === '/tenants/t1/sales-missions/m1') return { data: { mission: { ...mission, bot_brief: 'Giá chào (mục tiêu): 1.700.000 đ' }, events: [] } }
+    throw new Error(`unexpected GET ${url}`)
+  }
+}
+
+const stubs = { global: { mocks: { $t: (key: string, p?: unknown) => p ? `${key}:${JSON.stringify(p)}` : key }, renderStubDefaultSlot: true } }
+
+describe('SalesMissionsPanel', () => {
+  beforeEach(() => {
+    mocks.get.mockReset()
+    mocks.post.mockReset()
+    mocks.put.mockReset()
+  })
+
+  it('lists missions with the floor price for managers and warns when no agent can run them', async () => {
+    mocks.get.mockImplementation(routeGet({ agents_enabled: true, agents: [], alert_groups: [] }))
+    const wrapper = shallowMount(SalesMissionsPanel, { props: { tenantId: 't1', canEdit: true }, ...stubs })
+    await flushPromises()
+    const html = wrapper.html()
+    expect(html).toContain('Xả lô FF800 2205')
+    expect(html).toContain('1.500.000')
+    expect(html).toContain('1.650.000')
+    expect(wrapper.find('[data-testid="sm-warn-no-agent"]').exists()).toBe(true)
+  })
+
+  it('warns when Agents AI is off', async () => {
+    mocks.get.mockImplementation(routeGet({ agents_enabled: false, agents: [{ key: 'sale', name: 'Sale', is_active: true }], alert_groups: [] }))
+    const wrapper = shallowMount(SalesMissionsPanel, { props: { tenantId: 't1', canEdit: true }, ...stubs })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sm-warn-agents-off"]').exists()).toBe(true)
+  })
+
+  it('saves a new mission and shows a field error from the server next to the field', async () => {
+    mocks.get.mockImplementation(routeGet({ agents_enabled: true, agents: [{ key: 'sale', name: 'Sale', is_active: true }], alert_groups: [] }))
+    const wrapper = shallowMount(SalesMissionsPanel, { props: { tenantId: 't1', canEdit: true }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditor(null)
+    Object.assign(vm.draft, { customer_code: 'S062', sku: 'FF800-2205', quantity: 100, opening_price: 1700000, floor_price: 1500000, brief: 'sàn 1tr5' })
+    mocks.post.mockRejectedValueOnce({ response: { data: { field: 'brief', message: 'ghi chú cho bot đang có giá sàn' } } })
+    await vm.save()
+    expect(mocks.post).toHaveBeenCalledWith('/tenants/t1/sales-missions', expect.objectContaining({
+      customer_code: 'S062', sku: 'FF800-2205', quantity: 100, opening_price: 1700000, floor_price: 1500000, whole_lot: true, close_mode: 'customer_confirm',
+    }))
+    expect(vm.errors).toEqual({ brief: 'ghi chú cho bot đang có giá sàn' })
+    mocks.post.mockResolvedValueOnce({ data: { mission } })
+    vm.draft.brief = ''
+    await vm.save()
+    expect(vm.errors).toEqual({})
+  })
+})
+
+describe('sales mission strings', () => {
+  const vi_ = viMessages as Record<string, string>
+  const en_ = enMessages as Record<string, string>
+  it('has every status and event in both languages', () => {
+    const keys = ['active', 'paused', 'awaiting_confirm', 'won', 'lost', 'needs_manager', 'cancelled', 'expired'].map(s => `sm_status_${s}`)
+      .concat(['created', 'edited', 'status', 'offer', 'offer_refused', 'customer_bid', 'agreed', 'close_refused', 'declined', 'needs_manager',
+        'order_draft', 'order_written', 'order_failed', 'confirm_expired', 'expired'].map(e => `sm_event_${e}`))
+    expect(keys.filter(k => !vi_[k] || !en_[k])).toEqual([])
+    expect(Object.keys(vi_).filter(k => k.startsWith('sm_') && !en_[k])).toEqual([])
+  })
+})

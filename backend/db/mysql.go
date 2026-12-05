@@ -138,6 +138,8 @@ func AutoMigrate() error {
 		&models.ReconciliationSend{},
 		&models.CustomerCaseEvent{},
 		&models.CustomerCaseAlert{},
+		&models.SalesMission{},
+		&models.SalesMissionEvent{},
 		&models.CustomerImageFile{},
 		&models.CustomerCaseImageLink{},
 		&models.AIAgent{},
