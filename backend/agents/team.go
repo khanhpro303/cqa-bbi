@@ -14,6 +14,48 @@ type TeamOptions struct {
 	StickyMinutes int `json:"sticky_minutes,omitempty"`
 	// DisableHandoff stops agents from passing a turn to a teammate.
 	DisableHandoff bool `json:"disable_handoff,omitempty"`
+	// Sales holds the sales coordinator's settings (nil on other teams).
+	Sales *SalesOptions `json:"sales,omitempty"`
+}
+
+// Report levels of the sales coordinator: what the person in charge of a
+// mission is told in a private Zalo message.
+const (
+	SalesReportKey  = "key"  // deal closed, order written, customer declined, bot stuck
+	SalesReportAll  = "all"  // the above and every price the bot offers
+	SalesReportNone = "none" // nothing (the alert group still is)
+)
+
+// SalesOptions configure how sales agents work with the person in charge of
+// a mission.
+type SalesOptions struct {
+	// NoManagerQuestions stops the bot asking the person in charge for
+	// direction (the ask tool is not offered).
+	NoManagerQuestions bool `json:"no_manager_questions,omitempty"`
+	// QuestionHours is how long a question waits for an answer (0 = 4).
+	QuestionHours int `json:"question_hours,omitempty"`
+	// Report is one of SalesReport* ("" = key).
+	Report string `json:"report,omitempty"`
+	// ContactChannelID is the Zalo OA or personal Zalo channel the bot uses
+	// to message the person in charge ("" = the only active Zalo OA).
+	ContactChannelID string `json:"contact_channel_id,omitempty"`
+}
+
+// SalesSettings returns the sales coordinator settings with defaults.
+func (o TeamOptions) SalesSettings() SalesOptions {
+	out := SalesOptions{}
+	if o.Sales != nil {
+		out = *o.Sales
+	}
+	if out.QuestionHours <= 0 {
+		out.QuestionHours = 4
+	}
+	switch out.Report {
+	case SalesReportKey, SalesReportAll, SalesReportNone:
+	default:
+		out.Report = SalesReportKey
+	}
+	return out
 }
 
 // Team is a decoded models.AITeam with its active members in order.
@@ -21,6 +63,7 @@ type Team struct {
 	ID             string      `json:"id"`
 	TenantID       string      `json:"tenant_id"`
 	Name           string      `json:"name"`
+	Kind           string      `json:"kind"`
 	PersonaPrompt  string      `json:"persona_prompt"`
 	RouterPrompt   string      `json:"router_prompt"`
 	DefaultAgentID string      `json:"default_agent_id"`
@@ -33,7 +76,7 @@ type Team struct {
 // TeamFromModel decodes a stored team; members are filled by the caller.
 func TeamFromModel(m models.AITeam) Team {
 	t := Team{
-		ID: m.ID, TenantID: m.TenantID, Name: m.Name, PersonaPrompt: m.PersonaPrompt,
+		ID: m.ID, TenantID: m.TenantID, Name: m.Name, Kind: m.Kind, PersonaPrompt: m.PersonaPrompt,
 		RouterPrompt: m.RouterPrompt, DefaultAgentID: m.DefaultAgentID,
 		IsDefault: m.IsDefault, IsActive: m.IsActive,
 	}
@@ -42,6 +85,9 @@ func TeamFromModel(m models.AITeam) Team {
 	}
 	return t
 }
+
+// IsSales reports whether the team is the sales coordinator.
+func (t Team) IsSales() bool { return t.Kind == KindSales }
 
 // Candidates returns the active members that may answer someone of
 // audience, in team order.

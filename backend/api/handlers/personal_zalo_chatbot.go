@@ -277,6 +277,16 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if sessionConfig.SessionWelcomeMessage == cfg.ChatbotSessionWelcomeMessage {
 				sessionConfig.SessionWelcomeMessage = personalZaloDirectGreeting(identity.AgentType)
 			}
+			// The person in charge of a sales mission answering the bot.
+			if reply := personalZaloSalesManagerReply(ctx, req, identity); reply.Handled {
+				if reply.Ack == "" {
+					c.Status(http.StatusNoContent)
+				} else {
+					writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, gin.H{"reply": reply.Ack}, identity, personalZaloDirectGrant{})
+				}
+				go reply.FollowUp(context.WithoutCancel(ctx))
+				return
+			}
 		} else {
 			identity, err = personalZaloGroupIdentity(ctx, channel, req)
 			if err != nil {

@@ -19,6 +19,10 @@ type AIAgent struct {
 	// Audience: customer | staff | all. Who the agent serves; the
 	// coordinator only picks agents that fit the sender.
 	Audience string `gorm:"type:varchar(16);not null;default:'customer'" json:"audience"`
+	// Kind: "" (ordinary agent) | "sales" (works on sales missions; only
+	// customers, mission tools required, lives in the sales coordinator).
+	// Fixed when the agent is created.
+	Kind string `gorm:"type:varchar(16);not null;default:''" json:"kind"`
 	// Runtime: langflow | native.
 	Runtime string `gorm:"type:varchar(16);not null;default:'langflow'" json:"runtime"`
 	// LangflowFlowID overrides the tier's AI Engine flow for this agent.
@@ -66,6 +70,9 @@ type AITeam struct {
 	ID       string `gorm:"type:char(36);primaryKey" json:"id"`
 	TenantID string `gorm:"type:char(36);not null;index" json:"tenant_id"`
 	Name     string `gorm:"type:varchar(255);not null" json:"name"`
+	// Kind: "" (answers behind channels) | "sales" (the sales coordinator:
+	// answers customers who have an open sales mission, on any channel).
+	Kind string `gorm:"type:varchar(16);not null;default:''" json:"kind"`
 	// PersonaPrompt is the shared voice placed before every member's prompt.
 	PersonaPrompt string `gorm:"type:mediumtext" json:"persona_prompt"`
 	// RouterPrompt overrides the default coordinator instructions.

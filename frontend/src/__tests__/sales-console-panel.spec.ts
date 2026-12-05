@@ -1,0 +1,112 @@
+// @vitest-environment happy-dom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, shallowMount } from '@vue/test-utils'
+import SalesConsolePanel from '../components/ai-agents/SalesConsolePanel.vue'
+import viMessages from '../i18n/ai-agents-vi'
+import enMessages from '../i18n/ai-agents-en'
+
+const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() }))
+vi.mock('../api', () => ({ default: mocks }))
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : key,
+    te: (key: string) => key in viMessages,
+  }),
+}))
+
+const mission = {
+  id: 'sb1', title: 'Bán 100 FF800', customer_code: 'S062', customer_name: 'Minh Anh', sku: 'FF800-2205', product_name: 'LS2 FF800',
+  unit: 'Cái', quantity: 100, whole_lot: true, list_price: 2030000, opening_price: 1700000, floor_price: 1500000, max_step: 70000,
+  brief: '', agent_key: 'sale', close_mode: 'customer_confirm', alert_group_id: '', status: 'active', deadline: null, current_offer: 1700000,
+  customer_bid: 0, offers: 0, agreed_price: 0, agreed_quantity: 0, order_code: '', outcome: '', manager_price: 0, bot_brief: 'Giá chào: 1.700.000 đ',
+}
+const created = { id: 'e1', kind: 'created', price: 1700000, quantity: 100, text: '', created_at: '2026-12-05T10:00:00Z' }
+const later = new Date(Date.now() + 3600_000).toISOString()
+
+const stubs = { global: { mocks: { $t: (key: string, p?: unknown) => p ? `${key}:${JSON.stringify(p)}` : key }, renderStubDefaultSlot: true } }
+
+describe('SalesConsolePanel', () => {
+  beforeEach(() => {
+    for (const m of Object.values(mocks)) m.mockReset()
+    mocks.get.mockResolvedValue({ data: { agents: [{ key: 'sale', name: 'Sale tập sự', is_active: false }] } })
+  })
+
+  it('runs the whole loop: customer chat, the bot asking the person in charge, the answer and the follow-up', async () => {
+    const wrapper = shallowMount(SalesConsolePanel, { props: { tenantId: 't1' }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.draft.agent_key).toBe('sale')
+    Object.assign(vm.draft, { customer_code: 'S062', sku: 'FF800-2205', opening_price: 1700000, floor_price: 1500000 })
+    mocks.post.mockResolvedValueOnce({ data: { session_id: 's1', state: { mission, events: [created], questions: [] } } })
+    await vm.start()
+    expect(mocks.post).toHaveBeenCalledWith('/tenants/t1/sales-console/sessions', expect.objectContaining({ agent_key: 'sale', customer_code: 'S062' }))
+
+    // The customer asks for 1tr45; the bot asks the person in charge.
+    const asked = { id: 'e2', kind: 'asked_manager', price: 1450000, quantity: 0, text: 'Khách trả 1tr45 cả lô, bán không?', created_at: '' }
+    const report = { id: 'e3', kind: 'report_preview', price: 0, quantity: 0, text: 'Bot chào giá 1.650.000 đ', created_at: '' }
+    mocks.post.mockResolvedValueOnce({ data: {
+      reply: 'Dạ em xin ý kiến quản lý chút ạ', session_id: 's1', usage: { cost_usd: 0.001, model: 'm' },
+      state: { mission, events: [created, asked, report], questions: [{ id: 'q1', code: 'NV4K7Q', status: 'pending', question: asked.text, price: 1450000, expires_at: later }] },
+    } })
+    vm.$.setupState.input = '1tr45 cả lô được không em'
+    await vm.send()
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/t1/sales-console/sessions/sb1/message', expect.objectContaining({ message: '1tr45 cả lô được không em', history: [] }))
+    expect(vm.messages.map((m: any) => m.role)).toEqual(['customer', 'bot'])
+    expect(vm.managerLog.map((m: any) => m.kind)).toEqual(['question', 'report'])
+    expect(wrapper.find('[data-testid="sc-pending"]').exists()).toBe(true)
+
+    // The tester answers as the person in charge; the bot follows up.
+    const follow = { id: 'e4', kind: 'follow_up', price: 0, quantity: 0, text: 'Dạ quản lý đồng ý 1tr45 cho cả lô ạ', created_at: '' }
+    mocks.post.mockResolvedValueOnce({ data: {
+      answer: { ack: 'Đã nhận chỉ thị NV4K7Q', follow_up: follow.text },
+      state: { mission: { ...mission, manager_price: 1450000 }, events: [created, asked, report, follow], questions: [{ id: 'q1', code: 'NV4K7Q', status: 'answered', question: asked.text, price: 1450000, expires_at: later }] },
+    } })
+    vm.$.setupState.answerText = 'ok bán 1tr45 nếu lấy cả lô'
+    await vm.answer()
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/t1/sales-console/sessions/sb1/answer', { text: 'ok bán 1tr45 nếu lấy cả lô' })
+    expect(vm.managerLog.map((m: any) => m.kind)).toEqual(['question', 'report', 'mine', 'ack'])
+    expect(vm.messages.at(-1).text).toBe(follow.text)
+    expect(wrapper.find('[data-testid="sc-pending"]').exists()).toBe(false)
+
+    // The next turn sends the chat so far, follow-up included.
+    mocks.post.mockResolvedValueOnce({ data: { reply: 'ok', state: { mission, events: [], questions: [] } } })
+    vm.$.setupState.input = 'chốt'
+    await vm.send()
+    const sent = mocks.post.mock.calls.at(-1)![1]
+    expect(sent.history.map((h: any) => h.role)).toEqual(['customer', 'bot', 'bot'])
+
+    mocks.delete.mockResolvedValueOnce({ data: { ok: true } })
+    await vm.end()
+    expect(mocks.delete).toHaveBeenCalledWith('/tenants/t1/sales-console/sessions/sb1')
+    expect(vm.state).toBeNull()
+  })
+
+  it('shows the confirmation and the customer confirming', async () => {
+    const wrapper = shallowMount(SalesConsolePanel, { props: { tenantId: 't1' }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    mocks.post.mockResolvedValueOnce({ data: { session_id: 's1', state: { mission, events: [created], questions: [] } } })
+    await vm.start()
+    const confirm = { id: 'e5', kind: 'confirm_preview', price: 1450000, quantity: 100, text: '📝 XÁC NHẬN ĐƠN HÀNG', created_at: '' }
+    mocks.post.mockResolvedValueOnce({ data: { reply: 'Em gửi xác nhận đơn ạ', state: { mission: { ...mission, status: 'awaiting_confirm' }, events: [created, confirm], questions: [] } } })
+    vm.$.setupState.input = 'ok chốt'
+    await vm.send()
+    expect(vm.messages.some((m: any) => m.text === confirm.text)).toBe(true)
+    mocks.post.mockResolvedValueOnce({ data: { confirmed: true, state: { mission: { ...mission, status: 'won' }, events: [created, confirm], questions: [] } } })
+    vm.$.setupState.input = 'XÁC NHẬN'
+    await vm.send()
+    expect(vm.messages.at(-1)).toEqual({ role: 'system', text: 'sc_confirmed' })
+    expect(vm.state.mission.status).toBe('won')
+  })
+})
+
+describe('sales console strings', () => {
+  it('has every console string in both languages', () => {
+    const vi_ = viMessages as Record<string, string>
+    const en_ = enMessages as Record<string, string>
+    expect(Object.keys(vi_).filter(k => (k.startsWith('sc_') || k.startsWith('ag_sales_') || k.startsWith('ag_kind_')) && !en_[k])).toEqual([])
+    for (const e of ['asked_manager', 'manager_answer', 'follow_up', 'report_preview', 'confirm_preview']) {
+      expect(vi_[`sm_event_${e}`] && en_[`sm_event_${e}`]).toBeTruthy()
+    }
+  })
+})

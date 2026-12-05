@@ -66,15 +66,22 @@ func ListSalesMissions(c *gin.Context) {
 // GetSalesMission returns a mission, its history and what the bot reads.
 func GetSalesMission(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
-	m, events, err := salesmissions.Get(c.Request.Context(), tenantID, c.Param("missionId"))
+	ctx := c.Request.Context()
+	m, events, err := salesmissions.Get(ctx, tenantID, c.Param("missionId"))
 	if err != nil {
+		salesMissionError(c, err)
+		return
+	}
+	var questions []models.SalesMissionQuestion
+	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND mission_id = ?", tenantID, m.ID).Order("asked_at DESC").Limit(50).Find(&questions).Error; err != nil {
 		salesMissionError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"mission": salesMissionView{SalesMission: *m, StatusLabel: salesmissions.StatusLabel(m.Status),
-			BotBrief: salesmissions.Brief(*m, salesMissionLocation(tenantID))},
-		"events": events,
+			BotBrief: salesmissions.Brief(*m, salesMissionLocation(tenantID), salesmissions.WaitingQuestions(ctx, *m)...)},
+		"events":    events,
+		"questions": questions,
 	})
 }
 
@@ -183,14 +190,61 @@ func SalesMissionOptions(c *gin.Context) {
 		}
 		missionAgents := make([]gin.H, 0)
 		for _, a := range list {
-			if a.HasToolGroup(agents.ToolGroupSales) {
+			if a.IsSales() {
 				missionAgents = append(missionAgents, gin.H{"key": a.Key, "name": a.Name, "is_active": a.IsActive})
 			}
 		}
 		enabled, _ := agents.Enabled(ctx, tenantID)
+		team, hasTeam, err := agents.SalesTeam(ctx, tenantID)
+		if err != nil {
+			agentServerError(c, "sales mission options", err)
+			return
+		}
+		var owners []struct {
+			ID    string `json:"id"`
+			Name  string `json:"name"`
+			Email string `json:"email"`
+		}
+		db.DB.WithContext(ctx).Table("users").Select("users.id, users.name, users.email").
+			Joins("JOIN user_tenants ON user_tenants.user_id = users.id").
+			Where("user_tenants.tenant_id = ?", tenantID).Order("users.name, users.email").Limit(500).Scan(&owners)
+		var chans []models.Channel
+		db.DB.WithContext(ctx).Select("id", "name", "channel_type").
+			Where("tenant_id = ? AND is_active = ? AND channel_type IN ?", tenantID, true, []string{"zalo_oa", "personal_zalo_import"}).
+			Order("name").Find(&chans)
+		contactChannels := make([]gin.H, 0, len(chans))
+		for _, ch := range chans {
+			contactChannels = append(contactChannels, gin.H{"id": ch.ID, "name": ch.Name, "channel_type": ch.ChannelType})
+		}
 		out["alert_groups"] = alertGroups
 		out["agents"] = missionAgents
 		out["agents_enabled"] = enabled
+		out["owners"] = owners
+		out["contact_channels"] = contactChannels
+		out["sales_team"] = gin.H{"exists": hasTeam, "active": hasTeam && team.IsActive, "id": team.ID}
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// ListSalesTemplates returns the ready-made texts the sales screens offer
+// ("Dùng mẫu"), as edited in AI Engine. field says which box each fills:
+// agent_prompt, team_persona or mission_note.
+func ListSalesTemplates(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
+	fields := map[string]string{
+		engine.PromptSalesAgentTemplate:          "agent_prompt",
+		engine.PromptSalesAgentClearanceTemplate: "agent_prompt",
+		engine.PromptSalesTeamTemplate:           "team_persona",
+		engine.PromptSalesMissionNoteTemplate:    "mission_note",
+		engine.PromptSalesMissionLoyalTemplate:   "mission_note",
+	}
+	out := make([]gin.H, 0, len(engine.SalesTemplateKeys))
+	for _, key := range engine.SalesTemplateKeys {
+		prompt, ok := engine.LookupTaskPrompt(key)
+		if !ok {
+			continue
+		}
+		out = append(out, gin.H{"key": key, "title": prompt.Title, "field": fields[key], "text": engine.TaskPromptInstructions(tenantID, key)})
+	}
+	c.JSON(http.StatusOK, gin.H{"templates": out})
 }

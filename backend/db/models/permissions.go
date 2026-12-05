@@ -19,12 +19,18 @@ const (
 	PermAIAgents  = "ai_agents" // Agents AI, bộ điều phối, prompt AI Engine
 	PermLogs      = "logs"      // Nhật ký hoạt động, chi phí
 	PermSettings  = "settings"  // Cấu hình hệ thống
+	// PermSalesAgents: create and edit Sales agents and the sales
+	// coordinator (r = see them, w = change them).
+	PermSalesAgents = "sales_agents"
+	// PermSalesMissions: sales missions (r = see them, w = assign, edit,
+	// pause, cancel).
+	PermSalesMissions = "sales_missions"
 )
 
 // MemberPermissionGroups lists every group in display order.
 var MemberPermissionGroups = []string{
 	PermChannels, PermMessages, PermCases, PermReports, PermJobs, PermCRM,
-	PermOrders, PermKnowledge, PermAIAgents, PermLogs, PermSettings,
+	PermOrders, PermKnowledge, PermAIAgents, PermSalesAgents, PermSalesMissions, PermLogs, PermSettings,
 }
 
 // ExpandLegacyMemberPermissions adds the groups split out of the original

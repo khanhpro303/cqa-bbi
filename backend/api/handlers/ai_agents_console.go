@@ -13,6 +13,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -170,10 +171,31 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 // ("agent_flow" or "tier_flow").
 func runAgentConsoleReply(ctx context.Context, cfg *config.Config, client *engine.LangflowClient, tenantID, tier string,
 	plan agents.Plan, sessionID, message string) (agents.RunResult, string, error) {
-	if cfg == nil || cfg.EncryptionKey == "" {
+	scope := engine.GroupPermissionContext{TenantID: tenantID, ZaloUserID: sessionID, AgentType: tier, DryRun: true}
+	return runConsoleTurn(ctx, cfg, client, consoleTurn{
+		tenantID: tenantID, tier: tier, plan: plan, sessionID: sessionID, message: message,
+		scope: scope, systemPrompt: plan.BasePrompt(""),
+	})
+}
+
+// consoleTurn is one test-console turn: scope must be a DryRun scope.
+type consoleTurn struct {
+	tenantID, tier     string
+	plan               agents.Plan
+	sessionID, message string
+	scope              engine.GroupPermissionContext
+	systemPrompt       string
+	history            []chatmemory.RecentTurn
+}
+
+// runConsoleTurn runs a test-console turn on the plan's runtime (see
+// runAgentConsoleReply).
+func runConsoleTurn(ctx context.Context, cfg *config.Config, client *engine.LangflowClient, t consoleTurn) (agents.RunResult, string, error) {
+	tenantID, tier, plan, sessionID, message := t.tenantID, t.tier, t.plan, t.sessionID, t.message
+	if cfg == nil || cfg.EncryptionKey == "" || !t.scope.DryRun {
 		return agents.RunResult{}, "", errAgentConsoleFlow
 	}
-	scope := engine.GroupPermissionContext{TenantID: tenantID, ZaloUserID: sessionID, AgentType: tier, DryRun: true}
+	scope := t.scope
 	plan.Sign(&scope)
 	permission, err := engine.SignPermissionToken(scope, cfg.EncryptionKey)
 	if err != nil {
@@ -183,10 +205,11 @@ func runAgentConsoleReply(ctx context.Context, cfg *config.Config, client *engin
 	if err != nil {
 		return agents.RunResult{}, "", err
 	}
-	input, prompt := engine.AddKnowledgeImageInstruction(tenantID, message, plan.BasePrompt(""))
+	input, prompt := engine.AddKnowledgeImageInstruction(tenantID, message, t.systemPrompt)
 	in := agents.RunInput{
 		Agent: plan.Selection.Agent, Tier: tier, SessionID: sessionID, SenderID: sessionID,
 		Input: input, SystemPrompt: prompt, PermissionToken: permission, AgentToken: agentToken,
+		History: t.history, CustomerCode: scope.CustomerCode,
 		Deadline: time.Now().Add(75 * time.Second),
 	}
 	if rt, ok := plan.NativeRuntime(); ok {

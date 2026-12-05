@@ -67,11 +67,27 @@ func salesMissionMCPTools() []erpMCPTool {
 				"additionalProperties": false,
 			},
 		},
+		{
+			Name: agents.ToolSalesMissionAsk,
+			Description: "Nhiệm vụ bán hàng: nhắn người phụ trách xin ý kiến khi khách đòi giá hoặc điều kiện bạn không được tự quyết. " +
+				"question là câu hỏi ngắn, đủ ý (khách muốn gì, đổi lại khách cam kết gì). price là giá mỗi đơn vị khách đòi nếu có (VNĐ). " +
+				"Sau khi hỏi, nói khách chờ một chút; khi người phụ trách trả lời, hệ thống tự nhắn tiếp cho khách. Mỗi lúc chỉ một câu hỏi chờ.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"mission_id": str("mission_id của nhiệm vụ trong prompt."),
+					"question":   str("Câu hỏi cho người phụ trách."),
+					"price":      price("Giá mỗi đơn vị khách đòi, nếu câu hỏi về giá (VNĐ)."),
+				},
+				"required":             []string{"mission_id", "question"},
+				"additionalProperties": false,
+			},
+		},
 	}
 }
 
 func isSalesMissionTool(name string) bool {
-	return name == agents.ToolSalesMissionOffer || name == agents.ToolSalesMissionClose
+	return name == agents.ToolSalesMissionOffer || name == agents.ToolSalesMissionClose || name == agents.ToolSalesMissionAsk
 }
 
 // salesMissionsForTurn returns the missions of the turn's customer that the
@@ -81,12 +97,18 @@ func salesMissionsForTurn(ctx context.Context, tenantID string, p *engine.GroupP
 }
 
 // salesMissionToolsForTurn are the mission tools tools/list adds for a turn.
+//
+// A test-console turn (DryRun) gets them only on its sandbox mission.
 func salesMissionToolsForTurn(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) []erpMCPTool {
-	if p == nil || p.DryRun {
+	if p == nil || (p.DryRun && p.SalesSandboxMissionID == "") {
 		return nil
 	}
 	var tools []erpMCPTool
+	askOff := agents.SalesSettings(ctx, tenantID).NoManagerQuestions
 	for _, tool := range salesMissionMCPTools() {
+		if tool.Name == agents.ToolSalesMissionAsk && askOff {
+			continue
+		}
 		if p.AgentKey != "" && p.ToolAllowed(tool.Name) {
 			tools = append(tools, tool)
 		}
@@ -104,6 +126,7 @@ type salesMissionArgs struct {
 	CustomerPrice float64 `json:"customer_price"`
 	Quantity      int     `json:"quantity"`
 	Note          string  `json:"note"`
+	Question      string  `json:"question"`
 }
 
 // salesMissionDeps are the outside calls closing a deal makes.
@@ -167,6 +190,15 @@ func runSalesMissionTool(ctx context.Context, tenantID string, p *engine.GroupPe
 	}
 
 	switch name {
+	case agents.ToolSalesMissionAsk:
+		chat := salesmissions.ChatAddress{ChannelID: p.ChannelID, UserID: p.ZaloUserID, GroupID: p.ZaloGroupID, PersonalZalo: p.PersonalZalo}
+		r, err := salesmissions.Ask(ctx, tenantID, args.MissionID, salesmissions.AskInput{Question: args.Question, Price: args.Price, Chat: chat, Turn: turn})
+		if err != nil {
+			log.Printf("[sales-missions] ask on %s failed: %v", args.MissionID, err)
+			return result(gin.H{"error": "mission_unavailable", "message": "Chưa hỏi được người phụ trách. Giữ giá đang chào."}, true)
+		}
+		return result(simulated(gin.H{"code": r.Code, "message": r.Message}), false)
+
 	case agents.ToolSalesMissionOffer:
 		d, m, err := salesmissions.Offer(ctx, tenantID, args.MissionID, args.Price, args.CustomerPrice, args.Note, turn)
 		if err != nil {
@@ -230,6 +262,19 @@ func salesMissionSendConfirmation(ctx context.Context, p *engine.GroupPermission
 		salesmissions.OrderNotPossible(ctx, m, reason)
 		return gin.H{"allowed": true, "status": salesmissions.StatusNeedsManager,
 			"message": "Đã chốt giá nhưng chưa gửi được bản xác nhận đơn (" + reason + "). Cảm ơn khách và cho biết nhân viên sẽ gửi đơn ngay."}
+	}
+	if m.Sandbox {
+		// Sales test console: show the confirmation, send and save nothing.
+		action, err := buildSalesMissionDraft(ctx, p, m, deps)
+		if err != nil {
+			return handOver(draftRefusal(err))
+		}
+		salesmissions.SandboxConfirmation(ctx, m, action.Summary)
+		return gin.H{
+			"status":  "success",
+			"message": "zalo_rich_message_sent_directly",
+			"note":    "Đã gửi bản xác nhận đơn đúng giá chốt. Chờ khách nhắn XÁC NHẬN để ghi đơn.",
+		}
 	}
 	if p.ChannelID == "" || p.ZaloUserID == "" {
 		return handOver("không xác định được cuộc chat")

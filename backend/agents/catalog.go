@@ -67,6 +67,7 @@ var toolCatalog = []ToolInfo{
 	// customer turn whose mã KH has a mission, whatever the agent audience.
 	{Name: ToolSalesMissionOffer, Group: ToolGroupSales, Tiers: bothTiers, Writes: true},
 	{Name: ToolSalesMissionClose, Group: ToolGroupSales, Tiers: bothTiers, Writes: true},
+	{Name: ToolSalesMissionAsk, Group: ToolGroupSales, Tiers: bothTiers, Writes: true},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -83,7 +84,11 @@ const (
 	// Sales missions (package salesmissions).
 	ToolSalesMissionOffer = "sales_mission_offer"
 	ToolSalesMissionClose = "sales_mission_close"
+	ToolSalesMissionAsk   = "sales_mission_ask_manager"
 )
+
+// SalesRequiredTools are ticked on every sales agent and on no other agent.
+var SalesRequiredTools = []string{ToolSalesMissionAsk, ToolSalesMissionClose, ToolSalesMissionOffer}
 
 // Catalog returns a copy of the tool catalog.
 func Catalog() []ToolInfo {
@@ -112,11 +117,15 @@ func ToolWrites(name string) bool {
 	return !ok || t.Writes
 }
 
-// AllToolNames is every tool, hidden ones included: what the single bot of
-// each tier could call before agents existed.
+// AllToolNames is every tool, hidden ones included, but the sales mission
+// tools (Sales agents only): what the single bot of each tier could call
+// before agents existed.
 func AllToolNames() []string {
 	names := make([]string, 0, len(toolCatalog))
 	for _, t := range toolCatalog {
+		if t.Group == ToolGroupSales {
+			continue
+		}
 		names = append(names, t.Name)
 	}
 	sort.Strings(names)

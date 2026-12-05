@@ -511,7 +511,7 @@ func (t mcpTurn) refuse(name string) string {
 	if !t.permissions.ToolAllowed(name) {
 		return `{"error":"tool_not_allowed","message":"Công cụ này không thuộc phạm vi của trợ lý đang trả lời."}`
 	}
-	if t.permissions.DryRun && agents.ToolWrites(name) {
+	if t.permissions.DryRun && agents.ToolWrites(name) && !(t.permissions.SalesSandboxMissionID != "" && isSalesMissionTool(name)) {
 		return `{"error":"dry_run","message":"Đang chạy thử: công cụ ghi dữ liệu không được gọi."}`
 	}
 	if t.permissions.PersonalZalo && personalZaloRefusedTool(name) {

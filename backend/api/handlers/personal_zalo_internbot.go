@@ -96,6 +96,21 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		return http.StatusServiceUnavailable
 	}
 	if staff {
+		// The person in charge of a sales mission answering the bot: the
+		// answer is taken and acknowledged here too (Internbot drafts
+		// nothing for staff).
+		if req.ThreadType == personalZaloThreadUser {
+			if reply := personalZaloSalesManagerReply(ctx, req, identity); reply.Handled {
+				go func(ctx context.Context) {
+					if reply.Ack != "" {
+						if _, err := sendSalesPersonalZaloText(ctx, channel, "user", req.ThreadID, reply.Ack, time.Now().Add(-time.Second)); err != nil {
+							log.Printf("[sales-missions] ack on personal Zalo %s not sent: %v", channel.ID, err)
+						}
+					}
+					reply.FollowUp(ctx)
+				}(context.WithoutCancel(ctx))
+			}
+		}
 		return http.StatusNoContent
 	}
 	// Internbot previews have no confirmation command or write path.

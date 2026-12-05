@@ -2,6 +2,7 @@ package salesmissions
 
 import (
 	"context"
+	"log"
 	"strings"
 	"time"
 
@@ -55,10 +56,15 @@ func TurnCodes(tenantID string, p *engine.GroupPermissionContext) []string {
 }
 
 // ForTurn returns the missions the turn's agent works on in this chat.
+//
+// A sales test-console turn works only on its sandbox mission.
 func ForTurn(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) []models.SalesMission {
 	codes := TurnCodes(tenantID, p)
 	if len(codes) == 0 {
 		return nil
+	}
+	if p.SalesSandboxMissionID != "" {
+		return sandboxForTurn(ctx, tenantID, codes, p)
 	}
 	return ForChat(ctx, tenantID, codes, p.AgentKey)
 }
@@ -67,7 +73,7 @@ func ForTurn(ctx context.Context, tenantID string, p *engine.GroupPermissionCont
 // answering agent's system prompt, or "" when the chat has none. The caller
 // checks that the agent has the mission tools (agents.Plan.UsesRule).
 func PromptBlock(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) string {
-	if p == nil || p.DryRun {
+	if p == nil || (p.DryRun && p.SalesSandboxMissionID == "") {
 		return ""
 	}
 	missions := ForTurn(ctx, tenantID, p)
@@ -80,7 +86,7 @@ func PromptBlock(ctx context.Context, tenantID string, p *engine.GroupPermission
 	}
 	briefs := make([]string, 0, len(missions))
 	for _, m := range missions {
-		briefs = append(briefs, Brief(m, loc))
+		briefs = append(briefs, Brief(m, loc, WaitingQuestions(ctx, m)...))
 	}
 	return engine.BuildTaskPrompt(tenantID, engine.PromptSalesMissionGuide, map[string]string{"missions": strings.Join(briefs, "\n\n")})
 }
@@ -119,7 +125,70 @@ func Negotiating(ctx context.Context, tenantID string, codes []string) bool {
 	}
 	var n int64
 	err := db.DB.WithContext(ctx).Model(&models.SalesMission{}).
-		Where("tenant_id = ? AND customer_code IN ? AND status IN ?", tenantID, upper, []string{StatusActive, StatusAwaitingConfirm}).
+		Where("tenant_id = ? AND customer_code IN ? AND status IN ? AND sandbox = ?", tenantID, upper, []string{StatusActive, StatusAwaitingConfirm}, false).
 		Where("deadline IS NULL OR deadline > ?", now()).Count(&n).Error
 	return err == nil && n > 0
 }
+
+// WaitingQuestions returns the mission's question still waiting for the
+// person in charge, if any.
+func WaitingQuestions(ctx context.Context, m models.SalesMission) []models.SalesMissionQuestion {
+	if db.DB == nil {
+		return nil
+	}
+	var out []models.SalesMissionQuestion
+	conn(ctx).Where("tenant_id = ? AND mission_id = ? AND status = ? AND expires_at > ?", m.TenantID, m.ID, QuestionPending, now()).
+		Order("asked_at DESC").Limit(1).Find(&out)
+	return out
+}
+
+// CustomerCodes normalizes mã KH values (labels after " - " dropped,
+// upper case, no duplicates).
+func CustomerCodes(codes []string) []string {
+	out := make([]string, 0, len(codes))
+	seen := map[string]bool{}
+	for _, c := range codes {
+		c = strings.TrimSpace(c)
+		if i := strings.Index(c, " - "); i >= 0 {
+			c = strings.TrimSpace(c[:i])
+		}
+		c = strings.ToUpper(c)
+		if c != "" && !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// PlanForCustomer hands a verified customer's turn to the sales coordinator
+// when the customer has an open mission: the mission's sales agent answers,
+// on whatever channel the customer writes. ok is false when the customer has
+// none, or agents, the coordinator or the agent are off; the channel's own
+// coordinator answers then.
+func PlanForCustomer(ctx context.Context, tenantID string, codes []string) (agents.Plan, bool) {
+	codes = CustomerCodes(codes)
+	if db.DB == nil || tenantID == "" || len(codes) == 0 {
+		return agents.Plan{}, false
+	}
+	var missions []models.SalesMission
+	if err := conn(ctx).Select("id", "agent_key", "deadline", "status").
+		Where("tenant_id = ? AND customer_code IN ? AND status IN ? AND sandbox = ?", tenantID, codes, []string{StatusActive, StatusAwaitingConfirm, StatusNeedsManager}, false).
+		Where("deadline IS NULL OR deadline > ?", now()).Order("created_at").Limit(10).Find(&missions).Error; err != nil || len(missions) == 0 {
+		return agents.Plan{}, false
+	}
+	for _, m := range missions {
+		plan, ok, err := salesPlan(ctx, tenantID, m.AgentKey)
+		if err != nil {
+			log.Printf("[sales-missions] sales coordinator for mission %s: %v", m.ID, err)
+			return agents.Plan{}, false
+		}
+		if ok {
+			return plan, true
+		}
+	}
+	return agents.Plan{}, false
+}
+
+// salesPlan is replaced in tests.
+var salesPlan = agents.SalesPlan

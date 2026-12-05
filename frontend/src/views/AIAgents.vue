@@ -14,7 +14,7 @@
     </v-alert>
 
     <AgentSwitchCard
-      v-if="loaded"
+      v-if="loaded && canViewAgentsCore"
       v-model:settings="settings"
       :tenant-id="tenantId"
       :can-switch="canSwitch"
@@ -25,20 +25,23 @@
     />
 
     <v-tabs v-model="tab" color="primary" class="mb-4" show-arrows>
-      <v-tab value="agents" data-testid="tab-agents">
+      <v-tab v-if="canViewAgents" value="agents" data-testid="tab-agents">
         <v-icon start size="small">mdi-robot-outline</v-icon>{{ $t('ag_tab_agents') }}
         <v-chip size="x-small" class="ml-2" variant="tonal">{{ agents.length }}</v-chip>
       </v-tab>
-      <v-tab value="teams" data-testid="tab-teams">
+      <v-tab v-if="canViewAgents" value="teams" data-testid="tab-teams">
         <v-icon start size="small">mdi-account-group-outline</v-icon>{{ $t('ag_tab_teams') }}
         <v-chip size="x-small" class="ml-2" variant="tonal">{{ teams.length }}</v-chip>
       </v-tab>
-      <v-tab value="channels" data-testid="tab-channels">
+      <v-tab v-if="canViewAgentsCore" value="channels" data-testid="tab-channels">
         <v-icon start size="small">mdi-connection</v-icon>{{ $t('ag_tab_channels') }}
         <v-chip size="x-small" class="ml-2" variant="tonal">{{ channelRows.length }}</v-chip>
       </v-tab>
-      <v-tab value="missions" data-testid="tab-missions">
+      <v-tab v-if="canViewMissions" value="missions" data-testid="tab-missions">
         <v-icon start size="small">mdi-flag-checkered</v-icon>{{ $t('ag_tab_missions') }}
+      </v-tab>
+      <v-tab v-if="canTestSales" value="sales-test" data-testid="tab-sales-test">
+        <v-icon start size="small">mdi-chat-processing-outline</v-icon>{{ $t('ag_tab_sales_test') }}
       </v-tab>
       <v-tab v-if="authStore.canView('settings')" value="models" data-testid="tab-models">
         <v-icon start size="small">mdi-tune-variant</v-icon>{{ $t('ag_tab_models') }}
@@ -60,18 +63,21 @@
 
     <!-- Sales missions: lots the bot negotiates for a manager -->
     <SalesMissionsPanel
-      v-if="tab === 'missions'"
+      v-if="tab === 'missions' && canViewMissions"
       :key="tenantId"
       :tenant-id="tenantId"
-      :can-edit="canEdit"
+      :can-edit="canEditMissions"
       @notify="showSnack"
     />
 
+    <!-- Sales test console: role-play a customer with a sandbox mission -->
+    <SalesConsolePanel v-if="tab === 'sales-test' && canTestSales" :key="`console-${tenantId}`" :tenant-id="tenantId" />
+
     <!-- Agents -->
-    <v-card v-if="tab === 'agents'" class="pa-4 pa-sm-5" data-testid="panel-agents">
+    <v-card v-if="tab === 'agents' && canViewAgents" class="pa-4 pa-sm-5" data-testid="panel-agents">
       <div class="d-flex align-center flex-wrap ga-3 mb-4">
         <div class="text-body-2 text-medium-emphasis flex-grow-1" style="min-width: 240px">{{ $t('ag_agents_intro') }}</div>
-        <v-btn v-if="canEdit" color="primary" variant="flat" prepend-icon="mdi-plus" data-testid="agent-create" @click="openAgent('')">{{ $t('ag_create_agent') }}</v-btn>
+        <v-btn v-if="createKinds.length" color="primary" variant="flat" prepend-icon="mdi-plus" data-testid="agent-create" @click="openAgent('')">{{ $t('ag_create_agent') }}</v-btn>
       </div>
       <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
         <v-table density="comfortable" hover style="min-width: 760px;">
@@ -88,7 +94,10 @@
           <tbody>
             <tr v-for="a in agents" :key="a.id" class="cursor-pointer" :data-testid="`agent-row-${a.key}`" @click="openAgent(a.id)">
               <td class="py-3">
-                <div class="text-body-2 font-weight-semibold">{{ a.name }}</div>
+                <div class="text-body-2 font-weight-semibold">
+                  {{ a.name }}
+                  <v-chip v-if="a.kind === 'sales'" size="x-small" color="deep-orange" variant="tonal" class="ml-1" :data-testid="`agent-sales-${a.key}`">{{ $t('ag_badge_sales') }}</v-chip>
+                </div>
                 <div class="mt-1"><code class="agent-key-code">{{ a.key }}</code></div>
                 <div v-if="a.description" class="text-caption text-medium-emphasis desc-cell mt-1">{{ a.description }}</div>
               </td>
@@ -132,7 +141,7 @@
     </v-card>
 
     <!-- Teams -->
-    <div v-if="tab === 'teams'" data-testid="panel-teams">
+    <div v-if="tab === 'teams' && canViewAgents" data-testid="panel-teams">
       <div class="d-flex align-center flex-wrap ga-2 mb-3">
         <div class="text-body-2 text-medium-emphasis flex-grow-1" style="min-width: 240px">{{ $t('ag_teams_intro') }}</div>
         <v-btn v-if="canEdit" color="primary" prepend-icon="mdi-plus" :disabled="agents.length === 0" data-testid="team-create" @click="openTeam(null)">{{ $t('ag_create_team') }}</v-btn>
@@ -144,11 +153,14 @@
             <div class="d-flex align-center flex-wrap ga-1 mb-1">
               <div class="text-subtitle-1 font-weight-bold mr-1">{{ team.name }}</div>
               <v-chip v-if="team.is_default" size="x-small" color="primary" variant="tonal">{{ $t('ag_team_default_badge') }}</v-chip>
+              <v-chip v-if="team.kind === 'sales'" size="x-small" color="deep-orange" variant="tonal" :data-testid="`team-sales-${team.id}`">{{ $t('ag_team_sales_badge') }}</v-chip>
               <v-chip v-if="!team.is_active" size="x-small" color="grey" variant="tonal">{{ $t('ag_inactive') }}</v-chip>
               <v-spacer />
               <div class="d-flex align-center ga-2">
-                <v-btn v-if="canEdit && team.members.length" size="small" variant="tonal" color="primary" prepend-icon="mdi-play-circle-outline" :data-testid="`team-test-${team.id}`" @click="openTest(team)">{{ $t('ag_test_open') }}</v-btn>
-                <v-btn size="small" variant="outlined" :prepend-icon="canEdit ? 'mdi-pencil' : 'mdi-eye-outline'" @click="openTeam(team)">{{ canEdit ? $t('edit') : $t('ag_view') }}</v-btn>
+                <v-btn v-if="team.kind === 'sales' && canTestSales && team.members.length" size="small" variant="tonal" color="primary" prepend-icon="mdi-play-circle-outline"
+                  :data-testid="`team-sales-test-${team.id}`" @click="tab = 'sales-test'">{{ $t('ag_test_open') }}</v-btn>
+                <v-btn v-if="team.kind !== 'sales' && canEdit && team.members.length" size="small" variant="tonal" color="primary" prepend-icon="mdi-play-circle-outline" :data-testid="`team-test-${team.id}`" @click="openTest(team)">{{ $t('ag_test_open') }}</v-btn>
+                <v-btn size="small" variant="outlined" :prepend-icon="canEditTeam(team) ? 'mdi-pencil' : 'mdi-eye-outline'" @click="openTeam(team)">{{ canEditTeam(team) ? $t('edit') : $t('ag_view') }}</v-btn>
               </div>
             </div>
             <div class="text-caption text-medium-emphasis persona-preview mb-3">
@@ -168,7 +180,7 @@
               <span v-if="team.members.length === 0" class="text-caption text-warning">{{ $t('ag_team_no_members') }}</span>
             </div>
 
-            <v-table density="compact" class="mb-2 who-table flex-shrink-0">
+            <v-table v-if="team.kind !== 'sales'" density="compact" class="mb-2 who-table flex-shrink-0">
               <tbody>
                 <tr v-for="aud in (['customer', 'staff'] as const)" :key="aud">
                   <td class="text-medium-emphasis">{{ $t(`ag_sender_${aud}`) }}</td>
@@ -191,7 +203,11 @@
               {{ $t('ag_team_silent_on_channels', { audiences: team.silent.map(a => $t(`ag_audience_${a}`).toLowerCase()).join(', '), n: team.channels.length }) }}
             </v-alert>
 
-            <div v-if="team.channels.length" class="d-flex flex-wrap ga-1 mt-1">
+            <div v-if="team.kind === 'sales'" class="text-caption text-medium-emphasis mt-1">
+              <v-icon size="x-small" class="mr-1">mdi-handshake-outline</v-icon>
+              {{ $t('ag_team_sales_note') }}
+            </div>
+            <div v-else-if="team.channels.length" class="d-flex flex-wrap ga-1 mt-1">
               <v-chip v-for="ch in team.channels" :key="ch.id" size="small" variant="outlined">
                 <ChannelAvatar :channel-type="ch.channel_type" :channel-id="ch.id" :avatar-url="channelAvatarUrl(ch)" size="18" variant="bare" class="mr-1" aria-hidden="true" />
                 {{ ch.name }}
@@ -201,7 +217,7 @@
               <v-icon size="x-small" class="mr-1">mdi-connection</v-icon>
               {{ $t('ag_team_no_channels') }}
             </div>
-            <div v-if="canEdit && !team.is_default && team.is_active" class="mt-2">
+            <div v-if="canEdit && team.kind !== 'sales' && !team.is_default && team.is_active" class="mt-2">
               <v-btn
                 size="small"
                 variant="text"
@@ -219,7 +235,7 @@
     </div>
 
     <!-- Channels -->
-    <v-card v-if="tab === 'channels'" class="pa-4" data-testid="panel-channels">
+    <v-card v-if="tab === 'channels' && canViewAgentsCore" class="pa-4" data-testid="panel-channels">
       <div class="text-body-2 text-medium-emphasis mb-3">{{ $t('ag_channels_intro') }}</div>
       <v-alert v-if="!settings.enabled && channelRows.length" type="info" variant="tonal" density="compact" class="mb-3">{{ $t('ag_channels_off_note') }}</v-alert>
       <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
@@ -281,7 +297,8 @@
       :agent-id="editingAgentId"
       :catalog="catalog"
       :runtimes="runtimes"
-      :readonly="!canEdit"
+      :readonly="!canEditAgent(editingAgentId)"
+      :kinds="createKinds"
       :team-names="editingAgentId ? teamsOfAgent(editingAgentId) : []"
       :user-names="userNames"
       :knowledge-tags="knowledgeTags"
@@ -295,7 +312,7 @@
       :tenant-id="tenantId"
       :team="editingTeam"
       :agents="agents"
-      :readonly="!canEdit"
+      :readonly="editingTeam ? !canEditTeam(editingTeam) : !canEdit"
       @saved="reloadData"
       @deleted="reloadData"
       @notify="showSnack"
@@ -320,10 +337,11 @@ import AgentEditorDialog from '../components/ai-agents/AgentEditorDialog.vue'
 import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
 import TeamTestDialog from '../components/ai-agents/TeamTestDialog.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
-import type { Agent, AgentSettings, KnowledgeTag, Team, TeamChannel, ToolInfo } from '../components/ai-agents/types'
+import type { Agent, AgentKind, AgentSettings, KnowledgeTag, Team, TeamChannel, ToolInfo } from '../components/ai-agents/types'
 import { pickAgent } from '../components/ai-agents/agentRules'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import SalesMissionsPanel from '../components/ai-agents/SalesMissionsPanel.vue'
+import SalesConsolePanel from '../components/ai-agents/SalesConsolePanel.vue'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 
 const route = useRoute()
@@ -334,8 +352,26 @@ const tenantId = computed(() => route.params.tenantId as string)
 
 const canEdit = computed(() => authStore.canEdit('ai_agents'))
 const canSwitch = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role || ''))
+// Sales agents and sales missions have their own permissions: a sales lead
+// may run them without seeing the other agents.
+const canViewAgentsCore = computed(() => authStore.canView('ai_agents'))
+const canEditSales = computed(() => authStore.canEdit('sales_agents'))
+const canViewAgents = computed(() => canViewAgentsCore.value || authStore.canView('sales_agents'))
+const canViewMissions = computed(() => authStore.canView('sales_missions'))
+const canEditMissions = computed(() => authStore.canEdit('sales_missions'))
+const canTestSales = computed(() => canEditSales.value || canEditMissions.value)
+const createKinds = computed<AgentKind[]>(() => [...(canEdit.value ? [''] as AgentKind[] : []), ...(canEditSales.value ? ['sales'] as AgentKind[] : [])])
+function canEditAgent(id: string): boolean {
+  if (!id) return createKinds.value.length > 0
+  const a = agents.value.find(x => x.id === id)
+  return a?.kind === 'sales' ? canEditSales.value : canEdit.value
+}
+function canEditTeam(team: Team): boolean {
+  return team.kind === 'sales' ? canEditSales.value : canEdit.value
+}
 
-const tab = ref<'agents' | 'teams' | 'channels' | 'models' | 'missions'>('agents')
+type Tab = 'agents' | 'teams' | 'channels' | 'models' | 'missions' | 'sales-test'
+const tab = ref<Tab>('agents')
 const loading = ref(false)
 const loaded = ref(false)
 const loadError = ref('')
@@ -447,7 +483,7 @@ function teamLabel(team: Team): string {
 }
 
 const teamItems = computed(() => {
-  const explicitTeams = teams.value.filter(team => !team.is_default)
+  const explicitTeams = teams.value.filter(team => !team.is_default && team.kind !== 'sales')
     .map(team => ({ title: teamLabel(team), value: team.id }))
   const followDefault = { title: t('ag_channel_follow_default', { name: defaultTeam.value ? teamLabel(defaultTeam.value) : '—' }), value: '' }
   const items = [followDefault, ...explicitTeams]
@@ -547,6 +583,7 @@ async function loadKnowledgeTags() {
 }
 
 async function reloadData() {
+  if (!canViewAgents.value) return
   try {
     await Promise.all([loadSettings(), loadAgents(), loadTeams()])
   } catch {
@@ -558,15 +595,16 @@ async function loadAll() {
   loading.value = true
   loadError.value = ''
   try {
-    await Promise.all([loadSettings(), loadCatalog(), loadAgents(), loadTeams()])
+    await Promise.all(canViewAgents.value ? [loadSettings(), loadCatalog(), loadAgents(), loadTeams()] : [loadSettings()])
     loaded.value = true
   } catch {
     loadError.value = t('ag_load_failed')
   } finally {
     loading.value = false
   }
+  if (!canViewAgents.value) return
   loadUsers()
-  loadKnowledgeTags()
+  if (canViewAgentsCore.value) loadKnowledgeTags()
 }
 
 // Keep the selected tab in the URL so a link opens the same tab.
@@ -575,8 +613,15 @@ watch(tab, v => {
 })
 
 onMounted(() => {
-  const q = route.query?.tab
-  if (q === 'teams' || q === 'channels' || q === 'agents' || q === 'models' || q === 'missions') tab.value = q
+  const visible: Tab[] = [
+    ...(canViewAgents.value ? ['agents', 'teams'] as Tab[] : []),
+    ...(canViewAgentsCore.value ? ['channels'] as Tab[] : []),
+    ...(canViewMissions.value ? ['missions'] as Tab[] : []),
+    ...(canTestSales.value ? ['sales-test'] as Tab[] : []),
+    ...(authStore.canView('settings') ? ['models'] as Tab[] : []),
+  ]
+  const q = route.query?.tab as Tab | undefined
+  tab.value = q && visible.includes(q) ? q : visible[0] || 'agents'
   loadAll()
 })
 

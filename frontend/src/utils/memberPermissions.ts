@@ -17,6 +17,8 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'orders', label: 'Đơn hàng', hint: 'Theo dõi đơn, bằng chứng xác nhận' },
   { key: 'knowledge', label: 'Knowledge', hint: 'Tài liệu bot, tư vấn sản phẩm' },
   { key: 'ai_agents', label: 'Agents AI', hint: 'Agents, bộ điều phối, prompt AI Engine' },
+  { key: 'sales_agents', label: 'Sales agent', hint: 'Tạo, sửa Sales agent và Bộ điều phối bán hàng, thử tư vấn' },
+  { key: 'sales_missions', label: 'Nhiệm vụ bán hàng', hint: 'Giao nhiệm vụ bán hàng cho bot (sửa = giao, dừng, thử tư vấn)' },
   { key: 'logs', label: 'Nhật ký', hint: 'Nhật ký hoạt động, chi phí AI, thông báo' },
   { key: 'settings', label: 'Cấu hình hệ thống', hint: 'AI Engine, Model tác vụ, ERP, nhãn, Cài đặt, xem Người dùng' },
 ]

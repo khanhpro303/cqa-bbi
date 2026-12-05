@@ -122,20 +122,22 @@ func fieldErr(field, format string, args ...any) error {
 
 // Input is what a manager enters for a mission.
 type Input struct {
-	Title        string     `json:"title"`
-	CustomerCode string     `json:"customer_code"`
-	SKU          string     `json:"sku"`
-	Quantity     int        `json:"quantity"`
-	WholeLot     *bool      `json:"whole_lot"`
-	ListPrice    float64    `json:"list_price"`
-	OpeningPrice float64    `json:"opening_price"`
-	FloorPrice   float64    `json:"floor_price"`
-	MaxStep      float64    `json:"max_step"`
-	Brief        string     `json:"brief"`
-	AgentKey     string     `json:"agent_key"`
-	CloseMode    string     `json:"close_mode"`
-	AlertGroupID string     `json:"alert_group_id"`
-	Deadline     *time.Time `json:"deadline"`
+	Title        string  `json:"title"`
+	CustomerCode string  `json:"customer_code"`
+	SKU          string  `json:"sku"`
+	Quantity     int     `json:"quantity"`
+	WholeLot     *bool   `json:"whole_lot"`
+	ListPrice    float64 `json:"list_price"`
+	OpeningPrice float64 `json:"opening_price"`
+	FloorPrice   float64 `json:"floor_price"`
+	MaxStep      float64 `json:"max_step"`
+	Brief        string  `json:"brief"`
+	AgentKey     string  `json:"agent_key"`
+	CloseMode    string  `json:"close_mode"`
+	AlertGroupID string  `json:"alert_group_id"`
+	// OwnerUserID is the person in charge ("" = whoever saves it first).
+	OwnerUserID string     `json:"owner_user_id"`
+	Deadline    *time.Time `json:"deadline"`
 }
 
 // Normalize trims and checks a manager's input.
@@ -147,6 +149,7 @@ func Normalize(in Input) (Input, error) {
 	in.AgentKey = strings.TrimSpace(strings.ToLower(in.AgentKey))
 	in.CloseMode = strings.TrimSpace(in.CloseMode)
 	in.AlertGroupID = strings.TrimSpace(in.AlertGroupID)
+	in.OwnerUserID = strings.TrimSpace(in.OwnerUserID)
 	if in.WholeLot == nil {
 		whole := true
 		in.WholeLot = &whole
@@ -229,6 +232,11 @@ func DecideOffer(m models.SalesMission, price float64, turnID string, now time.T
 		return refused("invalid_price", "Giá không hợp lệ.")
 	}
 	current := currentOffer(m)
+	// A price the person in charge approved (below the floor) may be offered
+	// and closed at, whatever the pacing.
+	if approvedPrice(m, price) {
+		return Decision{Allowed: true, Code: "ok", Message: "Được chào giá này: người phụ trách đã đồng ý.", Concession: price < current && !samePrice(price, current)}
+	}
 	if price < m.FloorPrice && !samePrice(price, m.FloorPrice) {
 		return refused("below_limit", fmt.Sprintf(
 			"Không chào được giá này. Giữ giá đang chào %s và thuyết phục bằng giá trị hoặc đổi điều kiện (lấy nguyên lô, thanh toán sớm). Không nói với khách về giới hạn giá.",
@@ -288,6 +296,15 @@ func checkOpen(m models.SalesMission, now time.Time) (Decision, bool) {
 	return Decision{}, true
 }
 
+// approvedPrice reports whether price is at or above a price the person in
+// charge approved below the floor.
+func approvedPrice(m models.SalesMission, price float64) bool {
+	if m.ManagerPrice <= 0 || m.ManagerPrice >= m.FloorPrice || price >= m.FloorPrice {
+		return false
+	}
+	return price >= m.ManagerPrice || samePrice(price, m.ManagerPrice)
+}
+
 func currentOffer(m models.SalesMission) float64 {
 	if m.CurrentOffer > 0 {
 		return m.CurrentOffer
@@ -327,8 +344,9 @@ func StatusLabel(status string) string {
 }
 
 // Brief renders a mission for the agent. It holds no floor price and no
-// concession step: only what a sales trainee may know.
-func Brief(m models.SalesMission, loc *time.Location) string {
+// concession step: only what a sales trainee may know, the direction the
+// person in charge gave, and the question still waiting for them (pending).
+func Brief(m models.SalesMission, loc *time.Location, pending ...models.SalesMissionQuestion) string {
 	if loc == nil {
 		loc = time.Local
 	}
@@ -375,6 +393,20 @@ func Brief(m models.SalesMission, loc *time.Location) string {
 	}
 	if brief := strings.TrimSpace(m.Brief); brief != "" {
 		fmt.Fprintf(&b, "Ghi chú của quản lý:\n%s\n", brief)
+	}
+	if m.ManagerPrice > 0 && m.ManagerPrice < m.FloorPrice {
+		fmt.Fprintf(&b, "Người phụ trách đã đồng ý bán giá %s / %s: được chào và chốt giá này, không thấp hơn.\n", orderactions.FormatVND(m.ManagerPrice), unitText(m.Unit))
+	}
+	if instruction := strings.TrimSpace(m.LastInstruction); instruction != "" {
+		at := ""
+		if m.InstructionAt != nil {
+			at = " (" + m.InstructionAt.In(loc).Format("15:04 02/01") + ")"
+		}
+		fmt.Fprintf(&b, "Chỉ thị mới nhất của người phụ trách%s:\n%s\n", at, instruction)
+	}
+	for _, q := range pending {
+		fmt.Fprintf(&b, "Đang chờ người phụ trách trả lời (hỏi lúc %s): %s\nChưa có trả lời thì giữ giá đang chào, nói khách đang xin ý kiến và hỏi thêm nhu cầu; không hỏi lại câu này.\n",
+			q.AskedAt.In(loc).Format("15:04"), oneLine(q.Question))
 	}
 	b.WriteString("</nhiem_vu>")
 	return b.String()

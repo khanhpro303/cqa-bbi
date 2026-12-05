@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -69,33 +70,43 @@ func AlertText(m models.SalesMission, result, note string, at time.Time) string 
 	return engine.FillMessageTemplate(engine.TaskPromptInstructions(m.TenantID, engine.PromptSalesMissionAlert), vars, show)
 }
 
-// notify tells the mission's staff group about an outcome. It never fails the
-// caller: the page shows the outcome either way.
+// notify tells the mission's alert group and, as the sales coordinator's
+// report setting says, the person in charge about a key event. It never
+// fails the caller: the page shows the outcome either way.
 func notify(ctx context.Context, m models.SalesMission, result, note string) {
-	groupID := strings.TrimSpace(m.AlertGroupID)
-	if groupID == "" {
-		log.Printf("[sales-missions] mission %s: %s (no alert group)", m.ID, result)
+	report(ctx, m, result, note, false)
+}
+
+// notifyOffer reports a price the bot offered, to the person in charge only
+// and only when the sales coordinator reports every offer.
+func notifyOffer(ctx context.Context, m models.SalesMission, note string) {
+	report(ctx, m, "Bot chào giá "+orderactions.FormatVND(m.CurrentOffer), note, true)
+}
+
+func report(ctx context.Context, m models.SalesMission, result, note string, offer bool) {
+	text := AlertText(m, result, note, now().In(tenantLocation(m.TenantID)))
+	settings := agentsSalesSettings(ctx, m.TenantID)
+	if m.Sandbox {
+		// Test console: show what the person in charge would get, send nothing.
+		if settings.Report == agents.SalesReportAll || (!offer && settings.Report == agents.SalesReportKey) {
+			if err := addEvent(conn(ctx), &m, models.SalesMissionEvent{Kind: EventReportPreview, Actor: ActorSystem, Text: text}); err != nil {
+				log.Printf("[sales-missions] sandbox %s report preview: %v", m.ID, err)
+			}
+		}
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertTimeout)
-	defer cancel()
-	var group models.CRMGroup
-	if err := conn(ctx).Where("id = ? AND tenant_id = ?", groupID, m.TenantID).First(&group).Error; err != nil || strings.TrimSpace(group.ZaloGroupID) == "" {
-		log.Printf("[sales-missions] mission %s alert group %s unusable: %v", m.ID, groupID, err)
+	if settings.Report == agents.SalesReportAll || (!offer && settings.Report == agents.SalesReportKey) {
+		if _, err := sendToOwner(ctx, m.TenantID, ownerOf(m), settings, text); err != nil {
+			log.Printf("[sales-missions] mission %s: report to person in charge not sent: %v", m.ID, err)
+		}
+	}
+	if offer {
 		return
 	}
-	var oa models.Channel
-	if err := conn(ctx).Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ?", group.ChannelID, m.TenantID, "zalo_oa", true).
-		First(&oa).Error; err != nil {
-		log.Printf("[sales-missions] mission %s alert group %s has no active Zalo OA: %v", m.ID, groupID, err)
-		return
-	}
-	loc, err := time.LoadLocation(engine.TenantTimezone(m.TenantID))
-	if err != nil || loc == nil {
-		loc = time.Local
-	}
-	text := AlertText(m, result, note, now().In(loc))
-	if err := sendGroupMessage(ctx, oa, group.ZaloGroupID, text); err != nil {
-		log.Printf("[sales-missions] mission %s alert to group %s failed: %v", m.ID, groupID, err)
+	if err := sendToGroup(ctx, m, text); err != nil {
+		log.Printf("[sales-missions] mission %s: %s (alert group: %v)", m.ID, result, err)
 	}
 }
+
+// agentsSalesSettings is replaced in tests.
+var agentsSalesSettings = agents.SalesSettings

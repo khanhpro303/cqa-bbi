@@ -10,6 +10,9 @@
           <v-chip v-if="draft.options.legacy_source" size="x-small" variant="tonal" color="info">
             {{ $t('ag_legacy_badge') }}
           </v-chip>
+          <v-chip v-if="isSales" size="x-small" variant="tonal" color="deep-orange" data-testid="agent-sales-badge">
+            {{ $t('ag_badge_sales') }}
+          </v-chip>
         </div>
         <v-btn icon="mdi-close" variant="text" size="small" density="comfortable" class="ml-2 flex-shrink-0" :aria-label="$t('cancel')" @click="requestClose" />
       </v-card-title>
@@ -27,6 +30,17 @@
         <div v-else-if="tab === 'config'">
           <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">{{ loadError }}</v-alert>
           <v-alert v-if="readonly" type="info" variant="tonal" density="compact" class="mb-4">{{ $t('ag_readonly_hint') }}</v-alert>
+
+          <div v-if="isNew && kindItems.length > 1" class="mb-4" data-testid="agent-kind">
+            <div class="field-label mb-2">{{ $t('ag_kind_label') }}</div>
+            <v-radio-group v-model="draft.kind" inline hide-details density="compact" :disabled="readonly">
+              <v-radio v-for="k in kindItems" :key="k" :value="k" :label="$t(k === 'sales' ? 'ag_kind_sales' : 'ag_kind_normal')" :data-testid="`agent-kind-${k || 'normal'}`" />
+            </v-radio-group>
+            <div class="field-hint mt-1">{{ $t(isSales ? 'ag_kind_sales_hint' : 'ag_kind_normal_hint') }}</div>
+          </div>
+          <v-alert v-else-if="isSales" type="info" variant="tonal" density="compact" class="mb-4" icon="mdi-handshake-outline">
+            {{ $t('ag_kind_sales_hint') }}
+          </v-alert>
 
           <v-row class="field-row">
             <v-col cols="12" md="6">
@@ -84,7 +98,7 @@
                 variant="text"
                 density="comfortable"
                 class="segmented-toggle"
-                :disabled="readonly"
+                :disabled="readonly || isSales"
                 data-testid="agent-audience"
               >
                 <v-btn
@@ -100,7 +114,7 @@
                   {{ $t(`ag_audience_${a}`) }}
                 </v-btn>
               </v-btn-toggle>
-              <div class="field-hint mt-2">{{ $t(`ag_audience_${draft.audience}_hint`) }}</div>
+              <div class="field-hint mt-2">{{ isSales ? $t('ag_sales_audience_locked') : $t(`ag_audience_${draft.audience}_hint`) }}</div>
               <div v-if="errors.audience" class="text-caption text-error mt-1">{{ errors.audience }}</div>
             </div>
 
@@ -127,7 +141,17 @@
                 <v-icon size="18" class="mr-2 text-medium-emphasis">mdi-text-box-outline</v-icon>
                 {{ $t('ag_field_prompt') }}
               </div>
-              <span class="prompt-counter tabular">{{ promptLength.toLocaleString('vi-VN') }} / {{ MAX_PROMPT_CHARS.toLocaleString('vi-VN') }}</span>
+              <div class="d-flex align-center ga-2">
+                <v-menu v-if="isSales && !readonly && promptTemplates.length">
+                  <template #activator="{ props: menu }">
+                    <v-btn v-bind="menu" size="small" variant="tonal" prepend-icon="mdi-text-box-outline" data-testid="agent-prompt-template">{{ $t('ag_use_template') }}</v-btn>
+                  </template>
+                  <v-list density="compact">
+                    <v-list-item v-for="tpl in promptTemplates" :key="tpl.key" :title="tpl.title" @click="draft.system_prompt = tpl.text" />
+                  </v-list>
+                </v-menu>
+                <span class="prompt-counter tabular">{{ promptLength.toLocaleString('vi-VN') }} / {{ MAX_PROMPT_CHARS.toLocaleString('vi-VN') }}</span>
+              </div>
             </div>
             <v-textarea
               v-model="draft.system_prompt"
@@ -184,7 +208,7 @@
                     <v-checkbox
                       v-model="draft.tools"
                       :value="t.info.name"
-                      :disabled="readonly || (!t.usable && !draft.tools.includes(t.info.name))"
+                      :disabled="readonly || (!t.usable && !draft.tools.includes(t.info.name)) || (isSales && SALES_REQUIRED_TOOLS.includes(t.info.name))"
                       density="compact"
                       hide-details
                       color="primary"
@@ -197,6 +221,7 @@
                           <code class="tool-code">{{ t.info.name }}</code>
                           <v-chip v-if="t.info.writes" size="x-small" color="warning" variant="tonal">{{ $t('ag_tool_writes') }}</v-chip>
                           <v-chip v-if="!t.usable" size="x-small" color="error" variant="tonal">{{ $t('ag_tool_not_for_audience') }}</v-chip>
+                          <v-chip v-if="isSales && SALES_REQUIRED_TOOLS.includes(t.info.name)" size="x-small" color="deep-orange" variant="tonal">{{ $t('ag_sales_tools_required') }}</v-chip>
                         </span>
                       </template>
                     </v-checkbox>
@@ -441,8 +466,8 @@ import api from '../../api'
 import AIProviderIcon from '../AIProviderIcon.vue'
 import AIModelIcon from '../AIModelIcon.vue'
 import ToolHelp from './ToolHelp.vue'
-import type { Agent, AgentRevision, KnowledgeTag, ToolInfo } from './types'
-import { emptyAgent, errorCodeOf, fieldErrorOf } from './types'
+import type { Agent, AgentKind, AgentRevision, KnowledgeTag, ToolInfo } from './types'
+import { SALES_REQUIRED_TOOLS, SALES_TOOL_GROUP, emptyAgent, errorCodeOf, fieldErrorOf } from './types'
 import {
   AGENT_KEY_PATTERN, AUDIENCES, FLOW_ID_PATTERN, MAX_PROMPT_CHARS,
   diffLines, diffStats, groupTools, normalizeTags, slugify, toolLabelKey, unusableTools,
@@ -461,6 +486,9 @@ const props = defineProps<{
   userNames?: Record<string, string>
   // Document tags in use; null when the server has no tag list yet.
   knowledgeTags?: KnowledgeTag[] | null
+  // Kinds the user may create: '' (ordinary, ai_agents:w) and/or 'sales'
+  // (sales_agents:w). Defaults to ordinary only.
+  kinds?: AgentKind[]
 }>()
 
 const emit = defineEmits<{
@@ -491,8 +519,39 @@ const selectedRevision = ref<AgentRevision | null>(null)
 const revisionView = ref<'diff' | 'full'>('diff')
 
 const isNew = computed(() => !props.agentId)
+const isSales = computed(() => draft.value.kind === 'sales')
+const kindItems = computed<AgentKind[]>(() => props.kinds?.length ? props.kinds : [''])
 const promptLength = computed(() => [...(draft.value.system_prompt || '')].length)
-const toolGroups = computed(() => groupTools(props.catalog, draft.value.tools, draft.value.audience))
+// Sales mission tools belong to Sales agents only: other agents never see
+// them, and a Sales agent always has the required ones.
+const toolGroups = computed(() => groupTools(props.catalog, draft.value.tools, draft.value.audience)
+  .filter(g => isSales.value || g.group !== SALES_TOOL_GROUP))
+watch(() => [draft.value.kind, draft.value.tools.length] as const, () => applyKind(draft.value))
+function applyKind(a: Agent) {
+  if (a.kind === 'sales') {
+    if (a.audience !== 'customer') a.audience = 'customer'
+    const missing = SALES_REQUIRED_TOOLS.filter(n => !a.tools.includes(n))
+    if (missing.length) a.tools = [...a.tools, ...missing]
+  } else {
+    const salesTools = props.catalog.filter(x => x.group === SALES_TOOL_GROUP).map(x => x.name)
+    if (a.tools.some(n => salesTools.includes(n))) a.tools = a.tools.filter(n => !salesTools.includes(n))
+  }
+}
+
+interface SalesTemplate { key: string, title: string, field: string, text: string }
+const templates = ref<SalesTemplate[]>([])
+let templatesLoaded = false
+const promptTemplates = computed(() => templates.value.filter(x => x.field === 'agent_prompt'))
+watch(isSales, async on => {
+  if (!on || templatesLoaded) return
+  try {
+    const { data } = await api.get(`/tenants/${props.tenantId}/sales-templates`)
+    templates.value = data.templates || []
+    templatesLoaded = true
+  } catch {
+    templates.value = []
+  }
+}, { immediate: true })
 const runtimeItems = computed(() => {
   const items = [{ title: t('ag_runtime_langflow'), value: 'langflow', props: {} as Record<string, unknown> }]
   items.push({ title: t('ag_runtime_native'), value: 'native', props: { disabled: !props.runtimes.includes('native') } })
@@ -583,7 +642,8 @@ async function load() {
   revisionsLoaded.value = false
   selectedRevision.value = null
   if (isNew.value) {
-    draft.value = emptyAgent()
+    draft.value = { ...emptyAgent(), kind: kindItems.value[0] }
+    applyKind(draft.value)
     snapshot.value = serialize(draft.value)
     return
   }

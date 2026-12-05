@@ -134,14 +134,40 @@ func agentRuntimes() []string {
 	return out
 }
 
-// ListAIAgents returns the tenant's agents without their prompts.
+// agentPermission is the permission group that governs agents (and teams)
+// of a kind: Sales agents and the sales coordinator have their own.
+func agentPermission(kind string) string {
+	if kind == agents.KindSales {
+		return "sales_agents"
+	}
+	return "ai_agents"
+}
+
+// mayAccessAgentKind reports whether the user may read ("r") or change
+// ("w") agents and teams of kind.
+func mayAccessAgentKind(c *gin.Context, kind, action string) bool {
+	return middleware.HasTenantPermission(c, agentPermission(kind), action)
+}
+
+func denyAgentKind(c *gin.Context) {
+	c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
+}
+
+// ListAIAgents returns the tenant's agents without their prompts: only the
+// kinds the user may see.
 func ListAIAgents(c *gin.Context) {
 	list, err := agents.ListAgents(c.Request.Context(), middleware.GetTenantID(c))
 	if err != nil {
 		agentServerError(c, "list", err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"agents": list})
+	out := make([]agents.Agent, 0, len(list))
+	for _, a := range list {
+		if mayAccessAgentKind(c, a.Kind, "r") {
+			out = append(out, a)
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"agents": out})
 }
 
 // GetAIAgent returns one agent with its prompt.
@@ -149,6 +175,10 @@ func GetAIAgent(c *gin.Context) {
 	a, err := agents.GetAgent(c.Request.Context(), middleware.GetTenantID(c), c.Param("agentId"))
 	if err != nil {
 		agentError(c, "get", err)
+		return
+	}
+	if !mayAccessAgentKind(c, a.Kind, "r") {
+		denyAgentKind(c)
 		return
 	}
 	c.JSON(http.StatusOK, a)
@@ -169,6 +199,19 @@ func saveAIAgent(c *gin.Context, id string) {
 	in.ID = id
 	tenantID := middleware.GetTenantID(c)
 	ctx := c.Request.Context()
+	kind := strings.TrimSpace(in.Kind)
+	if id != "" {
+		current, err := agents.GetAgent(ctx, tenantID, id)
+		if err != nil {
+			agentError(c, "get", err)
+			return
+		}
+		kind = current.Kind
+	}
+	if !mayAccessAgentKind(c, kind, "w") {
+		denyAgentKind(c)
+		return
+	}
 	if err := checkAgentRuntime(ctx, tenantID, in); err != nil {
 		agentError(c, "validate runtime", err)
 		return
@@ -219,6 +262,15 @@ func checkAgentRuntime(ctx context.Context, tenantID string, a agents.Agent) err
 // DeleteAIAgent removes an agent that no team uses.
 func DeleteAIAgent(c *gin.Context) {
 	id := c.Param("agentId")
+	current, err := agents.GetAgent(c.Request.Context(), middleware.GetTenantID(c), id)
+	if err != nil {
+		agentError(c, "get", err)
+		return
+	}
+	if !mayAccessAgentKind(c, current.Kind, "w") {
+		denyAgentKind(c)
+		return
+	}
 	if err := agents.DeleteAgent(c.Request.Context(), middleware.GetTenantID(c), id); err != nil {
 		agentError(c, "delete", err)
 		return
@@ -231,8 +283,13 @@ func DeleteAIAgent(c *gin.Context) {
 func ListAIAgentRevisions(c *gin.Context) {
 	tenantID, id := middleware.GetTenantID(c), c.Param("agentId")
 	ctx := c.Request.Context()
-	if _, err := agents.GetAgent(ctx, tenantID, id); err != nil {
+	current, err := agents.GetAgent(ctx, tenantID, id)
+	if err != nil {
 		agentError(c, "get", err)
+		return
+	}
+	if !mayAccessAgentKind(c, current.Kind, "r") {
+		denyAgentKind(c)
 		return
 	}
 	revs, err := agents.ListRevisions(ctx, tenantID, id)
@@ -246,10 +303,16 @@ func ListAIAgentRevisions(c *gin.Context) {
 // ListAITeams returns the coordinator teams with members and channels.
 func ListAITeams(c *gin.Context) {
 	ctx, tenantID := c.Request.Context(), middleware.GetTenantID(c)
-	teams, err := agents.ListTeams(ctx, tenantID)
+	all, err := agents.ListTeams(ctx, tenantID)
 	if err != nil {
 		agentServerError(c, "list teams", err)
 		return
+	}
+	teams := make([]agents.TeamDetail, 0, len(all))
+	for _, t := range all {
+		if mayAccessAgentKind(c, t.Kind, "r") {
+			teams = append(teams, t)
+		}
 	}
 	if cfg, err := config.Load(); err == nil {
 		enrichAITeamAvatars(ctx, tenantID, teams, cfg.PersonalZaloGatewayBaseURL)
@@ -289,6 +352,19 @@ func saveAITeam(c *gin.Context, id string) {
 		return
 	}
 	in.ID = id
+	kind := ""
+	if id != "" {
+		current, err := agents.TeamByID(c.Request.Context(), middleware.GetTenantID(c), id)
+		if err != nil {
+			agentError(c, "get team", err)
+			return
+		}
+		kind = current.Kind
+	}
+	if !mayAccessAgentKind(c, kind, "w") {
+		denyAgentKind(c)
+		return
+	}
 	saved, err := agents.SaveTeam(c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c), in)
 	if err != nil {
 		agentError(c, "save team", err)

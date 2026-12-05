@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/orderactions"
@@ -36,7 +37,7 @@ func Create(ctx context.Context, tenantID, userID string, in Input) (*models.Sal
 	if err != nil {
 		return nil, err
 	}
-	m := &models.SalesMission{ID: uuid.NewString(), TenantID: tenantID, Status: StatusActive, CreatedBy: userID, UpdatedBy: userID}
+	m := &models.SalesMission{ID: uuid.NewString(), TenantID: tenantID, Status: StatusActive, CreatedBy: userID, UpdatedBy: userID, OwnerUserID: userID}
 	if err := apply(ctx, tenantID, m, in); err != nil {
 		return nil, err
 	}
@@ -64,6 +65,9 @@ func Update(ctx context.Context, tenantID, id, userID string, in Input) (*models
 		m, err := lock(tx, tenantID, id)
 		if err != nil {
 			return err
+		}
+		if m.Sandbox {
+			return ErrNotFound
 		}
 		if Closed(m.Status) {
 			return ErrClosed
@@ -108,13 +112,27 @@ func apply(ctx context.Context, tenantID string, m *models.SalesMission, in Inpu
 		return fieldErr("customer_code", "không tìm thấy khách hàng có mã %s", in.CustomerCode)
 	}
 	if in.AgentKey != "" {
+		var agent models.AIAgent
+		err := conn(ctx).Select("id", "kind").Where("tenant_id = ? AND `key` = ?", tenantID, in.AgentKey).Take(&agent).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return fieldErr("agent_key", "không có agent %s", in.AgentKey)
+		}
+		if err != nil {
+			return err
+		}
+		if agent.Kind != agents.KindSales {
+			return fieldErr("agent_key", "agent %s không phải Sales agent", in.AgentKey)
+		}
+	}
+	if in.OwnerUserID != "" {
 		var n int64
-		if err := conn(ctx).Model(&models.AIAgent{}).Where("tenant_id = ? AND `key` = ?", tenantID, in.AgentKey).Count(&n).Error; err != nil {
+		if err := conn(ctx).Model(&models.UserTenant{}).Where("tenant_id = ? AND user_id = ?", tenantID, in.OwnerUserID).Count(&n).Error; err != nil {
 			return err
 		}
 		if n == 0 {
-			return fieldErr("agent_key", "không có agent %s", in.AgentKey)
+			return fieldErr("owner_user_id", "người phụ trách không thuộc công ty này")
 		}
+		m.OwnerUserID = in.OwnerUserID
 	}
 	if in.AlertGroupID != "" {
 		var group models.CRMGroup
@@ -183,6 +201,9 @@ func SetStatus(ctx context.Context, tenantID, id, userID, status, note string) (
 		if err != nil {
 			return err
 		}
+		if m.Sandbox {
+			return ErrNotFound
+		}
 		if Closed(m.Status) && status != StatusActive {
 			return ErrClosed
 		}
@@ -225,7 +246,7 @@ func trimNote(note string) string {
 // Get returns a mission and its events, newest first.
 func Get(ctx context.Context, tenantID, id string) (*models.SalesMission, []models.SalesMissionEvent, error) {
 	var m models.SalesMission
-	if err := conn(ctx).Where("id = ? AND tenant_id = ?", id, tenantID).First(&m).Error; err != nil {
+	if err := conn(ctx).Where("id = ? AND tenant_id = ? AND sandbox = ?", id, tenantID, false).First(&m).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, ErrNotFound
 		}
@@ -242,7 +263,7 @@ func Get(ctx context.Context, tenantID, id string) (*models.SalesMission, []mode
 // List returns the tenant's missions, newest first. status "" lists all,
 // "open" lists active, awaiting confirmation and needs-manager ones.
 func List(ctx context.Context, tenantID, status string) ([]models.SalesMission, error) {
-	q := conn(ctx).Where("tenant_id = ?", tenantID)
+	q := conn(ctx).Where("tenant_id = ? AND sandbox = ?", tenantID, false)
 	switch status {
 	case "":
 	case "open":
@@ -278,8 +299,8 @@ func ForChat(ctx context.Context, tenantID string, codes []string, agentKey stri
 		return nil
 	}
 	var rows []models.SalesMission
-	err := conn(ctx).Where("tenant_id = ? AND customer_code IN ? AND status IN ?", tenantID, upper,
-		[]string{StatusActive, StatusAwaitingConfirm, StatusNeedsManager}).
+	err := conn(ctx).Where("tenant_id = ? AND customer_code IN ? AND status IN ? AND sandbox = ?", tenantID, upper,
+		[]string{StatusActive, StatusAwaitingConfirm, StatusNeedsManager}, false).
 		Order("created_at").Limit(10).Find(&rows).Error
 	if err != nil {
 		log.Printf("[sales-missions] load missions for chat: %v", err)
@@ -420,6 +441,9 @@ func Offer(ctx context.Context, tenantID, id string, price, customerPrice float6
 		out = m
 		return addEvent(tx, &m, botEvent(turn, EventOffer, price, 0, note))
 	})
+	if err == nil && d.Allowed && d.Concession && !turn.Simulate {
+		notifyOffer(ctx, out, note)
+	}
 	return d, out, err
 }
 
