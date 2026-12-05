@@ -22,12 +22,12 @@ class RetainDeployBackupsTest(unittest.TestCase):
         (directory / "health.json").write_text(json.dumps({"status": "ok"}))
         return directory
 
-    def test_retains_seven_with_numeric_order_and_is_idempotent(self):
-        for run_id in range(8, 16):
+    def test_retains_four_with_numeric_order_and_is_idempotent(self):
+        for run_id in range(8, 13):
             self.generation(run_id)
-        self.assertEqual(retain_backups(self.root, "15"), ["8"])
-        self.assertEqual(retain_backups(self.root, "15"), [])
-        self.assertEqual({p.name for p in self.root.iterdir()}, {str(i) for i in range(9, 16)})
+        self.assertEqual(retain_backups(self.root, "12"), ["8"])
+        self.assertEqual(retain_backups(self.root, "12"), [])
+        self.assertEqual({p.name for p in self.root.iterdir()}, {str(i) for i in range(9, 13)})
 
     def test_keeps_messenger_restore_points_and_unknown_layouts(self):
         (self.root / "messenger-shadow-20261106").mkdir()
@@ -36,13 +36,13 @@ class RetainDeployBackupsTest(unittest.TestCase):
         (restored / "restore-verified").write_text("RESTORE_VERIFIED")
         (restored / "database.post-deploy.sql.gz").touch()
         (self.generation(3) / "database.sql.gz.partial").touch()
-        for run_id in range(4, 12):
+        for run_id in range(4, 9):
             self.generation(run_id)
-        (self.root / "11" / "deployment-verified").write_text("COMPLETED 2026-11-19T00:00:00Z\n")
-        (self.root / "11" / "restore-verified").touch()
+        (self.root / "8" / "deployment-verified").write_text("COMPLETED 2026-11-19T00:00:00Z\n")
+        (self.root / "8" / "restore-verified").touch()
 
-        self.assertEqual(retain_backups(self.root, "11"), ["4"])
-        for name in ("1", "2", "3", "11", "messenger-shadow-20261106"):
+        self.assertEqual(retain_backups(self.root, "8"), ["4"])
+        for name in ("1", "2", "3", "8", "messenger-shadow-20261106"):
             self.assertTrue((self.root / name).is_dir())
 
     def test_preserves_symlinks_hardlinks_and_incomplete_backups(self):
@@ -55,34 +55,34 @@ class RetainDeployBackupsTest(unittest.TestCase):
         os.link(str(linked / "database.sql.gz"), str(self.root / "external-link"))
         incomplete = self.generation(4)
         (incomplete / "health.json").rename(incomplete / "health.pending.json")
-        for run_id in range(5, 13):
+        for run_id in range(5, 10):
             self.generation(run_id)
-        (self.root / "99").symlink_to(self.root / "12", target_is_directory=True)
-        self.assertEqual(retain_backups(self.root, "12"), ["5"])
+        (self.root / "99").symlink_to(self.root / "9", target_is_directory=True)
+        self.assertEqual(retain_backups(self.root, "9"), ["5"])
         for path in (symlink, linked, incomplete):
             self.assertTrue(path.is_dir())
         self.assertTrue((self.root / "99").is_symlink())
 
     def test_stops_when_current_backup_is_not_newest_or_valid(self):
-        for run_id in range(1, 9):
+        for run_id in range(1, 6):
             latest = self.generation(run_id)
         with self.assertRaisesRegex(RuntimeError, "must be numeric"):
-            retain_backups(self.root, "../8")
+            retain_backups(self.root, "../5")
         with self.assertRaisesRegex(RuntimeError, "not the newest"):
-            retain_backups(self.root, "7")
+            retain_backups(self.root, "4")
         archive = latest / "database.sql.gz"
         archive.write_bytes(archive.read_bytes()[:-2])
         with self.assertRaises(EOFError):
-            retain_backups(self.root, "8")
+            retain_backups(self.root, "5")
         self.assertTrue((self.root / "1" / "database.sql.gz").is_file())
 
     def test_keeps_old_backup_when_any_recent_archive_is_damaged(self):
-        for run_id in range(1, 9):
+        for run_id in range(1, 6):
             self.generation(run_id)
         archive = self.root / "2" / "database.sql.gz"
         archive.write_bytes(archive.read_bytes()[:-2])
         with self.assertRaises(EOFError):
-            retain_backups(self.root, "8")
+            retain_backups(self.root, "5")
         self.assertTrue((self.root / "1" / "database.sql.gz").is_file())
 
 
