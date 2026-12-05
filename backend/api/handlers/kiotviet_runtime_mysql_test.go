@@ -57,7 +57,7 @@ func TestKiotVietSignedCustomerScopeMySQL(t *testing.T) {
 		&models.KiotVietConnection{TenantID: tenantID, Retailer: "fixture-shop", RetailerID: 42,
 			ClientID: "client", ClientSecretEncrypted: secret, Revision: pkg.NewUUID(), VerifiedAt: now},
 		&models.ZaloCustomer{ID: customerID, TenantID: tenantID, Name: "Fixture", ZaloUserID: sender, Status: "approved",
-			NeedsManagement: true, KiotVietCustomerID: 701, KiotVietRetailerID: 42, KiotVietCustomerCode: "KH701"},
+			NeedsManagement: true, KiotVietBranchID: 701, KiotVietBranchRetailerID: 42, KiotVietBranchCode: "CN701"},
 		&models.Channel{ID: oaID, TenantID: tenantID, Name: "OA fixture", ChannelType: "zalo_oa", ExternalID: "oa",
 			CredentialsEncrypted: []byte("fixture"), Metadata: "{}"},
 		&models.Channel{ID: personalID, TenantID: tenantID, Name: "Personal fixture", ChannelType: "personal_zalo_import",
@@ -78,17 +78,23 @@ func TestKiotVietSignedCustomerScopeMySQL(t *testing.T) {
 
 	calls := 0
 	revokeDuringLookup := false
+	reassignDuringLookup := false
 	callKiotVietReconcile = func(ctx context.Context, credentials kiotviet.Credentials, id int64, input kiotviet.ReconcileInput) (kiotviet.Summary, error) {
 		calls++
 		if id != 701 || credentials.RetailerID != 42 || credentials.ClientSecret != "kiotviet-fixture-secret" || input.InvoiceCode != "HD701" {
-			t.Fatalf("incorrect upstream scoping: customer=%d retailer=%d input=%+v", id, credentials.RetailerID, input)
+			t.Fatalf("incorrect upstream scoping: branch=%d retailer=%d input=%+v", id, credentials.RetailerID, input)
 		}
 		if revokeDuringLookup {
 			if err := db.DB.WithContext(ctx).Model(&models.ZaloCustomer{}).Where("id = ?", customerID).Update("needs_management", false).Error; err != nil {
 				t.Fatal(err)
 			}
 		}
-		return kiotviet.Summary{CustomerID: id, Invoices: []kiotviet.Invoice{{Code: "HD701"}}}, nil
+		if reassignDuringLookup {
+			if err := db.DB.WithContext(ctx).Model(&models.ZaloCustomer{}).Where("id = ?", customerID).Update("kiotviet_branch_id", 702).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		return kiotviet.Summary{Invoices: []kiotviet.Invoice{{Code: "HD701"}}}, nil
 	}
 	agentToken, err := engine.SignKnowledgePreviewToken(key, tenantID, agents.TierPublic)
 	if err != nil {
@@ -194,5 +200,34 @@ func TestKiotVietSignedCustomerScopeMySQL(t *testing.T) {
 	}
 	if got := request(oa, call); !strings.Contains(got, "forbidden_scope") || calls != 4 {
 		t.Fatalf("removed group designation did not revoke access: %s, calls=%d", got, calls)
+	}
+	if err := db.DB.Model(&models.ZaloCustomer{}).Where("id = ?", customerID).
+		Updates(map[string]any{"needs_management": true, "kiotviet_branch_id": 0, "kiotviet_customer_id": 701}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := request(oa, list); strings.Contains(got, agents.ToolReconcileKiotVietInvoices) {
+		t.Fatalf("legacy customer link exposed the branch tool: %s", got)
+	}
+	if got := request(oa, call); !strings.Contains(got, "forbidden_scope") || calls != 4 {
+		t.Fatalf("legacy customer ID granted branch access: %s, calls=%d", got, calls)
+	}
+	if err := db.DB.Model(&models.ZaloCustomer{}).Where("id = ?", customerID).Update("kiotviet_branch_id", 701).Error; err != nil {
+		t.Fatal(err)
+	}
+	duplicate := models.ZaloCustomer{ID: pkg.NewUUID(), TenantID: tenantID, Name: "Duplicate branch fixture",
+		Status: "pending_approval", KiotVietBranchID: 701, KiotVietBranchRetailerID: 42}
+	if err := db.DB.Create(&duplicate).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Delete(&duplicate) })
+	if got := request(oa, call); !strings.Contains(got, "forbidden_scope") || calls != 4 {
+		t.Fatalf("ambiguous branch assignment reached upstream: %s, calls=%d", got, calls)
+	}
+	if err := db.DB.Delete(&duplicate).Error; err != nil {
+		t.Fatal(err)
+	}
+	reassignDuringLookup = true
+	if got := request(oa, call); !strings.Contains(got, "forbidden_scope") || strings.Contains(got, "HD701") || calls != 5 {
+		t.Fatalf("branch reassignment during lookup returned old data: %s, calls=%d", got, calls)
 	}
 }

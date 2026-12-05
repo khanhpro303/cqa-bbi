@@ -129,7 +129,7 @@ export default {
   ag_tool_help_inventory_by_line: 'The bot checks stock for a whole product line, all colours and sizes together. Staff see the total; customers are only told in stock or out of stock.',
   ag_tool_help_find_customer: 'The bot finds customer details by name or customer code. It only sees customers the person chatting is allowed to see.',
   ag_tool_help_lookup_order: 'The bot looks up orders from today, from the last few days, or one order by its code, with status and delivery date when there is one.',
-  ag_tool_help_reconcile_kiotviet_invoices: 'The bot reconciles KiotViet invoices for a verified customer code. It is available only to customers labeled “Needs management” with a linked KiotViet code.',
+  ag_tool_help_reconcile_kiotviet_invoices: 'The bot reconciles KiotViet invoices only within the branch assigned to the verified customer. It is available only to customers labeled “Needs management” with an assigned branch.',
   ag_tool_help_lookup_debt: 'The bot looks up debt, the amount a customer still owes, by period. It only sees debt the person chatting is allowed to see.',
   ag_tool_help_lookup_b2b_promotions: 'Looks up current offers for a verified dealer code, including purchase conditions, missing quantities, and gifts. The bot asks staff to verify terms when needed.',
   ag_tool_help_order_cart_update: 'The bot puts what the customer wants to order in a cart: add items, change quantities, remove items, and ask when the item is unclear. Prices come from the sales software; the bot never sets them.',

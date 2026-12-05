@@ -56,11 +56,11 @@ type Invoice struct {
 }
 
 type Summary struct {
-	CustomerID int64     `json:"customer_id"`
-	FromDate   string    `json:"from_date,omitempty"`
-	ToDate     string    `json:"to_date,omitempty"`
-	Invoices   []Invoice `json:"invoices"`
-	Truncated  bool      `json:"truncated"`
+	BranchID  int64     `json:"branch_id"`
+	FromDate  string    `json:"from_date,omitempty"`
+	ToDate    string    `json:"to_date,omitempty"`
+	Invoices  []Invoice `json:"invoices"`
+	Truncated bool      `json:"truncated"`
 }
 
 type cachedToken struct {
@@ -116,42 +116,23 @@ func (c *Client) Verify(ctx context.Context, credentials Credentials) (int64, er
 	return result.Data[0].RetailerID, nil
 }
 
-func (c *Client) LookupCustomer(ctx context.Context, credentials Credentials, code string) (int64, error) {
-	code = strings.TrimSpace(code)
-	if code == "" || len(code) > 100 || hasControl(code) {
-		return 0, ErrInvalidInput
-	}
-	var customer struct {
-		ID         int64  `json:"id"`
-		RetailerID int64  `json:"retailerId"`
-		Code       string `json:"code"`
-	}
-	if err := c.get(ctx, credentials, "/customers/code/"+url.PathEscape(code), nil, &customer); err != nil {
-		return 0, err
-	}
-	if credentials.RetailerID > 0 && customer.RetailerID != credentials.RetailerID {
-		return 0, ErrScope
-	}
-	if customer.ID <= 0 || !strings.EqualFold(safeField(customer.Code, 100), code) {
-		return 0, ErrNotFound
-	}
-	return customer.ID, nil
-}
-
-func (c *Client) Reconcile(ctx context.Context, credentials Credentials, customerID int64, input ReconcileInput) (Summary, error) {
-	if customerID <= 0 {
+func (c *Client) Reconcile(ctx context.Context, credentials Credentials, branchID int64, input ReconcileInput) (Summary, error) {
+	if branchID <= 0 {
 		return Summary{}, ErrInvalidInput
+	}
+	if credentials.RetailerID <= 0 {
+		return Summary{}, ErrCredentials
 	}
 	invoiceCode := strings.TrimSpace(input.InvoiceCode)
 	if invoiceCode != "" {
 		if input.FromDate != "" || input.ToDate != "" || len(invoiceCode) > 100 || hasControl(invoiceCode) {
 			return Summary{}, ErrInvalidInput
 		}
-		invoice, err := c.invoiceByCode(ctx, credentials, customerID, invoiceCode)
+		invoice, err := c.invoiceByCode(ctx, credentials, branchID, invoiceCode)
 		if err != nil {
 			return Summary{}, err
 		}
-		return Summary{CustomerID: customerID, Invoices: []Invoice{invoice}}, nil
+		return Summary{BranchID: branchID, Invoices: []Invoice{invoice}}, nil
 	}
 
 	from, to, err := c.dateRange(input.FromDate, input.ToDate)
@@ -159,7 +140,7 @@ func (c *Client) Reconcile(ctx context.Context, credentials Credentials, custome
 		return Summary{}, err
 	}
 	query := url.Values{
-		"customerIds":      {strconv.FormatInt(customerID, 10)},
+		"branchIds":        {strconv.FormatInt(branchID, 10)},
 		"fromPurchaseDate": {from + "T00:00:00"},
 		"toPurchaseDate":   {to + "T23:59:59.9999999"},
 		"includePayment":   {"true"},
@@ -174,11 +155,11 @@ func (c *Client) Reconcile(ctx context.Context, credentials Credentials, custome
 		return Summary{}, err
 	}
 	summary := Summary{
-		CustomerID: customerID, FromDate: from, ToDate: to,
+		BranchID: branchID, FromDate: from, ToDate: to,
 		Invoices: make([]Invoice, 0, min(len(result.Data), pageSize)),
 	}
 	for _, raw := range result.Data {
-		if raw.CustomerID != customerID {
+		if raw.BranchID != branchID {
 			return Summary{}, ErrScope
 		}
 		if credentials.RetailerID > 0 && raw.RetailerID > 0 && raw.RetailerID != credentials.RetailerID {
@@ -194,7 +175,7 @@ func (c *Client) Reconcile(ctx context.Context, credentials Credentials, custome
 }
 
 type invoiceResponse struct {
-	CustomerID   int64           `json:"customerId"`
+	BranchID     int64           `json:"branchId"`
 	RetailerID   int64           `json:"retailerId"`
 	Code         string          `json:"code"`
 	PurchaseDate string          `json:"purchaseDate"`
@@ -212,12 +193,12 @@ func (r invoiceResponse) invoice() Invoice {
 	}
 }
 
-func (c *Client) invoiceByCode(ctx context.Context, credentials Credentials, customerID int64, code string) (Invoice, error) {
+func (c *Client) invoiceByCode(ctx context.Context, credentials Credentials, branchID int64, code string) (Invoice, error) {
 	var result invoiceResponse
 	if err := c.get(ctx, credentials, "/invoices/code/"+url.PathEscape(code), nil, &result); err != nil {
 		return Invoice{}, err
 	}
-	if result.CustomerID != customerID {
+	if result.BranchID != branchID {
 		return Invoice{}, ErrScope
 	}
 	if credentials.RetailerID > 0 && result.RetailerID > 0 && result.RetailerID != credentials.RetailerID {

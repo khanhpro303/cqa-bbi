@@ -35,11 +35,32 @@ const checkbox = defineComponent({
     onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).checked),
   }),
 })
+const autocomplete = defineComponent({
+  props: ['modelValue', 'label', 'items', 'itemTitle', 'itemValue', 'disabled'],
+  emits: ['update:modelValue'],
+  setup: (props, { attrs, emit }) => () => h('select', {
+    ...attrs,
+    'aria-label': props.label,
+    disabled: props.disabled,
+    value: props.modelValue ?? '',
+    onChange: (event: Event) => {
+      const value = (event.target as HTMLSelectElement).value
+      emit('update:modelValue', value ? Number(value) : null)
+    },
+  }, [
+    h('option', { value: '' }, 'clear'),
+    ...(props.items || []).map((item: Record<string, any>) => h(
+      'option',
+      { value: item[props.itemValue || 'value'] },
+      item[props.itemTitle || 'title'],
+    )),
+  ]),
+})
 const global = {
   stubs: {
     VCard: container, VCardTitle: container, VCardSubtitle: container, VCardText: container,
     VCardActions: container, VChip: container, VAlert: container, VRow: container, VCol: container,
-    VBtn: button, VDialog: container, VTextField: input, VSwitch: checkbox,
+    VBtn: button, VDialog: container, VTextField: input, VAutocomplete: autocomplete, VSwitch: checkbox,
     VIcon: true, VSpacer: true, VSkeletonLoader: true,
   },
 }
@@ -73,33 +94,38 @@ it('tests credentials separately from saving and clears the secret after a succe
   }
 })
 
-it('removes the linked code when the managed customer label is switched off', async () => {
-  vi.mocked(api.put).mockResolvedValue({ data: { needs_management: false, kiotviet_customer_code: '' } })
+it('clears the assigned branch when the direct managed label is switched off', async () => {
+  vi.mocked(api.get).mockResolvedValue({
+    data: { revision: 'retailer-revision', assigned_branch_id: 17, branches: [{ id: 17, name: 'Hà Nội', code: 'HN' }] },
+  })
+  vi.mocked(api.put).mockResolvedValue({ data: { needs_management: false, kiotviet_branch_id: null } })
   const wrapper = mount(CustomerKiotVietDialog, {
     props: {
       modelValue: true, tenantId: 'tenant',
-      customer: { id: 'crm', name: 'Customer', needs_management: true, kiotviet_customer_code: 'KH001' },
+      customer: { id: 'crm', name: 'Customer', needs_management: true, kiotviet_branch_id: 17, kiotviet_branch_name: 'Hà Nội', kiotviet_branch_code: 'HN' },
     },
     global,
   })
   try {
+    await flushPromises()
     await wrapper.get('input[type="checkbox"]').setValue(false)
     await wrapper.findAll('button').find(item => item.text() === 'save')?.trigger('click')
     await flushPromises()
     expect(api.put).toHaveBeenCalledWith('/tenants/tenant/crm/customers/crm/kiotviet', {
-      needs_management: false, kiotviet_customer_code: '',
+      needs_management: false, kiotviet_branch_id: 0,
     })
-    expect(wrapper.emitted('saved')?.[0]).toEqual([
-      { id: 'crm', name: 'Customer', needs_management: false, kiotviet_customer_code: '' },
-    ])
+    expect(wrapper.emitted('saved')?.[0]?.[0]).toMatchObject({ needs_management: false, kiotviet_branch_id: null })
   } finally {
     wrapper.unmount()
   }
 })
 
-it('keeps KiotViet code editable for an inherited managed customer without setting the direct label', async () => {
+it('assigns a branch with its list revision for an inherited managed customer', async () => {
+  vi.mocked(api.get).mockResolvedValue({
+    data: { revision: 'retailer-revision', branches: [{ id: 22, name: 'Đà Nẵng', code: 'DN' }] },
+  })
   vi.mocked(api.put).mockResolvedValue({
-    data: { needs_management: false, managed_via_group: true, kiotviet_customer_code: 'KV002' },
+    data: { needs_management: false, managed_via_group: true, kiotviet_branch_id: 22, kiotviet_branch_name: 'Đà Nẵng', kiotviet_branch_code: 'DN' },
   })
   const wrapper = mount(CustomerKiotVietDialog, {
     props: {
@@ -109,16 +135,52 @@ it('keeps KiotViet code editable for an inherited managed customer without setti
     global,
   })
   try {
+    await flushPromises()
+    expect(api.get).toHaveBeenCalledWith('/tenants/tenant/crm/kiotviet/branches', {
+      params: { customer_id: 'crm-inherited' },
+    })
     expect(wrapper.text()).toContain('kiotviet_managed_via_group_note')
-    const code = wrapper.get<HTMLInputElement>('input[aria-label="kiotviet_customer_code"]')
-    expect(code.attributes('disabled')).toBeUndefined()
-    await code.setValue('KV002')
+    const branch = wrapper.get<HTMLSelectElement>('select[aria-label="kiotviet_branch"]')
+    expect(branch.attributes('disabled')).toBeUndefined()
+    await branch.setValue('22')
     await wrapper.findAll('button').find(item => item.text() === 'save')?.trigger('click')
     await flushPromises()
     expect(api.put).toHaveBeenCalledWith('/tenants/tenant/crm/customers/crm-inherited/kiotviet', {
-      needs_management: false, kiotviet_customer_code: 'KV002',
+      needs_management: false,
+      kiotviet_branch_id: 22,
+      kiotviet_branch_revision: 'retailer-revision',
     })
     expect(wrapper.emitted('saved')?.[0]?.[0]).toMatchObject({ managed_via_group: true })
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('omits the branch field when the list is unavailable so the existing assignment is preserved', async () => {
+  vi.mocked(api.get).mockRejectedValue(new Error('offline'))
+  vi.mocked(api.put).mockResolvedValue({
+    data: { needs_management: true, kiotviet_branch_id: 17, kiotviet_branch_name: 'Hà Nội', kiotviet_branch_code: 'HN' },
+  })
+  const wrapper = mount(CustomerKiotVietDialog, {
+    props: {
+      modelValue: true, tenantId: 'tenant',
+      customer: {
+        id: 'crm-existing', name: 'Existing', needs_management: true,
+        kiotviet_branch_id: 17, kiotviet_branch_name: 'Hà Nội', kiotviet_branch_code: 'HN',
+      },
+    },
+    global,
+  })
+  try {
+    await flushPromises()
+    expect(wrapper.text()).toContain('kiotviet_branch_load_error')
+    const saveButton = wrapper.findAll('button').find(item => item.text() === 'save')
+    expect(saveButton?.attributes('disabled')).toBeUndefined()
+    await saveButton?.trigger('click')
+    await flushPromises()
+    expect(api.put).toHaveBeenCalledWith('/tenants/tenant/crm/customers/crm-existing/kiotviet', {
+      needs_management: true,
+    })
   } finally {
     wrapper.unmount()
   }

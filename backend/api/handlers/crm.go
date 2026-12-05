@@ -732,7 +732,8 @@ func ApproveZaloCustomer(c *gin.Context) {
 	customer.Status = "approved"
 	customer.UpdatedAt = time.Now()
 
-	if err := tx.Save(&customer).Error; err != nil {
+	if err := tx.Model(&customer).Where("tenant_id = ?", tenantID).
+		Select("status", "updated_at").Updates(&customer).Error; err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_approve_customer"})
 		return
@@ -1199,7 +1200,8 @@ func AssignCloudifyCustomerPhone(cfg *config.Config) gin.HandlerFunc {
 			customer.Name = req.Name
 			customer.Status = "approved"
 			customer.UpdatedAt = now
-			if err := db.DB.Save(&customer).Error; err != nil {
+			if err := db.DB.Model(&customer).Where("tenant_id = ?", tenantID).
+				Select("phone_number", "name", "status", "updated_at").Updates(&customer).Error; err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_update_customer_mapping", "details": err.Error()})
 				return
 			}
