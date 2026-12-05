@@ -210,15 +210,21 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		if errors.Is(err, errPersonalZaloReconciliationHandled) {
 			return http.StatusNoContent
 		}
-		if result.orderSummary != "" {
-			return replyPersonalZaloInternbotOrder(c, ai.cfg, originalRequest, mode, identity, result.grant, result.orderSummary)
-		}
 		var simulationErr error
 		if complaints {
 			simulated, simulationErr = takeInternbotSimulations(ctx, personalZaloComplaintTurnID(req))
 			if simulationErr != nil {
 				log.Printf("[internbot] read simulated complaints: %v", simulationErr)
 			}
+		}
+		if result.orderSummary != "" {
+			// A turn can simulate an order and a complaint: the supervisors
+			// see both.
+			text := result.orderSummary
+			if complaint := formatInternbotSimulations(simulated); complaint != "" {
+				text += "\n\n" + complaint
+			}
+			return replyPersonalZaloInternbotOrder(c, ai.cfg, originalRequest, mode, identity, result.grant, text)
 		}
 		if result.settingsError {
 			return http.StatusServiceUnavailable

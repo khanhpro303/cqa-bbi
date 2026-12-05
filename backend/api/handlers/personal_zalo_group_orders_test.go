@@ -268,3 +268,34 @@ func TestPersonalZaloGroupOrderWorkKeysIsolateSendersAndModes(t *testing.T) {
 		t.Fatal("different personal Zalo users or modes share cart or draft state")
 	}
 }
+
+// An Internbot preview runs the order tool but writes nothing to Cloudify:
+// its ERP audit row says so, and a Chatbot draft's row does not.
+func TestOrderAuditScopeMarksInternbotPreview(t *testing.T) {
+	for _, tc := range []struct {
+		p    *engine.GroupPermissionContext
+		want string
+	}{
+		{&engine.GroupPermissionContext{PersonalZalo: true, TurnID: internbotERPReadPrefix + "turn"}, orderAuditScopeSimulated},
+		{&engine.GroupPermissionContext{PersonalZalo: true, Simulate: true}, orderAuditScopeSimulated},
+		{&engine.GroupPermissionContext{PersonalZalo: true, TurnID: "personal-zalo-erp:turn"}, ""},
+		{&engine.GroupPermissionContext{TurnID: internbotERPReadPrefix + "turn"}, ""},
+		{nil, ""},
+	} {
+		if got := orderAuditScope(tc.p); got != tc.want {
+			t.Errorf("orderAuditScope(%+v) = %q, want %q", tc.p, got, tc.want)
+		}
+	}
+}
+
+func TestPersonalZaloGroupChatResource(t *testing.T) {
+	for resource, want := range map[string]bool{
+		"products": true, "product_variants": true, "inventory": true, "orders": true,
+		resourceOrderCreate: true, resourceOrderUpdate: true,
+		resourceOrderCancel: false, "customers": false, "debt": false,
+	} {
+		if got := personalZaloGroupChatResource(resource); got != want {
+			t.Errorf("%s = %t, want %t", resource, got, want)
+		}
+	}
+}

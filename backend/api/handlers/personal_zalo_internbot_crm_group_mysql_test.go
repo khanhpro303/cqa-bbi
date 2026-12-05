@@ -2,10 +2,14 @@ package handlers
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // An Internbot draft in a personal Zalo group linked to a CRM group with a
@@ -48,9 +52,13 @@ func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	endpoint := models.ERPEndpoint{ID: "ep-orders", TenantID: tenant, GroupID: "grp-linked", Resource: "orders", IsEnabled: true, ScopeType: "own", AllBrands: true, CreatedAt: now, UpdatedAt: now}
-	if err := database.Create(&endpoint).Error; err != nil {
-		t.Fatal(err)
+	for _, endpoint := range []models.ERPEndpoint{
+		{ID: "ep-orders", TenantID: tenant, GroupID: "grp-linked", Resource: "orders", IsEnabled: true, ScopeType: "own", AllBrands: true, CreatedAt: now, UpdatedAt: now},
+		{ID: "ep-debt", TenantID: tenant, GroupID: "grp-linked", Resource: "debt", IsEnabled: true, ScopeType: "own", AllBrands: true, CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := database.Create(&endpoint).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	ctx := context.Background()
@@ -76,14 +84,36 @@ func TestInternbotCRMGroupScopeMySQL(t *testing.T) {
 	if !perms.PersonalZalo || perms.ZaloGroupID != "5001" || perms.ZaloUserID != "222" || perms.ChannelID != channelID || perms.AgentType != "public" {
 		t.Errorf("chat binding = %+v", perms)
 	}
-	if len(perms.Groups) != 1 || perms.Groups[0].GroupID != "grp-linked" || len(perms.Groups[0].Resources) != 1 {
+	if len(perms.Groups) != 1 || perms.Groups[0].GroupID != "grp-linked" || len(perms.Groups[0].Resources) != 2 {
 		t.Errorf("ERP grant = %+v, want the CRM group's endpoints", perms.Groups)
 	}
 	if allowed, scope, _ := perms.IsResourceAllowed("orders"); !allowed || scope != "own" {
 		t.Errorf("orders allowed=%t scope=%q", allowed, scope)
 	}
-	if allowed, _, _ := perms.IsResourceAllowed("debt"); allowed {
-		t.Error("debt allowed without an endpoint")
+
+	// The turn grant keeps only the group chat resources, for the Chatbot
+	// reply and for the Internbot draft that stands in for it: the group
+	// endpoint for debt is never used in a group chat.
+	cfg := &config.Config{EncryptionKey: "0123456789abcdef0123456789abcdef"}
+	settings := map[string]models.AppSetting{
+		"erp_integration_active":    {ValuePlain: "true"},
+		"ai_agent_erp_token_public": {ValuePlain: "fixture-public-erp"},
+	}
+	flow := engine.LangflowConfig{APIURL: "https://lf.example", APIKey: "key", FlowID: "private", PublicFlowID: "public"}
+	for _, draft := range []bool{false, true} {
+		grant, err := preparePersonalZaloDirectGrant(ctx, cfg, groupReq("5001"), identity, flow, "s", settings, agents.Plan{Mode: agents.ModeLegacy}, draft)
+		if err != nil || grant.erpPermissions == nil {
+			t.Fatalf("draft=%t: grant %+v err %v", draft, grant, err)
+		}
+		if allowed, _, _ := grant.erpPermissions.IsResourceAllowed("orders"); !allowed {
+			t.Errorf("draft=%t: orders not allowed", draft)
+		}
+		if allowed, _, _ := grant.erpPermissions.IsResourceAllowed("debt"); allowed {
+			t.Errorf("draft=%t: debt allowed in a group chat", draft)
+		}
+		if got := strings.HasPrefix(grant.turnID, internbotERPReadPrefix); got != draft {
+			t.Errorf("draft=%t: turn %q", draft, grant.turnID)
+		}
 	}
 
 	for _, groupID := range []string{"5002", "5003", "5004", "5999"} {

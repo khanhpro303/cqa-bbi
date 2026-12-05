@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,8 +64,13 @@ func TestInternbotCapabilitiesLegacy(t *testing.T) {
 	if got.Verified.Status != internbotReady || !reflect.DeepEqual(got.Verified.Tools, wantVerified) {
 		t.Fatalf("verified = %+v, want %v", got.Verified, wantVerified)
 	}
-	if got.CRMGroup.Status != internbotReady || !reflect.DeepEqual(got.CRMGroup.Tools, wantVerified) {
-		t.Fatalf("crm group = %+v, want %v", got.CRMGroup, wantVerified)
+	// A CRM group chat never gets customer or debt lookups, in Chatbot or
+	// Internbot (preparePersonalZaloDirectGrant).
+	wantGroup := slices.DeleteFunc(slices.Clone(wantVerified), func(name string) bool {
+		return name == "find_customer" || name == "lookup_debt"
+	})
+	if got.CRMGroup.Status != internbotReady || !reflect.DeepEqual(got.CRMGroup.Tools, wantGroup) {
+		t.Fatalf("crm group = %+v, want %v", got.CRMGroup, wantGroup)
 	}
 	blocked := map[string]string{}
 	for _, b := range got.Blocked {
@@ -106,7 +112,7 @@ func TestInternbotCapabilitiesCoverEveryCatalogTool(t *testing.T) {
 	t.Cleanup(func() { promotionService = previous })
 	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy}, true)
 	seen := map[string]bool{}
-	for _, name := range got.CRMGroup.Tools {
+	for _, name := range append(slices.Clone(got.Verified.Tools), got.CRMGroup.Tools...) {
 		seen[name] = true
 	}
 	for _, name := range got.Simulated {

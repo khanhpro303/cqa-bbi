@@ -201,7 +201,7 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 	if err != nil {
 		var refusal *orderDraftError
 		if errors.As(err, &refusal) {
-			writeAuditLog(tenantID, permissions, tool.resource, "", nil, args.OrderCode, 400, 0, "")
+			writeAuditLog(tenantID, permissions, tool.resource, orderAuditScope(permissions), nil, args.OrderCode, 400, 0, "")
 			return result(gin.H{"status": "error", "message": refusal.message}, true)
 		}
 		log.Printf("[order_draft] %s failed for %s: %v", tool.Name, permissions.ZaloUserID, err)
@@ -216,7 +216,7 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 			}
 			return result(gin.H{"error": "draft_unavailable", "message": message}, true)
 		}
-		writeAuditLog(tenantID, permissions, tool.resource, "", nil, action.OrderCode, 200, 1, "")
+		writeAuditLog(tenantID, permissions, tool.resource, orderAuditScope(permissions), nil, action.OrderCode, 200, 1, "")
 		return result(personalZaloOrderDraftResult(permissions), false)
 	}
 	if err := orderactions.Save(ctx, action); err != nil {
