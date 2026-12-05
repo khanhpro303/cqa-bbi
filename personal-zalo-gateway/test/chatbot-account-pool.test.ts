@@ -885,6 +885,50 @@ test('Chatbot collects direct fragments and sends a configured command as its ow
   assert.ok(calls.some((call) => call.text === 'dừng tư vấn' && !call.turn_messages));
 });
 
+test('direct order confirmation records successful delivery after the signed send check', async (t) => {
+  configureTestChatbot(t);
+  const deliveryReceipt = '123e4567-e89b-42d3-a456-426614174000';
+  const reply = 'Nhắn XÁC NHẬN để xác nhận.';
+  const sent: string[] = [];
+  let displayedAt = 0;
+  let sendReturnedAt = 0;
+  const sendMessage = async (text: string, threadId: string) => {
+    assert.equal(threadId, '20002');
+    sent.push(text);
+    displayedAt = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    sendReturnedAt = Date.now();
+  };
+  const acknowledgments: { request_id: string; delivery_sent_at: string }[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, request: RequestInit) => {
+    const body = JSON.parse(String(request.body));
+    if (body.delivery_part) {
+      assert.equal(body.delivery_token, deliveryToken);
+      assert.deepEqual(sent, []);
+      return Response.json({ allowed: true });
+    }
+    if (body.delivery_receipt) {
+      assert.deepEqual(sent, [reply]);
+      assert.equal(body.delivery_receipt, deliveryReceipt);
+      assert.equal(body.thread_id, '20002');
+      assert.equal(body.message_id, '41000');
+      const sentAt = Date.parse(body.delivery_sent_at);
+      assert.ok(sentAt >= Date.parse(body.sent_at) && sentAt <= displayedAt && sentAt < sendReturnedAt);
+      acknowledgments.push(body);
+      return new Response(null, { status: acknowledgments.length === 1 ? 503 : 204 });
+    }
+    return directReply({ reply, delivery_receipt: deliveryReceipt });
+  });
+  const { listener } = await connectFixture(t, { ownId: '10001', sendMessage });
+
+  await listener.message(directMessage('41000'));
+
+  assert.deepEqual(sent, [reply]);
+  assert.equal(acknowledgments.length, 2);
+  assert.equal(acknowledgments[0]?.delivery_sent_at, acknowledgments[1]?.delivery_sent_at);
+  assert.notEqual(acknowledgments[0]?.request_id, acknowledgments[1]?.request_id);
+});
+
 test('a new group text is signed with sender identity and replies to the originating group', async (t) => {
   configureTestChatbot(t);
   const deliveryReceipt = '123e4567-e89b-42d3-a456-426614174000';
@@ -1479,6 +1523,39 @@ test('Internbot stops delivery when the supervisor group is no longer present, i
 
   assert.equal(approvals, 1);
   assert.equal(sendMessage.mock.callCount(), 0);
+});
+
+test('Internbot order drafts and results go to the supervisor and legacy source routing is rejected', async (t) => {
+  configureTestChatbot(t);
+  const sourceGroup = '50005';
+  const confirmation = 'Giả lập sửa đơn ĐH0123';
+  const outcome = 'Đã chuẩn bị thao tác giả lập. Cloudify chưa thay đổi.';
+  const sendMessage = t.mock.fn(async (_outbound: unknown, _threadId: string, _type: number) => ({}));
+  const { listener } = await connectFixture(t, { ownId: '10001', groupIds: [sourceGroup, internbotGroup], sendMessage });
+  const checked: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (url.endsWith('/internbot/delivery')) {
+      assert.equal(body.supervisor_group_id, internbotGroup);
+      assert.equal(body.delivery_part, 'text');
+      const expected = body.message_id === '95601' ? confirmation : outcome;
+      assert.equal(body.delivery_digest, createHash('sha256').update(expected).digest('hex'));
+      checked.push(body.message_id);
+      return new Response(null, { status: 200 });
+    }
+    if (body.message_id === '95603') {
+      return Response.json({ internbot_delivery: { group_id: sourceGroup, source_order: true, text: confirmation, token: deliveryToken } });
+    }
+    return Response.json({
+      internbot_delivery: { group_id: internbotGroup, text: body.message_id === '95601' ? confirmation : outcome, token: deliveryToken },
+    });
+  });
+  await listener.message(groupMessage('95601'));
+  await listener.message(groupMessage('95602'));
+  await listener.message(groupMessage('95603'));
+  assert.deepEqual(checked, ['95601', '95602']);
+  assert.deepEqual(sendMessage.mock.calls.map((call) => call.arguments),
+    [[confirmation, internbotGroup, 1], [outcome, internbotGroup, 1]]);
 });
 
 test('an ambiguous Internbot Zalo send is retained separately from legacy drafts and is never replayed', async (t) => {

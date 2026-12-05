@@ -41,6 +41,12 @@ func appendOrderCartContext(ctx context.Context, tenantID, workKey string, permi
 	return systemPrompt + "\n\n" + block
 }
 
+// AppendOrderCartContext adds the shared OA ordering prompt and cart state to
+// a personal Zalo group turn that uses the same cart tools.
+func AppendOrderCartContext(ctx context.Context, tenantID, workKey string, permissions *engine.GroupPermissionContext, prompt string) string {
+	return appendOrderCartContext(ctx, tenantID, workKey, permissions, prompt)
+}
+
 // keepOrderConversation reports whether the intent classifier's verdict must
 // be overridden because the chat is in the middle of an order. Answers such
 // as "2", "cái carbon", "ok lấy vậy" read as small talk on their own, and

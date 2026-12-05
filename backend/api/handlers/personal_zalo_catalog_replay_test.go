@@ -95,6 +95,15 @@ func (cache *catalogReplayRedis) ProcessHook(next redis.ProcessHook) redis.Proce
 			}
 			return redis.Nil
 		case *redis.BoolCmd:
+			if c.Name() == "set" || c.Name() == "setnx" {
+				key := fmt.Sprint(args[1])
+				_, found := cache.values[key]
+				if !found {
+					cache.values[key] = fmt.Sprint(args[2])
+				}
+				c.SetVal(!found)
+				return nil
+			}
 			c.SetVal(true)
 			return nil
 		case *redis.IntCmd:

@@ -103,7 +103,7 @@ func TestPersonalZaloGroupAssistantRouting(t *testing.T) {
 	if err != nil || welcome.Reply != session.SessionWelcomeMessage {
 		t.Fatalf("opening keyword must send the configured welcome: %+v %v", welcome, err)
 	}
-	req.DeliveryReceipt = awaitPersonalZaloGroupDelivery(ctx, req, called, welcome.Reply)
+	req.DeliveryReceipt = awaitPersonalZaloGroupDelivery(ctx, req, called, welcome.Reply, "")
 	if req.DeliveryReceipt == "" || client.Exists(ctx, staffKey).Val() != 0 {
 		t.Fatal("a generated reply must wait for delivery before starting the staff window")
 	}

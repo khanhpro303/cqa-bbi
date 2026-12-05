@@ -200,7 +200,7 @@ func clearPersonalZaloStaffFollowup(ctx context.Context, req personalZaloChatbot
 	}
 }
 
-func awaitPersonalZaloGroupDelivery(ctx context.Context, req personalZaloChatbotRequest, turn personalZaloGroupTurn, reply string) string {
+func awaitPersonalZaloGroupDelivery(ctx context.Context, req personalZaloChatbotRequest, turn personalZaloGroupTurn, reply, receipt string) string {
 	sessionKey := personalZaloSessionKey(req)
 	sessionID, err := db.RedisClient.Get(ctx, sessionKey).Result()
 	if err != nil {
@@ -215,7 +215,9 @@ func awaitPersonalZaloGroupDelivery(ctx context.Context, req personalZaloChatbot
 	if err != nil {
 		return ""
 	}
-	receipt := uuid.NewString()
+	if receipt == "" {
+		receipt = uuid.NewString()
+	}
 	if err := db.RedisClient.Set(ctx, sessionKey+":delivery:"+receipt, record, personalZaloDeliveryTTL).Err(); err != nil {
 		log.Printf("[personal-zalo] could not stage group delivery for channel %s: %v", req.ChannelID, err)
 		return ""

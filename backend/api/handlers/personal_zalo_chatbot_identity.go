@@ -43,6 +43,7 @@ type personalZaloERPIdentity struct {
 	// that group's mã KH, not from the sender (see
 	// engine.ResolvePersonalZaloGroupERPPermissions).
 	CRMGroupID string
+	OrderScope string
 }
 
 // resolvePersonalZaloIdentityPermissions resolves the ERP permissions a

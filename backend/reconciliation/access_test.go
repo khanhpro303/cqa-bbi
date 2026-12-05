@@ -203,8 +203,12 @@ func TestReconciliationPersonalModesFollowCurrentChannelSwitches(t *testing.T) {
 	channel.PersonalZaloAutoReplyEnabled = false
 	channel.Metadata = `{"chatbot_mode":"internbot","internbot_enabled":true,"internbot_config_version":"version","internbot_supervisor_account_id":"100","supervisor_group_id":"400"}`
 	target.Mode = ModeInternbot
+	if channelAllowsReconciliation(channel, target) {
+		t.Fatal("Internbot must not use the source-group reconciliation sender")
+	}
+	target.GroupID = ""
 	if !channelAllowsReconciliation(channel, target) {
-		t.Fatal("enabled current Internbot mode denied")
+		t.Fatal("enabled Internbot direct reconciliation denied")
 	}
 	target.GroupID = "400"
 	if channelAllowsReconciliation(channel, target) {

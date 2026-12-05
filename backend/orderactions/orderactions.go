@@ -116,9 +116,8 @@ func normalize(text string) string {
 }
 
 // Save stores a new pending draft and supersedes any older pending draft of
-// the same chat, so a "1" always confirms the summary the customer saw last.
-// It also clears the chat's numbered menu, whose "1"/"2" would otherwise
-// compete with the confirmation.
+// the same chat so only the latest draft stays actionable. It also clears
+// the numbered menu used to select products or customers for that draft.
 func Save(ctx context.Context, action *models.OrderAction) error {
 	if action.ID == "" {
 		action.ID = uuid.NewString()
@@ -243,6 +242,23 @@ func finish(ctx context.Context, id, status, code, result, errText string) {
 		updates["order_code"] = code
 	}
 	db.DB.WithContext(ctx).Model(&models.OrderAction{}).Where("id = ?", id).Updates(updates)
+}
+
+// ConfirmedDraftReply replays an already recorded write outcome. The caller
+// must check who is allowed to see the draft and validate the confirmation.
+func ConfirmedDraftReply(action models.OrderAction) string {
+	switch action.Status {
+	case StatusDone:
+		return doneText(action, action.OrderCode)
+	case StatusFailed:
+		return "Dạ ERP đã từ chối yêu cầu. Đơn chưa được ghi."
+	case StatusUnknown:
+		return "Dạ chưa xác định được ERP đã ghi đơn hay chưa. Cần đối chiếu trên Cloudify trước khi gửi yêu cầu mới."
+	case StatusExecuting:
+		return "Đơn đang được xử lý. Anh/chị có thể thử gửi lại câu xác nhận để nhận kết quả."
+	default:
+		return ""
+	}
 }
 
 // CreatedOrderCode finds the order code Cloudify assigned in a create

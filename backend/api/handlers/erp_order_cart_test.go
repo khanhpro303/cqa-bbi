@@ -290,7 +290,7 @@ func TestBuildCartDraft(t *testing.T) {
 		"1. LS2 FF818 - Black - XL (SP462694)\n   2 cái × 4.490.000đ = 8.980.000đ",
 		"2. Kính FF818 (KINH01)\n   1 cái × 150.000đ = 150.000đ",
 		"Tổng: 2 sản phẩm, 3 món. Tạm tính 9.130.000đ",
-		"Ghi chú: giao chiều", "Trả lời 1", "\"LS2 FF818 lấy 2 cái\"", "\"bỏ Kính FF818\"", "30 phút",
+		"Ghi chú: giao chiều", orderactions.ConfirmationInstruction, "\"LS2 FF818 lấy 2 cái\"", "\"bỏ Kính FF818\"", "30 phút",
 	} {
 		if !strings.Contains(action.Summary, want) {
 			t.Errorf("summary misses %q:\n%s", want, action.Summary)

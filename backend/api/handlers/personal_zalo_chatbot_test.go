@@ -30,6 +30,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/zaloimage"
 	"gorm.io/driver/mysql"
@@ -94,6 +95,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	customerVerified.Store(true)
 	imagePrivate := false
 	imageReads := 0
+	var recordedOrder *models.OrderAction
 	if err := database.Callback().Query().After("gorm:query").Register("test:personal_zalo_chatbot", func(q *gorm.DB) {
 		switch row := q.Statement.Dest.(type) {
 		case *models.Channel:
@@ -192,6 +194,15 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				ep.GroupID = "private_bot"
 			}
 			*row = []models.ERPEndpoint{ep}
+			if recordedOrder != nil {
+				*row = append(*row, models.ERPEndpoint{Resource: "order_create", ScopeType: "own", IsEnabled: true, GroupID: ep.GroupID})
+			}
+		case *models.OrderAction:
+			if recordedOrder == nil || !slices.Contains(q.Statement.Vars, any(recordedOrder.WorkKey)) {
+				q.AddError(gorm.ErrRecordNotFound)
+				return
+			}
+			*row = *recordedOrder
 		case *models.CRMGroup:
 			if !slices.Contains(q.Statement.Vars, any(staffGroupID)) {
 				q.AddError(gorm.ErrRecordNotFound)
@@ -672,6 +683,51 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	}
 	erpPaused.Store(false)
 	checkSend(pending, "queue-erp-reenabled", http.StatusOK)
+	t.Run("direct order confirmation replays the saved result with signed delivery", func(t *testing.T) {
+		req := fresh
+		req.ThreadType, req.SenderID = personalZaloThreadUser, req.ThreadID
+		req.RequestID, req.MessageID, req.SentAt = uuid.NewString(), uuid.NewString(), time.Now()
+		identity, err := personalZaloOrderIdentity(t.Context(), channel, req)
+		if err != nil || identity.OrderScope == "" {
+			t.Fatalf("missing verified order scope: %+v, %v", identity, err)
+		}
+		p := engine.GroupPermissionContext{PersonalZalo: true, ChannelID: req.ChannelID, ZaloUserID: req.SenderID,
+			PersonalZaloOrderScope: identity.OrderScope}
+		recordedOrder = &models.OrderAction{ID: uuid.NewString(), TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID,
+			CreatedAt: req.SentAt.Add(-time.Minute), ExpiresAt: req.SentAt.Add(time.Minute), AgentType: "public",
+			CustomerCode: "S001", Kind: orderactions.KindCreate, Status: orderactions.StatusDone, OrderCode: "CQA-FIXTURE-ORDER",
+			WorkKey: chatOrderWorkKey(&p), Summary: "Bản nháp tạo đơn" + orderactions.ConfirmationFooter(orderactions.DraftTTL)}
+		t.Cleanup(func() { recordedOrder = nil })
+		client := redis.NewClient(&redis.Options{Addr: "fixture"})
+		client.AddHook(&catalogReplayRedis{values: make(map[string]string)})
+		originalRedis := db.RedisClient
+		db.RedisClient = client
+		t.Cleanup(func() { db.RedisClient = originalRedis; _ = client.Close() })
+		req.Text = orderactions.ConfirmText
+		if res := submit(req, secret, gatewaySecret); res.Code != http.StatusOK ||
+			!strings.Contains(res.Body.String(), orderactions.ConfirmationUnavailableText) || strings.Contains(res.Body.String(), recordedOrder.OrderCode) {
+			t.Fatalf("unacknowledged draft: status=%d body=%s", res.Code, res.Body)
+		}
+		req.RequestID = uuid.NewString()
+		if err := orderactions.MarkConfirmationDelivered(t.Context(), recordedOrder.ID, req.SentAt.Add(-time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		calls := flowCalls.Load()
+		res := submit(req, secret, gatewaySecret)
+		var delivery struct {
+			Reply string `json:"reply"`
+			Token string `json:"delivery_token"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &delivery); err != nil || res.Code != http.StatusOK ||
+			delivery.Token == "" || !strings.Contains(delivery.Reply, recordedOrder.OrderCode) || flowCalls.Load() != calls {
+			t.Fatalf("confirmation replay: status=%d body=%s err=%v", res.Code, res.Body, err)
+		}
+		req.DeliveryToken, req.DeliveryPart, req.DeliveryDigest = delivery.Token, "text", personalZaloIdentityDigest(delivery.Reply)
+		checkSend(req, "order-result-current-access", http.StatusOK)
+		erpPaused.Store(true)
+		checkSend(req, "order-result-paused-access", http.StatusNoContent)
+		erpPaused.Store(false)
+	})
 	customerERP.Store(false)
 	checkSend(pending, "queue-erp-token-disabled", http.StatusNoContent)
 	staffVerified.Store(true)

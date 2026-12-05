@@ -62,7 +62,7 @@ export type PersonalZaloChatbotResult =
 export type PersonalZaloDeliveryAuthorization = 'allowed' | 'denied' | 'retryable';
 
 type DeliveryRequest =
-  | { kind: 'group_receipt'; receipt: string }
+  | { kind: 'delivery_receipt'; receipt: string; sentAt: number }
   | { kind: 'direct_authorization'; token: string; part: 'text' | 'image'; digest: string }
   | { kind: 'internbot_authorization'; groupId: string; token: string; part: 'text' | 'image'; digest: string };
 
@@ -256,8 +256,8 @@ export function buildChatbotRequest(
   if (!botMentioned && !(wakeText ?? text).trim() && anchorImages.length === 0 && anchorSources.length === 0) return null;
 
   const requestId = randomUUID();
-  if (deliveryRequest?.kind === 'group_receipt' &&
-      (message.threadType !== 'group' || !receiptUUID.test(deliveryRequest.receipt))) return null;
+  if (deliveryRequest?.kind === 'delivery_receipt' &&
+      (!receiptUUID.test(deliveryRequest.receipt) || !Number.isFinite(deliveryRequest.sentAt))) return null;
   if (deliveryRequest?.kind === 'direct_authorization' &&
       (message.threadType !== 'user' || deliveryRequest.token.length < 16 || deliveryRequest.token.length > 4_096 ||
        !/^[a-f0-9]{64}$/.test(deliveryRequest.digest))) return null;
@@ -318,7 +318,10 @@ export function buildChatbotRequest(
     payload.bot_mentioned = true;
   }
   if (wakeText !== undefined) payload.group_wake_text = wakeText;
-  if (deliveryRequest?.kind === 'group_receipt') payload.delivery_receipt = deliveryRequest.receipt;
+  if (deliveryRequest?.kind === 'delivery_receipt') {
+    payload.delivery_receipt = deliveryRequest.receipt;
+    payload.delivery_sent_at = new Date(deliveryRequest.sentAt).toISOString();
+  }
   if (deliveryRequest?.kind === 'direct_authorization' || deliveryRequest?.kind === 'internbot_authorization') {
     payload.delivery_token = deliveryRequest.token;
     payload.delivery_part = deliveryRequest.part;
@@ -671,9 +674,10 @@ export async function requestPersonalZaloChatbotTurn(
       return { outcome: 'unknown', error: 'invalid_cqa_reply' };
     }
     const reply: PersonalZaloChatbotReply = { reply: payload.reply };
-    if (message.threadType === 'group' && typeof payload.delivery_receipt === 'string' && receiptUUID.test(payload.delivery_receipt)) {
+    if (typeof payload.delivery_receipt === 'string' && receiptUUID.test(payload.delivery_receipt)) {
       reply.deliveryReceipt = payload.delivery_receipt;
-    } else if (message.threadType === 'user') {
+    }
+    if (message.threadType === 'user') {
       if (typeof payload.delivery_token !== 'string' || payload.delivery_token.length < 16 || payload.delivery_token.length > 4_096) {
         return { outcome: 'unknown', error: 'invalid_cqa_delivery_token' };
       }
@@ -924,38 +928,40 @@ export async function acknowledgePersonalZaloChatbotDelivery(
   account: GatewayAccountRecord,
   message: IncomingGatewayMessage,
   deliveryReceipt: string,
+  sentAt: number,
 ): Promise<void> {
   const deployment = personalZaloChatbotConfig();
-  if (!deployment || message.threadType !== 'group') return;
-  // The original turn already passed the live-message age check. Receipts use
-  // that same immutable identity even when Zalo sending waited in the queue.
-  const request = buildChatbotRequest(account, message, deployment, Date.now(), {
-    kind: 'group_receipt', receipt: deliveryReceipt,
-  });
-  if (!request) return;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), deliveryReceiptTimeoutMs);
-  try {
-    const response = await fetch(request.url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-CQA-Request-Id': request.requestId,
-        'X-CQA-Timestamp': request.timestamp,
-        'X-CQA-Signature': request.signature,
-        'X-CQA-Chatbot-Signature': request.chatbotSignature,
-      },
-      body: request.body,
-      signal: controller.signal,
-      redirect: 'error',
+  if (!deployment) return;
+  // Acknowledge only a successful send. Keep its attempt time across retries
+  // because Zalo can display the draft before the SDK returns.
+  for (let attempt = 0; attempt < deliveryAuthorizationAttempts; attempt++) {
+    const request = buildChatbotRequest(account, message, deployment, Date.now(), {
+      kind: 'delivery_receipt', receipt: deliveryReceipt, sentAt,
     });
-    if (response.status !== 204) {
-      logger.warn(`[chatbot] CQA rejected personal Zalo delivery receipt with HTTP ${response.status}`);
+    if (!request) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), deliveryReceiptTimeoutMs);
+    try {
+      const response = await fetch(request.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-CQA-Request-Id': request.requestId,
+          'X-CQA-Timestamp': request.timestamp,
+          'X-CQA-Signature': request.signature,
+          'X-CQA-Chatbot-Signature': request.chatbotSignature,
+        },
+        body: request.body,
+        signal: controller.signal,
+        redirect: 'error',
+      });
+      if (response.status === 204) return;
+      logger.warn('CQA rejected personal Zalo delivery receipt', response.status);
+      if (response.status < 500) return;
+    } catch (error) {
+      logger.warn('[chatbot] CQA personal Zalo delivery receipt failed', error);
+    } finally {
+      clearTimeout(timer);
     }
-  } catch (error) {
-    logger.warn('[chatbot] CQA personal Zalo delivery receipt failed', error);
-  } finally {
-    clearTimeout(timer);
   }
 }

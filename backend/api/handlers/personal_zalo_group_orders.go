@@ -1,0 +1,501 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
+	"github.com/vietbui/chat-quality-agent/pkg"
+)
+
+const personalZaloOrderReplyLimit = 1800
+
+var personalZaloLegacyOrderCommand = regexp.MustCompile(`(?i)^(XÁC NHẬN|HỦY|HUỶ) (CQA-[0-9a-f]{12})$`)
+
+func personalZaloGroupIdentity(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) (personalZaloERPIdentity, error) {
+	if req.ThreadType != personalZaloThreadGroup {
+		return personalZaloERPIdentity{}, nil
+	}
+	groupID, err := personalZaloInternbotCRMGroup(ctx, channel, req.ThreadID)
+	if err != nil || groupID == "" {
+		return personalZaloERPIdentity{}, err
+	}
+	mode, err := decodePersonalZaloInternbotConfig(channel.Metadata)
+	if err != nil {
+		return personalZaloERPIdentity{}, err
+	}
+	return personalZaloERPIdentity{
+		AgentType: "public", ID: "crm-group:" + groupID, CRMGroupID: groupID,
+		OrderScope: personalZaloIdentityDigest(strings.Join([]string{req.AccountExternalID, groupID, mode.Mode, mode.Version}, "\x00")),
+	}, nil
+}
+
+func personalZaloOrderIdentity(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) (personalZaloERPIdentity, error) {
+	if req.ThreadType == personalZaloThreadGroup {
+		return personalZaloGroupIdentity(ctx, channel, req)
+	}
+	identity, err := resolvePersonalZaloERPIdentity(ctx, channel, req)
+	if err != nil || identity.ID == "" {
+		return identity, err
+	}
+	mode, err := decodePersonalZaloInternbotConfig(channel.Metadata)
+	if err != nil {
+		return personalZaloERPIdentity{}, err
+	}
+	identity.OrderScope = personalZaloIdentityDigest(strings.Join(
+		[]string{req.AccountExternalID, req.ThreadType, identity.AgentType, identity.ID, mode.Mode, mode.Version}, "\x00"))
+	return identity, nil
+}
+
+func personalZaloMayDraftOrder(p *engine.GroupPermissionContext, tool erpMCPTool) bool {
+	if p == nil || !p.PersonalZalo || p.DryRun || p.PersonalZaloOrderScope == "" ||
+		p.ChannelID == "" || p.ZaloUserID == "" || p.TurnID == "" ||
+		(tool.resource != resourceOrderCreate && tool.resource != resourceOrderUpdate) || !p.ToolAllowed(tool.Name) {
+		return false
+	}
+	switch p.AgentType {
+	case "public":
+		if p.CustomerCode == "" {
+			return false
+		}
+	case "private":
+		if p.ZaloGroupID != "" || personalZaloOrderPreview(p) {
+			return false
+		}
+	default:
+		return false
+	}
+	allowed, _ := orderactions.WriteScope(p, tool.resource)
+	return allowed
+}
+
+// Only the gateway signs this turn marker. Internbot previews may reuse the
+// cart and ERP reads, but never get a confirmable draft in order_actions.
+func personalZaloOrderPreview(p *engine.GroupPermissionContext) bool {
+	return p.Simulate || strings.HasPrefix(p.TurnID, internbotERPReadPrefix)
+}
+
+func chatOrderWorkKey(p *engine.GroupPermissionContext) string {
+	if !p.PersonalZalo {
+		return engine.BuildSessionKey(p.ChannelID, p.ZaloUserID, p.ZaloGroupID)
+	}
+	// Isolate each requester and chatbot mode, including in shared group sessions.
+	return "personal-zalo-order:" + personalZaloIdentityDigest(strings.Join(
+		[]string{p.ChannelID, p.ZaloGroupID, p.ZaloUserID, p.PersonalZaloOrderScope}, "\x00"))
+}
+
+func personalZaloOrderSummary(action *models.OrderAction, preview bool) string {
+	draftTTL := orderactions.DraftTTL
+	if action.CartID != "" {
+		draftTTL = orderactions.CartDraftTTL
+	}
+	summary := strings.TrimSuffix(action.Summary, orderactions.ConfirmationFooter(draftTTL))
+	summary = strings.TrimSpace(redactPersonalZaloInternbotSecrets(summary))
+	if preview {
+		summary = strings.NewReplacer("📝 XÁC NHẬN ĐƠN HÀNG", "TẠO ĐƠN", "📝 Xác nhận TẠO ĐƠN", "TẠO ĐƠN",
+			"📝 Xác nhận SỬA ĐƠN", "SỬA ĐƠN").Replace(summary)
+		return summary + "\n\nĐây là bản giả lập. Cloudify chưa thay đổi."
+	}
+	return summary + "\n" + orderactions.ConfirmationFooter(orderactions.DraftTTL)
+}
+
+func personalZaloOrderPreviewKey(turnID string) string { return "internbot-order-preview:" + turnID }
+func personalZaloOrderReceiptKey(turnID string) string { return "personal-zalo-order-turn:" + turnID }
+func personalZaloOrderSourceKey(id string) string      { return "personal-zalo-order-draft:" + id }
+
+func stagePersonalZaloOrder(ctx context.Context, p *engine.GroupPermissionContext, action *models.OrderAction, revision string) error {
+	preview := personalZaloOrderPreview(p)
+	if db.RedisClient == nil || (!preview && action.Kind == orderactions.KindUpdate && revision == "") {
+		return errors.New("order draft state unavailable")
+	}
+	action.Summary = personalZaloOrderSummary(action, preview)
+	if personalZaloUTF16Len(action.Summary) > personalZaloOrderReplyLimit {
+		return refuse("Bản tóm tắt quá dài để gửi đủ từng dòng trên Zalo. Hãy làm rõ cách chia yêu cầu trước khi lên đơn.")
+	}
+	if preview {
+		// Persist only the text to be delivered. There is no action to confirm.
+		return db.RedisClient.Set(ctx, personalZaloOrderPreviewKey(p.TurnID), action.Summary, orderactions.DraftTTL).Err()
+	}
+	action.ExpiresAt = time.Now().Add(orderactions.DraftTTL)
+	proof := "create"
+	if revision != "" {
+		proof = revision
+	}
+	if err := db.RedisClient.Set(ctx, personalZaloOrderSourceKey(action.ID), proof, orderactions.DraftTTL).Err(); err != nil {
+		return err
+	}
+	if err := orderactions.Save(ctx, action); err != nil {
+		return err
+	}
+	if err := db.RedisClient.Set(ctx, personalZaloOrderReceiptKey(p.TurnID), action.ID, orderactions.DraftTTL).Err(); err != nil {
+		orderactions.Decline(ctx, action.ID, p.ZaloUserID)
+		return err
+	}
+	return nil
+}
+
+func personalZaloOrderDraftResult(p *engine.GroupPermissionContext) gin.H {
+	if personalZaloOrderPreview(p) {
+		return gin.H{"status": "success", "message": "personal_zalo_order_preview_ready",
+			"note": "Đã soạn bản giả lập cho nhóm giám thị. Cloudify chưa thay đổi."}
+	}
+	return gin.H{"status": "success", "message": "personal_zalo_confirmation_ready",
+		"note": "Hệ thống sẽ gửi bản xác nhận cùng hướng dẫn XÁC NHẬN. Đơn chưa được ghi."}
+}
+
+func personalZaloPreparedOrder(ctx context.Context, p *engine.GroupPermissionContext) string {
+	if p == nil || p.PersonalZaloOrderScope == "" || db.RedisClient == nil {
+		return ""
+	}
+	if personalZaloOrderPreview(p) {
+		return db.RedisClient.Get(ctx, personalZaloOrderPreviewKey(p.TurnID)).Val()
+	}
+	value, err := db.RedisClient.Get(ctx, personalZaloOrderReceiptKey(p.TurnID)).Result()
+	if err != nil {
+		return ""
+	}
+	action, ok := orderactions.Pending(ctx, p.TenantID, chatOrderWorkKey(p))
+	if !ok || action.ID != value {
+		return ""
+	}
+	return action.Summary
+}
+
+func personalZaloOrderSendKey(receipt string) string { return "personal-zalo-order-send:" + receipt }
+
+func stagePersonalZaloOrderDelivery(ctx context.Context, p *engine.GroupPermissionContext, req personalZaloChatbotRequest, summary string) string {
+	if p == nil || personalZaloOrderPreview(p) || db.RedisClient == nil {
+		return ""
+	}
+	id, err := db.RedisClient.Get(ctx, personalZaloOrderReceiptKey(p.TurnID)).Result()
+	if err != nil {
+		return ""
+	}
+	action, ok := orderactions.Pending(ctx, p.TenantID, chatOrderWorkKey(p))
+	if !ok || action.ID != id || action.Summary != summary {
+		return ""
+	}
+	receipt := uuid.NewString()
+	value := id + "\x00" + personalZaloDeliveryBinding(req)
+	if err := db.RedisClient.Set(ctx, personalZaloOrderSendKey(receipt), value, orderactions.DraftTTL).Err(); err != nil {
+		return ""
+	}
+	return receipt
+}
+
+func acknowledgePersonalZaloOrder(ctx context.Context, req personalZaloChatbotRequest, now time.Time) (bool, error) {
+	if db.RedisClient == nil || req.DeliverySentAt.IsZero() {
+		return false, nil
+	}
+	value, err := db.RedisClient.Get(ctx, personalZaloOrderSendKey(req.DeliveryReceipt)).Result()
+	if err == redis.Nil {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	id, subject, ok := strings.Cut(value, "\x00")
+	if !ok || subject != personalZaloDeliveryBinding(req) || req.DeliverySentAt.Before(req.SentAt) ||
+		req.DeliverySentAt.After(now.Add(30*time.Second)) {
+		return true, nil
+	}
+	return true, orderactions.MarkConfirmationDelivered(ctx, id, req.DeliverySentAt)
+}
+
+func findCloudifyOrderForDraft(client *pkg.CloudifyClient, code string) (map[string]any, error) {
+	rows, err := client.SearchCustomEndpointWithBody("saorders/search", map[string]any{"SO_DON_HANG": code})
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if strings.EqualFold(getMapString(row, "SO_DON_HANG", "MA_HOA_DON", "name"), code) {
+			return row, nil
+		}
+	}
+	return nil, nil
+}
+
+func cloudifyOrderRevision(row map[string]any) string {
+	body, lines := orderBodyFromRow(row)
+	data, _ := json.Marshal([]any{body, lines, orderCustomerCode(row)})
+	return personalZaloIdentityDigest(string(data))
+}
+
+func personalZaloOrderAllowed(p *engine.GroupPermissionContext, resource, customerCode string) bool {
+	allowed, scope := orderactions.WriteScope(p, resource)
+	customerCode = leadingCustomerCode(customerCode)
+	if !allowed || customerCode == "" {
+		return false
+	}
+	if p.AgentType == "public" {
+		return codesContain(p.CustomerCodes, customerCode)
+	}
+	var assigned []string
+	if scope == "assigned" {
+		groupIDs := make([]string, 0, len(p.Groups))
+		for _, group := range p.Groups {
+			groupIDs = append(groupIDs, group.GroupID)
+		}
+		var err error
+		assigned, err = resolveGroupCustomerCodes(p.TenantID, groupIDs)
+		if err != nil {
+			return false
+		}
+	}
+	return isOrderAuthorized(customerCode, scope, p.CustomerCodes, assigned)
+}
+
+// A signed short reply can only act on a delivered draft for the same
+// requester and conversation. Bind the inbound message before mutating it.
+func readPersonalZaloOrderReply(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, identity personalZaloERPIdentity,
+	settings map[string]models.AppSetting, currentText string) (string, personalZaloDirectGrant, bool) {
+	var grant personalZaloDirectGrant
+	reply := orderactions.ParseShortReply(currentText)
+	agentToken := personalZaloERPAgentToken(settings, identity.AgentType)
+	if reply == orderactions.ReplyNone || identity.OrderScope == "" || agentToken == "" || db.RedisClient == nil {
+		return "", grant, false
+	}
+	p, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+	if err != nil {
+		return "", grant, false
+	}
+	grant = personalZaloDirectGrant{grantHash: personalZaloPermissionsHash(p), agentToken: agentToken, turnID: "order-confirmation"}
+	p.PersonalZaloOrderScope = identity.OrderScope
+	workKey := chatOrderWorkKey(&p)
+	bindingKey := "personal-zalo-order-reply:" + personalZaloIdentityDigest(workKey+"\x00"+req.MessageID)
+	bound, err := db.RedisClient.Get(ctx, bindingKey).Result()
+	if err != nil && err != redis.Nil {
+		return "", grant, true
+	}
+	query := db.DB.WithContext(ctx).Where("tenant_id = ? AND work_key = ?", req.TenantID, workKey)
+	var action models.OrderAction
+	if bound != "" {
+		err = query.Where("id = ?", bound).Take(&action).Error
+	} else {
+		err = query.Where("expires_at > ?", time.Now()).Order("created_at DESC, id DESC").Take(&action).Error
+	}
+	if err != nil || !personalZaloOrderMatches(&action, req) || !orderactions.UsesShortConfirmation(action.Summary) {
+		return "", grant, bound != ""
+	}
+	if !orderactions.ConfirmationDeliveredBefore(ctx, action.ID, req.SentAt) {
+		return orderactions.ConfirmationUnavailableText, grant, true
+	}
+	if bound == "" {
+		if stored, err := db.RedisClient.SetNX(ctx, bindingKey, action.ID, orderactions.CartDraftTTL).Result(); err != nil || !stored {
+			return "", grant, true
+		}
+	}
+	if action.Status == orderactions.StatusPending && !action.ExpiresAt.After(time.Now()) {
+		return "Dạ bản nháp đã hết hạn. Anh/chị gửi lại yêu cầu giúp em ạ.", grant, true
+	}
+	if reply == orderactions.ReplyDecline {
+		if action.Status == orderactions.StatusPending && orderactions.Decline(ctx, action.ID, req.SenderID) {
+			return "Dạ em đã bỏ bản nháp. Cloudify chưa có thay đổi.", grant, true
+		}
+		return "", grant, true
+	}
+	return confirmPersonalZaloOrder(ctx, cfg, req, identity, p, &action), grant, true
+}
+
+func personalZaloOrderMatches(action *models.OrderAction, req personalZaloChatbotRequest) bool {
+	groupID := req.ThreadID
+	if req.ThreadType == personalZaloThreadUser {
+		if req.ThreadID != req.SenderID {
+			return false
+		}
+		groupID = ""
+	}
+	return action.TenantID == req.TenantID && action.ChannelID == req.ChannelID &&
+		action.ZaloGroupID == groupID && action.ZaloUserID == req.SenderID &&
+		!req.SentAt.Before(action.CreatedAt)
+}
+
+func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, identity personalZaloERPIdentity,
+	p engine.GroupPermissionContext, action *models.OrderAction) string {
+	const temporarilyUnavailable = "Dạ em chưa thể kiểm tra để ghi đơn. Anh/chị thử gửi lại câu xác nhận sau ít phút ạ."
+	const noPermission = "Dạ phiên chat này hiện chưa có quyền ghi hoặc xác minh kết quả ghi đơn."
+	const changedOrder = "Dạ đơn đã thay đổi sau khi lên bản nháp. Anh/chị gửi lại nội dung cần sửa để em kiểm tra và lập bản xác nhận mới ạ."
+	resource := resourceOrderCreate
+	if action.Kind == orderactions.KindUpdate {
+		resource = resourceOrderUpdate
+	}
+	if action.AgentType != identity.AgentType || !personalZaloOrderAllowed(&p, resource, action.CustomerCode) ||
+		(action.Kind != orderactions.KindCreate && action.Kind != orderactions.KindUpdate) {
+		return noPermission
+	}
+	if action.Status != orderactions.StatusPending {
+		return orderactions.ConfirmedDraftReply(*action)
+	}
+	if db.RedisClient == nil {
+		return temporarilyUnavailable
+	}
+	proof, err := db.RedisClient.Get(ctx, personalZaloOrderSourceKey(action.ID)).Result()
+	if err != nil {
+		return temporarilyUnavailable
+	}
+	erpURL, erpDB, login, password, err := loadCloudifyCredentials(req.TenantID, cfg)
+	if err != nil || erpURL == "" || login == "" || password == "" {
+		return temporarilyUnavailable
+	}
+	client := &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: login, Password: password}
+
+	var existing []orderLine
+	readUnchangedOrder := func() (map[string]any, bool, error) {
+		row, err := findCloudifyOrderForDraft(client, action.OrderCode)
+		id, _ := orderRowID(row)
+		return row, row != nil && id == action.OrderID && cloudifyOrderRevision(row) == proof, err
+	}
+	if action.Kind == orderactions.KindUpdate {
+		lockKey := "personal-zalo-order-write:" + personalZaloIdentityDigest(req.TenantID+"\x00"+action.OrderCode)
+		lockToken := uuid.NewString()
+		locked, err := db.RedisClient.SetNX(ctx, lockKey, lockToken, 2*time.Minute).Result()
+		if err != nil || !locked {
+			return temporarilyUnavailable
+		}
+		defer db.RedisClient.Eval(context.WithoutCancel(ctx),
+			`if redis.call("GET",KEYS[1]) == ARGV[1] then return redis.call("DEL",KEYS[1]) end return 0`,
+			[]string{lockKey}, lockToken)
+		row, unchanged, err := readUnchangedOrder()
+		if err != nil {
+			return temporarilyUnavailable
+		}
+		if !unchanged {
+			orderactions.Decline(ctx, action.ID, req.SenderID)
+			return changedOrder
+		}
+		_, existing = orderBodyFromRow(row)
+	}
+
+	needed, err := personalZaloOrderStockNeeded(action.Payload, existing)
+	if err != nil {
+		return temporarilyUnavailable
+	}
+	if len(needed) > 0 {
+		stock, err := engine.MainWarehouseStock(ctx, req.TenantID, client)
+		if err != nil {
+			return temporarilyUnavailable
+		}
+		if sku := personalZaloOrderShortSKU(needed, stock); sku != "" {
+			orderactions.Decline(ctx, action.ID, req.SenderID)
+			return fmt.Sprintf("Dạ kho tổng hiện chưa đủ cho mã %s theo bản nháp. Anh/chị muốn điều chỉnh như thế nào ạ?", sku)
+		}
+	}
+
+	// Re-resolve the live Chatbot channel. An Internbot channel cannot
+	// confirm an order, including a stale draft created before a mode switch.
+	channel, enabled, err := personalZaloChatbotChannel(ctx, req)
+	if err != nil || !enabled {
+		return noPermission
+	}
+	if approved, err := personalZaloThreadApproved(ctx, req); err != nil || !approved {
+		return noPermission
+	}
+	latest, err := personalZaloOrderIdentity(ctx, channel, req)
+	if err != nil || latest.OrderScope != identity.OrderScope || latest.AgentType != action.AgentType {
+		return noPermission
+	}
+	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID,
+		append([]string{"chatbot_active", "ai_agent_erp_token_" + latest.AgentType, "ai_agent_erp_token"}, erpActivationKeys...)...)
+	if err != nil || !personalZaloChatbotMasterEnabled(settings) || personalZaloERPAgentToken(settings, latest.AgentType) == "" {
+		return noPermission
+	}
+	permission, err := resolvePersonalZaloIdentityPermissions(ctx, req, latest)
+	if err != nil {
+		return noPermission
+	}
+	if !personalZaloOrderAllowed(&permission, resource, action.CustomerCode) {
+		return noPermission
+	}
+	// Cloudify search cannot lock the remote row. Check its revision again
+	// after the slow stock and permission reads to avoid applying stale lines.
+	if action.Kind == orderactions.KindUpdate {
+		_, unchanged, err := readUnchangedOrder()
+		if err != nil {
+			return temporarilyUnavailable
+		}
+		if !unchanged {
+			orderactions.Decline(ctx, action.ID, req.SenderID)
+			return changedOrder
+		}
+	}
+	outcome, err := orderactions.Commit(ctx, action.ID, req.SenderID, client)
+	if errors.Is(err, orderactions.ErrNotClaimable) {
+		return ""
+	}
+	if err != nil {
+		return temporarilyUnavailable
+	}
+	action.Status, action.OrderCode = outcome.Status, outcome.OrderCode
+	return orderactions.ConfirmedDraftReply(*action)
+}
+
+func personalZaloOrderStockNeeded(payload string, existing []orderLine) (map[string]float64, error) {
+	var body struct {
+		Lines []orderLine `json:"DON_DAT_HANG_CHI_TIET"`
+	}
+	if err := json.Unmarshal([]byte(payload), &body); err != nil {
+		return nil, err
+	}
+	totals := make(map[string]float64)
+	for _, line := range body.Lines {
+		totals[strings.ToUpper(strings.TrimSpace(line.SKU))] += line.Quantity
+	}
+	for _, line := range existing {
+		totals[strings.ToUpper(strings.TrimSpace(line.SKU))] -= line.Quantity
+	}
+	for sku, quantity := range totals {
+		if sku == "" || quantity <= 0 {
+			delete(totals, sku)
+		}
+	}
+	return totals, nil
+}
+
+func personalZaloOrderShortSKU(needed, stock map[string]float64) string {
+	totals := make(map[string]float64, len(stock))
+	for sku, total := range stock {
+		totals[strings.ToUpper(strings.TrimSpace(sku))] += total
+	}
+	var short string
+	for sku, qty := range needed {
+		if totals[sku] < qty && (short == "" || sku < short) {
+			short = sku
+		}
+	}
+	return short
+}
+
+// Only the supervisor group receives the simulated operation.
+func replyPersonalZaloInternbotOrder(c *gin.Context, cfg *config.Config, req personalZaloChatbotRequest, mode personalZaloInternbotConfig,
+	identity personalZaloERPIdentity, grant personalZaloDirectGrant, text string) int {
+	if text == "" || req.ThreadID == mode.SupervisorGroupID {
+		return http.StatusNoContent
+	}
+	group := clipPersonalZaloInternbotText(strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(req.SourceName)), " "), 48)
+	sender := clipPersonalZaloInternbotText(strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(req.SenderName)), " "), 48)
+	source := "Chat riêng"
+	if req.ThreadType == personalZaloThreadGroup {
+		source = "Nhóm: " + firstNonEmpty(group, req.ThreadID)
+	}
+	message := fmt.Sprintf("Internbot · Giả lập đơn\n%s\nKhách: %s\n\n%s",
+		source, firstNonEmpty(sender, req.SenderID), text)
+	delivery, err := buildPersonalZaloInternbotDelivery(cfg.EncryptionKey, req, mode, identity, grant, message, nil)
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	c.JSON(http.StatusOK, gin.H{"internbot_delivery": delivery})
+	return http.StatusOK
+}

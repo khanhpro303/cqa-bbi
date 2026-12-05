@@ -106,9 +106,8 @@ func erpMCPListedTools(tenantID, agentType string, preview, personalComplaint bo
 	return append(tools, recommendTools(tenantID)...)
 }
 
-// personalZaloRefusedTool reports whether Personal Zalo turns may never call
-// a tool, whoever chats and whichever agent answers: the order cart and order
-// changes run on the Zalo OA only.
+// personalZaloRefusedTool identifies order tools that require an explicit
+// group order scope on Personal Zalo.
 func personalZaloRefusedTool(name string) bool {
 	_, cart := findCartTool(name)
 	_, order := findOrderTool(name)
@@ -469,6 +468,9 @@ func (t mcpTurn) filter(tools []erpMCPTool) []erpMCPTool {
 		if isKiotVietReconcileTool(tool) && (t.permissions.VerifiedZaloCustomerID == "" || t.permissions.DryRun || t.permissions.Simulate) {
 			continue
 		}
+		if t.permissions.PersonalZalo && personalZaloRefusedTool(tool.Name) && !personalZaloMayDraftOrder(t.permissions, tool) {
+			continue
+		}
 		if t.permissions.ToolAllowed(tool.Name) && !(t.permissions.DryRun && agents.ToolWrites(tool.Name)) {
 			out = append(out, tool)
 		}
@@ -501,7 +503,13 @@ func (t mcpTurn) refuse(name string) string {
 		return `{"error":"dry_run","message":"Đang chạy thử: công cụ ghi dữ liệu không được gọi."}`
 	}
 	if t.permissions.PersonalZalo && personalZaloRefusedTool(name) {
-		return `{"error":"forbidden_scope","message":"Kênh Zalo cá nhân chỉ hỗ trợ tra cứu ERP. Vui lòng dùng Zalo OA để đặt, sửa hoặc huỷ đơn."}`
+		tool, cart := findCartTool(name)
+		if !cart {
+			tool, _ = findOrderTool(name)
+		}
+		if !personalZaloMayDraftOrder(t.permissions, tool) {
+			return `{"error":"forbidden_scope","message":"Phiên chat này chưa có quyền thực hiện thao tác đơn hàng."}`
+		}
 	}
 	return ""
 }

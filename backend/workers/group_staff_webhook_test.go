@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -52,6 +54,7 @@ func TestStaffGroupWebhookAnswersInOpeningTurn(t *testing.T) {
 	group := models.CRMGroup{ID: "crm", TenantID: "tenant", ChannelID: "channel", ZaloGroupID: "group", CustomerCode: "S084"}
 	channel := models.Channel{ID: group.ChannelID, TenantID: group.TenantID, AutoReplyEnabled: true, CredentialsEncrypted: creds,
 		Metadata: `{"session_keyword":"Chào Bull; Hi Bull","group_staff_call_only":true,"group_bot_names":"Bull;bot"}`}
+	var pendingOrder *models.OrderAction
 	err = database.Callback().Query().After("gorm:query").Register("test:staff-session", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
 		case *[]models.Channel:
@@ -70,6 +73,12 @@ func TestStaffGroupWebhookAnswersInOpeningTurn(t *testing.T) {
 			}
 		case *[]models.ERPEndpoint:
 			*row = []models.ERPEndpoint{{Resource: "inventory", IsEnabled: true, ScopeType: "own", ProductGroups: "Nguyên Đầu"}}
+		case *models.OrderAction:
+			if pendingOrder == nil {
+				_ = tx.AddError(gorm.ErrRecordNotFound)
+			} else {
+				*row = *pendingOrder
+			}
 		}
 	})
 	if err != nil {
@@ -179,4 +188,29 @@ func TestStaffGroupWebhookAnswersInOpeningTurn(t *testing.T) {
 			t.Fatalf("opening with %q: got replies %v, flow calls %d, error %v", tc.text, replies, flowCalls, err)
 		}
 	}
+	t.Run("short confirmation reaches its draft after the chat session ends", func(t *testing.T) {
+		now := time.Now()
+		pendingOrder = &models.OrderAction{
+			ID: "draft", TenantID: channel.TenantID, ChannelID: channel.ID, ZaloGroupID: group.ZaloGroupID,
+			ZaloUserID: "sender", Status: orderactions.StatusPending, CreatedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Minute),
+			Summary: "Nháp" + orderactions.ConfirmationFooter(orderactions.DraftTTL),
+		}
+		// There is no active session or delivery marker. The command must reach
+		// the draft guard and explain why no write can proceed, even in staff-call-only mode.
+		channel.Metadata = `{"session_keyword":"Chào Bull","group_staff_call_only":true}`
+		payload := zaloTurnTestPayload("user_send_group_text", "sender", "confirm", orderactions.ConfirmText, true)
+		payload.Recipient.ID, payload.OAID, payload.Timestamp = group.ZaloGroupID, "oa", strconv.FormatInt(now.UnixMilli(), 10)
+		task, err := NewZaloWebhookTask(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		replies, flowCalls = nil, 0
+		if err := handle(t.Context(), task); err != nil {
+			t.Fatal(err)
+		}
+		if len(replies) != 1 || replies[0] != orderactions.ConfirmationUnavailableText || flowCalls != 0 {
+			t.Fatalf("confirmation never reached its draft: replies %v, model calls %d", replies, flowCalls)
+		}
+	})
+
 }

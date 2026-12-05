@@ -48,7 +48,7 @@ var orderDraftItemsSchema = map[string]any{
 	},
 }
 
-const orderDraftDescriptionSuffix = " Tool chỉ tạo BẢN NHÁP: hệ thống tự gửi tóm tắt cho người dùng và chỉ ghi lên ERP khi chính họ trả lời 1 để xác nhận. Khi kết quả có message=zalo_rich_message_sent_directly, chỉ trả lời đúng [RICH_MESSAGE_SENT]. Không tự báo đơn đã tạo/sửa/huỷ."
+const orderDraftDescriptionSuffix = " Tool chỉ tạo BẢN NHÁP: hệ thống tự gửi tóm tắt cho người dùng và chỉ ghi lên ERP khi chính họ nhắn XÁC NHẬN. Khi kết quả có message=zalo_rich_message_sent_directly, chỉ trả lời đúng [RICH_MESSAGE_SENT]. Không tự báo đơn đã tạo/sửa/huỷ."
 
 var erpMCPOrderTools = []erpMCPTool{
 	{
@@ -166,8 +166,8 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 	if permissions.TenantID != tenantID || permissions.AgentType != agentType {
 		return result(gin.H{"error": "forbidden_token"}, true)
 	}
-	if permissions.PersonalZalo {
-		return result(gin.H{"error": "forbidden_scope", "message": "Kênh Zalo cá nhân hỗ trợ tra cứu ERP. Vui lòng dùng Zalo OA để tạo, sửa hoặc hủy đơn."}, true)
+	if permissions.PersonalZalo && !personalZaloMayDraftOrder(permissions, tool) {
+		return result(gin.H{"error": "forbidden_scope", "message": "Phiên chat này chưa có quyền thực hiện thao tác đơn hàng."}, true)
 	}
 	if !isERPActive(tenantID, agentType) {
 		return result(gin.H{"error": "erp_inactive", "message": "Tích hợp ERP đang tắt."}, true)
@@ -183,18 +183,14 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 		return result(gin.H{"error": "erp_credentials_missing"}, true)
 	}
 	client := &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: erpLogin, Password: erpPassword}
+	var sourceRevision string
 	deps := orderDraftDeps{
 		findOrder: func(ctx context.Context, code string) (map[string]any, error) {
-			rows, err := client.SearchCustomEndpointWithBody("saorders/search", map[string]any{"SO_DON_HANG": code})
-			if err != nil {
-				return nil, err
+			row, err := findCloudifyOrderForDraft(client, code)
+			if err == nil && row != nil && permissions.PersonalZalo {
+				sourceRevision = cloudifyOrderRevision(row)
 			}
-			for _, row := range rows {
-				if strings.EqualFold(getMapString(row, "SO_DON_HANG", "MA_HOA_DON", "name"), code) {
-					return row, nil
-				}
-			}
-			return nil, nil
+			return row, err
 		},
 		notify: func(ctx context.Context, permissions *engine.GroupPermissionContext, text string) error {
 			return sendPrivateOrdersPrompt(ctx, tenantID, permissions, text)
@@ -211,12 +207,26 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 		log.Printf("[order_draft] %s failed for %s: %v", tool.Name, permissions.ZaloUserID, err)
 		return result(gin.H{"error": "erp_data_unavailable", "message": "Chưa thể tạo đơn nháp lúc này. Vui lòng thử lại sau."}, true)
 	}
+	if permissions.PersonalZalo {
+		if err := stagePersonalZaloOrder(ctx, permissions, action, sourceRevision); err != nil {
+			message := "Chưa lưu được bản xác nhận đơn. Vui lòng thử lại."
+			var refusal *orderDraftError
+			if errors.As(err, &refusal) {
+				message = refusal.message
+			}
+			return result(gin.H{"error": "draft_unavailable", "message": message}, true)
+		}
+		writeAuditLog(tenantID, permissions, tool.resource, "", nil, action.OrderCode, 200, 1, "")
+		return result(personalZaloOrderDraftResult(permissions), false)
+	}
 	if err := orderactions.Save(ctx, action); err != nil {
 		log.Printf("[order_draft] save failed: %v", err)
 		return result(gin.H{"error": "draft_unavailable", "message": "Chưa thể lưu đơn nháp. Vui lòng thử lại sau."}, true)
 	}
 	if err := deps.notify(ctx, permissions, action.Summary); err != nil {
 		log.Printf("[order_draft] summary push failed for %s (worker will resend): %v", permissions.ZaloUserID, err)
+	} else if err := orderactions.MarkConfirmationDelivered(ctx, action.ID, time.Now()); err != nil {
+		log.Printf("[order_draft] confirmation receipt unavailable: %v", err)
 	}
 	writeAuditLog(tenantID, permissions, tool.resource, "", nil, action.OrderCode, 200, 1, "")
 	log.Printf("[order_draft] stored %s draft %s for user=%s customer=%s order=%s", action.Kind, action.ID, action.ZaloUserID, action.CustomerCode, action.OrderCode)
@@ -224,7 +234,7 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 		"status":   "success",
 		"draft_id": action.ID,
 		"message":  "zalo_rich_message_sent_directly",
-		"note":     "Đã gửi tóm tắt đơn nháp cho người dùng. Chờ họ trả lời 1 (xác nhận) hoặc 2 (huỷ).",
+		"note":     "Đã gửi tóm tắt đơn nháp cho người dùng. Chờ họ nhắn XÁC NHẬN hoặc BỎ NHÁP.",
 	}, false)
 }
 
@@ -246,7 +256,7 @@ func buildOrderDraft(ctx context.Context, permissions *engine.GroupPermissionCon
 		ID:          uuid.NewString(),
 		TenantID:    permissions.TenantID,
 		AgentType:   permissions.AgentType,
-		WorkKey:     engine.BuildSessionKey(permissions.ChannelID, permissions.ZaloUserID, permissions.ZaloGroupID),
+		WorkKey:     chatOrderWorkKey(permissions),
 		ChannelID:   permissions.ChannelID,
 		ZaloUserID:  permissions.ZaloUserID,
 		ZaloGroupID: permissions.ZaloGroupID,
@@ -328,12 +338,10 @@ func buildCreateDraft(permissions *engine.GroupPermissionContext, scope string, 
 	if n := strings.TrimSpace(args.Note); n != "" {
 		fmt.Fprintf(&b, "Ghi chú: %s\n", n)
 	}
-	b.WriteString(confirmFooter)
+	b.WriteString(orderactions.ConfirmationFooter(orderactions.DraftTTL))
 	action.Summary = b.String()
 	return body, nil
 }
-
-const confirmFooter = "\nTrả lời 1 để xác nhận, 2 để huỷ. Đơn nháp hết hạn sau 10 phút."
 
 func customerText(code, name string) string {
 	if name == "" {
@@ -666,7 +674,7 @@ func buildUpdateDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 	if args.Status != "" {
 		fmt.Fprintf(&b, "Trạng thái: %s → %s\n", cloudifyorders.StatusName(getMapString(row, "TRANG_THAI")), cloudifyorders.StatusName(args.Status))
 	}
-	b.WriteString(confirmFooter)
+	b.WriteString(orderactions.ConfirmationFooter(orderactions.DraftTTL))
 	action.Summary = b.String()
 	return body, nil
 }
@@ -692,7 +700,7 @@ func buildCancelDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 		fmt.Fprintf(&b, "Lý do: %s\n", reason)
 	}
 	b.WriteString("Đơn sẽ chuyển sang trạng thái Hủy (không xoá).\n")
-	b.WriteString(confirmFooter)
+	b.WriteString(orderactions.ConfirmationFooter(orderactions.DraftTTL))
 	action.Summary = b.String()
 	return body, nil
 }

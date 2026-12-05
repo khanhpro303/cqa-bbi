@@ -29,6 +29,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
@@ -1032,6 +1033,15 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		sessionTTL := time.Duration(meta.SessionTimeout)*time.Minute + time.Minute
 		if activeSessionID == "" {
+			// A delivered draft has its own expiry, independent of the
+			// conversational session. The signed reply can settle it without
+			// reopening the bot or giving the sender access to other tools.
+			if (isCustomer || isWhitelisted) && orderactions.ParseShortReply(messageText) != orderactions.ReplyNone &&
+				!matchesSessionKeyword(userText, meta.SessionEndKeyword) {
+				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload); handled {
+					return err
+				}
+			}
 			start := zaloSessionStartFor(meta, userText, botAccountMentioned, staffGated, groupAssistant)
 			// A normal handoff closes the bot session. A verified customer can
 			// still add a size, condition or packing detail without calling the bot
@@ -1265,9 +1275,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}()
 		}
 
-		// A pending order draft waits for this sender's "1"/"2". Settle it here,
-		// before the intent classifier, which would read "ok" as small talk.
-		if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, payload.Sender.ID, matchedGroup.ZaloGroupID, userText); handled {
+		// Settle an explicit confirmation before the conversational classifier.
+		if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload); handled {
 			// Confirming or cancelling an order is business: end any
 			// small-talk run (casual_budget.go).
 			if casualBudgetActive(ctx) {
@@ -2545,6 +2554,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if replyHistory = strings.TrimSpace(replyHistory); replyHistory != "" {
 			replyGuide += "\n\n<tin_gan_day>\n" + replyHistory + "\n</tin_gan_day>"
 		}
+		replyGuide += "\n\n" + engine.TaskPromptText(matchedChannel.TenantID, engine.PromptOrderRequest)
 		langflowInput, systemPromptToUse = engine.AddZaloReplyGuide(langflowInput, systemPromptToUse, replyGuide+outboundBatchContext+catalogImageGuide)
 		if promotionForTurn {
 			langflowInput, systemPromptToUse = promotion.AddFallback(langflowInput, systemPromptToUse)
@@ -2681,6 +2691,14 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			case undelivered != "":
 				if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, undelivered); sendErr != nil {
 					return fmt.Errorf("failed to resend ERP prompt to Zalo: %w", sendErr)
+				}
+				if orderactions.UsesShortConfirmation(undelivered) {
+					if draft, ok := orderactions.Pending(ctx, matchedChannel.TenantID, workKey); ok &&
+						draft.Summary == undelivered && draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == matchedGroup.ZaloGroupID {
+						if err := orderactions.MarkConfirmationDelivered(ctx, draft.ID, time.Now()); err != nil {
+							log.Printf("[order_draft] fallback confirmation receipt unavailable: %v", err)
+						}
+					}
 				}
 			case !known:
 				log.Printf("[worker] suppressing model marker without an ERP delivery receipt (sender=%s)", payload.Sender.ID)

@@ -49,6 +49,7 @@ type personalZaloChatbotRequest struct {
 	SourceName        string    `json:"source_name,omitempty" binding:"max=128"`
 	SenderName        string    `json:"sender_name,omitempty" binding:"max=128"`
 	DeliveryReceipt   string    `json:"delivery_receipt" binding:"omitempty,uuid4"`
+	DeliverySentAt    time.Time `json:"delivery_sent_at,omitempty"`
 	DeliveryToken     string    `json:"delivery_token,omitempty" binding:"omitempty,max=4096"`
 	DeliveryPart      string    `json:"delivery_part,omitempty" binding:"omitempty,oneof=text image"`
 	DeliveryDigest    string    `json:"delivery_digest,omitempty" binding:"omitempty,len=64,hexadecimal"`
@@ -170,7 +171,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			(req.ThreadType == personalZaloThreadUser && req.SchemaVersion != personalZaloDirectProtocol) ||
 			(preflight && (req.ThreadType != personalZaloThreadUser || req.DeliveryToken == "" || req.DeliveryPart == "" || req.DeliveryDigest == "")) ||
 			(!preflight && req.DeliveryReceipt == "" && (age > maxAge || age < -30*time.Second)) ||
-			(req.DeliveryReceipt != "" && req.ThreadType != personalZaloThreadGroup) {
+			(req.DeliveryReceipt != "" && req.ThreadType == personalZaloThreadUser && req.DeliverySentAt.IsZero()) {
 			c.Status(http.StatusNoContent)
 			return
 		}
@@ -234,7 +235,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			return
 		}
 		if req.DeliveryReceipt != "" {
-			confirmPersonalZaloGroupReply(ctx, sessionConfig, req)
+			if _, err := acknowledgePersonalZaloOrder(ctx, req, now()); err != nil {
+				c.Status(http.StatusServiceUnavailable)
+				return
+			}
+			if req.ThreadType == personalZaloThreadGroup {
+				confirmPersonalZaloGroupReply(ctx, sessionConfig, req)
+			}
 			c.Status(http.StatusNoContent)
 			return
 		}
@@ -254,7 +261,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		req.Text = redactPersonalZaloPairingCodes(req.Text)
 		var identity personalZaloERPIdentity
 		if req.ThreadType == personalZaloThreadUser {
-			identity, err = resolvePersonalZaloERPIdentity(ctx, channel, req)
+			identity, err = personalZaloOrderIdentity(ctx, channel, req)
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_verification_unavailable"})
 				return
@@ -262,6 +269,22 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if sessionConfig.SessionWelcomeMessage == cfg.ChatbotSessionWelcomeMessage {
 				sessionConfig.SessionWelcomeMessage = personalZaloDirectGreeting(identity.AgentType)
 			}
+		} else {
+			identity, err = personalZaloGroupIdentity(ctx, channel, req)
+			if err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_erp_group_unavailable"})
+				return
+			}
+		}
+		if reply, grant, handled := readPersonalZaloOrderReply(ctx, cfg, req, identity, settings, currentText); handled {
+			if reply == "" {
+				c.Status(http.StatusNoContent)
+			} else if req.ThreadType == personalZaloThreadUser {
+				writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, gin.H{"reply": reply}, identity, grant)
+			} else {
+				c.JSON(http.StatusOK, gin.H{"reply": reply})
+			}
+			return
 		}
 		guest := req.ThreadType == personalZaloThreadUser && identity.AgentType == ""
 		// Specialist agents: the channel's team picks who answers. A team
@@ -456,6 +479,10 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		}
 		reply, imageSelection, directGrant := generation.reply, generation.images, generation.grant
 		handover, complaintTurn := generation.handover, generation.complaint
+		if generation.orderSummary != "" {
+			reply, handover, complaintTurn = generation.orderSummary, false, false
+			imageSelection = personalZaloImageSelection{}
+		}
 		flowErr := err
 		reply = strings.TrimSpace(reply)
 		if !complaintTurn && !handover && reply == "" {
@@ -495,8 +522,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			return
 		}
 		if identity.AgentType != "" {
-			latestIdentity, err := resolvePersonalZaloERPIdentity(ctx, latestChannel, req)
+			latestIdentity, err := personalZaloOrderIdentity(ctx, latestChannel, req)
 			if err != nil || latestIdentity.AgentType != identity.AgentType || latestIdentity.ID != identity.ID ||
+				latestIdentity.OrderScope != identity.OrderScope ||
 				!directGrant.stillAuthorized(ctx, req, latestIdentity, settings) {
 				c.Status(http.StatusNoContent)
 				return
@@ -568,8 +596,16 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				response["images"] = images
 			}
 		}
-		if !handover && groupTurn.Speaker != "" && sessionConfig.GroupAssistantMode {
-			if receipt := awaitPersonalZaloGroupDelivery(ctx, req, groupTurn, reply); receipt != "" {
+		if generation.orderSummary != "" {
+			if receipt := stagePersonalZaloOrderDelivery(ctx, directGrant.erpPermissions, req, reply); receipt != "" {
+				response["delivery_receipt"] = receipt
+			} else {
+				response["reply"] = "Dạ chưa thể gửi bản xác nhận đơn. Anh/chị thử lại giúp em ạ."
+			}
+		}
+		if !handover && req.ThreadType == personalZaloThreadGroup && groupTurn.Speaker != "" && sessionConfig.GroupAssistantMode {
+			receipt, _ := response["delivery_receipt"].(string)
+			if receipt := awaitPersonalZaloGroupDelivery(ctx, req, groupTurn, response["reply"].(string), receipt); receipt != "" {
 				response["delivery_receipt"] = receipt
 			}
 		}
