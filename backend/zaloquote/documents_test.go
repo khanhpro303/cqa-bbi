@@ -27,3 +27,22 @@ func TestReadQuotedDocumentStaysInItsConversation(t *testing.T) {
 		t.Fatal("read a document from another conversation")
 	}
 }
+
+func TestReadQuotedDocumentAcceptsOASyncLayout(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join("tenant", "chat-a", "order.csv")
+	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(path)), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, path), []byte("SKU,XL\nTEST-182,1"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	doc := Document{ConversationID: "chat-a", OASync: true, LocalPath: path, Name: "order.csv"}
+	if got, err := knowledge.ExtractText(doc.Name, readDocument(root, "tenant", doc)); err != nil || got != "SKU,XL\nTEST-182,1" {
+		t.Fatalf("could not read OA document: %q, %v", got, err)
+	}
+	doc.OASync = false
+	if got := readDocument(root, "tenant", doc); got != nil {
+		t.Fatal("accepted an OA path for another archive layout")
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 
+	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -344,5 +345,47 @@ func TestZaloOAQuoteResolvesSignedStaffMessageInSameGroup(t *testing.T) {
 				t.Fatalf("out-of-scope reply context: %s", got)
 			}
 		})
+	}
+}
+
+func TestZaloOAQuotePrefersSyncedImageWhenZaloURLExpired(t *testing.T) {
+	const path = "tenant/conversation/picture.jpg"
+	const expiredURL = "https://photo.zdn.vn/old.jpg"
+	media := zaloOAArchivedReplyMedia(models.Message{
+		ExternalMessageID: "photo", ConversationID: "conversation",
+		Attachments: `[{"type":"photo","url":"` + expiredURL + `","local_path":"` + path + `"},` +
+			`{"type":"file","name":"quote.txt","local_path":"tenant/conversation/quote.txt"}]`,
+	})
+	if len(media.Images) != 1 || media.Images[0].LocalPath != path || len(media.Documents) != 1 || !media.Documents[0].OASync {
+		t.Fatalf("missing OA local paths: %+v", media)
+	}
+	media.Documents = nil
+	previousRead, previousDescribe, previousDownload := readZaloOASyncedPhoto, describeImage, downloadImage
+	t.Cleanup(func() {
+		readZaloOASyncedPhoto, describeImage, downloadImage = previousRead, previousDescribe, previousDownload
+	})
+	readZaloOASyncedPhoto = func(tenant, conversation, localPath string) (ai.ImageInput, error) {
+		if tenant != "tenant" || conversation != "conversation" || localPath != path {
+			t.Errorf("invalid local source scope: %s %s %s", tenant, conversation, localPath)
+		}
+		return ai.ImageInput{MediaType: "image/jpeg", Data: []byte("archived")}, nil
+	}
+	describeImage = func(_ context.Context, _, _ string, photo ai.ImageInput, _ string) (string, error) {
+		if string(photo.Data) != "archived" {
+			t.Errorf("did not send archive bytes to the reader")
+		}
+		return "Ảnh lưu từ trước", nil
+	}
+	downloadImage = func(context.Context, string) (ai.ImageInput, error) {
+		t.Error("downloaded from Zalo even though the local copy was available")
+		return ai.ImageInput{}, fmt.Errorf("expired")
+	}
+	payload := ZaloWebhookPayload{
+		ResolvedReplyChain: []engine.ZaloReply{{MessageID: "photo", ReplyMessageID: "current"}},
+		ResolvedReplyMedia: []zaloOAReplyMedia{media},
+	}
+	describeZaloOAReplyMedia(t.Context(), "tenant", "channel", &payload)
+	if got := zaloOAReplyContext(payload); !strings.Contains(got, `Tin gốc "photo" — [Ảnh trong tin được trích dẫn: Ảnh lưu từ trước]`) {
+		t.Fatalf("missing image text: %s", got)
 	}
 }

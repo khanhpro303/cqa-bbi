@@ -18,11 +18,13 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/zaloimage"
 	"github.com/vietbui/chat-quality-agent/zaloquote"
 )
 
 type zaloOAReplyImage struct {
 	URL         string
+	LocalPath   string
 	Description string
 }
 
@@ -195,7 +197,7 @@ func zaloOAArchivedReplyMedia(message models.Message) zaloOAReplyMedia {
 	var savedImages []customercases.ImageAttachment
 	if json.Unmarshal([]byte(message.Attachments), &savedImages) == nil {
 		for _, attachment := range savedImages {
-			if attachment.Type == "image" && customercases.AllowedImageURL(attachment.URL) {
+			if (attachment.Type == "image" || attachment.Type == "photo") && customercases.AllowedImageURL(attachment.URL) {
 				item.Images = append(item.Images, zaloOAReplyImage{URL: attachment.URL, Description: attachment.Description})
 			}
 		}
@@ -208,14 +210,21 @@ func zaloOAArchivedReplyMedia(message models.Message) zaloOAReplyMedia {
 			attachment.Name = strings.TrimSpace(attachment.Name)
 			attachment.LocalPath = strings.TrimSpace(attachment.LocalPath)
 			switch attachment.Type {
-			case "image":
-				if customercases.AllowedImageURL(attachment.URL) && !zaloOAReplyImagePresent(item.Images, attachment.URL) {
-					item.Images = append(item.Images, zaloOAReplyImage{URL: attachment.URL})
+			case "image", "photo":
+				if attachment.LocalPath != "" || customercases.AllowedImageURL(attachment.URL) {
+					i := slices.IndexFunc(item.Images, func(image zaloOAReplyImage) bool {
+						return attachment.URL != "" && image.URL == attachment.URL
+					})
+					if i >= 0 {
+						item.Images[i].LocalPath = attachment.LocalPath
+					} else {
+						item.Images = append(item.Images, zaloOAReplyImage{URL: attachment.URL, LocalPath: attachment.LocalPath})
+					}
 				}
 			case "file":
 				if attachment.LocalPath != "" || attachment.URL != "" || attachment.Name != "" {
 					item.Documents = append(item.Documents, zaloquote.Document{
-						ConversationID: message.ConversationID, LocalPath: attachment.LocalPath, URL: attachment.URL, Name: attachment.Name,
+						ConversationID: message.ConversationID, OASync: true, LocalPath: attachment.LocalPath, URL: attachment.URL, Name: attachment.Name,
 					})
 				}
 			}
@@ -231,7 +240,7 @@ func zaloOAArchivedReplyMedia(message models.Message) zaloOAReplyMedia {
 	}
 	for _, attachment := range webhook {
 		switch attachment.Type {
-		case "image":
+		case "image", "photo":
 			imageURL := strings.TrimSpace(attachment.Payload.URL)
 			if imageURL == "" {
 				imageURL = strings.TrimSpace(attachment.Payload.Thumbnail)
@@ -260,6 +269,8 @@ func zaloOAReplyImagePresent(images []zaloOAReplyImage, url string) bool {
 	return false
 }
 
+var readZaloOASyncedPhoto = zaloimage.ReadSyncedPhoto
+
 // describeZaloOAReplyMedia prepares a separate evidence block for the quote.
 // Direct replies and current-message attachments remain unchanged,
 // so quoted media cannot activate work commands or attachment deduplication.
@@ -269,6 +280,8 @@ func describeZaloOAReplyMedia(ctx context.Context, tenantID, channelID string, p
 	}
 	readCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
+	type localPhoto struct{ conversationID, path string }
+	localDescriptions := make(map[localPhoto]string)
 	var unreadURLs []string
 	seenURLs := make(map[string]bool)
 	preflightImages := imageMaxPerMessage
@@ -278,7 +291,23 @@ func describeZaloOAReplyMedia(ctx context.Context, tenantID, channelID string, p
 				break
 			}
 			preflightImages--
-			if strings.TrimSpace(image.Description) == "" && !seenURLs[image.URL] {
+			if strings.TrimSpace(image.Description) != "" || readCtx.Err() != nil {
+				continue
+			}
+			if image.LocalPath != "" {
+				key := localPhoto{media.ConversationID, image.LocalPath}
+				description, tried := localDescriptions[key]
+				if !tried {
+					if content, err := readZaloOASyncedPhoto(tenantID, media.ConversationID, image.LocalPath); err == nil {
+						description, _ = describeImage(readCtx, tenantID, channelID, content, "")
+					}
+					localDescriptions[key] = strings.TrimSpace(description)
+				}
+				if localDescriptions[key] != "" {
+					continue
+				}
+			}
+			if !seenURLs[image.URL] && customercases.AllowedImageURL(image.URL) {
 				seenURLs[image.URL] = true
 				unreadURLs = append(unreadURLs, image.URL)
 			}
@@ -298,6 +327,9 @@ func describeZaloOAReplyMedia(ctx context.Context, tenantID, channelID string, p
 				break
 			}
 			description := strings.TrimSpace(image.Description)
+			if description == "" {
+				description = localDescriptions[localPhoto{media.ConversationID, image.LocalPath}]
+			}
 			if description == "" {
 				description = readDescriptions[image.URL]
 			}

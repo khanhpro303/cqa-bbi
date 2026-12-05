@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +19,7 @@ const maxDocuments = 2
 // Document refers to an attachment on a resolved quote, scoped to the source conversation.
 type Document struct {
 	ConversationID string
+	OASync         bool
 	LocalPath      string
 	URL            string
 	Name           string
@@ -55,29 +55,15 @@ func DescribeDocuments(ctx context.Context, tenantID string, documents []Documen
 }
 
 func readDocument(baseDir, tenantID string, document Document) []byte {
-	for _, id := range []string{tenantID, document.ConversationID} {
-		if id == "" || id == "." || id == ".." || filepath.Base(id) != id {
-			return nil
-		}
+	subdirectory := channels.PersonalZaloAttachmentDirectory
+	if document.OASync {
+		subdirectory = ""
 	}
-	dir := filepath.Join(tenantID, document.ConversationID, channels.PersonalZaloAttachmentDirectory)
-	if !filepath.IsLocal(document.LocalPath) || filepath.Dir(document.LocalPath) != dir {
-		return nil
-	}
-	root, err := os.OpenRoot(baseDir)
-	if err != nil {
-		return nil
-	}
-	defer root.Close()
-	file, err := root.Open(document.LocalPath)
+	file, err := channels.OpenConversationAttachment(baseDir, tenantID, document.ConversationID, document.LocalPath, subdirectory, documentBytes)
 	if err != nil {
 		return nil
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > documentBytes {
-		return nil
-	}
 	data, err := io.ReadAll(io.LimitReader(file, documentBytes+1))
 	if err != nil || len(data) > documentBytes {
 		return nil
