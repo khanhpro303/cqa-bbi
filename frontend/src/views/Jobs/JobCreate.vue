@@ -14,22 +14,26 @@
           />
         </template>
         <template #[`item.2`]>
-          <StepRules v-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
+          <RecSendRecipients v-if="isRecSend" v-model:config="form.rec_config" :tenant-id="tenantId" />
+          <StepRules v-else-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
           <StepOutputSchedule v-else-if="isErpCache" v-model:form="form" />
           <StepInput v-else v-model:form="form" />
         </template>
         <template #[`item.3`]>
-          <StepChatbotChannels v-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
+          <RecSendFileMessage v-if="isRecSend" v-model:config="form.rec_config" :tenant-id="tenantId" />
+          <StepChatbotChannels v-else-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
           <StepConfirm v-else-if="isErpCache" v-model:form="form" />
           <StepOpsReport v-else-if="form.job_type === 'ops_daily_report'" v-model:form="form" />
           <StepRules v-else v-model:form="form" />
         </template>
         <template #[`item.4`]>
-          <StepOutputSchedule v-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
+          <RecSendSchedule v-if="isRecSend" v-model:config="form.rec_config" :tenant-id="tenantId" />
+          <StepOutputSchedule v-else-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
           <StepOutput v-else v-model:form="form" />
         </template>
         <template #[`item.5`]>
-          <StepConfirm v-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
+          <RecSendReview v-if="isRecSend" v-model:config="form.rec_config" v-model:form="form" :tenant-id="tenantId" />
+          <StepConfirm v-else-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
           <StepOutputSchedule v-else v-model:form="form" />
         </template>
         <template #[`item.6`]>
@@ -37,13 +41,14 @@
         </template>
       </v-stepper>
 
+      <v-alert v-if="submitError" type="error" variant="tonal" density="compact" class="mt-4">{{ submitError }}</v-alert>
       <div class="d-flex justify-space-between mt-6">
         <v-btn v-if="step > 1" variant="text" @click="step--">
           <v-icon start>mdi-chevron-left</v-icon>
           {{ $t('back') }}
         </v-btn>
         <v-spacer />
-        <template v-if="step < (isErpCache ? 3 : (form.job_type === 'chatbot_toggle' ? 5 : 6))">
+        <template v-if="step < lastStep">
           <v-btn color="primary" :disabled="!canProceed" @click="step++">
             {{ $t('next') }}
             <v-icon end>mdi-chevron-right</v-icon>
@@ -52,7 +57,7 @@
             {{ validationMessage }}
           </div>
         </template>
-        <v-btn v-if="step === (isErpCache ? 3 : (form.job_type === 'chatbot_toggle' ? 5 : 6))" color="success" :loading="creating" @click="submitJob">
+        <v-btn v-if="step === lastStep" color="success" :loading="creating" :disabled="isRecSend && form.outputs_validated === false" @click="submitJob">
           <v-icon start>mdi-check-circle</v-icon>
           {{ $t('confirm') }}
         </v-btn>
@@ -76,6 +81,11 @@ import { isClassificationConfigValid, createMessengerInsightsConfig, serializeCl
 import StepOutput from '../../components/JobWizard/StepOutput.vue'
 import StepOutputSchedule from '../../components/JobWizard/StepOutputSchedule.vue'
 import StepConfirm from '../../components/JobWizard/StepConfirm.vue'
+import RecSendRecipients from '../../components/ReconciliationSend/RecSendRecipients.vue'
+import RecSendFileMessage from '../../components/ReconciliationSend/RecSendFileMessage.vue'
+import RecSendSchedule from '../../components/ReconciliationSend/RecSendSchedule.vue'
+import RecSendReview from '../../components/ReconciliationSend/RecSendReview.vue'
+import { RECONCILIATION_SEND_JOB, defaultRecConfig, recConfigProblem, recScheduleProblem } from '../../utils/reconciliation-send'
 
 const route = useRoute()
 const router = useRouter()
@@ -86,11 +96,24 @@ const jobStore = useJobStore()
 const tenantId = computed(() => route.params.tenantId as string)
 const step = ref(1)
 const creating = ref(false)
+const submitError = ref('')
 
 // erp_product_cache and erp_customer_cache share the same 3-step (type → schedule → confirm) flow.
 const isErpCache = computed(() => form.value.job_type === 'erp_product_cache' || form.value.job_type === 'erp_customer_cache')
 
+const isRecSend = computed(() => form.value.job_type === RECONCILIATION_SEND_JOB)
+const lastStep = computed(() => (isErpCache.value ? 3 : (form.value.job_type === 'chatbot_toggle' || isRecSend.value ? 5 : 6)))
+
 const canProceed = computed(() => {
+  if (isRecSend.value) {
+    switch (step.value) {
+      case 1: return form.value.name.trim().length >= 2
+      case 2: return !recConfigProblem(form.value.rec_config)
+      case 3: return (form.value.rec_config.message.extra_instructions || '').length <= 1000
+      case 4: return !recScheduleProblem(form.value.rec_config.schedule)
+      default: return true
+    }
+  }
   if (isErpCache.value) {
     switch (step.value) {
       case 1: return form.value.name.trim().length >= 2
@@ -144,6 +167,15 @@ const canProceed = computed(() => {
 })
 
 const validationMessage = computed(() => {
+  if (isRecSend.value) {
+    switch (step.value) {
+      case 1: return t('validation_min_chars', { min: 2 })
+      case 2: return recConfigProblem(form.value.rec_config)
+      case 3: return 'Phần dặn thêm AI tối đa 1000 ký tự'
+      case 4: return recScheduleProblem(form.value.rec_config.schedule)
+      default: return ''
+    }
+  }
   if (isErpCache.value) {
     switch (step.value) {
       case 1: return t('validation_min_chars', { min: 2 })
@@ -187,6 +219,7 @@ const form = ref({
   output_at: '',
   schedule_type: 'cron',
   schedule_cron: '0 7 * * *',
+  rec_config: defaultRecConfig(),
 })
 
 watch(() => form.value.job_type, (type, previous) => {
@@ -196,6 +229,9 @@ watch(() => form.value.job_type, (type, previous) => {
     if (!form.value.description) form.value.description = 'Báo cáo vận hành hằng ngày cho trưởng phòng Sale và CS.'
   } else if (previous === 'ops_daily_report') {
     form.value.rules_config = '[]'
+  }
+  if (type === RECONCILIATION_SEND_JOB && !form.value.description) {
+    form.value.description = 'Gửi file đối soát hằng tháng cho khách.'
   }
 })
 
@@ -208,6 +244,15 @@ if (route.query.template === 'messenger-insights') {
 }
 
 const stepItems = computed(() => {
+  if (isRecSend.value) {
+    return [
+      { title: t('job_wizard_step_type'), value: 1 },
+      { title: 'Gửi từ đâu, cho ai', value: 2 },
+      { title: 'File và lời nhắn', value: 3 },
+      { title: 'Lịch gửi', value: 4 },
+      { title: t('job_wizard_step_confirm'), value: 5 },
+    ]
+  }
   if (isErpCache.value) {
     return [
       { title: t('job_wizard_step_type'), value: 1 },
@@ -236,7 +281,25 @@ const stepItems = computed(() => {
 
 async function submitJob() {
   creating.value = true
+  submitError.value = ''
   try {
+    if (isRecSend.value) {
+      const { rec_config: recConfig, ...rest } = form.value
+      await jobStore.createJob(tenantId.value, {
+        name: rest.name,
+        description: rest.description,
+        job_type: RECONCILIATION_SEND_JOB,
+        input_channel_ids: [],
+        rules_config: recConfig,
+        outputs: JSON.parse(rest.outputs || '[]'),
+        notify_on_error: rest.notify_on_error,
+        output_schedule: 'none',
+        schedule_type: 'cron',
+        schedule_cron: '',
+      })
+      router.push(`/${tenantId.value}/jobs`)
+      return
+    }
     const isSpecialJob = form.value.job_type === 'chatbot_toggle' || isErpCache.value
     const payload = {
       ...form.value,
@@ -250,7 +313,8 @@ async function submitJob() {
     }
     await jobStore.createJob(tenantId.value, payload)
     router.push(`/${tenantId.value}/jobs`)
-  } catch (err) {
+  } catch (err: any) {
+    submitError.value = err?.response?.data?.details || err?.response?.data?.error || 'Không tạo được tác vụ.'
     console.error('Create job failed:', err)
   } finally {
     creating.value = false

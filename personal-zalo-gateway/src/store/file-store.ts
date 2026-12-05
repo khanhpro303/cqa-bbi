@@ -24,6 +24,7 @@ function nowISO(): string {
 }
 
 const orderDraftRetentionMs = 2 * 24 * 60 * 60_000;
+const scheduledFileRetentionMs = 14 * 24 * 60 * 60_000;
 
 function buildThreadKey(threadType: string, externalId: string): string {
   return `${threadType}:${externalId}`;
@@ -103,6 +104,7 @@ export class GatewayStore {
         threads: existing?.threads || {},
         chatbotTurns: existing?.chatbotTurns || {},
         orderDraftDeliveries: existing?.orderDraftDeliveries || {},
+        scheduledFileDeliveries: existing?.scheduledFileDeliveries || {},
       };
 
       state.accounts[id] = next;
@@ -208,6 +210,53 @@ export class GatewayStore {
   async releaseOrderDraftDelivery(accountId: string, deliveryId: string, attemptOwner: string): Promise<void> {
     await this.updateState((state) => {
       const deliveries = state.accounts[accountId]?.orderDraftDeliveries;
+      const delivery = deliveries?.[deliveryId];
+      if (delivery?.status === 'sending' && delivery.attemptOwner === attemptOwner) delete deliveries![deliveryId];
+    });
+  }
+
+  // Scheduled reconciliation files use the same once-only reservation as
+  // order drafts, in their own map: a sent or uncertain delivery id is never
+  // sent again, even after a restart.
+  async reserveScheduledFileDelivery(
+    accountId: string,
+    deliveryId: string,
+    digest: string,
+    attemptOwner: string,
+  ): Promise<'reserved' | 'sent' | 'in_progress' | 'unknown' | 'conflict' | 'account_not_found'> {
+    return this.updateState((state) => {
+      const account = state.accounts[accountId];
+      if (!account) return 'account_not_found';
+      account.scheduledFileDeliveries ??= {};
+      const existing = account.scheduledFileDeliveries[deliveryId];
+      if (existing) {
+        if (existing.digest !== digest) return 'conflict';
+        if (existing.status === 'sent') return 'sent';
+        if (existing.status === 'unknown' || existing.attemptOwner !== attemptOwner) return 'unknown';
+        return 'in_progress';
+      }
+      const now = nowISO();
+      const cutoff = new Date(Date.now() - scheduledFileRetentionMs).toISOString();
+      for (const [id, entry] of Object.entries(account.scheduledFileDeliveries)) {
+        if (entry.updatedAt < cutoff) delete account.scheduledFileDeliveries[id];
+      }
+      account.scheduledFileDeliveries[deliveryId] = { digest, status: 'sending', attemptOwner, createdAt: now, updatedAt: now };
+      return 'reserved';
+    });
+  }
+
+  async completeScheduledFileDelivery(accountId: string, deliveryId: string, attemptOwner: string, status: 'sent' | 'unknown'): Promise<void> {
+    await this.updateState((state) => {
+      const delivery = state.accounts[accountId]?.scheduledFileDeliveries?.[deliveryId];
+      if (!delivery || delivery.attemptOwner !== attemptOwner || delivery.status !== 'sending') return;
+      delivery.status = status;
+      delivery.updatedAt = nowISO();
+    });
+  }
+
+  async releaseScheduledFileDelivery(accountId: string, deliveryId: string, attemptOwner: string): Promise<void> {
+    await this.updateState((state) => {
+      const deliveries = state.accounts[accountId]?.scheduledFileDeliveries;
       const delivery = deliveries?.[deliveryId];
       if (delivery?.status === 'sending' && delivery.attemptOwner === attemptOwner) delete deliveries![deliveryId];
     });

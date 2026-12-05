@@ -141,10 +141,36 @@ interface AccountChatbotGuards {
   noticeEchoes: SelfEchoShield;
   // When staff last typed in a chat by hand, by chatbotThreadKey(type, id).
   manualRepliesAt: Map<string, number>;
+  // Files sent by scheduled jobs, matched by file name, so their echo is
+  // not read as staff typing by hand.
+  fileEchoes?: SelfEchoShield;
 }
 
 export type SessionNoticeOutcome = 'sent' | 'skipped_busy' | 'skipped_manual' | 'unavailable';
 type ReconciliationDeliveryOutcome = { status: 'sent'; messageId: string } | { status: 'unknown' | 'unavailable' };
+export type ScheduledFileOutcome =
+  | 'sent'
+  | 'in_progress'
+  | 'binding_mismatch'
+  | 'unavailable'
+  | 'group_absent'
+  | 'roster_unavailable'
+  | 'delivery_conflict'
+  | 'unknown';
+
+export interface ScheduledFileDelivery {
+  tenantId: string;
+  channelId: string;
+  accountExternalId: string;
+  threadType: ThreadType;
+  threadId: string;
+  deliveryId: string;
+  digest: string;
+  filename: string;
+  pdf: Buffer;
+  message: string;
+}
+
 export type InternbotOrderDraftOutcome =
   | 'sent'
   | 'in_progress'
@@ -487,6 +513,7 @@ export class ZaloAccountPool {
         floodDetector: new FloodDetector(),
         noticeEchoes: new SelfEchoShield(),
         manualRepliesAt: new Map(),
+        fileEchoes: new SelfEchoShield(),
       };
       this.chatbotGuards.set(accountId, guards);
       instance.chatbot = { threads: new Map(), tasks: new Set(), waiters: new Map(), guards };
@@ -578,6 +605,14 @@ export class ZaloAccountPool {
   ): Promise<void> {
     const threadKey = chatbotThreadKey(threadType, threadId);
     if (chatbot.guards.directEchoIds.isEcho(threadKey, message.id)) return;
+    if (message.contentType === 'file' && message.text.length <= 4_096 && chatbot.guards.fileEchoes) {
+      try {
+        const filename = reconciliationDeliveryFilenameFromContent(JSON.parse(message.text));
+        if (filename && chatbot.guards.fileEchoes.isEcho(threadKey, filename)) return;
+      } catch {
+        // Not a file event we sent; continue with the checks below.
+      }
+    }
     if (message.contentType === 'file' && message.text.length <= 4_096) {
       const pending = [...chatbot.threads.values()].filter((active) =>
         active.threadType === threadType && active.threadId === threadId && active.reconciliationFilename);
@@ -1001,6 +1036,117 @@ export class ZaloAccountPool {
       }
     });
     return outcome;
+  }
+
+  // Sends one reconciliation file chosen by a "Gửi đối soát định kỳ" job:
+  // an optional message, then the PDF, to a 1:1 or group chat. CQA checks
+  // the customer's access right before calling; this checks the account
+  // binding and group membership, and never sends a delivery id twice.
+  async sendScheduledFile(
+    accountId: string,
+    input: ScheduledFileDelivery,
+    requestClosed: () => boolean = () => false,
+  ): Promise<ScheduledFileOutcome> {
+    const instance = this.instances.get(accountId);
+    const chatbot = instance?.chatbot;
+    if (!instance?.api || !chatbot || this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) return 'unavailable';
+    const bound = await this.store.getAccount(accountId);
+    if (!bound || bound.tenantId !== input.tenantId || bound.channelId !== input.channelId ||
+        bound.accountExternalId !== input.accountExternalId || bound.zaloUid !== input.accountExternalId ||
+        chatbot.guards.ownId !== input.accountExternalId || input.threadId === input.accountExternalId) {
+      return 'binding_mismatch';
+    }
+    const reservation = await this.store.reserveScheduledFileDelivery(accountId, input.deliveryId, input.digest, this.orderDraftAttemptOwner);
+    if (reservation === 'sent') return 'sent';
+    if (reservation === 'in_progress') return 'in_progress';
+    if (reservation === 'unknown') return 'unknown';
+    if (reservation !== 'reserved') return reservation === 'conflict' ? 'delivery_conflict' : 'unavailable';
+
+    const threadKey = chatbotThreadKey(input.threadType, input.threadId);
+    const zaloType = input.threadType === 'group' ? 1 : 0;
+    const uploadName = reconciliationDeliveryFilename(input.filename);
+    const stillBound = async () => {
+      const current = await this.store.getAccount(accountId);
+      return !requestClosed() && !this.shuttingDown && this.canSendChatbotReply(accountId, instance) &&
+        this.chatbotAccountMatches(current, input.accountExternalId) &&
+        current.tenantId === input.tenantId && current.channelId === input.channelId && current.importSecret === bound.importSecret;
+    };
+    let outcome: ScheduledFileOutcome = 'unavailable';
+    let invoked = false;
+    let textSent = false;
+    try {
+      await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
+        if (!await stillBound()) return;
+        if (input.threadType === 'group') {
+          let member: boolean;
+          try {
+            member = await hasGroupMembership(instance.api, input.threadId);
+          } catch {
+            outcome = 'roster_unavailable';
+            return;
+          }
+          if (!member) {
+            outcome = 'group_absent';
+            return;
+          }
+        }
+        if (!await stillBound()) return;
+        invoked = true;
+        outcome = 'unknown';
+        if (!input.message) {
+          await this.sendScheduledPDF(chatbot, instance, input, threadKey, zaloType, uploadName, recordAttempt);
+          outcome = 'sent';
+          return;
+        }
+        chatbot.guards.echoShield.recordSent(threadKey, input.message);
+        chatbot.guards.noticeEchoes.recordSent(threadKey, input.message);
+        recordAttempt();
+        const sent: ZaloSendReceipt | undefined = await instance.api.sendMessage(input.message, input.threadId, zaloType);
+        const id = String(sent?.message?.msgId ?? '');
+        if (outboundMessageId.test(id)) chatbot.guards.directEchoIds.recordSent(threadKey, id);
+        textSent = true;
+      });
+      if (textSent) {
+        // A second limiter slot keeps the usual spacing between the two sends.
+        await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
+          await this.sendScheduledPDF(chatbot, instance, input, threadKey, zaloType, uploadName, recordAttempt);
+          outcome = 'sent';
+        });
+      }
+    } catch (error) {
+      if (!invoked) throw error;
+      // Zalo may have received what it was sent: never retry this delivery.
+      outcome = 'unknown';
+      logger.warn(`[zalo:${accountId}] scheduled reconciliation delivery is ambiguous`);
+    } finally {
+      if (invoked) {
+        await this.store.completeScheduledFileDelivery(accountId, input.deliveryId, this.orderDraftAttemptOwner,
+          (outcome as ScheduledFileOutcome) === 'sent' ? 'sent' : 'unknown').catch(() => undefined);
+      } else {
+        await this.store.releaseScheduledFileDelivery(accountId, input.deliveryId, this.orderDraftAttemptOwner);
+      }
+    }
+    return outcome;
+  }
+
+  private async sendScheduledPDF(
+    chatbot: ChatbotSession,
+    instance: ZaloInstance,
+    input: ScheduledFileDelivery,
+    threadKey: string,
+    zaloType: number,
+    uploadName: string,
+    recordAttempt: () => void,
+  ): Promise<void> {
+    chatbot.guards.fileEchoes?.recordSent(threadKey, uploadName);
+    recordAttempt();
+    const sent: ZaloSendReceipt | undefined = await instance.api.sendMessage({
+      msg: '',
+      attachments: [{ data: input.pdf, filename: uploadName, metadata: { totalSize: input.pdf.length } }],
+    }, input.threadId, zaloType);
+    const id = String(sent?.attachment?.[0]?.msgId ?? '');
+    if (sent?.attachment?.length !== 1 || !outboundMessageId.test(id)) throw new Error('scheduled_file_not_confirmed');
+    chatbot.guards.directEchoIds.recordSent(threadKey, id);
   }
 
   async sendInternbotOrderDraft(accountId: string, input: {

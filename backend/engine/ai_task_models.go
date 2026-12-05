@@ -66,6 +66,8 @@ func AITaskModelOptions() []AITaskModelOption {
 		{AITaskModelSetting{Key: PromptOpsReportZaloOverview}, "Báo cáo ngày: tổng quan Zalo", "Báo cáo", "text"},
 		{AITaskModelSetting{Key: PromptOpsReportMessengerNote}, "Báo cáo ngày: nhận xét Messenger", "Báo cáo", "text"},
 		{AITaskModelSetting{Key: PromptCRMGroupCustomerMatch}, "Gợi ý mã KH cho nhóm Zalo", "CRM", "text"},
+		{AITaskModelSetting{Key: PromptReconSendZaloAI}, "Đối soát định kỳ: AI soạn lời nhắn Zalo", "Đối soát", "text"},
+		{AITaskModelSetting{Key: PromptReconSendEmailAI}, "Đối soát định kỳ: AI soạn email", "Đối soát", "text"},
 	}
 }
 
