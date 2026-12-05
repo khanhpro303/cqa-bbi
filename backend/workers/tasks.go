@@ -33,6 +33,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
+	"github.com/vietbui/chat-quality-agent/salesmissions"
 	"gorm.io/gorm"
 )
 
@@ -1509,6 +1510,13 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				intent = "IN_SCOPE"
 			}
 		}
+		// A customer the agents are negotiating with: a bare counter-offer
+		// ("1tr6 được không", "ok lấy") is part of the deal, not small talk.
+		if (intent == "CASUAL" || intent == "OUT_OF_SCOPE") && turnTier == agents.TierPublic && payload.SignatureVerified &&
+			agentPlan.Mode == agents.ModeAgent && salesmissions.Negotiating(ctx, matchedChannel.TenantID, customerCodes) {
+			log.Printf("[sales-missions] customer %s has an open mission; treating %s reply as IN_SCOPE", payload.Sender.ID, intent)
+			intent = "IN_SCOPE"
+		}
 
 		// Bộ điều phối: with more than one agent for the sender, a model
 		// picks the one whose job the message is, leaning towards the agent
@@ -1849,6 +1857,12 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// The token names the answering agent: the ERP MCP server then lists
 		// and serves only its tools.
 		agentPlan.Sign(&permCtx)
+		// Sales missions: a customer the manager gave the agent a lot to sell
+		// to. Only a signed customer turn answered by an agent with the mission
+		// tools; the brief holds no floor price (package salesmissions).
+		if payload.SignatureVerified && agentPlan.Mode == agents.ModeAgent && agentPlan.UsesRule(engine.PromptSalesMissionGuide) {
+			systemPromptToUse = salesmissions.AppendPrompt(ctx, matchedChannel.TenantID, &permCtx, systemPromptToUse)
+		}
 		reconciliationSkillID, reconciliationGuide, reconciliationCurrent := beginZaloOAReconciliationSkill(
 			ctx, cfg, *matchedChannel, zaloCreds, payload, &permCtx,
 		)

@@ -215,6 +215,10 @@ func ERPMCP(c *gin.Context) {
 				}
 			}
 		}
+		if !preview && !turn.invalid && agentType == agents.TierPublic {
+			// A customer with a sales mission: the agent's mission tools.
+			listed = append(listed, salesMissionToolsForTurn(c.Request.Context(), tenantID, turn.permissions)...)
+		}
 		reply(gin.H{"tools": listed})
 	case "tools/call":
 		var params struct {
@@ -253,6 +257,14 @@ func ERPMCP(c *gin.Context) {
 		}
 		if preview {
 			fail(-32602, "Tool unavailable in knowledge preview")
+			return
+		}
+		if isSalesMissionTool(params.Name) {
+			if turn.permissions == nil || agentType != agents.TierPublic {
+				reply(erpMCPResult([]byte(`{"error":"forbidden_token"}`), true))
+				return
+			}
+			reply(handleSalesMissionTool(c.Request.Context(), tenantID, turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		if params.Name == reconciliation.ToolName || params.Name == reconciliation.SummaryToolName {

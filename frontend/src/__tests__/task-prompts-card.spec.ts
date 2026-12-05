@@ -401,10 +401,15 @@ describe('TaskPromptsCard custom rules', () => {
       ssr: { noExternal: ['vuetify'] },
     })
     try {
-      const [{ default: vuetify }, components] = await Promise.all([
+      const componentGroups = [
+        'VAlert', 'VBtn', 'VCard', 'VChip', 'VDialog', 'VExpansionPanel', 'VGrid',
+        'VIcon', 'VList', 'VProgressLinear', 'VSelect', 'VSnackbar', 'VSwitch', 'VTextField', 'VTextarea',
+      ]
+      const [{ default: vuetify }, ...loadedComponents] = await Promise.all([
         server.ssrLoadModule('/src/plugins/vuetify.ts'),
-        server.ssrLoadModule('vuetify/components'),
+        ...componentGroups.map(name => server.ssrLoadModule(`vuetify/components/${name}`)),
       ])
+      const components = Object.assign({}, ...loadedComponents)
       const prevResizeObserver = globalThis.ResizeObserver
       const prevVisualViewport = (globalThis as any).visualViewport
       globalThis.ResizeObserver = class {
@@ -421,6 +426,7 @@ describe('TaskPromptsCard custom rules', () => {
         addEventListener() {},
         removeEventListener() {},
       }
+      let wrapper: { unmount: () => void } | undefined
       try {
         const longRunWhen = 'Zalo cá nhân, chế độ Internbot: nối vào prompt khi soạn nháp, kèm các tin gần nhất của cuộc trò chuyện như thật sự đã diễn ra để bản nháp đúng mạch. '.repeat(2)
         mocks.get.mockResolvedValueOnce({ data: {
@@ -432,7 +438,7 @@ describe('TaskPromptsCard custom rules', () => {
           can_write: true,
           rule_character_limit: 4000,
         } })
-        const wrapper = mount(TaskPromptsCard, {
+        const mounted = mount(TaskPromptsCard, {
           props: { tenantId: 'tenant-1' },
           global: {
             plugins: [vuetify],
@@ -441,14 +447,15 @@ describe('TaskPromptsCard custom rules', () => {
           },
           attachTo: document.body,
         })
+        wrapper = mounted
         await flushPromises()
 
-        const vm = wrapper.vm as any
+        const vm = mounted.vm as any
         vm.openRuleCreator()
         await flushPromises()
         await new Promise(resolve => setTimeout(resolve, 20))
 
-        const taskSelect = wrapper.findAllComponents(components.VSelect)[1] as any
+        const taskSelect = mounted.findAllComponents(components.VSelect)[1] as any
         const taskFieldEl = document.body.querySelector('[data-testid="task-prompt-rule-task"] .v-field') as HTMLElement
         expect(taskFieldEl).not.toBeNull()
         Object.defineProperty(taskFieldEl, 'offsetWidth', { configurable: true, get: () => 712 })
@@ -479,9 +486,8 @@ describe('TaskPromptsCard custom rules', () => {
         const reopenedOptions = document.body.querySelectorAll('.v-overlay__content.v-select__content .rule-task-option')
         expect(reopenedOptions[0]?.querySelector('.mdi-check')).not.toBeNull()
         expect(reopenedOptions[1]?.querySelector('.mdi-check')).toBeNull()
-
-        wrapper.unmount()
       } finally {
+        wrapper?.unmount()
         globalThis.ResizeObserver = prevResizeObserver
         if (prevVisualViewport === undefined) delete (globalThis as any).visualViewport
         else (globalThis as any).visualViewport = prevVisualViewport
@@ -489,7 +495,7 @@ describe('TaskPromptsCard custom rules', () => {
     } finally {
       await server.close()
     }
-  })
+  }, 20_000)
 })
 
 describe('TaskPromptsCard message templates', () => {

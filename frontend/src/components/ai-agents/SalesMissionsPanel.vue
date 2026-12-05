@@ -1,0 +1,500 @@
+<template>
+  <div data-testid="panel-missions">
+    <v-card class="pa-4 pa-sm-5 mb-4">
+      <div class="d-flex align-start flex-wrap ga-3 mb-3">
+        <div class="text-body-2 text-medium-emphasis flex-grow-1" style="min-width: 260px">{{ $t('sm_intro') }}</div>
+        <v-btn-toggle v-model="filter" density="compact" variant="outlined" mandatory divided data-testid="sm-filter">
+          <v-btn value="open" size="small">{{ $t('sm_filter_open') }}</v-btn>
+          <v-btn value="" size="small">{{ $t('sm_filter_all') }}</v-btn>
+        </v-btn-toggle>
+        <v-btn variant="text" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ $t('sm_reload') }}</v-btn>
+        <v-btn v-if="canEdit" color="primary" prepend-icon="mdi-flag-plus-outline" data-testid="sm-new" @click="openEditor(null)">{{ $t('sm_new') }}</v-btn>
+      </div>
+
+      <v-alert v-if="options && !options.agents_enabled" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="sm-warn-agents-off">
+        {{ $t('sm_warn_agents_off') }}
+      </v-alert>
+      <v-alert v-else-if="options && !options.agents.length" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="sm-warn-no-agent">
+        {{ $t('sm_warn_no_agent') }}
+      </v-alert>
+
+      <div v-if="!missions.length && !loading" class="text-medium-emphasis py-6 text-center" data-testid="sm-empty">{{ $t('sm_empty') }}</div>
+      <div v-else class="overflow-x-auto">
+        <v-table density="comfortable" hover style="min-width: 820px;">
+          <thead>
+            <tr>
+              <th>{{ $t('sm_col_mission') }}</th>
+              <th>{{ $t('sm_col_customer') }}</th>
+              <th class="text-right">{{ $t('sm_col_lot') }}</th>
+              <th class="text-right">{{ $t('sm_col_prices') }}</th>
+              <th>{{ $t('sm_col_status') }}</th>
+              <th>{{ $t('sm_col_result') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="m in missions" :key="m.id" class="cursor-pointer" :data-testid="`sm-row-${m.id}`" @click="openDetail(m.id)">
+              <td>
+                <div class="font-weight-medium">{{ m.title }}</div>
+                <div class="text-caption text-medium-emphasis">{{ m.product_name }} · {{ m.sku }}</div>
+              </td>
+              <td>
+                <div>{{ m.customer_code }}</div>
+                <div class="text-caption text-medium-emphasis">{{ m.customer_name }}</div>
+              </td>
+              <td class="text-right tabular">
+                {{ m.quantity }} {{ (m.unit || '').toLowerCase() }}
+                <div v-if="m.whole_lot" class="text-caption text-medium-emphasis">{{ $t('sm_field_whole_lot') }}</div>
+              </td>
+              <td class="text-right tabular">
+                {{ vnd(m.opening_price) }} / <strong>{{ vnd(m.current_offer || m.opening_price) }}</strong> / <span class="text-error">{{ vnd(m.floor_price) }}</span>
+                <div class="text-caption text-medium-emphasis">{{ $t('sm_offers_count', { n: m.offers }) }}</div>
+              </td>
+              <td><v-chip size="small" variant="tonal" :color="statusColor(m.status)">{{ statusText(m.status) }}</v-chip></td>
+              <td class="text-caption">
+                <span v-if="m.agreed_price">{{ m.agreed_quantity }} × {{ vnd(m.agreed_price) }}</span>
+                <span v-if="m.order_code"> · {{ m.order_code }}</span>
+              </td>
+            </tr>
+          </tbody>
+        </v-table>
+      </div>
+    </v-card>
+
+    <!-- Create / edit -->
+    <v-dialog v-model="editor" max-width="760" scrollable>
+      <v-card>
+        <v-card-title class="text-h6">{{ draft.id ? $t('sm_dialog_edit') : $t('sm_dialog_new') }}</v-card-title>
+        <v-card-text>
+          <div class="text-subtitle-2 font-weight-bold mb-2">{{ $t('sm_section_what') }}</div>
+          <v-row dense>
+            <v-col cols="12" md="6">
+              <v-autocomplete
+                v-model="draft.customer_code"
+                v-model:search="customerSearch"
+                :items="customerItems"
+                item-title="title"
+                item-value="value"
+                :label="$t('sm_field_customer')"
+                :hint="$t('sm_field_customer_hint')"
+                :error-messages="fieldError('customer_code')"
+                persistent-hint
+                no-filter
+                variant="outlined"
+                density="compact"
+                data-testid="sm-field-customer"
+              />
+            </v-col>
+            <v-col cols="12" md="6">
+              <v-autocomplete
+                v-model="draft.sku"
+                v-model:search="productSearch"
+                :items="productItems"
+                item-title="title"
+                item-value="value"
+                :label="$t('sm_field_product')"
+                :hint="$t('sm_field_product_hint')"
+                :error-messages="fieldError('sku')"
+                persistent-hint
+                no-filter
+                variant="outlined"
+                density="compact"
+                data-testid="sm-field-product"
+                @update:model-value="pickProduct"
+              />
+            </v-col>
+            <v-col cols="12" md="4">
+              <v-text-field v-model.number="draft.quantity" type="number" min="1" :label="$t('sm_field_quantity')" :error-messages="fieldError('quantity')"
+                variant="outlined" density="compact" data-testid="sm-field-quantity" />
+            </v-col>
+            <v-col cols="12" md="8">
+              <v-switch v-model="draft.whole_lot" color="primary" inset density="compact" :label="$t('sm_field_whole_lot')" :hint="$t('sm_field_whole_lot_hint')" persistent-hint />
+            </v-col>
+            <v-col cols="12">
+              <v-text-field v-model="draft.title" :label="$t('sm_field_title')" :hint="$t('sm_field_title_hint')" :error-messages="fieldError('title')"
+                persistent-hint variant="outlined" density="compact" />
+            </v-col>
+          </v-row>
+
+          <div class="text-subtitle-2 font-weight-bold mt-4 mb-2">{{ $t('sm_section_price') }}</div>
+          <v-row dense>
+            <v-col cols="12" md="6">
+              <v-text-field v-model.number="draft.list_price" type="number" :label="$t('sm_field_list_price')" :hint="$t('sm_field_list_price_hint')"
+                persistent-hint variant="outlined" density="compact" :suffix="vndSuffix(draft.list_price)" />
+            </v-col>
+            <v-col cols="12" md="6">
+              <v-text-field v-model.number="draft.opening_price" type="number" :label="$t('sm_field_opening')" :hint="$t('sm_field_opening_hint')"
+                :error-messages="fieldError('opening_price')" persistent-hint variant="outlined" density="compact" :suffix="vndSuffix(draft.opening_price)"
+                data-testid="sm-field-opening" />
+            </v-col>
+            <v-col cols="12" md="6">
+              <v-text-field v-model.number="draft.floor_price" type="number" :label="$t('sm_field_floor')" :hint="$t('sm_field_floor_hint')"
+                :error-messages="fieldError('floor_price')" persistent-hint variant="outlined" density="compact" prepend-inner-icon="mdi-eye-off-outline"
+                :suffix="vndSuffix(draft.floor_price)" data-testid="sm-field-floor" />
+            </v-col>
+            <v-col cols="12" md="6">
+              <v-text-field v-model.number="draft.max_step" type="number" :label="$t('sm_field_step')" :hint="$t('sm_field_step_hint')"
+                persistent-hint variant="outlined" density="compact" :suffix="vndSuffix(draft.max_step)" />
+            </v-col>
+          </v-row>
+
+          <div class="text-subtitle-2 font-weight-bold mt-4 mb-2">{{ $t('sm_section_how') }}</div>
+          <v-textarea v-model="draft.brief" :label="$t('sm_field_brief')" :hint="$t('sm_field_brief_hint')" :error-messages="fieldError('brief')"
+            persistent-hint variant="outlined" density="compact" rows="3" auto-grow counter="4000" data-testid="sm-field-brief" />
+          <v-radio-group v-model="draft.close_mode" :label="$t('sm_field_close_mode')" density="compact" class="mt-2" hide-details>
+            <v-radio value="customer_confirm" :label="$t('sm_close_customer_confirm')" />
+            <v-radio value="manager" :label="$t('sm_close_manager')" />
+          </v-radio-group>
+          <v-row dense class="mt-2">
+            <v-col cols="12" md="6">
+              <v-select v-model="draft.agent_key" :items="agentItems" :label="$t('sm_field_agent')" :error-messages="fieldError('agent_key')"
+                variant="outlined" density="compact" />
+            </v-col>
+            <v-col cols="12" md="6">
+              <v-text-field v-model="draft.deadline_local" type="datetime-local" :label="$t('sm_field_deadline')" :hint="$t('sm_field_deadline_hint')"
+                persistent-hint variant="outlined" density="compact" clearable />
+            </v-col>
+            <v-col cols="12">
+              <v-select v-model="draft.alert_group_id" :items="alertItems" :label="$t('sm_field_alert_group')" :hint="$t('sm_field_alert_group_hint')"
+                :error-messages="fieldError('alert_group_id')" persistent-hint variant="outlined" density="compact" />
+            </v-col>
+          </v-row>
+          <v-alert v-if="saveError" type="error" variant="tonal" density="compact" class="mt-3">{{ saveError }}</v-alert>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" @click="editor = false">{{ $t('sm_cancel') }}</v-btn>
+          <v-btn color="primary" :loading="saving" data-testid="sm-save" @click="save">{{ $t('sm_save') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <!-- Detail -->
+    <v-dialog v-model="detailOpen" max-width="820" scrollable>
+      <v-card v-if="detail">
+        <v-card-title class="d-flex align-center flex-wrap ga-2">
+          <span class="text-h6">{{ detail.mission.title }}</span>
+          <v-chip size="small" variant="tonal" :color="statusColor(detail.mission.status)">{{ statusText(detail.mission.status) }}</v-chip>
+        </v-card-title>
+        <v-card-text>
+          <div class="d-flex flex-wrap ga-4 mb-3 text-body-2">
+            <div><span class="text-medium-emphasis">{{ $t('sm_col_customer') }}:</span> {{ detail.mission.customer_code }} {{ detail.mission.customer_name }}</div>
+            <div><span class="text-medium-emphasis">{{ $t('sm_col_lot') }}:</span> {{ detail.mission.quantity }} {{ detail.mission.product_name }}</div>
+            <div><span class="text-medium-emphasis">{{ $t('sm_col_prices') }}:</span>
+              {{ vnd(detail.mission.opening_price) }} / {{ vnd(detail.mission.current_offer || detail.mission.opening_price) }} /
+              <span class="text-error">{{ vnd(detail.mission.floor_price) }}</span></div>
+            <div v-if="detail.mission.agreed_price"><span class="text-medium-emphasis">{{ $t('sm_detail_agreed') }}:</span>
+              {{ detail.mission.agreed_quantity }} × {{ vnd(detail.mission.agreed_price) }}</div>
+            <div v-if="detail.mission.order_code"><span class="text-medium-emphasis">{{ $t('sm_detail_order') }}:</span> {{ detail.mission.order_code }}</div>
+          </div>
+          <v-alert v-if="detail.mission.outcome" variant="tonal" density="compact" class="mb-3">
+            <strong>{{ $t('sm_detail_outcome') }}:</strong> {{ detail.mission.outcome }}
+          </v-alert>
+
+          <div class="text-subtitle-2 font-weight-bold">{{ $t('sm_detail_bot_view') }}</div>
+          <div class="text-caption text-medium-emphasis mb-1">{{ $t('sm_detail_bot_view_hint') }}</div>
+          <pre class="bot-brief mb-4" data-testid="sm-bot-brief">{{ detail.mission.bot_brief }}</pre>
+
+          <div class="text-subtitle-2 font-weight-bold mb-1">{{ $t('sm_detail_history') }}</div>
+          <v-timeline density="compact" side="end" truncate-line="both">
+            <v-timeline-item v-for="e in detail.events" :key="e.id" size="x-small" :dot-color="eventColor(e.kind)">
+              <div class="text-body-2">
+                <strong>{{ eventText(e.kind) }}</strong>
+                <span v-if="e.price"> · {{ vnd(e.price) }}</span>
+                <span v-if="e.quantity"> · {{ e.quantity }}</span>
+              </div>
+              <div v-if="e.text" class="text-caption text-medium-emphasis">{{ eventNote(e) }}</div>
+              <div class="text-caption text-medium-emphasis">{{ formatTime(e.created_at) }}</div>
+            </v-timeline-item>
+          </v-timeline>
+        </v-card-text>
+        <v-card-actions class="flex-wrap">
+          <template v-if="canEdit">
+            <v-btn v-if="editable(detail.mission.status)" variant="text" prepend-icon="mdi-pencil" @click="openEditor(detail.mission)">{{ $t('sm_action_edit') }}</v-btn>
+            <v-btn v-if="detail.mission.status === 'active'" variant="text" @click="setStatus('paused')">{{ $t('sm_action_pause') }}</v-btn>
+            <v-btn v-if="['paused', 'needs_manager', 'lost', 'expired'].includes(detail.mission.status)" variant="text" @click="setStatus('active')">{{ $t('sm_action_resume') }}</v-btn>
+            <v-btn v-if="['needs_manager', 'awaiting_confirm'].includes(detail.mission.status)" variant="text" color="success" @click="setStatus('won')">{{ $t('sm_action_mark_won') }}</v-btn>
+            <v-btn v-if="detail.mission.status === 'needs_manager'" variant="text" @click="setStatus('lost')">{{ $t('sm_action_mark_lost') }}</v-btn>
+            <v-btn v-if="editable(detail.mission.status)" variant="text" color="error" @click="setStatus('cancelled')">{{ $t('sm_action_cancel') }}</v-btn>
+          </template>
+          <v-spacer />
+          <v-btn variant="text" @click="detailOpen = false">{{ $t('sm_cancel') }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import api from '../../api'
+
+export interface SalesMission {
+  id: string
+  title: string
+  customer_code: string
+  customer_name: string
+  sku: string
+  product_name: string
+  unit: string
+  quantity: number
+  whole_lot: boolean
+  list_price: number
+  opening_price: number
+  floor_price: number
+  max_step: number
+  brief: string
+  agent_key: string
+  close_mode: 'customer_confirm' | 'manager'
+  alert_group_id: string
+  status: string
+  deadline: string | null
+  current_offer: number
+  customer_bid: number
+  offers: number
+  agreed_price: number
+  agreed_quantity: number
+  order_code: string
+  outcome: string
+  bot_brief?: string
+}
+
+interface MissionEvent {
+  id: string
+  kind: string
+  actor: string
+  price: number
+  quantity: number
+  text: string
+  created_at: string
+}
+
+interface Options {
+  agents_enabled: boolean
+  agents: { key: string, name: string, is_active: boolean }[]
+  alert_groups: { id: string, name: string }[]
+}
+
+const props = defineProps<{ tenantId: string, canEdit: boolean }>()
+const emit = defineEmits<{ notify: [text: string, color?: string] }>()
+const { t, te } = useI18n()
+
+const filter = ref<'open' | ''>('open')
+const missions = ref<SalesMission[]>([])
+const loading = ref(false)
+const options = ref<Options | null>(null)
+
+const base = computed(() => `/tenants/${props.tenantId}/sales-missions`)
+
+async function load() {
+  loading.value = true
+  try {
+    const [list, opts] = await Promise.all([
+      api.get(base.value, { params: { status: filter.value } }),
+      api.get(`${base.value}/options`),
+    ])
+    missions.value = list.data.missions || []
+    options.value = opts.data
+  } catch {
+    emit('notify', t('ag_test_err_generic'), 'error')
+  } finally {
+    loading.value = false
+  }
+}
+watch(filter, load)
+onMounted(load)
+
+const vndFormat = new Intl.NumberFormat('vi-VN')
+function vnd(v: number | null | undefined): string {
+  return v ? `${vndFormat.format(v)} đ` : '—'
+}
+function vndSuffix(v: number | null | undefined): string {
+  return v ? vndFormat.format(v) : ''
+}
+function formatTime(s: string): string {
+  return new Date(s).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })
+}
+function statusText(s: string): string {
+  return te(`sm_status_${s}`) ? t(`sm_status_${s}`) : s
+}
+function statusColor(s: string): string {
+  return ({ active: 'primary', awaiting_confirm: 'info', won: 'success', lost: 'grey', needs_manager: 'warning', paused: 'grey', cancelled: 'grey', expired: 'grey' } as Record<string, string>)[s] || 'grey'
+}
+// Refusals store the backend's reason code; show it in words.
+function eventNote(e: { kind: string; text: string }) {
+  if (e.kind.endsWith('_refused') && te(`sm_refuse_${e.text}`)) return t(`sm_refuse_${e.text}`)
+  return e.text
+}
+
+function eventText(kind: string): string {
+  return te(`sm_event_${kind}`) ? t(`sm_event_${kind}`) : kind
+}
+function eventColor(kind: string): string {
+  if (['offer_refused', 'close_refused', 'order_failed'].includes(kind)) return 'error'
+  if (['agreed', 'order_written'].includes(kind)) return 'success'
+  if (kind === 'customer_bid') return 'info'
+  return 'primary'
+}
+function editable(status: string): boolean {
+  return ['active', 'paused', 'needs_manager'].includes(status)
+}
+
+// ---- editor ----
+interface Draft {
+  id: string
+  title: string
+  customer_code: string
+  sku: string
+  quantity: number
+  whole_lot: boolean
+  list_price: number
+  opening_price: number
+  floor_price: number
+  max_step: number
+  brief: string
+  agent_key: string
+  close_mode: 'customer_confirm' | 'manager'
+  alert_group_id: string
+  deadline_local: string
+}
+const editor = ref(false)
+const saving = ref(false)
+const saveError = ref('')
+const errors = ref<Record<string, string>>({})
+const draft = ref<Draft>(emptyDraft())
+const customerSearch = ref('')
+const productSearch = ref('')
+const customerItems = ref<{ title: string, value: string }[]>([])
+const productItems = ref<{ title: string, value: string, price?: number }[]>([])
+
+function emptyDraft(): Draft {
+  return {
+    id: '', title: '', customer_code: '', sku: '', quantity: 1, whole_lot: true, list_price: 0, opening_price: 0, floor_price: 0,
+    max_step: 0, brief: '', agent_key: '', close_mode: 'customer_confirm', alert_group_id: '', deadline_local: '',
+  }
+}
+function toLocalInput(iso: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+function openEditor(m: SalesMission | null) {
+  errors.value = {}
+  saveError.value = ''
+  if (m) {
+    draft.value = {
+      id: m.id, title: m.title, customer_code: m.customer_code, sku: m.sku, quantity: m.quantity, whole_lot: m.whole_lot,
+      list_price: m.list_price, opening_price: m.opening_price, floor_price: m.floor_price, max_step: m.max_step, brief: m.brief,
+      agent_key: m.agent_key, close_mode: m.close_mode, alert_group_id: m.alert_group_id, deadline_local: toLocalInput(m.deadline),
+    }
+    customerItems.value = [{ title: `${m.customer_code} - ${m.customer_name}`, value: m.customer_code }]
+    productItems.value = [{ title: `${m.sku} - ${m.product_name}`, value: m.sku }]
+  } else {
+    draft.value = emptyDraft()
+    customerItems.value = []
+    productItems.value = []
+  }
+  detailOpen.value = false
+  editor.value = true
+}
+function fieldError(field: string): string[] {
+  return errors.value[field] ? [errors.value[field]] : []
+}
+let customerTimer: ReturnType<typeof setTimeout> | undefined
+watch(customerSearch, q => {
+  clearTimeout(customerTimer)
+  if (!q || q.length < 2 || customerItems.value.some(i => i.title === q)) return
+  customerTimer = setTimeout(async () => {
+    const { data } = await api.get(`${base.value}/options`, { params: { customer: q } })
+    customerItems.value = (data.customers || []).map((c: { code: string, name: string }) => ({ title: `${c.code} - ${c.name}`, value: c.code }))
+  }, 250)
+})
+let productTimer: ReturnType<typeof setTimeout> | undefined
+watch(productSearch, q => {
+  clearTimeout(productTimer)
+  if (!q || q.length < 2 || productItems.value.some(i => i.title === q)) return
+  productTimer = setTimeout(async () => {
+    const { data } = await api.get(`${base.value}/options`, { params: { product: q } })
+    productItems.value = (data.products || []).map((p: { sku: string, name: string, price: number }) => ({ title: `${p.sku} - ${p.name}`, value: p.sku, price: p.price }))
+  }, 250)
+})
+function pickProduct(sku: string) {
+  const item = productItems.value.find(i => i.value === sku)
+  if (item?.price && !draft.value.list_price) draft.value.list_price = item.price
+}
+
+const agentItems = computed(() => [
+  { title: t('sm_field_agent_any'), value: '' },
+  ...(options.value?.agents || []).map(a => ({ title: a.name, value: a.key })),
+])
+const alertItems = computed(() => [
+  { title: t('sm_field_alert_none'), value: '' },
+  ...(options.value?.alert_groups || []).map(g => ({ title: g.name, value: g.id })),
+])
+
+async function save() {
+  saving.value = true
+  errors.value = {}
+  saveError.value = ''
+  const d = draft.value
+  const body = {
+    title: d.title, customer_code: d.customer_code, sku: d.sku, quantity: Number(d.quantity) || 0, whole_lot: d.whole_lot,
+    list_price: Number(d.list_price) || 0, opening_price: Number(d.opening_price) || 0, floor_price: Number(d.floor_price) || 0,
+    max_step: Number(d.max_step) || 0, brief: d.brief, agent_key: d.agent_key, close_mode: d.close_mode, alert_group_id: d.alert_group_id,
+    deadline: d.deadline_local ? new Date(d.deadline_local).toISOString() : null,
+  }
+  try {
+    if (d.id) await api.put(`${base.value}/${d.id}`, body)
+    else await api.post(base.value, body)
+    editor.value = false
+    emit('notify', t('sm_saved'))
+    await load()
+  } catch (e: any) {
+    const data = e?.response?.data
+    if (data?.field) errors.value = { [data.field]: data.message }
+    else saveError.value = data?.message || t('sm_save_failed')
+  } finally {
+    saving.value = false
+  }
+}
+
+// ---- detail ----
+const detailOpen = ref(false)
+const detail = ref<{ mission: SalesMission, events: MissionEvent[] } | null>(null)
+async function openDetail(id: string) {
+  const { data } = await api.get(`${base.value}/${id}`)
+  detail.value = data
+  detailOpen.value = true
+}
+async function setStatus(status: string) {
+  if (!detail.value) return
+  try {
+    await api.post(`${base.value}/${detail.value.mission.id}/status`, { status })
+    emit('notify', t('sm_status_changed'))
+    await openDetail(detail.value.mission.id)
+    await load()
+  } catch (e: any) {
+    emit('notify', e?.response?.data?.message || t('sm_save_failed'), 'error')
+  }
+}
+
+defineExpose({ load, missions, openEditor, save, draft, errors })
+</script>
+
+<style scoped>
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+.cursor-pointer {
+  cursor: pointer;
+}
+.bot-brief {
+  white-space: pre-wrap;
+  font-family: inherit;
+  font-size: 0.85rem;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  border-radius: 8px;
+  padding: 12px;
+}
+</style>

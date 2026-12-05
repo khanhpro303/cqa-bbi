@@ -48,6 +48,7 @@ var toolRules = map[string]ruleNeed{
 	engine.PromptB2BPromotions:       {tools: []string{ToolB2BPromotions}},
 	engine.PromptOrderCart:           needCart,
 	engine.PromptReconciliationSkill: {groups: []string{ToolGroupReconciliation}},
+	engine.PromptSalesMissionGuide:   {groups: []string{ToolGroupSales}},
 
 	engine.PromptKnowledgeImages:   needKnowledge,
 	engine.PromptPZKnowledgeImages: needKnowledge,
@@ -92,6 +93,7 @@ var messageTemplates = []string{
 	engine.PromptReconSendZaloText,
 	engine.PromptReconSendEmailSubject,
 	engine.PromptReconSendEmailText,
+	engine.PromptSalesMissionAlert,
 }
 
 var standalonePrompts = []string{

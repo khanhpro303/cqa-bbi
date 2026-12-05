@@ -1,0 +1,329 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
+	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/salesmissions"
+)
+
+// Sales mission tools (package salesmissions). They are listed only on a
+// signed customer turn answered by a specialist agent that has them, and only
+// when the customer has a mission. The floor price never appears in a tool
+// result: the agent learns only whether a price is allowed.
+
+func salesMissionMCPTools() []erpMCPTool {
+	price := func(desc string) map[string]any { return map[string]any{"type": "number", "description": desc} }
+	str := func(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+	return []erpMCPTool{
+		{
+			Name: agents.ToolSalesMissionOffer,
+			Description: "Nhiệm vụ bán hàng: hỏi hệ thống trước khi chào khách một mức giá thấp hơn giá đang chào, và ghi lại giá khách trả. " +
+				"price là giá mỗi đơn vị bạn định chào (VNĐ, ví dụ 1650000). customer_price là giá mỗi đơn vị khách vừa trả. " +
+				"allowed=true thì được nói giá đó với khách; allowed=false thì không nói giá đó và làm theo message.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"mission_id":     str("mission_id của nhiệm vụ trong prompt."),
+					"price":          price("Giá mỗi đơn vị bạn định chào khách (VNĐ)."),
+					"customer_price": price("Giá mỗi đơn vị khách vừa trả (VNĐ), nếu có."),
+					"note":           str("Ghi chú ngắn: khách nói gì, bạn đổi lấy điều kiện gì."),
+				},
+				"required":             []string{"mission_id"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name: agents.ToolSalesMissionClose,
+			Description: "Kết thúc nhiệm vụ bán hàng khi đã rõ kết quả. outcome=agreed khi khách đồng ý rõ ràng giá (price, VNĐ mỗi đơn vị) và số lượng (quantity): " +
+				"hệ thống tự gửi bản xác nhận đơn cho khách hoặc báo quản lý. outcome=declined khi khách từ chối dứt khoát. " +
+				"outcome=needs_manager khi cần người phụ trách. note là tóm tắt ngắn cho quản lý." + cartRichMessageNote,
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"mission_id": str("mission_id của nhiệm vụ trong prompt."),
+					"outcome":    map[string]any{"type": "string", "enum": []string{salesmissions.OutcomeAgreed, salesmissions.OutcomeDeclined, salesmissions.OutcomeNeedsManager}},
+					"price":      price("Giá chốt mỗi đơn vị (VNĐ), khi outcome=agreed."),
+					"quantity":   map[string]any{"type": "integer", "description": "Số lượng chốt, khi outcome=agreed."},
+					"note":       str("Tóm tắt cho quản lý: điều kiện đã thoả thuận, lý do từ chối hoặc việc cần người làm."),
+				},
+				"required":             []string{"mission_id", "outcome"},
+				"additionalProperties": false,
+			},
+		},
+	}
+}
+
+func isSalesMissionTool(name string) bool {
+	return name == agents.ToolSalesMissionOffer || name == agents.ToolSalesMissionClose
+}
+
+// salesMissionsForTurn returns the missions of the turn's customer that the
+// turn's agent works on (salesmissions.TurnCodes).
+func salesMissionsForTurn(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) []models.SalesMission {
+	return salesmissions.ForTurn(ctx, tenantID, p)
+}
+
+// salesMissionToolsForTurn are the mission tools tools/list adds for a turn.
+func salesMissionToolsForTurn(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) []erpMCPTool {
+	if p == nil || p.DryRun {
+		return nil
+	}
+	var tools []erpMCPTool
+	for _, tool := range salesMissionMCPTools() {
+		if p.AgentKey != "" && p.ToolAllowed(tool.Name) {
+			tools = append(tools, tool)
+		}
+	}
+	if len(tools) == 0 || len(salesMissionsForTurn(ctx, tenantID, p)) == 0 {
+		return nil
+	}
+	return tools
+}
+
+type salesMissionArgs struct {
+	MissionID     string  `json:"mission_id"`
+	Outcome       string  `json:"outcome"`
+	Price         float64 `json:"price"`
+	CustomerPrice float64 `json:"customer_price"`
+	Quantity      int     `json:"quantity"`
+	Note          string  `json:"note"`
+}
+
+// salesMissionDeps are the outside calls closing a deal makes.
+type salesMissionDeps struct {
+	// freshStock re-reads main-warehouse stock; ok=false when unknown.
+	freshStock func(ctx context.Context) (map[string]float64, bool)
+	// notify sends the order confirmation into the OA chat.
+	notify func(ctx context.Context, p *engine.GroupPermissionContext, text string) error
+}
+
+func handleSalesMissionTool(ctx context.Context, tenantID string, p *engine.GroupPermissionContext, name string, rawArgs map[string]json.RawMessage) gin.H {
+	cfg, _ := config.Load()
+	deps := salesMissionDeps{
+		notify: func(ctx context.Context, p *engine.GroupPermissionContext, text string) error {
+			return sendPrivateOrdersPrompt(ctx, tenantID, p, text)
+		},
+		freshStock: func(ctx context.Context) (map[string]float64, bool) {
+			if cfg == nil {
+				return nil, false
+			}
+			erpURL, erpDB, erpLogin, erpPassword, err := loadCloudifyCredentials(tenantID, cfg)
+			if err != nil || erpURL == "" || erpLogin == "" || erpPassword == "" {
+				return nil, false
+			}
+			client := &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: erpLogin, Password: erpPassword}
+			cartStock.forget(tenantID)
+			return cartStock.get(ctx, tenantID, client)
+		},
+	}
+	return runSalesMissionTool(ctx, tenantID, p, name, rawArgs, deps)
+}
+
+func runSalesMissionTool(ctx context.Context, tenantID string, p *engine.GroupPermissionContext, name string, rawArgs map[string]json.RawMessage, deps salesMissionDeps) gin.H {
+	result := func(body any, failed bool) gin.H {
+		data, _ := json.Marshal(body)
+		return erpMCPResult(data, failed)
+	}
+	var args salesMissionArgs
+	if data, err := json.Marshal(rawArgs); err != nil || json.Unmarshal(data, &args) != nil {
+		return result(gin.H{"error": "invalid_arguments", "message": "Tham số không hợp lệ."}, true)
+	}
+	args.MissionID = strings.TrimSpace(args.MissionID)
+	args.Note = truncateRunes(strings.TrimSpace(args.Note), 1000)
+	// Only a mission of this turn's customer, for this agent: a mission id
+	// from another chat is "not found", not "forbidden".
+	missions := salesMissionsForTurn(ctx, tenantID, p)
+	idx := slices.IndexFunc(missions, func(m models.SalesMission) bool { return m.ID == args.MissionID })
+	if idx < 0 {
+		return result(gin.H{"error": "mission_not_found", "message": "Không có nhiệm vụ này cho khách đang chat."}, true)
+	}
+	turn := salesmissions.Turn{
+		TurnID: firstNonEmpty(p.TurnID, uuid.NewString()), AgentKey: p.AgentKey, ChannelID: p.ChannelID,
+		Simulate: p.Simulate || (p.PersonalZalo && personalZaloOrderPreview(p)),
+	}
+	simulated := func(body gin.H) gin.H {
+		if turn.Simulate {
+			body["simulated"] = true
+			body["simulation_note"] = "Internbot: giả lập, chưa ghi gì cho nhiệm vụ."
+		}
+		return body
+	}
+
+	switch name {
+	case agents.ToolSalesMissionOffer:
+		d, m, err := salesmissions.Offer(ctx, tenantID, args.MissionID, args.Price, args.CustomerPrice, args.Note, turn)
+		if err != nil {
+			log.Printf("[sales-missions] offer on %s failed: %v", args.MissionID, err)
+			return result(gin.H{"error": "mission_unavailable", "message": "Chưa kiểm tra được giá lúc này. Giữ giá đang chào."}, true)
+		}
+		return result(simulated(gin.H{
+			"allowed": d.Allowed, "code": d.Code, "message": d.Message,
+			"current_offer": m.CurrentOffer, "status": m.Status,
+		}), false)
+
+	case agents.ToolSalesMissionClose:
+		switch args.Outcome {
+		case salesmissions.OutcomeDeclined, salesmissions.OutcomeNeedsManager:
+			m, err := salesmissions.Finish(ctx, tenantID, args.MissionID, args.Outcome, args.Note, turn)
+			if err != nil {
+				log.Printf("[sales-missions] finish %s failed: %v", args.MissionID, err)
+				return result(gin.H{"error": "mission_unavailable", "message": "Chưa ghi được kết quả. Báo khách sẽ có nhân viên liên hệ."}, true)
+			}
+			return result(simulated(gin.H{"status": m.Status, "message": "Đã ghi kết quả và báo quản lý."}), false)
+		case salesmissions.OutcomeAgreed:
+		default:
+			return result(gin.H{"error": "invalid_arguments", "message": "outcome phải là agreed, declined hoặc needs_manager."}, true)
+		}
+		d, m, err := salesmissions.Agree(ctx, tenantID, args.MissionID, args.Price, args.Quantity, args.Note, turn)
+		if err != nil {
+			log.Printf("[sales-missions] agree on %s failed: %v", args.MissionID, err)
+			return result(gin.H{"error": "mission_unavailable", "message": "Chưa chốt được lúc này. Báo khách sẽ xác nhận lại ngay."}, true)
+		}
+		if !d.Allowed {
+			return result(simulated(gin.H{"allowed": false, "code": d.Code, "message": d.Message, "current_offer": m.CurrentOffer}), false)
+		}
+		if turn.Simulate {
+			// Show the supervisor the confirmation the customer would get.
+			m.AgreedPrice, m.AgreedQuantity = args.Price, args.Quantity
+			if m.CloseMode == salesmissions.CloseCustomerConfirm && p.PersonalZalo {
+				if action, err := buildSalesMissionDraft(ctx, p, m, deps); err == nil {
+					if err := stagePersonalZaloOrder(ctx, p, action, ""); err == nil {
+						return result(simulated(personalZaloOrderDraftResult(p)), false)
+					}
+				} else {
+					return result(simulated(gin.H{"allowed": true, "message": "Giá chốt hợp lệ nhưng chưa lên được đơn: " + draftRefusal(err)}), false)
+				}
+			}
+			return result(simulated(gin.H{"allowed": true, "message": "Giá chốt hợp lệ."}), false)
+		}
+		if m.CloseMode == salesmissions.CloseManager {
+			return result(gin.H{"allowed": true, "status": m.Status,
+				"message": "Đã chốt và báo quản lý tạo đơn. Cảm ơn khách và cho biết nhân viên sẽ gửi đơn ngay."}, false)
+		}
+		return result(salesMissionSendConfirmation(ctx, p, m, deps), false)
+	}
+	return result(gin.H{"error": "unknown_tool"}, true)
+}
+
+// salesMissionSendConfirmation sends the order confirmation at the agreed
+// price, the same way the chat cart does: the order is written only when the
+// customer answers XÁC NHẬN. When it cannot be sent the deal goes to staff.
+func salesMissionSendConfirmation(ctx context.Context, p *engine.GroupPermissionContext, m models.SalesMission, deps salesMissionDeps) gin.H {
+	handOver := func(reason string) gin.H {
+		salesmissions.OrderNotPossible(ctx, m, reason)
+		return gin.H{"allowed": true, "status": salesmissions.StatusNeedsManager,
+			"message": "Đã chốt giá nhưng chưa gửi được bản xác nhận đơn (" + reason + "). Cảm ơn khách và cho biết nhân viên sẽ gửi đơn ngay."}
+	}
+	if p.ChannelID == "" || p.ZaloUserID == "" {
+		return handOver("không xác định được cuộc chat")
+	}
+	if p.PersonalZalo && (p.PersonalZaloOrderScope == "" || !personalZaloOrderAllowed(p, resourceOrderCreate, m.CustomerCode)) {
+		return handOver("kênh Zalo cá nhân này chưa bật lên đơn qua chatbot cho khách")
+	}
+	action, err := buildSalesMissionDraft(ctx, p, m, deps)
+	if err != nil {
+		return handOver(draftRefusal(err))
+	}
+	if p.PersonalZalo {
+		if err := stagePersonalZaloOrder(ctx, p, action, ""); err != nil {
+			return handOver(draftRefusal(err))
+		}
+		salesmissions.AttachOrder(ctx, m, action.ID, action.OrderCode)
+		return personalZaloOrderDraftResult(p)
+	}
+	if err := orderactions.Save(ctx, action); err != nil {
+		log.Printf("[sales-missions] save draft for %s: %v", m.ID, err)
+		return handOver("lỗi lưu bản nháp đơn")
+	}
+	salesmissions.AttachOrder(ctx, m, action.ID, action.OrderCode)
+	if deps.notify != nil {
+		if err := deps.notify(ctx, p, action.Summary); err != nil {
+			log.Printf("[sales-missions] confirmation push failed for %s (worker will resend): %v", p.ZaloUserID, err)
+		} else if err := orderactions.MarkConfirmationDelivered(ctx, action.ID, time.Now()); err != nil {
+			log.Printf("[sales-missions] confirmation receipt unavailable: %v", err)
+		}
+	}
+	return gin.H{
+		"status":   "success",
+		"draft_id": action.ID,
+		"message":  "zalo_rich_message_sent_directly",
+		"note":     "Đã gửi bản xác nhận đơn đúng giá chốt. Chờ khách nhắn XÁC NHẬN để ghi đơn.",
+	}
+}
+
+func draftRefusal(err error) string {
+	var refusal *orderDraftError
+	if errors.As(err, &refusal) {
+		return refusal.message
+	}
+	return "lỗi hệ thống"
+}
+
+// buildSalesMissionDraft is the create draft of an agreed mission: one line,
+// the agreed quantity at the agreed price, for the mission's customer.
+func buildSalesMissionDraft(ctx context.Context, p *engine.GroupPermissionContext, m models.SalesMission, deps salesMissionDeps) (*models.OrderAction, error) {
+	if !codesContain(ownCustomerCodesLeading(p, p.TenantID), m.CustomerCode) {
+		return nil, refuse("khách đang chat không phải %s", m.CustomerCode)
+	}
+	var product models.CachedProduct
+	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND ma = ?", p.TenantID, m.SKU).First(&product).Error; err != nil {
+		return nil, refuse("không tìm thấy mã %s trên ERP", m.SKU)
+	}
+	if deps.freshStock != nil {
+		if stock, ok := deps.freshStock(ctx); ok && float64(m.AgreedQuantity) > stock[product.MA] {
+			return nil, refuse("kho tổng không đủ %d %s", m.AgreedQuantity, strings.ToLower(firstNonEmpty(product.DVT, "cái")))
+		}
+	}
+	action := &models.OrderAction{
+		ID: uuid.NewString(), Kind: orderactions.KindCreate, TenantID: p.TenantID, AgentType: p.AgentType,
+		WorkKey: chatOrderWorkKey(p), ChannelID: p.ChannelID, ZaloUserID: p.ZaloUserID, ZaloGroupID: p.ZaloGroupID,
+		CustomerCode: m.CustomerCode, CustomerName: firstNonEmpty(m.CustomerName, cachedCustomerName(p.TenantID, m.CustomerCode)),
+		ExpiresAt: time.Now().Add(orderactions.DraftTTL),
+	}
+	action.OrderCode = draftOrderCode(action.ID)
+	note := truncateRunes(draftTag(action.ID)+" Nhiệm vụ bán hàng: "+m.Title, 500)
+	line := orderLine{
+		SKU: product.MA, Name: strings.TrimSpace(product.TEN), Unit: strings.TrimSpace(product.DVT),
+		Quantity: float64(m.AgreedQuantity), Price: m.AgreedPrice, Note: note,
+	}
+	body := map[string]any{
+		"TINH_TRANG":            orderactions.OrderStatusInProgress,
+		"MA_HOA_DON":            action.OrderCode,
+		"MA_KHACH_HANG":         action.CustomerCode,
+		"TEN_KHACH_HANG":        action.CustomerName,
+		"GHI_CHU":               note,
+		"DON_DAT_HANG_CHI_TIET": []orderLine{line},
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	action.Payload = string(payload)
+	amount := line.Quantity * line.Price
+	var b strings.Builder
+	b.WriteString("📝 XÁC NHẬN ĐƠN HÀNG\n")
+	fmt.Fprintf(&b, "Khách: %s\n\n", customerText(action.CustomerCode, action.CustomerName))
+	fmt.Fprintf(&b, "1. %s (%s)\n   %s %s × %s = %s\n", firstNonEmpty(line.Name, line.SKU), line.SKU, formatQuantity(line.Quantity),
+		strings.ToLower(firstNonEmpty(line.Unit, "cái")), orderactions.FormatVND(line.Price), orderactions.FormatVND(amount))
+	fmt.Fprintf(&b, "\nTổng: %s (giá đã thống nhất).\n", orderactions.FormatVND(amount))
+	b.WriteString(orderactions.ConfirmationFooter(orderactions.DraftTTL))
+	action.Summary = b.String()
+	return action, nil
+}

@@ -37,6 +37,9 @@
         <v-icon start size="small">mdi-connection</v-icon>{{ $t('ag_tab_channels') }}
         <v-chip size="x-small" class="ml-2" variant="tonal">{{ channelRows.length }}</v-chip>
       </v-tab>
+      <v-tab value="missions" data-testid="tab-missions">
+        <v-icon start size="small">mdi-flag-checkered</v-icon>{{ $t('ag_tab_missions') }}
+      </v-tab>
       <v-tab v-if="authStore.canView('settings')" value="models" data-testid="tab-models">
         <v-icon start size="small">mdi-tune-variant</v-icon>{{ $t('ag_tab_models') }}
       </v-tab>
@@ -53,6 +56,15 @@
       :agents="agents"
       @notify="showSnack"
       @open-agent="openAgent"
+    />
+
+    <!-- Sales missions: lots the bot negotiates for a manager -->
+    <SalesMissionsPanel
+      v-if="tab === 'missions'"
+      :key="tenantId"
+      :tenant-id="tenantId"
+      :can-edit="canEdit"
+      @notify="showSnack"
     />
 
     <!-- Agents -->
@@ -311,6 +323,7 @@ import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import type { Agent, AgentSettings, KnowledgeTag, Team, TeamChannel, ToolInfo } from '../components/ai-agents/types'
 import { pickAgent } from '../components/ai-agents/agentRules'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
+import SalesMissionsPanel from '../components/ai-agents/SalesMissionsPanel.vue'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 
 const route = useRoute()
@@ -322,7 +335,7 @@ const tenantId = computed(() => route.params.tenantId as string)
 const canEdit = computed(() => authStore.canEdit('ai_agents'))
 const canSwitch = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role || ''))
 
-const tab = ref<'agents' | 'teams' | 'channels' | 'models'>('agents')
+const tab = ref<'agents' | 'teams' | 'channels' | 'models' | 'missions'>('agents')
 const loading = ref(false)
 const loaded = ref(false)
 const loadError = ref('')
@@ -563,7 +576,7 @@ watch(tab, v => {
 
 onMounted(() => {
   const q = route.query?.tab
-  if (q === 'teams' || q === 'channels' || q === 'agents' || q === 'models') tab.value = q
+  if (q === 'teams' || q === 'channels' || q === 'agents' || q === 'models' || q === 'missions') tab.value = q
   loadAll()
 })
 

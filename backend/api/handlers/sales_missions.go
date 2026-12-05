@@ -1,0 +1,196 @@
+package handlers
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/salesmissions"
+)
+
+// Sales missions page (Agents AI › Nhiệm vụ bán hàng). The floor price is
+// shown to managers here; it is never sent to an AI.
+
+type salesMissionView struct {
+	models.SalesMission
+	StatusLabel string `json:"status_label"`
+	// BotBrief is exactly what the answering agent reads about the mission.
+	BotBrief string `json:"bot_brief,omitempty"`
+}
+
+func salesMissionLocation(tenantID string) *time.Location {
+	loc, err := time.LoadLocation(engine.TenantTimezone(tenantID))
+	if err != nil || loc == nil {
+		return time.Local
+	}
+	return loc
+}
+
+func salesMissionError(c *gin.Context, err error) {
+	var field *salesmissions.FieldError
+	switch {
+	case errors.As(err, &field):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid", "field": field.Field, "message": field.Message})
+	case errors.Is(err, salesmissions.ErrNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+	case errors.Is(err, salesmissions.ErrClosed):
+		c.JSON(http.StatusConflict, gin.H{"error": "closed", "message": "Nhiệm vụ đã kết thúc, không sửa được."})
+	default:
+		agentServerError(c, "sales mission", err)
+	}
+}
+
+// ListSalesMissions lists the tenant's missions (?status=open|<status>).
+func ListSalesMissions(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
+	list, err := salesmissions.List(c.Request.Context(), tenantID, strings.TrimSpace(c.Query("status")))
+	if err != nil {
+		salesMissionError(c, err)
+		return
+	}
+	out := make([]salesMissionView, 0, len(list))
+	for _, m := range list {
+		out = append(out, salesMissionView{SalesMission: m, StatusLabel: salesmissions.StatusLabel(m.Status)})
+	}
+	c.JSON(http.StatusOK, gin.H{"missions": out})
+}
+
+// GetSalesMission returns a mission, its history and what the bot reads.
+func GetSalesMission(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
+	m, events, err := salesmissions.Get(c.Request.Context(), tenantID, c.Param("missionId"))
+	if err != nil {
+		salesMissionError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"mission": salesMissionView{SalesMission: *m, StatusLabel: salesmissions.StatusLabel(m.Status),
+			BotBrief: salesmissions.Brief(*m, salesMissionLocation(tenantID))},
+		"events": events,
+	})
+}
+
+// CreateSalesMission saves a new mission.
+func CreateSalesMission(c *gin.Context) {
+	var in salesmissions.Input
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
+		return
+	}
+	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
+	m, err := salesmissions.Create(c.Request.Context(), tenantID, userID, in)
+	if err != nil {
+		salesMissionError(c, err)
+		return
+	}
+	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "sales_mission.create", "sales_mission", m.ID, m.Title, "", c.ClientIP())
+	c.JSON(http.StatusCreated, gin.H{"mission": salesMissionView{SalesMission: *m, StatusLabel: salesmissions.StatusLabel(m.Status)}})
+}
+
+// UpdateSalesMission edits a mission that is not finished.
+func UpdateSalesMission(c *gin.Context) {
+	var in salesmissions.Input
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
+		return
+	}
+	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
+	m, err := salesmissions.Update(c.Request.Context(), tenantID, c.Param("missionId"), userID, in)
+	if err != nil {
+		salesMissionError(c, err)
+		return
+	}
+	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "sales_mission.update", "sales_mission", m.ID, m.Title, "", c.ClientIP())
+	c.JSON(http.StatusOK, gin.H{"mission": salesMissionView{SalesMission: *m, StatusLabel: salesmissions.StatusLabel(m.Status)}})
+}
+
+// SetSalesMissionStatus pauses, resumes, cancels or closes a mission by hand.
+func SetSalesMissionStatus(c *gin.Context) {
+	var req struct {
+		Status string `json:"status"`
+		Note   string `json:"note"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
+		return
+	}
+	tenantID, userID := middleware.GetTenantID(c), middleware.GetUserID(c)
+	m, err := salesmissions.SetStatus(c.Request.Context(), tenantID, c.Param("missionId"), userID, req.Status, truncateRunes(req.Note, 1000))
+	if err != nil {
+		salesMissionError(c, err)
+		return
+	}
+	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "sales_mission.status", "sales_mission", m.ID, m.Title+" → "+req.Status, "", c.ClientIP())
+	c.JSON(http.StatusOK, gin.H{"mission": salesMissionView{SalesMission: *m, StatusLabel: salesmissions.StatusLabel(m.Status)}})
+}
+
+// SalesMissionOptions feeds the mission form: products and customers that
+// match q from the ERP cache, the internal CRM groups that can receive
+// alerts, and the agents that have the mission tools.
+func SalesMissionOptions(c *gin.Context) {
+	ctx := c.Request.Context()
+	tenantID := middleware.GetTenantID(c)
+	out := gin.H{}
+	if q := strings.TrimSpace(c.Query("product")); q != "" {
+		var rows []models.CachedProduct
+		like := "%" + q + "%"
+		db.DB.WithContext(ctx).Where("tenant_id = ? AND (ma LIKE ? OR ten LIKE ?)", tenantID, like, like).
+			Order("ma").Limit(20).Find(&rows)
+		products := make([]gin.H, 0, len(rows))
+		for _, p := range rows {
+			products = append(products, gin.H{"sku": p.MA, "name": strings.TrimSpace(p.TEN), "unit": strings.TrimSpace(p.DVT), "price": p.DON_GIA_BAN})
+		}
+		out["products"] = products
+	}
+	if q := strings.TrimSpace(c.Query("customer")); q != "" {
+		var rows []models.CachedCustomer
+		like := "%" + q + "%"
+		db.DB.WithContext(ctx).Where("tenant_id = ? AND (ma LIKE ? OR ho_va_ten LIKE ?)", tenantID, like, like).
+			Order("ma").Limit(20).Find(&rows)
+		customers := make([]gin.H, 0, len(rows))
+		for _, r := range rows {
+			code := leadingCustomerCode(r.MA)
+			if code == "" {
+				continue
+			}
+			customers = append(customers, gin.H{"code": code, "name": strings.TrimSpace(r.HO_VA_TEN)})
+		}
+		out["customers"] = customers
+	}
+	if c.Query("product") == "" && c.Query("customer") == "" {
+		var groups []models.CRMGroup
+		db.DB.WithContext(ctx).Where("tenant_id = ? AND COALESCE(TRIM(zalo_group_id), '') <> '' AND COALESCE(TRIM(channel_id), '') <> ''", tenantID).
+			Where("COALESCE(TRIM(customer_code), '') = ''").
+			Where("NOT EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_groups.id)").
+			Where("EXISTS (SELECT 1 FROM channels WHERE channels.id = crm_groups.channel_id AND channels.channel_type = 'zalo_oa')").
+			Order("name").Limit(200).Find(&groups)
+		alertGroups := make([]gin.H, 0, len(groups))
+		for _, g := range groups {
+			alertGroups = append(alertGroups, gin.H{"id": g.ID, "name": g.Name})
+		}
+		list, err := agents.ListAgents(ctx, tenantID)
+		if err != nil {
+			agentServerError(c, "sales mission options", err)
+			return
+		}
+		missionAgents := make([]gin.H, 0)
+		for _, a := range list {
+			if a.HasToolGroup(agents.ToolGroupSales) {
+				missionAgents = append(missionAgents, gin.H{"key": a.Key, "name": a.Name, "is_active": a.IsActive})
+			}
+		}
+		enabled, _ := agents.Enabled(ctx, tenantID)
+		out["alert_groups"] = alertGroups
+		out["agents"] = missionAgents
+		out["agents_enabled"] = enabled
+	}
+	c.JSON(http.StatusOK, out)
+}
