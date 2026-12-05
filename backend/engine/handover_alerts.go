@@ -238,6 +238,10 @@ type SessionIssueAlert struct {
 	ChatGroup    string
 	Summary      string
 	Issues       []SessionIssue
+	// SubjectType/SubjectID are the session's chat ("group" + Zalo group
+	// id), so a personal Zalo alert is never sent back into it.
+	SubjectType string
+	SubjectID   string
 }
 
 // BuildSessionIssueAlertMessage renders the staff alert for a session's

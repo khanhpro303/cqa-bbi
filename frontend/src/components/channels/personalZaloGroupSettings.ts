@@ -6,6 +6,11 @@ import {
   normalizeStreams,
   type ComplaintStream,
 } from './zaloGroupSettings'
+import {
+  normalizeInternalWorkAlertSettings,
+  readInternalWorkAlertSettings,
+  type InternalWorkAlertSettings,
+} from './internalWorkAlertSettings'
 
 export interface PersonalZaloGroupSettings {
   personal_zalo_group_reply_enabled: boolean
@@ -18,10 +23,12 @@ export interface PersonalZaloGroupSettings {
   ai_failure_handover_enabled: boolean
   ai_failure_alert_outputs: AlertOutput[]
   chat_memory_profile_in_prompt: boolean
+  chat_memory_issue_alerts: boolean
   complaint_cases: boolean
   complaint_resolved_days: number
   complaint_streams: ComplaintStream[]
   complaint_group_customers: Record<string, string>
+  internal_work_alerts: InternalWorkAlertSettings
 }
 
 export interface PersonalZaloHandoverStaff {
@@ -80,10 +87,12 @@ export function readPersonalZaloGroupSettings(metadata: Record<string, unknown> 
     ai_failure_handover_enabled: metadata.ai_failure_handover_enabled !== false,
     ai_failure_alert_outputs: readAlertOutputs(metadata.ai_failure_alert_outputs),
     chat_memory_profile_in_prompt: metadata.chat_memory_profile_in_prompt === true,
+    chat_memory_issue_alerts: metadata.chat_memory_issue_alerts !== false,
     complaint_cases: metadata.complaint_cases === true,
     complaint_resolved_days: readComplaintResolvedDays(metadata.complaint_resolved_days),
     complaint_streams: readComplaintStreams(metadata.complaint_streams),
     complaint_group_customers: readComplaintGroupCustomers(metadata.complaint_group_customers),
+    internal_work_alerts: readInternalWorkAlertSettings(metadata.internal_work_alerts),
   }
 }
 
@@ -101,10 +110,12 @@ export function personalZaloGroupSettingsPatch(settings: PersonalZaloGroupSettin
     ai_failure_handover_enabled: settings.ai_failure_handover_enabled,
     ai_failure_alert_outputs: settings.ai_failure_alert_outputs,
     chat_memory_profile_in_prompt: settings.chat_memory_profile_in_prompt,
+    chat_memory_issue_alerts: settings.chat_memory_issue_alerts,
     complaint_cases: settings.complaint_cases,
     complaint_resolved_days: readComplaintResolvedDays(Number(settings.complaint_resolved_days)),
     complaint_streams: normalizeStreams(settings.complaint_streams),
     complaint_group_customers: complaintGroupCustomersPatch(settings.complaint_group_customers),
+    internal_work_alerts: normalizeInternalWorkAlertSettings(settings.internal_work_alerts),
   }
 }
 

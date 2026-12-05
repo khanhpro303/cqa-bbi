@@ -20,10 +20,12 @@ describe('personal Zalo group settings', () => {
       ai_failure_handover_enabled: true,
       ai_failure_alert_outputs: [],
       chat_memory_profile_in_prompt: false,
+      chat_memory_issue_alerts: true,
       complaint_cases: false,
       complaint_resolved_days: 14,
       complaint_streams: [],
       complaint_group_customers: {},
+      internal_work_alerts: { enabled: false, notify_assignee: true, also_group: false, include_handover: false, default_group_id: '', default_staff_id: '', streams: [] },
     })
 
     const settings = readPersonalZaloGroupSettings({
@@ -40,6 +42,8 @@ describe('personal Zalo group settings', () => {
       complaint_resolved_days: 30,
       complaint_streams: [{ key: '', name: ' Bảo hành ', description: ' Hàng lỗi ', alert_group_id: 'warranty-group' }],
       complaint_group_customers: { ' conversation-1 ': ' KH001 ' },
+      chat_memory_issue_alerts: false,
+      internal_work_alerts: { enabled: true, streams: [{ name: ' Kho ', description: ' Soạn hàng ', staff_id: 'staff-kho' }, { name: ' ' }] },
     })
     expect(personalZaloGroupSettingsPatch(settings)).toEqual({
       personal_zalo_group_reply_enabled: true,
@@ -56,6 +60,11 @@ describe('personal Zalo group settings', () => {
       complaint_resolved_days: 30,
       complaint_streams: [{ key: 'bao_hanh', name: 'Bảo hành', description: 'Hàng lỗi', alert_group_id: 'warranty-group' }],
       complaint_group_customers: { 'conversation-1': 'KH001' },
+      chat_memory_issue_alerts: false,
+      internal_work_alerts: {
+        enabled: true, notify_assignee: true, also_group: false, include_handover: false, default_group_id: '', default_staff_id: '',
+        streams: [{ key: 'kho', name: 'Kho', description: 'Soạn hàng', group_id: '', staff_id: 'staff-kho' }],
+      },
     })
 
     expect(readComplaintGroupCustomers({ ' group ': ' KH001 ', invalid: 123, ' ': 'KH002' })).toEqual({ group: 'KH001' })

@@ -186,14 +186,14 @@ const editButton = 'button[aria-label="' + en.edit_channel + '"]'
 const field = (label: string) => '[aria-label="' + label + '"]'
 
 describe.each([false, true])('channel editor on detail page = %s', (detail) => {
-  it('opens the same four tabs and saves sync, session, handover, and complaint settings', async () => {
+  it('opens the same five tabs and saves sync, session, handover, complaint and internal work settings', async () => {
     const { wrapper, channelStore } = await mountPage(detail)
     if (detail) expect(channelStore.channels).toEqual([])
 
     await wrapper.get(editButton).trigger('click')
     const dialog = wrapper.get('[role="dialog"]')
     const tabs = dialog.findAll('button[role="tab"]')
-    expect(tabs.map(tab => tab.text())).toEqual([en.general_settings, en.chatbot_session, en.zalo_group_settings_tab, en.complaint_settings_tab])
+    expect(tabs.map(tab => tab.text())).toEqual([en.general_settings, en.chatbot_session, en.zalo_group_settings_tab, en.complaint_settings_tab, en.iw_alert_tab])
     expect((dialog.get(field(en.sync_scope)).element as HTMLSelectElement).value).toBe('direct')
     await dialog.get(field(en.sync_scope)).setValue('all')
     const storageSwitch = dialog.get<HTMLInputElement>(field(en.sync_files))
@@ -220,6 +220,13 @@ describe.each([false, true])('channel editor on detail page = %s', (detail) => {
     await dialog.get('[data-testid="personal-zalo-complaint-group-0"]').setValue('group-conversation')
     await dialog.get('[data-testid="personal-zalo-complaint-customer-code-0"]').setValue(' KH001 ')
 
+    await tabs[4]!.trigger('click')
+    await flushPromises()
+    await dialog.get('[data-testid="iw-alert-enabled"]').setValue(true)
+    await dialog.get('[data-testid="iw-alert-default-staff"]').setValue('staff')
+    await dialog.get('[data-testid="iw-alert-stream-add"]').trigger('click')
+    await dialog.get('[data-testid="iw-alert-stream-0"] [aria-label="' + en.iw_alert_stream_name + '"]').setValue(' Kho ')
+
     await dialog.findAll('button').find(button => button.text() === en.save_settings)!.trigger('click')
     await flushPromises()
 
@@ -228,6 +235,10 @@ describe.each([false, true])('channel editor on detail page = %s', (detail) => {
       sync_scope: 'all', sync_files: true, session_keyword: 'Call Bull', session_timeout_minutes: 60,
       personal_zalo_group_reply_enabled: true, personal_zalo_handover_staff_id: 'staff', handover_alert_group_id: '',
       complaint_cases: true, complaint_group_customers: { 'group-conversation': 'KH001' },
+      internal_work_alerts: {
+        enabled: true, notify_assignee: true, also_group: false, include_handover: false, default_group_id: '', default_staff_id: 'staff',
+        streams: [{ key: 'kho', name: 'Kho', description: '', group_id: '', staff_id: '' }],
+      },
     })
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     const refreshed = detail ? channelStore.currentChannel : channelStore.channels[0]

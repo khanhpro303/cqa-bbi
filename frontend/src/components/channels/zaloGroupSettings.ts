@@ -1,4 +1,5 @@
 import type { AlertOutput } from './CampaignAlertOutputs.vue'
+import { normalizeInternalWorkAlertSettings, readInternalWorkAlertSettings } from './internalWorkAlertSettings'
 
 export interface ComplaintStream {
   key: string
@@ -70,6 +71,7 @@ export function readZaloGroupSettings(metadata: Record<string, unknown> = {}) {
     campaign_alert_group_id: typeof metadata.campaign_alert_group_id === 'string' ? metadata.campaign_alert_group_id : '',
     campaign_alert_outputs: readAlertOutputs(metadata.campaign_alert_outputs),
     handover_alert_group_id: typeof metadata.handover_alert_group_id === 'string' ? metadata.handover_alert_group_id : '',
+    unanswered_handover_enabled: metadata.unanswered_handover_enabled === true,
     ai_failure_alerts_enabled: metadata.ai_failure_alerts_enabled !== false,
     ai_failure_handover_enabled: metadata.ai_failure_handover_enabled !== false,
     ai_failure_alert_outputs: readAlertOutputs(metadata.ai_failure_alert_outputs),
@@ -78,6 +80,7 @@ export function readZaloGroupSettings(metadata: Record<string, unknown> = {}) {
     complaint_cases: metadata.complaint_cases === true,
     complaint_resolved_days: readComplaintResolvedDays(metadata.complaint_resolved_days),
     complaint_streams: readComplaintStreams(metadata.complaint_streams),
+    internal_work_alerts: readInternalWorkAlertSettings(metadata.internal_work_alerts),
   }
 }
 
@@ -92,6 +95,7 @@ export function zaloGroupSettingsPatch(settings: ZaloGroupSettings, metadata: Re
     handover_alert_group_id: settings.handover_alert_group_id || '',
     complaint_resolved_days: readComplaintResolvedDays(Number(settings.complaint_resolved_days)),
     complaint_streams: normalizeStreams(settings.complaint_streams),
+    internal_work_alerts: normalizeInternalWorkAlertSettings(settings.internal_work_alerts),
   }
   return Object.fromEntries(
     (Object.keys(current) as (keyof ZaloGroupSettings)[])

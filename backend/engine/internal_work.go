@@ -200,6 +200,10 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 	if err == nil && saved.ID != "" && internalWorkNeedsRefinement(saved) {
 		TriggerInternalWorkRefinement()
 	}
+	if err == nil && saved.ID != "" && decision.Action == "create" && saved.Status == "open" {
+		// A retried turn returns the same item; the alert claims it once.
+		announceNewInternalWork(ctx, saved, turn.Handover)
+	}
 	return saved, err
 }
 
