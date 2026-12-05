@@ -159,6 +159,19 @@ export class SyncService {
           throw error;
         }
         const syncedAt = new Date().toISOString();
+        const replySnapshots = Object.fromEntries(batch.conversations.map((conv) => [
+          conv.threadKey,
+          Object.fromEntries(conv.messages.map((message) => {
+            const reply = message.raw_data?.zalo_reply;
+            const candidate = reply && typeof reply === 'object'
+              ? (reply as { message_id?: unknown }).message_id
+              : undefined;
+            const messageId = typeof candidate === 'string' && /^\d{1,128}$/.test(candidate) && candidate !== '0'
+              ? candidate
+              : null;
+            return [message.external_id, messageId];
+          })),
+        ]));
         await this.store.markBatchSynced(
           accountId,
           Object.fromEntries(
@@ -168,6 +181,7 @@ export class SyncService {
             ]),
           ),
           syncedAt,
+          replySnapshots,
         );
         logger.info(
           `[sync] account=${accountId} request=${response.request_id} conversations=${response.conversations} inserted=${response.messages_inserted} deduped=${response.messages_deduplicated}`,

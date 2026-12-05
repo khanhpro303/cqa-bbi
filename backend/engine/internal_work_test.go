@@ -322,13 +322,19 @@ func TestResolveInternalWorkClientInheritsGroupClassifierModel(t *testing.T) {
 }
 
 func TestRunInternalWorkTitleSummarizerUsesGroupClassifierModel(t *testing.T) {
-	var seenModel string
+	var seenModel, seenInput string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Model string `json:"model"`
+			Model    string `json:"model"`
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		seenModel = body.Model
+		if len(body.Messages) > 1 {
+			seenInput = body.Messages[1].Content
+		}
 		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"Tên việc: \"Thêm 1 quần vào đơn CTKM 2 món\""}}]}`)
 	}))
 	t.Cleanup(server.Close)
@@ -368,7 +374,15 @@ func TestRunInternalWorkTitleSummarizerUsesGroupClassifierModel(t *testing.T) {
 		TenantID:    "tenant-1",
 		Text:        "cho anh lấy thêm cái quần nữa dc 2 km dc hen bé",
 		StaffAction: "Nhân viên tiếp nhận yêu cầu thêm 1 quần vào đơn/CTKM 2 món.",
+		History:     strings.Repeat("Tin cũ không liên quan. ", 60) + "phần vượt quá giới hạn",
+		ReplyContext: FormatZaloReplyContext(ZaloReply{
+			MessageID: "old-order-note", ReplyMessageID: "new-order-note", Text: "Chương trình áp dụng cho đơn 2 món",
+		}),
 	})
+	if !strings.Contains(seenInput, `Tin "new-order-note" trả lời tin gốc "old-order-note"`) ||
+		!strings.Contains(seenInput, "Chương trình áp dụng cho đơn 2 món") || strings.Contains(seenInput, "phần vượt quá giới hạn") {
+		t.Fatalf("title summarizer lost the exact reply or did not bound recent history: %q", seenInput)
+	}
 	if !strings.Contains(seenModel, "gemini-2.5-flash") {
 		t.Fatalf("expected group classifier model, got %q", seenModel)
 	}

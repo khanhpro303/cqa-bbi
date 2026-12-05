@@ -15,6 +15,7 @@ import (
 
 var prepareZaloOAHandoverWork = engine.PrepareZaloHandoverWork
 var trackZaloOAWork = engine.TrackInternalWork
+var recordZaloOAReplyWork = engine.RecordInternalWorkReply
 
 var zaloOAMentionMarker = regexp.MustCompile(`\[@([0-9]{5,32})\]`)
 
@@ -75,25 +76,18 @@ func renderZaloOAInternalWorkText(text string, mentions []engine.InternalWorkMen
 }
 
 func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupID, senderID, turnID, reporterName,
-	ref, text, history, staffAction string, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource,
+	ref, text, history, replyContext, staffAction string, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource,
+	messageIDs []string,
 	at time.Time, handover, evaluateNew bool) string {
-	threadType, threadID := "user", strings.TrimSpace(senderID)
-	if groupID = strings.TrimSpace(groupID); groupID != "" {
-		threadType, threadID = "group", groupID
-	}
-	text = renderZaloOAInternalWorkText(text, mentions)
 	if ctx.Err() != nil {
 		return ""
 	}
 	workCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 16*time.Second)
 	defer cancel()
-	work, err := trackZaloOAWork(workCtx, engine.InternalWorkTurn{
-		TenantID: channel.TenantID, ChannelID: channel.ID,
-		ThreadType: threadType, ThreadID: threadID, SenderID: strings.TrimSpace(senderID), TurnID: strings.TrimSpace(turnID),
-		Source: "zalo_oa", Ref: strings.TrimSpace(ref), Text: strings.TrimSpace(text), History: strings.TrimSpace(history),
-		StaffAction: strings.TrimSpace(staffAction), ReporterName: strings.TrimSpace(reporterName), Mentions: mentions,
-		Attachments: attachments, At: at, Handover: handover, EvaluateNew: evaluateNew,
-	})
+	turn := newZaloOAInternalWorkTurn(channel, groupID, senderID, turnID, reporterName, ref, text, history,
+		replyContext, staffAction, mentions, attachments, messageIDs, at)
+	turn.Handover, turn.EvaluateNew = handover, evaluateNew
+	work, err := trackZaloOAWork(workCtx, turn)
 	if err != nil {
 		// Work persistence must not suppress the existing customer reply or staff
 		// alert. A retry uses the same turn id, so the write stays idempotent.
@@ -101,6 +95,125 @@ func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupI
 		return ""
 	}
 	return casework.AttachmentNotice(work, attachments)
+}
+
+func newZaloOAInternalWorkTurn(channel models.Channel, groupID, senderID, turnID, reporterName,
+	ref, text, history, replyContext, staffAction string, mentions []engine.InternalWorkMention,
+	attachments []models.WorkAttachmentSource, messageIDs []string, at time.Time) engine.InternalWorkTurn {
+	threadType, threadID := "user", strings.TrimSpace(senderID)
+	if groupID = strings.TrimSpace(groupID); groupID != "" {
+		threadType, threadID = "group", groupID
+	}
+	return engine.InternalWorkTurn{
+		TenantID: channel.TenantID, ChannelID: channel.ID,
+		ThreadType: threadType, ThreadID: threadID, SenderID: strings.TrimSpace(senderID), TurnID: strings.TrimSpace(turnID),
+		Source: "zalo_oa", Ref: strings.TrimSpace(ref), Text: strings.TrimSpace(renderZaloOAInternalWorkText(text, mentions)),
+		History: strings.TrimSpace(strings.TrimSuffix(history, replyContext)), ReplyContext: replyContext,
+		StaffAction: strings.TrimSpace(staffAction), ReporterName: strings.TrimSpace(reporterName), Mentions: mentions,
+		Attachments: attachments, MessageIDs: messageIDs, At: at,
+	}
+}
+
+// recordZaloOADurableReplyWork uses the native quoted message ID to update the
+// durable work item that was opened by that exact message. It is independent
+// of the six-hour live handover cache.
+func recordZaloOADurableReplyWork(ctx context.Context, channel models.Channel, groupID, reporterName string,
+	payload ZaloWebhookPayload, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource) (bool, error) {
+	if len(payload.ResolvedReplies) == 0 {
+		return false, nil
+	}
+	resolved := make(map[string]engine.ZaloReply, len(payload.ResolvedReplies))
+	for _, reply := range payload.ResolvedReplies {
+		resolved[reply.ReplyMessageID+"\x00"+reply.MessageID] = reply
+	}
+	references := payload.CollectedReplyRefs
+	if !payload.CollectedTurn {
+		replyMessageID := strings.TrimSpace(payload.Message.MsgID)
+		if replyMessageID == "" {
+			replyMessageID = strings.TrimSpace(payload.Message.AlternateID)
+		}
+		references = []zaloOAReplyReference{{
+			OriginalMessageID: payload.Message.QuoteMsgID,
+			ReplyMessageID:    replyMessageID,
+			ReplyTimestamp:    payload.Timestamp,
+			ReplyText:         payload.Message.Text,
+		}}
+	} else {
+		replyIDs := make(map[string]bool, len(references))
+		for _, reference := range references {
+			replyIDs[strings.TrimSpace(reference.ReplyMessageID)] = true
+		}
+		for _, messageID := range payload.CollectedMsgIDs {
+			if !replyIDs[strings.TrimSpace(messageID)] {
+				// Legacy/in-flight mixed batches stay on the ordinary path. New
+				// trusted replies are excluded from collection at the caller.
+				return false, nil
+			}
+		}
+	}
+	processed, matchedCount := 0, 0
+	for _, reference := range references {
+		originalID, replyID := strings.TrimSpace(reference.OriginalMessageID), strings.TrimSpace(reference.ReplyMessageID)
+		reply, ok := resolved[replyID+"\x00"+originalID]
+		if !ok || originalID == "" || replyID == "" {
+			continue
+		}
+		text := strings.TrimSpace(reference.ReplyText)
+		if text == "" && len(references) == 1 {
+			text = strings.TrimSpace(payload.Message.Text)
+		}
+		var sourceAttachments []models.WorkAttachmentSource
+		for _, attachment := range attachments {
+			if attachment.MessageID == replyID {
+				sourceAttachments = append(sourceAttachments, attachment)
+			}
+		}
+		if text == "" && len(sourceAttachments) == 0 {
+			continue
+		}
+		processed++
+		source := payload
+		source.Message.MsgID, source.Message.Text, source.Timestamp = replyID, text, reference.ReplyTimestamp
+		turnID := complaintTurnID(channel.ID, source)
+		replyContext := engine.FormatZaloReplyContext(reply)
+		turn := newZaloOAInternalWorkTurn(channel, groupID, payload.Sender.ID, turnID, reporterName, "", text, "",
+			replyContext, "", mentions, sourceAttachments, []string{replyID}, webhookTime(reference.ReplyTimestamp))
+		original := payload
+		original.Message.MsgID, original.Message.AlternateID = originalID, ""
+		matched, err := recordZaloOAReplyWork(ctx, turn, originalID, complaintTurnID(channel.ID, original))
+		if err != nil {
+			return false, err
+		}
+		if matched {
+			matchedCount++
+		}
+	}
+	return processed > 0 && matchedCount == processed, nil
+}
+
+func zaloOAWorkMessageIDs(payload ZaloWebhookPayload) []string {
+	ids := append([]string(nil), payload.CollectedMsgIDs...)
+	if !payload.CollectedTurn {
+		ids = nil
+		anchor := strings.TrimSpace(payload.Message.MsgID)
+		if anchor == "" {
+			anchor = strings.TrimSpace(payload.Message.AlternateID)
+		}
+		if anchor != "" {
+			ids = append(ids, anchor)
+		}
+	}
+	seen := make(map[string]bool, len(ids))
+	result := ids[:0]
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		result = append(result, id)
+	}
+	return result
 }
 
 func zaloOAWorkAttachments(payload ZaloWebhookPayload) []models.WorkAttachmentSource {

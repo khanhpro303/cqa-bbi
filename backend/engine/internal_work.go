@@ -37,6 +37,8 @@ type InternalWorkAssignee struct {
 type InternalWorkTurn struct {
 	TenantID, ChannelID, ThreadType, ThreadID, SenderID, TurnID, Source, Ref string
 	Text, History, StaffAction, ReporterName                                 string
+	ReplyContext                                                             string   // Formatted by FormatZaloReplyContext.
+	MessageIDs                                                               []string // Native IDs of the messages that contributed to the turn.
 	Mentions                                                                 []InternalWorkMention
 	Attachments                                                              []models.WorkAttachmentSource
 	At                                                                       time.Time
@@ -183,7 +185,7 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 		TenantID: turn.TenantID, ChannelID: turn.ChannelID, ThreadType: turn.ThreadType, ThreadID: turn.ThreadID,
 		SenderID: turn.SenderID, TurnID: turn.TurnID, Source: turn.Source, Ref: turn.Ref, At: turn.At,
 		ReporterName: turn.ReporterName, Title: decision.Title, Detail: decision.Detail, Evidence: decision.Evidence,
-		Attachments: turn.Attachments,
+		Attachments: turn.Attachments, MessageIDs: turn.MessageIDs,
 	}
 	if decision.Action == "update" {
 		input.ExistingID = candidates[decision.Existing-1].ID
@@ -365,6 +367,9 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 	var input strings.Builder
 	fmt.Fprintf(&input, "Lượt hiện tại: %s\nBot cần bàn giao: %t\nGợi ý từ bot: %s\nHội thoại gần đây: %s\n",
 		UntrustedText(turn.Text), turn.Handover, UntrustedText(turn.StaffAction), UntrustedText(turn.History))
+	if turn.ReplyContext != "" {
+		fmt.Fprintln(&input, turn.ReplyContext)
+	}
 	input.WriteString("Người được tag trong lượt hiện tại:\n")
 	for index, mention := range mentions {
 		fmt.Fprintf(&input, "%d. %s\n", index+1, UntrustedText(mention.DisplayName))
@@ -404,6 +409,9 @@ func runInternalWorkCopySummarizer(ctx context.Context, turn InternalWorkTurn, i
 	}
 	if history := UntrustedText(zaloHandoverPhrase(turn.History, 500)); history != "" {
 		fmt.Fprintf(&input, "Ngữ cảnh gần đây: %s\n", history)
+	}
+	if turn.ReplyContext != "" {
+		fmt.Fprintln(&input, turn.ReplyContext)
 	}
 	wantDetail := includeDetail && strings.TrimSpace(turn.StaffAction) == ""
 	instructions := internalWorkTitleInstructions

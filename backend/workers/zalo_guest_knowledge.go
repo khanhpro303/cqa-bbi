@@ -26,6 +26,7 @@ func handleZaloOAGuestKnowledge(
 	flow engine.LangflowConfig,
 	text string,
 ) error {
+	replyContext := zaloOAReplyContext(payload)
 	plan, err := agents.PlanTurn(ctx, channel.TenantID, channel.ID, agents.TierPublic)
 	if err != nil {
 		log.Printf("[agents] OA guest channel %s: %v; staying silent (%s)", channel.ID, err, plan.LogFields())
@@ -46,7 +47,7 @@ func handleZaloOAGuestKnowledge(
 		chatKey := engine.BuildSessionKey(channel.ID, payload.Sender.ID, "")
 		plan.Stick(ctx, chatKey)
 		from := plan.Selection.Agent.Key
-		reason := plan.Route(ctx, channel.TenantID, agentRouterAsk(cfg, channel.TenantID), agents.RouterInput(text))
+		reason := plan.Route(ctx, channel.TenantID, agentRouterAsk(cfg, channel.TenantID), agents.RouterInput(text)+replyContext)
 		log.Printf("[agents] OA guest channel %s: coordinator %s -> %s (%s) %s", channel.ID, from, plan.Selection.Agent.Key, plan.Selection.Reason, reason)
 		plan.Remember(ctx, chatKey, time.Duration(cfg.ChatbotSessionTimeout)*time.Minute)
 	}
@@ -61,7 +62,9 @@ func handleZaloOAGuestKnowledge(
 		prompt = plan.BasePrompt("")
 	}
 	sessionScope := strings.Join([]string{"zalo-oa", channel.ID, payload.Sender.ID}, "\x00")
-	prompt = strings.TrimSpace(prompt + "\n\n" + engine.ZaloReplyGuide(false))
+	if replyContext != "" {
+		prompt = strings.TrimSpace(prompt + "\n\n" + replyContext)
+	}
 	result, err := engine.RunGuestKnowledgeWithScope(ctx, langflow, flow, cfg.EncryptionKey, channel.TenantID, sessionScope, text, permission, prompt, plan.GuestKnowledgeRules())
 	if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
 		return adapter.SendTextMessage(ctx, payload.Sender.ID, engine.GuestKnowledgeUnavailableReply)

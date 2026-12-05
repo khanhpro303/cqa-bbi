@@ -131,6 +131,15 @@ type ZaloWebhookPayload struct {
 	CollectedSessionID string                        `json:"cqa_collected_session_id,omitempty"`
 	CollectedTimeline  []zaloOATimedText             `json:"cqa_collected_timeline,omitempty"`
 	CollectedWorkMedia []models.WorkAttachmentSource `json:"cqa_collected_work_media,omitempty"`
+	CollectedReplyRefs []zaloOAReplyReference        `json:"cqa_collected_reply_refs,omitempty"`
+	ResolvedReplies    []engine.ZaloReply            `json:"-"`
+}
+
+type zaloOAReplyReference struct {
+	OriginalMessageID string `json:"original_message_id"`
+	ReplyMessageID    string `json:"reply_message_id"`
+	ReplyTimestamp    string `json:"reply_timestamp"`
+	ReplyText         string `json:"reply_text,omitempty"`
 }
 
 // complaintTurnID is the turn id for a Zalo message, stable across retries
@@ -155,6 +164,8 @@ func NewZaloWebhookTask(payload ZaloWebhookPayload) (*asynq.Task, error) {
 	payload.CollectedSessionID = ""
 	payload.CollectedTimeline = nil
 	payload.CollectedWorkMedia = nil
+	payload.CollectedReplyRefs = nil
+	payload.ResolvedReplies = nil
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -825,6 +836,10 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				log.Printf("[worker] Zalo user %s is not a member of GMF group %s (ID: %s). Skipping override.", payload.Sender.ID, matchedGroup.Name, matchedGroup.ZaloGroupID)
 			}
 		}
+		if matchedGroup.ZaloGroupID == "" || (hasGroup && groupMember) {
+			attachZaloOAReplyContext(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, &payload)
+		}
+		replyContext := zaloOAReplyContext(payload)
 
 		// A new 1:1 sender can ask the public bot about customer-facing
 		// documents before linking a CRM identity. This path deliberately stays
@@ -993,7 +1008,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					payload.Sender.ID, turnID, "").InternalWorkReference()
 			}
 			return trackZaloOAInternalWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, payload.Sender.ID, turnID, memSenderName,
-				ref, text, history, action, nativeMentions, workAttachments, time.Now(), handover, evaluateNew)
+				ref, text, history, replyContext, action, nativeMentions, workAttachments, zaloOAWorkMessageIDs(payload),
+				time.Now(), handover, evaluateNew)
 		}
 
 		handleExistingWork := func(history string) (bool, error) {
@@ -1040,6 +1056,37 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			log.Printf("[zalo-turn] dropping collected turn for stale session %s (current %s)", payload.CollectedSessionID, activeSessionID)
 			return nil
 		}
+		// A native reply to the message that opened or updated durable work is
+		// tied directly to that work, even after the live six-hour handover cache
+		// has expired. Interactive replies and explicit bot/session commands keep
+		// their specialized handling below. Collected turns retain their session
+		// fence above, so a delayed flush cannot update work from a stale session.
+		if liveHandoverEligible && len(payload.ResolvedReplies) > 0 && !(botAccountMentioned && userText == "") &&
+			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
+			!zaloTurnHasInteractiveState(ctx, workKey, userText) &&
+			!isPendingZaloOrderReply(ctx, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, activeSessionID != "") {
+			matched, err := recordZaloOADurableReplyWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, memSenderName,
+				payload, nativeMentions, workAttachments)
+			if err != nil {
+				return err
+			}
+			if matched {
+				// Real source bubbles in a collected turn were archived before
+				// collection. Keep an immediate reply in the same transcript path
+				// it would have taken without the durable-work shortcut.
+				if !payload.CollectedTurn {
+					if activeSessionID != "" {
+						startChatMemoryTurn(ctx, chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
+							payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, customerCode,
+							isWhitelisted && matchedGroup.ZaloGroupID == ""), payload, userText, memSenderName)
+					} else {
+						recordGroupLineOutsideSession(ctx, matchedChannel.TenantID, matchedChannel.ID, payload, matchedGroup.ZaloGroupID,
+							matchedGroup.Name, messageText, memSenderName, isWhitelisted)
+					}
+				}
+				return nil
+			}
+		}
 
 		sessionTTL := time.Duration(meta.SessionTimeout)*time.Minute + time.Minute
 		if activeSessionID == "" {
@@ -1062,7 +1109,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				if matchedGroup.ZaloGroupID != "" {
 					history = renderGroupLines(recentGroupLines(ctx, sessionKey))
 				}
-				if handled, err := handleExistingWork(history); handled || err != nil {
+				if handled, err := handleExistingWork(history + replyContext); handled || err != nil {
 					return err
 				}
 			}
@@ -1162,6 +1209,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, customerCode,
 			isWhitelisted && matchedGroup.ZaloGroupID == "")
 		canCollect := !payload.CollectedTurn && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
+			len(payload.ResolvedReplies) == 0 &&
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
 			!zaloTurnHasInteractiveState(ctx, workKey, userText)
 		if len(workAttachments) > 0 && canCollect {
@@ -1355,6 +1403,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		var intent, classified string
 		continuation := false
 		outboundBatchContext := zaloOABatchContext(ctx, payload, zaloCreds, matchedChannel.ExternalID, matchedGroup.ZaloGroupID)
+		turnContext := outboundBatchContext + replyContext
 		// Read at most once and keep keyword-group history scoped to the
 		// sender. Group assistant classification uses its own shared log.
 		msgID, sessionID, input := payload.Message.MsgID, activeSessionID, userText
@@ -1376,7 +1425,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					fmt.Fprintf(&workHistory, "%s: %s\n", turn.Speaker, engine.UntrustedText(turn.Text))
 				}
 			}
-			if handled, err := handleExistingWork(workHistory.String() + outboundBatchContext); handled || err != nil {
+			if handled, err := handleExistingWork(workHistory.String() + turnContext); handled || err != nil {
 				if groupAssistant {
 					rememberGroupLine(ctx, sessionKey, newGroupLine(groupName, groupRole, userText), true, sessionTTL)
 				}
@@ -1412,7 +1461,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			log.Printf("[group-staff] group %s staff %s did not call the bot; staying silent", matchedGroup.ZaloGroupID, payload.Sender.ID)
 			intent, classified = "CASUAL", "CASUAL"
 		} else if groupAssistant {
-			intent = classifyGroupMessage(ctx, matchedChannel.TenantID, workKey, recentGroupLines(ctx, sessionKey), groupName, groupRole, userText, outboundBatchContext, meta.UnansweredHandoverEnabled)
+			intent = classifyGroupMessage(ctx, matchedChannel.TenantID, workKey, recentGroupLines(ctx, sessionKey), groupName, groupRole, userText, turnContext, meta.UnansweredHandoverEnabled)
 			log.Printf("[group-assistant] group %s sender %s: %s", matchedGroup.ZaloGroupID, payload.Sender.ID, intent)
 			classified = intent
 			if (!meta.UnansweredHandoverEnabled || intent != "OUT_OF_SCOPE") && keepOrderConversation(ctx, matchedChannel.TenantID, workKey, intent) {
@@ -1421,7 +1470,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		} else {
 			var err error
-			intent, err = classifyMessageIntent(ctx, matchedChannel.TenantID, userText, history, outboundBatchContext, meta.UnansweredHandoverEnabled)
+			intent, err = classifyMessageIntent(ctx, matchedChannel.TenantID, userText, history, turnContext, meta.UnansweredHandoverEnabled)
 			if err != nil {
 				log.Printf("[worker] error classifying message intent: %v. Proceeding as IN_SCOPE.", err)
 				intent = "IN_SCOPE"
@@ -1443,7 +1492,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		routeComplaint := classified == "HANDOVER" && customercases.EnabledFor(matchedChannel.Metadata) && payload.SignatureVerified
 		if agentPlan.NeedsRouting() && !continuation && (classified == "IN_SCOPE" || routeComplaint) {
 			from := agentPlan.Selection.Agent.Key
-			routeReason := agentPlan.Route(ctx, matchedChannel.TenantID, agentRouterAsk(cfg, matchedChannel.TenantID), intentClassifierInput(history(), userText)+outboundBatchContext)
+			routeReason := agentPlan.Route(ctx, matchedChannel.TenantID, agentRouterAsk(cfg, matchedChannel.TenantID), intentClassifierInput(history(), userText)+turnContext)
 			log.Printf("[agents] channel %s sender %s: coordinator %s -> %s (%s) %s",
 				matchedChannel.ID, payload.Sender.ID, from, agentPlan.Selection.Agent.Key, agentPlan.Selection.Reason, routeReason)
 			orderLookup = lookupOrderDelivery != nil && agentPlan.Allows(agents.ToolLookupOrder)
@@ -1529,7 +1578,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			replyHistory = recent.String()
 		}
-		handoverHistory += outboundBatchContext
+		handoverHistory += turnContext
 		directOrder := orderLookup && unansweredEnabled && intent == "IN_SCOPE" &&
 			(orderPeriod || isCurrentOrderDeliveryTurn(input, history))
 		if groupAssistant {
@@ -1601,7 +1650,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// A long run of small talk is answered more cheaply (casual_budget.go).
 		// Only a task's first attempt applies the budget: a retry answers as
 		// before this feature, so it can never skew or wipe a newer run.
-		if matchedGroup.ZaloGroupID == "" && outboundBatchContext == "" && casualBudgetActive(ctx) {
+		if matchedGroup.ZaloGroupID == "" && turnContext == "" && casualBudgetActive(ctx) {
 			switch intent {
 			case "IN_SCOPE", "OUT_OF_SCOPE":
 				engine.ResetCasualStreak(ctx, workKey)
@@ -2565,7 +2614,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			replyGuide += "\n\n<tin_gan_day>\n" + replyHistory + "\n</tin_gan_day>"
 		}
 		replyGuide += "\n\n" + engine.TaskPromptText(matchedChannel.TenantID, engine.PromptOrderRequest)
-		langflowInput, systemPromptToUse = engine.AddZaloReplyGuide(langflowInput, systemPromptToUse, replyGuide+outboundBatchContext+catalogImageGuide)
+		langflowInput, systemPromptToUse = engine.AddZaloReplyGuide(langflowInput, systemPromptToUse, replyGuide+turnContext+catalogImageGuide)
 		if promotionForTurn {
 			langflowInput, systemPromptToUse = promotion.AddFallback(langflowInput, systemPromptToUse)
 		}

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -26,6 +27,17 @@ import (
 )
 
 func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
+	previousRecord := recordPersonalZaloInternalWorkReply
+	t.Cleanup(func() { recordPersonalZaloInternalWorkReply = previousRecord })
+	const linkedReplyID = "internbot-linked-work-0915"
+	var linkedCalls atomic.Int32
+	recordPersonalZaloInternalWorkReply = func(_ context.Context, turn engine.InternalWorkTurn, original, originalTurnID string) (bool, error) {
+		if turn.TurnID == linkedReplyID && original == "old-internbot-note" && originalTurnID == "" {
+			linkedCalls.Add(1)
+			return true, nil
+		}
+		return false, nil
+	}
 	const (
 		encryptionKey     = "0123456789abcdef0123456789abcdef"
 		importSecret      = "catalog-internbot-import-secret"
@@ -125,6 +137,7 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	var workClassifierSawReply atomic.Bool
 	classifier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
 			Messages []struct {
@@ -137,6 +150,12 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 			return
 		}
 		if strings.Contains(request.Messages[0].Content, "Phân loại lượt chat hiện tại cho danh sách Việc nội bộ CQA") {
+			input := request.Messages[1].Content
+			if strings.Contains(input, "Lượt hiện tại: "+taiDatCatalogQuestion+"\n") &&
+				strings.Contains(input, `Tin "tai-dat-followup-0910" trả lời tin gốc "old-internbot-note"`) &&
+				strings.Contains(input, "Khách dặn giữ nguyên màu khi đổi size") {
+				workClassifierSawReply.Store(true)
+			}
 			_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"action\":\"ignore\"}"}}]}`)
 			return
 		}
@@ -220,6 +239,7 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		ThreadType: personalZaloThreadGroup, ThreadID: original.ThreadID, SenderID: original.SenderID,
 		MessageID: "tai-dat-followup-0910", SentAt: now, Text: taiDatCatalogQuestion,
 		SourceName: "Nhóm hỗ trợ thử", SenderName: "Khách thử",
+		ZaloReply: &engine.ZaloReply{MessageID: "old-internbot-note", SenderName: "Nhân viên thử", Text: "Khách dặn giữ nguyên màu khi đổi size"},
 		RecentMessages: []personalZaloRecentMessage{
 			{MessageID: original.MessageID, SenderID: original.SenderID, SentAt: original.SentAt, CatalogImageAttachments: original.ImageAttachments},
 			{MessageID: "staff-0903", SenderID: channel.ExternalID, SenderName: "Nhân viên thử", FromAccount: true,
@@ -257,11 +277,23 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 	if result.Reply != "" || result.Delivery.GroupID != mode.SupervisorGroupID || result.Delivery.Token == "" {
 		t.Fatalf("reply must stay in the signed supervisor-only envelope: %s", response.Body)
 	}
+	if !workClassifierSawReply.Load() {
+		t.Fatal("internal work classifier did not receive the original reply context separately from the current turn")
+	}
 	if flowCalls.Load() != 2 || captured.Input != taiDatCatalogQuestion {
 		t.Fatalf("Langflow calls=%d input=%q", flowCalls.Load(), captured.Input)
 	}
+	linked := followup
+	linked.RequestID, linked.MessageID, linked.Text = uuid.NewString(), linkedReplyID, "Có thêm size XXL rồi em"
+	beforeLinkedFlow := flowCalls.Load()
+	linkedResponse := postSignedCatalogReplayTurn(t, router, base, linked, importSecret, gatewaySecret)
+	if linkedResponse.Code != http.StatusNoContent || linkedResponse.Body.Len() != 0 || linkedCalls.Load() != 1 || flowCalls.Load() != beforeLinkedFlow {
+		t.Fatalf("old quoted work was not updated quietly before Internbot: status=%d body=%s linked=%d flow=%d/%d",
+			linkedResponse.Code, linkedResponse.Body, linkedCalls.Load(), flowCalls.Load(), beforeLinkedFlow)
+	}
 	for _, want := range []string{
 		"tin " + original.MessageID,
+		`Tin "tai-dat-followup-0910" trả lời tin gốc "old-internbot-note"`, "Khách dặn giữ nguyên màu khi đổi size",
 		staffReply, "độ giống không xác minh size, tồn kho hoặc lựa chọn của khách",
 	} {
 		if !strings.Contains(captured.System, want) {

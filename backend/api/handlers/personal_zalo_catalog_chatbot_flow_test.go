@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +27,17 @@ import (
 
 func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	previousRecord := recordPersonalZaloInternalWorkReply
+	t.Cleanup(func() { recordPersonalZaloInternalWorkReply = previousRecord })
+	const linkedReplyID = "catalog-linked-work-0915"
+	var linkedCalls atomic.Int32
+	recordPersonalZaloInternalWorkReply = func(_ context.Context, turn engine.InternalWorkTurn, original, originalTurnID string) (bool, error) {
+		if turn.TurnID == linkedReplyID && original == "old-chatbot-note" && originalTurnID == "" {
+			linkedCalls.Add(1)
+			return true, nil
+		}
+		return false, nil
+	}
 	const (
 		encryptionKey = "0123456789abcdef0123456789abcdef"
 		importSecret  = "catalog-chatbot-import-secret"
@@ -130,6 +143,7 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 		Input  string `json:"input"`
 		Tool   string `json:"tool_result"`
 	}
+	var flowCalls atomic.Int32
 	chatbotReply := taiDatCatalogReplayReply(t, "chatbot", "Dạ, mẫu Frontier G.Titanium Red nhân viên báo hết 3XL; mẫu LS2 MX701 Explorer Carbon – Edge Fluo Orange còn 3XL ạ.")
 	flow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method == http.MethodGet {
@@ -139,6 +153,7 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 		if request.URL.Path != "/api/v1/run/catalog-public-flow" || request.Header.Get("X-API-Key") != "catalog-flow-key" {
 			t.Errorf("unexpected chatbot Langflow request: %s", request.URL.Path)
 		}
+		flowCalls.Add(1)
 		var payload struct {
 			Input  string         `json:"input_value"`
 			Tweaks map[string]any `json:"tweaks"`
@@ -177,6 +192,7 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 	followup.SentAt = now
 	followup.Text = taiDatCatalogQuestion
 	followup.ImageAttachments = nil
+	followup.ZaloReply = &engine.ZaloReply{MessageID: "old-chatbot-note", SenderName: "Nhân viên thử", Text: "Khách ưu tiên phiên bản có kính màu cam"}
 	followup.RecentMessages = []personalZaloRecentMessage{
 		{MessageID: original.MessageID, SenderID: customerID, SentAt: original.SentAt, CatalogImageAttachments: original.ImageAttachments},
 		{MessageID: "staff-out-of-stock", SenderID: accountID, SenderName: "Nhân viên thử", FromAccount: true,
@@ -205,10 +221,14 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 	}
 	combinedPrompt := captured.System + "\n" + captured.Input
 	for _, expected := range []string{taiDatCatalogQuestion, "tin " + original.MessageID,
+		`Tin "catalog-question-0910" trả lời tin gốc "old-chatbot-note"`, "Khách ưu tiên phiên bản có kính màu cam",
 		"Nhân viên Nhân viên thử: Dạ con này 3X ko còn anh, anh đổi qua 2X nha"} {
 		if !strings.Contains(combinedPrompt, expected) {
 			t.Errorf("Langflow prompt lost %q:\nsystem=%s\ninput=%s", expected, captured.System, captured.Input)
 		}
+	}
+	if strings.Contains(captured.Input, "Khách ưu tiên phiên bản có kính màu cam") {
+		t.Error("Chatbot treated the quoted text as the current message")
 	}
 	for _, expected := range []string{taiDatCatalogMatch, "SP459968", "Edge Fluo Orange"} {
 		if !strings.Contains(captured.Tool, expected) || strings.Contains(combinedPrompt, expected) {
@@ -217,6 +237,14 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 	}
 	if captured.System == "" || strings.Contains(captured.System, "Khách trong phiên này chưa xác thực") {
 		t.Errorf("verified chatbot received a guest/empty system prompt: %q", captured.System)
+	}
+	linked := followup
+	linked.RequestID, linked.MessageID, linked.Text = linkedReplyID, linkedReplyID, "Có thêm size XXL rồi em"
+	beforeLinkedFlow := flowCalls.Load()
+	linkedResponse := postSignedCatalogReplayTurn(t, router, path, linked, importSecret, gatewaySecret)
+	if linkedResponse.Code != http.StatusNoContent || linkedResponse.Body.Len() != 0 || linkedCalls.Load() != 1 || flowCalls.Load() != beforeLinkedFlow {
+		t.Fatalf("old quoted work was not updated quietly before Chatbot: status=%d body=%s linked=%d flow=%d/%d",
+			linkedResponse.Code, linkedResponse.Body, linkedCalls.Load(), flowCalls.Load(), beforeLinkedFlow)
 	}
 	if captureDir := os.Getenv("CQA_CAPTURE_CATALOG_REPLAY"); captureDir != "" {
 		encoded, err := json.MarshalIndent(captured, "", "  ")

@@ -54,6 +54,71 @@ test('GatewayStore deduplicates messages and builds pending sync batches', async
   assert.equal(nextBatch, null);
 });
 
+test('replayed history adds a missing reply ID to the archive without starting a bot turn', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-reply-replay-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const store = new GatewayStore(path.join(dir, 'state.json'));
+  await store.init();
+  const account = await store.saveAccount({
+    tenantId: 'tenant', channelId: 'channel', accountExternalId: '10001',
+    importEndpoint: 'http://localhost/import', importSecret: 'test-secret',
+  });
+  const message = {
+    senderUid: '20002', senderName: 'Uyên', content: 'đã xử lý', contentType: 'text', msgId: '40004',
+    timestamp: Date.now(), isSelf: false, threadId: '20002', threadType: 'user' as const,
+    rawData: { message_type: 'webchat' }, sourceContentIsString: true, sourceTimestampIsValid: true,
+  };
+  assert.equal(await store.recordIncomingMessage(account.id, message), true);
+  await store.markBatchSynced(account.id, { 'user:20002': ['40004'] }, new Date().toISOString());
+
+  assert.equal(await store.recordIncomingMessage(account.id, {
+    ...message, rawData: { ...message.rawData, zalo_reply: { message_id: '30003' } },
+  }, true, true), false);
+  assert.equal((await store.listChatbotTurns(account.id)).length, 0);
+  const replay = await store.nextSyncBatch(account.id, 10, 10);
+  assert.deepEqual(replay?.conversations[0]?.messages[0]?.raw_data.zalo_reply, { message_id: '30003' });
+
+  // A later conflicting replay cannot rewrite the first archived relationship.
+  assert.equal(await store.recordIncomingMessage(account.id, {
+    ...message, rawData: { ...message.rawData, zalo_reply: { message_id: '99999' } },
+  }, true, true), false);
+  assert.deepEqual((await store.getAccount(account.id))?.threads['user:20002'].messages['40004'].rawData.zalo_reply,
+    { message_id: '30003' });
+});
+
+test('an old import acknowledgement cannot mark a newly enriched reply reference synced', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-reply-ack-race-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const store = new GatewayStore(path.join(dir, 'state.json'));
+  await store.init();
+  const account = await store.saveAccount({
+    tenantId: 'tenant', channelId: 'channel', accountExternalId: '10001',
+    importEndpoint: 'http://localhost/import', importSecret: 'test-secret',
+  });
+  const message = {
+    senderUid: '20002', senderName: 'Uyên', content: 'đã xử lý', contentType: 'text', msgId: '40004',
+    timestamp: Date.now(), isSelf: false, threadId: '20002', threadType: 'user' as const,
+    rawData: { message_type: 'webchat' }, sourceContentIsString: true, sourceTimestampIsValid: true,
+  };
+  await store.recordIncomingMessage(account.id, message);
+  const oldBatch = await store.nextSyncBatch(account.id, 10, 10);
+  assert.equal(oldBatch?.conversations[0]?.messages[0]?.raw_data.zalo_reply, undefined);
+
+  await store.recordIncomingMessage(account.id, {
+    ...message, rawData: { ...message.rawData, zalo_reply: { message_id: '30003' } },
+  }, false, true);
+  await store.markBatchSynced(account.id, { 'user:20002': ['40004'] }, new Date().toISOString(), {
+    'user:20002': { '40004': null },
+  });
+  const enriched = await store.nextSyncBatch(account.id, 10, 10);
+  assert.deepEqual(enriched?.conversations[0]?.messages[0]?.raw_data.zalo_reply, { message_id: '30003' });
+
+  await store.markBatchSynced(account.id, { 'user:20002': ['40004'] }, new Date().toISOString(), {
+    'user:20002': { '40004': '30003' },
+  });
+  assert.equal(await store.nextSyncBatch(account.id, 10, 10), null);
+});
+
 test('late history and import updates preserve a disconnected account connection error', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-sync-errors-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

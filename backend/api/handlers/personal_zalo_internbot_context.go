@@ -122,7 +122,7 @@ func draftPersonalZaloInternbotHandover(ctx context.Context, req personalZaloCha
 		prompt += "\nKết quả của lượt này: công cụ không cho phép tra một phần hoặc toàn bộ yêu cầu. Dựa trên tin nhắn và ảnh để ghi đầy đủ những mục nhân viên cần kiểm tra. Để trống Phản hồi khách vì hệ thống đã có lời chuyển nhân viên. Không yêu cầu khách cung cấp thêm dữ liệu và không suy đoán kết quả."
 	}
 	input := "Tin nhắn nhóm theo thứ tự:\n" + strings.Join(personalZaloGroupClassifierHistory(lines), "\n") +
-		"\n\nLượt khách cần xử lý: " + engine.UntrustedText(req.Text) + internbotCollectedContext(req) + req.ImageContext
+		"\n\nLượt khách cần xử lý: " + engine.UntrustedText(req.Text) + internbotCollectedContext(req) + personalZaloQuotedContext(req) + req.ImageContext
 	modelCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	response, err := resolved.Client.AnalyzeChat(modelCtx, prompt, input)

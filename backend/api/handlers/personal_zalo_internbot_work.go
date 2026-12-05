@@ -89,7 +89,7 @@ func internbotTracksWork(req personalZaloChatbotRequest) bool {
 }
 
 func internbotWorkTurn(req personalZaloChatbotRequest, key string) string {
-	return personalZaloIdentityDigest(key + "\x00" + req.SenderID + "\x00" + req.MessageID)
+	return personalZaloIdentityDigest(key + "\x00" + req.SenderID + "\x00" + personalZaloInternalWorkTurnID(req))
 }
 
 func readInternbotWork(ctx context.Context, reader redis.Cmdable, key string) (internbotWorkState, error) {
@@ -197,8 +197,8 @@ func decideInternbotWork(ctx context.Context, req personalZaloChatbotRequest, li
 	if len(items) == 0 {
 		return internbotWorkDecision{}
 	}
-	history := strings.Join(lines, "\n") + "\nNgười nhắn lượt hiện tại: " + personalZaloCurrentSpeaker(req, false) +
-		internbotCollectedContext(req) + req.ImageContext
+	history := personalZaloQuotedContext(req) + "\n\n" + strings.Join(lines, "\n") +
+		"\nNgười nhắn lượt hiện tại: " + personalZaloCurrentSpeaker(req, false) + internbotCollectedContext(req) + req.ImageContext
 	decision := engine.AssessConversationWork(ctx, req.TenantID, engine.PromptPZInternbotWork, req.Text, history, internbotWorkCandidates(items), req.SenderID, previousWork)
 	decision.Brief = internbotWorkText(decision.Brief, 550)
 	decision.CustomerReply = internbotWorkText(customercases.StripRefs(decision.CustomerReply), 500)

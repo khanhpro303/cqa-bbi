@@ -50,14 +50,19 @@ func startChatMemoryTurn(ctx context.Context, turn chatmemory.Turn, payload Zalo
 		contentType = "image"
 		attachments = images
 	}
+	replyMessageID := ""
+	if payload.SignatureVerified {
+		replyMessageID = payload.Message.QuoteMsgID
+	}
 	chatmemory.RecordInbound(ctx, turn, chatmemory.Inbound{
-		MessageID:   payload.Message.MsgID,
-		Text:        text,
-		ContentType: contentType,
-		Attachments: attachments,
-		SenderName:  senderName,
-		SentAt:      webhookTime(payload.Timestamp),
-		Raw:         withoutForeignImages(payload),
+		MessageID:      payload.Message.MsgID,
+		ReplyMessageID: replyMessageID,
+		Text:           text,
+		ContentType:    contentType,
+		Attachments:    attachments,
+		SenderName:     senderName,
+		SentAt:         webhookTime(payload.Timestamp),
+		Raw:            withoutForeignImages(payload),
 	})
 	return chatmemory.WithTurn(ctx, turn)
 }
@@ -167,12 +172,13 @@ func recordGroupLineOutsideSession(ctx context.Context, tenantID, channelID stri
 		SenderName:  senderName,
 		Staff:       staff,
 		Inbound: chatmemory.Inbound{
-			MessageID:   payload.Message.MsgID,
-			Text:        text,
-			ContentType: contentType,
-			Attachments: attachments,
-			SentAt:      webhookTime(payload.Timestamp),
-			Raw:         stored,
+			MessageID:      payload.Message.MsgID,
+			ReplyMessageID: payload.Message.QuoteMsgID,
+			Text:           text,
+			ContentType:    contentType,
+			Attachments:    attachments,
+			SentAt:         webhookTime(payload.Timestamp),
+			Raw:            stored,
 		},
 	})
 }

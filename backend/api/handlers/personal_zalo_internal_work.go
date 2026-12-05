@@ -65,9 +65,9 @@ func personalZaloWorkAttachments(req personalZaloChatbotRequest) []models.WorkAt
 		}
 	}
 	if len(req.InternbotTurnMessages) > 0 {
-		for i, message := range req.InternbotTurnMessages {
+		for _, message := range req.InternbotTurnMessages {
 			attachments, photos := message.SourceAttachments, message.ImageAttachments
-			if i == len(req.InternbotTurnMessages)-1 {
+			if message.MessageID == req.MessageID {
 				if len(attachments) == 0 {
 					attachments = req.SourceAttachments
 				}
@@ -101,20 +101,181 @@ func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, 
 			text = "[Tệp đính kèm]"
 		}
 	}
+	replyContext := personalZaloQuotedContext(req)
 	workCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 16*time.Second)
 	defer cancel()
 	work, err := engine.TrackInternalWork(workCtx, engine.InternalWorkTurn{
 		TenantID: req.TenantID, ChannelID: channel.ID, ThreadType: req.ThreadType, ThreadID: req.ThreadID,
-		SenderID: req.SenderID, TurnID: req.MessageID, Source: source, Ref: ref,
-		Text: text, History: history, StaffAction: action, ReporterName: req.SenderName,
+		SenderID: req.SenderID, TurnID: personalZaloInternalWorkTurnID(req), Source: source, Ref: ref,
+		Text: text, History: strings.TrimSuffix(history, replyContext), ReplyContext: replyContext,
+		StaffAction: action, ReporterName: req.SenderName,
 		Attachments: attachments,
-		Mentions:    mentions, Handover: handover, EvaluateNew: req.ThreadType == personalZaloThreadGroup, At: time.Now(),
+		Mentions:    mentions, MessageIDs: personalZaloInternalWorkMessageIDs(req),
+		Handover: handover, EvaluateNew: req.ThreadType == personalZaloThreadGroup, At: time.Now(),
 	})
 	if err != nil {
 		log.Printf("[internal-work] %s channel %s: %v", source, channel.ID, err)
 		return models.CustomerCase{}
 	}
 	return work
+}
+
+var recordPersonalZaloInternalWorkReply = engine.RecordInternalWorkReply
+
+func personalZaloInternalWorkMessageIDs(req personalZaloChatbotRequest) []string {
+	seen := make(map[string]struct{}, len(req.InternbotTurnMessages)+1)
+	ids := make([]string, 0, len(req.InternbotTurnMessages)+1)
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+	for _, message := range req.InternbotTurnMessages {
+		add(message.MessageID)
+	}
+	add(personalZaloInternalWorkTurnID(req))
+	return ids
+}
+
+func personalZaloInternalWorkTurnID(req personalZaloChatbotRequest) string {
+	if id := strings.TrimSpace(req.WorkMessageID); id != "" {
+		return id
+	}
+	return req.MessageID
+}
+
+// personalZaloRecordQuotedWork follows the native reply relationship directly
+// to a durable internal-work event. The database lookup is scoped to the exact
+// channel and conversation, so an old reply can update its original open work
+// after the short-lived handover matcher has expired.
+func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, req *personalZaloChatbotRequest, source string) (bool, error) {
+	if req == nil {
+		return false, nil
+	}
+	type quotedTurn struct {
+		req      personalZaloChatbotRequest
+		original string
+	}
+	turns := make([]quotedTurn, 0, len(req.InternbotTurnMessages)+1)
+	sourceMessages := 1
+	if len(req.InternbotTurnMessages) > 0 {
+		sourceMessages = len(req.InternbotTurnMessages)
+	}
+	seen := make(map[string]struct{}, len(req.InternbotTurnMessages)+1)
+	appendTurn := func(turnReq personalZaloChatbotRequest, quote *engine.ZaloReply) {
+		if quote == nil || !engine.ValidZaloReplyID(quote.MessageID) || turnReq.MessageID == "" {
+			return
+		}
+		key := turnReq.MessageID + "\x00" + quote.MessageID
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		turns = append(turns, quotedTurn{req: turnReq, original: quote.MessageID})
+	}
+	for _, message := range req.InternbotTurnMessages {
+		member := *req
+		member.MessageID, member.Text, member.SentAt = message.MessageID, message.Text, message.SentAt
+		member.SenderID, member.SenderName = message.SenderID, message.SenderName
+		member.ZaloReply = message.ZaloReply
+		member.Mentions = message.Mentions
+		member.ImageAttachments, member.SourceAttachments = message.ImageAttachments, message.SourceAttachments
+		member.InternbotTurnMessages, member.TurnMessages = nil, nil
+		if member.MessageID == req.MessageID {
+			if len(member.ImageAttachments) == 0 {
+				member.ImageAttachments = req.ImageAttachments
+			}
+			if len(member.SourceAttachments) == 0 {
+				member.SourceAttachments = req.SourceAttachments
+			}
+			if req.ZaloReply != nil {
+				member.ZaloReply = req.ZaloReply
+			}
+		}
+		appendTurn(member, member.ZaloReply)
+	}
+	appendTurn(*req, req.ZaloReply)
+
+	matchedMessages := make(map[string]bool, len(turns))
+	for _, quoted := range turns {
+		attachments := personalZaloWorkAttachments(quoted.req)
+		text := strings.TrimSpace(redactPersonalZaloInternbotSecrets(quoted.req.Text))
+		if text == "" && len(attachments) > 0 {
+			text = "[Ảnh đính kèm]"
+			if slices.ContainsFunc(attachments, func(attachment models.WorkAttachmentSource) bool { return attachment.Type == "file" }) {
+				text = "[Tệp đính kèm]"
+			}
+		}
+		turnMatched, err := recordPersonalZaloInternalWorkReply(ctx, engine.InternalWorkTurn{
+			TenantID: quoted.req.TenantID, ChannelID: channel.ID,
+			ThreadType: quoted.req.ThreadType, ThreadID: quoted.req.ThreadID,
+			SenderID: quoted.req.SenderID, TurnID: quoted.req.MessageID, Source: source,
+			Text: text, ReporterName: quoted.req.SenderName, Attachments: attachments,
+			MessageIDs: []string{quoted.req.MessageID}, At: quoted.req.SentAt,
+		}, quoted.original, "")
+		if err != nil {
+			return false, err
+		}
+		if turnMatched {
+			matchedMessages[quoted.req.MessageID] = true
+		}
+	}
+	matched := len(matchedMessages)
+	if matched > 0 && matched < sourceMessages && len(req.InternbotTurnMessages) > 0 {
+		remaining := make([]personalZaloRecentMessage, 0, sourceMessages-matched)
+		parts := make([]string, 0, sourceMessages-matched)
+		anchorMatched := matchedMessages[req.MessageID]
+		for _, message := range req.InternbotTurnMessages {
+			if matchedMessages[message.MessageID] {
+				continue
+			}
+			remaining = append(remaining, message)
+			if text := strings.TrimSpace(message.Text); text != "" {
+				parts = append(parts, text)
+			}
+		}
+		req.InternbotTurnMessages = remaining
+		req.Text = strings.Join(parts, "\n")
+		req.WorkMessageID = remaining[len(remaining)-1].MessageID
+		if anchorMatched {
+			req.ZaloReply = nil
+			req.InternbotText = ""
+			req.Mentions = nil
+			req.ImageAttachments = nil
+			req.SourceAttachments = nil
+		}
+	}
+	// A collected turn can contain a reply to old work and a separate fresh
+	// request. Record the exact linked bubbles, then let the remaining turn keep
+	// flowing unless every source bubble was matched to durable work.
+	return matched > 0 && matched == sourceMessages, nil
+}
+
+func personalZaloHasQuotedWorkCandidate(req personalZaloChatbotRequest) bool {
+	if req.ZaloReply != nil && engine.ValidZaloReplyID(req.ZaloReply.MessageID) {
+		return true
+	}
+	return slices.ContainsFunc(req.InternbotTurnMessages, func(message personalZaloRecentMessage) bool {
+		return message.ZaloReply != nil && engine.ValidZaloReplyID(message.ZaloReply.MessageID)
+	})
+}
+
+func personalZaloReplyIsOperational(req personalZaloChatbotRequest, session personalZaloSessionConfig) bool {
+	if req.DeliveryReceipt != "" || req.DeliveryToken != "" || req.ReconciliationProof != "" ||
+		personalZaloLegacyOrderCommand.MatchString(strings.TrimSpace(req.Text)) {
+		return true
+	}
+	if _, verification := personalZaloVerificationCommand(req.Text); verification {
+		return true
+	}
+	return personalZaloMatchesKeyword(req.Text, session.SessionKeyword) ||
+		personalZaloMatchesKeyword(req.Text, session.SessionEndKeyword)
 }
 
 func internbotNoticeReference(notice internbotWorkNotice) string {

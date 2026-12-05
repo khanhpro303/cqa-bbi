@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 func zaloTurnTestPayload(event, sender, msgID, text string, signed bool) ZaloWebhookPayload {
@@ -34,6 +35,8 @@ func TestZaloTurnPublicTaskClearsInternalMarkers(t *testing.T) {
 	payload.CollectedMsgIDs = []string{"forged"}
 	payload.CollectedTimeline = []zaloOATimedText{{SentAtMS: 1, Text: "forged"}}
 	payload.CollectedWorkMedia = []models.WorkAttachmentSource{{MessageID: "forged"}}
+	payload.CollectedReplyRefs = []zaloOAReplyReference{{OriginalMessageID: "forged", ReplyMessageID: "forged-reply"}}
+	payload.ResolvedReplies = []engine.ZaloReply{{MessageID: "forged"}}
 	task, err := NewZaloWebhookTask(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +45,8 @@ func TestZaloTurnPublicTaskClearsInternalMarkers(t *testing.T) {
 	if err := json.Unmarshal(task.Payload(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.CollectedTurn || len(got.CollectedMsgIDs) != 0 || len(got.CollectedTimeline) != 0 || len(got.CollectedWorkMedia) != 0 {
+	if got.CollectedTurn || len(got.CollectedMsgIDs) != 0 || len(got.CollectedTimeline) != 0 || len(got.CollectedWorkMedia) != 0 ||
+		len(got.CollectedReplyRefs) != 0 || len(got.ResolvedReplies) != 0 {
 		t.Fatalf("public task retained internal markers: %+v", got)
 	}
 }
@@ -101,6 +105,40 @@ func TestZaloTurnMergePreservesOrder(t *testing.T) {
 	}
 	if len(got.CollectedTimeline) != 2 || got.CollectedTimeline[0].SentAtMS != firstAt || got.CollectedTimeline[1].SentAtMS != firstAt+1500 {
 		t.Fatalf("timeline lost the source timestamps: %+v", got.CollectedTimeline)
+	}
+}
+
+func TestZaloTurnMergePreservesReplyTargetsForPromptContext(t *testing.T) {
+	first := zaloTurnTestPayload("user_send_group_text", "customer", "m1", "Dạ", true)
+	second := zaloTurnTestPayload("user_send_group_text", "customer", "m2", "xử lý tiếp giúp em", true)
+	first.Timestamp, second.Timestamp = "001", "002"
+	first.Message.QuoteMsgID, second.Message.QuoteMsgID = "original-1", "original-2"
+
+	raw, err := json.Marshal(zaloTurnState{Messages: []ZaloWebhookPayload{second, first}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var restored zaloTurnState
+	if err := json.Unmarshal(raw, &restored); err != nil {
+		t.Fatal(err)
+	}
+	merged, ok := mergeZaloTurn(restored)
+	if !ok || len(merged.CollectedReplyRefs) != 2 {
+		t.Fatalf("reply references lost during merge: %+v", merged.CollectedReplyRefs)
+	}
+	task, err := newCollectedZaloWebhookTask(merged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queued ZaloWebhookPayload
+	if err := json.Unmarshal(task.Payload(), &queued); err != nil {
+		t.Fatal(err)
+	}
+	if len(queued.CollectedReplyRefs) != 2 || queued.CollectedReplyRefs[0].ReplyMessageID != "m1" ||
+		queued.CollectedReplyRefs[0].OriginalMessageID != "original-1" || queued.CollectedReplyRefs[1].ReplyMessageID != "m2" ||
+		queued.CollectedReplyRefs[1].OriginalMessageID != "original-2" || queued.CollectedReplyRefs[0].ReplyText != "Dạ" ||
+		queued.CollectedReplyRefs[1].ReplyText != "xử lý tiếp giúp em" {
+		t.Fatalf("queued reply attribution = %+v", queued.CollectedReplyRefs)
 	}
 }
 

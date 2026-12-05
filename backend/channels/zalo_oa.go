@@ -518,7 +518,7 @@ func (z *ZaloOAAdapter) FetchMessages(ctx context.Context, conversationID string
 				Content:     content,
 				ContentType: "text",
 				SentAt:      sentAt,
-				RawData:     msg,
+				RawData:     normalizeZaloOAReply(msg),
 			}
 
 			// Check for attachments (image, file, sticker, gif, etc.)
@@ -573,6 +573,21 @@ func (z *ZaloOAAdapter) FetchMessages(ctx context.Context, conversationID string
 	}
 
 	return messages, nil
+}
+
+// normalizeZaloOAReply keeps the native OA history payload and adds the same
+// small, channel-independent reply reference used by live webhook messages.
+// Content is resolved from the conversation transcript when a bot needs it,
+// so Zalo's untrusted preview never becomes canonical chat text.
+func normalizeZaloOAReply(message map[string]interface{}) map[string]interface{} {
+	delete(message, "zalo_reply")
+	quoteID, _ := message["quote_msg_id"].(string)
+	quoteID = strings.TrimSpace(quoteID)
+	if quoteID == "" || len(quoteID) > 255 || strings.ContainsAny(quoteID, "<>\t\r\n ") {
+		return message
+	}
+	message["zalo_reply"] = map[string]interface{}{"message_id": quoteID}
+	return message
 }
 
 // pageReachedSince reports whether a page of Zalo results proves that later

@@ -1,11 +1,13 @@
 package handlers
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 func TestPersonalZaloWorkAttachmentsKeepExactTurnMessages(t *testing.T) {
@@ -87,5 +89,80 @@ func TestInternbotWorkRepeatedTextStillNotifiesForNewAttachment(t *testing.T) {
 	})
 	if !receipt.Skip {
 		t.Fatalf("plain repeated text should still be skipped: %#v", receipt)
+	}
+}
+
+func TestPersonalZaloRecordQuotedWorkKeepsCollectedReplyBubblesSeparate(t *testing.T) {
+	previous := recordPersonalZaloInternalWorkReply
+	t.Cleanup(func() { recordPersonalZaloInternalWorkReply = previous })
+	type call struct {
+		turn     engine.InternalWorkTurn
+		original string
+	}
+	var calls []call
+	recordPersonalZaloInternalWorkReply = func(_ context.Context, turn engine.InternalWorkTurn, original, originalTurnID string) (bool, error) {
+		if originalTurnID != "" {
+			t.Fatalf("personal Zalo supplied an unexpected historical turn token %q", originalTurnID)
+		}
+		calls = append(calls, call{turn: turn, original: original})
+		return true, nil
+	}
+	now := time.Now()
+	req := personalZaloChatbotRequest{
+		TenantID: "tenant", ChannelID: "channel", ThreadType: personalZaloThreadGroup, ThreadID: "group",
+		SenderID: "customer", SenderName: "Khách", MessageID: "reply-2", Text: "Bổ sung size XXL", SentAt: now,
+		ZaloReply: &engine.ZaloReply{MessageID: "old-work-message"},
+		InternbotTurnMessages: []personalZaloRecentMessage{
+			{MessageID: "reply-1", SenderID: "customer", SenderName: "Khách", Text: "Bổ sung màu đen", SentAt: now.Add(-time.Second), ZaloReply: &engine.ZaloReply{MessageID: "other-message"}},
+			{MessageID: "reply-2", SenderID: "customer", SenderName: "Khách", Text: "Bổ sung size XXL", SentAt: now},
+		},
+	}
+	matched, err := personalZaloRecordQuotedWork(t.Context(), models.Channel{ID: "channel"}, &req, "internbot")
+	if err != nil || !matched || len(calls) != 2 {
+		t.Fatalf("matched=%t calls=%+v err=%v", matched, calls, err)
+	}
+	if calls[0].turn.TurnID != "reply-1" || calls[0].turn.Text != "Bổ sung màu đen" || calls[0].original != "other-message" ||
+		calls[1].turn.TurnID != "reply-2" || calls[1].turn.Text != "Bổ sung size XXL" || calls[1].original != "old-work-message" {
+		t.Fatalf("collected reply relationships were merged: %+v", calls)
+	}
+	mixed := req
+	mixed.InternbotTurnMessages = append([]personalZaloRecentMessage{{
+		MessageID: "fresh-request", SenderID: "customer", SenderName: "Khách", Text: "Kiểm tra thêm đơn khác", SentAt: now.Add(-2 * time.Second),
+	}}, mixed.InternbotTurnMessages...)
+	matched, err = personalZaloRecordQuotedWork(t.Context(), models.Channel{ID: "channel"}, &mixed, "internbot")
+	if err != nil || matched {
+		t.Fatalf("a distinct unquoted message was swallowed: matched=%t err=%v", matched, err)
+	}
+	if mixed.Text != "Kiểm tra thêm đơn khác" || mixed.WorkMessageID != "fresh-request" || len(mixed.InternbotTurnMessages) != 1 ||
+		mixed.InternbotTurnMessages[0].MessageID != "fresh-request" || len(personalZaloInternalWorkMessageIDs(mixed)) != 1 ||
+		personalZaloInternalWorkMessageIDs(mixed)[0] != "fresh-request" {
+		t.Fatalf("matched bubbles remained in the fresh subturn: %+v", mixed)
+	}
+}
+
+func TestPersonalZaloRecordQuotedWorkKeepsTextlessAnchorSeparate(t *testing.T) {
+	previous := recordPersonalZaloInternalWorkReply
+	t.Cleanup(func() { recordPersonalZaloInternalWorkReply = previous })
+	recordPersonalZaloInternalWorkReply = func(_ context.Context, turn engine.InternalWorkTurn, original, _ string) (bool, error) {
+		if original != "900" || turn.TurnID != "902" || turn.Text != "[Ảnh đính kèm]" ||
+			len(turn.Attachments) != 1 || turn.Attachments[0].MessageID != "902" {
+			t.Fatalf("image-only reply took unrelated text or lost its media: original=%q turn=%+v", original, turn)
+		}
+		return true, nil
+	}
+	now := time.Now()
+	request := personalZaloChatbotRequest{
+		TenantID: "tenant", ThreadType: personalZaloThreadGroup, ThreadID: "group",
+		SenderID: "customer", MessageID: "902", SentAt: now, Text: "Nhờ kiểm tra đơn khác",
+		ZaloReply: &engine.ZaloReply{MessageID: "900"}, ImageAttachments: []personalZaloPhoto{{URL: testPersonalPhotoURL}},
+		InternbotTurnMessages: []personalZaloRecentMessage{
+			{MessageID: "901", SenderID: "customer", SentAt: now.Add(-time.Second), Text: "Nhờ kiểm tra đơn khác"},
+			{MessageID: "902", SenderID: "customer", SentAt: now},
+		},
+	}
+	matched, err := personalZaloRecordQuotedWork(t.Context(), models.Channel{ID: "channel"}, &request, "internbot")
+	if err != nil || matched || request.WorkMessageID != "901" || request.Text != "Nhờ kiểm tra đơn khác" ||
+		len(personalZaloWorkAttachments(request)) != 0 {
+		t.Fatalf("unmatched reply remainder = %+v, handled=%t, error=%v", request, matched, err)
 	}
 }
