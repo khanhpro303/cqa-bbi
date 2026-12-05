@@ -382,6 +382,20 @@ func erpAgentTokenFor(tenantID, agentType string) string {
 	return ""
 }
 
+func activateZaloWhitelistInvite(ctx context.Context, invite models.ZaloWhitelist, channelID, zaloUserID, avatarURL string) (bool, error) {
+	fields := map[string]any{
+		"channel_id": channelID, "zalo_user_id": zaloUserID, "status": "active",
+	}
+	if avatarURL != "" {
+		fields["avatar"] = avatarURL
+	}
+	result := db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).
+		Where("id = ? AND tenant_id = ? AND verify_token = ? AND status = ?", invite.ID, invite.TenantID, invite.VerifyToken, "pending").
+		Where("channel_id = ? OR channel_id = '' OR channel_id IS NULL", channelID).
+		Updates(fields)
+	return result.RowsAffected == 1, result.Error
+}
+
 // agentRouterAsk is the model the coordinator asks (a seam for tests).
 var agentRouterAsk = agents.TenantAsk
 
@@ -544,18 +558,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 						avatarURL = profile.Avatar
 					}
 
-					// Update whitelist record (Keep the original Name entered by the admin)
-					whitelistRec.ZaloUserID = payload.Sender.ID
-					if whitelistRec.ChannelID == "" {
-						whitelistRec.ChannelID = matchedChannel.ID
-					}
-					if avatarURL != "" {
-						whitelistRec.Avatar = avatarURL
-					}
-					whitelistRec.Status = "active"
-					whitelistRec.UpdatedAt = time.Now()
-
-					if err := db.DB.Save(&whitelistRec).Error; err == nil {
+					// Preserve the name and system-user mapping set by the admin.
+					if activated, err := activateZaloWhitelistInvite(ctx, whitelistRec, matchedChannel.ID, payload.Sender.ID, avatarURL); err == nil && activated {
 						// Let open admin screens flip "pending" to "linked" without a reload.
 						realtime.Publish(ctx, matchedChannel.TenantID, realtime.EventZaloWhitelistUpdated)
 						// Send success message back to Zalo

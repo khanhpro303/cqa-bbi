@@ -383,17 +383,20 @@ describe('Complaint cases panel', () => {
     })
   })
 
-  it('preserves an unmapped legacy assignee when saving status or note in internal work', async () => {
+  it.each(['', 'u-original'])('preserves the stored assignee %j until staff explicitly reassign the work', async (assigneeId) => {
     const legacyWork = {
       ...sampleCase,
       case_kind: 'internal_work' as const,
       assignee_name: 'Bbi - Châu',
       assignee_zalo_id: '20003',
-      assignee_id: '',
+      assignee_whitelist_id: 'wl-chau',
+      assignee_id: assigneeId,
     }
     mocks.get.mockImplementation(async (url: string) => {
       if (url.endsWith('/internal-work/c1')) return { data: { case: legacyWork, events: [] } }
-      if (url.endsWith('/internal-work/assignee-options')) return { data: [] }
+      if (url.endsWith('/internal-work/assignee-options')) return { data: [{
+        whitelist_id: 'wl-chau', user_id: 'u-new', zalo_user_id: '20003', name: 'Bbi - Châu', channel_id: 'oa-1',
+      }] }
       return { data: [] }
     })
     mocks.patch.mockResolvedValue({ data: { case: { ...legacyWork, status: 'in_progress' } } })
@@ -403,9 +406,13 @@ describe('Complaint cases panel', () => {
     })
     await flushPromises()
     const vm = wrapper.vm as any
+    expect(vm.form.whitelistAssignee).toMatchObject({ value: '__legacy__' })
     vm.form.status = 'in_progress'
     await vm.save()
     expect(mocks.patch).toHaveBeenCalledWith('/tenants/t1/internal-work/c1', { status: 'in_progress' })
+    vm.form.whitelistAssignee = vm.whitelistAssigneeOptions.find((o: any) => o.value === 'wl-chau')
+    await vm.save()
+    expect(mocks.patch).toHaveBeenLastCalledWith('/tenants/t1/internal-work/c1', { assignee_whitelist_id: 'wl-chau' })
   })
 
   it('renders mapped Zalo avatars in the internal-work table and falls back when missing or unsafe', async () => {

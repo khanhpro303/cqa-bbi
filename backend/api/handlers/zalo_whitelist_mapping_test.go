@@ -220,6 +220,7 @@ func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 
 	const tenant = "wl-map-tenant"
 	createFacebookOAuthTenant(t, database, tenant)
+	createFacebookOAuthTenant(t, database, "wl-other-tenant")
 	now := time.Now().UTC()
 	personalSender := "90003"
 	fixtures := []any{
@@ -229,11 +230,13 @@ func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 		&models.UserTenant{UserID: "admin-1", TenantID: tenant, Role: "admin"},
 		&models.UserTenant{UserID: "chau", TenantID: tenant, Role: "member"},
 		&models.UserTenant{UserID: "minh", TenantID: tenant, Role: "member"},
-		&models.Channel{ID: "oa-1", TenantID: tenant, ChannelType: "zalo_oa", Name: "Zalo OA", ExternalID: "oa-ext", IsActive: true, Metadata: "{}", CredentialsEncrypted: []byte("test")},
+		&models.Channel{ID: "oa-1", TenantID: tenant, ChannelType: "zalo_oa", Name: "Zalo OA", ExternalID: "oa-ext", IsActive: true, Metadata: `{"private":"channel-setting"}`, CredentialsEncrypted: []byte("test")},
+		&models.Channel{ID: "oa-other", TenantID: "wl-other-tenant", ChannelType: "zalo_oa", Name: "Other OA", ExternalID: "oa-other-ext", IsActive: true, Metadata: "{}", CredentialsEncrypted: []byte("test")},
 		&models.Channel{ID: "pz-1", TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Personal Zalo", ExternalID: "pz-ext", IsActive: true, Metadata: "{}", CredentialsEncrypted: []byte("test")},
 		&models.ZaloWhitelist{ID: "wl-chau", TenantID: tenant, ChannelID: "oa-1", ZaloUserID: "20003", Name: "Bbi - Châu", Avatar: "https://s120.zadn.vn/chau.jpg", Status: "active", CreatedAt: now, UpdatedAt: now},
 		&models.ZaloWhitelist{ID: "wl-minh", TenantID: tenant, ChannelID: "oa-1", ZaloUserID: "20004", Name: "Bbi - Minh", Avatar: "https://s120.zadn.vn/minh.jpg", Status: "active", UserID: "minh", CreatedAt: now, UpdatedAt: now},
 		&models.ZaloWhitelist{ID: "wl-pending", TenantID: tenant, ChannelID: "oa-1", Name: "Chờ quét", Status: "pending", UserID: "chau", CreatedAt: now, UpdatedAt: now},
+		&models.ZaloWhitelist{ID: "wl-legacy-channel", TenantID: tenant, ChannelID: "oa-other", Name: "Kênh cũ", Status: "pending", VerifyToken: "LEGACY", CreatedAt: now, UpdatedAt: now},
 		&models.PersonalZaloIdentityLink{ID: "pzl-1", TenantID: tenant, ChannelID: "pz-1", AccountExternalID: "pz-ext", Kind: "staff", TargetID: "wl-chau", SenderID: &personalSender, VerifiedAt: &now, ExpiresAt: now, CreatedAt: now},
 		&models.CustomerCase{ID: "work-pending", TenantID: tenant, ChannelID: "pz-1", CaseKind: casework.Kind, AssigneeZaloID: personalSender, AssigneeName: "Bbi - Châu", Title: "Soạn đơn gấp", Images: "[]"},
 	}
@@ -247,10 +250,13 @@ func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 	router.Use(func(c *gin.Context) {
 		c.Set("tenant_id", tenant)
 		c.Set("tenant_role", c.GetHeader("X-Test-Role"))
+		c.Set("tenant_permissions", `{"channels":"r"}`)
 		c.Set("user_id", c.GetHeader("X-Test-User"))
 		c.Set("user_email", "actor@example.test")
 	})
 	router.GET("/zalo-whitelist", middleware.RequireAnyPermission("crm:r", "settings:r", "channels:r"), ListZaloWhitelist)
+	router.POST("/zalo-whitelist", middleware.RequireRole("owner", "admin"), AddZaloWhitelist)
+	router.POST("/zalo-whitelist/invite", middleware.RequireRole("owner", "admin"), InviteZaloWhitelist)
 	router.PUT("/zalo-whitelist/:id/user", middleware.RequireRole("owner", "admin"), UpdateZaloWhitelistUser)
 	router.DELETE("/users/:userId", middleware.RequireRole("owner"), RemoveUserFromTenant)
 	router.GET("/internal-work", InternalWorkOnly, ListCustomerCases)
@@ -269,6 +275,23 @@ func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 			t.Fatalf("%s %s (%s/%s) = %d, want %d: %s", method, path, role, user, res.Code, want, res.Body.String())
 		}
 		return res
+	}
+
+	doReq("admin", "admin-1", http.MethodPost, "/zalo-whitelist", `{"name":"New staff","zalo_user_id":"90101","channel_id":"oa-other"}`, http.StatusBadRequest)
+	doReq("admin", "admin-1", http.MethodPost, "/zalo-whitelist/invite", `{"name":"New invite","channel_id":"oa-other"}`, http.StatusBadRequest)
+	inviteRes := doReq("owner", "admin-1", http.MethodPost, "/zalo-whitelist/invite", `{"name":"New invite","channel_id":"oa-1","user_id":"chau"}`, http.StatusCreated)
+	var invite ZaloWhitelistResponse
+	if err := json.Unmarshal(inviteRes.Body.Bytes(), &invite); err != nil || invite.VerifyToken == "" || invite.UserID != "chau" {
+		t.Fatalf("owner invite did not return the code and mapping: %+v, %v", invite, err)
+	}
+	for _, role := range []string{"admin", "member"} {
+		body := doReq(role, "admin-1", http.MethodGet, "/zalo-whitelist?status=pending", "", http.StatusOK).Body.String()
+		if strings.Contains(body, "Other OA") || strings.Contains(body, "channel-setting") || !strings.Contains(body, `"name":"Zalo OA"`) {
+			t.Fatalf("%s whitelist channel scope or projection is incorrect: %s", role, body)
+		}
+		if got := strings.Contains(body, `"verify_token"`); got != (role == "admin") {
+			t.Fatalf("%s verification code presence = %t", role, got)
+		}
 	}
 
 	// Initially chau has 0 visible tasks because wl-chau is not mapped yet.

@@ -509,7 +509,8 @@ function markDialogAvatarFailed(raw?: string | null) {
 }
 
 function resolveMatchedWhitelistOption(c: CustomerCase): InternalWorkAssigneeOption | null {
-  const list = whitelistAssignees.value
+  if (!c.assignee_id) return null
+  const list = whitelistAssignees.value.filter(o => o.user_id === c.assignee_id)
   if (c.assignee_whitelist_id) {
     const exact = list.find(o => o.whitelist_id === c.assignee_whitelist_id)
     if (exact) return exact
@@ -518,11 +519,7 @@ function resolveMatchedWhitelistOption(c: CustomerCase): InternalWorkAssigneeOpt
     const byZalo = list.filter(o => o.zalo_user_id === c.assignee_zalo_id)
     if (byZalo.length) return byZalo.find(o => o.channel_id === c.channel_id) || byZalo[0]
   }
-  if (c.assignee_id) {
-    const byUser = list.filter(o => o.user_id === c.assignee_id)
-    if (byUser.length) return byUser.find(o => o.channel_id === c.channel_id) || byUser[0]
-  }
-  return null
+  return list.find(o => o.channel_id === c.channel_id) || list[0] || null
 }
 
 const whitelistAssigneeOptions = computed<WhitelistAssigneePickerItem[]>(() => {

@@ -27,20 +27,27 @@ import (
 )
 
 type ZaloWhitelistResponse struct {
-	ID          string          `json:"id"`
-	TenantID    string          `json:"tenant_id"`
-	ChannelID   string          `json:"channel_id"`
-	UserID      string          `json:"user_id"`
-	UserName    string          `json:"user_name,omitempty"`
-	UserEmail   string          `json:"user_email,omitempty"`
-	ZaloUserID  string          `json:"zalo_user_id"`
-	Name        string          `json:"name"`
-	Avatar      string          `json:"avatar"`
-	VerifyToken string          `json:"verify_token"`
-	Status      string          `json:"status"`
-	CreatedAt   time.Time       `json:"created_at"`
-	UpdatedAt   time.Time       `json:"updated_at"`
-	Channel     *models.Channel `json:"channel,omitempty"`
+	ID          string                `json:"id"`
+	TenantID    string                `json:"tenant_id"`
+	ChannelID   string                `json:"channel_id"`
+	UserID      string                `json:"user_id"`
+	UserName    string                `json:"user_name,omitempty"`
+	UserEmail   string                `json:"user_email,omitempty"`
+	ZaloUserID  string                `json:"zalo_user_id"`
+	Name        string                `json:"name"`
+	Avatar      string                `json:"avatar"`
+	VerifyToken string                `json:"verify_token,omitempty"`
+	Status      string                `json:"status"`
+	CreatedAt   time.Time             `json:"created_at"`
+	UpdatedAt   time.Time             `json:"updated_at"`
+	Channel     *zaloWhitelistChannel `json:"channel,omitempty"`
+}
+
+type zaloWhitelistChannel struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ChannelType string `json:"channel_type"`
+	IsActive    bool   `json:"is_active"`
 }
 
 // InternalWorkAssigneeOption represents an active Zalo whitelist staff member
@@ -59,17 +66,23 @@ type InternalWorkAssigneeOption struct {
 
 func buildZaloWhitelistResponse(item models.ZaloWhitelist, usersByID map[string]TenantUserResponse) ZaloWhitelistResponse {
 	resp := ZaloWhitelistResponse{
-		ID:          item.ID,
-		TenantID:    item.TenantID,
-		ChannelID:   item.ChannelID,
-		ZaloUserID:  item.ZaloUserID,
-		Name:        item.Name,
-		Avatar:      item.Avatar,
-		VerifyToken: item.VerifyToken,
-		Status:      item.Status,
-		CreatedAt:   item.CreatedAt,
-		UpdatedAt:   item.UpdatedAt,
-		Channel:     item.Channel,
+		ID:         item.ID,
+		TenantID:   item.TenantID,
+		ChannelID:  item.ChannelID,
+		ZaloUserID: item.ZaloUserID,
+		Name:       item.Name,
+		Avatar:     item.Avatar,
+		Status:     item.Status,
+		CreatedAt:  item.CreatedAt,
+		UpdatedAt:  item.UpdatedAt,
+	}
+	if item.Status == "pending" {
+		resp.VerifyToken = item.VerifyToken
+	}
+	if channel := item.Channel; channel != nil {
+		resp.Channel = &zaloWhitelistChannel{
+			ID: channel.ID, Name: channel.Name, ChannelType: channel.ChannelType, IsActive: channel.IsActive,
+		}
 	}
 	if userID := strings.TrimSpace(item.UserID); userID != "" {
 		if user, ok := usersByID[userID]; ok {
@@ -88,7 +101,8 @@ func ListZaloWhitelist(c *gin.Context) {
 	mappedFilter := strings.TrimSpace(c.Query("mapped"))
 
 	var list []models.ZaloWhitelist
-	query := db.DB.WithContext(c.Request.Context()).Preload("Channel").Where("tenant_id = ?", tenantID)
+	query := db.DB.WithContext(c.Request.Context()).
+		Preload("Channel", "tenant_id = ?", tenantID).Where("tenant_id = ?", tenantID)
 	if channelID != "" {
 		query = query.Where("channel_id = ?", channelID)
 	}
@@ -116,6 +130,11 @@ func ListZaloWhitelist(c *gin.Context) {
 		if (mappedFilter == "true" || mappedFilter == "1") && resp.UserID == "" {
 			continue
 		}
+		if !middleware.IsTenantManager(c) {
+			resp.VerifyToken = ""
+			resp.UserName = ""
+			resp.UserEmail = ""
+		}
 		results = append(results, resp)
 	}
 
@@ -128,7 +147,7 @@ func ListInternalWorkAssigneeOptions(c *gin.Context) {
 	conn := db.DB.WithContext(ctx)
 
 	var list []models.ZaloWhitelist
-	if err := conn.Preload("Channel").
+	if err := conn.Preload("Channel", "tenant_id = ?", tenantID).
 		Where("tenant_id = ? AND status = ? AND user_id <> ''", tenantID, "active").
 		Order("name ASC, created_at ASC").
 		Find(&list).Error; err != nil {
@@ -206,6 +225,9 @@ func AddZaloWhitelist(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
+	if !validateWhitelistChannel(c, tenantID, req.ChannelID) {
+		return
+	}
 
 	usersByID, err := loadTenantUsersByID(tenantID)
 	if err != nil {
@@ -280,6 +302,9 @@ func InviteZaloWhitelist(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
 		return
 	}
+	if !validateWhitelistChannel(c, tenantID, req.ChannelID) {
+		return
+	}
 
 	usersByID, err := loadTenantUsersByID(tenantID)
 	if err != nil {
@@ -316,6 +341,21 @@ func InviteZaloWhitelist(c *gin.Context) {
 
 	realtime.Publish(c.Request.Context(), tenantID, realtime.EventZaloWhitelistUpdated)
 	c.JSON(http.StatusCreated, buildZaloWhitelistResponse(item, usersByID))
+}
+
+func validateWhitelistChannel(c *gin.Context, tenantID, channelID string) bool {
+	var channel models.Channel
+	err := db.DB.WithContext(c.Request.Context()).Select("id").
+		Where("id = ? AND tenant_id = ?", channelID, tenantID).Take(&channel).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_channel"})
+		return false
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_channel_failed"})
+		return false
+	}
+	return true
 }
 
 func UpdateZaloWhitelistUser(c *gin.Context) {
