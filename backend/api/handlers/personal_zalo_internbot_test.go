@@ -747,8 +747,8 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			t.Fatalf("unexpected contextual draft: %q", first.Text)
 		}
 		state, err := readInternbotWork(ctx, db.RedisClient, workKey)
-		if err != nil || len(state.Items) != 1 || !strings.Contains(first.Text, state.Items[0].Ref) {
-			t.Fatalf("missing first work item: %+v, %v", state, err)
+		if err != nil || len(state.Items) != 1 || strings.Contains(first.Text, state.Items[0].Ref) {
+			t.Fatalf("expected one draft-only item and no CRM reference in %q: %+v, %v", first.Text, state, err)
 		}
 		ref := state.Items[0].Ref
 		follow := start
@@ -761,8 +761,8 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		}
 		follow.RecentMessages = []personalZaloRecentMessage{member("114", shopStaffID, "Mia", "Anh ơi, check thông tin trước giúp em nha.", 62)}
 		update := decode(post("", follow, "", http.StatusOK))
-		if !strings.Contains(update.Text, ref) || !strings.Contains(update.Text, "kho nhận trực tiếp") || strings.Contains(update.Text, "Phản hồi đề xuất") {
-			t.Fatalf("expected internal-only update on the same work item: %q", update.Text)
+		if strings.Contains(update.Text, ref) || !strings.Contains(update.Text, "kho nhận trực tiếp") || strings.Contains(update.Text, "Phản hồi đề xuất") {
+			t.Fatalf("expected internal-only update without a draft-only reference: %q", update.Text)
 		}
 		retry := decode(post("", follow, "", http.StatusOK))
 		state, err = readInternbotWork(ctx, db.RedisClient, workKey)
@@ -860,8 +860,8 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				}
 			}
 			update := decode(post("", follow, "", http.StatusOK))
-			if !strings.Contains(update.Text, "Cập nhật việc #"+ref) || !strings.Contains(update.Text, packingUpdate) || !strings.Contains(update.Text, packingReply) {
-				t.Fatalf("follow-up should refer to the same work and produce a grounded proposal: %q", update.Text)
+			if strings.Contains(update.Text, ref) || !strings.Contains(update.Text, packingUpdate) || !strings.Contains(update.Text, packingReply) {
+				t.Fatalf("follow-up should produce a grounded proposal without a draft-only reference: %q", update.Text)
 			}
 			if retry := decode(post("", follow, "", http.StatusOK)); retry.Text != update.Text || workModelCalls.Load() != beforeMatcher+1 {
 				t.Fatalf("retries must reuse the saved work decision: %q", retry.Text)
@@ -948,6 +948,38 @@ func TestPersonalZaloInternbotDraftShowsWorkActionOnce(t *testing.T) {
 				t.Fatalf("draft should show the work reference and a single complete action: %q", draft)
 			}
 		})
+	}
+}
+
+func TestInternbotDeliveryUsesSavedWorkReference(t *testing.T) {
+	const request = "e lên đơn cái giáp rời nữa e nhé"
+	const action = "Xác nhận mẫu và số lượng giáp rời cần thêm."
+	const draftRef = "aaaaaaaaaaaa"
+	const existingRef = "bbbbbbbbbbbb"
+	provisional := internbotWorkNotice{Text: "Việc #" + draftRef + " — " + request + " | " + action}
+	for _, tc := range []struct {
+		name  string
+		saved models.CustomerCase
+		want  string
+	}{
+		{"saved as a new work item", models.CustomerCase{ID: "new", WorkRef: draftRef}, provisional.Text},
+		{"saved on an existing work item", models.CustomerCase{ID: "existing", WorkRef: existingRef}, "Cập nhật việc #" + existingRef + " — " + request + " | " + action},
+		{"work was not saved", models.CustomerCase{}, action},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			notice := provisional.withSavedWork(tc.saved)
+			if got := notice.draftStaffAction(request, action); got != tc.want || notice.Update {
+				t.Fatalf("staff action = %q, want %q, update-only = %v", got, tc.want, notice.Update)
+			}
+		})
+	}
+	update := internbotWorkNotice{Text: "Cập nhật việc #" + draftRef + " — " + action, Update: true, CustomerReply: "Dạ, em ghi nhận."}
+	if got := update.withSavedWork(models.CustomerCase{}); got.Text != action || !got.Update || got.CustomerReply != update.CustomerReply {
+		t.Fatalf("unsaved update should keep the staff action and draft reply: %+v", got)
+	}
+	stateless := internbotWorkNotice{}.withSavedWork(models.CustomerCase{ID: "existing", WorkRef: existingRef})
+	if got := stateless.draftStaffAction(request, action); got != "Việc #"+existingRef+"\n"+action {
+		t.Fatalf("saved work without a Redis notice should include its reference: %q", got)
 	}
 }
 
