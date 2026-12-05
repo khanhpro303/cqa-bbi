@@ -61,8 +61,8 @@ func zaloOAOutboundKey(appID, oaID, threadType, recipient string) string {
 
 // RecordZaloOAOutboundContext records a signed OA send before the webhook is
 // acknowledged, so a started batch can see it without waiting on another job.
-func RecordZaloOAOutboundContext(ctx context.Context, payload ZaloWebhookPayload) error {
-	if db.RedisClient == nil || !payload.SignatureVerified || !IsZaloOAOutboundContextEvent(payload.EventName) {
+func RecordZaloOAOutboundContext(ctx context.Context, payload ZaloWebhookPayload, encryptionKey ...string) error {
+	if !payload.SignatureVerified || !IsZaloOAOutboundContextEvent(payload.EventName) {
 		return nil
 	}
 	oaID, threadType := payload.Sender.ID, "direct"
@@ -70,9 +70,7 @@ func RecordZaloOAOutboundContext(ctx context.Context, payload ZaloWebhookPayload
 	if strings.HasPrefix(payload.EventName, "oa_send_group_") {
 		// GMF identifies the OA without guaranteeing an operator identity.
 		oaID, threadType = payload.OAID, "group"
-	} else if !staff || (payload.OAID != "" && payload.OAID != oaID) {
-		// In 1:1 chats admin_id identifies OA Manager sends. API sends already
-		// enter the regular bot history through the adapter's send observer.
+	} else if payload.OAID != "" && payload.OAID != oaID {
 		return nil
 	}
 	id := payload.Message.MsgID
@@ -91,6 +89,16 @@ func RecordZaloOAOutboundContext(ctx context.Context, payload ZaloWebhookPayload
 	}
 	at, err := strconv.ParseInt(payload.Timestamp, 10, 64)
 	if text == "" || err != nil || at <= 0 {
+		return nil
+	}
+	if len(encryptionKey) > 0 && encryptionKey[0] != "" {
+		if err := archiveZaloOAOutboundLine(ctx, encryptionKey[0], payload, oaID, threadType, id, time.UnixMilli(at), staff); err != nil {
+			return err
+		}
+	}
+	if db.RedisClient == nil || (threadType == "direct" && !staff) {
+		// The short-lived batch history only needs OA Manager sends in direct
+		// chats; API sends already enter ordinary bot history.
 		return nil
 	}
 	if runes := []rune(text); len(runes) > groupLogMaxChars {

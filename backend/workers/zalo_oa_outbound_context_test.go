@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"encoding/json"
 	"os"
 	"strconv"
 	"strings"
@@ -10,7 +11,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
 )
 
 func TestZaloOADirectBatchContextRequiresVerifiedStaffAndMatchingChat(t *testing.T) {
@@ -67,5 +74,89 @@ func TestZaloOADirectBatchContextRequiresVerifiedStaffAndMatchingChat(t *testing
 	p.CollectedTurn = false
 	if got := zaloOABatchContext(ctx, p, creds, oa, ""); got != "" {
 		t.Fatal("raw customer webhooks must not read pending batch context")
+	}
+}
+
+func TestMySQLZaloOAOutboundQuotePersistsOnlyForMatchingScope(t *testing.T) {
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	database, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal("connect to test MySQL")
+	}
+	pool, err := database.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := database.AutoMigrate(&models.Conversation{}, &models.Message{}); err != nil {
+		t.Fatal(err)
+	}
+	previousDB, oldEnabled := db.DB, chatmemory.Enabled()
+	chatmemory.SetEnabled(true)
+	t.Cleanup(func() {
+		db.DB = previousDB
+		chatmemory.SetEnabled(oldEnabled)
+	})
+	const key = "12345678901234567890123456789012"
+	err = database.Transaction(func(tx *gorm.DB) error {
+		db.DB = tx
+		app, oa, peer := uuid.NewString(), uuid.NewString(), uuid.NewString()
+		tenant, channelID, conversationID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+		plain, _ := json.Marshal(channels.ZaloOACredentials{AppID: app, OAId: oa})
+		encrypted, err := pkg.Encrypt(plain, key)
+		if err != nil {
+			return err
+		}
+		if err := tx.Create(&models.Tenant{ID: tenant, Name: "Quote test", Slug: tenant, Settings: "{}"}).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&models.Channel{ID: channelID, TenantID: tenant, ChannelType: "zalo_oa", ExternalID: oa, Metadata: "{}", CredentialsEncrypted: encrypted}).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&models.Conversation{
+			ID: conversationID, TenantID: tenant, ChannelID: channelID, ExternalConversationID: peer, ExternalUserID: peer, Metadata: "{}",
+		}).Error; err != nil {
+			return err
+		}
+		payload := zaloTurnTestPayload("oa_send_image", oa, "archive-quote", "", true)
+		payload.AppID, payload.Recipient.ID, payload.Sender.AdminID = app, peer, "operator"
+		payload.Timestamp = strconv.FormatInt(time.Now().UnixMilli(), 10)
+		payload.Message.QuoteMsgID = "earlier-quote"
+		payload.Message.Attachments = []ZaloWebhookAttachment{{Type: "image"}}
+		payload.Message.Attachments[0].Payload.URL = "https://photo.zdn.vn/archived-source.jpg"
+		for _, invalid := range []ZaloWebhookPayload{
+			func() ZaloWebhookPayload { p := payload; p.AppID = "wrong-app"; return p }(),
+			func() ZaloWebhookPayload { p := payload; p.SignatureVerified = false; return p }(),
+			func() ZaloWebhookPayload { p := payload; p.Recipient.ID = "unknown-peer"; return p }(),
+		} {
+			if err := RecordZaloOAOutboundContext(t.Context(), invalid, key); err != nil {
+				return err
+			}
+		}
+		var count int64
+		if err := tx.Model(&models.Message{}).Where("tenant_id = ?", tenant).Count(&count).Error; err != nil {
+			return err
+		}
+		if count != 0 {
+			t.Fatal("an unverified or out-of-scope OA event was archived")
+		}
+		if err := RecordZaloOAOutboundContext(t.Context(), payload, key); err != nil {
+			return err
+		}
+		var stored models.Message
+		if err := tx.Where("conversation_id = ? AND external_message_id = ?", conversationID, "archive-quote").First(&stored).Error; err != nil {
+			return err
+		}
+		if stored.ContentType != "image" || engine.ZaloReplyFromRaw(stored.RawData) != "earlier-quote" ||
+			!strings.Contains(stored.Attachments, "archived-source.jpg") {
+			t.Fatalf("outbound archive missing native quote or image: %+v", stored)
+		}
+		return gorm.ErrInvalidTransaction // roll back the test fixture
+	})
+	if err != gorm.ErrInvalidTransaction {
+		t.Fatal(err)
 	}
 }

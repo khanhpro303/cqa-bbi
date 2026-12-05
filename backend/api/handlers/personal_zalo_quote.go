@@ -6,6 +6,15 @@ import "github.com/vietbui/chat-quality-agent/engine"
 // each source bubble in a collected turn. A quote cannot activate commands.
 func personalZaloQuotedContext(req personalZaloChatbotRequest) string {
 	var replies []engine.ZaloReply
+	if len(req.ResolvedQuoteSources) > 0 {
+		for i := len(req.ResolvedQuoteSources) - 1; i >= 0; i-- {
+			reply := req.ResolvedQuoteSources[i].ZaloReply
+			reply.Text = redactPersonalZaloPairingCodes(reply.Text)
+			reply.SenderName = redactPersonalZaloPairingCodes(reply.SenderName)
+			replies = append(replies, reply)
+		}
+		return engine.FormatZaloReplyContext(replies...)
+	}
 	appendReply := func(quote *engine.ZaloReply, replyID string) {
 		if quote == nil {
 			return

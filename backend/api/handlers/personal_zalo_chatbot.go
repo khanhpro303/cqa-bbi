@@ -58,7 +58,9 @@ type personalZaloChatbotRequest struct {
 
 	Mentions []engine.InternalWorkMention `json:"mentions,omitempty"`
 
-	ZaloReply *engine.ZaloReply `json:"zalo_reply,omitempty"`
+	ZaloReply            *engine.ZaloReply           `json:"zalo_reply,omitempty"`
+	ZaloReplyChain       []personalZaloQuoteSource   `json:"zalo_reply_chain,omitempty" binding:"omitempty,max=8,dive"`
+	ResolvedQuoteSources []personalZaloResolvedQuote `json:"-"`
 
 	ImageAttachments     []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 	SourceAttachments    []models.WorkAttachmentSource `json:"source_attachments,omitempty" binding:"omitempty,max=8,dive"`
@@ -88,7 +90,8 @@ type personalZaloRecentMessage struct {
 	Text        string    `json:"text" binding:"max=2000"`
 	SentAt      time.Time `json:"sent_at"`
 
-	ZaloReply *engine.ZaloReply `json:"zalo_reply,omitempty"`
+	ZaloReply      *engine.ZaloReply         `json:"zalo_reply,omitempty"`
+	ZaloReplyChain []personalZaloQuoteSource `json:"zalo_reply_chain,omitempty" binding:"omitempty,max=8,dive"`
 
 	CatalogImageAttachments []personalZaloPhoto `json:"catalog_image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 
@@ -343,6 +346,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}})
 			return
 		}
+		resolvePersonalZaloQuoteSources(ctx, &req)
 		// AI calls of this turn (coordinator, group classifier, the flow
 		// itself) are billed to the channel and sender in the cost logs.
 		usageAgentType := "public"
@@ -440,6 +444,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if complaints && promoteComplaint {
 			requestedHandover = true
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
+		}
+		if handover && req.ImageContext == "" && len(req.ResolvedQuoteSources) > 0 {
+			req.ImageContext = personalZaloImageContext(ctx, cfg, req)
 		}
 		generation := personalZaloAIResult{reply: turn.Reply, handover: handover, complaint: complaints && turn.RunFlow && !existingWork.Matched}
 		handoverReason, staffAction := "", ""
