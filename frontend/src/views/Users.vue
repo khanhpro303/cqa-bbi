@@ -569,6 +569,7 @@ const currentTab = ref('users')
 // Whitelist state
 const whitelist = ref<any[]>([])
 const loadingWhitelist = ref(false)
+let whitelistRequest = 0
 const whitelistDialog = ref(false)
 const creatingWhitelist = ref(false)
 const whitelistForm = ref({ name: '', zalo_user_id: '', mode: 'qr', selectedOA: '', user_id: '' })
@@ -696,8 +697,7 @@ watch(tenantId, async next => {
   ])
 })
 
-// Live updates: when an employee pairs their Zalo account ("verify <code>"),
-// the backend signals over SSE and we refresh the list without a page reload.
+// Refresh the list on whitelist changes and catch up on events missed during a disconnect.
 useTenantEvents(() => tenantId.value, async (event) => {
   if (event !== 'zalo_whitelist_updated') return
   const wasPending = activeInvite.value?.status === 'pending' ? activeInvite.value.id : null
@@ -707,17 +707,21 @@ useTenantEvents(() => tenantId.value, async (event) => {
     activeInvite.value = null
     showSnack(t('users_whitelist_toast_linked_live'), 'success')
   }
-})
+}, () => { void fetchWhitelist(true) })
 
 async function fetchWhitelist(silent = false) {
+  const tenant = tenantId.value
+  const request = ++whitelistRequest
   if (!silent) loadingWhitelist.value = true
   try {
-    const { data } = await api.get(`/tenants/${tenantId.value}/zalo-whitelist`)
-    whitelist.value = data
-  } catch (err) {
-    showSnack(t('users_whitelist_toast_load_err'), 'error')
+    const { data } = await api.get(`/tenants/${tenant}/zalo-whitelist`)
+    if (request === whitelistRequest && tenant === tenantId.value) whitelist.value = data
+  } catch {
+    if (request === whitelistRequest && tenant === tenantId.value) {
+      showSnack(t('users_whitelist_toast_load_err'), 'error')
+    }
   } finally {
-    loadingWhitelist.value = false
+    if (request === whitelistRequest) loadingWhitelist.value = false
   }
 }
 

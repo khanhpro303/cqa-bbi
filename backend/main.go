@@ -88,6 +88,7 @@ func main() {
 	importCtx, stopImports := context.WithCancel(context.Background())
 	defer stopImports()
 	go handlers.RunProductAdvisoryImportWorker(importCtx, cfg)
+	go handlers.RunZaloWhitelistAvatarSync(importCtx, cfg.EncryptionKey)
 	go engine.RunPersonalZaloAttachmentArchive(importCtx)
 	go casework.RunAttachmentArchive(importCtx)
 	go engine.RunInternalWorkRefinement(importCtx)

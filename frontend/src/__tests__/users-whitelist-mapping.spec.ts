@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
+import { useTenantEvents } from '../composables/useTenantEvents'
 import Users from '../views/Users.vue'
 
 const mocks = vi.hoisted(() => ({
@@ -83,6 +84,48 @@ describe('Users view Zalo whitelist mapping', () => {
     })
     mocks.put.mockReset()
     mocks.post.mockReset()
+  })
+
+  it.each(['event', 'reconnect'])('updates the displayed Sales Admin 2 avatar on %s', async signal => {
+    const oldAvatar = 'https://s120.zadn.vn/sales-admin-2-old.jpg'
+    const newAvatar = 'https://s120.zadn.vn/sales-admin-2-new.jpg'
+    const staff = {
+      id: 'wl-sales-admin-2',
+      name: 'Sales Admin 2',
+      zalo_user_id: '20005',
+      avatar: oldAvatar,
+      status: 'active',
+      user_id: 'u-minh',
+      channel: { id: 'oa-1', name: 'Zalo OA BBI' },
+    }
+    mocks.get.mockResolvedValueOnce({ data: [staff] })
+    const VImgStub = defineComponent({
+      props: { src: String },
+      setup: props => () => h('img', { src: props.src }),
+    })
+    const wrapper = shallowMount(Users, {
+      global: {
+        mocks: { $t: (k: string) => k },
+        renderStubDefaultSlot: true,
+        stubs: { VImg: VImgStub },
+      },
+    })
+    await flushPromises()
+    const avatarSrc = () => wrapper.findAll('tr')
+      .find(row => row.text().includes('Sales Admin 2'))?.get('img').attributes('src')
+    expect(avatarSrc()).toBe(oldAvatar)
+
+    mocks.get.mockResolvedValueOnce({ data: [{ ...staff, avatar: newAvatar }] })
+    const [, onEvent, onConnected] = vi.mocked(useTenantEvents).mock.lastCall!
+    if (signal === 'event') onEvent('zalo_whitelist_updated')
+    else onConnected!()
+    await flushPromises()
+
+    expect(mocks.get).toHaveBeenCalledTimes(2)
+    expect(mocks.get).toHaveBeenLastCalledWith('/tenants/t1/zalo-whitelist')
+    expect(avatarSrc()).toBe(newAvatar)
+    expect(mocks.put).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('maps and unmaps a system user from the Zalo whitelist tab', async () => {
