@@ -84,6 +84,17 @@ type caseConversationRef struct {
 	externalID string
 }
 
+func customerCaseConversationRef(row models.CustomerCase, channelType string) caseConversationRef {
+	threadType, externalID := "user", firstNonEmpty(row.ZaloUserID, row.SubjectID)
+	if groupID := row.ZaloGroupID; groupID != "" || row.SubjectType == "group" {
+		threadType, externalID = "group", firstNonEmpty(groupID, row.SubjectID)
+	}
+	if externalID != "" && channelType == "personal_zalo_import" {
+		externalID = composeImportConversationID(threadType, externalID)
+	}
+	return caseConversationRef{row.ChannelID, externalID}
+}
+
 func buildCustomerCaseViews(conn *gorm.DB, tenantID string, rows []models.CustomerCase, channels []complaintChannel) ([]customerCaseView, error) {
 	channelsByID := make(map[string]complaintChannel, len(channels))
 	settingsByID := make(map[string]customercases.Settings, len(channels))
@@ -102,22 +113,13 @@ func buildCustomerCaseViews(conn *gorm.DB, tenantID string, rows []models.Custom
 		channel := channelsByID[row.ChannelID]
 		views = append(views, customerCaseView{CustomerCase: row, ChannelName: channel.Name,
 			StreamName: customercases.StreamLabel(settingsByID[row.ChannelID], row.Stream)})
-		threadType, externalID := "user", row.ZaloUserID
-		if externalID == "" {
-			externalID = row.SubjectID
+		if row.ZaloGroupID != "" && row.ChannelID != "" {
+			groupPairs = append(groupPairs, []string{row.ChannelID, row.ZaloGroupID})
 		}
-		if row.ZaloGroupID != "" {
-			threadType, externalID = "group", row.ZaloGroupID
-			if row.ChannelID != "" {
-				groupPairs = append(groupPairs, []string{row.ChannelID, row.ZaloGroupID})
-			}
-		}
-		if externalID != "" && channel.ChannelType == "personal_zalo_import" {
-			externalID = composeImportConversationID(threadType, externalID)
-		}
-		conversationRefs = append(conversationRefs, caseConversationRef{row.ChannelID, externalID})
-		if row.ChannelID != "" && externalID != "" {
-			conversationPairs = append(conversationPairs, []string{row.ChannelID, externalID})
+		ref := customerCaseConversationRef(row, channel.ChannelType)
+		conversationRefs = append(conversationRefs, ref)
+		if ref.channelID != "" && ref.externalID != "" {
+			conversationPairs = append(conversationPairs, []string{ref.channelID, ref.externalID})
 		}
 	}
 	conversations := make(map[caseConversationRef]models.Conversation)

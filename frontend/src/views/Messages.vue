@@ -6,7 +6,12 @@
 
     <v-row>
       <!-- Conversation List -->
-      <v-col v-if="mdAndUp || !selectedConvId" cols="12" :md="selectedConvId ? 5 : 12" :lg="selectedConvId ? 4 : 12" class="conversation-list-column">
+      <v-col
+        v-if="mdAndUp || !selectedConvId"
+        cols="12" :md="selectedConvId ? 5 : 12" :lg="selectedConvId ? 4 : 12"
+        class="conversation-list-column"
+        :class="{ 'conversation-list-column--work-source': mdAndUp && workSourceRequested }"
+      >
         <!-- Filters -->
         <v-card class="mb-4" variant="outlined">
           <v-card-text class="pa-3">
@@ -137,14 +142,14 @@
         </v-dialog>
 
         <!-- Conversations -->
-        <v-card variant="outlined">
+        <v-card variant="outlined" class="conversation-list-card">
           <v-list v-if="filteredConversations.length > 0" lines="two" density="compact" class="pa-0">
             <template v-for="(conv, index) in filteredConversations" :key="conv.id">
               <v-list-item
                 :active="selectedConvId === conv.id"
                 color="primary"
                 class="px-3 py-1"
-                @click="selectConversation(conv.id)"
+                @click="openListedConversation(conv.id)"
               >
                 <template #prepend>
                   <ChannelAvatar
@@ -265,6 +270,35 @@
 
           <!-- Messages tab -->
           <div
+            v-if="workSourceRequested && !loadingMessages && detailTab === 'messages'"
+            class="messages-work-navigation"
+          >
+            <v-icon icon="mdi-message-text-clock-outline" size="20" aria-hidden="true" />
+            <div class="messages-work-navigation-label" role="status">
+              <template v-if="workMessageIds.length">
+                <span>{{ t('msg_work_sources') }}</span>
+                <span v-if="workMessageIds.length > 1" class="messages-work-position">
+                  {{ t('msg_work_source_position', { current: workMessageIndex + 1, total: workMessageIds.length }) }}
+                </span>
+              </template>
+              <span v-else>{{ t('msg_work_sources_unavailable') }}</span>
+            </div>
+            <template v-if="workMessageIds.length > 1">
+              <v-btn
+                icon="mdi-chevron-up" variant="text" size="small"
+                :aria-label="t('msg_work_source_older')" :title="t('msg_work_source_older')"
+                :disabled="workMessageIndex >= workMessageIds.length - 1"
+                @click="moveWorkMessage(1, $event)"
+              />
+              <v-btn
+                icon="mdi-chevron-down" variant="text" size="small"
+                :aria-label="t('msg_work_source_newer')" :title="t('msg_work_source_newer')"
+                :disabled="workMessageIndex === 0"
+                @click="moveWorkMessage(-1, $event)"
+              />
+            </template>
+          </div>
+          <div
             v-show="detailTab === 'messages'"
             ref="messagesContainer"
             class="messages-tab-content messages-thread"
@@ -286,11 +320,15 @@
                 <div v-if="dayLabel" class="messages-thread-date"><span>{{ dayLabel }}</span></div>
                 <div
                   class="message-row"
+                  :data-message-id="msg.id"
+                  :aria-current="msg.id === activeWorkMessageId ? 'true' : undefined"
+                  :tabindex="msg.id === activeWorkMessageId ? 0 : undefined"
                   :class="{
                     'message-row--outgoing': outgoing,
                     'message-row--system': system,
                     'message-row--start': groupStart,
                     'message-row--end': groupEnd,
+                    'message-row--work-focused': msg.id === activeWorkMessageId,
                   }"
                 >
                   <div v-if="!system && (!outgoing || msg.sender_avatar_url)" class="message-avatar" aria-hidden="true">
@@ -408,7 +446,13 @@
                       </div>
                       <div v-if="!msg.content && msg.content_type === 'attachment' && !hasAttachments(msg)" class="text-caption font-italic">[File đính kèm]</div>
                     </div>
-                    <time v-if="clock" class="message-time" :datetime="msg.sent_at" :title="formatMessageTime(msg.sent_at)">{{ clock }}</time>
+                    <div v-if="clock || workMessageSet.has(msg.id)" class="message-meta">
+                      <v-icon
+                        v-if="workMessageSet.has(msg.id)" icon="mdi-link-variant" size="14"
+                        class="message-work-icon" :aria-label="t('msg_work_source')" :title="t('msg_work_source')" role="img"
+                      />
+                      <time v-if="clock" class="message-time" :datetime="msg.sent_at" :title="formatMessageTime(msg.sent_at)">{{ clock }}</time>
+                    </div>
                   </div>
                 </div>
               </template>
@@ -608,7 +652,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useDisplay } from 'vuetify'
@@ -945,6 +989,52 @@ const snackText = ref('')
 const searchQuery = ref('')
 const messagesContainer = ref<HTMLElement | null>(null)
 const messagesList = ref<HTMLElement | null>(null)
+const workSourceRequested = ref(false)
+const workMessageIds = ref<string[]>([])
+const workMessageIndex = ref(0)
+const workMessageSet = computed(() => new Set(workMessageIds.value))
+const activeWorkMessageId = computed(() => workMessageIds.value[workMessageIndex.value])
+let workMessageJumpPending = false
+let messagesRequest: AbortController | undefined
+
+async function scrollToWorkMessage(smooth = false) {
+  const id = activeWorkMessageId.value
+  if (!id) return
+  await nextTick()
+  if (id !== activeWorkMessageId.value) return
+  if (detailTab.value !== 'messages') {
+    workMessageJumpPending = true
+    return
+  }
+  const container = messagesContainer.value
+  const row = messagesList.value?.querySelector<HTMLElement>('.message-row--work-focused')
+  if (!container || !row) return
+  workMessageJumpPending = false
+  const rowBounds = row.getBoundingClientRect()
+  const centerOffset = Math.max(0, (container.clientHeight - rowBounds.height) / 2)
+  container.scrollTo({
+    top: container.scrollTop + rowBounds.top - container.getBoundingClientRect().top - centerOffset,
+    behavior: smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant',
+  })
+}
+
+async function moveWorkMessage(step: number, event: MouseEvent) {
+  const index = workMessageIndex.value + step
+  if (index < 0 || index >= workMessageIds.value.length) return
+  workMessageIndex.value = index
+  if (event.detail === 0 && (index === 0 || index === workMessageIds.value.length - 1)) {
+    // Keep keyboard users in the controls when the button they just pressed becomes disabled.
+    const button = event.currentTarget as HTMLElement | null
+    const other = step > 0 ? button?.nextElementSibling : button?.previousElementSibling
+    await nextTick()
+    if (other instanceof HTMLElement) other.focus({ preventScroll: true })
+  }
+  void scrollToWorkMessage(true)
+}
+
+watch(detailTab, tab => {
+  if (tab === 'messages' && workMessageJumpPending) void scrollToWorkMessage()
+})
 
 watch([messagesContainer, messagesList], ([container, list], _, onCleanup) => {
   if (!container || !list) return
@@ -964,7 +1054,7 @@ watch([messagesContainer, messagesList], ([container, list], _, onCleanup) => {
     if (!container?.clientHeight) return
     lastViewportHeight = container.clientHeight
     lastContentHeight = container.scrollHeight
-    if (!pinnedToLatest) return
+    if (!pinnedToLatest || activeWorkMessageId.value) return
     scrollToBottom()
     lastPinnedTop = container.scrollTop
   }
@@ -1031,13 +1121,20 @@ async function loadConversations() {
   }
 }
 
-async function selectConversation(convId: string, tab?: string) {
+async function selectConversation(convId: string, tab?: string, workId?: string) {
+  messagesRequest?.abort()
+  const request = new AbortController()
+  messagesRequest = request
+  workSourceRequested.value = Boolean(workId)
+  workMessageIds.value = []
+  workMessageIndex.value = 0
+  workMessageJumpPending = false
   selectedConvId.value = convId
   failedSenderAvatars.value.clear()
   failedImageSources.value.clear()
   showQcHistory.value = false
   expandedQc.value = {}
-  detailTab.value = tab === 'evaluation' ? 'qc' : tab === 'classification' ? 'classification' : 'messages'
+  detailTab.value = workId ? 'messages' : tab === 'evaluation' ? 'qc' : tab === 'classification' ? 'classification' : 'messages'
   const conv = conversationStore.conversations.find(c => c.id === convId)
   if (conv) {
     selectedConvChannelId.value = conv.channel_id || ''
@@ -1050,8 +1147,12 @@ async function selectConversation(convId: string, tab?: string) {
   }
 
   loadingMessages.value = true
+  loadingEvaluation.value = true
+  evaluation.value = null
   try {
-    await conversationStore.fetchMessages(tenantId.value, convId)
+    const sourceIds = await conversationStore.fetchMessages(tenantId.value, convId, workId, request.signal)
+    if (request.signal.aborted) return
+    workMessageIds.value = [...sourceIds].reverse()
     if (!selectedConvChannelId.value && conversationStore.currentConversation?.channel_id) {
       const ch = channelById.value[conversationStore.currentConversation.channel_id]
       selectedConvChannelId.value = conversationStore.currentConversation.channel_id
@@ -1060,36 +1161,52 @@ async function selectConversation(convId: string, tab?: string) {
         selectedConvChannelName.value = ch.name
       }
     }
+  } catch {
+    if (!request.signal.aborted) {
+      conversationStore.messages = []
+      conversationStore.currentConversation = null
+    }
   } finally {
-    loadingMessages.value = false
+    if (!request.signal.aborted) loadingMessages.value = false
   }
+  if (request.signal.aborted) return
+  void scrollToWorkMessage()
 
   // Load evaluation in background
-  loadingEvaluation.value = true
-  evaluation.value = null
   try {
-    const { data } = await api.get(`/tenants/${tenantId.value}/conversations/${convId}/evaluations`)
-    evaluation.value = data
+    const { data } = await api.get(`/tenants/${tenantId.value}/conversations/${convId}/evaluations`, { signal: request.signal })
+    if (!request.signal.aborted) evaluation.value = data
   } catch {
-    evaluation.value = null
+    // The conversation remains available when evaluation is unavailable.
   } finally {
-    loadingEvaluation.value = false
+    if (!request.signal.aborted) loadingEvaluation.value = false
   }
 }
 
+function clearConversationLink() {
+  if (!route.query.conv && !route.query.tab && !route.query.work) return
+  const query = { ...route.query }
+  delete query.conv
+  delete query.tab
+  delete query.work
+  void router.replace({ query })
+}
+
+function openListedConversation(convId: string) {
+  if (route.query.work) clearConversationLink()
+  void selectConversation(convId)
+}
+
 function closeConversation() {
+  messagesRequest?.abort()
+  workSourceRequested.value = false
+  workMessageIds.value = []
   selectedConvId.value = null
   detailTab.value = 'messages'
   evaluation.value = null
   showQcHistory.value = false
   expandedQc.value = {}
-  // Clear deep-link query params so the detail doesn't reopen on refresh
-  if (route.query.conv || route.query.tab) {
-    const query = { ...route.query }
-    delete query.conv
-    delete query.tab
-    router.replace({ query })
-  }
+  clearConversationLink()
 }
 
 function scrollToBottom() {
@@ -1199,6 +1316,7 @@ watch(() => conversationStore.messages, () => {
 }, { immediate: true })
 
 onUnmounted(() => {
+  messagesRequest?.abort()
   // Cleanup blob URLs to prevent memory leaks
   for (const blobUrl of Object.values(authImageCache.value)) {
     if (blobUrl && blobUrl.startsWith('blob:')) URL.revokeObjectURL(blobUrl)
@@ -1235,6 +1353,16 @@ watch(filterEvaluation, () => {
   loadConversations()
 })
 
+let deepLinksReady = false
+watch([() => route.query.conv, () => route.query.tab, () => route.query.work], ([convId, tab, workId]) => {
+  if (!deepLinksReady) return
+  if (typeof convId === 'string') {
+    void selectConversation(convId, typeof tab === 'string' ? tab : undefined, typeof workId === 'string' ? workId : undefined)
+  } else if (workSourceRequested.value) {
+    closeConversation()
+  }
+})
+
 onMounted(async () => {
   // Reset pagination state
   currentPage.value = 1
@@ -1250,24 +1378,36 @@ onMounted(async () => {
   await loadEvaluationMap()
 
   // Auto-select conversation from query param (deep link)
-  if (route.query.conv) {
-    const convId = route.query.conv as string
+  const { conv: convId, tab, work: workId } = route.query
+  deepLinksReady = true
+  if (typeof convId === 'string') {
+    const sameLink = () => route.query.conv === convId && route.query.tab === tab && route.query.work === workId
     try {
       // Find this conversation inside the same filtered list currently shown.
       const { data } = await api.get(`/tenants/${tenantId.value}/conversations/${convId}/page`, {
         params: { per_page: perPage, ...conversationFilterParams() },
       })
-      if (data?.page && data.page !== currentPage.value) {
+      if (sameLink() && data?.page && data.page !== currentPage.value) {
         currentPage.value = data.page
         await loadConversations()
       }
     } catch { /* fallback: stay on page 1 */ }
-    selectConversation(convId, route.query.tab as string)
+    if (sameLink()) {
+      void selectConversation(convId, typeof tab === 'string' ? tab : undefined, typeof workId === 'string' ? workId : undefined)
+    }
   }
 })
 </script>
 
 <style scoped>
+.conversation-list-column--work-source {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 400px;
+}
+.conversation-list-column--work-source .conversation-list-card {
+  flex: 1 1 auto;
+}
 .messages-detail-column {
   min-inline-size: 0;
 }
@@ -1410,6 +1550,29 @@ onMounted(async () => {
   color: var(--thread-text);
   scrollbar-gutter: stable;
 }
+.messages-work-navigation {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 8px;
+  padding: 4px clamp(12px, 2.5vw, 28px);
+  border-block-end: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: var(--thread-tint);
+  color: var(--thread-text);
+  font-size: 0.8125rem;
+}
+.messages-work-navigation-label {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  padding-block: 4px;
+}
+.messages-work-position {
+  color: var(--thread-muted);
+  font-variant-numeric: tabular-nums;
+}
 .messages-tab-content:focus-visible,
 .message-image-button:focus-visible {
   outline: 2px solid var(--thread-accent);
@@ -1513,6 +1676,19 @@ onMounted(async () => {
 .message-bubble-box {
   min-inline-size: 0;
   max-inline-size: 100%;
+}
+.message-row--work-focused .message-bubble-box,
+.message-row--work-focused:focus-visible {
+  outline: 2px solid var(--thread-accent);
+  outline-offset: 2px;
+}
+.message-meta {
+  display: flex;
+  align-items: center;
+}
+.message-work-icon {
+  margin-inline-start: 6px;
+  color: var(--thread-accent);
 }
 .message-bubble {
   padding: 8px 12px;

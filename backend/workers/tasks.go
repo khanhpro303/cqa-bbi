@@ -20,6 +20,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
@@ -146,12 +147,12 @@ type zaloOAReplyReference struct {
 // of the same task: from the msg_id, or without one from the sender, chat,
 // timestamp and content.
 func complaintTurnID(channelID string, p ZaloWebhookPayload) string {
-	key := channelID + ":" + strings.TrimSpace(p.Message.MsgID)
-	if strings.TrimSpace(p.Message.MsgID) == "" {
-		key = channelID + "|" + p.Sender.ID + "|" + p.Recipient.ID + "|" + p.Timestamp + "|" + p.EventName + "|" + p.Message.Text
-		for _, a := range p.Message.Attachments {
-			key += "|" + a.Payload.URL
-		}
+	if id := strings.TrimSpace(p.Message.MsgID); id != "" {
+		return casework.ZaloOAMessageTurnID(channelID, id)
+	}
+	key := channelID + "|" + p.Sender.ID + "|" + p.Recipient.ID + "|" + p.Timestamp + "|" + p.EventName + "|" + p.Message.Text
+	for _, a := range p.Message.Attachments {
+		key += "|" + a.Payload.URL
 	}
 	sum := sha256.Sum256([]byte(key))
 	return "m" + hex.EncodeToString(sum[:])[:35]

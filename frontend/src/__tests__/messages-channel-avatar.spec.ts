@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   replace: vi.fn(),
 }))
+const routeQuery = ref<Record<string, string>>({})
 
 vi.mock('../api', () => ({
   default: {
@@ -19,7 +20,7 @@ vi.mock('../api', () => ({
   },
 }))
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: {} }),
+  useRoute: () => ({ params: { tenantId: 'tenant-1' }, get query() { return routeQuery.value } }),
   useRouter: () => ({ replace: mocks.replace }),
 }))
 vi.mock('vue-i18n', () => ({
@@ -84,8 +85,11 @@ const VCardTitleStub = defineComponent({
 })
 
 const HiddenStub = defineComponent({ setup: () => () => null })
+const ButtonStub = defineComponent({
+  setup: (_, { attrs, slots }) => () => h('button', attrs, slots.default?.()),
+})
 
-function mountMessages(channels: Channel[], conversations: Conversation[], messages: Message[] = []) {
+function mountMessages(channels: Channel[], conversations: Conversation[], messages: Message[] = [], workMessageIds?: string[]) {
   const pinia = createPinia()
   setActivePinia(pinia)
 
@@ -104,6 +108,7 @@ function mountMessages(channels: Channel[], conversations: Conversation[], messa
         data: {
           conversation: { id: conversations[0]?.id || 'conv-1', customer_name: 'Khách hàng', message_count: 1 },
           messages,
+          work_message_ids: workMessageIds,
         },
       })
     }
@@ -134,7 +139,7 @@ function mountMessages(channels: Channel[], conversations: Conversation[], messa
         VChip: Container,
         VSelect: HiddenStub,
         VTextField: HiddenStub,
-        VBtn: HiddenStub,
+        VBtn: ButtonStub,
         VDivider: HiddenStub,
         VExpandTransition: Container,
         VSpacer: HiddenStub,
@@ -152,6 +157,57 @@ function mountMessages(channels: Channel[], conversations: Conversation[], messa
 describe('Messages channel placeholders and avatars', () => {
   beforeEach(() => {
     Object.values(mocks).forEach((mock) => mock.mockReset())
+    routeQuery.value = {}
+  })
+
+  it('focuses the newest work message and steps through related messages only', async () => {
+    routeQuery.value = { conv: 'conv-1', tab: 'messages', work: 'work-1' }
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollTo')
+    const messages: Message[] = ['first', 'unrelated', 'updated', 'latest'].map((id, index) => ({
+      id, sender_type: 'customer', sender_name: 'Khách', content: id,
+      content_type: 'text', attachments: '[]', sent_at: `2026-12-05T01:0${index}:00Z`,
+    }))
+    const wrapper = mountMessages([], [], messages, ['first', 'updated', 'latest'])
+    try {
+      await flushPromises()
+      expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/conversations/conv-1/messages', {
+        params: { work_id: 'work-1' }, signal: expect.any(AbortSignal),
+      })
+      const focused = () => wrapper.get('[aria-current="true"][data-message-id]').attributes('data-message-id')
+      const older = wrapper.get('button[aria-label="msg_work_source_older"]')
+      const newer = wrapper.get('button[aria-label="msg_work_source_newer"]')
+      expect(focused()).toBe('latest')
+      expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'instant' }))
+      expect(newer.attributes()).toHaveProperty('disabled')
+
+      await older.trigger('click')
+      expect(focused()).toBe('updated')
+      await older.trigger('click')
+      expect(focused()).toBe('first')
+      expect(older.attributes()).toHaveProperty('disabled')
+      await newer.trigger('click')
+      expect(focused()).toBe('updated')
+
+      await wrapper.get('button[aria-label="msg_close_conversation"]').trigger('click')
+      expect(mocks.replace).toHaveBeenCalledWith({ query: {} })
+      expect(wrapper.find('.messages-work-navigation').exists()).toBe(false)
+    } finally {
+      scroll.mockRestore()
+      wrapper.unmount()
+    }
+  })
+
+  it('keeps the transcript usable when the source message was not archived', async () => {
+    routeQuery.value = { conv: 'conv-1', work: 'old-work' }
+    const wrapper = mountMessages([], [], [{
+      id: 'unrelated', sender_type: 'customer', sender_name: 'Khách', content: 'Một tin khác',
+      content_type: 'text', attachments: '[]', sent_at: '2026-12-05T01:00:00Z',
+    }], [])
+    await flushPromises()
+    expect(wrapper.get('.messages-work-navigation').text()).toContain('msg_work_sources_unavailable')
+    expect(wrapper.get('[data-message-id="unrelated"]').text()).toContain('Một tin khác')
+    expect(wrapper.find('.message-row--work-focused').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('renders channel avatars in conversation rows and detail headers', async () => {
