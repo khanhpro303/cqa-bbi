@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import Users from '../views/Users.vue'
 
@@ -148,5 +149,73 @@ describe('Users view Zalo whitelist mapping', () => {
       channel_id: 'oa-1',
       user_id: 'u-chau',
     })
+  })
+
+  it('uses borderless plain inline pickers in tables and matches diacritic-insensitive search', async () => {
+    const VAutocompleteStub = defineComponent({
+      name: 'VAutocomplete',
+      props: {
+        modelValue: null,
+        items: null,
+        variant: String,
+        density: String,
+        placeholder: String,
+        clearOnSelect: Boolean,
+        singleLine: Boolean,
+        menuProps: Object,
+        customFilter: Function,
+      },
+      setup(props, { attrs }) {
+        return () => h('div', {
+          ...attrs,
+          'data-variant': props.variant,
+          'data-density': props.density,
+          'data-placeholder': props.placeholder,
+          'data-clear-on-select': String(props.clearOnSelect),
+          'data-single-line': String(props.singleLine),
+        })
+      },
+    })
+    const wrapper = shallowMount(Users, {
+      global: {
+        mocks: { $t: (k: string) => k },
+        renderStubDefaultSlot: true,
+        stubs: { VAutocomplete: VAutocompleteStub },
+      },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+
+    const userTabPicker = wrapper.get('[data-testid="user-whitelist-select-u-chau"]')
+    expect(userTabPicker.attributes('data-variant')).toBe('plain')
+    expect(userTabPicker.attributes('data-placeholder')).toBe('users_whitelist_pick_staff')
+    expect(userTabPicker.attributes('data-clear-on-select')).toBe('true')
+    expect(userTabPicker.attributes('data-single-line')).toBe('true')
+
+    const whitelistTabPicker = wrapper.get('[data-testid="whitelist-user-select-wl-1"]')
+    expect(whitelistTabPicker.attributes('data-variant')).toBe('plain')
+    expect(whitelistTabPicker.attributes('data-placeholder')).toBe('users_whitelist_select_system_user')
+    expect(whitelistTabPicker.attributes('data-single-line')).toBe('true')
+
+    const modalPicker = wrapper.get('[data-testid="whitelist-create-user-select"]')
+    expect(modalPicker.attributes('data-density')).toBeUndefined()
+
+    const autocompletes = wrapper.findAllComponents(VAutocompleteStub)
+    const userAutocomplete = autocompletes.find(c => c.attributes('data-testid') === 'user-whitelist-select-u-chau')!
+    const wlAutocomplete = autocompletes.find(c => c.attributes('data-testid') === 'whitelist-user-select-wl-1')!
+    expect(userAutocomplete.props('menuProps')).toMatchObject({ minWidth: 300 })
+    expect(wlAutocomplete.props('menuProps')).toMatchObject({ minWidth: 300 })
+
+    const opts = vm.whitelistOptionsForUser('u-chau')
+    const wlFilter = userAutocomplete.props('customFilter') as any
+    expect(wlFilter('', 'chau', { raw: opts[0] })).toBe(true)
+    expect(wlFilter('', 'zalo oa bbi', { raw: opts[0] })).toBe(true)
+    expect(wlFilter('', 'khong-khop', { raw: opts[0] })).toBe(false)
+
+    const userOpts = wlAutocomplete.props('items') as any[]
+    const userFilter = wlAutocomplete.props('customFilter') as any
+    expect(userFilter('', 'nguyen chau', { raw: userOpts[0] })).toBe(true)
+    expect(userFilter('', 'chau@bbi.vn', { raw: userOpts[0] })).toBe(true)
+    expect(userFilter('', 'unknown', { raw: userOpts[0] })).toBe(false)
   })
 })
