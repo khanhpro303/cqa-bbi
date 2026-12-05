@@ -115,7 +115,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		erpAgentToken = agentToken
 	}
 	if !draft && identity.AgentType == agents.TierPublic && req.ThreadType == personalZaloThreadUser &&
-		identity.Customer.ID != "" && identity.Customer.KiotVietCustomerID > 0 &&
+		identity.Customer.ID != "" && identity.Customer.KiotVietBranchID > 0 &&
 		req.SenderID == req.ThreadID && flow.APIURLSource == engine.LangflowSourceTenant &&
 		flow.APIKeySource == engine.LangflowSourceTenant && plan.Allows(agents.ToolReconcileKiotVietInvoices) {
 		permissions.VerifiedZaloCustomerID = identity.Customer.ID

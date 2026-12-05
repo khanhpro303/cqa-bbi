@@ -409,6 +409,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.POST("/crm/promotions/sync", middleware.RequireRole("owner", "admin"), middleware.RateLimit(6), handlers.RefreshCRMPromotions)
 			tenant.GET("/crm/customers", middleware.RequirePermission("crm", "r"), handlers.ListZaloCustomers)
 			tenant.GET("/crm/customers/managed-unverified", middleware.RequirePermission("crm", "r"), handlers.ListCRMManagedUnverifiedCustomers)
+			tenant.GET("/crm/kiotviet/branches", middleware.RequireRole("owner", "admin"), middleware.RequirePermission("crm", "w"), middleware.RateLimit(30), kiotViet.ListBranches)
 			tenant.PUT("/crm/customers/:id/kiotviet", middleware.RequireRole("owner", "admin"), middleware.RequirePermission("crm", "w"), middleware.RateLimit(30), kiotViet.UpdateCustomer)
 			tenant.POST("/crm/customers/invite", middleware.RequirePermission("crm", "w"), handlers.InviteZaloCustomer)
 			tenant.POST("/crm/customers/:id/approve", middleware.RequirePermission("crm", "w"), handlers.ApproveZaloCustomer)

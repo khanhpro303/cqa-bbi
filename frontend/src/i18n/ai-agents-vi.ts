@@ -129,7 +129,7 @@ export default {
   ag_tool_help_inventory_by_line: 'Bot kiểm tra cả một dòng sản phẩm còn hàng không, gộp hết các màu và size. Nhân viên hỏi thì thấy tổng số lượng, khách hỏi thì bot chỉ nói còn hay hết.',
   ag_tool_help_find_customer: 'Bot tìm thông tin khách hàng theo tên hoặc mã khách. Bot chỉ thấy những khách mà người đang chat được phép xem.',
   ag_tool_help_lookup_order: 'Bot tra đơn hàng: đơn hôm nay, đơn mấy ngày gần đây hoặc một đơn theo mã, kèm trạng thái và ngày hẹn giao nếu có.',
-  ag_tool_help_reconcile_kiotviet_invoices: 'Bot đối soát hoá đơn KiotViet theo mã khách đã xác minh. Chỉ khách có nhãn “Cần quản lý” và mã KiotViet được liên kết mới dùng được.',
+  ag_tool_help_reconcile_kiotviet_invoices: 'Bot đối soát hoá đơn KiotViet trong đúng chi nhánh được gán cho khách đã xác minh. Chỉ khách có nhãn “Cần quản lý” và đã được gán chi nhánh mới dùng được.',
   ag_tool_help_lookup_debt: 'Bot tra công nợ, tức số tiền khách còn nợ, theo từng kỳ. Bot chỉ thấy công nợ mà người đang chat được phép xem.',
   ag_tool_help_lookup_b2b_promotions: 'Bot tra ưu đãi đang áp dụng cho mã đại lý đã xác minh, gồm điều kiện mua, số lượng còn thiếu và quà tặng. Khi thể lệ cần đối chiếu, bot đề nghị nhân viên xác nhận.',
   ag_tool_help_order_cart_update: 'Bot ghi món khách muốn đặt vào giỏ hàng: thêm món, đổi số lượng, bỏ món, hỏi lại khi chưa rõ mẫu. Giá lấy từ phần mềm bán hàng, bot không tự đặt giá.',

@@ -46,9 +46,10 @@ func TestParseKiotVietReconcileArgs(t *testing.T) {
 		t.Fatalf("valid args = %#v, %v", valid, err)
 	}
 	for name, args := range map[string]map[string]json.RawMessage{
-		"unknown":    {"customer_id": json.RawMessage("1")},
-		"wrong type": {"from_date": json.RawMessage("42")},
-		"null":       {"to_date": json.RawMessage("null")},
+		"customer supplied by caller": {"customer_id": json.RawMessage("1")},
+		"branch supplied by caller":   {"branch_id": json.RawMessage("701")},
+		"wrong type":                  {"from_date": json.RawMessage("42")},
+		"null":                        {"to_date": json.RawMessage("null")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := parseKiotVietReconcileArgs(args); err == nil {

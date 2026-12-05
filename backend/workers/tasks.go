@@ -614,7 +614,11 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 						customerRec.VerifyToken = pkg.NewVerifyToken()
 						customerRec.UpdatedAt = time.Now()
 
-						if err := db.DB.Save(&customerRec).Error; err == nil {
+						updated := db.DB.WithContext(ctx).Model(&customerRec).
+							Where("tenant_id = ? AND verify_token = ? AND status = ?", matchedChannel.TenantID, token, statusWas).
+							Where("zalo_user_id IS NULL OR zalo_user_id IN ?", []string{"", payload.Sender.ID}).
+							Select("zalo_user_id", "name", "avatar", "status", "verify_token", "updated_at").Updates(&customerRec)
+						if updated.Error == nil && updated.RowsAffected == 1 {
 							if customerRec.Status == "approved" {
 								successMsg := "Xác thực thành công! Tài khoản Zalo của bạn đã được liên kết với hệ thống CRM."
 								_ = adapter.SendMessage(ctx, payload.Sender.ID, successMsg)
@@ -1802,7 +1806,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		nativeRuntime, nativeTurn := agentPlan.NativeRuntime()
 		kiotVietRuntime := nativeTurn || (lfCfg.APIURLSource == engine.LangflowSourceTenant && lfCfg.APIKeySource == engine.LangflowSourceTenant)
 		if payload.SignatureVerified && agentType == agents.TierPublic && matchedChannel.ChannelType == "zalo_oa" &&
-			matchedGroup.ZaloGroupID == "" && isCustomer && customerRec.KiotVietCustomerID > 0 &&
+			matchedGroup.ZaloGroupID == "" && isCustomer && customerRec.KiotVietBranchID > 0 &&
 			kiotVietRuntime && agentPlan.Allows(agents.ToolReconcileKiotVietInvoices) {
 			permCtx.VerifiedZaloCustomerID = customerRec.ID
 		}

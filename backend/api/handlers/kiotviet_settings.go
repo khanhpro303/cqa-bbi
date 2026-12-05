@@ -24,11 +24,12 @@ var (
 	kiotVietClient           = kiotviet.NewClient()
 	kiotVietRetailerPattern  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$`)
 	errKiotVietConfigChanged = errors.New("KiotViet connection changed")
+	errKiotVietBranchInUse   = errors.New("KiotViet branch is already assigned")
 )
 
 type kiotVietAdminClient interface {
 	Verify(context.Context, kiotviet.Credentials) (int64, error)
-	LookupCustomer(context.Context, kiotviet.Credentials, string) (int64, error)
+	ListBranches(context.Context, kiotviet.Credentials) ([]kiotviet.Branch, error)
 }
 
 type kiotVietAdmin struct {
@@ -176,6 +177,49 @@ func (a kiotVietAdmin) Disconnect(c *gin.Context) {
 	c.JSON(http.StatusOK, kiotVietConnectionStatus{})
 }
 
+func (a kiotVietAdmin) ListBranches(c *gin.Context) {
+	ctx := c.Request.Context()
+	database := db.DB.WithContext(ctx)
+	tenantID := middleware.GetTenantID(c)
+	var customer models.ZaloCustomer
+	if id := c.Query("customer_id"); id != "" {
+		if err := database.Select("kiotviet_branch_id", "kiotviet_branch_retailer_id").Take(&customer,
+			"tenant_id = ? AND id = ? AND status = ?", tenantID, id, "approved").Error; err != nil {
+			respondKiotVietCustomerWriteError(c, err)
+			return
+		}
+	}
+	var connection models.KiotVietConnection
+	if err := database.Take(&connection, "tenant_id = ?", tenantID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			respondKiotVietError(c, http.StatusConflict, "kiotviet_not_connected")
+		} else {
+			respondKiotVietError(c, http.StatusInternalServerError, "kiotviet_unavailable")
+		}
+		return
+	}
+	creds, err := kiotVietCredentials(connection, a.key)
+	if err != nil {
+		respondKiotVietError(c, http.StatusInternalServerError, "kiotviet_unavailable")
+		return
+	}
+	branches, err := a.client.ListBranches(ctx, creds)
+	if err != nil {
+		respondKiotVietAPIError(c, err)
+		return
+	}
+	var assignedBranchID int64
+	if customer.KiotVietBranchRetailerID == connection.RetailerID {
+		for _, branch := range branches {
+			if branch.ID == customer.KiotVietBranchID {
+				assignedBranchID = branch.ID
+				break
+			}
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"branches": branches, "revision": connection.Revision, "assigned_branch_id": assignedBranchID})
+}
+
 func (a kiotVietAdmin) UpdateCustomer(c *gin.Context) {
 	ctx := c.Request.Context()
 	database := db.DB.WithContext(ctx)
@@ -183,15 +227,20 @@ func (a kiotVietAdmin) UpdateCustomer(c *gin.Context) {
 	customerID := c.Param("id")
 	var req struct {
 		NeedsManagement *bool  `json:"needs_management"`
-		CustomerCode    string `json:"kiotviet_customer_code"`
+		BranchID        *int64 `json:"kiotviet_branch_id"`
+		BranchRevision  string `json:"kiotviet_branch_revision"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
 	if err := c.ShouldBindJSON(&req); err != nil || req.NeedsManagement == nil {
 		respondKiotVietError(c, http.StatusBadRequest, "invalid_request")
 		return
 	}
-	code := strings.TrimSpace(req.CustomerCode)
-	if len(code) > 100 {
+	req.BranchRevision = strings.TrimSpace(req.BranchRevision)
+	var branchID int64
+	if req.BranchID != nil {
+		branchID = *req.BranchID
+	}
+	if branchID < 0 {
 		respondKiotVietError(c, http.StatusBadRequest, "invalid_request")
 		return
 	}
@@ -207,11 +256,15 @@ func (a kiotVietAdmin) UpdateCustomer(c *gin.Context) {
 		return
 	}
 	if !*req.NeedsManagement && !inherited[customerID] {
-		code = ""
+		branchID = 0
 	}
 	var connection models.KiotVietConnection
-	var kiotCustomerID int64
-	if code != "" {
+	var branch kiotviet.Branch
+	if branchID > 0 {
+		if req.BranchRevision == "" {
+			respondKiotVietError(c, http.StatusConflict, "kiotviet_configuration_changed")
+			return
+		}
 		err := database.Take(&connection, "tenant_id = ?", tenantID).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			respondKiotVietError(c, http.StatusConflict, "kiotviet_not_connected")
@@ -221,53 +274,90 @@ func (a kiotVietAdmin) UpdateCustomer(c *gin.Context) {
 			respondKiotVietError(c, http.StatusInternalServerError, "kiotviet_unavailable")
 			return
 		}
+		if req.BranchRevision != connection.Revision {
+			respondKiotVietError(c, http.StatusConflict, "kiotviet_configuration_changed")
+			return
+		}
 		creds, err := kiotVietCredentials(connection, a.key)
 		if err != nil {
 			respondKiotVietError(c, http.StatusInternalServerError, "kiotviet_unavailable")
 			return
 		}
-		kiotCustomerID, err = a.client.LookupCustomer(ctx, creds, code)
-		if err != nil || kiotCustomerID <= 0 {
+		branches, err := a.client.ListBranches(ctx, creds)
+		if err != nil {
 			respondKiotVietAPIError(c, err)
 			return
 		}
+		for _, candidate := range branches {
+			if candidate.ID == branchID {
+				branch = candidate
+				break
+			}
+		}
+		if branch.ID <= 0 {
+			respondKiotVietError(c, http.StatusUnprocessableEntity, "kiotviet_branch_not_found")
+			return
+		}
 	}
+	var saved models.ZaloCustomer
 	err = database.Transaction(func(tx *gorm.DB) error {
-		if code != "" {
+		if branchID > 0 {
 			var current models.KiotVietConnection
-			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("revision").
+			err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("revision", "retailer_id").
 				Take(&current, "tenant_id = ?", tenantID).Error
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
-			if current.Revision != connection.Revision {
+			if current.Revision != connection.Revision || current.Revision != req.BranchRevision || current.RetailerID != connection.RetailerID {
 				return errKiotVietConfigChanged
 			}
 		}
 		// Serialize with approval changes and allow writing the same value again.
 		customer := tx.Where("tenant_id = ? AND id = ? AND status = ?", tenantID, customerID, "approved")
-		var current models.ZaloCustomer
-		if err := customer.Session(&gorm.Session{}).Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Take(&current).Error; err != nil {
+		if err := customer.Session(&gorm.Session{}).Clauses(clause.Locking{Strength: "UPDATE"}).Take(&saved).Error; err != nil {
 			return err
 		}
 		currentInheritance, err := db.ManagedViaGroupCustomerIDs(tx, tenantID, []string{customerID})
 		if err != nil {
 			return err
 		}
-		if code != "" && !*req.NeedsManagement && !currentInheritance[customerID] {
+		managed := *req.NeedsManagement || currentInheritance[customerID]
+		if branchID > 0 && !managed {
 			return errKiotVietConfigChanged
 		}
 		inherited = currentInheritance
-		return customer.Model(&models.ZaloCustomer{}).Updates(map[string]any{
-			"needs_management": *req.NeedsManagement, "kiotviet_customer_code": code,
-			"kiotviet_customer_id": kiotCustomerID, "kiotviet_retailer_id": connection.RetailerID,
-		}).Error
+		if branchID > 0 {
+			var existing models.ZaloCustomer
+			err := tx.Select("id").Take(&existing,
+				"tenant_id = ? AND kiotviet_branch_retailer_id = ? AND kiotviet_branch_id = ? AND id <> ?",
+				tenantID, connection.RetailerID, branchID, customerID).Error
+			if err == nil {
+				return errKiotVietBranchInUse
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+		}
+		updates := map[string]any{"needs_management": *req.NeedsManagement}
+		if req.BranchID != nil || !managed {
+			saved.KiotVietBranchID = branch.ID
+			saved.KiotVietBranchName = branch.Name
+			saved.KiotVietBranchCode = branch.Code
+			updates["kiotviet_branch_id"] = branch.ID
+			updates["kiotviet_branch_name"] = branch.Name
+			updates["kiotviet_branch_code"] = branch.Code
+			updates["kiotviet_branch_retailer_id"] = connection.RetailerID
+		}
+		return customer.Model(&models.ZaloCustomer{}).Updates(updates).Error
 	})
 	if err != nil {
 		respondKiotVietCustomerWriteError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"needs_management": *req.NeedsManagement, "managed_via_group": inherited[customerID], "kiotviet_customer_code": code})
+	c.JSON(http.StatusOK, gin.H{
+		"needs_management": *req.NeedsManagement, "managed_via_group": inherited[customerID],
+		"kiotviet_branch_id": saved.KiotVietBranchID, "kiotviet_branch_name": saved.KiotVietBranchName, "kiotviet_branch_code": saved.KiotVietBranchCode,
+	})
 }
 
 func kiotVietCredentials(connection models.KiotVietConnection, key string) (kiotviet.Credentials, error) {
@@ -286,8 +376,6 @@ func respondKiotVietAPIError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, kiotviet.ErrCredentials), errors.Is(err, kiotviet.ErrScope):
 		respondKiotVietError(c, http.StatusUnprocessableEntity, "kiotviet_invalid_credentials")
-	case errors.Is(err, kiotviet.ErrNotFound):
-		respondKiotVietError(c, http.StatusUnprocessableEntity, "kiotviet_customer_not_found")
 	case errors.Is(err, kiotviet.ErrInvalidInput):
 		respondKiotVietError(c, http.StatusBadRequest, "invalid_request")
 	default:
@@ -301,6 +389,8 @@ func respondKiotVietCustomerWriteError(c *gin.Context, err error) {
 		respondKiotVietError(c, http.StatusNotFound, "customer_not_found")
 	case errors.Is(err, errKiotVietConfigChanged):
 		respondKiotVietError(c, http.StatusConflict, "kiotviet_configuration_changed")
+	case errors.Is(err, errKiotVietBranchInUse):
+		respondKiotVietError(c, http.StatusConflict, "kiotviet_branch_in_use")
 	default:
 		respondKiotVietError(c, http.StatusInternalServerError, "kiotviet_unavailable")
 	}

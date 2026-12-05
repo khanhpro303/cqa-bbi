@@ -513,8 +513,8 @@
                     >
                       {{ t('crm_managed_customer_inherited') }}
                     </v-chip>
-                    <v-chip v-if="c.kiotviet_customer_code" color="indigo" size="x-small" variant="outlined">
-                      KiotViet: {{ c.kiotviet_customer_code }}
+                    <v-chip v-if="c.kiotviet_branch_id" color="indigo" size="x-small" variant="outlined">
+                      {{ t('kiotviet_branch_badge', { name: c.kiotviet_branch_name || c.kiotviet_branch_code || c.kiotviet_branch_id }) }}
                     </v-chip>
                   </div>
                 </td>
@@ -2183,7 +2183,15 @@ const managedGroupId = ref<string | null>(null)
 const managedGroupsBulkButton = useTemplateRef<{ $el: HTMLElement }>('managedGroupsBulkButton')
 let managedGroupsTrigger: HTMLElement | null = null
 const customerKiotVietDialog = ref(false)
-const customerForKiotViet = ref<{ id: string; name?: string; needs_management?: boolean; managed_via_group?: boolean; kiotviet_customer_code?: string } | null>(null)
+const customerForKiotViet = ref<{
+  id: string
+  name?: string
+  needs_management?: boolean
+  managed_via_group?: boolean
+  kiotviet_branch_id?: number
+  kiotviet_branch_name?: string
+  kiotviet_branch_code?: string
+} | null>(null)
 
 watch(tenantId, () => {
   managedGroupsDialog.value = false

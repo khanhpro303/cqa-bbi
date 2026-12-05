@@ -35,6 +35,12 @@ func fixtureClient(t *testing.T, transport roundTripFunc) *Client {
 
 var fixtureCredentials = Credentials{Retailer: "BBI", ClientID: "client-id", ClientSecret: "secret"}
 
+func fixtureScopedCredentials() Credentials {
+	credentials := fixtureCredentials
+	credentials.RetailerID = 42
+	return credentials
+}
+
 func TestVerifyAlwaysAuthenticatesFresh(t *testing.T) {
 	var tokenCalls atomic.Int32
 	client := fixtureClient(t, func(request *http.Request) (*http.Response, error) {
@@ -76,42 +82,25 @@ func TestVerifyAlwaysAuthenticatesFresh(t *testing.T) {
 	}
 }
 
-func TestLookupCustomerRequiresExactReturnedCode(t *testing.T) {
-	client := fixtureClient(t, func(request *http.Request) (*http.Response, error) {
-		if request.URL.Host == "id.kiotviet.vn" {
-			return response(http.StatusOK, `{"access_token":"access","expires_in":3600}`), nil
-		}
-		if request.URL.EscapedPath() != "/customers/code/S052%2FHN" {
-			t.Fatalf("path = %q", request.URL.EscapedPath())
-		}
-		return response(http.StatusOK, `{"id":9001,"retailerId":42,"code":"S052/HN","name":"ignored"}`), nil
-	})
-
-	id, err := client.LookupCustomer(context.Background(), fixtureCredentials, "S052/HN")
-	if err != nil || id != 9001 {
-		t.Fatalf("LookupCustomer() = %d, %v", id, err)
-	}
-}
-
-func TestReconcileListIsCustomerScopedAndBounded(t *testing.T) {
+func TestReconcileListIsBranchScopedAndBounded(t *testing.T) {
 	client := fixtureClient(t, func(request *http.Request) (*http.Response, error) {
 		if request.URL.Host == "id.kiotviet.vn" {
 			return response(http.StatusOK, `{"access_token":"access","expires_in":3600}`), nil
 		}
 		query := request.URL.Query()
-		if request.URL.Path != "/invoices" || query.Get("customerIds") != "9001" || query.Get("pageSize") != "50" ||
+		if request.URL.Path != "/invoices" || query.Get("branchIds") != "701" || query.Has("customerIds") || query.Get("pageSize") != "50" ||
 			query.Get("fromPurchaseDate") != "2026-11-28T00:00:00" || query.Get("toPurchaseDate") != "2026-12-04T23:59:59.9999999" ||
 			query.Get("includePayment") != "true" {
 			t.Fatalf("bad invoice query: %s", request.URL)
 		}
-		return response(http.StatusOK, `{"total":2,"data":[{"customerId":9001,"code":"HD001","purchaseDate":"2026-12-03T10:00:00","status":1,"statusValue":"Hoàn thành","total":1200000,"totalPayment":1000000}]}`), nil
+		return response(http.StatusOK, `{"total":2,"data":[{"branchId":701,"retailerId":42,"code":"HD001","purchaseDate":"2026-12-03T10:00:00","status":1,"statusValue":"Hoàn thành","total":1200000,"totalPayment":1000000}]}`), nil
 	})
 
-	summary, err := client.Reconcile(context.Background(), fixtureCredentials, 9001, ReconcileInput{})
+	summary, err := client.Reconcile(context.Background(), fixtureScopedCredentials(), 701, ReconcileInput{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary.FromDate != "2026-11-28" || summary.ToDate != "2026-12-04" || !summary.Truncated || len(summary.Invoices) != 1 {
+	if summary.BranchID != 701 || summary.FromDate != "2026-11-28" || summary.ToDate != "2026-12-04" || !summary.Truncated || len(summary.Invoices) != 1 {
 		t.Fatalf("unexpected summary: %+v", summary)
 	}
 	invoice := summary.Invoices[0]
@@ -121,31 +110,15 @@ func TestReconcileListIsCustomerScopedAndBounded(t *testing.T) {
 	}
 }
 
-func TestReconcileRejectsCrossCustomerResponse(t *testing.T) {
+func TestReconcileRejectsCrossBranchResponse(t *testing.T) {
 	client := fixtureClient(t, func(request *http.Request) (*http.Response, error) {
 		if request.URL.Host == "id.kiotviet.vn" {
 			return response(http.StatusOK, `{"access_token":"access","expires_in":3600}`), nil
 		}
-		return response(http.StatusOK, `{"total":1,"data":[{"customerId":9002,"code":"HD002"}]}`), nil
+		return response(http.StatusOK, `{"total":1,"data":[{"branchId":702,"retailerId":42,"code":"HD002"}]}`), nil
 	})
 
-	_, err := client.Reconcile(context.Background(), fixtureCredentials, 9001, ReconcileInput{})
-	if !errors.Is(err, ErrScope) {
-		t.Fatalf("error = %v, want ErrScope", err)
-	}
-}
-
-func TestLookupCustomerRejectsDifferentRetailer(t *testing.T) {
-	credentials := fixtureCredentials
-	credentials.RetailerID = 42
-	client := fixtureClient(t, func(request *http.Request) (*http.Response, error) {
-		if request.URL.Host == "id.kiotviet.vn" {
-			return response(http.StatusOK, `{"access_token":"access","expires_in":3600}`), nil
-		}
-		return response(http.StatusOK, `{"id":9001,"retailerId":43,"code":"S052"}`), nil
-	})
-
-	_, err := client.LookupCustomer(context.Background(), credentials, "S052")
+	_, err := client.Reconcile(context.Background(), fixtureScopedCredentials(), 701, ReconcileInput{})
 	if !errors.Is(err, ErrScope) {
 		t.Fatalf("error = %v, want ErrScope", err)
 	}
@@ -158,12 +131,12 @@ func TestReconcileMarksFullPageTruncatedWhenTotalMissing(t *testing.T) {
 		}
 		invoices := make([]string, pageSize)
 		for i := range invoices {
-			invoices[i] = `{"customerId":9001,"code":"HD001"}`
+			invoices[i] = `{"branchId":701,"retailerId":42,"code":"HD001"}`
 		}
 		return response(http.StatusOK, `{"data":[`+strings.Join(invoices, ",")+`]}`), nil
 	})
 
-	summary, err := client.Reconcile(context.Background(), fixtureCredentials, 9001, ReconcileInput{})
+	summary, err := client.Reconcile(context.Background(), fixtureScopedCredentials(), 701, ReconcileInput{})
 	if err != nil || !summary.Truncated || len(summary.Invoices) != pageSize {
 		t.Fatalf("summary = %+v, error = %v", summary, err)
 	}
@@ -183,21 +156,21 @@ func TestUnauthorizedDataRequestDiscardsOnlyUsedToken(t *testing.T) {
 		if request.Header.Get("Authorization") != "Bearer access-2" {
 			t.Fatalf("authorization = %q", request.Header.Get("Authorization"))
 		}
-		return response(http.StatusOK, `{"id":9001,"code":"S052"}`), nil
+		return response(http.StatusOK, `{"total":1,"data":[{"id":701,"retailerId":42,"branchName":"Hà Nội","branchCode":"HN"}]}`), nil
 	})
 
-	if _, err := client.LookupCustomer(context.Background(), fixtureCredentials, "S052"); !errors.Is(err, ErrCredentials) {
+	if _, err := client.ListBranches(context.Background(), fixtureScopedCredentials()); !errors.Is(err, ErrCredentials) {
 		t.Fatalf("first error = %v", err)
 	}
-	if id, err := client.LookupCustomer(context.Background(), fixtureCredentials, "S052"); err != nil || id != 9001 {
-		t.Fatalf("second lookup = %d, %v", id, err)
+	if branches, err := client.ListBranches(context.Background(), fixtureScopedCredentials()); err != nil || len(branches) != 1 || branches[0].ID != 701 {
+		t.Fatalf("second lookup = %+v, %v", branches, err)
 	}
 	if tokenCalls.Load() != 2 {
 		t.Fatalf("token calls = %d, want 2", tokenCalls.Load())
 	}
 }
 
-func TestReconcileExactInvoiceRequiresCustomerAndCodeMatch(t *testing.T) {
+func TestReconcileExactInvoiceRequiresBranchRetailerAndCodeMatch(t *testing.T) {
 	client := fixtureClient(t, func(request *http.Request) (*http.Response, error) {
 		if request.URL.Host == "id.kiotviet.vn" {
 			return response(http.StatusOK, `{"access_token":"access","expires_in":3600}`), nil
@@ -205,12 +178,38 @@ func TestReconcileExactInvoiceRequiresCustomerAndCodeMatch(t *testing.T) {
 		if request.URL.Path != "/invoices/code/HD001" {
 			t.Fatalf("path = %q", request.URL.Path)
 		}
-		return response(http.StatusOK, `{"customerId":9001,"code":"HD001","purchaseDate":"2026-12-03","total":0,"totalPayment":0}`), nil
+		return response(http.StatusOK, `{"branchId":701,"retailerId":42,"code":"HD001","purchaseDate":"2026-12-03","total":0,"totalPayment":0}`), nil
 	})
 
-	summary, err := client.Reconcile(context.Background(), fixtureCredentials, 9001, ReconcileInput{InvoiceCode: "HD001"})
+	summary, err := client.Reconcile(context.Background(), fixtureScopedCredentials(), 701, ReconcileInput{InvoiceCode: "HD001"})
 	if err != nil || len(summary.Invoices) != 1 || summary.Invoices[0].Total == nil || *summary.Invoices[0].Total != 0 {
 		t.Fatalf("Reconcile() = %+v, %v", summary, err)
+	}
+}
+
+func TestReconcileExactInvoiceScopesOptionalRetailerID(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want error
+	}{
+		{name: "retailer omitted", body: `{"branchId":701,"code":"HD001"}`},
+		{name: "wrong branch", body: `{"branchId":702,"retailerId":42,"code":"HD001"}`, want: ErrScope},
+		{name: "wrong retailer", body: `{"branchId":701,"retailerId":43,"code":"HD001"}`, want: ErrScope},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			client := fixtureClient(t, func(request *http.Request) (*http.Response, error) {
+				if request.URL.Host == "id.kiotviet.vn" {
+					return response(http.StatusOK, `{"access_token":"access","expires_in":3600}`), nil
+				}
+				return response(http.StatusOK, test.body), nil
+			})
+			_, err := client.Reconcile(context.Background(), fixtureScopedCredentials(), 701, ReconcileInput{InvoiceCode: "HD001"})
+			if !errors.Is(err, test.want) {
+				t.Fatalf("error = %v, want %v", err, test.want)
+			}
+		})
 	}
 }
 
@@ -223,7 +222,7 @@ func TestReconcileValidatesDateRange(t *testing.T) {
 		{InvoiceCode: "HD1", FromDate: "2026-12-01"},
 	}
 	for _, input := range tests {
-		_, err := client.Reconcile(context.Background(), fixtureCredentials, 1, input)
+		_, err := client.Reconcile(context.Background(), fixtureScopedCredentials(), 1, input)
 		if !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("input %+v error = %v, want ErrInvalidInput", input, err)
 		}

@@ -18,7 +18,7 @@ import (
 func kiotVietReconcileMCPTool() erpMCPTool {
 	return newERPMCPTool(
 		agents.ToolReconcileKiotVietInvoices,
-		"Đối soát hóa đơn KiotViet của đúng khách hàng đã được xác thực và gắn nhãn Cần quản lý. "+
+		"Đối soát hóa đơn KiotViet trong chi nhánh đã gán cho khách hàng được xác thực và có nhãn Cần quản lý. "+
 			"Dùng invoice_code khi khách đưa mã hóa đơn, hoặc from_date/to_date theo YYYY-MM-DD cho tối đa 31 ngày. "+
 			"Nếu không có tham số, tra 7 ngày gần nhất. Luôn tra lại cho lượt hiện tại và chỉ báo số liệu trả về. Thiếu số liệu thì nói rõ. Khi truncated=true, báo kết quả chưa đầy đủ và đề nghị thu hẹp khoảng ngày.",
 		"kiotviet_invoices", nil, "invoice_code", "from_date", "to_date",
@@ -64,7 +64,7 @@ func resolveKiotVietMCPScope(ctx context.Context, tenantID string, permissions *
 		return scope, errKiotVietForbidden
 	}
 	database := db.DB.WithContext(ctx)
-	if err := database.Where("id = ? AND tenant_id = ? AND status = ? AND kiotviet_customer_id > 0",
+	if err := database.Where("id = ? AND tenant_id = ? AND status = ? AND kiotviet_branch_id > 0",
 		permissions.VerifiedZaloCustomerID, tenantID, "approved").Take(&scope.customer).Error; err != nil {
 		return scope, errKiotVietForbidden
 	}
@@ -77,7 +77,13 @@ func resolveKiotVietMCPScope(ctx context.Context, tenantID string, permissions *
 	if err := database.Where("tenant_id = ?", tenantID).Take(&scope.connection).Error; err != nil {
 		return scope, errKiotVietUnavailable
 	}
-	if scope.connection.RetailerID <= 0 || scope.customer.KiotVietRetailerID != scope.connection.RetailerID {
+	if scope.connection.RetailerID <= 0 || scope.customer.KiotVietBranchRetailerID != scope.connection.RetailerID {
+		return scope, errKiotVietForbidden
+	}
+	var owners int64
+	if err := database.Model(&models.ZaloCustomer{}).
+		Where("tenant_id = ? AND kiotviet_branch_retailer_id = ? AND kiotviet_branch_id = ?",
+			tenantID, scope.connection.RetailerID, scope.customer.KiotVietBranchID).Count(&owners).Error; err != nil || owners != 1 {
 		return scope, errKiotVietForbidden
 	}
 
@@ -108,8 +114,8 @@ func resolveKiotVietMCPScope(ctx context.Context, tenantID string, permissions *
 var (
 	errKiotVietForbidden   = errors.New("kiotviet scope forbidden")
 	errKiotVietUnavailable = errors.New("kiotviet integration unavailable")
-	callKiotVietReconcile  = func(ctx context.Context, credentials kiotviet.Credentials, customerID int64, input kiotviet.ReconcileInput) (kiotviet.Summary, error) {
-		return kiotVietClient.Reconcile(ctx, credentials, customerID, input)
+	callKiotVietReconcile  = func(ctx context.Context, credentials kiotviet.Credentials, branchID int64, input kiotviet.ReconcileInput) (kiotviet.Summary, error) {
+		return kiotVietClient.Reconcile(ctx, credentials, branchID, input)
 	}
 )
 
@@ -142,15 +148,15 @@ func handleKiotVietReconcileTool(
 	if err != nil {
 		return kiotVietMCPError(result, errKiotVietUnavailable)
 	}
-	summary, err := callKiotVietReconcile(ctx, credentials, scope.customer.KiotVietCustomerID, input)
+	summary, err := callKiotVietReconcile(ctx, credentials, scope.customer.KiotVietBranchID, input)
 	if err != nil {
 		return kiotVietMCPError(result, err)
 	}
 	// Re-read every authorization input after the remote request. Revocation,
 	// relinking or a connection switch that races the call must suppress data.
 	current, err := resolveKiotVietMCPScope(ctx, tenantID, permissions)
-	if err != nil || current.customer.KiotVietCustomerID != scope.customer.KiotVietCustomerID ||
-		current.customer.KiotVietRetailerID != scope.customer.KiotVietRetailerID ||
+	if err != nil || current.customer.KiotVietBranchID != scope.customer.KiotVietBranchID ||
+		current.customer.KiotVietBranchRetailerID != scope.customer.KiotVietBranchRetailerID ||
 		current.connection.RetailerID != scope.connection.RetailerID ||
 		current.connection.Revision != scope.connection.Revision {
 		return kiotVietMCPError(result, errKiotVietForbidden)

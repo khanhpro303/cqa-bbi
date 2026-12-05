@@ -17,16 +17,16 @@ import (
 )
 
 type fakeKiotVietAdminAPI struct {
-	verify func(kiotviet.Credentials) (int64, error)
-	lookup func(kiotviet.Credentials, string) (int64, error)
+	verify       func(kiotviet.Credentials) (int64, error)
+	listBranches func(kiotviet.Credentials) ([]kiotviet.Branch, error)
 }
 
 func (f fakeKiotVietAdminAPI) Verify(_ context.Context, input kiotviet.Credentials) (int64, error) {
 	return f.verify(input)
 }
 
-func (f fakeKiotVietAdminAPI) LookupCustomer(_ context.Context, input kiotviet.Credentials, code string) (int64, error) {
-	return f.lookup(input, code)
+func (f fakeKiotVietAdminAPI) ListBranches(_ context.Context, input kiotviet.Credentials) ([]kiotviet.Branch, error) {
+	return f.listBranches(input)
 }
 
 func TestKiotVietSettingsMySQL(t *testing.T) {
@@ -44,7 +44,7 @@ func TestKiotVietSettingsMySQL(t *testing.T) {
 	}
 	t.Cleanup(func() { db.DB = previousDB; _ = sqlDB.Close() })
 
-	tenantID, secondTenantID, customerID := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
+	tenantID, secondTenantID, customerID, otherCustomerID := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	// The Open API scopes default to disabled even for a pre-existing approved CRM customer.
 	if err := db.DB.Exec(`CREATE TABLE IF NOT EXISTS zalo_customers (
 		id CHAR(36) PRIMARY KEY, tenant_id CHAR(36) NOT NULL, zalo_user_id VARCHAR(255),
@@ -59,7 +59,7 @@ func TestKiotVietSettingsMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		db.DB.Delete(&models.ZaloCustomer{}, "id = ?", customerID)
+		db.DB.Delete(&models.ZaloCustomer{}, "id IN ?", []string{customerID, otherCustomerID})
 		db.DB.Delete(&models.Tenant{}, "id IN ?", []string{tenantID, secondTenantID})
 	})
 	if err := db.AutoMigrate(); err != nil {
@@ -91,11 +91,11 @@ func TestKiotVietSettingsMySQL(t *testing.T) {
 			}
 			return 100, nil
 		},
-		lookup: func(input kiotviet.Credentials, code string) (int64, error) {
-			if input.ClientSecret != secret || code != "KH001" {
-				return 0, kiotviet.ErrNotFound
+		listBranches: func(input kiotviet.Credentials) ([]kiotviet.Branch, error) {
+			if input.ClientSecret != secret || input.RetailerID != 100 {
+				return nil, kiotviet.ErrCredentials
 			}
-			return 789, nil
+			return []kiotviet.Branch{{ID: 789, Name: "Chi nhánh 1", Code: "CN001"}}, nil
 		},
 	}
 	a := kiotVietAdmin{key: encryptionKey, client: api}
@@ -109,6 +109,7 @@ func TestKiotVietSettingsMySQL(t *testing.T) {
 	settings.POST("/test", a.Test)
 	settings.PUT("", a.Save)
 	settings.DELETE("", a.Disconnect)
+	router.GET("/:tenantId/branches", middleware.RequireRole("owner", "admin"), a.ListBranches)
 	router.PUT("/:tenantId/customers/:id", middleware.RequireRole("owner", "admin"), a.UpdateCustomer)
 	request := func(method, path, role, body string, status int) string {
 		t.Helper()
@@ -146,6 +147,9 @@ func TestKiotVietSettingsMySQL(t *testing.T) {
 	if creds, err := kiotVietCredentials(connection, encryptionKey); err != nil || creds.ClientSecret != secret {
 		t.Fatal("saved secret did not decrypt")
 	}
+	if response := request(http.MethodGet, "/"+tenantID+"/branches", "admin", "", http.StatusOK); !strings.Contains(response, `"revision":"`+connection.Revision+`"`) || !strings.Contains(response, `"id":789`) || strings.Contains(response, "contact") {
+		t.Fatalf("unexpected branch menu response: %s", response)
+	}
 	request(http.MethodPut, settingsPath, "owner", `{"retailer":"fixture-shop","client_id":"different-client"}`, http.StatusBadRequest)
 	request(http.MethodPost, settingsPath+"/test", "owner", `{"retailer":"fixture-shop","client_id":"fixture-client"}`, http.StatusOK)
 	request(http.MethodPut, settingsPath, "owner", strings.ReplaceAll(configBody, secret, "wrong"), http.StatusUnprocessableEntity)
@@ -153,23 +157,51 @@ func TestKiotVietSettingsMySQL(t *testing.T) {
 		t.Fatalf("failed save removed prior connection: %s", current)
 	}
 
-	link := `{"needs_management":true,"kiotviet_customer_code":"KH001"}`
+	link := `{"needs_management":true,"kiotviet_branch_id":789,"kiotviet_branch_revision":"` + connection.Revision + `"}`
 	request(http.MethodPut, customerPath, "member", link, http.StatusForbidden)
 	request(http.MethodPut, "/"+secondTenantID+"/customers/"+customerID, "owner", link, http.StatusNotFound)
 	request(http.MethodPut, customerPath, "admin", `{"needs_management":true}`, http.StatusOK)
 	readCustomer()
-	if !customer.NeedsManagement || customer.KiotVietCustomerID != 0 {
+	if !customer.NeedsManagement || customer.KiotVietBranchID != 0 {
 		t.Fatal("label without a binding must still be persisted")
 	}
-	request(http.MethodPut, customerPath, "admin", strings.ReplaceAll(link, "KH001", "UNKNOWN"), http.StatusUnprocessableEntity)
+	request(http.MethodPut, customerPath, "admin", `{"needs_management":true,"kiotviet_branch_id":789}`, http.StatusConflict)
+	request(http.MethodPut, customerPath, "admin", strings.ReplaceAll(link, connection.Revision, "stale"), http.StatusConflict)
+	request(http.MethodPut, customerPath, "admin", strings.ReplaceAll(link, "789", "999"), http.StatusUnprocessableEntity)
 	request(http.MethodPut, customerPath, "admin", link, http.StatusOK)
 	readCustomer()
-	if !customer.NeedsManagement || customer.KiotVietCustomerID != 789 || customer.KiotVietRetailerID != 100 || customer.KiotVietCustomerCode != "KH001" {
-		t.Fatal("customer binding was not persisted")
+	if !customer.NeedsManagement || customer.KiotVietBranchID != 789 || customer.KiotVietBranchRetailerID != 100 || customer.KiotVietBranchName != "Chi nhánh 1" || customer.KiotVietBranchCode != "CN001" {
+		t.Fatal("branch binding was not persisted")
 	}
-	request(http.MethodPut, customerPath, "admin", `{"needs_management":false,"kiotviet_customer_code":"KH001"}`, http.StatusOK)
+	menuPath := "/" + tenantID + "/branches?customer_id=" + customerID
+	if got := request(http.MethodGet, menuPath, "admin", "", http.StatusOK); !strings.Contains(got, `"assigned_branch_id":789`) {
+		t.Fatalf("assigned branch missing: %s", got)
+	}
+	if got := request(http.MethodPut, customerPath, "admin", `{"needs_management":true}`, http.StatusOK); !strings.Contains(got, `"kiotviet_branch_id":789`) {
+		t.Fatalf("label update cleared branch: %s", got)
+	}
+	if err := db.DB.Model(&customer).Updates(map[string]any{"kiotviet_branch_retailer_id": 200,
+		"kiotviet_retailer_id": 200, "kiotviet_customer_id": 987}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := request(http.MethodGet, menuPath, "admin", "", http.StatusOK); !strings.Contains(got, `"assigned_branch_id":0`) || !strings.Contains(got, `"id":789`) {
+		t.Fatalf("previous retailer's branch was selected on the new retailer: %s", got)
+	}
+	request(http.MethodPut, customerPath, "admin", link, http.StatusOK)
 	readCustomer()
-	if customer.NeedsManagement || customer.KiotVietCustomerID != 0 || customer.KiotVietRetailerID != 0 || customer.KiotVietCustomerCode != "" {
+	if customer.KiotVietBranchRetailerID != 100 || customer.KiotVietRetailerID != 200 || customer.KiotVietCustomerID != 987 {
+		t.Fatal("new binding did not preserve the legacy retailer and customer pair")
+	}
+	if err := db.DB.Create(&models.ZaloCustomer{ID: otherCustomerID, TenantID: tenantID, Name: "Other",
+		Status: "rejected", KiotVietBranchID: 789, KiotVietBranchRetailerID: 100}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := request(http.MethodPut, customerPath, "admin", link, http.StatusConflict); !strings.Contains(got, "kiotviet_branch_in_use") {
+		t.Fatalf("unexpected duplicate branch error: %s", got)
+	}
+	request(http.MethodPut, customerPath, "admin", `{"needs_management":false,"kiotviet_branch_id":789}`, http.StatusOK)
+	readCustomer()
+	if customer.NeedsManagement || customer.KiotVietBranchID != 0 || customer.KiotVietBranchRetailerID != 0 || customer.KiotVietBranchName != "" || customer.KiotVietBranchCode != "" || customer.KiotVietRetailerID != 200 {
 		t.Fatal("unchecking the label did not clear the binding")
 	}
 	request(http.MethodDelete, settingsPath, "owner", "", http.StatusOK)
