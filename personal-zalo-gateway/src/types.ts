@@ -78,6 +78,9 @@ export interface GatewayAccountRecord {
   threads: Record<string, GatewayConversationRecord>;
   chatbotTurns?: Record<string, GatewayChatbotTurnRecord>;
   orderDraftDeliveries?: Record<string, GatewayOrderDraftDeliveryRecord>;
+  // Scheduled reconciliation files ("Gửi đối soát định kỳ" jobs), by the
+  // delivery id CQA derives from job, day, customer and destination.
+  scheduledFileDeliveries?: Record<string, GatewayOrderDraftDeliveryRecord>;
 }
 
 export interface GatewayOrderDraftDeliveryRecord {

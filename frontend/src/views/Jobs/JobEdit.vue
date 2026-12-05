@@ -22,6 +22,48 @@
           </v-expansion-panel-text>
         </v-expansion-panel>
 
+        <template v-if="isRecSend">
+          <v-expansion-panel value="rec_recipients">
+            <v-expansion-panel-title>
+              <v-icon start size="small">mdi-account-multiple</v-icon>
+              Gửi từ đâu, cho ai
+              <v-chip size="x-small" variant="tonal" class="ml-2">{{ form.rec_config.recipients.length }} khách</v-chip>
+            </v-expansion-panel-title>
+            <v-expansion-panel-text>
+              <RecSendRecipients v-model:config="form.rec_config" :tenant-id="tenantId" />
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+          <v-expansion-panel value="rec_message">
+            <v-expansion-panel-title>
+              <v-icon start size="small">mdi-file-pdf-box</v-icon>
+              File và lời nhắn
+            </v-expansion-panel-title>
+            <v-expansion-panel-text>
+              <RecSendFileMessage v-model:config="form.rec_config" :tenant-id="tenantId" />
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+          <v-expansion-panel value="rec_schedule">
+            <v-expansion-panel-title>
+              <v-icon start size="small">mdi-calendar-clock</v-icon>
+              Lịch gửi
+            </v-expansion-panel-title>
+            <v-expansion-panel-text>
+              <RecSendSchedule v-model:config="form.rec_config" :tenant-id="tenantId" />
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+          <v-expansion-panel value="output">
+            <v-expansion-panel-title>
+              <v-icon start size="small">mdi-send</v-icon>
+              Báo kết quả cho nhân viên (không bắt buộc)
+              <v-chip size="x-small" variant="tonal" class="ml-2">{{ outputCount }}</v-chip>
+            </v-expansion-panel-title>
+            <v-expansion-panel-text>
+              <StepOutput v-model:form="form" />
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+        </template>
+
+        <template v-else>
         <!-- Input Channels -->
         <v-expansion-panel value="input" v-if="form.job_type !== 'chatbot_toggle' && form.job_type !== 'erp_product_cache' && form.job_type !== 'erp_customer_cache'">
           <v-expansion-panel-title>
@@ -79,13 +121,16 @@
             <StepOutputSchedule v-model:form="form" />
           </v-expansion-panel-text>
         </v-expansion-panel>
+        </template>
       </v-expansion-panels>
+
+      <v-alert v-if="saveError" type="error" variant="tonal" density="compact" class="mt-4">{{ saveError }}</v-alert>
 
       <div class="d-flex justify-end mt-6">
         <v-btn variant="text" :to="`/${tenantId}/jobs/${jobId}`" class="mr-2">
           {{ $t('cancel') }}
         </v-btn>
-        <v-btn color="primary" :loading="saving" :disabled="form.outputs_validated === false" @click="saveJob">
+        <v-btn color="primary" :loading="saving" :disabled="form.outputs_validated === false || (isRecSend && !!recProblem)" @click="saveJob">
           <v-icon start>mdi-content-save</v-icon>
           {{ $t('save_job') }}
         </v-btn>
@@ -109,6 +154,10 @@ import StepRules from '../../components/JobWizard/StepRules.vue'
 import StepOpsReport from '../../components/JobWizard/StepOpsReport.vue'
 import StepOutput from '../../components/JobWizard/StepOutput.vue'
 import StepOutputSchedule from '../../components/JobWizard/StepOutputSchedule.vue'
+import RecSendRecipients from '../../components/ReconciliationSend/RecSendRecipients.vue'
+import RecSendFileMessage from '../../components/ReconciliationSend/RecSendFileMessage.vue'
+import RecSendSchedule from '../../components/ReconciliationSend/RecSendSchedule.vue'
+import { RECONCILIATION_SEND_JOB, parseRecConfig, recConfigProblem, recScheduleProblem } from '../../utils/reconciliation-send'
 
 const route = useRoute()
 const router = useRouter()
@@ -120,7 +169,11 @@ const jobId = computed(() => route.params.jobId as string)
 const loading = ref(true)
 const saving = ref(false)
 const showSuccess = ref(false)
+const saveError = ref('')
 const openPanels = ref(['info'])
+
+const isRecSend = computed(() => form.value.job_type === RECONCILIATION_SEND_JOB)
+const recProblem = computed(() => (isRecSend.value ? (recConfigProblem(form.value.rec_config) || recScheduleProblem(form.value.rec_config.schedule)) : ''))
 
 const form = ref<Record<string, any>>({
   name: '',
@@ -171,7 +224,9 @@ onMounted(async () => {
       output_at: job.output_at || '',
       schedule_type: job.schedule_type || 'cron',
       schedule_cron: job.schedule_cron || '0 7 * * *',
+      rec_config: parseRecConfig(job.job_type === RECONCILIATION_SEND_JOB ? job.rules_config : '{}'),
     }
+    if (job.job_type === RECONCILIATION_SEND_JOB) openPanels.value = ['info', 'rec_recipients']
   } finally {
     loading.value = false
   }
@@ -180,7 +235,20 @@ onMounted(async () => {
 async function saveJob() {
   if (form.value.outputs_validated === false) return
   saving.value = true
+  saveError.value = ''
   try {
+    if (isRecSend.value) {
+      await jobStore.updateJob(tenantId.value, jobId.value, {
+        name: form.value.name,
+        description: form.value.description,
+        rules_config: form.value.rec_config,
+        outputs: typeof form.value.outputs === 'string' ? JSON.parse(form.value.outputs || '[]') : form.value.outputs || [],
+        notify_on_error: form.value.notify_on_error !== false,
+      })
+      showSuccess.value = true
+      setTimeout(() => router.push(`/${tenantId.value}/jobs/${jobId.value}`), 1200)
+      return
+    }
     const isErpCache = form.value.job_type === 'erp_product_cache' || form.value.job_type === 'erp_customer_cache'
     const isSpecialJob = form.value.job_type === 'chatbot_toggle' || isErpCache
     const selectedChannelIds = Array.isArray(form.value.input_channel_ids)
@@ -209,7 +277,8 @@ async function saveJob() {
     })
     showSuccess.value = true
     setTimeout(() => router.push(`/${tenantId.value}/jobs/${jobId.value}`), 1500)
-  } catch (err) {
+  } catch (err: any) {
+    saveError.value = err?.response?.data?.details || err?.response?.data?.error || 'Không lưu được tác vụ.'
     console.error('Update job failed:', err)
   } finally {
     saving.value = false

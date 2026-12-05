@@ -26,6 +26,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/pancakelabels"
 	"github.com/vietbui/chat-quality-agent/promotions"
 	"github.com/vietbui/chat-quality-agent/recommend"
+	"github.com/vietbui/chat-quality-agent/reconciliationjob"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
 
@@ -164,6 +165,12 @@ func main() {
 		run, _, err := opsRunner.Run(ctx, job, "", true)
 		return run, err
 	})
+
+	// "Gửi đối soát định kỳ": scheduled reconciliation files to customers
+	// (Jobs page type reconciliation_send).
+	recSendRunner := reconciliationjob.NewRunner(cfg, handlers.NewPersonalZaloReconciliationSender(cfg))
+	engine.RegisterJobRunner(reconciliationjob.JobType, recSendRunner.RunScheduled)
+	handlers.SetReconciliationSendRunner(recSendRunner)
 
 	// Product recommendations: nightly refresh of taste vectors (Jobs page
 	// type product_recommendations) and the page's manual refresh.

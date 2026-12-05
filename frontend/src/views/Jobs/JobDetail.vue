@@ -1,6 +1,7 @@
 <template>
   <ProductGroupingJob v-if="job?.job_type === 'messenger_product_groups'" :job="job" :tenant-id="tenantId" @updated="job = $event" />
   <RecommendationJob v-else-if="job?.job_type === 'product_recommendations'" :job="job" :tenant-id="tenantId" @updated="job = $event" />
+  <ReconciliationSendJob v-else-if="job?.job_type === 'reconciliation_send'" :job="job" :tenant-id="tenantId" @updated="job = $event" />
   <div v-else>
     <!-- Header -->
     <div class="d-flex align-center mb-4 flex-wrap ga-1" style="min-width: 0;">
@@ -1280,6 +1281,7 @@
 <script setup lang="ts">
 import ProductGroupingJob from '../../components/ProductGroupingJob.vue'
 import RecommendationJob from '../../components/RecommendationJob.vue'
+import ReconciliationSendJob from '../../components/ReconciliationSend/ReconciliationSendJob.vue'
 import OpsReportJobCard from '../../components/ops-report/OpsReportJobCard.vue'
 import { emptyAnalysisRunReason } from '../../utils/analysis-run'
 import { formatJobSchedule } from '../../utils/job-schedule'
@@ -2036,7 +2038,7 @@ async function clearERPCustomerCache() {
 
 onMounted(async () => {
   job.value = await jobStore.fetchJob(tenantId.value, jobId.value)
-  if (job.value?.job_type === 'messenger_product_groups' || job.value?.job_type === 'product_recommendations') return
+  if (job.value?.job_type === 'messenger_product_groups' || job.value?.job_type === 'product_recommendations' || job.value?.job_type === 'reconciliation_send') return
   if (isPromotionSyncJob.value) {
     activeTab.value = 'history'
     await jobStore.fetchJobRuns(tenantId.value, jobId.value)

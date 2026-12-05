@@ -1488,6 +1488,7 @@ export default {
   task_prompt_group_knowledge: "Knowledge base (summaries, image captions)",
   task_prompt_group_reports: "Daily operations report",
   task_prompt_group_crm: "CRM (customer code suggestions for Zalo groups)",
+  task_prompt_group_reconciliation: "Scheduled reconciliation files to customers",
   nav_ops_reports: "Ops reports",
   task_prompt_group_alerts: "System alerts (sent to staff)",
   ai_failure_settings_title: "When the AI fails",

@@ -1,0 +1,150 @@
+package reconciliation
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pkg"
+)
+
+// Needs MySQL 8 or MariaDB, e.g.
+//
+//	CQA_TEST_MYSQL_DSN='root:root@tcp(127.0.0.1:3307)/cqa?parseTime=true&loc=UTC&charset=utf8mb4' go test ./reconciliation -run MySQL
+func connectScheduledMySQL(t *testing.T) {
+	t.Helper()
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	if db.DB == nil {
+		if err := db.Connect(dsn, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.AutoMigrate(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+type scheduledFixture struct {
+	tenantID, channelID, customerID, groupID string
+}
+
+func seedScheduled(t *testing.T, metadata string) scheduledFixture {
+	t.Helper()
+	now := time.Now()
+	f := scheduledFixture{tenantID: pkg.NewUUID(), channelID: pkg.NewUUID(), customerID: pkg.NewUUID(), groupID: pkg.NewUUID()}
+	must := func(v interface{}) {
+		t.Helper()
+		if err := db.DB.Create(v).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	sender := "700001"
+	must(&models.Tenant{ID: f.tenantID, Name: "t", Slug: "t-" + f.tenantID[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now})
+	must(&models.Channel{ID: f.channelID, TenantID: f.tenantID, ChannelType: "personal_zalo_import", Name: "Zalo BBI", ExternalID: "500001",
+		CredentialsEncrypted: []byte("x"), Metadata: metadata, IsActive: true, PersonalZaloAutoReplyEnabled: true, CreatedAt: now, UpdatedAt: now})
+	must(&models.ZaloCustomer{ID: f.customerID, TenantID: f.tenantID, Name: "Anh Hùng", Status: "approved", CustomerCode: "KH01",
+		NeedsManagement: true, CreatedAt: now, UpdatedAt: now})
+	must(&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: f.tenantID, ChannelID: f.channelID, AccountExternalID: "500001",
+		Kind: "customer", TargetID: f.customerID, SenderID: &sender, VerifiedAt: &now, ExpiresAt: now.Add(time.Hour), CreatedAt: now})
+	must(&models.PersonalZaloThreadApproval{ChannelID: f.channelID, AccountExternalID: "500001", ThreadType: "user", ThreadID: sender,
+		DisplayName: "Anh Hùng", Status: "approved", Present: true, FirstSeenAt: now})
+	must(&models.CRMGroup{ID: f.groupID, TenantID: f.tenantID, Name: "CH Hùng", ZaloGroupID: "900001", ChannelID: f.channelID,
+		CustomerCode: "KH01", NeedsManagementExplicit: true, CreatedAt: now, UpdatedAt: now})
+	must(&models.PersonalZaloThreadApproval{ChannelID: f.channelID, AccountExternalID: "500001", ThreadType: "group", ThreadID: "900001",
+		DisplayName: "CH Hùng", Status: "approved", Present: true, FirstSeenAt: now})
+	return f
+}
+
+func reasonOf(t *testing.T, err error) string {
+	t.Helper()
+	if err == nil {
+		return ""
+	}
+	code, _ := ScheduledReason(err)
+	return code
+}
+
+func TestAuthorizeScheduledFollowsChatbotRulesMySQL(t *testing.T) {
+	connectScheduledMySQL(t)
+	ctx := context.Background()
+	f := seedScheduled(t, `{"chatbot_mode":"chatbot","personal_zalo_group_reply_enabled":true}`)
+
+	direct := ScheduledRecipient{Via: ViaDirect, CustomerID: f.customerID, CustomerCode: "kh01"}
+	dest, err := AuthorizeScheduled(ctx, db.DB, f.tenantID, f.channelID, direct)
+	if err != nil || dest.ThreadID != "700001" || dest.IsGroup || dest.Mode != ModeChatbot || dest.CustomerCode != "KH01" {
+		t.Fatalf("direct: %+v %v", dest, err)
+	}
+	group := ScheduledRecipient{Via: ViaGroup, CRMGroupID: f.groupID, CustomerCode: "KH01"}
+	dest, err = AuthorizeScheduled(ctx, db.DB, f.tenantID, f.channelID, group)
+	if err != nil || dest.ThreadID != "900001" || !dest.IsGroup {
+		t.Fatalf("group: %+v %v", dest, err)
+	}
+	if got := reasonOf(t, ScheduledCodeManaged(ctx, db.DB, f.tenantID, "KH01")); got != "" {
+		t.Fatalf("email code check: %s", got)
+	}
+
+	// A code the customer does not own is refused.
+	other := direct
+	other.CustomerCode = "KH99"
+	if _, err := AuthorizeScheduled(ctx, db.DB, f.tenantID, f.channelID, other); reasonOf(t, err) != "code_not_linked" {
+		t.Fatalf("foreign code: %v", err)
+	}
+	if got := reasonOf(t, ScheduledCodeManaged(ctx, db.DB, f.tenantID, "KH99")); got != "code_not_in_crm" {
+		t.Fatalf("unknown code for email: %s", got)
+	}
+
+	// Without the "Cần quản lý" labels nothing goes out.
+	db.DB.Model(&models.ZaloCustomer{}).Where("id = ?", f.customerID).Update("needs_management", false)
+	db.DB.Model(&models.CRMGroup{}).Where("id = ?", f.groupID).Update("needs_management", false)
+	if _, err := AuthorizeScheduled(ctx, db.DB, f.tenantID, f.channelID, direct); reasonOf(t, err) != "not_managed" {
+		t.Fatalf("unlabelled customer: %v", err)
+	}
+	if _, err := AuthorizeScheduled(ctx, db.DB, f.tenantID, f.channelID, group); reasonOf(t, err) != "group_not_managed" {
+		t.Fatalf("unlabelled group: %v", err)
+	}
+	if got := reasonOf(t, ScheduledCodeManaged(ctx, db.DB, f.tenantID, "KH01")); got != "not_managed" {
+		t.Fatalf("unlabelled code for email: %s", got)
+	}
+	db.DB.Model(&models.CRMGroup{}).Where("id = ?", f.groupID).Update("needs_management", true)
+	db.DB.Model(&models.ZaloCustomer{}).Where("id = ?", f.customerID).Update("needs_management", true)
+
+	// An unapproved chat thread blocks the 1:1 send.
+	db.DB.Model(&models.PersonalZaloThreadApproval{}).Where("channel_id = ? AND thread_type = ?", f.channelID, "user").Update("status", "pending")
+	if _, err := AuthorizeScheduled(ctx, db.DB, f.tenantID, f.channelID, direct); reasonOf(t, err) != "thread_not_approved" {
+		t.Fatalf("pending thread: %v", err)
+	}
+}
+
+func TestAuthorizeScheduledRefusesInternbotSenderMySQL(t *testing.T) {
+	connectScheduledMySQL(t)
+	ctx := context.Background()
+	f := seedScheduled(t, `{"chatbot_mode":"internbot","internbot_enabled":true}`)
+	for _, r := range []ScheduledRecipient{
+		{Via: ViaDirect, CustomerID: f.customerID, CustomerCode: "KH01"},
+		{Via: ViaGroup, CRMGroupID: f.groupID, CustomerCode: "KH01"},
+	} {
+		if _, err := AuthorizeScheduled(ctx, db.DB, f.tenantID, f.channelID, r); reasonOf(t, err) != "internbot_mode" {
+			t.Fatalf("%s via Internbot channel: %v", r.Via, err)
+		}
+	}
+	var channel models.Channel
+	db.DB.Where("id = ?", f.channelID).Take(&channel)
+	if _, err := ScheduledSenderMode(ctx, db.DB, channel); reasonOf(t, err) != "internbot_mode" {
+		t.Fatalf("sender mode: %v", err)
+	}
+}
+
+func TestAuthorizeScheduledGroupNeedsGroupRepliesMySQL(t *testing.T) {
+	connectScheduledMySQL(t)
+	f := seedScheduled(t, `{"chatbot_mode":"chatbot"}`)
+	_, err := AuthorizeScheduled(context.Background(), db.DB, f.tenantID, f.channelID, ScheduledRecipient{Via: ViaGroup, CRMGroupID: f.groupID, CustomerCode: "KH01"})
+	if reasonOf(t, err) != "group_reply_off" {
+		t.Fatalf("group replies off: %v", err)
+	}
+}
