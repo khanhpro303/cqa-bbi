@@ -398,3 +398,52 @@ export function streamName(streams: CaseStream[], key?: string | null) {
   if (!key) return ''
   return streams.find(s => s.key === key)?.name || key
 }
+
+export interface SystemUserOption {
+  value: string
+  title: string
+  name: string
+  email: string
+  role: string
+}
+
+/** Normalize Vietnamese diacritics and case so dropdown search matches with or without tone marks. */
+export function foldSearchText(value?: string | null): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+    .trim()
+}
+
+export function matchesFoldedSearch(query: string, fields: Array<string | null | undefined>): boolean {
+  const q = foldSearchText(query)
+  if (!q) return true
+  return fields.some(field => foldSearchText(field).includes(q))
+}
+
+/** Build concise display titles while keeping full email/role searchable in dropdown menus. */
+export function buildSystemUserOptions(
+  users: Array<{ user_id: string; name?: string; email: string; role?: string }>,
+): SystemUserOption[] {
+  const counts = new Map<string, number>()
+  for (const u of users) {
+    const label = (u.name || '').trim() || u.email
+    counts.set(label, (counts.get(label) || 0) + 1)
+  }
+  return users.map(u => {
+    const displayName = (u.name || '').trim()
+    const base = displayName || u.email
+    const title = (counts.get(base) || 0) > 1 && displayName && u.email
+      ? `${displayName} (${u.email})`
+      : base
+    return {
+      value: u.user_id,
+      title,
+      name: displayName || u.email,
+      email: u.email || '',
+      role: u.role || '',
+    }
+  })
+}

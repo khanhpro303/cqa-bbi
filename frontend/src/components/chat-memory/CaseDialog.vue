@@ -234,7 +234,7 @@
             </div>
           </v-col>
 
-          <v-col cols="12" md="5">
+          <v-col cols="12" md="5" class="case-dialog-fields">
             <v-select v-model="form.status" :items="statusOptions" :label="$t('cm_status')" variant="outlined" density="compact" class="mb-2" hide-details data-testid="case-status" />
             <v-row v-if="!internalWork" dense class="mb-2">
               <v-col cols="6"><v-select v-model="form.severity" :items="severityOptions" :label="$t('cc_severity')" variant="outlined" density="compact" hide-details /></v-col>
@@ -255,6 +255,7 @@
             <v-autocomplete
               v-if="internalWork && canManageAssignees"
               v-model="form.whitelistAssignee"
+              v-model:search="assigneeSearch"
               :items="whitelistAssigneeOptions"
               item-title="title"
               item-value="value"
@@ -264,16 +265,18 @@
               :no-data-text="$t('iw_no_mapped_whitelist_assignees')"
               :hint="whitelistAssignees.length === 0 ? $t('iw_no_mapped_whitelist_assignees_hint') : undefined"
               :persistent-hint="whitelistAssignees.length === 0"
+              :menu-props="{ minWidth: 300, maxWidth: 420, maxHeight: 320 }"
               variant="outlined"
               density="compact"
               clearable
-              class="mb-2"
+              clear-on-select
+              :class="['mb-2', 'case-assignee-field', { 'case-assignee-field--searching': Boolean(assigneeSearch.trim()) }]"
               :hide-details="whitelistAssignees.length > 0"
               data-testid="case-assignee"
             >
               <template #selection="{ item: sel }">
-                <div class="d-flex align-center ga-2 text-truncate">
-                  <v-avatar size="22" :color="safeAvatar(sel.avatar) ? undefined : 'teal-lighten-4'" class="flex-shrink-0">
+                <div class="d-flex align-center ga-2 text-truncate case-assignee-selection">
+                  <v-avatar size="22" :color="safeAvatar(sel.avatar) ? undefined : 'teal-lighten-4'" class="flex-shrink-0 case-avatar-ring">
                     <v-img v-if="safeAvatar(sel.avatar)" :src="safeAvatar(sel.avatar)" cover referrerpolicy="no-referrer" @error="markDialogAvatarFailed(sel.avatar)" />
                     <span v-else-if="assigneeInitial(sel.name)" class="text-caption font-weight-bold text-teal-darken-2">{{ assigneeInitial(sel.name) }}</span>
                     <v-icon v-else size="13" color="teal-darken-2">mdi-account</v-icon>
@@ -282,16 +285,24 @@
                 </div>
               </template>
               <template #item="{ props: itemProps, item: listItem }">
-                <v-list-item v-bind="itemProps" :title="undefined">
+                <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
                   <template #prepend>
-                    <v-avatar size="28" :color="safeAvatar(listItem.avatar) ? undefined : 'teal-lighten-4'" class="mr-2">
+                    <v-avatar size="28" :color="safeAvatar(listItem.avatar) ? undefined : 'teal-lighten-4'" class="mr-2 case-avatar-ring">
                       <v-img v-if="safeAvatar(listItem.avatar)" :src="safeAvatar(listItem.avatar)" cover referrerpolicy="no-referrer" @error="markDialogAvatarFailed(listItem.avatar)" />
                       <span v-else-if="assigneeInitial(listItem.name)" class="text-caption font-weight-bold text-teal-darken-2">{{ assigneeInitial(listItem.name) }}</span>
                       <v-icon v-else size="15" color="teal-darken-2">mdi-account</v-icon>
                     </v-avatar>
                   </template>
-                  <v-list-item-title>{{ listItem.name }}</v-list-item-title>
-                  <v-list-item-subtitle v-if="listItem.subtitle">{{ listItem.subtitle }}</v-list-item-subtitle>
+                  <v-list-item-title class="d-flex align-center ga-2 text-body-2 font-weight-medium">
+                    <span class="text-truncate">{{ listItem.name }}</span>
+                    <v-chip v-if="listItem.legacy" size="x-small" color="warning" variant="tonal" class="flex-shrink-0">
+                      {{ $t('iw_assignee_unmapped_current') }}
+                    </v-chip>
+                  </v-list-item-title>
+                  <v-list-item-subtitle v-if="listItem.subtitle && !listItem.legacy" class="text-caption">{{ listItem.subtitle }}</v-list-item-subtitle>
+                  <template v-if="form.whitelistAssignee?.value === listItem.value" #append>
+                    <v-icon size="18" color="teal">mdi-check</v-icon>
+                  </template>
                 </v-list-item>
               </template>
             </v-autocomplete>
@@ -358,7 +369,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import {
   assigneeInitial, type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, type InternalWorkAssigneeOption, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
-  elapsedMinutes, formatDateOnly, formatTimeOnly, isLineRedundantInRefs, issueTypeLabelKey, mergeCaseImages, normalizeComparableText, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName,
+  elapsedMinutes, formatDateOnly, formatTimeOnly, isLineRedundantInRefs, issueTypeLabelKey, matchesFoldedSearch, mergeCaseImages, normalizeComparableText, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName,
   workSourceColor, workSourceIcon, workSourceText,
 } from './labels'
 
@@ -387,6 +398,7 @@ const alerts = ref<CaseAlert[]>([])
 const alertsUnavailable = ref(false)
 const users = ref<{ user_id: string; name: string; email: string }[]>([])
 const whitelistAssignees = ref<InternalWorkAssigneeOption[]>([])
+const assigneeSearch = ref('')
 const failedDialogAvatars = ref<Record<string, boolean>>({})
 const initialWhitelistKey = ref('')
 const saving = ref(false)
@@ -564,12 +576,9 @@ const whitelistAssigneeOptions = computed<WhitelistAssigneePickerItem[]>(() => {
 })
 
 function filterWhitelistAssignee(_value: string, queryText: string, item?: { raw?: WhitelistAssigneePickerItem }): boolean {
-  const q = (queryText || '').trim().toLowerCase()
-  if (!q) return true
   const raw = item?.raw ?? (item as unknown as WhitelistAssigneePickerItem | undefined)
   if (!raw) return false
-  return [raw.title, raw.name, raw.userName, raw.userEmail, raw.zaloUserId, raw.subtitle]
-    .some(field => (field || '').toLowerCase().includes(q))
+  return matchesFoldedSearch(queryText, [raw.title, raw.name, raw.userName, raw.userEmail, raw.zaloUserId, raw.subtitle])
 }
 
 function syncWhitelistAssigneeSelection(c: CustomerCase) {
@@ -724,6 +733,7 @@ async function load(refreshSessionEvidence = false) {
   if (!refreshSessionEvidence) {
     initialWhitelistKey.value = ''
     form.whitelistAssignee = null
+    assigneeSearch.value = ''
   }
   events.value = []
   streams.value = []
@@ -1027,4 +1037,34 @@ defineExpose({ form, save, item, images, streams, alerts, internalWork, workAtta
 .work-attachment a { display: block; }
 .work-attachment img { display: block; width: 100%; max-height: 180px; object-fit: contain; border-radius: 4px; }
 .work-attachment a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.case-dialog-fields :deep(.v-field),
+.case-dialog-fields :deep(.v-field__input),
+.case-dialog-fields :deep(input::placeholder) {
+  font-size: 0.875rem;
+}
+.case-avatar-ring {
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+}
+.case-assignee-selection {
+  min-width: 0;
+  width: 100%;
+}
+.case-assignee-field :deep(.v-field--dirty input) {
+  position: absolute;
+  left: 0;
+  right: 0;
+  width: 100%;
+  padding-inline: inherit;
+}
+.case-assignee-field :deep(.v-field--dirty:not(.v-field--focused) input) {
+  opacity: 0;
+  pointer-events: none;
+}
+.case-assignee-field :deep(.v-field--focused .v-autocomplete__selection) {
+  opacity: 0.42;
+  transition: opacity 120ms ease-out;
+}
+.case-assignee-field--searching :deep(.v-autocomplete__selection) {
+  opacity: 0 !important;
+}
 </style>

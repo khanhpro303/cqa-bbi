@@ -13,7 +13,9 @@
         </v-alert>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" role="alert">{{ error }}</v-alert>
 
-        <div class="text-subtitle-2 font-weight-bold mb-2">{{ $t('iw_whitelist_user_mapping_title') }}</div>
+        <div class="d-flex flex-wrap align-center justify-space-between ga-2 mb-2">
+          <div class="text-subtitle-2 font-weight-bold">{{ $t('iw_whitelist_user_mapping_title') }}</div>
+        </div>
         <div v-if="loadingWhitelist" class="py-4 text-center">
           <v-progress-circular indeterminate size="24" />
         </div>
@@ -21,47 +23,96 @@
           {{ $t('iw_whitelist_user_mapping_empty') }}
         </v-alert>
         <div v-else class="mb-4">
-          <v-row v-for="item in whitelist" :key="item.id" dense align="center" class="mb-2 iw-whitelist-map-row">
-            <v-col cols="12" sm="5">
-              <div class="d-flex align-center ga-2 min-w-0">
-                <v-avatar size="30" :color="safeAvatar(item.avatar) ? undefined : 'teal-lighten-4'" class="flex-shrink-0">
-                  <v-img v-if="safeAvatar(item.avatar)" :src="safeAvatar(item.avatar)" :alt="item.name" cover referrerpolicy="no-referrer" />
-                  <span v-else-if="assigneeInitial(item.name)" class="text-caption font-weight-bold text-teal-darken-2">{{ assigneeInitial(item.name) }}</span>
-                  <v-icon v-else size="16" color="teal-darken-2">mdi-account</v-icon>
-                </v-avatar>
-                <div class="min-w-0 flex-grow-1">
-                  <div class="d-flex align-center ga-1">
-                    <span class="text-body-2 font-weight-medium text-truncate">{{ item.name }}</span>
-                    <v-chip size="x-small" :color="item.status === 'active' ? 'success' : 'warning'" variant="tonal" class="flex-shrink-0">
-                      {{ item.status === 'active' ? $t('users_whitelist_status_linked') : $t('users_whitelist_status_pending') }}
-                    </v-chip>
-                  </div>
-                  <div class="text-caption text-medium-emphasis text-truncate">
-                    <span v-if="item.channel?.name">OA: {{ item.channel.name }}</span>
-                    <span v-if="item.zalo_user_id">{{ item.channel?.name ? ' · ' : '' }}ID: {{ item.zalo_user_id }}</span>
+          <v-text-field
+            v-if="whitelist.length > 5"
+            v-model="whitelistQuery"
+            :placeholder="$t('iw_whitelist_filter_placeholder')"
+            prepend-inner-icon="mdi-magnify"
+            density="compact"
+            variant="outlined"
+            single-line
+            clearable
+            hide-details
+            class="mb-2 iw-dialog-field"
+          />
+          <v-sheet border rounded="lg" class="iw-whitelist-list">
+            <div v-if="filteredWhitelist.length === 0" class="py-4 px-3 text-center text-body-2 text-medium-emphasis">
+              {{ $t('iw_whitelist_filter_no_match') }}
+            </div>
+            <v-row
+              v-for="item in filteredWhitelist"
+              :key="item.id"
+              dense
+              align="center"
+              no-gutters
+              class="iw-whitelist-map-row"
+            >
+              <v-col cols="12" sm="6" class="pr-sm-3 mb-2 mb-sm-0">
+                <div class="d-flex align-center ga-2 min-w-0">
+                  <v-avatar size="30" :color="safeAvatar(item.avatar) ? undefined : 'teal-lighten-4'" class="flex-shrink-0 iw-avatar-ring">
+                    <v-img v-if="safeAvatar(item.avatar)" :src="safeAvatar(item.avatar)" :alt="item.name" cover referrerpolicy="no-referrer" />
+                    <span v-else-if="assigneeInitial(item.name)" class="text-caption font-weight-bold text-teal-darken-2">{{ assigneeInitial(item.name) }}</span>
+                    <v-icon v-else size="16" color="teal-darken-2">mdi-account</v-icon>
+                  </v-avatar>
+                  <div class="min-w-0 flex-grow-1">
+                    <div class="d-flex align-center ga-1">
+                      <span class="text-body-2 font-weight-medium text-truncate">{{ item.name }}</span>
+                      <v-chip size="x-small" :color="item.status === 'active' ? 'success' : 'warning'" variant="tonal" class="flex-shrink-0">
+                        {{ item.status === 'active' ? $t('users_whitelist_status_linked') : $t('users_whitelist_status_pending') }}
+                      </v-chip>
+                    </div>
+                    <div class="text-caption text-medium-emphasis text-truncate">
+                      <span v-if="item.channel?.name">OA: {{ item.channel.name }}</span>
+                      <span v-if="item.zalo_user_id" class="tabular-nums">{{ item.channel?.name ? ' · ' : '' }}ID: {{ item.zalo_user_id }}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </v-col>
-            <v-col cols="12" sm="7">
-              <v-autocomplete
-                :model-value="item.user_id || null"
-                :items="userOptions"
-                item-title="title"
-                item-value="value"
-                :label="$t('users_whitelist_col_system_user')"
-                :placeholder="$t('users_whitelist_select_system_user')"
-                clearable
-                density="compact"
-                variant="outlined"
-                hide-details
-                :loading="Boolean(savingWhitelist[item.id])"
-                :disabled="Boolean(savingWhitelist[item.id])"
-                :data-testid="`iw-whitelist-user-${item.id}`"
-                @update:model-value="val => mapWhitelistUser(item, val)"
-              />
-            </v-col>
-          </v-row>
+              </v-col>
+              <v-col cols="12" sm="6">
+                <v-autocomplete
+                  :model-value="item.user_id || null"
+                  :items="userOptions"
+                  item-title="title"
+                  item-value="value"
+                  :custom-filter="filterSystemUser"
+                  :aria-label="$t('users_whitelist_col_system_user')"
+                  :placeholder="$t('users_whitelist_select_system_user')"
+                  :no-data-text="$t('users_whitelist_no_system_users')"
+                  :menu-props="{ minWidth: 300, maxWidth: 420, maxHeight: 300 }"
+                  clearable
+                  single-line
+                  density="compact"
+                  variant="plain"
+                  hide-details
+                  class="iw-inline-user-picker"
+                  :loading="Boolean(savingWhitelist[item.id])"
+                  :disabled="Boolean(savingWhitelist[item.id])"
+                  :data-testid="`iw-whitelist-user-${item.id}`"
+                  @update:model-value="val => mapWhitelistUser(item, val)"
+                >
+                  <template #item="{ props: itemProps, item: listItem }">
+                    <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
+                      <template #prepend>
+                        <v-avatar size="28" color="grey-lighten-3" class="mr-2">
+                          <span class="text-caption font-weight-bold text-medium-emphasis">{{ assigneeInitial(listItem.name) || '?' }}</span>
+                        </v-avatar>
+                      </template>
+                      <v-list-item-title class="d-flex align-center ga-2 text-body-2 font-weight-medium">
+                        <span class="text-truncate">{{ listItem.name }}</span>
+                        <v-chip v-if="listItem.role" size="x-small" variant="tonal" class="text-uppercase flex-shrink-0">
+                          {{ listItem.role }}
+                        </v-chip>
+                      </v-list-item-title>
+                      <v-list-item-subtitle v-if="listItem.email" class="text-caption">{{ listItem.email }}</v-list-item-subtitle>
+                      <template v-if="item.user_id === listItem.value" #append>
+                        <v-icon size="18" color="primary">mdi-check</v-icon>
+                      </template>
+                    </v-list-item>
+                  </template>
+                </v-autocomplete>
+              </v-col>
+            </v-row>
+          </v-sheet>
         </div>
 
         <v-expansion-panels v-if="channels.length > 0" variant="accordion" class="mt-2">
@@ -92,13 +143,32 @@
                     />
                   </v-col>
                   <v-col cols="10" sm="6">
-                    <v-select
+                    <v-autocomplete
                       v-model="mapping.user_id"
                       :items="userOptions"
+                      item-title="title"
+                      item-value="value"
+                      :custom-filter="filterSystemUser"
                       :label="$t('cc_assignee')"
+                      :placeholder="$t('users_whitelist_select_system_user')"
+                      :menu-props="{ minWidth: 280, maxWidth: 400, maxHeight: 300 }"
                       density="compact"
+                      variant="outlined"
                       hide-details
-                    />
+                      class="iw-dialog-field"
+                    >
+                      <template #item="{ props: itemProps, item: listItem }">
+                        <v-list-item v-bind="itemProps" :title="undefined" density="comfortable">
+                          <template #prepend>
+                            <v-avatar size="26" color="grey-lighten-3" class="mr-2">
+                              <span class="text-caption font-weight-bold text-medium-emphasis">{{ assigneeInitial(listItem.name) || '?' }}</span>
+                            </v-avatar>
+                          </template>
+                          <v-list-item-title class="text-body-2 font-weight-medium">{{ listItem.name }}</v-list-item-title>
+                          <v-list-item-subtitle v-if="listItem.email" class="text-caption">{{ listItem.email }}</v-list-item-subtitle>
+                        </v-list-item>
+                      </template>
+                    </v-autocomplete>
                   </v-col>
                   <v-col cols="2" sm="1" class="d-flex justify-end">
                     <v-btn
@@ -142,10 +212,10 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
-import { assigneeInitial, safeZaloAvatarUrl, type CaseChannel } from './labels'
+import { assigneeInitial, buildSystemUserOptions, matchesFoldedSearch, safeZaloAvatarUrl, type CaseChannel, type SystemUserOption } from './labels'
 
 type Mapping = { zalo_user_id: string; user_id: string }
-type User = { user_id: string; name: string; email: string }
+type User = { user_id: string; name: string; email: string; role?: string }
 type WhitelistEntry = {
   id: string
   name: string
@@ -172,6 +242,7 @@ const loadedChannel = ref('')
 const assignees = ref<Mapping[]>([])
 const users = ref<User[]>([])
 const whitelist = ref<WhitelistEntry[]>([])
+const whitelistQuery = ref('')
 const loadingWhitelist = ref(false)
 const savingWhitelist = ref<Record<string, boolean>>({})
 const loading = ref(false)
@@ -183,10 +254,21 @@ let request = 0
 let whitelistRequest = 0
 
 const channelOptions = computed(() => props.channels.map(channel => ({ title: channel.name, value: channel.id })))
-const userOptions = computed(() => users.value.map(user => ({
-  title: user.name ? `${user.name} · ${user.email}` : user.email,
-  value: user.user_id,
-})))
+const userOptions = computed(() => buildSystemUserOptions(users.value))
+const filteredWhitelist = computed(() => {
+  const q = whitelistQuery.value.trim()
+  if (!q) return whitelist.value
+  return whitelist.value.filter(item => {
+    const mapped = users.value.find(u => u.user_id === item.user_id)
+    return matchesFoldedSearch(q, [item.name, item.zalo_user_id, item.channel?.name, mapped?.name, mapped?.email])
+  })
+})
+
+function filterSystemUser(_value: string, queryText: string, item?: { raw?: SystemUserOption }): boolean {
+  const raw = item?.raw ?? (item as unknown as SystemUserOption | undefined)
+  if (!raw) return false
+  return matchesFoldedSearch(queryText, [raw.name, raw.email, raw.role])
+}
 
 function safeAvatar(raw?: string | null): string {
   return safeZaloAvatarUrl(raw)
@@ -295,6 +377,7 @@ async function save() {
 watch(() => props.modelValue, open => {
   if (!open) return
   error.value = ''
+  whitelistQuery.value = ''
   void loadWhitelistAndUsers()
   if (!props.channels.some(channel => channel.id === channelId.value)) {
     channelId.value = props.channels[0]?.id || ''
@@ -318,9 +401,69 @@ defineExpose({ channelId, assignees, users, whitelist, load, loadWhitelistAndUse
 
 <style scoped>
 .min-w-0 { min-width: 0; }
+.tabular-nums { font-variant-numeric: tabular-nums; }
+.iw-avatar-ring { border: 1px solid rgba(var(--v-theme-on-surface), 0.1); }
+.iw-whitelist-list {
+  overflow: hidden;
+  background: rgb(var(--v-theme-surface));
+}
 .iw-whitelist-map-row {
-  padding: 6px 8px;
+  padding: 10px 12px;
+  transition: background-color 150ms ease-out;
+}
+.iw-whitelist-map-row:not(:last-child) {
+  border-bottom: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+}
+.iw-whitelist-map-row:hover {
+  background: rgba(var(--v-theme-on-surface), 0.02);
+}
+.iw-dialog-field :deep(.v-field),
+.iw-dialog-field :deep(.v-field__input),
+.iw-dialog-field :deep(input::placeholder) {
+  font-size: 0.875rem;
+}
+.iw-inline-user-picker :deep(.v-field) {
+  --v-input-control-height: 34px;
+  --v-field-padding-start: 0px;
+  --v-field-padding-end: 0px;
+  font-size: 0.875rem;
   border-radius: 8px;
-  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+  padding-inline: 10px 6px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.12);
+  background: rgba(var(--v-theme-on-surface), 0.025);
+  transition: background-color 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out;
+}
+.iw-inline-user-picker :deep(.v-field__input) {
+  min-height: 34px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  font-size: 0.875rem;
+  line-height: 1.4;
+  align-items: center;
+}
+.iw-inline-user-picker :deep(.v-field__append-inner),
+.iw-inline-user-picker :deep(.v-field__clearable) {
+  align-items: center;
+  padding-top: 0;
+  padding-bottom: 0;
+}
+.iw-inline-user-picker :deep(.v-field__clearable .v-icon),
+.iw-inline-user-picker :deep(.v-autocomplete__menu-icon) {
+  font-size: 18px;
+  opacity: 0.55;
+}
+.iw-inline-user-picker :deep(input::placeholder) {
+  font-size: 0.875rem;
+  opacity: 0.58;
+}
+.iw-inline-user-picker :deep(.v-field:hover) {
+  background-color: rgba(var(--v-theme-on-surface), 0.045);
+  border-color: rgba(var(--v-theme-on-surface), 0.22);
+}
+.iw-inline-user-picker :deep(.v-field--focused),
+.iw-inline-user-picker :deep(.v-field--focused:hover) {
+  background-color: rgb(var(--v-theme-surface));
+  border-color: rgba(var(--v-theme-primary), 0.72);
+  box-shadow: 0 0 0 2px rgba(var(--v-theme-primary), 0.12);
 }
 </style>

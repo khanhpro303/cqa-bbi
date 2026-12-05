@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import CasesPanel from '../components/chat-memory/CasesPanel.vue'
 import CaseDialog from '../components/chat-memory/CaseDialog.vue'
 import InternalWorkAssigneesDialog from '../components/chat-memory/InternalWorkAssigneesDialog.vue'
-import { elapsedMinutes, mergeCaseImages, parseCaseImages, waitingHours } from '../components/chat-memory/labels'
+import { buildSystemUserOptions, elapsedMinutes, matchesFoldedSearch, mergeCaseImages, parseCaseImages, waitingHours } from '../components/chat-memory/labels'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), put: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
@@ -357,10 +358,28 @@ describe('Complaint cases panel', () => {
       if (url.endsWith('/users')) throw new Error('internal work must pick from mapped whitelist assignees, not raw /users')
       return { data: [] }
     })
+    const VAutocompleteStub = defineComponent({
+      name: 'VAutocomplete',
+      props: {
+        modelValue: null,
+        items: null,
+        search: String,
+        clearOnSelect: Boolean,
+        menuProps: Object,
+        customFilter: Function,
+      },
+      setup(_, { attrs }) {
+        return () => h('div', attrs)
+      },
+    })
     mocks.patch.mockResolvedValue({ data: { case: { ...work, assignee_whitelist_id: 'wl-minh', assignee_id: 'u-minh', assignee_name: 'Bbi - Minh' } } })
     const wrapper = shallowMount(CaseDialog, {
       props: { modelValue: true, tenantId: 't1', caseId: 'c1', caseKind: 'internal_work', canManageAssignees: true },
-      global: { mocks: { $t: (k: string) => k } },
+      global: {
+        mocks: { $t: (k: string) => k },
+        renderStubDefaultSlot: true,
+        stubs: { VAutocomplete: VAutocompleteStub },
+      },
     })
     await flushPromises()
     expect(wrapper.find('[data-testid="case-assignee"]').exists()).toBe(true)
@@ -370,6 +389,13 @@ describe('Complaint cases panel', () => {
 
     const vm = wrapper.vm as any
     expect(vm.form.whitelistAssignee?.value).toBe('wl-chau')
+    const assigneeAutocomplete = wrapper.findComponent(VAutocompleteStub)
+    expect(assigneeAutocomplete.props('clearOnSelect')).toBe(true)
+    expect(assigneeAutocomplete.props('menuProps')).toMatchObject({ minWidth: 300 })
+    const assigneeFilter = assigneeAutocomplete.props('customFilter') as any
+    expect(assigneeFilter('', 'chau', { raw: vm.form.whitelistAssignee })).toBe(true)
+    expect(assigneeFilter('', 'oa bbi', { raw: vm.form.whitelistAssignee })).toBe(true)
+    expect(assigneeFilter('', 'khong-khop', { raw: vm.form.whitelistAssignee })).toBe(false)
     vm.form.whitelistAssignee = vm.whitelistAssigneeOptions.find((o: any) => o.value === 'wl-minh')
     await vm.save()
     expect(mocks.patch).toHaveBeenCalledWith('/tenants/t1/internal-work/c1', {
@@ -474,6 +500,69 @@ describe('Complaint cases panel', () => {
     expect(mocks.put).toHaveBeenCalledWith('/tenants/t1/zalo-whitelist/wl-1/user', { user_id: 'user-chau' })
     expect(vm.whitelist[0].user_id).toBe('user-chau')
     expect(wrapper.emitted('saved')).toBeTruthy()
+  })
+
+  it('uses plain inline user pickers and filters long whitelist lists in InternalWorkAssigneesDialog', async () => {
+    const whitelistRows = [
+      { id: 'wl-1', name: 'Lâm Khải', status: 'active', zalo_user_id: '10001', user_id: '', channel: { name: 'OA BBI' } },
+      { id: 'wl-2', name: 'Performance', status: 'active', zalo_user_id: '10002', user_id: '', channel: { name: 'OA BBI' } },
+      { id: 'wl-3', name: 'Sales Admin 1', status: 'active', zalo_user_id: '10003', user_id: '', channel: { name: 'OA BBI' } },
+      { id: 'wl-4', name: 'Sales Admin 2', status: 'active', zalo_user_id: '10004', user_id: '', channel: { name: 'OA BBI' } },
+      { id: 'wl-5', name: 'Sales Thị trường 1', status: 'active', zalo_user_id: '10005', user_id: '', channel: { name: 'OA BBI' } },
+      { id: 'wl-6', name: 'BB', status: 'active', zalo_user_id: '10006', user_id: '', channel: { name: 'OA BBI' } },
+    ]
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/zalo-whitelist')) return { data: whitelistRows }
+      if (url.endsWith('/users')) return { data: [{ user_id: 'user-chau', name: 'Nguyễn Châu', email: 'chau@bbi.vn', role: 'admin' }] }
+      return { data: { assignees: [], users: [] } }
+    })
+    const VAutocompleteStub = defineComponent({
+      name: 'VAutocomplete',
+      props: {
+        modelValue: null,
+        items: null,
+        variant: String,
+        singleLine: Boolean,
+        placeholder: String,
+        menuProps: Object,
+        customFilter: Function,
+      },
+      setup(_, { attrs }) {
+        return () => h('div', attrs)
+      },
+    })
+    const VTextFieldStub = defineComponent({
+      name: 'VTextField',
+      props: { modelValue: String, placeholder: String },
+      emits: ['update:modelValue'],
+      setup(props, { attrs }) {
+        return () => h('input', { ...attrs, value: props.modelValue, placeholder: props.placeholder })
+      },
+    })
+    const wrapper = shallowMount(InternalWorkAssigneesDialog, {
+      props: { modelValue: true, tenantId: 't1', channels: [] },
+      global: {
+        mocks: { $t: (k: string) => k },
+        renderStubDefaultSlot: true,
+        stubs: { VAutocomplete: VAutocompleteStub, VTextField: VTextFieldStub },
+      },
+    })
+    await flushPromises()
+
+    const pickers = wrapper.findAllComponents(VAutocompleteStub)
+    expect(pickers).toHaveLength(6)
+    expect(pickers[0].props('variant')).toBe('plain')
+    expect(pickers[0].props('singleLine')).toBe(true)
+    expect(pickers[0].props('placeholder')).toBe('users_whitelist_select_system_user')
+    expect(pickers[0].props('menuProps')).toMatchObject({ minWidth: 300 })
+
+    const filterInput = wrapper.findComponent(VTextFieldStub)
+    expect(filterInput.exists()).toBe(true)
+    expect(filterInput.props('placeholder')).toBe('iw_whitelist_filter_placeholder')
+    await filterInput.vm.$emit('update:modelValue', 'lam khai')
+    await flushPromises()
+    expect(wrapper.findAllComponents(VAutocompleteStub)).toHaveLength(1)
+    expect(wrapper.find('[data-testid="iw-whitelist-user-wl-1"]').exists()).toBe(true)
   })
 
   it('saves Zalo-to-staff assignment mappings per channel', async () => {
@@ -750,5 +839,21 @@ describe('case labels', () => {
     const legacy = { url: 'https://f1.zdn.vn/a.jpg', description: 'cũ' }
     const archived = { image_id: '27d2a5ad-8d38-4f4f-93c3-d0f7bc673b81', url: legacy.url, description: 'đã lưu' }
     expect(mergeCaseImages([legacy], [archived], [archived])).toEqual([archived])
+  })
+
+  it('builds concise disambiguated user options and supports folded Vietnamese search', () => {
+    const options = buildSystemUserOptions([
+      { user_id: '1', name: 'Lâm Khải', email: 'khai@bbi.vn', role: 'owner' },
+      { user_id: '2', name: 'Nguyễn Châu', email: 'chau1@bbi.vn', role: 'admin' },
+      { user_id: '3', name: 'Nguyễn Châu', email: 'chau2@bbi.vn', role: 'member' },
+    ])
+    expect(options.map(o => o.title)).toEqual([
+      'Lâm Khải',
+      'Nguyễn Châu (chau1@bbi.vn)',
+      'Nguyễn Châu (chau2@bbi.vn)',
+    ])
+    expect(matchesFoldedSearch('lam khai', ['Lâm Khải'])).toBe(true)
+    expect(matchesFoldedSearch('cong no', ['Sales Admin Công Nợ'])).toBe(true)
+    expect(matchesFoldedSearch('khai2', ['Lâm Khải', 'khai@bbi.vn'])).toBe(false)
   })
 })
