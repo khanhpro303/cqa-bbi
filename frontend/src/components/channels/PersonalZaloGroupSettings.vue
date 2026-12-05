@@ -88,6 +88,16 @@
     <v-divider class="my-4" />
     <div class="text-body-2 font-weight-medium mb-1">{{ $t('chat_memory_settings_title') }}</div>
     <v-switch
+      v-model="settings.chat_memory_issue_alerts"
+      :label="$t('chat_memory_issue_alerts')"
+      :hint="$t('personal_zalo_chat_memory_issue_alerts_hint')"
+      persistent-hint
+      density="compact"
+      color="primary"
+      class="mb-2"
+      data-testid="personal-zalo-chat-memory-issue-alerts"
+    />
+    <v-switch
       v-model="settings.chat_memory_profile_in_prompt"
       :label="$t('chat_memory_profile_in_prompt')"
       :hint="$t('personal_zalo_chat_memory_profile_in_prompt_hint')"

@@ -16,6 +16,7 @@
           <v-tab v-if="isZaloChatbotChannel" :id="dialogId + '-chatbot-tab'" value="chatbot" :aria-controls="dialogId + '-chatbot'">{{ $t('chatbot_session') }}</v-tab>
           <v-tab v-if="isZaloChatbotChannel" :id="dialogId + '-groups-tab'" value="groups" :aria-controls="dialogId + '-groups'">{{ $t('zalo_group_settings_tab') }}</v-tab>
           <v-tab v-if="isZaloChatbotChannel" :id="dialogId + '-complaints-tab'" value="complaints" :aria-controls="dialogId + '-complaints'">{{ $t('complaint_settings_tab') }}</v-tab>
+          <v-tab v-if="isZaloChatbotChannel" :id="dialogId + '-internal-work-tab'" value="internal_work" :aria-controls="dialogId + '-internal-work'">{{ $t('iw_alert_tab') }}</v-tab>
         </v-tabs>
 
         <div class="edit-dialog-scroll">
@@ -156,6 +157,14 @@
                 @validity="complaintSettingsValid = $event"
               />
             </v-window-item>
+            <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-internal-work'" value="internal_work" role="tabpanel" :aria-labelledby="dialogId + '-internal-work-tab'" class="px-1 pt-3 pb-1">
+              <InternalWorkAlertSettings
+                v-if="open && initialChannel"
+                :key="editChannelId"
+                v-model="editInternalWorkAlerts"
+                :tenant-id="tenantId"
+              />
+            </v-window-item>
           </v-window>
         </div>
       </v-card-text>
@@ -183,6 +192,7 @@ import { useAuthStore } from '../../stores/auth'
 import { useChannelStore, type Channel } from '../../stores/channels'
 import { useChatbotStore } from '../../stores/chatbot'
 import ComplaintCaseSettings from './ComplaintCaseSettings.vue'
+import InternalWorkAlertSettings from './InternalWorkAlertSettings.vue'
 import PersonalZaloBotModePicker from './PersonalZaloBotModePicker.vue'
 import PersonalZaloGroupSettings from './PersonalZaloGroupSettings.vue'
 import PersonalZaloInternbotSettings from './PersonalZaloInternbotSettings.vue'
@@ -242,6 +252,15 @@ const editComplaintSettings = computed({
   set: (settings) => {
     if (editChannelType.value === 'zalo_oa') editGroupSettings.value = settings as typeof editGroupSettings.value
     else editPersonalGroupSettings.value = settings as typeof editPersonalGroupSettings.value
+  },
+})
+const editInternalWorkAlerts = computed({
+  get: () => editChannelType.value === 'zalo_oa'
+    ? editGroupSettings.value.internal_work_alerts
+    : editPersonalGroupSettings.value.internal_work_alerts,
+  set: (value) => {
+    if (editChannelType.value === 'zalo_oa') editGroupSettings.value.internal_work_alerts = value
+    else editPersonalGroupSettings.value.internal_work_alerts = value
   },
 })
 const complaintSettingsValid = ref(true)

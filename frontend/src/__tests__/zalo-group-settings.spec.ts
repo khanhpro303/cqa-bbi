@@ -122,3 +122,31 @@ describe('complaint days and streams', () => {
     expect(zaloGroupSettingsPatch(readZaloGroupSettings(original), original)).toEqual({})
   })
 })
+
+describe('unanswered questions and internal work alerts', () => {
+  it('keeps the unanswered handover switch off until turned on and saves only that change', () => {
+    const original = { handover_alert_group_id: 'g1' }
+    const settings = readZaloGroupSettings(original)
+    expect(settings.unanswered_handover_enabled).toBe(false)
+    expect(zaloGroupSettingsPatch(settings, original)).toEqual({})
+    settings.unanswered_handover_enabled = true
+    expect(zaloGroupSettingsPatch(settings, original)).toEqual({ unanswered_handover_enabled: true })
+  })
+
+  it('reads internal work alerts with the assignee on by default and keys new streams', () => {
+    const original = { internal_work_alerts: { enabled: true, streams: [{ key: 'kho', name: 'Kho', group_id: 'g-kho' }] } }
+    const settings = readZaloGroupSettings(original)
+    expect(settings.internal_work_alerts).toMatchObject({ enabled: true, notify_assignee: true, also_group: false })
+    expect(zaloGroupSettingsPatch(settings, original)).toEqual({})
+    settings.internal_work_alerts.streams.push({ key: '', name: ' Giao hàng ', description: '', group_id: '', staff_id: 'w1' })
+    expect(zaloGroupSettingsPatch(settings, original)).toEqual({
+      internal_work_alerts: {
+        enabled: true, notify_assignee: true, also_group: false, include_handover: false, default_group_id: '', default_staff_id: '',
+        streams: [
+          { key: 'kho', name: 'Kho', description: '', group_id: 'g-kho', staff_id: '' },
+          { key: 'giao_hang', name: 'Giao hàng', description: '', group_id: '', staff_id: 'w1' },
+        ],
+      },
+    })
+  })
+})

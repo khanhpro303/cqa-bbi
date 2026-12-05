@@ -72,6 +72,16 @@
       :hint="$t('handover_alert_group_hint')"
       persistent-hint
     />
+    <v-switch
+      v-model="settings.unanswered_handover_enabled"
+      :label="$t('unanswered_handover_enabled')"
+      :hint="$t('unanswered_handover_enabled_hint')"
+      persistent-hint
+      density="compact"
+      color="primary"
+      class="mt-2"
+      data-testid="unanswered-handover-enabled"
+    />
 
     <v-divider class="my-3" />
     <AIFailureAlertSettings

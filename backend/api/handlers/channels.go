@@ -377,6 +377,10 @@ func UpdateChannel(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_personal_zalo_chatbot_settings", "details": err.Error()})
 				return
 			}
+			if errKey, err := normalizeInternalWorkAlertMetadata(c.Request.Context(), channel, merged); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": errKey, "details": err.Error()})
+				return
+			}
 			out, _ := json.Marshal(merged)
 			metadata = string(out)
 		case "zalo_oa":
@@ -401,6 +405,10 @@ func UpdateChannel(c *gin.Context) {
 				}
 			}
 			if errKey, err := normalizeComplaintSettings(tenantID, merged); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": errKey, "details": err.Error()})
+				return
+			}
+			if errKey, err := normalizeInternalWorkAlertMetadata(c.Request.Context(), channel, merged); err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": errKey, "details": err.Error()})
 				return
 			}
