@@ -489,17 +489,18 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-// GroupLine is one message posted in a Zalo OA group while no chatbot
-// session is open (staff talking to the customer, a customer asking a
-// colleague...). Staff marks a whitelisted employee.
+// GroupLine carries a Zalo OA transcript message that does not open a session.
+// For direct chats, ZaloUserID identifies the peer when the sender is the OA.
 type GroupLine struct {
 	TenantID    string
 	ChannelID   string
 	ZaloGroupID string
+	ZaloUserID  string
 	GroupName   string
 	SenderID    string
 	SenderName  string
 	Staff       bool
+	Outbound    bool
 	Inbound
 }
 
@@ -509,13 +510,28 @@ type GroupLine struct {
 // chat session: the summarizer, profiles and alerts stay limited to bot
 // sessions. Errors are logged, never returned.
 func RecordGroupLine(ctx context.Context, line GroupLine) {
-	if !Enabled() || line.TenantID == "" || line.ChannelID == "" || line.ZaloGroupID == "" {
+	if line.ZaloGroupID == "" {
 		return
+	}
+	if err := RecordZaloOALine(context.WithoutCancel(ctx), line); err != nil {
+		log.Printf("[chat-memory] record group line group=%s: %v", line.ZaloGroupID, err)
+	}
+}
+
+// RecordZaloOALine stores the native ID, quote edge and attachments for an
+// authorized OA webhook without creating or changing a chatbot session.
+func RecordZaloOALine(ctx context.Context, line GroupLine) error {
+	peer := line.ZaloUserID
+	if peer == "" {
+		peer = line.SenderID
+	}
+	if !Enabled() || db.DB == nil || line.TenantID == "" || line.ChannelID == "" || (line.ZaloGroupID == "" && peer == "") {
+		return nil
 	}
 	if strings.TrimSpace(line.Text) == "" && line.Attachments == nil {
-		return
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	ctx, cancel := context.WithTimeout(ctx, recordTimeout)
 	defer cancel()
 	if line.SentAt.IsZero() {
 		line.SentAt = time.Now()
@@ -526,6 +542,8 @@ func RecordGroupLine(ctx context.Context, line GroupLine) {
 	senderType, source := "customer", "customer"
 	if line.Staff {
 		senderType, source = "agent", "staff"
+	} else if line.Outbound {
+		senderType, source = "agent", "oa_outbound"
 	}
 	raw := map[string]interface{}{
 		"cqa_live":       true,
@@ -544,26 +562,22 @@ func RecordGroupLine(ctx context.Context, line GroupLine) {
 			attachments = string(b)
 		}
 	}
-	t := Turn{TenantID: line.TenantID, ChannelID: line.ChannelID, ZaloUserID: line.SenderID, ZaloGroupID: line.ZaloGroupID, GroupName: line.GroupName}
-	if db.DB == nil {
-		return
-	}
+	t := Turn{TenantID: line.TenantID, ChannelID: line.ChannelID, ZaloUserID: peer, ZaloGroupID: line.ZaloGroupID, GroupName: line.GroupName}
 	tx := db.DB.WithContext(ctx)
 	convID, err := ensureConversation(tx, t, line.SentAt)
-	if err == nil {
-		_, err = insertMessage(tx, line.TenantID, convID, recordedMessage{
-			ExternalID:  line.MessageID,
-			SenderType:  senderType,
-			SenderName:  line.SenderName,
-			SenderExtID: line.SenderID,
-			Content:     line.Text,
-			ContentType: line.ContentType,
-			Attachments: attachments,
-			SentAt:      line.SentAt,
-			Raw:         raw,
-		})
-	}
 	if err != nil {
-		log.Printf("[chat-memory] record group line group=%s: %v", line.ZaloGroupID, err)
+		return err
 	}
+	_, err = insertMessage(tx, line.TenantID, convID, recordedMessage{
+		ExternalID:  line.MessageID,
+		SenderType:  senderType,
+		SenderName:  line.SenderName,
+		SenderExtID: line.SenderID,
+		Content:     line.Text,
+		ContentType: line.ContentType,
+		Attachments: attachments,
+		SentAt:      line.SentAt,
+		Raw:         raw,
+	})
+	return err
 }

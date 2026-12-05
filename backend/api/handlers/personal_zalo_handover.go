@@ -146,7 +146,11 @@ func personalZaloHandoverScope(channel models.Channel, req personalZaloChatbotRe
 }
 
 func personalZaloHandoverHistory(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) string {
-	return strings.Join(internbotConversationLines(ctx, channel, req), "\n") + personalZaloQuotedContext(req)
+	history := strings.Join(internbotConversationLines(ctx, channel, req), "\n")
+	if len(req.ResolvedQuoteSources) > 0 {
+		history += req.ImageContext
+	}
+	return history + personalZaloQuotedContext(req)
 }
 
 func preparePersonalZaloExistingHandover(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest) engine.ZaloHandoverWork {

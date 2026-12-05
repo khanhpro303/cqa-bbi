@@ -252,6 +252,8 @@ func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 	payload.CollectedWorkMedia = casework.NormalizeAttachments(sources)
 	payload.CollectedReplyRefs = replyRefs
 	payload.ResolvedReplies = nil
+	payload.ResolvedReplyChain = nil
+	payload.ResolvedReplyMedia = nil
 	sum := sha256.Sum256([]byte(strings.Join(ids, "\x00") + "\x00" + text))
 	payload.Message.MsgID = "turn-" + hex.EncodeToString(sum[:16])
 	return payload, text != "" || len(payload.CollectedWorkMedia) > 0

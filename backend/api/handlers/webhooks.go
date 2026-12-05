@@ -92,7 +92,7 @@ func ZaloWebhookHandler(cfg *config.Config) gin.HandlerFunc {
 		}
 
 		if workers.IsZaloOAOutboundContextEvent(payload.EventName) {
-			if err := workers.RecordZaloOAOutboundContext(c.Request.Context(), payload); err != nil {
+			if err := workers.RecordZaloOAOutboundContext(c.Request.Context(), payload, cfg.EncryptionKey); err != nil {
 				log.Printf("[zalo-webhook] failed to record OA conversation context: %v", err)
 				c.JSON(http.StatusServiceUnavailable, gin.H{"status": "retry"})
 				return

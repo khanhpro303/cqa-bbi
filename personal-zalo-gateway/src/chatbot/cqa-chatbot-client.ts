@@ -21,6 +21,7 @@ const zaloMessageID = /^\d{1,128}$/;
 const receiptUUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const maxInboundImages = 4;
 const maxSourceAttachments = 8;
+const maxZaloReplyDepth = 8;
 
 export interface SourceAttachment {
   message_id: string;
@@ -31,8 +32,14 @@ export interface SourceAttachment {
 
 export interface ZaloReplyContext {
   message_id: string;
+  // Prevents the server from recovering content the gateway has already
+  // rejected as recalled, deleted or inconsistent with the live reply.
+  unavailable?: true;
   text?: string;
   sender_name?: string;
+  sent_at?: string;
+  image_attachments?: Array<{ url: string }>;
+  source_attachments?: SourceAttachment[];
 }
 
 export interface ChatbotReplyImage {
@@ -299,6 +306,8 @@ export function buildChatbotRequest(
     if (message.threadType === 'user') payload.multiple_images = true;
     const zaloReply = resolvedZaloReply(account, message);
     if (zaloReply) payload.zalo_reply = zaloReply;
+    const zaloReplyChain = resolvedZaloReplyChain(account, message);
+    if (zaloReplyChain.length) payload.zalo_reply_chain = zaloReplyChain;
     if (grouped) {
       payload.turn_collection_mode = collectionMode;
       const collected = collectedTurnMessages(
@@ -336,6 +345,23 @@ export function buildChatbotRequest(
     payload.delivery_digest = deliveryRequest.digest;
   }
   if (deliveryRequest?.kind === 'internbot_authorization') payload.supervisor_group_id = deliveryRequest.groupId;
+  const stripReplyDetails = (reply: ZaloReplyContext | undefined) => {
+    if (!reply) return;
+    delete reply.text;
+    delete reply.sender_name;
+    delete reply.sent_at;
+    delete reply.image_attachments;
+    delete reply.source_attachments;
+  };
+  const omitReplyChains = () => {
+    let omitted = Object.hasOwn(payload, 'zalo_reply_chain');
+    delete payload.zalo_reply_chain;
+    for (const member of (payload.turn_messages as RecentThreadMessage[] | undefined) || []) {
+      omitted ||= Object.hasOwn(member, 'zalo_reply_chain');
+      delete member.zalo_reply_chain;
+    }
+    return omitted;
+  };
   let body = JSON.stringify(payload);
   // The signed endpoint caps requests at 32 KiB. Keep the collected messages
   // intact and trim the oldest optional context first if escaped text is large.
@@ -343,18 +369,35 @@ export function buildChatbotRequest(
     delete payload.internbot_turn_messages;
     delete payload.internbot_text;
     const recent = payload.recent_messages as RecentThreadMessage[] | undefined;
-    const stripReplyDetails = (reply: ZaloReplyContext | undefined) => {
-      if (!reply) return;
-      delete reply.text;
-      delete reply.sender_name;
-    };
     stripReplyDetails(payload.zalo_reply as ZaloReplyContext | undefined);
+    for (const reply of (payload.zalo_reply_chain as ZaloReplyContext[] | undefined) || []) {
+      stripReplyDetails(reply);
+    }
     for (const member of (payload.turn_messages as RecentThreadMessage[] | undefined) || []) {
       stripReplyDetails(member.zalo_reply);
+      for (const reply of member.zalo_reply_chain || []) stripReplyDetails(reply);
     }
     body = JSON.stringify(payload);
     while (recent?.length && Buffer.byteLength(body) > 32 * 1024) {
       recent.shift();
+      body = JSON.stringify(payload);
+    }
+    if (Buffer.byteLength(body) > 32 * 1024 && omitReplyChains()) {
+      body = JSON.stringify(payload);
+    }
+    if (Buffer.byteLength(body) > 32 * 1024) return null;
+  }
+  if (!grouped && Buffer.byteLength(body) > 32 * 1024) {
+    const chain = (payload.zalo_reply_chain as ZaloReplyContext[] | undefined) || [];
+    for (let index = chain.length - 1; index >= 0 && Buffer.byteLength(body) > 32 * 1024; index--) {
+      stripReplyDetails(chain[index]);
+      body = JSON.stringify(payload);
+    }
+    if (Buffer.byteLength(body) > 32 * 1024) {
+      stripReplyDetails(payload.zalo_reply as ZaloReplyContext | undefined);
+      body = JSON.stringify(payload);
+    }
+    if (Buffer.byteLength(body) > 32 * 1024 && omitReplyChains()) {
       body = JSON.stringify(payload);
     }
     if (Buffer.byteLength(body) > 32 * 1024) return null;
@@ -388,6 +431,7 @@ export interface RecentThreadMessage {
   catalog_image_attachments?: Array<{ url: string }>;
   mentions?: ZaloPersonMention[];
   zalo_reply?: ZaloReplyContext;
+  zalo_reply_chain?: ZaloReplyContext[];
 }
 
 function storedZaloReplyID(rawData: Record<string, unknown> | undefined): string | undefined {
@@ -446,6 +490,85 @@ function resolvedZaloReply(
     message_id: messageId,
     ...(text ? { text: text.slice(0, recentMessageChars) } : {}),
   };
+}
+
+function storedRecordAttachments(record: GatewayAccountRecord['threads'][string]['messages'][string]): GatewayAttachment[] {
+  if (record.attachments?.length) return record.attachments;
+  if (record.contentType !== 'image' && record.contentType !== 'file') return [];
+  try {
+    const media = JSON.parse(record.content);
+    return record.contentType === 'image'
+      ? imageAttachmentsFromContent(media)
+      : fileAttachmentsFromContent(media);
+  } catch {
+    return [];
+  }
+}
+
+function resolvedZaloReplyChain(
+  account: GatewayAccountRecord,
+  message: IncomingGatewayMessage,
+): ZaloReplyContext[] {
+  const direct = resolvedZaloReply(account, message);
+  if (!direct) return [];
+  const thread = account.threads?.[`${message.threadType}:${message.threadId}`];
+  if (!thread) return [direct];
+
+  const chain: ZaloReplyContext[] = [];
+  const seen = new Set<string>([message.msgId]);
+  let messageID: string | undefined = direct.message_id;
+  let childAt = message.timestamp;
+  let first = true;
+  let remainingImages = maxInboundImages;
+  let remainingSources = maxSourceAttachments;
+  while (messageID && chain.length < maxZaloReplyDepth && !seen.has(messageID)) {
+    seen.add(messageID);
+    const original = thread.messages[messageID];
+    const recalled = thread.messages[`recall:${message.threadId}:${messageID}`];
+    if (recalled) {
+      chain.push({ message_id: messageID, unavailable: true });
+      break;
+    }
+    if (!original) {
+      chain.push(first ? direct : { message_id: messageID });
+      break;
+    }
+    if (original.deletedAt || original.rawData?.deleted === true) {
+      chain.push({ message_id: messageID, unavailable: true });
+      break;
+    }
+    const originalAt = Date.parse(original.sentAt);
+    const senderID = typeof original.rawData?.sender_uid === 'string' ? original.rawData.sender_uid : '';
+    const directOwner = first ? message.zaloReply?.ownerId : undefined;
+    if (!Number.isFinite(originalAt) || originalAt > childAt ||
+        (directOwner && senderID && directOwner !== senderID)) {
+      chain.push({ message_id: messageID, unavailable: true });
+      break;
+    }
+
+    let text = replyText(original.content, original.contentType);
+    if (text.length > recentMessageChars) {
+      text = `${text.slice(0, recentMessageChars).replace(/[\uD800-\uDBFF]$/, '')}…`;
+    }
+    const attachments = storedRecordAttachments(original);
+    const images = inboundImageAttachments(attachments).slice(0, remainingImages);
+    remainingImages -= images.length;
+    const sources = inboundSourceAttachments(messageID, attachments).slice(0, remainingSources);
+    remainingSources -= sources.length;
+    const senderName = chatbotDisplayName(original.senderName);
+    chain.push({
+      message_id: messageID,
+      ...(text ? { text } : {}),
+      ...(senderName ? { sender_name: senderName } : {}),
+      sent_at: new Date(originalAt).toISOString(),
+      ...(images.length ? { image_attachments: images } : {}),
+      ...(sources.length ? { source_attachments: sources } : {}),
+    });
+    messageID = storedZaloReplyID(original.rawData);
+    childAt = originalAt;
+    first = false;
+  }
+  return chain;
 }
 
 export function recentThreadMessages(
@@ -573,6 +696,8 @@ function internbotTurnMessage(
   if (sources.length) entry.source_attachments = sources;
   const reply = resolvedZaloReply(account, message);
   if (reply) entry.zalo_reply = reply;
+  const replyChain = resolvedZaloReplyChain(account, message);
+  if (replyChain.length) entry.zalo_reply_chain = replyChain;
   return entry;
 }
 

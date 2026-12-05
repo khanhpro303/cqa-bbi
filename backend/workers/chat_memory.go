@@ -151,7 +151,7 @@ func recordGroupLineOutsideSession(ctx context.Context, tenantID, channelID stri
 	if !chatmemory.Enabled() || !payload.SignatureVerified || zaloGroupID == "" {
 		return
 	}
-	if payload.EventName != "user_send_group_text" && payload.EventName != "user_send_group_image" {
+	if payload.EventName != "user_send_group_text" && payload.EventName != "user_send_group_image" && payload.EventName != "user_send_group_file" {
 		return
 	}
 	stored := withoutForeignImages(payload)

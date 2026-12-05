@@ -5,7 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 func TestZaloSummaryIncludesStoredReplyReference(t *testing.T) {
@@ -45,5 +49,48 @@ func TestZaloSummaryIncludesStoredReplyReference(t *testing.T) {
 	unverified.RawData = `{"webhook":{"message":{"quote_msg_id":"100"}}}`
 	if got := BuildSummaryInput(session, "", []models.Message{parent, unverified}, time.UTC); strings.Contains(got, "trả lời tin gốc") {
 		t.Fatalf("included an unverified webhook reference: %s", got)
+	}
+}
+
+func TestMySQLRecordZaloOALinePreservesDirectOutboundQuoteAndFile(t *testing.T) {
+	connectTestMySQL(t)
+	enabled := Enabled()
+	SetEnabled(true)
+	t.Cleanup(func() { SetEnabled(enabled) })
+	tenantID, channelID := pkg.NewUUID(), pkg.NewUUID()
+	peerID := "peer-" + pkg.NewUUID()
+	if err := db.DB.Create(&models.Tenant{ID: tenantID, Slug: tenantID, Name: "Quote fixture", Settings: "{}"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DB.Create(&models.Channel{
+		ID: channelID, TenantID: tenantID, ChannelType: "zalo_oa", Name: "Test OA", Metadata: "{}", CredentialsEncrypted: []byte("fixture"),
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	line := GroupLine{
+		TenantID: tenantID, ChannelID: channelID, ZaloUserID: peerID, SenderID: "oa-fixture", Outbound: true,
+		Inbound: Inbound{
+			MessageID: "quote-fixture", ReplyMessageID: "original-fixture", ContentType: "file",
+			Attachments: []channels.Attachment{{Type: "file", Name: "fixture.pdf", URL: "https://file.zalo.me/fixture.pdf"}},
+		},
+	}
+	if err := RecordZaloOALine(t.Context(), line); err != nil {
+		t.Fatal(err)
+	}
+	var conv models.Conversation
+	if err := db.DB.Where("tenant_id = ? AND channel_id = ? AND external_conversation_id = ?", tenantID, channelID, peerID).First(&conv).Error; err != nil {
+		t.Fatal(err)
+	}
+	var message models.Message
+	if err := db.DB.Where("conversation_id = ? AND external_message_id = ?", conv.ID, line.MessageID).First(&message).Error; err != nil {
+		t.Fatal(err)
+	}
+	if message.SenderType != "agent" || engine.ZaloReplyFromRaw(message.RawData) != line.ReplyMessageID ||
+		!strings.Contains(message.Attachments, "fixture.pdf") || !strings.Contains(message.RawData, `"cqa_no_session":true`) {
+		t.Fatalf("incomplete archived outbound quote: %+v", message)
+	}
+	var sessions int64
+	if err := db.DB.Model(&models.ChatSession{}).Where("tenant_id = ?", tenantID).Count(&sessions).Error; err != nil || sessions != 0 {
+		t.Fatalf("archiving a quote started a session: %d (%v)", sessions, err)
 	}
 }
