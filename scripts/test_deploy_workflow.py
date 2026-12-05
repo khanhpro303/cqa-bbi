@@ -230,6 +230,61 @@ df() {
             self.rollout,
         )
 
+    def test_rollback_image_retention_runs_after_every_success_gate(self):
+        backup_retention = self.rollout.index("python3 scripts/retain_deploy_backups.py")
+        rollback_retention = self.rollout.index("if ! retain_rollback_images; then")
+        self.assertLess(backup_retention, rollback_retention)
+
+    def test_retain_rollback_images_keeps_newest_and_preserves_active_and_non_numeric(self):
+        start = self.rollout.index("retain_rollback_images() {")
+        end = self.rollout.index("provision_personal_zalo_chatbot_secret() {", start)
+        helper = self.rollout[start:end]
+        with tempfile.TemporaryDirectory() as directory:
+            removed_log = Path(directory) / "removed.log"
+            script = f'''
+services=(app nginx personal-zalo-gateway)
+docker() {{
+  if [[ "$1 $2" == "ps -a" ]]; then
+    printf '%s\n' "cqa-personal-zalo-app" "cqa-nginx:rollback-4" "langflowai/langflow:latest"
+    return 0
+  fi
+  if [[ "$1 $2" == "image ls" ]]; then
+    case "$5" in
+      cqa-app)
+        printf '%s\n' "ci-abc" "rollback-9" "rollback-manual" "rollback-100" "rollback-10" "<none>"
+        ;;
+      cqa-nginx)
+        printf '%s\n' "rollback-4" "rollback-5"
+        ;;
+      cqa-personal-zalo-gateway)
+        printf '%s\n' "rollback-77"
+        ;;
+    esac
+    return 0
+  fi
+  if [[ "$1 $2" == "image rm" ]]; then
+    printf '%s\n' "$3" >> {str(removed_log)!r}
+    return 0
+  fi
+  echo "unexpected docker call: $*" >&2
+  return 1
+}}
+{helper}
+retain_rollback_images
+'''
+            result = subprocess.run(
+                ["bash", "-ec", script],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(
+                removed_log.read_text().splitlines(),
+                ["cqa-app:rollback-10", "cqa-app:rollback-9"],
+            )
+            self.assertIn("Removed old rollback image cqa-app:rollback-10", result.stdout)
+            self.assertIn("Removed old rollback image cqa-app:rollback-9", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

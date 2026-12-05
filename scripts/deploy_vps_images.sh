@@ -159,6 +159,43 @@ for name, service in sorted(services.items()):
 '
 }
 
+# Keep at most the newest numeric rollback tag per CQA service after rollout verification.
+retain_rollback_images() {
+  local service repo active_refs tags_output old_refs ref failed=0
+  active_refs=$(docker ps -a --format '{{.Image}}') || return 1
+  for service in "${services[@]}"; do
+    repo="cqa-$service"
+    tags_output=$(docker image ls --format '{{.Tag}}' "$repo") || return 1
+    old_refs=$(python3 -c '
+import re, sys
+
+pattern = re.compile(r"^rollback-([1-9][0-9]*)$")
+repo = sys.argv[1]
+active = {line.strip() for line in sys.argv[2].splitlines() if line.strip()}
+runs = set()
+for line in sys.stdin:
+    tag = line.strip()
+    match = pattern.fullmatch(tag)
+    if match:
+        runs.add((int(match.group(1)), tag))
+for _, tag in sorted(runs, reverse=True)[1:]:
+    ref = f"{repo}:{tag}"
+    if ref not in active:
+        print(ref)
+' "$repo" "$active_refs" <<< "$tags_output") || return 1
+    while IFS= read -r ref; do
+      [[ -n "$ref" ]] || continue
+      if docker image rm "$ref" >/dev/null; then
+        echo "Removed old rollback image $ref"
+      else
+        echo "WARNING: Could not remove old rollback image $ref" >&2
+        failed=1
+      fi
+    done <<< "$old_refs"
+  done
+  return "$failed"
+}
+
 # Provision an independent key for the app and personal Zalo gateway.
 # Both services already read the VPS .env. Keep an existing value as-is.
 provision_personal_zalo_chatbot_secret() {
@@ -443,4 +480,7 @@ checkout_changed=0
 
 if ! python3 scripts/retain_deploy_backups.py "$backup_root" "$run_id"; then
   echo "WARNING: Backup retention did not complete. The verified deployment is still active."
+fi
+if ! retain_rollback_images; then
+  echo "WARNING: Rollback image retention did not complete. The verified deployment is still active."
 fi
