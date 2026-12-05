@@ -88,6 +88,11 @@ describe('Task models panel (Agents AI)', () => {
   })
 
   it('loads the inline priorities and keeps a draft when credentials change the default', async () => {
+    let response = structuredClone(taskResponse)
+    const route = routeGet()
+    mocks.get.mockImplementation(async (url: string) => url === '/tenants/tenant-1/settings/ai/tasks'
+      ? { data: structuredClone(response) }
+      : route(url))
     const credentials = reactive(parseProviderCredentials(savedSettings))
     const wrapper = await mountPanel({ tasksOnly: true, credentials })
     const vm = wrapper.vm as any
@@ -99,10 +104,12 @@ describe('Task models panel (Agents AI)', () => {
     expect(wrapper.find('[data-testid="ai-flow-model-settings"]').exists()).toBe(false)
     expect(mocks.get.mock.calls.map(([url]) => url)).toEqual(['/tenants/tenant-1/settings/ai/tasks'])
 
+    response = { ...response, default_provider: 'gemini', default_model: 'gemini-2.5-flash' }
     credentials.defaultProvider = 'gemini'
     credentials.defaultModel = 'gemini-2.5-flash'
     await flushPromises()
 
+    expect(mocks.get).toHaveBeenCalledTimes(2)
     expect(inheritedTask.fallbacks).toEqual([{ provider: 'gemini', model: 'gemini-2.5-flash' }])
     expect(wrapper.find('[data-testid="ai-task-message_intent-duplicate-provider"]').exists()).toBe(true)
     wrapper.unmount()
@@ -117,6 +124,87 @@ describe('Task models panel (Agents AI)', () => {
     Object.assign(credentials, parseProviderCredentials({ ai_provider: 'openai' }))
     await flushPromises()
     expect((wrapper.vm as any).defaultSaved).toMatchObject({ provider: 'openai', model: 'gpt-5-mini' })
+    wrapper.unmount()
+  })
+
+  it('re-reads a same-provider model change without replacing local drafts', async () => {
+    let response = {
+      ...structuredClone(taskResponse),
+      default_provider: 'openrouter',
+      default_model: 'openrouter/free',
+    }
+    const route = routeGet()
+    mocks.get.mockImplementation(async (url: string) => url === '/tenants/tenant-1/settings/ai/tasks'
+      ? { data: structuredClone(response) }
+      : route(url))
+    const credentials = reactive(parseProviderCredentials({
+      ai_provider: 'openrouter',
+      ai_model: 'openrouter/free',
+      ai_api_key_openrouter: '••••',
+    }))
+    const wrapper = await mountPanel({ tasksOnly: true, credentials })
+    const vm = wrapper.vm as any
+    vm.defaultDraft.model = 'local-unsaved-model'
+    vm.selectTaskProvider(vm.taskAISettings[0], 'gemini')
+
+    response = { ...response, default_model: 'anthropic/claude-sonnet-4.6' }
+    credentials.defaultModel = 'anthropic/claude-sonnet-4.6'
+    await flushPromises()
+
+    expect(mocks.get.mock.calls.filter(([url]) => url.endsWith('/settings/ai/tasks'))).toHaveLength(2)
+    expect(vm.defaultSaved).toEqual({ provider: 'openrouter', model: 'anthropic/claude-sonnet-4.6' })
+    expect(vm.defaultDraft).toEqual({ provider: 'openrouter', model: 'local-unsaved-model' })
+    expect(vm.taskAISettings[0]).toEqual(expect.objectContaining({
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+    }))
+    wrapper.unmount()
+  })
+
+  it('does not let an older full task load overwrite a newer default refresh', async () => {
+    const credentials = reactive(parseProviderCredentials(savedSettings))
+    const wrapper = await mountPanel({ tasksOnly: true, credentials })
+    const vm = wrapper.vm as any
+    let completeOlderLoad!: (response: { data: typeof taskResponse }) => void
+    mocks.get.mockImplementationOnce(() => new Promise(resolve => { completeOlderLoad = resolve }))
+      .mockResolvedValueOnce({ data: {
+        ...structuredClone(taskResponse),
+        default_provider: 'openai',
+        default_model: 'gpt-5.4-mini',
+      } })
+
+    const olderLoad = vm.loadTaskAISettings()
+    credentials.defaultProvider = 'openai'
+    credentials.defaultModel = 'gpt-5.4-mini'
+    await flushPromises()
+    completeOlderLoad({ data: structuredClone(taskResponse) })
+    await olderLoad
+
+    expect(vm.defaultSaved).toEqual({ provider: 'openai', model: 'gpt-5.4-mini' })
+    wrapper.unmount()
+  })
+
+  it('shows a safe default hint after refresh failure and recovers on reload', async () => {
+    const credentials = reactive(parseProviderCredentials(savedSettings))
+    const wrapper = await mountPanel({ tasksOnly: true, credentials })
+    mocks.get.mockRejectedValueOnce(new Error('temporary failure'))
+
+    credentials.defaultModel = 'claude-new-model'
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="ai-task-settings-error"]').text()).toContain('tm_tasks_load_failed')
+    const inheritedModel = wrapper.get('[data-testid="ai-task-message_intent-priority-1"] v-combobox-stub')
+    expect(inheritedModel.attributes('hint')).toBe('tm_use_default')
+    expect(inheritedModel.attributes('placeholder')).toBe('tm_use_default')
+
+    mocks.get.mockResolvedValueOnce({ data: {
+      ...structuredClone(taskResponse),
+      default_model: 'claude-new-model',
+    } })
+    await (wrapper.vm as any).loadTaskAISettings()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="ai-task-settings-error"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -311,6 +399,37 @@ describe('Task models panel (Agents AI)', () => {
     completeTaskSave({ data: structuredClone(taskResponse) })
     await taskSave
     expect(vm.defaultSaved).toEqual({ provider: 'openai', model: 'gpt-5.4-mini' })
+    expect(vm.defaultDraft).toEqual(vm.defaultSaved)
+    wrapper.unmount()
+  })
+
+  it('ignores a default-model save response after the tenant changes', async () => {
+    let completeSave!: (response: { data: { message: string } }) => void
+    mocks.put.mockReturnValueOnce(new Promise(resolve => { completeSave = resolve }))
+    mocks.get.mockImplementation(routeGet({
+      '/tenants/tenant-1/settings/ai/tasks': {
+        ...taskResponse, default_provider: 'openai', default_model: 'gpt-5-mini',
+      },
+      '/tenants/tenant-2/settings/ai/tasks': {
+        ...taskResponse, default_provider: 'gemini', default_model: 'gemini-2.5-flash',
+      },
+    }))
+    const credentials = reactive(parseProviderCredentials({
+      ai_provider: 'openai',
+      ai_model: 'gpt-5-mini',
+      ai_api_key_openai: '••••',
+    }))
+    const wrapper = await mountPanel({ tasksOnly: true, credentials })
+    const vm = wrapper.vm as any
+    vm.defaultDraft.model = 'gpt-5.4-mini'
+    const save = vm.saveDefault()
+
+    await wrapper.setProps({ tenantId: 'tenant-2' })
+    await flushPromises()
+    completeSave({ data: { message: 'saved' } })
+    await save
+
+    expect(vm.defaultSaved).toEqual({ provider: 'gemini', model: 'gemini-2.5-flash' })
     expect(vm.defaultDraft).toEqual(vm.defaultSaved)
     wrapper.unmount()
   })

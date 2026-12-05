@@ -113,19 +113,21 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 		classifyCtx, cancel = context.WithTimeout(ctx, 6*time.Second)
 		defer cancel()
 	}
+	// Fallback and attachment matching use the existing recent-work window.
+	recentCandidates := candidates[:min(len(candidates), casework.RecentOpenLimit)]
 	decision, err := classifyInternalWork(classifyCtx, turn, candidates, mentions)
 	if err != nil {
 		// A confirmed handover still gets a work item if classification fails.
 		if !turn.Handover || ctx.Err() != nil {
 			return models.CustomerCase{}, err
 		}
-		decision = fallbackInternalWorkDecision(ctx, turn, candidates)
+		decision = fallbackInternalWorkDecision(ctx, turn, recentCandidates)
 	}
 	if decision.Action == "ignore" {
 		if len(turn.Attachments) == 0 {
 			return models.CustomerCase{}, nil
 		}
-		for index, item := range candidates {
+		for index, item := range recentCandidates {
 			if turn.Ref != "" && item.WorkRef == turn.Ref {
 				decision = internalWorkDecision{Action: "update", Existing: index + 1, Title: item.Title}
 				break
@@ -139,7 +141,7 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 		}
 	}
 	if len(turn.Attachments) > 0 && turn.Ref != "" {
-		if index := slices.IndexFunc(candidates, func(item models.CustomerCase) bool { return item.WorkRef == turn.Ref }); index >= 0 &&
+		if index := slices.IndexFunc(recentCandidates, func(item models.CustomerCase) bool { return item.WorkRef == turn.Ref }); index >= 0 &&
 			(decision.Action != "update" || decision.Existing != index+1) {
 			decision = internalWorkDecision{Action: "update", Existing: index + 1, Title: candidates[index].Title}
 		}
@@ -347,22 +349,6 @@ func usableInternalWorkMentions(turn InternalWorkTurn) []InternalWorkMention {
 	return mentions
 }
 
-func resolveInternalWorkClient(tenantID string) (TenantAIProvider, error) {
-	if db.DB != nil && tenantID != "" {
-		var row models.AppSetting
-		err := db.DB.Select("value_plain").
-			Where("tenant_id = ? AND setting_key = ?", tenantID, AITaskModelSettingPrefix+PromptInternalWork).
-			Take(&row).Error
-		if err == nil {
-			if parsed, parseErr := ParseAITaskModelSetting(row.ValuePlain); parseErr == nil &&
-				(parsed.Provider != "" || len(parsed.Fallbacks) > 0) {
-				return ResolveTaskClient(tenantID, PromptInternalWork)
-			}
-		}
-	}
-	return ResolveTaskClient(tenantID, PromptGroupClassifier)
-}
-
 func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candidates []models.CustomerCase, mentions []InternalWorkMention) (internalWorkDecision, error) {
 	var input strings.Builder
 	fmt.Fprintf(&input, "Lượt hiện tại: %s\nBot cần bàn giao: %t\nGợi ý từ bot: %s\nHội thoại gần đây: %s\n",
@@ -379,7 +365,7 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 		fmt.Fprintf(&input, "%d. %s — %s\n", index+1,
 			UntrustedText(item.Title), UntrustedText(zaloHandoverPhrase(item.Detail, 550)))
 	}
-	provider, err := resolveInternalWorkClient(turn.TenantID)
+	provider, err := ResolveTaskClient(turn.TenantID, PromptInternalWork)
 	if err != nil {
 		return internalWorkDecision{}, err
 	}

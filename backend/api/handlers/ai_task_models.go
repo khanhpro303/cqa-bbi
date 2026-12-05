@@ -32,8 +32,10 @@ func ListAITaskModels(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_ai_task_models_failed"})
 		return
 	}
-	provider := getSettingValue(settings, "ai_provider", "claude")
-	model := getSettingValue(settings, "ai_model", ai.DefaultModel(provider))
+	defaultModel := engine.DefaultAITaskModel(engine.AITaskModel{
+		Provider: getSettingValue(settings, "ai_provider", ""),
+		Model:    getSettingValue(settings, "ai_model", ""),
+	})
 	for i, task := range tasks {
 		parsed, err := engine.ParseAITaskModelSetting(getSettingValue(settings, engine.AITaskModelSettingPrefix+task.Key, ""))
 		if err != nil {
@@ -43,7 +45,7 @@ func ListAITaskModels(c *gin.Context) {
 		parsed.Key = task.Key
 		tasks[i].AITaskModelSetting = parsed
 	}
-	c.JSON(http.StatusOK, gin.H{"tasks": tasks, "default_provider": provider, "default_model": model})
+	c.JSON(http.StatusOK, gin.H{"tasks": tasks, "default_provider": defaultModel.Provider, "default_model": defaultModel.Model})
 }
 
 func SaveAITaskModels(c *gin.Context) {
@@ -72,7 +74,9 @@ func SaveAITaskModels(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_ai_task_models_failed"})
 		return
 	}
-	defaultProvider := getSettingValue(settingRows, "ai_provider", "claude")
+	defaultProvider := engine.DefaultAITaskModel(engine.AITaskModel{
+		Provider: getSettingValue(settingRows, "ai_provider", ""),
+	}).Provider
 	if invalidKey, err := validateEffectiveAITaskProviders(tasks, defaultProvider); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_ai_task_model", "task": invalidKey, "details": err.Error()})
 		return

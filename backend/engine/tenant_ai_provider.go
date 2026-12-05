@@ -22,13 +22,13 @@ type TenantAIProvider struct {
 // ResolveTenantAIProvider uses a task override when present. It returns a nil
 // Client when the inherited settings have no key, so callers can skip the call.
 func ResolveTenantAIProvider(tenantID string, cfg *config.Config, task string) (TenantAIProvider, error) {
-	return resolveTenantAIProvider(tenantID, cfg, task, AITaskModel{Provider: "claude"}, true)
+	return resolveTenantAIProvider(tenantID, cfg, task, AITaskModel{}, true)
 }
 
 // ResolveTenantAIProviderWithTenantKey resolves task settings using credentials
 // configured by the tenant, including for tenant-configured provider URLs.
 func ResolveTenantAIProviderWithTenantKey(tenantID string, cfg *config.Config, task string) (TenantAIProvider, error) {
-	return resolveTenantAIProvider(tenantID, cfg, task, AITaskModel{Provider: "claude"}, false)
+	return resolveTenantAIProvider(tenantID, cfg, task, AITaskModel{}, false)
 }
 
 func resolveTenantAIProvider(tenantID string, cfg *config.Config, task string, fallback AITaskModel, useLegacyOpenAIKey bool) (TenantAIProvider, error) {
@@ -161,19 +161,25 @@ func buildTenantAIProvider(byKey map[string]models.AppSetting, cfg *config.Confi
 	return out, nil
 }
 
-func selectTaskAIModel(override, fallback, tenantDefault AITaskModel, baseURL string) (AITaskModel, string, []string) {
-	if tenantDefault.Provider == "" {
-		tenantDefault.Provider = fallback.Provider
-	}
+// DefaultAITaskModel fills missing tenant defaults for task settings and runtime.
+func DefaultAITaskModel(tenantDefault AITaskModel) AITaskModel {
 	if tenantDefault.Provider == "" {
 		tenantDefault.Provider = "claude"
-	}
-	if tenantDefault.Model == "" && tenantDefault.Provider == fallback.Provider {
-		tenantDefault.Model = fallback.Model
 	}
 	if tenantDefault.Model == "" {
 		tenantDefault.Model = ai.DefaultModel(tenantDefault.Provider)
 	}
+	return tenantDefault
+}
+
+func selectTaskAIModel(override, fallback, tenantDefault AITaskModel, baseURL string) (AITaskModel, string, []string) {
+	if tenantDefault.Provider == "" {
+		tenantDefault.Provider = fallback.Provider
+	}
+	if tenantDefault.Model == "" && fallback.Provider != "" && tenantDefault.Provider == fallback.Provider {
+		tenantDefault.Model = fallback.Model
+	}
+	tenantDefault = DefaultAITaskModel(tenantDefault)
 	if override.Provider == "" {
 		return tenantDefault, baseURL, ai.ProviderAPIKeySettingKeys(tenantDefault.Provider)
 	}

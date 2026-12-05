@@ -25,10 +25,10 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
-const (
-	Kind              = "internal_work"
-	maxOpenCandidates = 8
-)
+const Kind = "internal_work"
+
+// RecentOpenLimit bounds open-work matching when only recent items are needed.
+const RecentOpenLimit = 8
 
 var allowedSources = map[string]bool{
 	"internbot": true, "personal_zalo": true, "zalo_oa": true,
@@ -49,10 +49,14 @@ func FindOpen(ctx context.Context, tenantID, channelID, threadType, threadID str
 		return nil, nil
 	}
 	var rows []models.CustomerCase
-	err := db.DB.WithContext(ctx).
+	query := db.DB.WithContext(ctx).
 		Where("tenant_id = ? AND case_kind = ? AND channel_id = ? AND subject_type = ? AND subject_id = ? AND status IN ?",
 			tenantID, Kind, channelID, threadType, threadID, []string{"open", "in_progress"}).
-		Order("updated_at DESC, id DESC").Limit(maxOpenCandidates).Find(&rows).Error
+		Order("updated_at DESC, id DESC")
+	if threadType != "group" {
+		query = query.Limit(RecentOpenLimit)
+	}
+	err := query.Find(&rows).Error
 	return rows, err
 }
 

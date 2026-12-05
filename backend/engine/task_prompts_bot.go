@@ -225,7 +225,7 @@ var personalZaloPrompts = []TaskPrompt{
 		Key:          PromptInternalWork,
 		Group:        "chatbot",
 		Title:        "Zalo phân loại và phân công việc nội bộ",
-		Description:  "Nhận diện yêu cầu cần nhân viên xử lý, nối tiếp việc đang mở và phân công theo tag Zalo có căn cứ. Khi chưa chọn model riêng, hệ thống dùng model của Phân loại tin nhắn nhóm.",
+		Description:  "Nhận diện yêu cầu cần nhân viên xử lý, nối tiếp việc đang mở và phân công theo tag Zalo có căn cứ. Khi chọn Dùng model mặc định, bước phân loại dùng model mặc định của tenant.",
 		Instructions: internalWorkInstructions,
 	},
 	{
