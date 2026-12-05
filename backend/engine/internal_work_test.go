@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +16,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func TestInternalWorkAssignsOnlyAGroundedNativeTag(t *testing.T) {
@@ -264,7 +264,90 @@ func TestFallbackInternalWorkDecisionUsesSmallNamingFlowAndAvoidsDuplication(t *
 	}
 }
 
-func TestResolveInternalWorkClientInheritsGroupClassifierModel(t *testing.T) {
+func TestTrackInternalWorkSuppliesAllOpenGroupCandidates(t *testing.T) {
+	database, err := gorm.Open(mysql.New(mysql.Config{
+		DSN: "fixture@tcp(127.0.0.1:1)/fixture", SkipInitializeWithVersion: true,
+	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := database.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousDB, previousClassifier := db.DB, classifyInternalWork
+	db.DB = database
+	t.Cleanup(func() {
+		db.DB, classifyInternalWork = previousDB, previousClassifier
+		_ = pool.Close()
+	})
+
+	fixtures := make([]models.CustomerCase, 10)
+	for i := range fixtures {
+		fixtures[i].ID = fmt.Sprintf("work-%d", i+1)
+	}
+	if err := database.Callback().Query().After("gorm:query").Register("fixture:open-work-candidates", func(tx *gorm.DB) {
+		if dest, ok := tx.Statement.Dest.(*[]models.CustomerCase); ok {
+			count := len(fixtures)
+			if limit, ok := tx.Statement.Clauses["LIMIT"].Expression.(clause.Limit); ok && limit.Limit != nil {
+				count = min(count, *limit.Limit)
+			}
+			*dest = fixtures[:count]
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		threadType string
+		want       int
+	}{
+		{threadType: "group", want: 10},
+		{threadType: "user", want: 8},
+	} {
+		t.Run(tc.threadType, func(t *testing.T) {
+			var got []models.CustomerCase
+			classifyInternalWork = func(_ context.Context, _ InternalWorkTurn, candidates []models.CustomerCase, _ []InternalWorkMention) (internalWorkDecision, error) {
+				got = candidates
+				return internalWorkDecision{Action: "ignore"}, nil
+			}
+			_, err := TrackInternalWork(t.Context(), InternalWorkTurn{
+				TenantID: "tenant-1", ChannelID: "channel-1", ThreadType: tc.threadType,
+				ThreadID: "thread-1", SenderID: "sender-1", TurnID: "turn-1", Text: "Dạ em hỏi thêm về việc hôm trước.",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != tc.want || got[tc.want-1].ID != fixtures[tc.want-1].ID {
+				t.Fatalf("classifier got %d work items, want the first %d", len(got), tc.want)
+			}
+		})
+	}
+}
+
+func TestRunInternalWorkClassifierUsesTaskModelOrTenantDefault(t *testing.T) {
+	type modelRequest struct {
+		model string
+		auth  string
+	}
+	requests := make(chan modelRequest, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Model string `json:"model"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		requests <- modelRequest{model: body.Model, auth: r.Header.Get("Authorization")}
+		if r.URL.Path == "/v1/responses" {
+			_, _ = fmt.Fprint(w, `{"output_text":"{\"action\":\"ignore\"}"}`)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"action\":\"ignore\"}"}}]}`)
+	}))
+	t.Cleanup(server.Close)
+
 	database, err := gorm.Open(mysql.New(mysql.Config{
 		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,
 	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
@@ -281,20 +364,15 @@ func TestResolveInternalWorkClientInheritsGroupClassifierModel(t *testing.T) {
 
 	var internalOverride string
 	if err := database.Callback().Query().After("gorm:query").Register("test:iw-model", func(tx *gorm.DB) {
-		switch dest := tx.Statement.Dest.(type) {
-		case *models.AppSetting:
-			if slices.Contains(tx.Statement.Vars, any(AITaskModelSettingPrefix+PromptInternalWork)) && internalOverride != "" {
-				*dest = models.AppSetting{SettingKey: AITaskModelSettingPrefix + PromptInternalWork, ValuePlain: internalOverride}
-				return
-			}
-			tx.AddError(gorm.ErrRecordNotFound)
-		case *[]models.AppSetting:
+		if dest, ok := tx.Statement.Dest.(*[]models.AppSetting); ok {
 			rows := []models.AppSetting{
 				{SettingKey: "ai_provider", ValuePlain: "openai"},
-				{SettingKey: "ai_model", ValuePlain: "gpt-5"},
+				{SettingKey: "ai_model", ValuePlain: "gpt-5-mini"},
 				{SettingKey: "ai_api_key_openai", ValuePlain: "sk-openai"},
-				{SettingKey: "ai_api_key_gemini", ValuePlain: "sk-gemini"},
-				{SettingKey: AITaskModelSettingPrefix + PromptGroupClassifier, ValuePlain: `{"provider":"gemini","model":"gemini-2.5-flash"}`},
+				{SettingKey: "ai_base_url_openai", ValuePlain: server.URL + "/v1"},
+				{SettingKey: "ai_api_key_9router", ValuePlain: "sk-router"},
+				{SettingKey: "ai_base_url_9router", ValuePlain: server.URL + "/v1"},
+				{SettingKey: AITaskModelSettingPrefix + PromptGroupClassifier, ValuePlain: `{"provider":"9router","model":"cx/gpt-6-luna"}`},
 			}
 			if internalOverride != "" {
 				rows = append(rows, models.AppSetting{SettingKey: AITaskModelSettingPrefix + PromptInternalWork, ValuePlain: internalOverride})
@@ -309,15 +387,33 @@ func TestResolveInternalWorkClientInheritsGroupClassifierModel(t *testing.T) {
 	t.Setenv("DB_PASSWORD", "test-db-password")
 	t.Setenv("OPENAI_API_KEY", "")
 
-	inherited, err := resolveInternalWorkClient("tenant-1")
-	if err != nil || inherited.Provider != "gemini" || inherited.Model != "gemini-2.5-flash" {
-		t.Fatalf("inherited = %+v, err = %v", inherited, err)
-	}
-
-	internalOverride = `{"provider":"openai","model":"gpt-4o-mini"}`
-	explicit, err := resolveInternalWorkClient("tenant-1")
-	if err != nil || explicit.Provider != "openai" || explicit.Model != "gpt-4o-mini" {
-		t.Fatalf("explicit = %+v, err = %v", explicit, err)
+	for _, tc := range []struct {
+		name, setting, wantModel string
+	}{
+		{name: "unset", wantModel: "gpt-5-mini"},
+		{name: "saved default", setting: `{"provider":"","model":"","fallbacks":[]}`, wantModel: "gpt-5-mini"},
+		{name: "default first with provider fallback", setting: `{"fallbacks":[{"provider":"9router","model":"cx/gpt-6-luna"}]}`, wantModel: "gpt-5-mini"},
+		{name: "explicit override", setting: `{"provider":"openai","model":"gpt-4o-mini"}`, wantModel: "gpt-4o-mini"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			internalOverride = tc.setting
+			decision, err := runInternalWorkClassifier(context.Background(), InternalWorkTurn{
+				TenantID: "tenant-1",
+				Text:     "Dạ em cảm ơn.",
+			}, nil, nil)
+			if err != nil || decision.Action != "ignore" {
+				t.Fatalf("decision = %+v, err = %v", decision, err)
+			}
+			want := modelRequest{model: tc.wantModel, auth: "Bearer sk-openai"}
+			select {
+			case got := <-requests:
+				if got != want {
+					t.Fatalf("model request = %+v, want %+v", got, want)
+				}
+			default:
+				t.Fatal("classifier sent no model request")
+			}
+		})
 	}
 }
 

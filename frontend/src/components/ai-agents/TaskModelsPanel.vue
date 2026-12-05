@@ -98,13 +98,13 @@
     </v-card>
 
     <v-alert
-      v-if="taskSettingsError"
+      v-if="taskSettingsError || defaultSettingsError"
       type="error"
       variant="tonal"
       class="mb-4"
       data-testid="ai-task-settings-error"
     >
-      <div>{{ taskSettingsError }}</div>
+      <div>{{ taskSettingsError || defaultSettingsError }}</div>
       <v-btn variant="text" size="small" class="mt-1 px-0" @click="loadTaskAISettings">{{ $t('tm_reload') }}</v-btn>
     </v-alert>
 
@@ -341,7 +341,7 @@
                       :return-object="false"
                       :loading="isCatalogLoading(choice.provider)"
                       :disabled="!canEdit || !choice.provider || savingTaskSettings"
-                      :placeholder="choice.provider ? $t('tm_model_placeholder') : defaultLabel"
+                      :placeholder="choice.provider ? $t('tm_model_placeholder') : defaultSettingsError ? $t('tm_use_default') : defaultLabel"
                       :hint="priorityModelHint(choice.provider, task.capability)"
                       :error="!!choice.provider && !choice.model.trim()"
                       variant="outlined"
@@ -518,6 +518,9 @@ const loadingCreds = ref(false)
 const defaultSaved = reactive<{ provider: AIProvider; model: string }>({ provider: 'claude', model: '' })
 const defaultDraft = reactive<{ provider: AIProvider; model: string }>({ provider: 'claude', model: '' })
 const savingDefault = ref(false)
+let defaultSettingsSyncToken = 0
+let taskSettingsLoadToken = 0
+let displayedDefaultTenant = props.tenantId
 const defaultLabel = computed(() => [defaultSaved.provider, defaultSaved.model].filter(Boolean).join(' / '))
 const defaultChanged = computed(() => defaultDraft.provider !== defaultSaved.provider || defaultDraft.model.trim() !== defaultSaved.model)
 const canSaveDefault = computed(() => !!creds.apiKeys[defaultDraft.provider] && !!defaultDraft.model.trim() &&
@@ -566,15 +569,19 @@ function selectDefaultProvider(provider: AIProvider) {
 
 async function saveDefault() {
   if (!defaultChanged.value || !canSaveDefault.value || savingDefault.value) return
+  const requestedTenant = props.tenantId
+  const syncToken = ++defaultSettingsSyncToken
   const provider = defaultDraft.provider
   const model = defaultDraft.model.trim()
   savingDefault.value = true
   try {
-    await api.put(`/tenants/${props.tenantId}/settings/ai`, {
+    await api.put(`/tenants/${requestedTenant}/settings/ai`, {
       provider,
       model,
       model_only: true,
     })
+    if (syncToken !== defaultSettingsSyncToken || requestedTenant !== props.tenantId) return
+    displayedDefaultTenant = requestedTenant
     defaultSaved.provider = provider
     defaultSaved.model = model
     defaultDraft.model = model
@@ -583,10 +590,11 @@ async function saveDefault() {
     if (provider === 'openrouter') creds.openRouterModel = model
     emit('notify', t('tm_default_saved'), 'success')
   } catch (err: any) {
+    if (syncToken !== defaultSettingsSyncToken || requestedTenant !== props.tenantId) return
     const failure = err.response?.data
     emit('notify', failure?.details || failure?.error || t('tm_default_save_failed'), 'error')
   } finally {
-    savingDefault.value = false
+    if (syncToken === defaultSettingsSyncToken && requestedTenant === props.tenantId) savingDefault.value = false
   }
 }
 
@@ -625,6 +633,7 @@ const savedTaskModels = ref(new Map<string, { provider: AIProvider | ''; model: 
 const loadingTaskSettings = ref(false)
 const savingTaskSettings = ref(false)
 const taskSettingsError = ref('')
+const defaultSettingsError = ref('')
 const draggedPriority = ref<{ taskKey: string; index: number } | null>(null)
 
 const taskSections = computed(() => {
@@ -717,7 +726,10 @@ function setPriorityModel(task: TaskAISetting, priorityIndex: number, model: str
 }
 
 function priorityModelHint(provider: AIProvider | '', capability: TaskAISetting['capability']) {
-  if (!provider) return t('tm_using_default', { model: defaultLabel.value || t('tm_default_title') })
+  if (!provider) {
+    if (defaultSettingsError.value) return t('tm_use_default')
+    return t('tm_using_default', { model: defaultLabel.value || t('tm_default_title') })
+  }
   return providerHint(provider, capability === 'vision')
 }
 
@@ -801,16 +813,21 @@ function dropPriority(task: TaskAISetting, priorityIndex: number) {
   moveTaskPriority(task, dragged.index, priorityIndex)
 }
 
-function applyTaskAISettings(data: any, includeDefault: boolean) {
-  if (includeDefault && !savingDefault.value && isAIProvider(data?.default_provider)) {
-    const preserveDraft = defaultChanged.value
-    defaultSaved.provider = data.default_provider
-    defaultSaved.model = typeof data?.default_model === 'string' ? data.default_model : ''
-    if (!preserveDraft) {
-      defaultDraft.provider = defaultSaved.provider
-      defaultDraft.model = defaultSaved.model
-    }
+function applyDefaultAISettings(data: any) {
+  if (savingDefault.value || !isAIProvider(data?.default_provider)) return
+  const preserveDraft = displayedDefaultTenant === props.tenantId && defaultChanged.value
+  defaultSaved.provider = data.default_provider
+  defaultSaved.model = typeof data?.default_model === 'string' ? data.default_model : ''
+  if (!preserveDraft) {
+    defaultDraft.provider = defaultSaved.provider
+    defaultDraft.model = defaultSaved.model
   }
+  displayedDefaultTenant = props.tenantId
+  defaultSettingsError.value = ''
+}
+
+function applyTaskAISettings(data: any, includeDefault: boolean) {
+  if (includeDefault) applyDefaultAISettings(data)
   taskAISettings.value = Array.isArray(data?.tasks)
     ? data.tasks.map((task: any) => ({
         key: String(task.key || ''),
@@ -834,16 +851,39 @@ function applyTaskAISettings(data: any, includeDefault: boolean) {
 }
 
 async function loadTaskAISettings() {
+  const requestedTenant = props.tenantId
+  const loadToken = ++taskSettingsLoadToken
+  const defaultSyncToken = savingDefault.value ? 0 : ++defaultSettingsSyncToken
   loadingTaskSettings.value = true
   taskSettingsError.value = ''
   try {
-    const { data } = await api.get(`/tenants/${props.tenantId}/settings/ai/tasks`)
-    applyTaskAISettings(data, true)
+    const { data } = await api.get(`/tenants/${requestedTenant}/settings/ai/tasks`)
+    if (loadToken !== taskSettingsLoadToken || requestedTenant !== props.tenantId) return
+    const includeDefault = defaultSyncToken !== 0 && defaultSyncToken === defaultSettingsSyncToken
+    applyTaskAISettings(data, includeDefault)
     ensureTaskCatalogs()
   } catch (err: any) {
+    if (loadToken !== taskSettingsLoadToken || requestedTenant !== props.tenantId) return
     taskSettingsError.value = err.response?.data?.error || t('tm_tasks_load_failed')
   } finally {
-    loadingTaskSettings.value = false
+    if (loadToken === taskSettingsLoadToken) loadingTaskSettings.value = false
+  }
+}
+
+async function refreshDefaultAISettings() {
+  if (savingDefault.value) return
+  const requestedTenant = props.tenantId
+  const syncToken = ++defaultSettingsSyncToken
+  try {
+    const { data } = await api.get(`/tenants/${requestedTenant}/settings/ai/tasks`)
+    if (syncToken !== defaultSettingsSyncToken || requestedTenant !== props.tenantId || savingDefault.value) return
+    applyDefaultAISettings(data)
+    defaultSettingsError.value = ''
+    ensureCatalog(defaultSaved.provider)
+  } catch {
+    if (syncToken === defaultSettingsSyncToken && requestedTenant === props.tenantId && !savingDefault.value) {
+      defaultSettingsError.value = t('tm_tasks_load_failed')
+    }
   }
 }
 
@@ -1004,16 +1044,18 @@ async function loadAll() {
 }
 
 watch([() => props.credentials?.defaultProvider, () => props.credentials?.defaultModel], ([provider, model]) => {
-  // Credentials can promote a new provider. Keep the task API's model for an
-  // existing provider, since a legacy setting can have no explicit model ID.
-  if (!provider || model === undefined || provider === defaultSaved.provider) return
-  defaultSaved.provider = provider
-  defaultSaved.model = model
-  ensureCatalog(provider)
+  if (!provider || model === undefined) return
+  // The credentials view can derive a model for legacy settings. Re-read the
+  // task endpoint because it reports the same effective default used at runtime.
+  refreshDefaultAISettings()
 })
 
 watch(() => props.tenantId, (next, prev) => {
-  if (next && next !== prev) loadAll()
+  if (next && next !== prev) {
+    ++defaultSettingsSyncToken
+    savingDefault.value = false
+    loadAll()
+  }
 })
 
 onMounted(loadAll)

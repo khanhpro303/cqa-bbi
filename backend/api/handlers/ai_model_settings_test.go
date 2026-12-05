@@ -13,9 +13,83 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
 )
+
+func TestListAITaskModelsMatchesInternalWorkRuntimeDefault(t *testing.T) {
+	database, err := gorm.Open(mysql.New(mysql.Config{
+		DSN: "fixture@tcp(127.0.0.1:1)/fixture", SkipInitializeWithVersion: true,
+	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := database.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := db.DB
+	db.DB = database
+	t.Cleanup(func() { db.DB = previous; _ = pool.Close() })
+
+	var settings []models.AppSetting
+	if err := database.Callback().Query().After("gorm:query").Register("fixture:ai-task-default", func(tx *gorm.DB) {
+		if dest, ok := tx.Statement.Dest.(*[]models.AppSetting); ok {
+			for _, row := range settings {
+				if slices.Contains(tx.Statement.Vars, any(row.SettingKey)) {
+					*dest = append(*dest, row)
+				}
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct{ name, provider, model string }{
+		{name: "no saved default"},
+		{name: "legacy provider only", provider: "openai"},
+		{name: "explicit default", provider: "openai", model: "gpt-5-mini"},
+		{name: "changed model on the same provider", provider: "openai", model: "gpt-4o-mini"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings = []models.AppSetting{{
+				SettingKey: engine.AITaskModelSettingPrefix + engine.PromptGroupClassifier,
+				ValuePlain: `{"provider":"9router","model":"cx/gpt-6-luna"}`,
+			}}
+			if tc.provider != "" {
+				settings = append(settings, models.AppSetting{SettingKey: "ai_provider", ValuePlain: tc.provider})
+			}
+			if tc.model != "" {
+				settings = append(settings, models.AppSetting{SettingKey: "ai_model", ValuePlain: tc.model})
+			}
+			runtime, err := engine.ResolveTenantAIProvider("tenant-1", &config.Config{}, engine.PromptInternalWork)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodGet, "/settings/ai/tasks", nil)
+			c.Set("tenant_id", "tenant-1")
+			ListAITaskModels(c)
+			var response struct {
+				Provider string `json:"default_provider"`
+				Model    string `json:"default_model"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("list task models: %d %s (%v)", rec.Code, rec.Body, err)
+			}
+			if response.Provider == "" || response.Model == "" || response.Provider != runtime.Provider || response.Model != runtime.Model {
+				t.Fatalf("task settings default %s/%s, runtime default %s/%s", response.Provider, response.Model, runtime.Provider, runtime.Model)
+			}
+			if (tc.provider != "" && response.Provider != tc.provider) || (tc.model != "" && response.Model != tc.model) {
+				t.Fatalf("task settings default %s/%s did not honor saved setting %s/%s", response.Provider, response.Model, tc.provider, tc.model)
+			}
+		})
+	}
+}
 
 func TestAITaskModelChangesValidateBeforeSaving(t *testing.T) {
 	tests := []struct {
