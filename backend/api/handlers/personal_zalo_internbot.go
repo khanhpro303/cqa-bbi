@@ -224,7 +224,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		modelHandover, customerReply, action := parsePersonalZaloInternbotHandover(result.reply)
 		handover = simulationErr != nil || result.handover || modelHandover
 		staffAction = action
-		if strings.TrimSpace(result.reply) == "" && internbotERPReadBlocked(ctx, result.grant.turnID) {
+		if internbotERPReadBlocked(ctx, result.grant.turnID) {
 			handover = true
 			customerReply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
 			_, staffAction = draftPersonalZaloInternbotHandover(ctx, req, lines, true)
