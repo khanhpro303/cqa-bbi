@@ -19,7 +19,7 @@
         clearable
         data-testid="task-prompt-search"
       />
-      <v-btn color="primary" variant="tonal" prepend-icon="mdi-plus" :disabled="!ruleGroupOptions.length || ruleBusy" data-testid="task-prompt-rule-add" @click="openRuleCreator">
+      <v-btn v-if="canWrite" color="primary" variant="tonal" prepend-icon="mdi-plus" :disabled="!ruleGroupOptions.length || ruleBusy" data-testid="task-prompt-rule-add" @click="openRuleCreator">
         {{ $t('task_prompt_rule_add') }}
       </v-btn>
     </div>
@@ -28,30 +28,46 @@
       <v-expansion-panel v-for="group in groups" :key="group.key" :value="group.key" :data-testid="`task-prompt-group-${group.key}`">
         <v-expansion-panel-title>
           <span class="text-body-2 font-weight-medium">{{ $t(group.label) }}</span>
-          <v-chip size="x-small" variant="tonal" class="ml-2">{{ group.items.length }}</v-chip>
+          <v-chip size="x-small" variant="tonal" class="ml-2">{{ group.tasks.length }}</v-chip>
           <v-chip v-if="group.customized" size="x-small" color="primary" variant="tonal" class="ml-1">
             {{ group.customized }} {{ $t('task_prompt_customized') }}
           </v-chip>
         </v-expansion-panel-title>
         <v-expansion-panel-text>
           <v-list density="compact" class="py-0 task-prompt-list">
-            <v-list-item
-              v-for="p in group.items"
-              :key="p.key"
-              :data-testid="p.type === 'rule' ? `task-prompt-rule-${p.id}` : `task-prompt-${p.key}`"
-              @click="p.type === 'rule' ? openRuleEditor(p) : openEditor(p)"
-            >
+            <template v-for="task in group.tasks" :key="task.prompt.key">
+            <v-list-item :data-testid="`task-prompt-${task.prompt.key}`" @click="openEditor(task.prompt)">
               <v-list-item-title class="d-flex align-center ga-2">
-                {{ p.title }}
-                <v-chip size="x-small" :color="p.customized ? 'primary' : 'grey'" variant="tonal">
-                  {{ p.type === 'rule' ? $t('task_prompt_rule_custom') : (p.customized ? $t('task_prompt_customized') : $t('task_prompt_default')) }}
+                {{ task.prompt.title }}
+                <v-chip size="x-small" :color="task.prompt.customized ? 'primary' : 'grey'" variant="tonal">
+                  {{ task.prompt.customized ? $t('task_prompt_customized') : $t('task_prompt_default') }}
+                </v-chip>
+                <v-chip v-if="task.rules.length" size="x-small" color="primary" variant="tonal" :data-testid="`task-prompt-rule-count-${task.prompt.key}`">
+                  {{ $t('task_prompt_rule_count', { count: task.rules.length }) }}
                 </v-chip>
               </v-list-item-title>
-              <v-list-item-subtitle class="task-prompt-desc">{{ p.description }}</v-list-item-subtitle>
+              <v-list-item-subtitle class="task-prompt-desc">{{ task.prompt.description }}</v-list-item-subtitle>
               <template #append>
                 <v-icon size="small">mdi-pencil-outline</v-icon>
               </template>
             </v-list-item>
+            <v-list-item
+              v-for="rule in task.rules"
+              :key="rule.id"
+              class="rule-list-item ml-6"
+              :data-testid="`task-prompt-rule-${rule.id}`"
+              @click="openRuleEditor(rule)"
+            >
+              <v-list-item-title class="d-flex align-center ga-2">
+                {{ rule.title }}
+                <v-chip size="x-small" :color="rule.disabled ? 'grey' : 'primary'" variant="tonal">
+                  {{ rule.disabled ? $t('task_prompt_rule_disabled') : $t('task_prompt_rule_custom') }}
+                </v-chip>
+              </v-list-item-title>
+              <v-list-item-subtitle class="task-prompt-desc rule-list-value">{{ rule.value }}</v-list-item-subtitle>
+              <template #append><v-icon size="small">mdi-pencil-outline</v-icon></template>
+            </v-list-item>
+            </template>
           </v-list>
         </v-expansion-panel-text>
       </v-expansion-panel>
@@ -67,7 +83,8 @@
           <v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t('cancel')" :disabled="saving" @click="editorOpen = false" />
         </v-card-title>
         <v-card-text>
-          <div class="text-body-2 text-medium-emphasis mb-3">{{ editing.description }}</div>
+          <div v-if="!editing.run_when" class="text-body-2 text-medium-emphasis mb-3">{{ editing.description }}</div>
+          <v-alert v-if="editing.run_when" type="info" variant="tonal" density="compact" class="mb-3">{{ $t('task_prompt_run_when', { condition: editing.run_when }) }}</v-alert>
           <div v-if="editing.required?.length" class="mb-3" data-testid="task-prompt-required">
             <span class="text-caption font-weight-medium mr-1">{{ $t('task_prompt_required') }}</span>
             <v-chip
@@ -101,6 +118,7 @@
             variant="outlined"
             :class="isMessage ? 'message-textarea' : 'prompt-textarea'"
             data-testid="task-prompt-textarea"
+            :readonly="!canWrite"
           />
           <template v-if="isMessage">
             <div v-if="unknownPlaceholders.length" class="text-caption text-warning mb-2" data-testid="task-prompt-unknown">
@@ -127,13 +145,16 @@
             <div class="text-caption text-medium-emphasis mt-1">{{ $t('task_prompt_fixed_format_hint') }}</div>
           </template>
         </v-card-text>
-        <v-card-actions>
-          <v-btn variant="text" :disabled="draft === editing.default" @click="draft = editing.default">
+        <v-card-actions class="flex-wrap ga-1">
+          <v-btn v-if="canWrite" variant="text" :disabled="draft === editing.default" @click="draft = editing.default">
             {{ $t('task_prompt_reset') }}
+          </v-btn>
+          <v-btn variant="text" prepend-icon="mdi-eye-outline" data-testid="task-prompt-preview-open" @click="openFullPreview(editing.key)">
+            {{ $t('task_prompt_full_preview') }}
           </v-btn>
           <v-spacer />
           <v-btn variant="outlined" :disabled="saving" @click="editorOpen = false">{{ $t('cancel') }}</v-btn>
-          <v-btn color="primary" variant="flat" :loading="saving" :disabled="!draft.trim() || missingRequired.length > 0" @click="saveDraft">
+          <v-btn v-if="canWrite" color="primary" variant="flat" :loading="saving" :disabled="!draft.trim() || missingRequired.length > 0" @click="saveDraft">
             {{ $t('save') }}
           </v-btn>
         </v-card-actions>
@@ -159,6 +180,7 @@
             variant="outlined"
             density="comfortable"
             data-testid="task-prompt-rule-group"
+            :disabled="!canWrite"
           />
           <v-select
             v-model="ruleTaskKey"
@@ -166,18 +188,25 @@
             item-title="title"
             item-value="value"
             :label="$t('task_prompt_rule_task')"
-            :disabled="!ruleGroup"
+            :disabled="!ruleGroup || !canWrite"
             variant="outlined"
             density="comfortable"
             data-testid="task-prompt-rule-task"
           />
-          <div v-if="ruleTarget" class="text-caption text-medium-emphasis mb-4">{{ ruleTarget.description }}</div>
+          <div class="text-caption text-medium-emphasis mb-3">{{ $t('task_prompt_rule_eligible_hint') }}</div>
+          <v-alert v-if="ruleTarget" type="info" variant="tonal" density="compact" class="mb-4" data-testid="task-prompt-rule-run-when">
+            {{ $t('task_prompt_run_when', { condition: ruleTarget.run_when }) }}
+          </v-alert>
+          <v-alert v-else-if="legacyIneligibleTarget" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="task-prompt-rule-ineligible">
+            {{ $t('task_prompt_rule_legacy_ineligible') }}
+          </v-alert>
           <v-text-field
             v-model="ruleTitle"
             :label="$t('task_prompt_rule_title')"
             :error-messages="ruleTitleLength > 120 ? [$t('task_prompt_rule_title_too_long')] : []"
             variant="outlined"
             data-testid="task-prompt-rule-title"
+            :readonly="!canWrite"
           />
           <v-textarea
             v-model="ruleValue"
@@ -185,21 +214,64 @@
             :rows="10"
             auto-grow
             :max-rows="18"
-            :error-messages="ruleValueBytes > 20000 ? [$t('task_prompt_rule_too_long')] : []"
+            :error-messages="draftCharacterLength > ruleCharacterLimit ? [$t('task_prompt_rule_budget_exceeded', { total: draftCharacterLength, limit: ruleCharacterLimit })] : (ruleCharacterTotal > ruleCharacterLimit ? [$t('task_prompt_rule_budget_exceeded', { total: ruleCharacterTotal, limit: ruleCharacterLimit })] : [])"
             variant="outlined"
             class="prompt-textarea"
             data-testid="task-prompt-rule-text"
+            :readonly="!canWrite"
           />
+          <div class="d-flex flex-wrap align-center ga-3 mb-2">
+            <v-switch v-model="ruleDisabled" :label="$t('task_prompt_rule_enabled')" :true-value="false" :false-value="true" color="primary" hide-details :disabled="!canWrite" data-testid="task-prompt-rule-enabled" />
+            <v-text-field v-model.number="rulePosition" type="number" min="0" :label="$t('task_prompt_rule_position')" variant="outlined" density="compact" hide-details style="max-width: 180px" :readonly="!canWrite" data-testid="task-prompt-rule-position" />
+          </div>
+          <div class="text-caption" :class="ruleCharacterTotal > ruleCharacterLimit ? 'text-error' : 'text-medium-emphasis'" data-testid="task-prompt-rule-budget">
+            {{ $t('task_prompt_rule_budget', { total: ruleCharacterTotal, limit: ruleCharacterLimit, tokens: ruleTokenEstimate }) }}
+          </div>
+          <v-progress-linear v-if="ruleRevisionsLoading" indeterminate color="primary" class="mt-4" />
+          <div v-if="ruleRevisions.length" class="mt-5" data-testid="task-prompt-rule-history">
+            <div class="text-caption font-weight-medium mb-1">{{ $t('task_prompt_rule_history') }}</div>
+            <v-list density="compact" class="rule-history-list">
+              <v-list-item v-for="revision in ruleRevisions" :key="revision.id" :data-testid="`task-prompt-rule-revision-${revision.id}`" @click="restoreRuleRevision(revision)">
+                <v-list-item-title>{{ revision.rule.title }}</v-list-item-title>
+                <v-list-item-subtitle>{{ formatRevisionTime(revision.created_at) }}</v-list-item-subtitle>
+                <template #append><v-icon size="small">mdi-history</v-icon></template>
+              </v-list-item>
+            </v-list>
+            <div class="text-caption text-medium-emphasis mt-1">{{ $t('task_prompt_rule_history_hint') }}</div>
+          </div>
+          <div v-else-if="ruleRevisionsError" class="text-caption text-error mt-3">{{ $t('task_prompt_rule_history_failed') }}</div>
         </v-card-text>
-        <v-card-actions>
-          <v-btn v-if="editingRule" color="error" variant="text" :disabled="ruleBusy" data-testid="task-prompt-rule-delete" @click="deleteConfirmOpen = true">
+        <v-card-actions class="flex-wrap ga-1">
+          <v-btn v-if="editingRule && canWrite" color="error" variant="text" :disabled="ruleBusy" data-testid="task-prompt-rule-delete" @click="deleteConfirmOpen = true">
             {{ $t('delete') }}
+          </v-btn>
+          <v-btn v-if="ruleTarget" variant="text" prepend-icon="mdi-eye-outline" @click="openFullPreview(ruleTarget.key)">
+            {{ $t('task_prompt_full_preview') }}
           </v-btn>
           <v-spacer />
           <v-btn variant="outlined" :disabled="ruleBusy" @click="ruleEditorOpen = false">{{ $t('cancel') }}</v-btn>
           <v-btn color="primary" variant="flat" :loading="savingRule" :disabled="!canSaveRule" data-testid="task-prompt-rule-save" @click="saveRule">
             {{ $t('save') }}
           </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
+    <v-dialog v-model="previewOpen" max-width="900px" :aria-labelledby="previewTitleID">
+      <v-card>
+        <v-card-title :id="previewTitleID" class="d-flex align-center">
+          <v-icon start>mdi-eye-outline</v-icon>{{ $t('task_prompt_full_preview') }}
+          <v-spacer /><v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t('cancel')" @click="previewOpen = false" />
+        </v-card-title>
+        <v-card-text>
+          <v-progress-linear v-if="previewLoading" indeterminate color="primary" class="mb-3" />
+          <v-alert v-if="previewError" type="error" variant="tonal" density="compact" class="mb-3">{{ previewError }}</v-alert>
+          <v-alert type="info" variant="tonal" density="compact" class="mb-3">{{ $t('task_prompt_preview_saved_hint') }}</v-alert>
+          <pre v-if="previewText" class="fixed-format pa-3 rounded" data-testid="task-prompt-full-preview">{{ previewText }}</pre>
+        </v-card-text>
+        <v-card-actions>
+          <v-btn v-if="canWrite" color="primary" variant="tonal" :to="`/${tenantId}/ai-agents`" prepend-icon="mdi-flask-outline">{{ $t('task_prompt_try_agents') }}</v-btn>
+          <v-spacer /><v-btn variant="outlined" @click="previewOpen = false">{{ $t('cm_close') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -223,7 +295,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 
@@ -249,6 +321,8 @@ export interface TaskPrompt {
   placeholders?: TaskPlaceholder[]
   value: string
   customized: boolean
+  rule_eligible?: boolean
+  run_when?: string
 }
 
 export interface CustomPromptRule {
@@ -257,14 +331,15 @@ export interface CustomPromptRule {
   task_key: string
   title: string
   value: string
+  disabled: boolean
+  position: number
 }
 
-type PromptListItem = (TaskPrompt & { type: 'prompt' }) | (CustomPromptRule & {
-  type: 'rule'
-  key: string
-  description: string
-  customized: true
-})
+interface PromptRuleRevision {
+  id: string
+  created_at: string
+  rule: CustomPromptRule
+}
 
 const props = defineProps<{ tenantId: string }>()
 const { t } = useI18n()
@@ -285,10 +360,26 @@ const ruleGroup = ref('')
 const ruleTaskKey = ref('')
 const ruleTitle = ref('')
 const ruleValue = ref('')
+const ruleDisabled = ref(false)
+const rulePosition = ref(0)
 const savingRule = ref(false)
 const deleteConfirmOpen = ref(false)
 const deletingRule = ref(false)
+const ruleRevisions = ref<PromptRuleRevision[]>([])
+const ruleRevisionsLoading = ref(false)
+const ruleRevisionsError = ref(false)
+const canWrite = ref(false)
+const ruleCharacterLimit = ref(4000)
+const previewOpen = ref(false)
+const previewLoading = ref(false)
+const previewText = ref('')
+const previewError = ref('')
+const previewTaskKey = ref('')
+const previewTitleID = useId()
 let tenantRevision = 0
+let ruleRevisionRequest = 0
+let previewRequest = 0
+let preserveRuleTaskOnNextGroupChange = false
 
 const groupLabels: Record<string, string> = {
   chat_memory: 'task_prompt_group_chat_memory',
@@ -306,63 +397,92 @@ const groupLabels: Record<string, string> = {
 const search = ref<string | null>('')
 const openGroups = ref<string[]>([])
 
-function matches(p: PromptListItem, q: string) {
-  return [p.title, p.description, p.key, p.value].some(text => text?.toLowerCase().includes(q))
+function matches(p: TaskPrompt | CustomPromptRule, q: string) {
+  const description = 'description' in p ? p.description : ''
+  const key = 'key' in p ? p.key : p.task_key
+  return [p.title, description, key, p.value].some(text => text?.toLowerCase().includes(q))
 }
 
 const groups = computed(() => {
   const q = (search.value || '').trim().toLowerCase()
   const order: string[] = []
-  const byGroup: Record<string, PromptListItem[]> = {}
-  const items: PromptListItem[] = [
-    ...prompts.value.map(p => ({ ...p, type: 'prompt' as const })),
-    ...rules.value.map(rule => ({
-      ...rule,
-      type: 'rule' as const,
-      key: `rule-${rule.id}`,
-      description: t('task_prompt_rule_attached_to', { task: promptTitle(rule.task_key) }),
-      customized: true as const,
-    })),
-  ]
-  for (const p of items) {
-    if (q && !matches(p, q)) continue
-    if (!byGroup[p.group]) {
-      byGroup[p.group] = []
-      order.push(p.group)
+  const byGroup: Record<string, Array<{ prompt: TaskPrompt, rules: CustomPromptRule[] }>> = {}
+  for (const prompt of prompts.value) {
+    const taskRules = rules.value
+      .filter(rule => rule.task_key === prompt.key)
+      .sort((a, b) => a.position - b.position)
+    if (q && !matches(prompt, q) && !taskRules.some(rule => matches(rule, q))) continue
+    if (!byGroup[prompt.group]) {
+      byGroup[prompt.group] = []
+      order.push(prompt.group)
     }
-    byGroup[p.group].push(p)
+    byGroup[prompt.group].push({ prompt, rules: taskRules })
   }
   return order.map(key => ({
-    key, label: groupLabels[key] || key, items: byGroup[key],
-    customized: byGroup[key].filter(p => p.customized).length,
+    key, label: groupLabels[key] || key, tasks: byGroup[key],
+    customized: byGroup[key].reduce((count, task) => count + (task.prompt.customized ? 1 : 0) + task.rules.length, 0),
   }))
 })
 
 const ruleGroupOptions = computed(() => {
-  const eligibleGroups = new Set(prompts.value.filter(p => p.kind !== 'message').map(p => p.group))
+  const eligibleGroups = new Set(prompts.value.filter(p => p.rule_eligible === true).map(p => p.group))
   return [...eligibleGroups].map(value => ({ value, title: t(groupLabels[value] || value) }))
 })
 
 const ruleTaskOptions = computed(() => prompts.value
-  .filter(p => p.group === ruleGroup.value && p.kind !== 'message')
-  .map(p => ({ value: p.key, title: p.title })))
+  .filter(p => p.group === ruleGroup.value && p.rule_eligible === true)
+  .map(p => ({ value: p.key, title: p.title, props: { subtitle: p.run_when } })))
 
 const ruleTarget = computed(() => prompts.value.find(p =>
-  p.key === ruleTaskKey.value && p.group === ruleGroup.value && p.kind !== 'message',
+  p.key === ruleTaskKey.value && p.group === ruleGroup.value && p.rule_eligible === true,
+))
+const legacyIneligibleTarget = computed(() => editingRule.value && prompts.value.find(p =>
+  p.key === ruleTaskKey.value && p.group === ruleGroup.value && p.rule_eligible !== true,
 ))
 const ruleBusy = computed(() => savingRule.value || deletingRule.value)
 const ruleTitleLength = computed(() => [...ruleTitle.value.trim()].length)
-const ruleValueBytes = computed(() => new TextEncoder().encode(ruleValue.value.trim()).length)
+const ruleValueLength = computed(() => [...ruleValue.value.trim()].length)
+const draftCharacterLength = computed(() => ruleTitleLength.value + ruleValueLength.value + 3)
+const ruleCharacterTotal = computed(() => {
+  if (!ruleTarget.value) return 0
+  const otherRules = rules.value.filter(rule => rule.task_key === ruleTaskKey.value && rule.id !== editingRule.value?.id && !rule.disabled)
+  const total = otherRules.reduce((sum, rule) => sum + [...rule.title.trim()].length + [...rule.value.trim()].length + 3, 0)
+  return ruleDisabled.value ? total : total + ruleTitleLength.value + ruleValueLength.value + 3
+})
+const ruleTokenEstimate = computed(() => {
+  if (!ruleTarget.value) return 0
+  const encoder = new TextEncoder()
+  const otherRules = rules.value.filter(rule => rule.task_key === ruleTaskKey.value && rule.id !== editingRule.value?.id && !rule.disabled)
+  const bytes = otherRules.reduce((sum, rule) => sum + encoder.encode(rule.title.trim()).length + encoder.encode(rule.value.trim()).length + 3, 0)
+  const current = ruleDisabled.value ? 0 : encoder.encode(ruleTitle.value.trim()).length + encoder.encode(ruleValue.value.trim()).length + 3
+  return Math.ceil((bytes + current) / 4)
+})
 const canSaveRule = computed(() => Boolean(ruleTarget.value) && !ruleBusy.value
+  && canWrite.value
   && ruleTitleLength.value > 0 && ruleTitleLength.value <= 120
-  && ruleValueBytes.value > 0 && ruleValueBytes.value <= 20000)
-
-function promptTitle(key: string) {
-  return prompts.value.find(p => p.key === key)?.title || key
-}
+  && ruleValueLength.value > 0 && draftCharacterLength.value <= ruleCharacterLimit.value
+  && (ruleDisabled.value || ruleCharacterTotal.value <= ruleCharacterLimit.value))
 
 watch(ruleGroup, () => {
+  if (preserveRuleTaskOnNextGroupChange) {
+    preserveRuleTaskOnNextGroupChange = false
+    return
+  }
   if (!ruleTaskOptions.value.some(p => p.value === ruleTaskKey.value)) ruleTaskKey.value = ''
+})
+
+watch(ruleEditorOpen, (open) => {
+  if (!open) {
+    ruleRevisionRequest++
+    ruleRevisionsLoading.value = false
+  }
+})
+
+watch(previewOpen, (open) => {
+  if (!open) {
+    previewRequest++
+    previewLoading.value = false
+  }
 })
 
 // Searching opens every group that has a match.
@@ -420,6 +540,8 @@ const missingRequired = computed(() => (editing.value?.required || []).filter(r 
 
 async function load() {
   const revision = ++tenantRevision
+  ruleRevisionRequest++
+  previewRequest++
   const tenant = props.tenantId
   prompts.value = []
   rules.value = []
@@ -431,6 +553,16 @@ async function load() {
   saving.value = false
   savingRule.value = false
   deletingRule.value = false
+  ruleRevisions.value = []
+  ruleRevisionsLoading.value = false
+  ruleRevisionsError.value = false
+  canWrite.value = false
+  ruleCharacterLimit.value = 4000
+  previewOpen.value = false
+  previewLoading.value = false
+  previewText.value = ''
+  previewError.value = ''
+  previewTaskKey.value = ''
   snack.value = false
   loadError.value = ''
   if (!tenant) return
@@ -438,37 +570,84 @@ async function load() {
     const { data } = await api.get(`/tenants/${tenant}/settings/ai-prompts`)
     if (revision !== tenantRevision) return
     prompts.value = Array.isArray(data?.data) ? data.data : []
-    rules.value = Array.isArray(data?.rules) ? data.rules : []
+    rules.value = Array.isArray(data?.rules) ? data.rules.map((rule: CustomPromptRule) => ({
+      ...rule, disabled: rule.disabled === true, position: Number.isFinite(rule.position) ? rule.position : 0,
+    })) : []
+    canWrite.value = data?.can_write === true
+    if (Number.isFinite(data?.rule_character_limit) && data.rule_character_limit > 0) ruleCharacterLimit.value = data.rule_character_limit
   } catch {
     if (revision === tenantRevision) loadError.value = t('task_prompts_load_failed')
   }
 }
 
 function openRuleCreator() {
-  if (!ruleGroupOptions.value.length || ruleBusy.value) return
+  if (!canWrite.value || !ruleGroupOptions.value.length || ruleBusy.value) return
   editingRule.value = null
   ruleGroup.value = ruleGroupOptions.value[0]?.value || ''
   ruleTaskKey.value = ''
   ruleTitle.value = ''
   ruleValue.value = ''
+  ruleDisabled.value = false
+  rulePosition.value = rules.value.reduce((max, rule) => Math.max(max, rule.position), -1) + 1
+  ruleRevisions.value = []
+  ruleRevisionsLoading.value = false
+  ruleRevisionsError.value = false
   ruleEditorOpen.value = true
 }
 
-function openRuleEditor(item: Extract<PromptListItem, { type: 'rule' }>) {
+function openRuleEditor(item: CustomPromptRule) {
   if (ruleBusy.value) return
   const rule = rules.value.find(r => r.id === item.id)
   if (!rule) return
   editingRule.value = rule
+  fillRuleDraft(rule)
+  ruleRevisions.value = []
+  ruleRevisionsError.value = false
+  ruleEditorOpen.value = true
+  if (canWrite.value) void loadRuleRevisions(rule.id)
+}
+
+async function loadRuleRevisions(ruleID: string) {
+  const revision = tenantRevision
+  const tenant = props.tenantId
+  const request = ++ruleRevisionRequest
+  ruleRevisionsLoading.value = true
+  ruleRevisionsError.value = false
+  try {
+    const { data } = await api.get(`/tenants/${tenant}/settings/ai-prompt-rules/${ruleID}/revisions`)
+    if (request !== ruleRevisionRequest || revision !== tenantRevision || tenant !== props.tenantId || editingRule.value?.id !== ruleID) return
+    const revisions = Array.isArray(data?.data) ? data.data.filter((item: any) => item?.rule && typeof item.created_at === 'string') : []
+    ruleRevisions.value = revisions
+  } catch {
+    if (request === ruleRevisionRequest && revision === tenantRevision && tenant === props.tenantId && editingRule.value?.id === ruleID) ruleRevisionsError.value = true
+  } finally {
+    if (request === ruleRevisionRequest && revision === tenantRevision && tenant === props.tenantId && editingRule.value?.id === ruleID) ruleRevisionsLoading.value = false
+  }
+}
+
+function restoreRuleRevision(revision: PromptRuleRevision) {
+  fillRuleDraft(revision.rule)
+}
+
+function fillRuleDraft(rule: CustomPromptRule) {
+  if (ruleGroup.value !== rule.group) preserveRuleTaskOnNextGroupChange = true
   ruleGroup.value = rule.group
   ruleTaskKey.value = rule.task_key
   ruleTitle.value = rule.title
   ruleValue.value = rule.value
-  ruleEditorOpen.value = true
+  ruleDisabled.value = rule.disabled === true
+  rulePosition.value = Number.isFinite(rule.position) ? rule.position : 0
+}
+
+function formatRevisionTime(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
 }
 
 function ruleErrorMessage(error: any, fallback: string) {
   const code = error?.response?.data?.error
   if (code === 'invalid_prompt_rule') return t('task_prompt_rule_invalid')
+  if (code === 'prompt_rule_task_ineligible') return t('task_prompt_rule_ineligible')
   if (code === 'prompt_too_long') return t('task_prompt_rule_too_long')
   return t(fallback)
 }
@@ -479,7 +658,10 @@ async function saveRule() {
   const id = editingRule.value?.id
   const path = `/tenants/${props.tenantId}/settings/ai-prompt-rules`
   savingRule.value = true
-  const payload = { task_key: ruleTaskKey.value, title: ruleTitle.value.trim(), value: ruleValue.value.trim() }
+  const payload = {
+    task_key: ruleTaskKey.value, title: ruleTitle.value.trim(), value: ruleValue.value.trim(),
+    disabled: ruleDisabled.value, position: Math.max(0, Math.trunc(Number(rulePosition.value) || 0)),
+  }
   try {
     const response = id ? await api.put(`${path}/${id}`, payload) : await api.post(path, payload)
     if (revision !== tenantRevision) return
@@ -535,6 +717,26 @@ function openEditor(p: TaskPrompt) {
   editorOpen.value = true
 }
 
+async function openFullPreview(taskKey: string) {
+  const revision = tenantRevision
+  const tenant = props.tenantId
+  const request = ++previewRequest
+  previewOpen.value = true
+  previewLoading.value = true
+  previewText.value = ''
+  previewError.value = ''
+  previewTaskKey.value = taskKey
+  try {
+    const { data } = await api.get(`/tenants/${tenant}/settings/ai-prompts/${taskKey}/preview`)
+    if (request !== previewRequest || revision !== tenantRevision || tenant !== props.tenantId || previewTaskKey.value !== taskKey) return
+    previewText.value = typeof data?.prompt === 'string' ? data.prompt : ''
+  } catch {
+    if (request === previewRequest && revision === tenantRevision && tenant === props.tenantId && previewTaskKey.value === taskKey) previewError.value = t('task_prompt_preview_failed')
+  } finally {
+    if (request === previewRequest && revision === tenantRevision && tenant === props.tenantId && previewTaskKey.value === taskKey) previewLoading.value = false
+  }
+}
+
 async function saveDraft() {
   if (!editing.value || saving.value) return
   const revision = tenantRevision
@@ -566,13 +768,30 @@ watch(() => props.tenantId, load, { immediate: true })
 defineExpose({ prompts, openEditor, saveDraft, draft, editing, editorOpen, search, groups, missingRequired, openGroups,
   isMessage, preview, previewConditions, unknownPlaceholders, insertPlaceholder, rules, ruleGroupOptions, ruleTaskOptions,
   ruleEditorOpen, editingRule, ruleGroup, ruleTaskKey, ruleTitle, ruleValue, canSaveRule, openRuleCreator, openRuleEditor,
-  saveRule, deleteRule, deleteConfirmOpen })
+  ruleDisabled, rulePosition, ruleCharacterTotal, ruleCharacterLimit, ruleTokenEstimate, canWrite,
+  saveRule, deleteRule, deleteConfirmOpen, previewOpen, previewText, previewLoading, openFullPreview,
+  ruleRevisions, ruleRevisionsLoading, restoreRuleRevision })
 </script>
 
 <style scoped>
 .task-prompt-desc {
   white-space: normal;
   -webkit-line-clamp: unset;
+}
+.rule-list-item {
+  border-left: 2px solid rgba(var(--v-theme-primary), 0.25);
+}
+.rule-list-value {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.rule-history-list {
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
 }
 .required-marker code {
   font-size: 12px;

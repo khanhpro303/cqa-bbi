@@ -1,6 +1,11 @@
 package agents
 
-import "github.com/vietbui/chat-quality-agent/engine"
+import (
+	"slices"
+	"strings"
+
+	"github.com/vietbui/chat-quality-agent/engine"
+)
 
 // Every task prompt in the AI Engine registry (engine.TaskPrompts) falls in
 // one of four kinds, and a test keeps the lists below complete:
@@ -116,6 +121,17 @@ var standalonePrompts = []string{
 	engine.PromptCRMGroupCustomerMatch,
 	engine.PromptReconSendZaloAI,
 	engine.PromptReconSendEmailAI,
+}
+
+// TaskPromptRunWhen describes the task's existing runtime conditions for the
+// AI Engine prompt editor, using the same tool requirements as Plan.UsesRule.
+func TaskPromptRunWhen(prompt engine.TaskPrompt) string {
+	need, ok := toolRules[prompt.Key]
+	if !ok {
+		return prompt.Description
+	}
+	names := slices.Concat(need.tools, need.groups)
+	return prompt.Description + " Khi bật Agents AI, agent cần ít nhất một công cụ hoặc nhóm công cụ sau: " + strings.Join(names, ", ") + "."
 }
 
 // UsesRule reports whether the task prompt key belongs in the answering

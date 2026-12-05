@@ -562,9 +562,11 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.DELETE("/product-advisory/:parentCode/images/:imageId", middleware.RequirePermission("knowledge", "w"), handlers.DeleteProductAdvisoryImage)
 			tenant.GET("/product-advisory/:parentCode/images/:imageId/content", middleware.RequirePermission("knowledge", "r"), handlers.GetProductAdvisoryImageContent)
 			tenant.GET("/settings/ai-prompts", middleware.RequireAnyPermission("ai_agents:r", "settings:r"), handlers.ListTaskPrompts)
+			tenant.GET("/settings/ai-prompts/:key/preview", middleware.RequireAnyPermission("ai_agents:r", "settings:r"), handlers.PreviewTaskPrompt)
 			tenant.PUT("/settings/ai-prompts/:key", middleware.RequirePermission("ai_agents", "w"), handlers.SaveTaskPrompt)
 			tenant.POST("/settings/ai-prompt-rules", middleware.RequirePermission("ai_agents", "w"), handlers.SaveTaskPromptRule)
 			tenant.PUT("/settings/ai-prompt-rules/:id", middleware.RequirePermission("ai_agents", "w"), handlers.SaveTaskPromptRule)
+			tenant.GET("/settings/ai-prompt-rules/:id/revisions", middleware.RequirePermission("ai_agents", "w"), handlers.ListTaskPromptRuleRevisions)
 			tenant.DELETE("/settings/ai-prompt-rules/:id", middleware.RequirePermission("ai_agents", "w"), handlers.DeleteTaskPromptRule)
 
 			// Chat memory: customer profiles and summarized chatbot sessions.

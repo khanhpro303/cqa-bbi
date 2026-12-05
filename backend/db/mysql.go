@@ -142,6 +142,7 @@ func AutoMigrate() error {
 		&models.CustomerCaseImageLink{},
 		&models.AIAgent{},
 		&models.AIAgentRevision{},
+		&models.TaskPromptRuleRevision{},
 		&models.AITeam{},
 		&models.AITeamMember{},
 		&models.RecSKUVector{},
