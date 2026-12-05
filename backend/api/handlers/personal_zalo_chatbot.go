@@ -595,22 +595,23 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				imageSelection = personalZaloImageSelection{}
 			}
 		}
+		var trackedWork models.CustomerCase
 		if !complaintTurn {
 			ref := existingWork.Ref
 			if ref == "" {
 				ref = personalZaloHandoverScope(latestChannel, req).InternalWorkReference()
 			}
-			trackedWork := personalZaloTrackInternalWork(ctx, latestChannel, req, "personal_zalo", ref,
+			trackedWork = personalZaloTrackInternalWork(ctx, latestChannel, req, "personal_zalo", ref,
 				personalZaloHandoverHistory(ctx, latestChannel, req), staffAction, handover)
 			req.WorkAttachmentNotice = casework.AttachmentNotice(trackedWork, personalZaloWorkAttachments(req))
 		}
 		if handover {
 			if existingWork.Matched {
-				reply = sendPersonalZaloPreparedHandover(ctx, cfg, latestChannel, req, existingWork)
+				reply = sendPersonalZaloPreparedHandover(ctx, cfg, latestChannel, req, existingWork, trackedWork)
 			} else {
 				closePersonalZaloSession(ctx, req)
 				clearPersonalZaloStaffFollowup(ctx, req)
-				reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req, handoverReason, staffAction)
+				reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req, trackedWork, handoverReason, staffAction)
 			}
 		}
 		if reply == "" {

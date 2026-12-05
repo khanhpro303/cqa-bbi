@@ -160,29 +160,33 @@ func preparePersonalZaloExistingHandover(ctx context.Context, channel models.Cha
 
 // sendPersonalZaloHandover alerts the channel's handover recipient; reason,
 // when set, says why the turn reached staff.
-func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, reason, staffAction string, observers ...engine.HandoverDeliveryObserver) string {
-	return sendPersonalZaloHandoverWork(ctx, cfg, channel, req, reason, staffAction, nil, true, observers...)
+func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest,
+	saved models.CustomerCase, reason, staffAction string) string {
+	return sendPersonalZaloHandoverWork(ctx, cfg, channel, req, reason, staffAction, nil, saved, true)
 }
 
 // sendPersonalZaloComplaintHandover keeps the structured customer-case as the
 // source of truth. It adds contextual wording but does not open a second,
 // generic work reference for the same complaint.
 func sendPersonalZaloComplaintHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, reason, staffAction string, observers ...engine.HandoverDeliveryObserver) string {
-	return sendPersonalZaloHandoverWork(ctx, cfg, channel, req, reason, staffAction, nil, false, observers...)
+	return sendPersonalZaloHandoverWork(ctx, cfg, channel, req, reason, staffAction, nil, models.CustomerCase{}, false, observers...)
 }
 
-func sendPersonalZaloPreparedHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, work engine.ZaloHandoverWork) string {
+func sendPersonalZaloPreparedHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest,
+	work engine.ZaloHandoverWork, saved models.CustomerCase) string {
 	if !work.NeedsAlert {
 		return customercases.StripRefs(work.CustomerReply)
 	}
-	reply := sendPersonalZaloHandoverWork(ctx, cfg, channel, req, "", "", &work, false)
+	reply := sendPersonalZaloHandoverWork(ctx, cfg, channel, req, "", "", &work, saved, false)
 	if work.CustomerReply == "" {
 		return ""
 	}
 	return customercases.StripRefs(reply)
 }
 
-func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, reason, staffAction string, prepared *engine.ZaloHandoverWork, openWork bool, observers ...engine.HandoverDeliveryObserver) string {
+func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest,
+	reason, staffAction string, prepared *engine.ZaloHandoverWork, saved models.CustomerCase, openWork bool,
+	observers ...engine.HandoverDeliveryObserver) string {
 	if prepared != nil && prepared.Matched && !prepared.NeedsAlert {
 		return ""
 	}
@@ -265,7 +269,7 @@ func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, chann
 	alert := work.Apply(engine.HandoverAlert{
 		TenantID: channel.TenantID, Channel: channel, ZaloUserID: req.SenderID, Message: req.Text, Reason: reason, StaffAction: staffAction,
 		WorkAttachmentNotice: req.WorkAttachmentNotice,
-	})
+	}, saved)
 	if req.ThreadType == "group" {
 		alert.ChatGroup = req.ThreadID
 	}

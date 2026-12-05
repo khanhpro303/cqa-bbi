@@ -84,14 +84,14 @@ func TestTrackZaloOAInternalWorkUsesStableInboundIdentity(t *testing.T) {
 	var got engine.InternalWorkTurn
 	trackZaloOAWork = func(_ context.Context, turn engine.InternalWorkTurn) (models.CustomerCase, error) {
 		got = turn
-		return models.CustomerCase{ID: "work", TenantID: "tenant", Status: "open"}, nil
+		return models.CustomerCase{ID: "work", TenantID: "tenant", Status: "open", WorkRef: "saved-work"}, nil
 	}
 	at := time.Date(2026, 12, 2, 9, 30, 0, 0, time.FixedZone("ICT", 7*60*60))
 	file := models.WorkAttachmentSource{MessageID: "original-message", Type: "file", URL: "https://do55.dlfl.me/conversation/file.xlsx", Name: "Bảng giá.xlsx"}
 	replyContext := engine.FormatZaloReplyContext(engine.ZaloReply{
 		MessageID: "original-quote", ReplyMessageID: "turn", Text: "Kiểm tra part OF600 size M-XXL",
 	})
-	notice := trackZaloOAInternalWork(context.Background(), models.Channel{ID: "channel", TenantID: "tenant"},
+	saved := trackZaloOAInternalWork(context.Background(), models.Channel{ID: "channel", TenantID: "tenant"},
 		"group", "customer", "turn", "Khách A", "8231461891e0", "[@20003] nhờ xử lý", "lịch sử"+replyContext, replyContext, "soạn hàng",
 		[]engine.InternalWorkMention{{UserID: "20003", DisplayName: "Bbi - Châu"}}, []models.WorkAttachmentSource{file}, []string{"turn"}, at, true, false)
 	if got.TenantID != "tenant" || got.ChannelID != "channel" || got.ThreadType != "group" || got.ThreadID != "group" ||
@@ -101,8 +101,8 @@ func TestTrackZaloOAInternalWorkUsesStableInboundIdentity(t *testing.T) {
 		len(got.Mentions) != 1 || got.Mentions[0].UserID != "20003" {
 		t.Fatalf("tracked turn = %+v", got)
 	}
-	if len(got.Attachments) != 1 || got.Attachments[0] != file || notice == "" {
-		t.Fatalf("original source file or staff link missing: %+v, %s", got.Attachments, notice)
+	if len(got.Attachments) != 1 || got.Attachments[0] != file || saved.ID != "work" || saved.WorkRef != "saved-work" {
+		t.Fatalf("original source file or saved work reference missing: %+v, %+v", got.Attachments, saved)
 	}
 }
 

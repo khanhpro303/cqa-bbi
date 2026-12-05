@@ -897,8 +897,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return alert
 		}
-		deliverHandoverWork := func(work *engine.ZaloHandoverWork, alert engine.HandoverAlert, fallbackRoute, attachmentNotice string) (bool, bool) {
-			alert = work.Apply(alert)
+		deliverHandoverWork := func(work *engine.ZaloHandoverWork, alert engine.HandoverAlert, saved models.CustomerCase, fallbackRoute, attachmentNotice string) (bool, bool) {
+			alert = work.Apply(alert, saved)
 			if attachmentNotice != "" {
 				alert.WorkAttachmentNotice = attachmentNotice
 				alert.DedupeKey = "work-attachment:" + turnID
@@ -1007,10 +1007,10 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		workAttachments := zaloOAWorkAttachments(payload)
 		workTracked := false
-		trackInternalWork := func(ref, text, history, action string, handover, evaluateNew bool) string {
+		trackInternalWork := func(ref, text, history, action string, handover, evaluateNew bool) models.CustomerCase {
 			if workTracked || !liveHandoverEligible || strings.TrimSpace(text) == "" ||
 				(payload.EventName != "user_send_text" && !groupMessageEvent && payload.EventName != "user_send_image" && payload.EventName != "user_send_file") {
-				return ""
+				return models.CustomerCase{}
 			}
 			workTracked = true
 			if ref == "" {
@@ -1033,16 +1033,17 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if !work.Matched {
 				return false, nil
 			}
-			attachmentNotice := trackInternalWork(work.Ref, userText, history, work.Context.StaffAction, false, false)
+			saved := trackInternalWork(work.Ref, userText, history, work.Context.StaffAction, false, false)
+			attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
 			reply := work.CustomerReply
 			if work.NeedsAlert {
-				confirmed, hasDestination := deliverHandoverWork(&work, newHandoverAlert(userText, ""), work.Route, attachmentNotice)
+				confirmed, hasDestination := deliverHandoverWork(&work, newHandoverAlert(userText, ""), saved, work.Route, attachmentNotice)
 				work.Complete(ctx, confirmed)
 				if reply != "" {
 					reply = workReply(&work, confirmed, hasDestination, work.Route)
 				}
 			} else if attachmentNotice != "" {
-				deliverHandoverWork(&work, newHandoverAlert(userText, ""), work.Route, attachmentNotice)
+				deliverHandoverWork(&work, newHandoverAlert(userText, ""), saved, work.Route, attachmentNotice)
 			}
 			if reply = customercases.StripRefs(reply); reply != "" {
 				return true, sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply)
@@ -1632,14 +1633,15 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					Route:   "normal", NeedsAlert: true,
 				}
 			}
-			attachmentNotice := trackInternalWork(work.Ref, userText, handoverHistory, work.Context.StaffAction, true, false)
+			saved := trackInternalWork(work.Ref, userText, handoverHistory, work.Context.StaffAction, true, false)
+			attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
 			if work.Matched && !work.NeedsAlert {
 				if attachmentNotice != "" {
-					deliverHandoverWork(&work, alert, "normal", attachmentNotice)
+					deliverHandoverWork(&work, alert, saved, "normal", attachmentNotice)
 				}
 				return nil
 			}
-			confirmed, hasDestination := deliverHandoverWork(&work, alert, "normal", attachmentNotice)
+			confirmed, hasDestination := deliverHandoverWork(&work, alert, saved, "normal", attachmentNotice)
 			work.Complete(ctx, confirmed)
 			handoverMsg := workReply(&work, confirmed, hasDestination, "normal")
 			var sendErr error
@@ -1753,14 +1755,15 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					Route:   "unanswered", NeedsAlert: true,
 				}
 			}
-			attachmentNotice := trackInternalWork(work.Ref, question, handoverHistory, work.Context.StaffAction, true, false)
+			saved := trackInternalWork(work.Ref, question, handoverHistory, work.Context.StaffAction, true, false)
+			attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
 			if work.Matched && !work.NeedsAlert {
 				if attachmentNotice != "" {
-					deliverHandoverWork(&work, alert, "unanswered", attachmentNotice)
+					deliverHandoverWork(&work, alert, saved, "unanswered", attachmentNotice)
 				}
 				return ""
 			}
-			confirmed, hasDestination := deliverHandoverWork(&work, alert, "unanswered", attachmentNotice)
+			confirmed, hasDestination := deliverHandoverWork(&work, alert, saved, "unanswered", attachmentNotice)
 			work.Complete(ctx, confirmed)
 			return workReply(&work, confirmed, hasDestination, "unanswered")
 		}
