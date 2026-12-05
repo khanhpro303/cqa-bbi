@@ -78,9 +78,9 @@ func renderZaloOAInternalWorkText(text string, mentions []engine.InternalWorkMen
 func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupID, senderID, turnID, reporterName,
 	ref, text, history, replyContext, staffAction string, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource,
 	messageIDs []string,
-	at time.Time, handover, evaluateNew bool) string {
+	at time.Time, handover, evaluateNew bool) models.CustomerCase {
 	if ctx.Err() != nil {
-		return ""
+		return models.CustomerCase{}
 	}
 	workCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 16*time.Second)
 	defer cancel()
@@ -92,9 +92,9 @@ func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupI
 		// Work persistence must not suppress the existing customer reply or staff
 		// alert. A retry uses the same turn id, so the write stays idempotent.
 		log.Printf("[internal-work] cannot record Zalo OA turn %s: %v", turnID, err)
-		return ""
+		return models.CustomerCase{}
 	}
-	return casework.AttachmentNotice(work, attachments)
+	return work
 }
 
 func newZaloOAInternalWorkTurn(channel models.Channel, groupID, senderID, turnID, reporterName,

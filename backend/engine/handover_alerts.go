@@ -48,6 +48,8 @@ type HandoverAlert struct {
 	WorkRef     string
 	WorkSummary string
 	WorkUpdate  bool
+	// trackWorkDelivery uses a provider receipt for a pending handoff revision.
+	trackWorkDelivery bool
 	// WorkAttachmentNotice is a staff CRM link to the original customer media.
 	WorkAttachmentNotice string
 }
@@ -152,7 +154,7 @@ func NotifyHandover(ctx context.Context, sender HandoverGroupSender, a HandoverA
 	if a.DedupeKey != "" {
 		dedupKey = fmt.Sprintf("handover_alert:%s:%s", a.TenantID, a.DedupeKey)
 	}
-	trackReceipt := a.WorkRef != "" && db.RedisClient != nil
+	trackReceipt := a.trackWorkDelivery && db.RedisClient != nil
 	if db.RedisClient != nil && !trackReceipt {
 		fresh, err := db.RedisClient.SetNX(ctx, dedupKey, "1", handoverAlertDedupWindow).Result()
 		if err == nil && !fresh {

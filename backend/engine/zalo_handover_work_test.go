@@ -115,8 +115,9 @@ func TestZaloHandoverWorkStaffDeliveryRequiresConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	tenant := uuid.NewString()
-	alert := HandoverAlert{TenantID: tenant, Channel: models.Channel{ID: "channel", Metadata: `{"handover_alert_group_id":"staff-group"}`},
-		WorkRef: "reference", WorkSummary: "Staff-only details", WorkUpdate: true, DedupeKey: "zalo-work:failed"}
+	alert := (ZaloHandoverWork{Ref: "draft-reference"}).Apply(HandoverAlert{TenantID: tenant,
+		Channel:   models.Channel{ID: "channel", Metadata: `{"handover_alert_group_id":"staff-group"}`},
+		DedupeKey: "zalo-work:failed"}, models.CustomerCase{})
 	defer client.Del(context.Background(), "handover_alert:"+tenant+":zalo-work:failed:staff-group", "handover_alert:"+tenant+":zalo-work:next:staff-group")
 	sender := &zaloWorkTestSender{err: errors.New("missing provider receipt")}
 	if NotifyHandover(t.Context(), sender, alert) || NotifyHandover(t.Context(), sender, alert) || sender.calls != 1 {
@@ -129,6 +130,34 @@ func TestZaloHandoverWorkStaffDeliveryRequiresConfirmation(t *testing.T) {
 	}
 	if !NotifyHandover(t.Context(), sender, alert) || !NotifyHandover(t.Context(), sender, alert) || sender.calls != 2 {
 		t.Fatalf("one new revision must deliver once and preserve the receipt, got %d sends", sender.calls)
+	}
+}
+
+func TestZaloHandoverWorkAlertUsesSavedCase(t *testing.T) {
+	at := time.Date(2026, time.December, 5, 11, 28, 0, 0, time.UTC)
+	work := ZaloHandoverWork{
+		Ref: "draft-reference", Brief: "Trao đổi về đơn đang chờ", Revision: 1, key: "handover-test",
+		Context: ZaloHandoverContext{StaffAction: "Xác nhận mẫu và số lượng cần thêm."},
+	}
+	for _, tc := range []struct {
+		name  string
+		saved models.CustomerCase
+		want  string
+	}{
+		{"no saved case", models.CustomerCase{}, "🔔 Khách cần nhân viên hỗ trợ\n"},
+		{"new case", models.CustomerCase{ID: "case", WorkRef: "saved-reference", CreatedAt: at, UpdatedAt: at}, "Việc #saved-reference\n"},
+		{"existing case", models.CustomerCase{ID: "case", WorkRef: "existing-reference", CreatedAt: at.Add(-time.Hour), UpdatedAt: at}, "Cập nhật việc #existing-reference\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			alert := work.Apply(HandoverAlert{Message: "Lên đơn cái giáp rời nữa giúp em."}, tc.saved)
+			body := BuildHandoverAlertMessage(alert, at)
+			if !strings.Contains(body, tc.want) || strings.Contains(body, work.Ref) || !strings.Contains(body, work.Context.StaffAction) {
+				t.Fatalf("alert body = %q, want %q with staff action and no draft reference", body, tc.want)
+			}
+			if alert.DedupeKey != work.DeliveryID("") || !alert.trackWorkDelivery {
+				t.Fatalf("alert lost its internal delivery identity: %+v", alert)
+			}
+		})
 	}
 }
 
@@ -192,8 +221,10 @@ func TestZaloHandoverWorkS062LS22Replay(t *testing.T) {
 			if openedRef == "" || initial.Matched || !initial.NeedsAlert {
 				t.Fatalf("want a new handoff work item, got %+v", initial)
 			}
-			alert := BuildHandoverAlertMessage(initial.Apply(HandoverAlert{Message: first}), time.Now())
-			if !strings.Contains(alert, openedRef) || !strings.Contains(alert, "chờ kho duyệt trước khi đặt") {
+			saved := models.CustomerCase{ID: "saved-work", WorkRef: "saved-reference", CreatedAt: time.Now()}
+			saved.UpdatedAt = saved.CreatedAt
+			alert := BuildHandoverAlertMessage(initial.Apply(HandoverAlert{Message: first}, saved), time.Now())
+			if !strings.Contains(alert, saved.WorkRef) || strings.Contains(alert, openedRef) || !strings.Contains(alert, "chờ kho duyệt trước khi đặt") {
 				t.Fatalf("initial alert lost reference or pending decision: %q", alert)
 			}
 			initial.Complete(ctx, true)
@@ -207,8 +238,9 @@ func TestZaloHandoverWorkS062LS22Replay(t *testing.T) {
 			if !update.Matched || !update.NeedsAlert || update.Ref != openedRef || update.Route != channel.route || update.DeliveryID("") == initial.DeliveryID("") {
 				t.Fatalf("update must use same work and staff route, with a new delivery revision: %+v", update)
 			}
-			body := BuildHandoverAlertMessage(update.Apply(HandoverAlert{Message: more}), time.Now())
-			if !strings.Contains(body, "Cập nhật việc #"+openedRef) || !strings.Contains(body, "kho duyệt phương án gửi") {
+			saved.UpdatedAt = saved.CreatedAt.Add(time.Second)
+			body := BuildHandoverAlertMessage(update.Apply(HandoverAlert{Message: more}, saved), time.Now())
+			if !strings.Contains(body, "Cập nhật việc #"+saved.WorkRef) || strings.Contains(body, openedRef) || !strings.Contains(body, "kho duyệt phương án gửi") {
 				t.Fatalf("internal update lost the open work or its context: %q", body)
 			}
 			if reply := update.Reply(false, "dự phòng"); strings.Contains(reply, "đã gửi") || !strings.Contains(reply, supplement) {

@@ -305,6 +305,9 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if skip {
 		return http.StatusNoContent
 	}
+	if work.Text != "" || handover {
+		work = work.withSavedWork(trackedWork)
+	}
 	var text string
 	var images []personalZaloKnowledgeImage
 	if work.Update {

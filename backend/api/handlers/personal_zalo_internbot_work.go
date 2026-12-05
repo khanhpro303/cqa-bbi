@@ -11,6 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
@@ -41,6 +42,28 @@ type internbotWorkNotice struct {
 	Text          string `json:"text"`
 	Update        bool   `json:"update,omitempty"`
 	CustomerReply string `json:"customer_reply,omitempty"`
+}
+
+// withSavedWork only exposes references that staff can find in Việc nội bộ.
+// The Redis notice still carries the brief and draft used to follow the chat.
+func (notice internbotWorkNotice) withSavedWork(saved models.CustomerCase) internbotWorkNotice {
+	_, brief, _ := strings.Cut(notice.Text, " — ")
+	if saved.ID == "" || saved.WorkRef == "" {
+		notice.Text = ""
+		if notice.Update {
+			notice.Text = brief
+		}
+		return notice
+	}
+	prefix := "Việc #"
+	if ref := internbotNoticeReference(notice); notice.Update || (ref != "" && ref != saved.WorkRef) {
+		prefix = "Cập nhật việc #"
+	}
+	notice.Text = prefix + saved.WorkRef
+	if brief != "" {
+		notice.Text += " — " + brief
+	}
+	return notice
 }
 
 func (notice internbotWorkNotice) draftStaffAction(customerText, action string) string {

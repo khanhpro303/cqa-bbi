@@ -14,6 +14,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
 const (
@@ -249,15 +250,23 @@ func (state *zaloWorkState) record(turn string, item zaloWorkItem, work ZaloHand
 	return work
 }
 
-// Apply adds work tracking to an internal alert. Customer text never contains
-// the work summary or identifier.
-func (w ZaloHandoverWork) Apply(alert HandoverAlert) HandoverAlert {
+// Apply uses the saved case for the visible reference and the handover state
+// for delivery tracking, even when no case was saved.
+func (w ZaloHandoverWork) Apply(alert HandoverAlert, saved models.CustomerCase) HandoverAlert {
 	if alert.StaffAction == "" {
 		alert.StaffAction = w.Context.StaffAction
 	}
+	alert.WorkRef, alert.WorkSummary, alert.WorkUpdate = "", w.Brief, w.Matched
 	if w.Ref != "" {
-		alert.WorkRef, alert.WorkSummary, alert.WorkUpdate = w.Ref, w.Brief, w.Matched
+		alert.trackWorkDelivery = true
 		alert.DedupeKey = w.DeliveryID(alert.DedupeKey)
+	}
+	if saved.ID != "" && saved.WorkRef != "" {
+		alert.WorkRef = saved.WorkRef
+		alert.WorkUpdate = saved.CreatedAt.Before(saved.UpdatedAt)
+		if detail := zaloHandoverPhrase(saved.Detail, 600); detail != "" {
+			alert.WorkSummary = detail
+		}
 	}
 	return alert
 }

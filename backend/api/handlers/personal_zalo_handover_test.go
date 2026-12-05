@@ -60,7 +60,7 @@ func TestPreparePersonalZaloExistingHandoverUsesConversationScope(t *testing.T) 
 
 func TestSendPersonalZaloPreparedHandoverKeepsDuplicateQuiet(t *testing.T) {
 	reply := sendPersonalZaloHandoverWork(t.Context(), nil, models.Channel{}, personalZaloChatbotRequest{}, "", "",
-		&engine.ZaloHandoverWork{Matched: true, NeedsAlert: false, Confirmed: true}, false)
+		&engine.ZaloHandoverWork{Matched: true, NeedsAlert: false, Confirmed: true}, models.CustomerCase{}, false)
 	if reply != "" {
 		t.Fatalf("duplicate work reply = %q; want quiet", reply)
 	}
@@ -69,11 +69,11 @@ func TestSendPersonalZaloPreparedHandoverKeepsDuplicateQuiet(t *testing.T) {
 func TestPersonalZaloPreparedHandoverCanReplyWithoutAnotherAlert(t *testing.T) {
 	req := personalZaloChatbotRequest{Text: "Bên mình kiểm tra tới đâu rồi ạ?"}
 	work := engine.ZaloHandoverWork{Matched: true, Confirmed: true, CustomerReply: "Dạ, em ghi nhận chị đang chờ kho xác nhận ạ."}
-	if reply := sendPersonalZaloPreparedHandover(t.Context(), nil, models.Channel{}, req, work); reply != work.CustomerReply {
+	if reply := sendPersonalZaloPreparedHandover(t.Context(), nil, models.Channel{}, req, work, models.CustomerCase{}); reply != work.CustomerReply {
 		t.Fatalf("reply without another staff alert = %q", reply)
 	}
 	work.NeedsAlert, work.CustomerReply = true, ""
-	if reply := sendPersonalZaloPreparedHandover(t.Context(), nil, models.Channel{Metadata: "{}"}, req, work); reply != "" {
+	if reply := sendPersonalZaloPreparedHandover(t.Context(), nil, models.Channel{Metadata: "{}"}, req, work, models.CustomerCase{}); reply != "" {
 		t.Fatalf("staff-only update produced a customer reply: %q", reply)
 	}
 }
@@ -101,7 +101,7 @@ func TestPersonalZaloPreparedHandoverFailureIsContextualButComplaintKeepsSentine
 		Context: engine.ZaloHandoverContext{Topic: "kích thước kiện hàng"}, Matched: true, NeedsAlert: true,
 		CustomerReply: "Dạ em ghi nhận kích thước kiện hàng ạ.",
 	}
-	reply := sendPersonalZaloPreparedHandover(t.Context(), nil, channel, req, work)
+	reply := sendPersonalZaloPreparedHandover(t.Context(), nil, channel, req, work, models.CustomerCase{})
 	if !strings.Contains(reply, "chưa xác nhận chuyển được yêu cầu về kích thước kiện hàng") {
 		t.Fatalf("prepared failure reply = %q", reply)
 	}
