@@ -95,19 +95,14 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			return grant, err
 		}
 		grant.grantHash = personalZaloPermissionsHash(permissions)
-		if !draft && identity.CRMGroupID != "" {
-			// Live group replies use only the ERP resources requested for
-			// product availability and orders. Internbot's reviewed reads
-			// continue to use the full group grant.
+		if identity.CRMGroupID != "" {
+			// Group replies use only the ERP resources for product
+			// availability and orders. An Internbot draft gets the same
+			// scope as the Chatbot it stands in for.
 			for i := range permissions.Groups {
 				group := &permissions.Groups[i]
 				group.Resources = slices.DeleteFunc(group.Resources, func(resource engine.ResourcePermission) bool {
-					switch resource.Resource {
-					case "products", "inventory", "orders", resourceOrderCreate, resourceOrderUpdate:
-						return false
-					default:
-						return true
-					}
+					return !personalZaloGroupChatResource(resource.Resource)
 				})
 			}
 		}
@@ -176,6 +171,16 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		return grant, errors.New("specialist scoped agent token is unavailable")
 	}
 	return grant, nil
+}
+
+// personalZaloGroupChatResource reports whether a CRM group chat on personal
+// Zalo may use an ERP resource, in Chatbot replies and Internbot drafts alike.
+func personalZaloGroupChatResource(resource string) bool {
+	switch permissionResource(resource) {
+	case "products", "inventory", "orders", resourceOrderCreate, resourceOrderUpdate:
+		return true
+	}
+	return false
 }
 
 // personalZaloERPAgentToken is the ERP MCP credential a verified 1:1 turn of

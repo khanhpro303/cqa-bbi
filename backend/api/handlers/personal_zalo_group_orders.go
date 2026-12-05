@@ -88,6 +88,18 @@ func personalZaloOrderPreview(p *engine.GroupPermissionContext) bool {
 	return p.Simulate || strings.HasPrefix(p.TurnID, internbotERPReadPrefix)
 }
 
+// orderAuditScopeSimulated marks an ERP audit row written by an Internbot
+// preview: the order tool ran, but nothing was saved or sent to Cloudify.
+const orderAuditScopeSimulated = "simulated"
+
+// orderAuditScope is the scope_applied of an order tool's audit row.
+func orderAuditScope(p *engine.GroupPermissionContext) string {
+	if p != nil && p.PersonalZalo && personalZaloOrderPreview(p) {
+		return orderAuditScopeSimulated
+	}
+	return ""
+}
+
 func chatOrderWorkKey(p *engine.GroupPermissionContext) string {
 	if !p.PersonalZalo {
 		return engine.BuildSessionKey(p.ChannelID, p.ZaloUserID, p.ZaloGroupID)

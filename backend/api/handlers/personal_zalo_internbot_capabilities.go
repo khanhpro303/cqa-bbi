@@ -150,6 +150,7 @@ func internbotCapabilitiesFor(tenantID string, settings map[string]models.AppSet
 	out.Guest = internbotGuestAudience(tenantID, flow, plan)
 	out.Verified = internbotVerifiedAudience(tenantID, settings, flow, plan)
 	out.CRMGroup = internbotVerifiedAudience(tenantID, settings, flow, plan)
+	out.CRMGroup.Tools = internbotCRMGroupTools(out.CRMGroup.Tools, listed)
 	if out.CRMGroup.Status == internbotReady {
 		orderTools := internbotPreviewOrderTools(plan, listed)
 		out.CRMGroup.Tools = append(out.CRMGroup.Tools, orderTools...)
@@ -161,6 +162,26 @@ func internbotCapabilitiesFor(tenantID string, settings map[string]models.AppSet
 		out.CRMGroup = internbotAudience{Status: internbotChatbotOff, Tools: []string{}, Agents: out.CRMGroup.Agents}
 	}
 	return out
+}
+
+// internbotCRMGroupTools drops the ERP tools whose resource a CRM group chat
+// never gets: preparePersonalZaloDirectGrant keeps only the group resources
+// personalZaloGroupChatResource allows, so customer and debt lookups go.
+func internbotCRMGroupTools(tools []string, listed []erpMCPTool) []string {
+	resources := make(map[string]string, len(listed))
+	for _, tool := range listed {
+		resources[tool.Name] = tool.resource
+	}
+	return slices.DeleteFunc(tools, func(name string) bool {
+		// Group ERP resources only: complaint and knowledge tools are
+		// granted apart from the group's ERP permissions.
+		switch resource := resources[name]; resource {
+		case "products", "product_variants", "inventory", "orders", "customers", "debt",
+			resourceOrderCreate, resourceOrderUpdate, resourceOrderCancel:
+			return !personalZaloGroupChatResource(resource)
+		}
+		return false
+	})
 }
 
 // Settings are per channel: list tools that a group can use if it is granted

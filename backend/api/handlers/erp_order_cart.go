@@ -879,9 +879,9 @@ func handleCartTool(ctx context.Context, tenantID, agentType, permissionToken st
 	}
 	body, failed := runCartTool(ctx, permissions, tool, args, deps)
 	if failed {
-		writeAuditLog(tenantID, permissions, tool.resource, "", nil, tool.Name, 400, 0, "")
+		writeAuditLog(tenantID, permissions, tool.resource, orderAuditScope(permissions), nil, tool.Name, 400, 0, "")
 	} else {
-		writeAuditLog(tenantID, permissions, tool.resource, "", nil, tool.Name, 200, 1, "")
+		writeAuditLog(tenantID, permissions, tool.resource, orderAuditScope(permissions), nil, tool.Name, 200, 1, "")
 	}
 	return result(body, failed)
 }
