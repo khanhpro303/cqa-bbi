@@ -172,27 +172,54 @@
         <v-card-text>
           <div class="text-body-2 text-medium-emphasis mb-4">{{ $t('task_prompt_rule_desc') }}</div>
           <v-select
+            ref="ruleGroupSelectRef"
             v-model="ruleGroup"
             :items="ruleGroupOptions"
             item-title="title"
             item-value="value"
             :label="$t('task_prompt_rule_group')"
+            :menu-props="ruleGroupMenuProps"
+            :list-props="{ lines: false }"
             variant="outlined"
             density="comfortable"
             data-testid="task-prompt-rule-group"
             :disabled="!canWrite"
-          />
+            @update:menu="onRuleSelectMenuToggle('group', $event)"
+          >
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" :title="undefined" density="comfortable" class="rule-select-option">
+                <v-list-item-title class="text-body-2 rule-select-option-title">{{ item.title }}</v-list-item-title>
+                <template v-if="ruleGroup === item.value" #append>
+                  <v-icon size="18" color="primary" class="ml-3">mdi-check</v-icon>
+                </template>
+              </v-list-item>
+            </template>
+          </v-select>
           <v-select
+            ref="ruleTaskSelectRef"
             v-model="ruleTaskKey"
             :items="ruleTaskOptions"
             item-title="title"
             item-value="value"
             :label="$t('task_prompt_rule_task')"
             :disabled="!ruleGroup || !canWrite"
+            :menu-props="ruleTaskMenuProps"
+            :list-props="{ lines: false }"
             variant="outlined"
             density="comfortable"
             data-testid="task-prompt-rule-task"
-          />
+            @update:menu="onRuleSelectMenuToggle('task', $event)"
+          >
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" :title="undefined" :subtitle="undefined" density="comfortable" class="rule-select-option rule-task-option">
+                <v-list-item-title class="text-body-2 font-weight-medium rule-select-option-title">{{ item.title }}</v-list-item-title>
+                <v-list-item-subtitle v-if="item.subtitle" class="text-caption rule-task-option-subtitle mt-1">{{ item.subtitle }}</v-list-item-subtitle>
+                <template v-if="ruleTaskKey === item.value" #append>
+                  <v-icon size="18" color="primary" class="ml-3">mdi-check</v-icon>
+                </template>
+              </v-list-item>
+            </template>
+          </v-select>
           <div class="text-caption text-medium-emphasis mb-3">{{ $t('task_prompt_rule_eligible_hint') }}</div>
           <v-alert v-if="ruleTarget" type="info" variant="tonal" density="compact" class="mb-4" data-testid="task-prompt-rule-run-when">
             {{ $t('task_prompt_run_when', { condition: ruleTarget.run_when }) }}
@@ -295,7 +322,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, useId, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 
@@ -424,6 +451,58 @@ const groups = computed(() => {
   }))
 })
 
+const DEFAULT_RULE_MENU_MAX_WIDTH = 712
+type RuleSelectKind = 'group' | 'task'
+const ruleGroupSelectRef = ref<any>(null)
+const ruleTaskSelectRef = ref<any>(null)
+const ruleMenuWidth = ref<Record<RuleSelectKind, number>>({
+  group: DEFAULT_RULE_MENU_MAX_WIDTH,
+  task: DEFAULT_RULE_MENU_MAX_WIDTH,
+})
+const ruleMenuOpen = ref<Record<RuleSelectKind, boolean>>({
+  group: false,
+  task: false,
+})
+
+const ruleGroupMenuProps = computed(() => ({
+  maxWidth: ruleMenuWidth.value.group,
+  maxHeight: 320,
+}))
+
+const ruleTaskMenuProps = computed(() => ({
+  maxWidth: ruleMenuWidth.value.task,
+  maxHeight: 360,
+}))
+
+function syncRuleSelectMenuWidth(kind: RuleSelectKind) {
+  const selectRef = kind === 'group' ? ruleGroupSelectRef.value : ruleTaskSelectRef.value
+  const rootEl = selectRef?.$el as HTMLElement | undefined
+  const fieldEl = rootEl?.querySelector?.('.v-field') as HTMLElement | null | undefined
+  const targetEl = fieldEl || rootEl
+  const width = targetEl?.offsetWidth || Math.round(targetEl?.getBoundingClientRect?.().width || 0)
+  if (width > 0) ruleMenuWidth.value[kind] = width
+}
+
+function syncOpenRuleMenuWidths() {
+  if (ruleMenuOpen.value.group) syncRuleSelectMenuWidth('group')
+  if (ruleMenuOpen.value.task) syncRuleSelectMenuWidth('task')
+}
+
+function onRuleSelectMenuToggle(kind: RuleSelectKind, open: boolean) {
+  ruleMenuOpen.value[kind] = open
+  if (open) syncRuleSelectMenuWidth(kind)
+}
+
+watch(() => ruleMenuOpen.value.group || ruleMenuOpen.value.task, (anyOpen) => {
+  if (typeof window === 'undefined') return
+  if (anyOpen) window.addEventListener('resize', syncOpenRuleMenuWidths, { passive: true })
+  else window.removeEventListener('resize', syncOpenRuleMenuWidths)
+})
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('resize', syncOpenRuleMenuWidths)
+})
+
 const ruleGroupOptions = computed(() => {
   const eligibleGroups = new Set(prompts.value.filter(p => p.rule_eligible === true).map(p => p.group))
   return [...eligibleGroups].map(value => ({ value, title: t(groupLabels[value] || value) }))
@@ -431,7 +510,7 @@ const ruleGroupOptions = computed(() => {
 
 const ruleTaskOptions = computed(() => prompts.value
   .filter(p => p.group === ruleGroup.value && p.rule_eligible === true)
-  .map(p => ({ value: p.key, title: p.title, props: { subtitle: p.run_when } })))
+  .map(p => ({ value: p.key, title: p.title, subtitle: p.run_when || '' })))
 
 const ruleTarget = computed(() => prompts.value.find(p =>
   p.key === ruleTaskKey.value && p.group === ruleGroup.value && p.rule_eligible === true,
@@ -473,6 +552,8 @@ watch(ruleGroup, () => {
 
 watch(ruleEditorOpen, (open) => {
   if (!open) {
+    ruleMenuOpen.value.group = false
+    ruleMenuOpen.value.task = false
     ruleRevisionRequest++
     ruleRevisionsLoading.value = false
   }
@@ -777,6 +858,26 @@ defineExpose({ prompts, openEditor, saveDraft, draft, editing, editorOpen, searc
 .task-prompt-desc {
   white-space: normal;
   -webkit-line-clamp: unset;
+}
+.rule-select-option {
+  padding-block: 10px;
+}
+.rule-task-option + .rule-task-option {
+  border-top: 1px solid rgba(var(--v-border-color), 0.12);
+}
+.rule-select-option-title {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: unset;
+  line-height: 1.35;
+}
+.rule-task-option-subtitle {
+  display: block;
+  white-space: normal;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+  line-height: 1.45;
+  overflow-wrap: break-word;
 }
 .rule-list-item {
   border-left: 2px solid rgba(var(--v-theme-primary), 0.25);
