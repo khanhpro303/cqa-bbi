@@ -121,32 +121,18 @@ func getPersonalZaloImportChannel(c *gin.Context) (models.Channel, bool) {
 }
 
 func loadTenantUsersByID(tenantID string) (map[string]TenantUserResponse, error) {
-	type tenantUserRow struct {
-		UserID      string `json:"user_id"`
-		Email       string `json:"email"`
-		Name        string `json:"name"`
-		Role        string `json:"role"`
-		Permissions string `json:"permissions"`
-	}
-
-	var rows []tenantUserRow
+	var rows []TenantUserResponse
 	if err := db.DB.Table("user_tenants").
 		Select("user_tenants.user_id, users.email, users.name, user_tenants.role, user_tenants.permissions").
 		Joins("JOIN users ON users.id = user_tenants.user_id").
 		Where("user_tenants.tenant_id = ?", tenantID).
-		Scan(&rows).Error; err != nil {
+		Find(&rows).Error; err != nil {
 		return nil, err
 	}
 
 	usersByID := make(map[string]TenantUserResponse, len(rows))
 	for _, row := range rows {
-		usersByID[row.UserID] = TenantUserResponse{
-			UserID:      row.UserID,
-			Email:       row.Email,
-			Name:        row.Name,
-			Role:        row.Role,
-			Permissions: row.Permissions,
-		}
+		usersByID[row.UserID] = row
 	}
 
 	return usersByID, nil

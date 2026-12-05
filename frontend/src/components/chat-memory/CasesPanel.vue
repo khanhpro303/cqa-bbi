@@ -55,11 +55,11 @@
 
     <v-table density="compact" hover class="cases-table" :class="{ 'cases-table--internal': internalWork }">
       <colgroup v-if="internalWork">
-        <col :style="{ width: compact ? '48%' : '35%' }" />
-        <col v-if="!compact" style="width: 23%" />
-        <col :style="{ width: compact ? '22%' : '12%' }" />
+        <col :style="{ width: compact ? '48%' : '33%' }" />
+        <col v-if="!compact" style="width: 21%" />
+        <col :style="{ width: compact ? '22%' : '11%' }" />
         <col :style="{ width: compact ? '16%' : '10%' }" />
-        <col v-if="!compact" style="width: 10%" />
+        <col v-if="!compact" style="width: 15%" />
         <col :style="{ width: compact ? '14%' : '10%' }" />
       </colgroup>
       <thead>
@@ -157,10 +157,37 @@
             </span>
           </td>
           <td v-if="!compact" class="assignee-cell">
-            <div class="text-truncate" :class="{ 'text-medium-emphasis': !c.assignee_name }" :title="c.assignee_name || undefined">{{ c.assignee_name || '—' }}</div>
-            <div v-if="internalWork && canManageAssignees && c.assignee_zalo_id" class="text-caption text-medium-emphasis text-truncate iw-zalo-id" data-testid="internal-work-assignee-zalo-id" :title="`Zalo ID: ${c.assignee_zalo_id}`">
-              ID: {{ c.assignee_zalo_id }}
-            </div>
+            <template v-if="internalWork">
+              <div v-if="c.assignee_name || c.assignee_avatar" class="iw-assignee-row">
+                <v-avatar
+                  size="26"
+                  class="iw-assignee-avatar flex-shrink-0"
+                  :color="assigneeAvatarUrl(c) ? undefined : 'teal-lighten-4'"
+                >
+                  <v-img
+                    v-if="assigneeAvatarUrl(c)"
+                    :src="assigneeAvatarUrl(c)"
+                    :alt="c.assignee_name || ''"
+                    cover
+                    referrerpolicy="no-referrer"
+                    data-testid="internal-work-assignee-avatar"
+                    @error="markAvatarFailed(c.assignee_avatar)"
+                  />
+                  <span v-else-if="assigneeInitial(c.assignee_name)" class="iw-assignee-initial" data-testid="internal-work-assignee-fallback">
+                    {{ assigneeInitial(c.assignee_name) }}
+                  </span>
+                  <v-icon v-else size="15" color="teal-darken-2" data-testid="internal-work-assignee-fallback">mdi-account</v-icon>
+                </v-avatar>
+                <div class="iw-assignee-meta">
+                  <div class="text-truncate iw-assignee-name" :title="c.assignee_name || undefined">{{ c.assignee_name || '—' }}</div>
+                  <div v-if="canManageAssignees && c.assignee_zalo_id" class="text-caption text-medium-emphasis text-truncate iw-zalo-id" data-testid="internal-work-assignee-zalo-id" :title="`Zalo ID: ${c.assignee_zalo_id}`">
+                    ID: {{ c.assignee_zalo_id }}
+                  </div>
+                </div>
+              </div>
+              <span v-else class="text-medium-emphasis">—</span>
+            </template>
+            <div v-else class="text-truncate" :class="{ 'text-medium-emphasis': !c.assignee_name }" :title="c.assignee_name || undefined">{{ c.assignee_name || '—' }}</div>
           </td>
           <td v-if="internalWork" class="iw-action-cell text-right text-no-wrap" @click.stop>
             <v-btn
@@ -213,6 +240,7 @@
       v-model="assigneeSettings"
       :tenant-id="tenantId"
       :channels="assignableChannels"
+      @saved="load()"
     />
     <v-snackbar v-model="snack" :color="snackColor" timeout="4000">
       <span>{{ snackText }}</span>
@@ -230,7 +258,7 @@ import api from '../../api'
 import CaseDialog from './CaseDialog.vue'
 import InternalWorkAssigneesDialog from './InternalWorkAssigneesDialog.vue'
 import {
-  type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, elapsedMinutes, issueTypeLabelKey, parseCaseImages, severityColor, streamName, waitingHours, workSourceIcon, workSourceText,
+  assigneeInitial, type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, elapsedMinutes, issueTypeLabelKey, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName, waitingHours, workSourceIcon, workSourceText,
 } from './labels'
 
 const props = withDefaults(defineProps<{
@@ -275,6 +303,7 @@ const snack = ref(false)
 const snackText = ref('')
 const snackColor = ref('success')
 const undoTarget = ref<{ id: string; previousStatus: string } | null>(null)
+const failedAvatars = ref<Record<string, boolean>>({})
 const internalWork = computed(() => props.caseKind === 'internal_work')
 const collectionEndpoint = computed(() => `/tenants/${props.tenantId}/${internalWork.value ? 'internal-work' : 'customer-cases'}`)
 const tableColumns = computed(() => internalWork.value ? (props.compact ? 4 : 6) : (props.compact ? 5 : 7))
@@ -407,6 +436,15 @@ function durationLabel(createdAt: string, endedAt?: string | null) {
 }
 function workSourceLabel(source?: string) {
   return workSourceText(source, t)
+}
+function assigneeAvatarUrl(c: CustomerCase): string {
+  const url = safeZaloAvatarUrl(c.assignee_avatar)
+  if (!url || failedAvatars.value[url]) return ''
+  return url
+}
+function markAvatarFailed(raw?: string | null) {
+  const url = safeZaloAvatarUrl(raw)
+  if (url) failedAvatars.value = { ...failedAvatars.value, [url]: true }
 }
 function formatDateTime(v?: string | null) {
   if (!v) return '—'
@@ -668,6 +706,29 @@ defineExpose({ load, quickResolve, undoQuickResolve, resolvingIds, cases, status
 .iw-zalo-id {
   font-size: 0.7rem;
   line-height: 1.25;
+}
+.iw-assignee-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.iw-assignee-avatar {
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.1);
+}
+.iw-assignee-meta {
+  min-width: 0;
+  flex: 1;
+}
+.iw-assignee-name {
+  font-size: 0.84rem;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.iw-assignee-initial {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #00695c;
 }
 
 @media (max-width: 719px) {

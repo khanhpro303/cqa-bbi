@@ -158,8 +158,10 @@ export interface CustomerCase {
   source: string
   opened_session_id: string
   assignee_id: string
+  assignee_whitelist_id?: string
   assignee_name: string
   assignee_zalo_id?: string
+  assignee_avatar?: string
   customer_update: string
   resolution: string
   followup_count: number
@@ -171,6 +173,18 @@ export interface CustomerCase {
   source_group_name?: string
   conversation_id?: string
   stream_name?: string
+}
+
+export interface InternalWorkAssigneeOption {
+  whitelist_id: string
+  user_id: string
+  zalo_user_id: string
+  name: string
+  avatar?: string
+  channel_id: string
+  channel_name?: string
+  user_name?: string
+  user_email?: string
 }
 
 export interface CaseChannel {
@@ -216,6 +230,26 @@ export function isZaloImageURL(raw: string): boolean {
   } catch {
     return false
   }
+}
+
+export function safeZaloAvatarUrl(raw?: string | null): string {
+  const value = (raw || '').trim()
+  if (!value || value.length > 2048) return ''
+  try {
+    const u = new URL(value)
+    if (u.protocol !== 'https:' || !u.hostname || u.username || u.password) return ''
+    return value
+  } catch {
+    return ''
+  }
+}
+
+export function assigneeInitial(name?: string | null): string {
+  const trimmed = (name || '').trim()
+  if (!trimmed) return ''
+  const parts = trimmed.split(/\s+/).filter(Boolean)
+  const last = parts[parts.length - 1] || trimmed
+  return Array.from(last)[0]?.toUpperCase() || ''
 }
 
 export function parseCaseImages(raw: string | null | undefined): CaseImage[] {

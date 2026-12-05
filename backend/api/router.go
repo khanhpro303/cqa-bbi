@@ -369,6 +369,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.GET("/events", handlers.StreamTenantEvents)
 			tenant.POST("/zalo-whitelist", middleware.RequireRole("owner", "admin"), handlers.AddZaloWhitelist)
 			tenant.POST("/zalo-whitelist/invite", middleware.RequireRole("owner", "admin"), handlers.InviteZaloWhitelist)
+			tenant.PUT("/zalo-whitelist/:id/user", middleware.RequireRole("owner", "admin"), handlers.UpdateZaloWhitelistUser)
 			tenant.DELETE("/zalo-whitelist/:id", middleware.RequireRole("owner", "admin"), handlers.DeleteZaloWhitelist)
 
 			// CRM & GMF Routes
@@ -565,6 +566,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.GET("/customer-cases/:caseId/images/:imageId", middleware.RequirePermission("cases", "r"), handlers.GetCustomerCaseImage)
 			tenant.PATCH("/customer-cases/:caseId", middleware.RequirePermission("cases", "w"), handlers.UpdateCustomerCase)
 			tenant.GET("/internal-work", handlers.InternalWorkOnly, handlers.ListCustomerCases)
+			tenant.GET("/internal-work/assignee-options", handlers.InternalWorkOnly, middleware.RequireRole("owner", "admin"), handlers.ListInternalWorkAssigneeOptions)
 			tenant.GET("/internal-work/:caseId", handlers.InternalWorkOnly, handlers.GetCustomerCase)
 			tenant.GET("/internal-work/:caseId/attachments", handlers.InternalWorkOnly, handlers.ListInternalWorkAttachments)
 			tenant.GET("/internal-work/:caseId/attachments/:attachmentId", handlers.InternalWorkOnly, handlers.GetInternalWorkAttachment)
