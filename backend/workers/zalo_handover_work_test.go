@@ -2,6 +2,9 @@ package workers
 
 import (
 	"context"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -85,17 +88,88 @@ func TestTrackZaloOAInternalWorkUsesStableInboundIdentity(t *testing.T) {
 	}
 	at := time.Date(2026, 12, 2, 9, 30, 0, 0, time.FixedZone("ICT", 7*60*60))
 	file := models.WorkAttachmentSource{MessageID: "original-message", Type: "file", URL: "https://do55.dlfl.me/conversation/file.xlsx", Name: "Bảng giá.xlsx"}
+	replyContext := engine.FormatZaloReplyContext(engine.ZaloReply{
+		MessageID: "original-quote", ReplyMessageID: "turn", Text: "Kiểm tra part OF600 size M-XXL",
+	})
 	notice := trackZaloOAInternalWork(context.Background(), models.Channel{ID: "channel", TenantID: "tenant"},
-		"group", "customer", "turn", "Khách A", "8231461891e0", "[@20003] nhờ xử lý", "lịch sử", "soạn hàng",
-		[]engine.InternalWorkMention{{UserID: "20003", DisplayName: "Bbi - Châu"}}, []models.WorkAttachmentSource{file}, at, true, false)
+		"group", "customer", "turn", "Khách A", "8231461891e0", "[@20003] nhờ xử lý", "lịch sử"+replyContext, replyContext, "soạn hàng",
+		[]engine.InternalWorkMention{{UserID: "20003", DisplayName: "Bbi - Châu"}}, []models.WorkAttachmentSource{file}, []string{"turn"}, at, true, false)
 	if got.TenantID != "tenant" || got.ChannelID != "channel" || got.ThreadType != "group" || got.ThreadID != "group" ||
 		got.SenderID != "customer" || got.TurnID != "turn" || got.Source != "zalo_oa" || got.Ref != "8231461891e0" ||
 		got.ReporterName != "Khách A" || got.Text != `[tag Zalo: "Bbi - Châu"] nhờ xử lý` || !got.Handover || !got.At.Equal(at) ||
+		got.History != "lịch sử" || got.ReplyContext != replyContext || len(got.MessageIDs) != 1 || got.MessageIDs[0] != "turn" ||
 		len(got.Mentions) != 1 || got.Mentions[0].UserID != "20003" {
 		t.Fatalf("tracked turn = %+v", got)
 	}
 	if len(got.Attachments) != 1 || got.Attachments[0] != file || notice == "" {
 		t.Fatalf("original source file or staff link missing: %+v, %s", got.Attachments, notice)
+	}
+}
+
+func TestRecordZaloOADurableReplyWorkKeepsCollectedRepliesSeparate(t *testing.T) {
+	previous := recordZaloOAReplyWork
+	defer func() { recordZaloOAReplyWork = previous }()
+	type call struct {
+		turn         engine.InternalWorkTurn
+		originalID   string
+		originalTurn string
+	}
+	var calls []call
+	recordZaloOAReplyWork = func(_ context.Context, turn engine.InternalWorkTurn, originalID, originalTurn string) (bool, error) {
+		calls = append(calls, call{turn: turn, originalID: originalID, originalTurn: originalTurn})
+		return true, nil
+	}
+	at := time.Now().Add(-5 * 24 * time.Hour).UTC().Truncate(time.Millisecond)
+	payload := zaloTurnTestPayload("user_send_group_text", "customer", "turn-anchor", "Dạ\nxử lý tiếp giúp em", true)
+	payload.CollectedTurn = true
+	payload.CollectedMsgIDs = []string{"reply-a", "reply-b"}
+	payload.CollectedReplyRefs = []zaloOAReplyReference{
+		{OriginalMessageID: "original-a", ReplyMessageID: "reply-a", ReplyTimestamp: strconv.FormatInt(at.UnixMilli(), 10), ReplyText: "Dạ"},
+		{OriginalMessageID: "original-b", ReplyMessageID: "reply-b", ReplyTimestamp: strconv.FormatInt(at.Add(time.Second).UnixMilli(), 10), ReplyText: "xử lý tiếp giúp em"},
+	}
+	payload.ResolvedReplies = []engine.ZaloReply{
+		{MessageID: "original-a", ReplyMessageID: "reply-a", Text: "Việc A"},
+		{MessageID: "original-b", ReplyMessageID: "reply-b", Text: "Việc B"},
+	}
+
+	matched, err := recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
+		"group", "Khách A", payload, nil, nil)
+	if err != nil || !matched || len(calls) != 2 {
+		t.Fatalf("matched=%t calls=%d err=%v", matched, len(calls), err)
+	}
+	for index, want := range []struct{ original, reply, text string }{
+		{"original-a", "reply-a", "Dạ"}, {"original-b", "reply-b", "xử lý tiếp giúp em"},
+	} {
+		got := calls[index]
+		if got.originalID != want.original || got.turn.Text != want.text || got.turn.ThreadID != "group" ||
+			!slices.Equal(got.turn.MessageIDs, []string{want.reply}) || got.turn.TurnID == "" || got.originalTurn == "" ||
+			!strings.Contains(got.turn.ReplyContext, want.original) {
+			t.Fatalf("call %d = %+v", index, got)
+		}
+	}
+	if calls[0].turn.TurnID == calls[1].turn.TurnID || calls[0].originalTurn == calls[1].originalTurn {
+		t.Fatalf("distinct native messages shared identities: %+v", calls)
+	}
+	calls = nil
+	payload.CollectedMsgIDs = append(payload.CollectedMsgIDs, "unquoted-request")
+	matched, err = recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
+		"group", "Khách A", payload, nil, nil)
+	if err != nil || matched || len(calls) != 0 {
+		t.Fatalf("legacy mixed batch was partially consumed: matched=%t calls=%d err=%v", matched, len(calls), err)
+	}
+}
+
+func TestZaloOAWorkMessageIDsKeepsNativeCollectedIDs(t *testing.T) {
+	payload := zaloTurnTestPayload("user_send_group_text", "customer", "turn-anchor", "xử lý", true)
+	payload.CollectedTurn = true
+	payload.CollectedMsgIDs = []string{"m1", "m2", "m1"}
+	if got := zaloOAWorkMessageIDs(payload); !slices.Equal(got, []string{"m1", "m2"}) {
+		t.Fatalf("message IDs = %v", got)
+	}
+	payload.CollectedTurn = false
+	payload.Message.MsgID, payload.Message.AlternateID = "", "alternate"
+	if got := zaloOAWorkMessageIDs(payload); !slices.Equal(got, []string{"alternate"}) {
+		t.Fatalf("alternate message ID = %v", got)
 	}
 }
 

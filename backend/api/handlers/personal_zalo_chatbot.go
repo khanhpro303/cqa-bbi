@@ -58,10 +58,13 @@ type personalZaloChatbotRequest struct {
 
 	Mentions []engine.InternalWorkMention `json:"mentions,omitempty"`
 
+	ZaloReply *engine.ZaloReply `json:"zalo_reply,omitempty"`
+
 	ImageAttachments     []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 	SourceAttachments    []models.WorkAttachmentSource `json:"source_attachments,omitempty" binding:"omitempty,max=8,dive"`
 	ImageContext         string                        `json:"-"`
 	WorkAttachmentNotice string                        `json:"-"`
+	WorkMessageID        string                        `json:"-"`
 
 	// RecentMessages contains the group history or direct chat, oldest first.
 	// A collected turn can include replies sent while Internbot was waiting.
@@ -84,6 +87,8 @@ type personalZaloRecentMessage struct {
 	FromAccount bool      `json:"from_account"`
 	Text        string    `json:"text" binding:"max=2000"`
 	SentAt      time.Time `json:"sent_at"`
+
+	ZaloReply *engine.ZaloReply `json:"zalo_reply,omitempty"`
 
 	CatalogImageAttachments []personalZaloPhoto `json:"catalog_image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 
@@ -286,6 +291,37 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 			return
 		}
+		groupStaff, groupStaffKnown, groupStaffChecked := false, true, false
+		checkGroupStaff := func() {
+			if groupStaffChecked {
+				return
+			}
+			groupStaffChecked = true
+			if req.ThreadType == personalZaloThreadGroup {
+				groupStaff, err = isPersonalZaloGroupStaff(ctx, channel, req.SenderID)
+				groupStaffKnown = err == nil
+			}
+		}
+		if personalZaloHasQuotedWorkCandidate(req) && !personalZaloReplyIsOperational(req, sessionConfig) &&
+			personalZaloWorkReplyHasNoPendingInteraction(ctx, req) {
+			checkGroupStaff()
+			if !groupStaffKnown {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internal_work_unavailable"})
+				return
+			}
+			if !groupStaff {
+				matched, matchErr := personalZaloRecordQuotedWork(ctx, channel, &req, "personal_zalo")
+				if matchErr != nil {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internal_work_unavailable"})
+					return
+				}
+				if matched {
+					c.Status(http.StatusNoContent)
+					return
+				}
+				currentText = strings.TrimSpace(req.Text)
+			}
+		}
 		guest := req.ThreadType == personalZaloThreadUser && identity.AgentType == ""
 		// Specialist agents: the channel's team picks who answers. A team
 		// with no agent for this sender leaves the chat to people.
@@ -317,13 +353,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			AgentType: usageAgentType, AgentKey: agentPlan.AgentKey()}
 		ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
 		addressed := req.ThreadType == personalZaloThreadUser || personalZaloGroupMessageAddressed(req, sessionConfig)
-		groupStaff, groupStaffKnown := false, true
-		if req.ThreadType == personalZaloThreadGroup {
-			groupStaff, err = isPersonalZaloGroupStaff(ctx, channel, req.SenderID)
-			if err != nil {
-				groupStaffKnown = false
-				log.Printf("[personal-zalo] could not check staff before matching work for channel %s: %v", channel.ID, err)
-			}
+		checkGroupStaff()
+		if !groupStaffKnown {
+			log.Printf("[personal-zalo] could not check staff before matching work for channel %s: %v", channel.ID, err)
 		}
 		var existingWork engine.ZaloHandoverWork
 		workChecked := false
@@ -637,6 +669,10 @@ func personalZaloCanCollectTurn(ctx context.Context, session personalZaloSession
 	if personalZaloMatchesKeyword(req.Text, session.SessionKeyword) || personalZaloMatchesKeyword(req.Text, session.SessionEndKeyword) {
 		return false
 	}
+	return personalZaloWorkReplyHasNoPendingInteraction(ctx, req)
+}
+
+func personalZaloWorkReplyHasNoPendingInteraction(ctx context.Context, req personalZaloChatbotRequest) bool {
 	if db.RedisClient == nil {
 		return true
 	}

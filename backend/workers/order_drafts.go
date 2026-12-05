@@ -45,6 +45,28 @@ func orderDraftReplyTime(payload ZaloWebhookPayload, groupID string) time.Time {
 	return at
 }
 
+// isPendingZaloOrderReply leaves eligible order replies on their existing
+// route. It only reads state and cannot authorize a confirmation.
+func isPendingZaloOrderReply(ctx context.Context, tenantID, workKey, groupID string, payload ZaloWebhookPayload, hasSession bool) bool {
+	at := orderDraftReplyTime(payload, groupID)
+	if at.IsZero() {
+		return false
+	}
+	text := strings.TrimSpace(payload.Message.Text)
+	short, legacy := orderactions.ParseShortReply(text), orderactions.ParseReply(text)
+	if short == orderactions.ReplyNone && (!hasSession || legacy == orderactions.ReplyNone) {
+		return false
+	}
+	draft, ok := orderactions.Pending(ctx, tenantID, workKey)
+	if !ok || draft.ZaloUserID != payload.Sender.ID || draft.ZaloGroupID != groupID || at.Before(draft.CreatedAt) {
+		return false
+	}
+	if orderactions.UsesShortConfirmation(draft.Summary) {
+		return short != orderactions.ReplyNone
+	}
+	return legacy != orderactions.ReplyNone
+}
+
 // handleOrderDraftReply runs before the intent classifier. New drafts accept
 // only the shared explicit commands once their summary was sent.
 func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *channels.ZaloOAAdapter, tenantID, workKey, zaloGroupID string,

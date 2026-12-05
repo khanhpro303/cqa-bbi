@@ -38,6 +38,40 @@ interface RecallEvent {
 }
 
 const zaloID = /^\d{1,64}$/;
+const zaloMessageID = /^\d{1,128}$/;
+const nativeReplyTextChars = 500;
+
+function nativeZaloMessageID(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    return zaloMessageID.test(value) && value !== '0' ? value : undefined;
+  }
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? String(value) : undefined;
+}
+
+function nativeZaloReply(quote: unknown, ownId: string): IncomingGatewayMessage['zaloReply'] {
+  if (!quote || typeof quote !== 'object') return undefined;
+  const native = quote as { globalMsgId?: unknown; ownerId?: unknown; msg?: unknown };
+  const messageId = nativeZaloMessageID(native.globalMsgId);
+  if (!messageId) return undefined;
+  const ownerId = typeof native.ownerId === 'string' && zaloID.test(native.ownerId) ? native.ownerId : undefined;
+  let text = typeof native.msg === 'string' ? native.msg.replace(/\s+/g, ' ').trim() : '';
+  if (text) {
+    try {
+      if (typeof JSON.parse(text) === 'object') text = '';
+    } catch {
+      // Ordinary message text is not JSON.
+    }
+  }
+  // A missing original sent by this account may be a private reconciliation
+  // response. Only a stored, redacted transcript is safe to use later.
+  if (ownerId === ownId) text = '';
+  if (text) text = Array.from(text).slice(0, nativeReplyTextChars).join('');
+  return {
+    messageId,
+    ...(text ? { text } : {}),
+    ...(ownerId ? { ownerId } : {}),
+  };
+}
 
 function joinedGroupForAccount(event: GroupEvent, ownId: string): { groupId: string; displayName?: string } | undefined {
   if (event.type !== GroupEventType.JOIN || typeof event.threadId !== 'string' || !zaloID.test(event.threadId)) {
@@ -123,6 +157,7 @@ export interface ChatbotSelfMessage {
 async function persistMessage(
   store: GatewayStore,
   accountId: string,
+  ownId: string,
   api: any,
   message: any,
   queueChatbotTurn = false,
@@ -161,6 +196,7 @@ async function persistMessage(
   const persistedContent = !privateReport && (contentType === 'image' || contentType === 'file')
     ? messageContentToString(rawContent)
     : undefined;
+  const zaloReply = nativeZaloReply(message.data?.quote, ownId);
 
   const explicitTimestamp = parseExplicitZaloTimestamp(message.data?.ts);
   let fallbackTimestamp = Number(message.data?.time || message.timestamp || message.time ||
@@ -183,10 +219,12 @@ async function persistMessage(
     attachments,
     rawData: {
       message_type: message.data?.msgType || '',
+      ...(zaloReply ? { zalo_reply: { message_id: zaloReply.messageId } } : {}),
     },
     sourceContentIsString: typeof rawContent === 'string',
     sourceTimestampIsValid: explicitTimestamp !== null,
     persistedContent,
+    zaloReply,
   };
   if (!isCurrent()) return { inserted: false, message: incomingMessage };
   const inserted = await store.recordIncomingMessage(
@@ -242,7 +280,7 @@ export function attachZaloListener(ctx: ListenerContext): void {
           description: typeof content?.description === 'string' ? content.description : undefined,
         });
       }
-      const persisted = await persistMessage(store, accountId, api, message, Boolean(onLiveMessage), isCurrent);
+      const persisted = await persistMessage(store, accountId, ownId, api, message, Boolean(onLiveMessage), isCurrent);
       if (persisted.inserted && !persisted.message.isSelf && onLiveMessage) {
         return onLiveMessage(persisted.message).catch((error) => {
           logger.error(`[zalo:${accountId}] live chatbot dispatch failed`, error);
@@ -284,7 +322,7 @@ export function attachZaloListener(ctx: ListenerContext): void {
     try {
       for (const message of messages) {
         if (!isCurrent()) return;
-        await persistMessage(store, accountId, api, message, false, isCurrent, true);
+        await persistMessage(store, accountId, ownId, api, message, false, isCurrent, true);
       }
       logger.info(`[zalo:${accountId}] bootstrapped ${messages.length} old messages`);
     } catch (error) {
@@ -297,7 +335,7 @@ export function attachZaloListener(ctx: ListenerContext): void {
     if (!isCurrent() || !/^\d+$/.test(target) || target === '0' || !event.threadId) return;
     try {
       await store.markMessageDeleted(accountId, target);
-      await persistMessage(store, accountId, api, {
+      await persistMessage(store, accountId, ownId, api, {
         ...event,
         type: event.isGroup ? 1 : 0,
         data: { ...event.data, msgId: `recall:${event.threadId}:${target}`, msgType: 'recall' },

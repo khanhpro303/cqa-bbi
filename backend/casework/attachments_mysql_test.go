@@ -22,6 +22,7 @@ func TestSaveWorkAttachmentsOnCreateRetryAndUpdateMySQL(t *testing.T) {
 	tenant := pkg.NewUUID()
 	t.Cleanup(func() {
 		db.DB.Where("tenant_id = ?", tenant).Delete(&models.InternalWorkAttachment{})
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.InternalWorkMessageLink{})
 		db.DB.Where("tenant_id = ?", tenant).Delete(&models.CustomerCaseEvent{})
 		db.DB.Where("tenant_id = ?", tenant).Delete(&models.CustomerCase{})
 	})

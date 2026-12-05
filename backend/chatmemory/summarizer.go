@@ -719,8 +719,9 @@ func speakerLabel(m models.Message) string {
 // BuildSummaryInput renders the model input: the current profile and the
 // session transcript, newest messages kept when it is too long.
 func BuildSummaryInput(sess models.ChatSession, currentProfile string, msgs []models.Message, loc *time.Location) string {
+	replies := summaryZaloReplyContext(msgs, sess.SubjectID)
 	var lines []string
-	for _, m := range msgs {
+	for i, m := range msgs {
 		text := strings.TrimSpace(m.Content)
 		if IsPersonal(sess) {
 			text = engine.UntrustedText(engine.RedactPersonalZaloSecrets(text))
@@ -737,7 +738,11 @@ func BuildSummaryInput(sess models.ChatSession, currentProfile string, msgs []mo
 			speaker = personalSpeaker(sess, m)
 			speaker = engine.UntrustedText(engine.RedactPersonalZaloSecrets(speaker))
 		}
-		lines = append(lines, fmt.Sprintf("[%s] %s: %s", m.SentAt.In(loc).Format("02/01 15:04"), speaker, text))
+		line := fmt.Sprintf("[%s] %s: %s", m.SentAt.In(loc).Format("02/01 15:04"), speaker, text)
+		if reply := replies[i]; reply != "" {
+			line += "\n  " + reply
+		}
+		lines = append(lines, line)
 	}
 	total := 0
 	start := len(lines)

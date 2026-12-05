@@ -62,6 +62,30 @@ func TestParseGMFQuotaAssetsFromZaloDocsShape(t *testing.T) {
 	}
 }
 
+func TestNormalizeZaloOAReplyKeepsNativePayloadAndAddsReference(t *testing.T) {
+	raw := map[string]interface{}{
+		"message_id":   "reply-1",
+		"quote_msg_id": "original-1",
+		"message":      "Em xử lý tiếp nhé",
+	}
+	got := normalizeZaloOAReply(raw)
+	reply, ok := got["zalo_reply"].(map[string]interface{})
+	if !ok || reply["message_id"] != "original-1" {
+		t.Fatalf("normalized reply = %#v", got["zalo_reply"])
+	}
+	if got["message"] != "Em xử lý tiếp nhé" || got["quote_msg_id"] != "original-1" {
+		t.Fatalf("native payload changed: %#v", got)
+	}
+
+	plain := map[string]interface{}{
+		"message_id": "plain-1", "message": "Không reply",
+		"zalo_reply": map[string]interface{}{"message_id": "forged"},
+	}
+	if got := normalizeZaloOAReply(plain); got["zalo_reply"] != nil {
+		t.Fatalf("plain message retained untrusted reply metadata: %#v", got)
+	}
+}
+
 func TestParseGMFQuotaAssetsFromLegacyAssetsShape(t *testing.T) {
 	result := map[string]interface{}{
 		"data": map[string]interface{}{

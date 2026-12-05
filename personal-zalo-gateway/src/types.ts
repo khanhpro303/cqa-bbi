@@ -15,6 +15,14 @@ export interface GatewayAttachment {
   localPath?: string;
 }
 
+export interface ZaloReplyReference {
+  messageId: string;
+  text?: string;
+  // Kept inside the gateway so an unverified native preview from the logged-in
+  // account cannot put private bot output back into an AI request.
+  ownerId?: string;
+}
+
 export interface GatewayMessageRecord {
   externalId: string;
   senderType: SenderType;
@@ -173,6 +181,7 @@ export interface IncomingGatewayMessage {
   sourceContentIsString?: boolean;
   sourceTimestampIsValid?: boolean;
   persistedContent?: string;
+  zaloReply?: ZaloReplyReference;
 }
 
 export interface SyncBatchMessage {

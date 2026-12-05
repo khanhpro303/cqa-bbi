@@ -98,9 +98,10 @@ func Enabled() bool {
 
 // Inbound is one customer (or staff) message received by the webhook.
 type Inbound struct {
-	MessageID   string
-	Text        string
-	ContentType string
+	MessageID      string
+	ReplyMessageID string
+	Text           string
+	ContentType    string
 	// Attachments is stored as the message's attachments JSON (nil = none).
 	Attachments interface{}
 	SenderName  string
@@ -131,6 +132,9 @@ func RecordInbound(ctx context.Context, t Turn, in Inbound) {
 	}
 	if in.Raw != nil {
 		raw["webhook"] = in.Raw
+	}
+	if engine.ValidZaloReplyID(in.ReplyMessageID) && in.ReplyMessageID != in.MessageID {
+		raw["zalo_reply"] = engine.ZaloReply{MessageID: in.ReplyMessageID}
 	}
 	senderName := in.SenderName
 	if senderName == "" {
@@ -367,17 +371,18 @@ func ensureConversation(tx *gorm.DB, t Turn, at time.Time) (string, error) {
 // under the same Zalo id or (written by the sync under another id) as a twin
 // with the same sender, text and time.
 func insertMessage(tx *gorm.DB, tenantID, convID string, m recordedMessage) (bool, error) {
+	reply, _ := m.Raw["zalo_reply"].(engine.ZaloReply)
 	if m.ExternalID == "" {
 		m.ExternalID = "cqa:" + pkg.NewUUID()
 	} else if m.Content != "" {
 		var twins int64
-		tx.Model(&models.Message{}).
+		query := tx.Model(&models.Message{}).
 			Where("tenant_id = ? AND conversation_id = ? AND sender_type = ? AND content = ? AND external_message_id <> ?", tenantID, convID, m.SenderType, m.Content, m.ExternalID).
 			Where("sent_at BETWEEN ? AND ?", m.SentAt.Add(-engine.LiveTwinWindow), m.SentAt.Add(engine.LiveTwinWindow)).
 			// Only rows the sync wrote: a bot that repeats itself within the
 			// window must still be recorded twice.
-			Where("(raw_data IS NULL OR JSON_EXTRACT(raw_data, '$.cqa_live') IS NULL)").
-			Count(&twins)
+			Where("(raw_data IS NULL OR JSON_EXTRACT(raw_data, '$.cqa_live') IS NULL)")
+		engine.MatchZaloReplyTwin(query, reply.MessageID).Count(&twins)
 		if twins > 0 {
 			return false, nil
 		}
@@ -407,6 +412,8 @@ func insertMessage(tx *gorm.DB, tenantID, convID string, m recordedMessage) (boo
 	}
 	if res.RowsAffected > 0 {
 		tx.Model(&models.Conversation{}).Where("id = ?", convID).UpdateColumn("message_count", gorm.Expr("message_count + 1"))
+	} else if reply.MessageID != "" {
+		return false, engine.StoreZaloReplyReference(tx, tenantID, convID, m.ExternalID, reply.MessageID)
 	}
 	return res.RowsAffected > 0, nil
 }
@@ -527,6 +534,9 @@ func RecordGroupLine(ctx context.Context, line GroupLine) {
 	}
 	if line.Raw != nil {
 		raw["webhook"] = line.Raw
+	}
+	if engine.ValidZaloReplyID(line.ReplyMessageID) && line.ReplyMessageID != line.MessageID {
+		raw["zalo_reply"] = engine.ZaloReply{MessageID: line.ReplyMessageID}
 	}
 	attachments := "[]"
 	if line.Attachments != nil {

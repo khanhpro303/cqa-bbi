@@ -84,25 +84,6 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if req.Text == "" && !personalZaloTurnHasPhoto(req) && len(personalZaloWorkAttachments(req)) == 0 {
 		return http.StatusNoContent
 	}
-	originalRequest := req
-	hasTaggedPeople := req.ThreadType == personalZaloThreadGroup && req.InternbotText != ""
-	if hasTaggedPeople {
-		annotated := strings.TrimSpace(redactPersonalZaloInternbotSecrets(req.InternbotText))
-		if len(req.InternbotTurnMessages) > 1 {
-			parts := make([]string, 0, len(req.InternbotTurnMessages))
-			for _, message := range req.InternbotTurnMessages[:len(req.InternbotTurnMessages)-1] {
-				parts = append(parts, strings.TrimSpace(redactPersonalZaloInternbotSecrets(message.Text)))
-			}
-			parts = append(parts, annotated)
-			req.Text = strings.Join(parts, "\n")
-		} else {
-			req.Text = annotated
-		}
-		if req.Text == "" && !personalZaloTurnHasPhoto(req) && len(personalZaloWorkAttachments(req)) == 0 {
-			return http.StatusNoContent
-		}
-	}
-
 	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, ai.settingKeys...)
 	if err != nil {
 		return http.StatusServiceUnavailable
@@ -120,6 +101,40 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	// Internbot previews have no confirmation command or write path.
 	if personalZaloLegacyOrderCommand.MatchString(strings.TrimSpace(currentText)) {
 		return http.StatusNoContent
+	}
+	if personalZaloHasQuotedWorkCandidate(req) {
+		session, err := parsePersonalZaloSessionConfig(channel, ai.cfg)
+		if err != nil {
+			return http.StatusServiceUnavailable
+		}
+		if !personalZaloReplyIsOperational(req, session) {
+			matched, matchErr := personalZaloRecordQuotedWork(ctx, channel, &req, "internbot")
+			if matchErr != nil {
+				return http.StatusServiceUnavailable
+			}
+			if matched {
+				return http.StatusNoContent
+			}
+			currentText = strings.TrimSpace(req.Text)
+		}
+	}
+	originalRequest := req
+	hasTaggedPeople := req.ThreadType == personalZaloThreadGroup && req.InternbotText != ""
+	if hasTaggedPeople {
+		annotated := strings.TrimSpace(redactPersonalZaloInternbotSecrets(req.InternbotText))
+		if len(req.InternbotTurnMessages) > 1 {
+			parts := make([]string, 0, len(req.InternbotTurnMessages))
+			for _, message := range req.InternbotTurnMessages[:len(req.InternbotTurnMessages)-1] {
+				parts = append(parts, strings.TrimSpace(redactPersonalZaloInternbotSecrets(message.Text)))
+			}
+			parts = append(parts, annotated)
+			req.Text = strings.Join(parts, "\n")
+		} else {
+			req.Text = annotated
+		}
+		if req.Text == "" && !personalZaloTurnHasPhoto(req) && len(personalZaloWorkAttachments(req)) == 0 {
+			return http.StatusNoContent
+		}
 	}
 	// Internbot drafts and collection decisions are customer AI usage.
 	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"}

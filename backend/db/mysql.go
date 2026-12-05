@@ -133,6 +133,7 @@ func AutoMigrate() error {
 		&models.OrderCart{},
 		&models.CustomerCase{},
 		&models.InternalWorkAttachment{},
+		&models.InternalWorkMessageLink{},
 		&models.OpsReport{},
 		&models.CustomerCaseEvent{},
 		&models.CustomerCaseAlert{},

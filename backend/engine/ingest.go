@@ -173,6 +173,8 @@ func (s *IngestService) upsertConversation(tx *gorm.DB, tenantID, channelID stri
 }
 
 func (s *IngestService) upsertMessage(tx *gorm.DB, tenantID, conversationID string, msg channels.SyncedMessage) (bool, error) {
+	rawDataJSON, _ := json.Marshal(msg.RawData)
+	replyID := ZaloReplyFromRaw(string(rawDataJSON))
 	var existing models.Message
 	result := tx.Where("tenant_id = ? AND conversation_id = ? AND external_message_id = ?",
 		tenantID, conversationID, msg.ExternalID).First(&existing)
@@ -190,17 +192,16 @@ func (s *IngestService) upsertMessage(tx *gorm.DB, tenantID, conversationID stri
 				return false, err
 			}
 		}
-		return false, nil
+		return false, StoreZaloReplyReference(tx, tenantID, conversationID, msg.ExternalID, replyID)
 	}
 	if !errors.Is(result.Error, gorm.ErrRecordNotFound) {
 		return false, result.Error
 	}
-	if hasLiveTwin(tx, tenantID, conversationID, msg) {
+	if hasLiveTwin(tx, tenantID, conversationID, msg, replyID) {
 		return false, nil
 	}
 
 	attachmentsJSON, _ := json.Marshal(msg.Attachments)
-	rawDataJSON, _ := json.Marshal(msg.RawData)
 
 	message := models.Message{
 		ID:                pkg.NewUUID(),
@@ -232,15 +233,15 @@ const LiveTwinWindow = 2 * time.Minute
 // ids, but if they ever differ this keeps the sync from storing every chatbot
 // turn twice. Only live-recorded rows are matched, so other channels and
 // ordinary repeated messages are unaffected.
-func hasLiveTwin(tx *gorm.DB, tenantID, conversationID string, msg channels.SyncedMessage) bool {
+func hasLiveTwin(tx *gorm.DB, tenantID, conversationID string, msg channels.SyncedMessage, originalID string) bool {
 	if msg.Content == "" || msg.SentAt.IsZero() {
 		return false
 	}
 	var count int64
-	err := tx.Model(&models.Message{}).
+	twins := tx.Model(&models.Message{}).
 		Where("tenant_id = ? AND conversation_id = ? AND sender_type = ? AND content = ?", tenantID, conversationID, msg.SenderType, msg.Content).
 		Where("sent_at BETWEEN ? AND ?", msg.SentAt.Add(-LiveTwinWindow), msg.SentAt.Add(LiveTwinWindow)).
-		Where("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.cqa_live')) = 'true'").
-		Count(&count).Error
+		Where("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.cqa_live')) = 'true'")
+	err := MatchZaloReplyTwin(twins, originalID).Count(&count).Error
 	return err == nil && count > 0
 }

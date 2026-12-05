@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -21,13 +24,16 @@ import (
 
 func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	const (
-		key       = "0123456789abcdef0123456789abcdef"
-		question  = gobyQuestion
-		answer    = "Dạ, LS2 Goby Man có 3 điểm nổi bật ạ.\n• CE EN 13634:2017, mức 2|2|2|2 WR.\n• Cổ cao bảo vệ mắt cá, gót và ngón chân.\n• Da bò và chi tiết phản quang."
-		channelID = "channel"
-		tenantID  = "tenant"
-		senderID  = "123456789012345678"
-		oaID      = "oa"
+		key          = "0123456789abcdef0123456789abcdef"
+		question     = gobyQuestion
+		answer       = "Dạ, LS2 Goby Man có 3 điểm nổi bật ạ.\n• CE EN 13634:2017, mức 2|2|2|2 WR.\n• Cổ cao bảo vệ mắt cá, gót và ngón chân.\n• Da bò và chi tiết phản quang."
+		channelID    = "channel"
+		tenantID     = "tenant"
+		senderID     = "123456789012345678"
+		oaID         = "oa"
+		originalID   = "original-oa-message"
+		replyID      = "reply-oa-message"
+		originalText = "Nhân viên đã hỏi mẫu LS2 Goby"
 	)
 	database, err := gorm.Open(mysql.New(mysql.Config{
 		DSN:                       "fixture@tcp(127.0.0.1:3306)/fixture",
@@ -47,7 +53,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		_ = pool.Close()
 	})
 
-	credentials, err := pkg.Encrypt([]byte(`{"access_token":"fixture","oa_id":"oa"}`), key)
+	credentials, err := pkg.Encrypt([]byte(`{"access_token":"fixture","oa_id":"oa","app_id":"app"}`), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,14 +73,28 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		{TenantID: tenantID, SettingKey: "ai_engine_langflow_public_flow_id", ValuePlain: "public"},
 	}
 	agentsOn := false
+	approvedCustomer := false
 	audience := agents.AudienceCustomer
 	var agentTools []string
 	err = database.Callback().Query().After("gorm:query").Register("test:oa-guest-knowledge", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
 		case *[]models.Channel:
 			*row = []models.Channel{channel}
-		case *models.CRMGroup, *models.ZaloWhitelist, *models.ZaloCustomer:
+		case *models.CRMGroup, *models.ZaloWhitelist:
 			_ = tx.AddError(gorm.ErrRecordNotFound)
+		case *models.ZaloCustomer:
+			if approvedCustomer {
+				*row = models.ZaloCustomer{ID: "customer", TenantID: tenantID, ZaloUserID: senderID, Name: "Khách thử", Status: "approved"}
+			} else {
+				_ = tx.AddError(gorm.ErrRecordNotFound)
+			}
+		case *models.Message:
+			for _, value := range []string{tenantID, channelID, senderID, originalID, replyID} {
+				if !slices.Contains(tx.Statement.Vars, any(value)) {
+					t.Errorf("OA original lookup missing scope value %q: %v", value, tx.Statement.Vars)
+				}
+			}
+			*row = models.Message{Content: originalText, ContentType: "text", SenderName: "Nhân viên thử"}
 		case *[]models.AppSetting:
 			*row = settings
 		case *models.AppSetting:
@@ -100,8 +120,12 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	}
 	var replies []string
 	flowCalls := 0
+	failNetwork := false
 	transport := http.DefaultTransport
 	http.DefaultTransport = stockTestTransport(func(req *http.Request) (*http.Response, error) {
+		if failNetwork {
+			return nil, fmt.Errorf("unexpected network call after durable work reply: %s %s", req.Method, req.URL)
+		}
 		var body string
 		switch req.URL.Host + req.URL.Path {
 		case "langflow.test/api/v1/flows/public":
@@ -137,6 +161,10 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			}
 			agent, _ := input.Tweaks["Agent-fixture"].(map[string]any)
 			prompt, _ := agent["system_prompt"].(string)
+			if !strings.Contains(prompt, `Tin "reply-oa-message" trả lời tin gốc "original-oa-message"`) ||
+				!strings.Contains(prompt, originalText) {
+				t.Errorf("OA Langflow system prompt missing the native reply: %q", prompt)
+			}
 			hasProductAdvice := strings.Contains(prompt, "3–4 gạch đầu dòng thật ngắn") && strings.Contains(prompt, "Giữ nguyên mã tiêu chuẩn")
 			if hasProductAdvice == agentsOn {
 				t.Errorf("product advice in guest prompt = %t, specialist = %t", hasProductAdvice, agentsOn)
@@ -187,8 +215,12 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		{question, "user_send_text", true, "", 0, true, agents.AudienceStaff, nil},
 	} {
 		agentsOn, audience, agentTools = tc.agentsOn, tc.audience, tc.tools
-		payload := ZaloWebhookPayload{EventName: tc.event, SignatureVerified: tc.signed}
+		payload := ZaloWebhookPayload{
+			AppID: "app", Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10),
+			EventName: tc.event, SignatureVerified: tc.signed,
+		}
 		payload.Sender.ID, payload.Recipient.ID, payload.Message.Text = senderID, oaID, tc.text
+		payload.Message.MsgID, payload.Message.QuoteMsgID = replyID, originalID
 		task, err := NewZaloWebhookTask(payload)
 		if err != nil {
 			t.Fatal(err)
@@ -206,4 +238,37 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			t.Fatalf("guest message %q: replies=%v flowCalls=%d", tc.text, replies, flowCalls)
 		}
 	}
+
+	t.Run("five-day native reply updates durable work without another handoff", func(t *testing.T) {
+		previous := recordZaloOAReplyWork
+		defer func() { recordZaloOAReplyWork = previous }()
+		var gotOriginal, gotLegacyTurn string
+		recordZaloOAReplyWork = func(_ context.Context, turn engine.InternalWorkTurn, originalMessageID, originalTurnID string) (bool, error) {
+			gotOriginal, gotLegacyTurn = originalMessageID, originalTurnID
+			if turn.TurnID == "" || !slices.Equal(turn.MessageIDs, []string{replyID}) || turn.Text != "Có thêm size XXL nhé em" {
+				t.Errorf("durable OA reply turn = %+v", turn)
+			}
+			return true, nil
+		}
+		approvedCustomer, failNetwork = true, true
+		defer func() { approvedCustomer, failNetwork = false, false }()
+		flowCalls, replies = 0, nil
+		payload := ZaloWebhookPayload{
+			AppID: "app", Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10),
+			EventName: "user_send_text", SignatureVerified: true,
+		}
+		payload.Sender.ID, payload.Recipient.ID = senderID, oaID
+		payload.Message.MsgID, payload.Message.QuoteMsgID = replyID, originalID
+		payload.Message.Text = "Có thêm size XXL nhé em"
+		task, err := NewZaloWebhookTask(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := handle(t.Context(), task); err != nil {
+			t.Fatal(err)
+		}
+		if gotOriginal != originalID || gotLegacyTurn == "" || flowCalls != 0 || len(replies) != 0 {
+			t.Fatalf("original=%q legacy=%q flow=%d replies=%v", gotOriginal, gotLegacyTurn, flowCalls, replies)
+		}
+	})
 }

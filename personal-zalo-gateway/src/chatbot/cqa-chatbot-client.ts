@@ -29,6 +29,12 @@ export interface SourceAttachment {
   name?: string;
 }
 
+export interface ZaloReplyContext {
+  message_id: string;
+  text?: string;
+  sender_name?: string;
+}
+
 export interface ChatbotReplyImage {
   filename: `${string}.${string}`;
   width: number;
@@ -291,10 +297,12 @@ export function buildChatbotRequest(
     if (senderName) payload.sender_name = senderName;
     if (sourceName) payload.source_name = sourceName;
     if (message.threadType === 'user') payload.multiple_images = true;
+    const zaloReply = resolvedZaloReply(account, message);
+    if (zaloReply) payload.zalo_reply = zaloReply;
     if (grouped) {
       payload.turn_collection_mode = collectionMode;
       const collected = collectedTurnMessages(
-        internbotTurnMessages, message.msgId, text, anchorImages.length, accountExternalId,
+        account, internbotTurnMessages, message.msgId, text, anchorImages.length, accountExternalId,
       );
       payload.turn_messages = collected;
       // The server normalizes turn_messages into the legacy Internbot field.
@@ -335,6 +343,15 @@ export function buildChatbotRequest(
     delete payload.internbot_turn_messages;
     delete payload.internbot_text;
     const recent = payload.recent_messages as RecentThreadMessage[] | undefined;
+    const stripReplyDetails = (reply: ZaloReplyContext | undefined) => {
+      if (!reply) return;
+      delete reply.text;
+      delete reply.sender_name;
+    };
+    stripReplyDetails(payload.zalo_reply as ZaloReplyContext | undefined);
+    for (const member of (payload.turn_messages as RecentThreadMessage[] | undefined) || []) {
+      stripReplyDetails(member.zalo_reply);
+    }
     body = JSON.stringify(payload);
     while (recent?.length && Buffer.byteLength(body) > 32 * 1024) {
       recent.shift();
@@ -370,6 +387,65 @@ export interface RecentThreadMessage {
   source_attachments?: SourceAttachment[];
   catalog_image_attachments?: Array<{ url: string }>;
   mentions?: ZaloPersonMention[];
+  zalo_reply?: ZaloReplyContext;
+}
+
+function storedZaloReplyID(rawData: Record<string, unknown> | undefined): string | undefined {
+  const reply = rawData?.zalo_reply;
+  if (!reply || typeof reply !== 'object') return undefined;
+  const messageId = (reply as { message_id?: unknown }).message_id;
+  return typeof messageId === 'string' && zaloMessageID.test(messageId) && messageId !== '0' ? messageId : undefined;
+}
+
+function replyText(content: string, contentType: string): string {
+  if (contentType === 'text' || contentType === 'link') return content.replace(/\s+/g, ' ').trim();
+  if (contentType === 'image') {
+    try {
+      const parsed = JSON.parse(content);
+      const caption = imageCaptionFromContent(parsed).replace(/\s+/g, ' ').trim();
+      return caption || '[ảnh]';
+    } catch {
+      return '[ảnh]';
+    }
+  }
+  return recentMediaLabels[contentType] || '';
+}
+
+function resolvedZaloReply(
+  account: GatewayAccountRecord,
+  message: IncomingGatewayMessage,
+  storedReplyID = storedZaloReplyID(message.rawData),
+): ZaloReplyContext | undefined {
+  const messageId = message.zaloReply?.messageId || storedReplyID;
+  if (!messageId || !zaloMessageID.test(messageId) || messageId === '0' || messageId === message.msgId) return undefined;
+  const thread = account.threads?.[`${message.threadType}:${message.threadId}`];
+  const original = thread?.messages[messageId];
+  const recalled = thread?.messages[`recall:${message.threadId}:${messageId}`];
+  if (recalled || original?.rawData?.deleted === true) return { message_id: messageId };
+  if (original) {
+    const originalAt = Date.parse(original.sentAt);
+    const ownerId = message.zaloReply?.ownerId;
+    const storedSenderId = typeof original.rawData?.sender_uid === 'string' ? original.rawData.sender_uid : '';
+    const unsafe = Boolean(original.deletedAt) || !Number.isFinite(originalAt) || originalAt > message.timestamp ||
+      Boolean(ownerId && storedSenderId && ownerId !== storedSenderId);
+    if (unsafe) return { message_id: messageId };
+    let text = replyText(original.content, original.contentType);
+    if (text.length > recentMessageChars) text = `${text.slice(0, recentMessageChars).replace(/[\uD800-\uDBFF]$/, '')}…`;
+    const senderName = chatbotDisplayName(original.senderName);
+    return {
+      message_id: messageId,
+      ...(text ? { text } : {}),
+      ...(senderName ? { sender_name: senderName } : {}),
+    };
+  }
+  const previewAllowed = Boolean(message.zaloReply?.ownerId) &&
+    message.zaloReply?.ownerId !== account.accountExternalId &&
+    message.zaloReply?.ownerId !== account.zaloUid;
+  const text = previewAllowed ? message.zaloReply?.text?.replace(/\s+/g, ' ').trim() : '';
+  return {
+    message_id: messageId,
+    ...(text ? { text: text.slice(0, recentMessageChars) } : {}),
+  };
 }
 
 export function recentThreadMessages(
@@ -476,6 +552,7 @@ export function recentThreadMessages(
 }
 
 function internbotTurnMessage(
+  account: GatewayAccountRecord,
   message: IncomingGatewayMessage,
   text: string,
   accountExternalId: string,
@@ -494,10 +571,13 @@ function internbotTurnMessage(
   if (images.length) entry.image_attachments = images;
   const sources = inboundSourceAttachments(message.msgId, message.attachments);
   if (sources.length) entry.source_attachments = sources;
+  const reply = resolvedZaloReply(account, message);
+  if (reply) entry.zalo_reply = reply;
   return entry;
 }
 
 function collectedTurnMessages(
+  account: GatewayAccountRecord,
   members: IncomingGatewayMessage[],
   anchorMessageID: string,
   anchorText: string,
@@ -510,6 +590,7 @@ function collectedTurnMessages(
     inboundSourceAttachments(anchorMessageID, anchor?.attachments).length);
   return members.flatMap((member) => {
     const entry = internbotTurnMessage(
+      account,
       member,
       member.msgId === anchorMessageID ? anchorText.trim() : member.content.trim(),
       accountExternalId,

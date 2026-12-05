@@ -214,6 +214,7 @@ func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 	timeline := make([]zaloOATimedText, 0, len(state.Messages))
 	var sources []models.WorkAttachmentSource
 	var attachments []ZaloWebhookAttachment
+	var replyRefs []zaloOAReplyReference
 	for _, message := range messages {
 		if text := strings.TrimSpace(message.Message.Text); text != "" {
 			parts = append(parts, text)
@@ -225,6 +226,14 @@ func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 		if original := zaloOAWorkAttachments(message); len(original) > 0 {
 			sources = append(sources, original...)
 			attachments = append(attachments, message.Message.Attachments...)
+		}
+		if originalID := strings.TrimSpace(message.Message.QuoteMsgID); message.SignatureVerified && originalID != "" {
+			replyRefs = append(replyRefs, zaloOAReplyReference{
+				OriginalMessageID: originalID,
+				ReplyMessageID:    message.Message.MsgID,
+				ReplyTimestamp:    message.Timestamp,
+				ReplyText:         message.Message.Text,
+			})
 		}
 	}
 	text := strings.Join(parts, "\n")
@@ -241,6 +250,8 @@ func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 	payload.CollectedSessionID = state.SessionID
 	payload.CollectedTimeline = timeline
 	payload.CollectedWorkMedia = casework.NormalizeAttachments(sources)
+	payload.CollectedReplyRefs = replyRefs
+	payload.ResolvedReplies = nil
 	sum := sha256.Sum256([]byte(strings.Join(ids, "\x00") + "\x00" + text))
 	payload.Message.MsgID = "turn-" + hex.EncodeToString(sum[:16])
 	return payload, text != "" || len(payload.CollectedWorkMedia) > 0

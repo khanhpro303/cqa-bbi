@@ -33,6 +33,15 @@ function reconciliationReplyDigest(text: string): string {
   return createHash('sha256').update(text.replace(/\r\n?/g, '\n').normalize('NFC').trim()).digest('hex');
 }
 
+function safeZaloReplyReference(rawData: Record<string, unknown> | undefined): { zalo_reply: { message_id: string } } | undefined {
+  const reply = rawData?.zalo_reply;
+  if (!reply || typeof reply !== 'object') return undefined;
+  const messageId = (reply as { message_id?: unknown }).message_id;
+  return typeof messageId === 'string' && /^\d{1,128}$/.test(messageId) && messageId !== '0'
+    ? { zalo_reply: { message_id: messageId } }
+    : undefined;
+}
+
 export class GatewayStore {
   private filePath: string;
   private writeChain: Promise<void> = Promise.resolve();
@@ -251,6 +260,7 @@ export class GatewayStore {
         const digests = conversation.reconciliationReplyDigests;
         const privateSummary = digests && message.isSelf && message.contentType === 'text' &&
           Object.hasOwn(digests, reconciliationReplyDigest(message.content));
+        const privateReply = safeZaloReplyReference(message.rawData) || {};
         conversation.messages[messageID] = {
           externalId: messageID,
           historyOnly: historyOnly || undefined,
@@ -261,7 +271,7 @@ export class GatewayStore {
           attachments: privateSummary ? [] : message.attachments || [],
           sentAt,
           rawData: {
-            ...(privateSummary ? {} : message.rawData),
+            ...(privateSummary ? privateReply : message.rawData),
             sender_uid: message.senderUid,
             thread_id: message.threadId,
           },
@@ -270,6 +280,21 @@ export class GatewayStore {
         conversation.pending = true;
       }
       const record = conversation.messages[messageID]!;
+      const replayReply = safeZaloReplyReference(message.rawData);
+      const existingReply = record.rawData?.zalo_reply;
+      if (!inserted && historyOnly && replayReply &&
+          (!existingReply || typeof existingReply !== 'object' ||
+           !Object.hasOwn(existingReply, 'message_id'))) {
+        record.rawData = {
+          ...record.rawData,
+          zalo_reply: {
+            ...(existingReply && typeof existingReply === 'object' && !Array.isArray(existingReply) ? existingReply : {}),
+            ...replayReply.zalo_reply,
+          },
+        };
+        delete record.syncedAt;
+        conversation.pending = true;
+      }
       // History can arrive first on reconnect. Only the first live copy may
       // start a turn. An absent marker on older records keeps them deduplicated.
       const firstLive = !historyOnly && (inserted || record.historyOnly === true);
@@ -661,6 +686,7 @@ export class GatewayStore {
     accountId: string,
     syncedMessages: Record<string, string[]>,
     syncedAt: string,
+    replySnapshots?: Record<string, Record<string, string | null>>,
   ): Promise<void> {
     await this.updateState((state) => {
       const account = state.accounts[accountId];
@@ -672,6 +698,11 @@ export class GatewayStore {
         for (const messageID of messageIDs) {
           const msg = conv.messages[messageID];
           if (!msg) continue;
+          const snapshots = replySnapshots?.[threadKey];
+          if (snapshots && Object.hasOwn(snapshots, messageID)) {
+            const currentReply = safeZaloReplyReference(msg.rawData)?.zalo_reply.message_id || null;
+            if (currentReply !== snapshots[messageID]) continue;
+          }
           msg.syncedAt = syncedAt;
         }
         const stillPending = conv.messageOrder.some((messageID) => !conv.messages[messageID]?.syncedAt);

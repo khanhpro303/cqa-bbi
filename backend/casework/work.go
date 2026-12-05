@@ -41,6 +41,7 @@ type Input struct {
 	AssigneeName, AssigneeZaloID, ReporterName string
 	At                                         time.Time
 	Attachments                                []models.WorkAttachmentSource
+	MessageIDs                                 []string
 }
 
 func FindOpen(ctx context.Context, tenantID, channelID, threadType, threadID string) ([]models.CustomerCase, error) {
@@ -73,9 +74,15 @@ func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
 			err := tx.Model(&models.CustomerCaseEvent{}).Select("customer_case_events.case_id").
 				Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id").
 				Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_cases.case_kind = ?",
-					input.TenantID, input.TurnID, Kind).Order("customer_case_events.created_at DESC").First(&event).Error
+					input.TenantID, input.TurnID, Kind).
+				Where("customer_cases.channel_id = ? AND customer_cases.subject_type = ? AND customer_cases.subject_id = ?",
+					input.ChannelID, input.ThreadType, input.ThreadID).
+				Order("customer_case_events.created_at DESC").First(&event).Error
 			if err == nil {
 				if err := tx.Where("tenant_id = ? AND id = ?", input.TenantID, event.CaseID).First(&saved).Error; err != nil {
+					return err
+				}
+				if err := saveMessageLinks(tx, saved, input.MessageIDs, input.At); err != nil {
 					return err
 				}
 				return saveWorkAttachments(tx, saved, input.Attachments, input.At)
@@ -102,6 +109,9 @@ func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
 			findErr = gorm.ErrRecordNotFound
 		}
 		if findErr == nil {
+			if err := saveMessageLinks(tx, current, input.MessageIDs, input.At); err != nil {
+				return err
+			}
 			if current.Status == "resolved" || current.Status == "cancelled" {
 				saved = current
 				return nil
@@ -149,6 +159,9 @@ func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
 			return err
 		}
 		saved = current
+		if err := saveMessageLinks(tx, current, input.MessageIDs, input.At); err != nil {
+			return err
+		}
 		if err := saveWorkAttachments(tx, current, input.Attachments, input.At); err != nil {
 			return err
 		}
@@ -163,12 +176,15 @@ func normalize(input Input) Input {
 	input.ThreadType = strings.TrimSpace(input.ThreadType)
 	input.ThreadID = strings.TrimSpace(input.ThreadID)
 	input.SenderID = strings.TrimSpace(input.SenderID)
+	input.Source = strings.TrimSpace(input.Source)
 	if turn := strings.TrimSpace(input.TurnID); turn != "" {
+		if len(input.MessageIDs) == 0 && input.Source != "zalo_oa" {
+			input.MessageIDs = []string{turn}
+		}
 		input.TurnID = normalizeTurnID(strings.Join([]string{
 			input.TenantID, input.ChannelID, input.ThreadType, input.ThreadID, input.SenderID, turn,
 		}, "\x00"))
 	}
-	input.Source = strings.TrimSpace(input.Source)
 	input.Ref = clip(strings.TrimSpace(input.Ref), 64)
 	if input.Ref == "" && input.TurnID != "" {
 		input.Ref = input.TurnID[:12]
@@ -180,6 +196,7 @@ func normalize(input Input) Input {
 	input.ReporterName = clip(strings.TrimSpace(input.ReporterName), 250)
 	input.AssigneeZaloID = clip(strings.TrimSpace(input.AssigneeZaloID), 128)
 	input.AssigneeName = clip(strings.TrimSpace(input.AssigneeName), 250)
+	input.MessageIDs = normalizeMessageIDs(input.MessageIDs)
 	if input.At.IsZero() {
 		input.At = time.Now()
 	}
