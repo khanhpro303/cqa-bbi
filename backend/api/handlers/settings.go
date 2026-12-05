@@ -38,7 +38,8 @@ func GetSettings(c *gin.Context) {
 		if s.SettingKey == "erp_global_method_permissions" ||
 			strings.HasPrefix(s.SettingKey, "notification-route:") ||
 			strings.HasPrefix(s.SettingKey, promotionBotKeyPrefix) ||
-			catalogimage.IsSettingKey(s.SettingKey) {
+			catalogimage.IsSettingKey(s.SettingKey) ||
+			engine.IsTaskPromptRuleSettingKey(s.SettingKey) {
 			continue
 		}
 		if s.ValuePlain != "" {

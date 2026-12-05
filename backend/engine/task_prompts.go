@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"log"
 	"slices"
 	"strings"
@@ -466,28 +467,82 @@ func LookupTaskPrompt(key string) (TaskPrompt, bool) {
 	return TaskPrompt{}, false
 }
 
-// TaskPromptInstructions returns the tenant's instructions for key, or the
-// default when the tenant has no override.
+// TaskPromptInstructions returns the tenant's override or the default, with
+// any additional rules for this AI task.
 func TaskPromptInstructions(tenantID, key string) string {
 	p, ok := LookupTaskPrompt(key)
 	if !ok {
 		return ""
 	}
-	if tenantID != "" && db.DB != nil {
-		var s models.AppSetting
-		if err := db.DB.Select("value_plain").Where("tenant_id = ? AND setting_key = ?", tenantID, p.SettingKey()).First(&s).Error; err == nil {
-			if v := strings.TrimSpace(s.ValuePlain); v != "" {
-				if missing := p.MissingRequired(v); len(missing) > 0 {
-					// Saved before the marker was required, or written
-					// around the API: the default keeps the feature working.
-					log.Printf("[task-prompts] tenant %s prompt %s lacks %v; using the default", tenantID, key, missing)
-					return p.Instructions
+	instructions, err := loadTaskPromptInstructions(context.Background(), tenantID, p)
+	if err != nil {
+		return p.Instructions
+	}
+	return instructions
+}
+
+// PreviewTaskPrompt returns the saved task block before runtime inputs are filled.
+func PreviewTaskPrompt(ctx context.Context, tenantID string, p TaskPrompt) (string, error) {
+	instructions, err := loadTaskPromptInstructions(ctx, tenantID, p)
+	if err != nil {
+		return "", err
+	}
+	return ComposeTaskPrompt(instructions, p.Format, nil), nil
+}
+
+func loadTaskPromptInstructions(ctx context.Context, tenantID string, p TaskPrompt) (string, error) {
+	if tenantID == "" || db.DB == nil {
+		return p.Instructions, nil
+	}
+	settingKey := p.SettingKey()
+	query := db.DB.WithContext(ctx).Select("id", "setting_key", "value_plain").Where("tenant_id = ?", tenantID)
+	allowRules := p.AllowsCustomRules()
+	if allowRules {
+		query = query.Where("(setting_key = ? OR setting_key LIKE ? ESCAPE '!')", settingKey, taskPromptRulePattern(p.Key))
+	} else {
+		query = query.Where("setting_key = ?", settingKey)
+	}
+	var settings []models.AppSetting
+	if err := query.Order("created_at, id").Find(&settings).Error; err != nil {
+		return "", err
+	}
+	instructions := p.Instructions
+	var rules []TaskPromptRule
+	for _, setting := range settings {
+		if setting.SettingKey == settingKey {
+			if value := strings.TrimSpace(setting.ValuePlain); value != "" {
+				if missing := p.MissingRequired(value); len(missing) > 0 {
+					log.Printf("[task-prompts] tenant %s prompt %s lacks %v; using the default", tenantID, p.Key, missing)
+				} else {
+					instructions = value
 				}
-				return v
+			}
+		} else if allowRules {
+			if rule, ok := readTaskPromptRule(setting); ok && rule.TaskKey == p.Key && !rule.Disabled {
+				rules = append(rules, rule)
 			}
 		}
 	}
-	return p.Instructions
+	if len(rules) == 0 {
+		return instructions, nil
+	}
+	sortTaskPromptRules(rules)
+	var prompt strings.Builder
+	prompt.WriteString(instructions)
+	remaining := TaskPromptRuleCharacterLimit
+	for _, rule := range rules {
+		// A rule saved before the limits were introduced may exceed the budget.
+		size := rule.characterCount()
+		if size > remaining {
+			continue
+		}
+		remaining -= size
+		prompt.WriteString("\n\n")
+		prompt.WriteString(rule.Title)
+		prompt.WriteByte('\n')
+		prompt.WriteString(rule.Value)
+	}
+	return prompt.String(), nil
 }
 
 // MissingRequired returns the Required entries that instructions lack.

@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -213,8 +214,17 @@ func ResummarizeChatSession(c *gin.Context) {
 
 type taskPromptView struct {
 	engine.TaskPrompt
-	Value      string `json:"value"`
-	Customized bool   `json:"customized"`
+	Value        string `json:"value"`
+	Customized   bool   `json:"customized"`
+	RuleEligible bool   `json:"rule_eligible"`
+	RunWhen      string `json:"run_when"`
+}
+
+func newTaskPromptView(prompt engine.TaskPrompt) taskPromptView {
+	return taskPromptView{
+		TaskPrompt: prompt, Value: prompt.Instructions,
+		RuleEligible: prompt.AllowsCustomRules(), RunWhen: agents.TaskPromptRunWhen(prompt),
+	}
 }
 
 // ListTaskPrompts lists the editable AI task prompts with the tenant's text.
@@ -233,13 +243,22 @@ func ListTaskPrompts(c *gin.Context) {
 	}
 	out := make([]taskPromptView, 0, len(prompts))
 	for _, p := range prompts {
-		v := taskPromptView{TaskPrompt: p, Value: p.Instructions}
+		v := newTaskPromptView(p)
 		if o := strings.TrimSpace(overrides[p.SettingKey()]); o != "" {
 			v.Value, v.Customized = o, true
 		}
 		out = append(out, v)
 	}
-	c.JSON(http.StatusOK, gin.H{"data": out})
+	rules, err := listTaskPromptRules(c.Request.Context(), tenantID)
+	if err != nil {
+		log.Printf("[task-prompts] list custom rules tenant=%s: %v", tenantID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "prompt_rules_load_failed"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"data": out, "rules": rules, "rule_character_limit": engine.TaskPromptRuleCharacterLimit,
+		"can_write": middleware.HasTenantPermission(c, "ai_agents", "w"),
+	})
 }
 
 // SaveTaskPrompt stores the tenant's instructions for one task prompt. An
@@ -289,7 +308,7 @@ func SaveTaskPrompt(c *gin.Context) {
 		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "ai.task_prompt_updated", "settings", p.SettingKey(),
 			fmt.Sprintf("Prompt %s: hash %s→%s", p.Key, shortHash(old), shortHash(value)), "", c.ClientIP())
 	}
-	resp := taskPromptView{TaskPrompt: p, Value: p.Instructions}
+	resp := newTaskPromptView(p)
 	if value != "" {
 		resp.Value, resp.Customized = value, true
 	}

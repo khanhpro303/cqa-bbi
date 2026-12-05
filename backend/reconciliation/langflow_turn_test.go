@@ -3,6 +3,7 @@ package reconciliation
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -86,6 +87,11 @@ func TestExistingAgentReconciliationSkillBindsReceiptAndRendersNumericSummary(t 
 				ChannelType: "zalo_oa", IsActive: true, AutoReplyEnabled: true}
 		case *models.AppSetting:
 			tx.AddError(gorm.ErrRecordNotFound)
+		case *[]models.AppSetting:
+			prompt, _ := engine.LookupTaskPrompt(engine.PromptReconciliationSkill)
+			if !slices.Contains(tx.Statement.Vars, any(prompt.SettingKey())) {
+				t.Fatalf("unexpected task prompt read: %s", tx.Statement.SQL.String())
+			}
 		case *[]models.ZaloCustomer:
 			*row = []models.ZaloCustomer{{ID: "customer", ZaloUserID: target.SenderID, TenantID: target.TenantID,
 				Status: "approved", CustomerCode: "QA72", NeedsManagement: managed}}
