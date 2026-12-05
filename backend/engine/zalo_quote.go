@@ -12,6 +12,8 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
+const ZaloReplyMaxDepth = 8
+
 // ZaloReply describes the original message referenced by a native Zalo reply.
 type ZaloReply struct {
 	MessageID      string `json:"message_id"`

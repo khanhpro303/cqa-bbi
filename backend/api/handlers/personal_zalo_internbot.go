@@ -149,6 +149,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	}
 	requestedHandover := personalZaloHandoverRequested(req.Text)
 
+	resolvePersonalZaloQuoteSources(ctx, &req)
 	req.ImageContext = personalZaloImageContext(ctx, ai.cfg, req)
 	// With complaint handling on, the draft runs the chatbot's complaint
 	// flow (complaint_record and its guide), simulated: nothing is written

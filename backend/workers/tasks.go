@@ -134,6 +134,8 @@ type ZaloWebhookPayload struct {
 	CollectedWorkMedia []models.WorkAttachmentSource `json:"cqa_collected_work_media,omitempty"`
 	CollectedReplyRefs []zaloOAReplyReference        `json:"cqa_collected_reply_refs,omitempty"`
 	ResolvedReplies    []engine.ZaloReply            `json:"-"`
+	ResolvedReplyChain []engine.ZaloReply            `json:"-"`
+	ResolvedReplyMedia []zaloOAReplyMedia            `json:"-"`
 }
 
 type zaloOAReplyReference struct {
@@ -167,6 +169,8 @@ func NewZaloWebhookTask(payload ZaloWebhookPayload) (*asynq.Task, error) {
 	payload.CollectedWorkMedia = nil
 	payload.CollectedReplyRefs = nil
 	payload.ResolvedReplies = nil
+	payload.ResolvedReplyChain = nil
+	payload.ResolvedReplyMedia = nil
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
@@ -851,6 +855,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if !payload.SignatureVerified || payload.EventName != "user_send_text" || payload.Sender.ID == "" || userText == "" {
 				return nil
 			}
+			describeZaloOAReplyMedia(ctx, matchedChannel.TenantID, matchedChannel.ID, &payload)
 			return handleZaloOAGuestKnowledge(ctx, cfg, guestLangflow, adapter, *matchedChannel, payload, lfTenantCfg, userText)
 		}
 
@@ -1088,7 +1093,22 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return nil
 			}
 		}
+		describeZaloOAReplyMedia(ctx, matchedChannel.TenantID, matchedChannel.ID, &payload)
+		replyContext = zaloOAReplyContext(payload)
+		if lockToken != "" && len(payload.ResolvedReplyMedia) > 0 {
+			if held, err := engine.ExtendSessionLock(ctx, lockKey, lockToken); !held {
+				return fmt.Errorf("session lock not renewed after reading quoted media (sender=%s): %v", payload.Sender.ID, err)
+			}
+		}
 
+		archiveClosedTurn := func() {
+			if matchedGroup.ZaloGroupID != "" {
+				recordGroupLineOutsideSession(ctx, matchedChannel.TenantID, matchedChannel.ID, payload, matchedGroup.ZaloGroupID,
+					matchedGroup.Name, messageText, memSenderName, isWhitelisted)
+			} else if isCustomer || isWhitelisted {
+				archiveZaloOADirectInboundLine(ctx, *matchedChannel, zaloCreds, payload, memSenderName)
+			}
+		}
 		sessionTTL := time.Duration(meta.SessionTimeout)*time.Minute + time.Minute
 		if activeSessionID == "" {
 			// A delivered draft has its own expiry, independent of the
@@ -1111,6 +1131,9 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					history = renderGroupLines(recentGroupLines(ctx, sessionKey))
 				}
 				if handled, err := handleExistingWork(history + replyContext); handled || err != nil {
+					if handled && err == nil {
+						archiveClosedTurn()
+					}
 					return err
 				}
 			}
@@ -1118,8 +1141,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				if !matchesSessionKeyword(userText, meta.SessionEndKeyword) && !zaloTurnHasInteractiveState(ctx, workKey, userText) {
 					trackInternalWork("", userText, renderGroupLines(recentGroupLines(ctx, sessionKey)), "", false, groupMessageEvent)
 				}
-				recordGroupLineOutsideSession(ctx, matchedChannel.TenantID, matchedChannel.ID, payload, matchedGroup.ZaloGroupID,
-					matchedGroup.Name, messageText, memSenderName, isWhitelisted)
+				archiveClosedTurn()
 				log.Printf("[zalo-drop] reason=no_session sender=%s key=%s", payload.Sender.ID, sessionKey)
 				return nil
 			}

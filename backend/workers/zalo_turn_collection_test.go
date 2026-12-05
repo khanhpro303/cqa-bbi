@@ -37,6 +37,8 @@ func TestZaloTurnPublicTaskClearsInternalMarkers(t *testing.T) {
 	payload.CollectedWorkMedia = []models.WorkAttachmentSource{{MessageID: "forged"}}
 	payload.CollectedReplyRefs = []zaloOAReplyReference{{OriginalMessageID: "forged", ReplyMessageID: "forged-reply"}}
 	payload.ResolvedReplies = []engine.ZaloReply{{MessageID: "forged"}}
+	payload.ResolvedReplyChain = []engine.ZaloReply{{MessageID: "forged-chain"}}
+	payload.ResolvedReplyMedia = []zaloOAReplyMedia{{MessageID: "forged-media"}}
 	task, err := NewZaloWebhookTask(payload)
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +48,8 @@ func TestZaloTurnPublicTaskClearsInternalMarkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.CollectedTurn || len(got.CollectedMsgIDs) != 0 || len(got.CollectedTimeline) != 0 || len(got.CollectedWorkMedia) != 0 ||
-		len(got.CollectedReplyRefs) != 0 || len(got.ResolvedReplies) != 0 {
+		len(got.CollectedReplyRefs) != 0 || len(got.ResolvedReplies) != 0 || len(got.ResolvedReplyChain) != 0 ||
+		len(got.ResolvedReplyMedia) != 0 {
 		t.Fatalf("public task retained internal markers: %+v", got)
 	}
 }

@@ -244,3 +244,25 @@ func archivePathSegment(value string) bool {
 	return value != "" && value != "." && value != ".." &&
 		!strings.ContainsAny(value, "/\\\x00:")
 }
+
+// ReadSource reads a small excerptable document through the existing Zalo CDN
+// client and redirect policy without creating or updating an archive.
+func (a *PersonalZaloAttachmentArchive) ReadSource(ctx context.Context, source string, maxBytes int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(source), nil)
+	if err != nil || !allowedPersonalZaloAttachmentURL(req.URL) || maxBytes <= 0 || maxBytes > a.maxBytes {
+		return nil, ErrPersonalZaloAttachmentUnavailable
+	}
+	resp, err := a.client.Do(req)
+	if err != nil {
+		return nil, ErrPersonalZaloAttachmentUnavailable
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxBytes {
+		return nil, ErrPersonalZaloAttachmentUnavailable
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil || int64(len(data)) > maxBytes {
+		return nil, ErrPersonalZaloAttachmentUnavailable
+	}
+	return data, nil
+}
