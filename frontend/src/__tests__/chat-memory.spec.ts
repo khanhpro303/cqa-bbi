@@ -197,6 +197,18 @@ describe('ChatMemory page', () => {
     })
   })
 
+  it('links an internal work item to its source messages', () => {
+    const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    ;(wrapper.vm as any).openConversation({
+      id: 'work-1', case_kind: 'internal_work', conversation_id: 'conv-1', channel_id: 'personal-1',
+    })
+    expect(mocks.push).toHaveBeenCalledWith({
+      name: 'messages', params: { tenantId: 'tenant-1' },
+      query: { conv: 'conv-1', channel_id: 'personal-1', tab: 'messages', work: 'work-1' },
+    })
+    wrapper.unmount()
+  })
+
   it.each(['r', 'rw'])('hides both delete actions with messages:%s', async permission => {
     mocks.messagePermission = permission
     const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })

@@ -260,6 +260,24 @@ func legacyReplyTurn(input ReplyInput, senderID string) string {
 	}, "\x00"))
 }
 
+// LegacyMessageTurnID derives the saved work turn key for a single archived
+// provider message. It lets old work events be linked without guessing by text.
+func LegacyMessageTurnID(work models.CustomerCase, senderID, messageID string, zaloOA bool) string {
+	if zaloOA {
+		messageID = ZaloOAMessageTurnID(work.ChannelID, messageID)
+	}
+	return legacyReplyTurn(ReplyInput{
+		TenantID: work.TenantID, ChannelID: work.ChannelID, ThreadType: work.SubjectType,
+		ThreadID: work.SubjectID, OriginalTurnID: messageID,
+	}, senderID)
+}
+
+// ZaloOAMessageTurnID is the webhook turn key for a message with a provider ID.
+func ZaloOAMessageTurnID(channelID, messageID string) string {
+	sum := sha256.Sum256([]byte(channelID + ":" + messageID))
+	return "m" + hex.EncodeToString(sum[:])[:35]
+}
+
 func saveMessageLinks(tx *gorm.DB, work models.CustomerCase, messageIDs []string, at time.Time) error {
 	for _, messageID := range normalizeMessageIDs(messageIDs) {
 		link := models.InternalWorkMessageLink{

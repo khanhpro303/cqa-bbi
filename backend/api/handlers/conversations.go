@@ -175,7 +175,7 @@ func GetConversationMessages(c *gin.Context) {
 
 	var messages []models.Message
 	db.DB.Where("conversation_id = ? AND tenant_id = ?", conversationID, tenantID).
-		Order("sent_at ASC").
+		Order("sent_at ASC, created_at ASC, id ASC").
 		Find(&messages)
 	senderAvatars, err := conversationMessageStaffAvatars(db.DB.WithContext(c.Request.Context()), conv, messages)
 	if err != nil {
@@ -207,7 +207,7 @@ func GetConversationMessages(c *gin.Context) {
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	response := gin.H{
 		"conversation": gin.H{
 			"id":                  conv.ID,
 			"channel_id":          conv.ChannelID,
@@ -220,7 +220,15 @@ func GetConversationMessages(c *gin.Context) {
 			"owner_email":         parseConversationMetadata(conv.Metadata).OwnerEmail,
 		},
 		"messages": results,
-	})
+	}
+	if workID := strings.TrimSpace(c.Query("work_id")); workID != "" {
+		ids, err := loadConversationWorkMessageIDs(c, db.DB.WithContext(c.Request.Context()), conv, workID, messages)
+		if err != nil {
+			log.Printf("[messages] work sources lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
+		}
+		response["work_message_ids"] = ids
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func conversationMessageStaffAvatars(database *gorm.DB, conversation models.Conversation, messages []models.Message) (map[string]string, error) {

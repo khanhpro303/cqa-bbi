@@ -690,7 +690,12 @@ function openConversation(c: CustomerCase) {
   router.push({
     name: 'messages',
     params: { tenantId: tenantId.value },
-    query: { conv: c.conversation_id, channel_id: c.channel_id, tab: 'messages' },
+    query: {
+      conv: c.conversation_id,
+      channel_id: c.channel_id,
+      tab: 'messages',
+      ...(c.case_kind === 'internal_work' ? { work: c.id } : {}),
+    },
   })
 }
 

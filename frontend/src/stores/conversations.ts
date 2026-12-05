@@ -41,10 +41,15 @@ export const useConversationStore = defineStore('conversations', () => {
     total.value = data.total
   }
 
-  async function fetchMessages(tenantId: string, conversationId: string) {
-    const { data } = await api.get(`/tenants/${tenantId}/conversations/${conversationId}/messages`)
+  async function fetchMessages(tenantId: string, conversationId: string, workId?: string, signal?: AbortSignal): Promise<string[]> {
+    const { data } = await api.get(`/tenants/${tenantId}/conversations/${conversationId}/messages`, {
+      params: workId ? { work_id: workId } : undefined,
+      signal,
+    })
+    if (signal?.aborted) return []
     messages.value = data.messages
     currentConversation.value = data.conversation
+    return data.work_message_ids ?? []
   }
 
   return { conversations, messages, total, currentConversation, fetchConversations, fetchMessages }
