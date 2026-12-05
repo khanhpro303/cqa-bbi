@@ -49,7 +49,7 @@ func (p TaskPrompt) AllowsCustomRules() bool {
 	switch p.Key {
 	case PromptOrderApproval, PromptIntentClassifier, PromptAgentRouter, PromptGroupClassifier, PromptBusinessScope,
 		PromptInventoryKeyword, PromptComplaintMatch, PromptProductCodeMatch, PromptAttributeMatch, PromptCRMGroupCustomerMatch,
-		PromptInternalWork, PromptZaloHandoverContext, PromptPZInternbotCollection, PromptPZInternbotHandoverDraft, PromptPZInternbotWork,
+		PromptInternalWork, PromptInternalWorkStream, PromptZaloHandoverContext, PromptPZInternbotCollection, PromptPZInternbotHandoverDraft, PromptPZInternbotWork,
 		PromptChatMemorySummary, PromptChatMemoryProfile, PromptChatMemoryIssues, PromptCasualReply, PromptOpsReportDigest:
 		return false
 	}

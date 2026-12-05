@@ -908,11 +908,13 @@ func sessionAlertIssues(r SummaryResult, handled map[int]bool) []engine.SessionI
 	return serious
 }
 
+// notifyPersonalSessionIssues delivers a personal session's alert; tests
+// replace it.
+var notifyPersonalSessionIssues = engine.NotifyPersonalSessionIssues
+
 func (s *Service) alertIssues(ctx context.Context, sess models.ChatSession, r SummaryResult, handled map[int]bool) {
 	serious := sessionAlertIssues(r, handled)
-	if len(serious) == 0 || IsPersonal(sess) {
-		// Session alerts go out through the Zalo OA; personal Zalo chats
-		// keep their issues in the summary and the cases.
+	if len(serious) == 0 {
 		return
 	}
 	var ch models.Channel
@@ -923,20 +925,28 @@ func (s *Service) alertIssues(ctx context.Context, sess models.ChatSession, r Su
 	if !ChannelSettingsFrom(ch.Metadata).IssueAlerts {
 		return
 	}
-	adapter, err := channelAdapter(ch, s.cfg.EncryptionKey)
-	if err != nil {
-		log.Printf("[chat-memory] alert: adapter for channel %s: %v", ch.ID, err)
-		return
-	}
 	groupName := ""
 	if sess.SubjectType == "group" {
 		groupName = sess.CustomerName
 	}
-	sent := engine.NotifySessionIssues(ctx, adapter, engine.SessionIssueAlert{
+	alert := engine.SessionIssueAlert{
 		TenantID: sess.TenantID, Channel: ch, SessionID: sess.ID, ZaloUserID: sess.ZaloUserID,
 		CustomerName: sess.CustomerName, CustomerCode: sess.CustomerCode, ChatGroup: groupName,
-		Summary: r.Summary, Issues: serious,
-	})
+		Summary: r.Summary, Issues: serious, SubjectType: sess.SubjectType, SubjectID: sess.SubjectID,
+	}
+	var sent bool
+	if IsPersonal(sess) {
+		// Personal Zalo and Internbot have no OA of their own: the alert goes
+		// to the channel's handover group or employee through their OA.
+		sent = notifyPersonalSessionIssues(ctx, alert)
+	} else {
+		adapter, err := channelAdapter(ch, s.cfg.EncryptionKey)
+		if err != nil {
+			log.Printf("[chat-memory] alert: adapter for channel %s: %v", ch.ID, err)
+			return
+		}
+		sent = engine.NotifySessionIssues(ctx, adapter, alert)
+	}
 	if sent {
 		now := time.Now()
 		db.DB.Model(&models.ChatSession{}).Where("id = ?", sess.ID).Update("alerted_at", now)

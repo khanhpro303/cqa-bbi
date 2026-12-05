@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, shallowMount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
+import { defineComponent, h } from 'vue'
 import TaskPromptsCard from '../components/TaskPromptsCard.vue'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() }))
@@ -296,6 +297,198 @@ describe('TaskPromptsCard custom rules', () => {
     await flushPromises()
     expect(vm.ruleTaskKey).toBe('fixed_classifier')
     expect(wrapper.find('[data-testid="task-prompt-rule-ineligible"]').exists()).toBe(true)
+  })
+
+  it('bounds rule dropdown menus to the select field width and wraps multi-line task descriptions', async () => {
+    const VSelectStub = defineComponent({
+      name: 'VSelect',
+      props: {
+        modelValue: null,
+        items: { type: Array, default: () => [] },
+        menuProps: { type: Object, default: () => ({}) },
+        listProps: { type: Object, default: () => ({}) },
+        disabled: Boolean,
+        label: String,
+      },
+      emits: ['update:modelValue', 'update:menu'],
+      setup(props, { slots, attrs }) {
+        return () => h('div', { ...attrs, class: 'v-select-stub' }, [
+          h('div', { class: 'v-field' }),
+          h('div', { class: 'v-select-items' }, (props.items as any[]).map((item: any, index: number) => (
+            slots.item ? slots.item({ item, index, props: { title: item.title, value: item.value } }) : h('div', item.title)
+          ))),
+        ])
+      },
+    })
+    const VListItemStub = defineComponent({
+      name: 'VListItem',
+      props: ['title', 'subtitle', 'density', 'value'],
+      setup(_, { slots, attrs }) {
+        return () => h('div', { ...attrs, class: ['v-list-item-stub', attrs.class] }, [
+          slots.default?.(),
+          slots.append?.(),
+        ])
+      },
+    })
+    const wrapper = shallowMount(TaskPromptsCard, {
+      props: { tenantId: 'tenant-1' },
+      global: {
+        mocks: { $t: (key: string) => key },
+        renderStubDefaultSlot: true,
+        stubs: {
+          VSelect: VSelectStub,
+          VListItem: VListItemStub,
+          VListItemTitle: { template: '<div class="v-list-item-title-stub"><slot /></div>' },
+          VListItemSubtitle: { template: '<div class="v-list-item-subtitle-stub"><slot /></div>' },
+          VIcon: { template: '<span class="v-icon-stub"><slot /></span>' },
+        },
+      },
+    })
+    await flushPromises()
+
+    const vm = wrapper.vm as any
+    vm.openRuleCreator()
+    vm.ruleGroup = 'chat_memory'
+    vm.ruleTaskKey = 'chat_memory_summary'
+    await flushPromises()
+
+    const groupSelect = wrapper.findComponent('[data-testid="task-prompt-rule-group"]') as any
+    const taskSelect = wrapper.findComponent('[data-testid="task-prompt-rule-task"]') as any
+    expect(groupSelect.props('listProps')).toEqual({ lines: false })
+    expect(taskSelect.props('listProps')).toEqual({ lines: false })
+    expect(groupSelect.props('menuProps')).toEqual({ maxWidth: 712, maxHeight: 320 })
+    expect(taskSelect.props('menuProps')).toEqual({ maxWidth: 712, maxHeight: 360 })
+
+    expect(vm.ruleTaskOptions).toEqual([
+      { value: 'chat_memory_summary', title: 'chat_memory_summary', subtitle: 'điều kiện chat_memory_summary' },
+      { value: 'chat_memory_issues', title: 'chat_memory_issues', subtitle: 'điều kiện chat_memory_issues' },
+    ])
+
+    const taskOptions = taskSelect.findAll('.rule-task-option')
+    expect(taskOptions).toHaveLength(2)
+    expect(taskOptions[0]!.find('.rule-select-option-title').text()).toBe('chat_memory_summary')
+    expect(taskOptions[0]!.find('.rule-task-option-subtitle').text()).toBe('điều kiện chat_memory_summary')
+    expect(taskOptions[0]!.find('.v-icon-stub').exists()).toBe(true)
+    expect(taskOptions[1]!.find('.v-icon-stub').exists()).toBe(false)
+
+    const taskFieldEl = taskSelect.find('.v-field').element as HTMLElement
+    let measuredWidth = 344
+    Object.defineProperty(taskFieldEl, 'offsetWidth', { configurable: true, get: () => measuredWidth })
+
+    taskSelect.vm.$emit('update:menu', true)
+    await flushPromises()
+    expect(taskSelect.props('menuProps')).toEqual({ maxWidth: 344, maxHeight: 360 })
+
+    measuredWidth = 620
+    window.dispatchEvent(new Event('resize'))
+    await flushPromises()
+    expect(taskSelect.props('menuProps')).toEqual({ maxWidth: 620, maxHeight: 360 })
+
+    taskSelect.vm.$emit('update:menu', false)
+    await flushPromises()
+    measuredWidth = 480
+    window.dispatchEvent(new Event('resize'))
+    await flushPromises()
+    expect(taskSelect.props('menuProps')).toEqual({ maxWidth: 620, maxHeight: 360 })
+  })
+
+  it('renders the task dropdown through real Vuetify VSelect with bounded menu max-width and scoped option classes', async () => {
+    const { createServer } = await import('vite')
+    const server = await createServer({
+      server: { middlewareMode: true },
+      appType: 'custom',
+      optimizeDeps: { noDiscovery: true },
+      ssr: { noExternal: ['vuetify'] },
+    })
+    try {
+      const [{ default: vuetify }, components] = await Promise.all([
+        server.ssrLoadModule('/src/plugins/vuetify.ts'),
+        server.ssrLoadModule('vuetify/components'),
+      ])
+      const prevResizeObserver = globalThis.ResizeObserver
+      const prevVisualViewport = (globalThis as any).visualViewport
+      globalThis.ResizeObserver = class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as any
+      ;(globalThis as any).visualViewport = {
+        width: 1280,
+        height: 800,
+        scale: 1,
+        offsetLeft: 0,
+        offsetTop: 0,
+        addEventListener() {},
+        removeEventListener() {},
+      }
+      try {
+        const longRunWhen = 'Zalo cá nhân, chế độ Internbot: nối vào prompt khi soạn nháp, kèm các tin gần nhất của cuộc trò chuyện như thật sự đã diễn ra để bản nháp đúng mạch. '.repeat(2)
+        mocks.get.mockResolvedValueOnce({ data: {
+          data: [
+            { ...prompt('personal_zalo_internbot_recent', 'personal_zalo'), title: 'Internbot: đoạn chat gần đây', run_when: longRunWhen },
+            { ...prompt('personal_zalo_direct_turn', 'personal_zalo'), title: 'Chat riêng: lời dặn thêm mỗi lượt', run_when: 'Điều kiện ngắn' },
+          ],
+          rules: [],
+          can_write: true,
+          rule_character_limit: 4000,
+        } })
+        const wrapper = mount(TaskPromptsCard, {
+          props: { tenantId: 'tenant-1' },
+          global: {
+            plugins: [vuetify],
+            components,
+            mocks: { $t: (key: string) => key },
+          },
+          attachTo: document.body,
+        })
+        await flushPromises()
+
+        const vm = wrapper.vm as any
+        vm.openRuleCreator()
+        await flushPromises()
+        await new Promise(resolve => setTimeout(resolve, 20))
+
+        const taskSelect = wrapper.findAllComponents(components.VSelect)[1] as any
+        const taskFieldEl = document.body.querySelector('[data-testid="task-prompt-rule-task"] .v-field') as HTMLElement
+        expect(taskFieldEl).not.toBeNull()
+        Object.defineProperty(taskFieldEl, 'offsetWidth', { configurable: true, get: () => 712 })
+
+        taskFieldEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        await flushPromises()
+        await new Promise(resolve => setTimeout(resolve, 20))
+
+        const overlayContent = document.body.querySelector('.v-overlay__content.v-select__content') as HTMLElement | null
+        expect(overlayContent).not.toBeNull()
+        expect(overlayContent!.style.maxWidth).toBe('712px')
+
+        const renderedOption = overlayContent!.querySelector('.rule-task-option') as HTMLElement | null
+        expect(renderedOption).not.toBeNull()
+        const renderedSubtitle = renderedOption!.querySelector('.rule-task-option-subtitle') as HTMLElement | null
+        expect(renderedSubtitle?.textContent).toBe(longRunWhen)
+        expect([...renderedSubtitle!.attributes].some(attr => attr.name.startsWith('data-v-'))).toBe(true)
+
+        expect(taskSelect.props('listProps')).toEqual({ lines: false })
+
+        renderedOption!.click()
+        await flushPromises()
+        expect(vm.ruleTaskKey).toBe('personal_zalo_internbot_recent')
+
+        taskFieldEl.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        await flushPromises()
+        await new Promise(resolve => setTimeout(resolve, 20))
+        const reopenedOptions = document.body.querySelectorAll('.v-overlay__content.v-select__content .rule-task-option')
+        expect(reopenedOptions[0]?.querySelector('.mdi-check')).not.toBeNull()
+        expect(reopenedOptions[1]?.querySelector('.mdi-check')).toBeNull()
+
+        wrapper.unmount()
+      } finally {
+        globalThis.ResizeObserver = prevResizeObserver
+        if (prevVisualViewport === undefined) delete (globalThis as any).visualViewport
+        else (globalThis as any).visualViewport = prevVisualViewport
+      }
+    } finally {
+      await server.close()
+    }
   })
 })
 
