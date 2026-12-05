@@ -18,6 +18,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
 )
@@ -36,6 +37,17 @@ func captureOrderConfirmation(ctx context.Context, cfg *config.Config, payload Z
 	ms, err := strconv.ParseInt(payload.Timestamp, 10, 64)
 	if err != nil || ms <= 0 {
 		return false, nil
+	}
+	// Keep replies explicitly quoting an existing Cloudify notice here.
+	// A plain short reply belongs to a delivered chatbot draft when there is one.
+	if channel.AutoReplyEnabled && payload.Message.QuoteMsgID == "" && orderactions.ParseShortReply(message) != orderactions.ReplyNone {
+		key := engine.BuildSessionKey(channel.ID, payload.Sender.ID, group.ZaloGroupID)
+		if draft, ok := orderactions.Pending(ctx, channel.TenantID, key); ok &&
+			draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == group.ZaloGroupID &&
+			orderactions.UsesShortConfirmation(draft.Summary) &&
+			orderactions.ConfirmationDeliveredBefore(ctx, draft.ID, orderDraftReplyTime(payload, group.ZaloGroupID)) {
+			return false, nil
+		}
 	}
 	classify := func(ctx context.Context, orderCode, text string) (bool, error) {
 		return classifyOrderApproval(ctx, cfg, channel.TenantID, orderCode, text)

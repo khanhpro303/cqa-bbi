@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/hibiken/asynq"
 	"github.com/vietbui/chat-quality-agent/channels"
@@ -20,32 +23,63 @@ const (
 	orderDraftERPDownMessage  = "Chưa kết nối được hệ thống ERP nên chưa ghi đơn được. Bạn thử lại sau ít phút giúp mình nhé."
 )
 
-// handleOrderDraftReply commits or drops the chat's pending order draft when
-// the message is a bare confirmation ("1", "xác nhận") or refusal ("2",
-// "huỷ"). It runs before the intent classifier, which would otherwise read
-// "ok" as small talk. It reports false, and leaves the draft pending, for any
-// other message, for a sender who is not the draft's owner, and when a newer
-// numbered menu is waiting for the same "1"/"2".
-func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *channels.ZaloOAAdapter, tenantID, workKey, senderID, zaloGroupID, text string) (bool, error) {
-	reply := orderactions.ParseReply(text)
-	if reply == orderactions.ReplyNone {
+// orderDraftReplyTime reads a signed, original user message. A collected turn
+// or a fallback to the server clock cannot authorize an ERP write.
+func orderDraftReplyTime(payload ZaloWebhookPayload, groupID string) time.Time {
+	event := "user_send_text"
+	if groupID != "" {
+		event = "user_send_group_text"
+	}
+	if !payload.SignatureVerified || payload.CollectedTurn || payload.EventName != event || payload.Message.MsgID == "" ||
+		payload.Sender.ID == "" || (groupID != "" && payload.Recipient.ID != groupID) {
+		return time.Time{}
+	}
+	ms, err := strconv.ParseInt(payload.Timestamp, 10, 64)
+	if err != nil || ms <= 0 {
+		return time.Time{}
+	}
+	at := time.UnixMilli(ms)
+	if at.After(time.Now().Add(30 * time.Second)) {
+		return time.Time{}
+	}
+	return at
+}
+
+// handleOrderDraftReply runs before the intent classifier. New drafts accept
+// only the shared explicit commands once their summary was sent.
+func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *channels.ZaloOAAdapter, tenantID, workKey, zaloGroupID string,
+	payload ZaloWebhookPayload) (bool, error) {
+	at := orderDraftReplyTime(payload, zaloGroupID)
+	text, senderID := strings.TrimSpace(payload.Message.Text), payload.Sender.ID
+	short, legacy := orderactions.ParseShortReply(text), orderactions.ParseReply(text)
+	if at.IsZero() || (short == orderactions.ReplyNone && legacy == orderactions.ReplyNone) {
 		return false, nil
 	}
 	draft, ok := orderactions.Pending(ctx, tenantID, workKey)
-	if !ok || draft.ZaloUserID != senderID {
+	if !ok || draft.ZaloUserID != senderID || draft.ZaloGroupID != zaloGroupID || at.Before(draft.CreatedAt) {
 		return false, nil
 	}
-	if db.RedisClient != nil {
+	send := func(message string) error {
+		if err := sendChatReply(ctx, adapter, zaloGroupID, senderID, message); err != nil {
+			// The draft may already be settled; a retry must not run this turn again.
+			return fmt.Errorf("send order draft reply: %w: %w", err, asynq.SkipRetry)
+		}
+		return nil
+	}
+
+	reply := legacy
+	if orderactions.UsesShortConfirmation(draft.Summary) {
+		reply = short
+		if reply != orderactions.ReplyNone && !orderactions.ConfirmationDeliveredBefore(ctx, draft.ID, at) {
+			return true, send(orderactions.ConfirmationUnavailableText)
+		}
+	} else if db.RedisClient != nil {
 		if n, err := db.RedisClient.Exists(ctx, workKey+engine.PendingOptionsSuffix).Result(); err == nil && n > 0 {
 			return false, nil
 		}
 	}
-	send := func(message string) error {
-		if err := sendChatReply(ctx, adapter, zaloGroupID, senderID, message); err != nil {
-			// The draft is already settled; a retry must not run this turn again.
-			return fmt.Errorf("send order draft reply: %w: %w", err, asynq.SkipRetry)
-		}
-		return nil
+	if reply == orderactions.ReplyNone {
+		return false, nil
 	}
 
 	if reply == orderactions.ReplyDecline {

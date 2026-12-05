@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"strings"
+
 	"gorm.io/gorm"
 
 	"github.com/vietbui/chat-quality-agent/customercases"
@@ -11,6 +13,7 @@ type complaintChannel struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	ChannelType string `json:"channel_type"`
+	ExternalID  string `json:"-"`
 	Metadata    string `json:"-"`
 }
 
@@ -26,11 +29,12 @@ type customerCaseView struct {
 	StreamName      string `json:"stream_name,omitempty"`
 	SourceGroupName string `json:"source_group_name,omitempty"`
 	ConversationID  string `json:"conversation_id,omitempty"`
+	AssigneeAvatar  string `json:"assignee_avatar,omitempty"`
 }
 
 func listComplaintChannels(conn *gorm.DB, tenantID string) ([]complaintChannel, error) {
 	channels := make([]complaintChannel, 0)
-	err := conn.Model(&models.Channel{}).Select("id, name, channel_type, metadata").
+	err := conn.Model(&models.Channel{}).Select("id, name, channel_type, external_id, metadata").
 		Where("tenant_id = ? AND channel_type IN ?", tenantID, []string{"zalo_oa", "personal_zalo_import"}).
 		Order("name, id").Find(&channels).Error
 	return channels, err
@@ -149,5 +153,151 @@ func buildCustomerCaseViews(conn *gorm.DB, tenantID string, rows []models.Custom
 			}
 		}
 	}
+	if err := resolveCaseAssigneeAvatars(conn, tenantID, views, channelsByID); err != nil {
+		return nil, err
+	}
 	return views, nil
+}
+
+func resolveCaseAssigneeAvatars(conn *gorm.DB, tenantID string, views []customerCaseView, channelsByID map[string]complaintChannel) error {
+	if len(views) == 0 {
+		return nil
+	}
+	needsLookup := false
+	personalSenderIDs := make([]string, 0)
+	seenSenders := make(map[string]struct{})
+	for _, view := range views {
+		if view.AssigneeWhitelistID != "" || view.AssigneeZaloID != "" || view.AssigneeID != "" {
+			needsLookup = true
+		}
+		if view.AssigneeWhitelistID == "" && view.AssigneeZaloID != "" &&
+			channelsByID[view.ChannelID].ChannelType == "personal_zalo_import" {
+			if _, ok := seenSenders[view.AssigneeZaloID]; !ok {
+				seenSenders[view.AssigneeZaloID] = struct{}{}
+				personalSenderIDs = append(personalSenderIDs, view.AssigneeZaloID)
+			}
+		}
+	}
+	if !needsLookup || !hasHandlerTable(conn, &models.ZaloWhitelist{}) {
+		return nil
+	}
+
+	var staff []models.ZaloWhitelist
+	if err := conn.Select("id", "channel_id", "user_id", "zalo_user_id", "avatar", "updated_at").
+		Where("tenant_id = ? AND status = ?", tenantID, "active").
+		Order("updated_at DESC, id ASC").
+		Find(&staff).Error; err != nil {
+		return err
+	}
+	if len(staff) == 0 {
+		return nil
+	}
+
+	byID := make(map[string]models.ZaloWhitelist, len(staff))
+	byUserID := make(map[string][]models.ZaloWhitelist)
+	byChannelZaloID := make(map[caseConversationRef]models.ZaloWhitelist)
+	byZaloID := make(map[string][]models.ZaloWhitelist)
+	for _, item := range staff {
+		item.Avatar = personalZaloMemberAvatar(item.Avatar)
+		byID[item.ID] = item
+		if uid := strings.TrimSpace(item.UserID); uid != "" {
+			byUserID[uid] = append(byUserID[uid], item)
+		}
+		if zid := strings.TrimSpace(item.ZaloUserID); zid != "" {
+			key := caseConversationRef{item.ChannelID, zid}
+			if _, exists := byChannelZaloID[key]; !exists {
+				byChannelZaloID[key] = item
+			}
+			byZaloID[zid] = append(byZaloID[zid], item)
+		}
+	}
+
+	type personalStaffLinkKey struct {
+		channelID         string
+		accountExternalID string
+		senderID          string
+	}
+	personalTargets := make(map[personalStaffLinkKey]string)
+	if len(personalSenderIDs) > 0 && hasHandlerTable(conn, &models.PersonalZaloIdentityLink{}) {
+		var links []models.PersonalZaloIdentityLink
+		if err := conn.Select("channel_id", "account_external_id", "target_id", "sender_id").
+			Where("tenant_id = ? AND kind = ? AND verified_at IS NOT NULL AND sender_id IN ?",
+				tenantID, personalZaloStaffIdentity, personalSenderIDs).
+			Find(&links).Error; err != nil {
+			return err
+		}
+		for _, link := range links {
+			if link.SenderID != nil && *link.SenderID != "" {
+				personalTargets[personalStaffLinkKey{link.ChannelID, link.AccountExternalID, *link.SenderID}] = link.TargetID
+			}
+		}
+	}
+
+	pickAvatar := func(candidates []models.ZaloWhitelist, channelID string) string {
+		for _, candidate := range candidates {
+			if candidate.ChannelID == channelID && candidate.Avatar != "" {
+				return candidate.Avatar
+			}
+		}
+		for _, candidate := range candidates {
+			if candidate.Avatar != "" {
+				return candidate.Avatar
+			}
+		}
+		return ""
+	}
+
+	for i := range views {
+		view := &views[i]
+		if view.AssigneeWhitelistID != "" {
+			if matched, ok := byID[view.AssigneeWhitelistID]; ok && matched.Avatar != "" {
+				view.AssigneeAvatar = matched.Avatar
+				continue
+			}
+		}
+		if view.AssigneeZaloID != "" {
+			channel := channelsByID[view.ChannelID]
+			if channel.ChannelType == "personal_zalo_import" {
+				if local, ok := byChannelZaloID[caseConversationRef{view.ChannelID, view.AssigneeZaloID}]; ok && local.Avatar != "" {
+					view.AssigneeAvatar = local.Avatar
+					continue
+				}
+				if targetID, ok := personalTargets[personalStaffLinkKey{view.ChannelID, channel.ExternalID, view.AssigneeZaloID}]; ok {
+					if linked, ok := byID[targetID]; ok && linked.Avatar != "" {
+						view.AssigneeAvatar = linked.Avatar
+						continue
+					}
+				}
+			} else {
+				if exact, ok := byChannelZaloID[caseConversationRef{view.ChannelID, view.AssigneeZaloID}]; ok && exact.Avatar != "" {
+					view.AssigneeAvatar = exact.Avatar
+					continue
+				}
+				if global, ok := byChannelZaloID[caseConversationRef{"", view.AssigneeZaloID}]; ok && global.Avatar != "" {
+					view.AssigneeAvatar = global.Avatar
+					continue
+				}
+				if avatar := pickAvatar(byZaloID[view.AssigneeZaloID], view.ChannelID); avatar != "" {
+					view.AssigneeAvatar = avatar
+					continue
+				}
+			}
+		}
+		if view.AssigneeID != "" {
+			if avatar := pickAvatar(byUserID[view.AssigneeID], view.ChannelID); avatar != "" {
+				view.AssigneeAvatar = avatar
+			}
+		}
+	}
+	return nil
+}
+
+func hasHandlerTable(tx *gorm.DB, model any) bool {
+	if tx == nil {
+		return false
+	}
+	if tx.DryRun {
+		return true
+	}
+	return tx.Migrator().HasTable(model)
 }

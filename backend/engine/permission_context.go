@@ -39,9 +39,12 @@ type GroupPermissionContext struct {
 	// Omitted from old tokens → handlers fall back to legacy guessing.
 	ChannelID   string `json:"channel_id,omitempty"`
 	ZaloGroupID string `json:"zalo_group_id,omitempty"`
-	// PersonalZalo keeps ERP prompts on the personal gateway and limits tools
-	// to reads supported by that transport.
+	// PersonalZalo keeps ERP prompts on the personal gateway and identifies
+	// which transport authorizes draft tools.
 	PersonalZalo bool `json:"personal_zalo,omitempty"`
+	// PersonalZaloOrderScope opts an eligible Personal Zalo chat into draft tools and
+	// identifies its current chatbot mode. The gateway handles confirmation.
+	PersonalZaloOrderScope string `json:"personal_zalo_order_scope,omitempty"`
 	// PersonalZaloSessionID binds continuation state to the verified identity,
 	// account, effective permissions and personal chat session.
 	PersonalZaloSessionID string `json:"personal_zalo_session_id,omitempty"`

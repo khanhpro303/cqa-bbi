@@ -58,21 +58,20 @@ func TestInternbotCapabilitiesLegacy(t *testing.T) {
 		"find_customer", "lookup_order", "lookup_debt", "search_knowledge",
 		"recommend_products", "customer_purchase_history",
 	}
+	wantVerified = append(wantVerified, "order_cart_update", "order_cart_view",
+		"order_cart_checkout", "order_cart_clear", "draft_order_update")
 	if got.Verified.Status != internbotReady || !reflect.DeepEqual(got.Verified.Tools, wantVerified) {
 		t.Fatalf("verified = %+v, want %v", got.Verified, wantVerified)
 	}
-	// A CRM group chat runs the same grant, scoped to the group's mã KH.
-	if !reflect.DeepEqual(got.CRMGroup, got.Verified) {
-		t.Fatalf("crm group = %+v, want the verified customer's tools", got.CRMGroup)
+	if got.CRMGroup.Status != internbotReady || !reflect.DeepEqual(got.CRMGroup.Tools, wantVerified) {
+		t.Fatalf("crm group = %+v, want %v", got.CRMGroup, wantVerified)
 	}
 	blocked := map[string]string{}
 	for _, b := range got.Blocked {
 		blocked[b.Name] = b.Reason
 	}
-	for _, name := range []string{"order_cart_update", "order_cart_view", "order_cart_checkout", "order_cart_clear", "draft_order_update", "draft_order_cancel"} {
-		if blocked[name] != internbotBlockedPersonal {
-			t.Errorf("%s blocked reason = %q, want %q", name, blocked[name], internbotBlockedPersonal)
-		}
+	if blocked["draft_order_cancel"] != internbotBlockedPersonal {
+		t.Errorf("cancel order blocked reason = %q, want %q", blocked["draft_order_cancel"], internbotBlockedPersonal)
 	}
 	// Complaints are simulated: the would-be record goes to the supervisor group.
 	if _, ok := blocked["complaint_record"]; ok || !reflect.DeepEqual(got.Simulated, []string{"complaint_record"}) {
@@ -107,7 +106,7 @@ func TestInternbotCapabilitiesCoverEveryCatalogTool(t *testing.T) {
 	t.Cleanup(func() { promotionService = previous })
 	got := internbotCapabilitiesFor("tenant", internbotTestSettings(true), internbotTestFlow(), agents.Plan{Mode: agents.ModeLegacy}, true)
 	seen := map[string]bool{}
-	for _, name := range got.Verified.Tools {
+	for _, name := range got.CRMGroup.Tools {
 		seen[name] = true
 	}
 	for _, name := range got.Simulated {
@@ -165,7 +164,7 @@ func TestInternbotCapabilitiesFollowAgentTools(t *testing.T) {
 	if !got.AgentsEnabled {
 		t.Fatal("agents reported off")
 	}
-	if want := []string{"search_products", "lookup_order", "search_knowledge"}; !reflect.DeepEqual(got.Verified.Tools, want) {
+	if want := []string{"search_products", "lookup_order", "search_knowledge", "order_cart_update"}; !reflect.DeepEqual(got.Verified.Tools, want) {
 		t.Errorf("verified tools = %v, want %v", got.Verified.Tools, want)
 	}
 	if !reflect.DeepEqual(got.Simulated, []string{"complaint_record"}) {

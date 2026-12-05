@@ -117,6 +117,10 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if staff {
 		return http.StatusNoContent
 	}
+	// Internbot previews have no confirmation command or write path.
+	if personalZaloLegacyOrderCommand.MatchString(strings.TrimSpace(currentText)) {
+		return http.StatusNoContent
+	}
 	// Internbot drafts and collection decisions are customer AI usage.
 	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"}
 	ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
@@ -190,6 +194,9 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		if errors.Is(err, errPersonalZaloReconciliationHandled) {
 			return http.StatusNoContent
 		}
+		if result.orderSummary != "" {
+			return replyPersonalZaloInternbotOrder(c, ai.cfg, originalRequest, mode, identity, result.grant, result.orderSummary)
+		}
 		var simulationErr error
 		if complaints {
 			simulated, simulationErr = takeInternbotSimulations(ctx, personalZaloComplaintTurnID(req))
@@ -217,7 +224,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		modelHandover, customerReply, action := parsePersonalZaloInternbotHandover(result.reply)
 		handover = simulationErr != nil || result.handover || modelHandover
 		staffAction = action
-		if internbotERPReadBlocked(ctx, result.grant.turnID) {
+		if strings.TrimSpace(result.reply) == "" && internbotERPReadBlocked(ctx, result.grant.turnID) {
 			handover = true
 			customerReply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
 			_, staffAction = draftPersonalZaloInternbotHandover(ctx, req, lines, true)
@@ -345,6 +352,10 @@ func personalZaloInternbotEligible(ctx context.Context, channel models.Channel, 
 		(req.ThreadType == personalZaloThreadGroup && mode.SupervisorGroupID == req.ThreadID) {
 		return false, nil
 	}
+	servesCustomer, err := personalZaloGroupServesAnyCustomer(db.DB.WithContext(ctx), channel.TenantID, mode.SupervisorGroupID)
+	if err != nil || servesCustomer {
+		return false, err
+	}
 	return personalZaloInternbotGroupPresent(ctx, channel, mode.SupervisorGroupID)
 }
 
@@ -358,13 +369,10 @@ func personalZaloInternbotIdentity(ctx context.Context, channel models.Channel, 
 		// A group linked to a CRM group with a mã KH is that customer's
 		// care group: the draft looks up data for the group's customer, as
 		// a Zalo OA group chat does. Only staff read the draft.
-		groupID, err := personalZaloInternbotCRMGroup(ctx, channel, req.ThreadID)
-		if groupID == "" || err != nil {
-			return personalZaloERPIdentity{}, false, err
-		}
-		return personalZaloERPIdentity{AgentType: "public", ID: "crm-group:" + groupID, CRMGroupID: groupID}, false, nil
+		identity, err := personalZaloGroupIdentity(ctx, channel, req)
+		return identity, false, err
 	}
-	identity, err := resolvePersonalZaloERPIdentity(ctx, channel, req)
+	identity, err := personalZaloOrderIdentity(ctx, channel, req)
 	return identity, identity.AgentType == "private", err
 }
 

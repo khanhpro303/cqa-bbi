@@ -139,7 +139,7 @@ func internbotCapabilitiesFor(tenantID string, settings map[string]models.AppSet
 		switch {
 		case isKiotVietReconcileTool(tool):
 			out.Blocked = append(out.Blocked, internbotBlockedTool{Name: tool.Name, Reason: internbotBlockedLiveCustomer})
-		case personalZaloRefusedTool(tool.Name):
+		case tool.resource == resourceOrderCancel:
 			out.Blocked = append(out.Blocked, internbotBlockedTool{Name: tool.Name, Reason: internbotBlockedPersonal})
 		case internbotSimulatedTool(tool.Name) && !complaintsOn:
 			out.Blocked = append(out.Blocked, internbotBlockedTool{Name: tool.Name, Reason: internbotBlockedComplaintsOff})
@@ -150,12 +150,35 @@ func internbotCapabilitiesFor(tenantID string, settings map[string]models.AppSet
 	out.Guest = internbotGuestAudience(tenantID, flow, plan)
 	out.Verified = internbotVerifiedAudience(tenantID, settings, flow, plan)
 	out.CRMGroup = internbotVerifiedAudience(tenantID, settings, flow, plan)
+	if out.CRMGroup.Status == internbotReady {
+		orderTools := internbotPreviewOrderTools(plan, listed)
+		out.CRMGroup.Tools = append(out.CRMGroup.Tools, orderTools...)
+		out.Verified.Tools = append(out.Verified.Tools, orderTools...)
+	}
 	if !personalZaloChatbotMasterEnabled(settings) {
 		out.Guest = internbotAudience{Status: internbotChatbotOff, Tools: []string{}, Agents: out.Guest.Agents}
 		out.Verified = internbotAudience{Status: internbotChatbotOff, Tools: []string{}, Agents: out.Verified.Agents}
 		out.CRMGroup = internbotAudience{Status: internbotChatbotOff, Tools: []string{}, Agents: out.CRMGroup.Agents}
 	}
 	return out
+}
+
+// Settings are per channel: list tools that a group can use if it is granted
+// the corresponding resource, while respecting each candidate's tool list.
+func internbotPreviewOrderTools(plan agents.Plan, listed []erpMCPTool) []string {
+	var tools []string
+	for _, tool := range listed {
+		if tool.resource != resourceOrderCreate && tool.resource != resourceOrderUpdate {
+			continue
+		}
+		if plan.Mode == agents.ModeAgent && !slices.ContainsFunc(plan.Selection.Candidates, func(agent agents.Agent) bool {
+			return agent.HasTool(tool.Name)
+		}) {
+			continue
+		}
+		tools = append(tools, tool.Name)
+	}
+	return tools
 }
 
 // internbotGuestAudience follows the guest draft (engine.RunPersonalZaloGuestDraft):

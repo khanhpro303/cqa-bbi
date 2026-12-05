@@ -170,12 +170,15 @@ it.each([false, true])('keeps the managed customer empty and error states distin
   })
   await flushPromises()
   const card = wrapper.get('[aria-labelledby="crm-managed-unverified-title"]')
-  const emptyState = card.find('.text-center.py-8')
-  expect(emptyState.exists()).toBe(!failed)
+  expect(card.text()).toContain('crm_managed_unverified_title')
   expect(card.text().includes('crm_managed_unverified_error')).toBe(failed)
+  expect(card.find('v-list-stub').exists()).toBe(false)
+  const count = card.find('v-chip-stub')
+  expect(count.exists()).toBe(!failed)
   if (!failed) {
-    expect(card.get('v-chip-stub').attributes('color')).toBeUndefined()
-    expect(emptyState.classes()).toEqual(expect.arrayContaining(['text-body-2', 'text-medium-emphasis']))
+    expect(count.text()).toBe('0')
+    expect(count.attributes('size')).toBe('x-small')
+    expect(count.attributes('color')).toBeUndefined()
   }
 })
 

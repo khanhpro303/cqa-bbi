@@ -68,6 +68,7 @@ var toolRules = map[string]ruleNeed{
 
 var sharedRules = []string{
 	engine.PromptUnansweredHandover,
+	engine.PromptOrderRequest,
 	engine.PromptGroupAssistant,
 	engine.PromptChatMemoryContext,
 	engine.PromptPZDirectTurn,

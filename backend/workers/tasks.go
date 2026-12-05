@@ -29,6 +29,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
@@ -381,6 +382,20 @@ func erpAgentTokenFor(tenantID, agentType string) string {
 	return ""
 }
 
+func activateZaloWhitelistInvite(ctx context.Context, invite models.ZaloWhitelist, channelID, zaloUserID, avatarURL string) (bool, error) {
+	fields := map[string]any{
+		"channel_id": channelID, "zalo_user_id": zaloUserID, "status": "active",
+	}
+	if avatarURL != "" {
+		fields["avatar"] = avatarURL
+	}
+	result := db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).
+		Where("id = ? AND tenant_id = ? AND verify_token = ? AND status = ?", invite.ID, invite.TenantID, invite.VerifyToken, "pending").
+		Where("channel_id = ? OR channel_id = '' OR channel_id IS NULL", channelID).
+		Updates(fields)
+	return result.RowsAffected == 1, result.Error
+}
+
 // agentRouterAsk is the model the coordinator asks (a seam for tests).
 var agentRouterAsk = agents.TenantAsk
 
@@ -543,18 +558,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 						avatarURL = profile.Avatar
 					}
 
-					// Update whitelist record (Keep the original Name entered by the admin)
-					whitelistRec.ZaloUserID = payload.Sender.ID
-					if whitelistRec.ChannelID == "" {
-						whitelistRec.ChannelID = matchedChannel.ID
-					}
-					if avatarURL != "" {
-						whitelistRec.Avatar = avatarURL
-					}
-					whitelistRec.Status = "active"
-					whitelistRec.UpdatedAt = time.Now()
-
-					if err := db.DB.Save(&whitelistRec).Error; err == nil {
+					// Preserve the name and system-user mapping set by the admin.
+					if activated, err := activateZaloWhitelistInvite(ctx, whitelistRec, matchedChannel.ID, payload.Sender.ID, avatarURL); err == nil && activated {
 						// Let open admin screens flip "pending" to "linked" without a reload.
 						realtime.Publish(ctx, matchedChannel.TenantID, realtime.EventZaloWhitelistUpdated)
 						// Send success message back to Zalo
@@ -748,6 +753,12 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		var whitelistRec models.ZaloWhitelist
 		if err := db.DB.Where("tenant_id = ? AND (channel_id = ? OR channel_id = '' OR channel_id IS NULL) AND zalo_user_id = ? AND status = ?", matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, "active").First(&whitelistRec).Error; err == nil {
 			isWhitelisted = true
+			if strings.TrimSpace(whitelistRec.Avatar) == "" {
+				if profile, profileErr := adapter.FetchUserProfile(ctx, payload.Sender.ID); profileErr == nil && strings.TrimSpace(profile.Avatar) != "" {
+					_ = db.DB.Model(&whitelistRec).UpdateColumn("avatar", profile.Avatar).Error
+					whitelistRec.Avatar = profile.Avatar
+				}
+			}
 		}
 
 		isCustomer := false
@@ -1032,6 +1043,15 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		sessionTTL := time.Duration(meta.SessionTimeout)*time.Minute + time.Minute
 		if activeSessionID == "" {
+			// A delivered draft has its own expiry, independent of the
+			// conversational session. The signed reply can settle it without
+			// reopening the bot or giving the sender access to other tools.
+			if (isCustomer || isWhitelisted) && orderactions.ParseShortReply(messageText) != orderactions.ReplyNone &&
+				!matchesSessionKeyword(userText, meta.SessionEndKeyword) {
+				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload); handled {
+					return err
+				}
+			}
 			start := zaloSessionStartFor(meta, userText, botAccountMentioned, staffGated, groupAssistant)
 			// A normal handoff closes the bot session. A verified customer can
 			// still add a size, condition or packing detail without calling the bot
@@ -1265,9 +1285,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}()
 		}
 
-		// A pending order draft waits for this sender's "1"/"2". Settle it here,
-		// before the intent classifier, which would read "ok" as small talk.
-		if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, payload.Sender.ID, matchedGroup.ZaloGroupID, userText); handled {
+		// Settle an explicit confirmation before the conversational classifier.
+		if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload); handled {
 			// Confirming or cancelling an order is business: end any
 			// small-talk run (casual_budget.go).
 			if casualBudgetActive(ctx) {
@@ -2545,6 +2564,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if replyHistory = strings.TrimSpace(replyHistory); replyHistory != "" {
 			replyGuide += "\n\n<tin_gan_day>\n" + replyHistory + "\n</tin_gan_day>"
 		}
+		replyGuide += "\n\n" + engine.TaskPromptText(matchedChannel.TenantID, engine.PromptOrderRequest)
 		langflowInput, systemPromptToUse = engine.AddZaloReplyGuide(langflowInput, systemPromptToUse, replyGuide+outboundBatchContext+catalogImageGuide)
 		if promotionForTurn {
 			langflowInput, systemPromptToUse = promotion.AddFallback(langflowInput, systemPromptToUse)
@@ -2681,6 +2701,14 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			case undelivered != "":
 				if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, undelivered); sendErr != nil {
 					return fmt.Errorf("failed to resend ERP prompt to Zalo: %w", sendErr)
+				}
+				if orderactions.UsesShortConfirmation(undelivered) {
+					if draft, ok := orderactions.Pending(ctx, matchedChannel.TenantID, workKey); ok &&
+						draft.Summary == undelivered && draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == matchedGroup.ZaloGroupID {
+						if err := orderactions.MarkConfirmationDelivered(ctx, draft.ID, time.Now()); err != nil {
+							log.Printf("[order_draft] fallback confirmation receipt unavailable: %v", err)
+						}
+					}
 				}
 			case !known:
 				log.Printf("[worker] suppressing model marker without an ERP delivery receipt (sender=%s)", payload.Sender.ID)

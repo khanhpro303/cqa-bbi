@@ -11,9 +11,10 @@ import (
 )
 
 type workAssignee struct {
-	userID string
-	zaloID string
-	name   string
+	userID      string
+	whitelistID string
+	zaloID      string
+	name        string
 }
 
 func linkedAssignee(tx *gorm.DB, item Input) (workAssignee, error) {
@@ -27,16 +28,33 @@ func linkedAssignee(tx *gorm.DB, item Input) (workAssignee, error) {
 	}
 
 	assignee := workAssignee{zaloID: item.AssigneeZaloID, name: item.AssigneeName}
-	if userID := configuredAssigneeUserID(channel.Metadata, item); userID != "" {
+	whitelist, err := findMentionedWhitelist(tx, channel, item)
+	if err != nil {
+		return workAssignee{}, err
+	}
+	assignee.whitelistID = whitelist.ID
+
+	configuredUserID := configuredAssigneeUserID(channel.Metadata, item)
+	userID := configuredUserID
+	fromWhitelistMap := false
+	if userID == "" && whitelist.UserID != "" {
+		userID = whitelist.UserID
+		fromWhitelistMap = true
+	}
+	if userID != "" {
 		var user models.User
 		err := tx.Model(&models.User{}).Select("users.id", "users.name", "users.email").
 			Joins("JOIN user_tenants ON user_tenants.user_id = users.id AND user_tenants.tenant_id = ?", item.TenantID).
 			Where("users.id = ?", userID).Take(&user).Error
 		if err == nil {
 			assignee.userID = user.ID
-			assignee.name = user.Name
-			if strings.TrimSpace(assignee.name) == "" {
-				assignee.name = user.Email
+			if fromWhitelistMap && strings.TrimSpace(whitelist.Name) != "" {
+				assignee.name = strings.TrimSpace(whitelist.Name)
+			} else {
+				assignee.name = strings.TrimSpace(user.Name)
+				if assignee.name == "" {
+					assignee.name = user.Email
+				}
 			}
 			return assignee, nil
 		}
@@ -50,12 +68,8 @@ func linkedAssignee(tx *gorm.DB, item Input) (workAssignee, error) {
 	if item.Source == "zalo_oa" {
 		return assignee, nil
 	}
-	if channel.ChannelType != "personal_zalo_import" {
+	if channel.ChannelType != "personal_zalo_import" || whitelist.ID == "" {
 		return workAssignee{}, nil
-	}
-	verified, err := verifiedPersonalWorkAssignee(tx, channel, assignee.zaloID)
-	if err != nil || !verified {
-		return workAssignee{}, err
 	}
 	return assignee, nil
 }
@@ -89,21 +103,60 @@ func configuredAssigneeUserID(metadata string, item Input) string {
 	return ""
 }
 
-func verifiedPersonalWorkAssignee(tx *gorm.DB, channel models.Channel, zaloID string) (bool, error) {
+func findMentionedWhitelist(tx *gorm.DB, channel models.Channel, item Input) (models.ZaloWhitelist, error) {
+	if !hasModelTable(tx, &models.ZaloWhitelist{}) {
+		return models.ZaloWhitelist{}, nil
+	}
+	var staff models.ZaloWhitelist
+	if item.Source == "zalo_oa" || channel.ChannelType == "zalo_oa" {
+		err := tx.Select("id", "user_id", "name").
+			Where("tenant_id = ? AND status = ? AND zalo_user_id = ? AND (channel_id = ? OR channel_id = '' OR channel_id IS NULL)",
+				channel.TenantID, "active", item.AssigneeZaloID, channel.ID).
+			Order(clause.Expr{SQL: "CASE WHEN channel_id = ? THEN 0 ELSE 1 END, updated_at DESC, id ASC", Vars: []any{channel.ID}}).
+			Take(&staff).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return models.ZaloWhitelist{}, nil
+		}
+		return staff, err
+	}
+	if channel.ChannelType != "personal_zalo_import" {
+		return models.ZaloWhitelist{}, nil
+	}
+	if !hasModelTable(tx, &models.PersonalZaloIdentityLink{}) {
+		err := tx.Select("id", "user_id", "name").
+			Where("tenant_id = ? AND channel_id = ? AND status = ? AND zalo_user_id = ?",
+				channel.TenantID, channel.ID, "active", item.AssigneeZaloID).
+			Order("updated_at DESC, id ASC").
+			Take(&staff).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return models.ZaloWhitelist{}, nil
+		}
+		return staff, err
+	}
 	// OA-scoped IDs can identify a Personal Zalo user only through an existing
 	// verified link from the receiving personal account to the staff profile.
 	staffLink := tx.Model(&models.PersonalZaloIdentityLink{}).Select("1").
 		Where("tenant_id = ? AND channel_id = ? AND account_external_id = ?", channel.TenantID, channel.ID, channel.ExternalID).
-		Where("kind = ? AND sender_id = ? AND verified_at IS NOT NULL AND target_id = zalo_whitelist.id", "staff", zaloID)
-	var staff models.ZaloWhitelist
-	err := tx.Select("zalo_whitelist.id").
+		Where("kind = ? AND sender_id = ? AND verified_at IS NOT NULL AND target_id = zalo_whitelist.id", "staff", item.AssigneeZaloID)
+	err := tx.Select("zalo_whitelist.id", "zalo_whitelist.user_id", "zalo_whitelist.name").
 		Joins("JOIN channels AS source ON source.id = zalo_whitelist.channel_id AND source.tenant_id = zalo_whitelist.tenant_id").
 		Where("zalo_whitelist.tenant_id = ? AND zalo_whitelist.status = ? AND zalo_whitelist.zalo_user_id <> ''", channel.TenantID, "active").
 		Where(`((source.id = ? AND zalo_whitelist.zalo_user_id = ?)
-			OR ((source.id = ? OR source.channel_type = ?) AND EXISTS (?)))`, channel.ID, zaloID, channel.ID, "zalo_oa", staffLink).
+			OR ((source.id = ? OR source.channel_type = ?) AND EXISTS (?)))`, channel.ID, item.AssigneeZaloID, channel.ID, "zalo_oa", staffLink).
+		Order(clause.Expr{SQL: "CASE WHEN zalo_whitelist.channel_id = ? THEN 0 ELSE 1 END, zalo_whitelist.updated_at DESC, zalo_whitelist.id ASC", Vars: []any{channel.ID}}).
 		Take(&staff).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
+		return models.ZaloWhitelist{}, nil
 	}
-	return err == nil, err
+	return staff, err
+}
+
+func hasModelTable(tx *gorm.DB, model any) bool {
+	if tx == nil {
+		return false
+	}
+	if tx.DryRun {
+		return true
+	}
+	return tx.Migrator().HasTable(model)
 }

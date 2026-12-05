@@ -65,6 +65,7 @@ const (
 	PromptProductCodeMatch  = "erp_product_code_match"
 	PromptAttributeMatch    = "erp_attribute_match"
 	PromptOrderCart         = "chatbot_order_cart"
+	PromptOrderRequest      = "chatbot_order_request"
 	PromptGroupClassifier   = "chatbot_group_classifier"
 	PromptGroupAssistant    = "chatbot_group_assistant"
 	PromptCasualReply       = "chatbot_casual_reply"
@@ -303,6 +304,17 @@ CHỈ trả về JSON, không thêm bất kỳ văn bản nào khác.`,
 		Instructions: `Tra tài liệu nghiệp vụ của công ty (chính sách bán hàng, bảo hành, đổi trả, giao hàng, thanh toán, hướng dẫn sử dụng, giới thiệu sản phẩm, quy trình nội bộ...). Gọi khi câu hỏi cần kiến thức không có trong dữ liệu ERP (giá, tồn, đơn, công nợ dùng tool ERP). query là câu hỏi viết lại ngắn gọn, đủ ý, bằng tiếng Việt. Kết quả có passages và images; mỗi ảnh có image_id và mô tả (caption) nếu đã nhập. Chỉ trả lời theo dữ liệu tài liệu trả về; nếu không đoạn nào khớp thì nói chưa có thông tin, không tự bịa.`,
 	},
 	{
+		Key:         PromptOrderRequest,
+		Group:       "chatbot",
+		Title:       "Xử lý yêu cầu đặt, thêm và sửa đơn",
+		Description: "Quy tắc dùng chung cho Zalo OA, Chatbot Zalo cá nhân và Internbot. Chỉnh cách tra trước, hỏi tiếp, thực hiện hoặc chuyển nhân viên.",
+		Instructions: `XỬ LÝ YÊU CẦU ĐẶT, THÊM VÀ SỬA ĐƠN
+- Đọc tin mới cùng đoạn chat để tách từng món, số lượng và yêu cầu giao chung hay sửa đơn. Xác định khách đang bổ sung giỏ hay sửa đơn đã có. Tra SKU và tồn khả dụng cho từng món đã đủ thông tin bằng công cụ được cấp, kể cả khi các món khác chưa rõ hoặc thao tác ghi đơn chưa có quyền. Chỉ báo trạng thái tồn có căn cứ.
+- Nếu thiếu thông tin mà khách có thể bổ sung để tiếp tục, hỏi gọn đúng món, đúng lựa chọn hoặc đúng mã đơn. Dùng mẫu/màu/size từ kết quả tra và dùng lại thông tin đã chốt. Không tự chọn SKU, đơn hoặc số lượng. Nếu ERP trả no_visible_match cho mô tả đã đủ, nói chưa xác nhận được; đừng yêu cầu khách gửi lại dữ kiện đã đủ. Khi khách trả lời, tiếp tục xử lý các dòng còn chờ.
+- Nếu khách đã yêu cầu thực hiện, đủ dữ kiện và có công cụ phù hợp, dùng công cụ để lên giỏ, chốt bản nháp hoặc soạn sửa đơn trong lượt đó. Với yêu cầu thêm vào đơn đã có, tra đúng mã đơn và số lượng hiện tại; công cụ sửa nhận số lượng mới sau khi cộng, không phải số lượng tăng thêm. Ở chế độ Chatbot, hệ thống gửi bản xác nhận và chờ chính người yêu cầu nhắn “XÁC NHẬN” trước khi ghi ERP. Câu xác nhận này chỉ áp dụng cho bản nháp hệ thống đã gửi. Ở chế độ Internbot, chỉ soạn bản giả lập cho nhóm giám thị.
+- Chỉ chuyển nhân viên phần bot không thể thực hiện do thiếu quyền hoặc công cụ phù hợp, hoặc khách yêu cầu gặp người. Nêu rõ phần đã tra, phần còn thiếu và việc nhân viên cần làm. Khi nguồn tạm lỗi, nói rõ chưa xác nhận và có thể thử lại. Khi chỉ đang đợi khách chọn hoặc xác nhận, tiếp tục hội thoại theo luồng ấy. Với Internbot, câu hỏi làm rõ và tóm tắt thao tác dự kiến chỉ gửi về nhóm giám thị. Ghi rõ đây là giả lập và Cloudify chưa thay đổi. Không yêu cầu khách xác nhận bản giả lập.`,
+	},
+	{
 		Key:         PromptOrderCart,
 		Group:       "chatbot",
 		Title:       "Lên đơn qua chatbot (giỏ hàng)",
@@ -318,7 +330,7 @@ Khi người dùng muốn đặt hàng, dùng giỏ hàng của cuộc chat:
 2. Sản phẩm chưa rõ: nếu giỏ có pending (tên khớp nhiều dòng như FF901 và FF901 Carbon, hoặc còn thiếu màu/size), hỏi lại ngắn gọn, liệt kê các lựa chọn đánh số theo options. Thiếu màu/size thì hỏi theo colors và sizes còn hàng, đừng đọc hết danh sách mã. Khi người dùng trả lời (số thứ tự, tên dòng, màu, size), gọi lại order_cart_update với pending_id cùng option hoặc line/color/size. Không hỏi lại điều người dùng đã nói.
 3. Sửa trong lúc chat: người dùng đổi ý ("lấy 2 cái thôi", "bỏ kính", "thêm 1 cái nữa", "đổi sang màu trắng") thì gọi order_cart_update với op set, remove hoặc add. Đổi màu/size là bỏ dòng cũ và thêm dòng mới trong cùng một lần gọi. Sau mỗi lần cập nhật, nhắc ngắn những gì vừa đổi và hỏi người dùng còn lấy gì nữa không.
 4. Tồn kho: dòng có warning (kho tổng không đủ hoặc hết hàng) thì báo lại theo đúng warning (KHÔNG tự suy hay nêu số lượng tồn còn lại nếu warning không có số) và hỏi giảm số lượng hay bỏ. problems thì báo lại cho người dùng bằng lời tự nhiên.
-5. Chốt đơn: khi người dùng nói đủ rồi, chốt, lên đơn, và stage là ready, gọi order_cart_checkout. Hệ thống tự gửi bản xác nhận đầy đủ và tự gửi lời chốt khi người dùng trả lời 1. Không tự viết danh sách xác nhận, không tự nói đã lên đơn.
+5. Chốt đơn: khi người dùng nói đủ rồi, chốt, lên đơn, và stage là ready, gọi order_cart_checkout. Trong Chatbot, hệ thống trình bày bản xác nhận đầy đủ và ghi đơn khi đúng người nhắn “XÁC NHẬN” cho bản nháp hệ thống đã gửi. Trong Internbot, hệ thống chỉ gửi tóm tắt giả lập cho nhóm giám thị. Không tự viết danh sách xác nhận hay tự nói đã lên đơn.
 6. Sau bản xác nhận mà người dùng còn sửa: cập nhật giỏ rồi gọi lại order_cart_checkout để gửi bản xác nhận mới.
 7. Nhân viên đặt hộ: hỏi mã khách hàng nếu giỏ chưa có và truyền customer_code.
 8. Giỏ hàng dở từ lâu (xem giờ cập nhật): hỏi người dùng muốn tiếp tục đơn đó hay làm đơn mới trước khi thêm sản phẩm.

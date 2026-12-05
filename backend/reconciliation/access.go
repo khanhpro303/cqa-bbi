@@ -161,10 +161,12 @@ func channelAllowsReconciliation(channel models.Channel, target Target) bool {
 		return false
 	}
 	if target.Mode == ModeInternbot {
-		return !channel.PersonalZaloAutoReplyEnabled && metadata.Mode == "internbot" && metadata.InternbotEnabled &&
-			metadata.InternbotVersion != "" && metadata.SupervisorAccountID == target.AccountExternalID &&
-			personalIDPattern.MatchString(metadata.SupervisorGroupID) && metadata.SupervisorGroupID != target.AccountExternalID &&
-			metadata.SupervisorGroupID != target.GroupID
+		// The reconciliation skill delivers to the source thread. Internbot
+		// group turns use supervisor-only replies, so that delivery is denied.
+		return target.GroupID == "" && !channel.PersonalZaloAutoReplyEnabled &&
+			metadata.Mode == "internbot" && metadata.InternbotEnabled && metadata.InternbotVersion != "" &&
+			metadata.SupervisorAccountID == target.AccountExternalID &&
+			personalIDPattern.MatchString(metadata.SupervisorGroupID) && metadata.SupervisorGroupID != target.AccountExternalID
 	}
 	if !channel.PersonalZaloAutoReplyEnabled || (metadata.Mode != "" && metadata.Mode != "chatbot") {
 		return false

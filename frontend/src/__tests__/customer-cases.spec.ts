@@ -115,6 +115,7 @@ describe('Complaint cases panel', () => {
     await flushPromises()
     expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/internal-work/c1')
     expect(mocks.get).not.toHaveBeenCalledWith('/tenants/t1/users')
+    expect(mocks.get).not.toHaveBeenCalledWith('/tenants/t1/internal-work/assignee-options')
     expect(wrapper.find('[data-testid="case-assignee"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="case-assignee-readonly"]').text()).toContain('Bbi - Châu')
     expect(wrapper.find('[data-testid="case-assignee-zalo-id"]').exists()).toBe(false)
@@ -316,18 +317,47 @@ describe('Complaint cases panel', () => {
     revokeURL.mockRestore()
   })
 
-  it('shows native Zalo assignment details and the manual picker to admins', async () => {
+  it('shows native Zalo assignment details and the mapped whitelist picker to admins', async () => {
     const work = {
       ...sampleCase,
       case_kind: 'internal_work' as const,
       assignee_name: 'Bbi - Châu',
       assignee_zalo_id: '20003',
+      assignee_whitelist_id: 'wl-chau',
+      assignee_id: 'u-chau',
+      assignee_avatar: 'https://s120.zadn.vn/chau.jpg',
     }
+    const mappedOptions = [
+      {
+        whitelist_id: 'wl-chau',
+        user_id: 'u-chau',
+        zalo_user_id: '20003',
+        name: 'Bbi - Châu',
+        avatar: 'https://s120.zadn.vn/chau.jpg',
+        channel_id: 'oa-1',
+        channel_name: 'OA BBI',
+        user_name: 'Nguyễn Châu',
+        user_email: 'chau@bbi.vn',
+      },
+      {
+        whitelist_id: 'wl-minh',
+        user_id: 'u-minh',
+        zalo_user_id: '20004',
+        name: 'Bbi - Minh',
+        avatar: 'https://s120.zadn.vn/minh.jpg',
+        channel_id: 'oa-1',
+        channel_name: 'OA BBI',
+        user_name: 'Trần Minh',
+        user_email: 'minh@bbi.vn',
+      },
+    ]
     mocks.get.mockImplementation(async (url: string) => {
       if (url.endsWith('/internal-work/c1')) return { data: { case: work, events: [] } }
-      if (url.endsWith('/users')) return { data: [] }
+      if (url.endsWith('/internal-work/assignee-options')) return { data: mappedOptions }
+      if (url.endsWith('/users')) throw new Error('internal work must pick from mapped whitelist assignees, not raw /users')
       return { data: [] }
     })
+    mocks.patch.mockResolvedValue({ data: { case: { ...work, assignee_whitelist_id: 'wl-minh', assignee_id: 'u-minh', assignee_name: 'Bbi - Minh' } } })
     const wrapper = shallowMount(CaseDialog, {
       props: { modelValue: true, tenantId: 't1', caseId: 'c1', caseKind: 'internal_work', canManageAssignees: true },
       global: { mocks: { $t: (k: string) => k } },
@@ -335,7 +365,115 @@ describe('Complaint cases panel', () => {
     await flushPromises()
     expect(wrapper.find('[data-testid="case-assignee"]').exists()).toBe(true)
     expect(wrapper.get('[data-testid="case-assignee-zalo-id"]').text()).toContain('20003')
-    expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/users')
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/internal-work/assignee-options')
+    expect(mocks.get).not.toHaveBeenCalledWith('/tenants/t1/users')
+
+    const vm = wrapper.vm as any
+    expect(vm.form.whitelistAssignee?.value).toBe('wl-chau')
+    vm.form.whitelistAssignee = vm.whitelistAssigneeOptions.find((o: any) => o.value === 'wl-minh')
+    await vm.save()
+    expect(mocks.patch).toHaveBeenCalledWith('/tenants/t1/internal-work/c1', {
+      assignee_whitelist_id: 'wl-minh',
+    })
+
+    vm.form.whitelistAssignee = null
+    await vm.save()
+    expect(mocks.patch).toHaveBeenLastCalledWith('/tenants/t1/internal-work/c1', {
+      assignee_whitelist_id: '',
+    })
+  })
+
+  it.each(['', 'u-original'])('preserves the stored assignee %j until staff explicitly reassign the work', async (assigneeId) => {
+    const legacyWork = {
+      ...sampleCase,
+      case_kind: 'internal_work' as const,
+      assignee_name: 'Bbi - Châu',
+      assignee_zalo_id: '20003',
+      assignee_whitelist_id: 'wl-chau',
+      assignee_id: assigneeId,
+    }
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/internal-work/c1')) return { data: { case: legacyWork, events: [] } }
+      if (url.endsWith('/internal-work/assignee-options')) return { data: [{
+        whitelist_id: 'wl-chau', user_id: 'u-new', zalo_user_id: '20003', name: 'Bbi - Châu', channel_id: 'oa-1',
+      }] }
+      return { data: [] }
+    })
+    mocks.patch.mockResolvedValue({ data: { case: { ...legacyWork, status: 'in_progress' } } })
+    const wrapper = shallowMount(CaseDialog, {
+      props: { modelValue: true, tenantId: 't1', caseId: 'c1', caseKind: 'internal_work', canManageAssignees: true },
+      global: { mocks: { $t: (k: string) => k } },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.form.whitelistAssignee).toMatchObject({ value: '__legacy__' })
+    vm.form.status = 'in_progress'
+    await vm.save()
+    expect(mocks.patch).toHaveBeenCalledWith('/tenants/t1/internal-work/c1', { status: 'in_progress' })
+    vm.form.whitelistAssignee = vm.whitelistAssigneeOptions.find((o: any) => o.value === 'wl-chau')
+    await vm.save()
+    expect(mocks.patch).toHaveBeenLastCalledWith('/tenants/t1/internal-work/c1', { assignee_whitelist_id: 'wl-chau' })
+  })
+
+  it('renders mapped Zalo avatars in the internal-work table and falls back when missing or unsafe', async () => {
+    const withAvatar = {
+      ...sampleCase,
+      id: 'iw-avatar',
+      case_kind: 'internal_work' as const,
+      assignee_id: 'u-chau',
+      assignee_name: 'Bbi - Châu',
+      assignee_zalo_id: '20003',
+      assignee_avatar: 'https://s120.zadn.vn/chau.jpg',
+    }
+    const unsafeAvatar = {
+      ...sampleCase,
+      id: 'iw-unsafe',
+      case_kind: 'internal_work' as const,
+      assignee_id: 'u-minh',
+      assignee_name: 'Trần Minh',
+      assignee_avatar: 'http://insecure.example/minh.jpg',
+    }
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/internal-work')) return { data: { data: [withAvatar, unsafeAvatar], total: 2, counts: { open: 2 }, channels: [] } }
+      return { data: [] }
+    })
+    const panel = shallowMount(CasesPanel, {
+      props: { tenantId: 't1', caseKind: 'internal_work', canManageAssignees: true },
+      global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true },
+    })
+    await flushPromises()
+    const avatarRow = panel.get('[data-testid="case-iw-avatar"]')
+    expect(avatarRow.get('[data-testid="internal-work-assignee-avatar"]').attributes('src')).toBe('https://s120.zadn.vn/chau.jpg')
+    const unsafeRow = panel.get('[data-testid="case-iw-unsafe"]')
+    expect(unsafeRow.find('[data-testid="internal-work-assignee-avatar"]').exists()).toBe(false)
+    expect(unsafeRow.get('[data-testid="internal-work-assignee-fallback"]').text()).toBe('M')
+  })
+
+  it('maps Zalo whitelist staff to system users inside InternalWorkAssigneesDialog and reloads on save', async () => {
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/zalo-whitelist')) {
+        return { data: [{ id: 'wl-1', name: 'Bbi - Châu', status: 'active', zalo_user_id: '20003', user_id: '' }] }
+      }
+      if (url.endsWith('/users')) {
+        return { data: [{ user_id: 'user-chau', name: 'Châu', email: 'chau@bbi.vn' }] }
+      }
+      return { data: { assignees: [], users: [] } }
+    })
+    mocks.put.mockResolvedValue({ data: { id: 'wl-1', user_id: 'user-chau', user_name: 'Châu', user_email: 'chau@bbi.vn' } })
+    const wrapper = shallowMount(InternalWorkAssigneesDialog, {
+      props: {
+        modelValue: true,
+        tenantId: 't1',
+        channels: [{ id: 'oa-1', name: 'OA BBI', channel_type: 'zalo_oa' }],
+      },
+      global: { mocks: { $t: (k: string) => k } },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.mapWhitelistUser(vm.whitelist[0], 'user-chau')
+    expect(mocks.put).toHaveBeenCalledWith('/tenants/t1/zalo-whitelist/wl-1/user', { user_id: 'user-chau' })
+    expect(vm.whitelist[0].user_id).toBe('user-chau')
+    expect(wrapper.emitted('saved')).toBeTruthy()
   })
 
   it('saves Zalo-to-staff assignment mappings per channel', async () => {

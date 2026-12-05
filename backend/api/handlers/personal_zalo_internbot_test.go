@@ -215,6 +215,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	}))
 	t.Cleanup(classifier.Close)
 	var changedDuringAI, changeOnNextCall atomic.Bool
+	var supervisorServesCustomer bool
 	if err := database.Callback().Query().After("gorm:query").Register("test:internbot", func(q *gorm.DB) {
 		switch row := q.Statement.Dest.(type) {
 		case *models.Channel:
@@ -271,6 +272,13 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				return
 			}
 			*row = models.ZaloWhitelist{ID: "staff", Status: "active"}
+		case *int64:
+			if supervisorServesCustomer && slices.Contains(q.Statement.Vars, any(mode.SupervisorGroupID)) {
+				*row = 1
+				q.RowsAffected = 1
+			}
+		case *models.OrderAction:
+			t.Error("Internbot must not look up a confirmable order action")
 		case *models.PersonalZaloThreadApproval:
 			t.Error("Internbot must not depend on Chatbot thread approval")
 		}
@@ -460,6 +468,11 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	group := direct
 	group.SchemaVersion, group.ThreadType, group.ThreadID, group.MessageID = "personal-zalo-chatbot-v2", "group", "789", "group-1"
 	group.Text, group.SourceName = "Nhờ gặp nhân viên", "Nhóm có OA"
+	for _, origin := range []personalZaloChatbotRequest{direct, group} {
+		origin.MessageID += "-old-order-confirmation"
+		origin.Text = "XÁC NHẬN CQA-12345678ABCD"
+		post("", origin, "", http.StatusNoContent)
+	}
 	groupDraft := decode(post("", group, "", http.StatusOK))
 	if !strings.Contains(groupDraft.Text, "Nhóm có OA") || !strings.Contains(groupDraft.Text, "Cần nhân viên xử lý") {
 		t.Fatalf("group handover simulation missing from supervisor: %q", groupDraft.Text)
@@ -583,6 +596,10 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	roster = `[]`
 	checkDelivery(direct, draft, "777", digest, http.StatusNoContent)
 	roster = `[{"id":"777","name":"Giám thị"}]`
+	supervisorServesCustomer = true
+	post("", group, "", http.StatusNoContent)
+	checkDelivery(direct, draft, "777", digest, http.StatusNoContent)
+	supervisorServesCustomer = false
 	legacy := direct
 	legacy.SupportsInternbot = false
 	post("", legacy, "", http.StatusNoContent)

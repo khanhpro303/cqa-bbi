@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -94,6 +95,22 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			return grant, err
 		}
 		grant.grantHash = personalZaloPermissionsHash(permissions)
+		if !draft && identity.CRMGroupID != "" {
+			// Live group replies use only the ERP resources requested for
+			// product availability and orders. Internbot's reviewed reads
+			// continue to use the full group grant.
+			for i := range permissions.Groups {
+				group := &permissions.Groups[i]
+				group.Resources = slices.DeleteFunc(group.Resources, func(resource engine.ResourcePermission) bool {
+					switch resource.Resource {
+					case "products", "inventory", "orders", resourceOrderCreate, resourceOrderUpdate:
+						return false
+					default:
+						return true
+					}
+				})
+			}
+		}
 		grant.missingDealerCode = identity.AgentType == agents.TierPublic && !hasLinkedPromotionDealerCode(&permissions)
 		erpAgentToken = agentToken
 	}
@@ -122,6 +139,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			}
 			grant.turnID = prefix + uuid.NewString()
 			permissions.TurnID = grant.turnID
+			permissions.PersonalZaloOrderScope = identity.OrderScope
 		}
 		var err error
 		grant.permission, err = engine.SignPermissionToken(permissions, cfg.EncryptionKey)

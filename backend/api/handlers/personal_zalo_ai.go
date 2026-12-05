@@ -134,6 +134,7 @@ type personalZaloAIResult struct {
 	settingsError bool
 	caseTurnID    string
 	caseText      string
+	orderSummary  string
 }
 
 func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.Channel, req personalZaloChatbotRequest,
@@ -153,7 +154,8 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	if !options.draft && options.canHandover {
 		handoverGuide = personalZaloHandoverPrompt(channel)
 	}
-	replyGuide := strings.TrimSpace(engine.ZaloReplyGuide(options.draft || req.ThreadType == personalZaloThreadGroup) + "\n\n" + options.conversation)
+	replyGuide := strings.TrimSpace(engine.ZaloReplyGuide(options.draft || req.ThreadType == personalZaloThreadGroup) + "\n\n" +
+		engine.TaskPromptText(req.TenantID, engine.PromptOrderRequest) + "\n\n" + options.conversation)
 	if req.Text == "" && personalZaloTurnHasPhoto(req) {
 		req.Text = "Khách gửi ảnh đính kèm."
 	}
@@ -264,6 +266,9 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		catalogGuide, cleanup := catalogimage.PrepareTurn(flowCtx, ai.cfg, grant.advicePermissions, conversationKey, catalogImageMessages(req))
 		defer cleanup()
 		grant.replyGuide = replyGuide + catalogGuide
+		if p := grant.erpPermissions; p != nil && p.PersonalZaloOrderScope != "" && plan.UsesRule(engine.PromptOrderCart) {
+			grant.replyGuide = workers.AppendOrderCartContext(flowCtx, req.TenantID, chatOrderWorkKey(p), p, grant.replyGuide)
+		}
 		if !options.draft {
 			grant.memory = options.memory
 			grant.handoverGuide = handoverGuide
@@ -276,6 +281,10 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		}
 		result.grant = grant
 		result.reply, result.images, err = grant.run(flowCtx, ai.scoped, channel, req)
+		result.orderSummary = personalZaloPreparedOrder(flowCtx, grant.erpPermissions)
+		if result.orderSummary != "" {
+			return result, nil
+		}
 		if staffComplaint {
 			turnID := personalZaloComplaintTurnID(req)
 			if result.caseTurnID != "" {

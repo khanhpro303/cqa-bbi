@@ -423,12 +423,13 @@ test('a group delivery receipt preserves the original identity and is independen
   const deliveryReceipt = '123e4567-e89b-42d3-a456-426614174000';
   const initial = buildChatbotRequest(account, groupMessage, deployment, now);
   const receipt = buildChatbotRequest(account, groupMessage, deployment, now + 1, {
-    kind: 'group_receipt', receipt: deliveryReceipt,
+    kind: 'delivery_receipt', receipt: deliveryReceipt, sentAt: now + 1,
   });
   assert.ok(initial);
   assert.ok(receipt);
   const initialBody = JSON.parse(initial.body);
-  const receiptBody = JSON.parse(receipt.body);
+  const { delivery_sent_at: sentAt, ...receiptBody } = JSON.parse(receipt.body);
+  assert.equal(sentAt, new Date(now + 1).toISOString());
   const {
     supports_internbot, supports_internbot_collection, supports_turn_collection, sender_name, source_name, mentions,
     internbot_text, ...originalTurn
@@ -450,13 +451,14 @@ test('a group delivery receipt preserves the original identity and is independen
   assert.notEqual(receipt.signature, initial.signature);
 
   const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }));
-  await acknowledgePersonalZaloChatbotDelivery(account, groupMessage, deliveryReceipt);
+  await acknowledgePersonalZaloChatbotDelivery(account, groupMessage, deliveryReceipt, now + 1);
   assert.equal(fetchMock.mock.callCount(), 1);
   const request = fetchMock.mock.calls[0]?.arguments[1] as RequestInit;
   const body = JSON.parse(String(request.body));
   assert.equal(body.text, groupMessage.content);
   assert.equal(body.sent_at, new Date(groupMessage.timestamp).toISOString());
   assert.equal(body.delivery_receipt, deliveryReceipt);
+  assert.equal(body.delivery_sent_at, new Date(now + 1).toISOString());
   const headers = request.headers as Record<string, string>;
   assert.equal(headers['X-CQA-Signature']?.length, 64);
   assert.equal(headers['X-CQA-Chatbot-Signature']?.length, 64);

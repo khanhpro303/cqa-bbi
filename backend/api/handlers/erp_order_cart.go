@@ -81,7 +81,7 @@ var erpMCPCartTools = []erpMCPTool{
 	},
 	{
 		Name:        "order_cart_checkout",
-		Description: "Gửi bản xác nhận cuối cùng của giỏ hàng (đủ danh sách và tạm tính) khi người dùng muốn chốt đơn. Chỉ gọi khi stage là ready. Hệ thống tự gửi tin xác nhận và chỉ ghi đơn lên ERP khi chính người dùng trả lời 1." + cartRichMessageNote,
+		Description: "Gửi bản xác nhận cuối cùng của giỏ hàng (đủ danh sách và tạm tính) khi người dùng muốn chốt đơn. Chỉ gọi khi stage là ready. Hệ thống tự gửi tin xác nhận và chỉ ghi đơn lên ERP khi chính người dùng nhắn XÁC NHẬN." + cartRichMessageNote,
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -848,8 +848,8 @@ func handleCartTool(ctx context.Context, tenantID, agentType, permissionToken st
 	if permissions.TenantID != tenantID || permissions.AgentType != agentType {
 		return result(gin.H{"error": "forbidden_token"}, true)
 	}
-	if permissions.PersonalZalo {
-		return result(gin.H{"error": "forbidden_scope", "message": "Kênh Zalo cá nhân hỗ trợ tra cứu ERP. Vui lòng dùng Zalo OA để thao tác giỏ hàng."}, true)
+	if permissions.PersonalZalo && !personalZaloMayDraftOrder(permissions, tool) {
+		return result(gin.H{"error": "forbidden_scope", "message": "Phiên chat này chưa có quyền thao tác giỏ hàng."}, true)
 	}
 	ctx = engine.WithAIUsageScope(ctx, erpUsageScope(permissions))
 	if !isERPActive(tenantID, agentType) {
@@ -896,7 +896,7 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 	if permissions.ChannelID == "" || permissions.ZaloUserID == "" {
 		return gin.H{"status": "error", "message": "Không xác định được cuộc trò chuyện để lên đơn."}, true
 	}
-	workKey := engine.BuildSessionKey(permissions.ChannelID, permissions.ZaloUserID, permissions.ZaloGroupID)
+	workKey := chatOrderWorkKey(permissions)
 	seed := models.OrderCart{
 		TenantID: permissions.TenantID, WorkKey: workKey, AgentType: permissions.AgentType,
 		ChannelID: permissions.ChannelID, ZaloUserID: permissions.ZaloUserID, ZaloGroupID: permissions.ZaloGroupID,
@@ -1023,19 +1023,30 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 			}
 			return fail(err)
 		}
+		if permissions.PersonalZalo {
+			if err := stagePersonalZaloOrder(ctx, permissions, action, ""); err != nil {
+				return fail(err)
+			}
+			if !personalZaloOrderPreview(permissions) {
+				orderactions.SetCartDraft(ctx, cart.ID, action.ID)
+			}
+			return personalZaloOrderDraftResult(permissions), false
+		}
 		if err := orderactions.Save(ctx, action); err != nil {
 			return fail(err)
 		}
 		orderactions.SetCartDraft(ctx, cart.ID, action.ID)
 		if err := deps.notify(ctx, permissions, action.Summary); err != nil {
 			log.Printf("[order_cart] confirmation push failed for %s (worker will resend): %v", permissions.ZaloUserID, err)
+		} else if err := orderactions.MarkConfirmationDelivered(ctx, action.ID, time.Now()); err != nil {
+			log.Printf("[order_cart] confirmation receipt unavailable: %v", err)
 		}
 		log.Printf("[order_cart] cart %s → draft %s for user=%s customer=%s lines=%d", cart.ID, action.ID, action.ZaloUserID, action.CustomerCode, len(state.Lines))
 		return gin.H{
 			"status":   "success",
 			"draft_id": action.ID,
 			"message":  "zalo_rich_message_sent_directly",
-			"note":     "Đã gửi bản xác nhận đơn cho người dùng. Chờ họ trả lời 1 để lên đơn, hoặc nhắn điều cần sửa.",
+			"note":     "Đã gửi bản xác nhận đơn cho người dùng. Chờ họ nhắn XÁC NHẬN để lên đơn, hoặc nhắn điều cần sửa.",
 		}, false
 	}
 	return gin.H{"error": "unknown_tool"}, true
@@ -1121,8 +1132,8 @@ func buildCartDraft(ctx context.Context, permissions *engine.GroupPermissionCont
 	if cart.Note != "" {
 		fmt.Fprintf(&b, "Ghi chú: %s\n", cart.Note)
 	}
-	b.WriteString("\n👉 Trả lời 1 (hoặc \"chốt\") để lên đơn.\n")
-	fmt.Fprintf(&b, "✏️ Cần sửa thì cứ nhắn, ví dụ \"%s lấy 2 cái\" hoặc \"bỏ %s\". Bản xác nhận giữ trong %d phút.", shortName(labels, lines, 0), shortName(labels, lines, len(lines)-1), int(orderactions.CartDraftTTL.Minutes()))
+	fmt.Fprintf(&b, "\n✏️ Cần sửa thì cứ nhắn, ví dụ \"%s lấy 2 cái\" hoặc \"bỏ %s\".", shortName(labels, lines, 0), shortName(labels, lines, len(lines)-1))
+	b.WriteString(orderactions.ConfirmationFooter(orderactions.CartDraftTTL))
 	action.Summary = b.String()
 
 	payload, err := json.Marshal(body)

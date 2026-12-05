@@ -1,7 +1,9 @@
 package workers
 
 import (
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -73,5 +75,32 @@ func TestDirectOrderApprovalRequiresClearAffirmative(t *testing.T) {
 		if isDirectOrderApproval(msg, "ĐH000016") {
 			t.Errorf("wrongly recognized %q", msg)
 		}
+	}
+}
+
+func TestOrderDraftReplyTimeRequiresSignedLiveBubble(t *testing.T) {
+	at := time.Now().Truncate(time.Millisecond)
+	p := ZaloWebhookPayload{EventName: "user_send_group_text", SignatureVerified: true, Timestamp: strconv.FormatInt(at.UnixMilli(), 10)}
+	p.Sender.ID, p.Recipient.ID, p.Message.MsgID, p.Message.Text = "customer", "group", "message", "XÁC NHẬN"
+	if got := orderDraftReplyTime(p, "group"); !got.Equal(at) {
+		t.Fatalf("got %v, want %v", got, at)
+	}
+	for name, change := range map[string]func(*ZaloWebhookPayload){
+		"unsigned":      func(p *ZaloWebhookPayload) { p.SignatureVerified = false },
+		"collected":     func(p *ZaloWebhookPayload) { p.CollectedTurn = true },
+		"wrong group":   func(p *ZaloWebhookPayload) { p.Recipient.ID = "other" },
+		"event type":    func(p *ZaloWebhookPayload) { p.EventName = "user_send_group_image" },
+		"no message ID": func(p *ZaloWebhookPayload) { p.Message.MsgID = "" },
+		"invalid time":  func(p *ZaloWebhookPayload) { p.Timestamp = "invalid" },
+	} {
+		copy := p
+		change(&copy)
+		if got := orderDraftReplyTime(copy, "group"); !got.IsZero() {
+			t.Errorf("%s was accepted at %v", name, got)
+		}
+	}
+	p.EventName, p.Recipient.ID = "user_send_text", "oa"
+	if got := orderDraftReplyTime(p, ""); !got.Equal(at) {
+		t.Fatalf("signed direct message got %v, want %v", got, at)
 	}
 }

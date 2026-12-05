@@ -10,6 +10,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -119,7 +120,7 @@ func TestCustomerCreateDraft(t *testing.T) {
 		!strings.HasPrefix(body.Note, "[CQA:") || !strings.HasSuffix(body.Note, "giao chiều") {
 		t.Errorf("unexpected body: %s", action.Payload)
 	}
-	for _, want := range []string{"TẠO ĐƠN", "KH125 - Shop A", "2 Cái × 4.490.000đ = 8.980.000đ", "Tạm tính: 8.980.000đ", "Trả lời 1"} {
+	for _, want := range []string{"TẠO ĐƠN", "KH125 - Shop A", "2 Cái × 4.490.000đ = 8.980.000đ", "Tạm tính: 8.980.000đ", orderactions.ConfirmationInstruction} {
 		if !strings.Contains(action.Summary, want) {
 			t.Errorf("summary misses %q:\n%s", want, action.Summary)
 		}

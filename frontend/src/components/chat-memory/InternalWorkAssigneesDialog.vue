@@ -1,5 +1,5 @@
 <template>
-  <v-dialog :model-value="modelValue" max-width="760" scrollable @update:model-value="value => emit('update:modelValue', value)">
+  <v-dialog :model-value="modelValue" max-width="820" scrollable @update:model-value="value => emit('update:modelValue', value)">
     <v-card>
       <v-card-title class="d-flex align-center">
         <v-icon start>mdi-account-cog-outline</v-icon>
@@ -8,59 +8,133 @@
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t('cm_close')" @click="emit('update:modelValue', false)" />
       </v-card-title>
       <v-card-text>
-        <v-select
-          v-model="channelId"
-          :items="channelOptions"
-          :label="$t('cc_channel')"
-          density="compact"
-          :loading="loading"
-          :disabled="saving"
-          data-testid="internal-work-channel"
-          @update:model-value="load"
-        />
+        <v-alert type="info" variant="tonal" density="compact" class="mb-3">
+          {{ $t('iw_whitelist_user_mapping_desc') }}
+        </v-alert>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" role="alert">{{ error }}</v-alert>
-        <div v-if="channelId && loadedChannel === channelId">
-          <v-row v-for="(mapping, index) in assignees" :key="index" dense align="center" class="mb-1">
+
+        <div class="text-subtitle-2 font-weight-bold mb-2">{{ $t('iw_whitelist_user_mapping_title') }}</div>
+        <div v-if="loadingWhitelist" class="py-4 text-center">
+          <v-progress-circular indeterminate size="24" />
+        </div>
+        <v-alert v-else-if="whitelist.length === 0" type="warning" variant="tonal" density="compact" class="mb-3">
+          {{ $t('iw_whitelist_user_mapping_empty') }}
+        </v-alert>
+        <div v-else class="mb-4">
+          <v-row v-for="item in whitelist" :key="item.id" dense align="center" class="mb-2 iw-whitelist-map-row">
             <v-col cols="12" sm="5">
-              <v-text-field
-                v-model="mapping.zalo_user_id"
-                :label="$t('iw_zalo_user_id')"
-                density="compact"
-                hide-details
-                autocomplete="off"
-              />
+              <div class="d-flex align-center ga-2 min-w-0">
+                <v-avatar size="30" :color="safeAvatar(item.avatar) ? undefined : 'teal-lighten-4'" class="flex-shrink-0">
+                  <v-img v-if="safeAvatar(item.avatar)" :src="safeAvatar(item.avatar)" :alt="item.name" cover referrerpolicy="no-referrer" />
+                  <span v-else-if="assigneeInitial(item.name)" class="text-caption font-weight-bold text-teal-darken-2">{{ assigneeInitial(item.name) }}</span>
+                  <v-icon v-else size="16" color="teal-darken-2">mdi-account</v-icon>
+                </v-avatar>
+                <div class="min-w-0 flex-grow-1">
+                  <div class="d-flex align-center ga-1">
+                    <span class="text-body-2 font-weight-medium text-truncate">{{ item.name }}</span>
+                    <v-chip size="x-small" :color="item.status === 'active' ? 'success' : 'warning'" variant="tonal" class="flex-shrink-0">
+                      {{ item.status === 'active' ? $t('users_whitelist_status_linked') : $t('users_whitelist_status_pending') }}
+                    </v-chip>
+                  </div>
+                  <div class="text-caption text-medium-emphasis text-truncate">
+                    <span v-if="item.channel?.name">OA: {{ item.channel.name }}</span>
+                    <span v-if="item.zalo_user_id">{{ item.channel?.name ? ' · ' : '' }}ID: {{ item.zalo_user_id }}</span>
+                  </div>
+                </div>
+              </div>
             </v-col>
-            <v-col cols="10" sm="6">
-              <v-select
-                v-model="mapping.user_id"
+            <v-col cols="12" sm="7">
+              <v-autocomplete
+                :model-value="item.user_id || null"
                 :items="userOptions"
-                :label="$t('cc_assignee')"
+                item-title="title"
+                item-value="value"
+                :label="$t('users_whitelist_col_system_user')"
+                :placeholder="$t('users_whitelist_select_system_user')"
+                clearable
                 density="compact"
+                variant="outlined"
                 hide-details
-              />
-            </v-col>
-            <v-col cols="2" sm="1" class="d-flex justify-end">
-              <v-btn
-                icon="mdi-delete-outline"
-                variant="text"
-                size="small"
-                :aria-label="$t('iw_remove_assignee_mapping')"
-                @click="assignees.splice(index, 1)"
+                :loading="Boolean(savingWhitelist[item.id])"
+                :disabled="Boolean(savingWhitelist[item.id])"
+                :data-testid="`iw-whitelist-user-${item.id}`"
+                @update:model-value="val => mapWhitelistUser(item, val)"
               />
             </v-col>
           </v-row>
-          <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="add">{{ $t('iw_add_assignee_mapping') }}</v-btn>
         </div>
+
+        <v-expansion-panels v-if="channels.length > 0" variant="accordion" class="mt-2">
+          <v-expansion-panel>
+            <v-expansion-panel-title class="text-body-2 font-weight-medium">
+              {{ $t('iw_channel_tag_mapping_advanced') }}
+            </v-expansion-panel-title>
+            <v-expansion-panel-text>
+              <v-select
+                v-model="channelId"
+                :items="channelOptions"
+                :label="$t('cc_channel')"
+                density="compact"
+                :loading="loading"
+                :disabled="saving"
+                data-testid="internal-work-channel"
+                @update:model-value="load"
+              />
+              <div v-if="channelId && loadedChannel === channelId">
+                <v-row v-for="(mapping, index) in assignees" :key="index" dense align="center" class="mb-1">
+                  <v-col cols="12" sm="5">
+                    <v-text-field
+                      v-model="mapping.zalo_user_id"
+                      :label="$t('iw_zalo_user_id')"
+                      density="compact"
+                      hide-details
+                      autocomplete="off"
+                    />
+                  </v-col>
+                  <v-col cols="10" sm="6">
+                    <v-select
+                      v-model="mapping.user_id"
+                      :items="userOptions"
+                      :label="$t('cc_assignee')"
+                      density="compact"
+                      hide-details
+                    />
+                  </v-col>
+                  <v-col cols="2" sm="1" class="d-flex justify-end">
+                    <v-btn
+                      icon="mdi-delete-outline"
+                      variant="text"
+                      size="small"
+                      :aria-label="$t('iw_remove_assignee_mapping')"
+                      @click="assignees.splice(index, 1)"
+                    />
+                  </v-col>
+                </v-row>
+                <div class="d-flex align-center justify-space-between mt-2">
+                  <v-btn variant="text" size="small" prepend-icon="mdi-plus" @click="add">{{ $t('iw_add_assignee_mapping') }}</v-btn>
+                  <v-btn
+                    color="primary"
+                    variant="tonal"
+                    size="small"
+                    :loading="saving"
+                    :disabled="!channelId || loadedChannel !== channelId || loading"
+                    data-testid="internal-work-assignees-save"
+                    @click="save"
+                  >
+                    {{ $t('cc_save') }}
+                  </v-btn>
+                </div>
+              </div>
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+        </v-expansion-panels>
       </v-card-text>
       <v-card-actions>
         <v-spacer />
         <v-btn variant="text" @click="emit('update:modelValue', false)">{{ $t('cm_close') }}</v-btn>
-        <v-btn color="primary" variant="flat" :loading="saving" :disabled="!channelId || loadedChannel !== channelId || loading" data-testid="internal-work-assignees-save" @click="save">
-          {{ $t('cc_save') }}
-        </v-btn>
       </v-card-actions>
     </v-card>
-    <v-snackbar v-model="saved" color="success" timeout="2500">{{ $t('cc_saved') }}</v-snackbar>
+    <v-snackbar v-model="saved" color="success" timeout="2500">{{ savedText || $t('cc_saved') }}</v-snackbar>
   </v-dialog>
 </template>
 
@@ -68,28 +142,45 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
-import type { CaseChannel } from './labels'
+import { assigneeInitial, safeZaloAvatarUrl, type CaseChannel } from './labels'
 
 type Mapping = { zalo_user_id: string; user_id: string }
 type User = { user_id: string; name: string; email: string }
+type WhitelistEntry = {
+  id: string
+  name: string
+  avatar?: string
+  zalo_user_id?: string
+  status: string
+  user_id?: string
+  channel?: { name?: string }
+}
 
 const props = defineProps<{
   modelValue: boolean
   tenantId: string
   channels: CaseChannel[]
 }>()
-const emit = defineEmits<{ (e: 'update:modelValue', value: boolean): void }>()
+const emit = defineEmits<{
+  (e: 'update:modelValue', value: boolean): void
+  (e: 'saved'): void
+}>()
 const { t } = useI18n()
 
 const channelId = ref('')
 const loadedChannel = ref('')
 const assignees = ref<Mapping[]>([])
 const users = ref<User[]>([])
+const whitelist = ref<WhitelistEntry[]>([])
+const loadingWhitelist = ref(false)
+const savingWhitelist = ref<Record<string, boolean>>({})
 const loading = ref(false)
 const saving = ref(false)
 const saved = ref(false)
+const savedText = ref('')
 const error = ref('')
 let request = 0
+let whitelistRequest = 0
 
 const channelOptions = computed(() => props.channels.map(channel => ({ title: channel.name, value: channel.id })))
 const userOptions = computed(() => users.value.map(user => ({
@@ -97,8 +188,55 @@ const userOptions = computed(() => users.value.map(user => ({
   value: user.user_id,
 })))
 
+function safeAvatar(raw?: string | null): string {
+  return safeZaloAvatarUrl(raw)
+}
+
 function add() {
   assignees.value.push({ zalo_user_id: '', user_id: '' })
+}
+
+async function loadWhitelistAndUsers() {
+  const seq = ++whitelistRequest
+  loadingWhitelist.value = true
+  try {
+    const [wlRes, userRes] = await Promise.allSettled([
+      api.get(`/tenants/${props.tenantId}/zalo-whitelist`),
+      api.get(`/tenants/${props.tenantId}/users`),
+    ])
+    if (seq !== whitelistRequest) return
+    whitelist.value = wlRes.status === 'fulfilled' && Array.isArray(wlRes.value?.data) ? wlRes.value.data : []
+    if (userRes.status === 'fulfilled' && Array.isArray(userRes.value?.data) && userRes.value.data.length > 0) {
+      users.value = userRes.value.data
+    }
+  } finally {
+    if (seq === whitelistRequest) loadingWhitelist.value = false
+  }
+}
+
+async function mapWhitelistUser(item: WhitelistEntry, nextUserId: string | null) {
+  const userId = (nextUserId || '').trim()
+  if (userId === (item.user_id || '')) return
+  savingWhitelist.value = { ...savingWhitelist.value, [item.id]: true }
+  error.value = ''
+  try {
+    const { data } = await api.put(`/tenants/${props.tenantId}/zalo-whitelist/${item.id}/user`, {
+      user_id: userId,
+    })
+    const idx = whitelist.value.findIndex(w => w.id === item.id)
+    if (idx !== -1) {
+      whitelist.value[idx] = { ...whitelist.value[idx], ...data, user_id: userId }
+    }
+    savedText.value = t(userId ? 'users_whitelist_map_saved' : 'users_whitelist_unmapped')
+    saved.value = true
+    emit('saved')
+  } catch {
+    error.value = t('users_whitelist_map_failed')
+  } finally {
+    const next = { ...savingWhitelist.value }
+    delete next[item.id]
+    savingWhitelist.value = next
+  }
 }
 
 async function load() {
@@ -107,7 +245,6 @@ async function load() {
   const seq = ++request
   loadedChannel.value = ''
   assignees.value = []
-  users.value = []
   loading.value = true
   error.value = ''
   try {
@@ -116,7 +253,9 @@ async function load() {
     assignees.value = Array.isArray(data?.assignees)
       ? data.assignees.map((mapping: Mapping) => ({ zalo_user_id: mapping.zalo_user_id || '', user_id: mapping.user_id || '' }))
       : []
-    users.value = Array.isArray(data?.users) ? data.users : []
+    if (Array.isArray(data?.users) && data.users.length > 0) {
+      users.value = data.users
+    }
     loadedChannel.value = selected
   } catch {
     if (seq === request) error.value = t('iw_assignee_load_failed')
@@ -143,7 +282,9 @@ async function save() {
       { assignees: mappings },
     )
     assignees.value = Array.isArray(data?.assignees) ? data.assignees : mappings
+    savedText.value = t('cc_saved')
     saved.value = true
+    emit('saved')
   } catch {
     error.value = t('iw_assignee_save_failed')
   } finally {
@@ -154,6 +295,7 @@ async function save() {
 watch(() => props.modelValue, open => {
   if (!open) return
   error.value = ''
+  void loadWhitelistAndUsers()
   if (!props.channels.some(channel => channel.id === channelId.value)) {
     channelId.value = props.channels[0]?.id || ''
   }
@@ -161,12 +303,24 @@ watch(() => props.modelValue, open => {
 }, { immediate: true })
 watch(() => props.tenantId, () => {
   request++
+  whitelistRequest++
   channelId.value = ''
   loadedChannel.value = ''
   loading.value = false
+  loadingWhitelist.value = false
   assignees.value = []
   users.value = []
+  whitelist.value = []
 })
 
-defineExpose({ channelId, assignees, users, load, save, add })
+defineExpose({ channelId, assignees, users, whitelist, load, loadWhitelistAndUsers, mapWhitelistUser, save, add })
 </script>
+
+<style scoped>
+.min-w-0 { min-width: 0; }
+.iw-whitelist-map-row {
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.08);
+}
+</style>

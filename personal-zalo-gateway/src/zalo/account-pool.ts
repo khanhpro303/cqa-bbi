@@ -848,7 +848,7 @@ export class ZaloAccountPool {
     }
 
     const isInternbot = 'groupId' in reply;
-    const outcome = await this.sendChatbotReply(
+    const { outcome, textSendStartedAt } = await this.sendChatbotReply(
       instance.chatbot!, active, instance, account!, message, messageId, reply,
     );
     if (active.cancelled) {
@@ -860,10 +860,10 @@ export class ZaloAccountPool {
       return;
     }
     if (outcome === 'unknown' || outcome === 'failed') return;
-    await this.store.completeChatbotTurn(accountId, messageId);
-    if (outcome === 'sent' && 'deliveryReceipt' in reply && reply.deliveryReceipt) {
-      await acknowledgePersonalZaloChatbotDelivery(account!, message, reply.deliveryReceipt);
+    if (outcome === 'sent' && textSendStartedAt !== undefined && 'deliveryReceipt' in reply && reply.deliveryReceipt) {
+      await acknowledgePersonalZaloChatbotDelivery(account!, message, reply.deliveryReceipt, textSendStartedAt);
     }
+    await this.store.completeChatbotTurn(accountId, messageId);
   }
 
   /**
@@ -1117,7 +1117,8 @@ export class ZaloAccountPool {
     message: IncomingGatewayMessage,
     messageId: string,
     reply: PersonalZaloChatbotReply | PersonalZaloInternbotReply,
-  ): Promise<ChatbotSendOutcome> {
+  ): Promise<{ outcome: ChatbotSendOutcome; textSendStartedAt?: number }> {
+    let textSendStartedAt: number | undefined;
     const accountId = expectedAccount.id;
     const { rateLimiter, echoShield, floodDetector } = chatbot.guards;
     const internbot = 'groupId' in reply ? reply : undefined;
@@ -1245,6 +1246,7 @@ export class ZaloAccountPool {
           if (typeof outbound === 'string') echoShield.recordSent(threadKey, outbound);
           recordAttempt();
           invoked = true;
+          if (typeof outbound === 'string') textSendStartedAt = Date.now();
           if (targetType === 'group') {
             await instance.api.sendMessage(outbound, targetID, 1);
           } else {
@@ -1266,10 +1268,10 @@ export class ZaloAccountPool {
 
     try {
       const textOutcome = await send('groupId' in reply ? reply.text : reply.reply, readyStatus);
-      if (textOutcome !== 'sent') return textOutcome;
+      if (textOutcome !== 'sent') return { outcome: textOutcome };
       const images = internbot || message.threadType === 'user' ? reply.images ?? [] : [];
       for (const image of images) {
-        if (active.cancelled) return 'cancelled';
+        if (active.cancelled) return { outcome: 'cancelled' };
         const imageOutcome = await send({
           msg: '',
           attachments: [{
@@ -1278,23 +1280,23 @@ export class ZaloAccountPool {
             metadata: { totalSize: image.data.length, width: image.width, height: image.height },
           }],
         }, 'sending', image.deliveryToken ?? textToken);
-        if (imageOutcome === 'unknown') return 'unknown';
+        if (imageOutcome === 'unknown') return { outcome: 'unknown' };
         if (imageOutcome === 'deferred') {
           await this.store.updateChatbotTurn(accountId, messageId, 'failed', {
             lastError: 'text_sent_image_not_sent',
             ...retainReply(),
           });
-          return 'failed';
+          return { outcome: 'failed' };
         }
-        if (imageOutcome === 'failed') return 'failed';
+        if (imageOutcome === 'failed') return { outcome: 'failed' };
       }
-      return 'sent';
+      return { outcome: 'sent', textSendStartedAt };
     } catch (error) {
       logger.warn(`[zalo:${accountId}] chatbot send failed`, error);
       await this.store.updateChatbotTurn(accountId, messageId, 'failed', {
         lastError: String(error), ...retainReply(),
       });
-      return 'failed';
+      return { outcome: 'failed' };
     }
   }
 

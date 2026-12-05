@@ -421,30 +421,23 @@
 
       <!-- TAB 2: ACTIVE ZALO CUSTOMERS -->
       <v-window-item v-if="canViewCRM" value="customers" class="pt-2">
-        <v-card tag="section" :loading="loadingManagedUnverified" class="mb-4" aria-labelledby="crm-managed-unverified-title">
-          <div class="d-flex align-start ga-3 px-4 py-3">
-            <v-avatar size="34" rounded="lg" color="primary" variant="tonal" class="flex-shrink-0" aria-hidden="true">
-              <v-icon size="18">mdi-account-question-outline</v-icon>
-            </v-avatar>
-            <div>
-              <div class="d-flex align-center flex-wrap ga-2">
-                <h2 id="crm-managed-unverified-title" class="text-subtitle-1 font-weight-bold">
-                  {{ t('crm_managed_unverified_title') }}
-                </h2>
-                <v-chip
-                  v-if="!loadingManagedUnverified && !managedUnverifiedError"
-                  size="small"
-                  :color="managedUnverifiedCustomers.length ? 'primary' : undefined"
-                  variant="tonal"
-                  class="font-weight-bold"
-                >
-                  {{ managedUnverifiedCustomers.length }}
-                </v-chip>
-              </div>
-              <p class="text-body-2 text-medium-emphasis mt-1">{{ t('crm_managed_unverified_desc') }}</p>
-            </div>
+        <v-card tag="section" :loading="loadingManagedUnverified" class="mb-3" aria-labelledby="crm-managed-unverified-title">
+          <div class="d-flex align-center ga-2 px-3 py-2">
+            <v-icon size="18" color="primary" class="flex-shrink-0" aria-hidden="true">mdi-account-question-outline</v-icon>
+            <h2 id="crm-managed-unverified-title" class="managed-unverified-title">
+              {{ t('crm_managed_unverified_title') }}
+            </h2>
+            <v-chip
+              v-if="!loadingManagedUnverified && !managedUnverifiedError"
+              size="x-small"
+              :color="managedUnverifiedCustomers.length ? 'primary' : undefined"
+              variant="tonal"
+              class="font-weight-bold flex-shrink-0"
+            >
+              {{ managedUnverifiedCustomers.length }}
+            </v-chip>
           </div>
-          <v-divider />
+          <v-divider v-if="managedUnverifiedCustomers.length" />
           <v-list v-if="managedUnverifiedCustomers.length" lines="two" class="py-0">
             <v-list-item v-for="profile in managedUnverifiedCustomers" :key="profile.id" class="py-2">
               <template #prepend>
@@ -473,13 +466,9 @@
               </template>
             </v-list-item>
           </v-list>
-          <v-alert v-else-if="managedUnverifiedError && !loadingManagedUnverified" type="error" variant="tonal" density="compact" class="ma-4">
+          <v-alert v-else-if="managedUnverifiedError && !loadingManagedUnverified" type="error" variant="tonal" density="compact" class="mx-3 mb-3">
             {{ t('crm_managed_unverified_error') }}
           </v-alert>
-          <div v-else-if="!loadingManagedUnverified" class="text-center py-8 text-medium-emphasis text-body-2">
-            <v-icon size="40" color="grey-lighten-1" class="mb-2" aria-hidden="true">mdi-account-off-outline</v-icon>
-            <div>{{ t('crm_managed_unverified_empty') }}</div>
-          </div>
         </v-card>
         <v-card :loading="loadingCustomers">
           <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
@@ -3391,6 +3380,13 @@ function getGroupBrands(resource: string): string {
 </script>
 
 <style scoped>
+.managed-unverified-title {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
 .personal-roster-card {
   overflow: hidden;
 }
