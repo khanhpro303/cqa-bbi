@@ -389,14 +389,14 @@
                       <v-btn v-if="!isPersonalZaloGroup(g) && g.zalo_group_link" icon="mdi-qrcode" size="small" density="comfortable" variant="text" color="success" @click="showGroupQR(g)" title="QR / Link nhóm Zalo" />
                       <v-btn v-if="!isPersonalZaloGroup(g)" icon="mdi-account-cog" size="small" density="comfortable" variant="text" color="teal" @click="openManageMembersDialog(g)" title="Quản lý thành viên" />
                       <v-btn
-                        v-if="canEditCRM && isOwnerOrAdmin && g.zalo_group_id && !g.needs_management_explicit"
-                        icon="mdi-briefcase-plus-outline"
+                        v-if="canEditCRM && isOwnerOrAdmin && (g.zalo_group_id || g.needs_management_explicit)"
+                        :icon="g.needs_management_explicit ? 'mdi-briefcase-minus-outline' : 'mdi-briefcase-plus-outline'"
                         size="small"
                         density="comfortable"
                         variant="text"
-                        color="primary"
-                        :title="t('crm_managed_group_quick_action', { group: g.name })"
-                        :aria-label="t('crm_managed_group_quick_action', { group: g.name })"
+                        :color="g.needs_management_explicit ? 'warning' : 'primary'"
+                        :title="t(g.needs_management_explicit ? 'crm_managed_group_quick_remove_action' : 'crm_managed_group_quick_action', { group: g.name })"
+                        :aria-label="t(g.needs_management_explicit ? 'crm_managed_group_quick_remove_action' : 'crm_managed_group_quick_action', { group: g.name })"
                         aria-haspopup="dialog"
                         @click="openManagedGroupsDialog($event, g.id)"
                       />
@@ -2218,7 +2218,6 @@ async function onCustomerKiotVietSaved(updated: any) {
 }
 
 async function onManagedGroupsSaved(result: { updated: number; pending_roster: number }) {
-  if (managedGroupId.value) managedGroupsTrigger = null
   const pending = result.pending_roster > 0
   showSnack(t(pending ? 'crm_managed_groups_saved_pending' : 'crm_managed_groups_saved', {
     updated: result.updated,

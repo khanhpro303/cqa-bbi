@@ -80,6 +80,7 @@ func TestCRMManagedGroupsFromPersonalRosterMySQL(t *testing.T) {
 		c.Set("tenant_role", c.GetHeader("Test-Role"))
 	})
 	r.POST("/management", middleware.RequireRole("admin", "owner"), SetCRMGroupManagement(cfg))
+	r.GET("/groups", ListCRMGroups)
 	r.GET("/customers", ListCRMManagedUnverifiedCustomers)
 	r.GET("/counts", ListPersonalZaloCRMMemberCounts(cfg))
 	request := func(method, path, role, body string, status int) string {
@@ -110,6 +111,29 @@ func TestCRMManagedGroupsFromPersonalRosterMySQL(t *testing.T) {
 	if err != nil || !pendingGroups[otherGroupID] {
 		t.Fatalf("same pending identity did not mark its other group: %v %v", pendingGroups, err)
 	}
+
+	// Unassigning before identity verification clears both the direct group label
+	// and pending unverified propagation, then re-assigning restores them.
+	unmark := strings.Replace(mark, "true", "false", 1)
+	if got := request(http.MethodPost, "/management", "admin", unmark, http.StatusOK); !strings.Contains(got, `"updated":1`) || !strings.Contains(got, `"pending_roster":0`) {
+		t.Fatalf("unassign failed: %s", got)
+	}
+	if got := request(http.MethodGet, "/customers", "admin", "", http.StatusOK); strings.Contains(got, "Pending member") {
+		t.Fatalf("unassigned group left pending unverified members: %s", got)
+	}
+	var listedGroups []models.CRMGroup
+	if err := json.Unmarshal([]byte(request(http.MethodGet, "/groups", "admin", "", http.StatusOK)), &listedGroups); err != nil {
+		t.Fatal(err)
+	}
+	for _, grp := range listedGroups {
+		if grp.NeedsManagementExplicit || grp.NeedsManagement {
+			t.Fatalf("unassigned group still managed: %+v", grp)
+		}
+	}
+	if got := request(http.MethodPost, "/management", "admin", mark, http.StatusOK); !strings.Contains(got, `"pending_roster":0`) {
+		t.Fatalf("re-assign failed: %s", got)
+	}
+
 	link := models.PersonalZaloIdentityLink{ID: "customer-link", TenantID: tenant, ChannelID: "pz",
 		AccountExternalID: "200", Kind: "customer", TargetID: "customer", SenderID: stringPointerForCRMMembers("201"), VerifiedAt: &now, ExpiresAt: now}
 	if err := database.Create(&link).Error; err != nil {
@@ -129,6 +153,19 @@ func TestCRMManagedGroupsFromPersonalRosterMySQL(t *testing.T) {
 	if got := request(http.MethodGet, "/customers", "admin", "", http.StatusOK); strings.Contains(got, "Other peer") {
 		t.Fatalf("derived group cascaded to another peer: %s", got)
 	}
+	// Unassigning clears customer-inherited management across groups when the
+	// customer has no direct label of their own.
+	request(http.MethodPost, "/management", "admin", unmark, http.StatusOK)
+	if err := json.Unmarshal([]byte(request(http.MethodGet, "/groups", "admin", "", http.StatusOK)), &listedGroups); err != nil {
+		t.Fatal(err)
+	}
+	for _, grp := range listedGroups {
+		if grp.NeedsManagementExplicit || grp.NeedsManagement {
+			t.Fatalf("unassigned group kept inherited status without direct customer label: %+v", grp)
+		}
+	}
+
+	request(http.MethodPost, "/management", "admin", mark, http.StatusOK)
 	if err := database.Model(&models.ZaloCustomer{}).Where("id = ?", "customer").Update("needs_management", true).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -136,9 +173,17 @@ func TestCRMManagedGroupsFromPersonalRosterMySQL(t *testing.T) {
 	if err != nil || !managedGroups[groupID] || !managedGroups[otherGroupID] {
 		t.Fatalf("customer label did not reach both groups: %v %v", managedGroups, err)
 	}
-	request(http.MethodPost, "/management", "admin", strings.Replace(mark, "true", "false", 1), http.StatusOK)
+	request(http.MethodPost, "/management", "admin", unmark, http.StatusOK)
 	inherited, err := db.ManagedViaGroupCustomerIDs(database, tenant, []string{"customer"})
 	if err != nil || inherited["customer"] {
 		t.Fatalf("derived group badge must not leave a group grant: %v %v", inherited, err)
+	}
+	if err := json.Unmarshal([]byte(request(http.MethodGet, "/groups", "admin", "", http.StatusOK)), &listedGroups); err != nil {
+		t.Fatal(err)
+	}
+	for _, grp := range listedGroups {
+		if grp.ID == groupID && (grp.NeedsManagementExplicit || !grp.NeedsManagement) {
+			t.Fatalf("expected explicit=false and inherited=true for %s, got %+v", grp.ID, grp)
+		}
 	}
 }
