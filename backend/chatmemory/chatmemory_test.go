@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -384,5 +385,26 @@ func TestChannelSettingsFrom(t *testing.T) {
 	s := ChannelSettingsFrom(`{"chat_memory_profile_in_prompt":true,"chat_memory_issue_alerts":false}`)
 	if !s.ProfileInPrompt || s.IssueAlerts {
 		t.Fatalf("parsed = %+v", s)
+	}
+}
+
+// A group chat's memory scope comes from its CRM group's codes: one code can
+// inherit by code, a shared set stays exact, none stays unscoped.
+func TestGroupMemoryScope(t *testing.T) {
+	for _, tc := range []struct {
+		codes      []string
+		wantCode   string
+		wantShared []string
+	}{
+		{nil, "", nil},
+		{[]string{" ", ""}, "", nil},
+		{[]string{" KH01 "}, "KH01", nil},
+		{[]string{"KH01", "KH01"}, "KH01", nil},
+		{[]string{"KH09", " KH01", "KH09"}, "", []string{"KH01", "KH09"}},
+	} {
+		code, shared := GroupMemoryScope(tc.codes)
+		if code != tc.wantCode || !slices.Equal(shared, tc.wantShared) {
+			t.Fatalf("GroupMemoryScope(%q) = %q, %q; want %q, %q", tc.codes, code, shared, tc.wantCode, tc.wantShared)
+		}
 	}
 }

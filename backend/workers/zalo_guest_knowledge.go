@@ -73,7 +73,18 @@ func handleZaloOAGuestKnowledge(
 		runner = agents.NativeTurn{Runtime: rt, Agent: plan.Selection.Agent, Tier: agents.TierPublic, UserText: text, MessageID: payload.Message.MsgID}
 		provider, model = plan.Selection.Agent.Provider, plan.Selection.Agent.Model
 	}
-	result, err := engine.RunGuestKnowledgeWithScope(ctx, runner, flow, cfg.EncryptionKey, channel.TenantID, sessionScope, text, permission, prompt, plan.GuestKnowledgeRules())
+	// The guest's own chat has memory across days, as a personal Zalo guest
+	// does: this message and the reply are kept in the chat's session, and
+	// with "Bot dùng hồ sơ khách" on the bot reads what earlier sessions of
+	// this same chat taught. Nothing is read by mã KH.
+	var memory string
+	if memCtx, memTurn, ok := startZaloOAGuestMemory(ctx, cfg, channel, payload, text); ok {
+		ctx = memCtx
+		if canAnswer {
+			memory = zaloOAGuestMemoryContext(ctx, channel.Metadata, memTurn)
+		}
+	}
+	result, err := engine.RunGuestKnowledgeWithMemory(ctx, runner, flow, cfg.EncryptionKey, channel.TenantID, sessionScope, text, permission, prompt, memory, plan.GuestKnowledgeRules())
 	if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
 		return adapter.SendTextMessage(ctx, payload.Sender.ID, engine.GuestKnowledgeUnavailableReply)
 	}

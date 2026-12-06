@@ -17,22 +17,16 @@ import (
 // That switch is off unless turned on, as on the OA. Internbot always reads
 // the memory: only supervisors see its drafts, and an Internbot channel has
 // no chatbot replying for the switch to govern.
+//
+// Both bots keep and read a chat under the same scope (personalZaloChatScope),
+// so a chat's sessions and profile are shared when a channel switches between
+// them, and the chatbot reads in every chat Internbot reads in.
 func personalZaloChatMemory(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest,
 	identity personalZaloERPIdentity, source string) string {
 	if cfg == nil || !cfg.ChatMemory.Enabled {
 		return ""
 	}
-	var code string
-	var sharedCodes []string
-	var err error
-	if source == models.ChatSessionSourceInternbot && req.ThreadType == personalZaloThreadGroup {
-		sharedCodes, err = chatmemory.PersonalGroupCustomerCodes(ctx, channel.TenantID, channel.ID, req.ThreadID)
-		if len(sharedCodes) == 1 {
-			code, sharedCodes = sharedCodes[0], nil
-		}
-	} else {
-		code, err = personalZaloChatCustomerCode(ctx, channel, req, identity)
-	}
+	code, sharedCodes, err := personalZaloChatScope(ctx, channel, req, identity)
 	if err != nil {
 		return ""
 	}
@@ -61,15 +55,24 @@ func personalZaloChatMemory(ctx context.Context, cfg *config.Config, channel mod
 	return chatmemory.PersonalPromptContext(ctx, req.TenantID, req.ChannelID, subjectType, req.ThreadID, code, sharedCodes...)
 }
 
-// personalZaloChatCustomerCode is the chat's mã KH: the verified customer's
-// in a 1:1 chat, the linked CRM group's in a group chat. A group with no
-// memory of its own then starts from earlier groups of the same mã KH.
-func personalZaloChatCustomerCode(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, identity personalZaloERPIdentity) (string, error) {
+// personalZaloChatScope is the chat's mã KH scope: the verified customer's
+// code in a 1:1 chat (none for a guest), and in a group chat the codes of the
+// CRM group linked to it, whoever writes (chatmemory.GroupMemoryScope). Any
+// sender in a linked group already gets that group's data from the bot
+// (personalZaloGroupIdentity), so the group's memory follows the same rule:
+// with one mã KH a group with no memory of its own starts from earlier
+// groups of that code; a group serving several codes reads only its own.
+func personalZaloChatScope(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, identity personalZaloERPIdentity) (string, []string, error) {
 	if req.ThreadType != personalZaloThreadGroup {
 		if identity.AgentType == "public" {
-			return strings.TrimSpace(identity.Customer.CustomerCode), nil
+			return strings.TrimSpace(identity.Customer.CustomerCode), nil, nil
 		}
-		return "", nil
+		return "", nil, nil
 	}
-	return chatmemory.PersonalGroupCustomerCode(ctx, channel.TenantID, channel.ID, req.ThreadID)
+	codes, err := chatmemory.PersonalGroupCustomerCodes(ctx, channel.TenantID, channel.ID, req.ThreadID)
+	if err != nil {
+		return "", nil, err
+	}
+	code, shared := chatmemory.GroupMemoryScope(codes)
+	return code, shared, nil
 }
