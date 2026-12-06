@@ -22,7 +22,7 @@ vi.mock('../api', () => ({ default: { get: async (url: string, options: any) => 
   } }
 } } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant' } }) }))
-vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => false }) }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => false, canView: () => false }) }))
 const Container = defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) })
 const Table = defineComponent({
   props: ['items', 'headers'],
@@ -56,6 +56,7 @@ describe('Pancake label source', () => {
     expect(wrapper.text()).toContain('2 khách có tag trên Pancake')
     expect(wrapper.findAll('th').map(th => th.text())).toContain('Tag trên Pancake')
     expect(wrapper.get('[data-column="labels"]').text()).toContain('Hỏi giá')
+    expect(wrapper.find('[data-column="actions"]').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('Meta Inbox')
   })
 })

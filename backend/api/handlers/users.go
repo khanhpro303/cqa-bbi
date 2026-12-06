@@ -84,7 +84,7 @@ func protectPrimaryOwner(c *gin.Context, tenantID, targetUserID string) bool {
 
 // normalizeMemberPermissions validates the permission JSON and fills groups
 // an older client did not send (see models.ExpandLegacyMemberPermissions).
-func normalizeMemberPermissions(raw string) (string, bool) {
+func normalizeMemberPermissions(raw, current string) (string, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return "", true
@@ -102,7 +102,20 @@ func normalizeMemberPermissions(raw string) (string, bool) {
 			return "", false
 		}
 	}
+	// Older clients omit the new group when editing other permissions.
+	// Keep a Service Quality value that's already been set for this member.
+	if _, supplied := perms[models.PermServiceQuality]; !supplied && current != "" {
+		var stored map[string]string
+		if err := json.Unmarshal([]byte(current), &stored); err == nil {
+			if grant, exists := stored[models.PermServiceQuality]; exists {
+				perms[models.PermServiceQuality] = grant
+				encoded, _ := json.Marshal(perms)
+				raw = string(encoded)
+			}
+		}
+	}
 	expanded, _ := models.ExpandLegacyMemberPermissions(raw)
+	expanded, _ = models.ExpandServiceQualityPermission(expanded)
 	return expanded, true
 }
 
@@ -131,7 +144,7 @@ func InviteUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "weak_password", "message": err.Error()})
 		return
 	}
-	permissions, ok := normalizeMemberPermissions(req.Permissions)
+	permissions, ok := normalizeMemberPermissions(req.Permissions, "")
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_permissions"})
 		return
@@ -227,7 +240,7 @@ func UpdateUserRole(c *gin.Context) {
 	if req.Role != "owner" && !protectPrimaryOwner(c, tenantID, userID) {
 		return
 	}
-	permissions, ok := normalizeMemberPermissions(req.Permissions)
+	permissions, ok := normalizeMemberPermissions(req.Permissions, targetUT.Permissions)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_permissions"})
 		return

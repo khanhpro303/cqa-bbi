@@ -612,7 +612,7 @@ const navItems = computed(() => {
     { icon: 'mdi-view-dashboard', label: 'nav_home', route: base, exact: true, perm: null },
     { icon: 'mdi-connection', label: 'nav_channels', route: `${base}/channels`, exact: false, perm: 'channels' },
     { icon: 'mdi-forum', label: 'nav_messages', route: `${base}/messages`, exact: false, perm: 'messages' },
-    { icon: 'mdi-headset', label: 'nav_service_quality', route: `${base}/service-quality`, exact: false, perm: 'messages' },
+    { icon: 'mdi-headset', label: 'nav_service_quality', route: `${base}/service-quality`, exact: false, perm: 'service_quality' },
     { icon: 'mdi-account-heart-outline', label: 'nav_chat_memory', route: `${base}/chat-memory`, exact: false, perm: null },
     { icon: 'mdi-file-chart-outline', label: 'nav_ops_reports', route: `${base}/ops-reports`, exact: false, perm: 'reports' },
     { icon: 'mdi-robot', label: 'nav_jobs', route: `${base}/jobs`, exact: false, perm: 'jobs' },

@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,6 +36,24 @@ func TestPermissionsIf(t *testing.T) {
 	}
 	if permissionsIf(true, `{"jobs":"r"}`) != `{"jobs":"r"}` {
 		t.Fatal("permissions must be shown")
+	}
+}
+
+func TestNormalizeMemberPermissionsKeepsServiceQualitySeparate(t *testing.T) {
+	for _, tc := range []struct{ input, previous, wantQuality string }{
+		{`{"messages":"rw"}`, "", "rw"},
+		{`{"messages":"rw"}`, `{"messages":"r","service_quality":""}`, ""},
+		{`{"messages":""}`, `{"messages":"r","service_quality":"r"}`, "r"},
+		{`{"messages":"rw","service_quality":"r"}`, `{"messages":"rw","service_quality":""}`, "r"},
+	} {
+		normalized, ok := normalizeMemberPermissions(tc.input, tc.previous)
+		var permissions map[string]string
+		if !ok || json.Unmarshal([]byte(normalized), &permissions) != nil {
+			t.Fatalf("invalid normalized permissions: %q", normalized)
+		}
+		if grant, present := permissions[models.PermServiceQuality]; !present || grant != tc.wantQuality {
+			t.Errorf("input %s, previous %s: service_quality = %q, want %q", tc.input, tc.previous, grant, tc.wantQuality)
+		}
 	}
 }
 

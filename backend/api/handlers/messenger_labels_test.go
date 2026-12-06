@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
 func TestMessengerLabelPolicyRejectsInvalidShapeBeforeDatabase(t *testing.T) {
@@ -30,9 +31,12 @@ func TestMessengerLabelEndpointsEnforcePermissions(t *testing.T) {
 	for _, tc := range []struct {
 		resource, action string
 		handler          gin.HandlerFunc
-	}{{"messages", "r", GetMessengerLabels}, {"settings", "w", RefreshMessengerLabelCatalog}, {"settings", "w", SaveMessengerLabelPolicy}, {"messages", "w", SyncMessengerLabels}} {
+	}{{models.PermServiceQuality, "r", GetMessengerLabels}, {"settings", "w", RefreshMessengerLabelCatalog}, {"settings", "w", SaveMessengerLabelPolicy}, {models.PermServiceQuality, "w", SyncMessengerLabels}} {
 		r := gin.New()
-		r.Use(func(c *gin.Context) { c.Set("tenant_role", "member"); c.Set("tenant_permissions", `{"jobs":"rw"}`) })
+		r.Use(func(c *gin.Context) {
+			c.Set("tenant_role", "member")
+			c.Set("tenant_permissions", `{"jobs":"rw","messages":"rw"}`)
+		})
 		r.POST("/test", middleware.RequirePermission(tc.resource, tc.action), tc.handler)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/test", nil))

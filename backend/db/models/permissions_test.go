@@ -48,3 +48,21 @@ func TestExpandLegacyIgnoresEmptyAndInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestExpandServiceQualityPermission(t *testing.T) {
+	for _, tc := range []struct {
+		legacy, want string
+		changed      bool
+	}{
+		{`{"messages":"r"}`, `{"messages":"r","service_quality":"r"}`, true},
+		{`{"messages":"rwd","cases":""}`, `{"cases":"","messages":"rwd","service_quality":"rw"}`, true},
+		{`{"messages":"rw","service_quality":""}`, `{"messages":"rw","service_quality":""}`, false},
+		{`{"messages":"","service_quality":"rw"}`, `{"messages":"","service_quality":"rw"}`, false},
+		{`{"settings":"rw"}`, `{"service_quality":"","settings":"rw"}`, true},
+		{`null`, `null`, false},
+	} {
+		if got, changed := ExpandServiceQualityPermission(tc.legacy); got != tc.want || changed != tc.changed {
+			t.Errorf("ExpandServiceQualityPermission(%s) = %s, %t; want %s, %t", tc.legacy, got, changed, tc.want, tc.changed)
+		}
+	}
+}

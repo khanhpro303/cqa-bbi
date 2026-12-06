@@ -168,12 +168,12 @@ describe('product aggregation monitoring and provenance', () => {
     expect(wrapper.text()).toContain('Không thể tải kết quả tổng hợp sản phẩm')
     expect(wrapper.text()).not.toContain('Chưa có dữ liệu sản phẩm trong kỳ')
   })
-  it('does not request conversation results without messages read permission', async () => {
-    mocks.auth.canView.mockImplementation(resource => resource !== 'messages')
+  it('does not request grouping results without Service Quality view permission', async () => {
+    mocks.auth.canView.mockImplementation(resource => resource !== 'service_quality')
     const wrapper = render(ProductGroupingJob, { job, tenantId: 'tenant-a' })
     await flushPromises()
     expect(mocks.get.mock.calls.some(([url]) => url.endsWith('product-grouping-results'))).toBe(false)
-    expect(wrapper.text()).toContain('Bạn cần quyền đọc tin nhắn')
+    expect(wrapper.text()).toContain('Bạn cần quyền xem Chất lượng CSKH')
     expect(button(wrapper, 'Chạy ngay')).toBeUndefined()
     await button(wrapper, 'Lịch sử chạy').trigger('click')
     expect(wrapper.get('.history-table').text()).toContain('run-error')

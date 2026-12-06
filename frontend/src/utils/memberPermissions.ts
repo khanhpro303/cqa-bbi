@@ -9,7 +9,8 @@ export interface PermissionGroup {
 
 export const PERMISSION_GROUPS: PermissionGroup[] = [
   { key: 'channels', label: 'Kênh chat', hint: 'Danh sách kênh, kết nối, đồng bộ' },
-  { key: 'messages', label: 'Hội thoại', hint: 'Tin nhắn, Chất lượng dịch vụ, hồ sơ và phiên chat' },
+  { key: 'messages', label: 'Hội thoại', hint: 'Tin nhắn, hồ sơ và phiên chat' },
+  { key: 'service_quality', label: 'Chất lượng CSKH', hint: 'Báo cáo, đánh giá và hàng chờ Messenger. Sửa để đánh dấu đã xử lý và đồng bộ nhãn.' },
   { key: 'cases', label: 'Khiếu nại', hint: 'Ca khiếu nại trong Insights khách' },
   { key: 'reports', label: 'Báo cáo vận hành', hint: 'Xem báo cáo vận hành hằng ngày' },
   { key: 'jobs', label: 'Công việc', hint: 'Jobs phân tích, kết quả, xuất file' },
@@ -33,17 +34,17 @@ export const PERMISSION_PRESETS: PermissionPreset[] = [
   {
     key: 'sales_cs_head',
     label: 'Trưởng phòng Sales/CS',
-    permissions: { channels: 'r', messages: 'rw', cases: 'rw', reports: 'r', jobs: 'r', crm: 'rw', orders: 'rw', knowledge: 'rw', ai_agents: 'r', logs: 'r' },
+    permissions: { channels: 'r', messages: 'rw', service_quality: 'rw', cases: 'rw', reports: 'r', jobs: 'r', crm: 'rw', orders: 'rw', knowledge: 'rw', ai_agents: 'r', logs: 'r' },
   },
   {
     key: 'cs_staff',
     label: 'Nhân viên CS',
-    permissions: { messages: 'rw', cases: 'rw', crm: 'r', orders: 'r', knowledge: 'r' },
+    permissions: { messages: 'rw', service_quality: 'rw', cases: 'rw', crm: 'r', orders: 'r', knowledge: 'r' },
   },
   {
     key: 'sales_staff',
     label: 'Nhân viên Sales',
-    permissions: { messages: 'r', cases: 'r', crm: 'r', orders: 'r' },
+    permissions: { messages: 'r', service_quality: 'r', cases: 'r', crm: 'r', orders: 'r' },
   },
 ]
 

@@ -71,7 +71,7 @@ async function render(items: AggregateItem[], conversations = [conversation('a')
   await router.isReady()
   const i18n = createI18n({ legacy: false, locale: 'vi', messages: { vi: { qualityInsight: qualityInsightVi }, en: { qualityInsight: qualityInsightEn } } })
   const wrapper = mount(InsightWordcloudPanel, {
-    props: { groups: [group(items)], conversations, tenantId: 'tenant-one' },
+    props: { groups: [group(items)], conversations, tenantId: 'tenant-one', canViewMessages: true },
     global: { plugins: [router, i18n], stubs: { ...stubs, ShapeWordcloud, VDialog: Dialog, VBtn: Button, VTextField: TextField } },
   })
   wrappers.push(wrapper)
@@ -80,6 +80,17 @@ async function render(items: AggregateItem[], conversations = [conversation('a')
 const sourceIds = (wrapper: VueWrapper) => wrapper.findAll('.conversation-heading strong').map(name => name.text())
 
 describe('InsightWordcloudPanel', () => {
+  it('shows analysis details without requesting transcripts when Hội thoại is off', async () => {
+    const { wrapper } = await render([keyword('order', 'Đặt hàng', ['a'])])
+    await wrapper.setProps({ canViewMessages: false })
+    await wrapper.get('.segment-heading').trigger('click')
+    await wrapper.get('.conversation-toggle').trigger('click')
+    expect(wrapper.find('.conversation-link').exists()).toBe(false)
+    expect(wrapper.find('.chat-transcript').exists()).toBe(false)
+    expect(wrapper.find('.conversation-detail-summary').exists()).toBe(true)
+    expect(api.get).not.toHaveBeenCalled()
+  })
+
   it('updates open keyword details when the application language switches', async () => {
     const { wrapper, i18n } = await render([keyword('order', 'Đặt hàng', ['a'])])
     await wrapper.get('.segment-heading').trigger('click')

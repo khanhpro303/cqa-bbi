@@ -1,6 +1,6 @@
 export default {
   pg_suggestion: 'Suggestion:',
-  pg_messages_required: 'Message read permission is required to view results and source conversations.',
+  pg_quality_required: 'Service Quality view permission is required to see product grouping results.',
   pg_result_unavailable: 'AI processed the request, but the aggregated results are unavailable. Refresh or narrow the filters.',
   pg_apply_hint: 'Filters changed. Select Apply to load results before running.',
   pg_excluded_keywords: 'Keywords omitted by AI because no specific product model was identified:',

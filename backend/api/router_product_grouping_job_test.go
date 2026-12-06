@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
 func TestProductGroupingJobRoutesRegistered(t *testing.T) {
@@ -31,7 +32,7 @@ func TestProductGroupingJobRoutesRegistered(t *testing.T) {
 	}
 }
 
-func TestProductGroupingResultsRequiresJobsAndMessagesReadPermissions(t *testing.T) {
+func TestProductGroupingResultsRequiresJobsAndServiceQualityReadPermissions(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	request := func(permissions string) int {
 		t.Helper()
@@ -43,7 +44,7 @@ func TestProductGroupingResultsRequiresJobsAndMessagesReadPermissions(t *testing
 				c.Next()
 			},
 			middleware.RequirePermission("jobs", "r"),
-			middleware.RequirePermission("messages", "r"),
+			middleware.RequirePermission(models.PermServiceQuality, "r"),
 			func(c *gin.Context) { c.Status(http.StatusNoContent) },
 		)
 		response := httptest.NewRecorder()
@@ -51,12 +52,12 @@ func TestProductGroupingResultsRequiresJobsAndMessagesReadPermissions(t *testing
 		return response.Code
 	}
 
-	for _, permissions := range []string{`{"jobs":"r"}`, `{"messages":"r"}`, `{}`, `not-json`} {
+	for _, permissions := range []string{`{"jobs":"r"}`, `{"service_quality":"r"}`, `{"jobs":"r","messages":"rw"}`, `{}`, `not-json`} {
 		if code := request(permissions); code != http.StatusForbidden {
 			t.Fatalf("permissions %q returned %d, want 403", permissions, code)
 		}
 	}
-	if code := request(`{"jobs":"r","messages":"r"}`); code != http.StatusNoContent {
+	if code := request(`{"jobs":"r","service_quality":"r"}`); code != http.StatusNoContent {
 		t.Fatalf("both read permissions returned %d, want 204", code)
 	}
 }

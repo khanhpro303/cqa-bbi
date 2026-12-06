@@ -9,7 +9,7 @@ import (
 // a subset of "rwd". Owner and admin bypass these checks.
 const (
 	PermChannels  = "channels"  // Kênh chat
-	PermMessages  = "messages"  // Hội thoại: tin nhắn, chất lượng dịch vụ, chat memory
+	PermMessages  = "messages"  // Hội thoại: tin nhắn, hồ sơ và phiên chat
 	PermCases     = "cases"     // Khiếu nại (Insights khách)
 	PermReports   = "reports"   // Báo cáo vận hành
 	PermJobs      = "jobs"      // Công việc phân tích
@@ -19,6 +19,8 @@ const (
 	PermAIAgents  = "ai_agents" // Agents AI, bộ điều phối, prompt AI Engine
 	PermLogs      = "logs"      // Nhật ký hoạt động, chi phí
 	PermSettings  = "settings"  // Cấu hình hệ thống
+	// PermServiceQuality: báo cáo, đánh giá và hàng chờ Messenger.
+	PermServiceQuality = "service_quality"
 	// PermSalesAgents: create and edit Sales agents and the sales
 	// coordinator (r = see them, w = change them).
 	PermSalesAgents = "sales_agents"
@@ -29,7 +31,7 @@ const (
 
 // MemberPermissionGroups lists every group in display order.
 var MemberPermissionGroups = []string{
-	PermChannels, PermMessages, PermCases, PermReports, PermJobs, PermCRM,
+	PermChannels, PermMessages, PermServiceQuality, PermCases, PermReports, PermJobs, PermCRM,
 	PermOrders, PermKnowledge, PermAIAgents, PermSalesAgents, PermSalesMissions, PermLogs, PermSettings,
 }
 
@@ -73,6 +75,24 @@ func ExpandLegacyMemberPermissions(permissions string) (string, bool) {
 	if !changed {
 		return permissions, false
 	}
+	out, err := json.Marshal(perms)
+	if err != nil {
+		return permissions, false
+	}
+	return string(out), true
+}
+
+// ExpandServiceQualityPermission preserves the previous Messages grant for
+// legacy members. An explicit Service Quality value, including "", takes precedence.
+func ExpandServiceQualityPermission(permissions string) (string, bool) {
+	var perms map[string]string
+	if err := json.Unmarshal([]byte(permissions), &perms); err != nil || perms == nil {
+		return permissions, false
+	}
+	if _, ok := perms[PermServiceQuality]; ok {
+		return permissions, false
+	}
+	perms[PermServiceQuality] = readWrite(perms[PermMessages])
 	out, err := json.Marshal(perms)
 	if err != nil {
 		return permissions, false

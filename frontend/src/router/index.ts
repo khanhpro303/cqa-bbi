@@ -64,7 +64,7 @@ const router = createRouter({
           path: 'service-quality',
           name: 'service-quality',
           component: () => import('../views/ServiceQuality.vue'),
-          meta: { perm: 'messages' },
+          meta: { perm: 'service_quality' },
         },
         {
           path: 'jobs',

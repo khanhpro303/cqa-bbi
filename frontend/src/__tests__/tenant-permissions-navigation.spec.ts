@@ -63,3 +63,26 @@ it('allows a tenant member without messages or cases permission to open internal
     clearTenantCache()
   }
 })
+
+it.each([
+  { allowed: 'service-quality', denied: 'messages', permissions: { service_quality: 'r', messages: '' } },
+  { allowed: 'messages', denied: 'service-quality', permissions: { service_quality: '', messages: 'r' } },
+])('allows $allowed independently of $denied', async ({ allowed, denied, permissions }) => {
+  setActivePinia(createPinia())
+  clearTenantCache()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'cqa_access_token' ? 'local-test-token' : null })
+  const tenant = `/tenant-${allowed}`
+  api.get.mockImplementation(async (path: string) => path === `/tenants${tenant}/me`
+    ? { data: { role: 'member', permissions: JSON.stringify(permissions) } }
+    : { data: {} })
+
+  try {
+    await router.push(`${tenant}/${allowed}`)
+    expect(router.currentRoute.value.name).toBe(allowed)
+    await router.push(`${tenant}/${denied}`)
+    expect(router.currentRoute.value.path).toBe(tenant)
+  } finally {
+    vi.unstubAllGlobals()
+    clearTenantCache()
+  }
+})

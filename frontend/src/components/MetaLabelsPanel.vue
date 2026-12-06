@@ -273,7 +273,7 @@
               <span>{{ item.checked_at ? formatDateTime(item.checked_at) : st('quality_meta_not_checked') }}</span>
             </template>
             <template #item.actions="{ item }">
-              <v-btn size="small" variant="text" color="primary" :to="messageLink(item)">{{ st('quality_meta_open_conversation') }}</v-btn>
+              <v-btn v-if="canViewMessages" size="small" variant="text" color="primary" :to="messageLink(item)">{{ st('quality_meta_open_conversation') }}</v-btn>
             </template>
           </v-data-table>
         </v-card>
@@ -503,7 +503,8 @@ const route = useRoute()
 const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
 const canEditSettings = computed(() => authStore.canEdit('settings'))
-const canSync = computed(() => authStore.canEdit('messages'))
+const canViewMessages = computed(() => authStore.canView('messages'))
+const canSync = computed(() => authStore.canEdit('service_quality'))
 
 type LabelSource = 'meta' | 'pancake'
 const sourceStorageKey = 'cqa.labelSource'
@@ -627,7 +628,7 @@ const headers = computed(() => [
   { title: t('quality_meta_classification'), key: 'classification', sortable: true },
   { title: st('quality_meta_meta_labels'), key: 'labels', sortable: false },
   { title: t('quality_meta_checked_at'), key: 'checked_at', sortable: true },
-  { title: '', key: 'actions', sortable: false, align: 'end' as const },
+  ...(canViewMessages.value ? [{ title: '', key: 'actions', sortable: false, align: 'end' as const }] : []),
 ])
 
 const filteredRows = computed(() => {

@@ -1,6 +1,6 @@
 export default {
   pg_suggestion: 'Gợi ý:',
-  pg_messages_required: 'Bạn cần quyền đọc tin nhắn để xem kết quả và hội thoại nguồn.',
+  pg_quality_required: 'Bạn cần quyền xem Chất lượng CSKH để xem kết quả tổng hợp sản phẩm.',
   pg_result_unavailable: 'AI đã xử lý nhưng chưa tải được kết quả tổng hợp. Vui lòng tải lại hoặc thu hẹp bộ lọc.',
   pg_apply_hint: 'Bộ lọc đã thay đổi. Bấm Áp dụng để tải kết quả trước khi chạy.',
   pg_excluded_keywords: 'Keyword được AI bỏ qua vì chưa xác định được mẫu sản phẩm:',

@@ -183,8 +183,11 @@ func AutoMigrate() error {
 	if err := migrateMessengerOrderOutcomePrompts(); err != nil {
 		return fmt.Errorf("migrate Messenger Insights order-outcome prompts: %w", err)
 	}
-	if err := migrateMemberPermissionGroups(); err != nil {
+	if err := migrateMemberPermissionGroups(memberPermissionGroupsMigrationKey, models.ExpandLegacyMemberPermissions); err != nil {
 		return fmt.Errorf("migrate member permission groups: %w", err)
+	}
+	if err := migrateMemberPermissionGroups(serviceQualityPermissionMigrationKey, models.ExpandServiceQualityPermission); err != nil {
+		return fmt.Errorf("migrate service quality permissions: %w", err)
 	}
 
 	// Clean up deprecated database schema from older versions
@@ -201,15 +204,16 @@ func AutoMigrate() error {
 	return nil
 }
 
-const memberPermissionGroupsMigrationKey = "migration_member_permission_groups_v1"
+const (
+	memberPermissionGroupsMigrationKey   = "migration_member_permission_groups_v1"
+	serviceQualityPermissionMigrationKey = "migration_service_quality_permission_v1"
+)
 
-// migrateMemberPermissionGroups splits the original four member permission
-// groups into the finer ones (see models.ExpandLegacyMemberPermissions) once,
-// so every member keeps exactly the access they had before.
-func migrateMemberPermissionGroups() error {
+// migrateMemberPermissionGroups applies a permission backfill once across app instances.
+func migrateMemberPermissionGroups(key string, expand func(string) (string, bool)) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		claim := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.DataMigration{
-			Key: memberPermissionGroupsMigrationKey,
+			Key: key,
 		})
 		if claim.Error != nil {
 			return claim.Error
@@ -218,11 +222,11 @@ func migrateMemberPermissionGroups() error {
 			return nil
 		}
 		var members []models.UserTenant
-		if err := tx.Where("role = ?", "member").Find(&members).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("role = ?", "member").Find(&members).Error; err != nil {
 			return err
 		}
 		for _, ut := range members {
-			expanded, changed := models.ExpandLegacyMemberPermissions(ut.Permissions)
+			expanded, changed := expand(ut.Permissions)
 			if !changed {
 				continue
 			}

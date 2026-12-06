@@ -27,4 +27,12 @@ describe('member permission presets', () => {
     expect(parsed.crm).toBe('')
     expect(parsePermissions('{')).toEqual(completePermissions())
   })
+
+  it('keeps Hội thoại and Chất lượng CSKH independently configurable', () => {
+    expect(parsePermissions('{"messages":"rw","service_quality":""}')).toMatchObject({ messages: 'rw', service_quality: '' })
+    expect(parsePermissions('{"messages":"","service_quality":"r"}')).toMatchObject({ messages: '', service_quality: 'r' })
+    for (const preset of PERMISSION_PRESETS) {
+      expect(presetPermissions(preset.key)?.service_quality).toBe(preset.permissions.messages)
+    }
+  })
 })
