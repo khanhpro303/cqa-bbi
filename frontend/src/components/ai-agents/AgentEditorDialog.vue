@@ -219,6 +219,7 @@
                       hide-details
                       color="primary"
                       class="tool-checkbox"
+                      :class="{ 'tool-locked': isSales && SALES_REQUIRED_TOOLS.includes(t.info.name) }"
                       :data-testid="`tool-${t.info.name}`"
                     >
                       <template #label>
@@ -231,10 +232,7 @@
                         </span>
                       </template>
                     </v-checkbox>
-                    <ToolHelp :name="t.info.name" />
-                    <div v-if="toolRuleTitles(t.info.name)" class="tool-rules text-teal-darken-2" :data-testid="`tool-rules-${t.info.name}`">
-                      {{ $t('ag_tool_adds_rules', { rules: toolRuleTitles(t.info.name) }) }}
-                    </div>
+                    <span class="tool-help"><ToolHelp :name="t.info.name" /></span>
                   </div>
                 </v-card>
               </v-col>
@@ -498,7 +496,6 @@ const props = defineProps<{
   agentId: string
   catalog: ToolInfo[]
   // AI Engine rules each tool adds to the agent's prompt, and those every agent reads.
-  toolRules?: Record<string, ToolRuleRef[]>
   sharedRules?: ToolRuleRef[]
   runtimes: string[]
   readonly?: boolean
@@ -533,11 +530,6 @@ const confirmDiscard = ref(false)
 const keyTouched = ref(false)
 const promptPreviewOpen = ref(false)
 const sharedRules = computed(() => props.sharedRules || [])
-
-// The rules a tool adds to the prompt, by title, for the line under it.
-function toolRuleTitles(name: string) {
-  return (props.toolRules?.[name] || []).map(r => r.title).join(' · ')
-}
 const errors = ref<Record<string, string>>({})
 
 const revisions = ref<AgentRevision[]>([])
@@ -987,23 +979,35 @@ defineExpose({ draft, errors, save, validate, restoreRevision, loadRevisions, re
 .tool-group-card {
   border-radius: 10px;
 }
-.tool-rules {
-  flex-basis: 100%;
-  padding-left: 34px;
-  font-size: 11.5px;
-  line-height: 1.35;
-  margin-top: -2px;
-  margin-bottom: 4px;
-}
+/* One tool per row: checkbox, then the label (name, code, tags) wrapping
+   in its own column, then the help icon. All top-aligned with the first
+   line of the label. */
 .tool-row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 2px 0;
 }
 .tool-checkbox {
-  flex: 0 1 auto;
-  margin-top: 2px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.tool-checkbox :deep(.v-selection-control) {
+  align-items: flex-start;
+  min-height: 0;
+}
+.tool-checkbox :deep(.v-label) {
+  padding-top: 8px;
+  white-space: normal;
+}
+/* Required tools of a sales agent are locked on, not unavailable: keep them
+   readable. */
+.tool-locked :deep(.v-selection-control--disabled) {
+  opacity: 1;
+}
+.tool-help {
+  flex: none;
+  margin-top: 6px;
 }
 .tool-label {
   display: inline-flex;

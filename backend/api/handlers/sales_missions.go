@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -146,85 +147,91 @@ func SalesMissionOptions(c *gin.Context) {
 	ctx := c.Request.Context()
 	tenantID := middleware.GetTenantID(c)
 	out := gin.H{}
-	if q := strings.TrimSpace(c.Query("product")); q != "" {
-		var rows []models.CachedProduct
-		like := "%" + q + "%"
-		// "_DK" copies carry no price: a lot is sold by the real SKU, whose
-		// stock already counts its copy (see SalesMissionProduct).
-		db.DB.WithContext(ctx).Where("tenant_id = ? AND (ma LIKE ? OR ten LIKE ?)", tenantID, like, like).
-			Scopes(engine.ExcludeDKCopies).Order("ma").Limit(20).Find(&rows)
-		products := make([]gin.H, 0, len(rows))
-		for _, p := range rows {
-			products = append(products, gin.H{"sku": p.MA, "name": strings.TrimSpace(p.TEN), "unit": strings.TrimSpace(p.DVT), "price": p.DON_GIA_BAN})
+	// ?pick=product|customer&q= lists the picker's choices; an empty q lists
+	// the first ones, so the picker shows something as soon as it opens.
+	// ?product= / ?customer= (non-empty) are the older form of the same.
+	pick, q := c.Query("pick"), strings.TrimSpace(c.Query("q"))
+	if v := strings.TrimSpace(c.Query("product")); v != "" {
+		pick, q = "product", v
+	} else if v := strings.TrimSpace(c.Query("customer")); v != "" {
+		pick, q = "customer", v
+	}
+	switch pick {
+	case "product":
+		products, err := salesMissionProductChoices(ctx, tenantID, q)
+		if err != nil {
+			agentServerError(c, "sales mission products", err)
+			return
 		}
 		out["products"] = products
-	}
-	if q := strings.TrimSpace(c.Query("customer")); q != "" {
-		var rows []models.CachedCustomer
-		like := "%" + q + "%"
-		db.DB.WithContext(ctx).Where("tenant_id = ? AND (ma LIKE ? OR ho_va_ten LIKE ?)", tenantID, like, like).
-			Order("ma").Limit(20).Find(&rows)
-		customers := make([]gin.H, 0, len(rows))
-		for _, r := range rows {
-			code := leadingCustomerCode(r.MA)
-			if code == "" {
-				continue
-			}
-			customers = append(customers, gin.H{"code": code, "name": strings.TrimSpace(r.HO_VA_TEN)})
+		if len(products) == 0 {
+			out["cache_empty"] = cacheEmpty(ctx, &models.CachedProduct{}, tenantID)
+		}
+		c.JSON(http.StatusOK, out)
+		return
+	case "customer":
+		customers, err := salesMissionCustomerChoices(ctx, tenantID, q)
+		if err != nil {
+			agentServerError(c, "sales mission customers", err)
+			return
 		}
 		out["customers"] = customers
+		if len(customers) == 0 {
+			out["cache_empty"] = cacheEmpty(ctx, &models.CachedCustomer{}, tenantID)
+		}
+		c.JSON(http.StatusOK, out)
+		return
 	}
-	if c.Query("product") == "" && c.Query("customer") == "" {
-		var groups []models.CRMGroup
-		db.DB.WithContext(ctx).Where("tenant_id = ? AND COALESCE(TRIM(zalo_group_id), '') <> '' AND COALESCE(TRIM(channel_id), '') <> ''", tenantID).
-			Where("COALESCE(TRIM(customer_code), '') = ''").
-			Where("NOT EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_groups.id)").
-			Where("EXISTS (SELECT 1 FROM channels WHERE channels.id = crm_groups.channel_id AND channels.channel_type = 'zalo_oa')").
-			Order("name").Limit(200).Find(&groups)
-		alertGroups := make([]gin.H, 0, len(groups))
-		for _, g := range groups {
-			alertGroups = append(alertGroups, gin.H{"id": g.ID, "name": g.Name})
-		}
-		list, err := agents.ListAgents(ctx, tenantID)
-		if err != nil {
-			agentServerError(c, "sales mission options", err)
-			return
-		}
-		missionAgents := make([]gin.H, 0)
-		for _, a := range list {
-			if a.IsSales() {
-				missionAgents = append(missionAgents, gin.H{"key": a.Key, "name": a.Name, "is_active": a.IsActive})
-			}
-		}
-		enabled, _ := agents.Enabled(ctx, tenantID)
-		team, hasTeam, err := agents.SalesTeam(ctx, tenantID)
-		if err != nil {
-			agentServerError(c, "sales mission options", err)
-			return
-		}
-		var owners []struct {
-			ID    string `json:"id"`
-			Name  string `json:"name"`
-			Email string `json:"email"`
-		}
-		db.DB.WithContext(ctx).Table("users").Select("users.id, users.name, users.email").
-			Joins("JOIN user_tenants ON user_tenants.user_id = users.id").
-			Where("user_tenants.tenant_id = ?", tenantID).Order("users.name, users.email").Limit(500).Scan(&owners)
-		var chans []models.Channel
-		db.DB.WithContext(ctx).Select("id", "name", "channel_type").
-			Where("tenant_id = ? AND is_active = ? AND channel_type IN ?", tenantID, true, []string{"zalo_oa", "personal_zalo_import"}).
-			Order("name").Find(&chans)
-		contactChannels := make([]gin.H, 0, len(chans))
-		for _, ch := range chans {
-			contactChannels = append(contactChannels, gin.H{"id": ch.ID, "name": ch.Name, "channel_type": ch.ChannelType})
-		}
-		out["alert_groups"] = alertGroups
-		out["agents"] = missionAgents
-		out["agents_enabled"] = enabled
-		out["owners"] = owners
-		out["contact_channels"] = contactChannels
-		out["sales_team"] = gin.H{"exists": hasTeam, "active": hasTeam && team.IsActive, "id": team.ID}
+	// No pick: the form's other choices.
+	var groups []models.CRMGroup
+	db.DB.WithContext(ctx).Where("tenant_id = ? AND COALESCE(TRIM(zalo_group_id), '') <> '' AND COALESCE(TRIM(channel_id), '') <> ''", tenantID).
+		Where("COALESCE(TRIM(customer_code), '') = ''").
+		Where("NOT EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_groups.id)").
+		Where("EXISTS (SELECT 1 FROM channels WHERE channels.id = crm_groups.channel_id AND channels.channel_type = 'zalo_oa')").
+		Order("name").Limit(200).Find(&groups)
+	alertGroups := make([]gin.H, 0, len(groups))
+	for _, g := range groups {
+		alertGroups = append(alertGroups, gin.H{"id": g.ID, "name": g.Name})
 	}
+	list, err := agents.ListAgents(ctx, tenantID)
+	if err != nil {
+		agentServerError(c, "sales mission options", err)
+		return
+	}
+	missionAgents := make([]gin.H, 0)
+	for _, a := range list {
+		if a.IsSales() {
+			missionAgents = append(missionAgents, gin.H{"key": a.Key, "name": a.Name, "is_active": a.IsActive})
+		}
+	}
+	enabled, _ := agents.Enabled(ctx, tenantID)
+	team, hasTeam, err := agents.SalesTeam(ctx, tenantID)
+	if err != nil {
+		agentServerError(c, "sales mission options", err)
+		return
+	}
+	var owners []struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		Email string `json:"email"`
+	}
+	db.DB.WithContext(ctx).Table("users").Select("users.id, users.name, users.email").
+		Joins("JOIN user_tenants ON user_tenants.user_id = users.id").
+		Where("user_tenants.tenant_id = ?", tenantID).Order("users.name, users.email").Limit(500).Scan(&owners)
+	var chans []models.Channel
+	db.DB.WithContext(ctx).Select("id", "name", "channel_type").
+		Where("tenant_id = ? AND is_active = ? AND channel_type IN ?", tenantID, true, []string{"zalo_oa", "personal_zalo_import"}).
+		Order("name").Find(&chans)
+	contactChannels := make([]gin.H, 0, len(chans))
+	for _, ch := range chans {
+		contactChannels = append(contactChannels, gin.H{"id": ch.ID, "name": ch.Name, "channel_type": ch.ChannelType})
+	}
+	out["alert_groups"] = alertGroups
+	out["agents"] = missionAgents
+	out["agents_enabled"] = enabled
+	out["owners"] = owners
+	out["contact_channels"] = contactChannels
+	out["sales_team"] = gin.H{"exists": hasTeam, "active": hasTeam && team.IsActive, "id": team.ID}
 	c.JSON(http.StatusOK, out)
 }
 
@@ -250,4 +257,56 @@ func ListSalesTemplates(c *gin.Context) {
 		out = append(out, gin.H{"key": key, "title": prompt.Title, "field": fields[key], "text": engine.TaskPromptInstructions(tenantID, key)})
 	}
 	c.JSON(http.StatusOK, gin.H{"templates": out})
+}
+
+// salesMissionProductChoices lists up to 20 cached products matching q by
+// SKU or name (all when q is empty). "_DK" copies carry no price: a lot is
+// sold by the real SKU, whose stock already counts its copy (see
+// SalesMissionProduct).
+func salesMissionProductChoices(ctx context.Context, tenantID, q string) ([]gin.H, error) {
+	query := db.DB.WithContext(ctx).Where("tenant_id = ?", tenantID).Scopes(engine.ExcludeDKCopies)
+	if q != "" {
+		like := "%" + q + "%"
+		query = query.Where("ma LIKE ? OR ten LIKE ? OR ten_dong_bo_web LIKE ?", like, like, like)
+	}
+	var rows []models.CachedProduct
+	if err := query.Order("ma").Limit(20).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	products := make([]gin.H, 0, len(rows))
+	for _, p := range rows {
+		products = append(products, gin.H{"sku": p.MA, "name": strings.TrimSpace(p.TEN), "unit": strings.TrimSpace(p.DVT), "price": p.DON_GIA_BAN})
+	}
+	return products, nil
+}
+
+// salesMissionCustomerChoices lists up to 20 cached customers matching q by
+// code, name or phone (all when q is empty).
+func salesMissionCustomerChoices(ctx context.Context, tenantID, q string) ([]gin.H, error) {
+	query := db.DB.WithContext(ctx).Where("tenant_id = ?", tenantID)
+	if q != "" {
+		like := "%" + q + "%"
+		query = query.Where("ma LIKE ? OR ho_va_ten LIKE ? OR dien_thoai LIKE ?", like, like, like)
+	}
+	var rows []models.CachedCustomer
+	if err := query.Order("ma").Limit(20).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	customers := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		code := leadingCustomerCode(r.MA)
+		if code == "" {
+			continue
+		}
+		customers = append(customers, gin.H{"code": code, "name": strings.TrimSpace(r.HO_VA_TEN)})
+	}
+	return customers, nil
+}
+
+// cacheEmpty reports whether the tenant has no row in an ERP cache table,
+// so the picker can say the sync job has not run instead of "no match".
+func cacheEmpty(ctx context.Context, model any, tenantID string) bool {
+	var n int64
+	db.DB.WithContext(ctx).Model(model).Where("tenant_id = ?", tenantID).Limit(1).Count(&n)
+	return n == 0
 }

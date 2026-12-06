@@ -296,7 +296,6 @@
       :tenant-id="tenantId"
       :agent-id="editingAgentId"
       :catalog="catalog"
-      :tool-rules="toolRules"
       :shared-rules="sharedRules"
       :runtimes="runtimes"
       :readonly="!canEditAgent(editingAgentId)"
@@ -380,7 +379,6 @@ const loadError = ref('')
 
 const settings = ref<AgentSettings>({ enabled: false, has_agents: false, drift: [] })
 const catalog = ref<ToolInfo[]>([])
-const toolRules = ref<Record<string, ToolRuleRef[]>>({})
 const sharedRules = ref<ToolRuleRef[]>([])
 const runtimes = ref<string[]>(['langflow'])
 const agents = ref<Agent[]>([])
@@ -549,7 +547,6 @@ async function loadSettings() {
 async function loadCatalog() {
   const { data } = await api.get(`/tenants/${tenantId.value}/ai-agent-tools`)
   catalog.value = data.tools || []
-  toolRules.value = data.tool_rules || {}
   sharedRules.value = data.shared_rules || []
   runtimes.value = data.runtimes || ['langflow']
 }

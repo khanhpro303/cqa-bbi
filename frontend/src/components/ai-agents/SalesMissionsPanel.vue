@@ -80,8 +80,11 @@
                 :label="$t('sm_field_customer')"
                 :hint="$t('sm_field_customer_hint')"
                 :error-messages="fieldError('customer_code')"
+                :loading="customerLoading"
+                :no-data-text="customerNoData"
                 persistent-hint
                 no-filter
+                @update:menu="customerMenu"
                 variant="outlined"
                 density="compact"
                 data-testid="sm-field-customer"
@@ -97,8 +100,11 @@
                 :label="$t('sm_field_product')"
                 :hint="$t('sm_field_product_hint')"
                 :error-messages="fieldError('sku')"
+                :loading="productLoading"
+                :no-data-text="productNoData"
                 persistent-hint
                 no-filter
+                @update:menu="productMenu"
                 variant="outlined"
                 density="compact"
                 data-testid="sm-field-product"
@@ -309,6 +315,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import { useMissionPicker } from './useMissionPicker'
 
 export interface SalesMission {
   id: string
@@ -512,10 +519,13 @@ const saving = ref(false)
 const saveError = ref('')
 const errors = ref<Record<string, string>>({})
 const draft = ref<Draft>(emptyDraft())
-const customerSearch = ref('')
-const productSearch = ref('')
-const customerItems = ref<{ title: string, value: string }[]>([])
-const productItems = ref<{ title: string, value: string, price?: number }[]>([])
+const tenantBase = () => `/tenants/${props.tenantId}`
+const {
+  search: customerSearch, items: customerItems, loading: customerLoading, noDataText: customerNoData, onMenu: customerMenu, seed: seedCustomer,
+} = useMissionPicker('customer', tenantBase, t)
+const {
+  search: productSearch, items: productItems, loading: productLoading, noDataText: productNoData, onMenu: productMenu, seed: seedProduct,
+} = useMissionPicker('product', tenantBase, t)
 
 function emptyDraft(): Draft {
   return {
@@ -539,12 +549,12 @@ function openEditor(m: SalesMission | null) {
       agent_key: m.agent_key, close_mode: m.close_mode, alert_group_id: m.alert_group_id, owner_user_id: m.owner_user_id || '',
       deadline_local: toLocalInput(m.deadline),
     }
-    customerItems.value = [{ title: `${m.customer_code} - ${m.customer_name}`, value: m.customer_code }]
-    productItems.value = [{ title: `${m.sku} - ${m.product_name}`, value: m.sku }]
+    seedCustomer({ title: `${m.customer_code} - ${m.customer_name}`, value: m.customer_code })
+    seedProduct({ title: `${m.sku} - ${m.product_name}`, value: m.sku })
   } else {
     draft.value = emptyDraft()
-    customerItems.value = []
-    productItems.value = []
+    seedCustomer(null)
+    seedProduct(null)
   }
   facts.value = null
   detailOpen.value = false
@@ -554,24 +564,6 @@ function openEditor(m: SalesMission | null) {
 function fieldError(field: string): string[] {
   return errors.value[field] ? [errors.value[field]] : []
 }
-let customerTimer: ReturnType<typeof setTimeout> | undefined
-watch(customerSearch, q => {
-  clearTimeout(customerTimer)
-  if (!q || q.length < 2 || customerItems.value.some(i => i.title === q)) return
-  customerTimer = setTimeout(async () => {
-    const { data } = await api.get(`${base.value}/options`, { params: { customer: q } })
-    customerItems.value = (data.customers || []).map((c: { code: string, name: string }) => ({ title: `${c.code} - ${c.name}`, value: c.code }))
-  }, 250)
-})
-let productTimer: ReturnType<typeof setTimeout> | undefined
-watch(productSearch, q => {
-  clearTimeout(productTimer)
-  if (!q || q.length < 2 || productItems.value.some(i => i.title === q)) return
-  productTimer = setTimeout(async () => {
-    const { data } = await api.get(`${base.value}/options`, { params: { product: q } })
-    productItems.value = (data.products || []).map((p: { sku: string, name: string, price: number }) => ({ title: `${p.sku} - ${p.name}`, value: p.sku, price: p.price }))
-  }, 250)
-})
 function pickProduct(sku: string) {
   const item = productItems.value.find(i => i.value === sku)
   if (item?.price && !draft.value.list_price_custom) draft.value.list_price = item.price

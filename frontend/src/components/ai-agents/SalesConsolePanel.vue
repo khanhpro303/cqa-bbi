@@ -18,11 +18,13 @@
         <v-col cols="12" md="6">
           <v-autocomplete v-model="draft.customer_code" v-model:search="customerSearch" :items="customerItems" item-title="title" item-value="value"
             :label="$t('sc_field_customer')" :hint="$t('sc_field_customer_hint')" :error-messages="fieldError('customer_code')" persistent-hint no-filter
+            :loading="customerLoading" :no-data-text="customerNoData" @update:menu="customerMenu"
             variant="outlined" density="compact" data-testid="sc-field-customer" />
         </v-col>
         <v-col cols="12" md="6">
           <v-autocomplete v-model="draft.sku" v-model:search="productSearch" :items="productItems" item-title="title" item-value="value"
-            :label="$t('sm_field_product')" :error-messages="fieldError('sku')" no-filter variant="outlined" density="compact"
+            :label="$t('sm_field_product')" :error-messages="fieldError('sku')" no-filter
+            :loading="productLoading" :no-data-text="productNoData" @update:menu="productMenu" variant="outlined" density="compact"
             :hint="$t('sc_field_product_hint')" persistent-hint data-testid="sc-field-product" />
         </v-col>
         <v-col cols="6" md="3">
@@ -166,9 +168,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import { useMissionPicker } from './useMissionPicker'
 import type { SalesMission } from './SalesMissionsPanel.vue'
 
 interface MissionEvent { id: string, kind: string, price: number, quantity: number, text: string, created_at: string }
@@ -233,32 +236,16 @@ const draft = ref({
 const errors = ref<Record<string, string>>({})
 const setupError = ref('')
 const starting = ref(false)
-const customerSearch = ref('')
-const productSearch = ref('')
-const customerItems = ref<{ title: string, value: string }[]>([])
-const productItems = ref<{ title: string, value: string }[]>([])
+const tenantBase = () => base.value
+const {
+  search: customerSearch, items: customerItems, loading: customerLoading, noDataText: customerNoData, onMenu: customerMenu,
+} = useMissionPicker('customer', tenantBase, t)
+const {
+  search: productSearch, items: productItems, loading: productLoading, noDataText: productNoData, onMenu: productMenu,
+} = useMissionPicker('product', tenantBase, t)
 function fieldError(field: string): string[] {
   return errors.value[field] ? [errors.value[field]] : []
 }
-let customerTimer: ReturnType<typeof setTimeout> | undefined
-watch(customerSearch, q => {
-  clearTimeout(customerTimer)
-  if (!q || q.length < 2 || customerItems.value.some(i => i.title === q)) return
-  customerTimer = setTimeout(async () => {
-    const { data } = await api.get(`${base.value}/sales-missions/options`, { params: { customer: q } })
-    customerItems.value = (data.customers || []).map((c: { code: string, name: string }) => ({ title: `${c.code} - ${c.name}`, value: c.code }))
-  }, 250)
-})
-let productTimer: ReturnType<typeof setTimeout> | undefined
-watch(productSearch, q => {
-  clearTimeout(productTimer)
-  if (!q || q.length < 2 || productItems.value.some(i => i.title === q)) return
-  productTimer = setTimeout(async () => {
-    const { data } = await api.get(`${base.value}/sales-missions/options`, { params: { product: q } })
-    productItems.value = (data.products || []).map((p: { sku: string, name: string }) => ({ title: `${p.sku} - ${p.name}`, value: p.sku }))
-  }, 250)
-})
-
 async function loadOptions() {
   try {
     const { data } = await api.get(`${base.value}/sales-missions/options`)
