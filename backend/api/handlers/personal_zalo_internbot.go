@@ -165,7 +165,8 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	requestedHandover := personalZaloHandoverRequested(req.Text)
 
 	resolvePersonalZaloQuoteSources(ctx, &req)
-	req.ImageContext = personalZaloImageContext(ctx, ai.cfg, req)
+	req.ImageContext = personalZaloImageContext(ctx, ai.cfg, &req)
+	originalRequest.CurrentVideoContext = req.CurrentVideoContext
 	// With complaint handling on, the draft runs the chatbot's complaint
 	// flow (complaint_record and its guide), simulated: nothing is written
 	// and the supervisors see what would have been recorded. A bot that

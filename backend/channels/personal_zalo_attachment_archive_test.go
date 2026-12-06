@@ -19,12 +19,15 @@ func TestPersonalZaloAttachmentArchiveStoresAndReusesCopies(t *testing.T) {
 	archive := NewPersonalZaloAttachmentArchive(root)
 	photo := []byte("\x89PNG\r\n\x1a\nimage bytes")
 	file := []byte("%PDF-1.7 document bytes")
+	video := []byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isomvideo bytes")
 	requests := 0
 	archive.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		requests++
 		data := photo
 		if r.URL.Path == "/file" {
 			data = file
+		} else if r.URL.Path == "/clip" {
+			data = video
 		}
 		return &http.Response{
 			StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/octet-stream"}},
@@ -39,6 +42,7 @@ func TestPersonalZaloAttachmentArchiveStoresAndReusesCopies(t *testing.T) {
 	}{
 		{Attachment{Type: "image", URL: "https://photo.zdn.vn/photo?sign=original"}, ".png", photo},
 		{Attachment{Type: "file", URL: "https://file-stal-1.dlfl.vn/file?sign=original", Name: "../../document.pdf"}, ".bin", file},
+		{Attachment{Type: "video", URL: "https://f4-zvc.zdn.vn/clip?sign=original"}, ".mp4", video},
 	} {
 		t.Run(tc.attachment.Type, func(t *testing.T) {
 			name, err := archive.Store(ctx, "tenant", "conversation", "message", 0, tc.attachment)
@@ -59,7 +63,7 @@ func TestPersonalZaloAttachmentArchiveStoresAndReusesCopies(t *testing.T) {
 			}
 		})
 	}
-	if requests != 2 {
+	if requests != 3 {
 		t.Fatalf("requests = %d, expected one per attachment", requests)
 	}
 }
@@ -129,6 +133,7 @@ func TestPersonalZaloAttachmentArchiveRejectsIncompleteAndUnsafeContent(t *testi
 		{"expired URL", "file", "", 0, http.StatusGone, true},
 		{"temporary CDN failure", "file", "", 0, http.StatusServiceUnavailable, false},
 		{"active content presented as image", "image", "<svg></svg>", -1, http.StatusOK, true},
+		{"HTML presented as video", "video", "<html></html>", -1, http.StatusOK, true},
 		{"limit with known length", "file", "", 33, http.StatusOK, true},
 		{"limit with unknown length", "file", strings.Repeat("a", 33), -1, http.StatusOK, true},
 		{"incomplete file", "file", "partial body", 20, http.StatusOK, false},

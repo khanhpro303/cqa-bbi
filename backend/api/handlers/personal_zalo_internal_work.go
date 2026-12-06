@@ -24,8 +24,9 @@ func normalizePersonalZaloWorkAttachments(attachments []models.WorkAttachmentSou
 		attachment.Type = strings.TrimSpace(attachment.Type)
 		attachment.URL = strings.TrimSpace(attachment.URL)
 		attachment.Name = strings.TrimSpace(attachment.Name)
-		if (attachment.Type != "image" && attachment.Type != "file") ||
-			!channels.AllowedPersonalZaloAttachmentURL(attachment.URL) ||
+		if (attachment.Type != "image" && attachment.Type != "video" && attachment.Type != "file") ||
+			(attachment.Type == "video" && !channels.AllowedZaloVideoURL(attachment.URL)) ||
+			(attachment.Type != "video" && !channels.AllowedPersonalZaloAttachmentURL(attachment.URL)) ||
 			(attachment.MessageID != "" && attachment.MessageID != messageID) ||
 			personalZaloTextBoundary(attachment.Name, 255) != len(attachment.Name) {
 			return nil, false
@@ -83,6 +84,10 @@ func personalZaloWorkAttachments(req personalZaloChatbotRequest) []models.WorkAt
 	return result
 }
 
+func personalZaloHasVideo(attachments []models.WorkAttachmentSource) bool {
+	return slices.ContainsFunc(attachments, func(attachment models.WorkAttachmentSource) bool { return attachment.Type == "video" })
+}
+
 func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, handover bool) models.CustomerCase {
 	mentions := append([]engine.InternalWorkMention(nil), req.Mentions...)
 	for _, message := range req.InternbotTurnMessages {
@@ -95,19 +100,26 @@ func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, 
 		return models.CustomerCase{}
 	}
 	text := redactPersonalZaloInternbotSecrets(req.Text)
+	hasVideo := personalZaloHasVideo(attachments)
 	if strings.TrimSpace(text) == "" {
 		text = "[Ảnh đính kèm]"
-		if slices.ContainsFunc(attachments, func(attachment models.WorkAttachmentSource) bool { return attachment.Type == "file" }) {
+		if hasVideo {
+			text = "[Video đính kèm]"
+		} else if slices.ContainsFunc(attachments, func(attachment models.WorkAttachmentSource) bool { return attachment.Type == "file" }) {
 			text = "[Tệp đính kèm]"
 		}
 	}
 	replyContext := personalZaloQuotedContext(req)
+	history = strings.TrimSuffix(history, replyContext)
+	if hasVideo && req.CurrentVideoContext != "" {
+		text += "\n" + req.CurrentVideoContext
+	}
 	workCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 16*time.Second)
 	defer cancel()
 	work, err := engine.TrackInternalWork(workCtx, engine.InternalWorkTurn{
 		TenantID: req.TenantID, ChannelID: channel.ID, ThreadType: req.ThreadType, ThreadID: req.ThreadID,
 		SenderID: req.SenderID, TurnID: personalZaloInternalWorkTurnID(req), Source: source, Ref: ref,
-		Text: text, History: strings.TrimSuffix(history, replyContext), ReplyContext: replyContext,
+		Text: text, History: history, ReplyContext: replyContext,
 		StaffAction: action, ReporterName: req.SenderName,
 		Attachments: attachments,
 		Mentions:    mentions, MessageIDs: personalZaloInternalWorkMessageIDs(req),

@@ -19,15 +19,19 @@ import (
 
 const maxWorkAttachmentsPerTurn = 12
 
-// NormalizeAttachments accepts only original Zalo photo and file references.
+// NormalizeAttachments accepts only original Zalo photo, video and file references.
 func NormalizeAttachments(sources []models.WorkAttachmentSource) []models.WorkAttachmentSource {
 	var valid []models.WorkAttachmentSource
 	seen := make(map[models.WorkAttachmentSource]struct{})
 	for _, source := range sources {
 		source.MessageID = strings.TrimSpace(source.MessageID)
 		source.URL = strings.TrimSpace(source.URL)
+		allowedURL := channels.AllowedPersonalZaloAttachmentURL(source.URL)
+		if source.Type == "video" {
+			allowedURL = channels.AllowedZaloVideoURL(source.URL)
+		}
 		if source.MessageID == "" || len(source.MessageID) > 255 || strings.ContainsFunc(source.MessageID, unicode.IsControl) ||
-			(source.Type != "image" && source.Type != "file") || len(source.URL) > 4096 || !channels.AllowedPersonalZaloAttachmentURL(source.URL) {
+			(source.Type != "image" && source.Type != "video" && source.Type != "file") || len(source.URL) > 4096 || !allowedURL {
 			continue
 		}
 		name := strings.TrimSpace(path.Base(strings.ReplaceAll(source.Name, "\\", "/")))
@@ -41,6 +45,8 @@ func NormalizeAttachments(sources []models.WorkAttachmentSource) []models.WorkAt
 			name = "Tệp khách gửi"
 			if source.Type == "image" {
 				name = "Ảnh khách gửi"
+			} else if source.Type == "video" {
+				name = "Video khách gửi"
 			}
 		}
 		source.Name = ""
@@ -99,5 +105,5 @@ func AttachmentNotice(work models.CustomerCase, sources []models.WorkAttachmentS
 	link.RawQuery = url.Values{
 		"tab": {"internal-work"}, "case": {work.ID}, "attachment": {attachmentID(work.ID, attachments[0])},
 	}.Encode()
-	return "Xem ảnh/tệp gốc: " + link.String()
+	return "Xem ảnh/video/tệp gốc: " + link.String()
 }

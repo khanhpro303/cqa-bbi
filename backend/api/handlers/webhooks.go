@@ -216,12 +216,12 @@ func verifyZaloSignature(header, appID string, body []byte, timestamp, secret st
 }
 
 // acceptedZaloEvent reports whether a Zalo webhook event reaches the bot:
-// text, images (the bot reads them, see workers/image_reader.go), and files in
-// 1:1 and group chats.
+// text, images and videos (the bot reads them, see workers/image_reader.go),
+// and files in 1:1 and group chats.
 func acceptedZaloEvent(name string) bool {
 	switch name {
 	case "user_send_text", "user_send_group_text", "user_send_image", "user_send_group_image",
-		"user_send_file", "user_send_group_file":
+		"user_send_video", "user_send_group_video", "user_send_file", "user_send_group_file":
 		return true
 	}
 	return false

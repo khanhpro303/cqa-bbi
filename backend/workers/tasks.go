@@ -803,7 +803,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		}
 
-		if matchedGroup.ZaloGroupID == "" && (payload.EventName == "user_send_group_text" || payload.EventName == "user_send_group_image" || payload.EventName == "user_send_group_file") {
+		if matchedGroup.ZaloGroupID == "" && (payload.EventName == "user_send_group_text" || payload.EventName == "user_send_group_image" ||
+			payload.EventName == "user_send_group_video" || payload.EventName == "user_send_group_file") {
 			matchedGroup.ZaloGroupID = payload.Recipient.ID
 		}
 
@@ -938,7 +939,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		groupAssistant := groupAssistantOn(meta, matchedGroup.ZaloGroupID, hasGroup, matchedGroup.CustomerCode)
 		groupName, groupRole := groupSpeaker(isWhitelisted, isCustomer, whitelistRec.Name, customerRec.Name)
 		botAccountMentioned := false
-		groupMessageEvent := payload.EventName == "user_send_group_text" || payload.EventName == "user_send_group_image" || payload.EventName == "user_send_group_file"
+		groupMessageEvent := payload.EventName == "user_send_group_text" || payload.EventName == "user_send_group_image" ||
+			payload.EventName == "user_send_group_video" || payload.EventName == "user_send_group_file"
 		botAccountID := strings.TrimSpace(zaloCreds.OAId)
 		if botAccountID == "" {
 			botAccountID = strings.TrimSpace(matchedChannel.ExternalID)
@@ -1006,7 +1008,8 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		workTracked := false
 		trackInternalWork := func(ref, text, history, action string, handover, evaluateNew bool) models.CustomerCase {
 			if workTracked || !liveHandoverEligible || strings.TrimSpace(text) == "" ||
-				(payload.EventName != "user_send_text" && !groupMessageEvent && payload.EventName != "user_send_image" && payload.EventName != "user_send_file") {
+				(payload.EventName != "user_send_text" && !groupMessageEvent && payload.EventName != "user_send_image" &&
+					payload.EventName != "user_send_video" && payload.EventName != "user_send_file") {
 				return models.CustomerCase{}
 			}
 			workTracked = true
@@ -1063,6 +1066,41 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if payload.CollectedTurn && payload.CollectedSessionID != activeSessionID {
 			log.Printf("[zalo-turn] dropping collected turn for stale session %s (current %s)", payload.CollectedSessionID, activeSessionID)
 			return nil
+		}
+		videoContextAdded := false
+		appendVideoContext := func() error {
+			if videoContextAdded || !payload.SignatureVerified {
+				return nil
+			}
+			urls := videoURLs(payload.Message.Attachments)
+			if len(urls) == 0 {
+				return nil
+			}
+			videos := readInboundVideos(ctx, matchedChannel.TenantID, matchedChannel.ID, urls, messageText)
+			if lockToken != "" {
+				if held, err := engine.ExtendSessionLock(ctx, lockKey, lockToken); !held {
+					return fmt.Errorf("session lock not renewed after reading videos (sender=%s): %v", payload.Sender.ID, err)
+				}
+			}
+			if text := videosText(videos); text != "" {
+				if userText == "" {
+					userText = text
+				} else {
+					userText += "\n" + text
+				}
+			}
+			videoContextAdded = true
+			return nil
+		}
+		// A signed clip-only message has no text with which the closed-session
+		// work matcher could identify or create internal work. Read it before the
+		// session decision, while preserving normal keyword routing for messages
+		// that already contain text. Even a failed read adds a bounded fallback,
+		// so the exact original clip remains eligible as work evidence.
+		if activeSessionID == "" && userText == "" && payload.SignatureVerified && (isCustomer || isWhitelisted) {
+			if err := appendVideoContext(); err != nil {
+				return err
+			}
 		}
 		// A native reply to the message that opened or updated durable work is
 		// tied directly to that work, even after the live six-hour handover cache
@@ -1151,6 +1189,9 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// again. Handle only an evidence-backed update to existing handoff work
 			// here; do not reopen the general AI session or expose protected tools.
 			if start == zaloSessionStayClosed && liveHandoverEligible {
+				if err := appendVideoContext(); err != nil {
+					return err
+				}
 				var history string
 				if matchedGroup.ZaloGroupID != "" {
 					history = renderGroupLines(recentGroupLines(ctx, sessionKey))
@@ -1256,7 +1297,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		memTurn := chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
 			payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, customerCode,
 			isWhitelisted && matchedGroup.ZaloGroupID == "")
-		canCollect := !payload.CollectedTurn && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
+		canCollect := !payload.CollectedTurn && !videoContextAdded && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
 			len(payload.ResolvedReplies) == 0 &&
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
 			!zaloTurnHasInteractiveState(ctx, workKey, userText)
@@ -1303,6 +1344,9 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					userText += "\n" + text
 				}
 			}
+		}
+		if err := appendVideoContext(); err != nil {
+			return err
 		}
 
 		// Record this message in the session's chat memory (MySQL). Replies

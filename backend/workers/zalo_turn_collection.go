@@ -78,7 +78,8 @@ func eligibleZaloTurnText(payload ZaloWebhookPayload) bool {
 	switch payload.EventName {
 	case "user_send_text", "user_send_group_text":
 		return strings.TrimSpace(payload.Message.Text) != "" && len(payload.Message.Attachments) == 0
-	case "user_send_file", "user_send_group_file", "user_send_image", "user_send_group_image":
+	case "user_send_file", "user_send_group_file", "user_send_image", "user_send_group_image",
+		"user_send_video", "user_send_group_video":
 		return len(zaloOAWorkAttachments(payload)) > 0
 	}
 	return false

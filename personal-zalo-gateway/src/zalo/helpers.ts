@@ -72,6 +72,30 @@ export function imageAttachmentsFromContent(content: unknown): GatewayAttachment
   return [];
 }
 
+// Native Zalo video messages keep the playable clip URL separately from the
+// thumbnail. Never fall back to a thumbnail here because CQA must archive and
+// inspect the original video bytes.
+function parseVideoContent(content: unknown): Record<string, unknown> | undefined {
+  if (typeof content === 'string' && content.length <= 16_384) {
+    try {
+      content = JSON.parse(content) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+  return content && typeof content === 'object' ? content as Record<string, unknown> : undefined;
+}
+
+export function videoAttachmentsFromContent(content: unknown): GatewayAttachment[] {
+  const media = parseVideoContent(content);
+  if (!media) return [];
+  for (const value of [media.videoUrl, media.video_url, media.rawUrl, media.hdUrl, media.url, media.href]) {
+    const url = safeAttachmentURL(value);
+    if (url) return [{ type: 'video', url }];
+  }
+  return [];
+}
+
 function fileNameFromContent(content: unknown): string | undefined {
   if (!content || typeof content !== 'object') return undefined;
   const media = content as Record<string, unknown>;
@@ -107,7 +131,9 @@ export function fileAttachmentsFromContent(content: unknown): GatewayAttachment[
     const url = safeAttachmentURL(value);
     if (!url) continue;
     const name = fileNameFromContent(content);
-    return [{ type: 'file', url, ...(name ? { name } : {}) }];
+    const video = /\.(?:mp4|mov|webm)$/i.test(name ?? '') ||
+      /\.(?:mp4|mov|webm)$/i.test(new URL(url).pathname);
+    return [{ type: video ? 'video' : 'file', url, ...(name ? { name } : {}) }];
   }
   return [];
 }
@@ -122,4 +148,12 @@ export function imageCaptionFromContent(content: unknown): string {
   const media = content as Record<string, unknown>;
   const caption = typeof media.description === 'string' ? media.description : media.caption;
   return typeof caption === 'string' ? caption : '';
+}
+
+export function videoCaptionFromContent(content: unknown): string {
+  const media = parseVideoContent(content);
+  if (!media) return '';
+  const caption = typeof media.title === 'string' ? media.title :
+    typeof media.description === 'string' ? media.description : media.caption;
+  return typeof caption === 'string' && !/^https?:\/\//i.test(caption.trim()) ? caption : '';
 }

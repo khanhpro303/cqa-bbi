@@ -272,19 +272,31 @@ describe('Complaint cases panel', () => {
     const caseId = '1dd97edf-faba-4de2-bf51-9d2673d68602'
     const imageId = '27d2a5ad8d384f4f93c3d0f7bc673b81'
     const fileId = 'f6622d0412214e16931ab92e4fd9be67'
+    const videoId = 'b99e09fa7a9e4520af4214db22f0e0ed'
     const work = { ...sampleCase, id: caseId, case_kind: 'internal_work' as const }
     mocks.get.mockImplementation(async (url: string) => {
       if (url.endsWith(`/internal-work/${caseId}`)) return { data: { case: work, events: [] } }
       if (url.endsWith(`/internal-work/${caseId}/attachments`)) return {
-        data: { data: [{ id: imageId, type: 'image', name: 'mau-3x.jpg' }, { id: fileId, type: 'file', name: 'bao-gia.pdf' }] },
+        data: { data: [
+          { id: imageId, type: 'image', name: 'mau-3x.jpg' },
+          { id: fileId, type: 'file', name: 'bao-gia.pdf' },
+          { id: videoId, type: 'video', name: 'Video khách gửi' },
+        ] },
       }
       if (url.endsWith(`/attachments/${imageId}`)) return { data: new Blob(['image'], { type: 'image/jpeg' }) }
       if (url.endsWith(`/attachments/${fileId}`)) return { data: new Blob(['pdf'], { type: 'application/pdf' }) }
+      if (url.endsWith(`/attachments/${videoId}`)) return {
+        data: new Blob(['video'], { type: 'video/mp4' }),
+        headers: { 'content-disposition': "attachment; filename*=UTF-8''Video%20kh%C3%A1ch%20g%E1%BB%ADi.mp4" },
+      }
       return { data: [] }
     })
     const createURL = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:work-image').mockReturnValueOnce('blob:work-file')
     const revokeURL = vi.spyOn(URL, 'revokeObjectURL')
-    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const downloadedNames: string[] = []
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      downloadedNames.push(this.download)
+    })
     const wrapper = shallowMount(CaseDialog, {
       props: {
         modelValue: true, tenantId: 't1', caseId, caseKind: 'internal_work',
@@ -310,6 +322,18 @@ describe('Complaint cases panel', () => {
     )
     expect(download).toHaveBeenCalledTimes(1)
     expect(createURL).toHaveBeenCalledTimes(2)
+
+    const video = wrapper.get(`[data-testid="work-attachment-${videoId}"]`)
+    expect(video.text()).toContain('Video khách gửi')
+    await video.get('[data-testid="work-attachment-download"]').trigger('click')
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith(
+      `/tenants/t1/internal-work/${caseId}/attachments/${videoId}`,
+      expect.objectContaining({ responseType: 'blob' }),
+    )
+    expect(download).toHaveBeenCalledTimes(2)
+    expect(downloadedNames).toEqual(['bao-gia.pdf', 'Video khách gửi.mp4'])
+    expect(createURL).toHaveBeenCalledTimes(3)
 
     wrapper.unmount()
     expect(revokeURL).toHaveBeenCalledWith('blob:work-image')

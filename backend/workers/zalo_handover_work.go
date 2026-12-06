@@ -236,6 +236,13 @@ func zaloOAWorkAttachments(payload ZaloWebhookPayload) []models.WorkAttachmentSo
 			}
 		case "file":
 			source.Name = strings.TrimSpace(attachment.Payload.Name)
+			kind := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(attachment.Payload.Type), "."))
+			name := strings.ToLower(source.Name)
+			if kind == "mp4" || kind == "mov" || kind == "webm" || strings.HasSuffix(name, ".mp4") ||
+				strings.HasSuffix(name, ".mov") || strings.HasSuffix(name, ".webm") {
+				source.Type = "video"
+			}
+		case "video":
 		default:
 			continue
 		}

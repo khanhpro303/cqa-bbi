@@ -49,3 +49,14 @@ func TestChatSessionTranscriptPersonalZaloRecallAndMedia(t *testing.T) {
 		t.Fatalf("recall in a different session leaked the original: %+v", row)
 	}
 }
+
+func TestChatSessionTranscriptPersonalZaloVideoKeepsCaption(t *testing.T) {
+	rows := chatSessionTranscript([]models.Message{{
+		ID: "clip", ContentType: "video",
+		Content: `{"videoUrl":"https://f4-zvc.zdn.vn/clip?sign=fixture","title":"Kiện hàng bị móp"}`,
+	}}, true, nil)
+	if len(rows) != 1 || rows[0].Content != "Kiện hàng bị móp" ||
+		len(rows[0].Attachments) != 1 || rows[0].Attachments[0].Type != "video" {
+		t.Fatalf("incorrect video transcript: %+v", rows)
+	}
+}

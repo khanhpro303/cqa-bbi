@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   fileAttachmentsFromContent, fileLabelFromContent, imageAttachmentsFromContent, imageCaptionFromContent,
+  videoAttachmentsFromContent, videoCaptionFromContent,
 } from '../src/zalo/helpers.js';
 
 test('normalizes original Zalo photo references and preserves the real caption', () => {
@@ -42,6 +43,26 @@ test('rejects unsafe photo references before they enter the signed request', () 
     href: 'not a URL',
   }), []);
   assert.equal(imageCaptionFromContent({ description: 42 }), '');
+});
+
+test('normalizes the native Zalo video URL without substituting its thumbnail', () => {
+  const content = {
+    title: '  Clip kiểm hàng  ',
+    videoUrl: 'https://video.zdn.vn/original.mp4#temporary',
+    thumbUrl: 'https://photo.zdn.vn/thumbnail.jpg',
+  };
+  assert.equal(videoCaptionFromContent(content), '  Clip kiểm hàng  ');
+  assert.deepEqual(videoAttachmentsFromContent(content), [{
+    type: 'video', url: 'https://video.zdn.vn/original.mp4',
+  }]);
+  assert.equal(videoCaptionFromContent(JSON.stringify(content)), '  Clip kiểm hàng  ');
+  assert.deepEqual(videoAttachmentsFromContent(JSON.stringify(content)), videoAttachmentsFromContent(content));
+  assert.deepEqual(fileAttachmentsFromContent({
+    href: 'https://file-stal-1.dlfl.vn/download/1234',
+    fileName: 'Kiem hang.mp4',
+  }), [{ type: 'video', url: 'https://file-stal-1.dlfl.vn/download/1234', name: 'Kiem hang.mp4' }]);
+  assert.deepEqual(videoAttachmentsFromContent({ thumbUrl: 'https://photo.zdn.vn/thumbnail.jpg' }), []);
+  assert.deepEqual(videoAttachmentsFromContent({ videoUrl: 'http://video.zdn.vn/original.mp4' }), []);
 });
 
 test('normalizes Zalo file references and strips path components from the displayed name', () => {

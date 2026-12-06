@@ -153,7 +153,7 @@ func validZaloOAReplyScope(credentials channels.ZaloOACredentials, oaID, groupID
 		return strings.HasPrefix(payload.EventName, "user_send_group_") && payload.Recipient.ID == groupID && payload.OAID == oaID
 	}
 	switch payload.EventName {
-	case "user_send_text", "user_send_image", "user_send_file":
+	case "user_send_text", "user_send_image", "user_send_video", "user_send_file":
 		return payload.Recipient.ID == oaID && (payload.OAID == "" || payload.OAID == oaID)
 	default:
 		return false
