@@ -61,3 +61,44 @@ func (l *LangflowClient) recordFlowUsage(ctx context.Context, apiURL, apiKey, fl
 			ai.AIResponse{InputTokens: in, OutputTokens: out, ReportedCostUSD: res.ReportedCostUSD})
 	}()
 }
+
+// RecordTurnUsage logs a bot turn answered without Langflow (a native
+// agent) where WithLangflowUsageLog asked for flow runs to be logged, with
+// agentKey as the answering agent; it logs nothing when ctx did not ask.
+// Without usage in the result the tokens are estimated from the text sent
+// and received.
+func RecordTurnUsage(ctx context.Context, agentKey, sent string, res LangflowResult) {
+	sink, ok := ctx.Value(langflowUsageKey{}).(langflowUsageLog)
+	if !ok || sink.tenantID == "" {
+		return
+	}
+	scope := sink.scope
+	if agentKey != "" {
+		scope.AgentKey = agentKey
+	}
+	in, out := res.InputTokens, res.OutputTokens
+	if !res.HasUsage {
+		in, out = ai.EstimateTokens(sent), ai.EstimateTokens(res.Text)
+	}
+	go LogAITaskUsage(sink.tenantID, "", scope, ai.NormalizeProvider(res.Provider), strings.TrimSpace(res.Model),
+		ai.AIResponse{InputTokens: in, OutputTokens: out, ReportedCostUSD: res.ReportedCostUSD})
+}
+
+// WithUsageAgentKey bills the AI calls and flow runs made under ctx to
+// agentKey: the answering agent can change after the turn's scope was set
+// (the coordinator routed the turn, or a sales mission took it). "" keeps
+// the scope as it is.
+func WithUsageAgentKey(ctx context.Context, agentKey string) context.Context {
+	if agentKey == "" {
+		return ctx
+	}
+	if scope, ok := AIUsageScopeFrom(ctx); ok && scope.AgentKey != agentKey {
+		scope.AgentKey = agentKey
+		ctx = WithAIUsageScope(ctx, scope)
+	}
+	if sink, ok := ctx.Value(langflowUsageKey{}).(langflowUsageLog); ok && sink.scope.AgentKey != agentKey {
+		sink.scope.AgentKey = agentKey
+		ctx = context.WithValue(ctx, langflowUsageKey{}, sink)
+	}
+	return ctx
+}

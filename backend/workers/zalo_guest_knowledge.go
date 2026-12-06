@@ -65,15 +65,23 @@ func handleZaloOAGuestKnowledge(
 	if replyContext != "" {
 		prompt = strings.TrimSpace(prompt + "\n\n" + replyContext)
 	}
-	result, err := engine.RunGuestKnowledgeWithScope(ctx, langflow, flow, cfg.EncryptionKey, channel.TenantID, sessionScope, text, permission, prompt, plan.GuestKnowledgeRules())
+	// A native agent answers the guest itself, with the same prompt and
+	// knowledge-only tokens; it keeps the guest's conversation per session.
+	var runner engine.FlowRunner = langflow
+	provider, model := "langflow", flow.FlowID
+	if rt, ok := plan.NativeRuntime(); ok && canAnswer {
+		runner = agents.NativeTurn{Runtime: rt, Agent: plan.Selection.Agent, Tier: agents.TierPublic, UserText: text, MessageID: payload.Message.MsgID}
+		provider, model = plan.Selection.Agent.Provider, plan.Selection.Agent.Model
+	}
+	result, err := engine.RunGuestKnowledgeWithScope(ctx, runner, flow, cfg.EncryptionKey, channel.TenantID, sessionScope, text, permission, prompt, plan.GuestKnowledgeRules())
 	if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
 		return adapter.SendTextMessage(ctx, payload.Sender.ID, engine.GuestKnowledgeUnavailableReply)
 	}
 	if err != nil {
-		if isLastAttempt(ctx) || engine.IsPermanentLangflowError(err) {
+		if isLastAttempt(ctx) || engine.IsPermanentLangflowError(err) || errors.Is(err, agents.ErrPermanent) {
 			engine.ReportAIFailure(ctx, engine.AIFailure{
 				TenantID: channel.TenantID, ChannelID: channel.ID, Task: engine.PromptGuestKnowledge,
-				Provider: "langflow", Model: flow.FlowID, Err: err, Urgent: true, Customer: payload.Sender.ID,
+				Provider: provider, Model: model, Err: err, Urgent: true, Customer: payload.Sender.ID,
 			})
 			if sendErr := adapter.SendMessage(ctx, payload.Sender.ID, botUnavailableMessage); sendErr != nil {
 				log.Printf("[worker] failed to send guest knowledge fallback: %v", sendErr)

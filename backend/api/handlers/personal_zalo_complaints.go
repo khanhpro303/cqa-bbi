@@ -107,7 +107,7 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 	return nil
 }
 
-func runPersonalZaloGuest(ctx context.Context, client *engine.LangflowClient, cfg *config.Config, flow engine.LangflowConfig, req personalZaloChatbotRequest, scope string, complaints, staffGroup bool, plan agents.Plan, memory, handoverGuide string) (engine.LangflowResult, error) {
+func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *config.Config, flow engine.LangflowConfig, req personalZaloChatbotRequest, scope string, complaints, staffGroup bool, plan agents.Plan, memory, handoverGuide string) (engine.LangflowResult, error) {
 	rules := plan.GuestKnowledgeRules()
 	if !complaints && (!rules.Knowledge || plan.Mode != agents.ModeAgent) {
 		return engine.RunPersonalZaloGuestKnowledge(ctx, client, flow, cfg.EncryptionKey, req.TenantID, scope, req.Text, "", "", memory, handoverGuide, false, rules)

@@ -218,7 +218,7 @@ func internbotGuestAudience(tenantID string, flow engine.LangflowConfig, plan ag
 	if !plan.KeepGuestCandidates(false) {
 		return internbotAudience{Status: internbotNoDocumentAgent, Tools: []string{}, Agents: []string{}}
 	}
-	if !engine.GuestKnowledgeConfigured(flow) {
+	if !internbotRunsNative(plan) && !engine.GuestKnowledgeConfigured(flow) {
 		return internbotAudience{Status: internbotKnowledgeNotSet, Tools: []string{}, Agents: internbotAgentNames(plan)}
 	}
 	tools := internbotUsableTools(plan, erpMCPListedTools(tenantID, internbotAgentType, true, false), true, internbotReadTool)
@@ -234,12 +234,13 @@ func internbotVerifiedAudience(tenantID string, settings map[string]models.AppSe
 		return internbotAudience{Status: internbotNoAgent, Tools: []string{}, Agents: []string{}}
 	}
 	names := internbotAgentNames(plan)
-	if flow.APIURL == "" || flow.PublicFlowID == "" || canonicalAIFlowID(flow.PublicFlowID) == canonicalAIFlowID(flow.FlowID) {
+	native := internbotRunsNative(plan)
+	if !native && (flow.APIURL == "" || flow.PublicFlowID == "" || canonicalAIFlowID(flow.PublicFlowID) == canonicalAIFlowID(flow.FlowID)) {
 		return internbotAudience{Status: internbotFlowNotSet, Tools: []string{}, Agents: names}
 	}
 	if personalZaloERPAgentToken(settings, internbotAgentType) == "" {
 		_, source := flow.FlowFor(internbotAgentType)
-		if source != engine.LangflowSourceTenant || flow.APIKeySource != engine.LangflowSourceTenant {
+		if !native && (source != engine.LangflowSourceTenant || flow.APIKeySource != engine.LangflowSourceTenant) {
 			return internbotAudience{Status: internbotERPOff, Tools: []string{}, Agents: names}
 		}
 		tools := internbotUsableTools(plan, erpMCPListedTools(tenantID, internbotAgentType, true, false), false, internbotReadTool)
@@ -277,6 +278,20 @@ func internbotUsableTools(plan agents.Plan, listed []erpMCPTool, dryRun bool, ke
 		}
 	}
 	return out
+}
+
+// internbotRunsNative reports whether every agent that may draft runs on the
+// native runtime: the drafts then need none of the tenant's Langflow flows.
+func internbotRunsNative(plan agents.Plan) bool {
+	if plan.Mode != agents.ModeAgent || len(plan.Selection.Candidates) == 0 || !agents.RuntimeAvailable(agents.RuntimeNative) {
+		return false
+	}
+	for _, a := range plan.Selection.Candidates {
+		if a.Runtime != agents.RuntimeNative {
+			return false
+		}
+	}
+	return true
 }
 
 func internbotAgentNames(plan agents.Plan) []string {

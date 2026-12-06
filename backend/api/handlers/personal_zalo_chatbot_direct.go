@@ -68,7 +68,10 @@ type personalZaloDirectGrant struct {
 func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req personalZaloChatbotRequest, identity personalZaloERPIdentity, flow engine.LangflowConfig, sessionScope string, settings map[string]models.AppSetting, plan agents.Plan, draft bool) (personalZaloDirectGrant, error) {
 	grant := personalZaloDirectGrant{flow: flow, skipStockPick: !plan.Allows("inventory_by_line"),
 		productAdvice: plan.UsesRule(engine.PromptProductAdvice)}
-	if identity.AgentType != "private" && flow.PublicFlowID == "" {
+	// A native agent answers with its own model: the tenant's Langflow
+	// flows are not needed, and their checks do not apply.
+	_, native := plan.NativeRuntime()
+	if !native && identity.AgentType != "private" && flow.PublicFlowID == "" {
 		return grant, nil
 	}
 	flowID, flowSource := flow.FlowFor(identity.AgentType)
@@ -77,7 +80,9 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 	if identity.AgentType == "private" {
 		promptKey = "ai_engine_system_prompt_internal"
 	}
-	if flow.APIURL == "" || flowID == "" || canonicalAIFlowID(flow.PublicFlowID) == canonicalAIFlowID(flow.FlowID) ||
+	if native {
+		flowID = agents.RuntimeNative
+	} else if flow.APIURL == "" || flowID == "" || canonicalAIFlowID(flow.PublicFlowID) == canonicalAIFlowID(flow.FlowID) ||
 		(identity.AgentType != "private" && canonicalAIFlowID(flowID) == canonicalAIFlowID(flow.FlowID)) {
 		return grant, nil
 	}
@@ -111,8 +116,8 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 	}
 	if !draft && identity.AgentType == agents.TierPublic && req.ThreadType == personalZaloThreadUser &&
 		identity.Customer.ID != "" && identity.Customer.KiotVietBranchID > 0 &&
-		req.SenderID == req.ThreadID && flow.APIURLSource == engine.LangflowSourceTenant &&
-		flow.APIKeySource == engine.LangflowSourceTenant && plan.Allows(agents.ToolReconcileKiotVietInvoices) {
+		req.SenderID == req.ThreadID && (native || (flow.APIURLSource == engine.LangflowSourceTenant &&
+		flow.APIKeySource == engine.LangflowSourceTenant)) && plan.Allows(agents.ToolReconcileKiotVietInvoices) {
 		permissions.VerifiedZaloCustomerID = identity.Customer.ID
 	}
 	digest := sha256.Sum256([]byte(strings.Join([]string{sessionScope, identity.ID, identity.AgentType, flowID, grant.grantHash}, "\x00")))
@@ -157,7 +162,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		}
 		grant.agentToken = token
 	}
-	if cfg.EncryptionKey != "" && flowSource == engine.LangflowSourceTenant && flow.APIKeySource == engine.LangflowSourceTenant {
+	if cfg.EncryptionKey != "" && (native || (flowSource == engine.LangflowSourceTenant && flow.APIKeySource == engine.LangflowSourceTenant)) {
 		if grant.agentToken == "" {
 			token, err := signKnowledgePreviewToken(cfg.EncryptionKey, req.TenantID, identity.AgentType)
 			if err != nil {
@@ -221,7 +226,7 @@ type personalZaloImageSelection struct {
 	products     []models.ProductAdvisoryImage
 }
 
-func (g personalZaloDirectGrant) run(ctx context.Context, langflow *engine.LangflowClient, channel models.Channel, req personalZaloChatbotRequest) (string, personalZaloImageSelection, error) {
+func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRunner, channel models.Channel, req personalZaloChatbotRequest) (string, personalZaloImageSelection, error) {
 	defer endPersonalZaloReconciliation(context.WithoutCancel(ctx), g.reconciliationID)
 	if g.flowID == "" {
 		return personalZaloERPUnavailable, personalZaloImageSelection{}, nil
