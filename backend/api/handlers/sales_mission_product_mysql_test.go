@@ -88,6 +88,25 @@ func TestSalesMissionProductFactsMySQL(t *testing.T) {
 		t.Fatalf("product options = %s", raw)
 	}
 
+	// The pickers list choices as soon as they open (empty q), and search
+	// customers by phone too.
+	_, body = agentsTestRequest(t, SalesMissionOptions, http.MethodGet, "?pick=customer&q=", tenant, "owner", nil)
+	if raw, _ := json.Marshal(body["customers"]); !strings.Contains(string(raw), `"code":"S062"`) {
+		t.Fatalf("customer choices = %s", raw)
+	}
+	_, body = agentsTestRequest(t, SalesMissionOptions, http.MethodGet, "?pick=product&q=", tenant, "owner", nil)
+	if raw, _ := json.Marshal(body["products"]); strings.Contains(string(raw), "_DK") || !strings.Contains(string(raw), "FF800-2205") {
+		t.Fatalf("product choices = %s", raw)
+	}
+	_, body = agentsTestRequest(t, SalesMissionOptions, http.MethodGet, "?pick=customer&q=khong-co", tenant, "owner", nil)
+	if body["cache_empty"] != false || len(body["customers"].([]any)) != 0 {
+		t.Fatalf("no match = %v", body)
+	}
+	_, body = agentsTestRequest(t, SalesMissionOptions, http.MethodGet, "?pick=customer&q=", pkg.NewUUID(), "owner", nil)
+	if body["cache_empty"] != true {
+		t.Fatalf("empty cache = %v", body)
+	}
+
 	w, body := agentsTestRequest(t, SalesMissionProduct, http.MethodGet, "?sku=FF800-2205&customer=s062", tenant, "owner", nil)
 	if w.Code != http.StatusOK {
 		t.Fatalf("product: %d %v", w.Code, body)
