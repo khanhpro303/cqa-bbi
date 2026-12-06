@@ -63,7 +63,14 @@ type GuestKnowledgeRules struct {
 
 // RunGuestKnowledgeWithScope adds a specialist's signed scope and prompt to a public guest turn.
 func RunGuestKnowledgeWithScope(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text, permission, prompt string, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, "", PromptKnowledgeImages, prompt, "", false, false, rules)
+	return RunGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, prompt, "", rules)
+}
+
+// RunGuestKnowledgeWithMemory is RunGuestKnowledgeWithScope for a Zalo OA
+// guest whose own 1:1 chat has memory (chatmemory PromptContext), added to
+// the prompt as for a personal Zalo guest; "" adds nothing.
+func RunGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text, permission, prompt, memory string, rules GuestKnowledgeRules) (LangflowResult, error) {
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, "", PromptKnowledgeImages, prompt, memory, false, false, rules)
 }
 
 // RunPersonalZaloGuestKnowledge uses the public knowledge grant and the

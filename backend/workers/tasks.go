@@ -843,6 +843,13 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				log.Printf("[worker] Zalo user %s is not a member of GMF group %s (ID: %s). Skipping override.", payload.Sender.ID, matchedGroup.Name, matchedGroup.ZaloGroupID)
 			}
 		}
+		// The chat's memory scope: the group's mã KH in a group chat, whoever
+		// writes; the verified customer's in a 1:1 chat.
+		var memGroup *models.CRMGroup
+		if hasGroup {
+			memGroup = &matchedGroup
+		}
+		memCode, memCodes := zaloOAMemoryScope(matchedChannel.TenantID, customerCode, matchedGroup.ZaloGroupID, memGroup)
 		if matchedGroup.ZaloGroupID == "" || (hasGroup && groupMember) {
 			attachZaloOAReplyContext(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, &payload)
 		}
@@ -1123,7 +1130,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				if !payload.CollectedTurn {
 					if activeSessionID != "" {
 						startChatMemoryTurn(ctx, chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
-							payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, customerCode,
+							payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes,
 							isWhitelisted && matchedGroup.ZaloGroupID == ""), payload, userText, memSenderName)
 					} else {
 						recordGroupLineOutsideSession(ctx, matchedChannel.TenantID, matchedChannel.ID, payload, matchedGroup.ZaloGroupID,
@@ -1243,7 +1250,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				// Record the trigger message; the welcome sent with this ctx
 				// lands in the same chat-memory session.
 				ctx = startChatMemoryTurn(ctx, chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
-					payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, customerCode,
+					payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes,
 					isWhitelisted && matchedGroup.ZaloGroupID == ""), payload, userText, memSenderName)
 				// Send welcome message
 				var sendErr error
@@ -1295,7 +1302,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Images: the tenant's AI model reads what the customer sent, and the
 		// rest of the turn (classifier, bot, chat memory) sees it as text.
 		memTurn := chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
-			payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, customerCode,
+			payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes,
 			isWhitelisted && matchedGroup.ZaloGroupID == "")
 		canCollect := !payload.CollectedTurn && !videoContextAdded && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
 			len(payload.ResolvedReplies) == 0 &&
@@ -1886,7 +1893,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// answering agent's prompt. Empty maps to the flow's own SYSTEM_PROMPT
 		// global (see selectSystemPrompt).
 		systemPromptToUse := basePrompt
-		systemPromptToUse = appendChatMemoryContext(ctx, cfg, matchedChannel.Metadata, systemPromptToUse, memTurn)
+		systemPromptToUse = appendChatMemoryContext(ctx, cfg, matchedChannel.Metadata, systemPromptToUse, memTurn, !groupGuest)
 		if groupAssistant {
 			systemPromptToUse = appendGroupAssistantContext(matchedChannel.TenantID, systemPromptToUse)
 		}

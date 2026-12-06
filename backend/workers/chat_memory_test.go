@@ -23,10 +23,10 @@ func TestWebhookTime(t *testing.T) {
 }
 
 func TestChatMemoryTurnAgentType(t *testing.T) {
-	if got := chatMemoryTurn("t", "c", "s", "u", "", "", "", "", true).AgentType; got != "private" {
+	if got := chatMemoryTurn("t", "c", "s", "u", "", "", "", "", nil, true).AgentType; got != "private" {
 		t.Fatalf("staff 1:1 = %s", got)
 	}
-	if got := chatMemoryTurn("t", "c", "s", "u", "g", "", "", "", false).AgentType; got != "public" {
+	if got := chatMemoryTurn("t", "c", "s", "u", "g", "", "", "", nil, false).AgentType; got != "public" {
 		t.Fatalf("group = %s", got)
 	}
 }
@@ -36,12 +36,12 @@ func TestAppendChatMemoryContextDisabled(t *testing.T) {
 	cfg.ChatMemory.Enabled = true
 	turn := chatmemory.Turn{TenantID: "t", ChannelID: "c", ZaloUserID: "u"}
 	// Off unless the channel turns it on: the prompt is unchanged.
-	if got := appendChatMemoryContext(context.Background(), cfg, `{}`, "base", turn); got != "base" {
+	if got := appendChatMemoryContext(context.Background(), cfg, `{}`, "base", turn, true); got != "base" {
 		t.Fatalf("got %q", got)
 	}
 	// An empty prompt means the flow's own prompt; it must stay empty.
 	on := `{"chat_memory_profile_in_prompt":true}`
-	if got := appendChatMemoryContext(context.Background(), cfg, on, "", turn); got != "" {
+	if got := appendChatMemoryContext(context.Background(), cfg, on, "", turn, true); got != "" {
 		t.Fatalf("got %q", got)
 	}
 }

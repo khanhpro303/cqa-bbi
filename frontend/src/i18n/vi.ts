@@ -1388,7 +1388,7 @@ export default {
   cm_profile_risk_flags: "Cần chú ý",
   chat_memory_settings_title: "Insights khách",
   chat_memory_profile_in_prompt: "Bot dùng hồ sơ khách khi trả lời",
-  chat_memory_profile_in_prompt_hint: "Nối thẻ khách và tóm tắt lần gần nhất vào system prompt. Cần có system prompt trong AI Engine.",
+  chat_memory_profile_in_prompt_hint: "Nối thẻ khách và tóm tắt lần gần nhất vào system prompt (cần system prompt trong AI Engine). Khách chưa xác thực chat 1:1 cũng được nhớ, chỉ trong chính cuộc chat đó. Trong nhóm, hồ sơ theo mã KH của nhóm, như Zalo cá nhân.",
   personal_zalo_chat_memory_profile_in_prompt_hint: "Khi hệ thống bật trí nhớ chat, AI tóm tắt phiên khách sau khi tin nhắn đồng bộ. Công tắc này cho phép Chatbot dùng thẻ khách và tóm tắt gần nhất. Internbot tự dùng trong các cuộc chat đủ điều kiện.",
   chat_memory_issue_alerts: "Gửi cảnh báo vấn đề từ tóm tắt phiên",
   chat_memory_issue_alerts_hint: "Vấn đề mức cao được gửi vào nhóm cảnh báo handover ở trên.",

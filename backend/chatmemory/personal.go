@@ -82,6 +82,31 @@ func PersonalConversationExternalID(subjectType, subjectID string) string {
 
 var errAmbiguousPersonalGroupCustomer = errors.New("personal Zalo group has more than one customer scope")
 
+// GroupMemoryScope turns the mã KH a group chat's CRM group serves into the
+// scope its memory is kept and read under, on the Zalo OA and personal Zalo
+// alike. The scope belongs to the group, never to whoever speaks in it:
+// one code gives (code, nil), and a group with no memory of its own may then
+// start from earlier groups of that code; several codes give ("", codes),
+// the exact set, which reads only the group's own memory and never seeds or
+// inherits by code; no code gives ("", nil).
+func GroupMemoryScope(codes []string) (string, []string) {
+	clean := make([]string, 0, len(codes))
+	for _, code := range codes {
+		if code = strings.TrimSpace(code); code != "" {
+			clean = append(clean, code)
+		}
+	}
+	slices.Sort(clean)
+	clean = slices.Compact(clean)
+	switch len(clean) {
+	case 0:
+		return "", nil
+	case 1:
+		return clean[0], nil
+	}
+	return "", clean
+}
+
 // PersonalGroupCustomerCode returns the active CRM group's single customer
 // code. A shared group can mention multiple customers' private details.
 func PersonalGroupCustomerCode(ctx context.Context, tenantID, channelID, groupID string) (string, error) {
