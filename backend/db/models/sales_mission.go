@@ -29,6 +29,14 @@ type SalesMission struct {
 	FloorPrice float64 `gorm:"not null" json:"floor_price"`
 	// MaxStep bounds one concession (0 = no bound).
 	MaxStep float64 `gorm:"not null;default:0" json:"max_step"`
+	// ListPriceCustom: the manager typed ListPrice instead of taking the ERP
+	// selling price (Dùng giá khác).
+	ListPriceCustom bool `gorm:"not null;default:false" json:"list_price_custom"`
+	// CustomerLast*: what the customer last paid for this SKU (sales
+	// history at save time), shown to the bot to compare. 0/nil = none.
+	CustomerLastPrice    float64    `gorm:"not null;default:0" json:"customer_last_price"`
+	CustomerLastQuantity float64    `gorm:"not null;default:0" json:"customer_last_quantity"`
+	CustomerLastAt       *time.Time `json:"customer_last_at"`
 	// Brief is what the manager tells the agent about the deal: selling
 	// points, why the price is low, what the customer cares about.
 	Brief string `gorm:"type:text" json:"brief"`

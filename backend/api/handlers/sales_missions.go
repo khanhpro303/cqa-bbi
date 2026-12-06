@@ -149,8 +149,10 @@ func SalesMissionOptions(c *gin.Context) {
 	if q := strings.TrimSpace(c.Query("product")); q != "" {
 		var rows []models.CachedProduct
 		like := "%" + q + "%"
+		// "_DK" copies carry no price: a lot is sold by the real SKU, whose
+		// stock already counts its copy (see SalesMissionProduct).
 		db.DB.WithContext(ctx).Where("tenant_id = ? AND (ma LIKE ? OR ten LIKE ?)", tenantID, like, like).
-			Order("ma").Limit(20).Find(&rows)
+			Scopes(engine.ExcludeDKCopies).Order("ma").Limit(20).Find(&rows)
 		products := make([]gin.H, 0, len(rows))
 		for _, p := range rows {
 			products = append(products, gin.H{"sku": p.MA, "name": strings.TrimSpace(p.TEN), "unit": strings.TrimSpace(p.DVT), "price": p.DON_GIA_BAN})

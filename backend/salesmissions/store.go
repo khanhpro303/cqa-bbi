@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math"
 	"strings"
 	"time"
 
@@ -37,8 +38,12 @@ func Create(ctx context.Context, tenantID, userID string, in Input) (*models.Sal
 	if err != nil {
 		return nil, err
 	}
+	facts, err := LookupProduct(ctx, tenantID, in.SKU, in.CustomerCode, true)
+	if err != nil {
+		return nil, err
+	}
 	m := &models.SalesMission{ID: uuid.NewString(), TenantID: tenantID, Status: StatusActive, CreatedBy: userID, UpdatedBy: userID, OwnerUserID: userID}
-	if err := apply(ctx, tenantID, m, in); err != nil {
+	if err := apply(ctx, tenantID, m, in, facts); err != nil {
 		return nil, err
 	}
 	m.CurrentOffer = m.OpeningPrice
@@ -60,6 +65,12 @@ func Update(ctx context.Context, tenantID, id, userID string, in Input) (*models
 	if err != nil {
 		return nil, err
 	}
+	// Cloudify is read before the row is locked: the live read may take
+	// seconds.
+	facts, err := LookupProduct(ctx, tenantID, in.SKU, in.CustomerCode, true)
+	if err != nil {
+		return nil, err
+	}
 	var out models.SalesMission
 	err = conn(ctx).Transaction(func(tx *gorm.DB) error {
 		m, err := lock(tx, tenantID, id)
@@ -72,7 +83,7 @@ func Update(ctx context.Context, tenantID, id, userID string, in Input) (*models
 		if Closed(m.Status) {
 			return ErrClosed
 		}
-		if err := apply(ctx, tenantID, &m, in); err != nil {
+		if err := apply(ctx, tenantID, &m, in, facts); err != nil {
 			return err
 		}
 		if m.Offers == 0 || m.CurrentOffer <= 0 {
@@ -98,14 +109,24 @@ func Update(ctx context.Context, tenantID, id, userID string, in Input) (*models
 }
 
 // apply copies the manager's input and fills product and customer details
-// from the ERP cache.
-func apply(ctx context.Context, tenantID string, m *models.SalesMission, in Input) error {
-	var product models.CachedProduct
-	if err := conn(ctx).Where("tenant_id = ? AND ma = ?", tenantID, in.SKU).First(&product).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return fieldErr("sku", "không tìm thấy mã SKU %s trong dữ liệu ERP", in.SKU)
+// from the ERP (facts, see LookupProduct). The list price is the ERP selling
+// price unless the manager chose another, and the floor may not go below the
+// company's latest purchase price.
+func apply(ctx context.Context, tenantID string, m *models.SalesMission, in Input, facts ProductFacts) error {
+	if in.ListPriceCustom && in.ListPrice <= 0 {
+		return fieldErr("list_price", "nhập giá niêm yết khác, hoặc tắt \"Dùng giá khác\" để lấy giá ERP")
+	}
+	if p := facts.PurchasePrice; p > 0 {
+		if in.FloorPrice < p && !samePrice(in.FloorPrice, p) {
+			return fieldErr("floor_price", "giá sàn thấp hơn giá mua gần nhất của công ty (%s); đặt giá sàn từ mức này trở lên", orderactions.FormatVND(p))
 		}
-		return err
+		// Like the floor, the purchase price must not reach the bot.
+		if MentionsPrice(in.Brief, p) {
+			return fieldErr("brief", "ghi chú cho bot đang có giá mua gần nhất của công ty; bỏ giá này ra vì bot đọc được nội dung này")
+		}
+		if MentionsPrice(in.Title, p) {
+			return fieldErr("title", "tên nhiệm vụ đang có giá mua gần nhất của công ty; bot đọc được tên này")
+		}
 	}
 	name, ok := customerName(ctx, tenantID, in.CustomerCode)
 	if !ok {
@@ -144,14 +165,20 @@ func apply(ctx context.Context, tenantID string, m *models.SalesMission, in Inpu
 	m.Title = in.Title
 	m.CustomerCode = in.CustomerCode
 	m.CustomerName = name
-	m.SKU = product.MA
-	m.ProductName = strings.TrimSpace(product.TEN)
-	m.Unit = strings.TrimSpace(product.DVT)
+	m.SKU = facts.SKU
+	m.ProductName = facts.Name
+	m.Unit = facts.Unit
 	m.Quantity = in.Quantity
 	m.WholeLot = *in.WholeLot
-	m.ListPrice = in.ListPrice
-	if m.ListPrice <= 0 {
-		m.ListPrice = product.DON_GIA_BAN
+	m.ListPriceCustom = in.ListPriceCustom
+	m.ListPrice = facts.ListPrice
+	if in.ListPriceCustom {
+		m.ListPrice = in.ListPrice
+	}
+	m.CustomerLastPrice, m.CustomerLastQuantity, m.CustomerLastAt = 0, 0, nil
+	if last := facts.CustomerLast; last != nil && last.Price > 0 {
+		at := last.Date
+		m.CustomerLastPrice, m.CustomerLastQuantity, m.CustomerLastAt = math.Round(last.Price), last.Quantity, &at
 	}
 	m.OpeningPrice = in.OpeningPrice
 	m.FloorPrice = in.FloorPrice

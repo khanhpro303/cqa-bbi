@@ -508,6 +508,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.GET("/ai-agents/:agentId/revisions", middleware.RequireAnyPermission("ai_agents:r", "sales_agents:r"), handlers.ListAIAgentRevisions)
 			tenant.GET("/sales-missions", middleware.RequirePermission("sales_missions", "r"), handlers.ListSalesMissions)
 			tenant.GET("/sales-missions/options", middleware.RequireAnyPermission("sales_missions:r", "sales_agents:r"), handlers.SalesMissionOptions)
+			tenant.GET("/sales-missions/product", middleware.RequireAnyPermission("sales_missions:r", "sales_agents:r"), middleware.RateLimit(60), handlers.SalesMissionProduct)
 			tenant.GET("/sales-templates", middleware.RequireAnyPermission("sales_missions:r", "sales_agents:r"), handlers.ListSalesTemplates)
 			tenant.POST("/sales-missions", middleware.RequirePermission("sales_missions", "w"), handlers.CreateSalesMission)
 			tenant.GET("/sales-missions/:missionId", middleware.RequirePermission("sales_missions", "r"), handlers.GetSalesMission)

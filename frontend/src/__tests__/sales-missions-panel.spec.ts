@@ -21,10 +21,16 @@ const mission = {
   customer_bid: 1400000, offers: 2, agreed_price: 0, agreed_quantity: 0, order_code: '', outcome: '',
 }
 
+const facts = {
+  sku: 'FF800-2205', name: 'LS2 FF800', unit: 'Cái', list_price: 2050000, purchase_price: 1450000, synced_at: '2026-12-06T01:00:00Z',
+  live: true, copy_sku: 'FF800-2205_DK', stock: 42, customer_last: { price: 1750000, quantity: 20, date: '2026-11-01T00:00:00Z', order_ref: 'SO-9' },
+}
+
 function routeGet(options: Record<string, unknown>) {
   return async (url: string) => {
     if (url === '/tenants/t1/sales-missions') return { data: { missions: [mission] } }
     if (url === '/tenants/t1/sales-missions/options') return { data: options }
+    if (url === '/tenants/t1/sales-missions/product') return { data: { product: facts } }
     if (url === '/tenants/t1/sales-missions/m1') return { data: { mission: { ...mission, bot_brief: 'Giá chào (mục tiêu): 1.700.000 đ' }, events: [] } }
     throw new Error(`unexpected GET ${url}`)
   }
@@ -74,6 +80,35 @@ describe('SalesMissionsPanel', () => {
     vm.draft.brief = ''
     await vm.save()
     expect(vm.errors).toEqual({})
+  })
+
+  it('takes the list price from the ERP and warns against purchase price, stock and the last price', async () => {
+    mocks.get.mockImplementation(routeGet({ agents_enabled: true, agents: [{ key: 'sale', name: 'Sale', is_active: true }], alert_groups: [] }))
+    const wrapper = shallowMount(SalesMissionsPanel, { props: { tenantId: 't1', canEdit: true }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditor(null)
+    Object.assign(vm.draft, { customer_code: 'S062', sku: 'FF800-2205', list_price: 999 })
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/sales-missions/product', { params: { sku: 'FF800-2205', customer: 'S062' } })
+    expect(vm.draft.list_price).toBe(2050000)
+    expect(wrapper.find('[data-testid="sm-facts-stock"]').text()).toContain('42')
+    expect(wrapper.find('[data-testid="sm-facts-purchase"]').text()).toContain('1.450.000')
+    expect(wrapper.find('[data-testid="sm-facts-customer-last"]').text()).toContain('1.750.000')
+
+    Object.assign(vm.draft, { quantity: 50, opening_price: 2100000, floor_price: 1400000 })
+    await flushPromises()
+    expect(vm.priceWarnings.map((w: any) => w.key)).toEqual(['floor-purchase', 'opening-list', 'stock', 'customer-last'])
+    Object.assign(vm.draft, { quantity: 40, opening_price: 1700000, floor_price: 1500000 })
+    await flushPromises()
+    expect(vm.priceWarnings).toEqual([])
+
+    // "Giá khác" keeps the typed price; unticking goes back to the ERP price.
+    vm.draft.list_price_custom = true
+    vm.draft.list_price = 2100000
+    mocks.post.mockResolvedValueOnce({ data: { mission } })
+    await vm.save()
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/t1/sales-missions', expect.objectContaining({ list_price: 2100000, list_price_custom: true }))
   })
 })
 

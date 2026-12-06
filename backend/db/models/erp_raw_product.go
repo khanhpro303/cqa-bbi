@@ -22,6 +22,12 @@ type ERPRawProduct struct {
 	DVT                string    `gorm:"type:varchar(50)" json:"dvt"`
 	CreatedAt          time.Time `gorm:"not null" json:"created_at"`
 	UpdatedAt          time.Time `gorm:"not null" json:"updated_at"`
+
+	// DON_GIA_MUA_GAN_NHAT is the company's latest purchase price from
+	// Cloudify. It is internal: only the sales mission form reads it (to keep
+	// floor prices at or above it), so it stays out of cached_products, which
+	// the bot's product tools read, and out of JSON.
+	DON_GIA_MUA_GAN_NHAT float64 `gorm:"type:decimal(15,2);not null;default:0" json:"-"`
 }
 
 func (ERPRawProduct) TableName() string {
