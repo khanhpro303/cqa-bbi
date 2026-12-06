@@ -120,7 +120,8 @@ func TestUpdateDraftAppendsNoteOnStaffOrder(t *testing.T) {
 	if body.Note != "Giao kho Q7" || body.Lines[0].Note != "gọi trước khi giao" {
 		t.Errorf("staff order: note on line 1, order-level note resent as is: %+v", body)
 	}
-	if !strings.Contains(summary, "Ghi chú chung của đơn (giữ nguyên): Giao kho Q7") || !strings.Contains(summary, "Ghi chú: gọi trước khi giao") {
+	if strings.Contains(summary, "Giao kho Q7") || !strings.Contains(summary, "Ghi chú chung của đơn được giữ nguyên.") ||
+		!strings.Contains(summary, "Ghi chú: gọi trước khi giao") {
 		t.Errorf("unexpected summary: %s", summary)
 	}
 

@@ -682,8 +682,8 @@ func buildUpdateDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 		writeLines(&b, updated)
 	}
 	if strings.TrimSpace(args.Note) != "" {
-		if staffNote := cloudifyText(body, "GHI_CHU"); staffNote != "" {
-			fmt.Fprintf(&b, "Ghi chú chung của đơn (giữ nguyên): %s\n", staffNote)
+		if cloudifyText(body, "GHI_CHU") != "" {
+			b.WriteString("Ghi chú chung của đơn được giữ nguyên.\n")
 		}
 		switch {
 		case newNote == oldNote:
