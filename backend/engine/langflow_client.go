@@ -260,16 +260,16 @@ func (l *LangflowClient) RunFlow(ctx context.Context, sessionID, zaloUserID, mes
 // systemPrompt, when non-empty, overrides the agent's SYSTEM_PROMPT global
 // variable for this request via a tweak; empty means "use the Langflow default".
 func (l *LangflowClient) RunFlowWithOverrides(ctx context.Context, sessionID, zaloUserID, message, apiURL, apiKey, flowID, systemPrompt string) (string, error) {
-	text, err := l.runFlowWithOverrides(ctx, sessionID, zaloUserID, message, apiURL, apiKey, flowID, systemPrompt)
+	res, err := l.runFlowWithOverrides(ctx, sessionID, zaloUserID, message, apiURL, apiKey, flowID, systemPrompt)
 	if err == nil {
-		l.recordFlowUsage(ctx, apiURL, apiKey, flowID, systemPrompt+"\n"+message, LangflowResult{Text: text})
+		l.recordFlowUsage(ctx, apiURL, apiKey, flowID, systemPrompt+"\n"+message, res)
 	}
-	return text, err
+	return res.Text, err
 }
 
-func (l *LangflowClient) runFlowWithOverrides(ctx context.Context, sessionID, zaloUserID, message, apiURL, apiKey, flowID, systemPrompt string) (string, error) {
+func (l *LangflowClient) runFlowWithOverrides(ctx context.Context, sessionID, zaloUserID, message, apiURL, apiKey, flowID, systemPrompt string) (LangflowResult, error) {
 	if apiURL == "" || flowID == "" {
-		return "", fmt.Errorf("langflow integration is not configured")
+		return LangflowResult{}, fmt.Errorf("langflow integration is not configured")
 	}
 
 	url := fmt.Sprintf("%s/api/v1/run/%s", apiURL, flowID)
@@ -310,100 +310,7 @@ func (l *LangflowClient) runFlowWithOverrides(ctx context.Context, sessionID, za
 		"tweaks":      tweaks,
 	}
 
-	bodyBytes, err := json.Marshal(payload)
-	if err != nil {
-		return "", fmt.Errorf("marshal langflow payload: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewBuffer(bodyBytes))
-	if err != nil {
-		return "", fmt.Errorf("create langflow request: %w", err)
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-	if apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+apiKey)
-		req.Header.Set("x-api-key", apiKey)
-	}
-
-	resp, err := l.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("langflow request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("read langflow response: %w", err)
-	}
-
-	if resp.StatusCode != http.StatusOK {
-		return "", &LangflowAPIError{prefix: "langflow api error", StatusCode: resp.StatusCode, body: string(respBody)}
-	}
-
-	var result map[string]interface{}
-	if err := json.Unmarshal(respBody, &result); err != nil {
-		return "", fmt.Errorf("unmarshal langflow response: %w", err)
-	}
-
-	// Langflow response structure is typically nested:
-	// outputs -> [0] -> outputs -> [0] -> results -> message -> text
-	outputs, ok := result["outputs"].([]interface{})
-	if !ok || len(outputs) == 0 {
-		return "", fmt.Errorf("langflow response missing outputs")
-	}
-
-	firstOutput, ok := outputs[0].(map[string]interface{})
-	if !ok {
-		return "", fmt.Errorf("langflow response invalid output format")
-	}
-
-	innerOutputs, ok := firstOutput["outputs"].([]interface{})
-	if !ok || len(innerOutputs) == 0 {
-		return "", fmt.Errorf("langflow response missing inner outputs")
-	}
-
-	innerFirst, ok := innerOutputs[0].(map[string]interface{})
-	if !ok {
-		return "", fmt.Errorf("langflow response invalid inner output format")
-	}
-
-	results, ok := innerFirst["results"].(map[string]interface{})
-	if !ok {
-		// Sometimes Langflow returns text directly under 'outputs[0].outputs[0].text' depending on the version
-		if text, ok := innerFirst["text"].(string); ok {
-			return text, nil
-		}
-		// Also try messages
-		if msgs, ok := innerFirst["messages"].([]interface{}); ok && len(msgs) > 0 {
-			if msgObj, ok := msgs[0].(map[string]interface{}); ok {
-				if text, ok := msgObj["message"].(string); ok {
-					return text, nil
-				}
-				if text, ok := msgObj["text"].(string); ok {
-					return text, nil
-				}
-			}
-		}
-
-		return "", fmt.Errorf("langflow response missing results: %v", innerFirst)
-	}
-
-	msgObj, ok := results["message"].(map[string]interface{})
-	if !ok {
-		// Depending on component, it might just be 'text'
-		if textObj, ok := results["text"].(string); ok {
-			return textObj, nil
-		}
-		return "", fmt.Errorf("langflow response missing message in results")
-	}
-
-	text, ok := msgObj["text"].(string)
-	if !ok {
-		return "", fmt.Errorf("langflow response missing text in message")
-	}
-
-	return text, nil
+	return l.sendAndParse(ctx, url, apiKey, payload)
 }
 
 // LangflowResult carries the chatbot reply text plus best-effort token usage
@@ -417,6 +324,8 @@ type LangflowResult struct {
 	Provider        string
 	HasUsage        bool
 	ReportedCostUSD *float64
+	runID           string
+	traceCostUSD    *float64
 }
 
 // RunFlowWithCustomer keeps the original string-only contract for callers that
@@ -568,6 +477,7 @@ func parseLangflowResult(respBody []byte) (LangflowResult, error) {
 	// Best-effort: scan the whole response for token usage metadata, which
 	// different Langflow component versions place in different spots.
 	res := findTokenUsage(result, "", "")
+	res.runID = firstStringKey(result, "run_id")
 	// Some Langflow/provider versions place model identity beside the usage map
 	// or on the message metadata instead of inside the token counters.
 	provider, responseModel := findModelIdentity(result)
@@ -635,6 +545,9 @@ func parseLangflowResult(respBody []byte) (LangflowResult, error) {
 	}
 
 	res.Text = text
+	if runID := firstStringKey(msgObj, "run_id"); runID != "" {
+		res.runID = runID
+	}
 	return res, nil
 }
 

@@ -110,6 +110,9 @@ func handleZaloOAGuestKnowledge(
 	}
 
 	if canAnswer && (reply != engine.GuestKnowledgeVerificationReply || result.HasUsage) {
+		if runner == langflow {
+			result = langflow.ResolveRunUsage(context.WithoutCancel(ctx), flow.APIURL, flow.APIKey, flow.PublicFlowID, result)
+		}
 		logChatbotAIUsage(channel.TenantID, channel.ID, payload.Sender.ID, "", "public", "", plan.AgentKey(), "", result, text, result.Text)
 	}
 	return nil

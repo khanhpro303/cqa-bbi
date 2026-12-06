@@ -48,17 +48,12 @@ func (l *LangflowClient) recordFlowUsage(ctx context.Context, apiURL, apiKey, fl
 		return
 	}
 	go func() {
-		var flowProvider, flowModel string
-		if res.Provider == "" || res.Model == "" {
-			flowProvider, flowModel = l.FlowModelForUsage(context.Background(), apiURL, apiKey, flowID)
-		}
-		provider, model := ResolveLangflowPricing(res, flowProvider, flowModel)
+		res := l.ResolveRunUsage(context.Background(), apiURL, apiKey, flowID, res)
 		in, out := res.InputTokens, res.OutputTokens
 		if !res.HasUsage {
 			in, out = ai.EstimateTokens(sent), ai.EstimateTokens(res.Text)
 		}
-		LogAITaskUsage(sink.tenantID, "", sink.scope, provider, model,
-			ai.AIResponse{InputTokens: in, OutputTokens: out, ReportedCostUSD: res.ReportedCostUSD})
+		LogAITaskUsage(sink.tenantID, "", sink.scope, res.Provider, res.Model, res.UsageResponse(in, out))
 	}()
 }
 
