@@ -72,8 +72,8 @@ func rowDeps(t *testing.T, code, raw string) orderDraftDeps {
 type sentNoteOrder struct {
 	Note    string      `json:"GHI_CHU"`
 	Created string      `json:"THOI_GIAN_TAO"`
-	Name  string      `json:"TEN_KHACH_HANG"`
-	Lines []orderLine `json:"DON_DAT_HANG_CHI_TIET"`
+	Name    string      `json:"TEN_KHACH_HANG"`
+	Lines   []orderLine `json:"DON_DAT_HANG_CHI_TIET"`
 }
 
 func noteDraft(t *testing.T, tool string, args orderDraftArgs, deps orderDraftDeps) (sentNoteOrder, string) {
