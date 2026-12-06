@@ -23,8 +23,8 @@ import (
 )
 
 func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
+	key := strings.Repeat("fixture-", 4)
 	const (
-		key           = "0123456789abcdef0123456789abcdef"
 		question      = gobyQuestion
 		answer        = "Dạ, LS2 Goby Man có 3 điểm nổi bật ạ.\n• CE EN 13634:2017, mức 2|2|2|2 WR.\n• Cổ cao bảo vệ mắt cá, gót và ngón chân.\n• Da bò và chi tiết phản quang."
 		channelID     = "channel"
