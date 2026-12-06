@@ -24,16 +24,17 @@ import (
 
 func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	const (
-		key          = "0123456789abcdef0123456789abcdef"
-		question     = gobyQuestion
-		answer       = "Dạ, LS2 Goby Man có 3 điểm nổi bật ạ.\n• CE EN 13634:2017, mức 2|2|2|2 WR.\n• Cổ cao bảo vệ mắt cá, gót và ngón chân.\n• Da bò và chi tiết phản quang."
-		channelID    = "channel"
-		tenantID     = "tenant"
-		senderID     = "123456789012345678"
-		oaID         = "oa"
-		originalID   = "original-oa-message"
-		replyID      = "reply-oa-message"
-		originalText = "Nhân viên đã hỏi mẫu LS2 Goby"
+		key           = "0123456789abcdef0123456789abcdef"
+		question      = gobyQuestion
+		answer        = "Dạ, LS2 Goby Man có 3 điểm nổi bật ạ.\n• CE EN 13634:2017, mức 2|2|2|2 WR.\n• Cổ cao bảo vệ mắt cá, gót và ngón chân.\n• Da bò và chi tiết phản quang."
+		channelID     = "channel"
+		tenantID      = "tenant"
+		senderID      = "123456789012345678"
+		oaID          = "oa"
+		originalID    = "original-oa-message"
+		replyID       = "reply-oa-message"
+		originalText  = "Nhân viên đã hỏi mẫu LS2 Goby"
+		langflowRunID = "019b9890-6c77-7357-b491-e27f8307b59f"
 	)
 	database, err := gorm.Open(mysql.New(mysql.Config{
 		DSN:                       "fixture@tcp(127.0.0.1:3306)/fixture",
@@ -118,6 +119,15 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	usageLogs := make(chan models.AIUsageLog, 2)
+	err = database.Callback().Create().After("gorm:create").Register("test:oa-guest-usage", func(tx *gorm.DB) {
+		if row, ok := tx.Statement.Dest.(*models.AIUsageLog); ok {
+			usageLogs <- *row
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var replies []string
 	flowCalls := 0
 	failNetwork := false
@@ -175,7 +185,9 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			if agentsOn && !strings.Contains(prompt, "Tư vấn bảo hành.") {
 				t.Error("guest specialist prompt missing")
 			}
-			body = fmt.Sprintf(`{"provider":"OpenAI","outputs":[{"outputs":[{"results":{"message":{"text":%q,"properties":{"usage":{"input_tokens":9,"output_tokens":7,"model_name":"gpt-5.4"}}}}}]}]}`, answer)
+			body = fmt.Sprintf(`{"outputs":[{"outputs":[{"results":{"message":{"text":%q,"run_id":"%s","properties":{"usage":{"input_tokens":23794,"output_tokens":163}}}}}]}]}`, answer, langflowRunID)
+		case "langflow.test/api/v1/monitor/traces/" + langflowRunID:
+			body = `{"id":"019b9890-6c77-7357-b491-e27f8307b59f","flowId":"public","spans":[{"type":"agent","outputs":{"logs":[{"message":{"inputs":{"response_metadata":{"model_provider":"openai","model_name":"gpt-5.4-2026-03-05","token_usage":{"prompt_tokens":11408,"completion_tokens":41,"prompt_tokens_details":{"cached_tokens":10880}}}}}},{"message":{"inputs":{"response_metadata":{"model_provider":"openai","model_name":"gpt-5.4-2026-03-05","token_usage":{"prompt_tokens":12386,"completion_tokens":122,"prompt_tokens_details":{"cached_tokens":10880}}}}}}]}}]}`
 		case "openapi.zalo.me/v3.0/oa/message/cs":
 			var reply struct {
 				Message struct{ Text string }
@@ -236,6 +248,24 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		}
 		if flowCalls != tc.wantCalls || len(replies) != wantReplies || (wantReplies == 1 && replies[0] != tc.wantReply) {
 			t.Fatalf("guest message %q: replies=%v flowCalls=%d", tc.text, replies, flowCalls)
+		}
+		if tc.wantCalls == 0 {
+			select {
+			case row := <-usageLogs:
+				t.Fatalf("guest message %q unexpectedly logged AI usage: %+v", tc.text, row)
+			default:
+			}
+			continue
+		}
+		select {
+		case row := <-usageLogs:
+			if row.Provider != "openai" || row.Model != "gpt-5.4-2026-03-05" ||
+				row.InputTokens != 23794 || row.OutputTokens != 163 ||
+				row.CostUSD < 0.012969 || row.CostUSD > 0.012971 {
+				t.Fatalf("guest message %q usage = %+v", tc.text, row)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("guest message %q did not log AI usage", tc.text)
 		}
 	}
 

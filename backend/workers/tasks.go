@@ -2839,11 +2839,9 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// the Langflow response when present, else are estimated from text length.
 		// matchedGroup.ID is "" for 1:1 chats; whitelistRec.Name is "" for customers.
 		go func(res engine.LangflowResult) {
-			var flowProvider, flowModel string
-			if res.Provider == "" || res.Model == "" {
-				flowProvider, flowModel = langflowClient.FlowModelForUsage(context.Background(), lfCfg.APIURL, lfCfg.APIKey, flowIDToUse)
+			if !nativeTurn {
+				res = langflowClient.ResolveRunUsage(context.Background(), lfCfg.APIURL, lfCfg.APIKey, flowIDToUse, res)
 			}
-			res.Provider, res.Model = engine.ResolveLangflowPricing(res, flowProvider, flowModel)
 			logChatbotAIUsage(matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, whitelistRec.Name, agentType, matchedGroup.ID, agentPlan.AgentKey(), "", res, systemPromptToUse+langflowInput, res.Text)
 		}(lfRes)
 
@@ -3690,7 +3688,7 @@ func logChatbotAIUsage(tenantID, channelID, senderID, senderName, agentType, gro
 		Model:            model,
 		InputTokens:      inTok,
 		OutputTokens:     outTok,
-		CostUSD:          (ai.AIResponse{Provider: provider, Model: model, InputTokens: inTok, OutputTokens: outTok, ReportedCostUSD: res.ReportedCostUSD}).UsageCostUSD(),
+		CostUSD:          res.UsageResponse(inTok, outTok).UsageCostUSD(),
 		CreatedAt:        time.Now(),
 	}
 	if err := db.DB.Create(&usage).Error; err != nil {
