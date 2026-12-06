@@ -236,7 +236,7 @@
                       <span v-if="a.provider && a.model" class="text-medium-emphasis">{{ ' / ' }}</span>
                       <span v-if="a.model" class="d-inline-flex align-center ga-1">
                         <AIModelIcon :model="a.model" :provider="a.provider" :size="16" />
-                        <span>{{ a.model }}</span>
+                        <span :title="a.model">{{ modelDisplayName(a.provider, a.model) }}</span>
                       </span>
                       <span v-if="!a.provider && !a.model">—</span>
                     </span>
@@ -458,9 +458,11 @@ import {
   type AIProvider,
   type ProviderCredentials,
   defaultModelByProvider,
+  ensureModelCatalog,
   isAIProvider,
-  loadNineRouterModels,
-  loadOpenRouterModels,
+  isKeyedProvider,
+  isModelCatalogLoading,
+  modelDisplayName,
   modelOptionsFor,
   parseProviderCredentials,
   providerOptions,
@@ -604,15 +606,15 @@ function modelItems(provider: AIProvider | '', vision: boolean) {
 }
 
 function isCatalogLoading(provider: AIProvider | '') {
-  return (provider === '9router' && catalog.nineRouterStatus === 'loading') ||
-    (provider === 'openrouter' && catalog.openRouterStatus === 'loading')
+  return isModelCatalogLoading(provider)
 }
 
 const hasSavedNineRouter = computed(() => !!creds.apiKeys['9router'] && !!creds.baseURLs['9router'])
 
 function ensureCatalog(provider: AIProvider | '') {
-  if (provider === 'openrouter') loadOpenRouterModels(props.tenantId)
-  if (provider === '9router' && hasSavedNineRouter.value) loadNineRouterModels(props.tenantId)
+  // Claude/Gemini/OpenAI list their models only for a saved key.
+  if (isKeyedProvider(provider) && !creds.apiKeys[provider]) return
+  ensureModelCatalog(props.tenantId, provider, { nineRouterSaved: hasSavedNineRouter.value })
 }
 
 function providerHint(provider: AIProvider | '', vision: boolean) {
@@ -624,6 +626,13 @@ function providerHint(provider: AIProvider | '', vision: boolean) {
   }
   if (!creds.apiKeys[provider]) return t('tm_no_key', { provider: providerName(provider) })
   if (provider === 'openrouter' && catalog.openRouterStatus === 'error') return t('openrouter_load_failed')
+  if (isKeyedProvider(provider)) {
+    const list = catalog.providers[provider]
+    if (list.reason === 'invalid_api_key') return t('tm_models_key_rejected', { provider: providerName(provider) })
+    if (list.status === 'error' || list.reason === 'provider_error' || list.reason === 'decrypt_failed') {
+      return t(list.models.length ? 'tm_models_stale' : 'tm_models_builtin', { provider: providerName(provider) })
+    }
+  }
   return vision ? t('tm_hint_vision') : t('tm_hint_text')
 }
 
@@ -1032,6 +1041,9 @@ function ensureTaskCatalogs() {
   for (const task of taskAISettings.value) {
     for (const choice of taskPriorityEntries(task)) used.add(choice.provider)
   }
+  for (const agent of props.agents || []) {
+    if (agent.runtime === 'native' && isAIProvider(agent.provider)) used.add(agent.provider)
+  }
   for (const provider of used) ensureCatalog(provider)
 }
 
@@ -1063,7 +1075,7 @@ onMounted(loadAll)
 defineExpose({
   taskAISettings, defaultDraft, defaultSaved, creds, flowSettings, flowSelections, taskSections,
   selectTaskProvider, selectPriorityProvider, setPriorityModel, addTaskFallback, removeTaskFallback, moveTaskPriority,
-  loadTaskAISettings, saveTaskAISettings, selectDefaultProvider, saveDefault, saveFlowAISetting, modelItems, agentFlowLabel,
+  loadTaskAISettings, saveTaskAISettings, selectDefaultProvider, saveDefault, saveFlowAISetting, modelItems, agentFlowLabel, providerHint,
 })
 </script>
 

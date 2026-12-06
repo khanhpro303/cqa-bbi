@@ -610,6 +610,8 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.POST("/settings/ai/test", middleware.RequireRole("owner"), handlers.TestAIKey)
 			tenant.GET("/settings/ai/openrouter-models", middleware.RequirePermission("settings", "r"), handlers.ListOpenRouterFreeModels)
 			tenant.GET("/settings/ai/9router-models", middleware.RequirePermission("settings", "w"), handlers.ListNineRouterModels)
+			// Live model list of a provider (claude, gemini, openai) for the saved key; the key stays on the server.
+			tenant.GET("/settings/ai/models", middleware.RequireAnyPermission("settings:r", "ai_agents:r", "sales_agents:r"), handlers.ListProviderModels)
 			tenant.PUT("/settings/general", middleware.RequirePermission("settings", "w"), handlers.SaveGeneralSettings)
 			tenant.PUT("/settings/password", handlers.ChangePassword)
 

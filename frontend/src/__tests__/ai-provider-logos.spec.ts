@@ -478,7 +478,7 @@ describe('AI provider brand logos', () => {
     ;(editor.vm as any).draft.model = 'claude-sonnet-4-6'
     await flushPromises()
     expect(editor.get('.v-select-selection img').attributes('src')).toBe('/assets/brand/claude-logo.svg')
-    expect(editor.get('.v-text-field-prepend img').attributes('src')).toBe('/assets/brand/claude-logo.svg')
+    expect(editor.get('[data-testid="agent-model"] .v-combobox-prepend img').attributes('src')).toBe('/assets/brand/claude-logo.svg')
     expect(editor.findAll('.v-select-items img').map(img => img.attributes('src'))).toEqual([
       '/assets/brand/openai-logo.svg',
       '/assets/brand/claude-logo.svg',

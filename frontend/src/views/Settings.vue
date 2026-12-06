@@ -150,24 +150,14 @@
                   </td>
                   <td class="text-medium-emphasis">{{ openRouterCatalogMessage }}</td>
                 </tr>
-                <tr>
-                  <td>
-                    <div class="d-flex align-center flex-wrap ga-3 font-weight-medium">
-                      <span class="d-inline-flex align-center ga-1">
-                        <AIProviderIcon provider="claude" :size="16" variant="mark" />
-                        <span>Claude</span>
-                      </span>
-                      <span class="d-inline-flex align-center ga-1">
-                        <AIProviderIcon provider="gemini" :size="16" variant="mark" />
-                        <span>Gemini</span>
-                      </span>
-                      <span class="d-inline-flex align-center ga-1">
-                        <AIProviderIcon provider="openai" :size="16" variant="mark" />
-                        <span>OpenAI</span>
-                      </span>
-                    </div>
+                <tr v-for="provider in keyedProviders" :key="provider" :data-testid="`ai-catalog-${provider}`">
+                  <td class="font-weight-medium">
+                    <span class="d-inline-flex align-center ga-2">
+                      <AIProviderIcon :provider="provider" :size="18" variant="mark" />
+                      <span>{{ keyedProviderLabel[provider] }}</span>
+                    </span>
                   </td>
-                  <td class="text-medium-emphasis">{{ $t('ai_catalog_builtin') }}</td>
+                  <td :class="keyedCatalogProblem(provider) ? 'text-warning' : 'text-medium-emphasis'">{{ keyedCatalogMessage(provider) }}</td>
                 </tr>
               </tbody>
             </v-table>
@@ -298,9 +288,13 @@ import { useAuthStore } from '../stores/auth'
 import {
   type AIProvider,
   clearNineRouterModels,
+  type KeyedProvider,
   defaultModelByProvider,
+  isKeyedProvider,
+  keyedProviders,
   loadNineRouterModels,
   loadOpenRouterModels,
+  loadProviderModels,
   openRouterOptions,
   parseProviderCredentials,
   providerOptions,
@@ -429,6 +423,8 @@ async function saveProvider(provider: AIProvider) {
       ...(model !== undefined && { model }),
     })
     if (tenantId.value !== saveTenant || !await loadSettings([]) || tenantId.value !== saveTenant) return
+    // A new key may see other models: read the list again.
+    if (isKeyedProvider(provider) && creds.apiKeys[provider]) loadProviderModels(tenantId.value, provider, true)
     if (draft.apiKey === submitted.apiKey && draft.baseUrl === submitted.baseUrl && draft.customUrl === submitted.customUrl && draft.model === submitted.model) {
       resetDraft(provider)
     }
@@ -525,14 +521,39 @@ const openRouterCatalogMessage = computed(() => {
   }
 })
 
+const keyedProviderLabel: Record<KeyedProvider, string> = { claude: 'Claude', gemini: 'Gemini', openai: 'OpenAI' }
+
+// A saved key whose list could not be read (the dropdown then shows the
+// built-in list, or the last list that worked).
+function keyedCatalogProblem(provider: KeyedProvider) {
+  const list = catalog.providers[provider]
+  return !!creds.apiKeys[provider] && (list.status === 'error' || (list.status === 'loaded' && !!list.reason && list.reason !== 'no_api_key'))
+}
+
+function keyedCatalogMessage(provider: KeyedProvider) {
+  if (!creds.apiKeys[provider]) return t('ai_catalog_no_key')
+  const list = catalog.providers[provider]
+  if (list.status === 'loading') return t('ai_catalog_loading')
+  if (list.status === 'idle') return t('ai_catalog_not_loaded')
+  if (list.reason === 'invalid_api_key') return t('ai_catalog_key_rejected')
+  if (list.status === 'error' || list.reason) {
+    return list.models.length ? t('ai_catalog_stale', { count: list.models.length }) : t('ai_catalog_provider_failed')
+  }
+  return t('ai_catalog_live_count', { count: list.models.length })
+}
+
+const savedKeyedProviders = computed(() => keyedProviders.filter(provider => !!creds.apiKeys[provider]))
+
 async function refreshCatalogs() {
   refreshingCatalogs.value = true
   try {
     await Promise.all([
       loadOpenRouterModels(tenantId.value, true),
       hasSavedNineRouter.value ? loadNineRouterModels(tenantId.value, true) : Promise.resolve(),
+      ...savedKeyedProviders.value.map(provider => loadProviderModels(tenantId.value, provider, true)),
     ])
-    const failed = catalog.openRouterStatus === 'error' || (hasSavedNineRouter.value && catalog.nineRouterStatus === 'error')
+    const failed = catalog.openRouterStatus === 'error' || (hasSavedNineRouter.value && catalog.nineRouterStatus === 'error') ||
+      savedKeyedProviders.value.some(keyedCatalogProblem)
     showSnack(failed ? t('ai_catalogs_refresh_partial') : t('ai_catalogs_refreshed'), failed ? 'warning' : 'success')
   } finally {
     refreshingCatalogs.value = false
@@ -623,6 +644,7 @@ async function loadTenantSettings() {
   openProviders.value = [creds.defaultProvider]
   loadOpenRouterModels(tenantId.value)
   if (hasSavedNineRouter.value) loadNineRouterModels(tenantId.value)
+  for (const provider of savedKeyedProviders.value) loadProviderModels(tenantId.value, provider)
 }
 
 watch(tenantId, loadTenantSettings)

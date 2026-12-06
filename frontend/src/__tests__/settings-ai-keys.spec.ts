@@ -217,6 +217,11 @@ describe('Settings > AI configuration', () => {
     expect(calls.filter(([url]) => url.endsWith('/9router-models'))).toHaveLength(2)
     expect(calls.filter(([url]) => url.endsWith('/openrouter-models')).at(-1)?.[1]).toEqual({ params: { refresh: 1 } })
     expect(wrapper.get('[data-testid="ai-catalog-9router"]').text()).toContain('nine_router_models_count')
+    // Claude/Gemini/OpenAI lists are re-read only for saved keys.
+    const keyed = calls.filter(([url]) => url.endsWith('/settings/ai/models'))
+    const savedKeyed = ['claude', 'gemini', 'openai'].filter(p => vm.creds.apiKeys[p])
+    expect(savedKeyed.length).toBeGreaterThan(0)
+    expect(keyed.filter(([, config]) => config?.params?.refresh === 1).map(([, config]) => config.params.provider).sort()).toEqual(savedKeyed.sort())
     wrapper.unmount()
   })
 })

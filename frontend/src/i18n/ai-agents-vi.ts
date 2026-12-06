@@ -173,6 +173,7 @@ export default {
   ag_field_flow_hint: 'Để trống: dùng flow của AI Engine theo tầng (khách hoặc nội bộ). Agent phục vụ khách không được chạy trên flow nội bộ.',
   ag_field_provider: 'Nhà cung cấp AI',
   ag_field_model: 'Model',
+  ag_field_model_hint: 'Chọn trong danh sách hoặc gõ tên model.',
   ag_field_max_tool_calls: 'Số lần gọi công cụ tối đa',
   ag_field_temperature: 'Temperature',
   ag_field_max_tool_calls_hint: '0: mặc định (8 lần).',

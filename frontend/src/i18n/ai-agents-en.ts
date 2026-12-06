@@ -173,6 +173,7 @@ export default {
   ag_field_flow_hint: 'Empty: use the AI Engine flow for the tier (customer or staff). A customer-facing agent may not run on the staff flow.',
   ag_field_provider: 'AI provider',
   ag_field_model: 'Model',
+  ag_field_model_hint: 'Pick from the list or type a model ID.',
   ag_field_max_tool_calls: 'Max tool calls',
   ag_field_temperature: 'Temperature',
   ag_field_max_tool_calls_hint: '0: default (8 calls).',

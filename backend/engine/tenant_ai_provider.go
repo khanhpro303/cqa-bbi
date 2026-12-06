@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -189,4 +190,41 @@ func selectTaskAIModel(override, fallback, tenantDefault AITaskModel, baseURL st
 	// A legacy key or a custom gateway for the default provider may be valid
 	// only with that provider. A different vendor uses its own key and URL.
 	return override, "", []string{ai.ProviderAPIKeySettingKey(override.Provider)}
+}
+
+// TenantProviderCredentials returns the tenant's saved key and gateway URL
+// for one provider, picked exactly as a task override of that provider
+// would pick them: the provider's own key, plus the legacy key and default
+// gateway URL only when it is the tenant's default provider. An empty key
+// means none is saved.
+func TenantProviderCredentials(tenantID string, cfg *config.Config, provider string) (apiKey, baseURL string, err error) {
+	byKey, err := loadTenantAISettings(tenantID)
+	if err != nil {
+		return "", "", err
+	}
+	_, baseURL, keyNames := selectTaskAIModel(AITaskModel{Provider: provider, Model: ai.DefaultModel(provider)}, AITaskModel{Provider: "claude"},
+		AITaskModel{Provider: byKey["ai_provider"].ValuePlain, Model: byKey["ai_model"].ValuePlain},
+		byKey["ai_base_url"].ValuePlain)
+	if scopedURL, ok := byKey[ai.ProviderBaseURLSettingKey(provider)]; ok {
+		baseURL = scopedURL.ValuePlain
+	}
+	for _, key := range keyNames {
+		setting, ok := byKey[key]
+		if !ok {
+			continue
+		}
+		if len(setting.ValueEncrypted) > 0 {
+			decrypted, err := pkg.Decrypt(setting.ValueEncrypted, cfg.EncryptionKey)
+			if err != nil {
+				return "", "", fmt.Errorf("failed to decrypt API key: %w", err)
+			}
+			apiKey = string(decrypted)
+		} else {
+			apiKey = setting.ValuePlain
+		}
+		if apiKey != "" {
+			break
+		}
+	}
+	return apiKey, strings.TrimSpace(baseURL), nil
 }

@@ -102,14 +102,18 @@ describe('Task models panel (Agents AI)', () => {
     expect(wrapper.find('[data-testid="ai-task-message_intent-priority-2"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="tm-default"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="ai-flow-model-settings"]').exists()).toBe(false)
-    expect(mocks.get.mock.calls.map(([url]) => url)).toEqual(['/tenants/tenant-1/settings/ai/tasks'])
+    const urls = mocks.get.mock.calls.map(([url]) => url)
+    expect(urls.filter(url => url !== '/tenants/tenant-1/settings/ai/models')).toEqual(['/tenants/tenant-1/settings/ai/tasks'])
+    // Live model lists only for the providers whose key is saved (Claude, OpenAI).
+    expect(mocks.get.mock.calls.filter(([url]) => url === '/tenants/tenant-1/settings/ai/models').map(([, config]) => config.params.provider).sort())
+      .toEqual(['claude', 'openai'])
 
     response = { ...response, default_provider: 'gemini', default_model: 'gemini-2.5-flash' }
     credentials.defaultProvider = 'gemini'
     credentials.defaultModel = 'gemini-2.5-flash'
     await flushPromises()
 
-    expect(mocks.get).toHaveBeenCalledTimes(2)
+    expect(mocks.get.mock.calls.filter(([url]) => url === '/tenants/tenant-1/settings/ai/tasks')).toHaveLength(2)
     expect(inheritedTask.fallbacks).toEqual([{ provider: 'gemini', model: 'gemini-2.5-flash' }])
     expect(wrapper.find('[data-testid="ai-task-message_intent-duplicate-provider"]').exists()).toBe(true)
     wrapper.unmount()
@@ -548,6 +552,32 @@ describe('Task models panel (Agents AI)', () => {
     expect(saveBar.classes()).toContain('px-4')
     expect(saveBar.get('[data-testid="save-ai-task-settings"]').attributes('disabled')).toBeDefined()
     expect(saveBar.text()).toContain('tm_model_required')
+    wrapper.unmount()
+  })
+
+  it('suggests the models the provider returns for the saved key, else the built-in list', async () => {
+    mocks.get.mockImplementation(async (url: string, config?: { params?: { provider?: string } }) => {
+      if (url === '/tenants/tenant-1/settings/ai/models') {
+        return config?.params?.provider === 'claude'
+          ? { data: { provider: 'claude', source: 'live', models: [
+            { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', vision: true },
+            { id: 'claude-text', name: 'Claude Text', vision: false },
+          ] } }
+          : { data: { provider: config?.params?.provider, source: 'none', reason: 'invalid_api_key', models: [] } }
+      }
+      return routeGet()(url)
+    })
+    const wrapper = await mountPanel()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.modelItems('claude', false)).toEqual([
+      { title: 'Claude Sonnet 4.6', value: 'claude-sonnet-4-6' },
+      { title: 'Claude Text', value: 'claude-text' },
+    ])
+    expect(vm.modelItems('claude', true).map((item: any) => item.value)).toEqual(['claude-sonnet-4-6'])
+    // OpenAI rejected the key: the built-in list stays, with a hint saying why.
+    expect(vm.modelItems('openai', false).map((item: any) => item.value)).toContain('gpt-5.4-mini')
+    expect(vm.providerHint('openai', false)).toContain('tm_models_key_rejected')
     wrapper.unmount()
   })
 })
