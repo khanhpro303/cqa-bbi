@@ -84,9 +84,13 @@ func (a *Analyzer) runERPProductCacheJob(ctx context.Context, job models.Job) (*
 
 	// 4. Map products to the cache structure
 	cachedProducts := make([]map[string]interface{}, 0, len(allProducts))
+	// purchasePrices[i] is cachedProducts[i]'s latest purchase price. It goes
+	// to erp_raw_products only, never into the cache document.
+	purchasePrices := make([]float64, 0, len(allProducts))
 	createdAtUnix := time.Now().Unix()
 	for _, p := range allProducts {
 		cachedProducts = append(cachedProducts, buildERPProductCacheDoc(p, erpURL, createdAtUnix))
+		purchasePrices = append(purchasePrices, firstFloatVal(p, "DON_GIA_MUA_GAN_NHAT", "don_gia_mua_gan_nhat"))
 	}
 
 	// Extract unique product groups and save to app_settings table
@@ -139,7 +143,7 @@ func (a *Analyzer) runERPProductCacheJob(ctx context.Context, job models.Job) (*
 
 	// 5.1 Batch insert raw crawl rows to erp_raw_products
 	rawProducts := make([]models.ERPRawProduct, 0, len(cachedProducts))
-	for _, p := range cachedProducts {
+	for i, p := range cachedProducts {
 		var price float64
 		if val, ok := p["DON_GIA_BAN"].(float64); ok {
 			price = val
@@ -163,6 +167,8 @@ func (a *Analyzer) runERPProductCacheJob(ctx context.Context, job models.Job) (*
 			DVT:                getStringVal(p, "DVT"),
 			CreatedAt:          now,
 			UpdatedAt:          now,
+
+			DON_GIA_MUA_GAN_NHAT: purchasePrices[i],
 		})
 	}
 

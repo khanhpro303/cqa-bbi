@@ -14,6 +14,7 @@ package salesmissions
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -138,6 +139,9 @@ type Input struct {
 	// OwnerUserID is the person in charge ("" = whoever saves it first).
 	OwnerUserID string     `json:"owner_user_id"`
 	Deadline    *time.Time `json:"deadline"`
+	// ListPriceCustom keeps ListPrice as typed ("Dùng giá khác"); otherwise
+	// the ERP selling price is used whatever ListPrice says.
+	ListPriceCustom bool `json:"list_price_custom"`
 }
 
 // Normalize trims and checks a manager's input.
@@ -373,6 +377,20 @@ func Brief(m models.SalesMission, loc *time.Location, pending ...models.SalesMis
 	fmt.Fprintf(&b, "Lô: %s\n", lot)
 	if m.ListPrice > 0 {
 		fmt.Fprintf(&b, "Giá sỉ thường: %s / %s\n", orderactions.FormatVND(m.ListPrice), unitText(m.Unit))
+	}
+	if m.CustomerLastPrice > 0 {
+		last := fmt.Sprintf("Khách mua mã này lần gần nhất: %s / %s", orderactions.FormatVND(m.CustomerLastPrice), unitText(m.Unit))
+		var extra []string
+		if m.CustomerLastQuantity > 0 {
+			extra = append(extra, fmt.Sprintf("%s %s", strconv.FormatFloat(m.CustomerLastQuantity, 'f', -1, 64), unitText(m.Unit)))
+		}
+		if m.CustomerLastAt != nil {
+			extra = append(extra, "ngày "+m.CustomerLastAt.In(loc).Format("02/01/2006"))
+		}
+		if len(extra) > 0 {
+			last += " (" + strings.Join(extra, ", ") + ")"
+		}
+		b.WriteString(last + "\n")
 	}
 	fmt.Fprintf(&b, "Giá chào (mục tiêu): %s / %s\n", orderactions.FormatVND(m.OpeningPrice), unitText(m.Unit))
 	fmt.Fprintf(&b, "Giá đang chào khách: %s\n", orderactions.FormatVND(currentOffer(m)))

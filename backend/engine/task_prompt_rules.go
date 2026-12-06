@@ -29,6 +29,10 @@ var (
 
 // TaskPromptRule adds tenant instructions when the named task is used.
 // It follows that task's channel, tool and audience checks.
+//
+// A rule without TaskKey is a section rule: it stands on its own under the
+// section (Group) and is added to the answering bot's prompt on every chat
+// turn (agents.Plan.ReplyGuide), or only when the agent has one of Tools.
 type TaskPromptRule struct {
 	ID      string `json:"id"`
 	Group   string `json:"group"`
@@ -38,6 +42,35 @@ type TaskPromptRule struct {
 	// Missing fields on existing rules mean enabled and default order.
 	Disabled bool `json:"disabled"`
 	Position int  `json:"position"`
+	// Tools (section rules only): the rule is added when the answering
+	// agent has any of them; none = every agent.
+	Tools []string `json:"tools,omitempty"`
+}
+
+// SectionRuleValidator reports whether a section rule may live in group
+// and be gated by tools. The agents package sets it (it knows the sections
+// that hold bot rules and the tool catalog); without it no section rule is
+// accepted.
+var SectionRuleValidator func(group string, tools []string) bool
+
+// IsSection reports whether the rule is a section rule (no target task).
+func (r TaskPromptRule) IsSection() bool { return r.TaskKey == "" }
+
+// Same reports whether two rules hold the same saved values.
+func (r TaskPromptRule) Same(o TaskPromptRule) bool {
+	return r.ID == o.ID && r.Group == o.Group && r.TaskKey == o.TaskKey && r.Title == o.Title && r.Value == o.Value &&
+		r.Disabled == o.Disabled && r.Position == o.Position && slices.Equal(r.Tools, o.Tools)
+}
+
+func normalizeRuleTools(tools []string) []string {
+	var out []string
+	for _, t := range tools {
+		if t = strings.TrimSpace(t); t != "" && !slices.Contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // AllowsCustomRules excludes literal messages, machine-readable outputs and
@@ -67,8 +100,24 @@ func sortTaskPromptRules(rules []TaskPromptRule) {
 	})
 }
 
+// sectionRuleMark starts the key part of a section rule's setting key; no
+// task key starts with it, so task and section rules never share a pattern.
+const sectionRuleMark = "@"
+
 func (r TaskPromptRule) settingKey() string {
+	if r.IsSection() {
+		return taskPromptRulePrefix + sectionRuleMark + r.Group + ":" + r.ID
+	}
 	return taskPromptRulePrefix + r.TaskKey + ":" + r.ID
+}
+
+// pattern matches the setting keys of the rules that share r's budget: the
+// task's rules, or the section's rules.
+func (r TaskPromptRule) pattern() string {
+	if r.IsSection() {
+		return taskPromptRulePrefix + sectionRuleMark + strings.ReplaceAll(r.Group, "_", "!_") + ":%"
+	}
+	return taskPromptRulePattern(r.TaskKey)
 }
 
 func taskPromptRulePattern(taskKey string) string {
@@ -86,12 +135,61 @@ func readTaskPromptRule(setting models.AppSetting) (TaskPromptRule, bool) {
 		return TaskPromptRule{}, false
 	}
 	rule.ID = setting.ID
+	if rule.IsSection() {
+		rule.Tools = normalizeRuleTools(rule.Tools)
+		if rule.Group == "" || setting.SettingKey != rule.settingKey() || strings.TrimSpace(rule.Value) == "" {
+			return TaskPromptRule{}, false
+		}
+		return rule, true
+	}
 	prompt, ok := LookupTaskPrompt(rule.TaskKey)
 	if !ok || setting.SettingKey != rule.settingKey() || strings.TrimSpace(rule.Value) == "" {
 		return TaskPromptRule{}, false
 	}
-	rule.Group = prompt.Group
+	rule.Group, rule.Tools = prompt.Group, nil
 	return rule, true
+}
+
+// SectionRules returns the tenant's enabled section rules in their order.
+// A rule saved before the limits were introduced that would push its
+// section over TaskPromptRuleCharacterLimit is left out, as for task rules.
+func SectionRules(ctx context.Context, tenantID string) ([]TaskPromptRule, error) {
+	if tenantID == "" || db.DB == nil {
+		return nil, nil
+	}
+	var settings []models.AppSetting
+	if err := db.DB.WithContext(ctx).Select("id", "setting_key", "value_plain").
+		Where("tenant_id = ? AND setting_key LIKE ?", tenantID, taskPromptRulePrefix+sectionRuleMark+"%").
+		Order("created_at, id").Find(&settings).Error; err != nil {
+		return nil, err
+	}
+	var rules []TaskPromptRule
+	for _, setting := range settings {
+		if rule, ok := readTaskPromptRule(setting); ok && rule.IsSection() && !rule.Disabled {
+			rules = append(rules, rule)
+		}
+	}
+	sortTaskPromptRules(rules)
+	remaining := map[string]int{}
+	kept := rules[:0]
+	for _, rule := range rules {
+		left, seen := remaining[rule.Group]
+		if !seen {
+			left = TaskPromptRuleCharacterLimit
+		}
+		if size := rule.characterCount(); size <= left {
+			remaining[rule.Group] = left - size
+			kept = append(kept, rule)
+		} else {
+			remaining[rule.Group] = left
+		}
+	}
+	return kept, nil
+}
+
+// Text is the rule as it is added to a prompt: title, then the rule.
+func (r TaskPromptRule) Text() string {
+	return r.Title + "\n" + r.Value
 }
 
 func TaskPromptRules(ctx context.Context, tenantID string) ([]TaskPromptRule, error) {
@@ -113,14 +211,26 @@ func TaskPromptRules(ctx context.Context, tenantID string) ([]TaskPromptRule, er
 // SaveTaskPromptRule returns the saved rule and its previous state for auditing.
 func SaveTaskPromptRule(ctx context.Context, tenantID, id string, rule TaskPromptRule) (TaskPromptRule, TaskPromptRule, error) {
 	var previous TaskPromptRule
-	prompt, ok := LookupTaskPrompt(rule.TaskKey)
+	rule.TaskKey = strings.TrimSpace(rule.TaskKey)
 	rule.Title = strings.TrimSpace(rule.Title)
 	rule.Value = strings.TrimSpace(rule.Value)
-	if tenantID == "" || !ok || rule.Title == "" || rule.Value == "" || utf8.RuneCountInString(rule.Title) > 120 || rule.Position < 0 {
+	if tenantID == "" || rule.Title == "" || rule.Value == "" || utf8.RuneCountInString(rule.Title) > 120 || rule.Position < 0 {
 		return TaskPromptRule{}, previous, ErrInvalidTaskPromptRule
 	}
-	if !prompt.AllowsCustomRules() {
-		return TaskPromptRule{}, previous, ErrTaskPromptRuleIneligible
+	if rule.IsSection() {
+		rule.Group, rule.Tools = strings.TrimSpace(rule.Group), normalizeRuleTools(rule.Tools)
+		if rule.Group == "" || SectionRuleValidator == nil || !SectionRuleValidator(rule.Group, rule.Tools) {
+			return TaskPromptRule{}, previous, ErrTaskPromptRuleIneligible
+		}
+	} else {
+		prompt, ok := LookupTaskPrompt(rule.TaskKey)
+		if !ok {
+			return TaskPromptRule{}, previous, ErrInvalidTaskPromptRule
+		}
+		if !prompt.AllowsCustomRules() {
+			return TaskPromptRule{}, previous, ErrTaskPromptRuleIneligible
+		}
+		rule.Group, rule.Tools = prompt.Group, nil
 	}
 	if rule.characterCount() > TaskPromptRuleCharacterLimit {
 		return TaskPromptRule{}, previous, ErrTaskPromptRuleTooLong
@@ -136,7 +246,6 @@ func SaveTaskPromptRule(ctx context.Context, tenantID, id string, rule TaskPromp
 		id = parsed.String()
 		rule.ID = id
 	}
-	rule.Group = prompt.Group
 	value, err := json.Marshal(rule)
 	if err != nil {
 		return TaskPromptRule{}, previous, err
@@ -156,13 +265,13 @@ func SaveTaskPromptRule(ctx context.Context, tenantID, id string, rule TaskPromp
 		if !rule.Disabled {
 			var settings []models.AppSetting
 			if err := tx.Select("id", "setting_key", "value_plain").
-				Where("tenant_id = ? AND setting_key LIKE ? ESCAPE '!' AND id <> ?", tenantID, taskPromptRulePattern(rule.TaskKey), rule.ID).
+				Where("tenant_id = ? AND setting_key LIKE ? ESCAPE '!' AND id <> ?", tenantID, rule.pattern(), rule.ID).
 				Find(&settings).Error; err != nil {
 				return err
 			}
 			total := rule.characterCount()
 			for _, setting := range settings {
-				if other, ok := readTaskPromptRule(setting); ok && other.TaskKey == rule.TaskKey && !other.Disabled {
+				if other, ok := readTaskPromptRule(setting); ok && other.TaskKey == rule.TaskKey && other.Group == rule.Group && !other.Disabled {
 					total += other.characterCount()
 					if total > TaskPromptRuleCharacterLimit {
 						return ErrTaskPromptRuleTooLong
@@ -175,7 +284,7 @@ func SaveTaskPromptRule(ctx context.Context, tenantID, id string, rule TaskPromp
 				ID: rule.ID, TenantID: tenantID, SettingKey: rule.settingKey(), ValuePlain: string(value),
 			}).Error
 		}
-		if previous == rule {
+		if previous.Same(rule) {
 			return nil
 		}
 		if err := recordTaskPromptRuleRevision(tx, tenantID, previous); err != nil {

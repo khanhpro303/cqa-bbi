@@ -130,22 +130,53 @@ func (c *CloudifyClient) InventoryStock(endpoint string, usePost bool, sku strin
 // from the main warehouse rows in TON_KHO_CHI_TIET. When Cloudify omits the
 // main warehouse, zero is confirmed by reconciling both product totals.
 func (c *CloudifyClient) MainWarehouseAvailableStock(ctx context.Context, sku string) (float64, error) {
+	product, err := c.MainWarehouseProduct(ctx, sku)
+	return product.Available, err
+}
+
+// InventoryProduct is one SKU's main-warehouse available stock with the
+// product row Cloudify returned beside it (price fields such as DON_GIA_BAN,
+// when the endpoint includes them).
+type InventoryProduct struct {
+	Available float64
+	Fields    map[string]interface{}
+}
+
+// MainWarehouseProduct reads MainWarehouseAvailableStock and keeps the
+// product row of the exact SKU.
+func (c *CloudifyClient) MainWarehouseProduct(ctx context.Context, sku string) (InventoryProduct, error) {
 	if strings.TrimSpace(sku) == "" {
-		return 0, fmt.Errorf("inventory available stock: SKU is required")
+		return InventoryProduct{}, fmt.Errorf("inventory available stock: SKU is required")
 	}
 
 	items, err := c.searchCustomEndpointWithBodyContext(ctx, InventoryTotalStockEndpoint, map[string]interface{}{
 		"MA_HANG": sku,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("inventory available stock MA_HANG=%s: %w", sku, err)
+		return InventoryProduct{}, fmt.Errorf("inventory available stock MA_HANG=%s: %w", sku, err)
 	}
 
 	stock, err := mainWarehouseAvailableStockFromInventoryItems(items, sku)
 	if err != nil {
-		return 0, fmt.Errorf("inventory available stock MA_HANG=%s: %w", sku, err)
+		return InventoryProduct{}, fmt.Errorf("inventory available stock MA_HANG=%s: %w", sku, err)
 	}
-	return stock, nil
+	out := InventoryProduct{Available: stock}
+	for _, item := range items {
+		if code, _ := item["MA_HANG"].(string); code == sku {
+			out.Fields = item
+			break
+		}
+	}
+	return out, nil
+}
+
+// InventoryNumber reads a numeric field of a Cloudify row (number or
+// numeric string); ok is false when it is missing or not a number.
+func InventoryNumber(row map[string]interface{}, key string) (float64, bool) {
+	if row == nil {
+		return 0, false
+	}
+	return strictInventoryNumber(row[key])
 }
 
 func mainWarehouseAvailableStockFromInventoryItems(items []map[string]interface{}, sku string) (float64, error) {

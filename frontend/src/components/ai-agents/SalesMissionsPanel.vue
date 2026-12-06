@@ -105,6 +105,37 @@
                 @update:model-value="pickProduct"
               />
             </v-col>
+            <v-col v-if="draft.sku" cols="12">
+              <v-card variant="tonal" density="compact" class="pa-3" data-testid="sm-product-facts">
+                <div v-if="factsLoading" class="text-caption text-medium-emphasis">{{ $t('sm_facts_loading') }}</div>
+                <div v-else-if="facts" class="facts">
+                  <div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('sm_facts_price') }}</div>
+                    <div class="font-weight-medium tabular" data-testid="sm-facts-price">{{ facts.list_price ? vnd(facts.list_price) : $t('sm_facts_no_price') }}</div>
+                    <div class="text-caption text-medium-emphasis">{{ facts.live ? $t('sm_facts_live') : $t('sm_facts_synced', { time: formatTime(facts.synced_at) }) }}</div>
+                  </div>
+                  <div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('sm_facts_stock') }}</div>
+                    <div class="font-weight-medium tabular" data-testid="sm-facts-stock">{{ facts.stock === null ? $t('sm_facts_stock_unknown') : `${facts.stock} ${(facts.unit || '').toLowerCase()}` }}</div>
+                    <div class="text-caption text-medium-emphasis">{{ facts.copy_sku ? $t('sm_facts_stock_with_copy', { copy: facts.copy_sku }) : $t('sm_facts_stock_main') }}</div>
+                  </div>
+                  <div>
+                    <div class="text-caption text-medium-emphasis"><v-icon size="x-small" icon="mdi-eye-off-outline" /> {{ $t('sm_facts_purchase') }}</div>
+                    <div class="font-weight-medium tabular" data-testid="sm-facts-purchase">{{ facts.purchase_price ? vnd(facts.purchase_price) : $t('sm_facts_no_price') }}</div>
+                    <div class="text-caption text-medium-emphasis">{{ $t('sm_facts_purchase_hint') }}</div>
+                  </div>
+                  <div>
+                    <div class="text-caption text-medium-emphasis"><v-icon size="x-small" icon="mdi-eye-outline" /> {{ $t('sm_facts_customer_last') }}</div>
+                    <div class="font-weight-medium tabular" data-testid="sm-facts-customer-last">{{ facts.customer_last ? vnd(facts.customer_last.price) : (draft.customer_code ? $t('sm_facts_customer_none') : $t('sm_facts_pick_customer')) }}</div>
+                    <div v-if="facts.customer_last" class="text-caption text-medium-emphasis">
+                      {{ $t('sm_facts_customer_last_detail', { qty: facts.customer_last.quantity, unit: (facts.unit || '').toLowerCase(), date: formatDate(facts.customer_last.date) }) }}
+                    </div>
+                    <div v-else class="text-caption text-medium-emphasis">{{ $t('sm_facts_customer_last_hint') }}</div>
+                  </div>
+                </div>
+                <div v-else class="text-caption text-error">{{ factsError || $t('sm_facts_failed') }}</div>
+              </v-card>
+            </v-col>
             <v-col cols="12" md="4">
               <v-text-field v-model.number="draft.quantity" type="number" min="1" :label="$t('sm_field_quantity')" :error-messages="fieldError('quantity')"
                 variant="outlined" density="compact" data-testid="sm-field-quantity" />
@@ -121,8 +152,16 @@
           <div class="text-subtitle-2 font-weight-bold mt-4 mb-2">{{ $t('sm_section_price') }}</div>
           <v-row dense>
             <v-col cols="12" md="6">
-              <v-text-field v-model.number="draft.list_price" type="number" :label="$t('sm_field_list_price')" :hint="$t('sm_field_list_price_hint')"
-                persistent-hint variant="outlined" density="compact" :suffix="vndSuffix(draft.list_price)" />
+              <v-text-field v-model.number="draft.list_price" type="number" :label="$t('sm_field_list_price')"
+                :hint="draft.list_price_custom ? $t('sm_field_list_price_hint') : $t('sm_field_list_price_locked_hint')"
+                :readonly="!draft.list_price_custom" :error-messages="fieldError('list_price')"
+                persistent-hint variant="outlined" density="compact" :suffix="vndSuffix(draft.list_price)"
+                :prepend-inner-icon="draft.list_price_custom ? undefined : 'mdi-lock-outline'" data-testid="sm-field-list-price">
+                <template #append>
+                  <v-checkbox-btn v-model="draft.list_price_custom" density="compact" data-testid="sm-field-list-price-custom" @update:model-value="toggleCustomPrice" />
+                  <span class="text-caption text-no-wrap">{{ $t('sm_field_list_price_custom') }}</span>
+                </template>
+              </v-text-field>
             </v-col>
             <v-col cols="12" md="6">
               <v-text-field v-model.number="draft.opening_price" type="number" :label="$t('sm_field_opening')" :hint="$t('sm_field_opening_hint')"
@@ -139,6 +178,8 @@
                 persistent-hint variant="outlined" density="compact" :suffix="vndSuffix(draft.max_step)" />
             </v-col>
           </v-row>
+          <v-alert v-for="w in priceWarnings" :key="w.key" :type="w.error ? 'error' : 'warning'" variant="tonal" density="compact" class="mt-2"
+            :data-testid="`sm-warn-${w.key}`">{{ w.text }}</v-alert>
 
           <div class="d-flex align-center mt-4 mb-2">
             <div class="text-subtitle-2 font-weight-bold flex-grow-1">{{ $t('sm_section_how') }}</div>
@@ -300,6 +341,23 @@ export interface SalesMission {
   manager_price?: number
   last_instruction?: string
   bot_brief?: string
+  list_price_custom?: boolean
+  customer_last_price?: number
+}
+
+// ProductFacts is GET /sales-missions/product: the ERP view of a product.
+// purchase_price is internal; the bot never sees it.
+interface ProductFacts {
+  sku: string
+  name: string
+  unit: string
+  list_price: number
+  purchase_price: number
+  synced_at: string
+  live: boolean
+  copy_sku?: string
+  stock: number | null
+  customer_last?: { price: number, quantity: number, date: string, order_ref: string } | null
 }
 
 interface MissionQuestion {
@@ -398,6 +456,9 @@ function vnd(v: number | null | undefined): string {
 function vndSuffix(v: number | null | undefined): string {
   return v ? vndFormat.format(v) : ''
 }
+function formatDate(s: string): string {
+  return new Date(s).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' })
+}
 function formatTime(s: string): string {
   return new Date(s).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })
 }
@@ -435,6 +496,7 @@ interface Draft {
   quantity: number
   whole_lot: boolean
   list_price: number
+  list_price_custom: boolean
   opening_price: number
   floor_price: number
   max_step: number
@@ -457,7 +519,7 @@ const productItems = ref<{ title: string, value: string, price?: number }[]>([])
 
 function emptyDraft(): Draft {
   return {
-    id: '', title: '', customer_code: '', sku: '', quantity: 1, whole_lot: true, list_price: 0, opening_price: 0, floor_price: 0,
+    id: '', title: '', customer_code: '', sku: '', quantity: 1, whole_lot: true, list_price: 0, list_price_custom: false, opening_price: 0, floor_price: 0,
     max_step: 0, brief: '', agent_key: '', close_mode: 'customer_confirm', alert_group_id: '', owner_user_id: '', deadline_local: '',
   }
 }
@@ -473,7 +535,7 @@ function openEditor(m: SalesMission | null) {
   if (m) {
     draft.value = {
       id: m.id, title: m.title, customer_code: m.customer_code, sku: m.sku, quantity: m.quantity, whole_lot: m.whole_lot,
-      list_price: m.list_price, opening_price: m.opening_price, floor_price: m.floor_price, max_step: m.max_step, brief: m.brief,
+      list_price: m.list_price, list_price_custom: !!m.list_price_custom, opening_price: m.opening_price, floor_price: m.floor_price, max_step: m.max_step, brief: m.brief,
       agent_key: m.agent_key, close_mode: m.close_mode, alert_group_id: m.alert_group_id, owner_user_id: m.owner_user_id || '',
       deadline_local: toLocalInput(m.deadline),
     }
@@ -484,8 +546,10 @@ function openEditor(m: SalesMission | null) {
     customerItems.value = []
     productItems.value = []
   }
+  facts.value = null
   detailOpen.value = false
   editor.value = true
+  loadFacts()
 }
 function fieldError(field: string): string[] {
   return errors.value[field] ? [errors.value[field]] : []
@@ -510,8 +574,66 @@ watch(productSearch, q => {
 })
 function pickProduct(sku: string) {
   const item = productItems.value.find(i => i.value === sku)
-  if (item?.price && !draft.value.list_price) draft.value.list_price = item.price
+  if (item?.price && !draft.value.list_price_custom) draft.value.list_price = item.price
 }
+
+// ---- product facts: ERP price, stock, purchase price, customer's last price ----
+const facts = ref<ProductFacts | null>(null)
+const factsLoading = ref(false)
+const factsError = ref('')
+let factsSeq = 0
+async function loadFacts() {
+  const { sku, customer_code: customer } = draft.value
+  const seq = ++factsSeq
+  factsError.value = ''
+  if (!sku) {
+    facts.value = null
+    return
+  }
+  factsLoading.value = true
+  try {
+    const { data } = await api.get(`${base.value}/product`, { params: { sku, customer } })
+    if (seq !== factsSeq) return
+    facts.value = data.product
+    // The ERP price is the list price unless the manager chose another.
+    if (facts.value && !draft.value.list_price_custom) draft.value.list_price = facts.value.list_price
+  } catch (e: any) {
+    if (seq !== factsSeq) return
+    facts.value = null
+    factsError.value = e?.response?.data?.message || ''
+  } finally {
+    if (seq === factsSeq) factsLoading.value = false
+  }
+}
+watch(() => [draft.value.sku, draft.value.customer_code], () => { if (editor.value) loadFacts() })
+function toggleCustomPrice(custom: boolean | null) {
+  if (!custom && facts.value) draft.value.list_price = facts.value.list_price
+}
+
+// priceWarnings: checks against the ERP while the manager types. Only the
+// floor below the purchase price blocks saving (the server refuses it too).
+const priceWarnings = computed(() => {
+  const out: { key: string, text: string, error?: boolean }[] = []
+  const f = facts.value
+  const d = draft.value
+  if (!f) return out
+  const opening = Number(d.opening_price) || 0
+  const floor = Number(d.floor_price) || 0
+  const qty = Number(d.quantity) || 0
+  if (f.purchase_price && floor && floor < f.purchase_price) {
+    out.push({ key: 'floor-purchase', error: true, text: t('sm_warn_floor_purchase', { price: vnd(f.purchase_price) }) })
+  }
+  if (f.list_price && opening > f.list_price) {
+    out.push({ key: 'opening-list', text: t('sm_warn_opening_list', { price: vnd(f.list_price) }) })
+  }
+  if (f.stock !== null && qty > f.stock) {
+    out.push({ key: 'stock', text: t('sm_warn_stock', { stock: f.stock, unit: (f.unit || '').toLowerCase() }) })
+  }
+  if (f.customer_last && opening > f.customer_last.price) {
+    out.push({ key: 'customer-last', text: t('sm_warn_customer_last', { price: vnd(f.customer_last.price) }) })
+  }
+  return out
+})
 
 const agentItems = computed(() => [
   { title: t('sm_field_agent_any'), value: '' },
@@ -529,7 +651,7 @@ async function save() {
   const d = draft.value
   const body = {
     title: d.title, customer_code: d.customer_code, sku: d.sku, quantity: Number(d.quantity) || 0, whole_lot: d.whole_lot,
-    list_price: Number(d.list_price) || 0, opening_price: Number(d.opening_price) || 0, floor_price: Number(d.floor_price) || 0,
+    list_price: Number(d.list_price) || 0, list_price_custom: d.list_price_custom, opening_price: Number(d.opening_price) || 0, floor_price: Number(d.floor_price) || 0,
     max_step: Number(d.max_step) || 0, brief: d.brief, agent_key: d.agent_key, close_mode: d.close_mode, alert_group_id: d.alert_group_id,
     owner_user_id: d.owner_user_id,
     deadline: d.deadline_local ? new Date(d.deadline_local).toISOString() : null,
@@ -569,12 +691,17 @@ async function setStatus(status: string) {
   }
 }
 
-defineExpose({ load, missions, openEditor, save, draft, errors })
+defineExpose({ load, missions, openEditor, save, draft, errors, facts, priceWarnings, loadFacts })
 </script>
 
 <style scoped>
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
 }
 .cursor-pointer {
   cursor: pointer;

@@ -39,7 +39,11 @@ func CreateSandbox(ctx context.Context, tenantID, userID string, in Input) (*mod
 	m := &models.SalesMission{ID: uuid.NewString(), TenantID: tenantID, Status: StatusActive, Sandbox: true,
 		CreatedBy: userID, UpdatedBy: userID}
 	in.OwnerUserID, in.AlertGroupID = userID, ""
-	if err := apply(ctx, tenantID, m, in); err != nil {
+	facts, err := LookupProduct(ctx, tenantID, in.SKU, in.CustomerCode, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := apply(ctx, tenantID, m, in, facts); err != nil {
 		return nil, err
 	}
 	m.CurrentOffer = m.OpeningPrice

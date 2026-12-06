@@ -44,7 +44,7 @@ func TestMySQLTaskPromptRuleLifecycle(t *testing.T) {
 	rule, previous, err := SaveTaskPromptRule(ctx, tenantID, "", TaskPromptRule{
 		TaskKey: prompt.Key, Title: " Khách ưu tiên ", Value: " Hỏi lại khi khách chưa chọn màu. ", Position: 20,
 	})
-	if err != nil || previous != (TaskPromptRule{}) || rule.ID == "" || rule.Group != prompt.Group || rule.Title != "Khách ưu tiên" {
+	if err != nil || !previous.Same(TaskPromptRule{}) || rule.ID == "" || rule.Group != prompt.Group || rule.Title != "Khách ưu tiên" {
 		t.Fatalf("save rule: saved=%+v previous=%+v err=%v", rule, previous, err)
 	}
 	wantInstructions := override.ValuePlain + "\n\n" + rule.Title + "\n" + rule.Value
@@ -54,7 +54,7 @@ func TestMySQLTaskPromptRuleLifecycle(t *testing.T) {
 	if got := BuildTaskPrompt(otherTenantID, rule.TaskKey, nil); got != BuildTaskPrompt("", rule.TaskKey, nil) {
 		t.Fatal("another tenant received the override or rule")
 	}
-	if got, err := TaskPromptRules(ctx, tenantID); err != nil || len(got) != 1 || got[0] != rule {
+	if got, err := TaskPromptRules(ctx, tenantID); err != nil || len(got) != 1 || !got[0].Same(rule) {
 		t.Fatalf("list rules: %+v, %v", got, err)
 	}
 	if got, err := TaskPromptRules(ctx, otherTenantID); err != nil || len(got) != 0 {
@@ -70,21 +70,21 @@ func TestMySQLTaskPromptRuleLifecycle(t *testing.T) {
 	rule.Value = "Không chào lại ở câu trả lời nối tiếp."
 	rule.Position = 10
 	updated, old, err := SaveTaskPromptRule(ctx, tenantID, strings.ToUpper(rule.ID), rule)
-	if err != nil || old != ruleWithValue(rule, "Hỏi lại khi khách chưa chọn màu.", 20) || updated.ID != rule.ID || updated.Position != 10 {
+	if err != nil || !old.Same(ruleWithValue(rule, "Hỏi lại khi khách chưa chọn màu.", 20)) || updated.ID != rule.ID || updated.Position != 10 {
 		t.Fatalf("update rule: saved=%+v previous=%+v err=%v", updated, old, err)
 	}
-	if _, old, err := SaveTaskPromptRule(ctx, tenantID, updated.ID, updated); err != nil || old != updated {
+	if _, old, err := SaveTaskPromptRule(ctx, tenantID, updated.ID, updated); err != nil || !old.Same(updated) {
 		t.Fatalf("save same rule: previous=%+v err=%v", old, err)
 	}
 	deleted, err := DeleteTaskPromptRule(ctx, tenantID, updated.ID)
-	if err != nil || deleted != updated {
+	if err != nil || !deleted.Same(updated) {
 		t.Fatalf("delete rule: deleted=%+v err=%v", deleted, err)
 	}
 	if got := TaskPromptText(tenantID, updated.TaskKey); got != override.ValuePlain {
 		t.Fatalf("deleted rule still reaches target: %q", got)
 	}
 	revisions, err := TaskPromptRuleRevisions(ctx, tenantID, updated.ID)
-	if err != nil || len(revisions) != 2 || revisions[0].Rule != updated || revisions[1].Rule != old {
+	if err != nil || len(revisions) != 2 || !revisions[0].Rule.Same(updated) || !revisions[1].Rule.Same(old) {
 		t.Fatalf("revisions after update/delete: %+v, %v", revisions, err)
 	}
 	if revisions[0].ID == "" || revisions[0].CreatedAt.IsZero() {

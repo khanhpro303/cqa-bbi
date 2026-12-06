@@ -1,6 +1,8 @@
 package agents
 
 import (
+	"context"
+	"log"
 	"slices"
 	"strings"
 
@@ -50,6 +52,13 @@ var toolRules = map[string]ruleNeed{
 	engine.PromptReconciliationSkill: {groups: []string{ToolGroupReconciliation}},
 	engine.PromptSalesMissionGuide:   {groups: []string{ToolGroupSales}},
 
+	// Placing, adding to or editing an order: the bot looks the items up or
+	// writes the draft, so a bot without product or order tools (a sales
+	// agent with only its mission tools) is not taught it.
+	engine.PromptOrderRequest: {groups: []string{ToolGroupProducts, ToolGroupOrders}},
+	// Stock-by-attribute follow-ups need the product tools.
+	engine.PromptZaloStockFollowUp: needProducts,
+
 	engine.PromptKnowledgeImages:   needKnowledge,
 	engine.PromptPZKnowledgeImages: needKnowledge,
 	engine.PromptGuestKnowledge:    needKnowledge,
@@ -74,7 +83,9 @@ var toolRules = map[string]ruleNeed{
 
 var sharedRules = []string{
 	engine.PromptUnansweredHandover,
-	engine.PromptOrderRequest,
+	engine.PromptZaloFollowUp,
+	engine.PromptZaloQuietEnding,
+	engine.PromptZaloClosingEnding,
 	engine.PromptGroupAssistant,
 	engine.PromptChatMemoryContext,
 	engine.PromptPZDirectTurn,
@@ -167,6 +178,173 @@ func (p Plan) UsesRule(key string) bool {
 		}
 	}
 	return false
+}
+
+// PromptPart is one block of a bot prompt, named for the prompt preview.
+type PromptPart struct {
+	// Key is the AI Engine task prompt key, or "rule:<id>" for a section rule.
+	Key   string `json:"key"`
+	Title string `json:"title"`
+	// Source: "shared" (every bot), "tool" (the agent has Tools), "custom"
+	// (a section rule of the tenant), "agent", "context" (added only when
+	// the turn has it).
+	Source string   `json:"source"`
+	Tools  []string `json:"tools,omitempty"`
+	// When says when the part is added, for the parts that depend on the
+	// turn (empty: every turn).
+	When string `json:"when,omitempty"`
+	Text string `json:"text"`
+}
+
+// ReplyGuideParts are the blocks every chat path adds after the agent's own
+// prompt and its tool rules: the follow-up rules (the stock part only for a
+// bot that can look stock up), the order request rules for a bot with
+// product or order tools, and the tenant's section rules that apply to the
+// agent. Zalo OA, personal Zalo and the test consoles all build them here,
+// so a test turn reads what a real one does. allowQuiet: see
+// engine.ZaloReplyGuide; personalZalo adds the section rules of the
+// personal Zalo section.
+func (p Plan) ReplyGuideParts(tenantID string, allowQuiet, personalZalo bool) []PromptPart {
+	part := func(key string) PromptPart {
+		prompt, _ := engine.LookupTaskPrompt(key)
+		source, tools := "shared", []string(nil)
+		if need, ok := toolRules[key]; ok {
+			source, tools = "tool", ruleTools(need)
+		}
+		return PromptPart{Key: key, Title: prompt.Title, Source: source, Tools: tools, Text: strings.TrimSpace(engine.TaskPromptText(tenantID, key))}
+	}
+	parts := []PromptPart{part(engine.PromptZaloFollowUp)}
+	if p.UsesRule(engine.PromptZaloStockFollowUp) {
+		parts = append(parts, part(engine.PromptZaloStockFollowUp))
+	}
+	ending := engine.PromptZaloClosingEnding
+	if allowQuiet {
+		ending = engine.PromptZaloQuietEnding
+	}
+	parts = append(parts, part(ending))
+	if p.UsesRule(engine.PromptOrderRequest) {
+		parts = append(parts, part(engine.PromptOrderRequest))
+	}
+	for _, rule := range p.sectionRules(tenantID, personalZalo) {
+		parts = append(parts, PromptPart{Key: "rule:" + rule.ID, Title: rule.Title, Source: "custom", Tools: rule.Tools, Text: rule.Text()})
+	}
+	return slices.DeleteFunc(parts, func(part PromptPart) bool { return part.Text == "" })
+}
+
+// ReplyGuide is ReplyGuideParts as prompt text (JoinReplyGuide).
+func (p Plan) ReplyGuide(tenantID string, allowQuiet, personalZalo bool) string {
+	return JoinReplyGuide(p.ReplyGuideParts(tenantID, allowQuiet, personalZalo))
+}
+
+// JoinReplyGuide joins reply guide parts into prompt text. The follow-up
+// rule and its ending stay one block, as before they became editable.
+func JoinReplyGuide(parts []PromptPart) string {
+	var b strings.Builder
+	for i, part := range parts {
+		if i > 0 {
+			if strings.HasPrefix(part.Key, "chatbot_zalo_") {
+				b.WriteString("\n")
+			} else {
+				b.WriteString("\n\n")
+			}
+		}
+		b.WriteString(part.Text)
+	}
+	return b.String()
+}
+
+// sectionRules are the tenant's section rules that apply to this bot: rules
+// of the personal Zalo section only on personal Zalo, and a rule gated by
+// tools only when the agent has one of them (the AI Engine bot has all).
+func (p Plan) sectionRules(tenantID string, personalZalo bool) []engine.TaskPromptRule {
+	rules, err := engine.SectionRules(context.Background(), tenantID)
+	if err != nil {
+		log.Printf("[agents] load section rules tenant=%s: %v", tenantID, err)
+		return nil
+	}
+	return slices.DeleteFunc(rules, func(r engine.TaskPromptRule) bool {
+		return (r.Group == SectionPersonalZalo && !personalZalo) || !p.HasAnyTool(r.Tools)
+	})
+}
+
+// HasAnyTool reports whether the answering bot has one of tools; an empty
+// list is every bot, and the AI Engine bot has every tool.
+func (p Plan) HasAnyTool(tools []string) bool {
+	if len(tools) == 0 || p.Mode != ModeAgent {
+		return true
+	}
+	return slices.ContainsFunc(tools, p.Selection.Agent.HasTool)
+}
+
+// SectionPersonalZalo is the AI Engine section of the personal Zalo prompts:
+// its section rules apply only to personal Zalo turns.
+const SectionPersonalZalo = "personal_zalo"
+
+// sectionRuleGroups are the AI Engine sections that take section rules: the
+// sections of the bot rules (a test keeps them in step with the rule table).
+var sectionRuleGroups = []string{"chatbot", SectionPersonalZalo, "complaints", "sales"}
+
+// SectionRuleGroups lists the AI Engine sections that take section rules.
+func SectionRuleGroups() []string { return slices.Clone(sectionRuleGroups) }
+
+func validSectionRule(group string, tools []string) bool {
+	if !slices.Contains(sectionRuleGroups, group) {
+		return false
+	}
+	for _, t := range tools {
+		if _, ok := LookupTool(t); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func init() { engine.SectionRuleValidator = validSectionRule }
+
+// ruleTools lists the tools that unlock a rule: the named tools, then the
+// visible tools of the named groups.
+func ruleTools(need ruleNeed) []string {
+	out := slices.Clone(need.tools)
+	for _, g := range need.groups {
+		for _, info := range Catalog() {
+			if info.Group == g && !info.Hidden && !slices.Contains(out, info.Name) {
+				out = append(out, info.Name)
+			}
+		}
+	}
+	return out
+}
+
+// TaskPromptScope says how a task prompt reaches the AI, for the AI Engine
+// page: "shared" (added to every answering bot), "tool" (added when the
+// agent has one of tools), "standalone" (its own AI call) or "message"
+// (text sent to people as is).
+func TaskPromptScope(key string) (scope string, tools []string) {
+	if need, ok := toolRules[key]; ok {
+		return "tool", ruleTools(need)
+	}
+	switch {
+	case slices.Contains(sharedRules, key):
+		return "shared", nil
+	case slices.Contains(messageTemplates, key):
+		return "message", nil
+	}
+	return "standalone", nil
+}
+
+// ToolRules maps each tool to the AI Engine rules it adds to an agent's
+// prompt, for the agent editor.
+func ToolRules() map[string][]string {
+	out := map[string][]string{}
+	for key, need := range toolRules {
+		for _, t := range ruleTools(need) {
+			out[t] = append(out[t], key)
+		}
+	}
+	for t := range out {
+		slices.Sort(out[t])
+	}
+	return out
 }
 
 // KeepCandidates narrows the agents the coordinator may pick to those keep

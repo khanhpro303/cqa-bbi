@@ -1,0 +1,86 @@
+package agents
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/vietbui/chat-quality-agent/engine"
+)
+
+// Section rules: saved under a section with an optional tool gate, added to
+// the answering bot's reply guide only when the gate holds (and the
+// personal Zalo section only on personal Zalo).
+func TestSectionRulesMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	ctx := context.Background()
+	tenantID, _ := seedTenant(t, "", "")
+	save := func(r engine.TaskPromptRule) engine.TaskPromptRule {
+		t.Helper()
+		saved, _, err := engine.SaveTaskPromptRule(ctx, tenantID, "", r)
+		if err != nil {
+			t.Fatalf("save %s: %v", r.Title, err)
+		}
+		return saved
+	}
+	sales := save(engine.TaskPromptRule{Group: "sales", Title: "Chốt lô nhanh", Value: "Ưu tiên chốt nguyên lô trong ngày.",
+		Tools: []string{ToolSalesMissionOffer, " " + ToolSalesMissionOffer}})
+	if !sales.IsSection() || len(sales.Tools) != 1 {
+		t.Fatalf("saved section rule: %+v", sales)
+	}
+	everyone := save(engine.TaskPromptRule{Group: "chatbot", Title: "Xưng hô", Value: "Luôn xưng em, gọi khách là anh/chị.", Position: 1})
+	pz := save(engine.TaskPromptRule{Group: SectionPersonalZalo, Title: "Zalo cá nhân", Value: "Ký tên Mia cuối tin."})
+	off := save(engine.TaskPromptRule{Group: "chatbot", Title: "Đang tắt", Value: "Không được thấy.", Disabled: true})
+	for _, bad := range []engine.TaskPromptRule{
+		{Group: "reports", Title: "x", Value: "y"},
+		{Group: "chatbot", Title: "x", Value: "y", Tools: []string{"no_such_tool"}},
+	} {
+		if _, _, err := engine.SaveTaskPromptRule(ctx, tenantID, "", bad); !errors.Is(err, engine.ErrTaskPromptRuleIneligible) {
+			t.Fatalf("section rule %+v saved: %v", bad, err)
+		}
+	}
+	if _, _, err := engine.SaveTaskPromptRule(ctx, tenantID, "", engine.TaskPromptRule{Group: "chatbot", Title: "Dài",
+		Value: strings.Repeat("a", engine.TaskPromptRuleCharacterLimit)}); !errors.Is(err, engine.ErrTaskPromptRuleTooLong) {
+		t.Fatalf("over budget: %v", err)
+	}
+	// A task rule keeps working next to section rules.
+	task := save(engine.TaskPromptRule{TaskKey: engine.PromptOrderRequest, Title: "VIP", Value: "Ưu tiên khách VIP.", Tools: []string{"lookup_debt"}})
+	if task.IsSection() || task.Group != "chatbot" || task.Tools != nil {
+		t.Fatalf("task rule: %+v", task)
+	}
+	list, err := engine.TaskPromptRules(ctx, tenantID)
+	if err != nil || len(list) != 5 {
+		t.Fatalf("rules listed: %d %v", len(list), err)
+	}
+
+	salesAgent := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Tools: []string{ToolSalesMissionOffer, ToolSalesMissionClose}}}}
+	debtAgent := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Tools: []string{"lookup_debt"}}}}
+	has := func(guide string, r engine.TaskPromptRule) bool { return strings.Contains(guide, r.Text()) }
+	oa := salesAgent.ReplyGuide(tenantID, false, false)
+	if !has(oa, sales) || !has(oa, everyone) || has(oa, pz) || has(oa, off) || has(oa, task) {
+		t.Fatalf("sales agent on OA: %s", oa)
+	}
+	if strings.Index(oa, sales.Text()) > strings.Index(oa, everyone.Text()) {
+		t.Fatal("section rules out of order")
+	}
+	if g := salesAgent.ReplyGuide(tenantID, false, true); !has(g, pz) {
+		t.Fatalf("personal Zalo section rule missing on personal Zalo: %s", g)
+	}
+	if g := debtAgent.ReplyGuide(tenantID, false, false); has(g, sales) || !has(g, everyone) {
+		t.Fatalf("debt agent: %s", g)
+	}
+	if g := (Plan{Mode: ModeLegacy}).ReplyGuide(tenantID, false, false); !has(g, sales) {
+		t.Fatalf("AI Engine bot misses a gated rule: %s", g)
+	}
+	// The task rule still rides on its task.
+	if text := engine.TaskPromptText(tenantID, engine.PromptOrderRequest); !strings.Contains(text, task.Text()) {
+		t.Fatalf("task rule lost: %s", text)
+	}
+	if _, err := engine.DeleteTaskPromptRule(ctx, tenantID, sales.ID); err != nil {
+		t.Fatal(err)
+	}
+	if g := salesAgent.ReplyGuide(tenantID, false, false); has(g, sales) {
+		t.Fatal("deleted section rule still added")
+	}
+}

@@ -2647,16 +2647,24 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		promotion := engine.PromotionTurnGuidance{
 			MissingDealerCode: agentType == agents.TierPublic && customerCode == "" && len(customerCodes) == 0,
 		}
+		rules := TurnRules{
+			TenantID: matchedChannel.TenantID, Plan: agentPlan,
+			KnowledgeImages: payload.SignatureVerified && agentPlan.UsesRule(engine.PromptKnowledgeImages),
+			AllowQuiet:      matchedGroup.ZaloGroupID != "" || outboundBatchContext != "",
+		}
+		if promotionForTurn {
+			rules.Promotion = &promotion
+		}
 		if promotionForTurn && permissionToken != "" && erpAgentToken != "" {
 			if len(promotionLookup) > 0 && promotionLookup[0] != nil {
 				promotion = promotionLookup[0](ctx, &permCtx)
 			}
-			langflowInput, systemPromptToUse = engine.AddERPLookupInstructions(langflowInput, systemPromptToUse, &permCtx, false, promotion.Lookup)
+			rules.ERP = &permCtx
 		}
 
 		var adviceImages []models.ProductAdvisoryImage
 		if intent == "IN_SCOPE" && !complaintHandover && !strings.HasPrefix(userText, "#") && agentPlan.UsesRule(engine.PromptProductAdvice) {
-			langflowInput, systemPromptToUse = engine.AddProductAdviceInstruction(matchedChannel.TenantID, langflowInput, systemPromptToUse)
+			rules.ProductAdvice = true
 			advice, adviceErr := productAdviceForTurn(ctx, &permCtx, input, func() []chatmemory.RecentTurn {
 				if matchedGroup.ZaloGroupID != "" {
 					return chatmemory.RecentTurnsForSender(ctx, sessionID, msgID, input, payload.Sender.ID, 2)
@@ -2666,30 +2674,14 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if adviceErr != nil {
 				log.Printf("[product-advisory] catalog lookup for channel %s failed: %v", matchedChannel.ID, adviceErr)
 			}
-			var adviceContext string
-			adviceContext, adviceImages = productAdviceContext(advice, payload.SignatureVerified)
-			if adviceContext != "" {
-				if systemPromptToUse != "" {
-					systemPromptToUse += "\n\n" + adviceContext
-				} else {
-					langflowInput += "\n\n" + adviceContext
-				}
-			}
+			rules.Advice, adviceImages = productAdviceContext(advice, payload.SignatureVerified)
 		}
 
-		knowledgeImages := payload.SignatureVerified && agentPlan.UsesRule(engine.PromptKnowledgeImages)
-		if knowledgeImages {
-			langflowInput, systemPromptToUse = engine.AddKnowledgeImageInstruction(matchedChannel.TenantID, langflowInput, systemPromptToUse)
-		}
-		replyGuide := engine.ZaloReplyGuide(matchedGroup.ZaloGroupID != "" || outboundBatchContext != "")
 		if replyHistory = strings.TrimSpace(replyHistory); replyHistory != "" {
-			replyGuide += "\n\n<tin_gan_day>\n" + replyHistory + "\n</tin_gan_day>"
+			rules.ReplyContext = "\n\n<tin_gan_day>\n" + replyHistory + "\n</tin_gan_day>"
 		}
-		replyGuide += "\n\n" + engine.TaskPromptText(matchedChannel.TenantID, engine.PromptOrderRequest)
-		langflowInput, systemPromptToUse = engine.AddZaloReplyGuide(langflowInput, systemPromptToUse, replyGuide+turnContext+catalogImageGuide)
-		if promotionForTurn {
-			langflowInput, systemPromptToUse = promotion.AddFallback(langflowInput, systemPromptToUse)
-		}
+		rules.ReplyContext += turnContext + catalogImageGuide
+		langflowInput, systemPromptToUse = AddTurnRules(langflowInput, systemPromptToUse, rules, nil)
 		// botFailureReply tells staff the bot failed this customer (an error
 		// on the last attempt, or an empty answer) and, when the channel
 		// hands such turns over, passes the question to them; it returns
@@ -2917,7 +2909,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return fmt.Errorf("failed to send reply to Zalo: %w", sendErr)
 		}
 		knowledgeImageAttempted := false
-		if knowledgeImages && replyText != botEmptyAnswerMessage && len(knowledgeImageIDs) > 0 {
+		if rules.KnowledgeImages && replyText != botEmptyAnswerMessage && len(knowledgeImageIDs) > 0 {
 			var err error
 			knowledgeImageAttempted, err = sendKnowledgeImage(ctx, adapter, matchedChannel.TenantID, agentType, payload.Sender.ID, matchedGroup.ZaloGroupID, knowledgeImageIDs)
 			if err != nil {
