@@ -58,11 +58,30 @@ func normalizeOrderRecord(item map[string]interface{}) map[string]interface{} {
 		"status":                status,
 		"trang_thai":            getMapString(item, "TRANG_THAI", "trang_thai"),
 		"status_name":           orderStatusDisplayName(status),
-		"ghi_chu":               getMapString(item, "GHI_CHU", "ghi_chu"),
+		"ghi_chu":               orderRecordNote(item),
 		"don_dat_hang_chi_tiet": item["DON_DAT_HANG_CHI_TIET"],
 		"total":                 computeOrderTotal(item),
 		"date":                  getMapString(item, "THOI_GIAN_TAO", "thoi_gian_tao", "NGAY_LAP", "ngay_lap", "date"),
 	}
+}
+
+// orderRecordNote is the note people see on an order: the order-level
+// GHI_CHU staff typed in Cloudify, then the first line's note, where the
+// chatbot keeps notes (Cloudify ignores the order-level field over the API).
+// An empty Cloudify field arrives as false.
+func orderRecordNote(item map[string]interface{}) string {
+	var parts []string
+	if note := cloudifyText(item, "GHI_CHU", "ghi_chu"); note != "" {
+		parts = append(parts, note)
+	}
+	if lines, ok := item["DON_DAT_HANG_CHI_TIET"].([]interface{}); ok && len(lines) > 0 {
+		if first, ok := lines[0].(map[string]interface{}); ok {
+			if _, note := splitDraftTag(cloudifyText(first, "GHI_CHU")); note != "" && (len(parts) == 0 || note != parts[0]) {
+				parts = append(parts, note)
+			}
+		}
+	}
+	return strings.Join(parts, orderNoteSeparator)
 }
 
 func orderRecordCode(item map[string]interface{}) string {

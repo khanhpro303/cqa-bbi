@@ -156,7 +156,7 @@ export default {
   ag_tool_help_order_cart_checkout: 'Khi khách muốn chốt đơn, bot gửi bản tóm tắt cả giỏ hàng để khách xem lại. Đơn chỉ được tạo thật khi chính khách trả lời xác nhận.',
   ag_tool_help_order_cart_clear: 'Bot bỏ giỏ hàng đang lên khi khách nói không đặt nữa.',
   ag_tool_help_draft_order_create: 'Cách đặt đơn cũ, nay đã thay bằng giỏ hàng. Bot soạn một đơn mới và chỉ tạo thật khi người đang chat xác nhận.',
-  ag_tool_help_draft_order_update: 'Bot sửa một đơn đã có: đổi số lượng, thêm hoặc bỏ món, sửa ghi chú. Thay đổi chỉ được lưu khi người đang chat xác nhận.',
+  ag_tool_help_draft_order_update: 'Bot sửa một đơn đã có: đổi số lượng, thêm hoặc bỏ món, thêm ghi chú (hoặc thay hẳn khi người chat nói rõ). Ghi chú được lưu ở dòng hàng đầu tiên vì Cloudify không nhận ghi chú chung của đơn qua API. Thay đổi chỉ được lưu khi người đang chat xác nhận.',
   ag_tool_help_draft_order_cancel: 'Bot huỷ một đơn đã có khi người đang chat xác nhận. Đơn không bị xoá mà chuyển sang trạng thái huỷ.',
   ag_tool_help_search_knowledge: 'Bot đọc các tài liệu bạn đã đưa vào mục Tài liệu chatbot (chính sách, hướng dẫn, câu hỏi thường gặp) để trả lời đúng theo đó.',
   ag_tool_help_complaint_record: 'Khi khách báo lỗi hoặc phàn nàn, bot ghi lại thành một vụ khiếu nại và báo nhân viên xử lý. Khách nhắc lại chuyện cũ thì bot gộp vào vụ cũ, không tạo vụ mới.',

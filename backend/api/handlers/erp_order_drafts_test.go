@@ -209,7 +209,7 @@ func TestCancelDraftSendsFullOrder(t *testing.T) {
 	// A partial {"TRANG_THAI"} update fails on Cloudify, and the line list is
 	// replaced, so the cancel must resend every line unchanged.
 	if action.OrderID != 25458 || action.OrderCode != "CQA-TEST" || body.Status != "3" || body.Code != "CQA-TEST" ||
-		len(body.Lines) != 1 || body.Lines[0].SKU != "SP003055" || body.Lines[0].Unit != "Cái" || body.Lines[0].Quantity != 1 || body.Lines[0].Note != "[CQA-TEST]" {
+		len(body.Lines) != 1 || body.Lines[0].SKU != "SP003055" || body.Lines[0].Unit != "Cái" || body.Lines[0].Quantity != 1 || body.Lines[0].Note != "[CQA-TEST] | Huỷ qua chatbot: đặt nhầm" {
 		t.Errorf("unexpected cancel draft %+v: %s", action, action.Payload)
 	}
 	if !strings.Contains(action.Summary, "HUỶ ĐƠN CQA-TEST") || !strings.Contains(action.Summary, "Lý do: đặt nhầm") {

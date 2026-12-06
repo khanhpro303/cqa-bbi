@@ -68,13 +68,14 @@ var erpMCPOrderTools = []erpMCPTool{
 	},
 	{
 		Name:        "draft_order_update",
-		Description: "Tạo nháp sửa một đơn đặt hàng đã có (đổi số lượng, thêm hoặc bỏ dòng, sửa ghi chú; nhân viên có thể đổi trạng thái). items chỉ liệt kê các dòng cần đổi, quantity là số lượng mới (0 để bỏ dòng)." + orderDraftDescriptionSuffix,
+		Description: "Tạo nháp sửa một đơn đặt hàng đã có (đổi số lượng, thêm hoặc bỏ dòng, thêm hoặc sửa ghi chú; nhân viên có thể đổi trạng thái). items chỉ liệt kê các dòng cần đổi, quantity là số lượng mới (0 để bỏ dòng). Ghi chú mặc định được thêm vào sau ghi chú đang có." + orderDraftDescriptionSuffix,
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"order_code": map[string]any{"type": "string", "description": "Mã đơn, ví dụ ĐH000016."},
 				"items":      orderDraftItemsSchema,
-				"note":       map[string]any{"type": "string", "description": "Ghi chú mới (thay ghi chú cũ)."},
+				"note":       map[string]any{"type": "string", "description": "Nội dung ghi chú người dùng muốn thêm (hoặc ghi chú thay thế khi note_mode là replace)."},
+				"note_mode":  orderNoteModeSchema,
 				"status":     map[string]any{"type": "string", "enum": []string{"0", "1", "2", "4", "5"}, "description": "Chỉ nhân viên: 0 Chưa thực hiện, 1 Đang thực hiện, 2 Hoàn thành, 4 Chờ giao, 5 Đang giao. Huỷ đơn thì dùng draft_order_cancel."},
 			},
 			"required":             []string{"order_code"},
@@ -117,6 +118,7 @@ type orderDraftArgs struct {
 	OrderCode    string           `json:"order_code"`
 	Items        []orderDraftItem `json:"items"`
 	Note         string           `json:"note"`
+	NoteMode     string           `json:"note_mode"`
 	Reason       string           `json:"reason"`
 	Status       string           `json:"status"`
 }
@@ -550,13 +552,17 @@ func orderRowID(row map[string]any) (int64, bool) {
 // many2one fields come back as [id, "label"], the write API takes the code.
 func orderBodyFromRow(row map[string]any) (map[string]any, []orderLine) {
 	body := map[string]any{
-		"TINH_TRANG":       firstNonEmpty(getMapString(row, "TINH_TRANG"), orderactions.OrderStatusInProgress),
+		"TINH_TRANG":       firstNonEmpty(cloudifyText(row, "TINH_TRANG"), orderactions.OrderStatusInProgress),
 		"TRANG_THAI":       cloudifyorders.NormalizeStatus(getMapString(row, "TRANG_THAI")),
-		"MA_HOA_DON":       getMapString(row, "MA_HOA_DON", "SO_DON_HANG"),
+		"MA_HOA_DON":       cloudifyText(row, "MA_HOA_DON", "SO_DON_HANG"),
 		"MA_KHACH_HANG":    orderCustomerCode(row),
-		"TEN_KHACH_HANG":   getMapString(row, "TEN_KHACH_HANG"),
-		"GHI_CHU":          getMapString(row, "GHI_CHU"),
+		"TEN_KHACH_HANG":   cloudifyText(row, "TEN_KHACH_HANG"),
+		"GHI_CHU":          cloudifyText(row, "GHI_CHU"),
 		"GIAM_GIA_HOA_DON": getMapFloat(row, "GIAM_GIA_HOA_DON"),
+	}
+	// An update without THOI_GIAN_TAO moves the order date to today.
+	if created := cloudifyText(row, "THOI_GIAN_TAO"); created != "" {
+		body["THOI_GIAN_TAO"] = created
 	}
 	var lines []orderLine
 	if raw, ok := row["DON_DAT_HANG_CHI_TIET"].([]any); ok {
@@ -567,11 +573,11 @@ func orderBodyFromRow(row map[string]any) (map[string]any, []orderLine) {
 			}
 			lines = append(lines, orderLine{
 				SKU:      many2oneCode(m["MA_HANG"]),
-				Name:     getMapString(m, "TEN_HANG"),
+				Name:     cloudifyText(m, "TEN_HANG"),
 				Unit:     many2oneLabel(m["DVT"]),
 				Quantity: getMapFloat(m, "SO_LUONG"),
 				Price:    getMapFloat(m, "DON_GIA"),
-				Note:     getMapString(m, "GHI_CHU"),
+				Note:     cloudifyText(m, "GHI_CHU"),
 				Discount: getMapFloat(m, "CHIET_KHAU"),
 			})
 		}
@@ -610,6 +616,10 @@ func firstNonEmpty(values ...string) string {
 func buildUpdateDraft(ctx context.Context, permissions *engine.GroupPermissionContext, scope string, args orderDraftArgs, action *models.OrderAction, deps orderDraftDeps) (map[string]any, error) {
 	if len(args.Items) == 0 && strings.TrimSpace(args.Note) == "" && args.Status == "" {
 		return nil, refuse("Bạn muốn sửa gì trong đơn (số lượng, sản phẩm, ghi chú)?")
+	}
+	noteMode, err := orderNoteMode(args.NoteMode)
+	if err != nil {
+		return nil, err
 	}
 	if args.Status != "" && permissions.AgentType != "private" {
 		return nil, refuse("Chỉ nhân viên mới đổi được trạng thái đơn.")
@@ -650,10 +660,13 @@ func buildUpdateDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 		if len(updated) == 0 {
 			return nil, refuse("Đơn phải còn ít nhất một sản phẩm. Muốn huỷ đơn thì dùng yêu cầu huỷ đơn.")
 		}
+		keepFirstLineNote(current, updated)
 	}
 	body["DON_DAT_HANG_CHI_TIET"] = updated
+	oldNote := lineNote(updated)
+	var newNote string
 	if note := strings.TrimSpace(args.Note); note != "" {
-		body["GHI_CHU"] = note
+		newNote = applyOrderNote(updated, note, noteMode)
 	}
 	if args.Status != "" {
 		body["TRANG_THAI"] = args.Status
@@ -668,8 +681,18 @@ func buildUpdateDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 		b.WriteString("Sau khi sửa:\n")
 		writeLines(&b, updated)
 	}
-	if note := strings.TrimSpace(args.Note); note != "" {
-		fmt.Fprintf(&b, "Ghi chú mới: %s\n", note)
+	if strings.TrimSpace(args.Note) != "" {
+		if staffNote := cloudifyText(body, "GHI_CHU"); staffNote != "" {
+			fmt.Fprintf(&b, "Ghi chú chung của đơn (giữ nguyên): %s\n", staffNote)
+		}
+		switch {
+		case newNote == oldNote:
+			fmt.Fprintf(&b, "Ghi chú (không đổi): %s\n", newNote)
+		case oldNote != "":
+			fmt.Fprintf(&b, "Ghi chú cũ: %s\nGhi chú sau khi sửa: %s\n", oldNote, newNote)
+		default:
+			fmt.Fprintf(&b, "Ghi chú: %s\n", newNote)
+		}
 	}
 	if args.Status != "" {
 		fmt.Fprintf(&b, "Trạng thái: %s → %s\n", cloudifyorders.StatusName(getMapString(row, "TRANG_THAI")), cloudifyorders.StatusName(args.Status))
@@ -687,7 +710,7 @@ func buildCancelDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 	body, lines := orderBodyFromRow(row)
 	body["TRANG_THAI"] = orderactions.OrderStatusCancelled
 	if reason := strings.TrimSpace(args.Reason); reason != "" {
-		body["GHI_CHU"] = strings.TrimSpace(getMapString(row, "GHI_CHU") + " | Huỷ qua chatbot: " + reason)
+		applyOrderNote(lines, "Huỷ qua chatbot: "+reason, orderNoteAppend)
 	}
 	id, _ := orderRowID(row)
 	action.OrderID, action.OrderCode = id, code
