@@ -34,7 +34,7 @@
         <div><div class="info-label">{{ t('pg_schedule') }}</div><div class="text-body-2">{{ t('pg_schedule_value') }}</div></div>
         <div><div class="info-label">{{ t('status') }}</div><v-chip :color="job.is_active ? 'success' : 'grey'" variant="tonal" size="small">{{ t(job.is_active ? 'active' : 'inactive') }}</v-chip></div>
         <div><div class="info-label">{{ t('job_input_channels') }}</div><div class="text-body-2">{{ t('pg_input_value') }}</div></div>
-        <div><div class="info-label">{{ t('job_output') }}</div><router-link class="text-body-2" :to="`/${tenantId}/service-quality`">{{ t('pg_output_value') }}</router-link></div>
+        <div><div class="info-label">{{ t('job_output') }}</div><router-link v-if="canViewQuality" class="text-body-2" :to="`/${tenantId}/service-quality`">{{ t('pg_output_value') }}</router-link><span v-else class="text-body-2">{{ t('pg_output_value') }}</span></div>
         <div><div class="info-label">{{ t('job_last_run') }}</div><div class="text-body-2">{{ formatDate(latestRun?.started_at || job.last_run_at) }} <v-chip v-if="latestRun?.status || job.last_run_status" :color="statusColor(latestRun?.status || job.last_run_status)" variant="tonal" size="x-small">{{ statusLabel(latestRun?.status || job.last_run_status) }}</v-chip></div></div>
         <div><div class="info-label">{{ t('job_created_at') }}</div><div class="text-body-2">{{ formatDate(job.created_at) }}</div></div>
       </div>
@@ -98,7 +98,13 @@
                     <v-table density="compact" class="source-table">
                       <thead><tr><th>{{ t('pg_conversation') }}</th><th>{{ t('pg_keyword_evidence') }}</th><th>{{ t('pg_lead_assessment') }}</th><th>{{ t('pg_quality_assessment') }}</th></tr></thead>
                       <tbody><tr v-for="source in group.sources.slice((sourcePage - 1) * sourcePageSize, sourcePage * sourcePageSize)" :key="source.conversation_id">
-                        <td :data-label="t('pg_conversation')"><router-link :to="{ path: `/${tenantId}/messages`, query: { conv: source.conversation_id, channel_id: source.channel_id } }" class="font-weight-medium">{{ source.customer_name || source.conversation_id }}</router-link><div class="text-caption text-medium-emphasis">{{ source.channel_name }}</div><div class="text-caption text-medium-emphasis">{{ formatDate(source.insight_at) }}</div><p v-if="source.summary" class="text-body-2 mt-2 detail-copy">{{ source.summary }}</p></td>
+                        <td :data-label="t('pg_conversation')">
+                          <router-link v-if="authStore.canView('messages')" :to="{ path: `/${tenantId}/messages`, query: { conv: source.conversation_id, channel_id: source.channel_id } }" class="font-weight-medium">{{ source.customer_name || source.conversation_id }}</router-link>
+                          <span v-else class="font-weight-medium">{{ source.customer_name || source.conversation_id }}</span>
+                          <div class="text-caption text-medium-emphasis">{{ source.channel_name }}</div>
+                          <div class="text-caption text-medium-emphasis">{{ formatDate(source.insight_at) }}</div>
+                          <p v-if="source.summary" class="text-body-2 mt-2 detail-copy">{{ source.summary }}</p>
+                        </td>
                         <td :data-label="t('pg_keyword_evidence')"><div v-for="(product, index) in source.matched_products" :key="index" class="mb-2"><div class="font-weight-medium">{{ product.name }}<span v-if="product.sku" class="text-caption text-medium-emphasis"> · {{ product.sku }}</span></div><blockquote v-if="product.evidence" class="evidence mt-1">{{ product.evidence }}</blockquote><span v-else class="text-caption text-medium-emphasis">{{ t('pg_no_evidence') }}</span></div></td>
                         <td :data-label="t('pg_lead_assessment')"><v-chip :color="leadColor(source.lead_quality?.level)" size="x-small" variant="tonal">{{ leadLabel(source.lead_quality?.level) }}</v-chip><p class="text-body-2 mt-2 detail-copy">{{ source.lead_quality?.reason || t('pg_no_reason') }}</p><blockquote v-if="source.lead_quality?.evidence" class="evidence mt-2">{{ source.lead_quality.evidence }}</blockquote></td>
                         <td :data-label="t('pg_quality_assessment')"><template v-if="source.quality_analysis"><v-chip :color="source.quality_analysis.verdict === 'PASS' ? 'success' : source.quality_analysis.verdict === 'FAIL' ? 'error' : 'grey'" variant="tonal" size="x-small">{{ verdictLabel(source.quality_analysis.verdict) }}</v-chip><span v-if="source.quality_analysis.score != null" class="text-caption ml-2">{{ source.quality_analysis.score }}/100</span><v-chip v-if="source.quality_analysis_stale" color="warning" variant="tonal" size="x-small" class="ml-1">{{ t('pg_stale_quality') }}</v-chip><div v-if="source.quality_analysis.job_name || source.quality_analysis.evaluated_at" class="text-caption text-medium-emphasis mt-2">{{ source.quality_analysis.job_name }} · {{ formatDate(source.quality_analysis.evaluated_at) }}</div><p class="text-body-2 mt-2 detail-copy">{{ source.quality_analysis.review || t('pg_no_review') }}</p><div v-for="(violation, index) in source.quality_analysis.violations || []" :key="index" class="mt-2 detail-copy text-body-2"><strong>{{ violation.rule_name }}</strong><span v-if="violation.severity" class="text-caption ml-1">({{ violation.severity }})</span><p v-if="violation.explanation">{{ violation.explanation }}</p><p v-if="violation.suggestion" class="mt-1">{{ t('pg_suggestion') }} {{ violation.suggestion }}</p><EvidenceTranscript v-if="violation.evidence" class="mt-1" :evidence="violation.evidence" :tone="violation.severity === 'NGHIEM_TRONG' ? 'error' : 'warning'" v-bind="evidenceChannel(source.channel_id, { channelType: 'facebook', channelName: source.channel_name })" :customer-name="source.customer_name" /></div></template><span v-else class="text-caption text-medium-emphasis">{{ t('pg_no_quality') }}</span></td>
@@ -158,7 +164,8 @@ const emit = defineEmits<{ updated: [job: Record<string, any>] }>()
 const { t, locale } = useI18n()
 const authStore = useAuthStore()
 const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
-const canRun = computed(() => authStore.canEdit('jobs') && authStore.canView('messages'))
+const canViewQuality = computed(() => authStore.canView('service_quality'))
+const canRun = computed(() => authStore.canEdit('jobs') && canViewQuality.value)
 const report = ref<ProductGroupingReport | null>(null)
 const runs = ref<JobRun[]>([])
 const historyLoaded = ref(false)
@@ -249,13 +256,13 @@ async function load() {
   historyError.value = ''
   const scope = { from: dateFrom.value, to: dateTo.value, channel_id: channelId.value }
   const responses = await Promise.allSettled([
-    authStore.canView('messages') ? api.get<ProductGroupingReport>(`/tenants/${tenant}/jobs/${jobId}/product-grouping-results`, { params: scope, signal }) : Promise.reject(new Error('messages_permission')),
+    canViewQuality.value ? api.get<ProductGroupingReport>(`/tenants/${tenant}/jobs/${jobId}/product-grouping-results`, { params: scope, signal }) : null,
     api.get<JobRun[]>(`/tenants/${tenant}/jobs/${jobId}/runs`, { signal }),
   ])
   if (sequence !== requestSequence || disposed) return
   const [results, history] = responses
-  if (results.status === 'fulfilled') { report.value = results.value.data; appliedScope.value = scope; expanded.value = null; page.value = 1 }
-  else { report.value = null; resultsError.value = errorMessage(results.reason, authStore.canView('messages') ? 'pg_load_error' : 'pg_messages_required') }
+  if (results.status === 'fulfilled' && results.value) { report.value = results.value.data; appliedScope.value = scope; expanded.value = null; page.value = 1 }
+  else { report.value = null; resultsError.value = results.status === 'rejected' ? errorMessage(results.reason, 'pg_load_error') : t('pg_quality_required') }
   if (history.status === 'fulfilled') { runs.value = history.value.data || []; historyLoaded.value = true }
   else { historyLoaded.value = false; runs.value = []; historyError.value = errorMessage(history.reason, 'pg_history_error') }
   loading.value = false

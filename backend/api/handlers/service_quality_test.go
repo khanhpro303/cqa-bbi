@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
 func TestServiceQualityRejectsInvalidMutationsBeforeDB(t *testing.T) {
@@ -47,14 +48,17 @@ func TestServiceQualityPermissionsDenyWithoutDatabaseAccess(t *testing.T) {
 		resource, action string
 		handler          gin.HandlerFunc
 	}{
-		{"messages", "r", GetServiceQuality},
-		{"messages", "r", GroupServiceQualityProducts},
+		{models.PermServiceQuality, "r", GetServiceQuality},
+		{models.PermServiceQuality, "r", GroupServiceQualityProducts},
 		{"settings", "w", SaveServiceQualityPolicy},
-		{"messages", "w", ResolveServiceConversation},
+		{models.PermServiceQuality, "w", ResolveServiceConversation},
 	} {
 		t.Run(tc.resource+tc.action, func(t *testing.T) {
 			r := gin.New()
-			r.Use(func(c *gin.Context) { c.Set("tenant_role", "member"); c.Set("tenant_permissions", `{"jobs":"rw"}`) })
+			r.Use(func(c *gin.Context) {
+				c.Set("tenant_role", "member")
+				c.Set("tenant_permissions", `{"jobs":"rw","messages":"rw"}`)
+			})
 			r.POST("/test", middleware.RequirePermission(tc.resource, tc.action), tc.handler)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/test", nil))

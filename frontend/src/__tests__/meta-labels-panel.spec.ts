@@ -17,7 +17,7 @@ vi.mock('../api', () => ({ default: { get: async () => ({ data: {
   })),
 } }) } }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant' } }) }))
-vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => false }) }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: () => false, canView: () => true }) }))
 const Container = defineComponent({ setup: (_, { slots }) => () => h('div', slots.default?.()) })
 const Table = defineComponent({
   props: ['items', 'headers'],

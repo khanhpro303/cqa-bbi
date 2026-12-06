@@ -198,7 +198,7 @@
         </v-card-title>
         <v-divider />
         <v-card-text>
-          <InsightWordcloudPanel :groups="insightGroups" :conversations="report.rows" :tenant-id="tenantId" />
+          <InsightWordcloudPanel :groups="insightGroups" :conversations="report.rows" :tenant-id="tenantId" :can-view-messages="canViewMessages" />
         </v-card-text>
       </v-card>
 
@@ -327,6 +327,7 @@
             <div class="d-flex flex-nowrap ga-1 justify-end conversation-actions-cell">
               <v-btn icon="mdi-eye-outline" variant="text" size="small" :title="t('sq_view_detail')" @click="openDetail(item)" />
               <v-btn
+                v-if="canViewMessages"
                 icon="mdi-open-in-new"
                 variant="text"
                 size="small"
@@ -521,7 +522,7 @@
           >
             {{ t('sq_reanalyse_action') }}
           </v-btn>
-          <v-btn color="primary" :to="messageLink(selectedRow)">{{ t('sq_open_conversation') }}</v-btn>
+          <v-btn v-if="canViewMessages" color="primary" :to="messageLink(selectedRow)">{{ t('sq_open_conversation') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -735,7 +736,8 @@ function localDate(offsetDays = 0) {
 const dateFrom = ref(localDate(-6))
 const dateTo = ref(localDate())
 const dateRangeValid = computed(() => Boolean(dateFrom.value && dateTo.value && dateFrom.value <= dateTo.value))
-const canResolve = computed(() => authStore.canEdit('messages'))
+const canViewMessages = computed(() => authStore.canView('messages'))
+const canResolve = computed(() => authStore.canEdit('service_quality'))
 const canEditPolicy = computed(() => authStore.canEdit('settings'))
 const channelOptions = computed(() => [
   { title: t('sq_all_pages'), value: '' },
@@ -893,7 +895,7 @@ function openDetail(row: Row) {
   selectedRow.value = row
   detailMessages.value = {}
   detailDialog.value = true
-  if (row.conversation_id) {
+  if (canViewMessages.value && row.conversation_id) {
     void fetchConversationMessagesForDetail(row.conversation_id)
   }
 }

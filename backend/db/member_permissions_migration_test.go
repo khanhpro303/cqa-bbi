@@ -8,9 +8,8 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
-// Members keep the access they had: settings → CRM read/orders/knowledge/
-// ai_agents/logs, messages → cases, jobs+messages read → reports. It runs
-// once, so a group an admin later empties is not refilled on restart.
+// The Service Quality backfill runs even after the original permission
+// migration has finished and preserves explicit grants across restarts.
 func TestMigrateMemberPermissionGroupsRunsOnce(t *testing.T) {
 	database := promptMigrationTestDatabase(t)
 	if err := database.AutoMigrate(&models.UserTenant{}, &models.DataMigration{}); err != nil {
@@ -32,37 +31,63 @@ func TestMigrateMemberPermissionGroupsRunsOnce(t *testing.T) {
 	if err := database.Create(&admin).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := migrateMemberPermissionGroups(); err != nil {
+	if err := migrateMemberPermissionGroups(memberPermissionGroupsMigrationKey, models.ExpandLegacyMemberPermissions); err != nil {
 		t.Fatal(err)
 	}
-	var unchanged models.UserTenant
-	if err := database.Where("user_id = ?", emptyMember.UserID).First(&unchanged).Error; err != nil {
+	editMember := models.UserTenant{UserID: pkg.NewUUID(), TenantID: member.TenantID, Role: "member", Permissions: `{"cases":"","messages":"rw"}`}
+	disabledMember := models.UserTenant{UserID: pkg.NewUUID(), TenantID: member.TenantID, Role: "member", Permissions: `{"messages":"rw","service_quality":""}`}
+	if err := database.Create(&[]models.UserTenant{editMember, disabledMember}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if unchanged.Permissions != "null" {
-		t.Fatalf("migration changed empty member permissions: %s", unchanged.Permissions)
+	if err := migrateMemberPermissionGroups(serviceQualityPermissionMigrationKey, models.ExpandServiceQualityPermission); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		member models.UserTenant
+		want   string
+	}{
+		{editMember, `{"cases":"","messages":"rw","service_quality":"rw"}`},
+		{disabledMember, disabledMember.Permissions},
+		{emptyMember, emptyMember.Permissions},
+		{admin, admin.Permissions},
+	} {
+		var got models.UserTenant
+		if err := database.Where("user_id = ?", tc.member.UserID).First(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+		if got.Permissions != tc.want {
+			t.Errorf("permissions %s migrated to %s, want %s", tc.member.Permissions, got.Permissions, tc.want)
+		}
 	}
 	var got models.UserTenant
-	database.Where("user_id = ?", member.UserID).First(&got)
+	if err := database.Where("user_id = ?", member.UserID).First(&got).Error; err != nil {
+		t.Fatal(err)
+	}
 	var perms map[string]string
 	if err := json.Unmarshal([]byte(got.Permissions), &perms); err != nil {
 		t.Fatal(err)
 	}
-	for key, want := range map[string]string{"crm": "r", "knowledge": "rw", "logs": "rw", "cases": "r", "reports": "r", "settings": "rw"} {
+	for key, want := range map[string]string{"crm": "r", "knowledge": "rw", "logs": "rw", "cases": "r", "reports": "r", "settings": "rw", "service_quality": "r"} {
 		if perms[key] != want {
 			t.Errorf("%s = %q, want %q", key, perms[key], want)
 		}
 	}
 
+	const changedPermissions = `{"messages":"r","service_quality":""}`
 	if err := database.Model(&models.UserTenant{}).Where("user_id = ?", member.UserID).
-		Update("permissions", `{"messages":"r"}`).Error; err != nil {
+		Update("permissions", changedPermissions).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := migrateMemberPermissionGroups(); err != nil {
+	if err := migrateMemberPermissionGroups(memberPermissionGroupsMigrationKey, models.ExpandLegacyMemberPermissions); err != nil {
 		t.Fatal(err)
 	}
-	database.Where("user_id = ?", member.UserID).First(&got)
-	if got.Permissions != `{"messages":"r"}` {
+	if err := migrateMemberPermissionGroups(serviceQualityPermissionMigrationKey, models.ExpandServiceQualityPermission); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Where("user_id = ?", member.UserID).First(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Permissions != changedPermissions {
 		t.Fatalf("second run changed permissions: %s", got.Permissions)
 	}
 }

@@ -75,6 +75,7 @@
                     <v-icon size="small" :icon="expandedConversations[row.conversation_id] ? 'mdi-chevron-up' : 'mdi-chevron-down'" />
                   </button>
                   <v-btn
+                    v-if="canViewMessages"
                     class="conversation-link"
                     icon="mdi-open-in-new"
                     size="small"
@@ -91,8 +92,8 @@
                   class="conversation-detail"
                 >
                   <v-divider />
-                  <div class="conversation-detail-grid">
-                    <section>
+                  <div class="conversation-detail-grid" :class="{ 'conversation-detail-summary': !canViewMessages }">
+                    <section v-if="canViewMessages">
                       <h3 class="detail-title"><v-icon size="small" icon="mdi-chat-outline" />{{ t('qualityInsight.transcript') }}</h3>
                       <div v-if="loadingConversations[row.conversation_id]" class="detail-state">
                         <v-progress-circular indeterminate size="24" width="2" />
@@ -205,7 +206,7 @@ interface KeywordCitation {
   explanation?: string
 }
 
-const props = defineProps<{ groups: InsightGroup[]; conversations: SourceConversation[]; tenantId: string }>()
+const props = defineProps<{ groups: InsightGroup[]; conversations: SourceConversation[]; tenantId: string; canViewMessages: boolean }>()
 const { t, locale } = useI18n()
 const cloudLimit = 40
 const dialog = ref(false)
@@ -239,7 +240,7 @@ function openSegment(kind: string, key?: string) {
 async function toggleConversation(row: SourceConversation) {
   const id = row.conversation_id
   expandedConversations.value[id] = !expandedConversations.value[id]
-  if (expandedConversations.value[id] && !conversationMessages.value[id] && !loadingConversations.value[id]) {
+  if (props.canViewMessages && expandedConversations.value[id] && !conversationMessages.value[id] && !loadingConversations.value[id]) {
     await loadConversation(row)
   }
 }
@@ -438,6 +439,7 @@ button:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-o
 .conversation-link { align-self: center; flex: 0 0 auto; margin-inline-end: 8px; }
 .conversation-detail { padding: 0 16px 16px; }
 .conversation-detail-grid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(260px, 1fr); gap: 20px; padding-top: 16px; }
+.conversation-detail-summary { grid-template-columns: minmax(0, 1fr); }
 .detail-title { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; color: rgb(var(--v-theme-on-surface)); font-size: 13px; font-weight: 700; }
 .detail-state { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 120px; font-size: 13px; }
 .chat-transcript { max-height: 420px; overflow-y: auto; padding: 8px; border-radius: 8px; background: rgba(var(--v-theme-on-surface), .04); }
