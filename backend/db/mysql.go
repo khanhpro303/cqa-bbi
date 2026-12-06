@@ -21,21 +21,23 @@ func Connect(dsn string, isProduction bool) error {
 		logLevel = logger.Warn
 	}
 
-	var err error
-	DB, err = gorm.Open(mysql.Open(dsn), &gorm.Config{
+	// Keep DB unchanged until the connection works: a failed gorm.Open
+	// returns a half-built *gorm.DB that is not nil but panics on use.
+	conn, err := gorm.Open(mysql.Open(dsn), &gorm.Config{
 		Logger: logger.Default.LogMode(logLevel),
 	})
 	if err != nil {
 		return fmt.Errorf("connect to database: %w", err)
 	}
 
-	sqlDB, err := DB.DB()
+	sqlDB, err := conn.DB()
 	if err != nil {
 		return fmt.Errorf("get sql.DB: %w", err)
 	}
 
 	sqlDB.SetMaxIdleConns(10)
 	sqlDB.SetMaxOpenConns(100)
+	DB = conn
 
 	log.Println("Database connected successfully")
 	return nil

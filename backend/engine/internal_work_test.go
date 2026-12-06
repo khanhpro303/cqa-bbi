@@ -136,6 +136,16 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 				ChannelType: channelType, Metadata: metadata, CredentialsEncrypted: []byte("test")}).Error; err != nil {
 				t.Fatal(err)
 			}
+			// One tenant holds one channel per account (uq_channel_tenant_type_ext),
+			// so the next source's channel for account 10003 needs this one gone.
+			t.Cleanup(func() {
+				for _, row := range []any{&models.PersonalZaloIdentityLink{}, &models.ZaloWhitelist{}} {
+					db.DB.Where("channel_id = ?", channelID).Delete(row)
+				}
+				if err := db.DB.Where("id = ?", channelID).Delete(&models.Channel{}).Error; err != nil {
+					t.Errorf("remove %s channel: %v", source, err)
+				}
+			})
 			turn := InternalWorkTurn{
 				TenantID: tenantID, ChannelID: channelID, ThreadType: "group", ThreadID: "10002",
 				SenderID: "10001", TurnID: "first", Source: source, Ref: "test-ref",

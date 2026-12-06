@@ -795,6 +795,9 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		t.Cleanup(func() { db.RedisClient = originalRedis; _ = client.Close() })
 		customerVerified.Store(false)
 		staffVerified.Store(false)
+		// Guests are answered only from the tenant's own public flow and key;
+		// the photo subtest above switched the tenant key off.
+		tenantCredentials.Store(true)
 		req := fresh
 		req.ThreadType, req.SenderID = personalZaloThreadUser, req.ThreadID
 		sessionKey := personalZaloSessionKey(req)
