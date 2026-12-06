@@ -109,6 +109,7 @@ var messageTemplates = []string{
 	engine.PromptSalesMissionAck,
 	engine.PromptSalesAgentTemplate,
 	engine.PromptSalesAgentClearanceTemplate,
+	engine.PromptSalesAgentConsultativeTemplate,
 	engine.PromptSalesTeamTemplate,
 	engine.PromptSalesMissionNoteTemplate,
 	engine.PromptSalesMissionLoyalTemplate,

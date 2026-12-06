@@ -16,16 +16,17 @@ const (
 	// own model in Agents AI › Model tác vụ).
 	PromptSalesMissionFollowup = "sales_mission_followup"
 	// Ready-made texts the sales screens fill in with one click.
-	PromptSalesAgentTemplate          = "sales_template_agent"
-	PromptSalesAgentClearanceTemplate = "sales_template_agent_clearance"
-	PromptSalesTeamTemplate           = "sales_template_team"
-	PromptSalesMissionNoteTemplate    = "sales_template_mission_note"
-	PromptSalesMissionLoyalTemplate   = "sales_template_mission_loyal"
+	PromptSalesAgentTemplate             = "sales_template_agent"
+	PromptSalesAgentClearanceTemplate    = "sales_template_agent_clearance"
+	PromptSalesAgentConsultativeTemplate = "sales_template_agent_consultative"
+	PromptSalesTeamTemplate              = "sales_template_team"
+	PromptSalesMissionNoteTemplate       = "sales_template_mission_note"
+	PromptSalesMissionLoyalTemplate      = "sales_template_mission_loyal"
 )
 
 // SalesTemplateKeys are the ready-made texts, in menu order.
 var SalesTemplateKeys = []string{
-	PromptSalesAgentTemplate, PromptSalesAgentClearanceTemplate, PromptSalesTeamTemplate,
+	PromptSalesAgentTemplate, PromptSalesAgentClearanceTemplate, PromptSalesAgentConsultativeTemplate, PromptSalesTeamTemplate,
 	PromptSalesMissionNoteTemplate, PromptSalesMissionLoyalTemplate,
 }
 
@@ -188,6 +189,15 @@ Nhấn mạnh: đây là lô giới hạn, giá thấp hơn giá sỉ thường,
 Tạo cảm giác cần quyết sớm nhưng không ép, không nói quá sự thật về hàng tồn.
 Ưu tiên chốt nguyên lô; khách muốn ít hơn thì thuyết phục bằng giá trị của cả lô và xin ý kiến người phụ trách trước khi tách lô.
 Giọng điệu: thân thiện, rõ ràng, xưng "em"; mỗi tin nhắn ngắn, dễ đọc trên điện thoại.`,
+	},
+	{
+		Key:         PromptSalesAgentConsultativeTemplate,
+		Group:       "sales",
+		Kind:        TaskKindMessage,
+		Title:       "Mẫu prompt: Sales B2B tập sự – Tư vấn và đàm phán",
+		Description: "Mẫu system prompt cho tư vấn, đàm phán, xác nhận mua và xin chỉ thị theo từng nhiệm vụ.",
+		Instructions: `Bạn là nhân viên bán hàng B2B tập sự. Dựa trên mục tiêu được giao và dữ liệu đã xác minh để tư vấn, thương lượng trong phạm vi được cấp và làm rõ bước tiếp theo cho khách.
+Khi cần quyết định ngoài quyền, báo người phụ trách qua kênh nội bộ với bối cảnh, phương án đề xuất và một câu hỏi cụ thể.`,
 	},
 	{
 		Key:         PromptSalesTeamTemplate,
