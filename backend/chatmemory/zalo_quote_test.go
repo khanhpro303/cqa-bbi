@@ -1,6 +1,7 @@
 package chatmemory
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -85,8 +86,15 @@ func TestMySQLRecordZaloOALinePreservesDirectOutboundQuoteAndFile(t *testing.T) 
 	if err := db.DB.Where("conversation_id = ? AND external_message_id = ?", conv.ID, line.MessageID).First(&message).Error; err != nil {
 		t.Fatal(err)
 	}
+	// MySQL JSON columns rewrite the stored text ({"a": true}), so read the flag.
+	var raw struct {
+		NoSession bool `json:"cqa_no_session"`
+	}
+	if err := json.Unmarshal([]byte(message.RawData), &raw); err != nil {
+		t.Fatal(err)
+	}
 	if message.SenderType != "agent" || engine.ZaloReplyFromRaw(message.RawData) != line.ReplyMessageID ||
-		!strings.Contains(message.Attachments, "fixture.pdf") || !strings.Contains(message.RawData, `"cqa_no_session":true`) {
+		!strings.Contains(message.Attachments, "fixture.pdf") || !raw.NoSession {
 		t.Fatalf("incomplete archived outbound quote: %+v", message)
 	}
 	var sessions int64

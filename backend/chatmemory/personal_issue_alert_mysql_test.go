@@ -43,7 +43,8 @@ func TestMySQLPersonalSessionIssuesAreAlerted(t *testing.T) {
 	s := &Service{}
 	for _, source := range []string{models.ChatSessionSourcePersonalZalo, models.ChatSessionSourceInternbot} {
 		sess := models.ChatSession{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: on.ID, Source: source, SubjectType: "group", SubjectID: "zg-1",
-			CustomerName: "Nhóm Đại lý", Status: "summarized", Intents: "[]", Products: "[]", Issues: "[]", CreatedAt: now, UpdatedAt: now}
+			CustomerName: "Nhóm Đại lý", Status: "summarized", Intents: "[]", Products: "[]", Issues: "[]",
+			StartedAt: now, LastActivityAt: now, CreatedAt: now, UpdatedAt: now}
 		if err := db.DB.Create(&sess).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -59,7 +60,8 @@ func TestMySQLPersonalSessionIssuesAreAlerted(t *testing.T) {
 	}
 
 	sess := models.ChatSession{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: off.ID, Source: models.ChatSessionSourcePersonalZalo,
-		SubjectType: "user", SubjectID: "u1", Status: "summarized", Intents: "[]", Products: "[]", Issues: "[]", CreatedAt: now, UpdatedAt: now}
+		SubjectType: "user", SubjectID: "u1", Status: "summarized", Intents: "[]", Products: "[]", Issues: "[]",
+		StartedAt: now, LastActivityAt: now, CreatedAt: now, UpdatedAt: now}
 	if err := db.DB.Create(&sess).Error; err != nil {
 		t.Fatal(err)
 	}
