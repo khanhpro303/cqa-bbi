@@ -234,11 +234,12 @@ func SalesMissionOptions(c *gin.Context) {
 func ListSalesTemplates(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	fields := map[string]string{
-		engine.PromptSalesAgentTemplate:          "agent_prompt",
-		engine.PromptSalesAgentClearanceTemplate: "agent_prompt",
-		engine.PromptSalesTeamTemplate:           "team_persona",
-		engine.PromptSalesMissionNoteTemplate:    "mission_note",
-		engine.PromptSalesMissionLoyalTemplate:   "mission_note",
+		engine.PromptSalesAgentTemplate:             "agent_prompt",
+		engine.PromptSalesAgentClearanceTemplate:    "agent_prompt",
+		engine.PromptSalesAgentConsultativeTemplate: "agent_prompt",
+		engine.PromptSalesTeamTemplate:              "team_persona",
+		engine.PromptSalesMissionNoteTemplate:       "mission_note",
+		engine.PromptSalesMissionLoyalTemplate:      "mission_note",
 	}
 	out := make([]gin.H, 0, len(engine.SalesTemplateKeys))
 	for _, key := range engine.SalesTemplateKeys {
