@@ -109,12 +109,14 @@ it('opens ERP permissions for a linked personal Zalo CRM group', async () => {
   expect(wrapper.text()).toContain('Công nợ')
 })
 
-it('confirms a quick management label for the linked CRM group', async () => {
+it('confirms a quick management label and quick removal for linked CRM groups', async () => {
   const group = { id: 'linked', name: 'Nhóm xác nhận', zalo_group_id: '9001', customers: [] }
+  const assigned = { id: 'assigned', name: 'Nhóm đã gán trực tiếp', zalo_group_id: '9002', needs_management: true, needs_management_explicit: true }
   vi.mocked(api.get).mockImplementation(async url => ({ data: url.endsWith('/crm/groups') ? [
     group,
     { id: 'unlinked', name: 'Nhóm chưa liên kết' },
-    { id: 'assigned', name: 'Nhóm đã gán trực tiếp', zalo_group_id: '9002', needs_management_explicit: true },
+    { id: 'inherited', name: 'Nhóm kế thừa', zalo_group_id: '9003', needs_management: true, needs_management_explicit: false },
+    assigned,
   ] : [] }))
   vi.mocked(api.post).mockReset().mockResolvedValue({ data: { updated: 1, pending_roster: 0 } })
   vi.stubGlobal('localStorage', { getItem: () => null })
@@ -129,13 +131,16 @@ it('confirms a quick management label for the linked CRM group', async () => {
     },
   })
   await flushPromises()
-  const action = '[aria-label="crm_managed_group_quick_action"]'
-  expect(wrapper.find(action).exists()).toBe(false)
+  const assignAction = '[aria-label="crm_managed_group_quick_action"]'
+  const removeAction = '[aria-label="crm_managed_group_quick_remove_action"]'
+  expect(wrapper.find(assignAction).exists()).toBe(false)
+  expect(wrapper.find(removeAction).exists()).toBe(false)
   auth.tenantPerms = { role: 'admin', permissions: {} }
   await flushPromises()
-  expect(wrapper.findAll(action)).toHaveLength(1)
+  expect(wrapper.findAll(assignAction)).toHaveLength(2)
+  expect(wrapper.findAll(removeAction)).toHaveLength(1)
 
-  await wrapper.get(action).trigger('click')
+  await wrapper.get(assignAction).trigger('click')
   const dialog = wrapper.get('[aria-labelledby="crm-managed-groups-title"]')
   expect(dialog.text()).toContain(group.name)
   expect(dialog.find('[data-testid="managed-groups-select"]').exists()).toBe(false)
@@ -143,10 +148,22 @@ it('confirms a quick management label for the linked CRM group', async () => {
 
   await dialog.findAll('button').find(button => button.text() === 'cancel')!.trigger('click')
   expect(api.post).not.toHaveBeenCalled()
-  await wrapper.get(action).trigger('click')
+  await wrapper.get(assignAction).trigger('click')
   await wrapper.get('[data-testid="managed-groups-save"]').trigger('click')
-  expect(api.post).toHaveBeenCalledExactlyOnceWith('/tenants/tenant/crm/groups/management', {
+  expect(api.post).toHaveBeenCalledWith('/tenants/tenant/crm/groups/management', {
     group_ids: ['linked'], needs_management: true,
+  })
+
+  await flushPromises()
+  await wrapper.get(removeAction).trigger('click')
+  const removeDialog = wrapper.get('[aria-labelledby="crm-managed-groups-title"]')
+  expect(removeDialog.text()).toContain(assigned.name)
+  expect(removeDialog.text()).toContain('crm_managed_group_quick_remove_title')
+  expect(removeDialog.text()).toContain('crm_managed_groups_remove_note')
+  expect(removeDialog.find('[data-testid="managed-groups-select"]').exists()).toBe(false)
+  await wrapper.get('[data-testid="managed-groups-save"]').trigger('click')
+  expect(api.post).toHaveBeenLastCalledWith('/tenants/tenant/crm/groups/management', {
+    group_ids: ['assigned'], needs_management: false,
   })
 })
 

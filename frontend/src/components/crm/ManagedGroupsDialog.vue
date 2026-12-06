@@ -9,11 +9,13 @@
   >
     <v-card>
       <v-card-title id="crm-managed-groups-title" class="d-flex align-center ga-2 text-wrap">
-        <v-icon color="primary">mdi-briefcase-account-outline</v-icon>
-        {{ t(groupId ? 'crm_managed_group_quick_title' : 'crm_managed_groups_title') }}
+        <v-icon :color="groupId && !willAssign ? 'warning' : 'primary'">
+          {{ groupId && !willAssign ? 'mdi-briefcase-minus-outline' : 'mdi-briefcase-account-outline' }}
+        </v-icon>
+        {{ t(groupId ? (willAssign ? 'crm_managed_group_quick_title' : 'crm_managed_group_quick_remove_title') : 'crm_managed_groups_title') }}
       </v-card-title>
       <v-card-subtitle v-if="!groupId" class="text-wrap pb-2">
-        {{ t('crm_managed_groups_subtitle') }}
+        {{ t(willAssign ? 'crm_managed_groups_subtitle' : 'crm_managed_groups_remove_subtitle') }}
       </v-card-subtitle>
       <v-card-text>
         <v-alert v-if="error || (groupId && !quickGroup)" type="error" variant="tonal" density="compact" class="mb-4" role="alert">
@@ -55,7 +57,7 @@
             clearable
             :disabled="saving"
             :error-messages="selectionError"
-            :no-data-text="t('crm_managed_groups_empty')"
+            :no-data-text="t(willAssign ? 'crm_managed_groups_empty' : 'crm_managed_groups_remove_empty')"
             data-testid="managed-groups-select"
           >
             <template #item="{ props: itemProps, item }">
@@ -125,15 +127,15 @@ const error = ref('')
 let requestVersion = 0
 
 const quickGroup = computed(() => props.groupId
-  ? props.groups.find(group => group.id === props.groupId && !!group.zalo_group_id)
+  ? props.groups.find(group => group.id === props.groupId && (!!group.zalo_group_id || !!group.needs_management_explicit))
   : undefined)
 const groupIdsToSave = computed(() => {
   if (quickGroup.value) return [quickGroup.value.id]
   return props.groupId ? [] : selectedGroupIds.value
 })
-const willAssign = computed(() => !!props.groupId || mode.value === 'add')
+const willAssign = computed(() => mode.value === 'add')
 const availableGroups = computed(() => props.groups
-  .filter(group => !!group.zalo_group_id && (mode.value === 'add' || !!group.needs_management_explicit))
+  .filter(group => (mode.value === 'add' ? !!group.zalo_group_id : !!group.needs_management_explicit))
   .sort((left, right) => left.name.localeCompare(right.name, 'vi')))
 
 const selectionError = computed(() => selectedGroupIds.value.length > 20
@@ -154,8 +156,10 @@ function reset() {
   requestVersion++
   saving.value = false
   error.value = ''
-  mode.value = 'add'
   selectedGroupIds.value = []
+  if (props.modelValue) {
+    mode.value = props.groupId && quickGroup.value?.needs_management_explicit ? 'remove' : 'add'
+  }
 }
 
 async function save() {
@@ -186,6 +190,11 @@ async function save() {
 }
 
 watch(() => [props.modelValue, props.tenantId, props.groupId], reset, { immediate: true })
+watch(quickGroup, (next, prev) => {
+  if (props.modelValue && props.groupId && next && !prev) {
+    mode.value = next.needs_management_explicit ? 'remove' : 'add'
+  }
+})
 watch(mode, () => {
   selectedGroupIds.value = []
   error.value = ''
