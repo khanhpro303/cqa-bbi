@@ -78,13 +78,29 @@ func personalZaloAgentPlan(ctx context.Context, req personalZaloChatbotRequest, 
 			plan = salesPlan
 		}
 	}
-	if sel, ok := plan.Agent(); ok && sel.Agent.Runtime == agents.RuntimeNative {
-		// Personal Zalo turns keep their memory in Langflow (its chat log is
-		// imported minutes later), so a native agent answers here on the
-		// tier's Langflow flow with its prompt and tools.
-		log.Printf("[agents] personal Zalo channel %s: native agent %s runs on Langflow here", req.ChannelID, sel.Agent.Key)
-	}
 	return plan
+}
+
+// runner is what answers a personal Zalo turn: an agent on the native
+// runtime calls its own model and MCP tools, as on the OA (the gateway's
+// recent messages are in the prompt and the session's exchanges are kept by
+// agents.NativeTurn); every other turn runs on the tenant's Langflow flow.
+// An Internbot draft (draft) never reaches the customer, so it is left out
+// of the session's transcript.
+func (ai personalZaloAI) runner(req personalZaloChatbotRequest, identity personalZaloERPIdentity, plan agents.Plan, draft bool) engine.FlowRunner {
+	rt, ok := plan.NativeRuntime()
+	if !ok {
+		return ai.scoped
+	}
+	tier := agents.TierPublic
+	if identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser {
+		tier = agents.TierPrivate
+	}
+	log.Printf("[agents] personal Zalo channel %s: native agent %s answers", req.ChannelID, plan.Selection.Agent.Key)
+	return agents.NativeTurn{
+		Runtime: rt, Agent: plan.Selection.Agent, Tier: tier,
+		UserText: req.Text, MessageID: req.MessageID, Forget: draft,
+	}
 }
 
 // personalZaloIdentityCodes are the mã KH a verified personal Zalo turn acts
@@ -170,6 +186,12 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		// No agent of this channel's team serves the sender: people answer.
 		return personalZaloAIResult{}, nil
 	}
+	// The cost of the turn goes to the agent that answers it, also after the
+	// coordinator or a sales mission picked another one.
+	ctx = engine.WithUsageAgentKey(ctx, plan.AgentKey())
+	flowCtx = engine.WithUsageAgentKey(flowCtx, plan.AgentKey())
+	runner := ai.runner(req, options.identity, plan, options.draft)
+	native := engine.RunsWithoutLangflow(runner)
 
 	handoverGuide := ""
 	if !options.draft && options.canHandover {
@@ -218,10 +240,10 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 				prompt = strings.TrimSpace(prompt + "\n\n" + options.memory)
 			}
 			prompt = strings.TrimSpace(prompt + "\n\n" + replyGuide)
-			response, err = engine.RunPersonalZaloGuestDraft(flowCtx, ai.scoped, flow, ai.cfg.EncryptionKey,
+			response, err = engine.RunPersonalZaloGuestDraft(flowCtx, runner, flow, ai.cfg.EncryptionKey,
 				req.TenantID, options.scope, req.Text, permission, prompt, guide, complaints, plan.GuestKnowledgeRules())
 		} else {
-			response, err = runPersonalZaloGuest(flowCtx, ai.scoped, ai.cfg, flow, req, options.scope, options.complaint, false, plan, options.memory,
+			response, err = runPersonalZaloGuest(flowCtx, runner, ai.cfg, flow, req, options.scope, options.complaint, false, plan, options.memory,
 				strings.TrimSpace(handoverGuide+"\n\n"+replyGuide))
 		}
 		if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
@@ -305,7 +327,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			req.Text = target.pending.Text + "\n\nMã khách đã xác nhận: " + target.code
 		}
 		result.grant = grant
-		result.reply, result.images, err = grant.run(flowCtx, ai.scoped, channel, req)
+		result.reply, result.images, err = grant.run(flowCtx, runner, channel, req)
 		result.orderSummary = personalZaloPreparedOrder(flowCtx, grant.erpPermissions)
 		if result.orderSummary != "" {
 			return result, nil
@@ -340,15 +362,15 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			}
 		}
 		return result, err
-	case options.complaint && flow.PublicFlowIDSource == engine.LangflowSourceTenant && flow.APIKeySource == engine.LangflowSourceTenant:
-		response, err := runPersonalZaloGuest(flowCtx, ai.scoped, ai.cfg, flow, req, options.scope, true, options.staffGroupComplaint, plan, options.memory,
+	case options.complaint && (native || (flow.PublicFlowIDSource == engine.LangflowSourceTenant && flow.APIKeySource == engine.LangflowSourceTenant)):
+		response, err := runPersonalZaloGuest(flowCtx, runner, ai.cfg, flow, req, options.scope, true, options.staffGroupComplaint, plan, options.memory,
 			strings.TrimSpace(handoverGuide+"\n\n"+replyGuide))
 		result.reply, _ = engine.ParseKnowledgeImageReply(response.Text, 0)
 		return result, err
 	default:
 		flowID, _ := plan.Flow(flow.PublicFlowID)
-		if flow.APIURL == "" || flow.PublicFlowID == "" || canonicalAIFlowID(flow.PublicFlowID) == canonicalAIFlowID(flow.FlowID) ||
-			canonicalAIFlowID(flowID) == canonicalAIFlowID(flow.FlowID) {
+		if !native && (flow.APIURL == "" || flow.PublicFlowID == "" || canonicalAIFlowID(flow.PublicFlowID) == canonicalAIFlowID(flow.FlowID) ||
+			canonicalAIFlowID(flowID) == canonicalAIFlowID(flow.FlowID)) {
 			return result, nil
 		}
 		prompt := strings.TrimSpace(plan.BasePrompt(settings["ai_engine_system_prompt"].ValuePlain))
@@ -372,7 +394,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 				result.settingsError = true
 				return result, scopeErr
 			}
-			response, runErr := ai.scoped.RunFlowWithCustomerUsage(flowCtx, options.scope, options.scope,
+			response, runErr := runner.RunFlowWithCustomerUsage(flowCtx, options.scope, options.scope,
 				input, flow.APIURL, flow.APIKey, flowID, "", permission, agentToken, prompt)
 			reply, err = response.Text, runErr
 		} else {

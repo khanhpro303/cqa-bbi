@@ -278,11 +278,7 @@ func agentTurnFlow(plan agents.Plan, lf engine.LangflowConfig, tier string) (flo
 // langflowResultFromRun reads an agent runtime's answer as the Langflow
 // result the rest of the turn (reply parsing, cost log) works with.
 func langflowResultFromRun(res agents.RunResult) engine.LangflowResult {
-	return engine.LangflowResult{
-		Text: res.Text, Provider: res.Usage.Provider, Model: res.Usage.Model,
-		InputTokens: res.Usage.InputTokens, OutputTokens: res.Usage.OutputTokens,
-		HasUsage: res.Usage.HasUsage, ReportedCostUSD: res.Usage.ReportedCostUSD,
-	}
+	return res.LangflowResult()
 }
 
 // selectSystemPrompt returns the flow-appropriate system prompt. The private
