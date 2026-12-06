@@ -70,6 +70,14 @@ func personalZaloAgentPlan(ctx context.Context, req personalZaloChatbotRequest, 
 	if err != nil {
 		log.Printf("[agents] personal Zalo channel %s: %v; staying silent until routing recovers", req.ChannelID, err)
 	}
+	// A verified customer with an open sales mission is answered by the
+	// mission's sales agent (Bộ điều phối bán hàng).
+	if err == nil && tier == agents.TierPublic && identity.AgentType == "public" && plan.Mode != agents.ModeLegacy {
+		if salesPlan, ok := salesmissions.PlanForCustomer(ctx, req.TenantID, personalZaloIdentityCodes(req.TenantID, identity)); ok {
+			log.Printf("[sales-missions] personal Zalo channel %s: sales coordinator (%s)", req.ChannelID, salesPlan.LogFields())
+			plan = salesPlan
+		}
+	}
 	if sel, ok := plan.Agent(); ok && sel.Agent.Runtime == agents.RuntimeNative {
 		// Personal Zalo turns keep their memory in Langflow (its chat log is
 		// imported minutes later), so a native agent answers here on the
@@ -77,6 +85,18 @@ func personalZaloAgentPlan(ctx context.Context, req personalZaloChatbotRequest, 
 		log.Printf("[agents] personal Zalo channel %s: native agent %s runs on Langflow here", req.ChannelID, sel.Agent.Key)
 	}
 	return plan
+}
+
+// personalZaloIdentityCodes are the mã KH a verified personal Zalo turn acts
+// for: the CRM group's codes for a linked group chat, else the customer's.
+func personalZaloIdentityCodes(tenantID string, identity personalZaloERPIdentity) []string {
+	if identity.CRMGroupID != "" {
+		return db.GetGroupCustomerCodes(tenantID, []string{identity.CRMGroupID})
+	}
+	if identity.Customer.ID == "" {
+		return nil
+	}
+	return db.GetZaloCustomerCodes(tenantID, identity.Customer.ID, identity.Customer.CustomerCode)
 }
 
 // routePersonalZaloAgent lets the channel's coordinator pick the agent for a

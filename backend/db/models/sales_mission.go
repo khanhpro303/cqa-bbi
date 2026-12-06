@@ -42,8 +42,24 @@ type SalesMission struct {
 	// AlertGroupID is the internal CRM group (linked to a Zalo OA) told about
 	// the outcome. Empty: nobody is alerted, the page still shows it.
 	AlertGroupID string `gorm:"type:char(36);not null;default:''" json:"alert_group_id"`
-	Status       string `gorm:"type:varchar(24);not null;index" json:"status"`
-	Deadline     *time.Time `json:"deadline"`
+	// OwnerUserID is the person in charge (the one who assigned the mission
+	// unless another is chosen): the bot asks them for direction and reports
+	// progress to them in a Zalo OA private message.
+	OwnerUserID string `gorm:"type:char(36);not null;default:'';index" json:"owner_user_id"`
+	// ManagerPrice is a price the person in charge approved in a reply to the
+	// bot, possibly below FloorPrice. 0 = none. The bot may offer and close
+	// at it.
+	ManagerPrice float64 `gorm:"not null;default:0" json:"manager_price"`
+	// LastInstruction is the latest direction from the person in charge,
+	// shown to the bot in the mission brief.
+	LastInstruction string     `gorm:"type:text" json:"last_instruction"`
+	InstructionAt   *time.Time `json:"instruction_at"`
+	// Sandbox marks a mission made in the sales test console (Agents AI ›
+	// Thử Sales agent): only that console sees it; real chats, lists,
+	// reports and the person in charge never do.
+	Sandbox  bool       `gorm:"not null;default:false;index" json:"sandbox"`
+	Status   string     `gorm:"type:varchar(24);not null;index" json:"status"`
+	Deadline *time.Time `json:"deadline"`
 	// CurrentOffer is the lowest price the bot has offered so far (starts at
 	// OpeningPrice). Concessions are measured from it.
 	CurrentOffer float64 `gorm:"not null;default:0" json:"current_offer"`
@@ -87,3 +103,45 @@ type SalesMissionEvent struct {
 }
 
 func (SalesMissionEvent) TableName() string { return "sales_mission_events" }
+
+// SalesMissionQuestion is the bot asking the person in charge of a mission
+// for direction ("khách trả 1tr45 cho cả lô, có bán không?"). The person
+// answers in Zalo; the answer becomes an instruction (and possibly an
+// approved price) and the bot follows up with the customer.
+type SalesMissionQuestion struct {
+	ID        string `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID  string `gorm:"type:char(36);not null;index:idx_sales_question_owner,priority:1" json:"tenant_id"`
+	MissionID string `gorm:"type:char(36);not null;index" json:"mission_id"`
+	// Code is short and unique among open questions ("NV4K7Q"): the person
+	// in charge quotes it when several questions are waiting.
+	Code        string `gorm:"type:varchar(16);not null" json:"code"`
+	OwnerUserID string `gorm:"type:char(36);not null;index:idx_sales_question_owner,priority:2" json:"owner_user_id"`
+	// Status: pending | answered | expired | cancelled.
+	Status   string `gorm:"type:varchar(16);not null;index:idx_sales_question_owner,priority:3" json:"status"`
+	Question string `gorm:"type:text" json:"question"`
+	// Price is the price the bot asks approval for (usually the customer's
+	// bid). 0 = a question without a price.
+	Price  float64 `gorm:"not null;default:0" json:"price"`
+	Answer string  `gorm:"type:text" json:"answer"`
+	// ApprovedPrice is the price the answer allows (0 = none).
+	ApprovedPrice float64 `gorm:"not null;default:0" json:"approved_price"`
+	// Where the customer is, so the bot can follow up after the answer.
+	ChatChannelID string `gorm:"type:char(36);not null;default:''" json:"chat_channel_id"`
+	ChatUserID    string `gorm:"type:varchar(128);not null;default:''" json:"-"`
+	ChatGroupID   string `gorm:"type:varchar(128);not null;default:''" json:"-"`
+	PersonalZalo  bool   `gorm:"not null;default:false" json:"personal_zalo"`
+	AgentKey      string `gorm:"type:varchar(64);not null;default:''" json:"agent_key"`
+	// Sandbox: asked in the sales test console; never delivered, and real
+	// replies of the person in charge never answer it.
+	Sandbox bool `gorm:"not null;default:false" json:"sandbox"`
+	// SentVia says how the question reached the person: oa_dm,
+	// personal_zalo, group, console or "" (not delivered).
+	SentVia string `gorm:"type:varchar(16);not null;default:''" json:"sent_via"`
+	// FollowUp: sent | skipped | failed | "" (not yet).
+	FollowUp   string     `gorm:"type:varchar(16);not null;default:''" json:"follow_up"`
+	AskedAt    time.Time  `json:"asked_at"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	AnsweredAt *time.Time `json:"answered_at"`
+}
+
+func (SalesMissionQuestion) TableName() string { return "sales_mission_questions" }

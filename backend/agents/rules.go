@@ -94,6 +94,13 @@ var messageTemplates = []string{
 	engine.PromptReconSendEmailSubject,
 	engine.PromptReconSendEmailText,
 	engine.PromptSalesMissionAlert,
+	engine.PromptSalesMissionQuestion,
+	engine.PromptSalesMissionAck,
+	engine.PromptSalesAgentTemplate,
+	engine.PromptSalesAgentClearanceTemplate,
+	engine.PromptSalesTeamTemplate,
+	engine.PromptSalesMissionNoteTemplate,
+	engine.PromptSalesMissionLoyalTemplate,
 }
 
 var standalonePrompts = []string{
@@ -125,6 +132,7 @@ var standalonePrompts = []string{
 	engine.PromptCRMGroupCustomerMatch,
 	engine.PromptReconSendZaloAI,
 	engine.PromptReconSendEmailAI,
+	engine.PromptSalesMissionFollowup,
 }
 
 // TaskPromptRunWhen describes the task's existing runtime conditions for the

@@ -8,6 +8,7 @@
         <div class="d-flex align-center flex-wrap ga-2 min-w-0 flex-grow-1">
           <span class="editor-title text-truncate">{{ isNew ? $t('ag_new_team') : (draft.name || $t('ag_team')) }}</span>
           <v-chip v-if="team?.is_default" size="x-small" color="primary" variant="tonal">{{ $t('ag_team_default_badge') }}</v-chip>
+          <v-chip v-if="isSales" size="x-small" color="deep-orange" variant="tonal">{{ $t('ag_team_sales_badge') }}</v-chip>
         </div>
         <v-btn icon="mdi-close" variant="text" size="small" density="comfortable" class="ml-2 flex-shrink-0" :aria-label="$t('cancel')" @click="requestClose" />
       </v-card-title>
@@ -15,6 +16,7 @@
 
       <v-card-text class="editor-body">
         <v-alert v-if="readonly" type="info" variant="tonal" density="compact" class="mb-4">{{ $t('ag_readonly_hint') }}</v-alert>
+        <v-alert v-if="isSales" type="info" variant="tonal" density="compact" class="mb-4" icon="mdi-handshake-outline">{{ $t('ag_team_sales_note') }}</v-alert>
 
         <div class="team-top-row mb-3">
           <div class="team-name-col">
@@ -46,6 +48,16 @@
           </div>
         </div>
 
+        <div v-if="isSales && !readonly && personaTemplates.length" class="d-flex justify-end mb-1">
+          <v-menu>
+            <template #activator="{ props: menu }">
+              <v-btn v-bind="menu" size="small" variant="text" prepend-icon="mdi-text-box-outline" data-testid="team-persona-template">{{ $t('ag_use_template') }}</v-btn>
+            </template>
+            <v-list density="compact">
+              <v-list-item v-for="tpl in personaTemplates" :key="tpl.key" :title="tpl.title" @click="draft.persona_prompt = tpl.text" />
+            </v-list>
+          </v-menu>
+        </div>
         <v-textarea
           v-model="draft.persona_prompt"
           :label="$t('ag_team_persona')"
@@ -138,7 +150,8 @@
           </template>
         </v-autocomplete>
 
-        <!-- Who answers -->
+        <!-- Who answers (the sales coordinator only serves customers with a mission) -->
+        <template v-if="!isSales">
         <div class="section-title mt-4">
           <v-icon size="small" class="mr-2">mdi-account-question-outline</v-icon>
           {{ $t('ag_team_who_answers') }}
@@ -157,6 +170,7 @@
         <v-alert v-for="aud in silent" :key="aud" type="warning" variant="tonal" density="compact" class="mb-2" :data-testid="`team-silent-${aud}`">
           {{ $t(`ag_silent_warning_${aud}`) }}
         </v-alert>
+        </template>
 
         <div v-if="team && team.channels.length" class="mt-4">
           <div class="text-subtitle-2 mb-1">{{ $t('ag_team_channels') }}</div>
@@ -169,8 +183,37 @@
           <div class="text-caption text-medium-emphasis mt-1">{{ $t('ag_team_channels_hint') }}</div>
         </div>
 
+        <!-- Sales coordinator: working with the person in charge of a mission -->
+        <v-card v-if="isSales" variant="outlined" class="pa-4 mt-4" data-testid="team-sales-settings">
+          <div class="section-title mb-1">
+            <v-icon size="small" class="mr-2">mdi-account-tie-outline</v-icon>
+            {{ $t('ag_sales_settings_title') }}
+          </div>
+          <div class="text-caption text-medium-emphasis mb-3">{{ $t('ag_sales_settings_hint') }}</div>
+          <v-switch v-model="askManager" :label="$t('ag_sales_ask_on')" color="primary" inset density="compact" :disabled="readonly"
+            :hint="$t('ag_sales_ask_hint')" persistent-hint data-testid="team-sales-ask" />
+          <v-row dense class="mt-2">
+            <v-col cols="12" md="4">
+              <v-text-field v-model.number="sales.question_hours" type="number" min="1" max="72" :label="$t('ag_sales_hours')" :hint="$t('ag_sales_hours_hint')"
+                persistent-hint :disabled="!askManager" :readonly="readonly" :error-messages="errors['options.sales.question_hours']" density="comfortable" variant="outlined"
+                data-testid="team-sales-hours" />
+            </v-col>
+            <v-col cols="12" md="8">
+              <v-select v-model="sales.contact_channel_id" :items="contactItems" :label="$t('ag_sales_contact')" :hint="$t('ag_sales_contact_hint')" persistent-hint
+                :readonly="readonly" :error-messages="errors['options.sales.contact_channel_id']" density="comfortable" variant="outlined" data-testid="team-sales-contact" />
+            </v-col>
+            <v-col cols="12">
+              <v-radio-group v-model="sales.report" :label="$t('ag_sales_report')" density="compact" hide-details :disabled="readonly" data-testid="team-sales-report">
+                <v-radio value="key" :label="$t('ag_sales_report_key')" />
+                <v-radio value="all" :label="$t('ag_sales_report_all')" />
+                <v-radio value="none" :label="$t('ag_sales_report_none')" />
+              </v-radio-group>
+            </v-col>
+          </v-row>
+        </v-card>
+
         <!-- How the coordinator picks among the team's agents -->
-        <v-expansion-panels class="mt-4" variant="accordion">
+        <v-expansion-panels v-if="!isSales" class="mt-4" variant="accordion">
           <v-expansion-panel>
             <v-expansion-panel-title>
               <v-icon size="small" class="mr-2">mdi-routes</v-icon>
@@ -257,7 +300,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import ChannelAvatar from '../channels/ChannelAvatar.vue'
-import type { Agent, MemberInput, Team, TeamInput } from './types'
+import type { Agent, MemberInput, SalesOptions, Team, TeamInput } from './types'
 import { errorCodeOf, fieldErrorOf } from './types'
 import { moveItem, pickAgent, silentAudiences } from './agentRules'
 
@@ -299,7 +342,36 @@ function agentOf(id: string): Agent | undefined {
   return agentsById.value.get(id) || props.team?.members.find(a => a.id === id)
 }
 
-const addableAgents = computed(() => props.agents.filter(a => !members.value.some(m => m.agent_id === a.id)))
+// The sales coordinator holds only Sales agents, other teams none.
+const isSales = computed(() => props.team?.kind === 'sales')
+const addableAgents = computed(() => props.agents.filter(a => !members.value.some(m => m.agent_id === a.id) &&
+  (a.kind === 'sales') === isSales.value))
+
+const sales = ref<Required<SalesOptions>>({ no_manager_questions: false, question_hours: 4, report: 'key', contact_channel_id: '' })
+const askManager = computed({
+  get: () => !sales.value.no_manager_questions,
+  set: v => { sales.value.no_manager_questions = !v },
+})
+interface SalesTemplate { key: string, title: string, field: string, text: string }
+const templates = ref<SalesTemplate[]>([])
+const personaTemplates = computed(() => templates.value.filter(x => x.field === 'team_persona'))
+const contactChannels = ref<{ id: string, name: string, channel_type: string }[]>([])
+const contactItems = computed(() => [
+  { title: t('ag_sales_contact_auto'), value: '' },
+  ...contactChannels.value.map(ch => ({ title: `${ch.name} · ${t(`ag_channel_type_${ch.channel_type}`)}`, value: ch.id })),
+])
+async function loadSalesExtras() {
+  try {
+    const [opts, tpl] = await Promise.all([
+      api.get(`/tenants/${props.tenantId}/sales-missions/options`),
+      api.get(`/tenants/${props.tenantId}/sales-templates`),
+    ])
+    contactChannels.value = opts.data.contact_channels || []
+    templates.value = tpl.data.templates || []
+  } catch {
+    // The settings still save with the automatic contact channel.
+  }
+}
 
 const memberStates = computed(() => members.value
   .map(m => ({ agent: agentOf(m.agent_id), enabled: m.enabled }))
@@ -320,7 +392,7 @@ const deleteBlockedReason = computed(() => {
 })
 
 function serialize(): string {
-  return JSON.stringify({ ...draft.value, members: members.value })
+  return JSON.stringify({ ...draft.value, members: members.value, sales: isSales.value ? sales.value : null })
 }
 const dirty = computed(() => snapshot.value !== '' && serialize() !== snapshot.value)
 
@@ -349,6 +421,12 @@ function load() {
       ? memberships.map(m => ({ agent_id: m.agent_id, position: m.position, enabled: m.enabled }))
       : team.members.map((a, i) => ({ agent_id: a.id, position: i, enabled: true }))
   }
+  const so = props.team?.options?.sales || {}
+  sales.value = {
+    no_manager_questions: !!so.no_manager_questions, question_hours: so.question_hours || 4,
+    report: so.report || 'key', contact_channel_id: so.contact_channel_id || '',
+  }
+  if (isSales.value) loadSalesExtras()
   snapshot.value = serialize()
 }
 
@@ -372,6 +450,16 @@ function payload(): TeamInput {
   const options = { ...draft.value.options }
   if ((options.sticky_minutes as unknown) === '' || options.sticky_minutes == null) delete options.sticky_minutes
   if (!options.disable_handoff) delete options.disable_handoff
+  delete options.sales
+  if (isSales.value) {
+    const so = sales.value
+    options.sales = {
+      no_manager_questions: so.no_manager_questions || undefined,
+      question_hours: Math.min(72, Math.max(1, Number(so.question_hours) || 4)),
+      report: so.report || 'key',
+      contact_channel_id: so.contact_channel_id || undefined,
+    }
+  }
   return {
     ...draft.value,
     name: draft.value.name.trim(),

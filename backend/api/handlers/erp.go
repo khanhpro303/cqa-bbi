@@ -4213,6 +4213,10 @@ func searchProductsByWebNameFromCache(ctx context.Context, tenantID, keyword str
 // recordPromptDelivery tells the worker whether a backend-pushed Zalo prompt
 // went out. Personal Zalo receipts are scoped to the signed gateway attempt.
 func recordPromptDelivery(ctx context.Context, permCtx *engine.GroupPermissionContext, text string, sendErr error) {
+	if permCtx != nil && permCtx.DryRun {
+		captureConsoleMessage(ctx, permCtx, text)
+		return
+	}
 	if permCtx == nil || permCtx.ChannelID == "" || permCtx.ZaloUserID == "" {
 		return
 	}
@@ -4225,6 +4229,9 @@ func recordPromptDelivery(ctx context.Context, permCtx *engine.GroupPermissionCo
 }
 
 var errPersonalZaloPromptDeferred = errors.New("the originating gateway turn delivers personal Zalo replies")
+
+// errConsoleNoSend: a test-console turn (DryRun) never sends a message.
+var errConsoleNoSend = errors.New("test console: messages are not sent")
 
 func recordPersonalZaloInventoryPrompt(ctx context.Context, permCtx *engine.GroupPermissionContext, search string) {
 	text := fmt.Sprintf("Anh/chị muốn kiểm tra tồn kho của cả dòng hay một biến thể của %q? "+
@@ -4264,7 +4271,7 @@ func resolveZaloGroupID(tenantID string, permCtx *engine.GroupPermissionContext)
 // whoever owns the surface (here, the Agent renders the products list). No-op
 // when the menu is empty or no active OA channel exists.
 func storePendingDisambiguationOptions(ctx context.Context, tenantID string, permCtx *engine.GroupPermissionContext, buttons []channels.ZaloOAButton) {
-	if len(buttons) == 0 || permCtx == nil {
+	if len(buttons) == 0 || permCtx == nil || permCtx.DryRun {
 		return
 	}
 	channelID := permCtx.ChannelID
@@ -4298,6 +4305,11 @@ func erpUsageScope(p *engine.GroupPermissionContext) engine.AIUsageScope {
 // period, orders range) silently vanish when a tenant has several OA channels.
 // Falls back to the legacy "first active channel" lookup for old tokens.
 func loadZaloOAAdapterFor(tenantID string, permCtx *engine.GroupPermissionContext) (*channels.ZaloOAAdapter, *models.Channel, error) {
+	if permCtx != nil && permCtx.DryRun {
+		// Test consoles never message anyone: the prompt is captured by
+		// recordPromptDelivery instead.
+		return nil, nil, errConsoleNoSend
+	}
 	if permCtx != nil && permCtx.PersonalZalo {
 		return nil, nil, errPersonalZaloPromptDeferred
 	}
@@ -4321,6 +4333,13 @@ func loadZaloOAAdapterFor(tenantID string, permCtx *engine.GroupPermissionContex
 }
 
 func erpCustomerStateKey(tenantID string, permCtx *engine.GroupPermissionContext) (string, error) {
+	if permCtx.DryRun {
+		// Test consoles keep their own state, apart from real chats.
+		if permCtx.ZaloUserID == "" {
+			return "", errConsoleNoSend
+		}
+		return "console-erp-state:" + tenantID + ":" + permCtx.ZaloUserID, nil
+	}
 	if permCtx.PersonalZalo {
 		if permCtx.PersonalZaloSessionID == "" {
 			return "", errors.New("personal Zalo ERP continuation requires a signed session ID")

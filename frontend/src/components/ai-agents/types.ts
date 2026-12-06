@@ -2,6 +2,14 @@
 
 export type Audience = 'customer' | 'staff' | 'all'
 export type Tier = 'public' | 'private'
+// '' is an ordinary agent or team; 'sales' a Sales agent or the sales
+// coordinator ("Bộ điều phối bán hàng").
+export type AgentKind = '' | 'sales'
+
+// Tools every Sales agent has (backend agents.SalesRequiredTools); no other
+// agent may have them.
+export const SALES_REQUIRED_TOOLS = ['sales_mission_ask_manager', 'sales_mission_close', 'sales_mission_offer']
+export const SALES_TOOL_GROUP = 'sales'
 
 export interface AgentOptions {
   max_tool_calls?: number
@@ -12,6 +20,7 @@ export interface AgentOptions {
 export interface Agent {
   id: string
   tenant_id?: string
+  kind?: AgentKind
   key: string
   name: string
   description: string
@@ -45,9 +54,19 @@ export interface AgentRevision {
   created_at: string
 }
 
+// How Sales agents work with the person in charge of a mission (sales
+// coordinator only).
+export interface SalesOptions {
+  no_manager_questions?: boolean
+  question_hours?: number
+  report?: 'key' | 'all' | 'none' | ''
+  contact_channel_id?: string
+}
+
 export interface TeamOptions {
   sticky_minutes?: number
   disable_handoff?: boolean
+  sales?: SalesOptions
 }
 
 export interface TeamMembership {
@@ -68,6 +87,7 @@ export interface TeamChannel {
 
 export interface Team {
   id: string
+  kind?: AgentKind
   name: string
   persona_prompt: string
   router_prompt: string

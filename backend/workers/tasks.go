@@ -1115,6 +1115,23 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				archiveZaloOADirectInboundLine(ctx, *matchedChannel, zaloCreds, payload, memSenderName)
 			}
 		}
+		// The person in charge of a sales mission answering the bot's
+		// question (Bộ điều phối bán hàng › kênh liên lạc): the answer is an
+		// instruction for the bot, not a chat with it, session or not.
+		if isWhitelisted && matchedGroup.ZaloGroupID == "" && whitelistRec.UserID != "" && payload.SignatureVerified {
+			if reply := salesmissions.HandleManagerReply(ctx, matchedChannel.TenantID, whitelistRec.UserID, userText); reply.Handled {
+				if activeSessionID == "" {
+					archiveClosedTurn()
+				}
+				if reply.Ack != "" {
+					if err := adapter.SendMessage(ctx, payload.Sender.ID, reply.Ack); err != nil {
+						log.Printf("[sales-missions] ack to %s not sent: %v", payload.Sender.ID, err)
+					}
+				}
+				reply.FollowUp(ctx)
+				return nil
+			}
+		}
 		sessionTTL := time.Duration(meta.SessionTimeout)*time.Minute + time.Minute
 		if activeSessionID == "" {
 			// A delivered draft has its own expiry, independent of the
@@ -1127,6 +1144,12 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 			}
 			start := zaloSessionStartFor(meta, userText, botAccountMentioned, staffGated, groupAssistant)
+			// A customer in a sales negotiation replies to the bot's offer
+			// or follow-up without saying the opening keyword.
+			if start == zaloSessionStayClosed && isCustomer && matchedGroup.ZaloGroupID == "" && payload.SignatureVerified &&
+				salesmissions.Negotiating(ctx, matchedChannel.TenantID, customerCodes) {
+				start = zaloSessionSalesMission
+			}
 			// A normal handoff closes the bot session. A verified customer can
 			// still add a size, condition or packing detail without calling the bot
 			// again. Handle only an evidence-backed update to existing handoff work
@@ -1397,6 +1420,15 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if planErr != nil {
 			log.Printf("[agents] channel %s: %v; staying silent (%s)", matchedChannel.ID, planErr, agentPlan.LogFields())
 			return nil
+		}
+		// A verified customer with an open sales mission is answered by the
+		// mission's sales agent (Bộ điều phối bán hàng), whatever the
+		// channel's own coordinator is.
+		if turnTier == agents.TierPublic && payload.SignatureVerified && agentPlan.Mode != agents.ModeLegacy {
+			if salesPlan, ok := salesmissions.PlanForCustomer(ctx, matchedChannel.TenantID, customerCodes); ok {
+				log.Printf("[sales-missions] channel %s sender %s: sales coordinator (%s)", matchedChannel.ID, payload.Sender.ID, salesPlan.LogFields())
+				agentPlan = salesPlan
+			}
 		}
 		if agentPlan.Mode == agents.ModeSilent {
 			// The message is already in chat memory for staff to pick up.

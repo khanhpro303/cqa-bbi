@@ -26,6 +26,13 @@ const (
 	AudienceAll      = "all"
 )
 
+// Agent kinds.
+const (
+	// KindSales agents work on sales missions: they serve customers only,
+	// always carry SalesRequiredTools and sit in the sales coordinator.
+	KindSales = "sales"
+)
+
 // Agent runtimes.
 const (
 	RuntimeLangflow = "langflow"
@@ -68,6 +75,7 @@ type Agent struct {
 	Name           string   `json:"name"`
 	Description    string   `json:"description"`
 	Audience       string   `json:"audience"`
+	Kind           string   `json:"kind"`
 	Runtime        string   `json:"runtime"`
 	LangflowFlowID string   `json:"langflow_flow_id"`
 	Provider       string   `json:"provider"`
@@ -78,6 +86,9 @@ type Agent struct {
 	Options        Options  `json:"options"`
 	IsActive       bool     `json:"is_active"`
 }
+
+// IsSales reports whether the agent works on sales missions.
+func (a Agent) IsSales() bool { return a.Kind == KindSales }
 
 // Serves reports whether the agent may answer someone of audience.
 func (a Agent) Serves(audience string) bool {
@@ -119,7 +130,7 @@ func (a Agent) HasCartTools() bool {
 func FromModel(m models.AIAgent) Agent {
 	a := Agent{
 		ID: m.ID, TenantID: m.TenantID, Key: m.Key, Name: m.Name,
-		Description: m.Description, Audience: m.Audience, Runtime: m.Runtime,
+		Description: m.Description, Audience: m.Audience, Kind: m.Kind, Runtime: m.Runtime,
 		LangflowFlowID: m.LangflowFlowID, Provider: m.Provider, Model: m.Model,
 		SystemPrompt: m.SystemPrompt, IsActive: m.IsActive,
 		Tools: []string{}, KnowledgeTags: []string{},
@@ -148,6 +159,7 @@ func (a Agent) ApplyTo(m *models.AIAgent) {
 	m.Name = a.Name
 	m.Description = a.Description
 	m.Audience = a.Audience
+	m.Kind = a.Kind
 	m.Runtime = a.Runtime
 	m.LangflowFlowID = a.LangflowFlowID
 	m.Provider = a.Provider
@@ -191,6 +203,7 @@ func Normalize(a Agent) (Agent, error) {
 	a.Name = strings.TrimSpace(a.Name)
 	a.Description = strings.TrimSpace(a.Description)
 	a.Audience = strings.TrimSpace(a.Audience)
+	a.Kind = strings.TrimSpace(a.Kind)
 	a.Runtime = strings.TrimSpace(a.Runtime)
 	a.LangflowFlowID = strings.TrimSpace(a.LangflowFlowID)
 	a.Provider = strings.ToLower(strings.TrimSpace(a.Provider))
@@ -207,6 +220,15 @@ func Normalize(a Agent) (Agent, error) {
 	}
 	if len([]rune(a.SystemPrompt)) > MaxPromptChars {
 		return a, invalid("system_prompt", "prompt tối đa %d ký tự", MaxPromptChars)
+	}
+	switch a.Kind {
+	case "":
+	case KindSales:
+		// A sales agent talks to the customer of its missions, nobody else.
+		a.Audience = AudienceCustomer
+		a.Tools = append(append([]string(nil), a.Tools...), SalesRequiredTools...)
+	default:
+		return a, invalid("kind", "loại agent không hợp lệ")
 	}
 	switch a.Audience {
 	case AudienceCustomer, AudienceStaff, AudienceAll:
@@ -252,6 +274,17 @@ func Normalize(a Agent) (Agent, error) {
 	tools, err := normalizeTools(a.Tools, a.Audience)
 	if err != nil {
 		return a, err
+	}
+	if a.Kind != KindSales {
+		// Mission tools belong to Sales agents only. Agents saved before
+		// sales agents existed may carry them: they are dropped.
+		kept := tools[:0]
+		for _, name := range tools {
+			if info, _ := LookupTool(name); info.Group != ToolGroupSales {
+				kept = append(kept, name)
+			}
+		}
+		tools = kept
 	}
 	a.Tools = tools
 

@@ -17,6 +17,9 @@
       <v-alert v-else-if="options && !options.agents.length" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="sm-warn-no-agent">
         {{ $t('sm_warn_no_agent') }}
       </v-alert>
+      <v-alert v-else-if="options?.sales_team && !options.sales_team.active" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="sm-warn-team-off">
+        {{ $t('sm_warn_team_off') }}
+      </v-alert>
 
       <div v-if="!missions.length && !loading" class="text-medium-emphasis py-6 text-center" data-testid="sm-empty">{{ $t('sm_empty') }}</div>
       <div v-else class="overflow-x-auto">
@@ -137,7 +140,17 @@
             </v-col>
           </v-row>
 
-          <div class="text-subtitle-2 font-weight-bold mt-4 mb-2">{{ $t('sm_section_how') }}</div>
+          <div class="d-flex align-center mt-4 mb-2">
+            <div class="text-subtitle-2 font-weight-bold flex-grow-1">{{ $t('sm_section_how') }}</div>
+            <v-menu v-if="noteTemplates.length">
+              <template #activator="{ props: menu }">
+                <v-btn v-bind="menu" size="small" variant="text" prepend-icon="mdi-text-box-outline" data-testid="sm-note-template">{{ $t('sm_use_template') }}</v-btn>
+              </template>
+              <v-list density="compact">
+                <v-list-item v-for="tpl in noteTemplates" :key="tpl.key" :title="tpl.title" @click="draft.brief = tpl.text" />
+              </v-list>
+            </v-menu>
+          </div>
           <v-textarea v-model="draft.brief" :label="$t('sm_field_brief')" :hint="$t('sm_field_brief_hint')" :error-messages="fieldError('brief')"
             persistent-hint variant="outlined" density="compact" rows="3" auto-grow counter="4000" data-testid="sm-field-brief" />
           <v-radio-group v-model="draft.close_mode" :label="$t('sm_field_close_mode')" density="compact" class="mt-2" hide-details>
@@ -152,6 +165,10 @@
             <v-col cols="12" md="6">
               <v-text-field v-model="draft.deadline_local" type="datetime-local" :label="$t('sm_field_deadline')" :hint="$t('sm_field_deadline_hint')"
                 persistent-hint variant="outlined" density="compact" clearable />
+            </v-col>
+            <v-col cols="12">
+              <v-select v-model="draft.owner_user_id" :items="ownerItems" :label="$t('sm_field_owner')" :hint="$t('sm_field_owner_hint')"
+                :error-messages="fieldError('owner_user_id')" persistent-hint variant="outlined" density="compact" data-testid="sm-field-owner" />
             </v-col>
             <v-col cols="12">
               <v-select v-model="draft.alert_group_id" :items="alertItems" :label="$t('sm_field_alert_group')" :hint="$t('sm_field_alert_group_hint')"
@@ -189,6 +206,29 @@
           <v-alert v-if="detail.mission.outcome" variant="tonal" density="compact" class="mb-3">
             <strong>{{ $t('sm_detail_outcome') }}:</strong> {{ detail.mission.outcome }}
           </v-alert>
+          <div v-if="detail.mission.owner_user_id" class="text-body-2 mb-2">
+            <span class="text-medium-emphasis">{{ $t('sm_field_owner') }}:</span> {{ ownerName(detail.mission.owner_user_id) }}
+          </div>
+          <v-alert v-if="detail.mission.last_instruction || detail.mission.manager_price" type="info" variant="tonal" density="compact" class="mb-3" data-testid="sm-instruction">
+            <div v-if="detail.mission.manager_price"><strong>{{ $t('sm_detail_manager_price') }}:</strong> {{ vnd(detail.mission.manager_price) }}</div>
+            <div v-if="detail.mission.last_instruction"><strong>{{ $t('sm_detail_instruction') }}:</strong> {{ detail.mission.last_instruction }}</div>
+          </v-alert>
+          <template v-if="detail.questions?.length">
+            <div class="text-subtitle-2 font-weight-bold mb-1">{{ $t('sm_detail_questions') }}</div>
+            <v-table density="compact" class="mb-4" data-testid="sm-questions">
+              <tbody>
+                <tr v-for="q in detail.questions" :key="q.id">
+                  <td class="text-no-wrap"><code>{{ q.code }}</code></td>
+                  <td>
+                    <div>{{ q.question }}<span v-if="q.price"> · {{ vnd(q.price) }}</span></div>
+                    <div v-if="q.answer" class="text-caption"><strong>{{ $t('sm_question_answer') }}:</strong> {{ q.answer }}</div>
+                    <div class="text-caption text-medium-emphasis">{{ formatTime(q.asked_at) }}<span v-if="q.sent_via"> · {{ viaText(q.sent_via) }}</span></div>
+                  </td>
+                  <td class="text-no-wrap"><v-chip size="x-small" variant="tonal" :color="q.status === 'answered' ? 'success' : q.status === 'pending' ? 'warning' : 'grey'">{{ questionStatus(q.status) }}</v-chip></td>
+                </tr>
+              </tbody>
+            </v-table>
+          </template>
 
           <div class="text-subtitle-2 font-weight-bold">{{ $t('sm_detail_bot_view') }}</div>
           <div class="text-caption text-medium-emphasis mb-1">{{ $t('sm_detail_bot_view_hint') }}</div>
@@ -256,7 +296,21 @@ export interface SalesMission {
   agreed_quantity: number
   order_code: string
   outcome: string
+  owner_user_id?: string
+  manager_price?: number
+  last_instruction?: string
   bot_brief?: string
+}
+
+interface MissionQuestion {
+  id: string
+  code: string
+  status: string
+  question: string
+  price: number
+  answer: string
+  sent_via: string
+  asked_at: string
 }
 
 interface MissionEvent {
@@ -273,7 +327,11 @@ interface Options {
   agents_enabled: boolean
   agents: { key: string, name: string, is_active: boolean }[]
   alert_groups: { id: string, name: string }[]
+  owners?: { id: string, name: string, email: string }[]
+  sales_team?: { exists: boolean, active: boolean, id: string }
 }
+
+interface SalesTemplate { key: string, title: string, field: string, text: string }
 
 const props = defineProps<{ tenantId: string, canEdit: boolean }>()
 const emit = defineEmits<{ notify: [text: string, color?: string] }>()
@@ -295,6 +353,7 @@ async function load() {
     ])
     missions.value = list.data.missions || []
     options.value = opts.data
+    loadTemplates()
   } catch {
     emit('notify', t('ag_test_err_generic'), 'error')
   } finally {
@@ -303,6 +362,34 @@ async function load() {
 }
 watch(filter, load)
 onMounted(load)
+
+const templates = ref<SalesTemplate[]>([])
+let templatesLoaded = false
+async function loadTemplates() {
+  if (templatesLoaded) return
+  try {
+    const { data } = await api.get(`/tenants/${props.tenantId}/sales-templates`)
+    templates.value = data.templates || []
+    templatesLoaded = true
+  } catch {
+    templates.value = []
+  }
+}
+const noteTemplates = computed(() => templates.value.filter(x => x.field === 'mission_note'))
+const ownerItems = computed(() => [
+  { title: t('sm_field_owner_me'), value: '' },
+  ...(options.value?.owners || []).map(o => ({ title: o.name ? `${o.name} (${o.email})` : o.email, value: o.id })),
+])
+function ownerName(id: string): string {
+  const o = options.value?.owners?.find(x => x.id === id)
+  return o ? (o.name || o.email) : id
+}
+function questionStatus(s: string): string {
+  return te(`sm_question_${s}`) ? t(`sm_question_${s}`) : s
+}
+function viaText(v: string): string {
+  return te(`sm_via_${v}`) ? t(`sm_via_${v}`) : v
+}
 
 const vndFormat = new Intl.NumberFormat('vi-VN')
 function vnd(v: number | null | undefined): string {
@@ -331,8 +418,8 @@ function eventText(kind: string): string {
 }
 function eventColor(kind: string): string {
   if (['offer_refused', 'close_refused', 'order_failed'].includes(kind)) return 'error'
-  if (['agreed', 'order_written'].includes(kind)) return 'success'
-  if (kind === 'customer_bid') return 'info'
+  if (['agreed', 'order_written', 'manager_answer'].includes(kind)) return 'success'
+  if (['customer_bid', 'asked_manager'].includes(kind)) return 'info'
   return 'primary'
 }
 function editable(status: string): boolean {
@@ -355,6 +442,7 @@ interface Draft {
   agent_key: string
   close_mode: 'customer_confirm' | 'manager'
   alert_group_id: string
+  owner_user_id: string
   deadline_local: string
 }
 const editor = ref(false)
@@ -370,7 +458,7 @@ const productItems = ref<{ title: string, value: string, price?: number }[]>([])
 function emptyDraft(): Draft {
   return {
     id: '', title: '', customer_code: '', sku: '', quantity: 1, whole_lot: true, list_price: 0, opening_price: 0, floor_price: 0,
-    max_step: 0, brief: '', agent_key: '', close_mode: 'customer_confirm', alert_group_id: '', deadline_local: '',
+    max_step: 0, brief: '', agent_key: '', close_mode: 'customer_confirm', alert_group_id: '', owner_user_id: '', deadline_local: '',
   }
 }
 function toLocalInput(iso: string | null): string {
@@ -386,7 +474,8 @@ function openEditor(m: SalesMission | null) {
     draft.value = {
       id: m.id, title: m.title, customer_code: m.customer_code, sku: m.sku, quantity: m.quantity, whole_lot: m.whole_lot,
       list_price: m.list_price, opening_price: m.opening_price, floor_price: m.floor_price, max_step: m.max_step, brief: m.brief,
-      agent_key: m.agent_key, close_mode: m.close_mode, alert_group_id: m.alert_group_id, deadline_local: toLocalInput(m.deadline),
+      agent_key: m.agent_key, close_mode: m.close_mode, alert_group_id: m.alert_group_id, owner_user_id: m.owner_user_id || '',
+      deadline_local: toLocalInput(m.deadline),
     }
     customerItems.value = [{ title: `${m.customer_code} - ${m.customer_name}`, value: m.customer_code }]
     productItems.value = [{ title: `${m.sku} - ${m.product_name}`, value: m.sku }]
@@ -442,6 +531,7 @@ async function save() {
     title: d.title, customer_code: d.customer_code, sku: d.sku, quantity: Number(d.quantity) || 0, whole_lot: d.whole_lot,
     list_price: Number(d.list_price) || 0, opening_price: Number(d.opening_price) || 0, floor_price: Number(d.floor_price) || 0,
     max_step: Number(d.max_step) || 0, brief: d.brief, agent_key: d.agent_key, close_mode: d.close_mode, alert_group_id: d.alert_group_id,
+    owner_user_id: d.owner_user_id,
     deadline: d.deadline_local ? new Date(d.deadline_local).toISOString() : null,
   }
   try {
@@ -461,7 +551,7 @@ async function save() {
 
 // ---- detail ----
 const detailOpen = ref(false)
-const detail = ref<{ mission: SalesMission, events: MissionEvent[] } | null>(null)
+const detail = ref<{ mission: SalesMission, events: MissionEvent[], questions?: MissionQuestion[] } | null>(null)
 async function openDetail(id: string) {
   const { data } = await api.get(`${base.value}/${id}`)
   detail.value = data

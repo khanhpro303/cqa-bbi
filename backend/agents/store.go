@@ -104,7 +104,7 @@ func TeamForChannel(ctx context.Context, tenantID, channelID string) (Team, bool
 		var ch models.Channel
 		if err := d.Select("id", "ai_team_id").Where("id = ? AND tenant_id = ?", channelID, tenantID).First(&ch).Error; err == nil &&
 			ch.AITeamID != nil && *ch.AITeamID != "" {
-			err := d.Where("id = ? AND tenant_id = ? AND is_active = ?", *ch.AITeamID, tenantID, true).First(&row).Error
+			err := d.Where("id = ? AND tenant_id = ? AND is_active = ? AND kind = ?", *ch.AITeamID, tenantID, true, "").First(&row).Error
 			switch {
 			case err == nil:
 				found = true
@@ -116,7 +116,7 @@ func TeamForChannel(ctx context.Context, tenantID, channelID string) (Team, bool
 		}
 	}
 	if !found {
-		err := d.Where("tenant_id = ? AND is_default = ? AND is_active = ?", tenantID, true, true).Order("created_at").First(&row).Error
+		err := d.Where("tenant_id = ? AND is_default = ? AND is_active = ? AND kind = ?", tenantID, true, true, "").Order("created_at").First(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return Team{}, false, nil
 		}
@@ -242,6 +242,8 @@ func SaveAgent(ctx context.Context, tenantID, actorID string, in Agent) (Agent, 
 				return err
 			}
 			in.Key = saved.Key
+			// Like the key, the kind is chosen once.
+			in.Kind = saved.Kind
 			if in.Options.LegacySource == "" {
 				in.Options.LegacySource = FromModel(saved).Options.LegacySource
 			}
@@ -275,6 +277,11 @@ func SaveAgent(ctx context.Context, tenantID, actorID string, in Agent) (Agent, 
 				return err
 			}
 			saved.IsActive = active
+		}
+		if saved.Kind == KindSales {
+			if err := joinSalesTeam(tx, tenantID, actorID, saved.ID, now); err != nil {
+				return err
+			}
 		}
 		return recordRevision(tx, saved, actorID, now)
 	})
@@ -323,6 +330,12 @@ func DeleteAgent(ctx context.Context, tenantID, id string) error {
 		return err
 	}
 	return d.Transaction(func(tx *gorm.DB) error {
+		// The sales coordinator is managed for its agents: leaving it is
+		// part of deleting a sales agent.
+		salesTeams := tx.Model(&models.AITeam{}).Select("id").Where("tenant_id = ? AND kind = ?", tenantID, KindSales)
+		if err := tx.Where("tenant_id = ? AND agent_id = ? AND team_id IN (?)", tenantID, id, salesTeams).Delete(&models.AITeamMember{}).Error; err != nil {
+			return err
+		}
 		var count int64
 		if err := tx.Model(&models.AITeamMember{}).Where("tenant_id = ? AND agent_id = ?", tenantID, id).Count(&count).Error; err != nil {
 			return err
@@ -387,7 +400,18 @@ func SaveTeam(ctx context.Context, tenantID, actorID string, in TeamInput) (Team
 				return err
 			}
 		} else {
+			// New teams answer behind channels; the sales coordinator is
+			// created with the first sales agent (joinSalesTeam).
 			saved = models.AITeam{ID: uuid.NewString(), TenantID: tenantID, IsActive: true, CreatedAt: now}
+		}
+		if saved.Kind == KindSales {
+			sales := in.Options.SalesSettings()
+			if sales.QuestionHours > 72 {
+				return invalid("options.sales.question_hours", "từ 1 đến 72 giờ")
+			}
+			in.Options.Sales = &sales
+		} else {
+			in.Options.Sales = nil
 		}
 		memberIDs := map[string]bool{}
 		for _, m := range in.Members {
@@ -401,12 +425,20 @@ func SaveTeam(ctx context.Context, tenantID, actorID string, in TeamInput) (Team
 			for id := range memberIDs {
 				ids = append(ids, id)
 			}
-			var count int64
-			if err := tx.Model(&models.AIAgent{}).Where("tenant_id = ? AND id IN ?", tenantID, ids).Count(&count).Error; err != nil {
+			var rows []models.AIAgent
+			if err := tx.Select("id", "kind").Where("tenant_id = ? AND id IN ?", tenantID, ids).Find(&rows).Error; err != nil {
 				return err
 			}
-			if int(count) != len(ids) {
+			if len(rows) != len(ids) {
 				return invalid("members", "có agent không thuộc tenant này")
+			}
+			for _, r := range rows {
+				if saved.Kind == KindSales && r.Kind != KindSales {
+					return invalid("members", "Bộ điều phối bán hàng chỉ gồm Sales agent")
+				}
+				if saved.Kind != KindSales && r.Kind == KindSales {
+					return invalid("members", "Sales agent chỉ nằm trong Bộ điều phối bán hàng")
+				}
 			}
 		}
 		if in.DefaultAgentID != "" && !memberIDs[in.DefaultAgentID] {
@@ -589,6 +621,14 @@ func DeleteTeam(ctx context.Context, tenantID, id string) error {
 			return ErrInUse
 		}
 		var count int64
+		if row.Kind == KindSales {
+			if err := tx.Model(&models.AITeamMember{}).Where("tenant_id = ? AND team_id = ?", tenantID, id).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return ErrInUse
+			}
+		}
 		if err := tx.Model(&models.Channel{}).Where("tenant_id = ? AND ai_team_id = ?", tenantID, id).Count(&count).Error; err != nil {
 			return err
 		}
@@ -620,6 +660,9 @@ func SetDefaultTeam(ctx context.Context, tenantID, id string) error {
 		}
 		if err != nil {
 			return err
+		}
+		if target.Kind == KindSales {
+			return invalid("kind", "Bộ điều phối bán hàng không trả lời theo kênh nên không làm mặc định được")
 		}
 		if !target.IsActive {
 			return invalid("is_active", "bật Bộ điều phối trước khi đặt làm mặc định")
@@ -653,12 +696,15 @@ func SetChannelTeam(ctx context.Context, tenantID, channelID, teamID string) err
 		var value any
 		if teamID != "" {
 			var team models.AITeam
-			err := tx.Select("is_default").Where("tenant_id = ? AND id = ?", tenantID, teamID).Take(&team).Error
+			err := tx.Select("is_default", "kind").Where("tenant_id = ? AND id = ?", tenantID, teamID).Take(&team).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrNotFound
 			}
 			if err != nil {
 				return err
+			}
+			if team.Kind == KindSales {
+				return invalid("team_id", "Bộ điều phối bán hàng không gắn vào kênh: nó tự nhận khách đang có nhiệm vụ bán hàng")
 			}
 			if !team.IsDefault {
 				value = teamID

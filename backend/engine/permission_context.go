@@ -87,6 +87,10 @@ type GroupPermissionContext struct {
 	// DryRun marks a test-console turn: no tool that writes data or
 	// messages the customer may run.
 	DryRun bool `json:"dry_run,omitempty"`
+	// SalesSandboxMissionID marks a sales test-console turn (a DryRun
+	// turn): the sales mission tools run, on this sandbox mission only,
+	// and nothing reaches a customer or the person in charge.
+	SalesSandboxMissionID string `json:"sales_sandbox_mission_id,omitempty"`
 	// Simulate marks an Internbot draft turn: complaint_record runs its
 	// decision but writes nothing and alerts no one; what it would have
 	// recorded goes to the supervisor group with the draft.

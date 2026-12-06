@@ -58,8 +58,13 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		}
 	}
 	sort.Strings(names)
-	if got := agents.AllToolNames(); strings.Join(got, ",") != strings.Join(names, ",") {
-		t.Errorf("catalog %v, server %v", got, names)
+	catalog := make([]string, 0, len(names))
+	for _, tool := range agents.Catalog() {
+		catalog = append(catalog, tool.Name)
+	}
+	sort.Strings(catalog)
+	if strings.Join(catalog, ",") != strings.Join(names, ",") {
+		t.Errorf("catalog %v, server %v", catalog, names)
 	}
 }
 
