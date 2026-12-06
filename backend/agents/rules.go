@@ -50,6 +50,13 @@ var toolRules = map[string]ruleNeed{
 	engine.PromptReconciliationSkill: {groups: []string{ToolGroupReconciliation}},
 	engine.PromptSalesMissionGuide:   {groups: []string{ToolGroupSales}},
 
+	// Placing, adding to or editing an order: the bot looks the items up or
+	// writes the draft, so a bot without product or order tools (a sales
+	// agent with only its mission tools) is not taught it.
+	engine.PromptOrderRequest: {groups: []string{ToolGroupProducts, ToolGroupOrders}},
+	// Stock-by-attribute follow-ups need the product tools.
+	engine.PromptZaloStockFollowUp: needProducts,
+
 	engine.PromptKnowledgeImages:   needKnowledge,
 	engine.PromptPZKnowledgeImages: needKnowledge,
 	engine.PromptGuestKnowledge:    needKnowledge,
@@ -74,7 +81,9 @@ var toolRules = map[string]ruleNeed{
 
 var sharedRules = []string{
 	engine.PromptUnansweredHandover,
-	engine.PromptOrderRequest,
+	engine.PromptZaloFollowUp,
+	engine.PromptZaloQuietEnding,
+	engine.PromptZaloClosingEnding,
 	engine.PromptGroupAssistant,
 	engine.PromptChatMemoryContext,
 	engine.PromptPZDirectTurn,
@@ -167,6 +176,22 @@ func (p Plan) UsesRule(key string) bool {
 		}
 	}
 	return false
+}
+
+// ReplyGuide is the part of a Zalo turn's prompt that every chat path adds
+// after the agent's own prompt and its tool rules: the follow-up rules (with
+// the stock part only for a bot that can look stock up) and, for a bot with
+// product or order tools, the order request rules. Zalo OA, personal Zalo
+// and the test consoles all build it here so a test turn reads what a real
+// one does. allowQuiet: see engine.ZaloReplyGuide.
+func (p Plan) ReplyGuide(tenantID string, allowQuiet bool) string {
+	guide := engine.ZaloReplyGuide(tenantID, allowQuiet, p.UsesRule(engine.PromptZaloStockFollowUp))
+	if p.UsesRule(engine.PromptOrderRequest) {
+		if rules := strings.TrimSpace(engine.TaskPromptText(tenantID, engine.PromptOrderRequest)); rules != "" {
+			guide += "\n\n" + rules
+		}
+	}
+	return guide
 }
 
 // KeepCandidates narrows the agents the coordinator may pick to those keep

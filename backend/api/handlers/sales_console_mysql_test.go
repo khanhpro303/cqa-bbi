@@ -120,6 +120,22 @@ func TestSalesConsoleSandboxMySQL(t *testing.T) {
 		t.Fatalf("console prompt lacks the sandbox mission: %s", block)
 	}
 	assertNoFloor(t, "console prompt", salesmissions.PromptBlock(ctx, tenant, &scope))
+	// The test turn reads the prompt a real turn of this agent reads: the
+	// mission and the follow-up rules, not the order or stock rules of tools
+	// the agent does not have.
+	input, prompt := salesConsolePrompt(ctx, tenant, plan, scope, "Giá lô này sao em?")
+	follow := engine.TaskPromptText(tenant, engine.PromptZaloFollowUp)
+	switch {
+	case !strings.HasPrefix(prompt, "Bạn là nhân viên sale.") || !strings.Contains(prompt, missionID) || !strings.Contains(prompt, follow):
+		t.Fatalf("console prompt misses the agent, mission or follow-up rules: %s", prompt)
+	case strings.Contains(prompt, engine.TaskPromptText(tenant, engine.PromptOrderRequest)),
+		strings.Contains(prompt, engine.TaskPromptText(tenant, engine.PromptZaloStockFollowUp)),
+		strings.Contains(prompt, engine.ZaloQuietReply):
+		t.Fatalf("console prompt carries rules this agent cannot use: %s", prompt)
+	case input != "Giá lô này sao em?":
+		t.Fatalf("console input: %q", input)
+	}
+	assertNoFloor(t, "console system prompt", prompt)
 
 	router := gin.New()
 	router.POST("/mcp/erp/:tenantId", ERPMCP)

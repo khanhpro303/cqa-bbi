@@ -2681,11 +2681,10 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if knowledgeImages {
 			langflowInput, systemPromptToUse = engine.AddKnowledgeImageInstruction(matchedChannel.TenantID, langflowInput, systemPromptToUse)
 		}
-		replyGuide := engine.ZaloReplyGuide(matchedGroup.ZaloGroupID != "" || outboundBatchContext != "")
+		replyGuide := agentPlan.ReplyGuide(matchedChannel.TenantID, matchedGroup.ZaloGroupID != "" || outboundBatchContext != "")
 		if replyHistory = strings.TrimSpace(replyHistory); replyHistory != "" {
 			replyGuide += "\n\n<tin_gan_day>\n" + replyHistory + "\n</tin_gan_day>"
 		}
-		replyGuide += "\n\n" + engine.TaskPromptText(matchedChannel.TenantID, engine.PromptOrderRequest)
 		langflowInput, systemPromptToUse = engine.AddZaloReplyGuide(langflowInput, systemPromptToUse, replyGuide+turnContext+catalogImageGuide)
 		if promotionForTurn {
 			langflowInput, systemPromptToUse = promotion.AddFallback(langflowInput, systemPromptToUse)

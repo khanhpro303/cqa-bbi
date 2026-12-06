@@ -22,6 +22,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
+	"github.com/vietbui/chat-quality-agent/workers"
 )
 
 // Sales test console (Agents AI › Thử Sales agent): the tester picks a sales
@@ -193,13 +194,10 @@ func NewSalesConsoleMessage(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		scope := salesConsoleScope(ctx, tenantID, m, session.flowSessionID)
-		prompt := plan.BasePrompt("")
-		if block := salesmissions.PromptBlock(ctx, tenantID, &scope); strings.TrimSpace(block) != "" {
-			prompt = strings.TrimSpace(prompt + "\n\n" + block)
-		}
+		input, prompt := salesConsolePrompt(ctx, tenantID, plan, scope, message)
 		result, runtimeName, err := runConsoleTurn(ctx, cfg, client, consoleTurn{
 			tenantID: tenantID, tier: agents.TierPublic, plan: plan, sessionID: session.flowSessionID, message: message,
-			scope: scope, systemPrompt: prompt, history: salesConsoleHistory(req.History),
+			input: input, scope: scope, systemPrompt: prompt, history: salesConsoleHistory(req.History),
 		})
 		switch {
 		case errors.Is(err, errAgentConsoleFlow):
@@ -230,9 +228,46 @@ func NewSalesConsoleMessage(cfg *config.Config) gin.HandlerFunc {
 		c.JSON(http.StatusOK, gin.H{
 			"reply": strings.TrimSpace(answer), "runtime": runtimeName, "usage": usage,
 			"tool_messages": drainConsoleOutbox(ctx, scope.TurnID),
-			"session_id": session.id, "agent": briefAgent(plan.Selection.Agent), "state": next,
+			"session_id":    session.id, "agent": briefAgent(plan.Selection.Agent), "state": next,
 		})
 	}
+}
+
+// salesConsolePrompt builds the test turn's input and system prompt the way a
+// real customer turn on Zalo OA builds them (workers: agent prompt, mission
+// block, ERP lookup rules, product advice, knowledge images, Plan.ReplyGuide,
+// B2B fallback), so the agent is tested on the prompt it will really read.
+// The rules are chosen as for a real turn (DryRun off on a copy of the
+// scope): the copy only decides which rules apply, it is never signed.
+// Chat memory, group, complaint and reconciliation context are left out: a
+// console chat has none.
+func salesConsolePrompt(ctx context.Context, tenantID string, plan agents.Plan, scope engine.GroupPermissionContext, message string) (string, string) {
+	input, prompt := message, strings.TrimSpace(plan.BasePrompt(""))
+	if block := salesmissions.PromptBlock(ctx, tenantID, &scope); strings.TrimSpace(block) != "" {
+		prompt = strings.TrimSpace(prompt + "\n\n" + block)
+	}
+	live := scope
+	plan.Sign(&live)
+	live.DryRun, live.SalesSandboxMissionID = false, ""
+	promotion := PromotionPromptForTurn(ctx, &live)
+	input, prompt = engine.AddERPLookupInstructions(input, prompt, &live, false, promotion.Lookup)
+	if plan.UsesRule(engine.PromptProductAdvice) {
+		input, prompt = engine.AddProductAdviceInstruction(tenantID, input, prompt)
+		advice, _, err := workers.PersonalZaloProductAdvice(ctx, &live, message)
+		switch {
+		case err != nil:
+			log.Printf("[sales-console] product advice lookup for tenant %s failed: %v", tenantID, err)
+		case advice != "" && prompt != "":
+			prompt += "\n\n" + advice
+		case advice != "":
+			input += "\n\n" + advice
+		}
+	}
+	if plan.UsesRule(engine.PromptKnowledgeImages) {
+		input, prompt = engine.AddKnowledgeImageInstruction(tenantID, input, prompt)
+	}
+	input, prompt = engine.AddZaloReplyGuide(input, prompt, plan.ReplyGuide(tenantID, false))
+	return promotion.AddFallback(input, prompt)
 }
 
 // salesConsoleScope is the signed scope of a test turn: the role-played

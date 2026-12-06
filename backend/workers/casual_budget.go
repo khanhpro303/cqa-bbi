@@ -266,7 +266,7 @@ func replyToCasualTurn(ctx context.Context, tenantID string, recent []chatmemory
 	if resolved.Client == nil {
 		return casualReply{}, errNoTenantAIProvider
 	}
-	systemPrompt := engine.BuildTaskPrompt(tenantID, engine.PromptCasualReply, nil) + "\n\n" + engine.ZaloReplyGuide(false)
+	systemPrompt := engine.BuildTaskPrompt(tenantID, engine.PromptCasualReply, nil) + "\n\n" + engine.ZaloReplyGuide(tenantID, false, false)
 	input := casualReplyInput(recent, message, staff, mode)
 	// Settings reads above count against the same deadline.
 	if time.Until(deadline) < time.Second {

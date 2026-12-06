@@ -172,9 +172,14 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 func runAgentConsoleReply(ctx context.Context, cfg *config.Config, client *engine.LangflowClient, tenantID, tier string,
 	plan agents.Plan, sessionID, message string) (agents.RunResult, string, error) {
 	scope := engine.GroupPermissionContext{TenantID: tenantID, ZaloUserID: sessionID, AgentType: tier, DryRun: true}
+	input, prompt := message, plan.BasePrompt("")
+	if plan.UsesRule(engine.PromptKnowledgeImages) {
+		input, prompt = engine.AddKnowledgeImageInstruction(tenantID, input, prompt)
+	}
+	input, prompt = engine.AddZaloReplyGuide(input, prompt, plan.ReplyGuide(tenantID, false))
 	return runConsoleTurn(ctx, cfg, client, consoleTurn{
 		tenantID: tenantID, tier: tier, plan: plan, sessionID: sessionID, message: message,
-		scope: scope, systemPrompt: plan.BasePrompt(""),
+		input: input, scope: scope, systemPrompt: prompt,
 	})
 }
 
@@ -183,9 +188,12 @@ type consoleTurn struct {
 	tenantID, tier     string
 	plan               agents.Plan
 	sessionID, message string
-	scope              engine.GroupPermissionContext
-	systemPrompt       string
-	history            []chatmemory.RecentTurn
+	// input is what the model reads as the message (message plus the rules
+	// that ride on it when there is no system prompt); empty = message.
+	input        string
+	scope        engine.GroupPermissionContext
+	systemPrompt string
+	history      []chatmemory.RecentTurn
 }
 
 // runConsoleTurn runs a test-console turn on the plan's runtime (see
@@ -205,7 +213,10 @@ func runConsoleTurn(ctx context.Context, cfg *config.Config, client *engine.Lang
 	if err != nil {
 		return agents.RunResult{}, "", err
 	}
-	input, prompt := engine.AddKnowledgeImageInstruction(tenantID, message, t.systemPrompt)
+	input, prompt := t.input, t.systemPrompt
+	if input == "" {
+		input = message
+	}
 	in := agents.RunInput{
 		Agent: plan.Selection.Agent, Tier: tier, SessionID: sessionID, SenderID: sessionID,
 		Input: input, SystemPrompt: prompt, PermissionToken: permission, AgentToken: agentToken,

@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -153,5 +154,49 @@ func TestKeepGuestCandidatesPreservesPersonalZaloComplaints(t *testing.T) {
 	if !withComplaints.KeepGuestCandidates(true) || withComplaints.Selection.Agent.ID != complaints.ID ||
 		len(withComplaints.Selection.Candidates) != 2 || withComplaints.GuestKnowledgeRules().Knowledge {
 		t.Fatalf("complaint-enabled candidates = %+v", withComplaints.Selection)
+	}
+}
+
+// ReplyGuide gives every bot the follow-up rules, and the stock follow-up and
+// order request rules only to a bot that can look products up or handle
+// orders: a sales agent with only its mission tools reads neither.
+func TestReplyGuideFollowsTools(t *testing.T) {
+	agent := func(tools ...string) Plan {
+		return Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Key: "a", Tools: tools}}}
+	}
+	follow := engine.TaskPromptText("t", engine.PromptZaloFollowUp)
+	stock := engine.TaskPromptText("t", engine.PromptZaloStockFollowUp)
+	order := engine.TaskPromptText("t", engine.PromptOrderRequest)
+	quiet := engine.TaskPromptText("t", engine.PromptZaloQuietEnding)
+	closing := engine.TaskPromptText("t", engine.PromptZaloClosingEnding)
+	if follow == "" || stock == "" || order == "" || quiet == "" || closing == "" {
+		t.Fatal("a reply guide prompt has no default text")
+	}
+	for _, tc := range []struct {
+		name                 string
+		plan                 Plan
+		quiet                bool
+		wantStock, wantOrder bool
+	}{
+		{"AI Engine bot", Plan{Mode: ModeLegacy}, false, true, true},
+		{"sales agent, mission tools only", agent(ToolSalesMissionOffer, ToolSalesMissionClose, ToolSalesMissionAsk), false, false, false},
+		{"sales agent with product search", agent(ToolSalesMissionOffer, "search_products"), false, true, true},
+		{"order lookup agent", agent(ToolLookupOrder), false, false, true},
+		{"debt agent in a group", agent("lookup_debt"), true, false, false},
+		{"docs agent", agent("search_knowledge"), false, false, false},
+	} {
+		got := tc.plan.ReplyGuide("t", tc.quiet)
+		if !strings.HasPrefix(got, follow) {
+			t.Errorf("%s: guide does not start with the follow-up rules: %s", tc.name, got)
+		}
+		if strings.Contains(got, stock) != tc.wantStock || strings.Contains(got, order) != tc.wantOrder {
+			t.Errorf("%s: stock %t order %t, want %t %t", tc.name, strings.Contains(got, stock), strings.Contains(got, order), tc.wantStock, tc.wantOrder)
+		}
+		if strings.Contains(got, quiet) != tc.quiet || strings.Contains(got, closing) == tc.quiet {
+			t.Errorf("%s: wrong ending (quiet=%t): %s", tc.name, tc.quiet, got)
+		}
+		if strings.Contains(got, engine.ZaloQuietReply) != tc.quiet {
+			t.Errorf("%s: quiet marker present=%t, want %t", tc.name, !tc.quiet, tc.quiet)
+		}
 	}
 }
