@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -185,7 +186,7 @@ func TestReplyGuideFollowsTools(t *testing.T) {
 		{"debt agent in a group", agent("lookup_debt"), true, false, false},
 		{"docs agent", agent("search_knowledge"), false, false, false},
 	} {
-		got := tc.plan.ReplyGuide("t", tc.quiet)
+		got := tc.plan.ReplyGuide("t", tc.quiet, false)
 		if !strings.HasPrefix(got, follow) {
 			t.Errorf("%s: guide does not start with the follow-up rules: %s", tc.name, got)
 		}
@@ -198,5 +199,52 @@ func TestReplyGuideFollowsTools(t *testing.T) {
 		if strings.Contains(got, engine.ZaloQuietReply) != tc.quiet {
 			t.Errorf("%s: quiet marker present=%t, want %t", tc.name, !tc.quiet, tc.quiet)
 		}
+	}
+}
+
+// Every section that takes section rules holds a bot rule, so a rule added
+// there is read by the bots like the rules around it.
+func TestSectionRuleGroupsHoldBotRules(t *testing.T) {
+	groups := map[string]bool{}
+	for _, k := range sharedRules {
+		p, _ := engine.LookupTaskPrompt(k)
+		groups[p.Group] = true
+	}
+	for k := range toolRules {
+		p, _ := engine.LookupTaskPrompt(k)
+		groups[p.Group] = true
+	}
+	for _, g := range SectionRuleGroups() {
+		if !groups[g] {
+			t.Errorf("section %s takes section rules but holds no bot rule", g)
+		}
+	}
+	if engine.SectionRuleValidator == nil || !engine.SectionRuleValidator("sales", []string{ToolSalesMissionOffer}) ||
+		engine.SectionRuleValidator("reports", nil) || engine.SectionRuleValidator("chatbot", []string{"no_such_tool"}) {
+		t.Fatal("section rule validator")
+	}
+}
+
+func TestTaskPromptScope(t *testing.T) {
+	if s, tools := TaskPromptScope(engine.PromptOrderRequest); s != "tool" || !slices.Contains(tools, "search_products") || !slices.Contains(tools, ToolLookupOrder) || slices.Contains(tools, "draft_order_create") {
+		t.Fatalf("order request: %s %v", s, tools)
+	}
+	if s, _ := TaskPromptScope(engine.PromptZaloFollowUp); s != "shared" {
+		t.Fatalf("follow-up: %s", s)
+	}
+	if s, _ := TaskPromptScope(engine.PromptIntentClassifier); s != "standalone" {
+		t.Fatalf("classifier: %s", s)
+	}
+	if s, _ := TaskPromptScope(engine.PromptSalesMissionAlert); s != "message" {
+		t.Fatalf("alert: %s", s)
+	}
+	rules := ToolRules()
+	if !slices.Contains(rules["lookup_debt"], engine.PromptDebtLookup) || !slices.Contains(rules[ToolSalesMissionOffer], engine.PromptSalesMissionGuide) {
+		t.Fatalf("tool rules: %v", rules)
+	}
+	sales := Plan{Mode: ModeAgent, Selection: Selection{Agent: Agent{Tools: []string{ToolSalesMissionOffer}}}}
+	if !sales.HasAnyTool(nil) || !sales.HasAnyTool([]string{"lookup_debt", ToolSalesMissionOffer}) || sales.HasAnyTool([]string{"lookup_debt"}) ||
+		!(Plan{Mode: ModeLegacy}).HasAnyTool([]string{"lookup_debt"}) {
+		t.Fatal("HasAnyTool")
 	}
 }

@@ -49,7 +49,7 @@ func SaveTaskPromptRule(c *gin.Context) {
 		if id == "" {
 			action, status = "ai.task_prompt_rule_created", http.StatusCreated
 		}
-		if previous != rule {
+		if !previous.Same(rule) {
 			logTaskPromptRuleActivity(middleware.GetTenantID(c), middleware.GetUserID(c), middleware.GetUserEmail(c), action,
 				"ai_prompt_rule", rule.ID, taskPromptRuleAuditDetail(previous, rule), "", c.ClientIP())
 		}

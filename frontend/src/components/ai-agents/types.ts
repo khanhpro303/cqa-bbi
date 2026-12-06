@@ -36,6 +36,14 @@ export interface Agent {
   is_active: boolean
 }
 
+// An AI Engine rule an agent's prompt gets (see /ai-agent-tools tool_rules).
+export interface ToolRuleRef {
+  key: string
+  title: string
+  // tool | shared | custom
+  source: string
+}
+
 export interface ToolInfo {
   name: string
   group: string

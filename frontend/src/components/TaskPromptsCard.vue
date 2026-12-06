@@ -4,7 +4,14 @@
       <v-icon start size="small">mdi-script-text-outline</v-icon>
       {{ $t('task_prompts_title') }}
     </div>
-    <div class="text-body-2 text-medium-emphasis mb-4">{{ $t('task_prompts_desc') }}</div>
+    <div class="text-body-2 text-medium-emphasis mb-3">{{ $t('task_prompts_desc') }}</div>
+    <div class="scope-legend mb-4" data-testid="task-prompt-scope-legend">
+      <div class="text-caption font-weight-medium mb-1">{{ $t('task_prompt_scope_legend') }}</div>
+      <div v-for="scope in SCOPES" :key="scope" class="d-flex align-start ga-2 mb-1">
+        <v-chip size="x-small" :color="scopeColor(scope)" variant="tonal" class="flex-shrink-0">{{ $t(`task_prompt_scope_${scope}`) }}</v-chip>
+        <span class="text-caption text-medium-emphasis">{{ $t(`task_prompt_scope_${scope}_hint`) }}</span>
+      </div>
+    </div>
 
     <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-3">{{ loadError }}</v-alert>
 
@@ -34,6 +41,46 @@
           </v-chip>
         </v-expansion-panel-title>
         <v-expansion-panel-text>
+          <div v-if="sectionGroups.includes(group.key)" class="section-rules mb-2" :data-testid="`task-prompt-section-${group.key}`">
+            <div class="d-flex align-center ga-2 mb-1">
+              <span class="text-caption font-weight-medium">{{ $t('task_prompt_section_rules') }}</span>
+              <span class="text-caption text-medium-emphasis">{{ $t(group.key === 'personal_zalo' ? 'task_prompt_section_rules_hint_pz' : 'task_prompt_section_rules_hint') }}</span>
+              <v-spacer />
+              <v-btn
+                v-if="canWrite"
+                size="x-small"
+                variant="tonal"
+                color="primary"
+                prepend-icon="mdi-plus"
+                :disabled="ruleBusy"
+                :data-testid="`task-prompt-section-add-${group.key}`"
+                @click="openSectionRuleCreator(group.key)"
+              >{{ $t('task_prompt_section_rule_add') }}</v-btn>
+            </div>
+            <v-list v-if="group.sectionRules.length" density="compact" class="py-0">
+              <v-list-item
+                v-for="rule in group.sectionRules"
+                :key="rule.id"
+                class="rule-list-item"
+                :data-testid="`task-prompt-rule-${rule.id}`"
+                @click="openRuleEditor(rule)"
+              >
+                <v-list-item-title class="d-flex align-center flex-wrap ga-2">
+                  {{ rule.title }}
+                  <v-chip size="x-small" :color="rule.disabled ? 'grey' : 'primary'" variant="tonal">
+                    {{ rule.disabled ? $t('task_prompt_rule_disabled') : $t('task_prompt_rule_custom') }}
+                  </v-chip>
+                  <v-chip size="x-small" :color="rule.tools?.length ? 'teal' : 'indigo'" variant="tonal" :data-testid="`task-prompt-rule-gate-${rule.id}`">
+                    {{ rule.tools?.length ? $t('task_prompt_when_tools', { tools: toolLabels(rule.tools) }) : $t('task_prompt_every_agent') }}
+                  </v-chip>
+                </v-list-item-title>
+                <v-list-item-subtitle class="task-prompt-desc rule-list-value">{{ rule.value }}</v-list-item-subtitle>
+                <template #append><v-icon size="small">mdi-pencil-outline</v-icon></template>
+              </v-list-item>
+            </v-list>
+            <div v-else class="text-caption text-medium-emphasis">{{ $t('task_prompt_section_rules_empty') }}</div>
+            <v-divider class="mt-2" />
+          </div>
           <v-list density="compact" class="py-0 task-prompt-list">
             <template v-for="task in group.tasks" :key="task.prompt.key">
             <v-list-item :data-testid="`task-prompt-${task.prompt.key}`" @click="openEditor(task.prompt)">
@@ -45,8 +92,14 @@
                 <v-chip v-if="task.rules.length" size="x-small" color="primary" variant="tonal" :data-testid="`task-prompt-rule-count-${task.prompt.key}`">
                   {{ $t('task_prompt_rule_count', { count: task.rules.length }) }}
                 </v-chip>
+                <v-chip v-if="task.prompt.scope" size="x-small" :color="scopeColor(task.prompt.scope)" variant="tonal" :data-testid="`task-prompt-scope-${task.prompt.key}`">
+                  {{ $t(`task_prompt_scope_${task.prompt.scope}`) }}
+                </v-chip>
               </v-list-item-title>
               <v-list-item-subtitle class="task-prompt-desc">{{ task.prompt.description }}</v-list-item-subtitle>
+              <v-list-item-subtitle v-if="task.prompt.scope === 'tool' && task.prompt.tools?.length" class="task-prompt-desc text-teal" :data-testid="`task-prompt-tools-${task.prompt.key}`">
+                {{ $t('task_prompt_when_tools', { tools: toolLabels(task.prompt.tools) }) }}
+              </v-list-item-subtitle>
               <template #append>
                 <v-icon size="small">mdi-pencil-outline</v-icon>
               </template>
@@ -170,7 +223,11 @@
           <v-btn icon="mdi-close" variant="text" size="small" :aria-label="$t('cancel')" :disabled="ruleBusy" @click="ruleEditorOpen = false" />
         </v-card-title>
         <v-card-text>
-          <div class="text-body-2 text-medium-emphasis mb-4">{{ $t('task_prompt_rule_desc') }}</div>
+          <v-btn-toggle v-model="ruleMode" mandatory density="comfortable" color="primary" variant="outlined" divided class="mb-2" :disabled="!canWrite" data-testid="task-prompt-rule-mode">
+            <v-btn value="section" size="small" data-testid="task-prompt-rule-mode-section">{{ $t('task_prompt_rule_mode_section') }}</v-btn>
+            <v-btn value="task" size="small" data-testid="task-prompt-rule-mode-task">{{ $t('task_prompt_rule_mode_task') }}</v-btn>
+          </v-btn-toggle>
+          <div class="text-body-2 text-medium-emphasis mb-4">{{ ruleMode === 'section' ? $t('task_prompt_rule_desc_section') : $t('task_prompt_rule_desc') }}</div>
           <v-select
             ref="ruleGroupSelectRef"
             v-model="ruleGroup"
@@ -195,7 +252,27 @@
               </v-list-item>
             </template>
           </v-select>
+          <v-autocomplete
+            v-if="ruleMode === 'section'"
+            v-model="ruleTools"
+            :items="toolOptions"
+            item-title="title"
+            item-value="value"
+            :label="$t('task_prompt_rule_tools')"
+            :hint="$t('task_prompt_rule_tools_hint')"
+            persistent-hint
+            multiple
+            chips
+            closable-chips
+            clearable
+            variant="outlined"
+            density="comfortable"
+            class="mb-4"
+            data-testid="task-prompt-rule-tools"
+            :disabled="!canWrite"
+          />
           <v-select
+            v-if="ruleMode === 'task'"
             ref="ruleTaskSelectRef"
             v-model="ruleTaskKey"
             :items="ruleTaskOptions"
@@ -220,8 +297,11 @@
               </v-list-item>
             </template>
           </v-select>
-          <div class="text-caption text-medium-emphasis mb-3">{{ $t('task_prompt_rule_eligible_hint') }}</div>
-          <v-alert v-if="ruleTarget" type="info" variant="tonal" density="compact" class="mb-4" data-testid="task-prompt-rule-run-when">
+          <div v-if="ruleMode === 'task'" class="text-caption text-medium-emphasis mb-3">{{ $t('task_prompt_rule_eligible_hint') }}</div>
+          <v-alert v-if="ruleMode === 'section' && sectionTarget" type="info" variant="tonal" density="compact" class="mb-4" data-testid="task-prompt-rule-section-when">
+            {{ sectionWhen }}
+          </v-alert>
+          <v-alert v-else-if="ruleTarget" type="info" variant="tonal" density="compact" class="mb-4" data-testid="task-prompt-rule-run-when">
             {{ $t('task_prompt_run_when', { condition: ruleTarget.run_when }) }}
           </v-alert>
           <v-alert v-else-if="legacyIneligibleTarget" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="task-prompt-rule-ineligible">
@@ -272,7 +352,7 @@
           <v-btn v-if="editingRule && canWrite" color="error" variant="text" :disabled="ruleBusy" data-testid="task-prompt-rule-delete" @click="deleteConfirmOpen = true">
             {{ $t('delete') }}
           </v-btn>
-          <v-btn v-if="ruleTarget" variant="text" prepend-icon="mdi-eye-outline" @click="openFullPreview(ruleTarget.key)">
+          <v-btn v-if="ruleTarget && ruleMode === 'task'" variant="text" prepend-icon="mdi-eye-outline" @click="openFullPreview(ruleTarget.key)">
             {{ $t('task_prompt_full_preview') }}
           </v-btn>
           <v-spacer />
@@ -350,6 +430,10 @@ export interface TaskPrompt {
   customized: boolean
   rule_eligible?: boolean
   run_when?: string
+  // How the prompt reaches the AI: shared | tool | standalone | message.
+  scope?: string
+  // Tools that unlock a 'tool' prompt.
+  tools?: string[]
 }
 
 export interface CustomPromptRule {
@@ -360,6 +444,8 @@ export interface CustomPromptRule {
   value: string
   disabled: boolean
   position: number
+  // Section rules (no task_key): added when the agent has one of them; none = every agent.
+  tools?: string[]
 }
 
 interface PromptRuleRevision {
@@ -385,6 +471,13 @@ const ruleEditorOpen = ref(false)
 const editingRule = ref<CustomPromptRule | null>(null)
 const ruleGroup = ref('')
 const ruleTaskKey = ref('')
+// 'section': a rule of its own under the section, added to the answering
+// agent's prompt; 'task': appended to one task prompt.
+const ruleMode = ref<'section' | 'task'>('task')
+const ruleTools = ref<string[]>([])
+const sectionGroups = ref<string[]>([])
+const toolNames = ref<string[]>([])
+const SCOPES = ['shared', 'tool', 'standalone', 'message'] as const
 const ruleTitle = ref('')
 const ruleValue = ref('')
 const ruleDisabled = ref(false)
@@ -432,10 +525,32 @@ function matches(p: TaskPrompt | CustomPromptRule, q: string) {
   return [p.title, description, key, p.value].some(text => text?.toLowerCase().includes(q))
 }
 
+function scopeColor(scope?: string) {
+  return ({ shared: 'indigo', tool: 'teal', standalone: 'grey', message: 'brown' } as Record<string, string>)[scope || ''] || 'grey'
+}
+
+function toolLabel(name: string) {
+  const key = `ag_tool_${name}`
+  const label = t(key)
+  return label && label !== key ? label : name
+}
+
+function toolLabels(names: string[]) {
+  return names.map(toolLabel).join(', ')
+}
+
+const toolOptions = computed(() => toolNames.value.map(value => ({ value, title: toolLabel(value) })))
+
 const groups = computed(() => {
   const q = (search.value || '').trim().toLowerCase()
   const order: string[] = []
   const byGroup: Record<string, Array<{ prompt: TaskPrompt, rules: CustomPromptRule[] }>> = {}
+  const sectionByGroup: Record<string, CustomPromptRule[]> = {}
+  for (const rule of rules.value) {
+    if (rule.task_key || (q && !matches(rule, q))) continue
+    ;(sectionByGroup[rule.group] ||= []).push(rule)
+  }
+  for (const list of Object.values(sectionByGroup)) list.sort((a, b) => a.position - b.position)
   for (const prompt of prompts.value) {
     const taskRules = rules.value
       .filter(rule => rule.task_key === prompt.key)
@@ -447,9 +562,16 @@ const groups = computed(() => {
     }
     byGroup[prompt.group].push({ prompt, rules: taskRules })
   }
+  for (const key of Object.keys(sectionByGroup)) {
+    if (!byGroup[key]) {
+      byGroup[key] = []
+      order.push(key)
+    }
+  }
   return order.map(key => ({
-    key, label: groupLabels[key] || key, tasks: byGroup[key],
-    customized: byGroup[key].reduce((count, task) => count + (task.prompt.customized ? 1 : 0) + task.rules.length, 0),
+    key, label: groupLabels[key] || key, tasks: byGroup[key], sectionRules: sectionByGroup[key] || [],
+    customized: byGroup[key].reduce((count, task) => count + (task.prompt.customized ? 1 : 0) + task.rules.length, 0)
+      + (sectionByGroup[key]?.length || 0),
   }))
 })
 
@@ -506,9 +628,25 @@ onBeforeUnmount(() => {
 })
 
 const ruleGroupOptions = computed(() => {
-  const eligibleGroups = new Set(prompts.value.filter(p => p.rule_eligible === true).map(p => p.group))
+  const eligibleGroups = ruleMode.value === 'section'
+    ? new Set(sectionGroups.value)
+    : new Set(prompts.value.filter(p => p.rule_eligible === true).map(p => p.group))
   return [...eligibleGroups].map(value => ({ value, title: t(groupLabels[value] || value) }))
 })
+
+const sectionTarget = computed(() => ruleMode.value === 'section' && sectionGroups.value.includes(ruleGroup.value))
+const sectionWhen = computed(() => {
+  const where = ruleGroup.value === 'personal_zalo' ? t('task_prompt_section_where_pz') : t('task_prompt_section_where')
+  return ruleTools.value.length
+    ? t('task_prompt_section_when_tools', { where, tools: toolLabels(ruleTools.value) })
+    : t('task_prompt_section_when_all', { where })
+})
+// The rules sharing the budget of the one being edited: the task's, or the section's.
+function sameTarget(rule: CustomPromptRule) {
+  return ruleMode.value === 'section'
+    ? !rule.task_key && rule.group === ruleGroup.value
+    : rule.task_key === ruleTaskKey.value
+}
 
 const ruleTaskOptions = computed(() => prompts.value
   .filter(p => p.group === ruleGroup.value && p.rule_eligible === true)
@@ -524,25 +662,32 @@ const ruleBusy = computed(() => savingRule.value || deletingRule.value)
 const ruleTitleLength = computed(() => [...ruleTitle.value.trim()].length)
 const ruleValueLength = computed(() => [...ruleValue.value.trim()].length)
 const draftCharacterLength = computed(() => ruleTitleLength.value + ruleValueLength.value + 3)
+const hasRuleTarget = computed(() => ruleMode.value === 'section' ? sectionTarget.value : Boolean(ruleTarget.value))
 const ruleCharacterTotal = computed(() => {
-  if (!ruleTarget.value) return 0
-  const otherRules = rules.value.filter(rule => rule.task_key === ruleTaskKey.value && rule.id !== editingRule.value?.id && !rule.disabled)
+  if (!hasRuleTarget.value) return 0
+  const otherRules = rules.value.filter(rule => sameTarget(rule) && rule.id !== editingRule.value?.id && !rule.disabled)
   const total = otherRules.reduce((sum, rule) => sum + [...rule.title.trim()].length + [...rule.value.trim()].length + 3, 0)
   return ruleDisabled.value ? total : total + ruleTitleLength.value + ruleValueLength.value + 3
 })
 const ruleTokenEstimate = computed(() => {
-  if (!ruleTarget.value) return 0
+  if (!hasRuleTarget.value) return 0
   const encoder = new TextEncoder()
-  const otherRules = rules.value.filter(rule => rule.task_key === ruleTaskKey.value && rule.id !== editingRule.value?.id && !rule.disabled)
+  const otherRules = rules.value.filter(rule => sameTarget(rule) && rule.id !== editingRule.value?.id && !rule.disabled)
   const bytes = otherRules.reduce((sum, rule) => sum + encoder.encode(rule.title.trim()).length + encoder.encode(rule.value.trim()).length + 3, 0)
   const current = ruleDisabled.value ? 0 : encoder.encode(ruleTitle.value.trim()).length + encoder.encode(ruleValue.value.trim()).length + 3
   return Math.ceil((bytes + current) / 4)
 })
-const canSaveRule = computed(() => Boolean(ruleTarget.value) && !ruleBusy.value
+const canSaveRule = computed(() => hasRuleTarget.value && !ruleBusy.value
   && canWrite.value
   && ruleTitleLength.value > 0 && ruleTitleLength.value <= 120
   && ruleValueLength.value > 0 && draftCharacterLength.value <= ruleCharacterLimit.value
   && (ruleDisabled.value || ruleCharacterTotal.value <= ruleCharacterLimit.value))
+
+watch(ruleMode, () => {
+  // An existing rule keeps its section, even one no longer offered.
+  if (editingRule.value) return
+  if (!ruleGroupOptions.value.some(g => g.value === ruleGroup.value)) ruleGroup.value = ruleGroupOptions.value[0]?.value || ''
+})
 
 watch(ruleGroup, () => {
   if (preserveRuleTaskOnNextGroupChange) {
@@ -628,6 +773,8 @@ async function load() {
   const tenant = props.tenantId
   prompts.value = []
   rules.value = []
+  sectionGroups.value = []
+  toolNames.value = []
   editing.value = null
   editingRule.value = null
   editorOpen.value = false
@@ -657,6 +804,8 @@ async function load() {
       ...rule, disabled: rule.disabled === true, position: Number.isFinite(rule.position) ? rule.position : 0,
     })) : []
     canWrite.value = data?.can_write === true
+    sectionGroups.value = Array.isArray(data?.section_rule_groups) ? data.section_rule_groups : []
+    toolNames.value = Array.isArray(data?.tools) ? data.tools : []
     if (Number.isFinite(data?.rule_character_limit) && data.rule_character_limit > 0) ruleCharacterLimit.value = data.rule_character_limit
   } catch {
     if (revision === tenantRevision) loadError.value = t('task_prompts_load_failed')
@@ -664,9 +813,21 @@ async function load() {
 }
 
 function openRuleCreator() {
-  if (!canWrite.value || !ruleGroupOptions.value.length || ruleBusy.value) return
+  openNewRule(sectionGroups.value.length ? 'section' : 'task', '')
+}
+
+function openSectionRuleCreator(group: string) {
+  openNewRule('section', group)
+}
+
+function openNewRule(mode: 'section' | 'task', group: string) {
+  if (!canWrite.value || ruleBusy.value) return
+  ruleMode.value = mode
+  if (!ruleGroupOptions.value.length) return
   editingRule.value = null
-  ruleGroup.value = ruleGroupOptions.value[0]?.value || ''
+  preserveRuleTaskOnNextGroupChange = false
+  ruleGroup.value = group && ruleGroupOptions.value.some(g => g.value === group) ? group : ruleGroupOptions.value[0]?.value || ''
+  ruleTools.value = []
   ruleTaskKey.value = ''
   ruleTitle.value = ''
   ruleValue.value = ''
@@ -713,6 +874,8 @@ function restoreRuleRevision(revision: PromptRuleRevision) {
 }
 
 function fillRuleDraft(rule: CustomPromptRule) {
+  ruleMode.value = rule.task_key ? 'task' : 'section'
+  ruleTools.value = [...(rule.tools || [])]
   if (ruleGroup.value !== rule.group) preserveRuleTaskOnNextGroupChange = true
   ruleGroup.value = rule.group
   ruleTaskKey.value = rule.task_key
@@ -741,8 +904,10 @@ async function saveRule() {
   const id = editingRule.value?.id
   const path = `/tenants/${props.tenantId}/settings/ai-prompt-rules`
   savingRule.value = true
+  const section = ruleMode.value === 'section'
   const payload = {
-    task_key: ruleTaskKey.value, title: ruleTitle.value.trim(), value: ruleValue.value.trim(),
+    group: ruleGroup.value, task_key: section ? '' : ruleTaskKey.value, tools: section ? ruleTools.value : [],
+    title: ruleTitle.value.trim(), value: ruleValue.value.trim(),
     disabled: ruleDisabled.value, position: Math.max(0, Math.trunc(Number(rulePosition.value) || 0)),
   }
   try {
@@ -853,7 +1018,8 @@ defineExpose({ prompts, openEditor, saveDraft, draft, editing, editorOpen, searc
   ruleEditorOpen, editingRule, ruleGroup, ruleTaskKey, ruleTitle, ruleValue, canSaveRule, openRuleCreator, openRuleEditor,
   ruleDisabled, rulePosition, ruleCharacterTotal, ruleCharacterLimit, ruleTokenEstimate, canWrite,
   saveRule, deleteRule, deleteConfirmOpen, previewOpen, previewText, previewLoading, openFullPreview,
-  ruleRevisions, ruleRevisionsLoading, restoreRuleRevision })
+  ruleRevisions, ruleRevisionsLoading, restoreRuleRevision, ruleMode, ruleTools, sectionGroups, openSectionRuleCreator,
+  sectionWhen, toolOptions })
 </script>
 
 <style scoped>
@@ -880,6 +1046,14 @@ defineExpose({ prompts, openEditor, saveDraft, draft, editing, editorOpen, searc
   overflow: visible;
   line-height: 1.45;
   overflow-wrap: break-word;
+}
+.scope-legend {
+  border: 1px dashed rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+.section-rules {
+  padding: 4px 0;
 }
 .rule-list-item {
   border-left: 2px solid rgba(var(--v-theme-primary), 0.25);

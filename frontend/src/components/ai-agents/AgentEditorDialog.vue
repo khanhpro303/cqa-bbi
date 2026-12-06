@@ -183,7 +183,13 @@
                 <v-btn size="small" variant="outlined" density="comfortable" :disabled="draft.tools.length === 0" @click="draft.tools = []">{{ $t('ag_tools_none') }}</v-btn>
               </div>
             </div>
-            <div class="field-hint mb-3">{{ $t('ag_tools_hint') }}</div>
+            <div class="field-hint mb-1">{{ $t('ag_tools_hint') }}</div>
+            <div class="field-hint mb-3 d-flex align-center flex-wrap ga-2">
+              <span>{{ $t('ag_tools_prompt_hint', { count: sharedRules.length }) }}</span>
+              <v-btn size="x-small" variant="tonal" color="primary" prepend-icon="mdi-eye-outline" data-testid="agent-prompt-preview" @click="promptPreviewOpen = true">
+                {{ $t('ag_prompt_preview_open') }}
+              </v-btn>
+            </div>
             <v-alert v-if="errors.tools" type="error" variant="tonal" density="compact" class="mb-3">{{ errors.tools }}</v-alert>
             <v-alert v-if="draft.tools.length === 0" type="info" variant="tonal" density="compact" class="mb-3">{{ $t('ag_tools_empty') }}</v-alert>
             <v-row dense>
@@ -226,6 +232,9 @@
                       </template>
                     </v-checkbox>
                     <ToolHelp :name="t.info.name" />
+                    <div v-if="toolRuleTitles(t.info.name)" class="tool-rules text-teal-darken-2" :data-testid="`tool-rules-${t.info.name}`">
+                      {{ $t('ag_tool_adds_rules', { rules: toolRuleTitles(t.info.name) }) }}
+                    </div>
                   </div>
                 </v-card>
               </v-col>
@@ -429,11 +438,19 @@
           </template>
           {{ $t('ag_delete_in_team', { teams: teamNames.join(', ') }) }}
         </v-tooltip>
+        <v-btn variant="text" prepend-icon="mdi-eye-outline" data-testid="agent-prompt-preview-footer" @click="promptPreviewOpen = true">{{ $t('ag_prompt_preview_open') }}</v-btn>
         <v-spacer />
         <v-btn variant="outlined" class="footer-btn" @click="requestClose">{{ readonly ? $t('ag_close') : $t('cancel') }}</v-btn>
         <v-btn v-if="!readonly" color="primary" variant="flat" class="footer-btn" :loading="saving" :disabled="loading" data-testid="agent-save" @click="save">{{ $t('save') }}</v-btn>
       </v-card-actions>
     </v-card>
+
+    <PromptPreviewDialog
+      v-if="promptPreviewOpen"
+      v-model="promptPreviewOpen"
+      :tenant-id="tenantId"
+      :agent="{ kind: draft.kind, audience: draft.audience, tools: draft.tools, system_prompt: draft.system_prompt }"
+    />
 
     <v-dialog v-model="confirmDelete" max-width="460">
       <v-card>
@@ -466,7 +483,8 @@ import api from '../../api'
 import AIProviderIcon from '../AIProviderIcon.vue'
 import AIModelIcon from '../AIModelIcon.vue'
 import ToolHelp from './ToolHelp.vue'
-import type { Agent, AgentKind, AgentRevision, KnowledgeTag, ToolInfo } from './types'
+import PromptPreviewDialog from './PromptPreviewDialog.vue'
+import type { Agent, AgentKind, AgentRevision, KnowledgeTag, ToolInfo, ToolRuleRef } from './types'
 import { SALES_REQUIRED_TOOLS, SALES_TOOL_GROUP, emptyAgent, errorCodeOf, fieldErrorOf } from './types'
 import {
   AGENT_KEY_PATTERN, AUDIENCES, FLOW_ID_PATTERN, MAX_PROMPT_CHARS,
@@ -479,6 +497,9 @@ const props = defineProps<{
   // Empty for a new agent.
   agentId: string
   catalog: ToolInfo[]
+  // AI Engine rules each tool adds to the agent's prompt, and those every agent reads.
+  toolRules?: Record<string, ToolRuleRef[]>
+  sharedRules?: ToolRuleRef[]
   runtimes: string[]
   readonly?: boolean
   // Names of the teams the agent is in (it cannot be deleted while > 0).
@@ -510,6 +531,13 @@ const deleting = ref(false)
 const confirmDelete = ref(false)
 const confirmDiscard = ref(false)
 const keyTouched = ref(false)
+const promptPreviewOpen = ref(false)
+const sharedRules = computed(() => props.sharedRules || [])
+
+// The rules a tool adds to the prompt, by title, for the line under it.
+function toolRuleTitles(name: string) {
+  return (props.toolRules?.[name] || []).map(r => r.title).join(' · ')
+}
 const errors = ref<Record<string, string>>({})
 
 const revisions = ref<AgentRevision[]>([])
@@ -959,8 +987,17 @@ defineExpose({ draft, errors, save, validate, restoreRevision, loadRevisions, re
 .tool-group-card {
   border-radius: 10px;
 }
+.tool-rules {
+  flex-basis: 100%;
+  padding-left: 34px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  margin-top: -2px;
+  margin-bottom: 4px;
+}
 .tool-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
 }

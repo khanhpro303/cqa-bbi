@@ -197,7 +197,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	if !options.draft && options.canHandover {
 		handoverGuide = personalZaloHandoverPrompt(channel)
 	}
-	replyGuide := strings.TrimSpace(plan.ReplyGuide(req.TenantID, options.draft || req.ThreadType == personalZaloThreadGroup) + "\n\n" +
+	replyGuide := strings.TrimSpace(plan.ReplyGuide(req.TenantID, options.draft || req.ThreadType == personalZaloThreadGroup, true) + "\n\n" +
 		options.conversation)
 	if req.Text == "" && personalZaloTurnHasPhoto(req) {
 		req.Text = "Khách gửi ảnh đính kèm."

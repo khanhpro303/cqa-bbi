@@ -121,11 +121,6 @@ func MigrateAIAgents(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"created": created, "refreshed": refreshed})
 }
 
-// ListAIAgentTools returns the MCP tools an agent can be given.
-func ListAIAgentTools(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"tools": agents.Catalog(), "runtimes": agentRuntimes()})
-}
-
 func agentRuntimes() []string {
 	out := []string{agents.RuntimeLangflow}
 	if agents.RuntimeAvailable(agents.RuntimeNative) {

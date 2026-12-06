@@ -194,10 +194,11 @@ func NewSalesConsoleMessage(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		scope := salesConsoleScope(ctx, tenantID, m, session.flowSessionID)
-		input, prompt := salesConsolePrompt(ctx, tenantID, plan, scope, message)
+		history := salesConsoleHistory(req.History)
+		input, prompt := salesConsolePrompt(ctx, tenantID, plan, scope, message, history)
 		result, runtimeName, err := runConsoleTurn(ctx, cfg, client, consoleTurn{
 			tenantID: tenantID, tier: agents.TierPublic, plan: plan, sessionID: session.flowSessionID, message: message,
-			input: input, scope: scope, systemPrompt: prompt, history: salesConsoleHistory(req.History),
+			input: input, scope: scope, systemPrompt: prompt, history: history,
 		})
 		switch {
 		case errors.Is(err, errAgentConsoleFlow):
@@ -234,15 +235,16 @@ func NewSalesConsoleMessage(cfg *config.Config) gin.HandlerFunc {
 }
 
 // salesConsolePrompt builds the test turn's input and system prompt the way a
-// real customer turn on Zalo OA builds them (workers: agent prompt, mission
-// block, ERP lookup rules, product advice, knowledge images, Plan.ReplyGuide,
-// B2B fallback), so the agent is tested on the prompt it will really read.
-// The rules are chosen as for a real turn (DryRun off on a copy of the
-// scope): the copy only decides which rules apply, it is never signed.
-// Chat memory, group, complaint and reconciliation context are left out: a
-// console chat has none.
-func salesConsolePrompt(ctx context.Context, tenantID string, plan agents.Plan, scope engine.GroupPermissionContext, message string) (string, string) {
-	input, prompt := message, strings.TrimSpace(plan.BasePrompt(""))
+// real customer turn on Zalo OA builds them: the agent's prompt, the mission
+// block, then workers.AddTurnRules as the worker calls it for a verified
+// customer, so the agent is tested on the prompt it will really read. The
+// rules are chosen as for a real turn (DryRun off on a copy of the scope):
+// the copy only decides which rules apply, it is never signed. Chat memory,
+// group, complaint and reconciliation context are left out: a console chat
+// has none.
+func salesConsolePrompt(ctx context.Context, tenantID string, plan agents.Plan, scope engine.GroupPermissionContext,
+	message string, history []chatmemory.RecentTurn) (string, string) {
+	prompt := strings.TrimSpace(plan.BasePrompt(""))
 	if block := salesmissions.PromptBlock(ctx, tenantID, &scope); strings.TrimSpace(block) != "" {
 		prompt = strings.TrimSpace(prompt + "\n\n" + block)
 	}
@@ -250,24 +252,19 @@ func salesConsolePrompt(ctx context.Context, tenantID string, plan agents.Plan, 
 	plan.Sign(&live)
 	live.DryRun, live.SalesSandboxMissionID = false, ""
 	promotion := PromotionPromptForTurn(ctx, &live)
-	input, prompt = engine.AddERPLookupInstructions(input, prompt, &live, false, promotion.Lookup)
-	if plan.UsesRule(engine.PromptProductAdvice) {
-		input, prompt = engine.AddProductAdviceInstruction(tenantID, input, prompt)
-		advice, _, err := workers.PersonalZaloProductAdvice(ctx, &live, message)
-		switch {
-		case err != nil:
+	rules := workers.TurnRules{
+		TenantID: tenantID, Plan: plan, ERP: &live, Promotion: &promotion,
+		ProductAdvice:   plan.UsesRule(engine.PromptProductAdvice),
+		KnowledgeImages: plan.UsesRule(engine.PromptKnowledgeImages),
+	}
+	if rules.ProductAdvice {
+		notes, err := workers.ProductAdviceNotes(ctx, &live, message, history)
+		if err != nil {
 			log.Printf("[sales-console] product advice lookup for tenant %s failed: %v", tenantID, err)
-		case advice != "" && prompt != "":
-			prompt += "\n\n" + advice
-		case advice != "":
-			input += "\n\n" + advice
 		}
+		rules.Advice = notes
 	}
-	if plan.UsesRule(engine.PromptKnowledgeImages) {
-		input, prompt = engine.AddKnowledgeImageInstruction(tenantID, input, prompt)
-	}
-	input, prompt = engine.AddZaloReplyGuide(input, prompt, plan.ReplyGuide(tenantID, false))
-	return promotion.AddFallback(input, prompt)
+	return workers.AddTurnRules(message, prompt, rules, nil)
 }
 
 // salesConsoleScope is the signed scope of a test turn: the role-played

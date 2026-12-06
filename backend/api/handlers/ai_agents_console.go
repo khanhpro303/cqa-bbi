@@ -18,6 +18,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/workers"
 )
 
 // agentConsoleBrief is an agent as the test console shows it.
@@ -172,11 +173,10 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 func runAgentConsoleReply(ctx context.Context, cfg *config.Config, client *engine.LangflowClient, tenantID, tier string,
 	plan agents.Plan, sessionID, message string) (agents.RunResult, string, error) {
 	scope := engine.GroupPermissionContext{TenantID: tenantID, ZaloUserID: sessionID, AgentType: tier, DryRun: true}
-	input, prompt := message, plan.BasePrompt("")
-	if plan.UsesRule(engine.PromptKnowledgeImages) {
-		input, prompt = engine.AddKnowledgeImageInstruction(tenantID, input, prompt)
-	}
-	input, prompt = engine.AddZaloReplyGuide(input, prompt, plan.ReplyGuide(tenantID, false))
+	// A knowledge-only turn: the rules of a real turn without ERP lookups.
+	input, prompt := workers.AddTurnRules(message, plan.BasePrompt(""), workers.TurnRules{
+		TenantID: tenantID, Plan: plan, KnowledgeImages: plan.UsesRule(engine.PromptKnowledgeImages),
+	}, nil)
 	return runConsoleTurn(ctx, cfg, client, consoleTurn{
 		tenantID: tenantID, tier: tier, plan: plan, sessionID: sessionID, message: message,
 		input: input, scope: scope, systemPrompt: prompt,

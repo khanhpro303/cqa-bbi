@@ -218,12 +218,18 @@ type taskPromptView struct {
 	Customized   bool   `json:"customized"`
 	RuleEligible bool   `json:"rule_eligible"`
 	RunWhen      string `json:"run_when"`
+	// Scope: how the prompt reaches the AI (agents.TaskPromptScope); Tools
+	// unlock a "tool" prompt.
+	Scope string   `json:"scope"`
+	Tools []string `json:"tools,omitempty"`
 }
 
 func newTaskPromptView(prompt engine.TaskPrompt) taskPromptView {
+	scope, tools := agents.TaskPromptScope(prompt.Key)
 	return taskPromptView{
 		TaskPrompt: prompt, Value: prompt.Instructions,
 		RuleEligible: prompt.AllowsCustomRules(), RunWhen: agents.TaskPromptRunWhen(prompt),
+		Scope: scope, Tools: tools,
 	}
 }
 
@@ -257,6 +263,7 @@ func ListTaskPrompts(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{
 		"data": out, "rules": rules, "rule_character_limit": engine.TaskPromptRuleCharacterLimit,
+		"section_rule_groups": agents.SectionRuleGroups(), "tools": visibleAgentTools(),
 		"can_write": middleware.HasTenantPermission(c, "ai_agents", "w"),
 	})
 }

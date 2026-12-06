@@ -126,7 +126,7 @@ describe('TaskPromptsCard custom rules', () => {
 
     await vm.saveRule()
     expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompt-rules', {
-      task_key: 'chat_memory_issues', title: 'Ưu tiên lỗi giao hàng', value: 'Luôn nêu mã vận đơn nếu có.', disabled: false, position: 1,
+      group: 'chat_memory', task_key: 'chat_memory_issues', tools: [], title: 'Ưu tiên lỗi giao hàng', value: 'Luôn nêu mã vận đơn nếu có.', disabled: false, position: 1,
     })
     expect(vm.rules.some((rule: any) => rule.id === 'rule-2')).toBe(true)
     expect(vm.ruleEditorOpen).toBe(false)
@@ -143,7 +143,7 @@ describe('TaskPromptsCard custom rules', () => {
     vm.ruleValue = 'Không thay mã SKU.'
     await vm.saveRule()
     expect(mocks.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompt-rules/rule-1', {
-      task_key: 'erp_product_code_match', title: 'Giữ nguyên mã', value: 'Không thay mã SKU.', disabled: false, position: 0,
+      group: 'erp', task_key: 'erp_product_code_match', tools: [], title: 'Giữ nguyên mã', value: 'Không thay mã SKU.', disabled: false, position: 0,
     })
 
     vm.openRuleEditor({ ...vm.rules[0], type: 'rule', key: 'rule-rule-1', description: '', customized: true })
@@ -530,3 +530,61 @@ describe('TaskPromptsCard message templates', () => {
     expect(vm.missingRequired).toEqual([])
   })
 })
+
+describe('TaskPromptsCard section rules and scopes', () => {
+  beforeEach(() => {
+    mocks.get.mockReset().mockResolvedValue({ data: {
+      data: [
+        { ...prompt('chatbot_order_request', 'chatbot'), scope: 'tool', tools: ['search_products', 'lookup_order'] },
+        { ...prompt('chatbot_zalo_followup', 'chatbot'), scope: 'shared' },
+        { ...prompt('chat_memory_summary', 'chat_memory'), scope: 'standalone' },
+      ],
+      rules: [{ id: 'sec-1', group: 'chatbot', task_key: '', tools: ['lookup_debt'], title: 'Nhắc công nợ', value: 'Nhắc khách hạn thanh toán.', disabled: false, position: 0 }],
+      section_rule_groups: ['chatbot', 'sales'],
+      tools: ['lookup_debt', 'search_products', 'sales_mission_offer'],
+      can_write: true, rule_character_limit: 4000,
+    } })
+    mocks.post.mockReset().mockImplementation(async (_url: string, body: any) => ({ data: { id: 'sec-2', ...body } }))
+  })
+
+  it('marks how each prompt reaches the AI and lists section rules under their section', async () => {
+    const wrapper = await mountCard()
+    const vm = wrapper.vm as any
+    expect(wrapper.find('[data-testid="task-prompt-scope-legend"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="task-prompt-scope-chatbot_order_request"]').text()).toContain('task_prompt_scope_tool')
+    expect(wrapper.find('[data-testid="task-prompt-tools-chatbot_order_request"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="task-prompt-scope-chat_memory_summary"]').text()).toContain('task_prompt_scope_standalone')
+    const chatbot = vm.groups.find((g: any) => g.key === 'chatbot')
+    expect(chatbot.sectionRules.map((r: any) => r.id)).toEqual(['sec-1'])
+    expect(chatbot.tasks.every((task: any) => task.rules.length === 0)).toBe(true)
+    expect(wrapper.find('[data-testid="task-prompt-section-chatbot"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="task-prompt-section-chat_memory"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="task-prompt-rule-gate-sec-1"]').exists()).toBe(true)
+  })
+
+  it('adds a rule directly under a section, gated by the picked tools', async () => {
+    const wrapper = await mountCard()
+    const vm = wrapper.vm as any
+    vm.openSectionRuleCreator('sales')
+    await flushPromises()
+    expect(vm.ruleMode).toBe('section')
+    expect(vm.ruleGroup).toBe('sales')
+    expect(vm.ruleGroupOptions.map((o: any) => o.value)).toEqual(['chatbot', 'sales'])
+    vm.ruleTools = ['sales_mission_offer']
+    vm.ruleTitle = 'Chốt nhanh'
+    vm.ruleValue = 'Ưu tiên chốt nguyên lô.'
+    expect(vm.canSaveRule).toBe(true)
+    expect(vm.sectionWhen).toContain('task_prompt_section_when_tools')
+    await vm.saveRule()
+    expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/settings/ai-prompt-rules', {
+      group: 'sales', task_key: '', tools: ['sales_mission_offer'], title: 'Chốt nhanh', value: 'Ưu tiên chốt nguyên lô.', disabled: false, position: 1,
+    })
+    expect(vm.groups.find((g: any) => g.key === 'sales')?.sectionRules.map((r: any) => r.id)).toEqual(['sec-2'])
+
+    // Editing a section rule reopens it as a section rule with its tools.
+    vm.openRuleEditor(vm.rules[0])
+    expect(vm.ruleMode).toBe('section')
+    expect(vm.ruleTools).toEqual(['lookup_debt'])
+  })
+})
+

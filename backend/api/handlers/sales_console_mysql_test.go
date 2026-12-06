@@ -123,7 +123,7 @@ func TestSalesConsoleSandboxMySQL(t *testing.T) {
 	// The test turn reads the prompt a real turn of this agent reads: the
 	// mission and the follow-up rules, not the order or stock rules of tools
 	// the agent does not have.
-	input, prompt := salesConsolePrompt(ctx, tenant, plan, scope, "Giá lô này sao em?")
+	input, prompt := salesConsolePrompt(ctx, tenant, plan, scope, "Giá lô này sao em?", nil)
 	follow := engine.TaskPromptText(tenant, engine.PromptZaloFollowUp)
 	switch {
 	case !strings.HasPrefix(prompt, "Bạn là nhân viên sale.") || !strings.Contains(prompt, missionID) || !strings.Contains(prompt, follow):
