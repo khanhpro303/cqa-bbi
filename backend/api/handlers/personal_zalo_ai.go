@@ -199,8 +199,12 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	}
 	replyGuide := strings.TrimSpace(plan.ReplyGuide(req.TenantID, options.draft || req.ThreadType == personalZaloThreadGroup, true) + "\n\n" +
 		options.conversation)
-	if req.Text == "" && personalZaloTurnHasPhoto(req) {
-		req.Text = "Khách gửi ảnh đính kèm."
+	if req.Text == "" {
+		if personalZaloTurnHasPhoto(req) {
+			req.Text = "Khách gửi ảnh đính kèm."
+		} else if personalZaloHasVideo(personalZaloWorkAttachments(req)) {
+			req.Text = "Khách gửi video đính kèm."
+		}
 	}
 
 	switch {

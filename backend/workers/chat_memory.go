@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
@@ -121,11 +122,21 @@ func appendComplaintContext(ctx context.Context, tenantID, channelID, subjectTyp
 	return systemPrompt + "\n\n" + block
 }
 
-// withoutForeignImages is the payload as stored: image URLs that are not on
-// Zalo's CDN are blanked, so no stored copy points elsewhere.
+// withoutForeignImages is the payload as stored: image and video URLs that are
+// not on Zalo's CDN are blanked, so no stored copy points elsewhere.
 func withoutForeignImages(payload ZaloWebhookPayload) ZaloWebhookPayload {
 	atts := make([]ZaloWebhookAttachment, len(payload.Message.Attachments))
 	for i, a := range payload.Message.Attachments {
+		if a.Type == "video" {
+			if a.Payload.URL != "" && !channels.AllowedZaloVideoURL(a.Payload.URL) {
+				a.Payload.URL = ""
+			}
+			if a.Payload.Thumbnail != "" && !allowedImageURL(a.Payload.Thumbnail) {
+				a.Payload.Thumbnail = ""
+			}
+			atts[i] = a
+			continue
+		}
 		if a.Type != "image" {
 			atts[i] = a
 			continue
@@ -151,7 +162,8 @@ func recordGroupLineOutsideSession(ctx context.Context, tenantID, channelID stri
 	if !chatmemory.Enabled() || !payload.SignatureVerified || zaloGroupID == "" {
 		return
 	}
-	if payload.EventName != "user_send_group_text" && payload.EventName != "user_send_group_image" && payload.EventName != "user_send_group_file" {
+	if payload.EventName != "user_send_group_text" && payload.EventName != "user_send_group_image" &&
+		payload.EventName != "user_send_group_video" && payload.EventName != "user_send_group_file" {
 		return
 	}
 	stored := withoutForeignImages(payload)

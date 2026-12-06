@@ -82,7 +82,7 @@ func archivePersonalZaloBatch(ctx context.Context, database *gorm.DB, archive pe
 		Select("messages.id", "messages.conversation_id", "messages.external_message_id", "messages.content", "messages.content_type", "messages.attachments").
 		Joins("JOIN conversations ON conversations.id = messages.conversation_id AND conversations.tenant_id = messages.tenant_id").
 		Where("conversations.channel_id = ? AND messages.tenant_id = ?", channel.ID, channel.TenantID).
-		Where("messages.content_type IN ?", []string{"image", "file"}).
+		Where("messages.content_type IN ?", []string{"image", "file", "video"}).
 		Where("COALESCE(CAST(JSON_EXTRACT(messages.raw_data, ?) AS SIGNED), 0) BETWEEN 0 AND ?", personalZaloArchiveState, now.Unix()).
 		Order(order).Limit(personalZaloArchiveBatch / 2).Find(&messages).Error; err != nil {
 		return err
@@ -142,7 +142,7 @@ func archivePersonalZaloMessage(ctx context.Context, archive personalZaloAttachm
 	attachments := PersonalZaloMessageAttachments(message)
 	downloaded, retry := false, false
 	for index, attachment := range attachments {
-		if attachment.LocalPath != "" || attachment.URL == "" || (attachment.Type != "image" && attachment.Type != "file") {
+		if attachment.LocalPath != "" || attachment.URL == "" || (attachment.Type != "image" && attachment.Type != "file" && attachment.Type != "video") {
 			continue
 		}
 		localPath, err := archive.Store(ctx, tenantID, message.ConversationID, message.ExternalMessageID, index, attachment)
@@ -172,6 +172,9 @@ func PersonalZaloMessageAttachments(message models.Message) []channels.Attachmen
 		RawURL   string `json:"rawUrl"`
 		HDURL    string `json:"hdUrl"`
 		OriURL   string `json:"oriUrl"`
+		VideoURL string `json:"videoUrl"`
+		ClipURL  string `json:"video_url"`
+		URL      string `json:"url"`
 		Title    string `json:"title"`
 		FileName string `json:"fileName"`
 	}
@@ -179,12 +182,16 @@ func PersonalZaloMessageAttachments(message models.Message) []channels.Attachmen
 		return nil
 	}
 	candidates := []string{media.Href, media.RawURL, media.HDURL, media.OriURL}
+	allowURL := channels.AllowedPersonalZaloAttachmentURL
 	if message.ContentType == "file" {
 		candidates = []string{media.Href, media.FileURL}
+	} else if message.ContentType == "video" {
+		candidates = []string{media.VideoURL, media.ClipURL, media.RawURL, media.HDURL, media.URL, media.Href}
+		allowURL = channels.AllowedZaloVideoURL
 	}
 	var source string
 	for _, candidate := range candidates {
-		if channels.AllowedPersonalZaloAttachmentURL(candidate) {
+		if allowURL(candidate) {
 			source = strings.TrimSpace(candidate)
 			break
 		}

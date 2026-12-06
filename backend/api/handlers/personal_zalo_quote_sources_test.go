@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -40,7 +41,7 @@ func TestPersonalZaloQuoteSourcesFollowArchivedChainIntoBothBotPrompts(t *testin
 			t.Fatalf("wrong archived photo passed to reader: %+v", photos)
 		}
 	})
-	req.ImageContext = personalZaloImageContext(t.Context(), &config.Config{}, req)
+	req.ImageContext = personalZaloImageContext(t.Context(), &config.Config{}, &req)
 	for _, prompt := range []string{
 		personalZaloReplyConversation(req, false, nil, nil),
 		personalZaloGroupClassifierInput("Chatbot", req, false, nil, nil),
@@ -54,6 +55,39 @@ func TestPersonalZaloQuoteSourcesFollowArchivedChainIntoBothBotPrompts(t *testin
 	}
 	if req.Text != "Cho em đổi món này" || len(personalZaloWorkAttachments(req)) != 0 {
 		t.Fatalf("source media became an attachment or command on the current message: %+v", req)
+	}
+}
+
+func TestPersonalZaloQuoteVideoReachesBotContextWithoutExposingSourceURL(t *testing.T) {
+	previous := describePersonalZaloVideo
+	t.Cleanup(func() { describePersonalZaloVideo = previous })
+	describePersonalZaloVideo = func(_ context.Context, _ *config.Config, _, _, sourceURL, caption string) (string, error) {
+		if sourceURL != testPersonalVideoURL || caption != "Kiểm tra giúp em clip này" {
+			t.Fatalf("unexpected quoted video request: %q, %q", sourceURL, caption)
+		}
+		return "Clip quay kiện hàng bị móp góc.", nil
+	}
+	now := time.Now()
+	wire := personalZaloQuoteSource{
+		ZaloReply: engine.ZaloReply{MessageID: "20", Text: "Clip gốc"},
+		SentAt:    now.Add(-time.Minute),
+		SourceAttachments: []models.WorkAttachmentSource{{
+			MessageID: "20", Type: "video", URL: testPersonalVideoURL,
+		}},
+	}
+	req := personalZaloChatbotRequest{
+		TenantID: "tenant", ChannelID: "channel", MessageID: "30", SentAt: now,
+		Text: "Kiểm tra giúp em clip này", ZaloReply: &engine.ZaloReply{MessageID: "20"},
+		ZaloReplyChain: []personalZaloQuoteSource{wire},
+	}
+	req.ResolvedQuoteSources = personalZaloQuoteSources(req, func(string) (models.Message, bool) {
+		return models.Message{}, false
+	})
+	req.ImageContext = personalZaloImageContext(t.Context(), &config.Config{}, &req)
+	if !strings.Contains(req.ImageContext, "Clip quay kiện hàng bị móp góc.") || strings.Contains(req.ImageContext, testPersonalVideoURL) ||
+		req.CurrentVideoContext != "" ||
+		len(personalZaloWorkAttachments(req)) != 0 {
+		t.Fatalf("quoted video context leaked its URL or became current work media: %+v, %q", req.ResolvedQuoteSources, req.ImageContext)
 	}
 }
 

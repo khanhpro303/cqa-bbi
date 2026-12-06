@@ -346,7 +346,7 @@ GIỎ HÀNG CỦA CUỘC CHAT NÀY:
 		Key:         PromptImageReader,
 		Group:       "chatbot",
 		Title:       "Đọc ảnh khách gửi",
-		Description: "Khi khách gửi ảnh (chat riêng hoặc nhóm), model AI của tenant đọc ảnh trước, rồi bot chính nhận nội dung đọc được dưới dạng [Ảnh khách gửi: ...] cùng tin nhắn. Ảnh và nội dung đọc được cũng được gắn vào case khiếu nại.",
+		Description: "Model này đọc ảnh và video khách gửi qua Zalo trước khi bot chính xử lý tin nhắn. Để đọc video, chọn model và endpoint có hỗ trợ nhận clip gốc. Ảnh vẫn có thể được lưu cùng khiếu nại và clip gốc được lưu ở Công việc nội bộ liên quan.",
 		Instructions: `Bạn đọc ảnh khách hàng gửi cho bộ phận chăm sóc khách hàng của BBI (bán sỉ mũ bảo hiểm, kính, phụ kiện). Mô tả ngắn gọn, đúng sự thật những gì thấy trong ảnh để nhân viên và chatbot hiểu khách muốn nói gì:
 - Chép lại nguyên văn chữ quan trọng: mã đơn hàng, mã phiếu, mã sản phẩm, tên sản phẩm, số tiền, ngày, thông báo lỗi trên màn hình.
 - Ảnh sản phẩm: nói rõ là sản phẩm gì, màu, và tình trạng thấy được (vỡ, nứt, trầy, móp, thiếu phụ kiện, sai màu, bao bì rách...).

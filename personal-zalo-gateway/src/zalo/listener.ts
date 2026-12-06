@@ -11,6 +11,8 @@ import {
   imageCaptionFromContent,
   messageContentToString,
   reconciliationDeliveryFilenameFromContent,
+  videoAttachmentsFromContent,
+  videoCaptionFromContent,
 } from './helpers.js';
 
 const require = createRequire(import.meta.url);
@@ -187,13 +189,16 @@ async function persistMessage(
   // The upload suffix identifies those files when replaying history.
   const privateReport = message.isSelf && contentType === 'file' && reconciliationDeliveryFilenameFromContent(rawContent);
   const attachments = contentType === 'image' ? imageAttachmentsFromContent(rawContent) :
+    contentType === 'video' ? videoAttachmentsFromContent(rawContent) :
     contentType === 'file' && !privateReport ? fileAttachmentsFromContent(rawContent) : [];
   const content = privateReport ? '[Tệp đối soát]' : contentType === 'image'
     ? imageCaptionFromContent(rawContent)
+    : contentType === 'video'
+      ? videoCaptionFromContent(rawContent)
     : contentType === 'file'
       ? fileLabelFromContent(rawContent)
     : messageContentToString(rawContent);
-  const persistedContent = !privateReport && (contentType === 'image' || contentType === 'file')
+  const persistedContent = !privateReport && (contentType === 'image' || contentType === 'video' || contentType === 'file')
     ? messageContentToString(rawContent)
     : undefined;
   const zaloReply = nativeZaloReply(message.data?.quote, ownId);

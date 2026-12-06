@@ -195,6 +195,26 @@ test('a file-only turn sends a bounded source reference without exposing raw met
   }]);
 });
 
+test('a native video-only turn reaches Chatbot and Internbot as its original clip', () => {
+  const now = Date.now();
+  const video: IncomingGatewayMessage = {
+    ...message(now),
+    content: '',
+    contentType: 'video',
+    rawData: { message_type: 'chat.video.msg' },
+    sourceContentIsString: false,
+    attachments: [{ type: 'video', url: 'https://video.zdn.vn/original.mp4#temporary' }],
+  };
+  assert.equal(isChatbotEligibleMessage(video, now), true);
+  const request = buildChatbotRequest(account, video, deployment, now, undefined, true, [video], true, 'internbot');
+  assert.ok(request);
+  const payload = JSON.parse(request.body);
+  const expected = [{ message_id: '30003', type: 'video', url: 'https://video.zdn.vn/original.mp4' }];
+  assert.deepEqual(payload.source_attachments, expected);
+  assert.deepEqual(payload.turn_messages[0].source_attachments, expected);
+  assert.equal(payload.image_attachments, undefined);
+});
+
 test('turn collection rejects attachment references that would overflow the signed request', () => {
   const now = Date.now();
   const media = (msgId: string, suffix: string): IncomingGatewayMessage => ({

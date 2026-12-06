@@ -106,6 +106,22 @@ func TestTrackZaloOAInternalWorkUsesStableInboundIdentity(t *testing.T) {
 	}
 }
 
+func TestZaloOAWorkAttachmentsKeepNativeAndFileVideos(t *testing.T) {
+	payload := zaloTurnTestPayload("user_send_group_video", "customer", "message-video", "", true)
+	native := ZaloWebhookAttachment{Type: "video"}
+	native.Payload.URL = "https://f4-zvc.zdn.vn/source/video-id"
+	native.Payload.Thumbnail = "https://photo.zdn.vn/thumb.jpg"
+	file := ZaloWebhookAttachment{Type: "file"}
+	file.Payload.URL, file.Payload.Name, file.Payload.Type = "https://do55.dlfl.me/source/file-id", "khach-quay.mp4", "mp4"
+	payload.Message.Attachments = []ZaloWebhookAttachment{native, file}
+
+	got := zaloOAWorkAttachments(payload)
+	if len(got) != 2 || got[0].MessageID != "message-video" || got[0].Type != "video" || got[0].URL != native.Payload.URL ||
+		got[0].Name != "Video khách gửi" || got[1].Type != "video" || got[1].URL != file.Payload.URL || got[1].Name != "khach-quay.mp4" {
+		t.Fatalf("video work attachments = %+v", got)
+	}
+}
+
 func TestRecordZaloOADurableReplyWorkKeepsCollectedRepliesSeparate(t *testing.T) {
 	previous := recordZaloOAReplyWork
 	defer func() { recordZaloOAReplyWork = previous }()

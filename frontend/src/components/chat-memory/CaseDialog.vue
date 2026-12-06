@@ -136,12 +136,12 @@
                     variant="outlined"
                     size="small"
                     block
-                    prepend-icon="mdi-download"
+                    :prepend-icon="attachment.type === 'video' ? 'mdi-video-outline' : 'mdi-download'"
                     :loading="workAttachmentLoadingId === attachment.id"
-                    :aria-label="$t('iw_download_attachment', { name: attachment.name || $t('iw_file_attachment') })"
+                    :aria-label="$t('iw_download_attachment', { name: attachment.name || $t(attachment.type === 'video' ? 'iw_video_attachment' : 'iw_file_attachment') })"
                     data-testid="work-attachment-download"
                     @click="openWorkAttachment(attachment)"
-                  >{{ attachment.name || $t('iw_file_attachment') }}</v-btn>
+                  >{{ attachment.name || $t(attachment.type === 'video' ? 'iw_video_attachment' : 'iw_file_attachment') }}</v-btn>
                   <div v-if="workAttachmentErrorId === attachment.id" class="text-error text-caption mt-1" role="status">
                     {{ $t('attachment_download_failed') }}
                   </div>
@@ -410,7 +410,7 @@ const activeImageUrl = ref('')
 const imageLoadingId = ref('')
 const imageErrorId = ref('')
 let imageRequest: AbortController | undefined
-type WorkAttachment = { id: string; type: 'image' | 'file'; name?: string }
+type WorkAttachment = { id: string; type: 'image' | 'video' | 'file'; name?: string }
 const workAttachments = ref<WorkAttachment[]>([])
 const attachmentsUnavailable = ref(false)
 const activeWorkAttachmentId = ref('')
@@ -650,20 +650,41 @@ function downloadWorkFile(data: Blob, name: string) {
   }
 }
 
+function contentDispositionDownloadName(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const encoded = value.match(/(?:^|;)\s*filename\*\s*=\s*UTF-8''([^;]*)/i)?.[1]
+  let name = ''
+  if (encoded) {
+    try {
+      name = decodeURIComponent(encoded.trim())
+    } catch {
+      return ''
+    }
+  } else {
+    const plain = value.match(/(?:^|;)\s*filename\s*=\s*(?:"([^"]*)"|([^;]*))/i)
+    name = (plain?.[1] || plain?.[2] || '').trim()
+  }
+  name = name.replace(/\\/g, '/').split('/').at(-1)?.trim() || ''
+  return /[\u0000-\u001f\u007f]/.test(name) || name === '.' || name === '..' ? '' : name
+}
+
 async function openWorkAttachment(attachment: WorkAttachment) {
   clearWorkAttachment()
   const request = new AbortController()
   workAttachmentRequest = request
   workAttachmentLoadingId.value = attachment.id
   try {
-    const { data } = await api.get<Blob>(workAttachmentURL(attachment.id), { responseType: 'blob', signal: request.signal })
+    const { data, headers } = await api.get<Blob>(workAttachmentURL(attachment.id), { responseType: 'blob', signal: request.signal })
     if (request.signal.aborted) return
     if (attachment.type === 'image') {
       if (!data.type.startsWith('image/')) throw new Error('Unsupported work attachment type')
       activeWorkAttachmentId.value = attachment.id
       activeWorkAttachmentUrl.value = URL.createObjectURL(data)
     } else {
-      downloadWorkFile(data, attachment.name || t('iw_file_attachment'))
+      const responseName = attachment.type === 'video'
+        ? contentDispositionDownloadName(headers?.['content-disposition'])
+        : ''
+      downloadWorkFile(data, responseName || attachment.name || t(attachment.type === 'video' ? 'iw_video_attachment' : 'iw_file_attachment'))
     }
   } catch {
     if (!request.signal.aborted) workAttachmentErrorId.value = attachment.id
@@ -682,7 +703,8 @@ async function loadWorkAttachments(seq: number) {
     if (seq !== loadSeq) return
     const attachmentId = /^[0-9a-f]{32}$/i
     workAttachments.value = (Array.isArray(data?.data) ? data.data : []).filter(attachment =>
-      attachment && attachmentId.test(attachment.id) && (attachment.type === 'image' || attachment.type === 'file'),
+      attachment && attachmentId.test(attachment.id) &&
+        (attachment.type === 'image' || attachment.type === 'video' || attachment.type === 'file'),
     )
     const requested = workAttachments.value.find(attachment => attachment.id === props.requestedAttachmentId)
     if (!requested) return

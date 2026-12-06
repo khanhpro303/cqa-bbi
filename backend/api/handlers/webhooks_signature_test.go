@@ -122,6 +122,36 @@ func TestZaloWebhookAcceptsSignedFileAttachments(t *testing.T) {
 	}
 }
 
+func TestZaloWebhookAcceptsSignedNativeVideoAttachments(t *testing.T) {
+	var got []workers.ZaloWebhookPayload
+	zaloWebhookSink = func(p workers.ZaloWebhookPayload) { got = append(got, p) }
+	t.Cleanup(func() { zaloWebhookSink = nil })
+	cfg := &config.Config{ZaloOAWebhookSecret: "oa-secret", ZaloWebhookSignature: "enforce"}
+	router := gin.New()
+	router.POST("/webhooks/zalo", ZaloWebhookHandler(cfg))
+
+	for _, eventName := range []string{"user_send_video", "user_send_group_video"} {
+		t.Run(eventName, func(t *testing.T) {
+			ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
+			body := `{"app_id":"111","event_name":"` + eventName + `","timestamp":"` + ts + `","sender":{"id":"customer"},"recipient":{"id":"destination"},"message":{"msg_id":"` + eventName + `-1","attachments":[{"type":"video","payload":{"url":"https://f4-zvc.zdn.vn/source/video-id","thumbnail":"https://photo.zdn.vn/thumb.jpg","description":"clip lỗi hàng"}}]}}`
+			req := httptest.NewRequest(http.MethodPost, "/webhooks/zalo", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-ZEvent-Signature", zaloMAC("111", body, ts, "oa-secret"))
+			res := httptest.NewRecorder()
+			router.ServeHTTP(res, req)
+			if res.Code != http.StatusOK || len(got) == 0 {
+				t.Fatalf("signed video event: status=%d queued=%d", res.Code, len(got))
+			}
+			attachment := got[len(got)-1].Message.Attachments[0]
+			if !got[len(got)-1].SignatureVerified || attachment.Type != "video" ||
+				attachment.Payload.URL != "https://f4-zvc.zdn.vn/source/video-id" ||
+				attachment.Payload.Thumbnail != "https://photo.zdn.vn/thumb.jpg" {
+				t.Fatalf("queued video attachment = %+v", attachment)
+			}
+		})
+	}
+}
+
 // With no secret configured, every webhook is rejected unless the mode is
 // explicitly off.
 func TestZaloWebhookFailsClosedWithoutSecret(t *testing.T) {

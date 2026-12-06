@@ -27,6 +27,7 @@ type personalZaloResolvedQuote struct {
 	engine.ZaloReply
 	SentAt    time.Time
 	Photos    []zaloimage.PersonalPhoto
+	Videos    []models.WorkAttachmentSource
 	Documents []zaloquote.Document
 }
 
@@ -158,7 +159,7 @@ func resolvePersonalZaloQuoteChain(childID string, through time.Time, direct *en
 		if found {
 			source.SentAt = row.SentAt
 			source.SenderName = row.SenderName
-			source.Text, source.Photos, source.Documents = personalZaloArchivedQuoteMedia(row)
+			source.Text, source.Photos, source.Videos, source.Documents = personalZaloArchivedQuoteMedia(row)
 			next = engine.ZaloReplyFromRaw(row.RawData)
 		}
 		if wire.MessageID != "" {
@@ -187,10 +188,11 @@ func personalZaloQuoteDeleted(row models.Message) bool {
 	return state.Deleted || row.ContentType == "recall"
 }
 
-func personalZaloArchivedQuoteMedia(row models.Message) (string, []zaloimage.PersonalPhoto, []zaloquote.Document) {
+func personalZaloArchivedQuoteMedia(row models.Message) (string, []zaloimage.PersonalPhoto, []models.WorkAttachmentSource, []zaloquote.Document) {
 	var attachments []channels.Attachment
 	_ = json.Unmarshal([]byte(row.Attachments), &attachments)
 	var photos []zaloimage.PersonalPhoto
+	var videos []models.WorkAttachmentSource
 	var documents []zaloquote.Document
 	var text string
 	switch row.ContentType {
@@ -214,6 +216,10 @@ func personalZaloArchivedQuoteMedia(row models.Message) (string, []zaloimage.Per
 			}
 		case "file":
 			documents = append(documents, zaloquote.Document{URL: att.URL, LocalPath: att.LocalPath, ConversationID: row.ConversationID, Name: att.Name})
+		case "video":
+			if channels.AllowedZaloVideoURL(att.URL) {
+				videos = append(videos, models.WorkAttachmentSource{MessageID: row.ExternalMessageID, Type: "video", URL: att.URL, Name: att.Name})
+			}
 		}
 	}
 	if row.ContentType == "image" && len(photos) == 0 {
@@ -221,7 +227,7 @@ func personalZaloArchivedQuoteMedia(row models.Message) (string, []zaloimage.Per
 			photos = append(photos, zaloimage.PersonalPhoto{URL: url, Caption: text})
 		}
 	}
-	return text, photos, documents
+	return text, photos, videos, documents
 }
 
 func addPersonalZaloWireQuoteMedia(source *personalZaloResolvedQuote, wire personalZaloQuoteSource) {
@@ -234,6 +240,10 @@ func addPersonalZaloWireQuoteMedia(source *personalZaloResolvedQuote, wire perso
 		if att.Type == "file" && att.MessageID == source.MessageID && channels.AllowedPersonalZaloAttachmentURL(att.URL) &&
 			!slices.ContainsFunc(source.Documents, func(d zaloquote.Document) bool { return d.URL == att.URL }) {
 			source.Documents = append(source.Documents, zaloquote.Document{URL: att.URL, Name: att.Name})
+		}
+		if att.Type == "video" && att.MessageID == source.MessageID && channels.AllowedZaloVideoURL(att.URL) &&
+			!slices.ContainsFunc(source.Videos, func(v models.WorkAttachmentSource) bool { return v.URL == att.URL }) {
+			source.Videos = append(source.Videos, att)
 		}
 	}
 }

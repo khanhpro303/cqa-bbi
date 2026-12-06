@@ -97,6 +97,47 @@ func TestImageURLsKeepsOnlyZaloImages(t *testing.T) {
 	}
 }
 
+func TestVideoURLsUseOriginalClipAndRecognizeVideoFiles(t *testing.T) {
+	native := ZaloWebhookAttachment{Type: "video"}
+	native.Payload.URL = "https://f4-zvc.zdn.vn/source/video-id"
+	native.Payload.Thumbnail = "https://photo.zdn.vn/thumb.jpg"
+	file := ZaloWebhookAttachment{Type: "file"}
+	file.Payload.URL, file.Payload.Name, file.Payload.Type = "https://do55.dlfl.me/order/demo", "khach-quay.MP4", ""
+	image := ZaloWebhookAttachment{Type: "image"}
+	image.Payload.URL = "https://photo.zdn.vn/image.jpg"
+	foreign := ZaloWebhookAttachment{Type: "video"}
+	foreign.Payload.URL = "https://example.com/video.mp4"
+
+	got := videoURLs([]ZaloWebhookAttachment{native, file, image, foreign})
+	if len(got) != 2 || got[0] != native.Payload.URL || got[1] != file.Payload.URL {
+		t.Fatalf("videoURLs = %v", got)
+	}
+}
+
+func TestReadInboundVideosKeepsUnreadClips(t *testing.T) {
+	original := describeVideo
+	t.Cleanup(func() { describeVideo = original })
+	describeVideo = func(_ context.Context, _, _, sourceURL, caption string) (string, error) {
+		if caption != "hàng lỗi chỗ nào" {
+			t.Fatalf("caption = %q", caption)
+		}
+		if strings.Contains(sourceURL, "broken") {
+			return "", errors.New("invalid video")
+		}
+		return "Khách xoay sản phẩm và chỉ vào đường may bị bung", nil
+	}
+	videos := readInboundVideos(context.Background(), "tenant", "channel",
+		[]string{"https://f4-zvc.zdn.vn/ok", "https://f4-zvc.zdn.vn/broken"}, "hàng lỗi chỗ nào")
+	if len(videos) != 2 || videos[0].Description == "" || videos[1].Description != "" {
+		t.Fatalf("videos = %+v", videos)
+	}
+	text := videosText(videos)
+	if !strings.Contains(text, "[Video khách gửi: Khách xoay sản phẩm") ||
+		!strings.Contains(text, "[Video khách gửi: chưa đọc được nội dung video]") {
+		t.Fatalf("text = %q", text)
+	}
+}
+
 func TestComplaintTurnIDStableWithoutMsgID(t *testing.T) {
 	var p ZaloWebhookPayload
 	p.Sender.ID, p.Timestamp, p.EventName, p.Message.Text = "u1", "1700000000000", "user_send_text", "hàng lỗi"

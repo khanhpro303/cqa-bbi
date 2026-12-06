@@ -51,6 +51,24 @@ func TestNormalizePersonalZaloInternbotTurnAcceptsFileOnlyMessage(t *testing.T) 
 	}
 }
 
+func TestNormalizePersonalZaloInternbotTurnAcceptsVideoOnlyMessage(t *testing.T) {
+	now := time.Now()
+	attachment := models.WorkAttachmentSource{
+		MessageID: "701", Type: "video", URL: testPersonalVideoURL,
+	}
+	req := personalZaloChatbotRequest{
+		SupportsTurnCollection: true, TurnCollectionMode: "internbot",
+		SenderID: "123", MessageID: "701", SentAt: now, SourceAttachments: []models.WorkAttachmentSource{attachment},
+		InternbotTurnMessages: []personalZaloRecentMessage{{
+			MessageID: "701", SenderID: "123", SentAt: now, SourceAttachments: []models.WorkAttachmentSource{attachment},
+		}},
+	}
+	if !normalizePersonalZaloInternbotTurn(&req, true) || len(req.InternbotTurnMessages[0].SourceAttachments) != 1 ||
+		req.InternbotTurnMessages[0].SourceAttachments[0].Type != "video" {
+		t.Fatalf("video-only collected turn was rejected: %#v", req)
+	}
+}
+
 func TestPersonalZaloInternbotDraftReservesOriginalAttachmentLink(t *testing.T) {
 	const notice = "Xem ảnh/tệp gốc: https://crm.bbi.vn/internal-work/media/attachment-id"
 	draft := formatPersonalZaloInternbotDraft(personalZaloChatbotRequest{

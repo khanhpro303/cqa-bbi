@@ -6,7 +6,7 @@ import type {
   GatewayAccountRecord, GatewayAttachment, IncomingGatewayMessage, PersonalReconciliationDelivery,
   PersonalReconciliationReplyDelivery,
 } from '../types.js';
-import { fileAttachmentsFromContent, imageAttachmentsFromContent, imageCaptionFromContent } from '../zalo/helpers.js';
+import { fileAttachmentsFromContent, imageAttachmentsFromContent, imageCaptionFromContent, videoAttachmentsFromContent } from '../zalo/helpers.js';
 
 const chatbotTimeoutMs = 55_000;
 const deliveryReceiptTimeoutMs = 5_000;
@@ -25,7 +25,7 @@ const maxZaloReplyDepth = 8;
 
 export interface SourceAttachment {
   message_id: string;
-  type: 'image' | 'file';
+  type: 'image' | 'video' | 'file';
   url: string;
   name?: string;
 }
@@ -102,15 +102,17 @@ export function isChatbotEligibleMessage(message: IncomingGatewayMessage, now = 
   const validText = message.contentType === 'text' && messageType === 'webchat' &&
     message.sourceContentIsString === true && text.length > 0 && !friendSystemEvent.test(text);
   const validImage = message.contentType === 'image' && /(?:photo|image)/i.test(messageType) && images.length > 0;
+  const validVideo = message.contentType === 'video' && /video/i.test(messageType) &&
+    sourceAttachments.some((attachment) => attachment.type === 'video');
   const validFile = message.contentType === 'file' && /(?:file|doc)/i.test(messageType) &&
-    sourceAttachments.some((attachment) => attachment.type === 'file');
+    sourceAttachments.some((attachment) => attachment.type === 'file' || attachment.type === 'video');
   const validThread = message.threadType === 'user'
     ? message.threadId === message.senderUid
     : message.threadType === 'group' && message.threadId !== message.senderUid;
   return validThread &&
     !message.isSelf &&
     message.sourceTimestampIsValid === true &&
-    (validText || validImage || validFile) &&
+    (validText || validImage || validVideo || validFile) &&
     zaloUID.test(message.senderUid) &&
     zaloUID.test(message.threadId) &&
     zaloMessageID.test(message.msgId) &&
@@ -124,7 +126,8 @@ function inboundSourceAttachments(messageID: string, attachments: GatewayAttachm
   const seen = new Set<string>();
   if (!zaloMessageID.test(messageID)) return out;
   for (const attachment of attachments ?? []) {
-    if ((attachment.type !== 'image' && attachment.type !== 'file') || typeof attachment.url !== 'string') continue;
+    if ((attachment.type !== 'image' && attachment.type !== 'video' && attachment.type !== 'file') ||
+      typeof attachment.url !== 'string') continue;
     const url = attachment.url.trim();
     if (!url || url.length > 2_048) continue;
     try {
@@ -494,6 +497,7 @@ function resolvedZaloReply(
 
 function storedRecordAttachments(record: GatewayAccountRecord['threads'][string]['messages'][string]): GatewayAttachment[] {
   if (record.attachments?.length) return record.attachments;
+  if (record.contentType === 'video') return videoAttachmentsFromContent(record.content);
   if (record.contentType !== 'image' && record.contentType !== 'file') return [];
   try {
     const media = JSON.parse(record.content);

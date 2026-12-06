@@ -482,6 +482,46 @@ test('a new direct photo sends its original URL and caption to CQA', async (t) =
   ]);
 });
 
+test('a new direct video sends its original clip URL and caption to CQA', async (t) => {
+  configureTestChatbot(t);
+  let requestBody: Record<string, unknown> | undefined;
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (_url: string, request: RequestInit) => {
+    requestBody = JSON.parse(String(request.body));
+    return new Response(null, { status: 204 });
+  });
+  const { account, listener, store } = await connectFixture(t, { ownId: '10001' });
+
+  await listener.message({
+    type: 0,
+    threadId: '20002',
+    isSelf: false,
+    data: {
+      uidFrom: '20002',
+      dName: 'Khách hàng',
+      content: {
+        title: '  xem clip kiểm hàng giúp chị  ',
+        videoUrl: 'https://video.zdn.vn/original.mp4',
+        thumbUrl: 'https://photo.zdn.vn/thumbnail.jpg',
+      },
+      msgType: 'chat.video.msg',
+      msgId: '32002',
+      ts: String(Date.now()),
+    },
+  });
+
+  assert.equal(fetchMock.mock.callCount(), 1);
+  assert.equal(requestBody?.text, 'xem clip kiểm hàng giúp chị');
+  assert.deepEqual(requestBody?.source_attachments, [{
+    message_id: '32002', type: 'video', url: 'https://video.zdn.vn/original.mp4',
+  }]);
+  assert.equal(requestBody?.image_attachments, undefined);
+  const stored = (await store.getAccount(account.id))?.threads['user:20002']?.messages['32002'];
+  assert.deepEqual(stored?.attachments, [{
+    type: 'video', url: 'https://video.zdn.vn/original.mp4',
+  }]);
+  assert.doesNotMatch(JSON.stringify(stored?.attachments), /thumbnail/);
+});
+
 test('a revoked direct delivery is denied immediately before Zalo send', async (t) => {
   configureTestChatbot(t);
   const sendMessage = t.mock.fn(async () => ({}));

@@ -164,7 +164,7 @@ func canFailOver(err error) bool {
 	case 0:
 		var networkErr net.Error
 		return errors.As(err, &networkErr) || errors.Is(err, io.EOF) ||
-			errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, errVisionUnavailable)
+			errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, errVisionUnavailable) || errors.Is(err, errVideoUnavailable)
 	default:
 		return status >= 500 && status <= 599
 	}

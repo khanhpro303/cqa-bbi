@@ -166,6 +166,24 @@ func TestZaloTurnMergeKeepsOriginalImageAndFileMessageIdentities(t *testing.T) {
 	}
 }
 
+func TestZaloTurnMergeKeepsOriginalVideoMessageIdentity(t *testing.T) {
+	text := zaloTurnTestPayload("user_send_group_text", "customer", "m1", "Clip lỗi này ạ", true)
+	video := zaloTurnTestPayload("user_send_group_video", "customer", "m2", "", true)
+	text.Timestamp, video.Timestamp = "001", "002"
+	video.Message.Attachments = []ZaloWebhookAttachment{{Type: "video"}}
+	video.Message.Attachments[0].Payload.URL = "https://f4-zvc.zdn.vn/source/video-id"
+	video.Message.Attachments[0].Payload.Thumbnail = "https://photo.zdn.vn/thumb.jpg"
+	if !eligibleZaloTurnText(video) {
+		t.Fatal("native video must be eligible for collection")
+	}
+	merged, ok := mergeZaloTurn(zaloTurnState{Messages: []ZaloWebhookPayload{video, text}})
+	sources := zaloOAWorkAttachments(merged)
+	if !ok || merged.Message.Text != text.Message.Text || len(merged.Message.Attachments) != 1 || len(sources) != 1 ||
+		sources[0].MessageID != "m2" || sources[0].Type != "video" || sources[0].URL != video.Message.Attachments[0].Payload.URL {
+		t.Fatalf("merged turn lost original video: %+v, %+v", merged, sources)
+	}
+}
+
 func TestZaloTurnRedisCollectionExtendsQuietPeriod(t *testing.T) {
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -48,6 +49,16 @@ func ListInternalWorkAttachments(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": items})
 }
 
+func workAttachmentDownloadName(item models.InternalWorkAttachment, archivedPath string) string {
+	name := item.Name
+	if item.Type == "video" {
+		if extension := filepath.Ext(archivedPath); extension != "" {
+			name = strings.TrimSuffix(name, filepath.Ext(name)) + extension
+		}
+	}
+	return name
+}
+
 func GetInternalWorkAttachment(c *gin.Context) {
 	query, ok := workAttachmentAccess(c)
 	if !ok {
@@ -80,11 +91,12 @@ func GetInternalWorkAttachment(c *gin.Context) {
 	}
 	c.Header("X-Content-Type-Options", "nosniff")
 	c.Header("Content-Security-Policy", "sandbox; default-src 'none'")
+	downloadName := workAttachmentDownloadName(item, file.Name())
 	if item.Type == "image" {
 		c.Header("Content-Type", mime.TypeByExtension(filepath.Ext(file.Name())))
 	} else {
 		c.Header("Content-Type", "application/octet-stream")
-		c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": item.Name}))
+		c.Header("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": downloadName}))
 	}
-	http.ServeContent(c.Writer, c.Request, item.Name, info.ModTime(), file)
+	http.ServeContent(c.Writer, c.Request, downloadName, info.ModTime(), file)
 }

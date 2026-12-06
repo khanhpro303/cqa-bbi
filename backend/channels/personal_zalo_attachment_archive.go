@@ -102,7 +102,7 @@ func (a *PersonalZaloAttachmentArchive) Store(ctx context.Context, tenantID, con
 	if !archivePathSegment(tenantID) || !archivePathSegment(conversationID) || externalMessageID == "" || index < 0 {
 		return "", errors.New("invalid personal Zalo attachment identifiers")
 	}
-	if att.Type != "file" && att.Type != "image" {
+	if att.Type != "file" && att.Type != "image" && att.Type != "video" {
 		return "", ErrPersonalZaloAttachmentUnavailable
 	}
 	if err := os.MkdirAll(a.root, 0750); err != nil {
@@ -117,11 +117,18 @@ func (a *PersonalZaloAttachmentArchive) Store(ctx context.Context, tenantID, con
 	dir := filepath.Join(tenantID, conversationID, PersonalZaloAttachmentDirectory)
 	key := sha256.Sum256([]byte(externalMessageID + ":" + strconv.Itoa(index)))
 	base := filepath.Join(dir, fmt.Sprintf("%x", key))
-	if att.Type == "file" {
+	switch att.Type {
+	case "file":
 		if archived, err := existingPersonalZaloArchive(root, base+".bin"); archived != "" || err != nil {
 			return archived, err
 		}
-	} else {
+	case "video":
+		for _, ext := range []string{".mp4", ".mov", ".webm"} {
+			if archived, err := existingPersonalZaloArchive(root, base+ext); archived != "" || err != nil {
+				return archived, err
+			}
+		}
+	case "image":
 		for _, ext := range personalZaloImageExtensions {
 			if archived, err := existingPersonalZaloArchive(root, base+ext); archived != "" || err != nil {
 				return archived, err
@@ -130,7 +137,7 @@ func (a *PersonalZaloAttachmentArchive) Store(ctx context.Context, tenantID, con
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(att.URL), nil)
-	if err != nil || !allowedPersonalZaloAttachmentURL(req.URL) {
+	if err != nil || !allowedPersonalZaloAttachmentURL(req.URL) || (att.Type == "video" && !AllowedZaloVideoURL(att.URL)) {
 		return "", ErrPersonalZaloAttachmentUnavailable
 	}
 	resp, err := a.client.Do(req)
@@ -159,12 +166,16 @@ func (a *PersonalZaloAttachmentArchive) Store(ctx context.Context, tenantID, con
 	limited := &io.LimitedReader{R: resp.Body, N: a.maxBytes + 1}
 	body := bufio.NewReader(limited)
 	extension := ".bin"
-	if att.Type == "image" {
+	if att.Type != "file" {
 		header, err := body.Peek(512)
 		if err != nil && !errors.Is(err, io.EOF) {
-			return "", errors.New("could not read personal Zalo image")
+			return "", errors.New("could not read Zalo media")
 		}
-		extension = personalZaloImageExtensions[http.DetectContentType(header)]
+		if att.Type == "video" {
+			extension = zaloVideoExtension(header)
+		} else {
+			extension = personalZaloImageExtensions[http.DetectContentType(header)]
+		}
 		if extension == "" {
 			return "", ErrPersonalZaloAttachmentUnavailable
 		}

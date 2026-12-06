@@ -88,7 +88,7 @@ func chatSessionTranscript(messages []models.Message, personal bool, laterRecall
 		if target != "" || laterRecalls[message.ExternalMessageID] || (personal && personalZaloMessageDeleted(message.RawData)) {
 			line.Content, line.ContentType = "", "recalled"
 		} else {
-			if personal && (line.ContentType == "image" || line.ContentType == "file") {
+			if personal && (line.ContentType == "image" || line.ContentType == "file" || line.ContentType == "video") {
 				line.Attachments = engine.PersonalZaloMessageAttachments(message)
 				if len(line.Attachments) == 0 && line.ContentType == "image" {
 					line.Attachments = chatSessionImagePreview(line.Content)
@@ -96,7 +96,7 @@ func chatSessionTranscript(messages []models.Message, personal bool, laterRecall
 			} else {
 				_ = json.Unmarshal([]byte(message.Attachments), &line.Attachments)
 			}
-			if line.ContentType == "image" || line.ContentType == "file" || (personal && line.ContentType == "rich") {
+			if line.ContentType == "image" || line.ContentType == "file" || line.ContentType == "video" || (personal && line.ContentType == "rich") {
 				line.Content = chatSessionMediaCaption(line.Content)
 			}
 		}

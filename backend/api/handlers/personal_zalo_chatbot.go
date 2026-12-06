@@ -65,6 +65,7 @@ type personalZaloChatbotRequest struct {
 	ImageAttachments     []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 	SourceAttachments    []models.WorkAttachmentSource `json:"source_attachments,omitempty" binding:"omitempty,max=8,dive"`
 	ImageContext         string                        `json:"-"`
+	CurrentVideoContext  string                        `json:"-"`
 	WorkAttachmentNotice string                        `json:"-"`
 	WorkMessageID        string                        `json:"-"`
 
@@ -393,12 +394,12 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if matchExistingWork() {
 				return true
 			}
-			req.ImageContext = personalZaloImageContext(ctx, cfg, req)
+			req.ImageContext = personalZaloImageContext(ctx, cfg, &req)
 			reply, handover := workers.PersonalZaloGroupNeedsReply(ctx, tenantID, input+req.ImageContext)
 			inferredComplaint = handover
 			return reply
 		})
-		// A new original photo/file is meaningful follow-up evidence even if
+		// A new original attachment is meaningful follow-up evidence even if
 		// the text itself repeats a work request already known to staff.
 		if existingWork.Matched && len(personalZaloWorkAttachments(req)) > 0 {
 			existingWork.NeedsAlert = true
@@ -455,15 +456,15 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			requestedHandover = true
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
 		}
-		if handover && req.ImageContext == "" && len(req.ResolvedQuoteSources) > 0 {
-			req.ImageContext = personalZaloImageContext(ctx, cfg, req)
+		if handover && req.ImageContext == "" && (len(req.ResolvedQuoteSources) > 0 || personalZaloHasVideo(personalZaloWorkAttachments(req))) {
+			req.ImageContext = personalZaloImageContext(ctx, cfg, &req)
 		}
 		generation := personalZaloAIResult{reply: turn.Reply, handover: handover, complaint: complaints && turn.RunFlow && !existingWork.Matched}
 		handoverReason, staffAction := "", ""
 		canHandover := addressed || !groupTurn.Staff
 		if turn.RunFlow && !handover {
 			if addressed {
-				req.ImageContext = personalZaloImageContext(ctx, cfg, req)
+				req.ImageContext = personalZaloImageContext(ctx, cfg, &req)
 			}
 			flowCtx := ctx
 			if generation.complaint {

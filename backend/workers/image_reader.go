@@ -8,19 +8,27 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
 
 const (
 	imageReadTimeout   = 25 * time.Second
 	imageMaxPerMessage = 4
+	videoMaxPerMessage = 2
 )
 
 // inboundImage is one image a customer sent and what the AI read in it.
 type inboundImage struct {
 	ImageID     string
+	URL         string
+	Description string
+}
+
+type inboundVideo struct {
 	URL         string
 	Description string
 }
@@ -45,6 +53,27 @@ func imageURLs(atts []ZaloWebhookAttachment) []string {
 	return out
 }
 
+// videoURLs returns original clip URLs from native video attachments and from
+// video files. Thumbnails are deliberately excluded because they do not carry
+// the clip's sequence of events.
+func videoURLs(atts []ZaloWebhookAttachment) []string {
+	var out []string
+	for _, att := range atts {
+		video := att.Type == "video"
+		if att.Type == "file" {
+			kind := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(att.Payload.Type), "."))
+			name := strings.ToLower(strings.TrimSpace(att.Payload.Name))
+			video = kind == "mp4" || kind == "mov" || kind == "webm" ||
+				strings.HasSuffix(name, ".mp4") || strings.HasSuffix(name, ".mov") || strings.HasSuffix(name, ".webm")
+		}
+		url := strings.TrimSpace(att.Payload.URL)
+		if video && channels.AllowedZaloVideoURL(url) && len(out) < videoMaxPerMessage {
+			out = append(out, url)
+		}
+	}
+	return out
+}
+
 // allowedImageURL reports whether u is an https URL on a Zalo image host.
 func allowedImageURL(u string) bool { return customercases.AllowedImageURL(u) }
 
@@ -57,6 +86,14 @@ var describeImage = func(ctx context.Context, tenantID, channelID string, img ai
 		return "", err
 	}
 	return zaloimage.Describe(ctx, cfg, tenantID, channelID, img, caption)
+}
+
+var describeVideo = func(ctx context.Context, tenantID, channelID, sourceURL, caption string) (string, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return "", err
+	}
+	return zaloimage.DescribeVideo(ctx, cfg, tenantID, channelID, sourceURL, caption)
 }
 
 // readInboundImages downloads and reads the images of a message, in
@@ -120,6 +157,43 @@ func imageAttachments(images []inboundImage) []customercases.ImageAttachment {
 		out = append(out, customercases.ImageAttachment{Type: "image", URL: im.URL, Description: im.Description, ImageID: im.ImageID})
 	}
 	return out
+}
+
+func readInboundVideos(ctx context.Context, tenantID, channelID string, urls []string, caption string) []inboundVideo {
+	if len(urls) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, imageReadTimeout)
+	defer cancel()
+	out := make([]inboundVideo, len(urls))
+	var wg sync.WaitGroup
+	for i, url := range urls {
+		out[i].URL = url
+		wg.Add(1)
+		go func(i int, url string) {
+			defer wg.Done()
+			description, err := describeVideo(ctx, tenantID, channelID, url, caption)
+			if err != nil {
+				log.Printf("[video-reader] read failed: %v", err)
+				return
+			}
+			out[i].Description = truncateRunes(description, 1200)
+		}(i, url)
+	}
+	wg.Wait()
+	return out
+}
+
+func videosText(videos []inboundVideo) string {
+	lines := make([]string, 0, len(videos))
+	for _, video := range videos {
+		description := strings.Join(strings.Fields(engine.UntrustedText(engine.RedactPersonalZaloSecrets(video.Description))), " ")
+		if description == "" {
+			description = "chưa đọc được nội dung video"
+		}
+		lines = append(lines, "[Video khách gửi: "+description+"]")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func truncateRunes(s string, n int) string {

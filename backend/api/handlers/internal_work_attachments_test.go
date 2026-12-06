@@ -66,3 +66,18 @@ func TestInternalWorkAttachmentsKeepExistingWorkPermissionsMySQL(t *testing.T) {
 	request(otherTenant, "admin", mine+"/attachments/"+item.ID, http.StatusNotFound)
 	request(tenant, "admin", unassigned+"/attachments/"+item.ID, http.StatusNotFound)
 }
+
+func TestInternalWorkVideoDownloadKeepsPlayableExtension(t *testing.T) {
+	video := models.InternalWorkAttachment{Type: "video", Name: "Video khách gửi"}
+	if got := workAttachmentDownloadName(video, "tenant/work/hash.mp4"); got != "Video khách gửi.mp4" {
+		t.Fatalf("video download name = %q", got)
+	}
+	video.Name = "clip.webm"
+	if got := workAttachmentDownloadName(video, "tenant/work/hash.mp4"); got != "clip.mp4" {
+		t.Fatalf("named video download = %q", got)
+	}
+	file := models.InternalWorkAttachment{Type: "file", Name: "Bảng giá"}
+	if got := workAttachmentDownloadName(file, "tenant/work/hash.bin"); got != file.Name {
+		t.Fatalf("file download name = %q", got)
+	}
+}

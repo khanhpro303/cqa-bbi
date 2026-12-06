@@ -106,6 +106,10 @@ func zaloOAArchivedInbound(payload ZaloWebhookPayload, id string, at time.Time) 
 			if url != "" || item.Payload.Name != "" {
 				media = append(media, channels.Attachment{Type: "file", URL: url, Name: item.Payload.Name})
 			}
+		case "video":
+			if channels.AllowedZaloVideoURL(url) {
+				media = append(media, channels.Attachment{Type: "video", URL: url, Name: "video"})
+			}
 		}
 	}
 	line := chatmemory.Inbound{
