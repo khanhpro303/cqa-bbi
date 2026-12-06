@@ -333,6 +333,14 @@ export default {
 
   // Jobs
   jobs: 'Tác vụ AI',
+  job_view_mode: 'Chế độ xem tác vụ',
+  job_view_table: 'Bảng',
+  job_view_cards: 'Thẻ',
+  job_run_status_success: 'Thành công',
+  job_run_status_running: 'Đang chạy',
+  job_run_status_cancelled: 'Đã hủy',
+  job_run_status_partial: 'Hoàn thành một phần',
+  job_run_status_error: 'Lỗi',
   create_job: 'Tạo tác vụ mới',
   create_task: 'Tạo tác vụ',
   job_empty_desc: 'Tạo tác vụ phân tích để AI đánh giá chất lượng CSKH hoặc phân loại cuộc chat tự động.',

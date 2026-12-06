@@ -334,6 +334,14 @@ export default {
 
   // Jobs
   jobs: 'AI Tasks',
+  job_view_mode: 'Task view',
+  job_view_table: 'Table',
+  job_view_cards: 'Cards',
+  job_run_status_success: 'Success',
+  job_run_status_running: 'Running',
+  job_run_status_cancelled: 'Cancelled',
+  job_run_status_partial: 'Partially completed',
+  job_run_status_error: 'Error',
   create_job: 'Create Task',
   create_task: 'Create Task',
   job_empty_desc: 'Create an analysis task for AI to evaluate customer service quality or automatically classify chats.',

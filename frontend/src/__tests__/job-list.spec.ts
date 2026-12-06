@@ -60,6 +60,11 @@ function renderJobList() {
 }
 
 beforeEach(() => {
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+  })
   mocks.auth.tenantPerms.role = 'admin'
   mocks.auth.canEdit.mockReturnValue(true)
   mocks.auth.canView.mockReturnValue(true)
@@ -71,6 +76,7 @@ beforeEach(() => {
 
 afterEach(() => {
   wrappers.splice(0).forEach(w => w.unmount())
+  vi.unstubAllGlobals()
 })
 
 describe('JobList single-line table and recommendation task creation', () => {
@@ -157,5 +163,65 @@ describe('JobList single-line table and recommendation task creation', () => {
     })
     await flushPromises()
     expect(wrapper.findAll('button').find(b => b.text() === 'Thêm tác vụ gợi ý sản phẩm')).toBeUndefined()
+  })
+
+  it('switches to cards, keeps task actions available by type, and remembers the selected view', async () => {
+    const task = {
+      tenant_id: 'tenant-a',
+      job_type: 'classification',
+      is_active: true,
+      last_run_at: '2026-11-30T00:05:07Z',
+      last_run_status: 'success',
+    }
+    mocks.jobs.jobs.push(
+      { ...task, id: 'classify', name: 'Phân loại hội thoại', description: 'Phân loại tin nhắn mới.' },
+      { ...task, id: 'grouping', name: 'Nhóm sản phẩm', job_type: 'messenger_product_groups', last_run_at: null, is_active: false },
+      { ...task, id: 'promotions', name: 'Đồng bộ khuyến mãi', job_type: 'web_dealer_promotion_sync' },
+    )
+    const wrapper = renderJobList()
+    await flushPromises()
+
+    const viewButtons = wrapper.get('[role="group"]').findAll('button')
+    expect(viewButtons.map(button => button.attributes('aria-pressed'))).toEqual(['true', 'false'])
+    await viewButtons[1]!.trigger('click')
+    expect(viewButtons.map(button => button.attributes('aria-pressed'))).toEqual(['false', 'true'])
+    expect(wrapper.find('table').exists()).toBe(false)
+
+    const cards = wrapper.findAll('.job-card')
+    expect(cards).toHaveLength(3)
+    expect(cards[0]!.get('h2 a').attributes('href')).toBe('/tenant-a/jobs/classify')
+    expect(cards[0]!.get('.job-card-description').text()).toBe('Phân loại tin nhắn mới.')
+    expect(cards[0]!.get('time').attributes('datetime')).toBe(task.last_run_at)
+    expect(cards[0]!.text()).toContain('Thành công')
+    expect(cards[0]!.get('[data-icon="mdi-pencil"]').attributes('data-to')).toBe('/tenant-a/jobs/classify/edit')
+    expect(cards[0]!.find('[data-icon="mdi-delete"]').exists()).toBe(true)
+    expect(cards[1]!.text()).toContain('Không hoạt động')
+    expect(cards[1]!.text()).toContain('Chưa có lần chạy nào')
+    expect(cards[1]!.findAll('button').map(button => button.attributes('data-icon'))).toEqual(['mdi-delete'])
+    expect(cards[2]!.find('button').exists()).toBe(false)
+
+    mocks.auth.tenantPerms.role = 'member'
+    mocks.auth.canEdit.mockReturnValue(false)
+    const remounted = renderJobList()
+    await flushPromises()
+    expect(remounted.findAll('.job-card')).toHaveLength(3)
+    expect(remounted.findAll('.job-card button').map(button => button.attributes('data-icon'))).toEqual(['mdi-delete'])
+    await remounted.get('[role="group"]').findAll('button')[0]!.trigger('click')
+    expect(remounted.findAll('tbody tr.job-row')).toHaveLength(3)
+  })
+
+  it('shows loading and failure states without displaying tasks from the previous tenant', async () => {
+    mocks.jobs.jobs.push({ tenant_id: 'old-tenant', id: 'old', name: 'Tác vụ cũ' })
+    mocks.jobs.fetchJobs.mockRejectedValueOnce(new Error('Fetch failed'))
+    const wrapper = renderJobList()
+
+    expect(wrapper.get('[role="status"]').text()).toBe('Đang tải...')
+    expect(wrapper.text()).not.toContain('Tác vụ cũ')
+    await flushPromises()
+
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain(messages.sq_task_load_error)
+    expect(wrapper.text()).not.toContain(messages.job_empty_desc)
+    expect(wrapper.text()).not.toContain('Tác vụ cũ')
   })
 })
