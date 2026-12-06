@@ -67,7 +67,8 @@ var erpMCPCartTools = []erpMCPTool{
 			"properties": map[string]any{
 				"items":         cartItemSchema,
 				"customer_code": map[string]any{"type": "string", "description": "Mã khách hàng (nhân viên đặt hộ, hoặc khách có nhiều mã). Khách một mã thì bỏ trống."},
-				"note":          map[string]any{"type": "string", "description": "Ghi chú cho đơn (địa chỉ, thời gian giao...)."},
+				"note":          map[string]any{"type": "string", "description": "Ghi chú cho đơn (địa chỉ, thời gian giao...). Mặc định được thêm vào sau ghi chú đang có trong giỏ."},
+				"note_mode":     orderNoteModeSchema,
 			},
 			"additionalProperties": false,
 		},
@@ -86,7 +87,8 @@ var erpMCPCartTools = []erpMCPTool{
 			"type": "object",
 			"properties": map[string]any{
 				"customer_code": map[string]any{"type": "string", "description": "Mã khách hàng nếu chưa có trong giỏ (nhân viên đặt hộ)."},
-				"note":          map[string]any{"type": "string", "description": "Ghi chú cho đơn, nếu người dùng vừa nói thêm."},
+				"note":          map[string]any{"type": "string", "description": "Ghi chú cho đơn, nếu người dùng vừa nói thêm. Mặc định được thêm vào sau ghi chú đang có trong giỏ."},
+				"note_mode":     orderNoteModeSchema,
 			},
 			"additionalProperties": false,
 		},
@@ -139,6 +141,7 @@ type cartArgs struct {
 	Items        []cartItemArgs `json:"items"`
 	CustomerCode string         `json:"customer_code"`
 	Note         *string        `json:"note"`
+	NoteMode     string         `json:"note_mode"`
 }
 
 // cartProductLine is a product line (one web name) and its variants, already
@@ -912,6 +915,10 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 		log.Printf("[order_cart] %s failed for %s: %v", tool.Name, permissions.ZaloUserID, err)
 		return gin.H{"error": "cart_unavailable", "message": "Chưa thể cập nhật giỏ hàng lúc này. Vui lòng thử lại sau."}, true
 	}
+	noteMode, err := orderNoteMode(args.NoteMode)
+	if err != nil {
+		return fail(err)
+	}
 
 	switch tool.Name {
 	case "order_cart_view":
@@ -952,10 +959,12 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 					changed = true
 				}
 			}
-			if args.Note != nil && strings.TrimSpace(*args.Note) != cart.Note {
-				cart.Note = truncateRunes(strings.TrimSpace(*args.Note), 900)
-				changes = append(changes, "Đã ghi chú: "+cart.Note)
-				changed = true
+			if args.Note != nil {
+				if note := mergeOrderNote(cart.Note, *args.Note, noteMode); note != cart.Note {
+					cart.Note = note
+					changes = append(changes, "Ghi chú của đơn: "+cart.Note)
+					changed = true
+				}
 			}
 			for _, item := range args.Items {
 				outcome := resolver.apply(ctx, state, item)
@@ -1002,9 +1011,11 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 					changed = changed || cart.CustomerCode != resolvedCode
 					cart.CustomerCode, cart.CustomerName = resolvedCode, name
 				}
-				if args.Note != nil && strings.TrimSpace(*args.Note) != "" && strings.TrimSpace(*args.Note) != cart.Note {
-					cart.Note = truncateRunes(strings.TrimSpace(*args.Note), 900)
-					changed = true
+				if args.Note != nil && strings.TrimSpace(*args.Note) != "" {
+					if note := mergeOrderNote(cart.Note, *args.Note, noteMode); note != cart.Note {
+						cart.Note = note
+						changed = true
+					}
 				}
 				return changed, nil
 			})

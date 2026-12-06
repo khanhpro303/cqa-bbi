@@ -45,7 +45,7 @@ Sau khi deploy, mở node MCP Tools trong các flow Langflow v2 và làm mới d
 
 1. Agent trong Langflow gọi một trong ba tool MCP của `/mcp/erp/:tenantId`:
    - `draft_order_create`: tham số `items` [{sku, quantity}], `note`. Nhân viên đặt hộ khách thì truyền thêm `customer_code`.
-   - `draft_order_update`: tham số `order_code`, `items` (chỉ các dòng cần đổi; quantity là số lượng mới, 0 để bỏ dòng), `note`. Nhân viên được truyền thêm `status`.
+   - `draft_order_update`: tham số `order_code`, `items` (chỉ các dòng cần đổi; quantity là số lượng mới, 0 để bỏ dòng), `note`, `note_mode` (`append` mặc định: thêm vào sau ghi chú cũ; `replace`: thay hẳn, chỉ khi người dùng nói rõ). Nhân viên được truyền thêm `status`. Giỏ hàng (`order_cart_update`, `order_cart_checkout`) cũng nhận `note_mode`.
    - `draft_order_cancel`: tham số `order_code`, `reason`. Huỷ đơn là chuyển `TRANG_THAI` sang `3`, không xoá đơn.
 2. Backend tự dựng nội dung đơn từ dữ liệu tin cậy:
    - Khách hàng lấy từ token phân quyền. Khách chỉ đặt được cho mã của chính mình; nhân viên đặt được cho khách trong phạm vi được giao.
@@ -77,7 +77,9 @@ Khách chỉ sửa hoặc huỷ được đơn ở trạng thái 0 hoặc 1. Nh�
 
 - `saorders/create` nhận mã dạng chữ cho `MA_KHACH_HANG`, `MA_HANG` và `DVT`.
 - Cloudify giữ nguyên `MA_HOA_DON` gửi lên và không tự sinh số. Vì vậy bot đặt mã `CQA-<yyMMdd>-<6 ký tự>`.
-- `GHI_CHU` cấp đơn **không** được lưu. Ghi chú và thẻ `[CQA:...]` được đặt ở dòng hàng đầu tiên.
+- `GHI_CHU` cấp đơn **không** được lưu, cả khi tạo lẫn khi sửa (thử lại trên đơn CQA-TEST ngày 06/12/2026). `GHI_CHU` của từng dòng hàng thì được lưu. Vì vậy ghi chú và thẻ `[CQA:...]` được đặt ở dòng hàng đầu tiên. Khi sửa hoặc huỷ đơn, ghi chú mới và lý do huỷ cũng được ghi vào dòng đầu tiên. Ghi chú chung mà nhân viên gõ trong Cloudify thì bot chỉ đọc được, không sửa được.
+- Ô trống được Cloudify trả về là `false`. Bot đọc giá trị này thành rỗng.
+- Lần sửa nào không gửi `THOI_GIAN_TAO` thì Cloudify đổi ngày đơn thành hôm nay. Vì vậy bot gửi lại đúng ngày cũ.
 - `saorders/{id}/update` cần gửi **toàn bộ** đơn. Gửi riêng `TRANG_THAI` thì Cloudify trả lỗi 500. Danh sách dòng hàng bị **thay toàn bộ**: dòng nào không gửi lên sẽ bị xoá.
 - Nếu SKU sai, Cloudify báo nhầm là lỗi "vượt quá số lượng tồn khả dụng". Vì vậy bot tự kiểm tra SKU trước khi gửi.
 

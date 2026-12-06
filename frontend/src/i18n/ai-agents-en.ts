@@ -156,7 +156,7 @@ export default {
   ag_tool_help_order_cart_checkout: 'When the customer wants to place the order, the bot sends a summary of the whole cart to review. The order is only created once the customer replies to confirm.',
   ag_tool_help_order_cart_clear: 'The bot drops the current cart when the customer says they no longer want to order.',
   ag_tool_help_draft_order_create: 'The old way to order, now replaced by the cart. The bot drafts a new order and only creates it once the person chatting confirms.',
-  ag_tool_help_draft_order_update: 'The bot edits an existing order: change quantities, add or remove items, edit the note. Changes are only saved once the person chatting confirms.',
+  ag_tool_help_draft_order_update: 'The bot changes quantities or adds and removes items. Notes are appended to the first order line, or replaced on explicit request. Changes are saved after the person chatting confirms.',
   ag_tool_help_draft_order_cancel: 'The bot cancels an existing order once the person chatting confirms. The order is not deleted; its status changes to cancelled.',
   ag_tool_help_search_knowledge: 'The bot reads the documents you added under Chatbot documents (policies, guides, FAQs) and answers according to them.',
   ag_tool_help_complaint_record: 'When a customer reports a problem or complains, the bot records it as a complaint case and tells staff. If the customer brings up the same issue again, the bot adds it to the existing case instead of opening a new one.',
