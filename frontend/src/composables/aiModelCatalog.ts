@@ -51,6 +51,25 @@ export const defaultModelByProvider: Record<AIProvider, string> = {
   '9router': '',
 }
 
+// Providers whose model list comes from their own API with the tenant's key.
+export type KeyedProvider = 'claude' | 'gemini' | 'openai'
+export const keyedProviders: KeyedProvider[] = ['claude', 'gemini', 'openai']
+export function isKeyedProvider(value: unknown): value is KeyedProvider {
+  return keyedProviders.includes(value as KeyedProvider)
+}
+// One model of GET /settings/ai/models: id plus a readable name
+// ("gemini-3.1-flash-lite" → "Gemini 3.1 Flash Lite").
+export type ProviderModel = { id: string; name: string; vision?: boolean; context_length?: number }
+// Why the live list is empty or old: no key saved, key rejected, provider down.
+export type ProviderModelsReason = '' | 'no_api_key' | 'invalid_api_key' | 'provider_error' | 'decrypt_failed'
+export type ProviderModelList = {
+  models: ProviderModel[]
+  status: CatalogStatus
+  // live | cache | stale (last good list, a refresh failed) | none
+  source: string
+  reason: ProviderModelsReason
+}
+
 export type OpenRouterModel = { id: string; name: string; context_length?: number; vision?: boolean; json_mode?: boolean }
 export type NineRouterModel = { id: string; vision?: boolean }
 
@@ -95,11 +114,21 @@ const catalog = reactive({
   openRouterStatus: 'idle' as CatalogStatus,
   nineRouter: [] as NineRouterModel[],
   nineRouterStatus: 'idle' as CatalogStatus,
+  providers: emptyProviderLists(),
 })
+
+function emptyProviderLists(): Record<KeyedProvider, ProviderModelList> {
+  return {
+    claude: { models: [], status: 'idle', source: '', reason: '' },
+    gemini: { models: [], status: 'idle', source: '', reason: '' },
+    openai: { models: [], status: 'idle', source: '', reason: '' },
+  }
+}
 
 let openRouterRequest: Promise<void> | null = null
 let openRouterRequestForced = false
 let nineRouterRequest: Promise<void> | null = null
+const providerRequests: Partial<Record<KeyedProvider, { promise: Promise<void>; forced: boolean }>> = {}
 
 function useTenant(tenantId: string) {
   if (catalog.tenant === tenantId) return
@@ -110,6 +139,8 @@ function useTenant(tenantId: string) {
   catalog.nineRouterStatus = 'idle'
   openRouterRequest = null
   nineRouterRequest = null
+  catalog.providers = emptyProviderLists()
+  for (const provider of keyedProviders) delete providerRequests[provider]
 }
 
 // OpenRouter's free list is public. Explicit refresh uses the server's shorter cooldown.
@@ -160,6 +191,57 @@ export function loadNineRouterModels(tenantId: string, force = false): Promise<v
   return request
 }
 
+// Claude, Gemini and OpenAI list their models for the tenant's saved key
+// (the server keeps the key and caches the list for an hour). An empty list
+// means the dropdown shows the built-in suggestions instead.
+export function loadProviderModels(tenantId: string, provider: KeyedProvider, force = false): Promise<void> {
+  useTenant(tenantId)
+  const pending = providerRequests[provider]
+  if (pending && (!force || pending.forced)) return pending.promise
+  const list = catalog.providers[provider]
+  if (!force && list.status === 'loaded') return Promise.resolve()
+  list.status = 'loading'
+  const params: Record<string, string | number> = { provider }
+  if (force) params.refresh = 1
+  const promise: Promise<void> = Promise.resolve(api.get(`/tenants/${tenantId}/settings/ai/models`, { params }))
+    .then(response => {
+      if (providerRequests[provider]?.promise !== promise) return
+      const data = response?.data
+      const current = catalog.providers[provider]
+      current.models = Array.isArray(data?.models) ? data.models : []
+      current.source = typeof data?.source === 'string' ? data.source : ''
+      current.reason = typeof data?.reason === 'string' ? data.reason : ''
+      current.status = 'loaded'
+    })
+    .catch(() => {
+      if (providerRequests[provider]?.promise !== promise) return
+      const current = catalog.providers[provider]
+      current.status = 'error'
+      current.reason = 'provider_error'
+    })
+    .finally(() => {
+      if (providerRequests[provider]?.promise === promise) delete providerRequests[provider]
+    })
+  providerRequests[provider] = { promise, forced: force }
+  return promise
+}
+
+// Loads whichever catalog a provider's dropdown needs. 9router is skipped
+// without a saved connection (its list needs one).
+export function ensureModelCatalog(tenantId: string, provider: AIProvider | '', opts: { nineRouterSaved?: boolean } = {}) {
+  if (!tenantId) return
+  if (provider === 'openrouter') loadOpenRouterModels(tenantId)
+  else if (provider === '9router') { if (opts.nineRouterSaved) loadNineRouterModels(tenantId) }
+  else if (isKeyedProvider(provider)) loadProviderModels(tenantId, provider)
+}
+
+export function isModelCatalogLoading(provider: AIProvider | ''): boolean {
+  if (provider === 'openrouter') return catalog.openRouterStatus === 'loading'
+  if (provider === '9router') return catalog.nineRouterStatus === 'loading'
+  if (isKeyedProvider(provider)) return catalog.providers[provider].status === 'loading'
+  return false
+}
+
 // Forget the 9router list, e.g. after the token or URL changed.
 export function clearNineRouterModels() {
   catalog.nineRouter = []
@@ -185,6 +267,29 @@ export function openRouterOptions(models: OpenRouterModel[], visionOnly = false)
   })
 }
 
+export function providerModelOptions(models: ProviderModel[], visionOnly = false): ModelOption[] {
+  const named = models.filter(model => !visionOnly || model.vision !== false)
+  // Two IDs with the same name (an alias and its snapshot) show the ID too.
+  const counts = new Map<string, number>()
+  for (const model of named) counts.set(model.name, (counts.get(model.name) || 0) + 1)
+  return named.map(model => ({
+    title: (counts.get(model.name) || 0) > 1 ? `${model.name || model.id} · ${model.id}` : (model.name || model.id),
+    value: model.id,
+  }))
+}
+
+const builtInModels: Record<KeyedProvider, ModelOption[]> = {
+  claude: claudeModels,
+  gemini: geminiModels,
+  openai: openAIModels,
+}
+
+// Live list when the provider returned one, else the built-in suggestions.
+function keyedOptions(provider: KeyedProvider, vision: boolean): ModelOption[] {
+  const live = catalog.providers[provider].models
+  return live.length ? providerModelOptions(live, vision) : builtInModels[provider]
+}
+
 export function nineRouterOptions(models: NineRouterModel[], otherLabel: string, visionOnly = false): ModelOption[] {
   const groups = [
     { label: 'Codex', matches: (id: string) => /^(cx|codex)\//i.test(id) },
@@ -203,15 +308,22 @@ export function nineRouterOptions(models: NineRouterModel[], otherLabel: string,
   ] : [])
 }
 
+// Readable name of a saved model id from the loaded lists; the id itself
+// when no list has it.
+export function modelDisplayName(provider: string, id: string): string {
+  if (!id) return id
+  if (isKeyedProvider(provider)) return catalog.providers[provider].models.find(m => m.id === id)?.name || id
+  if (provider === 'openrouter') return catalog.openRouter.find(m => m.id === id)?.name || id
+  return id
+}
+
 // Suggestions for a model field; the field still accepts any model id.
 export function modelOptionsFor(provider: AIProvider | '', vision: boolean, otherLabel: string): ModelOption[] {
   switch (provider) {
     case 'claude':
-      return claudeModels
     case 'gemini':
-      return geminiModels
     case 'openai':
-      return openAIModels
+      return keyedOptions(provider, vision)
     case 'openrouter':
       return openRouterOptions(catalog.openRouter, vision)
     case '9router':

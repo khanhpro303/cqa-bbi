@@ -293,11 +293,25 @@
                 </v-select>
               </v-col>
               <v-col cols="12" md="4">
-                <v-text-field v-model="draft.model" :label="$t('ag_field_model')" :error-messages="errors.model" :readonly="readonly" class="font-mono-field">
+                <v-combobox
+                  :model-value="draft.model"
+                  :items="modelItems"
+                  item-title="title"
+                  item-value="value"
+                  :return-object="false"
+                  :loading="modelsLoading"
+                  :label="$t('ag_field_model')"
+                  :hint="$t('ag_field_model_hint')"
+                  :error-messages="errors.model"
+                  :readonly="readonly"
+                  class="font-mono-field"
+                  data-testid="agent-model"
+                  @update:model-value="draft.model = $event ?? ''"
+                >
                   <template v-if="draft.model?.trim()" #prepend-inner>
                     <AIModelIcon :model="draft.model" :provider="draft.provider" :size="16" class="mr-1" />
                   </template>
-                </v-text-field>
+                </v-combobox>
               </v-col>
               <v-col cols="6" md="2">
                 <v-text-field
@@ -481,6 +495,7 @@ import api from '../../api'
 import AIProviderIcon from '../AIProviderIcon.vue'
 import AIModelIcon from '../AIModelIcon.vue'
 import ToolHelp from './ToolHelp.vue'
+import { type AIProvider, ensureModelCatalog, isAIProvider, isModelCatalogLoading, modelOptionsFor } from '../../composables/aiModelCatalog'
 import PromptPreviewDialog from './PromptPreviewDialog.vue'
 import type { Agent, AgentKind, AgentRevision, KnowledgeTag, ToolInfo, ToolRuleRef } from './types'
 import { SALES_REQUIRED_TOOLS, SALES_TOOL_GROUP, emptyAgent, errorCodeOf, fieldErrorOf } from './types'
@@ -590,6 +605,15 @@ const providerItems = [
   { title: 'OpenRouter', value: 'openrouter' },
   { title: '9router', value: '9router' },
 ]
+
+// Model suggestions for the chosen provider: Claude/Gemini/OpenAI from the
+// provider's API with the saved key, else the built-in list; any id can be typed.
+const agentProvider = computed<AIProvider | ''>(() => isAIProvider(draft.value.provider) ? draft.value.provider : '')
+const modelItems = computed(() => modelOptionsFor(agentProvider.value, false, t('nine_router_other_models')))
+const modelsLoading = computed(() => isModelCatalogLoading(agentProvider.value))
+watch(() => [props.modelValue, draft.value.runtime, agentProvider.value] as const, ([open, runtime, provider]) => {
+  if (open && runtime === 'native') ensureModelCatalog(props.tenantId, provider, { nineRouterSaved: true })
+}, { immediate: true })
 
 const revisionDiff = computed(() => selectedRevision.value
   ? diffLines(selectedRevision.value.system_prompt || '', draft.value.system_prompt || '')
