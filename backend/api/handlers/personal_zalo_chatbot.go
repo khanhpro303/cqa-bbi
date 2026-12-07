@@ -21,6 +21,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/workers"
 	"gorm.io/gorm"
 )
@@ -324,7 +325,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				groupStaffKnown = err == nil
 			}
 		}
-		if personalZaloHasQuotedWorkCandidate(req) && !personalZaloReplyIsOperational(req, sessionConfig) &&
+		if personalZaloHasQuotedWorkCandidate(req) && !orderactions.IsZaloHandoverOrderChoice(currentText) &&
+			!personalZaloReplyIsOperational(req, sessionConfig) &&
 			personalZaloWorkReplyHasNoPendingInteraction(ctx, req) {
 			checkGroupStaff()
 			if !groupStaffKnown {
@@ -356,7 +358,52 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			c.Status(http.StatusNoContent)
 			return
 		}
-		if req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !conversationturn.HumanRequested(req.Text) &&
+		var choiceEvidence string
+		if identity.AgentType == agents.TierPublic && orderactions.IsZaloHandoverOrderChoice(currentText) {
+			var choiceTurn personalZaloGroupTurn
+			if req.ThreadType == personalZaloThreadGroup {
+				checkGroupStaff()
+				if !groupStaffKnown {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_erp_group_unavailable"})
+					return
+				}
+				if groupStaff {
+					c.Status(http.StatusNoContent)
+					return
+				}
+				choiceTurn = preparePersonalZaloGroupTurn(ctx, channel, sessionConfig, req, true, nil)
+			}
+			grant, outcome := personalZaloHandoverOrderAction(ctx, cfg, req, identity, settings, agentPlan, personalZaloDirectGrant{}, false)
+			if outcome.Handled {
+				reply := strings.TrimSpace(outcome.Reply)
+				if reply == "" {
+					c.Status(http.StatusNoContent)
+					return
+				}
+				response := gin.H{"reply": reply}
+				if outcome.OrderDraft {
+					if receipt := stagePersonalZaloOrderDelivery(ctx, grant.erpPermissions, req, reply); receipt != "" {
+						response["delivery_receipt"] = receipt
+					} else {
+						response["reply"] = "Dạ chưa thể gửi bản xác nhận đơn. Anh/chị thử lại giúp em ạ."
+					}
+				}
+				if req.ThreadType == personalZaloThreadGroup && choiceTurn.Speaker != "" && sessionConfig.GroupAssistantMode {
+					receipt, _ := response["delivery_receipt"].(string)
+					if receipt = awaitPersonalZaloGroupDelivery(ctx, req, choiceTurn, response["reply"].(string), receipt); receipt != "" {
+						response["delivery_receipt"] = receipt
+					}
+				}
+				if req.ThreadType == personalZaloThreadUser {
+					writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, response, identity, grant)
+				} else {
+					c.JSON(http.StatusOK, response)
+				}
+				return
+			}
+			choiceEvidence = outcome.StaffEvidence
+		}
+		if req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !conversationturn.HumanRequested(req.Text) && choiceEvidence == "" &&
 			personalZaloCanCollectTurn(ctx, sessionConfig, req) {
 			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
 				"mode": "chatbot", "idle_ms": conversationturn.Wait(req.Text, personalZaloTurnContinues(req)).Milliseconds(),
@@ -426,7 +473,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		}
 		canRouteComplaint := complaintEligible && (agentPlan.Allows(agents.ToolComplaintRecord) || (addressed && agentPlan.NeedsRouting()))
 		requestedHandover := personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff))
-		handover := existingWork.Matched || (!canRouteComplaint && !guest && requestedHandover)
+		handover := existingWork.Matched || choiceEvidence != "" || (!canRouteComplaint && !guest && requestedHandover)
 		directSessionRequired := req.ThreadType == personalZaloThreadUser &&
 			strings.TrimSpace(strings.ReplaceAll(sessionConfig.SessionKeyword, ";", "")) != ""
 		var turn personalZaloTurn
@@ -468,7 +515,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			req.ImageContext = personalZaloImageContext(ctx, cfg, &req)
 		}
 		generation := personalZaloAIResult{reply: turn.Reply, handover: handover, complaint: complaints && turn.RunFlow && !existingWork.Matched}
-		handoverReason, staffAction := "", ""
+		handoverReason, staffAction := "", choiceEvidence
 		canHandover := addressed || !groupTurn.Staff
 		if turn.RunFlow && !handover {
 			if addressed {
@@ -602,16 +649,41 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				c.Status(http.StatusNoContent)
 				return
 			}
-			var discardImages bool
+			var discardImages, complaintOrderDraft bool
+			var complaintGrant personalZaloDirectGrant
 			caseReq := req
 			if generation.caseText != "" {
 				caseReq.Text = generation.caseText
 			}
-			reply, discardImages = finishPersonalZaloComplaint(ctx, cfg, latestChannel, caseReq, generation.caseTurnID, reply, staffAction,
-				inferredComplaint || requestedHandover || handover, staffGroupComplaint)
+			reply, discardImages, complaintGrant, complaintOrderDraft = finishPersonalZaloComplaint(ctx, cfg, latestChannel, caseReq, generation.caseTurnID, reply, staffAction,
+				inferredComplaint || requestedHandover || handover, staffGroupComplaint, func(lookupCtx context.Context) (personalZaloDirectGrant, orderactions.ZaloHandoverOutcome) {
+					return personalZaloHandoverOrderAction(lookupCtx, cfg, req, identity, settings, agentPlan, directGrant, false)
+				})
+			if complaintGrant.turnID != "" {
+				directGrant = complaintGrant
+			}
+			if complaintOrderDraft {
+				generation.orderSummary = strings.TrimSpace(reply)
+			}
 			handover = false
 			if discardImages {
 				imageSelection = personalZaloImageSelection{}
+			}
+		}
+		if handover && !existingWork.Matched && choiceEvidence == "" {
+			var outcome orderactions.ZaloHandoverOutcome
+			directGrant, outcome = personalZaloHandoverOrderAction(ctx, cfg, req, identity, settings, agentPlan, directGrant, false)
+			if outcome.Handled {
+				reply = strings.TrimSpace(outcome.Reply)
+				handover = false
+				imageSelection = personalZaloImageSelection{}
+				if outcome.OrderDraft {
+					generation.orderSummary = reply
+				} else {
+					generation.orderSummary = ""
+				}
+			} else {
+				staffAction = joinZaloHandoverOrderEvidence(staffAction, outcome.StaffEvidence)
 			}
 		}
 		var trackedWork models.CustomerCase

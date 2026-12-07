@@ -12,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
 
@@ -137,7 +138,9 @@ func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *co
 		req.Text, permission, guide, memory, handoverGuide, complaints, rules)
 }
 
-func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, turnID, reply, staffAction string, forceHandover, staffGroup bool) (string, bool) {
+func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, turnID, reply, staffAction string, forceHandover, staffGroup bool,
+	orderAction func(context.Context) (personalZaloDirectGrant, orderactions.ZaloHandoverOutcome),
+) (string, bool, personalZaloDirectGrant, bool) {
 	if turnID == "" {
 		turnID = personalZaloComplaintTurnID(req)
 	}
@@ -145,15 +148,15 @@ func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channe
 	cleaned := customercases.StripRefs(personalZaloStripHandoverMarker(reply))
 	if notified {
 		if cleaned == "" {
-			return personalZaloCaseRecorded, true
+			return personalZaloCaseRecorded, true, personalZaloDirectGrant{}, false
 		}
-		return cleaned, false
+		return cleaned, false, personalZaloDirectGrant{}, false
 	}
 	if !recorded && !forceHandover && !workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text) {
-		return cleaned, false
+		return cleaned, false, personalZaloDirectGrant{}, false
 	}
 	if staffGroup && !recorded {
-		return "Dạ, em chưa ghi nhận được khiếu nại thay khách. Anh/chị kiểm tra giúp liên kết và mã khách của nhóm trong CRM → Nhóm Zalo.", true
+		return "Dạ, em chưa ghi nhận được khiếu nại thay khách. Anh/chị kiểm tra giúp liên kết và mã khách của nhóm trong CRM → Nhóm Zalo.", true, personalZaloDirectGrant{}, false
 	}
 	log.Printf("[cases] personal Zalo turn channel=%s recorded=%t; sending fallback handover", channel.ID, recorded)
 	alertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -161,13 +164,19 @@ func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channe
 	var observe engine.HandoverDeliveryObserver
 	if recorded {
 		observe = customercases.CaseFallbackObserver(alertCtx, req.TenantID, turnID)
+	} else if orderAction != nil {
+		grant, outcome := orderAction(alertCtx)
+		if outcome.Handled {
+			return strings.TrimSpace(outcome.Reply), true, grant, outcome.OrderDraft
+		}
+		staffAction = joinZaloHandoverOrderEvidence(staffAction, outcome.StaffEvidence)
 	}
 	handoverReply := sendPersonalZaloComplaintHandover(alertCtx, cfg, channel, req, "", staffAction, observe)
 	if recorded {
 		if handoverReply != personalZaloHandoverUnavailable {
-			return personalZaloCaseRecorded + " Em đã chuyển thông tin cho nhân viên phụ trách ạ.", true
+			return personalZaloCaseRecorded + " Em đã chuyển thông tin cho nhân viên phụ trách ạ.", true, personalZaloDirectGrant{}, false
 		}
-		return personalZaloCaseRecorded, true
+		return personalZaloCaseRecorded, true, personalZaloDirectGrant{}, false
 	}
-	return handoverReply, true
+	return handoverReply, true, personalZaloDirectGrant{}, false
 }

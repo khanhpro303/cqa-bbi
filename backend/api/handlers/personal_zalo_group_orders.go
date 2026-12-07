@@ -227,17 +227,22 @@ func acknowledgePersonalZaloOrder(ctx context.Context, req personalZaloChatbotRe
 	return true, orderactions.MarkConfirmationDelivered(ctx, id, req.DeliverySentAt)
 }
 
-func findCloudifyOrderForDraft(client *pkg.CloudifyClient, code string) (map[string]any, error) {
-	rows, err := client.SearchCustomEndpointWithBody("saorders/search", map[string]any{"SO_DON_HANG": code})
+func findCloudifyOrderForDraft(ctx context.Context, client *pkg.CloudifyClient, code string) (map[string]any, error) {
+	rows, err := client.SearchCustomEndpointWithBodyContext(ctx, "saorders/search", map[string]any{"SO_DON_HANG": code})
 	if err != nil {
 		return nil, err
 	}
+	var found map[string]any
 	for _, row := range rows {
-		if strings.EqualFold(getMapString(row, "SO_DON_HANG", "MA_HOA_DON", "name"), code) {
-			return row, nil
+		if !strings.EqualFold(orderRecordCode(row), code) {
+			continue
 		}
+		if found != nil {
+			return nil, errors.New("multiple Cloudify rows share the same order code")
+		}
+		found = row
 	}
-	return nil, nil
+	return found, nil
 }
 
 func cloudifyOrderRevision(row map[string]any) string {
@@ -366,20 +371,16 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 
 	var existing []orderLine
 	readUnchangedOrder := func() (map[string]any, bool, error) {
-		row, err := findCloudifyOrderForDraft(client, action.OrderCode)
+		row, err := findCloudifyOrderForDraft(ctx, client, action.OrderCode)
 		id, _ := orderRowID(row)
 		return row, row != nil && id == action.OrderID && cloudifyOrderRevision(row) == proof, err
 	}
 	if action.Kind == orderactions.KindUpdate {
-		lockKey := "personal-zalo-order-write:" + personalZaloIdentityDigest(req.TenantID+"\x00"+action.OrderCode)
-		lockToken := uuid.NewString()
-		locked, err := db.RedisClient.SetNX(ctx, lockKey, lockToken, 2*time.Minute).Result()
-		if err != nil || !locked {
+		release, locked := orderactions.TryLockZaloOrderWrite(ctx, req.TenantID, action.OrderCode)
+		if !locked {
 			return temporarilyUnavailable
 		}
-		defer db.RedisClient.Eval(context.WithoutCancel(ctx),
-			`if redis.call("GET",KEYS[1]) == ARGV[1] then return redis.call("DEL",KEYS[1]) end return 0`,
-			[]string{lockKey}, lockToken)
+		defer release()
 		row, unchanged, err := readUnchangedOrder()
 		if err != nil {
 			return temporarilyUnavailable

@@ -18,6 +18,18 @@ type WorkerPool struct {
 // personalZaloSessionTimeout handles TypePersonalZaloSessionTimeout; nil
 // leaves those tasks unhandled.
 func NewWorkerPool(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryLookup, personalZaloSessionTimeout asynq.HandlerFunc, promotionLookup ...PromotionPromptLookup) *WorkerPool {
+	return newWorkerPool(cfg, lookupOrderDelivery, nil, personalZaloSessionTimeout, promotionLookup...)
+}
+
+func NewWorkerPoolWithHandoverOrder(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryLookup,
+	handleHandoverOrder HandoverOrderAction, personalZaloSessionTimeout asynq.HandlerFunc,
+	promotionLookup ...PromotionPromptLookup) *WorkerPool {
+	return newWorkerPool(cfg, lookupOrderDelivery, handleHandoverOrder, personalZaloSessionTimeout, promotionLookup...)
+}
+
+func newWorkerPool(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryLookup,
+	handleHandoverOrder HandoverOrderAction, personalZaloSessionTimeout asynq.HandlerFunc,
+	promotionLookup ...PromotionPromptLookup) *WorkerPool {
 	if cfg.RedisURL == "" {
 		log.Println("[worker] REDIS_URL is not set, task processing will be disabled")
 		return nil
@@ -50,7 +62,8 @@ func NewWorkerPool(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryL
 	langflowClient := engine.NewLangflowClient(cfg)
 
 	// Register handlers
-	mux.HandleFunc(TypeZaloWebhook, HandleZaloWebhookTask(cfg, langflowClient, lookupOrderDelivery, promotionLookup...))
+	mux.HandleFunc(TypeZaloWebhook, HandleZaloWebhookTaskWithHandoverOrder(
+		cfg, langflowClient, lookupOrderDelivery, handleHandoverOrder, promotionLookup...))
 	mux.HandleFunc(typeZaloTurnFlush, HandleZaloTurnFlushTask(cfg))
 	mux.HandleFunc(TypeSessionTimeout, HandleSessionTimeoutTask(cfg))
 	if personalZaloSessionTimeout != nil {

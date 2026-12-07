@@ -2777,7 +2777,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 		// not exist or is not theirs.
 		if code := extractOrderCode(search); code != "" {
 			code = strings.ToUpper(code)
-			data, err = searchCloudifyOrders(client, ordersEndpoint, map[string]interface{}{
+			data, err = searchCloudifyOrders(c.Request.Context(), client, ordersEndpoint, map[string]interface{}{
 				"SO_DON_HANG": code,
 			})
 			if err != nil {
@@ -2786,9 +2786,28 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 
 			var record map[string]interface{}
 			wantedCode := foldDebtSearch(code)
+			handoverOnly := c.GetBool(zaloHandoverOrderQueryKey)
+			ownCodes := ownCustomerCodesLeading(permCtx, tenantID)
 			for _, item := range data {
-				if foldDebtSearch(orderRecordCode(item)) == wantedCode {
-					record = normalizeOrderRecord(item)
+				if foldDebtSearch(orderRecordCode(item)) != wantedCode {
+					continue
+				}
+				if handoverOnly && !isOrderAuthorized(orderCustomerCode(item), scopeType, ownCodes, allowedCodes) {
+					continue
+				}
+				if record != nil {
+					// Two authorized ERP rows share the supplied order code.
+					// There is no safe single candidate to use in a draft.
+					writeAuditLog(tenantID, permCtx, resource, scopeType, productGroups, search, http.StatusOK, 2, c.ClientIP())
+					c.JSON(http.StatusOK, gin.H{"status": "success", "source": "cloudify_live", "resource": "orders",
+						"scope": scopeType, "count": 2, "orders": []map[string]interface{}{}})
+					return
+				}
+				record = normalizeOrderRecord(item)
+				if handoverOnly {
+					record["erp_row_id"], _ = orderRowID(item)
+				}
+				if !handoverOnly {
 					break
 				}
 			}
@@ -2803,7 +2822,6 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			}
 
 			itemCustCode := getMapString(record, "customer_code")
-			ownCodes := ownCustomerCodesLeading(permCtx, tenantID)
 			if !isOrderAuthorized(itemCustCode, scopeType, ownCodes, allowedCodes) {
 				writeAuditLog(tenantID, permCtx, resource, scopeType, productGroups, search, http.StatusBadRequest, 0, c.ClientIP())
 				c.JSON(http.StatusBadRequest, gin.H{
@@ -2814,7 +2832,9 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 				return
 			}
 
-			addOrderAppointments(c.Request.Context(), client, []map[string]interface{}{record})
+			if !c.GetBool(zaloHandoverOrderQueryKey) {
+				addOrderAppointments(c.Request.Context(), client, []map[string]interface{}{record})
+			}
 			writeAuditLog(tenantID, permCtx, resource, scopeType, productGroups, search, http.StatusOK, 1, c.ClientIP())
 			c.JSON(http.StatusOK, gin.H{
 				"status":        "success",
@@ -2841,7 +2861,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 				"TU_NGAY":  tuNgay,
 				"DEN_NGAY": denNgay,
 			}
-			data, err = searchCloudifyOrders(client, ordersEndpoint, body)
+			data, err = searchCloudifyOrders(c.Request.Context(), client, ordersEndpoint, body)
 			if err == nil {
 				// Mã KH gán cho group GMF là nguồn chân lý. permCtx.CustomerCode
 				// thường đã mang mã này (worker ký vào token); fallback đọc trực
@@ -2863,13 +2883,17 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					} else if !isOrderAuthorized(itemCustCode, scopeType, ownCodes, allowedCodes) {
 						continue
 					}
-					filteredData = append(filteredData, normalizeOrderRecord(item))
+					record := normalizeOrderRecord(item)
+					if c.GetBool(zaloHandoverOrderQueryKey) {
+						record["erp_row_id"], _ = orderRowID(item)
+					}
+					filteredData = append(filteredData, record)
 				}
 				data = filteredData
 
 				writeAuditLog(tenantID, permCtx, resource, scopeType, productGroups, search, http.StatusOK, len(filteredData), c.ClientIP())
 				resp := orderCreationSummary(filteredData, days, tuNgay, denNgay)
-				if days == 0 {
+				if days == 0 && !c.GetBool(zaloHandoverOrderQueryKey) {
 					addOrderAppointments(c.Request.Context(), client, resp["orders"].([]map[string]interface{}))
 				}
 				resp["source"] = "cloudify_live"
@@ -2882,7 +2906,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 				}
 				// Short replies such as "5 ngày" continue this signed chat's
 				// lookup even in groups where the classifier has no history.
-				if days == 0 && permCtx.ChannelID != "" && permCtx.ZaloUserID != "" {
+				if days == 0 && !c.GetBool(zaloHandoverOrderQueryKey) && permCtx.ChannelID != "" && permCtx.ZaloUserID != "" {
 					key := engine.BuildSessionKey(permCtx.ChannelID, permCtx.ZaloUserID, permCtx.ZaloGroupID)
 					engine.StoreAwaitingFollowup(c.Request.Context(), key, orderCustomerSessionTimeout())
 				}

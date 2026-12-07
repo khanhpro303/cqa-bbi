@@ -416,6 +416,21 @@ var agentRouterAsk = agents.TenantAsk
 type PromotionPromptLookup func(context.Context, *engine.GroupPermissionContext) engine.PromotionTurnGuidance
 
 func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient, lookupOrderDelivery CurrentOrderDeliveryLookup, promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
+	return handleZaloWebhookTask(cfg, langflowClient, lookupOrderDelivery, nil, promotionLookup...)
+}
+
+type HandoverOrderAction func(ctx context.Context, tenantID, agentToken, permissionToken, text string,
+	sentAt time.Time) orderactions.ZaloHandoverOutcome
+
+func HandleZaloWebhookTaskWithHandoverOrder(cfg *config.Config, langflowClient *engine.LangflowClient,
+	lookupOrderDelivery CurrentOrderDeliveryLookup, handleHandoverOrder HandoverOrderAction,
+	promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
+	return handleZaloWebhookTask(cfg, langflowClient, lookupOrderDelivery, handleHandoverOrder, promotionLookup...)
+}
+
+func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient,
+	lookupOrderDelivery CurrentOrderDeliveryLookup, handleHandoverOrder HandoverOrderAction,
+	promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
 	guestLangflow := engine.NewLangflowPreviewClient(cfg)
 	var asynqClient *asynq.Client
 	if cfg.RedisURL != "" {
@@ -886,6 +901,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		workKey := engine.BuildSessionKey(matchedChannel.ID, payload.Sender.ID, matchedGroup.ZaloGroupID)
 		liveHandoverEligible := zaloOALiveWorkEligible(payload.SignatureVerified, isCustomer, isWhitelisted,
 			matchedGroup.ZaloGroupID, groupMember)
+		publicChat := !isWhitelisted || matchedGroup.ZaloGroupID != ""
 		turnID := complaintTurnID(matchedChannel.ID, payload)
 		newHandoverAlert := func(message, reason string) engine.HandoverAlert {
 			alert := engine.HandoverAlert{
@@ -1028,6 +1044,134 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				ref, text, history, replyContext, action, nativeMentions, workAttachments, zaloOAWorkMessageIDs(payload),
 				time.Now(), handover, evaluateNew)
 		}
+		handoverActionSentAt := orderDraftReplyTime(payload, matchedGroup.ZaloGroupID)
+		if handoverActionSentAt.IsZero() && payload.SignatureVerified && payload.CollectedTurn && len(payload.CollectedTimeline) > 0 {
+			// CollectedTimeline is internal-only state built from already verified
+			// webhook events. Keep the original final bubble's time instead of a
+			// server-clock fallback, which must never authorize a customer action.
+			ms := payload.CollectedTimeline[len(payload.CollectedTimeline)-1].SentAtMS
+			if at := time.UnixMilli(ms); ms > 0 && !at.After(time.Now().Add(30*time.Second)) {
+				handoverActionSentAt = at
+			}
+		}
+		mayConfirmHandoverNote := func(_ context.Context, orderCustomer string) bool {
+			if !payload.SignatureVerified || !publicChat || !isCustomer ||
+				(matchedGroup.ZaloGroupID != "" && !groupMember) || orderCustomer == "" {
+				return false
+			}
+			settings := loadTenantSettings(matchedChannel.TenantID, "erp_integration_active", "erp_api_url")
+			if flag, configured := settings["erp_integration_active"]; configured {
+				if flag.ValuePlain != "true" {
+					return false
+				}
+			} else if strings.TrimSpace(settings["erp_api_url"].ValuePlain) == "" {
+				return false
+			}
+			permissions := engine.ResolvePermissionsWithGroup(matchedChannel.TenantID, payload.Sender.ID, customerCode,
+				agents.TierPublic, matchedGroup.ID)
+			allowed, scope := orderactions.WriteScope(&permissions, "order_update")
+			if !allowed || scope != "own" {
+				return false
+			}
+			for _, alias := range customerCodes {
+				code, _, _ := strings.Cut(strings.TrimSpace(alias), " - ")
+				if strings.EqualFold(code, orderCustomer) {
+					return true
+				}
+			}
+			code, _, _ := strings.Cut(strings.TrimSpace(customerCode), " - ")
+			return len(customerCodes) == 0 && strings.EqualFold(code, orderCustomer)
+		}
+		joinHandoverEvidence := func(action, evidence string) string {
+			action, evidence = strings.TrimSpace(action), strings.TrimSpace(evidence)
+			if evidence == "" {
+				return action
+			}
+			if action == "" {
+				return evidence
+			}
+			if action == evidence {
+				return action
+			}
+			return evidence + "\n" + action
+		}
+		resolveHandoverOrderPlan := func(actionCtx context.Context) (agents.Plan, bool) {
+			plan, err := agents.PlanTurn(actionCtx, matchedChannel.TenantID, matchedChannel.ID, agents.TierPublic)
+			if err != nil || plan.Mode == agents.ModeSilent {
+				if err != nil {
+					log.Printf("[handover-order] resolve OA agent plan: %v", err)
+				}
+				return agents.Plan{}, false
+			}
+			if payload.SignatureVerified && plan.Mode != agents.ModeLegacy {
+				if salesPlan, ok := salesmissions.PlanForCustomer(actionCtx, matchedChannel.TenantID, customerCodes); ok {
+					plan = salesPlan
+				}
+			}
+			plan.Stick(actionCtx, workKey)
+			return plan, true
+		}
+		runHandoverOrderAction := func(actionCtx context.Context, text string, plan *agents.Plan) orderactions.ZaloHandoverOutcome {
+			if handleHandoverOrder == nil || !payload.SignatureVerified || !publicChat || !isCustomer ||
+				(matchedGroup.ZaloGroupID != "" && !groupMember) || strings.TrimSpace(text) == "" {
+				return orderactions.ZaloHandoverOutcome{}
+			}
+			resolvedPlan := agents.Plan{}
+			if plan == nil {
+				var ok bool
+				resolvedPlan, ok = resolveHandoverOrderPlan(actionCtx)
+				if !ok {
+					return orderactions.ZaloHandoverOutcome{}
+				}
+			} else {
+				resolvedPlan = *plan
+			}
+			if resolvedPlan.Mode == agents.ModeSilent || !resolvedPlan.Allows(agents.ToolLookupOrder) {
+				return orderactions.ZaloHandoverOutcome{}
+			}
+			permGroupID := matchedGroup.ID
+			if hasGroup && !groupMember {
+				permGroupID = ""
+			}
+			permissions := engine.ResolvePermissionsWithGroup(
+				matchedChannel.TenantID, payload.Sender.ID, customerCode, agents.TierPublic, permGroupID)
+			permissions.CustomerCodes = customerCodes
+			permissions.ChannelID = matchedChannel.ID
+			permissions.ZaloGroupID = matchedGroup.ZaloGroupID
+			permissions.GroupGuest = matchedGroup.ZaloGroupID != "" && !groupMember && !isWhitelisted
+			permissions.TurnID = turnID
+			// The signed plan is authoritative for both lookup_order and
+			// draft_order_update. The action helper can read candidates without
+			// silently granting a write tool the selected agent does not own.
+			resolvedPlan.Sign(&permissions)
+			if allowed, _, _ := permissions.IsResourceAllowed("orders"); !allowed ||
+				!permissions.ToolAllowed(agents.ToolLookupOrder) {
+				return orderactions.ZaloHandoverOutcome{}
+			}
+			permissionToken, err := engine.SignPermissionToken(permissions, cfg.EncryptionKey)
+			if err != nil {
+				log.Printf("[handover-order] sign OA permission: %v", err)
+				return orderactions.ZaloHandoverOutcome{}
+			}
+			agentToken := erpAgentTokenFor(matchedChannel.TenantID, agents.TierPublic)
+			if agentToken == "" {
+				return orderactions.ZaloHandoverOutcome{}
+			}
+			return handleHandoverOrder(actionCtx, matchedChannel.TenantID, agentToken, permissionToken,
+				text, handoverActionSentAt)
+		}
+		finishHandoverOrderAction := func(actionCtx context.Context, outcome orderactions.ZaloHandoverOutcome) (bool, error) {
+			if !outcome.Handled {
+				return false, nil
+			}
+			if outcome.OrderDraft {
+				log.Printf("[handover-order] OA order draft prepared for turn %s", turnID)
+			}
+			if strings.TrimSpace(outcome.Reply) == "" {
+				return true, nil
+			}
+			return true, sendChatReply(actionCtx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, outcome.Reply)
+		}
 
 		handleExistingWork := func(history string) (bool, error) {
 			if !liveHandoverEligible || strings.TrimSpace(userText) == "" ||
@@ -1040,6 +1184,11 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if !work.Matched {
 				return false, nil
 			}
+			outcome := runHandoverOrderAction(ctx, userText, nil)
+			if handled, err := finishHandoverOrderAction(ctx, outcome); handled || err != nil {
+				return handled, err
+			}
+			work.Context.StaffAction = joinHandoverEvidence(work.Context.StaffAction, outcome.StaffEvidence)
 			saved := trackInternalWork(work.Ref, userText, history, work.Context.StaffAction, false, false)
 			attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
 			reply := work.CustomerReply
@@ -1056,6 +1205,29 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return true, sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply)
 			}
 			return true, nil
+		}
+
+		// A candidate selection is a protocol command, not conversational text.
+		// Consume it before session buffering and intent classification, using a
+		// fresh permission grant bound to this exact OA chat and sender.
+		if orderactions.IsZaloHandoverOrderChoice(userText) {
+			outcome := runHandoverOrderAction(ctx, userText, nil)
+			if handled, err := finishHandoverOrderAction(ctx, outcome); handled || err != nil {
+				return err
+			}
+			if strings.TrimSpace(outcome.StaffEvidence) != "" {
+				work := prepareZaloOAHandoverWork(ctx, zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
+					payload.Sender.ID, turnID, "normal"), userText, "", outcome.StaffEvidence, true)
+				work.Context.StaffAction = joinHandoverEvidence(work.Context.StaffAction, outcome.StaffEvidence)
+				saved := trackInternalWork(work.Ref, userText, "", work.Context.StaffAction, true, false)
+				attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
+				confirmed, hasDestination := deliverHandoverWork(&work, newHandoverAlert(userText, ""), saved, "normal", attachmentNotice)
+				work.Complete(ctx, confirmed)
+				if reply := workReply(&work, confirmed, hasDestination, "normal"); strings.TrimSpace(reply) != "" {
+					return sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply)
+				}
+				return nil
+			}
 		}
 
 		// Check session
@@ -1180,7 +1352,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// reopening the bot or giving the sender access to other tools.
 			if (isCustomer || isWhitelisted) && orderactions.ParseShortReply(messageText) != orderactions.ReplyNone &&
 				!matchesSessionKeyword(userText, meta.SessionEndKeyword) {
-				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload); handled {
+				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, mayConfirmHandoverNote); handled {
 					return err
 				}
 			}
@@ -1433,7 +1605,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 
 		// Settle an explicit confirmation before the conversational classifier.
-		if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload); handled {
+		if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, mayConfirmHandoverNote); handled {
 			// Confirming or cancelling an order is business: end any
 			// small-talk run (casual_budget.go).
 			if casualBudgetActive(ctx) {
@@ -1544,7 +1716,6 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if staffGated && !botAccountMentioned {
 			staffTurnKind = classifyStaffTurn(ctx, meta, matchedChannel.TenantID, sessionKey, workKey, payload.Sender.ID, userText)
 		}
-		publicChat := !isWhitelisted || matchedGroup.ZaloGroupID != ""
 		orderPeriodKey := "current_order_period:" + matchedChannel.ID + ":" + activeSessionID + ":" + payload.Sender.ID
 		orderDays := orderFollowupDays(input)
 		// The order delivery shortcut answers for the bot, so it runs only
@@ -1667,6 +1838,16 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				if notified || (!recorded && !handover) {
 					return
 				}
+				if !recorded {
+					outcome := runHandoverOrderAction(bg, userText, &agentPlan)
+					if handled, err := finishHandoverOrderAction(bg, outcome); handled {
+						if err != nil {
+							log.Printf("[handover-order] send complaint fallback reply: %v", err)
+						}
+						return
+					}
+					alert.StaffAction = joinHandoverEvidence(alert.StaffAction, outcome.StaffEvidence)
+				}
 				log.Printf("[cases] complaint turn from %s reached no staff (recorded=%t); sending the handover alert", payload.Sender.ID, recorded)
 				engine.NotifyHandover(bg, adapter, alert, engine.HandoverTracking{
 					SourceGroupID: matchedGroup.ZaloGroupID,
@@ -1704,6 +1885,10 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 
 		if intent == "HANDOVER" {
+			outcome := runHandoverOrderAction(ctx, userText, &agentPlan)
+			if handled, err := finishHandoverOrderAction(ctx, outcome); handled || err != nil {
+				return err
+			}
 			log.Printf("[worker] message classified as HANDOVER. Closing session and sending handover message.")
 			teardownSession(ctx, sessionKey, matchedGroup.ZaloGroupID)
 			// Tell staff before promising the customer that staff will call.
@@ -1720,6 +1905,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					Route:   "normal", NeedsAlert: true,
 				}
 			}
+			work.Context.StaffAction = joinHandoverEvidence(work.Context.StaffAction, outcome.StaffEvidence)
 			saved := trackInternalWork(work.Ref, userText, handoverHistory, work.Context.StaffAction, true, false)
 			attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
 			if work.Matched && !work.NeedsAlert {
@@ -1826,10 +2012,22 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return nil
 		}
 
-		requestUnansweredHelp := func(reason string) string {
+		requestUnansweredHelp := func(reason string, checked *orderactions.ZaloHandoverOutcome) string {
 			question := strings.TrimSpace(userText)
 			if question == "" {
 				question = "Tin nhắn có tệp đính kèm."
+			}
+			var outcome orderactions.ZaloHandoverOutcome
+			if checked != nil {
+				outcome = *checked
+			} else {
+				outcome = runHandoverOrderAction(ctx, question, &agentPlan)
+			}
+			if outcome.Handled {
+				if outcome.OrderDraft {
+					log.Printf("[handover-order] OA order draft prepared for turn %s", turnID)
+				}
+				return strings.TrimSpace(outcome.Reply)
 			}
 			alert := newHandoverAlert(question, reason)
 			var work engine.ZaloHandoverWork
@@ -1842,6 +2040,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					Route:   "unanswered", NeedsAlert: true,
 				}
 			}
+			work.Context.StaffAction = joinHandoverEvidence(work.Context.StaffAction, outcome.StaffEvidence)
 			saved := trackInternalWork(work.Ref, question, handoverHistory, work.Context.StaffAction, true, false)
 			attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
 			if work.Matched && !work.NeedsAlert {
@@ -1857,7 +2056,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		sendStockFailure := func(err error) error {
 			reply := stockLookupFailureMessage(err)
 			if unansweredEnabled && errors.Is(err, errNoVisibleStock) {
-				reply = requestUnansweredHelp("")
+				reply = requestUnansweredHelp("", nil)
 			}
 			if strings.TrimSpace(reply) == "" {
 				return nil
@@ -2679,7 +2878,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 						rememberOrderPeriodChoice(ctx, orderPeriodKey, sessionTTL)
 					}
 					if unresolved {
-						if handoverReply := requestUnansweredHelp(""); handoverReply != "" {
+						if handoverReply := requestUnansweredHelp("", nil); handoverReply != "" {
 							reply += "\n" + handoverReply
 						}
 					}
@@ -2767,7 +2966,7 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if empty {
 				reason = "Bot không trả về câu trả lời."
 			}
-			return requestUnansweredHelp(reason)
+			return requestUnansweredHelp(reason, nil)
 		}
 
 		// 2. Answer the turn. An agent on the native runtime calls its own
@@ -2909,7 +3108,20 @@ func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				if recorded {
 					replyText = caseRecordedReply
 				} else {
-					replyText = requestUnansweredHelp("")
+					replyText = requestUnansweredHelp("", nil)
+				}
+			} else if unansweredEnabled {
+				// The agent can request staff before trying any tool. Check
+				// scoped order notes even when there is no lookup receipt.
+				recorded := false
+				if complaintCases {
+					recorded, _ = customercases.TurnCaseState(ctx, matchedChannel.TenantID, turnID)
+				}
+				if !recorded {
+					outcome := runHandoverOrderAction(ctx, userText, &agentPlan)
+					if outcome.Handled || outcome.StaffEvidence != "" {
+						replyText = requestUnansweredHelp("", &outcome)
+					}
 				}
 			}
 		}
