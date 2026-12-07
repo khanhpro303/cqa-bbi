@@ -123,7 +123,17 @@ func draftPersonalZaloInternbotHandover(ctx context.Context, req personalZaloCha
 	}
 	input := "Tin nhắn nhóm theo thứ tự:\n" + strings.Join(personalZaloGroupClassifierHistory(lines), "\n") +
 		"\n\nLượt khách cần xử lý: " + engine.UntrustedText(req.Text) + internbotCollectedContext(req) + personalZaloQuotedContext(req) + req.ImageContext
-	modelCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
+	// Leave time in the webhook request to save the work and prepare delivery.
+	deadline := time.Now().Add(12 * time.Second)
+	if parentDeadline, ok := ctx.Deadline(); ok {
+		if latest := parentDeadline.Add(-internbotDeliveryReserve); latest.Before(deadline) {
+			deadline = latest
+		}
+	}
+	if !deadline.After(time.Now()) {
+		return "", ""
+	}
+	modelCtx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	response, err := resolved.Client.AnalyzeChat(modelCtx, prompt, input)
 	engine.RecordAITask(ctx, req.TenantID, engine.PromptPZInternbotHandoverDraft, resolved, response, err)

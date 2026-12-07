@@ -169,6 +169,20 @@ func ERPQuery(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden_token"})
 		return
 	}
+	// Legacy Langflow HTTP callers bypass the MCP wrapper. Record their
+	// authorized result or refusal against the same signed attempt.
+	if permCtx.ERPReadAttemptID != "" && c.GetString(erpMCPToolContextKey) == "" {
+		lookup := req
+		lookup.PermissionToken = ""
+		defer func() {
+			switch c.Writer.Status() {
+			case http.StatusForbidden:
+				engine.RecordZaloERPReadOutcome(c.Request.Context(), permCtx, "erp_query", lookup, true)
+			case http.StatusOK:
+				engine.RecordZaloERPReadOutcome(c.Request.Context(), permCtx, "erp_query", lookup, false)
+			}
+		}()
+	}
 	// AI matching done for this tool call is billed to the chat turn.
 	c.Request = c.Request.WithContext(engine.WithAIUsageScope(c.Request.Context(), erpUsageScope(permCtx)))
 	if permCtx.AgentKey != "" {

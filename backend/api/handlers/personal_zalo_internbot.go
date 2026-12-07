@@ -14,6 +14,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -25,6 +26,8 @@ import (
 )
 
 const personalZaloInternbotProtocol = "personal-zalo-internbot-v1"
+const internbotDeliveryReserve = 6 * time.Second
+const internbotERPReadPrefix = catalogimage.InternbotTurnPrefix
 const personalZaloInternbotTagGuide = `Trong tin nhắn hiện tại, mỗi đoạn [tag Zalo: "…"] chứa tên hiển thị của một người được gắn thẻ. Hãy đọc tên đó như một tên riêng. Nếu khách dùng tag để gọi người đó, hãy trả lời phần họ hỏi sau lời gọi. Nếu câu hỏi nói về người được tag, hãy giữ tên đó làm ngữ cảnh.`
 
 func redactPersonalZaloInternbotSecrets(text string) string {
@@ -185,7 +188,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if savedWork == nil {
 		decision = decideInternbotWork(ctx, req, lines, items, previousWork)
 	}
-	linked := decision.Ref != "" || (savedWork != nil && (savedWork.Skip || savedWork.Notice.Update))
+	var permissionAction string
+	if savedWork != nil {
+		permissionAction = savedWork.PermissionAction
+	}
+	linked := decision.Ref != "" || (savedWork != nil && (savedWork.Skip || savedWork.Notice.Update || permissionAction != ""))
 	workContext := formatInternbotWorkContext(items, req.SenderID)
 	classifyGroup := !linked && req.ThreadType == personalZaloThreadGroup && !req.BotMentioned && !requestedHandover
 	label := ""
@@ -203,7 +210,18 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	}
 	var result personalZaloAIResult
 	var simulated []internbotSimulation
-	var staffAction string
+	var simulationErr error
+	readSimulations := func() {
+		simulated, simulationErr = takeInternbotSimulations(ctx, personalZaloComplaintTurnID(req))
+		if simulationErr != nil {
+			log.Printf("[internbot] read simulated complaints: %v", simulationErr)
+		}
+	}
+	staffAction := permissionAction
+	if permissionAction != "" {
+		handover = true
+		result.reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
+	}
 	if !linked && !handover && label != "CASUAL" {
 		scope, err := ai.internbotScope(ctx, channel, req, mode)
 		if err != nil {
@@ -219,7 +237,13 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		if hasTaggedPeople {
 			conversation = strings.TrimSpace(personalZaloInternbotTagGuide + "\n\n" + conversation)
 		}
-		result, err = ai.generate(ctx, ctx, channel, req, settings, personalZaloAIOptions{
+		flowCtx := ctx
+		if deadline, ok := ctx.Deadline(); ok {
+			var cancelFlow context.CancelFunc
+			flowCtx, cancelFlow = context.WithDeadline(ctx, deadline.Add(-internbotDeliveryReserve))
+			defer cancelFlow()
+		}
+		result, err = ai.generate(ctx, flowCtx, channel, req, settings, personalZaloAIOptions{
 			scope: scope, identity: identity, guest: identity.AgentType == "", draft: true,
 			complaint: complaints, plan: plan, conversation: conversation, memory: memory,
 			currentText: currentText, reconciliationMode: personalZaloReconciliationInternbot,
@@ -227,12 +251,9 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		if errors.Is(err, errPersonalZaloReconciliationHandled) {
 			return http.StatusNoContent
 		}
-		var simulationErr error
-		if complaints {
-			simulated, simulationErr = takeInternbotSimulations(ctx, personalZaloComplaintTurnID(req))
-			if simulationErr != nil {
-				log.Printf("[internbot] read simulated complaints: %v", simulationErr)
-			}
+		lookupBlocked := engine.ZaloERPReadBlocked(ctx, result.grant.erpPermissions)
+		if complaints && (!lookupBlocked || result.orderSummary != "") {
+			readSimulations()
 		}
 		if result.orderSummary != "" {
 			// A turn can simulate an order and a complaint: the supervisors
@@ -248,7 +269,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 		if err != nil {
 			reportPersonalZaloAIFailure(ctx, req, err)
-			if !engine.AIFailureHandoverEnabled(channel.Metadata) {
+			if !lookupBlocked && !engine.AIFailureHandoverEnabled(channel.Metadata) {
 				return http.StatusBadGateway
 			}
 			// The supervisors are the people to hand to: they get the
@@ -263,13 +284,16 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		modelHandover, customerReply, action := parsePersonalZaloInternbotHandover(result.reply)
 		handover = simulationErr != nil || result.handover || modelHandover
 		staffAction = action
-		if internbotERPReadBlocked(ctx, result.grant.turnID) {
+		if lookupBlocked {
 			handover = true
 			customerReply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
 			_, staffAction = draftPersonalZaloInternbotHandover(ctx, req, lines, true)
 			if staffAction == "" {
-				staffAction = "Kiểm tra yêu cầu của khách bằng tài khoản được cấp quyền và phản hồi trong cuộc trò chuyện."
+				staffAction = engine.ZaloERPPermissionHandoverAction
+			} else {
+				staffAction = "Tra cứu ERP bị chặn quyền. " + staffAction
 			}
+			permissionAction = staffAction
 		}
 		// As the chatbot does after its complaint flow: a complaint the bot
 		// did not record, or a request for a person, is handed over.
@@ -311,7 +335,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		return http.StatusNoContent
 	}
 
-	if handover && len(simulated) == 0 && savedWork == nil {
+	if handover && permissionAction == "" && len(simulated) == 0 && savedWork == nil {
 		var outcome orderactions.ZaloHandoverOutcome
 		result.grant, outcome = personalZaloHandoverOrderAction(ctx, ai.cfg, req, identity, settings, plan, result.grant, true)
 		if outcome.Handled {
@@ -325,13 +349,25 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if savedWork != nil {
 		work, skip = savedWork.Notice, savedWork.Skip
 	} else {
-		work, skip, err = internbotRecordWorkItem(ctx, req, decision, handover, staffAction)
+		work, skip, err = internbotRecordWorkItem(ctx, req, decision, handover, staffAction, permissionAction)
 		if err != nil {
 			return http.StatusServiceUnavailable
 		}
 	}
 	trackedWork := personalZaloTrackInternalWork(ctx, latest, originalRequest, "internbot", internbotNoticeReference(work),
-		strings.Join(lines, "\n"), staffAction, handover && len(simulated) == 0)
+		strings.Join(lines, "\n"), staffAction, personalZaloInternalWorkOptions{
+			handover:           handover && len(simulated) == 0,
+			permissionFollowUp: permissionAction != "",
+		})
+	if permissionAction != "" {
+		if trackedWork.ID == "" || trackedWork.WorkRef == "" {
+			return http.StatusServiceUnavailable
+		}
+		// Keep queued simulations available if saving the work needs a retry.
+		if complaints {
+			readSimulations()
+		}
+	}
 	originalRequest.WorkAttachmentNotice = casework.AttachmentNotice(trackedWork, personalZaloWorkAttachments(originalRequest))
 	req.WorkAttachmentNotice = originalRequest.WorkAttachmentNotice
 	if skip {

@@ -161,8 +161,10 @@ func preparePersonalZaloExistingHandover(ctx context.Context, channel models.Cha
 // sendPersonalZaloHandover alerts the channel's handover recipient; reason,
 // when set, says why the turn reached staff.
 func sendPersonalZaloHandover(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest,
-	saved models.CustomerCase, reason, staffAction string) string {
-	return sendPersonalZaloHandoverWork(ctx, cfg, channel, req, reason, staffAction, nil, saved, true)
+	saved models.CustomerCase, reason, staffAction string, permissionFollowUp bool) string {
+	// Permission handoffs already have a durable work item. Use turn-level
+	// delivery deduplication without matching it to an earlier draft.
+	return sendPersonalZaloHandoverWork(ctx, cfg, channel, req, reason, staffAction, nil, saved, !permissionFollowUp)
 }
 
 // sendPersonalZaloComplaintHandover keeps the structured customer-case as the
@@ -254,18 +256,28 @@ func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, chann
 	if prepared != nil {
 		work = *prepared
 	} else if !limited || time.Until(deadline) > 7*time.Second {
+		summaryCtx := ctx
+		if limited {
+			// The summary may take up to 12 seconds. Keep time to alert the recipient.
+			var stopSummary context.CancelFunc
+			summaryCtx, stopSummary = context.WithDeadline(ctx, deadline.Add(-5*time.Second))
+			defer stopSummary()
+		}
 		if openWork {
-			work = preparePersonalZaloHandoverWork(ctx, personalZaloHandoverScope(channel, req), req.Text,
-				personalZaloHandoverHistory(ctx, channel, req), staffAction, true)
+			work = preparePersonalZaloHandoverWork(summaryCtx, personalZaloHandoverScope(channel, req), req.Text,
+				personalZaloHandoverHistory(summaryCtx, channel, req), staffAction, true)
 		} else {
-			work.Context = engine.DescribeZaloHandover(ctx, channel.TenantID, req.Text,
-				personalZaloHandoverHistory(ctx, channel, req))
+			work.Context = engine.DescribeZaloHandover(summaryCtx, channel.TenantID, req.Text,
+				personalZaloHandoverHistory(summaryCtx, channel, req))
 		}
 	}
 	if work.Matched && !work.NeedsAlert && req.WorkAttachmentNotice == "" {
 		return ""
 	}
 
+	if staffAction == engine.ZaloERPPermissionHandoverAction && work.Context.StaffAction != "" && work.Context.StaffAction != staffAction {
+		staffAction += " " + work.Context.StaffAction
+	}
 	alert := work.Apply(engine.HandoverAlert{
 		TenantID: channel.TenantID, Channel: channel, ZaloUserID: req.SenderID, Message: req.Text, Reason: reason, StaffAction: staffAction,
 		WorkAttachmentNotice: req.WorkAttachmentNotice,

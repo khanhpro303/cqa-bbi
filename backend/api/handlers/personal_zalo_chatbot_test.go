@@ -88,6 +88,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	var staffVerified atomic.Bool
 	var customerVerified atomic.Bool
 	var customerERP atomic.Bool
+	var denyERPRead atomic.Bool
 	var erpPaused atomic.Bool
 	var disableERPDuringNextTurn atomic.Bool
 	var revokeOnNextTurn atomic.Bool
@@ -122,6 +123,9 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				q.AddError(gorm.ErrRecordNotFound)
 			}
 		case *models.AppSetting:
+			if denyERPRead.Load() && slices.Contains(q.Statement.Vars, any("ai_agent_erp_token_public")) {
+				row.ValuePlain = "fixture-public-erp"
+			}
 			if agentsEnabled && slices.Contains(q.Statement.Vars, any(agents.EnabledSettingKey)) {
 				row.ValuePlain = "true"
 			}
@@ -228,6 +232,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	var flowCalls atomic.Int32
 	var sessionDuringERP atomic.Value
 	var pauseOnNextTurn atomic.Bool
+	mcp := ERPMCPHandler()
 	flow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = fmt.Fprint(w, `{"data":{"nodes":[{"id":"Agent-fixture","data":{"node":{"template":{"system_prompt":{}}}}}]}}`)
@@ -311,6 +316,20 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			} else if allowed, scope, _ := permissions.IsResourceAllowed("orders"); !allowed || scope != wantScope ||
 				(!staff && !slices.Equal(permissions.CustomerCodes, []string{"S001"})) {
 				t.Errorf("orders permission has scope %q (allowed=%t), want %q", scope, allowed, wantScope)
+			}
+			if denyERPRead.Load() {
+				call := httptest.NewRequest(http.MethodPost, "/mcp/erp/"+channel.TenantID, strings.NewReader(
+					`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_products","arguments":{"search":"Kính âm MX702","intent":"price"}}}`))
+				call.Header.Set("Content-Type", "application/json")
+				call.Header.Set("X-Agent-Token", token)
+				call.Header.Set("X-Permission-Token", signed)
+				response := httptest.NewRecorder()
+				mcp.ServeHTTP(response, call)
+				if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "forbidden_scope") {
+					t.Errorf("expected ERP to refuse the signed lookup: status=%d", response.Code)
+				}
+				// The worker must use the ERP receipt even without the handover marker.
+				reply = "Em chưa xem được giá ạ."
 			}
 		} else if input.Tweaks["permission_token"] != nil || input.Tweaks["customer_code"] != nil {
 			t.Error("knowledge-only turn must have no ERP permission or customer code")
@@ -661,6 +680,59 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			strings.Contains(alertText, personalZaloAIHandoverMarker) {
 			t.Fatalf("staff alert = %q", alertText)
 		}
+
+		t.Run("ERP permission denial saves work without a model handover marker", func(t *testing.T) {
+			t.Setenv("JWT_SECRET", gatewaySecret)
+			t.Setenv("ENCRYPTION_KEY", key)
+			t.Setenv("DB_PASSWORD", "fixture")
+			requestHandover.Store(false)
+			customerERP.Store(true)
+			denyERPRead.Store(true)
+			t.Cleanup(func() {
+				requestHandover.Store(true)
+				customerERP.Store(false)
+				denyERPRead.Store(false)
+			})
+			oldTrack, oldPrepare := trackPersonalZaloInternalWork, preparePersonalZaloHandoverWork
+			t.Cleanup(func() { trackPersonalZaloInternalWork, preparePersonalZaloHandoverWork = oldTrack, oldPrepare })
+			preparePersonalZaloHandoverWork = func(_ context.Context, _ engine.ZaloHandoverScope, _, _, _ string, open bool) engine.ZaloHandoverWork {
+				if open {
+					t.Fatal("saved permission work was matched to earlier draft handovers")
+				}
+				return engine.ZaloHandoverWork{}
+			}
+			req := fresh
+			req.RequestID, req.MessageID, req.Text = uuid.NewString(), uuid.NewString(), "Kính âm MX702 giá bán lẻ bao nhiêu ạ?"
+			const savedRef = "ca111d300002"
+			writes := 0
+			failWrite := true
+			trackPersonalZaloInternalWork = func(_ context.Context, turn engine.InternalWorkTurn) (models.CustomerCase, error) {
+				writes++
+				if !turn.PermissionFollowUp || !turn.Handover || turn.Source != "personal_zalo" ||
+					turn.TurnID != req.MessageID || turn.Text != req.Text || turn.StaffAction != engine.ZaloERPPermissionHandoverAction {
+					t.Fatalf("permission handover work = %+v", turn)
+				}
+				if failWrite {
+					return models.CustomerCase{}, fmt.Errorf("fixture work unavailable")
+				}
+				return models.CustomerCase{ID: "saved-erp-follow-up", WorkRef: savedRef}, nil
+			}
+
+			alertText = ""
+			if res := submit(req, secret, gatewaySecret); res.Code != http.StatusServiceUnavailable || alertText != "" || writes != 1 {
+				t.Fatalf("unsaved work sent a staff alert: status=%d body=%s alert=%q writes=%d", res.Code, res.Body, alertText, writes)
+			}
+			failWrite = false
+			req.RequestID = uuid.NewString()
+			res := submit(req, secret, gatewaySecret)
+			if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "em đã chuyển tin này") ||
+				strings.Contains(res.Body.String(), savedRef) || strings.Contains(res.Body.String(), engine.ZaloERPPermissionHandoverAction) {
+				t.Fatalf("customer response = %d %s", res.Code, res.Body)
+			}
+			if writes != 2 || !strings.Contains(alertText, "Việc #"+savedRef) || !strings.Contains(alertText, engine.ZaloERPPermissionHandoverAction) {
+				t.Fatalf("staff alert = %q, writes = %d", alertText, writes)
+			}
+		})
 	})
 	requestHandover.Store(false)
 	customerERP.Store(true)

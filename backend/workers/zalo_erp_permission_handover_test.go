@@ -1,0 +1,182 @@
+package workers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+)
+
+func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	if err := client.Ping(t.Context()).Err(); err != nil {
+		t.Fatal(err)
+	}
+	database, err := gorm.Open(mysql.New(mysql.Config{
+		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,
+	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := database.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDB, oldRedis, oldTrack := db.DB, db.RedisClient, trackZaloOAWork
+	db.DB, db.RedisClient = database, client
+	t.Cleanup(func() {
+		db.DB, db.RedisClient, trackZaloOAWork = oldDB, oldRedis, oldTrack
+		_ = client.Close()
+		_ = pool.Close()
+	})
+
+	const key = "0123456789abcdef0123456789abcdef"
+	const question = "Kính âm MX702 giá bán lẻ bao nhiêu ạ?"
+	credentials, err := pkg.Encrypt([]byte(`{"access_token":"fixture","oa_id":"oa"}`), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix := uuid.NewString()
+	channel := models.Channel{ID: suffix, TenantID: "fixture-tenant", ChannelType: "zalo_oa",
+		AutoReplyEnabled: true, CredentialsEncrypted: credentials,
+		Metadata: `{"session_keyword":"Chào Bull","unanswered_handover_enabled":true,"handover_alert_group_id":"management"}`}
+	source := models.CRMGroup{ID: "customer-chat", TenantID: channel.TenantID, ChannelID: channel.ID,
+		ZaloGroupID: "customer-chat-" + suffix, CustomerCode: "S079"}
+	manager := models.CRMGroup{ID: "management", TenantID: channel.TenantID, ChannelID: channel.ID,
+		ZaloGroupID: "staff-chat-" + suffix}
+	err = database.Callback().Query().After("gorm:query").Register("test:oa-erp-handoff", func(tx *gorm.DB) {
+		switch row := tx.Statement.Dest.(type) {
+		case *[]models.Channel:
+			*row = []models.Channel{channel}
+		case *models.CRMGroup:
+			*row = source
+			if slices.Contains(tx.Statement.Vars, any(manager.ID)) {
+				*row = manager
+			}
+		case *[]models.CRMGroup:
+			*row = []models.CRMGroup{source}
+		case *models.ZaloWhitelist:
+			_ = tx.AddError(gorm.ErrRecordNotFound)
+		case *models.ZaloCustomer:
+			*row = models.ZaloCustomer{ID: "customer", Status: "approved", CustomerCode: source.CustomerCode}
+		case *int64:
+			if tx.Statement.Table == "crm_group_customers" {
+				*row = 1
+				tx.RowsAffected = 1
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	usageDone := make(chan struct{}, 1)
+	err = database.Callback().Create().After("gorm:create").Register("test:oa-erp-handoff-usage", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*models.AIUsageLog); ok {
+			usageDone <- struct{}{}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const modelReply = "Dạ, em chưa có thông tin ạ."
+	const workRef = "saved-work"
+	var outgoing = map[string]string{}
+	var denied, saveFailed bool
+	var tracked []engine.InternalWorkTurn
+	trackZaloOAWork = func(_ context.Context, turn engine.InternalWorkTurn) (models.CustomerCase, error) {
+		tracked = append(tracked, turn)
+		if saveFailed {
+			return models.CustomerCase{}, errors.New("fixture database unavailable")
+		}
+		return models.CustomerCase{ID: "work", WorkRef: workRef}, nil
+	}
+	transport := http.DefaultTransport
+	http.DefaultTransport = stockTestTransport(func(req *http.Request) (*http.Response, error) {
+		var body string
+		switch req.URL.Host + req.URL.Path {
+		case "langflow.test/api/v1/run/public":
+			permissions, verifyErr := engine.VerifyPermissionToken(req.Header.Get("X-Langflow-Global-Var-ERP_PERMISSION_TOKEN"), key)
+			if verifyErr != nil || permissions.ERPReadAttemptID == "" || permissions.ZaloGroupID != source.ZaloGroupID {
+				t.Fatalf("expected an opted-in signed OA customer attempt, got %+v, %v", permissions, verifyErr)
+			}
+			if denied {
+				engine.RecordZaloERPReadOutcome(req.Context(), permissions, "search_products", question, true)
+			}
+			body = fmt.Sprintf(`{"provider":"Anthropic","outputs":[{"outputs":[{"results":{"message":{"text":%q,"properties":{"usage":{"input_tokens":11,"output_tokens":7,"model_name":"claude-haiku-4-5"}}}}}]}]}`, modelReply)
+		case "openapi.zalo.me/v3.0/oa/group/message":
+			var outbound struct {
+				Recipient struct {
+					GroupID string `json:"group_id"`
+				}
+				Message struct{ Text string }
+			}
+			if err := json.NewDecoder(req.Body).Decode(&outbound); err != nil {
+				return nil, err
+			}
+			outgoing[outbound.Recipient.GroupID] += outbound.Message.Text
+			body = fmt.Sprintf(`{"error":0,"data":{"group_id":%q,"message_id":"outbound-fixture"}}`, outbound.Recipient.GroupID)
+		default:
+			return nil, fmt.Errorf("unexpected fixture request: %s %s", req.Method, req.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	cfg := &config.Config{EncryptionKey: key, LangflowAPIURL: "https://langflow.test", LangflowPublicFlowID: "public", ChatbotSessionTimeout: 15}
+	handler := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)
+	run := func(messageID string) error {
+		clear(outgoing)
+		payload := zaloTurnTestPayload("user_send_group_text", "sender", messageID, "[@oa] "+question, true)
+		payload.OAID, payload.Recipient.ID = "oa", source.ZaloGroupID
+		task, err := NewZaloWebhookTask(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = handler(t.Context(), task)
+		select {
+		case <-usageDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("the OA turn did not complete its model call")
+		}
+		return err
+	}
+	if err := run("ordinary"); err != nil || len(tracked) != 0 || outgoing[source.ZaloGroupID] != modelReply || outgoing[manager.ZaloGroupID] != "" {
+		t.Fatalf("ordinary turn must not create permission work: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
+	}
+	denied, saveFailed = true, true
+	if err := run("blocked"); err == nil || len(tracked) != 1 || len(outgoing) != 0 {
+		t.Fatalf("failed write must retry without announcing a handover: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
+	}
+	saveFailed = false
+	if err := run("blocked"); err != nil || len(tracked) != 2 || !strings.Contains(outgoing[manager.ZaloGroupID], "Việc #"+workRef) ||
+		!strings.Contains(outgoing[manager.ZaloGroupID], engine.ZaloERPPermissionHandoverAction) ||
+		!strings.Contains(outgoing[source.ZaloGroupID], "đã chuyển câu hỏi") || strings.Contains(outgoing[source.ZaloGroupID], workRef) {
+		t.Fatalf("blocked lookup must notify staff with the persisted code, without leaking it: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
+	}
+	first, replay := tracked[0], tracked[1]
+	if !first.PermissionFollowUp || !first.Handover || first.Text != question || !slices.Contains(first.MessageIDs, "blocked") ||
+		first.TurnID != replay.TurnID || first.Ref != replay.Ref {
+		t.Fatalf("the retry must keep the stable source turn identity and permission flag: %+v then %+v", first, replay)
+	}
+}

@@ -90,7 +90,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 
 	roster := `[{"id":"777","name":"Giám thị"}]`
 	staff := false
-	var classifierCalls atomic.Int32
+	var classifierCalls, orderClassifierCalls atomic.Int32
 	const staffWait = "Để chị liên hệ bên giao hàng rồi báo em sau nhé"
 	const staffQuestion = "Em xác nhận gửi về địa chỉ cũ giúp chị nhé"
 	const acknowledgmentText = "Đúng rồi ạ"
@@ -186,6 +186,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			return
 		}
 		if system == zaloHandoverOrderPrompt {
+			orderClassifierCalls.Add(1)
 			// The stock and warehouse requests in this fixture do not refer
 			// to existing ERP orders.
 			writeModel(`{"existing_order":false}`)
@@ -682,13 +683,37 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			{MessageID: first.MessageID, SenderID: first.SenderID, Text: first.Text, SentAt: first.SentAt},
 			{MessageID: combined.MessageID, SenderID: combined.SenderID, SentAt: combined.SentAt},
 		}
-		before := flowCalls.Load()
+		oldTrack := trackPersonalZaloInternalWork
+		t.Cleanup(func() { trackPersonalZaloInternalWork = oldTrack })
+		var writeAttempts int
+		var workRef string
+		trackPersonalZaloInternalWork = func(_ context.Context, turn engine.InternalWorkTurn) (models.CustomerCase, error) {
+			writeAttempts++
+			if turn.Source != "internbot" || !turn.PermissionFollowUp || !turn.Handover ||
+				!strings.Contains(turn.Text, stockQuestion) || !strings.Contains(turn.StaffAction, "bị chặn quyền") ||
+				!slices.Contains(turn.MessageIDs, first.MessageID) {
+				t.Fatalf("blocked lookup was not sent to work tracking: %+v", turn)
+			}
+			if writeAttempts == 1 {
+				workRef = turn.Ref
+				return models.CustomerCase{}, fmt.Errorf("temporary work database error")
+			}
+			if workRef == "" || turn.Ref != workRef {
+				t.Fatalf("retry changed the work reference: %q to %q", workRef, turn.Ref)
+			}
+			return models.CustomerCase{ID: "saved-work-for-fixture", WorkRef: workRef}, nil
+		}
+		before, beforeOrder := flowCalls.Load(), orderClassifierCalls.Load()
+		post("", combined, "", http.StatusServiceUnavailable)
 		delivery := decode(post("", combined, "", http.StatusOK))
-		if flowCalls.Load() != before+1 {
-			t.Fatal("the text and image must reach the draft flow as one turn")
+		if flowCalls.Load() != before+1 || writeAttempts != 2 {
+			t.Fatal("retry must save the pending permission handoff without rerunning the draft flow")
+		}
+		if orderClassifierCalls.Load() != beforeOrder {
+			t.Fatal("the permission handoff must not attempt the optional order lookup")
 		}
 		handover := engine.TaskPromptText(channel.TenantID, engine.PromptPZInternbotHandover)
-		for _, want := range []string{stockQuestion + " [Ảnh đính kèm]", "Cần nhân viên xử lý", handover, "Kiểm tra tồn " + stockPhoto} {
+		for _, want := range []string{stockQuestion + " [Ảnh đính kèm]", "Cần nhân viên xử lý", handover, "Kiểm tra tồn " + stockPhoto, "Việc #" + workRef} {
 			if !strings.Contains(delivery.Text, want) {
 				t.Errorf("draft missing %q: %s", want, delivery.Text)
 			}

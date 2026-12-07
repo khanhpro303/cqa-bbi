@@ -104,10 +104,11 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 		return result(gin.H{"error": "forbidden_token", "message": "Tra cứu khuyến mãi cần mã đại lý đã xác minh."}, true)
 	}
 	if allowed, _, _ := permissions.IsResourceAllowed("products"); !allowed {
+		engine.RecordZaloERPReadOutcome(ctx, permissions, agents.ToolB2BPromotions, raw, true)
 		return result(gin.H{"error": "forbidden_scope", "message": "Tài khoản này chưa được phép tra khuyến mãi."}, true)
 	}
 	if !promotionToolAllowedForBot(ctx, permissions) {
-		recordInternbotERPRead(ctx, permissions, agents.ToolB2BPromotions, raw, true)
+		engine.RecordZaloERPReadOutcome(ctx, permissions, agents.ToolB2BPromotions, raw, true)
 		return result(gin.H{"error": "promotion_tool_disabled", "message": "Kênh này chưa thể tra khuyến mãi. Em nhờ nhân viên kiểm tra giúp mình."}, true)
 	}
 	var args struct {
@@ -174,7 +175,7 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 	if len(payload) > 30<<10 {
 		return result(gin.H{"state": "search_required", "message": "Hãy tra theo một mã chương trình hoặc SKU cụ thể."}, false)
 	}
-	recordInternbotERPRead(ctx, permissions, agents.ToolB2BPromotions, raw, false)
+	engine.RecordZaloERPReadOutcome(ctx, permissions, agents.ToolB2BPromotions, raw, false)
 	return erpMCPResult(payload, false)
 }
 

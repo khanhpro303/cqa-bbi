@@ -270,3 +270,24 @@ func TestZaloHandoverWorkS062LS22Replay(t *testing.T) {
 		})
 	}
 }
+
+func TestZaloHandoverSummaryHasTwelveSecondBudget(t *testing.T) {
+	previousRedis, previousAssessment := db.RedisClient, runZaloHandoverAssessment
+	db.RedisClient = nil
+	t.Cleanup(func() {
+		db.RedisClient, runZaloHandoverAssessment = previousRedis, previousAssessment
+	})
+	calls := 0
+	runZaloHandoverAssessment = func(ctx context.Context, _, _, _, _ string) zaloHandoverAssessment {
+		calls++
+		deadline, ok := ctx.Deadline()
+		if remaining := time.Until(deadline); !ok || remaining < 11*time.Second || remaining > 12*time.Second {
+			t.Fatalf("summary deadline has %v remaining, want up to 12s", remaining)
+		}
+		return zaloHandoverAssessment{}
+	}
+	PrepareZaloHandoverWork(t.Context(), ZaloHandoverScope{}, "Kiểm tra giá giúp em", "", "", true)
+	if calls != 1 {
+		t.Fatalf("summary calls = %d, want 1", calls)
+	}
+}

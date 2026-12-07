@@ -231,8 +231,8 @@ func ERPMCP(c *gin.Context) {
 		}
 		if refusal := turn.refuse(params.Name); refusal != "" {
 			for _, tool := range erpMCPTools {
-				if tool.Name == params.Name {
-					recordInternbotERPRead(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, true)
+				if tool.Name == params.Name && !isKiotVietReconcileTool(tool) {
+					engine.RecordZaloERPReadOutcome(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, true)
 					break
 				}
 			}
@@ -321,13 +321,13 @@ func ERPMCP(c *gin.Context) {
 			result := rec.Body.Bytes()
 			switch rec.Code {
 			case http.StatusForbidden:
-				recordInternbotERPRead(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, true)
+				engine.RecordZaloERPReadOutcome(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, true)
 			case http.StatusOK:
 				result = describeERPProductLookup(tool.resource, result)
 				if unresolvedERPProductResult(tool.resource, result) {
 					recordUnansweredLookup(c.Request.Context(), tenantID, agentType, permissionToken)
 				} else {
-					recordInternbotERPRead(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, false)
+					engine.RecordZaloERPReadOutcome(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, false)
 				}
 			}
 			reply(erpMCPResult(result, rec.Code >= 400))

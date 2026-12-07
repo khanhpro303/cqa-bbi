@@ -68,6 +68,8 @@ type GroupPermissionContext struct {
 	ComplaintStaffID    string `json:"complaint_staff_id,omitempty"`
 	// UnansweredLookupID is unique to the current signed chatbot attempt.
 	UnansweredLookupID string `json:"unanswered_lookup_id,omitempty"`
+	// ERPReadAttemptID opts this signed chatbot attempt into ERP refusal tracking.
+	ERPReadAttemptID string `json:"erp_read_attempt_id,omitempty"`
 	// Complaints: complaint handling is on for this turn (channel switch and
 	// a system prompt carrying the complaint guide). complaint_record refuses
 	// tokens without it.

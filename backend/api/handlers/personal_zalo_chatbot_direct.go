@@ -139,6 +139,9 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			}
 			grant.turnID = prefix + uuid.NewString()
 			permissions.TurnID = grant.turnID
+			if identity.AgentType == agents.TierPublic {
+				permissions.ERPReadAttemptID = grant.turnID
+			}
 			permissions.PersonalZaloOrderScope = identity.OrderScope
 		}
 		var err error
