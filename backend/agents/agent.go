@@ -65,6 +65,9 @@ type Options struct {
 	// LegacySource names the AI Engine setting the prompt was copied from
 	// when the tenant moved to agents (see MigrateLegacy).
 	LegacySource string `json:"legacy_source,omitempty"`
+	// AssignmentChannelID is the personal Zalo account where a human can
+	// start the guided mission-assignment workflow for this Sales agent.
+	AssignmentChannelID string `json:"assignment_channel_id,omitempty"`
 }
 
 // Agent is a decoded models.AIAgent.
@@ -208,6 +211,7 @@ func Normalize(a Agent) (Agent, error) {
 	a.LangflowFlowID = strings.TrimSpace(a.LangflowFlowID)
 	a.Provider = strings.ToLower(strings.TrimSpace(a.Provider))
 	a.Model = strings.TrimSpace(a.Model)
+	a.Options.AssignmentChannelID = strings.TrimSpace(a.Options.AssignmentChannelID)
 
 	if !agentKeyPattern.MatchString(a.Key) {
 		return a, invalid("key", "chỉ dùng chữ thường không dấu, số và dấu gạch ngang (tối đa 63 ký tự)")
@@ -285,6 +289,7 @@ func Normalize(a Agent) (Agent, error) {
 			}
 		}
 		tools = kept
+		a.Options.AssignmentChannelID = ""
 	}
 	a.Tools = tools
 

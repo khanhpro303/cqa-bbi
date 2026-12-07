@@ -15,6 +15,8 @@ export interface AgentOptions {
   max_tool_calls?: number
   temperature?: number | null
   legacy_source?: string
+  // Personal Zalo account used by staff to assign missions to this Sales agent.
+  assignment_channel_id?: string
 }
 
 export interface Agent {

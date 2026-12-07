@@ -63,6 +63,11 @@ function routeGet(overrides: Record<string, unknown> = {}) {
       '/tenants/tenant-1/ai-agents': { agents: [customerAgent, staffAgent, debtAgent] },
       '/tenants/tenant-1/ai-teams': { teams: [defaultTeam, debtTeam] },
       '/tenants/tenant-1/users': [{ user_id: 'u1', name: 'Lan' }],
+      '/tenants/tenant-1/sales-templates': { templates: [] },
+      '/tenants/tenant-1/sales-missions/options': { contact_channels: [
+        { id: 'oa', name: 'OA BBI', channel_type: 'zalo_oa' },
+        { id: 'pz', name: 'Zalo Lan', channel_type: 'personal_zalo_import' },
+      ] },
       '/tenants/tenant-1/ai-agents/a3': { ...debtAgent, system_prompt: 'Chỉ trả lời công nợ.\nDòng 2' },
       '/tenants/tenant-1/ai-agents/a3/revisions': { revisions: [
         { id: 'r2', agent_id: 'a3', name: 'Bot công nợ', description: '', system_prompt: 'Chỉ trả lời công nợ.\nDòng 2', edited_by: 'u1', created_at: '2026-11-28T03:00:00Z' },
@@ -83,6 +88,17 @@ function setRole(role: string) {
 }
 
 beforeEach(() => {
+  const values = new Map<string, string>()
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  })
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+    removeItem: (key: string) => values.delete(key),
+  })
   setRole('owner')
   mocks.get.mockReset().mockImplementation(routeGet())
   mocks.put.mockReset().mockResolvedValue({ data: {} })
@@ -262,6 +278,20 @@ describe('Agents AI page', () => {
 
 describe('Agent editor', () => {
   const base = { tenantId: 'tenant-1', catalog: tools, runtimes: ['langflow'], teamNames: [] as string[] }
+
+  it('offers only Personal Zalo channels as a Sales agent assignment frontier', async () => {
+    const wrapper = shallowMount(AgentEditorDialog, {
+      props: { ...base, modelValue: true, agentId: '', kinds: ['sales'] },
+      ...stubs,
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/sales-missions/options')
+    expect(vm.assignmentChannelItems).toEqual([{ title: 'Zalo Lan', value: 'pz' }])
+    expect(wrapper.find('[data-testid="agent-sales-frontier-section"]').exists()).toBe(true)
+    vm.draft.options.assignment_channel_id = 'pz'
+    expect(vm.draft.options.assignment_channel_id).toBe('pz')
+  })
 
   it('creates an agent with a key made from its name and only the chosen tools', async () => {
     mocks.post.mockResolvedValue({ data: { ...debtAgent, id: 'new' } })

@@ -64,6 +64,7 @@ const (
 	personalZaloRosterResumeChatbot
 	personalZaloRosterEnableInternbot
 	personalZaloRosterRefreshInternbot
+	personalZaloRosterRefreshSalesDirect
 )
 
 func (snapshot *personalZaloRosterSnapshot) validate(now time.Time) bool {
@@ -124,12 +125,13 @@ func IngestPersonalZaloRoster(c *gin.Context) {
 			Where("id = ? AND tenant_id = ? AND channel_type = ?", req.ChannelID, req.TenantID, "personal_zalo_import").
 			Take(&channel).Error
 		bot, configErr := decodePersonalZaloInternbotConfig(channel.Metadata)
+		sales, _ := parsePersonalZaloSalesAssignmentConfig(channel)
 		switch {
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			c.Status(http.StatusNoContent)
 		case err != nil || configErr != nil:
 			c.Status(http.StatusServiceUnavailable)
-		case channel.IsActive && (channel.PersonalZaloAutoReplyEnabled || bot.Mode == personalZaloInternbotMode || personalZaloDiscoversCRMGroups(channel.Metadata)) &&
+		case channel.IsActive && (channel.PersonalZaloAutoReplyEnabled || bot.Mode == personalZaloInternbotMode || personalZaloDiscoversCRMGroups(channel.Metadata) || sales.Enabled) &&
 			(channel.ExternalID == "" || channel.ExternalID == req.AccountExternalID):
 			c.Status(http.StatusOK)
 		default:
@@ -147,7 +149,8 @@ func IngestPersonalZaloRoster(c *gin.Context) {
 		}
 		bot, err := decodePersonalZaloInternbotConfig(channel.Metadata)
 		discoverCRMGroups := personalZaloDiscoversCRMGroups(channel.Metadata)
-		if err != nil || (!channel.PersonalZaloAutoReplyEnabled && bot.Mode != personalZaloInternbotMode && !discoverCRMGroups) {
+		sales, _ := parsePersonalZaloSalesAssignmentConfig(channel)
+		if err != nil || (!channel.PersonalZaloAutoReplyEnabled && bot.Mode != personalZaloInternbotMode && !discoverCRMGroups && !sales.Enabled) {
 			return err
 		}
 		if channel.ExternalID == "" {
@@ -164,9 +167,17 @@ func IngestPersonalZaloRoster(c *gin.Context) {
 			}
 			crmRosterUpdated = discoverCRMGroups && groups.CapturedAt.Equal(req.CapturedAt)
 		}
+		refreshSales := func() error {
+			if !sales.Enabled {
+				return nil
+			}
+			refreshed, err := reconcilePersonalZaloRoster(tx, channel.ID, req.personalZaloRosterSnapshot, personalZaloRosterRefreshSalesDirect, personalZaloInternbotGroupSnapshot{})
+			changed = changed || refreshed
+			return err
+		}
 		if bot.Mode == personalZaloInternbotMode {
 			if !bot.Enabled {
-				return nil
+				return refreshSales()
 			}
 			if bot.SupervisorAccountID == channel.ExternalID && groups.contains(bot.SupervisorGroupID) {
 				changed, err = reconcilePersonalZaloRoster(tx, channel.ID, req.personalZaloRosterSnapshot, personalZaloRosterRefreshInternbot, previousGroups)
@@ -183,13 +194,16 @@ func IngestPersonalZaloRoster(c *gin.Context) {
 			writePersonalZaloInternbotConfig(metadata, bot)
 			encoded, _ := json.Marshal(metadata)
 			changed = true
-			return tx.Model(&channel).Update("metadata", string(encoded)).Error
+			if err := tx.Model(&channel).Update("metadata", string(encoded)).Error; err != nil {
+				return err
+			}
+			return refreshSales()
 		}
 		if channel.PersonalZaloAutoReplyEnabled {
 			changed, err = reconcilePersonalZaloRoster(tx, channel.ID, req.personalZaloRosterSnapshot, personalZaloRosterRefresh, personalZaloInternbotGroupSnapshot{})
 			return err
 		}
-		return nil
+		return refreshSales()
 	})
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) && !errors.Is(err, errPersonalZaloRosterConflict) {
 		log.Printf("[personal-zalo] failed to reconcile roster for channel %s: %v", req.ChannelID, err)
@@ -278,7 +292,18 @@ func reconcilePersonalZaloRoster(tx *gorm.DB, channelID string, snapshot persona
 		}
 	}
 	var existing []models.PersonalZaloThreadApproval
-	if err := tx.Where("channel_id = ? AND account_external_id = ?", channelID, snapshot.AccountExternalID).Find(&existing).Error; err != nil {
+	approvals := tx.Where("channel_id = ? AND account_external_id = ?", channelID, snapshot.AccountExternalID)
+	if update == personalZaloRosterRefreshSalesDirect {
+		approvals = approvals.Where("thread_type = ?", personalZaloThreadUser)
+		direct := make([]personalZaloRosterEntry, 0, len(snapshot.Entries))
+		for _, entry := range snapshot.Entries {
+			if entry.ThreadType == personalZaloThreadUser {
+				direct = append(direct, entry)
+			}
+		}
+		snapshot.Entries = direct
+	}
+	if err := approvals.Find(&existing).Error; err != nil {
 		return false, err
 	}
 	changes := personalZaloRosterChanges(channelID, snapshot, baseline, skipNewGroup, existing)
@@ -299,7 +324,7 @@ func reconcilePersonalZaloRoster(tx *gorm.DB, channelID string, snapshot persona
 		}
 		encoded, _ := json.Marshal(groupIDs)
 		state.GroupIDs = string(encoded)
-	} else {
+	} else if update != personalZaloRosterRefreshSalesDirect {
 		state.GroupIDs = ""
 	}
 	err = tx.Clauses(clause.OnConflict{DoUpdates: clause.AssignmentColumns([]string{"captured_at", "group_ids"})}).Create(&state).Error

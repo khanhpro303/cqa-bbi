@@ -34,6 +34,17 @@ func conn(ctx context.Context) *gorm.DB { return db.DB.WithContext(ctx) }
 // ERP cache; their names, the unit and (when left empty) the list price come
 // from there.
 func Create(ctx context.Context, tenantID, userID string, in Input) (*models.SalesMission, error) {
+	return createMission(ctx, tenantID, userID, in, nil)
+}
+
+// CreateFromAssignment saves the same mission as Create, then consumes the
+// chat draft in the same transaction. A stale draft cannot create a mission.
+func CreateFromAssignment(ctx context.Context, tenantID, userID string, in Input,
+	consume func(*gorm.DB) error) (*models.SalesMission, error) {
+	return createMission(ctx, tenantID, userID, in, consume)
+}
+
+func createMission(ctx context.Context, tenantID, userID string, in Input, consume func(*gorm.DB) error) (*models.SalesMission, error) {
 	in, err := Normalize(in)
 	if err != nil {
 		return nil, err
@@ -48,6 +59,11 @@ func Create(ctx context.Context, tenantID, userID string, in Input) (*models.Sal
 	}
 	m.CurrentOffer = m.OpeningPrice
 	err = conn(ctx).Transaction(func(tx *gorm.DB) error {
+		if consume != nil {
+			if err := consume(tx); err != nil {
+				return err
+			}
+		}
 		if err := tx.Create(m).Error; err != nil {
 			return err
 		}

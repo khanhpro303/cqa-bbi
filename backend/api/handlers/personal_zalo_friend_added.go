@@ -69,12 +69,16 @@ func ingestPersonalZaloMembershipAdded(c *gin.Context, threadType string) {
 		if err != nil {
 			return err
 		}
-		if bot.Mode == personalZaloInternbotMode {
-			if !bot.Enabled || bot.SupervisorAccountID != channel.ExternalID || observedAt.Before(bot.ActivatedAt.UTC().Truncate(time.Millisecond)) {
+		sales, _ := parsePersonalZaloSalesAssignmentConfig(channel)
+		salesDirect := sales.Enabled && threadType == personalZaloThreadUser
+		if !salesDirect {
+			if bot.Mode == personalZaloInternbotMode {
+				if !bot.Enabled || bot.SupervisorAccountID != channel.ExternalID || observedAt.Before(bot.ActivatedAt.UTC().Truncate(time.Millisecond)) {
+					return nil
+				}
+			} else if !channel.PersonalZaloAutoReplyEnabled {
 				return nil
 			}
-		} else if !channel.PersonalZaloAutoReplyEnabled {
-			return nil
 		}
 
 		// The channel lock also serializes this write with snapshots and decisions.

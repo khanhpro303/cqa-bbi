@@ -6,7 +6,9 @@ import viMessages from '../i18n/ai-agents-vi'
 import enMessages from '../i18n/ai-agents-en'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }))
+const eventRefresh = vi.hoisted(() => vi.fn())
 vi.mock('../api', () => ({ default: mocks }))
+vi.mock('../composables/useTenantEvents', () => ({ useTenantEventRefresh: eventRefresh }))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({
     t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : key,
@@ -40,9 +42,42 @@ const stubs = { global: { mocks: { $t: (key: string, p?: unknown) => p ? `${key}
 
 describe('SalesMissionsPanel', () => {
   beforeEach(() => {
+    eventRefresh.mockReset()
     mocks.get.mockReset()
     mocks.post.mockReset()
     mocks.put.mockReset()
+  })
+
+  it('refreshes the mission list after a mission is created from Zalo', async () => {
+    mocks.get.mockImplementation(routeGet({ agents_enabled: true, agents: [], alert_groups: [] }))
+    shallowMount(SalesMissionsPanel, { props: { tenantId: 't1', canEdit: true }, ...stubs })
+    await flushPromises()
+    const [tenant, event, refresh] = eventRefresh.mock.calls[0]
+    expect(tenant()).toBe('t1')
+    expect(event).toBe('sales_missions_updated')
+    await refresh()
+    expect(mocks.get.mock.calls.filter(call => call[0] === '/tenants/t1/sales-missions')).toHaveLength(2)
+  })
+
+  it('keeps a newer realtime snapshot when an older load finishes late', async () => {
+    let releaseOld!: (value: unknown) => void
+    let listCalls = 0
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url === '/tenants/t1/sales-missions/options') return { data: { agents_enabled: true, agents: [], alert_groups: [] } }
+      if (url === '/tenants/t1/sales-templates') return { data: { templates: [] } }
+      if (url === '/tenants/t1/sales-missions') {
+        listCalls++
+        if (listCalls === 1) return new Promise(resolve => { releaseOld = resolve })
+        return { data: { missions: [{ ...mission, id: 'newer', title: 'Nhiệm vụ mới từ Zalo' }] } }
+      }
+      throw new Error(`unexpected GET ${url}`)
+    })
+    const wrapper = shallowMount(SalesMissionsPanel, { props: { tenantId: 't1', canEdit: true }, ...stubs })
+    await Promise.resolve()
+    await (wrapper.vm as any).load()
+    releaseOld({ data: { missions: [{ ...mission, id: 'older', title: 'Dữ liệu cũ' }] } })
+    await flushPromises()
+    expect((wrapper.vm as any).missions.map((item: any) => item.id)).toEqual(['newer'])
   })
 
   it('lists missions with the floor price for managers and warns when no agent can run them', async () => {

@@ -93,6 +93,9 @@ func ListChannels(c *gin.Context) {
 	results := make([]ChannelResponse, len(channels))
 	for i, ch := range channels {
 		results[i] = channelToResponse(ch)
+		if ch.ChannelType == "personal_zalo_import" && !canReadPersonalZaloSalesAssignment(c) {
+			results[i].Metadata = redactPersonalZaloSalesAssignmentMetadata(results[i].Metadata)
+		}
 		results[i].ConversationCount = countMap[ch.ID]
 	}
 	if cfg, err := config.Load(); err == nil {
@@ -268,6 +271,17 @@ func CreateChannel(c *gin.Context) {
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+	if channel.ChannelType == "personal_zalo_import" {
+		reserved, err := containsPersonalZaloSalesAssignmentMetadata(channel.Metadata)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_metadata", "details": err.Error()})
+			return
+		}
+		if reserved {
+			c.JSON(http.StatusForbidden, gin.H{"error": "reserved_metadata_key"})
+			return
+		}
+	}
 
 	if err := db.DB.Create(&channel).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "create_channel_failed"})
@@ -278,6 +292,9 @@ func CreateChannel(c *gin.Context) {
 		fmt.Sprintf("Tạo kênh '%s' (loại: %s)", channel.Name, channel.ChannelType), "", c.ClientIP())
 
 	resp := channelToResponse(channel)
+	if channel.ChannelType == "personal_zalo_import" && !canReadPersonalZaloSalesAssignment(c) {
+		resp.Metadata = redactPersonalZaloSalesAssignmentMetadata(resp.Metadata)
+	}
 	enrichPersonalZaloImportResponse(c, &resp, channel, cfg, true)
 	c.JSON(http.StatusCreated, resp)
 }
@@ -293,6 +310,9 @@ func GetChannel(c *gin.Context) {
 	}
 
 	resp := channelToResponse(channel)
+	if channel.ChannelType == "personal_zalo_import" && !canReadPersonalZaloSalesAssignment(c) {
+		resp.Metadata = redactPersonalZaloSalesAssignmentMetadata(resp.Metadata)
+	}
 	cfg, _ := config.Load()
 	enrichPersonalZaloImportResponse(c, &resp, channel, cfg, true)
 	var convCount int64
@@ -350,6 +370,10 @@ func UpdateChannel(c *gin.Context) {
 		incoming, err := decodeMetadataObject(req.Metadata)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_metadata", "details": err.Error()})
+			return
+		}
+		if _, reserved := incoming[personalZaloSalesAssignmentKey]; reserved {
+			c.JSON(http.StatusForbidden, gin.H{"error": "reserved_metadata_key"})
 			return
 		}
 		internbotPatch, err = checkPersonalZaloInternbotMetadata(channel.ChannelType, incoming)
