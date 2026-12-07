@@ -340,6 +340,74 @@ func TestSalesMissionLineLotMySQL(t *testing.T) {
 	if one.WholeLot || one.LotMode != salesmissions.LotSKU || len(one.LotWarehouses) != 1 {
 		t.Fatalf("SKU mission = %+v", one)
 	}
+
+	// The sales test console takes the same line lot on a sandbox mission:
+	// the bot sees the SKUs, a partial deal shows a confirmation with one
+	// line per SKU, and real lots never count the sandbox as an overlap.
+	stock["FF818-DN-L"] = rows(pkg.WarehouseQty{Warehouse: "KHO-TONG", Available: 9}, pkg.WarehouseQty{Warehouse: "Kho HN", Available: 6})
+	stock["FF818-DN-L_DK"] = rows(pkg.WarehouseQty{Warehouse: "KHO-TONG", Available: 3})
+	// The console's tester ("user-1" in agentsTestRequest) is the sandbox's
+	// person in charge, so they must belong to the tenant.
+	var testers int64
+	must(db.DB.Model(&models.User{}).Where("id = ?", "user-1").Count(&testers).Error)
+	if testers == 0 {
+		must(db.DB.Create(&models.User{ID: "user-1", Email: "lot-tester-" + tenant[:8] + "@example.com", PasswordHash: "x", CreatedAt: now, UpdatedAt: now}).Error)
+		t.Cleanup(func() { db.DB.Where("id = ?", "user-1").Delete(&models.User{}) })
+	}
+	must(db.DB.Create(&models.UserTenant{UserID: "user-1", TenantID: tenant, Role: "member"}).Error)
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", tenant).Delete(&models.UserTenant{}) })
+	salesAgent, err := agents.SaveAgent(ctx, tenant, "user-1", agents.Agent{Key: "sale-lot", Name: "Sale thử lô", Kind: agents.KindSales, SystemPrompt: "Bạn là nhân viên sale."})
+	must(err)
+	t.Cleanup(func() {
+		for _, m := range []any{&models.AIAgentRevision{}, &models.AIAgent{}, &models.SalesMissionQuestion{}} {
+			db.DB.Where("tenant_id = ?", tenant).Delete(m)
+		}
+	})
+	console := map[string]any{"agent_key": salesAgent.Key, "customer_code": "S062", "lot_mode": "line", "line_code": "SP818", "lot_colors": []string{"Đen nhám"},
+		"lot_warehouses": []string{"KHO-TONG", "Kho HN"}, "whole_lot": false, "opening_price": 1_800_000, "floor_price": 1_600_000}
+	console["lot_items"] = []map[string]any{{"sku": "FF818-DN-L", "quantity": 19}}
+	if w, body := agentsTestRequest(t, CreateSalesConsoleSession, http.MethodPost, "", tenant, "owner", console); w.Code != http.StatusUnprocessableEntity || body["field"] != "lot" {
+		t.Fatalf("console lot over stock: %d %v", w.Code, body)
+	}
+	console["lot_items"] = []map[string]any{{"sku": "FF818-DN-M", "quantity": 10}, {"sku": "FF818-DN-L", "quantity": 18}}
+	w, body = agentsTestRequest(t, CreateSalesConsoleSession, http.MethodPost, "", tenant, "owner", console)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("console line lot: %d %v", w.Code, body)
+	}
+	sb := body["state"].(map[string]any)["mission"].(map[string]any)
+	sandboxID := sb["id"].(string)
+	if sb["lot_mode"] != "line" || sb["quantity"] != 28.0 || len(sb["lot_items"].([]any)) != 2 || sb["whole_lot"] != false ||
+		!strings.Contains(sb["bot_brief"].(string), "- FF818-DN-L: Đen nhám / L: 18 cái") || strings.Contains(sb["bot_brief"].(string), "Kho HN") {
+		t.Fatalf("console mission = %v", sb)
+	}
+	if lot = check(map[string]any{"lot_colors": []string{"Đen nhám"}, "mission_id": missionID}); strings.Contains(issues(lot)["overlap"], "FF818-DN-M") {
+		t.Fatalf("the sandbox counts as an overlap: %v", issues(lot))
+	}
+	tester := customer
+	tester.ChannelID, tester.ZaloUserID, tester.DryRun, tester.SalesSandboxMissionID, tester.TurnID = "", "", true, sandboxID, "turn-console"
+	tester.AgentKey = salesAgent.Key
+	raw := map[string]json.RawMessage{}
+	for k, v := range map[string]any{"mission_id": sandboxID, "outcome": "agreed", "price": 1_750_000, "quantity": 14,
+		"items": []map[string]any{{"sku": "FF818-DN-M", "quantity": 4}, {"color": "đen nhám", "size": "L", "quantity": 10}}} {
+		b, _ := json.Marshal(v)
+		raw[k] = b
+	}
+	res := runSalesMissionTool(ctx, tenant, &tester, agents.ToolSalesMissionClose, raw, deps)
+	var closed map[string]any
+	must(json.Unmarshal([]byte(res["content"].([]gin.H)[0]["text"].(string)), &closed))
+	if closed["message"] != "zalo_rich_message_sent_directly" {
+		t.Fatalf("console agreement: %v", closed)
+	}
+	var preview models.SalesMissionEvent
+	must(db.DB.Where("mission_id = ? AND kind = ?", sandboxID, salesmissions.EventConfirmPreview).Take(&preview).Error)
+	if !strings.Contains(preview.Text, "FF818-DN-M") || !strings.Contains(preview.Text, "FF818-DN-L") || !strings.Contains(preview.Text, "24.500.000") {
+		t.Fatalf("console confirmation: %s", preview.Text)
+	}
+	var drafts int64
+	must(db.DB.Model(&models.OrderAction{}).Where("tenant_id = ? AND id <> ?", tenant, m.OrderActionID).Count(&drafts).Error)
+	if drafts != 0 {
+		t.Fatalf("the console wrote %d order drafts", drafts)
+	}
 }
 
 func jsonText(v any) string {

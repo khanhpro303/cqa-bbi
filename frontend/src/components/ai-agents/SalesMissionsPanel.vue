@@ -622,13 +622,13 @@ const draft = ref<Draft>(emptyDraft())
 const tenantBase = () => `/tenants/${props.tenantId}`
 const {
   search: customerSearch, items: customerItems, loading: customerLoading, noDataText: customerNoData, onMenu: customerMenu, seed: seedCustomer,
-} = useMissionPicker('customer', tenantBase, t)
+} = useMissionPicker('customer', tenantBase, t, () => draft.value.customer_code)
 const {
   search: productSearch, items: productItems, loading: productLoading, noDataText: productNoData, onMenu: productMenu, seed: seedProduct,
-} = useMissionPicker('product', tenantBase, t)
+} = useMissionPicker('product', tenantBase, t, () => draft.value.sku)
 const {
   search: lineSearch, items: lineItems, loading: lineLoading, noDataText: lineNoData, onMenu: lineMenu, seed: seedLine,
-} = useMissionPicker('line', tenantBase, t)
+} = useMissionPicker('line', tenantBase, t, () => draft.value.line_code)
 const lotCheck = ref<LotCheck | null>(null)
 
 function emptyDraft(): Draft {

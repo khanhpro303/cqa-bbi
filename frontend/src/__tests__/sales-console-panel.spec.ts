@@ -98,6 +98,53 @@ describe('SalesConsolePanel', () => {
     expect(vm.messages.at(-1)).toEqual({ role: 'system', text: 'sc_confirmed' })
     expect(vm.state.mission.status).toBe('won')
   })
+
+  it('tries a whole product line: colours, warehouses and the SKUs the check showed', async () => {
+    const wrapper = shallowMount(SalesConsolePanel, { props: { tenantId: 't1' }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    Object.assign(vm.draft, { customer_code: 'S084', lot_mode: 'line', line_code: 'SP818', lot_colors: ['Đen nhám'], lot_warehouses: ['KHO-TONG', 'Kho HN'],
+      whole_lot: false, opening_price: 1800000, floor_price: 1600000 })
+    await flushPromises()
+    vm.$.setupState.lotCheck = { quantity: 32, variants: [{ sku: 'SP818-DN-M', quantity: 14 }, { sku: 'SP818-DN-L', quantity: 18 }] }
+
+    // The server refuses a lot over the usable stock; the card shows why.
+    mocks.post.mockRejectedValueOnce({ response: { data: { field: 'lot', message: 'Lô vượt tồn khả dụng' } } })
+    await vm.start()
+    expect(wrapper.find('[data-testid="sc-lot-error"]').text()).toContain('Lô vượt tồn khả dụng')
+
+    const lineMission = { ...mission, sku: 'SP818', quantity: 32, product_name: 'LS2 FF818 Storm III', lot_mode: 'line', line_code: 'SP818', lot_warehouses: ['KHO-TONG', 'Kho HN'],
+      lot_items: [{ sku: 'SP818-DN-M', color: 'Đen nhám', size: 'M', quantity: 14 }, { sku: 'SP818-DN-L', color: 'Đen nhám', size: 'L', quantity: 18 }],
+      agreed_items: [{ sku: 'SP818-DN-L', quantity: 18 }], agreed_price: 1750000, agreed_quantity: 18 }
+    mocks.post.mockResolvedValueOnce({ data: { session_id: 's1', state: { mission: lineMission, events: [created], questions: [] } } })
+    await vm.start()
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/t1/sales-console/sessions', expect.objectContaining({
+      lot_mode: 'line', sku: '', line_code: 'SP818', lot_colors: ['Đen nhám'], lot_warehouses: ['KHO-TONG', 'Kho HN'], whole_lot: false, quantity: 32,
+      lot_items: [{ sku: 'SP818-DN-M', quantity: 14 }, { sku: 'SP818-DN-L', quantity: 18 }],
+    }))
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sc-state-warehouses"]').text()).toBe('KHO-TONG, Kho HN')
+    const rows = wrapper.findAll('[data-testid="sc-state-items"] tbody tr').map(r => r.text())
+    expect(rows).toHaveLength(2)
+    expect(rows[1]).toContain('SP818-DN-L')
+    expect(rows[1]).toContain('Đen nhám / L')
+    expect(rows[0]).toContain('—')
+  })
+
+  it('sends a one-SKU lot without the line fields', async () => {
+    const wrapper = shallowMount(SalesConsolePanel, { props: { tenantId: 't1' }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    Object.assign(vm.draft, { customer_code: 'S062', lot_mode: 'line', line_code: 'SP818', lot_colors: ['Trắng'] })
+    await flushPromises()
+    Object.assign(vm.draft, { lot_mode: 'sku', sku: 'FF800-2205', quantity: '40', opening_price: 1700000, floor_price: 1500000 })
+    mocks.post.mockResolvedValueOnce({ data: { session_id: 's1', state: { mission, events: [created], questions: [] } } })
+    await vm.start()
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/t1/sales-console/sessions', expect.objectContaining({
+      lot_mode: 'sku', sku: 'FF800-2205', quantity: 40, line_code: '', lot_colors: [], lot_items: null,
+    }))
+    expect(wrapper.find('[data-testid="sc-state-items"]').exists()).toBe(false)
+  })
 })
 
 describe('sales console strings', () => {
