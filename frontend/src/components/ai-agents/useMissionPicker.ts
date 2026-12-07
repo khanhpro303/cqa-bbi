@@ -21,9 +21,25 @@ function lineTitle(l: LineChoice): string {
 // first choices as soon as the list opens, searches as the user types, and
 // says why the list is empty: still loading, no match, the ERP cache job has
 // not run, or the request failed. GET <base>/sales-missions/options?pick=&q=
-export function useMissionPicker(kind: Kind, base: () => string, t: (key: string) => string) {
+//
+// current returns the field's value. The chosen item stays in the list while
+// the box shows it: leaving the field empties the search, which reloads the
+// first choices, and without the chosen item there Vuetify can only show the
+// bare code ("S084" instead of "S084 - Thuần").
+export function useMissionPicker(kind: Kind, base: () => string, t: (key: string) => string, current?: () => string | null | undefined) {
   const search = ref('')
-  const items = ref<PickItem[]>([])
+  const list = ref<PickItem[]>([])
+  const known = new Map<string, PickItem>()
+  const items = computed<PickItem[]>(() => {
+    const value = current?.()
+    if (!value || list.value.some(i => i.value === value)) return list.value
+    const picked = known.get(value)
+    const q = (search.value || '').trim()
+    // While the user types another search the box shows their text, so the
+    // chosen item is left out of the results.
+    if (!picked || (q && q !== picked.title.trim())) return list.value
+    return [picked, ...list.value]
+  })
   const loading = ref(false)
   const state = ref<'idle' | 'done' | 'cache_empty' | 'error'>('idle')
   const lastQuery = ref<string | null>(null)
@@ -37,17 +53,18 @@ export function useMissionPicker(kind: Kind, base: () => string, t: (key: string
       const { data } = await api.get(`${base()}/sales-missions/options`, { params: { pick: kind, q } })
       if (mine !== seq) return
       if (kind === 'customer') {
-        items.value = (data.customers || []).map((c: { code: string, name: string }) => ({ title: c.name ? `${c.code} - ${c.name}` : c.code, value: c.code }))
+        list.value = (data.customers || []).map((c: { code: string, name: string }) => ({ title: c.name ? `${c.code} - ${c.name.trim()}` : c.code, value: c.code }))
       } else if (kind === 'line') {
-        items.value = (data.lines || []).map((l: LineChoice) => ({ title: lineTitle(l), value: l.code, price: l.price_min }))
+        list.value = (data.lines || []).map((l: LineChoice) => ({ title: lineTitle(l), value: l.code, price: l.price_min }))
       } else {
-        items.value = (data.products || []).map((p: { sku: string, name: string, price: number }) => ({ title: `${p.sku} - ${p.name}`, value: p.sku, price: p.price }))
+        list.value = (data.products || []).map((p: { sku: string, name: string, price: number }) => ({ title: `${p.sku} - ${p.name.trim()}`, value: p.sku, price: p.price }))
       }
+      for (const i of list.value) known.set(i.value, i)
       state.value = data.cache_empty ? 'cache_empty' : 'done'
       lastQuery.value = q
     } catch {
       if (mine !== seq) return
-      items.value = []
+      list.value = []
       state.value = 'error'
     } finally {
       if (mine === seq) loading.value = false
@@ -58,7 +75,7 @@ export function useMissionPicker(kind: Kind, base: () => string, t: (key: string
     const q = (value || '').trim()
     clearTimeout(timer)
     // Picking an item puts its title in the search box: nothing to look up.
-    if (items.value.some(i => i.title === q) || q === lastQuery.value) return
+    if (items.value.some(i => i.title.trim() === q) || q === lastQuery.value) return
     timer = setTimeout(() => fetch(q), 250)
   })
 
@@ -69,7 +86,8 @@ export function useMissionPicker(kind: Kind, base: () => string, t: (key: string
 
   // seed shows the current value (editing a saved mission) before any search.
   function seed(item: PickItem | null) {
-    items.value = item ? [item] : []
+    list.value = item ? [item] : []
+    if (item) known.set(item.value, item)
     state.value = 'idle'
     lastQuery.value = null
   }

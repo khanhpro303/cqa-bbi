@@ -21,18 +21,53 @@
             :loading="customerLoading" :no-data-text="customerNoData" @update:menu="customerMenu"
             variant="outlined" density="compact" data-testid="sc-field-customer" />
         </v-col>
-        <v-col cols="12" md="6">
-          <v-autocomplete v-model="draft.sku" v-model:search="productSearch" :items="productItems" item-title="title" item-value="value"
-            :label="$t('sm_field_product')" :error-messages="fieldError('sku')" no-filter
-            :loading="productLoading" :no-data-text="productNoData" @update:menu="productMenu" variant="outlined" density="compact"
-            :hint="$t('sc_field_product_hint')" persistent-hint data-testid="sc-field-product" />
+        <v-col cols="12">
+          <div class="text-caption text-medium-emphasis mb-1">{{ $t('sm_lot_mode') }}</div>
+          <v-btn-toggle v-model="draft.lot_mode" mandatory density="compact" variant="outlined" divided color="primary" data-testid="sc-lot-mode">
+            <v-btn value="sku" size="small" prepend-icon="mdi-barcode">{{ $t('sm_lot_mode_sku') }}</v-btn>
+            <v-btn value="line" size="small" prepend-icon="mdi-view-list-outline">{{ $t('sm_lot_mode_line') }}</v-btn>
+          </v-btn-toggle>
+          <div class="text-caption text-medium-emphasis mt-1">{{ $t(draft.lot_mode === 'line' ? 'sm_lot_mode_line_hint' : 'sm_lot_mode_sku_hint') }}</div>
         </v-col>
-        <v-col cols="6" md="3">
-          <v-text-field v-model.number="draft.quantity" type="number" min="1" :label="$t('sm_field_quantity')" :error-messages="fieldError('quantity')"
-            variant="outlined" density="compact" data-testid="sc-field-quantity" />
+        <v-col v-if="draft.lot_mode === 'line'" cols="12" md="9">
+          <v-autocomplete v-model="draft.line_code" v-model:search="lineSearch" :items="lineItems" item-title="title" item-value="value"
+            :label="$t('sm_field_line')" :hint="$t('sm_field_line_hint')" :error-messages="fieldError('line_code')" persistent-hint no-filter
+            :loading="lineLoading" :no-data-text="lineNoData" @update:menu="lineMenu" variant="outlined" density="compact"
+            data-testid="sc-field-line" @update:model-value="pickLine" />
         </v-col>
+        <template v-else>
+          <v-col cols="12" md="6">
+            <v-autocomplete v-model="draft.sku" v-model:search="productSearch" :items="productItems" item-title="title" item-value="value"
+              :label="$t('sm_field_product')" :error-messages="fieldError('sku')" no-filter
+              :loading="productLoading" :no-data-text="productNoData" @update:menu="productMenu" variant="outlined" density="compact"
+              :hint="$t('sc_field_product_hint')" persistent-hint data-testid="sc-field-product" />
+          </v-col>
+          <v-col cols="6" md="3">
+            <v-text-field v-model.number="draft.quantity" type="number" min="1" :label="$t('sm_field_quantity')" :error-messages="fieldError('quantity')"
+              variant="outlined" density="compact" data-testid="sc-field-quantity" />
+          </v-col>
+        </template>
         <v-col cols="6" md="3">
-          <v-switch v-model="draft.whole_lot" color="primary" inset density="compact" hide-details :label="$t('sm_field_whole_lot')" />
+          <v-switch v-model="draft.whole_lot" color="primary" inset density="compact" hide-details :label="$t('sm_field_whole_lot')" data-testid="sc-field-whole-lot" />
+        </v-col>
+        <v-col cols="12">
+          <SalesLotCard
+            v-model:colors="draft.lot_colors"
+            v-model:sizes="draft.lot_sizes"
+            v-model:warehouses="draft.lot_warehouses"
+            v-model:items="draft.lot_items"
+            :tenant-id="tenantId"
+            :mode="draft.lot_mode"
+            :sku="draft.sku"
+            :line-code="draft.line_code"
+            :quantity="draft.quantity"
+            :customer="draft.customer_code"
+            mission-id=""
+            @check="lotCheck = $event"
+          />
+          <div v-if="fieldError('lot').length || fieldError('lot_items').length" class="text-caption text-error mt-1" data-testid="sc-lot-error">
+            {{ [...fieldError('lot'), ...fieldError('lot_items')].join(' ') }}
+          </div>
         </v-col>
         <v-col cols="12" md="4">
           <v-text-field v-model.number="draft.opening_price" type="number" :label="$t('sm_field_opening')" :error-messages="fieldError('opening_price')"
@@ -136,7 +171,16 @@
             <v-chip size="small" variant="tonal" :color="statusColor(state.mission.status)" data-testid="sc-status">{{ statusText(state.mission.status) }}</v-chip>
           </div>
           <div class="state-grid text-body-2">
-            <span class="text-medium-emphasis">{{ $t('sm_col_lot') }}</span><span>{{ state.mission.quantity }} {{ state.mission.product_name }}</span>
+            <span class="text-medium-emphasis">{{ $t('sm_col_lot') }}</span>
+            <span data-testid="sc-state-lot">
+              {{ state.mission.quantity }} {{ state.mission.product_name }}
+              <span v-if="state.mission.lot_mode === 'line'" class="text-caption text-medium-emphasis">
+                · {{ $t('sm_lot_row_line', { code: state.mission.line_code, n: (state.mission.lot_items || []).length }) }}
+              </span>
+            </span>
+            <template v-if="state.mission.lot_warehouses?.length">
+              <span class="text-medium-emphasis">{{ $t('sm_lot_warehouses') }}</span><span data-testid="sc-state-warehouses">{{ state.mission.lot_warehouses.join(', ') }}</span>
+            </template>
             <span class="text-medium-emphasis">{{ $t('sc_state_offer') }}</span><span class="tabular">{{ vnd(state.mission.current_offer || state.mission.opening_price) }}</span>
             <span class="text-medium-emphasis">{{ $t('sc_state_bid') }}</span><span class="tabular">{{ vnd(state.mission.customer_bid) }}</span>
             <span class="text-medium-emphasis">{{ $t('sm_field_floor') }}</span><span class="tabular text-error">{{ vnd(state.mission.floor_price) }}</span>
@@ -147,6 +191,24 @@
               <span class="text-medium-emphasis">{{ $t('sm_detail_agreed') }}</span><span class="tabular">{{ state.mission.agreed_quantity }} × {{ vnd(state.mission.agreed_price) }}</span>
             </template>
           </div>
+          <v-table v-if="state.mission.lot_mode === 'line'" density="compact" class="mt-2 lot-table" data-testid="sc-state-items">
+            <thead>
+              <tr>
+                <th>{{ $t('sm_lot_v_sku') }}</th>
+                <th>{{ $t('sm_lot_v_color') }} / {{ $t('sm_lot_v_size') }}</th>
+                <th class="text-right">{{ $t('sm_lot_v_quantity') }}</th>
+                <th v-if="state.mission.agreed_items?.length" class="text-right">{{ $t('sm_lot_v_agreed') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="it in state.mission.lot_items || []" :key="it.sku">
+                <td><code>{{ it.sku }}</code></td>
+                <td>{{ [it.color, it.size].filter(Boolean).join(' / ') || '—' }}</td>
+                <td class="text-right tabular">{{ it.quantity }}</td>
+                <td v-if="state.mission.agreed_items?.length" class="text-right tabular">{{ agreedOf(it.sku) || '—' }}</td>
+              </tr>
+            </tbody>
+          </v-table>
           <v-expansion-panels variant="accordion" class="mt-3">
             <v-expansion-panel :title="$t('sm_detail_bot_view')">
               <v-expansion-panel-text><pre class="bot-brief" data-testid="sc-brief">{{ state.mission.bot_brief }}</pre></v-expansion-panel-text>
@@ -168,10 +230,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useMissionPicker } from './useMissionPicker'
+import SalesLotCard from './SalesLotCard.vue'
+import type { LotCheck, LotItem } from './SalesLotCard.vue'
 import type { SalesMission } from './SalesMissionsPanel.vue'
 
 interface MissionEvent { id: string, kind: string, price: number, quantity: number, text: string, created_at: string }
@@ -232,17 +296,38 @@ function eventNote(e: { kind: string, text: string }) {
 const draft = ref({
   agent_key: '', customer_code: '', sku: '', quantity: 100, whole_lot: true, opening_price: 0, floor_price: 0, max_step: 0, brief: '',
   close_mode: 'customer_confirm' as 'customer_confirm' | 'manager',
+  // The lot as on the missions page: one SKU, or a whole product line
+  // narrowed by colour and size, from the warehouses the tester allows.
+  lot_mode: 'sku' as 'sku' | 'line', line_code: '', lot_colors: [] as string[], lot_sizes: [] as string[], lot_warehouses: [] as string[],
+  lot_items: null as LotItem[] | null,
 })
+const lotCheck = ref<LotCheck | null>(null)
 const errors = ref<Record<string, string>>({})
 const setupError = ref('')
 const starting = ref(false)
 const tenantBase = () => base.value
 const {
   search: customerSearch, items: customerItems, loading: customerLoading, noDataText: customerNoData, onMenu: customerMenu,
-} = useMissionPicker('customer', tenantBase, t)
+} = useMissionPicker('customer', tenantBase, t, () => draft.value.customer_code)
 const {
   search: productSearch, items: productItems, loading: productLoading, noDataText: productNoData, onMenu: productMenu,
-} = useMissionPicker('product', tenantBase, t)
+} = useMissionPicker('product', tenantBase, t, () => draft.value.sku)
+const {
+  search: lineSearch, items: lineItems, loading: lineLoading, noDataText: lineNoData, onMenu: lineMenu,
+} = useMissionPicker('line', tenantBase, t, () => draft.value.line_code)
+// A new line starts with every colour, size and all the usable stock.
+function pickLine() {
+  draft.value.lot_colors = []
+  draft.value.lot_sizes = []
+  draft.value.lot_items = null
+}
+watch(() => draft.value.lot_mode, () => {
+  lotCheck.value = null
+  errors.value = {}
+})
+function agreedOf(sku: string): number {
+  return state.value?.mission.agreed_items?.find(x => x.sku === sku)?.quantity || 0
+}
 function fieldError(field: string): string[] {
   return errors.value[field] ? [errors.value[field]] : []
 }
@@ -264,8 +349,15 @@ async function start() {
   const d = draft.value
   try {
     const { data } = await api.post(`${base.value}/sales-console/sessions`, {
-      ...d, quantity: Number(d.quantity) || 0, opening_price: Number(d.opening_price) || 0,
-      floor_price: Number(d.floor_price) || 0, max_step: Number(d.max_step) || 0,
+      ...d, opening_price: Number(d.opening_price) || 0, floor_price: Number(d.floor_price) || 0, max_step: Number(d.max_step) || 0,
+      ...(d.lot_mode === 'line'
+        ? {
+            sku: '',
+            // Start with exactly what the check showed; the server checks it again.
+            lot_items: d.lot_items ?? (lotCheck.value ? lotCheck.value.variants.map(v => ({ sku: v.sku, quantity: v.quantity })) : null),
+            quantity: lotCheck.value?.quantity || 0,
+          }
+        : { quantity: Number(d.quantity) || 0, line_code: '', lot_colors: [], lot_sizes: [], lot_items: null }),
     })
     sessionId.value = data.session_id || ''
     messages.value = []
@@ -416,6 +508,11 @@ defineExpose({ start, send, answer, end, state, messages, managerLog, draft })
 }
 .bubble--manager {
   background: rgba(103, 58, 183, 0.1);
+}
+.lot-table :deep(th),
+.lot-table :deep(td) {
+  padding: 0 8px !important;
+  font-size: 0.8rem;
 }
 .state-grid {
   display: grid;
