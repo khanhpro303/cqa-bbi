@@ -129,6 +129,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			return grant, errors.New("specialist permission signing is unavailable")
 		}
 		permissions.PersonalZaloSessionID = grant.flowScope
+		permissions.GroupChat = req.ThreadType == personalZaloThreadGroup
 		// After grantHash: stillAuthorized compares it with freshly resolved
 		// ERP permissions, which carry no agent.
 		plan.Sign(&permissions)

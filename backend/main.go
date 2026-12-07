@@ -27,6 +27,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/promotions"
 	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/vietbui/chat-quality-agent/reconciliationjob"
+	"github.com/vietbui/chat-quality-agent/salesmissions"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
 
@@ -92,6 +93,8 @@ func main() {
 	go engine.RunPersonalZaloAttachmentArchive(importCtx)
 	go casework.RunAttachmentArchive(importCtx)
 	go engine.RunInternalWorkRefinement(importCtx)
+	// Sales missions: start scheduled missions and send waiting openings.
+	go salesmissions.RunScheduler(importCtx)
 
 	// A separate, opt-in read-only CDP connection supplies CRM promotions.
 	var cdpPromotions promotions.Source

@@ -70,6 +70,8 @@ func AITaskModelOptions() []AITaskModelOption {
 		{AITaskModelSetting{Key: PromptReconSendZaloAI}, "Đối soát định kỳ: AI soạn lời nhắn Zalo", "Đối soát", "text"},
 		{AITaskModelSetting{Key: PromptReconSendEmailAI}, "Đối soát định kỳ: AI soạn email", "Đối soát", "text"},
 		{AITaskModelSetting{Key: PromptSalesMissionFollowup}, "Bán hàng: nhắn tiếp khách sau chỉ thị", "Bán hàng", "text"},
+		{AITaskModelSetting{Key: PromptSalesMissionOpening}, "Bán hàng: bot nhắn chào hàng trước", "Bán hàng", "text"},
+		{AITaskModelSetting{Key: PromptSalesOpeningChoice}, "Bán hàng: đọc trả lời về chỗ mở lời", "Bán hàng", "text"},
 	}
 }
 

@@ -3,6 +3,7 @@ package agents
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -113,6 +114,52 @@ func SalesPlan(ctx context.Context, tenantID, agentKey string) (Plan, bool, erro
 		}
 	}
 	return Plan{}, false, nil
+}
+
+// WithSales lets the channel's coordinator choose, message by message,
+// between its own agents and the sales agent of a customer's mission: the
+// sales agent joins the candidates instead of taking every message, so a
+// question about debt or an old order still reaches the agent for it. hint
+// is added to the sales agent's description for the coordinator. engaged (a
+// negotiation under way) makes the sales agent the one that answers when the
+// coordinator cannot choose. When the channel has no agent for customers,
+// the sales plan answers alone.
+func (p Plan) WithSales(sales Plan, engaged bool, hint string) Plan {
+	if sales.Mode != ModeAgent {
+		return p
+	}
+	if p.Mode != ModeAgent {
+		return sales
+	}
+	a := sales.Selection.Agent
+	if hint = strings.TrimSpace(hint); hint != "" {
+		a.Description = strings.TrimSpace(a.Description + " " + hint)
+	}
+	team := sales.Selection.Team
+	p.Selection.SalesTeam = &team
+	candidates := make([]Agent, 0, len(p.Selection.Candidates)+1)
+	found := false
+	for _, c := range p.Selection.Candidates {
+		if c.Key == a.Key {
+			c, found = a, true
+		}
+		candidates = append(candidates, c)
+	}
+	if len(candidates) == 0 {
+		candidates = append(candidates, p.Selection.Agent)
+		found = p.Selection.Agent.Key == a.Key
+	}
+	if !found {
+		candidates = append(candidates, a)
+	}
+	p.Selection.Candidates = candidates
+	if p.Selection.Agent.Key == a.Key {
+		p.Selection.Agent = a
+	}
+	if engaged {
+		p.Selection.Agent, p.Selection.Reason, p.Reason = a, "sales_mission", "sales_mission"
+	}
+	return p
 }
 
 // SalesConsolePlan is the plan for the sales test console: the sales agent

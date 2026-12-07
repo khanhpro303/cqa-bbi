@@ -74,6 +74,29 @@ type SalesMission struct {
 	// shown to the bot in the mission brief.
 	LastInstruction string     `gorm:"type:text" json:"last_instruction"`
 	InstructionAt   *time.Time `json:"instruction_at"`
+	// StartAt: the mission waits (status scheduled) until this time, then
+	// runs and, with OpenFirst, the bot writes first. nil = from saving.
+	StartAt *time.Time `json:"start_at"`
+	// ChatScope is where the sales agent takes the customer's messages:
+	// all, private (1:1 chats) or group (Zalo groups of the customer).
+	ChatScope string `gorm:"type:varchar(8);not null;default:'all'" json:"chat_scope"`
+	// OpenFirst: the bot writes to the customer first when the mission
+	// starts ("Bot nhắn chào hàng trước"). OpeningContact is the chat picked
+	// for it ("" = the reachable chat the customer wrote in last).
+	OpenFirst      bool   `gorm:"not null;default:false" json:"open_first"`
+	OpeningContact string `gorm:"type:varchar(80);not null;default:''" json:"opening_contact"`
+	// What became of the opening message: sending | sent | failed |
+	// no_contact ("" = not tried). OpeningVia names the chat it went to.
+	OpeningStatus string     `gorm:"type:varchar(16);not null;default:''" json:"opening_status"`
+	OpeningText   string     `gorm:"type:text" json:"opening_text"`
+	OpeningVia    string     `gorm:"type:varchar(255);not null;default:''" json:"opening_via"`
+	OpeningError  string     `gorm:"type:varchar(500);not null;default:''" json:"opening_error"`
+	OpeningAt     *time.Time `json:"opening_at"`
+	// An automatic opening waits while the chat is busy (status waiting):
+	// it is tried again at OpeningNextAt, and given up two hours after
+	// OpeningWaitSince.
+	OpeningNextAt    *time.Time `json:"opening_next_at"`
+	OpeningWaitSince *time.Time `json:"opening_wait_since"`
 	// Sandbox marks a mission made in the sales test console (Agents AI ›
 	// Thử Sales agent): only that console sees it; real chats, lists,
 	// reports and the person in charge never do.
@@ -164,6 +187,11 @@ type SalesMissionQuestion struct {
 	ChatGroupID   string `gorm:"type:varchar(128);not null;default:''" json:"-"`
 	PersonalZalo  bool   `gorm:"not null;default:false" json:"personal_zalo"`
 	AgentKey      string `gorm:"type:varchar(64);not null;default:''" json:"agent_key"`
+	// Kind: "" (a negotiation question from the bot) or "opening" (the bot
+	// could not write to the customer first and asks where to). Options are
+	// the choices the question listed.
+	Kind    string                `gorm:"type:varchar(16);not null;default:''" json:"kind"`
+	Options []SalesQuestionOption `gorm:"type:json;serializer:json" json:"options"`
 	// Sandbox: asked in the sales test console; never delivered, and real
 	// replies of the person in charge never answer it.
 	Sandbox bool `gorm:"not null;default:false" json:"sandbox"`
@@ -178,3 +206,12 @@ type SalesMissionQuestion struct {
 }
 
 func (SalesMissionQuestion) TableName() string { return "sales_mission_questions" }
+
+// SalesQuestionOption is one choice a question to the person in charge
+// listed: its number in the message, what it does (a chat's key, "wait",
+// "pause") and how it was put.
+type SalesQuestionOption struct {
+	ID    string `json:"id"`
+	Key   string `json:"key"`
+	Label string `json:"label"`
+}

@@ -38,6 +38,9 @@ const (
 	StatusLost = "lost"
 	// StatusNeedsManager: the agent handed the deal to a person.
 	StatusNeedsManager = "needs_manager"
+	// StatusScheduled: saved with a start time still ahead; the bot does
+	// not sell yet.
+	StatusScheduled = "scheduled"
 	// StatusCancelled: a manager cancelled it.
 	StatusCancelled = "cancelled"
 	// StatusExpired: the deadline passed before a deal.
@@ -78,7 +81,28 @@ const (
 	EventOrderFailed    = "order_failed"
 	EventConfirmExpired = "confirm_expired"
 	EventExpired        = "expired"
+	// EventStarted: a scheduled mission reached its start time.
+	EventStarted = "started"
 )
+
+// Chat scopes: where the sales agent takes the customer's messages.
+const (
+	ScopeAll     = "all"
+	ScopePrivate = "private"
+	ScopeGroup   = "group"
+)
+
+// ScopeAllows reports whether a mission with scope works in a group chat
+// (group) or a 1:1 chat.
+func ScopeAllows(scope string, group bool) bool {
+	switch scope {
+	case ScopePrivate:
+		return !group
+	case ScopeGroup:
+		return group
+	}
+	return true
+}
 
 // Actors of events.
 const (
@@ -153,6 +177,14 @@ type Input struct {
 	LotSizes      []string  `json:"lot_sizes"`
 	LotWarehouses []string  `json:"lot_warehouses"`
 	LotItems      []LotItem `json:"lot_items"`
+	// OpenFirst: the bot writes to the customer first ("Bot nhắn chào hàng
+	// trước"), in the chat OpeningContact (a Contact.Key; "" = the best).
+	OpenFirst      bool   `json:"open_first"`
+	OpeningContact string `json:"opening_contact"`
+	// StartAt: the mission runs from then (nil = now). ChatScope: all,
+	// private or group ("" = all).
+	StartAt   *time.Time `json:"start_at"`
+	ChatScope string     `json:"chat_scope"`
 }
 
 // Normalize trims and checks a manager's input.
@@ -165,6 +197,20 @@ func Normalize(in Input) (Input, error) {
 	in.CloseMode = strings.TrimSpace(in.CloseMode)
 	in.AlertGroupID = strings.TrimSpace(in.AlertGroupID)
 	in.OwnerUserID = strings.TrimSpace(in.OwnerUserID)
+	in.OpeningContact = strings.TrimSpace(in.OpeningContact)
+	switch in.ChatScope = strings.TrimSpace(strings.ToLower(in.ChatScope)); in.ChatScope {
+	case "":
+		in.ChatScope = ScopeAll
+	case ScopeAll, ScopePrivate, ScopeGroup:
+	default:
+		return in, fieldErr("chat_scope", "chỗ tư vấn không hợp lệ")
+	}
+	if in.StartAt != nil && in.Deadline != nil && !in.StartAt.Before(*in.Deadline) {
+		return in, fieldErr("start_at", "giờ bắt đầu phải trước hạn chót")
+	}
+	if len(in.OpeningContact) > 80 {
+		return in, fieldErr("opening_contact", "chat để bot nhắn trước không hợp lệ")
+	}
 	if in.WholeLot == nil {
 		whole := true
 		in.WholeLot = &whole
@@ -387,6 +433,8 @@ func StatusLabel(status string) string {
 		return "đang đàm phán"
 	case StatusPaused:
 		return "tạm dừng"
+	case StatusScheduled:
+		return "chờ tới giờ bắt đầu"
 	case StatusAwaitingConfirm:
 		return "đã chốt giá, chờ khách XÁC NHẬN đơn"
 	case StatusWon:
@@ -494,6 +542,13 @@ func Brief(m models.SalesMission, loc *time.Location, pending ...models.SalesMis
 			at = " (" + m.InstructionAt.In(loc).Format("15:04 02/01") + ")"
 		}
 		fmt.Fprintf(&b, "Chỉ thị mới nhất của người phụ trách%s:\n%s\n", at, instruction)
+	}
+	if m.OpeningStatus == OpeningSent && strings.TrimSpace(m.OpeningText) != "" {
+		at := ""
+		if m.OpeningAt != nil {
+			at = " lúc " + m.OpeningAt.In(loc).Format("15:04 02/01")
+		}
+		fmt.Fprintf(&b, "Bot đã nhắn chào hàng trước%s (khách chưa nhắn gì lúc đó): %s\n", at, oneLine(m.OpeningText))
 	}
 	for _, q := range pending {
 		fmt.Fprintf(&b, "Đang chờ người phụ trách trả lời (hỏi lúc %s): %s\nChưa có trả lời thì giữ giá đang chào, nói khách đang xin ý kiến và hỏi thêm nhu cầu; không hỏi lại câu này.\n",

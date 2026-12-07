@@ -47,6 +47,10 @@
             variant="outlined" density="compact" />
         </v-col>
         <v-col cols="12">
+          <v-switch v-model="draft.open_first" color="primary" inset density="compact" :label="$t('sc_open_first')" :hint="$t('sc_open_first_hint')"
+            persistent-hint data-testid="sc-open-first" />
+        </v-col>
+        <v-col cols="12">
           <v-radio-group v-model="draft.close_mode" :label="$t('sm_field_close_mode')" density="compact" hide-details inline>
             <v-radio value="customer_confirm" :label="$t('sc_close_customer_confirm')" />
             <v-radio value="manager" :label="$t('sc_close_manager')" />
@@ -71,18 +75,20 @@
               <div class="text-subtitle-2 font-weight-bold">{{ $t('sc_customer_side') }}: {{ state.mission.customer_code }} {{ state.mission.customer_name }}</div>
               <div class="text-caption text-medium-emphasis">{{ agentName }} · {{ $t('sc_simulated') }}</div>
             </div>
+            <v-btn v-if="!messages.length" size="small" variant="tonal" color="primary" prepend-icon="mdi-message-arrow-right-outline" :loading="opening"
+              data-testid="sc-open-now" @click="openFirst">{{ $t('sc_open_now') }}</v-btn>
             <v-btn size="small" variant="outlined" prepend-icon="mdi-restart" data-testid="sc-end" @click="end">{{ $t('sc_end') }}</v-btn>
           </div>
           <v-divider />
           <div ref="chatBox" class="chat-body pa-3 flex-grow-1">
-            <div v-if="!messages.length" class="text-caption text-medium-emphasis text-center py-6">{{ $t('sc_chat_empty') }}</div>
+            <div v-if="!messages.length && !opening" class="text-caption text-medium-emphasis text-center py-6">{{ $t('sc_chat_empty') }}</div>
             <div v-for="(m, i) in messages" :key="i" class="d-flex mb-2" :class="m.role === 'customer' ? 'justify-end' : 'justify-start'">
               <div class="bubble" :class="`bubble--${m.role}`" :data-testid="`sc-msg-${m.role}`">
                 <div v-if="m.label" class="text-caption font-weight-bold mb-1">{{ m.label }}</div>
                 <div class="bubble-text">{{ m.text }}</div>
               </div>
             </div>
-            <div v-if="sending" class="text-caption text-medium-emphasis">{{ $t('sc_typing') }}</div>
+            <div v-if="sending || opening" class="text-caption text-medium-emphasis" data-testid="sc-typing">{{ $t('sc_typing') }}</div>
           </div>
           <v-divider />
           <div class="pa-3">
@@ -257,6 +263,8 @@ function eventNote(e: { kind: string, text: string }) {
 const draft = ref({
   agent_key: '', customer_code: '', sku: '', quantity: 100, whole_lot: true, opening_price: 0, floor_price: 0, max_step: 0, brief: '',
   close_mode: 'customer_confirm' as 'customer_confirm' | 'manager',
+  // As on a real mission, the bot greets the customer first.
+  open_first: true,
   // The lot as on the missions page: one SKU, or a whole product line
   // narrowed by colour and size, from the warehouses the tester allows.
   lot_mode: 'sku' as 'sku' | 'line', line_code: '', lot_colors: [] as string[], lot_sizes: [] as string[], lot_warehouses: [] as string[],
@@ -310,6 +318,7 @@ async function start() {
     seen.clear()
     usage.value = null
     applyState(data.state)
+    if (d.open_first) void openFirst()
   } catch (e: any) {
     const data = e?.response?.data
     if (data?.field) errors.value = { [data.field]: data.message }
@@ -391,6 +400,25 @@ async function send() {
   }
 }
 
+// The bot's opening, written as on a real mission and sent nowhere.
+const opening = ref(false)
+async function openFirst() {
+  if (!state.value || opening.value) return
+  opening.value = true
+  chatError.value = ''
+  scrollChat()
+  try {
+    const { data } = await api.post(`${base.value}/sales-console/sessions/${state.value.mission.id}/opening`)
+    if (data.reply) messages.value.push({ role: 'bot', label: t('sc_open_label'), text: data.reply })
+    if (data.state) applyState(data.state)
+  } catch (e: any) {
+    chatError.value = e?.response?.data?.message || t('sc_open_failed')
+  } finally {
+    opening.value = false
+    scrollChat()
+  }
+}
+
 async function answer() {
   const text = answerText.value.trim()
   if (!text || answering.value || !state.value) return
@@ -417,7 +445,7 @@ async function answer() {
   }
 }
 
-defineExpose({ start, send, answer, end, state, messages, managerLog, draft })
+defineExpose({ start, send, answer, end, openFirst, state, messages, managerLog, draft })
 </script>
 
 <style scoped>

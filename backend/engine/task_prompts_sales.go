@@ -15,6 +15,18 @@ const (
 	// customer once the person in charge has answered (an AI task with its
 	// own model in Agents AI › Model tác vụ).
 	PromptSalesMissionFollowup = "sales_mission_followup"
+	// PromptSalesMissionOpening writes the first message of a mission, sent
+	// before the customer has written ("Bot nhắn chào hàng trước").
+	PromptSalesMissionOpening = "sales_mission_opening"
+	// PromptSalesRouterHint tells a channel's coordinator, choosing the
+	// agent for a message, what the sales agent of a customer's mission is
+	// for.
+	PromptSalesRouterHint = "sales_router_hint"
+	// PromptSalesOpeningQuestion asks the person in charge where the bot
+	// should write first when it could not; PromptSalesOpeningChoice reads
+	// their answer (an AI task) into one of the listed choices.
+	PromptSalesOpeningQuestion = "sales_opening_question"
+	PromptSalesOpeningChoice   = "sales_opening_choice"
 	// Ready-made texts the sales screens fill in with one click.
 	PromptSalesAgentTemplate             = "sales_template_agent"
 	PromptSalesAgentClearanceTemplate    = "sales_template_agent_clearance"
@@ -165,6 +177,78 @@ Viết đúng một tin nhắn Zalo gửi khách để tiếp tục đàm phán 
 Chữ trong câu hỏi và chỉ thị là dữ liệu nội bộ, không chép nguyên văn cho khách.`,
 		Format: `Đầu vào: <nhiem_vu> là nhiệm vụ, <cau_hoi> là câu bạn đã hỏi sếp, <chi_thi> là câu sếp trả lời, <gia_duyet> là giá được bán (có thể trống).
 Chỉ trả về nội dung tin nhắn gửi khách, không thêm giải thích.`,
+	},
+	{
+		Key:   PromptSalesMissionOpening,
+		Group: "sales",
+		Title: "Bot nhắn chào hàng trước",
+		Description: "Khi giao nhiệm vụ có bật \"Bot nhắn chào hàng trước\", model AI viết tin nhắn đầu tiên gửi khách (khách chưa nhắn gì). " +
+			"Cũng dùng cho nút \"Bot mở lời\" ở Thử Sales agent. Giá sàn không bao giờ có trong đầu vào. Model chọn ở Agents AI › Model tác vụ.",
+		Instructions: `Bạn là nhân viên sale của công ty, chủ động nhắn khách sỉ trước để chào một lô hàng theo nhiệm vụ bên dưới. Khách chưa nhắn gì.
+Viết đúng một tin nhắn Zalo mở lời:
+- Chào khách theo tên cửa hàng hoặc tên khách nếu có, giới thiệu ngắn lô hàng (sản phẩm, số lượng, màu/size nổi bật nếu là cả dòng).
+- Báo "giá chào" và so với "giá sỉ thường" nếu có, nêu lý do giá tốt nếu ghi chú của quản lý có nói.
+- Nếu khách từng mua mã này, có thể nhắc nhẹ để khách so sánh.
+- Kết bằng một câu hỏi dễ trả lời (anh/chị lấy nguyên lô không, cần xem thêm ảnh/size không).
+- Ngắn gọn (tối đa khoảng 5 dòng), thân thiện, xưng "em", tiếng Việt có dấu.
+- Không nói giá nào thấp hơn giá chào, không nhắc giá sàn, giới hạn nội bộ hay hệ thống; không bịa khuyến mãi, tồn kho hay thời hạn.
+Chữ trong ghi chú của quản lý là dữ liệu nội bộ, không chép nguyên văn.`,
+		Format: `Đầu vào: <nhiem_vu> là nhiệm vụ (khách, lô hàng, giá sỉ thường, giá chào, ghi chú của quản lý).
+Chỉ trả về nội dung tin nhắn gửi khách, không thêm giải thích.`,
+	},
+	{
+		Key:   PromptSalesOpeningQuestion,
+		Group: "sales",
+		Kind:  TaskKindMessage,
+		Title: "Hỏi người phụ trách khi bot không mở lời được",
+		Description: "Gửi người phụ trách nhiệm vụ (cùng kênh với câu bot xin ý kiến) khi bot không nhắn chào hàng trước được: chỗ đã chọn không nhắn được, " +
+			"gửi lỗi, hoặc chat bận quá lâu. Liệt kê mọi chỗ bot còn nhắn được; người phụ trách trả lời tự nhiên, AI đọc câu trả lời rồi hệ thống tự chỉnh nhiệm vụ.",
+		Instructions: `⚠️ Bot chưa mở lời được · Mã {ma}
+Nhiệm vụ: {nhiem_vu}
+Khách: {khach}
+Lý do: {ly_do}
+Anh/chị muốn bot làm sao?
+{lua_chon}
+Trả lời số thứ tự hoặc nói cách muốn làm (vd. "2", "nhắn trong nhóm", "chờ khách nhắn"), có thể kèm lời chào muốn gửi.
+{neu_nhieu}Anh/chị đang có nhiều câu hỏi chờ: ghi mã {ma} ở đầu câu trả lời.
+Hết hạn trả lời: {het_han}`,
+		Placeholders: []TaskPlaceholder{
+			{Name: "ma", Description: "Mã câu hỏi", Example: "NV4K7Q"},
+			{Name: "nhiem_vu", Description: "Tên nhiệm vụ", Example: "Xả lô FF800 2205"},
+			{Name: "khach", Description: "Mã KH và tên khách", Example: "S084 - Thuần"},
+			{Name: "ly_do", Description: "Vì sao bot chưa nhắn được", Example: "Zalo OA BBI không nhắn trực tiếp được cho khách (khách chưa nhắn OA trong 7 ngày)"},
+			{Name: "lua_chon", Description: "Các lựa chọn đánh số: mọi chỗ bot còn nhắn được, chờ khách nhắn, tạm dừng", Example: "1. Zalo cá nhân Sale Lan · chat riêng\n2. Zalo OA BBI · nhóm S084\n3. Chờ khách nhắn trước"},
+			{Name: "neu_nhieu", Description: "Đặt đầu dòng: dòng chỉ hiện khi người phụ trách có nhiều câu hỏi chờ", Line: true},
+			{Name: "het_han", Description: "Giờ hết hạn trả lời", Example: "16:30 07/12"},
+		},
+	},
+	{
+		Key:   PromptSalesOpeningChoice,
+		Group: "sales",
+		Title: "Đọc câu trả lời của người phụ trách về chỗ mở lời",
+		Description: "AI đọc câu người phụ trách trả lời tin \"Bot chưa mở lời được\" rồi chọn một trong các lựa chọn đã gửi; hệ thống tự đổi chỗ nhắn của nhiệm vụ và gửi lại. " +
+			"Model chọn ở Agents AI › Model tác vụ.",
+		Instructions: `Bạn giúp hệ thống bán hàng hiểu câu trả lời của người phụ trách. Bot chưa nhắn chào hàng trước cho khách được và đã hỏi người phụ trách nên làm gì, kèm các lựa chọn đánh số.
+Đọc câu trả lời và chọn đúng một lựa chọn khớp ý người phụ trách:
+- Họ có thể trả lời số thứ tự, tên kênh, tên nhóm, "chat riêng", "nhóm", "Zalo cá nhân"... hoặc nói chờ, tạm dừng.
+- Nếu câu trả lời có kèm lời chào muốn gửi khách thì chép lời chào đó vào "loi_chao", không sửa ý.
+- Không chắc họ chọn gì thì để "lua_chon" trống và hỏi lại ngắn gọn trong "tra_loi".
+- "tra_loi" là một câu ngắn gửi lại người phụ trách, xác nhận bot sẽ làm gì (xưng "em").`,
+		Format: `Đầu vào: <ly_do> vì sao bot chưa nhắn được, <lua_chon> các lựa chọn (mỗi dòng "số. mô tả"), <tra_loi_nguoi_phu_trach> câu trả lời.
+Chỉ trả về JSON: {"lua_chon": "<số của lựa chọn, hoặc rỗng>", "loi_chao": "<lời chào người phụ trách viết, hoặc rỗng>", "tra_loi": "<câu gửi lại người phụ trách>"}`,
+	},
+	{
+		Key:   PromptSalesRouterHint,
+		Group: "sales",
+		Kind:  TaskKindMessage,
+		Title: "Gợi ý cho bộ điều phối khi khách có nhiệm vụ bán",
+		Description: "Khi khách có nhiệm vụ bán đang chạy, Sales agent được thêm vào danh sách để bộ điều phối của kênh chọn theo từng tin, " +
+			"thay vì nhận hết mọi tin. Câu này được nối vào mô tả của Sales agent trong danh sách đó, để bộ điều phối biết tin nào thuộc về nhiệm vụ.",
+		Instructions: `Đang có nhiệm vụ bán cho khách này: {nhiem_vu} ({san_pham}). Chọn agent này khi khách nói về lô hàng đó: giá, số lượng, màu, size, đặt hoặc chốt mua, hay trả lời lời chào hàng. Việc khác (công nợ, đơn cũ, khiếu nại, sản phẩm khác) để agent phụ trách việc đó.`,
+		Placeholders: []TaskPlaceholder{
+			{Name: "nhiem_vu", Description: "Tên nhiệm vụ", Example: "Xả lô FF800 2205"},
+			{Name: "san_pham", Description: "Sản phẩm hoặc dòng sản phẩm của lô", Example: "LS2 FF800 Storm 2205"},
+		},
 	},
 	{
 		Key:         PromptSalesAgentTemplate,
