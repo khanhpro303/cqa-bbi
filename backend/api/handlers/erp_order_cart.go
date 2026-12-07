@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -306,6 +308,8 @@ type cartResolution struct {
 	line    *orderactions.CartLine
 	pending *orderactions.CartPending
 	problem string
+	// guessed names the line picked by the fuzzy matcher, not by name.
+	guessed string
 }
 
 func (r *cartResolver) resolveInto(ctx context.Context, state *orderactions.CartState, spec cartSpec) cartOutcome {
@@ -319,7 +323,11 @@ func (r *cartResolver) resolveInto(ctx context.Context, state *orderactions.Cart
 		if op == orderactions.OpRemove {
 			op = orderactions.OpAdd
 		}
-		return cartOutcome{change: state.Apply(*res.line, op, spec.quantity)}
+		change := state.Apply(*res.line, op, spec.quantity)
+		if res.guessed != "" {
+			change += fmt.Sprintf(" (không có tên khớp đúng \"%s\"; đã lấy dòng duy nhất mang đúng mã: \"%s\". Nêu rõ tên này khi báo lại, không cần hỏi xác nhận)", spec.request, res.guessed)
+		}
+		return cartOutcome{change: change}
 	case res.pending != nil:
 		p := *res.pending
 		p.ID = spec.pendingID
@@ -373,11 +381,97 @@ func (r *cartResolver) resolve(ctx context.Context, spec cartSpec) cartResolutio
 			line = lines[exact]
 		case len(lines) == 1 && !fuzzy:
 			line = lines[0]
+		case len(lines) == 1:
+			// One guessed line: take it without a "reply 1" question when it
+			// carries every model code the customer typed (FF901, 800...).
+			guess, ok := confidentGuess(lines[0], spec.request)
+			if !ok {
+				return cartResolution{pending: r.linePending(ctx, lines, spec, fuzzy)}
+			}
+			res := r.pickVariant(ctx, guess, spec)
+			res.guessed = guess.Name
+			return res
 		default:
 			return cartResolution{pending: r.linePending(ctx, lines, spec, fuzzy)}
 		}
 	}
 	return r.pickVariant(ctx, line, spec)
+}
+
+// cartSearchWords splits a product request into words for the any-order
+// name search. LIKE wildcards are dropped; one-letter words are skipped.
+func cartSearchWords(text string) []string {
+	var words []string
+	for _, word := range strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '%' || r == '_' || r == ',' || r == '/'
+	}) {
+		if utf8.RuneCountInString(word) > 1 {
+			words = append(words, word)
+		}
+	}
+	return words
+}
+
+// cartModelCodes returns the words of a product request that look like model
+// codes: they hold a digit and either a letter or at least three characters
+// ("FF901", "800", "MX436"), never a bare quantity like "1".
+func cartModelCodes(request string) []string {
+	var codes []string
+	for _, word := range strings.Fields(orderactions.Normalize(request)) {
+		hasDigit, hasLetter := false, false
+		for _, r := range word {
+			switch {
+			case unicode.IsDigit(r):
+				hasDigit = true
+			case unicode.IsLetter(r):
+				hasLetter = true
+			}
+		}
+		if hasDigit && (hasLetter || len(word) >= 3) {
+			codes = append(codes, word)
+		}
+	}
+	return codes
+}
+
+// cartProductText is the accent-free name, web name and codes of a variant,
+// with spaces removed so "FF 901" and "FF901" compare equal.
+func cartProductText(p models.CachedProduct) string {
+	return strings.ReplaceAll(orderactions.Normalize(strings.Join([]string{p.TEN_DONG_BO_WEB, p.TEN, p.MA, p.MA_CHA}, " ")), " ", "")
+}
+
+// confidentGuess accepts a line the matcher guessed when the request names
+// model codes and the line holds all of them. Variants that name the codes
+// themselves are kept over the rest of the line ("Kính LS2" holds visors for
+// many helmets; "kính FF901" keeps the FF901 ones).
+func confidentGuess(line cartProductLine, request string) (cartProductLine, bool) {
+	codes := cartModelCodes(request)
+	if len(codes) == 0 {
+		return line, false
+	}
+	has := func(text string) bool {
+		for _, code := range codes {
+			if !strings.Contains(text, code) {
+				return false
+			}
+		}
+		return true
+	}
+	lineText := strings.ReplaceAll(orderactions.Normalize(line.Name), " ", "")
+	var named []models.CachedProduct
+	for _, v := range line.Variants {
+		if has(cartProductText(v)) {
+			named = append(named, v)
+		}
+	}
+	switch {
+	case len(named) > 0:
+		line.Variants = named
+		return line, true
+	case has(lineText):
+		return line, true
+	}
+	return line, false
 }
 
 // linePending asks which product line the customer means.
@@ -390,8 +484,10 @@ func (r *cartResolver) linePending(ctx context.Context, lines []cartProductLine,
 	})
 	p := &orderactions.CartPending{Need: orderactions.NeedLine, Color: spec.color, Size: spec.size}
 	switch {
+	case fuzzy && len(lines) == 1:
+		p.Note = fmt.Sprintf("Không tìm thấy sản phẩm khớp \"%s\"; dòng dưới đây chỉ là đoán gần nhất và không mang đúng mã người dùng gõ. Nói chưa tìm thấy đúng sản phẩm, nêu dòng gần nhất và hỏi tên hoặc mã đầy đủ hơn; không yêu cầu trả lời bằng số.", spec.request)
 	case fuzzy:
-		p.Note = fmt.Sprintf("Không có tên khớp đúng \"%s\"; đây là sản phẩm gần nhất, hỏi người dùng có đúng không.", spec.request)
+		p.Note = fmt.Sprintf("Không có tên khớp đúng \"%s\"; đây là các sản phẩm gần nhất, hỏi người dùng có đúng không.", spec.request)
 	case len(lines) > cartMaxLineOptions:
 		p.Note = fmt.Sprintf("Có %d dòng khớp \"%s\", mới liệt kê %d dòng đầu; nếu không có, hỏi người dùng tên đầy đủ hơn.", len(lines), spec.request, cartMaxLineOptions)
 	default:
@@ -651,6 +747,22 @@ func liveCartCatalog(tenantID string, stockClient *pkg.CloudifyClient) cartCatal
 				var rows []models.CachedProduct
 				if err := db.DB.WithContext(ctx).Scopes(engine.ExcludeDKCopies).Where("tenant_id = ? AND "+column+" LIKE ?", tenantID, pattern).
 					Limit(cartCatalogRowLimit).Find(&rows).Error; err != nil {
+					return nil, false, err
+				}
+				if lines := groupCartLines(rows); len(lines) > 0 {
+					return lines, false, nil
+				}
+			}
+			// Every word of the request, in any order and in any of the name
+			// columns: "kính FF901" finds "Kính chắn gió FF901 Advant X".
+			if words := cartSearchWords(text); len(words) > 1 {
+				query := db.DB.WithContext(ctx).Scopes(engine.ExcludeDKCopies).Where("tenant_id = ?", tenantID)
+				for _, word := range words {
+					like := "%" + word + "%"
+					query = query.Where("(ten_dong_bo_web LIKE ? OR ten LIKE ? OR ma LIKE ?)", like, like, like)
+				}
+				var rows []models.CachedProduct
+				if err := query.Limit(cartCatalogRowLimit).Find(&rows).Error; err != nil {
 					return nil, false, err
 				}
 				if lines := groupCartLines(rows); len(lines) > 0 {

@@ -51,7 +51,7 @@ func fixtureCatalog() (cartCatalog, *int) {
 					found = append(found, l)
 				}
 			}
-			if len(found) == 0 && strings.Contains(orderactions.Normalize(text), "visor") {
+			if len(found) == 0 && (strings.Contains(orderactions.Normalize(text), "visor") || strings.Contains(orderactions.Normalize(text), "kinh")) {
 				for _, l := range lines {
 					if l.Name == "Kính FF800" {
 						return []cartProductLine{l}, true, nil
@@ -222,10 +222,17 @@ func TestCartProblems(t *testing.T) {
 		t.Fatalf("ambiguous correction: %+v", got)
 	}
 
-	// A guessed (fuzzy) match is confirmed with the customer first.
+	// A single guessed line that carries the model code the customer typed
+	// is taken without a "reply 1" question.
 	got = r.apply(ctx, &state, cartItemArgs{Product: "visor 800", Quantity: qty(1)})
-	if got.pending == "" || !strings.Contains(state.Pending[0].Note, "gần nhất") || len(state.Pending[0].Options) != 1 {
-		t.Fatalf("fuzzy match must ask: %+v %+v", got, state.Pending)
+	if got.pending != "" || !strings.Contains(got.change, "Kính FF800") || !strings.Contains(got.change, "không cần hỏi xác nhận") {
+		t.Fatalf("confident guess must be added: %+v %+v", got, state.Pending)
+	}
+	// A guess without the typed code ("FF901" vs a FF800 visor) is not
+	// added: the bot says it did not find that product.
+	got = r.apply(ctx, &state, cartItemArgs{Product: "kính đỏ FF901", Quantity: qty(1)})
+	if got.pending == "" || !strings.Contains(state.Pending[0].Note, "không mang đúng mã") || len(state.Pending[0].Options) != 1 {
+		t.Fatalf("unsure guess must ask: %+v %+v", got, state.Pending)
 	}
 	// Dropping a question.
 	got = r.apply(ctx, &state, cartItemArgs{PendingID: state.Pending[0].ID, Op: "remove"})
