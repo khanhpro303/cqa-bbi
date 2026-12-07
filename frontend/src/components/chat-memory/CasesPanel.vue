@@ -55,12 +55,12 @@
 
     <v-table density="compact" hover class="cases-table" :class="{ 'cases-table--internal': internalWork }">
       <colgroup v-if="internalWork">
-        <col :style="{ width: compact ? '48%' : '33%' }" />
+        <col :style="{ width: compact ? '46%' : '31%' }" />
         <col v-if="!compact" style="width: 21%" />
-        <col :style="{ width: compact ? '22%' : '11%' }" />
-        <col :style="{ width: compact ? '16%' : '10%' }" />
-        <col v-if="!compact" style="width: 15%" />
-        <col :style="{ width: compact ? '14%' : '10%' }" />
+        <col :style="{ width: compact ? '24%' : '14%' }" />
+        <col :style="{ width: compact ? '16%' : '11%' }" />
+        <col v-if="!compact" style="width: 14%" />
+        <col :style="{ width: compact ? '14%' : '9%' }" />
       </colgroup>
       <thead>
         <tr>
@@ -135,15 +135,32 @@
               </div>
             </template>
           </td>
-          <td class="text-no-wrap">
+          <td class="iw-opened-cell text-no-wrap">
             <div class="iw-opened-time tabular-nums">
-              <v-icon v-if="internalWork" size="12" class="mr-1 text-medium-emphasis">mdi-clock-outline</v-icon>{{ formatDateTime(c.created_at) }}
+              <v-icon v-if="internalWork" size="12" class="iw-opened-icon">mdi-clock-outline</v-icon>
+              <span>{{ formatDateTime(c.created_at) }}</span>
             </div>
-            <div v-if="isActive(c.status)" class="text-caption iw-subline" :class="waitingHours(c.created_at) >= 24 ? 'text-error font-weight-medium' : 'text-medium-emphasis'">
-              {{ $t(internalWork ? 'iw_processing' : 'cc_waiting', { d: durationLabel(c.created_at) }) }}
+            <div v-if="isActive(c.status)" class="iw-subline">
+              <span
+                class="iw-duration-badge tabular-nums"
+                :class="isOverdue(c) ? 'iw-duration-badge--overdue' : 'iw-duration-badge--normal'"
+                :title="activeDurationTooltip(c)"
+                :aria-label="activeDurationTooltip(c)"
+                data-testid="case-active-duration"
+              >
+                <v-icon size="11" class="iw-duration-icon">{{ isOverdue(c) ? 'mdi-timer-alert-outline' : 'mdi-timer-outline' }}</v-icon>
+                <span class="iw-duration-text">{{ compactDurationLabel(c.created_at) }}</span>
+              </span>
             </div>
-            <div v-else-if="internalWork && c.status === 'resolved' && c.resolved_at" class="text-caption text-success iw-subline" data-testid="internal-work-duration">
-              {{ $t('iw_resolved_in', { d: durationLabel(c.created_at, c.resolved_at) }) }}
+            <div v-else-if="internalWork && c.status === 'resolved' && c.resolved_at" class="iw-subline" data-testid="internal-work-duration">
+              <span
+                class="iw-duration-badge iw-duration-badge--resolved tabular-nums"
+                :title="$t('iw_resolved_in', { d: durationLabel(c.created_at, c.resolved_at) })"
+                :aria-label="$t('iw_resolved_in', { d: durationLabel(c.created_at, c.resolved_at) })"
+              >
+                <v-icon size="11" class="iw-duration-icon">mdi-timer-check-outline</v-icon>
+                <span class="iw-duration-text">{{ compactDurationLabel(c.created_at, c.resolved_at) }}</span>
+              </span>
             </div>
           </td>
           <td v-if="!internalWork" class="text-center">
@@ -258,7 +275,7 @@ import api from '../../api'
 import CaseDialog from './CaseDialog.vue'
 import InternalWorkAssigneesDialog from './InternalWorkAssigneesDialog.vue'
 import {
-  assigneeInitial, type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, elapsedMinutes, issueTypeLabelKey, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName, waitingHours, workSourceIcon, workSourceText,
+  assigneeInitial, type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, formatCaseDuration, issueTypeLabelKey, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName, waitingHours, workSourceIcon, workSourceText,
 } from './labels'
 
 const props = withDefaults(defineProps<{
@@ -425,14 +442,15 @@ function workOriginTitle(c: CustomerCase) {
 
 function isActive(s: string) { return s === 'open' || s === 'in_progress' }
 function severityLabel(s: string) { const k = `cm_severity_${s}`; const v = t(k); return v === k ? s : v }
+function isOverdue(c: CustomerCase) { return waitingHours(c.created_at) >= 24 }
 function durationLabel(createdAt: string, endedAt?: string | null) {
-  const minutes = elapsedMinutes(createdAt, endedAt)
-  if (minutes < 60) return t('cc_minutes', { n: Math.max(1, minutes) })
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return t('cc_hours', { n: hours })
-  const days = Math.floor(hours / 24)
-  const remainingHours = hours % 24
-  return remainingHours ? t('iw_days_hours', { d: days, h: remainingHours }) : t('cc_days', { n: days })
+  return formatCaseDuration(createdAt, t, { endedAt })
+}
+function compactDurationLabel(createdAt: string, endedAt?: string | null) {
+  return formatCaseDuration(createdAt, t, { endedAt, compact: true })
+}
+function activeDurationTooltip(c: CustomerCase) {
+  return t(internalWork.value ? 'iw_processing' : 'cc_waiting', { d: durationLabel(c.created_at) })
 }
 function workSourceLabel(source?: string) {
   return workSourceText(source, t)
@@ -505,7 +523,7 @@ watch(() => props.initialCaseId, id => {
 }, { immediate: true })
 onMounted(() => load(1))
 
-defineExpose({ load, quickResolve, undoQuickResolve, resolvingIds, cases, status, channel, channelOptions, stream, streamOptions, selectChannel, internalWork, durationLabel })
+defineExpose({ load, quickResolve, undoQuickResolve, resolvingIds, cases, status, channel, channelOptions, stream, streamOptions, selectChannel, internalWork, durationLabel, compactDurationLabel })
 </script>
 
 <style scoped>
@@ -546,9 +564,13 @@ defineExpose({ load, quickResolve, undoQuickResolve, resolvingIds, cases, status
 }
 .cases-table--internal .title-cell,
 .cases-table--internal .customer-cell,
-.cases-table--internal .assignee-cell {
+.cases-table--internal .assignee-cell,
+.cases-table--internal .iw-opened-cell {
   max-width: none;
   min-width: 0;
+}
+.cases-table--internal .iw-opened-cell {
+  overflow: hidden;
 }
 
 .iw-title {
@@ -659,14 +681,77 @@ defineExpose({ load, quickResolve, undoQuickResolve, resolvingIds, cases, status
 .iw-opened-time {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
+  max-width: 100%;
   font-size: 0.8125rem;
   font-weight: 500;
   line-height: 1.35;
+  color: rgba(var(--v-theme-on-surface), 0.88);
+}
+.iw-opened-icon {
+  flex-shrink: 0;
+  color: rgba(var(--v-theme-on-surface), 0.52);
 }
 .iw-subline {
-  font-size: 0.72rem;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 4px;
+}
+.iw-duration-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 1.5px 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  font-size: 11px;
+  font-weight: 500;
   line-height: 1.3;
-  margin-top: 2px;
+  letter-spacing: 0.005em;
+  white-space: nowrap;
+}
+.iw-duration-icon {
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+.iw-duration-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.iw-duration-badge--normal {
+  color: rgba(var(--v-theme-on-surface), 0.66);
+  background: rgba(var(--v-theme-on-surface), 0.045);
+}
+.iw-duration-badge--overdue {
+  color: #c62828;
+  background: rgba(211, 47, 47, 0.075);
+  border-color: rgba(211, 47, 47, 0.16);
+  font-weight: 600;
+}
+.iw-duration-badge--resolved {
+  color: #2e7d32;
+  background: rgba(46, 125, 50, 0.08);
+  border-color: rgba(46, 125, 50, 0.18);
+  font-weight: 600;
+}
+:global(.v-theme--dark) .iw-duration-badge--normal {
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  background: rgba(var(--v-theme-on-surface), 0.08);
+}
+:global(.v-theme--dark) .iw-duration-badge--overdue {
+  color: #fca5a5;
+  background: rgba(244, 67, 54, 0.14);
+  border-color: rgba(248, 113, 113, 0.24);
+}
+:global(.v-theme--dark) .iw-duration-badge--resolved {
+  color: #86efac;
+  background: rgba(76, 175, 80, 0.14);
+  border-color: rgba(74, 222, 128, 0.24);
 }
 
 .iw-status-badge {
@@ -752,6 +837,15 @@ defineExpose({ load, quickResolve, undoQuickResolve, resolvingIds, cases, status
   .cases-table--internal :deep(tbody td) {
     padding: 3px 0 !important;
     border-bottom: 0 !important;
+  }
+  .cases-table--internal :deep(tbody td.iw-opened-cell) {
+    display: flex !important;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+  }
+  .cases-table--internal :deep(tbody td.iw-opened-cell) .iw-subline {
+    margin-top: 0;
   }
   .cases-table--internal .iw-action-cell {
     text-align: left !important;

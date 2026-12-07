@@ -5,7 +5,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import CasesPanel from '../components/chat-memory/CasesPanel.vue'
 import CaseDialog from '../components/chat-memory/CaseDialog.vue'
 import InternalWorkAssigneesDialog from '../components/chat-memory/InternalWorkAssigneesDialog.vue'
-import { buildSystemUserOptions, elapsedMinutes, matchesFoldedSearch, mergeCaseImages, parseCaseImages, waitingHours } from '../components/chat-memory/labels'
+import { buildSystemUserOptions, elapsedMinutes, formatCaseDuration, matchesFoldedSearch, mergeCaseImages, parseCaseImages, waitingHours } from '../components/chat-memory/labels'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), put: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
@@ -75,8 +75,47 @@ describe('Complaint cases panel', () => {
     })
     expect((wrapper.vm as any).internalWork).toBe(true)
     expect((wrapper.vm as any).durationLabel(resolved.created_at, resolved.resolved_at)).toBe('iw_days_hours')
+    expect((wrapper.vm as any).compactDurationLabel(resolved.created_at, resolved.resolved_at)).toBe('iw_days_hours_compact')
     expect(elapsedMinutes(resolved.created_at, resolved.resolved_at)).toBe(1_650)
-    expect(wrapper.find('[data-testid="internal-work-duration"]').exists()).toBe(true)
+    const durationEl = wrapper.get('[data-testid="internal-work-duration"]')
+    expect(durationEl.find('.iw-duration-badge--resolved').exists()).toBe(true)
+    expect(durationEl.get('.iw-duration-badge').attributes('title')).toBe('iw_resolved_in')
+    expect(durationEl.text()).toContain('iw_days_hours_compact')
+  })
+
+  it('renders compact overdue and normal duration badges without overflowing adjacent cells', async () => {
+    const overdueWork = {
+      ...sampleCase,
+      id: 'iw-overdue',
+      case_kind: 'internal_work' as const,
+      status: 'open',
+      created_at: new Date(Date.now() - (70 * 3_600_000)).toISOString(),
+    }
+    const freshWork = {
+      ...sampleCase,
+      id: 'iw-fresh',
+      case_kind: 'internal_work' as const,
+      status: 'in_progress',
+      created_at: new Date(Date.now() - (3 * 3_600_000)).toISOString(),
+    }
+    mocks.get.mockResolvedValue({ data: { data: [overdueWork, freshWork], total: 2, counts: { open: 1, in_progress: 1 }, channels: [] } })
+    const wrapper = shallowMount(CasesPanel, {
+      props: { tenantId: 't1', caseKind: 'internal_work' },
+      global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true },
+    })
+    await flushPromises()
+
+    const overdueBadge = wrapper.get('[data-testid="case-iw-overdue"] [data-testid="case-active-duration"]')
+    expect(overdueBadge.classes()).toContain('iw-duration-badge--overdue')
+    expect(overdueBadge.attributes('title')).toBe('iw_processing')
+    expect(overdueBadge.text()).toContain('iw_days_hours_compact')
+    expect(overdueBadge.html()).toContain('mdi-timer-alert-outline')
+
+    const freshBadge = wrapper.get('[data-testid="case-iw-fresh"] [data-testid="case-active-duration"]')
+    expect(freshBadge.classes()).toContain('iw-duration-badge--normal')
+    expect(freshBadge.attributes('title')).toBe('iw_processing')
+    expect(freshBadge.text()).toContain('cc_hours')
+    expect(freshBadge.html()).toContain('mdi-timer-outline')
   })
 
   it('does not label a cancelled internal work item as resolved', async () => {
@@ -94,6 +133,7 @@ describe('Complaint cases panel', () => {
     })
     await flushPromises()
     expect(wrapper.find('[data-testid="internal-work-duration"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="case-active-duration"]').exists()).toBe(false)
   })
 
   it('uses the internal-work detail API and keeps assignment read-only for members', async () => {
@@ -879,5 +919,15 @@ describe('case labels', () => {
     expect(matchesFoldedSearch('lam khai', ['Lâm Khải'])).toBe(true)
     expect(matchesFoldedSearch('cong no', ['Sales Admin Công Nợ'])).toBe(true)
     expect(matchesFoldedSearch('khai2', ['Lâm Khải', 'khai@bbi.vn'])).toBe(false)
+  })
+
+  it('formats full and compact durations consistently across ranges', () => {
+    const mockT = (k: string, p?: Record<string, unknown>) => `${k}:${p?.n ?? `${p?.d}-${p?.h}`}`
+    const now = Date.parse('2026-12-07T12:00:00Z')
+    expect(formatCaseDuration('2026-12-07T11:35:00Z', mockT, { now })).toBe('cc_minutes:25')
+    expect(formatCaseDuration('2026-12-07T07:00:00Z', mockT, { now })).toBe('cc_hours:5')
+    expect(formatCaseDuration('2026-12-04T12:00:00Z', mockT, { now, compact: true })).toBe('cc_days:3')
+    expect(formatCaseDuration('2026-12-04T14:00:00Z', mockT, { now })).toBe('iw_days_hours:2-22')
+    expect(formatCaseDuration('2026-12-04T14:00:00Z', mockT, { now, compact: true })).toBe('iw_days_hours_compact:2-22')
   })
 })

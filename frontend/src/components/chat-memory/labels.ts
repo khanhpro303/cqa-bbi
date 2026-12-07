@@ -386,6 +386,22 @@ export function elapsedMinutes(createdAt: string, endedAt?: string | null, now =
   return Math.max(0, Math.floor((end - start) / 60_000))
 }
 
+/** Format elapsed or resolution duration in full or compact table-badge form. */
+export function formatCaseDuration(
+  createdAt: string,
+  t: (key: string, params?: Record<string, unknown>) => string,
+  options?: { endedAt?: string | null; compact?: boolean; now?: number },
+): string {
+  const minutes = elapsedMinutes(createdAt, options?.endedAt, options?.now)
+  if (minutes < 60) return t('cc_minutes', { n: Math.max(1, minutes) })
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return t('cc_hours', { n: hours })
+  const days = Math.floor(hours / 24)
+  const remainingHours = hours % 24
+  if (!remainingHours) return t('cc_days', { n: days })
+  return t(options?.compact ? 'iw_days_hours_compact' : 'iw_days_hours', { d: days, h: remainingHours })
+}
+
 export interface CaseStream {
   key: string
   name: string

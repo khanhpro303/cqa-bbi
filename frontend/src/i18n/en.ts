@@ -1704,6 +1704,7 @@ export default {
   iw_processing: "processing for {d}",
   iw_resolved_in: "resolved in {d}",
   iw_days_hours: "{d} days {h} h",
+  iw_days_hours_compact: "{d}d {h}h",
   iw_detail: "Work details",
   iw_evidence: "Original request",
   iw_history: "Processing log",

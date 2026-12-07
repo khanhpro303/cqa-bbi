@@ -369,7 +369,7 @@ import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import {
   assigneeInitial, type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, type InternalWorkAssigneeOption, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
-  elapsedMinutes, formatDateOnly, formatTimeOnly, isLineRedundantInRefs, issueTypeLabelKey, matchesFoldedSearch, mergeCaseImages, normalizeComparableText, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName,
+  formatCaseDuration, formatDateOnly, formatTimeOnly, isLineRedundantInRefs, issueTypeLabelKey, matchesFoldedSearch, mergeCaseImages, normalizeComparableText, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName,
   workSourceColor, workSourceIcon, workSourceText,
 } from './labels'
 
@@ -894,13 +894,7 @@ function eventDisplayText(e: CaseEvent) {
   return out.join('\n')
 }
 function durationLabel(createdAt: string, endedAt?: string | null) {
-  const minutes = elapsedMinutes(createdAt, endedAt)
-  if (minutes < 60) return t('cc_minutes', { n: Math.max(1, minutes) })
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return t('cc_hours', { n: hours })
-  const days = Math.floor(hours / 24)
-  const remainingHours = hours % 24
-  return remainingHours ? t('iw_days_hours', { d: days, h: remainingHours }) : t('cc_days', { n: days })
+  return formatCaseDuration(createdAt, t, { endedAt })
 }
 function workSourceLabel(source?: string) {
   return workSourceText(source, t)
