@@ -147,6 +147,58 @@ describe('SalesMissionsPanel', () => {
   })
 })
 
+describe('SalesMissionsPanel line lots', () => {
+  beforeEach(() => {
+    mocks.get.mockReset()
+    mocks.post.mockReset()
+  })
+
+  it('saves a whole-line lot with the quantities the check showed and warns on the purchase price', async () => {
+    mocks.get.mockImplementation(routeGet({ agents_enabled: true, agents: [{ key: 'sale', name: 'Sale', is_active: true }], alert_groups: [] }))
+    const wrapper = shallowMount(SalesMissionsPanel, { props: { tenantId: 't1', canEdit: true }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditor(null)
+    Object.assign(vm.draft, { customer_code: 'S062', lot_mode: 'line', line_code: 'SP818', lot_colors: ['Đen nhám'], opening_price: 1800000, floor_price: 1500000 })
+    await flushPromises()
+    vm.lotCheck = {
+      lot_mode: 'line', unit: 'Cái', list_price: 2000000, list_price_max: 2100000, purchase_price: 1550000, quantity: 19, usable: 19, stock_known: true,
+      variants: [{ sku: 'FF818-DN-M', quantity: 10 }, { sku: 'FF818-DN-L', quantity: 9 }], issues: [], warehouses: [],
+    }
+    await flushPromises()
+    expect(vm.draft.list_price).toBe(2000000)
+    expect(vm.priceWarnings.map((w: any) => w.key)).toEqual(['floor-purchase'])
+    mocks.post.mockResolvedValueOnce({ data: { mission } })
+    vm.draft.floor_price = 1600000
+    await vm.save()
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/t1/sales-missions', expect.objectContaining({
+      lot_mode: 'line', line_code: 'SP818', sku: '', lot_colors: ['Đen nhám'], lot_warehouses: [], quantity: 19,
+      lot_items: [{ sku: 'FF818-DN-M', quantity: 10 }, { sku: 'FF818-DN-L', quantity: 9 }],
+    }))
+  })
+
+  it('opens a saved line mission with its lot and shows its SKUs in the detail', async () => {
+    const lineMission = {
+      ...mission, id: 'm2', lot_mode: 'line', line_code: 'SP818', sku: 'SP818', product_name: 'LS2 FF818 Storm III', lot_colors: ['Trắng'], lot_sizes: null,
+      lot_warehouses: ['KHO-TONG', 'Kho HN'], lot_items: [{ sku: 'FF818-TR-L', color: 'Trắng', size: 'L', quantity: 8 }], agreed_items: [{ sku: 'FF818-TR-L', quantity: 5 }],
+    }
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url === '/tenants/t1/sales-missions/m2') return { data: { mission: { ...lineMission, bot_brief: '' }, events: [] } }
+      return routeGet({ agents_enabled: true, agents: [], alert_groups: [] })(url)
+    })
+    const wrapper = shallowMount(SalesMissionsPanel, { props: { tenantId: 't1', canEdit: true }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openDetail('m2')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sm-detail-items"]').text()).toContain('FF818-TR-L')
+    expect(wrapper.find('[data-testid="sm-detail-warehouses"]').text()).toContain('Kho HN')
+    vm.openEditor(lineMission)
+    expect(vm.draft).toMatchObject({ lot_mode: 'line', line_code: 'SP818', sku: '', lot_colors: ['Trắng'], lot_sizes: [], lot_warehouses: ['KHO-TONG', 'Kho HN'],
+      lot_items: [{ sku: 'FF818-TR-L', quantity: 8 }] })
+  })
+})
+
 describe('sales mission strings', () => {
   const vi_ = viMessages as Record<string, string>
   const en_ = enMessages as Record<string, string>

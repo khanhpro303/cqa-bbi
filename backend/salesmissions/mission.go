@@ -142,6 +142,17 @@ type Input struct {
 	// ListPriceCustom keeps ListPrice as typed ("Dùng giá khác"); otherwise
 	// the ERP selling price is used whatever ListPrice says.
 	ListPriceCustom bool `json:"list_price_custom"`
+	// LotMode "line" sells a product line (LineCode) narrowed by LotColors
+	// and LotSizes, with LotItems' quantities (nil: all usable stock);
+	// Quantity is then their total. "" or "sku" sells SKU. LotWarehouses
+	// are the warehouses whose available stock the lot may use (none: the
+	// main warehouse).
+	LotMode       string    `json:"lot_mode"`
+	LineCode      string    `json:"line_code"`
+	LotColors     []string  `json:"lot_colors"`
+	LotSizes      []string  `json:"lot_sizes"`
+	LotWarehouses []string  `json:"lot_warehouses"`
+	LotItems      []LotItem `json:"lot_items"`
 }
 
 // Normalize trims and checks a manager's input.
@@ -158,17 +169,37 @@ func Normalize(in Input) (Input, error) {
 		whole := true
 		in.WholeLot = &whole
 	}
+	in.LotMode = strings.TrimSpace(strings.ToLower(in.LotMode))
+	in.LineCode = strings.TrimSpace(in.LineCode)
+	in.LotColors, in.LotSizes = cleanList(in.LotColors, maxLotFilters), cleanList(in.LotSizes, maxLotFilters)
+	in.LotWarehouses = cleanList(in.LotWarehouses, maxLotFilters)
 	if len([]rune(in.Title)) > MaxTitleChars {
 		return in, fieldErr("title", "tên tối đa %d ký tự", MaxTitleChars)
 	}
 	if in.CustomerCode == "" {
 		return in, fieldErr("customer_code", "cần mã khách hàng")
 	}
-	if in.SKU == "" {
-		return in, fieldErr("sku", "cần mã SKU sản phẩm")
-	}
-	if in.Quantity <= 0 || in.Quantity > MaxQuantity {
-		return in, fieldErr("quantity", "số lượng từ 1 đến %d", MaxQuantity)
+	switch in.LotMode {
+	case "", LotSKU:
+		in.LotMode = LotSKU
+		in.LineCode, in.LotColors, in.LotSizes, in.LotItems = "", nil, nil, nil
+		if in.SKU == "" {
+			return in, fieldErr("sku", "cần mã SKU sản phẩm")
+		}
+		if in.Quantity <= 0 || in.Quantity > MaxQuantity {
+			return in, fieldErr("quantity", "số lượng từ 1 đến %d", MaxQuantity)
+		}
+	case LotLine:
+		if in.LineCode == "" {
+			return in, fieldErr("line_code", "chọn dòng sản phẩm")
+		}
+		items, err := cleanItems(in.LotItems)
+		if err != nil {
+			return in, err
+		}
+		in.LotItems = items
+	default:
+		return in, fieldErr("lot_mode", "cách chọn lô không hợp lệ")
 	}
 	for field, v := range map[string]float64{"list_price": in.ListPrice, "opening_price": in.OpeningPrice, "floor_price": in.FloorPrice, "max_step": in.MaxStep} {
 		if v < 0 || v > maxPrice || math.IsNaN(v) {
@@ -206,6 +237,31 @@ func Normalize(in Input) (Input, error) {
 		return in, fieldErr("close_mode", "cách chốt không hợp lệ")
 	}
 	return in, nil
+}
+
+// cleanItems keeps one entry per SKU of a line lot's quantities. nil stays
+// nil (take all usable stock).
+func cleanItems(items []LotItem) ([]LotItem, error) {
+	if items == nil {
+		return nil, nil
+	}
+	if len(items) > MaxLotItems {
+		return nil, fieldErr("lot_items", "lô tối đa %d mã", MaxLotItems)
+	}
+	out := make([]LotItem, 0, len(items))
+	seen := map[string]bool{}
+	for _, it := range items {
+		it.SKU = strings.TrimSpace(it.SKU)
+		if it.SKU == "" || seen[strings.ToUpper(it.SKU)] {
+			continue
+		}
+		if it.Quantity < 0 || it.Quantity > MaxQuantity {
+			return nil, fieldErr("lot_items", "số lượng mã %s không hợp lệ", it.SKU)
+		}
+		seen[strings.ToUpper(it.SKU)] = true
+		out = append(out, LotItem{SKU: it.SKU, Quantity: it.Quantity})
+	}
+	return out, nil
 }
 
 // Decision is the backend's answer to an offer or a close.
@@ -367,7 +423,12 @@ func Brief(m models.SalesMission, loc *time.Location, pending ...models.SalesMis
 	if product == "" {
 		product = m.SKU
 	}
-	fmt.Fprintf(&b, "Sản phẩm: %s (SKU %s)\n", product, m.SKU)
+	line := IsLine(m)
+	if line {
+		fmt.Fprintf(&b, "Sản phẩm: %s (cả dòng, mã dòng %s)\n", product, m.LineCode)
+	} else {
+		fmt.Fprintf(&b, "Sản phẩm: %s (SKU %s)\n", product, m.SKU)
+	}
 	lot := fmt.Sprintf("%d %s", m.Quantity, unitText(m.Unit))
 	if m.WholeLot {
 		lot += ", phải bán nguyên lô"
@@ -375,11 +436,20 @@ func Brief(m models.SalesMission, loc *time.Location, pending ...models.SalesMis
 		lot += ", được bán một phần lô"
 	}
 	fmt.Fprintf(&b, "Lô: %s\n", lot)
-	if m.ListPrice > 0 {
+	if line {
+		writeLotItems(&b, m)
+	}
+	if low, high := listPriceRange(m); low > 0 && high > low {
+		fmt.Fprintf(&b, "Giá sỉ thường: %s đến %s / %s tùy mã\n", orderactions.FormatVND(low), orderactions.FormatVND(high), unitText(m.Unit))
+	} else if m.ListPrice > 0 {
 		fmt.Fprintf(&b, "Giá sỉ thường: %s / %s\n", orderactions.FormatVND(m.ListPrice), unitText(m.Unit))
 	}
 	if m.CustomerLastPrice > 0 {
-		last := fmt.Sprintf("Khách mua mã này lần gần nhất: %s / %s", orderactions.FormatVND(m.CustomerLastPrice), unitText(m.Unit))
+		what := "mã này"
+		if line {
+			what = "dòng này"
+		}
+		last := fmt.Sprintf("Khách mua %s lần gần nhất: %s / %s", what, orderactions.FormatVND(m.CustomerLastPrice), unitText(m.Unit))
 		var extra []string
 		if m.CustomerLastQuantity > 0 {
 			extra = append(extra, fmt.Sprintf("%s %s", strconv.FormatFloat(m.CustomerLastQuantity, 'f', -1, 64), unitText(m.Unit)))
@@ -400,6 +470,9 @@ func Brief(m models.SalesMission, loc *time.Location, pending ...models.SalesMis
 	fmt.Fprintf(&b, "Số lần đã ra giá: %d\n", m.Offers)
 	if m.Status == StatusAwaitingConfirm && m.AgreedPrice > 0 {
 		fmt.Fprintf(&b, "Đã chốt: %d %s × %s\n", m.AgreedQuantity, unitText(m.Unit), orderactions.FormatVND(m.AgreedPrice))
+		if line && len(m.AgreedItems) > 0 && !sameItems(m.AgreedItems, MissionItems(m)) {
+			fmt.Fprintf(&b, "Gồm: %s\n", itemsText(m.AgreedItems, m.Unit, 20))
+		}
 	}
 	if m.Deadline != nil {
 		fmt.Fprintf(&b, "Hạn chót: %s\n", m.Deadline.In(loc).Format("15:04 02/01/2006"))
@@ -439,4 +512,178 @@ func customerText(code, name string) string {
 		return code
 	}
 	return code + " - " + strings.TrimSpace(name)
+}
+
+// writeLotItems lists a line lot's SKUs for the agent: the code, colour and
+// size, and the quantity, so it can answer "còn màu gì, size gì" and name
+// what a partial deal takes.
+func writeLotItems(b *strings.Builder, m models.SalesMission) {
+	items := MissionItems(m)
+	if len(m.LotColors) > 0 {
+		fmt.Fprintf(b, "Màu trong lô: %s\n", strings.Join(m.LotColors, ", "))
+	}
+	if len(m.LotSizes) > 0 {
+		fmt.Fprintf(b, "Size trong lô: %s\n", strings.Join(m.LotSizes, ", "))
+	}
+	b.WriteString("Các mã trong lô (mã: màu / size: số lượng):\n")
+	for i, it := range items {
+		if i == briefLotLines {
+			rest := 0
+			for _, r := range items[i:] {
+				rest += r.Quantity
+			}
+			fmt.Fprintf(b, "- … và %d mã khác, %d %s\n", len(items)-i, rest, unitText(m.Unit))
+			break
+		}
+		fmt.Fprintf(b, "- %s: %s: %d %s\n", it.SKU, itemAttrs(it), it.Quantity, unitText(m.Unit))
+	}
+	if !m.WholeLot {
+		b.WriteString("Khách lấy một phần lô: khi chốt, ghi rõ từng mã và số lượng khách lấy (items).\n")
+	}
+}
+
+func itemAttrs(it LotItem) string {
+	attrs := strings.Trim(oneLine(it.Color)+" / "+oneLine(it.Size), " /")
+	if attrs == "" {
+		return oneLine(it.Name)
+	}
+	return attrs
+}
+
+// itemsText is a short list of SKUs and quantities for alerts and the brief.
+func itemsText(items []LotItem, unit string, limit int) string {
+	var parts []string
+	for i, it := range items {
+		if i == limit {
+			parts = append(parts, fmt.Sprintf("và %d mã khác", len(items)-i))
+			break
+		}
+		parts = append(parts, fmt.Sprintf("%s %s ×%d", it.SKU, itemAttrs(it), it.Quantity))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// listPriceRange is the lowest and highest ERP price of a line lot's SKUs
+// (0, 0 for a SKU lot or a list price the manager typed).
+func listPriceRange(m models.SalesMission) (float64, float64) {
+	if !IsLine(m) || m.ListPriceCustom {
+		return 0, 0
+	}
+	var low, high float64
+	for _, it := range MissionItems(m) {
+		if it.Price <= 0 {
+			continue
+		}
+		if low == 0 || it.Price < low {
+			low = it.Price
+		}
+		high = math.Max(high, it.Price)
+	}
+	return low, high
+}
+
+func sameItems(a, b []LotItem) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	want := map[string]int{}
+	for _, it := range b {
+		want[strings.ToUpper(it.SKU)] = it.Quantity
+	}
+	for _, it := range a {
+		if want[strings.ToUpper(it.SKU)] != it.Quantity {
+			return false
+		}
+	}
+	return true
+}
+
+// ItemPick is one SKU of a deal as the agent names it: by SKU, or by colour
+// and size.
+type ItemPick struct {
+	SKU      string `json:"sku"`
+	Color    string `json:"color"`
+	Size     string `json:"size"`
+	Quantity int    `json:"quantity"`
+}
+
+// AgreedItems resolves what a line-lot deal takes. A whole lot (or picks
+// left out with quantity equal to the lot) is all of it; otherwise every
+// SKU must be in the lot and within its quantity. It returns the items and
+// their total; ok=false comes with the refusal for the agent. A SKU lot
+// returns quantity unchanged and no items.
+func AgreedItems(m models.SalesMission, quantity int, picks []ItemPick) ([]LotItem, int, Decision, bool) {
+	if !IsLine(m) {
+		return nil, quantity, Decision{}, true
+	}
+	lot := MissionItems(m)
+	if len(picks) == 0 {
+		if m.WholeLot || quantity == m.Quantity {
+			return lot, quantity, Decision{}, true
+		}
+		return nil, 0, refused("items_required", fmt.Sprintf(
+			"Khách lấy một phần lô: gọi lại với items gồm sku và quantity của từng mã khách lấy (theo danh sách mã trong nhiệm vụ). Lô có %d %s.",
+			m.Quantity, unitText(m.Unit))), false
+	}
+	index := map[string]int{}
+	var out []LotItem
+	total := 0
+	for _, p := range picks {
+		i := findLotItem(lot, p)
+		if i < 0 {
+			name := strings.TrimSpace(p.SKU)
+			if name == "" {
+				name = strings.Trim(p.Color+" / "+p.Size, " /")
+			}
+			return nil, 0, refused("item_not_in_lot", fmt.Sprintf("Mã %s không có trong lô. Chỉ chốt các mã trong danh sách của nhiệm vụ.", name)), false
+		}
+		if p.Quantity <= 0 {
+			return nil, 0, refused("invalid_quantity", "Số lượng từng mã phải từ 1 trở lên."), false
+		}
+		if j, ok := index[lot[i].SKU]; ok {
+			out[j].Quantity += p.Quantity
+		} else {
+			index[lot[i].SKU] = len(out)
+			it := lot[i]
+			it.Quantity = p.Quantity
+			out = append(out, it)
+		}
+		total += p.Quantity
+	}
+	for _, it := range out {
+		lotQty := lot[findLotItem(lot, ItemPick{SKU: it.SKU})].Quantity
+		if it.Quantity > lotQty {
+			return nil, 0, refused("item_over_lot", fmt.Sprintf("Lô chỉ có %d %s mã %s (%s).", lotQty, unitText(m.Unit), it.SKU, itemAttrs(it))), false
+		}
+	}
+	if quantity > 0 && quantity != total {
+		return nil, 0, refused("items_total_mismatch", fmt.Sprintf("Tổng số lượng các mã (%d) khác quantity (%d). Kiểm tra lại với khách.", total, quantity)), false
+	}
+	return out, total, Decision{}, true
+}
+
+// findLotItem finds a pick in the lot by SKU, else by colour and size.
+func findLotItem(lot []LotItem, p ItemPick) int {
+	if sku := strings.TrimSpace(p.SKU); sku != "" {
+		for i, it := range lot {
+			if strings.EqualFold(it.SKU, sku) {
+				return i
+			}
+		}
+		return -1
+	}
+	color, size := oneLine(p.Color), oneLine(p.Size)
+	if color == "" && size == "" {
+		return -1
+	}
+	match := -1
+	for i, it := range lot {
+		if (color == "" || strings.EqualFold(oneLine(it.Color), color)) && (size == "" || strings.EqualFold(oneLine(it.Size), size)) {
+			if match >= 0 {
+				return -1 // ambiguous
+			}
+			match = i
+		}
+	}
+	return match
 }

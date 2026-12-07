@@ -21,6 +21,18 @@ type SalesMission struct {
 	// Quantity is the lot. WholeLot: the deal must take all of it.
 	Quantity int  `gorm:"not null" json:"quantity"`
 	WholeLot bool `gorm:"not null;default:true" json:"whole_lot"`
+	// LotMode is how the lot was picked: "sku" (one SKU, SKU above) or
+	// "line" (a whole product line, LineCode, narrowed by colour and size;
+	// SKU then holds the line code and LotItems every SKU with its
+	// quantity, which add up to Quantity).
+	LotMode   string   `gorm:"type:varchar(8);not null;default:'sku'" json:"lot_mode"`
+	LineCode  string   `gorm:"type:varchar(128);not null;default:''" json:"line_code"`
+	LotColors []string `gorm:"type:json;serializer:json" json:"lot_colors"`
+	LotSizes  []string `gorm:"type:json;serializer:json" json:"lot_sizes"`
+	// LotWarehouses are the warehouses whose available stock (tồn khả
+	// dụng) the lot may use. Empty: the main warehouse only.
+	LotWarehouses []string       `gorm:"type:json;serializer:json" json:"lot_warehouses"`
+	LotItems      []SalesLotItem `gorm:"type:json;serializer:json" json:"lot_items"`
 	// ListPrice is the usual wholesale price, shown to the customer as the
 	// reference. OpeningPrice is the first offer and the target.
 	ListPrice    float64 `gorm:"not null;default:0" json:"list_price"`
@@ -78,8 +90,10 @@ type SalesMission struct {
 	Offers             int     `gorm:"not null;default:0" json:"offers"`
 	AgreedPrice        float64 `gorm:"not null;default:0" json:"agreed_price"`
 	AgreedQuantity     int     `gorm:"not null;default:0" json:"agreed_quantity"`
-	OrderActionID      string  `gorm:"type:char(36);not null;default:''" json:"order_action_id"`
-	OrderCode          string  `gorm:"type:varchar(64);not null;default:''" json:"order_code"`
+	// AgreedItems are the SKUs a line-lot deal takes (nil for a SKU lot).
+	AgreedItems   []SalesLotItem `gorm:"type:json;serializer:json" json:"agreed_items"`
+	OrderActionID string         `gorm:"type:char(36);not null;default:''" json:"order_action_id"`
+	OrderCode     string         `gorm:"type:varchar(64);not null;default:''" json:"order_code"`
 	// Outcome is the bot's (or a manager's) closing note.
 	Outcome   string     `gorm:"type:text" json:"outcome"`
 	ChannelID string     `gorm:"type:char(36);not null;default:''" json:"channel_id"`
@@ -91,6 +105,17 @@ type SalesMission struct {
 }
 
 func (SalesMission) TableName() string { return "sales_missions" }
+
+// SalesLotItem is one SKU of a sales lot picked by product line.
+type SalesLotItem struct {
+	SKU      string `json:"sku"`
+	Name     string `json:"name,omitempty"`
+	Color    string `json:"color,omitempty"`
+	Size     string `json:"size,omitempty"`
+	Quantity int    `json:"quantity"`
+	// Price is the ERP selling price when the lot was saved.
+	Price float64 `json:"price,omitempty"`
+}
 
 // SalesMissionEvent is one step of a mission: an offer, a refused price, the
 // customer's counter, the close, a manager edit.

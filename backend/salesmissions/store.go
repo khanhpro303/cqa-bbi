@@ -2,6 +2,7 @@ package salesmissions
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -49,7 +50,7 @@ func createMission(ctx context.Context, tenantID, userID string, in Input, consu
 	if err != nil {
 		return nil, err
 	}
-	facts, err := LookupProduct(ctx, tenantID, in.SKU, in.CustomerCode, true)
+	facts, err := prepareLot(ctx, tenantID, &in, "")
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +65,11 @@ func createMission(ctx context.Context, tenantID, userID string, in Input, consu
 				return err
 			}
 		}
+		whole := m.WholeLot
 		if err := tx.Create(m).Error; err != nil {
+			return err
+		}
+		if err := keepPartialLot(tx, m, whole); err != nil {
 			return err
 		}
 		return addEvent(tx, m, models.SalesMissionEvent{Kind: EventCreated, Actor: ActorManager, UserID: userID, Price: m.OpeningPrice, Quantity: m.Quantity})
@@ -75,6 +80,17 @@ func createMission(ctx context.Context, tenantID, userID string, in Input, consu
 	return m, nil
 }
 
+// keepPartialLot writes whole_lot=false after a Create: on insert GORM
+// replaces a false bool by the column's default (true), in the row and in
+// m, which made every new mission "phải bán nguyên lô".
+func keepPartialLot(tx *gorm.DB, m *models.SalesMission, whole bool) error {
+	if whole {
+		return nil
+	}
+	m.WholeLot = false
+	return tx.Model(&models.SalesMission{}).Where("id = ?", m.ID).Update("whole_lot", false).Error
+}
+
 // Update changes a mission that is not finished.
 func Update(ctx context.Context, tenantID, id, userID string, in Input) (*models.SalesMission, error) {
 	in, err := Normalize(in)
@@ -83,7 +99,7 @@ func Update(ctx context.Context, tenantID, id, userID string, in Input) (*models
 	}
 	// Cloudify is read before the row is locked: the live read may take
 	// seconds.
-	facts, err := LookupProduct(ctx, tenantID, in.SKU, in.CustomerCode, true)
+	facts, err := prepareLot(ctx, tenantID, &in, id)
 	if err != nil {
 		return nil, err
 	}
@@ -122,6 +138,47 @@ func Update(ctx context.Context, tenantID, id, userID string, in Input) (*models
 		return nil, err
 	}
 	return &out, nil
+}
+
+// prepareLot reads from the ERP what saving a lot needs: the facts of a SKU
+// lot, or the checked SKUs of a line lot (whose quantities then fill
+// in.LotItems and in.Quantity). It refuses a lot the allowed warehouses'
+// available stock cannot cover, when that stock could be read.
+func prepareLot(ctx context.Context, tenantID string, in *Input, missionID string) (ProductFacts, error) {
+	if in.LotMode != LotLine {
+		facts, err := LookupProductIn(ctx, tenantID, in.SKU, in.CustomerCode, true, in.LotWarehouses)
+		if err != nil {
+			return facts, err
+		}
+		if facts.Stock != nil && float64(in.Quantity) > *facts.Stock+1e-9 {
+			unit := unitText(facts.Unit)
+			return facts, fieldErr("quantity", "lô %d %s nhưng kho được dùng chỉ còn %s %s khả dụng", in.Quantity, unit, formatQty(*facts.Stock), unit)
+		}
+		return facts, nil
+	}
+	check, err := CheckLot(ctx, tenantID, LotQuery{Mode: LotLine, LineCode: in.LineCode, Colors: in.LotColors, Sizes: in.LotSizes,
+		Warehouses: in.LotWarehouses, Items: in.LotItems, CustomerCode: in.CustomerCode, MissionID: missionID})
+	if err != nil {
+		return ProductFacts{}, err
+	}
+	if msg := check.FirstError(); msg != "" {
+		return ProductFacts{}, fieldErr("lot", "%s", msg)
+	}
+	items := check.Items()
+	total := 0
+	for _, it := range items {
+		total += it.Quantity
+	}
+	if total <= 0 || total > MaxQuantity {
+		return ProductFacts{}, fieldErr("quantity", "số lượng lô từ 1 đến %d", MaxQuantity)
+	}
+	if len(items) > MaxLotItems {
+		return ProductFacts{}, fieldErr("lot_items", "lô tối đa %d mã; lọc thêm theo màu hoặc size", MaxLotItems)
+	}
+	in.LineCode, in.LotItems, in.Quantity = check.LineCode, items, total
+	usable := check.Usable
+	return ProductFacts{SKU: check.LineCode, Name: check.Name, Unit: check.Unit, ListPrice: check.ListPrice,
+		PurchasePrice: check.PurchasePrice, SyncedAt: check.CheckedAt, Live: check.StockKnown, Stock: &usable, CustomerLast: check.CustomerLast}, nil
 }
 
 // apply copies the manager's input and fills product and customer details
@@ -186,6 +243,11 @@ func apply(ctx context.Context, tenantID string, m *models.SalesMission, in Inpu
 	m.Unit = facts.Unit
 	m.Quantity = in.Quantity
 	m.WholeLot = *in.WholeLot
+	m.LotMode, m.LineCode, m.LotWarehouses = in.LotMode, in.LineCode, in.LotWarehouses
+	m.LotColors, m.LotSizes, m.LotItems = in.LotColors, in.LotSizes, in.LotItems
+	if m.LotMode == "" {
+		m.LotMode = LotSKU
+	}
 	m.ListPriceCustom = in.ListPriceCustom
 	m.ListPrice = facts.ListPrice
 	if in.ListPriceCustom {
@@ -490,10 +552,12 @@ func Offer(ctx context.Context, tenantID, id string, price, customerPrice float6
 	return d, out, err
 }
 
-// Agree closes the deal at price for quantity when the rules allow it. With
-// CloseCustomerConfirm the mission waits for the order draft (AttachOrder or
-// OrderNotPossible); with CloseManager it is won and staff are alerted.
-func Agree(ctx context.Context, tenantID, id string, price float64, quantity int, note string, turn Turn) (Decision, models.SalesMission, error) {
+// Agree closes the deal at price for quantity (and, for a line lot, the
+// SKUs in picks) when the rules allow it. With CloseCustomerConfirm the
+// mission waits for the order draft (AttachOrder or OrderNotPossible); with
+// CloseManager it is won and staff are alerted. A simulated turn changes
+// nothing but returns the mission as agreed.
+func Agree(ctx context.Context, tenantID, id string, price float64, quantity int, picks []ItemPick, note string, turn Turn) (Decision, models.SalesMission, error) {
 	var d Decision
 	var out models.SalesMission
 	err := conn(ctx).Transaction(func(tx *gorm.DB) error {
@@ -501,15 +565,31 @@ func Agree(ctx context.Context, tenantID, id string, price float64, quantity int
 		if err != nil {
 			return err
 		}
-		d = DecideAgreement(m, price, quantity, turn.TurnID, now())
 		out = m
+		items, total, refusal, ok := AgreedItems(m, quantity, picks)
+		if ok {
+			quantity = total
+			d = DecideAgreement(m, price, quantity, turn.TurnID, now())
+		} else {
+			d = refusal
+		}
 		if turn.Simulate {
+			if d.Allowed {
+				out.AgreedPrice, out.AgreedQuantity, out.AgreedItems = price, quantity, items
+			}
 			return nil
 		}
 		if !d.Allowed {
 			return addEvent(tx, &m, botEvent(turn, EventCloseRefused, price, quantity, d.Code))
 		}
 		updates := map[string]any{"agreed_price": price, "agreed_quantity": quantity, "outcome": note, "channel_id": turn.ChannelID}
+		if items != nil {
+			raw, err := json.Marshal(items)
+			if err != nil {
+				return err
+			}
+			updates["agreed_items"] = string(raw)
+		}
 		if d.Concession {
 			updates["current_offer"] = price
 			updates["last_concession_turn"] = turn.TurnID

@@ -39,7 +39,7 @@ func CreateSandbox(ctx context.Context, tenantID, userID string, in Input) (*mod
 	m := &models.SalesMission{ID: uuid.NewString(), TenantID: tenantID, Status: StatusActive, Sandbox: true,
 		CreatedBy: userID, UpdatedBy: userID}
 	in.OwnerUserID, in.AlertGroupID = userID, ""
-	facts, err := LookupProduct(ctx, tenantID, in.SKU, in.CustomerCode, true)
+	facts, err := prepareLot(ctx, tenantID, &in, "")
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,11 @@ func CreateSandbox(ctx context.Context, tenantID, userID string, in Input) (*mod
 	}
 	m.CurrentOffer = m.OpeningPrice
 	err = conn(ctx).Transaction(func(tx *gorm.DB) error {
+		whole := m.WholeLot
 		if err := tx.Create(m).Error; err != nil {
+			return err
+		}
+		if err := keepPartialLot(tx, m, whole); err != nil {
 			return err
 		}
 		return addEvent(tx, m, models.SalesMissionEvent{Kind: EventCreated, Actor: ActorManager, UserID: userID, Price: m.OpeningPrice, Quantity: m.Quantity})

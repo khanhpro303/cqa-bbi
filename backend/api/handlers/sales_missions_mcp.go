@@ -52,7 +52,8 @@ func salesMissionMCPTools() []erpMCPTool {
 		{
 			Name: agents.ToolSalesMissionClose,
 			Description: "Kết thúc nhiệm vụ bán hàng khi đã rõ kết quả. outcome=agreed khi khách đồng ý rõ ràng giá (price, VNĐ mỗi đơn vị) và số lượng (quantity): " +
-				"hệ thống tự gửi bản xác nhận đơn cho khách hoặc báo quản lý. outcome=declined khi khách từ chối dứt khoát. " +
+				"hệ thống tự gửi bản xác nhận đơn cho khách hoặc báo quản lý. Lô theo cả dòng mà khách chỉ lấy một phần thì truyền items (từng mã và số lượng khách lấy); lấy cả lô thì bỏ items. " +
+				"outcome=declined khi khách từ chối dứt khoát. " +
 				"outcome=needs_manager khi cần người phụ trách. note là tóm tắt ngắn cho quản lý." + cartRichMessageNote,
 			InputSchema: map[string]any{
 				"type": "object",
@@ -61,7 +62,22 @@ func salesMissionMCPTools() []erpMCPTool {
 					"outcome":    map[string]any{"type": "string", "enum": []string{salesmissions.OutcomeAgreed, salesmissions.OutcomeDeclined, salesmissions.OutcomeNeedsManager}},
 					"price":      price("Giá chốt mỗi đơn vị (VNĐ), khi outcome=agreed."),
 					"quantity":   map[string]any{"type": "integer", "description": "Số lượng chốt, khi outcome=agreed."},
-					"note":       str("Tóm tắt cho quản lý: điều kiện đã thoả thuận, lý do từ chối hoặc việc cần người làm."),
+					"items": map[string]any{
+						"type":        "array",
+						"description": "Chỉ cho lô theo cả dòng, khi khách lấy một phần lô: mỗi mã khách lấy. Dùng sku trong danh sách mã của nhiệm vụ (hoặc color và size).",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"sku":      str("Mã SKU trong danh sách mã của nhiệm vụ."),
+								"color":    str("Màu, khi không có sku."),
+								"size":     str("Size, khi không có sku."),
+								"quantity": map[string]any{"type": "integer", "description": "Số lượng khách lấy của mã này."},
+							},
+							"required":             []string{"quantity"},
+							"additionalProperties": false,
+						},
+					},
+					"note": str("Tóm tắt cho quản lý: điều kiện đã thoả thuận, lý do từ chối hoặc việc cần người làm."),
 				},
 				"required":             []string{"mission_id", "outcome"},
 				"additionalProperties": false,
@@ -127,12 +143,18 @@ type salesMissionArgs struct {
 	Quantity      int     `json:"quantity"`
 	Note          string  `json:"note"`
 	Question      string  `json:"question"`
+	// Items: the SKUs a partial deal on a line lot takes.
+	Items []salesmissions.ItemPick `json:"items"`
 }
 
 // salesMissionDeps are the outside calls closing a deal makes.
 type salesMissionDeps struct {
-	// freshStock re-reads main-warehouse stock; ok=false when unknown.
+	// freshStock re-reads main-warehouse stock; ok=false when unknown. Used
+	// only when lotStock is not set.
 	freshStock func(ctx context.Context) (map[string]float64, bool)
+	// lotStock re-reads every warehouse's stock of skus now; a SKU missing
+	// from the answer could not be read.
+	lotStock func(ctx context.Context, skus []string) map[string]pkg.SKUWarehouseStock
 	// notify sends the order confirmation into the OA chat.
 	notify func(ctx context.Context, p *engine.GroupPermissionContext, text string) error
 }
@@ -154,6 +176,13 @@ func handleSalesMissionTool(ctx context.Context, tenantID string, p *engine.Grou
 			client := &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: erpLogin, Password: erpPassword}
 			cartStock.forget(tenantID)
 			return cartStock.get(ctx, tenantID, client)
+		},
+		lotStock: func(ctx context.Context, skus []string) map[string]pkg.SKUWarehouseStock {
+			stock, err := salesMissionLiveStock(ctx, tenantID, skus, true)
+			if err != nil {
+				log.Printf("[sales-missions] stock before the order confirmation: %v", err)
+			}
+			return stock
 		},
 	}
 	return runSalesMissionTool(ctx, tenantID, p, name, rawArgs, deps)
@@ -223,7 +252,7 @@ func runSalesMissionTool(ctx context.Context, tenantID string, p *engine.GroupPe
 		default:
 			return result(gin.H{"error": "invalid_arguments", "message": "outcome phải là agreed, declined hoặc needs_manager."}, true)
 		}
-		d, m, err := salesmissions.Agree(ctx, tenantID, args.MissionID, args.Price, args.Quantity, args.Note, turn)
+		d, m, err := salesmissions.Agree(ctx, tenantID, args.MissionID, args.Price, args.Quantity, args.Items, args.Note, turn)
 		if err != nil {
 			log.Printf("[sales-missions] agree on %s failed: %v", args.MissionID, err)
 			return result(gin.H{"error": "mission_unavailable", "message": "Chưa chốt được lúc này. Báo khách sẽ xác nhận lại ngay."}, true)
@@ -232,8 +261,8 @@ func runSalesMissionTool(ctx context.Context, tenantID string, p *engine.GroupPe
 			return result(simulated(gin.H{"allowed": false, "code": d.Code, "message": d.Message, "current_offer": m.CurrentOffer}), false)
 		}
 		if turn.Simulate {
-			// Show the supervisor the confirmation the customer would get.
-			m.AgreedPrice, m.AgreedQuantity = args.Price, args.Quantity
+			// Show the supervisor the confirmation the customer would get
+			// (Agree returns the mission as agreed without saving it).
 			if m.CloseMode == salesmissions.CloseCustomerConfirm && p.PersonalZalo {
 				if action, err := buildSalesMissionDraft(ctx, p, m, deps); err == nil {
 					if err := stagePersonalZaloOrder(ctx, p, action, ""); err == nil {
@@ -321,19 +350,60 @@ func draftRefusal(err error) string {
 	return "lỗi hệ thống"
 }
 
-// buildSalesMissionDraft is the create draft of an agreed mission: one line,
-// the agreed quantity at the agreed price, for the mission's customer.
+// buildSalesMissionDraft is the create draft of an agreed mission: the
+// agreed quantity of each SKU (one line for a SKU lot, one per SKU taken
+// from a line lot) at the agreed price, for the mission's customer. Stock is
+// read again: each SKU must still be covered by the available stock of the
+// warehouses the lot may use (its "_DK" copy included).
 func buildSalesMissionDraft(ctx context.Context, p *engine.GroupPermissionContext, m models.SalesMission, deps salesMissionDeps) (*models.OrderAction, error) {
 	if !codesContain(ownCustomerCodesLeading(p, p.TenantID), m.CustomerCode) {
 		return nil, refuse("khách đang chat không phải %s", m.CustomerCode)
 	}
-	var product models.CachedProduct
-	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND ma = ?", p.TenantID, m.SKU).First(&product).Error; err != nil {
-		return nil, refuse("không tìm thấy mã %s trên ERP", m.SKU)
+	wanted := []salesmissions.LotItem{{SKU: m.SKU, Quantity: m.AgreedQuantity}}
+	if salesmissions.IsLine(m) {
+		wanted = m.AgreedItems
+		if len(wanted) == 0 {
+			wanted = salesmissions.MissionItems(m)
+		}
 	}
-	if deps.freshStock != nil {
-		if stock, ok := deps.freshStock(ctx); ok && float64(m.AgreedQuantity) > stock[product.MA] {
-			return nil, refuse("kho tổng không đủ %d %s", m.AgreedQuantity, strings.ToLower(firstNonEmpty(product.DVT, "cái")))
+	if len(wanted) == 0 {
+		return nil, refuse("lô chưa có mã nào")
+	}
+	skus := make([]string, 0, len(wanted))
+	for _, it := range wanted {
+		skus = append(skus, it.SKU)
+	}
+	var products []models.CachedProduct
+	if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND ma IN ?", p.TenantID, skus).Find(&products).Error; err != nil {
+		return nil, err
+	}
+	bySKU := make(map[string]models.CachedProduct, len(products))
+	for _, pr := range products {
+		bySKU[pr.MA] = pr
+	}
+	for _, it := range wanted {
+		if _, ok := bySKU[it.SKU]; !ok {
+			return nil, refuse("không tìm thấy mã %s trên ERP", it.SKU)
+		}
+	}
+	unit := func(pr models.CachedProduct) string { return strings.ToLower(firstNonEmpty(pr.DVT, "cái")) }
+	if deps.lotStock != nil {
+		copies := salesmissions.CopySKUs(ctx, p.TenantID, skus)
+		read := append([]string{}, skus...)
+		for _, c := range copies {
+			read = append(read, c)
+		}
+		stock := deps.lotStock(ctx, read)
+		rule := salesmissions.NewWarehouseRule(m.LotWarehouses)
+		for _, it := range wanted {
+			usable, ok := salesmissions.UsableStock(stock, rule, it.SKU, copies[it.SKU])
+			if ok && float64(it.Quantity) > usable+1e-9 {
+				return nil, refuse("kho được dùng không đủ %d %s mã %s", it.Quantity, unit(bySKU[it.SKU]), it.SKU)
+			}
+		}
+	} else if deps.freshStock != nil && !salesmissions.IsLine(m) {
+		if stock, ok := deps.freshStock(ctx); ok && float64(m.AgreedQuantity) > stock[m.SKU] {
+			return nil, refuse("kho tổng không đủ %d %s", m.AgreedQuantity, unit(bySKU[m.SKU]))
 		}
 	}
 	action := &models.OrderAction{
@@ -343,10 +413,21 @@ func buildSalesMissionDraft(ctx context.Context, p *engine.GroupPermissionContex
 		ExpiresAt: time.Now().Add(orderactions.DraftTTL),
 	}
 	action.OrderCode = draftOrderCode(action.ID)
-	note := truncateRunes(draftTag(action.ID)+" Nhiệm vụ bán hàng: "+m.Title, 500)
-	line := orderLine{
-		SKU: product.MA, Name: strings.TrimSpace(product.TEN), Unit: strings.TrimSpace(product.DVT),
-		Quantity: float64(m.AgreedQuantity), Price: m.AgreedPrice, Note: note,
+	note := draftTag(action.ID) + " Nhiệm vụ bán hàng: " + m.Title
+	if len(m.LotWarehouses) > 0 {
+		// Staff pick the goods from the warehouses the lot may use.
+		note += " · Lấy hàng từ kho: " + strings.Join(m.LotWarehouses, ", ")
+	}
+	note = truncateRunes(note, 500)
+	lines := make([]orderLine, 0, len(wanted))
+	for i, it := range wanted {
+		pr := bySKU[it.SKU]
+		line := orderLine{SKU: pr.MA, Name: strings.TrimSpace(pr.TEN), Unit: strings.TrimSpace(pr.DVT), Quantity: float64(it.Quantity), Price: m.AgreedPrice}
+		if i == 0 {
+			// Cloudify keeps only line notes: the draft tag lives on line 1.
+			line.Note = note
+		}
+		lines = append(lines, line)
 	}
 	body := map[string]any{
 		"TINH_TRANG":            orderactions.OrderStatusInProgress,
@@ -354,20 +435,24 @@ func buildSalesMissionDraft(ctx context.Context, p *engine.GroupPermissionContex
 		"MA_KHACH_HANG":         action.CustomerCode,
 		"TEN_KHACH_HANG":        action.CustomerName,
 		"GHI_CHU":               note,
-		"DON_DAT_HANG_CHI_TIET": []orderLine{line},
+		"DON_DAT_HANG_CHI_TIET": lines,
 	}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
 	action.Payload = string(payload)
-	amount := line.Quantity * line.Price
 	var b strings.Builder
+	var total float64
 	b.WriteString("📝 XÁC NHẬN ĐƠN HÀNG\n")
 	fmt.Fprintf(&b, "Khách: %s\n\n", customerText(action.CustomerCode, action.CustomerName))
-	fmt.Fprintf(&b, "1. %s (%s)\n   %s %s × %s = %s\n", firstNonEmpty(line.Name, line.SKU), line.SKU, formatQuantity(line.Quantity),
-		strings.ToLower(firstNonEmpty(line.Unit, "cái")), orderactions.FormatVND(line.Price), orderactions.FormatVND(amount))
-	fmt.Fprintf(&b, "\nTổng: %s (giá đã thống nhất).\n", orderactions.FormatVND(amount))
+	for i, line := range lines {
+		amount := line.Quantity * line.Price
+		total += amount
+		fmt.Fprintf(&b, "%d. %s (%s)\n   %s %s × %s = %s\n", i+1, firstNonEmpty(line.Name, line.SKU), line.SKU, formatQuantity(line.Quantity),
+			strings.ToLower(firstNonEmpty(line.Unit, "cái")), orderactions.FormatVND(line.Price), orderactions.FormatVND(amount))
+	}
+	fmt.Fprintf(&b, "\nTổng: %s (giá đã thống nhất).\n", orderactions.FormatVND(total))
 	b.WriteString(orderactions.ConfirmationFooter(orderactions.DraftTTL))
 	action.Summary = b.String()
 	return action, nil

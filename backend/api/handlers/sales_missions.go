@@ -140,8 +140,8 @@ func SetSalesMissionStatus(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"mission": salesMissionView{SalesMission: *m, StatusLabel: salesmissions.StatusLabel(m.Status)}})
 }
 
-// SalesMissionOptions feeds the mission form: products and customers that
-// match q from the ERP cache, the internal CRM groups that can receive
+// SalesMissionOptions feeds the mission form: products, product lines and
+// customers that match q from the ERP cache, the internal CRM groups that can receive
 // alerts, and the agents that have the mission tools.
 func SalesMissionOptions(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -165,6 +165,18 @@ func SalesMissionOptions(c *gin.Context) {
 		}
 		out["products"] = products
 		if len(products) == 0 {
+			out["cache_empty"] = cacheEmpty(ctx, &models.CachedProduct{}, tenantID)
+		}
+		c.JSON(http.StatusOK, out)
+		return
+	case "line":
+		lines, err := salesMissionLineChoices(ctx, tenantID, q)
+		if err != nil {
+			agentServerError(c, "sales mission lines", err)
+			return
+		}
+		out["lines"] = lines
+		if len(lines) == 0 {
 			out["cache_empty"] = cacheEmpty(ctx, &models.CachedProduct{}, tenantID)
 		}
 		c.JSON(http.StatusOK, out)
@@ -278,6 +290,48 @@ func salesMissionProductChoices(ctx context.Context, tenantID, q string) ([]gin.
 		products = append(products, gin.H{"sku": p.MA, "name": strings.TrimSpace(p.TEN), "unit": strings.TrimSpace(p.DVT), "price": p.DON_GIA_BAN})
 	}
 	return products, nil
+}
+
+// salesMissionLineChoices lists up to 20 product lines (mã cha) whose code,
+// web name, SKU or SKU name matches q, with their SKU count and price range.
+// "_DK" copy lines are left out: their stock is counted with the real line.
+func salesMissionLineChoices(ctx context.Context, tenantID, q string) ([]gin.H, error) {
+	query := db.DB.WithContext(ctx).Model(&models.CachedProduct{}).
+		Select("ma_cha, MAX(ten_dong_bo_web) AS web_name, MIN(ten) AS name, COUNT(*) AS variants, "+
+			"MIN(CASE WHEN don_gia_ban > 0 THEN don_gia_ban END) AS price_min, MAX(don_gia_ban) AS price_max, MAX(dvt) AS unit").
+		Where("tenant_id = ? AND COALESCE(TRIM(ma_cha), '') <> ''", tenantID).Scopes(engine.ExcludeDKCopies)
+	if q != "" {
+		like := "%" + q + "%"
+		query = query.Where("ma_cha LIKE ? OR ten_dong_bo_web LIKE ? OR ma LIKE ? OR ten LIKE ?", like, like, like, like)
+	}
+	var rows []struct {
+		MaCha    string
+		WebName  string
+		Name     string
+		Variants int
+		PriceMin *float64
+		PriceMax *float64
+		Unit     string
+	}
+	if err := query.Group("ma_cha").Order("web_name, ma_cha").Limit(20).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	lines := make([]gin.H, 0, len(rows))
+	for _, r := range rows {
+		name := strings.TrimSpace(r.WebName)
+		if name == "" {
+			name = strings.TrimSpace(r.Name)
+		}
+		var low, high float64
+		if r.PriceMin != nil {
+			low = *r.PriceMin
+		}
+		if r.PriceMax != nil {
+			high = *r.PriceMax
+		}
+		lines = append(lines, gin.H{"code": r.MaCha, "name": name, "variants": r.Variants, "price_min": low, "price_max": high, "unit": strings.TrimSpace(r.Unit)})
+	}
+	return lines, nil
 }
 
 // salesMissionCustomerChoices lists up to 20 cached customers matching q by

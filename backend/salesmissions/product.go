@@ -11,6 +11,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/recommend"
 )
 
@@ -35,8 +36,8 @@ type ProductFacts struct {
 	Live bool `json:"live"`
 	// CopySKU is the SKU's "_DK" copy, which holds part of its stock.
 	CopySKU string `json:"copy_sku,omitempty"`
-	// Stock is the main-warehouse available stock of the SKU plus its copy;
-	// nil when it could not be read.
+	// Stock is the available stock of the SKU plus its copy in the
+	// warehouses the lot may use; nil when it could not be read.
 	Stock *float64 `json:"stock"`
 	// CustomerLast is the customer's latest purchase of the SKU (or its
 	// copy), nil when none or no customer was given.
@@ -55,6 +56,9 @@ type LastPurchase struct {
 type LiveProduct struct {
 	// Stock: main-warehouse available stock per SKU asked.
 	Stock map[string]float64
+	// Warehouses: every warehouse's stock per SKU asked, when read. It wins
+	// over Stock, and is needed when the lot allows other warehouses.
+	Warehouses map[string]pkg.SKUWarehouseStock
 	// ListPrice and PurchasePrice: 0 when Cloudify did not return them.
 	ListPrice     float64
 	PurchasePrice float64
@@ -72,8 +76,15 @@ func dkCopyErr(sku string) error {
 
 // LookupProduct reads the facts of sku from the synced ERP products and, if
 // live is set and LiveLookup is available, from Cloudify now. customerCode
-// adds the customer's last purchase of it.
+// adds the customer's last purchase of it. Stock is the main warehouse's.
 func LookupProduct(ctx context.Context, tenantID, sku, customerCode string, live bool) (ProductFacts, error) {
+	return LookupProductIn(ctx, tenantID, sku, customerCode, live, nil)
+}
+
+// LookupProductIn is LookupProduct with stock counted in the warehouses a
+// lot may use (none: the main warehouse).
+func LookupProductIn(ctx context.Context, tenantID, sku, customerCode string, live bool, warehouses []string) (ProductFacts, error) {
+	rule := NewWarehouseRule(warehouses)
 	sku = strings.TrimSpace(sku)
 	var product models.CachedProduct
 	err := conn(ctx).Where("tenant_id = ? AND ma = ?", tenantID, sku).Take(&product).Error
@@ -117,7 +128,13 @@ func LookupProduct(ctx context.Context, tenantID, sku, customerCode string, live
 		if now.PurchasePrice > 0 {
 			f.PurchasePrice, f.Live = now.PurchasePrice, true
 		}
-		if err == nil && len(now.Stock) == len(skus) {
+		switch {
+		case err != nil:
+		case len(now.Warehouses) > 0:
+			if total, ok := UsableStock(now.Warehouses, rule, skus...); ok {
+				f.Stock = &total
+			}
+		case rule.Default() && len(now.Stock) == len(skus):
 			var total float64
 			for _, q := range now.Stock {
 				total += q
