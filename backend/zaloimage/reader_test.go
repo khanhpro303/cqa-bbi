@@ -1,8 +1,13 @@
 package zaloimage
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -62,6 +67,108 @@ func TestDescribeUsesSharedVisionTaskAndSendsImageBytes(t *testing.T) {
 		_, _ = fmt.Fprint(w, `{"model":"fixture-vision","choices":[{"message":{"content":"Phiếu xuất kho DH-TEST"}}]}`)
 	}))
 	t.Cleanup(server.Close)
+	stubVisionSettings(t, []models.AppSetting{
+		{SettingKey: engine.AITaskModelSettingPrefix + engine.PromptImageReader, ValuePlain: `{"provider":"openai","model":"fixture-vision"}`},
+		{SettingKey: ai.ProviderBaseURLSettingKey("openai"), ValuePlain: server.URL},
+		{SettingKey: ai.ProviderAPIKeySettingKey("openai"), ValuePlain: "fixture-key"},
+	})
+	img := ai.ImageInput{MediaType: "image/png", Data: []byte("photo")}
+	description, err := Describe(t.Context(), &config.Config{}, "tenant", "channel", img, "Xem phiếu này")
+	if err != nil || description != "Phiếu xuất kho DH-TEST" {
+		t.Fatalf("vision description = %q, err=%v", description, err)
+	}
+}
+
+func TestDescribeCompressesImageBeforeProviderFallback(t *testing.T) {
+	original := noisyVisionJPEG(t, 840, 1080)
+	if len(original) <= maxVisionImageBytes {
+		t.Fatal("test image must need compression")
+	}
+
+	requests := make(chan []byte, 2)
+	checkImage := func(w http.ResponseWriter, r *http.Request, model string) {
+		t.Helper()
+		if r.ContentLength > visionRelayMaxBytes {
+			t.Errorf("%s request has %d bytes, exceeds relay limit", model, r.ContentLength)
+		}
+		var request struct {
+			Model    string
+			Messages []struct {
+				Content json.RawMessage
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Model != model || len(request.Messages) != 2 {
+			t.Errorf("unexpected %s request model or shape: %v", model, err)
+			return
+		}
+		var contents []struct {
+			ImageURL struct{ URL string } `json:"image_url"`
+		}
+		if err := json.Unmarshal(request.Messages[1].Content, &contents); err != nil || len(contents) != 2 {
+			t.Errorf("unexpected %s request contents: %v", model, err)
+			return
+		}
+		encoded, ok := strings.CutPrefix(contents[1].ImageURL.URL, "data:image/jpeg;base64,")
+		data, err := base64.StdEncoding.DecodeString(encoded)
+		if !ok || err != nil || len(data) > maxVisionImageBytes || len(data) == 0 {
+			t.Errorf("%s got an invalid or too large image: %d bytes, %v", model, len(data), err)
+			return
+		}
+		if _, err := jpeg.Decode(bytes.NewReader(data)); err != nil {
+			t.Errorf("%s got an invalid JPEG: %v", model, err)
+		}
+		select {
+		case requests <- data:
+		default:
+			t.Errorf("unexpected extra request to %s", model)
+		}
+	}
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		checkImage(w, r, "fixture-primary")
+		http.Error(w, "rate limit", http.StatusTooManyRequests)
+	}))
+	t.Cleanup(primary.Close)
+	fallback := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		checkImage(w, r, "cx/gpt-6-luna")
+		_, _ = fmt.Fprint(w, `{"model":"gpt-6-luna","choices":[{"message":{"content":"Đã đọc ảnh"}}]}`)
+	}))
+	t.Cleanup(fallback.Close)
+	stubVisionSettings(t, []models.AppSetting{
+		{SettingKey: engine.AITaskModelSettingPrefix + engine.PromptImageReader, ValuePlain: `{"provider":"openrouter","model":"fixture-primary","fallbacks":[{"provider":"9router","model":"cx/gpt-6-luna"}]}`},
+		{SettingKey: ai.ProviderBaseURLSettingKey("openrouter"), ValuePlain: primary.URL},
+		{SettingKey: ai.ProviderAPIKeySettingKey("openrouter"), ValuePlain: "fixture-key"},
+		{SettingKey: ai.ProviderBaseURLSettingKey("9router"), ValuePlain: fallback.URL + "/v1"},
+		{SettingKey: ai.ProviderAPIKeySettingKey("9router"), ValuePlain: "fixture-key"},
+	})
+	caption := strings.Repeat("<", 7_500)
+	description, err := Describe(t.Context(), &config.Config{}, "tenant", "channel", ai.ImageInput{MediaType: "image/jpeg", Data: original}, caption)
+	if err != nil || description != "Đã đọc ảnh" {
+		t.Fatalf("fallback description = %q, err=%v", description, err)
+	}
+	if len(requests) != 2 {
+		t.Fatalf("got %d valid model requests, want 2", len(requests))
+	}
+	if !bytes.Equal(<-requests, <-requests) {
+		t.Fatal("primary and fallback received different images")
+	}
+}
+
+func noisyVisionJPEG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	pixels := image.NewGray(image.Rect(0, 0, width, height))
+	random := rand.New(rand.NewPCG(1, 2))
+	for i := range pixels.Pix {
+		pixels.Pix[i] = byte(random.Uint32())
+	}
+	var data bytes.Buffer
+	if err := jpeg.Encode(&data, pixels, &jpeg.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	return data.Bytes()
+}
+
+func stubVisionSettings(t *testing.T, settings []models.AppSetting) {
+	t.Helper()
 	database, err := gorm.Open(mysql.New(mysql.Config{
 		DSN: "fixture@tcp(localhost:3306)/fixture", SkipInitializeWithVersion: true,
 	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true})
@@ -79,20 +186,11 @@ func TestDescribeUsesSharedVisionTaskAndSendsImageBytes(t *testing.T) {
 		_ = sqlDB.Close()
 	})
 	err = database.Callback().Query().After("gorm:query").Register("test:image_model", func(q *gorm.DB) {
-		if settings, ok := q.Statement.Dest.(*[]models.AppSetting); ok {
-			*settings = []models.AppSetting{
-				{SettingKey: engine.AITaskModelSettingPrefix + engine.PromptImageReader, ValuePlain: `{"provider":"openai","model":"fixture-vision"}`},
-				{SettingKey: ai.ProviderBaseURLSettingKey("openai"), ValuePlain: server.URL},
-				{SettingKey: ai.ProviderAPIKeySettingKey("openai"), ValuePlain: "fixture-key"},
-			}
+		if dest, ok := q.Statement.Dest.(*[]models.AppSetting); ok {
+			*dest = settings
 		}
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	img := ai.ImageInput{MediaType: "image/png", Data: []byte("photo")}
-	description, err := Describe(t.Context(), &config.Config{}, "tenant", "channel", img, "Xem phiếu này")
-	if err != nil || description != "Phiếu xuất kho DH-TEST" {
-		t.Fatalf("vision description = %q, err=%v", description, err)
 	}
 }

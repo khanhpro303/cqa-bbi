@@ -587,7 +587,7 @@ func enrichPersonalSummaryImages(ctx context.Context, cfg *config.Config, sess m
 			photos[i] = candidates[len(candidates)-1-i].photo
 		}
 
-		readCtx, cancel := context.WithTimeout(ctx, 18*time.Second)
+		readCtx, cancel := context.WithTimeout(ctx, zaloimage.ReadTimeout)
 		imageDescriptions := describePersonalSummaryImages(readCtx, cfg, sess.TenantID, sess.ChannelID, photos)
 		cancel()
 		for i := range candidates {

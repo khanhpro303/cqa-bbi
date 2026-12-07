@@ -278,7 +278,7 @@ func describeZaloOAReplyMedia(ctx context.Context, tenantID, channelID string, p
 	if payload == nil || len(payload.ResolvedReplyChain) == 0 || len(payload.ResolvedReplyMedia) == 0 {
 		return
 	}
-	readCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	readCtx, cancel := context.WithTimeout(ctx, zaloimage.ReadTimeout)
 	defer cancel()
 	type localPhoto struct{ conversationID, path string }
 	localDescriptions := make(map[localPhoto]string)

@@ -16,6 +16,9 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
+// ReadTimeout caps the photo-reading stage, including provider fallback.
+const ReadTimeout = 30 * time.Second
+
 const imageMaxBytes = 8 << 20
 
 // publicAddress reports whether ip is a public unicast address: the image
@@ -113,6 +116,9 @@ func sniffImageType(data []byte) string {
 
 // Describe uses the tenant's shared chatbot image-reading model and prompt.
 func Describe(ctx context.Context, cfg *config.Config, tenantID, channelID string, img ai.ImageInput, caption string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
+	defer cancel()
+
 	resolved, err := engine.ResolveTenantAIProvider(tenantID, cfg, engine.PromptImageReader)
 	if err != nil {
 		return "", err
@@ -125,7 +131,12 @@ func Describe(ctx context.Context, cfg *config.Config, tenantID, channelID strin
 	if c := strings.TrimSpace(caption); c != "" {
 		text = "Lời khách: " + c
 	}
-	resp, err := vision.AnalyzeImages(ctx, engine.BuildTaskPrompt(tenantID, engine.PromptImageReader, nil), text, []ai.ImageInput{img})
+	prompt := engine.BuildTaskPrompt(tenantID, engine.PromptImageReader, nil)
+	prepared, err := prepareVisionImage(ctx, img, prompt, text)
+	if err != nil {
+		return "", err
+	}
+	resp, err := vision.AnalyzeImages(ctx, prompt, text, []ai.ImageInput{prepared})
 	engine.RecordAITask(engine.WithAIUsageChannel(ctx, channelID), tenantID, engine.PromptImageReader, resolved, resp, err)
 	if err != nil {
 		return "", err
