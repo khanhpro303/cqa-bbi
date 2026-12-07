@@ -50,12 +50,20 @@ func AlertText(m models.SalesMission, result, note string, at time.Time) string 
 	if product == "" {
 		product = m.SKU
 	}
+	productText := fmt.Sprintf("%s (SKU %s)", product, m.SKU)
+	quantityText := fmt.Sprintf("%d %s", quantity, unit)
+	if IsLine(m) {
+		productText = fmt.Sprintf("%s (cả dòng %s)", product, m.LineCode)
+		if len(m.AgreedItems) > 0 && !sameItems(m.AgreedItems, MissionItems(m)) {
+			quantityText += ": " + itemsText(m.AgreedItems, m.Unit, 10)
+		}
+	}
 	vars := map[string]string{
 		"ket_qua":  result,
 		"nhiem_vu": oneLine(m.Title),
 		"khach":    customerText(m.CustomerCode, m.CustomerName),
-		"san_pham": fmt.Sprintf("%s (SKU %s)", product, m.SKU),
-		"so_luong": fmt.Sprintf("%d %s", quantity, unit),
+		"san_pham": productText,
+		"so_luong": quantityText,
 		"gia_chot": orderactions.FormatVND(m.AgreedPrice),
 		"gia_chao": orderactions.FormatVND(m.OpeningPrice),
 		"ghi_chu":  strings.TrimSpace(note),

@@ -7,10 +7,17 @@ export interface PickItem {
   price?: number
 }
 
-type Kind = 'customer' | 'product'
+type Kind = 'customer' | 'product' | 'line'
 
-// useMissionPicker drives the customer or product autocomplete of the
-// sales mission forms (missions page and sales test console). It loads the
+interface LineChoice { code: string, name: string, variants: number, price_min: number, price_max: number }
+
+function lineTitle(l: LineChoice): string {
+  return `${l.code} - ${l.name} (${l.variants} mã)`
+}
+
+// useMissionPicker drives the customer, product or product-line
+// autocomplete of the sales mission forms (missions page and sales test
+// console). It loads the
 // first choices as soon as the list opens, searches as the user types, and
 // says why the list is empty: still loading, no match, the ERP cache job has
 // not run, or the request failed. GET <base>/sales-missions/options?pick=&q=
@@ -29,9 +36,13 @@ export function useMissionPicker(kind: Kind, base: () => string, t: (key: string
     try {
       const { data } = await api.get(`${base()}/sales-missions/options`, { params: { pick: kind, q } })
       if (mine !== seq) return
-      items.value = kind === 'customer'
-        ? (data.customers || []).map((c: { code: string, name: string }) => ({ title: c.name ? `${c.code} - ${c.name}` : c.code, value: c.code }))
-        : (data.products || []).map((p: { sku: string, name: string, price: number }) => ({ title: `${p.sku} - ${p.name}`, value: p.sku, price: p.price }))
+      if (kind === 'customer') {
+        items.value = (data.customers || []).map((c: { code: string, name: string }) => ({ title: c.name ? `${c.code} - ${c.name}` : c.code, value: c.code }))
+      } else if (kind === 'line') {
+        items.value = (data.lines || []).map((l: LineChoice) => ({ title: lineTitle(l), value: l.code, price: l.price_min }))
+      } else {
+        items.value = (data.products || []).map((p: { sku: string, name: string, price: number }) => ({ title: `${p.sku} - ${p.name}`, value: p.sku, price: p.price }))
+      }
       state.value = data.cache_empty ? 'cache_empty' : 'done'
       lastQuery.value = q
     } catch {
