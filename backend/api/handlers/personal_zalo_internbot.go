@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/workers"
 	"gorm.io/gorm"
 )
@@ -308,6 +309,15 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	}
 	if !eligible {
 		return http.StatusNoContent
+	}
+
+	if handover && len(simulated) == 0 && savedWork == nil {
+		var outcome orderactions.ZaloHandoverOutcome
+		result.grant, outcome = personalZaloHandoverOrderAction(ctx, ai.cfg, req, identity, settings, plan, result.grant, true)
+		if outcome.Handled {
+			return replyPersonalZaloInternbotOrder(c, ai.cfg, originalRequest, mode, identity, result.grant, outcome.Reply)
+		}
+		staffAction = joinZaloHandoverOrderEvidence(staffAction, outcome.StaffEvidence)
 	}
 
 	var work internbotWorkNotice

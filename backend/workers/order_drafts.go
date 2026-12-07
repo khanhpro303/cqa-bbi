@@ -2,6 +2,7 @@ package workers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -70,7 +71,7 @@ func isPendingZaloOrderReply(ctx context.Context, tenantID, workKey, groupID str
 // handleOrderDraftReply runs before the intent classifier. New drafts accept
 // only the shared explicit commands once their summary was sent.
 func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *channels.ZaloOAAdapter, tenantID, workKey, zaloGroupID string,
-	payload ZaloWebhookPayload) (bool, error) {
+	payload ZaloWebhookPayload, mayConfirmNote func(context.Context, string) bool) (bool, error) {
 	at := orderDraftReplyTime(payload, zaloGroupID)
 	text, senderID := strings.TrimSpace(payload.Message.Text), payload.Sender.ID
 	short, legacy := orderactions.ParseShortReply(text), orderactions.ParseReply(text)
@@ -121,6 +122,35 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 		return true, send(orderDraftERPDownMessage)
 	}
 	client := &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: erpLogin, Password: erpPassword}
+	var protection struct {
+		Revision string `json:"_cqa_oa_order_note_revision"`
+	}
+	if err := json.Unmarshal([]byte(draft.Payload), &protection); err != nil {
+		return true, send(orderDraftERPDownMessage)
+	}
+	if draft.Kind == orderactions.KindUpdate || draft.Kind == orderactions.KindCancel {
+		release, locked := orderactions.TryLockZaloOrderWrite(ctx, tenantID, draft.OrderCode)
+		if !locked {
+			return true, send(orderDraftERPDownMessage)
+		}
+		defer release()
+	}
+	if protection.Revision != "" {
+		if mayConfirmNote == nil || !mayConfirmNote(ctx, draft.CustomerCode) {
+			orderactions.Decline(ctx, draft.ID, senderID)
+			return true, send("Dạ quyền sửa đơn đã thay đổi. Anh/chị liên hệ nhân viên để kiểm tra giúp em ạ.")
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+		defer cancel()
+		rows, err := client.SearchCustomEndpointWithBodyContext(checkCtx, "saorders/search", map[string]any{"SO_DON_HANG": draft.OrderCode})
+		if err != nil {
+			return true, send(orderDraftERPDownMessage)
+		}
+		if len(rows) != 1 || orderactions.ZaloOrderNoteRevision(rows[0]) != protection.Revision {
+			orderactions.Decline(ctx, draft.ID, senderID)
+			return true, send("Dạ thông tin đơn đã thay đổi sau khi soạn bản nháp. Anh/chị gửi lại yêu cầu để em đối chiếu trước khi sửa ạ.")
+		}
+	}
 	outcome, err := orderactions.Commit(ctx, draft.ID, senderID, client)
 	switch {
 	case errors.Is(err, orderactions.ErrNotClaimable):

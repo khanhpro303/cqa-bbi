@@ -188,7 +188,7 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 	var sourceRevision string
 	deps := orderDraftDeps{
 		findOrder: func(ctx context.Context, code string) (map[string]any, error) {
-			row, err := findCloudifyOrderForDraft(client, code)
+			row, err := findCloudifyOrderForDraft(ctx, client, code)
 			if err == nil && row != nil && permissions.PersonalZalo {
 				sourceRevision = cloudifyOrderRevision(row)
 			}
@@ -225,10 +225,20 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 		log.Printf("[order_draft] save failed: %v", err)
 		return result(gin.H{"error": "draft_unavailable", "message": "Chưa thể lưu đơn nháp. Vui lòng thử lại sau."}, true)
 	}
-	if err := deps.notify(ctx, permissions, action.Summary); err != nil {
-		log.Printf("[order_draft] summary push failed for %s (worker will resend): %v", permissions.ZaloUserID, err)
-	} else if err := orderactions.MarkConfirmationDelivered(ctx, action.ID, time.Now()); err != nil {
-		log.Printf("[order_draft] confirmation receipt unavailable: %v", err)
+	deliveryErr := deps.notify(ctx, permissions, action.Summary)
+	if deliveryErr == nil {
+		deliveryErr = orderactions.MarkConfirmationDelivered(ctx, action.ID, time.Now())
+	}
+	if deliveryErr != nil {
+		log.Printf("[order_draft] confirmation delivery unavailable for draft %s: %v", action.ID, deliveryErr)
+		if _, compared := ctx.Value(zaloOrderDraftTargetKey{}).(zaloOrderChoiceOrder); compared {
+			// This route handles errors via staff handover, even if the
+			// delivery attempt consumed the original draft deadline.
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			defer cancel()
+			orderactions.Decline(cleanupCtx, action.ID, action.ZaloUserID)
+			return result(gin.H{"error": "draft_delivery_unconfirmed"}, true)
+		}
 	}
 	writeAuditLog(tenantID, permissions, tool.resource, "", nil, action.OrderCode, 200, 1, "")
 	log.Printf("[order_draft] stored %s draft %s for user=%s customer=%s order=%s", action.Kind, action.ID, action.ZaloUserID, action.CustomerCode, action.OrderCode)
@@ -633,7 +643,24 @@ func buildUpdateDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 	if err != nil {
 		return nil, err
 	}
+	target, checkedTarget := ctx.Value(zaloOrderDraftTargetKey{}).(zaloOrderChoiceOrder)
+	if checkedTarget {
+		id, _ := orderRowID(row)
+		if target.RowID != id || !strings.EqualFold(leadingCustomerCode(target.Customer), leadingCustomerCode(orderCustomerCode(row))) {
+			return nil, refuse("Đơn hàng đã thay đổi. Cần đối chiếu lại trước khi sửa ghi chú.")
+		}
+	}
 	body, current := orderBodyFromRow(row)
+	if checkedTarget && (len(current) == 0 || cloudifyText(body, "THOI_GIAN_TAO") == "") {
+		return nil, refuse("ERP chưa trả đủ dữ liệu để lưu ghi chú an toàn.")
+	}
+	if checkedTarget && !permissions.PersonalZalo {
+		revision := orderactions.ZaloOrderNoteRevision(row)
+		if revision == "" {
+			return nil, refuse("Chưa thể đối chiếu trạng thái của đơn.")
+		}
+		body[orderactions.ZaloOrderNoteRevisionField] = revision
+	}
 	updated := append([]orderLine(nil), current...)
 	if len(args.Items) > 0 {
 		changes, err := resolveDraftLines(permissions, args.Items, true)
@@ -667,6 +694,9 @@ func buildUpdateDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 	var newNote string
 	if note := strings.TrimSpace(args.Note); note != "" {
 		newNote = applyOrderNote(updated, note, noteMode)
+		if checkedTarget && (!strings.Contains(newNote, note) || !strings.Contains(newNote, oldNote)) {
+			return nil, refuse("Ghi chú vượt dung lượng trên đơn. Nhân viên cần tiếp nhận để giữ đủ nội dung.")
+		}
 	}
 	if args.Status != "" {
 		body["TRANG_THAI"] = args.Status
@@ -677,11 +707,24 @@ func buildUpdateDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "📝 Xác nhận SỬA ĐƠN %s (%s):\n", code, customerText(action.CustomerCode, action.CustomerName))
+	if showComparison, _ := ctx.Value(zaloOrderDraftComparisonKey{}).(bool); showComparison {
+		date := getFirstNonEmptyMapString(row, "THOI_GIAN_TAO", "thoi_gian_tao", "NGAY_LAP", "ngay_lap", "date")
+		fmt.Fprintf(&b, "Thông tin đối chiếu đơn: %s\n", zaloOrderComparison(date, sumOrderLineQuantity(row)))
+	}
+
 	if len(args.Items) > 0 {
 		b.WriteString("Sau khi sửa:\n")
 		writeLines(&b, updated)
 	}
-	if strings.TrimSpace(args.Note) != "" {
+	if checkedTarget && strings.TrimSpace(args.Note) != "" {
+		// The prior note may have been entered by staff. The confirmation
+		// shows only the note the requester just asked us to append.
+		if newNote == oldNote {
+			fmt.Fprintf(&b, "Ghi chú này đã có trên đơn: %s\n", strings.TrimSpace(args.Note))
+		} else {
+			fmt.Fprintf(&b, "Ghi chú cần thêm: %s\n", strings.TrimSpace(args.Note))
+		}
+	} else if strings.TrimSpace(args.Note) != "" {
 		if cloudifyText(body, "GHI_CHU") != "" {
 			b.WriteString("Ghi chú chung của đơn được giữ nguyên.\n")
 		}

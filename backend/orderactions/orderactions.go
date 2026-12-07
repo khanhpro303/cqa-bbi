@@ -208,6 +208,7 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 		return Outcome{Status: StatusFailed, Message: failedText(action)}, nil
 	}
 
+	delete(body, ZaloOrderNoteRevisionField)
 	endpoint := createEndpoint
 	if action.Kind != KindCreate {
 		endpoint = fmt.Sprintf(updateEndpoint, action.OrderID)

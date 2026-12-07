@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"sort"
@@ -375,8 +376,8 @@ func trimOrdersForLLM(items []map[string]interface{}, max int) []map[string]inte
 	return sorted
 }
 
-func searchCloudifyOrders(client *pkg.CloudifyClient, endpoint string, body map[string]interface{}) ([]map[string]interface{}, error) {
-	rows, err := client.SearchCustomEndpointWithBody(endpoint, body)
+func searchCloudifyOrders(ctx context.Context, client *pkg.CloudifyClient, endpoint string, body map[string]interface{}) ([]map[string]interface{}, error) {
+	rows, err := client.SearchCustomEndpointWithBodyContext(ctx, endpoint, body)
 	if err == nil && rows == nil {
 		return nil, fmt.Errorf("Cloudify không trả dữ liệu đơn hàng")
 	}

@@ -273,7 +273,11 @@ func sendPrivateOrdersPrompt(ctx context.Context, tenantID string, permCtx *engi
 			err = adapter.SendMessage(ctx, permCtx.ZaloUserID, text)
 		}
 	}
-	recordPromptDelivery(ctx, permCtx, text, err)
+	// Compared notes are delivered and acknowledged in this turn. They do
+	// not participate in the worker's Langflow prompt replay.
+	if _, compared := ctx.Value(zaloOrderDraftTargetKey{}).(zaloOrderChoiceOrder); !compared {
+		recordPromptDelivery(ctx, permCtx, text, err)
+	}
 	return err
 }
 

@@ -61,6 +61,13 @@ func (c *CloudifyClient) getDataBaseURL() string {
 
 // getSession returns a valid session cookie string, re-authenticating if expired.
 func (c *CloudifyClient) getSession() (string, error) {
+	return c.getSessionContext(context.Background())
+}
+
+func (c *CloudifyClient) getSessionContext(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	key := c.cacheKey()
 
 	cloudifySessionCacheMu.Lock()
@@ -71,7 +78,7 @@ func (c *CloudifyClient) getSession() (string, error) {
 		return entry.Cookie, nil
 	}
 
-	cookie, err := c.authenticate()
+	cookie, err := c.authenticateContext(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -119,6 +126,10 @@ type cloudifyJSONRPCResponse struct {
 // authenticate performs JSON-RPC POST to /web/session/authenticate and returns
 // the "session_id=<value>" cookie string.
 func (c *CloudifyClient) authenticate() (string, error) {
+	return c.authenticateContext(context.Background())
+}
+
+func (c *CloudifyClient) authenticateContext(ctx context.Context) (string, error) {
 	authURL := strings.TrimRight(c.BaseURL, "/") + "/web/session/authenticate"
 
 	payload := cloudifyJSONRPCRequest{
@@ -136,7 +147,7 @@ func (c *CloudifyClient) authenticate() (string, error) {
 		return "", fmt.Errorf("marshal auth request: %w", err)
 	}
 
-	req, err := http.NewRequest("POST", authURL, bytes.NewReader(bodyBytes))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, authURL, bytes.NewReader(bodyBytes))
 	if err != nil {
 		return "", fmt.Errorf("create auth request: %w", err)
 	}
@@ -526,14 +537,17 @@ func (c *CloudifyClient) restSearchPostWithBody(endpoint string, body interface{
 	return data, nil
 }
 
-// searchCustomEndpointWithBodyContext is the context-aware JSON-body transport
-// used by bounded ERP lookups. The established public body-search wrappers stay
-// unchanged so their existing callers retain the same behavior.
 func (c *CloudifyClient) searchCustomEndpointWithBodyContext(ctx context.Context, endpoint string, body interface{}) ([]map[string]interface{}, error) {
+	return c.SearchCustomEndpointWithBodyContext(ctx, endpoint, body)
+}
+
+// SearchCustomEndpointWithBodyContext runs a JSON-body search with cancellation
+// across authentication and the ERP request.
+func (c *CloudifyClient) SearchCustomEndpointWithBodyContext(ctx context.Context, endpoint string, body interface{}) ([]map[string]interface{}, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	session, err := c.getSession()
+	session, err := c.getSessionContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get session: %w", err)
 	}
@@ -553,7 +567,7 @@ func (c *CloudifyClient) searchCustomEndpointWithBodyContext(ctx context.Context
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	session, err = c.getSession()
+	session, err = c.getSessionContext(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("re-authenticate after session expiry: %w", err)
 	}
