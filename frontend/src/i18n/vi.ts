@@ -1704,6 +1704,7 @@ export default {
   iw_processing: "đang xử lý {d}",
   iw_resolved_in: "xử lý trong {d}",
   iw_days_hours: "{d} ngày {h} giờ",
+  iw_days_hours_compact: "{d} ngày {h}h",
   iw_detail: "Nội dung công việc",
   iw_evidence: "Yêu cầu gốc",
   iw_history: "Nhật ký xử lý",
