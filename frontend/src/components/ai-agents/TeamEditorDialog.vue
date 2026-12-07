@@ -210,6 +210,22 @@
               </v-radio-group>
             </v-col>
           </v-row>
+          <!-- What the sales agent reads about the customer before it answers -->
+          <v-divider class="my-4" />
+          <v-switch v-model="contextOn" :label="$t('ag_sales_context_on')" color="primary" inset density="compact" :disabled="readonly"
+            :hint="$t('ag_sales_context_hint')" persistent-hint data-testid="team-sales-context" />
+          <div v-if="contextOn" class="mt-2 ml-1" data-testid="team-sales-context-tools">
+            <v-checkbox v-for="tool in contextToolNames" :key="tool" v-model="sales.context_tools" :value="tool" density="compact" hide-details
+              :disabled="readonly" :data-testid="`team-sales-context-${tool}`">
+              <template #label>
+                <div>
+                  <div class="text-body-2">{{ $t(`ag_sales_context_tool_${tool}`) }}</div>
+                  <div class="text-caption text-medium-emphasis">{{ $t(`ag_sales_context_tool_${tool}_hint`) }}</div>
+                </div>
+              </template>
+            </v-checkbox>
+            <div class="text-caption text-medium-emphasis mt-2">{{ $t('ag_sales_context_note') }}</div>
+          </div>
         </v-card>
 
         <!-- How the coordinator picks among the team's agents -->
@@ -347,10 +363,20 @@ const isSales = computed(() => props.team?.kind === 'sales')
 const addableAgents = computed(() => props.agents.filter(a => !members.value.some(m => m.agent_id === a.id) &&
   (a.kind === 'sales') === isSales.value))
 
-const sales = ref<Required<SalesOptions>>({ no_manager_questions: false, question_hours: 4, report: 'key', contact_channel_id: '' })
+// The read tools whose answers can be pre-loaded into a sales agent's
+// prompt (server: agents.SalesContextTools), and the default pick.
+const contextToolNames = ['customer_purchase_history', 'recommend_products', 'lookup_debt']
+const contextDefault = ['customer_purchase_history', 'recommend_products']
+const sales = ref<Required<SalesOptions>>({
+  no_manager_questions: false, question_hours: 4, report: 'key', contact_channel_id: '', context_off: false, context_tools: [...contextDefault],
+})
 const askManager = computed({
   get: () => !sales.value.no_manager_questions,
   set: v => { sales.value.no_manager_questions = !v },
+})
+const contextOn = computed({
+  get: () => !sales.value.context_off,
+  set: v => { sales.value.context_off = !v },
 })
 interface SalesTemplate { key: string, title: string, field: string, text: string }
 const templates = ref<SalesTemplate[]>([])
@@ -425,6 +451,8 @@ function load() {
   sales.value = {
     no_manager_questions: !!so.no_manager_questions, question_hours: so.question_hours || 4,
     report: so.report || 'key', contact_channel_id: so.contact_channel_id || '',
+    context_off: !!so.context_off,
+    context_tools: so.context_tools?.length ? contextToolNames.filter(x => so.context_tools!.includes(x)) : [...contextDefault],
   }
   if (isSales.value) loadSalesExtras()
   snapshot.value = serialize()
@@ -458,6 +486,9 @@ function payload(): TeamInput {
       question_hours: Math.min(72, Math.max(1, Number(so.question_hours) || 4)),
       report: so.report || 'key',
       contact_channel_id: so.contact_channel_id || undefined,
+      // Nothing ticked reads as "pre-load nothing".
+      context_off: so.context_off || !so.context_tools.length || undefined,
+      context_tools: so.context_tools.length ? contextToolNames.filter(x => so.context_tools.includes(x)) : undefined,
     }
   }
   return {

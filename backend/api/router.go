@@ -524,6 +524,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			// Sales test console: sandbox missions only, nothing is sent.
 			salesConsole := middleware.RequireAnyPermission("sales_agents:w", "sales_missions:w")
 			tenant.POST("/sales-console/sessions", salesConsole, handlers.CreateSalesConsoleSession)
+			tenant.GET("/sales-console/roles", salesConsole, handlers.SalesConsoleRoles)
 			tenant.GET("/sales-console/sessions/:missionId", salesConsole, handlers.GetSalesConsoleSession)
 			tenant.DELETE("/sales-console/sessions/:missionId", salesConsole, handlers.DeleteSalesConsoleSession)
 			tenant.POST("/sales-console/sessions/:missionId/message", salesConsole, middleware.RateLimit(12), handlers.NewSalesConsoleMessage(cfg))

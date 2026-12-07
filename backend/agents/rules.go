@@ -51,6 +51,8 @@ var toolRules = map[string]ruleNeed{
 	engine.PromptOrderCart:           needCart,
 	engine.PromptReconciliationSkill: {groups: []string{ToolGroupReconciliation}},
 	engine.PromptSalesMissionGuide:   {groups: []string{ToolGroupSales}},
+	// The pre-loaded customer data: only the answers of these read tools.
+	engine.PromptSalesCustomerContext: {tools: SalesContextTools},
 
 	// Placing, adding to or editing an order: the bot looks the items up or
 	// writes the draft, so a bot without product or order tools (a sales

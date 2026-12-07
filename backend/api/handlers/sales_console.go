@@ -147,6 +147,9 @@ func NewSalesConsoleMessage(cfg *config.Config) gin.HandlerFunc {
 			Message   string             `json:"message"`
 			SessionID string             `json:"session_id"`
 			History   []salesConsoleTurn `json:"history"`
+			// GroupID: the CRM group the tester plays the customer in
+			// ("" = the customer's 1:1 chat).
+			GroupID string `json:"group_id"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
@@ -193,12 +196,22 @@ func NewSalesConsoleMessage(cfg *config.Config) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_console_session"})
 			return
 		}
-		scope := salesConsoleScope(ctx, tenantID, m, session.flowSessionID)
+		scope, grant, err := salesConsoleScope(ctx, tenantID, m, session.flowSessionID, strings.TrimSpace(req.GroupID))
+		if err != nil {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "invalid_console_group"})
+			return
+		}
 		history := salesConsoleHistory(req.History)
 		input, prompt := salesConsolePrompt(ctx, tenantID, plan, scope, message, history)
+		// What the agent was handed about the customer before it answered
+		// (the block itself is in the prompt; this reads the same cache).
+		signed := scope
+		plan.Sign(&signed)
+		preloaded := salesCustomerContext(ctx, tenantID, &signed).Tools
 		result, runtimeName, err := runConsoleTurn(ctx, cfg, client, consoleTurn{
 			tenantID: tenantID, tier: agents.TierPublic, plan: plan, sessionID: session.flowSessionID, message: message,
 			input: input, scope: scope, systemPrompt: prompt, history: history,
+			agentToken: tenantERPToken(ctx, tenantID, agents.TierPublic),
 		})
 		switch {
 		case errors.Is(err, errAgentConsoleFlow):
@@ -230,6 +243,7 @@ func NewSalesConsoleMessage(cfg *config.Config) gin.HandlerFunc {
 			"reply": strings.TrimSpace(answer), "runtime": runtimeName, "usage": usage,
 			"tool_messages": drainConsoleOutbox(ctx, scope.TurnID),
 			"session_id":    session.id, "agent": briefAgent(plan.Selection.Agent), "state": next,
+			"grant": grant, "preloaded": preloaded,
 		})
 	}
 }
@@ -245,7 +259,11 @@ func NewSalesConsoleMessage(cfg *config.Config) gin.HandlerFunc {
 func salesConsolePrompt(ctx context.Context, tenantID string, plan agents.Plan, scope engine.GroupPermissionContext,
 	message string, history []chatmemory.RecentTurn) (string, string) {
 	prompt := strings.TrimSpace(plan.BasePrompt(""))
-	if block := salesmissions.PromptBlock(ctx, tenantID, &scope); strings.TrimSpace(block) != "" {
+	// Signed like the real turn, so the mission block pre-loads the
+	// customer data of the agent's own read tools.
+	signed := scope
+	plan.Sign(&signed)
+	if block := salesmissions.PromptBlock(ctx, tenantID, &signed); strings.TrimSpace(block) != "" {
 		prompt = strings.TrimSpace(prompt + "\n\n" + block)
 	}
 	live := scope
@@ -265,25 +283,6 @@ func salesConsolePrompt(ctx context.Context, tenantID string, plan agents.Plan, 
 		rules.Advice = notes
 	}
 	return workers.AddTurnRules(message, prompt, rules, nil)
-}
-
-// salesConsoleScope is the signed scope of a test turn: the role-played
-// customer's ERP read grant (from a Zalo customer approved with that mã KH,
-// when there is one), but never their chat: the chat is the console session.
-func salesConsoleScope(ctx context.Context, tenantID string, m models.SalesMission, sessionID string) engine.GroupPermissionContext {
-	scope := engine.GroupPermissionContext{TenantID: tenantID, AgentType: agents.TierPublic}
-	var customer models.ZaloCustomer
-	err := db.DB.WithContext(ctx).Where("tenant_id = ? AND status = ? AND (customer_code = ? OR customer_code LIKE ?)",
-		tenantID, "approved", m.CustomerCode, m.CustomerCode+" - %").Order("created_at").Take(&customer).Error
-	if err == nil && customer.ZaloUserID != "" {
-		scope = engine.ResolvePermissions(tenantID, customer.ZaloUserID, m.CustomerCode, agents.TierPublic)
-	}
-	scope.ZaloUserID, scope.ZaloGroupID, scope.ChannelID = sessionID, "", ""
-	scope.VerifiedZaloCustomerID, scope.PersonalZalo = "", false
-	scope.CustomerCode, scope.CustomerCodes = m.CustomerCode, []string{m.CustomerCode}
-	scope.DryRun, scope.SalesSandboxMissionID = true, m.ID
-	scope.TurnID = "sales-console:" + uuid.NewString()
-	return scope
 }
 
 func salesConsoleHistory(turns []salesConsoleTurn) []chatmemory.RecentTurn {

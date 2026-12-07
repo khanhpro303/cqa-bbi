@@ -24,6 +24,7 @@ var previewContextParts = []struct{ key, when string }{
 	{engine.PromptGroupAssistant, "Khi khách nhắn trong nhóm Zalo."},
 	{engine.PromptOrderCart, "Khi khách đang có giỏ hàng."},
 	{engine.PromptSalesMissionGuide, "Khi khách có nhiệm vụ bán hàng đang chạy (kèm thông tin lô hàng, không có giá sàn)."},
+	{engine.PromptSalesCustomerContext, "Khi khách có nhiệm vụ bán hàng và Bộ điều phối bán hàng bật Nạp sẵn hồ sơ khách: kèm kết quả các công cụ chỉ đọc agent có, trong phạm vi quyền ERP của cuộc chat."},
 	{engine.PromptComplaintBot, "Khi kênh bật Khiếu nại (kèm các khiếu nại đang mở của khách)."},
 	{engine.PromptUnansweredHandover, "Khi kênh bật chuyển nhân viên câu bot chưa trả lời được."},
 	{engine.PromptReconciliationSkill, "Khi kênh bật đối soát và khách hỏi đối soát."},

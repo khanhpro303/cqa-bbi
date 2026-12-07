@@ -81,6 +81,35 @@ describe('SalesConsolePanel', () => {
     expect(vm.state).toBeNull()
   })
 
+  it('plays the customer inside a CRM group holding the code and shows the permissions and pre-loaded data', async () => {
+    const group = { source: 'group', group_id: 'g1', name: 'Nhóm Shop Minh Anh', codes: ['S084'], groups: ['Nhóm Shop Minh Anh'], resources: ['orders', 'products'], erp_token: true }
+    mocks.get.mockImplementation(async (url: string) => url.endsWith('/sales-console/roles')
+      ? { data: { direct: { source: 'none', erp_token: true }, groups: [group] } }
+      : { data: { agents: [{ key: 'sale', name: 'Sale', is_active: true }] } })
+    const wrapper = shallowMount(SalesConsolePanel, { props: { tenantId: 't1' }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.draft.customer_code = 'S084'
+    vm.draft.open_first = false
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/sales-console/roles', { params: { customer_code: 'S084' } })
+    // No verified 1:1 customer: the group is picked, with what it can read.
+    expect(vm.playGroupId).toBe('g1')
+    expect(wrapper.find('[data-testid="sc-role-grant"]').text()).toContain('sc_grant_line')
+
+    mocks.post.mockResolvedValueOnce({ data: { session_id: 's1', state: { mission: { ...mission, customer_code: 'S084' }, events: [created], questions: [] } } })
+    await vm.start()
+    mocks.post.mockResolvedValueOnce({ data: {
+      reply: 'Dạ anh hay lấy FF800 ạ', state: { mission, events: [], questions: [] }, grant: group, preloaded: ['customer_purchase_history'],
+    } })
+    vm.$.setupState.input = 'giá sao em'
+    await vm.send()
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/t1/sales-console/sessions/sb1/message', expect.objectContaining({ group_id: 'g1' }))
+    expect(vm.preloaded).toEqual(['customer_purchase_history'])
+    expect(wrapper.find('[data-testid="sc-preloaded"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="sc-live-grant"]').text()).toContain('sc_grant_line')
+  })
+
   it('shows the confirmation and the customer confirming', async () => {
     const wrapper = shallowMount(SalesConsolePanel, { props: { tenantId: 't1' }, ...stubs })
     await flushPromises()

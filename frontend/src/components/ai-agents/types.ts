@@ -71,6 +71,8 @@ export interface SalesOptions {
   question_hours?: number
   report?: 'key' | 'all' | 'none' | ''
   contact_channel_id?: string
+  context_off?: boolean
+  context_tools?: string[]
 }
 
 export interface TeamOptions {

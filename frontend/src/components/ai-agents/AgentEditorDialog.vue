@@ -214,6 +214,13 @@
             </div>
             <v-alert v-if="errors.tools" type="error" variant="tonal" density="compact" class="mb-3">{{ errors.tools }}</v-alert>
             <v-alert v-if="draft.tools.length === 0" type="info" variant="tonal" density="compact" class="mb-3">{{ $t('ag_tools_empty') }}</v-alert>
+            <!-- A sales agent reads the customer's history and suggestions through these tools -->
+            <v-alert v-if="isSales && missingSalesContextTools.length" type="info" variant="tonal" density="compact" class="mb-3"
+              icon="mdi-account-search-outline" data-testid="agent-sales-context-tip">
+              <div>{{ $t('ag_sales_context_tip', { tools: missingSalesContextTools.map(toolLabel).join(', ') }) }}</div>
+              <v-btn v-if="!readonly" size="small" variant="tonal" color="primary" class="mt-2" prepend-icon="mdi-check-all"
+                data-testid="agent-sales-context-tick" @click="tickSalesContextTools">{{ $t('ag_sales_context_tick') }}</v-btn>
+            </v-alert>
             <v-row dense>
               <v-col v-for="g in toolGroups" :key="g.group" cols="12" md="6">
                 <v-card variant="outlined" class="tool-group-card pa-3 h-100" :data-testid="`tool-group-${g.group}`">
@@ -577,6 +584,14 @@ const revisionView = ref<'diff' | 'full'>('diff')
 
 const isNew = computed(() => !props.agentId)
 const isSales = computed(() => draft.value.kind === 'sales')
+// Read tools that give a sales agent the customer's purchase history and
+// product suggestions (also pre-loaded into its prompt when ticked).
+const SALES_CONTEXT_TOOLS = ['customer_purchase_history', 'recommend_products']
+const missingSalesContextTools = computed(() => SALES_CONTEXT_TOOLS.filter(n =>
+  props.catalog.some(x => x.name === n) && !draft.value.tools.includes(n)))
+function tickSalesContextTools() {
+  draft.value.tools = [...draft.value.tools, ...missingSalesContextTools.value]
+}
 const kindItems = computed<AgentKind[]>(() => props.kinds?.length ? props.kinds : [''])
 const promptLength = computed(() => [...(draft.value.system_prompt || '')].length)
 // Sales mission tools belong to Sales agents only: other agents never see

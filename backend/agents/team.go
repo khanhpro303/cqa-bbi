@@ -39,7 +39,23 @@ type SalesOptions struct {
 	// ContactChannelID is the Zalo OA or personal Zalo channel the bot uses
 	// to message the person in charge ("" = the only active Zalo OA).
 	ContactChannelID string `json:"contact_channel_id,omitempty"`
+	// ContextOff stops pre-loading the customer's ERP data into the sales
+	// agent's prompt (the agent still calls the tools itself).
+	ContextOff bool `json:"context_off,omitempty"`
+	// ContextTools are the read tools whose answers are pre-loaded into the
+	// sales agent's prompt when a customer with a mission writes, each only
+	// when the agent has that tool and the chat's ERP permissions allow it
+	// (empty = SalesContextDefault).
+	ContextTools []string `json:"context_tools,omitempty"`
 }
+
+// SalesContextTools are the read tools a sales agent's customer context may
+// pre-load, in prompt order. SalesContextDefault is the default choice (debt
+// is opt-in: it reads Cloudify live and is sensitive).
+var (
+	SalesContextTools   = []string{ToolPurchaseHistory, ToolRecommendProducts, ToolLookupDebt}
+	SalesContextDefault = []string{ToolPurchaseHistory, ToolRecommendProducts}
+)
 
 // SalesSettings returns the sales coordinator settings with defaults.
 func (o TeamOptions) SalesSettings() SalesOptions {
@@ -55,6 +71,20 @@ func (o TeamOptions) SalesSettings() SalesOptions {
 	default:
 		out.Report = SalesReportKey
 	}
+	// Known tools only, in prompt order, each once.
+	var tools []string
+	for _, name := range SalesContextTools {
+		for _, picked := range out.ContextTools {
+			if strings.TrimSpace(picked) == name {
+				tools = append(tools, name)
+				break
+			}
+		}
+	}
+	if len(tools) == 0 {
+		tools = append([]string(nil), SalesContextDefault...)
+	}
+	out.ContextTools = tools
 	return out
 }
 
