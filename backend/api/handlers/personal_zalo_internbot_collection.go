@@ -20,7 +20,7 @@ func internbotCollectionWait(ctx context.Context, req personalZaloChatbotRequest
 	}
 	input := personalZaloReplyConversation(req, false, personalZaloGroupClassifierHistory(lines), nil) +
 		"\n\nTin mới nhất của khách:\n" + current
-	modelCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	modelCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	response, err := resolved.Client.AnalyzeChat(modelCtx, engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotCollection), input)
 	engine.RecordAITask(ctx, req.TenantID, engine.PromptPZInternbotCollection, resolved, response, err)

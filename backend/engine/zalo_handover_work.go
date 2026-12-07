@@ -71,11 +71,19 @@ func PrepareZaloHandoverWork(ctx context.Context, scope ZaloHandoverScope, text,
 	if strings.TrimSpace(text) == "" {
 		return base
 	}
+	budget := zaloHandoverMatchTimeout
+	if open {
+		budget = zaloHandoverSummaryTimeout
+	}
+	// Share the model budget with retries after a concurrent work update.
+	assessmentCtx, cancelAssessment := context.WithTimeout(ctx, budget)
+	defer cancelAssessment()
+
 	key, turn := scope.keys()
 	client := db.RedisClient
 	if client == nil || key == "" {
 		if open {
-			base.Context = runZaloHandoverAssessment(ctx, scope.TenantID, text, history, "").ZaloHandoverContext
+			base.Context = runZaloHandoverAssessment(assessmentCtx, scope.TenantID, text, history, "").ZaloHandoverContext
 		}
 		return base
 	}
@@ -94,7 +102,10 @@ func PrepareZaloHandoverWork(ctx context.Context, scope ZaloHandoverScope, text,
 		if len(state.Items) == 0 && !open {
 			return base
 		}
-		assessment := runZaloHandoverAssessment(ctx, scope.TenantID, text, history, formatConversationWork(state.candidates(), scope.SenderID))
+		var assessment zaloHandoverAssessment
+		if assessmentCtx.Err() == nil {
+			assessment = runZaloHandoverAssessment(assessmentCtx, scope.TenantID, text, history, formatConversationWork(state.candidates(), scope.SenderID))
+		}
 		if action := zaloHandoverPhrase(staffAction, 240); action != "" {
 			assessment.StaffAction = action
 		}
@@ -113,8 +124,8 @@ func PrepareZaloHandoverWork(ctx context.Context, scope ZaloHandoverScope, text,
 			break
 		}
 	}
-	if open && base.Context.Topic == "" && ctx.Err() == nil {
-		base.Context = runZaloHandoverAssessment(ctx, scope.TenantID, text, history, "").ZaloHandoverContext
+	if open && base.Context.Topic == "" && assessmentCtx.Err() == nil {
+		base.Context = runZaloHandoverAssessment(assessmentCtx, scope.TenantID, text, history, "").ZaloHandoverContext
 	}
 	return base
 }

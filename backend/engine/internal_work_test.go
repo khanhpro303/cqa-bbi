@@ -274,6 +274,76 @@ func TestFallbackInternalWorkDecisionUsesSmallNamingFlowAndAvoidsDuplication(t *
 	}
 }
 
+func TestTrackInternalWorkSavesBlockedERPReadMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	if db.DB == nil {
+		if err := db.Connect(dsn, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.DB.AutoMigrate(&models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.InternalWorkMessageLink{}); err != nil {
+		t.Fatal(err)
+	}
+
+	tenant := pkg.NewUUID()
+	t.Cleanup(func() {
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.InternalWorkMessageLink{})
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.CustomerCaseEvent{})
+		db.DB.Where("tenant_id = ?", tenant).Delete(&models.CustomerCase{})
+	})
+	oldClassifier, oldName, oldAnnounce := classifyInternalWork, nameInternalWorkTitle, announceNewInternalWork
+	t.Cleanup(func() {
+		classifyInternalWork, nameInternalWorkTitle, announceNewInternalWork = oldClassifier, oldName, oldAnnounce
+	})
+	classifyInternalWork = func(context.Context, InternalWorkTurn, []models.CustomerCase, []InternalWorkMention) (internalWorkDecision, error) {
+		return internalWorkDecision{Action: "ignore"}, nil
+	}
+	nameInternalWorkTitle = func(context.Context, InternalWorkTurn) string {
+		t.Fatal("a required permission handoff must be saved without another model call")
+		return ""
+	}
+	announceNewInternalWork = func(context.Context, models.CustomerCase, bool) {}
+
+	turn := InternalWorkTurn{
+		TenantID: tenant, ChannelID: "permission-test", ThreadType: "group", ThreadID: "dealer-group",
+		SenderID: "customer", TurnID: "price-question-one", Source: "internbot", Handover: true,
+		Text: "Kính âm MX702 giá bán lẻ bao nhiêu ạ?", StaffAction: "Kiểm tra quyền tra cứu ERP và báo giá cho khách.",
+	}
+	if saved, err := TrackInternalWork(t.Context(), turn); err != nil || saved.ID != "" {
+		t.Fatalf("ordinary price question should be ignored: %+v, %v", saved, err)
+	}
+	turn.PermissionFollowUp = true
+	saved, err := TrackInternalWork(t.Context(), turn)
+	if err != nil || saved.WorkRef == "" || saved.Title != "Kiểm tra quyền tra cứu ERP" ||
+		saved.Status != "open" || saved.Evidence != turn.Text || saved.Detail != turn.StaffAction {
+		t.Fatalf("blocked price lookup was not saved with evidence: %+v, %v", saved, err)
+	}
+
+	classifyInternalWork = func(context.Context, InternalWorkTurn, []models.CustomerCase, []InternalWorkMention) (internalWorkDecision, error) {
+		return internalWorkDecision{}, context.DeadlineExceeded
+	}
+	retried, err := TrackInternalWork(t.Context(), turn)
+	if err != nil || retried.ID != saved.ID || retried.WorkRef != saved.WorkRef {
+		t.Fatalf("retry after a classifier timeout should return the same work: %+v, %v", retried, err)
+	}
+	var link models.InternalWorkMessageLink
+	if err := db.DB.Where("tenant_id = ? AND message_id = ?", tenant, turn.TurnID).Take(&link).Error; err != nil || link.CaseID != saved.ID {
+		t.Fatalf("saved work is missing the link to the Zalo message: %+v, %v", link, err)
+	}
+
+	for _, source := range []string{"zalo_oa", "personal_zalo"} {
+		live := turn
+		live.Source, live.TurnID = source, "price-question-"+source
+		work, err := TrackInternalWork(t.Context(), live)
+		if err != nil || work.WorkRef == "" || work.WorkSource != source || work.Evidence != live.Text {
+			t.Fatalf("permission handoff from %s was not saved: %+v, %v", source, work, err)
+		}
+	}
+}
+
 func TestTrackInternalWorkSuppliesAllOpenGroupCandidates(t *testing.T) {
 	database, err := gorm.Open(mysql.New(mysql.Config{
 		DSN: "fixture@tcp(127.0.0.1:1)/fixture", SkipInitializeWithVersion: true,

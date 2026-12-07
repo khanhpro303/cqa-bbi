@@ -32,10 +32,11 @@ type internbotWorkItem struct {
 }
 
 type internbotWorkReceipt struct {
-	Turn   string              `json:"turn"`
-	Ref    string              `json:"ref,omitempty"`
-	Notice internbotWorkNotice `json:"notice"`
-	Skip   bool                `json:"skip"`
+	Turn             string              `json:"turn"`
+	Ref              string              `json:"ref,omitempty"`
+	Notice           internbotWorkNotice `json:"notice"`
+	Skip             bool                `json:"skip"`
+	PermissionAction string              `json:"permission_action,omitempty"`
 }
 
 type internbotWorkNotice struct {
@@ -248,7 +249,7 @@ func summarizeInternbotWork(request, action string) string {
 	return internbotWorkText(request+" | "+clipPersonalZaloInternbotText(action, 220), 550)
 }
 
-func internbotRecordWorkItem(ctx context.Context, req personalZaloChatbotRequest, decision internbotWorkDecision, handover bool, staffAction string) (internbotWorkNotice, bool, error) {
+func internbotRecordWorkItem(ctx context.Context, req personalZaloChatbotRequest, decision internbotWorkDecision, handover bool, staffAction, permissionAction string) (internbotWorkNotice, bool, error) {
 	if !internbotTracksWork(req) {
 		return internbotWorkNotice{}, false, nil
 	}
@@ -273,6 +274,7 @@ func internbotRecordWorkItem(ctx context.Context, req personalZaloChatbotRequest
 			}
 		}
 		next, receipt := applyInternbotWorkDecision(items, req, turn, now, handover, staffAction, decision)
+		receipt.PermissionAction = permissionAction
 		if receipt.Notice.Text == "" && !receipt.Skip {
 			return internbotWorkNotice{}, false, nil
 		}

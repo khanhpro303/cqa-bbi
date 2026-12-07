@@ -88,7 +88,14 @@ func personalZaloHasVideo(attachments []models.WorkAttachmentSource) bool {
 	return slices.ContainsFunc(attachments, func(attachment models.WorkAttachmentSource) bool { return attachment.Type == "video" })
 }
 
-func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, handover bool) models.CustomerCase {
+var trackPersonalZaloInternalWork = engine.TrackInternalWork
+
+type personalZaloInternalWorkOptions struct {
+	handover           bool
+	permissionFollowUp bool
+}
+
+func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) models.CustomerCase {
 	mentions := append([]engine.InternalWorkMention(nil), req.Mentions...)
 	for _, message := range req.InternbotTurnMessages {
 		if message.SenderID == req.SenderID && !message.FromAccount {
@@ -114,16 +121,21 @@ func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, 
 	if hasVideo && req.CurrentVideoContext != "" {
 		text += "\n" + req.CurrentVideoContext
 	}
-	workCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 16*time.Second)
+	workParent := context.WithoutCancel(ctx)
+	if options.permissionFollowUp {
+		workParent = ctx
+	}
+	workCtx, cancel := context.WithTimeout(workParent, 16*time.Second)
 	defer cancel()
-	work, err := engine.TrackInternalWork(workCtx, engine.InternalWorkTurn{
+	work, err := trackPersonalZaloInternalWork(workCtx, engine.InternalWorkTurn{
 		TenantID: req.TenantID, ChannelID: channel.ID, ThreadType: req.ThreadType, ThreadID: req.ThreadID,
 		SenderID: req.SenderID, TurnID: personalZaloInternalWorkTurnID(req), Source: source, Ref: ref,
 		Text: text, History: history, ReplyContext: replyContext,
 		StaffAction: action, ReporterName: req.SenderName,
 		Attachments: attachments,
 		Mentions:    mentions, MessageIDs: personalZaloInternalWorkMessageIDs(req),
-		Handover: handover, EvaluateNew: req.ThreadType == personalZaloThreadGroup, At: time.Now(),
+		Handover: options.handover || options.permissionFollowUp, EvaluateNew: req.ThreadType == personalZaloThreadGroup,
+		PermissionFollowUp: options.permissionFollowUp, At: time.Now(),
 	})
 	if err != nil {
 		log.Printf("[internal-work] %s channel %s: %v", source, channel.ID, err)

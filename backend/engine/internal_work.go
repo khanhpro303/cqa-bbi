@@ -44,6 +44,7 @@ type InternalWorkTurn struct {
 	At                                                                       time.Time
 	EvaluateNew                                                              bool
 	Handover                                                                 bool
+	PermissionFollowUp                                                       bool // A blocked ERP read needs staff follow-up even for an informational question.
 }
 
 type internalWorkDecision struct {
@@ -104,23 +105,38 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 	turn.History = RedactPersonalZaloSecrets(turn.History)
 	turn.StaffAction = RedactPersonalZaloSecrets(turn.StaffAction)
 	mentions := usableInternalWorkMentions(turn)
-	if !turn.Handover && !turn.EvaluateNew && len(mentions) == 0 && len(candidates) == 0 {
+	if !turn.PermissionFollowUp && !turn.Handover && !turn.EvaluateNew && len(mentions) == 0 && len(candidates) == 0 {
 		return models.CustomerCase{}, nil
 	}
 	classifyCtx := ctx
-	if len(turn.Attachments) > 0 && turn.Handover {
+	if turn.PermissionFollowUp {
+		// A slow classifier must leave time for the write and the supervisor notice.
+		deadline := time.Now().Add(6 * time.Second)
+		if workDeadline, ok := ctx.Deadline(); ok {
+			if latest := workDeadline.Add(-3 * time.Second); latest.Before(deadline) {
+				deadline = latest
+			}
+		}
+		var cancel context.CancelFunc
+		classifyCtx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	} else if len(turn.Attachments) > 0 && turn.Handover {
 		var cancel context.CancelFunc
 		classifyCtx, cancel = context.WithTimeout(ctx, 6*time.Second)
 		defer cancel()
 	}
 	// Fallback and attachment matching use the existing recent-work window.
 	recentCandidates := candidates[:min(len(candidates), casework.RecentOpenLimit)]
-	decision, err := classifyInternalWork(classifyCtx, turn, candidates, mentions)
-	if err != nil {
-		// A confirmed handover still gets a work item if classification fails.
-		if !turn.Handover || ctx.Err() != nil {
-			return models.CustomerCase{}, err
-		}
+	var decision internalWorkDecision
+	if err = classifyCtx.Err(); err == nil {
+		decision, err = classifyInternalWork(classifyCtx, turn, candidates, mentions)
+	}
+	if err != nil && (ctx.Err() != nil || (!turn.Handover && !turn.PermissionFollowUp)) {
+		return models.CustomerCase{}, err
+	}
+	// A confirmed handover can survive classifier failure. A blocked ERP read
+	// also needs staff follow-up when the classifier sees an ordinary question.
+	if err != nil || (turn.PermissionFollowUp && decision.Action == "ignore") {
 		decision = fallbackInternalWorkDecision(ctx, turn, recentCandidates)
 	}
 	if decision.Action == "ignore" {
@@ -157,7 +173,7 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 		}
 		needTitle := shouldRenameInternalWorkTitle(decision.Title, rawText)
 		needDetail := actionText == "" && looksLikeRawInternalWorkText(decision.Detail, rawText)
-		if (needTitle || needDetail) && ctx.Err() == nil {
+		if (needTitle || needDetail) && ctx.Err() == nil && !turn.PermissionFollowUp {
 			if needDetail {
 				summary := summarizeInternalWorkCopy(ctx, turn, true)
 				if needTitle && summary.Title != "" {
@@ -213,7 +229,12 @@ func fallbackInternalWorkDecision(ctx context.Context, turn InternalWorkTurn, ca
 	detail := text
 	evidence := ""
 	title := ""
-	if action != "" {
+	if turn.PermissionFollowUp {
+		title = "Kiểm tra quyền tra cứu ERP"
+		if action != "" {
+			detail, evidence = action, text
+		}
+	} else if action != "" {
 		detail = action
 		if normalizeInternalWorkMatch(text) != normalizeInternalWorkMatch(action) {
 			evidence = text

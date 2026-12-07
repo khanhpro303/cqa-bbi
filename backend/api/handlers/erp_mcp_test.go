@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -517,5 +518,78 @@ func TestDescribeERPProductLookup(t *testing.T) {
 				t.Errorf("unexpected lookup result: %s", got)
 			}
 		})
+	}
+}
+
+func TestERPLookupRecordsSignedPermissionRefusal(t *testing.T) {
+	testRedis(t)
+	setupWarehouseFixture(t)
+	router := gin.New()
+	router.POST("/mcp/erp/:tenantId", ERPMCP)
+	router.POST("/erp/:tenantId/query", ERPQuery)
+
+	for _, tc := range []struct {
+		name, path, body, resource, success string
+		refusedStatus                       int
+	}{
+		{"MCP", "/mcp/erp/" + stockFixtureTenant,
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"inventory_by_sku","arguments":{"sku":"SP457996"}}}`,
+			"inventory", "in_stock", http.StatusOK},
+		{"HTTP", "/erp/" + stockFixtureTenant + "/query",
+			`{"resource":"products","search":"Tài Đạt Adventure","exact_web_name":true}`,
+			"products", "TAIDAT-LINE", http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			perms := engine.GroupPermissionContext{
+				TenantID: stockFixtureTenant, AgentType: "public", ChannelID: "zalo-fixture",
+				ZaloUserID: "customer", TurnID: "price-question", ERPReadAttemptID: uuid.NewString(),
+				Groups: []engine.GroupPermission{{GroupID: "fixture-scope", Resources: []engine.ResourcePermission{
+					{Resource: tc.resource, ScopeType: "all"},
+				}}},
+			}
+			request := func() *httptest.ResponseRecorder {
+				t.Helper()
+				token, err := engine.SignPermissionToken(perms, stockFixtureSigningKey)
+				if err != nil {
+					t.Fatal(err)
+				}
+				req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(tc.body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("X-Agent-Token", "fixture-public-token")
+				req.Header.Set("X-Permission-Token", token)
+				res := httptest.NewRecorder()
+				router.ServeHTTP(res, req)
+				return res
+			}
+			if res := request(); res.Code != tc.refusedStatus || !strings.Contains(res.Body.String(), "forbidden_scope") ||
+				!engine.ZaloERPReadBlocked(t.Context(), &perms) {
+				t.Fatalf("signed denial did not record a receipt: %d %s", res.Code, res.Body)
+			}
+			perms.Groups[0].Resources[0].IsEnabled = true
+			if res := request(); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), tc.success) ||
+				engine.ZaloERPReadBlocked(t.Context(), &perms) {
+				t.Fatalf("successful repeat did not clear the block: %d %s", res.Code, res.Body)
+			}
+		})
+	}
+}
+
+func TestNativeZaloOrderLookupRecordsForbiddenScope(t *testing.T) {
+	testRedis(t)
+	setupWarehouseFixture(t)
+	perms := engine.GroupPermissionContext{
+		TenantID: stockFixtureTenant, AgentType: "public", ChannelID: "zalo-fixture",
+		ZaloUserID: "customer", TurnID: "order-question", ERPReadAttemptID: uuid.NewString(),
+		Groups: []engine.GroupPermission{{GroupID: "fixture-scope", Resources: []engine.ResourcePermission{
+			{Resource: "orders", IsEnabled: true, ScopeType: "assigned"},
+		}}},
+	}
+	token, err := engine.SignPermissionToken(perms, stockFixtureSigningKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, handled, err := LookupCurrentZaloOrderDelivery(t.Context(), stockFixtureTenant, "fixture-public-token", token, 0)
+	if err != nil || handled || reply != zaloOrderDeliveryAccessDenied || !engine.ZaloERPReadBlocked(t.Context(), &perms) {
+		t.Fatalf("native ERP order scope denial was not recorded: %q, handled=%t, err=%v", reply, handled, err)
 	}
 }

@@ -75,22 +75,31 @@ func renderZaloOAInternalWorkText(text string, mentions []engine.InternalWorkMen
 	return text
 }
 
+type zaloOAInternalWorkOptions struct {
+	handover, evaluateNew, permissionFollowUp bool
+}
+
 func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupID, senderID, turnID, reporterName,
 	ref, text, history, replyContext, staffAction string, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource,
 	messageIDs []string,
-	at time.Time, handover, evaluateNew bool) models.CustomerCase {
+	at time.Time, options zaloOAInternalWorkOptions) models.CustomerCase {
 	if ctx.Err() != nil {
 		return models.CustomerCase{}
 	}
-	workCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 16*time.Second)
+	workParent := context.WithoutCancel(ctx)
+	if options.permissionFollowUp {
+		workParent = ctx
+	}
+	workCtx, cancel := context.WithTimeout(workParent, 16*time.Second)
 	defer cancel()
 	turn := newZaloOAInternalWorkTurn(channel, groupID, senderID, turnID, reporterName, ref, text, history,
 		replyContext, staffAction, mentions, attachments, messageIDs, at)
-	turn.Handover, turn.EvaluateNew = handover, evaluateNew
+	turn.Handover, turn.EvaluateNew = options.handover || options.permissionFollowUp, options.evaluateNew
+	turn.PermissionFollowUp = options.permissionFollowUp
 	work, err := trackZaloOAWork(workCtx, turn)
 	if err != nil {
-		// Work persistence must not suppress the existing customer reply or staff
-		// alert. A retry uses the same turn id, so the write stays idempotent.
+		// The caller can continue ordinary handoffs or retry a mandatory save
+		// with the same turn ID.
 		log.Printf("[internal-work] cannot record Zalo OA turn %s: %v", turnID, err)
 		return models.CustomerCase{}
 	}

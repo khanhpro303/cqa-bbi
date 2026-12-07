@@ -40,7 +40,9 @@ func LookupCurrentZaloOrderDelivery(ctx context.Context, tenantID, agentToken, p
 	if err != nil || permissions.AgentType != "public" || permissions.TenantID != tenantID {
 		return "", false, fmt.Errorf("Zalo order lookup requires a signed public permission token for the tenant")
 	}
+	lookup := map[string]string{"search": search}
 	if allowed, scope, _ := permissions.IsResourceAllowed("orders"); allowed && scope != "own" {
+		engine.RecordZaloERPReadOutcome(ctx, permissions, "lookup_order", lookup, true)
 		return zaloOrderDeliveryAccessDenied, false, nil
 	}
 
@@ -56,7 +58,11 @@ func LookupCurrentZaloOrderDelivery(ctx context.Context, tenantID, agentToken, p
 	query.Set(erpMCPToolContextKey, "lookup_order")
 	ERPQuery(query)
 
-	return renderZaloOrderDeliveryResponse(rec.Code, rec.Body.Bytes(), days)
+	reply, handled, err := renderZaloOrderDeliveryResponse(rec.Code, rec.Body.Bytes(), days)
+	if err == nil && (handled || reply == zaloOrderDeliveryAccessDenied) {
+		engine.RecordZaloERPReadOutcome(ctx, permissions, "lookup_order", lookup, !handled)
+	}
+	return reply, handled, err
 }
 
 type zaloOrderDeliveryResponse struct {
