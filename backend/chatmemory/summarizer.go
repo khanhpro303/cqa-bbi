@@ -880,7 +880,10 @@ func upsertProfile(tx *gorm.DB, sess models.ChatSession, existing models.ChatCus
 	if hasProfile && existing.CustomerName != "" && row.CustomerName == "" {
 		row.CustomerName = existing.CustomerName
 	}
-	if hasProfile && !IsPersonal(sess) && existing.CustomerCode != "" && row.CustomerCode == "" {
+	// A Zalo OA chat keeps the code it had when a session carries none, but a
+	// shared group (several mã KH) drops it: its profile must not seed a
+	// single-code group by one of its codes.
+	if hasProfile && !IsPersonal(sess) && existing.CustomerCode != "" && row.CustomerCode == "" && len(sess.CustomerCodes) == 0 {
 		row.CustomerCode = existing.CustomerCode
 	}
 	return tx.Clauses(clause.OnConflict{
@@ -1079,8 +1082,10 @@ func (s *Service) ApplyVectorRetention(ctx context.Context) {
 // sessions: the profile card and the latest session summary. Empty when
 // nothing is known.
 //
-// customerCode is the chat's mã KH: a group chat with no memory of its own
-// inherits the profile and last summary of earlier groups of the same mã KH.
+// customerCode is the group's single mã KH (GroupMemoryScope) when the
+// sender may use the group's data: a group chat with no memory of its own
+// then inherits the profile and last summary of earlier groups of the same
+// mã KH. "" reads only this chat's own memory.
 func PromptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string) string {
 	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, false, nil)
 }

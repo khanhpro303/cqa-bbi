@@ -103,15 +103,37 @@ func TestPersonalZaloChatMemoryMySQL(t *testing.T) {
 	if got := personalZaloChatMemory(ctx, cfg, off, newReq, personalZaloERPIdentity{}, models.ChatSessionSourceInternbot); got != "" {
 		t.Fatalf("shared group received memory from a single-code group: %q", got)
 	}
-	personalZaloChatMemory(ctx, cfg, off, newReq, personalZaloERPIdentity{}, models.ChatSessionSourcePersonalZalo)
+	// The chatbot keeps and reads a shared group under the same exact code
+	// set as Internbot (and the Zalo OA): its own memory only.
+	if got := personalZaloChatMemory(ctx, cfg, off, newReq, personalZaloERPIdentity{}, models.ChatSessionSourcePersonalZalo); got != "" {
+		t.Fatalf("chatbot with the switch off read memory: %q", got)
+	}
 	var sharedSessions []models.ChatSession
 	if err := database.Where("tenant_id = ? AND channel_id = ? AND subject_id = ? AND customer_codes IS NOT NULL",
-		tenant, off.ID, newGroup.ZaloGroupID).Find(&sharedSessions).Error; err != nil {
+		tenant, off.ID, newGroup.ZaloGroupID).Order("source").Find(&sharedSessions).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(sharedSessions) != 1 || sharedSessions[0].Source != models.ChatSessionSourceInternbot ||
-		sharedSessions[0].CustomerCode != "" || !slices.Equal(sharedSessions[0].CustomerCodes, []string{"KH01", "KH03"}) {
-		t.Fatalf("shared group sessions = %+v", sharedSessions)
+	if len(sharedSessions) != 2 || sharedSessions[0].Source != models.ChatSessionSourceInternbot ||
+		sharedSessions[1].Source != models.ChatSessionSourcePersonalZalo {
+		t.Fatalf("shared group sessions = %+v, want one per bot", sharedSessions)
+	}
+	for _, s := range sharedSessions {
+		if s.CustomerCode != "" || !slices.Equal(s.CustomerCodes, []string{"KH01", "KH03"}) {
+			t.Fatalf("shared group session = %+v", s)
+		}
+	}
+	sharedProfile := models.ChatCustomerProfile{ID: "prof-shared", TenantID: tenant, ChannelID: off.ID, SubjectType: "group", SubjectID: newGroup.ZaloGroupID,
+		CustomerCodes: []string{"KH01", "KH03"}, Profile: "{}", Card: "Nhóm chung hay hỏi đổi size.", SessionsCount: 1, LastSessionAt: &last, CreatedAt: now, UpdatedAt: now}
+	if err := database.Create(&sharedProfile).Error; err != nil {
+		t.Fatal(err)
+	}
+	offWithSwitch := off
+	offWithSwitch.Metadata = on.Metadata
+	newReq.SentAt = now.Add(1500 * time.Millisecond)
+	for _, source := range []string{models.ChatSessionSourcePersonalZalo, models.ChatSessionSourceInternbot} {
+		if got := personalZaloChatMemory(ctx, cfg, offWithSwitch, newReq, personalZaloERPIdentity{}, source); !strings.Contains(got, "hay hỏi đổi size") {
+			t.Fatalf("%s did not read the shared group's own memory: %q", source, got)
+		}
 	}
 	const mappingID = "gcc-mem"
 	if err := database.Model(&models.CRMGroupCustomerCode{}).Where("id = ?", mappingID).Update("customer_code", "KH02").Error; err != nil {

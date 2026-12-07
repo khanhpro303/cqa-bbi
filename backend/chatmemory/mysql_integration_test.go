@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -378,5 +379,67 @@ func TestEnsureConversationHonoursDeadlineMySQL(t *testing.T) {
 	}
 	if waited := time.Since(began); waited > time.Second {
 		t.Fatalf("waited %v for a held lock; want the 50ms deadline", waited)
+	}
+}
+
+// A Zalo OA group serving several mã KH keeps its memory under the exact code
+// set, as on personal Zalo: it reads its own memory, but neither inherits nor
+// seeds another group by one of its codes, even when an older profile of it
+// was tagged with one code.
+func TestZaloOASharedGroupMemoryStaysInGroupMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	SetEnabled(true)
+	defer SetEnabled(false)
+	ctx := context.Background()
+	tenantID, channelID := pkg.NewUUID(), pkg.NewUUID()
+	now := time.Now()
+	codeA, codeB := "KHA-"+tenantID[:6], "KHB-"+tenantID[:6]
+	shared, single := "zg-shared-"+tenantID[:6], "zg-single-"+tenantID[:6]
+	rows := []any{
+		&models.Tenant{ID: tenantID, Name: "t", Slug: "t-" + tenantID[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now},
+		&models.Channel{ID: channelID, TenantID: tenantID, ChannelType: "zalo_oa", Name: "OA", CredentialsEncrypted: []byte("x"), Metadata: "{}", CreatedAt: now, UpdatedAt: now},
+		&models.ChatCustomerProfile{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, SubjectType: "group", SubjectID: shared,
+			CustomerCode: codeA, Profile: "{}", Card: "Nhóm chung xưng anh", SessionsCount: 1, LastSessionAt: &now, CreatedAt: now, UpdatedAt: now},
+	}
+	for _, r := range rows {
+		if err := db.DB.Create(r).Error; err != nil {
+			t.Fatalf("seed %T: %v", r, err)
+		}
+	}
+	code, codes := GroupMemoryScope([]string{codeB, codeA})
+	turn := Turn{TenantID: tenantID, ChannelID: channelID, SessionID: pkg.NewUUID(), ZaloUserID: "zu-1", ZaloGroupID: shared,
+		GroupName: "Nhóm chung", CustomerCode: code, CustomerCodes: codes, AgentType: "public"}
+	start := now.Add(-2 * time.Hour).Truncate(time.Second)
+	RecordInbound(ctx, turn, Inbound{MessageID: "in-1", Text: "Shop B cần 10 cái FF399", SentAt: start})
+	RecordOutbound(WithTurn(ctx, turn), channelID, channels.SentMessage{GroupID: shared, MessageID: "out-1", Text: "Dạ còn hàng ạ", SentAt: start.Add(time.Minute)})
+	var sess models.ChatSession
+	waitFor(t, "the bot reply in the session", func() bool {
+		return db.DB.Where("id = ?", turn.SessionID).First(&sess).Error == nil && sess.OutboundCount == 1
+	})
+	if sess.CustomerCode != "" || !slices.Equal(sess.CustomerCodes, []string{codeA, codeB}) {
+		t.Fatalf("shared session scope = %q, %q", sess.CustomerCode, sess.CustomerCodes)
+	}
+	s := &Service{cfg: &config.Config{ChatbotSessionTimeout: 30},
+		summarize: func(context.Context, string, string, string) (ai.AIResponse, string, string, error) {
+			return ai.AIResponse{Content: `{"summary":"Shop B hỏi FF399.","intents":[],"products":["FF399"],"outcome":"answered","sentiment":"neutral","issues":[],"profile":{},"card":"Shop B hay lấy FF399 giá sỉ"}`}, "openai", "test-model", nil
+		}}
+	if !claim(ctx, sess) {
+		t.Fatal("session not claimed")
+	}
+	if err := s.SummarizeSession(ctx, sess.ID); err != nil {
+		t.Fatal(err)
+	}
+	var prof models.ChatCustomerProfile
+	if err := db.DB.Where("tenant_id = ? AND subject_id = ?", tenantID, shared).First(&prof).Error; err != nil {
+		t.Fatal(err)
+	}
+	if prof.CustomerCode != "" || !slices.Equal(prof.CustomerCodes, []string{codeA, codeB}) || !strings.Contains(prof.Card, "Shop B") {
+		t.Fatalf("shared profile = code %q codes %q card %q", prof.CustomerCode, prof.CustomerCodes, prof.Card)
+	}
+	if pc := PromptContext(ctx, tenantID, channelID, "group", single, codeA); pc != "" {
+		t.Fatalf("a single-code group inherited the shared group's memory: %q", pc)
+	}
+	if pc := PromptContext(ctx, tenantID, channelID, "group", shared, code); !strings.Contains(pc, "Shop B hay lấy FF399") {
+		t.Fatalf("shared group lost its own memory: %q", pc)
 	}
 }

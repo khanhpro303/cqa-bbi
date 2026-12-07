@@ -53,7 +53,10 @@ type Turn struct {
 	GroupName    string
 	CustomerName string
 	CustomerCode string
-	AgentType    string
+	// CustomerCodes is the exact mã KH set of a group chat whose CRM group
+	// serves several codes (GroupMemoryScope); CustomerCode is then empty.
+	CustomerCodes []string
+	AgentType     string
 }
 
 // Subject returns who the chat is with: a GMF group or a single Zalo user.
@@ -439,6 +442,7 @@ func touchSession(tx *gorm.DB, t Turn, convID string, at time.Time, inbound, cou
 		ZaloGroupID:    t.ZaloGroupID,
 		CustomerName:   firstNonEmpty(t.GroupName, t.CustomerName),
 		CustomerCode:   t.CustomerCode,
+		CustomerCodes:  t.CustomerCodes,
 		AgentType:      t.AgentType,
 		StartedAt:      at,
 		LastActivityAt: at,
