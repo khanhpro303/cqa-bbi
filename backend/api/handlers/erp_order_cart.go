@@ -376,11 +376,14 @@ func (r *cartResolver) resolve(ctx context.Context, spec cartSpec) cartResolutio
 				break
 			}
 		}
+		named, oneNamed := lineNamingRequest(lines, spec.request)
 		switch {
 		case exact >= 0:
 			line = lines[exact]
 		case len(lines) == 1 && !fuzzy:
 			line = lines[0]
+		case !fuzzy && oneNamed:
+			line = named
 		case len(lines) == 1:
 			// One guessed line: take it without a "reply 1" question when it
 			// carries every model code the customer typed (FF901, 800...).
@@ -388,14 +391,98 @@ func (r *cartResolver) resolve(ctx context.Context, spec cartSpec) cartResolutio
 			if !ok {
 				return cartResolution{pending: r.linePending(ctx, lines, spec, fuzzy)}
 			}
+			guess.Variants = variantsNamedBest(guess.Variants, spec.request)
 			res := r.pickVariant(ctx, guess, spec)
 			res.guessed = guess.Name
 			return res
 		default:
 			return cartResolution{pending: r.linePending(ctx, lines, spec, fuzzy)}
 		}
+		line.Variants = variantsNamedBest(line.Variants, spec.request)
 	}
 	return r.pickVariant(ctx, line, spec)
+}
+
+// requestWords is the accent-free words of a request, two letters or more.
+func requestWords(request string) []string {
+	var words []string
+	for _, w := range strings.Fields(orderactions.Normalize(request)) {
+		if utf8.RuneCountInString(w) > 1 {
+			words = append(words, w)
+		}
+	}
+	return words
+}
+
+func hasWord(text, word string) bool {
+	return strings.Contains(" "+text+" ", " "+word+" ")
+}
+
+// lineNamingRequest picks, among several found lines, the only one whose
+// web name holds every plain word of the request: "kính FF901" finds the
+// FF901 visors under "Kính LS2" and FF901 parts under "Phụ Kiện LS2"; only
+// the first is named "kính". Requests without plain words ("FF901") or
+// lines that tie still ask.
+func lineNamingRequest(lines []cartProductLine, request string) (cartProductLine, bool) {
+	codes := map[string]bool{}
+	for _, c := range cartModelCodes(request) {
+		codes[c] = true
+	}
+	var plain []string
+	for _, w := range requestWords(request) {
+		if !codes[w] {
+			plain = append(plain, w)
+		}
+	}
+	if len(plain) == 0 || len(lines) < 2 {
+		return cartProductLine{}, false
+	}
+	found, count := cartProductLine{}, 0
+	for _, l := range lines {
+		name := orderactions.Normalize(l.Name)
+		all := true
+		for _, w := range plain {
+			if !hasWord(name, w) {
+				all = false
+				break
+			}
+		}
+		if all {
+			found = l
+			count++
+		}
+	}
+	return found, count == 1
+}
+
+// variantsNamedBest keeps the one variant whose name shares clearly more
+// words with the request than every other ("... Electric Spray Red" picks
+// the red visor, not the blue one). Otherwise the variants are unchanged.
+func variantsNamedBest(variants []models.CachedProduct, request string) []models.CachedProduct {
+	words := requestWords(request)
+	if len(variants) < 2 || len(words) == 0 {
+		return variants
+	}
+	best, second, bestIndex := 0, 0, -1
+	for i, v := range variants {
+		name := orderactions.Normalize(v.TEN)
+		score := 0
+		for _, w := range words {
+			if hasWord(name, w) {
+				score++
+			}
+		}
+		switch {
+		case score > best:
+			second, best, bestIndex = best, score, i
+		case score > second:
+			second = score
+		}
+	}
+	if bestIndex < 0 || best == second {
+		return variants
+	}
+	return []models.CachedProduct{variants[bestIndex]}
 }
 
 // cartSearchWords splits a product request into words for the any-order
@@ -569,6 +656,9 @@ func (r *cartResolver) pickVariant(ctx context.Context, line cartProductLine, sp
 		}
 		matched = filterCartVariants(variants, color, size)
 	}
+	if len(matched) == 0 && spec.color != "" && spec.size == "" {
+		matched = r.matchSecondAttribute(ctx, variants, spec.color)
+	}
 	if len(matched) == 1 {
 		return r.resolved(ctx, matched[0])
 	}
@@ -647,6 +737,48 @@ func (r *cartResolver) pickVariant(ctx context.Context, line cartProductLine, sp
 		})
 	}
 	return cartResolution{pending: p}
+}
+
+// matchSecondAttribute reads the customer's colour against the second
+// attribute when the first one is not a colour. Accessory lines such as
+// "Kính LS2" store the helmet model in thuoc_tinh_1 (FF901) and the colour
+// or tint in thuoc_tinh_2 ("Light-Tinted Electric Spray Red").
+func (r *cartResolver) matchSecondAttribute(ctx context.Context, variants []models.CachedProduct, color string) []models.CachedProduct {
+	pick := func(value string) []models.CachedProduct {
+		var out []models.CachedProduct
+		for _, v := range variants {
+			if strings.EqualFold(strings.TrimSpace(v.THUOC_TINH_2), value) {
+				out = append(out, v)
+			}
+		}
+		return out
+	}
+	want := orderactions.Normalize(color)
+	var values []string
+	seen := map[string]bool{}
+	var direct []string
+	for _, v := range variants {
+		value := strings.TrimSpace(v.THUOC_TINH_2)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		values = append(values, value)
+		if want != "" && hasWord(orderactions.Normalize(value), want) {
+			direct = append(direct, value)
+		}
+	}
+	if len(direct) == 1 {
+		return pick(direct[0])
+	}
+	if len(values) < 2 || r.catalog.attributes == nil {
+		return nil
+	}
+	mapped, _ := r.catalog.attributes(ctx, color, "", values, nil)
+	if mapped == "" {
+		return nil
+	}
+	return pick(mapped)
 }
 
 func attrSuffix(color, size string) string {
