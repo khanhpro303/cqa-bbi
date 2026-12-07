@@ -66,7 +66,15 @@ func ForTurn(ctx context.Context, tenantID string, p *engine.GroupPermissionCont
 	if p.SalesSandboxMissionID != "" {
 		return sandboxForTurn(ctx, tenantID, codes, p)
 	}
-	return ForChat(ctx, tenantID, codes, p.AgentKey)
+	group := p.GroupChat || p.ZaloGroupID != ""
+	missions := ForChat(ctx, tenantID, codes, p.AgentKey)
+	out := missions[:0]
+	for _, m := range missions {
+		if ScopeAllows(m.ChatScope, group) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // PromptBlock is the negotiation guide with the chat's missions, for the
@@ -137,7 +145,8 @@ func WaitingQuestions(ctx context.Context, m models.SalesMission) []models.Sales
 		return nil
 	}
 	var out []models.SalesMissionQuestion
-	conn(ctx).Where("tenant_id = ? AND mission_id = ? AND status = ? AND expires_at > ?", m.TenantID, m.ID, QuestionPending, now()).
+	// A question about where to write first is not the bot's to wait on.
+	conn(ctx).Where("tenant_id = ? AND mission_id = ? AND status = ? AND expires_at > ? AND kind <> ?", m.TenantID, m.ID, QuestionPending, now(), KindOpening).
 		Order("asked_at DESC").Limit(1).Find(&out)
 	return out
 }
@@ -161,33 +170,51 @@ func CustomerCodes(codes []string) []string {
 	return out
 }
 
-// PlanForCustomer hands a verified customer's turn to the sales coordinator
-// when the customer has an open mission: the mission's sales agent answers,
-// on whatever channel the customer writes. ok is false when the customer has
-// none, or agents, the coordinator or the agent are off; the channel's own
-// coordinator answers then.
-func PlanForCustomer(ctx context.Context, tenantID string, codes []string) (agents.Plan, bool) {
+// PlanForCustomer adds the sales agent of a verified customer's open
+// mission to base, the plan of the channel's own coordinator, for a chat
+// that is a group or 1:1 (group): the coordinator then picks, message by
+// message, between its agents and the sales agent (agents.Plan.WithSales).
+// A mission works only in the chats its ChatScope allows, and not before its
+// start time. ok is false when the customer has no such mission, or agents,
+// the sales coordinator or the agent are off: base answers as before.
+func PlanForCustomer(ctx context.Context, tenantID string, codes []string, group bool, base agents.Plan) (agents.Plan, bool) {
 	codes = CustomerCodes(codes)
 	if db.DB == nil || tenantID == "" || len(codes) == 0 {
-		return agents.Plan{}, false
+		return base, false
 	}
 	var missions []models.SalesMission
-	if err := conn(ctx).Select("id", "agent_key", "deadline", "status").
+	if err := conn(ctx).Select("id", "tenant_id", "title", "sku", "product_name", "line_code", "lot_mode", "agent_key", "deadline", "status", "chat_scope",
+		"offers", "customer_bid", "opening_status").
 		Where("tenant_id = ? AND customer_code IN ? AND status IN ? AND sandbox = ?", tenantID, codes, []string{StatusActive, StatusAwaitingConfirm, StatusNeedsManager}, false).
 		Where("deadline IS NULL OR deadline > ?", now()).Order("created_at").Limit(10).Find(&missions).Error; err != nil || len(missions) == 0 {
-		return agents.Plan{}, false
+		return base, false
 	}
 	for _, m := range missions {
+		if !ScopeAllows(m.ChatScope, group) {
+			continue
+		}
 		plan, ok, err := salesPlan(ctx, tenantID, m.AgentKey)
 		if err != nil {
 			log.Printf("[sales-missions] sales coordinator for mission %s: %v", m.ID, err)
-			return agents.Plan{}, false
+			return base, false
 		}
 		if ok {
-			return plan, true
+			engaged := m.Status != StatusActive || m.Offers > 0 || m.CustomerBid > 0 || m.OpeningStatus == OpeningSent
+			return base.WithSales(plan, engaged, routerHint(m)), true
 		}
 	}
-	return agents.Plan{}, false
+	return base, false
+}
+
+// routerHint tells the channel's coordinator what the sales agent is for
+// (AI Engine message template sales_router_hint).
+func routerHint(m models.SalesMission) string {
+	product := oneLine(m.ProductName)
+	if product == "" {
+		product = m.SKU
+	}
+	return engine.FillMessageTemplate(engine.TaskPromptInstructions(m.TenantID, engine.PromptSalesRouterHint),
+		map[string]string{"nhiem_vu": oneLine(m.Title), "san_pham": product}, nil)
 }
 
 // salesPlan is replaced in tests.

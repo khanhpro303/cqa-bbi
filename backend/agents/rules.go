@@ -105,6 +105,8 @@ var messageTemplates = []string{
 	engine.PromptReconSendEmailSubject,
 	engine.PromptReconSendEmailText,
 	engine.PromptSalesMissionAlert,
+	engine.PromptSalesRouterHint,
+	engine.PromptSalesOpeningQuestion,
 	engine.PromptSalesMissionQuestion,
 	engine.PromptSalesMissionAck,
 	engine.PromptSalesAgentTemplate,
@@ -145,6 +147,8 @@ var standalonePrompts = []string{
 	engine.PromptReconSendZaloAI,
 	engine.PromptReconSendEmailAI,
 	engine.PromptSalesMissionFollowup,
+	engine.PromptSalesMissionOpening,
+	engine.PromptSalesOpeningChoice,
 }
 
 // TaskPromptRunWhen describes the task's existing runtime conditions for the

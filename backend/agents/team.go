@@ -110,6 +110,10 @@ type Selection struct {
 	Candidates []Agent
 	// Reason is a short note for logs and the test console.
 	Reason string
+	// SalesTeam is the sales coordinator, when a customer's mission put its
+	// sales agent among the candidates (Plan.WithSales): that agent then
+	// speaks in the sales coordinator's voice.
+	SalesTeam *Team
 }
 
 // Pick chooses the agent for a turn without asking a model: the only
@@ -142,6 +146,9 @@ func (t Team) Pick(audience string) (Selection, bool) {
 // Engine prompt sends Langflow exactly what that prompt sent.
 func (s Selection) SystemPrompt() string {
 	persona := strings.TrimSpace(s.Team.PersonaPrompt)
+	if s.SalesTeam != nil && s.Agent.IsSales() {
+		persona = strings.TrimSpace(s.SalesTeam.PersonaPrompt)
+	}
 	prompt := s.Agent.SystemPrompt
 	if persona == "" {
 		return prompt

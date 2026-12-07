@@ -53,7 +53,13 @@
                 {{ vnd(m.opening_price) }} / <strong>{{ vnd(m.current_offer || m.opening_price) }}</strong> / <span class="text-error">{{ vnd(m.floor_price) }}</span>
                 <div class="text-caption text-medium-emphasis">{{ $t('sm_offers_count', { n: m.offers }) }}</div>
               </td>
-              <td><v-chip size="small" variant="tonal" :color="statusColor(m.status)">{{ statusText(m.status) }}</v-chip></td>
+              <td>
+                <v-chip size="small" variant="tonal" :color="statusColor(m.status)">{{ statusText(m.status) }}</v-chip>
+                <div v-if="m.status === 'scheduled' && m.start_at" class="text-body-small text-medium-emphasis mt-1">{{ $t('sm_starts_at', { at: formatTime(m.start_at) }) }}</div>
+                <div v-else-if="m.opening_status" class="text-body-small text-medium-emphasis mt-1">
+                  <v-icon size="12" icon="mdi-message-arrow-right-outline" /> {{ $t(`sm_open_status_${m.opening_status}`) }}
+                </div>
+              </td>
               <td class="text-caption">
                 <span v-if="m.agreed_price">{{ m.agreed_quantity }} × {{ vnd(m.agreed_price) }}</span>
                 <span v-if="m.order_code"> · {{ m.order_code }}</span>
@@ -168,6 +174,40 @@
           <v-alert v-for="w in priceWarnings" :key="w.key" :type="w.error ? 'error' : 'warning'" variant="tonal" density="compact" class="mt-2"
             :data-testid="`sm-warn-${w.key}`">{{ w.text }}</v-alert>
 
+          <div class="text-title-small font-weight-bold mt-4 mb-2">{{ $t('sm_section_when') }}</div>
+          <v-row dense>
+            <v-col cols="12" md="6">
+              <v-text-field v-model="draft.start_local" type="datetime-local" :label="$t('sm_field_start')" :hint="$t('sm_field_start_hint')"
+                :error-messages="fieldError('start_at')" persistent-hint variant="outlined" density="compact" clearable
+                prepend-inner-icon="mdi-clock-start" data-testid="sm-field-start" />
+            </v-col>
+            <v-col cols="12" md="6">
+              <v-text-field v-model="draft.deadline_local" type="datetime-local" :label="$t('sm_field_deadline')" :hint="$t('sm_field_deadline_hint')"
+                :error-messages="fieldError('deadline')" persistent-hint variant="outlined" density="compact" clearable
+                prepend-inner-icon="mdi-flag-checkered" data-testid="sm-field-deadline" />
+            </v-col>
+          </v-row>
+          <div class="text-body-medium font-weight-medium mt-3 mb-1">{{ $t('sm_field_scope') }}</div>
+          <div class="scopes" role="radiogroup" data-testid="sm-field-scope">
+            <button v-for="sc in scopeItems" :key="sc.value" type="button" class="scope" :class="{ 'scope--on': draft.chat_scope === sc.value }"
+              :aria-pressed="draft.chat_scope === sc.value" :data-testid="`sm-scope-${sc.value}`" @click="draft.chat_scope = sc.value">
+              <v-icon size="20" :icon="sc.icon" class="scope-icon" />
+              <span class="scope-body">
+                <span class="scope-name">{{ sc.title }}</span>
+                <span class="scope-meta">{{ sc.hint }}</span>
+              </span>
+            </button>
+          </div>
+          <div class="text-body-small text-medium-emphasis mt-1 mb-3">{{ $t('sm_field_scope_hint') }}</div>
+          <SalesOpeningFields
+            v-model:open-first="draft.open_first"
+            v-model:contact="draft.opening_contact"
+            :tenant-id="tenantId"
+            :customer="draft.customer_code"
+            :alert-group-id="draft.alert_group_id"
+            :scope="draft.chat_scope"
+          />
+
           <div class="d-flex align-center mt-4 mb-2">
             <div class="text-subtitle-2 font-weight-bold flex-grow-1">{{ $t('sm_section_how') }}</div>
             <v-menu v-if="noteTemplates.length">
@@ -191,10 +231,6 @@
                 variant="outlined" density="compact" />
             </v-col>
             <v-col cols="12" md="6">
-              <v-text-field v-model="draft.deadline_local" type="datetime-local" :label="$t('sm_field_deadline')" :hint="$t('sm_field_deadline_hint')"
-                persistent-hint variant="outlined" density="compact" clearable />
-            </v-col>
-            <v-col cols="12">
               <v-select v-model="draft.owner_user_id" :items="ownerItems" :label="$t('sm_field_owner')" :hint="$t('sm_field_owner_hint')"
                 :error-messages="fieldError('owner_user_id')" persistent-hint variant="outlined" density="compact" data-testid="sm-field-owner" />
             </v-col>
@@ -231,6 +267,20 @@
               {{ detail.mission.agreed_quantity }} × {{ vnd(detail.mission.agreed_price) }}</div>
             <div v-if="detail.mission.order_code"><span class="text-medium-emphasis">{{ $t('sm_detail_order') }}:</span> {{ detail.mission.order_code }}</div>
           </div>
+          <div class="d-flex flex-wrap ga-4 mb-3 text-body-medium" data-testid="sm-detail-when">
+            <div><span class="text-medium-emphasis">{{ $t('sm_field_start') }}:</span> {{ detail.mission.start_at ? formatTime(detail.mission.start_at) : $t('sm_start_now') }}</div>
+            <div v-if="detail.mission.deadline"><span class="text-medium-emphasis">{{ $t('sm_field_deadline') }}:</span> {{ formatTime(detail.mission.deadline) }}</div>
+            <div><span class="text-medium-emphasis">{{ $t('sm_field_scope') }}:</span> {{ scopeText(detail.mission.chat_scope) }}</div>
+          </div>
+          <SalesOpeningPanel
+            :tenant-id="tenantId"
+            :mission="detail.mission"
+            :can-edit="canEdit"
+            :question="openingQuestion"
+            class="mb-4"
+            @changed="openDetail(detail.mission.id); load()"
+            @refresh="openDetail(detail.mission.id)"
+          />
           <div v-if="detail.mission.lot_warehouses?.length" class="text-body-2 mb-2" data-testid="sm-detail-warehouses">
             <span class="text-medium-emphasis">{{ $t('sm_lot_warehouses') }}:</span> {{ detail.mission.lot_warehouses.join(', ') }}
           </div>
@@ -274,7 +324,13 @@
                 <tr v-for="q in detail.questions" :key="q.id">
                   <td class="text-no-wrap"><code>{{ q.code }}</code></td>
                   <td>
-                    <div>{{ q.question }}<span v-if="q.price"> · {{ vnd(q.price) }}</span></div>
+                    <div>
+                      <v-chip v-if="q.kind === 'opening'" size="x-small" variant="tonal" color="primary" class="mr-1">{{ $t('sm_question_kind_opening') }}</v-chip>
+                      {{ q.question }}<span v-if="q.price"> · {{ vnd(q.price) }}</span>
+                    </div>
+                    <ol v-if="q.kind === 'opening' && q.options?.length" class="text-body-small options">
+                      <li v-for="o in q.options" :key="o.id">{{ o.label }}</li>
+                    </ol>
                     <div v-if="q.answer" class="text-caption"><strong>{{ $t('sm_question_answer') }}:</strong> {{ q.answer }}</div>
                     <div class="text-caption text-medium-emphasis">{{ formatTime(q.asked_at) }}<span v-if="q.sent_via"> · {{ viaText(q.sent_via) }}</span></div>
                   </td>
@@ -304,7 +360,9 @@
         <v-card-actions class="flex-wrap">
           <template v-if="canEdit">
             <v-btn v-if="editable(detail.mission.status)" variant="text" prepend-icon="mdi-pencil" @click="openEditor(detail.mission)">{{ $t('sm_action_edit') }}</v-btn>
-            <v-btn v-if="detail.mission.status === 'active'" variant="text" @click="setStatus('paused')">{{ $t('sm_action_pause') }}</v-btn>
+            <v-btn v-if="detail.mission.status === 'scheduled'" variant="tonal" color="primary" prepend-icon="mdi-play" data-testid="sm-start-now"
+              @click="setStatus('active')">{{ $t('sm_action_start_now') }}</v-btn>
+            <v-btn v-if="['active', 'scheduled'].includes(detail.mission.status)" variant="text" @click="setStatus('paused')">{{ $t('sm_action_pause') }}</v-btn>
             <v-btn v-if="['paused', 'needs_manager', 'lost', 'expired'].includes(detail.mission.status)" variant="text" @click="setStatus('active')">{{ $t('sm_action_resume') }}</v-btn>
             <v-btn v-if="['needs_manager', 'awaiting_confirm'].includes(detail.mission.status)" variant="text" color="success" @click="setStatus('won')">{{ $t('sm_action_mark_won') }}</v-btn>
             <v-btn v-if="detail.mission.status === 'needs_manager'" variant="text" @click="setStatus('lost')">{{ $t('sm_action_mark_lost') }}</v-btn>
@@ -326,6 +384,8 @@ import { useTenantEventRefresh } from '../../composables/useTenantEvents'
 import type { PickItem } from './useMissionPicker'
 import MissionPicker from './MissionPicker.vue'
 import SalesLotFields from './SalesLotFields.vue'
+import SalesOpeningFields from './SalesOpeningFields.vue'
+import SalesOpeningPanel from './SalesOpeningPanel.vue'
 import type { LotCheck, LotItem } from './SalesLotCard.vue'
 
 export interface SalesMission {
@@ -371,6 +431,20 @@ export interface SalesMission {
   lot_warehouses?: string[] | null
   lot_items?: { sku: string, name?: string, color?: string, size?: string, quantity: number, price?: number }[] | null
   agreed_items?: { sku: string, quantity: number }[] | null
+  // When and where the bot sells: start_at (null = at once), chat_scope
+  // (all, private, group), and its opening message (open_first: the bot
+  // writes first; opening_contact: the chat picked, "" = automatic).
+  start_at?: string | null
+  chat_scope?: string
+  open_first?: boolean
+  opening_contact?: string
+  opening_status?: string
+  opening_text?: string
+  opening_via?: string
+  opening_error?: string
+  opening_at?: string | null
+  opening_next_at?: string | null
+  sandbox?: boolean
 }
 
 // ProductFacts is GET /sales-missions/product: the ERP view of a product.
@@ -391,6 +465,11 @@ interface ProductFacts {
 interface MissionQuestion {
   id: string
   code: string
+  // kind "opening": the bot could not write first and asked where to;
+  // options are the choices it listed.
+  kind?: string
+  options?: { id: string, key: string, label: string }[] | null
+  expires_at?: string
   status: string
   question: string
   price: number
@@ -453,7 +532,12 @@ async function load() {
 }
 watch(filter, load)
 onMounted(load)
-useTenantEventRefresh(() => props.tenantId, 'sales_missions_updated', load)
+// The bot's opening and the person in charge's answers change missions in
+// the background: refresh the list and the open mission.
+useTenantEventRefresh(() => props.tenantId, 'sales_missions_updated', async () => {
+  await load()
+  if (detailOpen.value && detail.value) await openDetail(detail.value.mission.id)
+})
 
 const templates = ref<SalesTemplate[]>([])
 let templatesLoaded = false
@@ -500,7 +584,7 @@ function statusText(s: string): string {
   return te(`sm_status_${s}`) ? t(`sm_status_${s}`) : s
 }
 function statusColor(s: string): string {
-  return ({ active: 'primary', awaiting_confirm: 'info', won: 'success', lost: 'grey', needs_manager: 'warning', paused: 'grey', cancelled: 'grey', expired: 'grey' } as Record<string, string>)[s] || 'grey'
+  return ({ scheduled: 'info', active: 'primary', awaiting_confirm: 'info', won: 'success', lost: 'grey', needs_manager: 'warning', paused: 'grey', cancelled: 'grey', expired: 'grey' } as Record<string, string>)[s] || 'grey'
 }
 // Refusals store the backend's reason code; show it in words.
 function eventNote(e: { kind: string; text: string }) {
@@ -518,7 +602,15 @@ function eventColor(kind: string): string {
   return 'primary'
 }
 function editable(status: string): boolean {
-  return ['active', 'paused', 'needs_manager'].includes(status)
+  return ['scheduled', 'active', 'paused', 'needs_manager'].includes(status)
+}
+const scopeItems = computed(() => [
+  { value: 'all', icon: 'mdi-forum-outline', title: t('sm_scope_all'), hint: t('sm_scope_all_hint') },
+  { value: 'private', icon: 'mdi-account-outline', title: t('sm_scope_private'), hint: t('sm_scope_private_hint') },
+  { value: 'group', icon: 'mdi-account-group-outline', title: t('sm_scope_group'), hint: t('sm_scope_group_hint') },
+])
+function scopeText(scope?: string): string {
+  return t(`sm_scope_${scope === 'private' || scope === 'group' ? scope : 'all'}`)
 }
 
 // ---- editor ----
@@ -540,6 +632,10 @@ interface Draft {
   alert_group_id: string
   owner_user_id: string
   deadline_local: string
+  start_local: string
+  chat_scope: string
+  open_first: boolean
+  opening_contact: string
   lot_mode: 'sku' | 'line'
   line_code: string
   lot_colors: string[]
@@ -564,6 +660,7 @@ function emptyDraft(): Draft {
   return {
     id: '', title: '', customer_code: '', sku: '', quantity: 1, whole_lot: true, list_price: 0, list_price_custom: false, opening_price: 0, floor_price: 0,
     max_step: 0, brief: '', agent_key: '', close_mode: 'customer_confirm', alert_group_id: '', owner_user_id: '', deadline_local: '',
+    start_local: '', chat_scope: 'all', open_first: true, opening_contact: '',
     lot_mode: 'sku', line_code: '', lot_colors: [], lot_sizes: [], lot_warehouses: [], lot_items: null,
   }
 }
@@ -582,6 +679,7 @@ function openEditor(m: SalesMission | null) {
       list_price: m.list_price, list_price_custom: !!m.list_price_custom, opening_price: m.opening_price, floor_price: m.floor_price, max_step: m.max_step, brief: m.brief,
       agent_key: m.agent_key, close_mode: m.close_mode, alert_group_id: m.alert_group_id, owner_user_id: m.owner_user_id || '',
       deadline_local: toLocalInput(m.deadline),
+      start_local: toLocalInput(m.start_at ?? null), chat_scope: m.chat_scope || 'all', open_first: !!m.open_first, opening_contact: m.opening_contact || '',
       lot_mode: m.lot_mode === 'line' ? 'line' : 'sku', line_code: m.line_code || '', lot_colors: [...(m.lot_colors || [])],
       lot_sizes: [...(m.lot_sizes || [])], lot_warehouses: [...(m.lot_warehouses || [])],
       lot_items: m.lot_mode === 'line' ? (m.lot_items || []).map(it => ({ sku: it.sku, quantity: it.quantity })) : null,
@@ -714,6 +812,8 @@ async function save() {
     max_step: Number(d.max_step) || 0, brief: d.brief, agent_key: d.agent_key, close_mode: d.close_mode, alert_group_id: d.alert_group_id,
     owner_user_id: d.owner_user_id,
     deadline: d.deadline_local ? new Date(d.deadline_local).toISOString() : null,
+    start_at: d.start_local ? new Date(d.start_local).toISOString() : null,
+    chat_scope: d.chat_scope, open_first: d.open_first, opening_contact: d.open_first ? d.opening_contact : '',
     lot_mode: d.lot_mode,
     lot_warehouses: d.lot_warehouses,
     ...(d.lot_mode === 'line'
@@ -748,6 +848,8 @@ async function openDetail(id: string) {
   detail.value = data
   detailOpen.value = true
 }
+// The waiting question about where the bot writes first, if any.
+const openingQuestion = computed(() => detail.value?.questions?.find(q => q.kind === 'opening' && q.status === 'pending') || null)
 async function setStatus(status: string) {
   if (!detail.value) return
   try {
@@ -774,6 +876,53 @@ defineExpose({ load, missions, openEditor, save, draft, errors, facts, priceWarn
 }
 .cursor-pointer {
   cursor: pointer;
+}
+.options {
+  margin: 2px 0 2px 18px;
+}
+.scopes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+}
+.scope {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background: rgb(var(--v-theme-surface));
+  transition: border-color 0.15s, box-shadow 0.15s;
+  cursor: pointer;
+}
+.scope:hover {
+  border-color: rgba(var(--v-theme-primary), 0.5);
+}
+.scope--on {
+  border-color: rgb(var(--v-theme-primary));
+  box-shadow: 0 0 0 1px rgb(var(--v-theme-primary));
+  background: rgba(var(--v-theme-primary), 0.04);
+}
+.scope-icon {
+  color: rgb(var(--v-theme-primary));
+  flex: none;
+}
+.scope-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.scope-name {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.scope-meta {
+  font-size: 0.75rem;
+  color: rgba(var(--v-theme-on-surface), 0.62);
+  line-height: 1.3;
 }
 .bot-brief {
   white-space: pre-wrap;

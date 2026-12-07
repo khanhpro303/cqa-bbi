@@ -39,6 +39,9 @@ type GroupPermissionContext struct {
 	// Omitted from old tokens → handlers fall back to legacy guessing.
 	ChannelID   string `json:"channel_id,omitempty"`
 	ZaloGroupID string `json:"zalo_group_id,omitempty"`
+	// GroupChat: the turn is in a Zalo group (OA or personal Zalo); sales
+	// missions limited to 1:1 chats leave it alone.
+	GroupChat bool `json:"group_chat,omitempty"`
 	// PersonalZalo keeps ERP prompts on the personal gateway and identifies
 	// which transport authorizes draft tools.
 	PersonalZalo bool `json:"personal_zalo,omitempty"`

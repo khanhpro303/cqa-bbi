@@ -104,7 +104,7 @@ func TestSalesConsoleSandboxMySQL(t *testing.T) {
 	if len(salesmissions.ForChat(ctx, tenant, []string{"S062"}, sales.Key)) != 0 || salesmissions.Negotiating(ctx, tenant, []string{"S062"}) {
 		t.Fatal("a real chat of S062 sees the sandbox mission")
 	}
-	if _, ok := salesmissions.PlanForCustomer(ctx, tenant, []string{"S062"}); ok {
+	if _, ok := salesmissions.PlanForCustomer(ctx, tenant, []string{"S062"}, false, agents.Plan{Mode: agents.ModeSilent}); ok {
 		t.Fatal("a real S062 turn was handed to the sales coordinator")
 	}
 

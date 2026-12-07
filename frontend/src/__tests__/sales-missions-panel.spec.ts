@@ -151,6 +151,66 @@ describe('SalesMissionsPanel', () => {
   })
 })
 
+describe('SalesMissionsPanel start time, chat scope and opening', () => {
+  beforeEach(() => {
+    mocks.get.mockReset()
+    mocks.post.mockReset()
+    mocks.put.mockReset()
+  })
+
+  it('saves when the mission starts, where the bot sells and whether it writes first', async () => {
+    mocks.get.mockImplementation(routeGet({ agents_enabled: true, agents: [{ key: 'sale', name: 'Sale', is_active: true }], alert_groups: [] }))
+    const wrapper = shallowMount(SalesMissionsPanel, { props: { tenantId: 't1', canEdit: true }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.openEditor(null)
+    expect(vm.draft).toMatchObject({ open_first: true, chat_scope: 'all', start_local: '', opening_contact: '' })
+    Object.assign(vm.draft, { customer_code: 'S084', sku: 'FF800-2205', opening_price: 1700000, floor_price: 1500000,
+      start_local: '2026-12-08T10:00', chat_scope: 'private', opening_contact: 'personal:l1' })
+    await flushPromises()
+    // The opening part asks for the chats in the mission's scope.
+    const fields = wrapper.findComponent({ name: 'SalesOpeningFields' })
+    expect(fields.props()).toMatchObject({ customer: 'S084', scope: 'private' })
+    mocks.post.mockResolvedValueOnce({ data: { mission } })
+    await vm.save()
+    expect(mocks.post).toHaveBeenCalledWith('/tenants/t1/sales-missions', expect.objectContaining({
+      start_at: new Date('2026-12-08T10:00').toISOString(), chat_scope: 'private', open_first: true, opening_contact: 'personal:l1',
+    }))
+    // Off: no chat is kept.
+    vm.openEditor(null)
+    Object.assign(vm.draft, { customer_code: 'S084', open_first: false, opening_contact: 'personal:l1' })
+    mocks.post.mockResolvedValueOnce({ data: { mission } })
+    await vm.save()
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/t1/sales-missions', expect.objectContaining({ open_first: false, opening_contact: '', start_at: null }))
+  })
+
+  it('shows a mission waiting for its start time, starts it now, and shows the question about the opening', async () => {
+    const scheduled = { ...mission, status: 'scheduled', start_at: '2026-12-08T03:00:00Z', chat_scope: 'group', open_first: true, opening_status: 'no_contact',
+      opening_error: 'Zalo OA BBI · chat riêng không nhắn được' }
+    const question = { id: 'q1', code: 'NV4K7Q', kind: 'opening', status: 'pending', question: 'Zalo OA BBI · chat riêng không nhắn được', price: 0, answer: '',
+      sent_via: 'group', asked_at: '2026-12-07T05:00:00Z', options: [{ id: '1', key: 'group:g1', label: 'Nhắn ở Zalo OA BBI · nhóm S084' }, { id: '2', key: 'wait', label: 'Chờ khách nhắn' }] }
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url === '/tenants/t1/sales-missions') return { data: { missions: [scheduled] } }
+      if (url === '/tenants/t1/sales-missions/options') return { data: { agents_enabled: true, agents: [], alert_groups: [] } }
+      if (url === '/tenants/t1/sales-missions/m1') return { data: { mission: scheduled, events: [], questions: [question] } }
+      return { data: {} }
+    })
+    const wrapper = shallowMount(SalesMissionsPanel, { props: { tenantId: 't1', canEdit: true }, ...stubs })
+    await flushPromises()
+    expect(wrapper.text()).toContain('sm_starts_at')
+    const vm = wrapper.vm as any
+    await vm.openDetail('m1')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="sm-detail-when"]').text()).toContain('sm_scope_group')
+    const panel = wrapper.findComponent({ name: 'SalesOpeningPanel' })
+    expect(panel.props('question')).toMatchObject({ code: 'NV4K7Q' })
+    expect(wrapper.find('[data-testid="sm-questions"]').text()).toContain('Nhắn ở Zalo OA BBI · nhóm S084')
+    mocks.post.mockResolvedValueOnce({ data: { mission: { ...scheduled, status: 'active' } } })
+    await wrapper.find('[data-testid="sm-start-now"]').trigger('click')
+    expect(mocks.post).toHaveBeenCalledWith('/tenants/t1/sales-missions/m1/status', { status: 'active' })
+  })
+})
+
 describe('SalesMissionsPanel line lots', () => {
   beforeEach(() => {
     mocks.get.mockReset()
@@ -207,9 +267,11 @@ describe('sales mission strings', () => {
   const vi_ = viMessages as Record<string, string>
   const en_ = enMessages as Record<string, string>
   it('has every status and event in both languages', () => {
-    const keys = ['active', 'paused', 'awaiting_confirm', 'won', 'lost', 'needs_manager', 'cancelled', 'expired'].map(s => `sm_status_${s}`)
+    const keys = ['scheduled', 'active', 'paused', 'awaiting_confirm', 'won', 'lost', 'needs_manager', 'cancelled', 'expired'].map(s => `sm_status_${s}`)
       .concat(['created', 'edited', 'status', 'offer', 'offer_refused', 'customer_bid', 'agreed', 'close_refused', 'declined', 'needs_manager',
-        'order_draft', 'order_written', 'order_failed', 'confirm_expired', 'expired'].map(e => `sm_event_${e}`))
+        'order_draft', 'order_written', 'order_failed', 'confirm_expired', 'expired', 'started', 'opening'].map(e => `sm_event_${e}`))
+      .concat(['none', 'sending', 'sent', 'failed', 'no_contact', 'waiting', 'skipped'].map(s => `sm_open_status_${s}`))
+      .concat(['all', 'private', 'group'].map(s => `sm_scope_${s}`))
     expect(keys.filter(k => !vi_[k] || !en_[k])).toEqual([])
     expect(Object.keys(vi_).filter(k => k.startsWith('sm_') && !en_[k])).toEqual([])
   })

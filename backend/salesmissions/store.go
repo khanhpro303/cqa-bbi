@@ -59,6 +59,9 @@ func createMission(ctx context.Context, tenantID, userID string, in Input, consu
 		return nil, err
 	}
 	m.CurrentOffer = m.OpeningPrice
+	if m.StartAt != nil && m.StartAt.After(now()) {
+		m.Status = StatusScheduled
+	}
 	err = conn(ctx).Transaction(func(tx *gorm.DB) error {
 		if consume != nil {
 			if err := consume(tx); err != nil {
@@ -115,8 +118,21 @@ func Update(ctx context.Context, tenantID, id, userID string, in Input) (*models
 		if Closed(m.Status) {
 			return ErrClosed
 		}
+		started := m.Status != StatusScheduled && (m.Offers > 0 || m.OpeningStatus == OpeningSent || m.OpeningStatus == OpeningSending)
+		before := m.StartAt
 		if err := apply(ctx, tenantID, &m, in, facts); err != nil {
 			return err
+		}
+		if !sameTime(before, m.StartAt) {
+			future := m.StartAt != nil && m.StartAt.After(now())
+			switch {
+			case future && started:
+				return fieldErr("start_at", "bot đã bắt đầu bán, không dời giờ bắt đầu được nữa")
+			case future && m.Status == StatusActive:
+				m.Status = StatusScheduled
+			case !future && m.Status == StatusScheduled:
+				m.Status = StatusActive
+			}
 		}
 		if m.Offers == 0 || m.CurrentOffer <= 0 {
 			m.CurrentOffer = m.OpeningPrice
@@ -266,6 +282,8 @@ func apply(ctx context.Context, tenantID string, m *models.SalesMission, in Inpu
 	m.CloseMode = in.CloseMode
 	m.AlertGroupID = in.AlertGroupID
 	m.Deadline = in.Deadline
+	m.OpenFirst, m.OpeningContact = in.OpenFirst, in.OpeningContact
+	m.ChatScope, m.StartAt = in.ChatScope, in.StartAt
 	if m.Title == "" {
 		m.Title = fmt.Sprintf("Bán %d %s cho %s", m.Quantity, oneLine(m.ProductName), m.CustomerCode)
 		if len([]rune(m.Title)) > MaxTitleChars {
@@ -317,6 +335,14 @@ func SetStatus(ctx context.Context, tenantID, id, userID, status, note string) (
 		}
 		if status == StatusActive && m.Deadline != nil && now().After(*m.Deadline) {
 			return fieldErr("deadline", "hạn chót đã qua; sửa hạn chót trước khi chạy lại")
+		}
+		switch {
+		case status == StatusActive && m.Status == StatusScheduled:
+			// "Bắt đầu ngay": the mission runs from now.
+			t := now()
+			m.StartAt = &t
+		case status == StatusActive && m.StartAt != nil && m.StartAt.After(now()) && m.Offers == 0 && m.OpeningStatus != OpeningSent:
+			status = StatusScheduled
 		}
 		m.Status = status
 		m.UpdatedBy = userID
@@ -433,7 +459,7 @@ func Refresh(ctx context.Context, m *models.SalesMission) {
 		return
 	}
 	switch {
-	case (m.Status == StatusActive || m.Status == StatusPaused) && m.Deadline != nil && now().After(*m.Deadline):
+	case (m.Status == StatusActive || m.Status == StatusPaused || m.Status == StatusScheduled) && m.Deadline != nil && now().After(*m.Deadline):
 		t := now()
 		if transition(ctx, m, map[string]any{"status": StatusExpired, "closed_at": t}, models.SalesMissionEvent{Kind: EventExpired, Actor: ActorSystem}) {
 			m.Status, m.ClosedAt = StatusExpired, &t
@@ -701,4 +727,11 @@ func addEvent(tx *gorm.DB, m *models.SalesMission, e models.SalesMissionEvent) e
 		e.Text = string(r[:2000])
 	}
 	return tx.Create(&e).Error
+}
+
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
 }

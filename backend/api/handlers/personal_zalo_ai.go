@@ -70,11 +70,12 @@ func personalZaloAgentPlan(ctx context.Context, req personalZaloChatbotRequest, 
 	if err != nil {
 		log.Printf("[agents] personal Zalo channel %s: %v; staying silent until routing recovers", req.ChannelID, err)
 	}
-	// A verified customer with an open sales mission is answered by the
-	// mission's sales agent (Bộ điều phối bán hàng).
+	// A verified customer with an open sales mission: the mission's sales
+	// agent joins the agents the channel's coordinator picks from.
 	if err == nil && tier == agents.TierPublic && identity.AgentType == "public" && plan.Mode != agents.ModeLegacy {
-		if salesPlan, ok := salesmissions.PlanForCustomer(ctx, req.TenantID, personalZaloIdentityCodes(req.TenantID, identity)); ok {
-			log.Printf("[sales-missions] personal Zalo channel %s: sales coordinator (%s)", req.ChannelID, salesPlan.LogFields())
+		group := req.ThreadType == personalZaloThreadGroup
+		if salesPlan, ok := salesmissions.PlanForCustomer(ctx, req.TenantID, personalZaloIdentityCodes(req.TenantID, identity), group, plan); ok {
+			log.Printf("[sales-missions] personal Zalo channel %s: sales agent joins (%s)", req.ChannelID, salesPlan.LogFields())
 			plan = salesPlan
 		}
 	}

@@ -612,3 +612,7 @@ func (scope ZaloHandoverScope) InternalWorkReference() string {
 	}
 	return turn[:12]
 }
+
+// ExtractJSONObject returns the first JSON object in a model's answer,
+// without code fences or text around it.
+func ExtractJSONObject(raw string) string { return extractJSONObject(raw) }

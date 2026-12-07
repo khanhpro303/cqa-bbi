@@ -100,6 +100,7 @@ func CreateSalesMission(c *gin.Context) {
 		return
 	}
 	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "sales_mission.create", "sales_mission", m.ID, m.Title, "", c.ClientIP())
+	startOpening(tenantID, m)
 	c.JSON(http.StatusCreated, gin.H{"mission": salesMissionView{SalesMission: *m, StatusLabel: salesmissions.StatusLabel(m.Status)}})
 }
 
@@ -117,6 +118,7 @@ func UpdateSalesMission(c *gin.Context) {
 		return
 	}
 	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "sales_mission.update", "sales_mission", m.ID, m.Title, "", c.ClientIP())
+	startOpening(tenantID, m)
 	c.JSON(http.StatusOK, gin.H{"mission": salesMissionView{SalesMission: *m, StatusLabel: salesmissions.StatusLabel(m.Status)}})
 }
 
@@ -137,6 +139,7 @@ func SetSalesMissionStatus(c *gin.Context) {
 		return
 	}
 	db.LogActivity(tenantID, userID, middleware.GetUserEmail(c), "sales_mission.status", "sales_mission", m.ID, m.Title+" → "+req.Status, "", c.ClientIP())
+	startOpening(tenantID, m)
 	c.JSON(http.StatusOK, gin.H{"mission": salesMissionView{SalesMission: *m, StatusLabel: salesmissions.StatusLabel(m.Status)}})
 }
 

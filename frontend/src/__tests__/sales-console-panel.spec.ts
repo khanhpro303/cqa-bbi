@@ -36,7 +36,7 @@ describe('SalesConsolePanel', () => {
     await flushPromises()
     const vm = wrapper.vm as any
     expect(vm.draft.agent_key).toBe('sale')
-    Object.assign(vm.draft, { customer_code: 'S062', sku: 'FF800-2205', opening_price: 1700000, floor_price: 1500000 })
+    Object.assign(vm.draft, { customer_code: 'S062', sku: 'FF800-2205', opening_price: 1700000, floor_price: 1500000, open_first: false })
     mocks.post.mockResolvedValueOnce({ data: { session_id: 's1', state: { mission, events: [created], questions: [] } } })
     await vm.start()
     expect(mocks.post).toHaveBeenCalledWith('/tenants/t1/sales-console/sessions', expect.objectContaining({ agent_key: 'sale', customer_code: 'S062' }))
@@ -85,6 +85,7 @@ describe('SalesConsolePanel', () => {
     const wrapper = shallowMount(SalesConsolePanel, { props: { tenantId: 't1' }, ...stubs })
     await flushPromises()
     const vm = wrapper.vm as any
+    vm.draft.open_first = false
     mocks.post.mockResolvedValueOnce({ data: { session_id: 's1', state: { mission, events: [created], questions: [] } } })
     await vm.start()
     const confirm = { id: 'e5', kind: 'confirm_preview', price: 1450000, quantity: 100, text: '📝 XÁC NHẬN ĐƠN HÀNG', created_at: '' }
@@ -104,7 +105,7 @@ describe('SalesConsolePanel', () => {
     await flushPromises()
     const vm = wrapper.vm as any
     Object.assign(vm.draft, { customer_code: 'S084', lot_mode: 'line', line_code: 'SP818', lot_colors: ['Đen nhám'], lot_warehouses: ['KHO-TONG', 'Kho HN'],
-      whole_lot: false, opening_price: 1800000, floor_price: 1600000 })
+      whole_lot: false, opening_price: 1800000, floor_price: 1600000, open_first: false })
     await flushPromises()
     vm.$.setupState.lotCheck = { quantity: 32, variants: [{ sku: 'SP818-DN-M', quantity: 14 }, { sku: 'SP818-DN-L', quantity: 18 }] }
 
@@ -134,13 +135,51 @@ describe('SalesConsolePanel', () => {
     expect(rows[0]).toContain('—')
   })
 
+  it('greets the customer first, as a real mission does, and the bot sees its greeting in the chat', async () => {
+    const wrapper = shallowMount(SalesConsolePanel, { props: { tenantId: 't1' }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.draft.open_first).toBe(true)
+    Object.assign(vm.draft, { customer_code: 'S062', sku: 'FF800-2205', opening_price: 1700000, floor_price: 1500000 })
+    const greeting = 'Dạ chào anh Minh Anh, bên em có lô 100 mũ LS2 FF800 giá 1.700.000 đ ạ'
+    const opened = { ...mission, opening_status: 'sent', opening_text: greeting }
+    mocks.post
+      .mockResolvedValueOnce({ data: { session_id: 's1', state: { mission, events: [created], questions: [] } } })
+      .mockResolvedValueOnce({ data: { reply: greeting, state: { mission: opened, events: [created], questions: [] } } })
+    await vm.start()
+    await flushPromises()
+    expect(mocks.post).toHaveBeenNthCalledWith(2, '/tenants/t1/sales-console/sessions/sb1/opening')
+    expect(vm.messages).toEqual([{ role: 'bot', label: 'sc_open_label', text: greeting }])
+
+    // The customer's reply goes with the greeting as chat history.
+    mocks.post.mockResolvedValueOnce({ data: { reply: 'Dạ', state: { mission: opened, events: [created], questions: [] } } })
+    vm.$.setupState.input = 'giá còn bớt không em'
+    await vm.send()
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/t1/sales-console/sessions/sb1/message', expect.objectContaining({
+      history: [{ role: 'bot', text: greeting }],
+    }))
+  })
+
+  it('says so when the bot could not open, and the tester can retry', async () => {
+    const wrapper = shallowMount(SalesConsolePanel, { props: { tenantId: 't1' }, ...stubs })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    mocks.post
+      .mockResolvedValueOnce({ data: { session_id: 's1', state: { mission, events: [created], questions: [] } } })
+      .mockRejectedValueOnce({ response: { data: {} } })
+    await vm.start()
+    await flushPromises()
+    expect(vm.$.setupState.chatError).toBe('sc_open_failed')
+    expect(wrapper.find('[data-testid="sc-open-now"]').exists()).toBe(true)
+  })
+
   it('sends a one-SKU lot without the line fields', async () => {
     const wrapper = shallowMount(SalesConsolePanel, { props: { tenantId: 't1' }, ...stubs })
     await flushPromises()
     const vm = wrapper.vm as any
     Object.assign(vm.draft, { customer_code: 'S062', lot_mode: 'line', line_code: 'SP818', lot_colors: ['Trắng'] })
     await flushPromises()
-    Object.assign(vm.draft, { lot_mode: 'sku', sku: 'FF800-2205', quantity: '40', opening_price: 1700000, floor_price: 1500000 })
+    Object.assign(vm.draft, { lot_mode: 'sku', sku: 'FF800-2205', quantity: '40', opening_price: 1700000, floor_price: 1500000, open_first: false })
     mocks.post.mockResolvedValueOnce({ data: { session_id: 's1', state: { mission, events: [created], questions: [] } } })
     await vm.start()
     expect(mocks.post).toHaveBeenLastCalledWith('/tenants/t1/sales-console/sessions', expect.objectContaining({

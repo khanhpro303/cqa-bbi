@@ -1114,7 +1114,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return agents.Plan{}, false
 			}
 			if payload.SignatureVerified && plan.Mode != agents.ModeLegacy {
-				if salesPlan, ok := salesmissions.PlanForCustomer(actionCtx, matchedChannel.TenantID, customerCodes); ok {
+				if salesPlan, ok := salesmissions.PlanForCustomer(actionCtx, matchedChannel.TenantID, customerCodes, matchedGroup.ZaloGroupID != "", plan); ok {
 					plan = salesPlan
 				}
 			}
@@ -1148,6 +1148,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			permissions.CustomerCodes = customerCodes
 			permissions.ChannelID = matchedChannel.ID
 			permissions.ZaloGroupID = matchedGroup.ZaloGroupID
+			permissions.GroupChat = matchedGroup.ZaloGroupID != ""
 			permissions.GroupGuest = matchedGroup.ZaloGroupID != "" && !groupMember && !isWhitelisted
 			permissions.TurnID = turnID
 			// The signed plan is authoritative for both lookup_order and
@@ -1650,12 +1651,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			log.Printf("[agents] channel %s: %v; staying silent (%s)", matchedChannel.ID, planErr, agentPlan.LogFields())
 			return nil
 		}
-		// A verified customer with an open sales mission is answered by the
-		// mission's sales agent (Bộ điều phối bán hàng), whatever the
-		// channel's own coordinator is.
+		// A verified customer with an open sales mission: the mission's sales
+		// agent joins the agents the channel's coordinator picks from, message
+		// by message (it answers alone when the channel has no agent for
+		// customers).
 		if turnTier == agents.TierPublic && payload.SignatureVerified && agentPlan.Mode != agents.ModeLegacy {
-			if salesPlan, ok := salesmissions.PlanForCustomer(ctx, matchedChannel.TenantID, customerCodes); ok {
-				log.Printf("[sales-missions] channel %s sender %s: sales coordinator (%s)", matchedChannel.ID, payload.Sender.ID, salesPlan.LogFields())
+			if salesPlan, ok := salesmissions.PlanForCustomer(ctx, matchedChannel.TenantID, customerCodes, matchedGroup.ZaloGroupID != "", agentPlan); ok {
+				log.Printf("[sales-missions] channel %s sender %s: sales agent joins (%s)", matchedChannel.ID, payload.Sender.ID, salesPlan.LogFields())
 				agentPlan = salesPlan
 			}
 		}

@@ -192,6 +192,13 @@ func Ask(ctx context.Context, tenantID, missionID string, in AskInput) (AskResul
 			refusal = &AskResult{Code: "no_owner", Message: "Nhiệm vụ chưa có người phụ trách. Dùng outcome=needs_manager."}
 			return nil
 		}
+		// The customer is talking now: where to write first no longer matters.
+		if !in.Turn.Simulate && !m.Sandbox {
+			if err := tx.Model(&models.SalesMissionQuestion{}).Where("tenant_id = ? AND mission_id = ? AND status = ? AND kind = ?", tenantID, m.ID, QuestionPending, KindOpening).
+				Update("status", QuestionCancelled).Error; err != nil {
+				return err
+			}
+		}
 		var waiting models.SalesMissionQuestion
 		err = tx.Where("tenant_id = ? AND mission_id = ? AND status = ? AND expires_at > ?", tenantID, m.ID, QuestionPending, now()).
 			Order("asked_at DESC").Take(&waiting).Error
@@ -268,7 +275,13 @@ func deliverQuestion(ctx context.Context, m models.SalesMission, q models.SalesM
 		"cau_hoi": oneLine(q.Question), "het_han": q.ExpiresAt.In(loc).Format("15:04 02/01"),
 	}
 	show := map[string]bool{"neu_gia": q.Price > 0, "neu_khong_gia": q.Price <= 0, "neu_nhieu": waiting > 1}
-	text := engine.FillMessageTemplate(engine.TaskPromptInstructions(m.TenantID, engine.PromptSalesMissionQuestion), vars, show)
+	template := engine.PromptSalesMissionQuestion
+	if q.Kind == KindOpening {
+		template = engine.PromptSalesOpeningQuestion
+		vars["ly_do"] = oneLine(q.Question)
+		vars["lua_chon"] = optionLines(q.Options)
+	}
+	text := engine.FillMessageTemplate(engine.TaskPromptInstructions(m.TenantID, template), vars, show)
 	if via, err := sendToOwner(ctx, m.TenantID, q.OwnerUserID, settings, text); err == nil {
 		return via
 	} else {
@@ -432,6 +445,9 @@ func HandleManagerReply(ctx context.Context, tenantID, userID, text string) Mana
 	}
 	if text == "" {
 		return ManagerReply{Handled: true, Ack: "Anh/chị nhắn kèm chỉ thị sau mã " + picked.Code + " nhé."}
+	}
+	if picked.Kind == KindOpening {
+		return answerOpening(ctx, *picked, userID, text)
 	}
 	q, m, ok := answer(ctx, *picked, userID, text)
 	if !ok {
