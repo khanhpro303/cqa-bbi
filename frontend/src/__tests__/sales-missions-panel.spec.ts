@@ -119,7 +119,11 @@ describe('SalesMissionsPanel', () => {
 
   it('takes the list price from the ERP and warns against purchase price, stock and the last price', async () => {
     mocks.get.mockImplementation(routeGet({ agents_enabled: true, agents: [{ key: 'sale', name: 'Sale', is_active: true }], alert_groups: [] }))
-    const wrapper = shallowMount(SalesMissionsPanel, { props: { tenantId: 't1', canEdit: true }, ...stubs })
+    // The product facts sit in the shared lot fields' SKU slot.
+    const wrapper = shallowMount(SalesMissionsPanel, {
+      props: { tenantId: 't1', canEdit: true },
+      global: { ...stubs.global, stubs: { SalesLotFields: { template: '<div><slot name="sku-facts" /></div>' } } },
+    })
     await flushPromises()
     const vm = wrapper.vm as any
     vm.openEditor(null)

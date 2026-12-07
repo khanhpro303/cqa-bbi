@@ -57,9 +57,9 @@ func TestSalesMissionLineLotMySQL(t *testing.T) {
 	must(db.DB.Create(&models.CachedCustomer{ID: pkg.NewUUID(), TenantID: tenant, MA: "S062", HO_VA_TEN: "Cửa hàng Minh Anh", CreatedAt: now, UpdatedAt: now}).Error)
 	web := "LS2 FF818 Storm III"
 	for _, p := range []models.CachedProduct{
-		{MA: "FF818-DN-M", MA_CHA: "SP818", TEN_DONG_BO_WEB: web, TEN: "LS2 FF818 Storm III đen nhám M", THUOC_TINH_1: "Đen nhám", THUOC_TINH_2: "M", DON_GIA_BAN: 2_000_000, DVT: "Cái"},
+		{MA: "FF818-DN-M", MA_CHA: "SP818", TEN_DONG_BO_WEB: web, TEN: "LS2 FF818 Storm III đen nhám M", THUOC_TINH_1: "Đen nhám", THUOC_TINH_2: "M", DON_GIA_BAN: 2_000_000, DVT: "Cái", LINK_ANH: "https://cdn.example/ff818-den.jpg"},
 		{MA: "FF818-DN-L", MA_CHA: "SP818", TEN_DONG_BO_WEB: web, TEN: "LS2 FF818 Storm III đen nhám L", THUOC_TINH_1: "Đen nhám", THUOC_TINH_2: "L", DON_GIA_BAN: 2_000_000, DVT: "Cái"},
-		{MA: "FF818-TR-L", MA_CHA: "SP818", TEN_DONG_BO_WEB: web, TEN: "LS2 FF818 Storm III trắng L", THUOC_TINH_1: "Trắng", THUOC_TINH_2: "L", DON_GIA_BAN: 2_100_000, DVT: "Cái"},
+		{MA: "FF818-TR-L", MA_CHA: "SP818", TEN_DONG_BO_WEB: web, TEN: "LS2 FF818 Storm III trắng L", THUOC_TINH_1: "Trắng", THUOC_TINH_2: "L", DON_GIA_BAN: 2_100_000, DVT: "Cái", LINK_ANH: "false"},
 		{MA: "FF818-XA-M", MA_CHA: "SP818", TEN_DONG_BO_WEB: web, TEN: "LS2 FF818 Storm III xanh M", THUOC_TINH_1: "Xanh", THUOC_TINH_2: "M", DON_GIA_BAN: 2_000_000, DVT: "Cái"},
 		// The unpriced "_DK" copy holds real stock of FF818-DN-L.
 		{MA: "FF818-DN-L_DK", MA_CHA: "SP818_DK", TEN_DONG_BO_WEB: web, TEN: "LS2 FF818 Storm III đen nhám L", THUOC_TINH_1: "false", THUOC_TINH_2: "false", DVT: "Cái"},
@@ -134,6 +134,20 @@ func TestSalesMissionLineLotMySQL(t *testing.T) {
 	}
 	if got := len(lot["variants"].([]any)); got != 3 {
 		t.Fatalf("variants = %d", got)
+	}
+	// The colour picker shows a product photo per colour; "false" is no photo.
+	images := map[string]any{}
+	for _, c := range lot["colors"].([]any) {
+		o := c.(map[string]any)
+		images[o["value"].(string)] = o["image"]
+	}
+	if images["Đen nhám"] != "https://cdn.example/ff818-den.jpg" || images["Trắng"] != nil {
+		t.Fatalf("colour images = %v", images)
+	}
+	for _, raw := range lot["variants"].([]any) {
+		if v := raw.(map[string]any); v["sku"] == "FF818-DN-M" && v["image"] != "https://cdn.example/ff818-den.jpg" {
+			t.Fatalf("variant image = %v", v)
+		}
 	}
 	var colors []string
 	for _, c := range lot["colors"].([]any) {

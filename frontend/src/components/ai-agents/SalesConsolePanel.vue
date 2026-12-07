@@ -16,58 +16,19 @@
             variant="outlined" density="compact" data-testid="sc-field-agent" />
         </v-col>
         <v-col cols="12" md="6">
-          <v-autocomplete v-model="draft.customer_code" v-model:search="customerSearch" :items="customerItems" item-title="title" item-value="value"
-            :label="$t('sc_field_customer')" :hint="$t('sc_field_customer_hint')" :error-messages="fieldError('customer_code')" persistent-hint no-filter
-            :loading="customerLoading" :no-data-text="customerNoData" @update:menu="customerMenu"
-            variant="outlined" density="compact" data-testid="sc-field-customer" />
-        </v-col>
-        <v-col cols="12">
-          <div class="text-caption text-medium-emphasis mb-1">{{ $t('sm_lot_mode') }}</div>
-          <v-btn-toggle v-model="draft.lot_mode" mandatory density="compact" variant="outlined" divided color="primary" data-testid="sc-lot-mode">
-            <v-btn value="sku" size="small" prepend-icon="mdi-barcode">{{ $t('sm_lot_mode_sku') }}</v-btn>
-            <v-btn value="line" size="small" prepend-icon="mdi-view-list-outline">{{ $t('sm_lot_mode_line') }}</v-btn>
-          </v-btn-toggle>
-          <div class="text-caption text-medium-emphasis mt-1">{{ $t(draft.lot_mode === 'line' ? 'sm_lot_mode_line_hint' : 'sm_lot_mode_sku_hint') }}</div>
-        </v-col>
-        <v-col v-if="draft.lot_mode === 'line'" cols="12" md="9">
-          <v-autocomplete v-model="draft.line_code" v-model:search="lineSearch" :items="lineItems" item-title="title" item-value="value"
-            :label="$t('sm_field_line')" :hint="$t('sm_field_line_hint')" :error-messages="fieldError('line_code')" persistent-hint no-filter
-            :loading="lineLoading" :no-data-text="lineNoData" @update:menu="lineMenu" variant="outlined" density="compact"
-            data-testid="sc-field-line" @update:model-value="pickLine" />
-        </v-col>
-        <template v-else>
-          <v-col cols="12" md="6">
-            <v-autocomplete v-model="draft.sku" v-model:search="productSearch" :items="productItems" item-title="title" item-value="value"
-              :label="$t('sm_field_product')" :error-messages="fieldError('sku')" no-filter
-              :loading="productLoading" :no-data-text="productNoData" @update:menu="productMenu" variant="outlined" density="compact"
-              :hint="$t('sc_field_product_hint')" persistent-hint data-testid="sc-field-product" />
-          </v-col>
-          <v-col cols="6" md="3">
-            <v-text-field v-model.number="draft.quantity" type="number" min="1" :label="$t('sm_field_quantity')" :error-messages="fieldError('quantity')"
-              variant="outlined" density="compact" data-testid="sc-field-quantity" />
-          </v-col>
-        </template>
-        <v-col cols="6" md="3">
-          <v-switch v-model="draft.whole_lot" color="primary" inset density="compact" hide-details :label="$t('sm_field_whole_lot')" data-testid="sc-field-whole-lot" />
-        </v-col>
-        <v-col cols="12">
-          <SalesLotCard
-            v-model:colors="draft.lot_colors"
-            v-model:sizes="draft.lot_sizes"
-            v-model:warehouses="draft.lot_warehouses"
-            v-model:items="draft.lot_items"
+          <MissionPicker
+            v-model="draft.customer_code"
+            kind="customer"
             :tenant-id="tenantId"
-            :mode="draft.lot_mode"
-            :sku="draft.sku"
-            :line-code="draft.line_code"
-            :quantity="draft.quantity"
-            :customer="draft.customer_code"
-            mission-id=""
-            @check="lotCheck = $event"
+            :label="$t('sc_field_customer')"
+            :hint="$t('sc_field_customer_hint')"
+            :error-messages="fieldError('customer_code')"
+            icon="mdi-account-outline"
+            testid="sc-field-customer"
           />
-          <div v-if="fieldError('lot').length || fieldError('lot_items').length" class="text-caption text-error mt-1" data-testid="sc-lot-error">
-            {{ [...fieldError('lot'), ...fieldError('lot_items')].join(' ') }}
-          </div>
+        </v-col>
+        <v-col cols="12">
+          <SalesLotFields v-model:lot="draft" :tenant-id="tenantId" :customer="draft.customer_code" :errors="errors" id-prefix="sc" @check="lotCheck = $event" />
         </v-col>
         <v-col cols="12" md="4">
           <v-text-field v-model.number="draft.opening_price" type="number" :label="$t('sm_field_opening')" :error-messages="fieldError('opening_price')"
@@ -233,8 +194,8 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
-import { useMissionPicker } from './useMissionPicker'
-import SalesLotCard from './SalesLotCard.vue'
+import MissionPicker from './MissionPicker.vue'
+import SalesLotFields from './SalesLotFields.vue'
 import type { LotCheck, LotItem } from './SalesLotCard.vue'
 import type { SalesMission } from './SalesMissionsPanel.vue'
 
@@ -305,22 +266,6 @@ const lotCheck = ref<LotCheck | null>(null)
 const errors = ref<Record<string, string>>({})
 const setupError = ref('')
 const starting = ref(false)
-const tenantBase = () => base.value
-const {
-  search: customerSearch, items: customerItems, loading: customerLoading, noDataText: customerNoData, onMenu: customerMenu,
-} = useMissionPicker('customer', tenantBase, t, () => draft.value.customer_code)
-const {
-  search: productSearch, items: productItems, loading: productLoading, noDataText: productNoData, onMenu: productMenu,
-} = useMissionPicker('product', tenantBase, t, () => draft.value.sku)
-const {
-  search: lineSearch, items: lineItems, loading: lineLoading, noDataText: lineNoData, onMenu: lineMenu,
-} = useMissionPicker('line', tenantBase, t, () => draft.value.line_code)
-// A new line starts with every colour, size and all the usable stock.
-function pickLine() {
-  draft.value.lot_colors = []
-  draft.value.lot_sizes = []
-  draft.value.lot_items = null
-}
 watch(() => draft.value.lot_mode, () => {
   lotCheck.value = null
   errors.value = {}
