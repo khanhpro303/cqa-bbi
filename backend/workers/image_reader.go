@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	imageReadTimeout   = 25 * time.Second
+	imageReadTimeout   = zaloimage.ReadTimeout
+	videoReadTimeout   = 25 * time.Second
 	imageMaxPerMessage = 4
 	videoMaxPerMessage = 2
 )
@@ -163,7 +164,7 @@ func readInboundVideos(ctx context.Context, tenantID, channelID string, urls []s
 	if len(urls) == 0 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, imageReadTimeout)
+	ctx, cancel := context.WithTimeout(ctx, videoReadTimeout)
 	defer cancel()
 	out := make([]inboundVideo, len(urls))
 	var wg sync.WaitGroup

@@ -135,7 +135,7 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 	if len(photos) == 0 && len(documents) == 0 && len(videoSources) == 0 {
 		return ""
 	}
-	readCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	readCtx, cancel := context.WithTimeout(ctx, zaloimage.ReadTimeout)
 	defer cancel()
 	var descriptions []string
 	if len(photos) > 0 {
