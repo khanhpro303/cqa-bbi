@@ -1,0 +1,57 @@
+/*
+ * Vuetify 3 typography classes for Vuetify 4.
+ *
+ * Vuetify 4 renamed its text styles to Material Design 3 (text-body-small,
+ * text-title-small, text-headline-small...) and no longer defines the
+ * Vuetify 3 names the templates use (text-caption, text-body-2,
+ * text-subtitle-2, text-h6...). Without them every caption, hint and card
+ * title rendered at the plain body size. These rules bring back the Vuetify
+ * 3 sizes.
+ *
+ * They live in Vuetify's own `vuetify-utilities.typography` layer, like the
+ * Vuetify 4 text classes: font-weight-*, text-truncate and text colours
+ * (later utility layers) still win over them, they win over component
+ * styles (a v-card-title with text-h6), and a component's own unlayered
+ * styles win over both. This file must load after `vuetify/styles`, which
+ * declares the layer order.
+ */
+
+@layer vuetify-utilities.typography {
+  .text-h1,
+  .text-h2,
+  .text-h3,
+  .text-h4,
+  .text-h5,
+  .text-h6 {
+    font-family: var(--v-font-heading, var(--v-font-body, "Roboto", sans-serif));
+    text-transform: none;
+  }
+  .text-h1 { font-size: 6rem; font-weight: 300; line-height: 1; letter-spacing: -0.015625em; }
+  .text-h2 { font-size: 3.75rem; font-weight: 300; line-height: 1; letter-spacing: -0.0083333333em; }
+  .text-h3 { font-size: 3rem; font-weight: 400; line-height: 1.05; letter-spacing: normal; }
+  .text-h4 { font-size: 2.125rem; font-weight: 400; line-height: 1.175; letter-spacing: 0.0073529412em; }
+  .text-h5 { font-size: 1.5rem; font-weight: 400; line-height: 1.333; letter-spacing: normal; }
+  .text-h6 { font-size: 1.25rem; font-weight: 500; line-height: 1.6; letter-spacing: 0.0125em; }
+
+  .text-subtitle-1,
+  .text-subtitle-2,
+  .text-body-1,
+  .text-body-2,
+  .text-caption,
+  .text-overline {
+    font-family: var(--v-font-body, "Roboto", sans-serif);
+  }
+  .text-subtitle-1 { font-size: 1rem; font-weight: 400; line-height: 1.75; letter-spacing: 0.009375em; text-transform: none; }
+  .text-subtitle-2 { font-size: 0.875rem; font-weight: 500; line-height: 1.6; letter-spacing: 0.0071428571em; text-transform: none; }
+  .text-body-1 { font-size: 1rem; font-weight: 400; line-height: 1.5; letter-spacing: 0.03125em; text-transform: none; }
+  .text-body-2 { font-size: 0.875rem; font-weight: 400; line-height: 1.425; letter-spacing: 0.0178571429em; text-transform: none; }
+  .text-caption { font-size: 0.75rem; font-weight: 400; line-height: 1.667; letter-spacing: 0.0333333333em; text-transform: none; }
+  .text-overline { font-size: 0.75rem; font-weight: 500; line-height: 2.667; letter-spacing: 0.1666666667em; text-transform: uppercase; }
+
+  /* Breakpoint variants in use (Vuetify 4 breakpoints: md from 840px). */
+  @media (min-width: 840px) {
+    .text-md-h4 { font-size: 2.125rem; font-weight: 400; line-height: 1.175; letter-spacing: 0.0073529412em; }
+    .text-md-h5 { font-size: 1.5rem; font-weight: 400; line-height: 1.333; letter-spacing: normal; }
+    .text-md-h6 { font-size: 1.25rem; font-weight: 500; line-height: 1.6; letter-spacing: 0.0125em; }
+  }
+}
