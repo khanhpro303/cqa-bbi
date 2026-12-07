@@ -187,6 +187,14 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 45*time.Second)
 		defer cancel()
+		if req.ThreadType == personalZaloThreadUser && req.DeliveryReceipt == "" {
+			if preflight && checkPersonalZaloSalesAssignmentDelivery(c, ctx, cfg.EncryptionKey, req) {
+				return
+			}
+			if !preflight && !internbotOnly && req.TurnCollectionMode == "" && handlePersonalZaloSalesAssignment(c, ctx, cfg, req, currentText, now()) {
+				return
+			}
+		}
 		if req.SupportsInternbot && !preflight && req.DeliveryReceipt == "" {
 			if ai.handleInternbotTurn(c, ctx, req, currentText) {
 				return

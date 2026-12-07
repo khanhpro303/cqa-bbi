@@ -266,6 +266,15 @@
       :channel-allows-pairing="channel.is_active && channel.auto_reply_enabled && metadata.sync_scope !== 'group'"
     />
 
+    <PersonalZaloSalesAssignmentSettings
+      v-if="isPersonalZalo && canViewSalesAssignmentSettings"
+      :key="`${tenantId}:${channelId}`"
+      :tenant-id="tenantId"
+      :channel-id="channelId"
+      :readonly="!canEditSalesAssignmentSettings"
+      @saved="refreshEditedChannel(channelId)"
+    />
+
     <v-card v-if="channel.channel_type === 'personal_zalo_import'" class="pa-4 mb-4">
       <div class="text-subtitle-1 font-weight-bold mb-3">
         <v-icon start size="small">mdi-api</v-icon>
@@ -443,6 +452,7 @@ import { useUserStore } from '../../stores/users'
 import ChannelEditDialog from '../../components/channels/ChannelEditDialog.vue'
 import PersonalZaloIdentityLinks from '../../components/channels/PersonalZaloIdentityLinks.vue'
 import PersonalZaloApprovals from '../../components/channels/PersonalZaloApprovals.vue'
+import PersonalZaloSalesAssignmentSettings from '../../components/channels/PersonalZaloSalesAssignmentSettings.vue'
 import { readPersonalZaloBotSettings } from '../../components/channels/personalZaloBotSettings'
 import { channelAvatarRefreshIntervalMs } from '../../composables/useChannelAvatarRefresh'
 
@@ -471,8 +481,13 @@ const canReviewPersonalZaloApprovals = computed(() => ['owner', 'admin'].include
 const personalZaloBotSettings = computed(() => readPersonalZaloBotSettings(channel.value?.metadata))
 const isInternbot = computed(() => isPersonalZalo.value && personalZaloBotSettings.value.chatbot_mode === 'internbot')
 const showPersonalZaloApprovals = computed(() => isPersonalZalo.value && canReviewPersonalZaloApprovals.value &&
-  (!isInternbot.value || (Boolean(channel.value?.is_active) && personalZaloBotSettings.value.internbot_enabled)))
+  (!isInternbot.value || (Boolean(channel.value?.is_active) &&
+    (personalZaloBotSettings.value.internbot_enabled || metadata.value.sales_assignment_session?.enabled === true))))
 const canManageInternbot = computed(() => canReviewPersonalZaloApprovals.value && authStore.canEdit('channels'))
+const canViewSalesAssignmentSettings = computed(() => authStore.canView('channels') &&
+  (authStore.canView('sales_missions') || authStore.canView('sales_agents')))
+const canEditSalesAssignmentSettings = computed(() => authStore.canEdit('channels') &&
+  (authStore.canEdit('sales_missions') || authStore.canEdit('sales_agents')))
 
 const syncing = ref(false)
 const testing = ref(false)

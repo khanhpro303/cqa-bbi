@@ -234,6 +234,12 @@ func SaveAgent(ctx context.Context, tenantID, actorID string, in Agent) (Agent, 
 	}
 	var saved models.AIAgent
 	err = d.Transaction(func(tx *gorm.DB) error {
+		// Frontier uniqueness and channel/team edits share the tenant lock.
+		// Take it before an individual agent row so assignment and clearing
+		// operations have one lock order and cannot race the config endpoint.
+		if err := lockTenantForTeamChange(tx, tenantID); err != nil {
+			return err
+		}
 		if in.ID != "" {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND id = ?", tenantID, in.ID).First(&saved).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -251,6 +257,11 @@ func SaveAgent(ctx context.Context, tenantID, actorID string, in Agent) (Agent, 
 		a, err := Normalize(in)
 		if err != nil {
 			return err
+		}
+		if a.Kind == KindSales {
+			if err := validateSalesAssignmentChannel(tx, tenantID, saved.ID, a.Options.AssignmentChannelID); err != nil {
+				return err
+			}
 		}
 		now := time.Now()
 		if saved.ID == "" {
@@ -289,6 +300,36 @@ func SaveAgent(ctx context.Context, tenantID, actorID string, in Agent) (Agent, 
 		return Agent{}, err
 	}
 	return FromModel(saved), nil
+}
+
+// validateSalesAssignmentChannel keeps the Sales-agent frontier tenant scoped,
+// limited to active personal Zalo accounts and unique within the tenant. The
+// tenant row lock makes concurrent agent saves observe the preceding binding.
+func validateSalesAssignmentChannel(tx *gorm.DB, tenantID, agentID, channelID string) error {
+	if channelID == "" {
+		return nil
+	}
+	var count int64
+	if err := tx.Model(&models.Channel{}).
+		Where("tenant_id = ? AND id = ? AND channel_type = ? AND is_active = ?", tenantID, channelID, "personal_zalo_import", true).
+		Count(&count).Error; err != nil {
+		return err
+	}
+	if count == 0 {
+		return invalid("options.assignment_channel_id", "chọn tài khoản Zalo cá nhân đang hoạt động trong tenant")
+	}
+	query := tx.Model(&models.AIAgent{}).
+		Where("tenant_id = ? AND kind = ? AND JSON_UNQUOTE(JSON_EXTRACT(options, '$.assignment_channel_id')) = ?", tenantID, KindSales, channelID)
+	if agentID != "" {
+		query = query.Where("id <> ?", agentID)
+	}
+	if err := query.Count(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return invalid("options.assignment_channel_id", "tài khoản Zalo cá nhân đã được gán cho Sales agent khác")
+	}
+	return nil
 }
 
 func recordRevision(tx *gorm.DB, a models.AIAgent, actorID string, at time.Time) error {
@@ -586,8 +627,8 @@ func ListTeams(ctx context.Context, tenantID string) ([]TeamDetail, error) {
 	return out, nil
 }
 
-// lockTenantForTeamChange serializes default changes, channel assignments,
-// team deletion and legacy migration for a tenant.
+// lockTenantForTeamChange serializes default changes, channel and Sales-agent
+// frontier assignments, team deletion and legacy migration for a tenant.
 func lockTenantForTeamChange(tx *gorm.DB, tenantID string) error {
 	var tenant models.Tenant
 	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", tenantID).First(&tenant).Error

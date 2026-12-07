@@ -29,6 +29,7 @@ const (
 	EventCloudifyOrdersUpdated        = "cloudify_orders_updated"
 	EventCRMGroupMembersUpdated       = "crm_group_members_updated"
 	EventCRMPersonalZaloGroupsUpdated = "crm_personal_zalo_groups_updated"
+	EventSalesMissionsUpdated         = "sales_missions_updated"
 )
 
 func channelName(tenantID string) string {

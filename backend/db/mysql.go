@@ -143,6 +143,7 @@ func AutoMigrate() error {
 		&models.SalesMission{},
 		&models.SalesMissionEvent{},
 		&models.SalesMissionQuestion{},
+		&models.SalesAssignmentSession{},
 		&models.CustomerImageFile{},
 		&models.CustomerCaseImageLink{},
 		&models.AIAgent{},

@@ -315,6 +315,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
+import { useTenantEventRefresh } from '../../composables/useTenantEvents'
 import { useMissionPicker } from './useMissionPicker'
 
 export interface SalesMission {
@@ -408,25 +409,31 @@ const loading = ref(false)
 const options = ref<Options | null>(null)
 
 const base = computed(() => `/tenants/${props.tenantId}/sales-missions`)
+let loadRequest = 0
 
 async function load() {
+  const request = ++loadRequest
+  const status = filter.value
   loading.value = true
   try {
     const [list, opts] = await Promise.all([
-      api.get(base.value, { params: { status: filter.value } }),
+      api.get(base.value, { params: { status } }),
       api.get(`${base.value}/options`),
     ])
+    if (request !== loadRequest) return
     missions.value = list.data.missions || []
     options.value = opts.data
     loadTemplates()
   } catch {
+    if (request !== loadRequest) return
     emit('notify', t('ag_test_err_generic'), 'error')
   } finally {
-    loading.value = false
+    if (request === loadRequest) loading.value = false
   }
 }
 watch(filter, load)
 onMounted(load)
+useTenantEventRefresh(() => props.tenantId, 'sales_missions_updated', load)
 
 const templates = ref<SalesTemplate[]>([])
 let templatesLoaded = false

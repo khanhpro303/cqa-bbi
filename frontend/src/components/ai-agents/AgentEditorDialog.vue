@@ -135,6 +135,28 @@
             </div>
           </div>
 
+          <div v-if="isSales" class="form-section" data-testid="agent-sales-frontier-section">
+            <div class="section-title mb-3">
+              <v-icon size="18" class="mr-2 text-medium-emphasis">mdi-cellphone-message</v-icon>
+              {{ $t('ag_sales_assignment_frontier_title') }}
+            </div>
+            <v-select
+              v-model="draft.options.assignment_channel_id"
+              :items="assignmentChannelItems"
+              :label="$t('ag_sales_assignment_frontier')"
+              :hint="$t('ag_sales_assignment_frontier_hint')"
+              :no-data-text="$t('ag_sales_assignment_frontier_empty')"
+              :loading="assignmentChannelsLoading"
+              :readonly="readonly"
+              :error-messages="errors['options.assignment_channel_id']"
+              clearable
+              persistent-hint
+              density="comfortable"
+              variant="outlined"
+              data-testid="agent-sales-assignment-channel"
+            />
+          </div>
+
           <div class="form-section">
             <div class="d-flex align-center justify-space-between ga-2 mb-2">
               <div class="section-title mb-0">
@@ -568,10 +590,36 @@ function applyKind(a: Agent) {
     const missing = SALES_REQUIRED_TOOLS.filter(n => !a.tools.includes(n))
     if (missing.length) a.tools = [...a.tools, ...missing]
   } else {
+    delete a.options.assignment_channel_id
     const salesTools = props.catalog.filter(x => x.group === SALES_TOOL_GROUP).map(x => x.name)
     if (a.tools.some(n => salesTools.includes(n))) a.tools = a.tools.filter(n => !salesTools.includes(n))
   }
 }
+
+interface ContactChannel { id: string; name: string; channel_type: string }
+const assignmentChannels = ref<ContactChannel[]>([])
+const assignmentChannelsLoading = ref(false)
+let assignmentChannelsRequest = 0
+const assignmentChannelItems = computed(() => assignmentChannels.value
+  .filter(channel => channel.channel_type === 'personal_zalo_import')
+  .map(channel => ({ title: channel.name, value: channel.id })))
+
+watch(() => [isSales.value, props.tenantId, props.modelValue] as const, async ([sales, tenantId, open]) => {
+  const request = ++assignmentChannelsRequest
+  if (!sales || !open) return
+  assignmentChannels.value = []
+  assignmentChannelsLoading.value = true
+  try {
+    const { data } = await api.get(`/tenants/${tenantId}/sales-missions/options`)
+    if (request !== assignmentChannelsRequest) return
+    assignmentChannels.value = data.contact_channels || []
+  } catch {
+    if (request !== assignmentChannelsRequest) return
+    assignmentChannels.value = []
+  } finally {
+    if (request === assignmentChannelsRequest) assignmentChannelsLoading.value = false
+  }
+}, { immediate: true })
 
 interface SalesTemplate { key: string, title: string, field: string, text: string }
 const templates = ref<SalesTemplate[]>([])
