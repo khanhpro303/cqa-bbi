@@ -110,10 +110,12 @@ func TestOpeningMySQL(t *testing.T) {
 	savedWrite, savedOA, savedPersonal := writeOpening, sendOAText, SendPersonalZaloText
 	t.Cleanup(func() { writeOpening, sendOAText, SendPersonalZaloText = savedWrite, savedOA, savedPersonal })
 	opening := "Dạ chào anh Thuần, bên em có lô 10 mũ LS2 FF800 giá 1.700.000 đ/cái, anh lấy nguyên lô không ạ?"
-	writeOpening = func(_ context.Context, got models.SalesMission) (string, error) {
+	var wroteFor []string
+	writeOpening = func(_ context.Context, got models.SalesMission, crmGroupID string) (string, error) {
 		if strings.Contains(Brief(got, time.UTC), "1.500.000") {
 			t.Fatal("the opening's input holds the floor price")
 		}
+		wroteFor = append(wroteFor, crmGroupID)
 		return opening, nil
 	}
 	sendOAText = func(_ context.Context, ch models.Channel, userID, groupID, text string) error {
@@ -132,6 +134,10 @@ func TestOpeningMySQL(t *testing.T) {
 	must(err)
 	if len(sent) != 1 || sent[0] != "BBI||grp-1|"+opening {
 		t.Fatalf("sent = %q, want the opening in the customer's group", sent)
+	}
+	// Written for the group it goes to: its profile is read with that group's permissions.
+	if len(wroteFor) != 1 || wroteFor[0] == "" || "group:"+wroteFor[0] != list[0].Key {
+		t.Fatalf("opening written for %q, want the group of %s", wroteFor, list[0].Key)
 	}
 	var row models.SalesMission
 	must(db.DB.Where("id = ?", m.ID).Take(&row).Error)
@@ -165,7 +171,7 @@ func TestOpeningMySQL(t *testing.T) {
 		t.Fatalf("floor in the text: err=%v sent=%q", err, sent)
 	}
 	// An AI text naming the floor is not sent either.
-	writeOpening = func(context.Context, models.SalesMission) (string, error) {
+	writeOpening = func(context.Context, models.SalesMission, string) (string, error) {
 		return "giá thấp nhất 1.500.000 đ", nil
 	}
 	MarkOpening(ctx, tenant, m.ID)
@@ -178,7 +184,7 @@ func TestOpeningMySQL(t *testing.T) {
 	}
 	// The OA chat older than 7 days cannot be chosen.
 	MarkOpening(ctx, tenant, m.ID)
-	writeOpening = func(context.Context, models.SalesMission) (string, error) { return opening, nil }
+	writeOpening = func(context.Context, models.SalesMission, string) (string, error) { return opening, nil }
 	if _, err := SendOpening(ctx, tenant, m.ID, OpeningRequest{Contact: list[3].Key}); !errors.Is(err, ErrNoContact) || len(sent) != 0 {
 		t.Fatalf("old OA chat: err=%v sent=%q", err, sent)
 	}
@@ -187,7 +193,7 @@ func TestOpeningMySQL(t *testing.T) {
 	sandbox := m
 	sandbox.ID, sandbox.Sandbox, sandbox.OpeningStatus, sandbox.OpeningText = pkg.NewUUID(), true, "", ""
 	must(db.DB.Create(&sandbox).Error)
-	text, err := SandboxOpening(ctx, tenant, sandbox.ID)
+	text, err := SandboxOpening(ctx, tenant, sandbox.ID, "")
 	must(err)
 	row = models.SalesMission{}
 	must(db.DB.Where("id = ?", sandbox.ID).Take(&row).Error)

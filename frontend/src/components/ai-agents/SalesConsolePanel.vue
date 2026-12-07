@@ -487,8 +487,9 @@ async function openFirst() {
   chatError.value = ''
   scrollChat()
   try {
-    const { data } = await api.post(`${base.value}/sales-console/sessions/${state.value.mission.id}/opening`)
+    const { data } = await api.post(`${base.value}/sales-console/sessions/${state.value.mission.id}/opening`, { group_id: playGroupId.value || undefined })
     if (data.reply) messages.value.push({ role: 'bot', label: t('sc_open_label'), text: data.reply })
+    if (data.preloaded) preloaded.value = data.preloaded
     if (data.state) applyState(data.state)
   } catch (e: any) {
     chatError.value = e?.response?.data?.message || t('sc_open_failed')

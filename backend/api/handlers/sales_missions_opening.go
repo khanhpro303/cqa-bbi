@@ -78,7 +78,7 @@ func SalesMissionOpening(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
 	defer cancel()
 	if req.Draft {
-		text, err := salesmissions.DraftOpening(ctx, tenantID, id)
+		text, err := salesmissions.DraftOpening(ctx, tenantID, id, req.Contact)
 		if err != nil {
 			salesOpeningError(c, err, nil)
 			return
@@ -131,6 +131,16 @@ func salesOpeningError(c *gin.Context, err error, m *models.SalesMission) {
 //
 // POST /tenants/:tenantId/sales-console/sessions/:missionId/opening
 func SalesConsoleOpening(c *gin.Context) {
+	// group_id: the CRM group the tester plays the customer in ("" = 1:1).
+	var req struct {
+		GroupID string `json:"group_id"`
+	}
+	if c.Request.ContentLength != 0 {
+		if err := c.ShouldBindJSON(&req); err != nil || len(req.GroupID) > 64 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
+			return
+		}
+	}
 	state, ok := salesConsoleMission(c)
 	if !ok {
 		return
@@ -138,7 +148,8 @@ func SalesConsoleOpening(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
 	defer cancel()
-	text, err := salesmissions.SandboxOpening(ctx, tenantID, state.Mission.ID)
+	groupID := strings.TrimSpace(req.GroupID)
+	text, err := salesmissions.SandboxOpening(ctx, tenantID, state.Mission.ID, groupID)
 	if err != nil {
 		var field *salesmissions.FieldError
 		if errors.As(err, &field) || errors.Is(err, salesmissions.ErrNotFound) {
@@ -154,5 +165,7 @@ func SalesConsoleOpening(c *gin.Context) {
 		salesMissionError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"reply": text, "state": next})
+	// What the opening was written with (same cache as the opening itself).
+	preloaded := openingCustomerContext(ctx, state.Mission.SalesMission, groupID).Tools
+	c.JSON(http.StatusOK, gin.H{"reply": text, "state": next, "preloaded": preloaded})
 }

@@ -306,16 +306,46 @@ func pickContact(list []Contact, key string) (Contact, bool) {
 	return Contact{}, false
 }
 
-// writeOpening asks the AI for the first message of a mission; replaced in
-// tests.
-var writeOpening = func(ctx context.Context, m models.SalesMission) (string, error) {
+// OpeningContext returns the customer profile pre-loaded for an opening
+// written for the chat where it goes (crmGroupID: the CRM group of a group
+// chat, "" = the customer's 1:1 chat): the answers of the mission agent's own
+// read tools within that chat's ERP permissions, under the AI Engine prompt
+// sales_customer_context, or "". The ERP MCP server lives in package
+// handlers, which sets it.
+var OpeningContext func(ctx context.Context, m models.SalesMission, crmGroupID string) string
+
+// openingInput is what the opening model reads: the mission brief (never the
+// floor price) and, when there is one, the customer's pre-loaded profile.
+func openingInput(ctx context.Context, m models.SalesMission, crmGroupID string) string {
+	brief := Brief(m, tenantLocation(m.TenantID))
+	if OpeningContext == nil {
+		return brief
+	}
+	profile := strings.TrimSpace(OpeningContext(ctx, m, crmGroupID))
+	if profile == "" {
+		return brief
+	}
+	return "<nhiem_vu>\n" + brief + "\n</nhiem_vu>\n\n" + profile
+}
+
+// contactGroupID is the CRM group of a group chat contact ("" otherwise).
+func contactGroupID(c Contact) string {
+	if c.Kind != ContactGroup {
+		return ""
+	}
+	return strings.TrimPrefix(c.Key, ContactGroup+":")
+}
+
+// writeOpening asks the AI for the first message of a mission, for the chat
+// where it goes (crmGroupID, see OpeningContext); replaced in tests.
+var writeOpening = func(ctx context.Context, m models.SalesMission, crmGroupID string) (string, error) {
 	provider, err := engine.ResolveTaskClient(m.TenantID, engine.PromptSalesMissionOpening)
 	if err != nil || provider.Client == nil {
 		return "", fmt.Errorf("opening model unavailable: %v", err)
 	}
 	modelCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	resp, err := provider.Client.AnalyzeChat(modelCtx, engine.BuildTaskPrompt(m.TenantID, engine.PromptSalesMissionOpening, nil), Brief(m, tenantLocation(m.TenantID)))
+	resp, err := provider.Client.AnalyzeChat(modelCtx, engine.BuildTaskPrompt(m.TenantID, engine.PromptSalesMissionOpening, nil), openingInput(ctx, m, crmGroupID))
 	engine.RecordAITask(ctx, m.TenantID, engine.PromptSalesMissionOpening, provider, resp, err)
 	if err != nil {
 		if !m.Sandbox {
@@ -366,13 +396,29 @@ func StartOpening(ctx context.Context, tenantID, id string) bool {
 	return true
 }
 
-// DraftOpening writes the opening message of a mission without sending it.
-func DraftOpening(ctx context.Context, tenantID, id string) (string, error) {
+// DraftOpening writes the opening message of a mission without sending it,
+// for the chat contact names ("" = the mission's chosen chat, else the best
+// reachable one).
+func DraftOpening(ctx context.Context, tenantID, id, contact string) (string, error) {
 	m, err := openingMission(ctx, tenantID, id)
 	if err != nil {
 		return "", err
 	}
-	text, err := writeOpening(ctx, m)
+	key := strings.TrimSpace(contact)
+	if key == "" {
+		key = m.OpeningContact
+	}
+	groupID := ""
+	scope := m.ChatScope
+	if contact != "" {
+		scope = ScopeAll
+	}
+	if contacts, err := Contacts(ctx, tenantID, m.CustomerCode, m.AlertGroupID, scope); err == nil {
+		if c, ok := pickContact(contacts, key); ok {
+			groupID = contactGroupID(c)
+		}
+	}
+	text, err := writeOpening(ctx, m, groupID)
 	if err != nil {
 		return "", err
 	}
@@ -465,7 +511,7 @@ func SendOpening(ctx context.Context, tenantID, id string, req OpeningRequest) (
 	actor := ActorManager
 	if text == "" {
 		actor = ActorBot
-		if text, err = writeOpening(ctx, m); err != nil {
+		if text, err = writeOpening(ctx, m, contactGroupID(c)); err != nil {
 			return fail(OpeningFailed, "", c.Label(), "AI chưa viết được lời chào", c.Key, err)
 		}
 		if leaksFloor(m, text) {
@@ -613,9 +659,10 @@ func sendToContact(ctx context.Context, c Contact, text string, since time.Time)
 	return errors.New("unknown chat kind")
 }
 
-// SandboxOpening writes the opening of a test-console mission and keeps it
+// SandboxOpening writes the opening of a test-console mission (crmGroupID:
+// the CRM group the tester plays the customer in, "" = 1:1) and keeps it
 // on the mission as sent, so the agent knows it opened; nothing is sent.
-func SandboxOpening(ctx context.Context, tenantID, id string) (string, error) {
+func SandboxOpening(ctx context.Context, tenantID, id, crmGroupID string) (string, error) {
 	var m models.SalesMission
 	if err := conn(ctx).Where("id = ? AND tenant_id = ? AND sandbox = ?", id, tenantID, true).Take(&m).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -626,7 +673,7 @@ func SandboxOpening(ctx context.Context, tenantID, id string) (string, error) {
 	if m.Status != StatusActive {
 		return "", fieldErr("opening", "nhiệm vụ thử không còn chạy")
 	}
-	text, err := writeOpening(ctx, m)
+	text, err := writeOpening(ctx, m, crmGroupID)
 	if err != nil {
 		return "", err
 	}

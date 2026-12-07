@@ -99,6 +99,11 @@ describe('SalesConsolePanel', () => {
 
     mocks.post.mockResolvedValueOnce({ data: { session_id: 's1', state: { mission: { ...mission, customer_code: 'S084' }, events: [created], questions: [] } } })
     await vm.start()
+    // The opening is written with the group's profile too.
+    mocks.post.mockResolvedValueOnce({ data: { reply: 'Dạ chào anh, đợt này anh sắp nhập lại FF800 rồi ạ', state: { mission, events: [], questions: [] }, preloaded: ['recommend_products'] } })
+    await vm.openFirst()
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/t1/sales-console/sessions/sb1/opening', { group_id: 'g1' })
+    expect(vm.preloaded).toEqual(['recommend_products'])
     mocks.post.mockResolvedValueOnce({ data: {
       reply: 'Dạ anh hay lấy FF800 ạ', state: { mission, events: [], questions: [] }, grant: group, preloaded: ['customer_purchase_history'],
     } })
@@ -177,7 +182,7 @@ describe('SalesConsolePanel', () => {
       .mockResolvedValueOnce({ data: { reply: greeting, state: { mission: opened, events: [created], questions: [] } } })
     await vm.start()
     await flushPromises()
-    expect(mocks.post).toHaveBeenNthCalledWith(2, '/tenants/t1/sales-console/sessions/sb1/opening')
+    expect(mocks.post).toHaveBeenNthCalledWith(2, '/tenants/t1/sales-console/sessions/sb1/opening', { group_id: undefined })
     expect(vm.messages).toEqual([{ role: 'bot', label: 'sc_open_label', text: greeting }])
 
     // The customer's reply goes with the greeting as chat history.

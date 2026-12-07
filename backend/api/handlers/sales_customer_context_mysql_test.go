@@ -134,6 +134,17 @@ func TestSalesConsoleGroupRoleAndCustomerContextMySQL(t *testing.T) {
 		t.Fatalf("mission block lacks the customer context: %s", block)
 	}
 
+	// The opening is written with the profile of the chat it goes to: the
+	// group's permissions in the group, none in a 1:1 chat without a
+	// verified customer.
+	if got := openingCustomerContext(ctx, missionRow, group.ID); !slices.Equal(got.Tools, []string{agents.ToolPurchaseHistory}) ||
+		!strings.Contains(salesmissions.OpeningContext(ctx, missionRow, group.ID), "<ho_so_khach>") {
+		t.Fatalf("opening context in the group: %+v", got)
+	}
+	if got := openingCustomerContext(ctx, missionRow, ""); got.Block != "" {
+		t.Fatalf("opening context without permissions: %+v", got)
+	}
+
 	// Turned off in the sales coordinator: nothing pre-loaded.
 	team, ok, err := agents.SalesTeam(ctx, tenant)
 	must(err)

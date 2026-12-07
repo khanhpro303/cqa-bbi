@@ -43,6 +43,33 @@ func init() {
 	salesmissions.CustomerContext = func(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) string {
 		return salesCustomerContext(ctx, tenantID, p).Block
 	}
+	salesmissions.OpeningContext = func(ctx context.Context, m models.SalesMission, crmGroupID string) string {
+		return openingCustomerContext(ctx, m, crmGroupID).Block
+	}
+}
+
+// openingCustomerContext is the customer context for a mission's opening
+// message, read in the chat where it goes (crmGroupID: a CRM group's chat,
+// "" = the customer's 1:1 chat) as the mission's sales agent would read it
+// there. The scope is a dry run: only the read tools are ever called.
+func openingCustomerContext(ctx context.Context, m models.SalesMission, crmGroupID string) salesContextResult {
+	if m.TenantID == "" || m.AgentKey == "" {
+		return salesContextResult{}
+	}
+	plan, err := agents.SalesConsolePlan(ctx, m.TenantID, m.AgentKey)
+	if err != nil {
+		return salesContextResult{}
+	}
+	scope, _, err := salesConsoleScope(ctx, m.TenantID, m, "sales-opening:"+m.ID, crmGroupID)
+	if err != nil {
+		return salesContextResult{}
+	}
+	if !m.Sandbox {
+		scope.SalesSandboxMissionID = ""
+	}
+	scope.TurnID = "sales-opening:" + m.ID
+	plan.Sign(&scope)
+	return salesCustomerContext(ctx, m.TenantID, &scope)
 }
 
 // salesContextResult is the block for the prompt and the tools whose

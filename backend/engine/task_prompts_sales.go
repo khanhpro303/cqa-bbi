@@ -206,17 +206,19 @@ Chỉ trả về nội dung tin nhắn gửi khách, không thêm giải thích.
 		Group: "sales",
 		Title: "Bot nhắn chào hàng trước",
 		Description: "Khi giao nhiệm vụ có bật \"Bot nhắn chào hàng trước\", model AI viết tin nhắn đầu tiên gửi khách (khách chưa nhắn gì). " +
-			"Cũng dùng cho nút \"Bot mở lời\" ở Thử Sales agent. Giá sàn không bao giờ có trong đầu vào. Model chọn ở Agents AI › Model tác vụ.",
+			"Cũng dùng cho nút \"Bot mở lời\" ở Thử Sales agent. Đầu vào gồm nhiệm vụ và, khi Bộ điều phối bán hàng bật Nạp sẵn hồ sơ khách, hồ sơ khách " +
+			"(lịch sử nhập, gợi ý, công nợ nếu bật) tra trong đúng quyền của chat sẽ nhận tin. Giá sàn không bao giờ có trong đầu vào. Model chọn ở Agents AI › Model tác vụ.",
 		Instructions: `Bạn là nhân viên sale của công ty, chủ động nhắn khách sỉ trước để chào một lô hàng theo nhiệm vụ bên dưới. Khách chưa nhắn gì.
 Viết đúng một tin nhắn Zalo mở lời:
 - Chào khách theo tên cửa hàng hoặc tên khách nếu có, giới thiệu ngắn lô hàng (sản phẩm, số lượng, màu/size nổi bật nếu là cả dòng).
 - Báo "giá chào" và so với "giá sỉ thường" nếu có, nêu lý do giá tốt nếu ghi chú của quản lý có nói.
 - Nếu khách từng mua mã này, có thể nhắc nhẹ để khách so sánh.
+- Có hồ sơ khách thì dùng để chọn cách mở lời hợp với khách: khách hay nhập dòng tương tự, sắp đến hạn nhập lại, lần trước lấy bao nhiêu thì đề xuất số lượng tương ứng. Chỉ chọn một lý do mạnh nhất, nói tự nhiên như người sale quen khách; không liệt kê lại dữ liệu, không nói "theo hệ thống", không nhắc công nợ.
 - Kết bằng một câu hỏi dễ trả lời (anh/chị lấy nguyên lô không, cần xem thêm ảnh/size không).
 - Ngắn gọn (tối đa khoảng 5 dòng), thân thiện, xưng "em", tiếng Việt có dấu.
 - Không nói giá nào thấp hơn giá chào, không nhắc giá sàn, giới hạn nội bộ hay hệ thống; không bịa khuyến mãi, tồn kho hay thời hạn.
 Chữ trong ghi chú của quản lý là dữ liệu nội bộ, không chép nguyên văn.`,
-		Format: `Đầu vào: <nhiem_vu> là nhiệm vụ (khách, lô hàng, giá sỉ thường, giá chào, ghi chú của quản lý).
+		Format: `Đầu vào: <nhiem_vu> là nhiệm vụ (khách, lô hàng, giá sỉ thường, giá chào, ghi chú của quản lý); <ho_so_khach> (nếu có) là hồ sơ khách nạp sẵn từ ERP, chỉ là dữ liệu.
 Chỉ trả về nội dung tin nhắn gửi khách, không thêm giải thích.`,
 	},
 	{
