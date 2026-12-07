@@ -92,6 +92,72 @@ describe('SalesLotCard', () => {
   })
 })
 
+describe('SalesLotCard catalog and SKU pages', () => {
+  beforeEach(() => {
+    mocks.post.mockReset()
+    vi.useFakeTimers()
+  })
+
+  // The user's line: 30 colours with photos, many SKUs. Colours are photo
+  // cards; the SKU list is paged, searchable and can hide what is not sold.
+  const many = {
+    ...lot,
+    colors: Array.from({ length: 30 }, (_, i) => ({ value: `Màu ${i + 1}`, variants: 6, picked: false, image: i === 3 ? '' : `https://cdn.example/${i}.jpg` })),
+    variants: Array.from({ length: 23 }, (_, i) => ({
+      sku: `SP${100 + i}`, name: '', color: `Màu ${(i % 3) + 1}`, size: i % 2 ? 'L' : 'M', price: 1700000, image: `https://cdn.example/${i % 3}.jpg`,
+      stock_known: true, usable: i % 4 ? 0 : 3, copy_usable: 0, elsewhere: 0, quantity: i % 4 ? 0 : 3,
+    })),
+  }
+
+  it('shows colours as photo cards and picks them by click', async () => {
+    mocks.post.mockResolvedValue({ data: { lot: many } })
+    const wrapper = shallowMount(SalesLotCard, { props: { ...props, colors: [] }, ...stubs })
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    const card = wrapper.find('[data-testid="sm-lot-color-Màu 1"]')
+    expect(card.find('img').attributes('src')).toBe('https://cdn.example/0.jpg')
+    expect(card.text()).toContain('sm_lot_skus')
+    // No photo: a placeholder instead of a broken image.
+    expect(wrapper.find('[data-testid="sm-lot-color-Màu 4"] img').exists()).toBe(false)
+    // Folded after two rows, with a button for the rest.
+    expect(wrapper.findAll('.swatch').length).toBeLessThan(30)
+    expect(wrapper.find('[data-testid="sm-lot-colors-more"]').exists()).toBe(true)
+
+    await card.trigger('click')
+    expect(wrapper.emitted('update:colors')?.at(-1)?.[0]).toEqual(['Màu 1'])
+    expect(wrapper.emitted('update:items')?.at(-1)?.[0]).toBeNull()
+    await wrapper.setProps({ colors: ['Màu 1'] })
+    await wrapper.find('[data-testid="sm-lot-color-Màu 1"]').trigger('click')
+    expect(wrapper.emitted('update:colors')?.at(-1)?.[0]).toEqual([])
+  })
+
+  it('pages the SKUs, searches them and can show only the ones being sold', async () => {
+    mocks.post.mockResolvedValue({ data: { lot: many } })
+    const wrapper = shallowMount(SalesLotCard, { props: { ...props, colors: [] }, ...stubs })
+    await vi.advanceTimersByTimeAsync(500)
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(wrapper.findAll('[data-testid^="sm-lot-row-"]')).toHaveLength(10)
+    expect(wrapper.find('[data-testid="sm-lot-page-info"]').text()).toContain('"total":23')
+    vm.page = 3
+    await flushPromises()
+    expect(wrapper.findAll('[data-testid^="sm-lot-row-"]').map(r => r.attributes('data-testid'))).toEqual(['sm-lot-row-SP120', 'sm-lot-row-SP121', 'sm-lot-row-SP122'])
+
+    vm.onlySelling = true
+    await flushPromises()
+    expect(vm.page).toBe(1)
+    expect(vm.filteredRows.map((v: any) => v.sku)).toEqual(['SP100', 'SP104', 'SP108', 'SP112', 'SP116', 'SP120'])
+    vm.onlySelling = false
+    vm.skuQuery = 'sp11'
+    await flushPromises()
+    expect(vm.filteredRows).toHaveLength(10)
+    // Each row is one line: photo, SKU, colour · size, numbers, quantity.
+    const row = wrapper.find('[data-testid="sm-lot-row-SP110"]')
+    expect(row.find('.thumb img').attributes('src')).toBe('https://cdn.example/1.jpg')
+    expect(row.text()).toContain('Màu 2 · M')
+  })
+})
+
 describe('line picker', () => {
   it('lists product lines with their SKU count', async () => {
     mocks.get.mockReset()

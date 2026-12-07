@@ -44,6 +44,16 @@ describe('useMissionPicker', () => {
     expect(p.noDataText.value).toBe('sm_pick_error')
   })
 
+  it('keeps one choice per code, the one with the name', async () => {
+    mocks.get.mockResolvedValueOnce({ data: { customers: [{ code: 'S084', name: '' }, { code: 'S084', name: 'Thuần' }, { code: 'S0840', name: 'Shop Lan' }] } })
+    const p = useMissionPicker('customer', () => '/tenants/t1', t)
+    p.search.value = 'S084'
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+    expect(p.items.value).toEqual([{ title: 'S084 - Thuần', value: 'S084' }, { title: 'S0840 - Shop Lan', value: 'S0840' }])
+    expect(p.find('S084')).toEqual({ title: 'S084 - Thuần', value: 'S084' })
+  })
+
   // The user's report: picking "S084 - Thuần" and leaving the field showed
   // just "S084". Leaving empties the search, which reloads the first
   // customers; the chosen one must stay in the list so its name still shows.

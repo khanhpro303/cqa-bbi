@@ -72,131 +72,63 @@
           <div class="text-subtitle-2 font-weight-bold mb-2">{{ $t('sm_section_what') }}</div>
           <v-row dense>
             <v-col cols="12" md="6">
-              <v-autocomplete
+              <MissionPicker
                 v-model="draft.customer_code"
-                v-model:search="customerSearch"
-                :items="customerItems"
-                item-title="title"
-                item-value="value"
+                kind="customer"
+                :tenant-id="tenantId"
+                :seed="customerSeed"
                 :label="$t('sm_field_customer')"
                 :hint="$t('sm_field_customer_hint')"
                 :error-messages="fieldError('customer_code')"
-                :loading="customerLoading"
-                :no-data-text="customerNoData"
-                persistent-hint
-                no-filter
-                @update:menu="customerMenu"
-                variant="outlined"
-                density="compact"
-                data-testid="sm-field-customer"
+                icon="mdi-account-outline"
+                testid="sm-field-customer"
               />
             </v-col>
             <v-col cols="12">
-              <div class="text-caption text-medium-emphasis mb-1">{{ $t('sm_lot_mode') }}</div>
-              <v-btn-toggle v-model="draft.lot_mode" mandatory density="compact" variant="outlined" divided color="primary" data-testid="sm-lot-mode">
-                <v-btn value="sku" size="small" prepend-icon="mdi-barcode">{{ $t('sm_lot_mode_sku') }}</v-btn>
-                <v-btn value="line" size="small" prepend-icon="mdi-view-list-outline">{{ $t('sm_lot_mode_line') }}</v-btn>
-              </v-btn-toggle>
-              <div class="text-caption text-medium-emphasis mt-1">{{ $t(draft.lot_mode === 'line' ? 'sm_lot_mode_line_hint' : 'sm_lot_mode_sku_hint') }}</div>
-            </v-col>
-            <v-col v-if="draft.lot_mode === 'line'" cols="12">
-              <v-autocomplete
-                v-model="draft.line_code"
-                v-model:search="lineSearch"
-                :items="lineItems"
-                item-title="title"
-                item-value="value"
-                :label="$t('sm_field_line')"
-                :hint="$t('sm_field_line_hint')"
-                :error-messages="fieldError('line_code')"
-                :loading="lineLoading"
-                :no-data-text="lineNoData"
-                persistent-hint
-                no-filter
-                @update:menu="lineMenu"
-                variant="outlined"
-                density="compact"
-                data-testid="sm-field-line"
-                @update:model-value="pickLine"
-              />
-            </v-col>
-            <v-col v-else cols="12" md="6">
-              <v-autocomplete
-                v-model="draft.sku"
-                v-model:search="productSearch"
-                :items="productItems"
-                item-title="title"
-                item-value="value"
-                :label="$t('sm_field_product')"
-                :hint="$t('sm_field_product_hint')"
-                :error-messages="fieldError('sku')"
-                :loading="productLoading"
-                :no-data-text="productNoData"
-                persistent-hint
-                no-filter
-                @update:menu="productMenu"
-                variant="outlined"
-                density="compact"
-                data-testid="sm-field-product"
-                @update:model-value="pickProduct"
-              />
-            </v-col>
-            <v-col v-if="draft.lot_mode === 'sku' && draft.sku" cols="12">
-              <v-card variant="tonal" density="compact" class="pa-3" data-testid="sm-product-facts">
-                <div v-if="factsLoading" class="text-caption text-medium-emphasis">{{ $t('sm_facts_loading') }}</div>
-                <div v-else-if="facts" class="facts">
-                  <div>
-                    <div class="text-caption text-medium-emphasis">{{ $t('sm_facts_price') }}</div>
-                    <div class="font-weight-medium tabular" data-testid="sm-facts-price">{{ facts.list_price ? vnd(facts.list_price) : $t('sm_facts_no_price') }}</div>
-                    <div class="text-caption text-medium-emphasis">{{ facts.live ? $t('sm_facts_live') : $t('sm_facts_synced', { time: formatTime(facts.synced_at) }) }}</div>
-                  </div>
-                  <div>
-                    <div class="text-caption text-medium-emphasis">{{ draft.lot_warehouses.length ? $t('sm_facts_stock_chosen') : $t('sm_facts_stock') }}</div>
-                    <div class="font-weight-medium tabular" data-testid="sm-facts-stock">{{ stockShown === null ? $t('sm_facts_stock_unknown') : `${stockShown} ${(facts.unit || '').toLowerCase()}` }}</div>
-                    <div class="text-caption text-medium-emphasis">{{ facts.copy_sku ? $t('sm_facts_stock_with_copy', { copy: facts.copy_sku }) : $t('sm_facts_stock_main') }}</div>
-                  </div>
-                  <div>
-                    <div class="text-caption text-medium-emphasis"><v-icon size="x-small" icon="mdi-eye-off-outline" /> {{ $t('sm_facts_purchase') }}</div>
-                    <div class="font-weight-medium tabular" data-testid="sm-facts-purchase">{{ facts.purchase_price ? vnd(facts.purchase_price) : $t('sm_facts_no_price') }}</div>
-                    <div class="text-caption text-medium-emphasis">{{ $t('sm_facts_purchase_hint') }}</div>
-                  </div>
-                  <div>
-                    <div class="text-caption text-medium-emphasis"><v-icon size="x-small" icon="mdi-eye-outline" /> {{ $t('sm_facts_customer_last') }}</div>
-                    <div class="font-weight-medium tabular" data-testid="sm-facts-customer-last">{{ facts.customer_last ? vnd(facts.customer_last.price) : (draft.customer_code ? $t('sm_facts_customer_none') : $t('sm_facts_pick_customer')) }}</div>
-                    <div v-if="facts.customer_last" class="text-caption text-medium-emphasis">
-                      {{ $t('sm_facts_customer_last_detail', { qty: facts.customer_last.quantity, unit: (facts.unit || '').toLowerCase(), date: formatDate(facts.customer_last.date) }) }}
-                    </div>
-                    <div v-else class="text-caption text-medium-emphasis">{{ $t('sm_facts_customer_last_hint') }}</div>
-                  </div>
-                </div>
-                <div v-else class="text-caption text-error">{{ factsError || $t('sm_facts_failed') }}</div>
-              </v-card>
-            </v-col>
-            <v-col v-if="draft.lot_mode === 'sku'" cols="12" md="4">
-              <v-text-field v-model.number="draft.quantity" type="number" min="1" :label="$t('sm_field_quantity')" :error-messages="fieldError('quantity')"
-                variant="outlined" density="compact" data-testid="sm-field-quantity" />
-            </v-col>
-            <v-col cols="12" :md="draft.lot_mode === 'sku' ? 8 : 12">
-              <v-switch v-model="draft.whole_lot" color="primary" inset density="compact" :label="$t('sm_field_whole_lot')" :hint="$t('sm_field_whole_lot_hint')" persistent-hint />
-            </v-col>
-            <v-col cols="12">
-              <SalesLotCard
-                v-model:colors="draft.lot_colors"
-                v-model:sizes="draft.lot_sizes"
-                v-model:warehouses="draft.lot_warehouses"
-                v-model:items="draft.lot_items"
+              <SalesLotFields
+                v-model:lot="draft"
                 :tenant-id="tenantId"
-                :mode="draft.lot_mode"
-                :sku="draft.sku"
-                :line-code="draft.line_code"
-                :quantity="draft.quantity"
                 :customer="draft.customer_code"
                 :mission-id="draft.id"
+                :errors="errors"
+                :line-seed="lineSeed"
+                :product-seed="productSeed"
+                id-prefix="sm"
                 @check="lotCheck = $event"
-              />
-              <div v-if="fieldError('lot').length || fieldError('lot_items').length" class="text-caption text-error mt-1" data-testid="sm-lot-error">
-                {{ [...fieldError('lot'), ...fieldError('lot_items')].join(' ') }}
-              </div>
+                @pick-product="pickProduct"
+              >
+                <template #sku-facts>
+                  <v-card variant="tonal" density="compact" class="pa-3" data-testid="sm-product-facts">
+                  <div v-if="factsLoading" class="text-caption text-medium-emphasis">{{ $t('sm_facts_loading') }}</div>
+                  <div v-else-if="facts" class="facts">
+                    <div>
+                      <div class="text-caption text-medium-emphasis">{{ $t('sm_facts_price') }}</div>
+                      <div class="font-weight-medium tabular" data-testid="sm-facts-price">{{ facts.list_price ? vnd(facts.list_price) : $t('sm_facts_no_price') }}</div>
+                      <div class="text-caption text-medium-emphasis">{{ facts.live ? $t('sm_facts_live') : $t('sm_facts_synced', { time: formatTime(facts.synced_at) }) }}</div>
+                    </div>
+                    <div>
+                      <div class="text-caption text-medium-emphasis">{{ draft.lot_warehouses.length ? $t('sm_facts_stock_chosen') : $t('sm_facts_stock') }}</div>
+                      <div class="font-weight-medium tabular" data-testid="sm-facts-stock">{{ stockShown === null ? $t('sm_facts_stock_unknown') : `${stockShown} ${(facts.unit || '').toLowerCase()}` }}</div>
+                      <div class="text-caption text-medium-emphasis">{{ facts.copy_sku ? $t('sm_facts_stock_with_copy', { copy: facts.copy_sku }) : $t('sm_facts_stock_main') }}</div>
+                    </div>
+                    <div>
+                      <div class="text-caption text-medium-emphasis"><v-icon size="x-small" icon="mdi-eye-off-outline" /> {{ $t('sm_facts_purchase') }}</div>
+                      <div class="font-weight-medium tabular" data-testid="sm-facts-purchase">{{ facts.purchase_price ? vnd(facts.purchase_price) : $t('sm_facts_no_price') }}</div>
+                      <div class="text-caption text-medium-emphasis">{{ $t('sm_facts_purchase_hint') }}</div>
+                    </div>
+                    <div>
+                      <div class="text-caption text-medium-emphasis"><v-icon size="x-small" icon="mdi-eye-outline" /> {{ $t('sm_facts_customer_last') }}</div>
+                      <div class="font-weight-medium tabular" data-testid="sm-facts-customer-last">{{ facts.customer_last ? vnd(facts.customer_last.price) : (draft.customer_code ? $t('sm_facts_customer_none') : $t('sm_facts_pick_customer')) }}</div>
+                      <div v-if="facts.customer_last" class="text-caption text-medium-emphasis">
+                        {{ $t('sm_facts_customer_last_detail', { qty: facts.customer_last.quantity, unit: (facts.unit || '').toLowerCase(), date: formatDate(facts.customer_last.date) }) }}
+                      </div>
+                      <div v-else class="text-caption text-medium-emphasis">{{ $t('sm_facts_customer_last_hint') }}</div>
+                    </div>
+                  </div>
+                  <div v-else class="text-caption text-error">{{ factsError || $t('sm_facts_failed') }}</div>
+                </v-card>
+                </template>
+              </SalesLotFields>
             </v-col>
             <v-col cols="12">
               <v-text-field v-model="draft.title" :label="$t('sm_field_title')" :hint="$t('sm_field_title_hint')" :error-messages="fieldError('title')"
@@ -391,8 +323,10 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useTenantEventRefresh } from '../../composables/useTenantEvents'
-import { useMissionPicker } from './useMissionPicker'
-import SalesLotCard, { type LotCheck, type LotItem } from './SalesLotCard.vue'
+import type { PickItem } from './useMissionPicker'
+import MissionPicker from './MissionPicker.vue'
+import SalesLotFields from './SalesLotFields.vue'
+import type { LotCheck, LotItem } from './SalesLotCard.vue'
 
 export interface SalesMission {
   id: string
@@ -619,16 +553,11 @@ const saving = ref(false)
 const saveError = ref('')
 const errors = ref<Record<string, string>>({})
 const draft = ref<Draft>(emptyDraft())
-const tenantBase = () => `/tenants/${props.tenantId}`
-const {
-  search: customerSearch, items: customerItems, loading: customerLoading, noDataText: customerNoData, onMenu: customerMenu, seed: seedCustomer,
-} = useMissionPicker('customer', tenantBase, t, () => draft.value.customer_code)
-const {
-  search: productSearch, items: productItems, loading: productLoading, noDataText: productNoData, onMenu: productMenu, seed: seedProduct,
-} = useMissionPicker('product', tenantBase, t, () => draft.value.sku)
-const {
-  search: lineSearch, items: lineItems, loading: lineLoading, noDataText: lineNoData, onMenu: lineMenu, seed: seedLine,
-} = useMissionPicker('line', tenantBase, t, () => draft.value.line_code)
+// Labels of a saved mission's customer, product and line, shown in the
+// pickers before any search.
+const customerSeed = ref<PickItem | null>(null)
+const productSeed = ref<PickItem | null>(null)
+const lineSeed = ref<PickItem | null>(null)
 const lotCheck = ref<LotCheck | null>(null)
 
 function emptyDraft(): Draft {
@@ -657,20 +586,18 @@ function openEditor(m: SalesMission | null) {
       lot_sizes: [...(m.lot_sizes || [])], lot_warehouses: [...(m.lot_warehouses || [])],
       lot_items: m.lot_mode === 'line' ? (m.lot_items || []).map(it => ({ sku: it.sku, quantity: it.quantity })) : null,
     }
-    seedCustomer({ title: `${m.customer_code} - ${m.customer_name}`, value: m.customer_code })
+    customerSeed.value = { title: m.customer_name ? `${m.customer_code} - ${m.customer_name}` : m.customer_code, value: m.customer_code }
     if (m.lot_mode === 'line') {
       draft.value.sku = ''
-      seedProduct(null)
-      seedLine({ title: `${m.line_code} - ${m.product_name}`, value: m.line_code || '' })
+      productSeed.value = null
+      lineSeed.value = { title: `${m.line_code} - ${m.product_name}`, value: m.line_code || '' }
     } else {
-      seedProduct({ title: `${m.sku} - ${m.product_name}`, value: m.sku })
-      seedLine(null)
+      productSeed.value = { title: `${m.sku} - ${m.product_name}`, value: m.sku }
+      lineSeed.value = null
     }
   } else {
     draft.value = emptyDraft()
-    seedCustomer(null)
-    seedProduct(null)
-    seedLine(null)
+    customerSeed.value = productSeed.value = lineSeed.value = null
   }
   lotCheck.value = null
   facts.value = null
@@ -681,15 +608,8 @@ function openEditor(m: SalesMission | null) {
 function fieldError(field: string): string[] {
   return errors.value[field] ? [errors.value[field]] : []
 }
-function pickProduct(sku: string) {
-  const item = productItems.value.find(i => i.value === sku)
+function pickProduct(item: PickItem | null) {
   if (item?.price && !draft.value.list_price_custom) draft.value.list_price = item.price
-}
-// A new line starts with every colour, size and all the usable stock.
-function pickLine() {
-  draft.value.lot_colors = []
-  draft.value.lot_sizes = []
-  draft.value.lot_items = null
 }
 watch(() => editor.value && draft.value.lot_mode, mode => {
   if (!mode) return

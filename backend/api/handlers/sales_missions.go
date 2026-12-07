@@ -346,15 +346,66 @@ func salesMissionCustomerChoices(ctx context.Context, tenantID, q string) ([]gin
 	if err := query.Order("ma").Limit(20).Find(&rows).Error; err != nil {
 		return nil, err
 	}
+	// One entry per code: several ERP rows can share a code ("S084" and
+	// "S084 - Thuần"), and two choices with one value made the picker show
+	// the other row's label after a pick. Names that repeat the code
+	// ("S084 - Thuần") lose it, so the choice reads "S084 - Thuần" once.
 	customers := make([]gin.H, 0, len(rows))
+	seen := map[string]int{}
 	for _, r := range rows {
 		code := leadingCustomerCode(r.MA)
 		if code == "" {
 			continue
 		}
-		customers = append(customers, gin.H{"code": code, "name": strings.TrimSpace(r.HO_VA_TEN)})
+		name := customerChoiceName(code, r.MA, r.HO_VA_TEN)
+		if i, ok := seen[strings.ToUpper(code)]; ok {
+			if customers[i]["name"] == "" && name != "" {
+				customers[i]["name"] = name
+			}
+			continue
+		}
+		seen[strings.ToUpper(code)] = len(customers)
+		customers = append(customers, gin.H{"code": code, "name": name})
 	}
 	return customers, nil
+}
+
+// customerChoiceName is the customer's name without the code in front of it,
+// taken from the name or, when the name is empty, from "CODE - Name" in ma.
+func customerChoiceName(code, ma, name string) string {
+	strip := func(s string) string {
+		s = strings.Join(strings.Fields(s), " ")
+		for {
+			rest, ok := cutPrefixFold(s, code)
+			if !ok {
+				return s
+			}
+			rest = strings.TrimLeft(rest, " -–:")
+			if rest == "" || rest == s {
+				return rest
+			}
+			s = rest
+		}
+	}
+	if n := strip(name); n != "" {
+		return n
+	}
+	if strings.Contains(ma, " - ") {
+		return strip(ma)
+	}
+	return ""
+}
+
+func cutPrefixFold(s, prefix string) (string, bool) {
+	if prefix == "" || len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return s, false
+	}
+	rest := s[len(prefix):]
+	// "S0840" is another code, not "S084" followed by a name.
+	if rest != "" && rest[0] != ' ' && rest[0] != '-' && rest[0] != ':' {
+		return s, false
+	}
+	return rest, true
 }
 
 // cacheEmpty reports whether the tenant has no row in an ERP cache table,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -159,6 +160,9 @@ type LotOption struct {
 	Value    string `json:"value"`
 	Variants int    `json:"variants"`
 	Picked   bool   `json:"picked"`
+	// Image is a product photo of the colour (the ERP LINK_ANH of one of
+	// its SKUs), for the colour picker; empty for sizes.
+	Image string `json:"image,omitempty"`
 }
 
 // LotWarehouse is one warehouse's available stock of the picked SKUs.
@@ -177,6 +181,7 @@ type LotVariant struct {
 	Color   string  `json:"color"`
 	Size    string  `json:"size"`
 	Price   float64 `json:"price"`
+	Image   string  `json:"image,omitempty"`
 	CopySKU string  `json:"copy_sku,omitempty"`
 	Known   bool    `json:"stock_known"`
 	// Usable counts the "_DK" copy; CopyUsable is the copy's share.
@@ -223,6 +228,17 @@ func cleanList(values []string, limit int) []string {
 }
 
 // attr reads a colour or size from the cache; "_DK" copies carry "false".
+// productImage keeps an ERP LINK_ANH that a browser can load: an absolute
+// http(s) URL without credentials ("false" and relative paths are dropped).
+func productImage(raw string) string {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+		return ""
+	}
+	return raw
+}
+
 func attr(v string) string {
 	v = oneLine(v)
 	if strings.EqualFold(v, "false") {
@@ -361,7 +377,7 @@ func CheckLot(ctx context.Context, tenantID string, q LotQuery) (LotCheck, error
 		out.Name, out.Unit = lineName(all), strings.TrimSpace(all[0].DVT)
 		colors, sizes := pickedSet(q.Colors), pickedSet(q.Sizes)
 		colorCount, sizeCount := map[string]*LotOption{}, map[string]*LotOption{}
-		count := func(m map[string]*LotOption, v string, chosen map[string]bool) {
+		count := func(m map[string]*LotOption, v string, chosen map[string]bool, image string) {
 			if v == "" {
 				return
 			}
@@ -370,11 +386,14 @@ func CheckLot(ctx context.Context, tenantID string, q LotQuery) (LotCheck, error
 				m[k] = &LotOption{Value: v, Picked: chosen[k]}
 			}
 			m[k].Variants++
+			if m[k].Image == "" {
+				m[k].Image = image
+			}
 		}
 		for _, p := range all {
 			color, size := attr(p.THUOC_TINH_1), attr(p.THUOC_TINH_2)
-			count(colorCount, color, colors)
-			count(sizeCount, size, sizes)
+			count(colorCount, color, colors, productImage(p.LINK_ANH))
+			count(sizeCount, size, sizes, "")
 			if colors != nil && !colors[strings.ToLower(color)] {
 				continue
 			}
@@ -421,7 +440,7 @@ func CheckLot(ctx context.Context, tenantID string, q LotQuery) (LotCheck, error
 	out.StockKnown = true
 	for _, p := range picked {
 		v := LotVariant{SKU: p.MA, Name: oneLine(p.TEN), Color: attr(p.THUOC_TINH_1), Size: attr(p.THUOC_TINH_2),
-			Price: p.DON_GIA_BAN, CopySKU: copies[p.MA], ByWarehouse: map[string]float64{}}
+			Price: p.DON_GIA_BAN, Image: productImage(p.LINK_ANH), CopySKU: copies[p.MA], ByWarehouse: map[string]float64{}}
 		v.Known = stock != nil
 		for _, sku := range []string{p.MA, v.CopySKU} {
 			if sku == "" || stock == nil {

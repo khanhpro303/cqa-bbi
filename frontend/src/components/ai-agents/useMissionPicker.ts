@@ -59,6 +59,7 @@ export function useMissionPicker(kind: Kind, base: () => string, t: (key: string
       } else {
         list.value = (data.products || []).map((p: { sku: string, name: string, price: number }) => ({ title: `${p.sku} - ${p.name.trim()}`, value: p.sku, price: p.price }))
       }
+      list.value = unique(list.value)
       for (const i of list.value) known.set(i.value, i)
       state.value = data.cache_empty ? 'cache_empty' : 'done'
       lastQuery.value = q
@@ -92,6 +93,11 @@ export function useMissionPicker(kind: Kind, base: () => string, t: (key: string
     lastQuery.value = null
   }
 
+  // find returns the item last listed for a value, if any.
+  function find(value: string): PickItem | undefined {
+    return known.get(value)
+  }
+
   const noDataText = computed(() => {
     if (loading.value) return t('sm_pick_loading')
     if (state.value === 'error') return t('sm_pick_error')
@@ -100,5 +106,22 @@ export function useMissionPicker(kind: Kind, base: () => string, t: (key: string
     return t(`sm_pick_hint_${kind}`)
   })
 
-  return { search, items, loading, noDataText, onMenu, seed }
+  return { search, items, loading, noDataText, onMenu, seed, find }
+}
+
+// unique keeps one choice per value, the one with the longest label: two
+// choices with one value made the box show the other one's label.
+function unique(list: PickItem[]): PickItem[] {
+  const out: PickItem[] = []
+  const at = new Map<string, number>()
+  for (const item of list) {
+    const i = at.get(item.value)
+    if (i === undefined) {
+      at.set(item.value, out.length)
+      out.push(item)
+    } else if (item.title.length > out[i].title.length) {
+      out[i] = item
+    }
+  }
+  return out
 }

@@ -111,7 +111,10 @@ describe('SalesConsolePanel', () => {
     // The server refuses a lot over the usable stock; the card shows why.
     mocks.post.mockRejectedValueOnce({ response: { data: { field: 'lot', message: 'Lô vượt tồn khả dụng' } } })
     await vm.start()
-    expect(wrapper.find('[data-testid="sc-lot-error"]').text()).toContain('Lô vượt tồn khả dụng')
+    // The shared lot fields show it under the lot check.
+    const fields = wrapper.findComponent({ name: 'SalesLotFields' })
+    expect(fields.props('errors')).toEqual({ lot: 'Lô vượt tồn khả dụng' })
+    expect(fields.props('idPrefix')).toBe('sc')
 
     const lineMission = { ...mission, sku: 'SP818', quantity: 32, product_name: 'LS2 FF818 Storm III', lot_mode: 'line', line_code: 'SP818', lot_warehouses: ['KHO-TONG', 'Kho HN'],
       lot_items: [{ sku: 'SP818-DN-M', color: 'Đen nhám', size: 'M', quantity: 14 }, { sku: 'SP818-DN-L', color: 'Đen nhám', size: 'L', quantity: 18 }],

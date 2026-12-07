@@ -98,6 +98,16 @@ func TestSalesMissionProductFactsMySQL(t *testing.T) {
 	if raw, _ := json.Marshal(body["products"]); strings.Contains(string(raw), "_DK") || !strings.Contains(string(raw), "FF800-2205") {
 		t.Fatalf("product choices = %s", raw)
 	}
+	// Rows that share a code give one choice, named once (the user's
+	// "S084 - S084 - Thuần" that flicked to "S084" after a pick).
+	for _, c := range []models.CachedCustomer{{MA: "S084", HO_VA_TEN: ""}, {MA: "S084 - Thuần", HO_VA_TEN: "S084 - Thuần"}, {MA: "S0840", HO_VA_TEN: "Shop Lan"}} {
+		c.ID, c.TenantID, c.CreatedAt, c.UpdatedAt = pkg.NewUUID(), tenant, now, now
+		must(db.DB.Create(&c).Error)
+	}
+	_, body = agentsTestRequest(t, SalesMissionOptions, http.MethodGet, "?pick=customer&q=S084", tenant, "owner", nil)
+	if got := jsonText(body["customers"]); got != `[{"code":"S084","name":"Thuần"},{"code":"S0840","name":"Shop Lan"}]` {
+		t.Fatalf("S084 choices = %s", got)
+	}
 	_, body = agentsTestRequest(t, SalesMissionOptions, http.MethodGet, "?pick=customer&q=khong-co", tenant, "owner", nil)
 	if body["cache_empty"] != false || len(body["customers"].([]any)) != 0 {
 		t.Fatalf("no match = %v", body)
