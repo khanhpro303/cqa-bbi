@@ -51,7 +51,7 @@ func fixtureCatalog() (cartCatalog, *int) {
 					found = append(found, l)
 				}
 			}
-			if len(found) == 0 && strings.Contains(orderactions.Normalize(text), "visor") {
+			if len(found) == 0 && (strings.Contains(orderactions.Normalize(text), "visor") || strings.Contains(orderactions.Normalize(text), "kinh")) {
 				for _, l := range lines {
 					if l.Name == "Kính FF800" {
 						return []cartProductLine{l}, true, nil
@@ -222,10 +222,17 @@ func TestCartProblems(t *testing.T) {
 		t.Fatalf("ambiguous correction: %+v", got)
 	}
 
-	// A guessed (fuzzy) match is confirmed with the customer first.
+	// A single guessed line that carries the model code the customer typed
+	// is taken without a "reply 1" question.
 	got = r.apply(ctx, &state, cartItemArgs{Product: "visor 800", Quantity: qty(1)})
-	if got.pending == "" || !strings.Contains(state.Pending[0].Note, "gần nhất") || len(state.Pending[0].Options) != 1 {
-		t.Fatalf("fuzzy match must ask: %+v %+v", got, state.Pending)
+	if got.pending != "" || !strings.Contains(got.change, "Kính FF800") || !strings.Contains(got.change, "không cần hỏi xác nhận") {
+		t.Fatalf("confident guess must be added: %+v %+v", got, state.Pending)
+	}
+	// A guess without the typed code ("FF901" vs a FF800 visor) is not
+	// added: the bot says it did not find that product.
+	got = r.apply(ctx, &state, cartItemArgs{Product: "kính đỏ FF901", Quantity: qty(1)})
+	if got.pending == "" || !strings.Contains(state.Pending[0].Note, "không mang đúng mã") || len(state.Pending[0].Options) != 1 {
+		t.Fatalf("unsure guess must ask: %+v %+v", got, state.Pending)
 	}
 	// Dropping a question.
 	got = r.apply(ctx, &state, cartItemArgs{PendingID: state.Pending[0].ID, Op: "remove"})
@@ -369,5 +376,102 @@ func TestPickVariantSoleSKUChecksAttributes(t *testing.T) {
 	plain := cartProductLine{Name: "Plain", Variants: []models.CachedProduct{{MA: "SP2", MA_CHA: "SP2", DON_GIA_BAN: 100}}}
 	if res := r.pickVariant(ctx, plain, cartSpec{color: "Black"}); res.line == nil {
 		t.Fatalf("a line without colour/size should still add its SKU: %#v", res)
+	}
+}
+
+// The S062 case (2026-12-07): "thêm 1 kính đỏ FF901". Visors of every LS2
+// helmet share one web line "Kính LS2" with the helmet model in thuoc_tinh_1
+// and the tint in thuoc_tinh_2; FF901 repair parts live under "Phụ Kiện LS2".
+func TestCartVisorByModelAndColour(t *testing.T) {
+	products := []models.CachedProduct{
+		{MA: "SP458557", MA_CHA: "SP002896", TEN: "Kính Chắn Gió Mũ LS2 - FF901 - Clear", TEN_DONG_BO_WEB: "Kính LS2", THUOC_TINH_1: "FF901", THUOC_TINH_2: "Clear", DON_GIA_BAN: 500000},
+		{MA: "SP458558", MA_CHA: "SP002896", TEN: "Kính Chắn Gió Mũ LS2 - FF901 - Tinted", TEN_DONG_BO_WEB: "Kính LS2", THUOC_TINH_1: "FF901", THUOC_TINH_2: "Tinted", DON_GIA_BAN: 500000},
+		{MA: "SP460288", MA_CHA: "SP002896", TEN: "Kính Chắn Gió Mũ LS2 - FF901 - Light-Tinted Electric Spray Red", TEN_DONG_BO_WEB: "Kính LS2", THUOC_TINH_1: "FF901", THUOC_TINH_2: "Light-Tinted Electric Spray Red", DON_GIA_BAN: 700000},
+		{MA: "SP460289", MA_CHA: "SP002896", TEN: "Kính Chắn Gió Mũ LS2 - FF901 - Light-Tinted Electric Spray Blue", TEN_DONG_BO_WEB: "Kính LS2", THUOC_TINH_1: "FF901", THUOC_TINH_2: "Light-Tinted Electric Spray Blue", DON_GIA_BAN: 700000},
+		{MA: "SP400001", MA_CHA: "SP002896", TEN: "Kính Chắn Gió Mũ LS2 - FF800 - Clear", TEN_DONG_BO_WEB: "Kính LS2", THUOC_TINH_1: "FF353/FF320/FF800", THUOC_TINH_2: "Clear", DON_GIA_BAN: 450000},
+		{MA: "SP458560", MA_CHA: "SP001187", TEN: "Phụ Kiện Sửa Chữa LS2 - FF901 - Kính âm Tinted", TEN_DONG_BO_WEB: "Phụ Kiện LS2", THUOC_TINH_1: "FF901", THUOC_TINH_2: "Kính âm Tinted", DON_GIA_BAN: 200000},
+		{MA: "SP458562", MA_CHA: "SP001187", TEN: "Phụ Kiện Sửa Chữa LS2 - FF901 - Chốt kính chắn", TEN_DONG_BO_WEB: "Phụ Kiện LS2", THUOC_TINH_1: "FF901", THUOC_TINH_2: "Chốt kính chắn", DON_GIA_BAN: 200000},
+	}
+	contains := func(p models.CachedProduct, words []string) bool {
+		text := orderactions.Normalize(p.TEN_DONG_BO_WEB + " " + p.TEN + " " + p.MA)
+		for _, w := range words {
+			if !strings.Contains(text, orderactions.Normalize(w)) {
+				return false
+			}
+		}
+		return true
+	}
+	attrCalls := 0
+	catalog := cartCatalog{
+		bySKU: func(_ context.Context, sku string) (models.CachedProduct, bool) {
+			for _, p := range products {
+				if p.MA == sku {
+					return p, true
+				}
+			}
+			return models.CachedProduct{}, false
+		},
+		// Mirrors liveCartCatalog: any-order words first, then the fuzzy
+		// matcher's single parent line.
+		search: func(_ context.Context, text string) ([]cartProductLine, bool, error) {
+			var rows []models.CachedProduct
+			for _, p := range products {
+				if contains(p, cartSearchWords(text)) {
+					rows = append(rows, p)
+				}
+			}
+			if len(rows) > 0 {
+				return groupCartLines(rows), false, nil
+			}
+			var parent []models.CachedProduct
+			for _, p := range products {
+				if p.MA_CHA == "SP002896" {
+					parent = append(parent, p)
+				}
+			}
+			return groupCartLines(parent), true, nil
+		},
+		line: func(context.Context, string) (cartProductLine, bool) { return cartProductLine{}, false },
+		attributes: func(_ context.Context, color, size string, colors, sizes []string) (string, string) {
+			attrCalls++
+			if orderactions.Normalize(color) != "do" {
+				return "", ""
+			}
+			for _, c := range colors {
+				if strings.HasSuffix(c, "Red") {
+					return c, ""
+				}
+			}
+			return "", ""
+		},
+	}
+	r := &cartResolver{catalog: catalog, allowed: func(models.CachedProduct) bool { return true }}
+	ctx := context.Background()
+
+	var state orderactions.CartState
+	got := r.apply(ctx, &state, cartItemArgs{Product: "kính FF901", Color: "đỏ", Quantity: qty(1)})
+	if got.pending != "" || got.problem != "" || len(state.Lines) != 1 || state.Lines[0].SKU != "SP460288" {
+		t.Fatalf("kính đỏ FF901 must add the red FF901 visor: %+v lines=%+v pending=%+v", got, state.Lines, state.Pending)
+	}
+
+	// The staff member's full name with a typo ("Spay"): the fuzzy line is
+	// narrowed to the FF901 visors, then to the only one named "Red".
+	state = orderactions.CartState{}
+	got = r.apply(ctx, &state, cartItemArgs{Product: "Kính Chắn Gió Mũ LS2 - FF901 - Light-Tinted Electric Spay Red", Quantity: qty(2)})
+	if got.pending != "" || len(state.Lines) != 1 || state.Lines[0].SKU != "SP460288" || state.Lines[0].Quantity != 2 {
+		t.Fatalf("full visor name must add SP460288 x2: %+v lines=%+v pending=%+v", got, state.Lines, state.Pending)
+	}
+
+	// No colour: the FF901 visors are asked about, the repair parts and other
+	// helmets' visors are not offered.
+	state = orderactions.CartState{}
+	got = r.apply(ctx, &state, cartItemArgs{Product: "kính FF901", Quantity: qty(1)})
+	if got.pending == "" || len(state.Pending) != 1 || len(state.Pending[0].Options) != 4 {
+		t.Fatalf("kính FF901 without colour must ask among the 4 FF901 visors: %+v %+v", got, state.Pending)
+	}
+	for _, o := range state.Pending[0].Options {
+		if !strings.HasPrefix(o.SKU, "SP458") && !strings.HasPrefix(o.SKU, "SP460") {
+			t.Fatalf("unexpected option %+v", o)
+		}
 	}
 }
