@@ -223,6 +223,9 @@ func purgeCRMGroupConfig(tx *gorm.DB, tenantID, groupID string) error {
 	}{
 		{"employees", func() error { return tx.Where("group_id = ?", groupID).Delete(&models.CRMGroupEmployee{}).Error }},
 		{"customers", func() error { return tx.Where("group_id = ?", groupID).Delete(&models.CRMGroupCustomer{}).Error }},
+		{"owners", func() error {
+			return tx.Where("tenant_id = ? AND group_id = ?", tenantID, groupID).Delete(&models.CRMGroupOwner{}).Error
+		}},
 		{"customer_codes", func() error {
 			return tx.Where("tenant_id = ? AND group_id = ?", tenantID, groupID).Delete(&models.CRMGroupCustomerCode{}).Error
 		}},

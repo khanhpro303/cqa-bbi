@@ -62,7 +62,7 @@ func (CloudifyOrderSnapshot) TableName() string { return "cloudify_order_snapsho
 // change, but only one event row is stored and delivered.
 type CloudifyOrderEvent struct {
 	ID           string `gorm:"type:char(36);primaryKey"`
-	TenantID     string `gorm:"type:char(36);not null;index:idx_coe_tenant_status,priority:1;index:idx_coe_internbot_drafts,priority:1"`
+	TenantID     string `gorm:"type:char(36);not null;index:idx_coe_tenant_status,priority:1;index:idx_coe_internbot_drafts,priority:1;index:idx_coe_owner_notices,priority:1"`
 	DedupKey     string `gorm:"type:char(64);not null;uniqueIndex"`
 	Kind         string `gorm:"type:varchar(20);not null"` // created | status_changed | updated | delivery_started | delivery_status
 	Source       string `gorm:"type:varchar(20);not null"` // poll | webhook
@@ -97,6 +97,14 @@ type CloudifyOrderEvent struct {
 	InternbotDraftAttempts      int        `gorm:"not null;default:0" json:"-"`
 	InternbotDraftNextAttemptAt *time.Time `json:"-"`
 	InternbotDraftProgress      string     `gorm:"type:text" json:"-"`
+	// Owner notices: the priced order and the payment QR sent privately to
+	// the owners of the customer's CRM groups. Own outbox state, with a
+	// checkpoint for each owner.
+	OwnerNoticeStatus        string     `gorm:"type:varchar(16);not null;default:'';index:idx_coe_owner_notices,priority:2" json:"-"`
+	OwnerNoticeAttempts      int        `gorm:"not null;default:0" json:"-"`
+	OwnerNoticeNextAttemptAt *time.Time `json:"-"`
+	OwnerNoticeProgress      string     `gorm:"type:text" json:"-"`
+	OwnerNoticeNote          string     `gorm:"type:varchar(255);not null;default:''" json:"-"`
 }
 
 func (CloudifyOrderEvent) TableName() string { return "cloudify_order_events" }

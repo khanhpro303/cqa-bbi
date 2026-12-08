@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -346,7 +347,7 @@ func buildCreateDraft(permissions *engine.GroupPermissionContext, scope string, 
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "📝 Xác nhận TẠO ĐƠN cho %s:\n", customerText(code, name))
-	writeLines(&b, lines)
+	writeLines(&b, lines, orderPricesHidden(context.Background(), permissions))
 	if n := strings.TrimSpace(args.Note); n != "" {
 		fmt.Fprintf(&b, "Ghi chú: %s\n", n)
 	}
@@ -362,14 +363,35 @@ func customerText(code, name string) string {
 	return code + " - " + name
 }
 
-func writeLines(b *strings.Builder, lines []orderLine) {
+// writeLines lists the draft's lines. hidePrices leaves unit prices, line
+// amounts and the total out, for a group whose owner keeps prices private.
+func writeLines(b *strings.Builder, lines []orderLine, hidePrices bool) {
 	var total float64
 	for i, line := range lines {
+		if hidePrices {
+			fmt.Fprintf(b, "%d. %s %s: %s %s\n", i+1, line.SKU, line.Name, formatQuantity(line.Quantity), line.Unit)
+			continue
+		}
 		amount := line.Quantity * line.Price
 		total += amount
 		fmt.Fprintf(b, "%d. %s %s: %s %s × %s = %s\n", i+1, line.SKU, line.Name, formatQuantity(line.Quantity), line.Unit, orderactions.FormatVND(line.Price), orderactions.FormatVND(amount))
 	}
-	fmt.Fprintf(b, "Tạm tính: %s (giá bán ERP, chưa gồm chiết khấu)\n", orderactions.FormatVND(total))
+	if !hidePrices {
+		fmt.Fprintf(b, "Tạm tính: %s (giá bán ERP, chưa gồm chiết khấu)\n", orderactions.FormatVND(total))
+	}
+}
+
+// orderPricesHidden reports whether the chat is a group whose CRM group has
+// an owner: order prices then go to the owner privately, never to the group.
+func orderPricesHidden(ctx context.Context, p *engine.GroupPermissionContext) bool {
+	if p == nil {
+		return false
+	}
+	groupID := p.ZaloGroupID
+	if groupID == "" && !p.PersonalZalo {
+		groupID = resolveZaloGroupID(p.TenantID, p)
+	}
+	return crmowners.ChatHidesPrices(ctx, db.DB, p.TenantID, p.ChannelID, groupID)
 }
 
 func formatQuantity(q float64) string {
@@ -714,7 +736,7 @@ func buildUpdateDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 
 	if len(args.Items) > 0 {
 		b.WriteString("Sau khi sửa:\n")
-		writeLines(&b, updated)
+		writeLines(&b, updated, orderPricesHidden(ctx, permissions))
 	}
 	if checkedTarget && strings.TrimSpace(args.Note) != "" {
 		// The prior note may have been entered by staff. The confirmation
@@ -761,7 +783,7 @@ func buildCancelDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 
 	var b strings.Builder
 	fmt.Fprintf(&b, "📝 Xác nhận HUỶ ĐƠN %s (%s):\n", code, customerText(action.CustomerCode, action.CustomerName))
-	writeLines(&b, lines)
+	writeLines(&b, lines, orderPricesHidden(ctx, permissions))
 	if reason := strings.TrimSpace(args.Reason); reason != "" {
 		fmt.Fprintf(&b, "Lý do: %s\n", reason)
 	}

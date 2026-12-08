@@ -120,6 +120,31 @@
         </div>
       </div>
 
+      <!-- Groups with an owner: priceless order in the group, priced copy to the owner -->
+      <div class="d-flex align-center justify-space-between pa-3 rounded toggle-row">
+        <div class="d-flex align-center ga-2">
+          <v-icon size="20" :color="form.owner_notify_enabled ? 'primary' : 'grey'">mdi-account-tie-outline</v-icon>
+          <div>
+            <div class="text-body-2 font-weight-medium">Gửi đơn có giá riêng cho chủ nhóm</div>
+            <div class="text-caption text-grey">Nhóm có chủ nhóm (CRM › Nhóm): trong nhóm gửi đơn không giá, chủ nhóm nhận tin riêng có giá và QR thanh toán</div>
+          </div>
+        </div>
+        <div class="d-flex align-center ga-2" @click.stop>
+          <v-chip size="x-small" :color="form.owner_notify_enabled ? 'success' : 'grey'" variant="tonal">
+            {{ form.owner_notify_enabled ? 'BẬT' : 'TẮT' }}
+          </v-chip>
+          <v-switch
+            v-model="form.owner_notify_enabled"
+            color="primary"
+            density="compact"
+            hide-details
+            :disabled="saving"
+            data-testid="owner-notify-switch"
+            @update:model-value="save()"
+          />
+        </div>
+      </div>
+
       <!-- Delivery lists (bảng kê giao hàng) -->
       <div class="text-caption font-weight-bold text-medium-emphasis mt-2">Bảng kê giao hàng (BKGH)</div>
       <v-alert v-if="data?.delivery_status?.last_error" type="warning" variant="tonal" density="compact" data-testid="delivery-error">
@@ -293,6 +318,59 @@
         class="mb-3"
       />
 
+      <div class="d-flex align-center ga-1 mb-2 mt-2">
+        <h3 class="text-subtitle-2 font-weight-bold">Nhóm có chủ nhóm</h3>
+        <CloudifySettingsHelp title="Nhóm có chủ nhóm">
+          Chọn chủ nhóm ở CRM › Nhóm (chỉ khách đã xác thực). Với nhóm có chủ, tin báo đơn trong nhóm dùng mẫu không giá,
+          và mỗi chủ nhóm nhận riêng một tin có giá kèm phiếu QR thanh toán, qua Zalo OA hoặc Zalo cá nhân đang phục vụ nhóm.
+          Tin riêng luôn mở đầu bằng <code>{{ ownerPrefix }}</code> và bot không trả lời trong luồng riêng này.
+          Không nhắn riêng được (chủ nhóm chưa quan tâm OA, chưa liên kết Zalo cá nhân) thì CQA báo nhân viên qua nhóm/người nhận
+          cảnh báo handoff của kênh để xử lý tay. Biến thêm: <code v-pre>{chi_tiet}</code> (danh sách hàng không giá),
+          <code v-pre>{chi_tiet_co_gia}</code> (có đơn giá, thành tiền), <code v-pre>{nhom}</code> (tên nhóm).
+          Đơn được sửa chỉ gửi chủ nhóm khi đã bật sự kiện "Đơn được sửa".
+        </CloudifySettingsHelp>
+      </div>
+      <v-textarea
+        v-model="form.template_group_created"
+        rows="2"
+        auto-grow
+        label="Trong nhóm (không giá): đơn mới"
+        density="compact"
+        variant="outlined"
+        class="mb-3"
+        data-testid="template-group-created"
+      />
+      <v-textarea
+        v-model="form.template_group_updated"
+        rows="2"
+        auto-grow
+        label="Trong nhóm (không giá): đơn được sửa"
+        density="compact"
+        variant="outlined"
+        class="mb-3"
+      />
+      <v-textarea
+        v-model="form.template_owner_created"
+        rows="3"
+        auto-grow
+        label="Tin riêng cho chủ nhóm (có giá): đơn mới"
+        :hint="`Luôn mở đầu bằng ${ownerPrefix}, CQA tự thêm nếu thiếu.`"
+        persistent-hint
+        density="compact"
+        variant="outlined"
+        class="mb-3"
+        data-testid="template-owner-created"
+      />
+      <v-textarea
+        v-model="form.template_owner_updated"
+        rows="3"
+        auto-grow
+        label="Tin riêng cho chủ nhóm (có giá): đơn được sửa"
+        density="compact"
+        variant="outlined"
+        class="mb-3"
+      />
+
       <v-divider class="my-4" />
 
       <div class="d-flex align-center ga-1 mb-2">
@@ -450,7 +528,10 @@ const form = reactive<Record<string, any>>({
   template_created: '', template_status_changed: '', template_updated: '',
   delivery_watch_enabled: false, delivery_notify_enabled: false, delivery_notify_kinds: ['delivery_started'],
   template_delivery_started: '', template_delivery_status: '', delivery_endpoint: '',
+  owner_notify_enabled: true, template_owner_created: '', template_owner_updated: '',
+  template_group_created: '', template_group_updated: '',
 })
+const ownerPrefix = computed(() => data.value?.settings.owner_notice_prefix || '[THÔNG BÁO TỰ ĐỘNG]')
 const paymentProfiles = ref<CloudifyPaymentProfile[]>([])
 const receiptProfileId = ref('')
 let savedPayment = ''
@@ -519,7 +600,8 @@ function apply(d: WatchData, syncPayment = true) {
   data.value = d
   const {
     payment_profiles, receipt_payment_profile_id, payment_profiles_revision,
-    payment_bank_bin: _bank, payment_account_no: _account, payment_account_name: _name, ...watchSettings
+    payment_bank_bin: _bank, payment_account_no: _account, payment_account_name: _name,
+    owner_notice_prefix: _prefix, ...watchSettings
   } = d.settings
   Object.assign(form, watchSettings)
   if (syncPayment) {

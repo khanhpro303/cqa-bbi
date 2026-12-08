@@ -25,6 +25,14 @@ const (
 	KeyPaymentAccountName = "cloudify_order_payment_account_name"
 	KeyPaymentProfiles    = "cloudify_order_payment_profiles"
 
+	// Groups with an owner (CRM › Nhóm › Chủ nhóm): the group gets the order
+	// without prices, the owner gets it privately with prices and the QR.
+	KeyOwnerNotifyEnabled = "cloudify_order_owner_notify_enabled"
+	KeyTplOwnerCreated    = "cloudify_order_tpl_owner_created"
+	KeyTplOwnerUpdated    = "cloudify_order_tpl_owner_updated"
+	KeyTplGroupCreated    = "cloudify_order_tpl_group_created"
+	KeyTplGroupUpdated    = "cloudify_order_tpl_group_updated"
+
 	// Delivery lists (Bảng kê giao hàng).
 	KeyDeliveryWatchEnabled  = "cloudify_delivery_watch_enabled"
 	KeyDeliveryNotifyEnabled = "cloudify_delivery_notify_enabled"
@@ -43,6 +51,7 @@ var AllKeys = []string{
 	KeyTplCreated, KeyTplStatus, KeyTplUpdated, KeyPaymentBankBIN, KeyPaymentAccountNo, KeyPaymentAccountName,
 	KeyPaymentProfiles, KeyDeliveryWatchEnabled, KeyDeliveryNotifyEnabled, KeyDeliveryNotifyKinds,
 	KeyDeliveryTplStarted, KeyDeliveryTplStatus, KeyDeliveryEndpoint,
+	KeyOwnerNotifyEnabled, KeyTplOwnerCreated, KeyTplOwnerUpdated, KeyTplGroupCreated, KeyTplGroupUpdated,
 }
 
 // Default templates. Placeholders: {ma_don} {khach_hang} {trang_thai}
@@ -56,7 +65,19 @@ const (
 	// {nha_van_chuyen} {nguoi_giao} {dia_chi} {tien_thu} {trang_thai_giao}.
 	DefaultTplDeliveryStarted = "Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ."
 	DefaultTplDeliveryStatus  = "Dạ đơn hàng {ma_don} của anh/chị: {trang_thai_giao} ạ."
+
+	// Groups with an owner. Extra placeholders: {chi_tiet} (lines without
+	// prices), {chi_tiet_co_gia} (lines with unit price and amount, owner
+	// templates only) and {nhom} (the group names, owner templates only).
+	DefaultTplGroupCreated = "Đơn hàng {ma_don} của quý khách đã được tạo ngày {ngay}:\n{chi_tiet}\nCảm ơn quý khách đã đặt hàng!"
+	DefaultTplGroupUpdated = "Đơn hàng {ma_don} của quý khách vừa được cập nhật, trạng thái: {trang_thai}.\n{chi_tiet}"
+	DefaultTplOwnerCreated = OwnerNoticePrefix + " Đơn hàng {ma_don} của {khach_hang} ({nhom}) đã được tạo ngày {ngay}.\n{chi_tiet_co_gia}\nTổng tiền: {tong_tien}\nTrong nhóm chỉ gửi đơn không có giá. Phiếu xác nhận có mã QR thanh toán gửi kèm (nếu có). Đây là tin nhắn tự động, anh/chị không cần trả lời."
+	DefaultTplOwnerUpdated = OwnerNoticePrefix + " Đơn hàng {ma_don} của {khach_hang} ({nhom}) vừa được cập nhật, trạng thái: {trang_thai}.\n{chi_tiet_co_gia}\nTổng tiền: {tong_tien}\nĐây là tin nhắn tự động, anh/chị không cần trả lời."
 )
+
+// OwnerNoticePrefix opens every private notice to a group owner, whatever
+// the template says, so the owner knows no one is waiting for a reply there.
+const OwnerNoticePrefix = "[THÔNG BÁO TỰ ĐỘNG]"
 
 // Limits.
 const (
@@ -79,6 +100,13 @@ type Settings struct {
 	PaymentProfileConfig    PaymentProfileConfig
 	PaymentProfilesRevision string
 	Delivery                DeliverySettings
+	// OwnerNotifyEnabled sends the priced order and the QR privately to the
+	// owners of the customer's groups (default on: it only acts on groups
+	// that have an owner). GroupTemplates are the priceless notices for
+	// those groups; OwnerTemplates the private ones. Both keyed by kind.
+	OwnerNotifyEnabled bool
+	GroupTemplates     map[string]string
+	OwnerTemplates     map[string]string
 }
 
 // DeliverySettings configure the delivery list (Bảng kê giao hàng) watch.
@@ -121,6 +149,15 @@ func ParseSettings(values map[string]string) Settings {
 			KindUpdated:         orDefault(values[KeyTplUpdated], DefaultTplUpdated),
 			KindDeliveryStarted: orDefault(values[KeyDeliveryTplStarted], DefaultTplDeliveryStarted),
 			KindDeliveryStatus:  orDefault(values[KeyDeliveryTplStatus], DefaultTplDeliveryStatus),
+		},
+		OwnerNotifyEnabled: strings.TrimSpace(values[KeyOwnerNotifyEnabled]) == "" || isTrue(values[KeyOwnerNotifyEnabled]),
+		GroupTemplates: map[string]string{
+			KindCreated: orDefault(values[KeyTplGroupCreated], DefaultTplGroupCreated),
+			KindUpdated: orDefault(values[KeyTplGroupUpdated], DefaultTplGroupUpdated),
+		},
+		OwnerTemplates: map[string]string{
+			KindCreated: orDefault(values[KeyTplOwnerCreated], DefaultTplOwnerCreated),
+			KindUpdated: orDefault(values[KeyTplOwnerUpdated], DefaultTplOwnerUpdated),
 		},
 		Delivery: DeliverySettings{
 			WatchEnabled:  isTrue(values[KeyDeliveryWatchEnabled]),

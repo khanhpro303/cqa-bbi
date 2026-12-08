@@ -144,6 +144,20 @@ test('Internbot sends caption and receipt only to a joined supervisor group and 
   assert.equal(await restartedStore.reserveOrderDraftDelivery(account.id, unknownId, input.digest, 'new-process'), 'unknown');
 });
 
+test('owner notices go 1:1 to one person without a group roster check', async (t) => {
+  configureTestChatbot(t);
+  const chatSend = t.mock.fn(async () => ({}));
+  const { account, pool } = await connectFixture(t, { ownId: '10001', groupIds: [], sendMessage: chatSend });
+  const input = {
+    tenantId: 'test-tenant', channelId: 'test-channel', accountExternalId: '10001', groupId: '70007', threadType: 'user' as const,
+    deliveryId: '1'.repeat(64), caption: '[THÔNG BÁO TỰ ĐỘNG] Đơn hàng DH900001', digest: '2'.repeat(64),
+  };
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
+  assert.equal(chatSend.mock.callCount(), 1);
+  assert.deepEqual(chatSend.mock.calls[0]?.arguments, [input.caption, '70007', 0]);
+});
+
 test('order notices without an image are sent as plain group text once per delivery id', async (t) => {
   configureTestChatbot(t);
   const chatSend = t.mock.fn(async () => ({}));

@@ -169,6 +169,38 @@ test('order notices require admin auth, plain text and exact account binding', a
   }
 });
 
+test('order notices can go to one person instead of a group', async () => {
+  const calls: unknown[][] = [];
+  const { app, account } = await fixture(undefined, async (...args) => {
+    calls.push(args);
+    return 'sent';
+  });
+  const url = `/api/v1/accounts/${account.id}/orders/notice`;
+  const headers = { authorization: `Bearer ${adminSecret}` };
+  const { groupId: _group, ...direct } = orderNoticePayload;
+  try {
+    for (const bad of [
+      { ...orderNoticePayload, userId: '70007' },
+      { ...direct, userId: '10001' },
+      { ...direct, userId: 'abc' },
+      direct,
+    ]) {
+      assert.equal((await app.inject({ method: 'POST', url, headers, payload: bad })).statusCode, 400);
+    }
+    assert.equal(calls.length, 0);
+    assert.equal((await app.inject({ method: 'POST', url, headers, payload: { ...direct, userId: '70007' } })).statusCode, 204);
+    const forwarded = calls[0]?.[1] as Record<string, unknown>;
+    assert.equal(forwarded.threadType, 'user');
+    assert.equal(forwarded.groupId, '70007');
+    assert.equal((await app.inject({ method: 'POST', url, headers, payload: orderNoticePayload })).statusCode, 204);
+    const group = calls[1]?.[1] as Record<string, unknown>;
+    assert.equal(group.threadType, 'group');
+    assert.notEqual(group.digest, forwarded.digest);
+  } finally {
+    await app.close();
+  }
+});
+
 test('order notice route maps delivery outcomes like receipts', async () => {
   const headers = { authorization: `Bearer ${adminSecret}` };
   const cases = [

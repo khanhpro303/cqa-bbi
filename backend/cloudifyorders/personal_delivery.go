@@ -74,8 +74,12 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 			return DeliverySkipped, advanced, nil
 		}
 		body := text
+		if target.Recipient.HidePrices {
+			// The amount the shipper collects stays out of a group with an owner.
+			body = RenderForPricelessGroup(current, event)
+		}
 		if !target.Recipient.CustomerDelivery {
-			body = personalDeliveryDraftHeading(event, ma) + "\n" + text
+			body = personalDeliveryDraftHeading(event, ma) + "\n" + body
 		}
 		deliveryID := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:notice", event.ID, target.Recipient.GroupID))))
 		err = notices.SendNotice(ctx, event.TenantID, ma, event.CreatedAt, target.Recipient, deliveryID, body)

@@ -29,6 +29,8 @@ type Watcher struct {
 	Sender               Sender
 	Now                  func() time.Time
 	InternbotDraftSender InternbotDraftSender
+	// OwnerSender sends the priced order privately to group owners.
+	OwnerSender OwnerNoticeSender
 
 	owner   string
 	mu      sync.Mutex
@@ -157,17 +159,28 @@ func (w *Watcher) Tick(ctx context.Context, tenantID string) {
 		realtime.Publish(ctx, tenantID, realtime.EventCloudifyOrdersUpdated)
 	}
 	cancel()
-	if w.InternbotDraftSender == nil || ctx.Err() != nil {
+	if w.InternbotDraftSender != nil && ctx.Err() == nil {
+		now = w.Now()
+		if !Claim(w.DB, tenantID, w.owner, now, leaseFor) {
+			return
+		}
+		draftCtx, stopDraft := context.WithTimeout(ctx, deliveryTimeout)
+		if err := deliverInternbotDrafts(draftCtx, w.DB, tenantID, settings, w.InternbotDraftSender, now); err != nil {
+			log.Printf("[cloudify-orders] tenant %s personal Zalo receipt delivery failed: %v", tenantID, err)
+		}
+		stopDraft()
+	}
+	if w.OwnerSender == nil || ctx.Err() != nil {
 		return
 	}
 	now = w.Now()
 	if !Claim(w.DB, tenantID, w.owner, now, leaseFor) {
 		return
 	}
-	draftCtx, stopDraft := context.WithTimeout(ctx, deliveryTimeout)
-	defer stopDraft()
-	if err := deliverInternbotDrafts(draftCtx, w.DB, tenantID, settings, w.InternbotDraftSender, now); err != nil {
-		log.Printf("[cloudify-orders] tenant %s personal Zalo receipt delivery failed: %v", tenantID, err)
+	ownerCtx, stopOwner := context.WithTimeout(ctx, deliveryTimeout)
+	defer stopOwner()
+	if err := deliverOwnerNotices(ownerCtx, w.DB, tenantID, settings, w.OwnerSender, now); err != nil {
+		log.Printf("[cloudify-orders] tenant %s owner notice delivery failed: %v", tenantID, err)
 	}
 }
 

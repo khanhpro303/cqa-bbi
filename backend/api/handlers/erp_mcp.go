@@ -296,11 +296,16 @@ func ERPMCP(c *gin.Context) {
 			return
 		}
 		if params.Name == agents.ToolLookupDelivery {
-			reply(handleDeliveryTool(c.Request.Context(), tenantID, agentType, c.GetHeader("X-Permission-Token"), params.Arguments))
+			reply(redactOrderToolPrices(c.Request.Context(), turn.permissions,
+				handleDeliveryTool(c.Request.Context(), tenantID, agentType, c.GetHeader("X-Permission-Token"), params.Arguments)))
 			return
 		}
 		if isRecommendTool(params.Name) {
-			reply(handleRecommendTool(c.Request.Context(), tenantID, agentType, c.GetHeader("X-Permission-Token"), params.Name, params.Arguments))
+			result := handleRecommendTool(c.Request.Context(), tenantID, agentType, c.GetHeader("X-Permission-Token"), params.Name, params.Arguments)
+			if params.Name == "customer_purchase_history" {
+				result = redactOrderToolPrices(c.Request.Context(), turn.permissions, result)
+			}
+			reply(result)
 			return
 		}
 		if tool, ok := findCartTool(params.Name); ok {
@@ -350,7 +355,11 @@ func ERPMCP(c *gin.Context) {
 					engine.RecordZaloERPReadOutcome(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, false)
 				}
 			}
-			reply(erpMCPResult(result, rec.Code >= 400))
+			out := erpMCPResult(result, rec.Code >= 400)
+			if tool.Name == agents.ToolLookupOrder {
+				out = redactOrderToolPrices(c.Request.Context(), turn.permissions, out)
+			}
+			reply(out)
 			return
 		}
 		fail(-32602, "Unknown ERP tool")
