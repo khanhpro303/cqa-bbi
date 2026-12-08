@@ -74,6 +74,7 @@ var toolCatalog = []ToolInfo{
 const (
 	ToolComplaintRecord           = "complaint_record"
 	ToolLookupOrder               = "lookup_order"
+	ToolLookupDebt                = "lookup_debt"
 	ToolB2BPromotions             = "lookup_b2b_promotions"
 	ToolSearchProductByImage      = "search_product_by_image"
 	ToolReconcileKiotVietInvoices = "reconcile_kiotviet_invoices"

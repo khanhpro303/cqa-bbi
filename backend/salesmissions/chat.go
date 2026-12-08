@@ -96,8 +96,20 @@ func PromptBlock(ctx context.Context, tenantID string, p *engine.GroupPermission
 	for _, m := range missions {
 		briefs = append(briefs, Brief(m, loc, WaitingQuestions(ctx, m)...))
 	}
-	return engine.BuildTaskPrompt(tenantID, engine.PromptSalesMissionGuide, map[string]string{"missions": strings.Join(briefs, "\n\n")})
+	block := engine.BuildTaskPrompt(tenantID, engine.PromptSalesMissionGuide, map[string]string{"missions": strings.Join(briefs, "\n\n")})
+	if CustomerContext != nil {
+		if extra := strings.TrimSpace(CustomerContext(ctx, tenantID, p)); extra != "" {
+			block += "\n\n" + extra
+		}
+	}
+	return block
 }
+
+// CustomerContext returns the customer's pre-loaded ERP data for a turn with
+// a mission (purchase history, recommendations...: the answers of the
+// agent's own read tools, within the chat's ERP permissions), or "". The
+// ERP MCP server lives in package handlers, which sets it.
+var CustomerContext func(ctx context.Context, tenantID string, p *engine.GroupPermissionContext) string
 
 // AppendPrompt adds PromptBlock to a system prompt.
 func AppendPrompt(ctx context.Context, tenantID string, p *engine.GroupPermissionContext, systemPrompt string) string {

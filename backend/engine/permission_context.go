@@ -324,8 +324,26 @@ func ResolvePersonalZaloERPPermissions(ctx context.Context, tenantID, channelID,
 	if agentType != "public" || customer.ID == "" {
 		return permissions, errors.New("verified customer is required for public ERP permissions")
 	}
+	grant, err := ResolveCustomerRecordERPPermissions(ctx, tenantID, customer.ID)
+	if err != nil {
+		return permissions, err
+	}
+	permissions.CustomerCodes, permissions.CustomerCode, permissions.Groups = grant.CustomerCodes, grant.CustomerCode, grant.Groups
+	return permissions, nil
+}
+
+// ResolveCustomerRecordERPPermissions is the public grant of one approved
+// Zalo customer record: its mã KH (primary first) and the ERP permissions of
+// the CRM groups it belongs to. Personal Zalo turns of a verified sender and
+// the sales test console (role-playing that customer in a 1:1 chat) use it.
+func ResolveCustomerRecordERPPermissions(ctx context.Context, tenantID, customerID string) (GroupPermissionContext, error) {
+	permissions := GroupPermissionContext{TenantID: tenantID, AgentType: "public"}
+	if db.DB == nil || tenantID == "" || customerID == "" {
+		return permissions, errors.New("ERP permission context is unavailable")
+	}
+	database := db.DB.WithContext(ctx)
 	var verified models.ZaloCustomer
-	if err := database.Where("id = ? AND tenant_id = ? AND status = ?", customer.ID, tenantID, "approved").Take(&verified).Error; err != nil {
+	if err := database.Where("id = ? AND tenant_id = ? AND status = ?", customerID, tenantID, "approved").Take(&verified).Error; err != nil {
 		return permissions, fmt.Errorf("load verified ERP customer: %w", err)
 	}
 	if err := database.Model(&models.ZaloCustomerCode{}).
@@ -382,12 +400,35 @@ func ResolvePersonalZaloGroupERPPermissions(ctx context.Context, tenantID, chann
 	if db.DB == nil || tenantID == "" || channelID == "" || senderID == "" || zaloGroupID == "" || crmGroupID == "" {
 		return permissions, errors.New("ERP permission context is unavailable")
 	}
-	database := db.DB.WithContext(ctx)
 	// The normal (non-archived) scope: an archived CRM group grants nothing.
 	var group models.CRMGroup
-	if err := database.Select("id", "name", "customer_code").
+	if err := db.DB.WithContext(ctx).Select("id").
 		Where("id = ? AND tenant_id = ? AND zalo_group_id = ? AND channel_id = ?", crmGroupID, tenantID, zaloGroupID, channelID).
 		Take(&group).Error; err != nil {
+		return permissions, fmt.Errorf("load CRM group: %w", err)
+	}
+	grant, err := ResolveCRMGroupERPPermissions(ctx, tenantID, group.ID)
+	if err != nil {
+		return permissions, err
+	}
+	permissions.CustomerCodes, permissions.CustomerCode, permissions.Groups = grant.CustomerCodes, grant.CustomerCode, grant.Groups
+	return permissions, nil
+}
+
+// ResolveCRMGroupERPPermissions is the public grant of a chat in a CRM
+// group: the group's mã KH (primary first) and the group's ERP permissions.
+// A group with no mã KH grants nothing; an archived group is not found.
+// Personal Zalo group chats and the sales test console (role-playing a
+// customer inside that group) use it.
+func ResolveCRMGroupERPPermissions(ctx context.Context, tenantID, crmGroupID string) (GroupPermissionContext, error) {
+	permissions := GroupPermissionContext{TenantID: tenantID, AgentType: "public"}
+	if db.DB == nil || tenantID == "" || crmGroupID == "" {
+		return permissions, errors.New("ERP permission context is unavailable")
+	}
+	database := db.DB.WithContext(ctx)
+	var group models.CRMGroup
+	if err := database.Select("id", "name", "customer_code").
+		Where("id = ? AND tenant_id = ?", crmGroupID, tenantID).Take(&group).Error; err != nil {
 		return permissions, fmt.Errorf("load CRM group: %w", err)
 	}
 	var rows []models.CRMGroupCustomerCode

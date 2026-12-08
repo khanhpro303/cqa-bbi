@@ -194,6 +194,12 @@ type consoleTurn struct {
 	scope        engine.GroupPermissionContext
 	systemPrompt string
 	history      []chatmemory.RecentTurn
+	// agentToken is the ERP MCP token the turn presents; empty = a
+	// knowledge preview token (documents only). The sales console sends the
+	// tenant's customer token, as a real chat does, so the agent reaches its
+	// mission tools and its read tools; the signed dry run still refuses
+	// every other write.
+	agentToken string
 }
 
 // runConsoleTurn runs a test-console turn on the plan's runtime (see
@@ -209,9 +215,12 @@ func runConsoleTurn(ctx context.Context, cfg *config.Config, client *engine.Lang
 	if err != nil {
 		return agents.RunResult{}, "", err
 	}
-	agentToken, err := signKnowledgePreviewToken(cfg.EncryptionKey, tenantID, tier)
-	if err != nil {
-		return agents.RunResult{}, "", err
+	agentToken := t.agentToken
+	if agentToken == "" {
+		agentToken, err = signKnowledgePreviewToken(cfg.EncryptionKey, tenantID, tier)
+		if err != nil {
+			return agents.RunResult{}, "", err
+		}
 	}
 	input, prompt := t.input, t.systemPrompt
 	if input == "" {

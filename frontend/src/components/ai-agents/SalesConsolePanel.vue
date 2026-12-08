@@ -27,6 +27,15 @@
             testid="sc-field-customer"
           />
         </v-col>
+        <!-- Where the tester plays the customer: whose ERP permissions the bot reads with -->
+        <v-col cols="12" data-testid="sc-role">
+          <v-select v-model="playGroupId" :items="roleItems" :label="$t('sc_role_label')" :loading="rolesLoading"
+            :disabled="!draft.customer_code" variant="outlined" density="compact" hide-details data-testid="sc-field-role" />
+          <div v-if="selectedGrant" class="d-flex align-center ga-1 mt-1 text-caption" :class="grantColor(selectedGrant)" data-testid="sc-role-grant">
+            <v-icon size="small">{{ grantIcon(selectedGrant) }}</v-icon>
+            <span>{{ grantText(selectedGrant) }}</span>
+          </div>
+        </v-col>
         <v-col cols="12">
           <SalesLotFields v-model:lot="draft" :tenant-id="tenantId" :customer="draft.customer_code" :errors="errors" id-prefix="sc" @check="lotCheck = $event" />
         </v-col>
@@ -74,6 +83,12 @@
             <div class="flex-grow-1">
               <div class="text-subtitle-2 font-weight-bold">{{ $t('sc_customer_side') }}: {{ state.mission.customer_code }} {{ state.mission.customer_name }}</div>
               <div class="text-caption text-medium-emphasis">{{ agentName }} · {{ $t('sc_simulated') }}</div>
+              <div v-if="liveGrant" class="d-flex align-center flex-wrap ga-1 mt-1" data-testid="sc-live-grant">
+                <v-chip size="x-small" variant="tonal" :color="grantChipColor(liveGrant)" :prepend-icon="grantIcon(liveGrant)">{{ grantText(liveGrant) }}</v-chip>
+                <v-chip v-if="preloaded.length" size="x-small" variant="tonal" color="teal" prepend-icon="mdi-account-search-outline" data-testid="sc-preloaded">
+                  {{ $t('sc_preloaded', { list: preloaded.map(toolName).join(', ') }) }}
+                </v-chip>
+              </div>
             </div>
             <v-btn v-if="!messages.length" size="small" variant="tonal" color="primary" prepend-icon="mdi-message-arrow-right-outline" :loading="opening"
               data-testid="sc-open-now" @click="openFirst">{{ $t('sc_open_now') }}</v-btn>
@@ -270,6 +285,65 @@ const draft = ref({
   lot_mode: 'sku' as 'sku' | 'line', line_code: '', lot_colors: [] as string[], lot_sizes: [] as string[], lot_warehouses: [] as string[],
   lot_items: null as LotItem[] | null,
 })
+// ---- who the tester plays: 1:1 or inside a CRM group holding the mã KH ----
+interface Grant { source: 'customer' | 'group' | 'none', group_id?: string, name?: string, codes?: string[], groups?: string[], resources?: string[], erp_token: boolean }
+const roles = ref<{ direct: Grant, groups: Grant[] } | null>(null)
+const rolesLoading = ref(false)
+const playGroupId = ref('')
+const liveGrant = ref<Grant | null>(null)
+const preloaded = ref<string[]>([])
+const roleItems = computed(() => [
+  { title: t('sc_role_direct'), value: '' },
+  ...(roles.value?.groups || []).map(g => ({ title: t('sc_role_group', { name: g.name || g.group_id }), value: g.group_id || '' })),
+])
+const selectedGrant = computed<Grant | null>(() => {
+  if (!roles.value) return null
+  return playGroupId.value ? roles.value.groups.find(g => g.group_id === playGroupId.value) || null : roles.value.direct
+})
+let rolesSeq = 0
+watch(() => draft.value.customer_code, async code => {
+  const seq = ++rolesSeq
+  roles.value = null
+  playGroupId.value = ''
+  if (!code) return
+  rolesLoading.value = true
+  try {
+    const { data } = await api.get(`${base.value}/sales-console/roles`, { params: { customer_code: code } })
+    if (seq !== rolesSeq) return
+    roles.value = { direct: data.direct, groups: data.groups || [] }
+    // No verified 1:1 customer but a group holds the code: play in the group.
+    if (data.direct?.source === 'none' && roles.value.groups.length) playGroupId.value = roles.value.groups[0].group_id || ''
+  } catch {
+    if (seq === rolesSeq) roles.value = null
+  } finally {
+    if (seq === rolesSeq) rolesLoading.value = false
+  }
+})
+function resourceName(r: string): string {
+  return te(`sc_res_${r}`) ? t(`sc_res_${r}`) : r
+}
+function toolName(n: string): string {
+  return te(`ag_tool_${n}`) ? t(`ag_tool_${n}`) : n
+}
+function grantText(g: Grant): string {
+  if (!g.erp_token) return t('sc_grant_no_token')
+  if (g.source === 'none') return t('sc_grant_none')
+  const who = g.source === 'group' ? t('sc_grant_group', { name: g.name || '' }) : t('sc_grant_customer', { name: g.name || '' })
+  const data = (g.resources || []).map(resourceName).join(', ')
+  return data ? t('sc_grant_line', { who, data }) : t('sc_grant_line_empty', { who })
+}
+function grantUsable(g: Grant): boolean {
+  return g.erp_token && g.source !== 'none' && !!g.resources?.length
+}
+function grantIcon(g: Grant): string {
+  return grantUsable(g) ? 'mdi-shield-key-outline' : 'mdi-shield-alert-outline'
+}
+function grantColor(g: Grant): string {
+  return grantUsable(g) ? 'text-medium-emphasis' : 'text-warning'
+}
+function grantChipColor(g: Grant): string {
+  return grantUsable(g) ? 'blue-grey' : 'warning'
+}
 const lotCheck = ref<LotCheck | null>(null)
 const errors = ref<Record<string, string>>({})
 const setupError = ref('')
@@ -313,6 +387,8 @@ async function start() {
         : { quantity: Number(d.quantity) || 0, line_code: '', lot_colors: [], lot_sizes: [], lot_items: null }),
     })
     sessionId.value = data.session_id || ''
+    liveGrant.value = selectedGrant.value
+    preloaded.value = []
     messages.value = []
     managerLog.value = []
     seen.clear()
@@ -384,9 +460,11 @@ async function send() {
   scrollChat()
   try {
     const { data } = await api.post(`${base.value}/sales-console/sessions/${state.value.mission.id}/message`, {
-      message: text, session_id: sessionId.value || undefined, history: past,
+      message: text, session_id: sessionId.value || undefined, history: past, group_id: playGroupId.value || undefined,
     })
     if (data.session_id) sessionId.value = data.session_id
+    if (data.grant) liveGrant.value = data.grant
+    preloaded.value = data.preloaded || []
     for (const m of data.tool_messages || []) messages.value.push({ role: 'bot', label: t('sc_tool_message'), text: m })
     if (data.confirmed) messages.value.push({ role: 'system', text: t('sc_confirmed') })
     else if (data.reply) messages.value.push({ role: 'bot', text: data.reply })
@@ -394,7 +472,8 @@ async function send() {
     applyState(data.state)
   } catch (e: any) {
     const code = e?.response?.data?.error
-    chatError.value = code === 'console_flow_not_configured' ? t('sc_err_flow') : code === 'console_reply_failed' ? t('sc_err_reply') : t('sc_err_generic')
+    chatError.value = code === 'console_flow_not_configured' ? t('sc_err_flow') : code === 'console_reply_failed' ? t('sc_err_reply')
+      : code === 'invalid_console_group' ? t('sc_err_group') : t('sc_err_generic')
   } finally {
     sending.value = false
   }
@@ -408,8 +487,9 @@ async function openFirst() {
   chatError.value = ''
   scrollChat()
   try {
-    const { data } = await api.post(`${base.value}/sales-console/sessions/${state.value.mission.id}/opening`)
+    const { data } = await api.post(`${base.value}/sales-console/sessions/${state.value.mission.id}/opening`, { group_id: playGroupId.value || undefined })
     if (data.reply) messages.value.push({ role: 'bot', label: t('sc_open_label'), text: data.reply })
+    if (data.preloaded) preloaded.value = data.preloaded
     if (data.state) applyState(data.state)
   } catch (e: any) {
     chatError.value = e?.response?.data?.message || t('sc_open_failed')
@@ -445,7 +525,7 @@ async function answer() {
   }
 }
 
-defineExpose({ start, send, answer, end, openFirst, state, messages, managerLog, draft })
+defineExpose({ start, send, answer, end, openFirst, state, messages, managerLog, draft, playGroupId, roles, liveGrant, preloaded })
 </script>
 
 <style scoped>

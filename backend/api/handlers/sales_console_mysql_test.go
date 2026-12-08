@@ -111,7 +111,8 @@ func TestSalesConsoleSandboxMySQL(t *testing.T) {
 	// The console's signed scope: dry run, the sandbox mission, the agent.
 	plan, err := agents.SalesConsolePlan(ctx, tenant, sales.Key)
 	must(err)
-	scope := salesConsoleScope(ctx, tenant, models.SalesMission{ID: missionID, CustomerCode: "S062"}, "console-session")
+	scope, _, err := salesConsoleScope(ctx, tenant, models.SalesMission{ID: missionID, CustomerCode: "S062"}, "console-session", "")
+	must(err)
 	plan.Sign(&scope)
 	if !scope.DryRun || scope.ChannelID != "" || scope.AgentKey != sales.Key {
 		t.Fatalf("console scope: %+v", scope)
