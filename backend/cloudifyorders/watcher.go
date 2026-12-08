@@ -206,7 +206,7 @@ func deliveryPollDue(watch models.CloudifyOrderWatch, settings Settings, now tim
 }
 
 // pollDeliveries reads recent delivery lists and turns new lines (goods
-// leaving for delivery) and line status changes into outbox events.
+// leaving for delivery), completed lists and line status changes into outbox events.
 func (w *Watcher) pollDeliveries(ctx context.Context, tenantID string, watch models.CloudifyOrderWatch, settings Settings, now time.Time) {
 	w.DB.Model(&models.CloudifyOrderWatch{}).Where("tenant_id = ?", tenantID).Update("delivery_last_poll_at", now)
 	fail := func(err error) {
@@ -237,7 +237,9 @@ func (w *Watcher) pollDeliveries(ctx context.Context, tenantID string, watch mod
 		return
 	}
 	seeding := watch.DeliverySeededAt == nil
-	result, err := IngestDeliveries(ctx, w.DB, tenantID, rows, SourcePoll, deliveryDiffOptions(watch, now), now)
+	opts := deliveryDiffOptions(watch, now)
+	opts.notifyDeliveryCompleted = settings.Notifies(KindDeliveryCompleted)
+	result, err := IngestDeliveries(ctx, w.DB, tenantID, rows, SourcePoll, opts, now)
 	if err != nil {
 		fail(err)
 		return

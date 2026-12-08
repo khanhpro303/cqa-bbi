@@ -99,28 +99,29 @@ Mỗi chủ nhóm chỉ nhận một lần mỗi đơn, kể cả khi CQA phải
 Kho lập **Bảng kê giao hàng** trên Cloudify khi xếp hàng đi giao. Mỗi dòng của bảng kê là một phiếu xuất của một khách, và phiếu xuất cho biết nó lập từ đơn hàng nào. CQA coi một phiếu xuất vừa được thêm vào bảng kê là hàng của khách **đang được giao**, kể cả khi dòng được thêm vào một bảng kê lập từ hôm trước.
 
 1. Mở thẻ **Báo đơn hàng Cloudify cho khách qua Zalo**, mục **Bảng kê giao hàng (BKGH)**.
-2. Bật **Theo dõi bảng kê giao hàng**. Lần quét đầu chỉ ghi nhận các dòng đang có, không nhắn khách. CQA đọc bảng kê 3 ngày gần nhất theo cùng chu kỳ quét với đơn hàng.
-3. Bật **Nhắn khách khi đơn lên bảng kê**. Câu báo khách sửa ở biểu tượng cấu hình, mục **3. Báo giao hàng (bảng kê)**. Mặc định: `Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ.`
+2. Bật **Theo dõi bảng kê giao hàng**. Lần quét đầu chỉ ghi nhận các dòng đang có. CQA quét theo cùng chu kỳ với đơn hàng. Qua JSON-RPC, cửa sổ 3 ngày tính theo thời điểm lập hoặc cập nhật bảng kê và các dòng của bảng kê. API REST tùy chọn dùng khoảng ngày lập bảng kê.
+3. Bật **Nhắn khách theo tiến độ bảng kê** và chọn **Đơn lên bảng kê (đang giao)** hoặc **Bảng kê hoàn thành (đã giao)**. Sửa mẫu trong **Cấu hình chi tiết → 3–4. Báo tiến độ giao hàng (bảng kê)**.
 
 Biến dùng được trong câu báo: `{ma_don}`, `{khach_hang}`, `{so_bang_ke}`, `{phieu_xuat}`, `{nha_van_chuyen}`, `{nguoi_giao}`, `{dia_chi}`, `{tien_thu}` (tiền thu khi giao), `{trang_thai_giao}`, `{trang_thai_cu}` và `{ngay}` (ngày lên bảng kê). Một khách có nhiều phiếu trên cùng bảng kê nhận một tin, liệt kê các mã đơn.
 
 - Tin đi vào đúng các nhóm như tin báo đơn hàng: nhóm Zalo OA gắn mã khách, nhóm khách của kênh Zalo cá nhân chế độ Chatbot (gửi dạng chữ), và nhóm giám thị của Internbot (bản nháp có dòng đầu **[Internbot] BẢN NHÁP BÁO GIAO HÀNG**).
 - Công tắc của bảng kê tách riêng với công tắc báo đơn hàng: có thể chỉ bật một trong hai.
 - Dòng lên bảng kê quá 6 giờ mới được phát hiện (ví dụ khi đang tắt theo dõi) thì chỉ ghi nhận, không nhắn khách.
-- Loại **Đổi trạng thái giao** mặc định tắt. Trên Cloudify hiện tại, trạng thái dòng bảng kê gần như luôn là **Chờ giao**, nên chỉ việc “lên bảng kê” là đáng tin.
+- Loại **Đổi trạng thái giao** theo dõi trạng thái từng dòng và mặc định tắt. TB4 theo dõi trạng thái của bảng kê. Khi bật TB4, các dòng được báo đã giao trong lượt đó chỉ dùng mẫu TB4. Dòng giao không thành công vẫn dùng cài đặt **Đổi trạng thái giao** nếu bật.
 - Ô **API bảng kê** để trống: CQA đọc bảng kê qua JSON-RPC của Cloudify bằng tài khoản ERP đã cấu hình. Chỉ điền khi Cloudify mở API REST riêng cho bảng kê (ví dụ `giao_hang_bang_ke/search`).
 
 AI cũng tra được bảng kê bằng công cụ MCP `lookup_delivery` (Langflow và agent native), cùng phạm vi khách như `lookup_order`. Mô tả công cụ sửa trong AI Engine › prompt **Tra bảng kê giao hàng (đơn đang đi giao)**.
 
 ## Báo tiến độ từ lúc duyệt đến lúc giao
 
-Trong thẻ **Báo đơn hàng Cloudify cho khách qua Zalo**, bật **Theo dõi đơn hàng Cloudify** và **Nhắn Zalo cho khách**. Chọn **Đã duyệt, bắt đầu soạn** và **Đã đóng gói** trong các sự kiện gửi thông báo. Để gửi mốc thứ ba, bật thêm **Theo dõi bảng kê giao hàng** và **Nhắn khách khi đơn lên bảng kê**.
+Trong thẻ **Báo đơn hàng Cloudify cho khách qua Zalo**, bật **Theo dõi đơn hàng Cloudify** và **Nhắn Zalo cho khách**. Chọn **Đã duyệt, bắt đầu soạn** và **Đã đóng gói** trong các sự kiện gửi thông báo. Để gửi TB3 và TB4, bật thêm **Theo dõi bảng kê giao hàng** và **Nhắn khách theo tiến độ bảng kê**, rồi chọn các mốc cần gửi.
 
 1. **Bắt đầu soạn** khi Cloudify xác nhận đơn đã duyệt qua `TRANG_THAI_DUYET`.
 2. **Đóng gói xong, sẵn sàng giao** khi phát hiện phiếu xuất đã ghi sổ gắn với đơn. Mẫu hỗ trợ biến `{phieu_xuat}`.
 3. **Đang giao** khi phiếu xuất lên bảng kê giao hàng.
+4. **Đã giao** khi bảng kê chuyển sang **Hoàn thành**. Mỗi khách nhận tối đa một tin TB4 cho một bảng kê. Đơn có phiếu xuất giao không thành công trên cùng bảng kê được bỏ khỏi tin này, kể cả khi một phần đã giao. Mẫu mặc định là `Dạ đơn hàng {ma_don} của anh/chị đã được giao ạ.`
 
-Sửa ba mẫu trong **Cấu hình chi tiết**. Hai mốc đầu có thể bật riêng và mỗi mốc được ghi nhận một lần cho mỗi đơn. Lần quét đầu ghi lại hiện trạng. Thông báo gửi theo nhịp quét Cloudify, mặc định 30 giây. Webhook khi có cấu hình giúp CQA đọc lại trạng thái duyệt sớm hơn. Chatbot gửi đến nhóm khách đã liên kết trong CRM. Internbot gửi bản nháp vào nhóm giám thị.
+Sửa bốn mẫu trong **Cấu hình chi tiết**. Hai mốc đầu có thể bật riêng và mỗi mốc được ghi nhận một lần cho mỗi đơn. TB4 mặc định tắt và cần quan sát thấy bảng kê chuyển trạng thái trước khi gửi. Thông báo gửi theo nhịp quét Cloudify, mặc định 30 giây. Webhook khi có cấu hình giúp CQA đọc lại trạng thái duyệt sớm hơn. Chatbot gửi đến nhóm khách đã liên kết trong CRM. Internbot gửi bản nháp vào nhóm giám thị.
 
 ## Webhook (tuỳ chọn, độ trễ khoảng 1 giây)
 

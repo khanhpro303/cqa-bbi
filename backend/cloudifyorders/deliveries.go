@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,31 +29,36 @@ import (
 const (
 	// KindDeliveryStarted: a customer's goods appeared on a delivery list.
 	KindDeliveryStarted = "delivery_started"
+	// KindDeliveryCompleted: the delivery list moved to completed.
+	KindDeliveryCompleted = "delivery_completed"
 	// KindDeliveryStatus: the status of a delivery list line changed (for
 	// example delivered, or delivery failed).
 	KindDeliveryStatus = "delivery_status"
 )
 
 // DeliveryKinds lists the delivery event kinds in display order.
-var DeliveryKinds = []string{KindDeliveryStarted, KindDeliveryStatus}
+var DeliveryKinds = []string{KindDeliveryStarted, KindDeliveryCompleted, KindDeliveryStatus}
 
 // IsDeliveryKind reports whether kind is a delivery list event.
 func IsDeliveryKind(kind string) bool {
-	return kind == KindDeliveryStarted || kind == KindDeliveryStatus
+	return slices.Contains(DeliveryKinds, kind)
 }
 
-// deliveryWindow is how far back each poll reads list lines (by line
-// creation, line change, or list date). Lines untouched for longer cannot
-// produce an event.
+const deliveryListCompleted = "HOAN_THANH"
+
+// Resolve ties when several milestones enter the outbox in the same poll.
+const milestoneDeliveryOrder = "CASE kind WHEN 'order_approved' THEN 0 WHEN 'order_packed' THEN 1 WHEN 'delivery_started' THEN 2 WHEN 'delivery_completed' THEN 3 ELSE -1 END ASC"
+
+// deliveryWindow is how far back a poll looks for list or line activity.
 const deliveryWindow = 3 * 24 * time.Hour
 
 // deliveryStatusNames are Cloudify's list and line statuses.
 var deliveryStatusNames = map[string]string{
-	"CHO_GIAO":         "Chờ giao",
-	"DANG_GIAO":        "Đang giao",
-	"DA_GIAO":          "Đã giao",
-	"HOAN_THANH":       "Hoàn thành",
-	"KHONG_THANH_CONG": "Giao không thành công",
+	"CHO_GIAO":            "Chờ giao",
+	"DANG_GIAO":           "Đang giao",
+	"DA_GIAO":             "Đã giao",
+	deliveryListCompleted: "Hoàn thành",
+	"KHONG_THANH_CONG":    "Giao không thành công",
 }
 
 // DeliveryStatusName returns the Vietnamese label of a list or line status.
@@ -157,8 +163,8 @@ func (l DeliveryLine) fingerprint() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// DeliveryChange is the change of one customer on one list in one poll:
-// lines that appeared, or lines whose status changed to the same status.
+// DeliveryChange groups one customer's lines affected by a list milestone
+// or by the same line status change in one poll.
 type DeliveryChange struct {
 	Kind       string
 	PrevStatus string
@@ -170,53 +176,105 @@ type DeliveryChange struct {
 // fingerprint changed are returned in updates; the ones worth telling the
 // customer about are grouped per list, customer and kind in changes.
 func DiffDeliveries(prev map[int64]Previous, lines []DeliveryLine, opts DiffOptions) (changes []DeliveryChange, updates []DeliveryLine) {
+	failedOrders := failedOrdersOnCompletedLists(lines, opts.completedDeliveryLists)
 	seen := map[int64]bool{}
 	index := map[string]int{}
+	addChange := func(kind, priorStatus, status string, line DeliveryLine, before Previous) {
+		key := strings.Join([]string{kind, strconv.FormatInt(line.ListID, 10), deliveryCustomerKey(line), strings.ToUpper(status)}, "|")
+		i, ok := index[key]
+		if !ok {
+			i = len(changes)
+			index[key] = i
+			changes = append(changes, DeliveryChange{Kind: kind, PrevStatus: priorStatus})
+		}
+		changes[i].Lines = append(changes[i].Lines, line)
+		changes[i].prevPrints = append(changes[i].prevPrints, before.Fingerprint)
+	}
 	for _, line := range lines {
 		if seen[line.ID] {
 			continue
 		}
 		seen[line.ID] = true
 		before, known := prev[line.ID]
-		if known && before.Fingerprint == line.Fingerprint {
+		if !opts.observedAt.IsZero() && before.UpdatedAt.After(opts.observedAt) {
 			continue
 		}
-		updates = append(updates, line)
+		fingerprintChanged := !known || before.Fingerprint != line.Fingerprint
+		if fingerprintChanged {
+			updates = append(updates, line)
+		}
 		if opts.Seeding {
 			continue
 		}
-		var kind, prevStatus string
+		if prior, finished := opts.completedDeliveryLists[line.ListID]; finished {
+			failed := deliveryLineFailed(line)
+			if !failed && !failedOrders[deliveryLineOrderKey(line)] && deliveryCustomerKey(line) != "" && (line.OrderCode != "" || line.SlipCode != "") {
+				addChange(KindDeliveryCompleted, prior, deliveryListCompleted, line, before)
+			}
+			if opts.notifyDeliveryCompleted && (!known || !failed) {
+				continue
+			}
+		}
+		if !fingerprintChanged {
+			continue
+		}
 		switch {
 		case !known:
 			if isBefore(line.CreatedAt, opts.CreatedCutoff) || addedBefore(line.CreatedAt, opts.FreshAfter) {
 				continue
 			}
-			kind = KindDeliveryStarted
+			addChange(KindDeliveryStarted, "", line.Status, line, before)
 		case !strings.EqualFold(before.Status, line.Status):
-			kind, prevStatus = KindDeliveryStatus, before.Status
-		default:
-			continue
+			addChange(KindDeliveryStatus, before.Status, line.Status, line, before)
 		}
-		customer := line.Customer
-		if line.CustomerID > 0 {
-			customer = strconv.FormatInt(line.CustomerID, 10)
-		}
-		key := strings.Join([]string{kind, strconv.FormatInt(line.ListID, 10), customer, strings.ToUpper(line.Status)}, "|")
-		i, ok := index[key]
-		if !ok {
-			i = len(changes)
-			index[key] = i
-			changes = append(changes, DeliveryChange{Kind: kind, PrevStatus: prevStatus})
-		}
-		changes[i].Lines = append(changes[i].Lines, line)
-		changes[i].prevPrints = append(changes[i].prevPrints, before.Fingerprint)
 	}
 	return changes, updates
+}
+
+func deliveryCustomerKey(line DeliveryLine) string {
+	if line.CustomerID > 0 {
+		return "id:" + strconv.FormatInt(line.CustomerID, 10)
+	}
+	return strings.TrimSpace(line.Customer)
+}
+
+func deliveryLineFailed(line DeliveryLine) bool {
+	status := strings.ToUpper(strings.TrimSpace(line.Status))
+	return status == "KHONG_THANH_CONG" || status == "GIAO KHÔNG THÀNH CÔNG"
+}
+
+type deliveryListOrder struct {
+	list     int64
+	customer string
+	order    string
+}
+
+func deliveryLineOrderKey(line DeliveryLine) deliveryListOrder {
+	return deliveryListOrder{line.ListID, deliveryCustomerKey(line), strings.ToUpper(strings.TrimSpace(line.OrderCode))}
+}
+
+func failedOrdersOnCompletedLists(lines []DeliveryLine, completed map[int64]string) map[deliveryListOrder]bool {
+	failed := map[deliveryListOrder]bool{}
+	if len(completed) == 0 {
+		return failed
+	}
+	for _, line := range lines {
+		if _, finished := completed[line.ListID]; finished && line.OrderCode != "" && deliveryLineFailed(line) {
+			failed[deliveryLineOrderKey(line)] = true
+		}
+	}
+	return failed
 }
 
 // deliveryDedupKey identifies the transitions of a change, so a repeated
 // ingest of the same rows stores no second event.
 func deliveryDedupKey(tenantID string, change DeliveryChange) string {
+	if change.Kind == KindDeliveryCompleted {
+		first := change.Lines[0]
+		key := fmt.Sprintf("%s|delivery|%s|%d|%s", tenantID, change.Kind, first.ListID, deliveryCustomerKey(first))
+		sum := sha256.Sum256([]byte(key))
+		return hex.EncodeToString(sum[:])
+	}
 	parts := make([]string, 0, len(change.Lines))
 	for i, line := range change.Lines {
 		parts = append(parts, fmt.Sprintf("%d:%s:%s", line.ID, change.prevPrints[i], line.Fingerprint))
@@ -229,6 +287,10 @@ func deliveryDedupKey(tenantID string, change DeliveryChange) string {
 // deliveryEvent builds the outbox row of one change.
 func deliveryEvent(tenantID, source string, change DeliveryChange, now time.Time) models.CloudifyOrderEvent {
 	first := change.Lines[0]
+	status := first.Status
+	if change.Kind == KindDeliveryCompleted {
+		status = deliveryListCompleted
+	}
 	total := 0.0
 	for _, line := range change.Lines {
 		total += line.Amount
@@ -240,7 +302,7 @@ func deliveryEvent(tenantID, source string, change DeliveryChange, now time.Time
 		OrderCode:    truncate(strings.Join(deliveryOrderCodes(change.Lines), ", "), 64),
 		CustomerCode: truncate(first.Customer, 64), CustomerERPID: first.CustomerID,
 		CustomerName: truncate(first.Name, 255), PrevStatus: truncate(strings.ToUpper(change.PrevStatus), 16),
-		Status: truncate(strings.ToUpper(first.Status), 16), OrderDate: truncate(first.ListDate, 32),
+		Status: truncate(strings.ToUpper(status), 16), OrderDate: truncate(first.ListDate, 32),
 		Total: math.Round(total), DeliveryListCode: truncate(first.ListCode, 64), DeliveryData: string(data),
 		DeliveryStatus: DeliveryPending, CreatedAt: now,
 	}
@@ -281,18 +343,21 @@ func distinct(lines []DeliveryLine, value func(DeliveryLine) string) []string {
 func IngestDeliveries(ctx context.Context, database *gorm.DB, tenantID string, rows []map[string]any, source string, opts DiffOptions, now time.Time) (IngestResult, error) {
 	lines := ParseDeliveryLists(rows)
 	result := IngestResult{Fetched: len(lines)}
-	if len(lines) == 0 {
+	if len(rows) == 0 {
 		return result, nil
 	}
-	prev, err := loadDeliveryPrevious(ctx, database, tenantID, lines)
-	if err != nil {
-		return result, err
-	}
-	changes, updates := DiffDeliveries(prev, lines, opts)
-	if len(updates) == 0 {
-		return result, nil
-	}
-	err = database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	opts.observedAt = now
+	err := database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		opts.completedDeliveryLists, err = observeDeliveryLists(ctx, tx, tenantID, rows, opts.Seeding, now)
+		if err != nil {
+			return err
+		}
+		prev, err := loadDeliveryPrevious(ctx, tx, tenantID, lines)
+		if err != nil {
+			return err
+		}
+		changes, updates := DiffDeliveries(prev, lines, opts)
 		snapshots := make([]models.CloudifyDeliverySnapshot, 0, len(updates))
 		for _, line := range updates {
 			snapshots = append(snapshots, models.CloudifyDeliverySnapshot{
@@ -302,11 +367,13 @@ func IngestDeliveries(ctx context.Context, database *gorm.DB, tenantID string, r
 				FirstSeenAt: now, UpdatedAt: now,
 			})
 		}
-		if err := tx.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "line_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"list_id", "list_code", "customer_code", "customer_erp_id", "status", "fingerprint", "updated_at"}),
-		}).CreateInBatches(&snapshots, 200).Error; err != nil {
-			return err
+		if len(snapshots) > 0 {
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "line_id"}},
+				DoUpdates: clause.AssignmentColumns([]string{"list_id", "list_code", "customer_code", "customer_erp_id", "status", "fingerprint", "updated_at"}),
+			}).CreateInBatches(&snapshots, 200).Error; err != nil {
+				return err
+			}
 		}
 		result.Stored = len(snapshots)
 		for _, change := range changes {
@@ -334,15 +401,20 @@ func loadDeliveryPrevious(ctx context.Context, database *gorm.DB, tenantID strin
 	for _, line := range lines {
 		ids = append(ids, line.ID)
 	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
 	for start := 0; start < len(ids); start += snapshotChunk {
 		end := min(start+snapshotChunk, len(ids))
 		var rows []models.CloudifyDeliverySnapshot
-		if err := database.WithContext(ctx).Select("line_id", "status", "fingerprint").
-			Where("tenant_id = ? AND line_id IN ?", tenantID, ids[start:end]).Find(&rows).Error; err != nil {
+		if err := database.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("line_id", "status", "fingerprint", "updated_at").
+			Where("tenant_id = ? AND line_id IN ?", tenantID, ids[start:end]).Order("line_id ASC").Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
-			prev[row.LineID] = Previous{Status: row.Status, Fingerprint: row.Fingerprint}
+			prev[row.LineID] = Previous{
+				Status: row.Status, Fingerprint: row.Fingerprint, UpdatedAt: row.UpdatedAt,
+			}
 		}
 	}
 	return prev, nil

@@ -66,7 +66,7 @@ type CloudifyOrderEvent struct {
 	ID           string `gorm:"type:char(36);primaryKey"`
 	TenantID     string `gorm:"type:char(36);not null;index:idx_coe_tenant_status,priority:1;index:idx_coe_internbot_drafts,priority:1;index:idx_coe_owner_notices,priority:1"`
 	DedupKey     string `gorm:"type:char(64);not null;uniqueIndex"`
-	Kind         string `gorm:"type:varchar(20);not null"` // created | status_changed | updated | order_approved | order_packed | delivery_started | delivery_status
+	Kind         string `gorm:"type:varchar(20);not null"` // created | status_changed | updated | order_approved | order_packed | delivery_started | delivery_completed | delivery_status
 	Source       string `gorm:"type:varchar(20);not null"` // poll | webhook
 	OrderID      int64  `gorm:"not null"`
 	OrderCode    string `gorm:"type:varchar(64);not null;default:''"`
@@ -129,3 +129,13 @@ type CloudifyDeliverySnapshot struct {
 }
 
 func (CloudifyDeliverySnapshot) TableName() string { return "cloudify_delivery_snapshots" }
+
+// CloudifyDeliveryListSnapshot tracks the list status independently of its lines.
+type CloudifyDeliveryListSnapshot struct {
+	TenantID string `gorm:"type:char(36);primaryKey"`
+	ListID   int64  `gorm:"primaryKey;autoIncrement:false"`
+	Status   string `gorm:"type:varchar(32);not null"`
+	SeenAt   time.Time
+}
+
+func (CloudifyDeliveryListSnapshot) TableName() string { return "cloudify_delivery_list_snapshots" }

@@ -58,7 +58,7 @@ func deliverInternbotDrafts(ctx context.Context, database *gorm.DB, tenantID str
 	err := database.WithContext(ctx).Where("tenant_id = ? AND internbot_draft_status = ?", tenantID, DeliveryPending).
 		Where("internbot_draft_next_attempt_at IS NULL OR internbot_draft_next_attempt_at <= ?", now).
 		Order("created_at ASC").
-		Order("CASE kind WHEN 'order_approved' THEN 0 WHEN 'order_packed' THEN 1 WHEN 'delivery_started' THEN 2 ELSE -1 END ASC").
+		Order(milestoneDeliveryOrder).
 		Order("id ASC").Limit(deliveryBatch).Find(&events).Error
 	if err != nil {
 		return err

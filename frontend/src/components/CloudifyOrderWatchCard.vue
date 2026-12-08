@@ -180,8 +180,13 @@
         <div class="d-flex align-center ga-2">
           <v-icon size="20" :color="form.delivery_notify_enabled ? 'primary' : 'grey'">mdi-message-text-fast-outline</v-icon>
           <div>
-            <div class="text-body-2 font-weight-medium">Nhắn khách khi đơn lên bảng kê</div>
-            <div class="text-caption text-grey" data-testid="delivery-template-preview">“{{ form.template_delivery_started }}”</div>
+            <div class="text-body-2 font-weight-medium">Nhắn khách theo tiến độ bảng kê</div>
+            <div class="text-caption text-grey" data-testid="delivery-template-preview">
+              “{{ form.template_delivery_started }}”
+            </div>
+            <div v-if="form.delivery_notify_kinds.includes('delivery_completed')" class="text-caption text-grey" data-testid="delivery-completed-preview">
+              “{{ form.template_delivery_completed }}”
+            </div>
           </div>
         </div>
         <div class="d-flex align-center ga-2" @click.stop>
@@ -399,10 +404,11 @@
       <v-divider class="my-4" />
 
       <div class="d-flex align-center ga-1 mb-2">
-        <h3 class="text-subtitle-2 font-weight-bold">3. Báo hàng đang giao (bảng kê)</h3>
+        <h3 class="text-subtitle-2 font-weight-bold">3–4. Báo tiến độ giao hàng (bảng kê)</h3>
         <CloudifySettingsHelp title="Báo giao hàng theo bảng kê">
           Khi phiếu xuất của khách được thêm vào bảng kê giao hàng trên Cloudify, CQA coi là hàng đang đi giao và nhắn khách
-          theo mẫu dưới đây, vào cùng nhóm Zalo như tin báo đơn hàng. Lần quét đầu chỉ ghi nhận, không nhắn. Dòng lên bảng kê
+          theo mẫu dưới đây. Khi bảng kê chuyển sang hoàn thành, CQA có thể gửi thông báo đã giao. Hai mốc chọn độc lập
+          và gửi vào cùng nhóm Zalo như tin báo đơn hàng. Lần quét đầu chỉ ghi nhận, không nhắn. Dòng lên bảng kê
           quá 6 giờ mới được phát hiện thì không nhắn nữa. Biến dùng được: <code v-pre>{ma_don}</code>, <code v-pre>{khach_hang}</code>,
           <code v-pre>{so_bang_ke}</code>, <code v-pre>{phieu_xuat}</code>, <code v-pre>{nha_van_chuyen}</code>, <code v-pre>{nguoi_giao}</code>,
           <code v-pre>{dia_chi}</code>, <code v-pre>{tien_thu}</code>, <code v-pre>{trang_thai_giao}</code>, <code v-pre>{trang_thai_cu}</code>
@@ -430,6 +436,17 @@
         variant="outlined"
         class="mb-3"
         data-testid="delivery-template-started"
+      />
+      <v-textarea
+        v-model="form.template_delivery_completed"
+        rows="2"
+        auto-grow
+        label="Thông báo 4 · Bảng kê hoàn thành, đơn đã được giao"
+        placeholder="Dạ đơn hàng {ma_don} của anh/chị đã được giao ạ."
+        density="compact"
+        variant="outlined"
+        class="mb-3"
+        data-testid="delivery-template-completed"
       />
       <v-textarea
         v-model="form.template_delivery_status"
@@ -547,6 +564,7 @@ const kindItems = [
 ]
 const deliveryKindItems = [
   { title: 'Đơn lên bảng kê (đang giao)', value: 'delivery_started' },
+  { title: 'Bảng kê hoàn thành (đã giao)', value: 'delivery_completed' },
   { title: 'Đổi trạng thái giao', value: 'delivery_status' },
 ]
 const data = ref<WatchData | null>(null)
@@ -554,7 +572,7 @@ const form = reactive<Record<string, any>>({
   watch_enabled: false, notify_enabled: false, notify_kinds: ['created', 'status_changed'], window_days: 7, poll_seconds: 30,
   template_created: '', template_order_approved: '', template_order_packed: '', template_status_changed: '', template_updated: '',
   delivery_watch_enabled: false, delivery_notify_enabled: false, delivery_notify_kinds: ['delivery_started'],
-  template_delivery_started: '', template_delivery_status: '', delivery_endpoint: '',
+  template_delivery_started: '', template_delivery_completed: '', template_delivery_status: '', delivery_endpoint: '',
   owner_notify_enabled: true, template_owner_created: '', template_owner_updated: '',
   template_group_created: '', template_group_updated: '',
 })

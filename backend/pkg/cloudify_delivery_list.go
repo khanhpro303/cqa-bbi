@@ -36,7 +36,7 @@ const (
 // DeliveryListFilter selects delivery list lines.
 type DeliveryListFilter struct {
 	// Since keeps lines added or changed at or after this time, plus every
-	// line of a list made at or after it. Zero means no time bound.
+	// line of a list created or updated at or after it. Zero means no time bound.
 	Since time.Time
 	// PartnerIDs keeps lines of these Cloudify customers (res.partner ids).
 	PartnerIDs []int64
@@ -148,10 +148,11 @@ func (c *CloudifyClient) SearchDeliveryLists(ctx context.Context, filter Deliver
 	domain := []any{}
 	if !filter.Since.IsZero() {
 		since := filter.Since.UTC().Format(odooDateTime)
-		domain = append(domain, "|", "|",
+		domain = append(domain, "|", "|", "|",
 			[]any{"create_date", ">=", since},
 			[]any{"write_date", ">=", since},
-			[]any{"BANG_KE_ID.THOI_GIAN_LAP", ">=", since})
+			[]any{"BANG_KE_ID.THOI_GIAN_LAP", ">=", since},
+			[]any{"BANG_KE_ID.write_date", ">=", since})
 	}
 	if len(filter.PartnerIDs) > 0 {
 		domain = append(domain, []any{"DOI_TUONG_ID", "in", filter.PartnerIDs})
