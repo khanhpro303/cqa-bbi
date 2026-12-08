@@ -60,6 +60,7 @@ func CreateSandbox(ctx context.Context, tenantID, userID string, in Input) (*mod
 	if err != nil {
 		return nil, fmt.Errorf("create sandbox mission: %w", err)
 	}
+	notifyCreated(*m)
 	return m, nil
 }
 

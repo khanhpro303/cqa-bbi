@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -28,7 +30,10 @@ import (
 // data is exactly what the agent could read itself: a tool it does not have,
 // or one the chat's ERP permissions refuse, adds nothing. Answers are kept
 // 10 minutes per customer and scope, so a chat does not call the ERP on
-// every message.
+// every message. The tools run side by side; a stock read waits only
+// salesContextStockWait (the read goes on and fills the cache for the
+// agent's own calls), and each tool's time is logged. A long answer loses
+// its last list items, never half an item, and that is logged too.
 
 const (
 	salesContextTTL      = 10 * time.Minute
@@ -37,6 +42,9 @@ const (
 	// salesContextMaxChars caps one tool's answer in the prompt (about a
 	// thousand tokens); the agent calls the tool for more.
 	salesContextMaxChars = 3500
+	// salesContextStockWait is how long the pre-load waits for Cloudify's
+	// stock report before suggesting with the last one (or none).
+	salesContextStockWait = 4 * time.Second
 )
 
 func init() {
@@ -69,6 +77,9 @@ func openingCustomerContext(ctx context.Context, m models.SalesMission, crmGroup
 	}
 	scope.TurnID = "sales-opening:" + m.ID
 	plan.Sign(&scope)
+	// No one is waiting for the opening: let it read the AI summary, even
+	// one the new mission is having written right now.
+	ensureCustomerSummary(ctx, m.TenantID, m.CustomerCode)
 	return salesCustomerContext(ctx, m.TenantID, &scope)
 }
 
@@ -126,7 +137,15 @@ func salesCustomerContext(ctx context.Context, tenantID string, p *engine.GroupP
 	// must not count as this turn's ERP answer (unanswered handover).
 	scope := *p
 	scope.UnansweredLookupID, scope.ERPReadAttemptID, scope.Retry = "", "", false
-	key := salesContextCacheKey(tenantID, scope, tools)
+	stamp := ""
+	if slices.Contains(tools, agents.ToolPurchaseHistory) {
+		codes := scope.CustomerCodes
+		if len(codes) == 0 && scope.CustomerCode != "" {
+			codes = []string{scope.CustomerCode}
+		}
+		stamp = summaryStamp(ctx, tenantID, codes)
+	}
+	key := salesContextCacheKey(tenantID, scope, tools, stamp)
 	if cached, ok := loadSalesContext(ctx, key); ok {
 		return cached
 	}
@@ -137,24 +156,53 @@ func salesCustomerContext(ctx context.Context, tenantID string, p *engine.GroupP
 	salesContextServerOnce.Do(func() { salesContextServer = ERPMCPHandler() })
 	client := native.MCPClient{Handler: salesContextServer}
 	auth := native.Auth{AgentToken: agentToken, PermissionToken: permission}
-	callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), salesContextTimeout)
+	callCtx, cancel := context.WithTimeout(withStockWait(context.WithoutCancel(ctx), salesContextStockWait), salesContextTimeout)
 	defer cancel()
+
+	type answer struct {
+		text    string
+		ok      bool
+		took    time.Duration
+		dropped int
+	}
+	answers := make([]answer, len(tools))
+	started := time.Now()
+	var wg sync.WaitGroup
+	for i, name := range tools {
+		wg.Add(1)
+		go func(i int, name string) {
+			defer wg.Done()
+			t0 := time.Now()
+			res, err := client.CallTool(callCtx, tenantID, auth, name, json.RawMessage(salesContextArgs[name]))
+			a := answer{took: time.Since(t0)}
+			if err != nil {
+				log.Printf("[sales-context] tenant=%s agent=%s tool=%s failed after %s: %v", tenantID, scope.AgentKey, name, a.took.Round(time.Millisecond), err)
+				answers[i] = a
+				return
+			}
+			a.text, a.dropped, a.ok = salesContextAnswer(res)
+			answers[i] = a
+		}(i, name)
+	}
+	wg.Wait()
 
 	var sections []string
 	var used []string
-	for _, name := range tools {
-		res, err := client.CallTool(callCtx, tenantID, auth, name, json.RawMessage(salesContextArgs[name]))
-		if err != nil {
-			log.Printf("[sales-context] tenant=%s agent=%s tool=%s: %v", tenantID, scope.AgentKey, name, err)
+	var timing []string
+	for i, name := range tools {
+		a := answers[i]
+		timing = append(timing, name+"="+a.took.Round(time.Millisecond).String())
+		if a.dropped > 0 {
+			log.Printf("[sales-context] tenant=%s agent=%s tool=%s trimmed: dropped %d list items to stay under %d chars", tenantID, scope.AgentKey, name, a.dropped, salesContextMaxChars)
+		}
+		if !a.ok {
 			continue
 		}
-		text, ok := salesContextAnswer(res)
-		if !ok {
-			continue
-		}
-		sections = append(sections, "["+name+"]\n"+text)
+		sections = append(sections, "["+name+"]\n"+a.text)
 		used = append(used, name)
 	}
+	log.Printf("[sales-context] tenant=%s agent=%s loaded %d/%d tools in %s (%s)", tenantID, scope.AgentKey, len(used), len(tools),
+		time.Since(started).Round(time.Millisecond), strings.Join(timing, " "))
 	out := salesContextResult{Tools: used}
 	if len(sections) > 0 {
 		out.Block = engine.BuildTaskPrompt(tenantID, engine.PromptSalesCustomerContext,
@@ -165,33 +213,102 @@ func salesCustomerContext(ctx context.Context, tenantID string, p *engine.GroupP
 }
 
 // salesContextAnswer keeps a tool answer worth reading: a success with
-// data, compacted (no image links) and capped.
-func salesContextAnswer(res native.ToolResult) (string, bool) {
+// data, compacted (no image links, no ranking internals) and kept under
+// salesContextMaxChars by dropping the last items of its longest lists. It
+// returns how many items it dropped.
+func salesContextAnswer(res native.ToolResult) (string, int, bool) {
 	if res.IsError || strings.TrimSpace(res.Text) == "" {
-		return "", false
+		return "", 0, false
 	}
 	var body any
 	if err := json.Unmarshal([]byte(res.Text), &body); err != nil {
-		return "", false
+		return "", 0, false
 	}
 	if m, ok := body.(map[string]any); ok {
 		if status, _ := m["status"].(string); status != "" && status != "success" {
-			return "", false
+			return "", 0, false
 		}
 		if m["error"] != nil {
-			return "", false
+			return "", 0, false
 		}
 	}
 	body = dropSalesContextNoise(body)
-	data, err := json.Marshal(body)
-	if err != nil {
-		return "", false
+	text, dropped, ok := fitSalesContext(body, salesContextMaxChars)
+	if !ok {
+		return "", 0, false
 	}
-	text := string(data)
-	if r := []rune(text); len(r) > salesContextMaxChars {
-		text = string(r[:salesContextMaxChars]) + " …(đã cắt bớt, gọi công cụ để xem đủ)"
+	return text, dropped, true
+}
+
+// fitSalesContext marshals body, dropping the last item of its longest list
+// until it fits max characters. A body that still does not fit is cut, as a
+// last resort.
+func fitSalesContext(body any, max int) (string, int, bool) {
+	dropped := 0
+	for {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return "", dropped, false
+		}
+		text := string(data)
+		if len([]rune(text)) <= max {
+			if dropped > 0 {
+				if m, ok := body.(map[string]any); ok {
+					m["_rut_gon"] = "Đã bớt " + strconv.Itoa(dropped) + " mục cuối danh sách cho gọn: gọi công cụ để xem đủ."
+					if data, err := json.Marshal(m); err == nil {
+						text = string(data)
+					}
+				}
+			}
+			return text, dropped, true
+		}
+		if !dropLongestListItem(body) {
+			r := []rune(text)
+			return string(r[:max]) + " …(đã cắt bớt, gọi công cụ để xem đủ)", dropped, true
+		}
+		dropped++
 	}
-	return text, true
+}
+
+// dropLongestListItem removes the last item of the list with the most
+// items anywhere in v (lists of one item are kept). It reports whether it
+// removed one.
+func dropLongestListItem(v any) bool {
+	var best map[string]any
+	var bestKey string
+	var bestParent []any
+	var bestIdx, bestLen int
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, val := range x {
+				if list, ok := val.([]any); ok && len(list) > bestLen && len(list) > 1 {
+					best, bestKey, bestParent, bestLen = x, k, nil, len(list)
+				}
+				walk(val)
+			}
+		case []any:
+			for i, val := range x {
+				if list, ok := val.([]any); ok && len(list) > bestLen && len(list) > 1 {
+					best, bestParent, bestIdx, bestLen = nil, x, i, len(list)
+				}
+				walk(val)
+			}
+		}
+	}
+	walk(v)
+	switch {
+	case best != nil:
+		list := best[bestKey].([]any)
+		best[bestKey] = list[:len(list)-1]
+	case bestParent != nil:
+		list := bestParent[bestIdx].([]any)
+		bestParent[bestIdx] = list[:len(list)-1]
+	default:
+		return false
+	}
+	return true
 }
 
 // dropSalesContextNoise removes fields that cost tokens and tell the agent
@@ -202,7 +319,9 @@ func dropSalesContextNoise(v any) any {
 		out := make(map[string]any, len(x))
 		for k, val := range x {
 			switch k {
-			case "image_url", "image_urls", "images", "thumbnail":
+			case "image_url", "image_urls", "images", "thumbnail",
+				// ranking internals: they tell the agent nothing to say
+				"score", "score_parts", "similarity", "anchor_similarity", "urgency", "cobuy_lift", "variation":
 				continue
 			}
 			val = dropSalesContextNoise(val)
@@ -236,8 +355,9 @@ func dropSalesContextNoise(v any) any {
 }
 
 // salesContextCacheKey changes with anything that changes the answers: the
-// customer, the chat's ERP permissions, the agent's tools and the choice.
-func salesContextCacheKey(tenantID string, p engine.GroupPermissionContext, tools []string) string {
+// customer, the chat's ERP permissions, the agent's tools and the choice,
+// and a newly written AI summary.
+func salesContextCacheKey(tenantID string, p engine.GroupPermissionContext, tools []string, summaries string) string {
 	parts, _ := json.Marshal(struct {
 		Codes        []string                 `json:"c"`
 		Code         string                   `json:"cc"`
@@ -249,7 +369,8 @@ func salesContextCacheKey(tenantID string, p engine.GroupPermissionContext, tool
 		Group        bool                     `json:"gc"`
 		ZaloGroup    string                   `json:"zg"`
 		Sandbox      string                   `json:"sb"`
-	}{p.CustomerCodes, p.CustomerCode, p.Groups, p.AgentKey, p.AgentTools, tools, p.PersonalZalo, p.GroupChat, p.ZaloGroupID, p.SalesSandboxMissionID})
+		Summaries    string                   `json:"s"`
+	}{p.CustomerCodes, p.CustomerCode, p.Groups, p.AgentKey, p.AgentTools, tools, p.PersonalZalo, p.GroupChat, p.ZaloGroupID, p.SalesSandboxMissionID, summaries})
 	sum := sha256.Sum256(append([]byte(tenantID+"\x00"), parts...))
 	return "sales-context:" + tenantID + ":" + hex.EncodeToString(sum[:16])
 }

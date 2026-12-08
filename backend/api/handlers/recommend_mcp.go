@@ -32,6 +32,9 @@ const (
 	historyTopN           = 10
 	historyRecentOrders   = 5
 	recommendStockTimeout = 20 * time.Second
+	// recommendStockMaxAge: the oldest stock report a suggestion may use
+	// when Cloudify is slow (it is marked in stock_note).
+	recommendStockMaxAge = 30 * time.Minute
 )
 
 func recommendMCPTool(tenantID string) erpMCPTool {
@@ -132,7 +135,13 @@ func handleRecommendTool(ctx context.Context, tenantID, agentType, permissionTok
 	}
 	var body gin.H
 	if name == agents.ToolPurchaseHistory {
-		body, err = runPurchaseHistory(ctx, tenantID, codes, args.Months, agentType == "private", recommendAllowed(permissions))
+		allowed := recommendAllowed(permissions)
+		body, err = runPurchaseHistory(ctx, tenantID, codes, args.Months, agentType == "private", allowed)
+		// The AI summary covers every product: only a chat that may read
+		// every product gets it.
+		if err == nil && allowed == nil {
+			addCustomerSummaries(ctx, tenantID, codes, body)
+		}
 	} else {
 		ordersAllowed, _, _ := permissions.IsResourceAllowed("orders")
 		in := recommendInput{
@@ -223,22 +232,47 @@ func openCartSKUs(ctx context.Context, permissions *engine.GroupPermissionContex
 }
 
 // liveStock reads main-warehouse stock through the cart's short cache; nil
-// when Cloudify is not reachable.
-func liveStock(tenantID string, cfg *config.Config) func(ctx context.Context) map[string]float64 {
-	return func(ctx context.Context) map[string]float64 {
-		erpURL, erpDB, erpLogin, erpPassword, err := loadCloudifyCredentials(tenantID, cfg)
-		if err != nil || erpURL == "" || erpLogin == "" || erpPassword == "" {
-			return nil
+// when Cloudify is not reachable. A suggestion may use a report up to
+// recommendStockMaxAge old when a fresh one is not ready within the wait
+// (recommendStockTimeout, or shorter for a pre-load, see withStockWait); it
+// returns when the report was read.
+func liveStock(tenantID string, cfg *config.Config) func(ctx context.Context) (map[string]float64, time.Time) {
+	return func(ctx context.Context) (map[string]float64, time.Time) {
+		client := cloudifyStockClient(tenantID, cfg)
+		if client == nil {
+			return nil, time.Time{}
 		}
-		client := &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: erpLogin, Password: erpPassword}
-		ctx, cancel := context.WithTimeout(ctx, recommendStockTimeout)
+		wait := recommendStockTimeout
+		if w, ok := ctx.Value(stockWaitKey{}).(time.Duration); ok && w > 0 && w < wait {
+			wait = w
+		}
+		ctx, cancel := context.WithTimeout(ctx, wait)
 		defer cancel()
-		totals, ok := cartStock.get(ctx, tenantID, client)
+		totals, at, ok := cartStock.getRecent(ctx, tenantID, client, recommendStockMaxAge)
 		if !ok {
-			return nil
+			return nil, time.Time{}
 		}
-		return totals
+		return totals, at
 	}
+}
+
+// cloudifyStockClient is the tenant's Cloudify client for stock reads, nil
+// when it is not configured.
+func cloudifyStockClient(tenantID string, cfg *config.Config) *pkg.CloudifyClient {
+	erpURL, erpDB, erpLogin, erpPassword, err := loadCloudifyCredentials(tenantID, cfg)
+	if err != nil || erpURL == "" || erpLogin == "" || erpPassword == "" {
+		return nil
+	}
+	return &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: erpLogin, Password: erpPassword}
+}
+
+// stockWaitKey carries how long a stock read may hold the caller (the
+// sales pre-load waits only a few seconds; the read goes on and fills the
+// cache for the next call).
+type stockWaitKey struct{}
+
+func withStockWait(ctx context.Context, wait time.Duration) context.Context {
+	return context.WithValue(ctx, stockWaitKey{}, wait)
 }
 
 type recommendInput struct {
@@ -249,7 +283,7 @@ type recommendInput struct {
 	Goal      string
 	Limit     int
 	Allowed   func(recommend.Variant) bool
-	Stock     func(ctx context.Context) map[string]float64
+	Stock     func(ctx context.Context) (map[string]float64, time.Time)
 	ShowStock bool
 	// UseSalesStats allows tenant purchase aggregates for this caller.
 	UseSalesStats bool
@@ -309,8 +343,9 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 		return nil, errors.New("Chưa thể đọc lịch sử mua hàng. Vui lòng thử lại sau.")
 	}
 	var stock map[string]float64
+	var stockAt time.Time
 	if !in.HideStock && in.Stock != nil {
-		stock = in.Stock(ctx)
+		stock, stockAt = in.Stock(ctx)
 	}
 	var assoc *recommend.Assoc
 	if in.UseSalesStats {
@@ -383,6 +418,8 @@ func runRecommendation(ctx context.Context, in recommendInput) (gin.H, error) {
 	}
 	if !res.StockChecked && !in.HideStock {
 		body["stock_note"] = "Chưa kiểm tra được tồn kho lúc này: xác nhận còn hàng trước khi chốt."
+	} else if res.StockChecked && !stockAt.IsZero() && time.Since(stockAt) > cartStockTTL {
+		body["stock_note"] = "Tồn kho đọc lúc " + stockAt.In(pkg.VNLocation).Format("15:04") + " (chưa đọc lại được): xác nhận còn hàng trước khi chốt."
 	}
 	if in.Debug {
 		dbg := gin.H{"anchors": res.Anchors, "cobuy_anchors": res.CobuyAnchors, "cycles": res.Cycles, "top_groups": res.TopGroups, "candidates": res.Candidates,

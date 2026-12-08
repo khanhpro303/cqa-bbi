@@ -157,6 +157,7 @@ func AutoMigrate() error {
 		&models.CustomerRepurchase{},
 		&models.RecCobuy{},
 		&models.RecLineStat{},
+		&models.CustomerAISummary{},
 	)
 	if err != nil {
 		return fmt.Errorf("auto-migrate: %w", err)

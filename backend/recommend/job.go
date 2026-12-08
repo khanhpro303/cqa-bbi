@@ -54,7 +54,16 @@ type Status struct {
 	// SalesTenant is the sales-warehouse tenant_code the history came
 	// from, "" when the tenant is not linked.
 	SalesTenant string `json:"sales_tenant,omitempty"`
+	// CustomerSummaries is how many AI customer summaries for sales the
+	// refresh wrote (see AfterRefresh).
+	CustomerSummaries int `json:"customer_summaries,omitempty"`
 }
+
+// AfterRefresh runs once a refresh has published its data (runID is the
+// active run, "" when the tenant has no sales history): it writes the AI
+// customer summaries sales agents read. It returns how many it wrote and
+// warnings for the status. Set by package handlers; nil in tests.
+var AfterRefresh func(ctx context.Context, tenantID, runID string) (int, []string)
 
 // Lifecycler reads SKU lifecycle buckets.
 type Lifecycler interface {
@@ -319,6 +328,11 @@ func (rn *Runner) refresh(ctx context.Context, tenantID string, hold *refreshHol
 		st.Warnings = append(st.Warnings, fmt.Sprintf("Bỏ qua %d ngày nhập có hơn %d dòng khi tính ma trận mua kèm (đơn gom hàng).", built.SkippedBaskets, s.CobuyMaxBasketLines))
 	}
 	InvalidateCatalog(tenantID)
+	if AfterRefresh != nil && run.RunID != "" {
+		n, warnings := AfterRefresh(ctx, tenantID, run.RunID)
+		st.CustomerSummaries = n
+		st.Warnings = append(st.Warnings, warnings...)
+	}
 	st.OK = true
 	st.FinishedAt = rn.Now()
 	saveStatus(db.DB, tenantID, st)
@@ -424,7 +438,7 @@ func RunSummary(msg string, st Status) map[string]interface{} {
 		"sku_vectors": st.SKUVectors, "purchases": st.Purchases, "customers": st.Customers, "profiles": st.Profiles,
 		"cycles": st.Cycles, "due_customers": st.DueCustomers, "due_cycles": st.DueCycles, "overdue_cycles": st.OverdueCycles,
 		"cobuy_rules": st.CobuyRules, "baskets": st.Baskets, "skipped_baskets": st.SkippedBaskets,
-		"history_since": st.HistorySince, "sales_tenant": st.SalesTenant,
+		"history_since": st.HistorySince, "sales_tenant": st.SalesTenant, "customer_summaries": st.CustomerSummaries,
 		"conversations_found": st.Purchases, "conversations_analyzed": st.Profiles, "conversations_passed": st.Profiles,
 	}
 }

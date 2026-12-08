@@ -31,6 +31,17 @@ var now = time.Now
 
 func conn(ctx context.Context) *gorm.DB { return db.DB.WithContext(ctx) }
 
+// OnCreated runs, in the background, after a mission (or a test console
+// mission) is saved: it gets the customer's data ready for the sales agent
+// (AI summary, stock report). Set by package handlers.
+var OnCreated func(m models.SalesMission)
+
+func notifyCreated(m models.SalesMission) {
+	if OnCreated != nil {
+		go OnCreated(m)
+	}
+}
+
 // Create saves a new mission. The product and customer must exist in the
 // ERP cache; their names, the unit and (when left empty) the list price come
 // from there.
@@ -80,6 +91,7 @@ func createMission(ctx context.Context, tenantID, userID string, in Input, consu
 	if err != nil {
 		return nil, fmt.Errorf("create sales mission: %w", err)
 	}
+	notifyCreated(*m)
 	return m, nil
 }
 

@@ -480,7 +480,8 @@ function runDuration(r: RecommendRun) {
 function runText(r: RecommendRun) {
   const s = parseRunSummary(r.summary)
   if (typeof s.due_customers !== 'number') return s.message || 'Đã làm mới dữ liệu gợi ý'
-  return `${num(s.due_customers)} khách cần nhắc nhập · ${num(s.cycles)} chu kỳ · ${num(s.cobuy_rules)} cặp mua kèm · ${num(s.profiles)} khách có khẩu vị · ${num(s.purchases)} dòng lịch sử`
+  const summaries = s.customer_summaries ? ` · ${num(s.customer_summaries)} tóm tắt AI cho Sales agent` : ''
+  return `${num(s.due_customers)} khách cần nhắc nhập · ${num(s.cycles)} chu kỳ · ${num(s.cobuy_rules)} cặp mua kèm · ${num(s.profiles)} khách có khẩu vị · ${num(s.purchases)} dòng lịch sử${summaries}`
 }
 
 let loadSeq = 0

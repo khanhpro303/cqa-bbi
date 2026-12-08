@@ -63,11 +63,20 @@ func TestSalesConsoleGroupRoleAndCustomerContextMySQL(t *testing.T) {
 	must(db.DB.Omit("ChannelID").Create(&other).Error)
 	t.Cleanup(func() {
 		for _, m := range []any{&models.CustomerPurchase{}, &models.CachedProduct{}, &models.ERPEndpoint{}, &models.CRMGroupCustomerCode{},
-			&models.SalesMission{}, &models.ERPAuditLog{}} {
+			&models.SalesMission{}, &models.ERPAuditLog{}, &models.CustomerAISummary{}} {
 			db.DB.Where("tenant_id = ?", tenant).Delete(m)
 		}
 		db.DB.Unscoped().Where("tenant_id = ?", tenant).Delete(&models.CRMGroup{})
 	})
+
+	// The AI summary is written ahead of the chat (no model in tests).
+	var summarized []string
+	oldSummarize := summarizeCustomer
+	summarizeCustomer = func(_ context.Context, _ string, input string) (string, string, error) {
+		summarized = append(summarized, input)
+		return "- Khách nhập FF800 đều, khoảng 10 cái mỗi lần.", "test-model", nil
+	}
+	t.Cleanup(func() { summarizeCustomer = oldSummarize })
 
 	sales, err := agents.SaveAgent(ctx, tenant, "tester", agents.Agent{Key: "sale", Name: "Sale", Kind: agents.KindSales,
 		SystemPrompt: "Bạn là nhân viên sale.", Tools: []string{agents.ToolPurchaseHistory}})
@@ -143,6 +152,36 @@ func TestSalesConsoleGroupRoleAndCustomerContextMySQL(t *testing.T) {
 	}
 	if got := openingCustomerContext(ctx, missionRow, ""); got.Block != "" {
 		t.Fatalf("opening context without permissions: %+v", got)
+	}
+
+	// The opening had the customer's AI summary written first (customer-
+	// facing data: no amounts, no stock) and reads it next to the numbers.
+	if len(summarized) != 1 || !strings.Contains(summarized[0], `"lich_su"`) || !strings.Contains(summarized[0], "FF800") ||
+		strings.Contains(summarized[0], "21000000") || strings.Contains(summarized[0], `"amount"`) {
+		t.Fatalf("summary input: %v", summarized)
+	}
+	if got := openingCustomerContext(ctx, missionRow, group.ID); !strings.Contains(got.Block, "ai_summary") || !strings.Contains(got.Block, "nhập FF800 đều") {
+		t.Fatalf("opening context lacks the AI summary: %s", got.Block)
+	}
+	if len(summarized) != 1 {
+		t.Fatalf("summary written again for the same run: %d", len(summarized))
+	}
+
+	// The refresh writes summaries for real open missions only, and drops
+	// those of older runs.
+	must(db.DB.Create(&models.CustomerAISummary{TenantID: tenant, CustomerCode: "S999", RunID: "old-run", Summary: "cũ", UpdatedAt: now}).Error)
+	if n, warnings := refreshCustomerSummaries(ctx, tenant, run); n != 0 || len(warnings) != 0 {
+		t.Fatalf("refresh summarized a sandbox mission's customer: %d %v", n, warnings)
+	}
+	must(db.DB.Model(&models.SalesMission{}).Where("id = ?", missionRow.ID).Update("sandbox", false).Error)
+	if n, warnings := refreshCustomerSummaries(ctx, tenant, run); n != 1 || len(warnings) != 0 || len(summarized) != 2 {
+		t.Fatalf("refresh: %d %v (%d calls)", n, warnings, len(summarized))
+	}
+	must(db.DB.Model(&models.SalesMission{}).Where("id = ?", missionRow.ID).Update("sandbox", true).Error)
+	var left int64
+	db.DB.Model(&models.CustomerAISummary{}).Where("tenant_id = ? AND run_id = ?", tenant, "old-run").Count(&left)
+	if left != 0 {
+		t.Fatal("summaries of an older run were kept")
 	}
 
 	// Turned off in the sales coordinator: nothing pre-loaded.
