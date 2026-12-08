@@ -149,6 +149,7 @@ type cloudifyOrderSettingsBody struct {
 	DeliveryNotifyEnabled *bool    `json:"delivery_notify_enabled"`
 	DeliveryNotifyKinds   []string `json:"delivery_notify_kinds"`
 	TplDeliveryStarted    *string  `json:"template_delivery_started"`
+	TplDeliveryCompleted  *string  `json:"template_delivery_completed"`
 	TplDeliveryStatus     *string  `json:"template_delivery_status"`
 	DeliveryEndpoint      *string  `json:"delivery_endpoint"`
 	// Groups with an owner (CRM › Nhóm › Chủ nhóm).
@@ -190,34 +191,35 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 	hasSecret := db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, cloudifyorders.KeyWebhookSecret).First(&secret).Error == nil && secret.ValuePlain != ""
 	c.JSON(http.StatusOK, gin.H{
 		"settings": gin.H{
-			"watch_enabled":              settings.WatchEnabled,
-			"notify_enabled":             settings.NotifyEnabled,
-			"notify_kinds":               kinds,
-			"window_days":                settings.WindowDays,
-			"poll_seconds":               int(settings.PollInterval / time.Second),
-			"template_created":           settings.Templates[cloudifyorders.KindCreated],
-			"template_status_changed":    settings.Templates[cloudifyorders.KindStatusChanged],
-			"template_updated":           settings.Templates[cloudifyorders.KindUpdated],
-			"template_order_approved":    settings.Templates[cloudifyorders.KindOrderApproved],
-			"template_order_packed":      settings.Templates[cloudifyorders.KindOrderPacked],
-			"payment_bank_bin":           settings.PaymentAccount.BankBIN,
-			"payment_account_no":         settings.PaymentAccount.AccountNo,
-			"payment_account_name":       settings.PaymentAccount.AccountName,
-			"payment_profiles":           settings.PaymentProfileConfig.Profiles,
-			"receipt_payment_profile_id": settings.PaymentProfileConfig.ReceiptProfileID,
-			"payment_profiles_revision":  settings.PaymentProfilesRevision,
-			"delivery_watch_enabled":     settings.Delivery.WatchEnabled,
-			"delivery_notify_enabled":    settings.Delivery.NotifyEnabled,
-			"delivery_notify_kinds":      deliveryKinds,
-			"template_delivery_started":  settings.Templates[cloudifyorders.KindDeliveryStarted],
-			"template_delivery_status":   settings.Templates[cloudifyorders.KindDeliveryStatus],
-			"delivery_endpoint":          settings.Delivery.Endpoint,
-			"owner_notify_enabled":       settings.OwnerNotifyEnabled,
-			"template_owner_created":     settings.OwnerTemplates[cloudifyorders.KindCreated],
-			"template_owner_updated":     settings.OwnerTemplates[cloudifyorders.KindUpdated],
-			"template_group_created":     settings.GroupTemplates[cloudifyorders.KindCreated],
-			"template_group_updated":     settings.GroupTemplates[cloudifyorders.KindUpdated],
-			"owner_notice_prefix":        cloudifyorders.OwnerNoticePrefix,
+			"watch_enabled":               settings.WatchEnabled,
+			"notify_enabled":              settings.NotifyEnabled,
+			"notify_kinds":                kinds,
+			"window_days":                 settings.WindowDays,
+			"poll_seconds":                int(settings.PollInterval / time.Second),
+			"template_created":            settings.Templates[cloudifyorders.KindCreated],
+			"template_status_changed":     settings.Templates[cloudifyorders.KindStatusChanged],
+			"template_updated":            settings.Templates[cloudifyorders.KindUpdated],
+			"template_order_approved":     settings.Templates[cloudifyorders.KindOrderApproved],
+			"template_order_packed":       settings.Templates[cloudifyorders.KindOrderPacked],
+			"payment_bank_bin":            settings.PaymentAccount.BankBIN,
+			"payment_account_no":          settings.PaymentAccount.AccountNo,
+			"payment_account_name":        settings.PaymentAccount.AccountName,
+			"payment_profiles":            settings.PaymentProfileConfig.Profiles,
+			"receipt_payment_profile_id":  settings.PaymentProfileConfig.ReceiptProfileID,
+			"payment_profiles_revision":   settings.PaymentProfilesRevision,
+			"delivery_watch_enabled":      settings.Delivery.WatchEnabled,
+			"delivery_notify_enabled":     settings.Delivery.NotifyEnabled,
+			"delivery_notify_kinds":       deliveryKinds,
+			"template_delivery_started":   settings.Templates[cloudifyorders.KindDeliveryStarted],
+			"template_delivery_completed": settings.Templates[cloudifyorders.KindDeliveryCompleted],
+			"template_delivery_status":    settings.Templates[cloudifyorders.KindDeliveryStatus],
+			"delivery_endpoint":           settings.Delivery.Endpoint,
+			"owner_notify_enabled":        settings.OwnerNotifyEnabled,
+			"template_owner_created":      settings.OwnerTemplates[cloudifyorders.KindCreated],
+			"template_owner_updated":      settings.OwnerTemplates[cloudifyorders.KindUpdated],
+			"template_group_created":      settings.GroupTemplates[cloudifyorders.KindCreated],
+			"template_group_updated":      settings.GroupTemplates[cloudifyorders.KindUpdated],
+			"owner_notice_prefix":         cloudifyorders.OwnerNoticePrefix,
 		},
 		"status": gin.H{
 			"seeded_at":    watch.SeededAt,
@@ -299,17 +301,18 @@ func SaveCloudifyOrderWatch(c *gin.Context) {
 		return
 	}
 	for key, tpl := range map[string]*string{
-		cloudifyorders.KeyTplCreated:         body.TplCreated,
-		cloudifyorders.KeyTplStatus:          body.TplStatus,
-		cloudifyorders.KeyTplUpdated:         body.TplUpdated,
-		cloudifyorders.KeyTplOrderApproved:   body.TplOrderApproved,
-		cloudifyorders.KeyTplOrderPacked:     body.TplOrderPacked,
-		cloudifyorders.KeyDeliveryTplStarted: body.TplDeliveryStarted,
-		cloudifyorders.KeyDeliveryTplStatus:  body.TplDeliveryStatus,
-		cloudifyorders.KeyTplOwnerCreated:    body.TplOwnerCreated,
-		cloudifyorders.KeyTplOwnerUpdated:    body.TplOwnerUpdated,
-		cloudifyorders.KeyTplGroupCreated:    body.TplGroupCreated,
-		cloudifyorders.KeyTplGroupUpdated:    body.TplGroupUpdated,
+		cloudifyorders.KeyTplCreated:           body.TplCreated,
+		cloudifyorders.KeyTplStatus:            body.TplStatus,
+		cloudifyorders.KeyTplUpdated:           body.TplUpdated,
+		cloudifyorders.KeyTplOrderApproved:     body.TplOrderApproved,
+		cloudifyorders.KeyTplOrderPacked:       body.TplOrderPacked,
+		cloudifyorders.KeyDeliveryTplStarted:   body.TplDeliveryStarted,
+		cloudifyorders.KeyDeliveryTplCompleted: body.TplDeliveryCompleted,
+		cloudifyorders.KeyDeliveryTplStatus:    body.TplDeliveryStatus,
+		cloudifyorders.KeyTplOwnerCreated:      body.TplOwnerCreated,
+		cloudifyorders.KeyTplOwnerUpdated:      body.TplOwnerUpdated,
+		cloudifyorders.KeyTplGroupCreated:      body.TplGroupCreated,
+		cloudifyorders.KeyTplGroupUpdated:      body.TplGroupUpdated,
 	} {
 		if tpl != nil {
 			if len([]rune(*tpl)) > 1000 {

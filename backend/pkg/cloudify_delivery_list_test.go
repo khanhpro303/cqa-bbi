@@ -77,8 +77,9 @@ func TestSearchDeliveryListsReadsLinesListsAndOrders(t *testing.T) {
 	if logins != 2 {
 		t.Fatalf("logins = %d, want a second sign-in after the expired session", logins)
 	}
-	if len(domain) != 5 || domain[0] != "|" || fmt.Sprint(domain[2]) != "[create_date >= 2026-12-04 17:00:00]" ||
-		fmt.Sprint(domain[4]) != "[BANG_KE_ID.THOI_GIAN_LAP >= 2026-12-04 17:00:00]" {
+	if len(domain) != 7 || domain[0] != "|" || fmt.Sprint(domain[3]) != "[create_date >= 2026-12-04 17:00:00]" ||
+		fmt.Sprint(domain[5]) != "[BANG_KE_ID.THOI_GIAN_LAP >= 2026-12-04 17:00:00]" ||
+		fmt.Sprint(domain[6]) != "[BANG_KE_ID.write_date >= 2026-12-04 17:00:00]" {
 		t.Fatalf("domain = %v", domain)
 	}
 	if len(rows) != 1 || rows[0]["name"] != "BKGH01212" || rows[0]["TEN_NGUOI_VAN_CHUYEN"] != "Anh Tài" {

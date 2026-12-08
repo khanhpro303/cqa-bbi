@@ -40,6 +40,7 @@ const (
 	KeyDeliveryNotifyEnabled = "cloudify_delivery_notify_enabled"
 	KeyDeliveryNotifyKinds   = "cloudify_delivery_notify_kinds"
 	KeyDeliveryTplStarted    = "cloudify_delivery_tpl_started"
+	KeyDeliveryTplCompleted  = "cloudify_delivery_tpl_completed"
 	KeyDeliveryTplStatus     = "cloudify_delivery_tpl_status"
 	// KeyDeliveryEndpoint is an optional Cloudify REST path (for example
 	// bang_ke_giao_hang/search) for when the documented REST service is
@@ -53,7 +54,7 @@ var AllKeys = []string{
 	KeyTplCreated, KeyTplStatus, KeyTplUpdated, KeyTplOrderApproved, KeyTplOrderPacked,
 	KeyPaymentBankBIN, KeyPaymentAccountNo, KeyPaymentAccountName,
 	KeyPaymentProfiles, KeyDeliveryWatchEnabled, KeyDeliveryNotifyEnabled, KeyDeliveryNotifyKinds,
-	KeyDeliveryTplStarted, KeyDeliveryTplStatus, KeyDeliveryEndpoint,
+	KeyDeliveryTplStarted, KeyDeliveryTplCompleted, KeyDeliveryTplStatus, KeyDeliveryEndpoint,
 	KeyOwnerNotifyEnabled, KeyTplOwnerCreated, KeyTplOwnerUpdated, KeyTplGroupCreated, KeyTplGroupUpdated,
 }
 
@@ -68,8 +69,9 @@ const (
 
 	// Delivery list templates. Extra placeholders: {so_bang_ke} {phieu_xuat}
 	// {nha_van_chuyen} {nguoi_giao} {dia_chi} {tien_thu} {trang_thai_giao}.
-	DefaultTplDeliveryStarted = "Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ."
-	DefaultTplDeliveryStatus  = "Dạ đơn hàng {ma_don} của anh/chị: {trang_thai_giao} ạ."
+	DefaultTplDeliveryStarted   = "Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ."
+	DefaultTplDeliveryCompleted = "Dạ đơn hàng {ma_don} của anh/chị đã được giao ạ."
+	DefaultTplDeliveryStatus    = "Dạ đơn hàng {ma_don} của anh/chị: {trang_thai_giao} ạ."
 
 	// Groups with an owner. Extra placeholders: {chi_tiet} (lines without
 	// prices), {chi_tiet_co_gia} (lines with unit price and amount, owner
@@ -149,13 +151,14 @@ func ParseSettings(values map[string]string) Settings {
 		PaymentProfileConfig:    profiles,
 		PaymentProfilesRevision: revision,
 		Templates: map[string]string{
-			KindCreated:         orDefault(values[KeyTplCreated], DefaultTplCreated),
-			KindStatusChanged:   orDefault(values[KeyTplStatus], DefaultTplStatus),
-			KindUpdated:         orDefault(values[KeyTplUpdated], DefaultTplUpdated),
-			KindOrderApproved:   orDefault(values[KeyTplOrderApproved], DefaultTplOrderApproved),
-			KindOrderPacked:     orDefault(values[KeyTplOrderPacked], DefaultTplOrderPacked),
-			KindDeliveryStarted: orDefault(values[KeyDeliveryTplStarted], DefaultTplDeliveryStarted),
-			KindDeliveryStatus:  orDefault(values[KeyDeliveryTplStatus], DefaultTplDeliveryStatus),
+			KindCreated:           orDefault(values[KeyTplCreated], DefaultTplCreated),
+			KindStatusChanged:     orDefault(values[KeyTplStatus], DefaultTplStatus),
+			KindUpdated:           orDefault(values[KeyTplUpdated], DefaultTplUpdated),
+			KindOrderApproved:     orDefault(values[KeyTplOrderApproved], DefaultTplOrderApproved),
+			KindOrderPacked:       orDefault(values[KeyTplOrderPacked], DefaultTplOrderPacked),
+			KindDeliveryStarted:   orDefault(values[KeyDeliveryTplStarted], DefaultTplDeliveryStarted),
+			KindDeliveryCompleted: orDefault(values[KeyDeliveryTplCompleted], DefaultTplDeliveryCompleted),
+			KindDeliveryStatus:    orDefault(values[KeyDeliveryTplStatus], DefaultTplDeliveryStatus),
 		},
 		OwnerNotifyEnabled: strings.TrimSpace(values[KeyOwnerNotifyEnabled]) == "" || isTrue(values[KeyOwnerNotifyEnabled]),
 		GroupTemplates: map[string]string{

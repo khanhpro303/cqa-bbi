@@ -35,9 +35,11 @@ type DiffOptions struct {
 	// FreshAfter (delivery lists): a line first seen now but added to its
 	// list before this time, say while the watch was off, is recorded
 	// without telling the customer it is on its way. Zero disables it.
-	FreshAfter   time.Time
-	approvalByID map[int64]string
-	observedAt   time.Time
+	FreshAfter              time.Time
+	notifyDeliveryCompleted bool
+	completedDeliveryLists  map[int64]string
+	approvalByID            map[int64]string
+	observedAt              time.Time
 }
 
 // Diff compares fetched orders with their previous snapshots. Every fetched

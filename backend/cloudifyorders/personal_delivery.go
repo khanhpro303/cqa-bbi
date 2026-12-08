@@ -138,6 +138,8 @@ func personalDeliveryDraftHeading(event models.CloudifyOrderEvent, customerMA st
 		label = "BÁO ĐƠN BẮT ĐẦU SOẠN"
 	case KindOrderPacked:
 		label = "BÁO HOÀN TẤT ĐÓNG GÓI"
+	case KindDeliveryCompleted:
+		label = "BÁO ĐÃ GIAO HÀNG"
 	}
 	heading := "[Internbot] BẢN NHÁP " + label + " · KH " + customerMA
 	if event.DeliveryListCode != "" {

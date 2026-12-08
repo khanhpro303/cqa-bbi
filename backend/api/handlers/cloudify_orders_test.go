@@ -8,6 +8,34 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
+func TestCloudifyDeliveryCompletionSettingsMySQL(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.CloudifyOrderWatch{}, &models.CloudifyOrderEvent{}, &models.ActivityLog{}); err != nil {
+		t.Fatal(err)
+	}
+	const tenant = "cloudify-delivery-completed"
+	enabled := true
+	template := "Đơn {ma_don} đã giao theo bảng kê {so_bang_ke}."
+	w, result := agentsTestRequest(t, SaveCloudifyOrderWatch, http.MethodPut, "", tenant, "owner", cloudifyOrderSettingsBody{
+		DeliveryNotifyEnabled: &enabled,
+		DeliveryNotifyKinds:   []string{cloudifyorders.KindDeliveryCompleted},
+		TplDeliveryCompleted:  &template,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("save completion settings: %d %s", w.Code, w.Body.String())
+	}
+	settings := result["settings"].(map[string]any)
+	kinds := settings["delivery_notify_kinds"].([]any)
+	if len(kinds) != 1 || kinds[0] != cloudifyorders.KindDeliveryCompleted || settings["template_delivery_completed"] != template {
+		t.Fatalf("completion settings response = %v", settings)
+	}
+	loaded, err := cloudifyorders.LoadSettings(database, tenant)
+	if err != nil || !loaded.Notifies(cloudifyorders.KindDeliveryCompleted) || loaded.Notifies(cloudifyorders.KindDeliveryStarted) ||
+		loaded.Templates[cloudifyorders.KindDeliveryCompleted] != template {
+		t.Fatalf("persisted completion settings = %+v, err = %v", loaded, err)
+	}
+}
+
 func TestCloudifyOrderMilestoneSettingsMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.CloudifyOrderWatch{}, &models.CloudifyOrderEvent{}, &models.ActivityLog{}); err != nil {

@@ -118,7 +118,7 @@ func DeliverPending(ctx context.Context, database *gorm.DB, tenantID string, set
 	if err := database.WithContext(ctx).Where("tenant_id = ? AND delivery_status = ?", tenantID, DeliveryPending).
 		Where("next_attempt_at IS NULL OR next_attempt_at <= ?", now).
 		Order("created_at ASC").
-		Order("CASE kind WHEN 'order_approved' THEN 0 WHEN 'order_packed' THEN 1 WHEN 'delivery_started' THEN 2 ELSE -1 END ASC").
+		Order(milestoneDeliveryOrder).
 		Order("id ASC").Limit(deliveryBatch).Find(&events).Error; err != nil {
 		return 0, err
 	}

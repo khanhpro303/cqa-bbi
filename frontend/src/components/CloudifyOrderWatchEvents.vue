@@ -138,6 +138,7 @@ function eventChange(event: CloudifyWatchEvent) {
   if (event.Kind === 'order_approved') return { label: 'Đã duyệt · Bắt đầu soạn', current: 'Đã duyệt', color: 'primary' }
   if (event.Kind === 'order_packed') return { label: 'Đã đóng gói · Sẵn sàng giao', current: 'Đã đóng gói', color: 'deep-purple' }
   if (event.Kind === 'delivery_started') return { label: 'Lên bảng kê giao', color: 'teal' }
+  if (event.Kind === 'delivery_completed') return { label: 'Đã giao', color: 'success' }
   if (event.Kind === 'delivery_status') {
     const previous = deliveryStatusNames[event.PrevStatus] ?? event.PrevStatus
     const current = deliveryStatusNames[event.Status] ?? event.Status

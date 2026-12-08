@@ -17,7 +17,9 @@ const payload = () => ({
     template_order_packed: 'Đơn {ma_don} đã đóng gói theo phiếu {phieu_xuat}.', template_status_changed: 'b', template_updated: 'c',
     payment_profiles: [] as Array<typeof originalProfile>, receipt_payment_profile_id: '', payment_profiles_revision: 'rev-1',
     delivery_watch_enabled: true, delivery_notify_enabled: false, delivery_notify_kinds: ['delivery_started'],
-    template_delivery_started: 'Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ.', template_delivery_status: 'd', delivery_endpoint: '',
+    template_delivery_started: 'Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ.',
+    template_delivery_completed: 'Dạ đơn hàng {ma_don} của anh/chị đã được giao thành công ạ.',
+    template_delivery_status: 'd', delivery_endpoint: '',
   },
   status: { seeded_at: '2026-11-18T06:00:00Z', last_poll_at: '2026-11-18T06:10:00Z', last_ok_at: '2026-11-18T06:10:00Z', last_error: '', last_count: 12 },
   delivery_status: { seeded_at: '2026-11-18T06:00:00Z', last_poll_at: '2026-11-18T06:10:00Z', last_ok_at: '2026-11-18T06:10:00Z', last_error: '', last_count: 31 },
@@ -177,24 +179,34 @@ describe('Cloudify order watch card', () => {
   })
 
   it('shows the delivery list watch and saves the customer notice', async () => {
+    snapshot.settings.delivery_notify_kinds = ['delivery_started', 'delivery_completed']
     snapshot.events = [{
       ID: 'd1', Kind: 'delivery_started', OrderCode: 'DHWS001234', CustomerCode: 'S148', PrevStatus: '', Status: 'CHO_GIAO',
       DeliveryStatus: 'skipped', DeliveryNote: 'notify_off', DeliveryListCode: 'BKGH01212', CreatedAt: '2026-11-18T06:10:00Z',
+    }, {
+      ID: 'd2', Kind: 'delivery_completed', OrderCode: 'DHWS001234', CustomerCode: 'S148', PrevStatus: 'DANG_GIAO', Status: 'HOAN_THANH',
+      DeliveryStatus: 'sent', DeliveryNote: '', DeliveryListCode: 'BKGH01212', CreatedAt: '2026-11-18T06:20:00Z',
     }]
     wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
     await flushPromises()
     expect(wrapper.get('[data-testid="delivery-status"]').text()).toContain('31 dòng bảng kê')
-    expect(wrapper.get('[data-testid="delivery-template-preview"]').text()).toContain('đang được giao')
+    expect(wrapper.get('[data-testid="delivery-template-preview"]').text()).toContain('đang')
+    expect(wrapper.get('[data-testid="delivery-completed-preview"]').text()).toContain('đã được giao')
+    expect(wrapper.get('select[aria-label="Sự kiện báo giao hàng"]').text()).toContain('Bảng kê hoàn thành (đã giao)')
     const events = wrapper.get('[data-testid="watch-events"]').text()
     expect(events).toContain('Lên bảng kê giao')
+    expect(events).toContain('Đã giao')
     expect(wrapper.get('[data-testid="event-delivery-list"]').text()).toBe('BKGH01212')
 
     await wrapper.get('input[aria-label="Thông báo 3 · Đơn lên bảng kê, hàng đang giao"]').setValue('Đơn {ma_don} đang được giao hàng ạ')
+    await wrapper.get('input[aria-label="Thông báo 4 · Bảng kê hoàn thành, đơn đã được giao"]').setValue('Đơn {ma_don} đã được giao ạ')
     await wrapper.get('input[data-testid="delivery-notify-switch"]').setValue(true)
     await flushPromises()
     expect(puts[0]).toMatchObject({
-      delivery_watch_enabled: true, delivery_notify_enabled: true, delivery_notify_kinds: ['delivery_started'],
-      template_delivery_started: 'Đơn {ma_don} đang được giao hàng ạ', delivery_endpoint: '',
+      delivery_watch_enabled: true, delivery_notify_enabled: true,
+      delivery_notify_kinds: ['delivery_started', 'delivery_completed'],
+      template_delivery_started: 'Đơn {ma_don} đang được giao hàng ạ',
+      template_delivery_completed: 'Đơn {ma_don} đã được giao ạ', delivery_endpoint: '',
     })
   })
 
