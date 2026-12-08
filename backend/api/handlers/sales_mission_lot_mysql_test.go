@@ -118,6 +118,14 @@ func TestSalesMissionLineLotMySQL(t *testing.T) {
 		}
 		return body["lot"].(map[string]any)
 	}
+	sizeStock := func(lot map[string]any) map[string]any {
+		out := map[string]any{}
+		for _, raw := range lot["sizes"].([]any) {
+			size := raw.(map[string]any)
+			out[size["value"].(string)] = size["available"]
+		}
+		return out
+	}
 	issues := func(lot map[string]any) map[string]string {
 		out := map[string]string{}
 		for _, i := range lot["issues"].([]any) {
@@ -134,6 +142,9 @@ func TestSalesMissionLineLotMySQL(t *testing.T) {
 	}
 	if got := len(lot["variants"].([]any)); got != 3 {
 		t.Fatalf("variants = %d", got)
+	}
+	if sizes := sizeStock(lot); sizes["M"] != 10.0 || sizes["L"] != 20.0 {
+		t.Fatalf("size availability in the main warehouse = %v", sizes)
 	}
 	// The colour picker shows a product photo per colour; "false" is no photo.
 	images := map[string]any{}
@@ -181,6 +192,23 @@ func TestSalesMissionLineLotMySQL(t *testing.T) {
 	}
 	if strings.Join(ws, ",") != "KHO-TONG/true/30,Kho HN/true/6,Kho NG/false/5" {
 		t.Fatalf("warehouses = %v", ws)
+	}
+	// Even with only M picked, L shows its stock in the chosen color and warehouse.
+	lot = check(map[string]any{"lot_colors": []string{"Đen nhám"}, "lot_sizes": []string{"M"}, "lot_warehouses": []string{"Kho HN"}})
+	if sizes := sizeStock(lot); sizes["M"] != 0.0 || sizes["L"] != 6.0 {
+		t.Fatalf("filtered size availability = %v", sizes)
+	}
+	if variants := lot["variants"].([]any); len(variants) != 1 || variants[0].(map[string]any)["sku"] != "FF818-DN-M" {
+		t.Fatalf("unselected sizes entered the lot: %v", variants)
+	}
+	lot = check(map[string]any{"lot_colors": []string{"Trắng"}, "lot_sizes": []string{"M"}})
+	if sizes := sizeStock(lot); sizes["M"] != 0.0 || sizes["L"] != 8.0 || issues(lot)["no_variant"] == "" {
+		t.Fatalf("size availability with no picked SKU = %v, issues = %v", sizes, issues(lot))
+	}
+	for _, key := range []string{"variants", "warehouses"} {
+		if rows, ok := lot[key].([]any); !ok || len(rows) != 0 {
+			t.Fatalf("%s must be an empty array with no picked SKU: %v", key, lot[key])
+		}
 	}
 	// More than a SKU's usable stock is refused; a colour with stock only in
 	// a forbidden warehouse leaves an empty lot.

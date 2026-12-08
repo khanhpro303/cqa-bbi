@@ -13,7 +13,7 @@ vi.mock('vue-i18n', () => ({
 const lot = {
   lot_mode: 'line', name: 'LS2 FF818 Storm III', unit: 'Cái', default_warehouses: true, stock_known: true,
   colors: [{ value: 'Đen nhám', variants: 2, picked: true }, { value: 'Xanh', variants: 1, picked: false }],
-  sizes: [{ value: 'M', variants: 2, picked: false }, { value: 'L', variants: 1, picked: false }],
+  sizes: [{ value: 'M', variants: 2, picked: false, available: 10 }, { value: 'L', variants: 1, picked: false, available: 9 }],
   warehouses: [
     { name: 'KHO-TONG', main: true, allowed: true, available: 19, physical: 22 },
     { name: 'Kho NG', main: false, allowed: false, available: 5, physical: 5 },
@@ -55,6 +55,40 @@ describe('SalesLotCard', () => {
     expect(wrapper.find('[data-testid="sm-lot-purchase"]').text()).toContain('1.550.000')
     expect(wrapper.find('[data-testid="sm-lot-issue-stock_elsewhere"]').text()).toContain('Kho NG 5')
     expect(wrapper.find('[data-testid="sm-lot-wh-Kho NG"]').exists()).toBe(true)
+  })
+
+  it('updates size stock after color and warehouse changes and distinguishes zero from unknown', async () => {
+    mocks.post.mockResolvedValueOnce({ data: { lot } })
+    const wrapper = shallowMount(SalesLotCard, { props, ...stubs })
+    await vi.advanceTimersByTimeAsync(500)
+    const sizeCounts = () => wrapper.findAll('.size-count').map(count => count.text())
+    expect(sizeCounts()).toEqual(['10', '9'])
+
+    const filtered = {
+      ...lot,
+      sizes: [{ value: 'M', variants: 2, picked: true, available: 0 }, { value: 'L', variants: 1, picked: false }],
+      variants: [lot.variants[0]],
+    }
+    mocks.post.mockResolvedValueOnce({ data: { lot: filtered } })
+    await wrapper.setProps({ colors: ['Xanh'], sizes: ['M'], warehouses: ['Kho NG'] })
+    expect(sizeCounts()).toEqual(['…', '…'])
+    await vi.advanceTimersByTimeAsync(500)
+    expect(mocks.post).toHaveBeenLastCalledWith('/tenants/t1/sales-missions/lot-check', expect.objectContaining({
+      lot_colors: ['Xanh'], lot_sizes: ['M'], lot_warehouses: ['Kho NG'],
+    }))
+    expect(sizeCounts()).toEqual(['0', '?'])
+
+    mocks.post.mockResolvedValueOnce({ data: { lot: {
+      ...lot,
+      sizes: [{ value: 'M', variants: 2, picked: true, available: 0 }, { value: 'L', variants: 1, picked: false, available: 8 }],
+      variants: [],
+      warehouses: [],
+      issues: [{ level: 'error', code: 'no_variant', message: 'Màu trắng chỉ có size L.' }],
+    } } })
+    await wrapper.setProps({ colors: ['Trắng'], sizes: ['M'], warehouses: [] })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(sizeCounts()).toEqual(['0', '8'])
+    expect(wrapper.find('[data-testid="sm-lot-issue-no_variant"]').exists()).toBe(true)
   })
 
   it('lets the manager allow a warehouse, but never none, and edit quantities', async () => {

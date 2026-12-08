@@ -116,6 +116,8 @@ type LotQuery struct {
 	MissionID string `json:"mission_id"`
 	// Refresh reads Cloudify again instead of the last minute's answer.
 	Refresh bool `json:"refresh"`
+	// IncludeSizeStock is enabled for the preview, where every size needs a total.
+	IncludeSizeStock bool `json:"-"`
 }
 
 // LotCheck is the answer: the SKUs, where their available stock is, and
@@ -163,6 +165,9 @@ type LotOption struct {
 	// Image is a product photo of the colour (the ERP LINK_ANH of one of
 	// its SKUs), for the colour picker; empty for sizes.
 	Image string `json:"image,omitempty"`
+	// Available is the size's stock for the chosen colors and warehouses.
+	// It is omitted when any matching SKU could not be read.
+	Available *float64 `json:"available,omitempty"`
 }
 
 // LotWarehouse is one warehouse's available stock of the picked SKUs.
@@ -334,10 +339,15 @@ func CheckLot(ctx context.Context, tenantID string, q LotQuery) (LotCheck, error
 	q.Colors, q.Sizes = cleanList(q.Colors, maxLotFilters), cleanList(q.Sizes, maxLotFilters)
 	q.Warehouses = cleanList(q.Warehouses, maxLotFilters)
 	rule := NewWarehouseRule(q.Warehouses)
-	out := LotCheck{Mode: q.Mode, DefaultWarehouses: rule.Default(), CheckedAt: now(), Issues: []LotIssue{}}
+	out := LotCheck{
+		Mode: q.Mode, DefaultWarehouses: rule.Default(), CheckedAt: now(),
+		Variants: []LotVariant{}, Warehouses: []LotWarehouse{}, Issues: []LotIssue{},
+	}
 
 	var picked []models.CachedProduct
 	var copies map[string]string
+	var sizeStockSKUs map[string][]string
+	var extraStockSKUs []string
 	switch q.Mode {
 	case LotSKU:
 		sku := strings.TrimSpace(q.SKU)
@@ -377,6 +387,9 @@ func CheckLot(ctx context.Context, tenantID string, q LotQuery) (LotCheck, error
 		out.Name, out.Unit = lineName(all), strings.TrimSpace(all[0].DVT)
 		colors, sizes := pickedSet(q.Colors), pickedSet(q.Sizes)
 		colorCount, sizeCount := map[string]*LotOption{}, map[string]*LotOption{}
+		if q.IncludeSizeStock {
+			sizeStockSKUs = make(map[string][]string)
+		}
 		count := func(m map[string]*LotOption, v string, chosen map[string]bool, image string) {
 			if v == "" {
 				return
@@ -397,21 +410,28 @@ func CheckLot(ctx context.Context, tenantID string, q LotQuery) (LotCheck, error
 			if colors != nil && !colors[strings.ToLower(color)] {
 				continue
 			}
-			if sizes != nil && !sizes[strings.ToLower(size)] {
-				continue
+			sizeKey := strings.ToLower(size)
+			selected := sizes == nil || sizes[sizeKey]
+			if sizeStockSKUs != nil && size != "" {
+				skus := []string{p.MA}
+				if copySKU := copies[p.MA]; copySKU != "" {
+					skus = append(skus, copySKU)
+				}
+				sizeStockSKUs[sizeKey] = append(sizeStockSKUs[sizeKey], skus...)
+				if !selected {
+					extraStockSKUs = append(extraStockSKUs, skus...)
+				}
 			}
-			picked = append(picked, p)
+			if selected {
+				picked = append(picked, p)
+			}
 		}
 		out.Colors, out.Sizes = sortedOptions(colorCount), sortedOptions(sizeCount)
-		if len(picked) == 0 {
-			out.Issues = append(out.Issues, LotIssue{"error", "no_variant", fmt.Sprintf("Không có mã nào của dòng %s khớp màu và size đã chọn.", code)})
-			return finishCheck(out), nil
-		}
 	default:
 		return out, fieldErr("lot_mode", "cách chọn lô không hợp lệ")
 	}
 
-	// Live stock of every picked SKU and its copy, in every warehouse.
+	// Read the picked SKUs first, then any additional SKUs needed for the size picker.
 	skus := make([]string, 0, 2*len(picked))
 	for _, p := range picked {
 		skus = append(skus, p.MA)
@@ -419,13 +439,21 @@ func CheckLot(ctx context.Context, tenantID string, q LotQuery) (LotCheck, error
 			skus = append(skus, c)
 		}
 	}
+	stockSKUs := append(skus, extraStockSKUs...)
 	var stock map[string]pkg.SKUWarehouseStock
-	if LiveStock != nil {
+	if LiveStock != nil && len(stockSKUs) > 0 {
 		var err error
-		stock, err = LiveStock(ctx, tenantID, skus, q.Refresh)
+		stock, err = LiveStock(ctx, tenantID, stockSKUs, q.Refresh)
 		if err != nil && len(stock) == 0 {
 			stock = nil
 		}
+	}
+	if sizeStockSKUs != nil {
+		setSizeAvailability(out.Sizes, sizeStockSKUs, stock, rule)
+	}
+	if len(picked) == 0 {
+		out.Issues = append(out.Issues, LotIssue{"error", "no_variant", fmt.Sprintf("Không có mã nào của dòng %s khớp màu và size đã chọn.", out.LineCode)})
+		return finishCheck(out), nil
 	}
 
 	quantities := map[string]int{}
@@ -651,6 +679,15 @@ func (c LotCheck) Items() []LotItem {
 		}
 	}
 	return out
+}
+
+func setSizeAvailability(sizes []LotOption, skusBySize map[string][]string, stock map[string]pkg.SKUWarehouseStock, rule WarehouseRule) {
+	for i := range sizes {
+		skus := skusBySize[strings.ToLower(sizes[i].Value)]
+		if available, ok := UsableStock(stock, rule, skus...); ok {
+			sizes[i].Available = &available
+		}
+	}
 }
 
 func sortedOptions(m map[string]*LotOption) []LotOption {
