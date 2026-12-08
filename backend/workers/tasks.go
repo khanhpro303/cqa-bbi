@@ -1306,6 +1306,23 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				archiveZaloOADirectInboundLine(ctx, *matchedChannel, zaloCreds, payload, memSenderName)
 			}
 		}
+		if isCustomer && !isWhitelisted && (matchedGroup.ZaloGroupID == "" || (groupMember && matchedGroup.ChannelID == matchedChannel.ID)) &&
+			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) {
+			chat := orderactions.PaymentReportChat{
+				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, WorkKey: workKey,
+				SenderID: payload.Sender.ID, GroupID: matchedGroup.ZaloGroupID, CustomerCodes: customerCodes,
+			}
+			if reply, handled := readOAOrderPaymentReport(ctx, chat, payload, customerCode, matchedGroup.ID, cfg.EncryptionKey); handled {
+				if activeSessionID == "" {
+					archiveClosedTurn()
+				} else {
+					memTurn := chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
+						payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes, false)
+					ctx = startChatMemoryTurn(ctx, memTurn, payload, userText, memSenderName)
+				}
+				return sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply)
+			}
+		}
 		// Route a defect before quoted-work and generic handoff handling.
 		complaintCtx := engine.WithAIUsageScope(ctx, engine.AIUsageScope{
 			ChannelID: matchedChannel.ID, SenderExternalID: payload.Sender.ID, SenderName: memSenderName,

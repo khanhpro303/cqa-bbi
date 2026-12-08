@@ -166,13 +166,17 @@ func stagePersonalZaloOrder(ctx context.Context, p *engine.GroupPermissionContex
 	return nil
 }
 
-func personalZaloOrderDraftResult(p *engine.GroupPermissionContext) gin.H {
+func personalZaloOrderDraftResult(p *engine.GroupPermissionContext, action *models.OrderAction) gin.H {
+	var result gin.H
 	if personalZaloOrderPreview(p) {
-		return gin.H{"status": "success", "message": "personal_zalo_order_preview_ready",
+		result = gin.H{"status": "success", "message": "personal_zalo_order_preview_ready",
 			"note": "Đã soạn bản giả lập cho nhóm giám thị. Cloudify chưa thay đổi."}
+	} else {
+		result = gin.H{"status": "success", "message": "personal_zalo_confirmation_ready",
+			"note": "Hệ thống sẽ gửi bản xác nhận cùng hướng dẫn XÁC NHẬN. Đơn chưa được ghi."}
 	}
-	return gin.H{"status": "success", "message": "personal_zalo_confirmation_ready",
-		"note": "Hệ thống sẽ gửi bản xác nhận cùng hướng dẫn XÁC NHẬN. Đơn chưa được ghi."}
+	addOrderDebtHoldResult(result, action)
+	return result
 }
 
 func personalZaloPreparedOrder(ctx context.Context, p *engine.GroupPermissionContext) string {
@@ -288,8 +292,14 @@ func readPersonalZaloOrderReply(ctx context.Context, cfg *config.Config, req per
 	settings map[string]models.AppSetting, currentText string) (string, personalZaloDirectGrant, bool) {
 	var grant personalZaloDirectGrant
 	reply := orderactions.ParseShortReply(currentText)
+	paymentCode, reportsPayment := orderactions.ParsePaymentReport(currentText)
+	approvalCode, confirmsApproval := orderactions.ParsePaymentApprovalConfirmation(currentText)
+	// currentText is the signed anchor bubble, including on a collected turn.
+	paymentTurn := (reportsPayment || confirmsApproval) && identity.AgentType == "public" &&
+		(req.ThreadType == personalZaloThreadGroup ||
+			(req.ThreadType == personalZaloThreadUser && req.ThreadID == req.SenderID))
 	agentToken := personalZaloERPAgentToken(settings, identity.AgentType)
-	if reply == orderactions.ReplyNone || identity.OrderScope == "" || agentToken == "" || db.RedisClient == nil {
+	if (reply == orderactions.ReplyNone && !paymentTurn) || identity.OrderScope == "" || agentToken == "" || db.RedisClient == nil {
 		return "", grant, false
 	}
 	p, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
@@ -299,6 +309,32 @@ func readPersonalZaloOrderReply(ctx context.Context, cfg *config.Config, req per
 	grant = personalZaloDirectGrant{grantHash: personalZaloPermissionsHash(p), agentToken: agentToken, turnID: "order-confirmation"}
 	p.PersonalZaloOrderScope = identity.OrderScope
 	workKey := chatOrderWorkKey(&p)
+	if paymentTurn {
+		if allowed, scope := orderactions.WriteScope(&p, resourceOrderCreate); !allowed || scope != "own" || !erpActiveForRole(settings, identity.AgentType) {
+			return "", grant, false
+		}
+		grant.turnID = "order-payment-report"
+		chat := orderactions.PaymentReportChat{
+			TenantID: req.TenantID, ChannelID: req.ChannelID, WorkKey: workKey,
+			SenderID: req.SenderID, GroupID: p.ZaloGroupID, CustomerCodes: p.CustomerCodes, SentAt: req.SentAt,
+		}
+		if confirmsApproval {
+			grant.turnID = "order-payment-approval-confirmation"
+			message, handled := orderactions.ConfirmReportedPayment(ctx, chat, approvalCode, cfg.EncryptionKey, func() (orderactions.Writer, error) {
+				erpURL, erpDB, login, password, err := loadCloudifyCredentials(chat.TenantID, cfg)
+				if err != nil {
+					return nil, err
+				}
+				if erpURL == "" || login == "" || password == "" {
+					return nil, errors.New("Cloudify credentials unavailable")
+				}
+				return &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: login, Password: password}, nil
+			})
+			return message, grant, handled
+		}
+		message, handled := orderactions.CheckReportedPayment(ctx, chat, paymentCode, cfg.EncryptionKey)
+		return message, grant, handled
+	}
 	bindingKey := "personal-zalo-order-reply:" + personalZaloIdentityDigest(workKey+"\x00"+req.MessageID)
 	bound, err := db.RedisClient.Get(ctx, bindingKey).Result()
 	if err != nil && err != redis.Nil {
@@ -471,6 +507,9 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 		return temporarilyUnavailable
 	}
 	action.Status, action.OrderCode = outcome.Status, outcome.OrderCode
+	if action.Kind == orderactions.KindCreate && outcome.Status == orderactions.StatusDone {
+		return outcome.Message
+	}
 	return orderactions.ConfirmedDraftReply(*action)
 }
 

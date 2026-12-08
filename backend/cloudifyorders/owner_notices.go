@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/crmowners"
+	"github.com/vietbui/chat-quality-agent/customerdebt"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
 )
 
@@ -76,6 +78,7 @@ type OwnerNotice struct {
 	// the parts it already delivered when the outbox retries.
 	DeliveryID string
 	Text       string
+	StaffText  string // Same notice with overdue balance removed for staff routing.
 	Pages      []OwnerNoticePage
 }
 
@@ -147,8 +150,32 @@ func renderOrderNotice(tpl string, event models.CloudifyOrderEvent, groupNames s
 		"{chi_tiet}", orderLinesText(lines, false),
 		"{chi_tiet_co_gia}", priced,
 		"{nhom}", groupNames,
+		"{giu_don_cong_no}", "",
 	)
 	return strings.TrimSpace(replacer.Replace(tpl))
+}
+
+// ownerDebtHoldText returns the private hold explanation only when the
+// confirmed chatbot action belongs to this exact tenant/order/customer. The
+// hold is deliberately absent from group notices and staff-only holds.
+func ownerDebtHoldText(ctx context.Context, database *gorm.DB, event models.CloudifyOrderEvent, ma string, account PaymentAccount) (private, staff string) {
+	if event.Kind != KindCreated || database == nil || strings.TrimSpace(ma) == "" {
+		return "", ""
+	}
+	var action models.OrderAction
+	if err := database.WithContext(ctx).Where("tenant_id = ? AND kind = ? AND status = ? AND order_code = ?", event.TenantID, "create", "done", event.OrderCode).Order("updated_at DESC").First(&action).Error; err != nil {
+		return "", ""
+	}
+	if action.TenantID != event.TenantID || action.OrderCode != event.OrderCode ||
+		action.AgentType != "public" || action.CustomerERPMA != ma || action.DebtHold == nil {
+		return "", ""
+	}
+	var hold customerdebt.Hold
+	if err := json.Unmarshal([]byte(*action.DebtHold), &hold); err != nil || hold.Mode != customerdebt.HoldModeOn || !hold.Blocked {
+		return "", ""
+	}
+	return engine.RenderOrderDebtHold(event.TenantID, engine.PromptOrderDebtHoldClosing, event.OrderCode, ma, hold, true, account.AccountNo),
+		engine.RenderOrderDebtHold(event.TenantID, engine.PromptOrderDebtHoldClosing, event.OrderCode, ma, hold, false, account.AccountNo)
 }
 
 func receiptLinesOf(event models.CloudifyOrderEvent) []ReceiptLine {
@@ -336,19 +363,27 @@ func deliverOwnerNotice(ctx context.Context, database *gorm.DB, settings Setting
 	}
 	var advanced bool
 	var routes []string
+	ownerTemplate := settings.OwnerTemplates[event.Kind]
+	staffTemplate := ownerTemplate
+	if event.Kind == KindCreated && strings.Contains(ownerTemplate, "{giu_don_cong_no}") {
+		private, staff := ownerDebtHoldText(ctx, database, event, ma, settings.PaymentAccount)
+		ownerTemplate = strings.ReplaceAll(ownerTemplate, "{giu_don_cong_no}", private)
+		staffTemplate = strings.ReplaceAll(staffTemplate, "{giu_don_cong_no}", staff)
+	}
 	for _, target := range targets {
 		if state := done[target.CustomerID]; state != nil {
 			routes = append(routes, firstNonEmptyString(state.Route, state.Stopped))
 			continue
 		}
-		text := RenderOwnerNotice(settings.OwnerTemplates[event.Kind], event, target.GroupNames())
+		text := RenderOwnerNotice(ownerTemplate, event, target.GroupNames())
 		if text == "" {
 			return DeliverySkipped, "empty_template", advanced, nil
 		}
 		deliveryID := fmt.Sprintf("%x", sha256.Sum256([]byte(event.ID+":owner:"+target.CustomerID)))
 		route, err := sender.SendOwnerNotice(ctx, target, OwnerNotice{
 			TenantID: event.TenantID, EventID: event.ID, OrderCode: event.OrderCode, CustomerMA: ma,
-			DeliveryID: deliveryID, Text: text, Pages: pages,
+			DeliveryID: deliveryID, Text: text,
+			StaffText: RenderOwnerNotice(staffTemplate, event, target.GroupNames()), Pages: pages,
 		})
 		state := ownerNoticeTarget{CustomerID: target.CustomerID, Route: route}
 		switch {

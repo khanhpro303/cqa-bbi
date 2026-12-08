@@ -356,7 +356,8 @@
           Tin riêng luôn mở đầu bằng <code>{{ ownerPrefix }}</code> và bot không trả lời trong luồng riêng này.
           Không nhắn riêng được (chủ nhóm chưa quan tâm OA, chưa liên kết Zalo cá nhân) thì CQA báo nhân viên qua nhóm/người nhận
           cảnh báo handoff của kênh để xử lý tay. Biến thêm: <code v-pre>{chi_tiet}</code> (danh sách hàng không giá),
-          <code v-pre>{chi_tiet_co_gia}</code> (có đơn giá, thành tiền), <code v-pre>{nhom}</code> (tên nhóm).
+          <code v-pre>{chi_tiet_co_gia}</code> (có đơn giá, thành tiền), <code v-pre>{nhom}</code> (tên nhóm),
+          <code v-pre>{giu_don_cong_no}</code> (cảnh báo giữ đơn trong tin riêng cho chủ nhóm khi có đơn mới).
           Đơn được sửa chỉ gửi chủ nhóm khi đã bật sự kiện "Đơn được sửa".
         </CloudifySettingsHelp>
       </div>
@@ -469,6 +470,151 @@
 
       <v-divider class="my-4" />
 
+      <section v-if="canManageDebtHold" data-testid="debt-hold-settings">
+        <div class="d-flex align-center ga-1 mb-2">
+          <h3 class="text-subtitle-2 font-weight-bold">4. Giữ đơn khi nợ quá hạn</h3>
+          <CloudifySettingsHelp title="Giữ đơn khi nợ quá hạn">
+            Chế độ chạy thử chỉ cảnh báo nhân viên. Khi bật giữ đơn, CQA vẫn ghi đơn lên Cloudify ở trạng thái chờ duyệt,
+            đánh dấu để nhân viên xử lý và báo khách thanh toán. Ngay trước khi duyệt qua bot, CQA kiểm tra lại dữ liệu thật:
+            bất kỳ khoản quá hạn nào hoặc lỗi không xác minh được đều dừng duyệt. Ngưỡng và danh sách miễn bên dưới chỉ áp dụng
+            cho cảnh báo lúc lên đơn.
+          </CloudifySettingsHelp>
+        </div>
+        <v-alert
+          v-if="debtHoldError"
+          type="error"
+          variant="tonal"
+          density="compact"
+          class="mb-3"
+          data-testid="debt-hold-error"
+        >
+          {{ debtHoldError }}
+        </v-alert>
+        <v-alert
+          v-if="debtHoldHealth?.report_configured === false || debtHoldResult?.reason === 'not_configured'"
+          type="warning"
+          variant="tonal"
+          density="compact"
+          class="mb-3"
+          data-testid="debt-hold-not-configured"
+        >
+          {{ debtHoldHealth?.report_issue === 'invalid_config'
+            ? 'Chưa đọc được cấu hình tác vụ Báo cáo công nợ khách hàng.'
+            : 'Chưa có tác vụ Báo cáo công nợ khách hàng.' }}
+          Bot vẫn nhận đơn. Khi bật giữ đơn, bot dừng duyệt nếu chưa xác minh được công nợ.
+        </v-alert>
+        <v-alert
+          v-if="(debtHoldHealth?.unknown_due_last_24h || 0) > 0"
+          type="warning"
+          variant="tonal"
+          density="compact"
+          class="mb-3"
+          data-testid="debt-hold-unknown-due-count"
+        >
+          {{ debtHoldHealth?.unknown_due_last_24h }} lần kiểm tra trong 24 giờ qua có khoản chưa xác định được hạn thanh toán.
+        </v-alert>
+        <v-select
+          v-model="debtHoldForm.mode"
+          :items="debtHoldModes"
+          label="Chế độ"
+          density="compact"
+          variant="outlined"
+          :disabled="debtHoldSaving"
+          data-testid="debt-hold-mode"
+        />
+        <v-row dense>
+          <v-col cols="12" sm="6">
+            <v-text-field
+              v-model.number="debtHoldForm.min_overdue_days"
+              type="number"
+              min="1"
+              label="Cảnh báo từ số ngày quá hạn"
+              density="compact"
+              variant="outlined"
+            />
+          </v-col>
+          <v-col cols="12" sm="6">
+            <v-text-field
+              v-model.number="debtHoldForm.min_overdue_amount"
+              type="number"
+              min="0"
+              label="Cảnh báo từ số tiền quá hạn (theo loại tiền báo cáo)"
+              density="compact"
+              variant="outlined"
+            />
+          </v-col>
+        </v-row>
+        <v-text-field
+          v-model="debtHoldExemptCodes"
+          label="Mã KH miễn cảnh báo"
+          hint="Phân cách bằng dấu phẩy. Chỉ miễn cảnh báo lúc lên đơn. Khi bật, bước duyệt vẫn kiểm tra mọi khoản quá hạn."
+          persistent-hint
+          density="compact"
+          variant="outlined"
+          class="mb-3"
+        />
+        <div class="d-flex justify-end mb-4">
+          <v-btn
+            color="primary"
+            variant="tonal"
+            :loading="debtHoldSaving"
+            :disabled="!debtHoldLoaded || debtHoldSaving"
+            data-testid="save-debt-hold"
+            @click="saveDebtHold"
+          >
+            Lưu giữ đơn
+          </v-btn>
+        </div>
+        <v-sheet rounded border class="pa-3 mb-3">
+          <div class="text-body-2 font-weight-medium mb-2">Thử với mã khách Cloudify</div>
+          <div class="d-flex ga-2 align-start">
+            <v-text-field
+              v-model="debtHoldCustomerCode"
+              label="Mã KH"
+              density="compact"
+              variant="outlined"
+              hide-details
+              data-testid="debt-hold-customer-code"
+              @keyup.enter="testDebtHold"
+            />
+            <v-btn
+              color="primary"
+              variant="tonal"
+              :loading="debtHoldTesting"
+              :disabled="!debtHoldCustomerCode.trim()"
+              data-testid="test-debt-hold"
+              @click="testDebtHold"
+            >
+              Kiểm tra
+            </v-btn>
+          </div>
+          <v-alert
+            v-if="debtHoldResult"
+            :type="debtHoldResult.blocked ? 'warning' : 'info'"
+            variant="tonal"
+            density="compact"
+            class="mt-3"
+            data-testid="debt-hold-result"
+          >
+            <div>
+              Kết quả: {{ debtHoldReasonText(debtHoldResult.reason) }}
+              <template v-if="debtHoldResult.overdue_amount > 0">
+                · Quá hạn {{ formatMoney(debtHoldResult.overdue_amount, debtHoldResult.currency) }}
+                · {{ debtHoldResult.max_overdue_days }} ngày
+              </template>
+            </div>
+            <div v-if="debtHoldResult.unknown_due_amount > 0" class="mt-1">
+              Chưa xác định được hạn thanh toán: {{ formatMoney(debtHoldResult.unknown_due_amount, debtHoldResult.currency) }}.
+            </div>
+            <div v-if="debtHoldResult.estimated" class="mt-1">
+              Hạn nợ đang được ước tính từ chứng từ bán hàng.
+            </div>
+          </v-alert>
+        </v-sheet>
+      </section>
+
+      <v-divider v-if="canManageDebtHold" class="my-4" />
+
       <CloudifyPaymentProfiles
         v-model:profiles="paymentProfiles"
         v-model:receipt-profile-id="receiptProfileId"
@@ -538,8 +684,10 @@ import CloudifyOrderWatchEvents, { type CloudifyWatchEvent } from './CloudifyOrd
 import CloudifyPaymentProfiles, { type CloudifyPaymentProfile } from './CloudifyPaymentProfiles.vue'
 import CloudifySettingsHelp from './CloudifySettingsHelp.vue'
 import { useTenantEventRefresh } from '../composables/useTenantEvents'
+import { useAuthStore } from '../stores/auth'
 
 const props = defineProps<{ tenantId: string }>()
+const authStore = useAuthStore()
 
 interface WatchStatus { seeded_at: string | null; last_poll_at: string | null; last_ok_at: string | null; last_error: string; last_count: number }
 
@@ -555,6 +703,37 @@ interface WatchData {
   events: CloudifyWatchEvent[]
 }
 
+interface DebtHoldSettings {
+  mode: 'off' | 'staff_only' | 'on'
+  min_overdue_days: number
+  min_overdue_amount: number
+  exempt_customer_codes: string[]
+}
+
+interface DebtHoldHealth {
+  report_configured: boolean
+  report_issue?: string
+  unknown_due_last_24h: number
+}
+
+interface DebtHoldResponse {
+  settings: DebtHoldSettings
+  health: DebtHoldHealth
+}
+
+interface DebtHoldResult {
+  currency?: string
+  mode: DebtHoldSettings['mode']
+  blocked: boolean
+  reason: string
+  overdue_amount: number
+  unknown_due_amount: number
+  max_overdue_days: number
+  oldest_due_date: string
+  closing_balance: number
+  estimated: boolean
+}
+
 const kindItems = [
   { title: 'Đơn mới', value: 'created' },
   { title: 'Đã duyệt, bắt đầu soạn', value: 'order_approved' },
@@ -567,6 +746,12 @@ const deliveryKindItems = [
   { title: 'Bảng kê hoàn thành (đã giao)', value: 'delivery_completed' },
   { title: 'Đổi trạng thái giao', value: 'delivery_status' },
 ]
+const debtHoldModes = [
+  { title: 'Tắt', value: 'off' },
+  { title: 'Chạy thử · chỉ cảnh báo nhân viên', value: 'staff_only' },
+  { title: 'Bật giữ đơn', value: 'on' },
+]
+const canManageDebtHold = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 const data = ref<WatchData | null>(null)
 const form = reactive<Record<string, any>>({
   watch_enabled: false, notify_enabled: false, notify_kinds: ['created', 'status_changed'], window_days: 7, poll_seconds: 30,
@@ -590,10 +775,103 @@ const rotating = ref(false)
 const webhookUrl = ref('')
 const panelOpen = ref(false)
 const panelActivator = shallowRef<HTMLElement>()
+const debtHoldForm = reactive<DebtHoldSettings>({
+  mode: 'off',
+  min_overdue_days: 1,
+  min_overdue_amount: 0,
+  exempt_customer_codes: [],
+})
+const debtHoldExemptCodes = ref('')
+const debtHoldLoaded = ref(false)
+const debtHoldSaving = ref(false)
+const debtHoldTesting = ref(false)
+const debtHoldCustomerCode = ref('')
+const debtHoldResult = ref<DebtHoldResult | null>(null)
+const debtHoldError = ref('')
+const debtHoldHealth = ref<DebtHoldHealth | null>(null)
 
 function openPanel(event: MouseEvent) {
   panelActivator.value = event.currentTarget as HTMLElement
   panelOpen.value = true
+  if (canManageDebtHold.value && !debtHoldLoaded.value) loadDebtHold()
+}
+
+function applyDebtHold({ settings, health }: DebtHoldResponse) {
+  Object.assign(debtHoldForm, settings)
+  debtHoldHealth.value = health
+  debtHoldExemptCodes.value = (settings.exempt_customer_codes || []).join(', ')
+  debtHoldLoaded.value = true
+}
+
+async function loadDebtHold() {
+  debtHoldError.value = ''
+  try {
+    const { data: settings } = await api.get<DebtHoldResponse>(`/tenants/${props.tenantId}/cloudify-orders/debt-hold`)
+    applyDebtHold(settings)
+  } catch (err) {
+    debtHoldError.value = message(err, 'Không tải được cấu hình giữ đơn.')
+  }
+}
+
+async function saveDebtHold() {
+  debtHoldSaving.value = true
+  debtHoldError.value = ''
+  try {
+    const exempt_customer_codes = debtHoldExemptCodes.value.split(',').map(code => code.trim()).filter(Boolean)
+    const { data: settings } = await api.put<DebtHoldResponse>(`/tenants/${props.tenantId}/cloudify-orders/debt-hold`, {
+      ...debtHoldForm,
+      min_overdue_days: Number(debtHoldForm.min_overdue_days),
+      min_overdue_amount: Number(debtHoldForm.min_overdue_amount),
+      exempt_customer_codes,
+    })
+    applyDebtHold(settings)
+  } catch (err) {
+    debtHoldError.value = message(err, 'Không lưu được cấu hình giữ đơn.')
+  } finally {
+    debtHoldSaving.value = false
+  }
+}
+
+async function testDebtHold() {
+  const customer_code = debtHoldCustomerCode.value.trim()
+  if (!customer_code) return
+  debtHoldTesting.value = true
+  debtHoldError.value = ''
+  debtHoldResult.value = null
+  try {
+    const { data: result } = await api.post<DebtHoldResult>(`/tenants/${props.tenantId}/cloudify-orders/debt-hold/test`, {
+      customer_code,
+      settings: {
+        ...debtHoldForm,
+        min_overdue_days: Number(debtHoldForm.min_overdue_days),
+        min_overdue_amount: Number(debtHoldForm.min_overdue_amount),
+        exempt_customer_codes: debtHoldExemptCodes.value.split(',').map(code => code.trim()).filter(Boolean),
+      },
+    })
+    debtHoldResult.value = result
+  } catch (err) {
+    debtHoldError.value = message(err, 'Không kiểm tra được công nợ của mã khách này.')
+  } finally {
+    debtHoldTesting.value = false
+  }
+}
+
+function debtHoldReasonText(reason: string) {
+  return ({
+    overdue_debt: 'Có công nợ quá hạn đạt ngưỡng cảnh báo',
+    under_threshold: 'Công nợ quá hạn chưa đạt ngưỡng cảnh báo',
+    exempt: 'Mã khách được miễn cảnh báo lúc lên đơn',
+    off: 'Tính năng đang tắt',
+    not_configured: 'Chưa cấu hình tác vụ Báo cáo công nợ',
+    unknown_due: 'Có công nợ nhưng chưa xác định được hạn thanh toán',
+    erp_error: 'Chưa đọc được dữ liệu công nợ từ Cloudify',
+    no_records: 'Cloudify không trả chứng từ cho mã khách này',
+    no_overdue_debt: 'Không có công nợ quá hạn',
+  } as Record<string, string>)[reason] || reason
+}
+
+function formatMoney(amount: number, currency = 'VND') {
+  return new Intl.NumberFormat('vi-VN', { style: 'currency', currency }).format(amount)
 }
 
 const statusColor = computed(() => {

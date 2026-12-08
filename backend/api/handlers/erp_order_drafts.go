@@ -168,8 +168,10 @@ type orderLine struct {
 
 // orderDraftDeps are the outside calls a draft needs, swappable in tests.
 type orderDraftDeps struct {
-	findOrder func(ctx context.Context, code string) (map[string]any, error)
-	notify    func(ctx context.Context, permissions *engine.GroupPermissionContext, text string) error
+	findOrder         func(ctx context.Context, code string) (map[string]any, error)
+	notify            func(ctx context.Context, permissions *engine.GroupPermissionContext, text string) error
+	checkDebtHold     orderDebtHoldCheck
+	checkApprovalHold orderDebtHoldCheck
 }
 
 // handleOrderDraftTool answers a tools/call for one of the order draft tools.
@@ -226,6 +228,8 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 		notify: func(ctx context.Context, permissions *engine.GroupPermissionContext, text string) error {
 			return sendPrivateOrdersPrompt(ctx, tenantID, permissions, text)
 		},
+		checkDebtHold:     liveOrderDebtHoldCheck,
+		checkApprovalHold: liveApprovalDebtHoldCheck,
 	}
 
 	action, err := buildOrderDraft(ctx, permissions, tool, args, deps)
@@ -248,7 +252,7 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 			return result(gin.H{"error": "draft_unavailable", "message": message}, true)
 		}
 		writeAuditLog(tenantID, permissions, tool.resource, orderAuditScope(permissions), nil, action.OrderCode, 200, 1, "")
-		return result(personalZaloOrderDraftResult(permissions), false)
+		return result(personalZaloOrderDraftResult(permissions, action), false)
 	}
 	if err := orderactions.Save(ctx, action); err != nil {
 		log.Printf("[order_draft] save failed: %v", err)
@@ -271,12 +275,14 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 	}
 	writeAuditLog(tenantID, permissions, tool.resource, "", nil, action.OrderCode, 200, 1, "")
 	log.Printf("[order_draft] stored %s draft %s for user=%s customer=%s order=%s", action.Kind, action.ID, action.ZaloUserID, action.CustomerCode, action.OrderCode)
-	return result(gin.H{
+	response := gin.H{
 		"status":   "success",
 		"draft_id": action.ID,
 		"message":  "zalo_rich_message_sent_directly",
 		"note":     "Đã gửi tóm tắt đơn nháp cho người dùng. Chờ họ nhắn XÁC NHẬN hoặc BỎ NHÁP.",
-	}, false)
+	}
+	addOrderDebtHoldResult(response, action)
+	return result(response, false)
 }
 
 // orderWriteScope reports whether a write resource is enabled and with which
@@ -308,7 +314,7 @@ func buildOrderDraft(ctx context.Context, permissions *engine.GroupPermissionCon
 	switch tool.Name {
 	case "draft_order_create":
 		action.Kind = orderactions.KindCreate
-		body, err = buildCreateDraft(permissions, scope, args, action)
+		body, err = buildCreateDraft(ctx, permissions, scope, args, action, deps.checkDebtHold)
 	case "draft_order_update":
 		action.Kind = orderactions.KindUpdate
 		body, err = buildUpdateDraft(ctx, permissions, scope, args, action, deps)
@@ -355,16 +361,18 @@ func draftOrderCode(id string) string {
 	return "CQA-" + time.Now().In(time.FixedZone("ICT", 7*3600)).Format("060102") + "-" + strings.ToUpper(id[:6])
 }
 
-func buildCreateDraft(permissions *engine.GroupPermissionContext, scope string, args orderDraftArgs, action *models.OrderAction) (map[string]any, error) {
+func buildCreateDraft(ctx context.Context, permissions *engine.GroupPermissionContext, scope string, args orderDraftArgs, action *models.OrderAction, checkHold orderDebtHoldCheck) (map[string]any, error) {
 	code, name, err := resolveDraftCustomer(permissions, scope, args.CustomerCode)
 	if err != nil {
 		return nil, err
 	}
+	action.CustomerCode, action.CustomerName = code, name
+	action.CustomerERPMA = orderCustomerERPMA(permissions, code)
+	holdResult := startOrderDebtHoldCheck(ctx, action, checkHold)
 	lines, err := resolveDraftLines(permissions, args.Items, false)
 	if err != nil {
 		return nil, err
 	}
-	action.CustomerCode, action.CustomerName = code, name
 	note := strings.TrimSpace(draftTag(action.ID) + " " + strings.TrimSpace(args.Note))
 	lines[0].Note = note
 	// Cloudify keeps MA_HOA_DON exactly as sent, so give each draft its own
@@ -379,6 +387,9 @@ func buildCreateDraft(permissions *engine.GroupPermissionContext, scope string, 
 		"GHI_CHU":               note,
 		"DON_DAT_HANG_CHI_TIET": lines,
 	}
+	if err := applyOrderDebtHold(action, body, <-holdResult); err != nil {
+		return nil, err
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "📝 Xác nhận TẠO ĐƠN cho %s:\n", customerText(code, name))
 	writeLines(&b, lines, orderPricesHidden(context.Background(), permissions))
@@ -387,6 +398,7 @@ func buildCreateDraft(permissions *engine.GroupPermissionContext, scope string, 
 	}
 	b.WriteString(orderactions.ConfirmationFooter(orderactions.DraftTTL))
 	action.Summary = b.String()
+	appendOrderDebtHoldConfirmation(ctx, permissions, action, orderactions.ConfirmationFooter(orderactions.DraftTTL))
 	return body, nil
 }
 
@@ -852,7 +864,24 @@ func buildApprovalDraft(ctx context.Context, permissions *engine.GroupPermission
 	action.OrderID, _ = orderRowID(row)
 	action.OrderCode = code
 	action.CustomerCode, action.CustomerName = orderCustomerCode(row), getMapString(row, "TEN_KHACH_HANG")
+	action.CustomerERPMA = orderRowCustomerERPMA(ctx, permissions.TenantID, row)
+	if action.Kind == orderactions.KindApprove {
+		check := deps.checkApprovalHold
+		if check == nil {
+			check = liveApprovalDebtHoldCheck
+		}
+		hold, checkErr := check(ctx, action)
+		if err := storeOrderDebtHold(action, hold); err != nil {
+			return nil, err
+		}
+		if _, message := orderactions.ApprovalDebtDecision(hold, checkErr); message != "" {
+			return nil, refuse("%s", message)
+		}
+	}
 	action.Summary = fmt.Sprintf("📝 Xác nhận %s %s (%s)\n%s\n%s", label, code,
 		customerText(action.CustomerCode, action.CustomerName), change, orderactions.ConfirmationFooter(orderactions.DraftTTL))
+	if action.Kind == orderactions.KindApprove {
+		appendOrderDebtHoldConfirmation(ctx, permissions, action, orderactions.ConfirmationFooter(orderactions.DraftTTL))
+	}
 	return map[string]any{orderactions.ZaloOrderNoteRevisionField: orderactions.ZaloOrderNoteRevision(row)}, nil
 }

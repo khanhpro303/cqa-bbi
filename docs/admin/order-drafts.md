@@ -60,6 +60,18 @@ Sau khi deploy, mở node MCP Tools trong các flow Langflow v2 và làm mới d
    - Nếu Cloudify từ chối, bản nháp chuyển sang `failed`.
    - Nếu hết thời gian chờ mà không rõ kết quả, bản nháp chuyển sang `unknown` và **không** tự gửi lại. Nhân viên tìm đơn theo mã `CQA-...` để kiểm tra.
 
+## Giữ đơn khi có công nợ quá hạn
+
+Chủ tài khoản hoặc quản trị viên cấu hình trong **AI Engine → Cloudify → Giữ đơn khi nợ quá hạn**. Cần thiết lập tác vụ **Báo cáo công nợ khách hàng** cho đúng chi nhánh và thời kỳ. Dùng **Thử với mã KH** để xem số dư quá hạn, khoản chưa rõ hạn và dấu hiệu ngày đến hạn được ước tính.
+
+- **Tắt** là mặc định. **Chỉ báo nhân viên** cho phép chạy thử thông báo nội bộ. **Bật** áp dụng cả hai lớp kiểm tra.
+- **Khi tạo đơn**, bot kiểm tra đúng mã Cloudify của đơn và đối chiếu ngưỡng ngày, số tiền và danh sách miễn thông báo. Khi khách nhắn **XÁC NHẬN**, bot tra lại trực tiếp trên Cloudify trước khi ghi đơn chờ duyệt. Nếu kết quả mới còn nợ quá hạn đạt ngưỡng, bot đánh dấu ở ghi chú dòng đầu, nhắc khách thanh toán và báo nhóm nhân viên nhận bàn giao. Nếu Cloudify đã ghi nhận hết nợ quá hạn hoặc chưa trả được kết quả mới, bot gửi tin xác nhận tạo đơn thông thường.
+- **Khi duyệt qua bot**, ở chế độ bật, bot đọc lại dữ liệu mới khi lập bản nháp duyệt và ngay trước khi gửi lệnh duyệt. Mọi khoản quá hạn còn dư đều giữ đơn chờ duyệt. Ngưỡng và danh sách miễn thông báo chỉ áp dụng khi lên đơn. Nếu chưa xác minh được công nợ, bot dừng thao tác duyệt. Sau khi kế toán hạch toán thanh toán, nhân viên gửi lại yêu cầu duyệt.
+- **Sau khi đã nhận nhắc nợ**, khách có thể nhắn **đã thanh toán** trong chính cuộc trò chuyện đã tạo đơn. Bot kiểm tra những đơn còn chờ duyệt và đối chiếu công nợ trên Cloudify. Nếu vẫn còn quá hạn hoặc chưa xác minh được, bot dừng trước bước xác nhận. Nếu đã hết quá hạn, khách nhắn **XÁC NHẬN DUYỆT CQA-261208-ABCDEF** theo mã bot gửi, kể cả khi chỉ có một đơn. Một lượt xác nhận áp dụng cho một đơn trong tối đa **10 phút**. Bot tra công nợ mới ngay trước khi ghi duyệt và báo kết quả theo phản hồi của Cloudify.
+- Mẫu tin xác nhận, câu chốt và cảnh báo nội bộ chỉnh trong **Prompt cho các tác vụ AI**. Bot chỉ nêu số tiền ở phiên đủ quyền xem công nợ và được xem giá. Chủ nhóm nhận chi tiết qua luồng tin riêng đã cấu hình. Internbot và màn thử Sales hiển thị bản nháp để rà.
+
+Trước khi bật cho khách, đối chiếu công nợ thực tế với kế toán và kiểm tra đơn tạo qua bot nằm ở `TRANG_THAI_DUYET = 1`. Theo dõi chế độ **Chỉ báo nhân viên** trong giai đoạn chạy thử. Khi Cloudify duyệt đơn, cấu hình thông báo tiến độ hiện có có thể báo khách bắt đầu soạn.
+
 ## Mã trạng thái Cloudify (`TRANG_THAI`)
 
 | Mã | Ý nghĩa |

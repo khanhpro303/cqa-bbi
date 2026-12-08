@@ -2,10 +2,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 import CloudifyOrderWatchCard from '../components/CloudifyOrderWatchCard.vue'
+import { useAuthStore } from '../stores/auth'
 
 const puts: any[] = []
+const debtHoldPuts: any[] = []
+const debtHoldTests: any[] = []
 const previews: any[] = []
+let debtHoldSettings = {
+  mode: 'off', min_overdue_days: 1, min_overdue_amount: 0, exempt_customer_codes: [] as string[],
+}
+let debtHoldPreview: Record<string, any> = {
+  mode: 'off', blocked: false, reason: 'not_configured', overdue_amount: 0, unknown_due_amount: 0,
+  max_overdue_days: 0, oldest_due_date: '', closing_balance: 0, estimated: false,
+}
 const originalProfile = {
   id: 'legacy-receipt', name: 'Thanh toán đơn hàng', description: 'Dùng trên phiếu xác nhận.',
   bankBin: '970436', accountNo: '00123456789', accountName: 'Công Ty Bình Minh',
@@ -39,8 +50,16 @@ let snapshot: ReturnType<typeof payload>
 let saveResponse: Promise<{ data: ReturnType<typeof payload> }> | undefined
 const streams: { controller: ReadableStreamDefaultController<Uint8Array>; signal: AbortSignal }[] = []
 vi.mock('../api', () => ({ default: {
-  get: async () => ({ data: snapshot }),
-  put: async (_url: string, body: any) => {
+  get: async (url: string) => ({ data: url.endsWith('/debt-hold') ? {
+    settings: debtHoldSettings,
+    health: { report_configured: false, report_issue: 'not_configured', unknown_due_last_24h: 2 },
+  } : snapshot }),
+  put: async (url: string, body: any) => {
+    if (url.endsWith('/debt-hold')) {
+      debtHoldPuts.push(body)
+      debtHoldSettings = structuredClone(body)
+      return { data: { settings: debtHoldSettings, health: { report_configured: true, unknown_due_last_24h: 0 } } }
+    }
     puts.push(body)
     if (saveResponse) return saveResponse
     const data = structuredClone(snapshot)
@@ -49,6 +68,10 @@ vi.mock('../api', () => ({ default: {
     return { data }
   },
   post: async (url: string, body: unknown) => {
+    if (url.endsWith('/debt-hold/test')) {
+      debtHoldTests.push(body)
+      return { data: debtHoldPreview }
+    }
     if (url.endsWith('/vietqr-preview')) {
       previews.push(body)
       return { data: new Blob(['<svg xmlns="http://www.w3.org/2000/svg"/>'], { type: 'image/svg+xml' }) }
@@ -108,8 +131,15 @@ const stubs = {
 
 let wrapper: VueWrapper | undefined
 beforeEach(() => {
-  snapshot = payload()
   vi.stubGlobal('localStorage', { getItem: () => null })
+  setActivePinia(createPinia())
+  useAuthStore().tenantPerms = { role: 'owner', permissions: {} }
+  snapshot = payload()
+  debtHoldSettings = { mode: 'off', min_overdue_days: 1, min_overdue_amount: 0, exempt_customer_codes: [] }
+  debtHoldPreview = {
+    mode: 'off', blocked: false, reason: 'not_configured', overdue_amount: 0, unknown_due_amount: 0,
+    max_overdue_days: 0, oldest_due_date: '', closing_balance: 0, estimated: false,
+  }
   vi.stubGlobal('fetch', vi.fn(async (_url: string, { signal }: { signal: AbortSignal }) => {
     const body = new ReadableStream<Uint8Array>({
       start(controller) { streams.push({ controller, signal }) },
@@ -123,6 +153,8 @@ afterEach(() => {
   wrapper = undefined
   streams.length = 0
   puts.length = 0
+  debtHoldPuts.length = 0
+  debtHoldTests.length = 0
   previews.length = 0
   vi.restoreAllMocks()
   saveResponse = undefined
@@ -131,6 +163,51 @@ afterEach(() => {
 })
 
 describe('Cloudify order watch card', () => {
+  it('lets owners configure and diagnose overdue debt holds', async () => {
+    wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
+    await flushPromises()
+    const details = wrapper.findAll('button').find(button => button.text().includes('Cấu hình chi tiết'))
+    expect(details).toBeTruthy()
+    await details!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="debt-hold-settings"]').text()).toContain('bất kỳ khoản quá hạn nào')
+    expect(wrapper.get('[data-testid="debt-hold-unknown-due-count"]').text()).toContain('2 lần kiểm tra')
+    await wrapper.get('select[data-testid="debt-hold-mode"]').setValue('staff_only')
+    await wrapper.get('input[aria-label="Cảnh báo từ số ngày quá hạn"]').setValue('7')
+    await wrapper.get('input[aria-label="Cảnh báo từ số tiền quá hạn (theo loại tiền báo cáo)"]').setValue('1000000')
+    await wrapper.get('input[aria-label="Mã KH miễn cảnh báo"]').setValue('S001, S002')
+    await wrapper.get('[data-testid="save-debt-hold"]').trigger('click')
+    await flushPromises()
+    expect(debtHoldPuts).toEqual([{
+      mode: 'staff_only', min_overdue_days: 7, min_overdue_amount: 1000000, exempt_customer_codes: ['S001', 'S002'],
+    }])
+
+    await wrapper.get('input[aria-label="Mã KH"]').setValue('S084')
+    await wrapper.get('[data-testid="test-debt-hold"]').trigger('click')
+    await flushPromises()
+    expect(debtHoldTests.at(-1)).toMatchObject({ customer_code: 'S084', settings: { mode: 'staff_only' } })
+    expect(wrapper.get('[data-testid="debt-hold-not-configured"]').text()).toContain('Báo cáo công nợ')
+
+    debtHoldPreview = {
+      mode: 'staff_only', blocked: false, reason: 'unknown_due', overdue_amount: 0, unknown_due_amount: 2500000,
+      max_overdue_days: 0, oldest_due_date: '', closing_balance: 2500000, estimated: true,
+    }
+    await wrapper.get('[data-testid="test-debt-hold"]').trigger('click')
+    await flushPromises()
+    const result = wrapper.get('[data-testid="debt-hold-result"]').text()
+    expect(result).toContain('chưa xác định được hạn thanh toán')
+    expect(result).toContain('2.500.000')
+    expect(result).toContain('đang được ước tính')
+  })
+
+  it('hides debt hold controls from members', async () => {
+    useAuthStore().tenantPerms = { role: 'member', permissions: { settings: 'rw' } }
+    wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="debt-hold-settings"]').exists()).toBe(false)
+  })
+
   it('shows status and recent changes, and saves the settings', async () => {
     wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
     await flushPromises()
