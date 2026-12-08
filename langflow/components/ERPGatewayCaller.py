@@ -139,6 +139,17 @@ class ERPGatewayCaller(Component):
             tool_mode=True
         ),
         MessageTextInput(
+            name="requested_quantity",
+            display_name="Requested Quantity",
+            info=(
+                "Số lượng khách cần, chỉ dùng với resource='inventory' sau khi đã xác định "
+                "đúng mẫu/màu/size. Phải là số nguyên dương. Backend chỉ trả trạng thái "
+                "đủ/thiếu/chưa xác nhận và không trả số tồn thực tế cho khách."
+            ),
+            required=False,
+            tool_mode=True
+        ),
+        MessageTextInput(
             name="zalo_user_id",
             display_name="Zalo User ID",
             info="Zalo user ID của khách hàng",
@@ -175,6 +186,13 @@ class ERPGatewayCaller(Component):
         if num <= 0:
             return "Liên hệ"
         return f"{int(round(num)):,}đ".replace(",", ".")
+
+    @staticmethod
+    def _quantity_lookup_failure() -> Message:
+        return Message(text=(
+            "Chưa xác nhận được số lượng khách cần từ ERP. "
+            "Agent: báo ngắn gọn là chưa kiểm tra được, không nêu số tồn thực tế."
+        ))
 
     def _format_variant_response(self, data: dict, parent_code: str, color: str, size: str) -> str:
         items = data.get("data") or []
@@ -256,6 +274,15 @@ class ERPGatewayCaller(Component):
         intent = self._coerce_text(getattr(self, "intent", "")).strip().lower() or "stock"
         include_stock_raw = self._coerce_text(getattr(self, "include_stock", ""))
         include_stock = include_stock_raw.lower() in ("true", "1", "yes", "có", "co")
+        requested_quantity_raw = self._coerce_text(getattr(self, "requested_quantity", ""))
+        requested_quantity = None
+        if res == "inventory" and requested_quantity_raw:
+            try:
+                requested_quantity = int(requested_quantity_raw)
+            except ValueError:
+                return Message(text="Lỗi: requested_quantity phải là số nguyên dương.")
+            if requested_quantity <= 0:
+                return Message(text="Lỗi: requested_quantity phải là số nguyên dương.")
         zalo_id = self._coerce_text(getattr(self, "zalo_user_id", ""))
         perm_token = self._coerce_text(getattr(self, "permission_token", ""))
 
@@ -279,6 +306,8 @@ class ERPGatewayCaller(Component):
             "zalo_user_id": zalo_id,
             "limit": 10,
         }
+        if res == "inventory" and requested_quantity is not None:
+            payload["requested_quantity"] = requested_quantity
 
         headers = {
             "Content-Type": "application/json",
@@ -293,11 +322,41 @@ class ERPGatewayCaller(Component):
                 status = resp.status_code
                 data = resp.json()
             except Exception as e:
+                if res == "inventory" and requested_quantity is not None:
+                    return self._quantity_lookup_failure()
                 return Message(text=f"Lỗi kết nối đến gateway: {str(e)}")
 
+        if res == "inventory" and requested_quantity is not None and not isinstance(data, dict):
+            return self._quantity_lookup_failure()
+
         if status != 200 or data.get("status") != "success":
+            if res == "inventory" and requested_quantity is not None:
+                return self._quantity_lookup_failure()
             err_msg = data.get("message", "Lỗi phản hồi từ ERP Gateway.")
             return Message(text=f"Không thể lấy dữ liệu ERP: {err_msg}")
+
+        if res == "inventory" and requested_quantity is not None:
+            quantity_status = self._coerce_text(data.get("quantity_status")).lower()
+            if quantity_status == "sufficient":
+                result = "ĐỦ HÀNG"
+                reply = "Dạ có đủ hàng ạ."
+            elif quantity_status == "insufficient":
+                result = "KHÔNG ĐỦ HÀNG"
+                reply = "Dạ hiện chưa đủ số lượng anh/chị cần ạ."
+            else:
+                result = "CHƯA XÁC NHẬN ĐƯỢC"
+                if self._coerce_text(data.get("lookup_outcome")).lower() == "ambiguous_variant":
+                    return Message(text=(
+                        "Chưa xác định được đúng một mẫu/màu/size để kiểm tra số lượng.\n"
+                        "Agent: hỏi khách bổ sung màu hoặc size còn thiếu để khóa đúng một SKU, "
+                        "sau đó tra lại requested_quantity. Không nêu hoặc suy đoán số tồn thực tế."
+                    ))
+                reply = "Dạ em chưa xác nhận được số lượng này ạ."
+            return Message(text=(
+                f"Kết quả kiểm tra số lượng khách cần: {result}.\n"
+                f"Agent: trả lời đúng ý sau: \"{reply}\" "
+                "TUYỆT ĐỐI KHÔNG nêu, suy đoán hoặc hỏi lại số tồn thực tế."
+            ))
 
         # Render variant answers for BOTH an explicit product_variants call and a
         # backend price-pivot: when the customer asked the PRICE of a concrete
