@@ -12,11 +12,12 @@ type CloudifyOrderWatch struct {
 	// SeededAt is when the first full snapshot was taken. Orders seen during
 	// seeding never produce events, so turning the watcher on does not message
 	// every customer about their old orders.
-	SeededAt   *time.Time
-	LastPollAt *time.Time
-	LastOKAt   *time.Time
-	LastError  string `gorm:"type:varchar(255);not null;default:''"`
-	LastCount  int    `gorm:"not null;default:0"`
+	SeededAt       *time.Time
+	LastPollAt     *time.Time
+	LastOKAt       *time.Time
+	LastError      string `gorm:"type:varchar(255);not null;default:''"`
+	LastCount      int    `gorm:"not null;default:0"`
+	ExportSeededAt *time.Time
 	// NudgedAt is set by the webhook (or an admin) to ask the owner replica to
 	// poll right away instead of waiting for the next interval.
 	NudgedAt   *time.Time
@@ -40,16 +41,17 @@ func (CloudifyOrderWatch) TableName() string { return "cloudify_order_watches" }
 // Fingerprint is a hash of the whole order row, so any edit (status, lines,
 // note, discount) changes it.
 type CloudifyOrderSnapshot struct {
-	TenantID     string `gorm:"type:char(36);primaryKey"`
-	OrderID      int64  `gorm:"primaryKey;autoIncrement:false"`
-	OrderCode    string `gorm:"type:varchar(64);not null;default:'';index"`
-	CustomerCode string `gorm:"type:varchar(64);not null;default:''"`
-	Status       string `gorm:"type:varchar(16);not null;default:''"`
-	OrderDate    string `gorm:"type:varchar(32);not null;default:''"`
-	Total        float64
-	Fingerprint  string `gorm:"type:char(64);not null"`
-	FirstSeenAt  time.Time
-	UpdatedAt    time.Time
+	TenantID       string `gorm:"type:char(36);primaryKey"`
+	OrderID        int64  `gorm:"primaryKey;autoIncrement:false"`
+	OrderCode      string `gorm:"type:varchar(64);not null;default:'';index"`
+	CustomerCode   string `gorm:"type:varchar(64);not null;default:''"`
+	Status         string `gorm:"type:varchar(16);not null;default:''"`
+	ApprovalStatus string `gorm:"type:varchar(16);not null;default:''"`
+	OrderDate      string `gorm:"type:varchar(32);not null;default:''"`
+	Total          float64
+	Fingerprint    string `gorm:"type:char(64);not null"`
+	FirstSeenAt    time.Time
+	UpdatedAt      time.Time
 
 	CustomerERPLabel string `gorm:"column:customer_erp_label;type:text" json:"-"`
 	CustomerERPID    int64  `gorm:"column:customer_erp_id;not null;default:0" json:"-"`
@@ -64,7 +66,7 @@ type CloudifyOrderEvent struct {
 	ID           string `gorm:"type:char(36);primaryKey"`
 	TenantID     string `gorm:"type:char(36);not null;index:idx_coe_tenant_status,priority:1;index:idx_coe_internbot_drafts,priority:1;index:idx_coe_owner_notices,priority:1"`
 	DedupKey     string `gorm:"type:char(64);not null;uniqueIndex"`
-	Kind         string `gorm:"type:varchar(20);not null"` // created | status_changed | updated | delivery_started | delivery_status
+	Kind         string `gorm:"type:varchar(20);not null"` // created | status_changed | updated | order_approved | order_packed | delivery_started | delivery_status
 	Source       string `gorm:"type:varchar(20);not null"` // poll | webhook
 	OrderID      int64  `gorm:"not null"`
 	OrderCode    string `gorm:"type:varchar(64);not null;default:''"`
@@ -85,6 +87,7 @@ type CloudifyOrderEvent struct {
 	// delivery_* event; DeliveryData its lines for that customer as JSON.
 	DeliveryListCode string `gorm:"type:varchar(64);not null;default:''"`
 	DeliveryData     string `gorm:"type:text" json:"-"`
+	ExportSlipCodes  string `gorm:"type:text"`
 	// DeliveryStatus: pending | sent | skipped | failed.
 	DeliveryStatus string `gorm:"type:varchar(16);not null;default:'pending';index:idx_coe_tenant_status,priority:2"`
 	DeliveryNote   string `gorm:"type:varchar(255);not null;default:''"`

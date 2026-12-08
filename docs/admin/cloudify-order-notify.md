@@ -112,6 +112,16 @@ Biến dùng được trong câu báo: `{ma_don}`, `{khach_hang}`, `{so_bang_ke}
 
 AI cũng tra được bảng kê bằng công cụ MCP `lookup_delivery` (Langflow và agent native), cùng phạm vi khách như `lookup_order`. Mô tả công cụ sửa trong AI Engine › prompt **Tra bảng kê giao hàng (đơn đang đi giao)**.
 
+## Báo tiến độ từ lúc duyệt đến lúc giao
+
+Trong thẻ **Báo đơn hàng Cloudify cho khách qua Zalo**, bật **Theo dõi đơn hàng Cloudify** và **Nhắn Zalo cho khách**. Chọn **Đã duyệt, bắt đầu soạn** và **Đã đóng gói** trong các sự kiện gửi thông báo. Để gửi mốc thứ ba, bật thêm **Theo dõi bảng kê giao hàng** và **Nhắn khách khi đơn lên bảng kê**.
+
+1. **Bắt đầu soạn** khi Cloudify xác nhận đơn đã duyệt qua `TRANG_THAI_DUYET`.
+2. **Đóng gói xong, sẵn sàng giao** khi phát hiện phiếu xuất đã ghi sổ gắn với đơn. Mẫu hỗ trợ biến `{phieu_xuat}`.
+3. **Đang giao** khi phiếu xuất lên bảng kê giao hàng.
+
+Sửa ba mẫu trong **Cấu hình chi tiết**. Hai mốc đầu có thể bật riêng và mỗi mốc được ghi nhận một lần cho mỗi đơn. Lần quét đầu ghi lại hiện trạng. Thông báo gửi theo nhịp quét Cloudify, mặc định 30 giây. Webhook khi có cấu hình giúp CQA đọc lại trạng thái duyệt sớm hơn. Chatbot gửi đến nhóm khách đã liên kết trong CRM. Internbot gửi bản nháp vào nhóm giám thị.
+
 ## Webhook (tuỳ chọn, độ trễ khoảng 1 giây)
 
 Nếu bên Cloudify bật được **Automated Action → Send Webhook Notification** (Odoo 17 trở lên) trên model đơn bán hàng, khi tạo hoặc khi cập nhật:

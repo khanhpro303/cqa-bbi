@@ -350,6 +350,7 @@ func TestLiveCustomerOrderLookup(t *testing.T) {
 		wantStatus  int
 		zero        bool
 		appointment string
+		exports     string
 		denied      bool
 	}{
 		{name: "default today", search: "đơn hàng", wantFrom: date, wantStatus: http.StatusOK, appointment: "blank"},
@@ -358,7 +359,8 @@ func TestLiveCustomerOrderLookup(t *testing.T) {
 		{name: "conflicting appointment dates", search: "đơn hàng", wantFrom: date, wantStatus: http.StatusOK, appointment: "conflict"},
 		{name: "recent follow-up", search: "5 ngày gần đây", wantFrom: today.AddDate(0, 0, -5).Format("02/01/2006"), wantStatus: http.StatusOK},
 		{name: "zero after scope filtering", search: "đơn hàng hôm nay", wantFrom: date, wantStatus: http.StatusOK, zero: true},
-		{name: "web order", search: "đơn DHWS900001", wantCode: "DHWS900001", wantStatus: http.StatusOK, appointment: "date"},
+		{name: "web order", search: "đơn DHWS900001", wantCode: "DHWS900001", wantStatus: http.StatusOK, appointment: "date", exports: "found"},
+		{name: "web order with no export slips", search: "đơn DHWS900001", wantCode: "DHWS900001", wantStatus: http.StatusOK, appointment: "blank", exports: "empty"},
 		{name: "other customer", search: "DHWS900002", wantCode: "DHWS900002", wantStatus: http.StatusBadRequest},
 		{name: "mismatch returned by ERP", search: "DHWS900003", wantCode: "DHWS900003", wantStatus: http.StatusBadRequest},
 		{name: "ERP authentication still denied after retry", search: "đơn hàng", wantFrom: date, wantStatus: http.StatusBadGateway, denied: true},
@@ -366,10 +368,26 @@ func TestLiveCustomerOrderLookup(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			appointmentCalls := 0
+			appointmentCalls, exportCalls := 0, 0
 			http.DefaultTransport = warehouseFixtureTransport(func(req *http.Request) (*http.Response, error) {
 				body := `{"result":{"uid":1,"session_id":"fixture"}}`
-				if req.URL.Path == "/web/dataset/call_kw/account.ex.don.dat.hang/search_read" {
+				if req.URL.Path == "/rest_api/private/"+pkg.CloudifyExportSlipEndpoint {
+					exportCalls++
+					var input map[string]string
+					if err := json.NewDecoder(req.Body).Decode(&input); err != nil || input["TU_NGAY"] != today.Format(time.DateOnly) ||
+						input["DEN_NGAY"] != today.Format(time.DateOnly) || req.Method != http.MethodPost {
+						t.Fatalf("unexpected Cloudify export search: %s %v (%v)", req.Method, input, err)
+					}
+					body = `{"code":200,"data":[]}`
+					if tc.exports == "found" {
+						body = `{"code":200,"data":[
+							{"id":13,"SO_CHUNG_TU":"PXK0013","MA_DOI_TUONG":"TEST001",
+							 "XUAT_KHO_CHI_TIET":[{"DON_DAT_HANG":"DHWS900001","MA_HANG":"SKU1","SO_LUONG":2}]},
+							{"id":14,"SO_CHUNG_TU":"FOREIGN-SLIP","MA_DOI_TUONG":"TEST999",
+							 "XUAT_KHO_CHI_TIET":[{"DON_DAT_HANG":"DHWS900001","MA_HANG":"SKU2","SO_LUONG":4}]}
+						]}`
+					}
+				} else if req.URL.Path == "/web/dataset/call_kw/account.ex.don.dat.hang/search_read" {
 					appointmentCalls++
 					raw, err := io.ReadAll(req.Body)
 					if err != nil {
@@ -410,7 +428,7 @@ func TestLiveCustomerOrderLookup(t *testing.T) {
 						return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 					}
 					body = `{"data":[{"SO_DON_HANG":"DHWS900002","MA_KHACH_HANG":"TEST999 - Other"},` +
-						`{"SO_DON_HANG":"DHWS900001","MA_KHACH_HANG":[123,"TEST001 - Own"],"TRANG_THAI":"5"}]}`
+						`{"id":1,"SO_DON_HANG":"DHWS900001","MA_KHACH_HANG":[123,"TEST001 - Own"],"NGAY_LAP":"` + date + `","TRANG_THAI":"5"}]}`
 					if tc.zero {
 						body = `{"data":[{"SO_DON_HANG":"DHWS900002","MA_KHACH_HANG":"TEST999 - Other"}]}`
 					}
@@ -435,6 +453,13 @@ func TestLiveCustomerOrderLookup(t *testing.T) {
 			}
 			if appointmentCalls != wantAppointments {
 				t.Fatalf("got %d appointment queries, want %d", appointmentCalls, wantAppointments)
+			}
+			wantExportCalls := 0
+			if tc.exports != "" {
+				wantExportCalls = 1
+			}
+			if exportCalls != wantExportCalls || strings.Contains(rec.Body.String(), "FOREIGN-SLIP") {
+				t.Fatalf("got %d export queries, want %d: %s", exportCalls, wantExportCalls, rec.Body)
 			}
 			if strings.Contains(rec.Body.String(), "TEST999") || strings.Contains(rec.Body.String(), "15/12/2026") ||
 				strings.Contains(rec.Body.String(), "is_orders_prompt") {
@@ -461,6 +486,11 @@ func TestLiveCustomerOrderLookup(t *testing.T) {
 			if tc.wantCode != "" {
 				if result.Count != 1 || result.OrderCode != tc.wantCode || !strings.Contains(rec.Body.String(), "Đang giao") {
 					t.Fatalf("expected matching order and status: %s", rec.Body)
+				}
+				if (tc.exports == "found" && !strings.Contains(rec.Body.String(), `"code":"PXK0013"`)) ||
+					(tc.exports == "empty" && !strings.Contains(rec.Body.String(), `"export_slips":[]`)) ||
+					strings.Contains(rec.Body.String(), "export_slips_unavailable") {
+					t.Fatalf("unexpected export slips: %s", rec.Body)
 				}
 				return
 			}

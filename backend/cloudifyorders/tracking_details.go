@@ -22,12 +22,14 @@ type TrackedOrderLine struct {
 }
 
 type TrackedOrderDetails struct {
-	Status     string             `json:"status"`
-	StatusName string             `json:"status_name"`
-	Total      float64            `json:"total"`
-	Discount   float64            `json:"discount"`
-	Note       string             `json:"note"`
-	Lines      []TrackedOrderLine `json:"lines"`
+	Status                 string             `json:"status"`
+	StatusName             string             `json:"status_name"`
+	Total                  float64            `json:"total"`
+	Discount               float64            `json:"discount"`
+	Note                   string             `json:"note"`
+	Lines                  []TrackedOrderLine `json:"lines"`
+	ExportSlips            []ExportSlip       `json:"export_slips"`
+	ExportSlipsUnavailable bool               `json:"export_slips_unavailable,omitempty"`
 }
 
 // LookupTrackedOrder asks Cloudify for the recorded order code and accepts
@@ -46,10 +48,17 @@ func LookupTrackedOrder(ctx context.Context, database *gorm.DB, tracked models.C
 	if err != nil {
 		return TrackedOrderDetails{}, err
 	}
-	return trackedOrderDetails(rows, tracked)
+	details, matched, err := trackedOrderDetails(rows, tracked)
+	if err != nil {
+		return TrackedOrderDetails{}, err
+	}
+	slips, fresh := LookupOrderExportSlips(ctx, database, fetcher.client, tracked.TenantID, matched, rows)
+	details.ExportSlips = slips
+	details.ExportSlipsUnavailable = !fresh
+	return details, nil
 }
 
-func trackedOrderDetails(rows []map[string]any, tracked models.CloudifyOrderConfirmation) (TrackedOrderDetails, error) {
+func trackedOrderDetails(rows []map[string]any, tracked models.CloudifyOrderConfirmation) (TrackedOrderDetails, map[string]any, error) {
 	var match map[string]any
 	var order Order
 	for _, row := range rows {
@@ -59,17 +68,17 @@ func trackedOrderDetails(rows []map[string]any, tracked models.CloudifyOrderConf
 			continue
 		}
 		if match != nil {
-			return TrackedOrderDetails{}, errors.New("Cloudify returned multiple matches for the tracked order")
+			return TrackedOrderDetails{}, nil, errors.New("Cloudify returned multiple matches for the tracked order")
 		}
 		match, order = row, parsed
 	}
 	if match == nil {
-		return TrackedOrderDetails{}, ErrTrackedOrderNotFound
+		return TrackedOrderDetails{}, nil, ErrTrackedOrderNotFound
 	}
 
 	receipt, ok := readReceiptDetails(match)
 	if !ok || math.IsInf(order.Total, 0) || math.IsNaN(order.Total) {
-		return TrackedOrderDetails{}, errors.New("malformed Cloudify order details")
+		return TrackedOrderDetails{}, nil, errors.New("malformed Cloudify order details")
 	}
 	status := NormalizeStatus(order.Status)
 	details := TrackedOrderDetails{
@@ -79,12 +88,12 @@ func trackedOrderDetails(rows []map[string]any, tracked models.CloudifyOrderConf
 	for _, item := range receipt.Lines {
 		lineTotal := item.Quantity * item.UnitPrice
 		if math.IsInf(lineTotal, 0) || math.IsNaN(lineTotal) {
-			return TrackedOrderDetails{}, errors.New("invalid Cloudify order line total")
+			return TrackedOrderDetails{}, nil, errors.New("invalid Cloudify order line total")
 		}
 		details.Lines = append(details.Lines, TrackedOrderLine{
 			SKU: item.SKU, Name: item.Name, Unit: item.Unit, Quantity: item.Quantity,
 			UnitPrice: item.UnitPrice, Total: lineTotal,
 		})
 	}
-	return details, nil
+	return details, match, nil
 }

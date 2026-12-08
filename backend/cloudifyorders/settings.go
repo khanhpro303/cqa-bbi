@@ -19,6 +19,8 @@ const (
 	KeyTplCreated         = "cloudify_order_tpl_created"
 	KeyTplStatus          = "cloudify_order_tpl_status_changed"
 	KeyTplUpdated         = "cloudify_order_tpl_updated"
+	KeyTplOrderApproved   = "cloudify_order_tpl_order_approved"
+	KeyTplOrderPacked     = "cloudify_order_tpl_order_packed"
 	KeyWebhookSecret      = "cloudify_order_webhook_secret"
 	KeyPaymentBankBIN     = "cloudify_order_payment_bank_bin"
 	KeyPaymentAccountNo   = "cloudify_order_payment_account_no"
@@ -48,18 +50,21 @@ const (
 // AllKeys lists every setting this package reads.
 var AllKeys = []string{
 	KeyWatchEnabled, KeyNotifyEnabled, KeyNotifyKinds, KeyWindowDays, KeyPollSeconds,
-	KeyTplCreated, KeyTplStatus, KeyTplUpdated, KeyPaymentBankBIN, KeyPaymentAccountNo, KeyPaymentAccountName,
+	KeyTplCreated, KeyTplStatus, KeyTplUpdated, KeyTplOrderApproved, KeyTplOrderPacked,
+	KeyPaymentBankBIN, KeyPaymentAccountNo, KeyPaymentAccountName,
 	KeyPaymentProfiles, KeyDeliveryWatchEnabled, KeyDeliveryNotifyEnabled, KeyDeliveryNotifyKinds,
 	KeyDeliveryTplStarted, KeyDeliveryTplStatus, KeyDeliveryEndpoint,
 	KeyOwnerNotifyEnabled, KeyTplOwnerCreated, KeyTplOwnerUpdated, KeyTplGroupCreated, KeyTplGroupUpdated,
 }
 
 // Default templates. Placeholders: {ma_don} {khach_hang} {trang_thai}
-// {trang_thai_cu} {tong_tien} {ngay}.
+// {trang_thai_cu} {tong_tien} {ngay} {phieu_xuat}.
 const (
-	DefaultTplCreated = "Đơn hàng {ma_don} của quý khách đã được tạo ngày {ngay}, tổng tiền {tong_tien}. Cảm ơn quý khách đã đặt hàng!"
-	DefaultTplStatus  = "Đơn hàng {ma_don} của quý khách đã chuyển sang trạng thái: {trang_thai}."
-	DefaultTplUpdated = "Đơn hàng {ma_don} của quý khách vừa được cập nhật. Tổng tiền hiện tại {tong_tien}, trạng thái: {trang_thai}."
+	DefaultTplCreated       = "Đơn hàng {ma_don} của quý khách đã được tạo ngày {ngay}, tổng tiền {tong_tien}. Cảm ơn quý khách đã đặt hàng!"
+	DefaultTplStatus        = "Đơn hàng {ma_don} của quý khách đã chuyển sang trạng thái: {trang_thai}."
+	DefaultTplUpdated       = "Đơn hàng {ma_don} của quý khách vừa được cập nhật. Tổng tiền hiện tại {tong_tien}, trạng thái: {trang_thai}."
+	DefaultTplOrderApproved = "Dạ đơn hàng {ma_don} của anh/chị đã được duyệt và bắt đầu được soạn ạ."
+	DefaultTplOrderPacked   = "Dạ đơn hàng {ma_don} của anh/chị đã hoàn thành đóng gói và sẵn sàng giao ạ."
 
 	// Delivery list templates. Extra placeholders: {so_bang_ke} {phieu_xuat}
 	// {nha_van_chuyen} {nguoi_giao} {dia_chi} {tien_thu} {trang_thai_giao}.
@@ -147,6 +152,8 @@ func ParseSettings(values map[string]string) Settings {
 			KindCreated:         orDefault(values[KeyTplCreated], DefaultTplCreated),
 			KindStatusChanged:   orDefault(values[KeyTplStatus], DefaultTplStatus),
 			KindUpdated:         orDefault(values[KeyTplUpdated], DefaultTplUpdated),
+			KindOrderApproved:   orDefault(values[KeyTplOrderApproved], DefaultTplOrderApproved),
+			KindOrderPacked:     orDefault(values[KeyTplOrderPacked], DefaultTplOrderPacked),
 			KindDeliveryStarted: orDefault(values[KeyDeliveryTplStarted], DefaultTplDeliveryStarted),
 			KindDeliveryStatus:  orDefault(values[KeyDeliveryTplStatus], DefaultTplDeliveryStatus),
 		},
@@ -181,7 +188,7 @@ func ParseSettings(values map[string]string) Settings {
 	}
 	for _, kind := range strings.Split(kinds, ",") {
 		switch kind = strings.TrimSpace(kind); kind {
-		case KindCreated, KindStatusChanged, KindUpdated:
+		case KindCreated, KindStatusChanged, KindUpdated, KindOrderApproved, KindOrderPacked:
 			s.NotifyKinds[kind] = true
 		}
 	}
@@ -260,6 +267,7 @@ func Render(tpl string, event models.CloudifyOrderEvent) string {
 		"{trang_thai_cu}", StatusName(event.PrevStatus),
 		"{tong_tien}", FormatVND(event.Total),
 		"{ngay}", FormatDate(event.OrderDate),
+		"{phieu_xuat}", event.ExportSlipCodes,
 	)
 	return strings.TrimSpace(replacer.Replace(tpl))
 }

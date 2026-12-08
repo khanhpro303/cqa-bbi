@@ -10,8 +10,10 @@ import (
 
 // Previous is the stored state of one order the diff compares against.
 type Previous struct {
-	Status      string
-	Fingerprint string
+	Status         string
+	Fingerprint    string
+	ApprovalStatus string
+	UpdatedAt      time.Time
 }
 
 // Change is one detected difference between a fetched order and its snapshot.
@@ -33,7 +35,9 @@ type DiffOptions struct {
 	// FreshAfter (delivery lists): a line first seen now but added to its
 	// list before this time, say while the watch was off, is recorded
 	// without telling the customer it is on its way. Zero disables it.
-	FreshAfter time.Time
+	FreshAfter   time.Time
+	approvalByID map[int64]string
+	observedAt   time.Time
 }
 
 // Diff compares fetched orders with their previous snapshots. Every fetched
@@ -47,7 +51,14 @@ func Diff(prev map[int64]Previous, orders []Order, opts DiffOptions) (changes []
 		}
 		seen[order.ID] = true
 		before, known := prev[order.ID]
-		if known && before.Fingerprint == order.Fingerprint {
+		if !opts.observedAt.IsZero() && before.UpdatedAt.After(opts.observedAt) {
+			continue
+		}
+		if order.ApprovalStatus == "" {
+			order.ApprovalStatus = before.ApprovalStatus
+		}
+		fingerprintChanged := !known || before.Fingerprint != order.Fingerprint
+		if !fingerprintChanged && before.ApprovalStatus == order.ApprovalStatus {
 			continue
 		}
 		updates = append(updates, order)
@@ -62,8 +73,11 @@ func Diff(prev map[int64]Previous, orders []Order, opts DiffOptions) (changes []
 			changes = append(changes, Change{Kind: KindCreated, Order: order})
 		case before.Status != order.Status:
 			changes = append(changes, Change{Kind: KindStatusChanged, Order: order, PrevStatus: before.Status, PrevFingerprint: before.Fingerprint})
-		default:
+		case fingerprintChanged:
 			changes = append(changes, Change{Kind: KindUpdated, Order: order, PrevStatus: before.Status, PrevFingerprint: before.Fingerprint})
+		}
+		if becameApproved(before, order) || (!known && order.ApprovalStatus == approvalApproved && NormalizeStatus(order.Status) != "3") {
+			changes = append(changes, Change{Kind: KindOrderApproved, Order: order, PrevStatus: before.Status})
 		}
 	}
 	return changes, updates

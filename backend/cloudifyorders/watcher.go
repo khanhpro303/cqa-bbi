@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	reconcileEvery  = 30 * time.Second
-	tenantTick      = 3 * time.Second
-	leaseFor        = 90 * time.Second
-	pollTimeout     = 2 * time.Minute
-	deliveryTimeout = 40 * time.Second
+	reconcileEvery    = 30 * time.Second
+	tenantTick        = 3 * time.Second
+	leaseFor          = 90 * time.Second
+	pollTimeout       = 2 * time.Minute
+	deliveryTimeout   = 40 * time.Second
+	exportPollTimeout = 15 * time.Second
 )
 
 // Watcher runs one polling loop per tenant that turned the watcher on. A
@@ -271,7 +272,11 @@ func (w *Watcher) poll(ctx context.Context, tenantID string, watch models.Cloudi
 		return
 	}
 	seeding := watch.SeededAt == nil
-	result, err := Ingest(ctx, w.DB, tenantID, rows, SourcePoll, diffOptions(watch), now)
+	opts := diffOptions(watch)
+	if settings.Notifies(KindOrderApproved) {
+		opts.approvalByID = readMissingApprovalStatuses(pollCtx, fetcher, tenantID, rows)
+	}
+	result, err := Ingest(ctx, w.DB, tenantID, rows, SourcePoll, opts, now)
 	if err != nil {
 		w.fail(ctx, tenantID, err)
 		return
@@ -280,6 +285,15 @@ func (w *Watcher) poll(ctx context.Context, tenantID string, watch models.Cloudi
 	if seeding {
 		updates["seeded_at"] = now
 		log.Printf("[cloudify-orders] tenant %s seeded with %d orders", tenantID, result.Fetched)
+	}
+	if cloudify, ok := fetcher.(*cloudifyFetcher); ok {
+		baselineSaved, err := w.pollPackingProgress(pollCtx, cloudify, tenantID, watch.ExportSeededAt, rows, now)
+		if err != nil {
+			log.Printf("[cloudify-export-slips] tenant=%s poll failed: %v", tenantID, err)
+		}
+		if baselineSaved && watch.ExportSeededAt == nil {
+			updates["export_seeded_at"] = now
+		}
 	}
 	w.updatePollStatus(ctx, tenantID, updates)
 	if len(result.Events) > 0 {
@@ -345,5 +359,9 @@ func IngestByCode(ctx context.Context, database *gorm.DB, fetcher Fetcher, tenan
 	if err != nil {
 		return IngestResult{}, err
 	}
-	return Ingest(ctx, database, tenantID, rows, SourceWebhook, diffOptions(watch), now)
+	opts := diffOptions(watch)
+	if settings, err := LoadSettings(database.WithContext(ctx), tenantID); err == nil && settings.Notifies(KindOrderApproved) {
+		opts.approvalByID = readMissingApprovalStatuses(ctx, fetcher, tenantID, rows)
+	}
+	return Ingest(ctx, database, tenantID, rows, SourceWebhook, opts, now)
 }

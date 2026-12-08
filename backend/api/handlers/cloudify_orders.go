@@ -136,6 +136,8 @@ type cloudifyOrderSettingsBody struct {
 	TplCreated              *string                         `json:"template_created"`
 	TplStatus               *string                         `json:"template_status_changed"`
 	TplUpdated              *string                         `json:"template_updated"`
+	TplOrderApproved        *string                         `json:"template_order_approved"`
+	TplOrderPacked          *string                         `json:"template_order_packed"`
 	PaymentBankBIN          *string                         `json:"payment_bank_bin"`
 	PaymentAccountNo        *string                         `json:"payment_account_no"`
 	PaymentAccountName      *string                         `json:"payment_account_name"`
@@ -170,7 +172,10 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 	var events []models.CloudifyOrderEvent
 	db.DB.Omit("receipt_data").Where("tenant_id = ?", tenantID).Order("created_at DESC").Limit(50).Find(&events)
 	kinds := []string{}
-	for _, k := range []string{cloudifyorders.KindCreated, cloudifyorders.KindStatusChanged, cloudifyorders.KindUpdated} {
+	for _, k := range []string{
+		cloudifyorders.KindCreated, cloudifyorders.KindStatusChanged, cloudifyorders.KindUpdated,
+		cloudifyorders.KindOrderApproved, cloudifyorders.KindOrderPacked,
+	} {
 		if settings.NotifyKinds[k] {
 			kinds = append(kinds, k)
 		}
@@ -193,6 +198,8 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 			"template_created":           settings.Templates[cloudifyorders.KindCreated],
 			"template_status_changed":    settings.Templates[cloudifyorders.KindStatusChanged],
 			"template_updated":           settings.Templates[cloudifyorders.KindUpdated],
+			"template_order_approved":    settings.Templates[cloudifyorders.KindOrderApproved],
+			"template_order_packed":      settings.Templates[cloudifyorders.KindOrderPacked],
 			"payment_bank_bin":           settings.PaymentAccount.BankBIN,
 			"payment_account_no":         settings.PaymentAccount.AccountNo,
 			"payment_account_name":       settings.PaymentAccount.AccountName,
@@ -255,7 +262,8 @@ func SaveCloudifyOrderWatch(c *gin.Context) {
 		kinds := []string{}
 		for _, k := range body.NotifyKinds {
 			switch k {
-			case cloudifyorders.KindCreated, cloudifyorders.KindStatusChanged, cloudifyorders.KindUpdated:
+			case cloudifyorders.KindCreated, cloudifyorders.KindStatusChanged, cloudifyorders.KindUpdated,
+				cloudifyorders.KindOrderApproved, cloudifyorders.KindOrderPacked:
 				kinds = append(kinds, k)
 			default:
 				c.JSON(http.StatusBadRequest, gin.H{"error": "loại sự kiện không hợp lệ: " + k})
@@ -294,6 +302,8 @@ func SaveCloudifyOrderWatch(c *gin.Context) {
 		cloudifyorders.KeyTplCreated:         body.TplCreated,
 		cloudifyorders.KeyTplStatus:          body.TplStatus,
 		cloudifyorders.KeyTplUpdated:         body.TplUpdated,
+		cloudifyorders.KeyTplOrderApproved:   body.TplOrderApproved,
+		cloudifyorders.KeyTplOrderPacked:     body.TplOrderPacked,
 		cloudifyorders.KeyDeliveryTplStarted: body.TplDeliveryStarted,
 		cloudifyorders.KeyDeliveryTplStatus:  body.TplDeliveryStatus,
 		cloudifyorders.KeyTplOwnerCreated:    body.TplOwnerCreated,

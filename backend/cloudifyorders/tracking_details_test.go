@@ -22,10 +22,10 @@ func TestTrackedOrderDetailsMatchesOrderAndCustomer(t *testing.T) {
 		{"id": float64(17), "MA_HOA_DON": "ĐH000016", "MA_KHACH_HANG": "S084"},
 		{"id": float64(16), "MA_HOA_DON": "ĐH000017", "MA_KHACH_HANG": "S084"},
 	}
-	if _, err := trackedOrderDetails(wrong, tracked); !errors.Is(err, ErrTrackedOrderNotFound) {
+	if _, _, err := trackedOrderDetails(wrong, tracked); !errors.Is(err, ErrTrackedOrderNotFound) {
 		t.Fatalf("wrong order or customer must yield not found, got %v", err)
 	}
-	got, err := trackedOrderDetails(append(wrong, valid), tracked)
+	got, _, err := trackedOrderDetails(append(wrong, valid), tracked)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,12 +36,12 @@ func TestTrackedOrderDetailsMatchesOrderAndCustomer(t *testing.T) {
 	if got.Lines[0] != wantLine {
 		t.Fatalf("line = %#v, want %#v", got.Lines[0], wantLine)
 	}
-	if _, err := trackedOrderDetails([]map[string]any{valid, valid}, tracked); err == nil {
+	if _, _, err := trackedOrderDetails([]map[string]any{valid, valid}, tracked); err == nil {
 		t.Fatal("duplicate exact Cloudify matches must be rejected")
 	}
 	valid["GHI_CHU"] = false
 	valid["DON_DAT_HANG_CHI_TIET"] = []any{}
-	got, err = trackedOrderDetails([]map[string]any{valid}, tracked)
+	got, _, err = trackedOrderDetails([]map[string]any{valid}, tracked)
 	if err != nil || got.Note != "" || got.Lines == nil || len(got.Lines) != 0 {
 		t.Fatalf("empty optional details got %#v, err=%v", got, err)
 	}
@@ -63,11 +63,11 @@ func TestTrackedOrderDetailsKeepExactERPIdentity(t *testing.T) {
 			}
 			row := sampleRow(16, tracked.OrderCode, "1")
 			row["MA_KHACH_HANG"] = tc.bad
-			if _, err := trackedOrderDetails([]map[string]any{row}, tracked); !errors.Is(err, ErrTrackedOrderNotFound) {
+			if _, _, err := trackedOrderDetails([]map[string]any{row}, tracked); !errors.Is(err, ErrTrackedOrderNotFound) {
 				t.Fatalf("order moved to another ERP customer: %v", err)
 			}
 			row["MA_KHACH_HANG"] = tc.good
-			if _, err := trackedOrderDetails([]map[string]any{row}, tracked); err != nil {
+			if _, _, err := trackedOrderDetails([]map[string]any{row}, tracked); err != nil {
 				t.Fatalf("matching ERP customer: %v", err)
 			}
 		})

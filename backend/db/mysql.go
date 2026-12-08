@@ -81,6 +81,7 @@ func AutoMigrate() error {
 		&models.PancakeLabelSnapshot{},
 		&models.CloudifyOrderWatch{},
 		&models.CloudifyOrderSnapshot{},
+		&models.CloudifyOrderExportSnapshot{},
 		&models.CloudifyDeliverySnapshot{},
 		&models.CloudifyOrderEvent{},
 		&models.CloudifyOrderConfirmation{},

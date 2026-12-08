@@ -26,7 +26,13 @@ const (
 	KindCreated       = "created"
 	KindStatusChanged = "status_changed"
 	KindUpdated       = "updated"
+	KindOrderApproved = "order_approved"
+	KindOrderPacked   = "order_packed"
 )
+
+func IsOrderProgressKind(kind string) bool {
+	return kind == KindOrderApproved || kind == KindOrderPacked
+}
 
 // Sources.
 const (
@@ -87,6 +93,7 @@ type Order struct {
 
 	CustomerERPLabel string
 	CustomerERPID    int64
+	ApprovalStatus   string
 }
 
 // ParseOrder reads one raw saorders/search row. It returns false for rows
@@ -113,6 +120,7 @@ func ParseOrder(raw map[string]any) (Order, bool) {
 
 		CustomerERPLabel: exactLabel,
 		CustomerERPID:    customerID,
+		ApprovalStatus:   approvalStatus(raw),
 	}
 	return order, true
 }

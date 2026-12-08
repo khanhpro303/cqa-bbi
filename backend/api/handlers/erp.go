@@ -19,6 +19,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
+	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -2798,7 +2799,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 				break
 			}
 
-			var record map[string]interface{}
+			var record, matchedRow map[string]interface{}
 			wantedCode := foldDebtSearch(code)
 			handoverOnly := c.GetBool(zaloHandoverOrderQueryKey)
 			ownCodes := ownCustomerCodesLeading(permCtx, tenantID)
@@ -2817,6 +2818,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 						"scope": scopeType, "count": 2, "orders": []map[string]interface{}{}})
 					return
 				}
+				matchedRow = item
 				record = normalizeOrderRecord(item)
 				if handoverOnly {
 					record["erp_row_id"], _ = orderRowID(item)
@@ -2846,8 +2848,14 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 				return
 			}
 
-			if !c.GetBool(zaloHandoverOrderQueryKey) {
-				addOrderAppointments(c.Request.Context(), client, []map[string]interface{}{record})
+			if !handoverOnly {
+				ctx := c.Request.Context()
+				slips, fresh := cloudifyorders.LookupOrderExportSlips(ctx, db.DB, client, tenantID, matchedRow, data)
+				record["export_slips"] = slips
+				if !fresh {
+					record["export_slips_unavailable"] = true
+				}
+				addOrderAppointments(ctx, client, []map[string]interface{}{record})
 			}
 			writeAuditLog(tenantID, permCtx, resource, scopeType, productGroups, search, http.StatusOK, 1, c.ClientIP())
 			c.JSON(http.StatusOK, gin.H{
