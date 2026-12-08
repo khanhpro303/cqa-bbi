@@ -109,64 +109,12 @@ func (s *personalZaloOrderDraftSender) Recipients(ctx context.Context, tenantID,
 
 func (s *personalZaloOrderDraftSender) SendPage(ctx context.Context, tenantID, customerCode string, detectedAt time.Time,
 	to cloudifyorders.InternbotDraftRecipient, deliveryID, filename string, png []byte, caption string) error {
-	if s == nil || s.cfg == nil || s.database == nil || strings.TrimSpace(s.cfg.PersonalZaloGatewayBaseURL) == "" {
-		return errors.New("personal Zalo order drafts are not configured")
-	}
-	decodedDeliveryID, err := hex.DecodeString(deliveryID)
-	if len(deliveryID) != 64 || len(decodedDeliveryID) != 32 || err != nil {
-		return errors.New("invalid personal Zalo order draft delivery id")
-	}
 	if len(png) == 0 || len(png) > 2<<20 {
 		return errors.New("personal Zalo order draft image exceeds the gateway limit")
 	}
-	var channel models.Channel
-	err = s.database.WithContext(ctx).
-		Where("tenant_id = ? AND id = ? AND channel_type = ?", tenantID, to.ChannelID, "personal_zalo_import").
-		Take(&channel).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return cloudifyorders.ErrInternbotDraftTargetChanged
-	}
+	account, channel, err := s.checkOrderTarget(ctx, tenantID, customerCode, detectedAt, to, deliveryID)
 	if err != nil {
 		return err
-	}
-	if channel.ExternalID != to.AccountExternalID {
-		return cloudifyorders.ErrInternbotDraftTargetChanged
-	}
-	groups, err := personalZaloCustomerGroups(s.database.WithContext(ctx), tenantID, strings.TrimSpace(customerCode))
-	if err != nil {
-		return err
-	}
-	if to.CustomerDelivery {
-		linked := false
-		for _, group := range groups {
-			linked = linked || (group.ChannelID == channel.ID && group.ZaloGroupID == to.GroupID)
-		}
-		if !linked {
-			return cloudifyorders.ErrInternbotDraftTargetChanged
-		}
-		allowed, err := personalZaloCustomerReceiptAllowed(ctx, channel, to.GroupID, detectedAt)
-		if err != nil {
-			return err
-		}
-		if !allowed {
-			return cloudifyorders.ErrInternbotDraftTargetChanged
-		}
-	} else if err := s.checkSupervisorReceiptTarget(ctx, channel, to, personalZaloCustomerGroupIDs(groups), detectedAt); err != nil {
-		return err
-	}
-	accounts, err := listPersonalZaloGatewayAccountsContext(ctx, s.cfg.PersonalZaloGatewayBaseURL)
-	if err != nil {
-		return err
-	}
-	account := findPersonalZaloGatewayAccount(accounts, tenantID, channel.ID)
-	if account == nil || account.ID == "" || account.AccountExternalID != channel.ExternalID {
-		return cloudifyorders.ErrInternbotDraftTargetChanged
-	}
-	if account.Status != "connected" {
-		return errPersonalZaloGatewayDisconnected
-	}
-	if account.ZaloUID != channel.ExternalID {
-		return cloudifyorders.ErrInternbotDraftTargetChanged
 	}
 	payload := struct {
 		TenantID          string `json:"tenantId"`
@@ -182,8 +130,104 @@ func (s *personalZaloOrderDraftSender) SendPage(ctx context.Context, tenantID, c
 		GroupID: to.GroupID, DeliveryID: deliveryID, Filename: filename,
 		ImageBase64: base64.StdEncoding.EncodeToString(png), Caption: caption,
 	}
-	path := "/api/v1/accounts/" + url.PathEscape(account.ID) + "/orders/receipt"
+	path := "/api/v1/accounts/" + url.PathEscape(account) + "/orders/receipt"
 	return postPersonalZaloOrderDraft(ctx, s.cfg.PersonalZaloGatewayBaseURL, path, payload)
+}
+
+// SendNotice posts a text notice (a delivery list notice) to the same
+// destinations as order receipts, after the same checks.
+func (s *personalZaloOrderDraftSender) SendNotice(ctx context.Context, tenantID, customerCode string, detectedAt time.Time,
+	to cloudifyorders.InternbotDraftRecipient, deliveryID, text string) error {
+	text = strings.TrimSpace(text)
+	if text == "" || len([]rune(text)) > personalZaloNoticeMaxChars {
+		return errors.New("personal Zalo notice is empty or too long")
+	}
+	account, channel, err := s.checkOrderTarget(ctx, tenantID, customerCode, detectedAt, to, deliveryID)
+	if err != nil {
+		return err
+	}
+	payload := struct {
+		TenantID          string `json:"tenantId"`
+		ChannelID         string `json:"channelId"`
+		AccountExternalID string `json:"accountExternalId"`
+		GroupID           string `json:"groupId"`
+		DeliveryID        string `json:"deliveryId"`
+		Text              string `json:"text"`
+	}{
+		TenantID: tenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
+		GroupID: to.GroupID, DeliveryID: deliveryID, Text: text,
+	}
+	path := "/api/v1/accounts/" + url.PathEscape(account) + "/orders/notice"
+	return postPersonalZaloOrderDraft(ctx, s.cfg.PersonalZaloGatewayBaseURL, path, payload)
+}
+
+// personalZaloNoticeMaxChars matches the gateway's limit for order notices.
+const personalZaloNoticeMaxChars = 4000
+
+var _ cloudifyorders.PersonalNoticeSender = (*personalZaloOrderDraftSender)(nil)
+
+// checkOrderTarget rechecks the channel, the customer's group and the
+// connected gateway account right before a send, and returns the gateway
+// account id.
+func (s *personalZaloOrderDraftSender) checkOrderTarget(ctx context.Context, tenantID, customerCode string, detectedAt time.Time,
+	to cloudifyorders.InternbotDraftRecipient, deliveryID string) (string, models.Channel, error) {
+	var channel models.Channel
+	if s == nil || s.cfg == nil || s.database == nil || strings.TrimSpace(s.cfg.PersonalZaloGatewayBaseURL) == "" {
+		return "", channel, errors.New("personal Zalo order drafts are not configured")
+	}
+	decodedDeliveryID, err := hex.DecodeString(deliveryID)
+	if len(deliveryID) != 64 || len(decodedDeliveryID) != 32 || err != nil {
+		return "", channel, errors.New("invalid personal Zalo order draft delivery id")
+	}
+	err = s.database.WithContext(ctx).
+		Where("tenant_id = ? AND id = ? AND channel_type = ?", tenantID, to.ChannelID, "personal_zalo_import").
+		Take(&channel).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", channel, cloudifyorders.ErrInternbotDraftTargetChanged
+	}
+	if err != nil {
+		return "", channel, err
+	}
+	if channel.ExternalID != to.AccountExternalID {
+		return "", channel, cloudifyorders.ErrInternbotDraftTargetChanged
+	}
+	groups, err := personalZaloCustomerGroups(s.database.WithContext(ctx), tenantID, strings.TrimSpace(customerCode))
+	if err != nil {
+		return "", channel, err
+	}
+	if to.CustomerDelivery {
+		linked := false
+		for _, group := range groups {
+			linked = linked || (group.ChannelID == channel.ID && group.ZaloGroupID == to.GroupID)
+		}
+		if !linked {
+			return "", channel, cloudifyorders.ErrInternbotDraftTargetChanged
+		}
+		allowed, err := personalZaloCustomerReceiptAllowed(ctx, channel, to.GroupID, detectedAt)
+		if err != nil {
+			return "", channel, err
+		}
+		if !allowed {
+			return "", channel, cloudifyorders.ErrInternbotDraftTargetChanged
+		}
+	} else if err := s.checkSupervisorReceiptTarget(ctx, channel, to, personalZaloCustomerGroupIDs(groups), detectedAt); err != nil {
+		return "", channel, err
+	}
+	accounts, err := listPersonalZaloGatewayAccountsContext(ctx, s.cfg.PersonalZaloGatewayBaseURL)
+	if err != nil {
+		return "", channel, err
+	}
+	account := findPersonalZaloGatewayAccount(accounts, tenantID, channel.ID)
+	if account == nil || account.ID == "" || account.AccountExternalID != channel.ExternalID {
+		return "", channel, cloudifyorders.ErrInternbotDraftTargetChanged
+	}
+	if account.Status != "connected" {
+		return "", channel, errPersonalZaloGatewayDisconnected
+	}
+	if account.ZaloUID != channel.ExternalID {
+		return "", channel, cloudifyorders.ErrInternbotDraftTargetChanged
+	}
+	return account.ID, channel, nil
 }
 
 func personalZaloCustomerReceiptAllowed(ctx context.Context, channel models.Channel, groupID string, detectedAt time.Time) (bool, error) {

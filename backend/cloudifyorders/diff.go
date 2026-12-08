@@ -30,6 +30,10 @@ type DiffOptions struct {
 	// before this day is old data entering the window (for example after the
 	// window was widened), not a new order. Zero disables the check.
 	CreatedCutoff time.Time
+	// FreshAfter (delivery lists): a line first seen now but added to its
+	// list before this time, say while the watch was off, is recorded
+	// without telling the customer it is on its way. Zero disables it.
+	FreshAfter time.Time
 }
 
 // Diff compares fetched orders with their previous snapshots. Every fetched

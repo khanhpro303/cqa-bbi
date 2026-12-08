@@ -74,3 +74,40 @@ func TestHashWebhookSecretIsStable(t *testing.T) {
 		t.Fatal("expected hex sha256")
 	}
 }
+
+func TestApplyCloudifyDeliverySettings(t *testing.T) {
+	on, off := true, false
+	endpoint := " /giao_hang_bang_ke/search/ "
+	values := map[string]string{}
+	err := applyCloudifyDeliverySettings(cloudifyOrderSettingsBody{
+		DeliveryWatchEnabled: &on, DeliveryNotifyEnabled: &off,
+		DeliveryNotifyKinds: []string{"delivery_started", "delivery_started"}, DeliveryEndpoint: &endpoint,
+	}, values)
+	if err != nil || values[cloudifyorders.KeyDeliveryWatchEnabled] != "true" || values[cloudifyorders.KeyDeliveryNotifyEnabled] != "false" ||
+		values[cloudifyorders.KeyDeliveryNotifyKinds] != "delivery_started" || values[cloudifyorders.KeyDeliveryEndpoint] != "giao_hang_bang_ke/search" {
+		t.Fatalf("values = %v, err = %v", values, err)
+	}
+	values = map[string]string{}
+	if err := applyCloudifyDeliverySettings(cloudifyOrderSettingsBody{DeliveryNotifyKinds: []string{}}, values); err != nil ||
+		values[cloudifyorders.KeyDeliveryNotifyKinds] != "none" {
+		t.Fatalf("no kinds = %v, %v", values, err)
+	}
+	for _, body := range []cloudifyOrderSettingsBody{
+		{DeliveryNotifyKinds: []string{"created"}},
+		{DeliveryEndpoint: deliveryEndpointText("https://evil.test/x")},
+		{DeliveryEndpoint: deliveryEndpointText("../web/session")},
+		{DeliveryEndpoint: deliveryEndpointText("a b")},
+	} {
+		if err := applyCloudifyDeliverySettings(body, map[string]string{}); err == nil {
+			t.Errorf("accepted %+v", body)
+		}
+	}
+	values = map[string]string{}
+	empty := ""
+	if err := applyCloudifyDeliverySettings(cloudifyOrderSettingsBody{DeliveryEndpoint: &empty}, values); err != nil ||
+		values[cloudifyorders.KeyDeliveryEndpoint] != "" {
+		t.Fatalf("clearing the endpoint = %v, %v", values, err)
+	}
+}
+
+func deliveryEndpointText(s string) *string { return &s }

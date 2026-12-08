@@ -1154,17 +1154,22 @@ export class ZaloAccountPool {
     chatbot.guards.directEchoIds.recordSent(threadKey, id);
   }
 
+  /**
+   * Sends a Cloudify order receipt page (an image with its caption) or, with
+   * no image, an order notice text (a delivery list notice) to a customer
+   * group or an Internbot supervisor group, at most once per delivery id.
+   */
   async sendInternbotOrderDraft(accountId: string, input: {
     tenantId: string;
     channelId: string;
     accountExternalId: string;
     groupId: string;
     deliveryId: string;
-    filename: string;
+    filename?: string;
     caption: string;
-    image: Buffer;
-    width: number;
-    height: number;
+    image?: Buffer;
+    width?: number;
+    height?: number;
     digest: string;
   }, requestClosed: () => boolean = () => false): Promise<InternbotOrderDraftOutcome> {
     const instance = this.instances.get(accountId);
@@ -1215,14 +1220,18 @@ export class ZaloAccountPool {
         chatbot.guards.echoShield.recordSent(chatbotThreadKey('group', input.groupId), input.caption);
         recordAttempt();
         invoked = true;
-        await instance.api.sendMessage({
-          msg: input.caption,
-          attachments: [{
-            data: input.image,
-            filename: input.filename,
-            metadata: { totalSize: input.image.length, width: input.width, height: input.height },
-          }],
-        }, input.groupId, 1);
+        if (input.image && input.filename) {
+          await instance.api.sendMessage({
+            msg: input.caption,
+            attachments: [{
+              data: input.image,
+              filename: input.filename,
+              metadata: { totalSize: input.image.length, width: input.width ?? 0, height: input.height ?? 0 },
+            }],
+          }, input.groupId, 1);
+        } else {
+          await instance.api.sendMessage(input.caption, input.groupId, 1);
+        }
         await this.store.completeOrderDraftDelivery(
           accountId,
           input.deliveryId,

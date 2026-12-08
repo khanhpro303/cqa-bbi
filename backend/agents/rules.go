@@ -71,6 +71,8 @@ var toolRules = map[string]ruleNeed{
 	// have the tool.
 	engine.PromptRecommendTool:       {tools: []string{ToolRecommendProducts}},
 	engine.PromptPurchaseHistoryTool: {tools: []string{ToolPurchaseHistory}},
+	// The lookup_delivery tool description.
+	engine.PromptDeliveryTool: {tools: []string{ToolLookupDelivery}},
 
 	engine.PromptComplaintBot:            needComplaints,
 	engine.PromptPZComplaintRules:        needComplaints,

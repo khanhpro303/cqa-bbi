@@ -46,6 +46,7 @@ var toolCatalog = []ToolInfo{
 	{Name: "lookup_b2b_promotions", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "find_customer", Group: ToolGroupCustomers, Tiers: bothTiers},
 	{Name: "lookup_order", Group: ToolGroupOrders, Tiers: bothTiers},
+	{Name: ToolLookupDelivery, Group: ToolGroupOrders, Tiers: bothTiers},
 	{Name: "lookup_debt", Group: ToolGroupDebt, Tiers: bothTiers},
 	{Name: ToolLookupCustomerDebt, Group: ToolGroupDebt, Tiers: bothTiers},
 	{Name: ToolDraftDebtReminder, Group: ToolGroupDebt, Tiers: []string{TierPrivate}},
@@ -76,6 +77,7 @@ var toolCatalog = []ToolInfo{
 const (
 	ToolComplaintRecord           = "complaint_record"
 	ToolLookupOrder               = "lookup_order"
+	ToolLookupDelivery            = "lookup_delivery" // Cloudify delivery lists (bảng kê giao hàng)
 	ToolLookupDebt                = "lookup_debt"
 	ToolLookupCustomerDebt        = "lookup_customer_debt"
 	ToolDraftDebtReminder         = "draft_debt_reminder"

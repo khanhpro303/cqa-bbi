@@ -64,6 +64,24 @@ Zalo OA, Chatbot và Internbot cùng đối chiếu mã MA đầy đủ trong ER
 - **Chatbot** gửi trực tiếp vào nhóm khách đã duyệt, được liên kết đúng mã khách trên đơn trong CRM và do kênh Zalo cá nhân đó phụ trách. Cần bật **Theo dõi đơn hàng Cloudify**, **Nhắn Zalo cho khách**, loại sự kiện **Đơn mới** và trả lời nhóm trên kênh. Nhóm do Zalo OA phụ trách tiếp tục nhận phiếu qua OA.
 - **Internbot** gửi ảnh có chú thích **BẢN NHÁP** vào nhóm giám thị đã chọn. Cần bật **Theo dõi đơn hàng Cloudify** và chế độ **Internbot**. Tài khoản phải có mặt trong nhóm CRM liên kết đúng mã khách, đồng thời nhóm giám thị phải là nhóm nội bộ. Luồng này vẫn chạy khi công tắc **Nhắn Zalo cho khách** tắt.
 
+## Báo khách khi đơn lên bảng kê giao hàng (BKGH)
+
+Kho lập **Bảng kê giao hàng** trên Cloudify khi xếp hàng đi giao. Mỗi dòng của bảng kê là một phiếu xuất của một khách, và phiếu xuất cho biết nó lập từ đơn hàng nào. CQA coi một phiếu xuất vừa được thêm vào bảng kê là hàng của khách **đang được giao**, kể cả khi dòng được thêm vào một bảng kê lập từ hôm trước.
+
+1. Mở thẻ **Báo đơn hàng Cloudify cho khách qua Zalo**, mục **Bảng kê giao hàng (BKGH)**.
+2. Bật **Theo dõi bảng kê giao hàng**. Lần quét đầu chỉ ghi nhận các dòng đang có, không nhắn khách. CQA đọc bảng kê 3 ngày gần nhất theo cùng chu kỳ quét với đơn hàng.
+3. Bật **Nhắn khách khi đơn lên bảng kê**. Câu báo khách sửa ở biểu tượng cấu hình, mục **3. Báo giao hàng (bảng kê)**. Mặc định: `Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ.`
+
+Biến dùng được trong câu báo: `{ma_don}`, `{khach_hang}`, `{so_bang_ke}`, `{phieu_xuat}`, `{nha_van_chuyen}`, `{nguoi_giao}`, `{dia_chi}`, `{tien_thu}` (tiền thu khi giao), `{trang_thai_giao}`, `{trang_thai_cu}` và `{ngay}` (ngày lên bảng kê). Một khách có nhiều phiếu trên cùng bảng kê nhận một tin, liệt kê các mã đơn.
+
+- Tin đi vào đúng các nhóm như tin báo đơn hàng: nhóm Zalo OA gắn mã khách, nhóm khách của kênh Zalo cá nhân chế độ Chatbot (gửi dạng chữ), và nhóm giám thị của Internbot (bản nháp có dòng đầu **[Internbot] BẢN NHÁP BÁO GIAO HÀNG**).
+- Công tắc của bảng kê tách riêng với công tắc báo đơn hàng: có thể chỉ bật một trong hai.
+- Dòng lên bảng kê quá 6 giờ mới được phát hiện (ví dụ khi đang tắt theo dõi) thì chỉ ghi nhận, không nhắn khách.
+- Loại **Đổi trạng thái giao** mặc định tắt. Trên Cloudify hiện tại, trạng thái dòng bảng kê gần như luôn là **Chờ giao**, nên chỉ việc “lên bảng kê” là đáng tin.
+- Ô **API bảng kê** để trống: CQA đọc bảng kê qua JSON-RPC của Cloudify bằng tài khoản ERP đã cấu hình. Chỉ điền khi Cloudify mở API REST riêng cho bảng kê (ví dụ `giao_hang_bang_ke/search`).
+
+AI cũng tra được bảng kê bằng công cụ MCP `lookup_delivery` (Langflow và agent native), cùng phạm vi khách như `lookup_order`. Mô tả công cụ sửa trong AI Engine › prompt **Tra bảng kê giao hàng (đơn đang đi giao)**.
+
 ## Webhook (tuỳ chọn, độ trễ khoảng 1 giây)
 
 Nếu bên Cloudify bật được **Automated Action → Send Webhook Notification** (Odoo 17 trở lên) trên model đơn bán hàng, khi tạo hoặc khi cập nhật:

@@ -50,6 +50,7 @@ Mỗi lượt chatbot Zalo OA ghi mã agent đã trả lời vào nhật ký chi
 |---|---|
 | Thiếu dữ liệu ERP, tồn kho với khách, tư vấn tính năng sản phẩm | một công cụ nhóm sản phẩm (`search_products`, `search_product_variants`, `inventory_by_sku`, `inventory_by_line`) |
 | Tra đơn của khách | `lookup_order` |
+| Mô tả công cụ tra bảng kê giao hàng (đơn đang đi giao) | `lookup_delivery` |
 | Lên đơn qua chatbot (giỏ hàng) | một công cụ `order_cart_*` |
 | Gửi kèm ảnh từ tài liệu (Zalo OA, Zalo cá nhân), khách chưa xác thực | `search_knowledge` |
 | Hướng dẫn khiếu nại và mọi prompt khiếu nại của Zalo cá nhân | `complaint_record` |

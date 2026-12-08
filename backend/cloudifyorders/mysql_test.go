@@ -45,7 +45,8 @@ func testDatabase(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
-		&models.CloudifyOrderWatch{}, &models.CloudifyOrderSnapshot{}, &models.CloudifyOrderEvent{}, &models.OrderAction{}); err != nil {
+		&models.CloudifyOrderWatch{}, &models.CloudifyOrderSnapshot{}, &models.CloudifyOrderEvent{}, &models.OrderAction{},
+		&models.CloudifyDeliverySnapshot{}); err != nil {
 		t.Fatal(err)
 	}
 	return database

@@ -127,6 +127,73 @@ test('Internbot order draft route maps delivery outcomes without claiming uncert
   }
 });
 
+const orderNoticePayload = {
+  tenantId: 'tenant-1', channelId: 'channel-1', accountExternalId: '10001', groupId: '50005',
+  deliveryId: 'd'.repeat(64), text: 'Dạ đơn hàng DH001 của anh/chị đang được giao ạ.',
+};
+
+test('order notices require admin auth, plain text and exact account binding', async () => {
+  const calls: unknown[][] = [];
+  const { app, account } = await fixture(undefined, async (...args) => {
+    calls.push(args);
+    return 'sent';
+  });
+  const url = `/api/v1/accounts/${account.id}/orders/notice`;
+  const headers = { authorization: `Bearer ${adminSecret}` };
+  try {
+    assert.equal((await app.inject({ method: 'POST', url, payload: orderNoticePayload })).statusCode, 401);
+    for (const bad of [
+      { deliveryId: 'D'.repeat(64) },
+      { text: '' },
+      { text: ' padded ' },
+      { text: 'x'.repeat(4001) },
+      { groupId: '10001' },
+    ]) {
+      assert.equal((await app.inject({ method: 'POST', url, headers, payload: { ...orderNoticePayload, ...bad } })).statusCode, 400);
+    }
+    const mismatch = await app.inject({ method: 'POST', url, headers, payload: {
+      ...orderNoticePayload, groupId: '50006', accountExternalId: '10002',
+    } });
+    assert.equal(mismatch.statusCode, 409);
+    assert.equal(mismatch.json().error, 'account_binding_mismatch');
+    assert.equal(calls.length, 0);
+
+    assert.equal((await app.inject({ method: 'POST', url, headers, payload: orderNoticePayload })).statusCode, 204);
+    assert.equal(calls.length, 1);
+    const forwarded = calls[0]?.[1] as Record<string, unknown>;
+    assert.equal(forwarded.caption, orderNoticePayload.text);
+    assert.equal(forwarded.image, undefined);
+    assert.match(String(forwarded.digest), /^[0-9a-f]{64}$/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('order notice route maps delivery outcomes like receipts', async () => {
+  const headers = { authorization: `Bearer ${adminSecret}` };
+  const cases = [
+    ['in_progress', 202, undefined],
+    ['unknown', 422, 'order_notice_delivery_unknown'],
+    ['binding_mismatch', 409, 'account_binding_mismatch'],
+    ['group_absent', 409, 'group_unavailable'],
+    ['delivery_conflict', 409, 'delivery_id_conflict'],
+    ['unavailable', 503, 'account_not_connected'],
+    ['roster_unavailable', 503, 'group_roster_unavailable'],
+  ] as const;
+  for (const [outcome, status, error] of cases) {
+    const { app, account } = await fixture(undefined, async () => outcome);
+    try {
+      const response = await app.inject({
+        method: 'POST', url: `/api/v1/accounts/${account.id}/orders/notice`, headers, payload: orderNoticePayload,
+      });
+      assert.equal(response.statusCode, status, outcome);
+      if (error) assert.equal(response.json().error, error);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
 test('authenticated account responses expose only operational fields and hasSession', async () => {
   const { app } = await fixture();
   try {

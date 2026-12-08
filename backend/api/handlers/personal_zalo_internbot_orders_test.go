@@ -226,7 +226,7 @@ func TestPersonalZaloOrderReceiptRoutesToApprovedCustomerGroupMySQL(t *testing.T
 	if err := database.Create(&approvals).Error; err != nil {
 		t.Fatal(err)
 	}
-	var posts atomic.Int64
+	var posts, notices atomic.Int64
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/accounts":
@@ -237,6 +237,15 @@ func TestPersonalZaloOrderReceiptRoutesToApprovedCustomerGroupMySQL(t *testing.T
 			posts.Add(1)
 			var payload map[string]string
 			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload["groupId"] != approvedGroupID || payload["caption"] != "Xác nhận đơn" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		case "/api/v1/accounts/account/orders/notice":
+			notices.Add(1)
+			var payload map[string]string
+			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload["groupId"] != approvedGroupID ||
+				payload["text"] != "Dạ đơn hàng DH0001 của anh/chị đang được giao ạ." || payload["channelId"] != channelID {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
@@ -256,11 +265,20 @@ func TestPersonalZaloOrderReceiptRoutesToApprovedCustomerGroupMySQL(t *testing.T
 	if err := sender.SendPage(t.Context(), tenantID, "S084", now, recipient, strings.Repeat("a", 64), "receipt.png", []byte{1}, "Xác nhận đơn"); err != nil || posts.Load() != 1 {
 		t.Fatalf("send = %v, posts = %d", err, posts.Load())
 	}
+	// A delivery list notice goes to the same group as plain text.
+	notice := " Dạ đơn hàng DH0001 của anh/chị đang được giao ạ. "
+	if err := sender.SendNotice(t.Context(), tenantID, "S084", now, recipient, strings.Repeat("c", 64), notice); err != nil || notices.Load() != 1 {
+		t.Fatalf("notice = %v, notices = %d", err, notices.Load())
+	}
 	if err := database.Model(&approvals[0]).Update("status", personalZaloRejected).Error; err != nil {
 		t.Fatal(err)
 	}
 	err = sender.SendPage(t.Context(), tenantID, "S084", now, recipient, strings.Repeat("b", 64), "receipt.png", []byte{1}, "Xác nhận đơn")
 	if !errors.Is(err, cloudifyorders.ErrInternbotDraftTargetChanged) || posts.Load() != 1 {
 		t.Fatalf("revoked receipt send = %v, posts = %d", err, posts.Load())
+	}
+	err = sender.SendNotice(t.Context(), tenantID, "S084", now, recipient, strings.Repeat("d", 64), notice)
+	if !errors.Is(err, cloudifyorders.ErrInternbotDraftTargetChanged) || notices.Load() != 1 {
+		t.Fatalf("revoked notice send = %v, notices = %d", err, notices.Load())
 	}
 }

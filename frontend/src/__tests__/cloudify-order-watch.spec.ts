@@ -15,8 +15,11 @@ const payload = () => ({
     watch_enabled: true, notify_enabled: false, notify_kinds: ['created', 'status_changed'], window_days: 7, poll_seconds: 30,
     template_created: 'a', template_status_changed: 'b', template_updated: 'c',
     payment_profiles: [] as Array<typeof originalProfile>, receipt_payment_profile_id: '', payment_profiles_revision: 'rev-1',
+    delivery_watch_enabled: true, delivery_notify_enabled: false, delivery_notify_kinds: ['delivery_started'],
+    template_delivery_started: 'Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ.', template_delivery_status: 'd', delivery_endpoint: '',
   },
   status: { seeded_at: '2026-11-18T06:00:00Z', last_poll_at: '2026-11-18T06:10:00Z', last_ok_at: '2026-11-18T06:10:00Z', last_error: '', last_count: 12 },
+  delivery_status: { seeded_at: '2026-11-18T06:00:00Z', last_poll_at: '2026-11-18T06:10:00Z', last_ok_at: '2026-11-18T06:10:00Z', last_error: '', last_count: 31 },
   webhook: { has_secret: false, path: '/api/v1/webhooks/cloudify/tenant' },
   events: [
     { ID: 'e1', Kind: 'status_changed', OrderCode: 'ĐH1', CustomerCode: 'KH1', PrevStatus: '1', Status: '5', DeliveryStatus: 'skipped', DeliveryNote: 'notify_off', CreatedAt: '2026-11-18T06:10:00Z' },
@@ -25,7 +28,7 @@ const payload = () => ({
     { ID: 'e4', Kind: 'status_changed', OrderCode: 'ĐH4', CustomerCode: 'KH4', PrevStatus: '0', Status: '4', DeliveryStatus: 'pending', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
     { ID: 'e5', Kind: 'status_changed', OrderCode: 'ĐH5', CustomerCode: 'KH5', PrevStatus: '1', Status: '3', DeliveryStatus: 'failed', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
     { ID: 'e6', Kind: 'updated', OrderCode: 'ĐH6', CustomerCode: 'KH6', PrevStatus: '1', Status: '1', DeliveryStatus: 'skipped', DeliveryNote: 'kind_off', CreatedAt: '2026-11-18T06:10:00Z' },
-  ],
+  ] as Array<Record<string, string>>,
 })
 let snapshot: ReturnType<typeof payload>
 let saveResponse: Promise<{ data: ReturnType<typeof payload> }> | undefined
@@ -142,6 +145,28 @@ describe('Cloudify order watch card', () => {
     await flushPromises()
     expect(puts).toHaveLength(1)
     expect(puts[0]).toMatchObject({ watch_enabled: true, notify_enabled: false, poll_seconds: 30, window_days: 7 })
+  })
+
+  it('shows the delivery list watch and saves the customer notice', async () => {
+    snapshot.events = [{
+      ID: 'd1', Kind: 'delivery_started', OrderCode: 'DHWS001234', CustomerCode: 'S148', PrevStatus: '', Status: 'CHO_GIAO',
+      DeliveryStatus: 'skipped', DeliveryNote: 'notify_off', DeliveryListCode: 'BKGH01212', CreatedAt: '2026-11-18T06:10:00Z',
+    }]
+    wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="delivery-status"]').text()).toContain('31 dòng bảng kê')
+    expect(wrapper.get('[data-testid="delivery-template-preview"]').text()).toContain('đang được giao')
+    const events = wrapper.get('[data-testid="watch-events"]').text()
+    expect(events).toContain('Lên bảng kê giao')
+    expect(wrapper.get('[data-testid="event-delivery-list"]').text()).toBe('BKGH01212')
+
+    await wrapper.get('input[aria-label="Câu báo khách: đơn lên bảng kê (đang giao)"]').setValue('Đơn {ma_don} đang được giao hàng ạ')
+    await wrapper.get('input[data-testid="delivery-notify-switch"]').setValue(true)
+    await flushPromises()
+    expect(puts[0]).toMatchObject({
+      delivery_watch_enabled: true, delivery_notify_enabled: true, delivery_notify_kinds: ['delivery_started'],
+      template_delivery_started: 'Đơn {ma_don} đang được giao hàng ạ', delivery_endpoint: '',
+    })
   })
 
   it('previews unsaved account details and saves named profiles with a receipt choice', async () => {
