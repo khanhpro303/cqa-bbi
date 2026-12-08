@@ -60,7 +60,7 @@
             persistent-hint data-testid="sc-open-first" />
         </v-col>
         <v-col cols="12">
-          <v-radio-group v-model="draft.close_mode" :label="$t('sm_field_close_mode')" density="compact" hide-details inline>
+          <v-radio-group v-model="draft.close_mode" :label="$t('sm_field_close_mode')" density="compact" class="close-mode-options" hide-details inline>
             <v-radio value="customer_confirm" :label="$t('sc_close_customer_confirm')" />
             <v-radio value="manager" :label="$t('sc_close_manager')" />
           </v-radio-group>
@@ -529,6 +529,9 @@ defineExpose({ start, send, answer, end, openFirst, state, messages, managerLog,
 </script>
 
 <style scoped>
+.close-mode-options :deep(.v-selection-control-group--inline) {
+  gap: 8px 24px;
+}
 .chat-card {
   min-height: 520px;
 }

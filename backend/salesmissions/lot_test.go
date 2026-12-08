@@ -83,6 +83,29 @@ func TestAgreedItems(t *testing.T) {
 	}
 }
 
+func TestSizeAvailability(t *testing.T) {
+	sizes := []LotOption{{Value: "M"}, {Value: "L"}, {Value: "XL"}}
+	skus := map[string][]string{
+		"m": {"A", "A_DK", "B"},
+		"l": {"C"},
+	}
+	stock := map[string]pkg.SKUWarehouseStock{
+		"A":    {Rows: []pkg.WarehouseQty{{Warehouse: "KHO-TONG", Available: 10}, {Warehouse: "Kho HN", Available: 4}}},
+		"A_DK": {Rows: []pkg.WarehouseQty{{Warehouse: "Kho HN", Available: 3}}},
+		"B":    {Rows: []pkg.WarehouseQty{{Warehouse: "Kho HN", Available: 2}, {Warehouse: "Kho NG", Available: 5}}},
+	}
+	setSizeAvailability(sizes, skus, stock, NewWarehouseRule([]string{"Kho HN"}))
+	if sizes[0].Available == nil || *sizes[0].Available != 9 {
+		t.Fatal("M must total the matching SKUs and copy stock in Kho HN")
+	}
+	if sizes[1].Available != nil {
+		t.Fatal("L must be unknown when its stock was not read")
+	}
+	if sizes[2].Available == nil || *sizes[2].Available != 0 {
+		t.Fatal("XL must show zero when no SKU matches the selected colors")
+	}
+}
+
 func TestWarehouseRule(t *testing.T) {
 	stock := map[string]pkg.SKUWarehouseStock{
 		"A":    {Rows: []pkg.WarehouseQty{{Warehouse: "KHO-TONG", Available: 5}, {Warehouse: "Kho NG", Available: 7}, {Warehouse: "Kho HN", Available: -2}}},

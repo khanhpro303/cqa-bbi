@@ -463,7 +463,7 @@ export default {
   sm_lot_failed: 'Chưa kiểm tra được lô. Bấm "Kiểm tra lại".',
   sm_lot_colors: 'Màu',
   sm_lot_sizes: 'Size',
-  sm_lot_filters_hint: 'Không chọn màu hay size nào là lấy tất cả. Đổi màu, size hoặc kho thì số lượng lấy lại theo toàn bộ tồn khả dụng.',
+  sm_lot_filters_hint: 'Số cạnh mỗi size là tồn khả dụng theo màu và kho đang chọn. Không chọn màu hay size nào là lấy tất cả. Đổi màu, size hoặc kho thì số lượng lấy lại theo toàn bộ tồn khả dụng.',
   sm_lot_quantity: 'Lô sẽ bán',
   sm_lot_skus: '{n} mã',
   sm_lot_usable: 'Tồn khả dụng được bán',

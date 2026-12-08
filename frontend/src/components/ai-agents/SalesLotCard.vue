@@ -131,7 +131,9 @@
           </div>
           <v-chip-group :model-value="sizes" multiple column selected-class="size-chip--on" data-testid="sm-lot-sizes" @update:model-value="pickSizes">
             <v-chip v-for="o in check.sizes" :key="o.value" :value="o.value" size="small" variant="outlined" class="size-chip">
-              <span class="font-weight-medium">{{ o.value }}</span><span class="size-count">{{ o.variants }}</span>
+              <span class="font-weight-medium">{{ o.value }}</span>
+              <span v-if="checkedSizeStockScope !== sizeStockScope" class="size-count">…</span>
+              <span v-else class="size-count">{{ o.available == null ? '?' : qty(o.available) }}</span>
             </v-chip>
           </v-chip-group>
           <div class="text-caption text-medium-emphasis mt-1">{{ $t('sm_lot_filters_hint') }}</div>
@@ -283,7 +285,7 @@ import api from '../../api'
 
 export interface LotItem { sku: string, quantity: number }
 
-export interface LotOption { value: string, variants: number, picked: boolean, image?: string }
+export interface LotOption { value: string, variants: number, picked: boolean, image?: string, available?: number }
 
 export interface LotVariant {
   sku: string, name: string, color: string, size: string, price: number, image?: string, copy_sku?: string, stock_known: boolean,
@@ -348,6 +350,9 @@ const broken = reactive<Record<string, boolean>>({})
 let seq = 0
 let timer: ReturnType<typeof setTimeout> | undefined
 
+// Counts remain valid across size toggles, but must match the color and warehouse filters.
+const checkedSizeStockScope = ref('')
+const sizeStockScope = computed(() => JSON.stringify([props.lineCode, props.colors, props.warehouses]))
 const ready = computed(() => props.mode === 'line' ? !!props.lineCode : !!props.sku)
 const unit = computed(() => (check.value?.unit || 'cái').toLowerCase())
 const lotSkuCount = computed(() => check.value?.variants.filter(v => (quantities.value[v.sku] || 0) > 0).length || 0)
@@ -462,6 +467,7 @@ async function run(force = false) {
     emit('check', null)
     return
   }
+  const requestSizeStockScope = sizeStockScope.value
   loading.value = true
   try {
     const { data } = await api.post(`/tenants/${props.tenantId}/sales-missions/lot-check`, {
@@ -479,6 +485,7 @@ async function run(force = false) {
     })
     if (mine !== seq) return
     check.value = data.lot
+    checkedSizeStockScope.value = requestSizeStockScope
     const q: Record<string, number> = {}
     for (const v of data.lot.variants || []) q[v.sku] = v.quantity
     quantities.value = q

@@ -160,6 +160,7 @@ func SalesMissionLotCheck(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_json"})
 		return
 	}
+	q.IncludeSizeStock = true
 	check, err := salesmissions.CheckLot(c.Request.Context(), middleware.GetTenantID(c), q)
 	if err != nil {
 		salesMissionError(c, err)
