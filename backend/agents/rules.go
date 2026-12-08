@@ -120,6 +120,10 @@ var messageTemplates = []string{
 	engine.PromptSalesTeamTemplate,
 	engine.PromptSalesMissionNoteTemplate,
 	engine.PromptSalesMissionLoyalTemplate,
+	engine.PromptOrderDebtHoldConfirm,
+	engine.PromptOrderDebtHoldClosing,
+	engine.PromptOrderDebtHoldStaff,
+	engine.PromptOrderClosing,
 }
 
 var standalonePrompts = []string{
