@@ -14,7 +14,8 @@
     <v-textarea v-model="form.description" :label="$t('job_description')" rows="2" class="mb-4" />
 
     <div class="text-subtitle-2 mb-2">{{ $t('jobs_job_type_label') }}</div>
-    <v-radio-group v-model="form.job_type" class="mt-0">
+    <p v-if="editing && form.job_type === CUSTOMER_DEBT_REPORT" class="text-body-2">{{ $t('debt_job_title') }}</p>
+    <v-radio-group v-else v-model="form.job_type" class="mt-0">
       <v-radio value="qc_analysis">
         <template #label>
           <div>
@@ -63,6 +64,14 @@
           </div>
         </template>
       </v-radio>
+      <v-radio v-if="!editing && authStore.canView('crm')" :value="CUSTOMER_DEBT_REPORT">
+        <template #label>
+          <div>
+            <div class="font-weight-medium">{{ $t('debt_job_title') }}</div>
+            <div class="text-caption text-grey">{{ $t('debt_job_caption') }}</div>
+          </div>
+        </template>
+      </v-radio>
       <v-radio value="erp_customer_cache">
         <template #label>
           <div>
@@ -77,8 +86,9 @@
 
 <script setup lang="ts">
 import { useAuthStore } from '../../stores/auth'
+import { CUSTOMER_DEBT_REPORT } from '../../utils/customer-debt'
 
 const authStore = useAuthStore()
-defineProps<{ namePlaceholder?: string }>()
+defineProps<{ namePlaceholder?: string; editing?: boolean }>()
 const form = defineModel<Record<string, any>>('form', { required: true })
 </script>

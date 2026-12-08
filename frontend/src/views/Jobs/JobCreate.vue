@@ -14,20 +14,29 @@
           />
         </template>
         <template #[`item.2`]>
-          <RecSendRecipients v-if="isRecSend" v-model:config="form.rec_config" :tenant-id="tenantId" />
+          <CustomerDebtConfigFields v-if="isCustomerDebt" v-model="form.debt_config" />
+          <RecSendRecipients v-else-if="isRecSend" v-model:config="form.rec_config" :tenant-id="tenantId" />
           <StepRules v-else-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
           <StepOutputSchedule v-else-if="isErpCache" v-model:form="form" />
           <StepInput v-else v-model:form="form" />
         </template>
         <template #[`item.3`]>
-          <RecSendFileMessage v-if="isRecSend" v-model:config="form.rec_config" :tenant-id="tenantId" />
+          <CustomerDebtSchedule v-if="isCustomerDebt" v-model:schedule-type="form.schedule_type" v-model:schedule-cron="form.schedule_cron" />
+          <RecSendFileMessage v-else-if="isRecSend" v-model:config="form.rec_config" :tenant-id="tenantId" />
           <StepChatbotChannels v-else-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
           <StepConfirm v-else-if="isErpCache" v-model:form="form" />
           <StepOpsReport v-else-if="form.job_type === 'ops_daily_report'" v-model:form="form" />
           <StepRules v-else v-model:form="form" />
         </template>
         <template #[`item.4`]>
-          <RecSendSchedule v-if="isRecSend" v-model:config="form.rec_config" :tenant-id="tenantId" />
+          <div v-if="isCustomerDebt" class="text-body-2">
+            <h3 class="text-subtitle-1 font-weight-bold mb-2">{{ form.name }}</h3>
+            <p>{{ $t('debt_start_date') }} · {{ form.debt_config.start_date }}</p>
+            <p>{{ $t('debt_branch') }} · {{ form.debt_config.branch || $t('debt_branch_default') }}</p>
+            <p>{{ $t('debt_currency') }} · {{ form.debt_config.currency || 'VND' }}</p>
+            <p>{{ $t('debt_refresh_schedule') }} · {{ form.schedule_type === 'cron' ? form.schedule_cron : $t('schedule_manual') }}</p>
+          </div>
+          <RecSendSchedule v-else-if="isRecSend" v-model:config="form.rec_config" :tenant-id="tenantId" />
           <StepOutputSchedule v-else-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
           <StepOutput v-else v-model:form="form" />
         </template>
@@ -57,7 +66,7 @@
             {{ validationMessage }}
           </div>
         </template>
-        <v-btn v-if="step === lastStep" color="success" :loading="creating" :disabled="isRecSend && form.outputs_validated === false" @click="submitJob">
+        <v-btn v-if="step === lastStep" color="success" :loading="creating" :disabled="(isRecSend && form.outputs_validated === false) || (isCustomerDebt && !!debtProblem)" @click="submitJob">
           <v-icon start>mdi-check-circle</v-icon>
           {{ $t('confirm') }}
         </v-btn>
@@ -85,6 +94,9 @@ import RecSendRecipients from '../../components/ReconciliationSend/RecSendRecipi
 import RecSendFileMessage from '../../components/ReconciliationSend/RecSendFileMessage.vue'
 import RecSendSchedule from '../../components/ReconciliationSend/RecSendSchedule.vue'
 import RecSendReview from '../../components/ReconciliationSend/RecSendReview.vue'
+import CustomerDebtConfigFields from '../../components/CustomerDebt/CustomerDebtConfigFields.vue'
+import CustomerDebtSchedule from '../../components/CustomerDebt/CustomerDebtSchedule.vue'
+import { CUSTOMER_DEBT_REPORT, customerDebtConfigProblem, defaultCustomerDebtConfig } from '../../utils/customer-debt'
 import { RECONCILIATION_SEND_JOB, defaultRecConfig, recConfigProblem, recScheduleProblem } from '../../utils/reconciliation-send'
 
 const route = useRoute()
@@ -102,9 +114,20 @@ const submitError = ref('')
 const isErpCache = computed(() => form.value.job_type === 'erp_product_cache' || form.value.job_type === 'erp_customer_cache')
 
 const isRecSend = computed(() => form.value.job_type === RECONCILIATION_SEND_JOB)
-const lastStep = computed(() => (isErpCache.value ? 3 : (form.value.job_type === 'chatbot_toggle' || isRecSend.value ? 5 : 6)))
+const isCustomerDebt = computed(() => form.value.job_type === CUSTOMER_DEBT_REPORT)
+const debtProblem = computed(() => isCustomerDebt.value ? customerDebtConfigProblem(form.value.debt_config) : '')
+const lastStep = computed(() => {
+  if (isErpCache.value) return 3
+  if (isCustomerDebt.value) return 4
+  return form.value.job_type === 'chatbot_toggle' || isRecSend.value ? 5 : 6
+})
 
 const canProceed = computed(() => {
+  if (isCustomerDebt.value) {
+    if (step.value === 1) return form.value.name.trim().length >= 2
+    if (step.value === 2) return !debtProblem.value
+    return form.value.schedule_type === 'manual' || !!form.value.schedule_cron.trim()
+  }
   if (isRecSend.value) {
     switch (step.value) {
       case 1: return form.value.name.trim().length >= 2
@@ -167,6 +190,10 @@ const canProceed = computed(() => {
 })
 
 const validationMessage = computed(() => {
+  if (isCustomerDebt.value) {
+    if (step.value === 1) return t('validation_min_chars', { min: 2 })
+    return t(debtProblem.value || 'debt_validation_schedule')
+  }
   if (isRecSend.value) {
     switch (step.value) {
       case 1: return t('validation_min_chars', { min: 2 })
@@ -220,9 +247,13 @@ const form = ref({
   schedule_type: 'cron',
   schedule_cron: '0 7 * * *',
   rec_config: defaultRecConfig(),
+  debt_config: defaultCustomerDebtConfig(),
 })
 
 watch(() => form.value.job_type, (type, previous) => {
+  if (type === CUSTOMER_DEBT_REPORT && !form.value.description) {
+    form.value.description = t('debt_job_caption')
+  }
   if (type === 'ops_daily_report') {
     form.value.schedule_type = 'cron'
     form.value.schedule_cron = '0 8 * * *'
@@ -244,6 +275,14 @@ if (route.query.template === 'messenger-insights') {
 }
 
 const stepItems = computed(() => {
+  if (isCustomerDebt.value) {
+    return [
+      { title: t('job_wizard_step_type'), value: 1 },
+      { title: t('debt_config_title'), value: 2 },
+      { title: t('debt_refresh_schedule'), value: 3 },
+      { title: t('job_wizard_step_confirm'), value: 4 },
+    ]
+  }
   if (isRecSend.value) {
     return [
       { title: t('job_wizard_step_type'), value: 1 },
@@ -280,9 +319,25 @@ const stepItems = computed(() => {
 })
 
 async function submitJob() {
+  if (isCustomerDebt.value && debtProblem.value) return
   creating.value = true
   submitError.value = ''
   try {
+    if (isCustomerDebt.value) {
+      const job = await jobStore.createJob(tenantId.value, {
+        name: form.value.name,
+        description: form.value.description,
+        job_type: CUSTOMER_DEBT_REPORT,
+        input_channel_ids: [],
+        rules_config: form.value.debt_config,
+        outputs: [],
+        output_schedule: 'none',
+        schedule_type: form.value.schedule_type,
+        schedule_cron: form.value.schedule_type === 'cron' ? form.value.schedule_cron : '',
+      })
+      await router.push(`/${tenantId.value}/jobs/${job.id}`)
+      return
+    }
     if (isRecSend.value) {
       const { rec_config: recConfig, ...rest } = form.value
       await jobStore.createJob(tenantId.value, {
@@ -303,6 +358,7 @@ async function submitJob() {
     const isSpecialJob = form.value.job_type === 'chatbot_toggle' || isErpCache.value
     const payload = {
       ...form.value,
+      debt_config: undefined,
       // ERP cache jobs are tenant-wide (['global']); chatbot_toggle uses the user's
       // per-channel selection (which may itself be ['global'] = all OA channels).
       input_channel_ids: isErpCache.value ? ['global'] : form.value.input_channel_ids,

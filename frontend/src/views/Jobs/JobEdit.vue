@@ -18,11 +18,32 @@
             {{ $t('job_info') }}
           </v-expansion-panel-title>
           <v-expansion-panel-text>
-            <StepType v-model:form="form" />
+            <StepType v-model:form="form" editing />
           </v-expansion-panel-text>
         </v-expansion-panel>
 
-        <template v-if="isRecSend">
+        <template v-if="isCustomerDebt">
+          <v-expansion-panel value="debt_config">
+            <v-expansion-panel-title>
+              <v-icon start size="small">mdi-invoice-text-outline</v-icon>
+              {{ $t('debt_config_title') }}
+            </v-expansion-panel-title>
+            <v-expansion-panel-text>
+              <CustomerDebtConfigFields v-model="form.debt_config" />
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+          <v-expansion-panel value="schedule">
+            <v-expansion-panel-title>
+              <v-icon start size="small">mdi-clock</v-icon>
+              {{ $t('debt_refresh_schedule') }}
+            </v-expansion-panel-title>
+            <v-expansion-panel-text>
+              <CustomerDebtSchedule v-model:schedule-type="form.schedule_type" v-model:schedule-cron="form.schedule_cron" />
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+        </template>
+
+        <template v-else-if="isRecSend">
           <v-expansion-panel value="rec_recipients">
             <v-expansion-panel-title>
               <v-icon start size="small">mdi-account-multiple</v-icon>
@@ -124,13 +145,14 @@
         </template>
       </v-expansion-panels>
 
+      <v-alert v-if="debtProblem" type="error" variant="tonal" density="compact" class="mt-4">{{ $t(debtProblem) }}</v-alert>
       <v-alert v-if="saveError" type="error" variant="tonal" density="compact" class="mt-4">{{ saveError }}</v-alert>
 
       <div class="d-flex justify-end mt-6">
         <v-btn variant="text" :to="`/${tenantId}/jobs/${jobId}`" class="mr-2">
           {{ $t('cancel') }}
         </v-btn>
-        <v-btn color="primary" :loading="saving" :disabled="form.outputs_validated === false || (isRecSend && !!recProblem)" @click="saveJob">
+        <v-btn color="primary" :loading="saving" :disabled="form.outputs_validated === false || !!debtProblem || (isRecSend && !!recProblem)" @click="saveJob">
           <v-icon start>mdi-content-save</v-icon>
           {{ $t('save_job') }}
         </v-btn>
@@ -157,6 +179,9 @@ import StepOutputSchedule from '../../components/JobWizard/StepOutputSchedule.vu
 import RecSendRecipients from '../../components/ReconciliationSend/RecSendRecipients.vue'
 import RecSendFileMessage from '../../components/ReconciliationSend/RecSendFileMessage.vue'
 import RecSendSchedule from '../../components/ReconciliationSend/RecSendSchedule.vue'
+import CustomerDebtConfigFields from '../../components/CustomerDebt/CustomerDebtConfigFields.vue'
+import CustomerDebtSchedule from '../../components/CustomerDebt/CustomerDebtSchedule.vue'
+import { CUSTOMER_DEBT_REPORT, customerDebtConfigProblem, parseCustomerDebtConfig } from '../../utils/customer-debt'
 import { RECONCILIATION_SEND_JOB, parseRecConfig, recConfigProblem, recScheduleProblem } from '../../utils/reconciliation-send'
 
 const route = useRoute()
@@ -172,6 +197,12 @@ const showSuccess = ref(false)
 const saveError = ref('')
 const openPanels = ref(['info'])
 
+const isCustomerDebt = computed(() => form.value.job_type === CUSTOMER_DEBT_REPORT)
+const debtProblem = computed(() => {
+  if (!isCustomerDebt.value) return ''
+  return customerDebtConfigProblem(form.value.debt_config)
+    || (form.value.schedule_type === 'cron' && !form.value.schedule_cron.trim() ? 'debt_validation_schedule' : '')
+})
 const isRecSend = computed(() => form.value.job_type === RECONCILIATION_SEND_JOB)
 const recProblem = computed(() => (isRecSend.value ? (recConfigProblem(form.value.rec_config) || recScheduleProblem(form.value.rec_config.schedule)) : ''))
 
@@ -225,18 +256,31 @@ onMounted(async () => {
       schedule_type: job.schedule_type || 'cron',
       schedule_cron: job.schedule_cron || '0 7 * * *',
       rec_config: parseRecConfig(job.job_type === RECONCILIATION_SEND_JOB ? job.rules_config : '{}'),
+      debt_config: parseCustomerDebtConfig(job.job_type === CUSTOMER_DEBT_REPORT ? job.rules_config : '{}'),
     }
     if (job.job_type === RECONCILIATION_SEND_JOB) openPanels.value = ['info', 'rec_recipients']
+    if (job.job_type === CUSTOMER_DEBT_REPORT) openPanels.value = ['debt_config']
   } finally {
     loading.value = false
   }
 })
 
 async function saveJob() {
-  if (form.value.outputs_validated === false) return
+  if (form.value.outputs_validated === false || debtProblem.value) return
   saving.value = true
   saveError.value = ''
   try {
+    if (isCustomerDebt.value) {
+      await jobStore.updateJob(tenantId.value, jobId.value, {
+        name: form.value.name,
+        description: form.value.description,
+        rules_config: form.value.debt_config,
+        schedule_type: form.value.schedule_type,
+        schedule_cron: form.value.schedule_type === 'cron' ? form.value.schedule_cron : '',
+      })
+      await router.push(`/${tenantId.value}/jobs/${jobId.value}`)
+      return
+    }
     if (isRecSend.value) {
       await jobStore.updateJob(tenantId.value, jobId.value, {
         name: form.value.name,

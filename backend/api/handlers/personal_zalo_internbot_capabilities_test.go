@@ -54,7 +54,7 @@ func TestInternbotCapabilitiesLegacy(t *testing.T) {
 	// The HTTP capability handler applies the workspace's bot policy after
 	// this calculation of tools supported by the verified flow.
 	wantVerified := []string{
-		agents.ToolSearchProductByImage,
+		agents.ToolSearchProductByImage, agents.ToolLookupCustomerDebt,
 		"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line",
 		"find_customer", "lookup_order", "lookup_debt", "search_knowledge",
 		"recommend_products", "customer_purchase_history",
@@ -67,7 +67,7 @@ func TestInternbotCapabilitiesLegacy(t *testing.T) {
 	// A CRM group chat never gets customer or debt lookups, in Chatbot or
 	// Internbot (preparePersonalZaloDirectGrant).
 	wantGroup := slices.DeleteFunc(slices.Clone(wantVerified), func(name string) bool {
-		return name == "find_customer" || name == "lookup_debt"
+		return name == "find_customer" || name == "lookup_debt" || name == agents.ToolLookupCustomerDebt
 	})
 	if got.CRMGroup.Status != internbotReady || !reflect.DeepEqual(got.CRMGroup.Tools, wantGroup) {
 		t.Fatalf("crm group = %+v, want %v", got.CRMGroup, wantGroup)
@@ -102,9 +102,8 @@ func TestInternbotCapabilitiesComplaintsOff(t *testing.T) {
 	}
 }
 
-// Every tool offered for agents is either usable by Internbot for a verified
-// customer or listed as blocked with a reason: the settings screen never
-// leaves one out.
+// Every public tool is usable by Internbot for a verified customer or
+// listed as blocked. Staff tools belong to a different bot tier.
 func TestInternbotCapabilitiesCoverEveryCatalogTool(t *testing.T) {
 	withoutTenantPrompts(t)
 	previous := promotionService
@@ -125,7 +124,7 @@ func TestInternbotCapabilitiesCoverEveryCatalogTool(t *testing.T) {
 		seen[b.Name] = true
 	}
 	for _, tool := range agents.Catalog() {
-		if !tool.Hidden && !seen[tool.Name] {
+		if !tool.Hidden && slices.Contains(tool.Tiers, agents.TierPublic) && !seen[tool.Name] {
 			t.Errorf("catalog tool %s is missing from the Internbot capabilities", tool.Name)
 		}
 	}

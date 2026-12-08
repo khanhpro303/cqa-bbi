@@ -99,6 +99,28 @@ resulting Markdown. Both Langflow flows search those passages using their
 existing `search_knowledge` tool and public or private agent token. See
 `docs/admin/knowledge-base.md` for the configuration and import steps.
 
+## Công nợ đến hạn và lời nhắc
+
+Tạo tác vụ **Báo cáo công nợ khách hàng** trong **Tác vụ AI**. Chọn ngày bắt
+đầu đủ bao phủ sổ công nợ muốn theo dõi, chi nhánh, loại tiền và mẫu lời nhắc.
+Ngày chốt dùng giờ Việt Nam. Với Langflow, giữ MCP Tools ở Tool Mode, dùng
+Toolset của MCP ERP và tắt cache để danh sách công cụ bám theo quyền của lượt
+chat. Chọn cùng các công cụ trong cấu hình AI Agent native nếu dùng runtime
+native.
+
+- `lookup_customer_debt` trả tổng số dư phải thu trong phạm vi báo cáo và
+  số đã đến hạn, quá hạn, sắp đến hạn trong 7 ngày tới. Các chứng từ thiếu hạn
+  nằm ở chỉ tiêu riêng. Với khách đã xác thực, gọi không tham số để dùng mã
+  trong phiên. Với nhân viên, truyền mã Cloudify của một khách và bật quyền
+  tra công nợ cho Private Bot.
+- `draft_debt_reminder` dùng công nợ hiện tại và mẫu đã lưu để soạn lời nhắc
+  cho nhân viên. Bảng điều hành có nút tải Excel theo từng mã và xem trước
+  lời nhắc. Khi xác nhận gửi, CQA kiểm tra lại số liệu và nhóm CRM rồi gửi lời
+  nhắc cùng Excel qua Zalo cá nhân. Nhóm cần có một mã Cloudify đầy đủ trùng
+  với báo cáo, được quản lý và duyệt cho Chatbot trên kênh gửi.
+
+[Cloudify – Báo cáo công nợ khách hàng](https://doc1.gitbook.io/cloudify-api-bbi/api/bao-cao-cong-no-khach-hang-moi.md)
+
 ## Đối soát qua Zalo
 
 Agent hiện tại dùng hai tool của [kỹ năng đối soát](reconciliation-flow.md)

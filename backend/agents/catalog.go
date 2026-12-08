@@ -47,6 +47,8 @@ var toolCatalog = []ToolInfo{
 	{Name: "find_customer", Group: ToolGroupCustomers, Tiers: bothTiers},
 	{Name: "lookup_order", Group: ToolGroupOrders, Tiers: bothTiers},
 	{Name: "lookup_debt", Group: ToolGroupDebt, Tiers: bothTiers},
+	{Name: ToolLookupCustomerDebt, Group: ToolGroupDebt, Tiers: bothTiers},
+	{Name: ToolDraftDebtReminder, Group: ToolGroupDebt, Tiers: []string{TierPrivate}},
 	{Name: "order_cart_update", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
 	{Name: "order_cart_view", Group: ToolGroupOrders, Tiers: bothTiers},
 	{Name: "order_cart_checkout", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
@@ -75,6 +77,8 @@ const (
 	ToolComplaintRecord           = "complaint_record"
 	ToolLookupOrder               = "lookup_order"
 	ToolLookupDebt                = "lookup_debt"
+	ToolLookupCustomerDebt        = "lookup_customer_debt"
+	ToolDraftDebtReminder         = "draft_debt_reminder"
 	ToolB2BPromotions             = "lookup_b2b_promotions"
 	ToolSearchProductByImage      = "search_product_by_image"
 	ToolReconcileKiotVietInvoices = "reconcile_kiotviet_invoices"
@@ -118,13 +122,12 @@ func ToolWrites(name string) bool {
 	return !ok || t.Writes
 }
 
-// AllToolNames is every tool, hidden ones included, but the sales mission
-// tools (Sales agents only): what the single bot of each tier could call
-// before agents existed.
+// AllToolNames is the shared legacy toolset for both bot tiers. It
+// includes hidden tools and excludes tools reserved for a role or sales agents.
 func AllToolNames() []string {
 	names := make([]string, 0, len(toolCatalog))
 	for _, t := range toolCatalog {
-		if t.Group == ToolGroupSales {
+		if t.Group == ToolGroupSales || !toolServesTier(t, TierPublic) || !toolServesTier(t, TierPrivate) {
 			continue
 		}
 		names = append(names, t.Name)
