@@ -10,7 +10,7 @@
         color="primary"
         class="mr-2"
         :loading="polling"
-        :disabled="!form.watch_enabled"
+        :disabled="!form.watch_enabled && !form.delivery_watch_enabled"
         prepend-icon="mdi-refresh"
         @click="pollNow"
       >
@@ -119,12 +119,64 @@
           </v-chip>
         </div>
       </div>
+
+      <!-- Delivery lists (bảng kê giao hàng) -->
+      <div class="text-caption font-weight-bold text-medium-emphasis mt-2">Bảng kê giao hàng (BKGH)</div>
+      <v-alert v-if="data?.delivery_status?.last_error" type="warning" variant="tonal" density="compact" data-testid="delivery-error">
+        {{ data.delivery_status.last_error }}
+      </v-alert>
+      <div class="d-flex align-center justify-space-between pa-3 rounded toggle-row">
+        <div class="d-flex align-center ga-2">
+          <v-icon size="20" :color="form.delivery_watch_enabled ? 'primary' : 'grey'">mdi-truck-delivery-outline</v-icon>
+          <div>
+            <div class="text-body-2 font-weight-medium">Theo dõi bảng kê giao hàng</div>
+            <div class="text-caption text-grey" data-testid="delivery-status">{{ deliveryStatusText }}</div>
+          </div>
+        </div>
+        <div class="d-flex align-center ga-2" @click.stop>
+          <v-chip size="x-small" :color="form.delivery_watch_enabled ? 'success' : 'grey'" variant="tonal">
+            {{ form.delivery_watch_enabled ? 'BẬT' : 'TẮT' }}
+          </v-chip>
+          <v-switch
+            v-model="form.delivery_watch_enabled"
+            color="primary"
+            density="compact"
+            hide-details
+            :disabled="saving"
+            data-testid="delivery-watch-switch"
+            @update:model-value="save()"
+          />
+        </div>
+      </div>
+      <div class="d-flex align-center justify-space-between pa-3 rounded toggle-row">
+        <div class="d-flex align-center ga-2">
+          <v-icon size="20" :color="form.delivery_notify_enabled ? 'primary' : 'grey'">mdi-message-text-fast-outline</v-icon>
+          <div>
+            <div class="text-body-2 font-weight-medium">Nhắn khách khi đơn lên bảng kê</div>
+            <div class="text-caption text-grey" data-testid="delivery-template-preview">“{{ form.template_delivery_started }}”</div>
+          </div>
+        </div>
+        <div class="d-flex align-center ga-2" @click.stop>
+          <v-chip size="x-small" :color="form.delivery_notify_enabled ? 'success' : 'grey'" variant="tonal">
+            {{ form.delivery_notify_enabled ? 'BẬT' : 'TẮT' }}
+          </v-chip>
+          <v-switch
+            v-model="form.delivery_notify_enabled"
+            color="primary"
+            density="compact"
+            hide-details
+            :disabled="saving"
+            data-testid="delivery-notify-switch"
+            @update:model-value="save()"
+          />
+        </div>
+      </div>
     </div>
 
     <!-- Bottom link to detail config panel -->
     <div class="d-flex align-center justify-space-between mt-3 pt-1">
       <span class="text-caption text-grey">
-        Nhấn biểu tượng <v-icon size="14">mdi-cog-outline</v-icon> để chỉnh mẫu tin, VietQR, chu kỳ và webhook
+        Nhấn biểu tượng <v-icon size="14">mdi-cog-outline</v-icon> để chỉnh mẫu tin (cả câu báo giao hàng), VietQR, chu kỳ và webhook
       </span>
       <v-btn
         size="small"
@@ -243,6 +295,60 @@
 
       <v-divider class="my-4" />
 
+      <div class="d-flex align-center ga-1 mb-2">
+        <h3 class="text-subtitle-2 font-weight-bold">3. Báo giao hàng (bảng kê)</h3>
+        <CloudifySettingsHelp title="Báo giao hàng theo bảng kê">
+          Khi phiếu xuất của khách được thêm vào bảng kê giao hàng trên Cloudify, CQA coi là hàng đang đi giao và nhắn khách
+          theo mẫu dưới đây, vào cùng nhóm Zalo như tin báo đơn hàng. Lần quét đầu chỉ ghi nhận, không nhắn. Dòng lên bảng kê
+          quá 6 giờ mới được phát hiện thì không nhắn nữa. Biến dùng được: <code v-pre>{ma_don}</code>, <code v-pre>{khach_hang}</code>,
+          <code v-pre>{so_bang_ke}</code>, <code v-pre>{phieu_xuat}</code>, <code v-pre>{nha_van_chuyen}</code>, <code v-pre>{nguoi_giao}</code>,
+          <code v-pre>{dia_chi}</code>, <code v-pre>{tien_thu}</code>, <code v-pre>{trang_thai_giao}</code>, <code v-pre>{trang_thai_cu}</code>
+          và <code v-pre>{ngay}</code>. Để trống để dùng mẫu mặc định.
+        </CloudifySettingsHelp>
+      </div>
+      <v-select
+        v-model="form.delivery_notify_kinds"
+        :items="deliveryKindItems"
+        multiple
+        chips
+        closable-chips
+        label="Sự kiện báo giao hàng"
+        density="compact"
+        variant="outlined"
+        data-testid="delivery-kinds"
+      />
+      <v-textarea
+        v-model="form.template_delivery_started"
+        rows="2"
+        auto-grow
+        label="Câu báo khách: đơn lên bảng kê (đang giao)"
+        placeholder="Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ."
+        density="compact"
+        variant="outlined"
+        class="mb-3"
+        data-testid="delivery-template-started"
+      />
+      <v-textarea
+        v-model="form.template_delivery_status"
+        rows="2"
+        auto-grow
+        label="Câu báo khách: đổi trạng thái giao"
+        density="compact"
+        variant="outlined"
+        class="mb-3"
+      />
+      <v-text-field
+        v-model="form.delivery_endpoint"
+        label="API bảng kê (không bắt buộc)"
+        hint="Để trống: CQA đọc bảng kê trực tiếp từ Cloudify. Chỉ điền khi Cloudify mở API REST riêng, ví dụ giao_hang_bang_ke/search."
+        persistent-hint
+        density="compact"
+        variant="outlined"
+        class="mb-1"
+      />
+
+      <v-divider class="my-4" />
+
       <CloudifyPaymentProfiles
         v-model:profiles="paymentProfiles"
         v-model:receipt-profile-id="receiptProfileId"
@@ -265,7 +371,7 @@
       <v-divider class="my-4" />
 
       <div class="d-flex align-center ga-1 mb-2">
-        <h3 class="text-subtitle-2 font-weight-bold">3. Webhook</h3>
+        <h3 class="text-subtitle-2 font-weight-bold">4. Webhook</h3>
         <CloudifySettingsHelp title="Webhook Cloudify">
           Nếu Cloudify hỗ trợ “Automated Action → Send Webhook Notification” cho đơn bán hàng, dán URL này vào đó.
           CQA đọc lại đơn ngay khi nhận tín hiệu.
@@ -288,7 +394,7 @@
 
       <v-divider class="my-4" />
 
-      <h3 class="text-subtitle-2 font-weight-bold mb-2">4. Thay đổi gần đây</h3>
+      <h3 class="text-subtitle-2 font-weight-bold mb-2">5. Thay đổi gần đây</h3>
       <CloudifyOrderWatchEvents :events="data?.events ?? []" />
 
       <!-- Footer actions inside panel -->
@@ -315,13 +421,16 @@ import { useTenantEventRefresh } from '../composables/useTenantEvents'
 
 const props = defineProps<{ tenantId: string }>()
 
+interface WatchStatus { seeded_at: string | null; last_poll_at: string | null; last_ok_at: string | null; last_error: string; last_count: number }
+
 interface WatchData {
   settings: Record<string, any> & Partial<{
     payment_profiles: CloudifyPaymentProfile[]
     receipt_payment_profile_id: string
     payment_profiles_revision: string
   }>
-  status: { seeded_at: string | null; last_poll_at: string | null; last_ok_at: string | null; last_error: string; last_count: number }
+  status: WatchStatus
+  delivery_status?: WatchStatus
   webhook: { has_secret: boolean; path: string }
   events: CloudifyWatchEvent[]
 }
@@ -331,10 +440,16 @@ const kindItems = [
   { title: 'Đổi trạng thái', value: 'status_changed' },
   { title: 'Đơn được sửa', value: 'updated' },
 ]
+const deliveryKindItems = [
+  { title: 'Đơn lên bảng kê (đang giao)', value: 'delivery_started' },
+  { title: 'Đổi trạng thái giao', value: 'delivery_status' },
+]
 const data = ref<WatchData | null>(null)
 const form = reactive<Record<string, any>>({
   watch_enabled: false, notify_enabled: false, notify_kinds: ['created', 'status_changed'], window_days: 7, poll_seconds: 30,
   template_created: '', template_status_changed: '', template_updated: '',
+  delivery_watch_enabled: false, delivery_notify_enabled: false, delivery_notify_kinds: ['delivery_started'],
+  template_delivery_started: '', template_delivery_status: '', delivery_endpoint: '',
 })
 const paymentProfiles = ref<CloudifyPaymentProfile[]>([])
 const receiptProfileId = ref('')
@@ -356,8 +471,18 @@ function openPanel(event: MouseEvent) {
 }
 
 const statusColor = computed(() => {
-  if (!data.value?.settings.watch_enabled) return 'grey'
-  return data.value.status.last_error ? 'warning' : 'success'
+  const settings = data.value?.settings
+  if (!settings?.watch_enabled && !settings?.delivery_watch_enabled) return 'grey'
+  return data.value?.status.last_error || data.value?.delivery_status?.last_error ? 'warning' : 'success'
+})
+
+const deliveryStatusText = computed(() => {
+  const status = data.value?.delivery_status
+  if (form.delivery_watch_enabled && status?.last_ok_at) {
+    return `Quét lúc ${fmt(status.last_ok_at)} · ${status.last_count} dòng bảng kê trong 3 ngày`
+  }
+  if (form.delivery_watch_enabled) return 'Đang chờ lần quét đầu tiên…'
+  return 'Phát hiện đơn vừa lên bảng kê (hàng đang đi giao) để báo khách'
 })
 
 const selectedKindsText = computed(() => {
@@ -430,7 +555,7 @@ async function load(syncForm = true) {
     if (tenantID !== props.tenantId || request < appliedWatchRequest) return
     appliedWatchRequest = request
     if (data.value && revision !== settingsRevision) {
-      data.value = { ...data.value, status: d.status, events: d.events }
+      data.value = { ...data.value, status: d.status, delivery_status: d.delivery_status, events: d.events }
     } else if (syncForm || !data.value) apply(d)
     else data.value = d
     loadError.value = ''
@@ -459,7 +584,7 @@ async function save(fromDialog = false) {
     })
     settingsRevision++
     if (data.value && appliedWatchRequest > request) {
-      apply({ ...d, status: data.value.status, events: data.value.events }, fromDialog)
+      apply({ ...d, status: data.value.status, delivery_status: data.value.delivery_status, events: data.value.events }, fromDialog)
     } else {
       appliedWatchRequest = request
       apply(d, fromDialog)

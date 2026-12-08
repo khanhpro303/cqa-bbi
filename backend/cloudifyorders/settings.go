@@ -24,13 +24,25 @@ const (
 	KeyPaymentAccountNo   = "cloudify_order_payment_account_no"
 	KeyPaymentAccountName = "cloudify_order_payment_account_name"
 	KeyPaymentProfiles    = "cloudify_order_payment_profiles"
+
+	// Delivery lists (Bảng kê giao hàng).
+	KeyDeliveryWatchEnabled  = "cloudify_delivery_watch_enabled"
+	KeyDeliveryNotifyEnabled = "cloudify_delivery_notify_enabled"
+	KeyDeliveryNotifyKinds   = "cloudify_delivery_notify_kinds"
+	KeyDeliveryTplStarted    = "cloudify_delivery_tpl_started"
+	KeyDeliveryTplStatus     = "cloudify_delivery_tpl_status"
+	// KeyDeliveryEndpoint is an optional Cloudify REST path (for example
+	// bang_ke_giao_hang/search) for when the documented REST service is
+	// enabled; empty reads the lists through JSON-RPC.
+	KeyDeliveryEndpoint = "cloudify_delivery_endpoint"
 )
 
 // AllKeys lists every setting this package reads.
 var AllKeys = []string{
 	KeyWatchEnabled, KeyNotifyEnabled, KeyNotifyKinds, KeyWindowDays, KeyPollSeconds,
 	KeyTplCreated, KeyTplStatus, KeyTplUpdated, KeyPaymentBankBIN, KeyPaymentAccountNo, KeyPaymentAccountName,
-	KeyPaymentProfiles,
+	KeyPaymentProfiles, KeyDeliveryWatchEnabled, KeyDeliveryNotifyEnabled, KeyDeliveryNotifyKinds,
+	KeyDeliveryTplStarted, KeyDeliveryTplStatus, KeyDeliveryEndpoint,
 }
 
 // Default templates. Placeholders: {ma_don} {khach_hang} {trang_thai}
@@ -39,6 +51,11 @@ const (
 	DefaultTplCreated = "Đơn hàng {ma_don} của quý khách đã được tạo ngày {ngay}, tổng tiền {tong_tien}. Cảm ơn quý khách đã đặt hàng!"
 	DefaultTplStatus  = "Đơn hàng {ma_don} của quý khách đã chuyển sang trạng thái: {trang_thai}."
 	DefaultTplUpdated = "Đơn hàng {ma_don} của quý khách vừa được cập nhật. Tổng tiền hiện tại {tong_tien}, trạng thái: {trang_thai}."
+
+	// Delivery list templates. Extra placeholders: {so_bang_ke} {phieu_xuat}
+	// {nha_van_chuyen} {nguoi_giao} {dia_chi} {tien_thu} {trang_thai_giao}.
+	DefaultTplDeliveryStarted = "Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ."
+	DefaultTplDeliveryStatus  = "Dạ đơn hàng {ma_don} của anh/chị: {trang_thai_giao} ạ."
 )
 
 // Limits.
@@ -61,6 +78,28 @@ type Settings struct {
 	PaymentAccount          PaymentAccount
 	PaymentProfileConfig    PaymentProfileConfig
 	PaymentProfilesRevision string
+	Delivery                DeliverySettings
+}
+
+// DeliverySettings configure the delivery list (Bảng kê giao hàng) watch.
+// It shares the poll interval with orders but has its own switches, so a
+// tenant can tell customers about shipping without order notices.
+type DeliverySettings struct {
+	WatchEnabled  bool
+	NotifyEnabled bool
+	NotifyKinds   map[string]bool
+	Endpoint      string
+}
+
+// Watching reports whether the polling loop has work for the tenant.
+func (s Settings) Watching() bool { return s.WatchEnabled || s.Delivery.WatchEnabled }
+
+// Notifies reports whether customers are told about events of kind.
+func (s Settings) Notifies(kind string) bool {
+	if IsDeliveryKind(kind) {
+		return s.Delivery.NotifyEnabled && s.Delivery.NotifyKinds[kind]
+	}
+	return s.NotifyEnabled && s.NotifyKinds[kind]
 }
 
 // ParseSettings builds Settings from raw plain values, applying defaults and
@@ -77,10 +116,27 @@ func ParseSettings(values map[string]string) Settings {
 		PaymentProfileConfig:    profiles,
 		PaymentProfilesRevision: revision,
 		Templates: map[string]string{
-			KindCreated:       orDefault(values[KeyTplCreated], DefaultTplCreated),
-			KindStatusChanged: orDefault(values[KeyTplStatus], DefaultTplStatus),
-			KindUpdated:       orDefault(values[KeyTplUpdated], DefaultTplUpdated),
+			KindCreated:         orDefault(values[KeyTplCreated], DefaultTplCreated),
+			KindStatusChanged:   orDefault(values[KeyTplStatus], DefaultTplStatus),
+			KindUpdated:         orDefault(values[KeyTplUpdated], DefaultTplUpdated),
+			KindDeliveryStarted: orDefault(values[KeyDeliveryTplStarted], DefaultTplDeliveryStarted),
+			KindDeliveryStatus:  orDefault(values[KeyDeliveryTplStatus], DefaultTplDeliveryStatus),
 		},
+		Delivery: DeliverySettings{
+			WatchEnabled:  isTrue(values[KeyDeliveryWatchEnabled]),
+			NotifyEnabled: isTrue(values[KeyDeliveryNotifyEnabled]),
+			NotifyKinds:   map[string]bool{},
+			Endpoint:      strings.Trim(strings.TrimSpace(values[KeyDeliveryEndpoint]), "/"),
+		},
+	}
+	deliveryKinds := values[KeyDeliveryNotifyKinds]
+	if strings.TrimSpace(deliveryKinds) == "" {
+		deliveryKinds = KindDeliveryStarted
+	}
+	for _, kind := range strings.Split(deliveryKinds, ",") {
+		if kind = strings.TrimSpace(kind); IsDeliveryKind(kind) {
+			s.Delivery.NotifyKinds[kind] = true
+		}
 	}
 	kinds := values[KeyNotifyKinds]
 	if strings.TrimSpace(kinds) == "" {
@@ -104,12 +160,13 @@ func LoadSettings(database *gorm.DB, tenantID string) (Settings, error) {
 	return ParseSettings(values), nil
 }
 
-// EnabledTenants lists tenants that turned the watcher on.
+// EnabledTenants lists tenants that turned the order or the delivery list
+// watcher on.
 func EnabledTenants(database *gorm.DB) ([]string, error) {
 	var ids []string
 	err := database.Model(&models.AppSetting{}).
-		Where("setting_key = ? AND LOWER(value_plain) IN ?", KeyWatchEnabled, []string{"true", "1", "yes", "on"}).
-		Pluck("tenant_id", &ids).Error
+		Where("setting_key IN ? AND LOWER(value_plain) IN ?", []string{KeyWatchEnabled, KeyDeliveryWatchEnabled}, []string{"true", "1", "yes", "on"}).
+		Distinct().Pluck("tenant_id", &ids).Error
 	return ids, err
 }
 
@@ -156,6 +213,9 @@ func orDefault(v, def string) string {
 
 // Render fills a template for one event.
 func Render(tpl string, event models.CloudifyOrderEvent) string {
+	if IsDeliveryKind(event.Kind) {
+		return renderDelivery(tpl, event)
+	}
 	replacer := strings.NewReplacer(
 		"{ma_don}", event.OrderCode,
 		"{khach_hang}", event.CustomerName,

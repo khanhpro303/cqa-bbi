@@ -1,0 +1,121 @@
+package cloudifyorders
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm"
+)
+
+// PersonalNoticeSender sends a text notice through personal Zalo: to a
+// customer group served by a Chatbot-mode account, or as a draft to an
+// Internbot supervisor group. The delivery id makes each send happen once.
+type PersonalNoticeSender interface {
+	SendNotice(ctx context.Context, tenantID, customerCode string, detectedAt time.Time, recipient InternbotDraftRecipient, deliveryID, text string) error
+}
+
+// deliverPersonalDeliveryNotice tells a customer on personal Zalo that their
+// goods are on a delivery list, with the same text, switches and recipients
+// as the OA notice. Internbot accounts get the text as a draft for staff.
+func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, settings Settings, sender InternbotDraftSender, event models.CloudifyOrderEvent, now time.Time) (string, bool, error) {
+	notices, ok := sender.(PersonalNoticeSender)
+	if !ok || now.Sub(event.CreatedAt) > staleAfter || !settings.Delivery.WatchEnabled || !settings.Notifies(event.Kind) {
+		return DeliverySkipped, false, nil
+	}
+	text := Render(settings.Templates[event.Kind], event)
+	if text == "" {
+		return DeliverySkipped, false, nil
+	}
+	ma, err := exactOrderCustomerMA(ctx, database, event)
+	if err != nil || ma == "" {
+		return DeliverySkipped, false, err
+	}
+	var progress internbotDraftProgress
+	if event.InternbotDraftProgress == "" {
+		recipients, err := sender.Recipients(ctx, event.TenantID, ma, event.CreatedAt)
+		if err != nil {
+			return "", false, err
+		}
+		seen := map[string]bool{}
+		for _, recipient := range recipients {
+			if !seen[recipient.GroupID] {
+				progress.Targets = append(progress.Targets, internbotDraftTarget{Recipient: recipient})
+				seen[recipient.GroupID] = true
+			}
+		}
+		if len(progress.Targets) == 0 {
+			return DeliverySkipped, false, nil
+		}
+		if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
+			return "", false, err
+		}
+	} else if err := json.Unmarshal([]byte(event.InternbotDraftProgress), &progress); err != nil {
+		return "", false, fmt.Errorf("read personal Zalo delivery notice progress: %w", err)
+	}
+	var advanced, sent, uncertain bool
+	var retryErr error
+	for i := range progress.Targets {
+		target := &progress.Targets[i]
+		if target.Stopped != "" || target.NextPage > 0 {
+			sent = sent || target.NextPage > 0
+			uncertain = uncertain || target.Stopped == DeliveryFailed
+			continue
+		}
+		current, err := LoadSettings(database.WithContext(ctx), event.TenantID)
+		if err != nil {
+			return "", advanced, err
+		}
+		if !current.Delivery.WatchEnabled || !current.Notifies(event.Kind) {
+			return DeliverySkipped, advanced, nil
+		}
+		body := text
+		if !target.Recipient.CustomerDelivery {
+			body = personalDeliveryDraftHeading(event, ma) + "\n" + text
+		}
+		deliveryID := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:notice", event.ID, target.Recipient.GroupID))))
+		err = notices.SendNotice(ctx, event.TenantID, ma, event.CreatedAt, target.Recipient, deliveryID, body)
+		switch {
+		case err == nil:
+			target.NextPage = 1
+			advanced, sent = true, true
+		case errors.Is(err, ErrInternbotDraftTargetChanged):
+			target.Stopped = DeliverySkipped
+		case errors.Is(err, ErrInternbotDraftDeliveryUnknown):
+			target.Stopped = DeliveryFailed
+			uncertain = true
+		default:
+			retryErr = err
+		}
+		if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
+			return "", advanced, err
+		}
+		if retryErr != nil {
+			break
+		}
+	}
+	switch {
+	case retryErr != nil:
+		return "", advanced, retryErr
+	case uncertain:
+		return DeliveryFailed, advanced, nil
+	case sent:
+		return DeliverySent, advanced, nil
+	default:
+		return DeliverySkipped, advanced, nil
+	}
+}
+
+// personalDeliveryDraftHeading marks an Internbot draft so staff know it is
+// the delivery notice the chatbot would have sent to the customer.
+func personalDeliveryDraftHeading(event models.CloudifyOrderEvent, customerMA string) string {
+	heading := "[Internbot] BẢN NHÁP BÁO GIAO HÀNG · KH " + customerMA
+	if event.DeliveryListCode != "" {
+		heading += " · " + event.DeliveryListCode
+	}
+	return heading
+}

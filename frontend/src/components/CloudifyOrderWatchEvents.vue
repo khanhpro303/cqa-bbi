@@ -11,7 +11,10 @@
             <span class="text-medium-emphasis">{{ event.date }}</span>
           </time>
         </td>
-        <td>{{ event.OrderCode }}</td>
+        <td>
+          <span>{{ event.OrderCode }}</span>
+          <span v-if="event.DeliveryListCode" class="d-block text-medium-emphasis" data-testid="event-delivery-list">{{ event.DeliveryListCode }}</span>
+        </td>
         <td>{{ event.CustomerCode }}</td>
         <td>
           <v-tooltip v-if="event.change.current" location="top" max-width="320" open-on-focus open-on-click>
@@ -60,6 +63,7 @@ export interface CloudifyWatchEvent {
   Status: string
   DeliveryStatus: string
   DeliveryNote: string
+  DeliveryListCode?: string
   CreatedAt: string
 }
 </script>
@@ -87,7 +91,17 @@ function resolveStatus(value: string): { label: string; color: string } {
   }
   return { label: trimmed, color: 'blue-grey' }
 }
+// Line statuses of a Cloudify delivery list (bảng kê giao hàng).
+const deliveryStatusNames: Record<string, string> = {
+  CHO_GIAO: 'Chờ giao',
+  DANG_GIAO: 'Đang giao',
+  DA_GIAO: 'Đã giao',
+  HOAN_THANH: 'Hoàn thành',
+  KHONG_THANH_CONG: 'Giao không thành công',
+}
+
 const skipReasons: Record<string, { label: string; detail: string }> = {
+  watch_off: { label: 'Tắt theo dõi', detail: 'Đã tắt theo dõi nên không gửi' },
   notify_off: { label: 'Tắt thông báo', detail: 'Chưa bật nhắn khách' },
   kind_off: { label: 'Loại không báo', detail: 'Loại sự kiện này chưa được bật thông báo' },
   stale: { label: 'Quá cũ', detail: 'Thay đổi quá cũ nên đã bỏ qua' },
@@ -118,6 +132,13 @@ const rows = computed(() => props.events.map(event => {
 
 function eventChange(event: CloudifyWatchEvent) {
   if (event.Kind === 'created') return { label: 'Đơn mới', color: 'info' }
+  if (event.Kind === 'delivery_started') return { label: 'Lên bảng kê giao', color: 'teal' }
+  if (event.Kind === 'delivery_status') {
+    const previous = deliveryStatusNames[event.PrevStatus] ?? event.PrevStatus
+    const current = deliveryStatusNames[event.Status] ?? event.Status
+    if (previous && current) return { label: `${previous} → ${current}`, current, color: 'teal' }
+    return { label: current || 'Đổi trạng thái giao', color: 'teal' }
+  }
   if (event.Kind === 'status_changed') {
     const previous = resolveStatus(event.PrevStatus).label
     const current = resolveStatus(event.Status)

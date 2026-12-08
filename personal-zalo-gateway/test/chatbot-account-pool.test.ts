@@ -144,6 +144,21 @@ test('Internbot sends caption and receipt only to a joined supervisor group and 
   assert.equal(await restartedStore.reserveOrderDraftDelivery(account.id, unknownId, input.digest, 'new-process'), 'unknown');
 });
 
+test('order notices without an image are sent as plain group text once per delivery id', async (t) => {
+  configureTestChatbot(t);
+  const chatSend = t.mock.fn(async () => ({}));
+  const { account, pool } = await connectFixture(t, { ownId: '10001', groupIds: ['50005'], sendMessage: chatSend });
+  const input = {
+    tenantId: 'test-tenant', channelId: 'test-channel', accountExternalId: '10001', groupId: '50005',
+    deliveryId: 'e'.repeat(64), caption: 'Dạ đơn hàng DH900001 của anh/chị đang được giao ạ.', digest: 'f'.repeat(64),
+  };
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, input), 'sent');
+  assert.equal(chatSend.mock.callCount(), 1);
+  assert.deepEqual(chatSend.mock.calls[0]?.arguments, [input.caption, '50005', 1]);
+  assert.equal(await pool.sendInternbotOrderDraft(account.id, { ...input, digest: '0'.repeat(64) }), 'delivery_conflict');
+});
+
 test('Internbot does not resend an order draft when Zalo delivery is uncertain', async (t) => {
   configureTestChatbot(t);
   const chatSend = t.mock.fn(async () => { throw new Error('simulated Zalo timeout'); });

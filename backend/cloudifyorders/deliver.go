@@ -145,10 +145,19 @@ func DeliverPending(ctx context.Context, database *gorm.DB, tenantID string, set
 }
 
 func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent, settings Settings, sender Sender, now time.Time) (string, string) {
-	if !settings.NotifyEnabled {
+	notifying, kinds := settings.NotifyEnabled, settings.NotifyKinds
+	if IsDeliveryKind(event.Kind) {
+		// Delivery notices have their own switches; turning the delivery
+		// list watch off also drops the notices still waiting.
+		if !settings.Delivery.WatchEnabled {
+			return DeliverySkipped, "watch_off"
+		}
+		notifying, kinds = settings.Delivery.NotifyEnabled, settings.Delivery.NotifyKinds
+	}
+	if !notifying {
 		return DeliverySkipped, "notify_off"
 	}
-	if !settings.NotifyKinds[event.Kind] {
+	if !kinds[event.Kind] {
 		return DeliverySkipped, "kind_off"
 	}
 	if now.Sub(event.CreatedAt) > staleAfter {

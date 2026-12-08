@@ -11,6 +11,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -140,6 +142,13 @@ type cloudifyOrderSettingsBody struct {
 	PaymentProfiles         []cloudifyorders.PaymentProfile `json:"payment_profiles"`
 	ReceiptPaymentProfileID *string                         `json:"receipt_payment_profile_id"`
 	PaymentProfilesRevision *string                         `json:"payment_profiles_revision"`
+	// Delivery lists (bảng kê giao hàng).
+	DeliveryWatchEnabled  *bool    `json:"delivery_watch_enabled"`
+	DeliveryNotifyEnabled *bool    `json:"delivery_notify_enabled"`
+	DeliveryNotifyKinds   []string `json:"delivery_notify_kinds"`
+	TplDeliveryStarted    *string  `json:"template_delivery_started"`
+	TplDeliveryStatus     *string  `json:"template_delivery_status"`
+	DeliveryEndpoint      *string  `json:"delivery_endpoint"`
 }
 
 // GetCloudifyOrderWatch returns settings, watcher status and recent events.
@@ -160,6 +169,12 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 			kinds = append(kinds, k)
 		}
 	}
+	deliveryKinds := []string{}
+	for _, k := range cloudifyorders.DeliveryKinds {
+		if settings.Delivery.NotifyKinds[k] {
+			deliveryKinds = append(deliveryKinds, k)
+		}
+	}
 	var secret models.AppSetting
 	hasSecret := db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, cloudifyorders.KeyWebhookSecret).First(&secret).Error == nil && secret.ValuePlain != ""
 	c.JSON(http.StatusOK, gin.H{
@@ -178,6 +193,12 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 			"payment_profiles":           settings.PaymentProfileConfig.Profiles,
 			"receipt_payment_profile_id": settings.PaymentProfileConfig.ReceiptProfileID,
 			"payment_profiles_revision":  settings.PaymentProfilesRevision,
+			"delivery_watch_enabled":     settings.Delivery.WatchEnabled,
+			"delivery_notify_enabled":    settings.Delivery.NotifyEnabled,
+			"delivery_notify_kinds":      deliveryKinds,
+			"template_delivery_started":  settings.Templates[cloudifyorders.KindDeliveryStarted],
+			"template_delivery_status":   settings.Templates[cloudifyorders.KindDeliveryStatus],
+			"delivery_endpoint":          settings.Delivery.Endpoint,
 		},
 		"status": gin.H{
 			"seeded_at":    watch.SeededAt,
@@ -185,6 +206,13 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 			"last_ok_at":   watch.LastOKAt,
 			"last_error":   watch.LastError,
 			"last_count":   watch.LastCount,
+		},
+		"delivery_status": gin.H{
+			"seeded_at":    watch.DeliverySeededAt,
+			"last_poll_at": watch.DeliveryLastPollAt,
+			"last_ok_at":   watch.DeliveryLastOKAt,
+			"last_error":   watch.DeliveryLastError,
+			"last_count":   watch.DeliveryLastCount,
 		},
 		"webhook": gin.H{
 			"has_secret": hasSecret,
@@ -243,10 +271,16 @@ func SaveCloudifyOrderWatch(c *gin.Context) {
 		}
 		values[cloudifyorders.KeyPollSeconds] = strconv.Itoa(*body.PollSeconds)
 	}
+	if err := applyCloudifyDeliverySettings(body, values); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	for key, tpl := range map[string]*string{
-		cloudifyorders.KeyTplCreated: body.TplCreated,
-		cloudifyorders.KeyTplStatus:  body.TplStatus,
-		cloudifyorders.KeyTplUpdated: body.TplUpdated,
+		cloudifyorders.KeyTplCreated:         body.TplCreated,
+		cloudifyorders.KeyTplStatus:          body.TplStatus,
+		cloudifyorders.KeyTplUpdated:         body.TplUpdated,
+		cloudifyorders.KeyDeliveryTplStarted: body.TplDeliveryStarted,
+		cloudifyorders.KeyDeliveryTplStatus:  body.TplDeliveryStatus,
 	} {
 		if tpl != nil {
 			if len([]rune(*tpl)) > 1000 {
@@ -270,6 +304,43 @@ func SaveCloudifyOrderWatch(c *gin.Context) {
 	}
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "cloudify_orders.settings_saved", "tenant", tenantID, "", "", c.ClientIP())
 	GetCloudifyOrderWatch(c)
+}
+
+// deliveryEndpointPattern is a REST path under /rest_api/private/, such as
+// "giao_hang_bang_ke/search".
+var deliveryEndpointPattern = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]*(/[A-Za-z0-9_][A-Za-z0-9_.-]*)*$`)
+
+func applyCloudifyDeliverySettings(body cloudifyOrderSettingsBody, values map[string]string) error {
+	if body.DeliveryWatchEnabled != nil {
+		values[cloudifyorders.KeyDeliveryWatchEnabled] = strconv.FormatBool(*body.DeliveryWatchEnabled)
+	}
+	if body.DeliveryNotifyEnabled != nil {
+		values[cloudifyorders.KeyDeliveryNotifyEnabled] = strconv.FormatBool(*body.DeliveryNotifyEnabled)
+	}
+	if body.DeliveryNotifyKinds != nil {
+		kinds := []string{}
+		for _, k := range body.DeliveryNotifyKinds {
+			if !cloudifyorders.IsDeliveryKind(k) {
+				return errors.New("loại sự kiện giao hàng không hợp lệ: " + k)
+			}
+			if !slices.Contains(kinds, k) {
+				kinds = append(kinds, k)
+			}
+		}
+		if len(kinds) == 0 {
+			// As for orders: an empty list would fall back to the default.
+			kinds = []string{"none"}
+		}
+		values[cloudifyorders.KeyDeliveryNotifyKinds] = strings.Join(kinds, ",")
+	}
+	if body.DeliveryEndpoint != nil {
+		endpoint := strings.Trim(strings.TrimSpace(*body.DeliveryEndpoint), "/")
+		if endpoint != "" && (len(endpoint) > 128 || strings.Contains(endpoint, "..") || !deliveryEndpointPattern.MatchString(endpoint)) {
+			return errors.New("đường dẫn API bảng kê không hợp lệ (ví dụ: giao_hang_bang_ke/search)")
+		}
+		values[cloudifyorders.KeyDeliveryEndpoint] = endpoint
+	}
+	return nil
 }
 
 func applyCloudifyPaymentSettings(body cloudifyOrderSettingsBody, values map[string]string) error {

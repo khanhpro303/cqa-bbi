@@ -23,6 +23,15 @@ type CloudifyOrderWatch struct {
 	LeaseOwner string `gorm:"type:char(36);not null;default:''"`
 	LeaseUntil *time.Time
 	UpdatedAt  time.Time
+
+	// Delivery lists (Bảng kê giao hàng) are polled by the same loop with
+	// their own seeding and status: an order and the list it ships on are
+	// separate Cloudify records.
+	DeliverySeededAt   *time.Time
+	DeliveryLastPollAt *time.Time
+	DeliveryLastOKAt   *time.Time
+	DeliveryLastError  string `gorm:"type:varchar(255);not null;default:''"`
+	DeliveryLastCount  int    `gorm:"not null;default:0"`
 }
 
 func (CloudifyOrderWatch) TableName() string { return "cloudify_order_watches" }
@@ -55,7 +64,7 @@ type CloudifyOrderEvent struct {
 	ID           string `gorm:"type:char(36);primaryKey"`
 	TenantID     string `gorm:"type:char(36);not null;index:idx_coe_tenant_status,priority:1;index:idx_coe_internbot_drafts,priority:1"`
 	DedupKey     string `gorm:"type:char(64);not null;uniqueIndex"`
-	Kind         string `gorm:"type:varchar(20);not null"` // created | status_changed | updated
+	Kind         string `gorm:"type:varchar(20);not null"` // created | status_changed | updated | delivery_started | delivery_status
 	Source       string `gorm:"type:varchar(20);not null"` // poll | webhook
 	OrderID      int64  `gorm:"not null"`
 	OrderCode    string `gorm:"type:varchar(64);not null;default:''"`
@@ -72,6 +81,10 @@ type CloudifyOrderEvent struct {
 
 	// ReceiptData holds the created event's line items and discount at detection time.
 	ReceiptData string `gorm:"type:longtext" json:"-"`
+	// DeliveryListCode is the Bảng kê giao hàng (e.g. BKGH01212) of a
+	// delivery_* event; DeliveryData its lines for that customer as JSON.
+	DeliveryListCode string `gorm:"type:varchar(64);not null;default:''"`
+	DeliveryData     string `gorm:"type:text" json:"-"`
 	// DeliveryStatus: pending | sent | skipped | failed.
 	DeliveryStatus string `gorm:"type:varchar(16);not null;default:'pending';index:idx_coe_tenant_status,priority:2"`
 	DeliveryNote   string `gorm:"type:varchar(255);not null;default:''"`
@@ -87,3 +100,21 @@ type CloudifyOrderEvent struct {
 }
 
 func (CloudifyOrderEvent) TableName() string { return "cloudify_order_events" }
+
+// CloudifyDeliverySnapshot is the last observed state of one line of a
+// Cloudify delivery list (Bảng kê giao hàng): one export slip of one
+// customer. A line that appears means the goods left for delivery.
+type CloudifyDeliverySnapshot struct {
+	TenantID      string `gorm:"type:char(36);primaryKey"`
+	LineID        int64  `gorm:"primaryKey;autoIncrement:false"`
+	ListID        int64  `gorm:"not null;default:0"`
+	ListCode      string `gorm:"type:varchar(64);not null;default:''"`
+	CustomerCode  string `gorm:"type:varchar(64);not null;default:''"`
+	CustomerERPID int64  `gorm:"column:customer_erp_id;not null;default:0"`
+	Status        string `gorm:"type:varchar(32);not null;default:''"`
+	Fingerprint   string `gorm:"type:char(64);not null"`
+	FirstSeenAt   time.Time
+	UpdatedAt     time.Time
+}
+
+func (CloudifyDeliverySnapshot) TableName() string { return "cloudify_delivery_snapshots" }

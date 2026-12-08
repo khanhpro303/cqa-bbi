@@ -65,6 +65,88 @@ export function registerInternbotOrderDraftRoute(
   });
 }
 
+interface OrderNoticeBody {
+  tenantId?: unknown;
+  channelId?: unknown;
+  accountExternalId?: unknown;
+  groupId?: unknown;
+  deliveryId?: unknown;
+  text?: unknown;
+}
+
+const maxNoticeCharacters = 4_000;
+
+// Text notices about an order (for example "your order is on its way"),
+// sent to the same groups and with the same once-only delivery ids as
+// receipts.
+export function registerOrderNoticeRoute(
+  app: FastifyInstance,
+  store: GatewayStore,
+  pool: ZaloAccountPool,
+): void {
+  app.post('/api/v1/accounts/:accountId/orders/notice', { bodyLimit: 64 << 10 }, async (request, reply) => {
+    const { accountId } = request.params as { accountId: string };
+    const decoded = decodeOrderNoticeBody((request.body ?? {}) as OrderNoticeBody);
+    if (!decoded) return reply.status(400).send({ error: 'invalid_order_notice' });
+
+    const account = await store.getAccount(accountId);
+    if (!account) return reply.status(404).send({ error: 'account_not_found' });
+    if (account.tenantId !== decoded.tenantId || account.channelId !== decoded.channelId ||
+        account.accountExternalId !== decoded.accountExternalId) {
+      return reply.status(409).send({ error: 'account_binding_mismatch' });
+    }
+
+    let outcome;
+    try {
+      outcome = await pool.sendInternbotOrderDraft(accountId, decoded, () => reply.raw.destroyed);
+    } catch {
+      return reply.status(503).send({ error: 'order_notice_transport_unavailable' });
+    }
+    switch (outcome) {
+      case 'sent':
+        return reply.status(204).send();
+      case 'in_progress':
+        return reply.status(202).send({ status: 'delivery_in_progress' });
+      case 'binding_mismatch':
+        return reply.status(409).send({ error: 'account_binding_mismatch' });
+      case 'group_absent':
+        return reply.status(409).send({ error: 'group_unavailable' });
+      case 'delivery_conflict':
+        return reply.status(409).send({ error: 'delivery_id_conflict' });
+      case 'unknown':
+        return reply.status(422).send({ error: 'order_notice_delivery_unknown' });
+      case 'unavailable':
+        return reply.status(503).send({ error: 'account_not_connected' });
+      case 'roster_unavailable':
+        return reply.status(503).send({ error: 'group_roster_unavailable' });
+    }
+  });
+}
+
+export function decodeOrderNoticeBody(body: OrderNoticeBody) {
+  if (typeof body.tenantId !== 'string' || body.tenantId.length < 1 || body.tenantId.length > 128 ||
+      typeof body.channelId !== 'string' || body.channelId.length < 1 || body.channelId.length > 128 ||
+      typeof body.accountExternalId !== 'string' || !zaloId.test(body.accountExternalId) ||
+      typeof body.groupId !== 'string' || !zaloId.test(body.groupId) || body.groupId === body.accountExternalId ||
+      typeof body.deliveryId !== 'string' || !deliveryId.test(body.deliveryId) ||
+      typeof body.text !== 'string' || body.text.trim() !== body.text || !body.text || body.text.includes('\0') ||
+      Array.from(body.text).length > maxNoticeCharacters) return null;
+
+  // A notice id must not also name a receipt page: the kind is in the digest.
+  const digest = createHash('sha256').update(JSON.stringify({
+    kind: 'notice',
+    tenantId: body.tenantId,
+    channelId: body.channelId,
+    accountExternalId: body.accountExternalId,
+    groupId: body.groupId,
+    deliveryId: body.deliveryId,
+  })).digest('hex');
+  return {
+    tenantId: body.tenantId, channelId: body.channelId, accountExternalId: body.accountExternalId,
+    groupId: body.groupId, deliveryId: body.deliveryId, caption: body.text, digest,
+  };
+}
+
 function decodeOrderDraftBody(body: OrderDraftBody) {
   if (typeof body.tenantId !== 'string' || body.tenantId.length < 1 || body.tenantId.length > 128 ||
       typeof body.channelId !== 'string' || body.channelId.length < 1 || body.channelId.length > 128 ||

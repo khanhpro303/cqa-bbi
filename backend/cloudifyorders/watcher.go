@@ -119,14 +119,14 @@ func (w *Watcher) Tick(ctx context.Context, tenantID string) {
 		return
 	}
 	settings, err := LoadSettings(w.DB, tenantID)
-	if err != nil || !settings.WatchEnabled {
+	if err != nil || !settings.Watching() {
 		return
 	}
 	watch, err := LoadWatch(w.DB, tenantID)
 	if err != nil {
 		return
 	}
-	if pollDue(watch, settings, now) {
+	if settings.WatchEnabled && pollDue(watch, settings, now) {
 		w.poll(ctx, tenantID, watch, settings, now)
 		// Polling can outlive the lease or a settings edit.
 		now = w.Now()
@@ -134,7 +134,18 @@ func (w *Watcher) Tick(ctx context.Context, tenantID string) {
 			return
 		}
 		settings, err = LoadSettings(w.DB, tenantID)
-		if err != nil || !settings.WatchEnabled {
+		if err != nil || !settings.Watching() {
+			return
+		}
+	}
+	if settings.Delivery.WatchEnabled && deliveryPollDue(watch, settings, now) {
+		w.pollDeliveries(ctx, tenantID, watch, settings, now)
+		now = w.Now()
+		if !Claim(w.DB, tenantID, w.owner, now, leaseFor) {
+			return
+		}
+		settings, err = LoadSettings(w.DB, tenantID)
+		if err != nil || !settings.Watching() {
 			return
 		}
 	}
@@ -168,6 +179,64 @@ func pollDue(watch models.CloudifyOrderWatch, settings Settings, now time.Time) 
 		return true
 	}
 	return now.Sub(*watch.LastPollAt) >= settings.PollInterval
+}
+
+func deliveryPollDue(watch models.CloudifyOrderWatch, settings Settings, now time.Time) bool {
+	if watch.DeliveryLastPollAt == nil {
+		return true
+	}
+	if watch.NudgedAt != nil && watch.NudgedAt.After(*watch.DeliveryLastPollAt) {
+		return true
+	}
+	return now.Sub(*watch.DeliveryLastPollAt) >= settings.PollInterval
+}
+
+// pollDeliveries reads recent delivery lists and turns new lines (goods
+// leaving for delivery) and line status changes into outbox events.
+func (w *Watcher) pollDeliveries(ctx context.Context, tenantID string, watch models.CloudifyOrderWatch, settings Settings, now time.Time) {
+	w.DB.Model(&models.CloudifyOrderWatch{}).Where("tenant_id = ?", tenantID).Update("delivery_last_poll_at", now)
+	fail := func(err error) {
+		message := "Không đọc được bảng kê giao hàng từ Cloudify."
+		if errors.Is(err, ErrNotConfigured) {
+			message = "Chưa cấu hình tài khoản Cloudify (Cài đặt → ERP)."
+		}
+		log.Printf("[cloudify-deliveries] tenant %s poll failed: %v", tenantID, err)
+		w.updatePollStatus(ctx, tenantID, map[string]any{"delivery_last_error": message})
+	}
+	fetcher, err := w.NewFetcher(tenantID)
+	if err != nil {
+		fail(err)
+		return
+	}
+	lists, ok := fetcher.(DeliveryFetcher)
+	if !ok {
+		fail(errors.New("fetcher cannot read delivery lists"))
+		return
+	}
+	pollCtx, cancel := context.WithTimeout(ctx, pollTimeout)
+	defer cancel()
+	rows, err := fetchWithContext(pollCtx, func() ([]map[string]any, error) {
+		return lists.DeliveryLists(pollCtx, now.Add(-deliveryWindow), now, settings.Delivery.Endpoint)
+	})
+	if err != nil {
+		fail(err)
+		return
+	}
+	seeding := watch.DeliverySeededAt == nil
+	result, err := IngestDeliveries(ctx, w.DB, tenantID, rows, SourcePoll, deliveryDiffOptions(watch, now), now)
+	if err != nil {
+		fail(err)
+		return
+	}
+	updates := map[string]any{"delivery_last_ok_at": now, "delivery_last_error": "", "delivery_last_count": result.Fetched}
+	if seeding {
+		updates["delivery_seeded_at"] = now
+		log.Printf("[cloudify-deliveries] tenant %s seeded with %d delivery list lines", tenantID, result.Fetched)
+	}
+	w.updatePollStatus(ctx, tenantID, updates)
+	if len(result.Events) > 0 {
+		log.Printf("[cloudify-deliveries] tenant %s: %d delivery change(s) detected", tenantID, len(result.Events))
+	}
 }
 
 func (w *Watcher) poll(ctx context.Context, tenantID string, watch models.CloudifyOrderWatch, settings Settings, now time.Time) {

@@ -61,7 +61,13 @@ func deliverInternbotDrafts(ctx context.Context, database *gorm.DB, tenantID str
 		if ctx.Err() != nil {
 			break
 		}
-		status, advanced, err := deliverInternbotDraft(ctx, database, settings, sender, event, now)
+		var status string
+		var advanced bool
+		if IsDeliveryKind(event.Kind) {
+			status, advanced, err = deliverPersonalDeliveryNotice(ctx, database, settings, sender, event, now)
+		} else {
+			status, advanced, err = deliverInternbotDraft(ctx, database, settings, sender, event, now)
+		}
 		attempts := event.InternbotDraftAttempts
 		var nextAttempt *time.Time
 		if err != nil {

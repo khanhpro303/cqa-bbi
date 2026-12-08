@@ -77,6 +77,11 @@ the typed tools exported by CQA and chooses between them from their schemas:
 - `inventory_by_line` when the customer asks for stock of a whole named line.
 - `find_customer`, `lookup_order`, and `lookup_debt` for customer-specific ERP
   questions.
+- `lookup_delivery` for orders on a Cloudify delivery list (bảng kê giao hàng),
+  which means the goods are on their way. Same customer scope as
+  `lookup_order`. Its description is the editable AI Engine task prompt
+  `chatbot_delivery_tool`; refresh the MCP Tools node after deploying or
+  editing it.
 - `search_knowledge` for business documents (policies, warranty, shipping,
   guides) managed on the CQA "Tài liệu chatbot" page. The public agent token
   only sees documents marked for customers. Its description is the editable
