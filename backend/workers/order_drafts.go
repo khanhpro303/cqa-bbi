@@ -14,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -71,7 +72,7 @@ func isPendingZaloOrderReply(ctx context.Context, tenantID, workKey, groupID str
 // handleOrderDraftReply runs before the intent classifier. New drafts accept
 // only the shared explicit commands once their summary was sent.
 func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *channels.ZaloOAAdapter, tenantID, workKey, zaloGroupID string,
-	payload ZaloWebhookPayload, mayConfirmNote func(context.Context, string) bool) (bool, error) {
+	payload ZaloWebhookPayload, mayConfirmNote, mayConfirmApproval func(context.Context, string) bool) (bool, error) {
 	at := orderDraftReplyTime(payload, zaloGroupID)
 	text, senderID := strings.TrimSpace(payload.Message.Text), payload.Sender.ID
 	short, legacy := orderactions.ParseShortReply(text), orderactions.ParseReply(text)
@@ -128,26 +129,40 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 	if err := json.Unmarshal([]byte(draft.Payload), &protection); err != nil {
 		return true, send(orderDraftERPDownMessage)
 	}
-	if draft.Kind == orderactions.KindUpdate || draft.Kind == orderactions.KindCancel {
+	approval := orderactions.IsApprovalKind(draft.Kind)
+	if draft.Kind == orderactions.KindUpdate || draft.Kind == orderactions.KindCancel || approval {
 		release, locked := orderactions.TryLockZaloOrderWrite(ctx, tenantID, draft.OrderCode)
 		if !locked {
 			return true, send(orderDraftERPDownMessage)
 		}
 		defer release()
 	}
-	if protection.Revision != "" {
+	if approval {
+		if protection.Revision == "" || mayConfirmApproval == nil || !mayConfirmApproval(ctx, draft.CustomerCode) {
+			orderactions.Decline(ctx, draft.ID, senderID)
+			return true, send("Dạ quyền duyệt đơn đã thay đổi. Anh/chị kiểm tra lại quyền ERP và gửi yêu cầu mới giúp em ạ.")
+		}
+	} else if protection.Revision != "" {
 		if mayConfirmNote == nil || !mayConfirmNote(ctx, draft.CustomerCode) {
 			orderactions.Decline(ctx, draft.ID, senderID)
 			return true, send("Dạ quyền sửa đơn đã thay đổi. Anh/chị liên hệ nhân viên để kiểm tra giúp em ạ.")
 		}
+	}
+	if protection.Revision != "" {
 		checkCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 		defer cancel()
 		rows, err := client.SearchCustomEndpointWithBodyContext(checkCtx, "saorders/search", map[string]any{"SO_DON_HANG": draft.OrderCode})
 		if err != nil {
 			return true, send(orderDraftERPDownMessage)
 		}
+		if approval {
+			rows = exactCloudifyOrderRows(rows, draft.OrderCode)
+		}
 		if len(rows) != 1 || orderactions.ZaloOrderNoteRevision(rows[0]) != protection.Revision {
 			orderactions.Decline(ctx, draft.ID, senderID)
+			if approval {
+				return true, send("Dạ trạng thái đơn đã thay đổi sau khi soạn bản nháp. Anh/chị gửi lại yêu cầu để em đối chiếu trước khi duyệt ạ.")
+			}
 			return true, send("Dạ thông tin đơn đã thay đổi sau khi soạn bản nháp. Anh/chị gửi lại yêu cầu để em đối chiếu trước khi sửa ạ.")
 		}
 	}
@@ -162,4 +177,83 @@ func handleOrderDraftReply(ctx context.Context, cfg *config.Config, adapter *cha
 		log.Printf("[order_draft] draft %s (%s) committed by %s: status=%s order=%s", draft.ID, draft.Kind, senderID, outcome.Status, outcome.OrderCode)
 	}
 	return true, send(outcome.Message)
+}
+
+func mayConfirmOAOrderApproval(ctx context.Context, tenantID, channelID, senderID, orderCustomer string) bool {
+	if db.DB == nil || tenantID == "" || channelID == "" || senderID == "" || strings.TrimSpace(orderCustomer) == "" {
+		return false
+	}
+	var currentStaff models.ZaloWhitelist
+	if err := db.DB.WithContext(ctx).Where(
+		"tenant_id = ? AND (channel_id = ? OR channel_id = '' OR channel_id IS NULL) AND zalo_user_id = ? AND status = ?",
+		tenantID, channelID, senderID, "active",
+	).First(&currentStaff).Error; err != nil {
+		return false
+	}
+	settings := loadTenantSettings(tenantID, "erp_private_active", "erp_integration_active", "erp_api_url")
+	if flag, configured := settings["erp_private_active"]; configured {
+		if flag.ValuePlain != "true" {
+			return false
+		}
+	} else if flag, configured := settings["erp_integration_active"]; configured {
+		if flag.ValuePlain != "true" {
+			return false
+		}
+	} else if strings.TrimSpace(settings["erp_api_url"].ValuePlain) == "" {
+		return false
+	}
+
+	permissions := engine.ResolvePermissionsWithGroup(tenantID, senderID, "", "private", "")
+	allowed, scope := orderactions.WriteScope(&permissions, orderactions.ResourceOrderUpdate)
+	if !allowed {
+		return false
+	}
+	switch scope {
+	case "all":
+		return true
+	case "assigned":
+		var groupIDs []string
+		if err := db.DB.WithContext(ctx).Model(&models.CRMGroupEmployee{}).
+			Where("zalo_whitelist_id = ? AND group_id IN (?)", currentStaff.ID, db.ActiveCRMGroupIDs()).
+			Pluck("group_id", &groupIDs).Error; err != nil || len(groupIDs) == 0 {
+			return false
+		}
+		want, _, _ := strings.Cut(strings.TrimSpace(orderCustomer), " - ")
+		for _, assigned := range db.GetGroupCustomerCodes(tenantID, groupIDs) {
+			code, _, _ := strings.Cut(strings.TrimSpace(assigned), " - ")
+			if strings.EqualFold(code, want) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func exactCloudifyOrderRows(rows []map[string]any, orderCode string) []map[string]any {
+	want := strings.TrimSpace(orderCode)
+	matches := make([]map[string]any, 0, 1)
+	for _, row := range rows {
+		if strings.EqualFold(cloudifyOrderCode(row), want) {
+			matches = append(matches, row)
+		}
+	}
+	return matches
+}
+
+func cloudifyOrderCode(row map[string]any) string {
+	for _, key := range []string{"MA_HOA_DON", "SO_DON_HANG"} {
+		switch value := row[key].(type) {
+		case string:
+			if code := strings.TrimSpace(value); code != "" {
+				return code
+			}
+		case []any:
+			if len(value) > 1 {
+				if code, ok := value[1].(string); ok && strings.TrimSpace(code) != "" {
+					return strings.TrimSpace(code)
+				}
+			}
+		}
+	}
+	return ""
 }

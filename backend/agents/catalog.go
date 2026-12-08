@@ -57,6 +57,8 @@ var toolCatalog = []ToolInfo{
 	{Name: "draft_order_create", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true, Hidden: true},
 	{Name: "draft_order_update", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
 	{Name: "draft_order_cancel", Group: ToolGroupOrders, Tiers: bothTiers, Writes: true},
+	{Name: ToolDraftOrderApprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
+	{Name: ToolDraftOrderUnapprove, Group: ToolGroupOrders, Tiers: []string{TierPrivate}, Writes: true},
 	{Name: "search_knowledge", Group: ToolGroupKnowledge, Tiers: bothTiers},
 	{Name: "complaint_record", Group: ToolGroupComplaints, Tiers: bothTiers, Writes: true},
 	{Name: "recommend_products", Group: ToolGroupProducts, Tiers: bothTiers},
@@ -81,6 +83,8 @@ const (
 	ToolLookupDebt                = "lookup_debt"
 	ToolLookupCustomerDebt        = "lookup_customer_debt"
 	ToolDraftDebtReminder         = "draft_debt_reminder"
+	ToolDraftOrderApprove         = "draft_order_approve"
+	ToolDraftOrderUnapprove       = "draft_order_unapprove"
 	ToolB2BPromotions             = "lookup_b2b_promotions"
 	ToolSearchProductByImage      = "search_product_by_image"
 	ToolReconcileKiotVietInvoices = "reconcile_kiotviet_invoices"

@@ -163,7 +163,7 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 	var wantLegacy []string
 	for _, tool := range agents.Catalog() {
 		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage &&
-			tool.Name != agents.ToolReconcileKiotVietInvoices && !isCustomerDebtTool(tool.Name) && tool.Group != agents.ToolGroupReconciliation && tool.Group != agents.ToolGroupSales {
+			tool.Name != agents.ToolReconcileKiotVietInvoices && !isCustomerDebtTool(tool.Name) && !isOrderApprovalTool(tool.Name) && tool.Group != agents.ToolGroupReconciliation && tool.Group != agents.ToolGroupSales {
 			wantLegacy = append(wantLegacy, tool.Name)
 		}
 	}
@@ -171,7 +171,8 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 	if strings.Join(legacy, ",") != strings.Join(wantLegacy, ",") {
 		t.Errorf("legacy tools = %v, want %v", legacy, wantLegacy)
 	}
-	wantDiscovery := append(append([]string{}, wantLegacy...), agents.ToolLookupCustomerDebt, agents.ToolDraftDebtReminder)
+	wantDiscovery := append(append([]string{}, wantLegacy...), agents.ToolLookupCustomerDebt, agents.ToolDraftDebtReminder,
+		agents.ToolDraftOrderApprove, agents.ToolDraftOrderUnapprove)
 	sort.Strings(wantDiscovery)
 	if got := listNames(""); strings.Join(got, ",") != strings.Join(wantDiscovery, ",") {
 		t.Errorf("tool list for discovery without a permission token = %v, want %v", got, wantDiscovery)

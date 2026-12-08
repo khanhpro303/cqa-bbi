@@ -98,6 +98,17 @@ func TestCatalogToolsServeBothTiers(t *testing.T) {
 	if _, err := normalizeTools([]string{ToolDraftDebtReminder}, AudienceCustomer); err == nil {
 		t.Error("customer agent accepted a staff-only draft tool")
 	}
+	for _, name := range []string{ToolDraftOrderApprove, ToolDraftOrderUnapprove} {
+		if _, err := normalizeTools([]string{name}, AudienceStaff); err != nil {
+			t.Errorf("staff order approval tool %s: %v", name, err)
+		}
+		if _, err := normalizeTools([]string{name}, AudienceCustomer); err == nil {
+			t.Errorf("customer agent accepted staff-only order approval tool %s", name)
+		}
+		if !ToolWrites(name) {
+			t.Errorf("order approval tool %s must be marked as a write", name)
+		}
+	}
 	if !ToolWrites("not_a_tool") || ToolWrites("lookup_debt") || !ToolWrites("order_cart_checkout") {
 		t.Error("ToolWrites misclassifies tools")
 	}

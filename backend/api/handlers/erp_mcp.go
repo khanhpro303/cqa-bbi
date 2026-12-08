@@ -97,6 +97,9 @@ func erpMCPListedTools(tenantID, agentType string, preview, personalComplaint bo
 		return tools
 	}
 	tools := append(erpMCPToolsForAgent(agentType), listedOrderTools()...)
+	if agentType != agents.TierPrivate {
+		tools = slices.DeleteFunc(tools, func(tool erpMCPTool) bool { return isOrderApprovalTool(tool.Name) })
+	}
 	if !hasPromotionSource(tenantID) {
 		tools = slices.DeleteFunc(tools, func(tool erpMCPTool) bool { return tool.Name == agents.ToolB2BPromotions })
 	} else {
@@ -498,6 +501,9 @@ func (t mcpTurn) filter(tools []erpMCPTool) []erpMCPTool {
 	out := make([]erpMCPTool, 0, len(tools))
 	for _, tool := range tools {
 		if isKiotVietReconcileTool(tool) && (t.permissions.VerifiedZaloCustomerID == "" || t.permissions.DryRun || t.permissions.Simulate) {
+			continue
+		}
+		if isOrderApprovalTool(tool.Name) && !orderApprovalToolAllowed(t.permissions) {
 			continue
 		}
 		if t.permissions.PersonalZalo && personalZaloRefusedTool(tool.Name) && !personalZaloMayDraftOrder(t.permissions, tool) {
