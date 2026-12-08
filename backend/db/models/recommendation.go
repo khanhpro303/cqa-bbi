@@ -143,3 +143,21 @@ type RecLineStat struct {
 }
 
 func (RecLineStat) TableName() string { return "rec_line_stats" }
+
+// CustomerAISummary is a short AI-written profile of a customer for sales
+// (what they buy, how often, what is due, what to suggest), written by the
+// product-recommendation refresh for customers with an open sales mission,
+// or when a mission is created. It is built from the customer-facing view
+// of the data (no amounts, all products, no stock) of one run, and read
+// only while that run is active. One row per customer code.
+type CustomerAISummary struct {
+	ID           uint64    `gorm:"primaryKey;autoIncrement" json:"-"`
+	TenantID     string    `gorm:"type:char(36);not null;uniqueIndex:idx_cais_customer,priority:1" json:"-"`
+	CustomerCode string    `gorm:"type:varchar(100) COLLATE utf8mb4_bin;not null;uniqueIndex:idx_cais_customer,priority:2" json:"customer_code"`
+	RunID        string    `gorm:"type:char(36);not null;default:''" json:"run_id"`
+	Summary      string    `gorm:"type:text;not null" json:"summary"`
+	Model        string    `gorm:"type:varchar(120);not null;default:''" json:"model"`
+	UpdatedAt    time.Time `gorm:"not null" json:"updated_at"`
+}
+
+func (CustomerAISummary) TableName() string { return "customer_ai_summaries" }

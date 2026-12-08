@@ -217,7 +217,7 @@ func DeleteTenant(c *gin.Context) {
 		}
 		// The recommender's per-customer data (purchases, cycles, profiles)
 		// and its derived tables.
-		for _, model := range []interface{}{&models.CustomerPurchase{}, &models.CustomerTasteProfile{}, &models.CustomerRepurchase{}, &models.RecCobuy{}, &models.RecLineStat{}, &models.RecSKUVector{}} {
+		for _, model := range []interface{}{&models.CustomerPurchase{}, &models.CustomerTasteProfile{}, &models.CustomerRepurchase{}, &models.RecCobuy{}, &models.RecLineStat{}, &models.RecSKUVector{}, &models.CustomerAISummary{}} {
 			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
 				return err
 			}

@@ -21,6 +21,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"golang.org/x/sync/singleflight"
 )
 
 // The cart tools let the agent take a whole order in a chat: the customer
@@ -1017,10 +1018,19 @@ func cartProductAllowed(permissions *engine.GroupPermissionContext) func(models.
 
 // cartStockCache keeps the main-warehouse report for a short time: a chat
 // order calls the cart tools several times within a minute, and the report
-// is one large Cloudify request.
+// is one large Cloudify request. One read per tenant runs at a time, on its
+// own deadline: a caller that stops waiting (a short pre-load wait, a closed
+// request) leaves it running, so the next caller finds the report ready.
 type cartStockCache struct {
 	mu      sync.Mutex
 	entries map[string]cartStockEntry
+	// recent keeps the last good report after the fresh one expired, for
+	// callers that accept an older one (product suggestions, see
+	// getRecent).
+	recent map[string]cartStockEntry
+	flight singleflight.Group
+	// read is the Cloudify report; replaced in tests.
+	read func(ctx context.Context, tenantID string, client *pkg.CloudifyClient) (map[string]float64, error)
 }
 
 type cartStockEntry struct {
@@ -1034,38 +1044,102 @@ const (
 	// cartStockRetryAfter keeps a failing report from stalling every cart
 	// call: stock is shown as unknown for a minute, then tried again.
 	cartStockRetryAfter = time.Minute
+	// cartStockFetchTimeout bounds one Cloudify read, whoever waits for it.
+	cartStockFetchTimeout = 45 * time.Second
 )
 
-var cartStock = &cartStockCache{entries: map[string]cartStockEntry{}}
+var cartStock = newCartStockCache()
 
+func newCartStockCache() *cartStockCache {
+	return &cartStockCache{entries: map[string]cartStockEntry{}, recent: map[string]cartStockEntry{}, read: engine.MainWarehouseStock}
+}
+
+// get returns a report read less than cartStockTTL ago, reading it when
+// needed, as long as ctx allows.
 func (c *cartStockCache) get(ctx context.Context, tenantID string, client *pkg.CloudifyClient) (map[string]float64, bool) {
+	totals, _, ok := c.load(ctx, tenantID, client, 0)
+	return totals, ok
+}
+
+// getRecent is get for callers that can use an older report when a fresh
+// one is not ready in time or failed: the last good one read within maxAge.
+// It returns when the report was read.
+func (c *cartStockCache) getRecent(ctx context.Context, tenantID string, client *pkg.CloudifyClient, maxAge time.Duration) (map[string]float64, time.Time, bool) {
+	return c.load(ctx, tenantID, client, maxAge)
+}
+
+func (c *cartStockCache) load(ctx context.Context, tenantID string, client *pkg.CloudifyClient, maxAge time.Duration) (map[string]float64, time.Time, bool) {
 	c.mu.Lock()
 	entry, ok := c.entries[tenantID]
 	c.mu.Unlock()
 	switch {
 	case ok && entry.failed && time.Since(entry.fetched) < cartStockRetryAfter:
-		return nil, false
+		return c.fallback(tenantID, maxAge)
 	case ok && !entry.failed && time.Since(entry.fetched) < cartStockTTL:
-		return entry.totals, true
+		return entry.totals, entry.fetched, true
 	}
-	totals, err := engine.MainWarehouseStock(ctx, tenantID, client)
-	if err != nil {
-		log.Printf("[order_cart] main warehouse stock unavailable: %v", err)
+	ch := c.flight.DoChan(tenantID, func() (any, error) {
+		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cartStockFetchTimeout)
+		defer cancel()
+		started := time.Now()
+		totals, err := c.read(readCtx, tenantID, client)
+		took := time.Since(started).Round(time.Millisecond)
 		c.mu.Lock()
-		c.entries[tenantID] = cartStockEntry{fetched: time.Now(), failed: true}
-		c.mu.Unlock()
-		return nil, false
+		defer c.mu.Unlock()
+		if err != nil {
+			log.Printf("[order_cart] main warehouse stock unavailable after %s: %v", took, err)
+			c.entries[tenantID] = cartStockEntry{fetched: time.Now(), failed: true}
+			return nil, err
+		}
+		if took > 5*time.Second {
+			log.Printf("[order_cart] main warehouse stock tenant=%s read in %s", tenantID, took)
+		}
+		fresh := cartStockEntry{totals: totals, fetched: time.Now()}
+		c.entries[tenantID] = fresh
+		c.recent[tenantID] = fresh
+		return fresh, nil
+	})
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return c.fallback(tenantID, maxAge)
+		}
+		fresh := res.Val.(cartStockEntry)
+		return fresh.totals, fresh.fetched, true
+	case <-ctx.Done():
+		return c.fallback(tenantID, maxAge)
 	}
-	c.mu.Lock()
-	c.entries[tenantID] = cartStockEntry{totals: totals, fetched: time.Now()}
-	c.mu.Unlock()
-	return totals, true
 }
 
+// fallback is the last good report when the caller accepts one maxAge old.
+func (c *cartStockCache) fallback(tenantID string, maxAge time.Duration) (map[string]float64, time.Time, bool) {
+	if maxAge <= 0 {
+		return nil, time.Time{}, false
+	}
+	c.mu.Lock()
+	last, ok := c.recent[tenantID]
+	c.mu.Unlock()
+	if !ok || time.Since(last.fetched) > maxAge {
+		return nil, time.Time{}, false
+	}
+	return last.totals, last.fetched, true
+}
+
+// forget drops the fresh report so the next get reads Cloudify again (a
+// final check before confirming an order). The last good report stays for
+// getRecent.
 func (c *cartStockCache) forget(tenantID string) {
 	c.mu.Lock()
 	delete(c.entries, tenantID)
 	c.mu.Unlock()
+}
+
+// warm starts reading the report in the background when the fresh one is
+// missing, so a chat about to begin finds it ready.
+func (c *cartStockCache) warm(tenantID string, client *pkg.CloudifyClient) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // return at once; the read keeps its own deadline
+	c.load(ctx, tenantID, client, 0)
 }
 
 // ---------------------------------------------------------------------------

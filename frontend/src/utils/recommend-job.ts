@@ -24,6 +24,7 @@ export interface RecommendRunSummary {
   baskets?: number
   history_since?: string
   sales_tenant?: string
+  customer_summaries?: number
 }
 
 export interface TableSort {
