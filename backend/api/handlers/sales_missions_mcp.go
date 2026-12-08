@@ -15,6 +15,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/customerdebt"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -157,6 +158,8 @@ type salesMissionDeps struct {
 	lotStock func(ctx context.Context, skus []string) map[string]pkg.SKUWarehouseStock
 	// notify sends the order confirmation into the OA chat.
 	notify func(ctx context.Context, p *engine.GroupPermissionContext, text string) error
+	// checkDebtHold evaluates the exact customer account while stock is read.
+	checkDebtHold orderDebtHoldCheck
 }
 
 func handleSalesMissionTool(ctx context.Context, tenantID string, p *engine.GroupPermissionContext, name string, rawArgs map[string]json.RawMessage) gin.H {
@@ -184,6 +187,7 @@ func handleSalesMissionTool(ctx context.Context, tenantID string, p *engine.Grou
 			}
 			return stock
 		},
+		checkDebtHold: liveOrderDebtHoldCheck,
 	}
 	return runSalesMissionTool(ctx, tenantID, p, name, rawArgs, deps)
 }
@@ -252,6 +256,20 @@ func runSalesMissionTool(ctx context.Context, tenantID string, p *engine.GroupPe
 		default:
 			return result(gin.H{"error": "invalid_arguments", "message": "outcome phải là agreed, declined hoặc needs_manager."}, true)
 		}
+		if mission := missions[idx]; mission.CloseMode == salesmissions.CloseManager {
+			probe := &models.OrderAction{
+				TenantID: tenantID, AgentType: p.AgentType, CustomerCode: mission.CustomerCode,
+				CustomerERPMA: orderCustomerERPMA(p, mission.CustomerCode),
+			}
+			holdResult := <-startOrderDebtHoldCheck(ctx, probe, deps.checkDebtHold)
+			if storeOrderDebtHold(probe, holdResult.hold) == nil && holdResult.err == nil &&
+				holdResult.hold.Reason == customerdebt.HoldReasonOverdueDebt {
+				warning := strings.TrimSpace(orderactions.RenderDebtHold(probe, engine.PromptOrderDebtHoldStaff, false))
+				if warning != "" {
+					args.Note = strings.TrimSpace(strings.Join([]string{args.Note, warning}, "\n"))
+				}
+			}
+		}
 		d, m, err := salesmissions.Agree(ctx, tenantID, args.MissionID, args.Price, args.Quantity, args.Items, args.Note, turn)
 		if err != nil {
 			log.Printf("[sales-missions] agree on %s failed: %v", args.MissionID, err)
@@ -266,7 +284,7 @@ func runSalesMissionTool(ctx context.Context, tenantID string, p *engine.GroupPe
 			if m.CloseMode == salesmissions.CloseCustomerConfirm && p.PersonalZalo {
 				if action, err := buildSalesMissionDraft(ctx, p, m, deps); err == nil {
 					if err := stagePersonalZaloOrder(ctx, p, action, ""); err == nil {
-						return result(simulated(personalZaloOrderDraftResult(p)), false)
+						return result(simulated(personalZaloOrderDraftResult(p, action)), false)
 					}
 				} else {
 					return result(simulated(gin.H{"allowed": true, "message": "Giá chốt hợp lệ nhưng chưa lên được đơn: " + draftRefusal(err)}), false)
@@ -299,11 +317,13 @@ func salesMissionSendConfirmation(ctx context.Context, p *engine.GroupPermission
 			return handOver(draftRefusal(err))
 		}
 		salesmissions.SandboxConfirmation(ctx, m, action.Summary)
-		return gin.H{
+		response := gin.H{
 			"status":  "success",
 			"message": "zalo_rich_message_sent_directly",
-			"note":    "Đã gửi bản xác nhận đơn đúng giá chốt. Chờ khách nhắn XÁC NHẬN để ghi đơn.",
+			"note":    "Đã soạn bản xác nhận thử nghiệm theo giá chốt.",
 		}
+		addOrderDebtHoldResult(response, action)
+		return response
 	}
 	if p.ChannelID == "" || p.ZaloUserID == "" {
 		return handOver("không xác định được cuộc chat")
@@ -320,7 +340,7 @@ func salesMissionSendConfirmation(ctx context.Context, p *engine.GroupPermission
 			return handOver(draftRefusal(err))
 		}
 		salesmissions.AttachOrder(ctx, m, action.ID, action.OrderCode)
-		return personalZaloOrderDraftResult(p)
+		return personalZaloOrderDraftResult(p, action)
 	}
 	if err := orderactions.Save(ctx, action); err != nil {
 		log.Printf("[sales-missions] save draft for %s: %v", m.ID, err)
@@ -334,12 +354,14 @@ func salesMissionSendConfirmation(ctx context.Context, p *engine.GroupPermission
 			log.Printf("[sales-missions] confirmation receipt unavailable: %v", err)
 		}
 	}
-	return gin.H{
+	response := gin.H{
 		"status":   "success",
 		"draft_id": action.ID,
 		"message":  "zalo_rich_message_sent_directly",
 		"note":     "Đã gửi bản xác nhận đơn đúng giá chốt. Chờ khách nhắn XÁC NHẬN để ghi đơn.",
 	}
+	addOrderDebtHoldResult(response, action)
+	return response
 }
 
 func draftRefusal(err error) string {
@@ -386,6 +408,11 @@ func buildSalesMissionDraft(ctx context.Context, p *engine.GroupPermissionContex
 			return nil, refuse("không tìm thấy mã %s trên ERP", it.SKU)
 		}
 	}
+	holdProbe := &models.OrderAction{
+		TenantID: p.TenantID, AgentType: p.AgentType, CustomerCode: m.CustomerCode,
+		CustomerERPMA: orderCustomerERPMA(p, m.CustomerCode),
+	}
+	holdResult := startOrderDebtHoldCheck(ctx, holdProbe, deps.checkDebtHold)
 	unit := func(pr models.CachedProduct) string { return strings.ToLower(firstNonEmpty(pr.DVT, "cái")) }
 	if deps.lotStock != nil {
 		copies := salesmissions.CopySKUs(ctx, p.TenantID, skus)
@@ -410,7 +437,8 @@ func buildSalesMissionDraft(ctx context.Context, p *engine.GroupPermissionContex
 		ID: uuid.NewString(), Kind: orderactions.KindCreate, TenantID: p.TenantID, AgentType: p.AgentType,
 		WorkKey: chatOrderWorkKey(p), ChannelID: p.ChannelID, ZaloUserID: p.ZaloUserID, ZaloGroupID: p.ZaloGroupID,
 		CustomerCode: m.CustomerCode, CustomerName: firstNonEmpty(m.CustomerName, cachedCustomerName(p.TenantID, m.CustomerCode)),
-		ExpiresAt: time.Now().Add(orderactions.DraftTTL),
+		CustomerERPMA: holdProbe.CustomerERPMA,
+		ExpiresAt:     time.Now().Add(orderactions.DraftTTL),
 	}
 	action.OrderCode = draftOrderCode(action.ID)
 	note := draftTag(action.ID) + " Nhiệm vụ bán hàng: " + m.Title
@@ -437,6 +465,9 @@ func buildSalesMissionDraft(ctx context.Context, p *engine.GroupPermissionContex
 		"GHI_CHU":               note,
 		"DON_DAT_HANG_CHI_TIET": lines,
 	}
+	if err := applyOrderDebtHold(action, body, <-holdResult); err != nil {
+		return nil, err
+	}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
@@ -455,5 +486,6 @@ func buildSalesMissionDraft(ctx context.Context, p *engine.GroupPermissionContex
 	fmt.Fprintf(&b, "\nTổng: %s (giá đã thống nhất).\n", orderactions.FormatVND(total))
 	b.WriteString(orderactions.ConfirmationFooter(orderactions.DraftTTL))
 	action.Summary = b.String()
+	appendOrderDebtHoldConfirmation(ctx, p, action, orderactions.ConfirmationFooter(orderactions.DraftTTL))
 	return action, nil
 }

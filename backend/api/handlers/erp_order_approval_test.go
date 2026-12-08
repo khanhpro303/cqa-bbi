@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/customerdebt"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 )
@@ -119,6 +121,8 @@ func TestBuildApprovalDraftKeepsExactOrderAndRevision(t *testing.T) {
 				t.Fatalf("searched for %q, want full code %q", requested, code)
 			}
 			return row, nil
+		}, checkApprovalHold: func(context.Context, *models.OrderAction) (customerdebt.Hold, error) {
+			return customerdebt.Hold{Mode: customerdebt.HoldModeOff, Reason: customerdebt.HoldReasonOff}, nil
 		}}
 		action, err := buildOrderDraft(t.Context(), p, tool, orderDraftArgs{OrderCode: " dhws009416-1 "}, deps)
 		if err != nil {

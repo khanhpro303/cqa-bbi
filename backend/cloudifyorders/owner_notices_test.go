@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/customerdebt"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 )
@@ -58,6 +59,49 @@ func TestRenderOwnerNoticeAlwaysOpensWithPrefix(t *testing.T) {
 		t.Fatal("an empty template must send nothing")
 	}
 }
+
+func TestOwnerDebtHoldTextUsesExactPublicActionAndPrivateAmount(t *testing.T) {
+	database := ownerTestDatabase(t)
+	hold := customerdebt.Hold{Mode: customerdebt.HoldModeOn, Blocked: true, OverdueAmount: customerdebt.Amount(125000000), MaxOverdueDays: 12, OldestDueDate: "2026-11-26"}
+	raw, _ := json.Marshal(hold)
+	ma := "S084"
+	code := "CQA-261208-ABC123"
+	if err := database.Create(&models.OrderAction{ID: "action-hold", TenantID: "dealer", Kind: "create", Status: "done", AgentType: "public", OrderCode: code, CustomerERPMA: ma, DebtHold: ptrString(string(raw)), ExpiresAt: time.Now().Add(time.Hour)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	event := pricedEvent(KindCreated)
+	event.TenantID, event.OrderCode, event.CustomerCode = "dealer", code, ma
+	text, staff := ownerDebtHoldText(t.Context(), database, event, ma, PaymentAccount{AccountNo: "001234"})
+	if !strings.Contains(text, "Anh/chị đang có công nợ quá hạn, đơn hàng chưa được duyệt để soạn. Vui lòng thanh toán.") ||
+		!strings.Contains(text, "1.250.000") || !strings.Contains(text, "001234") {
+		t.Fatalf("hold details missing: %q", text)
+	}
+	if !strings.Contains(staff, "công nợ quá hạn") || strings.Contains(staff, "1.250.000") {
+		t.Fatalf("staff fallback text = %q", staff)
+	}
+	if got, _ := ownerDebtHoldText(t.Context(), database, event, "S085", PaymentAccount{AccountNo: "001234"}); got != "" {
+		t.Fatalf("mismatched MA leaked hold: %q", got)
+	}
+	if err := database.Model(&models.OrderAction{}).Where("id = ?", "action-hold").Update("agent_type", "private").Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := ownerDebtHoldText(t.Context(), database, event, ma, PaymentAccount{AccountNo: "001234"}); got != "" {
+		t.Fatalf("non-public action leaked hold: %q", got)
+	}
+	if err := database.Model(&models.OrderAction{}).Where("id = ?", "action-hold").Update("agent_type", "public").Error; err != nil {
+		t.Fatal(err)
+	}
+	hold.Mode = customerdebt.HoldModeStaffOnly
+	raw, _ = json.Marshal(hold)
+	if err := database.Model(&models.OrderAction{}).Where("id = ?", "action-hold").Update("debt_hold", string(raw)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := ownerDebtHoldText(t.Context(), database, event, ma, PaymentAccount{AccountNo: "001234"}); got != "" {
+		t.Fatalf("staff-only hold leaked to owner: %q", got)
+	}
+}
+
+func ptrString(value string) *string { return &value }
 
 type ownerSend struct {
 	target OwnerTarget

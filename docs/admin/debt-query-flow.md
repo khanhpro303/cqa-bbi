@@ -535,3 +535,9 @@ soi gương flow orders trong `erp_orders_private.go`):
 > 🔒 **Không đụng public:** khách lẻ luôn `scope == "own"` → AgentType ≠ private →
 > không bao giờ chạm driver trên. Toàn bộ helper private cô lập trong
 > `erp_debt_private.go`; state trong `engine/session_options.go`.
+
+## Kiểm tra công nợ khi ghi và duyệt đơn
+
+Luồng giữ đơn dùng tác vụ **Báo cáo công nợ khách hàng** và chỉ tra đúng MA của đơn. Hệ thống tính quá hạn trên số dư còn phải thu theo ngày Việt Nam. Khoản đến hạn hôm nay và khoản chưa rõ hạn không thuộc số dư quá hạn. Khi Cloudify chỉ trả số dư, thời hạn có thể được ước tính từ chứng từ bán hàng đã ghi sổ. Dùng **Thử với mã KH** để đối chiếu trước khi bật.
+
+Tra cứu lúc tạo bản nháp dùng cache tối đa 10 phút cho kết quả công nợ và 1 phút cho lỗi ERP. Khi khách xác nhận tạo đơn, bot bỏ qua cache và lấy dữ liệu mới từ Cloudify để quyết định có nhắc nợ hay không. Khi khách báo đã thanh toán cho đơn đang chờ duyệt, bot dùng dữ liệu mới trước khi đưa mã đơn cần xác nhận, rồi tra lại ngay trước lệnh duyệt. Ở chế độ bật, khoản quá hạn còn dư, báo cáo rỗng cho mã khách hoặc dữ liệu không đủ để xác minh đều ngăn bot ghi duyệt. Nếu thiếu tác vụ báo cáo, luồng tạo đơn vẫn hoạt động và màn cấu hình báo thiếu nguồn. Xem quy trình tại [Bản nháp đơn hàng](order-drafts.md#giữ-đơn-khi-có-công-nợ-quá-hạn).

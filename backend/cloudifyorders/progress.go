@@ -12,12 +12,46 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 const (
 	approvalPending  = "1"
 	approvalApproved = "2"
 )
+
+// LookupOrderApproval verifies the exact order and fills an omitted approval
+// status from the authenticated order model.
+func LookupOrderApproval(ctx context.Context, database *gorm.DB, tenantID, encryptionKey, code string) (Order, error) {
+	fetcher, err := newCloudifyFetcher(database.WithContext(ctx), tenantID, encryptionKey)
+	if err != nil {
+		return Order{}, err
+	}
+	rows, err := fetcher.client.SearchCustomEndpointWithBodyContext(ctx, fetcher.endpoint, map[string]any{"SO_DON_HANG": code})
+	if err != nil {
+		return Order{}, err
+	}
+	var order Order
+	for _, row := range rows {
+		candidate, ok := ParseOrder(row)
+		if !ok || !strings.EqualFold(candidate.Code, code) {
+			continue
+		}
+		if order.ID != 0 {
+			return Order{}, fmt.Errorf("Cloudify returned multiple exact order matches")
+		}
+		candidate.CustomerERPLabel, _ = customerERPReference(row["MA_KHACH_HANG"])
+		order = candidate
+	}
+	if order.ID == 0 {
+		return Order{}, fmt.Errorf("Cloudify returned no exact order match")
+	}
+	if order.ApprovalStatus == "" && NormalizeStatus(order.Status) != "3" {
+		row := map[string]any{"id": order.ID}
+		order.ApprovalStatus = readMissingApprovalStatuses(ctx, fetcher, tenantID, []map[string]any{row})[order.ID]
+	}
+	return order, nil
+}
 
 func approvalStatus(row map[string]any) string {
 	switch value := firstString(row, "TRANG_THAI_DUYET"); {

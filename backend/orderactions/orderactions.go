@@ -51,13 +51,15 @@ const (
 
 // Draft statuses.
 const (
-	StatusPending    = "pending"
-	StatusExecuting  = "executing"
-	StatusDone       = "done"
-	StatusFailed     = "failed"
-	StatusUnknown    = "unknown"
-	StatusDeclined   = "declined"
-	StatusSuperseded = "superseded"
+	StatusPending        = "pending"
+	StatusExecuting      = "executing"
+	StatusDone           = "done"
+	StatusFailed         = "failed"
+	StatusUnknown        = "unknown"
+	StatusDeclined       = "declined"
+	StatusSuperseded     = "superseded"
+	StatusDebtHold       = "debt_hold"
+	StatusDebtUnverified = "debt_unverified"
 )
 
 // Cloudify TRANG_THAI codes (see cloudifyorders.StatusName and
@@ -220,8 +222,16 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 
 	var body map[string]any
 	if err := json.Unmarshal([]byte(action.Payload), &body); err != nil {
-		finish(ctx, action.ID, StatusFailed, "", "", "invalid stored payload: "+err.Error())
+		finish(ctx, action, StatusFailed, "", "", "invalid stored payload: "+err.Error())
 		return Outcome{Status: StatusFailed, Message: failedText(action)}, nil
+	}
+
+	if action.Kind == KindApprove {
+		status, message := verifyApprovalDebt(ctx, action)
+		if status != "" {
+			finish(context.WithoutCancel(ctx), action, status, action.OrderCode, "", status)
+			return Outcome{Status: status, OrderCode: action.OrderCode, Message: message}, nil
+		}
 	}
 
 	delete(body, ZaloOrderNoteRevisionField)
@@ -229,13 +239,19 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 	// Detach from the turn's context: once the request is sent, the result
 	// must be recorded even if the worker's own deadline fires.
 	writeCtx := context.WithoutCancel(ctx)
+	if action.Kind == KindCreate {
+		if err := refreshCreateDebtHold(ctx, &action, body); err != nil {
+			finish(writeCtx, action, StatusFailed, "", "", err.Error())
+			return Outcome{}, fmt.Errorf("refresh order debt hold: %w", err)
+		}
+	}
 	raw, err := writer.WriteJSON(writeCtx, "POST", endpoint, body)
 	if err != nil {
 		if errors.Is(err, pkg.ErrCloudifyRejected) {
-			finish(writeCtx, action.ID, StatusFailed, "", "", err.Error())
+			finish(writeCtx, action, StatusFailed, "", "", err.Error())
 			return Outcome{Status: StatusFailed, Message: failedText(action)}, nil
 		}
-		finish(writeCtx, action.ID, StatusUnknown, "", "", err.Error())
+		finish(writeCtx, action, StatusUnknown, "", "", err.Error())
 		return Outcome{Status: StatusUnknown, Message: unknownText(action)}, nil
 	}
 
@@ -243,7 +259,7 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 	if IsApprovalKind(action.Kind) {
 		if !validApprovalResponse(raw, action) {
 			errText := "Cloudify returned an unverified approval response"
-			finish(writeCtx, action.ID, StatusUnknown, "", string(raw), errText)
+			finish(writeCtx, action, StatusUnknown, "", string(raw), errText)
 			return Outcome{Status: StatusUnknown, OrderCode: code, Message: unknownText(action)}, nil
 		}
 	} else if action.Kind == KindCreate {
@@ -251,8 +267,12 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 			code = created
 		}
 	}
-	finish(writeCtx, action.ID, StatusDone, code, string(raw), "")
+	finish(writeCtx, action, StatusDone, code, string(raw), "")
 	closeOrderedCart(writeCtx, action.CartID, code)
+	action.OrderCode = code
+	if action.Kind == KindCreate {
+		notifyOrderDebtHold(writeCtx, action)
+	}
 	return Outcome{Status: StatusDone, OrderCode: code, Message: doneText(action, code, hidesPrices(writeCtx, action))}, nil
 }
 
@@ -289,12 +309,16 @@ func validApprovalResponse(raw []byte, action models.OrderAction) bool {
 	return response.Data.ApprovalStatus == want
 }
 
-func finish(ctx context.Context, id, status, code, result, errText string) {
+func finish(ctx context.Context, action models.OrderAction, status, code, result, errText string) {
 	updates := map[string]any{"status": status, "result": truncate(result, 60000), "error": truncate(errText, 1000)}
 	if code != "" {
 		updates["order_code"] = code
 	}
-	db.DB.WithContext(ctx).Model(&models.OrderAction{}).Where("id = ?", id).Updates(updates)
+	if action.Kind == KindCreate && action.DebtHold != nil {
+		updates["debt_hold"] = action.DebtHold
+		updates["payload"] = action.Payload
+	}
+	db.DB.WithContext(ctx).Model(&models.OrderAction{}).Where("id = ?", action.ID).Updates(updates)
 }
 
 // ConfirmedDraftReply replays an already recorded write outcome. The caller
@@ -303,6 +327,10 @@ func ConfirmedDraftReply(action models.OrderAction) string {
 	switch action.Status {
 	case StatusDone:
 		return doneText(action, action.OrderCode, hidesPrices(context.Background(), action))
+	case StatusDebtHold:
+		return ApprovalDebtHoldMessage
+	case StatusDebtUnverified:
+		return ApprovalDebtUnavailableMessage
 	case StatusFailed:
 		if IsApprovalKind(action.Kind) {
 			return fmt.Sprintf("Dạ ERP đã từ chối yêu cầu %s. Trạng thái duyệt của đơn %s chưa thay đổi.", kindLabel(action.Kind), action.OrderCode)
@@ -385,10 +413,14 @@ func doneText(action models.OrderAction, code string, hidePrices bool) string {
 		if action.CartID != "" {
 			return cartClosingText(action, code, hidePrices)
 		}
+		text := fmt.Sprintf("✅ Đã tạo đơn cho %s.", customerLabel(action))
 		if code != "" {
-			return fmt.Sprintf("✅ Đã tạo đơn %s cho %s.", code, customerLabel(action))
+			text = fmt.Sprintf("✅ Đã tạo đơn %s cho %s.", code, customerLabel(action))
 		}
-		return fmt.Sprintf("✅ Đã tạo đơn cho %s.", customerLabel(action))
+		if warning := debtHoldClosing(action, code, hidePrices); warning != "" {
+			text += "\n" + warning
+		}
+		return text
 	case KindCancel:
 		return fmt.Sprintf("✅ Đã huỷ đơn %s.", code)
 	case KindApprove:
@@ -415,7 +447,11 @@ func cartClosingText(action models.OrderAction, code string, hidePrices bool) st
 	case lines > 0:
 		fmt.Fprintf(&b, "Đơn gồm %d sản phẩm (%s món), tạm tính %s.\n", lines, strconv.FormatFloat(pieces, 'f', -1, 64), FormatVND(amount))
 	}
-	b.WriteString("Đơn đã vào hệ thống, bên em sẽ xử lý và báo anh/chị khi đơn đổi trạng thái. Cảm ơn anh/chị đã đặt hàng!")
+	closing := debtHoldClosing(action, code, hidePrices)
+	if closing == "" {
+		closing = engine.TaskPromptText(action.TenantID, engine.PromptOrderClosing)
+	}
+	b.WriteString(closing)
 	return b.String()
 }
 

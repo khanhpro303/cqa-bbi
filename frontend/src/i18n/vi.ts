@@ -1049,6 +1049,7 @@ export default {
   crm_order_tracking_pending: 'Chờ khách xác nhận',
   crm_order_tracking_customer_status: 'Xác nhận của khách',
   crm_order_tracking_erp_status: 'Trạng thái Cloudify',
+  crm_order_tracking_debt_hold: 'Chờ duyệt do nợ quá hạn',
   crm_order_tracking_refresh: 'Làm mới',
   crm_order_tracking_retry: 'Thử lại',
   crm_order_tracking_loading: 'Đang tải…',

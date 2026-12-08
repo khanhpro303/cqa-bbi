@@ -23,6 +23,12 @@ type OrderAction struct {
 	// permission token (customers) or the cache (staff), never from the model.
 	CustomerCode string `gorm:"type:varchar(64);not null;default:''" json:"customer_code"`
 	CustomerName string `gorm:"type:varchar(255);not null;default:''" json:"customer_name"`
+	// CustomerERPMA is the exact ERP identity used for debt checks.
+	CustomerERPMA string `gorm:"column:customer_erp_ma;type:varchar(255);not null;default:''" json:"-"`
+	// DebtHold stores the draft-time check and is refreshed when confirming a new order.
+	// The decision itself never enters the Cloudify payload.
+	DebtHold          *string `gorm:"type:json" json:"-"`
+	DebtAmountVisible bool    `gorm:"not null;default:false" json:"-"`
 	// OrderID / OrderCode identify the Cloudify order. For create they are
 	// filled after the write succeeds.
 	OrderID int64 `gorm:"not null;default:0" json:"order_id"`

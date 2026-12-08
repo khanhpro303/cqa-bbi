@@ -1387,7 +1387,7 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 			if !personalZaloOrderPreview(permissions) {
 				orderactions.SetCartDraft(ctx, cart.ID, action.ID)
 			}
-			return personalZaloOrderDraftResult(permissions), false
+			return personalZaloOrderDraftResult(permissions, action), false
 		}
 		if err := orderactions.Save(ctx, action); err != nil {
 			return fail(err)
@@ -1399,12 +1399,14 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 			log.Printf("[order_cart] confirmation receipt unavailable: %v", err)
 		}
 		log.Printf("[order_cart] cart %s → draft %s for user=%s customer=%s lines=%d", cart.ID, action.ID, action.ZaloUserID, action.CustomerCode, len(state.Lines))
-		return gin.H{
+		response := gin.H{
 			"status":   "success",
 			"draft_id": action.ID,
 			"message":  "zalo_rich_message_sent_directly",
 			"note":     "Đã gửi bản xác nhận đơn cho người dùng. Chờ họ nhắn XÁC NHẬN để lên đơn, hoặc nhắn điều cần sửa.",
-		}, false
+		}
+		addOrderDebtHoldResult(response, action)
+		return response, false
 	}
 	return gin.H{"error": "unknown_tool"}, true
 }
@@ -1439,7 +1441,7 @@ func buildCartDraft(ctx context.Context, permissions *engine.GroupPermissionCont
 		CartID:      cart.ID,
 		ExpiresAt:   time.Now().Add(orderactions.CartDraftTTL),
 	}
-	body, err := buildCreateDraft(permissions, scope, orderDraftArgs{CustomerCode: cart.CustomerCode, Items: items, Note: cart.Note}, action)
+	body, err := buildCreateDraft(ctx, permissions, scope, orderDraftArgs{CustomerCode: cart.CustomerCode, Items: items, Note: cart.Note}, action, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1502,6 +1504,7 @@ func buildCartDraft(ctx context.Context, permissions *engine.GroupPermissionCont
 	fmt.Fprintf(&b, "\n✏️ Cần sửa thì cứ nhắn, ví dụ \"%s lấy 2 cái\" hoặc \"bỏ %s\".", shortName(labels, lines, 0), shortName(labels, lines, len(lines)-1))
 	b.WriteString(orderactions.ConfirmationFooter(orderactions.CartDraftTTL))
 	action.Summary = b.String()
+	appendOrderDebtHoldConfirmation(ctx, permissions, action, orderactions.ConfirmationFooter(orderactions.CartDraftTTL))
 
 	payload, err := json.Marshal(body)
 	if err != nil {

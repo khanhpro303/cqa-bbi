@@ -1,0 +1,176 @@
+package orderactions
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm/clause"
+)
+
+const paymentConfirmationUnavailable = "Dạ em chưa có xác nhận hợp lệ cho mã đơn này. Anh/chị nhắn “đã thanh toán” kèm mã đơn để em kiểm tra lại ạ."
+
+// ParsePaymentApprovalConfirmation requires a code so this cannot answer an
+// unrelated create, update, or cancel confirmation.
+func ParsePaymentApprovalConfirmation(text string) (string, bool) {
+	if strings.ContainsAny(text, "?？\r\n") {
+		return "", false
+	}
+	words := strings.Fields(strings.TrimRight(strings.TrimSpace(text), ".!"))
+	if len(words) < 2 {
+		return "", false
+	}
+	code := words[len(words)-1]
+	prefix := normalize(strings.Join(words[:len(words)-1], " "))
+	if (prefix != "xac nhan duyet" && prefix != "xac nhan duyet don") ||
+		!paymentReportCode.MatchString(code) || !strings.ContainsAny(code, "0123456789") {
+		return "", false
+	}
+	return code, true
+}
+
+type paymentApprovalOffer struct {
+	ID        string                           `json:"id"`
+	OfferedAt time.Time                        `json:"offered_at"`
+	Orders    map[string]paymentApprovalChoice `json:"orders"`
+}
+
+type paymentApprovalChoice struct {
+	ActionID   string `json:"action_id"`
+	ERPOrderID int64  `json:"erp_order_id"`
+}
+
+func paymentApprovalOfferKey(chat PaymentReportChat) string {
+	binding := strings.Join([]string{chat.TenantID, chat.ChannelID, chat.WorkKey, chat.SenderID, chat.GroupID}, "\x00")
+	return fmt.Sprintf("zalo-payment-approval:%x", sha256.Sum256([]byte(binding)))
+}
+
+func savePaymentApprovalOffer(ctx context.Context, chat PaymentReportChat, orders []models.OrderAction) error {
+	offer := paymentApprovalOffer{
+		ID:        uuid.NewString(),
+		OfferedAt: time.Now().Truncate(time.Millisecond),
+		Orders:    make(map[string]paymentApprovalChoice, len(orders)),
+	}
+	for _, action := range orders {
+		offer.Orders[strings.ToUpper(action.OrderCode)] = paymentApprovalChoice{ActionID: action.ID, ERPOrderID: action.OrderID}
+	}
+	raw, err := json.Marshal(offer)
+	if err != nil {
+		return err
+	}
+	if db.RedisClient == nil {
+		return fmt.Errorf("payment approval state unavailable")
+	}
+	return db.RedisClient.Set(ctx, paymentApprovalOfferKey(chat), raw, DraftTTL).Err()
+}
+
+// ConfirmReportedPayment approves only a held order that was explicitly
+// offered to the same requester. Commit rechecks debt after claiming the
+// approval and immediately before the Cloudify write.
+func ConfirmReportedPayment(ctx context.Context, chat PaymentReportChat, code, encryptionKey string, newWriter func() (Writer, error)) (string, bool) {
+	if db.RedisClient == nil || db.DB == nil || code == "" || newWriter == nil {
+		return paymentConfirmationUnavailable, true
+	}
+	key := paymentApprovalOfferKey(chat)
+	raw, err := db.RedisClient.Get(ctx, key).Result()
+	var offer paymentApprovalOffer
+	if err != nil || json.Unmarshal([]byte(raw), &offer) != nil || offer.ID == "" || !chat.SentAt.After(offer.OfferedAt) {
+		return paymentConfirmationUnavailable, true
+	}
+	choice := offer.Orders[strings.ToUpper(code)]
+	if choice.ActionID == "" || choice.ERPOrderID <= 0 {
+		return paymentConfirmationUnavailable, true
+	}
+	actions, err := findHeldPaymentOrders(ctx, chat, code)
+	if err != nil || len(actions) != 1 || actions[0].ID != choice.ActionID {
+		return paymentConfirmationUnavailable, true
+	}
+	action := actions[0]
+	release, locked := TryLockZaloOrderWrite(ctx, action.TenantID, action.OrderCode)
+	if !locked {
+		return paymentConfirmationUnavailable, true
+	}
+	defer release()
+
+	orderCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	order, err := readPaymentOrder(orderCtx, action, encryptionKey)
+	cancel()
+	if err != nil || order.ID != choice.ERPOrderID {
+		return paymentCheckUnavailable, true
+	}
+	if closed := closedPaymentOrderMessage(order); closed != "" {
+		return closed, true
+	}
+	if order.ApprovalStatus != ApprovalStatusPending {
+		return paymentCheckUnavailable, true
+	}
+	writer, err := newWriter()
+	if err != nil || writer == nil {
+		return paymentConfirmationUnavailable, true
+	}
+	// Consume the particular offer so two codes from one reply menu cannot
+	// both be claimed, even if they use different order locks.
+	consumed, err := db.RedisClient.Eval(ctx,
+		`if redis.call("GET",KEYS[1]) == ARGV[1] then return redis.call("DEL",KEYS[1]) end return 0`,
+		[]string{key}, raw).Int()
+	if err != nil || consumed != 1 {
+		return paymentConfirmationUnavailable, true
+	}
+	return commitPaymentApproval(ctx, action, order.ID, order.Code, writer), true
+}
+
+func commitPaymentApproval(ctx context.Context, source models.OrderAction, orderID int64, orderCode string, writer Writer) string {
+	// One durable approval action per originally held create. Use a separate
+	// work key so this approval never replaces a live chat's ordinary draft.
+	id := uuid.NewSHA1(uuid.NameSpaceOID, []byte("zalo-payment-approval:"+source.ID)).String()
+	now := time.Now()
+	approval := models.OrderAction{
+		ID: id, TenantID: source.TenantID, WorkKey: "zalo-payment-approval:" + source.ID,
+		ChannelID: source.ChannelID, ZaloUserID: source.ZaloUserID, ZaloGroupID: source.ZaloGroupID,
+		AgentType: "public", Kind: KindApprove, Status: StatusPending,
+		CustomerCode: source.CustomerCode, CustomerERPMA: source.CustomerERPMA, CustomerName: source.CustomerName,
+		OrderID: orderID, OrderCode: orderCode, Payload: "{}", ExpiresAt: now.Add(DraftTTL),
+	}
+	database := db.DB.WithContext(ctx)
+	if err := database.Clauses(clause.OnConflict{DoNothing: true}).Create(&approval).Error; err != nil {
+		return paymentConfirmationUnavailable
+	}
+	if err := database.Take(&approval, "id = ?", id).Error; err != nil || approval.OrderID != orderID ||
+		approval.OrderCode != orderCode || approval.CustomerERPMA != source.CustomerERPMA {
+		return paymentConfirmationUnavailable
+	}
+	switch approval.Status {
+	case StatusPending:
+		if approval.ExpiresAt.After(now) {
+			break
+		}
+		fallthrough
+	case StatusDebtHold, StatusDebtUnverified:
+		// These states have not sent the Cloudify write and can be tried
+		// again with a new successful payment check and customer offer.
+		reset := database.Model(&models.OrderAction{}).Where("id = ? AND status = ?", approval.ID, approval.Status).
+			Updates(map[string]any{"status": StatusPending, "expires_at": now.Add(DraftTTL), "error": ""})
+		if reset.Error != nil || reset.RowsAffected != 1 {
+			return paymentConfirmationUnavailable
+		}
+	case StatusDone:
+		return fmt.Sprintf("Dạ đơn %s đang chờ duyệt lại trên Cloudify. Anh/chị liên hệ nhân viên để kiểm tra giúp em ạ.", orderCode)
+	default:
+		// In particular, a timed-out or unverified write is never retried.
+		if message := ConfirmedDraftReply(approval); message != "" {
+			return message
+		}
+		return paymentConfirmationUnavailable
+	}
+	outcome, err := Commit(ctx, approval.ID, approval.ZaloUserID, writer)
+	if err != nil {
+		return paymentConfirmationUnavailable
+	}
+	return outcome.Message
+}

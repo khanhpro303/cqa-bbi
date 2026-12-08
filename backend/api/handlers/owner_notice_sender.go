@@ -285,7 +285,7 @@ func (s *ownerNoticeSender) sendInternbotDraft(ctx context.Context, recipient cl
 		target.CustomerName, target.GroupNames())
 	now := s.now()
 	if err := s.drafts.SendNotice(ctx, notice.TenantID, notice.CustomerMA, now, recipient,
-		ownerStepID(notice.DeliveryID, "ib", recipient.ChannelID, 0), heading+notice.Text); err != nil {
+		ownerStepID(notice.DeliveryID, "ib", recipient.ChannelID, 0), heading+firstNonEmpty(notice.StaffText, notice.Text)); err != nil {
 		return err
 	}
 	for i, page := range notice.Pages {
@@ -400,7 +400,7 @@ func (s *ownerNoticeSender) alertStaff(ctx context.Context, notice cloudifyorder
 		return err
 	}
 	text := fmt.Sprintf("⚠️ Chưa gửi được tin riêng cho chủ nhóm\nChủ nhóm: %s\nNhóm: %s\nĐơn: %s · KH %s\nLý do: %s\nNhân viên gửi riêng giúp chủ nhóm nội dung dưới đây (kèm phiếu có mã QR nếu có), không gửi vào nhóm.\n\n%s",
-		target.CustomerName, target.GroupNames(), notice.OrderCode, notice.CustomerMA, reason, notice.Text)
+		target.CustomerName, target.GroupNames(), notice.OrderCode, notice.CustomerMA, reason, firstNonEmpty(notice.StaffText, notice.Text))
 	return s.sendToStaff(ctx, destination, text, notice.Pages)
 }
 

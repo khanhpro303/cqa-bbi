@@ -78,7 +78,7 @@ const (
 	// templates only) and {nhom} (the group names, owner templates only).
 	DefaultTplGroupCreated = "Đơn hàng {ma_don} của quý khách đã được tạo ngày {ngay}:\n{chi_tiet}\nCảm ơn quý khách đã đặt hàng!"
 	DefaultTplGroupUpdated = "Đơn hàng {ma_don} của quý khách vừa được cập nhật, trạng thái: {trang_thai}.\n{chi_tiet}"
-	DefaultTplOwnerCreated = OwnerNoticePrefix + " Đơn hàng {ma_don} của {khach_hang} ({nhom}) đã được tạo ngày {ngay}.\n{chi_tiet_co_gia}\nTổng tiền: {tong_tien}\nTrong nhóm chỉ gửi đơn không có giá. Phiếu xác nhận có mã QR thanh toán gửi kèm (nếu có). Đây là tin nhắn tự động, anh/chị không cần trả lời."
+	DefaultTplOwnerCreated = OwnerNoticePrefix + " Đơn hàng {ma_don} của {khach_hang} ({nhom}) đã được tạo ngày {ngay}.\n{chi_tiet_co_gia}\nTổng tiền: {tong_tien}\n{giu_don_cong_no}\nTrong nhóm chỉ gửi đơn không có giá. Phiếu xác nhận có mã QR thanh toán gửi kèm (nếu có). Đây là tin nhắn tự động, anh/chị không cần trả lời."
 	DefaultTplOwnerUpdated = OwnerNoticePrefix + " Đơn hàng {ma_don} của {khach_hang} ({nhom}) vừa được cập nhật, trạng thái: {trang_thai}.\n{chi_tiet_co_gia}\nTổng tiền: {tong_tien}\nĐây là tin nhắn tự động, anh/chị không cần trả lời."
 )
 

@@ -3,7 +3,9 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -60,7 +62,7 @@ func normalizeOrderRecord(item map[string]interface{}) map[string]interface{} {
 		"trang_thai":            getMapString(item, "TRANG_THAI", "trang_thai"),
 		"status_name":           orderStatusDisplayName(status),
 		"ghi_chu":               orderRecordNote(item),
-		"don_dat_hang_chi_tiet": item["DON_DAT_HANG_CHI_TIET"],
+		"don_dat_hang_chi_tiet": orderLinesWithoutDebtMarker(item["DON_DAT_HANG_CHI_TIET"]),
 		"total":                 computeOrderTotal(item),
 		"date":                  getMapString(item, "THOI_GIAN_TAO", "thoi_gian_tao", "NGAY_LAP", "ngay_lap", "date"),
 	}
@@ -77,12 +79,37 @@ func orderRecordNote(item map[string]interface{}) string {
 	}
 	if lines, ok := item["DON_DAT_HANG_CHI_TIET"].([]interface{}); ok && len(lines) > 0 {
 		if first, ok := lines[0].(map[string]interface{}); ok {
-			if _, note := splitDraftTag(cloudifyText(first, "GHI_CHU")); note != "" && (len(parts) == 0 || note != parts[0]) {
+			_, firstNote := splitDraftTag(cloudifyText(first, "GHI_CHU"))
+			if note := stripDebtHoldOrderNote(firstNote); note != "" && (len(parts) == 0 || note != parts[0]) {
 				parts = append(parts, note)
 			}
 		}
 	}
 	return strings.Join(parts, orderNoteSeparator)
+}
+
+func orderLinesWithoutDebtMarker(raw any) any {
+	lines, ok := raw.([]any)
+	if !ok {
+		return raw
+	}
+	var clean []any
+	for i, entry := range lines {
+		line, ok := entry.(map[string]any)
+		if !ok || !strings.Contains(cloudifyText(line, "GHI_CHU"), debtHoldOrderNote) {
+			continue
+		}
+		if clean == nil {
+			clean = slices.Clone(lines)
+		}
+		copy := maps.Clone(line)
+		copy["GHI_CHU"] = stripDebtHoldOrderNote(cloudifyText(line, "GHI_CHU"))
+		clean[i] = copy
+	}
+	if clean != nil {
+		return clean
+	}
+	return raw
 }
 
 func orderRecordCode(item map[string]interface{}) string {

@@ -47,6 +47,41 @@ func orderDraftReplyTime(payload ZaloWebhookPayload, groupID string) time.Time {
 	return at
 }
 
+func readOAOrderPaymentReport(ctx context.Context, chat orderactions.PaymentReportChat, payload ZaloWebhookPayload,
+	customerCode, crmGroupID, encryptionKey string) (string, bool) {
+	chat.SentAt = orderDraftReplyTime(payload, chat.GroupID)
+	paymentCode, reportsPayment := orderactions.ParsePaymentReport(payload.Message.Text)
+	approvalCode, confirmsApproval := orderactions.ParsePaymentApprovalConfirmation(payload.Message.Text)
+	if (!reportsPayment && !confirmsApproval) || chat.SentAt.IsZero() || chat.SenderID != payload.Sender.ID {
+		return "", false
+	}
+	settings := loadTenantSettings(chat.TenantID, "erp_integration_active", "erp_api_url")
+	if flag, configured := settings["erp_integration_active"]; configured {
+		if flag.ValuePlain != "true" {
+			return "", false
+		}
+	} else if strings.TrimSpace(settings["erp_api_url"].ValuePlain) == "" {
+		return "", false
+	}
+	permissions := engine.ResolvePermissionsWithGroup(chat.TenantID, chat.SenderID, customerCode, "public", crmGroupID)
+	if allowed, scope := orderactions.WriteScope(&permissions, orderactions.ResourceOrderCreate); !allowed || scope != "own" {
+		return "", false
+	}
+	if confirmsApproval {
+		return orderactions.ConfirmReportedPayment(ctx, chat, approvalCode, encryptionKey, func() (orderactions.Writer, error) {
+			erpURL, erpDB, login, password, err := loadCloudifyCredentials(chat.TenantID, &config.Config{EncryptionKey: encryptionKey})
+			if err != nil {
+				return nil, err
+			}
+			if erpURL == "" || login == "" || password == "" {
+				return nil, errors.New("Cloudify credentials unavailable")
+			}
+			return &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: login, Password: password}, nil
+		})
+	}
+	return orderactions.CheckReportedPayment(ctx, chat, paymentCode, encryptionKey)
+}
+
 // isPendingZaloOrderReply leaves eligible order replies on their existing
 // route. It only reads state and cannot authorize a confirmation.
 func isPendingZaloOrderReply(ctx context.Context, tenantID, workKey, groupID string, payload ZaloWebhookPayload, hasSession bool) bool {

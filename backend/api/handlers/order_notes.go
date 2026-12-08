@@ -106,7 +106,7 @@ func lineNote(lines []orderLine) string {
 		return ""
 	}
 	_, note := splitDraftTag(lines[0].Note)
-	return note
+	return stripDebtHoldOrderNote(note)
 }
 
 // applyOrderNote writes a note change onto the first line, keeping its draft
@@ -116,8 +116,11 @@ func applyOrderNote(lines []orderLine, note, mode string) string {
 		return ""
 	}
 	tag, current := splitDraftTag(lines[0].Note)
-	merged := mergeOrderNote(current, note, mode)
+	merged := mergeOrderNote(stripDebtHoldOrderNote(current), stripDebtHoldOrderNote(note), mode)
 	lines[0].Note = joinDraftTag(tag, merged)
+	if strings.Contains(current, debtHoldOrderNote) {
+		lines[0].Note = joinDraftTag(lines[0].Note, debtHoldOrderNote)
+	}
 	return merged
 }
 

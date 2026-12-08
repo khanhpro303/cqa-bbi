@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"regexp"
 	"slices"
 	"strconv"
@@ -27,9 +28,14 @@ type groupMessageHistory interface {
 	GroupMessageFollows(context.Context, string, string, string) (bool, error)
 }
 
+type orderConfirmationAdapter interface {
+	groupMessageHistory
+	SendGroupMessage(context.Context, string, string) error
+}
+
 type orderApprovalClassifier func(context.Context, string, string) (bool, error)
 
-func captureOrderConfirmation(ctx context.Context, cfg *config.Config, payload ZaloWebhookPayload, channel *models.Channel, group *models.CRMGroup, creds channels.ZaloOACredentials, history groupMessageHistory) (bool, error) {
+func captureOrderConfirmation(ctx context.Context, cfg *config.Config, payload ZaloWebhookPayload, channel *models.Channel, group *models.CRMGroup, creds channels.ZaloOACredentials, adapter orderConfirmationAdapter) (bool, error) {
 	message := strings.TrimSpace(payload.Message.Text)
 	if !eligibleOrderReply(payload, channel, group, creds) || message == "" || len(payload.Message.Text) > 8000 {
 		return false, nil
@@ -52,9 +58,12 @@ func captureOrderConfirmation(ctx context.Context, cfg *config.Config, payload Z
 	classify := func(ctx context.Context, orderCode, text string) (bool, error) {
 		return classifyOrderApproval(ctx, cfg, channel.TenantID, orderCode, text)
 	}
-	handled, changed, err := saveOrderApproval(ctx, db.DB, payload, *channel, *group, time.UnixMilli(ms).UTC(), history, classify)
-	if changed {
+	handled, confirmed, err := saveOrderApproval(ctx, db.DB, payload, *channel, *group, time.UnixMilli(ms).UTC(), adapter, classify)
+	if confirmed != nil {
 		realtime.Publish(ctx, channel.TenantID, realtime.EventCloudifyOrdersUpdated)
+		if err := remindDebtAfterOrderConfirmation(ctx, cfg, payload.Sender.ID, *channel, *group, *confirmed, adapter); err != nil {
+			log.Printf("[cloudify-orders] debt reminder for confirmation %s failed: %v", confirmed.ID, err)
+		}
 	}
 	return handled, err
 }
@@ -76,19 +85,19 @@ func eligibleOrderReply(payload ZaloWebhookPayload, channel *models.Channel, gro
 		(creds.AppID == "" || creds.AppID == payload.AppID)
 }
 
-func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebhookPayload, channel models.Channel, group models.CRMGroup, at time.Time, history groupMessageHistory, classify orderApprovalClassifier) (handled, changed bool, err error) {
+func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebhookPayload, channel models.Channel, group models.CRMGroup, at time.Time, history groupMessageHistory, classify orderApprovalClassifier) (bool, *models.CloudifyOrderConfirmation, error) {
 	tx := database.WithContext(ctx)
 	replyID := payload.Message.MsgID
 	keySum := sha256.Sum256([]byte(channel.TenantID + "\x00" + channel.ID + "\x00" + group.ZaloGroupID + "\x00" + replyID))
 	key := hex.EncodeToString(keySum[:])
 	var previous int64
 	if err := tx.Model(&models.CloudifyOrderConfirmation{}).Where("reply_key = ?", key).Count(&previous).Error; err != nil || previous > 0 {
-		return previous > 0, false, err
+		return previous > 0, nil, err
 	}
 
 	var notices []models.CloudifyOrderConfirmation
 	query := tx.Model(&models.CloudifyOrderConfirmation{}).
-		Select("id", "order_id", "order_code", "customer_code", "customer_ma", "customer_erp_id", "outbound_message_id", "receipt_delivery", "confirmed_at").
+		Select("id", "tenant_id", "channel_id", "zalo_group_id", "order_id", "order_code", "customer_code", "customer_ma", "customer_erp_id", "outbound_message_id", "receipt_delivery", "confirmed_at").
 		Where("tenant_id = ? AND group_id = ? AND channel_id = ? AND zalo_group_id = ?", channel.TenantID, group.ID, channel.ID, group.ZaloGroupID).
 		Where("delivered_at <= ?", at.Add(2*time.Second))
 	if quote := payload.Message.QuoteMsgID; quote != "" {
@@ -97,12 +106,12 @@ func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebho
 		query = query.Order("delivered_at DESC, id DESC").Limit(50)
 	}
 	if err := query.Find(&notices).Error; err != nil || len(notices) == 0 {
-		return false, false, err
+		return false, nil, err
 	}
 	text := strings.TrimSpace(payload.Message.Text)
 	notice, needsHistory := orderNoticeForReply(notices, text, payload.Message.QuoteMsgID)
 	if notice == nil || notice.ConfirmedAt != nil {
-		return false, false, nil
+		return false, nil, nil
 	}
 
 	ma := notice.CustomerMA
@@ -111,10 +120,10 @@ func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebho
 	}
 	customer, err := confirmingCustomer(tx, channel, group, payload.Sender.ID, ma, notice.CustomerMA != "")
 	if err != nil || customer == nil {
-		return false, false, err
+		return false, nil, err
 	}
 	if matches, err := orderApprovalSnapshotMatches(tx, channel.TenantID, *notice); err != nil || !matches {
-		return false, false, err
+		return false, nil, err
 	}
 
 	if needsHistory {
@@ -122,21 +131,21 @@ func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebho
 		follows, err := history.GroupMessageFollows(historyCtx, group.ZaloGroupID, replyID, notice.OutboundMessageID)
 		cancel()
 		if err != nil || !follows {
-			return false, false, err
+			return false, nil, err
 		}
 	}
 	approved, err := classify(ctx, notice.OrderCode, text)
 	if err != nil || !approved {
-		return false, false, err
+		return false, nil, err
 	}
 
 	// Recheck mutable CRM links after network calls before accepting consent.
 	customer, err = confirmingCustomer(tx, channel, group, payload.Sender.ID, ma, notice.CustomerMA != "")
 	if err != nil || customer == nil {
-		return false, false, err
+		return false, nil, err
 	}
 	if matches, err := orderApprovalSnapshotMatches(tx, channel.TenantID, *notice); err != nil || !matches {
-		return false, false, err
+		return false, nil, err
 	}
 	result := tx.Model(&models.CloudifyOrderConfirmation{}).
 		Where("tenant_id = ? AND id = ? AND confirmed_at IS NULL", channel.TenantID, notice.ID).
@@ -145,7 +154,10 @@ func saveOrderApproval(ctx context.Context, database *gorm.DB, payload ZaloWebho
 			"message_id": replyID, "quote_message_id": payload.Message.QuoteMsgID, "reply_key": key,
 			"text": payload.Message.Text,
 		})
-	return result.RowsAffected == 1, result.RowsAffected == 1, result.Error
+	if result.Error != nil || result.RowsAffected != 1 {
+		return false, nil, result.Error
+	}
+	return true, notice, nil
 }
 
 func orderApprovalSnapshotMatches(database *gorm.DB, tenantID string, notice models.CloudifyOrderConfirmation) (bool, error) {
