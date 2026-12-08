@@ -334,6 +334,19 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				groupStaffKnown = err == nil
 			}
 		}
+		// A product complaint owns this turn before quoted or general
+		// internal-work handlers can attach it to a staff task.
+		checkGroupStaff()
+		canCheckDefect := groupStaffKnown && !groupStaff && identity.AgentType != agents.TierPrivate &&
+			!personalZaloLegacyOrderCommand.MatchString(currentText) &&
+			!orderactions.IsZaloHandoverOrderChoice(currentText) &&
+			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionKeyword) &&
+			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword)
+		deferDefectCheck := req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !personalZaloHasQuotedWorkCandidate(req) &&
+			!conversationturn.HumanRequested(req.Text) && personalZaloCanCollectTurn(ctx, sessionConfig, req)
+		if canCheckDefect && !deferDefectCheck && handlePersonalZaloProductDefect(c, ctx, cfg, channel, req, identity, sessionConfig) {
+			return
+		}
 		if personalZaloHasQuotedWorkCandidate(req) && !orderactions.IsZaloHandoverOrderChoice(currentText) &&
 			!personalZaloReplyIsOperational(req, sessionConfig) &&
 			personalZaloWorkReplyHasNoPendingInteraction(ctx, req) {
@@ -360,6 +373,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		// with no agent for this sender leaves the chat to people.
 		agentPlan := personalZaloAgentPlan(ctx, req, identity)
 		if agentPlan.Mode == agents.ModeSilent {
+			if canCheckDefect && deferDefectCheck && handlePersonalZaloProductDefect(c, ctx, cfg, channel, req, identity, sessionConfig) {
+				return
+			}
 			log.Printf("[agents] personal Zalo channel %s: no agent serves this sender here; staying silent (%s)", req.ChannelID, agentPlan.LogFields())
 			if req.ThreadType == personalZaloThreadGroup {
 				personalZaloTrackInternalWork(ctx, channel, req, "personal_zalo", "", personalZaloHandoverHistory(ctx, channel, req), "", personalZaloInternalWorkOptions{})

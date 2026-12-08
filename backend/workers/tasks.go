@@ -1292,6 +1292,76 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return err
 			}
 		}
+		archiveClosedTurn := func() {
+			if matchedGroup.ZaloGroupID != "" {
+				recordGroupLineOutsideSession(ctx, matchedChannel.TenantID, matchedChannel.ID, payload, matchedGroup.ZaloGroupID,
+					matchedGroup.Name, messageText, memSenderName, isWhitelisted)
+			} else if isCustomer || isWhitelisted {
+				archiveZaloOADirectInboundLine(ctx, *matchedChannel, zaloCreds, payload, memSenderName)
+			}
+		}
+		// Route a defect before quoted-work and generic handoff handling.
+		complaintCtx := engine.WithAIUsageScope(ctx, engine.AIUsageScope{
+			ChannelID: matchedChannel.ID, SenderExternalID: payload.Sender.ID, SenderName: memSenderName,
+			AgentType: "public", GroupID: matchedGroup.ZaloGroupID,
+		})
+		if payload.SignatureVerified && isCustomer && !isWhitelisted &&
+			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
+			customercases.IsZaloProductDefect(complaintCtx, matchedChannel.TenantID, turnID, userText) {
+			groupGuest := matchedGroup.ZaloGroupID != "" && !groupMember
+			subjectType, subjectID := "user", payload.Sender.ID
+			if matchedGroup.ZaloGroupID != "" && !groupGuest {
+				subjectType, subjectID = "group", matchedGroup.ZaloGroupID
+			}
+			conversationID := matchedGroup.ZaloGroupID
+			if conversationID == "" {
+				conversationID = payload.Sender.ID
+			}
+			since := time.Now().Add(-15 * time.Minute)
+			if last := customercases.LastBotReportAt(ctx, matchedChannel.TenantID, subjectType, subjectID, payload.Sender.ID); last.After(since) {
+				since = last
+			}
+			complaint, err := customercases.RecordZaloProductDefect(complaintCtx, customercases.Report{
+				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID,
+				SubjectType: subjectType, SubjectID: subjectID, SubjectOnly: groupGuest,
+				ZaloUserID: payload.Sender.ID, ZaloGroupID: matchedGroup.ZaloGroupID,
+				ReporterName: customerRec.Name, CustomerName: customerRec.Name,
+				CustomerCode: customerCode, ChatGroup: matchedGroup.Name,
+				TurnID: turnID, SessionID: activeSessionID, Detail: userText,
+				Images: customercases.RecentImages(ctx, matchedChannel.TenantID, matchedChannel.ID, conversationID, payload.Sender.ID, since),
+			})
+			if err != nil {
+				return err
+			}
+			if !payload.CollectedTurn {
+				if activeSessionID == "" {
+					archiveClosedTurn()
+				} else {
+					memTurn := chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
+						payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes, false)
+					ctx = startChatMemoryTurn(ctx, memTurn, payload, userText, memSenderName)
+				}
+			}
+			notified := complaint.StaffNotified
+			if !notified {
+				alert := newHandoverAlert(userText, "Khách báo lỗi sản phẩm")
+				alert.DedupeKey = "turn:" + turnID
+				notified = engine.NotifyHandover(ctx, adapter, alert, engine.HandoverTracking{
+					SourceGroupID: matchedGroup.ZaloGroupID,
+					Observe:       customercases.CaseFallbackObserver(ctx, matchedChannel.TenantID, turnID),
+				})
+			}
+			if activeSessionID != "" {
+				reply := "Dạ, em đã ghi nhận vấn đề anh/chị báo ạ."
+				if notified {
+					reply += " Em đã chuyển thông tin cho nhân viên phụ trách ạ."
+				}
+				if err := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply); err != nil {
+					log.Printf("[worker] failed to send complaint acknowledgement: %v", err)
+				}
+			}
+			return nil
+		}
 		// A native reply to the message that opened or updated durable work is
 		// tied directly to that work, even after the live six-hour handover cache
 		// has expired. Interactive replies and explicit bot/session commands keep
@@ -1331,14 +1401,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		}
 
-		archiveClosedTurn := func() {
-			if matchedGroup.ZaloGroupID != "" {
-				recordGroupLineOutsideSession(ctx, matchedChannel.TenantID, matchedChannel.ID, payload, matchedGroup.ZaloGroupID,
-					matchedGroup.Name, messageText, memSenderName, isWhitelisted)
-			} else if isCustomer || isWhitelisted {
-				archiveZaloOADirectInboundLine(ctx, *matchedChannel, zaloCreds, payload, memSenderName)
-			}
-		}
 		// The person in charge of a sales mission answering the bot's
 		// question (Bộ điều phối bán hàng › kênh liên lạc): the answer is an
 		// instruction for the bot, not a chat with it, session or not.

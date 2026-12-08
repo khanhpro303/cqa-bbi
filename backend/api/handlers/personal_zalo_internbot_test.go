@@ -117,6 +117,10 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		}
 		system, input := requestBody.Messages[0].Content, requestBody.Messages[1].Content
 		writeModel := func(content string) { _, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, content) }
+		if strings.Contains(system, "Chỉ trả về đúng một nhãn PRODUCT_DEFECT hoặc OTHER") {
+			writeModel("OTHER")
+			return
+		}
 		if strings.Contains(system, "Chỉ trả đúng một từ WAIT hoặc READY") {
 			if strings.Contains(input, stockQuestion) && !strings.Contains(input, stockPhoto) {
 				writeModel("WAIT")
