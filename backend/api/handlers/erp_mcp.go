@@ -28,7 +28,7 @@ func newERPMCPTool(name, description, resource string, required []string, fields
 	for _, field := range fields {
 		typ := "string"
 		switch field {
-		case "limit":
+		case "limit", "requested_quantity":
 			typ = "integer"
 		case "exact_web_name", "include_stock":
 			typ = "boolean"
@@ -53,7 +53,7 @@ var erpMCPTools = []erpMCPTool{
 	kiotVietReconcileMCPTool(),
 	newERPMCPTool("search_products", "Tìm dòng, mã cha và giá. search là tên hoặc mã khách hỏi. Chọn intent=price (giá), stock (tồn), sku (mã SKU) hoặc price_stock (cả giá và tồn). Tool này không trả tồn kho. Nếu cần tồn theo màu hay size, lấy mã cha rồi gọi search_product_variants với include_stock=true."+erpLookupToolInstruction, "products", []string{"search"}, "search", "limit", "intent", "exact_web_name", "color", "size", "brand", "parent_code"),
 	newERPMCPTool("search_product_variants", erpVariantToolDescription+" Khi đã chọn đúng một dòng web, truyền search là tên dòng đó và exact_web_name=true để không lẫn biến thể của dòng anh em dùng chung parent_code. include_stock đính kèm tồn khả dụng 1.KHO-TONG khi tra được. Biến thể thiếu ton_kho chưa có kết quả tồn."+erpLookupToolInstruction, "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock", "exact_web_name"),
-	newERPMCPTool("inventory_by_sku", "Tra tồn khả dụng 1.KHO-TONG của MỘT biến thể. Khi chỉ có tên dòng và thuộc tính màu/size, dùng search cùng color/size/brand để phân giải SKU. Hỏi tồn của cả dòng thì dùng inventory_by_line; nếu lỡ truyền mã cha, hệ thống trả tổng cả dòng."+erpLookupToolInstruction, "inventory", nil, "sku", "search", "limit", "parent_code", "exact_web_name", "color", "size", "brand"),
+	newERPMCPTool("inventory_by_sku", "Tra tồn khả dụng 1.KHO-TONG của MỘT biến thể. Khi khách đã cho biết số lượng cần mua, truyền requested_quantity để chỉ nhận trạng thái sufficient, insufficient hoặc unconfirmed; không suy ra hay nêu số tồn thực tế. Khi chỉ có tên dòng và thuộc tính màu/size, dùng search cùng exact_web_name=true và color/size/brand để phân giải đúng một SKU. Hỏi tồn của cả dòng thì dùng inventory_by_line."+erpLookupToolInstruction, "inventory", nil, "sku", "search", "limit", "parent_code", "exact_web_name", "color", "size", "brand", "requested_quantity"),
 	newERPMCPTool("inventory_by_line", "Cộng tồn khả dụng 1.KHO-TONG của các SKU được phép xem thuộc dòng đã xác nhận (line_name là web_name chính xác, ví dụ LS2 FF818). Nếu tên còn mơ hồ, dùng search_products trước."+erpLookupToolInstruction, "inventory", []string{"line_name"}, "line_name"),
 	newERPMCPTool("find_customer", "Tra thông tin khách hàng theo tên hoặc mã trong phạm vi được phép.", "customers", nil, "search", "limit", "partner_id"),
 	newERPMCPTool("lookup_order", "Tra đơn hàng trong phạm vi được phép. Câu hỏi chung hoặc sắp giao dùng search “đơn hàng” để nhận các đơn tạo hôm nay theo giờ Việt Nam và trạng thái hiện tại. Ngày hẹn giao chỉ đi kèm những đơn có ngày hẹn. Dùng mã đơn khi tra một đơn hoặc 3/5/7 ngày gần đây khi xem lịch sử.", "orders", nil, "search", "limit", "partner_id"),
@@ -73,7 +73,7 @@ func erpMCPToolsForAgent(agentType string) []erpMCPTool {
 		case "search_product_variants":
 			tools[i].Description = erpVariantToolDescription + " include_stock đính kèm trạng thái còn hàng/hết hàng (in_stock, stock_status) tại 1.KHO-TONG khi tra được. Biến thể thiếu trạng thái tồn chưa có kết quả tồn." + erpLookupToolInstruction
 		case "inventory_by_sku":
-			tools[i].Description = "Kiểm tra tình trạng còn hàng hay hết hàng tại 1.KHO-TONG của MỘT biến thể (trả in_stock, stock_status; không nêu số lượng tồn). Khi chỉ có tên dòng và thuộc tính màu/size, dùng search cùng color/size/brand để phân giải SKU. Hỏi tồn của cả dòng thì dùng inventory_by_line; nếu lỡ truyền mã cha, hệ thống trả tình trạng cả dòng." + erpLookupToolInstruction
+			tools[i].Description = "Kiểm tra tồn tại 1.KHO-TONG của MỘT biến thể mà không nêu số tồn. Nếu khách hỏi còn bao nhiêu, hỏi họ cần mấy cái. Khi khách trả lời số lượng, gọi lại đúng mẫu/màu/size với requested_quantity để nhận quantity_status=sufficient, insufficient hoặc unconfirmed. Dùng sku khi đã biết chính xác SKU; nếu dùng tên dòng, bắt buộc exact_web_name=true và truyền color/size/brand đã xác nhận để phân giải đúng một SKU." + erpLookupToolInstruction
 		case "inventory_by_line":
 			tools[i].Description = "Kiểm tra tình trạng còn hàng hay hết hàng tại 1.KHO-TONG của các SKU được phép xem thuộc dòng đã xác nhận (line_name là web_name chính xác, ví dụ LS2 FF818; trả in_stock, stock_status; không nêu số lượng tồn). Nếu tên còn mơ hồ, dùng search_products trước." + erpLookupToolInstruction
 		}
@@ -385,10 +385,14 @@ func describeERPProductLookup(resource string, body []byte) []byte {
 		AvailableColors []string          `json:"available_colors"`
 		AvailableSizes  []string          `json:"available_sizes"`
 		AvailableBrands []string          `json:"available_brands"`
+		QuantityStatus  string            `json:"quantity_status"`
 	}
 	if json.Unmarshal(body, &result) != nil || result.Status != "success" || result.Data == nil ||
 		len(result.Data) != 0 || result.Count != 0 || result.RichInventory ||
 		len(result.AvailableColors)+len(result.AvailableSizes)+len(result.AvailableBrands) != 0 {
+		return body
+	}
+	if result.QuantityStatus != "" {
 		return body
 	}
 
@@ -445,10 +449,16 @@ func erpMCPQuery(tool erpMCPTool, args map[string]json.RawMessage) ([]byte, erro
 		}
 	}
 	if tool.Name == "inventory_by_sku" {
+		if raw, ok := args["requested_quantity"]; ok {
+			var quantity int
+			if json.Unmarshal(raw, &quantity) != nil || quantity <= 0 {
+				return nil, &erpMCPArgumentError{"requested_quantity"}
+			}
+		}
 		var sku string
 		if raw, ok := args["sku"]; ok {
 			_ = json.Unmarshal(raw, &sku)
-			if strings.TrimSpace(sku) == "" || len(args) != 1 {
+			if strings.TrimSpace(sku) == "" || (len(args) != 1 && !(len(args) == 2 && len(args["requested_quantity"]) > 0)) {
 				return nil, &erpMCPArgumentError{"sku"}
 			}
 			payload["search"] = strings.TrimSpace(sku)

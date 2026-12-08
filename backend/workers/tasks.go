@@ -1683,20 +1683,33 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}()
 		}
 
-		// Settle an explicit confirmation before the conversational classifier.
-		if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
-			// Confirming or cancelling an order is business: end any
-			// small-talk run (casual_budget.go).
-			if casualBudgetActive(ctx) {
-				engine.ResetCasualStreak(ctx, workKey)
+		// Check the sender's latest bot reply before treating "1"/"2" as
+		// legacy order commands or numbered menu choices.
+		msgID, sessionID, input := payload.Message.MsgID, activeSessionID, userText
+		stockQuantityReply := publicChat && isStockQuantityReply(input)
+		history := onceTurns(func() []chatmemory.RecentTurn {
+			if matchedGroup.ZaloGroupID != "" {
+				if !meta.UnansweredHandoverEnabled && !stockQuantityReply {
+					return nil
+				}
+				return chatmemory.RecentTurnsForSender(ctx, sessionID, msgID, input, payload.Sender.ID, 0)
 			}
-			return err
+			return chatmemory.RecentTurns(ctx, sessionID, msgID, input, 0)
+		})
+		stockQuantityFollowup := stockQuantityReply && followsStockQuantityQuestion(history())
+		if !stockQuantityFollowup {
+			if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
+				if casualBudgetActive(ctx) {
+					engine.ResetCasualStreak(ctx, workKey)
+				}
+				return err
+			}
 		}
 
 		// Ordinary text often arrives as several consecutive bubbles. Persist
 		// each real bubble above, but delay AI processing until the sender has
 		// paused. Interactive replies and explicit bot calls remain immediate.
-		if len(workAttachments) == 0 && canCollect && !zaloTurnHasInteractiveState(ctx, workKey, userText) {
+		if len(workAttachments) == 0 && canCollect && !stockQuantityFollowup && !zaloTurnHasInteractiveState(ctx, workKey, userText) {
 			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID)
 			if err != nil {
 				return fmt.Errorf("collect Zalo OA turn: %w", err)
@@ -1764,18 +1777,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		continuation := false
 		outboundBatchContext := zaloOABatchContext(ctx, payload, zaloCreds, matchedChannel.ExternalID, matchedGroup.ZaloGroupID)
 		turnContext := outboundBatchContext + replyContext
-		// Read at most once and keep keyword-group history scoped to the
-		// sender. Group assistant classification uses its own shared log.
-		msgID, sessionID, input := payload.Message.MsgID, activeSessionID, userText
-		history := onceTurns(func() []chatmemory.RecentTurn {
-			if matchedGroup.ZaloGroupID != "" {
-				if !meta.UnansweredHandoverEnabled {
-					return nil
-				}
-				return chatmemory.RecentTurnsForSender(ctx, sessionID, msgID, input, payload.Sender.ID, 0)
-			}
-			return chatmemory.RecentTurns(ctx, sessionID, msgID, input, 0)
-		})
 		if liveHandoverEligible {
 			var workHistory strings.Builder
 			if matchedGroup.ZaloGroupID != "" {
@@ -1803,10 +1804,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		orderLookup := lookupOrderDelivery != nil && agentPlan.Allows(agents.ToolLookupOrder)
 		orderPeriod := orderLookup && meta.UnansweredHandoverEnabled && payload.SignatureVerified &&
 			publicChat && orderDays > 0 && hasOrderPeriodChoice(ctx, orderPeriodKey)
+		stockQuantityContinuation := stockQuantityFollowup && agentPlan.Allows("inventory_by_sku")
 		awaiting := engine.TakeAwaitingFollowup(ctx, workKey)
 		if (awaiting && !meta.UnansweredHandoverEnabled) ||
-			(staffTurnKind != staffTurnNotForBot && (orderPeriod || (awaiting && isExpectedLookupFollowup(userText)))) {
-			log.Printf("[worker] awaiting-followup marker set; treating reply as IN_SCOPE (bypassing intent classifier)")
+			(staffTurnKind != staffTurnNotForBot && (stockQuantityContinuation || orderPeriod || (awaiting && isExpectedLookupFollowup(userText)))) {
+			log.Printf("[worker] reply continues a lookup; treating it as IN_SCOPE (bypassing intent classifier)")
 			intent, classified = "IN_SCOPE", "IN_SCOPE"
 			continuation = true
 		} else if botAccountMentioned || staffTurnKind == staffTurnCalled {
@@ -1944,10 +1946,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		var replyHistory string
 		if matchedGroup.ZaloGroupID != "" {
 			handoverHistory = renderGroupLines(recentGroupLines(ctx, sessionKey))
-			if groupAssistant {
+			if groupAssistant && !stockQuantityFollowup {
 				replyHistory = handoverHistory
 			}
-		} else {
+		}
+		if matchedGroup.ZaloGroupID == "" || stockQuantityFollowup {
 			var recent strings.Builder
 			for _, turn := range history() {
 				fmt.Fprintf(&recent, "%s: %s\n", turn.Speaker, engine.UntrustedText(turn.Text))
@@ -2295,7 +2298,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// pick, rewrite userText to the stored postback and fall through to the
 		// button-intercept handlers below — no Langflow round-trip. An out-of-range
 		// number re-prompts while keeping the menu so the user can pick again.
-		if db.RedisClient != nil {
+		if db.RedisClient != nil && !stockQuantityFollowup {
 			pendingKey := workKey + engine.PendingOptionsSuffix
 			if raw, err := db.RedisClient.Get(ctx, pendingKey).Result(); err == nil && raw != "" {
 				var pendingOptions []string
@@ -2920,7 +2923,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Single-use: consumed here so it never leaks into unrelated later turns.
 		// Small talk ("cảm ơn" before the color and size) leaves it for the
 		// actual answer.
-		if !strings.HasPrefix(userText, "#") && classified != "CASUAL" && agentPlan.Allows("inventory_by_sku") {
+		if !strings.HasPrefix(userText, "#") && classified != "CASUAL" && !stockQuantityFollowup && agentPlan.Allows("inventory_by_sku") {
 			if lockedLine := engine.TakeAwaitingVariantLine(ctx, workKey); lockedLine != "" {
 				log.Printf("[stock-pick] variant-line lock active: scoping %q to chosen line %q (workKey=%s)", userText, lockedLine, workKey)
 				userText = fmt.Sprintf("%s [DÒNG ĐÃ CHỌN: %s — chỉ tra tồn kho đúng dòng này bằng exact_web_name=true; KHÔNG mở rộng sang dòng khác]", userText, lockedLine)

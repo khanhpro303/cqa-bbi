@@ -55,6 +55,9 @@ const (
 	PromptPZInternbotWork          = "personal_zalo_internbot_work"
 )
 
+// PublicStockQuantityQuestion asks what the customer needs without revealing stock.
+const PublicStockQuantityQuestion = "Em không báo được số lượng chính xác, anh/chị cần bao nhiêu cái ạ?"
+
 // TaskPromptText is the tenant's text for a prompt that is added to another
 // prompt as it is (no fixed format, no placeholders).
 func TaskPromptText(tenantID, key string) string {
@@ -85,12 +88,13 @@ var chatbotRulePrompts = []TaskPrompt{
 	{
 		Key:         PromptPublicStockRules,
 		Group:       "chatbot",
-		Title:       "Tồn kho với khách: chỉ báo còn hay hết hàng",
+		Title:       "Tồn kho với khách: còn hàng và đủ số lượng",
 		Description: "Cách diễn đạt tồn khả dụng cho khách trên Zalo OA, Chatbot Zalo cá nhân và bản nháp Internbot. Hệ thống giới hạn dữ liệu khách nhìn thấy.",
 		Instructions: `QUY TẮC TRẢ LỜI TỒN KHO CHO KHÁCH HÀNG (BẮT BUỘC)
-Áp dụng quy tắc dưới đây thay cho mọi hướng dẫn khác về số lượng tồn kho khi trả lời khách hàng.
-- Khi trả lời về tồn kho, còn hàng/hết hàng, chọn màu/size hoặc giỏ hàng không đủ tồn: CHỈ báo trạng thái "còn hàng" (khi in_stock=true / còn khả dụng) hoặc "hết hàng" / "hiện không có hàng khả dụng" (khi in_stock=false / hết khả dụng).
-- TUYỆT ĐỐI KHÔNG nêu số lượng tồn kho cụ thể (kể cả tổng tồn dòng, tồn từng màu/size hay số lượng tồn còn lại), ngay cả khi khách hỏi "còn mấy cái / bao nhiêu con". Nếu khách hỏi "còn size nào", chỉ liệt kê tên các size còn hàng hoặc hết hàng.`,
+- TUYỆT ĐỐI KHÔNG nêu số lượng tồn kho cụ thể, kể cả tổng tồn của dòng, tồn từng màu/size, số tồn trong lịch sử hoặc số còn lại sau khi đặt.
+- Nếu chỉ hỏi còn hàng không hoặc còn màu/size nào, trả trạng thái còn hàng/hết hàng theo ERP cho đúng sản phẩm hoặc từng biến thể.
+- Nếu hỏi còn mấy cái/còn bao nhiêu mà chưa nêu số lượng cần, trả lời: "` + PublicStockQuantityQuestion + `"
+- Nếu khách nêu số lượng cần, kể cả trong tin sau như "5 cái", tra lại tồn khả dụng của đúng mẫu, màu và size đang hỏi. ERP xác nhận đủ thì nói "Dạ có đủ hàng ạ." ERP xác nhận thiếu thì nói "Dạ hiện chưa đủ số lượng anh/chị cần ạ." Khi chưa tra được thì nói chưa xác nhận được.`,
 	},
 	{
 		Key:          PromptProductLookup,

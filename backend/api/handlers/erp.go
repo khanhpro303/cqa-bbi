@@ -82,18 +82,19 @@ func ERPQuery(c *gin.Context) {
 
 	// ── 3. Parse request parameters ───────────────────────────────────────
 	var req struct {
-		Resource        string `json:"resource" form:"resource" binding:"required"` // products|inventory|orders|customers|debt
-		Search          string `json:"search" form:"search"`
-		Limit           int    `json:"limit" form:"limit"`
-		PartnerID       string `json:"partner_id" form:"partner_id"`     // filter orders/debt by customer Cloudify ID
-		ZaloUserID      string `json:"zalo_user_id" form:"zalo_user_id"` // reserved for user-level scoping
-		PermissionToken string `json:"permission_token" form:"permission_token"`
-		ParentCode      string `json:"parent_code" form:"parent_code"`
-		ExactSKU        bool   `json:"exact_sku" form:"exact_sku"`
-		ExactWebName    bool   `json:"exact_web_name" form:"exact_web_name"`
-		Color           string `json:"color" form:"color"`
-		Size            string `json:"size" form:"size"`
-		Brand           string `json:"brand" form:"brand"`
+		Resource          string `json:"resource" form:"resource" binding:"required"` // products|inventory|orders|customers|debt
+		Search            string `json:"search" form:"search"`
+		Limit             int    `json:"limit" form:"limit"`
+		PartnerID         string `json:"partner_id" form:"partner_id"`     // filter orders/debt by customer Cloudify ID
+		ZaloUserID        string `json:"zalo_user_id" form:"zalo_user_id"` // reserved for user-level scoping
+		PermissionToken   string `json:"permission_token" form:"permission_token"`
+		ParentCode        string `json:"parent_code" form:"parent_code"`
+		ExactSKU          bool   `json:"exact_sku" form:"exact_sku"`
+		ExactWebName      bool   `json:"exact_web_name" form:"exact_web_name"`
+		Color             string `json:"color" form:"color"`
+		Size              string `json:"size" form:"size"`
+		Brand             string `json:"brand" form:"brand"`
+		RequestedQuantity *int   `json:"requested_quantity" form:"requested_quantity"`
 		// Intent is the Agent's price-vs-stock classification of the ORIGINAL
 		// product question (price|stock; anything else folds to stock). It is
 		// baked into the #stockpick_web pending-option postbacks so a later
@@ -125,6 +126,10 @@ func ERPQuery(c *gin.Context) {
 	}
 	if req.Limit > 100 {
 		req.Limit = 100
+	}
+	if req.RequestedQuantity != nil && *req.RequestedQuantity <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_requested_quantity", "message": "requested_quantity phải là số nguyên dương."})
+		return
 	}
 
 	// ── 4. Scope / permission check ───────────────────────────────────────
@@ -662,6 +667,27 @@ func ERPQuery(c *gin.Context) {
 		DB:       erpDB,
 		Login:    erpLogin,
 		Password: erpPassword,
+	}
+
+	if req.RequestedQuantity != nil {
+		if req.Resource != "inventory" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_requested_quantity", "message": "requested_quantity chỉ dùng cho tra tồn kho."})
+			return
+		}
+		if erpURL == "" || erpLogin == "" || erpPassword == "" {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "erp_credentials_missing"})
+			return
+		}
+		respondWithRequestedStockQuantity(c, client, permCtx, scopeType, productGroups, brandFilter, allBrands, requestedStockQuery{
+			Search:       req.Search,
+			ExactSKU:     req.ExactSKU,
+			ExactWebName: req.ExactWebName,
+			Color:        req.Color,
+			Size:         req.Size,
+			Brand:        req.Brand,
+			Quantity:     *req.RequestedQuantity,
+		})
+		return
 	}
 
 	// ── 7. Apply Scope Type Filters ───────────────────────────────────────
