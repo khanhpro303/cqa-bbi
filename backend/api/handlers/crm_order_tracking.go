@@ -46,9 +46,15 @@ type crmTrackedOrder struct {
 	Status       string                `json:"status"`
 	StatusName   string                `json:"status_name" gorm:"-"`
 	Total        float64               `json:"total"`
-	DeliveredAt  time.Time             `json:"delivered_at"`
+	DeliveredAt  *time.Time            `json:"delivered_at,omitempty"`
 	Confirmation *crmOrderConfirmation `json:"confirmation,omitempty" gorm:"-"`
+	DebtHold     *bool                 `json:"debt_hold,omitempty" gorm:"-"`
 
+	OrderID        int64      `json:"-"`
+	CustomerMA     string     `json:"-"`
+	DebtCustomerMA string     `json:"-"`
+	CustomerERPID  int64      `json:"-" gorm:"column:customer_erp_id"`
+	ApprovalStatus string     `json:"-"`
 	ConfirmedAt    *time.Time `json:"-"`
 	SenderName     string     `json:"-"`
 	SenderID       string     `json:"-"`
@@ -68,8 +74,8 @@ func ListCRMOrderTracking(c *gin.Context) {
 		return
 	}
 
-	query := db.DB.WithContext(c.Request.Context()).Table("cloudify_order_confirmations AS tracking").
-		Where("tracking.tenant_id = ? AND tracking.delivered_at IS NOT NULL", middleware.GetTenantID(c))
+	tenantID := middleware.GetTenantID(c)
+	query := crmOrderTrackingSource(db.DB.WithContext(c.Request.Context()), tenantID)
 	switch confirmation {
 	case "pending":
 		query = query.Where("tracking.confirmed_at IS NULL")
@@ -78,7 +84,8 @@ func ListCRMOrderTracking(c *gin.Context) {
 	}
 	if search != "" {
 		literal := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(search) + "%"
-		query = query.Where(`(tracking.order_code LIKE ? ESCAPE '!' OR COALESCE(NULLIF(tracking.customer_ma,''), tracking.customer_code) LIKE ? ESCAPE '!'
+		query = query.Where(`(tracking.order_code LIKE ? ESCAPE '!'
+			OR COALESCE(NULLIF(tracking.customer_ma,''), NULLIF(tracking.debt_customer_ma,''), tracking.customer_code) LIKE ? ESCAPE '!'
 			OR tracking.customer_name LIKE ? ESCAPE '!' OR tracking.group_name LIKE ? ESCAPE '!')`, literal, literal, literal, literal)
 	}
 
@@ -90,11 +97,13 @@ func ListCRMOrderTracking(c *gin.Context) {
 	rows := make([]crmTrackedOrder, 0)
 	offset := (page - 1) * crmOrderTrackingPageSize
 	if offset < count {
-		err := query.Select(`tracking.id, tracking.order_code, COALESCE(NULLIF(tracking.customer_ma,''), tracking.customer_code) AS customer_code, tracking.customer_name, tracking.group_name,
+		err := query.Select(`tracking.id, tracking.order_id, tracking.order_code, tracking.customer_ma, tracking.debt_customer_ma, tracking.customer_erp_id,
+			tracking.customer_code, tracking.customer_name, tracking.group_name,
 			tracking.delivered_at, tracking.confirmed_at, tracking.sender_name, tracking.sender_id, tracking.text,
 			tracking.message_id, tracking.quote_message_id, COALESCE(tracking.evidence_content_type, '') <> '' AS has_evidence,
-			COALESCE(snapshot.order_date, outbox.order_date, '') AS order_date,
-			COALESCE(snapshot.status, outbox.status, '') AS status, COALESCE(snapshot.total, outbox.total, 0) AS total`).
+			COALESCE(snapshot.order_date, outbox.order_date, DATE_FORMAT(tracking.sort_at, '%Y-%m-%d')) AS order_date,
+			COALESCE(snapshot.status, outbox.status, '') AS status, COALESCE(snapshot.approval_status, '') AS approval_status,
+			COALESCE(snapshot.total, outbox.total, 0) AS total`).
 			Joins("LEFT JOIN cloudify_order_events AS outbox ON outbox.id = tracking.event_id AND outbox.tenant_id = tracking.tenant_id").
 			Joins(`LEFT JOIN cloudify_order_snapshots AS snapshot ON snapshot.tenant_id = tracking.tenant_id
 				AND snapshot.order_id = tracking.order_id AND snapshot.order_code = tracking.order_code
@@ -104,15 +113,17 @@ func ListCRMOrderTracking(c *gin.Context) {
 						AND CAST(snapshot.customer_erp_label AS BINARY) = CAST(tracking.customer_ma AS BINARY)
 					ELSE snapshot.customer_code = tracking.customer_code
 				END`).
-			Order("tracking.delivered_at DESC, tracking.id DESC").
+			Order("tracking.sort_at DESC, tracking.id DESC").
 			Offset(int(offset)).Limit(crmOrderTrackingPageSize).Scan(&rows).Error
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "order_tracking_unavailable"})
 			return
 		}
 	}
+	refreshDebt := decorateCRMTrackedOrderDebt(c.Request.Context(), db.DB, tenantID, rows)
 	for i := range rows {
 		row := &rows[i]
+		row.CustomerCode = firstNonEmpty(row.CustomerMA, row.DebtCustomerMA, row.CustomerCode)
 		row.Status = cloudifyorders.NormalizeStatus(row.Status)
 		row.StatusName = cloudifyorders.StatusName(row.Status)
 		if row.ConfirmedAt != nil {
@@ -123,13 +134,14 @@ func ListCRMOrderTracking(c *gin.Context) {
 		}
 	}
 	c.Header("Cache-Control", "private, no-store")
-	c.JSON(http.StatusOK, gin.H{"data": rows, "total": count, "page": page, "page_size": crmOrderTrackingPageSize})
+	c.JSON(http.StatusOK, gin.H{"data": rows, "total": count, "page": page, "page_size": crmOrderTrackingPageSize, "refresh_debt": refreshDebt})
 }
 
 func GetCRMTrackedOrder(cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		var row models.CloudifyOrderConfirmation
-		query := trackedOrderQuery(c).Select("tenant_id", "order_id", "order_code", "customer_code", "customer_ma", "customer_erp_id")
+		query := crmOrderTrackingSource(db.DB.WithContext(c.Request.Context()), middleware.GetTenantID(c)).
+			Where("tracking.id = ?", c.Param("id")).Select("tenant_id", "order_id", "order_code", "customer_code", "customer_ma", "customer_erp_id")
 		if !readCRMTrackedOrder(c, query, &row) {
 			return
 		}

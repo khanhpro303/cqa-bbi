@@ -83,8 +83,8 @@ const detail = {
   note: 'Giao buổi sáng',
   lines: [{ sku: 'AQ12-7.5', name: 'Bình ắc quy', unit: 'Bình', quantity: 6, unit_price: 485000, total: 2910000 }],
 }
-function list(order: typeof baseOrder & { confirmation?: typeof confirmation } = { ...baseOrder, confirmation }) {
-  return { data: { data: [order], total: 1, page: 1, page_size: 20 } }
+function list(order: typeof baseOrder & { confirmation?: typeof confirmation; debt_hold?: boolean } = { ...baseOrder, confirmation }, refreshDebt = false) {
+  return { data: { data: [order], total: 1, page: 1, page_size: 20, refresh_debt: refreshDebt } }
 }
 
 let wrapper: VueWrapper
@@ -166,6 +166,28 @@ it('refreshes confirmation from tenant events while keeping the open order', asy
   expect(wrapper.text()).toContain(confirmation.text)
   expect(wrapper.text()).toContain('Bình ắc quy')
   expect(get).toHaveBeenCalledTimes(3)
+})
+
+it('clears the overdue label on background refresh without closing the order', async () => {
+  const interval = vi.spyOn(window, 'setInterval')
+  get.mockResolvedValueOnce(list({ ...baseOrder, confirmation, debt_hold: true }, true))
+    .mockResolvedValueOnce({ data: { data: detail } })
+    .mockResolvedValueOnce(list({ ...baseOrder, confirmation }, true))
+    .mockResolvedValueOnce(list({ ...baseOrder, confirmation, debt_hold: false }, true))
+  await render()
+  expect(wrapper.text()).toContain('Chờ duyệt do nợ quá hạn')
+  await button('ĐH000016').trigger('click')
+  await flushPromises()
+  const refresh = interval.mock.calls.find(([, delay]) => delay === 60_000)?.[0]
+  expect(refresh).toBeTypeOf('function')
+  if (typeof refresh === 'function') refresh()
+  await flushPromises()
+  expect(wrapper.text()).toContain('Chờ duyệt do nợ quá hạn')
+  if (typeof refresh === 'function') refresh()
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('Chờ duyệt do nợ quá hạn')
+  expect(wrapper.text()).toContain('Bình ắc quy')
+  expect(get).toHaveBeenCalledTimes(4)
 })
 
 it('requires settings write permission to attach an actual screenshot', async () => {

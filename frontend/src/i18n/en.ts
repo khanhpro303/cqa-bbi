@@ -1049,6 +1049,7 @@ export default {
   crm_order_tracking_pending: 'Awaiting confirmation',
   crm_order_tracking_customer_status: 'Customer confirmation',
   crm_order_tracking_erp_status: 'Cloudify status',
+  crm_order_tracking_debt_hold: 'Awaiting approval due to overdue balance',
   crm_order_tracking_refresh: 'Refresh',
   crm_order_tracking_retry: 'Retry',
   crm_order_tracking_loading: 'Loading…',

@@ -53,9 +53,12 @@
                   {{ [order.customer_name && order.customer_code, order.group_name].filter(Boolean).join(' · ') }}
                 </span>
               </span>
-              <span>
+              <span class="order-erp-status">
                 <span class="summary-meta">{{ $t('crm_order_tracking_erp_status') }}</span>
                 <span>{{ openId === order.id && detail ? detail.status_name : order.status_name }}</span>
+                <v-chip v-if="order.debt_hold" class="debt-hold" color="warning" size="small" variant="tonal">
+                  {{ $t('crm_order_tracking_debt_hold') }}
+                </v-chip>
               </span>
               <v-chip :color="order.confirmation ? 'success' : 'warning'" size="small" variant="tonal">
                 {{ $t(order.confirmation ? 'crm_order_tracking_confirmed' : 'crm_order_tracking_pending') }}
@@ -73,8 +76,8 @@
                 {{ order.confirmation.sender_name || order.confirmation.sender_id }}
                 · {{ formatTimestamp(order.confirmation.confirmed_at) }}
               </p>
-              <blockquote class="confirmation-message mt-2 mb-1">{{ order.confirmation.text }}</blockquote>
-              <p class="text-caption text-medium-emphasis break-id">
+              <blockquote v-if="order.confirmation.text" class="confirmation-message mt-2 mb-1">{{ order.confirmation.text }}</blockquote>
+              <p v-if="order.confirmation.message_id" class="text-caption text-medium-emphasis break-id">
                 {{ $t('crm_order_tracking_message_id') }} {{ order.confirmation.message_id }}
               </p>
               <p v-if="order.confirmation.quote_message_id" class="text-caption text-medium-emphasis break-id">
@@ -90,7 +93,7 @@
               >
                 {{ $t('crm_order_tracking_evidence_show') }}
               </v-btn>
-              <div v-if="!order.confirmation.has_evidence" class="mt-3">
+              <div v-if="order.confirmation.message_id && !order.confirmation.has_evidence" class="mt-3">
                 <p class="text-caption text-medium-emphasis">{{ $t('crm_order_tracking_evidence_missing') }}</p>
                 <div v-if="canAttachEvidence" class="mt-2">
                   <v-file-input
@@ -217,6 +220,7 @@ interface TrackedOrder {
   delivered_at?: string
   status_name: string
   confirmation?: Confirmation
+  debt_hold?: boolean
 }
 
 interface LiveOrder {
@@ -242,6 +246,7 @@ const pageCount = ref(1)
 const orders = ref<TrackedOrder[]>([])
 const loading = ref(false)
 const listError = ref(false)
+const refreshDebt = ref(false)
 const openId = ref<string>()
 const detail = ref<LiveOrder>()
 const detailLoading = ref(false)
@@ -258,6 +263,7 @@ let listRequest: AbortController | undefined
 let detailRequest: AbortController | undefined
 let evidenceRequest: AbortController | undefined
 let uploadRequest: AbortController | undefined
+let debtRefreshTimer: number | undefined
 
 const moneyFormatter = computed(() => new Intl.NumberFormat(locale.value, { style: 'currency', currency: 'VND' }))
 const quantityFormatter = computed(() => new Intl.NumberFormat(locale.value))
@@ -311,12 +317,19 @@ async function loadOrders(requestedPage = page.value, background = false) {
   const request = new AbortController()
   listRequest = request
   try {
-    const { data } = await api.get<{ data: TrackedOrder[]; total: number; page: number; page_size: number }>(path.value, {
+    const { data } = await api.get<{ data: TrackedOrder[]; total: number; page: number; page_size: number; refresh_debt?: boolean }>(path.value, {
       params: { q: appliedQuery, confirmation: filter.value, page: requestedPage },
       signal: request.signal,
     })
     if (request.signal.aborted) return
+    refreshDebt.value = data.refresh_debt === true
     const nextOrders = data.data ?? []
+    if (refreshDebt.value) {
+      const held = new Set(orders.value.filter(order => order.debt_hold).map(order => order.id))
+      for (const order of nextOrders) {
+        if (order.debt_hold === undefined && held.has(order.id)) order.debt_hold = true
+      }
+    }
     if (openId.value) {
       const previous = orders.value.find(order => order.id === openId.value)
       const next = nextOrders.find(order => order.id === openId.value)
@@ -424,10 +437,15 @@ async function attachEvidence(order: TrackedOrder) {
 
 onMounted(() => {
   void loadOrders(1)
+  // Receivables can change independently of the Cloudify order events.
+  debtRefreshTimer = window.setInterval(() => {
+    if (refreshDebt.value && !document.hidden && !loading.value) void loadOrders(page.value, true)
+  }, 60_000)
 })
 useTenantEventRefresh(() => props.tenantId, 'cloudify_orders_updated', () => loadOrders(page.value, true))
 
 onBeforeUnmount(() => {
+  window.clearInterval(debtRefreshTimer)
   listRequest?.abort()
   clearOpenOrder()
 })
@@ -457,6 +475,19 @@ onBeforeUnmount(() => {
   display: block;
   color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
   font-size: 0.75rem;
+}
+
+.order-erp-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.debt-hold {
+  max-width: 100%;
+  height: auto;
+  margin-block-start: 0.25rem;
+  white-space: normal;
 }
 
 .confirmation {
