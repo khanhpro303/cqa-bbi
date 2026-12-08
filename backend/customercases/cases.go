@@ -92,14 +92,16 @@ type Report struct {
 	MatchCustomerOnly bool
 	// Retry: the turn is a retried message. If it already recorded a
 	// report, that report stands and nothing new is written.
-	Retry    bool
-	Source   string
-	Type     string
-	Severity string
-	Title    string
-	Detail   string
-	Evidence string
-	Images   []models.CaseImage
+	Retry bool
+	// SkipStaffAlert is for a trusted backend caller delivering its own staff notice.
+	SkipStaffAlert bool
+	Source         string
+	Type           string
+	Severity       string
+	Title          string
+	Detail         string
+	Evidence       string
+	Images         []models.CaseImage
 
 	// settings are the channel's complaint settings and stream the stream
 	// the decision model chose (both set by decideAndWrite).
@@ -189,6 +191,9 @@ func Record(ctx context.Context, r Report) (Outcome, error) {
 	out, err := decideAndWrite(ctx, r)
 	if err != nil {
 		return Outcome{}, err
+	}
+	if r.SkipStaffAlert {
+		return out, nil
 	}
 	out.StaffNotified = alertStaff(ctx, &out, r)
 	if out.StaffNotified && out.eventID != "" {

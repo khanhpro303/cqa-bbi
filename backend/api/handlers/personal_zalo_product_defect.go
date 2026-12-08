@@ -1,0 +1,130 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/customercases"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"gorm.io/gorm"
+)
+
+func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbotRequest, channel models.Channel, identity personalZaloERPIdentity, supervisorOnly bool) customercases.Report {
+	report := customercases.Report{
+		TenantID: req.TenantID, ChannelID: channel.ID, SubjectType: "user", SubjectID: req.SenderID,
+		ZaloUserID: req.SenderID, ReporterName: req.SenderName, CustomerName: req.SenderName,
+		CustomerCode: identity.Customer.CustomerCode, TurnID: personalZaloComplaintTurnID(req), Detail: req.Text,
+		SkipStaffAlert: supervisorOnly,
+	}
+	if req.ThreadType == personalZaloThreadGroup {
+		// Keep the same privacy boundary as the personal Zalo complaint tool.
+		// A customer who is not established as a CRM member keeps a user case.
+		report.ZaloGroupID, report.ChatGroup = req.ThreadID, req.SourceName
+		report.SubjectOnly = true
+		if supervisorOnly && identity.CRMGroupID != "" {
+			group, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
+			if err == nil && group.CustomerCode != "" {
+				report.SubjectType, report.SubjectID = "group", req.ThreadID
+				report.CustomerCode, report.CustomerName = group.CustomerCode, req.SourceName
+				report.SubjectOnly, report.MatchCustomerOnly = false, true
+			}
+		}
+	}
+	since := time.Now().Add(-complaintImageWindow)
+	if last := customercases.LastBotReportAt(ctx, report.TenantID, report.SubjectType, report.SubjectID, report.ZaloUserID); last.After(since) {
+		since = last
+	}
+	report.Images = customercases.RecentImages(ctx, report.TenantID, report.ChannelID, req.ThreadID, req.SenderID, since)
+	return report
+}
+
+func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, identity personalZaloERPIdentity, session personalZaloSessionConfig) bool {
+	ctx = engine.WithAIUsageScope(ctx, engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"})
+	turnID := personalZaloComplaintTurnID(req)
+	if !customercases.IsZaloProductDefect(ctx, req.TenantID, turnID, req.Text) {
+		return false
+	}
+	latest, enabled, err := personalZaloChatbotChannel(ctx, req)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return true
+	}
+	if !enabled || latest.ExternalID != channel.ExternalID {
+		c.Status(http.StatusNoContent)
+		return true
+	}
+	approved, err := personalZaloThreadApproved(ctx, req)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return true
+	}
+	if !approved {
+		c.Status(http.StatusNoContent)
+		return true
+	}
+	report := personalZaloProductDefectReport(ctx, req, latest, identity, false)
+	out, err := customercases.RecordZaloProductDefect(ctx, report)
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "complaint_record_unavailable"})
+		return true
+	}
+	notified := out.StaffNotified
+	if !notified && personalZaloHasHandoverDestination(latest) {
+		handover := sendPersonalZaloComplaintHandover(ctx, cfg, latest, req, "Khách báo lỗi sản phẩm", "",
+			customercases.CaseFallbackObserver(ctx, req.TenantID, turnID))
+		notified = handover != personalZaloHandoverUnavailable && handover != ""
+	}
+	reply := personalZaloCaseRecorded
+	if notified {
+		reply += " Em đã chuyển thông tin cho nhân viên phụ trách ạ."
+	}
+	if req.ThreadType == personalZaloThreadUser {
+		writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, gin.H{"reply": reply}, identity, personalZaloDirectGrant{})
+	} else if session.GroupAssistantMode || personalZaloGroupMessageAddressed(req, session) {
+		c.JSON(http.StatusOK, gin.H{"reply": reply})
+	} else {
+		c.Status(http.StatusNoContent)
+	}
+	return true
+}
+
+func (ai personalZaloAI) handleInternbotProductDefect(c *gin.Context, ctx context.Context, req personalZaloChatbotRequest, mode personalZaloInternbotConfig, identity personalZaloERPIdentity) (bool, int) {
+	turnID := personalZaloComplaintTurnID(req)
+	if !customercases.IsZaloProductDefect(ctx, req.TenantID, turnID, req.Text) {
+		return false, 0
+	}
+	latest, currentMode, err := personalZaloInternbotChannel(ctx, req)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return true, http.StatusNoContent
+	}
+	if err != nil {
+		return true, http.StatusServiceUnavailable
+	}
+	if currentMode.Version != mode.Version {
+		return true, http.StatusNoContent
+	}
+	eligible, err := personalZaloInternbotEligible(ctx, latest, req, currentMode)
+	if err != nil {
+		return true, http.StatusServiceUnavailable
+	}
+	if !eligible {
+		return true, http.StatusNoContent
+	}
+	report := personalZaloProductDefectReport(ctx, req, latest, identity, true)
+	if _, err := customercases.RecordZaloProductDefect(ctx, report); err != nil {
+		return true, http.StatusServiceUnavailable
+	}
+	text := formatPersonalZaloInternbotDraft(req, personalZaloCaseRecorded, true, "",
+		"Đã lưu trong mục Khiếu nại. Kiểm tra lỗi sản phẩm và phản hồi khách.")
+	delivery, err := buildPersonalZaloInternbotDelivery(ai.cfg.EncryptionKey, req, currentMode, identity, personalZaloDirectGrant{}, text, nil)
+	if err != nil {
+		return true, http.StatusServiceUnavailable
+	}
+	c.JSON(http.StatusOK, gin.H{"internbot_delivery": delivery})
+	return true, http.StatusOK
+}

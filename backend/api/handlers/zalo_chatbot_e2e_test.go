@@ -128,11 +128,15 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 		var body string
 		switch r.URL.Host + r.URL.Path {
 		case "classifier.test/chat/completions":
-			classifierCalls++
 			var input struct{ Messages []struct{ Content string } }
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil || len(input.Messages) != 2 {
 				return nil, fmt.Errorf("invalid classifier request: %v", err)
 			}
+			if strings.Contains(input.Messages[0].Content, "Chỉ trả về đúng một nhãn PRODUCT_DEFECT hoặc OTHER") {
+				body = `{"choices":[{"message":{"content":"OTHER"}}]}`
+				break
+			}
+			classifierCalls++
 			if err := checkTimeline(input.Messages[1].Content); err != nil {
 				return nil, err
 			}

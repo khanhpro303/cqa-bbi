@@ -149,6 +149,10 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		if strings.Contains(request.Messages[0].Content, "Chỉ trả về đúng một nhãn PRODUCT_DEFECT hoặc OTHER") {
+			_, _ = fmt.Fprint(w, `{"choices":[{"message":{"content":"OTHER"}}]}`)
+			return
+		}
 		if strings.Contains(request.Messages[0].Content, "Phân loại lượt chat hiện tại cho danh sách Việc nội bộ CQA") {
 			input := request.Messages[1].Content
 			if strings.Contains(input, "Lượt hiện tại: "+taiDatCatalogQuestion+"\n") &&

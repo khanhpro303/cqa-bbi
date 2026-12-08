@@ -121,22 +121,6 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if personalZaloLegacyOrderCommand.MatchString(strings.TrimSpace(currentText)) {
 		return http.StatusNoContent
 	}
-	if personalZaloHasQuotedWorkCandidate(req) {
-		session, err := parsePersonalZaloSessionConfig(channel, ai.cfg)
-		if err != nil {
-			return http.StatusServiceUnavailable
-		}
-		if !personalZaloReplyIsOperational(req, session) {
-			matched, matchErr := personalZaloRecordQuotedWork(ctx, channel, &req, "internbot")
-			if matchErr != nil {
-				return http.StatusServiceUnavailable
-			}
-			if matched {
-				return http.StatusNoContent
-			}
-			currentText = strings.TrimSpace(req.Text)
-		}
-	}
 	originalRequest := req
 	hasTaggedPeople := req.ThreadType == personalZaloThreadGroup && req.InternbotText != ""
 	if hasTaggedPeople {
@@ -165,6 +149,24 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			"max_wait_ms": conversationturn.MaxWait.Milliseconds(),
 		}})
 		return http.StatusAccepted
+	}
+	if handled, status := ai.handleInternbotProductDefect(c, ctx, originalRequest, mode, identity); handled {
+		return status
+	}
+	if personalZaloHasQuotedWorkCandidate(req) {
+		session, err := parsePersonalZaloSessionConfig(channel, ai.cfg)
+		if err != nil {
+			return http.StatusServiceUnavailable
+		}
+		if !personalZaloReplyIsOperational(req, session) {
+			matched, matchErr := personalZaloRecordQuotedWork(ctx, channel, &req, "internbot")
+			if matchErr != nil {
+				return http.StatusServiceUnavailable
+			}
+			if matched {
+				return http.StatusNoContent
+			}
+		}
 	}
 	requestedHandover := personalZaloHandoverRequested(req.Text)
 
@@ -334,7 +336,6 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if !eligible {
 		return http.StatusNoContent
 	}
-
 	if handover && permissionAction == "" && len(simulated) == 0 && savedWork == nil {
 		var outcome orderactions.ZaloHandoverOutcome
 		result.grant, outcome = personalZaloHandoverOrderAction(ctx, ai.cfg, req, identity, settings, plan, result.grant, true)
