@@ -166,7 +166,7 @@ func archivedZaloOAReply(ctx context.Context, channel models.Channel, conversati
 	}
 	var original models.Message
 	err := db.DB.WithContext(ctx).Model(&models.Message{}).
-		Select("messages.conversation_id, messages.external_message_id, messages.content, messages.content_type, messages.sender_name, messages.attachments, messages.raw_data, messages.sent_at").
+		Select("messages.conversation_id, messages.external_message_id, messages.sender_external_id, messages.content, messages.content_type, messages.sender_name, messages.attachments, messages.raw_data, messages.sent_at").
 		Joins("JOIN conversations ON conversations.id = messages.conversation_id").
 		Where("messages.tenant_id = ? AND conversations.tenant_id = ? AND conversations.channel_id = ?", channel.TenantID, channel.TenantID, channel.ID).
 		Where("conversations.external_conversation_id = ? AND BINARY conversations.external_conversation_id = ?", conversationID, conversationID).
