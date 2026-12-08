@@ -77,6 +77,12 @@ the typed tools exported by CQA and chooses between them from their schemas:
 - `inventory_by_line` when the customer asks for stock of a whole named line.
 - `find_customer`, `lookup_order`, and `lookup_debt` for customer-specific ERP
   questions.
+- `draft_order_approve` and `draft_order_unapprove` for an internal specialist
+  agent that may approve or unapprove Cloudify sales orders. Select these tools
+  explicitly on the staff agent; they reuse its existing **Sửa đơn** ERP scope
+  and only write after the same chat user replies `XÁC NHẬN` to the draft. If
+  Langflow's tool picker still shows the old list after deployment, refresh the
+  MCP Tools node before editing the flow.
 - `lookup_delivery` for orders on a Cloudify delivery list (bảng kê giao hàng),
   which means the goods are on their way. Same customer scope as
   `lookup_order`. Its description is the editable AI Engine task prompt

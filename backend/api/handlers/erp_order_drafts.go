@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/crmowners"
@@ -98,6 +99,25 @@ var erpMCPOrderTools = []erpMCPTool{
 		},
 		resource: resourceOrderCancel,
 	},
+	newERPMCPTool(agents.ToolDraftOrderApprove,
+		"Chỉ dùng khi nhân viên yêu cầu duyệt một đơn trên Cloudify. order_code là mã đơn đầy đủ, kể cả hậu tố nếu có. Hệ thống gửi bản nháp và chờ chính người yêu cầu nhắn XÁC NHẬN. Khi message=zalo_rich_message_sent_directly, chỉ trả [RICH_MESSAGE_SENT].",
+		resourceOrderUpdate, []string{"order_code"}, "order_code"),
+	newERPMCPTool(agents.ToolDraftOrderUnapprove,
+		"Chỉ dùng khi nhân viên yêu cầu hủy duyệt một đơn trên Cloudify để đưa về trạng thái chưa duyệt. order_code là mã đơn đầy đủ, kể cả hậu tố nếu có. Hệ thống gửi bản nháp và chờ chính người yêu cầu nhắn XÁC NHẬN. Khi message=zalo_rich_message_sent_directly, chỉ trả [RICH_MESSAGE_SENT].",
+		resourceOrderUpdate, []string{"order_code"}, "order_code"),
+}
+
+func isOrderApprovalTool(name string) bool {
+	return name == agents.ToolDraftOrderApprove || name == agents.ToolDraftOrderUnapprove
+}
+
+func orderApprovalToolAllowed(p *engine.GroupPermissionContext) bool {
+	if p.AgentType != agents.TierPrivate || p.DryRun || p.Simulate || p.ZaloGroupID != "" ||
+		(p.PersonalZalo && personalZaloOrderPreview(p)) {
+		return false
+	}
+	allowed, _ := orderactions.WriteScope(p, resourceOrderUpdate)
+	return allowed
 }
 
 func findOrderTool(name string) (erpMCPTool, bool) {
@@ -169,6 +189,10 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 	if permissions.TenantID != tenantID || permissions.AgentType != agentType {
 		return result(gin.H{"error": "forbidden_token"}, true)
 	}
+	approval := isOrderApprovalTool(tool.Name)
+	if approval && !orderApprovalToolAllowed(permissions) {
+		return result(gin.H{"error": "forbidden_scope", "message": "Phiên chat này chưa có quyền duyệt hoặc hủy duyệt đơn hàng."}, true)
+	}
 	if permissions.PersonalZalo && !personalZaloMayDraftOrder(permissions, tool) {
 		return result(gin.H{"error": "forbidden_scope", "message": "Phiên chat này chưa có quyền thực hiện thao tác đơn hàng."}, true)
 	}
@@ -191,7 +215,11 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 		findOrder: func(ctx context.Context, code string) (map[string]any, error) {
 			row, err := findCloudifyOrderForDraft(ctx, client, code)
 			if err == nil && row != nil && permissions.PersonalZalo {
-				sourceRevision = cloudifyOrderRevision(row)
+				if approval {
+					sourceRevision = orderactions.ZaloOrderNoteRevision(row)
+				} else {
+					sourceRevision = cloudifyOrderRevision(row)
+				}
 			}
 			return row, err
 		},
@@ -232,9 +260,9 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 	}
 	if deliveryErr != nil {
 		log.Printf("[order_draft] confirmation delivery unavailable for draft %s: %v", action.ID, deliveryErr)
-		if _, compared := ctx.Value(zaloOrderDraftTargetKey{}).(zaloOrderChoiceOrder); compared {
-			// This route handles errors via staff handover, even if the
-			// delivery attempt consumed the original draft deadline.
+		if _, compared := ctx.Value(zaloOrderDraftTargetKey{}).(zaloOrderChoiceOrder); compared || approval {
+			// Clear an undelivered draft even if the delivery attempt used
+			// the full turn deadline.
 			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 			defer cancel()
 			orderactions.Decline(cleanupCtx, action.ID, action.ZaloUserID)
@@ -287,6 +315,12 @@ func buildOrderDraft(ctx context.Context, permissions *engine.GroupPermissionCon
 	case "draft_order_cancel":
 		action.Kind = orderactions.KindCancel
 		body, err = buildCancelDraft(ctx, permissions, scope, args, action, deps)
+	case agents.ToolDraftOrderApprove:
+		action.Kind = orderactions.KindApprove
+		body, err = buildApprovalDraft(ctx, permissions, scope, args.OrderCode, action, deps)
+	case agents.ToolDraftOrderUnapprove:
+		action.Kind = orderactions.KindUnapprove
+		body, err = buildApprovalDraft(ctx, permissions, scope, args.OrderCode, action, deps)
 	default:
 		return nil, fmt.Errorf("unknown order tool %s", tool.Name)
 	}
@@ -529,6 +563,10 @@ func loadDraftOrder(ctx context.Context, permissions *engine.GroupPermissionCont
 	if code == "" {
 		code = strings.ToUpper(strings.TrimSpace(rawCode))
 	}
+	return loadDraftOrderByCode(ctx, permissions, scope, code, deps)
+}
+
+func loadDraftOrderByCode(ctx context.Context, permissions *engine.GroupPermissionContext, scope, code string, deps orderDraftDeps) (map[string]any, string, error) {
 	if code == "" {
 		return nil, "", refuse("Cần mã đơn hàng, ví dụ ĐH000016.")
 	}
@@ -791,4 +829,30 @@ func buildCancelDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 	b.WriteString(orderactions.ConfirmationFooter(orderactions.DraftTTL))
 	action.Summary = b.String()
 	return body, nil
+}
+
+func buildApprovalDraft(ctx context.Context, permissions *engine.GroupPermissionContext, scope, rawCode string, action *models.OrderAction, deps orderDraftDeps) (map[string]any, error) {
+	// Cloudify accepts the full order code, including suffixes such as -1.
+	row, code, err := loadDraftOrderByCode(ctx, permissions, scope, strings.ToUpper(strings.TrimSpace(rawCode)), deps)
+	if err != nil {
+		return nil, err
+	}
+	label, target := "DUYỆT ĐƠN", orderactions.ApprovalStatusApproved
+	change := "Đơn sẽ chuyển sang trạng thái đã duyệt."
+	if action.Kind == orderactions.KindUnapprove {
+		label, target = "HỦY DUYỆT ĐƠN", orderactions.ApprovalStatusPending
+		change = "Đơn sẽ chuyển về trạng thái chưa duyệt."
+	}
+	// Search can omit TRANG_THAI_DUYET. Cloudify checks the transition on
+	// write and returns the resulting state for verification.
+	if cloudifyText(row, "TRANG_THAI_DUYET") == target {
+		return nil, refuse("Đơn %s đã ở trạng thái yêu cầu.", code)
+	}
+
+	action.OrderID, _ = orderRowID(row)
+	action.OrderCode = code
+	action.CustomerCode, action.CustomerName = orderCustomerCode(row), getMapString(row, "TEN_KHACH_HANG")
+	action.Summary = fmt.Sprintf("📝 Xác nhận %s %s (%s)\n%s\n%s", label, code,
+		customerText(action.CustomerCode, action.CustomerName), change, orderactions.ConfirmationFooter(orderactions.DraftTTL))
+	return map[string]any{orderactions.ZaloOrderNoteRevisionField: orderactions.ZaloOrderNoteRevision(row)}, nil
 }

@@ -57,18 +57,65 @@ func testDatabase(t *testing.T) {
 
 type fakeWriter struct {
 	calls    int
+	method   string
 	endpoint string
+	body     any
 	err      error
 	response string
 }
 
-func (w *fakeWriter) WriteJSON(_ context.Context, _ string, endpoint string, _ any) (json.RawMessage, error) {
+func (w *fakeWriter) WriteJSON(_ context.Context, method string, endpoint string, body any) (json.RawMessage, error) {
 	w.calls++
+	w.method = method
 	w.endpoint = endpoint
+	w.body = body
 	if w.err != nil {
 		return nil, w.err
 	}
 	return json.RawMessage(w.response), nil
+}
+
+func TestCommitApprovalActions(t *testing.T) {
+	testDatabase(t)
+	for _, tc := range []struct {
+		kind     string
+		endpoint string
+		status   string
+	}{
+		{KindApprove, "saorders/25458/duyet", ApprovalStatusApproved},
+		{KindUnapprove, "saorders/25458/huy_duyet", ApprovalStatusPending},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			action := draft(t, tc.kind)
+			writer := &fakeWriter{response: fmt.Sprintf(`{"code":200,"message":"Success","data":{"id":25458,"MA_HOA_DON":"CQA-260101-ABCDEF","TRANG_THAI_DUYET":%q}}`, tc.status)}
+			outcome, err := Commit(context.Background(), action.ID, "u", writer)
+			if err != nil || outcome.Status != StatusDone || outcome.OrderCode != action.OrderCode {
+				t.Fatalf("outcome = %+v, err = %v", outcome, err)
+			}
+			body, ok := writer.body.(map[string]any)
+			if writer.method != "POST" || writer.endpoint != tc.endpoint || !ok || len(body) != 0 {
+				t.Errorf("write = %s %s %#v", writer.method, writer.endpoint, writer.body)
+			}
+		})
+	}
+}
+
+func TestCommitApprovalUnverifiedResponseIsUnknown(t *testing.T) {
+	testDatabase(t)
+	responses := []string{
+		`{"code":200,"data":{"id":25458,"MA_HOA_DON":"CQA-260101-ABCDEF","TRANG_THAI_DUYET":"1"}}`,
+		`{"code":200,"data":{"id":999,"MA_HOA_DON":"CQA-260101-ABCDEF","TRANG_THAI_DUYET":"2"}}`,
+		`{"code":200,"data":{"id":25458,"MA_HOA_DON":"OTHER","TRANG_THAI_DUYET":"2"}}`,
+		`{"code":200,"message":"Success"}`,
+		`not-json`,
+	}
+	for _, response := range responses {
+		action := draft(t, KindApprove)
+		outcome, err := Commit(context.Background(), action.ID, "u", &fakeWriter{response: response})
+		if err != nil || outcome.Status != StatusUnknown || status(t, action.ID) != StatusUnknown {
+			t.Errorf("response %q: outcome=%+v err=%v stored=%s", response, outcome, err, status(t, action.ID))
+		}
+	}
 }
 
 func draft(t *testing.T, kind string) *models.OrderAction {
