@@ -104,8 +104,8 @@ func RenderForPricelessGroup(settings Settings, event models.CloudifyOrderEvent)
 	switch {
 	case ownerNoticeKind(event.Kind):
 		return renderOrderNotice(settings.GroupTemplates[event.Kind], event, "", true)
-	case IsDeliveryKind(event.Kind):
-		// The amount the shipper collects is a price too.
+	case IsDeliveryKind(event.Kind) || IsOrderProgressKind(event.Kind):
+		// Hide the order total and the amount the shipper collects.
 		priceless := event
 		priceless.Total = 0
 		text := strings.NewReplacer("{tien_thu}", "", "{tong_tien}", "").Replace(settings.Templates[event.Kind])

@@ -100,7 +100,7 @@
         <div class="d-flex align-center ga-2">
           <v-icon size="20" color="primary">mdi-format-list-checks</v-icon>
           <div>
-            <div class="text-body-2 font-weight-medium">Loại sự kiện gửi thông báo</div>
+            <div class="text-body-2 font-weight-medium">Các mốc và sự kiện gửi thông báo</div>
             <div class="text-caption text-grey">{{ selectedKindsText }}</div>
           </div>
         </div>
@@ -109,6 +109,9 @@
             v-for="k in kindItems"
             :key="k.value"
             size="small"
+            role="button"
+            :aria-pressed="form.notify_kinds.includes(k.value)"
+            :data-testid="`order-notify-kind-${k.value}`"
             :color="form.notify_kinds.includes(k.value) ? 'primary' : undefined"
             :variant="form.notify_kinds.includes(k.value) ? 'flat' : 'outlined'"
             :disabled="saving"
@@ -286,7 +289,8 @@
         <CloudifySettingsHelp title="Mẫu tin nhắn Zalo">
           Các biến dùng được gồm <code v-pre>{ma_don}</code>, <code v-pre>{khach_hang}</code>,
           <code v-pre>{trang_thai}</code>, <code v-pre>{trang_thai_cu}</code>, <code v-pre>{tong_tien}</code>
-          và <code v-pre>{ngay}</code>. Để trống để dùng mẫu mặc định.
+          và <code v-pre>{ngay}</code>. Mẫu đóng gói dùng thêm <code v-pre>{phieu_xuat}</code>.
+          Để trống để dùng mẫu mặc định.
         </CloudifySettingsHelp>
       </div>
 
@@ -298,6 +302,27 @@
         density="compact"
         variant="outlined"
         class="mb-3"
+      />
+      <div class="text-caption font-weight-bold text-medium-emphasis mb-2">Tiến độ thực hiện đơn hàng</div>
+      <v-textarea
+        v-model="form.template_order_approved"
+        rows="2"
+        auto-grow
+        label="Thông báo 1 · Đơn đã duyệt, bắt đầu soạn"
+        density="compact"
+        variant="outlined"
+        class="mb-3"
+        data-testid="template-order-approved"
+      />
+      <v-textarea
+        v-model="form.template_order_packed"
+        rows="2"
+        auto-grow
+        label="Thông báo 2 · Đã đóng gói, sẵn sàng giao"
+        density="compact"
+        variant="outlined"
+        class="mb-3"
+        data-testid="template-order-packed"
       />
       <v-textarea
         v-model="form.template_status_changed"
@@ -374,7 +399,7 @@
       <v-divider class="my-4" />
 
       <div class="d-flex align-center ga-1 mb-2">
-        <h3 class="text-subtitle-2 font-weight-bold">3. Báo giao hàng (bảng kê)</h3>
+        <h3 class="text-subtitle-2 font-weight-bold">3. Báo hàng đang giao (bảng kê)</h3>
         <CloudifySettingsHelp title="Báo giao hàng theo bảng kê">
           Khi phiếu xuất của khách được thêm vào bảng kê giao hàng trên Cloudify, CQA coi là hàng đang đi giao và nhắn khách
           theo mẫu dưới đây, vào cùng nhóm Zalo như tin báo đơn hàng. Lần quét đầu chỉ ghi nhận, không nhắn. Dòng lên bảng kê
@@ -399,7 +424,7 @@
         v-model="form.template_delivery_started"
         rows="2"
         auto-grow
-        label="Câu báo khách: đơn lên bảng kê (đang giao)"
+        label="Thông báo 3 · Đơn lên bảng kê, hàng đang giao"
         placeholder="Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ."
         density="compact"
         variant="outlined"
@@ -515,6 +540,8 @@ interface WatchData {
 
 const kindItems = [
   { title: 'Đơn mới', value: 'created' },
+  { title: 'Đã duyệt, bắt đầu soạn', value: 'order_approved' },
+  { title: 'Đã đóng gói', value: 'order_packed' },
   { title: 'Đổi trạng thái', value: 'status_changed' },
   { title: 'Đơn được sửa', value: 'updated' },
 ]
@@ -525,7 +552,7 @@ const deliveryKindItems = [
 const data = ref<WatchData | null>(null)
 const form = reactive<Record<string, any>>({
   watch_enabled: false, notify_enabled: false, notify_kinds: ['created', 'status_changed'], window_days: 7, poll_seconds: 30,
-  template_created: '', template_status_changed: '', template_updated: '',
+  template_created: '', template_order_approved: '', template_order_packed: '', template_status_changed: '', template_updated: '',
   delivery_watch_enabled: false, delivery_notify_enabled: false, delivery_notify_kinds: ['delivery_started'],
   template_delivery_started: '', template_delivery_status: '', delivery_endpoint: '',
   owner_notify_enabled: true, template_owner_created: '', template_owner_updated: '',

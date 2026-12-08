@@ -138,8 +138,12 @@ func TestParseSettingsDefaultsAndLimits(t *testing.T) {
 	if s.WatchEnabled || s.NotifyEnabled {
 		t.Fatal("everything must be off by default")
 	}
-	if !s.NotifyKinds[KindCreated] || !s.NotifyKinds[KindStatusChanged] || s.NotifyKinds[KindUpdated] {
+	if !s.NotifyKinds[KindCreated] || !s.NotifyKinds[KindStatusChanged] || s.NotifyKinds[KindUpdated] ||
+		s.NotifyKinds[KindOrderApproved] || s.NotifyKinds[KindOrderPacked] {
 		t.Fatalf("default kinds = %v", s.NotifyKinds)
+	}
+	if s.Templates[KindOrderApproved] != DefaultTplOrderApproved || s.Templates[KindOrderPacked] != DefaultTplOrderPacked {
+		t.Fatalf("milestone templates = %v", s.Templates)
 	}
 	if s.WindowDays != DefaultWindowDays || s.PollInterval != 30*time.Second {
 		t.Fatalf("defaults = %+v", s)
@@ -148,12 +152,21 @@ func TestParseSettingsDefaultsAndLimits(t *testing.T) {
 	if s.WindowDays != MaxWindowDays || s.PollInterval != 15*time.Second || len(s.NotifyKinds) != 0 || !s.WatchEnabled {
 		t.Fatalf("limits not applied: %+v", s)
 	}
+	s = ParseSettings(map[string]string{
+		KeyNotifyKinds:      KindOrderApproved + "," + KindOrderPacked,
+		KeyTplOrderApproved: "Đơn {ma_don} bắt đầu soạn",
+		KeyTplOrderPacked:   "Đơn {ma_don} đóng gói tại {phieu_xuat}",
+	})
+	if !s.NotifyKinds[KindOrderApproved] || !s.NotifyKinds[KindOrderPacked] || len(s.NotifyKinds) != 2 ||
+		s.Templates[KindOrderApproved] != "Đơn {ma_don} bắt đầu soạn" || s.Templates[KindOrderPacked] != "Đơn {ma_don} đóng gói tại {phieu_xuat}" {
+		t.Fatalf("milestone settings not parsed: %+v", s)
+	}
 }
 
 func TestRender(t *testing.T) {
-	event := models.CloudifyOrderEvent{OrderCode: "ĐH000016", CustomerName: "Shop A", Status: "5", PrevStatus: "1", Total: 2900000, OrderDate: "2026-11-18"}
-	got := Render("{ma_don}|{khach_hang}|{trang_thai_cu}->{trang_thai}|{tong_tien}|{ngay}", event)
-	want := "ĐH000016|Shop A|Đang thực hiện->Đang giao|2.900.000đ|18/11/2026"
+	event := models.CloudifyOrderEvent{OrderCode: "ĐH000016", CustomerName: "Shop A", Status: "5", PrevStatus: "1", Total: 2900000, OrderDate: "2026-11-18", ExportSlipCodes: "PXK001, PXK002"}
+	got := Render("{ma_don}|{khach_hang}|{trang_thai_cu}->{trang_thai}|{tong_tien}|{ngay}|{phieu_xuat}", event)
+	want := "ĐH000016|Shop A|Đang thực hiện->Đang giao|2.900.000đ|18/11/2026|PXK001, PXK002"
 	if got != want {
 		t.Fatalf("got %q want %q", got, want)
 	}

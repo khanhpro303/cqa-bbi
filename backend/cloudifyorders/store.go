@@ -3,6 +3,7 @@ package cloudifyorders
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -29,6 +30,9 @@ func Ingest(ctx context.Context, database *gorm.DB, tenantID string, rows []map[
 	rawByFingerprint := make(map[string]map[string]any, len(rows))
 	for _, row := range rows {
 		if order, ok := ParseOrder(row); ok {
+			if order.ApprovalStatus == "" {
+				order.ApprovalStatus = opts.approvalByID[order.ID]
+			}
 			orders = append(orders, order)
 			rawByFingerprint[order.Fingerprint] = row
 		}
@@ -37,20 +41,22 @@ func Ingest(ctx context.Context, database *gorm.DB, tenantID string, rows []map[
 	if len(orders) == 0 {
 		return result, nil
 	}
-	prev, err := loadPrevious(ctx, database, tenantID, orders)
-	if err != nil {
-		return result, err
-	}
-	changes, updates := Diff(prev, orders, opts)
-	if len(updates) == 0 {
-		return result, nil
-	}
-	err = database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	opts.observedAt = now
+	err := database.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		prev, err := loadPrevious(ctx, tx, tenantID, orders)
+		if err != nil {
+			return err
+		}
+		changes, updates := Diff(prev, orders, opts)
+		if len(updates) == 0 {
+			return nil
+		}
 		snapshots := make([]models.CloudifyOrderSnapshot, 0, len(updates))
 		for _, order := range updates {
 			snapshots = append(snapshots, models.CloudifyOrderSnapshot{
 				TenantID: tenantID, OrderID: order.ID, OrderCode: truncate(order.Code, 64),
 				CustomerCode: truncate(order.CustomerCode, 64), Status: truncate(order.Status, 16),
+				ApprovalStatus:   order.ApprovalStatus,
 				CustomerERPLabel: order.CustomerERPLabel, CustomerERPID: order.CustomerERPID,
 				OrderDate: truncate(order.Date, 32), Total: order.Total, Fingerprint: order.Fingerprint,
 				FirstSeenAt: now, UpdatedAt: now,
@@ -58,7 +64,7 @@ func Ingest(ctx context.Context, database *gorm.DB, tenantID string, rows []map[
 		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "order_id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"order_code", "customer_code", "customer_erp_label", "customer_erp_id", "status", "order_date", "total", "fingerprint", "updated_at"}),
+			DoUpdates: clause.AssignmentColumns([]string{"order_code", "customer_code", "customer_erp_label", "customer_erp_id", "status", "approval_status", "order_date", "total", "fingerprint", "updated_at"}),
 		}).CreateInBatches(&snapshots, 200).Error; err != nil {
 			return err
 		}
@@ -87,6 +93,10 @@ func Ingest(ctx context.Context, database *gorm.DB, tenantID string, rows []map[
 			if ownerNoticeKind(change.Kind) {
 				event.OwnerNoticeStatus = DeliveryPending
 			}
+			if IsOrderProgressKind(change.Kind) {
+				event = newOrderProgressEvent(tenantID, change.Order, change.Kind, source, now)
+				event.PrevStatus = truncate(change.PrevStatus, 16)
+			}
 			res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "dedup_key"}}, DoNothing: true}).Create(&event)
 			if res.Error != nil {
 				return res.Error
@@ -110,18 +120,23 @@ func loadPrevious(ctx context.Context, database *gorm.DB, tenantID string, order
 	for _, order := range orders {
 		ids = append(ids, order.ID)
 	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
 	for start := 0; start < len(ids); start += snapshotChunk {
 		end := start + snapshotChunk
 		if end > len(ids) {
 			end = len(ids)
 		}
 		var rows []models.CloudifyOrderSnapshot
-		if err := database.WithContext(ctx).Select("order_id", "status", "fingerprint").
-			Where("tenant_id = ? AND order_id IN ?", tenantID, ids[start:end]).Find(&rows).Error; err != nil {
+		if err := database.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("order_id", "status", "fingerprint", "approval_status", "updated_at").
+			Where("tenant_id = ? AND order_id IN ?", tenantID, ids[start:end]).Order("order_id ASC").Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range rows {
-			prev[row.OrderID] = Previous{Status: row.Status, Fingerprint: row.Fingerprint}
+			prev[row.OrderID] = Previous{
+				Status: row.Status, Fingerprint: row.Fingerprint, ApprovalStatus: row.ApprovalStatus, UpdatedAt: row.UpdatedAt,
+			}
 		}
 	}
 	return prev, nil

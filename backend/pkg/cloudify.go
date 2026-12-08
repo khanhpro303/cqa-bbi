@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -588,6 +589,8 @@ func (c *CloudifyClient) doRESTPostWithBody(endpoint string, body interface{}, s
 	return c.doRESTPostWithBodyContext(context.Background(), endpoint, body, session)
 }
 
+const CloudifyExportSlipEndpoint = "xuatkho/search"
+
 func (c *CloudifyClient) doRESTPostWithBodyContext(ctx context.Context, endpoint string, body interface{}, session string) ([]map[string]interface{}, int, error) {
 	baseURL := strings.TrimRight(c.BaseURL, "/")
 	apiURL := fmt.Sprintf("%s/rest_api/private/%s", baseURL, endpoint)
@@ -629,12 +632,23 @@ func (c *CloudifyClient) doRESTPostWithBodyContext(ctx context.Context, endpoint
 		return nil, resp.StatusCode, nil
 	}
 
-	respBodyBytes, err := io.ReadAll(resp.Body)
+	var bodyReader io.Reader = resp.Body
+	const maxExportSlipBody = 32 << 20
+	if endpoint == CloudifyExportSlipEndpoint {
+		bodyReader = io.LimitReader(bodyReader, maxExportSlipBody+1)
+	}
+	respBodyBytes, err := io.ReadAll(bodyReader)
 	if err != nil {
 		return nil, resp.StatusCode, fmt.Errorf("read response body: %w", err)
 	}
+	if endpoint == CloudifyExportSlipEndpoint && len(respBodyBytes) > maxExportSlipBody {
+		return nil, resp.StatusCode, fmt.Errorf("Cloudify export slip response exceeded %d bytes", maxExportSlipBody)
+	}
 
 	if resp.StatusCode >= 400 {
+		if endpoint == CloudifyExportSlipEndpoint {
+			return nil, resp.StatusCode, fmt.Errorf("Cloudify export slip search returned HTTP %d", resp.StatusCode)
+		}
 		preview := string(respBodyBytes)
 		if len(preview) > 300 {
 			preview = preview[:300]
@@ -648,11 +662,18 @@ func (c *CloudifyClient) doRESTPostWithBodyContext(ctx context.Context, endpoint
 	}
 
 	var wrapped struct {
+		Code    json.RawMessage          `json:"code"`
 		Data    []map[string]interface{} `json:"data"`
 		Result  []map[string]interface{} `json:"result"`
 		Records []map[string]interface{} `json:"records"`
 	}
 	if err := json.Unmarshal(respBodyBytes, &wrapped); err == nil {
+		if endpoint == CloudifyExportSlipEndpoint && len(wrapped.Code) > 0 {
+			code, err := strconv.Atoi(strings.Trim(string(wrapped.Code), `"`))
+			if err != nil || code != http.StatusOK {
+				return nil, resp.StatusCode, fmt.Errorf("Cloudify export slip search returned an ERP error")
+			}
+		}
 		if wrapped.Data != nil {
 			return wrapped.Data, resp.StatusCode, nil
 		}
@@ -664,6 +685,9 @@ func (c *CloudifyClient) doRESTPostWithBodyContext(ctx context.Context, endpoint
 		}
 	}
 
+	if endpoint == CloudifyExportSlipEndpoint {
+		return nil, resp.StatusCode, fmt.Errorf("unexpected Cloudify export slip response format")
+	}
 	preview := string(respBodyBytes)
 	if len(preview) > 200 {
 		preview = preview[:200]

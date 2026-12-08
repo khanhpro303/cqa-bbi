@@ -117,7 +117,9 @@ func DeliverPending(ctx context.Context, database *gorm.DB, tenantID string, set
 	var events []models.CloudifyOrderEvent
 	if err := database.WithContext(ctx).Where("tenant_id = ? AND delivery_status = ?", tenantID, DeliveryPending).
 		Where("next_attempt_at IS NULL OR next_attempt_at <= ?", now).
-		Order("created_at ASC").Limit(deliveryBatch).Find(&events).Error; err != nil {
+		Order("created_at ASC").
+		Order("CASE kind WHEN 'order_approved' THEN 0 WHEN 'order_packed' THEN 1 WHEN 'delivery_started' THEN 2 ELSE -1 END ASC").
+		Order("id ASC").Limit(deliveryBatch).Find(&events).Error; err != nil {
 		return 0, err
 	}
 	done := 0
@@ -157,6 +159,9 @@ func DeliverPending(ctx context.Context, database *gorm.DB, tenantID string, set
 
 func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent, settings Settings, sender Sender, now time.Time) (string, string) {
 	notifying, kinds := settings.NotifyEnabled, settings.NotifyKinds
+	if IsOrderProgressKind(event.Kind) && !settings.WatchEnabled {
+		return DeliverySkipped, "watch_off"
+	}
 	if IsDeliveryKind(event.Kind) {
 		// Delivery notices have their own switches; turning the delivery
 		// list watch off also drops the notices still waiting.
@@ -173,6 +178,15 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 	}
 	if now.Sub(event.CreatedAt) > staleAfter {
 		return DeliverySkipped, "stale"
+	}
+	if IsOrderProgressKind(event.Kind) {
+		skip, err := checkOrderProgressSnapshot(ctx, database, tenantID, event)
+		if err != nil {
+			return retryOrFail(event, "order snapshot: "+err.Error())
+		}
+		if skip != "" {
+			return DeliverySkipped, skip
+		}
 	}
 	ma, err := exactOrderCustomerMA(ctx, database, event)
 	if err != nil {
@@ -277,6 +291,33 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 	default:
 		return retryOrFail(event, strings.Join(failures, "; "))
 	}
+}
+
+// checkOrderProgressSnapshot prevents a queued milestone from reaching the
+// former customer or describing an order that was cancelled before delivery.
+// Price changes are irrelevant to progress notices and intentionally ignored.
+func checkOrderProgressSnapshot(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent) (string, error) {
+	var current models.CloudifyOrderSnapshot
+	if err := database.WithContext(ctx).
+		Select("order_code", "customer_code", "customer_erp_label", "customer_erp_id", "status", "approval_status").
+		Where("tenant_id = ? AND order_id = ?", tenantID, event.OrderID).Take(&current).Error; err != nil {
+		return "", errors.New("cannot recheck the latest Cloudify order snapshot")
+	}
+	if !MatchesConfirmationCustomer(models.CloudifyOrderConfirmation{
+		CustomerCode: event.CustomerCode, CustomerMA: event.CustomerERPLabel, CustomerERPID: event.CustomerERPID,
+	}, current.CustomerCode, current.CustomerERPLabel, current.CustomerERPID) {
+		return "order_customer_changed", nil
+	}
+	if current.OrderCode != event.OrderCode {
+		return "order_code_changed", nil
+	}
+	if NormalizeStatus(current.Status) == "3" {
+		return "order_cancelled", nil
+	}
+	if event.Kind == KindOrderApproved && current.ApprovalStatus != approvalApproved {
+		return "order_approval_changed", nil
+	}
+	return "", nil
 }
 
 // retryDelay backs off 30s, 1m, 2m, 4m between attempts.

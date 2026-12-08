@@ -19,13 +19,19 @@ type PersonalNoticeSender interface {
 	SendNotice(ctx context.Context, tenantID, customerCode string, detectedAt time.Time, recipient InternbotDraftRecipient, deliveryID, text string) error
 }
 
-// deliverPersonalDeliveryNotice tells a customer on personal Zalo that their
-// goods are on a delivery list, with the same text, switches and recipients
-// as the OA notice. Internbot accounts get the text as a draft for staff.
+// deliverPersonalDeliveryNotice tells a customer on personal Zalo about an
+// order or delivery milestone with the same text, switches and recipients as
+// the OA notice. Internbot accounts get the text as a draft for staff.
 func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, settings Settings, sender InternbotDraftSender, event models.CloudifyOrderEvent, now time.Time) (string, bool, error) {
 	notices, ok := sender.(PersonalNoticeSender)
-	if !ok || now.Sub(event.CreatedAt) > staleAfter || !settings.Delivery.WatchEnabled || !settings.Notifies(event.Kind) {
+	if !ok || now.Sub(event.CreatedAt) > staleAfter || !personalNoticeEnabled(settings, event.Kind) {
 		return DeliverySkipped, false, nil
+	}
+	if IsOrderProgressKind(event.Kind) {
+		skip, err := checkOrderProgressSnapshot(ctx, database, event.TenantID, event)
+		if err != nil || skip != "" {
+			return DeliverySkipped, false, err
+		}
 	}
 	text := Render(settings.Templates[event.Kind], event)
 	if text == "" {
@@ -70,8 +76,17 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		if err != nil {
 			return "", advanced, err
 		}
-		if !current.Delivery.WatchEnabled || !current.Notifies(event.Kind) {
+		if !personalNoticeEnabled(current, event.Kind) {
 			return DeliverySkipped, advanced, nil
+		}
+		if IsOrderProgressKind(event.Kind) {
+			skip, err := checkOrderProgressSnapshot(ctx, database, event.TenantID, event)
+			if err != nil {
+				return "", advanced, err
+			}
+			if skip != "" {
+				return DeliverySkipped, advanced, nil
+			}
 		}
 		body := text
 		if target.Recipient.HidePrices {
@@ -117,9 +132,23 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 // personalDeliveryDraftHeading marks an Internbot draft so staff know it is
 // the delivery notice the chatbot would have sent to the customer.
 func personalDeliveryDraftHeading(event models.CloudifyOrderEvent, customerMA string) string {
-	heading := "[Internbot] BẢN NHÁP BÁO GIAO HÀNG · KH " + customerMA
+	label := "BÁO GIAO HÀNG"
+	switch event.Kind {
+	case KindOrderApproved:
+		label = "BÁO ĐƠN BẮT ĐẦU SOẠN"
+	case KindOrderPacked:
+		label = "BÁO HOÀN TẤT ĐÓNG GÓI"
+	}
+	heading := "[Internbot] BẢN NHÁP " + label + " · KH " + customerMA
 	if event.DeliveryListCode != "" {
 		heading += " · " + event.DeliveryListCode
 	}
 	return heading
+}
+
+func personalNoticeEnabled(settings Settings, kind string) bool {
+	if IsDeliveryKind(kind) {
+		return settings.Delivery.WatchEnabled && settings.Notifies(kind)
+	}
+	return IsOrderProgressKind(kind) && settings.WatchEnabled && settings.Notifies(kind)
 }

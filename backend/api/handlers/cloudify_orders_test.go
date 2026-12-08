@@ -1,10 +1,41 @@
 package handlers
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
+	"github.com/vietbui/chat-quality-agent/db/models"
 )
+
+func TestCloudifyOrderMilestoneSettingsMySQL(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.CloudifyOrderWatch{}, &models.CloudifyOrderEvent{}, &models.ActivityLog{}); err != nil {
+		t.Fatal(err)
+	}
+	const tenant = "cloudify-order-milestones"
+	approved := "Đơn {ma_don} đang được soạn"
+	packed := "Đơn {ma_don} đã đóng gói theo {phieu_xuat}"
+	w, result := agentsTestRequest(t, SaveCloudifyOrderWatch, http.MethodPut, "", tenant, "owner", cloudifyOrderSettingsBody{
+		NotifyKinds:      []string{cloudifyorders.KindOrderApproved, cloudifyorders.KindOrderPacked},
+		TplOrderApproved: &approved,
+		TplOrderPacked:   &packed,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("save milestone settings: %d %s", w.Code, w.Body.String())
+	}
+	settings := result["settings"].(map[string]any)
+	kinds := settings["notify_kinds"].([]any)
+	if len(kinds) != 2 || kinds[0] != cloudifyorders.KindOrderApproved || kinds[1] != cloudifyorders.KindOrderPacked ||
+		settings["template_order_approved"] != approved || settings["template_order_packed"] != packed {
+		t.Fatalf("milestone settings response = %v", settings)
+	}
+	loaded, err := cloudifyorders.LoadSettings(database, tenant)
+	if err != nil || !loaded.NotifyKinds[cloudifyorders.KindOrderApproved] || !loaded.NotifyKinds[cloudifyorders.KindOrderPacked] ||
+		loaded.Templates[cloudifyorders.KindOrderApproved] != approved || loaded.Templates[cloudifyorders.KindOrderPacked] != packed {
+		t.Fatalf("persisted milestone settings = %+v, err = %v", loaded, err)
+	}
+}
 
 func TestApplyCloudifyPaymentSettings(t *testing.T) {
 	bin, number, name := "970415", " 0012345678 ", " Công ty mẫu "

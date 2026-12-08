@@ -13,7 +13,8 @@ const originalProfile = {
 const payload = () => ({
   settings: {
     watch_enabled: true, notify_enabled: false, notify_kinds: ['created', 'status_changed'], window_days: 7, poll_seconds: 30,
-    template_created: 'a', template_status_changed: 'b', template_updated: 'c',
+    template_created: 'a', template_order_approved: 'Đơn {ma_don} bắt đầu được soạn.',
+    template_order_packed: 'Đơn {ma_don} đã đóng gói theo phiếu {phieu_xuat}.', template_status_changed: 'b', template_updated: 'c',
     payment_profiles: [] as Array<typeof originalProfile>, receipt_payment_profile_id: '', payment_profiles_revision: 'rev-1',
     delivery_watch_enabled: true, delivery_notify_enabled: false, delivery_notify_kinds: ['delivery_started'],
     template_delivery_started: 'Dạ đơn hàng {ma_don} của anh/chị đang được giao ạ.', template_delivery_status: 'd', delivery_endpoint: '',
@@ -28,6 +29,8 @@ const payload = () => ({
     { ID: 'e4', Kind: 'status_changed', OrderCode: 'ĐH4', CustomerCode: 'KH4', PrevStatus: '0', Status: '4', DeliveryStatus: 'pending', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
     { ID: 'e5', Kind: 'status_changed', OrderCode: 'ĐH5', CustomerCode: 'KH5', PrevStatus: '1', Status: '3', DeliveryStatus: 'failed', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
     { ID: 'e6', Kind: 'updated', OrderCode: 'ĐH6', CustomerCode: 'KH6', PrevStatus: '1', Status: '1', DeliveryStatus: 'skipped', DeliveryNote: 'kind_off', CreatedAt: '2026-11-18T06:10:00Z' },
+    { ID: 'e7', Kind: 'order_approved', OrderCode: 'ĐH7', CustomerCode: 'KH7', PrevStatus: '', Status: '1', DeliveryStatus: 'sent', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
+    { ID: 'e8', Kind: 'order_packed', OrderCode: 'ĐH8', CustomerCode: 'KH8', PrevStatus: '', Status: '1', DeliveryStatus: 'sent', DeliveryNote: '', ExportSlipCodes: 'PXK008', CreatedAt: '2026-11-18T06:10:00Z' },
   ] as Array<Record<string, string>>,
 })
 let snapshot: ReturnType<typeof payload>
@@ -136,8 +139,11 @@ describe('Cloudify order watch card', () => {
     expect(events).toContain('Chưa thực hiện → Chờ giao')
     expect(events).toContain('Đang thực hiện → Hủy bỏ')
     expect(events).toContain('Đơn được sửa')
+    expect(events).toContain('Đã duyệt · Bắt đầu soạn')
+    expect(events).toContain('Đã đóng gói · Sẵn sàng giao')
+    expect(wrapper.get('[data-testid="event-export-slips"]').text()).toBe('PXK008')
     const changeChips = wrapper.findAll('[data-testid="watch-events"] tbody tr td:nth-child(4) v-chip-stub')
-    expect(changeChips.map(chip => chip.attributes('color'))).toEqual(['teal', 'info', 'success', 'indigo', 'error', 'purple'])
+    expect(changeChips.map(chip => chip.attributes('color'))).toEqual(['teal', 'info', 'success', 'indigo', 'error', 'purple', 'primary', 'deep-purple'])
     expect(events).toContain('Tắt thông báo')
     expect(wrapper.get('[data-delivery-status="skipped"]').attributes('aria-label')).toContain('Chưa bật nhắn khách')
     expect(events).toContain('Đã gửi')
@@ -145,6 +151,29 @@ describe('Cloudify order watch card', () => {
     await flushPromises()
     expect(puts).toHaveLength(1)
     expect(puts[0]).toMatchObject({ watch_enabled: true, notify_enabled: false, poll_seconds: 30, window_days: 7 })
+  })
+
+  it('saves configurable approved and packed milestone notices', async () => {
+    wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
+    await flushPromises()
+
+    for (const kind of ['order_approved', 'order_packed']) {
+      const chip = wrapper.get(`[data-testid="order-notify-kind-${kind}"]`)
+      expect(chip.attributes('aria-pressed')).toBe('false')
+      await chip.trigger('click')
+      await flushPromises()
+      expect(chip.attributes('aria-pressed')).toBe('true')
+    }
+    await wrapper.get('input[aria-label="Thông báo 1 · Đơn đã duyệt, bắt đầu soạn"]').setValue('Đơn {ma_don} đang được soạn ạ')
+    await wrapper.get('input[aria-label="Thông báo 2 · Đã đóng gói, sẵn sàng giao"]').setValue('Đơn {ma_don} đã đóng gói theo {phieu_xuat}')
+    await wrapper.get('[data-testid="save-watch"]').trigger('click')
+    await flushPromises()
+
+    expect(puts.at(-1)).toMatchObject({
+      notify_kinds: ['created', 'status_changed', 'order_approved', 'order_packed'],
+      template_order_approved: 'Đơn {ma_don} đang được soạn ạ',
+      template_order_packed: 'Đơn {ma_don} đã đóng gói theo {phieu_xuat}',
+    })
   })
 
   it('shows the delivery list watch and saves the customer notice', async () => {
@@ -160,7 +189,7 @@ describe('Cloudify order watch card', () => {
     expect(events).toContain('Lên bảng kê giao')
     expect(wrapper.get('[data-testid="event-delivery-list"]').text()).toBe('BKGH01212')
 
-    await wrapper.get('input[aria-label="Câu báo khách: đơn lên bảng kê (đang giao)"]').setValue('Đơn {ma_don} đang được giao hàng ạ')
+    await wrapper.get('input[aria-label="Thông báo 3 · Đơn lên bảng kê, hàng đang giao"]').setValue('Đơn {ma_don} đang được giao hàng ạ')
     await wrapper.get('input[data-testid="delivery-notify-switch"]').setValue(true)
     await flushPromises()
     expect(puts[0]).toMatchObject({

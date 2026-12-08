@@ -1,7 +1,7 @@
 <template>
   <v-table v-if="events.length" density="compact" class="watch-events" aria-label="Thay đổi gần đây" data-testid="watch-events">
     <thead>
-      <tr><th scope="col">Lúc</th><th scope="col">Đơn</th><th scope="col">Khách</th><th scope="col">Thay đổi</th><th scope="col">Gửi Zalo</th></tr>
+      <tr><th scope="col">Lúc</th><th scope="col">Đơn</th><th scope="col">Khách</th><th scope="col">Thay đổi</th><th scope="col">Gửi Zalo OA</th></tr>
     </thead>
     <tbody>
       <tr v-for="event in rows" :key="event.ID">
@@ -13,6 +13,7 @@
         </td>
         <td>
           <span>{{ event.OrderCode }}</span>
+          <span v-if="event.ExportSlipCodes" class="d-block text-medium-emphasis" data-testid="event-export-slips">{{ event.ExportSlipCodes }}</span>
           <span v-if="event.DeliveryListCode" class="d-block text-medium-emphasis" data-testid="event-delivery-list">{{ event.DeliveryListCode }}</span>
         </td>
         <td>{{ event.CustomerCode }}</td>
@@ -64,6 +65,7 @@ export interface CloudifyWatchEvent {
   DeliveryStatus: string
   DeliveryNote: string
   DeliveryListCode?: string
+  ExportSlipCodes?: string
   CreatedAt: string
 }
 </script>
@@ -111,6 +113,7 @@ const skipReasons: Record<string, { label: string; detail: string }> = {
   order_customer_changed: { label: 'Đổi khách', detail: 'Đơn đã đổi khách hàng' },
   order_code_changed: { label: 'Đổi mã đơn', detail: 'Đơn đã đổi mã' },
   order_cancelled: { label: 'Đơn đã hủy', detail: 'Đơn đã bị hủy' },
+  order_approval_changed: { label: 'Đã hủy duyệt', detail: 'Cloudify đã hủy duyệt trước khi gửi' },
   order_total_changed: { label: 'Đổi tổng tiền', detail: 'Đơn đã đổi tổng tiền' },
   chatbot_order: { label: 'Đơn chatbot', detail: 'Đơn do chatbot tạo' },
 }
@@ -132,6 +135,8 @@ const rows = computed(() => props.events.map(event => {
 
 function eventChange(event: CloudifyWatchEvent) {
   if (event.Kind === 'created') return { label: 'Đơn mới', color: 'info' }
+  if (event.Kind === 'order_approved') return { label: 'Đã duyệt · Bắt đầu soạn', current: 'Đã duyệt', color: 'primary' }
+  if (event.Kind === 'order_packed') return { label: 'Đã đóng gói · Sẵn sàng giao', current: 'Đã đóng gói', color: 'deep-purple' }
   if (event.Kind === 'delivery_started') return { label: 'Lên bảng kê giao', color: 'teal' }
   if (event.Kind === 'delivery_status') {
     const previous = deliveryStatusNames[event.PrevStatus] ?? event.PrevStatus
