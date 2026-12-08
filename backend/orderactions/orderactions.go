@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -234,7 +235,7 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 	}
 	finish(writeCtx, action.ID, StatusDone, code, string(raw), "")
 	closeOrderedCart(writeCtx, action.CartID, code)
-	return Outcome{Status: StatusDone, OrderCode: code, Message: doneText(action, code)}, nil
+	return Outcome{Status: StatusDone, OrderCode: code, Message: doneText(action, code, hidesPrices(writeCtx, action))}, nil
 }
 
 func finish(ctx context.Context, id, status, code, result, errText string) {
@@ -250,7 +251,7 @@ func finish(ctx context.Context, id, status, code, result, errText string) {
 func ConfirmedDraftReply(action models.OrderAction) string {
 	switch action.Status {
 	case StatusDone:
-		return doneText(action, action.OrderCode)
+		return doneText(action, action.OrderCode, hidesPrices(context.Background(), action))
 	case StatusFailed:
 		return "Dạ ERP đã từ chối yêu cầu. Đơn chưa được ghi."
 	case StatusUnknown:
@@ -311,11 +312,17 @@ func kindLabel(kind string) string {
 	return kind
 }
 
-func doneText(action models.OrderAction, code string) string {
+// hidesPrices reports whether the draft's chat is a group whose owner keeps
+// prices private: its closing message then leaves the amount out.
+func hidesPrices(ctx context.Context, action models.OrderAction) bool {
+	return crmowners.ChatHidesPrices(ctx, db.DB, action.TenantID, action.ChannelID, action.ZaloGroupID)
+}
+
+func doneText(action models.OrderAction, code string, hidePrices bool) string {
 	switch action.Kind {
 	case KindCreate:
 		if action.CartID != "" {
-			return cartClosingText(action, code)
+			return cartClosingText(action, code, hidePrices)
 		}
 		if code != "" {
 			return fmt.Sprintf("✅ Đã tạo đơn %s cho %s.", code, customerLabel(action))
@@ -329,7 +336,7 @@ func doneText(action models.OrderAction, code string) string {
 
 // cartClosingText is the last message of a chat order: what was ordered and
 // what happens next. The order watcher reports later status changes.
-func cartClosingText(action models.OrderAction, code string) string {
+func cartClosingText(action models.OrderAction, code string, hidePrices bool) string {
 	lines, pieces, amount := payloadTotals(action.Payload)
 	var b strings.Builder
 	if code != "" {
@@ -337,7 +344,10 @@ func cartClosingText(action models.OrderAction, code string) string {
 	} else {
 		fmt.Fprintf(&b, "✅ Đã lên đơn cho %s.\n", customerLabel(action))
 	}
-	if lines > 0 {
+	switch {
+	case lines > 0 && hidePrices:
+		fmt.Fprintf(&b, "Đơn gồm %d sản phẩm (%s món).\n", lines, strconv.FormatFloat(pieces, 'f', -1, 64))
+	case lines > 0:
 		fmt.Fprintf(&b, "Đơn gồm %d sản phẩm (%s món), tạm tính %s.\n", lines, strconv.FormatFloat(pieces, 'f', -1, 64), FormatVND(amount))
 	}
 	b.WriteString("Đơn đã vào hệ thống, bên em sẽ xử lý và báo anh/chị khi đơn đổi trạng thái. Cảm ơn anh/chị đã đặt hàng!")

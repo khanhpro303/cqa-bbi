@@ -410,6 +410,8 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.POST("/crm/groups/:id/restore", middleware.RequirePermission("crm", "w"), handlers.RestoreCRMGroup)
 			tenant.DELETE("/crm/groups/:id", middleware.RequireRole("owner"), handlers.DeleteCRMGroup)
 			tenant.POST("/crm/groups/:id/clear-session", middleware.RequireRole("owner"), handlers.ClearCRMGroupSession)
+			tenant.GET("/crm/groups/:id/owners", middleware.RequirePermission("crm", "r"), handlers.GetCRMGroupOwners)
+			tenant.PUT("/crm/groups/:id/owners", middleware.RequirePermission("crm", "w"), handlers.SetCRMGroupOwners)
 			tenant.GET("/crm/groups/:id/members", middleware.RequirePermission("crm", "r"), handlers.ListGroupMembers)
 			tenant.GET("/crm/groups/:id/personal-members", middleware.RequirePermission("crm", "r"), handlers.GetPersonalZaloCRMMembers(cfg))
 			tenant.POST("/crm/groups/:id/members", middleware.RequirePermission("crm", "w"), handlers.AddGroupMembers)

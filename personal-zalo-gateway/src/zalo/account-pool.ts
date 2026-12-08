@@ -1163,7 +1163,10 @@ export class ZaloAccountPool {
     tenantId: string;
     channelId: string;
     accountExternalId: string;
+    // groupId is the destination thread: a group, or with threadType
+    // 'user' one person (the private notice to a CRM group's owner).
     groupId: string;
+    threadType?: 'group' | 'user';
     deliveryId: string;
     filename?: string;
     caption: string;
@@ -1199,16 +1202,19 @@ export class ZaloAccountPool {
     try {
       await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
         if (requestClosed() || !this.canSendChatbotReply(accountId, instance)) return;
-        let isMember: boolean;
-        try {
-          isMember = await hasGroupMembership(instance.api, input.groupId);
-        } catch {
-          outcome = 'roster_unavailable';
-          return;
-        }
-        if (!isMember) {
-          outcome = 'group_absent';
-          return;
+        const direct = input.threadType === 'user';
+        if (!direct) {
+          let isMember: boolean;
+          try {
+            isMember = await hasGroupMembership(instance.api, input.groupId);
+          } catch {
+            outcome = 'roster_unavailable';
+            return;
+          }
+          if (!isMember) {
+            outcome = 'group_absent';
+            return;
+          }
         }
         const current = await this.store.getAccount(accountId);
         if (requestClosed() || this.shuttingDown || !this.canSendChatbotReply(accountId, instance) ||
@@ -1217,9 +1223,11 @@ export class ZaloAccountPool {
           outcome = 'binding_mismatch';
           return;
         }
-        chatbot.guards.echoShield.recordSent(chatbotThreadKey('group', input.groupId), input.caption);
+        chatbot.guards.echoShield.recordSent(chatbotThreadKey(direct ? 'user' : 'group', input.groupId), input.caption);
         recordAttempt();
         invoked = true;
+        // zca-js thread types: 0 user, 1 group.
+        const threadType = direct ? 0 : 1;
         if (input.image && input.filename) {
           await instance.api.sendMessage({
             msg: input.caption,
@@ -1228,9 +1236,9 @@ export class ZaloAccountPool {
               filename: input.filename,
               metadata: { totalSize: input.image.length, width: input.width ?? 0, height: input.height ?? 0 },
             }],
-          }, input.groupId, 1);
+          }, input.groupId, threadType);
         } else {
-          await instance.api.sendMessage(input.caption, input.groupId, 1);
+          await instance.api.sendMessage(input.caption, input.groupId, threadType);
         }
         await this.store.completeOrderDraftDelivery(
           accountId,

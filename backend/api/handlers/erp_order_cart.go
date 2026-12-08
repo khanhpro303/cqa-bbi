@@ -1222,13 +1222,14 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 		TenantID: permissions.TenantID, WorkKey: workKey, AgentType: permissions.AgentType,
 		ChannelID: permissions.ChannelID, ZaloUserID: permissions.ZaloUserID, ZaloGroupID: permissions.ZaloGroupID,
 	}
+	hidePrices := orderPricesHidden(ctx, permissions)
 	fail := func(err error) (gin.H, bool) {
 		var refusal *orderDraftError
 		if errors.As(err, &refusal) {
 			return gin.H{"status": "error", "message": refusal.message}, true
 		}
 		if errors.Is(err, orderactions.ErrNoCart) {
-			return gin.H{"status": "error", "message": "Chưa có giỏ hàng nào đang lên.", "cart": orderactions.ViewForAgent(nil, orderactions.CartState{}, permissions.AgentType)}, true
+			return gin.H{"status": "error", "message": "Chưa có giỏ hàng nào đang lên.", "cart": orderactions.ViewForChat(nil, orderactions.CartState{}, permissions.AgentType, hidePrices)}, true
 		}
 		log.Printf("[order_cart] %s failed for %s: %v", tool.Name, permissions.ZaloUserID, err)
 		return gin.H{"error": "cart_unavailable", "message": "Chưa thể cập nhật giỏ hàng lúc này. Vui lòng thử lại sau."}, true
@@ -1242,9 +1243,9 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 	case "order_cart_view":
 		cart, state, ok := orderactions.OpenCart(ctx, permissions.TenantID, workKey)
 		if !ok {
-			return gin.H{"status": "success", "message": "Chưa có giỏ hàng nào đang lên.", "cart": orderactions.ViewForAgent(nil, orderactions.CartState{}, permissions.AgentType)}, false
+			return gin.H{"status": "success", "message": "Chưa có giỏ hàng nào đang lên.", "cart": orderactions.ViewForChat(nil, orderactions.CartState{}, permissions.AgentType, hidePrices)}, false
 		}
-		return gin.H{"status": "success", "cart": orderactions.ViewForAgent(cart, state, permissions.AgentType)}, false
+		return gin.H{"status": "success", "cart": orderactions.ViewForChat(cart, state, permissions.AgentType, hidePrices)}, false
 
 	case "order_cart_clear":
 		cancelled, err := orderactions.CancelCart(ctx, permissions.TenantID, workKey)
@@ -1305,7 +1306,7 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 		if err != nil {
 			return fail(err)
 		}
-		body := gin.H{"status": "success", "cart": orderactions.ViewForAgent(cart, state, permissions.AgentType)}
+		body := gin.H{"status": "success", "cart": orderactions.ViewForChat(cart, state, permissions.AgentType, hidePrices)}
 		if len(changes) > 0 {
 			body["changes"] = changes
 		}
@@ -1348,7 +1349,7 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 		action, err := buildCartDraft(ctx, permissions, scope, cart, state, deps)
 		if err != nil {
 			if refusal := (*orderDraftError)(nil); errors.As(err, &refusal) {
-				return gin.H{"status": "error", "message": refusal.message, "cart": orderactions.ViewForAgent(cart, state, permissions.AgentType)}, true
+				return gin.H{"status": "error", "message": refusal.message, "cart": orderactions.ViewForChat(cart, state, permissions.AgentType, hidePrices)}, true
 			}
 			return fail(err)
 		}
@@ -1443,6 +1444,7 @@ func buildCartDraft(ctx context.Context, permissions *engine.GroupPermissionCont
 	for _, line := range state.Lines {
 		labels[strings.ToUpper(line.SKU)] = line.Label()
 	}
+	hidePrices := orderPricesHidden(ctx, permissions)
 	var b strings.Builder
 	b.WriteString("📝 XÁC NHẬN ĐƠN HÀNG\n")
 	fmt.Fprintf(&b, "Khách: %s\n\n", customerText(action.CustomerCode, action.CustomerName))
@@ -1455,9 +1457,18 @@ func buildCartDraft(ctx context.Context, permissions *engine.GroupPermissionCont
 		amount := line.Quantity * line.Price
 		total += amount
 		pieces += line.Quantity
-		fmt.Fprintf(&b, "%d. %s (%s)\n   %s %s × %s = %s\n", i+1, label, line.SKU, formatQuantity(line.Quantity), strings.ToLower(firstNonEmpty(line.Unit, "cái")), orderactions.FormatVND(line.Price), orderactions.FormatVND(amount))
+		unit := strings.ToLower(firstNonEmpty(line.Unit, "cái"))
+		if hidePrices {
+			fmt.Fprintf(&b, "%d. %s (%s)\n   %s %s\n", i+1, label, line.SKU, formatQuantity(line.Quantity), unit)
+			continue
+		}
+		fmt.Fprintf(&b, "%d. %s (%s)\n   %s %s × %s = %s\n", i+1, label, line.SKU, formatQuantity(line.Quantity), unit, orderactions.FormatVND(line.Price), orderactions.FormatVND(amount))
 	}
-	fmt.Fprintf(&b, "\nTổng: %d sản phẩm, %s món. Tạm tính %s (giá bán ERP, chưa gồm chiết khấu).\n", len(lines), formatQuantity(pieces), orderactions.FormatVND(total))
+	if hidePrices {
+		fmt.Fprintf(&b, "\nTổng: %d sản phẩm, %s món.\n", len(lines), formatQuantity(pieces))
+	} else {
+		fmt.Fprintf(&b, "\nTổng: %d sản phẩm, %s món. Tạm tính %s (giá bán ERP, chưa gồm chiết khấu).\n", len(lines), formatQuantity(pieces), orderactions.FormatVND(total))
+	}
 	if cart.Note != "" {
 		fmt.Fprintf(&b, "Ghi chú: %s\n", cart.Note)
 	}

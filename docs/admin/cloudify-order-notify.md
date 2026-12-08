@@ -64,6 +64,36 @@ Zalo OA, Chatbot và Internbot cùng đối chiếu mã MA đầy đủ trong ER
 - **Chatbot** gửi trực tiếp vào nhóm khách đã duyệt, được liên kết đúng mã khách trên đơn trong CRM và do kênh Zalo cá nhân đó phụ trách. Cần bật **Theo dõi đơn hàng Cloudify**, **Nhắn Zalo cho khách**, loại sự kiện **Đơn mới** và trả lời nhóm trên kênh. Nhóm do Zalo OA phụ trách tiếp tục nhận phiếu qua OA.
 - **Internbot** gửi ảnh có chú thích **BẢN NHÁP** vào nhóm giám thị đã chọn. Cần bật **Theo dõi đơn hàng Cloudify** và chế độ **Internbot**. Tài khoản phải có mặt trong nhóm CRM liên kết đúng mã khách, đồng thời nhóm giám thị phải là nhóm nội bộ. Luồng này vẫn chạy khi công tắc **Nhắn Zalo cho khách** tắt.
 
+## Nhóm có chủ nhóm: gửi đơn 2 luồng
+
+Có chủ cửa hàng không muốn nhân viên của mình (cũng ở trong nhóm Zalo) thấy giá nhập. Khi đó gán **chủ nhóm** cho nhóm CRM và đơn được gửi theo 2 luồng:
+
+- **A. Vào nhóm:** chi tiết đơn **không có giá** (tên hàng, số lượng; không đơn giá, thành tiền, tổng tiền, tiền thu hộ).
+- **B. Riêng cho từng chủ nhóm:** chi tiết đơn **có giá**, tổng tiền và phiếu xác nhận kèm **QR thanh toán VietQR** (khi đã chọn tài khoản nhận tiền). Tin luôn mở đầu bằng `[THÔNG BÁO TỰ ĐỘNG]`. Bot không trò chuyện trong luồng riêng này.
+
+### Cấu hình
+
+1. **CRM › Nhóm**, bấm nút chủ nhóm (biểu tượng người đeo cà vạt) ở dòng nhóm, chọn một hoặc nhiều khách **đã xác thực** (tối đa 10). Khách xác thực qua OA hay qua Zalo cá nhân đều chọn được. Hộp thoại cho biết mỗi chủ nhóm nhận tin riêng qua đường nào. Bỏ hết chủ nhóm thì nhóm thấy giá như trước.
+2. **AI Engine › Báo đơn hàng Cloudify**: công tắc "Gửi đơn có giá riêng cho chủ nhóm" (mặc định bật, chỉ tác dụng với nhóm có chủ) và 4 mẫu tin trong mục *Nhóm có chủ nhóm*:
+   - Trong nhóm (không giá): đơn mới, đơn được sửa. Biến `{chi_tiet}` là danh sách hàng không giá. `{tong_tien}` và `{chi_tiet_co_gia}` luôn để trống ở đây, nên sửa mẫu cũng không lộ giá.
+   - Tin riêng cho chủ nhóm (có giá): đơn mới, đơn được sửa. Thêm `{chi_tiet_co_gia}` (đơn giá, thành tiền) và `{nhom}` (tên nhóm). Thiếu tiền tố `[THÔNG BÁO TỰ ĐỘNG]` thì CQA tự thêm.
+3. Cần bật "Theo dõi đơn hàng Cloudify". Đơn mới luôn báo chủ nhóm (kể cả đơn tạo từ chat); đơn được sửa chỉ báo khi đã bật sự kiện "Đơn được sửa".
+
+### Áp dụng cho mọi loại chatbot
+
+Trong nhóm có chủ, mọi chỗ bot nói về giá đơn đều bỏ giá: giỏ hàng, bản nháp tạo/sửa/huỷ đơn, câu chốt đơn, tra cứu đơn / giao hàng / lịch sử mua (`lookup_order`, `lookup_delivery`, `customer_purchase_history`), tin báo đơn và báo giao hàng. Áp dụng cho Zalo OA, Zalo cá nhân (Chatbot) và Internbot (bản nháp gửi nhóm giám sát ghi rõ "gửi vào nhóm bản không giá"). Hướng dẫn cho AI nằm ở prompt *Nhóm có chủ nhóm: không nói giá đơn trong nhóm* trong AI Engine, sửa được.
+
+Giá sản phẩm khi khách hỏi giá (tra cứu sản phẩm) **vẫn hiện** trong nhóm: phần này chỉ ẩn giá của đơn hàng.
+
+### Gửi tin riêng theo thứ tự
+
+1. Kênh đang phục vụ nhóm: Zalo OA nhắn 1:1 (chủ nhóm phải đang quan tâm OA), hoặc Zalo cá nhân Chatbot nhắn 1:1 (chủ nhóm đã xác thực trên tài khoản đó).
+2. Nhóm chỉ chạy Internbot: gửi bản nháp cho nhóm giám sát để nhân viên chuyển tay.
+3. Tài khoản Zalo cá nhân Chatbot khác mà chủ nhóm đã xác thực, rồi OA duy nhất của tenant.
+4. Không nhắn được ai: CQA gửi nguyên tin (kèm phiếu QR) vào **nhóm/người nhận cảnh báo handoff** của kênh (`handover_alert_group_id` hoặc nhân viên handoff của Zalo cá nhân) để nhân viên tự gửi sau. Không có nơi nhận handoff thì sự kiện ghi `failed`.
+
+Mỗi chủ nhóm chỉ nhận một lần mỗi đơn, kể cả khi CQA phải thử lại.
+
 ## Báo khách khi đơn lên bảng kê giao hàng (BKGH)
 
 Kho lập **Bảng kê giao hàng** trên Cloudify khi xếp hàng đi giao. Mỗi dòng của bảng kê là một phiếu xuất của một khách, và phiếu xuất cho biết nó lập từ đơn hàng nào. CQA coi một phiếu xuất vừa được thêm vào bảng kê là hàng của khách **đang được giao**, kể cả khi dòng được thêm vào một bảng kê lập từ hôm trước.

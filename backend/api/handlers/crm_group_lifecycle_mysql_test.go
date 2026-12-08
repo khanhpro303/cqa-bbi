@@ -44,7 +44,7 @@ func TestMySQLCRMGroupArchiveRestoreDelete(t *testing.T) {
 		&models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
 		&models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{},
 		&models.ERPEndpoint{}, &models.ERPGroupRateLimit{}, &models.Campaign{}, &models.CampaignSegment{},
-		&models.OrderCart{}, &models.OrderAction{}, &models.ChatSession{}, &models.ActivityLog{},
+		&models.OrderCart{}, &models.OrderAction{}, &models.ChatSession{}, &models.ActivityLog{}, &models.CRMGroupOwner{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -60,6 +60,7 @@ func TestMySQLCRMGroupArchiveRestoreDelete(t *testing.T) {
 		&models.CRMGroupZaloMember{GroupID: "grp-1", ChannelID: "ch-1", AccountExternalID: "oa-1", ZaloGroupID: "zg-1", SenderID: "cust-1"},
 		&models.CRMGroupEmployee{GroupID: "grp-1", ZaloWhitelistID: "wl-1"},
 		&models.CRMGroupCustomer{GroupID: "grp-1", ZaloCustomerID: "cus-1"},
+		&models.CRMGroupOwner{GroupID: "grp-1", ZaloCustomerID: "cus-1", TenantID: "tenant-a", CreatedAt: now},
 		&models.CRMGroupCustomerCode{ID: "gcc-1", TenantID: "tenant-a", GroupID: "grp-1", CustomerCode: "KH01", IsPrimary: true, CreatedAt: now, UpdatedAt: now},
 		&models.ERPEndpoint{ID: "ep-1", TenantID: "tenant-a", GroupID: "grp-1", Resource: "orders", IsEnabled: true, CreatedAt: now, UpdatedAt: now},
 		&models.ERPGroupRateLimit{ID: "rl-1", TenantID: "tenant-a", GroupID: "grp-1", DateKey: "2026-11-19", CallCount: 3, UpdatedAt: now},
@@ -131,7 +132,7 @@ func TestMySQLCRMGroupArchiveRestoreDelete(t *testing.T) {
 	}
 
 	if w := crmLifecycleCall(t, ListCRMGroups, http.MethodGet, "/", ""); w.Code != http.StatusOK ||
-		!strings.Contains(w.Body.String(), `"needs_management":true`) {
+		!strings.Contains(w.Body.String(), `"needs_management":true`) || !strings.Contains(w.Body.String(), `"owner_count":1`) {
 		t.Fatalf("restored group did not show its inherited label: %s", w.Body.String())
 	}
 
@@ -150,6 +151,7 @@ func TestMySQLCRMGroupArchiveRestoreDelete(t *testing.T) {
 		database.Model(&models.ERPEndpoint{}).Where("group_id = ?", "grp-1"),
 		database.Model(&models.ERPGroupRateLimit{}).Where("group_id = ?", "grp-1"),
 		database.Model(&models.CampaignSegment{}).Where("group_id = ?", "grp-1"),
+		database.Model(&models.CRMGroupOwner{}).Where("group_id = ?", "grp-1"),
 	} {
 		if n := countRows(t, q); n != 0 {
 			t.Fatalf("config row left after permanent delete: %v", q.Statement.Table)

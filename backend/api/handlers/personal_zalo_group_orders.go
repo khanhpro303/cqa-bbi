@@ -124,6 +124,10 @@ func personalZaloOrderSummary(action *models.OrderAction, preview bool) string {
 	return summary + "\n" + orderactions.ConfirmationFooter(orderactions.DraftTTL)
 }
 
+// internbotOwnerPricesNote tells the supervisors why the simulated order has
+// no prices: the source group has an owner who gets them privately.
+const internbotOwnerPricesNote = "Nhóm này có chủ nhóm nên bản gửi vào nhóm không có giá. Khi đơn được tạo trên Cloudify, chủ nhóm nhận riêng bản có giá và mã QR thanh toán."
+
 func personalZaloOrderPreviewKey(turnID string) string { return "internbot-order-preview:" + turnID }
 func personalZaloOrderReceiptKey(turnID string) string { return "personal-zalo-order-turn:" + turnID }
 func personalZaloOrderSourceKey(id string) string      { return "personal-zalo-order-draft:" + id }
@@ -134,6 +138,9 @@ func stagePersonalZaloOrder(ctx context.Context, p *engine.GroupPermissionContex
 		return errors.New("order draft state unavailable")
 	}
 	action.Summary = personalZaloOrderSummary(action, preview)
+	if preview && orderPricesHidden(ctx, p) {
+		action.Summary += "\n" + internbotOwnerPricesNote
+	}
 	if personalZaloUTF16Len(action.Summary) > personalZaloOrderReplyLimit {
 		return refuse("Bản tóm tắt quá dài để gửi đủ từng dòng trên Zalo. Hãy làm rõ cách chia yêu cầu trước khi lên đơn.")
 	}

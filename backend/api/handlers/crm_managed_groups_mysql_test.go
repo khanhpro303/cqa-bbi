@@ -17,7 +17,7 @@ import (
 
 func TestCRMManagedGroupsFromPersonalRosterMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{}); err != nil {
+	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupZaloMember{}, &models.PersonalZaloIdentityLink{}, &models.ZaloCustomer{}, &models.CRMGroupOwner{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant = "crm-management-tenant"

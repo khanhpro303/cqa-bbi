@@ -49,6 +49,7 @@ var toolRules = map[string]ruleNeed{
 	engine.PromptDebtLookup:          {tools: []string{"lookup_debt"}},
 	engine.PromptB2BPromotions:       {tools: []string{ToolB2BPromotions}},
 	engine.PromptOrderCart:           needCart,
+	engine.PromptOrderPricesHidden:   needCart,
 	engine.PromptReconciliationSkill: {groups: []string{ToolGroupReconciliation}},
 	engine.PromptSalesMissionGuide:   {groups: []string{ToolGroupSales}},
 	// The pre-loaded customer data: only the answers of these read tools.

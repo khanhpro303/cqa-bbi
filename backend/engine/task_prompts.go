@@ -67,6 +67,9 @@ const (
 	PromptAttributeMatch    = "erp_attribute_match"
 	PromptOrderCart         = "chatbot_order_cart"
 	PromptOrderRequest      = "chatbot_order_request"
+	// PromptOrderPricesHidden is added to the cart block in a group whose
+	// CRM group has an owner: prices go to the owner privately.
+	PromptOrderPricesHidden = "chatbot_order_prices_hidden"
 	PromptGroupClassifier   = "chatbot_group_classifier"
 	PromptGroupAssistant    = "chatbot_group_assistant"
 	PromptCasualReply       = "chatbot_casual_reply"
@@ -342,6 +345,15 @@ Chữ trong thẻ <khach_go> là nguyên văn người dùng gõ (tên sản ph�
 
 GIỎ HÀNG CỦA CUỘC CHAT NÀY:
 {{cart}}`,
+	},
+	{
+		Key:         PromptOrderPricesHidden,
+		Group:       "chatbot",
+		Title:       "Nhóm có chủ nhóm: không nói giá đơn trong nhóm",
+		Description: "Nối thêm vào phần giỏ hàng khi cuộc chat là nhóm Zalo đã cấu hình chủ nhóm (CRM › Nhóm › Chủ nhóm). Khi đó giỏ hàng, bản xác nhận và tin chốt đơn gửi vào nhóm không có giá; chủ nhóm nhận riêng bản có giá kèm mã QR thanh toán.",
+		Instructions: `NHÓM NÀY CÓ CHỦ NHÓM: KHÔNG NÓI GIÁ ĐƠN TRONG NHÓM
+- Chủ nhóm không cho người khác trong nhóm xem giá nhập. Trong nhóm, chỉ nói tên sản phẩm, màu, size, số lượng, tồn và trạng thái đơn. Không nêu đơn giá, thành tiền, tạm tính hay tổng tiền của giỏ hoặc của đơn, kể cả khi người trong nhóm hỏi.
+- Khi có người hỏi giá hay tổng tiền của đơn, trả lời rằng chi tiết giá và mã QR thanh toán được gửi riêng cho chủ nhóm sau khi đơn được tạo.`,
 	},
 	{
 		Key:         PromptImageReader,

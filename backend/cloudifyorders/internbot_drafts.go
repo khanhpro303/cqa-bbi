@@ -24,6 +24,10 @@ var (
 type InternbotDraftRecipient struct {
 	ChannelID, AccountExternalID, GroupID, ConfigVersion string
 	CustomerDelivery                                     bool
+	// HidePrices: the customer's group (or, for a supervisor draft, one of
+	// the customer's groups this account serves) has an owner. The group
+	// then gets the order without prices; the owner gets it privately.
+	HidePrices bool
 }
 
 // InternbotDraftSender resolves personal Zalo receipt destinations and rechecks
@@ -124,23 +128,45 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 	} else if err := json.Unmarshal([]byte(event.InternbotDraftProgress), &progress); err != nil {
 		return "", false, fmt.Errorf("read personal Zalo receipt progress: %w", err)
 	}
-	pages, err := prepareReceipt(ctx, database, event.TenantID, event, ma, settings.PaymentAccount)
-	if err != nil {
-		return "", false, err
+	priced := false
+	for _, target := range progress.Targets {
+		priced = priced || !target.Recipient.HidePrices
 	}
-	layoutKey := receiptLayoutKey(pages, settings.PaymentAccount) + ":" + ma
-	if progress.LayoutKey == "" {
-		progress.LayoutKey = layoutKey
-		if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
+	var pages []receiptPage
+	if priced {
+		rendered, err := prepareReceipt(ctx, database, event.TenantID, event, ma, settings.PaymentAccount)
+		if err != nil {
 			return "", false, err
 		}
-	} else if progress.LayoutKey != layoutKey {
-		return DeliveryFailed, false, nil
+		pages = rendered
+		layoutKey := receiptLayoutKey(pages, settings.PaymentAccount) + ":" + ma
+		if progress.LayoutKey == "" {
+			progress.LayoutKey = layoutKey
+			if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
+				return "", false, err
+			}
+		} else if progress.LayoutKey != layoutKey {
+			return DeliveryFailed, false, nil
+		}
 	}
 	var advanced, sent, uncertain bool
 	var retryErr error
 	for i := range progress.Targets {
 		target := &progress.Targets[i]
+		if target.Recipient.HidePrices {
+			ok, err := sendPricelessPersonalOrder(ctx, database, sender, event, ma, target)
+			advanced = advanced || ok
+			if err != nil {
+				retryErr = err
+				break
+			}
+			if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
+				return "", advanced, err
+			}
+			sent = sent || target.NextPage > 0
+			uncertain = uncertain || target.Stopped == DeliveryFailed
+			continue
+		}
 		for target.Stopped == "" && target.NextPage < len(pages) {
 			current, err := LoadSettings(database.WithContext(ctx), event.TenantID)
 			if err != nil {
@@ -195,6 +221,55 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 	default:
 		return DeliverySkipped, advanced, nil
 	}
+}
+
+// sendPricelessPersonalOrder posts the order without prices to a personal
+// Zalo group with an owner, or as a draft of that message to an Internbot
+// supervisor group. NextPage 1 marks it sent.
+func sendPricelessPersonalOrder(ctx context.Context, database *gorm.DB, sender InternbotDraftSender, event models.CloudifyOrderEvent, ma string, target *internbotDraftTarget) (bool, error) {
+	if target.Stopped != "" || target.NextPage > 0 {
+		return false, nil
+	}
+	notices, ok := sender.(PersonalNoticeSender)
+	if !ok {
+		target.Stopped = DeliverySkipped
+		return false, nil
+	}
+	current, err := LoadSettings(database.WithContext(ctx), event.TenantID)
+	if err != nil {
+		return false, err
+	}
+	if !current.WatchEnabled || (target.Recipient.CustomerDelivery && !customerOrderNoticeEnabled(current)) {
+		target.Stopped = DeliverySkipped
+		return false, nil
+	}
+	if reason, err := checkReceiptOrderSnapshot(ctx, database, event.TenantID, event); err != nil || reason != "" {
+		if err == nil {
+			target.Stopped = DeliverySkipped
+		}
+		return false, err
+	}
+	text := RenderForPricelessGroup(current, event)
+	if text == "" {
+		target.Stopped = DeliverySkipped
+		return false, nil
+	}
+	if !target.Recipient.CustomerDelivery {
+		text = fmt.Sprintf("[Internbot] BẢN NHÁP XÁC NHẬN ĐƠN HÀNG · %s · KH %s\nNhóm có chủ nhóm: gửi vào nhóm bản không giá dưới đây; chủ nhóm nhận riêng bản có giá.\n\n%s", event.OrderCode, ma, text)
+	}
+	deliveryID := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:priceless", event.ID, target.Recipient.GroupID))))
+	err = notices.SendNotice(ctx, event.TenantID, ma, event.CreatedAt, target.Recipient, deliveryID, text)
+	switch {
+	case err == nil:
+		target.NextPage = 1
+	case errors.Is(err, ErrInternbotDraftTargetChanged):
+		target.Stopped = DeliverySkipped
+	case errors.Is(err, ErrInternbotDraftDeliveryUnknown):
+		target.Stopped = DeliveryFailed
+	default:
+		return false, err
+	}
+	return err == nil, nil
 }
 
 func customerOrderNoticeEnabled(settings Settings) bool {

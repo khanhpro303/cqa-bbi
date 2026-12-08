@@ -282,12 +282,21 @@ func View(cart *models.OrderCart, state CartState) map[string]any {
 // customer chats it hides exact warehouse stock numbers and exposes only
 // availability / insufficient-stock warnings.
 func ViewForAgent(cart *models.OrderCart, state CartState, agentType string) map[string]any {
+	return ViewForChat(cart, state, agentType, false)
+}
+
+// ViewForChat is ViewForAgent for a chat that may hide prices: in a group
+// whose CRM group has an owner, the agent never sees a unit price, a line
+// amount or the total, so it cannot repeat them to the staff in the group.
+func ViewForChat(cart *models.OrderCart, state CartState, agentType string, hidePrices bool) map[string]any {
 	hideQty := agentType != "private"
 	lines := make([]map[string]any, 0, len(state.Lines))
 	for i, line := range state.Lines {
 		row := map[string]any{
-			"n": i + 1, "sku": line.SKU, "name": line.Label(), "quantity": line.Quantity,
-			"unit": line.Unit, "price": line.Price, "amount": float64(line.Quantity) * line.Price,
+			"n": i + 1, "sku": line.SKU, "name": line.Label(), "quantity": line.Quantity, "unit": line.Unit,
+		}
+		if !hidePrices {
+			row["price"], row["amount"] = line.Price, float64(line.Quantity)*line.Price
 		}
 		if line.Stock != nil {
 			if hideQty {
@@ -310,13 +319,19 @@ func ViewForAgent(cart *models.OrderCart, state CartState, agentType string) map
 	if hideQty {
 		pending = redactedPending(pending)
 	}
+	if hidePrices {
+		pending = pricelessPending(pending)
+	}
 	view := map[string]any{
 		"stage":          state.Stage(),
 		"lines":          lines,
 		"pending":        pending,
 		"total_quantity": pieces,
-		"total_amount":   amount,
-		"total_text":     FormatVND(amount),
+	}
+	if hidePrices {
+		view["prices_hidden"] = true
+	} else {
+		view["total_amount"], view["total_text"] = amount, FormatVND(amount)
 	}
 	if cart != nil {
 		if cart.CustomerCode != "" {
@@ -357,6 +372,23 @@ func redactedPending(pending []CartPending) []CartPending {
 	return out
 }
 
+// pricelessPending drops the prices of the options a customer picks from.
+func pricelessPending(pending []CartPending) []CartPending {
+	out := make([]CartPending, len(pending))
+	for i, p := range pending {
+		cp := p
+		if len(p.Options) > 0 {
+			cp.Options = make([]CartOption, len(p.Options))
+			for j, opt := range p.Options {
+				opt.Price, opt.PriceRange = 0, ""
+				cp.Options[j] = opt
+			}
+		}
+		out[i] = cp
+	}
+	return out
+}
+
 func nonNilPending(p []CartPending) []CartPending {
 	if p == nil {
 		return []CartPending{}
@@ -374,6 +406,12 @@ func RenderCart(cart *models.OrderCart, state CartState) string {
 // RenderCartForAgent formats the cart block injected into the agent's system
 // prompt, omitting remaining warehouse stock counts for public customer chats.
 func RenderCartForAgent(cart *models.OrderCart, state CartState, agentType string) string {
+	return RenderCartForChat(cart, state, agentType, false)
+}
+
+// RenderCartForChat is RenderCartForAgent for a chat that may hide prices
+// (see ViewForChat).
+func RenderCartForChat(cart *models.OrderCart, state CartState, agentType string, hidePrices bool) string {
 	if cart == nil {
 		return "(chưa có giỏ hàng)"
 	}
@@ -387,7 +425,10 @@ func RenderCartForAgent(cart *models.OrderCart, state CartState, agentType strin
 		b.WriteString("Chưa có sản phẩm nào.\n")
 	}
 	for i, line := range state.Lines {
-		fmt.Fprintf(&b, "%d. %s (SKU %s): %d %s × %s", i+1, line.Label(), line.SKU, line.Quantity, unitText(line.Unit), FormatVND(line.Price))
+		fmt.Fprintf(&b, "%d. %s (SKU %s): %d %s", i+1, line.Label(), line.SKU, line.Quantity, unitText(line.Unit))
+		if !hidePrices {
+			fmt.Fprintf(&b, " × %s", FormatVND(line.Price))
+		}
 		if line.ShortStock() {
 			if hideQty {
 				fmt.Fprintf(&b, " ⚠ %s", strings.ToLower(publicShortStockWarning(*line.Stock)))

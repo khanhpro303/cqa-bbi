@@ -400,6 +400,19 @@
                         aria-haspopup="dialog"
                         @click="openManagedGroupsDialog($event, g.id)"
                       />
+                      <v-btn
+                        v-if="g.zalo_group_id"
+                        :icon="g.owner_count ? 'mdi-account-tie' : 'mdi-account-tie-outline'"
+                        size="small"
+                        density="comfortable"
+                        variant="text"
+                        :color="g.owner_count ? 'primary' : 'grey-darken-1'"
+                        :title="g.owner_count ? `Chủ nhóm: ${g.owner_count} người (nhóm nhận đơn không giá)` : 'Chủ nhóm (gửi đơn có giá riêng cho chủ)'"
+                        :aria-label="`Chủ nhóm của ${g.name}`"
+                        aria-haspopup="dialog"
+                        data-testid="crm-group-owners-btn"
+                        @click="openOwnersDialog(g)"
+                      />
                       <v-btn icon="mdi-shield-lock-outline" size="small" density="comfortable" variant="text" color="indigo" @click="openGroupPermissionsDialog(g)" title="Phân quyền Endpoint & Sơ đồ live" />
                       <v-btn icon="mdi-pencil" size="small" density="comfortable" variant="text" color="blue" @click="openEditGroupDialog(g)" title="Sửa nhóm" />
                       <v-btn v-if="isOwner && g.zalo_group_id && !isPersonalZaloGroup(g)" icon="mdi-broom" size="small" density="comfortable" variant="text" color="orange-darken-2" :loading="clearingSessionId === g.id" @click="clearGroupSession(g)" title="Xoá sạch cache phiên chat của nhóm GMF" />
@@ -1870,6 +1883,13 @@
       @saved="onCustomerKiotVietSaved"
     />
 
+    <CRMGroupOwnersDialog
+      v-model="ownersDialog"
+      :tenant-id="tenantId"
+      :group="ownersGroup"
+      @saved="onOwnersSaved"
+    />
+
     <ManagedGroupsDialog
       v-model="managedGroupsDialog"
       :tenant-id="tenantId"
@@ -1898,6 +1918,7 @@ import CRMPromotions from '../components/crm/CRMPromotions.vue'
 import PersonalZaloBulkLinkDialog from '../components/crm/PersonalZaloBulkLinkDialog.vue'
 import CustomerKiotVietDialog from '../components/crm/CustomerKiotVietDialog.vue'
 import ManagedGroupsDialog from '../components/crm/ManagedGroupsDialog.vue'
+import CRMGroupOwnersDialog from '../components/crm/CRMGroupOwnersDialog.vue'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import AIModelIcon from '../components/AIModelIcon.vue'
 import { findEndpointsMissingGroups, findEndpointsMissingBrands } from '../utils/erp-permission-validation'
@@ -3255,6 +3276,18 @@ const resourceLabels: Record<string, string> = {
 
 function resourceLabel(r: string): string {
   return resourceLabels[r] || r
+}
+
+const ownersDialog = ref(false)
+const ownersGroup = ref<{ id: string; name: string } | null>(null)
+function openOwnersDialog(g: any) {
+  ownersGroup.value = { id: g.id, name: g.name }
+  ownersDialog.value = true
+}
+function onOwnersSaved(groupId: string, count: number) {
+  const group = groups.value.find((g: any) => g.id === groupId)
+  if (group) group.owner_count = count
+  showSnack(count ? `Đã lưu ${count} chủ nhóm. Nhóm sẽ nhận đơn không giá.` : 'Đã bỏ chủ nhóm. Nhóm sẽ thấy giá như trước.', 'success')
 }
 
 async function openGroupPermissionsDialog(g: any) {

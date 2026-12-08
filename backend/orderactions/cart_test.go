@@ -1,6 +1,7 @@
 package orderactions
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -204,14 +205,48 @@ func TestCartClosingText(t *testing.T) {
 		Kind: KindCreate, CartID: "cart-1", CustomerCode: "KH125", CustomerName: "Shop A",
 		Payload: `{"DON_DAT_HANG_CHI_TIET":[{"SO_LUONG":2,"DON_GIA":2490000},{"SO_LUONG":1,"DON_GIA":350000}]}`,
 	}
-	got := doneText(action, "CQA-261119-ABCDEF")
+	got := doneText(action, "CQA-261119-ABCDEF", false)
 	for _, want := range []string{"✅ Đã lên đơn CQA-261119-ABCDEF cho KH125 - Shop A.", "Đơn gồm 2 sản phẩm (3 món), tạm tính 5.330.000đ.", "báo anh/chị khi đơn đổi trạng thái"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("closing text misses %q: %s", want, got)
 		}
 	}
+	// A group whose owner keeps prices private gets the order without the amount.
+	hidden := doneText(action, "CQA-261119-ABCDEF", true)
+	if !strings.Contains(hidden, "Đơn gồm 2 sản phẩm (3 món).") || strings.Contains(hidden, "đ.") || strings.Contains(hidden, "tạm tính") {
+		t.Errorf("closing text in a priceless group: %s", hidden)
+	}
 	action.CartID = ""
-	if got := doneText(action, "CQA-1"); got != "✅ Đã tạo đơn CQA-1 cho KH125 - Shop A." {
+	if got := doneText(action, "CQA-1", false); got != "✅ Đã tạo đơn CQA-1 cho KH125 - Shop A." {
 		t.Errorf("single-shot drafts keep their text: %s", got)
+	}
+}
+
+func TestCartViewHidesPricesForOwnerGroups(t *testing.T) {
+	state := CartState{
+		Lines: []CartLine{{SKU: "SP1", Name: "FF800", Quantity: 2, Price: 1250000, Stock: stock(5)}},
+		Pending: []CartPending{{ID: "p1", Request: "kính", Need: NeedLine, Options: []CartOption{
+			{Option: 1, Line: "Kính LS2", Price: 150000, PriceRange: "150.000đ - 200.000đ"},
+		}}},
+	}
+	cart := &models.OrderCart{}
+	view := ViewForChat(cart, state, "public", true)
+	encoded, _ := json.Marshal(view)
+	for _, leak := range []string{"1250000", "2500000", "150000", `"price"`, `"price_range"`, `"amount"`, "total_text"} {
+		if strings.Contains(string(encoded), leak) {
+			t.Errorf("priceless cart view leaks %q: %s", leak, encoded)
+		}
+	}
+	if view["prices_hidden"] != true {
+		t.Errorf("priceless cart view must say so: %s", encoded)
+	}
+	if state.Pending[0].Options[0].Price != 150000 {
+		t.Errorf("ViewForChat mutated the caller's options: %+v", state.Pending[0].Options[0])
+	}
+	if rendered := RenderCartForChat(cart, state, "public", true); strings.Contains(rendered, "1.250.000") || !strings.Contains(rendered, "SP1") {
+		t.Errorf("priceless cart prompt: %s", rendered)
+	}
+	if shown := RenderCartForChat(cart, state, "public", false); !strings.Contains(shown, "1.250.000đ") {
+		t.Errorf("cart prompt keeps prices elsewhere: %s", shown)
 	}
 }
