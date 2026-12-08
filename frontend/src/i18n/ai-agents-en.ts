@@ -465,7 +465,7 @@ export default {
   sm_lot_failed: 'Could not check the lot. Press "Check again".',
   sm_lot_colors: 'Colours',
   sm_lot_sizes: 'Sizes',
-  sm_lot_filters_hint: 'Nothing picked means all. Changing colours, sizes or warehouses takes all the available stock again.',
+  sm_lot_filters_hint: 'Each size shows available stock for the selected colours and warehouses. Nothing picked means all. Changing colours, sizes or warehouses takes all the available stock again.',
   sm_lot_quantity: 'Lot to sell',
   sm_lot_skus: '{n} SKUs',
   sm_lot_usable: 'Usable available stock',
