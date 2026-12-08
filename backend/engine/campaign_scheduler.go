@@ -139,7 +139,7 @@ func (s *Scheduler) fireCampaignSegment(segmentID string) {
 		return
 	}
 	var claimed *models.CampaignRun
-	if campaign.Offer != nil {
+	if campaign.Personalized() {
 		claimed = claimScheduledCampaignOffer(ctx, campaign, seg, time.Now())
 		if claimed == nil {
 			return
@@ -158,7 +158,7 @@ func (s *Scheduler) fireCampaignSegment(segmentID string) {
 	}
 
 	// Advance NextRunAt so the dashboard "upcoming runs" stays accurate.
-	if campaign.Offer != nil {
+	if campaign.Personalized() {
 		if seg.ScheduleKind == "once" {
 			db.DB.Model(&models.Campaign{}).Where("id = ? AND tenant_id = ? AND status = ?", campaign.ID, campaign.TenantID, "active").
 				Where("NOT EXISTS (?)", db.DB.Model(&models.CampaignSegment{}).Select("1").Where("campaign_id = ? AND next_run_at IS NOT NULL", campaign.ID)).

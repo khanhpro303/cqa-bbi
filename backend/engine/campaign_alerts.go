@@ -42,7 +42,17 @@ func friendlyRunError(code string) string {
 	case "group_has_no_zalo_group":
 		return "Nhóm chưa liên kết nhóm Zalo"
 	case "channel_inactive":
-		return "Kênh Zalo OA đang tắt"
+		return "Kênh gửi đang tắt"
+	case "debt_report_not_configured":
+		return "Chưa cấu hình tác vụ Báo cáo công nợ"
+	case "debt_report_failed":
+		return "Không đọc được công nợ từ Cloudify"
+	case "debt_group_no_customer_code":
+		return "Nhóm chưa gắn mã khách hàng"
+	case "debt_personal_target_unavailable":
+		return "Nhóm chưa bật Chatbot hoặc Internbot chưa sẵn sàng nhận bản nháp"
+	case "debt_zalo_outcome_unknown":
+		return "Chưa rõ tin nhắc nợ đã gửi chưa, không gửi lại tự động"
 	}
 	// "text sent but N/M image(s) failed: ..." -> "Gửi chữ OK nhưng N/M ảnh lỗi"
 	if strings.HasPrefix(code, "text sent but ") {
@@ -197,8 +207,9 @@ func (b *campaignBroadcast) notifyFailures(ctx context.Context, failedRuns []mod
 	}
 	msg := buildCampaignAlertMessage(b.campaign.Name, fails, time.Now().In(loc))
 
-	// 1) Zalo GMF group (original destination).
-	if groupID != "" {
+	// 1) Zalo GMF group (original destination). Personal Zalo campaigns have
+	// no OA adapter, so only the extra outputs apply to them.
+	if groupID != "" && b.adapter != nil {
 		var alertGroup models.CRMGroup
 		gErr := db.DB.Where("id = ? AND tenant_id = ?", groupID, b.tenantID).First(&alertGroup).Error
 		if gErr != nil || strings.TrimSpace(alertGroup.ZaloGroupID) == "" {

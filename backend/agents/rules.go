@@ -46,7 +46,7 @@ var toolRules = map[string]ruleNeed{
 	engine.PromptProductAdvice:       needProducts,
 	engine.PromptProductLookup:       {tools: []string{"search_products", "search_product_variants", "inventory_by_line", "inventory_by_sku"}},
 	engine.PromptPublicOrderLookup:   {tools: []string{ToolLookupOrder}},
-	engine.PromptDebtLookup:          {tools: []string{"lookup_debt"}},
+	engine.PromptDebtLookup:          {tools: []string{"lookup_debt", ToolLookupCustomerDebt}},
 	engine.PromptB2BPromotions:       {tools: []string{ToolB2BPromotions}},
 	engine.PromptOrderCart:           needCart,
 	engine.PromptReconciliationSkill: {groups: []string{ToolGroupReconciliation}},

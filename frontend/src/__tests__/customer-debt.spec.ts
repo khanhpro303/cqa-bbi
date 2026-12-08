@@ -111,6 +111,11 @@ describe('customer debt task settings', () => {
     config.upcoming_reminder_template = 'Sắp đến hạn {{due_soon_amount}}'
     config.reminder_template = 'Đến hạn {{customer_name}}, số dư có {{credit_amount}}'
     expect(customerDebtConfigProblem(config)).toBe('')
+    config.upcoming_reminder_template = 'Còn {{days_until_due}} ngày, hạn {{next_due_date}}, nợ cuối kỳ {{closing_balance}}'
+    expect(customerDebtConfigProblem(config)).toBe('')
+    config.upcoming_days = 91
+    expect(customerDebtConfigProblem(config)).toBe('debt_validation_upcoming_days')
+    config.upcoming_days = 14
     config.upcoming_reminder_template = '{{wrong_variable}}'
     expect(customerDebtConfigProblem(config)).toBe('debt_validation_template_token')
   })

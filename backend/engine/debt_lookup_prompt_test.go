@@ -73,7 +73,7 @@ func TestAddDebtLookupInstructionEligibility(t *testing.T) {
 	}
 }
 
-func TestDebtLookupPublicPolicyPreservesBackendPeriodSelector(t *testing.T) {
+func TestDebtLookupPublicPolicyKeepsBackendPeriodSelector(t *testing.T) {
 	input, prompt := AddDebtLookupInstruction("question", "base", debtPermission("public"), false)
 	if input != "question" {
 		t.Fatalf("input changed: %q", input)
@@ -85,7 +85,7 @@ func TestDebtLookupPublicPolicyPreservesBackendPeriodSelector(t *testing.T) {
 		"thang nay, thang truoc, quy nay",
 		"is_debt_prompt=true",
 		"[RICH_MESSAGE_SENT]",
-		"không tự hỏi thay backend và không mặc định tháng này",
+		"Không gửi tên/mã khách làm bộ chọn",
 		"công nợ hay số tiền còn lại của đơn hàng",
 		"không gọi ERP",
 	} {
@@ -95,38 +95,27 @@ func TestDebtLookupPublicPolicyPreservesBackendPeriodSelector(t *testing.T) {
 	}
 }
 
-func TestDebtLookupPrivatePolicyKeepsCustomerThenPeriodFlow(t *testing.T) {
-	_, prompt := AddDebtLookupInstruction("question", "base", debtPermission("private"), false)
+// The default answer to "công nợ" without a period lives in the editable
+// AI Engine block, not in the fixed policy.
+func TestDebtLookupDefaultAnswerIsEditable(t *testing.T) {
+	common := TaskPromptText("tenant", PromptDebtLookup)
 	for _, want := range []string{
-		"chuyển nguyên văn mã khách hoặc tên khách",
-		`search="công nợ"`,
-		"Không gửi một kỳ đứng riêng cho yêu cầu mới",
-		"Chỉ gửi kỳ đứng riêng khi đó là câu trả lời đang hoạt động",
-		"một yêu cầu mới phải có cả khách và kỳ được hỗ trợ",
-		"mã khách chính xác",
-		"`tất cả`",
+		"lookup_customer_debt", "closing_balance", "next_due_amount", "next_due_date",
+		`search="công nợ tháng này"`, "tháng trước",
 	} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("private policy lacks %q:\n%s", want, prompt)
+		if !strings.Contains(common, want) {
+			t.Errorf("editable debt prompt lacks %q:\n%s", want, common)
 		}
 	}
-}
-
-func TestDebtLookupInternbotPolicyDefaultsOnlyANewClearRequest(t *testing.T) {
-	_, prompt := AddDebtLookupInstruction("question", "base", debtPermission("public"), true)
-	for _, want := range []string{
-		"CHẾ ĐỘ INTERNBOT",
-		`search="công nợ tháng này"`,
-		"không phải câu trả lời cho một câu hỏi chọn khách/chọn kỳ đang hoạt động",
-		"chuyển nguyên văn câu trả lời và không áp dụng mặc định tháng này",
-		"không gọi ERP",
-	} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("Internbot policy lacks %q:\n%s", want, prompt)
+	for _, mode := range []string{debtFixedPolicy, debtLivePublicPolicy, debtLivePrivatePolicy, debtInternbotPolicy} {
+		if strings.Contains(mode, "mặc định tháng này") || strings.Contains(mode, "closing_balance") {
+			t.Errorf("fixed policy still decides the default answer:\n%s", mode)
 		}
 	}
-	if strings.Contains(prompt, "CHẾ ĐỘ NHÂN VIÊN (ZALO OA / ZALO CÁ NHÂN)") {
-		t.Fatal("Internbot should receive its own fixed mode policy")
+	customerOnly := debtPermission("public")
+	customerOnly.AgentTools = []string{customerDebtLookupTool}
+	if _, prompt := AddDebtLookupInstruction("question", "base", customerOnly, false); !strings.Contains(prompt, debtPolicyHead) {
+		t.Fatal("an agent with only lookup_customer_debt should receive the debt rules")
 	}
 }
 
