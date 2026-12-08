@@ -35,16 +35,7 @@ type TrackedOrderDetails struct {
 // LookupTrackedOrder asks Cloudify for the recorded order code and accepts
 // a result only if ID, order code and customer code all match the delivered order.
 func LookupTrackedOrder(ctx context.Context, database *gorm.DB, tracked models.CloudifyOrderConfirmation, encryptionKey string) (TrackedOrderDetails, error) {
-	if tracked.OrderID <= 0 || tracked.OrderCode == "" || (tracked.CustomerCode == "" && tracked.CustomerMA == "") {
-		return TrackedOrderDetails{}, ErrTrackedOrderNotFound
-	}
-	fetcher, err := newCloudifyFetcher(database.WithContext(ctx), tracked.TenantID, encryptionKey)
-	if err != nil {
-		return TrackedOrderDetails{}, err
-	}
-	rows, err := fetcher.client.SearchWithFreshCloudifySession(ctx, fetcher.endpoint, map[string]any{
-		"SO_DON_HANG": tracked.OrderCode,
-	})
+	fetcher, rows, err := readTrackedOrderRows(ctx, database, tracked, encryptionKey)
 	if err != nil {
 		return TrackedOrderDetails{}, err
 	}
@@ -58,7 +49,50 @@ func LookupTrackedOrder(ctx context.Context, database *gorm.DB, tracked models.C
 	return details, nil
 }
 
-func trackedOrderDetails(rows []map[string]any, tracked models.CloudifyOrderConfirmation) (TrackedOrderDetails, map[string]any, error) {
+// PendingTrackedOrderCustomerMA returns the exact customer account for a
+// tracked order Cloudify currently reports as awaiting approval. An empty MA
+// means the order is outside this state or the account cannot be proven.
+func PendingTrackedOrderCustomerMA(ctx context.Context, database *gorm.DB, tracked models.CloudifyOrderConfirmation, encryptionKey string) (string, error) {
+	fetcher, rows, err := readTrackedOrderRows(ctx, database, tracked, encryptionKey)
+	if err != nil {
+		return "", err
+	}
+	order, matched, err := matchTrackedOrder(rows, tracked)
+	if err != nil {
+		return "", err
+	}
+	if NormalizeStatus(order.Status) == "3" {
+		return "", nil
+	}
+	status := order.ApprovalStatus
+	if status == "" {
+		status = readMissingApprovalStatuses(ctx, fetcher, tracked.TenantID, []map[string]any{matched})[order.ID]
+	}
+	if status != approvalPending {
+		return "", nil
+	}
+	ma, err := exactOrderCustomerMA(ctx, database, models.CloudifyOrderEvent{
+		TenantID: tracked.TenantID, CustomerERPID: order.CustomerERPID, CustomerERPLabel: order.CustomerERPLabel,
+	})
+	if err != nil || (tracked.CustomerMA != "" && tracked.CustomerMA != ma) {
+		return "", err
+	}
+	return ma, nil
+}
+
+func readTrackedOrderRows(ctx context.Context, database *gorm.DB, tracked models.CloudifyOrderConfirmation, encryptionKey string) (*cloudifyFetcher, []map[string]any, error) {
+	if tracked.OrderID <= 0 || tracked.OrderCode == "" || (tracked.CustomerCode == "" && tracked.CustomerMA == "") {
+		return nil, nil, ErrTrackedOrderNotFound
+	}
+	fetcher, err := newCloudifyFetcher(database.WithContext(ctx), tracked.TenantID, encryptionKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err := fetcher.client.SearchWithFreshCloudifySession(ctx, fetcher.endpoint, map[string]any{"SO_DON_HANG": tracked.OrderCode})
+	return fetcher, rows, err
+}
+
+func matchTrackedOrder(rows []map[string]any, tracked models.CloudifyOrderConfirmation) (Order, map[string]any, error) {
 	var match map[string]any
 	var order Order
 	for _, row := range rows {
@@ -68,12 +102,21 @@ func trackedOrderDetails(rows []map[string]any, tracked models.CloudifyOrderConf
 			continue
 		}
 		if match != nil {
-			return TrackedOrderDetails{}, nil, errors.New("Cloudify returned multiple matches for the tracked order")
+			return Order{}, nil, errors.New("Cloudify returned multiple matches for the tracked order")
 		}
 		match, order = row, parsed
 	}
 	if match == nil {
-		return TrackedOrderDetails{}, nil, ErrTrackedOrderNotFound
+		return Order{}, nil, ErrTrackedOrderNotFound
+	}
+
+	return order, match, nil
+}
+
+func trackedOrderDetails(rows []map[string]any, tracked models.CloudifyOrderConfirmation) (TrackedOrderDetails, map[string]any, error) {
+	order, match, err := matchTrackedOrder(rows, tracked)
+	if err != nil {
+		return TrackedOrderDetails{}, nil, err
 	}
 
 	receipt, ok := readReceiptDetails(match)

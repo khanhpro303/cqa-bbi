@@ -144,6 +144,8 @@ Mở **CRM khách hàng → Theo dõi Đơn hàng**. Tab hiển thị mỗi lư�
 
 Khách có thể dùng **Trả lời** trên phiếu trong nhóm rồi nhắn “OK”, “duyệt”, hoặc ghi rõ mã đơn trong tin nhắn. Với tin nhắn không có trích dẫn hay mã đơn, bot chỉ ghi nhận khi lịch sử GMF cho thấy khách nhắn ngay sau phiếu. Tài khoản Zalo của khách cần được duyệt trong CRM, có trong nhóm và được gắn đúng mã khách hàng. LLM của tenant phân loại câu xác nhận tự nhiên. CRM lưu nguyên văn, người gửi, thời điểm và mã tin nhắn từ webhook đã xác thực.
 
+Khi chế độ **Giữ đơn khi nợ quá hạn** là **Chỉ báo nhân viên** hoặc **Bật**, CQA tra lại đơn và công nợ trên Cloudify sau khi lưu xác nhận hợp lệ từ nhóm Zalo OA. Nếu đúng đơn vẫn chờ duyệt và mã khách còn khoản quá hạn, chế độ **Chỉ báo nhân viên** gửi cảnh báo đến nhóm nội bộ nhận bàn giao của kênh. Chế độ **Bật** gửi lời nhắc thanh toán kèm mã đơn vào nhóm khách. Nếu chưa xác minh được dữ liệu, CQA vẫn lưu câu xác nhận của khách. Việc xác nhận phiếu chỉ cập nhật trạng thái xác nhận trong CRM.
+
 ### Ảnh chụp hội thoại Zalo
 
 CRM có thể lưu ảnh PNG do Cloudflare Browser Run chụp trực tiếp trên **Zalo OA Manager**. Việc chụp chạy sau khi lưu xác nhận. Nhân viên có quyền sửa Cài đặt cũng có thể đính kèm ảnh chụp PNG hoặc JPEG tối đa 5 MiB. CRM giữ nguyên tệp đầu tiên được lưu.
