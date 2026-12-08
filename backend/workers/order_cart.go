@@ -38,6 +38,10 @@ func appendOrderCartContext(ctx context.Context, tenantID, workKey string, permi
 	if strings.TrimSpace(block) == "" {
 		return systemPrompt
 	}
+	if permissions != nil && permissions.CartReplyModel != "" {
+		block += "\n\nMã sản phẩm của câu hỏi khách đang trả lời: " + permissions.CartReplyModel +
+			". Gắn thông tin mới vào đúng món đó. Nếu giỏ chưa có món này, ghi bằng product đúng tên/mã trong đoạn chat và bỏ pending_id của các món khác."
+	}
 	return systemPrompt + "\n\n" + block
 }
 

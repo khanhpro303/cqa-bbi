@@ -58,6 +58,9 @@ type GroupPermissionContext struct {
 	// TurnID identifies the chat turn the token was signed for; complaint
 	// reports carry it so the worker can tell what this turn recorded.
 	TurnID string `json:"turn_id,omitempty"`
+	// CartReplyModel is the model code from the verified question this turn answers.
+	// The agent cannot set it through tool arguments. Old tokens omit it.
+	CartReplyModel string `json:"cart_reply_model,omitempty"`
 	// ReconciliationTurnID points to a live, single-message grant on Zalo.
 	ReconciliationTurnID string `json:"reconciliation_turn_id,omitempty"`
 	// ComplaintTurnID is the stable gateway message ID for cases. Personal

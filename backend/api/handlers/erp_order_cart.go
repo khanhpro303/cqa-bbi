@@ -173,6 +173,7 @@ type cartResolver struct {
 	stockOnce  sync.Once
 	stockMap   map[string]float64
 	stockKnown bool
+	replyModel string
 }
 
 func (r *cartResolver) stockOf(ctx context.Context, sku string) *float64 {
@@ -213,6 +214,9 @@ func (r *cartResolver) apply(ctx context.Context, state *orderactions.CartState,
 		return cartOutcome{problem: fmt.Sprintf("Số lượng %d không hợp lệ.", quantity)}
 	}
 	label := firstNonEmpty(item.Product, item.SKU, item.Line, item.PendingID)
+	if codes := engine.CartModelCodes(item.Product); r.replyModel != "" && len(codes) > 0 && !cartReplyMatches(r.replyModel, item.Product) {
+		return cartReplyProblem(r.replyModel, label)
+	}
 
 	// An answer to a question the cart is waiting on.
 	if id := strings.TrimSpace(item.PendingID); id != "" {
@@ -221,6 +225,15 @@ func (r *cartResolver) apply(ctx context.Context, state *orderactions.CartState,
 			return cartOutcome{problem: fmt.Sprintf("Không còn câu hỏi %s. Xem lại pending trong giỏ.", id)}
 		}
 		p := state.Pending[index]
+		pendingModel := r.replyModel
+		// An explicit product in a pending answer must agree with the persisted
+		// request too, including turns without a server-bound reply model.
+		if requested, supplied := engine.CartModelCodes(p.Request), engine.CartModelCodes(item.Product); pendingModel == "" && len(requested) == 1 && len(supplied) > 0 && !cartReplyMatches(requested[0], item.Product) {
+			return cartReplyProblem(supplied[0], p.Request)
+		}
+		if !cartReplyMatches(pendingModel, p.Request) {
+			return cartReplyProblem(pendingModel, p.Request)
+		}
 		if op == orderactions.OpRemove {
 			state.DropPending(id)
 			return cartOutcome{change: fmt.Sprintf("Đã bỏ yêu cầu \"%s\"", p.Request)}
@@ -262,6 +275,9 @@ func (r *cartResolver) apply(ctx context.Context, state *orderactions.CartState,
 	if sku := strings.TrimSpace(item.SKU); sku != "" && op != orderactions.OpAdd {
 		for i, line := range state.Lines {
 			if strings.EqualFold(line.SKU, sku) {
+				if !cartLineReplyMatches(r.replyModel, line) {
+					return cartReplyProblem(r.replyModel, line.Label())
+				}
 				return cartOutcome{change: state.ChangeQuantity(i, op, quantity)}
 			}
 		}
@@ -273,6 +289,10 @@ func (r *cartResolver) apply(ctx context.Context, state *orderactions.CartState,
 		matches := state.FindLines(item.Product, item.Color, item.Size)
 		switch {
 		case len(matches) == 1:
+			line := state.Lines[matches[0]]
+			if !cartLineReplyMatches(r.replyModel, line) {
+				return cartReplyProblem(r.replyModel, line.Label())
+			}
 			return cartOutcome{change: state.ChangeQuantity(matches[0], op, quantity)}
 		case len(matches) > 1 && op != orderactions.OpAdd:
 			names := make([]string, 0, len(matches))
@@ -348,6 +368,9 @@ func (r *cartResolver) resolve(ctx context.Context, spec cartSpec) cartResolutio
 		}
 		if !r.allowed(product) {
 			return cartResolution{problem: fmt.Sprintf("Mã %s không nằm trong danh mục được đặt.", spec.sku)}
+		}
+		if !cartProductReplyMatches(r.replyModel, product) {
+			return cartResolution{problem: cartReplyProblem(r.replyModel, spec.sku).problem}
 		}
 		return r.resolved(ctx, product)
 	}
@@ -1261,7 +1284,11 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 			return gin.H{"status": "error", "message": fmt.Sprintf("Tối đa %d sản phẩm mỗi lần.", cartMaxItemsPerCall)}, true
 		}
 		allowedProduct := cartProductAllowed(permissions)
-		resolver := &cartResolver{catalog: scopedCatalog(deps.catalog, allowedProduct), allowed: allowedProduct}
+		model := permissions.CartReplyModel
+		catalog := scopedCatalog(deps.catalog, func(p models.CachedProduct) bool {
+			return allowedProduct(p) && cartProductReplyMatches(model, p)
+		})
+		resolver := &cartResolver{catalog: catalog, allowed: allowedProduct, replyModel: model}
 		var changes, problems []string
 		var asked []string
 		cart, state, err := orderactions.UpdateCart(ctx, seed, true, func(cart *models.OrderCart, state *orderactions.CartState) (bool, error) {

@@ -284,6 +284,12 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			}
 		}
 		grant, err := preparePersonalZaloDirectGrant(ctx, ai.cfg, req, options.identity, flow, options.scope, settings, plan, options.draft)
+		if err == nil && grant.erpPermissions != nil && grant.erpPermissions.PersonalZaloOrderScope != "" && plan.Allows("order_cart_update") {
+			if model := personalZaloCartReplyModel(ctx, channel, req); model != "" {
+				grant.erpPermissions.CartReplyModel = model
+				grant.permission, err = engine.SignPermissionToken(*grant.erpPermissions, ai.cfg.EncryptionKey)
+			}
+		}
 		if err == nil && options.complaint {
 			// An Internbot draft simulates the complaint write.
 			grant.simulate = options.draft

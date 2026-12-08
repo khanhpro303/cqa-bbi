@@ -2229,6 +2229,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			permCtx.VerifiedZaloCustomerID = customerRec.ID
 		}
 		permCtx.TurnID = turnID
+		if agentPlan.Allows("order_cart_update") {
+			permCtx.CartReplyModel = zaloOACartReplyModel(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, messageText, payload)
+		}
 		permCtx.Complaints = complaintCases
 		if unansweredEnabled && intent == "IN_SCOPE" && classified != "OUT_OF_SCOPE" {
 			permCtx.UnansweredLookupID = uuid.NewString()
