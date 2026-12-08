@@ -135,6 +135,7 @@ func main() {
 
 	// Start scheduler
 	engine.RegisterCampaignOfferSources(recommend.MatchSalesOffer, handlers.LoadCampaignOfferDocumentText)
+	handlers.RegisterCampaignDebtSender(cfg)
 	scheduler, err := engine.NewScheduler(cfg)
 	if err != nil {
 		log.Fatalf("Failed to create scheduler: %v", err)
@@ -158,6 +159,9 @@ func main() {
 		defer stopWatcher()
 		watcher := cloudifyorders.NewWatcher(db.DB, cfg.EncryptionKey)
 		watcher.InternbotDraftSender = handlers.NewPersonalZaloOrderDraftSender(cfg)
+		// Groups with an owner: the priced order and the payment QR go to
+		// the owner privately.
+		watcher.OwnerSender = handlers.NewOwnerNoticeSender(cfg)
 		go watcher.Run(watcherCtx)
 		log.Println("[cloudify-orders] order watcher enabled")
 	}

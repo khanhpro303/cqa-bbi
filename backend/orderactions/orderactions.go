@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -30,9 +31,22 @@ import (
 
 // Draft kinds.
 const (
-	KindCreate = "create"
-	KindUpdate = "update"
-	KindCancel = "cancel"
+	KindCreate    = "create"
+	KindUpdate    = "update"
+	KindCancel    = "cancel"
+	KindApprove   = "approve"
+	KindUnapprove = "unapprove"
+)
+
+// IsApprovalKind reports whether a draft changes Cloudify's approval state.
+func IsApprovalKind(kind string) bool {
+	return kind == KindApprove || kind == KindUnapprove
+}
+
+// Cloudify TRANG_THAI_DUYET values returned after an approval action.
+const (
+	ApprovalStatusPending  = "1"
+	ApprovalStatusApproved = "2"
 )
 
 // Draft statuses.
@@ -62,8 +76,10 @@ const DraftTTL = 10 * time.Minute
 
 // Endpoints of the Cloudify sales-order API.
 const (
-	createEndpoint = "saorders/create"
-	updateEndpoint = "saorders/%d/update"
+	createEndpoint    = "saorders/create"
+	updateEndpoint    = "saorders/%d/update"
+	approveEndpoint   = "saorders/%d/duyet"
+	unapproveEndpoint = "saorders/%d/huy_duyet"
 )
 
 // Reply is how the customer answered a pending draft.
@@ -209,10 +225,7 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 	}
 
 	delete(body, ZaloOrderNoteRevisionField)
-	endpoint := createEndpoint
-	if action.Kind != KindCreate {
-		endpoint = fmt.Sprintf(updateEndpoint, action.OrderID)
-	}
+	endpoint, body := orderWriteRequest(action, body)
 	// Detach from the turn's context: once the request is sent, the result
 	// must be recorded even if the worker's own deadline fires.
 	writeCtx := context.WithoutCancel(ctx)
@@ -227,14 +240,53 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 	}
 
 	code := action.OrderCode
-	if action.Kind == KindCreate {
+	if IsApprovalKind(action.Kind) {
+		if !validApprovalResponse(raw, action) {
+			errText := "Cloudify returned an unverified approval response"
+			finish(writeCtx, action.ID, StatusUnknown, "", string(raw), errText)
+			return Outcome{Status: StatusUnknown, OrderCode: code, Message: unknownText(action)}, nil
+		}
+	} else if action.Kind == KindCreate {
 		if created, ok := CreatedOrderCode(raw); ok {
 			code = created
 		}
 	}
 	finish(writeCtx, action.ID, StatusDone, code, string(raw), "")
 	closeOrderedCart(writeCtx, action.CartID, code)
-	return Outcome{Status: StatusDone, OrderCode: code, Message: doneText(action, code)}, nil
+	return Outcome{Status: StatusDone, OrderCode: code, Message: doneText(action, code, hidesPrices(writeCtx, action))}, nil
+}
+
+func orderWriteRequest(action models.OrderAction, body map[string]any) (string, map[string]any) {
+	switch action.Kind {
+	case KindApprove:
+		return fmt.Sprintf(approveEndpoint, action.OrderID), map[string]any{}
+	case KindUnapprove:
+		return fmt.Sprintf(unapproveEndpoint, action.OrderID), map[string]any{}
+	case KindCreate:
+		return createEndpoint, body
+	default:
+		return fmt.Sprintf(updateEndpoint, action.OrderID), body
+	}
+}
+
+func validApprovalResponse(raw []byte, action models.OrderAction) bool {
+	var response struct {
+		Code int `json:"code"`
+		Data struct {
+			ID             int64  `json:"id"`
+			OrderCode      string `json:"MA_HOA_DON"`
+			ApprovalStatus string `json:"TRANG_THAI_DUYET"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &response) != nil || response.Code != 200 ||
+		response.Data.ID != action.OrderID || strings.TrimSpace(response.Data.OrderCode) != strings.TrimSpace(action.OrderCode) {
+		return false
+	}
+	want := ApprovalStatusApproved
+	if action.Kind == KindUnapprove {
+		want = ApprovalStatusPending
+	}
+	return response.Data.ApprovalStatus == want
 }
 
 func finish(ctx context.Context, id, status, code, result, errText string) {
@@ -250,10 +302,16 @@ func finish(ctx context.Context, id, status, code, result, errText string) {
 func ConfirmedDraftReply(action models.OrderAction) string {
 	switch action.Status {
 	case StatusDone:
-		return doneText(action, action.OrderCode)
+		return doneText(action, action.OrderCode, hidesPrices(context.Background(), action))
 	case StatusFailed:
+		if IsApprovalKind(action.Kind) {
+			return fmt.Sprintf("Dạ ERP đã từ chối yêu cầu %s. Trạng thái duyệt của đơn %s chưa thay đổi.", kindLabel(action.Kind), action.OrderCode)
+		}
 		return "Dạ ERP đã từ chối yêu cầu. Đơn chưa được ghi."
 	case StatusUnknown:
+		if IsApprovalKind(action.Kind) {
+			return fmt.Sprintf("Dạ chưa xác định được ERP đã %s %s hay chưa. Cần đối chiếu trên Cloudify trước khi gửi yêu cầu mới.", kindLabel(action.Kind), action.OrderCode)
+		}
 		return "Dạ chưa xác định được ERP đã ghi đơn hay chưa. Cần đối chiếu trên Cloudify trước khi gửi yêu cầu mới."
 	case StatusExecuting:
 		return "Đơn đang được xử lý. Anh/chị có thể thử gửi lại câu xác nhận để nhận kết quả."
@@ -307,15 +365,25 @@ func kindLabel(kind string) string {
 		return "sửa đơn"
 	case KindCancel:
 		return "huỷ đơn"
+	case KindApprove:
+		return "duyệt đơn"
+	case KindUnapprove:
+		return "huỷ duyệt đơn"
 	}
 	return kind
 }
 
-func doneText(action models.OrderAction, code string) string {
+// hidesPrices reports whether the draft's chat is a group whose owner keeps
+// prices private: its closing message then leaves the amount out.
+func hidesPrices(ctx context.Context, action models.OrderAction) bool {
+	return crmowners.ChatHidesPrices(ctx, db.DB, action.TenantID, action.ChannelID, action.ZaloGroupID)
+}
+
+func doneText(action models.OrderAction, code string, hidePrices bool) string {
 	switch action.Kind {
 	case KindCreate:
 		if action.CartID != "" {
-			return cartClosingText(action, code)
+			return cartClosingText(action, code, hidePrices)
 		}
 		if code != "" {
 			return fmt.Sprintf("✅ Đã tạo đơn %s cho %s.", code, customerLabel(action))
@@ -323,13 +391,17 @@ func doneText(action models.OrderAction, code string) string {
 		return fmt.Sprintf("✅ Đã tạo đơn cho %s.", customerLabel(action))
 	case KindCancel:
 		return fmt.Sprintf("✅ Đã huỷ đơn %s.", code)
+	case KindApprove:
+		return fmt.Sprintf("✅ Đã duyệt đơn %s.", code)
+	case KindUnapprove:
+		return fmt.Sprintf("✅ Đã huỷ duyệt đơn %s.", code)
 	}
 	return fmt.Sprintf("✅ Đã cập nhật đơn %s.", code)
 }
 
 // cartClosingText is the last message of a chat order: what was ordered and
 // what happens next. The order watcher reports later status changes.
-func cartClosingText(action models.OrderAction, code string) string {
+func cartClosingText(action models.OrderAction, code string, hidePrices bool) string {
 	lines, pieces, amount := payloadTotals(action.Payload)
 	var b strings.Builder
 	if code != "" {
@@ -337,7 +409,10 @@ func cartClosingText(action models.OrderAction, code string) string {
 	} else {
 		fmt.Fprintf(&b, "✅ Đã lên đơn cho %s.\n", customerLabel(action))
 	}
-	if lines > 0 {
+	switch {
+	case lines > 0 && hidePrices:
+		fmt.Fprintf(&b, "Đơn gồm %d sản phẩm (%s món).\n", lines, strconv.FormatFloat(pieces, 'f', -1, 64))
+	case lines > 0:
 		fmt.Fprintf(&b, "Đơn gồm %d sản phẩm (%s món), tạm tính %s.\n", lines, strconv.FormatFloat(pieces, 'f', -1, 64), FormatVND(amount))
 	}
 	b.WriteString("Đơn đã vào hệ thống, bên em sẽ xử lý và báo anh/chị khi đơn đổi trạng thái. Cảm ơn anh/chị đã đặt hàng!")

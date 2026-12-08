@@ -20,13 +20,13 @@ import (
 
 func customerDebtLookupTool() erpMCPTool {
 	return newERPMCPTool(agents.ToolLookupCustomerDebt,
-		"Tra số dư phải thu hiện tại, số đã đến hạn (gồm hôm nay và quá hạn), sắp đến hạn và chưa rõ hạn của đúng một tài khoản. Truyền mã khách Cloudify chính xác từ ngữ cảnh hoặc find_customer. Chỉ báo số theo mốc ngày trong kết quả.",
+		"Tra công nợ cuối kỳ hiện tại (closing_balance), khoản sắp đến hạn gần nhất (next_due_amount, next_due_date), số đã đến hạn hôm nay, quá hạn và chưa rõ hạn của đúng một tài khoản. Truyền mã khách Cloudify chính xác từ ngữ cảnh hoặc find_customer. Chỉ báo số theo mốc ngày trong kết quả.",
 		"debt", []string{"customer_code"}, "customer_code")
 }
 
 func customerDebtPublicLookupTool() erpMCPTool {
 	return newERPMCPTool(agents.ToolLookupCustomerDebt,
-		"Tra công nợ hiện tại của các mã khách đã xác thực trong phiên, gồm tổng dư phải thu, đến hạn hôm nay, quá hạn và sắp đến hạn. Gọi không tham số. Chỉ báo số theo mốc ngày trong kết quả. Nếu không có dữ liệu trong phạm vi báo cáo, không khẳng định khách hết nợ.",
+		"Tra công nợ hiện tại của các mã khách đã xác thực trong phiên: công nợ cuối kỳ (closing_balance), khoản sắp đến hạn gần nhất (next_due_amount, next_due_date), đến hạn hôm nay và quá hạn. Gọi không tham số. Chỉ báo số theo mốc ngày trong kết quả. Nếu không có dữ liệu trong phạm vi báo cáo, không khẳng định khách hết nợ.",
 		"debt", nil)
 }
 
@@ -223,7 +223,7 @@ func handleCustomerDebtTool(ctx context.Context, tenantID string, p *engine.Grou
 		customer := report.Customers[0]
 		if customer.Totals.DueAmount <= 0 && customer.Totals.DueSoonAmount <= 0 {
 			return result(gin.H{"status": "no_amount_to_remind", "as_of": report.AsOf,
-				"message": "Chưa có khoản đến hạn hoặc sắp đến hạn trong 7 ngày tới."}, false)
+				"message": "Chưa có khoản đến hạn hoặc sắp đến hạn."}, false)
 		}
 		message, err := customerdebt.Reminder(report, customer, cfg.TemplateFor(customer))
 		if err != nil {

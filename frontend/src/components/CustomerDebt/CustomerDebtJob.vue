@@ -41,11 +41,12 @@
           </div>
           <p class="text-caption text-medium-emphasis mt-2 mb-2">{{ $t('debt_scope_hint') }}</p>
           <p class="text-caption text-medium-emphasis">{{ scheduleText }}</p>
+          <p v-if="report.due_dates_estimated" class="text-caption text-medium-emphasis mt-2">{{ $t('debt_due_dates_estimated') }}</p>
         </v-card>
 
         <div class="debt-summary-grid mb-4">
           <v-card v-for="metric in metrics" :key="metric.field" variant="flat" border class="pa-4">
-            <div class="text-body-2 text-medium-emphasis">{{ $t(metric.label) }}</div>
+            <div class="text-body-2 text-medium-emphasis">{{ $t(metric.label, { days: soonDays }) }}</div>
             <div class="text-h6 font-weight-bold mt-1" :class="metric.field === 'overdue_amount' && report.totals.overdue_amount > 0 ? 'text-error' : undefined">
               {{ amount(report.totals[metric.field]) }}
             </div>
@@ -119,6 +120,7 @@
           :customer="selected"
           :base="base"
           :currency="report.currency"
+          :soon-days="soonDays"
           :can-send="canEdit && authStore.canEdit('crm')"
           @close="selected = null"
         />
@@ -164,6 +166,7 @@ const initialLoading = ref(true)
 const starting = ref(false)
 const running = computed(() => starting.value || snapshot.value?.latest_run?.status === 'running')
 const report = computed(() => snapshot.value?.report)
+const soonDays = computed(() => report.value?.upcoming_days || 7)
 const scopeChanged = computed(() => {
   const config = snapshot.value?.config
   const current = report.value
@@ -200,7 +203,7 @@ const headers = computed(() => [
   { title: t('debt_total'), key: 'totals.total_outstanding', align: 'end' },
   { title: t('debt_due'), key: 'totals.due_amount', align: 'end' },
   { title: t('debt_overdue'), key: 'totals.overdue_amount', align: 'end' },
-  { title: t('debt_soon'), key: 'totals.due_soon_amount', align: 'end' },
+  { title: t('debt_soon', { days: soonDays.value }), key: 'totals.due_soon_amount', align: 'end' },
   { title: t('debt_oldest_due'), key: 'oldest_due_date' },
   { title: t('actions'), key: 'actions', sortable: false },
 ] as const)
@@ -208,7 +211,7 @@ const balanceFilters = computed(() => [
   { title: t('debt_filter_all'), value: 'all' },
   { title: t('debt_overdue'), value: 'overdue_amount' },
   { title: t('debt_today'), value: 'due_today_amount' },
-  { title: t('debt_soon'), value: 'due_soon_amount' },
+  { title: t('debt_soon', { days: soonDays.value }), value: 'due_soon_amount' },
   { title: t('debt_unknown'), value: 'unknown_due_amount' },
   { title: t('debt_credit'), value: 'credit_amount' },
 ])

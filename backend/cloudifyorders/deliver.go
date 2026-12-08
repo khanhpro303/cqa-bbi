@@ -29,9 +29,12 @@ const (
 
 // Recipient is one Zalo group (GMF) that serves the order's customer code.
 type Recipient struct {
-	GroupID     string
-	ChannelID   string
-	Name        string
+	GroupID   string
+	ChannelID string
+	Name      string
+	// HidePrices: the group has an owner, so it gets the order without
+	// prices (RenderForPricelessGroup) and the owner gets it privately.
+	HidePrices  bool
 	zaloGroupID string
 	customerMA  string
 }
@@ -66,9 +69,17 @@ func (s ZaloGroupSender) Recipients(tenantID, customerCode string) ([]Recipient,
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]string, 0, len(groups))
+	for _, g := range groups {
+		ids = append(ids, g.ID)
+	}
+	owned, err := GroupsWithOwners(context.Background(), s.DB, tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Recipient, 0, len(groups))
 	for _, g := range groups {
-		out = append(out, Recipient{GroupID: g.ID, ChannelID: g.ChannelID, Name: g.Name, zaloGroupID: g.ZaloGroupID, customerMA: code})
+		out = append(out, Recipient{GroupID: g.ID, ChannelID: g.ChannelID, Name: g.Name, HidePrices: owned[g.ID], zaloGroupID: g.ZaloGroupID, customerMA: code})
 	}
 	return out, nil
 }
@@ -181,7 +192,30 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 	tracked, track := sender.(trackedOrderSender)
 	track = track && event.Kind == KindCreated && event.OrderID > 0 && event.OrderCode != ""
 	isReceipt := event.Kind == KindCreated && event.ReceiptData != "" && !settings.PaymentAccount.IsEmpty()
-	if isReceipt {
+	priced := false
+	for _, to := range recipients {
+		priced = priced || !to.HidePrices
+	}
+	// Groups with an owner get the order without prices; the owner gets the
+	// priced one privately (owner notices).
+	sendPriceless := func(to Recipient) error {
+		text := RenderForPricelessGroup(settings, event)
+		if text == "" {
+			return errors.New("empty priceless template")
+		}
+		if !track {
+			return sender.Send(ctx, tenantID, to, text)
+		}
+		return sendOrderConfirmation(ctx, database, event, ma, to, func(current models.CloudifyOrderConfirmation, _ recordReceiptPage) (string, string, error) {
+			if current.ReceiptDelivery != nil {
+				return "", "", errors.New("receipt delivery started before the group got an owner")
+			}
+			return tracked.sendTrackedText(ctx, tenantID, to, text)
+		})
+	}
+	if !priced {
+		send = func(Recipient) error { return errors.New("no priced recipient") }
+	} else if isReceipt {
 		imageSender, ok := sender.(receiptSender)
 		if !ok {
 			return retryOrFail(event, "image sender unavailable")
@@ -222,7 +256,11 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 	}
 	sent, failures := 0, []string{}
 	for _, to := range recipients {
-		if err := send(to); err != nil {
+		deliver := send
+		if to.HidePrices {
+			deliver = sendPriceless
+		}
+		if err := deliver(to); err != nil {
 			failures = append(failures, fmt.Sprintf("%s: %v", to.Name, err))
 			continue
 		}

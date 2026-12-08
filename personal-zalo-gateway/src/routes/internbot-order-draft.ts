@@ -15,6 +15,7 @@ interface OrderDraftBody {
   channelId?: unknown;
   accountExternalId?: unknown;
   groupId?: unknown;
+  userId?: unknown;
   deliveryId?: unknown;
   filename?: unknown;
   imageBase64?: unknown;
@@ -70,6 +71,7 @@ interface OrderNoticeBody {
   channelId?: unknown;
   accountExternalId?: unknown;
   groupId?: unknown;
+  userId?: unknown;
   deliveryId?: unknown;
   text?: unknown;
 }
@@ -123,11 +125,24 @@ export function registerOrderNoticeRoute(
   });
 }
 
+// orderThread reads the destination: a group (groupId) or, for a private
+// notice to a CRM group's owner, one person (userId). Exactly one is set.
+// The user kind enters the digest; group digests stay as they were.
+function orderThread(body: { groupId?: unknown; userId?: unknown; accountExternalId?: unknown }) {
+  const hasGroup = body.groupId !== undefined;
+  const hasUser = body.userId !== undefined;
+  if (hasGroup === hasUser) return null;
+  const threadId = hasGroup ? body.groupId : body.userId;
+  if (typeof threadId !== 'string' || !zaloId.test(threadId) || threadId === body.accountExternalId) return null;
+  return { threadType: hasUser ? 'user' as const : 'group' as const, threadId };
+}
+
 export function decodeOrderNoticeBody(body: OrderNoticeBody) {
-  if (typeof body.tenantId !== 'string' || body.tenantId.length < 1 || body.tenantId.length > 128 ||
+  const thread = orderThread(body);
+  if (!thread ||
+      typeof body.tenantId !== 'string' || body.tenantId.length < 1 || body.tenantId.length > 128 ||
       typeof body.channelId !== 'string' || body.channelId.length < 1 || body.channelId.length > 128 ||
       typeof body.accountExternalId !== 'string' || !zaloId.test(body.accountExternalId) ||
-      typeof body.groupId !== 'string' || !zaloId.test(body.groupId) || body.groupId === body.accountExternalId ||
       typeof body.deliveryId !== 'string' || !deliveryId.test(body.deliveryId) ||
       typeof body.text !== 'string' || body.text.trim() !== body.text || !body.text || body.text.includes('\0') ||
       Array.from(body.text).length > maxNoticeCharacters) return null;
@@ -138,20 +153,22 @@ export function decodeOrderNoticeBody(body: OrderNoticeBody) {
     tenantId: body.tenantId,
     channelId: body.channelId,
     accountExternalId: body.accountExternalId,
-    groupId: body.groupId,
+    groupId: thread.threadId,
     deliveryId: body.deliveryId,
+    ...(thread.threadType === 'user' ? { threadType: 'user' } : {}),
   })).digest('hex');
   return {
     tenantId: body.tenantId, channelId: body.channelId, accountExternalId: body.accountExternalId,
-    groupId: body.groupId, deliveryId: body.deliveryId, caption: body.text, digest,
+    groupId: thread.threadId, threadType: thread.threadType, deliveryId: body.deliveryId, caption: body.text, digest,
   };
 }
 
 function decodeOrderDraftBody(body: OrderDraftBody) {
-  if (typeof body.tenantId !== 'string' || body.tenantId.length < 1 || body.tenantId.length > 128 ||
+  const thread = orderThread(body);
+  if (!thread ||
+      typeof body.tenantId !== 'string' || body.tenantId.length < 1 || body.tenantId.length > 128 ||
       typeof body.channelId !== 'string' || body.channelId.length < 1 || body.channelId.length > 128 ||
       typeof body.accountExternalId !== 'string' || !zaloId.test(body.accountExternalId) ||
-      typeof body.groupId !== 'string' || !zaloId.test(body.groupId) || body.groupId === body.accountExternalId ||
       typeof body.deliveryId !== 'string' || !deliveryId.test(body.deliveryId) ||
       typeof body.filename !== 'string' || !pngFilename.test(body.filename) ||
       typeof body.caption !== 'string' || body.caption.trim() !== body.caption || !body.caption || body.caption.length > 4_000 ||
@@ -171,14 +188,15 @@ function decodeOrderDraftBody(body: OrderDraftBody) {
     tenantId: body.tenantId,
     channelId: body.channelId,
     accountExternalId: body.accountExternalId,
-    groupId: body.groupId,
+    groupId: thread.threadId,
     deliveryId: body.deliveryId,
     filename: body.filename,
     caption: body.caption,
+    ...(thread.threadType === 'user' ? { threadType: 'user' } : {}),
   })).digest('hex');
   return {
     tenantId: body.tenantId, channelId: body.channelId, accountExternalId: body.accountExternalId,
-    groupId: body.groupId, deliveryId: body.deliveryId, filename: body.filename, caption: body.caption,
+    groupId: thread.threadId, threadType: thread.threadType, deliveryId: body.deliveryId, filename: body.filename, caption: body.caption,
     image, width, height, digest,
   };
 }

@@ -149,6 +149,12 @@ type cloudifyOrderSettingsBody struct {
 	TplDeliveryStarted    *string  `json:"template_delivery_started"`
 	TplDeliveryStatus     *string  `json:"template_delivery_status"`
 	DeliveryEndpoint      *string  `json:"delivery_endpoint"`
+	// Groups with an owner (CRM › Nhóm › Chủ nhóm).
+	OwnerNotifyEnabled *bool   `json:"owner_notify_enabled"`
+	TplOwnerCreated    *string `json:"template_owner_created"`
+	TplOwnerUpdated    *string `json:"template_owner_updated"`
+	TplGroupCreated    *string `json:"template_group_created"`
+	TplGroupUpdated    *string `json:"template_group_updated"`
 }
 
 // GetCloudifyOrderWatch returns settings, watcher status and recent events.
@@ -199,6 +205,12 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 			"template_delivery_started":  settings.Templates[cloudifyorders.KindDeliveryStarted],
 			"template_delivery_status":   settings.Templates[cloudifyorders.KindDeliveryStatus],
 			"delivery_endpoint":          settings.Delivery.Endpoint,
+			"owner_notify_enabled":       settings.OwnerNotifyEnabled,
+			"template_owner_created":     settings.OwnerTemplates[cloudifyorders.KindCreated],
+			"template_owner_updated":     settings.OwnerTemplates[cloudifyorders.KindUpdated],
+			"template_group_created":     settings.GroupTemplates[cloudifyorders.KindCreated],
+			"template_group_updated":     settings.GroupTemplates[cloudifyorders.KindUpdated],
+			"owner_notice_prefix":        cloudifyorders.OwnerNoticePrefix,
 		},
 		"status": gin.H{
 			"seeded_at":    watch.SeededAt,
@@ -271,6 +283,9 @@ func SaveCloudifyOrderWatch(c *gin.Context) {
 		}
 		values[cloudifyorders.KeyPollSeconds] = strconv.Itoa(*body.PollSeconds)
 	}
+	if body.OwnerNotifyEnabled != nil {
+		values[cloudifyorders.KeyOwnerNotifyEnabled] = strconv.FormatBool(*body.OwnerNotifyEnabled)
+	}
 	if err := applyCloudifyDeliverySettings(body, values); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
@@ -281,6 +296,10 @@ func SaveCloudifyOrderWatch(c *gin.Context) {
 		cloudifyorders.KeyTplUpdated:         body.TplUpdated,
 		cloudifyorders.KeyDeliveryTplStarted: body.TplDeliveryStarted,
 		cloudifyorders.KeyDeliveryTplStatus:  body.TplDeliveryStatus,
+		cloudifyorders.KeyTplOwnerCreated:    body.TplOwnerCreated,
+		cloudifyorders.KeyTplOwnerUpdated:    body.TplOwnerUpdated,
+		cloudifyorders.KeyTplGroupCreated:    body.TplGroupCreated,
+		cloudifyorders.KeyTplGroupUpdated:    body.TplGroupUpdated,
 	} {
 		if tpl != nil {
 			if len([]rune(*tpl)) > 1000 {

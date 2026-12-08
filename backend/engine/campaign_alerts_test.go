@@ -16,7 +16,7 @@ func TestFriendlyRunError(t *testing.T) {
 	}{
 		{"group not found", "group_not_found", "Nhóm không tồn tại"},
 		{"group has no zalo group", "group_has_no_zalo_group", "Nhóm chưa liên kết nhóm Zalo"},
-		{"channel inactive", "channel_inactive", "Kênh Zalo OA đang tắt"},
+		{"channel inactive", "channel_inactive", "Kênh gửi đang tắt"},
 		{"image partial failure", "text sent but 2/3 image(s) failed: image 1/3: boom", "Gửi chữ OK nhưng 2/3 ảnh lỗi"},
 		{"empty", "", "Lỗi không xác định"},
 		{"raw passthrough", "zalo error code 213", "zalo error code 213"},

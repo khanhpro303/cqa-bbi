@@ -32,6 +32,9 @@
               <div v-if="c.offer" class="text-caption text-medium-emphasis mt-1">
                 {{ $t('campaign_kind_offer') }} · {{ c.offer.sku }}
               </div>
+              <div v-else-if="c.debt" class="text-caption text-medium-emphasis mt-1">
+                {{ $t('campaign_kind_debt') }}
+              </div>
             </td>
             <td>
               <v-chip :color="statusColor(c.status)" size="small" variant="flat" class="font-weight-bold">
@@ -134,7 +137,7 @@
     <v-dialog v-model="sendConfirmOpen" max-width="460">
       <v-card>
         <v-card-title class="text-subtitle-1 font-weight-bold px-6 pt-5">
-          {{ $t(sendConfirmInfo ? 'campaign_send_early_title' : 'campaign_offer_send_title') }}
+          {{ $t(sendConfirmInfo ? 'campaign_send_early_title' : sendConfirm?.debt ? 'campaign_debt_send_title' : 'campaign_offer_send_title') }}
         </v-card-title>
         <v-card-text class="px-6 pb-0">
           <template v-if="sendConfirmInfo">
@@ -145,6 +148,9 @@
           </template>
           <div v-if="sendConfirm?.offer" class="text-body-2 text-medium-emphasis mt-2">
             {{ $t('campaign_offer_send_note') }}
+          </div>
+          <div v-else-if="sendConfirm?.debt" class="text-body-2 text-medium-emphasis mt-2">
+            {{ $t('campaign_debt_send_note') }}
           </div>
         </v-card-text>
         <v-card-actions class="px-6 pb-5 pt-3 ga-2">
@@ -177,7 +183,7 @@ import {
 import api from '../../api'
 import { useChannelStore } from '../../stores/channels'
 import { useCampaignWarningsStore } from '../../stores/campaignWarnings'
-import type { Campaign, CampaignGroupOption, CampaignStatus, SelectOption } from './types'
+import type { Campaign, CampaignChannelOption, CampaignGroupOption, CampaignStatus } from './types'
 
 const emit = defineEmits<{ notify: [text: string, color: string]; changed: [] }>()
 
@@ -190,28 +196,31 @@ const warningsStore = useCampaignWarningsStore()
 // Real reference data — GMF groups and Zalo OA channels (all of them, including
 // deactivated ones, so the user can still see/pick them and get warned).
 const groups = ref<CampaignGroupOption[]>([])
-const channels = ref<SelectOption[]>([])
+const channels = ref<CampaignChannelOption[]>([])
 const inactiveChannelIds = ref<Set<string>>(new Set())
 
 async function loadReferenceData() {
   try {
-    const { data } = await api.get<{ id: string; name: string; channel_id?: string; zalo_group_id?: string }[]>(`/tenants/${tenantId.value}/crm/groups`)
+    const { data } = await api.get<{ id: string; name: string; channel_id?: string; zalo_group_id?: string; customer_code?: string; customer_codes?: string[] }[]>(`/tenants/${tenantId.value}/crm/groups`)
     groups.value = (data ?? []).map((group) => ({
       id: group.id,
       name: group.name,
       channelId: group.channel_id,
       zaloGroupId: group.zalo_group_id,
+      customerCodes: group.customer_codes?.length ? group.customer_codes : group.customer_code ? [group.customer_code] : [],
     }))
   } catch {
     groups.value = []
   }
   try {
     await channelStore.fetchChannels(tenantId.value)
-    const oa = channelStore.channels.filter((ch) => ch.channel_type === 'zalo_oa')
-    inactiveChannelIds.value = new Set(oa.filter((ch) => !ch.is_active).map((ch) => ch.id))
-    channels.value = oa.map((ch) => ({
+    // Zalo OA channels serve every campaign; personal Zalo only debt notices.
+    const usable = channelStore.channels.filter((ch) => ch.channel_type === 'zalo_oa' || ch.channel_type === 'personal_zalo_import')
+    inactiveChannelIds.value = new Set(usable.filter((ch) => !ch.is_active).map((ch) => ch.id))
+    channels.value = usable.map((ch) => ({
       id: ch.id,
-      name: ch.is_active ? ch.name : `${ch.name} ${t('campaign_channel_inactive_suffix')}`,
+      channelType: ch.channel_type as CampaignChannelOption['channelType'],
+      name: `${ch.name}${ch.channel_type === 'personal_zalo_import' ? ` ${t('campaign_channel_personal_suffix')}` : ''}${ch.is_active ? '' : ` ${t('campaign_channel_inactive_suffix')}`}`,
     }))
   } catch {
     channels.value = []
@@ -302,7 +311,7 @@ const sendConfirmInfo = computed(() =>
 function onSendNow(c: Campaign) {
   // Warn before sending a one-time campaign ahead of its scheduled time;
   // otherwise (recurring, or already due) send immediately as before.
-  if (c.offer || earliestPendingOnce(c)) {
+  if (c.offer || c.debt || earliestPendingOnce(c)) {
     sendConfirm.value = c
     return
   }
@@ -319,11 +328,14 @@ async function confirmSendNow() {
 async function doSendNow(c: Campaign) {
   busyId.value = c.id
   try {
-    const { sent, fail } = await sendNow(c.id, !!c.offer)
+    const personalized = !!c.offer || !!c.debt
+    const { sent, fail } = await sendNow(c.id, personalized)
     await load()
     emit('changed')
-    if (c.offer && fail > 0) {
+    if (personalized && fail > 0) {
       emit('notify', t('campaign_offer_send_partial', { sent, fail }), 'warning')
+    } else if (c.debt && sent === 0) {
+      emit('notify', t('campaign_debt_send_none'), 'warning')
     } else if (c.offer && sent === 0) {
       emit('notify', t('campaign_offer_send_none'), 'warning')
     } else {

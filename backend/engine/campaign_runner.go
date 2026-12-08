@@ -63,8 +63,13 @@ func prepareCampaignBroadcast(ctx context.Context, campaignID, tenantID string) 
 	}
 
 	// Guard: the channel must exist and be active, otherwise webhook/automation is off.
+	// Debt notices may also go out through a personal Zalo channel.
+	channelTypes := []string{"zalo_oa"}
+	if campaign.Debt != nil {
+		channelTypes = append(channelTypes, personalZaloChannelType)
+	}
 	var channel models.Channel
-	if err := db.DB.Where("id = ? AND tenant_id = ? AND channel_type = ?", campaign.ChannelID, tenantID, "zalo_oa").First(&channel).Error; err != nil {
+	if err := db.DB.Where("id = ? AND tenant_id = ? AND channel_type IN ?", campaign.ChannelID, tenantID, channelTypes).First(&channel).Error; err != nil {
 		return nil, ErrCampaignChannelNotFound
 	}
 	if !channel.IsActive {
@@ -74,6 +79,10 @@ func prepareCampaignBroadcast(ctx context.Context, campaignID, tenantID string) 
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, errors.New("campaign_config_unavailable")
+	}
+	if channel.ChannelType == personalZaloChannelType {
+		// The personal Zalo gateway sends; there is no OA adapter.
+		return &campaignBroadcast{campaign: &campaign, channel: &channel, tenantID: tenantID, cfg: cfg}, nil
 	}
 	credBytes, err := pkg.Decrypt(channel.CredentialsEncrypted, cfg.EncryptionKey)
 	if err != nil {
@@ -85,7 +94,7 @@ func prepareCampaignBroadcast(ctx context.Context, campaignID, tenantID string) 
 	}
 	adapter := zalotoken.NewAdapter(channel.ID, zaloCreds, cfg.EncryptionKey)
 	var attachmentIDs []string
-	if campaign.Offer == nil {
+	if !campaign.Personalized() {
 		attachmentIDs = uploadCampaignImages(ctx, adapter, campaign.Images())
 	}
 
@@ -163,6 +172,9 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 	case group.ZaloGroupID == "":
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "group_has_no_zalo_group"
 		fail = 1
+	case b.campaign.Debt != nil:
+		b.fireDebt(ctx, group, seg, &run)
+		sent, fail = run.SentCount, run.FailCount
 	case b.campaign.Offer != nil:
 		b.fireOffer(ctx, group, seg, &run)
 		sent, fail = run.SentCount, run.FailCount
@@ -257,7 +269,7 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 	var failedRuns []models.CampaignRun
 	for i := range b.campaign.Segments {
 		seg := b.campaign.Segments[i]
-		if b.campaign.Offer != nil && ctx.Err() != nil {
+		if b.campaign.Personalized() && ctx.Err() != nil {
 			return sent, fail, ctx.Err()
 		}
 		s, f, run := b.fireSegment(ctx, seg, nil)
@@ -268,7 +280,7 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 		}
 
 		if seg.ScheduleKind == "once" {
-			if b.campaign.Offer != nil && (f > 0 || ctx.Err() != nil || run.ErrorMessage == "offer_destination_changed") {
+			if b.campaign.Personalized() && (f > 0 || ctx.Err() != nil || run.ErrorMessage == "offer_destination_changed") {
 				hasFutureRun = hasFutureRun || (seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()))
 				continue
 			}
@@ -280,7 +292,7 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 			hasFutureRun = true
 		}
 	}
-	if b.campaign.Offer != nil && ctx.Err() != nil {
+	if b.campaign.Personalized() && ctx.Err() != nil {
 		return sent, fail, ctx.Err()
 	}
 
@@ -292,7 +304,7 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 	}
 	previousStatus := b.campaign.Status
 	statusUpdate := db.DB.Model(b.campaign)
-	if b.campaign.Offer != nil {
+	if b.campaign.Personalized() {
 		statusUpdate = statusUpdate.Where("status = ? AND updated_at = ?", previousStatus, b.campaign.UpdatedAt)
 		if status == "done" {
 			statusUpdate = statusUpdate.Where("NOT EXISTS (?)", db.DB.Model(&models.CampaignRun{}).Select("1").
@@ -300,13 +312,13 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 		}
 	}
 	statusChanged := false
-	if b.campaign.Offer == nil || previousStatus != status {
+	if !b.campaign.Personalized() || previousStatus != status {
 		updated := statusUpdate.Updates(map[string]interface{}{"status": status, "updated_at": time.Now()})
 		statusChanged = updated.RowsAffected > 0 && previousStatus != status
 	}
 
 	// Drop any pending OneTimeJob for the once-segments we just consumed.
-	if consumedOnce || (b.campaign.Offer != nil && statusChanged) {
+	if consumedOnce || (b.campaign.Personalized() && statusChanged) {
 		if sched := GetDefaultScheduler(); sched != nil {
 			sched.ReloadCampaignJobs()
 		}

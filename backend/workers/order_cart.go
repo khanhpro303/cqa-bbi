@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 
+	"github.com/vietbui/chat-quality-agent/crmowners"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 )
@@ -30,13 +32,19 @@ func appendOrderCartContext(ctx context.Context, tenantID, workKey string, permi
 	if permissions != nil && permissions.AgentType != "" {
 		agentType = permissions.AgentType
 	}
-	rendered := orderactions.RenderCartForAgent(nil, state, agentType)
+	hidePrices := permissions != nil && crmowners.ChatHidesPrices(ctx, db.DB, tenantID, permissions.ChannelID, permissions.ZaloGroupID)
+	rendered := orderactions.RenderCartForChat(nil, state, agentType, hidePrices)
 	if open {
-		rendered = orderactions.RenderCartForAgent(cart, state, agentType)
+		rendered = orderactions.RenderCartForChat(cart, state, agentType, hidePrices)
 	}
 	block := engine.BuildTaskPrompt(tenantID, engine.PromptOrderCart, map[string]string{"cart": rendered})
 	if strings.TrimSpace(block) == "" {
 		return systemPrompt
+	}
+	if hidePrices {
+		if rule := strings.TrimSpace(engine.BuildTaskPrompt(tenantID, engine.PromptOrderPricesHidden, nil)); rule != "" {
+			block += "\n\n" + rule
+		}
 	}
 	if permissions != nil && permissions.CartReplyModel != "" {
 		block += "\n\nMã sản phẩm của câu hỏi khách đang trả lời: " + permissions.CartReplyModel +

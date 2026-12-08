@@ -12,6 +12,12 @@ export const reminderTokens = [
   'oldest_due_date',
   'currency',
   'credit_amount',
+  'closing_balance',
+  'next_due_date',
+  'next_due_amount',
+  'days_until_due',
+  'overdue_days',
+  'upcoming_days',
 ] as const
 
 export interface CustomerDebtConfig {
@@ -23,6 +29,7 @@ export interface CustomerDebtConfig {
   reminder_template: string
   overdue_reminder_template: string
   upcoming_reminder_template: string
+  upcoming_days?: number
 }
 
 export interface CustomerDebtTotals {
@@ -47,6 +54,10 @@ export interface CustomerDebtCustomer {
   name: string
   totals: CustomerDebtTotals
   oldest_due_date?: string
+  closing_balance?: number
+  next_due_date?: string
+  next_due_amount?: number
+  days_until_next_due?: number
 }
 
 export interface CustomerDebtReport {
@@ -54,6 +65,8 @@ export interface CustomerDebtReport {
   start_date: string
   branch: string
   currency: string
+  upcoming_days?: number
+  due_dates_estimated?: boolean
   totals: CustomerDebtTotals
   customers: CustomerDebtCustomer[] | null
 }
@@ -81,6 +94,7 @@ export function defaultCustomerDebtConfig(): CustomerDebtConfig {
     reminder_template: '',
     overdue_reminder_template: '',
     upcoming_reminder_template: '',
+    upcoming_days: 7,
   }
 }
 
@@ -99,6 +113,8 @@ export function customerDebtToday(): string {
 export function customerDebtConfigProblem(config: CustomerDebtConfig): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(config.start_date) || config.start_date > customerDebtToday()) return 'debt_validation_start'
   if (config.currency.trim() && !/^[A-Za-z]{3}$/.test(config.currency.trim())) return 'debt_validation_currency'
+  const days = config.upcoming_days ?? 7
+  if (!Number.isInteger(days) || days < 1 || days > 90) return 'debt_validation_upcoming_days'
   const allowedTokens: readonly string[] = reminderTokens
   for (const template of [config.reminder_template, config.overdue_reminder_template, config.upcoming_reminder_template]) {
     if ([...template].length > 2000) return 'debt_validation_template_length'

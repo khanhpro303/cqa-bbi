@@ -2,6 +2,7 @@ package customerdebt
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/xuri/excelize/v2"
@@ -51,10 +52,13 @@ func Workbook(report Report, customer Customer) (string, []byte, error) {
 		{"Số dư đã đến hạn", t.DueAmount.Float64()},
 		{"Trong đó quá hạn", t.OverdueAmount.Float64()},
 		{"Trong đó đến hạn hôm nay", t.DueTodayAmount.Float64()},
-		{"Sắp đến hạn trong 7 ngày", t.DueSoonAmount.Float64()},
+		{fmt.Sprintf("Sắp đến hạn trong %d ngày", report.upcomingWindow()), t.DueSoonAmount.Float64()},
 		{"Chưa đến hạn", t.FutureAmount.Float64()},
 		{"Chưa có hạn thanh toán", t.UnknownDueAmount.Float64()},
 		{"Tổng số dư âm (giá trị tuyệt đối)", t.CreditAmount.Float64()},
+	}
+	if report.DueDatesEstimated {
+		summaryRows = append(summaryRows, []any{"Ghi chú", "Hạn thanh toán ước tính từ chứng từ bán hàng, coi tiền đã thu trả cho chứng từ cũ trước."})
 	}
 	if err := writeRows(list, summary, 1, summaryRows); err != nil {
 		return "", nil, err
@@ -80,8 +84,12 @@ func Workbook(report Report, customer Customer) (string, []byte, error) {
 		return "", nil, err
 	}
 	for index, document := range customer.Documents {
+		number := document.DocumentNumber
+		if number == estimatedDocumentNote {
+			number = "Chưa xác định chứng từ"
+		}
 		row := []any{
-			document.DocumentNumber, document.InvoiceNumber, document.OrderNumber,
+			number, document.InvoiceNumber, document.OrderNumber,
 			displayDate(document.DocumentDate), displayDate(document.DueDate), optionalAmount(document.Debt),
 			optionalAmount(document.Paid), document.Balance.Float64(), balanceStatusLabel(document.Status),
 		}

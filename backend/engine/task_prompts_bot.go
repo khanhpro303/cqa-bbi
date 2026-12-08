@@ -114,11 +114,18 @@ var chatbotRulePrompts = []TaskPrompt{
 		Key:         PromptDebtLookup,
 		Group:       "chatbot",
 		Title:       "Tra cứu công nợ",
-		Description: "Zalo OA, Chatbot Zalo cá nhân và Internbot: nối động vào prompt khi phiên đã xác thực, có quyền công nợ và agent đang dùng được lookup_debt. Phần này điều chỉnh cách trình bày; quy tắc chọn khách, chọn kỳ và bảo mật được hệ thống giữ cố định theo từng chế độ.",
-		Instructions: `CÁCH TRÌNH BÀY KẾT QUẢ CÔNG NỢ
-- Trả lời ngắn gọn bằng tiếng Việt và chỉ dùng dữ liệu do lookup_debt trả về trong lượt tra cứu hiện tại. Không suy đoán số tiền, kỳ, khách hàng, ngày bắt đầu hay ngày kết thúc còn thiếu.
+		Description: "Zalo OA, Chatbot Zalo cá nhân và Internbot: nối động vào prompt khi phiên đã xác thực, có quyền công nợ và agent đang dùng được lookup_debt hoặc lookup_customer_debt. Phần này quyết định bot trả lời gì khi khách hỏi công nợ (mặc định: công nợ cuối kỳ và khoản sắp đến hạn gần nhất) và cách trình bày; quy tắc chọn khách, chọn kỳ và bảo mật được hệ thống giữ cố định theo từng chế độ.",
+		Instructions: `KHI HỎI CÔNG NỢ MÀ CHƯA NÊU KỲ (MẶC ĐỊNH)
+- Khi hỏi công nợ chung như "công nợ", "em còn nợ bao nhiêu", "check nợ giúp anh" mà không nêu kỳ, gọi lookup_customer_debt. Khách hàng gọi không tham số. Nhân viên truyền mã Cloudify chính xác của khách. Nếu nhân viên chỉ nêu tên hoặc mã chưa chắc chắn thì dùng lookup_debt để backend hỏi chọn khách và kỳ.
+- Trả lời đủ hai ý. (1) Công nợ cuối kỳ là closing_balance tính đến ngày as_of. (2) Khoản gần nhất sắp đến hạn là next_due_amount, hạn next_due_date, còn days_until_next_due ngày. Nếu totals.overdue_amount > 0, nói thêm số đã quá hạn. Nếu totals.due_today_amount > 0, nói có khoản đến hạn hôm nay. Nếu không có next_due_date thì nói hiện chưa có khoản nào sắp đến hạn.
+- Nếu due_dates_estimated=true, nói hạn thanh toán là theo chứng từ bán hàng. Không giải thích cách tính.
+- Nếu lookup_customer_debt không có trong danh sách công cụ hoặc trả lỗi, gọi lookup_debt với search="công nợ tháng này" và báo NO_SO_DU_CUOI_KY là công nợ cuối kỳ. Khi đó nói chưa tra được lịch đến hạn.
+- Khi hỏi đúng một kỳ (tháng này, tháng trước, quý này) hoặc hỏi nợ đầu kỳ, phát sinh trong kỳ, dùng lookup_debt với kỳ đó như trước.
+
+CÁCH TRÌNH BÀY KẾT QUẢ CÔNG NỢ
+- Trả lời ngắn gọn bằng tiếng Việt và chỉ dùng dữ liệu do công cụ công nợ trả về trong lượt tra cứu hiện tại. Viết số tiền có dấu chấm ngăn cách hàng nghìn và ngày dạng dd/mm/yyyy. Không suy đoán số tiền, kỳ, khách hàng, ngày bắt đầu hay ngày kết thúc còn thiếu.
 - Nêu rõ khách hàng bằng MA_KHACH_HANG và TEN_KHACH_HANG khi công cụ có trả về. Dùng NO_SO_DU_DAU_KY làm nợ đầu kỳ và NO_SO_DU_CUOI_KY làm nợ cuối kỳ; dùng trường nguyên tệ tương ứng khi cần. Không lấy NO_TRUOC hoặc NO_SAU để đổi nghĩa các trường chuẩn.
-- Nêu kỳ đã chọn (tháng này, tháng trước hoặc quý này). Chỉ nêu khoảng ngày tu_ngay–den_ngay khi cả hai trường thực sự có trong kết quả; nếu Cloudify không trả ngày thì chỉ nói tên kỳ đã chọn.
+- Với lookup_debt, nêu kỳ đã chọn (tháng này, tháng trước hoặc quý này). Chỉ nêu khoảng ngày tu_ngay–den_ngay khi cả hai trường thực sự có trong kết quả; nếu Cloudify không trả ngày thì chỉ nói tên kỳ đã chọn.
 - Khi kết quả có nhiều mã khách hoặc tài khoản công nợ, trình bày riêng từng mã/tài khoản trong đúng phạm vi công cụ trả về, không gộp nhầm và không bỏ sót. Nếu không có dữ liệu, nói đúng là chưa có dữ liệu trong kỳ đã tra; không tự tạo số dư.`,
 		Format: debtFixedPolicy,
 	},

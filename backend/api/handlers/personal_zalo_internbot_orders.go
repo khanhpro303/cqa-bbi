@@ -49,6 +49,14 @@ func (s *personalZaloOrderDraftSender) Recipients(ctx context.Context, tenantID,
 		return nil, err
 	}
 	sourceGroups := personalZaloCustomerGroupIDs(groups)
+	groupIDs := make([]string, 0, len(groups))
+	for _, group := range groups {
+		groupIDs = append(groupIDs, group.ID)
+	}
+	owned, err := cloudifyorders.GroupsWithOwners(ctx, s.database, tenantID, groupIDs)
+	if err != nil {
+		return nil, err
+	}
 	var channels []models.Channel
 	if err := s.database.WithContext(ctx).
 		Where("tenant_id = ? AND channel_type = ? AND is_active = ?", tenantID, "personal_zalo_import", true).
@@ -75,7 +83,7 @@ func (s *personalZaloOrderDraftSender) Recipients(ctx context.Context, tenantID,
 				if allowed {
 					recipients = append(recipients, cloudifyorders.InternbotDraftRecipient{
 						ChannelID: channel.ID, AccountExternalID: channel.ExternalID, GroupID: group.ZaloGroupID,
-						CustomerDelivery: true,
+						CustomerDelivery: true, HidePrices: owned[group.ID],
 					})
 				}
 			}
@@ -99,9 +107,15 @@ func (s *personalZaloOrderDraftSender) Recipients(ctx context.Context, tenantID,
 		if servesCustomer {
 			continue
 		}
+		// The supervisors forward the draft into the customer's group: keep
+		// it priceless when a group this account serves has an owner.
+		hide := false
+		for _, group := range groups {
+			hide = hide || (group.ChannelID == channel.ID && owned[group.ID])
+		}
 		drafts = append(drafts, cloudifyorders.InternbotDraftRecipient{
 			ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
-			GroupID: mode.SupervisorGroupID, ConfigVersion: mode.Version,
+			GroupID: mode.SupervisorGroupID, ConfigVersion: mode.Version, HidePrices: hide,
 		})
 	}
 	return append(recipients, drafts...), nil

@@ -29,7 +29,9 @@ func TestERPLookupPromptsComposeForAllChatModes(t *testing.T) {
 					t.Fatalf("%s agent=%t expected one %q", channel, agent, marker)
 				}
 			}
-			if strings.Contains(prompt, "search=\"công nợ tháng này\"") != (channel == "Internbot") {
+			// Every mode shares the editable default: closing balance and the
+			// next due payment, with this month as the fallback period.
+			if strings.Count(prompt, "search=\"công nợ tháng này\"") != 1 || !strings.Contains(prompt, "lookup_customer_debt") {
 				t.Fatalf("%s agent=%t wrong debt period default", channel, agent)
 			}
 			if agent && strings.Contains(prompt, productLineStockPolicy) {

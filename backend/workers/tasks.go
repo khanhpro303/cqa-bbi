@@ -1092,6 +1092,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			code, _, _ := strings.Cut(strings.TrimSpace(customerCode), " - ")
 			return len(customerCodes) == 0 && strings.EqualFold(code, orderCustomer)
 		}
+		mayConfirmOrderApproval := func(_ context.Context, orderCustomer string) bool {
+			if !payload.SignatureVerified || matchedGroup.ZaloGroupID != "" {
+				return false
+			}
+			return mayConfirmOAOrderApproval(ctx, matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, orderCustomer)
+		}
 		joinHandoverEvidence := func(action, evidence string) string {
 			action, evidence = strings.TrimSpace(action), strings.TrimSpace(evidence)
 			if evidence == "" {
@@ -1425,7 +1431,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// reopening the bot or giving the sender access to other tools.
 			if (isCustomer || isWhitelisted) && orderactions.ParseShortReply(messageText) != orderactions.ReplyNone &&
 				!matchesSessionKeyword(userText, meta.SessionEndKeyword) {
-				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, mayConfirmHandoverNote); handled {
+				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
 					return err
 				}
 			}
@@ -1678,7 +1684,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 
 		// Settle an explicit confirmation before the conversational classifier.
-		if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, mayConfirmHandoverNote); handled {
+		if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
 			// Confirming or cancelling an order is business: end any
 			// small-talk run (casual_budget.go).
 			if casualBudgetActive(ctx) {

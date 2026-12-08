@@ -18,7 +18,7 @@ import (
 
 func TestPersonalZaloOrderDraftSenderScopesSupervisorToCustomerAccountMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.PersonalZaloInternbotRoster{}); err != nil {
+	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.PersonalZaloInternbotRoster{}, &models.ZaloCustomer{}, &models.CRMGroupOwner{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenantID, channelID, accountID = "order-draft-tenant", "order-draft-channel", "111"
@@ -191,7 +191,7 @@ func TestPersonalZaloCustomerGroupsMatchOnlyTheAssignedERPCodeMySQL(t *testing.T
 
 func TestPersonalZaloOrderReceiptRoutesToApprovedCustomerGroupMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.PersonalZaloThreadApproval{}); err != nil {
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.PersonalZaloThreadApproval{}, &models.ZaloCustomer{}, &models.CRMGroupOwner{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenantID, channelID, accountID = "receipt-tenant", "personal", "111"

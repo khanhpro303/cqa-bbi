@@ -21,7 +21,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const CustomerDebtJobType = "customer_debt_report"
+const CustomerDebtJobType = customerdebt.JobType
 
 var (
 	errCustomerDebtJobExists  = errors.New("tenant already has a customer debt report job")

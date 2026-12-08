@@ -124,16 +124,23 @@ func personalZaloOrderSummary(action *models.OrderAction, preview bool) string {
 	return summary + "\n" + orderactions.ConfirmationFooter(orderactions.DraftTTL)
 }
 
+// internbotOwnerPricesNote tells the supervisors why the simulated order has
+// no prices: the source group has an owner who gets them privately.
+const internbotOwnerPricesNote = "Nhóm này có chủ nhóm nên bản gửi vào nhóm không có giá. Khi đơn được tạo trên Cloudify, chủ nhóm nhận riêng bản có giá và mã QR thanh toán."
+
 func personalZaloOrderPreviewKey(turnID string) string { return "internbot-order-preview:" + turnID }
 func personalZaloOrderReceiptKey(turnID string) string { return "personal-zalo-order-turn:" + turnID }
 func personalZaloOrderSourceKey(id string) string      { return "personal-zalo-order-draft:" + id }
 
 func stagePersonalZaloOrder(ctx context.Context, p *engine.GroupPermissionContext, action *models.OrderAction, revision string) error {
 	preview := personalZaloOrderPreview(p)
-	if db.RedisClient == nil || (!preview && action.Kind == orderactions.KindUpdate && revision == "") {
+	if db.RedisClient == nil || (!preview && (action.Kind == orderactions.KindUpdate || orderactions.IsApprovalKind(action.Kind)) && revision == "") {
 		return errors.New("order draft state unavailable")
 	}
 	action.Summary = personalZaloOrderSummary(action, preview)
+	if preview && orderPricesHidden(ctx, p) {
+		action.Summary += "\n" + internbotOwnerPricesNote
+	}
 	if personalZaloUTF16Len(action.Summary) > personalZaloOrderReplyLimit {
 		return refuse("Bản tóm tắt quá dài để gửi đủ từng dòng trên Zalo. Hãy làm rõ cách chia yêu cầu trước khi lên đơn.")
 	}
@@ -344,13 +351,15 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 	p engine.GroupPermissionContext, action *models.OrderAction) string {
 	const temporarilyUnavailable = "Dạ em chưa thể kiểm tra để ghi đơn. Anh/chị thử gửi lại câu xác nhận sau ít phút ạ."
 	const noPermission = "Dạ phiên chat này hiện chưa có quyền ghi hoặc xác minh kết quả ghi đơn."
-	const changedOrder = "Dạ đơn đã thay đổi sau khi lên bản nháp. Anh/chị gửi lại nội dung cần sửa để em kiểm tra và lập bản xác nhận mới ạ."
+	const changedOrder = "Dạ đơn đã thay đổi sau khi lên bản nháp. Anh/chị gửi lại yêu cầu để em kiểm tra và lập bản xác nhận mới ạ."
+	approval := orderactions.IsApprovalKind(action.Kind)
 	resource := resourceOrderCreate
-	if action.Kind == orderactions.KindUpdate {
+	if action.Kind == orderactions.KindUpdate || approval {
 		resource = resourceOrderUpdate
 	}
 	if action.AgentType != identity.AgentType || !personalZaloOrderAllowed(&p, resource, action.CustomerCode) ||
-		(action.Kind != orderactions.KindCreate && action.Kind != orderactions.KindUpdate) {
+		(approval && !orderApprovalToolAllowed(&p)) ||
+		(!approval && action.Kind != orderactions.KindCreate && action.Kind != orderactions.KindUpdate) {
 		return noPermission
 	}
 	if action.Status != orderactions.StatusPending {
@@ -372,15 +381,24 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 	var existing []orderLine
 	readUnchangedOrder := func() (map[string]any, bool, error) {
 		row, err := findCloudifyOrderForDraft(ctx, client, action.OrderCode)
+		if err != nil || row == nil {
+			return nil, false, err
+		}
 		id, _ := orderRowID(row)
-		return row, row != nil && id == action.OrderID && cloudifyOrderRevision(row) == proof, err
+		revision := orderactions.ZaloOrderNoteRevision(row)
+		if !approval {
+			revision = cloudifyOrderRevision(row)
+		}
+		return row, id == action.OrderID && revision == proof, nil
 	}
-	if action.Kind == orderactions.KindUpdate {
+	if action.Kind == orderactions.KindUpdate || approval {
 		release, locked := orderactions.TryLockZaloOrderWrite(ctx, req.TenantID, action.OrderCode)
 		if !locked {
 			return temporarilyUnavailable
 		}
 		defer release()
+	}
+	if action.Kind == orderactions.KindUpdate {
 		row, unchanged, err := readUnchangedOrder()
 		if err != nil {
 			return temporarilyUnavailable
@@ -429,12 +447,13 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 	if err != nil {
 		return noPermission
 	}
-	if !personalZaloOrderAllowed(&permission, resource, action.CustomerCode) {
+	if !personalZaloOrderAllowed(&permission, resource, action.CustomerCode) ||
+		(approval && (!orderApprovalToolAllowed(&permission) || !erpActiveForRole(settings, latest.AgentType))) {
 		return noPermission
 	}
 	// Cloudify search cannot lock the remote row. Check its revision again
-	// after the slow stock and permission reads to avoid applying stale lines.
-	if action.Kind == orderactions.KindUpdate {
+	// after the slow stock and permission reads to avoid applying a stale draft.
+	if action.Kind == orderactions.KindUpdate || approval {
 		_, unchanged, err := readUnchangedOrder()
 		if err != nil {
 			return temporarilyUnavailable

@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -81,10 +82,23 @@ func ListCRMGroups(c *gin.Context) {
 			return
 		}
 	}
+	var ownerCounts map[string]int
+	if !archived && len(groups) > 0 {
+		ids := make([]string, len(groups))
+		for i := range groups {
+			ids[i] = groups[i].ID
+		}
+		var err error
+		if ownerCounts, err = crmowners.Counts(c.Request.Context(), db.DB, tenantID, ids); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_list_groups"})
+			return
+		}
+	}
 	// Enrich with the full mã KH set so the UI can show every shop a group serves
 	// and intersect against customers when assigning members.
 	for i := range groups {
 		groups[i].NeedsManagement = groups[i].NeedsManagementExplicit || managed[groups[i].ID]
+		groups[i].OwnerCount = ownerCounts[groups[i].ID]
 		groups[i].CustomerCodes = db.GetGroupCustomerCodes(tenantID, []string{groups[i].ID})
 		for j := range groups[i].Customers {
 			groups[i].Customers[j].CustomerCodes = db.GetZaloCustomerCodes(tenantID, groups[i].Customers[j].ID, groups[i].Customers[j].CustomerCode)
@@ -815,6 +829,11 @@ func DeleteZaloCustomer(c *gin.Context) {
 	tx := db.DB.Begin()
 	// Delete group references
 	if err := tx.Where("zalo_customer_id = ?", id).Delete(&models.CRMGroupCustomer{}).Error; err != nil {
+		tx.Rollback()
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_delete_group_links"})
+		return
+	}
+	if err := tx.Where("tenant_id = ? AND zalo_customer_id = ?", tenantID, id).Delete(&models.CRMGroupOwner{}).Error; err != nil {
 		tx.Rollback()
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_delete_group_links"})
 		return

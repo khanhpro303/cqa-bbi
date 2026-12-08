@@ -26,7 +26,15 @@ type Config struct {
 	ReminderTemplate         string `json:"reminder_template"`
 	OverdueReminderTemplate  string `json:"overdue_reminder_template"`
 	UpcomingReminderTemplate string `json:"upcoming_reminder_template"`
+	// UpcomingDays is the "sắp đến hạn" window in days (default 7).
+	UpcomingDays int `json:"upcoming_days,omitempty"`
 }
+
+// DefaultUpcomingDays is the "sắp đến hạn" window when none is configured.
+const DefaultUpcomingDays = 7
+
+// MaxUpcomingDays bounds the configurable "sắp đến hạn" window.
+const MaxUpcomingDays = 90
 
 func (cfg Config) Validate() error {
 	if day, err := time.Parse(dateLayout, strings.TrimSpace(cfg.StartDate)); err != nil || day.Year() < 1 {
@@ -38,6 +46,9 @@ func (cfg Config) Validate() error {
 	currency := strings.ToUpper(strings.TrimSpace(cfg.Currency))
 	if currency != "" && (len(currency) != 3 || strings.IndexFunc(currency, func(r rune) bool { return r < 'A' || r > 'Z' }) >= 0) {
 		return errors.New("Loại tiền phải là mã ba chữ cái, ví dụ VND.")
+	}
+	if cfg.UpcomingDays < 0 || cfg.UpcomingDays > MaxUpcomingDays {
+		return errors.New("Số ngày báo trước hạn phải từ 1 đến 90.")
 	}
 	for _, template := range []string{cfg.ReminderTemplate, cfg.OverdueReminderTemplate, cfg.UpcomingReminderTemplate} {
 		if err := validateTemplate(template); err != nil {
@@ -67,20 +78,33 @@ type Totals struct {
 }
 
 type Report struct {
-	AsOf      string     `json:"as_of"`
-	StartDate string     `json:"start_date"`
-	Branch    string     `json:"branch"`
-	Currency  string     `json:"currency"`
-	Totals    Totals     `json:"totals"`
-	Customers []Customer `json:"customers"`
+	AsOf      string `json:"as_of"`
+	StartDate string `json:"start_date"`
+	Branch    string `json:"branch"`
+	Currency  string `json:"currency"`
+	// UpcomingDays is the window used for DueSoonAmount.
+	UpcomingDays int `json:"upcoming_days"`
+	// DueDatesEstimated is true when Cloudify gave only closing balances and
+	// the due split was rebuilt from sales documents, newest first.
+	DueDatesEstimated bool       `json:"due_dates_estimated,omitempty"`
+	Totals            Totals     `json:"totals"`
+	Customers         []Customer `json:"customers"`
 }
 
 type Customer struct {
-	Code          string     `json:"code"`
-	Name          string     `json:"name"`
-	Totals        Totals     `json:"totals"`
-	OldestDueDate string     `json:"oldest_due_date,omitempty"`
-	Documents     []Document `json:"documents,omitempty"`
+	Code          string `json:"code"`
+	Name          string `json:"name"`
+	Totals        Totals `json:"totals"`
+	OldestDueDate string `json:"oldest_due_date,omitempty"`
+	// ClosingBalance is the net balance at AsOf (debts minus credits).
+	ClosingBalance Amount `json:"closing_balance"`
+	// NextDueDate is the nearest due date after AsOf with an open balance.
+	NextDueDate      string      `json:"next_due_date,omitempty"`
+	NextDueAmount    Amount      `json:"next_due_amount"`
+	DaysUntilNextDue int         `json:"days_until_next_due,omitempty"`
+	UpcomingDues     []DueAmount `json:"upcoming_dues,omitempty"`
+	MaxOverdueDays   int         `json:"max_overdue_days,omitempty"`
+	Documents        []Document  `json:"documents,omitempty"`
 }
 
 type Document struct {
@@ -120,6 +144,23 @@ type cloudifyDocument struct {
 
 // Fetch reads the tenant's document-level balances from StartDate through asOf.
 // A nil customerCodes slice is reserved for the authorized portfolio job.
+// JobType is the job that holds the tenant's receivables source settings.
+const JobType = "customer_debt_report"
+
+// LoadJobConfig reads the source settings of the tenant's debt report job.
+func LoadJobConfig(ctx context.Context, database *gorm.DB, tenantID string) (Config, error) {
+	var job models.Job
+	err := database.WithContext(ctx).Select("rules_config").Where("tenant_id = ? AND job_type = ?", tenantID, JobType).Take(&job).Error
+	if err != nil {
+		return Config{}, err
+	}
+	var cfg Config
+	if err := json.Unmarshal([]byte(job.RulesConfig), &cfg); err != nil {
+		return cfg, errors.New("Cấu hình báo cáo công nợ không hợp lệ.")
+	}
+	return cfg, cfg.Validate()
+}
+
 func Fetch(ctx context.Context, database *gorm.DB, tenantID, encryptionKey string, cfg Config, customerCodes []string, asOf time.Time) (Report, error) {
 	if err := cfg.Validate(); err != nil {
 		return Report{}, err
@@ -137,6 +178,10 @@ func Fetch(ctx context.Context, database *gorm.DB, tenantID, encryptionKey strin
 	if err != nil {
 		return Report{}, err
 	}
+	return fetchFrom(ctx, client, branch, cfg, codes, start, end)
+}
+
+func fetchFrom(ctx context.Context, client ledgerSource, branch string, cfg Config, codes []string, start, end string) (Report, error) {
 	currency := strings.ToUpper(strings.TrimSpace(cfg.Currency))
 	if currency == "" {
 		currency = "VND"
@@ -150,7 +195,14 @@ func Fetch(ctx context.Context, database *gorm.DB, tenantID, encryptionKey strin
 	if err != nil {
 		return Report{}, err
 	}
-	return summarize(Report{AsOf: end, StartDate: start, Branch: branch, Currency: currency}, rows, codes)
+	report := Report{AsOf: end, StartDate: start, Branch: branch, Currency: currency, UpcomingDays: cfg.UpcomingDays}
+	if report.UpcomingDays <= 0 {
+		report.UpcomingDays = DefaultUpcomingDays
+	}
+	if isBalanceLedger(rows) {
+		return summarizeBalances(ctx, client, report, rows, codes, strings.TrimSpace(cfg.Account))
+	}
+	return summarize(report, rows, codes)
 }
 
 func loadSource(ctx context.Context, database *gorm.DB, tenantID, encryptionKey, branch string) (*pkg.CloudifyClient, string, error) {
@@ -246,47 +298,16 @@ func summarize(report Report, rows []json.RawMessage, scopedCodes []string) (Rep
 		if customer.Name == "" {
 			customer.Name = strings.TrimSpace(string(row.Name))
 		}
-		if *row.Balance == 0 {
-			continue
-		}
-		due := cloudifyDate(row.DueDate)
-		status, days := classify(asOf, due, *row.Balance)
-		if err := report.Totals.add(*row.Balance, status, days); err != nil {
-			return Report{}, err
-		}
-		if err := customer.Totals.add(*row.Balance, status, days); err != nil {
-			return Report{}, err
-		}
-		if status == "overdue" && (customer.OldestDueDate == "" || due < customer.OldestDueDate) {
-			customer.OldestDueDate = due
-		}
-		customer.Documents = append(customer.Documents, Document{
+		document := Document{
 			DocumentNumber: string(row.DocumentNumber), InvoiceNumber: string(row.InvoiceNumber), OrderNumber: string(row.OrderNumber),
-			DocumentDate: cloudifyDate(row.DocumentDate), DueDate: due, Debt: row.Debt, Paid: row.Paid,
-			Balance: *row.Balance, Status: status,
-		})
+			DocumentDate: cloudifyDate(row.DocumentDate), DueDate: cloudifyDate(row.DueDate), Debt: row.Debt, Paid: row.Paid,
+			Balance: *row.Balance,
+		}
+		if err := report.addDocument(customer, document, asOf); err != nil {
+			return Report{}, err
+		}
 	}
-	report.Customers = make([]Customer, 0, len(customers))
-	for _, customer := range customers {
-		if scopedCodes == nil && len(customer.Documents) == 0 {
-			continue
-		}
-		slices.SortFunc(customer.Documents, compareDocuments)
-		report.Customers = append(report.Customers, *customer)
-	}
-	slices.SortFunc(report.Customers, func(a, b Customer) int {
-		if byOverdue := cmp.Compare(b.Totals.OverdueAmount, a.Totals.OverdueAmount); byOverdue != 0 {
-			return byOverdue
-		}
-		if byDue := cmp.Compare(b.Totals.DueAmount, a.Totals.DueAmount); byDue != 0 {
-			return byDue
-		}
-		if byTotal := cmp.Compare(b.Totals.TotalOutstanding, a.Totals.TotalOutstanding); byTotal != 0 {
-			return byTotal
-		}
-		return cmp.Compare(a.Code, b.Code)
-	})
-	return report, nil
+	return report.finish(customers, scopedCodes), nil
 }
 
 // Stable document ordering keeps the reviewed report reproducible if Cloudify
@@ -368,7 +389,7 @@ func classify(asOf time.Time, due string, balance Amount) (string, int) {
 	}
 }
 
-func (totals *Totals) add(balance Amount, status string, days int) error {
+func (totals *Totals) add(balance Amount, status string, days, upcomingWindow int) error {
 	if status == "credit" {
 		if totals.CreditAmount > maxAmount+balance {
 			return errAmountRange
@@ -401,7 +422,7 @@ func (totals *Totals) add(balance Amount, status string, days int) error {
 		totals.DueTodayAmount += balance
 	case "future":
 		totals.FutureAmount += balance
-		if days >= -7 {
+		if days >= -upcomingWindow {
 			totals.DueSoonAmount += balance
 		}
 	case "unknown_due":
