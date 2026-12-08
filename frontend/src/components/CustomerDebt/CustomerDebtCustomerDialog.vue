@@ -18,7 +18,7 @@
             <dd class="font-weight-bold" :class="{ 'text-error': totals.overdue_amount > 0 }">{{ amount(totals.overdue_amount) }}</dd>
           </div>
           <div>
-            <dt class="text-body-2 text-medium-emphasis">{{ $t('debt_soon') }}</dt>
+            <dt class="text-body-2 text-medium-emphasis">{{ $t('debt_soon', { days: soonDays || 7 }) }}</dt>
             <dd class="font-weight-bold">{{ amount(totals.due_soon_amount) }}</dd>
           </div>
         </dl>
@@ -73,7 +73,7 @@
               persistent-hint
             />
           </template>
-          <v-alert v-else type="info" variant="tonal">{{ $t('debt_no_reminder') }}</v-alert>
+          <v-alert v-else type="info" variant="tonal">{{ $t('debt_no_reminder', { days: soonDays || 7 }) }}</v-alert>
         </template>
       </v-card-text>
       <v-card-actions>
@@ -121,7 +121,7 @@ interface Preview {
   currency: string
 }
 
-const props = defineProps<{ customer: CustomerDebtCustomer; base: string; currency: string; canSend: boolean }>()
+const props = defineProps<{ customer: CustomerDebtCustomer; base: string; currency: string; canSend: boolean; soonDays?: number }>()
 const emit = defineEmits<{ close: [] }>()
 const { t, locale } = useI18n()
 const request = new AbortController()

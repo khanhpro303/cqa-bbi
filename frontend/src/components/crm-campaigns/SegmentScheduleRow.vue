@@ -28,7 +28,7 @@
             density="comfortable"
             prepend-inner-icon="mdi-account-group"
             :rules="[v => !!v || $t('campaign_group_required'), v => !offerMode || groups.some(group => group.id === v) || $t('campaign_offer_error_group_unavailable')]"
-            :no-data-text="offerMode ? $t('campaign_offer_no_groups') : undefined"
+            :no-data-text="noGroupsText || (offerMode ? $t('campaign_offer_no_groups') : undefined)"
             hide-details="auto"
           />
         </v-col>
@@ -84,6 +84,7 @@ const props = defineProps<{
   index: number
   groups: SelectOption[]
   offerMode?: boolean
+  noGroupsText?: string
 }>()
 
 defineEmits<{ remove: [] }>()

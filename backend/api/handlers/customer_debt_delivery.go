@@ -210,7 +210,7 @@ func SendCustomerDebtReminder(c *gin.Context) {
 
 func customerDebtReminderContents(c *gin.Context, report customerdebt.Report, customer customerdebt.Customer, cfg customerdebt.Config) (string, string, []byte, bool) {
 	if customer.Totals.DueAmount <= 0 && customer.Totals.DueSoonAmount <= 0 {
-		customerDebtDeliveryError(c, http.StatusUnprocessableEntity, "no_amount_to_remind", "Khách chưa có khoản đến hạn hoặc sắp đến hạn trong 7 ngày tới.")
+		customerDebtDeliveryError(c, http.StatusUnprocessableEntity, "no_amount_to_remind", "Khách chưa có khoản đến hạn hoặc sắp đến hạn.")
 		return "", "", nil, false
 	}
 	message, err := customerdebt.Reminder(report, customer, cfg.TemplateFor(customer))

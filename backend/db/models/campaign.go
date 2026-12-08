@@ -70,6 +70,7 @@ type Campaign struct {
 	MessageImageName string               `gorm:"type:varchar(255)" json:"-"`
 	MessageImages    JSONStringSlice      `gorm:"type:json" json:"-"`
 	Offer            *CampaignOfferConfig `gorm:"type:json;serializer:json" json:"-"`
+	Debt             *CampaignDebtConfig  `gorm:"type:json;serializer:json" json:"-"`
 	// MentionPlacement controls WHERE a segment's selected mentions land in the
 	// sent text: "prefix" prepends a "<greeting> <tags>," line; "inline" replaces
 	// the literal {tag} token in the body. WHO is tagged is per-segment (see
@@ -86,6 +87,12 @@ type Campaign struct {
 
 func (Campaign) TableName() string {
 	return "campaigns"
+}
+
+// Personalized reports whether the campaign writes one message per customer
+// (product offer or debt notice) instead of one broadcast per group.
+func (c *Campaign) Personalized() bool {
+	return c.Offer != nil || c.Debt != nil
 }
 
 // Images returns the effective image list for the campaign, falling back to the

@@ -71,6 +71,24 @@ export interface CampaignOffer {
   maxReminders?: number
 }
 
+// "Nhắc công nợ": scheduled debt notices per customer of each group.
+export interface CampaignDebt {
+  upcomingEnabled: boolean
+  upcomingDays: number
+  dueEnabled: boolean
+  overdueEnabled: boolean
+  overdueMaxReminders: number
+  overdueWindowDays: number
+  upcomingTemplate: string
+  dueTemplate: string
+  overdueTemplate: string
+}
+
+export interface CampaignDebtDefaults {
+  templates: { upcoming: string; due: string; overdue: string }
+  variables: string[]
+}
+
 export interface CampaignOfferPreview {
   eligible: number
   skipped: number
@@ -87,6 +105,7 @@ export interface Campaign {
   status: CampaignStatus
   message: CampaignMessage
   offer?: CampaignOffer
+  debt?: CampaignDebt
   segments: CampaignSegment[]
   sentThisMonth: number
   createdAt: string
@@ -131,6 +150,12 @@ export interface SelectOption {
 export interface CampaignGroupOption extends SelectOption {
   channelId?: string
   zaloGroupId?: string
+  customerCodes?: string[]
+}
+
+// A sending channel: Zalo OA, or personal Zalo (debt notices only).
+export interface CampaignChannelOption extends SelectOption {
+  channelType: 'zalo_oa' | 'personal_zalo_import'
 }
 
 // One taggable member of a GMF group, resolved live from Zalo + CRM names.
@@ -156,5 +181,6 @@ export interface CampaignFormState {
   channelId: string
   message: CampaignMessage
   offer?: CampaignOffer
+  debt?: CampaignDebt
   segments: CampaignSegment[]
 }

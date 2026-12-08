@@ -22,7 +22,17 @@
         <v-text-field v-model="model.account" :label="$t('debt_account')" />
       </v-col>
     </v-row>
-    <v-checkbox v-model="model.include_dependent_branches" :label="$t('debt_dependent_branches')" hide-details class="mb-4" />
+    <v-checkbox v-model="model.include_dependent_branches" :label="$t('debt_dependent_branches')" hide-details class="mb-2" />
+    <v-text-field
+      v-model.number="model.upcoming_days"
+      :label="$t('debt_upcoming_days')"
+      type="number"
+      min="1"
+      max="90"
+      :hint="$t('debt_upcoming_days_hint')"
+      persistent-hint
+      class="mb-4"
+    />
 
     <v-divider class="mb-4" />
     <h3 class="text-subtitle-1 font-weight-bold mb-2">{{ $t('debt_reminder_template') }}</h3>

@@ -5,6 +5,7 @@ import api from '../../api'
 import router from '../../router'
 import type {
   Campaign,
+  CampaignDebtDefaults,
   CampaignFormState,
   CampaignOffer,
   CampaignOfferPreview,
@@ -84,6 +85,11 @@ export async function extractCampaignOfferSource(file: File, signal: AbortSignal
   return data.markdown
 }
 
+export async function getCampaignDebtDefaults(): Promise<CampaignDebtDefaults> {
+  const { data } = await api.get<CampaignDebtDefaults>(`${base()}/debt/defaults`)
+  return data
+}
+
 export async function previewCampaignOffer(offer: CampaignOffer, groupId: string, channelId: string, link: string | undefined, signal: AbortSignal) {
   const { data } = await api.post<CampaignOfferPreview>(`${base()}/offer/preview`, { offer, groupId, channelId, link }, { signal, timeout: 90_000 })
   return data
@@ -122,8 +128,8 @@ export async function deleteCampaign(id: string): Promise<void> {
   await api.delete(`${base()}/${id}`)
 }
 
-export async function sendNow(id: string, offer = false): Promise<{ sent: number; fail: number }> {
-  const { data } = await api.post<{ sent: number; fail: number }>(`${base()}/${id}/send-now`, undefined, offer ? { timeout: 240_000 } : undefined)
+export async function sendNow(id: string, personalized = false): Promise<{ sent: number; fail: number }> {
+  const { data } = await api.post<{ sent: number; fail: number }>(`${base()}/${id}/send-now`, undefined, personalized ? { timeout: 240_000 } : undefined)
   return { sent: data.sent, fail: data.fail ?? 0 }
 }
 

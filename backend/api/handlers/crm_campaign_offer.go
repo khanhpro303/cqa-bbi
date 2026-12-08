@@ -246,7 +246,7 @@ func PreviewCampaignOffer(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		tenantID := middleware.GetTenantID(c)
-		if err := assertCampaignChannelActive(body.ChannelID, tenantID); err != nil {
+		if err := assertCampaignChannelActive(body.ChannelID, tenantID, false); err != nil {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "offer_group_unavailable"})
 			return
 		}

@@ -443,6 +443,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			// CRM Campaigns (Chiến dịch CRM)
 			tenant.GET("/crm/campaigns/stats", middleware.RequirePermission("crm", "r"), handlers.GetCampaignStats)
 			tenant.GET("/crm/campaigns", middleware.RequirePermission("crm", "r"), handlers.ListCampaigns)
+			tenant.GET("/crm/campaigns/debt/defaults", middleware.RequirePermission("crm", "r"), handlers.GetCampaignDebtDefaults)
 			tenant.GET("/crm/campaigns/offer/documents", middleware.RequirePermission("crm", "w"), handlers.ListCampaignOfferDocuments)
 			tenant.POST("/crm/campaigns/offer/scrape", middleware.RequirePermission("crm", "w"), middleware.RateLimit(12), handlers.ScrapeCampaignOfferSource)
 			tenant.POST("/crm/campaigns/offer/extract", middleware.RequirePermission("crm", "w"), middleware.RateLimit(12), handlers.ExtractCampaignOfferSource)

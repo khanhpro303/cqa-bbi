@@ -68,6 +68,7 @@ type campaignDTO struct {
 	ChannelID     string                      `json:"channelId"`
 	Status        string                      `json:"status"`
 	Offer         *models.CampaignOfferConfig `json:"offer,omitempty"`
+	Debt          *models.CampaignDebtConfig  `json:"debt,omitempty"`
 	Message       campaignMessageDTO          `json:"message"`
 	Segments      []campaignSegmentDTO        `json:"segments"`
 	SentThisMonth int                         `json:"sentThisMonth"`
@@ -99,6 +100,7 @@ type campaignFormBody struct {
 	} `json:"message"`
 	Segments []campaignFormSegment       `json:"segments"`
 	Offer    *models.CampaignOfferConfig `json:"offer"`
+	Debt     *models.CampaignDebtConfig  `json:"debt"`
 }
 
 // ---- Handlers ----
@@ -138,7 +140,7 @@ func CreateCampaign(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "too_many_images"})
 		return
 	}
-	if !validateCampaignOfferForm(c, tenantID, &body) {
+	if !validateCampaignOfferForm(c, tenantID, &body) || !validateCampaignDebtForm(c, tenantID, &body) {
 		return
 	}
 
@@ -154,6 +156,7 @@ func CreateCampaign(c *gin.Context) {
 		MessageLink:         body.Message.Link,
 		MessageImages:       images,
 		Offer:               body.Offer,
+		Debt:                body.Debt,
 		MessageReminderText: body.Message.ReminderText,
 		MentionPlacement:    normalizeMentionPlacement(body.Message.MentionPlacement),
 		MentionGreeting:     strings.TrimSpace(body.Message.MentionGreeting),
@@ -196,11 +199,11 @@ func UpdateCampaign(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "campaign_not_found"})
 		return
 	}
-	if (campaign.Offer == nil) != (body.Offer == nil) {
+	if campaignKind(campaign.Offer, campaign.Debt) != campaignKind(body.Offer, body.Debt) {
 		c.JSON(http.StatusConflict, gin.H{"error": "offer_campaign_type_locked"})
 		return
 	}
-	if !validateCampaignOfferForm(c, tenantID, &body) {
+	if !validateCampaignOfferForm(c, tenantID, &body) || !validateCampaignDebtForm(c, tenantID, &body) {
 		return
 	}
 
@@ -211,6 +214,7 @@ func UpdateCampaign(c *gin.Context) {
 	campaign.MessageLink = body.Message.Link
 	campaign.MessageImages = images
 	campaign.Offer = body.Offer
+	campaign.Debt = body.Debt
 	campaign.MessageReminderText = body.Message.ReminderText
 	campaign.MentionPlacement = normalizeMentionPlacement(body.Message.MentionPlacement)
 	campaign.MentionGreeting = strings.TrimSpace(body.Message.MentionGreeting)
@@ -223,7 +227,7 @@ func UpdateCampaign(c *gin.Context) {
 	// SetCampaignStatus so the two paths can never disagree.
 	autoPaused := false
 	if campaign.Status == "active" {
-		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID); err != nil &&
+		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil); err != nil &&
 			(errors.Is(err, engine.ErrCampaignChannelInactive) || errors.Is(err, engine.ErrCampaignChannelNotFound)) {
 			campaign.Status = "paused"
 			autoPaused = true
@@ -235,7 +239,7 @@ func UpdateCampaign(c *gin.Context) {
 			return e
 		}
 		var previousSegments []models.CampaignSegment
-		if body.Offer != nil {
+		if campaign.Personalized() {
 			if e := tx.Where("campaign_id = ?", campaign.ID).Find(&previousSegments).Error; e != nil {
 				return e
 			}
@@ -244,7 +248,7 @@ func UpdateCampaign(c *gin.Context) {
 			return e
 		}
 		segs := buildSegments(campaign.ID, body.Segments, tenantID)
-		if body.Offer != nil {
+		if campaign.Personalized() {
 			preserveConsumedOfferSchedules(segs, body.Segments, previousSegments)
 		}
 		if len(segs) > 0 {
@@ -265,7 +269,7 @@ func UpdateCampaign(c *gin.Context) {
 		fmt.Sprintf("Cập nhật chiến dịch '%s'", campaign.Name), "", c.ClientIP())
 	if autoPaused {
 		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "campaign.auto_paused", "campaign", campaign.ID,
-			fmt.Sprintf("Chiến dịch '%s' tự chuyển sang tạm dừng: kênh Zalo OA đã tắt", campaign.Name), "", c.ClientIP())
+			fmt.Sprintf("Chiến dịch '%s' tự chuyển sang tạm dừng: kênh gửi đã tắt", campaign.Name), "", c.ClientIP())
 	}
 
 	groupNames := loadGroupNames(tenantID)
@@ -292,6 +296,11 @@ func DeleteCampaign(c *gin.Context) {
 		}
 		if campaign.Offer != nil {
 			if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignOfferDelivery{}).Error; e != nil {
+				return e
+			}
+		}
+		if campaign.Debt != nil {
+			if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignDebtDelivery{}).Error; e != nil {
 				return e
 			}
 		}
@@ -339,11 +348,11 @@ func SetCampaignStatus(c *gin.Context) {
 	// engine.prepareCampaignBroadcast (channel_inactive) — the campaign looks
 	// "active" while silently sending nothing. Block it at the source instead.
 	if req.Status == "active" {
-		if campaign.Offer != nil && campaign.Status != "active" && !canActivateCampaignOffer(campaign.Segments, time.Now()) {
+		if campaign.Personalized() && campaign.Status != "active" && !canActivateCampaignOffer(campaign.Segments, time.Now()) {
 			c.JSON(http.StatusConflict, gin.H{"error": "offer_invalid_schedule"})
 			return
 		}
-		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID); err != nil {
+		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil); err != nil {
 			switch {
 			case errors.Is(err, engine.ErrCampaignChannelNotFound):
 				c.JSON(http.StatusConflict, gin.H{"error": "channel_not_found"})
@@ -594,7 +603,7 @@ func GetCampaignStats(c *gin.Context) {
 			"fail":      failTotal,
 			"lastRunAt": lastRun,
 		}}
-		if campaign.Offer != nil && len(runs) > 0 {
+		if campaign.Personalized() && len(runs) > 0 {
 			stats["lastRunStatus"] = runs[0].Status
 			if runs[0].ErrorMessage != "" {
 				stats["lastRunError"] = runs[0].ErrorMessage
@@ -650,9 +659,14 @@ func buildSegments(campaignID string, in []campaignFormSegment, tenantID string)
 // and is active, mirroring the guard in engine.prepareCampaignBroadcast so the
 // activation path and the send path agree. Returns engine.ErrCampaignChannelNotFound
 // or engine.ErrCampaignChannelInactive so callers can map to the same responses.
-func assertCampaignChannelActive(channelID, tenantID string) error {
+func assertCampaignChannelActive(channelID, tenantID string, allowPersonal bool) error {
+	channelTypes := []string{"zalo_oa"}
+	if allowPersonal {
+		// Debt notices may go out through a personal Zalo channel.
+		channelTypes = append(channelTypes, "personal_zalo_import")
+	}
 	var channel models.Channel
-	if err := db.DB.Where("id = ? AND tenant_id = ? AND channel_type = ?", channelID, tenantID, "zalo_oa").
+	if err := db.DB.Where("id = ? AND tenant_id = ? AND channel_type IN ?", channelID, tenantID, channelTypes).
 		First(&channel).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return engine.ErrCampaignChannelNotFound
@@ -694,6 +708,7 @@ func toCampaignDTO(c *models.Campaign, groupNames map[string]string, sentThisMon
 		ChannelID:   c.ChannelID,
 		Status:      c.Status,
 		Offer:       c.Offer,
+		Debt:        c.Debt,
 		Message: campaignMessageDTO{
 			Text:             c.MessageText,
 			Link:             c.MessageLink,
