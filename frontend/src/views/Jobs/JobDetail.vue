@@ -1,6 +1,7 @@
 <template>
   <ProductGroupingJob v-if="job?.job_type === 'messenger_product_groups'" :job="job" :tenant-id="tenantId" @updated="job = $event" />
   <RecommendationJob v-else-if="job?.job_type === 'product_recommendations'" :job="job" :tenant-id="tenantId" @updated="job = $event" />
+  <CustomerDebtJob v-else-if="job?.job_type === CUSTOMER_DEBT_REPORT" :key="job.id" :job="job as Job" :tenant-id="tenantId" />
   <ReconciliationSendJob v-else-if="job?.job_type === 'reconciliation_send'" :job="job" :tenant-id="tenantId" @updated="job = $event" />
   <div v-else>
     <!-- Header -->
@@ -1282,13 +1283,15 @@
 import ProductGroupingJob from '../../components/ProductGroupingJob.vue'
 import RecommendationJob from '../../components/RecommendationJob.vue'
 import ReconciliationSendJob from '../../components/ReconciliationSend/ReconciliationSendJob.vue'
+import CustomerDebtJob from '../../components/CustomerDebt/CustomerDebtJob.vue'
+import { CUSTOMER_DEBT_REPORT } from '../../utils/customer-debt'
 import OpsReportJobCard from '../../components/ops-report/OpsReportJobCard.vue'
 import { emptyAnalysisRunReason } from '../../utils/analysis-run'
 import { formatJobSchedule } from '../../utils/job-schedule'
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useDisplay } from 'vuetify'
-import { useJobStore, type JobResult } from '../../stores/jobs'
+import { useJobStore, type Job, type JobResult } from '../../stores/jobs'
 import { useAuthStore } from '../../stores/auth'
 import api from '../../api'
 import ChatAttachmentLink from '../../components/ChatAttachmentLink.vue'
@@ -2038,7 +2041,7 @@ async function clearERPCustomerCache() {
 
 onMounted(async () => {
   job.value = await jobStore.fetchJob(tenantId.value, jobId.value)
-  if (job.value?.job_type === 'messenger_product_groups' || job.value?.job_type === 'product_recommendations' || job.value?.job_type === 'reconciliation_send') return
+  if (job.value?.job_type === 'messenger_product_groups' || job.value?.job_type === 'product_recommendations' || job.value?.job_type === 'reconciliation_send' || job.value?.job_type === CUSTOMER_DEBT_REPORT) return
   if (isPromotionSyncJob.value) {
     activeTab.value = 'history'
     await jobStore.fetchJobRuns(tenantId.value, jobId.value)

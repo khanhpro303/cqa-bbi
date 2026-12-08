@@ -148,3 +148,32 @@ func TestAuthorizeScheduledGroupNeedsGroupRepliesMySQL(t *testing.T) {
 		t.Fatalf("group replies off: %v", err)
 	}
 }
+
+func TestAuthorizeScheduledCustomerDebtRequiresExactCloudifyGroupMySQL(t *testing.T) {
+	connectScheduledMySQL(t)
+	f := seedScheduled(t, `{"chatbot_mode":"chatbot","personal_zalo_group_reply_enabled":true}`)
+	ctx := context.Background()
+	const code = "S001_1 - Tài khoản phụ"
+	if err := db.DB.Model(&models.CRMGroup{}).Where("id = ?", f.groupID).Update("customer_code", code).Error; err != nil {
+		t.Fatal(err)
+	}
+	dest, err := AuthorizeScheduledCustomerDebtGroup(ctx, db.DB, f.tenantID, f.channelID, f.groupID, code)
+	if err != nil || dest.ThreadID != "900001" || dest.CustomerCode != code {
+		t.Fatalf("exact assigned account: %+v %v", dest, err)
+	}
+	for _, wrong := range []string{"S001_1", "S001 - Tài khoản chính", "S001_1 - Người nhận khác"} {
+		if _, err := AuthorizeScheduledCustomerDebtGroup(ctx, db.DB, f.tenantID, f.channelID, f.groupID, wrong); reasonOf(t, err) != "code_not_linked" {
+			t.Errorf("accepted unrelated account %s: %v", wrong, err)
+		}
+	}
+	for _, acct := range []string{code, "S001_2 - Tài khoản khác"} {
+		if err := db.DB.Create(&models.CRMGroupCustomerCode{
+			ID: pkg.NewUUID(), TenantID: f.tenantID, GroupID: f.groupID, CustomerCode: acct,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := AuthorizeScheduledCustomerDebtGroup(ctx, db.DB, f.tenantID, f.channelID, f.groupID, code); reasonOf(t, err) != "code_not_linked" {
+		t.Errorf("accepted multi-customer group: %v", err)
+	}
+}

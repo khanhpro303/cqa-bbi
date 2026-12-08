@@ -85,12 +85,18 @@ func TestFromModelBadJSONHasNoTools(t *testing.T) {
 }
 
 func TestCatalogToolsServeBothTiers(t *testing.T) {
-	// Every tool today serves both tiers, so the legacy agents (all tools,
-	// customer and staff audiences) must normalize cleanly.
+	// Imported legacy tools are shared, so each legacy audience must
+	// normalize cleanly.
 	for _, audience := range []string{AudienceCustomer, AudienceStaff, AudienceAll} {
 		if _, err := normalizeTools(AllToolNames(), audience); err != nil {
 			t.Errorf("%s: %v", audience, err)
 		}
+	}
+	if _, err := normalizeTools([]string{ToolDraftDebtReminder}, AudienceStaff); err != nil {
+		t.Errorf("staff debt drafts: %v", err)
+	}
+	if _, err := normalizeTools([]string{ToolDraftDebtReminder}, AudienceCustomer); err == nil {
+		t.Error("customer agent accepted a staff-only draft tool")
 	}
 	if !ToolWrites("not_a_tool") || ToolWrites("lookup_debt") || !ToolWrites("order_cart_checkout") {
 		t.Error("ToolWrites misclassifies tools")

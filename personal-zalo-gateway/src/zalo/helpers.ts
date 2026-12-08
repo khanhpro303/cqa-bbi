@@ -124,6 +124,15 @@ export function reconciliationDeliveryFilenameFromContent(content: unknown): str
   return isReconciliationPDFFilename(sourceFilename) ? filename : undefined;
 }
 
+export function isCustomerDebtXLSXFilename(name: unknown): name is `${string}.xlsx` {
+  return typeof name === 'string' && /^cong-no-[A-Za-z0-9_-]{1,40}-\d{4}-\d{2}-\d{2}\.xlsx$/.test(name);
+}
+
+export function customerDebtDeliveryFilenameFromContent(content: unknown): string | undefined {
+  const filename = fileNameFromContent(content);
+  return isCustomerDebtXLSXFilename(filename) ? filename : undefined;
+}
+
 export function fileAttachmentsFromContent(content: unknown): GatewayAttachment[] {
   if (!content || typeof content !== 'object') return [];
   const media = content as Record<string, unknown>;

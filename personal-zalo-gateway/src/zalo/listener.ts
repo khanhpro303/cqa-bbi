@@ -4,6 +4,7 @@ import { isChatbotEligibleMessage } from '../chatbot/cqa-chatbot-client.js';
 import type { GatewayStore } from '../store/file-store.js';
 import type { IncomingGatewayMessage, ThreadType } from '../types.js';
 import {
+  customerDebtDeliveryFilenameFromContent,
   detectContentType,
   fileAttachmentsFromContent,
   fileLabelFromContent,
@@ -185,13 +186,16 @@ async function persistMessage(
 
   const rawContent = message.data?.content;
   const contentType = detectContentType(message.data?.msgType, rawContent);
-  // Retain only a transcript marker for files sent by the reconciliation skill.
-  // The upload suffix identifies those files when replaying history.
-  const privateReport = message.isSelf && contentType === 'file' && reconciliationDeliveryFilenameFromContent(rawContent);
+  // Keep private financial attachments out of live transcripts and history backfills.
+  let privateReport = '';
+  if (message.isSelf && contentType === 'file') {
+    if (customerDebtDeliveryFilenameFromContent(rawContent)) privateReport = '[Tệp công nợ]';
+    else if (reconciliationDeliveryFilenameFromContent(rawContent)) privateReport = '[Tệp đối soát]';
+  }
   const attachments = contentType === 'image' ? imageAttachmentsFromContent(rawContent) :
     contentType === 'video' ? videoAttachmentsFromContent(rawContent) :
     contentType === 'file' && !privateReport ? fileAttachmentsFromContent(rawContent) : [];
-  const content = privateReport ? '[Tệp đối soát]' : contentType === 'image'
+  const content = privateReport ? privateReport : contentType === 'image'
     ? imageCaptionFromContent(rawContent)
     : contentType === 'video'
       ? videoCaptionFromContent(rawContent)

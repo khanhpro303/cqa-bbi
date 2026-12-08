@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -33,7 +34,7 @@ var jobCancelFuncs sync.Map
 type CreateJobRequest struct {
 	Name            string          `json:"name" binding:"required,min=2,max=255"`
 	Description     string          `json:"description"`
-	JobType         string          `json:"job_type" binding:"required,oneof=qc_analysis classification chatbot_toggle erp_product_cache erp_customer_cache ops_daily_report reconciliation_send"`
+	JobType         string          `json:"job_type" binding:"required,oneof=qc_analysis classification chatbot_toggle erp_product_cache erp_customer_cache ops_daily_report reconciliation_send customer_debt_report"`
 	InputChannelIDs []string        `json:"input_channel_ids"`
 	RulesContent    string          `json:"rules_content"`
 	RulesConfig     json.RawMessage `json:"rules_config"`
@@ -54,6 +55,13 @@ func ListJobs(c *gin.Context) {
 
 	var jobs []models.Job
 	db.DB.Where("tenant_id = ?", tenantID).Order("created_at DESC").Find(&jobs)
+	if !middleware.HasTenantPermission(c, "crm", "r") {
+		for i := range jobs {
+			if jobs[i].JobType == CustomerDebtJobType {
+				jobs[i].RulesConfig = "{}"
+			}
+		}
+	}
 
 	c.JSON(http.StatusOK, jobs)
 }
@@ -106,6 +114,26 @@ func CreateJob(c *gin.Context) {
 		_ = json.Unmarshal([]byte(inputChannels), &req.InputChannelIDs)
 	}
 
+	if req.JobType == CustomerDebtJobType {
+		if !requireCustomerDebtCRM(c) {
+			return
+		}
+		cfg, err := parseCustomerDebtJobConfig(string(req.RulesConfig))
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
+			return
+		}
+		req.ScheduleType, req.ScheduleCron, err = normalizeCustomerDebtSchedule(req.ScheduleType, req.ScheduleCron)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
+			return
+		}
+		req.RulesConfig, _ = json.Marshal(cfg)
+		req.OutputSchedule, req.OutputCron, req.OutputAt = "none", "", nil
+		req.InputChannelIDs, req.Outputs = nil, nil
+		req.RulesContent, req.SkipConditions, req.AIProvider, req.AIModel = "", "", "", ""
+	}
+
 	inputChannelsVal := req.InputChannelIDs
 	if inputChannelsVal == nil {
 		inputChannelsVal = []string{}
@@ -148,7 +176,17 @@ func CreateJob(c *gin.Context) {
 		UpdatedAt:    now,
 	}
 
-	if err := db.DB.Create(&job).Error; err != nil {
+	var err error
+	if job.JobType == CustomerDebtJobType {
+		err = createCustomerDebtJob(c.Request.Context(), db.DB, &job)
+	} else {
+		err = db.DB.Create(&job).Error
+	}
+	if errors.Is(err, errCustomerDebtJobExists) {
+		c.JSON(http.StatusConflict, gin.H{"error": "customer_debt_job_exists", "details": "Mỗi tenant chỉ có một tác vụ công nợ khách hàng."})
+		return
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "create_job_failed"})
 		return
 	}
@@ -173,6 +211,10 @@ func GetJob(c *gin.Context) {
 	var job models.Job
 	if err := db.DB.Where("id = ? AND tenant_id = ?", jobID, tenantID).First(&job).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "job_not_found"})
+		return
+	}
+
+	if job.JobType == CustomerDebtJobType && !requireCustomerDebtCRM(c) {
 		return
 	}
 
@@ -257,6 +299,22 @@ func UpdateJob(c *gin.Context) {
 		}
 	}
 
+	if job.JobType == CustomerDebtJobType || requestedType == CustomerDebtJobType {
+		if job.JobType != CustomerDebtJobType {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "customer_debt_job_type_fixed"})
+			return
+		}
+		if !requireCustomerDebtCRM(c) {
+			return
+		}
+		var err error
+		req, err = customerDebtJobUpdates(job, req)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
+			return
+		}
+	}
+
 	// JSON-encode array/object fields that are stored as strings in DB
 	for _, key := range []string{"outputs", "input_channel_ids", "rules_config"} {
 		if v, ok := req[key]; ok {
@@ -336,6 +394,24 @@ func DeleteJob(c *gin.Context) {
 		db.DB.Where("job_id = ? AND tenant_id = ?", jobID, tenantID).Delete(&models.ReconciliationSend{})
 	}
 
+	if job.JobType == CustomerDebtJobType {
+		if !requireCustomerDebtCRM(c) {
+			return
+		}
+		if err := deleteCustomerDebtJob(c.Request.Context(), db.DB, job); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "delete_job_failed"})
+			return
+		}
+		if job.ScheduleType == "cron" {
+			if sched := engine.GetDefaultScheduler(); sched != nil {
+				sched.ReloadJobs()
+			}
+		}
+		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "job.delete", "job", jobID, "Xóa báo cáo công nợ: "+job.Name, "", c.ClientIP())
+		c.JSON(http.StatusOK, gin.H{"message": "deleted"})
+		return
+	}
+
 	// Cascade delete: results → runs → usage logs → notification logs → job
 	var runIDs []string
 	db.DB.Model(&models.JobRun{}).Where("job_id = ? AND tenant_id = ?", jobID, tenantID).Pluck("id", &runIDs)
@@ -393,6 +469,10 @@ func ClearJobRuns(c *gin.Context) {
 		return
 	}
 
+	if job.JobType == CustomerDebtJobType && !requireCustomerDebtCRM(c) {
+		return
+	}
+
 	// Cascade delete: results → runs → usage logs → notification logs
 	var runIDs []string
 	db.DB.Model(&models.JobRun{}).Where("job_id = ? AND tenant_id = ?", jobID, tenantID).Pluck("id", &runIDs)
@@ -446,6 +526,11 @@ func TestRunJob(c *gin.Context) {
 		return
 	}
 
+	if job.JobType == CustomerDebtJobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy chạy từ trang tác vụ công nợ khách hàng."})
+		return
+	}
+
 	// Run in background (async) — AI calls can take 30-120s and SDK may not respect context timeout
 	go func() {
 		defer func() {
@@ -491,6 +576,11 @@ func TriggerJob(c *gin.Context) {
 	}
 	if job.JobType == reconciliationjob.JobType {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy dùng nút \"Gửi ngay\" trong trang tác vụ."})
+		return
+	}
+
+	if job.JobType == CustomerDebtJobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy chạy từ trang tác vụ công nợ khách hàng."})
 		return
 	}
 
@@ -623,6 +713,10 @@ func CancelJob(c *gin.Context) {
 		return
 	}
 
+	if job.JobType == CustomerDebtJobType && !requireCustomerDebtCRM(c) {
+		return
+	}
+
 	// Cancel the running context
 	if cancelFn, ok := jobCancelFuncs.Load(job.ID); ok {
 		cancelFn.(context.CancelFunc)()
@@ -649,8 +743,12 @@ func ListJobRuns(c *gin.Context) {
 	jobID := c.Param("jobId")
 
 	var runs []models.JobRun
-	db.DB.Where("job_id = ? AND tenant_id = ?", jobID, tenantID).
-		Order("started_at DESC").Limit(50).Find(&runs)
+	query := db.DB.Where("job_id = ? AND tenant_id = ?", jobID, tenantID)
+	if !middleware.HasTenantPermission(c, "crm", "r") {
+		query = query.Where("job_id NOT IN (?)", db.DB.Model(&models.Job{}).Select("id").
+			Where("id = ? AND tenant_id = ? AND job_type = ?", jobID, tenantID, CustomerDebtJobType))
+	}
+	query.Order("started_at DESC").Limit(50).Find(&runs)
 
 	c.JSON(http.StatusOK, runs)
 }

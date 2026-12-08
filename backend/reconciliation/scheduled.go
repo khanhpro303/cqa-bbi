@@ -144,10 +144,30 @@ func AuthorizeScheduled(ctx context.Context, database *gorm.DB, tenantID, channe
 	case ViaDirect:
 		return authorizeScheduledDirect(ctx, database, channel, mode, r.CustomerID, code)
 	case ViaGroup:
-		return authorizeScheduledGroup(tx, channel, mode, r.CRMGroupID, code)
+		return authorizeScheduledGroup(tx, channel, mode, r.CRMGroupID, code, false)
 	default:
 		return ScheduledDestination{}, scheduledErr("invalid_route", "Chưa chọn cách nhận cho khách này.")
 	}
+}
+
+// AuthorizeScheduledCustomerDebtGroup uses the complete Cloudify account code
+// and requires the group to serve only that account. Reconciliation PDFs have a
+// separate normalized code convention that cannot identify every ERP account.
+func AuthorizeScheduledCustomerDebtGroup(ctx context.Context, database *gorm.DB, tenantID, channelID, groupID, code string) (ScheduledDestination, error) {
+	code = strings.TrimSpace(code)
+	if database == nil || tenantID == "" || channelID == "" || code == "" || strings.ContainsAny(code, ",\r\n") {
+		return ScheduledDestination{}, scheduledErr("check_failed", "Thiếu thông tin nhóm nhận công nợ.")
+	}
+	tx := database.WithContext(ctx)
+	var channel models.Channel
+	if err := tx.Where("id = ? AND tenant_id = ? AND channel_type = ?", channelID, tenantID, "personal_zalo_import").Take(&channel).Error; err != nil {
+		return ScheduledDestination{}, scheduledErr("channel_missing", "Cần kênh Zalo cá nhân của nhóm nhận công nợ.")
+	}
+	mode, err := ScheduledSenderMode(ctx, database, channel)
+	if err != nil {
+		return ScheduledDestination{}, err
+	}
+	return authorizeScheduledGroup(tx, channel, mode, groupID, code, true)
 }
 
 func authorizeScheduledDirect(ctx context.Context, database *gorm.DB, channel models.Channel, mode, customerID, code string) (ScheduledDestination, error) {
@@ -234,7 +254,7 @@ func managedViaGroup(tx *gorm.DB, tenantID, customerID string) (bool, error) {
 	return managed[customerID], nil
 }
 
-func authorizeScheduledGroup(tx *gorm.DB, channel models.Channel, mode, groupID, code string) (ScheduledDestination, error) {
+func authorizeScheduledGroup(tx *gorm.DB, channel models.Channel, mode, groupID, code string, exactAccount bool) (ScheduledDestination, error) {
 	if groupID == "" {
 		return ScheduledDestination{}, scheduledErr("no_group", "Chưa chọn nhóm CRM nhận file.")
 	}
@@ -285,12 +305,28 @@ func authorizeScheduledGroup(tx *gorm.DB, channel models.Channel, mode, groupID,
 			return ScheduledDestination{}, err
 		}
 	}
-	codes, err := readCurrentCodes(tx.Model(&models.CRMGroupCustomerCode{}).Where("tenant_id = ? AND group_id = ?", channel.TenantID, group.ID), group.CustomerCode)
-	if err != nil {
-		return ScheduledDestination{}, err
-	}
-	if _, ok := codes[code]; !ok {
-		return ScheduledDestination{}, scheduledErr("code_not_linked", "Mã KH "+code+" không còn gắn với nhóm này.")
+	codesQuery := tx.Model(&models.CRMGroupCustomerCode{}).Where("tenant_id = ? AND group_id = ?", channel.TenantID, group.ID)
+	if exactAccount {
+		var codes []string
+		if err := codesQuery.Pluck("customer_code", &codes).Error; err != nil {
+			return ScheduledDestination{}, accessReadError("customer codes", err)
+		}
+		if len(codes) == 0 {
+			codes = []string{group.CustomerCode}
+		}
+		for _, candidate := range codes {
+			if !strings.EqualFold(strings.TrimSpace(candidate), code) {
+				return ScheduledDestination{}, scheduledErr("code_not_linked", "Nhóm nhận phải được gắn riêng với đúng mã Cloudify của khách.")
+			}
+		}
+	} else {
+		codes, err := readCurrentCodes(codesQuery, group.CustomerCode)
+		if err != nil {
+			return ScheduledDestination{}, err
+		}
+		if _, ok := codes[code]; !ok {
+			return ScheduledDestination{}, scheduledErr("code_not_linked", "Mã KH "+code+" không còn gắn với nhóm này.")
+		}
 	}
 	return ScheduledDestination{Channel: channel, Mode: mode, ThreadID: zaloGroupID, IsGroup: true, CustomerCode: code}, nil
 }

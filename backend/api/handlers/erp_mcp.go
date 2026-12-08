@@ -48,6 +48,8 @@ const erpVariantToolDescription = "Tra các biến thể trong một dòng đã 
 var erpMCPTools = []erpMCPTool{
 	promotionMCPTool(),
 	catalogImageMCPTool(),
+	customerDebtLookupTool(),
+	customerDebtReminderTool(),
 	kiotVietReconcileMCPTool(),
 	newERPMCPTool("search_products", "Tìm dòng, mã cha và giá. search là tên hoặc mã khách hỏi. Chọn intent=price (giá), stock (tồn), sku (mã SKU) hoặc price_stock (cả giá và tồn). Tool này không trả tồn kho. Nếu cần tồn theo màu hay size, lấy mã cha rồi gọi search_product_variants với include_stock=true."+erpLookupToolInstruction, "products", []string{"search"}, "search", "limit", "intent", "exact_web_name", "color", "size", "brand", "parent_code"),
 	newERPMCPTool("search_product_variants", erpVariantToolDescription+" Khi đã chọn đúng một dòng web, truyền search là tên dòng đó và exact_web_name=true để không lẫn biến thể của dòng anh em dùng chung parent_code. include_stock đính kèm tồn khả dụng 1.KHO-TONG khi tra được. Biến thể thiếu ton_kho chưa có kết quả tồn."+erpLookupToolInstruction, "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock", "exact_web_name"),
@@ -63,8 +65,11 @@ func erpMCPToolsForAgent(agentType string) []erpMCPTool {
 	if agentType == "private" {
 		return slices.DeleteFunc(tools, isKiotVietReconcileTool)
 	}
+	tools = slices.DeleteFunc(tools, func(tool erpMCPTool) bool { return tool.Name == agents.ToolDraftDebtReminder })
 	for i := range tools {
 		switch tools[i].Name {
+		case agents.ToolLookupCustomerDebt:
+			tools[i] = customerDebtPublicLookupTool()
 		case "search_product_variants":
 			tools[i].Description = erpVariantToolDescription + " include_stock đính kèm trạng thái còn hàng/hết hàng (in_stock, stock_status) tại 1.KHO-TONG khi tra được. Biến thể thiếu trạng thái tồn chưa có kết quả tồn." + erpLookupToolInstruction
 		case "inventory_by_sku":
@@ -194,6 +199,12 @@ func ERPMCP(c *gin.Context) {
 		reply(gin.H{})
 	case "tools/list":
 		listed := turn.filter(erpMCPListedTools(tenantID, agentType, preview, personalComplaint))
+		if turn.permissions != nil && slices.ContainsFunc(listed, func(tool erpMCPTool) bool { return isCustomerDebtTool(tool.Name) }) {
+			erpActive := customerDebtERPActive(c.Request.Context(), tenantID, agentType)
+			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool {
+				return isCustomerDebtTool(tool.Name) && (!erpActive || !customerDebtToolAllowed(turn.permissions, tool.Name))
+			})
+		}
 		// Langflow can discover the server's tools before a customer turn has
 		// a signed grant. Only a signed turn can use a channel's access policy.
 		if turn.permissions != nil && slices.ContainsFunc(listed, isB2BPromotionTool) &&
@@ -257,6 +268,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if preview {
 			fail(-32602, "Tool unavailable in knowledge preview")
+			return
+		}
+		if isCustomerDebtTool(params.Name) {
+			reply(handleCustomerDebtTool(c.Request.Context(), tenantID, turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		if isSalesMissionTool(params.Name) {

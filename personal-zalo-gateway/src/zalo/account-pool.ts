@@ -28,7 +28,7 @@ import {
   type PersonalZaloInternbotReply,
 } from '../chatbot/cqa-chatbot-client.js';
 import { FloodDetector, RateLimiter, SelfEchoShield } from '../chatbot/zalo-message-guards.js';
-import { reconciliationDeliveryFilename, reconciliationDeliveryFilenameFromContent } from './helpers.js';
+import { customerDebtDeliveryFilenameFromContent, reconciliationDeliveryFilename, reconciliationDeliveryFilenameFromContent } from './helpers.js';
 import { attachZaloListener, type ChatbotSelfMessage } from './listener.js';
 import {
   cachedRosterThreadName, captureRoster, hasGroupMembership, lookupRosterDisplayName, normalizeRosterDisplayName, probeRoster,
@@ -167,7 +167,8 @@ export interface ScheduledFileDelivery {
   deliveryId: string;
   digest: string;
   filename: string;
-  pdf: Buffer;
+  file: Buffer;
+  fileType: 'pdf' | 'xlsx';
   message: string;
 }
 
@@ -607,7 +608,8 @@ export class ZaloAccountPool {
     if (chatbot.guards.directEchoIds.isEcho(threadKey, message.id)) return;
     if (message.contentType === 'file' && message.text.length <= 4_096 && chatbot.guards.fileEchoes) {
       try {
-        const filename = reconciliationDeliveryFilenameFromContent(JSON.parse(message.text));
+        const content: unknown = JSON.parse(message.text);
+        const filename = reconciliationDeliveryFilenameFromContent(content) ?? customerDebtDeliveryFilenameFromContent(content);
         if (filename && chatbot.guards.fileEchoes.isEcho(threadKey, filename)) return;
       } catch {
         // Not a file event we sent; continue with the checks below.
@@ -1038,8 +1040,7 @@ export class ZaloAccountPool {
     return outcome;
   }
 
-  // Sends one reconciliation file chosen by a "Gửi đối soát định kỳ" job:
-  // an optional message, then the PDF, to a 1:1 or group chat. CQA checks
+  // Sends an optional message, then one financial attachment. CQA checks
   // the customer's access right before calling; this checks the account
   // binding and group membership, and never sends a delivery id twice.
   async sendScheduledFile(
@@ -1053,7 +1054,8 @@ export class ZaloAccountPool {
     const bound = await this.store.getAccount(accountId);
     if (!bound || bound.tenantId !== input.tenantId || bound.channelId !== input.channelId ||
         bound.accountExternalId !== input.accountExternalId || bound.zaloUid !== input.accountExternalId ||
-        chatbot.guards.ownId !== input.accountExternalId || input.threadId === input.accountExternalId) {
+        chatbot.guards.ownId !== input.accountExternalId || input.threadId === input.accountExternalId ||
+        (input.fileType === 'xlsx' && input.threadType !== 'group')) {
       return 'binding_mismatch';
     }
     const reservation = await this.store.reserveScheduledFileDelivery(accountId, input.deliveryId, input.digest, this.orderDraftAttemptOwner);
@@ -1064,7 +1066,7 @@ export class ZaloAccountPool {
 
     const threadKey = chatbotThreadKey(input.threadType, input.threadId);
     const zaloType = input.threadType === 'group' ? 1 : 0;
-    const uploadName = reconciliationDeliveryFilename(input.filename);
+    const uploadName = input.fileType === 'xlsx' ? input.filename : reconciliationDeliveryFilename(input.filename);
     const stillBound = async () => {
       const current = await this.store.getAccount(accountId);
       return !requestClosed() && !this.shuttingDown && this.canSendChatbotReply(accountId, instance) &&
@@ -1094,7 +1096,7 @@ export class ZaloAccountPool {
         invoked = true;
         outcome = 'unknown';
         if (!input.message) {
-          await this.sendScheduledPDF(chatbot, instance, input, threadKey, zaloType, uploadName, recordAttempt);
+          await this.uploadScheduledFile(chatbot, instance, input, threadKey, zaloType, uploadName, recordAttempt);
           outcome = 'sent';
           return;
         }
@@ -1104,12 +1106,15 @@ export class ZaloAccountPool {
         const sent: ZaloSendReceipt | undefined = await instance.api.sendMessage(input.message, input.threadId, zaloType);
         const id = String(sent?.message?.msgId ?? '');
         if (outboundMessageId.test(id)) chatbot.guards.directEchoIds.recordSent(threadKey, id);
+        else if (input.fileType === 'xlsx') return;
         textSent = true;
       });
       if (textSent) {
         // A second limiter slot keeps the usual spacing between the two sends.
         await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
-          await this.sendScheduledPDF(chatbot, instance, input, threadKey, zaloType, uploadName, recordAttempt);
+          if (input.fileType === 'xlsx' && (!await stillBound() ||
+              !await hasGroupMembership(instance.api, input.threadId) || !await stillBound())) return;
+          await this.uploadScheduledFile(chatbot, instance, input, threadKey, zaloType, uploadName, recordAttempt);
           outcome = 'sent';
         });
       }
@@ -1117,7 +1122,7 @@ export class ZaloAccountPool {
       if (!invoked) throw error;
       // Zalo may have received what it was sent: never retry this delivery.
       outcome = 'unknown';
-      logger.warn(`[zalo:${accountId}] scheduled reconciliation delivery is ambiguous`);
+      logger.warn(`[zalo:${accountId}] scheduled file delivery is ambiguous`);
     } finally {
       if (invoked) {
         await this.store.completeScheduledFileDelivery(accountId, input.deliveryId, this.orderDraftAttemptOwner,
@@ -1129,7 +1134,7 @@ export class ZaloAccountPool {
     return outcome;
   }
 
-  private async sendScheduledPDF(
+  private async uploadScheduledFile(
     chatbot: ChatbotSession,
     instance: ZaloInstance,
     input: ScheduledFileDelivery,
@@ -1142,7 +1147,7 @@ export class ZaloAccountPool {
     recordAttempt();
     const sent: ZaloSendReceipt | undefined = await instance.api.sendMessage({
       msg: '',
-      attachments: [{ data: input.pdf, filename: uploadName, metadata: { totalSize: input.pdf.length } }],
+      attachments: [{ data: input.file, filename: uploadName, metadata: { totalSize: input.file.length } }],
     }, input.threadId, zaloType);
     const id = String(sent?.attachment?.[0]?.msgId ?? '');
     if (sent?.attachment?.length !== 1 || !outboundMessageId.test(id)) throw new Error('scheduled_file_not_confirmed');

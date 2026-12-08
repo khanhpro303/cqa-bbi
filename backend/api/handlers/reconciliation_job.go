@@ -721,69 +721,98 @@ func loadReconciliationSendJob(c *gin.Context) (models.Job, bool) {
 	return job, true
 }
 
+var personalZaloScheduledHTTPClient = &http.Client{
+	Timeout:       150 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+type personalZaloScheduledFile struct {
+	destination reconciliation.ScheduledDestination
+	deliveryID  string
+	filename    string
+	message     string
+	field       string
+	data        []byte
+}
+
 // NewPersonalZaloReconciliationSender sends scheduled reconciliation files
-// through the personal Zalo gateway (route /reconciliation/scheduled).
+// through the personal Zalo gateway.
 func NewPersonalZaloReconciliationSender(cfg *config.Config) reconciliationjob.PersonalSender {
-	client := &http.Client{
-		Timeout:       150 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
 	return func(ctx context.Context, d reconciliationjob.ZaloDelivery) reconciliationjob.SendResult {
-		failed := func(reason string) reconciliationjob.SendResult {
-			return reconciliationjob.SendResult{Outcome: reconciliationjob.OutcomeFailed, Reason: reason}
-		}
-		if cfg == nil || cfg.PersonalZaloGatewayBaseURL == "" {
-			return failed("Máy chủ chưa nối cổng Zalo cá nhân.")
-		}
-		channel := d.Destination.Channel
-		listCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		accounts, err := listPersonalZaloGatewayAccountsContext(listCtx, cfg.PersonalZaloGatewayBaseURL)
-		cancel()
-		if err != nil {
-			return failed("Không kết nối được cổng Zalo cá nhân.")
-		}
-		account := findPersonalZaloGatewayAccount(accounts, channel.TenantID, channel.ID)
-		if account == nil || account.AccountExternalID != channel.ExternalID {
-			return failed("Tài khoản Zalo cá nhân của kênh chưa kết nối cổng gửi.")
-		}
-		threadType := "user"
-		if d.Destination.IsGroup {
-			threadType = "group"
-		}
-		message := strings.TrimFunc(d.Message, func(r rune) bool { return unicode.IsSpace(r) || r == 0xFEFF })
-		body, err := json.Marshal(map[string]any{
-			"tenantId": channel.TenantID, "channelId": channel.ID, "accountExternalId": channel.ExternalID,
-			"threadType": threadType, "threadId": d.Destination.ThreadID, "deliveryId": d.DeliveryID,
-			"filename": d.Filename, "pdfBase64": base64.StdEncoding.EncodeToString(d.PDF),
-			"message": message, "issuedAt": time.Now().Unix(),
+		return sendPersonalZaloScheduledFile(ctx, cfg, personalZaloScheduledFile{
+			destination: d.Destination,
+			deliveryID:  d.DeliveryID, filename: d.Filename, message: d.Message,
+			field: "pdfBase64", data: d.PDF,
 		})
-		if err != nil {
-			return failed("Không đóng gói được file.")
-		}
-		adminSecret := strings.TrimSpace(os.Getenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET"))
-		if len(adminSecret) < 32 {
-			return failed("Máy chủ chưa cấu hình khoá quản trị cổng Zalo cá nhân.")
-		}
-		endpoint := strings.TrimRight(cfg.PersonalZaloGatewayBaseURL, "/") + "/api/v1/accounts/" + url.PathEscape(account.ID) + "/reconciliation/scheduled"
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
-		if err != nil {
-			return failed("Không tạo được yêu cầu gửi.")
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+adminSecret)
-		resp, err := client.Do(req)
-		if err != nil {
-			// The gateway may have sent it before the connection dropped.
-			return reconciliationjob.SendResult{Outcome: reconciliationjob.OutcomeUnconfirmed, Reason: "Mất kết nối với cổng Zalo khi đang gửi. Kiểm tra trên Zalo trước khi gửi lại."}
-		}
-		defer resp.Body.Close()
-		var answer struct {
-			Error string `json:"error"`
-		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
-		_ = json.Unmarshal(raw, &answer)
-		return personalScheduledResult(resp.StatusCode, answer.Error)
 	}
+}
+
+func sendPersonalZaloCustomerDebt(ctx context.Context, cfg *config.Config, dest reconciliation.ScheduledDestination, deliveryID, filename, message string, data []byte) reconciliationjob.SendResult {
+	if !dest.IsGroup {
+		return reconciliationjob.SendResult{Outcome: reconciliationjob.OutcomeFailed, Reason: "File công nợ chỉ gửi được tới nhóm Zalo đã xác minh."}
+	}
+	return sendPersonalZaloScheduledFile(ctx, cfg, personalZaloScheduledFile{
+		destination: dest,
+		deliveryID:  deliveryID, filename: filename, message: message,
+		field: "xlsxBase64", data: data,
+	})
+}
+
+func sendPersonalZaloScheduledFile(ctx context.Context, cfg *config.Config, d personalZaloScheduledFile) reconciliationjob.SendResult {
+	failed := func(reason string) reconciliationjob.SendResult {
+		return reconciliationjob.SendResult{Outcome: reconciliationjob.OutcomeFailed, Reason: reason}
+	}
+	if cfg == nil || cfg.PersonalZaloGatewayBaseURL == "" {
+		return failed("Máy chủ chưa nối cổng Zalo cá nhân.")
+	}
+	channel := d.destination.Channel
+	listCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	accounts, err := listPersonalZaloGatewayAccountsContext(listCtx, cfg.PersonalZaloGatewayBaseURL)
+	cancel()
+	if err != nil {
+		return failed("Không kết nối được cổng Zalo cá nhân.")
+	}
+	account := findPersonalZaloGatewayAccount(accounts, channel.TenantID, channel.ID)
+	if account == nil || account.AccountExternalID != channel.ExternalID {
+		return failed("Tài khoản Zalo cá nhân của kênh chưa kết nối cổng gửi.")
+	}
+	threadType := "user"
+	if d.destination.IsGroup {
+		threadType = "group"
+	}
+	message := strings.TrimFunc(d.message, func(r rune) bool { return unicode.IsSpace(r) || r == 0xFEFF })
+	body, err := json.Marshal(map[string]any{
+		"tenantId": channel.TenantID, "channelId": channel.ID, "accountExternalId": channel.ExternalID,
+		"threadType": threadType, "threadId": d.destination.ThreadID, "deliveryId": d.deliveryID,
+		"filename": d.filename, d.field: base64.StdEncoding.EncodeToString(d.data),
+		"message": message, "issuedAt": time.Now().Unix(),
+	})
+	if err != nil {
+		return failed("Không đóng gói được file.")
+	}
+	adminSecret := strings.TrimSpace(os.Getenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET"))
+	if len(adminSecret) < 32 {
+		return failed("Máy chủ chưa cấu hình khoá quản trị cổng Zalo cá nhân.")
+	}
+	endpoint := strings.TrimRight(cfg.PersonalZaloGatewayBaseURL, "/") + "/api/v1/accounts/" + url.PathEscape(account.ID) + "/reconciliation/scheduled"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return failed("Không tạo được yêu cầu gửi.")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+adminSecret)
+	resp, err := personalZaloScheduledHTTPClient.Do(req)
+	if err != nil {
+		// The gateway may have sent it before the connection dropped.
+		return reconciliationjob.SendResult{Outcome: reconciliationjob.OutcomeUnconfirmed, Reason: "Mất kết nối với cổng Zalo khi đang gửi. Kiểm tra trên Zalo trước khi gửi lại."}
+	}
+	defer resp.Body.Close()
+	var answer struct {
+		Error string `json:"error"`
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<10))
+	_ = json.Unmarshal(raw, &answer)
+	return personalScheduledResult(resp.StatusCode, answer.Error)
 }
 
 func personalScheduledResult(status int, code string) reconciliationjob.SendResult {

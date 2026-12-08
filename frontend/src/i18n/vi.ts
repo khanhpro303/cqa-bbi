@@ -3,12 +3,14 @@ import qualityMeta from './quality-meta-vi'
 import qualityInsight from './quality-insight-vi'
 import aiAgents from './ai-agents-vi'
 import taskModels from './task-models-vi'
+import customerDebt from './customer-debt-vi'
 
 export default {
   ...serviceQuality,
   ...qualityMeta,
   ...aiAgents,
   ...taskModels,
+  ...customerDebt,
   qualityInsight,
   // Common
   app_name: 'BBI CRM Agent',

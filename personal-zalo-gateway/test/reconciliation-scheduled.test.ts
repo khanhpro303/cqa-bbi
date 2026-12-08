@@ -17,6 +17,8 @@ const { ZaloAccountPool } = await import('../src/zalo/account-pool.js');
 const { Zalo } = createRequire(import.meta.url)('zca-js');
 const pdf = Buffer.from('%PDF-1.7\nsynthetic scheduled reconciliation');
 const filename = 'DoiSoat_Thang11_QA72_XuatNgay_20261201_0830.pdf';
+const workbook = Buffer.from('PK\x03\x04synthetic customer debt workbook');
+const workbookFilename = 'cong-no-S001-2026-12-08.xlsx';
 
 function body(overrides: Record<string, unknown> = {}) {
   return {
@@ -25,6 +27,11 @@ function body(overrides: Record<string, unknown> = {}) {
     pdfBase64: pdf.toString('base64'), message: 'Dạ BBI gửi anh bảng đối soát tháng 11/2026 ạ.',
     issuedAt: Math.floor(Date.now() / 1_000), ...overrides,
   };
+}
+
+function workbookBody(overrides: Record<string, unknown> = {}) {
+  return body({ threadType: 'group', threadId: '50005', filename: workbookFilename,
+    pdfBase64: undefined, xlsxBase64: workbook.toString('base64'), ...overrides });
 }
 
 test('scheduled reconciliation input is strict: thread, delivery id, file name, PDF bytes and age', () => {
@@ -43,6 +50,21 @@ test('scheduled reconciliation input is strict: thread, delivery id, file name, 
   const retry = decodeScheduledBody(body({ message: 'Tin khác', pdfBase64: Buffer.from('%PDF-2').toString('base64') }));
   assert.equal(first?.digest, retry?.digest);
   assert.notEqual(first?.digest, decodeScheduledBody(body({ threadId: '20003' }))?.digest);
+});
+
+test('a scheduled debt workbook requires a group, safe filename and a single XLSX payload', () => {
+  const decoded = decodeScheduledBody(workbookBody());
+  assert.equal(decoded?.fileType, 'xlsx');
+  assert.deepEqual(decoded?.file, workbook);
+  for (const overrides of [
+    { threadType: 'user' },
+    { filename: '../' + workbookFilename },
+    { filename: 'cong-no-S001-2026-12-08.csv' },
+    { xlsxBase64: pdf.toString('base64') },
+    { xlsxBase64: workbook.toString('base64') + '=' },
+    { pdfBase64: pdf.toString('base64') },
+  ]) assert.equal(decodeScheduledBody(workbookBody(overrides)), null);
+  assert.notEqual(decoded?.digest, decodeScheduledBody(body({ threadType: 'group', threadId: '50005' }))?.digest);
 });
 
 test('scheduled reconciliation route needs the admin token and the exact account binding', async (t) => {
@@ -66,6 +88,7 @@ test('scheduled reconciliation route needs the admin token and the exact account
   const url = `/api/v1/accounts/${account.id}/reconciliation/scheduled`;
   const headers = { authorization: `Bearer ${adminSecret}` };
   assert.equal((await app.inject({ method: 'POST', url, payload: body() })).statusCode, 401);
+  assert.equal((await app.inject({ method: 'POST', url, payload: workbookBody() })).statusCode, 401);
   assert.equal((await app.inject({ method: 'POST', url, headers, payload: body({ filename: 'x.pdf' }) })).statusCode, 400);
   assert.equal((await app.inject({ method: 'POST', url, headers, payload: body({ channelId: 'other' }) })).statusCode, 409);
   assert.equal(calls.length, 0);
@@ -73,6 +96,9 @@ test('scheduled reconciliation route needs the admin token and the exact account
   assert.equal(sent.statusCode, 200);
   assert.deepEqual(sent.json(), { status: 'sent' });
   assert.equal(calls.length, 1);
+  const sentWorkbook = await app.inject({ method: 'POST', url, headers, payload: workbookBody() });
+  assert.equal(sentWorkbook.statusCode, 200);
+  assert.equal(calls.length, 2);
 });
 
 class TestListener extends EventEmitter {
@@ -96,8 +122,9 @@ async function connected(t: TestContext, sendMessage: (...args: unknown[]) => Pr
     importEndpoint: 'http://localhost/api/internal/imports/personal-zalo', importSecret: 'test-secret',
   });
   await store.setAccountRuntime(account.id, { sessionData: { cookie: [], imei: 'test-device', userAgent: 'test-agent' } });
+  const listener = new TestListener();
   t.mock.method(Zalo.prototype, 'login', async () => ({
-    listener: new TestListener(),
+    listener,
     getOwnId: () => '10001',
     getUserInfo: async () => ({}),
     getAllFriends: async () => [],
@@ -116,7 +143,7 @@ async function connected(t: TestContext, sendMessage: (...args: unknown[]) => Pr
   });
   await pool.bootstrapReconnects();
   assert.equal((await store.getAccount(account.id))?.status, 'connected');
-  return { pool, store, account, stateFile };
+  return { pool, store, account, stateFile, listener };
 }
 
 test('a scheduled file goes out once: message first, then the PDF, even after a restart', async (t) => {
@@ -152,5 +179,50 @@ test('a scheduled file is never resent after an uncertain Zalo reply, and needs 
 
   const absent = decodeScheduledBody(body({ threadType: 'group', threadId: '60006', deliveryId: 'b'.repeat(64) }))!;
   assert.equal(await pool.sendScheduledFile(account.id, absent), 'group_absent');
+  assert.equal(sendMessage.mock.callCount(), 1);
+});
+
+test('a scheduled workbook keeps its XLSX name and its echoes never archive the file link', async (t) => {
+  const content = { title: workbookFilename, href: 'https://files.example.invalid/private-workbook' };
+  const echo = { isSelf: true, type: 1, threadId: '50005', data: {
+    msgId: '90002', uidFrom: '10001', msgType: 'share.file', ts: String(Date.now()), content,
+  } };
+  const sendMessage = t.mock.fn(async (payload: unknown) => {
+    if (typeof payload === 'string') return { message: { msgId: '90001' }, attachment: [] };
+    for (const handler of connection.listener.listeners('message')) await handler(echo);
+    return { message: null, attachment: [{ msgId: echo.data.msgId }] };
+  });
+  const connection = await connected(t, sendMessage, ['50005']);
+  const { pool, store, account, listener } = connection;
+  const noteManual = t.mock.method(store, 'noteManualChatbotReply');
+  const input = decodeScheduledBody(workbookBody({ message: 'BBI gửi bảng công nợ kèm theo.' }))!;
+  assert.equal(await pool.sendScheduledFile(account.id, input), 'sent');
+  assert.equal(await pool.sendScheduledFile(account.id, input), 'sent');
+  assert.equal(sendMessage.mock.callCount(), 2);
+  assert.deepEqual(sendMessage.mock.calls[1]?.arguments, [{
+    msg: '', attachments: [{ data: workbook, filename: workbookFilename, metadata: { totalSize: workbook.length } }],
+  }, '50005', 1]);
+  assert.equal(noteManual.mock.callCount(), 0);
+  for (const handler of listener.listeners('old_messages')) {
+    await handler([{ ...echo, data: { ...echo.data, msgId: '90003' } }]);
+  }
+  const thread = (await store.getAccount(account.id))?.threads['group:50005'];
+  for (const id of ['90002', '90003']) {
+    assert.equal(thread?.messages[id]?.content, '[Tệp công nợ]');
+    assert.deepEqual(thread?.messages[id]?.attachments, []);
+  }
+  assert.ok(!JSON.stringify(thread).includes('private-workbook'));
+});
+
+test('a workbook is held if group access changes after text, and the partial send cannot retry', async (t) => {
+  const groups = ['50005'];
+  const sendMessage = t.mock.fn(async () => {
+    groups.length = 0;
+    return { message: { msgId: '90001' }, attachment: [] };
+  });
+  const { pool, account } = await connected(t, sendMessage, groups);
+  const input = decodeScheduledBody(workbookBody())!;
+  assert.equal(await pool.sendScheduledFile(account.id, input), 'unknown');
+  assert.equal(await pool.sendScheduledFile(account.id, input), 'unknown');
   assert.equal(sendMessage.mock.callCount(), 1);
 });

@@ -130,6 +130,9 @@ func main() {
 	}
 	cancelWebDealerJob()
 
+	// Customer debt snapshots share the existing AI Tasks scheduler.
+	engine.RegisterJobRunner(handlers.CustomerDebtJobType, handlers.NewCustomerDebtJobRunner(cfg.EncryptionKey))
+
 	// Start scheduler
 	engine.RegisterCampaignOfferSources(recommend.MatchSalesOffer, handlers.LoadCampaignOfferDocumentText)
 	scheduler, err := engine.NewScheduler(cfg)
