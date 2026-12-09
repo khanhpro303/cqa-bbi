@@ -439,7 +439,7 @@ func TestLiveCustomerOrderLookup(t *testing.T) {
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequest(http.MethodPost, "/erp/query", nil)
 			perm := &engine.GroupPermissionContext{AgentType: "public", CustomerCode: "TEST001"}
-			respondWithLiveDataV2(c, client, "orders", tc.search, "", "", 10, nil, "own", "fixture", perm, false, "", "", "")
+			respondWithLiveDataV2(c, client, "orders", tc.search, "", "", 10, nil, "own", "fixture", perm, false, "", "", "", orderLookupFilter{})
 			wantCalls := 1
 			if tc.denied {
 				wantCalls = 2

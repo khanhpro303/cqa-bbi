@@ -135,6 +135,58 @@ func parseDaysFromSearch(search string) int {
 	}
 }
 
+// orderLookupRange represents inclusive calendar dates in Vietnam.
+type orderLookupRange struct {
+	From, To time.Time
+}
+
+type orderLookupFilter struct {
+	Dates        orderLookupRange
+	CustomerCode string
+}
+
+// Cloudify returns the entire tenant's order window before scope filtering.
+const maxOrderLookupDays = 31
+
+func parseOrderLookupRange(from, to string) (orderLookupRange, error) {
+	if from == "" && to == "" {
+		return orderLookupRange{}, nil
+	}
+	start, fromErr := time.Parse(time.DateOnly, from)
+	end, toErr := time.Parse(time.DateOnly, to)
+	if fromErr != nil || toErr != nil || start.Year() < 1 || start.IsZero() || end.Before(start) ||
+		!end.Before(start.AddDate(0, 0, maxOrderLookupDays)) {
+		return orderLookupRange{}, fmt.Errorf("invalid order lookup date range")
+	}
+	return orderLookupRange{From: start, To: end}, nil
+}
+
+func (r orderLookupRange) cloudifyWindow(now time.Time, legacyDays int) (from, to string, days int) {
+	if r.From.IsZero() {
+		from, to = orderCreationRange(now, legacyDays)
+		return from, to, legacyDays
+	}
+	const secondsPerDay = int64(24 * time.Hour / time.Second)
+	return formatDate(r.From), formatDate(r.To), int((r.To.Unix() - r.From.Unix()) / secondsPerDay)
+}
+
+func (r orderLookupRange) includesOrder(item map[string]any) bool {
+	if r.From.IsZero() {
+		return true
+	}
+	date, ok := parseOrderDate(item)
+	if !ok {
+		return false
+	}
+	// Bare values express Cloudify business dates. An RFC3339 timestamp
+	// carries its own timezone and must be converted to the Vietnam day.
+	if strings.Contains(getMapString(item, "date"), "T") {
+		date = pkg.ToVN(date)
+	}
+	orderDay := date.Format(time.DateOnly)
+	return orderDay >= r.From.Format(time.DateOnly) && orderDay <= r.To.Format(time.DateOnly)
+}
+
 func orderCreationRange(now time.Time, days int) (from, to string) {
 	today := pkg.ToVN(now)
 	return formatDate(today.AddDate(0, 0, -days)), formatDate(today)
@@ -411,7 +463,7 @@ func searchCloudifyOrders(ctx context.Context, client *pkg.CloudifyClient, endpo
 	return rows, err
 }
 
-func orderCreationSummary(items []map[string]interface{}, days int, from, to string) map[string]interface{} {
+func orderCreationSummary(items []map[string]interface{}, days int, from, to string, suggestFollowup bool) map[string]interface{} {
 	trimmed := trimOrdersForLLM(items, 20)
 	resp := map[string]interface{}{
 		"status":         "success",
@@ -425,7 +477,7 @@ func orderCreationSummary(items []map[string]interface{}, days int, from, to str
 		"orders":         trimmed,
 		"data":           trimmed,
 	}
-	if days == 0 {
+	if suggestFollowup {
 		resp["suggested_range_days"] = []int{3, 5, 7}
 		resp["followup_question"] = "Anh/chị muốn em xem thêm đơn hàng 3, 5 hoặc 7 ngày gần đây không ạ?"
 	}

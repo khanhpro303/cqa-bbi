@@ -83,19 +83,22 @@ func ERPQuery(c *gin.Context) {
 
 	// ── 3. Parse request parameters ───────────────────────────────────────
 	var req struct {
-		Resource          string `json:"resource" form:"resource" binding:"required"` // products|inventory|orders|customers|debt
-		Search            string `json:"search" form:"search"`
-		Limit             int    `json:"limit" form:"limit"`
-		PartnerID         string `json:"partner_id" form:"partner_id"`     // filter orders/debt by customer Cloudify ID
-		ZaloUserID        string `json:"zalo_user_id" form:"zalo_user_id"` // reserved for user-level scoping
-		PermissionToken   string `json:"permission_token" form:"permission_token"`
-		ParentCode        string `json:"parent_code" form:"parent_code"`
-		ExactSKU          bool   `json:"exact_sku" form:"exact_sku"`
-		ExactWebName      bool   `json:"exact_web_name" form:"exact_web_name"`
-		Color             string `json:"color" form:"color"`
-		Size              string `json:"size" form:"size"`
-		Brand             string `json:"brand" form:"brand"`
-		RequestedQuantity *int   `json:"requested_quantity" form:"requested_quantity"`
+		Resource          string  `json:"resource" form:"resource" binding:"required"` // products|inventory|orders|customers|debt
+		Search            string  `json:"search" form:"search"`
+		FromDate          *string `json:"from_date" form:"from_date"`
+		ToDate            *string `json:"to_date" form:"to_date"`
+		OrderCustomerCode string  `json:"customer_code" form:"customer_code"`
+		Limit             int     `json:"limit" form:"limit"`
+		PartnerID         string  `json:"partner_id" form:"partner_id"`     // filter orders/debt by customer Cloudify ID
+		ZaloUserID        string  `json:"zalo_user_id" form:"zalo_user_id"` // reserved for user-level scoping
+		PermissionToken   string  `json:"permission_token" form:"permission_token"`
+		ParentCode        string  `json:"parent_code" form:"parent_code"`
+		ExactSKU          bool    `json:"exact_sku" form:"exact_sku"`
+		ExactWebName      bool    `json:"exact_web_name" form:"exact_web_name"`
+		Color             string  `json:"color" form:"color"`
+		Size              string  `json:"size" form:"size"`
+		Brand             string  `json:"brand" form:"brand"`
+		RequestedQuantity *int    `json:"requested_quantity" form:"requested_quantity"`
 		// Intent is the Agent's price-vs-stock classification of the ORIGINAL
 		// product question (price|stock; anything else folds to stock). It is
 		// baked into the #stockpick_web pending-option postbacks so a later
@@ -221,6 +224,23 @@ func ERPQuery(c *gin.Context) {
 		})
 		writeAuditLog(tenantID, permCtx, req.Resource, "none", productGroups, req.Search, http.StatusForbidden, 0, c.ClientIP())
 		return
+	}
+
+	orderFilter := orderLookupFilter{CustomerCode: strings.TrimSpace(req.OrderCustomerCode)}
+	if req.FromDate != nil || req.ToDate != nil {
+		var from, to string
+		if req.FromDate != nil {
+			from = *req.FromDate
+		}
+		if req.ToDate != nil {
+			to = *req.ToDate
+		}
+		orderFilter.Dates, err = parseOrderLookupRange(from, to)
+		if req.Resource != "orders" || err != nil || orderFilter.Dates.From.IsZero() {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_order_date_range",
+				"message": "Tra đơn theo ngày cần đủ from_date và to_date hợp lệ (YYYY-MM-DD), theo thứ tự và tối đa 31 ngày mỗi lần."})
+			return
+		}
 	}
 
 	// ── 5. Apply Rate Limiting per-group ──────────────────────────────────
@@ -772,13 +792,13 @@ func ERPQuery(c *gin.Context) {
 		} else {
 			allowedGroups = productGroups
 		}
-		respondWithMockDataV2(c, req.Resource, req.Search, req.Limit, allowedGroups, scopeType, permCtx.CustomerCode, tenantID, permCtx.Groups, permCtx.ZaloUserID, permCtx.AgentType)
+		respondWithMockDataV2(c, req.Resource, req.Search, req.Limit, allowedGroups, scopeType, permCtx.CustomerCode, tenantID, permCtx.Groups, permCtx.ZaloUserID, permCtx.AgentType, orderFilter)
 		writeAuditLog(tenantID, permCtx, req.Resource, scopeType, productGroups, req.Search, http.StatusOK, 0, c.ClientIP())
 		return
 	}
 
 	// ── 10. Execute live Cloudify call with filters ───────────────────────
-	respondWithLiveDataV2(c, client, req.Resource, req.Search, req.ParentCode, partnerFilterID, req.Limit, productGroups, scopeType, tenantID, permCtx, req.ExactWebName, req.Color, req.Size, req.Brand)
+	respondWithLiveDataV2(c, client, req.Resource, req.Search, req.ParentCode, partnerFilterID, req.Limit, productGroups, scopeType, tenantID, permCtx, req.ExactWebName, req.Color, req.Size, req.Brand, orderFilter)
 }
 
 // shouldPivotToVariant decides whether a products query must be re-resolved as a
@@ -2250,7 +2270,7 @@ func resolveVariantStockDirect(
 	return true
 }
 
-func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource, search, parentCode, partnerID string, limit int, productGroups []string, scopeType string, tenantID string, permCtx *engine.GroupPermissionContext, exactWebName bool, color, size, brand string) {
+func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource, search, parentCode, partnerID string, limit int, productGroups []string, scopeType string, tenantID string, permCtx *engine.GroupPermissionContext, exactWebName bool, color, size, brand string, orderFilter orderLookupFilter) {
 	var (
 		data []map[string]interface{}
 		err  error
@@ -2632,8 +2652,8 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 		}
 
 	case "orders":
-		// An order code takes priority over dates. Public lookups without an
-		// explicit recent window default to today's order creation date.
+		// Public lookups without an order code or date range default to today's
+		// order creation date.
 		ordersEndpoint := "saorders/search" // default (official Cloudify endpoint)
 		var allowedCodes []string
 		if scopeType == "assigned" {
@@ -2644,13 +2664,17 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			allowedCodes, _ = resolveGroupCustomerCodes(tenantID, groupIDs)
 		}
 
-		// targetCodes holds the scope-approved customer codes a PRIVATE
-		// (employee) query is narrowed to. Empty means scope-wide (the existing
-		// behaviour): public/own filters to the asker, private assigned/all
-		// filters by scope. When set, the date-window branch filters orders to
-		// these codes instead — and because they were intersected with scope at
-		// resolve time, replaying them can never widen access.
+		ownCodes := ownCustomerCodesLeading(permCtx, tenantID)
+		explicitDates := !orderFilter.Dates.From.IsZero()
 		var targetCodes []string
+		if code := orderFilter.CustomerCode; code != "" {
+			if !isOrderAuthorized(code, scopeType, ownCodes, allowedCodes) {
+				writeAuditLog(tenantID, permCtx, resource, scopeType, productGroups, search, http.StatusForbidden, 0, c.ClientIP())
+				c.JSON(http.StatusForbidden, gin.H{"error": "forbidden_scope", "message": ordersCustomerOutOfScopeText})
+				return
+			}
+			targetCodes = []string{code}
+		}
 
 		// PRIVATE bot "orders by customer" flow. The staff member names a
 		// customer, the backend resolves it against the local cache, intersects
@@ -2659,7 +2683,6 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 		// untouched. See erp_orders_private.go and docs/admin/order-query-flow.md.
 		if permCtx.AgentType == "private" {
 			ctxReq := c.Request.Context()
-			ownCodes := ownCustomerCodesLeading(permCtx, tenantID)
 			ordersPromptResponse := func() {
 				c.JSON(http.StatusOK, gin.H{
 					"status":           "success",
@@ -2689,10 +2712,17 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 				hasState = len(state.Codes) != 0
 			}
 			customerSearch, recentDays := splitPrivateOrdersSearch(search)
+			hasWindow := explicitDates || recentDays > 0
 			orderCode := extractOrderCode(search)
 			allCustomers := isExplicitOrdersAllCustomers(customerSearch)
 			genericCustomer := isPrivateOrdersCustomerQuery(customerSearch)
-			if hasState && orderCode == "" {
+			if len(targetCodes) > 0 && !hasWindow && orderCode == "" {
+				storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageTimeRange, Codes: targetCodes})
+				pushPrompt(ordersTimeRangePromptText)
+				ordersPromptResponse()
+				return
+			}
+			if len(targetCodes) == 0 && hasState && orderCode == "" {
 				switch state.Stage {
 				case engine.OrderCustomerStagePick:
 					// "tất cả" is the explicit escape: keep every previously-matched
@@ -2703,7 +2733,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					// here, then fell into the len>1 case below and re-asked the same
 					// pick prompt forever — that loop is the bug this removes.
 					if allCustomers {
-						if recentDays > 0 {
+						if hasWindow {
 							targetCodes = state.Codes
 							break
 						}
@@ -2719,7 +2749,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					// enumerated prompt below lists the real sub-codes so staff can
 					// pick the account that actually holds the orders.
 					if exact := exactCustomerCodePick(customerSearch, state.Codes); exact != "" {
-						if recentDays > 0 {
+						if hasWindow {
 							targetCodes = []string{exact}
 							break
 						}
@@ -2747,7 +2777,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 						ordersPromptResponse()
 						return
 					}
-					if recentDays > 0 {
+					if hasWindow {
 						targetCodes = chosen
 						break
 					}
@@ -2756,7 +2786,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					ordersPromptResponse()
 					return
 				case engine.OrderCustomerStageTimeRange, engine.OrderCustomerStageAllTimeRange:
-					if genericCustomer && recentDays > 0 {
+					if genericCustomer && hasWindow {
 						targetCodes = state.Codes
 						break
 					}
@@ -2766,14 +2796,14 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					hasState = false
 				}
 			}
-			if !hasState && orderCode == "" {
+			if len(targetCodes) == 0 && !hasState && orderCode == "" {
 				// No in-flight flow and not a specific order code.
 				if genericCustomer {
 					pushPrompt(ordersCustomerPromptText)
 					ordersPromptResponse()
 					return
 				}
-				if allCustomers && recentDays == 0 {
+				if allCustomers && !hasWindow {
 					storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageAllTimeRange})
 					pushPrompt(ordersTimeRangePromptText)
 					ordersPromptResponse()
@@ -2798,7 +2828,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					}
 					// Exactly one customer. If the staff already gave a window in
 					// the same message, answer now; otherwise ask for the window.
-					if recentDays > 0 {
+					if hasWindow {
 						targetCodes = approved
 					} else {
 						storeOrdersCustomerState(ctxReq, tenantID, permCtx, engine.OrderCustomerState{Stage: engine.OrderCustomerStageTimeRange, Codes: approved})
@@ -2828,12 +2858,18 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			var record, matchedRow map[string]interface{}
 			wantedCode := foldDebtSearch(code)
 			handoverOnly := c.GetBool(zaloHandoverOrderQueryKey)
-			ownCodes := ownCustomerCodesLeading(permCtx, tenantID)
 			for _, item := range data {
 				if foldDebtSearch(orderRecordCode(item)) != wantedCode {
 					continue
 				}
+				if len(targetCodes) > 0 && !codesContain(targetCodes, orderCustomerCode(item)) {
+					continue
+				}
 				if handoverOnly && !isOrderAuthorized(orderCustomerCode(item), scopeType, ownCodes, allowedCodes) {
+					continue
+				}
+				normalized := normalizeOrderRecord(item)
+				if !orderFilter.Dates.includesOrder(normalized) {
 					continue
 				}
 				if record != nil {
@@ -2845,7 +2881,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					return
 				}
 				matchedRow = item
-				record = normalizeOrderRecord(item)
+				record = normalized
 				if handoverOnly {
 					record["erp_row_id"], _ = orderRowID(item)
 				}
@@ -2899,8 +2935,9 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 		}
 
 		days := parseDaysFromSearch(search)
-		if days > 0 || permCtx.AgentType == "public" {
-			tuNgay, denNgay := orderCreationRange(time.Now(), days)
+		if explicitDates || days > 0 || permCtx.AgentType == "public" {
+			tuNgay, denNgay, days := orderFilter.Dates.cloudifyWindow(time.Now(), days)
+			defaultToday := !explicitDates && days == 0
 			// saorders/search accepts only the date window as input — it does
 			// NOT support filtering by MA_KHACH_HANG. Per the official docs we
 			// POST {TU_NGAY, DEN_NGAY} as a JSON body (no limit), pull the full
@@ -2911,19 +2948,12 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			}
 			data, err = searchCloudifyOrders(c.Request.Context(), client, ordersEndpoint, body)
 			if err == nil {
-				// Mã KH gán cho group GMF là nguồn chân lý. permCtx.CustomerCode
-				// thường đã mang mã này (worker ký vào token); fallback đọc trực
-				// tiếp CRMGroup.CustomerCode cho các call không có token.
-				ownCodes := ownCustomerCodesLeading(permCtx, tenantID)
 				var filteredData []map[string]interface{}
 				for _, item := range data {
 					// MA_KHACH_HANG arrives as [id, "CODE - Name"]; orderCustomerCode
 					// normalizes that (and legacy flat shapes) to the bare code.
 					itemCustCode := orderCustomerCode(item)
-					// When a PRIVATE query named specific customers, filter to
-					// those scope-approved codes (membership) — isOrderAuthorized
-					// would pass everything under scope "all". Otherwise keep the
-					// scope-wide authorization check (public/own, assigned, all).
+					// A selected customer narrows the already authorized scope.
 					if len(targetCodes) > 0 {
 						if !codesContain(targetCodes, itemCustCode) {
 							continue
@@ -2932,6 +2962,9 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 						continue
 					}
 					record := normalizeOrderRecord(item)
+					if !orderFilter.Dates.includesOrder(record) {
+						continue
+					}
 					if c.GetBool(zaloHandoverOrderQueryKey) {
 						record["erp_row_id"], _ = orderRowID(item)
 					}
@@ -2940,7 +2973,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 				data = filteredData
 
 				writeAuditLog(tenantID, permCtx, resource, scopeType, productGroups, search, http.StatusOK, len(filteredData), c.ClientIP())
-				resp := orderCreationSummary(filteredData, days, tuNgay, denNgay)
+				resp := orderCreationSummary(filteredData, days, tuNgay, denNgay, defaultToday)
 				if days == 0 && !c.GetBool(zaloHandoverOrderQueryKey) {
 					addOrderAppointments(c.Request.Context(), client, resp["orders"].([]map[string]interface{}))
 				}
@@ -2954,7 +2987,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 				}
 				// Short replies such as "5 ngày" continue this signed chat's
 				// lookup even in groups where the classifier has no history.
-				if days == 0 && !c.GetBool(zaloHandoverOrderQueryKey) && permCtx.ChannelID != "" && permCtx.ZaloUserID != "" {
+				if defaultToday && !c.GetBool(zaloHandoverOrderQueryKey) && permCtx.ChannelID != "" && permCtx.ZaloUserID != "" {
 					key := engine.BuildSessionKey(permCtx.ChannelID, permCtx.ZaloUserID, permCtx.ZaloGroupID)
 					engine.StoreAwaitingFollowup(c.Request.Context(), key, orderCustomerSessionTimeout())
 				}
@@ -3593,7 +3626,7 @@ func enrichVariantRowsWithStockVisibility(ctx context.Context, client *pkg.Cloud
 	}
 }
 
-func respondWithMockDataV2(c *gin.Context, resource, search string, limit int, allowedGroups []string, scopeType string, customerCode string, tenantID string, groups []engine.GroupPermission, zaloUserID, agentType string) {
+func respondWithMockDataV2(c *gin.Context, resource, search string, limit int, allowedGroups []string, scopeType string, customerCode string, tenantID string, groups []engine.GroupPermission, zaloUserID, agentType string, orderFilter orderLookupFilter) {
 	searchLower := strings.ToLower(search)
 
 	isGroupAllowed := func(groupName string) bool {
@@ -3693,7 +3726,8 @@ func respondWithMockDataV2(c *gin.Context, resource, search string, limit int, a
 			return
 		}
 		days := parseDaysFromSearch(search)
-		if days == 0 && agentType != "public" {
+		explicitDates := !orderFilter.Dates.From.IsZero()
+		if !explicitDates && days == 0 && agentType != "public" {
 			// Same as the live branch: deliver the prompt ourselves so the
 			// customer actually receives the date-range question.
 			promptText := "Bạn muốn xem các đơn hàng phát sinh trong khoảng thời gian nào? Vui lòng nhắn: \"3 ngày gần đây\", \"5 ngày gần đây\" hoặc \"7 ngày gần đây\"."
@@ -3738,10 +3772,14 @@ func respondWithMockDataV2(c *gin.Context, resource, search string, limit int, a
 			{"order_id": "ORD-2026-002", "customer_name": "Trần Thị B", "customer_code": "CUST-002", "status": "2", "status_name": "Hoàn thành", "total": 700000, "date": now.AddDate(0, 0, -4).Format(time.DateOnly)},
 			{"order_id": "ORD-2026-003", "customer_name": "Lê Văn C", "customer_code": "CUST-003", "status": "2", "status_name": "Hoàn thành", "total": 1200000, "date": now.AddDate(0, 0, -6).Format(time.DateOnly)},
 		}
+		from, to, days := orderFilter.Dates.cloudifyWindow(now, days)
 		cutoff := now.AddDate(0, 0, -days).Format(time.DateOnly)
 		var filtered []map[string]interface{}
 		for _, o := range allOrders {
 			code := strings.ToLower(o["customer_code"].(string))
+			if orderFilter.CustomerCode != "" && !strings.EqualFold(code, orderFilter.CustomerCode) {
+				continue
+			}
 
 			if scopeType == "own" && !strings.EqualFold(code, customerCode) {
 				continue
@@ -3759,14 +3797,13 @@ func respondWithMockDataV2(c *gin.Context, resource, search string, limit int, a
 				}
 			}
 
-			if getMapString(o, "date") < cutoff {
+			if !orderFilter.Dates.includesOrder(o) || (!explicitDates && getMapString(o, "date") < cutoff) {
 				continue
 			}
 
 			filtered = append(filtered, o)
 		}
-		from, to := orderCreationRange(now, days)
-		resp := orderCreationSummary(filtered, days, from, to)
+		resp := orderCreationSummary(filtered, days, from, to, !explicitDates && days == 0)
 		resp["source"] = "mock_erp"
 		c.JSON(http.StatusOK, resp)
 
