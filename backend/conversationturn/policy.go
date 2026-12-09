@@ -28,8 +28,8 @@ func HumanRequested(text string) bool {
 	return strings.Trim(normalized, " .!?") == "nhân viên" || humanRequest.MatchString(normalized)
 }
 
-// Wait is the quiet period for an eligible turn. An explicit human request
-// ends the wait. An ongoing turn or an unfinished introduction gets longer.
+// Wait is the lightweight collection rule for staff conversations. An
+// explicit request for a human ends the wait, and open turns wait longer.
 func Wait(text string, continuing bool) time.Duration {
 	if HumanRequested(text) {
 		return 0

@@ -26,6 +26,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -1574,12 +1575,22 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		memTurn := chatMemoryTurn(matchedChannel.TenantID, matchedChannel.ID, activeSessionID,
 			payload.Sender.ID, matchedGroup.ZaloGroupID, matchedGroup.Name, memSenderName, memCode, memCodes,
 			isWhitelisted && matchedGroup.ZaloGroupID == "")
+		chooseCollectionWait := func() time.Duration {
+			if !publicChat {
+				return conversationturn.Wait(payload.Message.Text, false)
+			}
+			collectionCtx := engine.WithAIUsageScope(ctx, engine.AIUsageScope{
+				ChannelID: matchedChannel.ID, SenderExternalID: payload.Sender.ID, SenderName: memSenderName,
+				AgentType: "public", GroupID: matchedGroup.ID,
+			})
+			return zaloOACollectionWait(collectionCtx, matchedChannel.TenantID, activeSessionID, matchedGroup.ZaloGroupID, payload)
+		}
 		canCollect := !payload.CollectedTurn && !videoContextAdded && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
 			len(payload.ResolvedReplies) == 0 &&
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
 			!zaloTurnHasInteractiveState(ctx, workKey, userText)
 		if len(workAttachments) > 0 && canCollect {
-			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID)
+			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID, chooseCollectionWait)
 			if err != nil {
 				return fmt.Errorf("collect Zalo OA media turn: %w", err)
 			}
@@ -1729,7 +1740,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// each real bubble above, but delay AI processing until the sender has
 		// paused. Interactive replies and explicit bot calls remain immediate.
 		if len(workAttachments) == 0 && canCollect && !stockQuantityFollowup && !zaloTurnHasInteractiveState(ctx, workKey, userText) {
-			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID)
+			collected, err := collectZaloTextTurn(ctx, asynqClient, payload, matchedChannel.TenantID, matchedChannel.ID, matchedGroup.ZaloGroupID, activeSessionID, chooseCollectionWait)
 			if err != nil {
 				return fmt.Errorf("collect Zalo OA turn: %w", err)
 			}

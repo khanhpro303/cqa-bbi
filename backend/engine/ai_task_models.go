@@ -47,7 +47,7 @@ func AITaskModelOptions() []AITaskModelOption {
 		{AITaskModelSetting{Key: PromptIntentClassifier}, "Phân loại tin nhắn 1:1", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptGroupClassifier}, "Phân loại tin nhắn nhóm", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptZaloHandoverContext}, "Zalo soạn nội dung chuyển nhân viên", "Chatbot", "text"},
-		{AITaskModelSetting{Key: PromptPZInternbotCollection}, "Internbot quyết định chờ gom tin", "Chatbot", "text"},
+		{AITaskModelSetting{Key: PromptPZInternbotCollection}, "Zalo quyết định chờ gom tin", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptPZInternbotHandoverDraft}, "Internbot soạn lời chuyển nhân viên", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptPZInternbotWork}, "Internbot nối tiếp đầu việc", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptInternalWork}, "Zalo phân loại và phân công việc nội bộ", "Chatbot", "text"},

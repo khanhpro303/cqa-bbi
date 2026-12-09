@@ -20,6 +20,7 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -111,7 +112,7 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var classifierCalls, flowCalls, sendCalls int
+	var collectionCalls, classifierCalls, flowCalls, sendCalls int
 	var rejectSend bool
 	checkTimeline := func(input string) error {
 		_, timeline, _ := strings.Cut(input, "<tin_oa_trong_batch>\n")
@@ -134,6 +135,14 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 			}
 			if strings.Contains(input.Messages[0].Content, "Chỉ trả về đúng một nhãn PRODUCT_DEFECT hoặc OTHER") {
 				body = `{"choices":[{"message":{"content":"OTHER"}}]}`
+				break
+			}
+			if strings.Contains(input.Messages[0].Content, "Chỉ trả đúng một từ WAIT hoặc READY") {
+				collectionCalls++
+				if !strings.Contains(input.Messages[1].Content, question) || strings.Contains(input.Messages[1].Content, acknowledgment) {
+					return nil, fmt.Errorf("collection classifier should see the first customer bubble: %q", input.Messages[1].Content)
+				}
+				body = `{"choices":[{"message":{"content":"WAIT"}}]}`
 				break
 			}
 			classifierCalls++
@@ -378,7 +387,13 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 					continue
 				}
 				t.Cleanup(func() { _ = inspector.DeleteTask("default", task.ID) })
-				if envelope.Version == 2 {
+				switch envelope.Version {
+				case 1:
+					wait := time.Until(task.NextProcessAt)
+					if wait < conversationturn.ContinuationWait-5*time.Second || wait > conversationturn.ContinuationWait+time.Second {
+						t.Fatalf("first OA bubble did not use the model's WAIT decision: scheduled in %v", wait)
+					}
+				case 2:
 					flush, key, encoded = task, envelope.Key, state
 				}
 			}
@@ -412,8 +427,9 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 		if err := worker(t.Context(), asynq.NewTask(pending[0].Type, pending[0].Payload)); err != nil {
 			t.Fatal(err)
 		}
-		if classifierCalls != 1 || flowCalls != 1 || sendCalls != 0 {
-			t.Fatalf("expected a contextual classifier and reply, with no extra send: classifier=%d flow=%d sends=%d", classifierCalls, flowCalls, sendCalls)
+		if collectionCalls != 1 || classifierCalls != 1 || flowCalls != 1 || sendCalls != 0 {
+			t.Fatalf("expected one collection decision and one contextual reply, with no extra send: collection=%d classifier=%d flow=%d sends=%d",
+				collectionCalls, classifierCalls, flowCalls, sendCalls)
 		}
 		select {
 		case <-usageWritten:
