@@ -63,6 +63,25 @@ func loadCustomerDebtStatement(c *gin.Context, job models.Job, server *config.Co
 	return report, customer, cfg, ok
 }
 
+func GetCustomerDebtDetails(c *gin.Context) {
+	job, ok := loadCustomerDebtJob(c)
+	if !ok {
+		return
+	}
+	server, err := config.Load()
+	if err != nil {
+		customerDebtDeliveryError(c, http.StatusServiceUnavailable, "debt_unavailable", "Máy chủ chưa sẵn sàng tải chứng từ công nợ.")
+		return
+	}
+	report, customer, _, ok := loadCustomerDebtStatement(c, job, server, strings.TrimSpace(c.Query("customer_code")))
+	if !ok {
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.JSON(http.StatusOK, gin.H{"customer": customer, "from_date": report.StartDate,
+		"as_of": report.AsOf, "currency": report.Currency})
+}
+
 func DownloadCustomerDebtExcel(c *gin.Context) {
 	job, ok := loadCustomerDebtJob(c)
 	if !ok {

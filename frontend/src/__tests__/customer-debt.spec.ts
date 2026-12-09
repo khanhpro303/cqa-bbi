@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, shallowMount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
+import { defineComponent, nextTick } from 'vue'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import CustomerDebtCustomerDialog from '../components/CustomerDebt/CustomerDebtCustomerDialog.vue'
 import { customerDebtConfigProblem, defaultCustomerDebtConfig, type CustomerDebtCustomer } from '../utils/customer-debt'
@@ -33,45 +33,80 @@ const ButtonStub = defineComponent({
   template: '<button :disabled="disabled"><slot /></button>',
 })
 
+const DocumentTableStub = defineComponent({
+  props: ['items'],
+  template: '<div><div v-for="item in items" :key="item.document_number"><slot name="item.document_number" :item="item" /></div></div>',
+})
+
 function mountDialog(canSend = true) {
   return shallowMount(CustomerDebtCustomerDialog, {
     props: { customer, base, currency: 'VND', canSend },
     global: {
       mocks: { $t: (key: string) => key },
       renderStubDefaultSlot: true,
-      stubs: { VBtn: ButtonStub, VSelect: SelectStub },
+      stubs: {
+        VBtn: ButtonStub,
+        VSelect: SelectStub,
+        VDataTable: DocumentTableStub,
+        VAlert: true,
+        VCard: true,
+        VCardActions: true,
+        VCardSubtitle: true,
+        VCardText: true,
+        VCardTitle: true,
+        VDialog: true,
+        VDivider: true,
+        VIcon: true,
+        VProgressLinear: true,
+        VSpacer: true,
+      },
     },
   })
+}
+
+const statement = {
+  customer: { ...customer, documents: [{ document_number: 'BH001', balance: 1000, status: 'overdue' }] },
+  from_date: '2026-01-01',
+  as_of: '2026-12-08',
+  currency: 'USD',
 }
 
 function previewResponse(recipients = [{ id: 'crm-a', label: 'CRM A' }]) {
   return {
     data: {
-      customer,
+      ...statement,
       recipients,
       preview_token: 'proof-from-preview',
       message: 'Mẫu nhắc',
       filename: 'Cong-no.xlsx',
-      from_date: '2026-01-01',
-      as_of: '2026-12-08',
-      currency: 'USD',
     },
   }
 }
 
-describe('customer debt reminder controls', () => {
+describe('customer debt details and reminders', () => {
   const post = vi.mocked(api.post)
-  beforeEach(() => post.mockReset())
+  const get = vi.mocked(api.get)
+  beforeEach(() => {
+    post.mockReset()
+    get.mockReset()
+  })
 
-  it('sends only a confirmed preview to the selected verified group', async () => {
-    post.mockResolvedValueOnce(previewResponse())
+  it('opens with documents and the reminder and sends only after group selection and confirmation', async () => {
+    let resolvePreview!: (response: ReturnType<typeof previewResponse>) => void
+    post.mockReturnValueOnce(new Promise(resolve => { resolvePreview = resolve }))
     post.mockResolvedValueOnce({ data: { status: 'sent' } })
     const wrapper = mountDialog()
     const button = (label: string) => wrapper.findAll('button').find(button => button.text() === label)
     expect(button('debt_confirm_send')).toBeUndefined()
-    await button('debt_preview')!.trigger('click')
+    await nextTick()
+    expect(wrapper.get('[role="status"]').text()).toBe('debt_loading_details')
+    resolvePreview(previewResponse())
     await flushPromises()
-    expect(post).toHaveBeenCalledWith(`${base}/reminder/preview`, { customer_code: customer.code }, expect.anything())
+    expect(post).toHaveBeenCalledExactlyOnceWith(`${base}/reminder/preview`, { customer_code: customer.code }, expect.anything())
+    expect(get).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('BH001')
+    expect(wrapper.text()).toContain('Mẫu nhắc')
+    expect(button('debt_preview')).toBeUndefined()
     expect(button('debt_confirm_send')!.attributes('disabled')).toBeDefined()
     expect(wrapper.text()).toContain(new Intl.NumberFormat('vi', { style: 'currency', currency: 'USD', minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(3000))
     await wrapper.get('select').setValue('crm-a')
@@ -86,19 +121,82 @@ describe('customer debt reminder controls', () => {
     wrapper.unmount()
   })
 
-  it('never offers send when the report found no verified recipient or access', async () => {
+  it('shows documents and omits send when the report found no verified recipient', async () => {
     post.mockResolvedValueOnce(previewResponse([]))
     const wrapper = mountDialog()
-    await wrapper.findAll('button').find(button => button.text() === 'debt_preview')!.trigger('click')
     await flushPromises()
+    expect(wrapper.text()).toContain('BH001')
     expect(wrapper.text()).toContain('debt_no_recipient')
     expect(wrapper.text()).not.toContain('debt_confirm_send')
     expect(post).toHaveBeenCalledTimes(1)
     wrapper.unmount()
-    const readOnly = mountDialog(false)
-    expect(readOnly.text()).not.toContain('debt_preview')
-    expect(readOnly.text()).toContain('debt_download_excel')
-    readOnly.unmount()
+  })
+
+  it('shows document details to readers without requesting the reminder', async () => {
+    get.mockResolvedValueOnce({ data: statement })
+    const wrapper = mountDialog(false)
+    await flushPromises()
+    expect(get).toHaveBeenCalledExactlyOnceWith(`${base}/details`, {
+      params: { customer_code: customer.code },
+      signal: expect.any(AbortSignal),
+    })
+    expect(post).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('BH001')
+    expect(wrapper.text()).toContain('debt_download_excel')
+    expect(wrapper.text()).not.toContain('debt_preview')
+    expect(wrapper.text()).not.toContain('debt_confirm_send')
+    wrapper.unmount()
+  })
+
+  it('still shows documents if reminder preparation fails and allows retrying', async () => {
+    post.mockRejectedValueOnce({ response: { data: { message: 'Lỗi kiểm tra nhóm' } } })
+    get.mockResolvedValueOnce({ data: statement })
+    post.mockResolvedValueOnce(previewResponse())
+    const wrapper = mountDialog()
+    await flushPromises()
+    expect(wrapper.text()).toContain('BH001')
+    expect(wrapper.text()).toContain('Lỗi kiểm tra nhóm')
+    expect(wrapper.text()).not.toContain('debt_confirm_send')
+    await wrapper.findAll('button').find(button => button.text() === 'debt_reload_details')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Mẫu nhắc')
+    expect(wrapper.text()).not.toContain('Lỗi kiểm tra nhóm')
+    wrapper.unmount()
+  })
+
+  it('shows a Cloudify failure without automatically repeating the same request', async () => {
+    post.mockRejectedValueOnce({ response: { data: { error: 'debt_unavailable', message: 'Cloudify lỗi' } } })
+    const wrapper = mountDialog()
+    await flushPromises()
+    expect(wrapper.text()).toContain('Cloudify lỗi')
+    expect(wrapper.text()).toContain('debt_reload_details')
+    expect(get).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('prompts to reload details when the reviewed statement is stale', async () => {
+    post.mockResolvedValueOnce(previewResponse())
+    post.mockRejectedValueOnce({ response: { data: { error: 'preview_changed', message: 'Hãy xem trước lại.' } } })
+    const wrapper = mountDialog()
+    await flushPromises()
+    await wrapper.get('select').setValue('crm-a')
+    await wrapper.findAll('button').find(button => button.text() === 'debt_confirm_send')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('debt_preview_stale')
+    expect(wrapper.text()).toContain('debt_reload_details')
+    expect(wrapper.text()).toContain('BH001')
+    expect(wrapper.text()).not.toContain('debt_confirm_send')
+    wrapper.unmount()
+  })
+
+  it('keeps the document table when a successful response has no reminder', async () => {
+    post.mockResolvedValueOnce({ data: statement })
+    const wrapper = mountDialog()
+    await flushPromises()
+    expect(wrapper.text()).toContain('BH001')
+    expect(wrapper.text()).toContain('debt_no_reminder')
+    expect(wrapper.text()).not.toContain('debt_confirm_send')
+    wrapper.unmount()
   })
 })
 
