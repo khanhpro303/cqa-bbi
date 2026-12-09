@@ -30,6 +30,7 @@ type zaloScopeWaitPayload struct {
 	TenantID, ChannelID, AppID, OAID, GroupID, CRMGroupID, SenderID string
 	MessageIDs                                                      []string
 	SentAtMS                                                        int64
+	GuestSessionID                                                  string `json:",omitempty"`
 }
 
 // Keep the newest reply signal independently of the bounded OA batch history.
@@ -155,6 +156,9 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 		if db.RedisClient == nil {
 			return errors.New("Zalo scope wait requires the staff reply store")
 		}
+		if payload.GuestSessionID != "" && payload.GroupID != "" {
+			return asynq.SkipRetry
+		}
 		database := db.DB.WithContext(ctx)
 		var channel models.Channel
 		err := database.Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ? AND auto_reply_enabled = ?",
@@ -172,6 +176,14 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 		}
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
+		}
+		// Older queued guest notices have no activation ID. Only a linked
+		// customer or staff member can receive an unscoped direct notice.
+		if payload.GroupID == "" && payload.GuestSessionID == "" {
+			verified, err := zaloScopeWaitVerifiedDirect(database, payload)
+			if err != nil || !verified {
+				return err
+			}
 		}
 		threadType, recipient := "direct", payload.SenderID
 		if payload.GroupID != "" {
@@ -217,9 +229,25 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 				}
 			}
 		}
+		guestKey := ""
+		if payload.GuestSessionID != "" {
+			guestKey = zaloOAGuestSessionKey(payload.ChannelID, payload.SenderID)
+			lockKey := guestKey + ":lock"
+			token, err := waitForZaloSessionLock(ctx, lockKey)
+			if err != nil {
+				return err
+			}
+			defer engine.ReleaseSessionLock(context.WithoutCancel(ctx), lockKey, token)
+		}
 		replied, err := zaloStaffReplied(ctx, payload.SentAtMS, keys)
 		if err != nil || replied {
 			return err
+		}
+		if guestKey != "" {
+			sessionID, _, err := readZaloOAGuestSession(ctx, guestKey)
+			if err != nil || sessionID != payload.GuestSessionID {
+				return err
+			}
 		}
 		adapter := zalotoken.NewAdapter(channel.ID, creds, cfg.EncryptionKey)
 		if payload.GroupID != "" {
@@ -232,6 +260,22 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 		}
 		return nil
 	}
+}
+
+func zaloScopeWaitVerifiedDirect(database *gorm.DB, payload zaloScopeWaitPayload) (bool, error) {
+	var customer models.ZaloCustomer
+	err := database.Select("id").Where("tenant_id = ? AND zalo_user_id = ? AND status = ?",
+		payload.TenantID, payload.SenderID, "approved").Take(&customer).Error
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err == nil, err
+	}
+	var staff models.ZaloWhitelist
+	err = database.Select("id").Where("tenant_id = ? AND (channel_id = ? OR channel_id = '' OR channel_id IS NULL) AND zalo_user_id = ? AND status = ?",
+		payload.TenantID, payload.ChannelID, payload.SenderID, "active").Take(&staff).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func zaloStaffReplied(ctx context.Context, afterMS int64, keys []string) (bool, error) {
