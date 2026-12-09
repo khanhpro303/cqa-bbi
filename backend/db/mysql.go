@@ -136,6 +136,8 @@ func AutoMigrate() error {
 		&models.CampaignRun{},
 		&models.CampaignOfferDelivery{},
 		&models.CampaignDebtDelivery{},
+		&models.CampaignFollowUpEvent{},
+		&models.CampaignFollowUpDelivery{},
 		&models.OrderAction{},
 		&models.OrderCart{},
 		&models.CustomerCase{},

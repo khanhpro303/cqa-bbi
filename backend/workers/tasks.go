@@ -545,6 +545,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// Setup Zalo adapter for replies
 		adapter := zalotoken.NewAdapter(matchedChannel.ID, zaloCreds, cfg.EncryptionKey)
+		if err := captureCampaignFollowUpReply(ctx, payload, matchedChannel, resolvedGroup, zaloCreds); err != nil {
+			log.Printf("[campaign-follow-up] could not record customer reply for tenant %s: %v", matchedChannel.TenantID, err)
+		}
 		// Order confirmations are received even when conversational auto-reply
 		// is disabled. Only signed messages from linked customers can write them.
 		handled, err := captureOrderConfirmation(ctx, cfg, payload, matchedChannel, resolvedGroup, zaloCreds, adapter)

@@ -250,6 +250,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			c.Status(http.StatusNoContent)
 			return
 		}
+		if err := capturePersonalZaloFollowUpReply(ctx, channel, req); err != nil {
+			log.Printf("[campaign-follow-up] could not record personal Zalo reply for tenant %s: %v", channel.TenantID, err)
+		}
 
 		if preflight {
 			checkPersonalZaloDelivery(c, ctx, cfg.EncryptionKey, channel, req, settings)

@@ -35,6 +35,10 @@
               <div v-else-if="c.debt" class="text-caption text-medium-emphasis mt-1">
                 {{ $t('campaign_kind_debt') }}
               </div>
+              <div v-else-if="c.followUp" class="text-caption text-medium-emphasis mt-1">
+                {{ $t('campaign_kind_follow_up') }} · {{ $t('campaign_follow_up_trigger_' + c.followUp.trigger) }}
+                <span v-if="c.pendingFollowUps"> · {{ $t('campaign_follow_up_pending', { count: c.pendingFollowUps }) }}</span>
+              </div>
             </td>
             <td>
               <v-chip :color="statusColor(c.status)" size="small" variant="flat" class="font-weight-bold">
@@ -45,13 +49,14 @@
             <td>
               <v-chip size="small" color="teal" variant="tonal">
                 <v-icon start size="14">mdi-account-group</v-icon>
-                {{ c.segments.length }} {{ $t('campaign_groups_unit') }}
+                {{ c.followUp && c.segments.length === 0 ? $t('campaign_follow_up_all_linked_groups') : `${c.segments.length} ${$t('campaign_groups_unit')}` }}
               </v-chip>
             </td>
             <td class="text-body-2">{{ nextRunLabel(c) }}</td>
             <td class="text-right font-weight-medium">{{ c.sentThisMonth.toLocaleString() }}</td>
             <td class="py-3">
               <v-btn
+                v-if="!c.followUp"
                 icon="mdi-send"
                 size="small"
                 variant="text"
@@ -371,6 +376,8 @@ async function onToggle(c: Campaign, status: CampaignStatus) {
     const code = e?.response?.data?.error
     if (code === 'channel_inactive' || code === 'channel_not_found') {
       emit('notify', t('campaign_activate_channel_inactive'), 'error')
+    } else if (c.followUp && code === 'follow_up_watch_disabled') {
+      emit('notify', t('campaign_follow_up_watch_disabled'), 'error')
     } else if (c.offer && code === 'offer_invalid_schedule') {
       emit('notify', t('campaign_offer_error_invalid_schedule'), 'error')
     } else {
@@ -404,6 +411,11 @@ function statusIcon(s: CampaignStatus): string {
   }[s]
 }
 function nextRunLabel(c: Campaign): string {
+  if (c.followUp) {
+    if (!c.nextFollowUpAt) return c.pendingFollowUps ? t('campaign_follow_up_waiting_schedule') : t('campaign_follow_up_waiting_trigger')
+    const pending = c.pendingFollowUps ? ` · ${t('campaign_follow_up_pending', { count: c.pendingFollowUps })}` : ''
+    return `${formatDateTime(c.nextFollowUpAt)}${pending}`
+  }
   const upcoming = c.segments
     .map((s) => s.nextRunAt)
     .filter((d): d is string => !!d)

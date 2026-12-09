@@ -101,6 +101,14 @@ type DeliveryLine struct {
 	Fingerprint string `json:"-"`
 }
 
+// persistedDeliveryLine keeps the ERP export-slip ID in the private event
+// payload without exposing it when DeliveryLine is returned by lookup APIs.
+// Older event payloads without phieu_xuat_id remain readable.
+type persistedDeliveryLine struct {
+	DeliveryLine
+	SlipID int64 `json:"phieu_xuat_id,omitempty"`
+}
+
 // ParseDeliveryLists flattens list rows in the REST document's shape (a list
 // with its lines under BANG_KE_GIAO_HANG_CHI_TIET) into lines. Lines without
 // a numeric id are dropped.
@@ -169,7 +177,11 @@ type DeliveryChange struct {
 	Kind       string
 	PrevStatus string
 	Lines      []DeliveryLine
-	prevPrints []string
+	// FollowUpOnly records a transition for an event-driven CRM campaign while
+	// keeping the immediate Cloudify notice suppressed. This is used when the
+	// completed-list notice already covers a non-failed line status transition.
+	FollowUpOnly bool
+	prevPrints   []string
 }
 
 // DiffDeliveries compares fetched lines with their snapshots. Lines whose
@@ -179,13 +191,13 @@ func DiffDeliveries(prev map[int64]Previous, lines []DeliveryLine, opts DiffOpti
 	failedOrders := failedOrdersOnCompletedLists(lines, opts.completedDeliveryLists)
 	seen := map[int64]bool{}
 	index := map[string]int{}
-	addChange := func(kind, priorStatus, status string, line DeliveryLine, before Previous) {
+	addChange := func(kind, priorStatus, status string, line DeliveryLine, before Previous, followUpOnly bool) {
 		key := strings.Join([]string{kind, strconv.FormatInt(line.ListID, 10), deliveryCustomerKey(line), strings.ToUpper(status)}, "|")
 		i, ok := index[key]
 		if !ok {
 			i = len(changes)
 			index[key] = i
-			changes = append(changes, DeliveryChange{Kind: kind, PrevStatus: priorStatus})
+			changes = append(changes, DeliveryChange{Kind: kind, PrevStatus: priorStatus, FollowUpOnly: followUpOnly})
 		}
 		changes[i].Lines = append(changes[i].Lines, line)
 		changes[i].prevPrints = append(changes[i].prevPrints, before.Fingerprint)
@@ -209,9 +221,12 @@ func DiffDeliveries(prev map[int64]Previous, lines []DeliveryLine, opts DiffOpti
 		if prior, finished := opts.completedDeliveryLists[line.ListID]; finished {
 			failed := deliveryLineFailed(line)
 			if !failed && !failedOrders[deliveryLineOrderKey(line)] && deliveryCustomerKey(line) != "" && (line.OrderCode != "" || line.SlipCode != "") {
-				addChange(KindDeliveryCompleted, prior, deliveryListCompleted, line, before)
+				addChange(KindDeliveryCompleted, prior, deliveryListCompleted, line, before, false)
 			}
 			if opts.notifyDeliveryCompleted && (!known || !failed) {
+				if opts.followUpDeliveryStatus && known && fingerprintChanged && !strings.EqualFold(before.Status, line.Status) {
+					addChange(KindDeliveryStatus, before.Status, line.Status, line, before, true)
+				}
 				continue
 			}
 		}
@@ -223,9 +238,9 @@ func DiffDeliveries(prev map[int64]Previous, lines []DeliveryLine, opts DiffOpti
 			if isBefore(line.CreatedAt, opts.CreatedCutoff) || addedBefore(line.CreatedAt, opts.FreshAfter) {
 				continue
 			}
-			addChange(KindDeliveryStarted, "", line.Status, line, before)
+			addChange(KindDeliveryStarted, "", line.Status, line, before, false)
 		case !strings.EqualFold(before.Status, line.Status):
-			addChange(KindDeliveryStatus, before.Status, line.Status, line, before)
+			addChange(KindDeliveryStatus, before.Status, line.Status, line, before, false)
 		}
 	}
 	return changes, updates
@@ -295,7 +310,11 @@ func deliveryEvent(tenantID, source string, change DeliveryChange, now time.Time
 	for _, line := range change.Lines {
 		total += line.Amount
 	}
-	data, _ := json.Marshal(change.Lines)
+	persisted := make([]persistedDeliveryLine, 0, len(change.Lines))
+	for _, line := range change.Lines {
+		persisted = append(persisted, persistedDeliveryLine{DeliveryLine: line, SlipID: line.SlipID})
+	}
+	data, _ := json.Marshal(persisted)
 	event := models.CloudifyOrderEvent{
 		ID: pkg.NewUUID(), TenantID: tenantID, DedupKey: deliveryDedupKey(tenantID, change),
 		Kind: change.Kind, Source: source, OrderID: first.ListID,
@@ -306,9 +325,15 @@ func deliveryEvent(tenantID, source string, change DeliveryChange, now time.Time
 		Total: math.Round(total), DeliveryListCode: truncate(first.ListCode, 64), DeliveryData: string(data),
 		DeliveryStatus: DeliveryPending, CreatedAt: now,
 	}
+	if change.FollowUpOnly {
+		event.DeliveryStatus = DeliverySkipped
+		event.DeliveryNote = "covered_by_delivery_completed"
+	}
 	if event.CustomerCode != "" || event.CustomerERPID > 0 {
 		// Personal Zalo customer groups and Internbot supervisor groups.
-		event.InternbotDraftStatus = DeliveryPending
+		if !change.FollowUpOnly {
+			event.InternbotDraftStatus = DeliveryPending
+		}
 	}
 	return event
 }
@@ -446,9 +471,14 @@ func addedBefore(created string, fresh time.Time) bool {
 
 // DeliveryEventLines returns the lines stored with a delivery event.
 func DeliveryEventLines(event models.CloudifyOrderEvent) []DeliveryLine {
-	var lines []DeliveryLine
+	var persisted []persistedDeliveryLine
 	if strings.TrimSpace(event.DeliveryData) != "" {
-		_ = json.Unmarshal([]byte(event.DeliveryData), &lines)
+		_ = json.Unmarshal([]byte(event.DeliveryData), &persisted)
+	}
+	lines := make([]DeliveryLine, 0, len(persisted))
+	for _, stored := range persisted {
+		stored.DeliveryLine.SlipID = stored.SlipID
+		lines = append(lines, stored.DeliveryLine)
 	}
 	return lines
 }

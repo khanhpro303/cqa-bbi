@@ -47,6 +47,38 @@ func TestDiffDeliveriesUsesListStatusForCompletion(t *testing.T) {
 	}
 }
 
+func TestDiffDeliveriesKeepsQuietLineStatusForFollowUp(t *testing.T) {
+	rows := []map[string]any{deliveryList(5, "BKGH01212", "2026-12-07 02:00:00",
+		deliveryLine(11, "XK0001", "DH0001", "S084", 2773, "2026-12-07 02:00:00"),
+	)}
+	lines := ParseDeliveryLists(rows)
+	before := lines[0]
+	lines[0].Status = "DA_GIAO"
+	lines[0].Fingerprint = lines[0].fingerprint()
+	previous := map[int64]Previous{before.ID: {Fingerprint: before.Fingerprint, Status: before.Status}}
+
+	changes, _ := DiffDeliveries(previous, lines, DiffOptions{
+		notifyDeliveryCompleted: true,
+		followUpDeliveryStatus:  true,
+		completedDeliveryLists:  map[int64]string{5: "DANG_GIAO"},
+	})
+	if len(changes) != 2 || changes[0].Kind != KindDeliveryCompleted || changes[1].Kind != KindDeliveryStatus || !changes[1].FollowUpOnly {
+		t.Fatalf("changes = %+v", changes)
+	}
+	event := deliveryEvent("dealer", SourcePoll, changes[1], time.Now())
+	if event.DeliveryStatus != DeliverySkipped || event.DeliveryNote != "covered_by_delivery_completed" || event.InternbotDraftStatus != "" {
+		t.Fatalf("quiet follow-up event = %+v", event)
+	}
+
+	changes, _ = DiffDeliveries(previous, lines, DiffOptions{
+		notifyDeliveryCompleted: true,
+		completedDeliveryLists:  map[int64]string{5: "DANG_GIAO"},
+	})
+	if len(changes) != 1 || changes[0].Kind != KindDeliveryCompleted {
+		t.Fatalf("immediate notice behavior changed without follow-up: %+v", changes)
+	}
+}
+
 func TestWatcherTellsCustomersWhenDeliveryListCompletes(t *testing.T) {
 	database := testDatabase(t)
 	if err := database.AutoMigrate(&models.CachedCustomer{}); err != nil {

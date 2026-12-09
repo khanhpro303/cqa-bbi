@@ -163,6 +163,7 @@ func main() {
 		// the owner privately.
 		watcher.OwnerSender = handlers.NewOwnerNoticeSender(cfg)
 		go watcher.Run(watcherCtx)
+		go cloudifyorders.NewFollowUpRunner(db.DB, cfg.EncryptionKey, watcher.InternbotDraftSender).Run(watcherCtx)
 		log.Println("[cloudify-orders] order watcher enabled")
 	}
 

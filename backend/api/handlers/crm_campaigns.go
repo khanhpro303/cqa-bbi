@@ -62,17 +62,20 @@ type campaignSegmentDTO struct {
 }
 
 type campaignDTO struct {
-	ID            string                      `json:"id"`
-	Name          string                      `json:"name"`
-	Description   string                      `json:"description,omitempty"`
-	ChannelID     string                      `json:"channelId"`
-	Status        string                      `json:"status"`
-	Offer         *models.CampaignOfferConfig `json:"offer,omitempty"`
-	Debt          *models.CampaignDebtConfig  `json:"debt,omitempty"`
-	Message       campaignMessageDTO          `json:"message"`
-	Segments      []campaignSegmentDTO        `json:"segments"`
-	SentThisMonth int                         `json:"sentThisMonth"`
-	CreatedAt     string                      `json:"createdAt"`
+	ID               string                         `json:"id"`
+	Name             string                         `json:"name"`
+	Description      string                         `json:"description,omitempty"`
+	ChannelID        string                         `json:"channelId"`
+	Status           string                         `json:"status"`
+	Offer            *models.CampaignOfferConfig    `json:"offer,omitempty"`
+	Debt             *models.CampaignDebtConfig     `json:"debt,omitempty"`
+	FollowUp         *models.CampaignFollowUpConfig `json:"followUp,omitempty"`
+	Message          campaignMessageDTO             `json:"message"`
+	Segments         []campaignSegmentDTO           `json:"segments"`
+	SentThisMonth    int                            `json:"sentThisMonth"`
+	PendingFollowUps int                            `json:"pendingFollowUps,omitempty"`
+	NextFollowUpAt   string                         `json:"nextFollowUpAt,omitempty"`
+	CreatedAt        string                         `json:"createdAt"`
 }
 
 type campaignFormSegment struct {
@@ -98,9 +101,10 @@ type campaignFormBody struct {
 		MentionPlacement string   `json:"mentionPlacement"`
 		MentionGreeting  string   `json:"mentionGreeting"`
 	} `json:"message"`
-	Segments []campaignFormSegment       `json:"segments"`
-	Offer    *models.CampaignOfferConfig `json:"offer"`
-	Debt     *models.CampaignDebtConfig  `json:"debt"`
+	Segments []campaignFormSegment          `json:"segments"`
+	Offer    *models.CampaignOfferConfig    `json:"offer"`
+	Debt     *models.CampaignDebtConfig     `json:"debt"`
+	FollowUp *models.CampaignFollowUpConfig `json:"followUp"`
 }
 
 // ---- Handlers ----
@@ -118,10 +122,11 @@ func ListCampaigns(c *gin.Context) {
 
 	groupNames := loadGroupNames(tenantID)
 	sentByCampaign := sentThisMonthByCampaign(tenantID)
+	followUps := followUpStateByCampaign(tenantID)
 
 	out := make([]campaignDTO, 0, len(campaigns))
 	for i := range campaigns {
-		out = append(out, toCampaignDTO(&campaigns[i], groupNames, sentByCampaign[campaigns[i].ID]))
+		out = append(out, toCampaignDTO(&campaigns[i], groupNames, sentByCampaign[campaigns[i].ID], followUps[campaigns[i].ID]))
 	}
 	c.JSON(http.StatusOK, out)
 }
@@ -143,6 +148,9 @@ func CreateCampaign(c *gin.Context) {
 	if !validateCampaignOfferForm(c, tenantID, &body) || !validateCampaignDebtForm(c, tenantID, &body) {
 		return
 	}
+	if !validateCampaignFollowUpForm(c, tenantID, &body) {
+		return
+	}
 
 	now := time.Now()
 	campaign := models.Campaign{
@@ -157,13 +165,14 @@ func CreateCampaign(c *gin.Context) {
 		MessageImages:       images,
 		Offer:               body.Offer,
 		Debt:                body.Debt,
+		FollowUp:            body.FollowUp,
 		MessageReminderText: body.Message.ReminderText,
 		MentionPlacement:    normalizeMentionPlacement(body.Message.MentionPlacement),
 		MentionGreeting:     strings.TrimSpace(body.Message.MentionGreeting),
 		CreatedAt:           now,
 		UpdatedAt:           now,
 	}
-	campaign.Segments = buildSegments(campaign.ID, body.Segments, tenantID)
+	campaign.Segments = buildSegments(campaign.ID, body.Segments, tenantID, campaign.FollowUp != nil)
 
 	if err := db.DB.Create(&campaign).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_create_campaign"})
@@ -175,7 +184,7 @@ func CreateCampaign(c *gin.Context) {
 		fmt.Sprintf("Tạo chiến dịch '%s' (%d phân khúc)", campaign.Name, len(campaign.Segments)), "", c.ClientIP())
 
 	groupNames := loadGroupNames(tenantID)
-	c.JSON(http.StatusCreated, toCampaignDTO(&campaign, groupNames, 0))
+	c.JSON(http.StatusCreated, toCampaignDTO(&campaign, groupNames, 0, campaignFollowUpState{}))
 }
 
 // UpdateCampaign replaces an existing campaign's fields and segments.
@@ -199,12 +208,27 @@ func UpdateCampaign(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "campaign_not_found"})
 		return
 	}
-	if campaignKind(campaign.Offer, campaign.Debt) != campaignKind(body.Offer, body.Debt) {
-		c.JSON(http.StatusConflict, gin.H{"error": "offer_campaign_type_locked"})
+	if campaignKind(campaign.Offer, campaign.Debt, campaign.FollowUp) != campaignKind(body.Offer, body.Debt, body.FollowUp) {
+		code := "offer_campaign_type_locked"
+		if campaign.FollowUp != nil || body.FollowUp != nil {
+			code = "follow_up_campaign_type_locked"
+		}
+		c.JSON(http.StatusConflict, gin.H{"error": code})
 		return
 	}
 	if !validateCampaignOfferForm(c, tenantID, &body) || !validateCampaignDebtForm(c, tenantID, &body) {
 		return
+	}
+	if !validateCampaignFollowUpForm(c, tenantID, &body) {
+		return
+	}
+	if body.FollowUp != nil && campaign.FollowUp != nil {
+		body.FollowUp.ActiveSince = campaign.FollowUp.ActiveSince
+		if campaign.Status == "active" && (body.FollowUp.Trigger != campaign.FollowUp.Trigger ||
+			body.FollowUp.FromStatus != campaign.FollowUp.FromStatus || body.FollowUp.ToStatus != campaign.FollowUp.ToStatus) {
+			changedAt := time.Now().UTC()
+			body.FollowUp.ActiveSince = &changedAt
+		}
 	}
 
 	campaign.Name = body.Name
@@ -215,6 +239,7 @@ func UpdateCampaign(c *gin.Context) {
 	campaign.MessageImages = images
 	campaign.Offer = body.Offer
 	campaign.Debt = body.Debt
+	campaign.FollowUp = body.FollowUp
 	campaign.MessageReminderText = body.Message.ReminderText
 	campaign.MentionPlacement = normalizeMentionPlacement(body.Message.MentionPlacement)
 	campaign.MentionGreeting = strings.TrimSpace(body.Message.MentionGreeting)
@@ -226,11 +251,17 @@ func UpdateCampaign(c *gin.Context) {
 	// the channel guard (channel_inactive). Mirrors the activation block in
 	// SetCampaignStatus so the two paths can never disagree.
 	autoPaused := false
+	autoPauseReason := ""
 	if campaign.Status == "active" {
-		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil); err != nil &&
+		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil || campaign.FollowUp != nil); err != nil &&
 			(errors.Is(err, engine.ErrCampaignChannelInactive) || errors.Is(err, engine.ErrCampaignChannelNotFound)) {
 			campaign.Status = "paused"
 			autoPaused = true
+			autoPauseReason = "kênh gửi đã tắt"
+		} else if campaign.FollowUp != nil && !campaignFollowUpWatchEnabled(tenantID, campaign.FollowUp.Trigger) {
+			campaign.Status = "paused"
+			autoPaused = true
+			autoPauseReason = "chưa bật theo dõi mốc Cloudify"
 		}
 	}
 
@@ -247,7 +278,7 @@ func UpdateCampaign(c *gin.Context) {
 		if e := tx.Where("campaign_id = ?", campaign.ID).Delete(&models.CampaignSegment{}).Error; e != nil {
 			return e
 		}
-		segs := buildSegments(campaign.ID, body.Segments, tenantID)
+		segs := buildSegments(campaign.ID, body.Segments, tenantID, campaign.FollowUp != nil)
 		if campaign.Personalized() {
 			preserveConsumedOfferSchedules(segs, body.Segments, previousSegments)
 		}
@@ -269,11 +300,11 @@ func UpdateCampaign(c *gin.Context) {
 		fmt.Sprintf("Cập nhật chiến dịch '%s'", campaign.Name), "", c.ClientIP())
 	if autoPaused {
 		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "campaign.auto_paused", "campaign", campaign.ID,
-			fmt.Sprintf("Chiến dịch '%s' tự chuyển sang tạm dừng: kênh gửi đã tắt", campaign.Name), "", c.ClientIP())
+			fmt.Sprintf("Chiến dịch '%s' tự chuyển sang tạm dừng: %s", campaign.Name, autoPauseReason), "", c.ClientIP())
 	}
 
 	groupNames := loadGroupNames(tenantID)
-	c.JSON(http.StatusOK, toCampaignDTO(&campaign, groupNames, sentThisMonthByCampaign(tenantID)[campaign.ID]))
+	c.JSON(http.StatusOK, toCampaignDTO(&campaign, groupNames, sentThisMonthByCampaign(tenantID)[campaign.ID], followUpStateByCampaign(tenantID)[campaign.ID]))
 }
 
 // DeleteCampaign removes a campaign together with its segments and run logs.
@@ -301,6 +332,14 @@ func DeleteCampaign(c *gin.Context) {
 		}
 		if campaign.Debt != nil {
 			if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignDebtDelivery{}).Error; e != nil {
+				return e
+			}
+		}
+		if campaign.FollowUp != nil {
+			if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignFollowUpEvent{}).Error; e != nil {
+				return e
+			}
+			if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignFollowUpDelivery{}).Error; e != nil {
 				return e
 			}
 		}
@@ -352,7 +391,11 @@ func SetCampaignStatus(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "offer_invalid_schedule"})
 			return
 		}
-		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil); err != nil {
+		if campaign.FollowUp != nil && !campaignFollowUpWatchEnabled(tenantID, campaign.FollowUp.Trigger) {
+			c.JSON(http.StatusConflict, gin.H{"error": "follow_up_watch_disabled"})
+			return
+		}
+		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil || campaign.FollowUp != nil); err != nil {
 			switch {
 			case errors.Is(err, engine.ErrCampaignChannelNotFound):
 				c.JSON(http.StatusConflict, gin.H{"error": "channel_not_found"})
@@ -368,7 +411,15 @@ func SetCampaignStatus(c *gin.Context) {
 	oldStatus := campaign.Status
 	campaign.Status = req.Status
 	campaign.UpdatedAt = time.Now()
-	if err := db.DB.Model(&campaign).Updates(map[string]interface{}{"status": req.Status, "updated_at": campaign.UpdatedAt}).Error; err != nil {
+	var updateErr error
+	if req.Status == "active" && oldStatus != "active" && campaign.FollowUp != nil {
+		activated := campaign.UpdatedAt
+		campaign.FollowUp.ActiveSince = &activated
+		updateErr = db.DB.Model(&campaign).Select("Status", "UpdatedAt", "FollowUp").Updates(&campaign).Error
+	} else {
+		updateErr = db.DB.Model(&campaign).Updates(map[string]interface{}{"status": req.Status, "updated_at": campaign.UpdatedAt}).Error
+	}
+	if updateErr != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_update_status"})
 		return
 	}
@@ -380,7 +431,7 @@ func SetCampaignStatus(c *gin.Context) {
 	}
 
 	groupNames := loadGroupNames(tenantID)
-	c.JSON(http.StatusOK, toCampaignDTO(&campaign, groupNames, sentThisMonthByCampaign(tenantID)[campaign.ID]))
+	c.JSON(http.StatusOK, toCampaignDTO(&campaign, groupNames, sentThisMonthByCampaign(tenantID)[campaign.ID], followUpStateByCampaign(tenantID)[campaign.ID]))
 }
 
 // SendNow broadcasts the campaign message to each segment's GMF group immediately.
@@ -388,6 +439,16 @@ func SetCampaignStatus(c *gin.Context) {
 func SendNow(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	id := c.Param("id")
+
+	var campaign models.Campaign
+	if err := db.DB.Select("id", "follow_up").Where("id = ? AND tenant_id = ?", id, tenantID).First(&campaign).Error; err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "campaign_not_found"})
+		return
+	}
+	if campaign.FollowUp != nil {
+		c.JSON(http.StatusConflict, gin.H{"error": "follow_up_send_now_disabled"})
+		return
+	}
 
 	sent, fail, err := engine.SendCampaignNow(c.Request.Context(), id, tenantID)
 	if err != nil {
@@ -593,7 +654,13 @@ func GetCampaignStats(c *gin.Context) {
 			return
 		}
 		stats["campaignsThisMonth"] = len(campaign.Segments)
-		stats["upcomingRuns"] = countUpcomingRuns([]models.Campaign{campaign})
+		followUpState := followUpStateByCampaign(tenantID)[campaign.ID]
+		stats["upcomingRuns"] = countUpcomingRuns([]models.Campaign{campaign}) + followUpState.Pending
+		stats["pendingFollowUps"] = followUpState.Pending
+		stats["nextFollowUpAt"] = isoOrEmpty(followUpState.Next)
+		if campaign.FollowUp != nil {
+			stats["followUpDeliveries"] = campaignFollowUpHistory(tenantID, campaignID, start, end)
+		}
 		lastRun := latestRunAt(runs)
 		stats["recent"] = []gin.H{{
 			"id":        campaign.ID,
@@ -603,7 +670,7 @@ func GetCampaignStats(c *gin.Context) {
 			"fail":      failTotal,
 			"lastRunAt": lastRun,
 		}}
-		if campaign.Personalized() && len(runs) > 0 {
+		if (campaign.Personalized() || campaign.FollowUp != nil) && len(runs) > 0 {
 			stats["lastRunStatus"] = runs[0].Status
 			if runs[0].ErrorMessage != "" {
 				stats["lastRunError"] = runs[0].ErrorMessage
@@ -616,7 +683,13 @@ func GetCampaignStats(c *gin.Context) {
 	var campaigns []models.Campaign
 	db.DB.Preload("Segments").Where("tenant_id = ?", tenantID).Order("created_at DESC").Find(&campaigns)
 	stats["campaignsThisMonth"] = len(campaigns)
-	stats["upcomingRuns"] = countUpcomingRuns(campaigns)
+	followUps := followUpStateByCampaign(tenantID)
+	pendingFollowUps := 0
+	for _, state := range followUps {
+		pendingFollowUps += state.Pending
+	}
+	stats["upcomingRuns"] = countUpcomingRuns(campaigns) + pendingFollowUps
+	stats["pendingFollowUps"] = pendingFollowUps
 	stats["recent"] = recentRows(campaigns, runs)
 
 	c.JSON(http.StatusOK, stats)
@@ -624,8 +697,11 @@ func GetCampaignStats(c *gin.Context) {
 
 // ---- helpers ----
 
-func buildSegments(campaignID string, in []campaignFormSegment, tenantID string) []models.CampaignSegment {
-	loc := tenantLocation(tenantID)
+func buildSegments(campaignID string, in []campaignFormSegment, tenantID string, eventDriven bool) []models.CampaignSegment {
+	var loc *time.Location
+	if !eventDriven {
+		loc = tenantLocation(tenantID)
+	}
 	out := make([]models.CampaignSegment, 0, len(in))
 	for _, s := range in {
 		seg := models.CampaignSegment{
@@ -636,6 +712,14 @@ func buildSegments(campaignID string, in []campaignFormSegment, tenantID string)
 			Cron:           s.Cron,
 			MentionMode:    normalizeMentionMode(s.MentionMode),
 			MentionUserIDs: sanitizeMentionUserIDs(s.MentionUserIds),
+		}
+		if eventDriven {
+			seg.ScheduleKind = "event"
+			seg.Cron = ""
+			seg.MentionMode = "none"
+			seg.MentionUserIDs = nil
+			out = append(out, seg)
+			continue
 		}
 		// Only the "selected" mode persists an explicit user-ID list; clear it
 		// otherwise so a leftover selection can't tag people after switching modes.
@@ -686,7 +770,7 @@ func reloadCampaignScheduler() {
 	}
 }
 
-func toCampaignDTO(c *models.Campaign, groupNames map[string]string, sentThisMonth int) campaignDTO {
+func toCampaignDTO(c *models.Campaign, groupNames map[string]string, sentThisMonth int, followUpState campaignFollowUpState) campaignDTO {
 	segs := make([]campaignSegmentDTO, 0, len(c.Segments))
 	for _, s := range c.Segments {
 		segs = append(segs, campaignSegmentDTO{
@@ -709,6 +793,7 @@ func toCampaignDTO(c *models.Campaign, groupNames map[string]string, sentThisMon
 		Status:      c.Status,
 		Offer:       c.Offer,
 		Debt:        c.Debt,
+		FollowUp:    publicFollowUp(c.FollowUp),
 		Message: campaignMessageDTO{
 			Text:             c.MessageText,
 			Link:             c.MessageLink,
@@ -717,9 +802,11 @@ func toCampaignDTO(c *models.Campaign, groupNames map[string]string, sentThisMon
 			MentionPlacement: c.MentionPlacement,
 			MentionGreeting:  c.MentionGreeting,
 		},
-		Segments:      segs,
-		SentThisMonth: sentThisMonth,
-		CreatedAt:     c.CreatedAt.Format(time.RFC3339),
+		Segments:         segs,
+		SentThisMonth:    sentThisMonth,
+		PendingFollowUps: followUpState.Pending,
+		NextFollowUpAt:   isoOrEmpty(followUpState.Next),
+		CreatedAt:        c.CreatedAt.Format(time.RFC3339),
 	}
 }
 

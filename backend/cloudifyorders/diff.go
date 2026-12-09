@@ -37,6 +37,7 @@ type DiffOptions struct {
 	// without telling the customer it is on its way. Zero disables it.
 	FreshAfter              time.Time
 	notifyDeliveryCompleted bool
+	followUpDeliveryStatus  bool
 	completedDeliveryLists  map[int64]string
 	approvalByID            map[int64]string
 	observedAt              time.Time

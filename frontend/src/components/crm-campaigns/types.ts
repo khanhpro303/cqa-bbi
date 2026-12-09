@@ -6,8 +6,26 @@
 // Used for the live character counter + "sẽ bị chia nhiều tin" warning.
 export const ZALO_MAX_TEXT_RUNES = 1800
 
-export type ScheduleKind = 'recurring' | 'once'
+export type ScheduleKind = 'recurring' | 'once' | 'event'
 export type CampaignStatus = 'draft' | 'active' | 'paused' | 'done'
+
+export type CampaignFollowUpTrigger =
+  | 'created'
+  | 'order_approved'
+  | 'order_packed'
+  | 'status_changed'
+  | 'updated'
+  | 'delivery_started'
+  | 'delivery_completed'
+  | 'delivery_status'
+
+export interface CampaignFollowUp {
+  trigger: CampaignFollowUpTrigger
+  days: number
+  time: string
+  fromStatus?: string
+  toStatus?: string
+}
 
 // Per-segment tag mode (WHO gets @mentioned in the GMF group message).
 export type MentionMode = 'none' | 'all' | 'selected'
@@ -106,7 +124,10 @@ export interface Campaign {
   message: CampaignMessage
   offer?: CampaignOffer
   debt?: CampaignDebt
+  followUp?: CampaignFollowUp
   segments: CampaignSegment[]
+  pendingFollowUps?: number
+  nextFollowUpAt?: string
   sentThisMonth: number
   createdAt: string
 }
@@ -130,6 +151,13 @@ export interface CampaignStats {
   recent: CampaignRecentRow[]
   lastRunStatus?: string
   lastRunError?: string
+  followUpDeliveries?: {
+    id: string
+    orderCode: string
+    dueAt: string
+    status: 'pending' | 'sending' | 'sent' | 'drafted' | 'skipped' | 'unknown'
+    replyStatus: '' | 'received' | 'shortage' | 'not_received'
+  }[]
 }
 
 export interface CampaignRecentRow {
@@ -182,5 +210,6 @@ export interface CampaignFormState {
   message: CampaignMessage
   offer?: CampaignOffer
   debt?: CampaignDebt
+  followUp?: CampaignFollowUp
   segments: CampaignSegment[]
 }
