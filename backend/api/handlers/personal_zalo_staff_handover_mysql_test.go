@@ -43,7 +43,12 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := hex.EncodeToString(keyBytes[:])
-	signer, gateway, erpToken := rand.Text(), rand.Text(), rand.Text()
+	signer, erpToken := rand.Text(), rand.Text()
+	var gatewayBytes [32]byte
+	if _, err := rand.Read(gatewayBytes[:]); err != nil {
+		t.Fatal(err)
+	}
+	gateway := hex.EncodeToString(gatewayBytes[:])
 	t.Setenv("JWT_SECRET", gateway)
 	t.Setenv("ENCRYPTION_KEY", key)
 	t.Setenv("DB_PASSWORD", "fixture")
