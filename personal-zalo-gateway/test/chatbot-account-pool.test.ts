@@ -1667,7 +1667,7 @@ test('a session-close notice goes to the chat and its echo is not a manual reply
 test('a session-close notice is skipped after a manual reply or while the chat is busy', { timeout: 5_000 }, async (t) => {
   configureTestChatbot(t);
   const sendMessage = t.mock.fn(async () => ({}));
-  const { account, listener, pool } = await connectFixture(t, { ownId: '10001', sendMessage });
+  const { account, listener, pool, store } = await connectFixture(t, { ownId: '10001', sendMessage });
   const idleSince = Date.now() - 1_000;
   await listener.message({
     ...directMessage('7100001'), isSelf: true,
@@ -1675,6 +1675,13 @@ test('a session-close notice is skipped after a manual reply or while the chat i
   });
   assert.equal(await pool.sendSessionNotice(account.id, { threadType: 'user', threadId: '20002', text: 'Hẹn gặp lại', idleSince }), 'skipped_manual');
   assert.equal(await pool.sendSessionNotice(account.id, { threadType: 'user', threadId: '20002', text: 'Hẹn gặp lại', idleSince: Date.now() + 1 }), 'sent');
+
+  // The durable guard is also consulted when this process has no in-memory
+  // activity for the thread (as after a gateway restart).
+  await store.noteManualChatbotReply(account.id, 'group', '50005');
+  assert.equal(await pool.sendSessionNotice(account.id, {
+    threadType: 'group', threadId: '50005', text: 'Hẹn gặp lại', idleSince,
+  }), 'skipped_manual');
 
   let requestStarted!: () => void;
   let finishRequest!: (response: Response) => void;
@@ -1690,4 +1697,34 @@ test('a session-close notice is skipped after a manual reply or while the chat i
   finishRequest(new Response(null, { status: 204 }));
   await processing;
   assert.equal(sendMessage.mock.callCount(), 1);
+});
+
+test('a manual reply arriving during the durable notice guard wins the race', { timeout: 5_000 }, async (t) => {
+  configureTestChatbot(t);
+  const sendMessage = t.mock.fn(async () => ({}));
+  const { account, listener, pool, store } = await connectFixture(t, { ownId: '10001', sendMessage });
+  const originalLookup = store.manualChatbotReplyAt.bind(store);
+  let lookupStarted!: () => void;
+  let releaseLookup!: () => void;
+  const started = new Promise<void>((resolve) => { lookupStarted = resolve; });
+  const release = new Promise<void>((resolve) => { releaseLookup = resolve; });
+  t.mock.method(store, 'manualChatbotReplyAt', async (...args: Parameters<typeof originalLookup>) => {
+    const snapshot = await originalLookup(...args);
+    lookupStarted();
+    await release;
+    return snapshot;
+  });
+
+  const notice = pool.sendSessionNotice(account.id, {
+    threadType: 'user', threadId: '20002', text: 'Hẹn gặp lại', idleSince: Date.now() - 1_000,
+  });
+  await started;
+  await listener.message({
+    ...directMessage('7200001'), isSelf: true,
+    data: { ...directMessage('7200001').data, uidFrom: '10001', content: 'Nhân viên vừa trả lời' },
+  });
+  releaseLookup();
+
+  assert.equal(await notice, 'skipped_manual');
+  assert.equal(sendMessage.mock.callCount(), 0);
 });

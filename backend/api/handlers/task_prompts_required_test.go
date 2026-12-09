@@ -33,3 +33,15 @@ func TestSaveTaskPromptRefusesMissingMarker(t *testing.T) {
 		t.Fatalf("body = %s", w.Body.String())
 	}
 }
+
+func TestSaveTaskPromptRejectsOversizeZaloScopeWaitMessage(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Params = gin.Params{{Key: "key", Value: engine.PromptZaloScopeWaitMessage}}
+	c.Request = httptest.NewRequest(http.MethodPut, "/", strings.NewReader(`{"value":"`+strings.Repeat("🙂", 901)+`"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	SaveTaskPrompt(c)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"prompt_too_long"`) {
+		t.Fatalf("status = %d, body %s", w.Code, w.Body.String())
+	}
+}

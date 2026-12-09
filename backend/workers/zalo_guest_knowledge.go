@@ -19,9 +19,11 @@ import (
 func handleZaloOAGuestKnowledge(
 	ctx context.Context,
 	cfg *config.Config,
+	queue *asynq.Client,
 	langflow *engine.LangflowClient,
 	adapter *channels.ZaloOAAdapter,
 	channel models.Channel,
+	creds channels.ZaloOACredentials,
 	payload ZaloWebhookPayload,
 	flow engine.LangflowConfig,
 	text string,
@@ -60,6 +62,10 @@ func handleZaloOAGuestKnowledge(
 			return fmt.Errorf("sign OA guest agent scope: %w", err)
 		}
 		prompt = plan.BasePrompt("")
+	}
+	scopeWait, canWaitForStaff := zaloScopeWaitForEvent(queue, channel, creds, models.CRMGroup{}, payload)
+	if canWaitForStaff {
+		prompt = strings.TrimSpace(prompt + "\n\n" + engine.ZaloScopeWaitGuide)
 	}
 	sessionScope := strings.Join([]string{"zalo-oa", channel.ID, payload.Sender.ID}, "\x00")
 	if replyContext != "" {
@@ -104,6 +110,16 @@ func handleZaloOAGuestKnowledge(
 
 	reply, imageIDs := engine.ParseKnowledgeImageReply(result.Text, engine.MaxKnowledgeReplyImages)
 	reply = strings.TrimSpace(normalizeLangflowReply(reply))
+	waitForStaff := engine.IsZaloScopeWaitReply(reply)
+	if canWaitForStaff && !canAnswer && reply == engine.GuestKnowledgeUnavailableReply {
+		waitForStaff = GuestScopeWaitNeedsStaff(ctx, channel.TenantID, text, replyContext)
+	}
+	if waitForStaff {
+		if canWaitForStaff {
+			return enqueueZaloScopeWait(ctx, queue, scopeWait, complaintTurnID(channel.ID, payload))
+		}
+		reply = engine.GuestKnowledgeUnavailableReply
+	}
 	if engine.IsZaloQuietReply(reply) {
 		return nil
 	}
@@ -127,4 +143,16 @@ func handleZaloOAGuestKnowledge(
 		logChatbotAIUsage(channel.TenantID, channel.ID, payload.Sender.ID, "", "public", "", plan.AgentKey(), "", result, text, result.Text)
 	}
 	return nil
+}
+
+// GuestScopeWaitNeedsStaff distinguishes a request from small talk when the
+// channel has no guest agent with a knowledge grant.
+func GuestScopeWaitNeedsStaff(ctx context.Context, tenantID, text, replyContext string) bool {
+	label, err := classifyWithTaskPrompt(ctx, tenantID, engine.PromptIntentClassifier,
+		intentClassifierInput(nil, text)+replyContext, true)
+	if err != nil {
+		return false
+	}
+	intent := parseGroupIntent(label)
+	return intent == "IN_SCOPE" || intent == "OUT_OF_SCOPE"
 }

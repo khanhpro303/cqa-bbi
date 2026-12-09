@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -53,7 +55,7 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 
 	const key = "0123456789abcdef0123456789abcdef"
 	const question = "Kính âm MX702 giá bán lẻ bao nhiêu ạ?"
-	credentials, err := pkg.Encrypt([]byte(`{"access_token":"fixture","oa_id":"oa"}`), key)
+	credentials, err := pkg.Encrypt([]byte(`{"access_token":"fixture","oa_id":"oa","app_id":"app"}`), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,12 +145,15 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = transport })
-	cfg := &config.Config{EncryptionKey: key, LangflowAPIURL: "https://langflow.test", LangflowPublicFlowID: "public", ChatbotSessionTimeout: 15}
+	cfg := &config.Config{EncryptionKey: key, RedisURL: "redis://" + addr, LangflowAPIURL: "https://langflow.test", LangflowPublicFlowID: "public", ChatbotSessionTimeout: 15}
 	handler := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)
+	inspector := asynq.NewInspector(asynq.RedisClientOpt{Addr: addr})
+	t.Cleanup(func() { _ = inspector.Close() })
+	stamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	run := func(messageID string) error {
 		clear(outgoing)
 		payload := zaloTurnTestPayload("user_send_group_text", "sender", messageID, "[@oa] "+question, true)
-		payload.OAID, payload.Recipient.ID = "oa", source.ZaloGroupID
+		payload.AppID, payload.OAID, payload.Recipient.ID, payload.Timestamp = "app", "oa", source.ZaloGroupID, stamp
 		task, err := NewZaloWebhookTask(payload)
 		if err != nil {
 			t.Fatal(err)
@@ -171,12 +176,15 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 	saveFailed = false
 	if err := run("blocked"); err != nil || len(tracked) != 2 || !strings.Contains(outgoing[manager.ZaloGroupID], "Việc #"+workRef) ||
 		!strings.Contains(outgoing[manager.ZaloGroupID], engine.ZaloERPPermissionHandoverAction) ||
-		!strings.Contains(outgoing[source.ZaloGroupID], "đã chuyển câu hỏi") || strings.Contains(outgoing[source.ZaloGroupID], workRef) {
-		t.Fatalf("blocked lookup must notify staff with the persisted code, without leaking it: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
+		outgoing[source.ZaloGroupID] != "" {
+		t.Fatalf("blocked lookup must notify staff immediately and delay the customer message: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
 	}
 	first, replay := tracked[0], tracked[1]
 	if !first.PermissionFollowUp || !first.Handover || first.Text != question || !slices.Contains(first.MessageIDs, "blocked") ||
 		first.TurnID != replay.TurnID || first.Ref != replay.Ref {
 		t.Fatalf("the retry must keep the stable source turn identity and permission flag: %+v then %+v", first, replay)
+	}
+	if task, err := inspector.GetTaskInfo("default", "zalo-scope-wait:"+first.TurnID); err != nil || task.Type != typeZaloScopeWait {
+		t.Fatalf("permission wait was not scheduled after work was saved: task=%v err=%v", task, err)
 	}
 }

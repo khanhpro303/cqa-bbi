@@ -77,6 +77,10 @@ export interface GatewayAccountRecord {
   updatedAt: string;
   threads: Record<string, GatewayConversationRecord>;
   chatbotTurns?: Record<string, GatewayChatbotTurnRecord>;
+  // Latest verified hands-on reply by the logged-in Zalo account, keyed by
+  // `${threadType}:${threadId}`. This survives restarts so delayed notices do
+  // not race a reply that happened before the gateway restarted.
+  manualChatbotRepliesAt?: Record<string, string>;
   orderDraftDeliveries?: Record<string, GatewayOrderDraftDeliveryRecord>;
   // Scheduled reconciliation files ("Gửi đối soát định kỳ" jobs), by the
   // delivery id CQA derives from job, day, customer and destination.

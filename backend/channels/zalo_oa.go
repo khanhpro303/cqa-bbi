@@ -1123,7 +1123,11 @@ func (z *ZaloOAAdapter) SendTrackedGroupMessage(ctx context.Context, groupID, co
 		}
 		// Not valid JSON after all — fall through and treat as plain text.
 	}
+	return z.SendTrackedGroupTextMessage(ctx, groupID, content)
+}
 
+// SendTrackedGroupTextMessage sends plain text and returns the last message ID.
+func (z *ZaloOAAdapter) SendTrackedGroupTextMessage(ctx context.Context, groupID, content string) (string, error) {
 	// Plain text: split over-long replies (e.g. a 30+ variant stock breakdown)
 	// so Zalo doesn't reject them with HTTP 200 + a non-zero error code.
 	chunks := chunkMessageText(content, zaloMaxTextRunes)

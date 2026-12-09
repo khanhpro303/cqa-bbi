@@ -47,6 +47,14 @@ func ZaloReplyGuide(tenantID string, allowQuiet, stock bool) string {
 // are the text the code used before they became editable.
 var zaloReplyPrompts = []TaskPrompt{
 	{
+		Key:          PromptZaloScopeWaitMessage,
+		Group:        "chatbot",
+		Kind:         TaskKindMessage,
+		Title:        "Tin nhắn chờ nhân viên trả lời",
+		Description:  "Zalo OA và Zalo cá nhân gửi nguyên văn cho khách sau 2 phút khi yêu cầu nằm ngoài phạm vi hỗ trợ hoặc bot thiếu quyền xử lý, nếu nhân viên chưa trả lời. Tối đa 1.800 ký tự.",
+		Instructions: "Anh/chị chờ tụi em xíu ạ, em sẽ trả lời lại liền",
+	},
+	{
 		Key:         PromptZaloFollowUp,
 		Group:       "chatbot",
 		Title:       "Xử lý tin nối tiếp trên Zalo",

@@ -18,17 +18,17 @@ type WorkerPool struct {
 // personalZaloSessionTimeout handles TypePersonalZaloSessionTimeout; nil
 // leaves those tasks unhandled.
 func NewWorkerPool(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryLookup, personalZaloSessionTimeout asynq.HandlerFunc, promotionLookup ...PromotionPromptLookup) *WorkerPool {
-	return newWorkerPool(cfg, lookupOrderDelivery, nil, personalZaloSessionTimeout, promotionLookup...)
+	return newWorkerPool(cfg, lookupOrderDelivery, nil, personalZaloSessionTimeout, nil, promotionLookup...)
 }
 
 func NewWorkerPoolWithHandoverOrder(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryLookup,
-	handleHandoverOrder HandoverOrderAction, personalZaloSessionTimeout asynq.HandlerFunc,
+	handleHandoverOrder HandoverOrderAction, personalZaloSessionTimeout, personalZaloScopeWait asynq.HandlerFunc,
 	promotionLookup ...PromotionPromptLookup) *WorkerPool {
-	return newWorkerPool(cfg, lookupOrderDelivery, handleHandoverOrder, personalZaloSessionTimeout, promotionLookup...)
+	return newWorkerPool(cfg, lookupOrderDelivery, handleHandoverOrder, personalZaloSessionTimeout, personalZaloScopeWait, promotionLookup...)
 }
 
 func newWorkerPool(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryLookup,
-	handleHandoverOrder HandoverOrderAction, personalZaloSessionTimeout asynq.HandlerFunc,
+	handleHandoverOrder HandoverOrderAction, personalZaloSessionTimeout, personalZaloScopeWait asynq.HandlerFunc,
 	promotionLookup ...PromotionPromptLookup) *WorkerPool {
 	if cfg.RedisURL == "" {
 		log.Println("[worker] REDIS_URL is not set, task processing will be disabled")
@@ -65,9 +65,13 @@ func newWorkerPool(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryL
 	mux.HandleFunc(TypeZaloWebhook, HandleZaloWebhookTaskWithHandoverOrder(
 		cfg, langflowClient, lookupOrderDelivery, handleHandoverOrder, promotionLookup...))
 	mux.HandleFunc(typeZaloTurnFlush, HandleZaloTurnFlushTask(cfg))
+	mux.HandleFunc(typeZaloScopeWait, handleZaloScopeWait(cfg))
 	mux.HandleFunc(TypeSessionTimeout, HandleSessionTimeoutTask(cfg))
 	if personalZaloSessionTimeout != nil {
 		mux.HandleFunc(TypePersonalZaloSessionTimeout, personalZaloSessionTimeout)
+	}
+	if personalZaloScopeWait != nil {
+		mux.HandleFunc(TypePersonalZaloScopeWait, personalZaloScopeWait)
 	}
 	mux.HandleFunc(typeZaloOrderScreenshot, func(ctx context.Context, task *asynq.Task) error {
 		return handleZaloOrderScreenshot(ctx, task, cfg.EncryptionKey)
