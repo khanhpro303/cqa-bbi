@@ -1,0 +1,296 @@
+// @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
+import { createI18n } from 'vue-i18n'
+import CampaignList from '../components/crm-campaigns/CampaignList.vue'
+import type { Campaign } from '../components/crm-campaigns/types'
+import { useChannelStore } from '../stores/channels'
+import viMessages from '../i18n/vi'
+
+const apiMock = vi.hoisted(() => ({
+  get: vi.fn(),
+}))
+const campaignsApiMock = vi.hoisted(() => ({
+  listCampaigns: vi.fn(),
+  sendNow: vi.fn(),
+  setCampaignStatus: vi.fn(),
+  deleteCampaign: vi.fn(),
+}))
+
+vi.mock('../api', () => ({ default: apiMock }))
+vi.mock('../components/crm-campaigns/campaignsApi', () => campaignsApiMock)
+vi.mock('vue-router', async (original) => ({
+  ...(await original()),
+  useRoute: () => ({ params: { tenantId: 'tenant-1' } }),
+}))
+
+const passthrough = (tag = 'div') => defineComponent({
+  setup: (_, { attrs, slots }) => () => h(tag, attrs, slots.default?.()),
+})
+
+const VBtnStub = defineComponent({
+  props: {
+    icon: String,
+    size: String,
+    density: String,
+    variant: String,
+    color: String,
+    loading: Boolean,
+  },
+  setup(props, { attrs, slots }) {
+    return () => h('button', {
+      ...attrs,
+      'data-icon': props.icon,
+      'data-size': props.size,
+      'data-density': props.density,
+      type: 'button',
+    }, slots.default?.())
+  },
+})
+
+const VTableStub = defineComponent({
+  setup: (_, { attrs, slots }) => () => h('table', attrs, slots.default?.()),
+})
+
+const CampaignDashboardModalStub = defineComponent({
+  props: {
+    modelValue: Boolean,
+    campaign: Object,
+  },
+  setup: (props) => () => props.modelValue
+    ? h('div', { 'data-testid': 'campaign-dashboard-modal' }, props.campaign?.name)
+    : null,
+})
+
+const CampaignFormDialogStub = defineComponent({
+  props: {
+    modelValue: Boolean,
+    editing: Object,
+  },
+  setup: (props) => () => props.modelValue
+    ? h('div', { 'data-testid': 'campaign-form-dialog' }, props.editing?.name ?? 'new')
+    : null,
+})
+
+const sampleCampaigns: Campaign[] = [
+  {
+    id: 'cmp-followup',
+    name: 'Follow up đơn đã giao thành công theo BKGH',
+    description: '',
+    channelId: 'ch-1',
+    status: 'active',
+    message: { text: 'Cảm ơn quý khách' },
+    followUp: {
+      trigger: 'delivery_completed',
+      days: 1,
+      time: '09:00',
+    },
+    segments: [],
+    sentThisMonth: 0,
+    createdAt: '2026-12-01T00:00:00Z',
+  },
+  {
+    id: 'cmp-debt',
+    name: 'Nhắc công nợ qua Internbot',
+    description: 'Bản nhắc công nợ để nhóm Giám Thị Chatbot BBI kiểm tra trước khi chuyển tiếp cho khách.',
+    channelId: 'ch-1',
+    status: 'active',
+    message: { text: 'Xin chào' },
+    debt: {
+      upcomingEnabled: true,
+      upcomingDays: 3,
+      dueEnabled: true,
+      overdueEnabled: true,
+      overdueMaxReminders: 2,
+      overdueWindowDays: 7,
+      upcomingTemplate: '',
+      dueTemplate: '',
+      overdueTemplate: '',
+    },
+    segments: [
+      {
+        id: 'seg-1',
+        groupId: 'grp-1',
+        groupName: 'S062 - LS22 - BBI Scoyco VN',
+        scheduleKind: 'recurring',
+        cron: '0 9 * * *',
+        nextRunAt: '2026-12-10T09:00:00+07:00',
+      },
+    ],
+    sentThisMonth: 3,
+    createdAt: '2026-12-01T00:00:00Z',
+  },
+  {
+    id: 'cmp-offer',
+    name: 'Chào hàng sản phẩm mới tháng 12',
+    description: '',
+    channelId: 'ch-1',
+    status: 'paused',
+    message: { text: 'Sản phẩm mới' },
+    offer: {
+      sku: 'SKU-100',
+      historyMonths: 6,
+      greetingTemplate: 'Xin chào {{name}},',
+      prompt: 'Tư vấn ngắn gọn',
+      sourceType: 'manual',
+    },
+    segments: [],
+    sentThisMonth: 0,
+    createdAt: '2026-12-02T00:00:00Z',
+  },
+]
+
+async function mountCampaignList(campaigns: Campaign[] = sampleCampaigns) {
+  apiMock.get.mockResolvedValue({ data: [] })
+  campaignsApiMock.listCampaigns.mockResolvedValue(campaigns)
+  campaignsApiMock.setCampaignStatus.mockResolvedValue(undefined)
+
+  const pinia = createPinia()
+  const channelStore = useChannelStore(pinia)
+  channelStore.fetchChannels = vi.fn().mockResolvedValue(undefined)
+  channelStore.channels = [
+    {
+      id: 'ch-1',
+      tenant_id: 'tenant-1',
+      channel_type: 'zalo_oa',
+      name: 'OA Chính',
+      external_id: 'oa-1',
+      is_active: true,
+      supports_auto_reply: true,
+      auto_reply_enabled: true,
+      metadata: '{}',
+      last_sync_at: null,
+      last_sync_status: 'ok',
+      conversation_count: 0,
+      created_at: '2026-12-01T00:00:00Z',
+    },
+  ]
+
+  const wrapper = mount(CampaignList, {
+    global: {
+      plugins: [
+        pinia,
+        createI18n({ legacy: false, locale: 'vi', messages: { vi: viMessages } }),
+      ],
+      stubs: {
+        VAlert: passthrough('div'),
+        VCard: passthrough('div'),
+        VCardTitle: passthrough('div'),
+        VCardText: passthrough('div'),
+        VCardActions: passthrough('div'),
+        VChip: passthrough('span'),
+        VDialog: passthrough('div'),
+        VIcon: true,
+        VSpacer: true,
+        VTable: VTableStub,
+        VBtn: VBtnStub,
+        CampaignDashboardModal: CampaignDashboardModalStub,
+        CampaignFormDialog: CampaignFormDialogStub,
+      },
+    },
+  })
+
+  await flushPromises()
+  return wrapper
+}
+
+describe('CampaignList table UI/UX', () => {
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('keeps row action icons in a compact non-wrapping horizontal row while preserving descriptions and campaign kinds', async () => {
+    const wrapper = await mountCampaignList()
+    try {
+      const headers = wrapper.findAll('.campaign-table thead th')
+      expect(headers.map((th) => th.text())).toEqual([
+        'Tên chiến dịch',
+        'Trạng thái',
+        'Nhóm GMF',
+        'Lượt gửi kế tiếp',
+        'Đã gửi (tháng)',
+        'Thao tác',
+      ])
+      expect(headers.every((th) => th.attributes('scope') === 'col')).toBe(true)
+      expect(headers[4]!.classes()).toContain('campaign-col-sent')
+      expect(headers[5]!.classes()).toContain('campaign-col-actions')
+
+      const rows = wrapper.findAll('.campaign-table tbody tr.campaign-row')
+      expect(rows).toHaveLength(3)
+
+      // Follow-up row keeps description, kind, linked-groups chip, and 3 horizontal action buttons
+      expect(rows[0]!.get('.campaign-name-desc').text()).toBe('—')
+      expect(rows[0]!.text()).toContain('Chăm sóc sau mốc Cloudify')
+      expect(rows[0]!.get('.campaign-col-groups').text()).toContain('Tất cả nhóm liên kết')
+      expect(rows[0]!.get('.campaign-actions').findAll('button').map((b) => b.attributes('data-icon'))).toEqual([
+        'mdi-pause',
+        'mdi-pencil',
+        'mdi-delete',
+      ])
+
+      // Debt row preserves description and 4 horizontal action buttons
+      expect(rows[1]!.get('.campaign-name-desc').text()).toContain('Bản nhắc công nợ')
+      expect(rows[1]!.text()).toContain('Nhắc công nợ')
+      const actionWrap = rows[1]!.get('.campaign-actions')
+      expect(actionWrap.classes()).toEqual(
+        expect.arrayContaining(['d-flex', 'align-center', 'justify-end', 'flex-nowrap']),
+      )
+      const buttons = actionWrap.findAll('button')
+      expect(buttons.map((b) => b.attributes('data-icon'))).toEqual([
+        'mdi-send',
+        'mdi-pause',
+        'mdi-pencil',
+        'mdi-delete',
+      ])
+      for (const btn of buttons) {
+        expect(btn.attributes('data-size')).toBe('small')
+        expect(btn.attributes('data-density')).toBe('comfortable')
+        expect(btn.attributes('aria-label')).toContain('Nhắc công nợ qua Internbot')
+      }
+
+      // Paused offer row shows kind + SKU and play button
+      expect(rows[2]!.text()).toContain('Chào hàng sản phẩm mới · SKU-100')
+      expect(rows[2]!.get('.campaign-actions').findAll('button').map((b) => b.attributes('data-icon'))).toEqual([
+        'mdi-send',
+        'mdi-play',
+        'mdi-pencil',
+        'mdi-delete',
+      ])
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('defines non-wrapping CSS rules for table headers, utility columns, and horizontal action strips', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/components/crm-campaigns/CampaignList.vue'),
+      'utf8',
+    )
+    expect(source).toMatch(/\.campaign-table :deep\(thead th\)[\s\S]*white-space:\s*nowrap;/)
+    expect(source).toMatch(/\.campaign-col-status,\s*\.campaign-col-groups,\s*\.campaign-col-sent,\s*\.campaign-col-actions[\s\S]*width:\s*1%;[\s\S]*white-space:\s*nowrap;/)
+    expect(source).toMatch(/\.campaign-actions[\s\S]*flex-wrap:\s*nowrap;/)
+  })
+
+  it('stops row dashboard drill-down when clicking action buttons', async () => {
+    const wrapper = await mountCampaignList()
+    try {
+      const row = wrapper.findAll('.campaign-table tbody tr.campaign-row')[1]!
+      const editBtn = row.get('button[data-icon="mdi-pencil"]')
+      await editBtn.trigger('click')
+      await flushPromises()
+
+      expect(wrapper.find('[data-testid="campaign-form-dialog"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="campaign-dashboard-modal"]').exists()).toBe(false)
+
+      await row.trigger('click')
+      await flushPromises()
+      expect(wrapper.find('[data-testid="campaign-dashboard-modal"]').text()).toBe('Nhắc công nợ qua Internbot')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+})
