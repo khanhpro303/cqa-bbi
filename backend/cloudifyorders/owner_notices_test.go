@@ -28,7 +28,7 @@ func TestRenderForPricelessGroupKeepsPricesOut(t *testing.T) {
 		KeyTplGroupCreated: "Đơn {ma_don}: {chi_tiet} | {chi_tiet_co_gia} | tổng {tong_tien}",
 	})
 	for _, kind := range []string{KindCreated, KindUpdated} {
-		text := RenderForPricelessGroup(settings, pricedEvent(kind))
+		text := RenderForPricelessGroup(settings, pricedEvent(kind), time.Time{})
 		if !strings.Contains(text, "Bình ắc quy (AQ12): 6 bình") {
 			t.Fatalf("%s: lines missing: %q", kind, text)
 		}
@@ -40,7 +40,7 @@ func TestRenderForPricelessGroupKeepsPricesOut(t *testing.T) {
 	}
 	delivery := pricedEvent(KindDeliveryStarted)
 	settings.Templates[KindDeliveryStarted] = "Đơn {ma_don} đang giao, thu {tien_thu}"
-	if text := RenderForPricelessGroup(settings, delivery); strings.Contains(text, "2.900.000") {
+	if text := RenderForPricelessGroup(settings, delivery, time.Time{}); strings.Contains(text, "2.900.000") {
 		t.Fatalf("amount to collect leaked: %q", text)
 	}
 }

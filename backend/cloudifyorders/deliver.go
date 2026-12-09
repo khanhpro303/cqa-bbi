@@ -213,7 +213,7 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 	// Groups with an owner get the order without prices; the owner gets the
 	// priced one privately (owner notices).
 	sendPriceless := func(to Recipient) error {
-		text := RenderForPricelessGroup(settings, event)
+		text := RenderForPricelessGroup(settings, event, now)
 		if text == "" {
 			return errors.New("empty priceless template")
 		}
@@ -252,7 +252,7 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 			}
 		}
 	} else {
-		text := Render(settings.Templates[event.Kind], event)
+		text := settings.renderNotice(event, now)
 		if text == "" {
 			return DeliverySkipped, "empty_template"
 		}

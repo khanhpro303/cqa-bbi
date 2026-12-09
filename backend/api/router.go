@@ -474,6 +474,8 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			// Settings
 			tenant.GET("/settings", middleware.RequirePermission("settings", "r"), handlers.GetSettings)
 			tenant.PUT("/settings", middleware.RequirePermission("settings", "w"), handlers.SaveSetting)
+			tenant.GET("/settings/work-calendar", middleware.RequirePermission("settings", "r"), handlers.GetWorkCalendar)
+			tenant.PUT("/settings/work-calendar", middleware.RequirePermission("settings", "w"), handlers.SaveWorkCalendar)
 			tenant.GET("/settings/notification-routes", middleware.RequirePermission("settings", "r"), handlers.ListNotificationRoutes)
 			tenant.POST("/settings/notification-routes", middleware.RequireRole("owner", "admin"), handlers.CreateNotificationRoute)
 			tenant.PUT("/settings/notification-routes/:routeId", middleware.RequireRole("owner", "admin"), handlers.UpdateNotificationRoute)

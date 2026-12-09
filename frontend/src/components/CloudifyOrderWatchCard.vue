@@ -295,6 +295,9 @@
           Các biến dùng được gồm <code v-pre>{ma_don}</code>, <code v-pre>{khach_hang}</code>,
           <code v-pre>{trang_thai}</code>, <code v-pre>{trang_thai_cu}</code>, <code v-pre>{tong_tien}</code>
           và <code v-pre>{ngay}</code>. Mẫu đóng gói dùng thêm <code v-pre>{phieu_xuat}</code>.
+          Dùng <code>[today]</code> cho ngày gửi theo giờ Việt Nam hoặc
+          <code>[today+2]</code> để cộng 2 ngày làm việc. Chỉnh ngày làm việc và ngày nghỉ tại
+          <router-link :to="{ name: 'settings', params: { tenantId }, query: { tab: 'work-calendar' } }">Cài đặt → Lịch làm việc</router-link>.
           Để trống để dùng mẫu mặc định.
         </CloudifySettingsHelp>
       </div>

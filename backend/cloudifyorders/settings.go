@@ -26,6 +26,7 @@ const (
 	KeyPaymentAccountNo   = "cloudify_order_payment_account_no"
 	KeyPaymentAccountName = "cloudify_order_payment_account_name"
 	KeyPaymentProfiles    = "cloudify_order_payment_profiles"
+	KeyWorkCalendar       = "cloudify_order_work_calendar"
 
 	// Groups with an owner (CRM › Nhóm › Chủ nhóm): the group gets the order
 	// without prices, the owner gets it privately with prices and the QR.
@@ -53,7 +54,7 @@ var AllKeys = []string{
 	KeyWatchEnabled, KeyNotifyEnabled, KeyNotifyKinds, KeyWindowDays, KeyPollSeconds,
 	KeyTplCreated, KeyTplStatus, KeyTplUpdated, KeyTplOrderApproved, KeyTplOrderPacked,
 	KeyPaymentBankBIN, KeyPaymentAccountNo, KeyPaymentAccountName,
-	KeyPaymentProfiles, KeyDeliveryWatchEnabled, KeyDeliveryNotifyEnabled, KeyDeliveryNotifyKinds,
+	KeyWorkCalendar, KeyPaymentProfiles, KeyDeliveryWatchEnabled, KeyDeliveryNotifyEnabled, KeyDeliveryNotifyKinds,
 	KeyDeliveryTplStarted, KeyDeliveryTplCompleted, KeyDeliveryTplStatus, KeyDeliveryEndpoint,
 	KeyOwnerNotifyEnabled, KeyTplOwnerCreated, KeyTplOwnerUpdated, KeyTplGroupCreated, KeyTplGroupUpdated,
 }
@@ -103,6 +104,7 @@ type Settings struct {
 	WindowDays              int
 	PollInterval            time.Duration
 	Templates               map[string]string
+	WorkCalendar            WorkCalendar
 	PaymentAccount          PaymentAccount
 	PaymentProfileConfig    PaymentProfileConfig
 	PaymentProfilesRevision string
@@ -147,6 +149,7 @@ func ParseSettings(values map[string]string) Settings {
 		NotifyKinds:             map[string]bool{},
 		WindowDays:              clampInt(values[KeyWindowDays], DefaultWindowDays, 1, MaxWindowDays),
 		PollInterval:            time.Duration(clampInt(values[KeyPollSeconds], DefaultPollSeconds, MinPollSeconds, MaxPollSeconds)) * time.Second,
+		WorkCalendar:            parseWorkCalendar(values[KeyWorkCalendar]),
 		PaymentAccount:          profiles.ReceiptAccount(),
 		PaymentProfileConfig:    profiles,
 		PaymentProfilesRevision: revision,
@@ -207,6 +210,15 @@ func LoadSettings(database *gorm.DB, tenantID string) (Settings, error) {
 	return ParseSettings(values), nil
 }
 
+// LoadWorkCalendar reads only the tenant calendar for the settings editor.
+func LoadWorkCalendar(database *gorm.DB, tenantID string) (WorkCalendar, error) {
+	values, err := loadPlain(database, tenantID, []string{KeyWorkCalendar})
+	if err != nil {
+		return WorkCalendar{}, err
+	}
+	return parseWorkCalendar(values[KeyWorkCalendar]), nil
+}
+
 // EnabledTenants lists tenants that turned the order or the delivery list
 // watcher on.
 func EnabledTenants(database *gorm.DB) ([]string, error) {
@@ -256,6 +268,10 @@ func orDefault(v, def string) string {
 		return def
 	}
 	return v
+}
+
+func (s Settings) renderNotice(event models.CloudifyOrderEvent, now time.Time) string {
+	return Render(s.WorkCalendar.renderDates(s.Templates[event.Kind], now), event)
 }
 
 // Render fills a template for one event.

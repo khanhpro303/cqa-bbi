@@ -44,7 +44,8 @@ func TestOrderProgressNoticesUseStableMilestoneOrderOnEveryZaloPath(t *testing.T
 		KeyWatchEnabled:          "true",
 		KeyNotifyEnabled:         "true",
 		KeyNotifyKinds:           KindOrderApproved + "," + KindOrderPacked,
-		KeyTplOrderApproved:      "APPROVED {ma_don} {tong_tien}",
+		KeyTplOrderApproved:      "APPROVED {ma_don} [today+2] {tong_tien}",
+		KeyWorkCalendar:          `{"weekly_days_off":[0],"holiday_dates":["2026-12-14"]}`,
 		KeyTplOrderPacked:        "PACKED {ma_don} {phieu_xuat} {tong_tien}",
 		KeyDeliveryWatchEnabled:  "true",
 		KeyDeliveryNotifyEnabled: "true",
@@ -53,7 +54,7 @@ func TestOrderProgressNoticesUseStableMilestoneOrderOnEveryZaloPath(t *testing.T
 	} {
 		setSetting(t, database, "dealer", key, value)
 	}
-	now := time.Date(2026, 12, 8, 8, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
 	snapshots := []models.CloudifyOrderSnapshot{
 		{TenantID: "dealer", OrderID: 1, OrderCode: "DH001", CustomerCode: "S084", CustomerERPLabel: "S084", Status: "1", ApprovalStatus: approvalApproved, Total: 999, Fingerprint: strings.Repeat("1", 64), FirstSeenAt: now, UpdatedAt: now},
 		{TenantID: "dealer", OrderID: 2, OrderCode: "DH002", CustomerCode: "S084", CustomerERPLabel: "S084", Status: "1", Total: 999, Fingerprint: strings.Repeat("2", 64), FirstSeenAt: now, UpdatedAt: now},
@@ -77,8 +78,8 @@ func TestOrderProgressNoticesUseStableMilestoneOrderOnEveryZaloPath(t *testing.T
 	if done, err := DeliverPending(t.Context(), database, "dealer", settings, oa, now); err != nil || done != 3 {
 		t.Fatalf("OA delivery = %d, %v", done, err)
 	}
-	wantCustomer := []string{"APPROVED DH001 999đ", "PACKED DH002 PXK002 999đ", "DELIVERY DH003"}
-	wantPriceless := []string{"APPROVED DH001", "PACKED DH002 PXK002", "DELIVERY DH003"}
+	wantCustomer := []string{"APPROVED DH001 15/12/2026 999đ", "PACKED DH002 PXK002 999đ", "DELIVERY DH003"}
+	wantPriceless := []string{"APPROVED DH001 15/12/2026", "PACKED DH002 PXK002", "DELIVERY DH003"}
 	wantOA := []sentMessage{
 		{"oa", wantCustomer[0]}, {"oa-owned", wantPriceless[0]},
 		{"oa", wantCustomer[1]}, {"oa-owned", wantPriceless[1]},

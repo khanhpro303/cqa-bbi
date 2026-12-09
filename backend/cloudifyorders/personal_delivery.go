@@ -33,7 +33,7 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 			return DeliverySkipped, false, err
 		}
 	}
-	text := Render(settings.Templates[event.Kind], event)
+	text := settings.renderNotice(event, now)
 	if text == "" {
 		return DeliverySkipped, false, nil
 	}
@@ -91,7 +91,7 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		body := text
 		if target.Recipient.HidePrices {
 			// The amount the shipper collects stays out of a group with an owner.
-			body = RenderForPricelessGroup(current, event)
+			body = RenderForPricelessGroup(current, event, now)
 		}
 		if !target.Recipient.CustomerDelivery {
 			body = personalDeliveryDraftHeading(event, ma) + "\n" + body
