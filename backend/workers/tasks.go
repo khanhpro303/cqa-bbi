@@ -508,6 +508,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				byAppID
 			)
 			bestRank := 0
+			ambiguous := false
 			for i, ch := range allChannels {
 				rank := 0
 				if oaID != "" && ch.ExternalID != "" && ch.ExternalID == oaID {
@@ -529,14 +530,19 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 						rank = byAppID
 					}
 				}
-				if rank != 0 && (bestRank == 0 || rank < bestRank) {
-					bestRank = rank
-					matchedChannel = &allChannels[i]
-					zaloCreds = creds
-					if rank == byExternalID {
-						break
-					}
+				if rank == 0 {
+					continue
 				}
+				if bestRank == 0 || rank < bestRank {
+					bestRank, ambiguous = rank, false
+					matchedChannel, zaloCreds = &allChannels[i], creds
+				} else if rank == bestRank {
+					ambiguous = true
+				}
+			}
+			if ambiguous {
+				log.Printf("[worker] ambiguous active account mapping for Zalo OA %s", oaID)
+				return nil
 			}
 		}
 

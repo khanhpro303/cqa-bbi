@@ -77,11 +77,16 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	wrongGroup.ChannelID, wrongGroup.CustomerCode = "other-channel", "WRONG"
 	manager := models.CRMGroup{ID: "management", TenantID: channel.TenantID, ChannelID: channel.ID,
 		ZaloGroupID: "staff-chat-" + suffix}
-	var silentAgent bool
+	var silentAgent, duplicateOA bool
 	err = database.Callback().Query().After("gorm:query").Register("test:oa-erp-handoff", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
 		case *[]models.Channel:
 			*row = []models.Channel{channel}
+			if duplicateOA {
+				other := channel
+				other.ID, other.TenantID = "duplicate-account", "other-tenant"
+				*row = append(*row, other)
+			}
 		case *models.AppSetting:
 			if silentAgent && slices.Contains(tx.Statement.Vars, any("ai_agents_enabled")) {
 				*row = models.AppSetting{ValuePlain: "true"}
@@ -268,6 +273,11 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	saveWork = false
 	if err := run("no-agent-save-failure", "Nhờ chuyển cho nhân viên xử lý"); err == nil || len(tracked) != 10 || len(outgoing) != 0 {
 		t.Fatalf("failed persistence with no agent must suppress all alerts: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
+	}
+
+	duplicateOA, saveWork = true, true
+	if err := run("duplicate-oa", "Nhờ chuyển cho nhân viên xử lý"); err != nil || len(tracked) != 10 || len(outgoing) != 0 {
+		t.Fatalf("ambiguous OA account must not write or alert in either tenant: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
 	}
 
 	t.Log("confirmed ERP refusal, explicit marker, and positive work classification saved durable work before delivery; save and delivery failures did not claim completion")
