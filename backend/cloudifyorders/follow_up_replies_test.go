@@ -71,15 +71,27 @@ func TestCampaignFollowUpReplyRequiresExactAnchorAndKeepsFirstAnswer(t *testing.
 	base.QuoteMessageID, base.QuoteText = "unrelated-outbound", "Một tin nhắn khác"
 	base.Text = "Đã nhận đủ DHWS606343 rồi"
 	match, status, err = FindCampaignFollowUpReply(t.Context(), database, base)
-	if err != nil || match == nil || match.ID != "quoted" || status != FollowUpReplyReceived {
-		t.Fatalf("explicit fallback after unmatched quote = %+v, %q, %v", match, status, err)
+	if err != nil || match != nil {
+		t.Fatalf("unmatched quote redirected to an order code: %+v, %q, %v", match, status, err)
+	}
+	base.QuoteMessageID, base.QuoteText = "outbound", ""
+	match, status, err = FindCampaignFollowUpReply(t.Context(), database, base)
+	if err != nil || match == nil {
+		t.Fatalf("explicit quote: %+v, %q, %v", match, status, err)
 	}
 	stored, err := SaveCampaignFollowUpReply(t.Context(), database, *match, status, base)
 	if err != nil || !stored {
 		t.Fatalf("save reply = %v, %v", stored, err)
 	}
 	second := base
-	second.MessageID, second.Text = "second-reply", "Chưa nhận được hàng"
+	second.MessageID, second.Text = "second-reply", "Chưa nhận được hàng DHWS6063430"
+	if got, _, err := FindCampaignFollowUpReply(t.Context(), database, second); err != nil || got != nil {
+		t.Fatalf("closed quote redirected to the other order: %+v, %v", got, err)
+	}
+	second.QuoteMessageID, second.QuoteText = "personal-outbound", rows[0].MessageText
+	if got, _, err := FindCampaignFollowUpReply(t.Context(), database, second); err != nil || got != nil {
+		t.Fatalf("closed body quote redirected to the other order: %+v, %v", got, err)
+	}
 	stored, err = SaveCampaignFollowUpReply(t.Context(), database, *match, FollowUpReplyNotReceived, second)
 	if err != nil || stored {
 		t.Fatalf("second reply replaced first = %v, %v", stored, err)

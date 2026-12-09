@@ -240,6 +240,7 @@ func (w *Watcher) pollDeliveries(ctx context.Context, tenantID string, watch mod
 	opts := deliveryDiffOptions(watch, now)
 	opts.notifyDeliveryCompleted = settings.Notifies(KindDeliveryCompleted)
 	opts.followUpDeliveryStatus = HasActiveFollowUp(ctx, w.DB, tenantID, KindDeliveryStatus)
+	opts.followUpDeliveryCompletion = HasActiveFollowUp(ctx, w.DB, tenantID, KindDeliveryCompleted)
 	result, err := IngestDeliveries(ctx, w.DB, tenantID, rows, SourcePoll, opts, now)
 	if err != nil {
 		fail(err)

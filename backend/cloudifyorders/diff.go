@@ -41,6 +41,8 @@ type DiffOptions struct {
 	completedDeliveryLists  map[int64]string
 	approvalByID            map[int64]string
 	observedAt              time.Time
+
+	followUpDeliveryCompletion bool
 }
 
 // Diff compares fetched orders with their previous snapshots. Every fetched

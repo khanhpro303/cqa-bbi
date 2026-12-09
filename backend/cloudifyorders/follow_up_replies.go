@@ -31,7 +31,7 @@ type FollowUpReply struct {
 	SenderName     string
 	MessageID      string
 	QuoteMessageID string
-	QuoteText      string
+	QuoteText      string // trusted same-thread content from the connected account
 	Text           string
 	SentAt         time.Time
 }
@@ -74,29 +74,27 @@ func FindCampaignFollowUpReply(ctx context.Context, database *gorm.DB, reply Fol
 	query := database.WithContext(ctx).Model(&models.CampaignFollowUpDelivery{}).
 		Where("tenant_id = ? AND channel_id = ? AND group_id = ? AND zalo_group_id = ?", reply.TenantID, reply.ChannelID, reply.GroupID, reply.ZaloGroupID).
 		Where(&models.CampaignFollowUpDelivery{Trigger: KindDeliveryCompleted, Status: followUpSent}).
-		Where("COALESCE(reply_status, '') = ''").
 		Where("delivered_at IS NOT NULL AND delivered_at <= ?", reply.SentAt.Add(2*time.Second))
 	var deliveries []models.CampaignFollowUpDelivery
 	if quote := strings.TrimSpace(reply.QuoteMessageID); quote != "" {
 		if err := query.Session(&gorm.Session{}).Where("CAST(outbound_message_id AS BINARY) = CAST(? AS BINARY)", quote).Limit(2).Find(&deliveries).Error; err != nil {
 			return nil, "", err
 		}
-		if len(deliveries) == 1 {
-			return &deliveries[0], status, nil
+		if len(deliveries) > 0 {
+			return unansweredFollowUpQuote(deliveries, status)
 		}
-		// The personal-Zalo gateway currently cannot return an outbound message
-		// ID. Its signed ingress still carries the native quote preview, so an
-		// exact, unique copy of the persisted follow-up body is a safe anchor.
+		// Personal Zalo may lack a stored outbound ID. Accept the verified
+		// quoted body only when it uniquely identifies a follow-up.
 		quoteText := strings.TrimSpace(reply.QuoteText)
-		if quoteText != "" {
-			deliveries = nil
-			if err := query.Session(&gorm.Session{}).Where("CAST(message_text AS BINARY) = CAST(? AS BINARY)", quoteText).Limit(2).Find(&deliveries).Error; err != nil {
-				return nil, "", err
-			}
-			if len(deliveries) == 1 {
-				return &deliveries[0], status, nil
-			}
+		if quoteText == "" {
+			return nil, "", nil
 		}
+		if err := query.Session(&gorm.Session{}).Where("CAST(message_text AS BINARY) = CAST(? AS BINARY)", quoteText).Limit(2).Find(&deliveries).Error; err != nil {
+			return nil, "", err
+		}
+		// A native quote identifies the intended message. Never redirect a
+		// reply to a different order code when that quote cannot be matched.
+		return unansweredFollowUpQuote(deliveries, status)
 	}
 	if err := query.Order("delivered_at DESC, id DESC").Limit(50).Find(&deliveries).Error; err != nil {
 		return nil, "", err
@@ -111,7 +109,17 @@ func FindCampaignFollowUpReply(ctx context.Context, database *gorm.DB, reply Fol
 		}
 		matched = &deliveries[i]
 	}
+	if matched == nil || matched.ReplyStatus != "" {
+		return nil, "", nil
+	}
 	return matched, status, nil
+}
+
+func unansweredFollowUpQuote(deliveries []models.CampaignFollowUpDelivery, status string) (*models.CampaignFollowUpDelivery, string, error) {
+	if len(deliveries) != 1 || deliveries[0].ReplyStatus != "" {
+		return nil, "", nil
+	}
+	return &deliveries[0], status, nil
 }
 
 func followUpMentionsOrderCode(text, code string) bool {

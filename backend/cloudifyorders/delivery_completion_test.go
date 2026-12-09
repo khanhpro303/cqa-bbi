@@ -1,6 +1,7 @@
 package cloudifyorders
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +77,117 @@ func TestDiffDeliveriesKeepsQuietLineStatusForFollowUp(t *testing.T) {
 	})
 	if len(changes) != 1 || changes[0].Kind != KindDeliveryCompleted {
 		t.Fatalf("immediate notice behavior changed without follow-up: %+v", changes)
+	}
+}
+
+func TestFollowUpDeliveryStatusMatchesPriorPerOrder(t *testing.T) {
+	now := time.Date(2026, 12, 8, 3, 0, 0, 0, time.UTC)
+	row := deliveryList(5, "BKGH01212", "2026-12-07 02:00:00",
+		deliveryLine(11, "XK0001", "DH0001", "S084", 2773, "2026-12-07 02:00:00"),
+		deliveryLine(12, "XK0002", "DH0002", "S084", 2773, "2026-12-07 02:00:00"),
+	)
+	row["NGAY_HOAN_THANH"] = "2026-12-08 02:58:00"
+	lines := ParseDeliveryLists([]map[string]any{row})
+	if lines[0].ListCompletedAt != "2026-12-08 02:58:00" {
+		t.Fatalf("completion time = %q", lines[0].ListCompletedAt)
+	}
+	previous := make(map[int64]Previous)
+	for i := range lines {
+		before := lines[i]
+		if i == 1 {
+			before.Status = "DANG_GIAO"
+			before.Fingerprint = before.fingerprint()
+		}
+		previous[before.ID] = Previous{Fingerprint: before.Fingerprint, Status: before.Status}
+		lines[i].Status = "DA_GIAO"
+		lines[i].Fingerprint = lines[i].fingerprint()
+	}
+	changes, _ := DiffDeliveries(previous, lines, DiffOptions{})
+	if len(changes) != 1 || len(changes[0].Lines) != 2 {
+		t.Fatalf("ordinary notice should remain batched: %+v", changes)
+	}
+	event := deliveryEvent("dealer", SourcePoll, changes[0], now)
+	cfg := models.CampaignFollowUpConfig{Trigger: KindDeliveryStatus, FromStatus: "DANG_GIAO", ToStatus: "DA_GIAO"}
+	matched := followUpDeliveryLines(cfg, event)
+	if !followUpMatches(cfg, event) || len(matched) != 1 || matched[0].OrderCode != "DH0002" {
+		t.Fatalf("per-order match = %+v", matched)
+	}
+	if got := renderFollowUp("{ma_don}: {trang_thai_cu}", event, "DH0002", matched); got != "DH0002: Đang giao" {
+		t.Fatalf("rendered prior status = %q", got)
+	}
+	copied := DeliveryEventLines(event)
+	legacy, err := json.Marshal(copied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(legacy), "previous_line_status") || strings.Contains(string(legacy), "2026-12-08 02:58:00") {
+		t.Fatalf("internal metadata leaked to public payload: %s", legacy)
+	}
+	event.DeliveryData = string(legacy)
+	cfg.FromStatus = "CHO_GIAO"
+	if got := followUpDeliveryLines(cfg, event); len(got) != 2 {
+		t.Fatalf("legacy event should fall back to event prior: %+v", got)
+	}
+}
+
+func TestFollowUpCompletionAfterClosedManifestLineCorrection(t *testing.T) {
+	now := time.Date(2026, 12, 8, 3, 0, 0, 0, time.UTC)
+	raw := deliveryLine(11, "XK0001", "DH0001", "S084", 2773, "2026-12-07 02:00:00")
+	row := deliveryList(5, "BKGH01212", "2026-12-07 02:00:00", raw)
+	raw["TRANG_THAI"] = "KHONG_THANH_CONG"
+	prior := ParseDeliveryLists([]map[string]any{row})[0]
+	previous := map[int64]Previous{prior.ID: {Fingerprint: prior.Fingerprint, Status: prior.Status}}
+	raw["TRANG_THAI"] = "DA_GIAO"
+	lines := ParseDeliveryLists([]map[string]any{row})
+
+	changes, _ := DiffDeliveries(previous, lines, DiffOptions{followUpDeliveryCompletion: true})
+	if len(changes) != 2 || changes[0].Kind != KindDeliveryCompleted || !changes[0].FollowUpOnly ||
+		changes[1].Kind != KindDeliveryStatus || changes[1].FollowUpOnly {
+		t.Fatalf("correction changes = %+v", changes)
+	}
+	quiet := deliveryEvent("dealer", SourcePoll, changes[0], now)
+	if quiet.DeliveryStatus != DeliverySkipped || quiet.DeliveryNote != "follow_up_delivery_corrected" || quiet.InternbotDraftStatus != "" {
+		t.Fatalf("unexpected immediate notice state: %+v", quiet)
+	}
+
+	changes, _ = DiffDeliveries(previous, lines, DiffOptions{
+		followUpDeliveryCompletion: true, completedDeliveryLists: map[int64]string{5: "DANG_GIAO"},
+	})
+	if changes[0].FollowUpOnly || deliveryEvent("dealer", SourcePoll, changes[0], now).DedupKey == quiet.DedupKey {
+		t.Fatalf("normal header completion overlaps correction: %+v", changes)
+	}
+	changes, _ = DiffDeliveries(previous, lines, DiffOptions{})
+	if len(changes) != 1 || changes[0].Kind != KindDeliveryStatus {
+		t.Fatalf("correction follow-up emitted without active campaign: %+v", changes)
+	}
+	changes, _ = DiffDeliveries(nil, lines, DiffOptions{followUpDeliveryCompletion: true, Seeding: true})
+	if len(changes) != 0 {
+		t.Fatalf("baseline correction follow-up emitted: %+v", changes)
+	}
+}
+
+func TestDeliveryEventKeepsExactDirectCustomerIdentityPrivate(t *testing.T) {
+	groupLine := func(id int, ma, order string) map[string]any {
+		raw := deliveryLine(id, "XK"+order, order, ma, 0, "2026-12-07 02:00:00")
+		raw["MA_KHACH_HANG"] = ma
+		raw["TEN_KHACH_HANG"] = "Tên hiển thị"
+		return raw
+	}
+	lines := ParseDeliveryLists([]map[string]any{deliveryList(5, "BKGH01212", "2026-12-07 02:00:00",
+		groupLine(1, "S084 - Cửa hàng 1", "DH1"), groupLine(2, "S084 - Cửa hàng 2", "DH2"),
+	)})
+	changes, _ := DiffDeliveries(nil, lines, DiffOptions{completedDeliveryLists: map[int64]string{5: "DANG_GIAO"}, notifyDeliveryCompleted: true})
+	if len(changes) != 2 {
+		t.Fatalf("two customers with the same prefix were combined: %+v", changes)
+	}
+	event := deliveryEvent("dealer", SourcePoll, changes[1], time.Now())
+	data := DeliveryEventLines(event)
+	if len(data) != 1 || data[0].Customer != "S084" || data[0].CustomerMA != "S084 - Cửa hàng 2" {
+		t.Fatalf("customer identity = %+v", data)
+	}
+	clean, err := json.Marshal(data)
+	if err != nil || strings.Contains(string(clean), "exact_customer_ma") || strings.Contains(string(clean), "S084 - Cửa hàng 2") {
+		t.Fatalf("exact customer identity leaked to JSON: %s, %v", clean, err)
 	}
 }
 

@@ -102,6 +102,7 @@ func TestFollowUpDeliveryCompletionSchedulesAndSendsOnce(t *testing.T) {
 	setSetting(t, db, tenant, KeyDeliveryEndpoint, "giao_hang_bang_ke/search")
 
 	first := deliveryLine(1, "PX01", order, "S062 - Shop", 42, date)
+	first["TRANG_THAI"] = "DA_GIAO"
 	other := deliveryLine(2, "PX02", "DHWS606344", "S062 - Shop", 42, date)
 	otherFailed := deliveryLine(3, "PX03", "DHWS606344", "S062 - Shop", 42, date)
 	otherFailed["TRANG_THAI"] = "KHONG_THANH_CONG"
@@ -111,7 +112,12 @@ func TestFollowUpDeliveryCompletionSchedulesAndSendsOnce(t *testing.T) {
 	second := deliveryLine(4, "PX04", order, "S062 - Shop", 42, date)
 	pending := deliveryList(12, "BKGH2", date, second)
 	pending["TRANG_THAI"] = "DANG_GIAO"
-	finished := deliveryList(12, "BKGH2", date, second)
+	pendingLineInClosedList := deliveryList(12, "BKGH2", date, second)
+	finishedLine := deliveryLine(4, "PX04", "", "S062 - Shop", 42, date)
+	finishedLine["TRANG_THAI"] = "DA_GIAO"
+	finishedWithoutTimestamp := deliveryList(12, "BKGH2", date, finishedLine)
+	finished := deliveryList(12, "BKGH2", date, finishedLine)
+	finished["NGAY_HOAN_THANH"] = "2026-12-14 08:20:00"
 
 	var state atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -121,15 +127,28 @@ func TestFollowUpDeliveryCompletionSchedulesAndSendsOnce(t *testing.T) {
 			http.SetCookie(w, &http.Cookie{Name: "session_id", Value: "test-follow-up"})
 			fmt.Fprint(w, `{"result":{"uid":1}}`)
 		case "/rest_api/private/saorders/search":
-			fmt.Fprint(w, `[{"id":9001,"SO_DON_HANG":"DHWS606343","TRANG_THAI":"2","MA_KHACH_HANG":[42,"S062 - Shop"],"NGAY_LAP":"2026-12-08"}]`)
-		case "/rest_api/private/giao_hang_bang_ke/search":
-			rows := []map[string]any{completed, pending}
+			fmt.Fprint(w, `[{"id":9001,"SO_DON_HANG":"DHWS606343","TRANG_THAI":"2","MA_KHACH_HANG":[42,"S062 - Shop"],"NGAY_LAP":"2026-12-08","DON_DAT_HANG_CHI_TIET":[{"MA_HANG":"SKU-1","SO_LUONG":4,"DVT":"Cái"}]}]`)
+		case "/rest_api/private/" + pkg.CloudifyExportSlipEndpoint:
+			slips := []string{`{"id":1001,"SO_CHUNG_TU":"PX01","MA_DOI_TUONG":[42,"S062 - Shop"],"LOAI_XUAT_KHO":"BAN_HANG","TRANG_THAI_GHI_SO":"da_ghi_so","XUAT_KHO_CHI_TIET":[{"DON_DAT_HANG":[9001,"DHWS606343"],"MA_HANG":"SKU-1","SO_LUONG":2,"DVT":"Cái"}]}`}
 			if state.Load() > 0 {
-				rows[1] = finished
+				slips = append(slips, `{"id":1004,"SO_CHUNG_TU":"PX04","MA_DOI_TUONG":[42,"S062 - Shop"],"LOAI_XUAT_KHO":"BAN_HANG","TRANG_THAI_GHI_SO":"da_ghi_so","XUAT_KHO_CHI_TIET":[{"DON_DAT_HANG":[9001,"DHWS606343"],"MA_HANG":"SKU-1","SO_LUONG":2,"DVT":"Cái"}]}`)
+			}
+			fmt.Fprint(w, "["+strings.Join(slips, ",")+"]")
+		case "/rest_api/private/giao_hang_bang_ke/search":
+			rows := []map[string]any{completed}
+			switch state.Load() {
+			case 2:
+				rows = append(rows, pendingLineInClosedList)
+			case 3:
+				rows = append(rows, finishedWithoutTimestamp)
+			case 4:
+				rows = append(rows, finished)
 			}
 			_ = json.NewEncoder(w).Encode(rows)
 		case "/web/dataset/call_kw":
-			fmt.Fprint(w, `{"result":[]}`) // This fixture already includes order references.
+			// Fresh manifest verification correlates the missing order reference
+			// on the second manifest using exact, independently verified slip ID.
+			fmt.Fprint(w, `{"result":[]}`)
 		default:
 			http.NotFound(w, req)
 		}
@@ -201,13 +220,62 @@ func TestFollowUpDeliveryCompletionSchedulesAndSendsOnce(t *testing.T) {
 	}
 
 	state.Store(1)
-	importRows([]map[string]any{completed, finished}, false, due.Add(time.Minute))
-	// A fresh runner must pick up stored jobs and consume each only once even
-	// when the same order has another manifest completion event.
+	tick(due.Add(followUpRetry))
+	if len(oa)+len(personal.notices) != 0 {
+		t.Fatal("customer was asked while another posted slip had no manifest")
+	}
+	state.Store(2)
+	tick(due.Add(2 * followUpRetry))
+	if len(oa)+len(personal.notices) != 0 {
+		t.Fatal("closed header hid an explicit waiting line")
+	}
+	state.Store(3)
+	tick(due.Add(3 * followUpRetry))
+	if len(oa)+len(personal.notices) != 0 {
+		t.Fatal("live ERP was ahead of the watcher and sent at the first schedule")
+	}
+	tick(due.Add(followUpGrace))
+	var expired int64
+	if err := db.Model(&models.CampaignFollowUpDelivery{}).Where("status = ? AND reason = ?", followUpSkipped, "send_window_expired").Count(&expired).Error; err != nil || expired != 3 {
+		t.Fatalf("expected all first schedules to expire: %d, %v", expired, err)
+	}
+	state.Store(4)
+	finalAt := time.Date(2026, 12, 14, 15, 20, 0, 0, vietnamTime).UTC()
+	finalDue := time.Date(2026, 12, 16, 9, 0, 0, 0, vietnamTime).UTC()
+	// The watcher has an order reference from its own poll. The fresh REST read
+	// remains deliberately without it to test direct slip reconciliation.
+	finalEventLine := deliveryLine(4, "PX04", order, "S062 - Shop", 42, date)
+	finalEventLine["TRANG_THAI"] = "DA_GIAO"
+	finalManifest := deliveryList(12, "BKGH2", date, finalEventLine)
+	importRows([]map[string]any{completed, finalManifest}, false, finalAt)
+	// A newer completion already in the watcher outbox also blocks stale
+	// dispatch independently of the campaign's current enqueue batch.
+	var oldSource models.CloudifyOrderEvent
+	if err := db.Take(&oldSource, "id = ?", got.Events[0].ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	allowed, err := runner.followUpCompletionObserved(ctx, jobs[0], oldSource, ParseDeliveryLists([]map[string]any{finalManifest}), 42)
+	if err != nil || allowed {
+		t.Fatalf("stale source was accepted after final event entered the outbox: allowed=%v err=%v", allowed, err)
+	}
 	runner = NewFollowUpRunner(db, "", personal)
 	addOA(runner)
-	tick(due.Add(followUpRetry))
-	tick(due.Add(followUpRetry + time.Minute))
+	tick(finalAt.Add(time.Minute))
+	jobs = nil
+	if err := db.Order("channel_id").Find(&jobs).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range jobs {
+		if !job.DueAt.Equal(finalDue) || job.Status != followUpPending || job.EventID == got.Events[0].ID {
+			t.Fatalf("last shipment failed to reopen and replan job: %+v", job)
+		}
+	}
+	tick(finalDue.Add(-time.Second))
+	if len(oa)+len(personal.notices) != 0 {
+		t.Fatal("last shipment sent before the full interval")
+	}
+	tick(finalDue)
+	tick(finalDue.Add(time.Minute))
 	if len(oa) != 1 || oa[0] != text || len(personal.notices) != 2 {
 		t.Fatalf("OA=%v personal=%+v", oa, personal.notices)
 	}
@@ -232,4 +300,12 @@ func TestFollowUpDeliveryCompletionSchedulesAndSendsOnce(t *testing.T) {
 	if len(jobs) != 3 || jobs[0].Status != followUpDrafted || jobs[1].Status != followUpSent || jobs[1].OutboundMessageID != "oa-msg-1" || jobs[2].Status != followUpSent {
 		t.Fatalf("unexpected completed deliveries: %+v", jobs)
 	}
+	var runs []models.CampaignRun
+	if err := db.Order("campaign_id").Find(&runs).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 3 || runs[0].SentCount != 0 || runs[1].SentCount != 1 || runs[2].SentCount != 1 {
+		t.Fatalf("sent counters should reflect the reopened schedules: %+v", runs)
+	}
+
 }

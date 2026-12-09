@@ -6,13 +6,14 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 func TestPersonalZaloFollowUpReplyChecksExactCustomerMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomer{}, &models.CRMGroupCustomerCode{},
 		&models.ZaloCustomer{}, &models.ZaloCustomerCode{}, &models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{},
-		&models.CampaignFollowUpDelivery{}); err != nil {
+		&models.CampaignFollowUpDelivery{}, &models.Conversation{}, &models.Message{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant = "follow-up-replies"
@@ -35,6 +36,16 @@ func TestPersonalZaloFollowUpReplyChecksExactCustomerMySQL(t *testing.T) {
 	insert(&channel)
 	insert(&group)
 	insert(&delivery)
+	insert(&models.Conversation{ID: "conversation", TenantID: tenant, ChannelID: channel.ID,
+		ExternalConversationID: composeImportConversationID(personalZaloThreadGroup, group.ZaloGroupID), Metadata: "{}"})
+	for _, original := range []struct{ id, rawData string }{
+		{"201", `{"sender_uid":"999"}`},
+		{"202", `{"sender_uid":"100"}`},
+	} {
+		insert(&models.Message{ID: original.id, ExternalMessageID: original.id, TenantID: tenant,
+			ConversationID: "conversation", SenderType: "agent", ContentType: "text", Content: delivery.MessageText,
+			Attachments: "[]", RawData: original.rawData, SentAt: sent})
+	}
 	for _, fixture := range []struct{ id, sender, ma string }{
 		{"exact", "101", "S062 - Shop"},
 		{"other", "102", "S062"},
@@ -45,18 +56,25 @@ func TestPersonalZaloFollowUpReplyChecksExactCustomerMySQL(t *testing.T) {
 			AccountExternalID: channel.ExternalID, Kind: personalZaloCustomerIdentity, TargetID: fixture.id,
 			SenderID: &fixture.sender, VerifiedAt: &sent, ExpiresAt: sent})
 	}
-	for _, tc := range []struct{ sender, want string }{
-		{"103", ""}, {"102", ""}, {"101", cloudifyorders.FollowUpReplyShortage},
+	for _, tc := range []struct{ id, sender, quote, text, want string }{
+		{"301", "103", "", "Nhận rồi nhưng đang thiếu 2 món DHWS606343", ""},
+		{"302", "102", "", "Nhận rồi nhưng đang thiếu 2 món DHWS606343", ""},
+		{"303", "101", "203", "Nhận rồi nhưng đang thiếu 2 món DHWS606343", ""},
+		{"304", "101", "201", "Nhận rồi nhưng đang thiếu 2 món DHWS606343", ""},
+		{"305", "101", "202", "Nhận rồi nhưng đang thiếu 2 món", cloudifyorders.FollowUpReplyShortage},
 	} {
 		req := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
 			ThreadType: personalZaloThreadGroup, ThreadID: group.ZaloGroupID, SenderID: tc.sender,
-			MessageID: "reply-" + tc.sender, Text: "Nhận rồi nhưng đang thiếu 2 món DHWS606343", SentAt: now}
+			MessageID: tc.id, Text: tc.text, SentAt: now}
+		if tc.quote != "" {
+			req.ZaloReply = &engine.ZaloReply{MessageID: tc.quote, Text: delivery.MessageText}
+		}
 		if err := capturePersonalZaloFollowUpReply(t.Context(), channel, req); err != nil {
 			t.Fatal(err)
 		}
 		var got models.CampaignFollowUpDelivery
 		if err := database.Take(&got, "id = ?", delivery.ID).Error; err != nil || got.ReplyStatus != tc.want {
-			t.Fatalf("sender %s reply = %q, want %q, error %v", tc.sender, got.ReplyStatus, tc.want, err)
+			t.Fatalf("sender %s quote %q reply = %q, want %q, error %v", tc.sender, tc.quote, got.ReplyStatus, tc.want, err)
 		}
 	}
 }

@@ -88,10 +88,40 @@ func followUpMatches(cfg models.CampaignFollowUpConfig, event models.CloudifyOrd
 	if cfg.Trigger != event.Kind {
 		return false
 	}
-	if cfg.Trigger != KindStatusChanged && cfg.Trigger != KindDeliveryStatus {
+	switch cfg.Trigger {
+	case KindDeliveryStatus:
+		if lines := DeliveryEventLines(event); len(lines) > 0 {
+			return slices.ContainsFunc(lines, func(line DeliveryLine) bool {
+				return matchesFollowUpTransition(cfg, deliveryPreviousStatus(event, line), line.Status)
+			})
+		}
+	case KindStatusChanged:
+	default:
 		return true
 	}
-	before, after := followUpStatusCode(event.Kind, event.PrevStatus), followUpStatusCode(event.Kind, event.Status)
+	return matchesFollowUpTransition(cfg, event.PrevStatus, event.Status)
+}
+
+// followUpDeliveryLines applies status filters to each line of a batched notice.
+func followUpDeliveryLines(cfg models.CampaignFollowUpConfig, event models.CloudifyOrderEvent) []DeliveryLine {
+	lines := DeliveryEventLines(event)
+	if cfg.Trigger != KindDeliveryStatus {
+		return lines
+	}
+	return slices.DeleteFunc(lines, func(line DeliveryLine) bool {
+		return !matchesFollowUpTransition(cfg, deliveryPreviousStatus(event, line), line.Status)
+	})
+}
+
+func deliveryPreviousStatus(event models.CloudifyOrderEvent, line DeliveryLine) string {
+	if line.previousStatus != nil {
+		return *line.previousStatus
+	}
+	return event.PrevStatus
+}
+
+func matchesFollowUpTransition(cfg models.CampaignFollowUpConfig, previous, current string) bool {
+	before, after := followUpStatusCode(cfg.Trigger, previous), followUpStatusCode(cfg.Trigger, current)
 	return before != after && (cfg.FromStatus == "" || cfg.FromStatus == before) && (cfg.ToStatus == "" || cfg.ToStatus == after)
 }
 
@@ -115,13 +145,19 @@ func renderFollowUp(template string, event models.CloudifyOrderEvent, orderCode 
 		statusLabel, date = DeliveryStatusName, FormatListDate(event.OrderDate)
 		slips = strings.Join(distinct(lines, func(line DeliveryLine) string { return line.SlipCode }), ", ")
 	}
+	previous := statusLabel(event.PrevStatus)
+	if event.Kind == KindDeliveryStatus && len(lines) > 0 {
+		previous = strings.Join(distinct(lines, func(line DeliveryLine) string {
+			return statusLabel(deliveryPreviousStatus(event, line))
+		}), ", ")
+	}
 	return strings.TrimSpace(strings.NewReplacer(
 		"{ma_don}", orderCode,
 		"{khach_hang}", event.CustomerName,
 		"{ngay_moc}", event.CreatedAt.In(vietnamTime).Format("02/01/2006"),
 		"{ngay}", date,
 		"{trang_thai}", statusLabel(event.Status),
-		"{trang_thai_cu}", statusLabel(event.PrevStatus),
+		"{trang_thai_cu}", previous,
 		"{so_bang_ke}", event.DeliveryListCode,
 		"{phieu_xuat}", slips,
 	).Replace(template))

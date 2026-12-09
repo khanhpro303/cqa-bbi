@@ -2,11 +2,13 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // capturePersonalZaloFollowUpReply records customer answers in approved
@@ -31,7 +33,7 @@ func capturePersonalZaloFollowUpReply(ctx context.Context, channel models.Channe
 	}
 	if req.ZaloReply != nil {
 		reply.QuoteMessageID = req.ZaloReply.MessageID
-		reply.QuoteText = req.ZaloReply.Text
+		reply.QuoteText = personalZaloFollowUpQuoteText(ctx, channel, req, reply.QuoteMessageID)
 	}
 	delivery, status, err := cloudifyorders.FindCampaignFollowUpReply(ctx, db.DB, reply)
 	if err != nil || delivery == nil || strings.TrimSpace(delivery.CustomerMA) == "" {
@@ -61,4 +63,24 @@ func capturePersonalZaloFollowUpReply(ctx context.Context, channel models.Channe
 	reply.SenderName = customers[0].Name
 	_, err = cloudifyorders.SaveCampaignFollowUpReply(ctx, db.DB, *delivery, status, reply)
 	return err
+}
+
+// The signed request carries a preview and display name, which do not prove
+// who sent the quoted message. Only use the same-thread archived original
+// when the connected Zalo account is its sender.
+func personalZaloFollowUpQuoteText(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, quoteID string) string {
+	if !engine.ValidZaloReplyID(quoteID) || quoteID == req.MessageID || channel.ExternalID == "" {
+		return ""
+	}
+	row, found := personalZaloQuoteArchive(ctx, req)(quoteID)
+	if !found || row.SentAt.IsZero() || row.SentAt.After(req.SentAt) || row.ContentType != "text" || personalZaloQuoteDeleted(row) {
+		return ""
+	}
+	var metadata struct {
+		SenderUID string `json:"sender_uid"`
+	}
+	if json.Unmarshal([]byte(row.RawData), &metadata) != nil || metadata.SenderUID != channel.ExternalID {
+		return ""
+	}
+	return row.Content
 }

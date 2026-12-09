@@ -2,7 +2,6 @@ package cloudifyorders
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -164,11 +163,34 @@ func (r *FollowUpRunner) enqueueEvent(ctx context.Context, campaign models.Campa
 		case err == nil:
 			return nil
 		}
-		if err != nil || len(jobs) == 0 || retryAt != nil {
+		if err != nil || len(jobs) == 0 {
 			return err
+		}
+		if event.Kind == KindDeliveryCompleted {
+			if err := advanceFollowUpCompletions(tx, jobs, event); err != nil {
+				return err
+			}
 		}
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&jobs, 100).Error
 	})
+}
+
+// A later completed shipment replaces an unsent order's earlier schedule.
+// An expired eligibility window can reopen after a new completion; a send
+// that started or reached any destination remains reserved.
+func advanceFollowUpCompletions(tx *gorm.DB, jobs []models.CampaignFollowUpDelivery, event models.CloudifyOrderEvent) error {
+	prior := tx.Model(&models.CloudifyOrderEvent{}).Select("id").Where("tenant_id = ? AND created_at < ?", event.TenantID, event.CreatedAt)
+	for _, next := range jobs {
+		err := tx.Model(&models.CampaignFollowUpDelivery{}).
+			Where("tenant_id = ? AND campaign_id = ? AND order_code = ? AND group_id = ?", next.TenantID, next.CampaignID, next.OrderCode, next.GroupID).
+			Where("(status = ? OR (status = ? AND reason = ?)) AND transport_key IS NULL", followUpPending, followUpSkipped, "send_window_expired").
+			Where("event_id IN (?)", prior).
+			Updates(map[string]any{"event_id": next.EventID, "due_at": next.DueAt, "status": followUpPending, "reason": "", "next_attempt_at": nil}).Error
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *FollowUpRunner) eventJobs(ctx context.Context, campaign models.Campaign, event models.CloudifyOrderEvent, due time.Time) ([]models.CampaignFollowUpDelivery, error) {
@@ -179,14 +201,19 @@ func (r *FollowUpRunner) eventJobs(ctx context.Context, campaign models.Campaign
 	// Delivery adapters can supply a direct code without a relational customer.
 	// verifyOrder will compare this code to the authoritative order MA before sending.
 	if ma == "" && IsDeliveryKind(event.Kind) {
-		ma = strings.TrimSpace(event.CustomerCode)
+		if lines := DeliveryEventLines(event); len(lines) > 0 {
+			ma = strings.TrimSpace(lines[0].CustomerMA)
+		}
+		if ma == "" {
+			ma = strings.TrimSpace(event.CustomerCode)
+		}
 	}
 	if ma == "" {
 		return nil, nil
 	}
-	codes, err := r.eventOrderCodes(ctx, event)
-	if err != nil || len(codes) == 0 {
-		return nil, err
+	codes, referenceErr := r.eventOrderCodes(ctx, *campaign.FollowUp, event)
+	if len(codes) == 0 {
+		return nil, referenceErr
 	}
 	query := OrderCustomerGroups(r.db.WithContext(ctx), campaign.TenantID, ma).
 		Where("channel_id = ?", campaign.ChannelID)
@@ -215,48 +242,53 @@ func (r *FollowUpRunner) eventJobs(ctx context.Context, campaign models.Campaign
 			})
 		}
 	}
-	return jobs, nil
+	return jobs, referenceErr
 }
 
-func (r *FollowUpRunner) eventOrderCodes(ctx context.Context, event models.CloudifyOrderEvent) ([]string, error) {
+func (r *FollowUpRunner) eventOrderCodes(ctx context.Context, cfg models.CampaignFollowUpConfig, event models.CloudifyOrderEvent) ([]string, error) {
 	if !IsDeliveryKind(event.Kind) {
 		if code := strings.TrimSpace(event.OrderCode); code != "" && event.OrderID > 0 {
 			return []string{code}, nil
 		}
 		return nil, nil
 	}
-	lines := DeliveryEventLines(event)
+	lines, lookupErr := r.resolveFollowUpDeliveryLines(ctx, cfg, event)
+	var codes []string
+	for _, line := range lines {
+		if line.OrderCode != "" && utf8.RuneCountInString(line.OrderCode) <= 64 {
+			codes = append(codes, line.OrderCode)
+		}
+	}
+	slices.Sort(codes)
+	return slices.Compact(codes), lookupErr
+}
+
+func (r *FollowUpRunner) resolveFollowUpDeliveryLines(ctx context.Context, cfg models.CampaignFollowUpConfig, event models.CloudifyOrderEvent) ([]DeliveryLine, error) {
+	lines := followUpDeliveryLines(cfg, event)
 	var missing []int64
 	for _, line := range lines {
 		if line.OrderCode == "" && line.SlipID > 0 {
 			missing = append(missing, line.SlipID)
 		}
 	}
-	var bySlip map[int64]string
-	if len(missing) > 0 {
-		fetcher, err := r.newFetcher(event.TenantID)
-		if err != nil {
-			return nil, err
-		}
-		bySlip = fetcher.client.ExportSlipOrders(ctx, missing)
-		// A temporarily unavailable slip lookup should not acknowledge this
-		// source event. Retry within its campaign window.
-		if len(bySlip) == 0 {
-			return nil, errors.New("delivery order lookup returned no references")
+	if len(missing) == 0 {
+		return lines, nil
+	}
+	fetcher, err := r.newFetcher(event.TenantID)
+	if err != nil {
+		return lines, err
+	}
+	bySlip := fetcher.client.ExportSlipOrders(ctx, missing)
+	for i := range lines {
+		line := &lines[i]
+		if line.OrderCode == "" && line.SlipID > 0 {
+			line.OrderCode = strings.TrimSpace(bySlip[line.SlipID])
+			if line.OrderCode == "" {
+				err = errors.New("delivery order lookup returned incomplete references")
+			}
 		}
 	}
-	var codes []string
-	for _, line := range lines {
-		code := strings.TrimSpace(line.OrderCode)
-		if code == "" {
-			code = strings.TrimSpace(bySlip[line.SlipID])
-		}
-		if code != "" && utf8.RuneCountInString(code) <= 64 {
-			codes = append(codes, code)
-		}
-	}
-	slices.Sort(codes)
-	return slices.Compact(codes), nil
+	return lines, err
 }
 
 func (r *FollowUpRunner) processDue(ctx context.Context, campaign models.Campaign, now time.Time) error {
@@ -282,6 +314,9 @@ func (r *FollowUpRunner) processDue(ctx context.Context, campaign models.Campaig
 
 func (r *FollowUpRunner) sendDue(ctx context.Context, campaign models.Campaign, job models.CampaignFollowUpDelivery, now time.Time) error {
 	if job.Status == followUpSending {
+		if job.TransportKey == nil {
+			return r.retry(ctx, job, "previous_send_not_started", now)
+		}
 		return r.finish(ctx, job, followUpUnknown, "previous_send_unconfirmed", "", now)
 	}
 	if !now.Before(job.DueAt.Add(followUpGrace)) {
@@ -296,6 +331,14 @@ func (r *FollowUpRunner) sendDue(ctx context.Context, campaign models.Campaign, 
 	}
 	if campaign.ChannelID != job.ChannelID || !followUpMatches(*campaign.FollowUp, event) ||
 		(len(campaign.Segments) > 0 && !slices.ContainsFunc(campaign.Segments, func(seg models.CampaignSegment) bool { return seg.GroupID == job.GroupID })) {
+		return r.finish(ctx, job, followUpSkipped, "campaign_scope_changed", "", now)
+	}
+	lines, lookupErr := r.resolveFollowUpDeliveryLines(ctx, *campaign.FollowUp, event)
+	slips := slices.DeleteFunc(lines, func(line DeliveryLine) bool { return !strings.EqualFold(line.OrderCode, job.OrderCode) })
+	if IsDeliveryKind(event.Kind) && len(slips) == 0 {
+		if lookupErr != nil {
+			return r.retry(ctx, job, "cloudify_check_pending", now)
+		}
 		return r.finish(ctx, job, followUpSkipped, "campaign_scope_changed", "", now)
 	}
 	eligible, err := r.checkGroup(ctx, job)
@@ -323,26 +366,30 @@ func (r *FollowUpRunner) sendDue(ctx context.Context, campaign models.Campaign, 
 	if err != nil {
 		return err
 	}
-	lines := DeliveryEventLines(event)
-	slips := slices.DeleteFunc(lines, func(line DeliveryLine) bool { return !strings.EqualFold(line.OrderCode, job.OrderCode) })
 	body := renderFollowUp(campaign.MessageText, event, job.OrderCode, slips)
 	if body == "" || utf8.RuneCountInString(body) > 1800 {
 		return r.finish(ctx, job, followUpSkipped, "invalid_rendered_message", "", now)
 	}
 	active := r.db.Model(&models.Campaign{}).Select("1").
 		Where("id = ? AND tenant_id = ? AND status = ? AND updated_at = ?", job.CampaignID, job.TenantID, "active", campaign.UpdatedAt)
-	result := r.db.WithContext(ctx).Model(&job).
-		Where("tenant_id = ? AND status = ? AND EXISTS (?)", job.TenantID, followUpPending, active).
-		Updates(map[string]any{"status": followUpSending, "claimed_at": now, "order_id": orderID, "message_text": body})
+	claimedAt := now.Truncate(time.Second)
+	result := followUpJobVersion(r.db.WithContext(ctx), job).
+		Where("EXISTS (?) AND (next_attempt_at IS NULL OR next_attempt_at <= ?)", active, now).
+		Updates(map[string]any{"status": followUpSending, "claimed_at": claimedAt, "order_id": orderID, "message_text": body})
 	if result.Error != nil || result.RowsAffected == 0 {
 		return result.Error
 	}
 	job.Status = followUpSending
+	job.ClaimedAt = &claimedAt
 	job.OrderID = orderID
 	outcome, id, sendErr := r.send(ctx, channel, job, body, event.CreatedAt)
 	switch {
 	case outcome == followUpUnknown:
 		return r.finish(ctx, job, outcome, "zalo_outcome_unknown", "", time.Now().UTC())
+	case errors.Is(sendErr, errFollowUpAlreadyDelivered):
+		return r.finish(ctx, job, followUpSkipped, "duplicate_destination", "", time.Now().UTC())
+	case errors.Is(sendErr, errFollowUpTransportBusy):
+		return r.retry(ctx, job, "destination_send_pending", time.Now().UTC())
 	case errors.Is(sendErr, errFollowUpDestination):
 		return r.finish(ctx, job, followUpSkipped, "customer_group_changed", "", time.Now().UTC())
 	case sendErr != nil:
@@ -355,8 +402,8 @@ func (r *FollowUpRunner) sendDue(ctx context.Context, campaign models.Campaign, 
 func (r *FollowUpRunner) retry(ctx context.Context, job models.CampaignFollowUpDelivery, reason string, now time.Time) error {
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	return r.db.WithContext(finish).Model(&job).Where("tenant_id = ? AND status = ?", job.TenantID, job.Status).
-		Updates(map[string]any{"status": followUpPending, "claimed_at": nil, "next_attempt_at": now.Add(followUpRetry), "reason": reason}).Error
+	return followUpJobVersion(r.db.WithContext(finish), job).
+		Updates(map[string]any{"status": followUpPending, "claimed_at": nil, "transport_key": nil, "next_attempt_at": now.Add(followUpRetry), "reason": reason}).Error
 }
 
 func (r *FollowUpRunner) finish(ctx context.Context, job models.CampaignFollowUpDelivery, status, reason, messageID string, now time.Time) error {
@@ -373,12 +420,17 @@ func (r *FollowUpRunner) finish(ctx context.Context, job models.CampaignFollowUp
 			}
 		case followUpUnknown:
 			run.Status, run.FailCount, run.ErrorMessage = "error", 1, reason
+		case followUpSkipped:
+			values["transport_key"] = nil
 		}
-		update := tx.Model(&job).Where("tenant_id = ? AND status = ?", job.TenantID, job.Status).Updates(values)
+		update := followUpJobVersion(tx, job).Updates(values)
 		if update.Error != nil || update.RowsAffected == 0 {
 			return update.Error
 		}
-		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&run).Error
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"started_at", "finished_at", "sent_count", "fail_count", "status", "error_message"}),
+		}).Create(&run).Error
 	})
 }
 
@@ -400,6 +452,9 @@ func (r *FollowUpRunner) sendNotice(ctx context.Context, channel models.Channel,
 		to := Recipient{GroupID: job.GroupID, ChannelID: job.ChannelID, zaloGroupID: job.ZaloGroupID, customerMA: job.CustomerMA}
 		notifier, err := sender.trackedNotifier(ctx, job.TenantID, to)
 		if err != nil {
+			return "", "", err
+		}
+		if _, err := r.reserveFollowUpTransport(ctx, job, to.zaloGroupID); err != nil {
 			return "", "", err
 		}
 		id, err := notifier.SendTrackedText(ctx, body)
@@ -428,11 +483,14 @@ func (r *FollowUpRunner) sendNotice(ctx context.Context, channel models.Channel,
 				state = followUpDrafted
 				text = fmt.Sprintf("[Internbot] BẢN NHÁP CHĂM SÓC · KH %s · Đơn %s\n%s", job.CustomerMA, job.OrderCode, body)
 			}
-			// The gateway reserves the same delivery ID across explicit retries.
-			id := fmt.Sprintf("%x", sha256.Sum256([]byte("crm-follow-up:"+job.ID+":"+to.GroupID)))
+			id, err := r.reserveFollowUpTransport(ctx, job, to.GroupID)
+			if err != nil {
+				return "", "", err
+			}
 			err = r.personal.SendNotice(ctx, job.TenantID, job.CustomerMA, observedAt, to, id, text)
+			var deliveryUnknown *PersonalNoticeDeliveryUncertain
 			switch {
-			case errors.Is(err, ErrInternbotDraftDeliveryUnknown):
+			case errors.Is(err, ErrInternbotDraftDeliveryUnknown), errors.As(err, &deliveryUnknown):
 				return followUpUnknown, "", err
 			case errors.Is(err, ErrInternbotDraftTargetChanged):
 				return "", "", errFollowUpDestination
