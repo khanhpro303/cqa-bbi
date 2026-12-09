@@ -17,6 +17,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -105,7 +106,30 @@ func zaloTurnHasInteractiveState(ctx context.Context, workKey, text string) bool
 	return err == nil && n > 0
 }
 
-func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload ZaloWebhookPayload, tenantID, channelID, groupID, sessionID string) (bool, error) {
+func zaloOACollectionWait(ctx context.Context, tenantID, sessionID, groupID string, payload ZaloWebhookPayload) time.Duration {
+	message := payload.Message
+	var recent []chatmemory.RecentTurn
+	if groupID == "" {
+		recent = chatmemory.RecentTurns(ctx, sessionID, message.MsgID, message.Text, 0)
+	} else {
+		recent = chatmemory.RecentTurnsForSender(ctx, sessionID, message.MsgID, message.Text, payload.Sender.ID, 0)
+	}
+	var conversation strings.Builder
+	if len(recent) > 0 {
+		conversation.WriteString("<tin_gan_day>\n")
+		for _, turn := range recent {
+			fmt.Fprintf(&conversation, "%s: %s\n", turn.Speaker, engine.UntrustedText(engine.RedactPersonalZaloSecrets(turn.Text)))
+		}
+		conversation.WriteString("</tin_gan_day>")
+	}
+	return engine.ZaloCollectionWait(ctx, tenantID, conversation.String(), message.Text, len(message.Attachments) > 0)
+}
+
+var errZaloCollectionNeedsWait = errors.New("first Zalo message needs a collection wait")
+
+func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload ZaloWebhookPayload, tenantID, channelID, groupID, sessionID string,
+	chooseInitialWait func() time.Duration,
+) (bool, error) {
 	if client == nil || db.RedisClient == nil || !eligibleZaloTurnText(payload) {
 		return false, nil
 	}
@@ -122,14 +146,21 @@ func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload Zalo
 		return false, nil
 	}
 	key := zaloTurnCollectionKey(tenantID, channelID, groupID, payload.Sender.ID, sessionID)
-	now := time.Now()
+	firstAt := time.Now()
+	humanRequested := conversationturn.HumanRequested(payload.Message.Text)
+	var initialWait time.Duration
 	var state zaloTurnState
 	accepted := true
-	err = db.RedisClient.Watch(ctx, func(tx *redis.Tx) error {
+	collect := func(tx *redis.Tx) error {
 		raw, err := tx.Get(ctx, key).Bytes()
 		continuing := err == nil
 		if err != nil && !errors.Is(err, redis.Nil) {
 			return err
+		}
+		now := time.Now()
+		wait := conversationturn.ContinuationWait
+		if humanRequested {
+			wait = 0
 		}
 		if continuing {
 			if err := json.Unmarshal(raw, &state); err != nil {
@@ -155,15 +186,17 @@ func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload Zalo
 				state.Version++
 			}
 		} else {
-			wait := conversationturn.Wait(payload.Message.Text, false)
-			if wait <= 0 {
+			if humanRequested {
 				return redis.Nil
 			}
-			state = zaloTurnState{Generation: uuid.NewString(), Version: 1, SessionID: sessionID, FirstAtMS: now.UnixMilli(), Messages: []ZaloWebhookPayload{payload}, TextBytes: textBytes, MediaBytes: mediaBytes}
+			if initialWait == 0 {
+				return errZaloCollectionNeedsWait
+			}
+			wait = initialWait
+			state = zaloTurnState{Generation: uuid.NewString(), Version: 1, SessionID: sessionID, FirstAtMS: firstAt.UnixMilli(), Messages: []ZaloWebhookPayload{payload}, TextBytes: textBytes, MediaBytes: mediaBytes}
 		}
 
 		if accepted {
-			wait := conversationturn.Wait(payload.Message.Text, continuing)
 			due := now.Add(wait)
 			maxDue := time.UnixMilli(state.FirstAtMS).Add(conversationturn.MaxWait)
 			if due.After(maxDue) {
@@ -180,7 +213,13 @@ func collectZaloTextTurn(ctx context.Context, client *asynq.Client, payload Zalo
 			return nil
 		})
 		return err
-	}, key)
+	}
+	err = db.RedisClient.Watch(ctx, collect, key)
+	if errors.Is(err, errZaloCollectionNeedsWait) {
+		// Classify only a new batch, outside the Redis transaction.
+		initialWait = chooseInitialWait()
+		err = db.RedisClient.Watch(ctx, collect, key)
+	}
 	if errors.Is(err, redis.Nil) {
 		return false, nil
 	}

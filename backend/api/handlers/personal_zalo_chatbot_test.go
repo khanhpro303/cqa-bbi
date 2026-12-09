@@ -27,6 +27,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -81,6 +82,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	masterEnabled := true
 	oaLinkedGroup := false
 	publicFlow := "public-flow"
+	var collectionModelURL string
 	var pauseDuringFlow atomic.Bool
 	var denyApproval atomic.Bool
 	var tenantCredentials atomic.Bool
@@ -145,6 +147,13 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			*row = []models.AppSetting{
 				{SettingKey: "chatbot_active", ValuePlain: strconv.FormatBool(masterEnabled)},
 				{SettingKey: "ai_engine_langflow_public_flow_id", ValuePlain: publicFlow},
+			}
+			if collectionModelURL != "" {
+				*row = append(*row,
+					models.AppSetting{SettingKey: "ai_provider", ValuePlain: "openrouter"},
+					models.AppSetting{SettingKey: "ai_base_url", ValuePlain: collectionModelURL},
+					models.AppSetting{SettingKey: "ai_api_key_openrouter", ValuePlain: "fixture"},
+				)
 			}
 			for _, flag := range []string{"erp_integration_active", "erp_private_active"} {
 				if slices.Contains(q.Statement.Vars, any(flag)) {
@@ -488,6 +497,73 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			}
 		})
 	}
+	t.Run("semantic wait uses the same prompt as Internbot", func(t *testing.T) {
+		t.Setenv("JWT_SECRET", gatewaySecret)
+		t.Setenv("ENCRYPTION_KEY", key)
+		t.Setenv("DB_PASSWORD", "fixture")
+		var classifierCalls atomic.Int32
+		classifier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			classifierCalls.Add(1)
+			var req struct {
+				Messages []struct{ Role, Content string }
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) != 2 {
+				t.Errorf("unexpected collection request: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if !strings.Contains(req.Messages[0].Content, "Chỉ trả đúng một từ WAIT hoặc READY") {
+				t.Error("chatbot did not use the shared collection prompt")
+			}
+			input := req.Messages[1].Content
+			if !strings.Contains(input, "Đơn gồm hai mũ cỡ M") {
+				t.Error("collection classifier did not receive recent chat context")
+			}
+			decision := "READY"
+			switch {
+			case strings.Contains(input, "Em còn gửi thêm danh sách"):
+				decision = "WAIT"
+			case strings.Contains(input, "Kết quả khác"):
+				decision = "WAIT please"
+			}
+			_, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, decision)
+		}))
+		defer classifier.Close()
+		collectionModelURL = classifier.URL
+		defer func() { collectionModelURL = "" }()
+
+		for index, tc := range []struct {
+			text string
+			want time.Duration
+		}{
+			{"Em còn gửi thêm danh sách", conversationturn.ContinuationWait},
+			{"Đơn này đã đủ:", conversationturn.ShortWait},
+			{"Kết quả khác", conversationturn.ShortWait},
+		} {
+			req := fresh
+			req.RequestID, req.MessageID = fmt.Sprintf("collect-%d", index), fmt.Sprintf("collect-msg-%d", index)
+			req.Text, req.SupportsTurnCollection = tc.text, true
+			req.RecentMessages = []personalZaloRecentMessage{{
+				MessageID: "earlier-message", SenderID: req.ThreadID, Text: "Đơn gồm hai mũ cỡ M", SentAt: req.SentAt.Add(-time.Second),
+			}}
+			res := submit(req, secret, gatewaySecret)
+			var body struct {
+				Defer struct {
+					Mode string `json:"mode"`
+					Idle int64  `json:"idle_ms"`
+					Max  int64  `json:"max_wait_ms"`
+				} `json:"conversation_defer"`
+			}
+			if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil || res.Code != http.StatusAccepted ||
+				body.Defer.Mode != "chatbot" || body.Defer.Idle != tc.want.Milliseconds() ||
+				body.Defer.Max != conversationturn.MaxWait.Milliseconds() {
+				t.Fatalf("%q want collection wait %v, status=%d body=%s", tc.text, tc.want, res.Code, res.Body)
+			}
+		}
+		if got := classifierCalls.Load(); got != 3 {
+			t.Fatalf("collection classifier calls=%d, want 3", got)
+		}
+	})
 	if calls := flowCalls.Load(); calls != 0 {
 		t.Fatalf("ineligible requests called Langflow %d times", calls)
 	}

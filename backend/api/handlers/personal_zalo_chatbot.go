@@ -435,25 +435,31 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 			choiceEvidence = outcome.StaffEvidence
 		}
-		if req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !conversationturn.HumanRequested(req.Text) && choiceEvidence == "" &&
-			personalZaloCanCollectTurn(ctx, sessionConfig, req) {
-			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
-				"mode": "chatbot", "idle_ms": conversationturn.Wait(req.Text, personalZaloTurnContinues(req)).Milliseconds(),
-				"max_wait_ms":        conversationturn.MaxWait.Milliseconds(),
-				"immediate_keywords": strings.Split(sessionConfig.SessionKeyword+";"+sessionConfig.SessionEndKeyword, ";"),
-			}})
-			return
-		}
-		resolvePersonalZaloQuoteSources(ctx, &req)
-		// AI calls of this turn (coordinator, group classifier, the flow
-		// itself) are billed to the channel and sender in the cost logs.
+		// Bill the collection decision and the eventual response to the same chat.
 		usageAgentType := "public"
 		if identity.AgentType == "private" && req.ThreadType == personalZaloThreadUser {
 			usageAgentType = "private"
 		}
 		usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName,
 			AgentType: usageAgentType, AgentKey: agentPlan.AgentKey()}
-		ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
+		ctx = engine.WithAIUsageScope(ctx, usage)
+		if req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !conversationturn.HumanRequested(req.Text) && choiceEvidence == "" &&
+			personalZaloCanCollectTurn(ctx, sessionConfig, req) {
+			var wait time.Duration
+			if groupStaffKnown && !groupStaff && usageAgentType == "public" {
+				wait = personalZaloCollectionWait(ctx, channel, req)
+			} else {
+				wait = conversationturn.Wait(req.Text, personalZaloTurnContinues(req))
+			}
+			c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
+				"mode": "chatbot", "idle_ms": wait.Milliseconds(),
+				"max_wait_ms":        conversationturn.MaxWait.Milliseconds(),
+				"immediate_keywords": strings.Split(sessionConfig.SessionKeyword+";"+sessionConfig.SessionEndKeyword, ";"),
+			}})
+			return
+		}
+		resolvePersonalZaloQuoteSources(ctx, &req)
+		ctx = engine.WithLangflowUsageLog(ctx, req.TenantID, usage)
 		addressed := req.ThreadType == personalZaloThreadUser || personalZaloGroupMessageAddressed(req, sessionConfig)
 		checkGroupStaff()
 		if !groupStaffKnown {

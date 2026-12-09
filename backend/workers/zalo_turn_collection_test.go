@@ -200,10 +200,29 @@ func TestZaloTurnRedisCollectionExtendsQuietPeriod(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	first := zaloTurnTestPayload("user_send_text", "customer-integration", "m1", "Em gửi danh sách", true)
+	first := zaloTurnTestPayload("user_send_text", "customer-integration", "m1", "Em xác nhận đủ các món:", true)
 	key := zaloTurnCollectionKey("tenant-test", "channel-test", "group-test", first.Sender.ID, "session-1")
 	t.Cleanup(func() { redisClient.Del(ctx, key) })
-	collected, err := collectZaloTextTurn(ctx, asynqClient, first, "tenant-test", "channel-test", "group-test", "session-1")
+	classifierCalls := 0
+	initialWait := conversationturn.ShortWait
+	collect := func(payload ZaloWebhookPayload) (bool, error) {
+		return collectZaloTextTurn(ctx, asynqClient, payload, "tenant-test", "channel-test", "group-test", "session-1", func() time.Duration {
+			classifierCalls++
+			return initialWait
+		})
+	}
+	assertDelay := func(state zaloTurnState, want time.Duration) {
+		t.Helper()
+		delay := time.Until(time.UnixMilli(state.DueAtMS))
+		if delay < want-5*time.Second || delay > want+5*time.Second {
+			t.Fatalf("quiet period = %v, want about %v", delay, want)
+		}
+	}
+	human := zaloTurnTestPayload("user_send_text", first.Sender.ID, "human", "Cho em gặp nhân viên", true)
+	if collected, err := collect(human); err != nil || collected || classifierCalls != 0 {
+		t.Fatalf("explicit staff request collected=%v classifier calls=%d error=%v", collected, classifierCalls, err)
+	}
+	collected, err := collect(first)
 	if err != nil || !collected {
 		t.Fatalf("first collect = %v, %v", collected, err)
 	}
@@ -213,8 +232,13 @@ func TestZaloTurnRedisCollectionExtendsQuietPeriod(t *testing.T) {
 		t.Fatalf("read initial state: %v", err)
 	}
 
+	assertDelay(initial, conversationturn.ShortWait)
+	if collected, err := collect(first); err != nil || !collected || classifierCalls != 1 {
+		t.Fatalf("duplicate collected=%v classifier calls=%d error=%v", collected, classifierCalls, err)
+	}
+
 	second := zaloTurnTestPayload("user_send_group_text", first.Sender.ID, "m2", "Tất cả đều mới", true)
-	collected, err = collectZaloTextTurn(ctx, asynqClient, second, "tenant-test", "channel-test", "group-test", "session-1")
+	collected, err = collect(second)
 	if err != nil || !collected {
 		t.Fatalf("continuation collect = %v, %v", collected, err)
 	}
@@ -226,9 +250,9 @@ func TestZaloTurnRedisCollectionExtendsQuietPeriod(t *testing.T) {
 	if len(continued.Messages) != 2 || continued.Version != initial.Version+1 {
 		t.Fatalf("continued state = %+v", continued)
 	}
-	delay := time.Until(time.UnixMilli(continued.DueAtMS))
-	if delay < conversationturn.ContinuationWait-5*time.Second || delay > conversationturn.ContinuationWait+5*time.Second {
-		t.Fatalf("continuation quiet period = %v, want about %v", delay, conversationturn.ContinuationWait)
+	assertDelay(continued, conversationturn.ContinuationWait)
+	if classifierCalls != 1 {
+		t.Fatalf("classified again during an open batch: %d calls", classifierCalls)
 	}
 
 	// Seal generation one as the flush handler does. A new bubble must start a
@@ -255,8 +279,9 @@ func TestZaloTurnRedisCollectionExtendsQuietPeriod(t *testing.T) {
 		t.Fatalf("seal first generation = %v, %v", sealed, err)
 	}
 	t.Cleanup(func() { redisClient.Del(ctx, sealedKey) })
-	third := zaloTurnTestPayload("user_send_group_text", first.Sender.ID, "m3", "Bổ sung kiện lớn", true)
-	collected, err = collectZaloTextTurn(ctx, asynqClient, third, "tenant-test", "channel-test", "group-test", "session-1")
+	initialWait = conversationturn.ContinuationWait
+	third := zaloTurnTestPayload("user_send_group_text", first.Sender.ID, "m3", "Em còn gửi thêm thông tin", true)
+	collected, err = collect(third)
 	if err != nil || !collected {
 		t.Fatalf("new generation collect = %v, %v", collected, err)
 	}
@@ -269,11 +294,16 @@ func TestZaloTurnRedisCollectionExtendsQuietPeriod(t *testing.T) {
 		t.Fatalf("rapid subsequent turn reused generation %q", next.Generation)
 	}
 
+	assertDelay(next, conversationturn.ContinuationWait)
+	if classifierCalls != 2 {
+		t.Fatalf("new batch should classify once: %d calls", classifierCalls)
+	}
+
 	// A stale flush racing an append cannot seal the old subset. Only the new
 	// version may move the complete state into the durable outbox.
 	stale := zaloTurnFlushPayload{Key: key, Generation: next.Generation, Version: next.Version}
 	fourth := zaloTurnTestPayload("user_send_group_text", first.Sender.ID, "m4", "Và hàng chưa sử dụng", true)
-	collected, err = collectZaloTextTurn(ctx, asynqClient, fourth, "tenant-test", "channel-test", "group-test", "session-1")
+	collected, err = collect(fourth)
 	if err != nil || !collected {
 		t.Fatalf("racing append = %v, %v", collected, err)
 	}

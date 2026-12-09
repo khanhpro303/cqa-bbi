@@ -144,9 +144,8 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"}
 	ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
 	if req.SupportsTurnCollection && len(req.InternbotTurnMessages) == 0 {
-		lines := internbotConversationLines(ctx, channel, req)
 		c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
-			"mode": "internbot", "idle_ms": internbotCollectionWait(ctx, req, lines).Milliseconds(),
+			"mode": "internbot", "idle_ms": personalZaloCollectionWait(ctx, channel, req).Milliseconds(),
 			"max_wait_ms": conversationturn.MaxWait.Milliseconds(),
 		}})
 		return http.StatusAccepted
