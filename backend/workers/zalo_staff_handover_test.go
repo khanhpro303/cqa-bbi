@@ -2,6 +2,8 @@ package workers
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	mysqlDriver "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -34,8 +37,10 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	if err := client.Ping(t.Context()).Err(); err != nil {
 		t.Fatal(err)
 	}
+	dryRunDSN := mysqlDriver.NewConfig()
+	dryRunDSN.User, dryRunDSN.Net, dryRunDSN.Addr, dryRunDSN.DBName = "fixture", "tcp", "127.0.0.1:3306", "fixture"
 	database, err := gorm.Open(mysql.New(mysql.Config{
-		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,
+		DSN: dryRunDSN.FormatDSN(), SkipInitializeWithVersion: true,
 	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +57,11 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 		_ = pool.Close()
 	})
 
-	const key = "0123456789abcdef0123456789abcdef"
+	var keyBytes [16]byte
+	if _, err := rand.Read(keyBytes[:]); err != nil {
+		t.Fatal(err)
+	}
+	key := hex.EncodeToString(keyBytes[:])
 	const question = "Kính âm MX702 giá bán lẻ bao nhiêu ạ?"
 	credentials, err := pkg.Encrypt([]byte(`{"access_token":"fixture","oa_id":"oa","app_id":"app"}`), key)
 	if err != nil {

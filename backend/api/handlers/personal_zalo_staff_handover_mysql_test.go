@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -30,17 +31,19 @@ import (
 
 func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 	const (
-		oa       = "oa-staff-tag-probe"
-		account  = "700007"
-		staff    = "700008"
-		group    = "700009"
-		team     = "700011"
-		key      = "0123456789abcdef0123456789abcdef"
-		signer   = "simulated-personal-channel-signing-key"
-		gateway  = "simulated-personal-gateway-signing-key"
-		erpToken = "simulated-public-erp-token"
+		oa      = "oa-staff-tag-probe"
+		account = "700007"
+		staff   = "700008"
+		group   = "700009"
+		team    = "700011"
 	)
 	tenant, channel := pkg.NewUUID(), pkg.NewUUID()
+	var keyBytes [16]byte
+	if _, err := rand.Read(keyBytes[:]); err != nil {
+		t.Fatal(err)
+	}
+	key := hex.EncodeToString(keyBytes[:])
+	signer, gateway, erpToken := rand.Text(), rand.Text(), rand.Text()
 	t.Setenv("JWT_SECRET", gateway)
 	t.Setenv("ENCRYPTION_KEY", key)
 	t.Setenv("DB_PASSWORD", "fixture")
