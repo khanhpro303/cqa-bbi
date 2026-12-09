@@ -50,7 +50,7 @@ func BotContext(ctx context.Context, tenantID, channelID, subjectType, subjectID
 	var cases []models.CustomerCase
 	if db.DB != nil && tenantID != "" && subjectID != "" {
 		window := channelSettings(ctx, tenantID, channelID).ResolvedWindow()
-		rows, err := Candidates(ctx, tenantID, subjectType, subjectID, customerCode, window)
+		rows, err := candidateCases(ctx, tenantID, channelID, subjectType, subjectID, customerCode, window, false)
 		if err != nil {
 			log.Printf("[cases] bot cases for %s/%s: %v", subjectType, subjectID, err)
 		}

@@ -73,19 +73,34 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 		Metadata: `{"session_keyword":"Chào Bull","unanswered_handover_enabled":true,"handover_alert_group_id":"management","internal_work_alerts":{"enabled":true,"default_group_id":"management"}}`}
 	source := models.CRMGroup{ID: "customer-chat", TenantID: channel.TenantID, ChannelID: channel.ID,
 		ZaloGroupID: "customer-chat-" + suffix, CustomerCode: "S079"}
+	wrongGroup := source
+	wrongGroup.ChannelID, wrongGroup.CustomerCode = "other-channel", "WRONG"
 	manager := models.CRMGroup{ID: "management", TenantID: channel.TenantID, ChannelID: channel.ID,
 		ZaloGroupID: "staff-chat-" + suffix}
+	var silentAgent bool
 	err = database.Callback().Query().After("gorm:query").Register("test:oa-erp-handoff", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
 		case *[]models.Channel:
 			*row = []models.Channel{channel}
+		case *models.AppSetting:
+			if silentAgent && slices.Contains(tx.Statement.Vars, any("ai_agents_enabled")) {
+				*row = models.AppSetting{ValuePlain: "true"}
+			} else {
+				_ = tx.AddError(gorm.ErrRecordNotFound)
+			}
+		case *models.AITeam:
+			_ = tx.AddError(gorm.ErrRecordNotFound)
 		case *models.CRMGroup:
-			*row = source
+			*row = wrongGroup
 			if slices.Contains(tx.Statement.Vars, any(manager.ID)) {
 				*row = manager
 			}
 		case *[]models.CRMGroup:
-			*row = []models.CRMGroup{source}
+			if slices.Contains(tx.Statement.Vars, any(channel.ID)) {
+				*row = []models.CRMGroup{source}
+			} else {
+				*row = []models.CRMGroup{wrongGroup, source}
+			}
 		case *models.ZaloWhitelist:
 			*row = models.ZaloWhitelist{ID: "whitelist-staff", TenantID: channel.TenantID, ChannelID: channel.ID, ZaloUserID: "sender", Status: "active", Name: "Nhân viên thử"}
 		case *models.ZaloCustomer:
@@ -113,7 +128,7 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	const modelReply = "Dạ, em chưa có thông tin ạ."
 	const workRef = "saved-work"
 	var outgoing = map[string]string{}
-	var denied, escalate, saveWork, failInternalDelivery, classifyWork bool
+	var denied, escalate, outsideScope, saveWork, failInternalDelivery, classifyWork bool
 	var tracked []engine.InternalWorkTurn
 	var notified []models.CustomerCase
 	saveWork = true
@@ -137,7 +152,7 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 		switch req.URL.Host + req.URL.Path {
 		case "langflow.test/api/v1/run/public":
 			permissions, verifyErr := engine.VerifyPermissionToken(req.Header.Get("X-Langflow-Global-Var-ERP_PERMISSION_TOKEN"), key)
-			if verifyErr != nil || permissions.ERPReadAttemptID == "" || permissions.UnansweredLookupID == "" || permissions.AgentType != "public" || permissions.ZaloGroupID != source.ZaloGroupID {
+			if verifyErr != nil || permissions.ERPReadAttemptID == "" || permissions.UnansweredLookupID == "" || permissions.AgentType != "public" || permissions.ChannelID != channel.ID || permissions.ZaloGroupID != source.ZaloGroupID || permissions.CustomerCode != source.CustomerCode {
 				t.Fatalf("expected an opted-in signed and addressed OA staff group attempt, got %+v, %v", permissions, verifyErr)
 			}
 			if denied {
@@ -146,6 +161,8 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 			reply := modelReply
 			if escalate {
 				reply = unansweredHandoverAction
+			} else if outsideScope {
+				reply = engine.ZaloScopeWaitMarker
 			}
 			body = fmt.Sprintf(`{"provider":"Anthropic","outputs":[{"outputs":[{"results":{"message":{"text":%q,"properties":{"usage":{"input_tokens":11,"output_tokens":7,"model_name":"claude-haiku-4-5"}}}}}]}]}`, reply)
 		case "openapi.zalo.me/v3.0/oa/group/message":
@@ -157,6 +174,9 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 			}
 			if err := json.NewDecoder(req.Body).Decode(&outbound); err != nil {
 				return nil, err
+			}
+			if outbound.Recipient.GroupID == manager.ZaloGroupID && (!saveWork || !strings.Contains(outbound.Message.Text, "Việc #"+workRef)) {
+				t.Errorf("staff delivery attempted without saved work: %q", outbound.Message.Text)
 			}
 			outgoing[outbound.Recipient.GroupID] += outbound.Message.Text
 			if failInternalDelivery && outbound.Recipient.GroupID == manager.ZaloGroupID {
@@ -173,15 +193,22 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	cfg := &config.Config{EncryptionKey: key, RedisURL: "redis://" + addr, LangflowAPIURL: "https://langflow.test", LangflowPublicFlowID: "public", ChatbotSessionTimeout: 15}
 	handler := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)
 	stamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
-	run := func(messageID string) error {
+	run := func(messageID string, text ...string) error {
 		clear(outgoing)
-		payload := zaloTurnTestPayload("user_send_group_text", "sender", messageID, "[@oa] "+question, true)
+		message := question
+		if len(text) > 0 {
+			message = text[0]
+		}
+		payload := zaloTurnTestPayload("user_send_group_text", "sender", messageID, "[@oa] "+message, true)
 		payload.AppID, payload.OAID, payload.Recipient.ID, payload.Timestamp = "app", "oa", source.ZaloGroupID, stamp
 		task, err := NewZaloWebhookTask(payload)
 		if err != nil {
 			t.Fatal(err)
 		}
 		err = handler(t.Context(), task)
+		if silentAgent {
+			return err
+		}
 		select {
 		case <-usageDone:
 		case <-time.After(3 * time.Second):
@@ -222,6 +249,25 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	if err := run("classified-save-failure"); !errors.Is(err, engine.ErrInternalWorkPersistence) || len(tracked) != 6 ||
 		len(notified) != 1 || len(outgoing) != 0 {
 		t.Fatalf("classified work storage failure was not retried: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
+	}
+
+	saveWork, classifyWork, outsideScope = true, false, true
+	if err := run("scope-marker"); err != nil || len(tracked) != 7 || !tracked[6].RequireWork ||
+		!strings.Contains(outgoing[manager.ZaloGroupID], "Việc #"+workRef) {
+		t.Fatalf("model scope refusal must persist work before alert: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
+	}
+	saveWork = false
+	if err := run("scope-marker-save-failure"); err == nil || len(tracked) != 8 || len(outgoing) != 0 {
+		t.Fatalf("scope refusal must not alert if work cannot be saved: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
+	}
+	silentAgent, saveWork = true, true
+	if err := run("no-agent-explicit", "Nhờ chuyển cho nhân viên xử lý"); err != nil || len(tracked) != 9 ||
+		!tracked[8].RequireWork || !strings.Contains(outgoing[manager.ZaloGroupID], "Việc #"+workRef) {
+		t.Fatalf("explicit request with no agent must save and alert: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
+	}
+	saveWork = false
+	if err := run("no-agent-save-failure", "Nhờ chuyển cho nhân viên xử lý"); err == nil || len(tracked) != 10 || len(outgoing) != 0 {
+		t.Fatalf("failed persistence with no agent must suppress all alerts: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
 	}
 
 	t.Log("confirmed ERP refusal, explicit marker, and positive work classification saved durable work before delivery; save and delivery failures did not claim completion")

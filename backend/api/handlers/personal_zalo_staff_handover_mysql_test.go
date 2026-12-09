@@ -174,6 +174,8 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 				t.Errorf("expected signed group debt denial: %s", result)
 			}
 			reply = "Dạ nhóm này chưa có quyền tra công nợ."
+		case strings.Contains(payload.Input, "Nhiệm vụ ngoài phạm vi"):
+			reply = engine.ZaloScopeWaitMarker
 		case strings.Contains(payload.Input, taskText):
 			reply = "Dạ việc này cần kho xử lý."
 		case strings.Contains(payload.Input, followUpText):
@@ -364,5 +366,22 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 			t.Fatalf("silent agent fallback: %d %s, sends=%d", res.Code, res.Body, sendAttempts.Load())
 		}
 		assertDeliveredWork(t, 6)
+	})
+
+	t.Run("out-of-scope staff request persists before sending", func(t *testing.T) {
+		if err := database.Where("tenant_id = ? AND setting_key = ?", tenant, "ai_agents_enabled").Delete(&models.AppSetting{}).Error; err != nil {
+			t.Fatal(err)
+		}
+		res := submit(t, "Nhiệm vụ ngoài phạm vi", true)
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "đã chuyển") || sendAttempts.Load() != 6 {
+			t.Fatalf("out-of-scope result: %d %s, sends=%d", res.Code, res.Body, sendAttempts.Load())
+		}
+		assertDeliveredWork(t, 7)
+		failSave.Store(true)
+		defer failSave.Store(false)
+		res = submit(t, "Nhiệm vụ ngoài phạm vi lỗi lưu", true)
+		if res.Code != http.StatusServiceUnavailable || sendAttempts.Load() != 6 || workCount(t) != 7 {
+			t.Fatalf("failed out-of-scope save: %d %s, sends=%d", res.Code, res.Body, sendAttempts.Load())
+		}
 	})
 }

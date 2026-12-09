@@ -6,13 +6,9 @@ import (
 )
 
 // crmGroupArchived reports whether the Zalo group belongs only to archived CRM
-// groups (an active group with the same Zalo ID wins).
-func crmGroupArchived(zaloGroupID string) bool {
-	var active int64
-	if db.DB.Model(&models.CRMGroup{}).Where("zalo_group_id = ?", zaloGroupID).Count(&active); active > 0 {
-		return false
-	}
+// groups on the resolved OA channel. The caller checks active groups first.
+func crmGroupArchived(tenantID, channelID, zaloGroupID string) bool {
 	var archived int64
-	db.DB.Unscoped().Model(&models.CRMGroup{}).Where("zalo_group_id = ? AND archived_at IS NOT NULL", zaloGroupID).Count(&archived)
+	db.DB.Unscoped().Model(&models.CRMGroup{}).Where("tenant_id = ? AND channel_id = ? AND zalo_group_id = ? AND archived_at IS NOT NULL", tenantID, channelID, zaloGroupID).Count(&archived)
 	return archived > 0
 }

@@ -524,7 +524,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			return
 		}
 		staffGroupComplaint := groupTurn.Staff && addressed
-		staffRequest := staffGroupComplaint && (req.Text != "" || len(personalZaloWorkAttachments(req)) > 0)
+		staffRequest := (staffGroupComplaint || (groupTurn.Staff && choiceEvidence != "")) &&
+			(req.Text != "" || len(personalZaloWorkAttachments(req)) > 0)
 		complaintEligible := customercases.EnabledFor(channel.Metadata) && (!groupTurn.Staff || staffGroupComplaint) && req.Text != ""
 		canRouteGuest := !guest || agentPlan.KeepGuestCandidates(complaintEligible)
 		if !canRouteGuest {
@@ -651,13 +652,17 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 					defer cancelHandover()
 				}
 			}
+			staffScopeRefusal := staffRequest && engine.IsZaloScopeWaitReply(generation.reply)
 			var markerScopeWait bool
 			generation.reply, markerScopeWait = takePersonalZaloScopeWaitReply(generation.reply,
 				scopeWaitEligible, generation.complaint, generation.handover)
 			scopeWaitRequested = markerScopeWait || (timeoutQueue != nil && guest && !canRouteGuest && !generation.complaint &&
 				generation.reply == engine.GuestKnowledgeUnavailableReply &&
 				workers.GuestScopeWaitNeedsStaff(flowCtx, req.TenantID, req.Text, personalZaloQuotedContext(req)))
-			if scopeWaitRequested {
+			if staffScopeRefusal {
+				generation.handover, generation.reply = true, ""
+				generation.images = personalZaloImageSelection{}
+			} else if scopeWaitRequested {
 				generation.reply = ""
 				generation.images = personalZaloImageSelection{}
 			} else if engine.IsZaloQuietReply(generation.reply) {
@@ -736,7 +741,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			sessionConfig = latestSession
 		}
 		permissionFollowUp = permissionFollowUp && (staffRequest || personalZaloHasHandoverDestination(latestChannel))
-		if complaintTurn && (permissionFollowUp || (staffRequest && handover)) {
+		if complaintTurn && (permissionFollowUp || (staffRequest && (handover || requestedHandover))) {
 			caseTurnID := generation.caseTurnID
 			if caseTurnID == "" {
 				caseTurnID = personalZaloComplaintTurnID(req)
@@ -744,8 +749,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			recorded, _ := customercases.TurnCaseState(ctx, req.TenantID, caseTurnID)
 			// A recorded complaint already owns this handover.
 			permissionFollowUp = permissionFollowUp && !recorded
-			if staffRequest && handover && !recorded {
-				complaintTurn = false
+			if staffRequest && (handover || requestedHandover) && !recorded {
+				handover, complaintTurn = true, false
 			}
 		}
 		if permissionFollowUp {
