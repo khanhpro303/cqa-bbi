@@ -89,6 +89,22 @@ func TestPublishedHolidaySheetFetchesAndCachesCSV(t *testing.T) {
 	}
 }
 
+func TestParseHolidayCSVWithInstructions(t *testing.T) {
+	csv := `"HƯỚNG DẪN
+1. Khai báo ngày nghỉ tại bảng bên phải.
+2. Thứ Bảy nghỉ nếu có khai báo.",,,,,,,,,,,,,
+Tháng,Từ ngày,Đến ngày,Số ngày T2-T6 trong tháng,Nghỉ lễ/Nghỉ riêng (T2-T6),Số ngày Thứ 7 đi làm,NGÀY CƠM,NGÀY CÔNG CHUẨN,,Ngày nghỉ,Tên ngày nghỉ / Lý do,Thứ trong tuần,Rơi vào T2-T6,Ghi chú
+1,01/01/2027,31/01/2027,21,0,3,24,24,,02/01/2027,Nghỉ công ty,Thứ 7,Không,
+2,01/02/2027,28/02/2027,20,0,2,22,22,,,,,,
+,,,,,,,,,2027-01-02,Nghỉ trùng,,,
+,,,,,,,,,01/01/2027,Nghỉ lễ,,,
+`
+	got, err := parseHolidayCSV([]byte(csv))
+	if err != nil || !slices.Equal(got, []string{"2027-01-01", "2027-01-02"}) {
+		t.Fatalf("published holidays = %v, err = %v", got, err)
+	}
+}
+
 func seedPublishedHolidays(t *testing.T, link string, dates []string, loadErr error) {
 	t.Helper()
 	publishedHolidays.mu.Lock()
