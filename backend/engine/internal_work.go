@@ -108,21 +108,18 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 	if !turn.PermissionFollowUp && !turn.Handover && !turn.EvaluateNew && len(mentions) == 0 && len(candidates) == 0 {
 		return models.CustomerCase{}, nil
 	}
-	classifyCtx := ctx
-	if turn.PermissionFollowUp {
-		// A slow classifier must leave time for the write and the supervisor notice.
-		deadline := time.Now().Add(6 * time.Second)
-		if workDeadline, ok := ctx.Deadline(); ok {
-			if latest := workDeadline.Add(-3 * time.Second); latest.Before(deadline) {
-				deadline = latest
-			}
-		}
+	workAICtx := ctx
+	if workDeadline, ok := ctx.Deadline(); ok && (turn.Handover || turn.PermissionFollowUp) {
+		// Classification and wording share one deadline so a slow fallback
+		// title still leaves time to write the confirmed handover.
 		var cancel context.CancelFunc
-		classifyCtx, cancel = context.WithDeadline(ctx, deadline)
+		workAICtx, cancel = context.WithDeadline(ctx, workDeadline.Add(-3*time.Second))
 		defer cancel()
-	} else if len(turn.Attachments) > 0 && turn.Handover {
+	}
+	classifyCtx := workAICtx
+	if turn.PermissionFollowUp || (len(turn.Attachments) > 0 && turn.Handover) {
 		var cancel context.CancelFunc
-		classifyCtx, cancel = context.WithTimeout(ctx, 6*time.Second)
+		classifyCtx, cancel = context.WithTimeout(workAICtx, 6*time.Second)
 		defer cancel()
 	}
 	// Fallback and attachment matching use the existing recent-work window.
@@ -137,7 +134,7 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 	// A confirmed handover can survive classifier failure. A blocked ERP read
 	// also needs staff follow-up when the classifier sees an ordinary question.
 	if err != nil || (turn.PermissionFollowUp && decision.Action == "ignore") {
-		decision = fallbackInternalWorkDecision(ctx, turn, recentCandidates)
+		decision = fallbackInternalWorkDecision(workAICtx, turn, recentCandidates)
 	}
 	if decision.Action == "ignore" {
 		if len(turn.Attachments) == 0 {
@@ -153,7 +150,7 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 			if !turn.Handover {
 				return models.CustomerCase{}, nil
 			}
-			decision = fallbackInternalWorkDecision(ctx, turn, nil)
+			decision = fallbackInternalWorkDecision(workAICtx, turn, nil)
 		}
 	}
 	if len(turn.Attachments) > 0 && turn.Ref != "" {
@@ -173,13 +170,13 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 		}
 		needTitle := shouldRenameInternalWorkTitle(decision.Title, rawText)
 		needDetail := actionText == "" && looksLikeRawInternalWorkText(decision.Detail, rawText)
-		if (needTitle || needDetail) && ctx.Err() == nil && !turn.PermissionFollowUp {
+		if (needTitle || needDetail) && workAICtx.Err() == nil && !turn.PermissionFollowUp {
 			if needDetail {
-				summary := summarizeInternalWorkCopy(ctx, turn, true)
+				summary := summarizeInternalWorkCopy(workAICtx, turn, true)
 				if needTitle && summary.Title != "" {
 					decision.Title = summary.Title
 				} else if needTitle {
-					if title := strings.TrimSpace(nameInternalWorkTitle(ctx, turn)); title != "" {
+					if title := strings.TrimSpace(nameInternalWorkTitle(workAICtx, turn)); title != "" {
 						decision.Title = title
 					}
 				}
@@ -189,7 +186,7 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 					}
 					decision.Detail = summary.Detail
 				}
-			} else if title := strings.TrimSpace(nameInternalWorkTitle(ctx, turn)); title != "" {
+			} else if title := strings.TrimSpace(nameInternalWorkTitle(workAICtx, turn)); title != "" {
 				decision.Title = title
 			}
 		}
