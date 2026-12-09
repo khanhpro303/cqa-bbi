@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -101,6 +102,7 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 	}
 	var override string
 	var masterOff bool
+	verifiedDirect := true
 	err = fixture.Callback().Query().After("gorm:query").Register("test:scope-wait", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
 		case *models.Channel:
@@ -113,6 +115,14 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 			if !masterOff {
 				row.ValuePlain = "true"
 			}
+		case *models.ZaloCustomer:
+			if verifiedDirect {
+				row.ID = "verified-customer"
+			} else {
+				_ = tx.AddError(gorm.ErrRecordNotFound)
+			}
+		case *models.ZaloWhitelist:
+			_ = tx.AddError(gorm.ErrRecordNotFound)
 		case *[]models.AppSetting:
 			if !slices.Contains(tx.Statement.Vars, any(tenantID)) || !slices.Contains(tx.Statement.Vars, any(prompt.SettingKey())) {
 				t.Errorf("message query must be scoped to its tenant and task: %v", tx.Statement.Vars)
@@ -165,6 +175,23 @@ func TestZaloScopeWaitChecksForStaffInTheOriginalChat(t *testing.T) {
 	managerReply("oa_send_text", wait.SenderID, "after", "manager", "", at.Add(time.Second))
 	managerReply("oa_send_text", wait.SenderID, "older-replay", "manager", "", at.Add(-time.Second))
 	run(wait, 0)
+
+	verifiedDirect = false
+	guest := wait
+	guest.SenderID = "guest-" + app
+	run(guest, 0) // A notice queued before activation IDs were added.
+	guest.GuestSessionID = "first-activation"
+	run(guest, 0) // No session.
+	guestKey := zaloOAGuestSessionKey(channelID, guest.SenderID)
+	t.Cleanup(func() { client.Del(context.Background(), guestKey) })
+	if err := client.Set(ctx, guestKey, guest.GuestSessionID+":"+strconv.FormatInt(at.UnixMilli(), 10), time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	run(guest, 1)
+	if err := client.Set(ctx, guestKey, "new-activation:"+strconv.FormatInt(at.UnixMilli(), 10), time.Minute).Err(); err != nil {
+		t.Fatal(err)
+	}
+	run(guest, 0) // A previous session's notice cannot reach the new one.
 
 	// The already queued turn must use the latest override, as literal text.
 	override = `{"text":"Bên em đang kiểm tra, anh/chị chờ giúp em nhé"}`

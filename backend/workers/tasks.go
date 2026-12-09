@@ -862,6 +862,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				log.Printf("[worker] Zalo user %s is not a member of GMF group %s (ID: %s). Skipping override.", payload.Sender.ID, matchedGroup.Name, matchedGroup.ZaloGroupID)
 			}
 		}
+		// Unverified 1:1 senders have their own trigger-gated public knowledge
+		// session, isolated from verified OA and ERP state.
+		if !isWhitelisted && !isCustomer && !hasGroup && matchedGroup.ZaloGroupID == "" {
+			if !payload.SignatureVerified || payload.CollectedTurn || payload.EventName != "user_send_text" || payload.Sender.ID == "" || userText == "" {
+				return nil
+			}
+			return handleZaloOAGuestKnowledge(ctx, cfg, asynqClient, guestLangflow, adapter, *matchedChannel, zaloCreds, payload, lfTenantCfg, meta, userText)
+		}
+
 		// The chat's memory scope: the group's mã KH in a group chat, whoever
 		// writes; the verified customer's in a 1:1 chat.
 		var memGroup *models.CRMGroup
@@ -873,19 +882,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			attachZaloOAReplyContext(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, &payload)
 		}
 		replyContext := zaloOAReplyContext(payload)
-
-		// A new 1:1 sender can ask the public bot about customer-facing
-		// documents before linking a CRM identity. This path deliberately stays
-		// outside the normal OA session and ERP permission machinery: the guest
-		// runner receives only a short-lived public knowledge credential, while
-		// ERP-shaped questions are answered with verification instructions.
-		if !isWhitelisted && !isCustomer && !hasGroup && matchedGroup.ZaloGroupID == "" {
-			if !payload.SignatureVerified || payload.EventName != "user_send_text" || payload.Sender.ID == "" || userText == "" {
-				return nil
-			}
-			describeZaloOAReplyMedia(ctx, matchedChannel.TenantID, matchedChannel.ID, &payload)
-			return handleZaloOAGuestKnowledge(ctx, cfg, asynqClient, guestLangflow, adapter, *matchedChannel, zaloCreds, payload, lfTenantCfg, userText)
-		}
 
 		// sessionKey is the ACTIVATION/base key: it stores the active session UUID
 		// and drives the idle-timeout. It stays group-level for group chats so one

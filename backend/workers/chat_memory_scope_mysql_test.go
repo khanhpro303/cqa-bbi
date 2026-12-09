@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -101,15 +100,7 @@ func TestZaloOAChatMemoryScopeMySQL(t *testing.T) {
 // Zalo guest does, and reads back only this chat's own memory, with the
 // channel's "Bot dùng hồ sơ khách" on.
 func TestZaloOAGuestChatMemoryMySQL(t *testing.T) {
-	addr := os.Getenv("TEST_REDIS_ADDR")
-	if addr == "" {
-		t.Skip("TEST_REDIS_ADDR not set")
-	}
 	testDB := chatMemoryScopeTestDB(t)
-	client := redis.NewClient(&redis.Options{Addr: addr})
-	previousRedis := db.RedisClient
-	db.RedisClient = client
-	t.Cleanup(func() { db.RedisClient = previousRedis; _ = client.Close() })
 	ctx := context.Background()
 	tenant := pkg.NewUUID()
 	now := time.Now()
@@ -128,15 +119,18 @@ func TestZaloOAGuestChatMemoryMySQL(t *testing.T) {
 			t.Fatalf("seed %T: %v", row, err)
 		}
 	}
-	t.Cleanup(func() { client.Del(context.Background(), zaloOAGuestMemoryKey(channel.ID, guest)) })
 	cfg := &config.Config{ChatbotSessionTimeout: 30}
 	cfg.ChatMemory.Enabled = true
 	payload := zaloTurnTestPayload("user_send_text", guest, "m-"+tenant[:6], "Shop đổi size được không?", true)
+	sessionID := pkg.NewUUID()
 
-	if _, _, ok := startZaloOAGuestMemory(ctx, cfg, channel, zaloTurnTestPayload("user_send_text", guest, "m-x", "x", false), "x"); ok {
+	if _, _, ok := startZaloOAGuestMemory(ctx, cfg, channel, zaloTurnTestPayload("user_send_text", guest, "m-x", "x", false), sessionID, "x"); ok {
 		t.Fatal("an unsigned webhook opened a memory session")
 	}
-	turnCtx, turn, ok := startZaloOAGuestMemory(ctx, cfg, channel, payload, payload.Message.Text)
+	if _, _, ok := startZaloOAGuestMemory(ctx, cfg, channel, payload, "", payload.Message.Text); ok {
+		t.Fatal("a guest message without an active session opened chat memory")
+	}
+	turnCtx, turn, ok := startZaloOAGuestMemory(ctx, cfg, channel, payload, sessionID, payload.Message.Text)
 	if !ok {
 		t.Fatal("no memory session for a signed guest message")
 	}
@@ -144,7 +138,7 @@ func TestZaloOAGuestChatMemoryMySQL(t *testing.T) {
 		t.Fatal("the reply context does not carry the guest's memory turn")
 	}
 	second := zaloTurnTestPayload("user_send_text", guest, "m2-"+tenant[:6], "Size 42 nhé", true)
-	if _, again, _ := startZaloOAGuestMemory(ctx, cfg, channel, second, second.Message.Text); again.SessionID != turn.SessionID {
+	if _, again, _ := startZaloOAGuestMemory(ctx, cfg, channel, second, sessionID, second.Message.Text); again.SessionID != turn.SessionID {
 		t.Fatalf("a follow-up opened a second session: %s vs %s", again.SessionID, turn.SessionID)
 	}
 	var sess models.ChatSession
