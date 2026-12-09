@@ -99,6 +99,19 @@ type DeliveryLine struct {
 	CreatedAt  string  `json:"-"`
 
 	Fingerprint string `json:"-"`
+
+	ListCompletedAt string `json:"-"`
+	CustomerMA      string `json:"-"`
+	previousStatus  *string
+}
+
+// persistedDeliveryLine keeps routing and transition metadata private.
+// Older events without this metadata remain readable.
+type persistedDeliveryLine struct {
+	DeliveryLine
+	SlipID         int64   `json:"phieu_xuat_id,omitempty"`
+	ExactMA        string  `json:"exact_customer_ma,omitempty"`
+	PreviousStatus *string `json:"previous_line_status,omitempty"`
 }
 
 // ParseDeliveryLists flattens list rows in the REST document's shape (a list
@@ -115,7 +128,8 @@ func ParseDeliveryLists(rows []map[string]any) []DeliveryLine {
 		}
 		head := DeliveryLine{
 			ListID: listID, ListCode: textValue(list["name"]), ListStatus: textValue(list["TRANG_THAI"]),
-			ListDate: textValue(list["THOI_GIAN_LAP"]), ListNote: textValue(list["DIEN_GIAI"]), Shipper: shipper,
+			ListDate: textValue(list["THOI_GIAN_LAP"]), ListCompletedAt: textValue(list["NGAY_HOAN_THANH"]),
+			ListNote: textValue(list["DIEN_GIAI"]), Shipper: shipper,
 		}
 		lines, _ := list["BANG_KE_GIAO_HANG_CHI_TIET"].([]any)
 		for _, raw := range lines {
@@ -137,6 +151,9 @@ func ParseDeliveryLists(rows []map[string]any) []DeliveryLine {
 				label = textValue(m["MA_KHACH_HANG"])
 			}
 			line.Customer = customerCode(label)
+			if _, direct := m["MA_KHACH_HANG"].(string); direct {
+				line.CustomerMA = label
+			}
 			line.Name = textValue(m["TEN_KHACH_HANG"])
 			line.Phone = textValue(m["DIEN_THOAI"])
 			line.Address = textValue(m["DIA_CHI_GIAO_HANG"])
@@ -169,7 +186,10 @@ type DeliveryChange struct {
 	Kind       string
 	PrevStatus string
 	Lines      []DeliveryLine
-	prevPrints []string
+	// FollowUpOnly records a transition for a CRM campaign without a second
+	// immediate Cloudify notification.
+	FollowUpOnly bool
+	prevPrints   []string
 }
 
 // DiffDeliveries compares fetched lines with their snapshots. Lines whose
@@ -179,13 +199,16 @@ func DiffDeliveries(prev map[int64]Previous, lines []DeliveryLine, opts DiffOpti
 	failedOrders := failedOrdersOnCompletedLists(lines, opts.completedDeliveryLists)
 	seen := map[int64]bool{}
 	index := map[string]int{}
-	addChange := func(kind, priorStatus, status string, line DeliveryLine, before Previous) {
-		key := strings.Join([]string{kind, strconv.FormatInt(line.ListID, 10), deliveryCustomerKey(line), strings.ToUpper(status)}, "|")
+	addChange := func(kind, priorStatus, status string, line DeliveryLine, before Previous, followUpOnly bool) {
+		key := strings.Join([]string{kind, strconv.FormatInt(line.ListID, 10), deliveryCustomerKey(line), strings.ToUpper(status), strconv.FormatBool(followUpOnly)}, "|")
+		if kind == KindDeliveryStatus {
+			line.previousStatus = &priorStatus
+		}
 		i, ok := index[key]
 		if !ok {
 			i = len(changes)
 			index[key] = i
-			changes = append(changes, DeliveryChange{Kind: kind, PrevStatus: priorStatus})
+			changes = append(changes, DeliveryChange{Kind: kind, PrevStatus: priorStatus, FollowUpOnly: followUpOnly})
 		}
 		changes[i].Lines = append(changes[i].Lines, line)
 		changes[i].prevPrints = append(changes[i].prevPrints, before.Fingerprint)
@@ -206,14 +229,25 @@ func DiffDeliveries(prev map[int64]Previous, lines []DeliveryLine, opts DiffOpti
 		if opts.Seeding {
 			continue
 		}
+		canIdentify := deliveryCustomerKey(line) != "" && (line.OrderCode != "" || line.SlipCode != "")
 		if prior, finished := opts.completedDeliveryLists[line.ListID]; finished {
 			failed := deliveryLineFailed(line)
-			if !failed && !failedOrders[deliveryLineOrderKey(line)] && deliveryCustomerKey(line) != "" && (line.OrderCode != "" || line.SlipCode != "") {
-				addChange(KindDeliveryCompleted, prior, deliveryListCompleted, line, before)
+			if !failed && !failedOrders[deliveryLineOrderKey(line)] && canIdentify {
+				addChange(KindDeliveryCompleted, prior, deliveryListCompleted, line, before, false)
 			}
 			if opts.notifyDeliveryCompleted && (!known || !failed) {
+				if opts.followUpDeliveryStatus && known && fingerprintChanged && !strings.EqualFold(before.Status, line.Status) {
+					addChange(KindDeliveryStatus, before.Status, line.Status, line, before, true)
+				}
 				continue
 			}
+		} else if opts.followUpDeliveryCompletion && known && canIdentify &&
+			followUpStatusCode(KindDeliveryStatus, line.ListStatus) == deliveryListCompleted &&
+			followUpStatusCode(KindDeliveryStatus, before.Status) != "DA_GIAO" &&
+			followUpStatusCode(KindDeliveryStatus, line.Status) == "DA_GIAO" {
+			// A correction after the list was closed is a new follow-up
+			// milestone. The ordinary header completion notice still fires once.
+			addChange(KindDeliveryCompleted, before.Status, deliveryListCompleted, line, before, true)
 		}
 		if !fingerprintChanged {
 			continue
@@ -223,9 +257,9 @@ func DiffDeliveries(prev map[int64]Previous, lines []DeliveryLine, opts DiffOpti
 			if isBefore(line.CreatedAt, opts.CreatedCutoff) || addedBefore(line.CreatedAt, opts.FreshAfter) {
 				continue
 			}
-			addChange(KindDeliveryStarted, "", line.Status, line, before)
+			addChange(KindDeliveryStarted, "", line.Status, line, before, false)
 		case !strings.EqualFold(before.Status, line.Status):
-			addChange(KindDeliveryStatus, before.Status, line.Status, line, before)
+			addChange(KindDeliveryStatus, before.Status, line.Status, line, before, false)
 		}
 	}
 	return changes, updates
@@ -234,6 +268,9 @@ func DiffDeliveries(prev map[int64]Previous, lines []DeliveryLine, opts DiffOpti
 func deliveryCustomerKey(line DeliveryLine) string {
 	if line.CustomerID > 0 {
 		return "id:" + strconv.FormatInt(line.CustomerID, 10)
+	}
+	if line.CustomerMA != "" {
+		return line.CustomerMA
 	}
 	return strings.TrimSpace(line.Customer)
 }
@@ -269,7 +306,7 @@ func failedOrdersOnCompletedLists(lines []DeliveryLine, completed map[int64]stri
 // deliveryDedupKey identifies the transitions of a change, so a repeated
 // ingest of the same rows stores no second event.
 func deliveryDedupKey(tenantID string, change DeliveryChange) string {
-	if change.Kind == KindDeliveryCompleted {
+	if change.Kind == KindDeliveryCompleted && !change.FollowUpOnly {
 		first := change.Lines[0]
 		key := fmt.Sprintf("%s|delivery|%s|%d|%s", tenantID, change.Kind, first.ListID, deliveryCustomerKey(first))
 		sum := sha256.Sum256([]byte(key))
@@ -295,7 +332,13 @@ func deliveryEvent(tenantID, source string, change DeliveryChange, now time.Time
 	for _, line := range change.Lines {
 		total += line.Amount
 	}
-	data, _ := json.Marshal(change.Lines)
+	persisted := make([]persistedDeliveryLine, 0, len(change.Lines))
+	for _, line := range change.Lines {
+		persisted = append(persisted, persistedDeliveryLine{
+			DeliveryLine: line, SlipID: line.SlipID, ExactMA: line.CustomerMA, PreviousStatus: line.previousStatus,
+		})
+	}
+	data, _ := json.Marshal(persisted)
 	event := models.CloudifyOrderEvent{
 		ID: pkg.NewUUID(), TenantID: tenantID, DedupKey: deliveryDedupKey(tenantID, change),
 		Kind: change.Kind, Source: source, OrderID: first.ListID,
@@ -306,9 +349,18 @@ func deliveryEvent(tenantID, source string, change DeliveryChange, now time.Time
 		Total: math.Round(total), DeliveryListCode: truncate(first.ListCode, 64), DeliveryData: string(data),
 		DeliveryStatus: DeliveryPending, CreatedAt: now,
 	}
+	if change.FollowUpOnly {
+		event.DeliveryStatus = DeliverySkipped
+		event.DeliveryNote = "covered_by_delivery_completed"
+		if change.Kind == KindDeliveryCompleted {
+			event.DeliveryNote = "follow_up_delivery_corrected"
+		}
+	}
 	if event.CustomerCode != "" || event.CustomerERPID > 0 {
 		// Personal Zalo customer groups and Internbot supervisor groups.
-		event.InternbotDraftStatus = DeliveryPending
+		if !change.FollowUpOnly {
+			event.InternbotDraftStatus = DeliveryPending
+		}
 	}
 	return event
 }
@@ -446,9 +498,16 @@ func addedBefore(created string, fresh time.Time) bool {
 
 // DeliveryEventLines returns the lines stored with a delivery event.
 func DeliveryEventLines(event models.CloudifyOrderEvent) []DeliveryLine {
-	var lines []DeliveryLine
+	var persisted []persistedDeliveryLine
 	if strings.TrimSpace(event.DeliveryData) != "" {
-		_ = json.Unmarshal([]byte(event.DeliveryData), &lines)
+		_ = json.Unmarshal([]byte(event.DeliveryData), &persisted)
+	}
+	lines := make([]DeliveryLine, 0, len(persisted))
+	for _, stored := range persisted {
+		stored.DeliveryLine.SlipID = stored.SlipID
+		stored.DeliveryLine.CustomerMA = stored.ExactMA
+		stored.DeliveryLine.previousStatus = stored.PreviousStatus
+		lines = append(lines, stored.DeliveryLine)
 	}
 	return lines
 }

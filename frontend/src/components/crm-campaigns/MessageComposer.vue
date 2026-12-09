@@ -17,6 +17,7 @@
     <!-- Link + character counter row -->
     <div class="d-flex align-center flex-wrap ga-2 mt-2">
       <v-btn
+        v-if="!textOnly"
         size="small"
         variant="tonal"
         color="primary"
@@ -33,7 +34,7 @@
 
     <v-expand-transition>
       <v-text-field
-        v-if="showLinkField"
+        v-if="!textOnly && showLinkField"
         v-model="link"
         label="https://..."
         variant="outlined"
@@ -56,7 +57,7 @@
     </v-alert>
 
     <!-- Reminder message (text-only) for follow-up sends -->
-    <div v-if="!mediaOnly" class="mt-3">
+    <div v-if="!mediaOnly && !textOnly" class="mt-3">
       <v-btn
         size="small"
         variant="tonal"
@@ -69,7 +70,7 @@
     </div>
 
     <v-expand-transition>
-      <div v-if="!mediaOnly && showReminderField" class="mt-2">
+      <div v-if="!mediaOnly && !textOnly && showReminderField" class="mt-2">
         <v-textarea
           v-model="reminderText"
           :label="$t('campaign_reminder_label')"
@@ -96,14 +97,14 @@
     </v-expand-transition>
 
     <!-- Tag thành viên — gom toàn bộ cấu hình tag tại đây; mock render bên dưới -->
-    <v-divider v-if="!mediaOnly" class="my-3" />
-    <div v-if="!mediaOnly" class="d-flex align-center flex-wrap ga-2 mb-2">
+    <v-divider v-if="!mediaOnly && !textOnly" class="my-3" />
+    <div v-if="!mediaOnly && !textOnly" class="d-flex align-center flex-wrap ga-2 mb-2">
       <v-icon size="18" class="text-primary">mdi-at</v-icon>
       <span class="text-subtitle-2 font-weight-medium">{{ $t('campaign_mention_mode_title') }}</span>
     </div>
 
     <v-btn-toggle
-      v-if="!mediaOnly"
+      v-if="!mediaOnly && !textOnly"
       v-model="mentionMode"
       mandatory
       divided
@@ -124,7 +125,7 @@
 
     <!-- Khi 'Không tag' thì ẩn toàn bộ phần vị trí/lời chào/nhóm xem trước -->
     <v-expand-transition>
-      <div v-if="!mediaOnly && mentionMode !== 'none'" class="tag-config mt-3">
+      <div v-if="!mediaOnly && !textOnly && mentionMode !== 'none'" class="tag-config mt-3">
         <!-- Nhóm xem trước: tải thành viên thật để render mock đúng tên -->
         <div class="d-flex align-center ga-2">
           <v-select
@@ -231,6 +232,7 @@
       </div>
     </v-expand-transition>
 
+    <template v-if="!textOnly">
     <!-- Selected images (thumbnails + reorder/remove) -->
     <div v-if="items.length" class="image-grid mt-3">
       <div v-for="(it, i) in items" :key="it.key" class="image-chip">
@@ -302,6 +304,7 @@
       {{ $t('campaign_image_backend_note') }}
     </div>
     <div v-if="error" class="text-caption text-error mt-1">{{ error }}</div>
+    </template>
 
     <!-- Zalo preview bubble -->
     <template v-if="!mediaOnly">
@@ -309,6 +312,7 @@
       <div class="zalo-preview">
         <div class="zalo-bubble">
           <v-img
+            v-if="!textOnly"
             v-for="it in items"
             :key="it.key"
             :src="it.url"
@@ -317,7 +321,7 @@
             class="zalo-img"
           />
           <div class="zalo-text" v-text="previewText || $t('campaign_preview_empty')" />
-          <a v-if="link" class="zalo-link" :href="link" target="_blank" rel="noopener">{{ link }}</a>
+          <a v-if="!textOnly && link" class="zalo-link" :href="link" target="_blank" rel="noopener">{{ link }}</a>
         </div>
       </div>
     </template>
@@ -355,7 +359,7 @@ const MAX_IMAGE_BYTES = 2 * 1024 * 1024
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 
 const model = defineModel<CampaignMessage>({ required: true })
-const props = defineProps<{ groups: SelectOption[]; mediaOnly?: boolean }>()
+const props = defineProps<{ groups: SelectOption[]; mediaOnly?: boolean; textOnly?: boolean }>()
 const { t } = useI18n()
 
 const fileInput = ref<HTMLInputElement | null>(null)

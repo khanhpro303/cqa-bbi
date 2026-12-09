@@ -67,10 +67,11 @@ type Campaign struct {
 	MessageReminderText string `gorm:"type:text" json:"-"`
 	// MessageImageName is the legacy single-image column, kept only so existing
 	// rows can be backfilled into MessageImages. New writes leave it empty.
-	MessageImageName string               `gorm:"type:varchar(255)" json:"-"`
-	MessageImages    JSONStringSlice      `gorm:"type:json" json:"-"`
-	Offer            *CampaignOfferConfig `gorm:"type:json;serializer:json" json:"-"`
-	Debt             *CampaignDebtConfig  `gorm:"type:json;serializer:json" json:"-"`
+	MessageImageName string                  `gorm:"type:varchar(255)" json:"-"`
+	MessageImages    JSONStringSlice         `gorm:"type:json" json:"-"`
+	Offer            *CampaignOfferConfig    `gorm:"type:json;serializer:json" json:"-"`
+	Debt             *CampaignDebtConfig     `gorm:"type:json;serializer:json" json:"-"`
+	FollowUp         *CampaignFollowUpConfig `gorm:"type:json;serializer:json" json:"-"`
 	// MentionPlacement controls WHERE a segment's selected mentions land in the
 	// sent text: "prefix" prepends a "<greeting> <tags>," line; "inline" replaces
 	// the literal {tag} token in the body. WHO is tagged is per-segment (see

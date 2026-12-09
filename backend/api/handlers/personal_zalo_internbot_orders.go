@@ -359,12 +359,12 @@ func postPersonalZaloOrderDraft(ctx context.Context, baseURL, path string, paylo
 	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return &cloudifyorders.PersonalNoticeDeliveryUncertain{Err: err}
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
 	if err != nil {
-		return err
+		return &cloudifyorders.PersonalNoticeDeliveryUncertain{Err: err}
 	}
 	var response struct {
 		Error string `json:"error"`
@@ -385,5 +385,17 @@ func postPersonalZaloOrderDraft(ctx context.Context, baseURL, path string, paylo
 			return cloudifyorders.ErrInternbotDraftTargetChanged
 		}
 	}
-	return fmt.Errorf("personal Zalo order draft gateway returned HTTP %d", resp.StatusCode)
+	statusErr := fmt.Errorf("personal Zalo order draft gateway returned HTTP %d", resp.StatusCode)
+	switch response.Error {
+	case "order_notice_transport_unavailable", "order_draft_transport_unavailable", "account_not_connected",
+		"group_roster_unavailable", "supervisor_roster_unavailable":
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			return statusErr
+		}
+	}
+	if (resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices) ||
+		resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode >= http.StatusInternalServerError {
+		return &cloudifyorders.PersonalNoticeDeliveryUncertain{Err: statusErr}
+	}
+	return statusErr
 }

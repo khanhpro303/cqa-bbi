@@ -15,6 +15,30 @@
         <v-alert v-if="lastOfferRunError && !loading" type="warning" variant="tonal" density="compact" class="mb-3">
           {{ lastOfferRunError }}
         </v-alert>
+        <template v-if="stats?.followUpDeliveries">
+          <h3 class="text-subtitle-2 mb-2">{{ $t('campaign_follow_up_history') }}</h3>
+          <v-table density="compact" class="mb-4">
+            <thead>
+              <tr>
+                <th scope="col">{{ $t('campaign_follow_up_order') }}</th>
+                <th scope="col">{{ $t('campaign_follow_up_due_at') }}</th>
+                <th scope="col">{{ $t('status') }}</th>
+                <th scope="col">{{ $t('campaign_follow_up_reply') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="item in stats.followUpDeliveries" :key="item.id">
+                <td>{{ item.orderCode }}</td>
+                <td>{{ followUpDate.format(new Date(item.dueAt)) }}</td>
+                <td>{{ $t('campaign_follow_up_run_' + item.status) }}</td>
+                <td>{{ item.replyStatus ? $t('campaign_follow_up_reply_' + item.replyStatus) : '—' }}</td>
+              </tr>
+              <tr v-if="!stats.followUpDeliveries.length">
+                <td colspan="4">{{ $t('no_data') }}</td>
+              </tr>
+            </tbody>
+          </v-table>
+        </template>
         <CampaignDashboardPanel
           :stats="stats"
           :loading="loading"
@@ -47,7 +71,10 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:modelValue': [boolean] }>()
 
 const { dateFrom, dateTo, datePreset, presets, applyPreset, setFrom, setTo } = useCampaignDateRange()
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
+const followUpDate = computed(() => new Intl.DateTimeFormat(locale.value, {
+  timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short',
+}))
 
 const open = ref(props.modelValue)
 watch(() => props.modelValue, (v) => { open.value = v; if (v) load() })

@@ -62,7 +62,16 @@
               <CampaignDebtFields v-if="form.debt" v-model="form.debt" />
               <template v-else>
                 <CampaignOfferFields v-if="form.offer" v-model="form.offer" />
-                <MessageComposer ref="composerRef" v-model="form.message" :groups="groups" :media-only="!!form.offer" />
+                <MessageComposer
+                  ref="composerRef"
+                  v-model="form.message"
+                  :groups="groups"
+                  :media-only="!!form.offer"
+                  :text-only="!!form.followUp"
+                />
+                <v-alert v-if="form.followUp" variant="tonal" color="primary" density="compact" class="mt-3 text-body-2">
+                  {{ $t('campaign_follow_up_message_hint', { variables: followUpVariables(form.followUp.trigger).join(', ') }) }}
+                </v-alert>
               </template>
             </v-form>
           </template>
@@ -70,6 +79,33 @@
           <!-- Step 3: Schedule & segments -->
           <template #item.3>
             <v-form ref="form3Ref" class="pt-2">
+              <template v-if="form.followUp">
+                <CampaignFollowUpFields
+                  v-model="form.followUp"
+                  :message-text="form.message.text"
+                  class="mb-5"
+                />
+                <v-autocomplete
+                  v-model="followUpGroupIds"
+                  :items="scheduleGroups"
+                  item-title="name"
+                  item-value="id"
+                  :label="$t('campaign_follow_up_audience')"
+                  :hint="$t('campaign_follow_up_audience_hint')"
+                  persistent-hint
+                  multiple
+                  chips
+                  closable-chips
+                  variant="outlined"
+                  density="comfortable"
+                  prepend-inner-icon="mdi-account-multiple"
+                  :no-data-text="$t('campaign_follow_up_no_groups')"
+                />
+                <v-alert v-if="followUpGroupIds.length === 0" type="info" variant="tonal" density="compact" class="mt-3 text-body-2">
+                  {{ $t('campaign_follow_up_all_groups') }}
+                </v-alert>
+              </template>
+              <template v-else>
               <CampaignOfferPreview
                 v-if="form.offer"
                 :offer="form.offer"
@@ -130,6 +166,7 @@
               >
                 {{ $t('campaign_debt_add_all_groups', { count: missingDebtGroups.length }) }}
               </v-btn>
+              </template>
             </v-form>
           </template>
         </v-stepper>
@@ -169,12 +206,14 @@ import { isAxiosError } from 'axios'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import CampaignDebtFields from './CampaignDebtFields.vue'
+import CampaignFollowUpFields from './CampaignFollowUpFields.vue'
+import { followUpVariables } from './followUpOptions'
 import CampaignOfferFields from './CampaignOfferFields.vue'
 import CampaignOfferPreview from './CampaignOfferPreview.vue'
 import MessageComposer from './MessageComposer.vue'
 import SegmentScheduleRow from './SegmentScheduleRow.vue'
 import { saveCampaign, setCampaignStatus } from './campaignsApi'
-import type { Campaign, CampaignChannelOption, CampaignDebt, CampaignFormState, CampaignGroupOption, CampaignSegment } from './types'
+import type { Campaign, CampaignChannelOption, CampaignDebt, CampaignFollowUp, CampaignFormState, CampaignGroupOption, CampaignSegment } from './types'
 
 const { t, te } = useI18n()
 
@@ -207,7 +246,7 @@ const saving = ref<false | 'draft' | 'active'>(false)
 const stepLabels = computed(() => [
   t('campaign_section_general'),
   t(form.value.debt ? 'campaign_debt_section' : form.value.offer ? 'campaign_offer_section' : 'campaign_section_message'),
-  t('campaign_section_schedule'),
+  t(form.value.followUp ? 'campaign_follow_up_section' : 'campaign_section_schedule'),
 ])
 
 function emptyForm(): CampaignFormState {
@@ -235,8 +274,9 @@ const campaignKinds = computed(() => [
   { value: 'broadcast', title: t('campaign_kind_broadcast') },
   { value: 'offer', title: t('campaign_kind_offer') },
   { value: 'debt', title: t('campaign_kind_debt') },
+  { value: 'follow_up', title: t('campaign_kind_follow_up') },
 ])
-type CampaignKind = 'broadcast' | 'offer' | 'debt'
+type CampaignKind = 'broadcast' | 'offer' | 'debt' | 'follow_up'
 function defaultDebt(): CampaignDebt {
   return {
     upcomingEnabled: true,
@@ -250,10 +290,18 @@ function defaultDebt(): CampaignDebt {
     overdueTemplate: '',
   }
 }
+function defaultFollowUp(): CampaignFollowUp {
+  return {
+    trigger: 'delivery_completed',
+    days: 2,
+    time: '09:00',
+  }
+}
 const campaignKind = computed<CampaignKind>({
-  get: () => form.value.debt ? 'debt' : form.value.offer ? 'offer' : 'broadcast',
+  get: () => form.value.followUp ? 'follow_up' : form.value.debt ? 'debt' : form.value.offer ? 'offer' : 'broadcast',
   set: (kind) => {
     if (kind === campaignKind.value) return
+    const wasFollowUp = !!form.value.followUp
     form.value.offer = kind === 'offer' ? {
       sku: '',
       historyMonths: 12,
@@ -263,21 +311,35 @@ const campaignKind = computed<CampaignKind>({
       maxReminders: 0,
     } : undefined
     form.value.debt = kind === 'debt' ? defaultDebt() : undefined
+    form.value.followUp = kind === 'follow_up' ? defaultFollowUp() : undefined
+    if (kind === 'follow_up' && !form.value.message.text.trim()) {
+      form.value.message.text = t('campaign_follow_up_default_message')
+    }
     if (!channelOptions.value.some((channel) => channel.id === form.value.channelId)) {
       form.value.channelId = channelOptions.value[0]?.id ?? ''
     }
-    form.value.segments = form.value.segments.map((segment) => ({
-      ...segment,
-      scheduleKind: kind === 'offer' ? 'once' : 'recurring',
-    }))
+    if (kind === 'follow_up') {
+      form.value.segments = []
+    } else if (wasFollowUp) {
+      form.value.segments = [newSegment()]
+    } else {
+      form.value.segments = form.value.segments.map((segment) => ({
+        ...segment,
+        scheduleKind: kind === 'offer' ? 'once' : 'recurring',
+      }))
+    }
   },
 })
 // Broadcasts and offers go through Zalo OA; debt notices may also use personal Zalo.
-const channelOptions = computed(() => form.value.debt
+const channelOptions = computed(() => form.value.debt || form.value.followUp
   ? props.channels
   : props.channels.filter((channel) => channel.channelType === 'zalo_oa'))
 const selectedChannel = computed(() => props.channels.find((channel) => channel.id === form.value.channelId))
 const scheduleGroups = computed(() => {
+  if (form.value.followUp) {
+    return props.groups.filter((group) => group.zaloGroupId && (group.customerCodes?.length ?? 0) > 0 &&
+      group.channelId === form.value.channelId)
+  }
   if (form.value.debt) {
     const personal = selectedChannel.value?.channelType === 'personal_zalo_import'
     return props.groups.filter((group) => group.zaloGroupId && (group.customerCodes?.length ?? 0) > 0 &&
@@ -285,6 +347,22 @@ const scheduleGroups = computed(() => {
   }
   if (!form.value.offer) return props.groups
   return props.groups.filter((group) => group.zaloGroupId && (!group.channelId || group.channelId === form.value.channelId))
+})
+const followUpGroupIds = computed<string[]>({
+  get: () => form.value.segments.map((segment) => segment.groupId).filter(Boolean),
+  set: (ids) => {
+    form.value.segments = ids.map((id) => {
+      const group = scheduleGroups.value.find((item) => item.id === id)
+      return {
+        id: form.value.segments.find((segment) => segment.groupId === id)?.id ?? `seg_${Math.random().toString(36).slice(2, 9)}`,
+        groupId: id,
+        groupName: group?.name ?? '',
+        scheduleKind: 'event',
+        mentionMode: 'none',
+        mentionUserIds: [],
+      }
+    })
+  },
 })
 const missingDebtGroups = computed(() => scheduleGroups.value
   .filter((group) => !form.value.segments.some((segment) => segment.groupId === group.id)))
@@ -311,7 +389,7 @@ function newSegment(): CampaignSegment {
     id: `seg_${Math.random().toString(36).slice(2, 9)}`,
     groupId: '',
     groupName: '',
-    scheduleKind: form.value.offer ? 'once' : 'recurring',
+    scheduleKind: form.value.followUp ? 'event' : form.value.offer ? 'once' : 'recurring',
     cron: '0 9 * * *',
     mentionMode: 'none',
     mentionUserIds: [],
@@ -334,6 +412,7 @@ function resetForm() {
       channelId: props.editing.channelId,
       offer: props.editing.offer ? { ...props.editing.offer } : undefined,
       debt: props.editing.debt ? { ...props.editing.debt } : undefined,
+      followUp: props.editing.followUp ? { ...props.editing.followUp } : undefined,
       message: {
         ...props.editing.message,
         mentionMode: tagSeg?.mentionMode ?? 'none',
@@ -381,12 +460,17 @@ async function submit(target: 'draft' | 'active') {
     const { valid } = (await form3Ref.value?.validate()) || { valid: false }
     if (!valid) return
     const segments = form.value.segments
-    if (segments.length === 0) {
+    if (!form.value.followUp && segments.length === 0) {
       emit('error', 'campaign_no_segment_error')
       return
     }
     const offer = form.value.offer
     const debt = form.value.debt
+    const followUp = form.value.followUp
+    if (followUp && form.value.message.text.match(/\{[^{}]*\}/g)?.some((token) => !followUpVariables(followUp.trigger).includes(token))) {
+      emit('error', 'campaign_follow_up_invalid_variable')
+      return
+    }
     if (debt && new Set(segments.map((segment) => segment.groupId)).size !== segments.length) {
       emit('error', 'campaign_debt_error_invalid_segments')
       return
@@ -423,7 +507,7 @@ async function submit(target: 'draft' | 'active') {
     // apply it per-segment. Mirror the message-level mode/members onto every
     // segment so the contract is unchanged. "selected" IDs only resolve in the
     // group they belong to; other groups simply tag no one for those IDs.
-    const tagMode = offer || debt ? 'none' : form.value.message.mentionMode ?? 'none'
+    const tagMode = offer || debt || followUp ? 'none' : form.value.message.mentionMode ?? 'none'
     const tagIds = tagMode === 'selected' ? (form.value.message.mentionUserIds ?? []) : []
     const payload: CampaignFormState = {
       ...form.value,
@@ -431,12 +515,18 @@ async function submit(target: 'draft' | 'active') {
         ? { text: '' }
         : offer
           ? { text: '', link: form.value.message.link, images: form.value.message.images }
-          : form.value.message,
+          : followUp ? { text: form.value.message.text } : form.value.message,
       debt: debt ? {
         ...debt,
         upcomingDays: Number(debt.upcomingDays),
         overdueMaxReminders: Number(debt.overdueMaxReminders),
         overdueWindowDays: Number(debt.overdueWindowDays),
+      } : undefined,
+      followUp: followUp ? {
+        ...followUp,
+        days: Number(followUp.days),
+        fromStatus: followUp.fromStatus || undefined,
+        toStatus: followUp.toStatus || undefined,
       } : undefined,
       offer: offer ? {
         ...offer,
@@ -474,6 +564,11 @@ async function submit(target: 'draft' | 'active') {
           open.value = false
           return
         }
+        if (code === 'follow_up_watch_disabled') {
+          emit('saved', saved, 'campaign_follow_up_saved_watch_disabled')
+          open.value = false
+          return
+        }
         throw e
       }
     }
@@ -483,7 +578,9 @@ async function submit(target: 'draft' | 'active') {
     const code = isAxiosError<{ error?: string }>(error) ? error.response?.data?.error : undefined
     const key = code?.startsWith('offer_')
       ? `campaign_offer_error_${code.slice(6)}`
-      : code?.startsWith('debt_') ? `campaign_debt_error_${code.slice(5)}` : ''
+      : code?.startsWith('debt_')
+        ? `campaign_debt_error_${code.slice(5)}`
+        : code?.startsWith('follow_up_') ? `campaign_follow_up_error_${code.slice(10)}` : ''
     emit('error', key && te(key) ? key : 'campaign_save_error')
   } finally {
     saving.value = false

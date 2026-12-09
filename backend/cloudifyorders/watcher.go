@@ -239,6 +239,8 @@ func (w *Watcher) pollDeliveries(ctx context.Context, tenantID string, watch mod
 	seeding := watch.DeliverySeededAt == nil
 	opts := deliveryDiffOptions(watch, now)
 	opts.notifyDeliveryCompleted = settings.Notifies(KindDeliveryCompleted)
+	opts.followUpDeliveryStatus = HasActiveFollowUp(ctx, w.DB, tenantID, KindDeliveryStatus)
+	opts.followUpDeliveryCompletion = HasActiveFollowUp(ctx, w.DB, tenantID, KindDeliveryCompleted)
 	result, err := IngestDeliveries(ctx, w.DB, tenantID, rows, SourcePoll, opts, now)
 	if err != nil {
 		fail(err)
@@ -275,7 +277,7 @@ func (w *Watcher) poll(ctx context.Context, tenantID string, watch models.Cloudi
 	}
 	seeding := watch.SeededAt == nil
 	opts := diffOptions(watch)
-	if settings.Notifies(KindOrderApproved) {
+	if settings.Notifies(KindOrderApproved) || HasActiveFollowUp(pollCtx, w.DB, tenantID, KindOrderApproved) {
 		opts.approvalByID = readMissingApprovalStatuses(pollCtx, fetcher, tenantID, rows)
 	}
 	result, err := Ingest(ctx, w.DB, tenantID, rows, SourcePoll, opts, now)
@@ -362,7 +364,8 @@ func IngestByCode(ctx context.Context, database *gorm.DB, fetcher Fetcher, tenan
 		return IngestResult{}, err
 	}
 	opts := diffOptions(watch)
-	if settings, err := LoadSettings(database.WithContext(ctx), tenantID); err == nil && settings.Notifies(KindOrderApproved) {
+	settings, settingsErr := LoadSettings(database.WithContext(ctx), tenantID)
+	if (settingsErr == nil && settings.Notifies(KindOrderApproved)) || HasActiveFollowUp(ctx, database, tenantID, KindOrderApproved) {
 		opts.approvalByID = readMissingApprovalStatuses(ctx, fetcher, tenantID, rows)
 	}
 	return Ingest(ctx, database, tenantID, rows, SourceWebhook, opts, now)

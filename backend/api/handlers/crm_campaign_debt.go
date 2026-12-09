@@ -36,8 +36,10 @@ func GetCampaignDebtDefaults(c *gin.Context) {
 }
 
 // campaignKind names the campaign type that the type lock compares.
-func campaignKind(offer *models.CampaignOfferConfig, debt *models.CampaignDebtConfig) string {
+func campaignKind(offer *models.CampaignOfferConfig, debt *models.CampaignDebtConfig, followUp *models.CampaignFollowUpConfig) string {
 	switch {
+	case followUp != nil:
+		return "follow_up"
 	case debt != nil:
 		return "debt"
 	case offer != nil:

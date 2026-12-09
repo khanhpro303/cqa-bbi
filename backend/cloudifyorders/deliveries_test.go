@@ -104,6 +104,14 @@ func TestRenderDeliveryNotice(t *testing.T) {
 	)})
 	changes, _ := DiffDeliveries(nil, lines, DiffOptions{})
 	event := deliveryEvent("dealer", SourcePoll, changes[0], time.Now())
+	if !strings.Contains(event.DeliveryData, `"phieu_xuat_id":1011`) || len(DeliveryEventLines(event)) != 2 || DeliveryEventLines(event)[0].SlipID != 1011 {
+		t.Fatalf("private delivery payload lost export slip ID: %s", event.DeliveryData)
+	}
+	legacy := event
+	legacy.DeliveryData = `[{"line_id":11,"ma_don":"DH0001","phieu_xuat":"XK0001"}]`
+	if got := DeliveryEventLines(legacy); len(got) != 1 || got[0].OrderCode != "DH0001" || got[0].SlipCode != "XK0001" || got[0].SlipID != 0 {
+		t.Fatalf("legacy delivery payload = %+v", got)
+	}
 	settings := ParseSettings(map[string]string{})
 	got := Render(settings.Templates[KindDeliveryStarted], event)
 	if got != "Dạ đơn hàng DH0001, DH0002 của anh/chị đang được giao ạ." {
