@@ -191,7 +191,8 @@ func main() {
 
 	// Start worker pool (Asynq server)
 	workerPool := workers.NewWorkerPoolWithHandoverOrder(cfg, handlers.LookupCurrentZaloOrderDelivery,
-		handlers.HandleZaloHandoverOrderAction, handlers.HandlePersonalZaloSessionTimeoutTask(cfg), handlers.PromotionPromptForTurn)
+		handlers.HandleZaloHandoverOrderAction, handlers.HandlePersonalZaloSessionTimeoutTask(cfg),
+		handlers.HandlePersonalZaloScopeWaitTask(cfg), handlers.PromotionPromptForTurn)
 	if workerPool != nil {
 		go func() {
 			if err := workerPool.Start(); err != nil {

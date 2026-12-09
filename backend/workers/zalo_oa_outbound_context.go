@@ -91,6 +91,13 @@ func RecordZaloOAOutboundContext(ctx context.Context, payload ZaloWebhookPayload
 	if text == "" || err != nil || at <= 0 {
 		return nil
 	}
+	// Some GMF OA sends, including manual ones, omit the operator ID. Treat
+	// them as activity in the group so the waiting notice does not talk over it.
+	if staff || threadType == "group" {
+		if err := recordZaloStaffReply(ctx, payload.AppID, oaID, threadType, payload.Recipient.ID, payload.Message.QuoteMsgID, at); err != nil {
+			return err
+		}
+	}
 	if len(encryptionKey) > 0 && encryptionKey[0] != "" {
 		if err := archiveZaloOAOutboundLine(ctx, encryptionKey[0], payload, oaID, threadType, id, time.UnixMilli(at), staff); err != nil {
 			return err

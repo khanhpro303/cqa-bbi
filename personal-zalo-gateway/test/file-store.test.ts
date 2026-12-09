@@ -54,6 +54,28 @@ test('GatewayStore deduplicates messages and builds pending sync batches', async
   assert.equal(nextBatch, null);
 });
 
+test('manual chatbot reply timestamps survive a GatewayStore restart', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-manual-reply-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const statePath = path.join(dir, 'state.json');
+  const store = new GatewayStore(statePath);
+  await store.init();
+  const account = await store.saveAccount({
+    tenantId: 'tenant', channelId: 'channel', accountExternalId: '10001',
+    importEndpoint: 'http://localhost/import', importSecret: 'test-secret',
+  });
+  const observedAt = Date.now() - 1_000;
+
+  await store.noteManualChatbotReply(account.id, 'group', '50005', observedAt);
+  await store.noteManualChatbotReply(account.id, 'group', '50005', null);
+
+  const restarted = new GatewayStore(statePath);
+  await restarted.init();
+  const repliedAt = await restarted.manualChatbotReplyAt(account.id, 'group', '50005');
+  assert.equal(repliedAt, observedAt);
+  assert.equal(await restarted.manualChatbotReplyAt(account.id, 'user', '50005'), undefined);
+});
+
 test('replayed history adds a missing reply ID to the archive without starting a bot turn', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pzgw-reply-replay-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

@@ -100,6 +100,11 @@ func ZaloWebhookHandler(cfg *config.Config) gin.HandlerFunc {
 			c.JSON(http.StatusOK, gin.H{"status": "ok"})
 			return
 		}
+		if err := workers.RecordZaloOAGroupStaffReply(c.Request.Context(), payload, cfg.EncryptionKey); err != nil {
+			log.Printf("[zalo-webhook] failed to record group staff reply: %v", err)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "retry"})
+			return
+		}
 
 		// Always return 200 OK to Zalo quickly
 		c.JSON(http.StatusOK, gin.H{"status": "ok"})

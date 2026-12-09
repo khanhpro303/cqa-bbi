@@ -160,6 +160,11 @@ func claimPersonalZaloGroupTimeoutNotice(ctx context.Context, payload workers.Pe
 // The gateway skips it when the chat is busy again or staff have answered by
 // hand since the session went idle.
 func sendPersonalZaloSessionNotice(ctx context.Context, cfg *config.Config, payload workers.PersonalZaloSessionTimeoutPayload, text string) (string, error) {
+	idleSince := time.Now().Add(-time.Duration(payload.TimeoutMinutes) * time.Minute)
+	return sendPersonalZaloSessionNoticeAt(ctx, cfg, payload, text, idleSince)
+}
+
+func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, payload workers.PersonalZaloSessionTimeoutPayload, text string, idleSince time.Time) (string, error) {
 	if cfg.PersonalZaloGatewayBaseURL == "" {
 		return "", errors.New("PERSONAL_ZALO_GATEWAY_BASE_URL is not set")
 	}
@@ -173,7 +178,6 @@ func sendPersonalZaloSessionNotice(ctx context.Context, cfg *config.Config, payl
 	if account == nil || account.AccountExternalID != payload.AccountExternalID {
 		return "", errors.New("no gateway account for this channel")
 	}
-	idleSince := time.Now().Add(-time.Duration(payload.TimeoutMinutes) * time.Minute)
 	var resp struct {
 		Status string `json:"status"`
 	}
@@ -182,7 +186,7 @@ func sendPersonalZaloSessionNotice(ctx context.Context, cfg *config.Config, payl
 			"threadType": payload.ThreadType,
 			"threadId":   payload.ThreadID,
 			"text":       text,
-			"idleSince":  idleSince.UTC().Format(time.RFC3339),
+			"idleSince":  idleSince.UTC().Format(time.RFC3339Nano),
 		}, &resp)
 	if err != nil {
 		return "", err

@@ -56,6 +56,9 @@ type personalZaloAIOptions struct {
 	// is added. Reconciliation intent may be decided from this value only.
 	currentText        string
 	reconciliationMode string
+	// scopeWait lets a live public chatbot return the strict delayed-reply
+	// marker when the customer's request is outside its business or tool scope.
+	scopeWait bool
 }
 
 // personalZaloAgentPlan decides who answers a personal Zalo turn. Staff in a
@@ -200,6 +203,9 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	}
 	replyGuide := strings.TrimSpace(plan.ReplyGuide(req.TenantID, options.draft || req.ThreadType == personalZaloThreadGroup, true) + "\n\n" +
 		options.conversation)
+	if options.scopeWait && !options.draft {
+		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.ZaloScopeWaitGuide)
+	}
 	if req.Text == "" {
 		if personalZaloTurnHasPhoto(req) {
 			req.Text = "Khách gửi ảnh đính kèm."

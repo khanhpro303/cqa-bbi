@@ -31,7 +31,9 @@ func (fixture oaCatalogRedisFixture) ProcessHook(next redis.ProcessHook) redis.P
 		args := cmd.Args()
 		switch cmd.Name() {
 		case "evalsha":
-			fixture[fmt.Sprint(args[3])] = fmt.Sprint(args[6])
+			if args[1] != storeZaloStaffReplyTime.Hash() {
+				fixture[fmt.Sprint(args[3])] = fmt.Sprint(args[6])
+			}
 			cmd.(*redis.Cmd).SetVal(int64(1))
 			return nil
 		case "zrevrangebyscore":

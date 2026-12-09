@@ -374,6 +374,9 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	defer flow.Close()
 
 	cfg := &config.Config{EncryptionKey: key, LangflowAPIURL: flow.URL, LangflowAPIKey: "fixture-langflow-key", LangflowFlowID: "private-flow"}
+	if redisAddr := os.Getenv("TEST_REDIS_ADDR"); redisAddr != "" {
+		cfg.RedisURL = "redis://" + redisAddr + "/0"
+	}
 	router := gin.New()
 	const path = "/api/internal/chatbot/personal-zalo"
 	router.POST(path, middleware.InternalHMACAuth(middleware.PersonalZaloChatbotSecretResolver(key, gatewaySecret), 5*time.Minute), NewPersonalZaloChatbotHandler(cfg))
@@ -725,8 +728,8 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			failWrite = false
 			req.RequestID = uuid.NewString()
 			res := submit(req, secret, gatewaySecret)
-			if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "em đã chuyển tin này") ||
-				strings.Contains(res.Body.String(), savedRef) || strings.Contains(res.Body.String(), engine.ZaloERPPermissionHandoverAction) {
+			if res.Code != http.StatusNoContent || strings.Contains(res.Body.String(), savedRef) ||
+				strings.Contains(res.Body.String(), engine.ZaloERPPermissionHandoverAction) {
 				t.Fatalf("customer response = %d %s", res.Code, res.Body)
 			}
 			if writes != 2 || !strings.Contains(alertText, "Việc #"+savedRef) || !strings.Contains(alertText, engine.ZaloERPPermissionHandoverAction) {

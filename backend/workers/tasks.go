@@ -880,7 +880,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return nil
 			}
 			describeZaloOAReplyMedia(ctx, matchedChannel.TenantID, matchedChannel.ID, &payload)
-			return handleZaloOAGuestKnowledge(ctx, cfg, guestLangflow, adapter, *matchedChannel, payload, lfTenantCfg, userText)
+			return handleZaloOAGuestKnowledge(ctx, cfg, asynqClient, guestLangflow, adapter, *matchedChannel, zaloCreds, payload, lfTenantCfg, userText)
 		}
 
 		// sessionKey is the ACTIVATION/base key: it stores the active session UUID
@@ -903,6 +903,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			matchedGroup.ZaloGroupID, groupMember)
 		publicChat := !isWhitelisted || matchedGroup.ZaloGroupID != ""
 		turnID := complaintTurnID(matchedChannel.ID, payload)
+		scopeWait, canWaitForStaff := zaloScopeWaitForEvent(asynqClient, *matchedChannel, zaloCreds, matchedGroup, payload)
+		canWaitForStaff = canWaitForStaff && !isWhitelisted
 		newHandoverAlert := func(message, reason string) engine.HandoverAlert {
 			alert := engine.HandoverAlert{
 				TenantID: matchedChannel.TenantID, Channel: *matchedChannel,
@@ -2106,6 +2108,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 
 		if intent == "OUT_OF_SCOPE" {
+			if canWaitForStaff {
+				return enqueueZaloScopeWait(ctx, asynqClient, scopeWait, turnID)
+			}
 			if err := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, botOutOfScopeMessage); err != nil {
 				return fmt.Errorf("failed to send out-of-scope reply to Zalo: %w", err)
 			}
@@ -2167,7 +2172,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return question
 		}
 		requestPermissionHelp := func() (string, error) {
-			return notifyUnansweredHelp(handoverQuestion(), "ERP từ chối quyền tra cứu.", "", true)
+			reply, err := notifyUnansweredHelp(handoverQuestion(), "ERP từ chối quyền tra cứu.", "", true)
+			if err != nil {
+				return "", err
+			}
+			if canWaitForStaff {
+				return "", enqueueZaloScopeWait(ctx, asynqClient, scopeWait, turnID)
+			}
+			return reply, nil
 		}
 		requestUnansweredHelp := func(reason string, checked *orderactions.ZaloHandoverOutcome) string {
 			question := handoverQuestion()
@@ -2226,6 +2238,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// global (see selectSystemPrompt).
 		systemPromptToUse := basePrompt
 		systemPromptToUse = appendChatMemoryContext(ctx, cfg, matchedChannel.Metadata, systemPromptToUse, memTurn, !groupGuest)
+		if canWaitForStaff && !complaintHandover && strings.TrimSpace(systemPromptToUse) != "" {
+			systemPromptToUse += "\n\n" + engine.ZaloScopeWaitGuide
+		}
 		if groupAssistant {
 			systemPromptToUse = appendGroupAssistantContext(matchedChannel.TenantID, systemPromptToUse)
 		}
@@ -3012,7 +3027,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				if engine.ZaloERPReadBlocked(ctx, &permCtx) {
 					var handoverErr error
 					reply, handoverErr = requestPermissionHelp()
-					if handoverErr != nil {
+					if handoverErr != nil || reply == "" {
 						return handoverErr
 					}
 				} else if lookupErr != nil {
@@ -3239,6 +3254,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return handoverErr
 				}
 			}
+		} else if engine.IsZaloScopeWaitReply(replyText) {
+			if canWaitForStaff && !complaintHandover {
+				return enqueueZaloScopeWait(ctx, asynqClient, scopeWait, turnID)
+			}
+			return nil
 		} else if engine.IsZaloQuietReply(replyText) {
 			return nil
 		}

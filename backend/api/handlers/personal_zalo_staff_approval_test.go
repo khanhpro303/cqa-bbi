@@ -210,6 +210,15 @@ func TestPersonalZaloStaffApprovalMySQL(t *testing.T) {
 			t.Fatalf("group staff %s = %t, %v; want %t", sender, staff, err, want)
 		}
 	}
+	request := personalZaloChatbotRequest{TenantID: tenant, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
+		ThreadType: personalZaloThreadGroup, ThreadID: "800", SenderID: "800", MessageID: "original", SentAt: groupMessage.SentAt.Add(-time.Second)}
+	if replied, err := personalZaloGroupStaffRepliedSince(t.Context(), channel, request); err != nil || !replied {
+		t.Fatalf("verified group staff reply = %t, %v; want true", replied, err)
+	}
+	request.SentAt = time.Now().Add(time.Minute)
+	if replied, err := personalZaloGroupStaffRepliedSince(t.Context(), channel, request); err != nil || replied {
+		t.Fatalf("future group staff reply = %t, %v; want false", replied, err)
+	}
 
 	var approvals int64
 	if err := database.Model(&models.ActivityLog{}).Where("action = ? AND resource_id = ?", "personal_zalo.staff_approved", channel.ID).

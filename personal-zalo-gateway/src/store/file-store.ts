@@ -25,6 +25,7 @@ function nowISO(): string {
 
 const orderDraftRetentionMs = 2 * 24 * 60 * 60_000;
 const scheduledFileRetentionMs = 14 * 24 * 60 * 60_000;
+const manualChatbotReplyRetentionMs = 2 * 24 * 60 * 60_000;
 
 function buildThreadKey(threadType: string, externalId: string): string {
   return `${threadType}:${externalId}`;
@@ -103,6 +104,7 @@ export class GatewayStore {
         updatedAt: now,
         threads: existing?.threads || {},
         chatbotTurns: existing?.chatbotTurns || {},
+        manualChatbotRepliesAt: existing?.manualChatbotRepliesAt || {},
         orderDraftDeliveries: existing?.orderDraftDeliveries || {},
         scheduledFileDeliveries: existing?.scheduledFileDeliveries || {},
       };
@@ -623,9 +625,28 @@ export class GatewayStore {
     });
   }
 
-  async noteManualChatbotReply(accountId: string, threadType: IncomingGatewayMessage['threadType'], threadId: string): Promise<void> {
+  async noteManualChatbotReply(
+    accountId: string,
+    threadType: IncomingGatewayMessage['threadType'],
+    threadId: string,
+    activityAt: number | null = Date.now(),
+  ): Promise<void> {
     await this.updateState((state) => {
-      const turns = state.accounts[accountId]?.chatbotTurns;
+      const account = state.accounts[accountId];
+      if (!account) return;
+      if (activityAt !== null) {
+        account.manualChatbotRepliesAt ??= {};
+        const repliedAt = new Date(activityAt).toISOString();
+        const cutoff = new Date(activityAt - manualChatbotReplyRetentionMs).toISOString();
+        for (const [key, storedAt] of Object.entries(account.manualChatbotRepliesAt)) {
+          if (storedAt < cutoff) delete account.manualChatbotRepliesAt[key];
+        }
+        const threadKey = buildThreadKey(threadType, threadId);
+        if ((account.manualChatbotRepliesAt[threadKey] ?? '') < repliedAt) {
+          account.manualChatbotRepliesAt[threadKey] = repliedAt;
+        }
+      }
+      const turns = account.chatbotTurns;
       if (!turns) return;
       for (const [messageId, turn] of Object.entries(turns)) {
         if (turn.message.threadType !== threadType || turn.message.threadId !== threadId) continue;
@@ -638,6 +659,18 @@ export class GatewayStore {
         }
       }
     });
+  }
+
+  async manualChatbotReplyAt(
+    accountId: string,
+    threadType: IncomingGatewayMessage['threadType'],
+    threadId: string,
+  ): Promise<number | undefined> {
+    const account = await this.getAccount(accountId);
+    const raw = account?.manualChatbotRepliesAt?.[buildThreadKey(threadType, threadId)];
+    if (!raw) return undefined;
+    const repliedAt = Date.parse(raw);
+    return Number.isFinite(repliedAt) ? repliedAt : undefined;
   }
 
   async acknowledgeChatbotIssue(accountId: string, turnKey: string): Promise<boolean> {

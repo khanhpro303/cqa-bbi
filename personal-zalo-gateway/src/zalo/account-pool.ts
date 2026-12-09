@@ -629,11 +629,12 @@ export class ZaloAccountPool {
     }
     if (threadType === 'group') {
       if (chatbot.guards.echoShield.isEcho(threadKey, message.text)) return;
-      noteManualActivity(chatbot.guards, threadKey);
+      const activityAt = Date.now();
+      noteManualActivity(chatbot.guards, threadKey, activityAt);
       for (const active of chatbot.threads.values()) {
         if (active.threadType === 'group' && active.threadId === threadId) noteManualReply(active);
       }
-      await this.store.noteManualChatbotReply(accountId, threadType, threadId);
+      await this.store.noteManualChatbotReply(accountId, threadType, threadId, activityAt);
       return;
     }
 
@@ -647,9 +648,10 @@ export class ZaloAccountPool {
     }
     // A session-close notice can echo before sendMessage returns its id.
     if (!active && message.contentType === 'text' && chatbot.guards.noticeEchoes.isEcho(threadKey, message.text)) return;
-    noteManualActivity(chatbot.guards, threadKey);
+    const activityAt = Date.now();
+    noteManualActivity(chatbot.guards, threadKey, activityAt);
     if (active) noteManualReply(active);
-    await this.store.noteManualChatbotReply(accountId, threadType, threadId);
+    await this.store.noteManualChatbotReply(accountId, threadType, threadId, activityAt);
   }
 
   private async handleLiveMessage(
@@ -889,7 +891,10 @@ export class ZaloAccountPool {
       instance.chatbot!, active, instance, account!, message, messageId, reply,
     );
     if (active.cancelled) {
-      if (active.manuallyAnswered) await this.store.noteManualChatbotReply(accountId, message.threadType, message.threadId);
+      // The self-message handler already recorded the observed activity time.
+      // This call only cleans up the cancelled turn; advancing the timestamp
+      // here could suppress a newer customer request.
+      if (active.manuallyAnswered) await this.store.noteManualChatbotReply(accountId, message.threadType, message.threadId, null);
       return;
     }
     if (outcome === 'deferred') {
@@ -928,10 +933,18 @@ export class ZaloAccountPool {
         turn.message.threadType === input.threadType && turn.message.threadId === input.threadId &&
         (isQueuedChatbotTurn(turn) || ['captured', 'processing', 'sending'].includes(turn.status)));
     };
-    const manual = () => input.idleSince !== undefined &&
-      (chatbot.guards.manualRepliesAt.get(threadKey) ?? 0) >= input.idleSince;
+    const manual = async () => {
+      if (input.idleSince === undefined) return false;
+      const rememberedAt = chatbot.guards.manualRepliesAt.get(threadKey) ?? 0;
+      if (rememberedAt >= input.idleSince) return true;
+      const persistedAt = await this.store.manualChatbotReplyAt(accountId, input.threadType, input.threadId);
+      const latestAt = chatbot.guards.manualRepliesAt.get(threadKey) ?? 0;
+      const observedAt = Math.max(latestAt, persistedAt ?? 0);
+      if (observedAt > latestAt) noteManualActivity(chatbot.guards, threadKey, observedAt);
+      return observedAt >= input.idleSince;
+    };
     if (await busy()) return 'skipped_busy';
-    if (manual()) return 'skipped_manual';
+    if (await manual()) return 'skipped_manual';
 
     let outcome: SessionNoticeOutcome = 'unavailable';
     await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
@@ -941,10 +954,11 @@ export class ZaloAccountPool {
         outcome = 'skipped_busy';
         return;
       }
-      if (manual()) {
+      if (await manual()) {
         outcome = 'skipped_manual';
         return;
       }
+      if (!this.canSendChatbotReply(accountId, instance)) return;
       chatbot.guards.echoShield.recordSent(threadKey, input.text);
       chatbot.guards.noticeEchoes.recordSent(threadKey, input.text);
       recordAttempt();

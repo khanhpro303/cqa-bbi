@@ -102,6 +102,7 @@ var sharedRules = []string{
 }
 
 var messageTemplates = []string{
+	engine.PromptZaloScopeWaitMessage,
 	engine.PromptPZInternbotFrame,
 	engine.PromptPZInternbotHandover,
 	engine.PromptAIFailureAlert,

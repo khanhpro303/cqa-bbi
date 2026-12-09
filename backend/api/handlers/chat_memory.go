@@ -285,7 +285,7 @@ func SaveTaskPrompt(c *gin.Context) {
 		return
 	}
 	value := strings.TrimSpace(req.Value)
-	if len(value) > 20000 {
+	if len(value) > 20000 || (p.Key == engine.PromptZaloScopeWaitMessage && !engine.ValidZaloScopeWaitMessageLength(value)) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "prompt_too_long"})
 		return
 	}

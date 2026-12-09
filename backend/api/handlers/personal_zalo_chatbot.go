@@ -337,6 +337,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		// A product complaint owns this turn before quoted or general
 		// internal-work handlers can attach it to a staff task.
 		checkGroupStaff()
+		if timeoutQueue != nil && groupStaffKnown && groupStaff && !req.BotMentioned {
+			if err := notePersonalZaloScopeWaitStaff(ctx, req); err != nil {
+				log.Printf("[personal-zalo] could not record group staff activity for channel %s: %v", channel.ID, err)
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_staff_activity_unavailable"})
+				return
+			}
+		}
 		canCheckDefect := groupStaffKnown && !groupStaff && identity.AgentType != agents.TierPrivate &&
 			!personalZaloLegacyOrderCommand.MatchString(currentText) &&
 			!orderactions.IsZaloHandoverOrderChoice(currentText) &&
@@ -542,8 +549,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		generation := personalZaloAIResult{reply: turn.Reply, handover: handover, complaint: complaints && turn.RunFlow && !existingWork.Matched}
 		handoverReason, staffAction := "", choiceEvidence
 		canHandover := addressed || !groupTurn.Staff
+		scopeWaitEligible := !groupTurn.Staff && identity.AgentType != agents.TierPrivate
 		canHandOverERPRefusal := identity.AgentType == agents.TierPublic && !groupTurn.Staff && personalZaloHasHandoverDestination(channel)
-		permissionFollowUp := false
+		permissionFollowUp, scopeWaitRequested := false, false
 		if turn.RunFlow && !handover {
 			if addressed {
 				req.ImageContext = personalZaloImageContext(ctx, cfg, &req)
@@ -576,7 +584,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				scope: turn.FlowScope, identity: identity, guest: guest, complaint: generation.complaint,
 				canHandover: canHandover, staffGroupComplaint: staffGroupComplaint, plan: agentPlan,
 				memory: memory, conversation: conversation, currentText: currentText,
-				reconciliationMode: personalZaloReconciliationChatbot,
+				reconciliationMode: personalZaloReconciliationChatbot, scopeWait: scopeWaitEligible,
 			})
 			if errors.Is(err, errPersonalZaloReconciliationHandled) {
 				c.Status(http.StatusNoContent)
@@ -611,7 +619,16 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 					defer cancelHandover()
 				}
 			}
-			if engine.IsZaloQuietReply(generation.reply) {
+			var markerScopeWait bool
+			generation.reply, markerScopeWait = takePersonalZaloScopeWaitReply(generation.reply,
+				scopeWaitEligible, generation.complaint, generation.handover)
+			scopeWaitRequested = markerScopeWait || (timeoutQueue != nil && guest && !canRouteGuest && !generation.complaint &&
+				generation.reply == engine.GuestKnowledgeUnavailableReply &&
+				workers.GuestScopeWaitNeedsStaff(flowCtx, req.TenantID, req.Text, personalZaloQuotedContext(req)))
+			if scopeWaitRequested {
+				generation.reply = ""
+				generation.images = personalZaloImageSelection{}
+			} else if engine.IsZaloQuietReply(generation.reply) {
 				generation.reply = ""
 			}
 			if modelHandover, action := parsePersonalZaloHandover(generation.reply); modelHandover {
@@ -632,7 +649,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		}
 		flowErr := err
 		reply = strings.TrimSpace(reply)
-		if !complaintTurn && !handover && !permissionFollowUp && reply == "" {
+		if !complaintTurn && !handover && !permissionFollowUp && !scopeWaitRequested && reply == "" {
 			personalZaloTrackInternalWork(ctx, channel, req, "personal_zalo",
 				personalZaloHandoverScope(channel, req).InternalWorkReference(),
 				personalZaloHandoverHistory(ctx, channel, req), staffAction, personalZaloInternalWorkOptions{handover: staffAction != ""})
@@ -765,7 +782,23 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				closePersonalZaloSession(ctx, req)
 				clearPersonalZaloStaffFollowup(ctx, req)
 				reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req, trackedWork, handoverReason, staffAction, permissionFollowUp)
+				if permissionFollowUp {
+					if err := schedulePersonalZaloScopeWait(timeoutQueue, req, latestChannel); err != nil {
+						c.JSON(http.StatusServiceUnavailable, gin.H{"error": "scope_wait_unavailable"})
+						return
+					}
+					c.Status(http.StatusNoContent)
+					return
+				}
 			}
+		}
+		if scopeWaitRequested {
+			if err := schedulePersonalZaloScopeWait(timeoutQueue, req, latestChannel); err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "scope_wait_unavailable"})
+				return
+			}
+			c.Status(http.StatusNoContent)
+			return
 		}
 		if reply == "" {
 			if flowErr != nil {
