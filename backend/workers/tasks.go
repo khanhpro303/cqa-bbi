@@ -901,6 +901,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		workKey := engine.BuildSessionKey(matchedChannel.ID, payload.Sender.ID, matchedGroup.ZaloGroupID)
 		liveHandoverEligible := zaloOALiveWorkEligible(payload.SignatureVerified, isCustomer, isWhitelisted,
 			matchedGroup.ZaloGroupID, groupMember)
+		staffHandoverEligible := false
 		publicChat := !isWhitelisted || matchedGroup.ZaloGroupID != ""
 		turnID := complaintTurnID(matchedChannel.ID, payload)
 		scopeWait, canWaitForStaff := zaloScopeWaitForEvent(asynqClient, *matchedChannel, zaloCreds, matchedGroup, payload)
@@ -930,7 +931,18 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if route == "" {
 				route = fallbackRoute
 			}
-			if route == "unanswered" {
+			if staffHandoverEligible {
+				settings := engine.ParseInternalWorkAlertSettings(matchedChannel.Metadata)
+				if settings.Enabled && (meta.HandoverAlertGroupID == "" || saved.AssigneeID != "" || saved.AssigneeWhitelistID != "") {
+					return notifyZaloOAInternalWork(ctx, *matchedChannel, settings, saved), true
+				}
+				if strings.TrimSpace(meta.HandoverAlertGroupID) == "" {
+					// Staff work must go to a configured recipient, not the OA
+					// customer fallback that messages every whitelist entry.
+					return false, false
+				}
+			}
+			if route == "unanswered" || staffHandoverEligible {
 				// Keep internal alerts out of chatbot history. This adapter still
 				// coordinates token rotation through the same channel store.
 				staffAdapter := zalotoken.NewAdapter(matchedChannel.ID, zaloCreds, cfg.EncryptionKey)
@@ -994,6 +1006,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Staff in a customer group mostly talk to the customer; their
 		// messages reach the bot only when they call it (group_staff.go).
 		staffGated := staffCallOnlyOn(meta, matchedGroup.ZaloGroupID, hasGroup, matchedGroup.CustomerCode, groupRole)
+		staffHandoverEligible = zaloOAStaffHandoverEligible(payload.SignatureVerified, isWhitelisted,
+			matchedGroup.ZaloGroupID, botAccountMentioned && userText != "")
 
 		// Concurrency control: sequential processing per lock key using a safe,
 		// owner-token Redis lock (engine.AcquireSessionLock / ReleaseSessionLock).
@@ -1025,13 +1039,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			memSenderName = whitelistRec.Name
 		}
 		var nativeMentions []engine.InternalWorkMention
-		if liveHandoverEligible && groupMessageEvent && matchedGroup.ZaloGroupID != "" {
+		if (liveHandoverEligible || (payload.SignatureVerified && isWhitelisted)) &&
+			groupMessageEvent && matchedGroup.ZaloGroupID != "" {
 			nativeMentions = zaloOANativeMentions(ctx, matchedChannel.TenantID, matchedChannel.ID, messageText,
 				botAccountID, matchedChannel.ExternalID, payload.OAID)
 		}
 		workAttachments := zaloOAWorkAttachments(payload)
 		workTracked := false
 		var trackedWork models.CustomerCase
+		var trackWorkErr error
 		trackInternalWork := func(ref, text, history, action string, options zaloOAInternalWorkOptions) models.CustomerCase {
 			if workTracked {
 				if !options.permissionFollowUp {
@@ -1041,7 +1057,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return trackedWork
 				}
 			}
-			if !liveHandoverEligible || strings.TrimSpace(text) == "" ||
+			if (!liveHandoverEligible && !staffHandoverEligible) || strings.TrimSpace(text) == "" ||
 				(payload.EventName != "user_send_text" && !groupMessageEvent && payload.EventName != "user_send_image" &&
 					payload.EventName != "user_send_video" && payload.EventName != "user_send_file") {
 				return models.CustomerCase{}
@@ -1051,7 +1067,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				ref = zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
 					payload.Sender.ID, turnID, "").InternalWorkReference()
 			}
-			trackedWork = trackZaloOAInternalWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, payload.Sender.ID, turnID, memSenderName,
+			trackedWork, trackWorkErr = trackZaloOAInternalWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, payload.Sender.ID, turnID, memSenderName,
 				ref, text, history, replyContext, action, nativeMentions, workAttachments, zaloOAWorkMessageIDs(payload),
 				time.Now(), options)
 			return trackedWork
@@ -1773,7 +1789,18 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		if agentPlan.Mode == agents.ModeSilent {
 			// The message is already in chat memory for staff to pick up.
-			trackInternalWork("", userText, renderGroupLines(recentGroupLines(ctx, sessionKey)), "", zaloOAInternalWorkOptions{evaluateNew: groupMessageEvent})
+			work := trackInternalWork("", userText, renderGroupLines(recentGroupLines(ctx, sessionKey)), "",
+				zaloOAInternalWorkOptions{evaluateNew: groupMessageEvent, suppressAlert: staffHandoverEligible})
+			if staffHandoverEligible {
+				if errors.Is(trackWorkErr, engine.ErrInternalWorkPersistence) {
+					return trackWorkErr
+				}
+				if work.ID != "" && work.WorkRef != "" {
+					handoff := engine.ZaloHandoverWork{NeedsAlert: true}
+					notified, _ := deliverHandoverWork(&handoff, newHandoverAlert(userText, ""), work, "unanswered", "")
+					return adapter.SendGroupMessage(ctx, matchedGroup.ZaloGroupID, zaloOAStaffWorkReply(work, notified))
+				}
+			}
 			log.Printf("[agents] channel %s sender %s: staying silent (%s)",
 				matchedChannel.ID, payload.Sender.ID, agentPlan.LogFields())
 			return nil
@@ -1826,6 +1853,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if staffGated && !botAccountMentioned {
 			staffTurnKind = classifyStaffTurn(ctx, meta, matchedChannel.TenantID, sessionKey, workKey, payload.Sender.ID, userText)
 		}
+		staffHandoverEligible = zaloOAStaffHandoverEligible(payload.SignatureVerified, isWhitelisted,
+			matchedGroup.ZaloGroupID, hasGroup && matchedGroup.ChannelID == matchedChannel.ID &&
+				(botAccountMentioned || staffTurnKind == staffTurnCalled))
 		orderPeriodKey := "current_order_period:" + matchedChannel.ID + ":" + activeSessionID + ":" + payload.Sender.ID
 		orderDays := orderFollowupDays(input)
 		// The order delivery shortcut answers for the bot, so it runs only
@@ -2008,7 +2038,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// customer gets an honest reply instead of an empty promise.
 			alert := newHandoverAlert(userText, "")
 			var work engine.ZaloHandoverWork
-			if liveHandoverEligible {
+			if liveHandoverEligible || staffHandoverEligible {
 				work = prepareZaloOAHandoverWork(ctx, zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
 					payload.Sender.ID, turnID, "normal"), userText, handoverHistory, "", true)
 			} else {
@@ -2018,7 +2048,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 			}
 			work.Context.StaffAction = joinHandoverEvidence(work.Context.StaffAction, outcome.StaffEvidence)
-			saved := trackInternalWork(work.Ref, userText, handoverHistory, work.Context.StaffAction, zaloOAInternalWorkOptions{handover: true})
+			saved := trackInternalWork(work.Ref, userText, handoverHistory, work.Context.StaffAction, zaloOAInternalWorkOptions{
+				handover: true, requireWork: staffHandoverEligible, suppressAlert: staffHandoverEligible,
+			})
+			if staffHandoverEligible && (saved.ID == "" || saved.WorkRef == "") {
+				if trackWorkErr != nil {
+					return trackWorkErr
+				}
+				return fmt.Errorf("could not save required staff handover for Zalo OA turn %s", turnID)
+			}
 			attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
 			if work.Matched && !work.NeedsAlert {
 				if attachmentNotice != "" {
@@ -2034,6 +2072,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				sendErr = adapter.SendGroupMessage(ctx, matchedGroup.ZaloGroupID, handoverMsg)
 			} else {
 				sendErr = adapter.SendMessage(ctx, payload.Sender.ID, handoverMsg)
+			}
+			if sendErr != nil && staffHandoverEligible {
+				return fmt.Errorf("failed to send staff handover reply to Zalo: %w", sendErr)
 			}
 			if sendErr != nil {
 				log.Printf("[worker] failed to send handover message: %v", sendErr)
@@ -2134,7 +2175,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if permissionFollowUp {
 				alert.StaffAction = engine.ZaloERPPermissionHandoverAction
 				saved = trackInternalWork("", question, handoverHistory, alert.StaffAction,
-					zaloOAInternalWorkOptions{permissionFollowUp: true})
+					zaloOAInternalWorkOptions{permissionFollowUp: true, requireWork: staffHandoverEligible, suppressAlert: staffHandoverEligible})
 				if saved.ID == "" || saved.WorkRef == "" {
 					return "", fmt.Errorf("could not save ERP permission handover for Zalo OA turn %s", turnID)
 				}
@@ -2146,7 +2187,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 			}
 			var work engine.ZaloHandoverWork
-			if liveHandoverEligible && !permissionFollowUp {
+			if (liveHandoverEligible || staffHandoverEligible) && !permissionFollowUp {
 				work = prepareZaloOAHandoverWork(ctx, zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
 					payload.Sender.ID, turnID, "unanswered"), question, handoverHistory, "", true)
 			} else {
@@ -2161,7 +2202,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			if !permissionFollowUp {
 				saved = trackInternalWork(work.Ref, question, handoverHistory, work.Context.StaffAction,
-					zaloOAInternalWorkOptions{handover: true})
+					zaloOAInternalWorkOptions{handover: true, requireWork: staffHandoverEligible, suppressAlert: staffHandoverEligible})
+				if staffHandoverEligible && (saved.ID == "" || saved.WorkRef == "") {
+					return "", fmt.Errorf("could not save required staff handover for Zalo OA turn %s", turnID)
+				}
 			}
 			attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
 			if work.Matched && !work.NeedsAlert {
@@ -2191,6 +2235,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return reply, nil
 		}
+		var requiredStaffHandoverErr error
 		requestUnansweredHelp := func(reason string, checked *orderactions.ZaloHandoverOutcome) string {
 			question := handoverQuestion()
 			var outcome orderactions.ZaloHandoverOutcome
@@ -2205,13 +2250,19 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 				return strings.TrimSpace(outcome.Reply)
 			}
-			reply, _ := notifyUnansweredHelp(question, reason, outcome.StaffEvidence, false)
+			reply, err := notifyUnansweredHelp(question, reason, outcome.StaffEvidence, false)
+			if err != nil && staffHandoverEligible {
+				requiredStaffHandoverErr = err
+			}
 			return reply
 		}
 		sendStockFailure := func(err error) error {
 			reply := stockLookupFailureMessage(err)
 			if unansweredEnabled && errors.Is(err, errNoVisibleStock) {
 				reply = requestUnansweredHelp("", nil)
+				if requiredStaffHandoverErr != nil {
+					return requiredStaffHandoverErr
+				}
 			}
 			if strings.TrimSpace(reply) == "" {
 				return nil
@@ -2289,6 +2340,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if liveHandoverEligible {
 				permCtx.ERPReadAttemptID = uuid.NewString()
 			}
+		}
+		if staffHandoverEligible && intent == "IN_SCOPE" {
+			permCtx.ERPReadAttemptID = uuid.NewString()
 		}
 		if n, ok := asynq.GetRetryCount(ctx); ok && n > 0 {
 			permCtx.Retry = true
@@ -3051,6 +3105,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 						if handoverReply := requestUnansweredHelp("", nil); handoverReply != "" {
 							reply += "\n" + handoverReply
 						}
+						if requiredStaffHandoverErr != nil {
+							return requiredStaffHandoverErr
+						}
 					}
 				}
 			}
@@ -3121,15 +3178,19 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if customer == "" {
 				customer = payload.Sender.ID
 			}
-			engine.ReportAIFailure(ctx, engine.AIFailure{
-				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, Task: engine.AIFailureBotTask,
-				Provider: provider, Model: model, Err: failure, Empty: empty, Urgent: !empty, Customer: customer,
-			})
+			// Addressed staff failures use the durable handover below. Do not let
+			// the generic monitor notify the same staff before that work exists.
+			if !staffHandoverEligible {
+				engine.ReportAIFailure(ctx, engine.AIFailure{
+					TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, Task: engine.AIFailureBotTask,
+					Provider: provider, Model: model, Err: failure, Empty: empty, Urgent: !empty, Customer: customer,
+				})
+			}
 			fallback := botUnavailableMessage
 			if empty {
 				fallback = botEmptyAnswerMessage
 			}
-			if !aiFailureHandover {
+			if !aiFailureHandover && !staffHandoverEligible {
 				return fallback
 			}
 			reason := "Bot gặp lỗi kỹ thuật nên chưa trả lời được."
@@ -3195,6 +3256,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if isLastAttempt(ctx) || engine.IsPermanentLangflowError(err) || errors.Is(err, agents.ErrPermanent) {
 				log.Printf("[zalo-drop] reason=langflow_error sender=%s flow=%s flow_source=%s key_source=%s err=%v", payload.Sender.ID, flowIDToUse, flowSource, lfCfg.APIKeySource, err)
 				reply := botFailureReply(err, false)
+				if requiredStaffHandoverErr != nil {
+					return requiredStaffHandoverErr
+				}
 				if strings.TrimSpace(reply) != "" {
 					if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply); sendErr != nil {
 						log.Printf("[worker] failed to send langflow-error fallback: %v", sendErr)
@@ -3279,6 +3343,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					log.Printf("[worker] failed to send empty-answer fallback: %v", sendErr)
 				}
 			}
+			if requiredStaffHandoverErr != nil {
+				return requiredStaffHandoverErr
+			}
 			return nil
 		}
 		action := !permissionHandover && isUnansweredHandoverAction(modelText)
@@ -3289,6 +3356,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			knowledgeImageIDs = nil
 		}
 		if action {
+			actionResolved := false
 			replyText = botEmptyAnswerMessage
 			adviceImage = models.ProductAdvisoryImage{}
 			knowledgeImageIDs = nil
@@ -3299,8 +3367,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 				if recorded {
 					replyText = caseRecordedReply
+					actionResolved = true
 				} else {
 					replyText = requestUnansweredHelp("", nil)
+					actionResolved = true
 				}
 			} else if unansweredEnabled {
 				// The agent can request staff before trying any tool. Check
@@ -3313,8 +3383,47 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					outcome := runHandoverOrderAction(ctx, userText, &agentPlan)
 					if outcome.Handled || outcome.StaffEvidence != "" {
 						replyText = requestUnansweredHelp("", &outcome)
+						actionResolved = true
 					}
+				} else {
+					actionResolved = true
 				}
+			}
+			if staffHandoverEligible && !actionResolved {
+				// A trusted employee can explicitly assign work which has no MCP
+				// receipt (for example, prepare a document). The marker is enough
+				// only inside this addressed staff scope; customer evidence gates
+				// above remain unchanged.
+				replyText = requestUnansweredHelp("", nil)
+			}
+		}
+		if requiredStaffHandoverErr != nil {
+			return requiredStaffHandoverErr
+		}
+		if staffHandoverEligible && !action && !complaintHandover && strings.TrimSpace(replyText) != "" {
+			// A tagged staff request can describe human work even when the model
+			// returned an ordinary answer instead of the handover marker. Let the
+			// internal-work classifier decide; when it creates work, use the
+			// configured Việc nội bộ assignee/stream route after the durable
+			// reference exists. Do not implicitly broadcast ordinary staff work
+			// through the customer handover group.
+			saved := trackInternalWork("", userText, handoverHistory, "",
+				zaloOAInternalWorkOptions{evaluateNew: true, suppressAlert: true})
+			if errors.Is(trackWorkErr, engine.ErrInternalWorkPersistence) {
+				return trackWorkErr
+			}
+			if saved.ID != "" && saved.WorkRef != "" {
+				settings := engine.ParseInternalWorkAlertSettings(matchedChannel.Metadata)
+				var notified bool
+				if settings.Enabled {
+					notified = notifyZaloOAInternalWork(ctx, *matchedChannel, settings, saved)
+				} else if strings.TrimSpace(meta.HandoverAlertGroupID) != "" {
+					handoff := engine.ZaloHandoverWork{NeedsAlert: true}
+					notified, _ = deliverHandoverWork(&handoff, newHandoverAlert(userText, ""), saved, "unanswered", "")
+				}
+				replyText = zaloOAStaffWorkReply(saved, notified)
+				adviceImage = models.ProductAdvisoryImage{}
+				knowledgeImageIDs = nil
 			}
 		}
 		if strings.TrimSpace(replyText) == "" {

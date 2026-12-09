@@ -43,6 +43,7 @@ type personalZaloAIOptions struct {
 	guest               bool
 	complaint           bool
 	staffGroupComplaint bool
+	staffRequest        bool
 	canHandover         bool
 	draft               bool
 	// conversation is the recent thread as seen by the sender.
@@ -178,6 +179,14 @@ type personalZaloAIResult struct {
 	orderSummary  string
 }
 
+func personalZaloAIHandoverGuide(channel models.Channel, staffRequest bool) string {
+	guide := personalZaloHandoverPrompt(channel)
+	if guide == "" && staffRequest {
+		return engine.TaskPromptText(channel.TenantID, engine.PromptPZHandover)
+	}
+	return guide
+}
+
 func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.Channel, req personalZaloChatbotRequest,
 	settings map[string]models.AppSetting, options personalZaloAIOptions) (personalZaloAIResult, error) {
 	result := personalZaloAIResult{complaint: options.complaint}
@@ -199,7 +208,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 
 	handoverGuide := ""
 	if !options.draft && options.canHandover {
-		handoverGuide = personalZaloHandoverPrompt(channel)
+		handoverGuide = personalZaloAIHandoverGuide(channel, options.staffRequest)
 	}
 	replyGuide := strings.TrimSpace(plan.ReplyGuide(req.TenantID, options.draft || req.ThreadType == personalZaloThreadGroup, true) + "\n\n" +
 		options.conversation)
@@ -227,7 +236,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 					TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID, AgentType: "public",
 					PersonalZalo: true, Simulate: true,
 				}
-				attachPersonalZaloComplaintGrant(&p, req)
+				attachPersonalZaloComplaintGrant(&p, req, false)
 				plan.Sign(&p)
 				var signErr error
 				if permission, signErr = engine.SignPermissionToken(p, ai.cfg.EncryptionKey); signErr != nil {
@@ -299,7 +308,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		if err == nil && options.complaint {
 			// An Internbot draft simulates the complaint write.
 			grant.simulate = options.draft
-			err = grant.allowComplaints(ctx, ai.cfg.EncryptionKey, req, options.identity, target)
+			err = grant.allowComplaints(ctx, ai.cfg.EncryptionKey, req, options.identity, target, options.staffGroupComplaint)
 		}
 		if err == nil && grant.agentToken != "" {
 			var guide string

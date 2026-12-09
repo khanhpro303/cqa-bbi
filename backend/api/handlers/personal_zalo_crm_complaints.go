@@ -54,12 +54,30 @@ func applyPersonalZaloStaffComplaintSource(ctx context.Context, channel models.C
 		break
 	}
 	if strings.TrimSpace(reporter.Name) == "" {
+		direct := personalZaloChatbotRequest{
+			TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
+			ThreadType: personalZaloThreadUser, ThreadID: report.ZaloUserID, SenderID: report.ZaloUserID,
+		}
+		identity, identityErr := resolvePersonalZaloERPIdentity(ctx, channel, direct)
+		if identityErr != nil || identity.AgentType != "private" || identity.ID == "" {
+			return unidentified
+		}
+		var staff models.ZaloWhitelist
+		identityErr = personalZaloStaffOptions(db.DB.WithContext(ctx), channel).
+			Select("zalo_whitelist.name").Where("zalo_whitelist.id = ?", identity.ID).Take(&staff).Error
+		if identityErr != nil {
+			return unidentified
+		}
+		reporter.Name = staff.Name
+	}
+	if strings.TrimSpace(reporter.Name) == "" {
 		return unidentified
 	}
 
 	var groups []models.CRMGroup
 	err = db.DB.WithContext(ctx).Select("name", "customer_code").
-		Where("tenant_id = ? AND zalo_group_id = ?", channel.TenantID, report.ZaloGroupID).Limit(2).Find(&groups).Error
+		Where("tenant_id = ? AND channel_id = ? AND zalo_group_id = ?", channel.TenantID, channel.ID, report.ZaloGroupID).
+		Limit(2).Find(&groups).Error
 	if err != nil || len(groups) > 1 {
 		return "Chưa xác định được mã khách của nhóm trong CRM → Nhóm Zalo. Chưa ghi nhận được khiếu nại thay khách."
 	}

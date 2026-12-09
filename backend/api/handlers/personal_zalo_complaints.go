@@ -24,12 +24,12 @@ func personalZaloComplaintTurnID(req personalZaloChatbotRequest) string {
 	}, "\x00"))).String()
 }
 
-func attachPersonalZaloComplaintGrant(p *engine.GroupPermissionContext, req personalZaloChatbotRequest) {
+func attachPersonalZaloComplaintGrant(p *engine.GroupPermissionContext, req personalZaloChatbotRequest, staffGroup bool) {
 	p.Complaints = true
 	p.ComplaintTurnID = personalZaloComplaintTurnID(req)
 	if req.ThreadType == personalZaloThreadGroup {
 		p.ZaloGroupID = req.ThreadID
-		p.GroupGuest = true
+		p.GroupGuest = !staffGroup
 	}
 }
 
@@ -50,7 +50,7 @@ func personalZaloComplaintGuide(ctx context.Context, req personalZaloChatbotRequ
 	return guide
 }
 
-func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key string, req personalZaloChatbotRequest, identity personalZaloERPIdentity, target personalZaloComplaintTarget) error {
+func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key string, req personalZaloChatbotRequest, identity personalZaloERPIdentity, target personalZaloComplaintTarget, staffGroupComplaint bool) error {
 	_, source := g.flow.FlowFor(identity.AgentType)
 	if g.flowID == "" || key == "" || source != engine.LangflowSourceTenant || g.flow.APIKeySource != engine.LangflowSourceTenant {
 		return nil
@@ -66,7 +66,9 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 		}
 		p = *current
 	}
-	attachPersonalZaloComplaintGrant(&p, req)
+	staffGroup := staffGroupComplaint && req.ThreadType == personalZaloThreadGroup &&
+		identity.AgentType == "public" && identity.CRMGroupID != ""
+	attachPersonalZaloComplaintGrant(&p, req, staffGroup)
 	p.Simulate = g.simulate
 	if p.Simulate && identity.CRMGroupID != "" {
 		group, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
@@ -118,10 +120,9 @@ func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *co
 	}
 	guide := ""
 	if complaints {
-		attachPersonalZaloComplaintGrant(&p, req)
+		attachPersonalZaloComplaintGrant(&p, req, staffGroup)
 		guide = personalZaloComplaintGuide(ctx, req, "")
 		if staffGroup && req.ThreadType == personalZaloThreadGroup {
-			p.GroupGuest = false
 			guide += "\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZStaffGroup)
 		}
 	} else {
