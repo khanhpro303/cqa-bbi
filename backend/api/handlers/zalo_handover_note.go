@@ -42,7 +42,10 @@ type zaloOrderChoiceState struct {
 // HandleZaloHandoverOrderAction looks up scoped ERP orders. A safe note-only
 // request may become a selection or a draft, never a Cloudify write.
 func HandleZaloHandoverOrderAction(ctx context.Context, tenantID, agentToken, permissionToken, text string, sentAt time.Time) orderactions.ZaloHandoverOutcome {
-	return handleZaloHandoverOrderAction(ctx, tenantID, agentToken, permissionToken, text, sentAt, classifyZaloHandoverOrder)
+	classify := func(ctx context.Context, tenantID, text string, codes []string) (zaloHandoverOrderTarget, bool) {
+		return classifyZaloHandoverOrderAt(ctx, tenantID, text, codes, sentAt)
+	}
+	return handleZaloHandoverOrderAction(ctx, tenantID, agentToken, permissionToken, text, sentAt, classify)
 }
 
 func handleZaloHandoverOrderAction(ctx context.Context, tenantID, agentToken, permissionToken, text string, sentAt time.Time,

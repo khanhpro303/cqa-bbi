@@ -86,3 +86,24 @@ func TestProductOnlyAgentDoesNotReceiveB2BLookupRouting(t *testing.T) {
 		t.Fatalf("product-only turn received conflicting B2B guidance: %q", prompt)
 	}
 }
+
+func TestOrderLookupDraftGuideUsesAuthorizedAliasesAndDateRange(t *testing.T) {
+	p := GroupPermissionContext{
+		AgentType: "public", AgentKey: "sales", AgentTools: []string{"lookup_order"}, PersonalZalo: true,
+		CustomerCode: "S062", CustomerCodes: []string{"S062 - G Sports", "LS22 - LS2 Store Trần Khát Chân"},
+		Groups: []GroupPermission{{Resources: []ResourcePermission{
+			{Resource: "orders", ScopeType: "own", IsEnabled: true},
+		}}},
+	}
+	_, prompt := AddOrderLookupInstruction("đơn hôm qua của tkc", "base", &p, true)
+	for _, want := range []string{"from_date", "to_date", "customer_code", "LS22 - LS2 Store Trần Khát Chân",
+		"Ngày hiện tại theo giờ Việt Nam", "tra lookup_order trước khi trả lời hoặc chuyển nhân viên"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("missing %q in signed order lookup guidance", want)
+		}
+	}
+	p.AgentTools = []string{"search_knowledge"}
+	if input, prompt := AddOrderLookupInstruction("đơn hôm qua của tkc", "base", &p, true); input != "đơn hôm qua của tkc" || prompt != "base" {
+		t.Fatal("order guidance or account names escaped the signed tool scope")
+	}
+}

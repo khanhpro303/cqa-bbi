@@ -21,6 +21,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
+	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/workers"
 	"gorm.io/gorm"
 )
@@ -230,6 +231,9 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			return http.StatusServiceUnavailable
 		}
 		conversation := strings.TrimSpace(personalZaloReplyConversation(req, false, nil, nil) + "\n\n" + internbotConversation(req.TenantID, lines))
+		if !req.SentAt.IsZero() {
+			conversation += "\n\nNgày tin nhắn cần xử lý theo giờ Việt Nam: " + pkg.ToVN(req.SentAt).Format(time.DateOnly)
+		}
 		if workContext != "" {
 			conversation = strings.TrimSpace(conversation + "\n\n" + workContext)
 		}

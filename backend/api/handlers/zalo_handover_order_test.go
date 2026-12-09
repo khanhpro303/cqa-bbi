@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,6 +32,18 @@ func TestZaloHandoverOrderSearch(t *testing.T) {
 		{"recent period", "Em cần tách hóa đơn của đơn 3 ngày gần đây", "đơn hàng 3 ngày gần đây", zaloHandoverOrderTarget{
 			ExistingOrder: true, RecentDays: 3, Evidence: "3 ngày gần đây",
 		}},
+		{"explicit yesterday", "Em ơi đơn hôm qua của tkc e soạn gửi trước cho c nhé", "đơn hàng", zaloHandoverOrderTarget{
+			ExistingOrder: true, FromDate: "2026-12-08", ToDate: "2026-12-08", DateEvidence: "hôm qua",
+			CustomerCode: "LS22", CustomerEvidence: "tkc",
+		}},
+		{"explicit date missing evidence", "Em ơi đơn hôm qua của tkc e soạn gửi trước cho c nhé", "", zaloHandoverOrderTarget{
+			ExistingOrder: true, FromDate: "2026-12-08", ToDate: "2026-12-08", DateEvidence: "ngày trước",
+			CustomerCode: "LS22", CustomerEvidence: "tkc",
+		}},
+		{"explicit invalid range", "Em ơi đơn hôm qua của tkc e soạn gửi trước cho c nhé", "", zaloHandoverOrderTarget{
+			ExistingOrder: true, FromDate: "2026-12-09", ToDate: "2026-12-08", DateEvidence: "hôm qua",
+			CustomerCode: "LS22", CustomerEvidence: "tkc",
+		}},
 		{"unverified branch", "Đơn vừa tạo về S063", "", zaloHandoverOrderTarget{
 			ExistingOrder: true, Today: true, Evidence: "vừa tạo", CustomerCode: "S063", CustomerEvidence: "S063",
 		}},
@@ -47,6 +60,14 @@ func TestZaloHandoverOrderSearch(t *testing.T) {
 				t.Fatalf("search = %q, want %q", got, tc.want)
 			}
 		})
+	}
+	query := zaloHandoverOrderQuery(zaloHandoverOrderTarget{
+		ExistingOrder: true, FromDate: "2026-12-08", ToDate: "2026-12-08", DateEvidence: "hôm qua",
+		CustomerCode: "LS22", CustomerEvidence: "tkc",
+	}, "Em ơi đơn hôm qua của tkc e soạn gửi trước cho c nhé", aliases)
+	if query["search"] != "đơn hàng" || query["from_date"] != "2026-12-08" ||
+		query["to_date"] != "2026-12-08" || query["customer_code"] != "LS22" {
+		t.Fatalf("unexpected structured S062 lookup: %#v", query)
 	}
 }
 
@@ -105,6 +126,7 @@ func TestZaloHandoverOrderERPReadsAreScopedAndInternal(t *testing.T) {
 
 	var erpReads int
 	var slowERP, erpCanceled bool
+	explicitWindow := false
 	http.DefaultTransport = warehouseFixtureTransport(func(req *http.Request) (*http.Response, error) {
 		var body string
 		switch req.URL.Path {
@@ -126,11 +148,20 @@ func TestZaloHandoverOrderERPReadsAreScopedAndInternal(t *testing.T) {
 				return nil, err
 			}
 			wantFrom, wantTo := orderCreationRange(time.Now(), 0)
+			if explicitWindow {
+				wantFrom, wantTo = "08/12/2026", "08/12/2026"
+			}
 			if query["TU_NGAY"] != wantFrom || query["DEN_NGAY"] != wantTo {
 				return nil, fmt.Errorf("unexpected ERP date window: %v", query)
 			}
-			body = `{"data":[{"SO_DON_HANG":"DHWS900001","MA_KHACH_HANG":[123,"TEST001 - Own"],"GHI_CHU":"private note"},
-				{"SO_DON_HANG":"DHWS900003","MA_KHACH_HANG":[456,"TEST999 - Other"],"TRANG_THAI":"5"}]}`
+			if explicitWindow {
+				body = `{"data":[{"SO_DON_HANG":"DHWS900062","MA_KHACH_HANG":[622,"LS22 - LS2 Store Trần Khát Chân"],"THOI_GIAN_TAO":"2026-12-08 13:08:44"},
+					{"SO_DON_HANG":"DHWS900063","MA_KHACH_HANG":[623,"S062 - G Sports"],"THOI_GIAN_TAO":"2026-12-08 14:00:00"},
+					{"SO_DON_HANG":"DHWS900064","MA_KHACH_HANG":[624,"TEST999 - Other"],"THOI_GIAN_TAO":"2026-12-08 15:00:00"}]}`
+			} else {
+				body = `{"data":[{"SO_DON_HANG":"DHWS900001","MA_KHACH_HANG":[123,"TEST001 - Own"],"GHI_CHU":"private note"},
+					{"SO_DON_HANG":"DHWS900003","MA_KHACH_HANG":[456,"TEST999 - Other"],"TRANG_THAI":"5"}]}`
+			}
 		default:
 			return nil, fmt.Errorf("unexpected upstream path %s", req.URL.Path)
 		}
@@ -174,6 +205,41 @@ func TestZaloHandoverOrderERPReadsAreScopedAndInternal(t *testing.T) {
 		t.Fatalf("unexpected upstream counts: %d ERP reads, %d other", erpReads, unexpectedBackendCalls.Load())
 	}
 
+	explicitWindow = true
+	s062 := permissions
+	s062.CustomerCode = "S062 - G Sports kí gửi"
+	s062.CustomerCodes = []string{
+		"S062 - G Sports kí gửi",
+		"LS22 - LS2 Store Trần Khát Chân",
+	}
+	caseMessage := "Em ơi đơn hôm qua của tkc e soạn gửi trước cho c nhé"
+	caseSentAt := time.Date(2026, 12, 9, 8, 1, 40, 0, time.FixedZone("ICT", 7*60*60))
+	caseClassifier := func(_ context.Context, _ string, gotText string, aliases []string) (zaloHandoverOrderTarget, bool) {
+		if gotText != caseMessage || !slices.Contains(aliases, "LS22 - LS2 Store Trần Khát Chân") {
+			t.Fatalf("classifier lost S062 context: text=%q aliases=%v", gotText, aliases)
+		}
+		return zaloHandoverOrderTarget{
+			ExistingOrder:    true,
+			FromDate:         "2026-12-08",
+			ToDate:           "2026-12-08",
+			DateEvidence:     "hôm qua",
+			CustomerCode:     "LS22",
+			CustomerEvidence: "tkc",
+		}, true
+	}
+	outcome := handleZaloHandoverOrderAction(t.Context(), stockFixtureTenant, "fixture-public-token",
+		sign(s062), caseMessage, caseSentAt, caseClassifier)
+	if outcome.Handled || outcome.Reply != "" || outcome.StaffEvidence != "Tra ERP: tìm thấy một đơn phù hợp DHWS900062." {
+		t.Fatalf("S062 yesterday handoff lookup = %+v", outcome)
+	}
+	if erpReads != 2 || unexpectedBackendCalls.Load() != 0 {
+		t.Fatalf("S062 lookup made unexpected upstream calls: orders=%d other=%d", erpReads, unexpectedBackendCalls.Load())
+	}
+	if engine.TakeAwaitingFollowup(t.Context(), engine.BuildSessionKey(s062.ChannelID, s062.ZaloUserID, s062.ZaloGroupID)) {
+		t.Fatal("S062 internal lookup sent or queued a customer follow-up")
+	}
+
+	explicitWindow = false
 	slowERP = true
 	lookupCtx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()

@@ -64,7 +64,7 @@ func TestRespondWithMockDataV2InventoryVisibility(t *testing.T) {
 	run := func(agentType string) string {
 		rec := httptest.NewRecorder()
 		c, _ := gin.CreateTestContext(rec)
-		respondWithMockDataV2(c, "inventory", "SP001", 10, nil, "all", "", "t", nil, "u", agentType)
+		respondWithMockDataV2(c, "inventory", "SP001", 10, nil, "all", "", "t", nil, "u", agentType, orderLookupFilter{})
 		return rec.Body.String()
 	}
 
