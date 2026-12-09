@@ -425,6 +425,8 @@ export default {
   work_calendar_title: 'Work calendar',
   work_calendar_intro: 'Choose the days your company works. [today+N] in Cloudify order notification templates skips weekly days off and specific holidays.',
   work_calendar_working_days: 'Weekly working days',
+  work_calendar_holiday_sheet_url: 'Google Sheets holiday link',
+  work_calendar_holiday_sheet_hint: 'Paste the published link to a tab with a date or Ngày nghỉ column. The app must be able to read it without signing in.',
   work_calendar_specific_holidays: 'Specific holidays',
   work_calendar_holiday_hint: 'Enter one date per line in DD/MM/YYYY or YYYY-MM-DD format.',
   work_calendar_read_only: 'You can view this work calendar but cannot edit it.',

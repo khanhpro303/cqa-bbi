@@ -1,6 +1,7 @@
 package cloudifyorders
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"time"
@@ -270,8 +271,12 @@ func orDefault(v, def string) string {
 	return v
 }
 
-func (s Settings) renderNotice(event models.CloudifyOrderEvent, now time.Time) string {
-	return Render(s.WorkCalendar.renderDates(s.Templates[event.Kind], now), event)
+func (s Settings) renderNotice(ctx context.Context, event models.CloudifyOrderEvent, now time.Time) (string, error) {
+	tpl, err := s.WorkCalendar.resolveDates(ctx, s.Templates[event.Kind], now)
+	if err != nil {
+		return "", err
+	}
+	return Render(tpl, event), nil
 }
 
 // Render fills a template for one event.

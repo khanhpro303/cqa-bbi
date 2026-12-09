@@ -251,7 +251,10 @@ func sendPricelessPersonalOrder(ctx context.Context, database *gorm.DB, sender I
 		}
 		return false, err
 	}
-	text := RenderForPricelessGroup(current, event, now)
+	text, err := RenderForPricelessGroup(ctx, current, event, now)
+	if err != nil {
+		return false, err
+	}
 	if text == "" {
 		target.Stopped = DeliverySkipped
 		return false, nil

@@ -424,6 +424,8 @@ export default {
   work_calendar_title: 'Lịch làm việc',
   work_calendar_intro: 'Chọn những ngày công ty làm việc. [today+N] trong mẫu tin báo đơn Cloudify sẽ bỏ qua các ngày nghỉ hằng tuần và ngày nghỉ cụ thể.',
   work_calendar_working_days: 'Ngày làm việc hằng tuần',
+  work_calendar_holiday_sheet_url: 'Link Google Sheets ngày nghỉ',
+  work_calendar_holiday_sheet_hint: 'Dán link xuất bản của tab có cột Ngày nghỉ hoặc date. App cần đọc được link mà không cần đăng nhập.',
   work_calendar_specific_holidays: 'Ngày nghỉ cụ thể',
   work_calendar_holiday_hint: 'Mỗi dòng một ngày theo DD/MM/YYYY hoặc YYYY-MM-DD.',
   work_calendar_read_only: 'Bạn đang xem lịch làm việc ở chế độ chỉ đọc.',

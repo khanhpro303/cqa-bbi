@@ -103,21 +103,26 @@ func ownerNoticeKind(kind string) bool { return kind == KindCreated || kind == K
 
 // RenderForPricelessGroup is the notice a group with an owner gets instead
 // of the usual one: no unit price, amount, total or amount to collect.
-func RenderForPricelessGroup(settings Settings, event models.CloudifyOrderEvent, now time.Time) string {
-	switch {
-	case ownerNoticeKind(event.Kind):
-		tpl := settings.WorkCalendar.renderDates(settings.GroupTemplates[event.Kind], now)
-		return renderOrderNotice(tpl, event, "", true)
-	case IsDeliveryKind(event.Kind) || IsOrderProgressKind(event.Kind):
+func RenderForPricelessGroup(ctx context.Context, settings Settings, event models.CloudifyOrderEvent, now time.Time) (string, error) {
+	if ownerNoticeKind(event.Kind) {
+		tpl, err := settings.WorkCalendar.resolveDates(ctx, settings.GroupTemplates[event.Kind], now)
+		if err != nil {
+			return "", err
+		}
+		return renderOrderNotice(tpl, event, "", true), nil
+	}
+	if IsDeliveryKind(event.Kind) || IsOrderProgressKind(event.Kind) {
 		// Hide the order total and the amount the shipper collects.
 		priceless := event
 		priceless.Total = 0
-		text := settings.WorkCalendar.renderDates(settings.Templates[event.Kind], now)
-		text = strings.NewReplacer("{tien_thu}", "", "{tong_tien}", "").Replace(text)
-		return Render(text, priceless)
-	default:
-		return settings.renderNotice(event, now)
+		tpl, err := settings.WorkCalendar.resolveDates(ctx, settings.Templates[event.Kind], now)
+		if err != nil {
+			return "", err
+		}
+		text := strings.NewReplacer("{tien_thu}", "", "{tong_tien}", "").Replace(tpl)
+		return Render(text, priceless), nil
 	}
+	return settings.renderNotice(ctx, event, now)
 }
 
 // RenderOwnerNotice fills an owner template and makes sure the text opens
@@ -365,17 +370,23 @@ func deliverOwnerNotice(ctx context.Context, database *gorm.DB, settings Setting
 	}
 	var advanced bool
 	var routes []string
-	ownerTemplate := settings.WorkCalendar.renderDates(settings.OwnerTemplates[event.Kind], now)
-	staffTemplate := ownerTemplate
-	if event.Kind == KindCreated && strings.Contains(ownerTemplate, "{giu_don_cong_no}") {
-		private, staff := ownerDebtHoldText(ctx, database, event, ma, settings.PaymentAccount)
-		ownerTemplate = strings.ReplaceAll(ownerTemplate, "{giu_don_cong_no}", private)
-		staffTemplate = strings.ReplaceAll(staffTemplate, "{giu_don_cong_no}", staff)
-	}
+	var ownerTemplate, staffTemplate string
 	for _, target := range targets {
 		if state := done[target.CustomerID]; state != nil {
 			routes = append(routes, firstNonEmptyString(state.Route, state.Stopped))
 			continue
+		}
+		if ownerTemplate == "" {
+			ownerTemplate, err = settings.WorkCalendar.resolveDates(ctx, settings.OwnerTemplates[event.Kind], now)
+			if err != nil {
+				return "", "", advanced, err
+			}
+			staffTemplate = ownerTemplate
+			if event.Kind == KindCreated && strings.Contains(ownerTemplate, "{giu_don_cong_no}") {
+				private, staff := ownerDebtHoldText(ctx, database, event, ma, settings.PaymentAccount)
+				ownerTemplate = strings.ReplaceAll(ownerTemplate, "{giu_don_cong_no}", private)
+				staffTemplate = strings.ReplaceAll(staffTemplate, "{giu_don_cong_no}", staff)
+			}
 		}
 		text := RenderOwnerNotice(ownerTemplate, event, target.GroupNames())
 		if text == "" {

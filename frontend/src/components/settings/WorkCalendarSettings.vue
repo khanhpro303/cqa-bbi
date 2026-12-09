@@ -42,6 +42,21 @@
         />
       </div>
 
+      <v-text-field
+        v-model="holidaySheetURL"
+        :label="$t('work_calendar_holiday_sheet_url')"
+        :hint="$t('work_calendar_holiday_sheet_hint')"
+        type="url"
+        placeholder="https://docs.google.com/spreadsheets/d/e/…/pub"
+        autocomplete="off"
+        persistent-hint
+        variant="outlined"
+        :readonly="!canEdit"
+        :disabled="saving"
+        class="mb-4"
+        data-testid="work-calendar-holiday-sheet"
+      />
+
       <v-textarea
         v-model="holidayDates"
         :label="$t('work_calendar_specific_holidays')"
@@ -77,6 +92,7 @@ import api from '../../api'
 interface WorkCalendar {
   weekly_days_off: number[]
   holiday_dates: string[]
+  holiday_sheet_url: string
 }
 
 const props = defineProps<{ tenantId: string, canEdit: boolean }>()
@@ -94,6 +110,7 @@ const weekdays = [
 
 const workingDays = ref<number[]>([1, 2, 3, 4, 5, 6])
 const holidayDates = ref('')
+const holidaySheetURL = ref('')
 const loading = ref(false)
 const loaded = ref(false)
 const saving = ref(false)
@@ -106,6 +123,7 @@ function apply(calendar: WorkCalendar) {
   const daysOff = new Set(calendar.weekly_days_off)
   workingDays.value = allDays.filter(day => !daysOff.has(day))
   holidayDates.value = calendar.holiday_dates.join('\n')
+  holidaySheetURL.value = calendar.holiday_sheet_url ?? ''
 }
 
 async function load() {
@@ -137,6 +155,7 @@ async function save() {
   }
   const calendar: WorkCalendar = {
     weekly_days_off: allDays.filter(day => !workingDays.value.includes(day)),
+    holiday_sheet_url: holidaySheetURL.value.trim(),
     holiday_dates: holidayDates.value.split(/\r?\n/).map(date => date.trim()).filter(Boolean),
   }
   const tenant = props.tenantId
