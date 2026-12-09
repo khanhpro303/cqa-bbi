@@ -41,6 +41,19 @@ Vào **AI Engine**, mục **Báo đơn hàng Cloudify cho khách qua Zalo**:
 | Mẫu tin | xem `settings.go` | Biến: `{ma_don} {khach_hang} {trang_thai} {trang_thai_cu} {tong_tien} {ngay}` |
 | VietQR thanh toán | chưa cấu hình | Thêm các mã trong **Cấu hình chi tiết** và chọn mã dùng cho phiếu xác nhận. |
 
+## Cộng ngày làm việc trong mẫu tin Zalo
+
+Mẫu tin văn bản dùng được `[today]` cho ngày gửi theo giờ Việt Nam và `[today+N]` để cộng N ngày làm việc, bắt đầu đếm từ ngày kế tiếp. Ngày hiển thị theo dạng `dd/mm/yyyy`. Biến `{ngay}` vẫn hiển thị ngày của đơn hàng hoặc bảng kê.
+
+Trong **Cài đặt → Lịch làm việc**, đánh dấu các ngày công ty đi làm hằng tuần và nhập các ngày nghỉ cụ thể, mỗi ngày một dòng. Mặc định chọn Thứ Hai đến Thứ Bảy. Nếu gửi vào Thứ Sáu và Thứ Hai là ngày làm việc, `[today+2]` hiển thị ngày Thứ Hai. Nếu Thứ Hai được thêm vào danh sách nghỉ, kết quả sẽ là Thứ Ba.
+
+Mẫu **Thông báo 1 · Đơn đã duyệt, bắt đầu soạn** có thể dùng:
+
+```
+SOẠN HÀNG {ma_don}
+Đơn hàng {ma_don} của anh/chị đã được chuyển sang bộ phận kho và bắt đầu soạn. Nếu không có thay đổi về chi tiết đặt hàng, đơn hàng dự kiến sẽ được giao vào ngày [today+2].
+```
+
 ## Cấu hình VietQR thanh toán
 
 - Bấm **Thêm mã** và nhập tên, ngữ cảnh sử dụng, mã BIN, số tài khoản hoặc bí danh và tên chủ tài khoản. Ví dụ, tạo một mã để thu tiền đơn hàng và một mã để thu thêm phí vận chuyển. Tên và mô tả được lưu cùng từng mã để tích hợp AI có thể dùng sau này.

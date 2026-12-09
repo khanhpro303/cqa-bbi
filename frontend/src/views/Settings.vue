@@ -267,6 +267,11 @@
         </v-card>
 
         <NotificationRoutesSettings v-if="activeTab === 'notifications'" :tenant-id="tenantId" />
+        <WorkCalendarSettings
+          v-if="activeTab === 'work-calendar'"
+          :tenant-id="tenantId"
+          :can-edit="authStore.canEdit('settings')"
+        />
       </v-col>
     </v-row>
 
@@ -283,6 +288,7 @@ import AIProviderIcon from '../components/AIProviderIcon.vue'
 import FacebookAccountManager from '../components/FacebookAccountManager.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import NotificationRoutesSettings from '../components/settings/NotificationRoutesSettings.vue'
+import WorkCalendarSettings from '../components/settings/WorkCalendarSettings.vue'
 import { notificationRoutesText } from '../components/settings/notificationRoutesLocale'
 import { useAuthStore } from '../stores/auth'
 import {
@@ -308,7 +314,7 @@ const t = i18n.t
 const locale = i18n.locale ?? ref('vi')
 const tenantId = computed(() => route.params.tenantId as string)
 
-const settingsTabs = ['ai', 'analysis', 'notifications', 'general', 'facebook']
+const settingsTabs = ['ai', 'analysis', 'notifications', 'work-calendar', 'general', 'facebook']
 const requestedTab = typeof route.query.tab === 'string' && settingsTabs.includes(route.query.tab) ? route.query.tab : ''
 const activeTab = ref(typeof route.query.facebook_link === 'string' ? 'facebook' : requestedTab || 'ai')
 const providerPriorities = ref<HTMLElement | null>(null)
@@ -323,6 +329,7 @@ const tabs = [
   { label: 'ai_config', value: 'ai', icon: 'mdi-robot' },
   { label: 'analysis_settings', value: 'analysis', icon: 'mdi-chart-bar' },
   { label: '', value: 'notifications', icon: 'mdi-bell-cog-outline' },
+  { label: 'work_calendar_tab', value: 'work-calendar', icon: 'mdi-calendar-week' },
   { label: 'general', value: 'general', icon: 'mdi-cog' },
   { label: 'facebook_account', value: 'facebook', icon: 'mdi-facebook' },
 ]

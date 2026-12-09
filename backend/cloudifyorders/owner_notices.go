@@ -103,18 +103,20 @@ func ownerNoticeKind(kind string) bool { return kind == KindCreated || kind == K
 
 // RenderForPricelessGroup is the notice a group with an owner gets instead
 // of the usual one: no unit price, amount, total or amount to collect.
-func RenderForPricelessGroup(settings Settings, event models.CloudifyOrderEvent) string {
+func RenderForPricelessGroup(settings Settings, event models.CloudifyOrderEvent, now time.Time) string {
 	switch {
 	case ownerNoticeKind(event.Kind):
-		return renderOrderNotice(settings.GroupTemplates[event.Kind], event, "", true)
+		tpl := settings.WorkCalendar.renderDates(settings.GroupTemplates[event.Kind], now)
+		return renderOrderNotice(tpl, event, "", true)
 	case IsDeliveryKind(event.Kind) || IsOrderProgressKind(event.Kind):
 		// Hide the order total and the amount the shipper collects.
 		priceless := event
 		priceless.Total = 0
-		text := strings.NewReplacer("{tien_thu}", "", "{tong_tien}", "").Replace(settings.Templates[event.Kind])
+		text := settings.WorkCalendar.renderDates(settings.Templates[event.Kind], now)
+		text = strings.NewReplacer("{tien_thu}", "", "{tong_tien}", "").Replace(text)
 		return Render(text, priceless)
 	default:
-		return Render(settings.Templates[event.Kind], event)
+		return settings.renderNotice(event, now)
 	}
 }
 
@@ -363,7 +365,7 @@ func deliverOwnerNotice(ctx context.Context, database *gorm.DB, settings Setting
 	}
 	var advanced bool
 	var routes []string
-	ownerTemplate := settings.OwnerTemplates[event.Kind]
+	ownerTemplate := settings.WorkCalendar.renderDates(settings.OwnerTemplates[event.Kind], now)
 	staffTemplate := ownerTemplate
 	if event.Kind == KindCreated && strings.Contains(ownerTemplate, "{giu_don_cong_no}") {
 		private, staff := ownerDebtHoldText(ctx, database, event, ma, settings.PaymentAccount)
