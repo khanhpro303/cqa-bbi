@@ -349,6 +349,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.POST("/jobs/:jobId/reconciliation-send/active", middleware.RequirePermission("jobs", "w"), handlers.SetReconciliationSendActive)
 			tenant.GET("/jobs/:jobId/customer-debt", middleware.RequirePermission("jobs", "r"), middleware.RequirePermission("crm", "r"), handlers.GetCustomerDebtReport)
 			tenant.POST("/jobs/:jobId/customer-debt/run", middleware.RequirePermission("jobs", "w"), middleware.RequirePermission("crm", "r"), middleware.RateLimit(10), handlers.RunCustomerDebtReport)
+			tenant.GET("/jobs/:jobId/customer-debt/details", middleware.RequirePermission("jobs", "r"), middleware.RequirePermission("crm", "r"), middleware.RateLimit(10), handlers.GetCustomerDebtDetails)
 			tenant.GET("/jobs/:jobId/customer-debt/excel", middleware.RequirePermission("jobs", "r"), middleware.RequirePermission("crm", "r"), middleware.RateLimit(10), handlers.DownloadCustomerDebtExcel)
 			tenant.POST("/jobs/:jobId/customer-debt/reminder/preview", middleware.RequirePermission("jobs", "w"), middleware.RequirePermission("crm", "r"), middleware.RateLimit(10), handlers.PreviewCustomerDebtReminder)
 			tenant.POST("/jobs/:jobId/customer-debt/reminder/send", middleware.RequirePermission("jobs", "w"), middleware.RequirePermission("crm", "w"), middleware.RateLimit(10), handlers.SendCustomerDebtReminder)

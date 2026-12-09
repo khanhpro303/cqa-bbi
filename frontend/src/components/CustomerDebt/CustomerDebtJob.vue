@@ -44,30 +44,54 @@
           <p v-if="report.due_dates_estimated" class="text-caption text-medium-emphasis mt-2">{{ $t('debt_due_dates_estimated') }}</p>
         </v-card>
 
-        <div class="debt-summary-grid mb-4">
-          <v-card v-for="metric in metrics" :key="metric.field" variant="flat" border class="pa-4">
-            <div class="text-body-2 text-medium-emphasis">{{ $t(metric.label, { days: soonDays }) }}</div>
-            <div class="text-h6 font-weight-bold mt-1" :class="metric.field === 'overdue_amount' && report.totals.overdue_amount > 0 ? 'text-error' : undefined">
-              {{ amount(report.totals[metric.field]) }}
-            </div>
-            <p v-if="metric.field === 'total_outstanding'" class="text-caption text-medium-emphasis mt-1">
-              {{ $t('debt_open_items', { count: report.totals.open_items }) }}
-            </p>
-            <p v-if="metric.field === 'overdue_amount'" class="text-caption text-medium-emphasis mt-1">
-              {{ $t('debt_overdue_items', { count: report.totals.overdue_items }) }}
-            </p>
-          </v-card>
-        </div>
-
-        <v-card variant="flat" border class="pa-4 mb-4">
-          <h2 class="text-subtitle-1 font-weight-bold mb-3">{{ $t('debt_aging') }}</h2>
-          <dl class="debt-summary-grid">
-            <div v-for="bucket in aging" :key="bucket.field">
-              <dt class="text-body-2 text-medium-emphasis">{{ $t(bucket.label) }}</dt>
-              <dd class="text-body-2 font-weight-bold">{{ amount(report.totals[bucket.field]) }}</dd>
+        <div class="debt-scorecards mb-4">
+          <dl
+            v-for="group in metricGroups"
+            :key="group.name"
+            class="debt-score-group"
+            :class="`debt-score-group--${group.name}`"
+          >
+            <div
+              v-for="metric in group.metrics"
+              :key="metric.field"
+              class="debt-score-card"
+              :class="{ 'debt-score-card--overdue': metric.field === 'overdue_amount' && report.totals.overdue_amount > 0 }"
+            >
+              <dt class="debt-score-label">{{ $t(metric.label, { days: soonDays }) }}</dt>
+              <dd class="debt-score-value">{{ amount(report.totals[metric.field]) }}</dd>
+              <dd v-if="metric.count" class="debt-score-count">
+                {{ $t(metric.count.label, { count: report.totals[metric.count.field] }) }}
+              </dd>
             </div>
           </dl>
-        </v-card>
+        </div>
+
+        <section class="debt-aging mb-4" aria-labelledby="debt-aging-title">
+          <h2 id="debt-aging-title" class="debt-aging-title">{{ $t('debt_aging') }}</h2>
+          <table class="debt-aging-table" aria-labelledby="debt-aging-title">
+            <thead>
+              <tr>
+                <th scope="col">{{ $t('debt_aging_range') }}</th>
+                <th scope="col" class="debt-aging-number">{{ $t('debt_aging_amount') }}</th>
+                <th scope="col" class="debt-aging-number">{{ $t('debt_aging_share') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="bucket in agingBuckets" :key="bucket.label">
+                <th scope="row">{{ $t(bucket.label) }}</th>
+                <td class="debt-aging-number debt-aging-amount">{{ amount(bucket.amount) }}</td>
+                <td class="debt-aging-number">
+                  <div class="debt-aging-share">
+                    <span class="debt-aging-track" aria-hidden="true">
+                      <span class="debt-aging-fill" :style="{ width: `${bucket.share * 100}%` }" />
+                    </span>
+                    <span>{{ shareFormat.format(bucket.share) }}</span>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
 
         <v-card variant="flat" border>
           <div class="d-flex flex-wrap ga-2 justify-space-between align-center pa-4">
@@ -183,21 +207,46 @@ const scheduleText = computed(() => {
 let poll: ReturnType<typeof setTimeout> | undefined
 const request = new AbortController()
 
-const metrics = [
-  { field: 'total_outstanding', label: 'debt_total' },
-  { field: 'due_amount', label: 'debt_due' },
-  { field: 'overdue_amount', label: 'debt_overdue' },
-  { field: 'due_today_amount', label: 'debt_today' },
-  { field: 'due_soon_amount', label: 'debt_soon' },
-  { field: 'unknown_due_amount', label: 'debt_unknown' },
-  { field: 'credit_amount', label: 'debt_credit' },
-] as const
+type DebtMetric = {
+  field: keyof CustomerDebtTotals
+  label: string
+  count?: { field: keyof CustomerDebtTotals; label: string }
+}
+
+const metricGroups: { name: 'primary' | 'secondary'; metrics: DebtMetric[] }[] = [
+  {
+    name: 'primary',
+    metrics: [
+      { field: 'total_outstanding', label: 'debt_total', count: { field: 'open_items', label: 'debt_open_items' } },
+      { field: 'due_amount', label: 'debt_due' },
+      { field: 'overdue_amount', label: 'debt_overdue', count: { field: 'overdue_items', label: 'debt_overdue_items' } },
+    ],
+  },
+  {
+    name: 'secondary',
+    metrics: [
+      { field: 'due_today_amount', label: 'debt_today' },
+      { field: 'due_soon_amount', label: 'debt_soon' },
+      { field: 'unknown_due_amount', label: 'debt_unknown' },
+      { field: 'credit_amount', label: 'debt_credit' },
+    ],
+  },
+]
 const aging = [
   { field: 'overdue_1_30', label: 'debt_aging_1_30' },
   { field: 'overdue_31_60', label: 'debt_aging_31_60' },
   { field: 'overdue_61_90', label: 'debt_aging_61_90' },
   { field: 'overdue_over_90', label: 'debt_aging_90_plus' },
 ] as const
+const agingBuckets = computed(() => {
+  const totals = report.value?.totals
+  const overdue = totals?.overdue_amount ?? 0
+  return aging.map(({ field, label }) => {
+    const balance = totals?.[field] ?? 0
+    return { label, amount: balance, share: overdue > 0 ? balance / overdue : 0 }
+  })
+})
+const shareFormat = computed(() => new Intl.NumberFormat(locale.value, { style: 'percent', maximumFractionDigits: 1 }))
 const headers = computed(() => [
   { title: t('debt_customer'), key: 'name' },
   { title: t('debt_total'), key: 'totals.total_outstanding', align: 'end' },
@@ -266,10 +315,188 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
-.debt-summary-grid {
+.debt-scorecards,
+.debt-aging {
+  container-type: inline-size;
+}
+
+.debt-score-group {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin: 0;
+}
+
+.debt-score-group--primary {
+  --debt-score-size: 1.625rem;
+  margin-block-end: 0.75rem;
+}
+
+.debt-score-group--primary > :first-child {
+  grid-column: 1 / -1;
+}
+
+.debt-score-card {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0.375rem;
+  min-inline-size: 0;
+  padding: 0.875rem;
+}
+
+.debt-score-card,
+.debt-aging {
+  border: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 0.75rem;
+  background: rgb(var(--v-theme-surface));
+}
+
+.debt-score-card--overdue {
+  border-color: rgba(var(--v-theme-primary), 0.35);
+}
+
+.debt-score-card--overdue .debt-score-value {
+  color: color-mix(in srgb, rgb(var(--v-theme-primary)) 76%, rgb(var(--v-theme-on-surface)));
+}
+
+.debt-score-label,
+.debt-score-count {
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+  line-height: 1.35;
+}
+
+.debt-score-label {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.debt-score-value {
+  min-block-size: 1.2em;
+  margin: 0;
+  overflow-x: auto;
+  font-size: clamp(1rem, 3.5cqi, var(--debt-score-size, 1.25rem));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.debt-score-count {
+  margin: 0;
+  font-size: 0.75rem;
+}
+
+.debt-aging-title {
+  margin: 0;
+  padding: 1rem;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.debt-aging-table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  text-align: start;
+}
+
+.debt-aging-table thead {
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.debt-aging-table :is(th, td) {
+  padding: 0.625rem 1rem;
+  border-block-start: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+
+.debt-aging-table th {
+  font-weight: 500;
+}
+
+.debt-aging-table th:first-child {
+  text-align: start;
+}
+
+.debt-aging-number {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.debt-aging-amount {
+  font-weight: 650;
+}
+
+.debt-aging-share {
+  display: grid;
+  grid-template-columns: minmax(3rem, 1fr) 4.5em;
+  align-items: center;
+  column-gap: 0.75rem;
+}
+
+.debt-aging-track {
+  block-size: 0.375rem;
+  background: rgba(var(--v-theme-on-surface), 0.08);
+}
+
+.debt-aging-track,
+.debt-aging-fill {
+  border-radius: 100px;
+}
+
+.debt-aging-fill {
+  display: block;
+  block-size: 100%;
+  max-inline-size: 100%;
+  background: rgb(var(--v-theme-primary));
+}
+
+@container (min-width: 36rem) {
+  .debt-score-group--primary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .debt-score-group--primary > :first-child {
+    grid-column: auto;
+  }
+}
+
+@container (min-width: 48rem) {
+  .debt-score-group--secondary {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container (width < 36rem) {
+  .debt-score-group--primary > :first-child .debt-score-value {
+    font-size: 1.375rem;
+  }
+}
+
+@container (max-width: 25rem) {
+  .debt-aging-title {
+    padding-inline: 0.75rem;
+  }
+
+  .debt-aging-table :is(th, td) {
+    padding-inline: 0.5rem;
+  }
+
+  .debt-aging-share {
+    display: block;
+  }
+
+  .debt-aging-track {
+    display: none;
+  }
+}
+
+@container (max-width: 18rem) {
+  .debt-score-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .debt-filters {
