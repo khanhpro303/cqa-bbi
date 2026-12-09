@@ -1,0 +1,127 @@
+package cloudifyorders
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vietbui/chat-quality-agent/db/models"
+)
+
+func TestPublishedHolidayLinkAndRedirects(t *testing.T) {
+	for _, link := range []string{
+		"https://docs.google.com/spreadsheets/d/e/2PACX-demo/pubhtml?gid=101&widget=true",
+		"https://docs.google.com/spreadsheets/d/e/2PACX-demo/pub?output=csv#gid=101",
+	} {
+		want := "https://docs.google.com/spreadsheets/d/e/2PACX-demo/pub?gid=101&output=csv&single=true"
+		if got, err := normalizeHolidaySheetURL(link); err != nil || got != want {
+			t.Fatalf("publish URL = %q, err = %v, want %q", got, err, want)
+		}
+	}
+	for _, link := range []string{
+		"http://docs.google.com/spreadsheets/d/e/x/pub",
+		"https://docs.google.com/spreadsheets/d/e/x/pub?gid=wrong",
+		"https://docs.google.com@127.0.0.1/spreadsheets/d/e/x/pub",
+		"https://docs.google.com.evil.invalid/spreadsheets/d/e/x/pub",
+		"https://docs.google.com/spreadsheets/d/private/edit?gid=0",
+	} {
+		if _, err := normalizeHolidaySheetURL(link); err == nil {
+			t.Errorf("accepted invalid publish URL %q", link)
+		}
+	}
+	for _, example := range []struct {
+		link    string
+		allowed bool
+	}{
+		{"https://doc-00-aa-sheets.googleusercontent.com/pub/token?output=csv", true},
+		{"https://docs.google.com/spreadsheets/d/e/2PACX-demo/pub?output=csv", true},
+		{"https://accounts.google.com/signin", false},
+		{"https://doc-00-aa-sheets.googleusercontent.com.evil.invalid/pub/token", false},
+	} {
+		req, err := http.NewRequest(http.MethodGet, example.link, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := allowHolidaySheetRedirect(req, []*http.Request{req}); (err == nil) != example.allowed {
+			t.Errorf("redirect to %q: %v", example.link, err)
+		}
+	}
+}
+
+type holidayTestTransport func(*http.Request) (*http.Response, error)
+
+func (f holidayTestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestPublishedHolidaySheetFetchesAndCachesCSV(t *testing.T) {
+	const link = "https://docs.google.com/spreadsheets/d/e/test-cached-feed/pub?gid=4&output=csv&single=true"
+	calls := 0
+	source := holidaySheetCache{
+		client: &http.Client{Transport: holidayTestTransport(func(req *http.Request) (*http.Response, error) {
+			calls++
+			if req.URL.String() != link || req.Method != http.MethodGet || req.Header.Get("Accept") != "text/csv" {
+				t.Fatalf("wrong Google CSV request: %+v", req)
+			}
+			csv := "\uFEFFTên,Ngày nghỉ\r\nBù,14/12/2026\r\nLặp,2026-12-14\r\n,13/12/2026\r\nTrống,\r\nNăm mới,1/1/2027\r\n"
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(csv))}, nil
+		})},
+		entries: map[string]holidaySheetEntry{},
+	}
+	for range 2 {
+		got, err := source.load(t.Context(), link)
+		if err != nil || !slices.Equal(got, []string{"2026-12-13", "2026-12-14", "2027-01-01"}) {
+			t.Fatalf("published holidays = %v, err = %v", got, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("published sheet fetched %d times, want one cache miss", calls)
+	}
+	for _, invalid := range []string{"<html>Sign in</html>", "Date\n31/02/2027\n", "Ghi chú\n2027-01-01\n"} {
+		if _, err := parseHolidayCSV([]byte(invalid)); err == nil {
+			t.Errorf("accepted invalid data %q", invalid)
+		}
+	}
+	if got, err := parseHolidayCSV([]byte("Date\n")); err != nil || len(got) != 0 {
+		t.Errorf("header-only calendar = %v, err = %v", got, err)
+	}
+}
+
+func seedPublishedHolidays(t *testing.T, link string, dates []string, loadErr error) {
+	t.Helper()
+	publishedHolidays.mu.Lock()
+	publishedHolidays.entries[link] = holidaySheetEntry{dates: dates, err: loadErr, expires: time.Now().Add(time.Minute)}
+	publishedHolidays.mu.Unlock()
+	t.Cleanup(func() {
+		publishedHolidays.mu.Lock()
+		delete(publishedHolidays.entries, link)
+		publishedHolidays.mu.Unlock()
+	})
+}
+
+func TestNoticeUsesPublishedHolidaysAndReportsReadFailure(t *testing.T) {
+	const link = "https://docs.google.com/spreadsheets/d/e/test-resolve-holiday/pub?output=csv"
+	seedPublishedHolidays(t, link, []string{"2026-12-13", "2026-12-14", "2026-12-15"}, nil)
+	settings := ParseSettings(map[string]string{
+		KeyWorkCalendar:     `{"weekly_days_off":[0],"holiday_dates":["15/12/2026","16/12/2026"],"holiday_sheet_url":"` + link + `"}`,
+		KeyTplOrderApproved: "SOẠN HÀNG {ma_don} [today+2]",
+	})
+	now := time.Date(2026, 12, 11, 6, 0, 0, 0, time.UTC)
+	event := models.CloudifyOrderEvent{Kind: KindOrderApproved, OrderCode: "DHWS060343"}
+	if got, err := settings.renderNotice(t.Context(), event, now); err != nil || got != "SOẠN HÀNG DHWS060343 17/12/2026" {
+		t.Fatalf("rendered notice = %q, err = %v", got, err)
+	}
+	const failedLink = "https://docs.google.com/spreadsheets/d/e/test-failed-holiday/pub?output=csv"
+	unavailable := errors.New("holiday sheet temporarily unavailable")
+	seedPublishedHolidays(t, failedLink, nil, unavailable)
+	settings.WorkCalendar.HolidaySheetURL = failedLink
+	if got, err := settings.renderNotice(t.Context(), event, now); !errors.Is(err, unavailable) || got != "" {
+		t.Fatalf("failed feed yielded notice %q, err = %v", got, err)
+	}
+	settings.Templates[event.Kind] = "SOẠN HÀNG {ma_don} [today] [today+0]"
+	if got, err := settings.renderNotice(t.Context(), event, now); err != nil || got != "SOẠN HÀNG DHWS060343 11/12/2026 11/12/2026" {
+		t.Fatalf("zero-day notice = %q, err = %v", got, err)
+	}
+}

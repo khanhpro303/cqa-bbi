@@ -23,6 +23,11 @@ const Textarea = {
   emits: ['update:modelValue'],
   template: '<textarea :aria-label="label" :value="modelValue" :readonly="readonly" :disabled="disabled" @input="$emit(\'update:modelValue\', $event.target.value)" />',
 }
+const TextField = {
+  props: ['modelValue', 'label', 'readonly', 'disabled'],
+  emits: ['update:modelValue'],
+  template: '<input :aria-label="label" :value="modelValue" :readonly="readonly" :disabled="disabled" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+}
 const stubs = {
   VAlert: { template: '<div><slot /></div>' },
   VBtn: { props: ['disabled'], emits: ['click'], template: '<button :disabled="disabled" @click="$emit(\'click\')"><slot /></button>' },
@@ -31,6 +36,7 @@ const stubs = {
   VIcon: true,
   VProgressLinear: true,
   VTextarea: Textarea,
+  VTextField: TextField,
 }
 
 function mountCalendar(canEdit = true) {
@@ -43,12 +49,12 @@ function mountCalendar(canEdit = true) {
 describe('work calendar settings', () => {
   beforeEach(() => {
     api.get.mockReset().mockResolvedValue({
-      data: { weekly_days_off: [0, 3], holiday_dates: ['2027-04-30'] },
+      data: { weekly_days_off: [0, 3], holiday_dates: ['2027-04-30'], holiday_sheet_url: 'https://docs.google.com/spreadsheets/d/e/2PACX-old/pub?output=csv' },
     })
     api.put.mockReset().mockImplementation(async (_url: string, body: unknown) => ({ data: body }))
   })
 
-  it('loads seven working-day checkboxes and saves their day-off complement', async () => {
+  it('loads and saves the published link, specific holidays and weekly schedule', async () => {
     const wrapper = mountCalendar()
     await flushPromises()
 
@@ -58,6 +64,9 @@ describe('work calendar settings', () => {
     expect(wrapper.get<HTMLInputElement>('input[aria-label="weekday_wednesday"]').element.checked).toBe(false)
     expect(wrapper.get<HTMLInputElement>('input[aria-label="weekday_sunday"]').element.checked).toBe(false)
 
+    const sheet = wrapper.get<HTMLInputElement>('input[aria-label="work_calendar_holiday_sheet_url"]')
+    expect(sheet.element.value).toContain('2PACX-old')
+    await sheet.setValue(' https://docs.google.com/spreadsheets/d/e/2PACX-new/pubhtml?gid=0 ')
     await wrapper.get('input[aria-label="weekday_saturday"]').setValue(false)
     await wrapper.get('textarea[aria-label="work_calendar_specific_holidays"]').setValue('30/04/2027\n01/05/2027')
     await wrapper.get('[data-testid="work-calendar-save"]').trigger('click')
@@ -66,6 +75,7 @@ describe('work calendar settings', () => {
     expect(api.put).toHaveBeenCalledWith('/tenants/tenant-1/settings/work-calendar', {
       weekly_days_off: [0, 3, 6],
       holiday_dates: ['30/04/2027', '01/05/2027'],
+      holiday_sheet_url: 'https://docs.google.com/spreadsheets/d/e/2PACX-new/pubhtml?gid=0',
     })
     wrapper.unmount()
   })
@@ -79,6 +89,7 @@ describe('work calendar settings', () => {
     expect(checked).toHaveLength(6)
     expect(wrapper.find('[data-testid="work-calendar-save"]').exists()).toBe(false)
     expect(wrapper.get('textarea').attributes('readonly')).toBeDefined()
+    expect(wrapper.get('input[aria-label="work_calendar_holiday_sheet_url"]').attributes('readonly')).toBeDefined()
     expect(wrapper.text()).toContain('work_calendar_read_only')
     expect(api.put).not.toHaveBeenCalled()
     wrapper.unmount()

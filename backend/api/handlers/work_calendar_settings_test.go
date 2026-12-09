@@ -14,6 +14,7 @@ func TestSaveWorkCalendarRejectsIncompleteOrInvalidCalendar(t *testing.T) {
 		cloudifyorders.WorkCalendar{},
 		map[string]any{"weekly_days_off": []any{nil}, "holiday_dates": []string{}},
 		cloudifyorders.WorkCalendar{WeeklyDaysOff: []int{0}, HolidayDates: []string{"31/02/2027"}},
+		cloudifyorders.WorkCalendar{WeeklyDaysOff: []int{0}, HolidayDates: []string{}, HolidaySheetURL: "https://docs.google.com/spreadsheets/d/private/edit"},
 		cloudifyorders.WorkCalendar{WeeklyDaysOff: []int{0, 1, 2, 3, 4, 5, 6}, HolidayDates: []string{}},
 	} {
 		w, _ := agentsTestRequest(t, SaveWorkCalendar, http.MethodPut, "", "tenant", "owner", calendar)
@@ -52,10 +53,20 @@ func TestWorkCalendarSettingsMySQL(t *testing.T) {
 		len(other["holiday_dates"].([]any)) != 0 {
 		t.Fatalf("other company calendar: %d %s", w.Code, w.Body.String())
 	}
+	const sheet = "https://docs.google.com/spreadsheets/d/e/configured-calendar/pub?output=csv"
+	// Seed the persisted source without depending on live Google access.
+	if err := upsertPlainSetting(tenant, cloudifyorders.KeyWorkCalendar, `{"weekly_days_off":[0,6],"holiday_dates":["2027-01-01"],"holiday_sheet_url":"`+sheet+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	w, legacy := agentsTestRequest(t, SaveWorkCalendar, http.MethodPut, "", tenant, "owner",
+		map[string]any{"weekly_days_off": []int{0}, "holiday_dates": []string{"30/04/2027"}})
+	if w.Code != http.StatusOK || legacy["holiday_sheet_url"] != sheet || !slices.Equal(legacy["holiday_dates"].([]any), []any{"2027-04-30"}) {
+		t.Fatalf("legacy client update: %d %s", w.Code, w.Body.String())
+	}
 	w, cleared := agentsTestRequest(t, SaveWorkCalendar, http.MethodPut, "", tenant, "owner",
 		cloudifyorders.WorkCalendar{WeeklyDaysOff: []int{}, HolidayDates: []string{}})
 	if w.Code != http.StatusOK || len(cleared["weekly_days_off"].([]any)) != 0 ||
-		len(cleared["holiday_dates"].([]any)) != 0 {
+		len(cleared["holiday_dates"].([]any)) != 0 || cleared["holiday_sheet_url"] != "" {
 		t.Fatalf("clear calendar: %d %s", w.Code, w.Body.String())
 	}
 }

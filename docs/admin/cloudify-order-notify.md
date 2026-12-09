@@ -47,6 +47,10 @@ Mẫu tin văn bản dùng được `[today]` cho ngày gửi theo giờ Việt 
 
 Trong **Cài đặt → Lịch làm việc**, đánh dấu các ngày công ty đi làm hằng tuần và nhập các ngày nghỉ cụ thể, mỗi ngày một dòng. Mặc định chọn Thứ Hai đến Thứ Bảy. Nếu gửi vào Thứ Sáu và Thứ Hai là ngày làm việc, `[today+2]` hiển thị ngày Thứ Hai. Nếu Thứ Hai được thêm vào danh sách nghỉ, kết quả sẽ là Thứ Ba.
 
+Để đồng bộ ngày nghỉ, xuất bản tab Google Sheets ở dạng CSV và dán link vào ô **Link Google Sheets ngày nghỉ**. Tab cần đọc được mà không cần đăng nhập, có cột **Ngày nghỉ** hoặc **date**, mỗi dòng một ngày theo DD/MM/YYYY hoặc YYYY-MM-DD. App kiểm tra nguồn khi lưu và gộp ngày trong Sheet với ngày nghỉ đã nhập trong app. Mỗi ngày trùng chỉ được tính một lần. [Cách xuất bản tab Google Sheets](https://support.google.com/docs/answer/183965)
+
+App lưu tạm dữ liệu đã đọc trong tối đa 5 phút. Khi link đang dùng gặp lỗi, tin cần cộng ngày làm việc đi qua luồng thử gửi lại.
+
 Mẫu **Thông báo 1 · Đơn đã duyệt, bắt đầu soạn** có thể dùng:
 
 ```

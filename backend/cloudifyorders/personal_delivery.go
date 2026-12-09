@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -33,8 +34,7 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 			return DeliverySkipped, false, err
 		}
 	}
-	text := settings.renderNotice(event, now)
-	if text == "" {
+	if strings.TrimSpace(settings.Templates[event.Kind]) == "" {
 		return DeliverySkipped, false, nil
 	}
 	ma, err := exactOrderCustomerMA(ctx, database, event)
@@ -88,10 +88,18 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 				return DeliverySkipped, advanced, nil
 			}
 		}
-		body := text
+		var body string
 		if target.Recipient.HidePrices {
 			// The amount the shipper collects stays out of a group with an owner.
-			body = RenderForPricelessGroup(current, event, now)
+			body, err = RenderForPricelessGroup(ctx, current, event, now)
+		} else {
+			body, err = settings.renderNotice(ctx, event, now)
+		}
+		if err != nil {
+			return "", advanced, err
+		}
+		if body == "" {
+			return DeliverySkipped, advanced, nil
 		}
 		if !target.Recipient.CustomerDelivery {
 			body = personalDeliveryDraftHeading(event, ma) + "\n" + body

@@ -13,8 +13,9 @@ import (
 
 // WorkCalendar defines the days excluded when a Zalo template adds workdays.
 type WorkCalendar struct {
-	WeeklyDaysOff []int    `json:"weekly_days_off"`
-	HolidayDates  []string `json:"holiday_dates"`
+	WeeklyDaysOff   []int    `json:"weekly_days_off"`
+	HolidayDates    []string `json:"holiday_dates"`
+	HolidaySheetURL string   `json:"holiday_sheet_url"`
 }
 
 func defaultWorkCalendar() WorkCalendar {
@@ -47,16 +48,18 @@ func (c WorkCalendar) Normalize() (WorkCalendar, error) {
 			return WorkCalendar{}, errors.New("cần giữ ít nhất một ngày làm việc mỗi tuần")
 		}
 	}
+	link, err := normalizeHolidaySheetURL(c.HolidaySheetURL)
+	if err != nil {
+		return WorkCalendar{}, err
+	}
+	normalized.HolidaySheetURL = link
 	for _, raw := range c.HolidayDates {
 		value := strings.TrimSpace(raw)
 		if value == "" {
 			continue
 		}
-		date, err := time.Parse(time.DateOnly, value)
-		if err != nil {
-			date, err = time.Parse("2/1/2006", value)
-		}
-		if err != nil || date.Year() < 1 {
+		date, valid := parseHolidayDate(value)
+		if !valid {
 			return WorkCalendar{}, fmt.Errorf("ngày nghỉ %q không hợp lệ, hãy dùng DD/MM/YYYY hoặc YYYY-MM-DD", value)
 		}
 		normalized.HolidayDates = append(normalized.HolidayDates, date.Format(time.DateOnly))
@@ -64,6 +67,14 @@ func (c WorkCalendar) Normalize() (WorkCalendar, error) {
 	slices.Sort(normalized.HolidayDates)
 	normalized.HolidayDates = slices.Compact(normalized.HolidayDates)
 	return normalized, nil
+}
+
+func parseHolidayDate(value string) (time.Time, bool) {
+	date, err := time.Parse(time.DateOnly, value)
+	if err != nil {
+		date, err = time.Parse("2/1/2006", value)
+	}
+	return date, err == nil && date.Year() >= 1
 }
 
 var templateToday = regexp.MustCompile(`\[today(?:\+[0-9]+)?\]`)

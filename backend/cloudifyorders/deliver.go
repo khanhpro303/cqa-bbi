@@ -206,25 +206,32 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 	tracked, track := sender.(trackedOrderSender)
 	track = track && event.Kind == KindCreated && event.OrderID > 0 && event.OrderCode != ""
 	isReceipt := event.Kind == KindCreated && event.ReceiptData != "" && !settings.PaymentAccount.IsEmpty()
-	priced := false
+	priced, priceless := false, false
 	for _, to := range recipients {
 		priced = priced || !to.HidePrices
+		priceless = priceless || to.HidePrices
+	}
+	var pricelessText string
+	if priceless {
+		pricelessText, err = RenderForPricelessGroup(ctx, settings, event, now)
+		if err != nil {
+			return retryOrFail(event, err.Error())
+		}
 	}
 	// Groups with an owner get the order without prices; the owner gets the
 	// priced one privately (owner notices).
 	sendPriceless := func(to Recipient) error {
-		text := RenderForPricelessGroup(settings, event, now)
-		if text == "" {
+		if pricelessText == "" {
 			return errors.New("empty priceless template")
 		}
 		if !track {
-			return sender.Send(ctx, tenantID, to, text)
+			return sender.Send(ctx, tenantID, to, pricelessText)
 		}
 		return sendOrderConfirmation(ctx, database, event, ma, to, func(current models.CloudifyOrderConfirmation, _ recordReceiptPage) (string, string, error) {
 			if current.ReceiptDelivery != nil {
 				return "", "", errors.New("receipt delivery started before the group got an owner")
 			}
-			return tracked.sendTrackedText(ctx, tenantID, to, text)
+			return tracked.sendTrackedText(ctx, tenantID, to, pricelessText)
 		})
 	}
 	if !priced {
@@ -252,7 +259,10 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 			}
 		}
 	} else {
-		text := settings.renderNotice(event, now)
+		text, err := settings.renderNotice(ctx, event, now)
+		if err != nil {
+			return retryOrFail(event, err.Error())
+		}
 		if text == "" {
 			return DeliverySkipped, "empty_template"
 		}
