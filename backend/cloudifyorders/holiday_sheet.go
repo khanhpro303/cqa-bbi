@@ -135,20 +135,7 @@ func fetchPublishedHolidays(ctx context.Context, client *http.Client, link strin
 func parseHolidayCSV(data []byte) ([]string, error) {
 	reader := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(data, []byte("\uFEFF"))))
 	reader.FieldsPerRecord = -1
-	headers, err := reader.Read()
-	if err != nil {
-		return nil, errors.New("Google Sheets cần có hàng tiêu đề với cột Ngày nghỉ hoặc date")
-	}
-	column := slices.IndexFunc(headers, func(value string) bool {
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "ngày nghỉ", "ngay nghi", "date":
-			return true
-		}
-		return false
-	})
-	if column < 0 {
-		return nil, errors.New("Google Sheets cần có cột Ngày nghỉ hoặc date")
-	}
+	column := -1
 	var dates []string
 	for {
 		record, err := reader.Read()
@@ -157,6 +144,16 @@ func parseHolidayCSV(data []byte) ([]string, error) {
 		}
 		if err != nil {
 			return nil, errors.New("dữ liệu CSV của Google Sheets không hợp lệ")
+		}
+		if column < 0 {
+			column = slices.IndexFunc(record, func(value string) bool {
+				switch strings.ToLower(strings.TrimSpace(value)) {
+				case "ngày nghỉ", "ngay nghi", "date":
+					return true
+				}
+				return false
+			})
+			continue
 		}
 		if column >= len(record) || strings.TrimSpace(record[column]) == "" {
 			continue
@@ -168,6 +165,9 @@ func parseHolidayCSV(data []byte) ([]string, error) {
 			return nil, fmt.Errorf("ngày nghỉ tại dòng %d phải theo dạng DD/MM/YYYY hoặc YYYY-MM-DD", line)
 		}
 		dates = append(dates, date.Format(time.DateOnly))
+	}
+	if column < 0 {
+		return nil, errors.New("Google Sheets cần có hàng tiêu đề với cột Ngày nghỉ hoặc date")
 	}
 	slices.Sort(dates)
 	return slices.Compact(dates), nil
