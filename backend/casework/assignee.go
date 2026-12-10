@@ -17,6 +17,21 @@ type workAssignee struct {
 	name        string
 }
 
+// VerifiedMentionAssignee resolves a native mention to staff in the receiving channel.
+func VerifiedMentionAssignee(tx *gorm.DB, tenantID, channelID, zaloID, name string) (models.CustomerCase, error) {
+	assignee, err := linkedAssignee(tx, Input{TenantID: tenantID, ChannelID: channelID, AssigneeZaloID: zaloID, AssigneeName: name})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return models.CustomerCase{}, nil
+	}
+	if err == nil && assignee.userID == "" && assignee.whitelistID == "" {
+		return models.CustomerCase{}, nil
+	}
+	return models.CustomerCase{
+		AssigneeID: assignee.userID, AssigneeWhitelistID: assignee.whitelistID,
+		AssigneeZaloID: assignee.zaloID, AssigneeName: assignee.name,
+	}, err
+}
+
 func linkedAssignee(tx *gorm.DB, item Input) (workAssignee, error) {
 	if item.AssigneeZaloID == "" {
 		return workAssignee{}, nil
@@ -65,7 +80,7 @@ func linkedAssignee(tx *gorm.DB, item Input) (workAssignee, error) {
 
 	// OA resolves active whitelist mentions at ingestion. For Personal Zalo,
 	// verify the AI-selected native UID here before persisting a Zalo-only assignee.
-	if item.Source == "zalo_oa" {
+	if item.Source == "zalo_oa" || (channel.ChannelType == "zalo_oa" && whitelist.ID != "") {
 		return assignee, nil
 	}
 	if channel.ChannelType != "personal_zalo_import" || whitelist.ID == "" {

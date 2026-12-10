@@ -66,6 +66,8 @@ type GroupPermissionContext struct {
 	// ComplaintTurnID is the stable gateway message ID for cases. Personal
 	// Zalo ERP prompts use a separate, unique TurnID for each execution.
 	ComplaintTurnID string `json:"complaint_turn_id,omitempty"`
+	// ComplaintMentions come from the authenticated source message, not tool arguments.
+	ComplaintMentions []InternalWorkMention `json:"complaint_mentions,omitempty"`
 	// Staff reporting in personal Zalo 1:1 uses a verified customer target
 	// independent of the code and permissions used for ERP lookups.
 	ComplaintCustomerCode string `json:"complaint_customer_code,omitempty"`

@@ -7,12 +7,62 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 func TestRecordZaloProductDefectRequiresTurnID(t *testing.T) {
 	if _, err := RecordZaloProductDefect(context.Background(), Report{}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("missing turn ID: %v", err)
+	}
+}
+
+func TestComplaintAssignsOnlyOneVerifiedNativeMentionMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	for _, tc := range []struct {
+		name     string
+		mentions []engine.InternalWorkMention
+		want     string
+	}{
+		{name: "typed name only"},
+		{name: "unknown native tag", mentions: []engine.InternalWorkMention{{UserID: "20099"}}},
+		{name: "two verified staff", mentions: []engine.InternalWorkMention{{UserID: "20001"}, {UserID: "20002"}}},
+		{name: "one verified staff", mentions: []engine.InternalWorkMention{{UserID: "20001", DisplayName: "Bbi - Châu"}, {UserID: "20099"}, {UserID: "20001"}}, want: "20001"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tenantID, channelID := setupTenant(t)
+			for _, id := range []string{"20001", "20002"} {
+				if err := db.DB.Create(&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenantID,
+					ChannelID: channelID, ZaloUserID: id, Status: "active"}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+			stubModel(t, &fakeModel{answers: []string{`{"decision":"same","case":1}`, `{"decision":"same","case":1}`}})
+			report := Report{TenantID: tenantID, ChannelID: channelID, Source: SourceBot,
+				SubjectType: "group", SubjectID: "group", ZaloGroupID: "group", ZaloUserID: "customer",
+				Type: "delivery", Detail: "@Bbi - Châu hàng giao thiếu", TurnID: pkg.NewUUID(), SkipStaffAlert: true}
+			opened, err := Record(t.Context(), report)
+			if err != nil || opened.Case.AssigneeZaloID != "" {
+				t.Fatalf("opening with the typed name: %+v, %v", opened, err)
+			}
+			report.Mentions, report.TurnID = tc.mentions, pkg.NewUUID()
+			followup, err := Record(t.Context(), report)
+			if err != nil || followup.Case.ID != opened.Case.ID || followup.Case.AssigneeZaloID != tc.want {
+				t.Fatalf("follow-up should retain the saved case and assignee %q: %+v, %v", tc.want, followup, err)
+			}
+			if tc.want != "" {
+				report.Mentions = []engine.InternalWorkMention{{UserID: "20002"}}
+				report.TurnID = pkg.NewUUID()
+				next, err := Record(t.Context(), report)
+				if err != nil || next.Case.ID != opened.Case.ID || next.Case.AssigneeZaloID != tc.want {
+					t.Fatalf("follow-up must keep the existing assignee: %+v, %v", next, err)
+				}
+				action := PendingComplaintStaffAction(t.Context(), tenantID, report.TurnID)
+				if action != engine.ComplaintStaffAction(opened.Case.ID, "Bbi - Châu") {
+					t.Fatalf("fallback notice has wrong reference: %q", action)
+				}
+			}
+		})
 	}
 }
 

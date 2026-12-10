@@ -143,6 +143,7 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		SubjectType: "user", SubjectID: p.ZaloUserID, CustomerCode: p.CustomerCode,
 		Source: customercases.SourceBot, TurnID: p.TurnID, SubjectOnly: p.GroupGuest, Retry: p.Retry, Type: args.Type, Severity: args.Severity,
 		Title: args.Title, Detail: args.Detail, Evidence: args.Evidence,
+		Mentions: p.ComplaintMentions,
 	}
 	personalGroupStaff := p.PersonalZalo && p.ZaloGroupID != "" && !p.GroupGuest
 	personalDirectStaff := p.PersonalZalo && p.ZaloGroupID == "" && p.AgentType == "private"

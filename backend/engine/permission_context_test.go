@@ -59,6 +59,21 @@ func TestSignAndVerifyPermissionToken(t *testing.T) {
 		t.Errorf("decoded groups do not match")
 	}
 
+	if len(decoded.ComplaintMentions) != 0 {
+		t.Fatal("tokens without complaint mentions must decode without assignee candidates")
+	}
+	mention := InternalWorkMention{UserID: "20003", DisplayName: "Bbi - Châu"}
+	permCtx.Complaints = true
+	permCtx.ComplaintMentions = []InternalWorkMention{mention}
+	complaintToken, err := SignPermissionToken(permCtx, signingKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err = VerifyPermissionToken(complaintToken, signingKey)
+	if err != nil || len(decoded.ComplaintMentions) != 1 || decoded.ComplaintMentions[0] != mention {
+		t.Fatalf("verified complaint token lost its source mention: %v, %v", decoded, err)
+	}
+
 	// 3. Verify with wrong key
 	_, err = VerifyPermissionToken(token, "wrong-key")
 	if err == nil {

@@ -20,6 +20,7 @@ func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbo
 		ZaloUserID: req.SenderID, ReporterName: req.SenderName, CustomerName: req.SenderName,
 		CustomerCode: identity.Customer.CustomerCode, TurnID: personalZaloComplaintTurnID(req), Detail: req.Text,
 		SkipStaffAlert: supervisorOnly,
+		Mentions:       personalZaloComplaintMentions(req),
 	}
 	if req.ThreadType == personalZaloThreadGroup {
 		// Keep the same privacy boundary as the personal Zalo complaint tool.
@@ -75,7 +76,8 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 	}
 	notified := out.StaffNotified
 	if !notified && personalZaloHasHandoverDestination(latest) {
-		handover := sendPersonalZaloComplaintHandover(ctx, cfg, latest, req, "Khách báo lỗi sản phẩm", "",
+		handover := sendPersonalZaloComplaintHandover(ctx, cfg, latest, req, "Khách báo lỗi sản phẩm",
+			engine.ComplaintStaffAction(out.Case.ID, out.Case.AssigneeName),
 			customercases.CaseFallbackObserver(ctx, req.TenantID, turnID))
 		notified = handover != personalZaloHandoverUnavailable && handover != ""
 	}
@@ -116,11 +118,12 @@ func (ai personalZaloAI) handleInternbotProductDefect(c *gin.Context, ctx contex
 		return true, http.StatusNoContent
 	}
 	report := personalZaloProductDefectReport(ctx, req, latest, identity, true)
-	if _, err := customercases.RecordZaloProductDefect(ctx, report); err != nil {
+	out, err := customercases.RecordZaloProductDefect(ctx, report)
+	if err != nil {
 		return true, http.StatusServiceUnavailable
 	}
 	text := formatPersonalZaloInternbotDraft(req, personalZaloCaseRecorded, true, "",
-		"Đã lưu trong mục Khiếu nại. Kiểm tra lỗi sản phẩm và phản hồi khách.")
+		engine.ComplaintStaffAction(out.Case.ID, out.Case.AssigneeName)+" Kiểm tra lỗi sản phẩm và phản hồi khách.")
 	delivery, err := buildPersonalZaloInternbotDelivery(ai.cfg.EncryptionKey, req, currentMode, identity, personalZaloDirectGrant{}, text, nil)
 	if err != nil {
 		return true, http.StatusServiceUnavailable

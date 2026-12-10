@@ -41,9 +41,7 @@ func ListCustomerCases(c *gin.Context) {
 	}
 	caseType, severity, stream := c.Query("type"), c.Query("severity"), c.Query("stream")
 	q := strings.TrimSpace(c.Query("q"))
-	if caseKind == casework.Kind {
-		q = strings.TrimSpace(strings.TrimPrefix(q, "#"))
-	}
+	q = strings.TrimSpace(strings.TrimPrefix(q, "#"))
 
 	subjectType, subjectID := c.Query("subject_type"), c.Query("subject_id")
 	customerCode, channelID := strings.TrimSpace(c.Query("customer_code")), c.Query("channel_id")
@@ -103,7 +101,7 @@ func ListCustomerCases(c *gin.Context) {
 		}
 		if q != "" {
 			like := "%" + q + "%"
-			tx = tx.Where("title LIKE ? OR customer_name LIKE ? OR customer_code LIKE ? OR reporter_name LIKE ? OR work_ref LIKE ?", like, like, like, like, like)
+			tx = tx.Where("title LIKE ? OR customer_name LIKE ? OR customer_code LIKE ? OR reporter_name LIKE ? OR work_ref LIKE ? OR id = ?", like, like, like, like, like, q)
 		}
 		return tx
 	}
@@ -371,12 +369,11 @@ func UpdateCustomerCase(c *gin.Context) {
 		}
 		// Two staff can share a display name: a different user id is a
 		// different assignee.
-		if name != cc.AssigneeName || id != cc.AssigneeID {
+		if name != cc.AssigneeName || id != cc.AssigneeID ||
+			(name == "" && (cc.AssigneeZaloID != "" || cc.AssigneeWhitelistID != "")) {
 			updates["assignee_name"], updates["assignee_id"] = name, id
-			if cc.CaseKind == casework.Kind {
-				updates["assignee_zalo_id"] = ""
-				updates["assignee_whitelist_id"] = ""
-			}
+			updates["assignee_zalo_id"] = ""
+			updates["assignee_whitelist_id"] = ""
 			if name == "" {
 				event("assign", "Bỏ người phụ trách")
 			} else {

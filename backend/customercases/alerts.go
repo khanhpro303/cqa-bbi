@@ -123,6 +123,7 @@ func alertStaff(ctx context.Context, out *Outcome, r Report) bool {
 		TypeLabel: TypeLabel(c.Type), Severity: c.Severity, Title: c.Title, StatusLabel: StatusLabel(c.Status),
 		FollowupCount: c.FollowupCount, ImageCount: len(parseImages(c.Images)), FromSummary: r.Source == SourceSummary,
 		SourceGroupID: r.ZaloGroupID,
+		AssigneeName:  c.AssigneeName,
 	}
 	if st, ok := ParseSettings(ch.Metadata).Stream(c.Stream); ok {
 		a.StreamName, a.GroupID = st.Name, st.AlertGroupID
@@ -180,6 +181,7 @@ func AlertStreamMoved(ctx context.Context, c models.CustomerCase, actor string) 
 		StatusLabel: StatusLabel(c.Status), ImageCount: len(parseImages(c.Images)),
 		StreamName: st.Name, GroupID: st.AlertGroupID, MovedBy: actor,
 		SourceGroupID: c.ZaloGroupID,
+		AssigneeName:  c.AssigneeName,
 	}
 	if c.SubjectType == "group" {
 		a.ChatGroup = c.CustomerName
@@ -197,6 +199,30 @@ func CaseAlerts(ctx context.Context, tenantID, caseID string) ([]models.Customer
 		Where("tenant_id = ? AND case_id = ?", tenantID, caseID).
 		Order("created_at DESC, id DESC").Limit(100).Find(&rows).Error
 	return rows, err
+}
+
+// PendingComplaintStaffAction references the saved complaints still waiting
+// for a staff notice on this turn.
+func PendingComplaintStaffAction(ctx context.Context, tenantID, turnID string) string {
+	if db.DB == nil || turnID == "" {
+		return ""
+	}
+	var cases []models.CustomerCase
+	err := db.DB.WithContext(ctx).Model(&models.CustomerCase{}).
+		Distinct("customer_cases.id", "customer_cases.assignee_name").
+		Joins("JOIN customer_case_events ON customer_case_events.case_id = customer_cases.id").
+		Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_case_events.actor = ? AND customer_case_events.staff_notified = ? AND customer_cases.case_kind = ?",
+			tenantID, turnID, SourceBot, false, CaseKindComplaint).
+		Order("customer_cases.id").Find(&cases).Error
+	if err != nil {
+		log.Printf("[cases] load references for fallback notice: %v", err)
+		return ""
+	}
+	actions := make([]string, 0, len(cases))
+	for _, c := range cases {
+		actions = append(actions, engine.ComplaintStaffAction(c.ID, c.AssigneeName))
+	}
+	return strings.Join(actions, "\n")
 }
 
 // CaseFallbackObserver associates an actual handover result with the cases
