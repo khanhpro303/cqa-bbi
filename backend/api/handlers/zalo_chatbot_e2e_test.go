@@ -77,6 +77,10 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 		switch dest := q.Statement.Dest.(type) {
 		case *[]models.Channel:
 			*dest = []models.Channel{channel}
+		case *[]models.CRMGroup:
+			if slices.Contains(q.Statement.Vars, any(groupID)) && slices.Contains(q.Statement.Vars, any(channel.ID)) {
+				*dest = []models.CRMGroup{{ID: "fixture-crm-group", ChannelID: channel.ID, TenantID: channel.TenantID, ZaloGroupID: groupID, CustomerCode: "other-customer"}}
+			}
 		case *models.CRMGroup:
 			if slices.Contains(q.Statement.Vars, any(groupID)) {
 				*dest = models.CRMGroup{ID: "fixture-crm-group", ChannelID: channel.ID, TenantID: channel.TenantID, ZaloGroupID: groupID, CustomerCode: "other-customer"}

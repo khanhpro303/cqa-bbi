@@ -218,7 +218,7 @@ func Preview(ctx context.Context, r Report) (Outcome, error) {
 		matchCode = ""
 	}
 	r.settings = channelSettings(ctx, r.TenantID, r.ChannelID)
-	candidates, err := candidateCases(ctx, r.TenantID, r.SubjectType, r.SubjectID, matchCode, r.settings.ResolvedWindow(), r.MatchCustomerOnly)
+	candidates, err := candidateCases(ctx, r.TenantID, r.ChannelID, r.SubjectType, r.SubjectID, matchCode, r.settings.ResolvedWindow(), r.MatchCustomerOnly)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -283,7 +283,7 @@ func decideAndWrite(ctx context.Context, r Report) (Outcome, error) {
 		matchCode = ""
 	}
 	r.settings = channelSettings(ctx, r.TenantID, r.ChannelID)
-	candidates, err := candidateCases(ctx, r.TenantID, r.SubjectType, r.SubjectID, matchCode, r.settings.ResolvedWindow(), r.MatchCustomerOnly)
+	candidates, err := candidateCases(ctx, r.TenantID, r.ChannelID, r.SubjectType, r.SubjectID, matchCode, r.settings.ResolvedWindow(), r.MatchCustomerOnly)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -321,12 +321,22 @@ func decideAndWrite(ctx context.Context, r Report) (Outcome, error) {
 // the customer code's) open cases and the ones resolved within window,
 // newest first.
 func Candidates(ctx context.Context, tenantID, subjectType, subjectID, customerCode string, window time.Duration) ([]models.CustomerCase, error) {
-	return candidateCases(ctx, tenantID, subjectType, subjectID, customerCode, window, false)
+	return candidateCases(ctx, tenantID, "", subjectType, subjectID, customerCode, window, false)
 }
 
-func candidateCases(ctx context.Context, tenantID, subjectType, subjectID, customerCode string, window time.Duration, matchCustomerOnly bool) ([]models.CustomerCase, error) {
+func candidateCases(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, window time.Duration, matchCustomerOnly bool) ([]models.CustomerCase, error) {
 	q := db.DB.WithContext(ctx).Where("tenant_id = ? AND case_kind = ?", tenantID, CaseKindComplaint)
-	if matchCustomerOnly {
+	if subjectType == "group" && channelID != "" {
+		// Zalo group IDs are channel scoped. A group report can only update
+		// a case opened for that group, even if another group serves the
+		// same customer. Ignore older cases linked to a different customer.
+		q = q.Where("subject_type = ? AND subject_id = ? AND channel_id = ?", subjectType, subjectID, channelID)
+		if matchCustomerOnly {
+			q = q.Where("customer_code <> '' AND customer_code = ? AND private = ?", customerCode, false)
+		} else if customerCode != "" {
+			q = q.Where("customer_code IN ?", []string{customerCode, ""})
+		}
+	} else if matchCustomerOnly {
 		q = q.Where("customer_code <> '' AND customer_code = ? AND private = ?", customerCode, false)
 	} else if customerCode != "" {
 		q = q.Where("((subject_type = ? AND subject_id = ?) OR (customer_code = ? AND private = ?))", subjectType, subjectID, customerCode, false)

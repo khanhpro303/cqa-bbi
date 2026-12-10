@@ -91,9 +91,12 @@ func TestTrackZaloOAInternalWorkUsesStableInboundIdentity(t *testing.T) {
 	replyContext := engine.FormatZaloReplyContext(engine.ZaloReply{
 		MessageID: "original-quote", ReplyMessageID: "turn", Text: "Kiểm tra part OF600 size M-XXL",
 	})
-	saved := trackZaloOAInternalWork(context.Background(), models.Channel{ID: "channel", TenantID: "tenant"},
+	saved, saveErr := trackZaloOAInternalWork(context.Background(), models.Channel{ID: "channel", TenantID: "tenant"},
 		"group", "customer", "turn", "Khách A", "8231461891e0", "[@20003] nhờ xử lý", "lịch sử"+replyContext, replyContext, "soạn hàng",
 		[]engine.InternalWorkMention{{UserID: "20003", DisplayName: "Bbi - Châu"}}, []models.WorkAttachmentSource{file}, []string{"turn"}, at, zaloOAInternalWorkOptions{permissionFollowUp: true})
+	if saveErr != nil {
+		t.Fatal(saveErr)
+	}
 	if got.TenantID != "tenant" || got.ChannelID != "channel" || got.ThreadType != "group" || got.ThreadID != "group" ||
 		got.SenderID != "customer" || got.TurnID != "turn" || got.Source != "zalo_oa" || got.Ref != "8231461891e0" ||
 		got.ReporterName != "Khách A" || got.Text != `[tag Zalo: "Bbi - Châu"] nhờ xử lý` || !got.Handover || !got.PermissionFollowUp || !got.At.Equal(at) ||
@@ -217,6 +220,27 @@ func TestZaloOALiveWorkEligibilityProtectsGroupAndStaffTraffic(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := zaloOALiveWorkEligible(tt.signed, tt.customer, tt.staff, tt.groupID, tt.groupMember); got != tt.want {
+				t.Fatalf("eligible = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestZaloOAStaffHandoverEligibilityRequiresAddressedTrustedGroup(t *testing.T) {
+	tests := []struct {
+		name                           string
+		signed, staff, addressed, want bool
+		groupID                        string
+	}{
+		{"addressed staff in linked group", true, true, true, true, "customer-group"},
+		{"unrelated staff chatter", true, true, false, false, "customer-group"},
+		{"unsigned staff event", false, true, true, false, "customer-group"},
+		{"customer event", true, false, true, false, "customer-group"},
+		{"direct staff chat", true, true, true, false, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := zaloOAStaffHandoverEligible(tt.signed, tt.staff, tt.groupID, tt.addressed); got != tt.want {
 				t.Fatalf("eligible = %t, want %t", got, tt.want)
 			}
 		})

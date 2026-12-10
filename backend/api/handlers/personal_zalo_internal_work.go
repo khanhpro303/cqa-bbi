@@ -93,9 +93,16 @@ var trackPersonalZaloInternalWork = engine.TrackInternalWork
 type personalZaloInternalWorkOptions struct {
 	handover           bool
 	permissionFollowUp bool
+	requireWork        bool
+	suppressAlert      bool
 }
 
 func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) models.CustomerCase {
+	work, _ := recordPersonalZaloInternalWork(ctx, channel, req, source, ref, history, action, options)
+	return work
+}
+
+func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) (models.CustomerCase, error) {
 	mentions := append([]engine.InternalWorkMention(nil), req.Mentions...)
 	for _, message := range req.InternbotTurnMessages {
 		if message.SenderID == req.SenderID && !message.FromAccount {
@@ -104,7 +111,7 @@ func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, 
 	}
 	attachments := personalZaloWorkAttachments(req)
 	if (strings.TrimSpace(req.Text) == "" && len(attachments) == 0) || ctx.Err() != nil {
-		return models.CustomerCase{}
+		return models.CustomerCase{}, ctx.Err()
 	}
 	text := redactPersonalZaloInternbotSecrets(req.Text)
 	hasVideo := personalZaloHasVideo(attachments)
@@ -122,7 +129,7 @@ func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, 
 		text += "\n" + req.CurrentVideoContext
 	}
 	workParent := context.WithoutCancel(ctx)
-	if options.permissionFollowUp {
+	if options.permissionFollowUp || options.requireWork || options.suppressAlert {
 		workParent = ctx
 	}
 	workCtx, cancel := context.WithTimeout(workParent, 16*time.Second)
@@ -135,13 +142,14 @@ func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, 
 		Attachments: attachments,
 		Mentions:    mentions, MessageIDs: personalZaloInternalWorkMessageIDs(req),
 		Handover: options.handover || options.permissionFollowUp, EvaluateNew: req.ThreadType == personalZaloThreadGroup,
-		PermissionFollowUp: options.permissionFollowUp, At: time.Now(),
+		PermissionFollowUp: options.permissionFollowUp, RequireWork: options.requireWork,
+		SuppressAlert: options.suppressAlert, At: time.Now(),
 	})
 	if err != nil {
 		log.Printf("[internal-work] %s channel %s: %v", source, channel.ID, err)
-		return models.CustomerCase{}
+		return models.CustomerCase{}, err
 	}
-	return work
+	return work, nil
 }
 
 var recordPersonalZaloInternalWorkReply = engine.RecordInternalWorkReply

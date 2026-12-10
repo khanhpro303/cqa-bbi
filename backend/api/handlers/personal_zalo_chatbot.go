@@ -388,7 +388,24 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 			log.Printf("[agents] personal Zalo channel %s: no agent serves this sender here; staying silent (%s)", req.ChannelID, agentPlan.LogFields())
 			if req.ThreadType == personalZaloThreadGroup {
-				personalZaloTrackInternalWork(ctx, channel, req, "personal_zalo", "", personalZaloHandoverHistory(ctx, channel, req), "", personalZaloInternalWorkOptions{})
+				staffCalled := groupStaffKnown && groupStaff && req.Text != "" &&
+					personalZaloGroupMessageAddressed(req, sessionConfig) &&
+					!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionKeyword) &&
+					!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword)
+				required := staffCalled && personalZaloHandoverRequested(req.Text)
+				useHandover := staffCalled && (required || !engine.ParseInternalWorkAlertSettings(channel.Metadata).Enabled)
+				work, workErr := recordPersonalZaloInternalWork(ctx, channel, req, "personal_zalo", "",
+					personalZaloHandoverHistory(ctx, channel, req), "", personalZaloInternalWorkOptions{
+						handover: required, requireWork: required, suppressAlert: useHandover,
+					})
+				if useHandover && work.ID != "" && work.WorkRef != "" {
+					c.JSON(http.StatusOK, gin.H{"reply": sendPersonalZaloStaffWork(ctx, cfg, channel, req, work, "", "")})
+					return
+				}
+				if required || (staffCalled && errors.Is(workErr, engine.ErrInternalWorkPersistence)) {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internal_work_unavailable"})
+					return
+				}
 			}
 			c.Status(http.StatusNoContent)
 			return
@@ -507,6 +524,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			return
 		}
 		staffGroupComplaint := groupTurn.Staff && addressed
+		staffRequest := (staffGroupComplaint || (groupTurn.Staff && choiceEvidence != "")) &&
+			(req.Text != "" || len(personalZaloWorkAttachments(req)) > 0)
 		complaintEligible := customercases.EnabledFor(channel.Metadata) && (!groupTurn.Staff || staffGroupComplaint) && req.Text != ""
 		canRouteGuest := !guest || agentPlan.KeepGuestCandidates(complaintEligible)
 		if !canRouteGuest {
@@ -559,7 +578,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		handoverReason, staffAction := "", choiceEvidence
 		canHandover := addressed || !groupTurn.Staff
 		scopeWaitEligible := !groupTurn.Staff && identity.AgentType != agents.TierPrivate
-		canHandOverERPRefusal := identity.AgentType == agents.TierPublic && !groupTurn.Staff && personalZaloHasHandoverDestination(channel)
+		canHandOverERPRefusal := identity.AgentType == agents.TierPublic && (staffRequest ||
+			(!groupTurn.Staff && personalZaloHasHandoverDestination(channel)))
 		permissionFollowUp, scopeWaitRequested := false, false
 		if turn.RunFlow && !handover {
 			if addressed {
@@ -591,7 +611,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 			generation, err = ai.generate(ctx, flowCtx, channel, req, settings, personalZaloAIOptions{
 				scope: turn.FlowScope, identity: identity, guest: guest, complaint: generation.complaint,
-				canHandover: canHandover, staffGroupComplaint: staffGroupComplaint, plan: agentPlan,
+				canHandover: canHandover, staffGroupComplaint: staffGroupComplaint, staffRequest: staffRequest, plan: agentPlan,
 				memory: memory, conversation: conversation, currentText: currentText,
 				reconciliationMode: personalZaloReconciliationChatbot, scopeWait: scopeWaitEligible,
 			})
@@ -608,17 +628,21 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if permissionFollowUp {
 				ctx = permissionHandoverCtx
 			}
-			if err != nil && !generation.complaint {
+			if err != nil && !generation.complaint && !staffRequest {
 				reportPersonalZaloAIFailure(ctx, req, err)
 			}
-			if err != nil && !generation.complaint && !permissionFollowUp {
+			if err != nil && (!generation.complaint || staffRequest) && !permissionFollowUp {
 				// A customer the bot failed goes to staff, as when they ask
 				// for a person, when the channel has someone to hand to.
-				if guest || !(addressed || !groupTurn.Staff) || !personalZaloAIFailureHandover(channel.Metadata) {
+				if !staffRequest && (guest || !(addressed || !groupTurn.Staff) || !personalZaloAIFailureHandover(channel.Metadata)) {
 					c.JSON(http.StatusBadGateway, gin.H{"error": "chatbot_reply_failed"})
 					return
 				}
-				generation, err = personalZaloAIResult{handover: true}, nil
+				if staffRequest {
+					generation.handover, generation.reply, err = true, "", nil
+				} else {
+					generation, err = personalZaloAIResult{handover: true}, nil
+				}
 				handoverReason = personalZaloAIFailureReason
 				if ctx.Err() != nil {
 					// The flow used up the turn's time: keep enough to
@@ -628,13 +652,17 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 					defer cancelHandover()
 				}
 			}
+			staffScopeRefusal := staffRequest && engine.IsZaloScopeWaitReply(generation.reply)
 			var markerScopeWait bool
 			generation.reply, markerScopeWait = takePersonalZaloScopeWaitReply(generation.reply,
 				scopeWaitEligible, generation.complaint, generation.handover)
 			scopeWaitRequested = markerScopeWait || (timeoutQueue != nil && guest && !canRouteGuest && !generation.complaint &&
 				generation.reply == engine.GuestKnowledgeUnavailableReply &&
 				workers.GuestScopeWaitNeedsStaff(flowCtx, req.TenantID, req.Text, personalZaloQuotedContext(req)))
-			if scopeWaitRequested {
+			if staffScopeRefusal {
+				generation.handover, generation.reply = true, ""
+				generation.images = personalZaloImageSelection{}
+			} else if scopeWaitRequested {
 				generation.reply = ""
 				generation.images = personalZaloImageSelection{}
 			} else if engine.IsZaloQuietReply(generation.reply) {
@@ -644,7 +672,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				generation.reply = ""
 				if canHandover {
 					staffAction = action
-					if generation.complaint || personalZaloHasHandoverDestination(channel) {
+					if generation.complaint || staffRequest || personalZaloHasHandoverDestination(channel) {
 						generation.handover = true
 					}
 				}
@@ -658,7 +686,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		}
 		flowErr := err
 		reply = strings.TrimSpace(reply)
-		if !complaintTurn && !handover && !permissionFollowUp && !scopeWaitRequested && reply == "" {
+		if !complaintTurn && !handover && !permissionFollowUp && !scopeWaitRequested && reply == "" && !(staffRequest && turn.RunFlow) {
 			personalZaloTrackInternalWork(ctx, channel, req, "personal_zalo",
 				personalZaloHandoverScope(channel, req).InternalWorkReference(),
 				personalZaloHandoverHistory(ctx, channel, req), staffAction, personalZaloInternalWorkOptions{handover: staffAction != ""})
@@ -712,15 +740,18 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 			sessionConfig = latestSession
 		}
-		permissionFollowUp = permissionFollowUp && personalZaloHasHandoverDestination(latestChannel)
-		if permissionFollowUp && complaintTurn {
+		permissionFollowUp = permissionFollowUp && (staffRequest || personalZaloHasHandoverDestination(latestChannel))
+		if complaintTurn && (permissionFollowUp || (staffRequest && (handover || requestedHandover))) {
 			caseTurnID := generation.caseTurnID
 			if caseTurnID == "" {
 				caseTurnID = personalZaloComplaintTurnID(req)
 			}
 			recorded, _ := customercases.TurnCaseState(ctx, req.TenantID, caseTurnID)
 			// A recorded complaint already owns this handover.
-			permissionFollowUp = !recorded
+			permissionFollowUp = permissionFollowUp && !recorded
+			if staffRequest && (handover || requestedHandover) && !recorded {
+				handover, complaintTurn = true, false
+			}
 		}
 		if permissionFollowUp {
 			handover, complaintTurn = true, false
@@ -751,6 +782,15 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			handover = false
 			if discardImages {
 				imageSelection = personalZaloImageSelection{}
+			} else if staffRequest {
+				// A normal request on a complaint-enabled channel can still be
+				// classified as internal work when no complaint was recorded.
+				caseTurnID := generation.caseTurnID
+				if caseTurnID == "" {
+					caseTurnID = personalZaloComplaintTurnID(req)
+				}
+				recorded, _ := customercases.TurnCaseState(ctx, req.TenantID, caseTurnID)
+				complaintTurn = recorded
 			}
 		}
 		if handover && !permissionFollowUp && !existingWork.Matched && choiceEvidence == "" {
@@ -770,22 +810,35 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 		}
 		var trackedWork models.CustomerCase
-		if !complaintTurn {
+		staffWork := staffRequest && (turn.RunFlow || handover) && generation.orderSummary == ""
+		// Explicit handovers use the handover recipient. An ordinary classified
+		// task can use its configured assignee or stream instead.
+		deliverStaffWork := staffWork && (handover || !engine.ParseInternalWorkAlertSettings(latestChannel.Metadata).Enabled)
+		if !complaintTurn && !(staffRequest && generation.orderSummary != "") {
 			ref := existingWork.Ref
 			if ref == "" {
 				ref = personalZaloHandoverScope(latestChannel, req).InternalWorkReference()
 			}
-			trackedWork = personalZaloTrackInternalWork(ctx, latestChannel, req, "personal_zalo", ref,
+			var workErr error
+			trackedWork, workErr = recordPersonalZaloInternalWork(ctx, latestChannel, req, "personal_zalo", ref,
 				personalZaloHandoverHistory(ctx, latestChannel, req), staffAction,
-				personalZaloInternalWorkOptions{handover: handover, permissionFollowUp: permissionFollowUp})
-			if permissionFollowUp && (trackedWork.ID == "" || trackedWork.WorkRef == "") {
+				personalZaloInternalWorkOptions{handover: handover, permissionFollowUp: permissionFollowUp,
+					requireWork: staffWork && handover, suppressAlert: deliverStaffWork})
+			hasSavedWork := trackedWork.ID != "" && trackedWork.WorkRef != ""
+			if (!hasSavedWork && (permissionFollowUp || (staffWork && handover))) ||
+				(staffWork && errors.Is(workErr, engine.ErrInternalWorkPersistence)) {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internal_work_unavailable"})
 				return
 			}
 			req.WorkAttachmentNotice = casework.AttachmentNotice(trackedWork, personalZaloWorkAttachments(req))
+			if deliverStaffWork && hasSavedWork {
+				handover = true
+			}
 		}
 		if handover {
-			if existingWork.Matched {
+			if staffWork {
+				reply = sendPersonalZaloStaffWork(ctx, cfg, latestChannel, req, trackedWork, handoverReason, staffAction)
+			} else if existingWork.Matched {
 				reply = sendPersonalZaloPreparedHandover(ctx, cfg, latestChannel, req, existingWork, trackedWork)
 			} else {
 				closePersonalZaloSession(ctx, req)
@@ -850,6 +903,19 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		}
 		c.JSON(http.StatusOK, response)
 	}
+}
+
+// The classifier already supplied a durable case and summary. Use the inbound
+// turn for delivery deduplication, without opening a second handover record.
+func sendPersonalZaloStaffWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest,
+	work models.CustomerCase, reason, action string,
+) string {
+	prepared := engine.ZaloHandoverWork{NeedsAlert: true}
+	reply := sendPersonalZaloHandoverWork(ctx, cfg, channel, req, reason, action, &prepared, work, false)
+	if reply == personalZaloHandoverUnavailable {
+		return "Dạ, em đã lưu việc trong CQA. Em chưa gửi được thông báo cho người phụ trách ạ."
+	}
+	return reply
 }
 
 func personalZaloMayMatchExistingWork(ctx context.Context, session personalZaloSessionConfig, req personalZaloChatbotRequest,

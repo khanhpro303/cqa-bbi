@@ -209,14 +209,18 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 			r.CustomerName = r.ReporterName
 		}
 		if p.ZaloGroupID != "" && !personalGroupStaff {
-			var g models.CRMGroup
-			if err := db.DB.Select("name, customer_code").Where("tenant_id = ? AND zalo_group_id = ?", p.TenantID, p.ZaloGroupID).First(&g).Error; err == nil {
-				r.ChatGroup = g.Name
+			var groups []models.CRMGroup
+			err := db.DB.WithContext(ctx).Select("name", "customer_code").
+				Where("tenant_id = ? AND channel_id = ? AND zalo_group_id = ?", p.TenantID, p.ChannelID, p.ZaloGroupID).
+				Limit(2).Find(&groups).Error
+			if !p.GroupGuest && (err != nil || len(groups) != 1) {
+				return customercases.Report{}, "Chưa xác định được đúng nhóm trong CRM để ghi nhận khiếu nại."
+			}
+			if err == nil && len(groups) == 1 {
+				r.ChatGroup = groups[0].Name
 				if !p.GroupGuest {
-					r.CustomerName = g.Name
-					if r.CustomerCode == "" {
-						r.CustomerCode = g.CustomerCode
-					}
+					r.CustomerName = groups[0].Name
+					r.CustomerCode = groups[0].CustomerCode
 				}
 			}
 		}

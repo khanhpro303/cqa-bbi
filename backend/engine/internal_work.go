@@ -18,6 +18,9 @@ import (
 const PromptInternalWork = "zalo_internal_work"
 const InternalWorkAssigneesKey = "internal_work_assignees"
 
+// ErrInternalWorkPersistence distinguishes storage faults from classifier failures.
+var ErrInternalWorkPersistence = errors.New("internal work persistence failed")
+
 var internalWorkZaloID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 func ValidInternalWorkZaloID(value string) bool {
@@ -44,6 +47,8 @@ type InternalWorkTurn struct {
 	At                                                                       time.Time
 	EvaluateNew                                                              bool
 	Handover                                                                 bool
+	RequireWork                                                              bool // A confirmed staff handover requires a durable item even if AI ignores it.
+	SuppressAlert                                                            bool // The caller delivers the handover after checking the saved work.
 	PermissionFollowUp                                                       bool // A blocked ERP read needs staff follow-up even for an informational question.
 }
 
@@ -99,17 +104,17 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 	}
 	candidates, err := casework.FindOpen(ctx, turn.TenantID, turn.ChannelID, turn.ThreadType, turn.ThreadID)
 	if err != nil {
-		return models.CustomerCase{}, err
+		return models.CustomerCase{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
 	}
 	turn.Text = RedactPersonalZaloSecrets(turn.Text)
 	turn.History = RedactPersonalZaloSecrets(turn.History)
 	turn.StaffAction = RedactPersonalZaloSecrets(turn.StaffAction)
 	mentions := usableInternalWorkMentions(turn)
-	if !turn.PermissionFollowUp && !turn.Handover && !turn.EvaluateNew && len(mentions) == 0 && len(candidates) == 0 {
+	if !turn.PermissionFollowUp && !turn.RequireWork && !turn.Handover && !turn.EvaluateNew && len(mentions) == 0 && len(candidates) == 0 {
 		return models.CustomerCase{}, nil
 	}
 	workAICtx := ctx
-	if workDeadline, ok := ctx.Deadline(); ok && (turn.Handover || turn.PermissionFollowUp) {
+	if workDeadline, ok := ctx.Deadline(); ok && (turn.Handover || turn.PermissionFollowUp || turn.RequireWork) {
 		// Classification and wording share one deadline so a slow fallback
 		// title still leaves time to write the confirmed handover.
 		var cancel context.CancelFunc
@@ -117,7 +122,7 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 		defer cancel()
 	}
 	classifyCtx := workAICtx
-	if turn.PermissionFollowUp || (len(turn.Attachments) > 0 && turn.Handover) {
+	if turn.PermissionFollowUp || turn.RequireWork || (len(turn.Attachments) > 0 && turn.Handover) {
 		var cancel context.CancelFunc
 		classifyCtx, cancel = context.WithTimeout(workAICtx, 6*time.Second)
 		defer cancel()
@@ -128,12 +133,12 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 	if err = classifyCtx.Err(); err == nil {
 		decision, err = classifyInternalWork(classifyCtx, turn, candidates, mentions)
 	}
-	if err != nil && (ctx.Err() != nil || (!turn.Handover && !turn.PermissionFollowUp)) {
+	if err != nil && (ctx.Err() != nil || (!turn.Handover && !turn.PermissionFollowUp && !turn.RequireWork)) {
 		return models.CustomerCase{}, err
 	}
-	// A confirmed handover can survive classifier failure. A blocked ERP read
-	// also needs staff follow-up when the classifier sees an ordinary question.
-	if err != nil || (turn.PermissionFollowUp && decision.Action == "ignore") {
+	// A confirmed handover can survive classifier failure. Required work must
+	// also be saved when the classifier ignores the turn.
+	if err != nil || ((turn.PermissionFollowUp || turn.RequireWork) && decision.Action == "ignore") {
 		decision = fallbackInternalWorkDecision(workAICtx, turn, recentCandidates)
 	}
 	if decision.Action == "ignore" {
@@ -210,14 +215,17 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 		input.AssigneeName = RedactPersonalZaloSecrets(mention.DisplayName)
 	}
 	saved, err := casework.Save(ctx, input)
-	if err == nil && saved.ID != "" && internalWorkNeedsRefinement(saved) {
+	if err != nil {
+		return models.CustomerCase{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
+	}
+	if saved.ID != "" && internalWorkNeedsRefinement(saved) {
 		TriggerInternalWorkRefinement()
 	}
-	if err == nil && saved.ID != "" && decision.Action == "create" && saved.Status == "open" {
+	if saved.ID != "" && decision.Action == "create" && saved.Status == "open" && !turn.SuppressAlert {
 		// A retried turn returns the same item; the alert claims it once.
 		announceNewInternalWork(ctx, saved, turn.Handover)
 	}
-	return saved, err
+	return saved, nil
 }
 
 func fallbackInternalWorkDecision(ctx context.Context, turn InternalWorkTurn, candidates []models.CustomerCase) internalWorkDecision {

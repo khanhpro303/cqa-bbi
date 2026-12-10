@@ -16,6 +16,7 @@ import (
 var prepareZaloOAHandoverWork = engine.PrepareZaloHandoverWork
 var trackZaloOAWork = engine.TrackInternalWork
 var recordZaloOAReplyWork = engine.RecordInternalWorkReply
+var notifyZaloOAInternalWork = engine.NotifyNewInternalWork
 
 var zaloOAMentionMarker = regexp.MustCompile(`\[@([0-9]{5,32})\]`)
 
@@ -75,19 +76,30 @@ func renderZaloOAInternalWorkText(text string, mentions []engine.InternalWorkMen
 	return text
 }
 
+func zaloOAStaffWorkReply(work models.CustomerCase, notified bool) string {
+	ref := strings.TrimSpace(work.WorkRef)
+	if ref == "" {
+		return ""
+	}
+	if notified {
+		return "Dạ, em đã lưu việc trong CQA và báo người phụ trách ạ."
+	}
+	return "Dạ, em đã lưu việc trong CQA nhưng chưa gửi được thông báo cho người phụ trách ạ."
+}
+
 type zaloOAInternalWorkOptions struct {
-	handover, evaluateNew, permissionFollowUp bool
+	handover, evaluateNew, permissionFollowUp, requireWork, suppressAlert bool
 }
 
 func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupID, senderID, turnID, reporterName,
 	ref, text, history, replyContext, staffAction string, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource,
 	messageIDs []string,
-	at time.Time, options zaloOAInternalWorkOptions) models.CustomerCase {
+	at time.Time, options zaloOAInternalWorkOptions) (models.CustomerCase, error) {
 	if ctx.Err() != nil {
-		return models.CustomerCase{}
+		return models.CustomerCase{}, ctx.Err()
 	}
 	workParent := context.WithoutCancel(ctx)
-	if options.permissionFollowUp {
+	if options.permissionFollowUp || options.requireWork || options.suppressAlert {
 		workParent = ctx
 	}
 	workCtx, cancel := context.WithTimeout(workParent, 16*time.Second)
@@ -96,14 +108,15 @@ func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupI
 		replyContext, staffAction, mentions, attachments, messageIDs, at)
 	turn.Handover, turn.EvaluateNew = options.handover || options.permissionFollowUp, options.evaluateNew
 	turn.PermissionFollowUp = options.permissionFollowUp
+	turn.RequireWork, turn.SuppressAlert = options.requireWork, options.suppressAlert
 	work, err := trackZaloOAWork(workCtx, turn)
 	if err != nil {
 		// The caller can continue ordinary handoffs or retry a mandatory save
 		// with the same turn ID.
 		log.Printf("[internal-work] cannot record Zalo OA turn %s: %v", turnID, err)
-		return models.CustomerCase{}
+		return models.CustomerCase{}, err
 	}
-	return work
+	return work, nil
 }
 
 func newZaloOAInternalWorkTurn(channel models.Channel, groupID, senderID, turnID, reporterName,
@@ -262,6 +275,10 @@ func zaloOAWorkAttachments(payload ZaloWebhookPayload) []models.WorkAttachmentSo
 
 func zaloOALiveWorkEligible(signed, isCustomer, isWhitelisted bool, groupID string, groupMember bool) bool {
 	return signed && isCustomer && !isWhitelisted && (strings.TrimSpace(groupID) == "" || groupMember)
+}
+
+func zaloOAStaffHandoverEligible(signed, isWhitelisted bool, groupID string, addressed bool) bool {
+	return signed && isWhitelisted && strings.TrimSpace(groupID) != "" && addressed
 }
 
 func zaloOAHandoverScope(channel models.Channel, groupID, senderID, turnID, route string) engine.ZaloHandoverScope {
