@@ -21,6 +21,7 @@ func TestERPLookupPromptsComposeForAllChatModes(t *testing.T) {
 			}
 			promo := PromotionAdvice("", "public")
 			input, prompt := AddERPLookupInstructions("question", "base", &p, channel == "Internbot", promo)
+			input, prompt = AddProductAdviceInstruction("", input, prompt)
 			if input != "question" || !strings.HasPrefix(prompt, "base\n\n") {
 				t.Fatalf("%s agent=%t did not preserve its base", channel, agent)
 			}
@@ -36,6 +37,11 @@ func TestERPLookupPromptsComposeForAllChatModes(t *testing.T) {
 			}
 			if agent && strings.Contains(prompt, productLineStockPolicy) {
 				t.Fatal("agent received instructions for an ungranted inventory tool")
+			}
+			for _, rule := range []string{"tra giá mái che, không báo giá mũ", "Trả lời ngay phần đã có căn cứ", "khách trả lời bằng chữ", "Chỉ kết luận có kèm hoặc không kèm khi nguồn nói rõ"} {
+				if !strings.Contains(prompt, rule) {
+					t.Errorf("%s agent=%t missing mixed product request rule %q", channel, agent, rule)
+				}
 			}
 		}
 	}
