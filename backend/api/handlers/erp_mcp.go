@@ -55,6 +55,7 @@ var erpMCPTools = []erpMCPTool{
 	newERPMCPTool("search_product_variants", erpVariantToolDescription+" Khi đã chọn đúng một dòng web, truyền search là tên dòng đó và exact_web_name=true để không lẫn biến thể của dòng anh em dùng chung parent_code. include_stock đính kèm tồn khả dụng 1.KHO-TONG khi tra được. Biến thể thiếu ton_kho chưa có kết quả tồn."+erpLookupToolInstruction, "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock", "exact_web_name"),
 	newERPMCPTool("inventory_by_sku", "Tra tồn khả dụng 1.KHO-TONG của MỘT biến thể. Khi khách đã cho biết số lượng cần mua, truyền requested_quantity để chỉ nhận trạng thái sufficient, insufficient hoặc unconfirmed; không suy ra hay nêu số tồn thực tế. Khi chỉ có tên dòng và thuộc tính màu/size, dùng search cùng exact_web_name=true và color/size/brand để phân giải đúng một SKU. Hỏi tồn của cả dòng thì dùng inventory_by_line."+erpLookupToolInstruction, "inventory", nil, "sku", "search", "limit", "parent_code", "exact_web_name", "color", "size", "brand", "requested_quantity"),
 	newERPMCPTool("inventory_by_line", "Cộng tồn khả dụng 1.KHO-TONG của các SKU được phép xem thuộc dòng đã xác nhận (line_name là web_name chính xác, ví dụ LS2 FF818). Nếu tên còn mơ hồ, dùng search_products trước."+erpLookupToolInstruction, "inventory", []string{"line_name"}, "line_name"),
+	newERPMCPTool(engine.ToolLookupIncomingStock, "Tra kế hoạch nhập của một SKU hoặc dòng sản phẩm từ đơn mua còn chờ nhập. Truyền đúng một trong sku hoặc line_name (tên dòng chính xác). Với line_name, truyền thêm color và size nếu khách nêu. incoming_status=planned xác nhận kế hoạch nhập cho SKU đã hỏi hoặc các biến thể trong variants của dòng. Khi có customer_message, dùng nội dung đó. "+engine.IncomingStockGuard, "inventory", nil, "sku", "line_name", "color", "size"),
 	newERPMCPTool("find_customer", "Tra thông tin khách hàng theo tên hoặc mã trong phạm vi được phép.", "customers", nil, "search", "limit", "partner_id"),
 	newERPMCPTool("lookup_order", "Tra đơn trong phạm vi được phép. Truyền from_date và to_date theo YYYY-MM-DD để lọc ngày tạo đơn theo giờ Việt Nam, gồm cả hai đầu mốc và tối đa 31 ngày mỗi lần. Hai ngày giống nhau dùng để tra một ngày. customer_code là mã tài khoản cụ thể đã được cấp quyền, nếu khách chỉ rõ chi nhánh. Dùng search cho mã đơn, tên/mã khách khi là nhân viên, hoặc cách tra cũ. Câu hỏi chung không có ngày hoặc mã đơn dùng search ‘đơn hàng’ để xem đơn tạo hôm nay. Kết quả có ngày hẹn giao khi ERP có dữ liệu.", "orders", nil, "search", "limit", "partner_id", "from_date", "to_date", "customer_code"),
 	newERPMCPTool("lookup_debt", "Tra công nợ theo kỳ và khách hàng trong phạm vi được phép.", "debt", nil, "search", "limit", "partner_id"),
@@ -203,6 +204,9 @@ func ERPMCP(c *gin.Context) {
 		reply(gin.H{})
 	case "tools/list":
 		listed := turn.filter(erpMCPListedTools(tenantID, agentType, preview, personalComplaint))
+		if turn.permissions != nil && !engine.IncomingStockToolAllowed(turn.permissions) {
+			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool { return tool.Name == engine.ToolLookupIncomingStock })
+		}
 		if turn.permissions != nil && slices.ContainsFunc(listed, func(tool erpMCPTool) bool { return isCustomerDebtTool(tool.Name) }) {
 			erpActive := customerDebtERPActive(c.Request.Context(), tenantID, agentType)
 			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool {
@@ -415,6 +419,11 @@ func erpMCPResult(body []byte, failed bool) gin.H {
 
 func erpMCPQuery(tool erpMCPTool, args map[string]json.RawMessage) ([]byte, error) {
 	payload := map[string]any{"resource": tool.resource}
+	if tool.Name == engine.ToolLookupIncomingStock {
+		if err := prepareIncomingStockQuery(args, payload); err != nil {
+			return nil, err
+		}
+	}
 	properties := tool.InputSchema["properties"].(map[string]any)
 	for key, value := range args {
 		property, ok := properties[key]

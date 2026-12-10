@@ -12,5 +12,9 @@ func AddERPLookupInstructions(input, prompt string, permissions *GroupPermission
 	if input != baseInput || prompt != basePrompt {
 		input, prompt = AddPromotionAdvice(input, prompt, erpLookupToolRouting)
 	}
-	return AddPromotionAdvice(input, prompt, promotionGuide)
+	input, prompt = AddPromotionAdvice(input, prompt, promotionGuide)
+	if IncomingStockToolAllowed(permissions) {
+		input, prompt = AddPromotionAdvice(input, prompt, IncomingStockGuard)
+	}
+	return input, prompt
 }

@@ -56,6 +56,7 @@ func TestInternbotCapabilitiesLegacy(t *testing.T) {
 	wantVerified := []string{
 		agents.ToolSearchProductByImage, agents.ToolLookupCustomerDebt,
 		"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line",
+		engine.ToolLookupIncomingStock,
 		"find_customer", "lookup_order", "lookup_debt", "search_knowledge",
 		"recommend_products", "customer_purchase_history", "lookup_delivery",
 	}
