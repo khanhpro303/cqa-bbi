@@ -49,7 +49,12 @@ function mountCalendar(canEdit = true) {
 describe('work calendar settings', () => {
   beforeEach(() => {
     api.get.mockReset().mockResolvedValue({
-      data: { weekly_days_off: [0, 3], holiday_dates: ['2027-04-30'], holiday_sheet_url: 'https://docs.google.com/spreadsheets/d/e/2PACX-old/pub?output=csv' },
+      data: {
+        weekly_days_off: [0, 3],
+        holiday_dates: ['2027-04-30'],
+        holiday_sheet_url: 'https://docs.google.com/spreadsheets/d/e/2PACX-old/pub?output=csv',
+        dt: '15:30', ws: '08:00', we: '17:00', lt_bbi: 12.5,
+      },
     })
     api.put.mockReset().mockImplementation(async (_url: string, body: unknown) => ({ data: body }))
   })
@@ -69,6 +74,12 @@ describe('work calendar settings', () => {
     await sheet.setValue(' https://docs.google.com/spreadsheets/d/e/2PACX-new/pubhtml?gid=0 ')
     await wrapper.get('input[aria-label="weekday_saturday"]').setValue(false)
     await wrapper.get('textarea[aria-label="work_calendar_specific_holidays"]').setValue('30/04/2027\n01/05/2027')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="work-calendar-dt"]').element.value).toBe('15:30')
+    expect(wrapper.get<HTMLInputElement>('[data-testid="work-calendar-lt-bbi"]').element.value).toBe('12.5')
+    await wrapper.get('[data-testid="work-calendar-dt"]').setValue('16:00')
+    await wrapper.get('[data-testid="work-calendar-ws"]').setValue('07:30')
+    await wrapper.get('[data-testid="work-calendar-we"]').setValue('17:30')
+    await wrapper.get('[data-testid="work-calendar-lt-bbi"]').setValue('16.5')
     await wrapper.get('[data-testid="work-calendar-save"]').trigger('click')
     await flushPromises()
 
@@ -76,6 +87,10 @@ describe('work calendar settings', () => {
       weekly_days_off: [0, 3, 6],
       holiday_dates: ['30/04/2027', '01/05/2027'],
       holiday_sheet_url: 'https://docs.google.com/spreadsheets/d/e/2PACX-new/pubhtml?gid=0',
+      dt: '16:00',
+      ws: '07:30',
+      we: '17:30',
+      lt_bbi: 16.5,
     })
     wrapper.unmount()
   })

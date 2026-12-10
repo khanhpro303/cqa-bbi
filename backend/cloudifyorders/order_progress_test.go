@@ -72,7 +72,7 @@ func TestCompletedExportCodes(t *testing.T) {
 func TestApprovalOutboxDeduplicatesPollWebhookAndReapproval(t *testing.T) {
 	database := testDatabase(t)
 	ctx := context.Background()
-	now := time.Now().UTC()
+	now := time.Now().UTC().Truncate(time.Second)
 	row := sampleRow(1, "ĐH1", "1")
 	row["TRANG_THAI_DUYET"] = "1"
 	if _, err := Ingest(ctx, database, "tenant", []map[string]any{row}, SourcePoll, DiffOptions{Seeding: true}, now); err != nil {
@@ -83,7 +83,9 @@ func TestApprovalOutboxDeduplicatesPollWebhookAndReapproval(t *testing.T) {
 	}
 	for idx, state := range states {
 		row["TRANG_THAI_DUYET"] = state.status
-		if _, err := Ingest(ctx, database, "tenant", []map[string]any{row}, state.source, DiffOptions{}, now.Add(time.Duration(idx+1)*time.Second)); err != nil {
+		startedAt := now.Add(time.Duration(idx+1) * time.Minute)
+		opts := DiffOptions{approvalObservedAt: startedAt.Add(time.Second)}
+		if _, err := Ingest(ctx, database, "tenant", []map[string]any{row}, state.source, opts, startedAt); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -93,6 +95,9 @@ func TestApprovalOutboxDeduplicatesPollWebhookAndReapproval(t *testing.T) {
 			notices++
 			if event.Source != SourceWebhook || event.InternbotDraftStatus != DeliveryPending {
 				t.Fatalf("invalid approval event: %+v", event)
+			}
+			if event.ApprovalConfirmedAt == nil || !event.ApprovalConfirmedAt.Equal(now.Add(time.Minute+time.Second)) {
+				t.Fatalf("deduplicated approval lost its original confirmation time: %v", event.ApprovalConfirmedAt)
 			}
 		}
 	}

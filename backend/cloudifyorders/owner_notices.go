@@ -105,7 +105,7 @@ func ownerNoticeKind(kind string) bool { return kind == KindCreated || kind == K
 // of the usual one: no unit price, amount, total or amount to collect.
 func RenderForPricelessGroup(ctx context.Context, settings Settings, event models.CloudifyOrderEvent, now time.Time) (string, error) {
 	if ownerNoticeKind(event.Kind) {
-		tpl, err := settings.WorkCalendar.resolveDates(ctx, settings.GroupTemplates[event.Kind], now)
+		tpl, err := settings.WorkCalendar.resolveDates(ctx, settings.GroupTemplates[event.Kind], now, time.Time{})
 		if err != nil {
 			return "", err
 		}
@@ -115,12 +115,8 @@ func RenderForPricelessGroup(ctx context.Context, settings Settings, event model
 		// Hide the order total and the amount the shipper collects.
 		priceless := event
 		priceless.Total = 0
-		tpl, err := settings.WorkCalendar.resolveDates(ctx, settings.Templates[event.Kind], now)
-		if err != nil {
-			return "", err
-		}
-		text := strings.NewReplacer("{tien_thu}", "", "{tong_tien}", "").Replace(tpl)
-		return Render(text, priceless), nil
+		tpl := strings.NewReplacer("{tien_thu}", "", "{tong_tien}", "").Replace(settings.Templates[event.Kind])
+		return settings.renderNoticeTemplate(ctx, tpl, priceless, now)
 	}
 	return settings.renderNotice(ctx, event, now)
 }
@@ -377,7 +373,7 @@ func deliverOwnerNotice(ctx context.Context, database *gorm.DB, settings Setting
 			continue
 		}
 		if ownerTemplate == "" {
-			ownerTemplate, err = settings.WorkCalendar.resolveDates(ctx, settings.OwnerTemplates[event.Kind], now)
+			ownerTemplate, err = settings.WorkCalendar.resolveDates(ctx, settings.OwnerTemplates[event.Kind], now, time.Time{})
 			if err != nil {
 				return "", "", advanced, err
 			}

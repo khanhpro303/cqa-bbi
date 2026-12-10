@@ -62,7 +62,7 @@ func CloudifyOrderWebhookHandler(cfg *config.Config) gin.HandlerFunc {
 			if code != "" {
 				fetcher, err := cloudifyorders.NewCloudifyFetcher(db.DB, tenantID, cfg.EncryptionKey)
 				if err == nil {
-					result, err := cloudifyorders.IngestByCode(ctx, db.DB, fetcher, tenantID, code, now)
+					result, err := cloudifyorders.IngestByCode(ctx, db.DB, fetcher, tenantID, code, time.Now)
 					if err == nil && result.Fetched > 0 {
 						log.Printf("[cloudify-orders] webhook tenant %s order %s: %d event(s)", tenantID, code, len(result.Events))
 						if len(result.Events) > 0 {
@@ -319,7 +319,25 @@ func SaveCloudifyOrderWatch(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "mẫu tin quá dài (tối đa 1000 ký tự)"})
 				return
 			}
-			values[key] = strings.TrimSpace(*tpl)
+			text, hasOffset := cloudifyorders.NormalizeNoticeTemplate(strings.TrimSpace(*tpl), key == cloudifyorders.KeyTplOrderApproved)
+			if hasOffset {
+				// The editor resubmits all templates when saving other settings.
+				// Allow an existing offset to stay until its template is edited.
+				var saved models.AppSetting
+				err := db.DB.WithContext(c.Request.Context()).Select("value_plain").
+					Take(&saved, "tenant_id = ? AND setting_key = ?", tenantID, key).Error
+				if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+					c.JSON(http.StatusInternalServerError, gin.H{"error": "không tải được mẫu tin đã lưu"})
+					return
+				}
+				prior, _ := cloudifyorders.NormalizeNoticeTemplate(strings.TrimSpace(saved.ValuePlain), false)
+				if prior != text {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "mẫu tin chỉ dùng biến ngày đơn giản. Dùng {ngay_gui} cho ngày gửi hoặc {ngay_giao_du_kien} trong mẫu báo đơn đã duyệt"})
+					return
+				}
+				continue
+			}
+			values[key] = text
 		}
 	}
 	if err := applyCloudifyPaymentProfileSettings(body, values); err != nil {

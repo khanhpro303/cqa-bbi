@@ -294,11 +294,12 @@
         <CloudifySettingsHelp title="Mẫu tin nhắn Zalo">
           Các biến dùng được gồm <code v-pre>{ma_don}</code>, <code v-pre>{khach_hang}</code>,
           <code v-pre>{trang_thai}</code>, <code v-pre>{trang_thai_cu}</code>, <code v-pre>{tong_tien}</code>
-          và <code v-pre>{ngay}</code>. Mẫu đóng gói dùng thêm <code v-pre>{phieu_xuat}</code>.
-          Dùng <code>[today]</code> cho ngày gửi theo giờ Việt Nam hoặc
-          <code>[today+2]</code> để cộng 2 ngày làm việc. Chỉnh ngày làm việc và ngày nghỉ tại
+          <code v-pre>{ngay}</code> và <code v-pre>{ngay_gui}</code> (ngày gửi tin).
+          Mẫu “Đơn đã duyệt, bắt đầu soạn” dùng thêm <code v-pre>{ngay_giao_du_kien}</code>. Ngày giao dự kiến
+          được tính từ lúc Cloudify xác nhận đơn đã duyệt và cấu hình tại
           <router-link :to="{ name: 'settings', params: { tenantId }, query: { tab: 'work-calendar' } }">Cài đặt → Lịch làm việc</router-link>.
-          Để trống để dùng mẫu mặc định.
+          Mẫu đóng gói dùng thêm <code v-pre>{phieu_xuat}</code>.
+          Để trống để dùng mẫu mặc định. Mẫu duyệt mặc định tự chèn ngày giao dự kiến khi đã cài đặt lịch giao hàng.
         </CloudifySettingsHelp>
       </div>
 

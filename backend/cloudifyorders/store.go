@@ -96,6 +96,16 @@ func Ingest(ctx context.Context, database *gorm.DB, tenantID string, rows []map[
 			if IsOrderProgressKind(change.Kind) {
 				event = newOrderProgressEvent(tenantID, change.Order, change.Kind, source, now)
 				event.PrevStatus = truncate(change.PrevStatus, 16)
+				if change.Kind == KindOrderApproved {
+					confirmedAt := opts.approvalObservedAt
+					if approvalStatus(rawByFingerprint[change.Order.Fingerprint]) == "" {
+						confirmedAt = opts.supplementalApprovalAt
+					}
+					if confirmedAt.IsZero() {
+						confirmedAt = now
+					}
+					event.ApprovalConfirmedAt = &confirmedAt
+				}
 			}
 			res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "dedup_key"}}, DoNothing: true}).Create(&event)
 			if res.Error != nil {

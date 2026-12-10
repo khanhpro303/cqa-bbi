@@ -143,6 +143,8 @@ func (s Settings) Notifies(kind string) bool {
 // ParseSettings builds Settings from raw plain values, applying defaults and
 // limits. Customers are messaged only when both switches are on.
 func ParseSettings(values map[string]string) Settings {
+	calendar := parseWorkCalendar(values[KeyWorkCalendar])
+	approvedTemplate, _ := NormalizeNoticeTemplate(orDefault(values[KeyTplOrderApproved], DefaultTplOrderApproved), true)
 	profiles, revision := parsePaymentProfiles(values)
 	s := Settings{
 		WatchEnabled:            isTrue(values[KeyWatchEnabled]),
@@ -150,7 +152,7 @@ func ParseSettings(values map[string]string) Settings {
 		NotifyKinds:             map[string]bool{},
 		WindowDays:              clampInt(values[KeyWindowDays], DefaultWindowDays, 1, MaxWindowDays),
 		PollInterval:            time.Duration(clampInt(values[KeyPollSeconds], DefaultPollSeconds, MinPollSeconds, MaxPollSeconds)) * time.Second,
-		WorkCalendar:            parseWorkCalendar(values[KeyWorkCalendar]),
+		WorkCalendar:            calendar,
 		PaymentAccount:          profiles.ReceiptAccount(),
 		PaymentProfileConfig:    profiles,
 		PaymentProfilesRevision: revision,
@@ -158,7 +160,7 @@ func ParseSettings(values map[string]string) Settings {
 			KindCreated:           orDefault(values[KeyTplCreated], DefaultTplCreated),
 			KindStatusChanged:     orDefault(values[KeyTplStatus], DefaultTplStatus),
 			KindUpdated:           orDefault(values[KeyTplUpdated], DefaultTplUpdated),
-			KindOrderApproved:     orDefault(values[KeyTplOrderApproved], DefaultTplOrderApproved),
+			KindOrderApproved:     approvedTemplate,
 			KindOrderPacked:       orDefault(values[KeyTplOrderPacked], DefaultTplOrderPacked),
 			KindDeliveryStarted:   orDefault(values[KeyDeliveryTplStarted], DefaultTplDeliveryStarted),
 			KindDeliveryCompleted: orDefault(values[KeyDeliveryTplCompleted], DefaultTplDeliveryCompleted),
@@ -272,7 +274,22 @@ func orDefault(v, def string) string {
 }
 
 func (s Settings) renderNotice(ctx context.Context, event models.CloudifyOrderEvent, now time.Time) (string, error) {
-	tpl, err := s.WorkCalendar.resolveDates(ctx, s.Templates[event.Kind], now)
+	return s.renderNoticeTemplate(ctx, s.Templates[event.Kind], event, now)
+}
+
+func (s Settings) renderNoticeTemplate(ctx context.Context, tpl string, event models.CloudifyOrderEvent, now time.Time) (string, error) {
+	var approvedAt time.Time
+	if event.Kind == KindOrderApproved {
+		if tpl == DefaultTplOrderApproved && s.WorkCalendar.LTBBI != nil {
+			tpl += " Dự kiến giao vào " + deliveryDateToken + "."
+		}
+		// Older approval events only stored their observation on CreatedAt.
+		approvedAt = event.CreatedAt
+		if event.ApprovalConfirmedAt != nil {
+			approvedAt = *event.ApprovalConfirmedAt
+		}
+	}
+	tpl, err := s.WorkCalendar.resolveDates(ctx, tpl, now, approvedAt)
 	if err != nil {
 		return "", err
 	}

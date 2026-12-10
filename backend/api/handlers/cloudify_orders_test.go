@@ -65,6 +65,39 @@ func TestCloudifyOrderMilestoneSettingsMySQL(t *testing.T) {
 	}
 }
 
+func TestCloudifyOrderTemplateDateVariablesMySQL(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.CloudifyOrderWatch{}, &models.CloudifyOrderEvent{}, &models.ActivityLog{}); err != nil {
+		t.Fatal(err)
+	}
+	const tenant = "cloudify-template-dates"
+	legacy := "Đơn {ma_don} [today+2]"
+	if err := upsertPlainSetting(tenant, cloudifyorders.KeyTplCreated, legacy); err != nil {
+		t.Fatal(err)
+	}
+	approval := "Đơn {ma_don} [today+0] [today+2]"
+	w, result := agentsTestRequest(t, SaveCloudifyOrderWatch, http.MethodPut, "", tenant, "owner", cloudifyOrderSettingsBody{
+		TplCreated: &legacy, TplOrderApproved: &approval,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("save existing templates: %d %s", w.Code, w.Body.String())
+	}
+	settings := result["settings"].(map[string]any)
+	if settings["template_created"] != legacy || settings["template_order_approved"] != "Đơn {ma_don} {ngay_gui} {ngay_giao_du_kien}" {
+		t.Fatalf("saved date variables: %+v", settings)
+	}
+	changed := "Đơn mới {ma_don} [today+3]"
+	w, _ = agentsTestRequest(t, SaveCloudifyOrderWatch, http.MethodPut, "", tenant, "owner", cloudifyOrderSettingsBody{TplCreated: &changed})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("save new date arithmetic: %d %s", w.Code, w.Body.String())
+	}
+	changed = "Đơn mới {ma_don} {ngay_gui}"
+	w, _ = agentsTestRequest(t, SaveCloudifyOrderWatch, http.MethodPut, "", tenant, "owner", cloudifyOrderSettingsBody{TplCreated: &changed})
+	if w.Code != http.StatusOK {
+		t.Fatalf("save simple date variable: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestApplyCloudifyPaymentSettings(t *testing.T) {
 	bin, number, name := "970415", " 0012345678 ", " Công ty mẫu "
 	blank := ""

@@ -26,6 +26,10 @@ func SaveWorkCalendar(c *gin.Context) {
 		WeeklyDaysOff   []*int   `json:"weekly_days_off" binding:"required,dive,required"`
 		HolidayDates    []string `json:"holiday_dates" binding:"required"`
 		HolidaySheetURL *string  `json:"holiday_sheet_url"`
+		DT              *string  `json:"dt"`
+		WS              *string  `json:"ws"`
+		WE              *string  `json:"we"`
+		LTBBI           *float64 `json:"lt_bbi"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10)
 	if err := c.ShouldBindJSON(&body); err != nil {
@@ -36,26 +40,42 @@ func SaveWorkCalendar(c *gin.Context) {
 	for _, day := range body.WeeklyDaysOff {
 		daysOff = append(daysOff, *day)
 	}
-	calendar := cloudifyorders.WorkCalendar{WeeklyDaysOff: daysOff, HolidayDates: body.HolidayDates}
+	calendar := cloudifyorders.WorkCalendar{WeeklyDaysOff: daysOff, HolidayDates: body.HolidayDates, LTBBI: body.LTBBI}
 	if body.HolidaySheetURL != nil {
 		calendar.HolidaySheetURL = *body.HolidaySheetURL
+	}
+	legacyTiming := body.DT == nil && body.WS == nil && body.WE == nil && body.LTBBI == nil
+	if !legacyTiming {
+		if body.DT == nil || body.WS == nil || body.WE == nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "cần gửi đủ cấu hình giờ giao hàng"})
+			return
+		}
+		calendar.DT, calendar.WS, calendar.WE = *body.DT, *body.WS, *body.WE
 	}
 	calendar, err := calendar.Normalize()
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if body.HolidaySheetURL == nil {
-		// An older settings client omits the link when updating existing fields.
+	if body.HolidaySheetURL == nil || legacyTiming {
+		// Older settings clients omit fields this editor now manages.
 		current, err := cloudifyorders.LoadWorkCalendar(db.DB.WithContext(c.Request.Context()), tenantID)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "không tải được lịch làm việc"})
 			return
 		}
-		calendar.HolidaySheetURL = current.HolidaySheetURL
-	} else if err := calendar.ValidateHolidaySheet(c.Request.Context()); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
+		if body.HolidaySheetURL == nil {
+			calendar.HolidaySheetURL = current.HolidaySheetURL
+		}
+		if legacyTiming {
+			calendar.DT, calendar.WS, calendar.WE, calendar.LTBBI = current.DT, current.WS, current.WE, current.LTBBI
+		}
+	}
+	if body.HolidaySheetURL != nil {
+		if err := calendar.ValidateHolidaySheet(c.Request.Context()); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 	}
 	encoded, err := json.Marshal(calendar)
 	if err != nil {

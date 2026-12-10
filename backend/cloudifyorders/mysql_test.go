@@ -316,7 +316,7 @@ func TestIngestByCode(t *testing.T) {
 	database.Model(&models.CloudifyOrderWatch{}).Where("tenant_id = ?", tenant).Update("seeded_at", seeded)
 	fetcher := &fakeFetcher{}
 	fetcher.set(sampleRow(7, "ĐH7", "1"))
-	res, err := IngestByCode(ctx, database, fetcher, tenant, "ĐH7", seeded.Add(time.Hour))
+	res, err := IngestByCode(ctx, database, fetcher, tenant, "ĐH7", func() time.Time { return seeded.Add(time.Hour) })
 	if err != nil || len(res.Events) != 1 || res.Events[0].Source != SourceWebhook {
 		t.Fatalf("res = %+v err = %v", res, err)
 	}

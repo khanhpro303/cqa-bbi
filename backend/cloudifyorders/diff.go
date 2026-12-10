@@ -41,6 +41,8 @@ type DiffOptions struct {
 	completedDeliveryLists  map[int64]string
 	approvalByID            map[int64]string
 	observedAt              time.Time
+	approvalObservedAt      time.Time
+	supplementalApprovalAt  time.Time
 
 	followUpDeliveryCompletion bool
 }

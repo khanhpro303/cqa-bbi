@@ -277,8 +277,10 @@ func (w *Watcher) poll(ctx context.Context, tenantID string, watch models.Cloudi
 	}
 	seeding := watch.SeededAt == nil
 	opts := diffOptions(watch)
+	opts.approvalObservedAt = w.Now()
 	if settings.Notifies(KindOrderApproved) || HasActiveFollowUp(pollCtx, w.DB, tenantID, KindOrderApproved) {
 		opts.approvalByID = readMissingApprovalStatuses(pollCtx, fetcher, tenantID, rows)
+		opts.supplementalApprovalAt = w.Now()
 	}
 	result, err := Ingest(ctx, w.DB, tenantID, rows, SourcePoll, opts, now)
 	if err != nil {
@@ -354,7 +356,8 @@ func fetchWithContext(ctx context.Context, fetch func() ([]map[string]any, error
 // IngestByCode fetches one order by code and ingests it right away. The
 // webhook uses it so a change is noticed in about a second instead of at the
 // next poll.
-func IngestByCode(ctx context.Context, database *gorm.DB, fetcher Fetcher, tenantID, code string, now time.Time) (IngestResult, error) {
+func IngestByCode(ctx context.Context, database *gorm.DB, fetcher Fetcher, tenantID, code string, clock func() time.Time) (IngestResult, error) {
+	now := clock()
 	watch, err := LoadWatch(database, tenantID)
 	if err != nil {
 		return IngestResult{}, err
@@ -364,9 +367,11 @@ func IngestByCode(ctx context.Context, database *gorm.DB, fetcher Fetcher, tenan
 		return IngestResult{}, err
 	}
 	opts := diffOptions(watch)
+	opts.approvalObservedAt = clock()
 	settings, settingsErr := LoadSettings(database.WithContext(ctx), tenantID)
 	if (settingsErr == nil && settings.Notifies(KindOrderApproved)) || HasActiveFollowUp(ctx, database, tenantID, KindOrderApproved) {
 		opts.approvalByID = readMissingApprovalStatuses(ctx, fetcher, tenantID, rows)
+		opts.supplementalApprovalAt = clock()
 	}
 	return Ingest(ctx, database, tenantID, rows, SourceWebhook, opts, now)
 }
