@@ -571,7 +571,12 @@ export class GatewayStore {
     accountId: string,
     messageId: string,
     status: GatewayChatbotTurnStatus,
-    changes: { reply?: GatewayChatbotReply; internbotReply?: GatewayInternbotReply; lastError?: string } = {},
+    changes: {
+      reply?: GatewayChatbotReply;
+      internbotReply?: GatewayInternbotReply;
+      internbotDeliveryRetryAt?: number;
+      lastError?: string;
+    } = {},
   ): Promise<boolean> {
     return this.updateState((state) => {
       const turn = state.accounts[accountId]?.chatbotTurns?.[messageId];
@@ -580,6 +585,7 @@ export class GatewayStore {
       turn.updatedAt = nowISO();
       if (changes.reply !== undefined) turn.reply = changes.reply;
       if (changes.internbotReply !== undefined) turn.internbotReply = changes.internbotReply;
+      if (changes.internbotDeliveryRetryAt !== undefined) turn.internbotDeliveryRetryAt = changes.internbotDeliveryRetryAt;
       if (changes.lastError !== undefined) turn.lastError = changes.lastError;
       return true;
     });

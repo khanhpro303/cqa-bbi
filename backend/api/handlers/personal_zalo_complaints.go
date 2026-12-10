@@ -170,7 +170,8 @@ func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channe
 	alertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	if recorded {
-		sent := customercases.DeliverComplaintFallback(alertCtx, req.TenantID, turnID, func(observe engine.HandoverDeliveryObserver) bool {
+		sent := customercases.DeliverComplaintFallback(alertCtx, req.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
+			req.ComplaintDeliveryKey = deliveryKey
 			action := joinZaloHandoverOrderEvidence(customercases.PendingComplaintStaffAction(alertCtx, req.TenantID, turnID), staffAction)
 			reply := sendPersonalZaloComplaintHandover(alertCtx, cfg, channel, req, "", action, observe)
 			return reply != personalZaloHandoverUnavailable && reply != ""

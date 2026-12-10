@@ -217,6 +217,9 @@ func Record(ctx context.Context, r Report) (Outcome, error) {
 		}
 	}
 	if replayed {
+		if !r.SkipStaffAlert {
+			replayPendingComplaintAlerts(ctx, r, out.EventID)
+		}
 		_, out.StaffNotified = TurnCaseState(context.WithoutCancel(ctx), r.TenantID, r.TurnID)
 	}
 	return out, nil
@@ -525,6 +528,7 @@ func join(ctx context.Context, caseID string, r Report) (Outcome, error) {
 				return err
 			}
 		}
+		r.Images = complaintFollowupImages(r)
 		reportImages, err := linkCaseImagesTx(tx, c.ID, r)
 		if err != nil {
 			return err

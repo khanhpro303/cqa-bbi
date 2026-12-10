@@ -154,7 +154,11 @@ func NotifyHandover(ctx context.Context, sender HandoverGroupSender, a HandoverA
 	if a.DedupeKey != "" {
 		dedupKey = fmt.Sprintf("handover_alert:%s:%s", a.TenantID, a.DedupeKey)
 	}
-	trackReceipt := a.trackWorkDelivery && db.RedisClient != nil
+	trackReceipt := a.trackWorkDelivery
+	for _, item := range tracking {
+		trackReceipt = trackReceipt || item.Observe != nil
+	}
+	trackReceipt = trackReceipt && db.RedisClient != nil
 	if db.RedisClient != nil && !trackReceipt {
 		fresh, err := db.RedisClient.SetNX(ctx, dedupKey, "1", handoverAlertDedupWindow).Result()
 		if err == nil && !fresh {
@@ -167,7 +171,9 @@ func NotifyHandover(ctx context.Context, sender HandoverGroupSender, a HandoverA
 		loc = time.Local
 	}
 	msg := BuildHandoverAlertMessage(a, time.Now().In(loc))
+	attempted := false
 	send := func() error {
+		attempted = true
 		if err := sender.SendGroupMessage(ctx, group.ZaloGroupID, msg); err != nil {
 			log.Printf("[handover-alert] send to group %s failed: %v", group.ZaloGroupID, err)
 			recordHandoverAlertLog(a, groupID, msg, "failed", err.Error())
@@ -180,7 +186,13 @@ func NotifyHandover(ctx context.Context, sender HandoverGroupSender, a HandoverA
 	}
 	if trackReceipt {
 		// A reservation alone cannot put the customer in the confirmed state.
-		return deliverUnansweredHandover(ctx, db.RedisClient, dedupKey+":"+groupID, send)
+		confirmed := deliverUnansweredHandover(ctx, db.RedisClient, dedupKey+":"+groupID, send)
+		if confirmed && !attempted {
+			// Repair the saved event if the last attempt reached Zalo but
+			// its database acknowledgement did not finish.
+			trace(group.ZaloGroupID, "sent", "")
+		}
+		return confirmed
 	}
 	err = send()
 	if err != nil && db.RedisClient != nil {

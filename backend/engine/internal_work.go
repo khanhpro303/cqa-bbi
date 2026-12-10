@@ -110,10 +110,19 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 }
 
 func TrackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn) (casework.Result, error) {
-	return trackInternalWorkOutcome(ctx, turn, models.CustomerCase{}, nil)
+	return trackInternalWorkOutcome(ctx, turn, models.CustomerCase{}, nil, "")
 }
 
-func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyTarget models.CustomerCase, reply *casework.ReplyInput) (casework.Result, error) {
+// TrackInternalWorkFollowup can short-circuit an ordinary chatbot path only
+// when it persists an update to the exact independently verified case.
+func TrackInternalWorkFollowup(ctx context.Context, turn InternalWorkTurn, caseID string) (casework.Result, error) {
+	if caseID == "" {
+		return casework.Result{}, nil
+	}
+	return trackInternalWorkOutcome(ctx, turn, models.CustomerCase{}, nil, caseID)
+}
+
+func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyTarget models.CustomerCase, reply *casework.ReplyInput, onlyCaseID string) (casework.Result, error) {
 	turn.Attachments = casework.NormalizeAttachments(turn.Attachments)
 	if strings.TrimSpace(turn.Text) == "" && len(turn.Attachments) > 0 {
 		turn.Text = "Khách gửi ảnh hoặc tệp đính kèm."
@@ -132,8 +141,11 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
 	}
 	if prior.Event.ID != "" {
-		input.Title = prior.Work.Title
-		return saveInternalWorkOutcome(ctx, turn, input)
+		if onlyCaseID != "" && (prior.Work.ID != onlyCaseID || prior.Event.Kind != "followup") {
+			return casework.Result{}, nil
+		}
+		notifyInternalWorkOpened(ctx, turn, prior)
+		return prior, nil
 	}
 	candidates, err := casework.FindOpen(ctx, turn.TenantID, turn.ChannelID, turn.ThreadType, turn.ThreadID)
 	if err != nil {
@@ -145,7 +157,7 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
 	}
 	target, conflict := resolveInternalWorkTarget(refs, matches, replyTarget)
-	if reply == nil && target.ID != "" && !internalWorkBatchHasOneTarget(turn) {
+	if reply == nil && target.ID != "" && (!internalWorkBatchHasOneTarget(turn) || len(turn.LinkEvidence.QuoteIDs()) != 0) {
 		target, conflict = models.CustomerCase{}, true
 	}
 	if target.ID != "" && (target.Status == "open" || target.Status == "in_progress") {
@@ -155,6 +167,9 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 			candidates = append(candidates, target)
 		}
 		turn.verifiedWorkIndex = index + 1
+	}
+	if onlyCaseID != "" && (target.ID != onlyCaseID || turn.verifiedWorkIndex == 0) {
+		return casework.Result{}, nil
 	}
 	turn.Text = RedactPersonalZaloSecrets(turn.Text)
 	turn.History = RedactPersonalZaloSecrets(turn.History)
@@ -188,6 +203,9 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 	}
 	unverified := errors.Is(err, errUnverifiedInternalWorkUpdate) ||
 		decision.Action == "update" && (turn.verifiedWorkIndex == 0 || decision.Existing != turn.verifiedWorkIndex)
+	if onlyCaseID != "" && (err != nil || unverified || decision.Action != "update") {
+		return casework.Result{}, nil
+	}
 	if err != nil && (ctx.Err() != nil || (!required && !unverified)) {
 		return casework.Result{}, err
 	}
@@ -253,6 +271,9 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		if !errors.Is(err, casework.ErrUpdateTargetUnavailable) {
 			return saved, err
 		}
+		if onlyCaseID != "" {
+			return casework.Result{}, nil
+		}
 		// A staff member may close the work while the model reads the turn.
 		turn.StaffAction, turn.History, turn.ReplyContext = "", "", ""
 		fresh := fallbackInternalWorkDecision(workAICtx, turn)
@@ -274,18 +295,21 @@ func saveInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, input c
 	if saved.Work.ID != "" && internalWorkNeedsRefinement(saved.Work) {
 		TriggerInternalWorkRefinement()
 	}
-	if saved.Event.Kind == "opened" && saved.Work.Status == "open" && !turn.SuppressAlert {
-		// The channel's opener alert claims the work once on a retry.
-		announceNewInternalWork(ctx, saved.Work, turn.Handover)
-	}
+	notifyInternalWorkOpened(ctx, turn, saved)
 	return saved, nil
+}
+
+func notifyInternalWorkOpened(ctx context.Context, turn InternalWorkTurn, result casework.Result) {
+	if result.Event.Kind == "opened" && result.Work.Status == "open" && !turn.SuppressAlert {
+		announceNewInternalWork(ctx, result.Work, turn.Handover)
+	}
 }
 
 // VerifiedInternalWorkTarget exposes only a scoped reference lookup to the live
 // handover route. The classifier still decides whether the text adds to that work.
 func VerifiedInternalWorkTarget(ctx context.Context, turn InternalWorkTurn) (models.CustomerCase, error) {
 	refs := internalWorkReferenceCodes(turn.LinkEvidence)
-	if db.DB == nil || len(refs) == 0 || !internalWorkBatchHasOneTarget(turn) {
+	if db.DB == nil || len(refs) == 0 || !internalWorkBatchHasOneTarget(turn) || len(turn.LinkEvidence.QuoteIDs()) != 0 {
 		return models.CustomerCase{}, nil
 	}
 	matches, err := casework.FindByRefs(ctx, casework.Input{

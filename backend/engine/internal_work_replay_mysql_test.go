@@ -87,6 +87,15 @@ func TestReplayInternalWorkVerifiedTargetsMySQL(t *testing.T) {
 		return internalWorkDecision{Action: "update", Existing: 1, Title: "Đổi áo Apollo Man XL", Detail: "Gửi lại nón"}, nil
 	}
 	unrelated := makeTurn("mismatch", "Gửi lại nón này")
+	probe := makeTurn("probe", "Gửi lại nón này #"+shirt.DisplayRef())
+	previousClassify := classifyInternalWork
+	classifyInternalWork = func(context.Context, InternalWorkTurn, []models.CustomerCase, []InternalWorkMention) (internalWorkDecision, error) {
+		return internalWorkDecision{Action: "create", Title: "Gửi lại nón", Detail: "Yêu cầu riêng"}, nil
+	}
+	if result, err := TrackInternalWorkFollowup(t.Context(), probe, shirt.ID); err != nil || result.Event.ID != "" {
+		t.Fatalf("fast route consumed a separate request: %+v, %v", result, err)
+	}
+	classifyInternalWork = previousClassify
 	unrelated.Text += "\nMã được AI đọc từ video: #" + shirt.DisplayRef()
 	mismatch, err := TrackInternalWorkOutcome(t.Context(), unrelated)
 	if err != nil || mismatch.Event.Kind != "opened" || mismatch.Work.ID == shirt.ID || mismatch.Work.ID == helmet.ID {

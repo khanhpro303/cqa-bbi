@@ -271,12 +271,19 @@ func CaseFallbackObserver(ctx context.Context, tenantID, turnID string) engine.H
 			log.Printf("[cases] load fallback trace events: %v", err)
 			return
 		}
+		if status == "sent" && len(events) != 0 {
+			ids := make([]string, 0, len(events))
+			for _, event := range events {
+				ids = append(ids, event.ID)
+			}
+			if err := db.DB.WithContext(traceCtx).Model(&models.CustomerCaseEvent{}).
+				Where("tenant_id = ? AND id IN ?", tenantID, ids).Update("staff_notified", true).Error; err != nil {
+				log.Printf("[cases] acknowledge fallback events: %v", err)
+			}
+		}
 		for _, event := range events {
 			trace := engine.CaseAlert{TenantID: tenantID, CaseID: event.CaseID, EventID: event.ID, Kind: kind}
 			engine.RecordCaseAlertAttempt(trace, groupID, zaloGroupID, status, errorCode)
-			if status == "sent" {
-				rememberComplaintAlert(traceCtx, tenantID, event.ID)
-			}
 		}
 	}
 }

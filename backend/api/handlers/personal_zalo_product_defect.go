@@ -77,7 +77,8 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 	}
 	sent := out.DeliveryStatus == "sent"
 	if !out.StaffNotified && personalZaloHasHandoverDestination(latest) {
-		sent = customercases.DeliverComplaintFallback(ctx, req.TenantID, turnID, func(observe engine.HandoverDeliveryObserver) bool {
+		sent = customercases.DeliverComplaintFallback(ctx, req.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
+			req.ComplaintDeliveryKey = deliveryKey
 			handover := sendPersonalZaloComplaintHandover(ctx, cfg, latest, req, "Khách báo lỗi sản phẩm", out.StaffAction(), observe)
 			return handover != personalZaloHandoverUnavailable && handover != ""
 		})

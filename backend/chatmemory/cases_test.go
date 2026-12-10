@@ -91,10 +91,10 @@ func TestSessionIssuesBecomeCasesMySQL(t *testing.T) {
 	userID, sessionID := "zu-"+pkg.NewUUID()[:8], pkg.NewUUID()
 	turn := Turn{TenantID: tenantID, ChannelID: channelID, SessionID: sessionID, ZaloUserID: userID, CustomerName: "Anh Bình", CustomerCode: "KH01", AgentType: "public"}
 	start := now.Add(-2 * time.Hour).Truncate(time.Second)
-	signed := map[string]any{"cqa_signature_verified": true}
+	signed := map[string]any{"cqa_signature_verified": true, "message": map[string]string{"text": "kính em nhận bị nứt"}}
 	RecordInbound(context.Background(), turn, Inbound{MessageID: "c1", Text: "kính em nhận bị nứt", SentAt: start, Raw: signed})
 	RecordInbound(context.Background(), turn, Inbound{MessageID: "c2", Text: "[Ảnh khách gửi: kính nứt]", ContentType: "image",
-		Attachments: []customercases.ImageAttachment{{Type: "image", URL: "https://f1.zdn.vn/k.jpg", Description: "kính nứt"}}, SentAt: start.Add(time.Minute), Raw: signed})
+		Attachments: []customercases.ImageAttachment{{Type: "image", URL: "https://f1.zdn.vn/k.jpg", Description: "kính nứt"}}, SentAt: start.Add(time.Minute), Raw: map[string]any{"cqa_signature_verified": true}})
 
 	var reports []customercases.Report
 	cfg := &config.Config{ChatbotSessionTimeout: 30}
@@ -122,8 +122,8 @@ func TestSessionIssuesBecomeCasesMySQL(t *testing.T) {
 	if r.Source != customercases.SourceSummary || r.SessionID != sessionID || r.Title != "Kính FF800 nứt khi nhận" || r.CustomerCode != "KH01" || r.SubjectID != userID {
 		t.Fatalf("report = %+v", r)
 	}
-	if len(r.Images) != 1 || r.Images[0].URL != "https://f1.zdn.vn/k.jpg" || r.Images[0].Description != "kính nứt" {
-		t.Fatalf("images = %+v", r.Images)
+	if len(r.Images) != 0 || len(r.LinkEvidence.Messages) != 1 || r.LinkEvidence.Messages[0].ID != "c1" {
+		t.Fatalf("summary attached unrelated media or lost the signed source: %+v", r)
 	}
 
 	// Switching complaint cases off on the channel stops it.

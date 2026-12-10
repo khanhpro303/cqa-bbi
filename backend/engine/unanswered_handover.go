@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	unansweredHandoverSubject = "Câu hỏi cần quản lý kiểm tra"
-	unansweredHandoverTTL     = 24 * time.Hour
+	unansweredHandoverSubject  = "Câu hỏi cần quản lý kiểm tra"
+	unansweredHandoverTTL      = 24 * time.Hour
+	unansweredHandoverClaimTTL = 2 * time.Minute
 )
 
 type unansweredHandoverSender interface {
@@ -141,7 +142,7 @@ func sendUnansweredHandover(ctx context.Context, sender unansweredHandoverSender
 
 var completeUnansweredHandover = redis.NewScript(`
 if redis.call("get", KEYS[1]) == ARGV[1] then
-	return redis.call("set", KEYS[1], ARGV[2], "KEEPTTL")
+	return redis.call("psetex", KEYS[1], ARGV[3], ARGV[2])
 end
 return false
 `)
@@ -151,7 +152,7 @@ func deliverUnansweredHandover(ctx context.Context, client *redis.Client, key st
 		return false
 	}
 	owner := "pending:" + uuid.NewString()
-	acquired, err := client.SetNX(ctx, key, owner, unansweredHandoverTTL).Result()
+	acquired, err := client.SetNX(ctx, key, owner, unansweredHandoverClaimTTL).Result()
 	if err != nil {
 		log.Printf("[unanswered-handover] cannot reserve delivery: %v", err)
 		return false
@@ -167,7 +168,7 @@ func deliverUnansweredHandover(ctx context.Context, client *redis.Client, key st
 	}
 	receiptCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
-	if err := completeUnansweredHandover.Run(receiptCtx, client, []string{key}, owner, state).Err(); err != nil {
+	if err := completeUnansweredHandover.Run(receiptCtx, client, []string{key}, owner, state, unansweredHandoverTTL.Milliseconds()).Err(); err != nil {
 		log.Printf("[unanswered-handover] cannot store delivery status: %v", err)
 	}
 	return state == "confirmed"

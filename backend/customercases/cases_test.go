@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
@@ -154,5 +155,25 @@ func TestValidTypeAndSeverity(t *testing.T) {
 	}
 	if ValidSeverity("HIGH") != "high" || ValidSeverity("urgent") != "medium" {
 		t.Fatal("severity")
+	}
+}
+
+func TestComplaintFollowupPhotosStayWithTheVerifiedSource(t *testing.T) {
+	report := Report{
+		Evidence: "Bổ sung ảnh kính nứt",
+		LinkEvidence: caselink.Evidence{Messages: []caselink.Message{
+			{ID: "text", Text: "Bổ sung ảnh kính nứt", QuoteID: "old"},
+			{ID: "related-photo", QuoteID: "old"},
+			{ID: "other-photo", Text: "áo gửi trả", QuoteID: "other"},
+		}},
+		Images: []models.CaseImage{
+			{SourceMessageID: "other-photo", ImageID: "wrong"},
+			{SourceMessageID: "before-current-turn", ImageID: "historical"},
+			{SourceMessageID: "related-photo", ImageID: "correct"},
+		},
+	}
+	images := complaintFollowupImages(report)
+	if len(images) != 1 || images[0].ImageID != "correct" {
+		t.Fatalf("mixed evidence photos = %+v", images)
 	}
 }

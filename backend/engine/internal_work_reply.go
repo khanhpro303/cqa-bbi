@@ -40,7 +40,7 @@ func RecordInternalWorkReplyOutcome(ctx context.Context, turn InternalWorkTurn, 
 		return casework.ReplyResult{}, err
 	}
 	turn.SuppressAlert = true
-	saved, err := trackInternalWorkOutcome(ctx, turn, target, &input)
+	saved, err := trackInternalWorkOutcome(ctx, turn, target, &input, "")
 	if err != nil {
 		return casework.ReplyResult{}, err
 	}

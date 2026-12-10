@@ -1273,9 +1273,16 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				zaloTurnHasInteractiveState(ctx, workKey, userText) {
 				return false, nil
 			}
-			work := prepareZaloOAHandoverWork(ctx, zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
-				payload.Sender.ID, turnID, ""), userText, history, "", false)
-			if !work.Matched {
+			thread := zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID, payload.Sender.ID, turnID, "")
+			target, err := engine.VerifiedInternalWorkTarget(ctx, engine.InternalWorkTurn{
+				TenantID: thread.TenantID, ChannelID: thread.ChannelID, ThreadType: thread.ThreadType, ThreadID: thread.ThreadID,
+				MessageIDs: zaloOAWorkMessageIDs(payload), LinkEvidence: zaloOACaseEvidence(payload),
+			})
+			if err != nil || target.ID == "" {
+				return false, err
+			}
+			work := prepareZaloOAHandoverWork(ctx, thread, userText, history, "", false)
+			if !work.Matched || work.Ref != target.WorkRef {
 				return false, nil
 			}
 			outcome := runHandoverOrderAction(ctx, userText, nil)
@@ -1464,7 +1471,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				alert := newHandoverAlert(userText, "Khách báo lỗi sản phẩm")
 				alert.DedupeKey = "turn:" + turnID
 				alert.StaffAction = complaint.StaffAction()
-				sent = customercases.DeliverComplaintFallback(ctx, matchedChannel.TenantID, turnID, func(observe engine.HandoverDeliveryObserver) bool {
+				sent = customercases.DeliverComplaintFallback(ctx, matchedChannel.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
+					alert.DedupeKey = deliveryKey
 					return engine.NotifyHandover(ctx, adapter, alert, engine.HandoverTracking{
 						SourceGroupID: matchedGroup.ZaloGroupID, Observe: observe,
 					})
@@ -2071,7 +2079,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return
 				}
 				if recorded {
-					customercases.DeliverComplaintFallback(bg, matchedChannel.TenantID, turnID, func(observe engine.HandoverDeliveryObserver) bool {
+					customercases.DeliverComplaintFallback(bg, matchedChannel.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
+						alert.DedupeKey = deliveryKey
 						alert.StaffAction = joinHandoverEvidence(customercases.PendingComplaintStaffAction(bg, matchedChannel.TenantID, turnID), alert.StaffAction)
 						return engine.NotifyHandover(bg, adapter, alert, engine.HandoverTracking{
 							SourceGroupID: matchedGroup.ZaloGroupID, Observe: observe,

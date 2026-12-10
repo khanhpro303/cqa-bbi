@@ -128,6 +128,8 @@ interface ChatbotSession {
   waiters: Map<string, { promise: Promise<void>; resolve: () => void }>;
   collectionTimer?: ReturnType<typeof setTimeout>;
   collectionWakeAt?: number;
+  internbotRetryTimer?: ReturnType<typeof setTimeout>;
+  internbotRetryAt?: number;
   guards: AccountChatbotGuards;
 }
 
@@ -216,7 +218,7 @@ function noteManualReply(active: ActiveChatbotThread): void {
   if (active.mode === 'chatbot') cancelChatbotTurn(active);
 }
 
-type ChatbotSendOutcome = 'sent' | 'cancelled' | 'deferred' | 'unknown' | 'failed';
+type ChatbotSendOutcome = 'sent' | 'cancelled' | 'deferred' | 'unknown' | 'failed' | 'refresh' | 'busy';
 
 export class ZaloAccountPool {
   private readonly orderDraftAttemptOwner = randomUUID();
@@ -710,6 +712,10 @@ export class ZaloAccountPool {
         for (const [messageId, turn] of turns) {
           const receipt = turn.status === 'internbot_receipt';
           if (!isQueuedChatbotTurn(turn) && (!receipt || attemptedReceipts.has(messageId))) continue;
+          if (turn.status === 'internbot_ready' && (turn.internbotDeliveryRetryAt ?? 0) > Date.now()) {
+            this.retryInternbotDelivery(accountId, ownId, instance, turn.internbotDeliveryRetryAt!);
+            continue;
+          }
           const message = turn.message;
           const threadKey = chatbotThreadKey(message.threadType, message.threadId, message.senderUid);
           if (chatbot.threads.has(threadKey)) continue;
@@ -784,6 +790,21 @@ export class ZaloAccountPool {
     chatbot.collectionTimer.unref();
   }
 
+  private retryInternbotDelivery(accountId: string, ownId: string, instance: ZaloInstance, due: number): void {
+    const chatbot = instance.chatbot;
+    if (!chatbot || (chatbot.internbotRetryAt ?? Infinity) <= due) return;
+    clearTimeout(chatbot.internbotRetryTimer);
+    chatbot.internbotRetryAt = due;
+    chatbot.internbotRetryTimer = setTimeout(() => {
+      chatbot.internbotRetryAt = undefined;
+      chatbot.internbotRetryTimer = undefined;
+      if (this.canSendChatbotReply(accountId, instance)) {
+        void this.trackOperation(this.drainChatbotQueue(accountId, ownId, instance));
+      }
+    }, Math.max(0, due - Date.now()));
+    chatbot.internbotRetryTimer.unref();
+  }
+
   private async processChatbotTurn(
     accountId: string,
     ownId: string,
@@ -791,13 +812,14 @@ export class ZaloAccountPool {
     active: ActiveChatbotThread,
     messageId: string,
     initial: GatewayChatbotTurnRecord,
+    refreshed = false,
   ): Promise<void> {
     const message = initial.message;
     const collectedMessages = initial.internbotTurnMessages ?? [];
     const collectBy = initial.internbotCollectBy ? Date.parse(initial.internbotCollectBy) : NaN;
     const fresh = collectedMessages.length > 0 ? Number.isFinite(collectBy) && Date.now() <= collectBy + 60_000 :
       isChatbotEligibleMessage(message);
-    if (initial.status === 'pending' && !fresh) {
+    if (initial.status === 'pending' && !fresh && !refreshed) {
       await this.store.updateChatbotTurn(accountId, messageId, 'expired', { lastError: 'chatbot_turn_expired_before_dispatch' });
       return;
     }
@@ -825,12 +847,7 @@ export class ZaloAccountPool {
       } else if (acknowledged === 'denied') {
         await this.store.updateChatbotTurn(accountId, messageId, 'unknown', { lastError: 'internbot_work_receipt_denied' });
       } else {
-        const timer = setTimeout(() => {
-          if (this.canSendChatbotReply(accountId, instance)) {
-            void this.trackOperation(this.drainChatbotQueue(accountId, ownId, instance));
-          }
-        }, 10_000);
-        timer.unref();
+        this.retryInternbotDelivery(accountId, ownId, instance, Date.now() + 10_000);
       }
       return;
     }
@@ -923,6 +940,24 @@ export class ZaloAccountPool {
       // This call only cleans up the cancelled turn; advancing the timestamp
       // here could suppress a newer customer request.
       if (active.manuallyAnswered) await this.store.noteManualChatbotReply(accountId, message.threadType, message.threadId, null);
+      return;
+    }
+    if (outcome === 'refresh' && isInternbot) {
+      if (refreshed) {
+        const due = Date.now() + 10_000;
+        await this.store.updateChatbotTurn(accountId, messageId, 'internbot_ready', { internbotDeliveryRetryAt: due });
+        this.retryInternbotDelivery(accountId, ownId, instance, due);
+        return;
+      }
+      if (await this.store.transitionChatbotTurn(accountId, messageId, 'internbot_ready', 'pending')) {
+        await this.processChatbotTurn(accountId, ownId, instance, active, messageId, { ...initial, status: 'pending' }, true);
+      }
+      return;
+    }
+    if (outcome === 'busy' && isInternbot) {
+      const due = Date.now() + 10_000;
+      await this.store.updateChatbotTurn(accountId, messageId, 'internbot_ready', { internbotDeliveryRetryAt: due });
+      this.retryInternbotDelivery(accountId, ownId, instance, due);
       return;
     }
     if (outcome === 'deferred') {
@@ -1339,15 +1374,17 @@ export class ZaloAccountPool {
     const retainReply = () => 'groupId' in reply ? { internbotReply: storeInternbotReply(reply, false) } :
       { reply: storeChatbotReply(reply, false) };
     const textToken = 'groupId' in reply ? reply.token : reply.deliveryToken;
+    let workReceiptPending = false;
     const send = async (
       outbound: ChatbotOutboundMessage,
-      expectedStatus: 'ready' | 'internbot_ready' | 'sending',
+      expectedStatus: 'ready' | 'internbot_ready' | 'sending' | 'internbot_receipt',
       deliveryToken = textToken,
     ): Promise<ChatbotSendOutcome> => {
       let sent = false;
       let invoked = false;
       let cancelled = false;
       let failed = false;
+      let retry: 'refresh' | 'busy' | undefined;
       try {
         await rateLimiter.schedule(async (recordAttempt) => {
           if (active.cancelled) {
@@ -1395,12 +1432,16 @@ export class ZaloAccountPool {
             const authorization = internbot ?
               await authorizePersonalZaloInternbotDelivery(account, message, targetID, deliveryToken, part, digest) :
               await authorizePersonalZaloChatbotDelivery(account, message, deliveryToken, part, digest);
+            if (authorization === 'refresh' || authorization === 'busy') {
+              retry = authorization;
+              return;
+            }
             if (authorization === 'denied') {
               cancelled = true;
               return;
             }
             if (authorization === 'retryable') {
-              await this.store.updateChatbotTurn(accountId, messageId, 'failed', {
+              await this.store.updateChatbotTurn(accountId, messageId, workReceiptPending ? 'internbot_receipt' : 'failed', {
                 lastError: `delivery_authorization_unavailable_${part}`, ...retainReply(),
               });
               failed = true;
@@ -1436,7 +1477,7 @@ export class ZaloAccountPool {
               return;
             }
           }
-          if (!await this.store.transitionChatbotTurn(accountId, messageId, expectedStatus, 'sending')) {
+          if (!await this.store.transitionChatbotTurn(accountId, messageId, expectedStatus, workReceiptPending ? 'internbot_receipt' : 'sending')) {
             cancelled = true;
             return;
           }
@@ -1463,32 +1504,20 @@ export class ZaloAccountPool {
             await this.sendDirectChatbotMessage(chatbot, active, instance, message.threadId, outbound);
           }
           sent = true;
-          if ('groupId' in reply && reply.workEventReceipt && typeof outbound === 'string' && deliveryToken) {
-            // Persist the confirmed send before calling CQA. Recovery only posts
-            // the receipt and never sends the Zalo text again.
-            await this.store.transitionChatbotTurn(accountId, messageId, 'sending', 'internbot_receipt');
-            const digest = createHash('sha256').update(outbound, 'utf8').digest('hex');
-            const acknowledged = await authorizePersonalZaloInternbotDelivery(
-              account, message, targetID, deliveryToken, 'text', digest, true,
-            );
-            if (acknowledged !== 'allowed') {
-              sent = false;
-              failed = true;
-              return;
-            }
-            await this.store.transitionChatbotTurn(accountId, messageId, 'internbot_receipt', 'sending');
+          if (internbot?.workEventReceipt && typeof outbound === 'string') {
+            workReceiptPending = await this.store.transitionChatbotTurn(accountId, messageId, 'sending', 'internbot_receipt');
           }
         });
       } catch (error) {
         if (invoked) {
-          await this.store.updateChatbotTurn(accountId, messageId, 'unknown', {
+          await this.store.updateChatbotTurn(accountId, messageId, workReceiptPending ? 'internbot_receipt' : 'unknown', {
             lastError: String(error), ...retainReply(),
           });
           return 'unknown';
         }
         throw error;
       }
-      return sent ? 'sent' : cancelled ? 'cancelled' : failed ? 'failed' : 'deferred';
+      return retry ?? (sent ? 'sent' : cancelled ? 'cancelled' : failed ? 'failed' : 'deferred');
     };
 
     try {
@@ -1504,10 +1533,10 @@ export class ZaloAccountPool {
             filename: image.filename,
             metadata: { totalSize: image.data.length, width: image.width, height: image.height },
           }],
-        }, 'sending', image.deliveryToken ?? textToken);
+        }, workReceiptPending ? 'internbot_receipt' : 'sending', image.deliveryToken ?? textToken);
         if (imageOutcome === 'unknown') return { outcome: 'unknown' };
         if (imageOutcome === 'deferred') {
-          await this.store.updateChatbotTurn(accountId, messageId, 'failed', {
+          await this.store.updateChatbotTurn(accountId, messageId, workReceiptPending ? 'internbot_receipt' : 'failed', {
             lastError: 'text_sent_image_not_sent',
             ...retainReply(),
           });
@@ -1515,10 +1544,11 @@ export class ZaloAccountPool {
         }
         if (imageOutcome === 'failed') return { outcome: 'failed' };
       }
-      return { outcome: 'sent', textSendStartedAt };
+      // The receipt is drained separately even if an image could not be sent.
+      return { outcome: workReceiptPending ? 'failed' : 'sent', textSendStartedAt };
     } catch (error) {
       logger.warn(`[zalo:${accountId}] chatbot send failed`, error);
-      await this.store.updateChatbotTurn(accountId, messageId, 'failed', {
+      await this.store.updateChatbotTurn(accountId, messageId, workReceiptPending ? 'internbot_receipt' : 'failed', {
         lastError: String(error), ...retainReply(),
       });
       return { outcome: 'failed' };
@@ -1823,6 +1853,7 @@ export class ZaloAccountPool {
   private stopInstance(accountId: string, instance?: ZaloInstance): void {
     clearTimeout(instance?.avatarRefreshTimer);
     clearTimeout(instance?.chatbot?.collectionTimer);
+    clearTimeout(instance?.chatbot?.internbotRetryTimer);
     if (!instance?.api?.listener) return;
     try {
       instance.api.listener.stop();

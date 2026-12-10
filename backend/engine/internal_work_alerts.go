@@ -381,6 +381,12 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 	}
 	delivered := told != nil
 	if groupID != "" && (told == nil || settings.AlsoGroup) {
+		// When a saved update is meant to reach both destinations, keep it
+		// pending until the group is also covered. The person's receipt is
+		// checked separately on retry.
+		if len(updates) != 0 {
+			delivered = false
+		}
 		oa, recipient, err := resolveInternalWorkGroup(ctx, work.TenantID, groupID, work.ZaloGroupID)
 		if err != nil {
 			log.Printf("[internal-work-alert] work %s: group %s not usable: %v", work.ID, groupID, err)

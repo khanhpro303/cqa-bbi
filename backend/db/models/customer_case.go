@@ -83,10 +83,11 @@ func (c CustomerCase) DisplayRef() string {
 
 // CaseImage is one picture attached to a case.
 type CaseImage struct {
-	ImageID     string    `json:"image_id,omitempty"`
-	URL         string    `json:"url,omitempty"`
-	Description string    `json:"description,omitempty"`
-	At          time.Time `json:"at"`
+	SourceMessageID string    `json:"-"`
+	ImageID         string    `json:"image_id,omitempty"`
+	URL             string    `json:"url,omitempty"`
+	Description     string    `json:"description,omitempty"`
+	At              time.Time `json:"at"`
 }
 
 // CustomerCaseEvent is one line of a case's history: opened, the customer

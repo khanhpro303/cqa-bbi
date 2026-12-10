@@ -51,6 +51,30 @@ func pendingComplaintAlerts(ctx context.Context, tenantID, turnID string) *gorm.
 			tenantID, turnID, SourceBot, false, CaseKindComplaint)
 }
 
+// A native turn can file more than one complaint. The most recent record is
+// used for the tool result, while earlier undelivered notices still need retry.
+func replayPendingComplaintAlerts(ctx context.Context, r Report, latestEventID string) {
+	var events []models.CustomerCaseEvent
+	err := pendingComplaintAlerts(ctx, r.TenantID, r.TurnID).
+		Where("customer_case_events.id <> ?", latestEventID).
+		Select("customer_case_events.*").Order("customer_case_events.created_at").Find(&events).Error
+	if err != nil {
+		log.Printf("[cases] load pending alerts for turn %s: %v", r.TurnID, err)
+		return
+	}
+	for _, event := range events {
+		var c models.CustomerCase
+		if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND id = ?", r.TenantID, event.CaseID).First(&c).Error; err != nil {
+			log.Printf("[cases] load case for pending alert %s: %v", event.ID, err)
+			continue
+		}
+		out := complaintEventOutcome(c, event, true)
+		if alertStaff(ctx, &out, r) {
+			rememberComplaintAlert(ctx, r.TenantID, event.ID)
+		}
+	}
+}
+
 func rememberComplaintAlert(ctx context.Context, tenantID, eventID string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()

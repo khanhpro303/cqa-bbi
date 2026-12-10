@@ -135,6 +135,15 @@ func TestRecordZaloOADurableReplyWorkKeepsCollectedRepliesSeparate(t *testing.T)
 		originalID   string
 		originalTurn string
 	}
+	previousLookup := lookupZaloOAReplyWork
+	t.Cleanup(func() { lookupZaloOAReplyWork = previousLookup })
+	missingQuote := ""
+	lookupZaloOAReplyWork = func(_ context.Context, input casework.ReplyInput) (models.CustomerCase, error) {
+		if input.OriginalMessageID == missingQuote {
+			return models.CustomerCase{}, nil
+		}
+		return models.CustomerCase{ID: input.OriginalMessageID}, nil
+	}
 	var calls []call
 	recordZaloOAReplyWork = func(_ context.Context, turn engine.InternalWorkTurn, originalID, originalTurn string) (casework.ReplyResult, error) {
 		calls = append(calls, call{turn: turn, originalID: originalID, originalTurn: originalTurn})
@@ -158,6 +167,14 @@ func TestRecordZaloOADurableReplyWorkKeepsCollectedRepliesSeparate(t *testing.T)
 	if err != nil || !matched || len(calls) != 2 {
 		t.Fatalf("matched=%t calls=%d err=%v", matched, len(calls), err)
 	}
+	missingQuote = "original-b"
+	before := len(calls)
+	matchedAgain, partial, err := recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
+		"group", "Khách A", payload, nil, nil)
+	if err != nil || matchedAgain || len(partial) != 0 || len(calls) != before {
+		t.Fatalf("mixed reply batch partially wrote: matched=%t outcomes=%+v calls=%d err=%v", matchedAgain, partial, len(calls), err)
+	}
+	missingQuote = ""
 	for index, want := range []struct{ original, reply, text string }{
 		{"original-a", "reply-a", "Dạ"}, {"original-b", "reply-b", "xử lý tiếp giúp em"},
 	} {

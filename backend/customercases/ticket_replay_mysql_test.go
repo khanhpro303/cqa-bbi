@@ -174,7 +174,7 @@ func TestReplayComplaintNoticeAfterCommitMySQL(t *testing.T) {
 	}
 	fallbacks := 0
 	for range 2 {
-		if !DeliverComplaintFallback(ctx, tenantID, r.TurnID, func(observe engine.HandoverDeliveryObserver) bool {
+		if !DeliverComplaintFallback(ctx, tenantID, r.TurnID, func(_ string, observe engine.HandoverDeliveryObserver) bool {
 			fallbacks++
 			observe("", "supervisors", "fallback", "sent", "")
 			return true
@@ -185,6 +185,28 @@ func TestReplayComplaintNoticeAfterCommitMySQL(t *testing.T) {
 	r.Retry, r.SkipStaffAlert = true, false
 	if replayed, err := Record(ctx, r); err != nil || !replayed.StaffNotified || len(sends) != 3 || fallbacks != 1 {
 		t.Fatalf("fallback and primary replay duplicate or drop a notice: %+v, %v, primary=%d fallback=%d", replayed, err, len(sends), fallbacks)
+	}
+
+	multiple := r
+	multiple.TurnID, multiple.Retry = pkg.NewUUID(), false
+	multiple.LinkEvidence = caselink.Evidence{}
+	multiple.Title = "Một tin nêu hai khiếu nại"
+	fail = true
+	older, err := Record(ctx, multiple)
+	if err != nil || older.StaffNotified {
+		t.Fatalf("first of multiple reports = %+v, %v", older, err)
+	}
+	fail = false
+	multiple.Title = "Khiếu nại thứ hai"
+	newer, err := Record(ctx, multiple)
+	if err != nil || newer.Case.ID == older.Case.ID || !newer.StaffNotified {
+		t.Fatalf("second of multiple reports = %+v, %v", newer, err)
+	}
+	multiple.Retry = true
+	before := len(sends)
+	if out, err := Record(ctx, multiple); err != nil || !out.StaffNotified ||
+		len(sends) != before+1 || sends[before].EventID != older.EventID {
+		t.Fatalf("retry missed the earlier pending event: %+v, %v, sends=%+v", out, err, sends)
 	}
 
 }

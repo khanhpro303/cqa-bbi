@@ -12,6 +12,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -67,6 +69,9 @@ func buildPersonalZaloInternbotDelivery(key string, req personalZaloChatbotReque
 		GroupID: mode.SupervisorGroupID, Version: mode.Version, IdentityID: identity.ID,
 		Part: "text", Digest: personalZaloIdentityDigest(text), WorkEvents: workEvents,
 	}
+	if len(workEvents) != 0 {
+		claims.ID = uuid.NewString()
+	}
 	if grant.complaintCRMCode != "" {
 		claims.ComplaintCustomer = personalZaloIdentityDigest(grant.complaintCRMCode)
 	}
@@ -121,15 +126,39 @@ func NewPersonalZaloInternbotDeliveryHandler(cfg *config.Config) gin.HandlerFunc
 		}
 
 		var claims personalZaloInternbotClaims
+		options := []jwt.ParserOption{jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired(), jwt.WithSubject(personalZaloInternbotBinding(req))}
+		if body.ConfirmWorkEvents {
+			// This request only acknowledges a send that already happened.
+			// An authorization to send still expires after 15 minutes.
+			options = append(options, jwt.WithLeeway(24*time.Hour))
+		}
 		_, err := jwt.ParseWithClaims(req.DeliveryToken, &claims,
-			func(*jwt.Token) (any, error) { return personalZaloInternbotSigningKey(cfg.EncryptionKey), nil },
-			jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired(), jwt.WithSubject(personalZaloInternbotBinding(req)))
+			func(*jwt.Token) (any, error) { return personalZaloInternbotSigningKey(cfg.EncryptionKey), nil }, options...)
 		if err != nil || claims.GroupID != body.SupervisorGroupID || claims.Part != req.DeliveryPart || claims.Digest != req.DeliveryDigest {
 			c.Status(http.StatusNoContent)
 			return
 		}
 
 		ctx := c.Request.Context()
+		if body.ConfirmWorkEvents {
+			if claims.Part != "text" || len(claims.WorkEvents) == 0 {
+				c.Status(http.StatusNoContent)
+				return
+			}
+			// The signed receipt is already bound to the exact original
+			// account, message, text and supervisor group. A later policy
+			// change can prevent sends but must not discard this receipt.
+			confirmed, err := internbotWorkEventDelivery(ctx, req, claims.WorkEvents, true)
+			switch {
+			case err != nil:
+				c.Status(http.StatusServiceUnavailable)
+			case !confirmed:
+				c.Status(http.StatusNoContent)
+			default:
+				c.Status(http.StatusOK)
+			}
+			return
+		}
 		channel, mode, err := personalZaloInternbotChannel(ctx, req)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			c.Status(http.StatusNoContent)
@@ -168,24 +197,65 @@ func NewPersonalZaloInternbotDeliveryHandler(cfg *config.Config) gin.HandlerFunc
 		case !allowed:
 			c.Status(http.StatusNoContent)
 		default:
-			if body.ConfirmWorkEvents && (claims.Part != "text" || len(claims.WorkEvents) == 0) {
-				c.Status(http.StatusNoContent)
+			if len(claims.WorkEvents) != 0 {
+				c.Status(authorizeInternbotWorkEvents(ctx, req, claims))
 				return
-			}
-			if len(claims.WorkEvents) > 0 {
-				pending, err := internbotWorkEventDelivery(ctx, req, claims.WorkEvents, body.ConfirmWorkEvents)
-				if err != nil {
-					c.Status(http.StatusServiceUnavailable)
-					return
-				}
-				if !pending {
-					c.Status(http.StatusNoContent)
-					return
-				}
 			}
 			c.Status(http.StatusOK)
 		}
 	}
+}
+
+// A prepared notice can overlap another turn's notice. Reserve the entire
+// bundle atomically so neither a second gateway nor a partial bundle can send
+// an event while its first attempt is in flight.
+var reserveInternbotWorkEvents = redis.NewScript(`
+for _, key in ipairs(KEYS) do
+  local current = redis.call("GET", key)
+  if current and current ~= ARGV[1] then return 0 end
+end
+for _, key in ipairs(KEYS) do
+  redis.call("PSETEX", key, ARGV[2], ARGV[1])
+end
+return 1
+`)
+
+func authorizeInternbotWorkEvents(ctx context.Context, req personalZaloChatbotRequest, claims personalZaloInternbotClaims) int {
+	pending, err := internbotWorkEventDelivery(ctx, req, claims.WorkEvents, false)
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	if !pending {
+		return http.StatusConflict
+	}
+	if db.RedisClient == nil {
+		return http.StatusServiceUnavailable
+	}
+	owner := claims.ID
+	if owner == "" {
+		// Drafts issued immediately before the upgrade have no JTI.
+		owner = personalZaloIdentityDigest(claims.Subject + "\x00" + claims.Digest)
+	}
+	keys := make([]string, 0, len(claims.WorkEvents))
+	for _, id := range claims.WorkEvents {
+		keys = append(keys, "internbot-work-event:{"+personalZaloIdentityDigest(req.TenantID)+"}:"+id)
+	}
+	reserved, err := reserveInternbotWorkEvents.Run(ctx, db.RedisClient, keys, owner, (2 * time.Minute).Milliseconds()).Int()
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	if reserved == 0 {
+		return http.StatusTooEarly
+	}
+	// Acknowledgment can happen while a competing preflight waits for Redis.
+	pending, err = internbotWorkEventDelivery(ctx, req, claims.WorkEvents, false)
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	if !pending {
+		return http.StatusConflict
+	}
+	return http.StatusOK
 }
 
 // internbotWorkEventDelivery uses the signed event IDs and original chat

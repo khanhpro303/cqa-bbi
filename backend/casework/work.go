@@ -142,10 +142,7 @@ func SaveOutcome(ctx context.Context, input Input) (Result, error) {
 		}
 		if prior.Work.ID != "" {
 			outcome = prior
-			if err := saveMessageLinks(tx, prior.Work, input.MessageIDs, input.At); err != nil {
-				return err
-			}
-			return saveWorkAttachments(tx, prior.Work, input.Attachments, input.At)
+			return nil
 		}
 
 		assignee, err := linkedAssignee(tx, input)

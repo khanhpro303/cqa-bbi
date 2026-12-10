@@ -140,7 +140,7 @@ func conversationImages(ctx context.Context, tenantID, conversationID, senderID 
 	if db.DB == nil || conversationID == "" {
 		return nil
 	}
-	q := db.DB.WithContext(ctx).Select("id, attachments, sent_at").
+	q := db.DB.WithContext(ctx).Select("id, external_message_id, attachments, sent_at").
 		// Only images from webhooks with a verified Zalo signature.
 		Where("JSON_UNQUOTE(JSON_EXTRACT(raw_data, '$.webhook.cqa_signature_verified')) = 'true'").
 		Where("tenant_id = ? AND conversation_id = ? AND sender_type = 'customer' AND content_type = 'image' AND sent_at BETWEEN ? AND ?",
@@ -159,7 +159,7 @@ func conversationImages(ctx context.Context, tenantID, conversationID, senderID 
 		}
 		for _, a := range atts {
 			if a.Type == "image" && AllowedImageURL(a.URL) {
-				out = append(out, models.CaseImage{ImageID: a.ImageID, URL: a.URL, Description: a.Description, At: m.SentAt})
+				out = append(out, models.CaseImage{SourceMessageID: m.ExternalMessageID, ImageID: a.ImageID, URL: a.URL, Description: a.Description, At: m.SentAt})
 			}
 		}
 	}

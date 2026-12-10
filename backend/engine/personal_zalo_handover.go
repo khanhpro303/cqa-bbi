@@ -20,6 +20,17 @@ func NotifyPersonalZaloHandover(ctx context.Context, sender unansweredHandoverSe
 	if reason := strings.TrimSpace(alert.Reason); reason != "" {
 		body += "\nLý do: " + reason
 	}
-	return notifyUnansweredHandoverRecipients(ctx, db.RedisClient, sender, alert.Channel, turnID, body,
-		[]unansweredHandoverDestination{{id: recipient, isGroup: isGroup}}, onAttempt...)
+	attempted := false
+	callback := func(err error) {
+		attempted = true
+		for _, observe := range onAttempt {
+			observe(err)
+		}
+	}
+	confirmed := notifyUnansweredHandoverRecipients(ctx, db.RedisClient, sender, alert.Channel, turnID, body,
+		[]unansweredHandoverDestination{{id: recipient, isGroup: isGroup}}, callback)
+	if confirmed && !attempted {
+		callback(nil)
+	}
+	return confirmed
 }

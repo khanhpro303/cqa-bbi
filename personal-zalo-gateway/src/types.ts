@@ -161,6 +161,7 @@ export interface GatewayChatbotTurnRecord {
   status: GatewayChatbotTurnStatus;
   reply?: GatewayChatbotReply;
   internbotReply?: GatewayInternbotReply;
+  internbotDeliveryRetryAt?: number;
   manuallyAnswered?: boolean;
   reconciliationDeliveryStarted?: boolean;
   lastError?: string;

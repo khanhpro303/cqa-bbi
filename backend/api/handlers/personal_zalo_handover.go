@@ -316,7 +316,9 @@ func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, chann
 		}
 	}
 	deliveryID := work.DeliveryID(hex.EncodeToString(turnHash[:]))
-	if req.WorkAttachmentNotice != "" {
+	if req.ComplaintDeliveryKey != "" {
+		deliveryID = req.ComplaintDeliveryKey
+	} else if req.WorkAttachmentNotice != "" {
 		deliveryID = "work-attachment:" + hex.EncodeToString(turnHash[:])
 	}
 	confirmed := false

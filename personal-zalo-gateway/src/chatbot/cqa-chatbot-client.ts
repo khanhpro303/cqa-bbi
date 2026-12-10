@@ -74,6 +74,7 @@ export type PersonalZaloChatbotResult =
   | { outcome: 'unknown'; error: string };
 
 export type PersonalZaloDeliveryAuthorization = 'allowed' | 'denied' | 'retryable';
+type PersonalZaloInternbotDeliveryAuthorization = PersonalZaloDeliveryAuthorization | 'refresh' | 'busy';
 
 type DeliveryRequest =
   | { kind: 'delivery_receipt'; receipt: string; sentAt: number }
@@ -995,7 +996,7 @@ export async function authorizePersonalZaloInternbotDelivery(
   part: 'text' | 'image',
   digest: string,
   confirmWorkEvents = false,
-): Promise<PersonalZaloDeliveryAuthorization> {
+): Promise<PersonalZaloInternbotDeliveryAuthorization> {
   const deployment = personalZaloChatbotConfig();
   if (!deployment) return 'denied';
   for (let attempt = 0; attempt < deliveryAuthorizationAttempts; attempt++) {
@@ -1020,6 +1021,10 @@ export async function authorizePersonalZaloInternbotDelivery(
         redirect: 'error',
       });
       if (response.status === 200) return 'allowed';
+      if (!confirmWorkEvents && part === 'text') {
+        if (response.status === 409) return 'refresh';
+        if (response.status === 425) return 'busy';
+      }
       if (response.status < 500) return 'denied';
     } catch (error) {
       logger.warn('[chatbot] CQA Internbot delivery authorization failed', error);

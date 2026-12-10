@@ -98,6 +98,7 @@ type personalZaloInternalWorkOptions struct {
 	permissionFollowUp bool
 	requireWork        bool
 	suppressAlert      bool
+	onlyUpdateCaseID   string
 }
 
 func personalZaloTrackInternalWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) models.CustomerCase {
@@ -157,7 +158,7 @@ func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel,
 	}
 	workCtx, cancel := context.WithTimeout(workParent, 16*time.Second)
 	defer cancel()
-	work, err := trackPersonalZaloInternalWork(workCtx, engine.InternalWorkTurn{
+	turn := engine.InternalWorkTurn{
 		TenantID: req.TenantID, ChannelID: channel.ID, ThreadType: req.ThreadType, ThreadID: req.ThreadID,
 		SenderID: req.SenderID, TurnID: personalZaloInternalWorkTurnID(req), Source: source, Ref: ref,
 		Text: text, History: history, ReplyContext: replyContext, LinkEvidence: personalZaloCaseEvidence(req),
@@ -167,7 +168,14 @@ func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel,
 		Handover: options.handover || options.permissionFollowUp, EvaluateNew: req.ThreadType == personalZaloThreadGroup,
 		PermissionFollowUp: options.permissionFollowUp, RequireWork: options.requireWork,
 		SuppressAlert: options.suppressAlert, At: time.Now(),
-	})
+	}
+	var work casework.Result
+	var err error
+	if options.onlyUpdateCaseID != "" {
+		work, err = engine.TrackInternalWorkFollowup(workCtx, turn, options.onlyUpdateCaseID)
+	} else {
+		work, err = trackPersonalZaloInternalWork(workCtx, turn)
+	}
 	if err != nil {
 		log.Printf("[internal-work] %s channel %s: %v", source, channel.ID, err)
 		return casework.Result{}, err

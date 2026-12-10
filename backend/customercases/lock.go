@@ -3,12 +3,14 @@ package customercases
 import (
 	"context"
 	"crypto/sha1"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,7 +55,7 @@ func complaintDeliveryKey(tenantID, turnID string) string {
 
 // DeliverComplaintFallback serializes fallback sends with primary alerts
 // for the same saved turn. The observer persists the provider outcome.
-func DeliverComplaintFallback(ctx context.Context, tenantID, turnID string, send func(engine.HandoverDeliveryObserver) bool) bool {
+func DeliverComplaintFallback(ctx context.Context, tenantID, turnID string, send func(string, engine.HandoverDeliveryObserver) bool) bool {
 	if db.DB == nil || turnID == "" {
 		return false
 	}
@@ -73,7 +75,17 @@ func DeliverComplaintFallback(ctx context.Context, tenantID, turnID string, send
 	if notified {
 		return true
 	}
-	return recorded && send(CaseFallbackObserver(ctx, tenantID, turnID))
+	if !recorded {
+		return false
+	}
+	var ids []string
+	err = pendingComplaintAlerts(ctx, tenantID, turnID).Order("customer_case_events.id").
+		Pluck("customer_case_events.id", &ids).Error
+	if err != nil || len(ids) == 0 {
+		return false
+	}
+	digest := sha256.Sum256([]byte(strings.Join(ids, "\x00")))
+	return send("complaint-events:"+hex.EncodeToString(digest[:]), CaseFallbackObserver(ctx, tenantID, turnID))
 }
 
 func lockName(key string) string {

@@ -1,6 +1,7 @@
 package customercases
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -48,9 +49,12 @@ func verifiedComplaintCandidates(tx *gorm.DB, r Report) ([]models.CustomerCase, 
 		if err != nil || len(caseIDs) == 0 || (len(codes) == 0 && len(caseIDs) != 1) {
 			return nil, err
 		}
-		// An explicit receipt can disambiguate a source that reported
-		// multiple issues. A conflicting receipt selects no candidate.
+		// Both signals must agree when a quoted message and receipt are present.
 		query = query.Where("id IN ?", caseIDs)
+	}
+	if r.SubjectType == "user" && customerCode != "" {
+		// The same Zalo inbox can be relinked to a different ERP customer.
+		query = query.Where("customer_code IN ?", []string{customerCode, ""})
 	}
 	var cases []models.CustomerCase
 	if err := query.Limit(2).Find(&cases).Error; err != nil || len(cases) != 1 {
@@ -97,4 +101,24 @@ func complaintSource(r Report) caselink.Evidence {
 
 func saveComplaintMessageLinks(tx *gorm.DB, c models.CustomerCase, r Report, at time.Time) error {
 	return caselink.SaveMessages(tx, complaintLinkScope(r), c.ID, complaintSource(r).MessageIDs(), at)
+}
+
+// Use current, attributable photos for an update. The recent conversation
+// window is useful for initial intake, but may include other requests.
+func complaintFollowupImages(r Report) []models.CaseImage {
+	source := complaintSource(r)
+	sourceIDs := source.MessageIDs()
+	quotes := source.QuoteIDs()
+	for _, message := range r.LinkEvidence.Messages {
+		if message.QuoteID != "" && slices.Contains(quotes, message.QuoteID) && strings.TrimSpace(message.Text) == "" {
+			sourceIDs = append(sourceIDs, message.ID)
+		}
+	}
+	var result []models.CaseImage
+	for _, image := range r.Images {
+		if image.SourceMessageID == "" || slices.Contains(sourceIDs, image.SourceMessageID) {
+			result = append(result, image)
+		}
+	}
+	return result
 }

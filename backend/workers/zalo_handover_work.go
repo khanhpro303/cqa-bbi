@@ -17,6 +17,7 @@ import (
 var prepareZaloOAHandoverWork = engine.PrepareZaloHandoverWork
 var trackZaloOAWork = engine.TrackInternalWorkOutcome
 var recordZaloOAReplyWork = engine.RecordInternalWorkReplyOutcome
+var lookupZaloOAReplyWork = casework.FindReplyTarget
 var notifyZaloOAInternalWork = engine.NotifyNewInternalWork
 
 var zaloOAMentionMarker = regexp.MustCompile(`\[@([0-9]{5,32})\]`)
@@ -172,6 +173,28 @@ func recordZaloOADurableReplyWork(ctx context.Context, channel models.Channel, g
 				// Legacy/in-flight mixed batches stay on the ordinary path. New
 				// trusted replies are excluded from collection at the caller.
 				return false, nil, nil
+			}
+		}
+	}
+	if len(references) > 1 {
+		// The ordinary route still processes the whole collected turn.
+		// Verify every actionable reply before making any writes.
+		thread := zaloOAHandoverScope(channel, groupID, payload.Sender.ID, "", "")
+		for _, reference := range references {
+			originalID := strings.TrimSpace(reference.OriginalMessageID)
+			replyID := strings.TrimSpace(reference.ReplyMessageID)
+			if _, trusted := resolved[replyID+"\x00"+originalID]; !trusted || originalID == "" || replyID == "" {
+				return false, nil, nil
+			}
+			original := payload
+			original.Message.MsgID, original.Message.AlternateID = originalID, ""
+			target, err := lookupZaloOAReplyWork(ctx, casework.ReplyInput{
+				TenantID: channel.TenantID, ChannelID: channel.ID, ThreadType: thread.ThreadType, ThreadID: thread.ThreadID,
+				SenderID: payload.Sender.ID, TurnID: replyID, Source: "zalo_oa", Text: "Kiểm tra liên kết",
+				OriginalMessageID: originalID, OriginalTurnID: complaintTurnID(channel.ID, original),
+			})
+			if err != nil || target.ID == "" {
+				return false, nil, err
 			}
 		}
 	}

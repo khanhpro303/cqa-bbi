@@ -72,6 +72,7 @@ type personalZaloChatbotRequest struct {
 	CurrentVideoContext  string                        `json:"-"`
 	WorkAttachmentNotice string                        `json:"-"`
 	WorkMessageID        string                        `json:"-"`
+	ComplaintDeliveryKey string                        `json:"-"`
 	WorkEvent            *casework.Result              `json:"-"`
 	WorkRawText          *string                       `json:"-"`
 
@@ -497,19 +498,36 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			log.Printf("[personal-zalo] could not check staff before matching work for channel %s: %v", channel.ID, err)
 		}
 		var existingWork engine.ZaloHandoverWork
+		var existingOutcome casework.Result
 		workChecked := false
 		matchExistingWork := func() bool {
 			if workChecked {
-				return existingWork.Matched
+				return existingOutcome.Event.ID != ""
 			}
 			workChecked = true
-			if groupStaffKnown && personalZaloMayMatchExistingWork(ctx, sessionConfig, req, guest, groupStaff, addressed) {
-				existingWork = preparePersonalZaloExistingHandover(ctx, channel, req)
+			if !groupStaffKnown || !personalZaloMayMatchExistingWork(ctx, sessionConfig, req, guest, groupStaff, addressed) {
+				return false
 			}
-			return existingWork.Matched
+			target, err := engine.VerifiedInternalWorkTarget(ctx, engine.InternalWorkTurn{
+				TenantID: req.TenantID, ChannelID: channel.ID, ThreadType: req.ThreadType, ThreadID: req.ThreadID,
+				MessageIDs: personalZaloInternalWorkMessageIDs(req), LinkEvidence: personalZaloCaseEvidence(req),
+			})
+			if err != nil || target.ID == "" {
+				return false
+			}
+			outcome, err := recordPersonalZaloInternalWork(ctx, channel, req, "personal_zalo", target.WorkRef,
+				personalZaloHandoverHistory(ctx, channel, req), "", personalZaloInternalWorkOptions{onlyUpdateCaseID: target.ID})
+			if err != nil || outcome.Event.Kind != "followup" || outcome.Work.ID != target.ID {
+				return false
+			}
+			existingOutcome = outcome
+			// Redis may supply optional wording after CRM committed the update.
+			if cached := preparePersonalZaloExistingHandover(ctx, channel, req); cached.Matched && cached.Ref == target.WorkRef {
+				existingWork = cached
+			}
+			existingWork.Matched = true
+			return true
 		}
-		// Direct chats and explicitly addressed group turns can be matched
-		// before any group classifier or general reply generation runs.
 		if addressed {
 			matchExistingWork()
 		}
@@ -523,23 +541,6 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			inferredComplaint = handover
 			return reply
 		})
-		// A new original attachment is meaningful follow-up evidence even if
-		// the text itself repeats a work request already known to staff.
-		if existingWork.Matched && len(personalZaloWorkAttachments(req)) > 0 {
-			existingWork.NeedsAlert = true
-		}
-		if existingWork.Matched && !existingWork.NeedsAlert && existingWork.CustomerReply == "" {
-			outcome, _ := recordPersonalZaloInternalWork(ctx, channel, req, "personal_zalo", existingWork.Ref,
-				personalZaloHandoverHistory(ctx, channel, req), "", personalZaloInternalWorkOptions{})
-			if outcome.Event.ID != "" {
-				notifyPersonalZaloWorkEvent(ctx, cfg, channel, req, outcome)
-			}
-			if outcome.Event.Kind == "followup" {
-				c.Status(http.StatusNoContent)
-				return
-			}
-			existingWork = engine.ZaloHandoverWork{}
-		}
 		staffGroupComplaint := groupTurn.Staff && addressed
 		staffRequest := (staffGroupComplaint || (groupTurn.Staff && choiceEvidence != "")) &&
 			(req.Text != "" || len(personalZaloWorkAttachments(req)) > 0)
@@ -840,13 +841,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				staffAction = joinZaloHandoverOrderEvidence(staffAction, outcome.StaffEvidence)
 			}
 		}
-		var workOutcome casework.Result
-		var trackedWork models.CustomerCase
+		workOutcome := existingOutcome
+		trackedWork := existingOutcome.Work
 		staffWork := staffRequest && (turn.RunFlow || handover) && generation.orderSummary == ""
 		// Explicit handovers use the handover recipient. An ordinary classified
 		// task can use its configured assignee or stream instead.
 		deliverStaffWork := staffWork && (handover || !engine.ParseInternalWorkAlertSettings(latestChannel.Metadata).Enabled)
-		if !complaintTurn && !(staffRequest && generation.orderSummary != "") {
+		if workOutcome.Event.ID == "" && !complaintTurn && !(staffRequest && generation.orderSummary != "") {
 			ref := existingWork.Ref
 			if ref == "" {
 				ref = personalZaloHandoverScope(latestChannel, req).InternalWorkReference()
@@ -887,15 +888,15 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				closePersonalZaloSession(ctx, req)
 				clearPersonalZaloStaffFollowup(ctx, req)
 				reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req, trackedWork, handoverReason, staffAction, permissionFollowUp)
-				if permissionFollowUp {
-					if err := schedulePersonalZaloScopeWait(timeoutQueue, req, latestChannel); err != nil {
-						c.JSON(http.StatusServiceUnavailable, gin.H{"error": "scope_wait_unavailable"})
-						return
-					}
-					c.Status(http.StatusNoContent)
-					return
-				}
 			}
+		}
+		if permissionFollowUp && !staffWork {
+			if err := schedulePersonalZaloScopeWait(timeoutQueue, req, latestChannel); err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "scope_wait_unavailable"})
+				return
+			}
+			c.Status(http.StatusNoContent)
+			return
 		}
 		if scopeWaitRequested {
 			if err := schedulePersonalZaloScopeWait(timeoutQueue, req, latestChannel); err != nil {

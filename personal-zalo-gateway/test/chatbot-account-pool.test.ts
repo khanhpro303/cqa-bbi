@@ -1627,9 +1627,9 @@ test('Internbot order drafts and results go to the supervisor and legacy source 
     [[confirmation, internbotGroup, 1], [outcome, internbotGroup, 1]]);
 });
 
-test('a confirmed Internbot work send retries only its receipt after restart', { timeout: 8000 }, async (t) => {
+test('a confirmed Internbot work send retries only its receipt after restart', { timeout: 10000 }, async (t) => {
   configureTestChatbot(t);
-  const sendMessage = t.mock.fn(async () => ({}));
+  const sendMessage = t.mock.fn(async (_part: unknown) => ({}));
   const { account, stateFile, listener, pool, store } = await connectFixture(t, {
     ownId: '10001', groupIds: [internbotGroup], sendMessage,
   });
@@ -1639,6 +1639,7 @@ test('a confirmed Internbot work send retries only its receipt after restart', {
     if (!url.endsWith('/internbot/delivery')) {
       return Response.json({ internbot_delivery: {
         group_id: internbotGroup, text: internbotText, token: deliveryToken, work_event_receipt: true,
+        images: [{ ...knowledgeImage, delivery_token: 'work-image-token-12345' }],
       } });
     }
     const payload = JSON.parse(String(init.body));
@@ -1650,7 +1651,8 @@ test('a confirmed Internbot work send retries only its receipt after restart', {
   });
 
   await listener.message(directMessage('95300'));
-  assert.equal(sendMessage.mock.callCount(), 1);
+  assert.equal(sendMessage.mock.callCount(), 2);
+  assert.equal(typeof sendMessage.mock.calls[1]?.arguments[0], 'object');
   const [[, pending]] = await store.listChatbotTurns(account.id);
   assert.equal(pending.status, 'internbot_receipt');
   await pool.shutdown(1000);
@@ -1665,8 +1667,31 @@ test('a confirmed Internbot work send retries only its receipt after restart', {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.equal(receiptConfirmed, true);
-  assert.equal(sendMessage.mock.callCount(), 1);
+  assert.equal(sendMessage.mock.callCount(), 2);
   assert.equal((await restartedStore.listChatbotTurns(account.id)).length, 0);
+});
+
+test('Internbot refreshes a stale event bundle without sending the already reported work', async (t) => {
+  configureTestChatbot(t);
+  const sendMessage = t.mock.fn(async (_text: string, _threadId: string, _type: number) => ({}));
+  const { listener } = await connectFixture(t, { ownId: '10001', groupIds: [internbotGroup], sendMessage });
+  let drafts = 0;
+  const remaining = 'Cập nhật việc #T222 — Ảnh mới';
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (url.endsWith('/internbot/delivery')) {
+      const payload = JSON.parse(String(init.body));
+      return new Response(null, { status: payload.delivery_token === deliveryToken && !payload.confirm_work_events ? 409 : 200 });
+    }
+    drafts++;
+    return Response.json({ internbot_delivery: {
+      group_id: internbotGroup, text: drafts === 1 ? 'Cập nhật #T111 và #T222' : remaining,
+      token: drafts === 1 ? deliveryToken : 'work-delivery-token-remaining-222', work_event_receipt: true,
+    } });
+  });
+
+  await listener.message(directMessage('95302'));
+  assert.equal(drafts, 2);
+  assert.deepEqual(sendMessage.mock.calls.map(({ arguments: args }) => args), [[remaining, internbotGroup, 1]]);
 });
 
 test('an ambiguous Internbot Zalo send is retained separately from legacy drafts and is never replayed', async (t) => {

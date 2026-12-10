@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -361,6 +362,38 @@ func TestCaseAlertHistoryRecordsResolvedDestinationAndFailureMySQL(t *testing.T)
 	if err != nil || len(rows) != 4 || rows[0].Error != "alert_group_is_source_chat" {
 		t.Fatalf("blocked fallback alert history = %+v (%v)", rows, err)
 	}
+	t.Run("reservation is not a send and confirmed fallback repairs the CRM receipt", func(t *testing.T) {
+		addr := os.Getenv("TEST_REDIS_ADDR")
+		if addr == "" {
+			t.Skip("TEST_REDIS_ADDR not set")
+		}
+		ctx := t.Context()
+		previous := db.RedisClient
+		client := redis.NewClient(&redis.Options{Addr: addr})
+		db.RedisClient = client
+		t.Cleanup(func() { db.RedisClient = previous; _ = client.Close() })
+		fallback.DedupeKey = pkg.NewUUID()
+		key := "handover_alert:" + tenantID + ":" + fallback.DedupeKey + ":" + group.ID
+		t.Cleanup(func() { _ = client.Del(context.Background(), key).Err() })
+		if err := client.Set(ctx, key, "pending:fixture", time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		trace = engine.HandoverTracking{Observe: CaseFallbackObserver(ctx, tenantID, blocked.TurnID)}
+		sends := len(sender.groups)
+		if engine.NotifyHandover(ctx, sender, fallback, trace) || len(sender.groups) != sends {
+			t.Fatal("pending reservation claimed or performed another send")
+		}
+		if err := client.Set(ctx, key, "confirmed", time.Minute).Err(); err != nil {
+			t.Fatal(err)
+		}
+		if !engine.NotifyHandover(ctx, sender, fallback, trace) || len(sender.groups) != sends {
+			t.Fatal("confirmed reservation did not recover without a new send")
+		}
+		if _, notified := TurnCaseState(ctx, tenantID, blocked.TurnID); !notified {
+			t.Fatal("confirmed send did not repair CRM notification state")
+		}
+	})
+
 }
 
 func TestRecentImagesMySQL(t *testing.T) {

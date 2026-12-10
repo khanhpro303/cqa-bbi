@@ -428,19 +428,15 @@ func (s *Service) recordCases(ctx context.Context, sess models.ChatSession, msgs
 		// missed stays in the session alert for staff to sort out.
 		return handled
 	}
-	var images []models.CaseImage
-	imagesLoaded := false
 	for i, is := range r.Issues {
 		if !caseIssue(is) {
 			continue
 		}
-		if !imagesLoaded {
-			images = customercases.ConversationImages(ctx, sess.TenantID, sess.ConversationID, sess.StartedAt.Add(-time.Minute), sess.LastActivityAt.Add(time.Minute))
-			imagesLoaded = true
-		}
-		reporter := sess.CustomerName
-		if sess.SubjectType == "group" {
-			reporter = ""
+		evidence := summaryComplaintEvidence(msgs, is.Evidence)
+		if len(evidence.Messages) == 0 {
+			// Leave unattributed findings in the existing session alert.
+			// A paraphrase can repeat a complaint already recorded live.
+			continue
 		}
 		record := s.recordCase
 		if record == nil {
@@ -448,11 +444,11 @@ func (s *Service) recordCases(ctx context.Context, sess models.ChatSession, msgs
 		}
 		out, err := record(ctx, customercases.Report{
 			TenantID: sess.TenantID, ChannelID: sess.ChannelID, SubjectType: sess.SubjectType, SubjectID: sess.SubjectID,
-			ZaloUserID: sess.ZaloUserID, ZaloGroupID: sess.ZaloGroupID, ReporterName: reporter,
+			ZaloUserID: sess.ZaloUserID, ZaloGroupID: sess.ZaloGroupID, ReporterName: sess.CustomerName,
 			CustomerName: sess.CustomerName, CustomerCode: sess.CustomerCode, ChatGroup: groupNameOf(sess), SessionID: sess.ID,
 			Source: customercases.SourceSummary, Type: is.Type, Severity: is.Severity,
-			Title: is.Detail, Detail: is.Detail, Evidence: is.Evidence, Images: images,
-			LinkEvidence: summaryComplaintEvidence(msgs, is.Evidence),
+			Title: is.Detail, Detail: is.Detail, Evidence: is.Evidence,
+			LinkEvidence: evidence,
 		})
 		if err != nil {
 			log.Printf("[chat-memory] case for session %s: %v", sess.ID, err)
