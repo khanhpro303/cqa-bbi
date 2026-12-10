@@ -157,15 +157,16 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 		wantBase      string
 		wantAgentKey  string
 		wantDraftRule bool
+		wantOrderRule bool
 	}{
-		{name: "chatbot agents off", resources: true, wantRule: true, wantBase: basePrompt},
-		{name: "chatbot agent on", agent: true, tools: productTools, resources: true, wantRule: true, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
-		{name: "chatbot agent without product tools", agent: true, tools: []string{"lookup_order"}, resources: true, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
-		{name: "chatbot product tools without product resources", agent: true, tools: productTools, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
-		{name: "internbot agents off", draft: true, resources: true, wantRule: true, wantBase: basePrompt, wantDraftRule: true},
-		{name: "internbot agent on", draft: true, agent: true, tools: productTools, resources: true, wantRule: true, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantDraftRule: true},
+		{name: "chatbot agents off", resources: true, wantRule: true, wantBase: basePrompt, wantOrderRule: true},
+		{name: "chatbot agent on", agent: true, tools: productTools, resources: true, wantRule: true, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantOrderRule: true},
+		{name: "chatbot agent without product tools", agent: true, tools: []string{"lookup_order"}, resources: true, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantOrderRule: true},
+		{name: "chatbot product tools without product resources", agent: true, tools: productTools, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantOrderRule: true},
+		{name: "internbot agents off", draft: true, resources: true, wantRule: true, wantBase: basePrompt, wantDraftRule: true, wantOrderRule: true},
+		{name: "internbot agent on", draft: true, agent: true, tools: productTools, resources: true, wantRule: true, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantDraftRule: true, wantOrderRule: true},
 		{name: "internbot agent without product tools", draft: true, agent: true, tools: []string{"lookup_debt"}, resources: true, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
-		{name: "internbot product tools without product resources", draft: true, agent: true, tools: productTools, wantBase: agentPrompt, wantAgentKey: "product-lookup"},
+		{name: "internbot product tools without product resources", draft: true, agent: true, tools: productTools, wantBase: agentPrompt, wantAgentKey: "product-lookup", wantOrderRule: true},
 	}
 
 	for _, test := range tests {
@@ -206,6 +207,9 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 			}
 			if got := strings.Count(captured.prompt, "## Khi lượt chat chưa thể tra cứu khuyến mãi B2B"); got != 1 {
 				t.Errorf("B2B fallback prompt count = %d, want 1", got)
+			}
+			if got := strings.Contains(captured.prompt, "https://dealers.bbi.vn/"); got != test.wantOrderRule {
+				t.Errorf("shared dealer order rule present = %t, want %t", got, test.wantOrderRule)
 			}
 			if !strings.Contains(captured.prompt, test.wantBase) {
 				t.Errorf("base prompt %q was not retained:\n%s", test.wantBase, captured.prompt)

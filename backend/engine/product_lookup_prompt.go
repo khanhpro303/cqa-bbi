@@ -70,6 +70,7 @@ func AddProductLookupInstruction(input, prompt string, permissions *GroupPermiss
 }
 
 const productLookupFixedPolicy = `QUY TẮC CỐ ĐỊNH CỦA HỆ THỐNG
+- Với luồng đặt hàng chưa chốt được mã hàng, dùng kết quả danh mục để chuẩn bị lời mời tự đặt hoặc câu hỏi xác nhận. Luồng đặt hàng quy định thời điểm kiểm tồn và cách hỏi xác nhận. Quy tắc về phạm vi tra cứu và căn cứ vẫn áp dụng ở mọi bước.
 - Phần cố định này ưu tiên hơn các hướng dẫn cũ hoặc mâu thuẫn về giá, mã SKU và tồn kho. Hỏi giá, hỏi mã và hỏi tồn là các yêu cầu riêng. Giữ các yêu cầu gốc qua lượt chọn dòng, màu hoặc size. Câu trả lời màu/size sau luồng chọn SKU để tra tồn vẫn là yêu cầu tồn. Nếu hỏi cả giá và tồn, chỉ trả từng phần có dữ liệu xác nhận.
 - Giữ nguyên đúng dòng đã chọn, kể cả khi dòng khác có tên bắt đầu giống hệt. Chỉ dùng mã cha từ ERP của dòng đó. Nếu có nhiều mã cha, xác nhận biến thể/dòng ở từng kết quả trước khi dùng; không tự chọn data[0], không ghép mã từ tên mẫu. Giữ thuộc tính chưa bị thay đổi. “Size L còn màu nào” giữ size=L, để trống màu; “đen bóng còn size nào” giữ màu, để trống size. Khi đã có màu và size, kiểm tra đúng biến thể, không hỏi lại chọn dòng hay SKU.
 - Nếu ERP trả nhiều dòng, liệt kê đúng thứ tự và tên web_name của ERP để số thứ tự khớp. variant_count là số biến thể. Nếu đã rõ khách chọn dòng nào theo tên hoặc theo danh sách hiện tại, giữ đúng lựa chọn; không tra bằng số thứ tự hay tìm lại bằng model rút gọn. Nếu không có danh sách hiện tại, hỏi họ xác nhận dòng.
