@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -96,6 +97,11 @@ func stubModel(t *testing.T, f *fakeModel) {
 	t.Cleanup(func() { callModel = orig })
 }
 
+func reportWithReceipt(r Report, c models.CustomerCase) Report {
+	r.LinkEvidence = caselink.Evidence{Messages: []caselink.Message{{ID: r.TurnID, Text: r.Title + " #" + c.DisplayRef()}}}
+	return r
+}
+
 func TestRecordLifecycleMySQL(t *testing.T) {
 	connectTestMySQL(t)
 	ctx := context.Background()
@@ -113,6 +119,7 @@ func TestRecordLifecycleMySQL(t *testing.T) {
 	r1.Type, r1.Severity, r1.Title, r1.Detail, r1.Evidence = "product_defect", "high", "Kính FF800 bị nứt", "Nhận hàng thấy kính nứt", "kính nứt rồi em"
 	r1.Images = []models.CaseImage{{URL: "https://f1.zdn.vn/a.jpg", Description: "kính nứt"}}
 	r1.TurnID = "turn-1"
+	r1.LinkEvidence = caselink.Evidence{Messages: []caselink.Message{{ID: "msg-case-open", Text: r1.Evidence}}}
 	out, err := Record(ctx, r1)
 	if err != nil || out.Action != ActionCreated || !out.StaffNotified {
 		t.Fatalf("first report: %+v %v", out, err)
@@ -127,8 +134,7 @@ func TestRecordLifecycleMySQL(t *testing.T) {
 	model.answers = []string{`{"decision":"same","case":1,"reason":"hỏi tiến độ"}`}
 	r2 := base
 	r2.Title, r2.Detail, r2.Evidence = "Khách hỏi kính nứt xử lý tới đâu", "Hỏi tiến độ", "sao rồi em"
-	r2.Images = []models.CaseImage{{URL: "https://f1.zdn.vn/b.jpg"}}
-	out, err = Record(ctx, r2)
+	out, err = Record(ctx, reportWithReceipt(r2, first))
 	if err != nil || out.Action != ActionFollowup || out.Case.ID != first.ID || out.Case.FollowupCount != 1 || !out.StaffNotified {
 		t.Fatalf("follow-up: %+v %v", out, err)
 	}
@@ -140,7 +146,7 @@ func TestRecordLifecycleMySQL(t *testing.T) {
 	}
 	var stored models.CustomerCase
 	db.DB.Where("id = ?", first.ID).First(&stored)
-	if len(ParseImages(stored.Images)) != 2 || stored.FollowupCount != 1 {
+	if len(ParseImages(stored.Images)) != 1 || stored.FollowupCount != 1 {
 		t.Fatalf("stored = %+v", stored)
 	}
 
@@ -157,10 +163,10 @@ func TestRecordLifecycleMySQL(t *testing.T) {
 	// broken → reopened and alerted.
 	now := time.Now()
 	db.DB.Model(&models.CustomerCase{}).Where("id = ?", first.ID).Updates(map[string]interface{}{"status": StatusResolved, "resolved_at": now})
-	model.answers = []string{`{"decision":"same","case":1}`} // newest first: resolving touched the kính case
+	model.answers = []string{`{"decision":"same","case":1}`}
 	r4 := base
 	r4.Title, r4.Detail = "Kính đổi rồi vẫn nứt", "Vẫn còn lỗi"
-	out, err = Record(ctx, r4)
+	out, err = Record(ctx, reportWithReceipt(r4, first))
 	if err != nil || out.Action != ActionReopened || out.Case.ID != first.ID || out.Case.Status != StatusOpen {
 		t.Fatalf("reopen: %+v %v", out, err)
 	}
@@ -176,6 +182,7 @@ func TestRecordLifecycleMySQL(t *testing.T) {
 	model.answers = []string{`{"decision":"same","case":1}`}
 	r5 := base
 	r5.Source, r5.Title = SourceSummary, "Kính nứt"
+	r5.LinkEvidence = r1.LinkEvidence
 	out, err = Record(ctx, r5)
 	if err != nil || out.Action != ActionLinked || out.Case.ID != first.ID {
 		t.Fatalf("summary: %+v %v", out, err)
@@ -191,7 +198,7 @@ func TestRecordLifecycleMySQL(t *testing.T) {
 	model.err = errors.New("timeout")
 	r6 := base
 	r6.Title = "Sai giá"
-	out, err = Record(ctx, r6)
+	out, err = Record(ctx, reportWithReceipt(r6, first))
 	if err != nil || out.Action != ActionCreated {
 		t.Fatalf("model error: %+v %v", out, err)
 	}
@@ -337,7 +344,16 @@ func TestCaseAlertHistoryRecordsResolvedDestinationAndFailureMySQL(t *testing.T)
 	if err != nil || len(rows) != 3 || rows[0].Kind != "fallback" || rows[0].Status != "sent" || rows[0].GroupID != group.ID {
 		t.Fatalf("fallback alert history = %+v (%v)", rows, err)
 	}
+	if _, notified := TurnCaseState(t.Context(), tenantID, turnID); !notified || rows[0].EventID != event.ID {
+		t.Fatalf("successful fallback did not mark the saved event: %+v", rows[0])
+	}
+	blocked := event
+	blocked.ID, blocked.TurnID = pkg.NewUUID(), pkg.NewUUID()
+	if err := db.DB.Create(&blocked).Error; err != nil {
+		t.Fatal(err)
+	}
 	trace.SourceGroupID = group.ZaloGroupID
+	trace.Observe = CaseFallbackObserver(t.Context(), tenantID, blocked.TurnID)
 	if engine.NotifyHandover(t.Context(), sender, fallback, trace) {
 		t.Fatal("fallback alert must never return to the source group")
 	}
@@ -438,6 +454,11 @@ func TestRecordConcurrentSameCustomerMySQL(t *testing.T) {
 	ctx := context.Background()
 	tenantID, channelID := setupTenant(t)
 	stubAlerts(t)
+	first, err := Record(ctx, Report{TenantID: tenantID, ChannelID: channelID, SubjectType: "group", SubjectID: "g-shop",
+		ZaloUserID: "zu-owner", CustomerCode: "KH-SHOP", Source: SourceBot, Title: "Kính nứt"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var mu sync.Mutex
 	calls := 0
 	orig := callModel
@@ -456,8 +477,9 @@ func TestRecordConcurrentSameCustomerMySQL(t *testing.T) {
 		wg.Add(1)
 		go func(i int, subjectType, subject string) {
 			defer wg.Done()
-			results[i], errs[i] = Record(ctx, Report{TenantID: tenantID, ChannelID: channelID, SubjectType: subjectType, SubjectID: subject,
-				ZaloUserID: "zu-owner", CustomerCode: "KH-SHOP", Source: SourceBot, Title: "Kính nứt", Images: []models.CaseImage{{URL: "https://f1.zdn.vn/" + subject + ".jpg"}}})
+			r := Report{TenantID: tenantID, ChannelID: channelID, SubjectType: subjectType, SubjectID: subject,
+				ZaloUserID: "zu-owner", CustomerCode: "KH-SHOP", Source: SourceBot, Title: "Kính nứt", Images: []models.CaseImage{{URL: "https://f1.zdn.vn/" + subject + ".jpg"}}}
+			results[i], errs[i] = Record(ctx, reportWithReceipt(r, first.Case))
 		}(i, map[int]string{0: "group", 1: "user"}[i], subject)
 	}
 	wg.Wait()
@@ -465,11 +487,11 @@ func TestRecordConcurrentSameCustomerMySQL(t *testing.T) {
 		t.Fatal(errs)
 	}
 	actions := results[0].Action + "," + results[1].Action
-	if actions != ActionCreated+","+ActionFollowup && actions != ActionFollowup+","+ActionCreated {
+	if actions != ActionFollowup+","+ActionFollowup || calls != 2 {
 		t.Fatalf("actions = %s (model calls %d)", actions, calls)
 	}
-	if results[0].Case.ID != results[1].Case.ID {
-		t.Fatal("two cases for one problem")
+	if results[0].Case.ID != first.Case.ID || results[1].Case.ID != first.Case.ID {
+		t.Fatal("verified reports did not update the same case")
 	}
 	var c models.CustomerCase
 	db.DB.Where("id = ?", results[0].Case.ID).First(&c)
@@ -500,7 +522,7 @@ func TestRecordCaseCancelledDuringMatchMySQL(t *testing.T) {
 	}
 	t.Cleanup(func() { callModel = orig })
 	r.Title = "Kính nứt, hỏi lại"
-	out, err := Record(ctx, r)
+	out, err := Record(ctx, reportWithReceipt(r, first.Case))
 	if err != nil || out.Action != ActionCreated || out.Case.ID == first.Case.ID {
 		t.Fatalf("%+v %v", out, err)
 	}
@@ -520,12 +542,14 @@ func TestRecordSubjectOnlyMySQL(t *testing.T) {
 	stubAlerts(t)
 	model := &fakeModel{}
 	stubModel(t, model)
-	if _, err := Record(ctx, Report{TenantID: tenantID, ChannelID: channelID, SubjectType: "group", SubjectID: "g-host", CustomerCode: "KH-SAME",
-		Source: SourceBot, Title: "Đơn của nhóm giao thiếu"}); err != nil {
+	host, err := Record(ctx, Report{TenantID: tenantID, ChannelID: channelID, SubjectType: "group", SubjectID: "g-host", CustomerCode: "KH-SAME",
+		Source: SourceBot, Title: "Đơn của nhóm giao thiếu"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := Record(ctx, Report{TenantID: tenantID, ChannelID: channelID, SubjectType: "user", SubjectID: "zu-guest", ZaloUserID: "zu-guest",
-		CustomerCode: "KH-SAME", SubjectOnly: true, Source: SourceBot, Title: "Đơn của tôi giao thiếu"})
+	r := Report{TenantID: tenantID, ChannelID: channelID, SubjectType: "user", SubjectID: "zu-guest", ZaloUserID: "zu-guest",
+		CustomerCode: "KH-SAME", SubjectOnly: true, Source: SourceBot, Title: "Đơn của tôi giao thiếu"}
+	out, err := Record(ctx, reportWithReceipt(r, host.Case))
 	if err != nil || out.Action != ActionCreated || len(model.inputs) != 0 || !out.Case.Private {
 		t.Fatalf("guest saw the group's case: %+v %v (model calls %d)", out, err, len(model.inputs))
 	}
@@ -568,7 +592,7 @@ func TestSummaryLinkNotifiedMySQL(t *testing.T) {
 	delivered = false
 	model.answers = []string{`{"decision":"same","case":1}`}
 	r.Title, r.SessionID = "Vẫn nứt", "s-2"
-	if out, err := Record(ctx, r); err != nil || out.Action != ActionReopened || out.StaffNotified {
+	if out, err := Record(ctx, reportWithReceipt(r, first.Case)); err != nil || out.Action != ActionReopened || out.StaffNotified {
 		t.Fatalf("%+v %v", out, err)
 	}
 	// The summary of another session links to it: the old alert does not
@@ -576,6 +600,7 @@ func TestSummaryLinkNotifiedMySQL(t *testing.T) {
 	model.answers = []string{`{"decision":"same","case":1}`}
 	s := base
 	s.Source, s.Title, s.SessionID = SourceSummary, "Kính nứt", "s-3"
+	s = reportWithReceipt(s, first.Case)
 	if out, err := Record(ctx, s); err != nil || out.Action != ActionLinked || out.StaffNotified {
 		t.Fatalf("summary link after an undelivered reopen: %+v %v", out, err)
 	}
@@ -604,6 +629,7 @@ func TestRecordRetryAndReopenCooldownMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Title, r.TurnID = "Kính nứt, xử lý chưa", "turn-2"
+	r = reportWithReceipt(r, first.Case)
 	model.answers = []string{`{"decision":"same","case":1}`}
 	if out, err := Record(ctx, r); err != nil || out.Action != ActionFollowup || out.Case.FollowupCount != 1 {
 		t.Fatalf("%+v %v", out, err)
@@ -642,13 +668,13 @@ func TestRecordRetryAndReopenCooldownMySQL(t *testing.T) {
 	sendAlert = func(context.Context, models.Channel, engine.CaseAlert) bool { return false }
 	model.answers = []string{`{"decision":"same","case":1}`}
 	r.Title, r.TurnID = "Vẫn nứt", "turn-3"
-	if out, err := Record(ctx, r); err != nil || out.Action != ActionReopened || out.StaffNotified {
+	if out, err := Record(ctx, reportWithReceipt(r, first.Case)); err != nil || out.Action != ActionReopened || out.StaffNotified {
 		t.Fatalf("reopen: %+v %v", out, err)
 	}
 	sendAlert = orig
 	model.answers = []string{`{"decision":"same","case":1}`}
 	r.Title, r.TurnID = "Sao rồi em", "turn-4"
-	out, err = Record(ctx, r)
+	out, err = Record(ctx, reportWithReceipt(r, first.Case))
 	if err != nil || out.Action != ActionFollowup || len(*alerts) != before+1 {
 		t.Fatalf("follow-up after an undelivered reopen must alert: %+v %v alerts %d→%d", out, err, before, len(*alerts))
 	}

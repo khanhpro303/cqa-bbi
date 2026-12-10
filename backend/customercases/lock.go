@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // lockWait bounds how long a report waits for another report of the same
@@ -26,6 +27,9 @@ func lockKeys(r Report) []string {
 	keys := []string{"s|" + r.TenantID + "|" + r.SubjectType + "|" + r.SubjectID}
 	if r.CustomerCode != "" {
 		keys = append(keys, "c|"+r.TenantID+"|"+r.CustomerCode)
+	}
+	if r.TurnID != "" {
+		keys = append(keys, complaintDeliveryKey(r.TenantID, r.TurnID))
 	}
 	sort.Strings(keys)
 	return keys
@@ -41,6 +45,35 @@ func lockReport(ctx context.Context, r Report) (func(), error) {
 		return mysqlLocks(ctx, keys)
 	}
 	return localLocks(ctx, keys)
+}
+
+func complaintDeliveryKey(tenantID, turnID string) string {
+	return "turn|" + tenantID + "|" + turnID
+}
+
+// DeliverComplaintFallback serializes fallback sends with primary alerts
+// for the same saved turn. The observer persists the provider outcome.
+func DeliverComplaintFallback(ctx context.Context, tenantID, turnID string, send func(engine.HandoverDeliveryObserver) bool) bool {
+	if db.DB == nil || turnID == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertTimeout)
+	defer cancel()
+	lock := localLocks
+	if db.DB.Dialector.Name() == "mysql" {
+		lock = mysqlLocks
+	}
+	release, err := lock(ctx, []string{complaintDeliveryKey(tenantID, turnID)})
+	if err != nil {
+		log.Printf("[cases] lock fallback delivery: %v", err)
+		return false
+	}
+	defer release()
+	recorded, notified := TurnCaseState(ctx, tenantID, turnID)
+	if notified {
+		return true
+	}
+	return recorded && send(CaseFallbackObserver(ctx, tenantID, turnID))
 }
 
 func lockName(key string) string {

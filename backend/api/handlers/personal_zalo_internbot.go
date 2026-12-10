@@ -122,6 +122,8 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if personalZaloLegacyOrderCommand.MatchString(strings.TrimSpace(currentText)) {
 		return http.StatusNoContent
 	}
+	rawText := req.Text
+	req.WorkRawText = &rawText
 	originalRequest := req
 	hasTaggedPeople := req.ThreadType == personalZaloThreadGroup && req.InternbotText != ""
 	if hasTaggedPeople {
@@ -153,18 +155,29 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if handled, status := ai.handleInternbotProductDefect(c, ctx, originalRequest, mode, identity); handled {
 		return status
 	}
+	var quotedWork []casework.Result
 	if personalZaloHasQuotedWorkCandidate(req) {
 		session, err := parsePersonalZaloSessionConfig(channel, ai.cfg)
 		if err != nil {
 			return http.StatusServiceUnavailable
 		}
 		if !personalZaloReplyIsOperational(req, session) {
-			matched, matchErr := personalZaloRecordQuotedWork(ctx, channel, &req, "internbot")
+			matched, outcomes, matchErr := personalZaloRecordQuotedWork(ctx, channel, &req, "internbot")
+			quotedWork = outcomes
 			if matchErr != nil {
 				return http.StatusServiceUnavailable
 			}
 			if matched {
-				return http.StatusNoContent
+				note, events := internbotSavedWorkUpdates(quotedWork)
+				if note == "" {
+					return http.StatusNoContent
+				}
+				originalRequest.WorkAttachmentNotice = casework.AttachmentNotice(outcomes[0].Work, personalZaloWorkAttachments(originalRequest))
+				text := formatPersonalZaloInternbotWorkNote(originalRequest, note)
+				return writeInternbotWorkDelivery(c, ai.cfg.EncryptionKey, originalRequest, mode, identity, text, events)
+			}
+			if req.WorkMessageID != originalRequest.WorkMessageID {
+				originalRequest = req
 			}
 		}
 	}
@@ -194,7 +207,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if savedWork != nil {
 		permissionAction = savedWork.PermissionAction
 	}
-	linked := decision.Ref != "" || (savedWork != nil && (savedWork.Skip || savedWork.Notice.Update || permissionAction != ""))
+	linked := savedWork != nil && permissionAction != ""
 	workContext := formatInternbotWorkContext(items, req.SenderID)
 	classifyGroup := !linked && req.ThreadType == personalZaloThreadGroup && !req.BotMentioned && !requestedHandover
 	label := ""
@@ -348,38 +361,50 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		staffAction = joinZaloHandoverOrderEvidence(staffAction, outcome.StaffEvidence)
 	}
 
-	var work internbotWorkNotice
-	var skip bool
-	if savedWork != nil {
-		work, skip = savedWork.Notice, savedWork.Skip
-	} else {
-		work, skip, err = internbotRecordWorkItem(ctx, req, decision, handover, staffAction, permissionAction)
-		if err != nil {
+	if permissionAction != "" && savedWork == nil {
+		// Retry an already evaluated permission handoff without repeating the
+		// draft/tool call. This receipt does not create or link a work item.
+		if _, _, err := internbotRecordWorkItem(ctx, originalRequest, internbotWorkDecision{}, false, "", permissionAction); err != nil {
 			return http.StatusServiceUnavailable
 		}
 	}
-	trackedWork := personalZaloTrackInternalWork(ctx, latest, originalRequest, "internbot", internbotNoticeReference(work),
+	provisionalRef := internbotWorkTurn(originalRequest, internbotWorkKey(originalRequest))[:12]
+	tracked, workErr := recordPersonalZaloInternalWork(ctx, latest, originalRequest, "internbot", provisionalRef,
 		strings.Join(lines, "\n"), staffAction, personalZaloInternalWorkOptions{
 			handover:           handover && len(simulated) == 0,
 			permissionFollowUp: permissionAction != "",
 		})
-	if permissionAction != "" {
-		if trackedWork.ID == "" || trackedWork.WorkRef == "" {
-			return http.StatusServiceUnavailable
-		}
+	if errors.Is(workErr, engine.ErrInternalWorkPersistence) ||
+		(permissionAction != "" && tracked.Work.DisplayRef() == "") {
+		return http.StatusServiceUnavailable
+	}
+	if permissionAction != "" && complaints {
 		// Keep queued simulations available if saving the work needs a retry.
-		if complaints {
-			readSimulations()
+		readSimulations()
+	}
+
+	var work internbotWorkNotice
+	if savedWork != nil {
+		work = savedWork.Notice
+	} else if tracked.Event.Kind == "opened" || (tracked.Event.Kind == "followup" && decision.Ref == tracked.Work.WorkRef) {
+		if tracked.Event.Kind == "opened" {
+			decision = internbotWorkDecision{}
+		}
+		// Store a draft receipt only after CRM has committed the work. Cached
+		// matches never suppress generation or update another work item's brief.
+		work, _, err = internbotRecordWorkItem(ctx, originalRequest, decision, tracked.Event.Kind == "opened", staffAction, permissionAction)
+		if err != nil {
+			log.Printf("[internbot] could not cache saved work %s: %v", tracked.Work.ID, err)
 		}
 	}
-	originalRequest.WorkAttachmentNotice = casework.AttachmentNotice(trackedWork, personalZaloWorkAttachments(originalRequest))
+	work = work.withSavedWork(tracked)
+	originalRequest.WorkAttachmentNotice = casework.AttachmentNotice(tracked.Work, personalZaloWorkAttachments(originalRequest))
 	req.WorkAttachmentNotice = originalRequest.WorkAttachmentNotice
-	if skip {
-		return http.StatusNoContent
+	updateNotes, updateEvents := internbotSavedWorkUpdates(quotedWork)
+	if work.Text != "" && tracked.Event.Kind != "" {
+		updateEvents = append(updateEvents, tracked.Event.ID)
 	}
-	if work.Text != "" || handover {
-		work = work.withSavedWork(trackedWork)
-	}
+
 	var text string
 	var images []personalZaloKnowledgeImage
 	if work.Update {
@@ -393,7 +418,12 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		result.reply = strings.TrimSpace(redactPersonalZaloInternbotSecrets(
 			customercases.StripRefs(personalZaloStripHandoverMarker(result.reply))))
 		if result.reply == "" || engine.IsZaloQuietReply(result.reply) {
-			return http.StatusNoContent
+			note := strings.TrimSpace(strings.Join([]string{updateNotes, work.Text}, "\n"))
+			if note == "" {
+				return http.StatusNoContent
+			}
+			return writeInternbotWorkDelivery(c, ai.cfg.EncryptionKey, originalRequest, mode, identity,
+				formatPersonalZaloInternbotWorkNote(originalRequest, note), updateEvents)
 		}
 		staffAction = work.draftStaffAction(req.Text, staffAction)
 		if !handover {
@@ -404,7 +434,43 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 		text = formatPersonalZaloInternbotDraft(originalRequest, result.reply, handover || len(simulated) > 0, formatInternbotSimulations(simulated), staffAction)
 	}
-	delivery, err := buildPersonalZaloInternbotDelivery(ai.cfg.EncryptionKey, req, mode, identity, result.grant, text, images)
+	if updateNotes != "" {
+		text = updateNotes + "\n\n" + clipPersonalZaloInternbotText(text, personalZaloTextLimit-personalZaloUTF16Len(updateNotes)-2)
+	}
+	delivery, err := buildPersonalZaloInternbotDelivery(ai.cfg.EncryptionKey, req, mode, identity, result.grant, text, images, updateEvents...)
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	c.JSON(http.StatusOK, gin.H{"internbot_delivery": delivery})
+	return http.StatusOK
+}
+
+func internbotSavedWorkUpdates(outcomes []casework.Result) (string, []string) {
+	seen := make(map[string]bool)
+	var notes, events []string
+	for _, outcome := range outcomes {
+		if seen[outcome.Event.ID] || outcome.Event.StaffNotified {
+			continue
+		}
+		if note := engine.InternalWorkNotice(outcome); note != "" {
+			notes = append(notes, note)
+			events = append(events, outcome.Event.ID)
+			seen[outcome.Event.ID] = true
+		}
+	}
+	if len(notes) == 0 {
+		return "", nil
+	}
+	perNote := min(400, 1400/len(notes))
+	for i := range notes {
+		notes[i] = clipPersonalZaloInternbotText(notes[i], perNote)
+	}
+	return strings.Join(notes, "\n"), events
+}
+
+func writeInternbotWorkDelivery(c *gin.Context, key string, req personalZaloChatbotRequest, mode personalZaloInternbotConfig,
+	identity personalZaloERPIdentity, text string, events []string) int {
+	delivery, err := buildPersonalZaloInternbotDelivery(key, req, mode, identity, personalZaloDirectGrant{}, text, nil, events...)
 	if err != nil {
 		return http.StatusServiceUnavailable
 	}

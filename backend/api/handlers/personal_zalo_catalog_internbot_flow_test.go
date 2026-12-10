@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -31,12 +32,12 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 	t.Cleanup(func() { recordPersonalZaloInternalWorkReply = previousRecord })
 	const linkedReplyID = "internbot-linked-work-0915"
 	var linkedCalls atomic.Int32
-	recordPersonalZaloInternalWorkReply = func(_ context.Context, turn engine.InternalWorkTurn, original, originalTurnID string) (bool, error) {
+	recordPersonalZaloInternalWorkReply = func(_ context.Context, turn engine.InternalWorkTurn, original, originalTurnID string) (casework.ReplyResult, error) {
 		if turn.TurnID == linkedReplyID && original == "old-internbot-note" && originalTurnID == "" {
 			linkedCalls.Add(1)
-			return true, nil
+			return casework.ReplyResult{Matched: true}, nil
 		}
-		return false, nil
+		return casework.ReplyResult{}, nil
 	}
 	const (
 		encryptionKey     = "0123456789abcdef0123456789abcdef"

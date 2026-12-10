@@ -618,7 +618,7 @@ export class GatewayStore {
       for (const [messageId, turn] of Object.entries(turns)) {
         if (turn.message.threadType === threadType && turn.message.threadId === threadId &&
             (!senderUid || turn.message.senderUid === senderUid) &&
-            turn.status !== 'unknown' && turn.status !== 'failed' && turn.status !== 'expired') {
+            turn.status !== 'internbot_receipt' && turn.status !== 'unknown' && turn.status !== 'failed' && turn.status !== 'expired') {
           delete turns[messageId];
         }
       }

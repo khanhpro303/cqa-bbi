@@ -1627,6 +1627,48 @@ test('Internbot order drafts and results go to the supervisor and legacy source 
     [[confirmation, internbotGroup, 1], [outcome, internbotGroup, 1]]);
 });
 
+test('a confirmed Internbot work send retries only its receipt after restart', { timeout: 8000 }, async (t) => {
+  configureTestChatbot(t);
+  const sendMessage = t.mock.fn(async () => ({}));
+  const { account, stateFile, listener, pool, store } = await connectFixture(t, {
+    ownId: '10001', groupIds: [internbotGroup], sendMessage,
+  });
+  let receiptAvailable = false;
+  let receiptConfirmed = false;
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    if (!url.endsWith('/internbot/delivery')) {
+      return Response.json({ internbot_delivery: {
+        group_id: internbotGroup, text: internbotText, token: deliveryToken, work_event_receipt: true,
+      } });
+    }
+    const payload = JSON.parse(String(init.body));
+    if (!payload.confirm_work_events) return new Response(null, { status: 200 });
+    assert.equal(payload.delivery_digest, createHash('sha256').update(internbotText).digest('hex'));
+    if (!receiptAvailable) return new Response(null, { status: 503 });
+    receiptConfirmed = true;
+    return new Response(null, { status: 200 });
+  });
+
+  await listener.message(directMessage('95300'));
+  assert.equal(sendMessage.mock.callCount(), 1);
+  const [[, pending]] = await store.listChatbotTurns(account.id);
+  assert.equal(pending.status, 'internbot_receipt');
+  await pool.shutdown(1000);
+
+  receiptAvailable = true;
+  const restartedStore = new GatewayStore(stateFile);
+  await restartedStore.init();
+  const restartedPool = new ZaloAccountPool(restartedStore);
+  t.after(() => restartedPool.shutdown(1000));
+  await restartedPool.bootstrapReconnects();
+  for (let attempt = 0; attempt < 100 && (await restartedStore.listChatbotTurns(account.id)).length; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(receiptConfirmed, true);
+  assert.equal(sendMessage.mock.callCount(), 1);
+  assert.equal((await restartedStore.listChatbotTurns(account.id)).length, 0);
+});
+
 test('an ambiguous Internbot Zalo send is retained separately from legacy drafts and is never replayed', async (t) => {
   configureTestChatbot(t);
   const sendMessage = t.mock.fn(async () => { throw new Error('transport ended during delivery'); });

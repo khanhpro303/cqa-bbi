@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -687,11 +688,16 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			{MessageID: first.MessageID, SenderID: first.SenderID, Text: first.Text, SentAt: first.SentAt},
 			{MessageID: combined.MessageID, SenderID: combined.SenderID, SentAt: combined.SentAt},
 		}
+		workKey := internbotWorkKey(combined)
+		if err := db.RedisClient.Del(t.Context(), workKey).Err(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = db.RedisClient.Del(context.Background(), workKey).Err() })
 		oldTrack := trackPersonalZaloInternalWork
 		t.Cleanup(func() { trackPersonalZaloInternalWork = oldTrack })
 		var writeAttempts int
 		var workRef string
-		trackPersonalZaloInternalWork = func(_ context.Context, turn engine.InternalWorkTurn) (models.CustomerCase, error) {
+		trackPersonalZaloInternalWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
 			writeAttempts++
 			if turn.Source != "internbot" || !turn.PermissionFollowUp || !turn.Handover ||
 				!strings.Contains(turn.Text, stockQuestion) || !strings.Contains(turn.StaffAction, "bị chặn quyền") ||
@@ -700,18 +706,18 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			}
 			if writeAttempts == 1 {
 				workRef = turn.Ref
-				return models.CustomerCase{}, fmt.Errorf("temporary work database error")
+				return casework.Result{}, fmt.Errorf("temporary work database error")
 			}
 			if workRef == "" || turn.Ref != workRef {
 				t.Fatalf("retry changed the work reference: %q to %q", workRef, turn.Ref)
 			}
-			return models.CustomerCase{ID: "saved-work-for-fixture", WorkRef: workRef}, nil
+			return casework.Result{Work: models.CustomerCase{ID: "saved-work-for-fixture", WorkRef: workRef}, Event: models.CustomerCaseEvent{ID: "saved-event", CaseID: "saved-work-for-fixture", Kind: "opened"}}, nil
 		}
 		before, beforeOrder := flowCalls.Load(), orderClassifierCalls.Load()
 		post("", combined, "", http.StatusServiceUnavailable)
 		delivery := decode(post("", combined, "", http.StatusOK))
 		if flowCalls.Load() != before+1 || writeAttempts != 2 {
-			t.Fatal("retry must save the pending permission handoff without rerunning the draft flow")
+			t.Fatalf("retry must save the pending permission handoff without rerunning the draft flow: flows=%d, previous=%d, writes=%d", flowCalls.Load(), before, writeAttempts)
 		}
 		if orderClassifierCalls.Load() != beforeOrder {
 			t.Fatal("the permission handoff must not attempt the optional order lookup")
@@ -782,143 +788,34 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			t.Fatalf("unexpected contextual draft: %q", first.Text)
 		}
 		state, err := readInternbotWork(ctx, db.RedisClient, workKey)
-		if err != nil || len(state.Items) != 1 || strings.Contains(first.Text, state.Items[0].Ref) {
-			t.Fatalf("expected one draft-only item and no CRM reference in %q: %+v, %v", first.Text, state, err)
+		if err != nil || len(state.Items) != 0 || first.WorkEventReceipt {
+			t.Fatalf("a draft without a saved CRM event must not become an update target: %+v, %v", state, err)
 		}
-		ref := state.Items[0].Ref
 		follow := start
 		follow.SenderID, follow.MessageID, follow.Text = "456", "113", "Và 1 đôi Snow Man sz 2XL lỗi trả hãng ạ"
 		follow.TurnMessages = []personalZaloRecentMessage{
 			member("110", "456", "Khách B", "Em xin báo lại tình trạng 4 mũ: FF805 hỏng ron nước, E31 hỏng khóa, ADV đứt dây thít.", -214),
-			member("111", "456", "Khách B", "Tất cả sản phẩm đều mới chưa qua sử dụng ạ", -198),
 			member("112", "456", "Khách B", warehouseQuestion, -47),
 			member("113", "456", "Khách B", follow.Text, 0),
 		}
-		follow.RecentMessages = []personalZaloRecentMessage{member("114", shopStaffID, "Mia", "Anh ơi, check thông tin trước giúp em nha.", 62)}
+		oldTrack := trackPersonalZaloInternalWork
+		t.Cleanup(func() { trackPersonalZaloInternalWork = oldTrack })
+		code := "T12345"
+		trackPersonalZaloInternalWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
+			if turn.TurnID != follow.MessageID || !strings.Contains(turn.Text, follow.Text) {
+				t.Fatalf("work tracker lost current follow-up: %+v", turn)
+			}
+			return casework.Result{
+				Work:  models.CustomerCase{ID: "new-work", ReceiptCode: &code},
+				Event: models.CustomerCaseEvent{ID: "new-event", CaseID: "new-work", Kind: "opened", Text: follow.Text},
+			}, nil
+		}
 		update := decode(post("", follow, "", http.StatusOK))
-		if strings.Contains(update.Text, ref) || !strings.Contains(update.Text, "kho nhận trực tiếp") || strings.Contains(update.Text, "Phản hồi đề xuất") {
-			t.Fatalf("expected internal-only update without a draft-only reference: %q", update.Text)
-		}
-		retry := decode(post("", follow, "", http.StatusOK))
-		state, err = readInternbotWork(ctx, db.RedisClient, workKey)
-		if err != nil || len(state.Items) != 1 || len(state.Receipts) != 2 || state.Items[0].Ref != ref || retry.Text != update.Text {
-			t.Fatalf("duplicate or split item on retry: %+v, %v", state, err)
-		}
-
-		answer := start
-		answer.MessageID = "115"
-		answer.TurnMessages = []personalZaloRecentMessage{member("115", "345", "Khách A", "Spx ý em", 0)}
-		post("", answer, "", http.StatusNoContent)
-
-		other := start
-		other.SchemaVersion, other.MessageID, other.SentAt = "personal-zalo-chatbot-v2", "116", now
-		other.Text = "Cho em gặp nhân viên để kiểm tra tiền cọc của đơn khác ạ"
-		other.TurnMessages, other.RecentMessages, other.TurnCollectionMode = nil, nil, ""
-		post("", other, "", http.StatusAccepted)
-		other.SchemaVersion, other.TurnCollectionMode = personalZaloInternbotProtocol, "internbot"
-		other.TurnMessages = []personalZaloRecentMessage{{
-			MessageID: other.MessageID, SenderID: other.SenderID, Text: other.Text, SentAt: other.SentAt,
-		}}
-		otherDraft := decode(post("", other, "", http.StatusOK))
-		state, err = readInternbotWork(ctx, db.RedisClient, workKey)
-		if err != nil || len(state.Items) != 2 || !strings.Contains(otherDraft.Text, "tiền cọc của đơn khác") || strings.Contains(otherDraft.Text, ref) {
-			t.Fatalf("an unrelated explicit handoff must open separate work after collection: %q, %+v, %v", otherDraft.Text, state, err)
+		if !update.WorkEventReceipt || !strings.Contains(update.Text, "Việc #T12345") || strings.Contains(update.Text, "Cập nhật việc") {
+			t.Fatalf("unlinked follow-up was not routed as a saved new work item: %q", update.Text)
 		}
 	})
-	for _, threadType := range []string{personalZaloThreadGroup, personalZaloThreadUser} {
-		t.Run("work reminders before classification or Langflow/"+threadType, func(t *testing.T) {
-			if redisAddr == "" {
-				t.Skip("TEST_REDIS_ADDR not set")
-			}
-			mode.Mode, mode.Enabled, mode.ActivatedAt = personalZaloInternbotMode, true, now.Add(-45*time.Minute)
-			channel.PersonalZaloAutoReplyEnabled = false
-			start := group
-			start.SchemaVersion, start.ThreadID, start.SenderName = personalZaloInternbotProtocol, "79021", "Masu"
-			start.SourceName = "HỖ TRỢ - S079 - LS21 - LS23 - EG01 - EG05 Tài Đạt"
-			start.SupportsTurnCollection, start.TurnCollectionMode = true, "internbot"
-			start.ThreadType = threadType
-			asTurn := func(req personalZaloChatbotRequest, id, text string, at time.Time) personalZaloChatbotRequest {
-				req.MessageID, req.Text, req.SentAt = id, text, at
-				req.TurnMessages = []personalZaloRecentMessage{{
-					MessageID: id, SenderID: req.SenderID, SenderName: req.SenderName, Text: text, SentAt: at,
-				}}
-				return req
-			}
-			call := "@Bbi - Châu "
-			if threadType == personalZaloThreadUser {
-				start.SenderID = "79021"
-				start.ThreadID, start.SourceName = start.SenderID, ""
-				call = "Nhờ nhân viên hỗ trợ, "
-			}
-			start = asTurn(start, "301", call+packingEvidence+", 1 áo XXL\n1 quần XXL\nXong báo c bookship về CL nhen", now.Add(-2*time.Minute))
-			ctx := t.Context()
-			key := internbotWorkKey(start)
-			if err := db.RedisClient.Del(ctx, key).Err(); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = db.RedisClient.Del(context.Background(), key).Err() })
-			first := decode(post("", start, "", http.StatusOK))
-			state, err := readInternbotWork(ctx, db.RedisClient, key)
-			if err != nil || len(state.Items) != 1 || !strings.Contains(first.Text, packingAction) || !strings.Contains(state.Items[0].Brief, packingAction) {
-				t.Fatalf("first handoff must persist the drafted staff action: %q, %+v, %v", first.Text, state.Items, err)
-			}
-			// Simulate the gap while keeping incoming events within the gateway replay limit.
-			packingAt := now.Add(-36 * time.Minute)
-			state.Items[0].LastAt = packingAt
-			ref := state.Items[0].Ref
-			const stockRef = "f493bb59d0dd"
-			const stockBrief = "Kiểm tra tồn áo và quần Apollo XL và XXL."
-			stockAt := packingAt.Add(-11 * time.Minute)
-			if threadType == personalZaloThreadGroup {
-				stock := internbotWorkItem{Ref: stockRef, Brief: stockBrief, Senders: []string{start.SenderID}, LastAt: stockAt}
-				state.Items = append([]internbotWorkItem{stock}, state.Items...)
-				// A receipt saved by the previous deployed version has only a notice.
-				state.Receipts[0].Ref = ""
-			}
-			data, err := json.Marshal(state)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := db.RedisClient.Set(ctx, key, data, internbotWorkLifetime).Err(); err != nil {
-				t.Fatal(err)
-			}
-			beforeClassifier, beforeFlow, beforeMatcher := classifierCalls.Load(), flowCalls.Load(), workModelCalls.Load()
-			follow := asTurn(start, "302", "Gấp lắm", now.Add(-time.Minute))
-			wantItems := 1
-			if threadType == personalZaloThreadGroup {
-				wantItems = 2
-				packingMessage := start.TurnMessages[0]
-				packingMessage.SentAt = packingAt
-				follow.RecentMessages = []personalZaloRecentMessage{
-					{MessageID: "300", SenderID: start.SenderID, SentAt: stockAt, Text: stockBrief},
-					packingMessage,
-				}
-			}
-			update := decode(post("", follow, "", http.StatusOK))
-			if strings.Contains(update.Text, ref) || !strings.Contains(update.Text, packingUpdate) || !strings.Contains(update.Text, packingReply) {
-				t.Fatalf("follow-up should produce a grounded proposal without a draft-only reference: %q", update.Text)
-			}
-			if retry := decode(post("", follow, "", http.StatusOK)); retry.Text != update.Text || workModelCalls.Load() != beforeMatcher+1 {
-				t.Fatalf("retries must reuse the saved work decision: %q", retry.Text)
-			}
-			repeated := asTurn(follow, "303", "Soạn sớm giúp c với", now)
-			if threadType == personalZaloThreadGroup {
-				repeated.RecentMessages = append(repeated.RecentMessages, follow.TurnMessages[0])
-			}
-			post("", repeated, "", http.StatusNoContent)
-			state, err = readInternbotWork(ctx, db.RedisClient, key)
-			if err != nil || len(state.Items) != wantItems || state.Items[wantItems-1].Ref != ref ||
-				state.Items[wantItems-1].Brief != packingUpdate || len(state.Receipts) != 3 {
-				t.Fatalf("reminders must update only the packing item and record one receipt per turn: %+v, %v", state, err)
-			}
-			if wantItems == 2 && (state.Items[0].Ref != stockRef || state.Items[0].Brief != stockBrief) {
-				t.Fatalf("the separate stock check changed: %+v", state.Items[0])
-			}
-			if classifierCalls.Load() != beforeClassifier || flowCalls.Load() != beforeFlow {
-				t.Fatal("matched work reminders cannot enter the group classifier or the generic reply and tool flow")
-			}
-		})
-	}
+
 }
 
 func TestInternbotWorkDecisionRequiresEvidenceFromSelectedWork(t *testing.T) {
@@ -987,34 +884,25 @@ func TestPersonalZaloInternbotDraftShowsWorkActionOnce(t *testing.T) {
 }
 
 func TestInternbotDeliveryUsesSavedWorkReference(t *testing.T) {
-	const request = "e lên đơn cái giáp rời nữa e nhé"
-	const action = "Xác nhận mẫu và số lượng giáp rời cần thêm."
-	const draftRef = "aaaaaaaaaaaa"
-	const existingRef = "bbbbbbbbbbbb"
-	provisional := internbotWorkNotice{Text: "Việc #" + draftRef + " — " + request + " | " + action}
-	for _, tc := range []struct {
-		name  string
-		saved models.CustomerCase
-		want  string
-	}{
-		{"saved as a new work item", models.CustomerCase{ID: "new", WorkRef: draftRef}, provisional.Text},
-		{"saved on an existing work item", models.CustomerCase{ID: "existing", WorkRef: existingRef}, "Cập nhật việc #" + existingRef + " — " + request + " | " + action},
-		{"work was not saved", models.CustomerCase{}, action},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			notice := provisional.withSavedWork(tc.saved)
-			if got := notice.draftStaffAction(request, action); got != tc.want || notice.Update {
-				t.Fatalf("staff action = %q, want %q, update-only = %v", got, tc.want, notice.Update)
-			}
-		})
+	code := "T12345"
+	work := models.CustomerCase{ID: "saved-work", WorkRef: "legacy", ReceiptCode: &code}
+	event := models.CustomerCaseEvent{ID: "saved-event", CaseID: work.ID, Kind: "followup", Text: "Thêm ảnh kho giao"}
+	outcome := casework.Result{Work: work, Event: event, Repeated: true}
+	provisional := internbotWorkNotice{Text: "Cập nhật việc #wrong — Nội dung cũ", Update: true, CustomerReply: "Nháp cũ"}
+	notice := provisional.withSavedWork(outcome)
+	if !notice.Update || notice.Text != "Cập nhật việc #T12345 — Thêm ảnh kho giao" || notice.CustomerReply != "" {
+		t.Fatalf("notice = %+v", notice)
 	}
-	update := internbotWorkNotice{Text: "Cập nhật việc #" + draftRef + " — " + action, Update: true, CustomerReply: "Dạ, em ghi nhận."}
-	if got := update.withSavedWork(models.CustomerCase{}); got.Text != action || !got.Update || got.CustomerReply != update.CustomerReply {
-		t.Fatalf("unsaved update should keep the staff action and draft reply: %+v", got)
+	notes, ids := internbotSavedWorkUpdates([]casework.Result{outcome, outcome})
+	if notes != notice.Text || !slices.Equal(ids, []string{event.ID}) {
+		t.Fatalf("retry notices = %q, ids = %v", notes, ids)
 	}
-	stateless := internbotWorkNotice{}.withSavedWork(models.CustomerCase{ID: "existing", WorkRef: existingRef})
-	if got := stateless.draftStaffAction(request, action); got != "Việc #"+existingRef+"\n"+action {
-		t.Fatalf("saved work without a Redis notice should include its reference: %q", got)
+	outcome.Event.StaffNotified = true
+	if notes, ids := internbotSavedWorkUpdates([]casework.Result{outcome}); notes != "" || len(ids) != 0 {
+		t.Fatalf("sent event repeated: %q, %v", notes, ids)
+	}
+	if got := provisional.withSavedWork(casework.Result{}); got != (internbotWorkNotice{}) {
+		t.Fatalf("unsaved notice = %+v", got)
 	}
 }
 

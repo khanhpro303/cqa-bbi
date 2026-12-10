@@ -25,6 +25,8 @@ type Decision struct {
 	// Index of the matching candidate, or -1 for a new problem.
 	Index  int
 	Reason string
+	// MaterialUpdate distinguishes new evidence or handling changes from a status nudge.
+	MaterialUpdate bool
 	// Stream is the stream key the report belongs to ("" when the channel
 	// has no streams or none fits).
 	Stream string
@@ -64,6 +66,11 @@ func BuildDecisionInput(r Report, candidates []models.CustomerCase, loc *time.Lo
 			fmt.Fprintf(&b, "Ảnh khách gửi: %s\n", oneLine(truncate(im.Description, 400)))
 		}
 	}
+	for _, message := range r.LinkEvidence.Messages {
+		if text := engine.UntrustedText(truncate(message.Text, 1000)); text != "" {
+			fmt.Fprintf(&b, "Tin gốc: %s\n", text)
+		}
+	}
 	b.WriteString("</van_de_moi>\n\n<van_de_cu>\n")
 	if len(candidates) == 0 {
 		b.WriteString("(không có)\n")
@@ -101,8 +108,8 @@ func BuildDecisionInput(r Report, candidates []models.CustomerCase, loc *time.Lo
 // candidates; a "same" answer must name one of them. A stream must be one
 // of streams, else it is dropped.
 func ParseDecision(content string, n int, streams []Stream) (Decision, error) {
-	idx, reason, stream, err := parseDecision(content, n)
-	d := Decision{Index: idx, Reason: reason}
+	idx, reason, stream, materialUpdate, err := parseDecision(content, n)
+	d := Decision{Index: idx, Reason: reason, MaterialUpdate: materialUpdate}
 	for _, s := range streams {
 		if s.Key == stream {
 			d.Stream = stream
@@ -111,7 +118,7 @@ func ParseDecision(content string, n int, streams []Stream) (Decision, error) {
 	return d, err
 }
 
-func parseDecision(content string, n int) (int, string, string, error) {
+func parseDecision(content string, n int) (int, string, string, bool, error) {
 	body := strings.TrimSpace(content)
 	if i := strings.Index(body, "{"); i >= 0 {
 		if j := strings.LastIndex(body, "}"); j > i {
@@ -119,36 +126,37 @@ func parseDecision(content string, n int) (int, string, string, error) {
 		}
 	}
 	var out struct {
-		Decision string          `json:"decision"`
-		Case     json.RawMessage `json:"case"`
-		Reason   string          `json:"reason"`
-		Stream   string          `json:"stream"`
+		Decision       string          `json:"decision"`
+		Case           json.RawMessage `json:"case"`
+		Reason         string          `json:"reason"`
+		Stream         string          `json:"stream"`
+		MaterialUpdate bool            `json:"material_update"`
 	}
 	if err := json.Unmarshal([]byte(body), &out); err != nil {
-		return -1, "", "", fmt.Errorf("decision is not valid JSON: %w", err)
+		return -1, "", "", false, fmt.Errorf("decision is not valid JSON: %w", err)
 	}
 	reason := truncate(strings.TrimSpace(out.Reason), 300)
 	stream := strings.ToLower(strings.TrimSpace(out.Stream))
 	switch strings.ToLower(strings.TrimSpace(out.Decision)) {
 	case engine.ComplaintMatchNew:
-		return -1, reason, stream, nil
+		return -1, reason, stream, false, nil
 	case "same":
 		var idx int
 		if err := json.Unmarshal(out.Case, &idx); err != nil {
 			var s string
 			if json.Unmarshal(out.Case, &s) != nil {
-				return -1, reason, stream, errors.New("decision names no case")
+				return -1, reason, stream, false, errors.New("decision names no case")
 			}
 			if _, err := fmt.Sscanf(strings.Trim(s, "[] "), "%d", &idx); err != nil {
-				return -1, reason, stream, errors.New("decision names no case")
+				return -1, reason, stream, false, errors.New("decision names no case")
 			}
 		}
 		if idx < 1 || idx > n {
-			return -1, reason, stream, fmt.Errorf("decision names case %d of %d", idx, n)
+			return -1, reason, stream, false, fmt.Errorf("decision names case %d of %d", idx, n)
 		}
-		return idx - 1, reason, stream, nil
+		return idx - 1, reason, stream, out.MaterialUpdate, nil
 	}
-	return -1, reason, stream, fmt.Errorf("unknown decision %q", out.Decision)
+	return -1, reason, stream, false, fmt.Errorf("unknown decision %q", out.Decision)
 }
 
 func callTenantModel(ctx context.Context, tenantID, channelID, system, input string) (string, error) {

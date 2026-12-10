@@ -701,18 +701,21 @@ export class ZaloAccountPool {
     if (chatbot.drainPromise) return chatbot.drainPromise;
 
     const drain = async () => {
+      const attemptedReceipts = new Set<string>();
       while (this.canSendChatbotReply(accountId, instance)) {
         chatbot.rescanRequested = false;
         const nextCollection = await this.store.releaseDueInternbotTurns(accountId);
         this.scheduleInternbotCollection(accountId, ownId, instance, nextCollection);
         const turns = await this.store.listChatbotTurns(accountId);
         for (const [messageId, turn] of turns) {
-          if (!isQueuedChatbotTurn(turn)) continue;
+          const receipt = turn.status === 'internbot_receipt';
+          if (!isQueuedChatbotTurn(turn) && (!receipt || attemptedReceipts.has(messageId))) continue;
           const message = turn.message;
           const threadKey = chatbotThreadKey(message.threadType, message.threadId, message.senderUid);
           if (chatbot.threads.has(threadKey)) continue;
           const activeOfType = [...chatbot.threads.values()].filter((active) => active.threadType === message.threadType).length;
           if (activeOfType >= 3) continue;
+          if (receipt) attemptedReceipts.add(messageId);
           const active: ActiveChatbotThread = {
             cancelled: false, threadId: message.threadId, threadType: message.threadType,
             manuallyAnswered: turn.manuallyAnswered,
@@ -806,6 +809,31 @@ export class ZaloAccountPool {
       return;
     }
     if (!this.chatbotAccountMatches(account, ownId) || !this.canSendChatbotReply(accountId, instance)) return;
+
+    if (initial.status === 'internbot_receipt') {
+      const reply = initial.internbotReply && restoreInternbotReply(initial.internbotReply);
+      if (!reply?.workEventReceipt) {
+        await this.store.updateChatbotTurn(accountId, messageId, 'unknown', { lastError: 'invalid_internbot_receipt' });
+        return;
+      }
+      const digest = createHash('sha256').update(reply.text, 'utf8').digest('hex');
+      const acknowledged = await authorizePersonalZaloInternbotDelivery(
+        account, message, reply.groupId, reply.token, 'text', digest, true,
+      );
+      if (acknowledged === 'allowed') {
+        await this.store.completeChatbotTurn(accountId, messageId);
+      } else if (acknowledged === 'denied') {
+        await this.store.updateChatbotTurn(accountId, messageId, 'unknown', { lastError: 'internbot_work_receipt_denied' });
+      } else {
+        const timer = setTimeout(() => {
+          if (this.canSendChatbotReply(accountId, instance)) {
+            void this.trackOperation(this.drainChatbotQueue(accountId, ownId, instance));
+          }
+        }, 10_000);
+        timer.unref();
+      }
+      return;
+    }
 
     let reply: PersonalZaloChatbotReply | PersonalZaloInternbotReply | undefined;
     if (initial.status === 'ready' && initial.reply) reply = restoreChatbotReply(initial.reply);
@@ -1435,6 +1463,21 @@ export class ZaloAccountPool {
             await this.sendDirectChatbotMessage(chatbot, active, instance, message.threadId, outbound);
           }
           sent = true;
+          if ('groupId' in reply && reply.workEventReceipt && typeof outbound === 'string' && deliveryToken) {
+            // Persist the confirmed send before calling CQA. Recovery only posts
+            // the receipt and never sends the Zalo text again.
+            await this.store.transitionChatbotTurn(accountId, messageId, 'sending', 'internbot_receipt');
+            const digest = createHash('sha256').update(outbound, 'utf8').digest('hex');
+            const acknowledged = await authorizePersonalZaloInternbotDelivery(
+              account, message, targetID, deliveryToken, 'text', digest, true,
+            );
+            if (acknowledged !== 'allowed') {
+              sent = false;
+              failed = true;
+              return;
+            }
+            await this.store.transitionChatbotTurn(accountId, messageId, 'internbot_receipt', 'sending');
+          }
         });
       } catch (error) {
         if (invoked) {
@@ -1851,6 +1894,7 @@ function isQueuedChatbotTurn(turn: GatewayChatbotTurnRecord): boolean {
 function storeInternbotReply(reply: PersonalZaloInternbotReply, includeImages = true): GatewayInternbotReply {
   return {
     groupId: reply.groupId,
+    ...(reply.workEventReceipt && { workEventReceipt: true }),
     content: storeChatbotReply({ reply: reply.text, deliveryToken: reply.token, images: reply.images }, includeImages),
   };
 }
@@ -1860,6 +1904,7 @@ function restoreInternbotReply(reply: GatewayInternbotReply): PersonalZaloIntern
   if (!token) return undefined;
   return {
     groupId: reply.groupId, text, token,
+    ...(reply.workEventReceipt && { workEventReceipt: true }),
     images: images?.flatMap((image) => image.deliveryToken ? [{ ...image, deliveryToken: image.deliveryToken }] : []),
   };
 }

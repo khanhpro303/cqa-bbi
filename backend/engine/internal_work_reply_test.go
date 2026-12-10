@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -39,9 +40,15 @@ func TestRecordInternalWorkReplyUsesPersistedCollectedMessageIDsMySQL(t *testing
 		t.Fatal(err)
 	}
 
-	classifications := 0
-	classifyInternalWork = func(_ context.Context, _ InternalWorkTurn, _ []models.CustomerCase, _ []InternalWorkMention) (internalWorkDecision, error) {
-		classifications++
+	var replyClassifications atomic.Int32
+	classifyInternalWork = func(_ context.Context, turn InternalWorkTurn, _ []models.CustomerCase, _ []InternalWorkMention) (internalWorkDecision, error) {
+		if turn.verifiedWorkIndex > 0 {
+			replyClassifications.Add(1)
+			return internalWorkDecision{
+				Action: "update", Existing: turn.verifiedWorkIndex, Title: "Đổi sang cỡ L",
+				Detail: "Khách đổi sang cỡ L.", Evidence: "đổi sang cỡ L", PriorEvidence: "OF600 cỡ M",
+			}, nil
+		}
 		return internalWorkDecision{
 			Action: "create", Title: "Xử lý bảo hành miếng lót", Detail: "Kiểm tra mẫu giả lập OF600 cỡ M.",
 			Evidence: "kiểm tra hộ",
@@ -76,9 +83,9 @@ func TestRecordInternalWorkReplyUsesPersistedCollectedMessageIDsMySQL(t *testing
 			var replies sync.WaitGroup
 			for range 2 {
 				replies.Go(func() {
-					matched, err := RecordInternalWorkReply(t.Context(), followup, "fixture-source-2", "")
-					if !matched || err != nil {
-						t.Errorf("match archived source bubble = %t, %v", matched, err)
+					result, err := RecordInternalWorkReplyOutcome(t.Context(), followup, "fixture-source-2", "")
+					if !result.Matched || result.Event.Kind != "followup" || result.Event.ID == "" || err != nil {
+						t.Errorf("match archived source bubble = %+v, %v", result, err)
 					}
 				})
 			}
@@ -97,7 +104,7 @@ func TestRecordInternalWorkReplyUsesPersistedCollectedMessageIDsMySQL(t *testing
 			}
 		})
 	}
-	if classifications != 3 {
-		t.Fatalf("expected classifier only for opening messages, got %d calls", classifications)
+	if replyClassifications.Load() < 3 {
+		t.Fatalf("expected a semantic comparison per linked reply, got %d calls", replyClassifications.Load())
 	}
 }

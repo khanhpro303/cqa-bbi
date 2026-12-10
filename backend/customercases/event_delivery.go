@@ -1,0 +1,80 @@
+package customercases
+
+import (
+	"context"
+	"log"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+)
+
+func complaintEventOutcome(c models.CustomerCase, event models.CustomerCaseEvent, replay bool) Outcome {
+	action := ActionFollowup
+	switch event.Kind {
+	case "opened":
+		action = ActionCreated
+	case "reopened":
+		action = ActionReopened
+	case "linked":
+		action = ActionLinked
+	}
+	return Outcome{
+		Action: action, Case: c, EventID: event.ID, MaterialUpdate: event.MaterialUpdate,
+		StaffNotified: event.StaffNotified, repeated: replay, savedDetail: event.Text,
+	}
+}
+
+// StaffAction describes a persisted complaint for the existing staff-only notice.
+func (out Outcome) StaffAction() string {
+	if out.Case.ID == "" {
+		return ""
+	}
+	if out.Action == ActionFollowup || out.Action == ActionReopened {
+		text := "Đã cập nhật khiếu nại #" + out.Case.DisplayRef() + "."
+		if name := strings.Join(strings.Fields(out.Case.AssigneeName), " "); name != "" {
+			text += " Phụ trách: " + name + "."
+		}
+		return text
+	}
+	return engine.ComplaintStaffAction(out.Case.DisplayRef(), out.Case.AssigneeName)
+}
+
+func pendingComplaintAlerts(ctx context.Context, tenantID, turnID string) *gorm.DB {
+	return db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).
+		Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id AND customer_cases.tenant_id = customer_case_events.tenant_id").
+		Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_case_events.actor = ? AND customer_case_events.staff_notified = ? AND customer_cases.case_kind = ?",
+			tenantID, turnID, SourceBot, false, CaseKindComplaint)
+}
+
+func rememberComplaintAlert(ctx context.Context, tenantID, eventID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if err := db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).
+		Where("tenant_id = ? AND id = ?", tenantID, eventID).Update("staff_notified", true).Error; err != nil {
+		log.Printf("[cases] mark event %s delivered: %v", eventID, err)
+	}
+}
+
+// TurnReceiptCode returns the saved, public receipt for a direct customer
+// delivery. Multiple complaints on the same turn leave the choice ambiguous.
+func TurnReceiptCode(ctx context.Context, tenantID, channelID, subjectID, turnID string) string {
+	if db.DB == nil || tenantID == "" || channelID == "" || subjectID == "" || turnID == "" {
+		return ""
+	}
+	var codes []string
+	err := db.DB.WithContext(ctx).Model(&models.CustomerCase{}).
+		Joins("JOIN customer_case_events ON customer_case_events.case_id = customer_cases.id AND customer_case_events.tenant_id = customer_cases.tenant_id").
+		Where("customer_cases.tenant_id = ? AND customer_cases.channel_id = ? AND customer_cases.subject_type = ? AND customer_cases.subject_id = ? AND customer_cases.private = ? AND customer_cases.case_kind = ?",
+			tenantID, channelID, "user", subjectID, false, CaseKindComplaint).
+		Where("customer_case_events.actor = ? AND customer_case_events.turn_id = ? AND customer_cases.receipt_code IS NOT NULL", SourceBot, turnID).
+		Distinct().Limit(2).Pluck("customer_cases.receipt_code", &codes).Error
+	if err != nil || len(codes) != 1 {
+		return ""
+	}
+	return codes[0]
+}

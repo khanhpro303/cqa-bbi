@@ -9,6 +9,7 @@ type CustomerCaseAlert struct {
 	ID          string    `gorm:"type:char(36);primaryKey" json:"id"`
 	TenantID    string    `gorm:"type:char(36);not null;index:idx_ccalert_tenant_case_time,priority:1" json:"tenant_id"`
 	CaseID      string    `gorm:"type:char(36);not null;index:idx_ccalert_tenant_case_time,priority:2" json:"case_id"`
+	EventID     string    `gorm:"type:char(36);not null;default:'';index:idx_ccalert_event" json:"event_id,omitempty"`
 	Kind        string    `gorm:"type:varchar(20);not null" json:"kind"`
 	Status      string    `gorm:"type:varchar(20);not null" json:"status"`
 	GroupID     string    `gorm:"type:char(36);not null;default:''" json:"group_id"`

@@ -252,14 +252,14 @@ func TestFallbackInternalWorkDecisionUsesSmallNamingFlowAndAvoidsDuplication(t *
 		StaffAction: "Nhân viên tiếp nhận yêu cầu thêm 1 quần vào đơn/CTKM 2 món và chốt mẫu quần khách chọn.",
 		Handover:    true,
 	}
-	decision := fallbackInternalWorkDecision(context.Background(), turn, nil)
+	decision := fallbackInternalWorkDecision(context.Background(), turn)
 	if decision.Title != "Thêm 1 quần vào đơn CTKM 2 món" {
 		t.Fatalf("title = %q", decision.Title)
 	}
 	if decision.Detail != turn.StaffAction || decision.Evidence != turn.Text {
 		t.Fatalf("detail/evidence duplicated or dropped: %+v", decision)
 	}
-	noAction := fallbackInternalWorkDecision(context.Background(), InternalWorkTurn{Text: turn.Text, Handover: true}, nil)
+	noAction := fallbackInternalWorkDecision(context.Background(), InternalWorkTurn{Text: turn.Text, Handover: true})
 	if noAction.Detail != turn.Text || noAction.Evidence != "" {
 		t.Fatalf("without staff action, evidence should stay empty to avoid duplicating detail: %+v", noAction)
 	}

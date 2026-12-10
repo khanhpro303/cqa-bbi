@@ -15,7 +15,7 @@
           <v-chip v-if="!internalWork" size="small" :color="severityColor(item.severity)">{{ $t(`cm_severity_${item.severity}`) }}</v-chip>
           <v-chip v-if="!internalWork" size="small" variant="outlined">{{ $t(issueTypeLabelKey(item.type)) }}</v-chip>
           <v-chip v-if="!internalWork && item.stream" size="small" variant="outlined" prepend-icon="mdi-source-fork">{{ item.stream_name || streamName(streams, item.stream) }}</v-chip>
-          <span v-if="internalWork && item.work_ref" class="case-ref-pill">#{{ item.work_ref }}</span>
+          <span v-if="item.receipt_code || (internalWork && item.work_ref)" class="case-ref-pill">#{{ item.receipt_code || item.work_ref }}</span>
           <span v-if="item.customer_code" class="case-code-pill">{{ item.customer_code }}</span>
           <v-chip
             size="small"

@@ -95,7 +95,7 @@ export interface GatewayOrderDraftDeliveryRecord {
   updatedAt: string;
 }
 
-export type GatewayChatbotTurnStatus = 'captured' | 'pending' | 'processing' | 'collecting' | 'ready' | 'internbot_ready' | 'sending' | 'unknown' | 'failed' | 'expired';
+export type GatewayChatbotTurnStatus = 'captured' | 'pending' | 'processing' | 'collecting' | 'ready' | 'internbot_ready' | 'sending' | 'internbot_receipt' | 'unknown' | 'failed' | 'expired';
 
 export interface GatewayChatbotReplyImage {
   filename: string;
@@ -115,6 +115,7 @@ export interface GatewayChatbotReply {
 
 export interface GatewayInternbotReply {
   groupId: string;
+  workEventReceipt?: boolean;
   content: GatewayChatbotReply;
 }
 

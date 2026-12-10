@@ -2,6 +2,8 @@ package workers
 
 import (
 	"context"
+	"github.com/vietbui/chat-quality-agent/caselink"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,9 +84,9 @@ func TestTrackZaloOAInternalWorkUsesStableInboundIdentity(t *testing.T) {
 	previous := trackZaloOAWork
 	defer func() { trackZaloOAWork = previous }()
 	var got engine.InternalWorkTurn
-	trackZaloOAWork = func(_ context.Context, turn engine.InternalWorkTurn) (models.CustomerCase, error) {
+	trackZaloOAWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
 		got = turn
-		return models.CustomerCase{ID: "work", TenantID: "tenant", Status: "open", WorkRef: "saved-work"}, nil
+		return casework.Result{Work: models.CustomerCase{ID: "work", TenantID: "tenant", Status: "open", WorkRef: "saved-work"}, Event: models.CustomerCaseEvent{ID: "saved-event", CaseID: "work", Kind: "opened"}}, nil
 	}
 	at := time.Date(2026, 12, 2, 9, 30, 0, 0, time.FixedZone("ICT", 7*60*60))
 	file := models.WorkAttachmentSource{MessageID: "original-message", Type: "file", URL: "https://do55.dlfl.me/conversation/file.xlsx", Name: "Bảng giá.xlsx"}
@@ -93,7 +95,7 @@ func TestTrackZaloOAInternalWorkUsesStableInboundIdentity(t *testing.T) {
 	})
 	saved, saveErr := trackZaloOAInternalWork(context.Background(), models.Channel{ID: "channel", TenantID: "tenant"},
 		"group", "customer", "turn", "Khách A", "8231461891e0", "[@20003] nhờ xử lý", "lịch sử"+replyContext, replyContext, "soạn hàng",
-		[]engine.InternalWorkMention{{UserID: "20003", DisplayName: "Bbi - Châu"}}, []models.WorkAttachmentSource{file}, []string{"turn"}, at, zaloOAInternalWorkOptions{permissionFollowUp: true})
+		[]engine.InternalWorkMention{{UserID: "20003", DisplayName: "Bbi - Châu"}}, []models.WorkAttachmentSource{file}, []string{"turn"}, at, zaloOAInternalWorkOptions{permissionFollowUp: true}, caselink.Evidence{})
 	if saveErr != nil {
 		t.Fatal(saveErr)
 	}
@@ -104,7 +106,7 @@ func TestTrackZaloOAInternalWorkUsesStableInboundIdentity(t *testing.T) {
 		len(got.Mentions) != 1 || got.Mentions[0].UserID != "20003" {
 		t.Fatalf("tracked turn = %+v", got)
 	}
-	if len(got.Attachments) != 1 || got.Attachments[0] != file || saved.ID != "work" || saved.WorkRef != "saved-work" {
+	if len(got.Attachments) != 1 || got.Attachments[0] != file || saved.Work.ID != "work" || saved.Work.WorkRef != "saved-work" {
 		t.Fatalf("original source file or saved work reference missing: %+v, %+v", got.Attachments, saved)
 	}
 }
@@ -134,9 +136,9 @@ func TestRecordZaloOADurableReplyWorkKeepsCollectedRepliesSeparate(t *testing.T)
 		originalTurn string
 	}
 	var calls []call
-	recordZaloOAReplyWork = func(_ context.Context, turn engine.InternalWorkTurn, originalID, originalTurn string) (bool, error) {
+	recordZaloOAReplyWork = func(_ context.Context, turn engine.InternalWorkTurn, originalID, originalTurn string) (casework.ReplyResult, error) {
 		calls = append(calls, call{turn: turn, originalID: originalID, originalTurn: originalTurn})
-		return true, nil
+		return casework.ReplyResult{Matched: true}, nil
 	}
 	at := time.Now().Add(-5 * 24 * time.Hour).UTC().Truncate(time.Millisecond)
 	payload := zaloTurnTestPayload("user_send_group_text", "customer", "turn-anchor", "Dạ\nxử lý tiếp giúp em", true)
@@ -151,7 +153,7 @@ func TestRecordZaloOADurableReplyWorkKeepsCollectedRepliesSeparate(t *testing.T)
 		{MessageID: "original-b", ReplyMessageID: "reply-b", Text: "Việc B"},
 	}
 
-	matched, err := recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
+	matched, _, err := recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
 		"group", "Khách A", payload, nil, nil)
 	if err != nil || !matched || len(calls) != 2 {
 		t.Fatalf("matched=%t calls=%d err=%v", matched, len(calls), err)
@@ -171,7 +173,7 @@ func TestRecordZaloOADurableReplyWorkKeepsCollectedRepliesSeparate(t *testing.T)
 	}
 	calls = nil
 	payload.CollectedMsgIDs = append(payload.CollectedMsgIDs, "unquoted-request")
-	matched, err = recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
+	matched, _, err = recordZaloOADurableReplyWork(t.Context(), models.Channel{ID: "channel", TenantID: "tenant"},
 		"group", "Khách A", payload, nil, nil)
 	if err != nil || matched || len(calls) != 0 {
 		t.Fatalf("legacy mixed batch was partially consumed: matched=%t calls=%d err=%v", matched, len(calls), err)

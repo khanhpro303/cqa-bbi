@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -68,6 +69,8 @@ type GroupPermissionContext struct {
 	ComplaintTurnID string `json:"complaint_turn_id,omitempty"`
 	// ComplaintMentions come from the authenticated source message, not tool arguments.
 	ComplaintMentions []InternalWorkMention `json:"complaint_mentions,omitempty"`
+	// ComplaintEvidence is source metadata collected before invoking the model.
+	ComplaintEvidence *caselink.Evidence `json:"complaint_evidence,omitempty"`
 	// Staff reporting in personal Zalo 1:1 uses a verified customer target
 	// independent of the code and permissions used for ERP lookups.
 	ComplaintCustomerCode string `json:"complaint_customer_code,omitempty"`

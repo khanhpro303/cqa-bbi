@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
@@ -186,6 +187,27 @@ func sendPersonalZaloPreparedHandover(ctx context.Context, cfg *config.Config, c
 	return customercases.StripRefs(reply)
 }
 
+// notifyPersonalZaloWorkEvent uses the existing staff route for a durable
+// work update, even when the chatbot has no customer reply to send.
+func notifyPersonalZaloWorkEvent(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, result casework.Result) {
+	if engine.InternalWorkNotice(result) == "" {
+		return
+	}
+	settings := engine.ParseInternalWorkAlertSettings(channel.Metadata)
+	if settings.Enabled {
+		if result.Event.Kind == "followup" {
+			engine.NotifyInternalWorkFollowup(ctx, channel, settings, result)
+		} else {
+			engine.NotifyNewInternalWork(ctx, channel, settings, result.Work)
+		}
+		return
+	}
+	req.WorkEvent = &result
+	req.Text = result.Event.Text
+	prepared := engine.ZaloHandoverWork{NeedsAlert: true}
+	sendPersonalZaloHandoverWork(ctx, cfg, channel, req, "", "", &prepared, result.Work, false)
+}
+
 func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest,
 	reason, staffAction string, prepared *engine.ZaloHandoverWork, saved models.CustomerCase, openWork bool,
 	observers ...engine.HandoverDeliveryObserver) string {
@@ -297,7 +319,15 @@ func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, chann
 	if req.WorkAttachmentNotice != "" {
 		deliveryID = "work-attachment:" + hex.EncodeToString(turnHash[:])
 	}
-	confirmed := engine.NotifyPersonalZaloHandover(ctx, adapter, alert, target.id, target.isGroup, deliveryID, onAttempt)
+	confirmed := false
+	if req.WorkEvent != nil {
+		alert = alert.WithInternalWorkNotice(*req.WorkEvent)
+		confirmed = engine.DeliverInternalWorkNotice(ctx, *req.WorkEvent, func() bool {
+			return engine.NotifyPersonalZaloHandover(ctx, adapter, alert, target.id, target.isGroup, alert.DedupeKey, onAttempt)
+		})
+	} else {
+		confirmed = engine.NotifyPersonalZaloHandover(ctx, adapter, alert, target.id, target.isGroup, deliveryID, onAttempt)
+	}
 	work.Complete(ctx, confirmed)
 	if !confirmed && prepared == nil && !openWork {
 		return personalZaloHandoverUnavailable

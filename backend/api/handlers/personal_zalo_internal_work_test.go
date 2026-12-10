@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"strings"
 	"testing"
 	"time"
@@ -118,12 +119,12 @@ func TestPersonalZaloRecordQuotedWorkKeepsCollectedReplyBubblesSeparate(t *testi
 		original string
 	}
 	var calls []call
-	recordPersonalZaloInternalWorkReply = func(_ context.Context, turn engine.InternalWorkTurn, original, originalTurnID string) (bool, error) {
+	recordPersonalZaloInternalWorkReply = func(_ context.Context, turn engine.InternalWorkTurn, original, originalTurnID string) (casework.ReplyResult, error) {
 		if originalTurnID != "" {
 			t.Fatalf("personal Zalo supplied an unexpected historical turn token %q", originalTurnID)
 		}
 		calls = append(calls, call{turn: turn, original: original})
-		return true, nil
+		return casework.ReplyResult{Matched: true}, nil
 	}
 	now := time.Now()
 	req := personalZaloChatbotRequest{
@@ -135,7 +136,7 @@ func TestPersonalZaloRecordQuotedWorkKeepsCollectedReplyBubblesSeparate(t *testi
 			{MessageID: "reply-2", SenderID: "customer", SenderName: "Khách", Text: "Bổ sung size XXL", SentAt: now},
 		},
 	}
-	matched, err := personalZaloRecordQuotedWork(t.Context(), models.Channel{ID: "channel"}, &req, "internbot")
+	matched, _, err := personalZaloRecordQuotedWork(t.Context(), models.Channel{ID: "channel"}, &req, "internbot")
 	if err != nil || !matched || len(calls) != 2 {
 		t.Fatalf("matched=%t calls=%+v err=%v", matched, calls, err)
 	}
@@ -147,7 +148,7 @@ func TestPersonalZaloRecordQuotedWorkKeepsCollectedReplyBubblesSeparate(t *testi
 	mixed.InternbotTurnMessages = append([]personalZaloRecentMessage{{
 		MessageID: "fresh-request", SenderID: "customer", SenderName: "Khách", Text: "Kiểm tra thêm đơn khác", SentAt: now.Add(-2 * time.Second),
 	}}, mixed.InternbotTurnMessages...)
-	matched, err = personalZaloRecordQuotedWork(t.Context(), models.Channel{ID: "channel"}, &mixed, "internbot")
+	matched, _, err = personalZaloRecordQuotedWork(t.Context(), models.Channel{ID: "channel"}, &mixed, "internbot")
 	if err != nil || matched {
 		t.Fatalf("a distinct unquoted message was swallowed: matched=%t err=%v", matched, err)
 	}
@@ -161,12 +162,12 @@ func TestPersonalZaloRecordQuotedWorkKeepsCollectedReplyBubblesSeparate(t *testi
 func TestPersonalZaloRecordQuotedWorkKeepsTextlessAnchorSeparate(t *testing.T) {
 	previous := recordPersonalZaloInternalWorkReply
 	t.Cleanup(func() { recordPersonalZaloInternalWorkReply = previous })
-	recordPersonalZaloInternalWorkReply = func(_ context.Context, turn engine.InternalWorkTurn, original, _ string) (bool, error) {
+	recordPersonalZaloInternalWorkReply = func(_ context.Context, turn engine.InternalWorkTurn, original, _ string) (casework.ReplyResult, error) {
 		if original != "900" || turn.TurnID != "902" || turn.Text != "[Ảnh đính kèm]" ||
 			len(turn.Attachments) != 1 || turn.Attachments[0].MessageID != "902" {
 			t.Fatalf("image-only reply took unrelated text or lost its media: original=%q turn=%+v", original, turn)
 		}
-		return true, nil
+		return casework.ReplyResult{Matched: true}, nil
 	}
 	now := time.Now()
 	request := personalZaloChatbotRequest{
@@ -178,7 +179,7 @@ func TestPersonalZaloRecordQuotedWorkKeepsTextlessAnchorSeparate(t *testing.T) {
 			{MessageID: "902", SenderID: "customer", SentAt: now},
 		},
 	}
-	matched, err := personalZaloRecordQuotedWork(t.Context(), models.Channel{ID: "channel"}, &request, "internbot")
+	matched, _, err := personalZaloRecordQuotedWork(t.Context(), models.Channel{ID: "channel"}, &request, "internbot")
 	if err != nil || matched || request.WorkMessageID != "901" || request.Text != "Nhờ kiểm tra đơn khác" ||
 		len(personalZaloWorkAttachments(request)) != 0 {
 		t.Fatalf("unmatched reply remainder = %+v, handled=%t, error=%v", request, matched, err)

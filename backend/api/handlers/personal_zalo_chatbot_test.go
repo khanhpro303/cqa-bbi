@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"image"
 	"image/png"
 	"io"
@@ -785,16 +786,16 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			const savedRef = "ca111d300002"
 			writes := 0
 			failWrite := true
-			trackPersonalZaloInternalWork = func(_ context.Context, turn engine.InternalWorkTurn) (models.CustomerCase, error) {
+			trackPersonalZaloInternalWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
 				writes++
 				if !turn.PermissionFollowUp || !turn.Handover || turn.Source != "personal_zalo" ||
 					turn.TurnID != req.MessageID || turn.Text != req.Text || turn.StaffAction != engine.ZaloERPPermissionHandoverAction {
 					t.Fatalf("permission handover work = %+v", turn)
 				}
 				if failWrite {
-					return models.CustomerCase{}, fmt.Errorf("fixture work unavailable")
+					return casework.Result{}, fmt.Errorf("fixture work unavailable")
 				}
-				return models.CustomerCase{ID: "saved-erp-follow-up", WorkRef: savedRef}, nil
+				return casework.Result{Work: models.CustomerCase{ID: "saved-erp-follow-up", WorkRef: savedRef}, Event: models.CustomerCaseEvent{ID: "saved-event", CaseID: "saved-erp-follow-up", Kind: "opened"}}, nil
 			}
 
 			alertText = ""

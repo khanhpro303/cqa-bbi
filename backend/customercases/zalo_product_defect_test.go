@@ -46,19 +46,19 @@ func TestComplaintAssignsOnlyOneVerifiedNativeMentionMySQL(t *testing.T) {
 				t.Fatalf("opening with the typed name: %+v, %v", opened, err)
 			}
 			report.Mentions, report.TurnID = tc.mentions, pkg.NewUUID()
-			followup, err := Record(t.Context(), report)
+			followup, err := Record(t.Context(), reportWithReceipt(report, opened.Case))
 			if err != nil || followup.Case.ID != opened.Case.ID || followup.Case.AssigneeZaloID != tc.want {
 				t.Fatalf("follow-up should retain the saved case and assignee %q: %+v, %v", tc.want, followup, err)
 			}
 			if tc.want != "" {
 				report.Mentions = []engine.InternalWorkMention{{UserID: "20002"}}
 				report.TurnID = pkg.NewUUID()
-				next, err := Record(t.Context(), report)
+				next, err := Record(t.Context(), reportWithReceipt(report, opened.Case))
 				if err != nil || next.Case.ID != opened.Case.ID || next.Case.AssigneeZaloID != tc.want {
 					t.Fatalf("follow-up must keep the existing assignee: %+v, %v", next, err)
 				}
 				action := PendingComplaintStaffAction(t.Context(), tenantID, report.TurnID)
-				if action != engine.ComplaintStaffAction(opened.Case.ID, "Bbi - Châu") {
+				if action != next.StaffAction() || next.StaffAction() == "" {
 					t.Fatalf("fallback notice has wrong reference: %q", action)
 				}
 			}

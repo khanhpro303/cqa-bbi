@@ -46,6 +46,7 @@ func TestPreviewWritesNothingMySQL(t *testing.T) {
 	model.answers = []string{`{"decision":"same","case":1,"reason":"cùng vấn đề"}`}
 	again := base
 	again.Title = "Hỏi lại kính nứt"
+	again = reportWithReceipt(again, recorded.Case)
 	out, err = Preview(ctx, again)
 	if err != nil || out.Action != ActionFollowup || out.Case.ID != recorded.Case.ID || out.Reason != "cùng vấn đề" {
 		t.Fatalf("follow-up preview: %+v %v", out, err)

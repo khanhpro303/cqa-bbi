@@ -16,6 +16,7 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -255,7 +256,14 @@ func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 	var sources []models.WorkAttachmentSource
 	var attachments []ZaloWebhookAttachment
 	var replyRefs []zaloOAReplyReference
+	caseMessages := make([]caselink.Message, 0, len(messages))
 	for _, message := range messages {
+		if message.SignatureVerified {
+			caseMessages = append(caseMessages, caselink.Message{
+				ID:   firstNonBlank(message.Message.MsgID, message.Message.AlternateID),
+				Text: message.Message.Text, QuoteID: message.Message.QuoteMsgID,
+			})
+		}
 		if text := strings.TrimSpace(message.Message.Text); text != "" {
 			parts = append(parts, text)
 			timeline = append(timeline, zaloOATimedText{SentAtMS: webhookTime(message.Timestamp).UnixMilli(), Text: text})
@@ -291,6 +299,7 @@ func mergeZaloTurn(state zaloTurnState) (ZaloWebhookPayload, bool) {
 	payload.CollectedTimeline = timeline
 	payload.CollectedWorkMedia = casework.NormalizeAttachments(sources)
 	payload.CollectedReplyRefs = replyRefs
+	payload.CollectedCaseMessages = caseMessages
 	payload.ResolvedReplies = nil
 	payload.ResolvedReplyChain = nil
 	payload.ResolvedReplyMedia = nil

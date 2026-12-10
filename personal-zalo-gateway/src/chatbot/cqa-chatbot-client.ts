@@ -61,6 +61,7 @@ export interface PersonalZaloInternbotReply {
   groupId: string;
   text: string;
   token: string;
+  workEventReceipt?: boolean;
   images?: Array<ChatbotReplyImage & { deliveryToken: string }>;
 }
 
@@ -77,7 +78,7 @@ export type PersonalZaloDeliveryAuthorization = 'allowed' | 'denied' | 'retryabl
 type DeliveryRequest =
   | { kind: 'delivery_receipt'; receipt: string; sentAt: number }
   | { kind: 'direct_authorization'; token: string; part: 'text' | 'image'; digest: string }
-  | { kind: 'internbot_authorization'; groupId: string; token: string; part: 'text' | 'image'; digest: string };
+  | { kind: 'internbot_authorization'; groupId: string; token: string; part: 'text' | 'image'; digest: string; confirmWorkEvents?: boolean };
 
 export function chatbotEndpoint(baseUrl: string): string | null {
   try {
@@ -347,7 +348,10 @@ export function buildChatbotRequest(
     payload.delivery_part = deliveryRequest.part;
     payload.delivery_digest = deliveryRequest.digest;
   }
-  if (deliveryRequest?.kind === 'internbot_authorization') payload.supervisor_group_id = deliveryRequest.groupId;
+  if (deliveryRequest?.kind === 'internbot_authorization') {
+    payload.supervisor_group_id = deliveryRequest.groupId;
+    if (deliveryRequest.confirmWorkEvents) payload.confirm_work_events = true;
+  }
   const stripReplyDetails = (reply: ZaloReplyContext | undefined) => {
     if (!reply) return;
     delete reply.text;
@@ -972,7 +976,7 @@ function decodeInternbotReply(
   message: IncomingGatewayMessage,
 ): PersonalZaloInternbotReply | null {
   if (!value || typeof value !== 'object') return null;
-  const { group_id, text, token, images } = value as Record<string, unknown>;
+  const { group_id, text, token, images, work_event_receipt } = value as Record<string, unknown>;
   if (!validInternbotTarget(group_id, account, message) || !validDeliveryToken(token) ||
       typeof text !== 'string' || !text.trim() || text.length > 2_000) return null;
   const deliveries = Array.isArray(images) ? images.flatMap((value) => {
@@ -980,7 +984,7 @@ function decodeInternbotReply(
     if (!image?.deliveryToken) return [];
     return [{ ...image, deliveryToken: image.deliveryToken }];
   }) : [];
-  return { groupId: group_id, text, token, images: deliveries };
+  return { groupId: group_id, text, token, images: deliveries, ...(work_event_receipt === true && { workEventReceipt: true }) };
 }
 
 export async function authorizePersonalZaloInternbotDelivery(
@@ -990,12 +994,13 @@ export async function authorizePersonalZaloInternbotDelivery(
   token: string,
   part: 'text' | 'image',
   digest: string,
+  confirmWorkEvents = false,
 ): Promise<PersonalZaloDeliveryAuthorization> {
   const deployment = personalZaloChatbotConfig();
   if (!deployment) return 'denied';
   for (let attempt = 0; attempt < deliveryAuthorizationAttempts; attempt++) {
     const request = buildChatbotRequest(account, message, deployment, Date.now(), {
-      kind: 'internbot_authorization', groupId, token, part, digest,
+      kind: 'internbot_authorization', groupId, token, part, digest, confirmWorkEvents,
     });
     if (!request) return 'denied';
     const controller = new AbortController();

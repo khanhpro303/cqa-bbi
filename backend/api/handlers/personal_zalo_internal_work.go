@@ -8,7 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/caselink"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
@@ -88,7 +91,7 @@ func personalZaloHasVideo(attachments []models.WorkAttachmentSource) bool {
 	return slices.ContainsFunc(attachments, func(attachment models.WorkAttachmentSource) bool { return attachment.Type == "video" })
 }
 
-var trackPersonalZaloInternalWork = engine.TrackInternalWork
+var trackPersonalZaloInternalWork = engine.TrackInternalWorkOutcome
 
 type personalZaloInternalWorkOptions struct {
 	handover           bool
@@ -97,9 +100,12 @@ type personalZaloInternalWorkOptions struct {
 	suppressAlert      bool
 }
 
-func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) models.CustomerCase {
-	work, _ := recordPersonalZaloInternalWork(ctx, channel, req, source, ref, history, action, options)
-	return work
+func personalZaloTrackInternalWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) models.CustomerCase {
+	result, _ := recordPersonalZaloInternalWork(ctx, channel, req, source, ref, history, action, options)
+	if result.Event.Kind == "followup" {
+		notifyPersonalZaloWorkEvent(ctx, cfg, channel, req, result)
+	}
+	return result.Work
 }
 
 func personalZaloTurnMentions(req personalZaloChatbotRequest) []engine.InternalWorkMention {
@@ -125,10 +131,10 @@ func personalZaloComplaintMentions(req personalZaloChatbotRequest) []engine.Inte
 	})
 }
 
-func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) (models.CustomerCase, error) {
+func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) (casework.Result, error) {
 	attachments := personalZaloWorkAttachments(req)
 	if (strings.TrimSpace(req.Text) == "" && len(attachments) == 0) || ctx.Err() != nil {
-		return models.CustomerCase{}, ctx.Err()
+		return casework.Result{}, ctx.Err()
 	}
 	text := redactPersonalZaloInternbotSecrets(req.Text)
 	hasVideo := personalZaloHasVideo(attachments)
@@ -154,7 +160,7 @@ func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel,
 	work, err := trackPersonalZaloInternalWork(workCtx, engine.InternalWorkTurn{
 		TenantID: req.TenantID, ChannelID: channel.ID, ThreadType: req.ThreadType, ThreadID: req.ThreadID,
 		SenderID: req.SenderID, TurnID: personalZaloInternalWorkTurnID(req), Source: source, Ref: ref,
-		Text: text, History: history, ReplyContext: replyContext,
+		Text: text, History: history, ReplyContext: replyContext, LinkEvidence: personalZaloCaseEvidence(req),
 		StaffAction: action, ReporterName: req.SenderName,
 		Attachments: attachments,
 		Mentions:    personalZaloTurnMentions(req), MessageIDs: personalZaloInternalWorkMessageIDs(req),
@@ -164,12 +170,46 @@ func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel,
 	})
 	if err != nil {
 		log.Printf("[internal-work] %s channel %s: %v", source, channel.ID, err)
-		return models.CustomerCase{}, err
+		return casework.Result{}, err
 	}
 	return work, nil
 }
 
-var recordPersonalZaloInternalWorkReply = engine.RecordInternalWorkReply
+var recordPersonalZaloInternalWorkReply = engine.RecordInternalWorkReplyOutcome
+
+// personalZaloCaseEvidence keeps native message metadata separate from the model's
+// annotated text and retrieved context.
+func personalZaloCaseEvidence(req personalZaloChatbotRequest) caselink.Evidence {
+	messages := req.InternbotTurnMessages
+	if len(messages) == 0 && req.WorkMessageID == "" {
+		messages = req.TurnMessages
+	}
+	var evidence caselink.Evidence
+	add := func(id, text string, reply *engine.ZaloReply) {
+		if strings.TrimSpace(id) == "" {
+			return
+		}
+		message := caselink.Message{ID: id, Text: redactPersonalZaloInternbotSecrets(text)}
+		if reply != nil && engine.ValidZaloReplyID(reply.MessageID) && reply.MessageID != id {
+			message.QuoteID = reply.MessageID
+		}
+		evidence.Messages = append(evidence.Messages, message)
+	}
+	if len(messages) == 0 {
+		text := req.Text
+		if req.WorkRawText != nil {
+			text = *req.WorkRawText
+		}
+		add(personalZaloInternalWorkTurnID(req), text, req.ZaloReply)
+		return evidence
+	}
+	for _, message := range messages {
+		if message.SenderID == req.SenderID && !message.FromAccount {
+			add(message.MessageID, message.Text, message.ZaloReply)
+		}
+	}
+	return evidence
+}
 
 func personalZaloInternalWorkMessageIDs(req personalZaloChatbotRequest) []string {
 	seen := make(map[string]struct{}, len(req.InternbotTurnMessages)+1)
@@ -203,9 +243,9 @@ func personalZaloInternalWorkTurnID(req personalZaloChatbotRequest) string {
 // to a durable internal-work event. The database lookup is scoped to the exact
 // channel and conversation, so an old reply can update its original open work
 // after the short-lived handover matcher has expired.
-func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, req *personalZaloChatbotRequest, source string) (bool, error) {
+func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, req *personalZaloChatbotRequest, source string) (bool, []casework.Result, error) {
 	if req == nil {
-		return false, nil
+		return false, nil, nil
 	}
 	type quotedTurn struct {
 		req      personalZaloChatbotRequest
@@ -252,6 +292,7 @@ func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, r
 	appendTurn(*req, req.ZaloReply)
 
 	matchedMessages := make(map[string]bool, len(turns))
+	var outcomes []casework.Result
 	for _, quoted := range turns {
 		attachments := personalZaloWorkAttachments(quoted.req)
 		text := strings.TrimSpace(redactPersonalZaloInternbotSecrets(quoted.req.Text))
@@ -261,18 +302,22 @@ func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, r
 				text = "[Tệp đính kèm]"
 			}
 		}
-		turnMatched, err := recordPersonalZaloInternalWorkReply(ctx, engine.InternalWorkTurn{
+		out, err := recordPersonalZaloInternalWorkReply(ctx, engine.InternalWorkTurn{
 			TenantID: quoted.req.TenantID, ChannelID: channel.ID,
 			ThreadType: quoted.req.ThreadType, ThreadID: quoted.req.ThreadID,
 			SenderID: quoted.req.SenderID, TurnID: quoted.req.MessageID, Source: source,
 			Text: text, ReporterName: quoted.req.SenderName, Attachments: attachments,
 			MessageIDs: []string{quoted.req.MessageID}, At: quoted.req.SentAt,
+			LinkEvidence: caselink.Evidence{Messages: []caselink.Message{{ID: quoted.req.MessageID, Text: strings.TrimSpace(redactPersonalZaloInternbotSecrets(quoted.req.Text)), QuoteID: quoted.original}}},
 		}, quoted.original, "")
 		if err != nil {
-			return false, err
+			return false, outcomes, err
 		}
-		if turnMatched {
+		if out.Matched {
 			matchedMessages[quoted.req.MessageID] = true
+		}
+		if out.Event.ID != "" {
+			outcomes = append(outcomes, casework.Result{Work: out.Work, Event: out.Event, Repeated: out.Repeated})
 		}
 	}
 	matched := len(matchedMessages)
@@ -303,7 +348,7 @@ func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, r
 	// A collected turn can contain a reply to old work and a separate fresh
 	// request. Record the exact linked bubbles, then let the remaining turn keep
 	// flowing unless every source bubble was matched to durable work.
-	return matched > 0 && matched == sourceMessages, nil
+	return matched > 0 && matched == sourceMessages, outcomes, nil
 }
 
 func personalZaloHasQuotedWorkCandidate(req personalZaloChatbotRequest) bool {

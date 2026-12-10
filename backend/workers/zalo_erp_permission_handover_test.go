@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"io"
 	"net/http"
 	"os"
@@ -107,12 +108,12 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 	var outgoing = map[string]string{}
 	var denied, saveFailed bool
 	var tracked []engine.InternalWorkTurn
-	trackZaloOAWork = func(_ context.Context, turn engine.InternalWorkTurn) (models.CustomerCase, error) {
+	trackZaloOAWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
 		tracked = append(tracked, turn)
 		if saveFailed {
-			return models.CustomerCase{}, errors.New("fixture database unavailable")
+			return casework.Result{}, errors.New("fixture database unavailable")
 		}
-		return models.CustomerCase{ID: "work", WorkRef: workRef}, nil
+		return casework.Result{Work: models.CustomerCase{ID: "work", WorkRef: workRef}, Event: models.CustomerCaseEvent{ID: "saved-event", CaseID: "work", Kind: "opened"}}, nil
 	}
 	transport := http.DefaultTransport
 	http.DefaultTransport = stockTestTransport(func(req *http.Request) (*http.Response, error) {

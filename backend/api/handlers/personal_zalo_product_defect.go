@@ -21,6 +21,7 @@ func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbo
 		CustomerCode: identity.Customer.CustomerCode, TurnID: personalZaloComplaintTurnID(req), Detail: req.Text,
 		SkipStaffAlert: supervisorOnly,
 		Mentions:       personalZaloComplaintMentions(req),
+		LinkEvidence:   personalZaloCaseEvidence(req),
 	}
 	if req.ThreadType == personalZaloThreadGroup {
 		// Keep the same privacy boundary as the personal Zalo complaint tool.
@@ -74,18 +75,21 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "complaint_record_unavailable"})
 		return true
 	}
-	notified := out.StaffNotified
-	if !notified && personalZaloHasHandoverDestination(latest) {
-		handover := sendPersonalZaloComplaintHandover(ctx, cfg, latest, req, "Khách báo lỗi sản phẩm",
-			engine.ComplaintStaffAction(out.Case.ID, out.Case.AssigneeName),
-			customercases.CaseFallbackObserver(ctx, req.TenantID, turnID))
-		notified = handover != personalZaloHandoverUnavailable && handover != ""
+	sent := out.DeliveryStatus == "sent"
+	if !out.StaffNotified && personalZaloHasHandoverDestination(latest) {
+		sent = customercases.DeliverComplaintFallback(ctx, req.TenantID, turnID, func(observe engine.HandoverDeliveryObserver) bool {
+			handover := sendPersonalZaloComplaintHandover(ctx, cfg, latest, req, "Khách báo lỗi sản phẩm", out.StaffAction(), observe)
+			return handover != personalZaloHandoverUnavailable && handover != ""
+		})
 	}
 	reply := personalZaloCaseRecorded
-	if notified {
+	if sent {
 		reply += " Em đã chuyển thông tin cho nhân viên phụ trách ạ."
 	}
 	if req.ThreadType == personalZaloThreadUser {
+		if identity.Customer.ID != "" && out.Case.ReceiptCode != nil && !out.Case.Private {
+			reply += " Mã tiếp nhận #" + *out.Case.ReceiptCode + "."
+		}
 		writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, gin.H{"reply": reply}, identity, personalZaloDirectGrant{})
 	} else if session.GroupAssistantMode || personalZaloGroupMessageAddressed(req, session) {
 		c.JSON(http.StatusOK, gin.H{"reply": reply})
@@ -122,9 +126,12 @@ func (ai personalZaloAI) handleInternbotProductDefect(c *gin.Context, ctx contex
 	if err != nil {
 		return true, http.StatusServiceUnavailable
 	}
+	if out.StaffNotified {
+		return true, http.StatusNoContent
+	}
 	text := formatPersonalZaloInternbotDraft(req, personalZaloCaseRecorded, true, "",
-		engine.ComplaintStaffAction(out.Case.ID, out.Case.AssigneeName)+" Kiểm tra lỗi sản phẩm và phản hồi khách.")
-	delivery, err := buildPersonalZaloInternbotDelivery(ai.cfg.EncryptionKey, req, currentMode, identity, personalZaloDirectGrant{}, text, nil)
+		out.StaffAction()+" Kiểm tra lỗi sản phẩm và phản hồi khách.")
+	delivery, err := buildPersonalZaloInternbotDelivery(ai.cfg.EncryptionKey, req, currentMode, identity, personalZaloDirectGrant{}, text, nil, out.EventID)
 	if err != nil {
 		return true, http.StatusServiceUnavailable
 	}

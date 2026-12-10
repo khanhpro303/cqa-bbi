@@ -4,6 +4,8 @@ import "testing"
 
 func TestStripRefs(t *testing.T) {
 	cases := map[string]string{
+		"Dạ em đã lưu. Mã tiếp nhận #KH072448809499.":        "Dạ em đã lưu.",
+		"Nhờ nhân viên xem #T775509286412 ạ":                 "Nhờ nhân viên xem ạ",
 		"Dạ em đã ghi nhận. Mã ticket: #66656.":              "Dạ em đã ghi nhận.",
 		"Dạ em đã ghi nhận (ticket #123) và chuyển bộ phận.": "Dạ em đã ghi nhận và chuyển bộ phận.",
 		"Case số 4567 đang được xử lý":                       "đang được xử lý",

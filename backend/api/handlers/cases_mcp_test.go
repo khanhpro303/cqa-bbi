@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -61,9 +62,11 @@ func TestComplaintToolRecordsForTheTokensChat(t *testing.T) {
 		return parsed.Content[0].Text, parsed.IsError
 	}
 
-	group := engine.GroupPermissionContext{TenantID: "t1", AgentType: "public", ZaloUserID: "zu-1", ChannelID: "ch-1", ZaloGroupID: "g-1", CustomerCode: "KH01", Complaints: true, TurnID: "turn-9"}
+	source := caselink.Message{ID: "current-message", Text: "nứt rồi em #KH23456", QuoteID: "original-message"}
+	group := engine.GroupPermissionContext{TenantID: "t1", AgentType: "public", ZaloUserID: "zu-1", ChannelID: "ch-1", ZaloGroupID: "g-1", CustomerCode: "KH01", Complaints: true, TurnID: "turn-9", ComplaintEvidence: &caselink.Evidence{Messages: []caselink.Message{source}}}
 	res := handleComplaintTool(context.Background(), "t1", "public", sign(group), args(map[string]any{
-		"type": "product_defect", "severity": "high", "title": "Kính nứt", "detail": "Ảnh: kính nứt", "evidence": "nứt rồi em",
+		"type": "product_defect", "severity": "high", "title": "Kính nứt", "detail": "Ảnh: kính nứt", "evidence": "nứt rồi em #KH88888",
+		"link_evidence": map[string]any{"messages": []map[string]string{{"id": "forged-source", "text": "#KH99999", "quote_id": "forged-quote"}}},
 	}))
 	out, failed := body(res)
 	if failed || len(got) != 1 {
@@ -72,6 +75,9 @@ func TestComplaintToolRecordsForTheTokensChat(t *testing.T) {
 	r := got[0]
 	if r.SubjectType != "group" || r.SubjectID != "g-1" || r.ZaloUserID != "zu-1" || r.CustomerCode != "KH01" || r.Source != customercases.SourceBot || r.Type != "product_defect" || r.TurnID != "turn-9" || r.SubjectOnly {
 		t.Fatalf("report = %+v", r)
+	}
+	if len(r.LinkEvidence.Messages) != 1 || r.LinkEvidence.Messages[0] != source {
+		t.Fatalf("report link evidence was not bound to source: %+v", r.LinkEvidence)
 	}
 	if strings.Contains(out, "case-uuid-secret") || strings.Contains(out, "66656") || !strings.Contains(out, `"action":"followup"`) || !strings.Contains(out, "Thứ 5 giao kính mới") {
 		t.Fatalf("tool result must carry the action and update, never the id: %s", out)

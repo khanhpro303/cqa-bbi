@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"io"
 	"net/http"
 	"os"
@@ -137,15 +138,15 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	var tracked []engine.InternalWorkTurn
 	var notified []models.CustomerCase
 	saveWork = true
-	trackZaloOAWork = func(_ context.Context, turn engine.InternalWorkTurn) (models.CustomerCase, error) {
+	trackZaloOAWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
 		if !turn.RequireWork && !classifyWork {
-			return models.CustomerCase{}, nil
+			return casework.Result{}, nil
 		}
 		tracked = append(tracked, turn)
 		if !saveWork {
-			return models.CustomerCase{}, engine.ErrInternalWorkPersistence
+			return casework.Result{}, engine.ErrInternalWorkPersistence
 		}
-		return models.CustomerCase{ID: "work", WorkRef: workRef}, nil
+		return casework.Result{Work: models.CustomerCase{ID: "work", WorkRef: workRef}, Event: models.CustomerCaseEvent{ID: "saved-event", CaseID: "work", Kind: "opened"}}, nil
 	}
 	notifyZaloOAInternalWork = func(_ context.Context, _ models.Channel, _ engine.InternalWorkAlertSettings, work models.CustomerCase) bool {
 		notified = append(notified, work)

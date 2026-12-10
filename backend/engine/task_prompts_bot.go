@@ -240,6 +240,7 @@ var personalZaloPrompts = []TaskPrompt{
 		Title:        "Zalo phân loại và phân công việc nội bộ",
 		Description:  "Nhận diện yêu cầu cần nhân viên xử lý, nối tiếp việc đang mở và phân công theo tag Zalo có căn cứ. Khi chọn Dùng model mặc định, bước phân loại dùng model mặc định của tenant.",
 		Instructions: internalWorkInstructions,
+		Format:       internalWorkDecisionFormat,
 	},
 	{
 		Key:          PromptPZDirectTurn,

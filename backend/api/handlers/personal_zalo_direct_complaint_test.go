@@ -32,6 +32,8 @@ func TestPersonalZaloComplaintCodes(t *testing.T) {
 		{"Khách S056 / KH012: phản ánh đơn DH123 bị giao thiếu.", []string{"S056", "KH012"}},
 		{"Đơn DH123 cho mã KH: CN_A42, sản phẩm FF800.", []string{"CN_A42"}},
 		{"Sản phẩm FF800 đơn DH123 bị giao sai", nil},
+		{"Bổ sung ảnh cho #KH12345 khách S056.", []string{"S056"}},
+		{"Bổ sung ảnh vào #KH12345.", nil},
 	} {
 		if got, _ := personalZaloComplaintCodes(tc.text); !slices.Equal(got, tc.want) {
 			t.Errorf("codes for %q: got %v, want %v", tc.text, got, tc.want)

@@ -8,11 +8,13 @@ import (
 	"log"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -222,8 +224,7 @@ type SummaryIssue struct {
 	Detail   string `json:"detail"`
 	Evidence string `json:"evidence"`
 	// NeedsCase: staff must handle and follow it up, so it goes to the
-	// complaint cases (customercases), merged into an earlier case when the
-	// decision model says it is the same problem.
+	// complaint cases (customercases).
 	NeedsCase bool `json:"needs_case,omitempty"`
 }
 
@@ -450,7 +451,8 @@ func (s *Service) recordCases(ctx context.Context, sess models.ChatSession, msgs
 			ZaloUserID: sess.ZaloUserID, ZaloGroupID: sess.ZaloGroupID, ReporterName: reporter,
 			CustomerName: sess.CustomerName, CustomerCode: sess.CustomerCode, ChatGroup: groupNameOf(sess), SessionID: sess.ID,
 			Source: customercases.SourceSummary, Type: is.Type, Severity: is.Severity,
-			Title: is.Detail, Detail: r.Summary, Evidence: is.Evidence, Images: images,
+			Title: is.Detail, Detail: is.Detail, Evidence: is.Evidence, Images: images,
+			LinkEvidence: summaryComplaintEvidence(msgs, is.Evidence),
 		})
 		if err != nil {
 			log.Printf("[chat-memory] case for session %s: %v", sess.ID, err)
@@ -460,6 +462,48 @@ func (s *Service) recordCases(ctx context.Context, sess models.ChatSession, msgs
 		handled[i] = out.StaffNotified
 	}
 	return handled
+}
+
+// summaryComplaintEvidence identifies one signed inbound source by an exact
+// excerpt. A summary cannot supply a case code or the content of a reply.
+func summaryComplaintEvidence(msgs []models.Message, excerpt string) caselink.Evidence {
+	excerpt = strings.Join(strings.Fields(excerpt), " ")
+	if utf8.RuneCountInString(excerpt) < 8 {
+		return caselink.Evidence{}
+	}
+	var source caselink.Message
+	for _, msg := range msgs {
+		if msg.SenderType != "customer" || !engine.ValidZaloReplyID(msg.ExternalMessageID) {
+			continue
+		}
+		var raw struct {
+			Webhook struct {
+				Verified bool `json:"cqa_signature_verified"`
+				Message  struct {
+					Text    string `json:"text"`
+					QuoteID string `json:"quote_msg_id"`
+				} `json:"message"`
+			} `json:"webhook"`
+		}
+		if json.Unmarshal([]byte(msg.RawData), &raw) != nil || !raw.Webhook.Verified {
+			continue
+		}
+		text := engine.RedactPersonalZaloSecrets(raw.Webhook.Message.Text)
+		if !strings.Contains(strings.Join(strings.Fields(text), " "), excerpt) {
+			continue
+		}
+		if source.ID != "" {
+			return caselink.Evidence{}
+		}
+		source = caselink.Message{ID: msg.ExternalMessageID, Text: text}
+		if id := strings.TrimSpace(raw.Webhook.Message.QuoteID); engine.ValidZaloReplyID(id) && id != source.ID {
+			source.QuoteID = id
+		}
+	}
+	if source.ID == "" {
+		return caselink.Evidence{}
+	}
+	return caselink.Evidence{Messages: []caselink.Message{source}}
 }
 
 // customerMessagesVerified reports whether every customer message of the

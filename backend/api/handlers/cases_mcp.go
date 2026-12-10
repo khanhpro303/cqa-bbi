@@ -116,6 +116,9 @@ func handleComplaintTool(ctx context.Context, tenantID, agentType, permissionTok
 		body["note"] = guestNote
 	} else {
 		body["case"] = customercases.ViewForBot(out.Case)
+		if out.DeliveryStatus != "" {
+			body["delivery_status"] = out.DeliveryStatus
+		}
 	}
 	if !out.StaffNotified && !groupReply {
 		body["note"] = "Đã lưu vấn đề nhưng chưa báo trực tiếp được nhân viên. Chỉ nói với khách là em đã ghi nhận; không hứa nhân viên sẽ liên hệ ngay."
@@ -144,6 +147,9 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		Source: customercases.SourceBot, TurnID: p.TurnID, SubjectOnly: p.GroupGuest, Retry: p.Retry, Type: args.Type, Severity: args.Severity,
 		Title: args.Title, Detail: args.Detail, Evidence: args.Evidence,
 		Mentions: p.ComplaintMentions,
+	}
+	if p.ComplaintEvidence != nil {
+		r.LinkEvidence = *p.ComplaintEvidence
 	}
 	personalGroupStaff := p.PersonalZalo && p.ZaloGroupID != "" && !p.GroupGuest
 	personalDirectStaff := p.PersonalZalo && p.ZaloGroupID == "" && p.AgentType == "private"

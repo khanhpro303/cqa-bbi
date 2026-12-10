@@ -7,19 +7,18 @@ import "time"
 // The chatbot opens it through the complaint_record MCP tool, the chat-memory
 // summarizer opens it from a session issue the bot missed, and staff manage it
 // on the Insights khách page. A new report about the same problem is added to
-// the open case instead of opening another one (see customercases.Report).
-//
-// The customer never sees an id or number for it: the bot only says the
-// problem was recorded and passed on.
+// the open case when the source identifies that case (see customercases.Report).
 type CustomerCase struct {
 	ID        string `gorm:"type:char(36);primaryKey" json:"id"`
-	TenantID  string `gorm:"type:char(36);not null;index:idx_ccase_tenant_status,priority:1;index:idx_ccase_tenant_subject,priority:1;index:idx_ccase_tenant_code,priority:1;index:idx_ccase_tenant_opened_sess,priority:1;index:idx_ccase_tenant_kind_ref,priority:1;index:idx_ccase_work_assignee,priority:1" json:"tenant_id"`
+	TenantID  string `gorm:"type:char(36);not null;index:idx_ccase_tenant_status,priority:1;index:idx_ccase_tenant_subject,priority:1;index:idx_ccase_tenant_code,priority:1;index:idx_ccase_tenant_opened_sess,priority:1;index:idx_ccase_tenant_kind_ref,priority:1;index:idx_ccase_work_assignee,priority:1;uniqueIndex:uidx_ccase_tenant_receipt,priority:1" json:"tenant_id"`
 	ChannelID string `gorm:"type:char(36);not null;default:''" json:"channel_id"`
 	// CaseKind keeps customer complaints and internal work in the same staff
 	// workflow while preserving their separate queues and reports.
-	CaseKind   string `gorm:"type:varchar(20);not null;default:'complaint';index:idx_ccase_tenant_kind_ref,priority:2;index:idx_ccase_work_assignee,priority:2" json:"case_kind"`
-	WorkRef    string `gorm:"type:varchar(64);not null;default:'';index:idx_ccase_tenant_kind_ref,priority:3" json:"work_ref,omitempty"`
-	WorkSource string `gorm:"type:varchar(30);not null;default:''" json:"work_source,omitempty"`
+	CaseKind string `gorm:"type:varchar(20);not null;default:'complaint';index:idx_ccase_tenant_kind_ref,priority:2;index:idx_ccase_work_assignee,priority:2" json:"case_kind"`
+	WorkRef  string `gorm:"type:varchar(64);not null;default:'';index:idx_ccase_tenant_kind_ref,priority:3" json:"work_ref,omitempty"`
+	// ReceiptCode is the immutable CRM reference. Older rows keep their legacy references.
+	ReceiptCode *string `gorm:"type:varchar(24);uniqueIndex:uidx_ccase_tenant_receipt,priority:2" json:"receipt_code,omitempty"`
+	WorkSource  string  `gorm:"type:varchar(30);not null;default:''" json:"work_source,omitempty"`
 	// SubjectType/SubjectID are the chat the case came from, as in
 	// chat_sessions: "user" + Zalo user id, or "group" + Zalo group id.
 	SubjectType  string `gorm:"type:varchar(10);not null;default:'';index:idx_ccase_tenant_subject,priority:2" json:"subject_type"`
@@ -51,7 +50,7 @@ type CustomerCase struct {
 	// Status: open | in_progress | resolved | cancelled.
 	Status string `gorm:"type:varchar(20);not null;default:'open';index:idx_ccase_tenant_status,priority:2" json:"status"`
 	// Source: bot | summary | staff (who opened it).
-	Source          string `gorm:"type:varchar(20);not null;default:'bot'" json:"source"`
+	Source              string `gorm:"type:varchar(20);not null;default:'bot'" json:"source"`
 	OpenedSessionID     string `gorm:"type:varchar(100);not null;default:'';index:idx_ccase_tenant_opened_sess,priority:2" json:"opened_session_id"`
 	AssigneeID          string `gorm:"type:char(36);not null;default:'';index:idx_ccase_work_assignee,priority:3" json:"assignee_id"`
 	AssigneeWhitelistID string `gorm:"type:char(36);not null;default:'';index" json:"assignee_whitelist_id,omitempty"`
@@ -71,6 +70,16 @@ type CustomerCase struct {
 }
 
 func (CustomerCase) TableName() string { return "customer_cases" }
+
+func (c CustomerCase) DisplayRef() string {
+	if c.ReceiptCode != nil && *c.ReceiptCode != "" {
+		return *c.ReceiptCode
+	}
+	if c.WorkRef != "" {
+		return c.WorkRef
+	}
+	return c.ID
+}
 
 // CaseImage is one picture attached to a case.
 type CaseImage struct {
@@ -97,8 +106,9 @@ type CustomerCaseEvent struct {
 	ZaloUserID string `gorm:"type:varchar(100);not null;default:''" json:"zalo_user_id"`
 	// TurnID: the chat turn that made this report (bot events).
 	TurnID string `gorm:"type:varchar(36);not null;default:'';index" json:"-"`
-	// StaffNotified: staff were alerted about this report, or about the case
-	// recently enough that no new alert was needed.
+	// MaterialUpdate distinguishes new information from a request for progress.
+	MaterialUpdate bool `gorm:"not null;default:false" json:"material_update,omitempty"`
+	// StaffNotified records successful delivery of this event or legacy alert coverage.
 	StaffNotified bool      `gorm:"not null;default:false" json:"staff_notified"`
 	Text          string    `gorm:"type:text" json:"text"`
 	Images        string    `gorm:"type:json" json:"images"`

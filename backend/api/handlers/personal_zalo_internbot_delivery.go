@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/workers"
@@ -20,24 +21,26 @@ import (
 )
 
 type personalZaloInternbotDelivery struct {
-	GroupID string                       `json:"group_id"`
-	Text    string                       `json:"text"`
-	Token   string                       `json:"token"`
-	Images  []personalZaloKnowledgeImage `json:"images,omitempty"`
+	GroupID          string                       `json:"group_id"`
+	Text             string                       `json:"text"`
+	Token            string                       `json:"token"`
+	Images           []personalZaloKnowledgeImage `json:"images,omitempty"`
+	WorkEventReceipt bool                         `json:"work_event_receipt,omitempty"`
 }
 
 type personalZaloInternbotClaims struct {
 	jwt.RegisteredClaims
-	GroupID           string `json:"group_id"`
-	Version           string `json:"version"`
-	IdentityID        string `json:"identity,omitempty"`
-	Permissions       string `json:"permissions,omitempty"`
-	Credential        string `json:"credential,omitempty"`
-	ComplaintCustomer string `json:"complaint_customer,omitempty"`
-	Part              string `json:"part"`
-	Digest            string `json:"hash"`
-	ImageID           string `json:"image_id,omitempty"`
-	Product           bool   `json:"product,omitempty"`
+	GroupID           string   `json:"group_id"`
+	Version           string   `json:"version"`
+	IdentityID        string   `json:"identity,omitempty"`
+	Permissions       string   `json:"permissions,omitempty"`
+	Credential        string   `json:"credential,omitempty"`
+	ComplaintCustomer string   `json:"complaint_customer,omitempty"`
+	Part              string   `json:"part"`
+	Digest            string   `json:"hash"`
+	ImageID           string   `json:"image_id,omitempty"`
+	Product           bool     `json:"product,omitempty"`
+	WorkEvents        []string `json:"work_events,omitempty"`
 }
 
 func personalZaloInternbotSigningKey(key string) []byte {
@@ -51,18 +54,18 @@ func personalZaloInternbotBinding(req personalZaloChatbotRequest) string {
 }
 
 func buildPersonalZaloInternbotDelivery(key string, req personalZaloChatbotRequest, mode personalZaloInternbotConfig,
-	identity personalZaloERPIdentity, grant personalZaloDirectGrant, text string, images []personalZaloKnowledgeImage) (personalZaloInternbotDelivery, error) {
+	identity personalZaloERPIdentity, grant personalZaloDirectGrant, text string, images []personalZaloKnowledgeImage, workEvents ...string) (personalZaloInternbotDelivery, error) {
 	if key == "" {
 		return personalZaloInternbotDelivery{}, errors.New("Internbot signing is unavailable")
 	}
-	delivery := personalZaloInternbotDelivery{GroupID: mode.SupervisorGroupID, Text: text, Images: images}
+	delivery := personalZaloInternbotDelivery{GroupID: mode.SupervisorGroupID, Text: text, Images: images, WorkEventReceipt: len(workEvents) > 0}
 	claims := personalZaloInternbotClaims{
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   personalZaloInternbotBinding(req),
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(15 * time.Minute)),
 		},
 		GroupID: mode.SupervisorGroupID, Version: mode.Version, IdentityID: identity.ID,
-		Part: "text", Digest: personalZaloIdentityDigest(text),
+		Part: "text", Digest: personalZaloIdentityDigest(text), WorkEvents: workEvents,
 	}
 	if grant.complaintCRMCode != "" {
 		claims.ComplaintCustomer = personalZaloIdentityDigest(grant.complaintCRMCode)
@@ -80,6 +83,7 @@ func buildPersonalZaloInternbotDelivery(key string, req personalZaloChatbotReque
 	if err != nil {
 		return personalZaloInternbotDelivery{}, err
 	}
+	claims.WorkEvents = nil
 	for i, image := range images {
 		digest := sha256.Sum256(image.Data)
 		claims.Part, claims.Digest, claims.ImageID, claims.Product = "image", hex.EncodeToString(digest[:]), image.ID, image.product
@@ -97,6 +101,7 @@ func NewPersonalZaloInternbotDeliveryHandler(cfg *config.Config) gin.HandlerFunc
 		var body struct {
 			personalZaloChatbotRequest
 			SupervisorGroupID string `json:"supervisor_group_id" binding:"required"`
+			ConfirmWorkEvents bool   `json:"confirm_work_events,omitempty"`
 		}
 		if err := c.ShouldBindJSON(&body); err != nil {
 			c.Status(http.StatusBadRequest)
@@ -163,9 +168,50 @@ func NewPersonalZaloInternbotDeliveryHandler(cfg *config.Config) gin.HandlerFunc
 		case !allowed:
 			c.Status(http.StatusNoContent)
 		default:
+			if body.ConfirmWorkEvents && (claims.Part != "text" || len(claims.WorkEvents) == 0) {
+				c.Status(http.StatusNoContent)
+				return
+			}
+			if len(claims.WorkEvents) > 0 {
+				pending, err := internbotWorkEventDelivery(ctx, req, claims.WorkEvents, body.ConfirmWorkEvents)
+				if err != nil {
+					c.Status(http.StatusServiceUnavailable)
+					return
+				}
+				if !pending {
+					c.Status(http.StatusNoContent)
+					return
+				}
+			}
 			c.Status(http.StatusOK)
 		}
 	}
+}
+
+// internbotWorkEventDelivery uses the signed event IDs and original chat
+// binding to acknowledge the text that actually reached the supervisors.
+func internbotWorkEventDelivery(ctx context.Context, req personalZaloChatbotRequest, ids []string, confirm bool) (bool, error) {
+	work := db.DB.WithContext(ctx).Model(&models.CustomerCase{}).Select("id").
+		Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ? AND case_kind = ?",
+			req.TenantID, req.ChannelID, req.ThreadType, req.ThreadID, "internal_work")
+	complaints := db.DB.WithContext(ctx).Model(&models.CustomerCase{}).Select("id").
+		Where("tenant_id = ? AND case_kind = ?", req.TenantID, "complaint")
+	events := db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).
+		Where("tenant_id = ? AND id IN ?", req.TenantID, ids).
+		Where("((case_id IN (?) AND kind IN ?) OR (case_id IN (?) AND turn_id = ? AND actor = ? AND kind IN ?))",
+			work, []string{"opened", "followup"}, complaints, personalZaloComplaintTurnID(req), "bot", []string{"opened", "followup", "reopened"})
+	var eligible int64
+	query := events.Session(&gorm.Session{})
+	if !confirm {
+		query = query.Where("staff_notified = ?", false)
+	}
+	if err := query.Count(&eligible).Error; err != nil || eligible != int64(len(ids)) {
+		return false, err
+	}
+	if confirm {
+		return true, events.Update("staff_notified", true).Error
+	}
+	return true, nil
 }
 
 func authorizePersonalZaloInternbotContent(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest,

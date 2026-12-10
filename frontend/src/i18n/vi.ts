@@ -1768,7 +1768,7 @@ export default {
   cc_image_full_size: "Mở ảnh đầy đủ",
   cc_image_unavailable: "Ảnh đã hết hạn hoặc chưa tải được.",
   cc_status_all: "Tất cả",
-  cc_search: "Tìm theo vấn đề, tên khách hoặc mã KH",
+  cc_search: "Tìm theo mã tiếp nhận, vấn đề, tên khách hoặc mã KH",
   cc_type: "Loại",
   cc_severity: "Mức độ",
   cc_issue: "Vấn đề",

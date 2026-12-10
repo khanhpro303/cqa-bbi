@@ -28,6 +28,9 @@ func attachPersonalZaloComplaintGrant(p *engine.GroupPermissionContext, req pers
 	p.Complaints = true
 	p.ComplaintTurnID = personalZaloComplaintTurnID(req)
 	p.ComplaintMentions = personalZaloComplaintMentions(req)
+	if evidence := personalZaloCaseEvidence(req).ForPermissionToken(); len(evidence.Messages) > 0 {
+		p.ComplaintEvidence = &evidence
+	}
 	if req.ThreadType == personalZaloThreadGroup {
 		p.ZaloGroupID = req.ThreadID
 		p.GroupGuest = !staffGroup
@@ -87,6 +90,9 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 		p.ComplaintCustomerCode = target.code
 		if target.raw != "" {
 			p.ComplaintTurnID = target.pending.TurnID
+			// The customer-code confirmation is a later message and cannot
+			// supply evidence for the original complaint.
+			p.ComplaintEvidence = target.pending.Evidence
 		}
 	}
 	permission, err := engine.SignPermissionToken(p, key)
@@ -163,23 +169,24 @@ func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channe
 	log.Printf("[cases] personal Zalo turn channel=%s recorded=%t; sending fallback handover", channel.ID, recorded)
 	alertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	var observe engine.HandoverDeliveryObserver
 	if recorded {
-		observe = customercases.CaseFallbackObserver(alertCtx, req.TenantID, turnID)
-		staffAction = joinZaloHandoverOrderEvidence(customercases.PendingComplaintStaffAction(alertCtx, req.TenantID, turnID), staffAction)
-	} else if orderAction != nil {
+		sent := customercases.DeliverComplaintFallback(alertCtx, req.TenantID, turnID, func(observe engine.HandoverDeliveryObserver) bool {
+			action := joinZaloHandoverOrderEvidence(customercases.PendingComplaintStaffAction(alertCtx, req.TenantID, turnID), staffAction)
+			reply := sendPersonalZaloComplaintHandover(alertCtx, cfg, channel, req, "", action, observe)
+			return reply != personalZaloHandoverUnavailable && reply != ""
+		})
+		if sent {
+			return personalZaloCaseRecorded + " Em đã chuyển thông tin cho nhân viên phụ trách ạ.", true, personalZaloDirectGrant{}, false
+		}
+		return personalZaloCaseRecorded, true, personalZaloDirectGrant{}, false
+	}
+	if orderAction != nil {
 		grant, outcome := orderAction(alertCtx)
 		if outcome.Handled {
 			return strings.TrimSpace(outcome.Reply), true, grant, outcome.OrderDraft
 		}
 		staffAction = joinZaloHandoverOrderEvidence(staffAction, outcome.StaffEvidence)
 	}
-	handoverReply := sendPersonalZaloComplaintHandover(alertCtx, cfg, channel, req, "", staffAction, observe)
-	if recorded {
-		if handoverReply != personalZaloHandoverUnavailable {
-			return personalZaloCaseRecorded + " Em đã chuyển thông tin cho nhân viên phụ trách ạ.", true, personalZaloDirectGrant{}, false
-		}
-		return personalZaloCaseRecorded, true, personalZaloDirectGrant{}, false
-	}
+	handoverReply := sendPersonalZaloComplaintHandover(alertCtx, cfg, channel, req, "", staffAction)
 	return handoverReply, true, personalZaloDirectGrant{}, false
 }

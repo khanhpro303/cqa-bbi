@@ -20,12 +20,16 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 const Kind = "internal_work"
+
+// ErrUpdateTargetUnavailable means the verified work changed before it could be updated.
+var ErrUpdateTargetUnavailable = errors.New("verified internal work target unavailable")
 
 // RecentOpenLimit bounds open-work matching when only recent items are needed.
 const RecentOpenLimit = 8
@@ -42,6 +46,16 @@ type Input struct {
 	At                                         time.Time
 	Attachments                                []models.WorkAttachmentSource
 	MessageIDs                                 []string
+	// CreateOnly prevents a transient handover reference from selecting an existing row.
+	CreateOnly bool
+	// A bot follow-up appends this delta and leaves staff-edited summary fields intact.
+	FollowupText string
+}
+
+type Result struct {
+	Work     models.CustomerCase
+	Event    models.CustomerCaseEvent
+	Repeated bool
 }
 
 func FindOpen(ctx context.Context, tenantID, channelID, threadType, threadID string) ([]models.CustomerCase, error) {
@@ -60,40 +74,78 @@ func FindOpen(ctx context.Context, tenantID, channelID, threadType, threadID str
 	return rows, err
 }
 
+// FindByRefs resolves explicit references within the authorized conversation, independently of AI's recent candidates.
+func FindByRefs(ctx context.Context, input Input, refs []string) ([]models.CustomerCase, error) {
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	var rows []models.CustomerCase
+	err := db.DB.WithContext(ctx).Where(
+		"tenant_id = ? AND case_kind = ? AND channel_id = ? AND subject_type = ? AND subject_id = ?",
+		input.TenantID, Kind, input.ChannelID, input.ThreadType, input.ThreadID,
+	).Where("(receipt_code IN ? OR work_ref IN ?) AND status IN ?", refs, refs, []string{"open", "in_progress"}).Find(&rows).Error
+	return rows, err
+}
+
+// FindTurnOutcome lets a caller resume delivery without reclassifying a turn already saved.
+func FindTurnOutcome(ctx context.Context, input Input) (Result, error) {
+	input = normalize(input)
+	return priorWorkOutcome(db.DB.WithContext(ctx), input)
+}
+
+func priorWorkOutcome(tx *gorm.DB, input Input) (Result, error) {
+	if input.TurnID == "" {
+		return Result{}, nil
+	}
+	var outcome Result
+	err := tx.Model(&models.CustomerCaseEvent{}).Select("customer_case_events.*").
+		Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id").
+		Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_cases.case_kind = ?",
+			input.TenantID, input.TurnID, Kind).
+		Where("customer_cases.channel_id = ? AND customer_cases.subject_type = ? AND customer_cases.subject_id = ?",
+			input.ChannelID, input.ThreadType, input.ThreadID).
+		Order("customer_case_events.created_at DESC").First(&outcome.Event).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Result{}, nil
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	if err := tx.Where("tenant_id = ? AND id = ?", input.TenantID, outcome.Event.CaseID).First(&outcome.Work).Error; err != nil {
+		return Result{}, err
+	}
+	outcome.Repeated = true
+	return outcome, nil
+}
+
 func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
+	outcome, err := SaveOutcome(ctx, input)
+	return outcome.Work, err
+}
+
+func SaveOutcome(ctx context.Context, input Input) (Result, error) {
 	input = normalize(input)
 	if err := validate(input); err != nil {
-		return models.CustomerCase{}, err
+		return Result{}, err
 	}
 	unlock, err := lock(ctx, input.TenantID+"\x00"+input.ChannelID+"\x00"+input.ThreadType+"\x00"+input.ThreadID)
 	if err != nil {
-		return models.CustomerCase{}, err
+		return Result{}, err
 	}
 	defer unlock()
 
-	var saved models.CustomerCase
+	var outcome Result
 	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if input.TurnID != "" {
-			var event models.CustomerCaseEvent
-			err := tx.Model(&models.CustomerCaseEvent{}).Select("customer_case_events.case_id").
-				Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id").
-				Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_cases.case_kind = ?",
-					input.TenantID, input.TurnID, Kind).
-				Where("customer_cases.channel_id = ? AND customer_cases.subject_type = ? AND customer_cases.subject_id = ?",
-					input.ChannelID, input.ThreadType, input.ThreadID).
-				Order("customer_case_events.created_at DESC").First(&event).Error
-			if err == nil {
-				if err := tx.Where("tenant_id = ? AND id = ?", input.TenantID, event.CaseID).First(&saved).Error; err != nil {
-					return err
-				}
-				if err := saveMessageLinks(tx, saved, input.MessageIDs, input.At); err != nil {
-					return err
-				}
-				return saveWorkAttachments(tx, saved, input.Attachments, input.At)
-			}
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
+		prior, err := priorWorkOutcome(tx, input)
+		if err != nil {
+			return err
+		}
+		if prior.Work.ID != "" {
+			outcome = prior
+			if err := saveMessageLinks(tx, prior.Work, input.MessageIDs, input.At); err != nil {
 				return err
 			}
+			return saveWorkAttachments(tx, prior.Work, input.Attachments, input.At)
 		}
 
 		assignee, err := linkedAssignee(tx, input)
@@ -107,49 +159,56 @@ func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
 		var findErr error
 		if input.ExistingID != "" {
 			findErr = query.Where("id = ?", input.ExistingID).First(&current).Error
-		} else if input.Ref != "" {
+		} else if !input.CreateOnly && input.Ref != "" {
 			findErr = query.Where("work_ref = ?", input.Ref).First(&current).Error
 		} else {
 			findErr = gorm.ErrRecordNotFound
 		}
 		if findErr == nil {
+			if current.Status != "open" && current.Status != "in_progress" {
+				if input.FollowupText != "" {
+					return ErrUpdateTargetUnavailable
+				}
+				outcome.Work = current
+				return nil
+			}
 			if err := saveMessageLinks(tx, current, input.MessageIDs, input.At); err != nil {
 				return err
-			}
-			if current.Status == "resolved" || current.Status == "cancelled" {
-				saved = current
-				return nil
 			}
 			updates := map[string]any{"updated_at": input.At}
 			if input.At.Before(current.UpdatedAt) {
 				updates["updated_at"] = current.UpdatedAt
 			}
-			if input.Title != "" {
+			if input.FollowupText == "" && input.Title != "" {
 				updates["title"] = input.Title
 			}
-			if input.Detail != "" {
+			if input.FollowupText == "" && input.Detail != "" {
 				updates["detail"] = input.Detail
 			}
-			if input.Evidence != "" {
+			if input.FollowupText == "" && input.Evidence != "" {
 				updates["evidence"] = input.Evidence
 			}
 			if err := tx.Model(&current).Updates(updates).Error; err != nil {
 				return err
 			}
-			if err := addEvent(tx, current, input, "followup"); err != nil {
+			outcome.Event, err = addEvent(tx, current, input, "followup")
+			if err != nil {
 				return err
 			}
 			if err := saveWorkAttachments(tx, current, input.Attachments, input.At); err != nil {
 				return err
 			}
-			return tx.Where("id = ?", current.ID).First(&saved).Error
+			return tx.Where("id = ?", current.ID).First(&outcome.Work).Error
+		}
+		if errors.Is(findErr, gorm.ErrRecordNotFound) && input.ExistingID != "" && input.FollowupText != "" {
+			return ErrUpdateTargetUnavailable
 		}
 		if !errors.Is(findErr, gorm.ErrRecordNotFound) || input.ExistingID != "" {
 			return findErr
 		}
 		current = models.CustomerCase{
 			ID: pkg.NewUUID(), TenantID: input.TenantID, ChannelID: input.ChannelID,
-			CaseKind: Kind, WorkRef: input.Ref, WorkSource: input.Source,
+			CaseKind: Kind, WorkRef: input.Ref, WorkSource: input.Source, ReceiptCode: caselink.NewReceiptCode(Kind),
 			SubjectType: input.ThreadType, SubjectID: input.ThreadID, ZaloUserID: input.SenderID,
 			ReporterName: input.ReporterName, Type: "staff_request", Severity: "medium",
 			Title: input.Title, Detail: input.Detail, Evidence: input.Evidence, Images: "[]",
@@ -162,16 +221,20 @@ func Save(ctx context.Context, input Input) (models.CustomerCase, error) {
 		if err := tx.Create(&current).Error; err != nil {
 			return err
 		}
-		saved = current
+		outcome.Work = current
 		if err := saveMessageLinks(tx, current, input.MessageIDs, input.At); err != nil {
 			return err
 		}
 		if err := saveWorkAttachments(tx, current, input.Attachments, input.At); err != nil {
 			return err
 		}
-		return addEvent(tx, current, input, "opened")
+		outcome.Event, err = addEvent(tx, current, input, "opened")
+		return err
 	})
-	return saved, err
+	if err != nil {
+		return Result{}, err
+	}
+	return outcome, nil
 }
 
 func normalize(input Input) Input {
@@ -190,6 +253,9 @@ func normalize(input Input) Input {
 		}, "\x00"))
 	}
 	input.Ref = clip(strings.TrimSpace(input.Ref), 64)
+	if input.CreateOnly {
+		input.Ref = ""
+	}
 	if input.Ref == "" && input.TurnID != "" {
 		input.Ref = input.TurnID[:12]
 	}
@@ -197,6 +263,7 @@ func normalize(input Input) Input {
 	input.Title = clip(strings.Join(strings.Fields(input.Title), " "), 250)
 	input.Detail = clip(strings.TrimSpace(input.Detail), 4000)
 	input.Evidence = clip(strings.TrimSpace(input.Evidence), 1000)
+	input.FollowupText = clip(strings.TrimSpace(input.FollowupText), 6000)
 	input.ReporterName = clip(strings.TrimSpace(input.ReporterName), 250)
 	input.AssigneeZaloID = clip(strings.TrimSpace(input.AssigneeZaloID), 128)
 	input.AssigneeName = clip(strings.TrimSpace(input.AssigneeName), 250)
@@ -244,14 +311,18 @@ func formatWorkEventText(kind, title, detail string) string {
 	return title + "\n" + detail
 }
 
-func addEvent(tx *gorm.DB, work models.CustomerCase, input Input, kind string) error {
-	text := formatWorkEventText(kind, input.Title, input.Detail)
-	return tx.Create(&models.CustomerCaseEvent{
+func addEvent(tx *gorm.DB, work models.CustomerCase, input Input, kind string) (models.CustomerCaseEvent, error) {
+	text := input.FollowupText
+	if text == "" {
+		text = formatWorkEventText(kind, input.Title, input.Detail)
+	}
+	event := models.CustomerCaseEvent{
 		ID: pkg.NewUUID(), TenantID: work.TenantID, CaseID: work.ID, Kind: kind,
 		Actor: "bot", ActorName: input.Source, ZaloUserID: input.SenderID,
 		TurnID: input.TurnID, Text: clip(text, 6000),
-		Images: "[]", CreatedAt: input.At,
-	}).Error
+		Images: "[]", CreatedAt: input.At, MaterialUpdate: kind == "followup",
+	}
+	return event, tx.Create(&event).Error
 }
 
 func clip(value string, limit int) string {

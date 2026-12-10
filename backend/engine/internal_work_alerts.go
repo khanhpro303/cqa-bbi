@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm/clause"
 
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -268,7 +269,75 @@ func NotifyNewInternalWork(ctx context.Context, channel models.Channel, settings
 	return delivered
 }
 
-func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, settings InternalWorkAlertSettings, work models.CustomerCase) bool {
+// InternalWorkNotice renders the receipt and text of one committed case event.
+func InternalWorkNotice(result casework.Result) string {
+	ref := result.Work.DisplayRef()
+	if result.Event.ID == "" || result.Event.CaseID != result.Work.ID || ref == "" {
+		return ""
+	}
+	heading := "Việc #" + ref
+	if result.Event.Kind == "followup" {
+		heading = "Cập nhật việc #" + ref
+	}
+	detail := strings.Join(strings.Fields(RedactPersonalZaloSecrets(result.Event.Text)), " ")
+	if detail != "" {
+		heading += " — " + clipRunes(detail, 550)
+	}
+	return heading
+}
+
+// DeliverInternalWorkNotice records confirmed delivery against the event.
+// The sender owns its transport's per-destination receipt and reservation.
+func DeliverInternalWorkNotice(ctx context.Context, result casework.Result, send func() bool) bool {
+	if db.DB == nil || InternalWorkNotice(result) == "" {
+		return false
+	}
+	event := db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).
+		Where("tenant_id = ? AND case_id = ? AND id = ?", result.Work.TenantID, result.Work.ID, result.Event.ID)
+	var saved models.CustomerCaseEvent
+	if err := event.Select("staff_notified").Take(&saved).Error; err != nil {
+		log.Printf("[internal-work-alert] cannot read event %s: %v", result.Event.ID, err)
+		return false
+	}
+	if saved.StaffNotified {
+		return true
+	}
+	if !send() {
+		return false
+	}
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if err := db.DB.WithContext(saveCtx).Model(&models.CustomerCaseEvent{}).
+		Where("tenant_id = ? AND case_id = ? AND id = ?", result.Work.TenantID, result.Work.ID, result.Event.ID).
+		Update("staff_notified", true).Error; err != nil {
+		log.Printf("[internal-work-alert] cannot mark event %s delivered: %v", result.Event.ID, err)
+	}
+	return true
+}
+
+// WithInternalWorkNotice attaches a committed event to an existing handover
+// destination without relying on the draft revision or case timestamps.
+func (alert HandoverAlert) WithInternalWorkNotice(result casework.Result) HandoverAlert {
+	alert.WorkRef = result.Work.DisplayRef()
+	alert.WorkUpdate = result.Event.Kind == "followup"
+	alert.WorkSummary = clipRunes(RedactPersonalZaloSecrets(result.Event.Text), 550)
+	alert.DedupeKey = "work-event:" + result.Event.ID
+	alert.trackWorkDelivery = true
+	return alert
+}
+
+// NotifyInternalWorkFollowup routes a committed update to the configured work
+// recipients, using the event rather than the ticket's new-work cooldown.
+func NotifyInternalWorkFollowup(ctx context.Context, channel models.Channel, settings InternalWorkAlertSettings, result casework.Result) bool {
+	if !settings.Enabled || result.Work.ChannelID != channel.ID || result.Work.TenantID != channel.TenantID {
+		return false
+	}
+	return DeliverInternalWorkNotice(ctx, result, func() bool {
+		return deliverInternalWorkAlert(ctx, channel, settings, result.Work, result)
+	})
+}
+
+func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, settings InternalWorkAlertSettings, work models.CustomerCase, updates ...casework.Result) bool {
 	var stream *InternalWorkStream
 	if key := pickInternalWorkStream(ctx, work, settings.Streams); key != "" {
 		if st, ok := settings.Stream(key); ok {
@@ -281,6 +350,22 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 		preferOA = channel.ID
 	}
 
+	send := func(oa models.Channel, recipient string, isGroup bool, kind string) bool {
+		if len(updates) == 0 {
+			body := buildInternalWorkAlert(ctx, channel, work, stream, kind)
+			err := sendAIFailureZalo(ctx, oa, recipient, isGroup, body)
+			recordInternalWorkAlertLog(ctx, work.TenantID, recipient, body, err)
+			return err == nil
+		}
+		result := updates[0]
+		body := InternalWorkNotice(result)
+		key := "internal_work_followup:" + zaloWorkDigest(work.TenantID, result.Event.ID, oa.ID, fmt.Sprint(isGroup), recipient)
+		return deliverUnansweredHandover(ctx, db.RedisClient, key, func() error {
+			err := sendAIFailureZalo(ctx, oa, recipient, isGroup, body)
+			recordInternalWorkAlertLog(ctx, work.TenantID, recipient, body, err)
+			return err
+		})
+	}
 	var told *internalWorkAlertTarget
 	for i := range people {
 		target := people[i]
@@ -289,10 +374,7 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 			log.Printf("[internal-work-alert] work %s: %s not reachable: %v", work.ID, target.Kind, err)
 			continue
 		}
-		body := buildInternalWorkAlert(ctx, channel, work, stream, target.Kind)
-		err = sendAIFailureZalo(ctx, oa, recipient, false, body)
-		recordInternalWorkAlertLog(ctx, work.TenantID, recipient, body, err)
-		if err == nil {
+		if send(oa, recipient, false, target.Kind) {
 			told = &target
 			break
 		}
@@ -304,10 +386,8 @@ func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, setti
 			log.Printf("[internal-work-alert] work %s: group %s not usable: %v", work.ID, groupID, err)
 			recordInternalWorkAlertLog(ctx, work.TenantID, groupID, "", err)
 		} else {
-			body := buildInternalWorkAlert(ctx, channel, work, stream, "group")
-			err = sendAIFailureZalo(ctx, oa, recipient, true, body)
-			recordInternalWorkAlertLog(ctx, work.TenantID, recipient, body, err)
-			delivered = delivered || err == nil
+			groupDelivered := send(oa, recipient, true, "group")
+			delivered = delivered || groupDelivered
 		}
 	}
 	if !delivered && len(people) == 0 && groupID == "" {
@@ -483,7 +563,7 @@ func buildInternalWorkAlert(ctx context.Context, channel models.Channel, work mo
 
 // renderInternalWorkAlert fills the message template. Pure for unit tests.
 func renderInternalWorkAlert(template string, work models.CustomerCase, channelName, source, streamName, kind string, at time.Time) string {
-	ref := strings.TrimSpace(work.WorkRef)
+	ref := work.DisplayRef()
 	if ref == "" {
 		ref = work.ID[:min(8, len(work.ID))]
 	}

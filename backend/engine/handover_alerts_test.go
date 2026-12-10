@@ -9,6 +9,19 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
+func TestBuildCaseAlertMessageShowsMaterialUpdateAndSavedCode(t *testing.T) {
+	alert := CaseAlert{
+		CaseID: "crm-internal-id", EventID: "event-a", ReceiptCode: "KH12345",
+		Kind: "followup", MaterialUpdate: true,
+		Title: "Kính bị nứt", Detail: "Khách bổ sung ảnh kính bị nứt",
+	}
+	msg := BuildCaseAlertMessage(alert, time.Now())
+	if !strings.Contains(msg, "Đã cập nhật khiếu nại #KH12345") ||
+		!strings.Contains(msg, alert.Detail) || strings.Contains(msg, alert.CaseID) {
+		t.Fatalf("material update notice = %q", msg)
+	}
+}
+
 func TestParseHandoverAlertGroupID(t *testing.T) {
 	tests := []struct {
 		name     string

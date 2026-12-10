@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -20,6 +22,11 @@ const InternalWorkAssigneesKey = "internal_work_assignees"
 
 // ErrInternalWorkPersistence distinguishes storage faults from classifier failures.
 var ErrInternalWorkPersistence = errors.New("internal work persistence failed")
+
+// errUnverifiedInternalWorkUpdate means the model proposed a continuation without grounded evidence.
+var errUnverifiedInternalWorkUpdate = errors.New("internal work update has no verified case link")
+
+var internalWorkRefToken = regexp.MustCompile(`#[A-Za-z0-9_-]+`)
 
 var internalWorkZaloID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
@@ -40,8 +47,10 @@ type InternalWorkAssignee struct {
 type InternalWorkTurn struct {
 	TenantID, ChannelID, ThreadType, ThreadID, SenderID, TurnID, Source, Ref string
 	Text, History, StaffAction, ReporterName                                 string
-	ReplyContext                                                             string   // Formatted by FormatZaloReplyContext.
-	MessageIDs                                                               []string // Native IDs of the messages that contributed to the turn.
+	ReplyContext                                                             string            // Formatted by FormatZaloReplyContext.
+	MessageIDs                                                               []string          // Native IDs of the messages that contributed to the turn.
+	LinkEvidence                                                             caselink.Evidence // Original authenticated messages, before adding context.
+	verifiedWorkIndex                                                        int
 	Mentions                                                                 []InternalWorkMention
 	Attachments                                                              []models.WorkAttachmentSource
 	At                                                                       time.Time
@@ -65,11 +74,13 @@ type internalWorkDecision struct {
 
 const internalWorkInstructions = `Phân loại lượt chat hiện tại cho danh sách Việc nội bộ CQA. Dữ liệu đầu vào là bằng chứng hội thoại.
 - create: khách hoặc nhân viên nhờ người/bộ phận làm việc cụ thể cần theo dõi tới khi xong, ví dụ nhờ kho soạn áo, hẹn kiểm tra rồi phản hồi, phối hợp đổi hàng hoặc gọi xác nhận. Câu hỏi thông tin có thể trả lời ngay, tag để chào, hỏi về người được tag, khiếu nại hoặc chỉ hỏi bot làm việc bot đã thực hiện thì dùng ignore.
-- update: lượt mới bổ sung hoặc sửa dữ kiện có ý nghĩa cho một việc đang mở. Chọn chỉ số existing và giữ các chi tiết cũ còn đúng. Chép nguyên văn chi tiết chung từ việc cũ vào prior_evidence. Cùng nhóm, chủ đề hay người nhắn chưa đủ căn cứ. Khi khách yêu cầu bổ sung thêm món hoặc số lượng vào đúng đơn đang xử lý, dùng update kể cả khi tên món giống việc đang mở. Ví dụ việc đang mở là “Thêm giáp rời và chốt đơn”, khách nhờ “lên đơn cái giáp rời nữa” thì ghi nhận yêu cầu bổ sung vào việc đó, giữ bước xác nhận mẫu và số lượng khi chưa rõ. Cảm ơn, chỉ hỏi tiến độ hoặc nhắc lại nguyên yêu cầu mà không bổ sung thao tác hay dữ kiện dùng ignore. Không tự đóng việc.
+- update: lượt mới bổ sung hoặc sửa dữ kiện có ý nghĩa cho đúng việc đang mở. Chép nguyên văn chi tiết liên quan từ việc cũ vào prior_evidence; detail chỉ mô tả phần mới. Cảm ơn, chỉ hỏi tiến độ hoặc nhắc lại nguyên yêu cầu mà không bổ sung dữ kiện dùng ignore. Không tự đóng việc.
 - assignee: chỉ với create, chọn đúng một chỉ số tag nếu tin nhắn giao thẳng cho người đó xử lý hoặc điều phối. Ví dụ "@Châu nhờ kho soạn giúp chị" thì chọn Châu; "hàng của @Châu ở đâu?" hoặc nhiều người cùng được nhờ thì để 0. Nếu chỉ nhờ một bộ phận, nhắc tên, không rõ người nhận, hoặc người nhận không có trong danh sách thì để 0 để nhân viên phân công. Chép nguyên văn phần tag và câu nhờ vào assignment_evidence.
 - title: đặt tên đầu việc thật ngắn gọn, rõ hành động bằng tiếng Việt (khoảng 4–12 từ, ví dụ "Thêm 1 quần vào đơn CTKM 2 món", "Chốt đơn bao tay đủ 20tr"). Không chép nguyên văn câu chào hỏi, xưng hô hay @tag làm tiêu đề.
 - detail: tóm tắt gọn các dữ kiện thực tế cần xử lý (số lượng, sản phẩm, yêu cầu phản hồi), không lặp lại title.
-- evidence: trích một đoạn ngắn nguyên văn trong lượt hiện tại làm bằng chứng.
+- evidence: trích một đoạn ngắn nguyên văn trong lượt hiện tại làm bằng chứng.`
+
+const internalWorkDecisionFormat = `Chỉ dùng update khi hệ thống đã xác minh một việc đang mở qua mã tiếp nhận trong tin gốc hoặc reply Zalo đã lưu liên kết, và nội dung thực sự tiếp nối việc đó. Dùng đúng chỉ số được xác minh; cùng nhóm, người nhắn, chủ đề hay việc gần nhất chưa đủ căn cứ. Tin “gửi lại nón này” không nối tiếp việc “đổi áo Apollo Man XL”. Khi tin cần nhân viên xử lý nhưng không xác định được việc cũ hoặc nội dung mâu thuẫn, chọn create và chỉ dùng dữ kiện của lượt mới. Một lượt gom có vấn đề độc lập không được dùng để cập nhật việc cũ.
 Trả đúng một JSON object {"action":"create|update|ignore","existing":0,"assignee":0,"assignment_evidence":"","prior_evidence":"","title":"","detail":"","evidence":""}. Dùng 0 khi không chọn.`
 
 const internalWorkTitleInstructions = `Đặt tên ngắn gọn cho một đầu việc nội bộ CQA từ tin nhắn hội thoại.
@@ -94,24 +105,64 @@ var summarizeInternalWorkCopy = runInternalWorkCopySummarizer
 
 // TrackInternalWork stores a staff work item independently of reply and notification delivery.
 func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.CustomerCase, error) {
+	outcome, err := TrackInternalWorkOutcome(ctx, turn)
+	return outcome.Work, err
+}
+
+func TrackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn) (casework.Result, error) {
+	return trackInternalWorkOutcome(ctx, turn, models.CustomerCase{}, nil)
+}
+
+func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyTarget models.CustomerCase, reply *casework.ReplyInput) (casework.Result, error) {
 	turn.Attachments = casework.NormalizeAttachments(turn.Attachments)
 	if strings.TrimSpace(turn.Text) == "" && len(turn.Attachments) > 0 {
 		turn.Text = "Khách gửi ảnh hoặc tệp đính kèm."
 	}
 	if db.DB == nil || strings.TrimSpace(turn.Text) == "" || turn.TenantID == "" ||
 		turn.ChannelID == "" || turn.ThreadID == "" || turn.TurnID == "" || turn.SenderID == "" {
-		return models.CustomerCase{}, nil
+		return casework.Result{}, nil
+	}
+	input := casework.Input{
+		TenantID: turn.TenantID, ChannelID: turn.ChannelID, ThreadType: turn.ThreadType, ThreadID: turn.ThreadID,
+		SenderID: turn.SenderID, TurnID: turn.TurnID, Source: turn.Source, At: turn.At,
+		ReporterName: turn.ReporterName, Attachments: turn.Attachments, MessageIDs: turn.MessageIDs,
+	}
+	prior, err := casework.FindTurnOutcome(ctx, input)
+	if err != nil {
+		return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
+	}
+	if prior.Event.ID != "" {
+		input.Title = prior.Work.Title
+		return saveInternalWorkOutcome(ctx, turn, input)
 	}
 	candidates, err := casework.FindOpen(ctx, turn.TenantID, turn.ChannelID, turn.ThreadType, turn.ThreadID)
 	if err != nil {
-		return models.CustomerCase{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
+		return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
+	}
+	refs := internalWorkReferenceCodes(turn.LinkEvidence)
+	matches, err := casework.FindByRefs(ctx, input, refs)
+	if err != nil {
+		return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
+	}
+	target, conflict := resolveInternalWorkTarget(refs, matches, replyTarget)
+	if reply == nil && target.ID != "" && !internalWorkBatchHasOneTarget(turn) {
+		target, conflict = models.CustomerCase{}, true
+	}
+	if target.ID != "" && (target.Status == "open" || target.Status == "in_progress") {
+		index := slices.IndexFunc(candidates, func(item models.CustomerCase) bool { return item.ID == target.ID })
+		if index < 0 {
+			index = len(candidates)
+			candidates = append(candidates, target)
+		}
+		turn.verifiedWorkIndex = index + 1
 	}
 	turn.Text = RedactPersonalZaloSecrets(turn.Text)
 	turn.History = RedactPersonalZaloSecrets(turn.History)
 	turn.StaffAction = RedactPersonalZaloSecrets(turn.StaffAction)
 	mentions := usableInternalWorkMentions(turn)
-	if !turn.PermissionFollowUp && !turn.RequireWork && !turn.Handover && !turn.EvaluateNew && len(mentions) == 0 && len(candidates) == 0 {
-		return models.CustomerCase{}, nil
+	required := turn.PermissionFollowUp || turn.RequireWork || turn.Handover
+	if !required && !turn.EvaluateNew && len(mentions) == 0 && len(candidates) == 0 && len(refs) == 0 && replyTarget.ID == "" {
+		return casework.Result{}, nil
 	}
 	workAICtx := ctx
 	if workDeadline, ok := ctx.Deadline(); ok && (turn.Handover || turn.PermissionFollowUp || turn.RequireWork) {
@@ -127,42 +178,28 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 		classifyCtx, cancel = context.WithTimeout(workAICtx, 6*time.Second)
 		defer cancel()
 	}
-	// Fallback and attachment matching use the existing recent-work window.
-	recentCandidates := candidates[:min(len(candidates), casework.RecentOpenLimit)]
 	var decision internalWorkDecision
-	if err = classifyCtx.Err(); err == nil {
+	rawText := internalWorkRawText(turn.LinkEvidence)
+	if reply != nil && turn.verifiedWorkIndex > 0 && rawText == "" && len(turn.Attachments) > 0 {
+		// An attachment with no text on an exact native reply is itself new evidence.
+		decision = internalWorkDecision{Action: "update", Existing: turn.verifiedWorkIndex, Title: target.Title}
+	} else if err = classifyCtx.Err(); err == nil {
 		decision, err = classifyInternalWork(classifyCtx, turn, candidates, mentions)
 	}
-	if err != nil && (ctx.Err() != nil || (!turn.Handover && !turn.PermissionFollowUp && !turn.RequireWork)) {
-		return models.CustomerCase{}, err
+	unverified := errors.Is(err, errUnverifiedInternalWorkUpdate) ||
+		decision.Action == "update" && (turn.verifiedWorkIndex == 0 || decision.Existing != turn.verifiedWorkIndex)
+	if err != nil && (ctx.Err() != nil || (!required && !unverified)) {
+		return casework.Result{}, err
 	}
-	// A confirmed handover can survive classifier failure. Required work must
-	// also be saved when the classifier ignores the turn.
-	if err != nil || ((turn.PermissionFollowUp || turn.RequireWork) && decision.Action == "ignore") {
-		decision = fallbackInternalWorkDecision(workAICtx, turn, recentCandidates)
+	if unverified || conflict && decision.Action == "create" {
+		// Wording from the provisional matcher can describe the wrong ticket.
+		turn.StaffAction, turn.History, turn.ReplyContext = "", "", ""
+		decision = fallbackInternalWorkDecision(workAICtx, turn)
+	} else if err != nil || ((turn.PermissionFollowUp || turn.RequireWork || len(turn.Attachments) > 0 && turn.Handover) && decision.Action == "ignore") {
+		decision = fallbackInternalWorkDecision(workAICtx, turn)
 	}
 	if decision.Action == "ignore" {
-		if len(turn.Attachments) == 0 {
-			return models.CustomerCase{}, nil
-		}
-		for index, item := range recentCandidates {
-			if turn.Ref != "" && item.WorkRef == turn.Ref {
-				decision = internalWorkDecision{Action: "update", Existing: index + 1, Title: item.Title}
-				break
-			}
-		}
-		if decision.Action == "ignore" {
-			if !turn.Handover {
-				return models.CustomerCase{}, nil
-			}
-			decision = fallbackInternalWorkDecision(workAICtx, turn, nil)
-		}
-	}
-	if len(turn.Attachments) > 0 && turn.Ref != "" {
-		if index := slices.IndexFunc(recentCandidates, func(item models.CustomerCase) bool { return item.WorkRef == turn.Ref }); index >= 0 &&
-			(decision.Action != "update" || decision.Existing != index+1) {
-			decision = internalWorkDecision{Action: "update", Existing: index + 1, Title: candidates[index].Title}
-		}
+		return casework.Result{}, nil
 	}
 	if decision.Action == "create" {
 		actionText := strings.TrimSpace(turn.StaffAction)
@@ -195,40 +232,142 @@ func TrackInternalWork(ctx context.Context, turn InternalWorkTurn) (models.Custo
 				decision.Title = title
 			}
 		}
-	} else if decision.Action == "update" && decision.Existing >= 1 && decision.Existing <= len(candidates) {
-		existingTitle := candidates[decision.Existing-1].Title
-		if existingTitle != "" && !looksLikeRawInternalWorkText(existingTitle, turn.Text) && looksLikeRawInternalWorkText(decision.Title, turn.Text) {
-			decision.Title = existingTitle
-		}
 	}
-	input := casework.Input{
-		TenantID: turn.TenantID, ChannelID: turn.ChannelID, ThreadType: turn.ThreadType, ThreadID: turn.ThreadID,
-		SenderID: turn.SenderID, TurnID: turn.TurnID, Source: turn.Source, Ref: turn.Ref, At: turn.At,
-		ReporterName: turn.ReporterName, Title: decision.Title, Detail: decision.Detail, Evidence: decision.Evidence,
-		Attachments: turn.Attachments, MessageIDs: turn.MessageIDs,
-	}
+	input.Title, input.Detail, input.Evidence = decision.Title, decision.Detail, decision.Evidence
+	input.CreateOnly = decision.Action == "create"
 	if decision.Action == "update" {
-		input.ExistingID = candidates[decision.Existing-1].ID
+		var saved casework.Result
+		if reply != nil {
+			reply.ExpectedCaseID = target.ID
+			result, replyErr := casework.RecordReply(ctx, *reply)
+			saved, err = casework.Result{Work: result.Work, Event: result.Event, Repeated: result.Repeated}, replyErr
+			if err != nil {
+				err = fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
+			}
+		} else {
+			input.ExistingID = target.ID
+			// Keep the durable note grounded in the original messages.
+			input.FollowupText = RedactPersonalZaloSecrets(rawText)
+			saved, err = saveInternalWorkOutcome(ctx, turn, input)
+		}
+		if !errors.Is(err, casework.ErrUpdateTargetUnavailable) {
+			return saved, err
+		}
+		// A staff member may close the work while the model reads the turn.
+		turn.StaffAction, turn.History, turn.ReplyContext = "", "", ""
+		fresh := fallbackInternalWorkDecision(workAICtx, turn)
+		input.Title, input.Detail, input.Evidence = fresh.Title, fresh.Detail, fresh.Evidence
+		input.ExistingID, input.FollowupText, input.CreateOnly = "", "", true
 	} else if decision.Assignee > 0 {
 		mention := mentions[decision.Assignee-1]
 		input.AssigneeZaloID = mention.UserID
 		input.AssigneeName = RedactPersonalZaloSecrets(mention.DisplayName)
 	}
-	saved, err := casework.Save(ctx, input)
+	return saveInternalWorkOutcome(ctx, turn, input)
+}
+
+func saveInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, input casework.Input) (casework.Result, error) {
+	saved, err := casework.SaveOutcome(ctx, input)
 	if err != nil {
-		return models.CustomerCase{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
+		return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
 	}
-	if saved.ID != "" && internalWorkNeedsRefinement(saved) {
+	if saved.Work.ID != "" && internalWorkNeedsRefinement(saved.Work) {
 		TriggerInternalWorkRefinement()
 	}
-	if saved.ID != "" && decision.Action == "create" && saved.Status == "open" && !turn.SuppressAlert {
-		// A retried turn returns the same item; the alert claims it once.
-		announceNewInternalWork(ctx, saved, turn.Handover)
+	if saved.Event.Kind == "opened" && saved.Work.Status == "open" && !turn.SuppressAlert {
+		// The channel's opener alert claims the work once on a retry.
+		announceNewInternalWork(ctx, saved.Work, turn.Handover)
 	}
 	return saved, nil
 }
 
-func fallbackInternalWorkDecision(ctx context.Context, turn InternalWorkTurn, candidates []models.CustomerCase) internalWorkDecision {
+// VerifiedInternalWorkTarget exposes only a scoped reference lookup to the live
+// handover route. The classifier still decides whether the text adds to that work.
+func VerifiedInternalWorkTarget(ctx context.Context, turn InternalWorkTurn) (models.CustomerCase, error) {
+	refs := internalWorkReferenceCodes(turn.LinkEvidence)
+	if db.DB == nil || len(refs) == 0 || !internalWorkBatchHasOneTarget(turn) {
+		return models.CustomerCase{}, nil
+	}
+	matches, err := casework.FindByRefs(ctx, casework.Input{
+		TenantID: turn.TenantID, ChannelID: turn.ChannelID, ThreadType: turn.ThreadType, ThreadID: turn.ThreadID,
+	}, refs)
+	if err != nil {
+		return models.CustomerCase{}, err
+	}
+	match, _ := resolveInternalWorkTarget(refs, matches, models.CustomerCase{})
+	return match, nil
+}
+
+// Each original bubble must support the selected ticket before the batched
+// operation can append all of its text, message links, and attachments.
+func internalWorkBatchHasOneTarget(turn InternalWorkTurn) bool {
+	if len(turn.LinkEvidence.Messages) <= 1 && len(turn.MessageIDs) <= 1 {
+		return true
+	}
+	covered := turn.LinkEvidence.MessageIDs()
+	for _, id := range turn.MessageIDs {
+		if !slices.Contains(covered, strings.TrimSpace(id)) {
+			return false
+		}
+	}
+	for _, source := range turn.LinkEvidence.Messages {
+		if len(internalWorkReferenceCodes(caselink.Evidence{Messages: []caselink.Message{source}})) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func internalWorkRawText(evidence caselink.Evidence) string {
+	parts := make([]string, 0, len(evidence.Messages))
+	for _, message := range evidence.Messages {
+		if content := strings.TrimSpace(message.Text); content != "" {
+			parts = append(parts, content)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// The older WorkRef values were derived from hexadecimal turn digests.
+// They remain exact aliases for existing receipts.
+func internalWorkReferenceCodes(evidence caselink.Evidence) []string {
+	codes := evidence.Codes()
+	for _, message := range evidence.Messages {
+		for _, token := range internalWorkRefToken.FindAllString(message.Text, -1) {
+			token = strings.ToUpper(token[1:])
+			if len(token) != 12 && len(token) != 36 {
+				continue
+			}
+			if _, err := hex.DecodeString(token); err == nil && !slices.Contains(codes, token) {
+				codes = append(codes, token)
+			}
+		}
+	}
+	return codes
+}
+
+func resolveInternalWorkTarget(refs []string, matches []models.CustomerCase, replyTarget models.CustomerCase) (models.CustomerCase, bool) {
+	target := replyTarget
+	for _, ref := range refs {
+		var byCode models.CustomerCase
+		for _, match := range matches {
+			if !strings.EqualFold(ref, match.DisplayRef()) && !strings.EqualFold(ref, match.WorkRef) {
+				continue
+			}
+			if byCode.ID != "" && byCode.ID != match.ID {
+				return models.CustomerCase{}, true
+			}
+			byCode = match
+		}
+		if byCode.ID == "" || target.ID != "" && target.ID != byCode.ID {
+			return models.CustomerCase{}, true
+		}
+		target = byCode
+	}
+	return target, false
+}
+
+func fallbackInternalWorkDecision(ctx context.Context, turn InternalWorkTurn) internalWorkDecision {
 	text := strings.TrimSpace(turn.Text)
 	action := strings.TrimSpace(turn.StaffAction)
 	detail := text
@@ -264,18 +403,7 @@ func fallbackInternalWorkDecision(ctx context.Context, turn InternalWorkTurn, ca
 	if title == "" && action == "" {
 		title = zaloHandoverPhrase(text, 120)
 	}
-	decision := internalWorkDecision{Action: "create", Title: title, Detail: detail, Evidence: evidence}
-	if index := slices.IndexFunc(candidates, func(item models.CustomerCase) bool {
-		return turn.Ref != "" && item.WorkRef == turn.Ref
-	}); index >= 0 {
-		decision.Action, decision.Existing = "update", index+1
-		if existingTitle := candidates[index].Title; existingTitle != "" &&
-			!looksLikeRawInternalWorkText(existingTitle, text) &&
-			looksLikeRawInternalWorkText(decision.Title, text) {
-			decision.Title = existingTitle
-		}
-	}
-	return decision
+	return internalWorkDecision{Action: "create", Title: title, Detail: detail, Evidence: evidence}
 }
 
 func shouldRenameInternalWorkTitle(title, rawText string) bool {
@@ -392,9 +520,10 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 	}
 	input.WriteString("Việc đang mở:\n")
 	for index, item := range candidates {
-		fmt.Fprintf(&input, "%d. %s — %s\n", index+1,
+		fmt.Fprintf(&input, "%d. #%s %s — %s\n", index+1, UntrustedText(item.DisplayRef()),
 			UntrustedText(item.Title), UntrustedText(zaloHandoverPhrase(item.Detail, 550)))
 	}
+	fmt.Fprintf(&input, "Chỉ số việc được hệ thống xác minh và cho phép xem xét cập nhật (0 nếu không có): %d\n", turn.verifiedWorkIndex)
 	provider, err := ResolveTaskClient(turn.TenantID, PromptInternalWork)
 	if err != nil {
 		return internalWorkDecision{}, err
@@ -510,6 +639,9 @@ func parseInternalWorkDecision(raw, current string, candidates []models.Customer
 	if decision.Action == "ignore" {
 		return internalWorkDecision{Action: "ignore"}, nil
 	}
+	if decision.Action == "review" {
+		return internalWorkDecision{}, errUnverifiedInternalWorkUpdate
+	}
 	if decision.Title == "" || decision.Detail == "" || decision.Evidence == "" || !groundedInternalWorkEvidence(current, decision.Evidence) {
 		return internalWorkDecision{}, errors.New("internal work decision has no grounded description")
 	}
@@ -533,12 +665,12 @@ func parseInternalWorkDecision(raw, current string, candidates []models.Customer
 		}
 	case "update":
 		if decision.Existing < 1 || decision.Existing > len(candidates) {
-			return internalWorkDecision{}, errors.New("internal work decision has no matching open case")
+			return internalWorkDecision{}, errUnverifiedInternalWorkUpdate
 		}
 		prior := candidates[decision.Existing-1]
 		quote := UntrustedText(decision.PriorEvidence)
 		if len([]rune(quote)) < 5 || !groundedInternalWorkEvidence(prior.Title+" "+prior.Detail, quote) {
-			return internalWorkDecision{}, errors.New("internal work update has no evidence from the open case")
+			return internalWorkDecision{}, errUnverifiedInternalWorkUpdate
 		}
 		decision.Assignee = 0
 	default:

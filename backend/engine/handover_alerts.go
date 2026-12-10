@@ -344,23 +344,26 @@ func truncateRunes(s string, n int) string {
 // asking again about an open one, or a resolved one the customer says is
 // still not fixed.
 type CaseAlert struct {
-	TenantID      string
-	CaseID        string
-	Channel       models.Channel
-	Kind          string // created | followup | reopened
-	ZaloUserID    string
-	ReporterName  string
-	CustomerName  string
-	CustomerCode  string
-	ChatGroup     string
-	TypeLabel     string
-	Severity      string
-	Title         string
-	Detail        string
-	Evidence      string
-	StatusLabel   string
-	FollowupCount int
-	ImageCount    int
+	TenantID       string
+	CaseID         string
+	EventID        string
+	ReceiptCode    string
+	MaterialUpdate bool
+	Channel        models.Channel
+	Kind           string // created | followup | reopened
+	ZaloUserID     string
+	ReporterName   string
+	CustomerName   string
+	CustomerCode   string
+	ChatGroup      string
+	TypeLabel      string
+	Severity       string
+	Title          string
+	Detail         string
+	Evidence       string
+	StatusLabel    string
+	FollowupCount  int
+	ImageCount     int
 	// FromSummary: the problem was found when the session was summarized,
 	// not recorded by the bot while chatting.
 	FromSummary bool
@@ -394,7 +397,11 @@ func BuildCaseAlertMessage(a CaseAlert, at time.Time) string {
 	var b strings.Builder
 	switch a.Kind {
 	case "followup":
-		fmt.Fprintf(&b, "🔁 Khách hỏi lại vấn đề đang chờ xử lý (lần %d)\n", a.FollowupCount)
+		if a.MaterialUpdate && a.ReceiptCode != "" {
+			fmt.Fprintf(&b, "🔁 Đã cập nhật khiếu nại #%s\n", a.ReceiptCode)
+		} else {
+			fmt.Fprintf(&b, "🔁 Khách hỏi lại vấn đề đang chờ xử lý (lần %d)\n", a.FollowupCount)
+		}
 	case "reopened":
 		b.WriteString("♻️ Khách báo vấn đề đã xử lý vẫn chưa ổn\n")
 	case "moved":
@@ -452,7 +459,11 @@ func BuildCaseAlertMessage(a CaseAlert, at time.Time) string {
 	if a.FromSummary {
 		b.WriteString("(Phát hiện khi tóm tắt phiên chat)\n")
 	}
-	if action := ComplaintStaffAction(a.CaseID, a.AssigneeName); action != "" {
+	ref := a.ReceiptCode
+	if ref == "" {
+		ref = a.CaseID
+	}
+	if action := ComplaintStaffAction(ref, a.AssigneeName); action != "" {
 		fmt.Fprintf(&b, "Việc cần làm: %s\n", action)
 	}
 	fmt.Fprintf(&b, "Thời điểm: %s", at.Format("15:04 02/01/2006"))
@@ -558,7 +569,7 @@ func RecordCaseAlertAttempt(a CaseAlert, groupID, zaloGroupID, status, errMsg st
 	}
 	now := time.Now()
 	row := models.CustomerCaseAlert{
-		ID: uuid.New().String(), TenantID: a.TenantID, CaseID: a.CaseID, Kind: a.Kind,
+		ID: uuid.New().String(), TenantID: a.TenantID, CaseID: a.CaseID, EventID: a.EventID, Kind: a.Kind,
 		Status: status, GroupID: groupID, GroupName: groupName, ZaloGroupID: zaloGroupID,
 		Error: errMsg, CreatedAt: now,
 	}

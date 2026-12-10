@@ -81,7 +81,7 @@
           class="cursor-pointer cases-row"
           tabindex="0"
           role="button"
-          :aria-label="c.title"
+          :aria-label="c.receipt_code || (internalWork && c.work_ref) ? `#${c.receipt_code || c.work_ref} ${c.title}` : c.title"
           :data-testid="`case-${c.id}`"
           @click="open(c)"
           @keydown.enter.prevent="open(c)"
@@ -92,7 +92,7 @@
             <template v-if="internalWork">
               <div class="iw-title text-truncate" :title="c.title">{{ c.title }}</div>
               <div class="iw-badge-row">
-                <span v-if="c.work_ref" class="iw-ref-badge" :title="`#${c.work_ref}`">#{{ c.work_ref }}</span>
+                <span v-if="c.receipt_code || c.work_ref" class="iw-ref-badge">#{{ c.receipt_code || c.work_ref }}</span>
                 <span class="iw-source-badge" :class="`iw-source-badge--${c.work_source || 'unknown'}`">
                   <v-icon size="11" class="mr-1">{{ workSourceIcon(c.work_source) }}</v-icon>{{ workSourceLabel(c.work_source) }}
                 </span>
@@ -104,6 +104,7 @@
             <template v-else>
               <div class="font-weight-medium text-truncate">{{ c.title }}</div>
               <div class="text-caption text-medium-emphasis">
+                <span v-if="c.receipt_code" class="mr-1">#{{ c.receipt_code }} ·</span>
                 {{ $t(issueTypeLabelKey(c.type)) }}
                 <span v-if="c.stream"> · <v-icon size="x-small">mdi-source-fork</v-icon> {{ c.stream_name || streamName(streams, c.stream) }}</span>
                 <v-icon v-if="parseCaseImages(c.images).length" size="x-small" class="ml-1">mdi-image-outline</v-icon>

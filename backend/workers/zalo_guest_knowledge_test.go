@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"io"
 	"net/http"
 	"os"
@@ -250,12 +251,12 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		previous := recordZaloOAReplyWork
 		defer func() { recordZaloOAReplyWork = previous }()
 		var gotOriginal, gotLegacyTurn string
-		recordZaloOAReplyWork = func(_ context.Context, turn engine.InternalWorkTurn, originalMessageID, originalTurnID string) (bool, error) {
+		recordZaloOAReplyWork = func(_ context.Context, turn engine.InternalWorkTurn, originalMessageID, originalTurnID string) (casework.ReplyResult, error) {
 			gotOriginal, gotLegacyTurn = originalMessageID, originalTurnID
 			if turn.TurnID == "" || !slices.Equal(turn.MessageIDs, []string{replyID}) || turn.Text != "Có thêm size XXL nhé em" {
 				t.Errorf("durable OA reply turn = %+v", turn)
 			}
-			return true, nil
+			return casework.ReplyResult{Matched: true}, nil
 		}
 		approvedCustomer, failNetwork = true, true
 		defer func() { approvedCustomer, failNetwork = false, false }()

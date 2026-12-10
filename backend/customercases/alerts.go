@@ -71,28 +71,48 @@ var sendAlert = func(ctx context.Context, ch models.Channel, a engine.CaseAlert)
 	return engine.NotifyCaseToGroup(ctx, adapter, a, destination.groupID, destination.zaloGroupID)
 }
 
-// alertStaff tells staff about a new case, a reopened case, or a customer
-// chasing an open case (at most once per followupAlertGap). It reports
-// whether staff know about this report: alerted now, or alerted about the
-// case recently enough (follow-up) or before (summary link).
+// alertStaff reports whether the event is covered by an actual staff send
+// or by the existing policy for routine progress reminders and summaries.
 func alertStaff(ctx context.Context, out *Outcome, r Report) bool {
 	c := out.Case
-	if out.repeated {
-		return out.linkedNotified
+	if out.repeated && out.EventID != "" {
+		// If transmission succeeded but recording it on the case event
+		// was interrupted, recover the durable send receipt before retrying.
+		var statuses []string
+		err := db.DB.WithContext(ctx).Model(&models.CustomerCaseAlert{}).
+			Where("tenant_id = ? AND event_id = ? AND status IN ?", c.TenantID, out.EventID, []string{"sent", "suppressed"}).
+			Order("created_at DESC, id DESC").Limit(1).Pluck("status", &statuses).Error
+		if err != nil {
+			log.Printf("[cases] check event delivery %s: %v", out.EventID, err)
+			out.DeliveryStatus = "pending"
+			return false
+		}
+		if len(statuses) != 0 {
+			out.DeliveryStatus = statuses[0]
+			return true
+		}
 	}
+	trace := engine.CaseAlert{TenantID: c.TenantID, CaseID: c.ID, EventID: out.EventID, Kind: out.Action}
 	switch out.Action {
 	case ActionCreated, ActionReopened:
 	case ActionFollowup:
-		if c.LastAlertAt != nil && time.Since(*c.LastAlertAt) < followupAlertGap {
+		if !out.MaterialUpdate && c.LastAlertAt != nil && time.Since(*c.LastAlertAt) < followupAlertGap {
+			engine.RecordCaseAlertAttempt(trace, "", "", "suppressed", "routine_followup_cooldown")
+			out.DeliveryStatus = "suppressed"
 			return true
 		}
 	case ActionLinked:
+		out.DeliveryStatus = "pending"
+		if out.linkedNotified {
+			out.DeliveryStatus = "covered"
+		}
 		return out.linkedNotified
 	default:
 		return false
 	}
+	out.DeliveryStatus = "failed"
 	if c.ChannelID == "" {
-		engine.RecordCaseAlertAttempt(engine.CaseAlert{TenantID: c.TenantID, CaseID: c.ID, Kind: out.Action}, "", "", "failed", "case_channel_missing")
+		engine.RecordCaseAlertAttempt(trace, "", "", "failed", "case_channel_missing")
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertTimeout)
@@ -100,11 +120,11 @@ func alertStaff(ctx context.Context, out *Outcome, r Report) bool {
 	var ch models.Channel
 	if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", c.ChannelID, c.TenantID).First(&ch).Error; err != nil {
 		log.Printf("[cases] alert: load channel %s: %v", c.ChannelID, err)
-		engine.RecordCaseAlertAttempt(engine.CaseAlert{TenantID: c.TenantID, CaseID: c.ID, Kind: out.Action}, "", "", "failed", "case_channel_unavailable")
+		engine.RecordCaseAlertAttempt(trace, "", "", "failed", "case_channel_unavailable")
 		return false
 	}
 	if !EnabledFor(ch.Metadata) {
-		engine.RecordCaseAlertAttempt(engine.CaseAlert{TenantID: c.TenantID, CaseID: c.ID, Kind: out.Action}, "", "", "failed", "complaint_alerts_disabled")
+		engine.RecordCaseAlertAttempt(trace, "", "", "failed", "complaint_alerts_disabled")
 		return false
 	}
 	group := ""
@@ -118,7 +138,8 @@ func alertStaff(ctx context.Context, out *Outcome, r Report) bool {
 		}
 	}
 	a := engine.CaseAlert{
-		TenantID: c.TenantID, CaseID: c.ID, Channel: ch, Kind: out.Action, ZaloUserID: c.ZaloUserID,
+		TenantID: c.TenantID, CaseID: c.ID, EventID: out.EventID, Channel: ch, Kind: out.Action, ZaloUserID: c.ZaloUserID,
+		ReceiptCode: c.DisplayRef(), MaterialUpdate: out.MaterialUpdate,
 		ReporterName: r.ReporterName, CustomerName: c.CustomerName, CustomerCode: c.CustomerCode, ChatGroup: group,
 		TypeLabel: TypeLabel(c.Type), Severity: c.Severity, Title: c.Title, StatusLabel: StatusLabel(c.Status),
 		FollowupCount: c.FollowupCount, ImageCount: len(parseImages(c.Images)), FromSummary: r.Source == SourceSummary,
@@ -130,6 +151,8 @@ func alertStaff(ctx context.Context, out *Outcome, r Report) bool {
 	}
 	if out.Action == ActionCreated {
 		a.Detail, a.Evidence = c.Detail, c.Evidence
+	} else if out.repeated {
+		a.Detail = out.savedDetail
 	} else {
 		// What the customer said this time.
 		a.Detail, a.Evidence = r.Detail, r.Evidence
@@ -144,6 +167,7 @@ func alertStaff(ctx context.Context, out *Outcome, r Report) bool {
 	now := time.Now()
 	db.DB.WithContext(ctx).Model(&models.CustomerCase{}).Where("id = ?", c.ID).Update("last_alert_at", now)
 	out.Case.LastAlertAt = &now
+	out.DeliveryStatus = "sent"
 	return true
 }
 
@@ -207,20 +231,26 @@ func PendingComplaintStaffAction(ctx context.Context, tenantID, turnID string) s
 	if db.DB == nil || turnID == "" {
 		return ""
 	}
-	var cases []models.CustomerCase
-	err := db.DB.WithContext(ctx).Model(&models.CustomerCase{}).
-		Distinct("customer_cases.id", "customer_cases.assignee_name").
-		Joins("JOIN customer_case_events ON customer_case_events.case_id = customer_cases.id").
-		Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_case_events.actor = ? AND customer_case_events.staff_notified = ? AND customer_cases.case_kind = ?",
-			tenantID, turnID, SourceBot, false, CaseKindComplaint).
-		Order("customer_cases.id").Find(&cases).Error
+	var rows []struct {
+		models.CustomerCase
+		EventKind string
+	}
+	err := pendingComplaintAlerts(ctx, tenantID, turnID).
+		Select("customer_cases.id, customer_cases.receipt_code, customer_cases.assignee_name, customer_case_events.kind AS event_kind").
+		Order("customer_case_events.created_at, customer_case_events.id").Scan(&rows).Error
 	if err != nil {
 		log.Printf("[cases] load references for fallback notice: %v", err)
 		return ""
 	}
-	actions := make([]string, 0, len(cases))
-	for _, c := range cases {
-		actions = append(actions, engine.ComplaintStaffAction(c.ID, c.AssigneeName))
+	actions := make([]string, 0, len(rows))
+	seen := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if seen[row.ID] {
+			continue
+		}
+		seen[row.ID] = true
+		out := complaintEventOutcome(row.CustomerCase, models.CustomerCaseEvent{Kind: row.EventKind}, false)
+		actions = append(actions, out.StaffAction())
 	}
 	return strings.Join(actions, "\n")
 }
@@ -235,20 +265,17 @@ func CaseFallbackObserver(ctx context.Context, tenantID, turnID string) engine.H
 		traceCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 		defer cancel()
 		var events []models.CustomerCaseEvent
-		if err := db.DB.WithContext(traceCtx).Model(&models.CustomerCaseEvent{}).
+		if err := pendingComplaintAlerts(traceCtx, tenantID, turnID).
 			Select("customer_case_events.id, customer_case_events.case_id").
-			Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id").
-			Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_case_events.actor = ? AND customer_case_events.staff_notified = ? AND customer_cases.case_kind = ?",
-				tenantID, turnID, SourceBot, false, CaseKindComplaint).
 			Find(&events).Error; err != nil {
 			log.Printf("[cases] load fallback trace events: %v", err)
 			return
 		}
-		seen := make(map[string]bool, len(events))
 		for _, event := range events {
-			if !seen[event.CaseID] {
-				engine.RecordCaseAlertAttempt(engine.CaseAlert{TenantID: tenantID, CaseID: event.CaseID, Kind: kind}, groupID, zaloGroupID, status, errorCode)
-				seen[event.CaseID] = true
+			trace := engine.CaseAlert{TenantID: tenantID, CaseID: event.CaseID, EventID: event.ID, Kind: kind}
+			engine.RecordCaseAlertAttempt(trace, groupID, zaloGroupID, status, errorCode)
+			if status == "sent" {
+				rememberComplaintAlert(traceCtx, tenantID, event.ID)
 			}
 		}
 	}

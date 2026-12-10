@@ -4,9 +4,9 @@
 //
 // Cases are opened by the chatbot (MCP tool complaint_record) and by the
 // chat-memory summarizer (a session issue marked needs_case). Each report is
-// first compared with the customer's open and recently resolved cases by the
-// tenant's AI model (task prompt complaint_case_match): the same problem is
-// added to the existing case as a follow-up, a new problem opens a new case.
+// semantically compared with an authorized case identified by the original
+// message or receipt code. An actionable report without an established match
+// opens a new case.
 // Staff manage cases on the Insights khách page.
 package customercases
 
@@ -22,6 +22,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -105,11 +106,14 @@ type Report struct {
 	Images         []models.CaseImage
 	// Mentions are native Zalo identities supplied by the authenticated ingress.
 	Mentions []engine.InternalWorkMention
+	// LinkEvidence is populated only by the authenticated message ingress.
+	LinkEvidence caselink.Evidence
 
 	// settings are the channel's complaint settings and stream the stream
 	// the decision model chose (both set by decideAndWrite).
-	settings Settings
-	stream   string
+	settings       Settings
+	stream         string
+	materialUpdate bool
 }
 
 // Outcome is what Report did.
@@ -124,11 +128,16 @@ type Outcome struct {
 	// StaffNotified: staff were alerted about this report, or about the
 	// case recently enough that no new alert was needed.
 	StaffNotified bool
-	// eventID is the history line this report added ("" when none).
-	eventID string
+	// DeliveryStatus distinguishes an actual send from a policy-suppressed
+	// reminder, a pending external delivery, or a failed attempt.
+	DeliveryStatus string
+	// EventID is the saved history event, including a replay of that event.
+	EventID string
+	// MaterialUpdate marks new actionable content on an existing complaint.
+	MaterialUpdate bool
+	savedDetail    string
 	// linkedNotified: for a summary link, staff know about the case's
-	// current opening (or this session's earlier report); for a repeated
-	// turn, whether its first report reached staff.
+	// current opening (or this session's earlier report).
 	linkedNotified bool
 	// repeated: the same turn already reported this on the case (a retry).
 	repeated bool
@@ -186,22 +195,29 @@ func Record(ctx context.Context, r Report) (Outcome, error) {
 		return Outcome{}, err
 	}
 	defer unlock()
+	var out Outcome
+	var replayed bool
 	if r.Retry && r.TurnID != "" {
-		if out, ok := priorTurnOutcome(ctx, r.TenantID, r.TurnID); ok {
-			return out, nil
+		out, replayed = priorTurnOutcome(ctx, r.TenantID, r.TurnID)
+	}
+	if !replayed {
+		out, err = decideAndWrite(ctx, r)
+		if err != nil {
+			return Outcome{}, err
 		}
 	}
-	out, err := decideAndWrite(ctx, r)
-	if err != nil {
-		return Outcome{}, err
+	if out.StaffNotified {
+		out.DeliveryStatus = "covered"
+	} else if r.SkipStaffAlert {
+		out.DeliveryStatus = "pending"
+	} else {
+		out.StaffNotified = alertStaff(ctx, &out, r)
+		if out.StaffNotified && out.EventID != "" && !out.linkedNotified {
+			rememberComplaintAlert(ctx, r.TenantID, out.EventID)
+		}
 	}
-	if r.SkipStaffAlert {
-		return out, nil
-	}
-	out.StaffNotified = alertStaff(ctx, &out, r)
-	if out.StaffNotified && out.eventID != "" {
-		db.DB.WithContext(context.WithoutCancel(ctx)).Model(&models.CustomerCaseEvent{}).
-			Where("id = ?", out.eventID).Update("staff_notified", true)
+	if replayed {
+		_, out.StaffNotified = TurnCaseState(context.WithoutCancel(ctx), r.TenantID, r.TurnID)
 	}
 	return out, nil
 }
@@ -216,12 +232,8 @@ func Preview(ctx context.Context, r Report) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	matchCode := r.CustomerCode
-	if r.SubjectOnly {
-		matchCode = ""
-	}
 	r.settings = channelSettings(ctx, r.TenantID, r.ChannelID)
-	candidates, err := candidateCases(ctx, r.TenantID, r.ChannelID, r.SubjectType, r.SubjectID, matchCode, r.settings.ResolvedWindow(), r.MatchCustomerOnly)
+	candidates, err := verifiedComplaintCandidates(db.DB.WithContext(ctx), r)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -281,12 +293,8 @@ func normalizeReport(r Report) (Report, error) {
 // decideAndWrite matches the report against the candidates and writes it,
 // under the report's lock.
 func decideAndWrite(ctx context.Context, r Report) (Outcome, error) {
-	matchCode := r.CustomerCode
-	if r.SubjectOnly {
-		matchCode = ""
-	}
 	r.settings = channelSettings(ctx, r.TenantID, r.ChannelID)
-	candidates, err := candidateCases(ctx, r.TenantID, r.ChannelID, r.SubjectType, r.SubjectID, matchCode, r.settings.ResolvedWindow(), r.MatchCustomerOnly)
+	candidates, err := verifiedComplaintCandidates(db.DB.WithContext(ctx), r)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -301,12 +309,13 @@ func decideAndWrite(ctx context.Context, r Report) (Outcome, error) {
 			log.Printf("[cases] decision model failed for %s/%s (%v); opening a new case", r.SubjectType, r.SubjectID, err)
 		}
 		matched, out.Reason, r.stream = d.Index, d.Reason, d.Stream
+		r.materialUpdate = d.MaterialUpdate
 	}
 	if matched >= 0 {
-		c, action, eventID, linkedNotified, repeated, err := join(ctx, candidates[matched].ID, r)
+		saved, err := join(ctx, candidates[matched].ID, r)
 		if err == nil {
-			out.Action, out.Case, out.eventID, out.linkedNotified, out.repeated = action, c, eventID, linkedNotified, repeated
-			return out, nil
+			saved.Reason = out.Reason
+			return saved, nil
 		}
 		if !errors.Is(err, errNoCase) {
 			return Outcome{}, err
@@ -316,7 +325,7 @@ func decideAndWrite(ctx context.Context, r Report) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
-	out.Action, out.Case, out.eventID = ActionCreated, c, eventID
+	out.Action, out.Case, out.EventID = ActionCreated, c, eventID
 	return out, nil
 }
 
@@ -328,7 +337,14 @@ func Candidates(ctx context.Context, tenantID, subjectType, subjectID, customerC
 }
 
 func candidateCases(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, window time.Duration, matchCustomerOnly bool) ([]models.CustomerCase, error) {
-	q := db.DB.WithContext(ctx).Where("tenant_id = ? AND case_kind = ?", tenantID, CaseKindComplaint)
+	var rows []models.CustomerCase
+	err := scopedComplaintCandidates(db.DB.WithContext(ctx), tenantID, channelID, subjectType, subjectID, customerCode, window, matchCustomerOnly).
+		Order("updated_at DESC").Limit(maxCandidates).Find(&rows).Error
+	return rows, err
+}
+
+func scopedComplaintCandidates(tx *gorm.DB, tenantID, channelID, subjectType, subjectID, customerCode string, window time.Duration, matchCustomerOnly bool) *gorm.DB {
+	q := tx.Model(&models.CustomerCase{}).Where("tenant_id = ? AND case_kind = ?", tenantID, CaseKindComplaint)
 	if subjectType == "group" && channelID != "" {
 		// Zalo group IDs are channel scoped. A group report can only update
 		// a case opened for that group, even if another group serves the
@@ -346,11 +362,8 @@ func candidateCases(ctx context.Context, tenantID, channelID, subjectType, subje
 	} else {
 		q = q.Where("subject_type = ? AND subject_id = ?", subjectType, subjectID)
 	}
-	q = q.Where("(status IN ? OR (status = ? AND resolved_at > ?))",
+	return q.Where("(status IN ? OR (status = ? AND resolved_at > ?))",
 		[]string{StatusOpen, StatusInProgress}, StatusResolved, time.Now().Add(-window))
-	var rows []models.CustomerCase
-	err := q.Order("updated_at DESC").Limit(maxCandidates).Find(&rows).Error
-	return rows, err
 }
 
 // OpenCases returns the chat's (or the customer code's) cases that still
@@ -409,15 +422,7 @@ func priorTurnOutcome(ctx context.Context, tenantID, turnID string) (Outcome, bo
 	if err := db.DB.WithContext(ctx).Where("id = ? AND case_kind = ?", ev.CaseID, CaseKindComplaint).First(&c).Error; err != nil {
 		return Outcome{}, false
 	}
-	action := ActionFollowup
-	switch ev.Kind {
-	case "opened":
-		action = ActionCreated
-	case "reopened":
-		action = ActionReopened
-	}
-	_, notified := TurnCaseState(ctx, tenantID, turnID)
-	return Outcome{Action: action, Case: c, StaffNotified: notified, repeated: true}, true
+	return complaintEventOutcome(c, ev, true), true
 }
 
 // caseNotified reports whether staff were told about the case's current
@@ -445,7 +450,7 @@ func create(ctx context.Context, r Report) (models.CustomerCase, string, error) 
 	now := time.Now()
 	c := models.CustomerCase{
 		ID: pkg.NewUUID(), TenantID: r.TenantID, ChannelID: r.ChannelID,
-		CaseKind:    CaseKindComplaint,
+		CaseKind: CaseKindComplaint, ReceiptCode: caselink.NewReceiptCode(CaseKindComplaint),
 		SubjectType: r.SubjectType, SubjectID: r.SubjectID, ZaloUserID: r.ZaloUserID, ZaloGroupID: r.ZaloGroupID,
 		ReporterName: truncate(r.ReporterName, 250), CustomerName: truncate(r.CustomerName, 250), CustomerCode: truncate(r.CustomerCode, 60),
 		Type: r.Type, Severity: r.Severity, Title: r.Title, Detail: r.Detail, Evidence: r.Evidence,
@@ -475,7 +480,10 @@ func create(ctx context.Context, r Report) (models.CustomerCase, string, error) 
 		ev := newEvent(c, "opened", r.Source, r.ReporterName, r.SessionID, eventText(r), images)
 		ev.ZaloUserID, ev.TurnID = r.ZaloUserID, r.TurnID
 		eventID = ev.ID
-		return tx.Create(ev).Error
+		if err := tx.Create(ev).Error; err != nil {
+			return err
+		}
+		return saveComplaintMessageLinks(tx, c, r, ev.CreatedAt)
 	})
 	return c, eventID, err
 }
@@ -483,12 +491,18 @@ func create(ctx context.Context, r Report) (models.CustomerCase, string, error) 
 // join adds a report to an earlier case. The case is re-read and locked
 // inside the transaction, so a status change or another report that landed
 // after the candidates were read is not overwritten.
-func join(ctx context.Context, caseID string, r Report) (models.CustomerCase, string, string, bool, bool, error) {
-	var c models.CustomerCase
-	action, eventID := "", ""
-	linkedNotified, repeated := false, false
+func join(ctx context.Context, caseID string, r Report) (Outcome, error) {
+	var out Outcome
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", caseID).First(&c).Error; err != nil {
+		candidates, err := verifiedComplaintCandidates(tx, r)
+		if err != nil {
+			return err
+		}
+		if len(candidates) != 1 || candidates[0].ID != caseID {
+			return errNoCase
+		}
+		var c models.CustomerCase
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND id = ?", r.TenantID, caseID).First(&c).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return errNoCase
 			}
@@ -502,9 +516,13 @@ func join(ctx context.Context, caseID string, r Report) (models.CustomerCase, st
 		// A retried turn must not append a second event or attach more images.
 		if r.TurnID != "" {
 			var prior models.CustomerCaseEvent
-			if err := tx.Select("id, staff_notified").Where("case_id = ? AND turn_id = ?", c.ID, r.TurnID).First(&prior).Error; err == nil {
-				action, repeated, linkedNotified = ActionFollowup, true, prior.StaffNotified
+			err := tx.Where("case_id = ? AND turn_id = ?", c.ID, r.TurnID).First(&prior).Error
+			if err == nil {
+				out = complaintEventOutcome(c, prior, true)
 				return nil
+			}
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
 			}
 		}
 		reportImages, err := linkCaseImagesTx(tx, c.ID, r)
@@ -512,12 +530,14 @@ func join(ctx context.Context, caseID string, r Report) (models.CustomerCase, st
 			return err
 		}
 		now := time.Now()
+		material := r.materialUpdate
 		updates := map[string]interface{}{"updated_at": now}
 		assigned, err := assignMentionedStaff(tx, &c, r)
 		if err != nil {
 			return err
 		}
 		if assigned {
+			material = true
 			updates["assignee_id"] = c.AssigneeID
 			updates["assignee_whitelist_id"] = c.AssigneeWhitelistID
 			updates["assignee_zalo_id"] = c.AssigneeZaloID
@@ -525,10 +545,12 @@ func join(ctx context.Context, caseID string, r Report) (models.CustomerCase, st
 		}
 		images := mergeImages(parseImages(c.Images), reportImages)
 		if imagesJSON, _ := json.Marshal(images); string(imagesJSON) != c.Images {
+			material = material || len(reportImages) != 0
 			updates["images"] = string(imagesJSON)
 			c.Images = string(imagesJSON)
 		}
 		if severityRank(r.Severity) > severityRank(c.Severity) {
+			material = true
 			updates["severity"] = r.Severity
 			c.Severity = r.Severity
 		}
@@ -541,8 +563,8 @@ func join(ctx context.Context, caseID string, r Report) (models.CustomerCase, st
 			c.CustomerCode = r.CustomerCode
 		}
 
-		kind := "followup"
-		action = ActionFollowup
+		kind, action := "followup", ActionFollowup
+		var linkedNotified bool
 		switch {
 		case r.Source == SourceSummary:
 			// The summarizer reads the session after the fact: it never
@@ -551,7 +573,7 @@ func join(ctx context.Context, caseID string, r Report) (models.CustomerCase, st
 			if sessionAlreadyOnCase(tx, c.ID, r.SessionID) {
 				// The bot already recorded this session's report on the case:
 				// staff know if that report reached them.
-				linkedNotified = sessionNotified(tx, c.ID, r.SessionID)
+				out = Outcome{Action: action, Case: c, linkedNotified: sessionNotified(tx, c.ID, r.SessionID)}
 				if len(updates) > 1 {
 					return tx.Model(&models.CustomerCase{}).Where("id = ?", c.ID).Updates(updates).Error
 				}
@@ -583,13 +605,21 @@ func join(ctx context.Context, caseID string, r Report) (models.CustomerCase, st
 		}
 		ev := newEvent(c, kind, r.Source, r.ReporterName, r.SessionID, eventText(r), reportImages)
 		ev.ZaloUserID, ev.TurnID = r.ZaloUserID, r.TurnID
-		eventID = ev.ID
+		ev.MaterialUpdate = action == ActionFollowup && material
 		if action == ActionLinked {
 			ev.StaffNotified = linkedNotified
 		}
-		return tx.Create(ev).Error
+		if err := tx.Create(ev).Error; err != nil {
+			return err
+		}
+		if err := saveComplaintMessageLinks(tx, c, r, ev.CreatedAt); err != nil {
+			return err
+		}
+		out = complaintEventOutcome(c, *ev, false)
+		out.linkedNotified = linkedNotified
+		return nil
 	})
-	return c, action, eventID, linkedNotified, repeated, err
+	return out, err
 }
 
 // candidate reports whether c may still take a new report: open, or

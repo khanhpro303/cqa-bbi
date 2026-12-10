@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
-	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
@@ -45,26 +45,19 @@ type internbotWorkNotice struct {
 	CustomerReply string `json:"customer_reply,omitempty"`
 }
 
-// withSavedWork only exposes references that staff can find in Việc nội bộ.
-// The Redis notice still carries the brief and draft used to follow the chat.
-func (notice internbotWorkNotice) withSavedWork(saved models.CustomerCase) internbotWorkNotice {
-	_, brief, _ := strings.Cut(notice.Text, " — ")
-	if saved.ID == "" || saved.WorkRef == "" {
-		notice.Text = ""
-		if notice.Update {
-			notice.Text = brief
-		}
-		return notice
+// withSavedWork uses the committed event when rendering the staff draft.
+func (notice internbotWorkNotice) withSavedWork(result casework.Result) internbotWorkNotice {
+	if result.Event.StaffNotified {
+		return internbotWorkNotice{}
 	}
-	prefix := "Việc #"
-	if ref := internbotNoticeReference(notice); notice.Update || (ref != "" && ref != saved.WorkRef) {
-		prefix = "Cập nhật việc #"
+	confirmed := internbotWorkNotice{
+		Text:   engine.InternalWorkNotice(result),
+		Update: result.Event.Kind == "followup",
 	}
-	notice.Text = prefix + saved.WorkRef
-	if brief != "" {
-		notice.Text += " — " + brief
+	if confirmed.Update && internbotNoticeReference(notice) == result.Work.WorkRef {
+		confirmed.CustomerReply = notice.CustomerReply
 	}
-	return notice
+	return confirmed
 }
 
 func (notice internbotWorkNotice) draftStaffAction(customerText, action string) string {
@@ -275,7 +268,7 @@ func internbotRecordWorkItem(ctx context.Context, req personalZaloChatbotRequest
 		}
 		next, receipt := applyInternbotWorkDecision(items, req, turn, now, handover, staffAction, decision)
 		receipt.PermissionAction = permissionAction
-		if receipt.Notice.Text == "" && !receipt.Skip {
+		if receipt.Notice.Text == "" && !receipt.Skip && permissionAction == "" {
 			return internbotWorkNotice{}, false, nil
 		}
 		err = db.RedisClient.Watch(ctx, func(tx *redis.Tx) error {

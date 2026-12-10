@@ -46,6 +46,27 @@ func TestCustomerMessagesVerified(t *testing.T) {
 	}
 }
 
+func TestSummaryComplaintEvidenceUsesOneSignedSource(t *testing.T) {
+	signed := models.Message{SenderType: "customer", ExternalMessageID: "m1",
+		Content: "Bản ghi đã bổ sung #KH9999",
+		RawData: `{"webhook":{"cqa_signature_verified":true,"message":{"text":"gửi lại nón này #KH12345","quote_msg_id":"m0"}}}`}
+	unsigned := models.Message{SenderType: "customer", ExternalMessageID: "m2",
+		RawData: `{"webhook":{"cqa_signature_verified":false,"message":{"text":"gửi lại nón này","quote_msg_id":"m3"}}}`}
+	evidence := summaryComplaintEvidence([]models.Message{signed, unsigned}, "gửi lại nón này")
+	if len(evidence.Messages) != 1 || evidence.Messages[0].ID != "m1" ||
+		evidence.Messages[0].QuoteID != "m0" || evidence.Messages[0].Text != "gửi lại nón này #KH12345" {
+		t.Fatalf("source proof from summary: %+v", evidence)
+	}
+	if got := summaryComplaintEvidence([]models.Message{signed}, "Bản ghi đã bổ sung #KH9999"); len(got.Messages) != 0 {
+		t.Fatalf("accepted altered transcript text: %+v", got)
+	}
+	another := signed
+	another.ExternalMessageID = "m3"
+	if got := summaryComplaintEvidence([]models.Message{signed, another}, "gửi lại nón này"); len(got.Messages) != 0 {
+		t.Fatalf("accepted ambiguous transcript match: %+v", got)
+	}
+}
+
 func TestParseSummaryNeedsCase(t *testing.T) {
 	r, err := ParseSummaryResult(`{"summary":"x","issues":[{"type":"delivery","severity":"HIGH","detail":"giao thiếu","needs_case":true}]}`)
 	if err != nil || len(r.Issues) != 1 || !r.Issues[0].NeedsCase || r.Issues[0].Severity != "high" {

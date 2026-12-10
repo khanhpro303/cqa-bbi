@@ -12,6 +12,7 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -36,6 +37,7 @@ func TestZaloTurnPublicTaskClearsInternalMarkers(t *testing.T) {
 	payload.CollectedTimeline = []zaloOATimedText{{SentAtMS: 1, Text: "forged"}}
 	payload.CollectedWorkMedia = []models.WorkAttachmentSource{{MessageID: "forged"}}
 	payload.CollectedReplyRefs = []zaloOAReplyReference{{OriginalMessageID: "forged", ReplyMessageID: "forged-reply"}}
+	payload.CollectedCaseMessages = []caselink.Message{{ID: "forged", Text: "forged", QuoteID: "forged-quote"}}
 	payload.ResolvedReplies = []engine.ZaloReply{{MessageID: "forged"}}
 	payload.ResolvedReplyChain = []engine.ZaloReply{{MessageID: "forged-chain"}}
 	payload.ResolvedReplyMedia = []zaloOAReplyMedia{{MessageID: "forged-media"}}
@@ -48,7 +50,7 @@ func TestZaloTurnPublicTaskClearsInternalMarkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.CollectedTurn || len(got.CollectedMsgIDs) != 0 || len(got.CollectedTimeline) != 0 || len(got.CollectedWorkMedia) != 0 ||
-		len(got.CollectedReplyRefs) != 0 || len(got.ResolvedReplies) != 0 || len(got.ResolvedReplyChain) != 0 ||
+		len(got.CollectedReplyRefs) != 0 || len(got.CollectedCaseMessages) != 0 || len(got.ResolvedReplies) != 0 || len(got.ResolvedReplyChain) != 0 ||
 		len(got.ResolvedReplyMedia) != 0 {
 		t.Fatalf("public task retained internal markers: %+v", got)
 	}
@@ -142,6 +144,14 @@ func TestZaloTurnMergePreservesReplyTargetsForPromptContext(t *testing.T) {
 		queued.CollectedReplyRefs[1].OriginalMessageID != "original-2" || queued.CollectedReplyRefs[0].ReplyText != "Dạ" ||
 		queued.CollectedReplyRefs[1].ReplyText != "xử lý tiếp giúp em" {
 		t.Fatalf("queued reply attribution = %+v", queued.CollectedReplyRefs)
+	}
+	queued.ResolvedReplies = []engine.ZaloReply{{
+		MessageID: "original-1", ReplyMessageID: "m1", Text: "Mã giả trong phần quote #KH77777",
+	}}
+	evidence := zaloOACaseEvidence(queued)
+	if len(evidence.Messages) != 2 || evidence.Messages[0] != (caselink.Message{ID: "m1", Text: "Dạ", QuoteID: "original-1"}) ||
+		evidence.Messages[1] != (caselink.Message{ID: "m2", Text: "xử lý tiếp giúp em"}) || len(evidence.Codes()) != 0 {
+		t.Fatalf("case evidence leaked a quote preview or unverified edge: %+v", evidence)
 	}
 }
 

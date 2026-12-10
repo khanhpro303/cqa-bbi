@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -14,8 +15,8 @@ import (
 )
 
 var prepareZaloOAHandoverWork = engine.PrepareZaloHandoverWork
-var trackZaloOAWork = engine.TrackInternalWork
-var recordZaloOAReplyWork = engine.RecordInternalWorkReply
+var trackZaloOAWork = engine.TrackInternalWorkOutcome
+var recordZaloOAReplyWork = engine.RecordInternalWorkReplyOutcome
 var notifyZaloOAInternalWork = engine.NotifyNewInternalWork
 
 var zaloOAMentionMarker = regexp.MustCompile(`\[@([0-9]{5,32})\]`)
@@ -94,9 +95,9 @@ type zaloOAInternalWorkOptions struct {
 func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupID, senderID, turnID, reporterName,
 	ref, text, history, replyContext, staffAction string, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource,
 	messageIDs []string,
-	at time.Time, options zaloOAInternalWorkOptions) (models.CustomerCase, error) {
+	at time.Time, options zaloOAInternalWorkOptions, evidence caselink.Evidence) (casework.Result, error) {
 	if ctx.Err() != nil {
-		return models.CustomerCase{}, ctx.Err()
+		return casework.Result{}, ctx.Err()
 	}
 	workParent := context.WithoutCancel(ctx)
 	if options.permissionFollowUp || options.requireWork || options.suppressAlert {
@@ -107,6 +108,7 @@ func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupI
 	turn := newZaloOAInternalWorkTurn(channel, groupID, senderID, turnID, reporterName, ref, text, history,
 		replyContext, staffAction, mentions, attachments, messageIDs, at)
 	turn.Handover, turn.EvaluateNew = options.handover || options.permissionFollowUp, options.evaluateNew
+	turn.LinkEvidence = evidence
 	turn.PermissionFollowUp = options.permissionFollowUp
 	turn.RequireWork, turn.SuppressAlert = options.requireWork, options.suppressAlert
 	work, err := trackZaloOAWork(workCtx, turn)
@@ -114,7 +116,7 @@ func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupI
 		// The caller can continue ordinary handoffs or retry a mandatory save
 		// with the same turn ID.
 		log.Printf("[internal-work] cannot record Zalo OA turn %s: %v", turnID, err)
-		return models.CustomerCase{}, err
+		return casework.Result{}, err
 	}
 	return work, nil
 }
@@ -140,9 +142,9 @@ func newZaloOAInternalWorkTurn(channel models.Channel, groupID, senderID, turnID
 // durable work item that was opened by that exact message. It is independent
 // of the six-hour live handover cache.
 func recordZaloOADurableReplyWork(ctx context.Context, channel models.Channel, groupID, reporterName string,
-	payload ZaloWebhookPayload, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource) (bool, error) {
+	payload ZaloWebhookPayload, mentions []engine.InternalWorkMention, attachments []models.WorkAttachmentSource) (bool, []casework.Result, error) {
 	if len(payload.ResolvedReplies) == 0 {
-		return false, nil
+		return false, nil, nil
 	}
 	resolved := make(map[string]engine.ZaloReply, len(payload.ResolvedReplies))
 	for _, reply := range payload.ResolvedReplies {
@@ -169,11 +171,12 @@ func recordZaloOADurableReplyWork(ctx context.Context, channel models.Channel, g
 			if !replyIDs[strings.TrimSpace(messageID)] {
 				// Legacy/in-flight mixed batches stay on the ordinary path. New
 				// trusted replies are excluded from collection at the caller.
-				return false, nil
+				return false, nil, nil
 			}
 		}
 	}
 	processed, matchedCount := 0, 0
+	var outcomes []casework.Result
 	for _, reference := range references {
 		originalID, replyID := strings.TrimSpace(reference.OriginalMessageID), strings.TrimSpace(reference.ReplyMessageID)
 		reply, ok := resolved[replyID+"\x00"+originalID]
@@ -202,15 +205,19 @@ func recordZaloOADurableReplyWork(ctx context.Context, channel models.Channel, g
 			replyContext, "", mentions, sourceAttachments, []string{replyID}, webhookTime(reference.ReplyTimestamp))
 		original := payload
 		original.Message.MsgID, original.Message.AlternateID = originalID, ""
-		matched, err := recordZaloOAReplyWork(ctx, turn, originalID, complaintTurnID(channel.ID, original))
+		turn.LinkEvidence = caselink.Evidence{Messages: []caselink.Message{{ID: replyID, Text: text, QuoteID: originalID}}}
+		out, err := recordZaloOAReplyWork(ctx, turn, originalID, complaintTurnID(channel.ID, original))
 		if err != nil {
-			return false, err
+			return false, outcomes, err
 		}
-		if matched {
+		if out.Matched {
 			matchedCount++
 		}
+		if out.Event.ID != "" {
+			outcomes = append(outcomes, casework.Result{Work: out.Work, Event: out.Event, Repeated: out.Repeated})
+		}
 	}
-	return processed > 0 && matchedCount == processed, nil
+	return processed > 0 && matchedCount == processed, outcomes, nil
 }
 
 func zaloOAWorkMessageIDs(payload ZaloWebhookPayload) []string {

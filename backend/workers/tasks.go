@@ -20,6 +20,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/catalogimage"
 	"github.com/vietbui/chat-quality-agent/channels"
@@ -129,15 +130,16 @@ type ZaloWebhookPayload struct {
 	SignatureVerified bool `json:"cqa_signature_verified,omitempty"`
 	// CollectedTurn is set only by the internal turn collector. The public
 	// task constructor clears it so webhook JSON can never bypass collection.
-	CollectedTurn      bool                          `json:"cqa_collected_turn,omitempty"`
-	CollectedMsgIDs    []string                      `json:"cqa_collected_msg_ids,omitempty"`
-	CollectedSessionID string                        `json:"cqa_collected_session_id,omitempty"`
-	CollectedTimeline  []zaloOATimedText             `json:"cqa_collected_timeline,omitempty"`
-	CollectedWorkMedia []models.WorkAttachmentSource `json:"cqa_collected_work_media,omitempty"`
-	CollectedReplyRefs []zaloOAReplyReference        `json:"cqa_collected_reply_refs,omitempty"`
-	ResolvedReplies    []engine.ZaloReply            `json:"-"`
-	ResolvedReplyChain []engine.ZaloReply            `json:"-"`
-	ResolvedReplyMedia []zaloOAReplyMedia            `json:"-"`
+	CollectedTurn         bool                          `json:"cqa_collected_turn,omitempty"`
+	CollectedMsgIDs       []string                      `json:"cqa_collected_msg_ids,omitempty"`
+	CollectedSessionID    string                        `json:"cqa_collected_session_id,omitempty"`
+	CollectedTimeline     []zaloOATimedText             `json:"cqa_collected_timeline,omitempty"`
+	CollectedWorkMedia    []models.WorkAttachmentSource `json:"cqa_collected_work_media,omitempty"`
+	CollectedReplyRefs    []zaloOAReplyReference        `json:"cqa_collected_reply_refs,omitempty"`
+	CollectedCaseMessages []caselink.Message            `json:"cqa_collected_case_messages,omitempty"`
+	ResolvedReplies       []engine.ZaloReply            `json:"-"`
+	ResolvedReplyChain    []engine.ZaloReply            `json:"-"`
+	ResolvedReplyMedia    []zaloOAReplyMedia            `json:"-"`
 }
 
 type zaloOAReplyReference struct {
@@ -170,6 +172,7 @@ func NewZaloWebhookTask(payload ZaloWebhookPayload) (*asynq.Task, error) {
 	payload.CollectedTimeline = nil
 	payload.CollectedWorkMedia = nil
 	payload.CollectedReplyRefs = nil
+	payload.CollectedCaseMessages = nil
 	payload.ResolvedReplies = nil
 	payload.ResolvedReplyChain = nil
 	payload.ResolvedReplyMedia = nil
@@ -946,8 +949,32 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return alert
 		}
+		var trackedResult casework.Result
+		var workFollowupNotified bool
+		notifyWorkEvent := func(result casework.Result) bool {
+			settings := engine.ParseInternalWorkAlertSettings(matchedChannel.Metadata)
+			if settings.Enabled {
+				if result.Event.Kind == "followup" {
+					return engine.NotifyInternalWorkFollowup(ctx, *matchedChannel, settings, result)
+				}
+				return notifyZaloOAInternalWork(ctx, *matchedChannel, settings, result.Work)
+			}
+			alert := newHandoverAlert(result.Event.Text, "").WithInternalWorkNotice(result)
+			alert.WorkAttachmentNotice = casework.AttachmentNotice(result.Work, nil)
+			return engine.DeliverInternalWorkNotice(ctx, result, func() bool {
+				return engine.NotifyHandover(ctx, adapter, alert, engine.HandoverTracking{
+					SourceGroupID: matchedGroup.ZaloGroupID,
+				})
+			})
+		}
 		deliverHandoverWork := func(work *engine.ZaloHandoverWork, alert engine.HandoverAlert, saved models.CustomerCase, fallbackRoute, attachmentNotice string) (bool, bool) {
+			if trackedResult.Event.Kind == "followup" && trackedResult.Work.ID == saved.ID {
+				return workFollowupNotified, true
+			}
 			alert = work.Apply(alert, saved)
+			if trackedResult.Event.Kind == "opened" && trackedResult.Work.ID == saved.ID && work.Matched {
+				alert = alert.WithInternalWorkNotice(trackedResult)
+			}
 			if attachmentNotice != "" {
 				alert.WorkAttachmentNotice = attachmentNotice
 				alert.DedupeKey = "work-attachment:" + turnID
@@ -1095,9 +1122,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				ref = zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
 					payload.Sender.ID, turnID, "").InternalWorkReference()
 			}
-			trackedWork, trackWorkErr = trackZaloOAInternalWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, payload.Sender.ID, turnID, memSenderName,
+			trackedResult, trackWorkErr = trackZaloOAInternalWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, payload.Sender.ID, turnID, memSenderName,
 				ref, text, history, replyContext, action, nativeMentions, workAttachments, zaloOAWorkMessageIDs(payload),
-				time.Now(), options)
+				time.Now(), options, zaloOACaseEvidence(payload))
+			trackedWork = trackedResult.Work
+			if trackedResult.Event.Kind == "followup" {
+				workFollowupNotified = notifyWorkEvent(trackedResult)
+			}
 			return trackedWork
 		}
 		handoverActionSentAt := orderDraftReplyTime(payload, matchedGroup.ZaloGroupID)
@@ -1253,6 +1284,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			work.Context.StaffAction = joinHandoverEvidence(work.Context.StaffAction, outcome.StaffEvidence)
 			saved := trackInternalWork(work.Ref, userText, history, work.Context.StaffAction, zaloOAInternalWorkOptions{})
+			if trackedResult.Event.Kind != "followup" {
+				// A temporary match cannot suppress the ordinary route. If
+				// CRM opened a fresh item, route it without the old draft.
+				if trackedResult.Event.Kind == "opened" && !engine.ParseInternalWorkAlertSettings(matchedChannel.Metadata).Enabled {
+					notifyWorkEvent(trackedResult)
+				}
+				return false, trackWorkErr
+			}
 			attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
 			reply := work.CustomerReply
 			if work.NeedsAlert {
@@ -1404,8 +1443,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				ReporterName: customerRec.Name, CustomerName: customerRec.Name,
 				CustomerCode: customerCode, ChatGroup: matchedGroup.Name,
 				TurnID: turnID, SessionID: activeSessionID, Detail: userText,
-				Mentions: nativeMentions,
-				Images:   customercases.RecentImages(ctx, matchedChannel.TenantID, matchedChannel.ID, conversationID, payload.Sender.ID, since),
+				Mentions:     nativeMentions,
+				Images:       customercases.RecentImages(ctx, matchedChannel.TenantID, matchedChannel.ID, conversationID, payload.Sender.ID, since),
+				LinkEvidence: zaloOACaseEvidence(payload),
 			})
 			if err != nil {
 				return err
@@ -1419,20 +1459,24 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					ctx = startChatMemoryTurn(ctx, memTurn, payload, userText, memSenderName)
 				}
 			}
-			notified := complaint.StaffNotified
-			if !notified {
+			sent := complaint.DeliveryStatus == "sent"
+			if !complaint.StaffNotified {
 				alert := newHandoverAlert(userText, "Khách báo lỗi sản phẩm")
 				alert.DedupeKey = "turn:" + turnID
-				alert.StaffAction = engine.ComplaintStaffAction(complaint.Case.ID, complaint.Case.AssigneeName)
-				notified = engine.NotifyHandover(ctx, adapter, alert, engine.HandoverTracking{
-					SourceGroupID: matchedGroup.ZaloGroupID,
-					Observe:       customercases.CaseFallbackObserver(ctx, matchedChannel.TenantID, turnID),
+				alert.StaffAction = complaint.StaffAction()
+				sent = customercases.DeliverComplaintFallback(ctx, matchedChannel.TenantID, turnID, func(observe engine.HandoverDeliveryObserver) bool {
+					return engine.NotifyHandover(ctx, adapter, alert, engine.HandoverTracking{
+						SourceGroupID: matchedGroup.ZaloGroupID, Observe: observe,
+					})
 				})
 			}
 			if activeSessionID != "" {
 				reply := "Dạ, em đã ghi nhận vấn đề anh/chị báo ạ."
-				if notified {
+				if sent {
 					reply += " Em đã chuyển thông tin cho nhân viên phụ trách ạ."
+				}
+				if matchedGroup.ZaloGroupID == "" && isCustomer && !complaint.Case.Private && complaint.Case.ReceiptCode != nil {
+					reply += " Mã tiếp nhận #" + *complaint.Case.ReceiptCode + "."
 				}
 				if err := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply); err != nil {
 					log.Printf("[worker] failed to send complaint acknowledgement: %v", err)
@@ -1449,8 +1493,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
 			!zaloTurnHasInteractiveState(ctx, workKey, userText) &&
 			!isPendingZaloOrderReply(ctx, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, activeSessionID != "") {
-			matched, err := recordZaloOADurableReplyWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, memSenderName,
+			matched, outcomes, err := recordZaloOADurableReplyWork(ctx, *matchedChannel, matchedGroup.ZaloGroupID, memSenderName,
 				payload, nativeMentions, workAttachments)
+			for _, outcome := range outcomes {
+				notifyWorkEvent(outcome)
+			}
 			if err != nil {
 				return err
 			}
@@ -2024,21 +2071,24 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return
 				}
 				if recorded {
-					alert.StaffAction = joinHandoverEvidence(customercases.PendingComplaintStaffAction(bg, matchedChannel.TenantID, turnID), alert.StaffAction)
-				} else {
-					outcome := runHandoverOrderAction(bg, userText, &agentPlan)
-					if handled, err := finishHandoverOrderAction(bg, outcome); handled {
-						if err != nil {
-							log.Printf("[handover-order] send complaint fallback reply: %v", err)
-						}
-						return
-					}
-					alert.StaffAction = joinHandoverEvidence(alert.StaffAction, outcome.StaffEvidence)
+					customercases.DeliverComplaintFallback(bg, matchedChannel.TenantID, turnID, func(observe engine.HandoverDeliveryObserver) bool {
+						alert.StaffAction = joinHandoverEvidence(customercases.PendingComplaintStaffAction(bg, matchedChannel.TenantID, turnID), alert.StaffAction)
+						return engine.NotifyHandover(bg, adapter, alert, engine.HandoverTracking{
+							SourceGroupID: matchedGroup.ZaloGroupID, Observe: observe,
+						})
+					})
+					return
 				}
-				log.Printf("[cases] complaint turn from %s reached no staff (recorded=%t); sending the handover alert", payload.Sender.ID, recorded)
+				outcome := runHandoverOrderAction(bg, userText, &agentPlan)
+				if handled, err := finishHandoverOrderAction(bg, outcome); handled {
+					if err != nil {
+						log.Printf("[handover-order] send complaint fallback reply: %v", err)
+					}
+					return
+				}
+				alert.StaffAction = joinHandoverEvidence(alert.StaffAction, outcome.StaffEvidence)
 				engine.NotifyHandover(bg, adapter, alert, engine.HandoverTracking{
 					SourceGroupID: matchedGroup.ZaloGroupID,
-					Observe:       customercases.CaseFallbackObserver(bg, matchedChannel.TenantID, turnID),
 				})
 			}()
 		}
@@ -2104,7 +2154,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return fmt.Errorf("could not save required staff handover for Zalo OA turn %s", turnID)
 			}
 			attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
-			if work.Matched && !work.NeedsAlert {
+			if work.Matched && !work.NeedsAlert && trackedResult.Event.Kind != "opened" {
 				if attachmentNotice != "" {
 					deliverHandoverWork(&work, alert, saved, "normal", attachmentNotice)
 				}
@@ -2254,7 +2304,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 			}
 			attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
-			if work.Matched && !work.NeedsAlert {
+			if work.Matched && !work.NeedsAlert && trackedResult.Event.Kind != "opened" {
 				if attachmentNotice != "" {
 					deliverHandoverWork(&work, alert, saved, "unanswered", attachmentNotice)
 				}
@@ -2390,6 +2440,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		permCtx.Complaints = complaintCases
 		if complaintCases && len(nativeMentions) <= 20 {
 			permCtx.ComplaintMentions = nativeMentions
+		}
+		if complaintCases {
+			if evidence := zaloOACaseEvidence(payload).ForPermissionToken(); len(evidence.Messages) > 0 {
+				permCtx.ComplaintEvidence = &evidence
+			}
 		}
 		if unansweredEnabled && intent == "IN_SCOPE" && classified != "OUT_OF_SCOPE" {
 			permCtx.UnansweredLookupID = uuid.NewString()
@@ -3494,8 +3549,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return nil
 		}
 
-		// Customers are never given a ticket or case number, whatever the
-		// model wrote (see customercases.StripRefs).
+		// Only the saved receipt for this verified 1:1 turn may reach the customer.
 		if complaintCases {
 			if cleaned := customercases.StripRefs(replyText); cleaned != replyText {
 				log.Printf("[cases] removed a case reference from the reply to %s", payload.Sender.ID)
@@ -3504,6 +3558,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					replyText = caseRecordedReply
 					adviceImage = models.ProductAdvisoryImage{}
 					knowledgeImageIDs = nil
+				}
+			}
+			if matchedGroup.ZaloGroupID == "" && isCustomer && !isWhitelisted {
+				if code := customercases.TurnReceiptCode(ctx, matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, turnID); code != "" {
+					replyText += "\nMã tiếp nhận #" + code + "."
 				}
 			}
 		}

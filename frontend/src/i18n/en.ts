@@ -1768,7 +1768,7 @@ export default {
   cc_image_full_size: "Open full-size image",
   cc_image_unavailable: "The image has expired or could not be loaded.",
   cc_status_all: "All",
-  cc_search: "Search by problem, customer name or code",
+  cc_search: "Search by receipt code, problem, customer name or code",
   cc_type: "Type",
   cc_severity: "Severity",
   cc_issue: "Problem",

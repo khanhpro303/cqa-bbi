@@ -272,9 +272,9 @@ func (w ZaloHandoverWork) Apply(alert HandoverAlert, saved models.CustomerCase) 
 		alert.trackWorkDelivery = true
 		alert.DedupeKey = w.DeliveryID(alert.DedupeKey)
 	}
-	if saved.ID != "" && saved.WorkRef != "" {
-		alert.WorkRef = saved.WorkRef
-		alert.WorkUpdate = saved.CreatedAt.Before(saved.UpdatedAt)
+	if saved.ID != "" && saved.DisplayRef() != "" {
+		alert.WorkRef = saved.DisplayRef()
+		alert.WorkUpdate = false
 		if detail := zaloHandoverPhrase(saved.Detail, 600); detail != "" {
 			alert.WorkSummary = detail
 		}

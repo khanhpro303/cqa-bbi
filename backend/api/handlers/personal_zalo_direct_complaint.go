@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -38,6 +39,9 @@ func personalZaloComplaintCodes(text string) (explicit, possible []string) {
 	for _, match := range nonCustomerComplaintCode.FindAllStringSubmatch(text, -1) {
 		excluded = append(excluded, strings.ToUpper(match[1]))
 	}
+	// A #KH receipt is distinct from a bare CRM customer code. An explicit
+	// "mã khách" label remains supported by the separate branch below.
+	references := caselink.Evidence{Messages: []caselink.Message{{Text: text}}}.Codes()
 	add := func(codes []string, code string) []string {
 		if len(code) <= 40 && complaintCodeFormat.MatchString(code) && !slices.Contains(codes, code) {
 			return append(codes, code)
@@ -47,7 +51,7 @@ func personalZaloComplaintCodes(text string) (explicit, possible []string) {
 	for _, word := range strings.FieldsFunc(strings.ToUpper(text), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) && r != '_' && r != '-'
 	}) {
-		if slices.Contains(excluded, word) {
+		if slices.Contains(excluded, word) || slices.Contains(references, word) {
 			continue
 		}
 		possible = add(possible, word)
@@ -122,9 +126,10 @@ func personalZaloComplaintCustomer(ctx context.Context, tenantID, code string) (
 }
 
 type pendingPersonalZaloComplaint struct {
-	Text    string   `json:"text"`
-	TurnID  string   `json:"turn_id"`
-	Choices []string `json:"choices,omitempty"`
+	Text     string             `json:"text"`
+	TurnID   string             `json:"turn_id"`
+	Choices  []string           `json:"choices,omitempty"`
+	Evidence *caselink.Evidence `json:"evidence,omitempty"`
 }
 
 type personalZaloComplaintTarget struct {
@@ -175,6 +180,9 @@ func resolvePersonalZaloComplaintTarget(ctx context.Context, req personalZaloCha
 	}
 	codes, possible := personalZaloComplaintCodes(req.Text)
 	target.pending = pendingPersonalZaloComplaint{Text: req.Text, TurnID: personalZaloComplaintTurnID(req)}
+	if evidence := personalZaloCaseEvidence(req).ForPermissionToken(); len(evidence.Messages) > 0 {
+		target.pending.Evidence = &evidence
+	}
 	if len(possible) > 32 {
 		target.reply = "Dạ, tin nhắn có nhiều mã. Anh/chị nhắn riêng một mã khách cần ghi nhận giúp em ạ."
 		return target

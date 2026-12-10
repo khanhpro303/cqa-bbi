@@ -137,6 +137,7 @@ export interface CaseImage {
 export interface CustomerCase {
   id: string
   case_kind?: 'complaint' | 'internal_work'
+  receipt_code?: string
   work_ref?: string
   work_source?: 'internbot' | 'personal_zalo' | 'zalo_oa'
   channel_id: string

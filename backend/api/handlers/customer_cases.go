@@ -101,7 +101,13 @@ func ListCustomerCases(c *gin.Context) {
 		}
 		if q != "" {
 			like := "%" + q + "%"
-			tx = tx.Where("title LIKE ? OR customer_name LIKE ? OR customer_code LIKE ? OR reporter_name LIKE ? OR work_ref LIKE ? OR id = ?", like, like, like, like, like, q)
+			ref := strings.TrimPrefix(q, "#")
+			workLike := like
+			if ref != "" {
+				workLike = "%" + ref + "%"
+			}
+			tx = tx.Where("title LIKE ? OR customer_name LIKE ? OR customer_code LIKE ? OR reporter_name LIKE ? OR work_ref LIKE ? OR receipt_code = ? OR id = ?",
+				like, like, like, like, workLike, strings.ToUpper(ref), ref)
 		}
 		return tx
 	}

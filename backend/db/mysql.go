@@ -143,6 +143,7 @@ func AutoMigrate() error {
 		&models.CustomerCase{},
 		&models.InternalWorkAttachment{},
 		&models.InternalWorkMessageLink{},
+		&models.CaseMessageLink{},
 		&models.OpsReport{},
 		&models.ReconciliationSend{},
 		&models.CustomerCaseEvent{},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"os"
 	"strings"
 	"testing"
@@ -146,7 +147,7 @@ func TestZaloHandoverWorkAlertUsesSavedCase(t *testing.T) {
 	}{
 		{"no saved case", models.CustomerCase{}, "🔔 Khách cần nhân viên hỗ trợ\n"},
 		{"new case", models.CustomerCase{ID: "case", WorkRef: "saved-reference", CreatedAt: at, UpdatedAt: at}, "Việc #saved-reference\n"},
-		{"existing case", models.CustomerCase{ID: "case", WorkRef: "existing-reference", CreatedAt: at.Add(-time.Hour), UpdatedAt: at}, "Cập nhật việc #existing-reference\n"},
+		{"old case without a committed update event", models.CustomerCase{ID: "case", WorkRef: "existing-reference", CreatedAt: at.Add(-time.Hour), UpdatedAt: at}, "Việc #existing-reference\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			alert := work.Apply(HandoverAlert{Message: "Lên đơn cái giáp rời nữa giúp em."}, tc.saved)
@@ -239,8 +240,12 @@ func TestZaloHandoverWorkS062LS22Replay(t *testing.T) {
 				t.Fatalf("update must use same work and staff route, with a new delivery revision: %+v", update)
 			}
 			saved.UpdatedAt = saved.CreatedAt.Add(time.Second)
-			body := BuildHandoverAlertMessage(update.Apply(HandoverAlert{Message: more}, saved), time.Now())
-			if !strings.Contains(body, "Cập nhật việc #"+saved.WorkRef) || strings.Contains(body, openedRef) || !strings.Contains(body, "kho duyệt phương án gửi") {
+			savedAlert := update.Apply(HandoverAlert{Message: more}, saved).WithInternalWorkNotice(casework.Result{
+				Work:  saved,
+				Event: models.CustomerCaseEvent{ID: "followup-event", CaseID: saved.ID, Kind: "followup", Text: more},
+			})
+			body := BuildHandoverAlertMessage(savedAlert, time.Now())
+			if !strings.Contains(body, "Cập nhật việc #"+saved.WorkRef) || strings.Contains(body, openedRef) || !strings.Contains(body, "Tóm tắt đầu việc: Tất cả sản phẩm") {
 				t.Fatalf("internal update lost the open work or its context: %q", body)
 			}
 			if reply := update.Reply(false, "dự phòng"); strings.Contains(reply, "đã gửi") || !strings.Contains(reply, supplement) {

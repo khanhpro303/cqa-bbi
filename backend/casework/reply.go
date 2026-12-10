@@ -22,16 +22,19 @@ type ReplyInput struct {
 	TenantID, ChannelID, ThreadType, ThreadID string
 	SenderID, TurnID, Source                  string
 	Text, OriginalMessageID, OriginalTurnID   string
+	ExpectedCaseID                            string
 	MessageIDs                                []string
 	Attachments                               []models.WorkAttachmentSource
 	At                                        time.Time
 }
 
 type ReplyResult struct {
-	Work    models.CustomerCase
-	Matched bool
-	Open    bool
-	Updated bool
+	Work     models.CustomerCase
+	Event    models.CustomerCaseEvent
+	Repeated bool
+	Matched  bool
+	Open     bool
+	Updated  bool
 }
 
 // RecordReply links a native Zalo reply to the exact internal work created by
@@ -55,15 +58,24 @@ func RecordReply(ctx context.Context, input ReplyInput) (ReplyResult, error) {
 		}
 		if !found {
 			work, found, err = legacyReplyWork(tx, input)
-			if err != nil || !found {
+			if err != nil {
 				return err
+			}
+			if !found {
+				if input.ExpectedCaseID != "" {
+					return ErrUpdateTargetUnavailable
+				}
+				return nil
 			}
 			if err := saveMessageLinks(tx, work, []string{input.OriginalMessageID}, input.At); err != nil {
 				return err
 			}
 		}
-		result.Work, result.Matched = work, true
 		result.Open = work.Status == "open" || work.Status == "in_progress"
+		if input.ExpectedCaseID != "" && (work.ID != input.ExpectedCaseID || !result.Open) {
+			return ErrUpdateTargetUnavailable
+		}
+		result.Work, result.Matched = work, true
 		if err := saveMessageLinks(tx, work, input.MessageIDs, input.At); err != nil {
 			return err
 		}
@@ -77,6 +89,7 @@ func RecordReply(ctx context.Context, input ReplyInput) (ReplyResult, error) {
 			if event.CaseID != work.ID {
 				return errors.New("reply turn is already linked to another internal work item")
 			}
+			result.Event, result.Repeated = event, true
 			return saveWorkAttachments(tx, work, input.Attachments, input.At)
 		}
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -95,7 +108,8 @@ func RecordReply(ctx context.Context, input ReplyInput) (ReplyResult, error) {
 			TenantID: input.TenantID, SenderID: input.SenderID, TurnID: normalizedReplyTurn(input), Source: input.Source,
 			Detail: input.Text, At: input.At,
 		}
-		if err := addEvent(tx, work, eventInput, "followup"); err != nil {
+		result.Event, err = addEvent(tx, work, eventInput, "followup")
+		if err != nil {
 			return err
 		}
 		if err := saveWorkAttachments(tx, work, input.Attachments, input.At); err != nil {
@@ -104,7 +118,28 @@ func RecordReply(ctx context.Context, input ReplyInput) (ReplyResult, error) {
 		result.Updated = true
 		return tx.Where("tenant_id = ? AND id = ?", input.TenantID, work.ID).First(&result.Work).Error
 	})
-	return result, err
+	if err != nil {
+		return ReplyResult{}, err
+	}
+	return result, nil
+}
+
+// FindReplyTarget checks the original message within the native reply's conversation.
+func FindReplyTarget(ctx context.Context, input ReplyInput) (models.CustomerCase, error) {
+	input = normalizeReplyInput(input)
+	if err := validateReplyInput(input); err != nil {
+		return models.CustomerCase{}, err
+	}
+	var work models.CustomerCase
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		match, found, err := linkedReplyWork(tx, input)
+		if err == nil && !found {
+			match, _, err = legacyReplyWork(tx, input)
+		}
+		work = match
+		return err
+	})
+	return work, err
 }
 
 func normalizeReplyInput(input ReplyInput) ReplyInput {
