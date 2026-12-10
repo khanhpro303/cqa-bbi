@@ -196,8 +196,8 @@ func TestReplyGuideFollowsTools(t *testing.T) {
 		if strings.Contains(got, quiet) != tc.quiet || strings.Contains(got, closing) == tc.quiet {
 			t.Errorf("%s: wrong ending (quiet=%t): %s", tc.name, tc.quiet, got)
 		}
-		if strings.Contains(got, engine.ZaloQuietReply) != tc.quiet {
-			t.Errorf("%s: quiet marker present=%t, want %t", tc.name, !tc.quiet, tc.quiet)
+		if wantQuietMarker := tc.quiet || tc.wantOrder; strings.Contains(got, engine.ZaloQuietReply) != wantQuietMarker {
+			t.Errorf("%s: quiet marker present=%t, want %t", tc.name, !wantQuietMarker, wantQuietMarker)
 		}
 	}
 }

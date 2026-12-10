@@ -39,6 +39,24 @@ func TestInternbotDraftRulesSurviveTenantStyle(t *testing.T) {
 	}
 }
 
+func TestDealerOrderRulesSurviveTenantOrderInstructions(t *testing.T) {
+	rule, ok := LookupTaskPrompt(PromptOrderRequest)
+	if !ok {
+		t.Fatal("order request prompt missing")
+	}
+	prompt := ComposeTaskPrompt("Dùng giọng thân thiện khi hỗ trợ khách đặt hàng.", rule.Format, nil)
+	for _, want := range []string{
+		"https://dealers.bbi.vn/", "số lượng theo từng size", `intent="sku"`, "include_stock=false",
+		"Nếu khách đồng ý tự đặt", ZaloQuietReply, "Nếu khách từ chối tự đặt", "ứng viên gần nhất đáng tin",
+		"hai màu hợp lệ", "chừa lại một màu ít khả năng nhất", "tổng số sản phẩm và điểm giao",
+		"Chỉ tra tồn khi khách xác nhận đủ chi tiết đã chốt",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("customized order request prompt lost %q", want)
+		}
+	}
+}
+
 func TestTaskPromptsRegistry(t *testing.T) {
 	seen := map[string]bool{}
 	for _, p := range TaskPrompts() {
