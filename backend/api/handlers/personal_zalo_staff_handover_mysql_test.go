@@ -218,7 +218,7 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 			_, marker, found := strings.Cut(msg.Message.Text, "Việc #")
 			ref, _, _ := strings.Cut(marker, "\n")
 			var saved models.CustomerCase
-			if !found || ref == "" || database.Where("tenant_id = ? AND work_ref = ? AND case_kind = ?", tenant, ref, "internal_work").Take(&saved).Error != nil || saved.Status != "open" {
+			if !found || ref == "" || database.Where("tenant_id = ? AND receipt_code = ? AND case_kind = ?", tenant, ref, "internal_work").Take(&saved).Error != nil || saved.Status != "open" {
 				t.Errorf("notification was attempted before an open work item was saved: %q", msg.Message.Text)
 			}
 			delivered.Store(msg.Message.Text)
@@ -293,7 +293,7 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 		if !found || ref == "" {
 			t.Fatalf("staff did not receive a durable work reference: %q", alert)
 		}
-		if err := database.Where("tenant_id = ? AND work_ref = ? AND case_kind = ?", tenant, ref, "internal_work").Take(&saved).Error; err != nil || saved.Status != "open" {
+		if err := database.Where("tenant_id = ? AND receipt_code = ? AND case_kind = ?", tenant, ref, "internal_work").Take(&saved).Error; err != nil || saved.Status != "open" {
 			t.Fatalf("alert reference %s did not resolve to open work: %+v / %v", ref, saved, err)
 		}
 		if got := workCount(t); got != count {
