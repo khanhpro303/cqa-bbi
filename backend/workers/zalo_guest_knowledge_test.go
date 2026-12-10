@@ -146,15 +146,14 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		case "langflow.test/api/v1/run/public":
 			flowCalls++
 			permission := req.Header.Get("X-Langflow-Global-Var-ERP_PERMISSION_TOKEN")
-			if agentsOn {
-				scope, err := engine.VerifyPermissionToken(permission, key)
-				if err != nil || scope.TenantID != tenantID || scope.AgentType != agents.TierPublic || scope.AgentKey != "bao-hanh" ||
-					!scope.DryRun || len(scope.Groups) != 0 || strings.Join(scope.KnowledgeTags, ",") != "bảo hành" ||
-					!scope.ToolAllowed("search_knowledge") || scope.ToolAllowed("inventory_by_sku") {
-					t.Errorf("guest specialist permission scope = %+v, err = %v", scope, err)
-				}
-			} else if permission != "" {
-				t.Error("legacy guest carried a permission token")
+			scope, err := engine.VerifyPermissionToken(permission, key)
+			if err != nil || scope.TenantID != tenantID || scope.AgentType != agents.TierPublic || !scope.DryRun ||
+				len(scope.Groups) != 0 || !slices.Equal(scope.AgentTools, []string{"search_knowledge"}) {
+				t.Errorf("guest knowledge permission scope = %+v, err = %v", scope, err)
+			} else if agentsOn && (scope.AgentKey != "bao-hanh" || !slices.Equal(scope.KnowledgeTags, []string{"bảo hành"})) {
+				t.Errorf("guest specialist scope lost agent or tags: %+v", scope)
+			} else if !agentsOn && (scope.AgentKey == "" || len(scope.KnowledgeTags) != 0) {
+				t.Errorf("legacy guest scope must be limited without filtering knowledge tags: %+v", scope)
 			}
 			if got := req.Header.Get("X-Langflow-Global-Var-CQA_ERP_AGENT_TOKEN"); !strings.HasPrefix(got, "kb-preview:") {
 				t.Errorf("guest agent token = %q, want public knowledge preview token", got)
@@ -184,6 +183,9 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			}
 			if !strings.Contains(prompt, engine.KnowledgeImageMarker) {
 				t.Error("guest prompt lacks knowledge image rules")
+			}
+			if !strings.Contains(prompt, engine.KnowledgeGroundingPrompt) {
+				t.Error("guest prompt lacks shared knowledge grounding")
 			}
 			if agentsOn && !strings.Contains(prompt, "Tư vấn bảo hành.") {
 				t.Error("guest specialist prompt missing")

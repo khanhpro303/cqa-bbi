@@ -391,8 +391,137 @@ describe('Knowledge document images', () => {
   })
 })
 
-describe('Knowledge playground images', () => {
+describe('Knowledge playground', () => {
+  const PreviewChannelField = defineComponent({
+    props: ['modelValue', 'items'],
+    emits: ['update:modelValue'],
+    setup: (props, { emit }) => () => h('select', {
+      value: props.modelValue,
+      onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLSelectElement).value),
+    }, props.items.map((item: { title: string; value: string }) => h('option', { value: item.value }, item.title))),
+  })
+
+  function mountPlayground() {
+    return shallowMount(KnowledgePlayground, {
+      props: { base, isAdmin: true },
+      global: { stubs: { VSelect: PreviewChannelField }, renderStubDefaultSlot: true },
+    })
+  }
+
+  it('automatically uses the only OA channel in new and continuing chats', async () => {
+    mocks.get.mockReset().mockResolvedValue({ data: [{ id: 'oa-bbi', name: 'BBI' }] })
+    mocks.post.mockReset().mockResolvedValue({ data: { answer: 'Có tài liệu.', session_id: 'preview-1' } })
+    const wrapper = mountPlayground()
+    try {
+      const vm = wrapper.vm as any
+      await flushPromises()
+      expect(wrapper.get<HTMLSelectElement>('[data-testid="kb-chat-channel"]').element.value).toBe('oa-bbi')
+      vm.chatInput = { focus: vi.fn() }
+      vm.question = 'Thời gian bảo hành?'
+      await vm.sendQuestion()
+      vm.question = 'Áp dụng cho mũ nào?'
+      await vm.sendQuestion()
+      expect(mocks.post).toHaveBeenNthCalledWith(1, `${base}/chat-preview`, {
+        question: 'Thời gian bảo hành?', agent_type: 'public', channel_id: 'oa-bbi',
+      }, expect.any(Object))
+      expect(mocks.post).toHaveBeenNthCalledWith(2, `${base}/chat-preview`, {
+        question: 'Áp dụng cho mũ nào?', agent_type: 'public', channel_id: 'oa-bbi', session_id: 'preview-1',
+      }, expect.any(Object))
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('uses the default team for multiple channels and discards the old reply when switching', async () => {
+    mocks.get.mockReset().mockResolvedValue({ data: [{ id: 'oa-a', name: 'OA A' }, { id: 'oa-b', name: 'OA B' }] })
+    let finishFirst!: (value: { data: { answer: string; session_id: string } }) => void
+    mocks.post.mockReset()
+      .mockReturnValueOnce(new Promise(resolve => { finishFirst = resolve }))
+      .mockResolvedValueOnce({ data: { answer: 'Trả lời mới', session_id: 'new-preview' } })
+    const wrapper = mountPlayground()
+    try {
+      const vm = wrapper.vm as any
+      await flushPromises()
+      const channelField = wrapper.get<HTMLSelectElement>('[data-testid="kb-chat-channel"]')
+      expect(channelField.element.value).toBe('')
+      vm.chatInput = { focus: vi.fn() }
+      vm.question = 'Câu hỏi cũ'
+      const oldReply = vm.sendQuestion()
+      const [, , oldRequest] = mocks.post.mock.calls[0]!
+      expect(mocks.post).toHaveBeenNthCalledWith(1, `${base}/chat-preview`, {
+        question: 'Câu hỏi cũ', agent_type: 'public',
+      }, expect.any(Object))
+      await channelField.setValue('oa-b')
+      expect(oldRequest.signal.aborted).toBe(true)
+      finishFirst({ data: { answer: 'Câu trả lời cũ', session_id: 'old-preview' } })
+      await oldReply
+      vm.question = 'Câu hỏi mới'
+      await vm.sendQuestion()
+      expect(mocks.post).toHaveBeenNthCalledWith(2, `${base}/chat-preview`, {
+        question: 'Câu hỏi mới', agent_type: 'public', channel_id: 'oa-b',
+      }, expect.any(Object))
+      expect(wrapper.text()).toContain('Trả lời mới')
+      expect(wrapper.text()).not.toContain('Câu trả lời cũ')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('ignores the OA channel list from a tenant that is no longer open', async () => {
+    const nextBase = '/tenants/tenant-2/knowledge'
+    let finishFirst!: (value: { data: { id: string; name: string }[] }) => void
+    mocks.get.mockReset()
+      .mockReturnValueOnce(new Promise(resolve => { finishFirst = resolve }))
+      .mockResolvedValueOnce({ data: [{ id: 'oa-next', name: 'Kênh mới' }] })
+    mocks.post.mockReset().mockResolvedValue({ data: { answer: 'Dữ liệu mới', session_id: 'new-preview' } })
+    const wrapper = mountPlayground()
+    try {
+      const vm = wrapper.vm as any
+      expect(wrapper.get('[role="status"]').text()).toBe('kb_chat_channels_loading')
+      const [, oldRequest] = mocks.get.mock.calls[0]!
+      await wrapper.setProps({ base: nextBase })
+      finishFirst({ data: [{ id: 'oa-old', name: 'Kênh cũ' }] })
+      await flushPromises()
+      expect(oldRequest.signal.aborted).toBe(true)
+      expect(wrapper.text()).not.toContain('kb_chat_channels_loading')
+      const channelField = wrapper.get<HTMLSelectElement>('[data-testid="kb-chat-channel"]')
+      expect(channelField.element.value).toBe('oa-next')
+      expect(channelField.text()).not.toContain('Kênh cũ')
+      vm.chatInput = { focus: vi.fn() }
+      vm.question = 'Câu hỏi của tenant mới'
+      await vm.sendQuestion()
+      expect(mocks.post).toHaveBeenCalledWith(`${nextBase}/chat-preview`, {
+        question: 'Câu hỏi của tenant mới', agent_type: 'public', channel_id: 'oa-next',
+      }, expect.any(Object))
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('shows the fallback and preserves chat with the default configuration if channel discovery fails', async () => {
+    mocks.get.mockReset().mockRejectedValue(new Error('request timed out'))
+    mocks.post.mockReset().mockResolvedValue({ data: { answer: 'Có tài liệu.', session_id: 'preview-1' } })
+    const wrapper = mountPlayground()
+    try {
+      const vm = wrapper.vm as any
+      await flushPromises()
+      expect(mocks.get).toHaveBeenCalledWith(`${base}/chat-preview/channels`, {
+        signal: expect.any(AbortSignal), timeout: 7000,
+      })
+      expect(wrapper.get('[role="status"]').text()).toBe('kb_chat_channels_fallback')
+      vm.chatInput = { focus: vi.fn() }
+      vm.question = 'Thời gian bảo hành?'
+      await vm.sendQuestion()
+      expect(mocks.post).toHaveBeenCalledWith(`${base}/chat-preview`, {
+        question: 'Thời gian bảo hành?', agent_type: 'public',
+      }, expect.any(Object))
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   it('shows the image in the bot response and counts matched images by document in search', async () => {
+    mocks.get.mockReset().mockResolvedValue({ data: [] })
     mocks.post.mockReset()
       .mockResolvedValueOnce({ data: { answer: 'Xem bảng bên dưới.', session_id: 'preview-1', images: [image] } })
       .mockResolvedValueOnce({ data: {
@@ -406,6 +535,7 @@ describe('Knowledge playground images', () => {
     })
     try {
       const vm = wrapper.vm as any
+      await flushPromises()
       vm.question = 'Thời gian bảo hành?'
       vm.chatInput = { focus: vi.fn() }
       await vm.sendQuestion()

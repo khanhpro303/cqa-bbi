@@ -148,9 +148,10 @@ func handleZaloOAGuestKnowledge(
 		plan.Remember(ctx, chatKey, ttl)
 	}
 	var permission, prompt string
-	if canAnswer && plan.Mode == agents.ModeAgent {
+	if canAnswer {
 		scope := engine.GroupPermissionContext{TenantID: channel.TenantID, ChannelID: channel.ID, AgentType: agents.TierPublic, DryRun: true}
 		plan.Sign(&scope)
+		scope.RestrictToKnowledge()
 		permission, err = engine.SignPermissionToken(scope, cfg.EncryptionKey)
 		if err != nil {
 			return fmt.Errorf("sign OA guest agent scope: %w", err)

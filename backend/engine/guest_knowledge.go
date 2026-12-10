@@ -70,7 +70,26 @@ func RunGuestKnowledgeWithScope(ctx context.Context, client FlowRunner, flow Lan
 // guest whose own 1:1 chat has memory (chatmemory PromptContext), added to
 // the prompt as for a personal Zalo guest; "" adds nothing.
 func RunGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text, permission, prompt, memory string, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, "", PromptKnowledgeImages, prompt, memory, false, false, rules)
+	return runOAGuestKnowledge(ctx, client, flow, key, tenantID, guestKnowledgeSessionID(tenantID, scope), text, permission, prompt, memory, rules)
+}
+
+// PreviewOAGuestKnowledge uses the OA guest rules in an isolated test session.
+func PreviewOAGuestKnowledge(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, sessionID, text, permission, prompt string, rules GuestKnowledgeRules) (LangflowResult, error) {
+	return runOAGuestKnowledge(ctx, client, flow, key, tenantID, sessionID, text, permission, prompt, "", rules)
+}
+
+func runOAGuestKnowledge(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, sessionID, text, permission, prompt, memory string, rules GuestKnowledgeRules) (LangflowResult, error) {
+	if rules.Knowledge {
+		prompt = WithKnowledgeGrounding(prompt)
+	}
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, sessionID, text, permission, "", PromptKnowledgeImages, prompt, memory, false, false, rules)
+}
+
+func guestKnowledgeSessionID(tenantID, scope string) string {
+	if scope == "" {
+		return ""
+	}
+	return fmt.Sprintf("zalo-guest-%x", sha256.Sum256([]byte(tenantID+"\x00"+scope)))
 }
 
 // RunPersonalZaloGuestKnowledge uses the public knowledge grant and the
@@ -80,7 +99,7 @@ func RunGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow La
 // memory is what earlier sessions taught about this chat (chatmemory
 // PromptContext), added to the prompt; "" adds nothing.
 func RunPersonalZaloGuestKnowledge(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text, permission, guide, memory, handoverGuide string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, handoverGuide, memory, complaints, false, rules)
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, guestKnowledgeSessionID(tenantID, scope), text, permission, guide, PromptPZKnowledgeImages, handoverGuide, memory, complaints, false, rules)
 }
 
 // RunPersonalZaloGuestDraft uses the guest knowledge grant with the tenant's
@@ -90,7 +109,7 @@ func RunPersonalZaloGuestKnowledge(ctx context.Context, client FlowRunner, flow 
 func RunPersonalZaloGuestDraft(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text, permission, publicPrompt, guide string, complaints bool, rules GuestKnowledgeRules) (LangflowResult, error) {
 	// Let a staff draft consider the actual conversation before deciding that it needs human help.
 	// The same guest token still prevents access to ERP.
-	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, scope, text, permission, guide, PromptPZKnowledgeImages, publicPrompt, "", complaints, true, rules)
+	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, guestKnowledgeSessionID(tenantID, scope), text, permission, guide, PromptPZKnowledgeImages, publicPrompt, "", complaints, true, rules)
 }
 
 func guestKnowledgePrompt(tenantID string, rules GuestKnowledgeRules) string {
@@ -107,7 +126,7 @@ func guestKnowledgePrompt(tenantID string, rules GuestKnowledgeRules) string {
 	return prompt
 }
 
-func runGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, scope, text, permission, guide, imagePromptKey, publicPrompt, memory string, complaints, draft bool, rules GuestKnowledgeRules) (LangflowResult, error) {
+func runGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, session, text, permission, guide, imagePromptKey, publicPrompt, memory string, complaints, draft bool, rules GuestKnowledgeRules) (LangflowResult, error) {
 	if !complaints && !draft && guestKnowledgeRequiresVerification(text) {
 		return LangflowResult{Text: GuestKnowledgeVerificationReply}, nil
 	}
@@ -119,7 +138,7 @@ func runGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow La
 		return LangflowResult{Text: unavailable}, nil
 	}
 	// A native agent answers without the tenant's Langflow flow.
-	if !(RunsWithoutLangflow(client) || GuestKnowledgeConfigured(flow)) || key == "" || tenantID == "" || scope == "" {
+	if !(RunsWithoutLangflow(client) || GuestKnowledgeConfigured(flow)) || key == "" || tenantID == "" || session == "" {
 		if draft {
 			return LangflowResult{Text: unavailable}, nil
 		}
@@ -129,7 +148,6 @@ func runGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow La
 	if err != nil {
 		return LangflowResult{}, err
 	}
-	session := fmt.Sprintf("zalo-guest-%x", sha256.Sum256([]byte(tenantID+"\x00"+scope)))
 	prompt := guestKnowledgePrompt(tenantID, rules)
 	if publicPrompt = strings.TrimSpace(publicPrompt); publicPrompt != "" {
 		if imagePromptKey == PromptPZKnowledgeImages {

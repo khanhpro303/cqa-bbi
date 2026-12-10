@@ -554,6 +554,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.POST("/knowledge/url", middleware.RequirePermission("knowledge", "w"), middleware.RateLimit(12), handlers.CreateKnowledgeURL)
 			tenant.POST("/knowledge/search", middleware.RequirePermission("knowledge", "r"), handlers.SearchKnowledgeTest)
 			tenant.GET("/knowledge/tags", middleware.RequireAnyPermission("knowledge:r", "ai_agents:r"), handlers.ListKnowledgeTags)
+			tenant.GET("/knowledge/chat-preview/channels", middleware.RequirePermission("knowledge", "r"), handlers.ListKnowledgePreviewChannels)
 			tenant.POST("/knowledge/chat-preview", middleware.RequirePermission("knowledge", "r"), middleware.RateLimit(12), handlers.NewKnowledgeChatPreview(cfg))
 			tenant.POST("/knowledge/import-astra", middleware.RequireRole("owner", "admin"), handlers.ImportKnowledgeFromAstra)
 			tenant.GET("/knowledge/parser", middleware.RequireAnyPermission("knowledge:r", "settings:r"), handlers.GetKnowledgeParser)
