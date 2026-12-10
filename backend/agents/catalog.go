@@ -43,6 +43,7 @@ var toolCatalog = []ToolInfo{
 	{Name: "search_product_variants", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "inventory_by_sku", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "inventory_by_line", Group: ToolGroupProducts, Tiers: bothTiers},
+	{Name: "lookup_incoming_stock", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "lookup_b2b_promotions", Group: ToolGroupProducts, Tiers: bothTiers},
 	{Name: "find_customer", Group: ToolGroupCustomers, Tiers: bothTiers},
 	{Name: "lookup_order", Group: ToolGroupOrders, Tiers: bothTiers},

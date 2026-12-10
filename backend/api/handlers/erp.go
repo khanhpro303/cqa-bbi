@@ -178,6 +178,11 @@ func ERPQuery(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden_token"})
 		return
 	}
+	incomingStock := c.GetString(erpMCPToolContextKey) == engine.ToolLookupIncomingStock
+	if incomingStock && permCtx.GroupGuest {
+		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden_scope"})
+		return
+	}
 	// Legacy Langflow HTTP callers bypass the MCP wrapper. Record their
 	// authorized result or refusal against the same signed attempt.
 	if permCtx.ERPReadAttemptID != "" && c.GetString(erpMCPToolContextKey) == "" {
@@ -688,6 +693,12 @@ func ERPQuery(c *gin.Context) {
 		DB:       erpDB,
 		Login:    erpLogin,
 		Password: erpPassword,
+	}
+	if incomingStock {
+		respondWithIncomingStock(c, client, permCtx, scopeType, productGroups, brandFilter, allBrands, incomingStockQuery{
+			Search: req.Search, ByLine: req.ExactWebName, Color: req.Color, Size: req.Size,
+		})
+		return
 	}
 
 	if req.RequestedQuantity != nil {
