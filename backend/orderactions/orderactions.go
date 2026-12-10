@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -60,6 +61,8 @@ const (
 	StatusSuperseded     = "superseded"
 	StatusDebtHold       = "debt_hold"
 	StatusDebtUnverified = "debt_unverified"
+	StatusFamilyChanged  = "family_changed"
+	StatusFamilyPending  = "family_pending"
 )
 
 // Cloudify TRANG_THAI codes (see cloudifyorders.StatusName and
@@ -235,16 +238,35 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 	}
 
 	delete(body, ZaloOrderNoteRevisionField)
-	endpoint, body := orderWriteRequest(action, body)
 	// Detach from the turn's context: once the request is sent, the result
 	// must be recorded even if the worker's own deadline fires.
 	writeCtx := context.WithoutCancel(ctx)
+	parent, numbered := body[SupplementOrderParentField]
+	delete(body, SupplementOrderParentField)
 	if action.Kind == KindCreate {
 		if err := refreshCreateDebtHold(ctx, &action, body); err != nil {
 			finish(writeCtx, action, StatusFailed, "", "", err.Error())
 			return Outcome{}, fmt.Errorf("refresh order debt hold: %w", err)
 		}
 	}
+	if numbered {
+		parentCode, ok := parent.(string)
+		if !ok {
+			finish(writeCtx, action, StatusFamilyChanged, "", "", "invalid stored order parent")
+			return Outcome{Status: StatusFamilyChanged, Message: supplementOrderChangedText}, nil
+		}
+		release, err := allocateSupplementOrder(ctx, &action, body, parentCode, writer, now)
+		if err != nil {
+			status, message := StatusFamilyChanged, supplementOrderChangedText
+			if errors.Is(err, cloudifyorders.ErrOrderFamilyPending) {
+				status, message = StatusFamilyPending, supplementOrderPendingText
+			}
+			finish(writeCtx, action, status, "", "", err.Error())
+			return Outcome{Status: status, OrderCode: action.OrderCode, Message: message}, nil
+		}
+		defer release()
+	}
+	endpoint, body := orderWriteRequest(action, body)
 	raw, err := writer.WriteJSON(writeCtx, "POST", endpoint, body)
 	if err != nil {
 		if errors.Is(err, pkg.ErrCloudifyRejected) {
@@ -252,7 +274,7 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 			return Outcome{Status: StatusFailed, Message: failedText(action)}, nil
 		}
 		finish(writeCtx, action, StatusUnknown, "", "", err.Error())
-		return Outcome{Status: StatusUnknown, Message: unknownText(action)}, nil
+		return Outcome{Status: StatusUnknown, OrderCode: action.OrderCode, Message: unknownText(action)}, nil
 	}
 
 	code := action.OrderCode
@@ -263,7 +285,12 @@ func Commit(ctx context.Context, id, zaloUserID string, writer Writer) (Outcome,
 			return Outcome{Status: StatusUnknown, OrderCode: code, Message: unknownText(action)}, nil
 		}
 	} else if action.Kind == KindCreate {
-		if created, ok := CreatedOrderCode(raw); ok {
+		created, ok := CreatedOrderCode(raw)
+		if numbered && (!ok || !strings.EqualFold(created, code)) {
+			finish(writeCtx, action, StatusUnknown, "", string(raw), "Cloudify returned an unverified supplemental order code")
+			return Outcome{Status: StatusUnknown, OrderCode: code, Message: unknownText(action)}, nil
+		}
+		if ok {
 			code = created
 		}
 	}
@@ -331,6 +358,10 @@ func ConfirmedDraftReply(action models.OrderAction) string {
 		return ApprovalDebtHoldMessage
 	case StatusDebtUnverified:
 		return ApprovalDebtUnavailableMessage
+	case StatusFamilyChanged:
+		return supplementOrderChangedText
+	case StatusFamilyPending:
+		return supplementOrderPendingText
 	case StatusFailed:
 		if IsApprovalKind(action.Kind) {
 			return fmt.Sprintf("Dạ ERP đã từ chối yêu cầu %s. Trạng thái duyệt của đơn %s chưa thay đổi.", kindLabel(action.Kind), action.OrderCode)
@@ -339,6 +370,9 @@ func ConfirmedDraftReply(action models.OrderAction) string {
 	case StatusUnknown:
 		if IsApprovalKind(action.Kind) {
 			return fmt.Sprintf("Dạ chưa xác định được ERP đã %s %s hay chưa. Cần đối chiếu trên Cloudify trước khi gửi yêu cầu mới.", kindLabel(action.Kind), action.OrderCode)
+		}
+		if _, _, numbered := cloudifyorders.SplitOrderCode(action.OrderCode); action.Kind == KindCreate && numbered {
+			return unknownText(action)
 		}
 		return "Dạ chưa xác định được ERP đã ghi đơn hay chưa. Cần đối chiếu trên Cloudify trước khi gửi yêu cầu mới."
 	case StatusExecuting:

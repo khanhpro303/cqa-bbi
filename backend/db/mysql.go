@@ -140,6 +140,8 @@ func AutoMigrate() error {
 		&models.CampaignFollowUpDelivery{},
 		&models.OrderAction{},
 		&models.OrderCart{},
+		&models.ChatOrderFamily{},
+		&models.ChatOrderNumber{},
 		&models.CustomerCase{},
 		&models.InternalWorkAttachment{},
 		&models.InternalWorkMessageLink{},

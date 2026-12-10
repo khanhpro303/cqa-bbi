@@ -123,38 +123,69 @@ func DeliverPending(ctx context.Context, database *gorm.DB, tenantID string, set
 		return 0, err
 	}
 	done := 0
-	for _, event := range events {
+	for _, group := range orderProgressEventGroups(events, now, true) {
 		if ctx.Err() != nil {
 			break
 		}
-		var status, note string
-		if event.Kind == KindCreated && settings.NotifyEnabled && settings.NotifyKinds[event.Kind] && createdByChatbot(ctx, database, tenantID, event.OrderCode) {
-			// The customer ordered in the chat and already got the bot's
-			// closing message; a second "order created" notice is noise.
-			status, note = DeliverySkipped, "chatbot_order"
-		} else {
-			status, note = deliverOne(ctx, database, tenantID, event, settings, sender, now)
+		ready := len(group) > 1
+		if ready && IsOrderProgressKind(group[0].Kind) {
+			ready = orderProgressGroupReady(ctx, database, group)
 		}
-		updates := map[string]any{"delivery_status": status, "delivery_note": truncate(note, 250), "attempts": event.Attempts + 1}
-		if status == DeliverySent {
-			updates["delivered_at"] = now
+		if ready {
+			event, groupedSettings := aggregateOrderProgress(group, settings)
+			groupCtx := withOrderProgressGroup(ctx, group)
+			status, note := deliverOne(groupCtx, database, tenantID, event, groupedSettings, sender, now)
+			err := database.Transaction(func(tx *gorm.DB) error {
+				for _, child := range group {
+					if _, err := updateDeliveryEvent(groupCtx, tx, tenantID, child, status, note, now); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return done, err
+			}
+			if status != DeliveryPending {
+				done += len(group)
+			}
+			continue
 		}
-		if status == DeliveryPending {
-			updates["next_attempt_at"] = now.Add(retryDelay(event.Attempts + 1))
-		}
-		updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-		err := database.WithContext(updateCtx).Model(&models.CloudifyOrderEvent{}).
-			Where("tenant_id = ? AND id = ? AND delivery_status = ?", tenantID, event.ID, DeliveryPending).
-			Updates(updates).Error
-		cancel()
-		if err != nil {
-			return done, err
-		}
-		if status != DeliveryPending {
-			done++
+		for _, event := range group {
+			var status, note string
+			if event.Kind == KindCreated && settings.NotifyEnabled && settings.NotifyKinds[event.Kind] && createdByChatbot(ctx, database, tenantID, event.OrderCode) {
+				// The customer ordered in the chat and already got the bot's
+				// closing message; a second "order created" notice is noise.
+				status, note = DeliverySkipped, "chatbot_order"
+			} else {
+				status, note = deliverOne(ctx, database, tenantID, event, settings, sender, now)
+			}
+			finished, err := updateDeliveryEvent(ctx, database, tenantID, event, status, note, now)
+			if err != nil {
+				return done, err
+			}
+			if finished {
+				done++
+			}
 		}
 	}
 	return done, nil
+}
+
+func updateDeliveryEvent(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent, status, note string, now time.Time) (bool, error) {
+	updates := map[string]any{"delivery_status": status, "delivery_note": truncate(note, 250), "attempts": event.Attempts + 1}
+	if status == DeliverySent {
+		updates["delivered_at"] = now
+	}
+	if status == DeliveryPending {
+		updates["next_attempt_at"] = now.Add(retryDelay(event.Attempts + 1))
+	}
+	updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	err := database.WithContext(updateCtx).Model(&models.CloudifyOrderEvent{}).
+		Where("tenant_id = ? AND id = ? AND delivery_status = ?", tenantID, event.ID, DeliveryPending).
+		Updates(updates).Error
+	return status != DeliveryPending, err
 }
 
 func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent, settings Settings, sender Sender, now time.Time) (string, string) {
@@ -180,7 +211,7 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 		return DeliverySkipped, "stale"
 	}
 	if IsOrderProgressKind(event.Kind) {
-		skip, err := checkOrderProgressSnapshot(ctx, database, tenantID, event)
+		skip, err := checkOrderProgressGroupSnapshot(ctx, database, tenantID, event)
 		if err != nil {
 			return retryOrFail(event, "order snapshot: "+err.Error())
 		}
@@ -217,6 +248,7 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 		if err != nil {
 			return retryOrFail(event, err.Error())
 		}
+		pricelessText = appendOrderGroupCodes(ctx, pricelessText)
 	}
 	// Groups with an owner get the order without prices; the owner gets the
 	// priced one privately (owner notices).
@@ -266,6 +298,7 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 		if text == "" {
 			return DeliverySkipped, "empty_template"
 		}
+		text = appendOrderGroupCodes(ctx, text)
 		send = func(to Recipient) error { return sender.Send(ctx, tenantID, to, text) }
 		if track {
 			send = func(to Recipient) error {

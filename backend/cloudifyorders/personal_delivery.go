@@ -29,7 +29,7 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		return DeliverySkipped, false, nil
 	}
 	if IsOrderProgressKind(event.Kind) {
-		skip, err := checkOrderProgressSnapshot(ctx, database, event.TenantID, event)
+		skip, err := checkOrderProgressGroupSnapshot(ctx, database, event.TenantID, event)
 		if err != nil || skip != "" {
 			return DeliverySkipped, false, err
 		}
@@ -57,11 +57,26 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		if len(progress.Targets) == 0 {
 			return DeliverySkipped, false, nil
 		}
+		if group, _ := ctx.Value(orderProgressGroupContextKey{}).([]models.CloudifyOrderEvent); len(group) > 1 {
+			for _, child := range group {
+				progress.GroupEventIDs = append(progress.GroupEventIDs, child.ID)
+			}
+		}
 		if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
 			return "", false, err
 		}
 	} else if err := json.Unmarshal([]byte(event.InternbotDraftProgress), &progress); err != nil {
 		return "", false, fmt.Errorf("read personal Zalo delivery notice progress: %w", err)
+	}
+	if len(progress.GroupEventIDs) == 0 {
+		if group, _ := ctx.Value(orderProgressGroupContextKey{}).([]models.CloudifyOrderEvent); len(group) > 1 {
+			for _, child := range group {
+				progress.GroupEventIDs = append(progress.GroupEventIDs, child.ID)
+			}
+			if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
+				return "", false, err
+			}
+		}
 	}
 	var advanced, sent, uncertain bool
 	var retryErr error
@@ -80,7 +95,7 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 			return DeliverySkipped, advanced, nil
 		}
 		if IsOrderProgressKind(event.Kind) {
-			skip, err := checkOrderProgressSnapshot(ctx, database, event.TenantID, event)
+			skip, err := checkOrderProgressGroupSnapshot(ctx, database, event.TenantID, event)
 			if err != nil {
 				return "", advanced, err
 			}
@@ -101,6 +116,7 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		if body == "" {
 			return DeliverySkipped, advanced, nil
 		}
+		body = appendOrderGroupCodes(ctx, body)
 		if !target.Recipient.CustomerDelivery {
 			body = personalDeliveryDraftHeading(event, ma) + "\n" + body
 		}

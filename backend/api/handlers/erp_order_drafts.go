@@ -55,13 +55,14 @@ const orderDraftDescriptionSuffix = " Tool chỉ tạo BẢN NHÁP: hệ thống
 var erpMCPOrderTools = []erpMCPTool{
 	{
 		Name:        "draft_order_create",
-		Description: "Tạo nháp đơn đặt hàng mới khi người dùng muốn đặt hàng. Trước đó phải xác định đúng SKU (màu, size) bằng search_product_variants. customer_code chỉ cần cho nhân viên đặt hộ khách; khách hàng tự đặt thì bỏ trống. Giá do hệ thống lấy từ ERP." + orderDraftDescriptionSuffix,
+		Description: "Tạo nháp đơn đặt hàng khi người dùng muốn đặt hàng. Khi khách chỉ rõ đơn muốn đặt thêm, truyền parent_order_code. Trước đó phải xác định đúng SKU (màu, size) bằng search_product_variants. customer_code chỉ cần cho nhân viên đặt hộ khách; khách hàng tự đặt thì bỏ trống. Giá do hệ thống lấy từ ERP." + orderDraftDescriptionSuffix,
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"customer_code": map[string]any{"type": "string", "description": "Mã khách hàng (nhân viên đặt hộ). Khách tự đặt thì bỏ trống."},
-				"items":         orderDraftItemsSchema,
-				"note":          map[string]any{"type": "string", "description": "Ghi chú của người dùng cho đơn (địa chỉ, thời gian giao...)."},
+				"customer_code":     map[string]any{"type": "string", "description": "Mã khách hàng (nhân viên đặt hộ). Khách tự đặt thì bỏ trống."},
+				"parent_order_code": map[string]any{"type": "string", "description": "Mã cha hoặc mã con khách chỉ rõ khi đặt thêm cho đơn đã có. Không suy đoán mã."},
+				"items":             orderDraftItemsSchema,
+				"note":              map[string]any{"type": "string", "description": "Ghi chú của người dùng cho đơn (địa chỉ, thời gian giao...)."},
 			},
 			"required":             []string{"items"},
 			"additionalProperties": false,
@@ -70,7 +71,7 @@ var erpMCPOrderTools = []erpMCPTool{
 	},
 	{
 		Name:        "draft_order_update",
-		Description: "Tạo nháp sửa một đơn đặt hàng đã có (đổi số lượng, thêm hoặc bỏ dòng, thêm hoặc sửa ghi chú; nhân viên có thể đổi trạng thái). items chỉ liệt kê các dòng cần đổi, quantity là số lượng mới (0 để bỏ dòng). Ghi chú mặc định được thêm vào sau ghi chú đang có." + orderDraftDescriptionSuffix,
+		Description: "Tạo nháp sửa trực tiếp một đơn đặt hàng đã có khi khách muốn sửa đúng đơn đó (đổi số lượng, thêm hoặc bỏ dòng, thêm hoặc sửa ghi chú; nhân viên có thể đổi trạng thái). items chỉ liệt kê các dòng cần đổi, quantity là số lượng mới (0 để bỏ dòng). Ghi chú mặc định được thêm vào sau ghi chú đang có. Yêu cầu đặt thêm một đơn mới cùng mã gốc dùng order_cart_checkout với parent_order_code." + orderDraftDescriptionSuffix,
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -135,13 +136,14 @@ type orderDraftItem struct {
 }
 
 type orderDraftArgs struct {
-	CustomerCode string           `json:"customer_code"`
-	OrderCode    string           `json:"order_code"`
-	Items        []orderDraftItem `json:"items"`
-	Note         string           `json:"note"`
-	NoteMode     string           `json:"note_mode"`
-	Reason       string           `json:"reason"`
-	Status       string           `json:"status"`
+	CustomerCode    string           `json:"customer_code"`
+	OrderCode       string           `json:"order_code"`
+	ParentOrderCode string           `json:"parent_order_code"`
+	Items           []orderDraftItem `json:"items"`
+	Note            string           `json:"note"`
+	NoteMode        string           `json:"note_mode"`
+	Reason          string           `json:"reason"`
+	Status          string           `json:"status"`
 }
 
 // orderDraftError is a refusal the agent should relay to the user as is.
@@ -169,6 +171,7 @@ type orderLine struct {
 // orderDraftDeps are the outside calls a draft needs, swappable in tests.
 type orderDraftDeps struct {
 	findOrder         func(ctx context.Context, code string) (map[string]any, error)
+	checkOrderFamily  orderFamilyCheck
 	notify            func(ctx context.Context, permissions *engine.GroupPermissionContext, text string) error
 	checkDebtHold     orderDebtHoldCheck
 	checkApprovalHold orderDebtHoldCheck
@@ -214,6 +217,7 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 	client := &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: erpLogin, Password: erpPassword}
 	var sourceRevision string
 	deps := orderDraftDeps{
+		checkOrderFamily: liveOrderFamilyCheck(client),
 		findOrder: func(ctx context.Context, code string) (map[string]any, error) {
 			row, err := findCloudifyOrderForDraft(ctx, client, code)
 			if err == nil && row != nil && permissions.PersonalZalo {
@@ -314,7 +318,7 @@ func buildOrderDraft(ctx context.Context, permissions *engine.GroupPermissionCon
 	switch tool.Name {
 	case "draft_order_create":
 		action.Kind = orderactions.KindCreate
-		body, err = buildCreateDraft(ctx, permissions, scope, args, action, deps.checkDebtHold)
+		body, err = buildCreateDraft(ctx, permissions, scope, args, action, deps.checkDebtHold, deps.checkOrderFamily)
 	case "draft_order_update":
 		action.Kind = orderactions.KindUpdate
 		body, err = buildUpdateDraft(ctx, permissions, scope, args, action, deps)
@@ -356,18 +360,22 @@ func orderToolLabel(resource string) string {
 // draftTag marks the order note so staff can trace an order to its draft.
 func draftTag(id string) string { return "[CQA:" + id[:8] + "]" }
 
-// draftOrderCode is the MA_HOA_DON a chatbot order is created with.
-func draftOrderCode(id string) string {
-	return "CQA-" + time.Now().In(time.FixedZone("ICT", 7*3600)).Format("060102") + "-" + strings.ToUpper(id[:6])
-}
-
-func buildCreateDraft(ctx context.Context, permissions *engine.GroupPermissionContext, scope string, args orderDraftArgs, action *models.OrderAction, checkHold orderDebtHoldCheck) (map[string]any, error) {
+func buildCreateDraft(ctx context.Context, permissions *engine.GroupPermissionContext, scope string, args orderDraftArgs, action *models.OrderAction, checkHold orderDebtHoldCheck, checkFamily orderFamilyCheck) (map[string]any, error) {
 	code, name, err := resolveDraftCustomer(permissions, scope, args.CustomerCode)
 	if err != nil {
 		return nil, err
 	}
 	action.CustomerCode, action.CustomerName = code, name
 	action.CustomerERPMA = orderCustomerERPMA(permissions, code)
+	parent, err := supplementalOrderParent(args.ParentOrderCode)
+	if err != nil {
+		return nil, err
+	}
+	if parent != "" {
+		if err := validateSupplementOrder(ctx, action, parent, checkFamily); err != nil {
+			return nil, err
+		}
+	}
 	holdResult := startOrderDebtHoldCheck(ctx, action, checkHold)
 	lines, err := resolveDraftLines(permissions, args.Items, false)
 	if err != nil {
@@ -375,23 +383,24 @@ func buildCreateDraft(ctx context.Context, permissions *engine.GroupPermissionCo
 	}
 	note := strings.TrimSpace(draftTag(action.ID) + " " + strings.TrimSpace(args.Note))
 	lines[0].Note = note
-	// Cloudify keeps MA_HOA_DON exactly as sent, so give each draft its own
-	// code: it is the order number staff see, and it lets anyone find the
-	// order when a create timed out with an unknown outcome.
-	action.OrderCode = draftOrderCode(action.ID)
+	action.OrderCode = parent
 	body := map[string]any{
-		"TINH_TRANG":            orderactions.OrderStatusInProgress,
-		"MA_HOA_DON":            action.OrderCode,
-		"MA_KHACH_HANG":         code,
-		"TEN_KHACH_HANG":        name,
-		"GHI_CHU":               note,
-		"DON_DAT_HANG_CHI_TIET": lines,
+		"TINH_TRANG":                            orderactions.OrderStatusInProgress,
+		"MA_KHACH_HANG":                         code,
+		"TEN_KHACH_HANG":                        name,
+		"GHI_CHU":                               note,
+		"DON_DAT_HANG_CHI_TIET":                 lines,
+		orderactions.SupplementOrderParentField: parent,
 	}
 	if err := applyOrderDebtHold(action, body, <-holdResult); err != nil {
 		return nil, err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "📝 Xác nhận TẠO ĐƠN cho %s:\n", customerText(code, name))
+	if parent != "" {
+		fmt.Fprintf(&b, "📝 Xác nhận TẠO ĐƠN THÊM cho %s · Đơn gốc %s\n", customerText(code, name), parent)
+	} else {
+		fmt.Fprintf(&b, "📝 Xác nhận TẠO ĐƠN cho %s:\n", customerText(code, name))
+	}
 	writeLines(&b, lines, orderPricesHidden(context.Background(), permissions))
 	if n := strings.TrimSpace(args.Note); n != "" {
 		fmt.Fprintf(&b, "Ghi chú: %s\n", n)

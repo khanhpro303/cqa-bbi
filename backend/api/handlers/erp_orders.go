@@ -14,7 +14,7 @@ import (
 )
 
 // orderCodeRe matches standard and web order codes without matching part of a SKU.
-var orderCodeRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])([ĐD]H(?:WS)?[0-9]+)(?:$|[^\p{L}\p{N}_])`)
+var orderCodeRe = regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])([ĐD]H(?:WS)?[0-9]+(?:-[0-9]+)?)(?:$|[^\p{L}\p{N}_-])`)
 
 func extractOrderCode(search string) string {
 	if parts := orderCodeRe.FindStringSubmatch(search); len(parts) > 0 {

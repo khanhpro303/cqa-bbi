@@ -13,7 +13,7 @@ Khách (hoặc nhân viên đặt hộ) có thể lên một đơn hoàn chỉnh
 > **Khách:** à Storm lấy 2 cái, bỏ kính đi. Chốt
 > **Bot:** *(bản xác nhận đầy đủ: từng dòng, số lượng, đơn giá, tạm tính)* Trả lời 1 để lên đơn.
 > **Khách:** 1
-> **Bot:** ✅ Đã lên đơn CQA-261119-XXXXXX cho KH125 - Shop A. Đơn gồm 2 sản phẩm (3 món), tạm tính ... Bên em sẽ báo khi đơn đổi trạng thái.
+> **Bot:** ✅ Đã lên đơn DH0001 cho KH125 - Shop A. Đơn gồm 2 sản phẩm (3 món), tạm tính ... Bên em sẽ báo khi đơn đổi trạng thái.
 
 ### Cách hoạt động
 
@@ -21,7 +21,7 @@ Khách (hoặc nhân viên đặt hộ) có thể lên một đơn hoàn chỉnh
 - Agent gọi 4 tool MCP (cần quyền `order_create`):
   - `order_cart_update`: thêm, đổi số lượng (`op=set`), bỏ (`op=remove`) sản phẩm; trả lời câu hỏi chọn sản phẩm (`pending_id` + `option` hoặc `line`/`color`/`size`). Agent ghi `product` đúng như khách gõ, **backend** tự tìm SKU.
   - `order_cart_view`, `order_cart_clear`.
-  - `order_cart_checkout`: gửi bản xác nhận cuối cùng.
+  - `order_cart_checkout`: gửi bản xác nhận cuối cùng. Truyền `parent_order_code` nếu khách chỉ rõ mã cha hoặc mã con của đơn muốn đặt thêm.
 - Backend phân giải sản phẩm:
   - Tên khớp **nhiều dòng** (FF901 và FF901 Carbon): không đoán, trả câu hỏi `pending` kèm lựa chọn đánh số. Chỉ khi khách gõ đúng tên đầy đủ của một dòng mới tự chọn dòng đó.
   - Đã rõ dòng nhưng **thiếu màu/size**: hỏi lại, chỉ đưa các biến thể còn hàng ở kho tổng, kèm danh sách màu và size.
@@ -35,6 +35,12 @@ Khách (hoặc nhân viên đặt hộ) có thể lên một đơn hoàn chỉnh
 - Khi giỏ đang mở, câu trả lời ngắn như "2", "ok", "cái carbon" không bị bộ phân loại coi là tán gẫu và đóng phiên.
 - Cron theo dõi đơn không gửi thêm tin "đơn đã được tạo" cho đơn khách vừa chốt trong chat, nhưng vẫn báo khi đơn đổi trạng thái.
 
+### Mã đơn khi chatbot ghi Cloudify
+
+Mỗi tài khoản ERP có một mã cha cho các đơn chatbot tạo tự động trong ngày, tính theo giờ Việt Nam. Đơn đầu dùng mã cha, ví dụ `DH0001`. Lần thứ hai dùng `DH0001-2`, sau đó là `DH0001-3`. Khách khác và ngày mới nhận mã cha tiếp theo từ cùng dãy số. Quy tắc áp dụng cho giỏ hàng, nháp tạo trực tiếp và nhiệm vụ bán hàng.
+
+Nếu khách chỉ rõ mã cha hoặc mã con để đặt thêm, chatbot kiểm tra đúng nhóm đơn đó trên Cloudify. Mã con mới chỉ được cấp khi các đơn còn hiệu lực trước đó đã được duyệt. Hậu tố của đơn đã hủy vẫn được tính khi chọn số tiếp theo.
+
 ### Sửa cách bot lên đơn
 
 AI Engine → **Prompt cho các tác vụ AI** → **Lên đơn qua chatbot (giỏ hàng)**. Phần này được nối vào system prompt của bot khi người chat có quyền tạo đơn hoặc đang có giỏ dở. Phần giỏ hàng hiện tại và quy ước `[RICH_MESSAGE_SENT]` do hệ thống thêm, không sửa được. Chỉ áp dụng khi kênh hoặc AI Engine có system prompt; nếu để trống, flow dùng prompt riêng trong Langflow và bot chỉ biết giỏ hàng qua tool.
@@ -44,7 +50,7 @@ Sau khi deploy, mở node MCP Tools trong các flow Langflow v2 và làm mới d
 ## Luồng xử lý (bản nháp sửa, huỷ đơn)
 
 1. Agent trong Langflow gọi một trong ba tool MCP của `/mcp/erp/:tenantId`:
-   - `draft_order_create`: tham số `items` [{sku, quantity}], `note`. Nhân viên đặt hộ khách thì truyền thêm `customer_code`.
+   - `draft_order_create`: tham số `items` [{sku, quantity}], `note` và `parent_order_code` nếu đặt thêm theo mã cụ thể. Nhân viên đặt hộ khách thì truyền thêm `customer_code`.
    - `draft_order_update`: tham số `order_code`, `items` (chỉ các dòng cần đổi; quantity là số lượng mới, 0 để bỏ dòng), `note`, `note_mode` (`append` mặc định: thêm vào sau ghi chú cũ; `replace`: thay hẳn, chỉ khi người dùng nói rõ). Nhân viên được truyền thêm `status`. Giỏ hàng (`order_cart_update`, `order_cart_checkout`) cũng nhận `note_mode`.
    - `draft_order_cancel`: tham số `order_code`, `reason`. Huỷ đơn là chuyển `TRANG_THAI` sang `3`, không xoá đơn.
 2. Backend tự dựng nội dung đơn từ dữ liệu tin cậy:
@@ -58,7 +64,7 @@ Sau khi deploy, mở node MCP Tools trong các flow Langflow v2 và làm mới d
    - Câu khác: đi tiếp vào agent như bình thường, bản nháp vẫn chờ.
 5. Bản nháp được nhận bằng một lệnh UPDATE có điều kiện (`pending → executing`), nên mỗi bản nháp ghi lên ERP đúng một lần, kể cả khi Zalo gửi lặp tin nhắn.
    - Nếu Cloudify từ chối, bản nháp chuyển sang `failed`.
-   - Nếu hết thời gian chờ mà không rõ kết quả, bản nháp chuyển sang `unknown` và **không** tự gửi lại. Nhân viên tìm đơn theo mã `CQA-...` để kiểm tra.
+   - Nếu hết thời gian chờ mà không rõ kết quả, bản nháp chuyển sang `unknown` và **không** tự gửi lại. Nhân viên tra mã đơn đã cấp để đối chiếu Cloudify.
 
 ## Giữ đơn khi có công nợ quá hạn
 
@@ -88,7 +94,7 @@ Khách chỉ sửa hoặc huỷ được đơn ở trạng thái 0 hoặc 1. Nh�
 ## Những điều đã kiểm chứng trên Cloudify thật (18/11/2026)
 
 - `saorders/create` nhận mã dạng chữ cho `MA_KHACH_HANG`, `MA_HANG` và `DVT`.
-- Cloudify giữ nguyên `MA_HOA_DON` gửi lên và không tự sinh số. Vì vậy bot đặt mã `CQA-<yyMMdd>-<6 ký tự>`.
+- Cloudify giữ nguyên `MA_HOA_DON` gửi lên và không tự sinh số.
 - `GHI_CHU` cấp đơn **không** được lưu, cả khi tạo lẫn khi sửa (thử lại trên đơn CQA-TEST ngày 06/12/2026). `GHI_CHU` của từng dòng hàng thì được lưu. Vì vậy ghi chú và thẻ `[CQA:...]` được đặt ở dòng hàng đầu tiên. Khi sửa hoặc huỷ đơn, ghi chú mới và lý do huỷ cũng được ghi vào dòng đầu tiên. Ghi chú chung mà nhân viên gõ trong Cloudify thì bot chỉ đọc được, không sửa được.
 - Ô trống được Cloudify trả về là `false`. Bot đọc giá trị này thành rỗng.
 - Lần sửa nào không gửi `THOI_GIAN_TAO` thì Cloudify đổi ngày đơn thành hôm nay. Vì vậy bot gửi lại đúng ngày cũ.

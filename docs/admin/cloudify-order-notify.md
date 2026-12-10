@@ -142,7 +142,7 @@ Trong thẻ **Báo đơn hàng Cloudify cho khách qua Zalo**, bật **Theo dõi
 3. **Đang giao** khi phiếu xuất lên bảng kê giao hàng.
 4. **Đã giao** khi bảng kê chuyển sang **Hoàn thành**. Mỗi khách nhận tối đa một tin TB4 cho một bảng kê. Đơn có phiếu xuất giao không thành công trên cùng bảng kê được bỏ khỏi tin này, kể cả khi một phần đã giao. Mẫu mặc định là `Dạ đơn hàng {ma_don} của anh/chị đã được giao ạ.`
 
-Sửa bốn mẫu trong **Cấu hình chi tiết**. Hai mốc đầu có thể bật riêng và mỗi mốc được ghi nhận một lần cho mỗi đơn. TB4 mặc định tắt và cần quan sát thấy bảng kê chuyển trạng thái trước khi gửi. Thông báo gửi theo nhịp quét Cloudify, mặc định 30 giây. Webhook khi có cấu hình giúp CQA đọc lại trạng thái duyệt sớm hơn. Chatbot gửi đến nhóm khách đã liên kết trong CRM. Internbot gửi bản nháp vào nhóm giám thị.
+Sửa bốn mẫu trong **Cấu hình chi tiết**. Hai mốc đầu có thể bật riêng và mỗi mốc được ghi nhận một lần cho mỗi đơn. Nếu các đơn cùng mã cha, đúng cùng tài khoản ERP và cùng mốc đến hạn trong một lượt gửi, chatbot gửi một tin theo mã cha và liệt kê các mã con có trong lượt đó. Zalo OA cũng gộp các tin đổi trạng thái có cùng trạng thái cũ và mới. Phiếu xác nhận và thanh toán vẫn ghi theo mã đơn cụ thể để đối chiếu đúng số tiền. TB4 mặc định tắt và cần quan sát thấy bảng kê chuyển trạng thái trước khi gửi. Thông báo gửi theo nhịp quét Cloudify, mặc định 30 giây. Webhook khi có cấu hình giúp CQA đọc lại trạng thái duyệt sớm hơn. Chatbot gửi đến nhóm khách đã liên kết trong CRM. Internbot gửi bản nháp vào nhóm giám thị.
 
 ## Webhook (tuỳ chọn, độ trễ khoảng 1 giây)
 

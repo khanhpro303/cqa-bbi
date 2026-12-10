@@ -207,6 +207,8 @@ func TestExtractOrderCode(t *testing.T) {
 		{"canonical with diacritic", "ĐH000016", "ĐH000016"},
 		{"plain D prefix", "DH000016", "DH000016"},
 		{"web order", "đơn DHWS900001 sao rồi?", "DHWS900001"},
+		{"child order", "đơn DH0001-10 sao rồi?", "DH0001-10"},
+		{"child web order", "đơn DHWS900001-2", "DHWS900001-2"},
 		{"not embedded in a SKU", "SP-DHWS900001_A", ""},
 		{"lowercase diacritic", "đh9", "đh9"},
 		{"lowercase plain", "dh12", "dh12"},
