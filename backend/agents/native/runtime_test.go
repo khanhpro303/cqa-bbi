@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
@@ -325,16 +326,15 @@ func TestRunBudgetFeedback(t *testing.T) {
 		t.Fatalf("meter = %+v", meter)
 	}
 	system := model.requests[0].System
-	if !strings.HasPrefix(system, "Chỉ trả lời theo tài liệu.") || !strings.Contains(system, "Runtime budget: 2 tool calls") ||
-		model.requests[1].System != system || model.requests[2].System != system {
-		t.Fatal("feedback must use a stable system prompt on every request")
+	if system != "Chỉ trả lời theo tài liệu." || model.requests[1].System != system || model.requests[2].System != system {
+		t.Fatal("budget feedback must leave the system prompt intact")
 	}
 
 	decodeLast := func(req ai.ToolChatRequest, id string) (string, budgetFeedback) {
 		t.Helper()
 		last := req.Messages[len(req.Messages)-1]
 		header, toolResult, ok := strings.Cut(last.Text, "\nTool result:\n")
-		rawBudget, hasHeader := strings.CutPrefix(header, "Runtime budget: ")
+		rawBudget, hasHeader := strings.CutPrefix(header, "Runtime budget (internal): ")
 		var budget budgetFeedback
 		if last.Role != ai.RoleTool || last.ToolCallID != id || !ok || !hasHeader || json.Unmarshal([]byte(rawBudget), &budget) != nil {
 			t.Fatalf("invalid tool response: %+v", last)
@@ -363,22 +363,50 @@ func TestRunBudgetFeedback(t *testing.T) {
 }
 
 func TestRunMeterBaselineDoesNotChangeModelRequests(t *testing.T) {
+	for _, feedback := range []bool{false, true} {
+		t.Run(fmt.Sprintf("feedback=%t", feedback), func(t *testing.T) {
+			model := &scriptedModel{replies: []ai.ToolChatResponse{
+				reply("", 100, call("c1", "search_knowledge", `{}`)), reply("ok", 120),
+			}}
+			res, err := newRuntime(model, &fakeTools{listed: catalog}).Run(context.Background(), agents.RunInput{
+				Agent: debtAgent(), Input: "đổi trả?", SystemPrompt: "System", AgentToken: "a",
+				Meter: &agents.MeterOptions{Feedback: feedback},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Meter == nil || res.Meter.Feedback != feedback || res.Meter.ModelRounds != 2 || res.Meter.ToolCalls != 1 {
+				t.Fatalf("meter = %+v", res.Meter)
+			}
+			next := model.requests[1]
+			if model.requests[0].System != "System" || next.System != "System" ||
+				next.Messages[len(next.Messages)-1].Text != `{"tool":"search_knowledge","ok":true}` {
+				t.Fatal("ample budget must leave model requests intact")
+			}
+		})
+	}
+}
+
+func TestRunBudgetFeedbackNearParentDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	model := &scriptedModel{replies: []ai.ToolChatResponse{
 		reply("", 100, call("c1", "search_knowledge", `{}`)), reply("ok", 120),
 	}}
-	res, err := newRuntime(model, &fakeTools{listed: catalog}).Run(context.Background(), agents.RunInput{
-		Agent: debtAgent(), Input: "đổi trả?", SystemPrompt: "System", AgentToken: "a", Meter: &agents.MeterOptions{},
+	_, err := newRuntime(model, &fakeTools{listed: catalog}).Run(ctx, agents.RunInput{
+		Agent: debtAgent(), Input: "đổi trả?", SystemPrompt: "System", AgentToken: "a",
+		Meter: &agents.MeterOptions{Feedback: true},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Meter == nil || res.Meter.Feedback || res.Meter.ModelRounds != 2 || res.Meter.ToolCalls != 1 {
-		t.Fatalf("baseline meter = %+v", res.Meter)
+	if err != nil || len(model.requests) != 2 {
+		t.Fatalf("expected two model rounds: %v, %d rounds", err, len(model.requests))
 	}
 	next := model.requests[1]
-	if model.requests[0].System != "System" || next.System != "System" ||
-		next.Messages[len(next.Messages)-1].Text != `{"tool":"search_knowledge","ok":true}` {
-		t.Fatal("observing a turn must leave its model requests intact")
+	header, _, ok := strings.Cut(next.Messages[len(next.Messages)-1].Text, "\nTool result:\n")
+	payload, prefixed := strings.CutPrefix(header, "Runtime budget (internal): ")
+	var feedback budgetFeedback
+	if !ok || !prefixed || json.Unmarshal([]byte(payload), &feedback) != nil ||
+		feedback.RemainingMS < 0 || feedback.RemainingMS > 5000 || feedback.ToolCallsRemaining != DefaultMaxToolCalls-1 {
+		t.Fatalf("wrong meter near parent deadline: %s", header)
 	}
 }
 

@@ -168,7 +168,17 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 			OutputTokens: usage.OutputTokens, ReportedCostUSD: result.Usage.ReportedCostUSD}).UsageCostUSD()
 		out["reply"] = strings.TrimSpace(answer)
 		out["runtime"] = runtimeName
-		out["usage"] = usage
+		costSource := "unavailable"
+		switch {
+		case result.Usage.ReportedCostUSD != nil && *result.Usage.ReportedCostUSD >= 0:
+			costSource = "reported"
+		case usage.CostUSD > 0:
+			costSource = "estimated"
+		}
+		out["usage"] = struct {
+			agentConsoleUsage
+			CostSource string `json:"cost_source"`
+		}{usage, costSource}
 		if result.Meter != nil {
 			out["meter"] = result.Meter
 		}

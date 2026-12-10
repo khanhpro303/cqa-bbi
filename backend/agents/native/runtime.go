@@ -32,6 +32,8 @@ const (
 	// tool call of the turn, retries included (a Langflow turn gets 60s for
 	// one call).
 	DefaultTurnTimeout = 2 * time.Minute
+	// Leave time for a final response once the clock becomes a constraint.
+	budgetFeedbackTimeReserve = 10 * time.Second
 )
 
 // Model is the agent's model client.
@@ -114,16 +116,11 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 	if budget <= 0 {
 		budget = DefaultMaxToolCalls
 	}
-	system := in.SystemPrompt
 	var meter *agents.TurnMeter
 	if in.Meter != nil {
 		meter = &agents.TurnMeter{Feedback: in.Meter.Feedback}
 		if len(tools) > 0 {
 			meter.ToolCallLimit = budget
-		}
-		if meter.Feedback {
-			system += fmt.Sprintf("\n\nRuntime budget: %d tool calls and up to %d seconds for this turn. After each tool batch, the runtime may prefix its last response with a Runtime budget header, followed by Tool result and that tool's data. Use the budget to decide whether to continue or answer. Keep these runtime details out of the user reply.",
-				meter.ToolCallLimit, max(0, time.Until(deadline).Round(time.Second)/time.Second))
 		}
 	}
 	messages := conversation(in.History, in.Input)
@@ -133,7 +130,7 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 	calls := 0
 	for round := 0; ; round++ {
 		req := ai.ToolChatRequest{
-			System: system, Messages: messages, Tools: tools,
+			System: in.SystemPrompt, Messages: messages, Tools: tools,
 			Temperature: agent.Options.Temperature,
 		}
 		// The budget is spent (or the model keeps asking for tools it may
@@ -187,20 +184,25 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 				Text: capText(result.Text, maxToolResultChars), IsError: result.IsError,
 			})
 		}
-		if meter != nil && meter.Feedback {
-			last := &messages[len(messages)-1]
-			remaining := budget - calls
-			if round+1 > budget {
-				remaining = 0
-			}
-			last.Text = withBudgetFeedback(last.Text, budgetFeedback{
-				ToolCallsRemaining:  remaining,
-				ElapsedMS:           time.Since(started).Milliseconds(),
-				RemainingMS:         max(0, time.Until(deadline).Milliseconds()),
-				PreviousInputTokens: meter.LastInputTokens,
-				ReportedCostUSD:     usage.ReportedCostUSD,
-			})
+		if meter == nil || !meter.Feedback {
+			continue
 		}
+		remaining := budget - calls
+		if round+1 > budget {
+			remaining = 0
+		}
+		remainingTime := time.Until(deadline)
+		if remaining > 1 && remainingTime > budgetFeedbackTimeReserve {
+			continue
+		}
+		last := &messages[len(messages)-1]
+		last.Text = withBudgetFeedback(last.Text, budgetFeedback{
+			ToolCallsRemaining:  remaining,
+			ElapsedMS:           time.Since(started).Milliseconds(),
+			RemainingMS:         max(0, remainingTime.Milliseconds()),
+			PreviousInputTokens: meter.LastInputTokens,
+			ReportedCostUSD:     usage.ReportedCostUSD,
+		})
 	}
 }
 
@@ -219,7 +221,7 @@ func withBudgetFeedback(text string, feedback budgetFeedback) string {
 	if err != nil {
 		return text
 	}
-	return "Runtime budget: " + string(payload) + "\nTool result:\n" + text
+	return "Runtime budget (internal): " + string(payload) + "\nTool result:\n" + text
 }
 
 // agentTools lists the tools the turn may call: those the MCP server lists

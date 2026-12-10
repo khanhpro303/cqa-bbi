@@ -145,7 +145,9 @@
                 <AIModelIcon v-if="result.usage.model" :model="result.usage.model" :provider="result.usage.provider" :size="14" />
                 <span>{{ result.usage.model || result.runtime }}</span>
               </span>
-              <span>{{ ' · ' }}{{ result.usage.input_tokens + result.usage.output_tokens }} tokens{{ result.usage.estimated ? ` (${$t('ag_test_estimated')})` : '' }} · ${{ result.usage.cost_usd.toFixed(4) }}</span>
+              <span>{{ ' · ' }}{{ result.usage.input_tokens + result.usage.output_tokens }} tokens{{ result.usage.estimated ? ` (${$t('ag_test_estimated')})` : '' }}</span>
+              <span v-if="result.usage.cost_source === 'unavailable'" data-testid="test-cost-unavailable">· {{ $t('ag_test_cost_unavailable') }}</span>
+              <span v-else>· ${{ result.usage.cost_usd.toFixed(4) }}{{ result.usage.cost_source === 'estimated' ? ` (${$t('ag_test_estimated')})` : '' }}</span>
             </div>
             <div v-if="result.meter" class="field-hint tabular mt-2" data-testid="test-meter">
               <div>{{ $t(result.meter.feedback ? 'ag_test_meter_feedback' : 'ag_test_meter_baseline', {
@@ -187,7 +189,15 @@ interface ConsoleResult {
   reply?: string
   runtime?: string
   session_id?: string
-  usage?: { provider: string, model: string, input_tokens: number, output_tokens: number, estimated: boolean, cost_usd: number }
+  usage?: {
+    provider: string
+    model: string
+    input_tokens: number
+    output_tokens: number
+    estimated: boolean
+    cost_usd: number
+    cost_source?: 'reported' | 'estimated' | 'unavailable'
+  }
   meter?: {
     feedback: boolean
     elapsed_ms: number

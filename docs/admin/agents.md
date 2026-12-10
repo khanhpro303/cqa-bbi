@@ -35,15 +35,15 @@ Nút **Thử** trên thẻ Bộ điều phối (trang Agents AI, quyền sửa c
 
 ### Thử phản hồi ngân sách cho agent native
 
-Với agent native có công cụ tìm kho tri thức, bật **Cho agent trả lời thử** và chọn **Cho model thấy ngân sách (agent native)**. Model thấy giới hạn lượt gọi công cụ và thời gian của lượt hiện tại. Sau mỗi nhóm gọi công cụ, runtime gửi thêm số lượt còn lại, thời gian đã dùng và còn lại, token đầu vào của yêu cầu model trước đó khi có số liệu, và chi phí được nhà cung cấp báo nếu đủ dữ liệu. Phần này chỉ áp dụng cho lượt thử có bật tùy chọn, trên phạm vi đọc kho tri thức.
+Với agent native có công cụ tìm kho tri thức, bật **Cho agent trả lời thử** và chọn **Cho model thấy ngân sách (agent native)**. Sau một nhóm gọi công cụ, runtime gửi trạng thái ngân sách nếu còn tối đa một lượt gọi hoặc tối đa 10 giây. Trạng thái gồm số lượt còn lại, thời gian đã dùng và còn lại, token đầu vào của yêu cầu trước nếu có, và chi phí được nhà cung cấp báo nếu đủ dữ liệu. Phần này chỉ áp dụng cho lượt thử có bật tùy chọn, trên phạm vi đọc kho tri thức.
 
-Cả chế độ chuẩn và chế độ có phản hồi đều hiện thời gian chạy agent, số vòng model, số lượt gọi MCP và token đầu vào của yêu cầu cuối nếu nhà cung cấp báo. Thời gian chạy gồm gọi model và MCP, tính từ lúc bắt đầu runtime native sau bước điều phối. Dòng chi phí dùng số nhà cung cấp báo khi có đủ hoặc tính theo bảng giá hiện hành. Nếu nhà cung cấp chỉ trả token ở một số vòng, tổng token có thể thấp hơn thực tế.
+Cả chế độ chuẩn và chế độ có phản hồi đều hiện thời gian chạy agent, số vòng model, số lượt gọi MCP và token đầu vào của yêu cầu cuối nếu nhà cung cấp báo. Thời gian chạy gồm gọi model và MCP, tính từ lúc bắt đầu runtime native sau bước điều phối. Dòng chi phí ghi rõ khi dùng giá ước tính của CQA. Khi gateway thiếu chi phí và CQA thiếu bảng giá phù hợp, giao diện hiện “Chưa có số liệu chi phí”. Nếu nhà cung cấp chỉ trả token ở một số vòng, tổng token có thể thấp hơn thực tế.
 
 | FreeHand | Đối chiếu với CQA |
 | --- | --- |
 | Prompt mô tả môi trường ngắn, model tự chọn cách làm | CQA tách điều phối và agent chuyên môn. Giọng chung, prompt agent và quy tắc nghiệp vụ là các phần có thể đo riêng khi thử rút gọn prompt. |
 | Một công cụ thực thi và model tự chọn trình tự | Runtime native cho model chọn trong danh mục MCP đã lọc theo tenant, đối tượng, agent và quyền của lượt chat. Backend quyết định quyền dữ liệu, thao tác ghi, phê duyệt và gửi tin. |
-| Meter giữa các bước | Runtime native gửi phản hồi trong kết quả cuối của mỗi nhóm gọi công cụ. Hệ thống giữ ổn định prompt và các kết quả đã gửi ở vòng trước để hỗ trợ cache của nhà cung cấp. |
+| Meter giữa các bước | Runtime native gửi phản hồi trong kết quả cuối của một nhóm gọi công cụ khi lượt sắp chạm giới hạn. Prompt và các kết quả đã gửi ở vòng trước giữ nguyên giữa các yêu cầu. |
 | Model chọn phần ngữ cảnh giữ lại, runtime dự phòng khi hết cửa sổ | Native giữ lịch sử ngắn theo phiên trong Redis. Langflow quản lý bộ nhớ theo flow. Thử nghiệm tiếp theo có thể đo việc rút gọn kết quả tra cứu và giữ ID nguồn, rồi kiểm tra câu hỏi nối tiếp cần dữ liệu cũ. |
 
 Nguồn thiết kế gồm [prompt FreeHand](https://github.com/microsoft/FreeHand/blob/1abb49f5f7d4bf69e62a0f84397bcd0434687c2e/src/freehand/prompt.md), [vòng lặp FreeHand](https://github.com/microsoft/FreeHand/blob/1abb49f5f7d4bf69e62a0f84397bcd0434687c2e/src/freehand/runtime/agent.py#L1507-L1511) và [thí nghiệm của Microsoft Research](https://arxiv.org/html/2612.02442v2#S5). Kết quả trong bài báo phụ thuộc vào model và bộ bài thử.

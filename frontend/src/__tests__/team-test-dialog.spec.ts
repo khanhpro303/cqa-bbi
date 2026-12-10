@@ -106,6 +106,7 @@ it('opts a reply into native budget feedback and shows its measurements', async 
     agent: { id: 'a1', key: 'ban-hang', name: 'ban-hang' },
     reply: 'Dạ em gửi chính sách.',
     runtime: 'native',
+    usage: { provider: '9router', model: 'gpt-6.1-sol', input_tokens: 100, output_tokens: 20, estimated: false, cost_usd: 0, cost_source: 'unavailable' },
     meter: { feedback: true, elapsed_ms: 1400, model_rounds: 3, usage_rounds: 2, tool_calls: 2, tool_call_limit: 8, last_input_tokens: 360 },
   } })
   await vm.run()
@@ -115,4 +116,6 @@ it('opts a reply into native budget feedback and shows its measurements', async 
   expect(meter.text()).toContain('ag_test_meter_feedback')
   expect(meter.text()).toContain('ag_test_meter_last_input')
   expect(meter.text()).toContain('ag_test_meter_partial_usage')
+  expect(wrapper.get('[data-testid="test-cost-unavailable"]').text()).toContain('ag_test_cost_unavailable')
+  expect(wrapper.text()).not.toContain('$0.0000')
 })
