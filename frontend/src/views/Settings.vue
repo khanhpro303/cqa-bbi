@@ -14,7 +14,7 @@
               :title="tab.value === 'notifications' ? notificationRoutesTabLabel : $t(tab.label)"
               rounded="lg"
               color="primary"
-              @click="activeTab = tab.value"
+              @click="selectTab(tab.value)"
             />
           </v-list>
         </v-card>
@@ -281,7 +281,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
@@ -308,6 +308,7 @@ import {
 } from '../composables/aiModelCatalog'
 
 const route = useRoute()
+const router = useRouter()
 const authStore = useAuthStore()
 const i18n = useI18n()
 const t = i18n.t
@@ -333,6 +334,11 @@ const tabs = [
   { label: 'general', value: 'general', icon: 'mdi-cog' },
   { label: 'facebook_account', value: 'facebook', icon: 'mdi-facebook' },
 ]
+
+function selectTab(tab: string) {
+  activeTab.value = tab
+  void router.replace({ query: { ...route.query, tab }, hash: route.hash })
+}
 
 function focusProviderPriorities() {
   providerPriorities.value?.focus({ preventScroll: true })

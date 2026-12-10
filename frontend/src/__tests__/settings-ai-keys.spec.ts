@@ -6,10 +6,16 @@ import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import WorkCalendarSettings from '../components/settings/WorkCalendarSettings.vue'
 import { resetAIModelCatalog, useAIModelCatalog } from '../composables/aiModelCatalog'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), canEdit: vi.fn(), query: {} as Record<string, string> }))
+const mocks = vi.hoisted(() => ({
+  get: vi.fn(), put: vi.fn(), post: vi.fn(), canEdit: vi.fn(), replace: vi.fn(),
+  query: {} as Record<string, string>,
+}))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: mocks.canEdit }) }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: mocks.query }) }))
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: mocks.query, hash: '#section' }),
+  useRouter: () => ({ replace: mocks.replace }),
+}))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : key }),
 }))
@@ -37,6 +43,7 @@ describe('Settings > AI configuration', () => {
     resetAIModelCatalog()
     mocks.canEdit.mockReset().mockImplementation((resource: string) => resource === 'settings')
     mocks.query = {}
+    mocks.replace.mockReset().mockResolvedValue(undefined)
     settings = {
       ai_provider: 'openai',
       ai_model: 'gpt-5-mini',
@@ -82,6 +89,24 @@ describe('Settings > AI configuration', () => {
     expect(wrapper.getComponent(WorkCalendarSettings).props()).toMatchObject({
       tenantId: 'tenant-1',
       canEdit: true,
+    })
+    wrapper.unmount()
+  })
+
+  it('updates the URL on each tab selection while preserving other URL state', async () => {
+    mocks.query = { tab: 'ai', source: 'crm' }
+    const wrapper = await mountSettings()
+    await wrapper.get('v-list-item-stub[title="work_calendar_tab"]').trigger('click')
+    expect(wrapper.findComponent(WorkCalendarSettings).exists()).toBe(true)
+    expect(mocks.replace).toHaveBeenNthCalledWith(1, {
+      query: { source: 'crm', tab: 'work-calendar' },
+      hash: '#section',
+    })
+    await wrapper.get('v-list-item-stub[title="ai_config"]').trigger('click')
+    expect(wrapper.findComponent(TaskModelsPanel).exists()).toBe(true)
+    expect(mocks.replace).toHaveBeenNthCalledWith(2, {
+      query: { source: 'crm', tab: 'ai' },
+      hash: '#section',
     })
     wrapper.unmount()
   })
