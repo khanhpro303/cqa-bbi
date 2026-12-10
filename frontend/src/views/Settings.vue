@@ -14,7 +14,7 @@
               :title="tab.value === 'notifications' ? notificationRoutesTabLabel : $t(tab.label)"
               rounded="lg"
               color="primary"
-              @click="activeTab = tab.value"
+              @click="selectTab(tab.value)"
             />
           </v-list>
         </v-card>
@@ -267,6 +267,11 @@
         </v-card>
 
         <NotificationRoutesSettings v-if="activeTab === 'notifications'" :tenant-id="tenantId" />
+        <WorkCalendarSettings
+          v-if="activeTab === 'work-calendar'"
+          :tenant-id="tenantId"
+          :can-edit="authStore.canEdit('settings')"
+        />
       </v-col>
     </v-row>
 
@@ -276,13 +281,14 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
 import AIProviderIcon from '../components/AIProviderIcon.vue'
 import FacebookAccountManager from '../components/FacebookAccountManager.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import NotificationRoutesSettings from '../components/settings/NotificationRoutesSettings.vue'
+import WorkCalendarSettings from '../components/settings/WorkCalendarSettings.vue'
 import { notificationRoutesText } from '../components/settings/notificationRoutesLocale'
 import { useAuthStore } from '../stores/auth'
 import {
@@ -302,13 +308,14 @@ import {
 } from '../composables/aiModelCatalog'
 
 const route = useRoute()
+const router = useRouter()
 const authStore = useAuthStore()
 const i18n = useI18n()
 const t = i18n.t
 const locale = i18n.locale ?? ref('vi')
 const tenantId = computed(() => route.params.tenantId as string)
 
-const settingsTabs = ['ai', 'analysis', 'notifications', 'general', 'facebook']
+const settingsTabs = ['ai', 'analysis', 'notifications', 'work-calendar', 'general', 'facebook']
 const requestedTab = typeof route.query.tab === 'string' && settingsTabs.includes(route.query.tab) ? route.query.tab : ''
 const activeTab = ref(typeof route.query.facebook_link === 'string' ? 'facebook' : requestedTab || 'ai')
 const providerPriorities = ref<HTMLElement | null>(null)
@@ -323,9 +330,15 @@ const tabs = [
   { label: 'ai_config', value: 'ai', icon: 'mdi-robot' },
   { label: 'analysis_settings', value: 'analysis', icon: 'mdi-chart-bar' },
   { label: '', value: 'notifications', icon: 'mdi-bell-cog-outline' },
+  { label: 'work_calendar_tab', value: 'work-calendar', icon: 'mdi-calendar-week' },
   { label: 'general', value: 'general', icon: 'mdi-cog' },
   { label: 'facebook_account', value: 'facebook', icon: 'mdi-facebook' },
 ]
+
+function selectTab(tab: string) {
+  activeTab.value = tab
+  if (route.query.tab !== tab) void router.replace({ query: { ...route.query, tab } })
+}
 
 function focusProviderPriorities() {
   providerPriorities.value?.focus({ preventScroll: true })

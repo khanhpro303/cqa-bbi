@@ -41,6 +41,23 @@ Vào **AI Engine**, mục **Báo đơn hàng Cloudify cho khách qua Zalo**:
 | Mẫu tin | xem `settings.go` | Biến: `{ma_don} {khach_hang} {trang_thai} {trang_thai_cu} {tong_tien} {ngay}` |
 | VietQR thanh toán | chưa cấu hình | Thêm các mã trong **Cấu hình chi tiết** và chọn mã dùng cho phiếu xác nhận. |
 
+## Cộng ngày làm việc trong mẫu tin Zalo
+
+Mẫu tin văn bản dùng được `[today]` cho ngày gửi theo giờ Việt Nam và `[today+N]` để cộng N ngày làm việc, bắt đầu đếm từ ngày kế tiếp. Ngày hiển thị theo dạng `dd/mm/yyyy`. Biến `{ngay}` vẫn hiển thị ngày của đơn hàng hoặc bảng kê.
+
+Trong **Cài đặt → Lịch làm việc**, đánh dấu các ngày công ty đi làm hằng tuần. Mặc định chọn Thứ Hai đến Thứ Bảy.
+
+Tạo tab Google Sheets riêng cho ngày nghỉ với cột **Ngày nghỉ** hoặc **date** và mỗi dòng một ngày theo DD/MM/YYYY hoặc YYYY-MM-DD. Xuất bản tab ở dạng CSV rồi dán link vào ô **Link Google Sheets ngày nghỉ**. CQA cần đọc được link ẩn danh và kiểm tra CSV khi lưu. Chỉ xuất bản tab dành cho lịch nghỉ. [Cách xuất bản một tab Google Sheets](https://support.google.com/docs/answer/183965)
+
+Nếu gửi vào Thứ Sáu, `[today+2]` hiển thị ngày Thứ Hai theo lịch mặc định. Nếu Sheet ghi Thứ Hai nghỉ thì kết quả là Thứ Ba. Để trống link để chỉ dùng lịch hằng tuần. CQA lưu kết quả đọc trong tối đa 5 phút. Khi nguồn đang cấu hình gặp lỗi, tin cần cộng ngày làm việc được đưa vào luồng thử lại.
+
+Mẫu **Thông báo 1 · Đơn đã duyệt, bắt đầu soạn** có thể dùng:
+
+```
+SOẠN HÀNG {ma_don}
+Đơn hàng {ma_don} của anh/chị đã được chuyển sang bộ phận kho và bắt đầu soạn. Nếu không có thay đổi về chi tiết đặt hàng, đơn hàng dự kiến sẽ được giao vào ngày [today+2].
+```
+
 ## Cấu hình VietQR thanh toán
 
 - Bấm **Thêm mã** và nhập tên, ngữ cảnh sử dụng, mã BIN, số tài khoản hoặc bí danh và tên chủ tài khoản. Ví dụ, tạo một mã để thu tiền đơn hàng và một mã để thu thêm phí vận chuyển. Tên và mô tả được lưu cùng từng mã để tích hợp AI có thể dùng sau này.

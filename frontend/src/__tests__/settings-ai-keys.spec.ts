@@ -3,12 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import Settings from '../views/Settings.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
+import WorkCalendarSettings from '../components/settings/WorkCalendarSettings.vue'
 import { resetAIModelCatalog, useAIModelCatalog } from '../composables/aiModelCatalog'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), canEdit: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn(), canEdit: vi.fn(), replace: vi.fn(), query: {} as Record<string, string> }))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: mocks.canEdit }) }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: {} }) }))
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: mocks.query }),
+  useRouter: () => ({ replace: mocks.replace }),
+}))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string, params?: Record<string, unknown>) => params ? `${key}:${JSON.stringify(params)}` : key }),
 }))
@@ -35,6 +39,8 @@ describe('Settings > AI configuration', () => {
   beforeEach(() => {
     resetAIModelCatalog()
     mocks.canEdit.mockReset().mockImplementation((resource: string) => resource === 'settings')
+    mocks.query = {}
+    mocks.replace.mockReset()
     settings = {
       ai_provider: 'openai',
       ai_model: 'gpt-5-mini',
@@ -71,6 +77,16 @@ describe('Settings > AI configuration', () => {
     mocks.canEdit.mockReturnValue(false)
     const wrapper = await mountSettings()
     expect(wrapper.getComponent(TaskModelsPanel).props('canEdit')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('opens the work calendar from its deep link and passes edit permission', async () => {
+    mocks.query = { tab: 'work-calendar' }
+    const wrapper = await mountSettings()
+    expect(wrapper.getComponent(WorkCalendarSettings).props()).toMatchObject({
+      tenantId: 'tenant-1',
+      canEdit: true,
+    })
     wrapper.unmount()
   })
 

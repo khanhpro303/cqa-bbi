@@ -156,7 +156,7 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 	for i := range progress.Targets {
 		target := &progress.Targets[i]
 		if target.Recipient.HidePrices {
-			ok, err := sendPricelessPersonalOrder(ctx, database, sender, event, ma, target)
+			ok, err := sendPricelessPersonalOrder(ctx, database, sender, event, ma, target, now)
 			advanced = advanced || ok
 			if err != nil {
 				retryErr = err
@@ -228,7 +228,7 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 // sendPricelessPersonalOrder posts the order without prices to a personal
 // Zalo group with an owner, or as a draft of that message to an Internbot
 // supervisor group. NextPage 1 marks it sent.
-func sendPricelessPersonalOrder(ctx context.Context, database *gorm.DB, sender InternbotDraftSender, event models.CloudifyOrderEvent, ma string, target *internbotDraftTarget) (bool, error) {
+func sendPricelessPersonalOrder(ctx context.Context, database *gorm.DB, sender InternbotDraftSender, event models.CloudifyOrderEvent, ma string, target *internbotDraftTarget, now time.Time) (bool, error) {
 	if target.Stopped != "" || target.NextPage > 0 {
 		return false, nil
 	}
@@ -251,7 +251,10 @@ func sendPricelessPersonalOrder(ctx context.Context, database *gorm.DB, sender I
 		}
 		return false, err
 	}
-	text := RenderForPricelessGroup(current, event)
+	text, err := RenderForPricelessGroup(ctx, current, event, now)
+	if err != nil {
+		return false, err
+	}
 	if text == "" {
 		target.Stopped = DeliverySkipped
 		return false, nil

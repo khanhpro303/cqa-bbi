@@ -103,19 +103,26 @@ func ownerNoticeKind(kind string) bool { return kind == KindCreated || kind == K
 
 // RenderForPricelessGroup is the notice a group with an owner gets instead
 // of the usual one: no unit price, amount, total or amount to collect.
-func RenderForPricelessGroup(settings Settings, event models.CloudifyOrderEvent) string {
-	switch {
-	case ownerNoticeKind(event.Kind):
-		return renderOrderNotice(settings.GroupTemplates[event.Kind], event, "", true)
-	case IsDeliveryKind(event.Kind) || IsOrderProgressKind(event.Kind):
+func RenderForPricelessGroup(ctx context.Context, settings Settings, event models.CloudifyOrderEvent, now time.Time) (string, error) {
+	if ownerNoticeKind(event.Kind) {
+		tpl, err := settings.WorkCalendar.resolveDates(ctx, settings.GroupTemplates[event.Kind], now)
+		if err != nil {
+			return "", err
+		}
+		return renderOrderNotice(tpl, event, "", true), nil
+	}
+	if IsDeliveryKind(event.Kind) || IsOrderProgressKind(event.Kind) {
 		// Hide the order total and the amount the shipper collects.
 		priceless := event
 		priceless.Total = 0
-		text := strings.NewReplacer("{tien_thu}", "", "{tong_tien}", "").Replace(settings.Templates[event.Kind])
-		return Render(text, priceless)
-	default:
-		return Render(settings.Templates[event.Kind], event)
+		tpl, err := settings.WorkCalendar.resolveDates(ctx, settings.Templates[event.Kind], now)
+		if err != nil {
+			return "", err
+		}
+		text := strings.NewReplacer("{tien_thu}", "", "{tong_tien}", "").Replace(tpl)
+		return Render(text, priceless), nil
 	}
+	return settings.renderNotice(ctx, event, now)
 }
 
 // RenderOwnerNotice fills an owner template and makes sure the text opens
@@ -363,7 +370,10 @@ func deliverOwnerNotice(ctx context.Context, database *gorm.DB, settings Setting
 	}
 	var advanced bool
 	var routes []string
-	ownerTemplate := settings.OwnerTemplates[event.Kind]
+	ownerTemplate, err := settings.WorkCalendar.resolveDates(ctx, settings.OwnerTemplates[event.Kind], now)
+	if err != nil {
+		return "", "", false, err
+	}
 	staffTemplate := ownerTemplate
 	if event.Kind == KindCreated && strings.Contains(ownerTemplate, "{giu_don_cong_no}") {
 		private, staff := ownerDebtHoldText(ctx, database, event, ma, settings.PaymentAccount)
