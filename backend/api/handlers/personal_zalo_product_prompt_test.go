@@ -33,6 +33,12 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 		customRuleID  = "product-color-confirmation"
 		draftRule     = "INTERNBOT SOẠN BẢN NHÁP TRA SẢN PHẨM"
 		toolsRule     = "CÔNG CỤ TRA SẢN PHẨM ĐƯỢC CẤP"
+		taiDatAsk     = "@Bbi - Châu dạ mái che có kèm theo ốc vặn không ạ\n@Bbi - Châu dạ với cho em xin giá của phụ kiện ạ"
+		taiDatPick    = "Dạ LS2 MX436 Evo ạ"
+		taiDatClarify = "Dạ, mình hỏi mái che của LS2 MX436 hay LS2 MX436 Evo ạ? Em kiểm tra cả giá mái che và ốc vặn đi kèm theo đúng mẫu giúp mình."
+		// Synthetic tool evidence for the replay, not actual ERP pricing or pack contents.
+		taiDatPrice = "Dạ, mái che LS2 MX436 Evo giá 240.000đ."
+		taiDatPack  = "Bộ mái che có kèm ốc vặn ạ."
 	)
 
 	database, err := gorm.Open(mysql.New(mysql.Config{
@@ -114,6 +120,7 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 			t.Errorf("unexpected Langflow request: %s key=%q", request.URL.Path, request.Header.Get("X-API-Key"))
 		}
 		var payload struct {
+			Input  string         `json:"input_value"`
 			Tweaks map[string]any `json:"tweaks"`
 		}
 		if err := json.NewDecoder(request.Body).Decode(&payload); err != nil {
@@ -131,7 +138,14 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 		} else {
 			captured.permission = *permission
 		}
-		_, _ = fmt.Fprint(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":"Dạ, em sẽ tra đúng dòng, màu/size, giá và tồn khả dụng ạ."}}}]}]}`)
+		reply := "Dạ, em sẽ tra đúng dòng, màu/size, giá và tồn khả dụng ạ."
+		switch payload.Input {
+		case taiDatAsk:
+			reply = taiDatClarify
+		case taiDatPick:
+			reply = taiDatPrice + " " + taiDatPack
+		}
+		_, _ = fmt.Fprintf(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, reply)
 	}))
 	t.Cleanup(flow.Close)
 
@@ -251,6 +265,41 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 			}
 		})
 	}
+
+	t.Run("Tài Đạt keeps the accessory price and included screws", func(t *testing.T) {
+		resourcesEnabled = true
+		request := personalZaloChatbotRequest{TenantID: tenantID, ChannelID: channelID, AccountExternalID: "10001",
+			ThreadType: personalZaloThreadGroup, ThreadID: "product-supervisor-group", SenderID: "20002", Text: taiDatAsk}
+		channel := models.Channel{ID: channelID}
+		identity := personalZaloERPIdentity{ID: "product-prompt-customer", AgentType: "public", CRMGroupID: crmGroupID,
+			Customer: models.ZaloCustomer{ID: "product-prompt-customer", TenantID: tenantID, CustomerCode: customerCode}}
+		ai := newPersonalZaloAI(cfg)
+		options := personalZaloAIOptions{scope: "tai-dat-accessory", identity: identity, plan: agents.Plan{Mode: agents.ModeLegacy}, draft: true}
+		previous := []string{"13:30 Nhân viên: Mình đang hỏi mái che dòng LS2 MX436 phải không ạ?"}
+		options.conversation = internbotConversation(tenantID, previous)
+		result, err := ai.generate(t.Context(), t.Context(), channel, request, settings, options)
+		if err != nil || result.reply != taiDatClarify {
+			t.Fatalf("clarifying both questions: got %q, err=%v", result.reply, err)
+		}
+		for _, want := range []string{previous[0], "tra giá mái che, không báo giá mũ", "Khi khách xác nhận, tiếp tục tất cả phần còn chờ", "Sơ đồ có linh kiện"} {
+			if !strings.Contains(captured.prompt, want) {
+				t.Errorf("clarification prompt lost %q", want)
+			}
+		}
+
+		request.Text = taiDatPick
+		options.conversation = internbotConversation(tenantID, append(previous,
+			"13:32 Khách: "+strings.Join(strings.Fields(taiDatAsk), " "), "13:33 Nhân viên: "+result.reply))
+		result, err = ai.generate(t.Context(), t.Context(), channel, request, settings, options)
+		if err != nil || !strings.Contains(result.reply, taiDatPrice) || !strings.Contains(result.reply, taiDatPack) {
+			t.Fatalf("reply after the customer picked the model: got %q, err=%v", result.reply, err)
+		}
+		for _, want := range []string{strings.Join(strings.Fields(taiDatAsk), " "), taiDatClarify} {
+			if !strings.Contains(captured.prompt, want) {
+				t.Errorf("follow-up prompt lost %q", want)
+			}
+		}
+	})
 }
 
 func equalStringSets(left, right []string) bool {
