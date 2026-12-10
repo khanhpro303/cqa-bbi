@@ -44,7 +44,7 @@ func IsZaloProductDefect(ctx context.Context, tenantID, turnID, text string) boo
 	if err != nil {
 		return false
 	}
-	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	result, err := provider.Client.AnalyzeChat(callCtx, zaloProductDefectPrompt, engine.UntrustedText(truncate(text, 4000)))
 	engine.RecordAITask(ctx, tenantID, zaloProductDefectTask, provider, result, err)
