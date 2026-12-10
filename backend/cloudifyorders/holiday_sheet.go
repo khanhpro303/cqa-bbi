@@ -179,8 +179,10 @@ func (c WorkCalendar) ValidateHolidaySheet(ctx context.Context) error {
 	return err
 }
 
-func (c WorkCalendar) resolveDates(ctx context.Context, tpl string, now time.Time) (string, error) {
-	if c.HolidaySheetURL != "" && positiveDateOffset.MatchString(tpl) {
+func (c WorkCalendar) resolveDates(ctx context.Context, tpl string, now, approvedAt time.Time) (string, error) {
+	hasDeliveryDate := strings.Contains(tpl, deliveryDateToken)
+	needsDeliveryCalendar := hasDeliveryDate && c.LTBBI != nil && !approvedAt.IsZero()
+	if c.HolidaySheetURL != "" && (positiveDateOffset.MatchString(tpl) || needsDeliveryCalendar) {
 		dates, err := publishedHolidays.load(ctx, c.HolidaySheetURL)
 		if err != nil {
 			return "", err
@@ -188,6 +190,9 @@ func (c WorkCalendar) resolveDates(ctx context.Context, tpl string, now time.Tim
 		combined := append(slices.Clone(c.HolidayDates), dates...)
 		slices.Sort(combined)
 		c.HolidayDates = slices.Compact(combined)
+	}
+	if hasDeliveryDate {
+		tpl = strings.ReplaceAll(tpl, deliveryDateToken, c.deliveryDate(approvedAt))
 	}
 	return c.renderDates(tpl, now), nil
 }

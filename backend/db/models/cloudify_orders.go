@@ -88,6 +88,8 @@ type CloudifyOrderEvent struct {
 	DeliveryListCode string `gorm:"type:varchar(64);not null;default:''"`
 	DeliveryData     string `gorm:"type:text" json:"-"`
 	ExportSlipCodes  string `gorm:"type:text"`
+	// ApprovalConfirmedAt records when CQA read the approved state from Cloudify.
+	ApprovalConfirmedAt *time.Time `json:"-"`
 	// DeliveryStatus: pending | sent | skipped | failed.
 	DeliveryStatus string `gorm:"type:varchar(16);not null;default:'pending';index:idx_coe_tenant_status,priority:2"`
 	DeliveryNote   string `gorm:"type:varchar(255);not null;default:''"`

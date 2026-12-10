@@ -121,12 +121,16 @@ func TestNoticeUsesPublishedHolidaysAndReportsReadFailure(t *testing.T) {
 	const link = "https://docs.google.com/spreadsheets/d/e/test-resolve-holiday/pub?output=csv"
 	seedPublishedHolidays(t, link, []string{"2026-12-13", "2026-12-14", "2026-12-15"}, nil)
 	settings := ParseSettings(map[string]string{
-		KeyWorkCalendar:     `{"weekly_days_off":[0],"holiday_dates":["15/12/2026","16/12/2026"],"holiday_sheet_url":"` + link + `"}`,
+		KeyWorkCalendar:     `{"weekly_days_off":[0],"holiday_dates":["15/12/2026","16/12/2026"],"dt":"13:00","ws":"08:00","we":"17:00","lt_bbi":18,"holiday_sheet_url":"` + link + `"}`,
 		KeyTplOrderApproved: "SOẠN HÀNG {ma_don} [today+2]",
 	})
-	now := time.Date(2026, 12, 11, 6, 0, 0, 0, time.UTC)
-	event := models.CloudifyOrderEvent{Kind: KindOrderApproved, OrderCode: "DHWS060343"}
-	if got, err := settings.renderNotice(t.Context(), event, now); err != nil || got != "SOẠN HÀNG DHWS060343 17/12/2026" {
+	approvedAt := time.Date(2026, 12, 11, 6, 0, 1, 0, time.UTC)
+	now := approvedAt.Add(48 * time.Hour)
+	event := models.CloudifyOrderEvent{Kind: KindOrderApproved, OrderCode: "DHWS060343", CreatedAt: approvedAt.Add(-time.Second), ApprovalConfirmedAt: &approvedAt}
+	if template := settings.Templates[event.Kind]; template != "SOẠN HÀNG {ma_don} {ngay_giao_du_kien}" {
+		t.Fatalf("old approval template was not converted: %q", template)
+	}
+	if got, err := settings.renderNotice(t.Context(), event, now); err != nil || got != "SOẠN HÀNG DHWS060343 18/12/2026" {
 		t.Fatalf("rendered notice = %q, err = %v", got, err)
 	}
 	const failedLink = "https://docs.google.com/spreadsheets/d/e/test-failed-holiday/pub?output=csv"
@@ -136,8 +140,8 @@ func TestNoticeUsesPublishedHolidaysAndReportsReadFailure(t *testing.T) {
 	if got, err := settings.renderNotice(t.Context(), event, now); !errors.Is(err, unavailable) || got != "" {
 		t.Fatalf("failed feed yielded notice %q, err = %v", got, err)
 	}
-	settings.Templates[event.Kind] = "SOẠN HÀNG {ma_don} [today] [today+0]"
-	if got, err := settings.renderNotice(t.Context(), event, now); err != nil || got != "SOẠN HÀNG DHWS060343 11/12/2026 11/12/2026" {
-		t.Fatalf("zero-day notice = %q, err = %v", got, err)
+	settings.Templates[event.Kind] = "SOẠN HÀNG {ma_don} {ngay_gui}"
+	if got, err := settings.renderNotice(t.Context(), event, now); err != nil || got != "SOẠN HÀNG DHWS060343 13/12/2026" {
+		t.Fatalf("send-day notice = %q, err = %v", got, err)
 	}
 }

@@ -42,6 +42,57 @@
         />
       </div>
 
+      <div class="text-subtitle-2 font-weight-medium mb-1">{{ $t('work_calendar_delivery_timing') }}</div>
+      <div class="text-body-2 text-medium-emphasis mb-3">{{ $t('work_calendar_delivery_timing_hint') }}</div>
+      <div class="work-calendar-time-grid mb-5">
+        <v-text-field
+          v-model="deliveryDepartureTime"
+          :label="$t('work_calendar_dt')"
+          :hint="$t('work_calendar_time_vietnam_hint')"
+          type="time"
+          persistent-hint
+          variant="outlined"
+          :readonly="!canEdit"
+          :disabled="saving"
+          data-testid="work-calendar-dt"
+        />
+        <v-text-field
+          v-model="workStartTime"
+          :label="$t('work_calendar_ws')"
+          :hint="$t('work_calendar_time_vietnam_hint')"
+          type="time"
+          persistent-hint
+          variant="outlined"
+          :readonly="!canEdit"
+          :disabled="saving"
+          data-testid="work-calendar-ws"
+        />
+        <v-text-field
+          v-model="workEndTime"
+          :label="$t('work_calendar_we')"
+          :hint="$t('work_calendar_time_vietnam_hint')"
+          type="time"
+          persistent-hint
+          variant="outlined"
+          :readonly="!canEdit"
+          :disabled="saving"
+          data-testid="work-calendar-we"
+        />
+        <v-text-field
+          v-model="deliveryLeadHours"
+          :label="$t('work_calendar_lt_bbi')"
+          :hint="$t('work_calendar_lt_bbi_hint')"
+          type="number"
+          min="0"
+          step="any"
+          persistent-hint
+          variant="outlined"
+          :readonly="!canEdit"
+          :disabled="saving"
+          data-testid="work-calendar-lt-bbi"
+        />
+      </div>
+
       <v-text-field
         v-model="holidaySheetURL"
         :label="$t('work_calendar_holiday_sheet_url')"
@@ -93,6 +144,10 @@ interface WorkCalendar {
   weekly_days_off: number[]
   holiday_dates: string[]
   holiday_sheet_url: string
+  dt?: string
+  ws?: string
+  we?: string
+  lt_bbi?: number | null
 }
 
 const props = defineProps<{ tenantId: string, canEdit: boolean }>()
@@ -111,6 +166,10 @@ const weekdays = [
 const workingDays = ref<number[]>([1, 2, 3, 4, 5, 6])
 const holidayDates = ref('')
 const holidaySheetURL = ref('')
+const deliveryDepartureTime = ref('')
+const workStartTime = ref('')
+const workEndTime = ref('')
+const deliveryLeadHours = ref<number | string>('')
 const loading = ref(false)
 const loaded = ref(false)
 const saving = ref(false)
@@ -124,6 +183,10 @@ function apply(calendar: WorkCalendar) {
   workingDays.value = allDays.filter(day => !daysOff.has(day))
   holidayDates.value = calendar.holiday_dates.join('\n')
   holidaySheetURL.value = calendar.holiday_sheet_url ?? ''
+  deliveryDepartureTime.value = calendar.dt ?? ''
+  workStartTime.value = calendar.ws ?? ''
+  workEndTime.value = calendar.we ?? ''
+  deliveryLeadHours.value = calendar.lt_bbi ?? ''
 }
 
 async function load() {
@@ -153,10 +216,20 @@ async function save() {
     error.value = t('work_calendar_need_workday')
     return
   }
+  const leadHoursText = String(deliveryLeadHours.value).trim()
+  const leadHours = leadHoursText === '' ? null : Number(leadHoursText)
+  if (leadHours !== null && !Number.isFinite(leadHours)) {
+    error.value = t('work_calendar_invalid_lt_bbi')
+    return
+  }
   const calendar: WorkCalendar = {
     weekly_days_off: allDays.filter(day => !workingDays.value.includes(day)),
     holiday_sheet_url: holidaySheetURL.value.trim(),
     holiday_dates: holidayDates.value.split(/\r?\n/).map(date => date.trim()).filter(Boolean),
+    dt: deliveryDepartureTime.value,
+    ws: workStartTime.value,
+    we: workEndTime.value,
+    lt_bbi: leadHours,
   }
   const tenant = props.tenantId
   saving.value = true
@@ -186,5 +259,11 @@ defineExpose({ workingDays, holidayDates, load, save })
 <style scoped>
 .work-calendar-day {
   min-width: 132px;
+}
+
+.work-calendar-time-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
 }
 </style>

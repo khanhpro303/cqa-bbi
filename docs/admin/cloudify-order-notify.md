@@ -41,11 +41,15 @@ Vào **AI Engine**, mục **Báo đơn hàng Cloudify cho khách qua Zalo**:
 | Mẫu tin | xem `settings.go` | Biến: `{ma_don} {khach_hang} {trang_thai} {trang_thai_cu} {tong_tien} {ngay}` |
 | VietQR thanh toán | chưa cấu hình | Thêm các mã trong **Cấu hình chi tiết** và chọn mã dùng cho phiếu xác nhận. |
 
-## Cộng ngày làm việc trong mẫu tin Zalo
+## Ngày giao dự kiến trong mẫu tin Zalo
 
-Mẫu tin văn bản dùng được `[today]` cho ngày gửi theo giờ Việt Nam và `[today+N]` để cộng N ngày làm việc, bắt đầu đếm từ ngày kế tiếp. Ngày hiển thị theo dạng `dd/mm/yyyy`. Biến `{ngay}` vẫn hiển thị ngày của đơn hàng hoặc bảng kê.
+Trong **Cài đặt → Lịch làm việc**, nhập giờ xuất xe (`dt`), giờ bắt đầu làm việc (`ws`), giờ tan ca (`we`) và số giờ làm việc giao hàng (`lt_bbi`). Giờ nhập theo giờ Việt Nam. Chọn ngày làm việc hằng tuần và nhập ngày nghỉ cụ thể, mỗi ngày một dòng. Lịch mặc định chọn Thứ Hai đến Thứ Bảy.
 
-Trong **Cài đặt → Lịch làm việc**, đánh dấu các ngày công ty đi làm hằng tuần và nhập các ngày nghỉ cụ thể, mỗi ngày một dòng. Mặc định chọn Thứ Hai đến Thứ Bảy. Nếu gửi vào Thứ Sáu và Thứ Hai là ngày làm việc, `[today+2]` hiển thị ngày Thứ Hai. Nếu Thứ Hai được thêm vào danh sách nghỉ, kết quả sẽ là Thứ Ba.
+CQA lấy mốc khi đọc được trạng thái **Đã duyệt** từ Cloudify. Nếu mốc này vào ngày làm việc và đúng hoặc trước giờ xuất xe, CQA cộng `lt_bbi / (we - ws)` ngày làm việc từ ngày xác nhận, làm tròn lên nếu có phần lẻ. Nếu xác nhận sau giờ xuất xe hoặc vào ngày nghỉ, CQA bắt đầu từ ngày làm việc kế tiếp. Ngày dự kiến bỏ qua ngày nghỉ hằng tuần và ngày nghỉ cụ thể.
+
+Dùng `{ngay_giao_du_kien}` trong mẫu **Thông báo 1 · Đơn đã duyệt, bắt đầu soạn**. Mẫu duyệt mặc định chèn ngày dự kiến khi đã điền đủ bốn giá trị. Mẫu duyệt đã lưu có biểu thức cộng ngày sẽ tự chuyển sang biến này. `{ngay_gui}` hiển thị ngày gửi theo giờ Việt Nam, còn `{ngay}` hiển thị ngày đơn hàng hoặc bảng kê. Các ngày dùng dạng `dd/mm/yyyy`.
+
+Khi sửa một mẫu khác có biểu thức cộng ngày cũ, hãy thay biểu thức đó bằng biến ngày phù hợp trước khi lưu.
 
 Để đồng bộ ngày nghỉ, xuất bản tab Google Sheets ở dạng CSV và dán link vào ô **Link Google Sheets ngày nghỉ**. Tab cần đọc được mà không cần đăng nhập, có cột **Ngày nghỉ** hoặc **date**, mỗi dòng một ngày theo DD/MM/YYYY hoặc YYYY-MM-DD. App kiểm tra nguồn khi lưu và gộp ngày trong Sheet với ngày nghỉ đã nhập trong app. Mỗi ngày trùng chỉ được tính một lần. [Cách xuất bản tab Google Sheets](https://support.google.com/docs/answer/183965)
 
@@ -55,7 +59,7 @@ Mẫu **Thông báo 1 · Đơn đã duyệt, bắt đầu soạn** có thể dù
 
 ```
 SOẠN HÀNG {ma_don}
-Đơn hàng {ma_don} của anh/chị đã được chuyển sang bộ phận kho và bắt đầu soạn. Nếu không có thay đổi về chi tiết đặt hàng, đơn hàng dự kiến sẽ được giao vào ngày [today+2].
+Đơn hàng {ma_don} của anh/chị đã được chuyển sang bộ phận kho và bắt đầu soạn. Nếu không có thay đổi về chi tiết đặt hàng, đơn hàng dự kiến sẽ được giao vào {ngay_giao_du_kien}.
 ```
 
 ## Cấu hình VietQR thanh toán

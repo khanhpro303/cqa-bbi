@@ -222,6 +222,8 @@ func TestWatcherReadsApprovalWhenRESTOmitsField(t *testing.T) {
 		t.Fatalf("seeding must not enqueue approvals: %+v", got)
 	}
 	approval.Store(2)
+	confirmedAt := now.Add(time.Minute + time.Second).UTC()
+	watcher.Now = func() time.Time { return confirmedAt }
 	watch, err = LoadWatch(database, tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -230,5 +232,8 @@ func TestWatcherReadsApprovalWhenRESTOmitsField(t *testing.T) {
 	got := events(t, database, tenant)
 	if len(got) != 1 || got[0].Kind != KindOrderApproved || got[0].OrderID != 17 {
 		t.Fatalf("expected one approval with unchanged REST response: %+v", got)
+	}
+	if got[0].ApprovalConfirmedAt == nil || !got[0].ApprovalConfirmedAt.Equal(confirmedAt) {
+		t.Fatalf("approval confirmation time = %v, want %s", got[0].ApprovalConfirmedAt, confirmedAt)
 	}
 }
