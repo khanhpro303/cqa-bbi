@@ -49,7 +49,7 @@ func TestPersonalZaloDirectStaffComplaintsMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.CachedCustomer{}, &models.CRMGroup{},
 		&models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.Conversation{},
-		&models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.CustomerCaseAlert{}, &models.ERPAuditLog{}); err != nil {
+		&models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.CaseMessageLink{}, &models.CustomerCaseAlert{}, &models.ERPAuditLog{}); err != nil {
 		t.Fatal(err)
 	}
 	previousRedis := db.RedisClient

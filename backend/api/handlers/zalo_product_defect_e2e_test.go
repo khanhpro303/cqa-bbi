@@ -139,7 +139,8 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(cases) != 1 || cases[0].CaseKind != customercases.CaseKindComplaint ||
-			cases[0].Type != "product_defect" || !strings.Contains(cases[0].Detail, report) {
+			cases[0].Type != "product_defect" || !strings.Contains(cases[0].Detail, report) ||
+			cases[0].ReceiptCode == nil || *cases[0].ReceiptCode == "" {
 			t.Fatalf("expected one product-defect complaint for this channel, got %+v", cases)
 		}
 		return cases[0]
@@ -160,7 +161,7 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 			t.Fatalf("expected one OA staff handoff, got %d", staffSends)
 		}
 		saved := assertOnlyComplaint(t, oa.ID)
-		if saved.AssigneeWhitelistID != staff.ID || !strings.Contains(lastStaffNotice, "#"+saved.ID) {
+		if saved.AssigneeWhitelistID != staff.ID || !strings.Contains(lastStaffNotice, "#"+saved.DisplayRef()) {
 			t.Fatalf("OA staff alert must carry the saved reference and use the verified tag: %+v, %s", saved, lastStaffNotice)
 		}
 	})
@@ -198,10 +199,10 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "đã chuyển thông tin") || staffSends != 2 {
 			t.Fatalf("expected acknowledgement after staff handoff, got %d %s with %d staff sends", rec.Code, rec.Body, staffSends)
 		}
-		if strings.Contains(rec.Body.String(), saved.ID) {
+		if strings.Contains(rec.Body.String(), saved.ID) || strings.Contains(rec.Body.String(), saved.DisplayRef()) {
 			t.Fatalf("customer acknowledgement exposes a complaint reference: %s", rec.Body)
 		}
-		if !strings.Contains(lastStaffNotice, "#"+saved.ID) {
+		if !strings.Contains(lastStaffNotice, "#"+saved.DisplayRef()) {
 			t.Fatalf("Personal Zalo staff alert is missing the saved complaint reference: %s", lastStaffNotice)
 		}
 	})
@@ -215,7 +216,7 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 			}
 			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil ||
 				body.Delivery.GroupID != mode.SupervisorGroupID || body.Delivery.Token == "" ||
-				!strings.Contains(body.Delivery.Text, "Việc cần làm: Khiếu nại #"+saved.ID+" đã lưu. Phụ trách: Bbi - Châu.") {
+				!strings.Contains(body.Delivery.Text, "Việc cần làm: Khiếu nại #"+saved.DisplayRef()+" đã lưu. Phụ trách: Bbi - Châu.") {
 				t.Fatalf("expected signed supervisor-only draft, got %d %s", rec.Code, rec.Body)
 			}
 		}
@@ -237,7 +238,7 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 		router.GET("/cases", ListCustomerCases)
 		router.PATCH("/cases/:caseId", UpdateCustomerCase)
 		res := httptest.NewRecorder()
-		router.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/cases?q=%23"+saved.ID, nil))
+		router.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/cases?q=%23"+saved.DisplayRef(), nil))
 		var list struct{ Data []models.CustomerCase }
 		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &list) != nil ||
 			len(list.Data) != 1 || list.Data[0].ID != saved.ID {

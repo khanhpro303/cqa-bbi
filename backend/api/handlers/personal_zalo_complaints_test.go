@@ -45,7 +45,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.ZaloCustomer{},
 		&models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.Conversation{}, &models.CustomerCase{},
-		&models.CustomerCaseEvent{}, &models.CustomerCaseAlert{}, &models.ERPAuditLog{}, &models.NotificationLog{}, &models.CRMGroupCustomerCode{},
+		&models.CustomerCaseEvent{}, &models.CaseMessageLink{}, &models.CustomerCaseAlert{}, &models.ERPAuditLog{}, &models.NotificationLog{}, &models.CRMGroupCustomerCode{},
 		&models.CRMGroupCustomer{}, &models.CachedCustomer{}, &models.InternalWorkMessageLink{}, &models.AIUsageLog{}); err != nil {
 		t.Fatal(err)
 	}
@@ -367,9 +367,18 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 				}
 				wantReply := "Dạ đã ghi nhận."
 				if !tc.staffGroup && attempt == 1 {
-					wantReply = personalZaloCaseRecorded + " Em đã chuyển thông tin cho nhân viên phụ trách ạ."
+					wantReply = personalZaloCaseRecorded
 				}
-				if res.Code != http.StatusOK || response.Reply != wantReply {
+				if turn.ThreadType == personalZaloThreadUser && tc.customerCode != "" {
+					var saved models.CustomerCase
+					err := database.Select("receipt_code").Where("tenant_id = ? AND channel_id = ? AND zalo_user_id = ? AND case_kind = ?",
+						tenant, ch.ID, turn.SenderID, "complaint").Take(&saved).Error
+					if err != nil || saved.ReceiptCode == nil || *saved.ReceiptCode == "" {
+						t.Fatalf("verified customer's complaint has no saved receipt: %v", err)
+					}
+					wantReply += " Mã tiếp nhận #" + *saved.ReceiptCode + "."
+				}
+				if res.Code != http.StatusOK || strings.Join(strings.Fields(response.Reply), " ") != wantReply {
 					t.Fatalf("attempt %d reply status=%d got %q, want %q", attempt+1, res.Code, response.Reply, wantReply)
 				}
 			}
