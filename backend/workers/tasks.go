@@ -3207,6 +3207,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			rules.ReplyContext = "\n\n<tin_gan_day>\n" + replyHistory + "\n</tin_gan_day>"
 		}
 		rules.ReplyContext += turnContext + catalogImageGuide
+		if !isWhitelisted && agentType == agents.TierPublic && agentPlan.UsesRule(engine.PromptGuestKnowledge) && !complaintHandover {
+			rules.ReplyContext += "\n\n" + engine.KnowledgeGroundingPrompt
+		}
 		if staffHandoverEligible && !complaintHandover {
 			rules.ReplyContext += "\n\nKhi nhân viên gọi bot giao việc và trợ lý thiếu quyền, công cụ hoặc khả năng xử lý, chỉ trả đúng " +
 				engine.ZaloScopeWaitMarker + ". Không dùng ký hiệu này khi có thể xử lý, cần hỏi thêm dữ kiện hoặc nhận được lời cảm ơn."

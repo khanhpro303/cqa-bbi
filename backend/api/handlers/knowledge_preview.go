@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -13,14 +14,38 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"gorm.io/gorm"
 )
 
 const knowledgePreviewTokenPrefix = engine.KnowledgePreviewTokenPrefix
+
+type knowledgePreviewChannel struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func knowledgePreviewChannelsQuery(ctx context.Context, tenantID string) *gorm.DB {
+	return db.DB.WithContext(ctx).Model(&models.Channel{}).
+		Where("tenant_id = ? AND channel_type = ? AND is_active = ?", tenantID, "zalo_oa", true)
+}
+
+// ListKnowledgePreviewChannels lists the OA channel names available to this tenant's sandbox.
+func ListKnowledgePreviewChannels(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
+	channels := []knowledgePreviewChannel{}
+	if tenantID == "" || db.DB == nil || knowledgePreviewChannelsQuery(c.Request.Context(), tenantID).
+		Select("id", "name").Order("name, id").Find(&channels).Error != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "preview_unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, channels)
+}
 
 func NewKnowledgeChatPreview(cfg *config.Config) gin.HandlerFunc {
 	client := engine.NewLangflowPreviewClient(cfg)
@@ -30,6 +55,7 @@ func NewKnowledgeChatPreview(cfg *config.Config) gin.HandlerFunc {
 			Question  string `json:"question"`
 			AgentType string `json:"agent_type"`
 			SessionID string `json:"session_id"`
+			ChannelID string `json:"channel_id"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_preview_request"})
@@ -47,7 +73,8 @@ func NewKnowledgeChatPreview(cfg *config.Config) gin.HandlerFunc {
 			c.JSON(http.StatusForbidden, gin.H{"error": "preview_forbidden"})
 			return
 		}
-		session, err := knowledgePreviewSession(tenantID, userID, req.AgentType, req.SessionID)
+		channelID := strings.TrimSpace(req.ChannelID)
+		session, err := knowledgePreviewSession(tenantID, userID, req.AgentType+"/"+channelID, req.SessionID)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_preview_session"})
 			return
@@ -55,50 +82,40 @@ func NewKnowledgeChatPreview(cfg *config.Config) gin.HandlerFunc {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
 		defer cancel()
 
-		promptKey := "ai_engine_system_prompt"
-		if req.AgentType == "private" {
-			promptKey = "ai_engine_system_prompt_internal"
+		if channelID != "" {
+			var channel knowledgePreviewChannel
+			if db.DB == nil || knowledgePreviewChannelsQuery(ctx, tenantID).Select("id").
+				Where("id = ?", channelID).Take(&channel).Error != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "preview_channel_unavailable"})
+				return
+			}
 		}
-		keys := append(append([]string{}, engine.LangflowSettingKeys...), promptKey)
-		var rows []models.AppSetting
-		if db.DB == nil || db.DB.WithContext(ctx).Where("tenant_id = ? AND setting_key IN ?", tenantID, keys).Find(&rows).Error != nil {
-			log.Printf("[knowledge-preview] tenant=%s failed to load chatbot settings", tenantID)
+		plan, err := agents.PlanTurn(ctx, tenantID, channelID, req.AgentType)
+		if err != nil {
+			log.Printf("[knowledge-preview] tenant=%s failed to select agent (%T)", tenantID, err)
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "preview_unavailable"})
 			return
 		}
-		settings := make(map[string]models.AppSetting, len(rows))
-		for _, row := range rows {
-			settings[row.SettingKey] = row
+		if plan.Mode == agents.ModeSilent || (req.AgentType == agents.TierPublic && !plan.KeepGuestCandidates(false)) {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "preview_agent_unavailable"})
+			return
 		}
-		lf := engine.ResolveTenantLangflowConfig(settings, cfg)
-		flowID, flowSource := lf.PublicFlowID, lf.PublicFlowIDSource
-		if req.AgentType == "private" {
-			flowID, flowSource = lf.FlowID, lf.FlowIDSource
+		if plan.NeedsRouting() {
+			plan.Stick(ctx, session.flowSessionID)
+			plan.Route(ctx, tenantID, agentRouterAsk(cfg, tenantID), agents.RouterInput(question))
+			plan.Remember(ctx, session.flowSessionID, time.Duration(cfg.ChatbotSessionTimeout)*time.Minute)
 		}
-		// The environment credentials and flow IDs may belong to another
-		// tenant. In particular, never mix a saved flow ID with the global key.
-		if lf.APIURL == "" || flowSource != engine.LangflowSourceTenant ||
-			lf.APIKeySource != engine.LangflowSourceTenant || cfg.EncryptionKey == "" {
+		reply, err := runKnowledgePreview(ctx, cfg, client, plan, tenantID, channelID, req.AgentType, session.flowSessionID, question)
+		if errors.Is(err, errAgentConsoleFlow) || errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "preview_flow_not_configured"})
 			return
 		}
-
-		token, err := signKnowledgePreviewToken(cfg.EncryptionKey, tenantID, req.AgentType)
 		if err != nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "preview_unavailable"})
-			return
-		}
-		// The preview identity also scopes the flow's vector history to this
-		// conversation. The MCP credential grants only search_knowledge.
-		input, prompt := engine.AddKnowledgeImageInstruction(tenantID, question, settings[promptKey].ValuePlain)
-		reply, err := client.RunFlowWithCustomerUsage(ctx, session.flowSessionID, session.flowSessionID, input,
-			lf.APIURL, lf.APIKey, flowID, "", "", token, prompt)
-		if err != nil {
-			log.Printf("[knowledge-preview] tenant=%s agent=%s Langflow request failed (%T)", tenantID, req.AgentType, err)
+			log.Printf("[knowledge-preview] tenant=%s tier=%s agent=%s reply failed (%T)", tenantID, req.AgentType, plan.AgentKey(), err)
 			c.JSON(http.StatusBadGateway, gin.H{"error": "preview_unavailable"})
 			return
 		}
-		answer, imageIDs := engine.ParseKnowledgeImageReply(reply.Text, engine.MaxKnowledgeReplyImages)
+		answer, imageIDs := engine.ParseKnowledgeImageReply(reply, engine.MaxKnowledgeReplyImages)
 		answer = strings.TrimSpace(answer)
 		if answer == "" || strings.Contains(answer, "[RICH_MESSAGE_SENT]") {
 			c.JSON(http.StatusBadGateway, gin.H{"error": "preview_empty_reply"})
@@ -113,6 +130,61 @@ func NewKnowledgeChatPreview(cfg *config.Config) gin.HandlerFunc {
 		}
 		c.JSON(http.StatusOK, gin.H{"answer": answer, "session_id": session.id, "images": knowledgeDocumentImageDTOs(tenantID, images)})
 	}
+}
+
+func runKnowledgePreview(ctx context.Context, cfg *config.Config, client *engine.LangflowClient, plan agents.Plan, tenantID, channelID, tier, sessionID, question string) (string, error) {
+	if cfg.EncryptionKey == "" {
+		return "", errAgentConsoleFlow
+	}
+	scope := engine.GroupPermissionContext{TenantID: tenantID, ChannelID: channelID, ZaloUserID: sessionID, AgentType: tier, DryRun: true}
+	plan.Sign(&scope)
+	scope.RestrictToKnowledge()
+	permission, err := engine.SignPermissionToken(scope, cfg.EncryptionKey)
+	if err != nil {
+		return "", err
+	}
+	var runner engine.FlowRunner = client
+	var flow engine.LangflowConfig
+	if rt, ok := plan.NativeRuntime(); ok {
+		runner = agents.NativeTurn{Runtime: rt, Agent: plan.Selection.Agent, Tier: tier, UserText: question}
+	} else {
+		// The sandbox only uses credentials saved for this tenant, even when
+		// a deployment-wide default is present.
+		flow = engine.ResolveTenantLangflowConfig(engine.LoadLangflowTenantSettings(tenantID), cfg)
+		if flow.APIKeySource != engine.LangflowSourceTenant || flow.APIURL == "" {
+			return "", errAgentConsoleFlow
+		}
+	}
+	if tier == agents.TierPublic {
+		if !engine.RunsWithoutLangflow(runner) && (flow.PublicFlowIDSource != engine.LangflowSourceTenant || strings.EqualFold(flow.PublicFlowID, flow.FlowID)) {
+			return "", errAgentConsoleFlow
+		}
+		result, err := engine.PreviewOAGuestKnowledge(ctx, runner, flow, cfg.EncryptionKey, tenantID, sessionID, question, permission, plan.BasePrompt(""), plan.GuestKnowledgeRules())
+		return result.Text, err
+	}
+
+	flowID, ownFlow := plan.Flow(flow.FlowID)
+	if !engine.RunsWithoutLangflow(runner) && (flowID == "" || (!ownFlow && flow.FlowIDSource != engine.LangflowSourceTenant)) {
+		return "", errAgentConsoleFlow
+	}
+	var saved models.AppSetting
+	if plan.Mode == agents.ModeLegacy {
+		err := db.DB.WithContext(ctx).Where("tenant_id = ? AND setting_key = ?", tenantID, agents.LegacyInternalPromptKey).Take(&saved).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", err
+		}
+	}
+	token, err := signKnowledgePreviewToken(cfg.EncryptionKey, tenantID, tier)
+	if err != nil {
+		return "", err
+	}
+	input, prompt := engine.AddZaloReplyGuide(question, plan.BasePrompt(saved.ValuePlain), engine.KnowledgeGroundingPrompt)
+	if scope.ToolAllowed(knowledgeMCPToolName) {
+		input, prompt = engine.AddKnowledgeImageInstruction(tenantID, input, prompt)
+	}
+	result, err := runner.RunFlowWithCustomerUsage(ctx, sessionID, sessionID, input,
+		flow.APIURL, flow.APIKey, flowID, "", permission, token, prompt)
+	return result.Text, err
 }
 
 type previewSession struct {

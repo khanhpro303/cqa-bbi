@@ -16,6 +16,15 @@
           <p>{{ t('kb_chat_description') }}</p>
         </div>
         <div class="playground-controls">
+          <v-select
+            v-if="previewChannelItems.length"
+            :model-value="chatChannelID"
+            :items="previewChannelItems"
+            :label="t('kb_chat_channel')"
+            density="compact" hide-details class="agent-select"
+            data-testid="kb-chat-channel"
+            @update:model-value="selectPreviewChannel"
+          />
           <v-select v-model="chatAgent" :items="chatAgents" :label="t('kb_as_label')" density="compact" hide-details class="agent-select" />
           <v-btn
             variant="text" prepend-icon="mdi-plus" :disabled="!messages.length && !question && !chatError"
@@ -24,6 +33,12 @@
         </div>
       </div>
 
+      <p v-if="previewChannelsLoading" class="text-caption text-medium-emphasis mx-4 mb-3" role="status">
+        {{ t('kb_chat_channels_loading') }}
+      </p>
+      <v-alert v-else-if="previewChannelsFailed" type="warning" variant="tonal" density="compact" class="mx-4 mb-3" role="status">
+        {{ t('kb_chat_channels_fallback') }}
+      </v-alert>
       <div ref="transcript" class="transcript" :tabindex="messages.length ? 0 : undefined" :aria-label="t('kb_chat_transcript')" @scroll="trackChatScroll">
         <div v-if="!messages.length" class="chat-empty">
           <v-icon icon="mdi-message-processing-outline" size="22" aria-hidden="true" />
@@ -63,7 +78,7 @@
           ref="chatInput" v-model="question" :label="t('kb_chat_input')" density="compact" hide-details
           maxlength="2000" :readonly="!!chatRequest"
         />
-        <v-btn type="submit" color="primary" variant="flat" prepend-icon="mdi-send-outline" :disabled="!question.trim() || !!chatRequest">
+        <v-btn type="submit" color="primary" variant="flat" prepend-icon="mdi-send-outline" :disabled="!question.trim() || !!chatRequest || previewChannelsLoading">
           {{ t('kb_chat_send') }}
         </v-btn>
       </form>
@@ -136,6 +151,7 @@ import type { KnowledgeImage } from '../api/knowledgeImages'
 import KnowledgeImagePreview from './KnowledgeImagePreview.vue'
 
 type Agent = 'public' | 'private'
+type PreviewChannel = { id: string; name: string }
 type Hit = { document_id: string; title: string; content: string; score: number }
 type Message = { role: 'user' | 'bot'; text: string; images?: KnowledgeImage[] }
 
@@ -149,6 +165,15 @@ const agents = computed(() => [
 const chatAgents = computed(() => props.isAdmin ? agents.value : agents.value.slice(0, 1))
 
 const chatAgent = ref<Agent>('public')
+const chatChannelID = ref('')
+const previewChannels = ref<PreviewChannel[]>([])
+const previewChannelsLoading = ref(false)
+const previewChannelsFailed = ref(false)
+const previewChannelItems = computed(() => {
+  const items = previewChannels.value.map(({ id, name }) => ({ title: name, value: id }))
+  if (items.length > 1) items.unshift({ title: t('kb_chat_channel_default'), value: '' })
+  return items
+})
 const question = ref('')
 const messages = ref<Message[]>([])
 const sessionID = ref('')
@@ -177,6 +202,29 @@ function startNewChat() {
   chatInput.value?.focus()
 }
 
+function selectPreviewChannel(id: string) {
+  if (id === chatChannelID.value) return
+  chatChannelID.value = id
+  resetChat()
+}
+
+async function loadPreviewChannels(base: string, signal: AbortSignal) {
+  try {
+    const { data } = await api.get<PreviewChannel[]>(`${base}/chat-preview/channels`, { signal, timeout: 7000 })
+    if (signal.aborted) return
+    if (!Array.isArray(data)) {
+      previewChannelsFailed.value = true
+      return
+    }
+    previewChannels.value = data
+    chatChannelID.value = data.length === 1 ? data[0]!.id : ''
+  } catch {
+    if (!signal.aborted) previewChannelsFailed.value = true
+  } finally {
+    if (!signal.aborted) previewChannelsLoading.value = false
+  }
+}
+
 watch(chatAgent, resetChat, { flush: 'sync' })
 watch([() => messages.value.length, chatRequest, mode], () => {
   followTranscript = true
@@ -194,7 +242,7 @@ function followChatImage() {
 
 async function sendQuestion() {
   const text = question.value.trim()
-  if (!text || chatRequest.value) return
+  if (!text || chatRequest.value || previewChannelsLoading.value) return
   chatInput.value?.focus()
   const request = new AbortController()
   chatRequest.value = request
@@ -205,6 +253,7 @@ async function sendQuestion() {
     const { data } = await api.post<{ answer: string; session_id: string; images?: KnowledgeImage[] }>(`${props.base}/chat-preview`, {
       question: text,
       agent_type: chatAgent.value,
+      ...(chatChannelID.value && { channel_id: chatChannelID.value }),
       ...(sessionID.value && { session_id: sessionID.value }),
     }, { signal: request.signal })
     if (chatRequest.value !== request) return
@@ -217,6 +266,8 @@ async function sendQuestion() {
     const response = isAxiosError(error) ? error.response : undefined
     if (response?.status === 429) chatError.value = 'kb_chat_rate_limited'
     else if (response?.data?.error === 'preview_flow_not_configured') chatError.value = 'kb_chat_unconfigured'
+    else if (response?.data?.error === 'preview_agent_unavailable') chatError.value = 'kb_chat_agent_unavailable'
+    else if (response?.data?.error === 'preview_channel_unavailable') chatError.value = 'kb_chat_channel_unavailable'
     else chatError.value = 'kb_chat_error'
   } finally {
     if (chatRequest.value === request) chatRequest.value = undefined
@@ -242,15 +293,22 @@ function clearSearch() {
 
 watch(searchAgent, clearSearch, { flush: 'sync' })
 watch(searchTags, clearSearch, { flush: 'sync' })
-watch(() => props.base, () => {
+watch(() => props.base, (base, _, onCleanup) => {
   resetChat()
   clearSearch()
   chatAgent.value = 'public'
+  chatChannelID.value = ''
+  previewChannels.value = []
+  previewChannelsFailed.value = false
   searchAgent.value = 'public'
   searchTags.value = []
   searchQuery.value = ''
   mode.value = 'chat'
-}, { flush: 'sync' })
+  const request = new AbortController()
+  onCleanup(() => request.abort())
+  previewChannelsLoading.value = true
+  void loadPreviewChannels(base, request.signal)
+}, { flush: 'sync', immediate: true })
 watch(() => props.isAdmin, (isAdmin) => {
   if (!isAdmin) chatAgent.value = 'public'
 }, { flush: 'sync' })

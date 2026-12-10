@@ -11,6 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -119,6 +120,9 @@ func TestKnowledgePreviewMCPRejectsTokenForAnotherTenant(t *testing.T) {
 
 func TestKnowledgeChatPreviewRunsConfiguredPublicFlowWithPreviewCredential(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	t.Setenv("JWT_SECRET", knowledgePreviewTestKey)
+	t.Setenv("ENCRYPTION_KEY", knowledgePreviewTestKey)
+	t.Setenv("DB_PASSWORD", "fixture")
 	const imageID = "cea6c2f1-40bc-4c42-a256-e2f676d24e9d"
 	database, err := gorm.Open(mysql.New(mysql.Config{
 		DSN:                       "fixture@tcp(127.0.0.1:3306)/fixture",
@@ -163,14 +167,19 @@ func TestKnowledgeChatPreviewRunsConfiguredPublicFlowWithPreviewCredential(t *te
 	received := make(chan langflowRequest, 1)
 	redirected := make(chan struct{}, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/redirect-target" {
+		switch r.URL.Path {
+		case "/redirect-target":
 			redirected <- struct{}{}
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		case "/api/v1/flows/flow-public":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":{"nodes":[{"id":"preview-agent-node","data":{"node":{"template":{"system_prompt":{}}}}}]}}`))
 			return
 		}
 		var payload map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&payload)
-		if input, _ := payload["input_value"].(string); strings.HasPrefix(input, "redirect\n") {
+		if input, _ := payload["input_value"].(string); input == "redirect" || strings.HasPrefix(input, "redirect\n") {
 			http.Redirect(w, r, "/redirect-target", http.StatusTemporaryRedirect)
 			return
 		}
@@ -219,17 +228,51 @@ func TestKnowledgeChatPreviewRunsConfiguredPublicFlowWithPreviewCredential(t *te
 	if request.APIKey != "tenant-key" {
 		t.Fatalf("Langflow did not receive the configured tenant key")
 	}
-	if request.PermissionToken != "" {
-		t.Fatalf("preview sent ERP permission token %q", request.PermissionToken)
+	scope, err := engine.VerifyPermissionToken(request.PermissionToken, knowledgePreviewTestKey)
+	if err != nil {
+		t.Fatalf("preview did not send a signed tool discovery scope: %v", err)
+	}
+	if !scope.DryRun || scope.TenantID != "tenant-a" || scope.AgentType != "public" ||
+		scope.CustomerCode != "" || scope.VerifiedZaloCustomerID != "" || len(scope.Groups) != 0 {
+		t.Fatalf("preview scope = %+v, want a customer knowledge-only dry run", scope)
 	}
 	if got := resolveKnowledgePreviewAgent(knowledgePreviewTestKey, "tenant-a", request.AgentToken); got != "public" {
 		t.Fatalf("Langflow preview agent token resolved as %q", got)
 	}
-	if input, _ := request.Payload["input_value"].(string); !strings.HasPrefix(input, "EGO là brand gì?\n\n") || !strings.Contains(input, "search_knowledge") {
+	if input, _ := request.Payload["input_value"].(string); input != "EGO là brand gì?" {
 		t.Fatalf("Langflow input = %v", request.Payload["input_value"])
 	}
+	tweaks, _ := request.Payload["tweaks"].(map[string]any)
+	agentNode, _ := tweaks["preview-agent-node"].(map[string]any)
+	prompt, _ := agentNode["system_prompt"].(string)
+	if !strings.Contains(prompt, engine.KnowledgeGroundingPrompt) || !strings.Contains(prompt, "chưa xác thực") {
+		t.Fatalf("Langflow prompt did not use customer knowledge instructions: %q", prompt)
+	}
+	const listTools = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+	list := callKnowledgePreviewMCPWithPermission(t, "tenant-a", request.AgentToken, request.PermissionToken, listTools)
+	result, _ := list["result"].(map[string]any)
+	tools, _ := result["tools"].([]any)
+	if len(tools) != 1 {
+		t.Fatalf("preview credential pair must expose only document search: %v", list)
+	}
+	tool, _ := tools[0].(map[string]any)
+	if tool["name"] != knowledgeMCPToolName {
+		t.Fatalf("preview tool = %v, want %s", tool, knowledgeMCPToolName)
+	}
+	foreignPermission, err := engine.SignPermissionToken(engine.GroupPermissionContext{
+		TenantID: "tenant-b", AgentType: "public", DryRun: true,
+	}, knowledgePreviewTestKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rejected := callKnowledgePreviewMCPWithPermission(t, "tenant-a", request.AgentToken, foreignPermission, listTools)
+	rejectedResult, _ := rejected["result"].(map[string]any)
+	rejectedTools, ok := rejectedResult["tools"].([]any)
+	if !ok || len(rejectedTools) != 0 {
+		t.Fatalf("preview used a cross-tenant permission token: %v", rejected)
+	}
 	sessionID, _ := request.Payload["session_id"].(string)
-	if !strings.HasPrefix(sessionID, "kb-preview-") {
+	if sessionID == "" || sessionID == "user-a" {
 		t.Fatalf("Langflow session = %q", sessionID)
 	}
 	if got := call("tenant-b", "EGO là brand gì?"); got.Code != http.StatusServiceUnavailable {
@@ -247,12 +290,20 @@ func TestKnowledgeChatPreviewRunsConfiguredPublicFlowWithPreviewCredential(t *te
 
 func callKnowledgePreviewMCP(t *testing.T, tenantID, token, body string) map[string]any {
 	t.Helper()
+	return callKnowledgePreviewMCPWithPermission(t, tenantID, token, "", body)
+}
+
+func callKnowledgePreviewMCPWithPermission(t *testing.T, tenantID, token, permission, body string) map[string]any {
+	t.Helper()
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
 	ctx.Params = gin.Params{{Key: "tenantId", Value: tenantID}}
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/mcp/erp/"+tenantID, strings.NewReader(body))
 	ctx.Request.Header.Set("Content-Type", "application/json")
 	ctx.Request.Header.Set("X-Agent-Token", token)
+	if permission != "" {
+		ctx.Request.Header.Set("X-Permission-Token", permission)
+	}
 	ERPMCP(ctx)
 
 	var response map[string]any
