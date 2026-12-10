@@ -47,6 +47,8 @@ type RunInput struct {
 	AgentToken   string
 	CustomerCode string
 	Deadline     time.Time
+	// Meter requests runtime statistics for an evaluation turn.
+	Meter *MeterOptions
 	// Langflow connection for the Langflow runtime; FlowID is already the
 	// agent's flow (Agent.FlowFor).
 	LangflowURL    string
@@ -64,12 +66,29 @@ type Usage struct {
 	ReportedCostUSD *float64
 }
 
+// MeterOptions controls the native runtime meter for a single turn.
+type MeterOptions struct {
+	Feedback bool // Make the budget visible to the model.
+}
+
+// TurnMeter describes a native turn without including prompts or tool data.
+type TurnMeter struct {
+	Feedback        bool  `json:"feedback"`
+	ElapsedMS       int64 `json:"elapsed_ms"`
+	ModelRounds     int   `json:"model_rounds"`
+	UsageRounds     int   `json:"usage_rounds"`
+	ToolCalls       int   `json:"tool_calls"`
+	ToolCallLimit   int   `json:"tool_call_limit"`
+	LastInputTokens int   `json:"last_input_tokens,omitempty"`
+}
+
 // RunResult is a runtime's answer.
 type RunResult struct {
 	Text string
 	// Handoff is the key of the teammate the agent passed the turn to, or "".
 	Handoff string
 	Usage   Usage
+	Meter   *TurnMeter
 }
 
 // LangflowRuntime runs agents on the tenant's Langflow flows.

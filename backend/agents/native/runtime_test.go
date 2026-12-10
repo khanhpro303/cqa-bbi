@@ -296,3 +296,97 @@ func TestConversation(t *testing.T) {
 		t.Errorf("bot question then answer = %+v", only)
 	}
 }
+
+func TestRunBudgetFeedback(t *testing.T) {
+	agent := debtAgent()
+	agent.Options.MaxToolCalls = 2
+	cost := 0.001
+	first := reply("", 100, call("c1", "search_knowledge", `{"query":"đổi trả"}`))
+	first.ReportedCostUSD = &cost
+	model := &scriptedModel{replies: []ai.ToolChatResponse{
+		first,
+		reply("", 0, call("c2", "search_knowledge", `{"query":"bảo hành"}`), call("c3", "search_knowledge", `{}`)),
+		reply("Dạ em gửi chính sách.", 250),
+	}}
+	tools := &fakeTools{listed: catalog}
+	res, err := newRuntime(model, tools).Run(context.Background(), agents.RunInput{
+		Agent: agent, Input: "đổi trả và bảo hành?", SystemPrompt: "Chỉ trả lời theo tài liệu.",
+		AgentToken: "a", PermissionToken: "p", Meter: &agents.MeterOptions{Feedback: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Text != "Dạ em gửi chính sách." || len(model.requests) != 3 || len(tools.calls) != 2 {
+		t.Fatalf("reply = %q, model calls = %d, MCP calls = %v", res.Text, len(model.requests), tools.calls)
+	}
+	meter := res.Meter
+	if meter == nil || !meter.Feedback || meter.ModelRounds != 3 || meter.UsageRounds != 2 ||
+		meter.ToolCalls != 2 || meter.ToolCallLimit != 2 || meter.LastInputTokens != 250 {
+		t.Fatalf("meter = %+v", meter)
+	}
+	system := model.requests[0].System
+	if !strings.HasPrefix(system, "Chỉ trả lời theo tài liệu.") || !strings.Contains(system, "Runtime budget: 2 tool calls") ||
+		model.requests[1].System != system || model.requests[2].System != system {
+		t.Fatal("feedback must use a stable system prompt on every request")
+	}
+
+	decodeLast := func(req ai.ToolChatRequest, id string) (string, budgetFeedback) {
+		t.Helper()
+		last := req.Messages[len(req.Messages)-1]
+		header, toolResult, ok := strings.Cut(last.Text, "\nTool result:\n")
+		rawBudget, hasHeader := strings.CutPrefix(header, "Runtime budget: ")
+		var budget budgetFeedback
+		if last.Role != ai.RoleTool || last.ToolCallID != id || !ok || !hasHeader || json.Unmarshal([]byte(rawBudget), &budget) != nil {
+			t.Fatalf("invalid tool response: %+v", last)
+		}
+		return toolResult, budget
+	}
+	result, second := decodeLast(model.requests[1], "c1")
+	if result != `{"tool":"search_knowledge","ok":true}` || second.ToolCallsRemaining != 1 ||
+		second.PreviousInputTokens != 100 || second.RemainingMS <= 0 ||
+		second.ReportedCostUSD == nil || *second.ReportedCostUSD != cost {
+		t.Fatalf("first budget update = %+v, payload = %s", second, result)
+	}
+	final := model.requests[2]
+	result, third := decodeLast(final, "c3")
+	previous := final.Messages[len(final.Messages)-2]
+	last := final.Messages[len(final.Messages)-1]
+	if previous.ToolCallID != "c2" || previous.Text != `{"tool":"search_knowledge","ok":true}` || final.ToolChoice != ai.ToolChoiceNone ||
+		!last.IsError || !strings.Contains(result, "tool_call_limit") ||
+		third.ToolCallsRemaining != 0 || third.PreviousInputTokens != 0 || third.ReportedCostUSD != nil {
+		t.Fatalf("last tool response = %+v, choice = %s", last, final.ToolChoice)
+	}
+	// Verify the earlier snapshot is kept verbatim when the next one is added.
+	if final.Messages[2].Text != model.requests[1].Messages[2].Text {
+		t.Fatal("a prior tool response was changed")
+	}
+}
+
+func TestRunMeterBaselineDoesNotChangeModelRequests(t *testing.T) {
+	model := &scriptedModel{replies: []ai.ToolChatResponse{
+		reply("", 100, call("c1", "search_knowledge", `{}`)), reply("ok", 120),
+	}}
+	res, err := newRuntime(model, &fakeTools{listed: catalog}).Run(context.Background(), agents.RunInput{
+		Agent: debtAgent(), Input: "đổi trả?", SystemPrompt: "System", AgentToken: "a", Meter: &agents.MeterOptions{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Meter == nil || res.Meter.Feedback || res.Meter.ModelRounds != 2 || res.Meter.ToolCalls != 1 {
+		t.Fatalf("baseline meter = %+v", res.Meter)
+	}
+	next := model.requests[1]
+	if model.requests[0].System != "System" || next.System != "System" ||
+		next.Messages[len(next.Messages)-1].Text != `{"tool":"search_knowledge","ok":true}` {
+		t.Fatal("observing a turn must leave its model requests intact")
+	}
+}
+
+func TestBudgetFeedbackPreservesTextToolResults(t *testing.T) {
+	text := strings.Repeat("<&>", 10_000) + "…"
+	got := withBudgetFeedback(text, budgetFeedback{})
+	_, result, ok := strings.Cut(got, "\nTool result:\n")
+	if !ok || result != text || len(got) > len(text)+200 {
+		t.Fatal("budget feedback must preserve the capped tool text and add only a small header")
+	}
+}

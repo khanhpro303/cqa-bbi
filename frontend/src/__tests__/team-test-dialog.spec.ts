@@ -30,7 +30,15 @@ beforeEach(() => mocks.post.mockReset())
 function mountDialog() {
   return shallowMount(TeamTestDialog, {
     props: { modelValue: false, tenantId: 'tenant-1', team, canStaff: false },
-    global: { mocks: { $t: (key: string) => key } },
+    global: {
+      mocks: { $t: (key: string) => key },
+      stubs: {
+        VSwitch: {
+          emits: ['update:modelValue'],
+          template: `<button type="button" @click="$emit('update:modelValue', true)" />`,
+        },
+      },
+    },
   })
 }
 
@@ -78,4 +86,33 @@ it('keeps the routing result when the reply cannot run', async () => {
   await flushPromises()
   expect(wrapper.get('[data-testid="test-error"]').text()).toBe('ag_test_err_console_flow_not_configured')
   expect(wrapper.get('[data-testid="test-agent"]').text()).toBe('ban-hang')
+})
+
+it('opts a reply into native budget feedback and shows its measurements', async () => {
+  const wrapper = mountDialog()
+  await wrapper.setProps({ modelValue: true })
+  const vm = wrapper.vm as unknown as { message: string, reply: boolean, run: () => Promise<void> }
+  vm.reply = true
+  vm.message = 'đổi trả thế nào?'
+  await wrapper.vm.$nextTick()
+  expect(wrapper.find('[data-testid="test-budget-feedback"]').exists()).toBe(false)
+  await wrapper.setProps({
+    team: { ...team, members: [{ ...agent('a1', 'ban-hang'), runtime: 'native', tools: ['search_knowledge'] }] },
+  })
+  vm.message = 'đổi trả thế nào?'
+  await wrapper.get('[data-testid="test-budget-feedback"]').trigger('click')
+
+  mocks.post.mockResolvedValueOnce({ data: {
+    agent: { id: 'a1', key: 'ban-hang', name: 'ban-hang' },
+    reply: 'Dạ em gửi chính sách.',
+    runtime: 'native',
+    meter: { feedback: true, elapsed_ms: 1400, model_rounds: 3, usage_rounds: 2, tool_calls: 2, tool_call_limit: 8, last_input_tokens: 360 },
+  } })
+  await vm.run()
+  await flushPromises()
+  expect(mocks.post.mock.calls[0][1]).toMatchObject({ reply: true, budget_feedback: true })
+  const meter = wrapper.get('[data-testid="test-meter"]')
+  expect(meter.text()).toContain('ag_test_meter_feedback')
+  expect(meter.text()).toContain('ag_test_meter_last_input')
+  expect(meter.text()).toContain('ag_test_meter_partial_usage')
 })

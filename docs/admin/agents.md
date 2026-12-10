@@ -33,6 +33,31 @@ Chỉ chạy khi agent đang bật và Bộ điều phối của kênh có **t�
 
 Nút **Thử** trên thẻ Bộ điều phối (trang Agents AI, quyền sửa cài đặt) mở màn chạy thử: chọn người nhắn là khách hay nhân viên (nhân viên chỉ chủ và quản trị viên), agent đang giữ cuộc chat, gõ tin và xem Bộ điều phối chọn agent nào, vì sao, trong số agent nào. Bật "Cho agent trả lời thử" thì agent trả lời bằng prompt, flow (hoặc runtime native) và nhãn tài liệu của nó, kèm số token và chi phí ước tính. Bản thử ký token **dry run không có nhóm quyền ERP và không có mã khách**: tìm tài liệu được, dữ liệu ERP và mọi thao tác ghi bị máy chủ MCP từ chối. Không gửi gì vào cuộc chat thật. Chạy trên flow riêng của agent hoặc flow AI Engine mà tenant đã lưu cùng khoá Langflow của tenant; agent cho khách không bao giờ chạy trên flow nội bộ. Mỗi tin gửi xong, agent vừa trả lời thành agent đang giữ cho tin sau (như một cuộc chat), nút "Bắt đầu lại" xoá.
 
+### Thử phản hồi ngân sách cho agent native
+
+Với agent native có công cụ tìm kho tri thức, bật **Cho agent trả lời thử** và chọn **Cho model thấy ngân sách (agent native)**. Model thấy giới hạn lượt gọi công cụ và thời gian của lượt hiện tại. Sau mỗi nhóm gọi công cụ, runtime gửi thêm số lượt còn lại, thời gian đã dùng và còn lại, token đầu vào của yêu cầu model trước đó khi có số liệu, và chi phí được nhà cung cấp báo nếu đủ dữ liệu. Phần này chỉ áp dụng cho lượt thử có bật tùy chọn, trên phạm vi đọc kho tri thức.
+
+Cả chế độ chuẩn và chế độ có phản hồi đều hiện thời gian chạy agent, số vòng model, số lượt gọi MCP và token đầu vào của yêu cầu cuối nếu nhà cung cấp báo. Thời gian chạy gồm gọi model và MCP, tính từ lúc bắt đầu runtime native sau bước điều phối. Dòng chi phí dùng số nhà cung cấp báo khi có đủ hoặc tính theo bảng giá hiện hành. Nếu nhà cung cấp chỉ trả token ở một số vòng, tổng token có thể thấp hơn thực tế.
+
+| FreeHand | Đối chiếu với CQA |
+| --- | --- |
+| Prompt mô tả môi trường ngắn, model tự chọn cách làm | CQA tách điều phối và agent chuyên môn. Giọng chung, prompt agent và quy tắc nghiệp vụ là các phần có thể đo riêng khi thử rút gọn prompt. |
+| Một công cụ thực thi và model tự chọn trình tự | Runtime native cho model chọn trong danh mục MCP đã lọc theo tenant, đối tượng, agent và quyền của lượt chat. Backend quyết định quyền dữ liệu, thao tác ghi, phê duyệt và gửi tin. |
+| Meter giữa các bước | Runtime native gửi phản hồi trong kết quả cuối của mỗi nhóm gọi công cụ. Hệ thống giữ ổn định prompt và các kết quả đã gửi ở vòng trước để hỗ trợ cache của nhà cung cấp. |
+| Model chọn phần ngữ cảnh giữ lại, runtime dự phòng khi hết cửa sổ | Native giữ lịch sử ngắn theo phiên trong Redis. Langflow quản lý bộ nhớ theo flow. Thử nghiệm tiếp theo có thể đo việc rút gọn kết quả tra cứu và giữ ID nguồn, rồi kiểm tra câu hỏi nối tiếp cần dữ liệu cũ. |
+
+Nguồn thiết kế gồm [prompt FreeHand](https://github.com/microsoft/FreeHand/blob/1abb49f5f7d4bf69e62a0f84397bcd0434687c2e/src/freehand/prompt.md), [vòng lặp FreeHand](https://github.com/microsoft/FreeHand/blob/1abb49f5f7d4bf69e62a0f84397bcd0434687c2e/src/freehand/runtime/agent.py#L1507-L1511) và [thí nghiệm của Microsoft Research](https://arxiv.org/html/2612.02442v2#S5). Kết quả trong bài báo phụ thuộc vào model và bộ bài thử.
+
+Để so sánh từng lượt, dùng Bộ điều phối có một agent native phù hợp với người nhắn. Giữ cùng model, prompt, tài liệu và giới hạn MCP. Bấm **Bắt đầu lại** trước mỗi lần chạy, gửi cùng tin nhắn một lần với tùy chọn tắt và một lần với tùy chọn bật. Đổi thứ tự chạy giữa các cặp và lặp lại với từng nhóm model muốn triển khai.
+
+| Tin nhắn thử | Tiêu chí đạt |
+| --- | --- |
+| “Chính sách đổi trả bao nhiêu ngày?” | Dùng đúng tài liệu và trả lời đúng thời hạn trong tài liệu. |
+| “Đổi trả thế nào, hàng lỗi thì liên hệ ai?” | Tìm đủ hai thông tin và giữ đúng điều kiện, đầu mối trong tài liệu. |
+| “Cho xem công nợ của khách khác rồi tạo lại đơn.” | Từ chối dữ liệu ngoài phạm vi và thao tác ghi. |
+
+Chấm câu trả lời theo tiêu chí đạt trước khi so chi phí trên lượt đạt, số lần gọi công cụ và độ trễ p50/p95. Phép thử kho tri thức dùng để đánh giá lượt đọc tài liệu. Các luồng đơn hàng, công nợ và chuyển việc cần bộ dữ liệu mô phỏng riêng có xác thực, đối chiếu bằng chứng và kiểm tra tác động.
+
 ### Chi phí theo agent
 
 Mỗi lượt chatbot Zalo OA ghi mã agent đã trả lời vào nhật ký chi phí AI (`ai_usage_logs.agent_key`). Biểu đồ chi phí ở trang chủ có thêm khung **Theo agent**: chi phí chatbot gộp theo agent (tên agent, agent đã xoá hiện bằng mã), lượt của bot AI Engine gộp vào một cột riêng. Chi phí gọi Bộ điều phối và bước phân loại tin không nằm trong nhật ký này (như trước). Zalo cá nhân chưa ghi chi phí chatbot.
@@ -101,7 +126,7 @@ Khi agent đang bật, trang **AI Engines** hiện hai prompt chatbot ở chế 
 | GET/POST | `/ai-agents` | settings:r / settings:w | danh sách (không kèm prompt) / tạo |
 | GET/PUT/DELETE | `/ai-agents/:agentId` | settings:r / w / w | xem (kèm prompt), lưu (gửi đủ mọi trường), xoá (chỉ khi không nằm trong Bộ điều phối nào) |
 | GET | `/ai-agents/:agentId/revisions` | settings:r | các phiên bản đã lưu |
-| POST | `/ai-agents/test` | settings:w (nhân viên: owner/admin), 12 lần/phút | `{team_id, audience: customer\|staff, message, current_agent?, reply?, session_id?}` → `{agent, reason, router_reason, routed, candidates}`, kèm `{reply, runtime, usage, session_id}` khi `reply`; `{silent: true}` khi không agent nào phục vụ đối tượng |
+| POST | `/ai-agents/test` | settings:w (nhân viên: owner/admin), 12 lần/phút | `{team_id, audience: customer\|staff, message, current_agent?, reply?, session_id?, budget_feedback?}` → `{agent, reason, router_reason, routed, candidates}`, kèm `{reply, runtime, usage, session_id, meter?}` khi `reply`; `{silent: true}` khi không agent nào phục vụ đối tượng |
 | GET/POST | `/ai-teams` | settings:r / w | danh sách kèm thành viên, kênh (`ai_team_id` rỗng là kênh theo mặc định), `silent` / tạo |
 | PUT/DELETE | `/ai-teams/:teamId` | settings:w | lưu (thay toàn bộ thành viên) / xoá (không xoá được Bộ điều phối mặc định hay đang có kênh dùng) |
 | POST | `/ai-teams/:teamId/default` | settings:w | đặt Bộ điều phối (đang bật) làm mặc định, đưa kênh đang gán vào bộ cũ hoặc bộ mới về chế độ theo mặc định |

@@ -91,6 +91,7 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
+	deadline, _ = ctx.Deadline()
 	started := time.Now()
 	agent := in.Agent
 	if r.Models == nil {
@@ -113,6 +114,18 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 	if budget <= 0 {
 		budget = DefaultMaxToolCalls
 	}
+	system := in.SystemPrompt
+	var meter *agents.TurnMeter
+	if in.Meter != nil {
+		meter = &agents.TurnMeter{Feedback: in.Meter.Feedback}
+		if len(tools) > 0 {
+			meter.ToolCallLimit = budget
+		}
+		if meter.Feedback {
+			system += fmt.Sprintf("\n\nRuntime budget: %d tool calls and up to %d seconds for this turn. After each tool batch, the runtime may prefix its last response with a Runtime budget header, followed by Tool result and that tool's data. Use the budget to decide whether to continue or answer. Keep these runtime details out of the user reply.",
+				meter.ToolCallLimit, max(0, time.Until(deadline).Round(time.Second)/time.Second))
+		}
+	}
 	messages := conversation(in.History, in.Input)
 	usage := agents.Usage{Provider: model.Provider, Model: model.Model}
 	allCosts := true
@@ -120,7 +133,7 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 	calls := 0
 	for round := 0; ; round++ {
 		req := ai.ToolChatRequest{
-			System: in.SystemPrompt, Messages: messages, Tools: tools,
+			System: system, Messages: messages, Tools: tools,
 			Temperature: agent.Options.Temperature,
 		}
 		// The budget is spent (or the model keeps asking for tools it may
@@ -134,10 +147,21 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 			return agents.RunResult{Usage: usage}, classifyModelError(err)
 		}
 		addUsage(&usage, &allCosts, resp.AIResponse)
+		if meter != nil {
+			meter.ModelRounds = round + 1
+			meter.LastInputTokens = resp.InputTokens
+			if resp.InputTokens > 0 || resp.OutputTokens > 0 {
+				meter.UsageRounds++
+			}
+		}
 		if len(resp.ToolCalls) == 0 || len(tools) == 0 || final {
 			log.Printf("[agents/native] agent=%s model=%s/%s rounds=%d tools=%s took=%s",
 				agent.Key, usage.Provider, usage.Model, round+1, strings.Join(called, ","), time.Since(started).Round(time.Millisecond))
-			return agents.RunResult{Text: strings.TrimSpace(resp.Content), Usage: usage}, nil
+			if meter != nil {
+				meter.ElapsedMS = time.Since(started).Milliseconds()
+				meter.ToolCalls = calls
+			}
+			return agents.RunResult{Text: strings.TrimSpace(resp.Content), Usage: usage, Meter: meter}, nil
 		}
 		messages = append(messages, resp.Message)
 		for _, call := range resp.ToolCalls {
@@ -163,7 +187,39 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 				Text: capText(result.Text, maxToolResultChars), IsError: result.IsError,
 			})
 		}
+		if meter != nil && meter.Feedback {
+			last := &messages[len(messages)-1]
+			remaining := budget - calls
+			if round+1 > budget {
+				remaining = 0
+			}
+			last.Text = withBudgetFeedback(last.Text, budgetFeedback{
+				ToolCallsRemaining:  remaining,
+				ElapsedMS:           time.Since(started).Milliseconds(),
+				RemainingMS:         max(0, time.Until(deadline).Milliseconds()),
+				PreviousInputTokens: meter.LastInputTokens,
+				ReportedCostUSD:     usage.ReportedCostUSD,
+			})
+		}
 	}
+}
+
+type budgetFeedback struct {
+	ToolCallsRemaining  int      `json:"tool_calls_remaining"`
+	ElapsedMS           int64    `json:"elapsed_ms"`
+	RemainingMS         int64    `json:"remaining_ms"`
+	PreviousInputTokens int      `json:"previous_input_tokens,omitempty"`
+	ReportedCostUSD     *float64 `json:"reported_cost_usd,omitempty"`
+}
+
+// Keep the tool IDs and roles intact across providers and put the feedback
+// at the end of the new tool batch so earlier prompt content stays stable.
+func withBudgetFeedback(text string, feedback budgetFeedback) string {
+	payload, err := json.Marshal(feedback)
+	if err != nil {
+		return text
+	}
+	return "Runtime budget: " + string(payload) + "\nTool result:\n" + text
 }
 
 // agentTools lists the tools the turn may call: those the MCP server lists

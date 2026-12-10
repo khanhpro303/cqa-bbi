@@ -102,7 +102,20 @@
             >{{ $t('ag_test_run') }}</v-btn>
           </div>
         </div>
-        <div v-if="reply" class="field-hint mt-2">{{ $t('ag_test_reply_hint') }}</div>
+        <template v-if="reply">
+          <div class="field-hint mt-2">{{ $t('ag_test_reply_hint') }}</div>
+          <v-switch
+            v-if="canUseBudgetFeedback"
+            v-model="budgetFeedback"
+            :label="$t('ag_test_budget_feedback')"
+            :disabled="running"
+            color="primary"
+            density="compact"
+            hide-details
+            inset
+            data-testid="test-budget-feedback"
+          />
+        </template>
 
         <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mt-4" data-testid="test-error">{{ error }}</v-alert>
 
@@ -134,6 +147,20 @@
               </span>
               <span>{{ ' · ' }}{{ result.usage.input_tokens + result.usage.output_tokens }} tokens{{ result.usage.estimated ? ` (${$t('ag_test_estimated')})` : '' }} · ${{ result.usage.cost_usd.toFixed(4) }}</span>
             </div>
+            <div v-if="result.meter" class="field-hint tabular mt-2" data-testid="test-meter">
+              <div>{{ $t(result.meter.feedback ? 'ag_test_meter_feedback' : 'ag_test_meter_baseline', {
+                seconds: (result.meter.elapsed_ms / 1000).toFixed(2),
+                rounds: result.meter.model_rounds,
+                calls: result.meter.tool_calls,
+                limit: result.meter.tool_call_limit,
+              }) }}</div>
+              <span v-if="result.meter.last_input_tokens">
+                {{ $t('ag_test_meter_last_input', { tokens: result.meter.last_input_tokens }) }}
+              </span>
+              <span v-if="result.meter.usage_rounds > 0 && result.meter.usage_rounds < result.meter.model_rounds" class="d-block">
+                {{ $t('ag_test_meter_partial_usage') }}
+              </span>
+            </div>
           </template>
         </v-card>
       </v-card-text>
@@ -161,6 +188,15 @@ interface ConsoleResult {
   runtime?: string
   session_id?: string
   usage?: { provider: string, model: string, input_tokens: number, output_tokens: number, estimated: boolean, cost_usd: number }
+  meter?: {
+    feedback: boolean
+    elapsed_ms: number
+    model_rounds: number
+    usage_rounds: number
+    tool_calls: number
+    tool_call_limit: number
+    last_input_tokens?: number
+  }
 }
 
 const props = defineProps<{ modelValue: boolean, tenantId: string, team: Team | null, canStaff: boolean }>()
@@ -171,6 +207,7 @@ const audience = ref<'customer' | 'staff'>('customer')
 const currentAgent = ref('')
 const message = ref('')
 const reply = ref(false)
+const budgetFeedback = ref(false)
 const running = ref(false)
 const error = ref('')
 const result = ref<ConsoleResult | null>(null)
@@ -181,12 +218,17 @@ function serves(a: { audience: string, is_active: boolean }, aud: string) {
 }
 
 // The agents a chat with this sender could already be with.
-const currentItems = computed(() => {
+const eligibleAgents = computed(() => {
   const team = props.team
   const enabled = new Set((team?.memberships || []).filter(m => m.enabled).map(m => m.agent_id))
-  const members = (team?.members || []).filter(a => (!team?.memberships?.length || enabled.has(a.id)) && serves(a, audience.value))
-  return [{ title: t('ag_test_current_none'), value: '' }, ...members.map(a => ({ title: a.name, value: a.key }))]
+  return (team?.members || []).filter(a => (!team?.memberships?.length || enabled.has(a.id)) && serves(a, audience.value))
 })
+
+const currentItems = computed(() => [
+  { title: t('ag_test_current_none'), value: '' },
+  ...eligibleAgents.value.map(a => ({ title: a.name, value: a.key })),
+])
+const canUseBudgetFeedback = computed(() => eligibleAgents.value.some(a => a.runtime === 'native' && a.tools?.includes('search_knowledge')))
 
 function restart() {
   currentAgent.value = ''
@@ -200,9 +242,13 @@ watch(() => [props.modelValue, props.team?.id], () => {
     restart()
     message.value = ''
     audience.value = 'customer'
+    budgetFeedback.value = false
   }
 })
-watch(audience, restart)
+watch(audience, () => {
+  restart()
+  budgetFeedback.value = false
+})
 
 function reasonText(reason?: string) {
   const key = `ag_test_reason_${reason}`
@@ -221,6 +267,7 @@ async function run() {
       message: text,
       current_agent: currentAgent.value,
       reply: reply.value,
+      ...(reply.value && canUseBudgetFeedback.value && budgetFeedback.value ? { budget_feedback: true } : {}),
       session_id: reply.value && result.value?.agent?.key === currentAgent.value ? sessionId.value : '',
     })
     result.value = data

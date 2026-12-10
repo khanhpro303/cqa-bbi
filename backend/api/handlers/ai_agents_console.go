@@ -47,7 +47,10 @@ type agentConsoleUsage struct {
 var agentRouterAsk = agents.TenantAsk
 
 // errAgentConsoleFlow means the agent has no flow the console may run.
-var errAgentConsoleFlow = errors.New("agent console flow not configured")
+var (
+	errAgentConsoleFlow             = errors.New("agent console flow not configured")
+	errBudgetFeedbackRequiresNative = errors.New("agent console budget feedback requires the native runtime")
+)
 
 // NewAIAgentTestConsole runs one message through a team's coordinator, as a
 // chat turn would, and with reply=true lets the chosen agent answer it.
@@ -56,7 +59,8 @@ var errAgentConsoleFlow = errors.New("agent console flow not configured")
 //
 //	{"team_id", "audience": "customer"|"staff", "message",
 //	 "current_agent": key of the agent already in the chat (optional),
-//	 "reply": bool, "session_id": uuid from an earlier reply (optional)}
+//	 "reply": bool, "session_id": uuid from an earlier reply (optional),
+//	 "budget_feedback": bool, optional for a native reply}
 //
 // The reply runs with the agent's prompt, flow (or native runtime) and
 // tool list, but its signed scope is a dry run with no ERP groups and no
@@ -67,12 +71,13 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
 		var req struct {
-			TeamID       string `json:"team_id"`
-			Audience     string `json:"audience"`
-			Message      string `json:"message"`
-			CurrentAgent string `json:"current_agent"`
-			Reply        bool   `json:"reply"`
-			SessionID    string `json:"session_id"`
+			TeamID         string `json:"team_id"`
+			Audience       string `json:"audience"`
+			Message        string `json:"message"`
+			CurrentAgent   string `json:"current_agent"`
+			Reply          bool   `json:"reply"`
+			SessionID      string `json:"session_id"`
+			BudgetFeedback bool   `json:"budget_feedback"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
@@ -136,8 +141,11 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_console_session"})
 			return
 		}
-		result, runtimeName, err := runAgentConsoleReply(ctx, cfg, client, tenantID, tier, plan, session.flowSessionID, message)
+		result, runtimeName, err := runAgentConsoleReply(ctx, cfg, client, tenantID, tier, plan, session.flowSessionID, message, req.BudgetFeedback)
 		switch {
+		case errors.Is(err, errBudgetFeedbackRequiresNative):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "console_budget_feedback_requires_native", "routing": out})
+			return
 		case errors.Is(err, errAgentConsoleFlow):
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "console_flow_not_configured", "routing": out})
 			return
@@ -161,6 +169,9 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 		out["reply"] = strings.TrimSpace(answer)
 		out["runtime"] = runtimeName
 		out["usage"] = usage
+		if result.Meter != nil {
+			out["meter"] = result.Meter
+		}
 		out["session_id"] = session.id
 		c.JSON(http.StatusOK, out)
 	}
@@ -171,7 +182,7 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 // returns the runtime used: "native", or the Langflow flow source
 // ("agent_flow" or "tier_flow").
 func runAgentConsoleReply(ctx context.Context, cfg *config.Config, client *engine.LangflowClient, tenantID, tier string,
-	plan agents.Plan, sessionID, message string) (agents.RunResult, string, error) {
+	plan agents.Plan, sessionID, message string, budgetFeedback bool) (agents.RunResult, string, error) {
 	scope := engine.GroupPermissionContext{TenantID: tenantID, ZaloUserID: sessionID, AgentType: tier, DryRun: true}
 	// A knowledge-only turn: the rules of a real turn without ERP lookups.
 	input, prompt := workers.AddTurnRules(message, plan.BasePrompt(""), workers.TurnRules{
@@ -179,7 +190,7 @@ func runAgentConsoleReply(ctx context.Context, cfg *config.Config, client *engin
 	}, nil)
 	return runConsoleTurn(ctx, cfg, client, consoleTurn{
 		tenantID: tenantID, tier: tier, plan: plan, sessionID: sessionID, message: message,
-		input: input, scope: scope, systemPrompt: prompt,
+		input: input, scope: scope, systemPrompt: prompt, meter: &agents.MeterOptions{Feedback: budgetFeedback},
 	})
 }
 
@@ -194,6 +205,7 @@ type consoleTurn struct {
 	scope        engine.GroupPermissionContext
 	systemPrompt string
 	history      []chatmemory.RecentTurn
+	meter        *agents.MeterOptions
 	// agentToken is the ERP MCP token the turn presents; empty = a
 	// knowledge preview token (documents only). The sales console sends the
 	// tenant's customer token, as a real chat does, so the agent reaches its
@@ -233,8 +245,12 @@ func runConsoleTurn(ctx context.Context, cfg *config.Config, client *engine.Lang
 		Deadline: time.Now().Add(75 * time.Second),
 	}
 	if rt, ok := plan.NativeRuntime(); ok {
+		in.Meter = t.meter
 		res, err := rt.Run(ctx, in)
 		return res, "native", err
+	}
+	if t.meter != nil && t.meter.Feedback {
+		return agents.RunResult{}, "", errBudgetFeedbackRequiresNative
 	}
 
 	var rows []models.AppSetting
