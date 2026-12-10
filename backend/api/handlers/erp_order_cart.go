@@ -89,9 +89,10 @@ var erpMCPCartTools = []erpMCPTool{
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"customer_code": map[string]any{"type": "string", "description": "Mã khách hàng nếu chưa có trong giỏ (nhân viên đặt hộ)."},
-				"note":          map[string]any{"type": "string", "description": "Ghi chú cho đơn, nếu người dùng vừa nói thêm. Mặc định được thêm vào sau ghi chú đang có trong giỏ."},
-				"note_mode":     orderNoteModeSchema,
+				"customer_code":     map[string]any{"type": "string", "description": "Mã khách hàng nếu chưa có trong giỏ (nhân viên đặt hộ)."},
+				"parent_order_code": map[string]any{"type": "string", "description": "Mã cha hoặc mã con khách chỉ rõ khi đặt thêm. Bỏ qua để giữ lựa chọn trước, hoặc dùng nhóm đơn của khách trong ngày. Truyền chuỗi rỗng chỉ khi khách muốn bỏ liên kết đã chọn."},
+				"note":              map[string]any{"type": "string", "description": "Ghi chú cho đơn, nếu người dùng vừa nói thêm. Mặc định được thêm vào sau ghi chú đang có trong giỏ."},
+				"note_mode":         orderNoteModeSchema,
 			},
 			"additionalProperties": false,
 		},
@@ -141,10 +142,11 @@ type cartItemArgs struct {
 }
 
 type cartArgs struct {
-	Items        []cartItemArgs `json:"items"`
-	CustomerCode string         `json:"customer_code"`
-	Note         *string        `json:"note"`
-	NoteMode     string         `json:"note_mode"`
+	Items           []cartItemArgs `json:"items"`
+	CustomerCode    string         `json:"customer_code"`
+	ParentOrderCode *string        `json:"parent_order_code"`
+	Note            *string        `json:"note"`
+	NoteMode        string         `json:"note_mode"`
 }
 
 // cartProductLine is a product line (one web name) and its variants, already
@@ -1170,8 +1172,9 @@ func (c *cartStockCache) warm(tenantID string, client *pkg.CloudifyClient) {
 
 // cartDeps are the outside calls the cart tools make, swappable in tests.
 type cartDeps struct {
-	catalog cartCatalog
-	notify  func(ctx context.Context, permissions *engine.GroupPermissionContext, text string) error
+	catalog          cartCatalog
+	notify           func(ctx context.Context, permissions *engine.GroupPermissionContext, text string) error
+	checkOrderFamily orderFamilyCheck
 	// freshStock re-reads stock before the final confirmation.
 	freshStock func(ctx context.Context) (map[string]float64, bool)
 }
@@ -1209,7 +1212,8 @@ func handleCartTool(ctx context.Context, tenantID, agentType, permissionToken st
 		client = &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: erpLogin, Password: erpPassword}
 	}
 	deps := cartDeps{
-		catalog: liveCartCatalog(tenantID, client),
+		catalog:          liveCartCatalog(tenantID, client),
+		checkOrderFamily: liveOrderFamilyCheck(client),
 		notify: func(ctx context.Context, permissions *engine.GroupPermissionContext, text string) error {
 			return sendPrivateOrdersPrompt(ctx, tenantID, permissions, text)
 		},
@@ -1346,8 +1350,16 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 		return body, false
 
 	case "order_cart_checkout":
-		if code := strings.TrimSpace(args.CustomerCode); code != "" || args.Note != nil {
-			_, _, err := orderactions.UpdateCart(ctx, seed, false, func(cart *models.OrderCart, _ *orderactions.CartState) (bool, error) {
+		var parent string
+		if args.ParentOrderCode != nil {
+			var err error
+			parent, err = supplementalOrderParent(*args.ParentOrderCode)
+			if err != nil {
+				return fail(err)
+			}
+		}
+		if code := strings.TrimSpace(args.CustomerCode); code != "" || args.Note != nil || args.ParentOrderCode != nil {
+			_, _, err := orderactions.UpdateCart(ctx, seed, false, func(cart *models.OrderCart, state *orderactions.CartState) (bool, error) {
 				changed := false
 				if code != "" {
 					resolvedCode, name, err := resolveDraftCustomer(permissions, scope, code)
@@ -1362,6 +1374,10 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 						cart.Note = note
 						changed = true
 					}
+				}
+				if args.ParentOrderCode != nil && state.ParentOrderCode != parent {
+					state.ParentOrderCode = parent
+					changed = true
 				}
 				return changed, nil
 			})
@@ -1441,7 +1457,9 @@ func buildCartDraft(ctx context.Context, permissions *engine.GroupPermissionCont
 		CartID:      cart.ID,
 		ExpiresAt:   time.Now().Add(orderactions.CartDraftTTL),
 	}
-	body, err := buildCreateDraft(ctx, permissions, scope, orderDraftArgs{CustomerCode: cart.CustomerCode, Items: items, Note: cart.Note}, action, nil)
+	body, err := buildCreateDraft(ctx, permissions, scope, orderDraftArgs{
+		CustomerCode: cart.CustomerCode, ParentOrderCode: state.ParentOrderCode, Items: items, Note: cart.Note,
+	}, action, nil, deps.checkOrderFamily)
 	if err != nil {
 		return nil, err
 	}
@@ -1476,6 +1494,9 @@ func buildCartDraft(ctx context.Context, permissions *engine.GroupPermissionCont
 	hidePrices := orderPricesHidden(ctx, permissions)
 	var b strings.Builder
 	b.WriteString("📝 XÁC NHẬN ĐƠN HÀNG\n")
+	if state.ParentOrderCode != "" {
+		fmt.Fprintf(&b, "Đặt thêm cho đơn gốc %s\n", state.ParentOrderCode)
+	}
 	fmt.Fprintf(&b, "Khách: %s\n\n", customerText(action.CustomerCode, action.CustomerName))
 	var total, pieces float64
 	for i, line := range lines {

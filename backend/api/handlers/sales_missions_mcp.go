@@ -440,7 +440,6 @@ func buildSalesMissionDraft(ctx context.Context, p *engine.GroupPermissionContex
 		CustomerERPMA: holdProbe.CustomerERPMA,
 		ExpiresAt:     time.Now().Add(orderactions.DraftTTL),
 	}
-	action.OrderCode = draftOrderCode(action.ID)
 	note := draftTag(action.ID) + " Nhiệm vụ bán hàng: " + m.Title
 	if len(m.LotWarehouses) > 0 {
 		// Staff pick the goods from the warehouses the lot may use.
@@ -458,12 +457,12 @@ func buildSalesMissionDraft(ctx context.Context, p *engine.GroupPermissionContex
 		lines = append(lines, line)
 	}
 	body := map[string]any{
-		"TINH_TRANG":            orderactions.OrderStatusInProgress,
-		"MA_HOA_DON":            action.OrderCode,
-		"MA_KHACH_HANG":         action.CustomerCode,
-		"TEN_KHACH_HANG":        action.CustomerName,
-		"GHI_CHU":               note,
-		"DON_DAT_HANG_CHI_TIET": lines,
+		"TINH_TRANG":                            orderactions.OrderStatusInProgress,
+		orderactions.SupplementOrderParentField: "",
+		"MA_KHACH_HANG":                         action.CustomerCode,
+		"TEN_KHACH_HANG":                        action.CustomerName,
+		"GHI_CHU":                               note,
+		"DON_DAT_HANG_CHI_TIET":                 lines,
 	}
 	if err := applyOrderDebtHold(action, body, <-holdResult); err != nil {
 		return nil, err

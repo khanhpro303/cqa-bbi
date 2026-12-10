@@ -44,8 +44,9 @@ type internbotDraftTarget struct {
 }
 
 type internbotDraftProgress struct {
-	LayoutKey string
-	Targets   []internbotDraftTarget
+	LayoutKey     string
+	GroupEventIDs []string
+	Targets       []internbotDraftTarget
 }
 
 func isDealerOrderDraft(event models.CloudifyOrderEvent) bool {
@@ -63,41 +64,69 @@ func deliverInternbotDrafts(ctx context.Context, database *gorm.DB, tenantID str
 	if err != nil {
 		return err
 	}
-	for _, event := range events {
+	groups, err := stableInternbotProgressGroups(ctx, database, events, now)
+	if err != nil {
+		return err
+	}
+	for _, group := range groups {
 		if ctx.Err() != nil {
 			break
 		}
-		var status string
-		var advanced bool
-		if IsDeliveryKind(event.Kind) || IsOrderProgressKind(event.Kind) {
-			status, advanced, err = deliverPersonalDeliveryNotice(ctx, database, settings, sender, event, now)
-		} else {
-			status, advanced, err = deliverInternbotDraft(ctx, database, settings, sender, event, now)
-		}
-		attempts := event.InternbotDraftAttempts
-		var nextAttempt *time.Time
-		if err != nil {
-			if advanced {
-				attempts = 0
-			} else {
-				attempts++
+		if len(group) > 1 && (hasFrozenInternbotProgress(group) || orderProgressGroupReady(ctx, database, group)) {
+			event, groupedSettings := aggregateOrderProgress(group, settings)
+			groupCtx := withOrderProgressGroup(ctx, group)
+			status, advanced, deliveryErr := deliverPersonalDeliveryNotice(groupCtx, database, groupedSettings, sender, event, now)
+			err := database.Transaction(func(tx *gorm.DB) error {
+				for _, child := range group {
+					if err := updateInternbotDeliveryResult(groupCtx, tx, child, status, advanced, deliveryErr, now); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return err
 			}
-			if attempts >= maxAttempts {
-				status = DeliveryFailed
-			} else {
-				status = DeliveryPending
-				next := now.Add(retryDelay(attempts))
-				nextAttempt = &next
-			}
-			log.Printf("[cloudify-orders] personal Zalo receipt %s: %s: %v", event.ID, status, err)
+			continue
 		}
-		if err := updateInternbotDraft(ctx, database, event, map[string]any{
-			"internbot_draft_status": status, "internbot_draft_attempts": attempts, "internbot_draft_next_attempt_at": nextAttempt,
-		}); err != nil {
-			return err
+		for _, event := range group {
+			var status string
+			var advanced bool
+			var deliveryErr error
+			if IsDeliveryKind(event.Kind) || IsOrderProgressKind(event.Kind) {
+				status, advanced, deliveryErr = deliverPersonalDeliveryNotice(ctx, database, settings, sender, event, now)
+			} else {
+				status, advanced, deliveryErr = deliverInternbotDraft(ctx, database, settings, sender, event, now)
+			}
+			if err := updateInternbotDeliveryResult(ctx, database, event, status, advanced, deliveryErr, now); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func updateInternbotDeliveryResult(ctx context.Context, database *gorm.DB, event models.CloudifyOrderEvent, status string, advanced bool, deliveryErr error, now time.Time) error {
+	attempts := event.InternbotDraftAttempts
+	var nextAttempt *time.Time
+	if deliveryErr != nil {
+		if advanced {
+			attempts = 0
+		} else {
+			attempts++
+		}
+		if attempts >= maxAttempts {
+			status = DeliveryFailed
+		} else {
+			status = DeliveryPending
+			next := now.Add(retryDelay(attempts))
+			nextAttempt = &next
+		}
+		log.Printf("[cloudify-orders] personal Zalo receipt %s: %s: %v", event.ID, status, deliveryErr)
+	}
+	return updateInternbotDraft(ctx, database, event, map[string]any{
+		"internbot_draft_status": status, "internbot_draft_attempts": attempts, "internbot_draft_next_attempt_at": nextAttempt,
+	})
 }
 
 func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Settings, sender InternbotDraftSender, event models.CloudifyOrderEvent, now time.Time) (string, bool, error) {
@@ -297,6 +326,17 @@ func saveInternbotDraftProgress(ctx context.Context, database *gorm.DB, event mo
 	encoded, err := json.Marshal(progress)
 	if err != nil {
 		return err
+	}
+	if group, _ := ctx.Value(orderProgressGroupContextKey{}).([]models.CloudifyOrderEvent); len(group) > 1 {
+		ids := make([]string, 0, len(group))
+		for _, child := range group {
+			ids = append(ids, child.ID)
+		}
+		updateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		return database.WithContext(updateCtx).Model(&models.CloudifyOrderEvent{}).
+			Where("tenant_id = ? AND id IN ? AND internbot_draft_status = ?", event.TenantID, ids, DeliveryPending).
+			Update("internbot_draft_progress", string(encoded)).Error
 	}
 	return updateInternbotDraft(ctx, database, event, map[string]any{"internbot_draft_progress": string(encoded)})
 }

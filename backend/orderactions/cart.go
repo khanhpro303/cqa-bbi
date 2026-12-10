@@ -106,9 +106,10 @@ type CartPending struct {
 
 // CartState is the JSON body of a cart.
 type CartState struct {
-	Lines       []CartLine    `json:"lines"`
-	Pending     []CartPending `json:"pending"`
-	NextPending int           `json:"next_pending"`
+	Lines           []CartLine    `json:"lines"`
+	Pending         []CartPending `json:"pending"`
+	NextPending     int           `json:"next_pending"`
+	ParentOrderCode string        `json:"parent_order_code,omitempty"`
 }
 
 // DecodeCartState reads a stored state; an empty value is an empty cart.
@@ -334,6 +335,9 @@ func ViewForChat(cart *models.OrderCart, state CartState, agentType string, hide
 		view["total_amount"], view["total_text"] = amount, FormatVND(amount)
 	}
 	if cart != nil {
+		if state.ParentOrderCode != "" {
+			view["parent_order_code"] = state.ParentOrderCode
+		}
 		if cart.CustomerCode != "" {
 			view["customer_code"] = cart.CustomerCode
 		}

@@ -289,8 +289,12 @@ func TestBuildCartDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if action.CartID != "cart-1" || action.Kind != orderactions.KindCreate || action.CustomerCode != "KH125" || !strings.HasPrefix(action.OrderCode, "CQA-") {
+	if action.CartID != "cart-1" || action.Kind != orderactions.KindCreate || action.CustomerCode != "KH125" || action.OrderCode != "" {
 		t.Errorf("draft: %+v", action)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(action.Payload), &fields); err != nil || string(fields[orderactions.SupplementOrderParentField]) != `""` || fields["MA_HOA_DON"] != nil {
+		t.Fatalf("daily numbering must wait for confirmation: %s", action.Payload)
 	}
 	for _, want := range []string{
 		"📝 XÁC NHẬN ĐƠN HÀNG", "Khách: KH125 - Shop A",
