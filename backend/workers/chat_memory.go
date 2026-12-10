@@ -2,12 +2,10 @@ package workers
 
 import (
 	"context"
-	"log"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -134,38 +132,11 @@ func appendChatMemoryContext(ctx context.Context, cfg *config.Config, channelMet
 	return systemPrompt + "\n\n" + memo
 }
 
-// zaloOAGuestMemoryKey holds the memory session of an unverified 1:1 chat.
-// It is not the chatbot session key: a guest has no bot session, ERP state or
-// timeout message, only a transcript the summarizer can learn from.
-func zaloOAGuestMemoryKey(channelID, zaloUserID string) string {
-	return "zalo_guest_memory:" + channelID + ":" + zaloUserID
-}
-
-// startZaloOAGuestMemory gives an unverified 1:1 chat on the Zalo OA the
-// memory a personal Zalo guest has: the message and the bot's reply (sent
-// with the returned ctx) are recorded in a session of this chat, which the
-// summarizer turns into a summary and profile card once idle. A new session
-// starts after the chatbot session timeout without a message. The session
-// has no mã KH: a guest's memory is only ever read back in this same chat.
-func startZaloOAGuestMemory(ctx context.Context, cfg *config.Config, channel models.Channel, payload ZaloWebhookPayload, text string) (context.Context, chatmemory.Turn, bool) {
-	if cfg == nil || !cfg.ChatMemory.Enabled || !chatmemory.Enabled() || db.RedisClient == nil ||
+// startZaloOAGuestMemory records an activated guest session under its own chat,
+// with no CRM customer code or access to other chats' profiles.
+func startZaloOAGuestMemory(ctx context.Context, cfg *config.Config, channel models.Channel, payload ZaloWebhookPayload, sessionID, text string) (context.Context, chatmemory.Turn, bool) {
+	if cfg == nil || !cfg.ChatMemory.Enabled || !chatmemory.Enabled() || sessionID == "" ||
 		!payload.SignatureVerified || payload.Sender.ID == "" {
-		return ctx, chatmemory.Turn{}, false
-	}
-	minutes := cfg.ChatbotSessionTimeout
-	if minutes <= 0 {
-		minutes = 30
-	}
-	ttl := time.Duration(minutes) * time.Minute
-	key := zaloOAGuestMemoryKey(channel.ID, payload.Sender.ID)
-	// SET NX keeps two messages arriving together in one session.
-	if _, err := db.RedisClient.SetNX(ctx, key, uuid.NewString(), ttl).Result(); err != nil {
-		log.Printf("[chat-memory] guest session for channel %s: %v", channel.ID, err)
-		return ctx, chatmemory.Turn{}, false
-	}
-	sessionID, err := db.RedisClient.GetEx(ctx, key, ttl).Result()
-	if err != nil || sessionID == "" {
-		log.Printf("[chat-memory] guest session for channel %s: %v", channel.ID, err)
 		return ctx, chatmemory.Turn{}, false
 	}
 	turn := chatMemoryTurn(channel.TenantID, channel.ID, sessionID, payload.Sender.ID, "", "", "", "", nil, false)

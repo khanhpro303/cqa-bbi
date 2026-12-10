@@ -12,98 +12,110 @@
     </v-alert>
 
     <v-card :loading="loading">
-      <div style="overflow-x: auto; -webkit-overflow-scrolling: touch;">
-      <v-table density="comfortable">
-        <thead>
-          <tr>
-            <th>{{ $t('campaign_name') }}</th>
-            <th>{{ $t('status') }}</th>
-            <th>{{ $t('campaign_group_gmf') }}</th>
-            <th>{{ $t('campaign_next_run') }}</th>
-            <th class="text-right">{{ $t('campaign_sent_month') }}</th>
-            <th>{{ $t('actions') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="c in campaigns" :key="c.id" class="campaign-row" @click="openDashboard(c)">
-            <td class="py-3">
-              <div class="font-weight-bold text-primary">{{ c.name }}</div>
-              <div class="text-caption text-grey-darken-1">{{ c.description || '—' }}</div>
-              <div v-if="c.offer" class="text-caption text-medium-emphasis mt-1">
-                {{ $t('campaign_kind_offer') }} · {{ c.offer.sku }}
-              </div>
-              <div v-else-if="c.debt" class="text-caption text-medium-emphasis mt-1">
-                {{ $t('campaign_kind_debt') }}
-              </div>
-            </td>
-            <td>
-              <v-chip :color="statusColor(c.status)" size="small" variant="flat" class="font-weight-bold">
-                <v-icon start size="12">{{ statusIcon(c.status) }}</v-icon>
-                {{ $t('campaign_status_' + c.status) }}
-              </v-chip>
-            </td>
-            <td>
-              <v-chip size="small" color="teal" variant="tonal">
-                <v-icon start size="14">mdi-account-group</v-icon>
-                {{ c.segments.length }} {{ $t('campaign_groups_unit') }}
-              </v-chip>
-            </td>
-            <td class="text-body-2">{{ nextRunLabel(c) }}</td>
-            <td class="text-right font-weight-medium">{{ c.sentThisMonth.toLocaleString() }}</td>
-            <td class="py-3">
-              <v-btn
-                icon="mdi-send"
-                size="small"
-                variant="text"
-                color="success"
-                :loading="busyId === c.id"
-                :title="$t('campaign_send_now')"
-                @click.stop="onSendNow(c)"
-              />
-              <v-btn
-                v-if="c.status === 'active'"
-                icon="mdi-pause"
-                size="small"
-                variant="text"
-                color="warning"
-                :title="$t('campaign_pause')"
-                @click.stop="onToggle(c, 'paused')"
-              />
-              <v-btn
-                v-else-if="c.status === 'paused' || c.status === 'draft'"
-                icon="mdi-play"
-                size="small"
-                variant="text"
-                color="success"
-                :title="$t('campaign_activate')"
-                @click.stop="onToggle(c, 'active')"
-              />
-              <v-btn
-                icon="mdi-pencil"
-                size="small"
-                variant="text"
-                color="blue"
-                :title="$t('edit')"
-                @click.stop="openEdit(c)"
-              />
-              <v-btn
-                icon="mdi-delete"
-                size="small"
-                variant="text"
-                color="error"
-                :title="$t('delete')"
-                @click.stop="confirmId = c.id"
-              />
-            </td>
-          </tr>
-          <tr v-if="campaigns.length === 0 && !loading">
-            <td colspan="6" class="text-center py-8 text-grey text-body-2">
-              <v-icon size="40" color="grey-lighten-1" class="mb-2">mdi-bullhorn-outline</v-icon>
-              <div>{{ $t('campaign_empty') }}</div>
-            </td>
-          </tr>
-        </tbody>
-      </v-table>
+      <div class="campaign-table-wrap">
+        <v-table density="comfortable" hover class="campaign-table">
+          <thead>
+            <tr>
+              <th scope="col" class="campaign-col-name">{{ $t('campaign_name') }}</th>
+              <th scope="col" class="campaign-col-status">{{ $t('status') }}</th>
+              <th scope="col" class="campaign-col-groups">{{ $t('campaign_group_gmf') }}</th>
+              <th scope="col" class="campaign-col-next">{{ $t('campaign_next_run') }}</th>
+              <th scope="col" class="campaign-col-sent text-right">{{ $t('campaign_sent_month') }}</th>
+              <th scope="col" class="campaign-col-actions text-right">{{ $t('actions') }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="c in campaigns" :key="c.id" class="campaign-row" @click="openDashboard(c)">
+              <td class="campaign-col-name py-3">
+                <div class="font-weight-bold text-primary campaign-name-title">{{ c.name }}</div>
+                <div class="text-caption text-medium-emphasis campaign-name-desc">{{ c.description || '—' }}</div>
+                <div v-if="c.offer" class="text-caption text-medium-emphasis mt-1">
+                  {{ $t('campaign_kind_offer') }} · {{ c.offer.sku }}
+                </div>
+                <div v-else-if="c.debt" class="text-caption text-medium-emphasis mt-1">
+                  {{ $t('campaign_kind_debt') }}
+                </div>
+              </td>
+              <td class="campaign-col-status">
+                <v-chip :color="statusColor(c.status)" size="small" variant="flat" class="font-weight-bold">
+                  <v-icon start size="12">{{ statusIcon(c.status) }}</v-icon>
+                  {{ $t('campaign_status_' + c.status) }}
+                </v-chip>
+              </td>
+              <td class="campaign-col-groups">
+                <v-chip size="small" color="teal" variant="tonal">
+                  <v-icon start size="14">mdi-account-group</v-icon>
+                  {{ c.segments.length }} {{ $t('campaign_groups_unit') }}
+                </v-chip>
+              </td>
+              <td class="campaign-col-next text-body-2">{{ nextRunLabel(c) }}</td>
+              <td class="campaign-col-sent text-right font-weight-medium">{{ c.sentThisMonth.toLocaleString() }}</td>
+              <td class="campaign-col-actions py-2">
+                <div class="campaign-actions d-flex align-center justify-end flex-nowrap ga-1">
+                  <v-btn
+                    icon="mdi-send"
+                    size="small"
+                    density="comfortable"
+                    variant="text"
+                    color="success"
+                    :loading="busyId === c.id"
+                    :title="$t('campaign_send_now')"
+                    :aria-label="`${$t('campaign_send_now')} — ${c.name}`"
+                    @click.stop="onSendNow(c)"
+                  />
+                  <v-btn
+                    v-if="c.status === 'active'"
+                    icon="mdi-pause"
+                    size="small"
+                    density="comfortable"
+                    variant="text"
+                    color="warning"
+                    :title="$t('campaign_pause')"
+                    :aria-label="`${$t('campaign_pause')} — ${c.name}`"
+                    @click.stop="onToggle(c, 'paused')"
+                  />
+                  <v-btn
+                    v-else-if="c.status === 'paused' || c.status === 'draft'"
+                    icon="mdi-play"
+                    size="small"
+                    density="comfortable"
+                    variant="text"
+                    color="success"
+                    :title="$t('campaign_activate')"
+                    :aria-label="`${$t('campaign_activate')} — ${c.name}`"
+                    @click.stop="onToggle(c, 'active')"
+                  />
+                  <v-btn
+                    icon="mdi-pencil"
+                    size="small"
+                    density="comfortable"
+                    variant="text"
+                    color="blue"
+                    :title="$t('edit')"
+                    :aria-label="`${$t('edit')} — ${c.name}`"
+                    @click.stop="openEdit(c)"
+                  />
+                  <v-btn
+                    icon="mdi-delete"
+                    size="small"
+                    density="comfortable"
+                    variant="text"
+                    color="error"
+                    :title="$t('delete')"
+                    :aria-label="`${$t('delete')} — ${c.name}`"
+                    @click.stop="confirmId = c.id"
+                  />
+                </div>
+              </td>
+            </tr>
+            <tr v-if="campaigns.length === 0 && !loading">
+              <td colspan="6" class="text-center py-8 text-medium-emphasis text-body-2">
+                <v-icon size="40" color="grey-lighten-1" class="mb-2" aria-hidden="true">mdi-bullhorn-outline</v-icon>
+                <div>{{ $t('campaign_empty') }}</div>
+              </td>
+            </tr>
+          </tbody>
+        </v-table>
       </div>
     </v-card>
 
@@ -427,11 +439,85 @@ defineExpose({ openCreate, reload: load })
 </script>
 
 <style scoped>
+.campaign-table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.campaign-table :deep(thead th) {
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  background: rgba(var(--v-theme-on-surface), 0.025);
+  letter-spacing: normal;
+}
+
+.campaign-table :deep(th),
+.campaign-table :deep(td) {
+  padding: 10px 12px;
+  vertical-align: middle;
+}
+
+.campaign-table :deep(tbody tr > td) {
+  height: auto;
+}
+
+.campaign-table :deep(th:first-child),
+.campaign-table :deep(td:first-child) {
+  padding-inline-start: 16px;
+}
+
+.campaign-table :deep(th:last-child),
+.campaign-table :deep(td:last-child) {
+  padding-inline-end: 16px;
+}
+
+.campaign-col-name {
+  min-width: 240px;
+}
+
+.campaign-name-title,
+.campaign-name-desc {
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.campaign-col-status,
+.campaign-col-groups,
+.campaign-col-sent,
+.campaign-col-actions {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.campaign-col-next {
+  min-width: 180px;
+  font-variant-numeric: tabular-nums;
+}
+
+.campaign-col-sent {
+  font-variant-numeric: tabular-nums;
+}
+
+.campaign-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.campaign-actions :deep(.v-btn) {
+  flex-shrink: 0;
+}
+
 .campaign-row {
   cursor: pointer;
   transition: background-color 0.15s ease;
 }
+
 .campaign-row:hover {
-  background-color: rgba(0, 0, 0, 0.035);
+  background-color: rgba(var(--v-theme-on-surface), 0.04);
 }
 </style>

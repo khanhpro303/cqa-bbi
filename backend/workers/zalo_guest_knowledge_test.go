@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -65,6 +67,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	channel := models.Channel{
 		ID: channelID, TenantID: tenantID, ChannelType: "zalo_oa", ExternalID: oaID,
 		IsActive: true, AutoReplyEnabled: true, CredentialsEncrypted: credentials,
+		Metadata: `{"session_keyword":"Chào Bull;Hi Bull","session_end_keyword":"Bye Bull","session_welcome_message":"Em chào anh/chị ạ","session_goodbye_message":"Em chào anh/chị ạ","session_timeout_minutes":30}`,
 	}
 	settings := []models.AppSetting{
 		{TenantID: tenantID, SettingKey: "chatbot_active", ValuePlain: "true"},
@@ -204,72 +207,44 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	})
 	t.Cleanup(func() { http.DefaultTransport = transport })
 
-	cfg := &config.Config{EncryptionKey: key}
+	cfg := &config.Config{EncryptionKey: key, ChatbotSessionKeyword: "Chào Bull", ChatbotSessionEndKeyword: "Bye Bull",
+		ChatbotSessionWelcomeMessage: "Em chào anh/chị ạ", ChatbotSessionGoodbyeMessage: "Em chào anh/chị ạ", ChatbotSessionTimeout: 30}
 	handle := HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)
-	for _, tc := range []struct {
-		text      string
-		event     string
-		signed    bool
-		wantReply string
-		wantCalls int
-		agentsOn  bool
-		audience  string
-		tools     []string
-	}{
-		{question, "user_send_text", true, answer, 1, false, "", nil},
-		{"FF901 còn size L không?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 0, false, "", nil},
-		{"Công nợ của tôi bao nhiêu?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 0, false, "", nil},
-		{question, "user_send_text", false, "", 0, false, "", nil},
-		{question, "user_send_group_text", true, "", 0, false, "", nil},
-		{question, "user_send_text", true, answer, 1, true, agents.AudienceCustomer, []string{"search_knowledge"}},
-		{question, "user_send_text", true, engine.GuestKnowledgeUnavailableReply, 0, true, agents.AudienceCustomer, []string{"lookup_debt"}},
-		{"FF901 còn size L không?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 0, true, agents.AudienceCustomer, []string{"lookup_debt"}},
-		{question, "user_send_text", true, "", 0, true, agents.AudienceStaff, nil},
-	} {
-		agentsOn, audience, agentTools = tc.agentsOn, tc.audience, tc.tools
+	sendAt := func(text, event string, signed bool, sentAt time.Time) {
+		t.Helper()
 		payload := ZaloWebhookPayload{
-			AppID: "app", Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10),
-			EventName: tc.event, SignatureVerified: tc.signed,
+			AppID: "app", Timestamp: strconv.FormatInt(sentAt.UnixMilli(), 10),
+			EventName: event, SignatureVerified: signed,
 		}
-		payload.Sender.ID, payload.Recipient.ID, payload.Message.Text = senderID, oaID, tc.text
+		payload.Sender.ID, payload.Recipient.ID, payload.Message.Text = senderID, oaID, text
 		payload.Message.MsgID, payload.Message.QuoteMsgID = replyID, originalID
 		task, err := NewZaloWebhookTask(payload)
 		if err != nil {
 			t.Fatal(err)
 		}
-		replies = nil
-		flowCalls = 0
-		if err := handle(context.Background(), task); err != nil {
-			t.Fatalf("guest message %q: %v", tc.text, err)
-		}
-		wantReplies := 0
-		if tc.wantReply != "" {
-			wantReplies = 1
-		}
-		if flowCalls != tc.wantCalls || len(replies) != wantReplies || (wantReplies == 1 && replies[0] != tc.wantReply) {
-			t.Fatalf("guest message %q: replies=%v flowCalls=%d", tc.text, replies, flowCalls)
-		}
-		if tc.wantCalls == 0 {
-			select {
-			case row := <-usageLogs:
-				t.Fatalf("guest message %q unexpectedly logged AI usage: %+v", tc.text, row)
-			default:
-			}
-			continue
-		}
-		select {
-		case row := <-usageLogs:
-			if row.Provider != "openai" || row.Model != "gpt-5.4-2026-03-05" ||
-				row.InputTokens != 23794 || row.OutputTokens != 163 ||
-				row.CostUSD < 0.012969 || row.CostUSD > 0.012971 {
-				t.Fatalf("guest message %q usage = %+v", tc.text, row)
-			}
-		case <-time.After(time.Second):
-			t.Fatalf("guest message %q did not log AI usage", tc.text)
+		if err := handle(t.Context(), task); err != nil {
+			t.Fatalf("guest message %q: %v", text, err)
 		}
 	}
-
-	t.Run("five-day native reply updates durable work without another handoff", func(t *testing.T) {
+	send := func(text, event string, signed bool) {
+		sendAt(text, event, signed, time.Now())
+	}
+	assertResult := func(text string, wantReply string, wantCalls int) {
+		t.Helper()
+		wantReplies := 0
+		if wantReply != "" {
+			wantReplies = 1
+		}
+		if flowCalls != wantCalls || len(replies) != wantReplies || (wantReplies == 1 && replies[0] != wantReply) {
+			t.Fatalf("guest message %q: replies=%v flowCalls=%d", text, replies, flowCalls)
+		}
+	}
+	resetResult := func() {
+		replies = nil
+		flowCalls = 0
+	}
+	runDurableWork := func(t *testing.T) {
+		db.RedisClient = nil
 		previous := recordZaloOAReplyWork
 		defer func() { recordZaloOAReplyWork = previous }()
 		var gotOriginal, gotLegacyTurn string
@@ -300,5 +275,155 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		if gotOriginal != originalID || gotLegacyTurn == "" || flowCalls != 0 || len(replies) != 0 {
 			t.Fatalf("original=%q legacy=%q flow=%d replies=%v", gotOriginal, gotLegacyTurn, flowCalls, replies)
 		}
+	}
+
+	// With no guest activation store, even a valid public-knowledge question
+	// stays silent. This is the always-running regression for the old bypass,
+	// which answered before checking any session.
+	send(question, "user_send_text", true)
+	assertResult(question, "", 0)
+
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Run("five-day native reply updates durable work without another handoff", runDurableWork)
+		return
+	}
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	db.RedisClient = client
+	guestKey := zaloOAGuestSessionKey(channelID, senderID)
+	standardKey := engine.SessionKey(channelID, senderID, "")
+	legacyMemoryKey := "zalo_guest_memory:" + channelID + ":" + senderID
+	t.Cleanup(func() {
+		client.Del(context.Background(), guestKey, guestKey+":lock", standardKey, legacyMemoryKey)
+		_ = client.Close()
 	})
+	if err := client.Del(t.Context(), guestKey, guestKey+":lock", standardKey, legacyMemoryKey).Err(); err != nil {
+		t.Fatal(err)
+	}
+	// Old standard and guest-memory keys must not authorize the new guest
+	// knowledge session.
+	if err := client.MSet(t.Context(), standardKey, "standard-session", legacyMemoryKey, "legacy-memory-session").Err(); err != nil {
+		t.Fatal(err)
+	}
+	resetResult()
+	send(question, "user_send_text", true)
+	assertResult(question, "", 0)
+	if client.Exists(t.Context(), guestKey).Val() != 0 {
+		t.Fatal("a non-trigger message opened the guest session")
+	}
+
+	resetResult()
+	send("Chào Bull", "user_send_text", false)
+	assertResult("Chào Bull", "", 0)
+	if client.Exists(t.Context(), guestKey).Val() != 0 {
+		t.Fatal("an unsigned trigger opened the guest session")
+	}
+
+	resetResult()
+	openedAt := time.Now()
+	sendAt("Hi Bull", "user_send_text", true, openedAt)
+	assertResult("Hi Bull", "Em chào anh/chị ạ", 0)
+	firstSessionID := client.Get(t.Context(), guestKey).Val()
+	if firstSessionID == "" || firstSessionID == "standard-session" || firstSessionID == "legacy-memory-session" {
+		t.Fatalf("guest session id = %q", firstSessionID)
+	}
+	if ttl := client.PTTL(t.Context(), guestKey).Val(); ttl <= 0 || ttl > 30*time.Minute {
+		t.Fatalf("guest session TTL = %v", ttl)
+	}
+	resetResult()
+	sendAt(question, "user_send_text", true, openedAt.Add(-time.Second))
+	assertResult(question, "", 0)
+
+	resetResult()
+	send("Chào Bull", "user_send_text", true)
+	assertResult("Chào Bull", "", 0)
+	if got := client.Get(t.Context(), guestKey).Val(); got != firstSessionID {
+		t.Fatalf("repeated trigger replaced guest session %q with %q", firstSessionID, got)
+	}
+
+	for _, tc := range []struct {
+		text      string
+		event     string
+		signed    bool
+		wantReply string
+		wantCalls int
+		agentsOn  bool
+		audience  string
+		tools     []string
+	}{
+		{question, "user_send_text", true, answer, 1, false, "", nil},
+		{"FF901 còn size L không?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 0, false, "", nil},
+		{"Công nợ của tôi bao nhiêu?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 0, false, "", nil},
+		{question, "user_send_text", false, "", 0, false, "", nil},
+		{question, "user_send_group_text", true, "", 0, false, "", nil},
+		{question, "user_send_text", true, answer, 1, true, agents.AudienceCustomer, []string{"search_knowledge"}},
+		{question, "user_send_text", true, engine.GuestKnowledgeUnavailableReply, 0, true, agents.AudienceCustomer, []string{"lookup_debt"}},
+		{"FF901 còn size L không?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 0, true, agents.AudienceCustomer, []string{"lookup_debt"}},
+		{question, "user_send_text", true, "", 0, true, agents.AudienceStaff, nil},
+	} {
+		agentsOn, audience, agentTools = tc.agentsOn, tc.audience, tc.tools
+		resetResult()
+		send(tc.text, tc.event, tc.signed)
+		assertResult(tc.text, tc.wantReply, tc.wantCalls)
+		if tc.wantCalls == 0 {
+			select {
+			case row := <-usageLogs:
+				t.Fatalf("guest message %q unexpectedly logged AI usage: %+v", tc.text, row)
+			default:
+			}
+			continue
+		}
+		select {
+		case row := <-usageLogs:
+			if row.Provider != "openai" || row.Model != "gpt-5.4-2026-03-05" ||
+				row.InputTokens != 23794 || row.OutputTokens != 163 ||
+				row.CostUSD < 0.012969 || row.CostUSD > 0.012971 {
+				t.Fatalf("guest message %q usage = %+v", tc.text, row)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("guest message %q did not log AI usage", tc.text)
+		}
+	}
+
+	agentsOn, audience, agentTools = false, agents.AudienceCustomer, nil
+	resetResult()
+	closedAt := time.Now()
+	sendAt("Bye Bull", "user_send_text", true, closedAt)
+	assertResult("Bye Bull", "Em chào anh/chị ạ", 0)
+	closedSessionID, closedFence, err := readZaloOAGuestSession(t.Context(), guestKey)
+	if err != nil || closedSessionID != "" || closedFence <= 0 {
+		t.Fatalf("closed guest session = id %q fence %d err %v", closedSessionID, closedFence, err)
+	}
+	resetResult()
+	sendAt("Chào Bull", "user_send_text", true, closedAt.Add(-time.Second))
+	assertResult("Chào Bull", "", 0)
+	if id, fence, err := readZaloOAGuestSession(t.Context(), guestKey); err != nil || id != "" || fence != closedFence {
+		t.Fatalf("old opener changed closed guest fence: id %q fence %d err %v", id, fence, err)
+	}
+	resetResult()
+	send(question, "user_send_text", true)
+	assertResult(question, "", 0)
+
+	resetResult()
+	sendAt("Chào Bull", "user_send_text", true, closedAt.Add(10*time.Millisecond))
+	assertResult("Chào Bull", "Em chào anh/chị ạ", 0)
+	secondSessionID := client.Get(t.Context(), guestKey).Val()
+	if secondSessionID == "" || secondSessionID == firstSessionID {
+		t.Fatalf("new guest session id = %q, previous = %q", secondSessionID, firstSessionID)
+	}
+	if err := client.PExpire(t.Context(), guestKey, 10*time.Millisecond).Err(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for client.Exists(t.Context(), guestKey).Val() != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if client.Exists(t.Context(), guestKey).Val() != 0 {
+		t.Fatal("guest session did not expire")
+	}
+	resetResult()
+	send(question, "user_send_text", true)
+	assertResult(question, "", 0)
+
+	t.Run("five-day native reply updates durable work without another handoff", runDurableWork)
 }

@@ -5,16 +5,42 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
+
+func zaloOAGuestSessionKey(channelID, zaloUserID string) string {
+	return "zalo_oa_guest_session:" + channelID + ":" + zaloUserID
+}
+
+// A session stores the opening event time. A closed session keeps just the
+// closing event time, so older jobs cannot answer or reopen it out of order.
+func readZaloOAGuestSession(ctx context.Context, key string) (string, int64, error) {
+	value, err := db.RedisClient.Get(ctx, key).Result()
+	if errors.Is(err, redis.Nil) {
+		return "", 0, nil
+	}
+	if err != nil {
+		return "", 0, fmt.Errorf("read Zalo OA guest session: %w", err)
+	}
+	id, rawChangedAt, _ := strings.Cut(value, ":")
+	changedAt, err := strconv.ParseInt(rawChangedAt, 10, 64)
+	if err != nil || changedAt <= 0 {
+		return "", 0, nil
+	}
+	return id, changedAt, nil
+}
 
 func handleZaloOAGuestKnowledge(
 	ctx context.Context,
@@ -26,9 +52,50 @@ func handleZaloOAGuestKnowledge(
 	creds channels.ZaloOACredentials,
 	payload ZaloWebhookPayload,
 	flow engine.LangflowConfig,
+	meta ChannelMetadata,
 	text string,
 ) error {
-	replyContext := zaloOAReplyContext(payload)
+	sentAt, validTime := strictZaloWebhookTime(payload.Timestamp)
+	if db.RedisClient == nil || !validTime || !validZaloOAReplyScope(creds, firstNonBlank(creds.OAId, channel.ExternalID), "", payload) {
+		return nil
+	}
+	key := zaloOAGuestSessionKey(channel.ID, payload.Sender.ID)
+	lockKey := key + ":lock"
+	lockToken, err := waitForZaloSessionLock(ctx, lockKey)
+	if err != nil {
+		return err
+	}
+	defer engine.ReleaseSessionLock(context.WithoutCancel(ctx), lockKey, lockToken)
+	sessionID, changedAt, err := readZaloOAGuestSession(ctx, key)
+	if err != nil {
+		return err
+	}
+	command := strings.TrimSpace(payload.Message.Text)
+	opening := matchesSessionKeyword(command, meta.SessionKeyword)
+	ending := matchesSessionKeyword(command, meta.SessionEndKeyword)
+	sentAtMS := sentAt.UnixMilli()
+	if sentAtMS < changedAt || (sessionID == "" && sentAtMS == changedAt) {
+		return nil
+	}
+	if !ending && ((sessionID == "" && !opening) || (sessionID != "" && opening)) {
+		return nil
+	}
+	minutes := meta.SessionTimeout
+	if minutes <= 0 {
+		minutes = 30
+	}
+	ttl := time.Duration(minutes) * time.Minute
+	if sessionID == "" && time.Since(sentAt) >= ttl {
+		return nil
+	}
+	if ending {
+		if err := db.RedisClient.Set(ctx, key, ":"+strconv.FormatInt(sentAtMS, 10), ttl).Err(); err != nil {
+			return fmt.Errorf("close Zalo OA guest session: %w", err)
+		}
+		if sessionID == "" {
+			return nil
+		}
+	}
 	plan, err := agents.PlanTurn(ctx, channel.TenantID, channel.ID, agents.TierPublic)
 	if err != nil {
 		log.Printf("[agents] OA guest channel %s: %v; staying silent (%s)", channel.ID, err, plan.LogFields())
@@ -37,6 +104,33 @@ func handleZaloOAGuestKnowledge(
 	if plan.Mode == agents.ModeSilent {
 		return nil
 	}
+	switch {
+	case opening && !ending:
+		sessionID = uuid.NewString()
+		value := sessionID + ":" + strconv.FormatInt(sentAtMS, 10)
+		if err := db.RedisClient.Set(ctx, key, value, ttl).Err(); err != nil {
+			return fmt.Errorf("open Zalo OA guest session: %w", err)
+		}
+	case !ending:
+		active, err := db.RedisClient.Expire(ctx, key, ttl).Result()
+		if err != nil || !active {
+			return err
+		}
+		attachZaloOAReplyContext(ctx, channel, creds, "", &payload)
+		describeZaloOAReplyMedia(ctx, channel.TenantID, channel.ID, &payload)
+	}
+	ctx, memTurn, memoryEnabled := startZaloOAGuestMemory(ctx, cfg, channel, payload, sessionID, text)
+	if opening || ending {
+		message := meta.SessionWelcomeMessage
+		if ending {
+			message = meta.SessionGoodbyeMessage
+		}
+		if strings.TrimSpace(message) != "" {
+			return adapter.SendMessage(ctx, payload.Sender.ID, message)
+		}
+		return nil
+	}
+	replyContext := zaloOAReplyContext(payload)
 	// A guest is answered from documents only: an agent without
 	// search_knowledge could not answer them at all.
 	canAnswer := plan.KeepGuestCandidates(false)
@@ -46,12 +140,12 @@ func handleZaloOAGuestKnowledge(
 	if canAnswer && plan.NeedsRouting() {
 		// Same coordinator as the main turn: the guest's question goes to
 		// the customer agent whose knowledge it is.
-		chatKey := engine.BuildSessionKey(channel.ID, payload.Sender.ID, "")
+		chatKey := key + ":" + sessionID
 		plan.Stick(ctx, chatKey)
 		from := plan.Selection.Agent.Key
 		reason := plan.Route(ctx, channel.TenantID, agentRouterAsk(cfg, channel.TenantID), agents.RouterInput(text)+replyContext)
 		log.Printf("[agents] OA guest channel %s: coordinator %s -> %s (%s) %s", channel.ID, from, plan.Selection.Agent.Key, plan.Selection.Reason, reason)
-		plan.Remember(ctx, chatKey, time.Duration(cfg.ChatbotSessionTimeout)*time.Minute)
+		plan.Remember(ctx, chatKey, ttl)
 	}
 	var permission, prompt string
 	if canAnswer && plan.Mode == agents.ModeAgent {
@@ -65,9 +159,10 @@ func handleZaloOAGuestKnowledge(
 	}
 	scopeWait, canWaitForStaff := zaloScopeWaitForEvent(queue, channel, creds, models.CRMGroup{}, payload)
 	if canWaitForStaff {
+		scopeWait.GuestSessionID = sessionID
 		prompt = strings.TrimSpace(prompt + "\n\n" + engine.ZaloScopeWaitGuide)
 	}
-	sessionScope := strings.Join([]string{"zalo-oa", channel.ID, payload.Sender.ID}, "\x00")
+	sessionScope := strings.Join([]string{"zalo-oa", channel.ID, payload.Sender.ID, sessionID}, "\x00")
 	if replyContext != "" {
 		prompt = strings.TrimSpace(prompt + "\n\n" + replyContext)
 	}
@@ -84,13 +179,14 @@ func handleZaloOAGuestKnowledge(
 	// with "Bot dùng hồ sơ khách" on the bot reads what earlier sessions of
 	// this same chat taught. Nothing is read by mã KH.
 	var memory string
-	if memCtx, memTurn, ok := startZaloOAGuestMemory(ctx, cfg, channel, payload, text); ok {
-		ctx = memCtx
-		if canAnswer {
-			memory = zaloOAGuestMemoryContext(ctx, channel.Metadata, memTurn)
-		}
+	if memoryEnabled && canAnswer {
+		memory = zaloOAGuestMemoryContext(ctx, channel.Metadata, memTurn)
 	}
 	result, err := engine.RunGuestKnowledgeWithMemory(ctx, runner, flow, cfg.EncryptionKey, channel.TenantID, sessionScope, text, permission, prompt, memory, plan.GuestKnowledgeRules())
+	currentSession, _, sessionErr := readZaloOAGuestSession(ctx, key)
+	if sessionErr != nil || currentSession != sessionID {
+		return sessionErr
+	}
 	if errors.Is(err, engine.ErrGuestKnowledgeNotConfigured) {
 		return adapter.SendTextMessage(ctx, payload.Sender.ID, engine.GuestKnowledgeUnavailableReply)
 	}
