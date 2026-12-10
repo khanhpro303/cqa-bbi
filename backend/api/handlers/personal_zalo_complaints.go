@@ -27,6 +27,7 @@ func personalZaloComplaintTurnID(req personalZaloChatbotRequest) string {
 func attachPersonalZaloComplaintGrant(p *engine.GroupPermissionContext, req personalZaloChatbotRequest, staffGroup bool) {
 	p.Complaints = true
 	p.ComplaintTurnID = personalZaloComplaintTurnID(req)
+	p.ComplaintMentions = personalZaloComplaintMentions(req)
 	if req.ThreadType == personalZaloThreadGroup {
 		p.ZaloGroupID = req.ThreadID
 		p.GroupGuest = !staffGroup
@@ -165,6 +166,7 @@ func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channe
 	var observe engine.HandoverDeliveryObserver
 	if recorded {
 		observe = customercases.CaseFallbackObserver(alertCtx, req.TenantID, turnID)
+		staffAction = joinZaloHandoverOrderEvidence(customercases.PendingComplaintStaffAction(alertCtx, req.TenantID, turnID), staffAction)
 	} else if orderAction != nil {
 		grant, outcome := orderAction(alertCtx)
 		if outcome.Handled {

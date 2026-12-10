@@ -24,6 +24,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
@@ -102,6 +103,8 @@ type Report struct {
 	Detail         string
 	Evidence       string
 	Images         []models.CaseImage
+	// Mentions are native Zalo identities supplied by the authenticated ingress.
+	Mentions []engine.InternalWorkMention
 
 	// settings are the channel's complaint settings and stream the stream
 	// the decision model chose (both set by decideAndWrite).
@@ -452,6 +455,9 @@ func create(ctx context.Context, r Report) (models.CustomerCase, string, error) 
 	}
 	var eventID string
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := assignMentionedStaff(tx, &c, r); err != nil {
+			return err
+		}
 		if err := tx.Create(&c).Error; err != nil {
 			return err
 		}
@@ -507,6 +513,16 @@ func join(ctx context.Context, caseID string, r Report) (models.CustomerCase, st
 		}
 		now := time.Now()
 		updates := map[string]interface{}{"updated_at": now}
+		assigned, err := assignMentionedStaff(tx, &c, r)
+		if err != nil {
+			return err
+		}
+		if assigned {
+			updates["assignee_id"] = c.AssigneeID
+			updates["assignee_whitelist_id"] = c.AssigneeWhitelistID
+			updates["assignee_zalo_id"] = c.AssigneeZaloID
+			updates["assignee_name"] = c.AssigneeName
+		}
 		images := mergeImages(parseImages(c.Images), reportImages)
 		if imagesJSON, _ := json.Marshal(images); string(imagesJSON) != c.Images {
 			updates["images"] = string(imagesJSON)

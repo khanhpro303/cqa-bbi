@@ -373,12 +373,23 @@ type CaseAlert struct {
 	// problem. Alerts must never be sent back into that customer chat.
 	SourceGroupID string
 	// MovedBy: staff who moved the case to this stream (Kind "moved").
-	MovedBy string
+	MovedBy      string
+	AssigneeName string
 }
 
-// BuildCaseAlertMessage renders a case alert. Pure for unit tests. It never
-// contains a case id: staff find the case by customer on the Insights khách
-// page.
+// ComplaintStaffAction references a saved complaint in a staff-only notice.
+func ComplaintStaffAction(caseID, assigneeName string) string {
+	if caseID == "" {
+		return ""
+	}
+	action := "Khiếu nại #" + caseID + " đã lưu."
+	if name := strings.Join(strings.Fields(assigneeName), " "); name != "" {
+		action += " Phụ trách: " + name + "."
+	}
+	return action
+}
+
+// BuildCaseAlertMessage renders the notice delivered to staff.
 func BuildCaseAlertMessage(a CaseAlert, at time.Time) string {
 	var b strings.Builder
 	switch a.Kind {
@@ -440,6 +451,9 @@ func BuildCaseAlertMessage(a CaseAlert, at time.Time) string {
 	}
 	if a.FromSummary {
 		b.WriteString("(Phát hiện khi tóm tắt phiên chat)\n")
+	}
+	if action := ComplaintStaffAction(a.CaseID, a.AssigneeName); action != "" {
+		fmt.Fprintf(&b, "Việc cần làm: %s\n", action)
 	}
 	fmt.Fprintf(&b, "Thời điểm: %s", at.Format("15:04 02/01/2006"))
 	return b.String()

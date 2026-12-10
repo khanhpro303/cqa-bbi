@@ -102,13 +102,30 @@ func personalZaloTrackInternalWork(ctx context.Context, channel models.Channel, 
 	return work
 }
 
-func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) (models.CustomerCase, error) {
+func personalZaloTurnMentions(req personalZaloChatbotRequest) []engine.InternalWorkMention {
 	mentions := append([]engine.InternalWorkMention(nil), req.Mentions...)
 	for _, message := range req.InternbotTurnMessages {
 		if message.SenderID == req.SenderID && !message.FromAccount {
 			mentions = append(mentions, message.Mentions...)
 		}
 	}
+	return mentions
+}
+
+func personalZaloComplaintMentions(req personalZaloChatbotRequest) []engine.InternalWorkMention {
+	if req.ThreadType != personalZaloThreadGroup {
+		return nil
+	}
+	mentions := personalZaloTurnMentions(req)
+	if len(mentions) > 20 {
+		return nil
+	}
+	return slices.DeleteFunc(mentions, func(mention engine.InternalWorkMention) bool {
+		return mention.UserID == req.AccountExternalID || !engine.ValidInternalWorkZaloID(mention.UserID)
+	})
+}
+
+func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) (models.CustomerCase, error) {
 	attachments := personalZaloWorkAttachments(req)
 	if (strings.TrimSpace(req.Text) == "" && len(attachments) == 0) || ctx.Err() != nil {
 		return models.CustomerCase{}, ctx.Err()
@@ -140,7 +157,7 @@ func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel,
 		Text: text, History: history, ReplyContext: replyContext,
 		StaffAction: action, ReporterName: req.SenderName,
 		Attachments: attachments,
-		Mentions:    mentions, MessageIDs: personalZaloInternalWorkMessageIDs(req),
+		Mentions:    personalZaloTurnMentions(req), MessageIDs: personalZaloInternalWorkMessageIDs(req),
 		Handover: options.handover || options.permissionFollowUp, EvaluateNew: req.ThreadType == personalZaloThreadGroup,
 		PermissionFollowUp: options.permissionFollowUp, RequireWork: options.requireWork,
 		SuppressAlert: options.suppressAlert, At: time.Now(),

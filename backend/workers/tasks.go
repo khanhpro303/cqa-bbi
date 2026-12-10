@@ -1067,7 +1067,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			memSenderName = whitelistRec.Name
 		}
 		var nativeMentions []engine.InternalWorkMention
-		if (liveHandoverEligible || (payload.SignatureVerified && isWhitelisted)) &&
+		if payload.SignatureVerified && (isCustomer || isWhitelisted) &&
 			groupMessageEvent && matchedGroup.ZaloGroupID != "" {
 			nativeMentions = zaloOANativeMentions(ctx, matchedChannel.TenantID, matchedChannel.ID, messageText,
 				botAccountID, matchedChannel.ExternalID, payload.OAID)
@@ -1404,7 +1404,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				ReporterName: customerRec.Name, CustomerName: customerRec.Name,
 				CustomerCode: customerCode, ChatGroup: matchedGroup.Name,
 				TurnID: turnID, SessionID: activeSessionID, Detail: userText,
-				Images: customercases.RecentImages(ctx, matchedChannel.TenantID, matchedChannel.ID, conversationID, payload.Sender.ID, since),
+				Mentions: nativeMentions,
+				Images:   customercases.RecentImages(ctx, matchedChannel.TenantID, matchedChannel.ID, conversationID, payload.Sender.ID, since),
 			})
 			if err != nil {
 				return err
@@ -1422,6 +1423,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if !notified {
 				alert := newHandoverAlert(userText, "Khách báo lỗi sản phẩm")
 				alert.DedupeKey = "turn:" + turnID
+				alert.StaffAction = engine.ComplaintStaffAction(complaint.Case.ID, complaint.Case.AssigneeName)
 				notified = engine.NotifyHandover(ctx, adapter, alert, engine.HandoverTracking{
 					SourceGroupID: matchedGroup.ZaloGroupID,
 					Observe:       customercases.CaseFallbackObserver(ctx, matchedChannel.TenantID, turnID),
@@ -2021,7 +2023,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				if notified || (!recorded && (!handover || staffHandoverEligible)) {
 					return
 				}
-				if !recorded {
+				if recorded {
+					alert.StaffAction = joinHandoverEvidence(customercases.PendingComplaintStaffAction(bg, matchedChannel.TenantID, turnID), alert.StaffAction)
+				} else {
 					outcome := runHandoverOrderAction(bg, userText, &agentPlan)
 					if handled, err := finishHandoverOrderAction(bg, outcome); handled {
 						if err != nil {
@@ -2384,6 +2388,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			permCtx.CartReplyModel = zaloOACartReplyModel(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, messageText, payload)
 		}
 		permCtx.Complaints = complaintCases
+		if complaintCases && len(nativeMentions) <= 20 {
+			permCtx.ComplaintMentions = nativeMentions
+		}
 		if unansweredEnabled && intent == "IN_SCOPE" && classified != "OUT_OF_SCOPE" {
 			permCtx.UnansweredLookupID = uuid.NewString()
 			if liveHandoverEligible {

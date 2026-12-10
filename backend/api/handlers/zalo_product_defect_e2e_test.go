@@ -69,6 +69,8 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 	oa.Metadata = fmt.Sprintf(`{"handover_alert_group_id":%q}`, staffGroup.ID)
 	save(&oa)
 	save(&staffGroup)
+	oaCustomerGroup := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: oa.ID, ZaloGroupID: "777", Name: "Nhóm khách OA"}
+	save(&oaCustomerGroup)
 	save(&models.ZaloCustomer{ID: uuid.NewString(), TenantID: tenant, ZaloUserID: "601", Name: "Khách OA", Status: "approved"})
 	personal := models.Channel{ID: uuid.NewString(), TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "200",
 		IsActive: true, PersonalZaloAutoReplyEnabled: true, CredentialsEncrypted: []byte("fixture"), Metadata: oa.Metadata}
@@ -87,12 +89,19 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 	internbot := models.Channel{ID: uuid.NewString(), TenantID: tenant, ChannelType: "personal_zalo_import",
 		ExternalID: mode.SupervisorAccountID, IsActive: true, CredentialsEncrypted: []byte("fixture"), Metadata: string(rawMetadata)}
 	save(&internbot)
+	staffUID := "20003"
+	staff := models.ZaloWhitelist{ID: uuid.NewString(), TenantID: tenant, ChannelID: oa.ID, ZaloUserID: "90003", Name: "Bbi - Châu", Status: "active"}
+	save(&staff)
+	save(&models.PersonalZaloIdentityLink{ID: uuid.NewString(), TenantID: tenant, ChannelID: internbot.ID,
+		AccountExternalID: internbot.ExternalID, SenderID: &staffUID, Kind: "staff", TargetID: staff.ID,
+		VerifiedAt: &now, ExpiresAt: now.Add(time.Hour)})
 	save(&models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: internbot.ID,
 		ZaloGroupID: internbotCustomerGroup, Name: "S062", CustomerCode: "S062"})
 	save(&models.PersonalZaloInternbotRoster{ChannelID: internbot.ID, AccountExternalID: internbot.ExternalID,
 		CapturedAt: now, Groups: `[{"id":"999","name":"Giám sát"}]`})
 
 	var modelCalls, staffSends int
+	var lastStaffNotice string
 	originalTransport := http.DefaultTransport
 	http.DefaultTransport = chatbotFixtureTransport(func(req *http.Request) (*http.Response, error) {
 		var body string
@@ -114,6 +123,7 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 				return nil, fmt.Errorf("unexpected Zalo recipient")
 			}
 			staffSends++
+			lastStaffNotice = string(input)
 			body = fmt.Sprintf(`{"error":0,"data":{"group_id":%q,"message_id":"fixture-alert"}}`, staffGroup.ZaloGroupID)
 		default:
 			return nil, fmt.Errorf("unexpected test transport host: %s", req.URL.Hostname())
@@ -122,20 +132,22 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 	})
 	t.Cleanup(func() { http.DefaultTransport = originalTransport })
 	cfg := &config.Config{EncryptionKey: key}
-	assertOnlyComplaint := func(t *testing.T, channelID string) {
+	assertOnlyComplaint := func(t *testing.T, channelID string) models.CustomerCase {
 		t.Helper()
 		var cases []models.CustomerCase
 		if err := database.Where("tenant_id = ? AND channel_id = ?", tenant, channelID).Find(&cases).Error; err != nil {
 			t.Fatal(err)
 		}
 		if len(cases) != 1 || cases[0].CaseKind != customercases.CaseKindComplaint ||
-			cases[0].Type != "product_defect" || cases[0].Detail != report {
+			cases[0].Type != "product_defect" || !strings.Contains(cases[0].Detail, report) {
 			t.Fatalf("expected one product-defect complaint for this channel, got %+v", cases)
 		}
+		return cases[0]
 	}
 	t.Run("Zalo OA", func(t *testing.T) {
-		payload := workers.ZaloWebhookPayload{EventName: "user_send_text", OAID: oa.ExternalID, SignatureVerified: true}
-		payload.Sender.ID, payload.Recipient.ID, payload.Message.MsgID, payload.Message.Text = "601", oa.ExternalID, "oa-defect", report
+		payload := workers.ZaloWebhookPayload{EventName: "user_send_group_text", OAID: oa.ExternalID, SignatureVerified: true}
+		payload.Sender.ID, payload.Recipient.ID = "601", oaCustomerGroup.ZaloGroupID
+		payload.Message.MsgID, payload.Message.Text = "oa-defect", "[@"+staff.ZaloUserID+"] "+report
 		task, err := workers.NewZaloWebhookTask(payload)
 		if err != nil {
 			t.Fatal(err)
@@ -147,7 +159,10 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 		if staffSends != 1 {
 			t.Fatalf("expected one OA staff handoff, got %d", staffSends)
 		}
-		assertOnlyComplaint(t, oa.ID)
+		saved := assertOnlyComplaint(t, oa.ID)
+		if saved.AssigneeWhitelistID != staff.ID || !strings.Contains(lastStaffNotice, "#"+saved.ID) {
+			t.Fatalf("OA staff alert must carry the saved reference and use the verified tag: %+v, %s", saved, lastStaffNotice)
+		}
 	})
 
 	callPersonal := func(t *testing.T, channel models.Channel, sender string, internbotMode bool) *httptest.ResponseRecorder {
@@ -162,6 +177,8 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 			request.SchemaVersion = personalZaloInternbotProtocol
 			request.ThreadType, request.ThreadID, request.SourceName = personalZaloThreadGroup, internbotCustomerGroup, "S062"
 			request.SupportsInternbot = true
+			request.Text = "@Bbi - Châu " + request.Text
+			request.Mentions = []engine.InternalWorkMention{{UserID: staffUID, DisplayName: "Bbi - Châu"}}
 		}
 		body, err := json.Marshal(request)
 		if err != nil {
@@ -177,34 +194,65 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 	}
 	t.Run("Zalo cá nhân", func(t *testing.T) {
 		rec := callPersonal(t, personal, "602", false)
+		saved := assertOnlyComplaint(t, personal.ID)
 		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "đã chuyển thông tin") || staffSends != 2 {
 			t.Fatalf("expected acknowledgement after staff handoff, got %d %s with %d staff sends", rec.Code, rec.Body, staffSends)
 		}
-		assertOnlyComplaint(t, personal.ID)
+		if strings.Contains(rec.Body.String(), saved.ID) {
+			t.Fatalf("customer acknowledgement exposes a complaint reference: %s", rec.Body)
+		}
+		if !strings.Contains(lastStaffNotice, "#"+saved.ID) {
+			t.Fatalf("Personal Zalo staff alert is missing the saved complaint reference: %s", lastStaffNotice)
+		}
 	})
 	t.Run("Internbot", func(t *testing.T) {
 		before := modelCalls
 		for range 2 {
 			rec := callPersonal(t, internbot, "603", true)
+			saved := assertOnlyComplaint(t, internbot.ID)
 			var body struct {
 				Delivery personalZaloInternbotDelivery `json:"internbot_delivery"`
 			}
 			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil ||
 				body.Delivery.GroupID != mode.SupervisorGroupID || body.Delivery.Token == "" ||
-				!strings.Contains(body.Delivery.Text, "Đã lưu trong mục Khiếu nại") {
+				!strings.Contains(body.Delivery.Text, "Việc cần làm: Khiếu nại #"+saved.ID+" đã lưu. Phụ trách: Bbi - Châu.") {
 				t.Fatalf("expected signed supervisor-only draft, got %d %s", rec.Code, rec.Body)
 			}
 		}
 		if staffSends != 2 || modelCalls != before+1 {
 			t.Fatalf("replay must reuse the saved complaint and keep supervisor-only delivery, got %d staff sends and %d model calls", staffSends, modelCalls-before)
 		}
-		assertOnlyComplaint(t, internbot.ID)
-		var saved models.CustomerCase
-		if err := database.Where("tenant_id = ? AND channel_id = ?", tenant, internbot.ID).Take(&saved).Error; err != nil {
-			t.Fatal(err)
+		saved := assertOnlyComplaint(t, internbot.ID)
+		if saved.AssigneeWhitelistID != staff.ID || saved.AssigneeZaloID != staffUID {
+			t.Fatalf("complaint must use the verified staff identity, got %+v", saved)
 		}
 		if saved.SubjectType != "group" || saved.SubjectID != internbotCustomerGroup || saved.CustomerCode != "S062" {
 			t.Fatalf("complaint must belong to the source CRM group, got %s %s %s", saved.SubjectType, saved.SubjectID, saved.CustomerCode)
+		}
+		router := gin.New()
+		router.Use(func(c *gin.Context) {
+			c.Set("tenant_id", tenant)
+			c.Set("tenant_role", "owner")
+		})
+		router.GET("/cases", ListCustomerCases)
+		router.PATCH("/cases/:caseId", UpdateCustomerCase)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, httptest.NewRequest(http.MethodGet, "/cases?q=%23"+saved.ID, nil))
+		var list struct{ Data []models.CustomerCase }
+		if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &list) != nil ||
+			len(list.Data) != 1 || list.Data[0].ID != saved.ID {
+			t.Fatalf("search by the reference in the staff notice must return its saved complaint: %d %s", res.Code, res.Body)
+		}
+		res = httptest.NewRecorder()
+		patch := httptest.NewRequest(http.MethodPatch, "/cases/"+saved.ID, strings.NewReader(`{"assignee_name":"","assignee_id":""}`))
+		patch.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(res, patch)
+		if res.Code != http.StatusOK {
+			t.Fatalf("staff could not clear the tagged assignee: %d %s", res.Code, res.Body)
+		}
+		cleared := assertOnlyComplaint(t, internbot.ID)
+		if cleared.AssigneeName != "" || cleared.AssigneeZaloID != "" || cleared.AssigneeWhitelistID != "" {
+			t.Fatalf("clearing the assignee left stale Zalo identity data: %+v", cleared)
 		}
 	})
 }
