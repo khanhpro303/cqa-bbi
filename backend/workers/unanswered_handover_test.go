@@ -71,30 +71,14 @@ func TestCurrentOrderFollowupUsesSenderOrderContext(t *testing.T) {
 	}
 }
 
-func TestCurrentOrderDeliveryTurn(t *testing.T) {
-	const original = "Mình có đang có đơn hàng nào sắp giao không?"
-	prior := func() []chatmemory.RecentTurn { return []chatmemory.RecentTurn{{Speaker: "Khách", Text: original}} }
-	noHistory := func() []chatmemory.RecentTurn { return nil }
-	for _, tc := range []struct {
-		text    string
-		history func() []chatmemory.RecentTurn
-		want    bool
-	}{
-		{original, noHistory, true},
-		{"Mình có đơn hàng nào sắp giao không em?", noHistory, true},
-		{"Đơn nào đang giao ạ?", noHistory, true},
-		{"Luôn mặc định trả lời kết quả của hiện tại", prior, true},
-		{"Luôn mặc định trả lời kết quả của hiện tại", noHistory, false},
-		{"Đơn hàng nào sắp giao trong 5 ngày vừa rồi?", prior, false},
-		{"Đơn hàng DH260001 khi nào giao?", prior, false},
-		{"Đơn nào sắp giao và cho mình xem công nợ", prior, false},
-		{"Giá Bitcoin hiện tại?", prior, false},
-	} {
-		t.Run(tc.text, func(t *testing.T) {
-			if got := isCurrentOrderDeliveryTurn(tc.text, tc.history); got != tc.want {
-				t.Fatalf("current order lookup = %t, want %t", got, tc.want)
-			}
-		})
+func TestOrderPeriodReplyContinuesPendingERPLookup(t *testing.T) {
+	for _, text := range []string{"3 ngày", "xem 5 ngày gần đây", "7 ngày qua ạ", "hôm nay", "hôm qua"} {
+		if !isExpectedLookupFollowup(text) {
+			t.Errorf("%q should continue the pending ERP lookup", text)
+		}
+	}
+	if isExpectedLookupFollowup("đơn nào đang giao") {
+		t.Fatal("a new order question must go through normal AI intent handling")
 	}
 }
 

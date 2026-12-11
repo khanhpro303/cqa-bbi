@@ -17,18 +17,18 @@ type WorkerPool struct {
 
 // personalZaloSessionTimeout handles TypePersonalZaloSessionTimeout; nil
 // leaves those tasks unhandled.
-func NewWorkerPool(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryLookup, personalZaloSessionTimeout asynq.HandlerFunc, promotionLookup ...PromotionPromptLookup) *WorkerPool {
-	return newWorkerPool(cfg, lookupOrderDelivery, nil, personalZaloSessionTimeout, nil, promotionLookup...)
+func NewWorkerPool(cfg *config.Config, personalZaloSessionTimeout asynq.HandlerFunc, promotionLookup ...PromotionPromptLookup) *WorkerPool {
+	return newWorkerPool(cfg, nil, personalZaloSessionTimeout, nil, promotionLookup...)
 }
 
-func NewWorkerPoolWithHandoverOrder(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryLookup,
-	handleHandoverOrder HandoverOrderAction, personalZaloSessionTimeout, personalZaloScopeWait asynq.HandlerFunc,
+func NewWorkerPoolWithHandoverOrder(cfg *config.Config, handleHandoverOrder HandoverOrderAction,
+	personalZaloSessionTimeout, personalZaloScopeWait asynq.HandlerFunc,
 	promotionLookup ...PromotionPromptLookup) *WorkerPool {
-	return newWorkerPool(cfg, lookupOrderDelivery, handleHandoverOrder, personalZaloSessionTimeout, personalZaloScopeWait, promotionLookup...)
+	return newWorkerPool(cfg, handleHandoverOrder, personalZaloSessionTimeout, personalZaloScopeWait, promotionLookup...)
 }
 
-func newWorkerPool(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryLookup,
-	handleHandoverOrder HandoverOrderAction, personalZaloSessionTimeout, personalZaloScopeWait asynq.HandlerFunc,
+func newWorkerPool(cfg *config.Config, handleHandoverOrder HandoverOrderAction,
+	personalZaloSessionTimeout, personalZaloScopeWait asynq.HandlerFunc,
 	promotionLookup ...PromotionPromptLookup) *WorkerPool {
 	if cfg.RedisURL == "" {
 		log.Println("[worker] REDIS_URL is not set, task processing will be disabled")
@@ -63,7 +63,7 @@ func newWorkerPool(cfg *config.Config, lookupOrderDelivery CurrentOrderDeliveryL
 
 	// Register handlers
 	mux.HandleFunc(TypeZaloWebhook, HandleZaloWebhookTaskWithHandoverOrder(
-		cfg, langflowClient, lookupOrderDelivery, handleHandoverOrder, promotionLookup...))
+		cfg, langflowClient, handleHandoverOrder, promotionLookup...))
 	mux.HandleFunc(typeZaloTurnFlush, HandleZaloTurnFlushTask(cfg))
 	mux.HandleFunc(typeZaloScopeWait, handleZaloScopeWait(cfg))
 	mux.HandleFunc(TypeSessionTimeout, HandleSessionTimeoutTask(cfg))

@@ -90,6 +90,7 @@ func ERPQuery(c *gin.Context) {
 		FromDate          *string `json:"from_date" form:"from_date"`
 		ToDate            *string `json:"to_date" form:"to_date"`
 		OrderCustomerCode string  `json:"customer_code" form:"customer_code"`
+		OrderStatusFilter string  `json:"status_filter" form:"status_filter"`
 		Limit             int     `json:"limit" form:"limit"`
 		PartnerID         string  `json:"partner_id" form:"partner_id"`     // filter orders/debt by customer Cloudify ID
 		ZaloUserID        string  `json:"zalo_user_id" form:"zalo_user_id"` // reserved for user-level scoping
@@ -252,6 +253,15 @@ func ERPQuery(c *gin.Context) {
 	}
 
 	orderFilter := orderLookupFilter{CustomerCode: strings.TrimSpace(req.OrderCustomerCode)}
+	if req.OrderStatusFilter != "" {
+		if req.Resource != "orders" || req.OrderStatusFilter != orderStatusFilterNotDispatched ||
+			strings.TrimSpace(req.Search) != "" || strings.TrimSpace(req.PartnerID) != "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_order_status_filter",
+				"message": "Tra đơn chưa đi dùng status_filter=not_dispatched, có thể kèm customer_code và khoảng ngày tạo. Để trống search và partner_id."})
+			return
+		}
+		orderFilter.NotDispatched = true
+	}
 	if req.FromDate != nil || req.ToDate != nil {
 		var from, to string
 		if req.FromDate != nil {
@@ -765,7 +775,7 @@ func ERPQuery(c *gin.Context) {
 		// orders/debt lọc client-side bằng chính mã đó (orders: erp.go ~1974,
 		// debt-own: erp.go ~2141) và KHÔNG dùng partner_id, nên không cần vòng
 		// SearchPartners để xác thực mã nữa.
-		if scopeType == "assigned" {
+		if scopeType == "assigned" && !orderFilter.NotDispatched {
 			var groupIDs []string
 			for _, grp := range permCtx.Groups {
 				groupIDs = append(groupIDs, grp.GroupID)
@@ -827,7 +837,7 @@ func ERPQuery(c *gin.Context) {
 
 	// ── 8. If no credentials → fallback mock (dev only) ──────────────────
 	if erpURL == "" || erpLogin == "" || erpPassword == "" {
-		if permCtx.PersonalZalo {
+		if permCtx.PersonalZalo || orderFilter.NotDispatched {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "erp_credentials_missing"})
 			return
 		}
@@ -2714,6 +2724,11 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 		}
 
 		ownCodes := ownCustomerCodesLeading(permCtx, tenantID)
+		if orderFilter.NotDispatched {
+			respondWithUndispatchedOrders(c, client, tenantID, permCtx, scopeType, ownCodes, allowedCodes, orderFilter)
+			return
+		}
+
 		explicitDates := !orderFilter.Dates.From.IsZero()
 		var targetCodes []string
 		if code := orderFilter.CustomerCode; code != "" {

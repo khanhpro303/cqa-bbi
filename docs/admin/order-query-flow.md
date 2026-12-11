@@ -1,15 +1,22 @@
 # Luồng truy vấn đơn hàng khi khách hỏi bot
 
-Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra đơn hàng và trạng thái giao hàng**. CQA ghép quy tắc theo vai trò và quyền `lookup_order` cho Zalo OA, Chatbot Zalo cá nhân và Internbot. Nhánh trả lời giao hàng trực tiếp trên OA dùng cùng dữ liệu ERP.
+Chỉnh cách trình bày tại **AI Engines → Prompt cho các tác vụ AI → Tra đơn hàng và trạng thái giao hàng**. CQA ghép quy tắc theo vai trò và quyền `lookup_order` cho Zalo OA, Chatbot Zalo cá nhân và Internbot. Trên cả ba kênh, AI chọn tham số MCP và dùng kết quả ERP để trả lời hoặc soạn bản nháp.
 
 Khi đang chờ chọn kỳ cho một khách mà nhân viên nêu mã/tên khách mới, CQA tra trong phạm vi của khách mới. Lượt chỉ có kỳ sau khi lựa chọn hết hạn sẽ hỏi lại khách. Lượt đã xác nhận “tất cả” tiếp tục theo phạm vi được cấp.
 
 ## Tra đơn trên bot khách
 
-Bot tra ngay đơn phát sinh hôm nay theo giờ Việt Nam khi khách chưa nêu mã đơn
-hoặc khoảng ngày. Kết quả trả trạng thái hiện tại theo phạm vi của khách. Sau
+Với câu hỏi chung về đơn phát sinh, bot tra đơn hôm nay theo giờ Việt Nam khi
+khách chưa nêu mã đơn hoặc khoảng ngày. Kết quả trả trạng thái hiện tại theo phạm vi của khách. Sau
 kết quả, bot gợi ý xem thêm đơn hàng 3, 5 hoặc 7 ngày gần đây. Khách có thể trả
 lời ngắn, ví dụ “5 ngày”. Mã như `DHWS900001` đi thẳng vào tra từng đơn.
+
+Khi khách hỏi “còn đơn nào chưa đi”, bot gọi `lookup_order` với
+`status_filter="not_dispatched"`. ERP lọc theo tài khoản được phép xem và lấy
+đơn chưa duyệt hoặc đang ở trạng thái **Chưa thực hiện**, **Đang thực hiện** hay
+**Chờ giao**, kể cả đơn tạo từ những ngày trước. Bộ lọc bỏ đơn đang giao, hoàn
+thành và đã hủy. Trường `approval_status_name` ghi tình trạng duyệt khi ERP
+xác nhận. Bot dùng `count` cho tổng số và liệt kê mã đơn từ `orders`.
 
 Câu “sắp giao” dùng các đơn tạo trong ngày và ưu tiên trạng thái ERP. Ngày hẹn
 giao chỉ bổ sung cho từng đơn có dữ liệu. Backend đọc trường `NGAY_GIAO_HANG`

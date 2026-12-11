@@ -419,21 +419,21 @@ var agentRouterAsk = agents.TenantAsk
 // HandleZaloWebhookTask processes the webhook task.
 type PromotionPromptLookup func(context.Context, *engine.GroupPermissionContext) engine.PromotionTurnGuidance
 
-func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient, lookupOrderDelivery CurrentOrderDeliveryLookup, promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
-	return handleZaloWebhookTask(cfg, langflowClient, lookupOrderDelivery, nil, promotionLookup...)
+func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient, promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
+	return handleZaloWebhookTask(cfg, langflowClient, nil, promotionLookup...)
 }
 
 type HandoverOrderAction func(ctx context.Context, tenantID, agentToken, permissionToken, text string,
 	sentAt time.Time) orderactions.ZaloHandoverOutcome
 
 func HandleZaloWebhookTaskWithHandoverOrder(cfg *config.Config, langflowClient *engine.LangflowClient,
-	lookupOrderDelivery CurrentOrderDeliveryLookup, handleHandoverOrder HandoverOrderAction,
+	handleHandoverOrder HandoverOrderAction,
 	promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
-	return handleZaloWebhookTask(cfg, langflowClient, lookupOrderDelivery, handleHandoverOrder, promotionLookup...)
+	return handleZaloWebhookTask(cfg, langflowClient, handleHandoverOrder, promotionLookup...)
 }
 
 func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient,
-	lookupOrderDelivery CurrentOrderDeliveryLookup, handleHandoverOrder HandoverOrderAction,
+	handleHandoverOrder HandoverOrderAction,
 	promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
 	guestLangflow := engine.NewLangflowPreviewClient(cfg)
 	var asynqClient *asynq.Client
@@ -1953,19 +1953,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		staffHandoverEligible = zaloOAStaffHandoverEligible(payload.SignatureVerified, isWhitelisted,
 			matchedGroup.ZaloGroupID, hasGroup && matchedGroup.ChannelID == matchedChannel.ID &&
 				(botAccountMentioned || staffTurnKind == staffTurnCalled))
-		orderPeriodKey := "current_order_period:" + matchedChannel.ID + ":" + activeSessionID + ":" + payload.Sender.ID
-		orderDays := orderFollowupDays(input)
-		// The order delivery shortcut answers for the bot, so it runs only
-		// when the answering agent may look orders up.
-		orderLookup := lookupOrderDelivery != nil && agentPlan.Allows(agents.ToolLookupOrder)
-		orderPeriod := orderLookup && meta.UnansweredHandoverEnabled && payload.SignatureVerified &&
-			publicChat && orderDays > 0 && hasOrderPeriodChoice(ctx, orderPeriodKey)
 		stockQuantityContinuation := stockQuantityFollowup && agentPlan.Allows("inventory_by_sku")
 		awaiting := engine.TakeAwaitingFollowup(ctx, workKey)
 		if staffHandoverEligible && conversationturn.HumanRequested(userText) {
 			intent, classified = "HANDOVER", "HANDOVER"
 		} else if (awaiting && !meta.UnansweredHandoverEnabled) ||
-			(staffTurnKind != staffTurnNotForBot && (stockQuantityContinuation || orderPeriod || (awaiting && isExpectedLookupFollowup(userText)))) {
+			(staffTurnKind != staffTurnNotForBot && (stockQuantityContinuation || (awaiting && isExpectedLookupFollowup(userText)))) {
 			log.Printf("[worker] reply continues a lookup; treating it as IN_SCOPE (bypassing intent classifier)")
 			intent, classified = "IN_SCOPE", "IN_SCOPE"
 			continuation = true
@@ -2021,8 +2014,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			routeReason := agentPlan.Route(ctx, matchedChannel.TenantID, agentRouterAsk(cfg, matchedChannel.TenantID), intentClassifierInput(history(), userText)+turnContext)
 			log.Printf("[agents] channel %s sender %s: coordinator %s -> %s (%s) %s",
 				matchedChannel.ID, payload.Sender.ID, from, agentPlan.Selection.Agent.Key, agentPlan.Selection.Reason, routeReason)
-			orderLookup = lookupOrderDelivery != nil && agentPlan.Allows(agents.ToolLookupOrder)
-			orderPeriod = orderPeriod && orderLookup
 		}
 		agentPlan.Remember(ctx, workKey, sessionTTL)
 
@@ -2122,13 +2113,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			replyHistory = recent.String()
 		}
 		handoverHistory += turnContext
-		directOrder := orderLookup && unansweredEnabled && intent == "IN_SCOPE" &&
-			(orderPeriod || isCurrentOrderDeliveryTurn(input, history))
 		if groupAssistant {
 			// Every message joins the group log the classifier reads. Messages
 			// that will not reach Langflow as a question are also queued for
 			// it, so the next answer knows what the group said meanwhile.
-			rememberGroupLine(ctx, sessionKey, newGroupLine(groupName, groupRole, userText), intent != "IN_SCOPE" || directOrder, sessionTTL)
+			rememberGroupLine(ctx, sessionKey, newGroupLine(groupName, groupRole, userText), intent != "IN_SCOPE", sessionTTL)
 		}
 
 		if intent == "HANDOVER" {
@@ -3206,54 +3195,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// matches this flow (public vs private) and scopes data with the signed
 		// permission token; both reach Langflow as request-scoped global variables.
 		erpAgentToken := erpAgentTokenFor(matchedChannel.TenantID, agentType)
-		if erpAgentToken == "" && permCtx.VerifiedZaloCustomerID != "" && !directOrder {
+		if erpAgentToken == "" && permCtx.VerifiedZaloCustomerID != "" {
 			erpAgentToken, err = engine.SignKnowledgePreviewToken(cfg.EncryptionKey, matchedChannel.TenantID, agentType)
 			if err != nil {
 				return fmt.Errorf("sign KiotViet MCP credential: %w", err)
 			}
-		}
-
-		// A clear customer delivery question goes through the same signed ERP
-		// lookup as Langflow before any date picker or model-generated answer.
-		if directOrder {
-			reply := "Dạ, anh/chị nhắn riêng cho OA để em kiểm tra đơn hàng của mình nhé."
-			if matchedGroup.ZaloGroupID == "" || (groupMember && matchedGroup.CustomerCode != "") {
-				if !orderPeriod {
-					orderDays = 0
-				}
-				var unresolved bool
-				var lookupErr error
-				reply, unresolved, lookupErr = lookupOrderDelivery(ctx, matchedChannel.TenantID, erpAgentToken, permissionToken, orderDays)
-				if engine.ZaloERPReadBlocked(ctx, &permCtx) {
-					var handoverErr error
-					reply, handoverErr = requestPermissionHelp()
-					if handoverErr != nil || reply == "" {
-						return handoverErr
-					}
-				} else if lookupErr != nil {
-					log.Printf("[worker] scoped order delivery lookup failed for channel %s: %v", matchedChannel.ID, lookupErr)
-					reply = botUnavailableMessage
-				} else {
-					if orderDays == 0 {
-						rememberOrderPeriodChoice(ctx, orderPeriodKey, sessionTTL)
-					}
-					if unresolved {
-						if handoverReply := requestUnansweredHelp("", nil); handoverReply != "" {
-							reply += "\n" + handoverReply
-						}
-						if requiredStaffHandoverErr != nil {
-							return requiredStaffHandoverErr
-						}
-					}
-				}
-			}
-			if err := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, reply); err != nil {
-				return fmt.Errorf("failed to send order delivery reply to Zalo: %w", err)
-			}
-			if groupAssistant {
-				rememberGroupLine(ctx, sessionKey, newGroupLine("Bot", groupRoleBot, reply), true, sessionTTL)
-			}
-			return nil
 		}
 
 		promotionForTurn := payload.SignatureVerified && intent == "IN_SCOPE" && !complaintHandover

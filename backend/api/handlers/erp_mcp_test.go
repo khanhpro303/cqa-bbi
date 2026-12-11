@@ -573,23 +573,3 @@ func TestERPLookupRecordsSignedPermissionRefusal(t *testing.T) {
 		})
 	}
 }
-
-func TestNativeZaloOrderLookupRecordsForbiddenScope(t *testing.T) {
-	testRedis(t)
-	setupWarehouseFixture(t)
-	perms := engine.GroupPermissionContext{
-		TenantID: stockFixtureTenant, AgentType: "public", ChannelID: "zalo-fixture",
-		ZaloUserID: "customer", TurnID: "order-question", ERPReadAttemptID: uuid.NewString(),
-		Groups: []engine.GroupPermission{{GroupID: "fixture-scope", Resources: []engine.ResourcePermission{
-			{Resource: "orders", IsEnabled: true, ScopeType: "assigned"},
-		}}},
-	}
-	token, err := engine.SignPermissionToken(perms, stockFixtureSigningKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reply, handled, err := LookupCurrentZaloOrderDelivery(t.Context(), stockFixtureTenant, "fixture-public-token", token, 0)
-	if err != nil || handled || reply != zaloOrderDeliveryAccessDenied || !engine.ZaloERPReadBlocked(t.Context(), &perms) {
-		t.Fatalf("native ERP order scope denial was not recorded: %q, handled=%t, err=%v", reply, handled, err)
-	}
-}
