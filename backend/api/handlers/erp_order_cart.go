@@ -157,12 +157,18 @@ type cartProductLine struct {
 	Variants []models.CachedProduct
 }
 
+type cartSearchMatch int
+
+const (
+	cartNameMatch cartSearchMatch = iota
+	cartVariantMatch
+	cartFuzzyMatch
+)
+
 // cartCatalog is the product data a cart needs, swappable in tests.
 type cartCatalog struct {
-	bySKU func(ctx context.Context, sku string) (models.CachedProduct, bool)
-	// search returns the lines whose name matches text; fuzzy is true when
-	// no name matched and the closest line was guessed.
-	search func(ctx context.Context, text string) (lines []cartProductLine, fuzzy bool, err error)
+	bySKU  func(ctx context.Context, sku string) (models.CachedProduct, bool)
+	search func(ctx context.Context, text, color, size string) ([]cartProductLine, cartSearchMatch, error)
 	line   func(ctx context.Context, name string) (cartProductLine, bool)
 	// stock returns main-warehouse stock by SKU; ok=false when unknown.
 	stock func(ctx context.Context) (map[string]float64, bool)
@@ -270,6 +276,12 @@ func (r *cartResolver) apply(ctx context.Context, state *orderactions.CartState,
 		}
 		if v := strings.TrimSpace(item.Product); v != "" && spec.line == "" && spec.sku == "" {
 			spec.request = v
+		}
+		if p.Need == orderactions.NeedVariant && p.Line == "" && len(p.Options) > 0 &&
+			!slices.ContainsFunc(p.Options, func(option orderactions.CartOption) bool {
+				return spec.sku != "" && strings.EqualFold(option.SKU, spec.sku)
+			}) {
+			return cartOutcome{problem: "Hỏi người dùng chọn một trong các biến thể đã liệt kê."}
 		}
 		return r.resolveInto(ctx, state, spec)
 	}
@@ -388,7 +400,7 @@ func (r *cartResolver) resolve(ctx context.Context, spec cartSpec) cartResolutio
 	case spec.request == "":
 		return cartResolution{problem: "Thiếu tên hoặc mã sản phẩm."}
 	default:
-		lines, fuzzy, err := r.catalog.search(ctx, spec.request)
+		lines, match, err := r.catalog.search(ctx, spec.request, spec.color, spec.size)
 		if err != nil {
 			log.Printf("[order_cart] product search %q failed: %v", spec.request, err)
 			return cartResolution{problem: "Chưa tra được sản phẩm lúc này. Vui lòng thử lại sau."}
@@ -396,6 +408,10 @@ func (r *cartResolver) resolve(ctx context.Context, spec cartSpec) cartResolutio
 		if len(lines) == 0 {
 			return cartResolution{problem: fmt.Sprintf("Không tìm thấy sản phẩm khớp \"%s\". Hỏi người dùng mã hoặc tên đầy đủ hơn.", spec.request)}
 		}
+		if match == cartVariantMatch {
+			return r.resolveVerifiedVariants(ctx, lines, spec)
+		}
+		fuzzy := match == cartFuzzyMatch
 		exact := -1
 		for i, l := range lines {
 			if orderactions.Normalize(l.Name) == orderactions.Normalize(spec.request) {
@@ -896,20 +912,20 @@ func liveCartCatalog(tenantID string, stockClient *pkg.CloudifyClient) cartCatal
 			}
 			return product, true
 		},
-		search: func(ctx context.Context, text string) ([]cartProductLine, bool, error) {
+		search: func(ctx context.Context, text, color, size string) ([]cartProductLine, cartSearchMatch, error) {
 			text = strings.TrimSpace(text)
 			if text == "" {
-				return nil, false, nil
+				return nil, cartNameMatch, nil
 			}
 			pattern := "%" + text + "%"
 			for _, column := range []string{"ten_dong_bo_web", "ten", "ma"} {
 				var rows []models.CachedProduct
 				if err := db.DB.WithContext(ctx).Scopes(engine.ExcludeDKCopies).Where("tenant_id = ? AND "+column+" LIKE ?", tenantID, pattern).
 					Limit(cartCatalogRowLimit).Find(&rows).Error; err != nil {
-					return nil, false, err
+					return nil, cartNameMatch, err
 				}
 				if lines := groupCartLines(rows); len(lines) > 0 {
-					return lines, false, nil
+					return lines, cartNameMatch, nil
 				}
 			}
 			// Every word of the request, in any order and in any of the name
@@ -922,23 +938,27 @@ func liveCartCatalog(tenantID string, stockClient *pkg.CloudifyClient) cartCatal
 				}
 				var rows []models.CachedProduct
 				if err := query.Limit(cartCatalogRowLimit).Find(&rows).Error; err != nil {
-					return nil, false, err
+					return nil, cartNameMatch, err
 				}
 				if lines := groupCartLines(rows); len(lines) > 0 {
-					return lines, false, nil
+					return lines, cartNameMatch, nil
 				}
 			}
-			_, maCha, _ := resolveMaChaFuzzy(ctx, tenantID, text, engine.ExcludeDKCopies)
+			query := strings.Join(strings.Fields(text+" "+color+" "+size), " ")
+			_, maCha, _ := resolveMaChaFuzzy(ctx, tenantID, query, engine.ExcludeDKCopies)
+			if lines, err := verifyCartVariants(ctx, tenantID, text, color, size); err != nil || len(lines) > 0 {
+				return lines, cartVariantMatch, err
+			}
 			maCha = engine.RealParentOf(maCha)
 			if maCha == "" {
-				return nil, false, nil
+				return nil, cartFuzzyMatch, nil
 			}
 			var rows []models.CachedProduct
 			if err := db.DB.WithContext(ctx).Scopes(engine.ExcludeDKCopies).Where("tenant_id = ? AND ma_cha = ?", tenantID, maCha).
 				Limit(cartCatalogRowLimit).Find(&rows).Error; err != nil {
-				return nil, false, err
+				return nil, cartFuzzyMatch, err
 			}
-			return groupCartLines(rows), true, nil
+			return groupCartLines(rows), cartFuzzyMatch, nil
 		},
 		line: func(ctx context.Context, name string) (cartProductLine, bool) {
 			for _, column := range []string{"ten_dong_bo_web", "ma_cha"} {
@@ -966,6 +986,66 @@ func liveCartCatalog(tenantID string, stockClient *pkg.CloudifyClient) cartCatal
 			return c, s
 		},
 	}
+}
+
+// verifyCartVariants checks the full SKU name and attributes across the
+// catalog, including other parents that the vector search may not return.
+func verifyCartVariants(ctx context.Context, tenantID, text, color, size string) ([]cartProductLine, error) {
+	if color == "" && size == "" {
+		return nil, nil
+	}
+	query := db.DB.WithContext(ctx).Scopes(engine.ExcludeDKCopies).Where("tenant_id = ?", tenantID)
+	words := strings.Fields(text)
+	if len(words) > 1 {
+		prefix := orderactions.Normalize(words[0] + " " + words[1])
+		if prefix == "bo lot" || prefix == "dem lot" {
+			words = words[1:]
+		}
+		if orderactions.Normalize(words[0]) == "lot" {
+			// Require the accessory category even if a helmet's name
+			// also mentions its liner.
+			const linerName = "^(đệm[[:space:]]+)?lót([^[:alnum:]]|$)"
+			query = query.Where("(LOWER(TRIM(ten)) REGEXP ? OR LOWER(TRIM(ten_dong_bo_web)) REGEXP ?)", linerName, linerName)
+			text = "lót " + strings.Join(words[1:], " ")
+		}
+	}
+	var rows []models.CachedProduct
+	err := query.Scopes(variantSKUNameScope(text)).Limit(cartCatalogRowLimit + 1).Find(&rows).Error
+	if err != nil || len(rows) > cartCatalogRowLimit {
+		return nil, err
+	}
+	if size != "" {
+		rows = filterCartVariants(rows, "", size)
+	}
+	if want := orderactions.Normalize(color); want != "" {
+		rows = slices.DeleteFunc(rows, func(row models.CachedProduct) bool {
+			return orderactions.Normalize(row.THUOC_TINH_1) != want &&
+				(size != "" || orderactions.Normalize(row.THUOC_TINH_2) != want)
+		})
+	}
+	return groupCartLines(rows), nil
+}
+
+func (r *cartResolver) resolveVerifiedVariants(ctx context.Context, lines []cartProductLine, spec cartSpec) cartResolution {
+	var variants []models.CachedProduct
+	for _, line := range lines {
+		variants = append(variants, line.Variants...)
+	}
+	if len(variants) == 1 {
+		return r.resolved(ctx, variants[0])
+	}
+	pending := &orderactions.CartPending{
+		Need: orderactions.NeedVariant, Color: spec.color, Size: spec.size,
+		Note: "Có nhiều biến thể khớp tên và thuộc tính. Hỏi người dùng chọn biến thể trong danh sách.",
+	}
+	for i, variant := range variants[:min(len(variants), cartMaxVariantOption)] {
+		pending.Options = append(pending.Options, orderactions.CartOption{
+			Option: i + 1, SKU: variant.MA, Line: variant.TEN,
+			Size: variant.THUOC_TINH_2, Color: variant.THUOC_TINH_1,
+			Price: variant.DON_GIA_BAN, Stock: r.stockOf(ctx, variant.MA),
+		})
+	}
+	return cartResolution{pending: pending}
 }
 
 // groupCartLines buckets cache rows by web name (or parent code when a row
@@ -1017,9 +1097,9 @@ func scopeLines(lines []cartProductLine, allowed func(models.CachedProduct) bool
 
 func scopedCatalog(c cartCatalog, allowed func(models.CachedProduct) bool) cartCatalog {
 	search, line := c.search, c.line
-	c.search = func(ctx context.Context, text string) ([]cartProductLine, bool, error) {
-		lines, fuzzy, err := search(ctx, text)
-		return scopeLines(lines, allowed), fuzzy, err
+	c.search = func(ctx context.Context, text, color, size string) ([]cartProductLine, cartSearchMatch, error) {
+		lines, match, err := search(ctx, text, color, size)
+		return scopeLines(lines, allowed), match, err
 	}
 	c.line = func(ctx context.Context, name string) (cartProductLine, bool) {
 		found, ok := line(ctx, name)

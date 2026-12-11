@@ -44,7 +44,7 @@ func fixtureCatalog() (cartCatalog, *int) {
 			}
 			return models.CachedProduct{}, false
 		},
-		search: func(_ context.Context, text string) ([]cartProductLine, bool, error) {
+		search: func(_ context.Context, text, _, _ string) ([]cartProductLine, cartSearchMatch, error) {
 			var found []cartProductLine
 			for _, l := range lines {
 				if strings.Contains(orderactions.Normalize(l.Name), orderactions.Normalize(text)) {
@@ -54,11 +54,11 @@ func fixtureCatalog() (cartCatalog, *int) {
 			if len(found) == 0 && (strings.Contains(orderactions.Normalize(text), "visor") || strings.Contains(orderactions.Normalize(text), "kinh")) {
 				for _, l := range lines {
 					if l.Name == "Kính FF800" {
-						return []cartProductLine{l}, true, nil
+						return []cartProductLine{l}, cartFuzzyMatch, nil
 					}
 				}
 			}
-			return found, false, nil
+			return found, cartNameMatch, nil
 		},
 		line: func(_ context.Context, name string) (cartProductLine, bool) {
 			for _, l := range lines {
@@ -417,7 +417,7 @@ func TestCartVisorByModelAndColour(t *testing.T) {
 		},
 		// Mirrors liveCartCatalog: any-order words first, then the fuzzy
 		// matcher's single parent line.
-		search: func(_ context.Context, text string) ([]cartProductLine, bool, error) {
+		search: func(_ context.Context, text, _, _ string) ([]cartProductLine, cartSearchMatch, error) {
 			var rows []models.CachedProduct
 			for _, p := range products {
 				if contains(p, cartSearchWords(text)) {
@@ -425,7 +425,7 @@ func TestCartVisorByModelAndColour(t *testing.T) {
 				}
 			}
 			if len(rows) > 0 {
-				return groupCartLines(rows), false, nil
+				return groupCartLines(rows), cartNameMatch, nil
 			}
 			var parent []models.CachedProduct
 			for _, p := range products {
@@ -433,7 +433,7 @@ func TestCartVisorByModelAndColour(t *testing.T) {
 					parent = append(parent, p)
 				}
 			}
-			return groupCartLines(parent), true, nil
+			return groupCartLines(parent), cartFuzzyMatch, nil
 		},
 		line: func(context.Context, string) (cartProductLine, bool) { return cartProductLine{}, false },
 		attributes: func(_ context.Context, color, size string, colors, sizes []string) (string, string) {
