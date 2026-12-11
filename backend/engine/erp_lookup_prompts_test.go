@@ -5,6 +5,27 @@ import (
 	"testing"
 )
 
+func TestUndispatchedOrderPromptForZaloBots(t *testing.T) {
+	const question = "Mình còn đơn nào chưa đi k ạ"
+	for _, mode := range []string{"Zalo OA", "Zalo cá nhân", "Internbot"} {
+		t.Run(mode, func(t *testing.T) {
+			p := GroupPermissionContext{
+				AgentType: "public", AgentKey: "sales", AgentTools: []string{"lookup_order"},
+				PersonalZalo: mode != "Zalo OA", CustomerCode: "S062",
+				Groups: []GroupPermission{{Resources: []ResourcePermission{
+					{Resource: "orders", IsEnabled: true, ScopeType: "own"},
+				}}},
+			}
+			input, prompt := AddERPLookupInstructions(question, "base", &p, mode == "Internbot", "")
+			filter := strings.Index(prompt, `status_filter="not_dispatched"`)
+			today := strings.Index(prompt, `search="đơn hàng"`)
+			if input != question || filter < 0 || today < filter || !strings.Contains(prompt, question) {
+				t.Fatalf("missing undispatched-order instructions before the default lookup: %q", prompt)
+			}
+		})
+	}
+}
+
 func TestERPLookupPromptsComposeForAllChatModes(t *testing.T) {
 	for _, channel := range []string{"OA", "Chatbot", "Internbot"} {
 		for _, agent := range []bool{false, true} {

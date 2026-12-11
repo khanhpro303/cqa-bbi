@@ -62,6 +62,8 @@ type GroupPermissionContext struct {
 	// CartReplyModel is the model code from the verified question this turn answers.
 	// The agent cannot set it through tool arguments. Old tokens omit it.
 	CartReplyModel string `json:"cart_reply_model,omitempty"`
+	// CartTurn binds checkout evidence to this gateway-observed customer message.
+	CartTurn *CartTurn `json:"cart_turn,omitempty"`
 	// ReconciliationTurnID points to a live, single-message grant on Zalo.
 	ReconciliationTurnID string `json:"reconciliation_turn_id,omitempty"`
 	// ComplaintTurnID is the stable gateway message ID for cases. Personal

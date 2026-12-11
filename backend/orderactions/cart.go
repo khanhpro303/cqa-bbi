@@ -110,6 +110,10 @@ type CartState struct {
 	Pending         []CartPending `json:"pending"`
 	NextPending     int           `json:"next_pending"`
 	ParentOrderCode string        `json:"parent_order_code,omitempty"`
+	// A finish request can carry through subsequent replies to pending choices.
+	CheckoutWaiting    bool     `json:"checkout_waiting,omitempty"`
+	CheckoutChoiceTurn string   `json:"checkout_choice_turn,omitempty"`
+	AppliedTurns       []string `json:"applied_turns,omitempty"`
 }
 
 // DecodeCartState reads a stored state; an empty value is an empty cart.
@@ -329,6 +333,9 @@ func ViewForChat(cart *models.OrderCart, state CartState, agentType string, hide
 		"pending":        pending,
 		"total_quantity": pieces,
 	}
+	if state.CheckoutWaiting {
+		view["checkout_waiting"] = true
+	}
 	if hidePrices {
 		view["prices_hidden"] = true
 	} else {
@@ -421,6 +428,9 @@ func RenderCartForChat(cart *models.OrderCart, state CartState, agentType string
 	}
 	hideQty := agentType != "private"
 	var b strings.Builder
+	if state.CheckoutWaiting {
+		b.WriteString("Khách đã yêu cầu chốt giỏ. Chỉ tiếp tục chốt khi khách làm rõ các mục còn chờ.\n")
+	}
 	fmt.Fprintf(&b, "Cập nhật lần cuối: %s. Trạng thái: %s.\n", cart.UpdatedAt.In(vietnam).Format("15:04 02/01/2006"), state.Stage())
 	if cart.CustomerCode != "" {
 		fmt.Fprintf(&b, "Khách hàng: %s\n", customerText(cart.CustomerCode, cart.CustomerName))
@@ -534,6 +544,12 @@ func UpdateCart(ctx context.Context, seed models.OrderCart, create bool, fn func
 			First(&cart).Error
 		switch {
 		case err == nil && !cart.ExpiresAt.After(now):
+			if _, err := cartDraftUnderLock(tx, &cart, now); err != nil {
+				return err
+			}
+			if err := withdrawCartDrafts(tx, cart.ID); err != nil {
+				return err
+			}
 			if err := tx.Model(&models.OrderCart{}).Where("id = ?", cart.ID).
 				Updates(map[string]any{"status": CartExpired, "open_key": nil}).Error; err != nil {
 				return err
@@ -558,6 +574,9 @@ func UpdateCart(ctx context.Context, seed models.OrderCart, create bool, fn func
 			cart.Status = CartOpen
 			cart.CreatedAt, cart.UpdatedAt = now, now
 		}
+		if _, err := cartDraftUnderLock(tx, &cart, now); err != nil {
+			return err
+		}
 		state = DecodeCartState(cart.State)
 		changed, err := fn(&cart, &state)
 		if err != nil {
@@ -570,6 +589,7 @@ func UpdateCart(ctx context.Context, seed models.OrderCart, create bool, fn func
 			return nil
 		}
 		cart.State = state.encode()
+		cart.Revision++
 		cart.ExpiresAt = now.Add(CartTTL)
 		cart.UpdatedAt = now
 		if seed.ZaloUserID != "" {
@@ -579,7 +599,7 @@ func UpdateCart(ctx context.Context, seed models.OrderCart, create bool, fn func
 			return tx.Create(&cart).Error
 		}
 		if err := tx.Model(&models.OrderCart{}).Where("id = ?", cart.ID).Updates(map[string]any{
-			"state": cart.State, "expires_at": cart.ExpiresAt, "zalo_user_id": cart.ZaloUserID,
+			"state": cart.State, "revision": cart.Revision, "expires_at": cart.ExpiresAt, "zalo_user_id": cart.ZaloUserID,
 			"customer_code": cart.CustomerCode, "customer_name": cart.CustomerName, "note": cart.Note,
 		}).Error; err != nil {
 			return err
@@ -617,6 +637,9 @@ func CancelCart(ctx context.Context, tenantID, workKey string) (bool, error) {
 			}
 			return err
 		}
+		if _, err := cartDraftUnderLock(tx, &cart, time.Now()); err != nil {
+			return err
+		}
 		if err := tx.Model(&models.OrderCart{}).Where("id = ?", cart.ID).
 			Updates(map[string]any{"status": CartCancelled, "open_key": nil}).Error; err != nil {
 			return err
@@ -625,11 +648,6 @@ func CancelCart(ctx context.Context, tenantID, workKey string) (bool, error) {
 		return withdrawCartDrafts(tx, cart.ID)
 	})
 	return cancelled, err
-}
-
-// SetCartDraft records the confirmation draft last sent for the cart.
-func SetCartDraft(ctx context.Context, cartID, draftID string) {
-	db.DB.WithContext(ctx).Model(&models.OrderCart{}).Where("id = ?", cartID).Update("draft_id", draftID)
 }
 
 // closeOrderedCart marks the cart as ordered once its draft reached Cloudify.

@@ -141,8 +141,9 @@ type orderLookupRange struct {
 }
 
 type orderLookupFilter struct {
-	Dates        orderLookupRange
-	CustomerCode string
+	Dates         orderLookupRange
+	CustomerCode  string
+	NotDispatched bool
 }
 
 // Cloudify returns the entire tenant's order window before scope filtering.

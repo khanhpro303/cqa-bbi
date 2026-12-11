@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -85,7 +86,7 @@ var erpMCPCartTools = []erpMCPTool{
 	},
 	{
 		Name:        "order_cart_checkout",
-		Description: "Gửi bản xác nhận cuối cùng của giỏ hàng (đủ danh sách và tạm tính) khi người dùng muốn chốt đơn. Chỉ gọi khi stage là ready. Hệ thống tự gửi tin xác nhận và chỉ ghi đơn lên ERP khi chính người dùng nhắn XÁC NHẬN." + cartRichMessageNote,
+		Description: "Kiểm tra ý định chốt cả giỏ từ tin nhắn thật của khách. Gọi khi khách nói gom xong, làm rõ mục chờ sau khi đã yêu cầu chốt, hoặc dặn khoan chốt giỏ đang chờ làm rõ. Có mục chưa rõ thì hỏi gộp trước khi gửi bản xác nhận. Hệ thống chỉ ghi ERP sau khi chính khách xác nhận bản đã nhận." + cartRichMessageNote,
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -1175,6 +1176,7 @@ type cartDeps struct {
 	catalog          cartCatalog
 	notify           func(ctx context.Context, permissions *engine.GroupPermissionContext, text string) error
 	checkOrderFamily orderFamilyCheck
+	checkoutIntent   func(context.Context, string, bool) (cartCheckoutIntent, error)
 	// freshStock re-reads stock before the final confirmation.
 	freshStock func(ctx context.Context) (map[string]float64, bool)
 }
@@ -1214,6 +1216,9 @@ func handleCartTool(ctx context.Context, tenantID, agentType, permissionToken st
 	deps := cartDeps{
 		catalog:          liveCartCatalog(tenantID, client),
 		checkOrderFamily: liveOrderFamilyCheck(client),
+		checkoutIntent: func(ctx context.Context, message string, answersChoice bool) (cartCheckoutIntent, error) {
+			return checkCartCheckoutIntent(ctx, cfg, tenantID, message, answersChoice)
+		},
 		notify: func(ctx context.Context, permissions *engine.GroupPermissionContext, text string) error {
 			return sendPrivateOrdersPrompt(ctx, tenantID, permissions, text)
 		},
@@ -1254,6 +1259,12 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 		var refusal *orderDraftError
 		if errors.As(err, &refusal) {
 			return gin.H{"status": "error", "message": refusal.message}, true
+		}
+		if errors.Is(err, orderactions.ErrCartChanged) {
+			return gin.H{"error": "cart_changed", "message": "Giỏ vừa thay đổi. Xem lại giỏ và chờ khách yêu cầu chốt phiên bản mới."}, true
+		}
+		if errors.Is(err, orderactions.ErrCartFinalizing) {
+			return gin.H{"error": "cart_finalizing", "message": "Hệ thống đang xử lý đơn đã xác nhận. Vui lòng chờ kết quả."}, true
 		}
 		if errors.Is(err, orderactions.ErrNoCart) {
 			return gin.H{"status": "error", "message": "Chưa có giỏ hàng nào đang lên.", "cart": orderactions.ViewForChat(nil, orderactions.CartState{}, permissions.AgentType, hidePrices)}, true
@@ -1296,7 +1307,12 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 		resolver := &cartResolver{catalog: catalog, allowed: allowedProduct, replyModel: model}
 		var changes, problems []string
 		var asked []string
+		repeated := false
 		cart, state, err := orderactions.UpdateCart(ctx, seed, true, func(cart *models.OrderCart, state *orderactions.CartState) (bool, error) {
+			if turn := permissions.CartTurn; turn != nil && turn.ID != "" && (cart.CheckoutTurnID == turn.ID || slices.Contains(state.AppliedTurns, turn.ID)) {
+				repeated = true
+				return false, nil
+			}
 			changed := false
 			if code := strings.TrimSpace(args.CustomerCode); code != "" {
 				resolvedCode, name, err := resolveDraftCustomer(permissions, scope, code)
@@ -1316,7 +1332,11 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 					changed = true
 				}
 			}
+			choiceOnly := !changed && state.CheckoutWaiting && permissions.CartTurn != nil
 			for _, item := range args.Items {
+				if strings.TrimSpace(item.PendingID) == "" {
+					choiceOnly = false
+				}
 				outcome := resolver.apply(ctx, state, item)
 				switch {
 				case outcome.change != "":
@@ -1327,6 +1347,21 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 					changed = true
 				case outcome.problem != "":
 					problems = append(problems, outcome.problem)
+					choiceOnly = false
+				}
+			}
+			if changed {
+				if turn := permissions.CartTurn; turn != nil && turn.ID != "" {
+					const maxAppliedTurns = 64
+					if len(state.AppliedTurns) >= maxAppliedTurns {
+						state.AppliedTurns = state.AppliedTurns[len(state.AppliedTurns)-maxAppliedTurns+1:]
+					}
+					state.AppliedTurns = append(state.AppliedTurns, turn.ID)
+				}
+				state.CheckoutWaiting = choiceOnly
+				state.CheckoutChoiceTurn = ""
+				if choiceOnly {
+					state.CheckoutChoiceTurn = permissions.CartTurn.ID
 				}
 			}
 			if len(state.Lines) > orderDraftMaxLines {
@@ -1338,6 +1373,9 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 			return fail(err)
 		}
 		body := gin.H{"status": "success", "cart": orderactions.ViewForChat(cart, state, permissions.AgentType, hidePrices)}
+		if repeated {
+			body["message"] = "cart_update_already_applied"
+		}
 		if len(changes) > 0 {
 			body["changes"] = changes
 		}
@@ -1350,6 +1388,39 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 		return body, false
 
 	case "order_cart_checkout":
+		cart, state, ok := orderactions.OpenCart(ctx, permissions.TenantID, workKey)
+		if !ok {
+			return fail(orderactions.ErrNoCart)
+		}
+		message := permissions.CartTurn.CustomerMessage(ctx)
+		if message == "" || deps.checkoutIntent == nil {
+			return fail(refuse("Chưa kiểm tra được yêu cầu chốt từ tin nhắn của khách. Giỏ vẫn được giữ."))
+		}
+		if cart.CheckoutTurnID == permissions.CartTurn.ID {
+			return cartCheckoutAlreadyStaged(), false
+		}
+		answersChoice := state.CheckoutWaiting && state.CheckoutChoiceTurn == permissions.CartTurn.ID
+		intent, err := deps.checkoutIntent(ctx, message, answersChoice)
+		if err != nil {
+			log.Printf("[order_cart] checkout intent unavailable for %s: %v", permissions.ZaloUserID, err)
+			return gin.H{"error": "checkout_intent_unavailable", "message": "Chưa kiểm tra được yêu cầu chốt. Giỏ vẫn được giữ, nhờ khách thử lại sau."}, true
+		}
+		if intent != cartIntentFinish {
+			if state.CheckoutWaiting && (intent == cartIntentDefer || answersChoice) {
+				snapshot := cart
+				_, _, err := orderactions.UpdateCart(ctx, seed, false, func(current *models.OrderCart, state *orderactions.CartState) (bool, error) {
+					if !orderactions.SameCartVersion(snapshot, current) {
+						return false, orderactions.ErrCartChanged
+					}
+					state.CheckoutWaiting, state.CheckoutChoiceTurn = false, ""
+					return true, nil
+				})
+				if err != nil {
+					return fail(err)
+				}
+			}
+			return fail(refuse("Tin nhắn chưa cho thấy khách muốn chốt cả giỏ. Tiếp tục gom hoặc hỏi lại nếu khách nói chưa rõ."))
+		}
 		var parent string
 		if args.ParentOrderCode != nil {
 			var err error
@@ -1358,9 +1429,17 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 				return fail(err)
 			}
 		}
-		if code := strings.TrimSpace(args.CustomerCode); code != "" || args.Note != nil || args.ParentOrderCode != nil {
-			_, _, err := orderactions.UpdateCart(ctx, seed, false, func(cart *models.OrderCart, state *orderactions.CartState) (bool, error) {
+		if code := strings.TrimSpace(args.CustomerCode); code != "" || args.Note != nil || args.ParentOrderCode != nil || len(state.Pending) > 0 {
+			snapshot := cart
+			cart, state, err = orderactions.UpdateCart(ctx, seed, false, func(cart *models.OrderCart, state *orderactions.CartState) (bool, error) {
+				if !orderactions.SameCartVersion(snapshot, cart) {
+					return false, orderactions.ErrCartChanged
+				}
 				changed := false
+				if len(state.Pending) > 0 && !state.CheckoutWaiting {
+					state.CheckoutWaiting = true
+					changed = true
+				}
 				if code != "" {
 					resolvedCode, name, err := resolveDraftCustomer(permissions, scope, code)
 					if err != nil {
@@ -1385,10 +1464,6 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 				return fail(err)
 			}
 		}
-		cart, state, ok := orderactions.OpenCart(ctx, permissions.TenantID, workKey)
-		if !ok {
-			return fail(orderactions.ErrNoCart)
-		}
 		action, err := buildCartDraft(ctx, permissions, scope, cart, state, deps)
 		if err != nil {
 			if refusal := (*orderDraftError)(nil); errors.As(err, &refusal) {
@@ -1397,18 +1472,22 @@ func runCartTool(ctx context.Context, permissions *engine.GroupPermissionContext
 			return fail(err)
 		}
 		if permissions.PersonalZalo {
-			if err := stagePersonalZaloOrder(ctx, permissions, action, ""); err != nil {
+			staged, err := stagePersonalZaloCartCheckout(ctx, permissions, cart, action)
+			if err != nil {
 				return fail(err)
 			}
-			if !personalZaloOrderPreview(permissions) {
-				orderactions.SetCartDraft(ctx, cart.ID, action.ID)
+			if !staged {
+				return cartCheckoutAlreadyStaged(), false
 			}
 			return personalZaloOrderDraftResult(permissions, action), false
 		}
-		if err := orderactions.Save(ctx, action); err != nil {
+		staged, err := orderactions.StageCartCheckout(ctx, cart, permissions.CartTurn.ID, action, nil)
+		if err != nil {
 			return fail(err)
 		}
-		orderactions.SetCartDraft(ctx, cart.ID, action.ID)
+		if !staged {
+			return cartCheckoutAlreadyStaged(), false
+		}
 		if err := deps.notify(ctx, permissions, action.Summary); err != nil {
 			log.Printf("[order_cart] confirmation push failed for %s (worker will resend): %v", permissions.ZaloUserID, err)
 		} else if err := orderactions.MarkConfirmationDelivered(ctx, action.ID, time.Now()); err != nil {
@@ -1466,24 +1545,26 @@ func buildCartDraft(ctx context.Context, permissions *engine.GroupPermissionCont
 	lines, _ := body["DON_DAT_HANG_CHI_TIET"].([]orderLine)
 
 	if deps.freshStock != nil {
-		if stock, ok := deps.freshStock(ctx); ok {
-			var short []string
-			for _, line := range lines {
-				if available := stock[line.SKU]; line.Quantity > available {
-					if permissions.AgentType != "private" {
-						if available <= 0 {
-							short = append(short, fmt.Sprintf("%s (SKU %s) hiện hết hàng ở kho tổng", line.Name, line.SKU))
-						} else {
-							short = append(short, fmt.Sprintf("%s (SKU %s) đặt %s nhưng kho tổng không đủ số lượng", line.Name, line.SKU, formatQuantity(line.Quantity)))
-						}
+		stock, ok := deps.freshStock(ctx)
+		if !ok {
+			return nil, refuse("Chưa kiểm tra được tồn kho lúc này. Giỏ vẫn được giữ, vui lòng thử chốt lại sau.")
+		}
+		var short []string
+		for _, line := range lines {
+			if available := stock[line.SKU]; line.Quantity > available {
+				if permissions.AgentType != "private" {
+					if available <= 0 {
+						short = append(short, fmt.Sprintf("%s (SKU %s) hiện hết hàng ở kho tổng", line.Name, line.SKU))
 					} else {
-						short = append(short, fmt.Sprintf("%s (SKU %s) đặt %s, kho tổng còn %s", line.Name, line.SKU, formatQuantity(line.Quantity), formatQuantity(available)))
+						short = append(short, fmt.Sprintf("%s (SKU %s) đặt %s nhưng kho tổng không đủ số lượng", line.Name, line.SKU, formatQuantity(line.Quantity)))
 					}
+				} else {
+					short = append(short, fmt.Sprintf("%s (SKU %s) đặt %s, kho tổng còn %s", line.Name, line.SKU, formatQuantity(line.Quantity), formatQuantity(available)))
 				}
 			}
-			if len(short) > 0 {
-				return nil, refuse("Kho tổng không đủ: %s. Hỏi người dùng giảm số lượng hoặc bỏ sản phẩm.", strings.Join(short, "; "))
-			}
+		}
+		if len(short) > 0 {
+			return nil, refuse("Kho tổng không đủ: %s. Hỏi người dùng giảm số lượng hoặc bỏ sản phẩm.", strings.Join(short, "; "))
 		}
 	}
 
