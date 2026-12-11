@@ -55,7 +55,7 @@ func TestOrderProgressPersonalNoticePolicy(t *testing.T) {
 		KindOrderPacked:     "BẢN NHÁP BÁO HOÀN TẤT ĐÓNG GÓI",
 		KindDeliveryStarted: "BẢN NHÁP BÁO GIAO HÀNG",
 	} {
-		if got := personalDeliveryDraftHeading(models.CloudifyOrderEvent{Kind: kind}, "S084"); !strings.Contains(got, want) {
+		if got := personalDeliveryDraftHeading(models.CloudifyOrderEvent{Kind: kind}, "S084", ""); !strings.Contains(got, want) {
 			t.Fatalf("heading for %s = %q", kind, got)
 		}
 	}
@@ -210,10 +210,14 @@ func TestOrderProgressGroupsSiblingCodesByParentOnEveryZaloPath(t *testing.T) {
 	if oa.sent[0] != (sentMessage{"oa", wantGrouped}) || oa.sent[1] != (sentMessage{"oa", "APPROVED DH7654321-1"}) {
 		t.Fatalf("OA sends = %+v", oa.sent)
 	}
+	const draftHeading = "[Internbot] BẢN NHÁP BÁO ĐƠN BẮT ĐẦU SOẠN"
+	mixedDraft := draftHeading + " · ĐƠN CHA DH1234567 · ĐƠN CON DH1234567-2, DH1234567-3 · KH S084\n" + wantGrouped
+	singleDraft := draftHeading + " · ĐƠN CON DH7654321-1 · KH S084\nAPPROVED DH7654321-1"
 	if personal.notices[0].text != wantGrouped ||
 		personal.notices[1].text != wantGrouped ||
-		!strings.HasSuffix(personal.notices[2].text, "\n"+wantGrouped) ||
-		personal.notices[3].text != "APPROVED DH7654321-1" {
+		personal.notices[2].text != mixedDraft ||
+		personal.notices[3].text != "APPROVED DH7654321-1" ||
+		personal.notices[5].text != singleDraft {
 		t.Fatalf("personal notices = %+v, events = %+v", personal.notices, events(t, database, "dealer"))
 	}
 	for _, event := range events(t, database, "dealer") {
