@@ -538,7 +538,7 @@ func ERPQuery(c *gin.Context) {
 			if shouldPivotToVariant(req.Intent, req.Color, req.Size, req.Brand, resolvedParent) {
 				// Stay on the matched web line: the parent may carry sibling
 				// lines with the same colour/size.
-				vResp, vErr := buildVariantResponse(c.Request.Context(), tenantID, resolvedParent, req.Color, req.Size, req.Brand, req.Limit, productGroups, brandFilter, allBrands, lineWebName)
+				vResp, vErr := buildVariantResponse(c.Request.Context(), tenantID, resolvedParent, req.Color, req.Size, req.Brand, req.Limit, productGroups, brandFilter, allBrands, lineWebName, "")
 				if vErr != nil {
 					log.Printf("[erp_query] variant price-pivot from products failed parent=%s: %v", resolvedParent, vErr)
 				} else if vResp != nil {
@@ -638,9 +638,9 @@ func ERPQuery(c *gin.Context) {
 			writeAuditLog(tenantID, permCtx, req.Resource, scopeType, productGroups, req.Search, http.StatusBadRequest, 0, c.ClientIP())
 			return
 		}
-		lineWebName := ""
+		lineWebName, skuName := "", strings.TrimSpace(req.Search)
 		if req.ExactWebName {
-			lineWebName = strings.TrimSpace(req.Search)
+			lineWebName, skuName = skuName, ""
 			if lineWebName == "" {
 				c.JSON(http.StatusBadRequest, gin.H{
 					"error":   "missing_exact_web_name",
@@ -651,7 +651,7 @@ func ERPQuery(c *gin.Context) {
 			}
 		}
 
-		response, err := buildVariantResponse(c.Request.Context(), tenantID, parentCode, req.Color, req.Size, req.Brand, req.Limit, productGroups, brandFilter, allBrands, lineWebName)
+		response, err := buildVariantResponse(c.Request.Context(), tenantID, parentCode, req.Color, req.Size, req.Brand, req.Limit, productGroups, brandFilter, allBrands, lineWebName, skuName)
 		if err != nil {
 			log.Printf("[erp_query] variant attribute search error: %v", err)
 			c.JSON(http.StatusInternalServerError, gin.H{
@@ -675,8 +675,22 @@ func ERPQuery(c *gin.Context) {
 					eligible := make([]map[string]interface{}, 0, len(rows))
 					for _, row := range rows {
 						sku := getMapString(row, "ma", "MA", "ma_hang")
-						group, brand := getProductGroupAndBrandFromAstra(c.Request.Context(), tenantID, sku)
-						if sku != "" && engine.WarehouseProductAllowed(group, brand, inventoryGroups, inventoryBrands, allInventoryBrands) {
+						if sku == "" {
+							continue
+						}
+						var group, brand string
+						if skuName == "" {
+							group, brand = getProductGroupAndBrandFromAstra(c.Request.Context(), tenantID, sku)
+						} else {
+							// Use the same SKU identity for both the name match and warehouse permissions.
+							products, err := getProductByMaFromCache(c.Request.Context(), tenantID, sku)
+							if err != nil || len(products) == 0 {
+								continue
+							}
+							group = getMapString(products[0], "LIST_TEN_NHOM_VTHH", "list_ten_nhom_vthh")
+							brand = getMapString(products[0], "NHAN_HIEU_NAME", "nhan_hieu_name")
+						}
+						if engine.WarehouseProductAllowed(group, brand, inventoryGroups, inventoryBrands, allInventoryBrands) {
 							eligible = append(eligible, row)
 						}
 					}
@@ -871,7 +885,7 @@ func isVariantPriceIntent(intent, color, size, brand string) bool {
 // out into an unbounded number of variant lookups before we just ask the user.
 func pivotVariantAcrossGroups(ctx context.Context, tenantID string, groups []engine.WebGroupMatch, color, size, brand string, limit int, productGroups []string, allowedBrands []string, allBrands bool) (gin.H, bool) {
 	return selectUniqueVariantMatch(groups, func(parentCode string) (gin.H, bool) {
-		vResp, vErr := buildVariantResponse(ctx, tenantID, parentCode, color, size, brand, limit, productGroups, allowedBrands, allBrands, "")
+		vResp, vErr := buildVariantResponse(ctx, tenantID, parentCode, color, size, brand, limit, productGroups, allowedBrands, allBrands, "", "")
 		if vErr != nil {
 			log.Printf("[erp_query] cross-group variant pivot parent=%s failed: %v", parentCode, vErr)
 			return nil, false
@@ -945,10 +959,14 @@ func selectUniqueVariantMatch(groups []engine.WebGroupMatch, resolve func(parent
 // (see webLineScope): cache reads are narrowed in SQL before LIMIT, and Astra
 // hybrid hits from a sibling line are dropped so the bilingual fallback still
 // runs.
-func buildVariantResponse(ctx context.Context, tenantID, parentCode, color, size, brand string, limit int, productGroups []string, allowedBrands []string, allBrands bool, lineWebName string) (gin.H, error) {
+// skuName limits results to matching SKU names under the supplied parent.
+func buildVariantResponse(ctx context.Context, tenantID, parentCode, color, size, brand string, limit int, productGroups []string, allowedBrands []string, allBrands bool, lineWebName, skuName string) (gin.H, error) {
 	var scopes []func(*gorm.DB) *gorm.DB
 	if lineWebName != "" {
 		scopes = append(scopes, webLineScope(lineWebName))
+	}
+	if skuName != "" {
+		scopes = append(scopes, variantSKUNameScope(skuName))
 	}
 	// A "_DK" copy parent has no visible variants; read its real line.
 	parentCode = engine.RealParentOf(parentCode)
@@ -983,7 +1001,7 @@ func buildVariantResponse(ctx context.Context, tenantID, parentCode, color, size
 	// to go on and can misfire (a hallucinated "LS2-FF901" resolves to an
 	// unrelated accessory whose label contains "FF901"). Skip resolution in that
 	// case so the response stays empty (count=0) and the caller re-evaluates.
-	if len(slim) == 0 && hasVariantAttribute(color, size, brand) {
+	if skuName == "" && len(slim) == 0 && hasVariantAttribute(color, size, brand) {
 		if resolved := engine.RealParentOf(resolveParentMaCha(ctx, tenantID, parentCode, brand)); resolved != "" && !strings.EqualFold(resolved, parentCode) {
 			effectiveParent = resolved
 			resolvedVariants, resolvedErr := searchVariantsByAttributes(ctx, tenantID, effectiveParent, color, size, brand, limit, scopes...)
@@ -1007,7 +1025,7 @@ func buildVariantResponse(ctx context.Context, tenantID, parentCode, color, size
 	//     exact size equality + substring colour, which misses "Size L"/"L (40)"
 	//     storage and EN/VI colour spelling ("trắng" vs stored "Gloss White").
 	//     The hybrid index ("FF901 — Gloss White — L") handles both.
-	if len(slim) == 0 && (strings.TrimSpace(color) != "" || strings.TrimSpace(size) != "" || strings.TrimSpace(brand) != "") {
+	if skuName == "" && len(slim) == 0 && hasVariantAttribute(color, size, brand) {
 		if hybridRows := hybridMatchVariant(ctx, tenantID, parentCode, effectiveParent, color, size, brand); len(hybridRows) > 0 {
 			hybridSlim := slimVariantsForLLM(rowsOfWebLine(withoutDKCopies(filterProductsByBrands(filterProductsByGroups(hybridRows, productGroups), allowedBrands, allBrands)), lineWebName))
 			if len(hybridSlim) > 0 {

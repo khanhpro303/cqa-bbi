@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
@@ -77,6 +78,23 @@ func searchVariantsByAttributes(ctx context.Context, tenantID, parentCode, color
 		}))
 	}
 	return results, nil
+}
+
+// variantSKUNameScope matches each search word against the full SKU name.
+// Word boundaries keep model codes distinct and accept shared labels such as MX436/MX702.
+func variantSKUNameScope(search string) func(*gorm.DB) *gorm.DB {
+	words := strings.FieldsFunc(strings.ToLower(search), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r)
+	})
+	return func(query *gorm.DB) *gorm.DB {
+		if len(words) == 0 {
+			return query.Where("1 = 0")
+		}
+		for _, word := range words {
+			query = query.Where("LOWER(ten) REGEXP ?", "(^|[^[:alnum:]])"+word+"([^[:alnum:]]|$)")
+		}
+		return query.Order("ma")
+	}
 }
 
 // resolveParentMaCha turns the model/parent code the agent supplies (e.g.
@@ -392,6 +410,7 @@ func slimVariantsForLLM(variants []map[string]interface{}) []map[string]interfac
 		slim = append(slim, map[string]interface{}{
 			"ma":             getFirstNonEmptyMapString(v, "MA", "ma", "ma_hang"),
 			"name":           getFirstNonEmptyMapString(v, "TEN_DONG_BO_WEB", "ten_dong_bo_web", "TEN", "ten"),
+			"sku_name":       getFirstNonEmptyMapString(v, "TEN", "ten", "ten_hang"),
 			"color":          getFirstNonEmptyMapString(v, "THUOC_TINH_1", "thuoc_tinh_1"),
 			"size":           getFirstNonEmptyMapString(v, "THUOC_TINH_2", "thuoc_tinh_2"),
 			"price":          getMapFloat(v, "DON_GIA_BAN", "don_gia_ban", "price"),
