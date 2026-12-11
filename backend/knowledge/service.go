@@ -11,6 +11,7 @@ package knowledge
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -59,6 +60,8 @@ type EmbedFunc func(ctx context.Context, tenantID, text string) ([]float32, erro
 type Service struct {
 	index chatmemory.VectorIndex
 	embed EmbedFunc
+	// Track search fallback episodes by tenant to keep activity logs readable.
+	vectorSearchFallback sync.Map
 	// indexMu serializes indexing so a large upload does not run many
 	// embedding calls in parallel.
 	indexMu sync.Mutex
@@ -161,8 +164,9 @@ type NewDocumentInput struct {
 	CreatedBy string
 	// Text is chunked with SplitChunks. Chunks, when set, are used as they
 	// are instead (Astra import keeps the original passages).
-	Text   string
-	Chunks []string
+	Text        string
+	Chunks      []string
+	TextContent *string // Original input for manually entered documents.
 }
 
 // CreateDocument stores the document and its chunks, then indexes it in the
@@ -173,6 +177,7 @@ func (s *Service) CreateDocument(in NewDocumentInput) (*models.KnowledgeDocument
 		return nil, errors.New("document has no text")
 	}
 	doc := newDocument(in)
+	doc.TextContent = in.TextContent
 	if err := saveDocument(doc, chunks); err != nil {
 		return nil, err
 	}
@@ -353,6 +358,10 @@ func (s *Service) IndexAsync(docID string) {
 // ready. Without a vector index the document is ready at once (keyword
 // search).
 func (s *Service) IndexDocument(ctx context.Context, docID string) error {
+	return s.indexDocument(ctx, docID, false)
+}
+
+func (s *Service) indexDocument(ctx context.Context, docID string, retry bool) error {
 	s.indexMu.Lock()
 	defer s.indexMu.Unlock()
 
@@ -368,24 +377,42 @@ func (s *Service) IndexDocument(ctx context.Context, docID string) error {
 
 	// Waiting behind another document and extracting a file do not use this
 	// document's indexing time.
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, indexingTimeout)
 	defer cancel()
 
 	if err := db.DB.WithContext(ctx).Where("id = ?", docID).First(&doc).Error; err != nil {
 		return err
 	}
-	if doc.Status != StatusProcessing || !doc.Enabled {
+	if !doc.Enabled {
+		return nil
+	}
+	if retry {
+		now := time.Now()
+		if (doc.Status != StatusFailed && doc.Status != StatusProcessing) || doc.IndexRetryAt == nil || doc.IndexRetryAt.After(now) {
+			return nil
+		}
+		// Only one worker can claim a scheduled retry, even across processes.
+		lease := now.Add(indexingTimeout + time.Minute).Truncate(time.Millisecond)
+		claimed := db.DB.WithContext(ctx).Model(&models.KnowledgeDocument{}).
+			Where("id = ? AND status = ? AND enabled = ? AND chunk_count > 0 AND index_retry_at = ?", doc.ID, doc.Status, true, doc.IndexRetryAt).
+			Updates(map[string]interface{}{"status": StatusProcessing, "index_retry_at": lease})
+		if claimed.Error != nil || claimed.RowsAffected == 0 {
+			return claimed.Error
+		}
+		doc.IndexRetryAt = &lease
+	} else if doc.Status != StatusProcessing || doc.IndexRetryAt != nil {
 		return nil
 	}
 	if doc.ChunkCount == 0 {
 		return s.fail(&doc, errors.New("document has no extracted text"))
 	}
 	if s.index == nil || s.embed == nil {
-		return markReady(docID, nil)
+		return markReady(&doc, nil, false)
 	}
 	var chunks []models.KnowledgeChunk
-	if err := db.DB.WithContext(ctx).Where("document_id = ? AND indexed = ?", docID, false).Order("position").Find(&chunks).Error; err != nil {
-		return s.fail(&doc, fmt.Errorf("read unindexed chunks: %w", err))
+	current := indexingDocument(db.DB.WithContext(ctx), &doc).Select("1")
+	if err := db.DB.WithContext(ctx).Where("document_id = ? AND indexed = ? AND EXISTS (?)", docID, false, current).Order("position").Find(&chunks).Error; err != nil {
+		return scheduleIndexRetry(&doc, "Không đọc được các đoạn tài liệu", fmt.Errorf("read unindexed chunks: %w", err))
 	}
 	const batch = 20
 	for start := 0; start < len(chunks); start += batch {
@@ -398,7 +425,7 @@ func (s *Service) IndexDocument(ctx context.Context, docID string) error {
 		for _, ch := range chunks[start:end] {
 			vec, err := s.embed(ctx, doc.TenantID, embedInput(doc.Title, ch.Content))
 			if err != nil {
-				return s.fail(&doc, fmt.Errorf("embed chunk %d: %w", ch.Position, err))
+				return scheduleIndexRetry(&doc, "Không tạo được embedding", fmt.Errorf("embed chunk %d: %w", ch.Position, err))
 			}
 			docs = append(docs, chatmemory.VectorDoc{
 				ID: ch.ID, Vector: vec, Text: ch.Content,
@@ -409,24 +436,30 @@ func (s *Service) IndexDocument(ctx context.Context, docID string) error {
 			ids = append(ids, ch.ID)
 		}
 		if err := s.index.Upsert(ctx, docs); err != nil {
-			return s.fail(&doc, fmt.Errorf("vector upsert: %w", err))
+			return scheduleIndexRetry(&doc, "Không ghi được vector", fmt.Errorf("vector upsert: %w", err))
 		}
 		if err := db.DB.WithContext(ctx).Model(&models.KnowledgeChunk{}).Where("id IN ?", ids).Update("indexed", true).Error; err != nil {
-			return s.fail(&doc, fmt.Errorf("save indexing progress: %w", err))
+			return scheduleIndexRetry(&doc, "Không lưu được tiến độ lập chỉ mục", fmt.Errorf("save indexing progress: %w", err))
 		}
 	}
 	now := time.Now()
-	if err := markReady(docID, &now); err != nil {
-		return s.fail(&doc, fmt.Errorf("finish indexing: %w", err))
+	if err := markReady(&doc, &now, retry || doc.IndexRetryCount > 0); err != nil {
+		return scheduleIndexRetry(&doc, "Không hoàn tất được lập chỉ mục", fmt.Errorf("finish indexing: %w", err))
 	}
 	return nil
 }
 
 // markReady and fail only move a document out of processing, so a document
 // archived while it was being indexed stays archived.
-func markReady(docID string, indexedAt *time.Time) error {
-	return db.DB.Model(&models.KnowledgeDocument{}).Where("id = ? AND status = ?", docID, StatusProcessing).
-		Updates(map[string]interface{}{"status": StatusReady, "error": "", "indexed_at": indexedAt, "updated_at": time.Now()}).Error
+func markReady(doc *models.KnowledgeDocument, indexedAt *time.Time, recovered bool) error {
+	result := indexingDocument(db.DB, doc).
+		Updates(map[string]interface{}{
+			"status": StatusReady, "error": "", "indexed_at": indexedAt, "index_retry_at": nil, "index_retry_count": 0, "updated_at": time.Now(),
+		})
+	if result.Error == nil && result.RowsAffected > 0 && recovered {
+		recordVectorActivity(doc.TenantID, doc.ID, "knowledge.vector_index.recovered", "Đã lập lại chỉ mục vector: "+doc.Title, "")
+	}
+	return result.Error
 }
 
 func (s *Service) fail(doc *models.KnowledgeDocument, err error) error {
@@ -447,17 +480,8 @@ func (s *Service) RemoveVectors(ctx context.Context, docID string) error {
 	if err := db.DB.Model(&models.KnowledgeChunk{}).Where("document_id = ?", docID).Pluck("id", &ids).Error; err != nil {
 		return err
 	}
-	if s.index != nil {
-		// Astra's $in takes at most 100 values.
-		for start := 0; start < len(ids); start += 100 {
-			end := start + 100
-			if end > len(ids) {
-				end = len(ids)
-			}
-			if err := s.index.Delete(ctx, ids[start:end]); err != nil {
-				return err
-			}
-		}
+	if err := s.deleteChunkVectors(ctx, ids); err != nil {
+		return err
 	}
 	return db.DB.Model(&models.KnowledgeChunk{}).Where("document_id = ?", docID).Update("indexed", false).Error
 }
@@ -469,7 +493,9 @@ func (s *Service) Reindex(ctx context.Context, docID string) error {
 		return err
 	}
 	if err := db.DB.Model(&models.KnowledgeDocument{}).Where("id = ?", docID).
-		Updates(map[string]interface{}{"status": StatusProcessing, "error": "", "indexed_at": nil, "archived_at": nil, "updated_at": time.Now()}).Error; err != nil {
+		Updates(map[string]interface{}{
+			"status": StatusProcessing, "error": "", "indexed_at": nil, "index_retry_at": nil, "index_retry_count": 0, "archived_at": nil, "updated_at": time.Now(),
+		}).Error; err != nil {
 		return err
 	}
 	s.IndexAsync(docID)
@@ -512,21 +538,28 @@ func (s *Service) SearchTagged(ctx context.Context, tenantID, agentType, query s
 		return nil, nil
 	}
 	scope := documentScope{publicOnly: agentType != "private", tags: tags}
-	var hits []Hit
-	var err error
+	var candidates []chatmemory.VectorHit
 	if s.index != nil && s.embed != nil {
-		hits, err = s.vectorSearch(ctx, tenantID, scope, query, topK)
+		// Leave time for MySQL when the vector store or embedding provider stalls.
+		timeout := 10 * time.Second
+		if deadline, ok := ctx.Deadline(); ok {
+			timeout = min(timeout, time.Until(deadline)/2)
+		}
+		vectorCtx, cancel := context.WithTimeout(ctx, timeout)
+		neighbors, err := s.vectorNeighbors(vectorCtx, tenantID, scope, query, topK)
+		cancel()
+		if ctx.Err() == nil {
+			s.recordVectorSearchState(tenantID, err != nil)
+		}
 		if err != nil {
 			log.Printf("[knowledge] vector search failed, using keyword search: %v", err)
+		} else {
+			candidates = neighbors
 		}
 	}
-	// The vector index does not know tags: when none of its nearest passages
-	// is tagged for this agent, look through the tagged documents by keyword.
-	if s.index == nil || s.embed == nil || err != nil || (len(hits) == 0 && len(tags) > 0) {
-		hits, err = keywordSearch(ctx, tenantID, scope, query, topK)
-		if err != nil {
-			return nil, err
-		}
+	hits, err := searchCurrentPassages(db.DB.WithContext(ctx), tenantID, scope, query, topK, candidates)
+	if err != nil {
+		return nil, err
 	}
 	captions, err := searchImageCaptions(ctx, tenantID, scope, captionSearchWords(query), topK)
 	if err != nil {
@@ -551,11 +584,7 @@ func (sc documentScope) where(q *gorm.DB) *gorm.DB {
 	return whereDocumentTagged(q, sc.tags)
 }
 
-func (s *Service) vectorSearch(ctx context.Context, tenantID string, scope documentScope, query string, topK int) ([]Hit, error) {
-	vec, err := s.embed(ctx, tenantID, query)
-	if err != nil {
-		return nil, err
-	}
+func (s *Service) vectorNeighbors(ctx context.Context, tenantID string, scope documentScope, query string, topK int) ([]chatmemory.VectorHit, error) {
 	filter := map[string]string{"tenant_id": tenantID}
 	if scope.publicOnly {
 		filter["audience"] = AudiencePublic
@@ -566,19 +595,64 @@ func (s *Service) vectorSearch(ctx context.Context, tenantID string, scope docum
 	if len(scope.tags) > 0 {
 		candidates = topK * 8
 	}
-	raw, err := s.index.Query(ctx, vec, filter, candidates)
-	if err != nil {
-		return nil, err
+	var vec []float32
+	return retryVectorRead(ctx, func(attempt context.Context) ([]chatmemory.VectorHit, error) {
+		if vec == nil {
+			var err error
+			vec, err = s.embed(attempt, tenantID, query)
+			if err != nil {
+				vec = nil
+				return nil, err
+			}
+		}
+		return s.index.Query(attempt, vec, filter, candidates)
+	})
+}
+
+func searchCurrentPassages(database *gorm.DB, tenantID string, scope documentScope, query string, topK int, neighbors []chatmemory.VectorHit) ([]Hit, error) {
+	if len(neighbors) == 0 {
+		return keywordSearch(database, tenantID, scope, query, topK, false)
 	}
-	scores := make(map[string]float64, len(raw))
-	ids := make([]string, 0, len(raw))
-	for _, h := range raw {
+	// Read vector IDs and keyword matches from the same SQL snapshot. A save
+	// between the two reads must not mix passages from two document versions.
+	var hits []Hit
+	err := database.Transaction(func(tx *gorm.DB) error {
+		semantic, err := vectorPassages(tx, tenantID, scope, topK, neighbors)
+		if err != nil {
+			return err
+		}
+		if len(semantic) == 0 {
+			hits, err = keywordSearch(tx, tenantID, scope, query, topK, false)
+			return err
+		}
+		// The vector query can find other documents while an edited manual
+		// document is still indexing or its new vectors are not visible.
+		manual, err := keywordSearch(tx, tenantID, scope, query, 2*topK, true)
+		if err != nil {
+			log.Printf("[knowledge] manual document keyword search failed: %v", err)
+			hits = semantic
+			return nil
+		}
+		hits = mergeManualTextHits(semantic, manual, topK)
+		return nil
+	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		log.Printf("[knowledge] vector passage lookup failed, using keyword search: %v", err)
+		return keywordSearch(database, tenantID, scope, query, topK, false)
+	}
+	return hits, nil
+}
+
+func vectorPassages(database *gorm.DB, tenantID string, scope documentScope, topK int, neighbors []chatmemory.VectorHit) ([]Hit, error) {
+	scores := make(map[string]float64, len(neighbors))
+	ids := make([]string, 0, len(neighbors))
+	for _, h := range neighbors {
 		scores[h.ID] = h.Score
 		ids = append(ids, h.ID)
 	}
 	// MySQL decides what is live: a stale vector of an archived, disabled or
 	// re-scoped document is dropped here.
-	chunks, err := liveChunks(ctx, tenantID, scope, ids)
+	chunks, err := liveChunks(database, tenantID, scope, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -600,11 +674,11 @@ type liveChunk struct {
 	Content    string
 }
 
-func liveChunks(ctx context.Context, tenantID string, scope documentScope, ids []string) ([]liveChunk, error) {
+func liveChunks(database *gorm.DB, tenantID string, scope documentScope, ids []string) ([]liveChunk, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	q := db.DB.WithContext(ctx).Table("knowledge_chunks AS c").
+	q := database.Table("knowledge_chunks AS c").
 		Select("c.id, c.document_id, d.title, c.content").
 		Joins("JOIN knowledge_documents d ON d.id = c.document_id").
 		Where("c.id IN ? AND c.tenant_id = ? AND d.tenant_id = ? AND d.enabled = ? AND d.status = ?", ids, tenantID, tenantID, true, StatusReady)
@@ -614,17 +688,23 @@ func liveChunks(ctx context.Context, tenantID string, scope documentScope, ids [
 	return out, err
 }
 
-// keywordSearch is the fallback without a vector index: it ranks chunks by
-// how many distinct query words they contain.
-func keywordSearch(ctx context.Context, tenantID string, scope documentScope, query string, topK int) ([]Hit, error) {
+// keywordSearch ranks current passages by how many distinct query words they
+// contain. Saved manual passages are searchable before vector indexing succeeds.
+func keywordSearch(database *gorm.DB, tenantID string, scope documentScope, query string, topK int, manualOnly bool) ([]Hit, error) {
 	words := queryWords(query)
 	if len(words) == 0 {
 		return nil, nil
 	}
-	q := db.DB.WithContext(ctx).Table("knowledge_chunks AS c").
+	q := database.Table("knowledge_chunks AS c").
 		Select("c.id, c.document_id, d.title, c.content").
 		Joins("JOIN knowledge_documents d ON d.id = c.document_id").
-		Where("c.tenant_id = ? AND d.tenant_id = ? AND d.enabled = ? AND d.status = ?", tenantID, tenantID, true, StatusReady)
+		Where("c.tenant_id = ? AND d.tenant_id = ? AND d.enabled = ?", tenantID, tenantID, true)
+	available := database.Session(&gorm.Session{NewDB: true}).Where("d.source = ? AND d.text_content IS NOT NULL AND d.status IN ?",
+		"text", []string{StatusProcessing, StatusFailed, StatusReady})
+	if !manualOnly {
+		available = available.Or("d.status = ?", StatusReady)
+	}
+	q = q.Where(available)
 	q = scope.where(q)
 	conds := make([]string, 0, len(words))
 	args := make([]interface{}, 0, len(words))
@@ -653,6 +733,26 @@ func keywordSearch(ctx context.Context, tenantID string, scope documentScope, qu
 		hits = hits[:topK]
 	}
 	return hits, nil
+}
+
+func mergeManualTextHits(vectorHits, keywordHits []Hit, limit int) []Hit {
+	if len(keywordHits) == 0 {
+		return vectorHits
+	}
+	hits := make([]Hit, 0, limit)
+	keywordLimit := max(1, limit-1)
+	for _, candidate := range keywordHits {
+		if slices.ContainsFunc(vectorHits, func(hit Hit) bool {
+			return hit.DocumentID == candidate.DocumentID && hit.Content == candidate.Content
+		}) {
+			continue
+		}
+		hits = append(hits, candidate)
+		if len(hits) == keywordLimit {
+			break
+		}
+	}
+	return append(hits, vectorHits[:min(len(vectorHits), limit-len(hits))]...)
 }
 
 // queryWords returns the distinct lower-case words of at least 2 runes, the

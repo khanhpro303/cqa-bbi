@@ -35,7 +35,7 @@ func ListKnowledgeDocuments(c *gin.Context) {
 		q = q.Where("status <> ?", knowledge.StatusArchived)
 	}
 	var docs []models.KnowledgeDocument
-	if err := q.Omit("Summary", "SummaryAttempted", "SummaryStartedAt").Order("created_at DESC").Limit(1000).Find(&docs).Error; err != nil {
+	if err := q.Omit("Summary", "SummaryAttempted", "SummaryStartedAt", "TextContent").Order("created_at DESC").Limit(1000).Find(&docs).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
 	}
@@ -152,7 +152,7 @@ func CreateKnowledgeText(c *gin.Context) {
 	}
 	doc, err := knowledge.Default().CreateDocument(knowledge.NewDocumentInput{
 		TenantID: tenantID, Title: req.Title, Source: "text", SizeBytes: int64(len(req.Content)),
-		Audience: req.Audience, Tags: tags, CreatedBy: middleware.GetUserEmail(c), Text: text,
+		Audience: req.Audience, Tags: tags, CreatedBy: middleware.GetUserEmail(c), Text: text, TextContent: &req.Content,
 	})
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "save_failed", "message": err.Error()})
@@ -186,7 +186,8 @@ func lockKnowledgeDoc(c *gin.Context) (*models.KnowledgeDocument, func()) {
 	return doc, release
 }
 
-// GetKnowledgeDocument returns a document with its saved summary and image metadata.
+// GetKnowledgeDocument returns a document with its summary and images, and
+// optionally the editable text for a manually entered document.
 func GetKnowledgeDocument(c *gin.Context) {
 	doc, ok := loadKnowledgeDoc(c)
 	if !ok {
@@ -198,9 +199,18 @@ func GetKnowledgeDocument(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
+	response := gin.H{
 		"document": doc, "summary": knowledge.ReadDocumentSummary(doc), "images": knowledgeDocumentImageDTOs(doc.TenantID, images),
-	})
+	}
+	if doc.Source == "text" && c.Query("include_content") == "true" {
+		content, err := knowledge.ReadManualDocumentText(c.Request.Context(), doc)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
+			return
+		}
+		response["content"] = content
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func GenerateKnowledgeSummary(c *gin.Context, cfg *config.Config) {
@@ -225,9 +235,8 @@ func GenerateKnowledgeSummary(c *gin.Context, cfg *config.Config) {
 	}
 }
 
-// UpdateKnowledgeDocument changes title, audience, tags or enabled. A change
-// of title, audience or enabled rebuilds the document's vectors; tags are
-// read from MySQL at search time, so changing them needs no re-index.
+// UpdateKnowledgeDocument changes document settings and manually entered text.
+// Tags are read from MySQL at search time and need no re-index.
 func UpdateKnowledgeDocument(c *gin.Context) {
 	doc, release := lockKnowledgeDoc(c)
 	if doc == nil {
@@ -236,11 +245,18 @@ func UpdateKnowledgeDocument(c *gin.Context) {
 	defer release()
 	var req struct {
 		Title    *string   `json:"title"`
+		Content  *string   `json:"content"`
 		Audience *string   `json:"audience"`
 		Tags     *[]string `json:"tags"`
 		Enabled  *bool     `json:"enabled"`
 	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<20)
 	if err := c.ShouldBindJSON(&req); err != nil {
+		var limit *http.MaxBytesError
+		if errors.As(err, &limit) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "too_long"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_body"})
 		return
 	}
@@ -255,6 +271,11 @@ func UpdateKnowledgeDocument(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "archived"})
 		return
 	}
+	if req.Content != nil && doc.Source != "text" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "content_not_editable"})
+		return
+	}
+	textChanged := req.Content != nil && (doc.TextContent == nil || *doc.TextContent != *req.Content)
 	updates := map[string]interface{}{"updated_at": time.Now()}
 	reindex, unindex := false, false
 	enabled := doc.Enabled
@@ -280,14 +301,29 @@ func UpdateKnowledgeDocument(c *gin.Context) {
 			unindex = true
 		}
 	}
-	if err := db.DB.Model(doc).Updates(updates).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
-		return
+	if !textChanged {
+		if err := db.DB.Model(doc).Updates(updates).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
+			return
+		}
 	}
 	svc := knowledge.Default()
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
 	defer cancel()
 	switch {
+	case textChanged:
+		err := svc.ReplaceManualDocumentText(ctx, doc, *req.Content, enabled, updates)
+		switch {
+		case errors.Is(err, knowledge.ErrManualTextRequired):
+			c.JSON(http.StatusBadRequest, gin.H{"error": "content_required"})
+			return
+		case errors.Is(err, knowledge.ErrManualTextTooLong):
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": "too_long"})
+			return
+		case err != nil:
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
+			return
+		}
 	case unindex:
 		if err := svc.RemoveVectors(ctx, doc.ID); err != nil {
 			c.JSON(http.StatusBadGateway, gin.H{"error": "vector_delete_failed", "message": err.Error()})
