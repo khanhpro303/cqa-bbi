@@ -53,6 +53,8 @@ func TestDealerOrderRulesSurviveTenantOrderInstructions(t *testing.T) {
 	for _, want := range []string{
 		"https://dealers.bbi.vn/", "số lượng theo từng size", `intent="sku"`, "include_stock=false",
 		"Nếu khách đồng ý tự đặt", ZaloQuietReply, "Nếu khách từ chối tự đặt", "ứng viên gần nhất đáng tin",
+		"Xử lý phủ định mẫu trước", "loại mẫu vừa bị từ chối", "Giữ nguyên size và số lượng",
+		"Nếu chỉ còn đúng một mẫu, chỉ hỏi xác nhận mẫu đó", "Chỉ hiểu là từ chối tự đặt khi lời đáp nhắm vào lời mời",
 		"hai màu hợp lệ", "chừa lại một màu ít khả năng nhất", "tổng số sản phẩm và điểm giao",
 		"Chỉ tra tồn khi khách xác nhận đủ chi tiết đã chốt",
 	} {
