@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/hibiken/asynq"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -65,7 +66,7 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 		AutoReplyEnabled: true, CredentialsEncrypted: credentials,
 		Metadata: `{"session_keyword":"Chào Bull","unanswered_handover_enabled":true,"handover_alert_group_id":"management"}`}
 	source := models.CRMGroup{ID: "customer-chat", TenantID: channel.TenantID, ChannelID: channel.ID,
-		ZaloGroupID: "customer-chat-" + suffix, CustomerCode: "S079"}
+		ZaloGroupID: "customer-chat-" + suffix, CustomerCode: "S084"}
 	manager := models.CRMGroup{ID: "management", TenantID: channel.TenantID, ChannelID: channel.ID,
 		ZaloGroupID: "staff-chat-" + suffix}
 	err = database.Callback().Query().After("gorm:query").Register("test:oa-erp-handoff", func(tx *gorm.DB) {
@@ -106,7 +107,9 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 	const modelReply = "Dạ, em chưa có thông tin ạ."
 	const workRef = "saved-work"
 	var outgoing = map[string]string{}
-	var denied, saveFailed bool
+	activeQuestion := question
+	var denied, catalogImageMiss, saveFailed bool
+	var catalogImageMissReceipts int
 	var tracked []engine.InternalWorkTurn
 	trackZaloOAWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
 		tracked = append(tracked, turn)
@@ -125,9 +128,15 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 				t.Fatalf("expected an opted-in signed OA customer attempt, got %+v, %v", permissions, verifyErr)
 			}
 			if denied {
-				engine.RecordZaloERPReadOutcome(req.Context(), permissions, "search_products", question, true)
+				engine.RecordZaloERPReadOutcome(req.Context(), permissions, "search_products", activeQuestion, true)
 			}
-			body = fmt.Sprintf(`{"provider":"Anthropic","outputs":[{"outputs":[{"results":{"message":{"text":%q,"properties":{"usage":{"input_tokens":11,"output_tokens":7,"model_name":"claude-haiku-4-5"}}}}}]}]}`, modelReply)
+			reply := modelReply
+			if catalogImageMiss {
+				engine.RecordUnansweredLookup(req.Context(), permissions)
+				catalogImageMissReceipts++
+				reply = engine.HumanReviewMarker
+			}
+			body = fmt.Sprintf(`{"provider":"Anthropic","outputs":[{"outputs":[{"results":{"message":{"text":%q,"properties":{"usage":{"input_tokens":11,"output_tokens":7,"model_name":"claude-haiku-4-5"}}}}}]}]}`, reply)
 		case "openapi.zalo.me/v3.0/oa/group/message":
 			var outbound struct {
 				Recipient struct {
@@ -151,11 +160,16 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 	inspector := asynq.NewInspector(asynq.RedisClientOpt{Addr: addr})
 	t.Cleanup(func() { _ = inspector.Close() })
 	stamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
-	run := func(messageID string) error {
+	runPayload := func(payload ZaloWebhookPayload) error {
 		clear(outgoing)
-		payload := zaloTurnTestPayload("user_send_group_text", "sender", messageID, "[@oa] "+question, true)
 		payload.AppID, payload.OAID, payload.Recipient.ID, payload.Timestamp = "app", "oa", source.ZaloGroupID, stamp
-		task, err := NewZaloWebhookTask(payload)
+		var task *asynq.Task
+		var err error
+		if payload.CollectedTurn {
+			task, err = newCollectedZaloWebhookTask(payload)
+		} else {
+			task, err = NewZaloWebhookTask(payload)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,6 +180,9 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 			t.Fatal("the OA turn did not complete its model call")
 		}
 		return err
+	}
+	run := func(messageID string) error {
+		return runPayload(zaloTurnTestPayload("user_send_group_text", "sender", messageID, "[@oa] "+question, true))
 	}
 	if err := run("ordinary"); err != nil || len(tracked) != 0 || outgoing[source.ZaloGroupID] != modelReply || outgoing[manager.ZaloGroupID] != "" {
 		t.Fatalf("ordinary turn must not create permission work: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
@@ -187,5 +204,30 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 	}
 	if task, err := inspector.GetTaskInfo("default", "zalo-scope-wait:"+first.TurnID); err != nil || task.Type != typeZaloScopeWait {
 		t.Fatalf("permission wait was not scheduled after work was saved: task=%v err=%v", task, err)
+	}
+
+	const imageQuestion = "bên mình còn cái nón bảo hiểm nhỏ cho mèo nào như dzị ko?"
+	previousDownload, previousDescribe := downloadImage, describeImage
+	downloadImage = func(_ context.Context, url string) (ai.ImageInput, error) {
+		return ai.ImageInput{MediaType: "image/jpeg", Data: []byte(url)}, nil
+	}
+	describeImage = func(context.Context, string, string, ai.ImageInput, string) (string, error) {
+		return "nón bảo hiểm trẻ em màu xanh đỏ vàng", nil
+	}
+	t.Cleanup(func() { downloadImage, describeImage = previousDownload, previousDescribe })
+	denied, catalogImageMiss, activeQuestion = false, true, imageQuestion
+	imagePayload := zaloTurnTestPayload("user_send_group_image", "sender", "s084-image", "[@oa] "+imageQuestion, true)
+	imagePayload.CollectedTurn = true
+	imagePayload.CollectedSessionID = engine.ResolveActiveSessionID(t.Context(), channel.ID, "sender", source.ZaloGroupID)
+	imagePayload.Message.Attachments = []ZaloWebhookAttachment{{Type: "image"}}
+	imagePayload.Message.Attachments[0].Payload.URL = "https://photo.zdn.vn/s084-helmet.jpg"
+	if err := runPayload(imagePayload); err != nil || catalogImageMissReceipts != 1 || len(tracked) != 3 ||
+		!tracked[2].Handover || tracked[2].PermissionFollowUp || !strings.Contains(tracked[2].Text, imageQuestion) ||
+		!strings.Contains(outgoing[source.ZaloGroupID], "đã chuyển câu hỏi") ||
+		!strings.Contains(outgoing[manager.ZaloGroupID], "Khách cần nhân viên hỗ trợ") ||
+		!strings.Contains(outgoing[manager.ZaloGroupID], "Việc #"+workRef) ||
+		!strings.Contains(outgoing[manager.ZaloGroupID], imageQuestion) || !strings.Contains(outgoing[manager.ZaloGroupID], "Mã KH: S084") {
+		t.Fatalf("S084 image miss must acknowledge the customer and alert staff with the right action: receipts=%d tracked=%+v outgoing=%v err=%v",
+			catalogImageMissReceipts, tracked, outgoing, err)
 	}
 }
