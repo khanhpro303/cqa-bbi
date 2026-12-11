@@ -3,6 +3,8 @@ package cloudifyorders
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,7 +100,7 @@ func TestOrderProgressNoticesUseStableMilestoneOrderOnEveryZaloPath(t *testing.T
 		t.Fatal(err)
 	}
 	oa := &fakeSender{recipients: map[string][]Recipient{"S084": {{GroupID: "oa"}, {GroupID: "oa-owned", HidePrices: true}}}}
-	if done, err := DeliverPending(t.Context(), database, "dealer", settings, oa, now); err != nil || done != 3 {
+	if done, err := DeliverPending(t.Context(), database, "dealer", settings, oa, now.Add(approvalNoticeWait)); err != nil || done != 3 {
 		t.Fatalf("OA delivery = %d, %v", done, err)
 	}
 	wantCustomer := []string{"APPROVED DH001 16/12/2026 999đ", "PACKED DH002 PXK002 999đ", "DELIVERY DH003"}
@@ -122,7 +124,7 @@ func TestOrderProgressNoticesUseStableMilestoneOrderOnEveryZaloPath(t *testing.T
 		{GroupID: "customer-owned", CustomerDelivery: true, HidePrices: true},
 		{GroupID: "supervisor", HidePrices: true},
 	}}}
-	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, personal, now); err != nil {
+	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, personal, now.Add(approvalNoticeWait)); err != nil {
 		t.Fatal(err)
 	}
 	if len(personal.notices) != 9 {
@@ -146,6 +148,8 @@ func TestOrderProgressNoticesUseStableMilestoneOrderOnEveryZaloPath(t *testing.T
 func TestOrderProgressGroupsSiblingCodesByParentOnEveryZaloPath(t *testing.T) {
 	database := testDatabase(t)
 	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	firstConfirmedAt := now.Add(7 * time.Second)
+	nextConfirmedAt := firstConfirmedAt.Add(31 * time.Second)
 	for key, value := range map[string]string{
 		KeyWatchEnabled: "true", KeyNotifyEnabled: "true", KeyNotifyKinds: KindOrderApproved,
 		KeyTplOrderApproved: "APPROVED {ma_don}",
@@ -166,33 +170,47 @@ func TestOrderProgressGroupsSiblingCodesByParentOnEveryZaloPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	orderEvents := []models.CloudifyOrderEvent{
-		{ID: "group-parent", TenantID: "dealer", DedupKey: strings.Repeat("7", 64), Kind: KindOrderApproved, OrderID: 10, OrderCode: "DH1234567", CustomerCode: "S084", CustomerERPLabel: "S084", Status: "1", Total: 50, DeliveryStatus: DeliveryPending, InternbotDraftStatus: DeliveryPending, CreatedAt: now.Add(-time.Second)},
-		{ID: "group-child-2", TenantID: "dealer", DedupKey: strings.Repeat("4", 64), Kind: KindOrderApproved, OrderID: 11, OrderCode: "DH1234567-2", CustomerCode: "S084", CustomerERPLabel: "S084", Status: "1", Total: 200, DeliveryStatus: DeliveryPending, InternbotDraftStatus: DeliveryPending, CreatedAt: now},
-		{ID: "single-child", TenantID: "dealer", DedupKey: strings.Repeat("5", 64), Kind: KindOrderApproved, OrderID: 12, OrderCode: "DH7654321-1", CustomerCode: "S084", CustomerERPLabel: "S084", Status: "1", Total: 300, DeliveryStatus: DeliveryPending, InternbotDraftStatus: DeliveryPending, CreatedAt: now.Add(time.Second)},
-		{ID: "group-child-3", TenantID: "dealer", DedupKey: strings.Repeat("6", 64), Kind: KindOrderApproved, OrderID: 13, OrderCode: "DH1234567-3", CustomerCode: "S084", CustomerERPLabel: "S084", Status: "1", Total: 100, DeliveryStatus: DeliveryPending, InternbotDraftStatus: DeliveryPending, CreatedAt: now.Add(2 * time.Second)},
+		{ID: "group-parent", TenantID: "dealer", DedupKey: strings.Repeat("7", 64), Kind: KindOrderApproved, OrderID: 10, OrderCode: "DH1234567", CustomerCode: "S084", CustomerERPLabel: "S084", Status: "1", Total: 50, DeliveryStatus: DeliveryPending, InternbotDraftStatus: DeliveryPending, CreatedAt: now, ApprovalConfirmedAt: &firstConfirmedAt},
+		{ID: "group-child-2", TenantID: "dealer", DedupKey: strings.Repeat("4", 64), Kind: KindOrderApproved, OrderID: 11, OrderCode: "DH1234567-2", CustomerCode: "S084", CustomerERPLabel: "S084", Status: "1", Total: 200, DeliveryStatus: DeliveryPending, InternbotDraftStatus: DeliveryPending, CreatedAt: now.Add(31 * time.Second), ApprovalConfirmedAt: &nextConfirmedAt},
+		{ID: "single-child", TenantID: "dealer", DedupKey: strings.Repeat("5", 64), Kind: KindOrderApproved, OrderID: 12, OrderCode: "DH7654321-1", CustomerCode: "S084", CustomerERPLabel: "S084", Status: "1", Total: 300, DeliveryStatus: DeliveryPending, InternbotDraftStatus: DeliveryPending, CreatedAt: now.Add(31 * time.Second), ApprovalConfirmedAt: &nextConfirmedAt},
+		{ID: "group-child-3", TenantID: "dealer", DedupKey: strings.Repeat("6", 64), Kind: KindOrderApproved, OrderID: 13, OrderCode: "DH1234567-3", CustomerCode: "S084", CustomerERPLabel: "S084", Status: "1", Total: 100, DeliveryStatus: DeliveryPending, InternbotDraftStatus: DeliveryPending, CreatedAt: now.Add(31 * time.Second), ApprovalConfirmedAt: &nextConfirmedAt},
 	}
-	if err := database.Create(&orderEvents).Error; err != nil {
+	if err := database.Create(&orderEvents[0]).Error; err != nil {
 		t.Fatal(err)
 	}
 
 	oa := &fakeSender{recipients: map[string][]Recipient{"S084": {{GroupID: "oa"}}}}
-	if done, err := DeliverPending(t.Context(), database, "dealer", settings, oa, now.Add(3*time.Second)); err != nil || done != 4 {
-		t.Fatalf("OA delivery = %d, %v", done, err)
-	}
-	wantGrouped := "APPROVED DH1234567\nCác đơn con: DH1234567-2, DH1234567-3"
-	if len(oa.sent) != 2 || oa.sent[0] != (sentMessage{"oa", wantGrouped}) || oa.sent[1] != (sentMessage{"oa", "APPROVED DH7654321-1"}) {
-		t.Fatalf("OA sends = %+v", oa.sent)
-	}
-
 	personal := &fakeNoticeSender{fakeInternbotDraftSender: fakeInternbotDraftSender{t: t, targets: []InternbotDraftRecipient{
 		{GroupID: "customer", CustomerDelivery: true},
 		{GroupID: "customer-owned", CustomerDelivery: true, HidePrices: true},
 		{GroupID: "supervisor"},
 	}}}
-	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, personal, now.Add(3*time.Second)); err != nil {
+	run := func(at time.Time, wantFinished, wantOA, wantPersonal int) {
+		t.Helper()
+		if done, err := DeliverPending(t.Context(), database, "dealer", settings, oa, at); err != nil || done != wantFinished {
+			t.Fatalf("OA delivery at %v = %d, %v", at, done, err)
+		}
+		if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, personal, at); err != nil {
+			t.Fatal(err)
+		}
+		if len(oa.sent) != wantOA || len(personal.notices) != wantPersonal {
+			t.Fatalf("at %v, OA sends = %+v and personal notices = %+v", at, oa.sent, personal.notices)
+		}
+	}
+	run(firstConfirmedAt.Add(30*time.Second), 0, 0, 0)
+	if err := database.Create(orderEvents[1:]).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(personal.notices) != 6 || personal.notices[0].text != wantGrouped ||
+	run(firstConfirmedAt.Add(59*time.Second), 0, 0, 0)
+	run(firstConfirmedAt.Add(time.Minute), 3, 1, 3)
+	run(nextConfirmedAt.Add(time.Minute), 1, 2, 6)
+	run(nextConfirmedAt.Add(2*time.Minute), 0, 2, 6)
+
+	wantGrouped := "APPROVED DH1234567\nCác đơn con: DH1234567-2, DH1234567-3"
+	if oa.sent[0] != (sentMessage{"oa", wantGrouped}) || oa.sent[1] != (sentMessage{"oa", "APPROVED DH7654321-1"}) {
+		t.Fatalf("OA sends = %+v", oa.sent)
+	}
+	if personal.notices[0].text != wantGrouped ||
 		personal.notices[1].text != wantGrouped ||
 		!strings.HasSuffix(personal.notices[2].text, "\n"+wantGrouped) ||
 		personal.notices[3].text != "APPROVED DH7654321-1" {
@@ -202,6 +220,59 @@ func TestOrderProgressGroupsSiblingCodesByParentOnEveryZaloPath(t *testing.T) {
 		if event.DeliveryStatus != DeliverySent || event.InternbotDraftStatus != DeliverySent {
 			t.Fatalf("event %s statuses = %s / %s", event.ID, event.DeliveryStatus, event.InternbotDraftStatus)
 		}
+	}
+}
+
+func TestApprovalNoticeQueueFindsSiblingsOutsideDeliveryBatch(t *testing.T) {
+	database := testDatabase(t)
+	first := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	deadline := first.Add(time.Minute)
+	add := func(id, code string, orderID, customerID int64, kind string, at time.Time, retryAt *time.Time) {
+		t.Helper()
+		event := models.CloudifyOrderEvent{
+			ID: id, TenantID: "dealer", DedupKey: id, Kind: kind, OrderID: orderID, OrderCode: code,
+			CustomerERPID: customerID, CreatedAt: at, DeliveryStatus: DeliveryPending, InternbotDraftStatus: DeliveryPending,
+			NextAttemptAt: retryAt, InternbotDraftNextAttemptAt: retryAt,
+		}
+		if err := database.Create(&event).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("approval", "DH0566079", 1, 2783, KindOrderApproved, first, nil)
+	add("packed", "DH0566079", 1, 2783, KindOrderPacked, first.Add(time.Second), nil)
+	for i := range deliveryBatch - 1 {
+		add(fmt.Sprintf("unrelated-%02d", i), "DH0999999", 2, 2783, KindUpdated, first.Add(2*time.Second), nil)
+	}
+	nextPoll := first.Add(31 * time.Second)
+	add("sibling", "DH0566079-1", 3, 2783, KindOrderApproved, nextPoll, nil)
+	add("other-customer", "DH0566079-2", 4, 3356, KindOrderApproved, nextPoll, nil)
+	retryAt := deadline.Add(time.Minute)
+	add("retry-later", "DH0566079-3", 5, 2783, KindOrderApproved, nextPoll, &retryAt)
+
+	for _, columns := range [][2]string{{"delivery_status", "next_attempt_at"}, {"internbot_draft_status", "internbot_draft_next_attempt_at"}} {
+		t.Run(columns[0], func(t *testing.T) {
+			queuedIDs := func(at time.Time) []string {
+				t.Helper()
+				pending, err := pendingOrderNotices(t.Context(), database, "dealer", columns[0], columns[1], at)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ids := make([]string, 0, len(pending))
+				for _, event := range pending {
+					ids = append(ids, event.ID)
+				}
+				return ids
+			}
+			before := queuedIDs(deadline.Add(-time.Second))
+			if len(before) != deliveryBatch-1 || slices.Contains(before, "packed") {
+				t.Fatalf("only unrelated notices should be ready during the wait: %v", before)
+			}
+			after := queuedIDs(deadline)
+			if len(after) != deliveryBatch+1 || after[0] != "approval" || after[1] != "packed" ||
+				!slices.Contains(after, "sibling") || slices.Contains(after, "other-customer") || slices.Contains(after, "retry-later") {
+				t.Fatalf("queue should preserve ordering and include the matching sibling beyond the batch limit: %v", after)
+			}
+		})
 	}
 }
 
@@ -291,22 +362,30 @@ func TestGroupedPersonalRetryFreezesMembership(t *testing.T) {
 		{GroupID: "first", CustomerDelivery: true},
 		{GroupID: "retry", CustomerDelivery: true},
 	}}, failGroup: "retry"}
-	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, sender, now.Add(2*time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	seed(23, "DH1234567-4", "c", now.Add(3*time.Second))
 	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, sender, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
+	seed(23, "DH1234567-4", "c", now.Add(61*time.Second))
+	seed(24, "DH1234567-5", "d", now.Add(62*time.Second))
+	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, sender, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.notices) != 2 {
+		t.Fatalf("fresh sibling sent during a frozen retry: %+v", sender.notices)
+	}
+	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, sender, now.Add(121*time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	grouped := "APPROVED DH1234567\nCác đơn con: DH1234567-2, DH1234567-3"
+	laterGroup := "APPROVED DH1234567\nCác đơn con: DH1234567-4, DH1234567-5"
 	seen := map[string][]string{}
 	for _, notice := range sender.notices {
 		seen[notice.group] = append(seen[notice.group], notice.text)
 	}
-	if got := seen["first"]; len(got) != 2 || got[0] != grouped || got[1] != "APPROVED DH1234567-4" {
+	if got := seen["first"]; len(got) != 2 || got[0] != grouped || got[1] != laterGroup {
 		t.Fatalf("first recipient notices = %+v", got)
 	}
-	if got := seen["retry"]; len(got) != 2 || got[0] != grouped || got[1] != "APPROVED DH1234567-4" {
+	if got := seen["retry"]; len(got) != 2 || got[0] != grouped || got[1] != laterGroup {
 		t.Fatalf("retry recipient notices = %+v", got)
 	}
 }
@@ -341,15 +420,15 @@ func TestGroupedPersonalRetryStopsChangedFrozenGroup(t *testing.T) {
 		{GroupID: "first", CustomerDelivery: true},
 		{GroupID: "retry", CustomerDelivery: true},
 	}}, failGroup: "retry"}
-	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, sender, now.Add(2*time.Second)); err != nil {
+	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, sender, now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if err := database.Model(&models.CloudifyOrderSnapshot{}).Where("tenant_id = ? AND order_id = ?", "dealer", 52).
 		Update("approval_status", approvalPending).Error; err != nil {
 		t.Fatal(err)
 	}
-	seed(53, "DH1234567-4", "j", now.Add(3*time.Second))
-	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, sender, now.Add(time.Minute)); err != nil {
+	seed(53, "DH1234567-4", "j", now.Add(61*time.Second))
+	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, sender, now.Add(121*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	grouped := "APPROVED DH1234567\nCác đơn con: DH1234567-2, DH1234567-3"
@@ -403,7 +482,7 @@ func TestMalformedPersonalProgressDoesNotBlockLaterSibling(t *testing.T) {
 		}
 	}
 	sender := &fakeNoticeSender{fakeInternbotDraftSender: fakeInternbotDraftSender{t: t, targets: []InternbotDraftRecipient{{GroupID: "customer", CustomerDelivery: true}}}}
-	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, sender, now.Add(2*time.Second)); err != nil {
+	if err := deliverInternbotDrafts(t.Context(), database, "dealer", settings, sender, now.Add(61*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	if len(sender.notices) != 1 || sender.notices[0].text != "APPROVED DH1234567-3" {
