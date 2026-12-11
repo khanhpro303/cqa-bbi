@@ -282,7 +282,13 @@ func ERPQuery(c *gin.Context) {
 	if permCtx.AgentType != "private" && len(permCtx.Groups) > 0 {
 		var exceededGroup string
 		for _, grp := range permCtx.Groups {
-			exceeded, err := checkAndIncrementRateLimit(tenantID, grp.GroupID, grp.GroupName)
+			var exceeded bool
+			var err error
+			if isAgentConsoleERPTurn(permCtx) {
+				exceeded, err = agentConsoleERPGroupLimitReached(c.Request.Context(), tenantID, grp.GroupID)
+			} else {
+				exceeded, err = checkAndIncrementRateLimit(tenantID, grp.GroupID, grp.GroupName)
+			}
 			if err != nil {
 				log.Printf("[erp_query] error checking rate limit: %v", err)
 			}
@@ -837,7 +843,7 @@ func ERPQuery(c *gin.Context) {
 
 	// ── 8. If no credentials → fallback mock (dev only) ──────────────────
 	if erpURL == "" || erpLogin == "" || erpPassword == "" {
-		if permCtx.PersonalZalo || orderFilter.NotDispatched {
+		if permCtx.PersonalZalo || orderFilter.NotDispatched || isAgentConsoleERPTurn(permCtx) {
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "erp_credentials_missing"})
 			return
 		}
@@ -2148,6 +2154,9 @@ func isPartnerInAllowedCodes(client *pkg.CloudifyClient, partnerID string, allow
 }
 
 func writeAuditLog(tenantID string, permCtx *engine.GroupPermissionContext, resource, scopeApplied string, productFilter []string, searchQuery string, status int, count int, ipAddress string) {
+	if isAgentConsoleERPTurn(permCtx) {
+		return
+	}
 	var groupIDs []string
 	for _, g := range permCtx.Groups {
 		groupIDs = append(groupIDs, g.GroupID)
@@ -2449,6 +2458,10 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			}
 
 			if len(exactRows) > 1 {
+				if isAgentConsoleERPTurn(permCtx) {
+					c.JSON(http.StatusOK, agentConsoleStockChoice(search))
+					return
+				}
 				buttons := []channels.ZaloOAButton{
 					{Title: "📦 Xem theo dòng sản phẩm", Payload: "#show_macha_options_by_web:" + search},
 					{Title: "🔍 Xem theo mã SKU cụ thể", Payload: "#choose_flow_type:skucuthe:" + search},
@@ -2568,6 +2581,10 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 					}
 
 					if len(maChaCounts) > 0 {
+						if isAgentConsoleERPTurn(permCtx) {
+							c.JSON(http.StatusOK, agentConsoleStockChoice(search))
+							return
+						}
 						buttons := []channels.ZaloOAButton{
 							{Title: "📦 Xem theo dòng sản phẩm", Payload: "#choose_flow_type:dongsp:" + search},
 							{Title: "🔍 Xem theo mã SKU cụ thể", Payload: "#choose_flow_type:skucuthe:" + search},

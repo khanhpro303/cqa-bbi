@@ -96,14 +96,47 @@
               class="action-btn"
               prepend-icon="mdi-send"
               :loading="running"
-              :disabled="!message.trim()"
+              :disabled="!message.trim() || contextNeedsCode"
               data-testid="test-run"
               @click="run"
             >{{ $t('ag_test_run') }}</v-btn>
           </div>
         </div>
         <template v-if="reply">
-          <div class="field-hint mt-2">{{ $t('ag_test_reply_hint') }}</div>
+          <div class="field-hint mt-2">{{ $t(selectedContext ? 'ag_test_erp_hint' : 'ag_test_reply_hint') }}</div>
+          <div v-if="showERPContext" class="test-context mt-3">
+            <v-autocomplete
+              :model-value="selectedContext"
+              v-model:search="contextSearch"
+              :items="contextItems"
+              item-title="title"
+              item-value="key"
+              return-object
+              no-filter
+              clearable
+              variant="outlined"
+              density="comfortable"
+              :label="$t('ag_test_context_label')"
+              :placeholder="$t('ag_test_context_placeholder')"
+              :loading="contextsLoading"
+              :no-data-text="$t('ag_test_context_empty')"
+              :error-messages="contextsError ? [$t('ag_test_context_load_failed')] : []"
+              hide-details="auto"
+              data-testid="test-context"
+              @update:model-value="chooseContext"
+            />
+            <v-select
+              v-if="(selectedContext?.customer_codes?.length ?? 0) > 1"
+              :model-value="customerCode"
+              :items="selectedContext?.customer_codes"
+              :label="$t('ag_test_context_code')"
+              variant="outlined"
+              density="comfortable"
+              hide-details="auto"
+              data-testid="test-context-code"
+              @update:model-value="chooseCustomerCode"
+            />
+          </div>
           <v-switch
             v-if="canUseBudgetFeedback"
             v-model="budgetFeedback"
@@ -164,6 +197,18 @@
               </span>
             </div>
           </template>
+          <div v-if="result.tool_calls" class="test-trace mt-3" data-testid="test-tool-calls">
+            <v-divider class="mb-3" />
+            <div class="text-body-2 font-weight-medium">{{ $t('ag_test_tool_calls') }}</div>
+            <div v-if="!result.tool_calls.length" class="field-hint mt-1">{{ $t('ag_test_tool_calls_empty') }}</div>
+            <ul v-else class="tool-call-list mt-1">
+              <li v-for="(call, index) in result.tool_calls" :key="index" class="py-1">
+                <code class="text-body-2">{{ call.name }}</code>
+                <span class="field-hint ms-2">{{ $t(`ag_test_tool_${call.status}`) }}</span>
+                <div v-if="call.skus?.length" class="field-hint">{{ $t('ag_test_tool_skus', { skus: call.skus.join(', ') }) }}</div>
+              </li>
+            </ul>
+          </div>
         </v-card>
       </v-card-text>
     </v-card>
@@ -179,6 +224,13 @@ import AIModelIcon from '../AIModelIcon.vue'
 import type { Team } from './types'
 
 interface Brief { id: string, key: string, name: string }
+interface ERPContext {
+  type: 'customer' | 'group'
+  id: string
+  name: string
+  customer_codes?: string[]
+}
+interface ERPContextItem extends ERPContext { title: string, key: string }
 interface ConsoleResult {
   silent?: boolean
   agent?: Brief
@@ -189,6 +241,7 @@ interface ConsoleResult {
   reply?: string
   runtime?: string
   session_id?: string
+  tool_calls?: { name: string, skus?: string[], status: 'ok' | 'error' | 'blocked' }[]
   usage?: {
     provider: string
     model: string
@@ -222,6 +275,13 @@ const running = ref(false)
 const error = ref('')
 const result = ref<ConsoleResult | null>(null)
 const sessionId = ref('')
+const selectedContext = ref<ERPContextItem | null>(null)
+const customerCode = ref('')
+const contextSearch = ref('')
+const contextItems = ref<ERPContextItem[]>([])
+const contextsLoading = ref(false)
+const contextsError = ref(false)
+let conversationVersion = 0
 
 function serves(a: { audience: string, is_active: boolean }, aud: string) {
   return a.is_active && (a.audience === aud || a.audience === 'all')
@@ -239,26 +299,92 @@ const currentItems = computed(() => [
   ...eligibleAgents.value.map(a => ({ title: a.name, value: a.key })),
 ])
 const canUseBudgetFeedback = computed(() => eligibleAgents.value.some(a => a.runtime === 'native' && a.tools?.includes('search_knowledge')))
+const showERPContext = computed(() => props.canStaff && reply.value && audience.value === 'customer')
+const contextNeedsCode = computed(() => showERPContext.value && (selectedContext.value?.customer_codes?.length ?? 0) > 1 && !customerCode.value)
 
 function restart() {
+  conversationVersion++
+  running.value = false
   currentAgent.value = ''
   sessionId.value = ''
   result.value = null
   error.value = ''
 }
 
-watch(() => [props.modelValue, props.team?.id], () => {
+function clearContext() {
+  selectedContext.value = null
+  customerCode.value = ''
+  contextSearch.value = ''
+}
+
+function chooseContext(item: ERPContextItem | null) {
+  if (selectedContext.value?.key === item?.key) return
+  selectedContext.value = item
+  const codes = item?.customer_codes ?? []
+  customerCode.value = codes.length === 1 ? codes[0] ?? '' : ''
+  restart()
+}
+
+function chooseCustomerCode(code: string) {
+  if (customerCode.value === code) return
+  customerCode.value = code
+  restart()
+}
+
+watch(() => [props.modelValue, props.tenantId, props.team?.id], () => {
+  clearContext()
+  restart()
   if (props.modelValue) {
-    restart()
     message.value = ''
     audience.value = 'customer'
     budgetFeedback.value = false
   }
 })
 watch(audience, () => {
+  clearContext()
   restart()
   budgetFeedback.value = false
 })
+watch(showERPContext, (enabled) => {
+  if (enabled || !selectedContext.value) return
+  clearContext()
+  restart()
+})
+
+watch([() => props.modelValue, () => props.tenantId, showERPContext, contextSearch], ([open, tenantId, enabled, search], _, onCleanup) => {
+  contextsError.value = false
+  contextItems.value = []
+  if (!open || !enabled) return
+
+  const query = search === selectedContext.value?.title ? '' : search?.trim() || ''
+  const request = new AbortController()
+  contextsLoading.value = true
+  const timer = setTimeout(async () => {
+    try {
+      const { data } = await api.get<{ items: ERPContext[] }>(`/tenants/${tenantId}/ai-agents/test-contexts`, {
+        params: { search: query }, signal: request.signal,
+      })
+      if (request.signal.aborted) return
+      contextItems.value = data.items.map(item => ({
+        ...item,
+        key: `${item.type}:${item.id}`,
+        title: [
+          t(item.type === 'group' ? 'ag_test_context_group' : 'ag_test_context_customer', { name: item.name }),
+          item.customer_codes?.join(', '),
+        ].filter(Boolean).join(' · '),
+      }))
+    } catch {
+      if (!request.signal.aborted) contextsError.value = true
+    } finally {
+      if (!request.signal.aborted) contextsLoading.value = false
+    }
+  }, query ? 250 : 0)
+  onCleanup(() => {
+    clearTimeout(timer)
+    request.abort()
+    contextsLoading.value = false
+  })
+}, { immediate: true })
 
 function reasonText(reason?: string) {
   const key = `ag_test_reason_${reason}`
@@ -267,7 +393,9 @@ function reasonText(reason?: string) {
 
 async function run() {
   const text = message.value.trim()
-  if (!text || !props.team || running.value) return
+  if (!text || !props.team || running.value || contextNeedsCode.value) return
+  const version = conversationVersion
+  const context = showERPContext.value && selectedContext.value
   running.value = true
   error.value = ''
   try {
@@ -277,9 +405,14 @@ async function run() {
       message: text,
       current_agent: currentAgent.value,
       reply: reply.value,
+      ...(context ? {
+        context_type: context.type, context_id: context.id,
+        ...(customerCode.value ? { customer_code: customerCode.value } : {}),
+      } : {}),
       ...(reply.value && canUseBudgetFeedback.value && budgetFeedback.value ? { budget_feedback: true } : {}),
       session_id: reply.value && result.value?.agent?.key === currentAgent.value ? sessionId.value : '',
     })
+    if (version !== conversationVersion) return
     result.value = data
     if (data.agent) {
       // The next message continues the same chat with this agent.
@@ -287,12 +420,13 @@ async function run() {
       sessionId.value = data.session_id || ''
     }
   } catch (err) {
+    if (version !== conversationVersion) return
     const resp = (err as { response?: { data?: { error?: string, routing?: ConsoleResult } } }).response?.data
     const code = resp?.error || ''
     error.value = te(`ag_test_err_${code}`) ? t(`ag_test_err_${code}`) : t('ag_test_err_generic')
     if (resp?.routing) result.value = resp.routing
   } finally {
-    running.value = false
+    if (version === conversationVersion) running.value = false
   }
 }
 
@@ -454,6 +588,21 @@ defineExpose({ run, result, currentAgent, audience, message, reply })
 }
 .tabular {
   font-variant-numeric: tabular-nums;
+}
+.test-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.test-context > * {
+  flex: 1 1 240px;
+}
+.test-trace {
+  overflow-wrap: anywhere;
+}
+.tool-call-list {
+  list-style: none;
+  padding: 0;
 }
 @media (max-width: 600px) {
   .editor-header {

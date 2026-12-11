@@ -520,6 +520,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			tenant.DELETE("/ai-agents/:agentId", middleware.RequireAnyPermission("ai_agents:w", "sales_agents:w"), handlers.DeleteAIAgent)
 			tenant.POST("/ai-agents/prompt-preview", middleware.RequireAnyPermission("ai_agents:r", "sales_agents:r"), middleware.RateLimit(30), handlers.AIAgentPromptPreview)
 			tenant.POST("/ai-agents/test", middleware.RequirePermission("ai_agents", "w"), middleware.RateLimit(12), handlers.NewAIAgentTestConsole(cfg))
+			tenant.GET("/ai-agents/test-contexts", middleware.RequirePermission("ai_agents", "w"), middleware.RateLimit(90), handlers.ListAIAgentTestContexts)
 			tenant.GET("/ai-agents/:agentId/revisions", middleware.RequireAnyPermission("ai_agents:r", "sales_agents:r"), handlers.ListAIAgentRevisions)
 			tenant.GET("/sales-missions", middleware.RequirePermission("sales_missions", "r"), handlers.ListSalesMissions)
 			tenant.GET("/sales-missions/options", middleware.RequireAnyPermission("sales_missions:r", "sales_agents:r"), handlers.SalesMissionOptions)

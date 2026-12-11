@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
@@ -19,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/workers"
+	"gorm.io/gorm"
 )
 
 // agentConsoleBrief is an agent as the test console shows it.
@@ -60,12 +62,11 @@ var (
 //	{"team_id", "audience": "customer"|"staff", "message",
 //	 "current_agent": key of the agent already in the chat (optional),
 //	 "reply": bool, "session_id": uuid from an earlier reply (optional),
-//	 "budget_feedback": bool, optional for a native reply}
+//	 "budget_feedback": bool, optional for a native reply,
+//	 "context_type": "customer"|"group", "context_id", "customer_code" (optional)}
 //
-// The reply runs with the agent's prompt, flow (or native runtime) and
-// tool list, but its signed scope is a dry run with no ERP groups and no
-// customer: knowledge search works, ERP data and every write are refused by
-// the MCP server. Nothing is sent to a chat and nothing is written.
+// A selected customer or Zalo group gives the dry run that role's catalog and
+// stock read permissions. Otherwise the reply uses only knowledge search.
 func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 	client := engine.NewLangflowPreviewClient(cfg)
 	return func(c *gin.Context) {
@@ -78,6 +79,9 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 			Reply          bool   `json:"reply"`
 			SessionID      string `json:"session_id"`
 			BudgetFeedback bool   `json:"budget_feedback"`
+			ContextType    string `json:"context_type"`
+			ContextID      string `json:"context_id"`
+			CustomerCode   string `json:"customer_code"`
 		}
 		if err := c.ShouldBindJSON(&req); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request"})
@@ -96,6 +100,20 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 		if tenantID == "" || userID == "" || (req.Audience == agents.AudienceStaff && role != "owner" && role != "admin") {
 			c.JSON(http.StatusForbidden, gin.H{"error": "console_forbidden"})
 			return
+		}
+		contextID := strings.TrimSpace(req.ContextID)
+		customerCode := strings.TrimSpace(req.CustomerCode)
+		useERP := req.ContextType != "" || contextID != "" || customerCode != ""
+		if useERP {
+			if !canUseAgentConsoleERP(role) {
+				c.JSON(http.StatusForbidden, gin.H{"error": "console_context_forbidden"})
+				return
+			}
+			if req.Audience != agents.AudienceCustomer || (req.ContextType != "customer" && req.ContextType != "group") ||
+				contextID == "" || len(contextID) > 36 || utf8.RuneCountInString(customerCode) > 50 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "console_context_invalid"})
+				return
+			}
 		}
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 90*time.Second)
 		defer cancel()
@@ -136,12 +154,46 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 		if req.Audience == agents.AudienceStaff {
 			tier = agents.TierPrivate
 		}
-		session, err := knowledgePreviewSession(tenantID, userID, "agent-console:"+tier, req.SessionID)
+		scope := engine.GroupPermissionContext{TenantID: tenantID, AgentType: tier, DryRun: true}
+		sessionScope := "agent-console:" + tier
+		if useERP {
+			scope, err = resolveAgentConsoleERP(ctx, tenantID, req.ContextType, contextID, customerCode)
+			switch {
+			case errors.Is(err, errAgentConsoleCustomerCode):
+				c.JSON(http.StatusBadRequest, gin.H{"error": "console_context_invalid", "routing": out})
+				return
+			case errors.Is(err, gorm.ErrRecordNotFound):
+				c.JSON(http.StatusNotFound, gin.H{"error": "console_context_unavailable", "routing": out})
+				return
+			case err != nil:
+				agentError(c, "resolve test console context", err)
+				return
+			}
+			if agentConsolePublicERPToken(ctx, tenantID) == "" {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "console_erp_unconfigured", "routing": out})
+				return
+			}
+			grant := scope
+			plan.Sign(&grant)
+			grant.AgentTools = agentConsoleCatalogTools(grant.AgentTools)
+			sessionScope += "/" + team.ID + "/" + req.ContextType + "/" + contextID + "/" + personalZaloPermissionsHash(grant)
+		}
+		session, err := knowledgePreviewSession(tenantID, userID, sessionScope, req.SessionID)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_console_session"})
 			return
 		}
-		result, runtimeName, err := runAgentConsoleReply(ctx, cfg, client, tenantID, tier, plan, session.flowSessionID, message, req.BudgetFeedback)
+		scope.ZaloUserID = session.flowSessionID
+		var trace *agentConsoleToolTrace
+		if useERP {
+			scope.TurnID = agentConsoleERPTurnPrefix + uuid.NewString()
+			trace = beginAgentConsoleToolTrace(tenantID, scope.TurnID)
+			defer trace.close()
+		}
+		result, runtimeName, err := runAgentConsoleReply(ctx, cfg, client, scope, plan, message, req.BudgetFeedback)
+		if trace != nil {
+			out["tool_calls"] = trace.calls()
+		}
 		switch {
 		case errors.Is(err, errBudgetFeedbackRequiresNative):
 			c.JSON(http.StatusBadRequest, gin.H{"error": "console_budget_feedback_requires_native", "routing": out})
@@ -188,18 +240,24 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 }
 
 // runAgentConsoleReply lets the plan's agent answer message on its runtime
-// with a dry-run, knowledge-only scope (see NewAIAgentTestConsole). It
+// with a dry-run scope (see NewAIAgentTestConsole). It
 // returns the runtime used: "native", or the Langflow flow source
 // ("agent_flow" or "tier_flow").
-func runAgentConsoleReply(ctx context.Context, cfg *config.Config, client *engine.LangflowClient, tenantID, tier string,
-	plan agents.Plan, sessionID, message string, budgetFeedback bool) (agents.RunResult, string, error) {
-	scope := engine.GroupPermissionContext{TenantID: tenantID, ZaloUserID: sessionID, AgentType: tier, DryRun: true}
-	// A knowledge-only turn: the rules of a real turn without ERP lookups.
-	input, prompt := workers.AddTurnRules(message, plan.BasePrompt(""), workers.TurnRules{
-		TenantID: tenantID, Plan: plan, KnowledgeImages: plan.UsesRule(engine.PromptKnowledgeImages),
-	}, nil)
+func runAgentConsoleReply(ctx context.Context, cfg *config.Config, client *engine.LangflowClient, scope engine.GroupPermissionContext,
+	plan agents.Plan, message string, budgetFeedback bool) (agents.RunResult, string, error) {
+	rules := workers.TurnRules{TenantID: scope.TenantID, Plan: plan, KnowledgeImages: plan.UsesRule(engine.PromptKnowledgeImages), AllowQuiet: scope.GroupChat}
+	if isAgentConsoleERPTurn(&scope) {
+		// A copy enables the standard product prompt rules. Only runConsoleTurn
+		// signs permissions, with DryRun still set on the actual grant.
+		previewRules := scope
+		previewRules.DryRun = false
+		plan.Sign(&previewRules)
+		previewRules.AgentTools = agentConsoleCatalogTools(previewRules.AgentTools)
+		rules.ERP = &previewRules
+	}
+	input, prompt := workers.AddTurnRules(message, plan.BasePrompt(""), rules, nil)
 	return runConsoleTurn(ctx, cfg, client, consoleTurn{
-		tenantID: tenantID, tier: tier, plan: plan, sessionID: sessionID, message: message,
+		tenantID: scope.TenantID, tier: scope.AgentType, plan: plan, sessionID: scope.ZaloUserID, message: message,
 		input: input, scope: scope, systemPrompt: prompt, meter: &agents.MeterOptions{Feedback: budgetFeedback},
 	})
 }
@@ -233,12 +291,18 @@ func runConsoleTurn(ctx context.Context, cfg *config.Config, client *engine.Lang
 	}
 	scope := t.scope
 	plan.Sign(&scope)
+	scopedERP := isAgentConsoleERPTurn(&scope)
+	if scopedERP {
+		scope.AgentTools = agentConsoleCatalogTools(scope.AgentTools)
+	}
 	permission, err := engine.SignPermissionToken(scope, cfg.EncryptionKey)
 	if err != nil {
 		return agents.RunResult{}, "", err
 	}
 	agentToken := t.agentToken
-	if agentToken == "" {
+	if scopedERP {
+		agentToken = agentConsoleERPCredential(permission)
+	} else if agentToken == "" {
 		agentToken, err = signKnowledgePreviewToken(cfg.EncryptionKey, tenantID, tier)
 		if err != nil {
 			return agents.RunResult{}, "", err

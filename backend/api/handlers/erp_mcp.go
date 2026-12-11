@@ -139,10 +139,16 @@ func ERPMCP(c *gin.Context) {
 	tenantID := c.Param("tenantId")
 	token := c.GetHeader("X-Agent-Token")
 	preview := strings.HasPrefix(token, knowledgePreviewTokenPrefix)
+	var consoleERPToken string
 	var agentType string
 	var personalComplaint bool
 	permissionToken := c.GetHeader("X-Permission-Token")
-	if preview {
+	if strings.HasPrefix(token, agentConsoleERPTokenPrefix) {
+		consoleERPToken = authorizeAgentConsoleERP(c.Request.Context(), tenantID, token, permissionToken)
+		if consoleERPToken != "" {
+			agentType = agents.TierPublic
+		}
+	} else if preview {
 		if cfg, err := config.Load(); err == nil {
 			agentType = resolveKnowledgePreviewAgent(cfg.EncryptionKey, tenantID, token)
 			if agentType != "" && permissionToken != "" {
@@ -172,10 +178,13 @@ func ERPMCP(c *gin.Context) {
 	}
 
 	var timing *erpToolTiming
+	var trace *agentConsoleToolTrace
+	var toolName, toolStatus string
 	fail := func(code int, message string) {
 		if timing != nil {
 			timing.outcome = "invalid_request"
 		}
+		trace.record(toolName, "error", nil)
 		c.JSON(http.StatusOK, gin.H{"jsonrpc": "2.0", "id": req.ID, "error": gin.H{"code": code, "message": message}})
 	}
 	if req.Version != "2.0" || req.Method == "" {
@@ -194,6 +203,7 @@ func ERPMCP(c *gin.Context) {
 				timing.outcome = "error"
 			}
 		}
+		trace.record(toolName, toolStatus, result)
 		c.JSON(http.StatusOK, gin.H{"jsonrpc": "2.0", "id": req.ID, "result": result})
 	}
 	// A turn that runs as a specialist agent carries the agent's tool list
@@ -260,11 +270,14 @@ func ERPMCP(c *gin.Context) {
 			fail(-32602, "Invalid tool parameters")
 			return
 		}
+		toolName = params.Name
+		trace = agentConsoleTraceForTurn(turn.permissions)
 		timing = startERPToolTiming(c, started, params.Name, "mcp", turn.permissions)
 		if timing != nil {
 			defer timing.log()
 		}
 		if refusal := turn.refuse(params.Name); refusal != "" {
+			toolStatus = "blocked"
 			for _, tool := range erpMCPTools {
 				if tool.Name == params.Name && !isKiotVietReconcileTool(tool) {
 					engine.RecordZaloERPReadOutcome(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, true)
@@ -358,6 +371,10 @@ func ERPMCP(c *gin.Context) {
 			query, _ := gin.CreateTestContext(rec)
 			query.Params = c.Params
 			query.Request = c.Request.Clone(c.Request.Context())
+			if consoleERPToken != "" {
+				// The external caller only receives the signed per-turn token.
+				query.Request.Header.Set("X-Agent-Token", consoleERPToken)
+			}
 			query.Request.Body = io.NopCloser(bytes.NewReader(body))
 			query.Request.ContentLength = int64(len(body))
 			query.Set(erpMCPToolContextKey, tool.Name)
@@ -369,6 +386,7 @@ func ERPMCP(c *gin.Context) {
 			result := rec.Body.Bytes()
 			switch rec.Code {
 			case http.StatusForbidden:
+				toolStatus = "blocked"
 				engine.RecordZaloERPReadOutcome(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, true)
 			case http.StatusOK:
 				result = describeERPProductLookup(tool.resource, result)
@@ -406,13 +424,14 @@ func describeERPProductLookup(resource string, body []byte) []byte {
 		AvailableSizes  []string          `json:"available_sizes"`
 		AvailableBrands []string          `json:"available_brands"`
 		QuantityStatus  string            `json:"quantity_status"`
+		LookupOutcome   string            `json:"lookup_outcome"`
 	}
 	if json.Unmarshal(body, &result) != nil || result.Status != "success" || result.Data == nil ||
 		len(result.Data) != 0 || result.Count != 0 || result.RichInventory ||
 		len(result.AvailableColors)+len(result.AvailableSizes)+len(result.AvailableBrands) != 0 {
 		return body
 	}
-	if result.QuantityStatus != "" {
+	if result.QuantityStatus != "" || result.LookupOutcome == agentConsoleStockChoiceOutcome {
 		return body
 	}
 
