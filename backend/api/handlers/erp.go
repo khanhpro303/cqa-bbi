@@ -181,6 +181,12 @@ func ERPQuery(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden_token"})
 		return
 	}
+	if c.GetString(erpMCPToolContextKey) == "" && permCtx.UnansweredLookupID != "" {
+		switch req.Resource {
+		case "products", "product_variants", "inventory":
+			c.Writer = legacyZaloProductLookupWriter{ResponseWriter: c.Writer, ctx: c.Request.Context(), resource: req.Resource, permissions: permCtx}
+		}
+	}
 	// MCP calls are measured at their shared entry point.
 	if c.GetString(erpMCPToolContextKey) == "" {
 		var tool string

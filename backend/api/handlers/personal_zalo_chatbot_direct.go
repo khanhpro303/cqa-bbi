@@ -140,6 +140,7 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 			}
 			grant.turnID = prefix + uuid.NewString()
 			permissions.TurnID = grant.turnID
+			permissions.UnansweredLookupID = grant.turnID
 			if identity.AgentType == agents.TierPublic {
 				permissions.ERPReadAttemptID = grant.turnID
 			}

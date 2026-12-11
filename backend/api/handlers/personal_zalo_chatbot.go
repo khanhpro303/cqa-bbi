@@ -598,7 +598,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		scopeWaitEligible := !groupTurn.Staff && identity.AgentType != agents.TierPrivate
 		canHandOverERPRefusal := identity.AgentType == agents.TierPublic && (staffRequest ||
 			(!groupTurn.Staff && personalZaloHasHandoverDestination(channel)))
-		permissionFollowUp, scopeWaitRequested := false, false
+		permissionFollowUp, scopeWaitRequested, productRequest := false, false, false
 		if turn.RunFlow && !handover {
 			if addressed {
 				req.ImageContext = personalZaloImageContext(ctx, cfg, &req)
@@ -690,7 +690,14 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				generation.reply = ""
 				if canHandover {
 					staffAction = action
-					if generation.complaint || staffRequest || personalZaloHasHandoverDestination(channel) {
+					if next, ok := engine.ZaloProductRequestAction(action); ok {
+						if !permissionFollowUp && (staffRequest || personalZaloHasHandoverDestination(channel)) &&
+							engine.HasZaloProductLookupMiss(ctx, generation.grant.erpPermissions) {
+							staffAction, productRequest, generation.handover = next, true, true
+						} else {
+							staffAction, generation.reply = "", engine.ZaloProductRequestUnconfirmed
+						}
+					} else if generation.complaint || staffRequest || personalZaloHasHandoverDestination(channel) {
 						generation.handover = true
 					}
 				}
@@ -776,6 +783,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			reply, handoverReason, staffAction = "", "", engine.ZaloERPPermissionHandoverAction
 			imageSelection = personalZaloImageSelection{}
 		}
+		if productRequest && complaintTurn && !inferredComplaint {
+			caseTurnID := generation.caseTurnID
+			if caseTurnID == "" {
+				caseTurnID = personalZaloComplaintTurnID(req)
+			}
+			complaintTurn, _ = customercases.TurnCaseState(ctx, req.TenantID, caseTurnID)
+		}
 		if complaintTurn {
 			if !customercases.EnabledFor(latestChannel.Metadata) {
 				c.Status(http.StatusNoContent)
@@ -825,7 +839,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				complaintTurn = recorded
 			}
 		}
-		if handover && !permissionFollowUp && !existingWork.Matched && choiceEvidence == "" {
+		productRequest = productRequest && handover && !complaintTurn && !permissionFollowUp && !scopeWaitRequested
+		if handover && !productRequest && !permissionFollowUp && !existingWork.Matched && choiceEvidence == "" {
 			var outcome orderactions.ZaloHandoverOutcome
 			directGrant, outcome = personalZaloHandoverOrderAction(ctx, cfg, req, identity, settings, agentPlan, directGrant, false)
 			if outcome.Handled {
@@ -856,10 +871,10 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			workOutcome, workErr = recordPersonalZaloInternalWork(ctx, latestChannel, req, "personal_zalo", ref,
 				personalZaloHandoverHistory(ctx, latestChannel, req), staffAction,
 				personalZaloInternalWorkOptions{handover: handover, permissionFollowUp: permissionFollowUp,
-					requireWork: staffWork && handover, suppressAlert: deliverStaffWork})
+					requireWork: productRequest || (staffWork && handover), suppressAlert: deliverStaffWork || (productRequest && personalZaloHasHandoverDestination(latestChannel))})
 			trackedWork = workOutcome.Work
 			hasSavedWork := trackedWork.ID != "" && trackedWork.DisplayRef() != ""
-			if (!hasSavedWork && (permissionFollowUp || (staffWork && handover))) ||
+			if (!hasSavedWork && (productRequest || permissionFollowUp || (staffWork && handover))) ||
 				(staffWork && errors.Is(workErr, engine.ErrInternalWorkPersistence)) {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internal_work_unavailable"})
 				return
@@ -905,6 +920,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 			c.Status(http.StatusNoContent)
 			return
+		}
+		if productRequest && req.ThreadType == personalZaloThreadUser {
+			reply = engine.ZaloProductRequestReply(reply, trackedWork)
 		}
 		if reply == "" {
 			if flowErr != nil {

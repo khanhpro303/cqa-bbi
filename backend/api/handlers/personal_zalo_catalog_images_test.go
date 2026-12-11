@@ -132,14 +132,15 @@ func TestOACatalogImageMissRecordsHandoverForSignedAttempt(t *testing.T) {
 		name, state string
 		change      func(*engine.GroupPermissionContext)
 		handover    bool
+		productMiss bool
 	}{
-		{name: "S084 no match", state: "no_visible_match", handover: true},
+		{name: "S084 no match", state: "no_visible_match", handover: true, productMiss: true},
 		{name: "candidate", state: "candidates"},
 		{name: "missing reference", state: "image_unavailable"},
 		{name: "OA without unanswered handover", state: "no_visible_match", change: func(p *engine.GroupPermissionContext) { p.UnansweredLookupID = "" }},
 		{name: "dry run", state: "no_visible_match", change: func(p *engine.GroupPermissionContext) { p.DryRun = true }},
-		{name: "personal Zalo", state: "no_visible_match", change: func(p *engine.GroupPermissionContext) { p.PersonalZalo = true }},
-		{name: "Internbot", state: "no_visible_match", change: func(p *engine.GroupPermissionContext) { p.PersonalZalo, p.Simulate = true, true }},
+		{name: "personal Zalo", state: "no_visible_match", productMiss: true, change: func(p *engine.GroupPermissionContext) { p.PersonalZalo = true }},
+		{name: "Internbot", state: "no_visible_match", productMiss: true, change: func(p *engine.GroupPermissionContext) { p.PersonalZalo, p.Simulate = true, true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			perm := permissions
@@ -173,11 +174,12 @@ func TestOACatalogImageMissRecordsHandoverForSignedAttempt(t *testing.T) {
 				t.Fatalf("catalog response = %+v, want %s: %v", content, tc.state, err)
 			}
 			if outcome.HandoverRequired != tc.handover ||
-				engine.HasUnansweredLookup(t.Context(), &perm) != tc.handover {
+				engine.HasUnansweredLookup(t.Context(), &perm) != tc.handover ||
+				engine.HasZaloProductLookupMiss(t.Context(), &perm) != tc.productMiss {
 				t.Fatalf("wrong handover evidence for %s: %+v", tc.state, outcome)
 			}
 			perm.UnansweredLookupID += "-retry"
-			if engine.HasUnansweredLookup(t.Context(), &perm) {
+			if engine.HasUnansweredLookup(t.Context(), &perm) || engine.HasZaloProductLookupMiss(t.Context(), &perm) {
 				t.Fatal("the image miss receipt leaked to a different attempt")
 			}
 		})

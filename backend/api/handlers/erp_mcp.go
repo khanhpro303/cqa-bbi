@@ -43,7 +43,7 @@ func newERPMCPTool(name, description, resource string, required []string, fields
 	return erpMCPTool{Name: name, Description: description, resource: resource, InputSchema: schema}
 }
 
-const erpLookupToolInstruction = " Khi lookup_outcome=no_visible_match, dùng customer_message theo nội dung khách hỏi và dừng tra mục đó. Không yêu cầu gửi lại mã hoặc ảnh, không tra lại qua search_knowledge. Kết quả này không xác nhận tồn kho hay sự tồn tại của sản phẩm."
+const erpLookupToolInstruction = " Khi lookup_outcome=no_visible_match, dừng tra mục đó. Nếu lượt Zalo có hướng dẫn tiếp nhận nhu cầu hàng hóa, dùng định dạng bàn giao của lượt; nếu không, dùng customer_message theo nội dung khách hỏi. Không yêu cầu gửi lại mã hoặc ảnh, không tra lại qua search_knowledge. Kết quả này không xác nhận tồn kho hay sự tồn tại của sản phẩm."
 const erpVariantToolDescription = "Tra các biến thể trong một dòng đã xác định bằng parent_code. Với phụ kiện trong mã cha dùng chung nhiều mẫu, dùng search là tên phụ kiện và mã mẫu, ví dụ mái che MX436. Tool lọc trên Tên SKU và trả tên đầy đủ trong sku_name. Khi tra theo đúng tên dòng web, gửi search là tên dòng đó cùng exact_web_name=true. Dùng include_stock=true khi hỏi tồn. Điền color, size và brand theo thuộc tính khách yêu cầu."
 
 var erpMCPTools = []erpMCPTool{
@@ -391,6 +391,7 @@ func ERPMCP(c *gin.Context) {
 			case http.StatusOK:
 				result = describeERPProductLookup(tool.resource, result)
 				if unresolvedERPProductResult(tool.resource, result) {
+					engine.RecordZaloProductLookupMiss(c.Request.Context(), turn.permissions)
 					recordUnansweredLookup(c.Request.Context(), tenantID, agentType, permissionToken)
 				} else {
 					engine.RecordZaloERPReadOutcome(c.Request.Context(), turn.permissions, tool.Name, params.Arguments, false)

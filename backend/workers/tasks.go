@@ -2262,7 +2262,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return nil
 		}
 
-		notifyUnansweredHelp := func(question, reason, orderEvidence string, permissionFollowUp bool) (string, error) {
+		var savedProductRequest models.CustomerCase
+		notifyUnansweredHelp := func(question, reason, orderEvidence, productAction string, permissionFollowUp bool) (string, error) {
 			alert := newHandoverAlert(question, reason)
 			var saved models.CustomerCase
 			summaryCtx := ctx
@@ -2283,22 +2284,29 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			var work engine.ZaloHandoverWork
 			if (liveHandoverEligible || staffHandoverEligible) && !permissionFollowUp {
 				work = prepareZaloOAHandoverWork(ctx, zaloOAHandoverScope(*matchedChannel, matchedGroup.ZaloGroupID,
-					payload.Sender.ID, turnID, "unanswered"), question, handoverHistory, "", true)
+					payload.Sender.ID, turnID, "unanswered"), question, handoverHistory, productAction, true)
 			} else {
 				work = engine.ZaloHandoverWork{Route: "unanswered", NeedsAlert: true}
 				if summaryCtx.Err() == nil {
 					work.Context = engine.DescribeZaloHandover(summaryCtx, matchedChannel.TenantID, question, handoverHistory)
 				}
 			}
+			if productAction != "" {
+				work.Context.StaffAction = productAction
+			}
 			work.Context.StaffAction = joinHandoverEvidence(work.Context.StaffAction, orderEvidence)
 			if permissionFollowUp && work.Context.StaffAction != "" && work.Context.StaffAction != alert.StaffAction {
 				alert.StaffAction += " " + work.Context.StaffAction
 			}
 			if !permissionFollowUp {
+				requireWork := staffHandoverEligible || (productAction != "" && liveHandoverEligible)
 				saved = trackInternalWork(work.Ref, question, handoverHistory, work.Context.StaffAction,
-					zaloOAInternalWorkOptions{handover: true, requireWork: staffHandoverEligible, suppressAlert: staffHandoverEligible})
-				if staffHandoverEligible && (saved.ID == "" || saved.WorkRef == "") {
-					return "", fmt.Errorf("could not save required staff handover for Zalo OA turn %s", turnID)
+					zaloOAInternalWorkOptions{handover: true, requireWork: requireWork, suppressAlert: staffHandoverEligible || productAction != ""})
+				if requireWork && (saved.ID == "" || saved.WorkRef == "") {
+					return "", fmt.Errorf("could not save required handover for Zalo OA turn %s: %v", turnID, trackWorkErr)
+				}
+				if productAction != "" {
+					savedProductRequest = saved
 				}
 			}
 			attachmentNotice := casework.AttachmentNotice(saved, workAttachments)
@@ -2320,7 +2328,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return question
 		}
 		requestPermissionHelp := func() (string, error) {
-			reply, err := notifyUnansweredHelp(handoverQuestion(), "ERP từ chối quyền tra cứu.", "", true)
+			reply, err := notifyUnansweredHelp(handoverQuestion(), "ERP từ chối quyền tra cứu.", "", "", true)
 			if err != nil {
 				return "", err
 			}
@@ -2344,14 +2352,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 				return strings.TrimSpace(outcome.Reply)
 			}
-			reply, err := notifyUnansweredHelp(question, reason, outcome.StaffEvidence, false)
+			reply, err := notifyUnansweredHelp(question, reason, outcome.StaffEvidence, "", false)
 			if err != nil && staffHandoverEligible {
 				requiredStaffHandoverErr = err
 			}
 			return reply
 		}
 		if intent == "OUT_OF_SCOPE" {
-			reply, err := notifyUnansweredHelp(userText, botOutOfScopeMessage, "", false)
+			reply, err := notifyUnansweredHelp(userText, botOutOfScopeMessage, "", "", false)
 			if err != nil || strings.TrimSpace(reply) == "" {
 				return err
 			}
@@ -2359,7 +2367,16 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		sendStockFailure := func(err error) error {
 			reply := stockLookupFailureMessage(err)
-			if staffHandoverEligible || (unansweredEnabled && errors.Is(err, errNoVisibleStock)) {
+			if unansweredEnabled && liveHandoverEligible && errors.Is(err, errNoVisibleStock) {
+				var handoffErr error
+				reply, handoffErr = notifyUnansweredHelp(handoverQuestion(), "Chưa xác minh được hàng đáp ứng nhu cầu khách.", "", engine.ZaloProductRequestFallback, false)
+				if handoffErr != nil {
+					return handoffErr
+				}
+				if matchedGroup.ZaloGroupID == "" {
+					reply = engine.ZaloProductRequestReply(reply, savedProductRequest)
+				}
+			} else if staffHandoverEligible || (unansweredEnabled && errors.Is(err, errNoVisibleStock)) {
 				reply = requestUnansweredHelp("", nil)
 				if requiredStaffHandoverErr != nil {
 					return requiredStaffHandoverErr
@@ -2500,14 +2517,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// staff updates on them) stay out of the prompt.
 			systemPromptToUse = appendComplaintContext(ctx, matchedChannel.TenantID, matchedChannel.ID, caseSubjectType, caseSubjectID, customerCode, !groupGuest, systemPromptToUse)
 		}
-		if systemPromptToUse != "" {
-			// Turn rules, editable in AI Engine → task prompts.
-			tenantID := matchedChannel.TenantID
-			if permCtx.UnansweredLookupID != "" {
-				systemPromptToUse += "\n\n" + engine.TaskPromptText(tenantID, engine.PromptUnansweredHandover)
-			}
-		}
-
 		// Resolve a bare-number reply ("1"/"2"/"3") against the most recently
 		// presented numbered menu (inventory ten_dong_bo_web options). On a valid
 		// pick, rewrite userText to the stored postback and fall through to the
@@ -3172,6 +3181,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			unseenGroup, unseenGroupRaw = unseenGroupLines(ctx, sessionKey)
 			langflowInput = groupAssistantInput(unseenGroup, groupName, groupRole, userText)
 		}
+		if permCtx.UnansweredLookupID != "" {
+			langflowInput, systemPromptToUse = engine.AddZaloReplyGuide(langflowInput, systemPromptToUse,
+				engine.TaskPromptText(matchedChannel.TenantID, engine.PromptUnansweredHandover))
+		}
 
 		if reconciliationGuide != "" {
 			langflowInput += "\n\nTin nhắn mới nhất đã xác thực: " + reconciliationCurrent
@@ -3439,7 +3452,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return nil
 		}
-		action := !permissionHandover && (isUnansweredHandoverAction(modelText) ||
+		firstLine, nextLines, _ := strings.Cut(strings.TrimSpace(modelText), "\n")
+		actionLine, _, _ := strings.Cut(strings.TrimSpace(nextLines), "\n")
+		productAction, isProductRequest := engine.ZaloProductRequestAction(customercases.StripRefs(actionLine))
+		isProductRequest = isProductRequest && strings.Trim(strings.TrimSpace(firstLine), "*`") == unansweredHandoverAction
+		plainHandover := isUnansweredHandoverAction(modelText)
+		lookupMiss := !permissionHandover && (isProductRequest || plainHandover) && engine.HasZaloProductLookupMiss(ctx, &permCtx)
+		action := !permissionHandover && ((isProductRequest && lookupMiss) || plainHandover ||
 			(staffHandoverEligible && (engine.IsZaloScopeWaitReply(replyText) || complaintHandover)))
 
 		if !action && strings.Contains(replyText, unansweredHandoverAction) {
@@ -3452,13 +3471,23 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			replyText = botEmptyAnswerMessage
 			adviceImage = models.ProductAdvisoryImage{}
 			knowledgeImageIDs = nil
-			if engine.HasUnansweredLookup(ctx, &permCtx) {
+			if lookupMiss || engine.HasUnansweredLookup(ctx, &permCtx) {
 				recorded := false
 				if complaintCases {
 					recorded, _ = customercases.TurnCaseState(ctx, matchedChannel.TenantID, turnID)
 				}
 				if recorded {
 					replyText = caseRecordedReply
+					actionResolved = true
+				} else if lookupMiss {
+					if productAction == "" {
+						productAction = engine.ZaloProductRequestFallback
+					}
+					var err error
+					replyText, err = notifyUnansweredHelp(handoverQuestion(), "Chưa xác minh được hàng đáp ứng nhu cầu khách.", "", productAction, false)
+					if err != nil {
+						return err
+					}
 					actionResolved = true
 				} else {
 					replyText = requestUnansweredHelp("", nil)
@@ -3538,6 +3567,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					replyText += "\nMã tiếp nhận #" + code + "."
 				}
 			}
+		}
+		if matchedGroup.ZaloGroupID == "" && liveHandoverEligible {
+			replyText = engine.ZaloProductRequestReply(replyText, savedProductRequest)
 		}
 
 		// Legacy raw history in Astra (see the user message above). The reply
