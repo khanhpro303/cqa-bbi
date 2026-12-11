@@ -410,6 +410,63 @@ func TestRunBudgetFeedbackNearParentDeadline(t *testing.T) {
 	}
 }
 
+type deadlineTools struct {
+	fakeTools
+	timedOut bool
+}
+
+func (t *deadlineTools) CallTool(ctx context.Context, tenant string, auth Auth, name string, args json.RawMessage) (ToolResult, error) {
+	result, err := t.fakeTools.CallTool(ctx, tenant, auth, name, args)
+	if len(t.calls) == 2 {
+		<-ctx.Done()
+		t.timedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
+		return ToolResult{}, ctx.Err()
+	}
+	return result, err
+}
+
+func TestRunBudgetFeedbackReservesTimeToAnswer(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Millisecond)
+	defer cancel()
+	model := &scriptedModel{replies: []ai.ToolChatResponse{
+		reply("", 100, call("known", "search_knowledge", `{"topic":"known"}`),
+			call("slow", "lookup_debt", `{}`), call("skipped", "search_knowledge", `{"topic":"skipped"}`)),
+		reply("Dạ em chỉ xác minh được chính sách đổi trả.", 120),
+	}}
+	tools := &deadlineTools{fakeTools: fakeTools{listed: catalog}}
+	runtime := newRuntime(model, &tools.fakeTools)
+	runtime.Tools = tools
+
+	res, err := runtime.Run(ctx, agents.RunInput{
+		Agent: debtAgent(), Input: "đổi trả và công nợ?", AgentToken: "a", PermissionToken: "p",
+		Meter: &agents.MeterOptions{Feedback: true},
+	})
+	if err != nil || ctx.Err() != nil || len(model.requests) != 2 || !tools.timedOut {
+		t.Fatalf("turn error = %v, parent error = %v, model requests = %d, tool deadline reached = %t",
+			err, ctx.Err(), len(model.requests), tools.timedOut)
+	}
+	if res.Text != "Dạ em chỉ xác minh được chính sách đổi trả." || res.Meter.ToolCalls != 2 || len(tools.calls) != 2 {
+		t.Fatalf("result = %+v, tool calls = %v", res, tools.calls)
+	}
+	final := model.requests[1]
+	if final.ToolChoice != ai.ToolChoiceNone {
+		t.Fatalf("tool choice = %q, want none", final.ToolChoice)
+	}
+	lastTools := final.Messages[len(final.Messages)-3:]
+	if lastTools[0].ToolCallID != "known" || lastTools[0].IsError || !strings.Contains(lastTools[0].Text, `"ok":true`) {
+		t.Fatalf("verified evidence discarded: %+v", lastTools[0])
+	}
+	for i, id := range []string{"slow", "skipped"} {
+		msg := lastTools[i+1]
+		if msg.ToolCallID != id || !msg.IsError || !strings.Contains(msg.Text, "tool_deadline") {
+			t.Fatalf("wrong deadline result for %s: %+v", id, msg)
+		}
+	}
+	if !strings.Contains(lastTools[2].Text, `"tool_calls_remaining":0`) {
+		t.Fatalf("feedback must report no calls left: %s", lastTools[2].Text)
+	}
+}
+
 func TestBudgetFeedbackPreservesTextToolResults(t *testing.T) {
 	text := strings.Repeat("<&>", 10_000) + "…"
 	got := withBudgetFeedback(text, budgetFeedback{})

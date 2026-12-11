@@ -123,6 +123,7 @@ func handleDeliveryTool(ctx context.Context, tenantID, agentType, permissionToke
 	now := time.Now()
 	rows, err := deliveryFetch(ctx, tenantID, now.AddDate(0, 0, -days), now)
 	if err != nil {
+		noteERPToolFailure(ctx, err)
 		log.Printf("[lookup_delivery] tenant=%s read failed: %v", tenantID, err)
 		writeAuditLog(tenantID, permissions, agents.ToolLookupDelivery, scope, nil, args.Search, http.StatusBadGateway, 0, "")
 		return result(gin.H{"error": "erp_data_unavailable", "message": "Chưa thể lấy bảng kê giao hàng từ ERP. Vui lòng thử lại sau."}, true)

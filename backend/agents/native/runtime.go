@@ -34,6 +34,8 @@ const (
 	DefaultTurnTimeout = 2 * time.Minute
 	// Leave time for a final response once the clock becomes a constraint.
 	budgetFeedbackTimeReserve = 10 * time.Second
+	// For budget-aware turns, keep part of the deadline for the last model call.
+	maxFinalResponseReserve = 5 * time.Second
 )
 
 // Model is the agent's model client.
@@ -123,6 +125,15 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 			meter.ToolCallLimit = budget
 		}
 	}
+	feedback := meter != nil && meter.Feedback
+	toolCtx := ctx
+	if feedback && len(tools) > 0 {
+		reserve := min(maxFinalResponseReserve, max(0, deadline.Sub(started))/2)
+		var cancelTools context.CancelFunc
+		toolCtx, cancelTools = context.WithDeadline(ctx, deadline.Add(-reserve))
+		defer cancelTools()
+	}
+
 	messages := conversation(in.History, in.Input)
 	usage := agents.Usage{Provider: model.Provider, Model: model.Model}
 	allCosts := true
@@ -135,7 +146,7 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 		}
 		// The budget is spent (or the model keeps asking for tools it may
 		// not use): this request must answer with what it has.
-		final := calls >= budget || round > budget
+		final := calls >= budget || round > budget || (feedback && toolCtx.Err() != nil)
 		if final && len(tools) > 0 {
 			req.ToolChoice = ai.ToolChoiceNone
 		}
@@ -170,13 +181,18 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 				result = refusal("invalid_arguments", "Tham số công cụ không phải JSON hợp lệ.")
 			case calls >= budget:
 				result = refusal("tool_call_limit", "Đã hết lượt gọi công cụ của tin nhắn này.")
+			case feedback && toolCtx.Err() != nil:
+				result = refusal("tool_deadline", "Không còn thời gian tra cứu. Chỉ dùng các kết quả đã xác minh và nói rõ phần chưa xác minh.")
 			default:
 				calls++
 				called = append(called, call.Name)
-				result, err = r.Tools.CallTool(ctx, agent.TenantID, Auth{AgentToken: in.AgentToken, PermissionToken: in.PermissionToken}, call.Name, call.Arguments)
+				result, err = r.Tools.CallTool(toolCtx, agent.TenantID, Auth{AgentToken: in.AgentToken, PermissionToken: in.PermissionToken}, call.Name, call.Arguments)
 				if err != nil {
 					log.Printf("[agents/native] agent=%s tool %s failed: %v", agent.Key, call.Name, err)
 					result = refusal("tool_unavailable", "Chưa gọi được công cụ. Vui lòng thử lại sau.")
+				}
+				if feedback && result.IsError && toolCtx.Err() != nil && ctx.Err() == nil {
+					result = refusal("tool_deadline", "Công cụ không trả kết quả kịp. Chỉ dùng các kết quả đã xác minh và nói rõ phần chưa xác minh.")
 				}
 			}
 			messages = append(messages, ai.ToolChatMessage{
@@ -184,11 +200,11 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 				Text: capText(result.Text, maxToolResultChars), IsError: result.IsError,
 			})
 		}
-		if meter == nil || !meter.Feedback {
+		if !feedback {
 			continue
 		}
 		remaining := budget - calls
-		if round+1 > budget {
+		if round+1 > budget || toolCtx.Err() != nil {
 			remaining = 0
 		}
 		remainingTime := time.Until(deadline)

@@ -212,6 +212,7 @@ func handleCustomerDebtTool(ctx context.Context, tenantID string, p *engine.Grou
 	}
 	report, err := customerdebt.Fetch(ctx, db.DB, tenantID, server.EncryptionKey, cfg, codes, time.Now())
 	if err != nil {
+		noteERPToolFailure(ctx, err)
 		return fail("debt_unavailable", "Cloudify chưa trả được dữ liệu công nợ chi tiết. Vui lòng thử lại sau.")
 	}
 	engine.RecordZaloERPReadOutcome(ctx, p, name, args, false)
