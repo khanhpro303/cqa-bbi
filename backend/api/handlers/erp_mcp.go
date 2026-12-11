@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
@@ -127,6 +128,7 @@ func personalZaloRefusedTool(name string) bool {
 const erpMCPToolContextKey = "erp_mcp_tool"
 
 func ERPMCP(c *gin.Context) {
+	started := time.Now()
 	// This endpoint serves stateless JSON responses. An SSE GET stream is optional.
 	if c.Request.Method == http.MethodGet {
 		c.Header("Allow", http.MethodPost)
@@ -169,7 +171,11 @@ func ERPMCP(c *gin.Context) {
 		return
 	}
 
+	var timing *erpToolTiming
 	fail := func(code int, message string) {
+		if timing != nil {
+			timing.outcome = "invalid_request"
+		}
 		c.JSON(http.StatusOK, gin.H{"jsonrpc": "2.0", "id": req.ID, "error": gin.H{"code": code, "message": message}})
 	}
 	if req.Version != "2.0" || req.Method == "" {
@@ -181,7 +187,13 @@ func ERPMCP(c *gin.Context) {
 		return
 	}
 
-	reply := func(result any) {
+	reply := func(result gin.H) {
+		if timing != nil {
+			timing.outcome = "ok"
+			if failed, _ := result["isError"].(bool); failed {
+				timing.outcome = "error"
+			}
+		}
 		c.JSON(http.StatusOK, gin.H{"jsonrpc": "2.0", "id": req.ID, "result": result})
 	}
 	// A turn that runs as a specialist agent carries the agent's tool list
@@ -247,6 +259,10 @@ func ERPMCP(c *gin.Context) {
 		if err := json.Unmarshal(req.Params, &params); err != nil {
 			fail(-32602, "Invalid tool parameters")
 			return
+		}
+		timing = startERPToolTiming(c, started, params.Name, "mcp", turn.permissions)
+		if timing != nil {
+			defer timing.log()
 		}
 		if refusal := turn.refuse(params.Name); refusal != "" {
 			for _, tool := range erpMCPTools {

@@ -523,7 +523,7 @@ func (s *Service) SearchTagged(ctx context.Context, tenantID, agentType, query s
 	// The vector index does not know tags: when none of its nearest passages
 	// is tagged for this agent, look through the tagged documents by keyword.
 	if s.index == nil || s.embed == nil || err != nil || (len(hits) == 0 && len(tags) > 0) {
-		hits, err = keywordSearch(tenantID, scope, query, topK)
+		hits, err = keywordSearch(ctx, tenantID, scope, query, topK)
 		if err != nil {
 			return nil, err
 		}
@@ -578,7 +578,7 @@ func (s *Service) vectorSearch(ctx context.Context, tenantID string, scope docum
 	}
 	// MySQL decides what is live: a stale vector of an archived, disabled or
 	// re-scoped document is dropped here.
-	chunks, err := liveChunks(tenantID, scope, ids)
+	chunks, err := liveChunks(ctx, tenantID, scope, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -600,11 +600,11 @@ type liveChunk struct {
 	Content    string
 }
 
-func liveChunks(tenantID string, scope documentScope, ids []string) ([]liveChunk, error) {
+func liveChunks(ctx context.Context, tenantID string, scope documentScope, ids []string) ([]liveChunk, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	q := db.DB.Table("knowledge_chunks AS c").
+	q := db.DB.WithContext(ctx).Table("knowledge_chunks AS c").
 		Select("c.id, c.document_id, d.title, c.content").
 		Joins("JOIN knowledge_documents d ON d.id = c.document_id").
 		Where("c.id IN ? AND c.tenant_id = ? AND d.tenant_id = ? AND d.enabled = ? AND d.status = ?", ids, tenantID, tenantID, true, StatusReady)
@@ -616,12 +616,12 @@ func liveChunks(tenantID string, scope documentScope, ids []string) ([]liveChunk
 
 // keywordSearch is the fallback without a vector index: it ranks chunks by
 // how many distinct query words they contain.
-func keywordSearch(tenantID string, scope documentScope, query string, topK int) ([]Hit, error) {
+func keywordSearch(ctx context.Context, tenantID string, scope documentScope, query string, topK int) ([]Hit, error) {
 	words := queryWords(query)
 	if len(words) == 0 {
 		return nil, nil
 	}
-	q := db.DB.Table("knowledge_chunks AS c").
+	q := db.DB.WithContext(ctx).Table("knowledge_chunks AS c").
 		Select("c.id, c.document_id, d.title, c.content").
 		Joins("JOIN knowledge_documents d ON d.id = c.document_id").
 		Where("c.tenant_id = ? AND d.tenant_id = ? AND d.enabled = ? AND d.status = ?", tenantID, tenantID, true, StatusReady)

@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"errors"
 	"hash/fnv"
 	"math"
 	"os"
@@ -305,6 +306,15 @@ func TestTaggedSearchMySQL(t *testing.T) {
 		if none, _ := s.SearchTagged(ctx, tenant, "public", "thanh toán 30 ngày", 5, []string{"#bad"}); len(none) != 0 {
 			t.Fatalf("%s: invalid filter widened the search: %+v", name, none)
 		}
+	}
+
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := liveChunks(cancelled, tenant, documentScope{publicOnly: true}, []string{debt.ID}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("vector chunk lookup ignored cancellation: %v", err)
+	}
+	if _, err := NewService(nil, nil).SearchTagged(cancelled, tenant, "public", "thanh toán 30 ngày", 5, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("keyword fallback ignored cancellation: %v", err)
 	}
 
 	// Retagging takes effect at once: tags are read from MySQL, not vectors.

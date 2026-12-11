@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
@@ -46,6 +47,7 @@ func permissionResource(resource string) string {
 // Data is fetched live from Cloudify ERP; mock data is used only when no
 // Cloudify credentials are configured (development fallback).
 func ERPQuery(c *gin.Context) {
+	started := time.Now()
 	tenantID := c.Param("tenantId")
 	if tenantID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "tenant_id_required"})
@@ -177,6 +179,24 @@ func ERPQuery(c *gin.Context) {
 	if permCtx.TenantID != tenantID || permCtx.AgentType != agentType {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden_token"})
 		return
+	}
+	// MCP calls are measured at their shared entry point.
+	if c.GetString(erpMCPToolContextKey) == "" {
+		var tool string
+		switch req.Resource {
+		case "orders":
+			tool = agents.ToolLookupOrder
+		case "debt":
+			tool = agents.ToolLookupDebt
+		}
+		if timing := startERPToolTiming(c, started, tool, "erp_http", permCtx); timing != nil {
+			defer func() {
+				if c.Writer.Written() {
+					timing.outcome = erpHTTPOutcome(c.Writer.Status())
+				}
+				timing.log()
+			}()
+		}
 	}
 	incomingStock := c.GetString(erpMCPToolContextKey) == engine.ToolLookupIncomingStock
 	if incomingStock && permCtx.GroupGuest {
@@ -3505,6 +3525,7 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 	}
 
 	if err != nil {
+		noteERPToolFailure(c.Request.Context(), err)
 		log.Printf("[erp_query_error] tenant=%s resource=%s search=%s error=%v", tenantID, resource, search, err)
 		message := "Chưa thể tra đơn hàng từ Cloudify ERP. Vui lòng thử lại sau."
 		if resource != "orders" {
