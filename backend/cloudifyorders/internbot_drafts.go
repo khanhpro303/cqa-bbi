@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -55,12 +56,7 @@ func isDealerOrderDraft(event models.CloudifyOrderEvent) bool {
 }
 
 func deliverInternbotDrafts(ctx context.Context, database *gorm.DB, tenantID string, settings Settings, sender InternbotDraftSender, now time.Time) error {
-	var events []models.CloudifyOrderEvent
-	err := database.WithContext(ctx).Where("tenant_id = ? AND internbot_draft_status = ?", tenantID, DeliveryPending).
-		Where("internbot_draft_next_attempt_at IS NULL OR internbot_draft_next_attempt_at <= ?", now).
-		Order("created_at ASC").
-		Order(milestoneDeliveryOrder).
-		Order("id ASC").Limit(deliveryBatch).Find(&events).Error
+	events, err := pendingOrderNotices(ctx, database, tenantID, "internbot_draft_status", "internbot_draft_next_attempt_at", now)
 	if err != nil {
 		return err
 	}
@@ -71,6 +67,12 @@ func deliverInternbotDrafts(ctx context.Context, database *gorm.DB, tenantID str
 	for _, group := range groups {
 		if ctx.Err() != nil {
 			break
+		}
+		// A retry may leave a separate group of siblings that are all still waiting.
+		if !slices.ContainsFunc(group, func(event models.CloudifyOrderEvent) bool {
+			return !approvalNoticeWaiting(event, now)
+		}) {
+			continue
 		}
 		if len(group) > 1 && (hasFrozenInternbotProgress(group) || orderProgressGroupReady(ctx, database, group)) {
 			event, groupedSettings := aggregateOrderProgress(group, settings)
@@ -90,6 +92,9 @@ func deliverInternbotDrafts(ctx context.Context, database *gorm.DB, tenantID str
 			continue
 		}
 		for _, event := range group {
+			if approvalNoticeWaiting(event, now) {
+				continue
+			}
 			var status string
 			var advanced bool
 			var deliveryErr error

@@ -114,12 +114,8 @@ func (s ZaloGroupSender) SendReceiptPages(ctx context.Context, tenantID string, 
 // DeliverPending sends (or skips) the tenant's pending events, oldest first.
 // It returns how many events it finished.
 func DeliverPending(ctx context.Context, database *gorm.DB, tenantID string, settings Settings, sender Sender, now time.Time) (int, error) {
-	var events []models.CloudifyOrderEvent
-	if err := database.WithContext(ctx).Where("tenant_id = ? AND delivery_status = ?", tenantID, DeliveryPending).
-		Where("next_attempt_at IS NULL OR next_attempt_at <= ?", now).
-		Order("created_at ASC").
-		Order(milestoneDeliveryOrder).
-		Order("id ASC").Limit(deliveryBatch).Find(&events).Error; err != nil {
+	events, err := pendingOrderNotices(ctx, database, tenantID, "delivery_status", "next_attempt_at", now)
+	if err != nil {
 		return 0, err
 	}
 	done := 0
@@ -152,6 +148,9 @@ func DeliverPending(ctx context.Context, database *gorm.DB, tenantID string, set
 			continue
 		}
 		for _, event := range group {
+			if approvalNoticeWaiting(event, now) {
+				continue
+			}
 			var status, note string
 			if event.Kind == KindCreated && settings.NotifyEnabled && settings.NotifyKinds[event.Kind] && createdByChatbot(ctx, database, tenantID, event.OrderCode) {
 				// The customer ordered in the chat and already got the bot's
