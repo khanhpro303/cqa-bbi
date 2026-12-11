@@ -43,6 +43,9 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	const stockQuestion = "túi duffal, holldall có sẵn ko ạ"
 	const stockPhoto = "LS2 Duffle 50L và LS2 Holdall 40L"
 	const stockERPToken = "fixture-internbot-public-erp"
+	const photoQuestion = "bên mình còn cái nón bảo hiểm nhỏ cho mèo nào như dzị ko?"
+	const photoCustomerReply = "Dạ, em sẽ nhờ nhân viên kiểm tra mẫu đó giúp chị ạ."
+	const photoStaffAction = "Kiểm tra BBI có nón nhỏ dành cho mèo giống ảnh và còn hàng không."
 	t.Setenv("JWT_SECRET", gatewaySecret)
 	t.Setenv("ENCRYPTION_KEY", key)
 	t.Setenv("DB_PASSWORD", "fixture")
@@ -337,6 +340,14 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		}
 		reply := "Đây là phản hồi thử."
 		switch requestBody.Input {
+		case "Khách gửi ảnh đính kèm.":
+			if strings.Contains(prompt, photoQuestion) {
+				if !strings.Contains(prompt, "KHI KHÁCH HỎI SẢN PHẨM QUA ẢNH") ||
+					!strings.Contains(prompt, "nguồn BBI không xác minh được mẫu phù hợp, ưu tiên chuyển nhân viên") {
+					t.Error("the S084 draft prompt lost catalog grounding or its handover rule")
+				}
+				reply = engine.HumanReviewMarker + "\nPhản hồi khách: " + photoCustomerReply + "\nViệc cần làm: " + photoStaffAction
+			}
 		case stockQuestion:
 			if !strings.Contains(prompt, stockPhoto) {
 				t.Error("the single collected stock turn did not receive the photo evidence")
@@ -650,6 +661,28 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		}
 		request.TurnMessages, request.ImageAttachments = nil, nil
 		request.TurnCollectionMode = ""
+		checkDelivery(request, delivery, "777", personalZaloIdentityDigest(delivery.Text), http.StatusOK)
+	})
+	t.Run("S084 product photo without a confirmed match", func(t *testing.T) {
+		installZaloHandoverNoteRedis(t)
+		stubPersonalPhotoReader(t, `Ảnh chụp hội thoại có ảnh vật hình nón nhiều màu. Khách hỏi: `+photoQuestion, nil)
+		request := group
+		request.MessageID, request.Text, request.SourceName = "734", "", "S084 - BBI - CHỢ BẢO HỘ"
+		request.ImageAttachments = []personalZaloPhoto{{URL: testPersonalPhotoURL}}
+		previousTrack := trackPersonalZaloInternalWork
+		t.Cleanup(func() { trackPersonalZaloInternalWork = previousTrack })
+		trackPersonalZaloInternalWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
+			if !turn.Handover || turn.StaffAction != photoStaffAction || len(turn.Attachments) != 1 {
+				t.Errorf("S084 handover did not preserve the staff action and image: %+v", turn)
+			}
+			return casework.Result{}, nil
+		}
+		delivery := decode(post("", request, "", http.StatusOK))
+		for _, want := range []string{"[Ảnh đính kèm]", "Cần nhân viên xử lý", photoCustomerReply, photoStaffAction} {
+			if !strings.Contains(delivery.Text, want) {
+				t.Errorf("S084 handover missing %q: %s", want, delivery.Text)
+			}
+		}
 		checkDelivery(request, delivery, "777", personalZaloIdentityDigest(delivery.Text), http.StatusOK)
 	})
 	t.Run("semantic collection and a blocked ERP lookup in the combined text and photo", func(t *testing.T) {

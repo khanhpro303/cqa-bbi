@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/ai"
@@ -79,6 +80,107 @@ func TestCatalogImageMCPRespectsERPActivation(t *testing.T) {
 	body, err := json.Marshal(result)
 	if err != nil || result["isError"] != true || !strings.Contains(string(body), "forbidden_scope") {
 		t.Fatalf("catalog image MCP accepted an OA turn with ERP off: %s", body)
+	}
+}
+
+func TestOACatalogImageMissRecordsHandoverForSignedAttempt(t *testing.T) {
+	const tenant = "s084-catalog-fixture"
+	const collection = "catalog_images_s084_fixture"
+	const channel = "oa"
+	const conversation = "s084"
+	const messageID = "s084-photo"
+	t.Setenv("ENCRYPTION_KEY", "0123456789abcdef0123456789abcdef")
+	t.Setenv("JWT_SECRET", strings.Repeat("x", 32))
+	t.Setenv("DB_PASSWORD", "fixture")
+	t.Setenv("CATALOG_IMAGE_TENANT_ID", tenant)
+	t.Setenv("ASTRA_DB_CATALOG_IMAGE_COLLECTION", collection)
+	t.Setenv("ASTRA_DB_API_ENDPOINT", "https://example.invalid")
+	t.Setenv("ASTRA_DB_TOKEN", "fixture")
+	t.Setenv("CATALOG_IMAGE_ENCODER_URL", "http://127.0.0.1:0/embed")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	installCatalogImagePermissionDB(t, func(query *gorm.DB) {
+		switch rows := query.Statement.Dest.(type) {
+		case *[]models.AppSetting:
+			*rows = []models.AppSetting{
+				{SettingKey: "erp_integration_active", ValuePlain: "true"},
+				{SettingKey: "catalog_image_tool_zalo_oa", ValuePlain: "true"},
+				{SettingKey: "catalog_image_tool_personal_zalo", ValuePlain: "true"},
+				{SettingKey: "catalog_image_tool_internbot", ValuePlain: "true"},
+			}
+		case *[]models.CachedProduct:
+			*rows = []models.CachedProduct{{TenantID: tenant, MA: "CAT-01", MA_CHA: "CAT", LIST_TEN_NHOM_VTHH: "Nón"}}
+		}
+	})
+	cache := installZaloHandoverNoteRedis(t)
+	permissions := engine.GroupPermissionContext{
+		TenantID: tenant, AgentType: agents.TierPublic, ChannelID: channel,
+		ZaloUserID: "customer", TurnID: "turn", UnansweredLookupID: "image-lookup",
+		Groups: []engine.GroupPermission{{GroupID: "buyer", Resources: []engine.ResourcePermission{{
+			Resource: "products", IsEnabled: true, ScopeType: "own",
+		}}}},
+	}
+	parts, err := json.Marshal([]string{collection, tenant, channel, conversation, messageID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheKey := fmt.Sprintf("catalog_image_photo:%x:1", sha256.Sum256(parts))
+	message := catalogimage.Message{ID: messageID, Sender: "khách", SentAt: time.Now(), URLs: []string{testPersonalPhotoURL}}
+	for _, tc := range []struct {
+		name, state string
+		change      func(*engine.GroupPermissionContext)
+		handover    bool
+	}{
+		{name: "S084 no match", state: "no_visible_match", handover: true},
+		{name: "candidate", state: "candidates"},
+		{name: "missing reference", state: "image_unavailable"},
+		{name: "OA without unanswered handover", state: "no_visible_match", change: func(p *engine.GroupPermissionContext) { p.UnansweredLookupID = "" }},
+		{name: "dry run", state: "no_visible_match", change: func(p *engine.GroupPermissionContext) { p.DryRun = true }},
+		{name: "personal Zalo", state: "no_visible_match", change: func(p *engine.GroupPermissionContext) { p.PersonalZalo = true }},
+		{name: "Internbot", state: "no_visible_match", change: func(p *engine.GroupPermissionContext) { p.PersonalZalo, p.Simulate = true, true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			perm := permissions
+			perm.UnansweredLookupID += ":" + tc.name
+			if tc.change != nil {
+				tc.change(&perm)
+			}
+			cache.values[cacheKey] = "[]"
+			if tc.state == "candidates" {
+				cache.values[cacheKey] = `[{"SKU":"CAT-01","ParentCode":"CAT","Name":"Nón mẫu","Similarity":0.95}]`
+			}
+			guide, cleanup := catalogimage.PrepareTurn(t.Context(), cfg, &perm, conversation, []catalogimage.Message{message})
+			defer cleanup()
+			ref := regexp.MustCompile(`anh_[a-f0-9]+_1`).FindString(guide)
+			if ref == "" {
+				t.Fatal("catalog lookup did not offer the image")
+			}
+			if tc.state == "image_unavailable" {
+				ref = "anh_missing_1"
+			}
+			result := handleCatalogImageTool(t.Context(), &perm, map[string]json.RawMessage{"image_ref": json.RawMessage(fmt.Sprintf("%q", ref))})
+			content, ok := result["content"].([]gin.H)
+			if result["isError"] != false || !ok || len(content) != 1 {
+				t.Fatalf("invalid catalog response: %+v", result)
+			}
+			var outcome struct {
+				State            string `json:"state"`
+				HandoverRequired bool   `json:"handover_required"`
+			}
+			if err := json.Unmarshal([]byte(fmt.Sprint(content[0]["text"])), &outcome); err != nil || outcome.State != tc.state {
+				t.Fatalf("catalog response = %+v, want %s: %v", content, tc.state, err)
+			}
+			if outcome.HandoverRequired != tc.handover ||
+				engine.HasUnansweredLookup(t.Context(), &perm) != tc.handover {
+				t.Fatalf("wrong handover evidence for %s: %+v", tc.state, outcome)
+			}
+			perm.UnansweredLookupID += "-retry"
+			if engine.HasUnansweredLookup(t.Context(), &perm) {
+				t.Fatal("the image miss receipt leaked to a different attempt")
+			}
+		})
 	}
 }
 

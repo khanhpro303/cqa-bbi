@@ -59,5 +59,10 @@ func handleCatalogImageTool(ctx context.Context, perm *engine.GroupPermissionCon
 		download = downloadCatalogImage
 	}
 	search := catalogimage.Search(ctx, cfg, perm, ref, download)
+	// The OA worker requires a receipt for the same attempt before handing over.
+	if search.State == "no_visible_match" && perm.UnansweredLookupID != "" && perm.AgentType == agents.TierPublic && !perm.PersonalZalo && !perm.DryRun && !perm.Simulate {
+		engine.RecordUnansweredLookup(ctx, perm)
+		return result(gin.H{"state": search.State, "handover_required": true}, false)
+	}
 	return result(search, search.State == "forbidden_scope")
 }

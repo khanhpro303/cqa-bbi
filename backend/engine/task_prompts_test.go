@@ -35,6 +35,8 @@ func TestInternbotDraftRulesSurviveTenantStyle(t *testing.T) {
 		"ít từ nhất có thể", "lễ phép, chừng mực", "chỉ nhắc phần cần xác nhận trong một câu hỏi ngắn",
 		"chỉ gồm một câu hỏi ngắn", "bỏ lời dẫn", "hỏi để xác định món trước khi áp dụng luồng đặt hàng chưa chốt SKU",
 		"Đây là lót XXL của mã hàng nào vậy chị?", "Nếu đủ căn cứ, trả lời trực tiếp", "Không hỏi thêm chỉ để trì hoãn",
+		"nguồn BBI không xác minh được mẫu phù hợp, ưu tiên chuyển nhân viên",
+		"Dòng Phản hồi khách chỉ gồm một câu báo sẽ nhờ nhân viên kiểm tra",
 		"thêm một dòng ngắn nêu việc nhân viên cần làm", HumanReviewMarker} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("customized Internbot prompt lost %q", want)
@@ -173,7 +175,9 @@ func TestTurnRuleDefaults(t *testing.T) {
 		PromptPublicOrderLookup:  {"lookup_order", `search="đơn hàng"`},
 		PromptUnansweredHandover: {"chỉ trả nguyên văn " + HumanReviewMarker + " trên một dòng"},
 		PromptBusinessScope:      {"OUT_OF_SCOPE", "Bitcoin"},
-		PromptGuestKnowledge:     {"chỉ trả đúng một dòng " + GuestVerificationMarker},
+		PromptGuestKnowledge:     {"chỉ trả đúng một dòng " + GuestVerificationMarker, zaloProductPhotoGrounding},
+		PromptZaloFollowUp:       {zaloProductPhotoGrounding, "state=no_visible_match và handover_required=true", "Giữ nguyên công dụng trong truy vấn", "dùng tín hiệu chuyển nhân viên theo đúng định dạng của lượt để hệ thống bàn giao và báo khách"},
+		PromptImageReader:        {"Giữ đúng chú thích và câu hỏi liên quan đọc được trong ảnh"},
 		PromptPZHandover:         {"trả đúng " + HumanReviewMarker + " ở dòng đầu", "thêm một dòng ngắn nêu việc nhân viên cần làm"},
 		PromptPZStaffNoCode:      {"Chỉ trả " + ComplaintCodeMarker + "."},
 		PromptOrderApproval:      {"Return exactly CONFIRMED", "Return NONE"},
