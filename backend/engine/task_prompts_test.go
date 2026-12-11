@@ -32,7 +32,10 @@ func TestInternbotDraftRulesSurviveTenantStyle(t *testing.T) {
 	}
 	prompt := ComposeTaskPrompt(style, rule.Format, nil)
 	for _, want := range []string{style, "lời của nhân viên BBI gửi cho người vừa nhắn",
-		"Nếu đủ căn cứ, trả lời trực tiếp", "Không hỏi thêm chỉ để trì hoãn", "thêm một dòng ngắn nêu việc nhân viên cần làm", HumanReviewMarker} {
+		"ít từ nhất có thể", "lễ phép, chừng mực", "chỉ nhắc phần cần xác nhận trong một câu hỏi ngắn",
+		"chỉ gồm một câu hỏi ngắn", "bỏ lời dẫn", "hỏi để xác định món trước khi áp dụng luồng đặt hàng chưa chốt SKU",
+		"Đây là lót XXL của mã hàng nào vậy chị?", "Nếu đủ căn cứ, trả lời trực tiếp", "Không hỏi thêm chỉ để trì hoãn",
+		"thêm một dòng ngắn nêu việc nhân viên cần làm", HumanReviewMarker} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("customized Internbot prompt lost %q", want)
 		}
