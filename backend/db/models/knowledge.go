@@ -37,6 +37,8 @@ type KnowledgeDocument struct {
 	Error string `gorm:"type:text" json:"error,omitempty"`
 	// Parser is how the source was read ("unstructured", "local", or "firecrawl").
 	Parser string `gorm:"type:varchar(20)" json:"parser"`
+	// TextContent preserves the original input for manually entered documents.
+	TextContent *string `gorm:"type:mediumtext" json:"-"`
 	// Summaries are loaded on the document detail endpoint only.
 	Summary          string     `gorm:"type:text" json:"-"`
 	SummaryAttempted bool       `gorm:"not null;default:false" json:"-"`
@@ -44,6 +46,8 @@ type KnowledgeDocument struct {
 	CharCount        int        `json:"char_count"`
 	ChunkCount       int        `json:"chunk_count"`
 	IndexedAt        *time.Time `json:"indexed_at"`
+	IndexRetryAt     *time.Time `gorm:"index" json:"-"` // Next attempt for failed rows, claim expiry for processing rows.
+	IndexRetryCount  int        `gorm:"not null;default:0" json:"-"`
 	CreatedBy        string     `gorm:"type:varchar(255)" json:"created_by"`
 	ArchivedAt       *time.Time `json:"archived_at"`
 	CreatedAt        time.Time  `gorm:"not null" json:"created_at"`

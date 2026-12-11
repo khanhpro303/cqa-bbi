@@ -188,7 +188,7 @@
       </v-card>
     </v-dialog>
 
-    <v-dialog v-model="docDialog" :aria-label="selected?.title" :persistent="imageChangePending" max-width="760px" scrollable @after-leave="restoreDocumentFocus">
+    <v-dialog v-model="docDialog" :aria-label="selected?.title" :persistent="imageChangePending || savingDoc" max-width="760px" scrollable @after-leave="restoreDocumentFocus">
       <v-card v-if="selected">
         <div class="d-flex align-start justify-space-between ga-3 pa-4 pa-sm-6">
           <div class="document-heading">
@@ -202,7 +202,7 @@
               <v-chip v-for="tag in selected.tags" :key="tag" size="small" variant="outlined" prepend-icon="mdi-tag-outline">{{ tag }}</v-chip>
             </div>
           </div>
-          <v-btn icon="mdi-close" variant="text" size="small" :disabled="imageChangePending" :aria-label="$t('cm_close')" @click="docDialog = false" />
+          <v-btn icon="mdi-close" variant="text" size="small" :disabled="imageChangePending || savingDoc" :aria-label="$t('cm_close')" @click="docDialog = false" />
         </div>
         <v-divider />
         <v-card-text class="px-4 px-sm-6 py-5">
@@ -221,7 +221,7 @@
             <v-alert v-if="summaryError || summary?.status === 'failed'" type="error" variant="tonal" density="compact" class="mt-3">
               {{ $t(summaryError || 'kb_summary_failed') }}
             </v-alert>
-            <v-btn v-if="canGenerateSummary" data-testid="kb-generate-summary" class="mt-4" color="primary" variant="flat" prepend-icon="mdi-text-box-check-outline" @click="generateSummary">
+            <v-btn v-if="!editingDoc && canGenerateSummary" data-testid="kb-generate-summary" class="mt-4" color="primary" variant="flat" prepend-icon="mdi-text-box-check-outline" @click="generateSummary">
               {{ $t(summary?.status === 'failed' || summaryError ? 'kb_retry' : 'kb_summary_generate') }}
             </v-btn>
             <v-btn v-else-if="summaryError === 'kb_summary_load_failed'" class="mt-3" variant="text" @click="retryDetail">
@@ -236,19 +236,25 @@
               @update:images="updateDocumentImages" @busy="imageChangePending = $event"
             />
           </template>
+          <v-alert v-if="detailLoaded && canEditText && detailContent === null" type="error" variant="tonal" density="compact" class="mt-3">
+            {{ $t('kb_text_load_failed') }}
+            <v-btn variant="text" size="small" :loading="loadingDetail" @click="retryDetail">{{ $t('kb_retry') }}</v-btn>
+          </v-alert>
           <section v-if="editingDoc" class="mt-6">
             <v-divider class="mb-4" />
-            <v-text-field v-model="editTitle" :label="$t('kb_col_title')" density="compact" variant="outlined" maxlength="250" />
-            <v-select v-model="editAudience" :items="audienceOptions" :label="$t('kb_col_audience')" density="compact" variant="outlined" hide-details class="mb-4" />
-            <KnowledgeTagsInput v-model="editTags" :known="knownTags" variant="outlined" />
+            <v-text-field v-model="editTitle" :label="$t('kb_col_title')" density="compact" variant="outlined" maxlength="250" :disabled="savingDoc" />
+            <v-textarea v-if="canEditText" v-model="editContent" :label="$t('kb_text_content')" variant="outlined"
+              rows="6" max-rows="12" auto-grow autofocus :disabled="savingDoc" data-testid="kb-edit-content" />
+            <v-select v-model="editAudience" :items="audienceOptions" :label="$t('kb_col_audience')" density="compact" variant="outlined" hide-details class="mb-4" :disabled="savingDoc" />
+            <KnowledgeTagsInput v-model="editTags" :known="knownTags" variant="outlined" :disabled="savingDoc" />
           </section>
         </v-card-text>
         <v-card-actions v-if="canEdit && selected.status !== 'archived'" class="px-4 px-sm-6">
-          <v-btn variant="text" :prepend-icon="editingDoc ? undefined : 'mdi-cog-outline'" :disabled="savingDoc" @click="toggleDocSettings">
-            {{ $t(editingDoc ? 'cancel' : 'kb_document_settings') }}
+          <v-btn variant="text" :prepend-icon="editButtonIcon" :disabled="savingDoc || generatingSummary || (canEditText && detailContent === null)" @click="toggleDocSettings" data-testid="kb-edit-document">
+            {{ $t(editButtonLabel) }}
           </v-btn>
           <v-spacer />
-          <v-btn v-if="editingDoc" color="primary" variant="flat" :disabled="!editTitle.trim()" :loading="savingDoc" @click="saveDoc">{{ $t('save') }}</v-btn>
+          <v-btn v-if="editingDoc" color="primary" variant="flat" :disabled="!editTitle.trim() || (canEditText && !editContent.trim())" :loading="savingDoc" @click="saveDoc" data-testid="kb-save-document">{{ $t('save') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -301,6 +307,7 @@ export interface KnowledgeDoc {
   created_at: string
 }
 type Summary = { status: 'missing' | 'processing' | 'ready' | 'failed'; text?: string }
+type DocumentPatch = Partial<Pick<KnowledgeDoc, 'title' | 'audience' | 'enabled' | 'tags'>> & { content?: string }
 
 const { t } = useI18n()
 const route = useRoute()
@@ -545,13 +552,16 @@ async function saveLink() {
 }
 
 // Row actions
-async function patchDoc(d: KnowledgeDoc, body: Partial<Pick<KnowledgeDoc, 'title' | 'audience' | 'enabled' | 'tags'>>) {
+async function patchDoc(d: KnowledgeDoc, body: DocumentPatch) {
   try {
     const { data } = await api.patch<KnowledgeDoc>(`${base.value}/${d.id}`, body)
     await load()
     return data
   } catch (e) {
-    notify(t(errMsg(e) === 'index_busy' ? 'kb_index_busy' : 'kb_update_failed'), 'error')
+    const message: Record<string, string> = {
+      index_busy: 'kb_index_busy', content_required: 'kb_text_required', too_long: 'kb_text_too_long',
+    }
+    notify(t(message[errMsg(e)] ?? 'kb_update_failed'), 'error')
     return null
   }
 }
@@ -614,16 +624,21 @@ const detailImageDrafts = computed({
 })
 const selectedSourceURL = computed(() => httpURL(selected.value?.source_url || ''))
 const summary = ref<Summary | null>(null)
+const detailContent = ref<string | null>(null)
 const detailLoaded = ref(false)
 const loadingDetail = ref(false)
 const generatingSummary = ref(false)
 const summaryError = ref('')
 const editingDoc = ref(false)
 const editTitle = ref('')
+const editContent = ref('')
 const editAudience = ref<'public' | 'internal'>('public')
 const editTags = ref<string[]>([])
 let editOriginal: Pick<KnowledgeDoc, 'title' | 'audience' | 'tags'> | null = null
 const savingDoc = ref(false)
+const canEditText = computed(() => canEdit.value && selected.value?.source === 'text' && selected.value.status !== 'archived')
+const editButtonLabel = computed(() => editingDoc.value ? 'cancel' : canEditText.value ? 'kb_edit_text' : 'kb_document_settings')
+const editButtonIcon = computed(() => editingDoc.value ? undefined : canEditText.value ? 'mdi-pencil-outline' : 'mdi-cog-outline')
 const detailExtracting = computed(() => selected.value?.status === 'processing' && !selected.value.chunk_count)
 const canGenerateSummary = computed(() => canEdit.value && !!selected.value?.chunk_count && !summary.value?.text &&
   !loadingDetail.value && !generatingSummary.value && summary.value?.status !== 'processing' &&
@@ -671,13 +686,14 @@ async function openDoc(d: KnowledgeDoc, event?: MouseEvent) {
   detailLoaded.value = false
   selected.value = d
   summary.value = null
+  detailContent.value = null
   summaryError.value = ''
   loadingDetail.value = true
   generatingSummary.value = false
   savingDoc.value = false
   editingDoc.value = false
   docDialog.value = true
-  await loadDetail(d.id, detailRequest)
+  await loadDetail(d.id, detailRequest, canEditText.value)
 }
 
 function retryDetail() {
@@ -685,18 +701,23 @@ function retryDetail() {
   clearTimeout(detailPoll)
   loadingDetail.value = true
   summaryError.value = ''
-  return loadDetail(selected.value.id, detailRequest)
+  return loadDetail(selected.value.id, detailRequest, canEditText.value && detailContent.value === null)
 }
 
-async function loadDetail(id: string, request: number) {
+async function loadDetail(id: string, request: number, includeContent = false) {
   const revision = documentRevision
   const imagesAtRequest = imageRevision
   try {
-    const { data } = await api.get<{ document: KnowledgeDoc; summary: Summary; images?: KnowledgeImage[] }>(`${base.value}/${id}`)
+    const { data } = await api.get<{ document: KnowledgeDoc; summary: Summary; images?: KnowledgeImage[]; content?: string }>(
+      `${base.value}/${id}`, includeContent ? { params: { include_content: true } } : undefined,
+    )
     if (!docDialog.value || request !== detailRequest) return
-    if (revision === documentRevision) selected.value = data.document
+    if (revision === documentRevision) {
+      selected.value = data.document
+      summary.value = data.summary
+      if (includeContent && typeof data.content === 'string') detailContent.value = data.content
+    }
     if (imagesAtRequest === imageRevision) detailImages.value = data.images ?? []
-    summary.value = data.summary
     detailLoaded.value = true
     summaryError.value = ''
   } catch {
@@ -755,24 +776,26 @@ async function generateSummary() {
 }
 
 function toggleDocSettings() {
-  if (!selected.value) return
+  if (!selected.value || (canEditText.value && detailContent.value === null)) return
   editingDoc.value = !editingDoc.value
   if (editingDoc.value) {
     const { title, audience } = selected.value
     const tags = [...(selected.value.tags || [])]
     editOriginal = { title, audience, tags }
     editTitle.value = title
+    editContent.value = detailContent.value ?? ''
     editAudience.value = audience
     editTags.value = tags
   }
 }
 
 async function saveDoc() {
-  if (!selected.value || !editOriginal) return
+  if (!selected.value || !editOriginal || savingDoc.value || (canEditText.value && !editContent.value.trim())) return
   const request = detailRequest
-  const body: Partial<Pick<KnowledgeDoc, 'title' | 'audience' | 'tags'>> = {}
+  const body: DocumentPatch = {}
   const title = editTitle.value.trim()
   if (title && title !== editOriginal.title) body.title = title
+  if (canEditText.value && editContent.value !== detailContent.value) body.content = editContent.value
   if (editAudience.value !== editOriginal.audience) body.audience = editAudience.value
   if ([...editTags.value].sort().join('\n') !== [...(editOriginal.tags || [])].sort().join('\n')) body.tags = editTags.value
   if (Object.keys(body).length === 0) {
@@ -785,6 +808,12 @@ async function saveDoc() {
     if (updated && docDialog.value && request === detailRequest) {
       ++documentRevision
       selected.value = updated
+      if (body.content !== undefined) {
+        detailContent.value = body.content
+        summary.value = { status: 'missing' }
+        summaryError.value = ''
+        notify(t('kb_text_saved'))
+      }
       editingDoc.value = false
     }
   } finally {
