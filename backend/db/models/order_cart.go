@@ -29,6 +29,9 @@ type OrderCart struct {
 	CustomerName string `gorm:"type:varchar(255);not null;default:''" json:"customer_name"`
 	Note         string `gorm:"type:varchar(1000);not null;default:''" json:"note"`
 	State        string `gorm:"type:mediumtext" json:"state"`
+	// Revision advances when the cart changes. Legacy carts start at zero.
+	Revision       uint64 `gorm:"not null;default:0" json:"-"`
+	CheckoutTurnID string `gorm:"type:varchar(191);not null;default:''" json:"-"`
 	// DraftID is the last confirmation draft sent for this cart; OrderCode is
 	// the Cloudify order it became.
 	DraftID   string    `gorm:"type:char(36);not null;default:''" json:"draft_id"`

@@ -299,10 +299,16 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 			}
 		}
 		grant, err := preparePersonalZaloDirectGrant(ctx, ai.cfg, req, options.identity, flow, options.scope, settings, plan, options.draft)
-		if err == nil && grant.erpPermissions != nil && grant.erpPermissions.PersonalZaloOrderScope != "" && plan.Allows("order_cart_update") {
-			if model := personalZaloCartReplyModel(ctx, channel, req); model != "" {
-				grant.erpPermissions.CartReplyModel = model
-				grant.permission, err = engine.SignPermissionToken(*grant.erpPermissions, ai.cfg.EncryptionKey)
+		if err == nil && grant.erpPermissions != nil && grant.erpPermissions.PersonalZaloOrderScope != "" {
+			p := grant.erpPermissions
+			if plan.Allows("order_cart_update") {
+				p.CartReplyModel = personalZaloCartReplyModel(ctx, channel, req)
+			}
+			if plan.Allows("order_cart_checkout") {
+				p.CartTurn = engine.NewCartTurn(ctx, req.MessageID, redactPersonalZaloInternbotSecrets(options.currentText))
+			}
+			if p.CartTurn != nil || p.CartReplyModel != "" {
+				grant.permission, err = engine.SignPermissionToken(*p, ai.cfg.EncryptionKey)
 			}
 		}
 		if err == nil && options.complaint {

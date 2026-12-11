@@ -148,12 +148,7 @@ func Save(ctx context.Context, action *models.OrderAction) error {
 		action.ExpiresAt = time.Now().Add(DraftTTL)
 	}
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&models.OrderAction{}).
-			Where("tenant_id = ? AND work_key = ? AND status = ?", action.TenantID, action.WorkKey, StatusPending).
-			Update("status", StatusSuperseded).Error; err != nil {
-			return err
-		}
-		return tx.Create(action).Error
+		return savePendingDraft(tx, action)
 	})
 	if err != nil {
 		return fmt.Errorf("save order draft: %w", err)
@@ -162,6 +157,15 @@ func Save(ctx context.Context, action *models.OrderAction) error {
 		db.RedisClient.Del(ctx, action.WorkKey+engine.PendingOptionsSuffix)
 	}
 	return nil
+}
+
+func savePendingDraft(tx *gorm.DB, action *models.OrderAction) error {
+	if err := tx.Model(&models.OrderAction{}).
+		Where("tenant_id = ? AND work_key = ? AND status = ?", action.TenantID, action.WorkKey, StatusPending).
+		Update("status", StatusSuperseded).Error; err != nil {
+		return err
+	}
+	return tx.Create(action).Error
 }
 
 // Pending returns the chat's live draft, if any.

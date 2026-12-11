@@ -2446,6 +2446,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if agentPlan.Allows("order_cart_update") {
 			permCtx.CartReplyModel = zaloOACartReplyModel(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, messageText, payload)
 		}
+		if allowed, _ := orderactions.WriteScope(&permCtx, orderactions.ResourceOrderCreate); allowed && agentPlan.Allows("order_cart_checkout") {
+			checkoutText := ""
+			if payload.SignatureVerified {
+				checkoutText = payload.Message.Text
+			}
+			permCtx.CartTurn = engine.NewCartTurn(ctx, turnID, checkoutText)
+		}
 		permCtx.Complaints = complaintCases
 		if complaintCases && len(nativeMentions) <= 20 {
 			permCtx.ComplaintMentions = nativeMentions
@@ -3182,6 +3189,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			langflowInput, systemPromptToUse = engine.AddZaloReplyGuide(langflowInput, systemPromptToUse, reconciliationGuide)
 		}
 
+		if permCtx.Retry && permCtx.CartTurn != nil {
+			if cart, _, open := orderactions.OpenCart(ctx, matchedChannel.TenantID, workKey); open && cart.CheckoutTurnID == permCtx.CartTurn.ID {
+				if draft, pending := orderactions.Pending(ctx, matchedChannel.TenantID, workKey); pending && draft.ID == cart.DraftID &&
+					draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == matchedGroup.ZaloGroupID && retryCartConfirmation(ctx, draft.ID) {
+					return deliverOAOrderDraftFallback(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, draft.Summary, draft)
+				}
+			}
+		}
+
 		// Drop any stale prompt-delivery receipt so this turn's [RICH_MESSAGE_SENT]
 		// is judged only on what the ERP handler did during THIS Langflow call.
 		engine.ClearPromptDelivery(ctx, workKey)
@@ -3422,16 +3438,18 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			case delivered:
 				log.Printf("[worker] suppressing model reply after ERP picker delivery")
 			case undelivered != "":
-				if sendErr := sendChatReply(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, undelivered); sendErr != nil {
-					return fmt.Errorf("failed to resend ERP prompt to Zalo: %w", sendErr)
-				}
+				var confirmation *models.OrderAction
 				if orderactions.UsesShortConfirmation(undelivered) {
 					if draft, ok := orderactions.Pending(ctx, matchedChannel.TenantID, workKey); ok &&
 						draft.Summary == undelivered && draft.ZaloUserID == payload.Sender.ID && draft.ZaloGroupID == matchedGroup.ZaloGroupID {
-						if err := orderactions.MarkConfirmationDelivered(ctx, draft.ID, time.Now()); err != nil {
-							log.Printf("[order_draft] fallback confirmation receipt unavailable: %v", err)
-						}
+						confirmation = draft
+					} else {
+						log.Printf("[order_draft] fallback confirmation is no longer current")
+						return nil
 					}
+				}
+				if err := deliverOAOrderDraftFallback(ctx, adapter, matchedGroup.ZaloGroupID, payload.Sender.ID, undelivered, confirmation); err != nil {
+					return err
 				}
 			case !known:
 				log.Printf("[worker] suppressing model marker without an ERP delivery receipt (sender=%s)", payload.Sender.ID)

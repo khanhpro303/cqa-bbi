@@ -28,10 +28,11 @@ Khách (hoặc nhân viên đặt hộ) có thể lên một đơn hoàn chỉnh
   - Màu tiếng Việt ("đen") được đổi sang giá trị trong kho ("Gloss Black") bằng prompt "Khớp màu, size, thương hiệu".
   - Không tìm thấy tên nào khớp: dùng tìm kiếm gần đúng, nhưng vẫn hỏi khách xác nhận sản phẩm gần nhất.
   - Giá lấy từ `DON_GIA_BAN`, tồn lấy từ báo cáo tồn 1.KHO-TONG (giữ 2 phút). Dòng vượt tồn được đánh dấu và không cho chốt.
-- Khi chốt: backend đọc lại giá và tồn, tạo bản nháp `order_actions` (gắn `cart_id`), gửi bản xác nhận đầy đủ, chờ **30 phút**.
-  - Khách sửa giỏ sau khi đã nhận bản xác nhận: bản cũ bị huỷ, agent gửi bản xác nhận mới. Trả lời "1" luôn chốt đúng danh sách khách thấy cuối cùng.
-  - Khách trả lời "2"/"huỷ": chưa lên đơn, giỏ vẫn giữ để sửa tiếp.
-  - Khách trả lời "1": ghi đơn lên Cloudify, gửi lời chốt (mã đơn, số sản phẩm, tạm tính), đóng giỏ.
+- Khi chốt: backend đọc lại giá và tồn, tạo bản nháp `order_actions` (gắn `cart_id`), gửi bản xác nhận đầy đủ, chờ **30 phút** trên Zalo OA và **10 phút** trên Zalo cá nhân.
+  - Khách bổ sung qua nhiều lượt thì bot gom vào một giỏ. Khách có thể nói tự nhiên khi đã đủ hàng. Nếu còn lựa chọn về sản phẩm, bot hỏi gộp trước khi gửi bản xác nhận.
+  - Khách sửa sau khi đã nhận bản xác nhận thì bản cũ hết hiệu lực. Bot tiếp tục gom và chờ khách yêu cầu chốt lại.
+  - Khách nhắn **BỎ NHÁP** thì giỏ vẫn giữ để sửa tiếp. Khi chính khách nhắn **XÁC NHẬN** sau khi nhận bản cuối, hệ thống ghi đơn lên Cloudify, gửi mã đơn và đóng giỏ.
+  - Internbot dùng cùng quy trình gom giỏ và chỉ soạn bản giả lập cho nhóm giám thị.
 - Khi giỏ đang mở, câu trả lời ngắn như "2", "ok", "cái carbon" không bị bộ phân loại coi là tán gẫu và đóng phiên.
 - Cron theo dõi đơn không gửi thêm tin "đơn đã được tạo" cho đơn khách vừa chốt trong chat, nhưng vẫn báo khi đơn đổi trạng thái.
 
@@ -45,7 +46,7 @@ Nếu khách chỉ rõ mã cha hoặc mã con để đặt thêm, chatbot kiểm
 
 AI Engine → **Prompt cho các tác vụ AI** → **Lên đơn qua chatbot (giỏ hàng)**. Phần này được nối vào system prompt của bot khi người chat có quyền tạo đơn hoặc đang có giỏ dở. Phần giỏ hàng hiện tại và quy ước `[RICH_MESSAGE_SENT]` do hệ thống thêm, không sửa được. Chỉ áp dụng khi kênh hoặc AI Engine có system prompt; nếu để trống, flow dùng prompt riêng trong Langflow và bot chỉ biết giỏ hàng qua tool.
 
-Sau khi deploy, mở node MCP Tools trong các flow Langflow v2 và làm mới danh sách tool để agent thấy 4 tool `order_cart_*`. Tool `draft_order_create` không còn được liệt kê (vẫn chạy cho flow chưa làm mới).
+Sau khi deploy, mở node MCP Tools trong các flow Langflow v2 và làm mới danh sách tool để agent thấy 4 tool `order_cart_*`. Các lượt Zalo dùng giỏ từ chối `draft_order_create`, vì vậy flow cũ cần làm mới danh sách tool để tiếp tục tạo đơn qua chat.
 
 ## Luồng xử lý (bản nháp sửa, huỷ đơn)
 

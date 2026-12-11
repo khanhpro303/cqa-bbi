@@ -194,6 +194,9 @@ func handleOrderDraftTool(ctx context.Context, tenantID, agentType, permissionTo
 	if permissions.TenantID != tenantID || permissions.AgentType != agentType {
 		return result(gin.H{"error": "forbidden_token"}, true)
 	}
+	if tool.Name == "draft_order_create" && permissions.CartTurn != nil {
+		return result(gin.H{"error": "cart_required", "message": "Dùng giỏ hàng để gom các món trước khi khách yêu cầu chốt."}, true)
+	}
 	approval := isOrderApprovalTool(tool.Name)
 	if approval && !orderApprovalToolAllowed(permissions) {
 		return result(gin.H{"error": "forbidden_scope", "message": "Phiên chat này chưa có quyền duyệt hoặc hủy duyệt đơn hàng."}, true)
