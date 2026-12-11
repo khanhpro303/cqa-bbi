@@ -108,15 +108,21 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 	const workRef = "saved-work"
 	var outgoing = map[string]string{}
 	activeQuestion := question
-	var denied, catalogImageMiss, saveFailed bool
+	var denied, catalogImageMiss, productHandover, saveFailed bool
 	var catalogImageMissReceipts int
 	var tracked []engine.InternalWorkTurn
+	const supplyAction = "Kiểm tra mũ nhỏ đúng cỡ cho mèo hoặc nhờ thu mua tìm mẫu phù hợp."
+	productReceipt := "T123456789012"
 	trackZaloOAWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
 		tracked = append(tracked, turn)
 		if saveFailed {
 			return casework.Result{}, errors.New("fixture database unavailable")
 		}
-		return casework.Result{Work: models.CustomerCase{ID: "work", WorkRef: workRef}, Event: models.CustomerCaseEvent{ID: "saved-event", CaseID: "work", Kind: "opened"}}, nil
+		work := models.CustomerCase{ID: "work", WorkRef: workRef}
+		if productHandover {
+			work.ReceiptCode = &productReceipt
+		}
+		return casework.Result{Work: work, Event: models.CustomerCaseEvent{ID: "saved-event", CaseID: "work", Kind: "opened"}}, nil
 	}
 	transport := http.DefaultTransport
 	http.DefaultTransport = stockTestTransport(func(req *http.Request) (*http.Response, error) {
@@ -133,8 +139,12 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 			reply := modelReply
 			if catalogImageMiss {
 				engine.RecordUnansweredLookup(req.Context(), permissions)
+				engine.RecordZaloProductLookupMiss(req.Context(), permissions)
 				catalogImageMissReceipts++
 				reply = engine.HumanReviewMarker
+			}
+			if productHandover {
+				reply = engine.HumanReviewMarker + "\n" + engine.ZaloProductRequestPrefix + " " + supplyAction
 			}
 			body = fmt.Sprintf(`{"provider":"Anthropic","outputs":[{"outputs":[{"results":{"message":{"text":%q,"properties":{"usage":{"input_tokens":11,"output_tokens":7,"model_name":"claude-haiku-4-5"}}}}}]}]}`, reply)
 		case "openapi.zalo.me/v3.0/oa/group/message":
@@ -229,5 +239,19 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 		!strings.Contains(outgoing[manager.ZaloGroupID], imageQuestion) || !strings.Contains(outgoing[manager.ZaloGroupID], "Mã KH: S084") {
 		t.Fatalf("S084 image miss must acknowledge the customer and alert staff with the right action: receipts=%d tracked=%+v outgoing=%v err=%v",
 			catalogImageMissReceipts, tracked, outgoing, err)
+	}
+
+	productHandover, catalogImageMiss = true, false
+	if err := run("unverified-product-request"); err != nil || len(tracked) != 3 || outgoing[manager.ZaloGroupID] != "" ||
+		strings.Contains(outgoing[source.ZaloGroupID], supplyAction) {
+		t.Fatalf("model output alone must not open or expose work: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
+	}
+	catalogImageMiss = true
+	imagePayload.Message.MsgID = "s084-product-request"
+	if err := runPayload(imagePayload); err != nil || catalogImageMissReceipts != 2 || len(tracked) != 4 ||
+		!tracked[3].RequireWork || tracked[3].StaffAction != supplyAction ||
+		!strings.Contains(outgoing[manager.ZaloGroupID], "Việc #"+productReceipt) ||
+		!strings.Contains(outgoing[manager.ZaloGroupID], supplyAction) || strings.Contains(outgoing[source.ZaloGroupID], supplyAction) {
+		t.Fatalf("verified product miss must save the request and send the real receipt to staff: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
 	}
 }

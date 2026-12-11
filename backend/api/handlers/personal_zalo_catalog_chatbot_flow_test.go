@@ -145,6 +145,8 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 		Tool   string `json:"tool_result"`
 	}
 	var flowCalls atomic.Int32
+	const supplyQuestion = "Em tìm giúp anh 2 miếng lót MX436 bán rời nhé"
+	const supplyAction = "Kiểm tra mã lót bán rời cho MX436 hoặc đề nghị thu mua 2 miếng."
 	chatbotReply := taiDatCatalogReplayReply(t, "chatbot", "Dạ, mẫu Frontier G.Titanium Red nhân viên báo hết 3XL; mẫu LS2 MX701 Explorer Carbon – Edge Fluo Orange còn 3XL ạ.")
 	flow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if request.Method == http.MethodGet {
@@ -181,6 +183,10 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 		if strings.Contains(captured.Input, taiDatCatalogQuestion) {
 			captured.Tool = runCatalogReplayTool(t, tenantID, captured.System+"\n"+captured.Input, request)
 			reply = chatbotReply
+		}
+		if strings.Contains(captured.Input, supplyQuestion) {
+			engine.RecordZaloProductLookupMiss(request.Context(), permission)
+			reply = engine.HumanReviewMarker + "\n" + engine.ZaloProductRequestPrefix + " " + supplyAction
 		}
 		_, _ = fmt.Fprintf(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, reply)
 	}))
@@ -247,8 +253,27 @@ func TestPersonalZaloCatalogImageChatbotFlowAfterFortyMinutes(t *testing.T) {
 		t.Fatalf("old quoted work was not updated quietly before Chatbot: status=%d body=%s linked=%d flow=%d/%d",
 			linkedResponse.Code, linkedResponse.Body, linkedCalls.Load(), flowCalls.Load(), beforeLinkedFlow)
 	}
+	replayCapture := captured
+	channel.Metadata = `{"handover_alert_group_id":"fixture-admin","complaint_cases":true}`
+	previousTrack := trackPersonalZaloInternalWork
+	t.Cleanup(func() { trackPersonalZaloInternalWork = previousTrack })
+	var savedTurn engine.InternalWorkTurn
+	code := "T123456789012"
+	trackPersonalZaloInternalWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
+		savedTurn = turn
+		return casework.Result{Work: models.CustomerCase{ID: "supply-case", ReceiptCode: &code},
+			Event: models.CustomerCaseEvent{ID: "supply-event", CaseID: "supply-case", Kind: "opened"}}, nil
+	}
+	supply := followup
+	supply.RequestID, supply.MessageID, supply.Text, supply.ZaloReply = "supply-request", "supply-message", supplyQuestion, nil
+	supplyResponse := postSignedCatalogReplayTurn(t, router, path, supply, importSecret, gatewaySecret)
+	if err := json.Unmarshal(supplyResponse.Body.Bytes(), &result); err != nil || supplyResponse.Code != http.StatusOK ||
+		!savedTurn.RequireWork || savedTurn.StaffAction != supplyAction || !strings.Contains(result.Reply, "Mã tiếp nhận #"+code) || strings.Contains(result.Reply, supplyAction) {
+		t.Fatalf("product request must save the admin action and return only the real receipt: status=%d body=%s work=%+v err=%v",
+			supplyResponse.Code, supplyResponse.Body, savedTurn, err)
+	}
 	if captureDir := os.Getenv("CQA_CAPTURE_CATALOG_REPLAY"); captureDir != "" {
-		encoded, err := json.MarshalIndent(captured, "", "  ")
+		encoded, err := json.MarshalIndent(replayCapture, "", "  ")
 		if err != nil {
 			t.Fatal(err)
 		}

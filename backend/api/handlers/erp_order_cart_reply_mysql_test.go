@@ -35,8 +35,8 @@ func TestMySQLS062CartReplay(t *testing.T) {
 			}
 			return models.CachedProduct{}, false
 		},
-		search: func(context.Context, string) ([]cartProductLine, bool, error) {
-			return []cartProductLine{visor}, true, nil
+		search: func(context.Context, string, string, string) ([]cartProductLine, cartSearchMatch, error) {
+			return []cartProductLine{visor}, cartFuzzyMatch, nil
 		},
 		line: func(context.Context, string) (cartProductLine, bool) { return visor, true },
 	}}

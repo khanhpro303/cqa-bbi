@@ -12,7 +12,7 @@
           clearable
           hide-details
           style="max-width: 200px"
-          @update:model-value="loadLogs"
+          @update:model-value="onFilterChanged"
         />
         <DeleteLogsDialog
           v-if="canManage"
@@ -87,8 +87,9 @@ function onDeleted(count: number) {
   loadLogs()
 }
 
-const actionOptions = [
+const actionOptions = computed(() => [
   { title: 'Kênh & Chatbot', value: 'channel' },
+  { title: t('nav_knowledge'), value: 'knowledge.' },
   { title: 'Cấu hình AI', value: 'ai' },
   { title: 'Cấu hình ERP', value: 'erp' },
   { title: 'Chiến dịch', value: 'campaign' },
@@ -100,10 +101,15 @@ const actionOptions = [
   { title: 'Job Delete', value: 'job.delete' },
   { title: 'Notification', value: 'notification' },
   { title: 'Settings', value: 'settings' },
-]
+])
 
 onMounted(() => loadLogs())
 watch(page, () => loadLogs())
+
+function onFilterChanged() {
+  if (page.value === 1) return loadLogs()
+  page.value = 1
+}
 
 async function loadLogs() {
   const params: Record<string, any> = { page: page.value, per_page: perPage }

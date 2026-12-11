@@ -239,18 +239,29 @@ func appendOrderGroupCodes(ctx context.Context, text string) string {
 	if len(group) < 2 || strings.TrimSpace(text) == "" {
 		return text
 	}
-	seen := make(map[string]bool)
-	var codes []string
-	for _, event := range group {
-		code := strings.ToUpper(strings.TrimSpace(event.OrderCode))
-		_, suffix, ok := SplitOrderCode(code)
-		if ok && suffix > 0 && !seen[code] {
-			seen[code] = true
-			codes = append(codes, code)
-		}
-	}
+	codes, _ := orderProgressChildCodes(group)
 	if len(codes) == 0 {
 		return text
 	}
 	return strings.TrimSpace(text) + "\nCác đơn con: " + strings.Join(codes, ", ")
+}
+
+func orderProgressChildCodes(group []models.CloudifyOrderEvent) ([]string, bool) {
+	seen := make(map[string]bool)
+	var codes []string
+	var includesParent bool
+	for _, event := range group {
+		code := strings.ToUpper(strings.TrimSpace(event.OrderCode))
+		_, suffix, ok := SplitOrderCode(code)
+		if !ok {
+			continue
+		}
+		if suffix == 0 {
+			includesParent = true
+		} else if !seen[code] {
+			seen[code] = true
+			codes = append(codes, code)
+		}
+	}
+	return codes, includesParent
 }

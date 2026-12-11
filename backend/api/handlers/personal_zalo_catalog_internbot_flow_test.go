@@ -46,6 +46,8 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		base              = "/api/internal/chatbot/personal-zalo"
 		staffReply        = "Dạ con này 3X ko còn anh, anh đổi qua 2X nha"
 		defaultStockReply = "Dạ anh, mẫu trong ảnh đã hết 3XL. Hiện Nón Đường Núi A17 và Nón Đường Núi B26 còn size 3XL, anh xem giúp em mẫu nào phù hợp nhé."
+		supplyQuestion    = "Anh cần 2 chốt kính MX436 bán rời, em tìm giúp anh"
+		supplyAction      = "Kiểm tra khả năng tách 2 chốt kính MX436 từ bộ hoặc đề nghị thu mua."
 	)
 	t.Setenv("JWT_SECRET", gatewaySecret)
 	t.Setenv("ENCRYPTION_KEY", encryptionKey)
@@ -165,6 +167,7 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 			return
 		}
 		if originalPhoto := strings.Contains(request.Messages[1].Content, taiDatCatalogPhotoCaption); !originalPhoto &&
+			!strings.Contains(request.Messages[1].Content, supplyQuestion) &&
 			(!strings.Contains(request.Messages[1].Content, taiDatCatalogQuestion) || !strings.Contains(request.Messages[1].Content, staffReply)) {
 			t.Errorf("classifier lost the question or staff stock fact: %s", request.Messages[1].Content)
 		}
@@ -215,6 +218,10 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		if strings.Contains(captured.Input, taiDatCatalogQuestion) {
 			captured.Tool = runCatalogReplayTool(t, channel.TenantID, captured.System+"\n"+captured.Input, r)
 			reply = modelReply
+		}
+		if strings.Contains(captured.Input, supplyQuestion) {
+			engine.RecordZaloProductLookupMiss(r.Context(), permission)
+			reply = engine.HumanReviewMarker + "\nPhản hồi khách: Dạ, em sẽ nhờ nhân viên kiểm tra ạ.\nViệc cần làm: " + engine.ZaloProductRequestPrefix + " " + supplyAction
 		}
 		_, _ = fmt.Fprintf(w, `{"provider":"openai","model":"catalog-internbot-fixture","input_tokens":1,"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, reply)
 	}))
@@ -311,11 +318,31 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		}
 	}
 
+	replayCapture := captured
+	previousTrack := trackPersonalZaloInternalWork
+	t.Cleanup(func() { trackPersonalZaloInternalWork = previousTrack })
+	var savedTurn engine.InternalWorkTurn
+	code := "T123456789012"
+	trackPersonalZaloInternalWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
+		savedTurn = turn
+		return casework.Result{Work: models.CustomerCase{ID: "supply-case", ReceiptCode: &code},
+			Event: models.CustomerCaseEvent{ID: "supply-event", CaseID: "supply-case", Kind: "opened", Text: supplyAction}}, nil
+	}
+	supply := followup
+	supply.RequestID, supply.MessageID, supply.Text, supply.ZaloReply = uuid.NewString(), "supply-message", supplyQuestion, nil
+	supplyResponse := postSignedCatalogReplayTurn(t, router, base, supply, importSecret, gatewaySecret)
+	if err := json.Unmarshal(supplyResponse.Body.Bytes(), &result); err != nil || supplyResponse.Code != http.StatusOK ||
+		!savedTurn.RequireWork || savedTurn.StaffAction != supplyAction || result.Reply != "" || result.Delivery.GroupID != mode.SupervisorGroupID ||
+		!strings.Contains(result.Delivery.Text, "Việc #"+code) || !strings.Contains(result.Delivery.Text, supplyAction) {
+		t.Fatalf("product request must reach supervisor with the saved receipt: status=%d body=%s work=%+v err=%v",
+			supplyResponse.Code, supplyResponse.Body, savedTurn, err)
+	}
+
 	if fixtureDir := os.Getenv("CQA_CAPTURE_CATALOG_REPLAY"); fixtureDir != "" {
 		if err := os.MkdirAll(fixtureDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		capture, err := json.MarshalIndent(captured, "", "  ")
+		capture, err := json.MarshalIndent(replayCapture, "", "  ")
 		if err != nil {
 			t.Fatal(err)
 		}

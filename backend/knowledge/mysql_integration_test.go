@@ -310,7 +310,7 @@ func TestTaggedSearchMySQL(t *testing.T) {
 
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := liveChunks(cancelled, tenant, documentScope{publicOnly: true}, []string{debt.ID}); !errors.Is(err, context.Canceled) {
+	if _, err := liveChunks(db.DB.WithContext(cancelled), tenant, documentScope{publicOnly: true}, []string{debt.ID}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("vector chunk lookup ignored cancellation: %v", err)
 	}
 	if _, err := NewService(nil, nil).SearchTagged(cancelled, tenant, "public", "thanh toán 30 ngày", 5, nil); !errors.Is(err, context.Canceled) {

@@ -84,7 +84,9 @@ func main() {
 
 	// Chatbot knowledge base: finish indexing that a restart interrupted.
 	knowledge.SetEnvDefaults(cfg.ChatMemory.UnstructuredAPIURL, cfg.ChatMemory.UnstructuredAPIKey)
-	knowledge.Default().ResumePending()
+	knowledgeService := knowledge.Default()
+	knowledgeService.ResumePending()
+	go knowledgeService.RunIndexRetries(memoryCtx)
 
 	importCtx, stopImports := context.WithCancel(context.Background())
 	defer stopImports()

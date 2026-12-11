@@ -37,6 +37,14 @@ const AudienceField = defineComponent({
     onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLSelectElement).value),
   }, [h('option', { value: 'public' }), h('option', { value: 'internal' })]),
 })
+const TextAreaField = defineComponent({
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  setup: (props, { emit }) => () => h('textarea', {
+    value: props.modelValue,
+    onInput: (event: Event) => emit('update:modelValue', (event.target as HTMLTextAreaElement).value),
+  }),
+})
 
 function mountLinkImport() {
   return shallowMount(Knowledge, {
@@ -134,7 +142,9 @@ describe('Knowledge page', () => {
   it('opens the saved document with the original attachment draft when upload fails', async () => {
     const textDoc = { ...doc, source: 'text' }
     mocks.get.mockImplementation(async (path: string) => ({
-      data: path === `${base}/${doc.id}` ? { document: textDoc, images: [], summary: { status: 'missing' } } : { documents: [textDoc] },
+      data: path === `${base}/${doc.id}`
+        ? { document: textDoc, images: [], summary: { status: 'missing' }, content: 'Điều kiện bảo hành' }
+        : { documents: [textDoc] },
     }))
     mocks.post.mockResolvedValueOnce({ data: textDoc }).mockRejectedValueOnce(new Error('upload failed'))
     const wrapper = shallowMount(Knowledge, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
@@ -196,6 +206,38 @@ describe('Knowledge page', () => {
     await flushPromises()
     await (wrapper.vm as any).patchDoc(doc, { enabled: false })
     expect(mocks.patch).toHaveBeenCalledWith('/tenants/tenant-1/knowledge/d1', { enabled: false })
+  })
+
+  it('opens an existing manual document with its saved text and replaces the content', async () => {
+    const manual = { ...doc, source: 'text', file_name: '' }
+    const original = 'Nội dung bảo hành\n\n-  Thời hạn 6 tháng'
+    const updated = original.replace('6 tháng', '12 tháng')
+    mocks.get.mockImplementation(async (path: string) => ({
+      data: path === `${base}/${manual.id}`
+        ? { document: manual, summary: { status: 'ready', text: 'Tóm tắt cũ' }, content: original }
+        : { documents: [manual] },
+    }))
+    mocks.patch.mockResolvedValue({ data: manual })
+    const wrapper = shallowMount(Knowledge, {
+      global: { mocks: { $t: (k: string) => k }, stubs: { VTextarea: TextAreaField }, renderStubDefaultSlot: true },
+    })
+    try {
+      await flushPromises()
+      await wrapper.get('.document-link').trigger('click')
+      await flushPromises()
+      expect(mocks.get).toHaveBeenCalledWith(`${base}/${manual.id}`, { params: { include_content: true } })
+      await wrapper.get('[data-testid="kb-edit-document"]').trigger('click')
+      const textarea = wrapper.get<HTMLTextAreaElement>('[data-testid="kb-edit-content"]')
+      expect(textarea.element.value).toBe(original)
+      await textarea.setValue(updated)
+      await wrapper.get('[data-testid="kb-save-document"]').trigger('click')
+      await flushPromises()
+      expect(mocks.patch).toHaveBeenCalledWith(`${base}/${manual.id}`, { content: updated })
+      expect(wrapper.text()).not.toContain('Tóm tắt cũ')
+      expect(wrapper.text()).toContain('kb_text_saved')
+    } finally {
+      wrapper.unmount()
+    }
   })
 
   it('imports a public URL with the chosen audience and reloads the processing document', async () => {
