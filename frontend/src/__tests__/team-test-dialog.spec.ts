@@ -4,7 +4,7 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import TeamTestDialog from '../components/ai-agents/TeamTestDialog.vue'
 import type { Agent, Audience, Team } from '../components/ai-agents/types'
 
-const mocks = vi.hoisted(() => ({ post: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (key: string) => key, te: (key: string) => key.startsWith('ag_test_') }),
@@ -25,14 +25,30 @@ const team: Team = {
   channels: [], silent: [],
 }
 
-beforeEach(() => mocks.post.mockReset())
+beforeEach(() => {
+  mocks.get.mockReset().mockResolvedValue({ data: { items: [] } })
+  mocks.post.mockReset()
+})
 
-function mountDialog() {
+function mountDialog(canStaff = false) {
   return shallowMount(TeamTestDialog, {
-    props: { modelValue: false, tenantId: 'tenant-1', team, canStaff: false },
+    props: { modelValue: false, tenantId: 'tenant-1', team, canStaff },
     global: {
-      mocks: { $t: (key: string) => key },
+      mocks: { $t: (key: string, params?: Record<string, unknown>) => [key, ...Object.values(params ?? {})].join(' ') },
       stubs: {
+        VAutocomplete: {
+          props: ['items'],
+          emits: ['update:modelValue', 'update:search'],
+          template: `<div>
+            <input @input="$emit('update:search', $event.target.value)" />
+            <button v-for="item in items" :key="item.key" @click="$emit('update:modelValue', item)">{{ item.title }}</button>
+          </div>`,
+        },
+        VSelect: {
+          props: ['items'],
+          emits: ['update:modelValue'],
+          template: `<div><button v-for="item in items" :key="item.value ?? item" @click="$emit('update:modelValue', item.value ?? item)">{{ item.title ?? item }}</button></div>`,
+        },
         VSwitch: {
           emits: ['update:modelValue'],
           template: `<button type="button" @click="$emit('update:modelValue', true)" />`,
@@ -70,6 +86,82 @@ it('routes a message and continues the chat with the chosen agent', async () => 
   await flushPromises()
   expect(mocks.post.mock.calls[1][1]).toMatchObject({ current_agent: 'cong-no', reply: true })
   expect(wrapper.get('[data-testid="test-reply-text"]').text()).toBe('Dạ anh còn nợ...')
+})
+
+it('tests as a selected Zalo group and renders the actual tool calls and returned SKUs', async () => {
+  const wrapper = mountDialog(true)
+  const vm = wrapper.vm as unknown as { message: string, reply: boolean, run: () => Promise<void> }
+  mocks.get.mockImplementation((_url, { params }) => Promise.resolve({ data: { items: params.search ? [
+    { id: 'zalo-1', type: 'group', name: 'Cửa hàng Việt', customer_codes: ['S007', 'S014'] },
+  ] : [] } }))
+
+  await wrapper.setProps({ modelValue: true })
+  vm.reply = true
+  vm.message = 'Mẫu này có size XL không?'
+  await wrapper.vm.$nextTick()
+  const picker = wrapper.get('[data-testid="test-context"]')
+  await picker.get('input').setValue('Cửa hàng')
+  await vi.waitFor(() => expect(picker.find('button').exists()).toBe(true))
+  expect(mocks.get).toHaveBeenLastCalledWith('/tenants/tenant-1/ai-agents/test-contexts', expect.objectContaining({ params: { search: 'Cửa hàng' } }))
+  await picker.get('button').trigger('click')
+
+  await vm.run()
+  expect(mocks.post).not.toHaveBeenCalled()
+  await wrapper.get('[data-testid="test-context-code"]').findAll('button')[1]!.trigger('click')
+  mocks.post.mockResolvedValueOnce({ data: {
+    agent: { id: 'a1', key: 'ban-hang', name: 'ban-hang' }, reply: 'Dạ có size XL.',
+    tool_calls: [{ name: 'search_product_variants', status: 'ok', skus: ['FF800-XL'] }, { name: 'inventory_by_sku', status: 'blocked' }],
+  } })
+
+  await vm.run()
+  expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/ai-agents/test', expect.objectContaining({
+    context_type: 'group', context_id: 'zalo-1', customer_code: 'S014', reply: true,
+  }))
+  const trace = wrapper.get('[data-testid="test-tool-calls"]').text()
+  expect(trace).toContain('search_product_variants')
+  expect(trace).toContain('FF800-XL')
+  expect(trace).toContain('inventory_by_sku')
+  expect(trace).toContain('ag_test_tool_blocked')
+  wrapper.unmount()
+})
+
+it('discards an in-flight ERP result when switching to staff', async () => {
+  const wrapper = mountDialog(true)
+  const vm = wrapper.vm as unknown as { audience: string, message: string, reply: boolean, run: () => Promise<void> }
+  mocks.get.mockResolvedValue({ data: { items: [{ id: 'customer-1', type: 'customer', name: 'Cửa hàng Việt', customer_codes: ['S007'] }] } })
+
+  await wrapper.setProps({ modelValue: true })
+  vm.reply = true
+  vm.message = 'Cho hỏi mã hàng này'
+  await wrapper.vm.$nextTick()
+  const picker = wrapper.get('[data-testid="test-context"]')
+  await vi.waitFor(() => expect(picker.find('button').exists()).toBe(true))
+  await picker.get('button').trigger('click')
+
+  let completeRequest: () => void = () => {}
+  mocks.post.mockReturnValueOnce(new Promise(resolve => {
+    completeRequest = () => resolve({ data: {
+      agent: { id: 'a1', key: 'ban-hang', name: 'ban-hang' }, reply: 'Dạ có.', session_id: 'old-erp-session',
+      tool_calls: [{ name: 'search_product_variants', status: 'ok', skus: ['FF800-XL'] }],
+    } })
+  }))
+  const running = vm.run()
+  expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/ai-agents/test', expect.objectContaining({
+    context_type: 'customer', context_id: 'customer-1', customer_code: 'S007',
+  }))
+  vm.audience = 'staff'
+  await wrapper.vm.$nextTick()
+  completeRequest()
+  await running
+
+  expect(wrapper.find('[data-testid="test-context"]').exists()).toBe(false)
+  expect(wrapper.find('[data-testid="test-tool-calls"]').exists()).toBe(false)
+  mocks.post.mockResolvedValueOnce({ data: { silent: true } })
+  await vm.run()
+  expect(mocks.post).toHaveBeenLastCalledWith('/tenants/tenant-1/ai-agents/test', {
+    team_id: 't1', audience: 'staff', message: 'Cho hỏi mã hàng này', current_agent: '', reply: true, session_id: '',
+  })
+  wrapper.unmount()
 })
 
 it('keeps the routing result when the reply cannot run', async () => {
