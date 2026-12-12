@@ -1204,6 +1204,8 @@ export default {
   campaign_debt_template_upcoming: "Upcoming payment template",
   campaign_debt_template_due: "Due today template",
   campaign_debt_template_overdue: "Overdue template",
+  campaign_debt_template_use_summary: "Use summary template",
+  campaign_debt_template_use_details: "Use order details template",
   campaign_debt_template_hint: "Leave blank to use the built-in text (shown greyed out). Available variables:",
   campaign_debt_template_too_long: "Templates are limited to 2,000 characters.",
   campaign_debt_template_bad_variable: "{name} is not in the list below.",

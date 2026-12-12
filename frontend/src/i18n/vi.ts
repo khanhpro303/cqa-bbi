@@ -1204,6 +1204,8 @@ export default {
   campaign_debt_template_upcoming: "Mẫu tin sắp đến hạn",
   campaign_debt_template_due: "Mẫu tin đến hạn",
   campaign_debt_template_overdue: "Mẫu tin quá hạn",
+  campaign_debt_template_use_summary: "Dùng mẫu tổng hợp",
+  campaign_debt_template_use_details: "Dùng mẫu chi tiết theo đơn",
   campaign_debt_template_hint: "Để trống để dùng mẫu có sẵn (chữ mờ trong ô). Các biến dùng được:",
   campaign_debt_template_too_long: "Mẫu tối đa 2.000 ký tự.",
   campaign_debt_template_bad_variable: "Biến {name} không có trong danh sách bên dưới.",

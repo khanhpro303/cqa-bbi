@@ -16,6 +16,13 @@ var reminderVariables = []string{
 	"closing_balance", "next_due_date", "next_due_amount", "days_until_due", "overdue_days", "upcoming_days",
 }
 
+const (
+	overdueOrdersVariable = "overdue_orders"
+	maxReminderRunes      = 2000
+	// Cap the generated list so a normal detailed notice fits one OA text.
+	maxDetailedNoticeRunes = 1800
+)
+
 // Notice kinds used by scheduled debt notices (CRM campaign "Nhắc công nợ").
 const (
 	NoticeUpcoming = "upcoming"
@@ -26,8 +33,16 @@ const (
 // ReminderVariables lists the placeholders a reminder template may use.
 func ReminderVariables() []string { return slices.Clone(reminderVariables) }
 
+// NoticeVariables includes the additional placeholder available in CRM campaigns.
+func NoticeVariables() []string { return append(ReminderVariables(), overdueOrdersVariable) }
+
 // ValidateTemplate checks one reminder template.
 func ValidateTemplate(template string) error { return validateTemplate(template) }
+
+// ValidateNoticeTemplate checks a CRM campaign's reminder template.
+func ValidateNoticeTemplate(template string) error {
+	return validateTemplate(template, overdueOrdersVariable)
+}
 
 // NoticeTemplate is the built-in text of a scheduled notice kind, used when
 // the campaign left its template empty. Notices are text only, so unlike the
@@ -48,6 +63,14 @@ const (
 	defaultOverdueNotice = "Chào anh/chị {{customer_name}}, tính đến ngày {{as_of}}, anh/chị có {{overdue_amount}} {{currency}} công nợ đã quá hạn (lâu nhất {{overdue_days}} ngày, từ ngày {{oldest_due_date}}). Tổng công nợ hiện tại là {{closing_balance}} {{currency}}. Anh/chị giúp em xác nhận thời gian thanh toán nhé. Em cảm ơn anh/chị."
 )
 
+// DetailedOverdueNotice is an optional CRM campaign template.
+const DetailedOverdueNotice = `QUÁ HẠN THANH TOÁN
+Em chào anh/chị {{customer_name}}!
+Tổng công nợ cho đến {{as_of}} là {{closing_balance}} {{currency}}. Các đơn hàng quá hạn thanh toán gồm:
+{{overdue_orders}}
+Tổng công nợ quá hạn cần thanh toán ngay là {{overdue_amount}}
+Anh/chị {{customer_name}} vui lòng hoàn tất thanh toán trong hôm nay để tránh gián đoạn dịch vụ/đơn hàng. Nếu đã thanh toán, xin phép bỏ qua tin nhắn này.`
+
 var reminderPlaceholder = regexp.MustCompile(`\{\{\s*([a-z_]+)\s*\}\}`)
 
 const (
@@ -57,12 +80,12 @@ const (
 	defaultUpcomingReminder = "Chào anh/chị {{customer_name}}, theo công nợ ngày {{as_of}}, khoản {{next_due_amount}} {{currency}} sẽ đến hạn ngày {{next_due_date}} (còn {{days_until_due}} ngày). Em báo trước để anh/chị thuận tiện sắp xếp thanh toán. Em cảm ơn anh/chị."
 )
 
-func validateTemplate(template string) error {
-	if strings.ContainsRune(template, 0) || utf8.RuneCountInString(template) > 2000 {
+func validateTemplate(template string, extraVariables ...string) error {
+	if strings.ContainsRune(template, 0) || utf8.RuneCountInString(template) > maxReminderRunes {
 		return errors.New("Mỗi mẫu nhắc công nợ được tối đa 2.000 ký tự.")
 	}
 	for _, match := range reminderPlaceholder.FindAllStringSubmatch(template, -1) {
-		if !slices.Contains(reminderVariables, match[1]) {
+		if !slices.Contains(reminderVariables, match[1]) && !slices.Contains(extraVariables, match[1]) {
 			return fmt.Errorf("Biến mẫu nhắc công nợ không được hỗ trợ: %s", match[0])
 		}
 	}
@@ -97,7 +120,7 @@ func Reminder(report Report, customer Customer, template string) (string, error)
 	return render(report, customer, template)
 }
 
-// Render fills a template from one customer in this report without checking
+// Render fills a CRM notice template from one customer in this report without checking
 // whether a reminder is due. An empty template uses the default for the
 // customer's most urgent amount.
 func Render(report Report, customer Customer, template string) (string, error) {
@@ -105,10 +128,10 @@ func Render(report Report, customer Customer, template string) (string, error) {
 	if !found {
 		return "", errors.New("Không tìm thấy khách hàng trong báo cáo công nợ.")
 	}
-	return render(report, customer, template)
+	return render(report, customer, template, overdueOrdersVariable)
 }
 
-func render(report Report, customer Customer, template string) (string, error) {
+func render(report Report, customer Customer, template string, extraVariables ...string) (string, error) {
 	totals := customer.Totals
 	template = strings.TrimSpace(template)
 	if template == "" {
@@ -124,7 +147,7 @@ func render(report Report, customer Customer, template string) (string, error) {
 			template += defaultCreditReminder
 		}
 	}
-	if err := validateTemplate(template); err != nil {
+	if err := validateTemplate(template, extraVariables...); err != nil {
 		return "", err
 	}
 	name := customer.Name
@@ -141,11 +164,24 @@ func render(report Report, customer Customer, template string) (string, error) {
 		"next_due_amount": customer.NextDueAmount.display(), "days_until_due": strconv.Itoa(customer.DaysUntilNextDue),
 		"overdue_days": strconv.Itoa(customer.MaxOverdueDays), "upcoming_days": strconv.Itoa(report.upcomingWindow()),
 	}
-	message := reminderPlaceholder.ReplaceAllStringFunc(template, func(placeholder string) string {
-		key := reminderPlaceholder.FindStringSubmatch(placeholder)[1]
-		return values[key]
-	})
-	if strings.ContainsRune(message, 0) || utf8.RuneCountInString(message) > 2000 {
+	fillTemplate := func() (string, int) {
+		uses := 0
+		message := reminderPlaceholder.ReplaceAllStringFunc(template, func(placeholder string) string {
+			key := reminderPlaceholder.FindStringSubmatch(placeholder)[1]
+			if key == overdueOrdersVariable {
+				uses++
+			}
+			return values[key]
+		})
+		return message, uses
+	}
+	message, overdueOrdersUses := fillTemplate()
+	if overdueOrdersUses > 0 {
+		budget := (maxDetailedNoticeRunes - utf8.RuneCountInString(message)) / overdueOrdersUses
+		values[overdueOrdersVariable] = overdueOrderList(report, customer.Documents, budget)
+		message, _ = fillTemplate()
+	}
+	if strings.ContainsRune(message, 0) || utf8.RuneCountInString(message) > maxReminderRunes {
 		return "", errors.New("Tin nhắn sau khi điền số liệu không hợp lệ hoặc vượt 2.000 ký tự.")
 	}
 	return message, nil

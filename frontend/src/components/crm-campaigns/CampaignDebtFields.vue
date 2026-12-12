@@ -96,6 +96,26 @@
           variant="outlined"
           density="comfortable"
         />
+        <div class="d-flex flex-wrap ga-2 mt-2">
+          <v-btn
+            type="button"
+            size="small"
+            variant="tonal"
+            :disabled="!debt.overdueTemplate"
+            @click="debt.overdueTemplate = ''"
+          >
+            {{ $t('campaign_debt_template_use_summary') }}
+          </v-btn>
+          <v-btn
+            v-if="defaults?.overdueDetailedTemplate"
+            type="button"
+            size="small"
+            variant="tonal"
+            @click="debt.overdueTemplate = defaults?.overdueDetailedTemplate ?? ''"
+          >
+            {{ $t('campaign_debt_template_use_details') }}
+          </v-btn>
+        </div>
       </template>
     </v-card>
 
@@ -127,7 +147,7 @@ const debt = defineModel<CampaignDebt>({ required: true })
 const defaults = ref<CampaignDebtDefaults | null>(null)
 const defaultsError = ref(false)
 
-const variables = computed<readonly string[]>(() => defaults.value?.variables ?? reminderTokens)
+const variables = computed<readonly string[]>(() => defaults.value?.variables ?? [...reminderTokens, 'overdue_orders'])
 const anyKind = computed(() => debt.value.upcomingEnabled || debt.value.dueEnabled || debt.value.overdueEnabled)
 const overdueSummary = computed(() => {
   const times = Number(debt.value.overdueMaxReminders) || 0
