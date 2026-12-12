@@ -30,6 +30,7 @@ func dongNghiepField(typ, description string) map[string]any {
 }
 
 const dongNghiepTimeFormat = "Giờ địa phương dạng YYYY-MM-DD HH:MM."
+const dongNghiepReminderChannelHelp = "Tên hoặc ID của kênh Zalo OA hay Zalo cá nhân đã cấu hình. Dùng \"default\" để nhắc theo nơi gửi việc. Có thể đổi riêng kênh mà không đổi lịch."
 
 // dongNghiepMCPTools are the Đồng nghiệp tools. How and when to use them is
 // the editable guide in AI Engine (engine.PromptInternalWorkGuide); the
@@ -52,7 +53,8 @@ func dongNghiepMCPTools() []erpMCPTool {
 		dongNghiepMCPTool(agents.ToolInternalWorkPlan,
 			"Soạn và kiểm tra một lần giao việc (mỗi người nhận một thẻ), chưa tạo và chưa gửi gì. "+
 				"ready=true kèm plan_id và summary khi đủ điều kiện; ready=false kèm problems (code, assignee...) và assignable_staff, groups khi cần chọn lại. "+
-				"available_files là file và ảnh người nhắn đã gửi trong 30 phút qua. Gọi lại để sửa; bản mới thay bản cũ.",
+				"available_files là file và ảnh người nhắn đã gửi trong 30 phút qua. Gọi lại để sửa; bản mới thay bản cũ. "+
+				"Mặc định gửi và nhắc qua kênh đang chat, báo tiến độ cho người giao trong cuộc chat này. Nếu chọn nhóm nội bộ thì mặc định gửi và nhắc trong nhóm đó. Nhắc riêng trên kênh khác chỉ khi người dùng yêu cầu.",
 			[]string{"title", "assignees"}, map[string]any{
 				"assignees":            stringList("Người nhận: tên như người giao viết (có thể kèm @), tên trong tag Zalo, hoặc id trong assignable_staff."),
 				"title":                dongNghiepField("string", "Tên việc ngắn, tối đa 200 ký tự."),
@@ -62,6 +64,7 @@ func dongNghiepMCPTools() []erpMCPTool {
 				"remind_every_minutes": dongNghiepField("integer", "Nhắc lặp lại mỗi bấy nhiêu phút tới khi xong (60 tới 10080), cần remind_at. 0 là nhắc một lần."),
 				"files":                stringList("File gửi kèm: id trong available_files, hoặc [\"all\"] cho tất cả. Để trống khi không gửi file."),
 				"group":                dongNghiepField("string", "Tên nhóm Zalo nội bộ để gửi việc vào nhóm và tag người nhận. Để trống để nhắn riêng từng người."),
+				"reminder_channel":     dongNghiepField("string", dongNghiepReminderChannelHelp),
 			}),
 		dongNghiepMCPTool(agents.ToolInternalWorkCommit,
 			"Tạo thẻ và gửi việc theo plan_id của internal_work_plan sau khi người giao đồng ý. "+
@@ -78,13 +81,14 @@ func dongNghiepMCPTools() []erpMCPTool {
 				"note":   dongNghiepField("string", "Ghi chú: lý do, vướng mắc, kết quả."),
 			}),
 		dongNghiepMCPTool(agents.ToolInternalWorkReminder,
-			"Đổi lịch nhắc của một việc người nhắn đã giao: đặt giờ nhắc mới (có thể lặp lại), nhắc ngay một lần, hoặc dừng nhắc.",
+			"Đổi kênh hoặc lịch nhắc của một việc người nhắn đã giao. Có thể đặt giờ mới, nhắc ngay một lần hoặc dừng nhắc. Bỏ qua reminder_channel để giữ nguyên kênh đã chọn.",
 			[]string{"ref"}, map[string]any{
-				"ref":           dongNghiepField("string", "Mã việc (T + 12 số)."),
-				"remind_at":     dongNghiepField("string", "Giờ nhắc mới. "+dongNghiepTimeFormat),
-				"every_minutes": dongNghiepField("integer", "Nhắc lặp lại mỗi bấy nhiêu phút (60 tới 10080), cần remind_at."),
-				"now":           dongNghiepField("boolean", "true: nhắc ngay một lần."),
-				"stop":          dongNghiepField("boolean", "true: dừng nhắc."),
+				"ref":              dongNghiepField("string", "Mã việc (T + 12 số)."),
+				"remind_at":        dongNghiepField("string", "Giờ nhắc mới. "+dongNghiepTimeFormat),
+				"every_minutes":    dongNghiepField("integer", "Nhắc lặp lại mỗi bấy nhiêu phút (60 tới 10080), cần remind_at."),
+				"now":              dongNghiepField("boolean", "true: nhắc ngay một lần."),
+				"stop":             dongNghiepField("boolean", "true: dừng nhắc."),
+				"reminder_channel": dongNghiepField("string", dongNghiepReminderChannelHelp),
 			}),
 	}
 }
@@ -154,6 +158,8 @@ func handleDongNghiepMCPTool(ctx context.Context, tenantID, agentType string,
 			code = "not_found"
 		case errors.Is(err, casework.ErrManagedForbidden):
 			code = "permission_denied"
+		case errors.Is(err, casework.ErrManagedRecipient):
+			code = "recipient_unverified_on_channel"
 		case errors.Is(err, casework.ErrManagedConflict):
 			code = "changed_by_someone_else_retry"
 		case errors.Is(err, casework.ErrManagedInvalid):
@@ -213,7 +219,7 @@ func runDongNghiepMCPTool(ctx context.Context, caller dongNghiepCaller, name str
 			return nil, err
 		}
 		for key, target := range map[string]*string{"title": &input.Title, "detail": &input.Detail, "due_at": &input.DueAt,
-			"remind_at": &input.RemindAt, "group": &input.Group} {
+			"remind_at": &input.RemindAt, "group": &input.Group, "reminder_channel": &input.ReminderChannel} {
 			if *target, err = text(key); err != nil {
 				return nil, err
 			}
@@ -259,7 +265,11 @@ func runDongNghiepMCPTool(ctx context.Context, caller dongNghiepCaller, name str
 		if err != nil {
 			return nil, err
 		}
-		return remindDongNghiepWork(ctx, caller, ref, remindAt, every, remindNow, stop)
+		reminderChannel, err := text("reminder_channel")
+		if err != nil {
+			return nil, err
+		}
+		return remindDongNghiepWork(ctx, caller, ref, remindAt, every, remindNow, stop, reminderChannel)
 	}
 	return nil, casework.ErrManagedInvalid
 }

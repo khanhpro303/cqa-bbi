@@ -57,34 +57,41 @@ func (c dongNghiepCaller) session(ctx context.Context) (models.DongNghiepSession
 // dongNghiepPlan is a checked assignment waiting for the assigner's yes
 // (DongNghiepSession.Draft).
 type dongNghiepPlan struct {
-	ID                     string                                   `json:"id"`
-	TurnID                 string                                   `json:"turn_id"`
-	CreatedAt              time.Time                                `json:"created_at"`
-	Title                  string                                   `json:"title"`
-	Detail                 string                                   `json:"detail"`
-	AssigneeWhitelistIDs   []string                                 `json:"assignee_whitelist_ids"`
-	ExpectedWhitelistUsers map[string]string                        `json:"expected_whitelist_users"`
-	AssigneeNames          []string                                 `json:"assignee_names"`
-	Attachments            []models.WorkAttachmentSource            `json:"attachments"`
-	DueAt                  *time.Time                               `json:"due_at,omitempty"`
-	RemindAt               *time.Time                               `json:"remind_at,omitempty"`
-	EveryMinutes           int                                      `json:"every_minutes,omitempty"`
-	GroupName              string                                   `json:"group_name,omitempty"`
-	DeliveryGroupID        string                                   `json:"delivery_group_id,omitempty"`
-	DeliveryGroupZaloID    string                                   `json:"delivery_group_zalo_id,omitempty"`
-	DeliveryGroupOAID      string                                   `json:"delivery_group_oa_id,omitempty"`
-	DeliveryGroupAssignees map[string]casework.ManagedGroupAssignee `json:"delivery_group_assignees,omitempty"`
+	ID                        string                                      `json:"id"`
+	TurnID                    string                                      `json:"turn_id"`
+	CreatedAt                 time.Time                                   `json:"created_at"`
+	Title                     string                                      `json:"title"`
+	Detail                    string                                      `json:"detail"`
+	AssigneeWhitelistIDs      []string                                    `json:"assignee_whitelist_ids"`
+	ExpectedWhitelistUsers    map[string]string                           `json:"expected_whitelist_users"`
+	AssigneeNames             []string                                    `json:"assignee_names"`
+	Attachments               []models.WorkAttachmentSource               `json:"attachments"`
+	DueAt                     *time.Time                                  `json:"due_at,omitempty"`
+	RemindAt                  *time.Time                                  `json:"remind_at,omitempty"`
+	EveryMinutes              int                                         `json:"every_minutes,omitempty"`
+	GroupName                 string                                      `json:"group_name,omitempty"`
+	DeliveryGroupID           string                                      `json:"delivery_group_id,omitempty"`
+	DeliveryGroupZaloID       string                                      `json:"delivery_group_zalo_id,omitempty"`
+	DeliveryGroupOAID         string                                      `json:"delivery_group_oa_id,omitempty"`
+	DeliveryGroupAssignees    map[string]casework.ManagedGroupAssignee    `json:"delivery_group_assignees,omitempty"`
+	AssignmentChannelName     string                                      `json:"assignment_channel_name,omitempty"`
+	ReminderChannel           managedReminderChannel                      `json:"reminder_channel,omitempty"`
+	ReportChannelName         string                                      `json:"report_channel_name,omitempty"`
+	ExpectedAssignmentTargets map[string]models.ManagedWorkDeliveryTarget `json:"expected_assignment_targets,omitempty"`
+	ExpectedReminderTargets   map[string]models.ManagedWorkDeliveryTarget `json:"expected_reminder_targets,omitempty"`
+	ExpectedReportTarget      *models.ManagedWorkDeliveryTarget           `json:"expected_report_target,omitempty"`
 }
 
 type dongNghiepPlanInput struct {
-	Assignees    []string
-	Title        string
-	Detail       string
-	DueAt        string
-	RemindAt     string
-	EveryMinutes int
-	Files        []string
-	Group        string
+	Assignees       []string
+	Title           string
+	Detail          string
+	DueAt           string
+	RemindAt        string
+	EveryMinutes    int
+	Files           []string
+	Group           string
+	ReminderChannel string
 }
 
 func dongNghiepProblem(code string, fields ...any) gin.H {
@@ -289,7 +296,14 @@ func planDongNghiepWork(ctx context.Context, caller dongNghiepCaller, input dong
 		plan.Detail = plan.Title
 	}
 
-	eligible, err := casework.ListAssignableManagedStaff(ctx, tenantID, caller.userID)
+	sourceChannel := caller.scope.channel
+	plan.AssignmentChannelName, plan.ReportChannelName = sourceChannel.Name, sourceChannel.Name
+	// An explicit group uses the group's OA roster as before.
+	rosterChannelID := sourceChannel.ID
+	if strings.TrimSpace(input.Group) != "" {
+		rosterChannelID = ""
+	}
+	eligible, err := casework.ListAssignableManagedStaffForChannel(ctx, tenantID, caller.userID, rosterChannelID)
 	if err != nil {
 		return nil, err
 	}
@@ -389,6 +403,22 @@ func planDongNghiepWork(ctx context.Context, caller dongNghiepCaller, input dong
 		}
 	}
 
+	channel, options, problem, err := resolveDongNghiepReminderChannel(ctx, tenantID, input.ReminderChannel)
+	if err != nil {
+		return nil, err
+	}
+	if problem != nil {
+		problems = append(problems, problem)
+		result["reminder_channels"] = options
+	} else {
+		plan.ReminderChannel = channel
+	}
+	if len(problems) == 0 {
+		problems, err = validateDongNghiepPlanDelivery(ctx, caller, &plan)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if len(problems) > 0 {
 		result["ready"], result["problems"] = false, problems
 		return result, nil
@@ -433,7 +463,102 @@ func dongNghiepPlanSummary(plan dongNghiepPlan, tenantID string) gin.H {
 		summary["delivery"] = "group"
 		summary["group"] = plan.GroupName
 	}
+	if plan.AssignmentChannelName != "" {
+		summary["assignment_channel"] = plan.AssignmentChannelName
+	}
+	if plan.ReportChannelName != "" {
+		summary["report_channel"] = plan.ReportChannelName
+	}
+	if plan.ReminderChannel.ID != "" {
+		summary["reminder_channel"] = plan.ReminderChannel.Name
+		summary["reminder_delivery"] = "private_message"
+	} else if plan.DeliveryGroupID != "" {
+		summary["reminder_group"] = plan.GroupName
+	} else if plan.AssignmentChannelName != "" {
+		summary["reminder_channel"] = plan.AssignmentChannelName
+	}
 	return summary
+}
+
+func resolveDongNghiepReminderChannel(ctx context.Context, tenantID, channel string) (managedReminderChannel, []managedReminderChannel, gin.H, error) {
+	channel = strings.TrimSpace(channel)
+	if channel == "" || strings.EqualFold(channel, "default") {
+		return managedReminderChannel{}, nil, nil, nil
+	}
+	options, err := listManagedReminderChannels(ctx, tenantID)
+	if err != nil {
+		return managedReminderChannel{}, nil, nil, err
+	}
+	selected, code := matchDongNghiepReminderChannel(options, channel)
+	if code != "" {
+		return managedReminderChannel{}, options, dongNghiepProblem(code, "reminder_channel", channel), nil
+	}
+	return selected, nil, nil, nil
+}
+
+func matchDongNghiepReminderChannel(options []managedReminderChannel, channel string) (managedReminderChannel, string) {
+	name := foldDongNghiepName(channel)
+	var matches []managedReminderChannel
+	for _, option := range options {
+		if option.ID == channel {
+			return option, ""
+		}
+		optionName := foldDongNghiepName(option.Name)
+		if name == "" || optionName == "" {
+			continue
+		}
+		if name == optionName ||
+			(option.ChannelType == "zalo_oa" && (name == "oa "+optionName || name == "zalo oa "+optionName)) ||
+			(option.ChannelType == "personal_zalo_import" && name == "zalo ca nhan "+optionName) {
+			matches = append(matches, option)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return managedReminderChannel{}, "reminder_channel_not_found"
+	case 1:
+		return matches[0], ""
+	default:
+		return managedReminderChannel{}, "reminder_channel_ambiguous"
+	}
+}
+
+func validateDongNghiepPlanDelivery(ctx context.Context, caller dongNghiepCaller, plan *dongNghiepPlan) ([]gin.H, error) {
+	source := caller.scope.channel
+	report, err := casework.ResolveManagedWorkDeliveryTarget(ctx, source.TenantID, source.ID, caller.userID)
+	switch {
+	case errors.Is(err, casework.ErrManagedRecipient), err == nil && report.RecipientID != caller.sender:
+		return []gin.H{dongNghiepProblem("report_recipient_unverified", "channel", source.Name)}, nil
+	case err != nil:
+		return nil, err
+	}
+	plan.ExpectedReportTarget = &report
+	var problems []gin.H
+	for _, route := range []struct {
+		role, channelID, name string
+		targets               *map[string]models.ManagedWorkDeliveryTarget
+	}{
+		{"assignment", source.ID, source.Name, &plan.ExpectedAssignmentTargets},
+		{"reminder", plan.ReminderChannel.ID, plan.ReminderChannel.Name, &plan.ExpectedReminderTargets},
+	} {
+		if route.channelID == "" || (route.role == "assignment" && plan.DeliveryGroupID != "") {
+			continue
+		}
+		*route.targets = make(map[string]models.ManagedWorkDeliveryTarget, len(plan.ExpectedWhitelistUsers))
+		for i, whitelistID := range plan.AssigneeWhitelistIDs {
+			userID := plan.ExpectedWhitelistUsers[whitelistID]
+			target, err := casework.ResolveManagedWorkDeliveryTarget(ctx, source.TenantID, route.channelID, userID)
+			if errors.Is(err, casework.ErrManagedRecipient) {
+				problems = append(problems, dongNghiepProblem("recipient_unverified_on_channel", "assignee", plan.AssigneeNames[i], "channel", route.name, "delivery", route.role))
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			(*route.targets)[userID] = target
+		}
+	}
+	return problems, nil
 }
 
 // chooseDongNghiepGroup puts the work in an internal Zalo group the sender
@@ -480,6 +605,7 @@ func chooseDongNghiepGroup(ctx context.Context, tenantID, actorID, name string, 
 	plan.GroupName, plan.DeliveryGroupID = chosen.Name, selected.CRMGroupID
 	plan.DeliveryGroupZaloID, plan.DeliveryGroupOAID = selected.ZaloGroupID, selected.Channel.ID
 	plan.DeliveryGroupAssignees = assignees
+	plan.AssignmentChannelName = selected.Channel.Name
 	return nil, nil, nil
 }
 
@@ -548,6 +674,8 @@ func commitDongNghiepWork(ctx context.Context, caller dongNghiepCaller, planID s
 		Attachments: plan.Attachments, At: now, DeliveryGroupID: plan.DeliveryGroupID,
 		ExpectedDeliveryGroupZaloID: plan.DeliveryGroupZaloID, ExpectedDeliveryGroupOAID: plan.DeliveryGroupOAID,
 		ExpectedDeliveryGroupAssignees: plan.DeliveryGroupAssignees,
+		ReminderChannelID:              plan.ReminderChannel.ID, ExpectedAssignmentTargets: plan.ExpectedAssignmentTargets,
+		ExpectedReminderTargets: plan.ExpectedReminderTargets, ExpectedReportTarget: plan.ExpectedReportTarget,
 		Confirm: func(tx *gorm.DB, _ casework.ManagedBatchResult) error {
 			if err := confirmDongNghiepStaff(tx, req, caller.scope, caller.userID); err != nil {
 				return err
@@ -669,7 +797,7 @@ func progressDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, s
 
 // remindDongNghiepWork changes a card's reminders (the assigner or a
 // manager): a new time, a repeat, a reminder now, or no more reminders.
-func remindDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, remindAt string, every int, remindNow, stop bool) (gin.H, error) {
+func remindDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, remindAt string, every int, remindNow, stop bool, requestedChannel string) (gin.H, error) {
 	now := dongNghiepClock()
 	tenantID := caller.scope.channel.TenantID
 	if err := ensureDongNghiepCaller(ctx, caller, now); err != nil {
@@ -682,12 +810,28 @@ func remindDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, rem
 	switch {
 	case stop && (at != nil || remindNow):
 		return nil, dongNghiepToolError{"choose_one_of_stop_now_or_remind_at"}
-	case !stop && !remindNow && at == nil:
+	case stop && requestedChannel != "":
+		return nil, dongNghiepToolError{"choose_stop_or_change_reminder_channel"}
+	case !stop && !remindNow && at == nil && requestedChannel == "":
 		return nil, dongNghiepToolError{"nothing_to_update"}
 	case at != nil && !at.After(now):
 		return nil, dongNghiepToolError{"remind_at_passed"}
 	case every != 0 && (at == nil || every < 60 || every > 7*24*60):
 		return nil, dongNghiepToolError{"invalid_remind_every_minutes"}
+	}
+	var channelID *string
+	var channel managedReminderChannel
+	if requestedChannel != "" {
+		var options []managedReminderChannel
+		var problem gin.H
+		channel, options, problem, err = resolveDongNghiepReminderChannel(ctx, tenantID, requestedChannel)
+		if err != nil {
+			return nil, err
+		}
+		if problem != nil {
+			return gin.H{"updated": false, "problems": []gin.H{problem}, "reminder_channels": options}, nil
+		}
+		channelID = &channel.ID
 	}
 	var updated casework.ManagedWorkView
 	for attempt := 0; attempt < 2; attempt++ {
@@ -697,7 +841,7 @@ func remindDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, rem
 		}
 		updated, err = casework.UpdateManagedReminder(ctx, casework.ManagedReminderInput{
 			TenantID: tenantID, UserID: caller.userID, CaseID: item.ID, Version: item.Version,
-			At: now, RemindAt: at, EveryMinutes: every, Now: remindNow,
+			At: now, RemindAt: at, EveryMinutes: every, Now: remindNow, ReminderChannelID: channelID,
 		})
 		if errors.Is(err, casework.ErrManagedConflict) && attempt == 0 {
 			continue
@@ -711,7 +855,15 @@ func remindDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, rem
 	if err != nil {
 		return nil, err
 	}
-	return gin.H{"updated": brief["items"]}, nil
+	result := gin.H{"updated": brief["items"]}
+	if channelID != nil {
+		if channel.ID != "" {
+			result["reminder_channel"] = channel.Name
+		} else {
+			result["reminder_channel"] = "default"
+		}
+	}
+	return result, nil
 }
 
 // ensureDongNghiepCaller checks again, at the time of the call, that the

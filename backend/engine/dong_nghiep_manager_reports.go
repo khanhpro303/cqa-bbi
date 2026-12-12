@@ -21,9 +21,8 @@ import (
 
 // The person who assigned work hears back without asking: a coalesced
 // progress message after assignees update their cards, and a summary of who
-// is not done when the deadline comes (casework queues both). Messages go
-// privately through the Zalo OA where the assigner is whitelisted, like the
-// reminders their staff receive.
+// is not done when the deadline comes (casework queues both). Messages go privately
+// to the assigner on the channel chosen when the batch was created.
 
 var errDongNghiepNoManagerOA = errors.New("người giao chưa có Zalo trong whitelist của OA đang bật")
 
@@ -50,7 +49,7 @@ func (s *Scheduler) dispatchDongNghiepManagerReports(ctx context.Context, now ti
 		if !ok {
 			continue
 		}
-		if err := deliverDongNghiepManagerReport(ctx, report, now); err != nil {
+		if err := s.deliverDongNghiepManagerReport(ctx, report, now); err != nil {
 			log.Printf("[dong-nghiep-report] report %s (%s): %v", report.ID, report.Kind, err)
 		}
 	}
@@ -72,7 +71,7 @@ func claimDongNghiepManagerReport(ctx context.Context, id string, now time.Time)
 	return report, true
 }
 
-func deliverDongNghiepManagerReport(ctx context.Context, report models.InternalWorkManagerReport, now time.Time) error {
+func (s *Scheduler) deliverDongNghiepManagerReport(ctx context.Context, report models.InternalWorkManagerReport, now time.Time) error {
 	var batch models.InternalWorkBatch
 	err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", report.BatchID, report.TenantID).Take(&batch).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -97,21 +96,16 @@ func deliverDongNghiepManagerReport(ctx context.Context, report models.InternalW
 		Take(&member).Error; err != nil {
 		return finishDongNghiepManagerReport(ctx, report, now, "skipped", "the assigner left the tenant")
 	}
-	preferOA := cards[0].work.ChannelID
-	var source models.Channel
-	if batch.SourceChannelID != "" && db.DB.WithContext(ctx).Select("id", "channel_type").
-		Where("id = ? AND tenant_id = ?", batch.SourceChannelID, report.TenantID).Take(&source).Error == nil &&
-		source.ChannelType == "zalo_oa" {
-		preferOA = source.ID
+	channel, recipient, err := dongNghiepReportRecipient(ctx, batch, cards[0].work.ChannelID, report.CreatorUserID)
+	if err != nil {
+		return finishDongNghiepManagerReport(ctx, report, now, "skipped", err.Error())
 	}
-	oa, recipient, err := resolveInternalWorkStaff(ctx, report.TenantID, preferOA,
-		internalWorkAlertTarget{Kind: "assignee", UserID: report.CreatorUserID})
-	if err != nil || !currentDongNghiepRecipient(ctx, report.TenantID, report.CreatorUserID, oa.ID, recipient) {
-		return finishDongNghiepManagerReport(ctx, report, now, "skipped", errDongNghiepNoManagerOA.Error())
-	}
-	sender, err := dongNghiepReminderSenderFor(oa)
+	sender, err := s.dongNghiepSender(channel, fmt.Sprintf("%s-%d", report.ID, report.Version))
 	if err != nil {
 		return retryDongNghiepManagerReport(ctx, report, now, err)
+	}
+	if channel.ChannelType == "personal_zalo_import" {
+		body = boundedDongNghiepPersonalText(body, batch.TenantID, cards[0].work.ID)
 	}
 	if err := sender.SendTextMessage(ctx, recipient, body); err != nil {
 		if dongNghiepDeliveryUnconfirmed(err) {
@@ -121,6 +115,29 @@ func deliverDongNghiepManagerReport(ctx context.Context, report models.InternalW
 		return retryDongNghiepManagerReport(ctx, report, now, err)
 	}
 	return finishDongNghiepManagerReport(ctx, report, now, "sent", "")
+}
+
+func dongNghiepReportRecipient(ctx context.Context, batch models.InternalWorkBatch, preferredOA, creatorUserID string) (models.Channel, string, error) {
+	if target := batch.ReportTarget; target != nil {
+		channel, err := casework.CurrentManagedWorkDeliveryTarget(ctx, batch.TenantID, creatorUserID, *target)
+		if err != nil {
+			return models.Channel{}, "", errDongNghiepDestinationChanged
+		}
+		return channel, target.RecipientID, nil
+	}
+	preferOA := preferredOA
+	var source models.Channel
+	if batch.SourceChannelID != "" && db.DB.WithContext(ctx).Select("id", "channel_type").
+		Where("id = ? AND tenant_id = ?", batch.SourceChannelID, batch.TenantID).Take(&source).Error == nil &&
+		source.ChannelType == "zalo_oa" {
+		preferOA = source.ID
+	}
+	oa, recipient, err := resolveInternalWorkStaff(ctx, batch.TenantID, preferOA,
+		internalWorkAlertTarget{Kind: "assignee", UserID: creatorUserID})
+	if err != nil || !currentDongNghiepRecipient(ctx, batch.TenantID, creatorUserID, oa.ID, recipient) {
+		return models.Channel{}, "", errDongNghiepNoManagerOA
+	}
+	return oa, recipient, nil
 }
 
 func loadDongNghiepManagerCards(ctx context.Context, tenantID, batchID string) ([]dongNghiepManagerCard, error) {

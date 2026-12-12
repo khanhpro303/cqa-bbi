@@ -33,6 +33,9 @@ type ManagedCreateInput struct {
 	Title, Detail, Evidence                                                 string
 	DeliveryGroupID, ExpectedDeliveryGroupZaloID, ExpectedDeliveryGroupOAID string
 	ExpectedDeliveryGroupAssignees                                          map[string]ManagedGroupAssignee
+	ReminderChannelID                                                       string
+	ExpectedAssignmentTargets, ExpectedReminderTargets                      map[string]models.ManagedWorkDeliveryTarget
+	ExpectedReportTarget                                                    *models.ManagedWorkDeliveryTarget
 	AssigneeUserIDs, AssigneeWhitelistIDs                                   []string
 	ExpectedWhitelistUsers                                                  map[string]string
 	Attachments                                                             []models.WorkAttachmentSource
@@ -53,17 +56,19 @@ type ManagedBatchResult struct {
 
 type ManagedWorkView struct {
 	models.CustomerCase
-	BatchID         string     `json:"batch_id,omitempty"`
-	CreatorUserID   string     `json:"creator_user_id,omitempty"`
-	DeliveryGroupID string     `json:"delivery_group_id,omitempty"`
-	DueAt           *time.Time `json:"due_at,omitempty"`
-	ETA             *time.Time `json:"eta,omitempty"`
-	Position        int64      `json:"position"`
-	Version         uint64     `json:"version"`
-	NextReminderAt  *time.Time `json:"next_reminder_at,omitempty"`
-	AttachmentCount int        `json:"attachment_count"`
-	CanManage       bool       `json:"can_manage"`
-	CanProgress     bool       `json:"can_progress"`
+	BatchID             string     `json:"batch_id,omitempty"`
+	CreatorUserID       string     `json:"creator_user_id,omitempty"`
+	DeliveryGroupID     string     `json:"delivery_group_id,omitempty"`
+	AssignmentChannelID string     `json:"assignment_channel_id,omitempty"`
+	ReminderChannelID   string     `json:"reminder_channel_id,omitempty"`
+	DueAt               *time.Time `json:"due_at,omitempty"`
+	ETA                 *time.Time `json:"eta,omitempty"`
+	Position            int64      `json:"position"`
+	Version             uint64     `json:"version"`
+	NextReminderAt      *time.Time `json:"next_reminder_at,omitempty"`
+	AttachmentCount     int        `json:"attachment_count"`
+	CanManage           bool       `json:"can_manage"`
+	CanProgress         bool       `json:"can_progress"`
 }
 
 type ManagedWorkScope struct {
@@ -106,6 +111,17 @@ func CreateManagedBatch(ctx context.Context, input ManagedCreateInput) (ManagedB
 			IdempotencyKey: key, Title: input.Title, Detail: input.Detail,
 			DueAt: managedUTC(input.DueAt), SourceChannelID: input.SourceChannelID,
 			SourceThreadID: input.SourceThreadID, SourceMessageID: input.SourceMessageID, CreatedAt: input.At,
+		}
+		if channelID := managedSourceDeliveryChannel(input); channelID != "" {
+			target, _, err := resolveManagedWorkDeliveryTarget(tx, input.TenantID, channelID, input.CreatorUserID, true)
+			if err != nil {
+				return err
+			}
+			if target.RecipientID != input.SourceThreadID ||
+				(input.ExpectedReportTarget != nil && target != *input.ExpectedReportTarget) {
+				return ErrManagedRecipient
+			}
+			batch.ReportTarget = &target
 		}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&batch).Error; err != nil {
 			return err
@@ -169,8 +185,14 @@ func validateManagedSchedule(now time.Time, due, at *time.Time, interval int) er
 	return nil
 }
 
-func managedCreationRecipients(tx *gorm.DB, input ManagedCreateInput) ([]models.ZaloWhitelist, error) {
-	byUser := make(map[string]models.ZaloWhitelist)
+type managedCreationRecipient struct {
+	Staff            models.ZaloWhitelist
+	AssignmentTarget *models.ManagedWorkDeliveryTarget
+	ReminderTarget   *models.ManagedWorkDeliveryTarget
+}
+
+func managedCreationRecipients(tx *gorm.DB, input ManagedCreateInput) ([]managedCreationRecipient, error) {
+	userIDs := make(map[string]bool, len(input.AssigneeUserIDs)+len(input.AssigneeWhitelistIDs))
 	for _, id := range input.AssigneeWhitelistIDs {
 		var identity models.ZaloWhitelist
 		err := tx.Where("tenant_id = ? AND id = ? AND status = ?", input.TenantID, id, "active").
@@ -184,22 +206,18 @@ func managedCreationRecipients(tx *gorm.DB, input ManagedCreateInput) ([]models.
 		if input.ExpectedWhitelistUsers != nil && input.ExpectedWhitelistUsers[id] != identity.UserID {
 			return nil, ErrManagedRecipient
 		}
-		recipient, err := managedBatchRecipient(tx, input, identity.UserID)
-		if err != nil {
-			return nil, err
-		}
-		byUser[identity.UserID] = recipient
+		userIDs[identity.UserID] = true
 	}
 	for _, id := range input.AssigneeUserIDs {
-		recipient, err := managedBatchRecipient(tx, input, id)
-		if err != nil {
+		userIDs[id] = true
+	}
+	recipients := make([]managedCreationRecipient, 0, len(userIDs))
+	for id := range userIDs {
+		if err := allowedManagedAssignee(tx, input.TenantID, input.CreatorUserID, id, true); err != nil {
 			return nil, err
 		}
-		byUser[id] = recipient
-	}
-	recipients := make([]models.ZaloWhitelist, 0, len(byUser))
-	for id, recipient := range byUser {
-		if err := allowedManagedAssignee(tx, input.TenantID, input.CreatorUserID, id, true); err != nil {
+		recipient, err := managedBatchRecipient(tx, input, id)
+		if err != nil {
 			return nil, err
 		}
 		recipients = append(recipients, recipient)
@@ -207,25 +225,72 @@ func managedCreationRecipients(tx *gorm.DB, input ManagedCreateInput) ([]models.
 	return recipients, nil
 }
 
-func managedBatchRecipient(tx *gorm.DB, input ManagedCreateInput, userID string) (models.ZaloWhitelist, error) {
-	if input.DeliveryGroupID == "" {
-		return managedRecipient(tx, input.TenantID, userID, "", true)
+// Older callers may record just an audit channel, without a source DM.
+func managedSourceDeliveryChannel(input ManagedCreateInput) string {
+	if input.SourceThreadType != "user" || input.SourceThreadID == "" {
+		return ""
 	}
-	group, err := ManagedWorkGroupDestinationTx(tx, input.TenantID, input.DeliveryGroupID, input.CreatorUserID, userID, "", true)
-	if err != nil {
-		return models.ZaloWhitelist{}, err
-	}
-	if input.ExpectedDeliveryGroupZaloID != "" && (group.ZaloGroupID != input.ExpectedDeliveryGroupZaloID || group.Channel.ID != input.ExpectedDeliveryGroupOAID) {
-		return models.ZaloWhitelist{}, ErrManagedGroupDestination
-	}
-	if input.ExpectedDeliveryGroupAssignees != nil &&
-		input.ExpectedDeliveryGroupAssignees[userID] != (ManagedGroupAssignee{WhitelistID: group.WhitelistID, ZaloUserID: group.MentionUserID}) {
-		return models.ZaloWhitelist{}, ErrManagedRecipient
-	}
-	return managedRecipient(tx, input.TenantID, userID, group.WhitelistID, true)
+	return input.SourceChannelID
 }
 
-func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.InternalWorkBatch, recipient models.ZaloWhitelist) (ManagedWorkView, error) {
+func managedBatchRecipient(tx *gorm.DB, input ManagedCreateInput, userID string) (managedCreationRecipient, error) {
+	var recipient managedCreationRecipient
+	if channelID := managedSourceDeliveryChannel(input); input.DeliveryGroupID == "" && channelID != "" {
+		target, _, err := resolveManagedWorkDeliveryTarget(tx, input.TenantID, channelID, userID, true)
+		if err != nil {
+			return recipient, err
+		}
+		if input.ExpectedAssignmentTargets != nil && input.ExpectedAssignmentTargets[userID] != target {
+			return recipient, ErrManagedRecipient
+		}
+		recipient.AssignmentTarget = &target
+		if err := tx.Select("id", "user_id", "zalo_user_id", "name").Where("id = ? AND tenant_id = ?", target.WhitelistID, input.TenantID).
+			Take(&recipient.Staff).Error; err != nil {
+			return recipient, err
+		}
+		// Legacy OA fields must never contain a personal-Zalo peer ID or
+		// imply that the OA backing the staff identity is the sender.
+		if target.ChannelType == managedDeliveryPersonal {
+			recipient.Staff.ID, recipient.Staff.ZaloUserID = "", ""
+		}
+	} else {
+		whitelistID := ""
+		if input.DeliveryGroupID != "" {
+			group, err := ManagedWorkGroupDestinationTx(tx, input.TenantID, input.DeliveryGroupID, input.CreatorUserID, userID, "", true)
+			if err != nil {
+				return recipient, err
+			}
+			if input.ExpectedDeliveryGroupZaloID != "" && (group.ZaloGroupID != input.ExpectedDeliveryGroupZaloID || group.Channel.ID != input.ExpectedDeliveryGroupOAID) {
+				return recipient, ErrManagedGroupDestination
+			}
+			if input.ExpectedDeliveryGroupAssignees != nil &&
+				input.ExpectedDeliveryGroupAssignees[userID] != (ManagedGroupAssignee{WhitelistID: group.WhitelistID, ZaloUserID: group.MentionUserID}) {
+				return recipient, ErrManagedRecipient
+			}
+			whitelistID = group.WhitelistID
+		}
+		staff, err := managedRecipient(tx, input.TenantID, userID, whitelistID, true)
+		if err != nil {
+			return recipient, err
+		}
+		recipient.Staff = staff
+	}
+
+	if input.ReminderChannelID != "" {
+		target, _, err := resolveManagedWorkDeliveryTarget(tx, input.TenantID, input.ReminderChannelID, userID, true)
+		if err != nil {
+			return recipient, err
+		}
+		if input.ExpectedReminderTargets != nil && input.ExpectedReminderTargets[userID] != target {
+			return recipient, ErrManagedRecipient
+		}
+		recipient.ReminderTarget = &target
+	}
+	return recipient, nil
+}
+
+func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.InternalWorkBatch, targets managedCreationRecipient) (ManagedWorkView, error) {
+	recipient := targets.Staff
 	var view ManagedWorkView
 	var actor models.User
 	if err := tx.Select("id", "name").Where("id = ?", input.CreatorUserID).Take(&actor).Error; err != nil {
@@ -252,6 +317,7 @@ func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.Inter
 	}
 	managed := models.ManagedInternalWork{CaseID: work.ID, TenantID: work.TenantID, BatchID: batch.ID, DeliveryGroupID: input.DeliveryGroupID,
 		CreatorUserID: actor.ID, DueAt: batch.DueAt, Version: 1, Position: input.At.UnixMilli(),
+		AssignmentTarget: targets.AssignmentTarget, ReminderTarget: targets.ReminderTarget,
 		CreatedAt: input.At, UpdatedAt: input.At}
 	if input.DeliveryGroupID != "" {
 		var group models.CRMGroup
@@ -283,7 +349,16 @@ func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.Inter
 	}
 	return ManagedWorkView{CustomerCase: work, BatchID: batch.ID, CreatorUserID: actor.ID, DueAt: batch.DueAt, DeliveryGroupID: input.DeliveryGroupID,
 		Version: 1, Position: managed.Position, NextReminderAt: managedUTC(input.RemindAt), CanManage: true, CanProgress: true,
-		AttachmentCount: len(input.Attachments) + len(input.ArchivedFiles)}, nil
+		AssignmentChannelID: managedTargetChannelID(managed.AssignmentTarget, managed.DeliveryGroupOAID),
+		ReminderChannelID:   managedTargetChannelID(managed.ReminderTarget, ""),
+		AttachmentCount:     len(input.Attachments) + len(input.ArchivedFiles)}, nil
+}
+
+func managedTargetChannelID(target *models.ManagedWorkDeliveryTarget, fallback string) string {
+	if target == nil {
+		return fallback
+	}
+	return target.ChannelID
 }
 
 func saveManagedBatchAttachments(tx *gorm.DB, work models.CustomerCase, batchID string, input ManagedCreateInput) error {
@@ -324,6 +399,8 @@ func loadRepeatedManagedBatch(tx *gorm.DB, batch models.InternalWorkBatch, resul
 func managedBoardRows(tx *gorm.DB, tenantID string) *gorm.DB {
 	return tx.Model(&models.CustomerCase{}).
 		Select(`customer_cases.*, m.batch_id, m.creator_user_id, m.delivery_group_id, m.due_at, m.eta,
+			COALESCE(JSON_UNQUOTE(JSON_EXTRACT(m.assignment_target, '$.channel_id')), m.delivery_group_oa_id, '') AS assignment_channel_id,
+			COALESCE(JSON_UNQUOTE(JSON_EXTRACT(m.reminder_target, '$.channel_id')), '') AS reminder_channel_id,
 			COALESCE(m.position, 0) AS position, COALESCE(m.version, 0) AS version,
 			(SELECT MIN(s.next_run_at) FROM internal_work_reminder_schedules s WHERE s.tenant_id = customer_cases.tenant_id AND s.case_id = customer_cases.id AND s.kind <> 'assigned' AND s.is_active = 1) AS next_reminder_at,
 			(SELECT COUNT(*) FROM internal_work_attachments a WHERE a.tenant_id = customer_cases.tenant_id AND a.case_id = customer_cases.id) AS attachment_count`).

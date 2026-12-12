@@ -3,6 +3,7 @@ package casework
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -185,6 +186,8 @@ type ManagedReminderInput struct {
 	RemindAt                 *time.Time
 	EveryMinutes             int
 	Now                      bool
+	// Nil keeps the delivery choice. An empty string restores the default.
+	ReminderChannelID *string
 }
 
 func UpdateManagedReminder(ctx context.Context, input ManagedReminderInput) (ManagedWorkView, error) {
@@ -210,6 +213,12 @@ func UpdateManagedReminder(ctx context.Context, input ManagedReminderInput) (Man
 			return err
 		}
 		note := "Đã dừng lịch nhắc"
+		if input.ReminderChannelID != nil {
+			if err := updateManagedReminderChannel(tx, work, managed, *input.ReminderChannelID, now); err != nil {
+				return err
+			}
+			note = "Đã đổi kênh nhắc việc"
+		}
 		if input.Now {
 			if err := upsertManagedSchedule(tx, work, "manual", now, 0); err != nil {
 				return err
@@ -220,8 +229,10 @@ func UpdateManagedReminder(ctx context.Context, input ManagedReminderInput) (Man
 				return err
 			}
 			note = "Đã đổi lịch nhắc"
-		} else if err := stopManagedSchedules(tx, input.TenantID, input.CaseID, true); err != nil {
-			return err
+		} else if input.ReminderChannelID == nil {
+			if err := stopManagedSchedules(tx, input.TenantID, input.CaseID, true); err != nil {
+				return err
+			}
 		}
 		if err := tx.Model(&managed).Update("version", gorm.Expr("version + 1")).Error; err != nil {
 			return err
@@ -232,6 +243,59 @@ func UpdateManagedReminder(ctx context.Context, input ManagedReminderInput) (Man
 		return ManagedWorkView{}, err
 	}
 	return GetManagedWork(ctx, ManagedWorkScope{TenantID: input.TenantID, UserID: input.UserID}, input.CaseID)
+}
+
+func updateManagedReminderChannel(tx *gorm.DB, work models.CustomerCase, managed models.ManagedInternalWork, channelID string, now time.Time) error {
+	var target *models.ManagedWorkDeliveryTarget
+	if channelID != "" {
+		resolved, _, err := resolveManagedWorkDeliveryTarget(tx, work.TenantID, channelID, work.AssigneeID, true)
+		if err != nil {
+			return err
+		}
+		target = &resolved
+	}
+	if (target == nil && managed.ReminderTarget == nil) ||
+		(target != nil && managed.ReminderTarget != nil && *target == *managed.ReminderTarget) {
+		return nil
+	}
+	var schedules []models.InternalWorkReminderSchedule
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("tenant_id = ? AND case_id = ? AND is_active = ? AND kind IN ?", work.TenantID, work.ID, true, []string{"reminder", "manual"}).
+		Find(&schedules).Error; err != nil {
+		return err
+	}
+	for _, schedule := range schedules {
+		// A worker with a live lease may already be sending. For an expired
+		// lease, an accepted or uncertain receipt still blocks a retarget.
+		if schedule.ClaimToken != "" && schedule.ClaimedUntil != nil && schedule.ClaimedUntil.After(now) {
+			return ErrManagedConflict
+		}
+		occurrence := fmt.Sprintf("%s:v%d:r%d", schedule.ID, schedule.Version, schedule.RunCount+1)
+		var receipt models.InternalWorkReminderDelivery
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("tenant_id = ? AND occurrence_key = ?", work.TenantID, occurrence).Take(&receipt).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		if err == nil {
+			switch receipt.Status {
+			case "sending", "sent", "unconfirmed":
+				return ErrManagedConflict
+			case "pending", "failed":
+				if err := tx.Model(&receipt).Updates(map[string]any{
+					"status": "skipped", "error": "reminder channel changed", "updated_at": now,
+				}).Error; err != nil {
+					return err
+				}
+			}
+		}
+		if err := tx.Model(&schedule).Updates(map[string]any{
+			"version": gorm.Expr("version + 1"), "claim_token": "", "claimed_until": nil,
+		}).Error; err != nil {
+			return err
+		}
+	}
+	return tx.Model(&managed).Select("reminder_target").Updates(models.ManagedInternalWork{ReminderTarget: target}).Error
 }
 
 func validManagedOpen(status string) bool {

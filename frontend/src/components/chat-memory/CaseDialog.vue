@@ -56,7 +56,8 @@
                 <span><v-icon size="15">mdi-calendar-clock</v-icon> Hạn: {{ managed.due_at ? formatDateTime(managed.due_at) : 'Chưa có hạn' }}</span>
                 <span><v-icon size="15">mdi-timer-outline</v-icon> Dự kiến: {{ managed.eta ? formatDateTime(managed.eta) : 'Chưa cập nhật' }}</span>
                 <span><v-icon size="15">mdi-bell-outline</v-icon> Nhắc tiếp: {{ managed.next_reminder_at ? formatDateTime(managed.next_reminder_at) : 'Không có lịch' }}</span>
-                <span><v-icon size="15">mdi-send-outline</v-icon> Gửi qua: {{ managed.delivery_group_id ? (managed.delivery_group_name || 'Nhóm nội bộ có tag') : 'Nhắn riêng' }}</span>
+                <span><v-icon size="15">mdi-send-outline</v-icon> Gửi qua: {{ assignmentDeliveryLabel }}</span>
+                <span data-testid="managed-work-reminder-channel-summary"><v-icon size="15">mdi-bell-cog-outline</v-icon> Kênh nhắc {{ savedReminderChannelLabel }}</span>
               </div>
               <ul v-if="reminders.length" class="text-caption mt-2 pl-4">
                 <li v-for="delivery in reminders" :key="delivery.id">
@@ -252,12 +253,17 @@
             <v-select v-model="form.status" :items="statusOptions" :disabled="managed.version > 0 && managed.can_progress === false" :label="$t('cm_status')" variant="outlined" density="compact" class="mb-2" hide-details data-testid="case-status" />
             <template v-if="managed.version">
               <v-text-field v-if="managed.can_progress" v-model="managedEta" type="datetime-local" label="Dự kiến hoàn thành" variant="outlined" density="compact" class="mb-2" />
-              <template v-if="managed.can_manage && (item.status === 'open' || item.status === 'in_progress')">
+              <template v-if="canManageReminder">
                 <v-text-field v-model="managedReminderAt" type="datetime-local" label="Đặt lại lịch nhắc" variant="outlined" density="compact" hide-details />
                 <v-select v-model="managedReminderEvery" :items="reminderIntervals" label="Chu kỳ nhắc" density="compact" variant="outlined" hide-details class="mt-2" />
+                <v-select v-model="managedReminderChannelId" :items="reminderChannelOptions" label="Nhắc nhân viên qua" density="compact"
+                  variant="outlined" :loading="!reminderChannels && !reminderChannelLoadFailed" :disabled="saving || !reminderChannels"
+                  :error-messages="reminderChannelLoadFailed ? ['Không tải được kênh nhắc.'] : []" hide-details="auto" class="mt-2" data-testid="managed-work-reminder-channel" />
                 <div class="d-flex flex-wrap ga-1 my-2">
-                  <v-btn :disabled="!managedReminderAt || saving" size="small" variant="tonal" @click="saveManagedReminder('schedule')">Lưu lịch</v-btn>
-                  <v-btn :disabled="saving" size="small" variant="text" @click="saveManagedReminder('now')">Nhắc ngay</v-btn>
+                  <v-btn v-if="reminderChannelChanged" :disabled="saving || !canSaveReminderChannel" size="small" variant="tonal"
+                    data-testid="managed-work-save-reminder-channel" @click="saveManagedReminder('channel')">Lưu kênh nhắc</v-btn>
+                  <v-btn :disabled="!managedReminderAt || saving || (reminderChannelChanged && !canSaveReminderChannel)" size="small" variant="tonal" @click="saveManagedReminder('schedule')">Lưu lịch</v-btn>
+                  <v-btn :disabled="saving || (reminderChannelChanged && !canSaveReminderChannel)" size="small" variant="text" @click="saveManagedReminder('now')">Nhắc ngay</v-btn>
                   <v-btn :disabled="!managed.next_reminder_at || saving" size="small" variant="text" @click="saveManagedReminder('pause')">Dừng nhắc</v-btn>
                 </div>
               </template>
@@ -392,10 +398,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { isAxiosError } from 'axios'
 import api from '../../api'
 import {
   assigneeInitial, type CaseAlert, type CaseEvent, type CaseStream, type CustomerCase, type InternalWorkAssigneeOption, caseEventIcon, caseStatusColor, caseStatuses, caseTypes,
   formatCaseDuration, formatDateOnly, formatTimeOnly, isLineRedundantInRefs, issueTypeLabelKey, matchesFoldedSearch, mergeCaseImages, normalizeComparableText, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName,
+  inheritedReminderChannelLabel, managedReminderChannelLabel, type ManagedReminderChannel,
   workSourceColor, workSourceIcon, workSourceText,
 } from './labels'
 
@@ -444,13 +452,53 @@ const activeWorkAttachmentId = ref('')
 const activeWorkAttachmentUrl = ref('')
 const workAttachmentLoadingId = ref('')
 const workAttachmentErrorId = ref('')
-type ManagedWorkDetail = { version: number; can_manage?: boolean; can_progress?: boolean; due_at?: string | null; eta?: string | null; next_reminder_at?: string | null; delivery_group_id?: string; delivery_group_name?: string }
+type ManagedWorkDetail = {
+  version: number
+  can_manage?: boolean
+  can_progress?: boolean
+  due_at?: string | null
+  eta?: string | null
+  next_reminder_at?: string | null
+  delivery_group_id?: string
+  delivery_group_name?: string
+  assignment_channel_id?: string
+  reminder_channel_id?: string
+}
 const managed = ref<ManagedWorkDetail>({ version: 0 })
 type ManagedReminderReceipt = { id: string; status: string; kind?: string; attachment_name?: string; sent_at?: string; attempted_at?: string; created_at: string }
 const reminders = ref<ManagedReminderReceipt[]>([])
 const managedEta = ref('')
 const managedReminderAt = ref('')
 const managedReminderEvery = ref(0)
+const managedReminderChannelId = ref('')
+const reminderChannels = ref<ManagedReminderChannel[] | null>(null)
+const reminderChannelLoadFailed = ref(false)
+const canManageReminder = computed(() => !!managed.value.can_manage && (item.value?.status === 'open' || item.value?.status === 'in_progress'))
+const assignmentChannel = computed(() => reminderChannels.value?.find(channel => channel.id === managed.value.assignment_channel_id))
+const assignmentDeliveryLabel = computed(() => {
+  if (managed.value.delivery_group_id) return managed.value.delivery_group_name || 'Nhóm nội bộ có tag'
+  return assignmentChannel.value ? `Nhắn riêng · ${managedReminderChannelLabel(assignmentChannel.value)}` : 'Nhắn riêng'
+})
+const inheritedChannelLabel = computed(() => assignmentChannel.value
+  ? `${inheritedReminderChannelLabel} · ${managedReminderChannelLabel(assignmentChannel.value)}`
+  : inheritedReminderChannelLabel)
+const savedReminderChannelId = computed(() => managed.value.reminder_channel_id || '')
+const savedReminderChannelLabel = computed(() => {
+  if (!savedReminderChannelId.value) return inheritedChannelLabel.value
+  const channel = reminderChannels.value?.find(option => option.id === savedReminderChannelId.value)
+  if (channel) return managedReminderChannelLabel(channel)
+  return reminderChannels.value ? 'Kênh đã chọn hiện không khả dụng' : 'Kênh riêng đã chọn'
+})
+const reminderChannelOptions = computed(() => {
+  const options = (reminderChannels.value || []).map(channel => ({ title: managedReminderChannelLabel(channel), value: channel.id }))
+  if (savedReminderChannelId.value && !options.some(option => option.value === savedReminderChannelId.value)) {
+    options.push({ title: savedReminderChannelLabel.value, value: savedReminderChannelId.value })
+  }
+  return [{ title: inheritedChannelLabel.value, value: '' }, ...options]
+})
+const reminderChannelChanged = computed(() => managedReminderChannelId.value !== savedReminderChannelId.value)
+const canSaveReminderChannel = computed(() => reminderChannels.value !== null &&
+  (!managedReminderChannelId.value || reminderChannels.value.some(channel => channel.id === managedReminderChannelId.value)))
 const reminderIntervals = [{ title: 'Một lần', value: 0 }, { title: 'Mỗi ngày', value: 1440 }, { title: 'Mỗi tuần', value: 10080 }]
 const reminderStatusLabels: Record<string, string> = {
   sent: 'Đã gửi', pending: 'Đang chờ', sending: 'Đang gửi', failed: 'Gửi lỗi', unconfirmed: 'Chưa xác nhận', skipped: 'Đã bỏ qua',
@@ -802,6 +850,9 @@ async function load(refreshSessionEvidence = false) {
   alertsUnavailable.value = false
   managed.value = { version: props.managedVersion || 0 }
   reminders.value = []
+  managedReminderChannelId.value = ''
+  reminderChannels.value = null
+  reminderChannelLoadFailed.value = false
   workAttachments.value = []
   attachmentsUnavailable.value = false
   try {
@@ -824,8 +875,13 @@ async function load(refreshSessionEvidence = false) {
     managedEta.value = ''
     managedReminderAt.value = ''
     managedReminderEvery.value = 0
+    managedReminderChannelId.value = savedReminderChannelId.value
     reminders.value = Array.isArray(data.reminders) ? data.reminders : []
+    if (canManageReminder.value || savedReminderChannelId.value || managed.value.assignment_channel_id) {
+      void loadManagedReminderChannels(seq)
+    }
     await loadWorkAttachments(seq)
+    if (seq !== loadSeq) return
   } catch {
     notify(t('cm_load_failed'), 'error')
   }
@@ -847,6 +903,15 @@ async function load(refreshSessionEvidence = false) {
     } catch {
       users.value = []
     }
+  }
+}
+
+async function loadManagedReminderChannels(seq: number) {
+  try {
+    const { data } = await api.get<{ reminder_channels?: ManagedReminderChannel[] }>(`/tenants/${props.tenantId}/managed-internal-work/options`)
+    if (seq === loadSeq) reminderChannels.value = Array.isArray(data.reminder_channels) ? data.reminder_channels : []
+  } catch {
+    if (seq === loadSeq) reminderChannelLoadFailed.value = true
   }
 }
 
@@ -919,21 +984,29 @@ async function save() {
   }
 }
 
-async function saveManagedReminder(action: 'schedule' | 'now' | 'pause') {
-  if (!item.value || saving.value) return
+async function saveManagedReminder(action: 'channel' | 'schedule' | 'now' | 'pause') {
+  if (!item.value || !canManageReminder.value || saving.value) return
+  const saveChannel = action !== 'pause' && reminderChannelChanged.value
+  if ((action === 'channel' && !saveChannel) || (saveChannel && !canSaveReminderChannel.value)) return
+  const seq = loadSeq
   saving.value = true
   try {
     const { data } = await api.put(`/tenants/${props.tenantId}/managed-internal-work/${item.value.id}/reminder`, {
       version: managed.value.version,
       ...(action === 'now' ? { now: true } : {}),
       ...(action === 'schedule' ? { reminder_at: new Date(managedReminderAt.value).toISOString(), every_minutes: managedReminderEvery.value } : {}),
+      ...(saveChannel ? { reminder_channel_id: managedReminderChannelId.value } : {}),
     })
+    if (seq !== loadSeq) return
     managed.value = data.item
-    managedReminderAt.value = ''
+    if (action !== 'pause') managedReminderChannelId.value = savedReminderChannelId.value
+    if (action !== 'channel') managedReminderAt.value = ''
     emit('saved', data.item)
     notify(t('cc_saved'))
-  } catch {
-    notify('Không cập nhật được lịch nhắc. Tải lại thông tin việc rồi thử lại.', 'error')
+  } catch (error) {
+    if (seq !== loadSeq) return
+    const message = isAxiosError(error) ? error.response?.data?.message : undefined
+    notify(typeof message === 'string' && message ? message : 'Không cập nhật được lịch nhắc. Tải lại thông tin việc rồi thử lại.', 'error')
   } finally {
     saving.value = false
   }

@@ -247,11 +247,12 @@ export class GatewayStore {
     });
   }
 
-  async completeScheduledFileDelivery(accountId: string, deliveryId: string, attemptOwner: string, status: 'sent' | 'unknown'): Promise<void> {
+  async completeScheduledFileDelivery(accountId: string, deliveryId: string, attemptOwner: string, status: 'sent' | 'unknown', messageId?: string): Promise<void> {
     await this.updateState((state) => {
       const delivery = state.accounts[accountId]?.scheduledFileDeliveries?.[deliveryId];
       if (!delivery || delivery.attemptOwner !== attemptOwner || delivery.status !== 'sending') return;
       delivery.status = status;
+      if (status === 'sent' && messageId) delivery.messageId = messageId;
       delivery.updatedAt = nowISO();
     });
   }
