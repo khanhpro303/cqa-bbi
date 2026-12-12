@@ -87,6 +87,7 @@ func main() {
 	knowledgeService := knowledge.Default()
 	knowledgeService.ResumePending()
 	go knowledgeService.RunIndexRetries(memoryCtx)
+	go knowledge.RunDocumentSummaries(memoryCtx, cfg)
 
 	importCtx, stopImports := context.WithCancel(context.Background())
 	defer stopImports()

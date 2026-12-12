@@ -41,6 +41,8 @@ type KnowledgeDocument struct {
 	TextContent *string `gorm:"type:mediumtext" json:"-"`
 	// Summaries are loaded on the document detail endpoint only.
 	Summary          string     `gorm:"type:text" json:"-"`
+	SummaryStatus    string     `gorm:"type:varchar(20);not null;default:'';index" json:"summary_status,omitempty"`
+	SummaryError     string     `gorm:"type:varchar(30);not null;default:''" json:"-"`
 	SummaryAttempted bool       `gorm:"not null;default:false" json:"-"`
 	SummaryStartedAt *time.Time `json:"-"`
 	CharCount        int        `json:"char_count"`

@@ -66,6 +66,9 @@ func (s *Service) ReplaceManualDocumentText(ctx context.Context, doc *models.Kno
 	updates["status"] = StatusReady
 	updates["error"] = ""
 	updates["summary"] = ""
+	// A newly saved document that is still queued should summarize the latest text.
+	updates["summary_status"] = gorm.Expr("CASE WHEN summary_status = ? THEN ? ELSE '' END", summaryQueued, summaryQueued)
+	updates["summary_error"] = ""
 	updates["summary_attempted"] = false
 	updates["summary_started_at"] = nil
 	if enabled && s.HasVectorIndex() {

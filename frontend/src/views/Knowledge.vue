@@ -209,17 +209,17 @@
           <section aria-live="polite">
             <h3 class="text-subtitle-1 font-weight-bold mb-3">{{ $t('kb_summary_title') }}</h3>
             <p v-if="summary?.text" class="document-summary">{{ summary.text }}</p>
-            <template v-else-if="loadingDetail || generatingSummary || summary?.status === 'processing'">
+            <template v-else-if="loadingDetail || generatingSummary || summary?.status === 'queued' || summary?.status === 'processing'">
               <div class="d-flex align-center ga-3 text-medium-emphasis" role="status">
                 <v-progress-circular indeterminate size="18" width="2" color="primary" />
-                {{ $t(loadingDetail ? 'kb_summary_loading' : 'kb_summary_processing') }}
+                {{ $t(loadingDetail ? 'kb_summary_loading' : summary?.status === 'queued' ? 'kb_summary_queued' : 'kb_summary_processing') }}
               </div>
             </template>
             <p v-else-if="!summaryError && summary?.status !== 'failed'" class="text-body-2 text-medium-emphasis">
               {{ $t(detailExtracting ? statusLabel(selected) : selected.chunk_count ? 'kb_summary_missing' : 'kb_summary_no_text') }}
             </p>
             <v-alert v-if="summaryError || summary?.status === 'failed'" type="error" variant="tonal" density="compact" class="mt-3">
-              {{ $t(summaryError || 'kb_summary_failed') }}
+              {{ $t(summaryDisplayError) }}
             </v-alert>
             <v-btn v-if="!editingDoc && canGenerateSummary" data-testid="kb-generate-summary" class="mt-4" color="primary" variant="flat" prepend-icon="mdi-text-box-check-outline" @click="generateSummary">
               {{ $t(summary?.status === 'failed' || summaryError ? 'kb_retry' : 'kb_summary_generate') }}
@@ -272,7 +272,7 @@
     </v-dialog>
     </template>
 
-    <v-snackbar v-model="snack" :color="snackColor" timeout="4000">{{ snackText }}</v-snackbar>
+    <v-snackbar :key="snackKey" v-model="snack" :color="snackColor" timeout="4000">{{ snackText }}</v-snackbar>
   </div>
 </template>
 
@@ -303,10 +303,12 @@ export interface KnowledgeDoc {
   char_count: number
   chunk_count: number
   image_count?: number
+  summary_status?: 'queued' | 'processing' | 'ready' | 'failed'
   created_by: string
   created_at: string
 }
-type Summary = { status: 'missing' | 'processing' | 'ready' | 'failed'; text?: string }
+type SummaryError = 'summary_no_text' | 'summary_no_ai' | 'summary_too_large' | 'summary_timeout' | 'summary_failed'
+type Summary = { status: 'missing' | 'queued' | 'processing' | 'ready' | 'failed'; text?: string; error?: SummaryError }
 type DocumentPatch = Partial<Pick<KnowledgeDoc, 'title' | 'audience' | 'enabled' | 'tags'>> & { content?: string }
 
 const { t } = useI18n()
@@ -340,15 +342,48 @@ const audienceOptions = computed(() => [
   { title: t('kb_audience_internal'), value: 'internal' },
 ])
 const snack = ref(false)
+const snackKey = ref(0)
 const snackText = ref('')
 const snackColor = ref('success')
 function notify(text: string, color = 'success') {
   snackText.value = text
   snackColor.value = color
+  snackKey.value++
   snack.value = true
 }
 function errMsg(e: any): string {
   return e?.response?.data?.message || e?.response?.data?.error || e?.message || 'error'
+}
+
+const pendingSummaries = new Map<string, number>()
+function trackCreatedSummary(document: KnowledgeDoc | null | undefined, endpoint: string) {
+  if (endpoint !== base.value || !document?.id || !['queued', 'processing'].includes(document.summary_status || '')) return false
+  pendingSummaries.set(document.id, 0)
+  return true
+}
+
+function reportSettledSummaries(items: KnowledgeDoc[]) {
+  let completed = 0
+  let failed = 0
+  const byID = new Map(items.map((document) => [document.id, document]))
+  for (const [id, misses] of pendingSummaries) {
+    const document = byID.get(id)
+    if (!document) {
+      if (misses >= 2) pendingSummaries.delete(id)
+      else pendingSummaries.set(id, misses + 1)
+      continue
+    }
+    if (document.summary_status === 'ready') completed++
+    else if (document.summary_status === 'failed') failed++
+    else if (document.summary_status === 'queued' || document.summary_status === 'processing') {
+      pendingSummaries.set(id, 0)
+      continue
+    }
+    pendingSummaries.delete(id)
+  }
+  if (completed && failed) notify(t('kb_summary_auto_mixed', { completed, failed }), 'warning')
+  else if (failed) notify(t('kb_summary_auto_failed', { count: failed }), 'error')
+  else if (completed) notify(t('kb_summary_auto_ready', { count: completed }))
 }
 
 let poll: ReturnType<typeof setTimeout> | null = null
@@ -369,6 +404,7 @@ async function load() {
     const { data } = await api.get(base.value, { params: { view: view.value } })
     if (request !== listRequest) return
     documents.value = data?.documents || []
+    reportSettledSummaries(documents.value)
     knownTags.value = Array.isArray(data?.tags) ? data.tags.map((tag: { tag: string }) => tag.tag) : []
     if (tagFilter.value && !documents.value.some((d) => d.tags?.includes(tagFilter.value as string))) {
       tagFilter.value = null
@@ -391,13 +427,14 @@ async function load() {
 function schedulePoll() {
   if (poll) clearTimeout(poll)
   poll = null
-  if (documents.value.some((d) => d.enabled && d.status === 'processing')) {
+  if ((view.value === 'active' && pendingSummaries.size) || documents.value.some((d) => d.enabled && (d.status === 'processing' || ['queued', 'processing'].includes(d.summary_status || '')))) {
     poll = setTimeout(load, 4000)
   }
 }
 onMounted(load)
 onBeforeUnmount(() => {
   ++listRequest
+  ++uploadRequest
   ++textRequest
   if (poll) clearTimeout(poll)
   closeDetail()
@@ -415,24 +452,32 @@ const uploadAudience = ref<'public' | 'internal'>('public')
 const uploadTags = ref<string[]>([])
 const uploading = ref(false)
 const uploadErrors = ref<string[]>([])
+let uploadRequest = 0
 async function upload() {
+  const request = ++uploadRequest
+  const endpoint = base.value
   uploading.value = true
   uploadErrors.value = []
   let ok = 0
+  let summarizing = 0
   for (const file of uploadList.value) {
     const form = new FormData()
     form.append('file', file)
     form.append('audience', uploadAudience.value)
     for (const tag of uploadTags.value) form.append('tags', tag)
     try {
-      await api.post(`${base.value}/upload`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      const { data: document } = await api.post<KnowledgeDoc>(`${endpoint}/upload`, form, { headers: { 'Content-Type': 'multipart/form-data' } })
+      if (request !== uploadRequest || endpoint !== base.value) return
+      if (trackCreatedSummary(document, endpoint)) summarizing++
       ok++
     } catch (e) {
+      if (request !== uploadRequest || endpoint !== base.value) return
       uploadErrors.value.push(`${file.name}: ${errMsg(e)}`)
     }
   }
   uploading.value = false
-  if (ok > 0) notify(t('kb_uploaded', { n: ok }))
+  if (summarizing > 0) notify(t('kb_summary_auto_started', { count: summarizing }))
+  else if (ok > 0) notify(t('kb_uploaded', { n: ok }))
   if (uploadErrors.value.length === 0) {
     uploadDialog.value = false
     uploadFiles.value = []
@@ -463,6 +508,7 @@ async function saveText() {
       ...(textTags.value.length ? { tags: textTags.value } : {}),
     })
     if (request !== textRequest) return
+    const summarizing = trackCreatedSummary(document, endpoint)
     let imageUploadFailed = false
     if (textImageDrafts.value.length) {
       try {
@@ -484,7 +530,7 @@ async function saveText() {
       notify(t('kb_images_partial_upload'), 'warning')
       void openDoc(document)
     } else {
-      notify(t('kb_uploaded', { n: 1 }))
+      notify(t(summarizing ? 'kb_summary_auto_started' : 'kb_uploaded', summarizing ? { count: 1 } : { n: 1 }))
     }
     await load()
   } catch (e) {
@@ -523,15 +569,17 @@ async function saveLink() {
   savingLink.value = true
   linkError.value = ''
   try {
-    await api.post(`${endpoint}/url`, {
+    const { data: document } = await api.post<KnowledgeDoc>(`${endpoint}/url`, {
       ...linkForm.value, url, title: linkForm.value.title.trim(),
       ...(linkTags.value.length ? { tags: linkTags.value } : {}),
     })
     if (request !== linkRequest) return
+    const summarizing = trackCreatedSummary(document, endpoint)
     linkDialog.value = false
     linkForm.value = { url: '', title: '', audience: 'public' }
     linkTags.value = []
-    notify(t('kb_link_submitted'))
+    if (summarizing) notify(t('kb_summary_auto_started', { count: 1 }))
+    else notify(t('kb_link_submitted'))
     view.value = 'active'
     await load()
   } catch (e: any) {
@@ -629,6 +677,13 @@ const detailLoaded = ref(false)
 const loadingDetail = ref(false)
 const generatingSummary = ref(false)
 const summaryError = ref('')
+const summaryDisplayError = computed(() => {
+  if (summaryError.value) return summaryError.value
+  const code = summary.value?.error
+  return code && ['summary_no_text', 'summary_no_ai', 'summary_too_large', 'summary_timeout'].includes(code)
+    ? `kb_${code}`
+    : 'kb_summary_failed'
+})
 const editingDoc = ref(false)
 const editTitle = ref('')
 const editContent = ref('')
@@ -642,6 +697,7 @@ const editButtonIcon = computed(() => editingDoc.value ? undefined : canEditText
 const detailExtracting = computed(() => selected.value?.status === 'processing' && !selected.value.chunk_count)
 const canGenerateSummary = computed(() => canEdit.value && !!selected.value?.chunk_count && !summary.value?.text &&
   !loadingDetail.value && !generatingSummary.value && summary.value?.status !== 'processing' &&
+  summary.value?.status !== 'queued' && summary.value?.error !== 'summary_too_large' &&
   !['kb_summary_load_failed', 'kb_summary_too_large'].includes(summaryError.value))
 let detailRequest = 0
 let documentRevision = 0
@@ -655,6 +711,11 @@ function closeDetail() {
 }
 watch(docDialog, (open) => { if (!open) closeDetail() })
 watch(base, () => {
+  uploadRequest++
+  uploadDialog.value = false
+  uploadFiles.value = []
+  uploadErrors.value = []
+  uploading.value = false
   closeDetail()
   docDialog.value = false
   ++textRequest
@@ -664,6 +725,7 @@ watch(base, () => {
   textContent.value = ''
   textImageDrafts.value = []
   attachmentDrafts.value = {}
+  pendingSummaries.clear()
   linkRequest++
   linkDialog.value = false
   linkForm.value = { url: '', title: '', audience: 'public' }
@@ -740,7 +802,7 @@ function updateDocumentImages(images: KnowledgeImage[]) {
 
 function scheduleDetailPoll(id: string, request: number) {
   clearTimeout(detailPoll)
-  if (summary.value?.status === 'processing' || detailExtracting.value) {
+  if (summary.value?.status === 'queued' || summary.value?.status === 'processing' || detailExtracting.value) {
     detailPoll = setTimeout(() => loadDetail(id, request), 4000)
   }
 }
@@ -810,9 +872,14 @@ async function saveDoc() {
       selected.value = updated
       if (body.content !== undefined) {
         detailContent.value = body.content
-        summary.value = { status: 'missing' }
+        const status = updated.summary_status
+        summary.value = { status: status === 'queued' || status === 'processing' ? status : 'missing' }
         summaryError.value = ''
         notify(t('kb_text_saved'))
+        if (status) {
+          clearTimeout(detailPoll)
+          void loadDetail(updated.id, request)
+        }
       }
       editingDoc.value = false
     }

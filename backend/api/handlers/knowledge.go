@@ -35,7 +35,7 @@ func ListKnowledgeDocuments(c *gin.Context) {
 		q = q.Where("status <> ?", knowledge.StatusArchived)
 	}
 	var docs []models.KnowledgeDocument
-	if err := q.Omit("Summary", "SummaryAttempted", "SummaryStartedAt", "TextContent").Order("created_at DESC").Limit(1000).Find(&docs).Error; err != nil {
+	if err := q.Omit("Summary", "SummaryError", "SummaryAttempted", "SummaryStartedAt", "TextContent").Order("created_at DESC").Limit(1000).Find(&docs).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "query_failed"})
 		return
 	}
@@ -116,7 +116,7 @@ func UploadKnowledgeDocument(c *gin.Context) {
 	doc, err := knowledge.Default().CreateFromFile(knowledge.NewDocumentInput{
 		TenantID: tenantID, Title: title, FileName: name, MimeType: fh.Header.Get("Content-Type"),
 		Source: "upload", SizeBytes: int64(len(data)), Audience: c.PostForm("audience"), Tags: tags,
-		CreatedBy: middleware.GetUserEmail(c),
+		CreatedBy: middleware.GetUserEmail(c), AutoSummarize: true,
 	}, data, parser)
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "save_failed", "message": err.Error()})
@@ -153,6 +153,7 @@ func CreateKnowledgeText(c *gin.Context) {
 	doc, err := knowledge.Default().CreateDocument(knowledge.NewDocumentInput{
 		TenantID: tenantID, Title: req.Title, Source: "text", SizeBytes: int64(len(req.Content)),
 		Audience: req.Audience, Tags: tags, CreatedBy: middleware.GetUserEmail(c), Text: text, TextContent: &req.Content,
+		AutoSummarize: true,
 	})
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "save_failed", "message": err.Error()})
