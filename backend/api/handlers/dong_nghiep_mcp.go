@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,30 +17,75 @@ import (
 	"gorm.io/gorm"
 )
 
+func dongNghiepMCPTool(name, description string, required []string, properties map[string]any) erpMCPTool {
+	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	return erpMCPTool{Name: name, Description: description, resource: "internal_work", InputSchema: schema}
+}
+
+func dongNghiepField(typ, description string) map[string]any {
+	return map[string]any{"type": typ, "description": description}
+}
+
+const dongNghiepTimeFormat = "Giờ địa phương dạng YYYY-MM-DD HH:MM."
+
+// dongNghiepMCPTools are the Đồng nghiệp tools. How and when to use them is
+// the editable guide in AI Engine (engine.PromptInternalWorkGuide); the
+// descriptions here only document the arguments and results.
 func dongNghiepMCPTools() []erpMCPTool {
+	stringList := func(description string) map[string]any {
+		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": description}
+	}
 	return []erpMCPTool{
-		newERPMCPTool(agents.ToolInternalWorkFind,
-			"Tra việc nội bộ (giao việc, nhắc việc) mà người nhắn được xem: việc mình giao, việc được giao cho mình và việc của cấp dưới trực tiếp. "+
-				"query là mã việc (T + 12 số), mã chương trình (KM...) hoặc từ khóa trong nội dung việc; để trống để xem các việc gần nhất. "+
-				"assignee là tên người phụ trách, một phần tên cũng được (ví dụ Mia). "+
-				"scope: open (chỉ việc chưa xong, mặc định), all (cả việc đã xong/hủy). "+
-				"mine: assigned_by_me (việc người nhắn giao), assigned_to_me (việc người nhắn phải làm), để trống là tất cả. "+
-				"Kết quả có trạng thái, hạn, dự kiến xong, quá hạn và lỗi gửi tin theo giờ Việt Nam. "+
-				"Tool chỉ đọc. Để tạo việc, người quản lý nhắn bắt đầu bằng “Giao việc …”; để báo tiến độ, nhân viên nhắn mã việc kèm “đã xong” hoặc “dự kiến 15:00”.",
-			"internal_work", nil, "query", "assignee", "scope", "mine", "limit"),
-		newERPMCPTool(agents.ToolInternalWorkPlan,
-			"Kiểm tra danh sách user_id người nhận trước khi giao việc. Không tạo thẻ.",
-			"internal_work", []string{"assignee_user_ids"}, "assignee_user_ids"),
-		newERPMCPTool(agents.ToolInternalWorkCommit,
-			"Tạo một thẻ cho từng user_id sau khi người giao đã xác nhận rõ bản tóm tắt. idempotency_key phải ổn định theo đúng bản xác nhận.",
-			"internal_work", []string{"idempotency_key", "title", "assignee_user_ids"},
-			"idempotency_key", "title", "detail", "assignee_user_ids", "due_at", "remind_at", "reminder_every_minutes"),
-		newERPMCPTool(agents.ToolInternalWorkProgress,
-			"Cập nhật trạng thái hoặc ETA của một việc được phép. version là phiên bản vừa tra để chống ghi đè đồng thời.",
-			"internal_work", []string{"case_id", "version"}, "case_id", "version", "status", "eta", "note"),
-		newERPMCPTool(agents.ToolInternalWorkReminder,
-			"Cập nhật lịch nhắc của một việc được phép. reminder_at rỗng sẽ tạm dừng lịch.",
-			"internal_work", []string{"case_id", "version"}, "case_id", "version", "reminder_at", "every_minutes", "now"),
+		dongNghiepMCPTool(agents.ToolInternalWorkFind,
+			"Tra việc nội bộ người nhắn được xem: việc họ giao, việc được giao cho họ và việc của cấp dưới. "+
+				"Kết quả theo giờ địa phương: mã việc (ref), người phụ trách, trạng thái, hạn, dự kiến xong, quá hạn, lần nhắc tới, lỗi gửi tin; done/count là số đã xong trên tổng.",
+			nil, map[string]any{
+				"query":    dongNghiepField("string", "Mã việc (T + 12 số), mã chương trình hoặc từ khóa trong nội dung việc. Để trống để xem các việc gần nhất."),
+				"assignee": dongNghiepField("string", "Tên người phụ trách, một phần tên cũng được."),
+				"scope":    map[string]any{"type": "string", "enum": []string{"open", "all"}, "description": "open: chỉ việc chưa xong (mặc định); all: cả việc đã xong hoặc đã hủy."},
+				"mine":     map[string]any{"type": "string", "enum": []string{"assigned_by_me", "assigned_to_me"}, "description": "Chỉ việc người nhắn giao, hoặc chỉ việc người nhắn phải làm."},
+				"limit":    dongNghiepField("integer", "Số việc tối đa, mặc định 20, tối đa 50."),
+			}),
+		dongNghiepMCPTool(agents.ToolInternalWorkPlan,
+			"Soạn và kiểm tra một lần giao việc (mỗi người nhận một thẻ), chưa tạo và chưa gửi gì. "+
+				"ready=true kèm plan_id và summary khi đủ điều kiện; ready=false kèm problems (code, assignee...) và assignable_staff, groups khi cần chọn lại. "+
+				"available_files là file và ảnh người nhắn đã gửi trong 30 phút qua. Gọi lại để sửa; bản mới thay bản cũ.",
+			[]string{"title", "assignees"}, map[string]any{
+				"assignees":            stringList("Người nhận: tên như người giao viết (có thể kèm @), tên trong tag Zalo, hoặc id trong assignable_staff."),
+				"title":                dongNghiepField("string", "Tên việc ngắn, tối đa 200 ký tự."),
+				"detail":               dongNghiepField("string", "Lời dặn của người giao gửi kèm việc."),
+				"due_at":               dongNghiepField("string", "Hạn hoàn thành. "+dongNghiepTimeFormat+" Để trống khi không có hạn."),
+				"remind_at":            dongNghiepField("string", "Lần nhắc người chưa xong. "+dongNghiepTimeFormat+" Để trống khi không nhắc."),
+				"remind_every_minutes": dongNghiepField("integer", "Nhắc lặp lại mỗi bấy nhiêu phút tới khi xong (60 tới 10080), cần remind_at. 0 là nhắc một lần."),
+				"files":                stringList("File gửi kèm: id trong available_files, hoặc [\"all\"] cho tất cả. Để trống khi không gửi file."),
+				"group":                dongNghiepField("string", "Tên nhóm Zalo nội bộ để gửi việc vào nhóm và tag người nhận. Để trống để nhắn riêng từng người."),
+			}),
+		dongNghiepMCPTool(agents.ToolInternalWorkCommit,
+			"Tạo thẻ và gửi việc theo plan_id của internal_work_plan sau khi người giao đồng ý. "+
+				"Chỉ chạy ở tin nhắn sau tin đã soạn plan. Kết quả là mã việc từng người; hệ thống tự nhắn người nhận, nhắc theo lịch và báo lại người giao.",
+			[]string{"plan_id"}, map[string]any{
+				"plan_id": dongNghiepField("string", "plan_id của lần internal_work_plan gần nhất."),
+			}),
+		dongNghiepMCPTool(agents.ToolInternalWorkProgress,
+			"Ghi tiến độ một việc: trạng thái, giờ dự kiến xong hoặc ghi chú. Người phụ trách cập nhật việc của mình; người giao cập nhật việc mình giao. Người giao được báo lại.",
+			[]string{"ref"}, map[string]any{
+				"ref":    dongNghiepField("string", "Mã việc (T + 12 số) lấy từ internal_work_find."),
+				"status": map[string]any{"type": "string", "enum": []string{"open", "in_progress", "resolved", "cancelled"}, "description": "resolved: đã xong; in_progress: đang làm; cancelled: hủy (chỉ người giao)."},
+				"eta":    dongNghiepField("string", "Dự kiến xong. "+dongNghiepTimeFormat),
+				"note":   dongNghiepField("string", "Ghi chú: lý do, vướng mắc, kết quả."),
+			}),
+		dongNghiepMCPTool(agents.ToolInternalWorkReminder,
+			"Đổi lịch nhắc của một việc người nhắn đã giao: đặt giờ nhắc mới (có thể lặp lại), nhắc ngay một lần, hoặc dừng nhắc.",
+			[]string{"ref"}, map[string]any{
+				"ref":           dongNghiepField("string", "Mã việc (T + 12 số)."),
+				"remind_at":     dongNghiepField("string", "Giờ nhắc mới. "+dongNghiepTimeFormat),
+				"every_minutes": dongNghiepField("integer", "Nhắc lặp lại mỗi bấy nhiêu phút (60 tới 10080), cần remind_at."),
+				"now":           dongNghiepField("boolean", "true: nhắc ngay một lần."),
+				"stop":          dongNghiepField("boolean", "true: dừng nhắc."),
+			}),
 	}
 }
 
@@ -52,16 +98,16 @@ func isDongNghiepMCPTool(name string) bool {
 	return false
 }
 
-// dongNghiepMCPScope derives staff identity from the signed turn and checks it
-// again against current channel/whitelist state. Discovery without a signed
-// token and test-console turns receive no task tools.
-func dongNghiepMCPScope(ctx context.Context, tenantID, agentType string, permission *engine.GroupPermissionContext) (string, bool) {
+// dongNghiepMCPScope derives the staff member from the signed turn and checks
+// it again against the current channel and whitelist. Discovery without a
+// signed token and test-console turns receive no task tools.
+func dongNghiepMCPScope(ctx context.Context, tenantID, agentType string, permission *engine.GroupPermissionContext) (dongNghiepCaller, bool) {
 	if permission == nil || permission.DryRun || permission.Simulate ||
 		agentType != agents.TierPrivate || permission.AgentType != agents.TierPrivate ||
 		permission.TenantID != tenantID || permission.GroupChat || permission.ZaloGroupID != "" ||
 		permission.PersonalZalo == permission.VerifiedZaloOAInbox ||
 		permission.ChannelID == "" || permission.ZaloUserID == "" || permission.AgentKey == "" {
-		return "", false
+		return dongNghiepCaller{}, false
 	}
 	channelType := "personal_zalo_import"
 	if permission.VerifiedZaloOAInbox {
@@ -71,54 +117,46 @@ func dongNghiepMCPScope(ctx context.Context, tenantID, agentType string, permiss
 	err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ?",
 		permission.ChannelID, tenantID, channelType, true).Take(&channel).Error
 	if err != nil || !dongNghiepChannelEnabled(channel) {
-		return "", false
+		return dongNghiepCaller{}, false
 	}
 	scope, enabled, err := dongNghiepScopeForChannel(ctx, channel)
 	if err != nil || !enabled || scope.agent.Key != permission.AgentKey {
-		return "", false
+		return dongNghiepCaller{}, false
 	}
 	userID, err := dongNghiepStaffUser(db.DB.WithContext(ctx), channel, permission.ZaloUserID, false)
-	return userID, err == nil && userID != ""
+	if err != nil || userID == "" {
+		return dongNghiepCaller{}, false
+	}
+	return dongNghiepCaller{scope: scope, userID: userID, sender: permission.ZaloUserID, turnID: permission.InternalWorkTurnID}, true
 }
 
 func visibleDongNghiepMCPTools(ctx context.Context, tenantID, agentType string, turn mcpTurn) []erpMCPTool {
 	if _, ok := dongNghiepMCPScope(ctx, tenantID, agentType, turn.permissions); !ok {
 		return nil
 	}
-	tools := []erpMCPTool{}
-	for _, tool := range turn.filter(dongNghiepMCPTools()) {
-		if !dongNghiepRequiresUserTurn(tool.Name) {
-			tools = append(tools, tool)
-		}
-	}
-	return tools
-}
-
-// Mutations use the gateway's explicit human turn. A model call only has a
-// signed identity, which alone does not authorize an action on its behalf.
-func dongNghiepRequiresUserTurn(name string) bool {
-	return name == agents.ToolInternalWorkCommit || name == agents.ToolInternalWorkProgress || name == agents.ToolInternalWorkReminder
+	return turn.filter(dongNghiepMCPTools())
 }
 
 func handleDongNghiepMCPTool(ctx context.Context, tenantID, agentType string,
 	permission *engine.GroupPermissionContext, name string, raw map[string]json.RawMessage) gin.H {
-	userID, ok := dongNghiepMCPScope(ctx, tenantID, agentType, permission)
+	caller, ok := dongNghiepMCPScope(ctx, tenantID, agentType, permission)
 	if !ok || !permission.ToolAllowed(name) || (permission.DryRun && agents.ToolWrites(name)) {
 		return erpMCPResult([]byte(`{"error":"forbidden_token"}`), true)
 	}
-	if dongNghiepRequiresUserTurn(name) {
-		return erpMCPResult([]byte(`{"error":"confirmed_user_turn_required"}`), true)
-	}
-	result, err := runDongNghiepMCPTool(ctx, tenantID, userID, name, raw)
+	result, err := runDongNghiepMCPTool(ctx, caller, name, raw)
 	if err != nil {
 		code := "internal_work_unavailable"
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		var refusal dongNghiepToolError
+		switch {
+		case errors.As(err, &refusal):
+			code = refusal.code
+		case errors.Is(err, gorm.ErrRecordNotFound):
 			code = "not_found"
-		} else if errors.Is(err, casework.ErrManagedForbidden) {
+		case errors.Is(err, casework.ErrManagedForbidden):
 			code = "permission_denied"
-		} else if errors.Is(err, casework.ErrManagedConflict) {
-			code = "version_conflict"
-		} else if errors.Is(err, casework.ErrManagedInvalid) {
+		case errors.Is(err, casework.ErrManagedConflict):
+			code = "changed_by_someone_else_retry"
+		case errors.Is(err, casework.ErrManagedInvalid):
 			code = "invalid_request"
 		}
 		body, _ := json.Marshal(gin.H{"error": code})
@@ -128,26 +166,28 @@ func handleDongNghiepMCPTool(ctx context.Context, tenantID, agentType string,
 	return erpMCPResult(body, false)
 }
 
-func runDongNghiepMCPTool(ctx context.Context, tenantID, userID, name string, raw map[string]json.RawMessage) (any, error) {
+func runDongNghiepMCPTool(ctx context.Context, caller dongNghiepCaller, name string, raw map[string]json.RawMessage) (any, error) {
+	tenantID, userID := caller.scope.channel.TenantID, caller.userID
+	text := func(key string) (string, error) { return mcpString(raw, key, false) }
 	switch name {
 	case agents.ToolInternalWorkFind:
-		query, err := mcpString(raw, "query", false)
+		query, err := text("query")
 		if err != nil {
 			return nil, err
 		}
-		scope, err := mcpString(raw, "scope", false)
+		scope, err := text("scope")
 		if err != nil || (scope != "" && scope != "open" && scope != "all") {
 			return nil, casework.ErrManagedInvalid
 		}
-		mine, err := mcpString(raw, "mine", false)
+		mine, err := text("mine")
 		if err != nil || (mine != "" && mine != "assigned_by_me" && mine != "assigned_to_me") {
 			return nil, casework.ErrManagedInvalid
 		}
-		limit := 0
-		if data := raw["limit"]; len(data) > 0 && json.Unmarshal(data, &limit) != nil {
-			return nil, casework.ErrManagedInvalid
+		limit, err := mcpInt(raw, "limit")
+		if err != nil {
+			return nil, err
 		}
-		assignee, err := mcpString(raw, "assignee", false)
+		assignee, err := text("assignee")
 		if err != nil {
 			return nil, err
 		}
@@ -162,18 +202,64 @@ func runDongNghiepMCPTool(ctx context.Context, tenantID, userID, name string, ra
 		if err != nil {
 			return nil, err
 		}
-		return dongNghiepWorkBriefs(ctx, tenantID, items, time.Now())
+		return dongNghiepWorkBriefs(ctx, tenantID, items, dongNghiepClock())
 	case agents.ToolInternalWorkPlan:
-		ids, err := mcpStrings(raw, "assignee_user_ids")
-		if err != nil || len(ids) == 0 || len(ids) > 20 {
-			return nil, casework.ErrManagedInvalid
+		var input dongNghiepPlanInput
+		var err error
+		if input.Assignees, err = mcpOptionalStrings(raw, "assignees"); err != nil {
+			return nil, err
 		}
-		for _, assignee := range ids {
-			if err := casework.CanAssignManagedWork(ctx, tenantID, userID, assignee); err != nil {
+		if input.Files, err = mcpOptionalStrings(raw, "files"); err != nil {
+			return nil, err
+		}
+		for key, target := range map[string]*string{"title": &input.Title, "detail": &input.Detail, "due_at": &input.DueAt,
+			"remind_at": &input.RemindAt, "group": &input.Group} {
+			if *target, err = text(key); err != nil {
 				return nil, err
 			}
 		}
-		return gin.H{"valid": true, "assignee_user_ids": ids}, nil
+		if input.EveryMinutes, err = mcpInt(raw, "remind_every_minutes"); err != nil {
+			return nil, err
+		}
+		return planDongNghiepWork(ctx, caller, input)
+	case agents.ToolInternalWorkCommit:
+		planID, err := mcpString(raw, "plan_id", true)
+		if err != nil {
+			return nil, err
+		}
+		return commitDongNghiepWork(ctx, caller, planID)
+	case agents.ToolInternalWorkProgress:
+		values := map[string]string{}
+		for _, key := range []string{"ref", "status", "eta", "note"} {
+			value, err := text(key)
+			if err != nil {
+				return nil, err
+			}
+			values[key] = value
+		}
+		return progressDongNghiepWork(ctx, caller, values["ref"], values["status"], values["eta"], values["note"])
+	case agents.ToolInternalWorkReminder:
+		ref, err := mcpString(raw, "ref", true)
+		if err != nil {
+			return nil, err
+		}
+		remindAt, err := text("remind_at")
+		if err != nil {
+			return nil, err
+		}
+		every, err := mcpInt(raw, "every_minutes")
+		if err != nil {
+			return nil, err
+		}
+		remindNow, err := mcpBool(raw, "now")
+		if err != nil {
+			return nil, err
+		}
+		stop, err := mcpBool(raw, "stop")
+		if err != nil {
+			return nil, err
+		}
+		return remindDongNghiepWork(ctx, caller, ref, remindAt, every, remindNow, stop)
 	}
 	return nil, casework.ErrManagedInvalid
 }
@@ -196,7 +282,7 @@ type dongNghiepWorkBrief struct {
 	LastUpdated string `json:"last_updated"`
 }
 
-func dongNghiepWorkBriefs(ctx context.Context, tenantID string, items []casework.ManagedWorkView, now time.Time) (any, error) {
+func dongNghiepWorkBriefs(ctx context.Context, tenantID string, items []casework.ManagedWorkView, now time.Time) (gin.H, error) {
 	problems, err := casework.LatestManagedDeliveryProblems(ctx, tenantID, managedWorkIDs(items))
 	if err != nil {
 		return nil, err
@@ -243,22 +329,59 @@ func mcpString(raw map[string]json.RawMessage, key string, required bool) (strin
 	return value, nil
 }
 
-func mcpStrings(raw map[string]json.RawMessage, key string) ([]string, error) {
+// mcpOptionalStrings reads a string list; a missing key is an empty list.
+func mcpOptionalStrings(raw map[string]json.RawMessage, key string) ([]string, error) {
+	data := raw[key]
+	if len(data) == 0 || string(data) == "null" {
+		return nil, nil
+	}
 	var values []string
-	if json.Unmarshal(raw[key], &values) != nil {
-		return nil, casework.ErrManagedInvalid
+	if json.Unmarshal(data, &values) != nil {
+		// A single string is accepted as a one-item list.
+		var one string
+		if json.Unmarshal(data, &one) != nil {
+			return nil, casework.ErrManagedInvalid
+		}
+		values = []string{one}
 	}
 	seen := map[string]bool{}
 	out := make([]string, 0, len(values))
 	for _, value := range values {
 		value = strings.TrimSpace(value)
-		if value == "" {
-			return nil, casework.ErrManagedInvalid
-		}
-		if !seen[value] {
+		if value != "" && !seen[value] {
 			seen[value] = true
 			out = append(out, value)
 		}
 	}
 	return out, nil
+}
+
+func mcpInt(raw map[string]json.RawMessage, key string) (int, error) {
+	data := raw[key]
+	if len(data) == 0 || string(data) == "null" {
+		return 0, nil
+	}
+	var value int
+	if json.Unmarshal(data, &value) == nil {
+		return value, nil
+	}
+	var text string
+	if json.Unmarshal(data, &text) == nil {
+		if parsed, err := strconv.Atoi(strings.TrimSpace(text)); err == nil || strings.TrimSpace(text) == "" {
+			return parsed, nil
+		}
+	}
+	return 0, casework.ErrManagedInvalid
+}
+
+func mcpBool(raw map[string]json.RawMessage, key string) (bool, error) {
+	data := raw[key]
+	if len(data) == 0 || string(data) == "null" {
+		return false, nil
+	}
+	var value bool
+	if json.Unmarshal(data, &value) != nil {
+		return false, casework.ErrManagedInvalid
+	}
+	return value, nil
 }

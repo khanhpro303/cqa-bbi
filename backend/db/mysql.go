@@ -149,6 +149,7 @@ func AutoMigrate() error {
 		&models.InternalWorkAssignmentGrant{},
 		&models.InternalWorkReminderSchedule{},
 		&models.InternalWorkReminderDelivery{},
+		&models.InternalWorkManagerReport{},
 		&models.DongNghiepSession{},
 		&models.InternalWorkAttachment{},
 		&models.InternalWorkMessageLink{},

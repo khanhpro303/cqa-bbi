@@ -874,21 +874,18 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return fmt.Errorf("verify Zalo OA inbox staff: %w", err)
 			}
 		}
+		dongNghiepStaffTurn := false
 		if handleDongNghiep != nil && verifiedInboxStaffUser != "" && resolvedGroup == nil {
 			turn := ZaloOAInboxTurn{
 				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, AccountExternalID: matchedChannel.ExternalID,
 				SenderID: payload.Sender.ID, MessageID: inboxMessageID, Text: messageText, SentAt: inboxSentAt,
 				Attachments: zaloOAWorkAttachments(payload), Mentions: zaloOAInboxMentions(payload.Message.Text),
 			}
-			handled, err := handleDongNghiep(ctx, turn, func(sendCtx context.Context, reply string) error {
-				return adapter.SendInternalWorkInboxReply(sendCtx, payload.Sender.ID, reply)
-			})
+			served, err := handleDongNghiep(ctx, turn)
 			if err != nil {
 				return fmt.Errorf("handle Zalo OA Đồng nghiệp turn: %w", err)
 			}
-			if handled {
-				return nil
-			}
+			dongNghiepStaffTurn = served
 		}
 
 		isCustomer := false
@@ -2023,6 +2020,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			log.Printf("[worker] reply continues a lookup; treating it as IN_SCOPE (bypassing intent classifier)")
 			intent, classified = "IN_SCOPE", "IN_SCOPE"
 			continuation = true
+		} else if dongNghiepStaffTurn {
+			// Staff talking to Đồng nghiệp: the agent reads the message and
+			// decides (assign, report progress, ask) with its tools.
+			intent, classified = "IN_SCOPE", "IN_SCOPE"
 		} else if botAccountMentioned || staffTurnKind == staffTurnCalled {
 			// The sender explicitly called the bot: answer without asking
 			// the classifier, which could read the call as group chatter.
@@ -2545,9 +2546,17 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if agentPlan.UsesRule(engine.PromptOrderCart) {
 			systemPromptToUse = appendOrderCartContext(ctx, matchedChannel.TenantID, workKey, &permCtx, systemPromptToUse)
 		}
+		if permCtx.VerifiedZaloOAInbox {
+			permCtx.InternalWorkTurnID = turnID
+		}
 		// The token names the answering agent: the ERP MCP server then lists
 		// and serves only its tools.
 		agentPlan.Sign(&permCtx)
+		// Đồng nghiệp: a verified staff member chatting with the agent that
+		// holds the internal work tools.
+		if permCtx.VerifiedZaloOAInbox && agentPlan.Mode == agents.ModeAgent && agentPlan.UsesRule(engine.PromptInternalWorkGuide) {
+			systemPromptToUse = engine.AppendInternalWorkGuide(systemPromptToUse, matchedChannel.TenantID, whitelistRec.Name, time.Now())
+		}
 		// Sales missions: a customer the manager gave the agent a lot to sell
 		// to. Only a signed customer turn answered by an agent with the mission
 		// tools; the brief holds no floor price (package salesmissions).

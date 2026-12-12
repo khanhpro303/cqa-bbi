@@ -19,7 +19,10 @@ type ZaloOAInboxTurn struct {
 	Mentions                               []engine.InternalWorkMention
 }
 
-type ZaloOAInboxAction func(context.Context, ZaloOAInboxTurn, func(context.Context, string) error) (bool, error)
+// ZaloOAInboxAction runs before the agent on a verified staff inbox message.
+// It reports whether Đồng nghiệp serves the sender: their message then goes
+// to the agent as is, without the intent classifier's canned replies.
+type ZaloOAInboxAction func(context.Context, ZaloOAInboxTurn) (bool, error)
 
 var (
 	zaloOAInboxID      = regexp.MustCompile(`^[0-9]{1,64}$`)

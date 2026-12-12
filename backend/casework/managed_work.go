@@ -128,6 +128,9 @@ func CreateManagedBatch(ctx context.Context, input ManagedCreateInput) (ManagedB
 			}
 			result.Work = append(result.Work, view)
 		}
+		if err := scheduleManagedDueReport(tx, batch, input.At); err != nil {
+			return err
+		}
 		if input.Confirm != nil {
 			return input.Confirm(tx, result)
 		}

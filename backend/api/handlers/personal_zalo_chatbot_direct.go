@@ -130,6 +130,11 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		}
 		permissions.PersonalZaloSessionID = grant.flowScope
 		permissions.GroupChat = req.ThreadType == personalZaloThreadGroup
+		if !draft && identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser {
+			// Đồng nghiệp tools tell this staff message from the one a plan
+			// was drafted on.
+			permissions.InternalWorkTurnID = dongNghiepTurnID(req)
+		}
 		// After grantHash: stillAuthorized compares it with freshly resolved
 		// ERP permissions, which carry no agent.
 		plan.Sign(&permissions)

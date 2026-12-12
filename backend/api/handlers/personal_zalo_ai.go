@@ -344,6 +344,13 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		if p := grant.erpPermissions; p != nil && p.PersonalZaloOrderScope != "" && plan.UsesRule(engine.PromptOrderCart) {
 			grant.replyGuide = workers.AppendOrderCartContext(flowCtx, req.TenantID, chatOrderWorkKey(p), p, grant.replyGuide)
 		}
+		// Đồng nghiệp: a verified staff member chatting 1:1 with the agent
+		// that holds the internal work tools.
+		if !options.draft && options.identity.AgentType == agents.TierPrivate && req.ThreadType == personalZaloThreadUser &&
+			plan.Mode == agents.ModeAgent && plan.UsesRule(engine.PromptInternalWorkGuide) {
+			grant.replyGuide = engine.AppendInternalWorkGuide(grant.replyGuide, req.TenantID,
+				dongNghiepStaffName(ctx, req.TenantID, options.identity.ID), time.Now())
+		}
 		// Sales missions: same guide and brief as the OA bot (no floor price).
 		if p := grant.erpPermissions; p != nil && plan.Mode == agents.ModeAgent && plan.UsesRule(engine.PromptSalesMissionGuide) {
 			grant.replyGuide = salesmissions.AppendPrompt(flowCtx, req.TenantID, p, grant.replyGuide)

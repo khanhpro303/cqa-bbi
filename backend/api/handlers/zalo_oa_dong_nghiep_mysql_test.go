@@ -4,10 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -67,7 +67,7 @@ func TestZaloOAInboxDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 	t.Cleanup(func() {
 		db.DB.Where("group_id = ?", group.ID).Delete(&models.CRMGroupEmployee{})
 		db.DB.Unscoped().Delete(&group)
-		for _, model := range []any{&models.DongNghiepSession{}, &models.InternalWorkReminderSchedule{},
+		for _, model := range []any{&models.DongNghiepSession{}, &models.InternalWorkReminderSchedule{}, &models.InternalWorkManagerReport{},
 			&models.InternalWorkAttachment{}, &models.CustomerCaseEvent{}, &models.ManagedInternalWork{},
 			&models.InternalWorkBatch{}, &models.CustomerCase{}, &models.ZaloWhitelist{},
 			&models.UserTenant{}, &models.Channel{}} {
@@ -78,7 +78,8 @@ func TestZaloOAInboxDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 
 	agent, err := agents.SaveAgent(ctx, tenant, manager, agents.Agent{Key: "dong-nghiep-oa-test", Name: "Đồng nghiệp OA",
 		Audience: agents.AudienceStaff, IsActive: true, SystemPrompt: "Hỗ trợ việc nội bộ.",
-		Tools: []string{agents.ToolInternalWorkCommit, agents.ToolInternalWorkFind, agents.ToolInternalWorkPlan}})
+		Tools: []string{agents.ToolInternalWorkCommit, agents.ToolInternalWorkFind, agents.ToolInternalWorkPlan,
+			agents.ToolInternalWorkProgress, agents.ToolInternalWorkReminder}})
 	must(err)
 	team, err := agents.SaveTeam(ctx, tenant, manager, agents.TeamInput{Name: "Đồng nghiệp OA", DefaultAgentID: agent.ID,
 		Members: []agents.MemberInput{{AgentID: agent.ID, Enabled: true}}})
@@ -133,171 +134,100 @@ func TestZaloOAInboxDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 	if status := postWebhook(unsigned, ""); status != http.StatusUnauthorized || len(captured) != 0 {
 		t.Fatalf("unsigned OA webhook status=%d captured=%d", status, len(captured))
 	}
+	// The hook keeps the message's files and tags, then the test stops the
+	// worker before the agent (no model runs here).
+	errAgentNext := errors.New("agent answers next")
 	var inbound workers.ZaloOAInboxTurn
-	var replies []string
-	var handled bool
+	var served bool
 	worker := workers.HandleZaloWebhookTaskWithDongNghiep(webhookConfig, engine.NewLangflowClient(webhookConfig),
-		func(ctx context.Context, inbox workers.ZaloOAInboxTurn, _ func(context.Context, string) error) (bool, error) {
+		func(ctx context.Context, inbox workers.ZaloOAInboxTurn) (bool, error) {
 			inbound = inbox
 			var err error
-			handled, err = HandleZaloOADongNghiep(ctx, inbox, func(_ context.Context, reply string) error {
-				replies = append(replies, reply)
-				return nil
-			})
-			return handled, err
+			if served, err = HandleZaloOADongNghiep(ctx, inbox); err != nil {
+				return false, err
+			}
+			return served, errAgentNext
 		})
-	send := func(input workers.ZaloOAInboxTurn) (bool, string, error) {
+	send := func(input workers.ZaloOAInboxTurn) {
 		t.Helper()
-		inbound, replies, handled = workers.ZaloOAInboxTurn{}, nil, false
+		inbound, served = workers.ZaloOAInboxTurn{}, false
 		before := len(captured)
 		if status := postWebhook(input, webhookSecret); status != http.StatusOK || len(captured) != before+1 {
 			t.Fatalf("signed OA webhook status=%d captured=%d", status, len(captured)-before)
 		}
 		task, err := workers.NewZaloWebhookTask(captured[before])
 		must(err)
-		err = worker(ctx, task)
+		if err := worker(ctx, task); !errors.Is(err, errAgentNext) || !served {
+			t.Fatalf("OA staff turn %q served=%v err=%v", input.Text, served, err)
+		}
 		if inbound.TenantID != tenant || inbound.ChannelID != oa.ID || inbound.AccountExternalID != oaExternalID ||
 			inbound.SenderID != input.SenderID || inbound.MessageID != input.MessageID ||
-			len(inbound.Attachments) != len(input.Attachments) || len(replies) > 1 {
-			t.Fatalf("unexpected normalized OA turn or replies: msg=%q files=%d replies=%d", inbound.MessageID, len(inbound.Attachments), len(replies))
+			len(inbound.Attachments) != len(input.Attachments) {
+			t.Fatalf("unexpected normalized OA turn: msg=%q files=%d", inbound.MessageID, len(inbound.Attachments))
 		}
-		if len(replies) == 1 {
-			return handled, replies[0], err
-		}
-		return handled, "", err
 	}
-	mustReply := func(input workers.ZaloOAInboxTurn) string {
-		t.Helper()
-		handled, reply, err := send(input)
-		if err != nil || !handled || reply == "" {
-			t.Fatalf("turn %q handled=%v reply=%q err=%v", input.Text, handled, reply, err)
-		}
-		return reply
-	}
-
-	start := turn(managerZalo, "Chào [@99112] và [@99113]. Hạn thông báo khách về 3 CTKM KM2702, KM2701, KM2612 (file PDF) là 15:00 ngày mai. Hai bạn đã báo khách mình phụ trách chưa?")
-	if reply := mustReply(start); !strings.Contains(reply, "gửi các file PDF") {
-		t.Fatalf("clarification = %q", reply)
-	}
-	var pdfs []workers.ZaloOAInboxTurn
+	attachment := turn(managerZalo, "")
 	for _, pdf := range []string{"KM2702.pdf", "KM2701.pdf", "KM2612.pdf"} {
-		attachment := turn(managerZalo, "")
-		attachment.Attachments = []models.WorkAttachmentSource{{
+		attachment.Attachments = append(attachment.Attachments, models.WorkAttachmentSource{
 			MessageID: attachment.MessageID, Type: "file", Name: pdf, URL: "https://file.zalo.me/" + pdf,
-		}}
-		pdfs = append(pdfs, attachment)
+		})
 	}
-	// Concurrent OA jobs can finish in a different order from webhook receipt.
-	for i, attachment := range []workers.ZaloOAInboxTurn{pdfs[1], pdfs[0], pdfs[2]} {
-		if reply := mustReply(attachment); !strings.Contains(reply, "2 thẻ") || !strings.Contains(reply, strconv.Itoa(i+1)+" file") ||
-			!strings.Contains(reply, "15:00") || !strings.Contains(reply, "14:30") {
-			t.Fatalf("attachment preview = %q", reply)
-		}
-	}
-	if reply := mustReply(turn(managerZalo, "Gửi vào nhóm: Nhóm khuyến mãi nội bộ")); !strings.Contains(reply, "gửi vào nhóm nội bộ Nhóm khuyến mãi nội bộ") || !strings.Contains(reply, "tag người phụ trách") {
-		t.Fatalf("group preview = %q", reply)
-	}
+	send(attachment)
+	send(turn(managerZalo, "Chào [@99112] và [@99113]. Hạn thông báo khách về 3 CTKM KM2702, KM2701, KM2612 là 15:00 hôm nay."))
 
-	var cards int64
-	must(db.DB.Model(&models.ManagedInternalWork{}).Where("tenant_id = ?", tenant).Count(&cards).Error)
-	if cards != 0 {
-		t.Fatalf("cards before explicit confirmation = %d", cards)
+	signed := func(sender string) *engine.GroupPermissionContext {
+		return &engine.GroupPermissionContext{TenantID: tenant, ChannelID: oa.ID, ZaloUserID: sender,
+			AgentType: agents.TierPrivate, VerifiedZaloOAInbox: true, AgentKey: agent.Key, AgentTools: agent.Tools,
+			InternalWorkTurnID: "m" + uuid.NewString()}
 	}
-	if reply := mustReply(turn(managerZalo, "đồng ý")); strings.Contains(reply, "Đã giao") {
-		t.Fatalf("generic assent confirmed a task: %q", reply)
+	permission := signed(managerZalo)
+	if got := visibleDongNghiepMCPTools(ctx, tenant, agents.TierPrivate, mcpTurn{permissions: permission}); len(got) != 5 {
+		t.Fatalf("verified OA staff discovery = %+v", got)
 	}
-	session := db.DB.Model(&models.DongNghiepSession{}).Where("tenant_id = ? AND channel_id = ? AND user_id = ?", tenant, oa.ID, manager)
-	must(session.UpdateColumn("oa_preview_delivered_at", nil).Error)
-	if reply := mustReply(turn(managerZalo, "Giao việc")); !strings.Contains(reply, "3 file") || strings.Contains(reply, "Đã giao") {
-		t.Fatalf("confirmation against unacknowledged preview = %q", reply)
+	due := dongNghiepLocal(now.Add(2*time.Hour), tenant).Format("2006-01-02 15:04")
+	// OA tags arrive as [@uid]; the agent may pass them as they are.
+	plan, refused := callDongNghiepTool(t, ctx, tenant, permission, agents.ToolInternalWorkPlan, map[string]any{
+		"assignees": []string{"[@99112]", "[@99113]"}, "title": "Báo khách 3 CTKM", "due_at": due, "files": []string{"all"},
+	})
+	if refused || plan["ready"] != true || len(plan["available_files"].([]any)) != 3 {
+		t.Fatalf("OA plan = %v", plan)
 	}
-	must(db.DB.Model(&models.ManagedInternalWork{}).Where("tenant_id = ?", tenant).Count(&cards).Error)
-	if cards != 0 {
-		t.Fatalf("confirmation against unacknowledged preview created %d cards", cards)
+	if body, refused := callDongNghiepTool(t, ctx, tenant, permission, agents.ToolInternalWorkCommit,
+		map[string]any{"plan_id": plan["plan_id"]}); !refused || body["error"] != "confirm_in_a_later_message" {
+		t.Fatalf("same-turn OA commit = %v", body)
 	}
-	confirm := turn(managerZalo, "Giao việc")
-	confirmed := mustReply(confirm)
-	if !strings.Contains(confirmed, "Đã giao 2 việc") {
-		t.Fatalf("confirmation = %q", confirmed)
+	if body, refused := callDongNghiepTool(t, ctx, tenant, signed(managerZalo), agents.ToolInternalWorkCommit,
+		map[string]any{"plan_id": plan["plan_id"]}); refused || body["count"] != float64(2) {
+		t.Fatalf("OA commit = %v", body)
 	}
-	if handled, replay, err := send(confirm); err != nil || !handled || replay != "" {
-		t.Fatalf("confirmation replay handled=%v reply=%q err=%v", handled, replay, err)
-	}
-
 	items, err := casework.ListManagedWork(ctx, casework.ManagedWorkScope{TenantID: tenant, UserID: manager})
 	must(err)
-	if len(items) != 2 {
-		t.Fatalf("created work = %+v", items)
-	}
 	byAssignee := map[string]casework.ManagedWorkView{}
 	for _, item := range items {
-		if item.AttachmentCount != 3 || item.BatchID != items[0].BatchID || item.DeliveryGroupID != group.ID {
-			t.Fatalf("group PDF work = %+v", item)
+		if item.AttachmentCount != 3 || item.DeliveryGroupID != "" {
+			t.Fatalf("OA PDF work = %+v", item)
 		}
 		byAssignee[item.AssigneeID] = item
 	}
-	if byAssignee[mia].AssigneeZaloID != miaZalo || byAssignee[chau].AssigneeZaloID != chauZalo {
-		t.Fatalf("final assignee UIDs = %+v", byAssignee)
+	if len(items) != 2 || byAssignee[mia].AssigneeZaloID != miaZalo || byAssignee[chau].AssigneeZaloID != chauZalo {
+		t.Fatalf("created work = %+v", items)
 	}
-
-	miaRef := byAssignee[mia].DisplayRef()
-	if reply := mustReply(turn(chauZalo, miaRef+" đã xong")); !strings.Contains(reply, "không tìm thấy đúng một việc") {
-		t.Fatalf("cross-assignee update = %q", reply)
-	}
-	miaProgress := turn(miaZalo, miaRef+" đã xong")
-	if reply := mustReply(miaProgress); !strings.Contains(reply, "hoàn thành") {
-		t.Fatalf("Mia progress = %q", reply)
-	}
-	if handled, reply, err := send(miaProgress); err != nil || !handled || reply != "" {
-		t.Fatalf("progress replay handled=%v reply=%q err=%v", handled, reply, err)
-	}
-	var progress models.ManagedInternalWork
-	must(db.DB.Where("tenant_id = ? AND case_id = ?", tenant, byAssignee[mia].ID).Take(&progress).Error)
-	if progress.Version != byAssignee[mia].Version+1 {
-		t.Fatalf("progress replay advanced version to %d", progress.Version)
-	}
-	if reply := mustReply(turn(chauZalo, byAssignee[chau].DisplayRef()+" chưa xong, dự kiến 14:50 ngày mai")); !strings.Contains(reply, "14:50") {
-		t.Fatalf("Châu progress = %q", reply)
-	}
-	if reply := mustReply(turn(managerZalo, "Giao việc cho [@99112], đối chiếu giá. Hạn 15:00 ngày mai.")); !strings.Contains(reply, "1 thẻ") {
-		t.Fatalf("second draft = %q", reply)
-	}
-	if reply := mustReply(turn(managerZalo, byAssignee[chau].DisplayRef()+" đang làm")); !strings.Contains(reply, "Đã cập nhật") {
-		t.Fatalf("progress while drafting = %q", reply)
-	}
-	if reply := mustReply(turn(managerZalo, "Hủy")); !strings.Contains(reply, "Đã hủy bản nháp") {
-		t.Fatalf("progress replaced the pending draft: %q", reply)
-	}
-	unknownTag := turn(managerZalo, "Giao việc cho [@99887]")
-	if reply := mustReply(unknownTag); !strings.Contains(reply, "chưa liên kết duy nhất") {
-		t.Fatalf("unknown OA native tag = %q", reply)
-	}
-	must(db.DB.Model(&models.ManagedInternalWork{}).Where("tenant_id = ?", tenant).Count(&cards).Error)
-	if cards != 2 {
-		t.Fatalf("unknown OA native tag created work: %d", cards)
+	if body, refused := callDongNghiepTool(t, ctx, tenant, signed(miaZalo), agents.ToolInternalWorkProgress,
+		map[string]any{"ref": byAssignee[mia].DisplayRef(), "status": "resolved"}); refused {
+		t.Fatalf("Mia OA progress = %v", body)
 	}
 
 	for _, invalid := range []workers.ZaloOAInboxTurn{
-		turn("99888", "Giao việc cho @Bbi Mia Mỹ Anh"),
+		turn("99888", "Giao việc cho Mia"),
 		func() workers.ZaloOAInboxTurn {
-			bad := turn(managerZalo, "Giao việc cho @Bbi Mia Mỹ Anh")
+			bad := turn(managerZalo, "Giao việc cho Mia")
 			bad.AccountExternalID = "99889"
 			return bad
 		}(),
 	} {
-		handled, err := HandleZaloOADongNghiep(ctx, invalid, func(context.Context, string) error {
-			t.Fatal("invalid OA turn replied")
-			return nil
-		})
-		if err != nil || handled {
-			t.Fatalf("invalid OA inbox turn handled=%v err=%v", handled, err)
+		if served, err := HandleZaloOADongNghiep(ctx, invalid); err != nil || served {
+			t.Fatalf("invalid OA inbox turn served=%v err=%v", served, err)
 		}
-	}
-
-	permission := &engine.GroupPermissionContext{TenantID: tenant, ChannelID: oa.ID, ZaloUserID: managerZalo,
-		AgentType: agents.TierPrivate, VerifiedZaloOAInbox: true, AgentKey: agent.Key, AgentTools: agent.Tools}
-	if got := visibleDongNghiepMCPTools(ctx, tenant, agents.TierPrivate, mcpTurn{permissions: permission}); len(got) != 2 {
-		t.Fatalf("verified OA staff discovery = %+v", got)
 	}
 	permission.PersonalZalo = true
 	if got := visibleDongNghiepMCPTools(ctx, tenant, agents.TierPrivate, mcpTurn{permissions: permission}); len(got) != 0 {
@@ -312,11 +242,8 @@ func TestZaloOAInboxDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 	var managerLink models.ZaloWhitelist
 	must(db.DB.Where("tenant_id = ? AND channel_id = ? AND user_id = ?", tenant, oa.ID, manager).Take(&managerLink).Error)
 	must(db.DB.Model(&managerLink).Update("status", "inactive").Error)
-	if handled, err := HandleZaloOADongNghiep(ctx, turn(managerZalo, "Giao việc"), func(context.Context, string) error {
-		t.Fatal("revoked OA staff received a task reply")
-		return nil
-	}); err != nil || handled {
-		t.Fatalf("revoked OA staff handled=%v err=%v", handled, err)
+	if served, err := HandleZaloOADongNghiep(ctx, turn(managerZalo, "Giao việc")); err != nil || served {
+		t.Fatalf("revoked OA staff served=%v err=%v", served, err)
 	}
 	if got := visibleDongNghiepMCPTools(ctx, tenant, agents.TierPrivate, mcpTurn{permissions: permission}); len(got) != 0 {
 		t.Fatalf("revoked OA staff tools = %+v", got)
@@ -326,10 +253,7 @@ func TestZaloOAInboxDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 	if got := visibleDongNghiepMCPTools(ctx, tenant, agents.TierPrivate, mcpTurn{permissions: permission}); len(got) != 0 {
 		t.Fatalf("disabled chatbot exposed OA tools = %+v", got)
 	}
-	if handled, err := HandleZaloOADongNghiep(ctx, turn(managerZalo, "Giao việc"), func(context.Context, string) error {
-		t.Fatal("disabled chatbot replied")
-		return nil
-	}); err != nil || handled {
-		t.Fatalf("disabled chatbot handled=%v err=%v", handled, err)
+	if served, err := HandleZaloOADongNghiep(ctx, turn(managerZalo, "Giao việc")); err != nil || served {
+		t.Fatalf("disabled chatbot served=%v err=%v", served, err)
 	}
 }

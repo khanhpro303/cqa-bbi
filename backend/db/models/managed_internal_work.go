@@ -85,3 +85,29 @@ type InternalWorkReminderDelivery struct {
 	CreatedAt          time.Time  `gorm:"not null" json:"created_at"`
 	UpdatedAt          time.Time  `gorm:"not null" json:"updated_at"`
 }
+
+// InternalWorkManagerReport is a message Đồng nghiệp owes the person who
+// assigned a batch, so they need not ask: "progress" collects assignee
+// updates for a minute and sends one summary; "due" sends who is not done
+// when the deadline comes. One row per batch and kind; NextRunAt nil means
+// nothing is owed now.
+type InternalWorkManagerReport struct {
+	ID            string     `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID      string     `gorm:"type:char(36);not null;uniqueIndex:uidx_work_manager_report,priority:1;index" json:"tenant_id"`
+	BatchID       string     `gorm:"type:char(36);not null;uniqueIndex:uidx_work_manager_report,priority:2" json:"batch_id"`
+	Kind          string     `gorm:"type:varchar(12);not null;uniqueIndex:uidx_work_manager_report,priority:3" json:"kind"`
+	CreatorUserID string     `gorm:"type:char(36);not null" json:"creator_user_id"`
+	NextRunAt     *time.Time `gorm:"index" json:"next_run_at,omitempty"`
+	// Changes is JSON: the cards updated since the last progress report,
+	// with who updated them and their note.
+	Changes      string     `gorm:"type:text;not null" json:"-"`
+	Version      uint64     `gorm:"not null;default:1" json:"version"`
+	AttemptCount int        `gorm:"not null;default:0" json:"-"`
+	LastStatus   string     `gorm:"type:varchar(20);not null;default:''" json:"last_status"`
+	LastError    string     `gorm:"type:varchar(500);not null;default:''" json:"last_error,omitempty"`
+	LastSentAt   *time.Time `json:"last_sent_at,omitempty"`
+	ClaimToken   string     `gorm:"type:char(36);not null;default:''" json:"-"`
+	ClaimedUntil *time.Time `json:"-"`
+	CreatedAt    time.Time  `gorm:"not null" json:"created_at"`
+	UpdatedAt    time.Time  `gorm:"not null" json:"updated_at"`
+}
