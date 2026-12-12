@@ -11,6 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 // defaultCustomerEndpoint is Cloudify's canonical customer-list endpoint.
@@ -122,20 +123,26 @@ func (a *Analyzer) runERPCustomerCacheJob(ctx context.Context, job models.Job) (
 		log.Printf("[customer_cache] job %s: enriched %d/%d khách hàng with Miền", job.Name, regionsEnriched, len(customers))
 	}
 
-	// 6. Clear existing tenant rows, then batch insert.
-	if errDel := db.DB.Where("tenant_id = ?", job.TenantID).Delete(&models.CachedCustomer{}).Error; errDel != nil {
-		log.Printf("[customer_cache] warn: failed to clear cached_customers: %v", errDel)
-	}
-
-	const chunkSQLSize = 100
-	for i := 0; i < len(customers); i += chunkSQLSize {
-		end := i + chunkSQLSize
-		if end > len(customers) {
-			end = len(customers)
+	// 6. Replace the tenant cache atomically so a failed insert preserves the old rows.
+	if err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("tenant_id = ?", job.TenantID).Delete(&models.CachedCustomer{}).Error; err != nil {
+			return fmt.Errorf("clear cached_customers: %w", err)
 		}
-		if errCreate := db.DB.Create(customers[i:end]).Error; errCreate != nil {
-			log.Printf("[customer_cache] warn: failed to batch insert to cached_customers: %v", errCreate)
+		if len(customers) > 0 {
+			if err := tx.CreateInBatches(customers, 100).Error; err != nil {
+				return fmt.Errorf("insert cached_customers: %w", err)
+			}
 		}
+		return nil
+	}); err != nil {
+		failedRun, runErr := a.failRun(&run, fmt.Errorf("replace customer cache: %w", err))
+		if statusErr := db.DB.Model(&job).Updates(map[string]interface{}{
+			"last_run_at":     failedRun.FinishedAt,
+			"last_run_status": failedRun.Status,
+		}).Error; statusErr != nil {
+			log.Printf("[customer_cache] failed to update job last run status: %v", statusErr)
+		}
+		return failedRun, runErr
 	}
 
 	finishedAt := time.Now()
