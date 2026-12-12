@@ -24,11 +24,12 @@ func dongNghiepGroupInstruction(text, previous string) (string, string) {
 	return strings.TrimSpace(strings.Join(details, "\n")), previous
 }
 
-func selectDongNghiepGroup(ctx context.Context, tenantID, actorID string, draft dongNghiepDraft) (casework.ManagedWorkGroupDeliveryDestination, string) {
+func selectDongNghiepGroup(ctx context.Context, tenantID, actorID string, draft dongNghiepDraft) (casework.ManagedWorkGroupDeliveryDestination, map[string]casework.ManagedGroupAssignee, string) {
 	var selected casework.ManagedWorkGroupDeliveryDestination
+	assignees := make(map[string]casework.ManagedGroupAssignee, len(draft.ExpectedWhitelistUsers))
 	groups, err := casework.ListManagedWorkDeliveryGroups(ctx, tenantID, actorID)
 	if err != nil {
-		return selected, "Chưa kiểm tra được nhóm. Bạn thử lại hoặc nhắn “gửi riêng” nhé."
+		return selected, nil, "Chưa kiểm tra được nhóm. Bạn thử lại hoặc nhắn “gửi riêng” nhé."
 	}
 	chosen := ""
 	for _, group := range groups {
@@ -36,22 +37,23 @@ func selectDongNghiepGroup(ctx context.Context, tenantID, actorID string, draft 
 			continue
 		}
 		if chosen != "" {
-			return selected, "Có nhiều nhóm cùng tên. Bạn chọn nhóm khi tạo thẻ trên Kanban hoặc nhắn “gửi riêng” nhé."
+			return selected, nil, "Có nhiều nhóm cùng tên. Bạn chọn nhóm khi tạo thẻ trên Kanban hoặc nhắn “gửi riêng” nhé."
 		}
 		chosen = group.ID
 	}
 	if chosen == "" {
-		return selected, "Mình chưa tìm thấy nhóm nội bộ được phép. Bạn kiểm tra tên nhóm hoặc nhắn “gửi riêng” nhé."
+		return selected, nil, "Mình chưa tìm thấy nhóm nội bộ được phép. Bạn kiểm tra tên nhóm hoặc nhắn “gửi riêng” nhé."
 	}
 	for _, userID := range draft.ExpectedWhitelistUsers {
-		fresh, err := casework.ManagedWorkGroupDestination(ctx, tenantID, chosen, userID, "")
+		fresh, err := casework.ManagedWorkGroupDestination(ctx, tenantID, chosen, actorID, userID, "")
 		if err != nil || (selected.CRMGroupID != "" && (selected.ZaloGroupID != fresh.ZaloGroupID || selected.Channel.ID != fresh.Channel.ID)) {
-			return selected, "Chưa xác minh được tất cả người nhận trong nhóm đó. Bạn chọn nhóm khác hoặc nhắn “gửi riêng” nhé."
+			return selected, nil, "Chưa xác minh được tất cả người nhận trong nhóm đó. Bạn chọn nhóm khác hoặc nhắn “gửi riêng” nhé."
 		}
+		assignees[userID] = casework.ManagedGroupAssignee{WhitelistID: fresh.WhitelistID, ZaloUserID: fresh.MentionUserID}
 		selected = fresh
 	}
 	if selected.CRMGroupID == "" {
-		return selected, "Bạn chọn lại người nhận rồi thử gửi vào nhóm nhé."
+		return selected, nil, "Bạn chọn lại người nhận rồi thử gửi vào nhóm nhé."
 	}
-	return selected, ""
+	return selected, assignees, ""
 }

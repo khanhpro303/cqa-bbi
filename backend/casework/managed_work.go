@@ -32,6 +32,7 @@ type ManagedCreateInput struct {
 	SourceChannelID, SourceThreadType, SourceThreadID, SourceMessageID      string
 	Title, Detail, Evidence                                                 string
 	DeliveryGroupID, ExpectedDeliveryGroupZaloID, ExpectedDeliveryGroupOAID string
+	ExpectedDeliveryGroupAssignees                                          map[string]ManagedGroupAssignee
 	AssigneeUserIDs, AssigneeWhitelistIDs                                   []string
 	ExpectedWhitelistUsers                                                  map[string]string
 	Attachments                                                             []models.WorkAttachmentSource
@@ -207,12 +208,16 @@ func managedBatchRecipient(tx *gorm.DB, input ManagedCreateInput, userID string)
 	if input.DeliveryGroupID == "" {
 		return managedRecipient(tx, input.TenantID, userID, "", true)
 	}
-	group, err := ManagedWorkGroupDestinationTx(tx, input.TenantID, input.DeliveryGroupID, userID, "", true)
+	group, err := ManagedWorkGroupDestinationTx(tx, input.TenantID, input.DeliveryGroupID, input.CreatorUserID, userID, "", true)
 	if err != nil {
 		return models.ZaloWhitelist{}, err
 	}
 	if input.ExpectedDeliveryGroupZaloID != "" && (group.ZaloGroupID != input.ExpectedDeliveryGroupZaloID || group.Channel.ID != input.ExpectedDeliveryGroupOAID) {
 		return models.ZaloWhitelist{}, ErrManagedGroupDestination
+	}
+	if input.ExpectedDeliveryGroupAssignees != nil &&
+		input.ExpectedDeliveryGroupAssignees[userID] != (ManagedGroupAssignee{WhitelistID: group.WhitelistID, ZaloUserID: group.MentionUserID}) {
+		return models.ZaloWhitelist{}, ErrManagedRecipient
 	}
 	return managedRecipient(tx, input.TenantID, userID, group.WhitelistID, true)
 }
@@ -259,15 +264,8 @@ func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.Inter
 	if err := tx.Create(&managed).Error; err != nil {
 		return view, err
 	}
-	if err := saveWorkAttachments(tx, work, input.Attachments, input.At); err != nil {
+	if err := saveManagedBatchAttachments(tx, work, batch.ID, input); err != nil {
 		return view, err
-	}
-	for _, file := range input.ArchivedFiles {
-		record := models.InternalWorkAttachment{ID: strings.ReplaceAll(pkg.NewUUID(), "-", ""), TenantID: work.TenantID,
-			CaseID: work.ID, Type: file.Type, Name: file.Name, LocalPath: file.LocalPath, CreatedAt: input.At}
-		if err := tx.Create(&record).Error; err != nil {
-			return view, err
-		}
 	}
 	if err := addManagedEvent(tx, work, actor.Name, "opened", "Đã giao việc cho "+name, input.At); err != nil {
 		return view, err
@@ -283,6 +281,21 @@ func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.Inter
 	return ManagedWorkView{CustomerCase: work, BatchID: batch.ID, CreatorUserID: actor.ID, DueAt: batch.DueAt, DeliveryGroupID: input.DeliveryGroupID,
 		Version: 1, Position: managed.Position, NextReminderAt: managedUTC(input.RemindAt), CanManage: true, CanProgress: true,
 		AttachmentCount: len(input.Attachments) + len(input.ArchivedFiles)}, nil
+}
+
+func saveManagedBatchAttachments(tx *gorm.DB, work models.CustomerCase, batchID string, input ManagedCreateInput) error {
+	rows := workAttachmentRows(work, input.Attachments, input.At)
+	for _, file := range input.ArchivedFiles {
+		rows = append(rows, models.InternalWorkAttachment{ID: strings.ReplaceAll(pkg.NewUUID(), "-", ""), TenantID: work.TenantID,
+			CaseID: work.ID, Type: file.Type, Name: file.Name, LocalPath: file.LocalPath, CreatedAt: input.At})
+	}
+	for i := range rows {
+		// Sibling cards have different attachment row IDs but share the same
+		// original attachment at this position in the confirmed batch.
+		digest := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", batchID, i)))
+		rows[i].BatchPartID = fmt.Sprintf("%x", digest[:16])
+	}
+	return persistWorkAttachmentRows(tx, rows)
 }
 
 func createManagedSchedule(tx *gorm.DB, work models.CustomerCase, kind string, at time.Time, interval int) error {

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
@@ -43,20 +45,21 @@ type dongNghiepScope struct {
 }
 
 type dongNghiepDraft struct {
-	Question               string                        `json:"question,omitempty"`
-	NoDue                  bool                          `json:"no_due,omitempty"`
-	Title                  string                        `json:"title"`
-	Detail                 string                        `json:"detail"`
-	AssigneeWhitelistIDs   []string                      `json:"assignee_whitelist_ids"`
-	ExpectedWhitelistUsers map[string]string             `json:"expected_whitelist_users"`
-	AssigneeNames          []string                      `json:"assignee_names"`
-	Attachments            []models.WorkAttachmentSource `json:"attachments"`
-	DueAt                  *time.Time                    `json:"due_at,omitempty"`
-	RemindAt               *time.Time                    `json:"remind_at,omitempty"`
-	GroupRequested         string                        `json:"group_requested,omitempty"`
-	DeliveryGroupID        string                        `json:"delivery_group_id,omitempty"`
-	DeliveryGroupZaloID    string                        `json:"delivery_group_zalo_id,omitempty"`
-	DeliveryGroupOAID      string                        `json:"delivery_group_oa_id,omitempty"`
+	Question               string                                   `json:"question,omitempty"`
+	NoDue                  bool                                     `json:"no_due,omitempty"`
+	Title                  string                                   `json:"title"`
+	Detail                 string                                   `json:"detail"`
+	AssigneeWhitelistIDs   []string                                 `json:"assignee_whitelist_ids"`
+	ExpectedWhitelistUsers map[string]string                        `json:"expected_whitelist_users"`
+	AssigneeNames          []string                                 `json:"assignee_names"`
+	Attachments            []models.WorkAttachmentSource            `json:"attachments"`
+	DueAt                  *time.Time                               `json:"due_at,omitempty"`
+	RemindAt               *time.Time                               `json:"remind_at,omitempty"`
+	GroupRequested         string                                   `json:"group_requested,omitempty"`
+	DeliveryGroupID        string                                   `json:"delivery_group_id,omitempty"`
+	DeliveryGroupZaloID    string                                   `json:"delivery_group_zalo_id,omitempty"`
+	DeliveryGroupOAID      string                                   `json:"delivery_group_oa_id,omitempty"`
+	DeliveryGroupAssignees map[string]casework.ManagedGroupAssignee `json:"delivery_group_assignees,omitempty"`
 }
 
 func loadDongNghiepScope(ctx context.Context, req personalZaloChatbotRequest) (dongNghiepScope, bool, error) {
@@ -244,6 +247,11 @@ func handlePersonalZaloDongNghiep(c *gin.Context, ctx context.Context, cfg *conf
 				persistDongNghiepReply(c, database, cfg, req, scope, row, userID, now, draft, draft.Question)
 				return true
 			}
+			if draft.DeliveryGroupID != "" && len(draft.DeliveryGroupAssignees) == 0 {
+				updated, reply := continueDongNghiepDraft(ctx, req, userID, "", now, draft)
+				persistDongNghiepReply(c, database, cfg, req, scope, row, userID, now, updated, reply)
+				return true
+			}
 			_, err := casework.CreateManagedBatch(ctx, casework.ManagedCreateInput{
 				TenantID: req.TenantID, CreatorUserID: userID, SourceChannelID: req.ChannelID,
 				SourceThreadType: req.ThreadType, SourceThreadID: req.ThreadID, SourceMessageID: row.LastMessageID,
@@ -253,6 +261,7 @@ func handlePersonalZaloDongNghiep(c *gin.Context, ctx context.Context, cfg *conf
 				AssigneeWhitelistIDs: draft.AssigneeWhitelistIDs, ExpectedWhitelistUsers: draft.ExpectedWhitelistUsers,
 				Attachments: draft.Attachments, At: now, DeliveryGroupID: draft.DeliveryGroupID,
 				ExpectedDeliveryGroupZaloID: draft.DeliveryGroupZaloID, ExpectedDeliveryGroupOAID: draft.DeliveryGroupOAID,
+				ExpectedDeliveryGroupAssignees: draft.DeliveryGroupAssignees,
 				Confirm: func(tx *gorm.DB, created casework.ManagedBatchResult) error {
 					var channel models.Channel
 					if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
@@ -432,7 +441,7 @@ func continueDongNghiepDraft(ctx context.Context, req personalZaloChatbotRequest
 	}
 	text = strings.TrimSpace(text)
 	text, draft.GroupRequested = dongNghiepGroupInstruction(text, draft.GroupRequested)
-	draft.DeliveryGroupID, draft.DeliveryGroupZaloID, draft.DeliveryGroupOAID = "", "", ""
+	draft.DeliveryGroupID, draft.DeliveryGroupZaloID, draft.DeliveryGroupOAID, draft.DeliveryGroupAssignees = "", "", "", nil
 	if draft.Title == "" {
 		draft.Title = summarizeDongNghiepTitle(text)
 		draft.Detail = text
@@ -455,11 +464,12 @@ func continueDongNghiepDraft(ctx context.Context, req personalZaloChatbotRequest
 		return ask("Bạn giao việc cho ai? Hãy tag hoặc ghi đúng tên nhân viên đã liên kết whitelist.")
 	}
 	if draft.GroupRequested != "" {
-		group, question := selectDongNghiepGroup(ctx, req.TenantID, actorUserID, draft)
+		group, groupAssignees, question := selectDongNghiepGroup(ctx, req.TenantID, actorUserID, draft)
 		if question != "" {
 			return ask(question)
 		}
 		draft.DeliveryGroupID, draft.DeliveryGroupZaloID, draft.DeliveryGroupOAID = group.CRMGroupID, group.ZaloGroupID, group.Channel.ID
+		draft.DeliveryGroupAssignees = groupAssignees
 	}
 	if draft.Title == "" || strings.EqualFold(draft.Title, "giao việc") {
 		if text == "" || strings.EqualFold(text, "giao việc") || len(req.Mentions) > 0 {
@@ -497,67 +507,72 @@ func resolveDongNghiepAssignees(ctx context.Context, req personalZaloChatbotRequ
 	for _, employee := range eligible {
 		eligibleUsers[employee.UserID] = employee
 	}
-	var rows []models.ZaloWhitelist
-	if err := database.Where("tenant_id = ? AND status = ? AND user_id <> ''", req.TenantID, "active").
-		Order("name, id").Find(&rows).Error; err != nil {
-		return nil, nil, nil, err
-	}
 	type target struct{ whitelistID, userID, name string }
 	targets := map[string]target{}
-	add := func(row models.ZaloWhitelist) error {
-		if _, ok := eligibleUsers[row.UserID]; !ok {
-			return fmt.Errorf("Bạn chưa có quyền giao việc cho %q.", strings.TrimSpace(row.Name))
+	add := func(userID, displayName string) error {
+		employee, ok := eligibleUsers[userID]
+		if !ok {
+			return fmt.Errorf("Bạn chưa có quyền giao việc cho %q.", strings.TrimSpace(displayName))
 		}
-		if current, exists := targets[row.UserID]; exists && current.name != row.Name {
+		name := strings.TrimSpace(employee.Name)
+		if current, exists := targets[userID]; exists && current.name != name {
 			return fmt.Errorf("Tên người nhận chưa xác định duy nhất. Bạn tag đúng tài khoản giúp mình nhé.")
 		}
-		targets[row.UserID] = target{row.ID, row.UserID, strings.TrimSpace(row.Name)}
+		targets[userID] = target{employee.WhitelistID, userID, name}
 		return nil
 	}
 	if len(req.Mentions) > 0 {
+		var channel models.Channel
+		if err := database.Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ? AND external_id = ?",
+			req.ChannelID, req.TenantID, "personal_zalo_import", true, req.AccountExternalID).Take(&channel).Error; err != nil {
+			return nil, nil, nil, err
+		}
+		if !personalZaloIdentityAccountMatches(channel, req) {
+			return nil, nil, nil, errors.New("Kênh tag người nhận chưa được xác minh. Bạn thử lại giúp mình nhé.")
+		}
 		for _, mention := range req.Mentions {
-			matched := make([]models.ZaloWhitelist, 0, 1)
-			for _, row := range rows {
-				if row.ZaloUserID == mention.UserID {
-					matched = append(matched, row)
-				}
+			userID, err := dongNghiepStaffUser(database, channel, mention.UserID, false)
+			if err != nil {
+				return nil, nil, nil, err
 			}
-			users := map[string]models.ZaloWhitelist{}
-			for _, row := range matched {
-				users[row.UserID] = row
-			}
-			if len(users) != 1 {
+			if userID == "" {
 				return nil, nil, nil, fmt.Errorf("Tag %q chưa liên kết duy nhất với một nhân viên whitelist.", mention.DisplayName)
 			}
-			for _, row := range users {
-				if err := add(row); err != nil {
-					return nil, nil, nil, err
-				}
+			if err := add(userID, mention.DisplayName); err != nil {
+				return nil, nil, nil, err
 			}
 		}
 	} else {
-		normalized := strings.ToLower(strings.Join(strings.Fields(text), " "))
-		byName := map[string][]models.ZaloWhitelist{}
-		for _, employee := range eligible {
-			name := strings.ToLower(strings.Join(strings.Fields(employee.Name), " "))
-			if name != "" && strings.Contains(normalized, name) {
-				for _, row := range rows {
-					if row.ID == employee.WhitelistID {
-						byName[name] = append(byName[name], row)
-					}
-				}
-			}
+		var rows []models.ZaloWhitelist
+		if err := database.Model(&models.ZaloWhitelist{}).Select("zalo_whitelist.*").
+			Joins("JOIN channels ON channels.id = zalo_whitelist.channel_id AND channels.tenant_id = zalo_whitelist.tenant_id").
+			Where("zalo_whitelist.tenant_id = ? AND zalo_whitelist.status = ? AND zalo_whitelist.user_id <> ''", req.TenantID, "active").
+			Where("channels.channel_type = ? AND channels.is_active = ?", "zalo_oa", true).
+			Order("zalo_whitelist.name, zalo_whitelist.id").Find(&rows).Error; err != nil {
+			return nil, nil, nil, err
 		}
-		for name, matched := range byName {
-			users := map[string]models.ZaloWhitelist{}
-			for _, row := range matched {
-				users[row.UserID] = row
+		usersByName := make(map[string]map[string]struct{}, len(rows))
+		for _, row := range rows {
+			name := normalizeDongNghiepName(row.Name)
+			if name == "" {
+				continue
 			}
+			if usersByName[name] == nil {
+				usersByName[name] = map[string]struct{}{}
+			}
+			usersByName[name][row.UserID] = struct{}{}
+		}
+		typedNames, err := exactDongNghiepTypedNames(text, usersByName)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		for _, name := range typedNames {
+			users := usersByName[name]
 			if len(users) != 1 {
 				return nil, nil, nil, fmt.Errorf("Tên %q có nhiều tài khoản. Bạn tag đúng người giúp mình nhé.", name)
 			}
-			for _, row := range users {
-				if err := add(row); err != nil {
+			for userID := range users {
+				if err := add(userID, name); err != nil {
 					return nil, nil, nil, err
 				}
 			}
@@ -575,6 +590,62 @@ func resolveDongNghiepAssignees(ctx context.Context, req personalZaloChatbotRequ
 		expectedUsers[item.whitelistID] = item.userID
 	}
 	return ids, expectedUsers, names, nil
+}
+
+func normalizeDongNghiepName(value string) string {
+	return strings.ToLower(strings.Join(strings.Fields(value), " "))
+}
+
+func exactDongNghiepTypedNames(text string, usersByName map[string]map[string]struct{}) ([]string, error) {
+	normalized := normalizeDongNghiepName(text)
+	if normalized == "" {
+		return nil, nil
+	}
+	if !strings.Contains(normalized, "@") {
+		if _, ok := usersByName[normalized]; ok {
+			return []string{normalized}, nil
+		}
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	var names []string
+	for offset := 0; offset < len(normalized); {
+		marker := strings.IndexByte(normalized[offset:], '@')
+		if marker < 0 {
+			break
+		}
+		start := offset + marker + 1
+		var matched []string
+		for name := range usersByName {
+			if strings.HasPrefix(normalized[start:], name) && dongNghiepNameBoundary(normalized[start+len(name):]) {
+				matched = append(matched, name)
+			}
+		}
+		if len(matched) > 1 {
+			return nil, errors.New("Tên người nhận bị trùng hoặc chồng lấn. Bạn tag đúng tài khoản giúp mình nhé.")
+		}
+		if len(matched) == 0 {
+			return nil, errors.New("Có tên sau @ chưa khớp whitelist. Bạn ghi đầy đủ tên và ngăn cách bằng dấu phẩy hoặc “và” nhé.")
+		}
+		if len(matched) == 1 && !seen[matched[0]] {
+			seen[matched[0]] = true
+			names = append(names, matched[0])
+		}
+		offset = start
+	}
+	return names, nil
+}
+
+func dongNghiepNameBoundary(rest string) bool {
+	if strings.HasPrefix(rest, " và ") || strings.HasPrefix(rest, " and ") {
+		return true
+	}
+	rest = strings.TrimLeftFunc(rest, unicode.IsSpace)
+	if rest == "" {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return strings.ContainsRune(",.!?;:)", r)
 }
 
 func normalizeDongNghiepAttachments(req personalZaloChatbotRequest) []models.WorkAttachmentSource {

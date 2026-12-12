@@ -114,10 +114,7 @@ func (s *Scheduler) deliverDongNghiepReminder(ctx context.Context, schedule mode
 		return authorizeDongNghiepOutbound(sendCtx, sender, destination, schedule, work, managed)
 	}
 	if delivery.Status == "sent" {
-		if err := sendDongNghiepMediaParts(ctx, sender, destination, schedule, work, managed, authorize, now); err != nil {
-			return err
-		}
-		return finishDongNghiepOccurrence(ctx, schedule, now)
+		return finishDongNghiepMediaDelivery(ctx, sender, destination, schedule, work, managed, authorize, now)
 	}
 	body := dongNghiepReminderBody(ctx, schedule, work, managed)
 	// Reauthorize and verify the exact work/schedule/recipient tuple immediately
@@ -164,10 +161,7 @@ func (s *Scheduler) deliverDongNghiepReminder(ctx context.Context, schedule mode
 	if err := completeDongNghiepDelivery(ctx, schedule, delivery, work, messageID, now); err != nil {
 		return err
 	}
-	if err := sendDongNghiepMediaParts(ctx, sender, destination, schedule, work, managed, authorize, now); err != nil {
-		return err
-	}
-	return finishDongNghiepOccurrence(ctx, schedule, now)
+	return finishDongNghiepMediaDelivery(ctx, sender, destination, schedule, work, managed, authorize, now)
 }
 
 func currentDongNghiepDeliveryTarget(ctx context.Context, schedule models.InternalWorkReminderSchedule,
@@ -182,11 +176,16 @@ func currentDongNghiepDeliveryTarget(ctx context.Context, schedule models.Intern
 		Joins("JOIN zalo_whitelist AS zw ON zw.id = c.assignee_whitelist_id AND zw.tenant_id = c.tenant_id").
 		Joins("JOIN channels AS ch ON ch.id = zw.channel_id AND ch.tenant_id = zw.tenant_id").
 		Where("c.id = ? AND c.tenant_id = ? AND c.case_kind = ?", work.ID, schedule.TenantID, "internal_work").
-		Where("c.status IN ? AND c.assignee_id = ?", []string{"open", "in_progress"}, work.AssigneeID).
+		Where("c.status IN ? AND c.assignee_id = ? AND c.assignee_whitelist_id = ? AND c.assignee_zalo_id = ?",
+			[]string{"open", "in_progress"}, work.AssigneeID, work.AssigneeWhitelistID, recipient).
 		Where("s.id = ? AND s.is_active = ? AND s.version = ? AND s.claim_token = ?",
 			schedule.ID, true, schedule.Version, schedule.ClaimToken).
 		Where("zw.user_id = ? AND zw.channel_id = ? AND zw.zalo_user_id = ? AND zw.status = ?",
 			work.AssigneeID, channelID, recipient, "active").
+		Where(`NOT EXISTS (SELECT 1 FROM zalo_whitelist ambiguous
+			WHERE ambiguous.tenant_id = zw.tenant_id AND ambiguous.channel_id = zw.channel_id
+			  AND ambiguous.zalo_user_id = zw.zalo_user_id AND ambiguous.status = 'active'
+			  AND ambiguous.user_id <> zw.user_id)`).
 		Where("ch.channel_type = ? AND ch.is_active = ?", "zalo_oa", true).
 		Count(&count).Error
 	return err == nil && count == 1
@@ -227,11 +226,11 @@ func prepareDongNghiepDelivery(ctx context.Context, schedule models.InternalWork
 			return err
 		}
 		occurrence := dongNghiepOccurrenceKey(schedule)
-		delivery = models.InternalWorkReminderDelivery{
+		candidate := models.InternalWorkReminderDelivery{
 			ID: uuid.NewString(), TenantID: schedule.TenantID, ScheduleID: schedule.ID, CaseID: schedule.CaseID,
 			OccurrenceKey: occurrence, Status: "pending", CreatedAt: now, UpdatedAt: now,
 		}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&delivery).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&candidate).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("tenant_id = ? AND occurrence_key = ?", schedule.TenantID, occurrence).Take(&delivery).Error; err != nil {

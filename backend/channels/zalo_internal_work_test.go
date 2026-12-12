@@ -27,12 +27,12 @@ func TestSendInternalWorkMentionUsesTrustedGroupMention(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(payload.Recipient) != 1 || payload.Recipient["group_id"] != "sales-group" ||
-			payload.Message["text"] != "[@mia-uid] Đã báo khách chưa? (@other-uid] không được tag." {
+			payload.Message["text"] != "[@10001] Đã báo khách chưa? (@other-uid] không được tag." {
 			t.Fatalf("unexpected mention payload: %#v", payload)
 		}
 		return jsonResponse(`{"error":0,"data":{"message_id":"mention-receipt","group_id":"sales-group"}}`), nil
 	})
-	id, err := adapter.SendInternalWorkMention(t.Context(), "sales-group", "mia-uid", "Đã báo khách chưa? [@other-uid] không được tag.", func(context.Context) error {
+	id, err := adapter.SendInternalWorkMention(t.Context(), "sales-group", "10001", "Đã báo khách chưa? [@other-uid] không được tag.", func(context.Context) error {
 		checks++
 		return nil
 	})
@@ -113,16 +113,16 @@ func TestSendInternalWorkMediaUploadsAndSendsImage(t *testing.T) {
 			recipient := payload["recipient"].(map[string]any)
 			attachment := payload["message"].(map[string]any)["attachment"].(map[string]any)
 			media := attachment["payload"].(map[string]any)["elements"].([]any)[0].(map[string]any)
-			if recipient["user_id"] != "mia-uid" || attachment["type"] != "template" || media["attachment_id"] != "image-attachment" {
+			if recipient["user_id"] != "10001" || attachment["type"] != "template" || media["attachment_id"] != "image-attachment" {
 				t.Fatalf("unexpected image send payload: %#v", payload)
 			}
-			return jsonResponse(`{"error":0,"data":{"message_id":"image-receipt","user_id":"mia-uid"}}`), nil
+			return jsonResponse(`{"error":0,"data":{"message_id":"image-receipt","user_id":"10001"}}`), nil
 		default:
 			t.Fatalf("unexpected request path %q", r.URL.Path)
 			return nil, nil
 		}
 	})
-	id, err := adapter.SendInternalWorkMedia(t.Context(), "mia-uid", false, "CTKM KM2701.jpeg", png, func(context.Context) error { return nil })
+	id, err := adapter.SendInternalWorkMedia(t.Context(), "10001", false, "CTKM KM2701.jpeg", png, func(context.Context) error { return nil })
 	if err != nil || id != "image-receipt" || requests != 2 {
 		t.Fatalf("id=%q err=%v requests=%d", id, err, requests)
 	}
@@ -135,7 +135,7 @@ func TestSendInternalWorkDeniedBeforeAnyRequest(t *testing.T) {
 		return jsonResponse(`{"error":0}`), nil
 	})
 	denied := errors.New("assignment denied")
-	_, err := adapter.SendInternalWorkMention(t.Context(), "sales-group", "chau-uid", "Nhắc task", func(context.Context) error { return denied })
+	_, err := adapter.SendInternalWorkMention(t.Context(), "sales-group", "10002", "Nhắc task", func(context.Context) error { return denied })
 	if !errors.Is(err, denied) || requests != 0 {
 		t.Fatalf("mention err=%v requests=%d", err, requests)
 	}
@@ -158,6 +158,90 @@ func TestSendInternalWorkMediaRejectsUnsupportedAndKeepsAmbiguity(t *testing.T) 
 	}
 	if _, err := adapter.SendInternalWorkMedia(t.Context(), "sales-group", true, "KM2702.pdf", []byte("%PDF-1.7\nfake"), func(context.Context) error { return nil }); !errors.Is(err, ErrInternalWorkSendUnconfirmed) {
 		t.Fatalf("ambiguous send error=%v", err)
+	}
+}
+
+func TestInternalWorkRequestsDoNotFollowRedirects(t *testing.T) {
+	pdf := []byte("%PDF-1.7\nfake")
+	redirect := func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusTemporaryRedirect,
+			Header:     http.Header{"Location": {"https://redirect.invalid/capture"}},
+			Body:       io.NopCloser(strings.NewReader(`{"error":0}`)),
+			Request:    r,
+		}, nil
+	}
+
+	t.Run("mention send", func(t *testing.T) {
+		var requests int
+		var forwardedToken string
+		adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "secret-access"}, func(r *http.Request) (*http.Response, error) {
+			requests++
+			if r.URL.Host == "redirect.invalid" {
+				forwardedToken = r.Header.Get("access_token")
+			}
+			return redirect(r)
+		})
+		_, err := adapter.SendInternalWorkMention(t.Context(), "sales-group", "10001", "Nhắc task", func(context.Context) error { return nil })
+		if !errors.Is(err, ErrInternalWorkSendUnconfirmed) || requests != 1 || forwardedToken != "" {
+			t.Fatalf("err=%v requests=%d forwarded_token=%q", err, requests, forwardedToken)
+		}
+	})
+
+	t.Run("media upload", func(t *testing.T) {
+		var requests int
+		var forwardedToken string
+		adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "secret-access"}, func(r *http.Request) (*http.Response, error) {
+			requests++
+			if r.URL.Host == "redirect.invalid" {
+				forwardedToken = r.Header.Get("access_token")
+			}
+			return redirect(r)
+		})
+		_, err := adapter.SendInternalWorkMedia(t.Context(), "sales-group", true, "KM2702.pdf", pdf, func(context.Context) error { return nil })
+		if !errors.Is(err, ErrInternalWorkUnavailable) || requests != 1 || forwardedToken != "" {
+			t.Fatalf("err=%v requests=%d forwarded_token=%q", err, requests, forwardedToken)
+		}
+	})
+
+	t.Run("media send", func(t *testing.T) {
+		var requests int
+		var forwardedToken string
+		adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "secret-access"}, func(r *http.Request) (*http.Response, error) {
+			requests++
+			if r.URL.Host == "redirect.invalid" {
+				forwardedToken = r.Header.Get("access_token")
+			}
+			if r.URL.Path == "/v2.0/oa/upload/file" {
+				return jsonResponse(`{"error":0,"data":{"token":"pdf-token"}}`), nil
+			}
+			return redirect(r)
+		})
+		_, err := adapter.SendInternalWorkMedia(t.Context(), "sales-group", true, "KM2702.pdf", pdf, func(context.Context) error { return nil })
+		if !errors.Is(err, ErrInternalWorkSendUnconfirmed) || requests != 2 || forwardedToken != "" {
+			t.Fatalf("err=%v requests=%d forwarded_token=%q", err, requests, forwardedToken)
+		}
+	})
+}
+
+func TestInternalWorkSendRejectsUnboundedOrInvalidEnvelope(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{name: "oversized", body: strings.Repeat(" ", maxZaloInternalWorkResponse+1)},
+		{name: "missing error", body: `{"data":{"message_id":"receipt","group_id":"sales-group"}}`},
+		{name: "trailing json", body: `{"error":0,"data":{"message_id":"receipt","group_id":"sales-group"}} {}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "access"}, func(*http.Request) (*http.Response, error) {
+				return jsonResponse(tc.body), nil
+			})
+			_, err := adapter.SendInternalWorkMention(t.Context(), "sales-group", "10001", "Nhắc task", func(context.Context) error { return nil })
+			if !errors.Is(err, ErrInternalWorkSendUnconfirmed) {
+				t.Fatalf("err=%v", err)
+			}
+		})
 	}
 }
 

@@ -2,7 +2,9 @@ package channels
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -35,5 +37,44 @@ func TestInternalWorkGroupPageValidatesProviderPagination(t *testing.T) {
 				t.Fatalf("invalid envelope accepted: %+v, %v", page, err)
 			}
 		})
+	}
+}
+
+func TestInternalWorkGroupPageDoesNotFollowRedirectOrForwardToken(t *testing.T) {
+	var requests int
+	var forwardedToken string
+	adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "secret-access"}, func(r *http.Request) (*http.Response, error) {
+		requests++
+		if r.URL.Host == "redirect.invalid" {
+			forwardedToken = r.Header.Get("access_token")
+		}
+		return &http.Response{
+			StatusCode: http.StatusTemporaryRedirect,
+			Header:     http.Header{"Location": {"https://redirect.invalid/roster"}},
+			Body:       io.NopCloser(strings.NewReader(`{"error":0}`)),
+			Request:    r,
+		}, nil
+	})
+	_, err := adapter.GetInternalWorkGroupPage(t.Context(), "gmf-123", 0, 50)
+	if !errors.Is(err, ErrInternalWorkUnavailable) || requests != 1 || forwardedToken != "" {
+		t.Fatalf("err=%v requests=%d forwarded_token=%q", err, requests, forwardedToken)
+	}
+}
+
+func TestInternalWorkGroupPageRefreshesOnlyAfterExplicitExpiredToken(t *testing.T) {
+	store := &fakeTokenStore{pair: ZaloTokenPair{AccessToken: "fresh", RefreshToken: "fresh-refresh"}}
+	var tokens []string
+	adapter := newTestZaloAdapter(ZaloOACredentials{AccessToken: "expired", RefreshToken: "old-refresh"}, func(r *http.Request) (*http.Response, error) {
+		tokens = append(tokens, strings.Join(r.Header["access_token"], ""))
+		if len(tokens) == 1 {
+			return jsonResponse(`{"error":-216}`), nil
+		}
+		return jsonResponse(`{"error":0,"data":{"offset":0,"count":50,"total":1,"member_count":1,"members":[{"user_id":"mia-uid"}]}}`), nil
+	})
+	adapter.SetTokenStore(store)
+
+	page, err := adapter.GetInternalWorkGroupPage(t.Context(), "gmf-123", 0, 50)
+	if err != nil || len(page.Members) != 1 || len(tokens) != 2 || tokens[0] != "expired" || tokens[1] != "fresh" || len(store.staleSeen) != 1 {
+		t.Fatalf("page=%+v err=%v tokens=%v stale=%v", page, err, tokens, store.staleSeen)
 	}
 }

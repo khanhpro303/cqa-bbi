@@ -22,6 +22,13 @@ type ManagedWorkDeliveryGroup struct {
 	Name string `json:"name"`
 }
 
+// ManagedGroupAssignee binds the recipient shown during chat confirmation to
+// one whitelist row and the exact UID used by the destination OA.
+type ManagedGroupAssignee struct {
+	WhitelistID string `json:"whitelist_id"`
+	ZaloUserID  string `json:"zalo_user_id"`
+}
+
 // ManagedWorkGroupMember is one expected employee in an internal CRM group.
 // ZaloUserID is the exact identifier callers must compare with a fresh, complete
 // Zalo roster immediately before delivery.
@@ -55,7 +62,7 @@ func ListManagedWorkDeliveryGroups(ctx context.Context, tenantID, actorID string
 		Select("user_tenants.user_id")
 
 	var groups []ManagedWorkDeliveryGroup
-	err = internalManagedWorkGroups(tx, actor.TenantID).
+	err = visibleManagedWorkGroups(tx, actor).
 		Select("crm_groups.id, crm_groups.name").
 		Where(`EXISTS (
 			SELECT 1
@@ -81,14 +88,14 @@ func ListManagedWorkDeliveryGroups(ctx context.Context, tenantID, actorID string
 // ManagedWorkGroupDestination resolves a saved CRM group ID into an exact Zalo
 // destination and expected employee roster. Delivery code must still fetch the
 // live, complete Zalo roster and require an exact match before sending.
-func ManagedWorkGroupDestination(ctx context.Context, tenantID, crmGroupID, assigneeUserID, whitelistID string) (ManagedWorkGroupDeliveryDestination, error) {
-	return ManagedWorkGroupDestinationTx(db.DB.WithContext(ctx), tenantID, crmGroupID, assigneeUserID, whitelistID, false)
+func ManagedWorkGroupDestination(ctx context.Context, tenantID, crmGroupID, actorID, assigneeUserID, whitelistID string) (ManagedWorkGroupDeliveryDestination, error) {
+	return ManagedWorkGroupDestinationTx(db.DB.WithContext(ctx), tenantID, crmGroupID, actorID, assigneeUserID, whitelistID, false)
 }
 
 // ManagedWorkGroupDestinationTx is safe to call inside the work-creation
 // transaction. Set lock=true to keep the validated CRM group, whitelist and
 // employee membership stable until the transaction commits.
-func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, assigneeUserID, whitelistID string, lock bool) (ManagedWorkGroupDeliveryDestination, error) {
+func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, actorID, assigneeUserID, whitelistID string, lock bool) (ManagedWorkGroupDeliveryDestination, error) {
 	var destination ManagedWorkGroupDeliveryDestination
 	if tx == nil {
 		return destination, ErrManagedGroupDestination
@@ -103,8 +110,12 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, assigneeUs
 	if _, err := managedMember(tx, tenantID, assigneeUserID, lock); err != nil {
 		return destination, err
 	}
+	actor, err := managedMember(tx, tenantID, actorID, lock)
+	if err != nil {
+		return destination, err
+	}
 
-	groupQuery := internalManagedWorkGroups(tx, tenantID)
+	groupQuery := visibleManagedWorkGroups(tx, actor)
 	if lock {
 		groupQuery = groupQuery.Clauses(clause.Locking{Strength: "SHARE"})
 	}
@@ -170,6 +181,7 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, assigneeUs
 	}
 
 	foundRecipient := false
+	foundActor := managedAdmin(actor)
 	seenWhitelist := make(map[string]bool, len(members))
 	seenZaloUser := make(map[string]bool, len(members))
 	for i := range members {
@@ -183,11 +195,12 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, assigneeUs
 		}
 		seenWhitelist[members[i].WhitelistID] = true
 		seenZaloUser[members[i].ZaloUserID] = true
+		foundActor = foundActor || members[i].UserID == actor.UserID
 		if members[i].WhitelistID == recipient.ID && members[i].UserID == assigneeUserID && members[i].ZaloUserID == recipient.ZaloUserID {
 			foundRecipient = true
 		}
 	}
-	if !foundRecipient {
+	if !foundRecipient || !foundActor {
 		return destination, ErrManagedGroupDestination
 	}
 	sort.Slice(members, func(i, j int) bool { return members[i].ZaloUserID < members[j].ZaloUserID })
@@ -206,6 +219,22 @@ func ManagedWorkGroupDestinationTx(tx *gorm.DB, tenantID, crmGroupID, assigneeUs
 		ExpectedMembers:       members,
 	}
 	return destination, nil
+}
+
+func visibleManagedWorkGroups(tx *gorm.DB, actor models.UserTenant) *gorm.DB {
+	query := internalManagedWorkGroups(tx, actor.TenantID)
+	if managedAdmin(actor) {
+		return query
+	}
+	// Private assignment permission alone does not grant the actor permission
+	// to publish a task to a group they cannot participate in.
+	return query.Where(`EXISTS (
+		SELECT 1 FROM crm_group_employees actor_membership
+		JOIN zalo_whitelist actor_whitelist ON actor_whitelist.id = actor_membership.zalo_whitelist_id
+			AND actor_whitelist.tenant_id = crm_groups.tenant_id AND actor_whitelist.channel_id = crm_groups.channel_id
+			AND actor_whitelist.status = 'active' AND TRIM(actor_whitelist.zalo_user_id) <> ''
+		WHERE actor_membership.group_id = crm_groups.id AND actor_whitelist.user_id = ?
+	)`, actor.UserID)
 }
 
 func internalManagedWorkGroups(tx *gorm.DB, tenantID string) *gorm.DB {
@@ -238,6 +267,12 @@ func internalManagedWorkGroups(tx *gorm.DB, tenantID string) *gorm.DB {
 			  ON employee_staff.tenant_id = employee_whitelist.tenant_id
 			 AND employee_staff.user_id = employee_whitelist.user_id
 			WHERE employee.group_id = crm_groups.id
-			  AND employee_staff.user_id IS NULL
+			  AND (employee_staff.user_id IS NULL OR EXISTS (
+				SELECT 1 FROM zalo_whitelist ambiguous
+				WHERE ambiguous.tenant_id = employee_whitelist.tenant_id
+				  AND ambiguous.channel_id = employee_whitelist.channel_id
+				  AND ambiguous.zalo_user_id = employee_whitelist.zalo_user_id
+				  AND ambiguous.status = 'active' AND ambiguous.user_id <> employee_whitelist.user_id
+			  ))
 		)`)
 }

@@ -77,6 +77,7 @@ type InternalWorkReminderDelivery struct {
 	RecipientChannelID string     `gorm:"type:char(36);not null;default:''" json:"recipient_channel_id"`
 	RecipientZaloID    string     `gorm:"type:varchar(128);not null;default:''" json:"recipient_zalo_id"`
 	Status             string     `gorm:"type:varchar(20);not null;default:'pending';index" json:"status"`
+	AttemptCount       int        `gorm:"not null;default:0" json:"-"`
 	MessageID          string     `gorm:"type:varchar(255);not null;default:''" json:"message_id,omitempty"`
 	Error              string     `gorm:"type:varchar(1000);not null;default:''" json:"error,omitempty"`
 	AttemptedAt        *time.Time `json:"attempted_at,omitempty"`

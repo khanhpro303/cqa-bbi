@@ -111,7 +111,7 @@ func (z *ZaloOAAdapter) SendInternalWorkMedia(ctx context.Context, recipientID s
 // is neutralized so it cannot tag additional group members.
 func (z *ZaloOAAdapter) SendInternalWorkMention(ctx context.Context, groupID, userID, text string, authorize func(context.Context) error) (string, error) {
 	if z == nil || z.client == nil || authorize == nil ||
-		!zaloReconciliationID.MatchString(groupID) || !zaloReconciliationID.MatchString(userID) ||
+		!zaloReconciliationID.MatchString(groupID) || !personalReconciliationZaloID.MatchString(userID) || userID == groupID ||
 		!utf8.ValidString(text) || strings.ContainsRune(text, '\x00') {
 		return "", ErrInternalWorkUnavailable
 	}
@@ -224,17 +224,15 @@ func (z *ZaloOAAdapter) postInternalWorkOA(ctx context.Context, endpoint, conten
 		}
 		req.Header["access_token"] = []string{token}
 		req.Header.Set("Content-Type", contentType)
-		resp, err := z.client.Do(req)
-		if err != nil {
+		status, body, err := doInternalWorkRequestOnce(z.client, req)
+		if err != nil || status != http.StatusOK {
 			return internalWorkOAData{}, internalWorkRequestError(send)
 		}
 		var response struct {
 			Error *int               `json:"error"`
 			Data  internalWorkOAData `json:"data"`
 		}
-		decodeErr := json.NewDecoder(io.LimitReader(resp.Body, maxZaloInternalWorkResponse)).Decode(&response)
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusOK || decodeErr != nil || response.Error == nil {
+		if json.Unmarshal(body, &response) != nil || response.Error == nil {
 			return internalWorkOAData{}, internalWorkRequestError(send)
 		}
 		switch {
@@ -249,6 +247,27 @@ func (z *ZaloOAAdapter) postInternalWorkOA(ctx context.Context, endpoint, conten
 		}
 	}
 	return internalWorkOAData{}, ErrInternalWorkUnavailable
+}
+
+// Internal-work requests never follow redirects. In particular, this keeps the
+// OA access token and replayable POST body on the configured Zalo origin only.
+func doInternalWorkRequestOnce(client *http.Client, req *http.Request) (int, []byte, error) {
+	if client == nil || req == nil {
+		return 0, nil, ErrInternalWorkUnavailable
+	}
+	clientWithoutRedirects := *client
+	clientWithoutRedirects.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	req.GetBody = nil
+	resp, err := clientWithoutRedirects.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxZaloInternalWorkResponse+1))
+	if err != nil || len(body) > maxZaloInternalWorkResponse {
+		return resp.StatusCode, nil, ErrInternalWorkUnavailable
+	}
+	return resp.StatusCode, body, nil
 }
 
 func internalWorkRequestError(send bool) error {

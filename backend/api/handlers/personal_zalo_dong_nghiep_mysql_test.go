@@ -126,7 +126,17 @@ func TestPersonalZaloDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 			RequestID: uuid.NewString(), MessageID: uuid.NewString(), Text: text, SentAt: now}
 	}
 	start := turn(managerZalo, "Chào @Bbi Mia Mỹ Anh và @Bbi - Châu Châu. Hạn thông báo khách về 3 CTKM KM2702, KM2701, KM2612 (file PDF) là 15:00 hôm nay. Hai bạn đã báo khách mình phụ trách chưa?")
-	start.Mentions = []engine.InternalWorkMention{{UserID: miaZalo, DisplayName: "Bbi Mia Mỹ Anh"}, {UserID: chauZalo, DisplayName: "Bbi - Châu Châu"}}
+	// Personal Zalo direct messages ordinarily have text tags only. A native
+	// UID in the source account must not depend on a numerically equal OA UID.
+	foreignUID := models.ZaloWhitelist{ID: uuid.NewString(), TenantID: tenant, ChannelID: oaID, UserID: chau,
+		ZaloUserID: "99118", Name: "Nguồn OA khác", Status: "active"}
+	create(&foreignUID)
+	foreignMention := start
+	foreignMention.Mentions = []engine.InternalWorkMention{{UserID: foreignUID.ZaloUserID, DisplayName: foreignUID.Name}}
+	if _, _, _, err := resolveDongNghiepAssignees(ctx, foreignMention, manager, ""); err == nil {
+		t.Fatal("OA UID used as a Personal Zalo UID")
+	}
+	must(db.DB.Delete(&foreignUID).Error)
 	first := send(start)
 	if !strings.Contains(first["reply"], "gửi các file PDF") {
 		t.Fatalf("clarification = %v", first)
@@ -151,6 +161,23 @@ func TestPersonalZaloDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 	if cards != 0 {
 		t.Fatalf("cards without confirmation = %d", cards)
 	}
+	changeUID := func(uid string) {
+		t.Helper()
+		must(db.DB.Model(&models.ZaloWhitelist{}).Where("channel_id = ? AND user_id = ?", oaID, chau).
+			Update("zalo_user_id", uid).Error)
+	}
+	changeUID("99119")
+	if rejected := send(turn(managerZalo, "Giao việc")); !strings.Contains(rejected["reply"], "Chưa thể giao việc") {
+		t.Fatalf("relinked UID accepted after preview: %v", rejected)
+	}
+	must(db.DB.Model(&models.ManagedInternalWork{}).Where("tenant_id = ?", tenant).Count(&cards).Error)
+	if cards != 0 {
+		t.Fatalf("cards after changed UID = %d", cards)
+	}
+	changeUID(chauZalo)
+	if refreshed := send(turn(managerZalo, "Gửi vào nhóm: Nhóm khuyến mãi nội bộ")); !strings.Contains(refreshed["reply"], "tag người phụ trách") {
+		t.Fatalf("updated preview = %v", refreshed)
+	}
 	confirmation := turn(managerZalo, "Giao việc")
 	posted := send(confirmation)
 	if !strings.Contains(posted["reply"], "Đã giao 2 việc") {
@@ -172,6 +199,9 @@ func TestPersonalZaloDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 			t.Fatalf("group+files = %+v", item)
 		}
 		byAssignee[item.AssigneeID] = item
+	}
+	if byAssignee[mia].AssigneeZaloID != miaZalo || byAssignee[chau].AssigneeZaloID != chauZalo {
+		t.Fatalf("incorrect final OA UIDs: %+v", byAssignee)
 	}
 	miaRef, chauRef := byAssignee[mia].DisplayRef(), byAssignee[chau].DisplayRef()
 	if reply := send(turn(miaZalo, miaRef+" đã xong")); !strings.Contains(reply["reply"], "hoàn thành") {

@@ -26,6 +26,8 @@ type dongNghiepFakeOA struct {
 	direct        []string
 	media         []dongNghiepFakeMedia
 	uncertainName string
+	retryOnceName string
+	onRoster      func()
 }
 
 func (oa *dongNghiepFakeOA) SendTextMessage(_ context.Context, to, _ string) error {
@@ -38,6 +40,11 @@ func (oa *dongNghiepFakeOA) GetInternalWorkGroupPage(_ context.Context, group st
 		return channels.GMFGroupMembersData{}, errors.New("wrong group")
 	}
 	members := oa.members[skip:min(skip+count, len(oa.members))]
+	if oa.onRoster != nil {
+		callback := oa.onRoster
+		oa.onRoster = nil
+		callback()
+	}
 	return channels.GMFGroupMembersData{Offset: skip, Count: count, Total: len(oa.members), MemberCount: len(members), Members: members}, nil
 }
 
@@ -69,6 +76,10 @@ func (oa *dongNghiepFakeOA) SendInternalWorkMedia(ctx context.Context, to string
 	oa.media = append(oa.media, entry)
 	if name == oa.uncertainName {
 		return "", channels.ErrInternalWorkSendUnconfirmed
+	}
+	if name == oa.retryOnceName {
+		oa.retryOnceName = ""
+		return "", channels.ErrInternalWorkUnavailable
 	}
 	return fmt.Sprintf("media-%d", len(oa.media)), nil
 }
@@ -119,7 +130,9 @@ func TestMySQLDongNghiepMiaChauNativeThreePDFsAndGroupMentions(t *testing.T) {
 	savedSender, savedLoad := dongNghiepReminderSenderFor, loadDongNghiepMedia
 	dongNghiepReminderSenderFor = func(_ models.Channel) (dongNghiepReminderSender, error) { return fake, nil }
 	loadDongNghiepMedia = func(_ context.Context, a models.InternalWorkAttachment) ([]byte, error) {
-		return []byte("%PDF-fixture: " + a.Name), nil
+		// Per-card archive copies can differ behind a remote URL. Group
+		// idempotency must follow the original upload, without opening again.
+		return []byte("%PDF-fixture: " + a.Name + " " + a.ID), nil
 	}
 	t.Cleanup(func() { dongNghiepReminderSenderFor, loadDongNghiepMedia = savedSender, savedLoad })
 
@@ -200,6 +213,42 @@ func TestMySQLDongNghiepMiaChauNativeThreePDFsAndGroupMentions(t *testing.T) {
 	if len(fake.mentions) != 3 || len(fake.media) != 3 {
 		t.Fatal("group with unverified live member received work")
 	}
+	fake.members = fake.members[:len(fake.members)-1]
+	input.IdempotencyKey = "roster-authorization-race"
+	raced, err := casework.CreateManagedBatch(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.onRoster = func() {
+		if err := db.DB.Model(&group).Update("customer_code", "test-customer").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(raced.BatchID, "assigned", at.Add(time.Minute))
+	if len(fake.mentions) != 3 || len(fake.media) != 3 || len(fake.direct) != 0 {
+		t.Fatal("group gained a customer link while its roster was being read")
+	}
+	if err := db.DB.Model(&group).Update("customer_code", "").Error; err != nil {
+		t.Fatal(err)
+	}
+	grant := models.InternalWorkAssignmentGrant{TenantID: tenant, GrantorUserID: mia, AssigneeUserID: chau}
+	save(&grant)
+	t.Cleanup(func() { db.DB.Delete(&grant) })
+	outside := input
+	outside.CreatorUserID, outside.AssigneeUserIDs, outside.IdempotencyKey = mia, []string{chau}, "member-grant"
+	// Mia is allowed to assign Châu privately, but cannot send into a
+	// group she has left. The check applies to discovery and direct create.
+	if err := db.DB.Where("group_id = ? AND zalo_whitelist_id = ?", group.ID, miaWL.ID).Delete(&models.CRMGroupEmployee{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	groups, err := casework.ListManagedWorkDeliveryGroups(ctx, tenant, mia)
+	if err != nil || len(groups) != 0 {
+		t.Fatalf("outside actor group list = %+v, %v", groups, err)
+	}
+	if _, err := casework.CreateManagedBatch(ctx, outside); !errors.Is(err, casework.ErrManagedGroupDestination) {
+		t.Fatalf("outside actor group create = %v", err)
+	}
+	save(&models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: miaWL.ID})
 
 	// Private deliveries still send native files and record an ambiguous part
 	// without replaying it when the scheduler sees the occurrence again.
@@ -218,5 +267,39 @@ func TestMySQLDongNghiepMiaChauNativeThreePDFsAndGroupMentions(t *testing.T) {
 	err = db.DB.Where("tenant_id = ? AND case_id = ? AND attachment_name = ?", tenant, private.Work[0].ID, fake.uncertainName).Take(&receipt).Error
 	if err != nil || receipt.Status != "unconfirmed" || receipt.MessageID != "" {
 		t.Fatalf("ambiguous receipt = %+v, %v", receipt, err)
+	}
+
+	input.IdempotencyKey, input.DeliveryGroupID = "retry-fixture", group.ID
+	retried, err := casework.CreateManagedBatch(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake.retryOnceName, fake.uncertainName = "KM2701.pdf", "KM2612.pdf"
+	beforeMedia, beforeMentions := len(fake.media), len(fake.mentions)
+	run(retried.BatchID, "assigned", at.Add(time.Minute))
+	run(retried.BatchID, "assigned", at.Add(time.Minute+dongNghiepReminderRetry))
+	run(retried.BatchID, "assigned", at.Add(time.Minute+2*dongNghiepReminderRetry))
+	counts := map[string]int{}
+	for _, item := range fake.media[beforeMedia:] {
+		counts[item.name]++
+	}
+	if len(fake.mentions) != beforeMentions+1 || counts["KM2702.pdf"] != 1 || counts["KM2701.pdf"] != 2 || counts["KM2612.pdf"] != 1 {
+		t.Fatalf("retry duplicated a confirmed or ambiguous send: mentions=%v PDF attempts=%v", fake.mentions, counts)
+	}
+	var retriedParts []models.InternalWorkReminderDelivery
+	if err := db.DB.Where("tenant_id = ? AND occurrence_key LIKE ?", tenant, retried.BatchID+":group-media:%").Find(&retriedParts).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(retriedParts) != 3 {
+		t.Fatalf("expected one receipt per PDF, got %+v", retriedParts)
+	}
+	for _, part := range retriedParts {
+		status, attempts := "sent", counts[part.AttachmentName]
+		if part.AttachmentName == fake.uncertainName {
+			status = "unconfirmed"
+		}
+		if part.Status != status || part.AttemptCount != attempts {
+			t.Fatalf("unexpected receipt %+v", part)
+		}
 	}
 }
