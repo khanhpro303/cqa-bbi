@@ -205,6 +205,47 @@ func TestMySQLDongNghiepReminderSkipsCompletedMiaAndSendsThreePDFsOnlyToChau(t *
 	if raceDelivery.Status != "skipped" {
 		t.Fatalf("completion race delivery status = %q", raceDelivery.Status)
 	}
+
+	// Zalo keeps refusing the same recipient (for example an employee who
+	// never followed the OA). The bot tries three times, records why in the
+	// card history and stops calling Zalo for that occurrence.
+	refusedCase := reminderTestWork(tenant, oa.ID, batchID, chauWhitelist, "open", now)
+	refusedManaged := reminderTestManaged(refusedCase, batchID, creatorUser, dueAt, now)
+	refusedSchedule := reminderTestSchedule(tenant, refusedCase.ID, now)
+	for _, row := range []any{&refusedCase, &refusedManaged, &refusedSchedule} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	refusing := &fakeDongNghiepReminderSender{err: errors.New("zalo send message api error -230: user has not interacted with the OA")}
+	dongNghiepReminderSenderFor = func(models.Channel) (dongNghiepReminderSender, error) { return refusing, nil }
+	for attempt := 1; attempt <= 4; attempt++ {
+		past := time.Now().Add(-time.Second)
+		if err := db.DB.Model(&models.InternalWorkReminderSchedule{}).Where("id = ? AND is_active = ?", refusedSchedule.ID, true).
+			Update("next_run_at", past).Error; err != nil {
+			t.Fatal(err)
+		}
+		scheduler.dispatchDongNghiepReminders()
+	}
+	if len(refusing.recipients) != dongNghiepReminderMaxAttempts {
+		t.Fatalf("refused reminder sent %d times, want %d", len(refusing.recipients), dongNghiepReminderMaxAttempts)
+	}
+	var refusedDelivery models.InternalWorkReminderDelivery
+	if err := db.DB.Where("schedule_id = ?", refusedSchedule.ID).Take(&refusedDelivery).Error; err != nil {
+		t.Fatal(err)
+	}
+	var refusedAfter models.InternalWorkReminderSchedule
+	if err := db.DB.Where("id = ?", refusedSchedule.ID).Take(&refusedAfter).Error; err != nil {
+		t.Fatal(err)
+	}
+	if refusedDelivery.Status != "failed" || refusedDelivery.AttemptCount != dongNghiepReminderMaxAttempts || refusedAfter.IsActive {
+		t.Fatalf("refused delivery = %s attempts %d, schedule active=%v", refusedDelivery.Status, refusedDelivery.AttemptCount, refusedAfter.IsActive)
+	}
+	var notes int64
+	if err := db.DB.Model(&models.CustomerCaseEvent{}).Where("case_id = ? AND text LIKE ?", refusedCase.ID, "Không gửi được tin nhắc việc sau 3 lần thử%").
+		Count(&notes).Error; err != nil || notes != 1 {
+		t.Fatalf("refusal history notes = %d, err=%v", notes, err)
+	}
 }
 
 func reminderTestWork(tenant, channel, batch string, staff models.ZaloWhitelist, status string, now time.Time) models.CustomerCase {

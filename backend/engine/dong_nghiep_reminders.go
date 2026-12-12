@@ -26,6 +26,9 @@ const (
 	dongNghiepReminderRetry    = 5 * time.Minute
 	dongNghiepReminderTimeout  = 45 * time.Second
 	dongNghiepReminderBatch    = 50
+	// dongNghiepReminderMaxAttempts bounds retries of one message the
+	// provider refused. Recurring schedules move on to their next occurrence.
+	dongNghiepReminderMaxAttempts = 3
 )
 
 type dongNghiepReminderSender interface {
@@ -62,6 +65,7 @@ func (s *Scheduler) dispatchDongNghiepReminders() {
 		}
 		s.dispatchDongNghiepReminder(ctx, candidate.ID, now)
 	}
+	s.dispatchDongNghiepManagerReports(ctx, now)
 }
 
 func (s *Scheduler) dispatchDongNghiepReminder(ctx context.Context, scheduleID string, now time.Time) {
@@ -274,58 +278,74 @@ func dongNghiepOccurrenceKey(schedule models.InternalWorkReminderSchedule) strin
 	return fmt.Sprintf("%s:v%d:r%d", schedule.ID, schedule.Version, schedule.RunCount+1)
 }
 
+// dongNghiepReminderBody fills the editable message the assignee receives
+// (AI Engine › Việc nội bộ): the new work, or a reminder.
 func dongNghiepReminderBody(ctx context.Context, schedule models.InternalWorkReminderSchedule,
 	work models.CustomerCase, managed models.ManagedInternalWork,
 ) string {
-	var b strings.Builder
+	key := PromptInternalWorkReminderMessage
 	if schedule.Kind == "assigned" {
-		fmt.Fprintf(&b, "📌 Bạn được giao việc %s\n%s", work.DisplayRef(), strings.TrimSpace(work.Title))
-	} else {
-		fmt.Fprintf(&b, "⏰ Nhắc việc %s\n%s", work.DisplayRef(), strings.TrimSpace(work.Title))
+		key = PromptInternalWorkAssignedMessage
 	}
-	if detail := strings.TrimSpace(work.Detail); detail != "" && detail != strings.TrimSpace(work.Title) {
-		if managed.DeliveryGroupID != "" {
-			detail = zaloHandoverPhrase(detail, 600)
-		}
-		fmt.Fprintf(&b, "\n\n%s", detail)
+	title := strings.TrimSpace(work.Title)
+	vars := map[string]string{"ma_viec": work.DisplayRef(), "tieu_de": title}
+	show := map[string]bool{}
+	detail := strings.TrimSpace(work.Detail)
+	if detail == title {
+		detail = ""
 	}
+	if detail != "" && managed.DeliveryGroupID != "" {
+		detail = zaloHandoverPhrase(detail, 600)
+	}
+	vars["chi_tiet"], show["neu_chi_tiet"] = detail, detail != ""
+	show["neu_han"] = false
 	if managed.DueAt != nil {
-		location, err := time.LoadLocation(tenantTimezone(work.TenantID))
-		if err == nil {
-			fmt.Fprintf(&b, "\nHạn: %s", managed.DueAt.In(location).Format("15:04 02/01/2006"))
-		}
+		location, _ := dongNghiepLocation(work.TenantID)
+		vars["han"], show["neu_han"] = managed.DueAt.In(location).Format("15:04 02/01/2006"), true
 	}
-	if schedule.Kind == "assigned" {
-		b.WriteString("\n\nBạn phản hồi khi đã nhận việc nhé. Nếu chưa thể hoàn thành đúng hạn, cho mình biết dự kiến khi nào xong.")
-	} else {
-		b.WriteString("\n\nBạn đã xong chưa? Nếu chưa, cho mình biết dự kiến khi nào xong nhé.")
-	}
-	fmt.Fprintf(&b, "\nNhắn riêng chatbot Đồng nghiệp kèm mã %s để cập nhật.", work.DisplayRef())
-	if managed.DeliveryGroupID != "" {
-		base := strings.TrimRight(notifications.AppBaseURL(work.TenantID), "/")
-		query := url.Values{"tab": {"internal-work"}, "case": {work.ID}}
-		fmt.Fprintf(&b, "\n\nXem việc và tài liệu: %s/%s/chat-memory?%s", base, url.PathEscape(work.TenantID), query.Encode())
-		return b.String()
-	}
+	vars["nguoi_giao"] = dongNghiepUserName(ctx, managed.CreatorUserID)
+	show["neu_nguoi_giao"] = vars["nguoi_giao"] != ""
+	vars["tai_lieu"] = dongNghiepDocumentLinks(ctx, work, managed)
+	show["neu_tai_lieu"] = vars["tai_lieu"] != ""
+	return strings.TrimSpace(FillMessageTemplate(TaskPromptText(work.TenantID, key), vars, show))
+}
 
+func dongNghiepUserName(ctx context.Context, userID string) string {
+	if db.DB == nil || userID == "" {
+		return ""
+	}
+	var user models.User
+	if db.DB.WithContext(ctx).Select("name", "email").Where("id = ?", userID).Take(&user).Error != nil {
+		return ""
+	}
+	return strings.TrimSpace(firstNonEmpty(user.Name, user.Email))
+}
+
+// dongNghiepDocumentLinks is the link to the work in a group (files are not
+// posted there), or the links to each file sent privately.
+func dongNghiepDocumentLinks(ctx context.Context, work models.CustomerCase, managed models.ManagedInternalWork) string {
+	if db.DB == nil {
+		return ""
+	}
+	base := strings.TrimRight(notifications.AppBaseURL(work.TenantID), "/")
+	if managed.DeliveryGroupID != "" {
+		query := url.Values{"tab": {"internal-work"}, "case": {work.ID}}
+		return fmt.Sprintf("Xem việc và tài liệu: %s/%s/chat-memory?%s", base, url.PathEscape(work.TenantID), query.Encode())
+	}
 	var attachments []models.InternalWorkAttachment
-	if db.DB != nil && db.DB.WithContext(ctx).Where("tenant_id = ? AND case_id = ?", work.TenantID, work.ID).
-		Order("created_at ASC, id ASC").Limit(8).Find(&attachments).Error == nil && len(attachments) > 0 {
-		base := strings.TrimRight(notifications.AppBaseURL(work.TenantID), "/")
-		b.WriteString("\n\nTài liệu:")
-		for _, attachment := range attachments {
-			name := strings.TrimSpace(attachment.Name)
-			if name == "" {
-				name = "Tệp đính kèm"
-			}
-			query := url.Values{
-				"tab":        {"internal-work"},
-				"case":       {work.ID},
-				"attachment": {attachment.ID},
-			}
-			fmt.Fprintf(&b, "\n• %s: %s/%s/chat-memory?%s",
-				name, base, url.PathEscape(work.TenantID), query.Encode())
+	if db.DB.WithContext(ctx).Where("tenant_id = ? AND case_id = ?", work.TenantID, work.ID).
+		Order("created_at ASC, id ASC").Limit(8).Find(&attachments).Error != nil || len(attachments) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Tài liệu:")
+	for _, attachment := range attachments {
+		name := strings.TrimSpace(attachment.Name)
+		if name == "" {
+			name = "Tệp đính kèm"
 		}
+		query := url.Values{"tab": {"internal-work"}, "case": {work.ID}, "attachment": {attachment.ID}}
+		fmt.Fprintf(&b, "\n• %s: %s/%s/chat-memory?%s", name, base, url.PathEscape(work.TenantID), query.Encode())
 	}
 	return b.String()
 }
@@ -357,15 +377,33 @@ func failDongNghiepDelivery(ctx context.Context, schedule models.InternalWorkRem
 		status = "unconfirmed"
 	}
 	message := clipDongNghiepError(sendErr)
+	attempts := delivery.AttemptCount + 1
+	// A refusal that keeps coming back (blocked OA, staff never followed the
+	// OA, wrong UID) must not call Zalo every 5 minutes forever.
+	exhausted := !unconfirmed && attempts >= dongNghiepReminderMaxAttempts
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if delivery.ID != "" {
 			if err := tx.Model(&models.InternalWorkReminderDelivery{}).Where("id = ?", delivery.ID).
-				Updates(map[string]any{"status": status, "error": message, "updated_at": now}).Error; err != nil {
+				Updates(map[string]any{"status": status, "error": message, "attempt_count": attempts, "updated_at": now}).Error; err != nil {
 				return err
 			}
 		}
 		if unconfirmed {
 			return deactivateDongNghiepSchedule(tx, schedule, now)
+		}
+		if exhausted {
+			if err := advanceDongNghiepSchedule(tx, schedule, now); err != nil {
+				return err
+			}
+			what := "tin nhắc việc"
+			if schedule.Kind == "assigned" {
+				what = "tin giao việc"
+			}
+			return tx.Create(&models.CustomerCaseEvent{
+				ID: uuid.NewString(), TenantID: schedule.TenantID, CaseID: schedule.CaseID, Kind: "note", Actor: "bot",
+				ActorName: "Đồng nghiệp", Images: "[]", CreatedAt: now,
+				Text: fmt.Sprintf("Không gửi được %s sau %d lần thử: %s", what, attempts, message),
+			}).Error
 		}
 		retryAt := now.Add(dongNghiepReminderRetry)
 		return tx.Model(&models.InternalWorkReminderSchedule{}).

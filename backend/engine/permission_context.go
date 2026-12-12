@@ -80,6 +80,11 @@ type GroupPermissionContext struct {
 	// ComplaintCRMGroupID pins an Internbot simulation to the CRM group.
 	ComplaintCRMGroupID string `json:"complaint_crm_group_id,omitempty"`
 	ComplaintStaffID    string `json:"complaint_staff_id,omitempty"`
+	// InternalWorkTurnID is the stable ID of the verified staff message this
+	// turn answers. internal_work_commit only runs on a later message than
+	// the one internal_work_plan drafted on, so the assigner always sees the
+	// summary before work is sent. Old tokens omit it and cannot commit.
+	InternalWorkTurnID string `json:"internal_work_turn_id,omitempty"`
 	// UnansweredLookupID is unique to the current signed chatbot attempt.
 	UnansweredLookupID string `json:"unanswered_lookup_id,omitempty"`
 	// ERPReadAttemptID opts this signed chatbot attempt into ERP refusal tracking.

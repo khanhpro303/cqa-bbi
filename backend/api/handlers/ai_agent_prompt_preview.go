@@ -29,6 +29,7 @@ var previewContextParts = []struct{ key, when string }{
 	{engine.PromptComplaintBot, "Khi kênh bật Khiếu nại (kèm các khiếu nại đang mở của khách)."},
 	{engine.PromptUnansweredHandover, "Khi kênh bật chuyển nhân viên câu bot chưa trả lời được."},
 	{engine.PromptReconciliationSkill, "Khi kênh bật đối soát và khách hỏi đối soát."},
+	{engine.PromptInternalWorkGuide, "Khi nhân viên đã xác thực chat riêng với kênh bật Đồng nghiệp và agent có công cụ việc nội bộ (kèm thời điểm hiện tại và tên người nhắn)."},
 }
 
 // AIAgentPromptPreview shows the prompt an agent being edited would read on a

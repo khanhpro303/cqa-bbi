@@ -128,6 +128,9 @@ func CreateManagedBatch(ctx context.Context, input ManagedCreateInput) (ManagedB
 			}
 			result.Work = append(result.Work, view)
 		}
+		if err := scheduleManagedDueReport(tx, batch, input.At); err != nil {
+			return err
+		}
 		if input.Confirm != nil {
 			return input.Confirm(tx, result)
 		}
@@ -399,23 +402,89 @@ func GetManagedWork(ctx context.Context, scope ManagedWorkScope, caseID string) 
 }
 
 func FindManagedWork(ctx context.Context, scope ManagedWorkScope, text string) ([]ManagedWorkView, error) {
+	return SearchManagedWork(ctx, scope, ManagedWorkQuery{Text: text})
+}
+
+// ManagedWorkQuery narrows a board search. Text matches a work code, batch,
+// title, detail or the assignee's name.
+type ManagedWorkQuery struct {
+	Text         string
+	AssigneeName string
+	ActiveOnly   bool
+	AssigneeID   string
+	CreatedBy    string
+	Limit        int
+}
+
+func SearchManagedWork(ctx context.Context, scope ManagedWorkScope, filter ManagedWorkQuery) ([]ManagedWorkView, error) {
 	tx := db.DB.WithContext(ctx)
 	query, actor, err := scopedManagedBoard(tx, scope, false)
 	if err != nil {
 		return nil, err
 	}
-	text = strings.TrimSpace(text)
+	text := strings.TrimSpace(filter.Text)
 	if utf8.RuneCountInString(text) > 200 {
 		return nil, ErrManagedInvalid
 	}
 	if text != "" {
 		pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(text) + "%"
 		query = query.Where(`(customer_cases.id = ? OR customer_cases.receipt_code = ? OR m.batch_id = ?
-			OR customer_cases.title LIKE ? ESCAPE '!' OR customer_cases.detail LIKE ? ESCAPE '!')`, text, text, text, pattern, pattern)
+			OR customer_cases.title LIKE ? ESCAPE '!' OR customer_cases.detail LIKE ? ESCAPE '!'
+			OR customer_cases.assignee_name LIKE ? ESCAPE '!')`, text, text, text, pattern, pattern, pattern)
+	}
+	if name := strings.TrimSpace(filter.AssigneeName); name != "" {
+		if utf8.RuneCountInString(name) > 120 {
+			return nil, ErrManagedInvalid
+		}
+		pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(name) + "%"
+		query = query.Where("customer_cases.assignee_name LIKE ? ESCAPE '!'", pattern)
+	}
+	if filter.ActiveOnly {
+		query = query.Where("customer_cases.status IN ?", []string{"open", "in_progress"})
+	}
+	if filter.AssigneeID != "" {
+		query = query.Where("customer_cases.assignee_id = ?", filter.AssigneeID)
+	}
+	if filter.CreatedBy != "" {
+		query = query.Where("m.creator_user_id = ?", filter.CreatedBy)
+	}
+	limit := filter.Limit
+	if limit <= 0 || limit > 50 {
+		limit = 20
 	}
 	rows := []ManagedWorkView{}
-	if err := query.Order("customer_cases.updated_at DESC, customer_cases.id").Limit(20).Scan(&rows).Error; err != nil {
+	if err := query.Order("customer_cases.updated_at DESC, customer_cases.id").Limit(limit).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, managedWorkFlags(tx.Session(&gorm.Session{Logger: tx.Logger.LogMode(logger.Silent)}), actor, rows)
+}
+
+// LatestManagedDeliveryProblems names, per work item, a message the bot could
+// not deliver in its most recent attempt, so a chat status reply can say the
+// assignee was not reached.
+func LatestManagedDeliveryProblems(ctx context.Context, tenantID string, caseIDs []string) (map[string]string, error) {
+	problems := map[string]string{}
+	if len(caseIDs) == 0 {
+		return problems, nil
+	}
+	var rows []models.InternalWorkReminderDelivery
+	if err := db.DB.WithContext(ctx).Select("case_id", "status", "attachment_name", "created_at").
+		Where("tenant_id = ? AND case_id IN ?", tenantID, caseIDs).
+		Order("created_at DESC, id DESC").Limit(20 * len(caseIDs)).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if row.AttachmentName != "" || seen[row.CaseID] {
+			continue
+		}
+		seen[row.CaseID] = true
+		switch row.Status {
+		case "failed":
+			problems[row.CaseID] = "chưa gửi được tin cho người nhận"
+		case "unconfirmed":
+			problems[row.CaseID] = "chưa xác nhận Zalo đã nhận tin"
+		}
+	}
+	return problems, nil
 }

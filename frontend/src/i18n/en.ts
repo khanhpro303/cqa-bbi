@@ -1656,7 +1656,7 @@ export default {
   task_prompt_group_sales: "Sales missions (negotiation, outcome alerts)",
   nav_ops_reports: "Ops reports",
   task_prompt_group_alerts: "System alerts (sent to staff)",
-  task_prompt_group_internal_work: "Internal work (streams, staff alert)",
+  task_prompt_group_internal_work: "Internal work (streams, staff alert, Đồng nghiệp)",
   iw_alert_tab: "Internal work",
   iw_alert_desc: "When the bot records new internal work (Internal work page), tell the assignee or a chosen employee; unassigned work goes to the stream's internal group. This setting is separate from complaints and handover, but a stream may share a group with a complaint stream. Messages are sent through Zalo OA.",
   iw_alert_enabled: "Alert new internal work",

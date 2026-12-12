@@ -19,7 +19,7 @@ func TestManagedWorkMiaChauMySQL(t *testing.T) {
 		&models.User{}, &models.Tenant{}, &models.UserTenant{}, &models.Channel{}, &models.ZaloWhitelist{},
 		&models.InternalWorkStaffProfile{}, &models.InternalWorkAssignmentGrant{},
 		&models.InternalWorkBatch{}, &models.ManagedInternalWork{}, &models.InternalWorkAttachment{},
-		&models.InternalWorkReminderSchedule{}, &models.InternalWorkReminderDelivery{},
+		&models.InternalWorkReminderSchedule{}, &models.InternalWorkReminderDelivery{}, &models.InternalWorkManagerReport{},
 	}
 	if err := db.DB.AutoMigrate(tables...); err != nil {
 		t.Fatal(err)

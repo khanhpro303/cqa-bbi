@@ -52,6 +52,8 @@ var toolRules = map[string]ruleNeed{
 	engine.PromptOrderPricesHidden:   needCart,
 	engine.PromptReconciliationSkill: {groups: []string{ToolGroupReconciliation}},
 	engine.PromptSalesMissionGuide:   {groups: []string{ToolGroupSales}},
+	// Đồng nghiệp: assigning and following up internal work by chat.
+	engine.PromptInternalWorkGuide: {groups: []string{ToolGroupInternalWork}},
 	// The pre-loaded customer data: only the answers of these read tools.
 	engine.PromptSalesCustomerContext: {tools: SalesContextTools},
 
@@ -107,6 +109,10 @@ var messageTemplates = []string{
 	engine.PromptPZInternbotHandover,
 	engine.PromptAIFailureAlert,
 	engine.PromptInternalWorkAlert,
+	engine.PromptInternalWorkAssignedMessage,
+	engine.PromptInternalWorkReminderMessage,
+	engine.PromptInternalWorkManagerProgress,
+	engine.PromptInternalWorkManagerDue,
 	engine.PromptReconSendZaloText,
 	engine.PromptReconSendEmailSubject,
 	engine.PromptReconSendEmailText,

@@ -1,0 +1,731 @@
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm"
+)
+
+// The internal_work_* tools behind Đồng nghiệp. The agent decides what a
+// message means and passes structured arguments; these functions only check
+// them against the data (staff the sender may assign, files they sent, groups,
+// times in the future) and answer with codes the agent turns into words.
+
+// dongNghiepClock is the tools' clock (tests move it).
+var dongNghiepClock = time.Now
+
+// dongNghiepCaller is the verified staff member a tool call acts for, taken
+// from the signed turn and checked again against the live channel.
+type dongNghiepCaller struct {
+	scope  dongNghiepScope
+	userID string
+	sender string // the sender's Zalo user ID on this channel
+	turnID string // stable ID of the message being answered
+}
+
+// req is the chat the caller writes from, for the checks shared with the
+// channel's own Zalo handling (thread approval, staff link).
+func (c dongNghiepCaller) req(now time.Time) personalZaloChatbotRequest {
+	return personalZaloChatbotRequest{
+		TenantID: c.scope.channel.TenantID, ChannelID: c.scope.channel.ID, AccountExternalID: c.scope.channel.ExternalID,
+		SenderID: c.sender, ThreadType: personalZaloThreadUser, ThreadID: c.sender, SentAt: now,
+	}
+}
+
+func (c dongNghiepCaller) session(ctx context.Context) (models.DongNghiepSession, error) {
+	var row models.DongNghiepSession
+	key := dongNghiepSessionKey(c.scope.channel.TenantID, c.scope.channel.ID, c.scope.channel.ExternalID, c.sender)
+	err := db.DB.WithContext(ctx).Where("id = ?", key).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (row.Binding != c.scope.binding || row.UserID != c.userID)) {
+		return models.DongNghiepSession{}, nil
+	}
+	return row, err
+}
+
+// dongNghiepPlan is a checked assignment waiting for the assigner's yes
+// (DongNghiepSession.Draft).
+type dongNghiepPlan struct {
+	ID                     string                                   `json:"id"`
+	TurnID                 string                                   `json:"turn_id"`
+	CreatedAt              time.Time                                `json:"created_at"`
+	Title                  string                                   `json:"title"`
+	Detail                 string                                   `json:"detail"`
+	AssigneeWhitelistIDs   []string                                 `json:"assignee_whitelist_ids"`
+	ExpectedWhitelistUsers map[string]string                        `json:"expected_whitelist_users"`
+	AssigneeNames          []string                                 `json:"assignee_names"`
+	Attachments            []models.WorkAttachmentSource            `json:"attachments"`
+	DueAt                  *time.Time                               `json:"due_at,omitempty"`
+	RemindAt               *time.Time                               `json:"remind_at,omitempty"`
+	EveryMinutes           int                                      `json:"every_minutes,omitempty"`
+	GroupName              string                                   `json:"group_name,omitempty"`
+	DeliveryGroupID        string                                   `json:"delivery_group_id,omitempty"`
+	DeliveryGroupZaloID    string                                   `json:"delivery_group_zalo_id,omitempty"`
+	DeliveryGroupOAID      string                                   `json:"delivery_group_oa_id,omitempty"`
+	DeliveryGroupAssignees map[string]casework.ManagedGroupAssignee `json:"delivery_group_assignees,omitempty"`
+}
+
+type dongNghiepPlanInput struct {
+	Assignees    []string
+	Title        string
+	Detail       string
+	DueAt        string
+	RemindAt     string
+	EveryMinutes int
+	Files        []string
+	Group        string
+}
+
+func dongNghiepProblem(code string, fields ...any) gin.H {
+	problem := gin.H{"code": code}
+	for i := 0; i+1 < len(fields); i += 2 {
+		problem[fields[i].(string)] = fields[i+1]
+	}
+	return problem
+}
+
+func dongNghiepToolTime(at *time.Time, tenantID string) string {
+	if at == nil {
+		return ""
+	}
+	return dongNghiepLocal(*at, tenantID).Format("15:04 02/01/2006")
+}
+
+// parseDongNghiepToolTime reads a tool time: local "YYYY-MM-DD HH:MM" (the
+// format the tools document) or an RFC 3339 time with its offset.
+func parseDongNghiepToolTime(value, tenantID string) (*time.Time, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
+	}
+	if at, err := time.Parse(time.RFC3339, value); err == nil {
+		at = at.UTC()
+		return &at, nil
+	}
+	location := dongNghiepLocation(tenantID)
+	for _, layout := range []string{"2006-01-02 15:04", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02T15:04:05"} {
+		if at, err := time.ParseInLocation(layout, value, location); err == nil {
+			at = at.UTC()
+			return &at, nil
+		}
+	}
+	return nil, casework.ErrManagedInvalid
+}
+
+// foldDongNghiepName compares names the way people type them: no case, no
+// diacritics, punctuation as spaces ("Bbi - Châu Châu" ~ "bbi chau chau").
+func foldDongNghiepName(value string) string {
+	return strings.Join(strings.FieldsFunc(foldDebtSearch(value), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	}), " ")
+}
+
+func dongNghiepNameContains(name, query string) bool {
+	words, want := strings.Fields(name), strings.Fields(query)
+	if len(want) == 0 {
+		return false
+	}
+	for i := 0; i+len(want) <= len(words); i++ {
+		match := true
+		for j := range want {
+			if words[i+j] != want[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
+}
+
+func dongNghiepStaffBrief(employees []casework.ManagedEmployee) []gin.H {
+	out := make([]gin.H, 0, len(employees))
+	for i, employee := range employees {
+		if i == 50 {
+			break
+		}
+		item := gin.H{"id": employee.UserID, "name": employee.Name}
+		if employee.JobTitle != "" {
+			item["job_title"] = employee.JobTitle
+		}
+		if employee.Department != "" {
+			item["department"] = employee.Department
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// resolveDongNghiepAssignee finds the one staff member the agent named: by
+// ID, by a Zalo tag of a recent message, by full name, or by a run of words
+// of one name ("Mia", "Châu Châu"). Anything else is a problem for the agent.
+func resolveDongNghiepAssignee(query string, eligible []casework.ManagedEmployee, mentions []dongNghiepInboxMention,
+	allNames map[string]bool) (casework.ManagedEmployee, gin.H) {
+	query = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(query), "@"))
+	folded := foldDongNghiepName(query)
+	byUser := make(map[string]casework.ManagedEmployee, len(eligible))
+	for _, employee := range eligible {
+		byUser[employee.UserID] = employee
+		if query == employee.UserID || query == employee.WhitelistID {
+			return employee, nil
+		}
+	}
+	for _, mention := range mentions {
+		if mention.ZaloUserID != query && "[@"+mention.ZaloUserID+"]" != query &&
+			(folded == "" || foldDongNghiepName(mention.DisplayName) != folded) {
+			continue
+		}
+		if mention.UserID == "" {
+			return casework.ManagedEmployee{}, dongNghiepProblem("tag_not_linked", "assignee", query)
+		}
+		if employee, ok := byUser[mention.UserID]; ok {
+			return employee, nil
+		}
+		return casework.ManagedEmployee{}, dongNghiepProblem("not_allowed_to_assign", "assignee", query)
+	}
+	if folded == "" {
+		return casework.ManagedEmployee{}, dongNghiepProblem("assignee_not_found", "assignee", query)
+	}
+	var exact, partial []casework.ManagedEmployee
+	for _, employee := range eligible {
+		name := foldDongNghiepName(employee.Name)
+		if name == folded {
+			exact = append(exact, employee)
+		} else if dongNghiepNameContains(name, folded) {
+			partial = append(partial, employee)
+		}
+	}
+	for _, matches := range [][]casework.ManagedEmployee{exact, partial} {
+		switch {
+		case len(matches) == 1:
+			return matches[0], nil
+		case len(matches) > 1:
+			return casework.ManagedEmployee{}, dongNghiepProblem("assignee_ambiguous", "assignee", query,
+				"candidates", dongNghiepStaffBrief(matches))
+		}
+	}
+	if allNames[folded] {
+		return casework.ManagedEmployee{}, dongNghiepProblem("not_allowed_to_assign", "assignee", query)
+	}
+	return casework.ManagedEmployee{}, dongNghiepProblem("assignee_not_found", "assignee", query)
+}
+
+// activeDongNghiepStaffNames are the folded names of all active OA staff,
+// to tell "not found" from "you may not assign them".
+func activeDongNghiepStaffNames(ctx context.Context, tenantID string) (map[string]bool, error) {
+	var names []string
+	err := db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).
+		Joins("JOIN channels ON channels.id = zalo_whitelist.channel_id AND channels.tenant_id = zalo_whitelist.tenant_id").
+		Where("zalo_whitelist.tenant_id = ? AND zalo_whitelist.status = ? AND zalo_whitelist.user_id <> ''", tenantID, "active").
+		Where("channels.channel_type = ? AND channels.is_active = ?", "zalo_oa", true).
+		Pluck("zalo_whitelist.name", &names).Error
+	out := make(map[string]bool, len(names))
+	for _, name := range names {
+		out[foldDongNghiepName(name)] = true
+	}
+	return out, err
+}
+
+func dongNghiepAvailableFiles(inbox dongNghiepInbox, tenantID string) []gin.H {
+	out := make([]gin.H, 0, len(inbox.Files))
+	for _, file := range inbox.Files {
+		out = append(out, gin.H{"id": file.ID, "name": dongNghiepFileName(file.Source), "type": file.Source.Type,
+			"sent_at": dongNghiepToolTime(&file.SentAt, tenantID)})
+	}
+	return out
+}
+
+func dongNghiepFileName(source models.WorkAttachmentSource) string {
+	if name := strings.TrimSpace(source.Name); name != "" {
+		return name
+	}
+	if source.Type == "image" {
+		return "Ảnh"
+	}
+	return "Tệp đính kèm"
+}
+
+// planDongNghiepWork checks an assignment and keeps it as the sender's plan
+// when it is complete. Nothing is created or sent.
+func planDongNghiepWork(ctx context.Context, caller dongNghiepCaller, input dongNghiepPlanInput) (gin.H, error) {
+	now := dongNghiepClock()
+	tenantID := caller.scope.channel.TenantID
+	if err := ensureDongNghiepCaller(ctx, caller, now); err != nil {
+		return nil, err
+	}
+	row, err := caller.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	inbox := decodeDongNghiepInbox(row.Inbox, now)
+	result := gin.H{"available_files": dongNghiepAvailableFiles(inbox, tenantID)}
+	result["now"] = dongNghiepToolTime(&now, tenantID)
+	var problems []gin.H
+	plan := dongNghiepPlan{Title: strings.Join(strings.Fields(input.Title), " "), Detail: strings.TrimSpace(input.Detail),
+		ExpectedWhitelistUsers: map[string]string{}, EveryMinutes: input.EveryMinutes}
+	switch {
+	case plan.Title == "":
+		problems = append(problems, dongNghiepProblem("missing_title"))
+	case utf8.RuneCountInString(plan.Title) > 200:
+		problems = append(problems, dongNghiepProblem("title_too_long", "max_characters", 200))
+	}
+	if utf8.RuneCountInString(plan.Detail) > 4000 {
+		problems = append(problems, dongNghiepProblem("detail_too_long", "max_characters", 4000))
+	}
+	if plan.Detail == "" {
+		plan.Detail = plan.Title
+	}
+
+	eligible, err := casework.ListAssignableManagedStaff(ctx, tenantID, caller.userID)
+	if err != nil {
+		return nil, err
+	}
+	staffProblem := false
+	switch {
+	case len(eligible) == 0:
+		problems = append(problems, dongNghiepProblem("no_assignment_permission"))
+	case len(input.Assignees) == 0:
+		problems, staffProblem = append(problems, dongNghiepProblem("missing_assignees")), true
+	case len(input.Assignees) > 20:
+		problems = append(problems, dongNghiepProblem("too_many_assignees", "max", 20))
+	default:
+		allNames, err := activeDongNghiepStaffNames(ctx, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		chosen := map[string]bool{}
+		var resolved []casework.ManagedEmployee
+		for _, query := range input.Assignees {
+			employee, problem := resolveDongNghiepAssignee(query, eligible, inbox.Mentions, allNames)
+			if problem != nil {
+				problems, staffProblem = append(problems, problem), true
+				continue
+			}
+			if !chosen[employee.UserID] {
+				chosen[employee.UserID] = true
+				resolved = append(resolved, employee)
+			}
+		}
+		sort.Slice(resolved, func(i, j int) bool { return resolved[i].Name < resolved[j].Name })
+		assignees := make([]gin.H, 0, len(resolved))
+		for _, employee := range resolved {
+			plan.AssigneeWhitelistIDs = append(plan.AssigneeWhitelistIDs, employee.WhitelistID)
+			plan.ExpectedWhitelistUsers[employee.WhitelistID] = employee.UserID
+			plan.AssigneeNames = append(plan.AssigneeNames, employee.Name)
+			assignees = append(assignees, gin.H{"id": employee.UserID, "name": employee.Name})
+		}
+		result["assignees"] = assignees
+	}
+	if staffProblem {
+		result["assignable_staff"] = dongNghiepStaffBrief(eligible)
+	}
+
+	if plan.DueAt, err = parseDongNghiepToolTime(input.DueAt, tenantID); err != nil {
+		problems = append(problems, dongNghiepProblem("invalid_due_at", "format", "YYYY-MM-DD HH:MM"))
+	} else if plan.DueAt != nil && !plan.DueAt.After(now) {
+		problems = append(problems, dongNghiepProblem("due_at_passed"))
+	}
+	if plan.RemindAt, err = parseDongNghiepToolTime(input.RemindAt, tenantID); err != nil {
+		problems = append(problems, dongNghiepProblem("invalid_remind_at", "format", "YYYY-MM-DD HH:MM"))
+	} else {
+		switch {
+		case plan.RemindAt != nil && !plan.RemindAt.After(now):
+			problems = append(problems, dongNghiepProblem("remind_at_passed"))
+		case plan.RemindAt != nil && plan.RemindAt.After(now.AddDate(1, 0, 0)):
+			problems = append(problems, dongNghiepProblem("remind_at_too_far"))
+		case plan.RemindAt != nil && plan.DueAt != nil && plan.RemindAt.After(*plan.DueAt) && plan.EveryMinutes == 0:
+			problems = append(problems, dongNghiepProblem("remind_at_after_due"))
+		case plan.EveryMinutes != 0 && plan.RemindAt == nil:
+			problems = append(problems, dongNghiepProblem("repeat_needs_remind_at"))
+		}
+	}
+	if plan.EveryMinutes != 0 && (plan.EveryMinutes < 60 || plan.EveryMinutes > 7*24*60) {
+		problems = append(problems, dongNghiepProblem("invalid_remind_every_minutes", "min", 60, "max", 7*24*60))
+	}
+
+	files := map[string]dongNghiepInboxFile{}
+	for _, file := range inbox.Files {
+		files[file.ID] = file
+	}
+	for _, id := range input.Files {
+		id = strings.TrimSpace(id)
+		switch {
+		case strings.EqualFold(id, "all"):
+			for _, file := range inbox.Files {
+				plan.Attachments = append(plan.Attachments, file.Source)
+			}
+		case files[id].ID != "":
+			plan.Attachments = append(plan.Attachments, files[id].Source)
+		case id != "":
+			problems = append(problems, dongNghiepProblem("file_not_found", "file", id))
+		}
+	}
+	plan.Attachments = casework.NormalizeAttachments(plan.Attachments)
+	if len(plan.Attachments) > casework.ManagedMaxAttachments {
+		problems = append(problems, dongNghiepProblem("too_many_files", "max", casework.ManagedMaxAttachments))
+	}
+
+	if group := strings.TrimSpace(input.Group); group != "" && len(plan.AssigneeWhitelistIDs) > 0 {
+		problem, groups, err := chooseDongNghiepGroup(ctx, tenantID, caller.userID, group, &plan)
+		if err != nil {
+			return nil, err
+		}
+		if problem != nil {
+			problems = append(problems, problem)
+			result["groups"] = groups
+		}
+	}
+
+	if len(problems) > 0 {
+		result["ready"], result["problems"] = false, problems
+		return result, nil
+	}
+	plan.ID, plan.TurnID, plan.CreatedAt = uuid.NewString(), caller.turnID, now.UTC()
+	encoded, err := json.Marshal(plan)
+	if err != nil {
+		return nil, err
+	}
+	err = updateDongNghiepSession(ctx, caller.scope, caller.sender, caller.userID, now, func(row *models.DongNghiepSession) error {
+		row.Draft, row.ExpiresAt = string(encoded), now.Add(dongNghiepDraftMinutes*time.Minute).UTC()
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	expires := now.Add(dongNghiepDraftMinutes * time.Minute)
+	result["ready"], result["plan_id"], result["summary"] = true, plan.ID, dongNghiepPlanSummary(plan, tenantID)
+	result["expires_at"], result["confirmation"] = dongNghiepToolTime(&expires, tenantID), "required_in_a_later_message"
+	return result, nil
+}
+
+func dongNghiepPlanSummary(plan dongNghiepPlan, tenantID string) gin.H {
+	files := make([]string, 0, len(plan.Attachments))
+	for _, file := range plan.Attachments {
+		files = append(files, dongNghiepFileName(file))
+	}
+	summary := gin.H{"title": plan.Title, "assignees": plan.AssigneeNames, "files": files, "delivery": "private_message"}
+	if plan.Detail != plan.Title {
+		summary["detail"] = dongNghiepShort(plan.Detail, 600)
+	}
+	if plan.DueAt != nil {
+		summary["due"] = dongNghiepToolTime(plan.DueAt, tenantID)
+	}
+	if plan.RemindAt != nil {
+		summary["remind_at"] = dongNghiepToolTime(plan.RemindAt, tenantID)
+	}
+	if plan.EveryMinutes > 0 {
+		summary["remind_repeat"] = dongNghiepEveryLabel(plan.EveryMinutes)
+	}
+	if plan.DeliveryGroupID != "" {
+		summary["delivery"] = "group"
+		summary["group"] = plan.GroupName
+	}
+	return summary
+}
+
+// chooseDongNghiepGroup puts the work in an internal Zalo group the sender
+// may use, when every assignee is a verified member of it.
+func chooseDongNghiepGroup(ctx context.Context, tenantID, actorID, name string, plan *dongNghiepPlan) (gin.H, []gin.H, error) {
+	groups, err := casework.ListManagedWorkDeliveryGroups(ctx, tenantID, actorID)
+	if err != nil {
+		return nil, nil, err
+	}
+	list := make([]gin.H, 0, len(groups))
+	want := foldDongNghiepName(name)
+	var exact, partial []casework.ManagedWorkDeliveryGroup
+	for _, group := range groups {
+		list = append(list, gin.H{"name": group.Name})
+		folded := foldDongNghiepName(group.Name)
+		if folded == want {
+			exact = append(exact, group)
+		} else if dongNghiepNameContains(folded, want) {
+			partial = append(partial, group)
+		}
+	}
+	matches := exact
+	if len(matches) == 0 {
+		matches = partial
+	}
+	switch {
+	case len(matches) == 0:
+		return dongNghiepProblem("group_not_found", "group", name), list, nil
+	case len(matches) > 1:
+		return dongNghiepProblem("group_ambiguous", "group", name), list, nil
+	}
+	chosen := matches[0]
+	var selected casework.ManagedWorkGroupDeliveryDestination
+	assignees := make(map[string]casework.ManagedGroupAssignee, len(plan.ExpectedWhitelistUsers))
+	for index, whitelistID := range plan.AssigneeWhitelistIDs {
+		userID := plan.ExpectedWhitelistUsers[whitelistID]
+		fresh, err := casework.ManagedWorkGroupDestination(ctx, tenantID, chosen.ID, actorID, userID, "")
+		if err != nil || (selected.CRMGroupID != "" && (selected.ZaloGroupID != fresh.ZaloGroupID || selected.Channel.ID != fresh.Channel.ID)) {
+			return dongNghiepProblem("assignee_not_in_group", "group", chosen.Name, "assignee", plan.AssigneeNames[index]), list, nil
+		}
+		assignees[userID] = casework.ManagedGroupAssignee{WhitelistID: fresh.WhitelistID, ZaloUserID: fresh.MentionUserID}
+		selected = fresh
+	}
+	plan.GroupName, plan.DeliveryGroupID = chosen.Name, selected.CRMGroupID
+	plan.DeliveryGroupZaloID, plan.DeliveryGroupOAID = selected.ZaloGroupID, selected.Channel.ID
+	plan.DeliveryGroupAssignees = assignees
+	return nil, nil, nil
+}
+
+// dongNghiepToolError is a refusal the agent explains to the person.
+type dongNghiepToolError struct{ code string }
+
+func (e dongNghiepToolError) Error() string { return e.code }
+
+// commitDongNghiepWork creates and sends the plan the assigner agreed to in a
+// later message than the one it was drafted on.
+func commitDongNghiepWork(ctx context.Context, caller dongNghiepCaller, planID string) (gin.H, error) {
+	now := dongNghiepClock()
+	tenantID := caller.scope.channel.TenantID
+	if err := ensureDongNghiepCaller(ctx, caller, now); err != nil {
+		return nil, err
+	}
+	row, err := caller.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	planID = strings.TrimSpace(planID)
+	key := dongNghiepSessionKey(tenantID, caller.scope.channel.ID, caller.scope.channel.ExternalID, caller.sender) + ":" + planID
+	var plan dongNghiepPlan
+	if row.Draft == "" || json.Unmarshal([]byte(row.Draft), &plan) != nil || plan.ID != planID {
+		// The same commit again (a retried tool call) answers what it created.
+		repeated, err := casework.CreateManagedBatch(ctx, casework.ManagedCreateInput{
+			TenantID: tenantID, CreatorUserID: caller.userID, IdempotencyKey: key, At: now,
+		})
+		if err == nil && repeated.Repeated {
+			return dongNghiepCommitResult(repeated, plan, nil, tenantID), nil
+		}
+		if plan.ID != "" {
+			return nil, dongNghiepToolError{"plan_replaced_use_latest_plan_id"}
+		}
+		return nil, dongNghiepToolError{"plan_not_found"}
+	}
+	switch {
+	case !now.Before(row.ExpiresAt):
+		return nil, dongNghiepToolError{"plan_expired"}
+	case caller.turnID == "":
+		return nil, dongNghiepToolError{"confirmation_unavailable"}
+	case caller.turnID == plan.TurnID:
+		return nil, dongNghiepToolError{"confirm_in_a_later_message"}
+	case plan.DueAt != nil && !plan.DueAt.After(now):
+		return nil, dongNghiepToolError{"due_at_passed"}
+	}
+	remindAt, every := plan.RemindAt, plan.EveryMinutes
+	if remindAt != nil && !remindAt.After(now) {
+		if every == 0 {
+			return nil, dongNghiepToolError{"remind_at_passed"}
+		}
+		// A repeating reminder continues from its next occurrence.
+		next := *remindAt
+		for !next.After(now) {
+			next = next.Add(time.Duration(every) * time.Minute)
+		}
+		remindAt = &next
+	}
+	req := caller.req(now)
+	created, err := casework.CreateManagedBatch(ctx, casework.ManagedCreateInput{
+		TenantID: tenantID, CreatorUserID: caller.userID, SourceChannelID: caller.scope.channel.ID,
+		SourceThreadType: personalZaloThreadUser, SourceThreadID: caller.sender, SourceMessageID: caller.turnID,
+		IdempotencyKey: key, Title: plan.Title, Detail: plan.Detail, Evidence: plan.Detail,
+		DueAt: plan.DueAt, RemindAt: remindAt, ReminderEveryMinutes: every,
+		AssigneeWhitelistIDs: plan.AssigneeWhitelistIDs, ExpectedWhitelistUsers: plan.ExpectedWhitelistUsers,
+		Attachments: plan.Attachments, At: now, DeliveryGroupID: plan.DeliveryGroupID,
+		ExpectedDeliveryGroupZaloID: plan.DeliveryGroupZaloID, ExpectedDeliveryGroupOAID: plan.DeliveryGroupOAID,
+		ExpectedDeliveryGroupAssignees: plan.DeliveryGroupAssignees,
+		Confirm: func(tx *gorm.DB, _ casework.ManagedBatchResult) error {
+			if err := confirmDongNghiepStaff(tx, req, caller.scope, caller.userID); err != nil {
+				return err
+			}
+			consumed := tx.Model(&models.DongNghiepSession{}).Where("id = ? AND revision = ?", row.ID, row.Revision).
+				Updates(map[string]any{"draft": "", "expires_at": now.UTC(), "revision": gorm.Expr("revision + 1")})
+			if consumed.Error != nil {
+				return consumed.Error
+			}
+			if consumed.RowsAffected != 1 {
+				return errDongNghiepStale
+			}
+			return nil
+		},
+	})
+	switch {
+	case errors.Is(err, errDongNghiepStale):
+		return nil, dongNghiepToolError{"plan_changed_retry"}
+	case errors.Is(err, casework.ErrManagedRecipient):
+		return nil, dongNghiepToolError{"assignee_zalo_changed_plan_again"}
+	case errors.Is(err, casework.ErrManagedGroupDestination):
+		return nil, dongNghiepToolError{"group_changed_plan_again"}
+	case err != nil:
+		return nil, err
+	}
+	return dongNghiepCommitResult(created, plan, remindAt, tenantID), nil
+}
+
+func dongNghiepCommitResult(created casework.ManagedBatchResult, plan dongNghiepPlan, remindAt *time.Time, tenantID string) gin.H {
+	items := make([]gin.H, 0, len(created.Work))
+	for _, item := range created.Work {
+		items = append(items, gin.H{"ref": item.DisplayRef(), "assignee": item.AssigneeName})
+	}
+	result := gin.H{"created": items, "count": len(items), "batch_id": created.BatchID,
+		"assignees_notified_now": true, "assigner_reports": "progress_updates_and_due_time"}
+	if created.Repeated {
+		result["already_created"] = true
+	} else {
+		result["summary"] = dongNghiepPlanSummary(plan, tenantID)
+	}
+	if remindAt != nil {
+		result["remind_at"] = dongNghiepToolTime(remindAt, tenantID)
+	}
+	return result
+}
+
+// findDongNghiepRef returns the one card with this ref the caller may see.
+func findDongNghiepRef(ctx context.Context, caller dongNghiepCaller, ref string) (casework.ManagedWorkView, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return casework.ManagedWorkView{}, casework.ErrManagedInvalid
+	}
+	items, err := casework.SearchManagedWork(ctx, casework.ManagedWorkScope{TenantID: caller.scope.channel.TenantID, UserID: caller.userID},
+		casework.ManagedWorkQuery{Text: ref, Limit: 50})
+	if err != nil {
+		return casework.ManagedWorkView{}, err
+	}
+	for _, item := range items {
+		if strings.EqualFold(item.DisplayRef(), ref) || item.ID == ref {
+			return item, nil
+		}
+	}
+	return casework.ManagedWorkView{}, gorm.ErrRecordNotFound
+}
+
+// progressDongNghiepWork records a status, an expected time or a note. The
+// assigner hears about it from the report dispatcher.
+func progressDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, status, eta, note string) (gin.H, error) {
+	now := dongNghiepClock()
+	tenantID := caller.scope.channel.TenantID
+	if err := ensureDongNghiepCaller(ctx, caller, now); err != nil {
+		return nil, err
+	}
+	switch status {
+	case "", "open", "in_progress", "resolved", "cancelled":
+	default:
+		return nil, dongNghiepToolError{"invalid_status"}
+	}
+	at, err := parseDongNghiepToolTime(eta, tenantID)
+	if err != nil {
+		return nil, dongNghiepToolError{"invalid_eta"}
+	}
+	if status == "resolved" || status == "cancelled" {
+		at = nil
+	} else if at != nil && !at.After(now) {
+		return nil, dongNghiepToolError{"eta_passed"}
+	}
+	if status == "" && at == nil && strings.TrimSpace(note) == "" {
+		return nil, dongNghiepToolError{"nothing_to_update"}
+	}
+	req := caller.req(now)
+	var updated casework.ManagedWorkView
+	for attempt := 0; attempt < 2; attempt++ {
+		item, err := findDongNghiepRef(ctx, caller, ref)
+		if err != nil {
+			return nil, err
+		}
+		updated, err = casework.UpdateManagedProgress(ctx, casework.ManagedProgressInput{
+			TenantID: tenantID, UserID: caller.userID, CaseID: item.ID, Status: status, Note: note,
+			Version: item.Version, ETA: at, At: now,
+			Confirm: func(tx *gorm.DB, _ string, _ *time.Time) error {
+				return confirmDongNghiepStaff(tx, req, caller.scope, caller.userID)
+			},
+		})
+		if errors.Is(err, casework.ErrManagedConflict) && attempt == 0 {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		break
+	}
+	brief, err := dongNghiepWorkBriefs(ctx, tenantID, []casework.ManagedWorkView{updated}, now)
+	if err != nil {
+		return nil, err
+	}
+	return gin.H{"updated": brief["items"], "assigner_notified": updated.CreatorUserID != caller.userID}, nil
+}
+
+// remindDongNghiepWork changes a card's reminders (the assigner or a
+// manager): a new time, a repeat, a reminder now, or no more reminders.
+func remindDongNghiepWork(ctx context.Context, caller dongNghiepCaller, ref, remindAt string, every int, remindNow, stop bool) (gin.H, error) {
+	now := dongNghiepClock()
+	tenantID := caller.scope.channel.TenantID
+	if err := ensureDongNghiepCaller(ctx, caller, now); err != nil {
+		return nil, err
+	}
+	at, err := parseDongNghiepToolTime(remindAt, tenantID)
+	if err != nil {
+		return nil, dongNghiepToolError{"invalid_remind_at"}
+	}
+	switch {
+	case stop && (at != nil || remindNow):
+		return nil, dongNghiepToolError{"choose_one_of_stop_now_or_remind_at"}
+	case !stop && !remindNow && at == nil:
+		return nil, dongNghiepToolError{"nothing_to_update"}
+	case at != nil && !at.After(now):
+		return nil, dongNghiepToolError{"remind_at_passed"}
+	case every != 0 && (at == nil || every < 60 || every > 7*24*60):
+		return nil, dongNghiepToolError{"invalid_remind_every_minutes"}
+	}
+	var updated casework.ManagedWorkView
+	for attempt := 0; attempt < 2; attempt++ {
+		item, err := findDongNghiepRef(ctx, caller, ref)
+		if err != nil {
+			return nil, err
+		}
+		updated, err = casework.UpdateManagedReminder(ctx, casework.ManagedReminderInput{
+			TenantID: tenantID, UserID: caller.userID, CaseID: item.ID, Version: item.Version,
+			At: now, RemindAt: at, EveryMinutes: every, Now: remindNow,
+		})
+		if errors.Is(err, casework.ErrManagedConflict) && attempt == 0 {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		break
+	}
+	brief, err := dongNghiepWorkBriefs(ctx, tenantID, []casework.ManagedWorkView{updated}, now)
+	if err != nil {
+		return nil, err
+	}
+	return gin.H{"updated": brief["items"]}, nil
+}
+
+// ensureDongNghiepCaller checks again, at the time of the call, that the
+// personal Zalo chat is approved (the OA inbox is verified per message).
+func ensureDongNghiepCaller(ctx context.Context, caller dongNghiepCaller, now time.Time) error {
+	if caller.scope.channel.ChannelType != "personal_zalo_import" {
+		return nil
+	}
+	approved, err := personalZaloThreadApproved(ctx, caller.req(now))
+	if err != nil {
+		return err
+	}
+	if !approved {
+		return casework.ErrManagedForbidden
+	}
+	return nil
+}

@@ -1656,7 +1656,7 @@ export default {
   task_prompt_group_sales: "Nhiệm vụ bán hàng (đàm phán, báo kết quả)",
   nav_ops_reports: "Báo cáo vận hành",
   task_prompt_group_alerts: "Cảnh báo hệ thống (gửi nhân viên)",
-  task_prompt_group_internal_work: "Việc nội bộ (xếp luồng, tin báo nhân viên)",
+  task_prompt_group_internal_work: "Việc nội bộ (xếp luồng, tin báo nhân viên, Đồng nghiệp)",
   iw_alert_tab: "Việc nội bộ",
   iw_alert_desc: "Khi bot ghi một việc nội bộ mới (trang Việc nội bộ), báo cho người phụ trách hoặc nhân viên được chọn; việc chưa có người nhận thì báo vào nhóm nội bộ của luồng. Cài đặt này riêng, không ảnh hưởng khiếu nại hay bàn giao, nhưng có thể dùng chung nhóm với luồng khiếu nại. Tin được gửi qua Zalo OA.",
   iw_alert_enabled: "Báo việc nội bộ mới",

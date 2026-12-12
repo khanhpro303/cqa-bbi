@@ -195,17 +195,18 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		ctx, cancel := context.WithTimeout(c.Request.Context(), personalZaloRequestTimeout)
 		defer cancel()
 		if req.ThreadType == personalZaloThreadUser && req.DeliveryReceipt == "" {
-			if preflight && checkPersonalZaloDongNghiepDelivery(c, ctx, cfg.EncryptionKey, req) {
-				return
-			}
 			if preflight && checkPersonalZaloSalesAssignmentDelivery(c, ctx, cfg.EncryptionKey, req) {
 				return
 			}
 			if !preflight && !internbotOnly && req.TurnCollectionMode == "" && handlePersonalZaloSalesAssignment(c, ctx, cfg, req, currentText, now()) {
 				return
 			}
-			if !preflight && !internbotOnly && req.TurnCollectionMode == "" && handlePersonalZaloDongNghiep(c, ctx, cfg, req, currentText, now()) {
-				return
+			if !preflight && !internbotOnly {
+				// Đồng nghiệp: keep the files and tags of a staff message for
+				// the agent's internal_work tools. The agent answers the text.
+				if err := notePersonalZaloDongNghiep(ctx, req, now()); err != nil {
+					log.Printf("[dong-nghiep] personal Zalo channel %s: keep sent files and tags: %v", req.ChannelID, err)
+				}
 			}
 		}
 		if req.SupportsInternbot && !preflight && req.DeliveryReceipt == "" {

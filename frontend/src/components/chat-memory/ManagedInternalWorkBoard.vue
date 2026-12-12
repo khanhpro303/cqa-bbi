@@ -61,7 +61,8 @@
           <v-select v-model="draft.deliveryGroupId" :items="deliveryGroupOptions" item-title="title" item-value="value" label="Gửi qua" :hint="deliveryHint" persistent-hint />
           <v-row><v-col cols="12" md="6"><v-text-field v-model="draft.dueAt" label="Hạn hoàn thành" type="datetime-local" /></v-col><v-col cols="12" md="6"><v-text-field v-model="draft.reminderAt" label="Nhắc lúc" type="datetime-local" :disabled="!draft.dueAt" /></v-col></v-row>
           <v-select v-model="draft.reminderEveryMinutes" :items="recurrenceOptions" label="Lặp lại tới khi hoàn thành" :disabled="!draft.reminderAt" />
-          <v-file-input v-model="draft.attachments" label="PDF hoặc ảnh (tối đa 3 tệp)" accept="application/pdf,image/jpeg,image/png,image/webp" multiple show-size :rules="attachmentRules" />
+          <v-file-input v-model="draft.attachments" label="PDF hoặc ảnh JPG/PNG (tối đa 3 tệp, 5 MB mỗi tệp)" accept="application/pdf,image/jpeg,image/png" multiple show-size :rules="attachmentRules"
+            hint="Ảnh trên 1 MB được gửi bằng liên kết thay vì gửi trực tiếp qua Zalo." persistent-hint />
         </v-form>
       </v-card-text><v-card-actions><v-spacer /><v-btn :disabled="creating" @click="createDialog = false">Hủy</v-btn><v-btn color="primary" :loading="creating" data-testid="managed-work-create-submit" @click="createWork">Tạo việc</v-btn></v-card-actions></v-card>
     </v-dialog>
@@ -95,12 +96,16 @@ const emptyDraft = () => ({ title: '', detail: '', assigneeIds: [] as string[], 
 const draft = ref(emptyDraft())
 const columns = [{ status: 'open' as const, title: 'Cần làm' }, { status: 'in_progress' as const, title: 'Đang làm' }, { status: 'resolved' as const, title: 'Đã xong' }]
 const scopeOptions = [{ title: 'Tất cả được xem', value: 'all' }, { title: 'Việc của tôi', value: 'mine' }, { title: 'Tôi đã giao', value: 'created' }]
-const recurrenceOptions = [{ title: 'Không lặp', value: 0 }, { title: 'Mỗi 30 phút', value: 30 }, { title: 'Mỗi giờ', value: 60 }, { title: 'Mỗi ngày', value: 1440 }]
+// The backend accepts 60 minutes to 7 days between reminders.
+const recurrenceOptions = [{ title: 'Không lặp', value: 0 }, { title: 'Mỗi giờ', value: 60 }, { title: 'Mỗi ngày', value: 1440 }, { title: 'Mỗi tuần', value: 10080 }]
 const requiredRules = [(value: string) => Boolean(value.trim()) || 'Thông tin này là bắt buộc']
+// Mirrors casework.ManagedUploadMaxBytes. Zalo sends PDF, JPG and PNG
+// directly; images over 1 MB reach the assignee as a CQA link instead.
+const maxAttachmentBytes = 5_000_000
 const attachmentRules = [
   (value: File[]) => value.length <= 3 || 'Chọn tối đa 3 tệp',
-  (value: File[]) => value.every(file => file.size <= 10 * 1024 * 1024) || 'Mỗi tệp tối đa 10 MB',
-  (value: File[]) => value.every(file => ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type)) || 'Chỉ hỗ trợ PDF, JPEG, PNG hoặc WebP',
+  (value: File[]) => value.every(file => file.size <= maxAttachmentBytes) || 'Mỗi tệp tối đa 5 MB',
+  (value: File[]) => value.every(file => ['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) || 'Chỉ hỗ trợ PDF, JPG hoặc PNG',
 ]
 const employeeOptions = computed(() => options.value.employees.map(employee => ({ title: [employee.name, employee.job_title, employee.department].filter(Boolean).join(' · '), value: employee.user_id })))
 const deliveryGroupOptions = computed(() => [{ title: 'Nhắn riêng từng người', value: '' }, ...options.value.groups.map(group => ({ title: group.name, value: group.id }))])

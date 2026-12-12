@@ -45,6 +45,7 @@ func UpdateManagedProgress(ctx context.Context, input ManagedProgressInput) (Man
 		if managed.Version != input.Version {
 			return ErrManagedConflict
 		}
+		statusChanged := input.Status != "" && input.Status != work.Status
 		if !canManage && (input.Status == "cancelled" || work.Status == "resolved" || work.Status == "cancelled") {
 			return ErrManagedForbidden
 		}
@@ -82,6 +83,11 @@ func UpdateManagedProgress(ctx context.Context, input ManagedProgressInput) (Man
 		}
 		if err := tx.Model(&managed).Updates(managedUpdates).Error; err != nil {
 			return err
+		}
+		if statusChanged || input.ETA != nil || note != "" {
+			if err := queueManagedProgressReport(tx, managed, input.UserID, actor, note, at); err != nil {
+				return err
+			}
 		}
 		if input.Confirm == nil {
 			return nil
