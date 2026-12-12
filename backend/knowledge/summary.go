@@ -14,11 +14,16 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
 	"golang.org/x/sync/errgroup"
+	"gorm.io/gorm"
 )
 
 const (
 	summaryJobTimeout = 30 * time.Minute
+	summarySaveBudget = 10 * time.Second
+	summaryPollPeriod = 3 * time.Second
+	summaryQueued     = "queued"
 	summaryMaxRunes   = 2 * MaxTextChars // Allow for overlap in the stored passages.
 	summaryInputRunes = 24000
 	summaryNotesRunes = 1200
@@ -37,25 +42,33 @@ var (
 type DocumentSummary struct {
 	Status string `json:"status"`
 	Text   string `json:"text,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 func ReadDocumentSummary(doc *models.KnowledgeDocument) DocumentSummary {
 	switch {
 	case doc.Summary != "":
 		return DocumentSummary{Status: StatusReady, Text: doc.Summary}
-	case doc.SummaryStartedAt != nil && time.Since(*doc.SummaryStartedAt) < summaryJobTimeout:
+	case doc.SummaryStatus == StatusProcessing:
 		return DocumentSummary{Status: StatusProcessing}
-	case doc.SummaryAttempted:
-		return DocumentSummary{Status: StatusFailed}
+	case doc.SummaryStartedAt != nil:
+		if time.Since(*doc.SummaryStartedAt) < summaryJobTimeout {
+			return DocumentSummary{Status: StatusProcessing}
+		}
+		return DocumentSummary{Status: StatusFailed, Error: "summary_timeout"}
+	case doc.SummaryStatus == summaryQueued:
+		return DocumentSummary{Status: summaryQueued}
+	case doc.SummaryStatus == StatusFailed || doc.SummaryAttempted:
+		return DocumentSummary{Status: StatusFailed, Error: doc.SummaryError}
 	default:
 		return DocumentSummary{Status: "missing"}
 	}
 }
 
-// StartDocumentSummary claims one background run and reuses a completed result.
+// StartDocumentSummary starts a manual request or returns the current job.
 func StartDocumentSummary(ctx context.Context, doc *models.KnowledgeDocument, cfg *config.Config) (DocumentSummary, error) {
 	current := ReadDocumentSummary(doc)
-	if current.Status == StatusReady || current.Status == StatusProcessing {
+	if current.Status == StatusReady || current.Status == StatusProcessing || current.Status == summaryQueued {
 		return current, nil
 	}
 	if doc.ChunkCount == 0 {
@@ -64,39 +77,92 @@ func StartDocumentSummary(ctx context.Context, doc *models.KnowledgeDocument, cf
 	if doc.CharCount > summaryMaxRunes {
 		return current, ErrSummarySize
 	}
-	resolved, err := engine.ResolveTenantAIProvider(doc.TenantID, cfg, engine.AITaskKnowledgeSummary)
+	call, err := resolveDocumentSummaryCall(doc.TenantID, cfg)
 	if err != nil {
 		return current, err
 	}
-	if resolved.Client == nil {
-		return current, ErrSummaryNoAI
+	return claimDocumentSummary(ctx, doc, cfg, call)
+}
+
+// RunDocumentSummaries picks up queued creates after their passages are saved.
+// The queue is independent of indexing and remains available after a restart.
+func RunDocumentSummaries(ctx context.Context, cfg *config.Config) {
+	ticker := time.NewTicker(summaryPollPeriod)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		processDocumentSummaries(ctx, cfg)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
+}
+
+func processDocumentSummaries(ctx context.Context, cfg *config.Config) {
+	var docs []models.KnowledgeDocument
+	expired := time.Now().Add(-summaryJobTimeout - summarySaveBudget)
+	err := db.DB.WithContext(ctx).Omit("TextContent", "Summary").
+		Where("(summary_status = ? AND (chunk_count > 0 OR status <> ?)) OR (summary_status = ? AND summary_started_at <= ?)",
+			summaryQueued, StatusProcessing, StatusProcessing, expired).
+		Order("summary_status, created_at, id").Limit(16).Find(&docs).Error
+	if err != nil {
+		if ctx.Err() == nil {
+			log.Printf("[knowledge] read queued document summaries: %v", err)
+		}
+		return
+	}
+	for i := range docs {
+		if ctx.Err() != nil {
+			return
+		}
+		doc := &docs[i]
+		if doc.SummaryStartedAt != nil {
+			finishDocumentSummary(db.DB, *doc, *doc.SummaryStartedAt, "", context.DeadlineExceeded)
+			continue
+		}
+		if _, err := claimDocumentSummary(ctx, doc, cfg, nil); errors.Is(err, ErrSummaryBusy) {
+			return // Leave the remaining documents queued for the next poll.
+		} else if err != nil && ctx.Err() == nil {
+			log.Printf("[knowledge] claim summary for %s: %v", doc.ID, err)
+		}
+	}
+}
+
+func claimDocumentSummary(ctx context.Context, doc *models.KnowledgeDocument, cfg *config.Config, call summaryCall) (DocumentSummary, error) {
 	select {
 	case summaryWorkers <- struct{}{}:
 	default:
-		return current, ErrSummaryBusy
+		return DocumentSummary{}, ErrSummaryBusy
 	}
 
 	// MySQL's default datetime precision is milliseconds. Match the stored
 	// claim in the completion update so an expired job can't replace a new one.
 	started := time.Now().UTC().Truncate(time.Millisecond)
-	result := db.DB.WithContext(ctx).Model(&models.KnowledgeDocument{}).
-		Where("tenant_id = ? AND id = ?", doc.TenantID, doc.ID).
-		Where("(summary IS NULL OR summary = '') AND (summary_started_at IS NULL OR summary_started_at <= ?)", started.Add(-summaryJobTimeout)).
-		UpdateColumns(map[string]interface{}{"summary_started_at": started, "summary_attempted": true})
+	claim := db.DB.WithContext(ctx).Model(&models.KnowledgeDocument{}).
+		Where("tenant_id = ? AND id = ? AND summary_status = ?", doc.TenantID, doc.ID, doc.SummaryStatus).
+		Where("(summary IS NULL OR summary = '') AND (summary_started_at IS NULL OR summary_started_at <= ?)", started.Add(-summaryJobTimeout))
+	if doc.SummaryStatus == summaryQueued {
+		claim = claim.Where("updated_at = ?", doc.UpdatedAt)
+	}
+	result := claim.UpdateColumns(map[string]interface{}{
+		"summary_status": StatusProcessing, "summary_started_at": started, "summary_attempted": true, "summary_error": "",
+	})
 	if result.Error != nil {
 		<-summaryWorkers
-		return current, result.Error
+		return DocumentSummary{}, result.Error
 	}
 	if result.RowsAffected == 0 {
 		<-summaryWorkers
 		saved := models.KnowledgeDocument{}
 		if err := db.DB.WithContext(ctx).Where("tenant_id = ? AND id = ?", doc.TenantID, doc.ID).First(&saved).Error; err != nil {
-			return current, err
+			return DocumentSummary{}, err
 		}
 		return ReadDocumentSummary(&saved), nil
 	}
-	go runDocumentSummary(*doc, started, recordedSummaryCall(doc.TenantID, resolved))
+	job := *doc
+	job.SummaryStartedAt = &started
+	go runDocumentSummary(job, cfg, call)
 	return DocumentSummary{Status: StatusProcessing}, nil
 }
 
@@ -112,30 +178,100 @@ func recordedSummaryCall(tenantID string, resolved engine.TenantAIProvider) summ
 	}
 }
 
-func runDocumentSummary(doc models.KnowledgeDocument, started time.Time, call summaryCall) {
+func resolveDocumentSummaryCall(tenantID string, cfg *config.Config) (summaryCall, error) {
+	resolved, err := engine.ResolveTenantAIProvider(tenantID, cfg, engine.AITaskKnowledgeSummary)
+	if err != nil {
+		return nil, err
+	}
+	if resolved.Client == nil {
+		return nil, ErrSummaryNoAI
+	}
+	return recordedSummaryCall(tenantID, resolved), nil
+}
+
+func runDocumentSummary(doc models.KnowledgeDocument, cfg *config.Config, call summaryCall) {
 	defer func() { <-summaryWorkers }()
+	started := *doc.SummaryStartedAt
 	ctx, cancel := context.WithDeadline(context.Background(), started.Add(summaryJobTimeout))
 	defer cancel()
 
-	var passages []string
-	err := db.DB.WithContext(ctx).Model(&models.KnowledgeChunk{}).
-		Where("tenant_id = ? AND document_id = ?", doc.TenantID, doc.ID).
-		Order("position, id").Pluck("content", &passages).Error
-	var summary string
-	if err == nil {
-		summary, err = summarizePassages(ctx, call, doc.TenantID, doc.Title, passages)
+	summary, err := generateDocumentSummary(ctx, doc, cfg, call)
+	finishDocumentSummary(db.DB, doc, started, summary, err)
+}
+
+func generateDocumentSummary(ctx context.Context, doc models.KnowledgeDocument, cfg *config.Config, call summaryCall) (string, error) {
+	if doc.ChunkCount == 0 {
+		return "", ErrSummaryNoText
 	}
-	if err != nil {
-		log.Printf("[knowledge] summary for %s: %v", doc.ID, err)
+	if doc.CharCount > summaryMaxRunes {
+		return "", ErrSummarySize
+	}
+	if call == nil {
+		var err error
+		call, err = resolveDocumentSummaryCall(doc.TenantID, cfg)
+		if err != nil {
+			return "", err
+		}
+	}
+	var passages []string
+	// Read only the passages that belong to the active claim. A text edit
+	// replaces its passages and clears the claim in the same transaction.
+	if err := db.DB.WithContext(ctx).Model(&models.KnowledgeChunk{}).
+		Joins("JOIN knowledge_documents AS doc ON doc.id = knowledge_chunks.document_id AND doc.tenant_id = knowledge_chunks.tenant_id").
+		Where("doc.tenant_id = ? AND doc.id = ? AND doc.summary_started_at = ?", doc.TenantID, doc.ID, doc.SummaryStartedAt).
+		Order("knowledge_chunks.position, knowledge_chunks.id").Pluck("knowledge_chunks.content", &passages).Error; err != nil {
+		return "", err
+	}
+	return summarizePassages(ctx, call, doc.TenantID, doc.Title, passages)
+}
+
+func finishDocumentSummary(database *gorm.DB, doc models.KnowledgeDocument, started time.Time, summary string, cause error) {
+	status, code, message := StatusReady, "", ""
+	if cause != nil {
+		status = StatusFailed
+		code, message = documentSummaryFailure(cause)
 	}
 
-	// Save completion even when the generation deadline has elapsed.
-	saveCtx, cancelSave := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancelSave()
-	if err := db.DB.WithContext(saveCtx).Model(&models.KnowledgeDocument{}).
-		Where("tenant_id = ? AND id = ? AND summary_started_at = ?", doc.TenantID, doc.ID, started).
-		UpdateColumns(map[string]interface{}{"summary": summary, "summary_started_at": nil}).Error; err != nil {
-		log.Printf("[knowledge] save summary for %s: %v", doc.ID, err)
+	// Finalize even after a timeout. An edit or a newer claim invalidates this result.
+	saveCtx, cancelSave := context.WithTimeout(context.Background(), summarySaveBudget)
+	result := database.WithContext(saveCtx).Model(&models.KnowledgeDocument{}).
+		Where("tenant_id = ? AND id = ? AND summary_status = ? AND summary_started_at = ?", doc.TenantID, doc.ID, StatusProcessing, started).
+		UpdateColumns(map[string]interface{}{
+			"summary": summary, "summary_status": status, "summary_error": code, "summary_started_at": nil,
+		})
+	cancelSave()
+	if result.Error != nil {
+		log.Printf("[knowledge] save summary outcome for %s: %v", doc.ID, result.Error)
+		return
+	}
+	if result.RowsAffected == 0 || cause == nil {
+		return
+	}
+
+	// Audit-log availability should not prevent the document from showing its outcome.
+	logCtx, cancelLog := context.WithTimeout(context.Background(), summarySaveBudget)
+	defer cancelLog()
+	if err := database.WithContext(logCtx).Create(&models.ActivityLog{
+		ID: pkg.NewUUID(), TenantID: doc.TenantID, UserEmail: "system",
+		Action: "knowledge.document_summary.error", ResourceType: "knowledge_document", ResourceID: doc.ID,
+		Detail: doc.Title, ErrorMessage: message, CreatedAt: time.Now(),
+	}).Error; err != nil {
+		log.Printf("[knowledge] write summary error activity for %s (%s): %v", doc.ID, code, err)
+	}
+}
+
+func documentSummaryFailure(err error) (code, message string) {
+	switch {
+	case errors.Is(err, ErrSummaryNoText):
+		return "summary_no_text", "Không có văn bản để tóm tắt."
+	case errors.Is(err, ErrSummaryNoAI):
+		return "summary_no_ai", "Chưa cấu hình khóa API cho AI."
+	case errors.Is(err, ErrSummarySize):
+		return "summary_too_large", "Tài liệu vượt giới hạn độ dài để tóm tắt."
+	case errors.Is(err, context.DeadlineExceeded):
+		return "summary_timeout", "Tác vụ tóm tắt quá thời gian."
+	default:
+		return "summary_failed", "Không tạo được bản tóm tắt AI."
 	}
 }
 

@@ -162,6 +162,8 @@ type NewDocumentInput struct {
 	// user input first with NormalizeTags).
 	Tags      []string
 	CreatedBy string
+	// AutoSummarize queues an AI summary when the document is first saved.
+	AutoSummarize bool
 	// Text is chunked with SplitChunks. Chunks, when set, are used as they
 	// are instead (Astra import keeps the original passages).
 	Text        string
@@ -273,12 +275,16 @@ func newDocument(in NewDocumentInput) *models.KnowledgeDocument {
 		tags = tags[:MaxDocumentTags]
 	}
 	now := time.Now()
+	summaryStatus := ""
+	if in.AutoSummarize {
+		summaryStatus = summaryQueued
+	}
 	return &models.KnowledgeDocument{
 		ID: pkg.NewUUID(), TenantID: in.TenantID, Title: truncateRunes(title, 250), Tags: models.KnowledgeTagList(tags),
 		FileName: truncateRunes(in.FileName, 250), MimeType: truncateRunes(in.MimeType, 100),
 		Source: source, SizeBytes: in.SizeBytes, Audience: NormalizeAudience(in.Audience),
 		Enabled: true, Status: StatusProcessing, CreatedBy: truncateRunes(in.CreatedBy, 250),
-		CreatedAt: now, UpdatedAt: now,
+		SummaryStatus: summaryStatus, CreatedAt: now, UpdatedAt: now,
 	}
 }
 

@@ -146,6 +146,7 @@ func CreateKnowledgeURL(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 	doc, err := knowledge.Default().CreateFromURL(knowledge.NewDocumentInput{
 		TenantID: tenantID, Title: req.Title, Audience: req.Audience, Tags: tags, CreatedBy: middleware.GetUserEmail(c),
+		AutoSummarize: true,
 	}, source, client)
 	if err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "save_failed"})

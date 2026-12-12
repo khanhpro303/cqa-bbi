@@ -99,19 +99,42 @@ describe('Knowledge page', () => {
     }
   })
 
-  it('uploads each file as multipart with the chosen audience', async () => {
+  it('uploads each file, tracks automatic summaries, and reports their combined result', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const queuedA = { ...doc, id: 'd-a', title: 'A', summary_status: 'queued' }
+    const queuedB = { ...doc, id: 'd-b', title: 'B', summary_status: 'queued' }
+    mocks.get
+      .mockResolvedValueOnce({ data: { documents: [] } })
+      .mockResolvedValueOnce({ data: { documents: [queuedA, queuedB] } })
+      .mockResolvedValueOnce({ data: { documents: [
+        { ...queuedA, summary_status: 'ready' },
+        { ...queuedB, summary_status: 'failed' },
+      ] } })
+    mocks.post
+      .mockResolvedValueOnce({ data: queuedA })
+      .mockResolvedValueOnce({ data: queuedB })
     const wrapper = shallowMount(Knowledge, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
-    await flushPromises()
-    const vm = wrapper.vm as any
-    vm.uploadFiles = [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')]
-    await vm.upload()
-    const uploads = mocks.post.mock.calls.filter((c: any[]) => c[0] === '/tenants/tenant-1/knowledge/upload')
-    expect(uploads).toHaveLength(2)
-    expect((uploads[0][1] as FormData).get('audience')).toBe('public')
+    try {
+      await flushPromises()
+      const vm = wrapper.vm as any
+      vm.uploadFiles = [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')]
+      await vm.upload()
+      const uploads = mocks.post.mock.calls.filter((c: any[]) => c[0] === '/tenants/tenant-1/knowledge/upload')
+      expect(uploads).toHaveLength(2)
+      expect((uploads[0][1] as FormData).get('audience')).toBe('public')
+      expect(vm.snackText).toBe('kb_summary_auto_started')
+
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(vm.snackText).toBe('kb_summary_auto_mixed')
+      expect(vm.snackColor).toBe('warning')
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
   })
 
   it('creates a text document and sends its images and captions in the same order', async () => {
-    const textDoc = { ...doc, source: 'text' }
+    const textDoc = { ...doc, source: 'text', summary_status: 'queued' as const }
     mocks.post
       .mockResolvedValueOnce({ data: textDoc })
       .mockResolvedValueOnce({ data: { images: [image] } })
@@ -134,6 +157,7 @@ describe('Knowledge page', () => {
       expect((form as FormData).getAll('images').map((file) => (file as File).name)).toEqual([image.file_name, 'terms.jpg'])
       expect((form as FormData).get('captions')).toBe(JSON.stringify([image.caption, '']))
       expect(vm.textImageDrafts).toEqual([])
+      expect(vm.snackText).toBe('kb_summary_auto_started')
     } finally {
       wrapper.unmount()
     }
@@ -240,11 +264,47 @@ describe('Knowledge page', () => {
     }
   })
 
+  it('keeps polling a queued summary after editing a new manual document', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const manual = { ...doc, source: 'text', file_name: '', summary_status: 'queued' }
+    let ready = false
+    mocks.get.mockImplementation(async (path: string) => {
+      if (path !== `${base}/${manual.id}`) return { data: { documents: [manual] } }
+      return { data: {
+        document: ready ? { ...manual, summary_status: 'ready' } : manual,
+        content: 'Nội dung cũ',
+        summary: ready ? { status: 'ready', text: 'Tóm tắt nội dung mới' } : { status: 'queued' },
+      } }
+    })
+    mocks.patch.mockResolvedValue({ data: manual })
+    const wrapper = shallowMount(Knowledge, {
+      global: { mocks: { $t: (k: string) => k }, stubs: { VTextarea: TextAreaField }, renderStubDefaultSlot: true },
+    })
+    try {
+      await flushPromises()
+      await wrapper.get('.document-link').trigger('click')
+      await flushPromises()
+      await wrapper.get('[data-testid="kb-edit-document"]').trigger('click')
+      await wrapper.get<HTMLTextAreaElement>('[data-testid="kb-edit-content"]').setValue('Nội dung mới')
+      await wrapper.get('[data-testid="kb-save-document"]').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('kb_summary_queued')
+      expect(mocks.patch).toHaveBeenCalledWith(`${base}/${manual.id}`, { content: 'Nội dung mới' })
+      ready = true
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(wrapper.get('.document-summary').text()).toBe('Tóm tắt nội dung mới')
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('imports a public URL with the chosen audience and reloads the processing document', async () => {
     mocks.get
       .mockResolvedValueOnce({ data: { documents: [], firecrawl_enabled: true } })
       .mockResolvedValueOnce({ data: { documents: [{ ...linkDoc, status: 'processing', chunk_count: 0 }], firecrawl_enabled: true } })
       .mockResolvedValueOnce({ data: { document: linkDoc, summary: { status: 'missing' } } })
+    mocks.post.mockResolvedValueOnce({ data: { ...linkDoc, status: 'processing', chunk_count: 0, summary_status: 'queued' } })
     const wrapper = mountLinkImport()
     try {
       await flushPromises()
@@ -259,6 +319,7 @@ describe('Knowledge page', () => {
         title: linkDoc.title,
         audience: 'internal',
       })
+      expect((wrapper.vm as any).snackText).toBe('kb_summary_auto_started')
       expect(wrapper.text()).toContain('kb_link_extracting')
       expect(wrapper.text()).toContain('kb_source_link')
       await wrapper.get('.document-link').trigger('click')
@@ -326,6 +387,69 @@ describe('Knowledge page', () => {
       expect(mocks.post).not.toHaveBeenCalled()
     } finally {
       wrapper.unmount()
+    }
+  })
+
+  it('shows a short persisted automatic-summary error and keeps retry available', async () => {
+    const failedSummaryDoc = { ...doc, summary_status: 'failed' }
+    mocks.get
+      .mockResolvedValueOnce({ data: { documents: [failedSummaryDoc] } })
+      .mockResolvedValueOnce({
+        data: { document: failedSummaryDoc, summary: { status: 'failed', error: 'summary_no_ai', detail: 'provider connection refused' } },
+      })
+    const wrapper = shallowMount(Knowledge, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    try {
+      await flushPromises()
+      await wrapper.get('.document-link').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('kb_summary_no_ai')
+      expect(wrapper.get('[data-testid="kb-generate-summary"]').text()).toBe('kb_retry')
+      expect(wrapper.text()).not.toContain('provider connection refused')
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('does not offer retry when the persisted summary failure is a size limit', async () => {
+    const oversized = { ...doc, summary_status: 'failed' }
+    mocks.get
+      .mockResolvedValueOnce({ data: { documents: [oversized] } })
+      .mockResolvedValueOnce({ data: { document: oversized, summary: { status: 'failed', error: 'summary_too_large' } } })
+    const wrapper = shallowMount(Knowledge, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    try {
+      await flushPromises()
+      await wrapper.get('.document-link').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('kb_summary_too_large')
+      expect(wrapper.find('[data-testid="kb-generate-summary"]').exists()).toBe(false)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
+  it('polls an automatically queued summary while extraction finishes', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const extracting = { ...doc, status: 'processing', chunk_count: 0, summary_status: 'queued' }
+    let detailLoads = 0
+    mocks.get.mockImplementation(async (path: string) => {
+      if (path !== `${base}/${doc.id}`) return { data: { documents: [extracting] } }
+      detailLoads++
+      return detailLoads === 1
+        ? { data: { document: extracting, summary: { status: 'queued' } } }
+        : { data: { document: doc, summary: { status: 'ready', text: 'Tóm tắt tự động' } } }
+    })
+    const wrapper = shallowMount(Knowledge, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
+    try {
+      await flushPromises()
+      await wrapper.get('.document-link').trigger('click')
+      await flushPromises()
+      expect(wrapper.text()).toContain('kb_summary_queued')
+
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(wrapper.get('.document-summary').text()).toBe('Tóm tắt tự động')
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
     }
   })
 
