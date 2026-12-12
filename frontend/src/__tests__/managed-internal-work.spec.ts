@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import ManagedInternalWorkBoard from '../components/chat-memory/ManagedInternalWorkBoard.vue'
 import CaseDialog from '../components/chat-memory/CaseDialog.vue'
@@ -20,6 +20,11 @@ const reminderChannels = [
   { id: 'staff-zalo', name: 'Đồng nghiệp', channel_type: 'personal_zalo_import' },
 ]
 
+function dispatchDrag(element: Element, type: string, dataTransfer: DataTransfer, clientY = 0) {
+  const event = new Event(type, { bubbles: true, cancelable: true })
+  element.dispatchEvent(Object.assign(event, { clientY, dataTransfer }))
+}
+
 describe('managed internal work board', () => {
   beforeEach(() => {
     mocks.get.mockReset().mockImplementation(async (url: string) => {
@@ -35,6 +40,7 @@ describe('managed internal work board', () => {
     mocks.post.mockReset().mockResolvedValue({ data: { items: [] } })
     mocks.put.mockReset()
   })
+  afterEach(() => vi.unstubAllGlobals())
 
   it('shows the Mia and Châu cards with three attachments and performs versioned status updates', async () => {
     const wrapper = shallowMount(ManagedInternalWorkBoard, { props: { tenantId: 't1' }, global: { renderStubDefaultSlot: true } })
@@ -44,6 +50,75 @@ describe('managed internal work board', () => {
     expect(wrapper.get('[data-testid="managed-work-chau"]').text()).toContain('3 tệp')
     await (wrapper.vm as any).move((wrapper.vm as any).items[1], 'in_progress')
     expect(mocks.patch).toHaveBeenCalledWith('/tenants/t1/managed-internal-work/chau', { version: 2, status: 'in_progress' })
+  })
+
+  it('restores reordered legacy cards after remount without changing filtered-out cards on a no-op drop', async () => {
+    const storage = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) })
+    const cards = [
+      { ...items[1], id: 'legacy', title: 'Hiển thị: việc cũ', version: 0, position: 0 },
+      { ...items[1], id: 'hidden', title: 'Việc khác', position: 1 },
+      { ...items[1], title: 'Hiển thị: việc mới' },
+    ]
+    mocks.get.mockImplementation(async (url: string) => ({
+      data: url.endsWith('/options') ? {} : { items: structuredClone(cards) },
+    }))
+    const mountBoard = () => shallowMount(ManagedInternalWorkBoard, { props: { tenantId: 't1' }, global: { renderStubDefaultSlot: true } })
+    const openOrder = (board: ReturnType<typeof mountBoard>) =>
+      board.findAll('[data-status="open"] [data-work-id]').map(slot => slot.attributes('data-work-id'))
+    const wrapper = mountBoard()
+    await flushPromises()
+    const source = wrapper.get('[data-testid="managed-work-legacy"]').element
+    const target = wrapper.get('[data-testid="managed-work-chau"]').element
+    const vm = wrapper.vm as typeof wrapper.vm & { search: string }
+    vm.search = 'Hiển thị'
+    await vm.$nextTick()
+    const transfer = new DataTransfer()
+
+    dispatchDrag(source, 'dragstart', transfer)
+    dispatchDrag(target, 'drop', transfer)
+    expect(storage.size).toBe(0)
+    expect(openOrder(wrapper)).toEqual(['legacy', 'chau'])
+
+    dispatchDrag(source, 'dragstart', transfer)
+    dispatchDrag(target, 'dragover', transfer, 10)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-work-id="chau"]').classes()).toContain('managed-card-slot--after')
+    dispatchDrag(target, 'drop', transfer, 10)
+    await wrapper.vm.$nextTick()
+    expect(openOrder(wrapper)).toEqual(['chau', 'legacy'])
+    expect(mocks.patch).not.toHaveBeenCalled()
+    wrapper.unmount()
+
+    const reopened = mountBoard()
+    await flushPromises()
+    expect(openOrder(reopened)).toEqual(['hidden', 'chau', 'legacy'])
+    reopened.unmount()
+  })
+
+  it('clears a cancelled drag and only patches a status on a cross-column drop', async () => {
+    const wrapper = shallowMount(ManagedInternalWorkBoard, { props: { tenantId: 't1' }, global: { renderStubDefaultSlot: true } })
+    await flushPromises()
+    const source = wrapper.get('[data-testid="managed-work-chau"]').element
+    const destination = wrapper.get('[data-status="in_progress"]').element
+    const dataTransfer = new DataTransfer()
+
+    dispatchDrag(source, 'dragstart', dataTransfer)
+    dispatchDrag(destination, 'dragover', dataTransfer)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-status="in_progress"]').classes()).toContain('managed-column--over')
+    dispatchDrag(source, 'dragend', dataTransfer)
+    dispatchDrag(destination, 'drop', dataTransfer)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-status="in_progress"]').classes()).not.toContain('managed-column--over')
+    expect(mocks.patch).not.toHaveBeenCalled()
+
+    dispatchDrag(source, 'dragstart', dataTransfer)
+    dispatchDrag(destination, 'drop', dataTransfer)
+    await flushPromises()
+    expect(mocks.patch).toHaveBeenCalledExactlyOnceWith('/tenants/t1/managed-internal-work/chau', { version: 2, status: 'in_progress' })
+    expect(wrapper.find('[data-status="in_progress"] [data-testid="managed-work-chau"]').exists()).toBe(true)
+    wrapper.unmount()
   })
 
   it('keeps group delivery and an explicit private reminder channel separate when creating a batch', async () => {
