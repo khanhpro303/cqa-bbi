@@ -205,6 +205,10 @@ func aggregateOrderProgress(group []models.CloudifyOrderEvent, settings Settings
 	seenCodes := make(map[string]bool)
 	seenSlips := make(map[string]bool)
 	for _, child := range group {
+		// A combined notice uses the latest approval and the largest route allowance.
+		if settings.DeliveryGeography.extraDays(child.DeliveryProvinceCode) > settings.DeliveryGeography.extraDays(event.DeliveryProvinceCode) {
+			event.DeliveryProvinceCode = child.DeliveryProvinceCode
+		}
 		code := strings.ToUpper(strings.TrimSpace(child.OrderCode))
 		if !seenCodes[code] {
 			seenCodes[code] = true

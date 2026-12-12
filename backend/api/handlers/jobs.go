@@ -1313,6 +1313,10 @@ func GetJobERPCustomerCache(c *gin.Context) {
 			"DIEN_THOAI":  p.DIEN_THOAI,
 			"dien_thoai":  p.DIEN_THOAI,
 			"create_date": p.ERP_CREATE_DATE,
+			"region":      p.REGION,
+			"province":    p.Province,
+			"lat":         p.Lat,
+			"long":        p.Long,
 		})
 	}
 

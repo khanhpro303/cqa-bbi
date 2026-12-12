@@ -11,6 +11,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 // defaultCustomerEndpoint is Cloudify's canonical customer-list endpoint.
@@ -106,50 +107,63 @@ func (a *Analyzer) runERPCustomerCacheJob(ctx context.Context, job models.Job) (
 
 	log.Printf("[customer_cache] job %s: fetched %d khách hàng from Cloudify ERP", job.Name, len(customers))
 
-	// 5. Enrich each customer with its Miền (region) by reading the external
-	//    reference Postgres (cloudify.cloudify_customers) by MA. This is READ-ONLY
-	//    against another app's database — we never write to it. It is non-fatal:
-	//    if Postgres is unreachable, we still cache the customer list with empty
-	//    regions and surface the error in the run summary.
-	regionsEnriched := 0
-	regionSourceError := ""
-	regionByCode, regionErr := db.GetCustomerRegionMap(a.cfg.PostgresURL)
-	if regionErr != nil {
-		regionSourceError = regionErr.Error()
-		log.Printf("[customer_cache] warn: failed to read regions from Postgres (continuing without region): %v", regionErr)
-	} else {
-		regionsEnriched = applyRegions(customers, regionByCode)
-		log.Printf("[customer_cache] job %s: enriched %d/%d khách hàng with Miền", job.Name, regionsEnriched, len(customers))
+	// 5. Classify ERP addresses before opening the cache transaction.
+	locationErr := a.enrichCustomerCacheLocations(ctx, job.TenantID, customers)
+	if locationErr != nil {
+		log.Printf("[customer_cache] job %s: address enrichment incomplete: %v", job.Name, locationErr)
+	}
+	var locationsEnriched, coordinatesEnriched, locationsPending int
+	for _, customer := range customers {
+		if customer.Province != nil && customer.REGION != "" {
+			locationsEnriched++
+		}
+		if customer.Lat != nil && customer.Long != nil {
+			coordinatesEnriched++
+		}
+		if customer.Province == nil && UntrustedText(customer.DIA_CHI) != "" {
+			locationsPending++
+		}
 	}
 
-	// 6. Clear existing tenant rows, then batch insert.
-	if errDel := db.DB.Where("tenant_id = ?", job.TenantID).Delete(&models.CachedCustomer{}).Error; errDel != nil {
-		log.Printf("[customer_cache] warn: failed to clear cached_customers: %v", errDel)
-	}
-
-	const chunkSQLSize = 100
-	for i := 0; i < len(customers); i += chunkSQLSize {
-		end := i + chunkSQLSize
-		if end > len(customers) {
-			end = len(customers)
+	// 6. Replace the tenant cache atomically so a failed insert preserves the old rows.
+	if err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("tenant_id = ?", job.TenantID).Delete(&models.CachedCustomer{}).Error; err != nil {
+			return fmt.Errorf("clear cached_customers: %w", err)
 		}
-		if errCreate := db.DB.Create(customers[i:end]).Error; errCreate != nil {
-			log.Printf("[customer_cache] warn: failed to batch insert to cached_customers: %v", errCreate)
+		if len(customers) > 0 {
+			if err := tx.CreateInBatches(customers, 100).Error; err != nil {
+				return fmt.Errorf("insert cached_customers: %w", err)
+			}
 		}
+		return nil
+	}); err != nil {
+		failedRun, runErr := a.failRun(&run, fmt.Errorf("replace customer cache: %w", err))
+		if statusErr := db.DB.Model(&job).Updates(map[string]interface{}{
+			"last_run_at":     failedRun.FinishedAt,
+			"last_run_status": failedRun.Status,
+		}).Error; statusErr != nil {
+			log.Printf("[customer_cache] failed to update job last run status: %v", statusErr)
+		}
+		return failedRun, runErr
 	}
 
 	finishedAt := time.Now()
 	runStatus := "success"
-	summaryMsg := fmt.Sprintf("Đã đồng bộ %d khách hàng từ ERP (gắn Miền cho %d khách hàng)", len(customers), regionsEnriched)
+	summaryMsg := fmt.Sprintf("Đã đồng bộ %d khách hàng từ ERP, xác định miền và tỉnh cho %d khách hàng, có tọa độ ước tính cho %d khách hàng", len(customers), locationsEnriched, coordinatesEnriched)
+	if locationsPending > 0 {
+		summaryMsg += fmt.Sprintf(". Còn %d khách hàng chờ AI xử lý địa chỉ", locationsPending)
+	}
 	summaryFields := map[string]interface{}{
 		"message":                summaryMsg,
 		"conversations_analyzed": len(customers),
 		"conversations_found":    len(customers),
 		"conversations_passed":   len(customers),
-		"regions_enriched":       regionsEnriched,
+		"regions_enriched":       locationsEnriched,
+		"coordinates_enriched":   coordinatesEnriched,
+		"locations_pending":      locationsPending,
 	}
-	if regionSourceError != "" {
-		summaryFields["region_source_error"] = regionSourceError
+	if locationErr != nil {
+		summaryFields["location_enrichment_error"] = locationErr.Error()
 	}
 	summaryJSON, _ := json.Marshal(summaryFields)
 
@@ -182,21 +196,6 @@ func coalesceFalse(s string) string {
 		return ""
 	}
 	return t
-}
-
-// applyRegions sets the REGION (Miền) on each cached customer from a
-// ma_khach_hang -> region map read from the reference Postgres. It returns the
-// number of customers that received a non-empty region. Pure (no DB) so it is
-// unit-testable.
-func applyRegions(customers []models.CachedCustomer, regionByCode map[string]string) int {
-	enriched := 0
-	for i := range customers {
-		if r, ok := regionByCode[strings.TrimSpace(customers[i].MA)]; ok && r != "" {
-			customers[i].REGION = r
-			enriched++
-		}
-	}
-	return enriched
 }
 
 func firstNonEmpty(vals ...string) string {

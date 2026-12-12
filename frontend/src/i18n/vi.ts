@@ -421,6 +421,7 @@ export default {
   ai_config: 'Cấu hình AI',
   analysis_settings: 'Phân tích',
   work_calendar_tab: 'Lịch làm việc',
+  delivery_geography_tab: 'Địa lý giao hàng',
   work_calendar_title: 'Lịch làm việc',
   work_calendar_intro: 'Chọn ngày làm việc và ngày nghỉ để hệ thống tính ngày giao dự kiến cho đơn Cloudify đã duyệt.',
   work_calendar_working_days: 'Ngày làm việc hằng tuần',

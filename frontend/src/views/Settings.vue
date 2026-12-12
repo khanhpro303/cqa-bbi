@@ -267,6 +267,11 @@
         </v-card>
 
         <NotificationRoutesSettings v-if="activeTab === 'notifications'" :tenant-id="tenantId" />
+        <DeliveryGeographySettings
+          v-if="activeTab === 'delivery-geography'"
+          :tenant-id="tenantId"
+          :can-edit="authStore.canEdit('settings')"
+        />
         <WorkCalendarSettings
           v-if="activeTab === 'work-calendar'"
           :tenant-id="tenantId"
@@ -280,7 +285,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { ref, reactive, computed, defineAsyncComponent, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -307,6 +312,8 @@ import {
   useAIModelCatalog,
 } from '../composables/aiModelCatalog'
 
+const DeliveryGeographySettings = defineAsyncComponent(() => import('../components/settings/DeliveryGeographySettings.vue'))
+
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
@@ -315,7 +322,7 @@ const t = i18n.t
 const locale = i18n.locale ?? ref('vi')
 const tenantId = computed(() => route.params.tenantId as string)
 
-const settingsTabs = ['ai', 'analysis', 'notifications', 'work-calendar', 'general', 'facebook']
+const settingsTabs = ['ai', 'analysis', 'notifications', 'work-calendar', 'delivery-geography', 'general', 'facebook']
 const requestedTab = typeof route.query.tab === 'string' && settingsTabs.includes(route.query.tab) ? route.query.tab : ''
 const activeTab = ref(typeof route.query.facebook_link === 'string' ? 'facebook' : requestedTab || 'ai')
 const providerPriorities = ref<HTMLElement | null>(null)
@@ -331,6 +338,7 @@ const tabs = [
   { label: 'analysis_settings', value: 'analysis', icon: 'mdi-chart-bar' },
   { label: '', value: 'notifications', icon: 'mdi-bell-cog-outline' },
   { label: 'work_calendar_tab', value: 'work-calendar', icon: 'mdi-calendar-week' },
+  { label: 'delivery_geography_tab', value: 'delivery-geography', icon: 'mdi-map-marker-radius-outline' },
   { label: 'general', value: 'general', icon: 'mdi-cog' },
   { label: 'facebook_account', value: 'facebook', icon: 'mdi-facebook' },
 ]

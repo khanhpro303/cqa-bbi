@@ -97,6 +97,7 @@ func Ingest(ctx context.Context, database *gorm.DB, tenantID string, rows []map[
 				event = newOrderProgressEvent(tenantID, change.Order, change.Kind, source, now)
 				event.PrevStatus = truncate(change.PrevStatus, 16)
 				if change.Kind == KindOrderApproved {
+					event.DeliveryProvinceCode = resolveDeliveryProvince(tx, event, rawByFingerprint[change.Order.Fingerprint])
 					confirmedAt := opts.approvalObservedAt
 					if approvalStatus(rawByFingerprint[change.Order.Fingerprint]) == "" {
 						confirmedAt = opts.supplementalApprovalAt
