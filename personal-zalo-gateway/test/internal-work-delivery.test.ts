@@ -106,7 +106,7 @@ async function connected(t: TestContext, sendMessage: (...args: unknown[]) => Pr
   const originalURL = process.env.PERSONAL_ZALO_CHATBOT_BASE_URL;
   const originalSecret = process.env.PERSONAL_ZALO_CHATBOT_SECRET;
   process.env.PERSONAL_ZALO_CHATBOT_BASE_URL = 'http://app:8080';
-  process.env.PERSONAL_ZALO_CHATBOT_SECRET = 'chatbot-deployment-secret-32-bytes!';
+  process.env.PERSONAL_ZALO_CHATBOT_SECRET = randomBytes(32).toString('hex');
   const { store, file, account } = await newStore(t);
   await store.setAccountRuntime(account.id, { sessionData: { cookie: [], imei: 'test-device', userAgent: 'test-agent' } });
   const listener = new TestListener();
