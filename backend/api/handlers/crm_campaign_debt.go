@@ -27,11 +27,12 @@ func GetCampaignDebtDefaults(c *gin.Context) {
 			customerdebt.NoticeDue:      customerdebt.NoticeTemplate(customerdebt.NoticeDue),
 			customerdebt.NoticeOverdue:  customerdebt.NoticeTemplate(customerdebt.NoticeOverdue),
 		},
-		"variables":          customerdebt.ReminderVariables(),
-		"maxUpcomingDays":    engine.CampaignDebtMaxUpcomingDays,
-		"maxReminders":       engine.CampaignDebtMaxReminders,
-		"maxWindowDays":      engine.CampaignDebtMaxWindowDays,
-		"defaultUpcomingDay": customerdebt.DefaultUpcomingDays,
+		"overdueDetailedTemplate": customerdebt.DetailedOverdueNotice,
+		"variables":               customerdebt.NoticeVariables(),
+		"maxUpcomingDays":         engine.CampaignDebtMaxUpcomingDays,
+		"maxReminders":            engine.CampaignDebtMaxReminders,
+		"maxWindowDays":           engine.CampaignDebtMaxWindowDays,
+		"defaultUpcomingDay":      customerdebt.DefaultUpcomingDays,
 	})
 }
 

@@ -104,6 +104,7 @@ export interface CampaignDebt {
 
 export interface CampaignDebtDefaults {
   templates: { upcoming: string; due: string; overdue: string }
+  overdueDetailedTemplate?: string
   variables: string[]
 }
 

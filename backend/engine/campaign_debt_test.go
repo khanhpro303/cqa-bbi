@@ -115,3 +115,28 @@ func TestRenderDebtNoticeUsesCampaignOrBuiltInTemplate(t *testing.T) {
 		t.Fatal("a name that would tag group members must not be sent")
 	}
 }
+
+func TestCampaignDebtOverduePresetUsesTheExistingRenderPath(t *testing.T) {
+	cfg := models.CampaignDebtConfig{
+		OverdueEnabled: true, OverdueMaxReminders: 3, OverdueWindowDays: 7,
+		OverdueTemplate: customerdebt.DetailedOverdueNotice,
+	}
+	if code := NormalizeCampaignDebt(&cfg); code != "" {
+		t.Fatalf("could not save the detailed preset: %s", code)
+	}
+	customer := customerdebt.Customer{
+		Code: "FIXTURE", Totals: customerdebt.Totals{OverdueAmount: 300000},
+		Documents: []customerdebt.Document{
+			{OrderNumber: "DH1234567", Status: "overdue", DueDate: "2026-12-10", Balance: 300000},
+		},
+	}
+	report := customerdebt.Report{AsOf: "2026-12-11", Currency: "VND", Customers: []customerdebt.Customer{customer}}
+	plan, ok := planDebtNotice(cfg, customer, report.AsOf, nil)
+	if !ok || plan.Kind != customerdebt.NoticeOverdue {
+		t.Fatalf("expected an overdue notice, got %+v (ok=%t)", plan, ok)
+	}
+	message, err := renderDebtNotice(report, customer, cfg, plan.Kind)
+	if err != nil || !strings.Contains(message, "DH1234567: 3.000 quá hạn 1 ngày") {
+		t.Fatalf("detailed campaign notice = %q, %v", message, err)
+	}
+}
