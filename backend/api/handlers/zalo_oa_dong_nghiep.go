@@ -18,7 +18,7 @@ func HandleZaloOADongNghiep(ctx context.Context, turn workers.ZaloOAInboxTurn, s
 	req := personalZaloChatbotRequest{
 		TenantID: turn.TenantID, ChannelID: turn.ChannelID, AccountExternalID: turn.AccountExternalID,
 		SenderID: turn.SenderID, ThreadType: personalZaloThreadUser, ThreadID: turn.SenderID,
-		MessageID: turn.MessageID, SentAt: turn.SentAt, SourceAttachments: turn.Attachments, Mentions: turn.Mentions,
+		MessageID: turn.MessageID, Text: turn.Text, SentAt: turn.SentAt, SourceAttachments: turn.Attachments, Mentions: turn.Mentions,
 	}
 	channel, err := loadDongNghiepChannel(db.DB.WithContext(ctx), req, "zalo_oa")
 	if err != nil || channel.ID == "" {
@@ -60,6 +60,11 @@ func HandleZaloOADongNghiep(ctx context.Context, turn workers.ZaloOAInboxTurn, s
 		return true, claimed.Error
 	}
 	err = send(ctx, result.reply)
+	if result.preview && err == nil {
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return true, replyRow.WithContext(saveCtx).UpdateColumn("oa_preview_delivered_at", time.Now().UTC().Truncate(time.Millisecond)).Error
+	}
 	if errors.Is(err, channels.ErrInternalWorkUnavailable) {
 		// The provider explicitly refused the send or we failed before the
 		// request. Only that outcome allows another worker to send this reply.

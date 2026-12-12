@@ -213,4 +213,11 @@ func TestPersonalZaloDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 	if reply := send(turn(managerZalo, "Việc KM2702 tới đâu rồi?")); !strings.Contains(reply["reply"], "Đã xong") || !strings.Contains(reply["reply"], "14:50") {
 		t.Fatalf("lookup = %v", reply)
 	}
+	create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "false"})
+	if _, enabled, err := loadDongNghiepScope(ctx, turn(managerZalo, "Giao việc")); err != nil || enabled {
+		t.Fatalf("disabled personal chatbot enabled=%v err=%v", enabled, err)
+	}
+	if got := visibleDongNghiepMCPTools(ctx, tenant, agents.TierPrivate, mcpTurn{permissions: permission}); len(got) != 0 {
+		t.Fatalf("disabled personal chatbot tools = %+v", got)
+	}
 }

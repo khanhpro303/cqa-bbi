@@ -52,14 +52,12 @@ func dongNghiepMCPScope(ctx context.Context, tenantID, agentType string, permiss
 	if permission == nil || permission.DryRun || permission.Simulate ||
 		agentType != agents.TierPrivate || permission.AgentType != agents.TierPrivate ||
 		permission.TenantID != tenantID || permission.GroupChat || permission.ZaloGroupID != "" ||
+		permission.PersonalZalo == permission.VerifiedZaloOAInbox ||
 		permission.ChannelID == "" || permission.ZaloUserID == "" || permission.AgentKey == "" {
 		return "", false
 	}
 	channelType := "personal_zalo_import"
-	if !permission.PersonalZalo {
-		if !permission.VerifiedZaloOAInbox {
-			return "", false
-		}
+	if permission.VerifiedZaloOAInbox {
 		channelType = "zalo_oa"
 	}
 	var channel models.Channel

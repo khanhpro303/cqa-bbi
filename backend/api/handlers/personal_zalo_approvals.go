@@ -16,8 +16,12 @@ import (
 )
 
 func personalZaloThreadApproved(ctx context.Context, req personalZaloChatbotRequest) (bool, error) {
+	return personalZaloThreadApprovedFor(db.DB.WithContext(ctx), req)
+}
+
+func personalZaloThreadApprovedFor(database *gorm.DB, req personalZaloChatbotRequest) (bool, error) {
 	var approval models.PersonalZaloThreadApproval
-	err := db.DB.WithContext(ctx).Select("first_seen_at", "decided_at").
+	err := database.Select("first_seen_at", "decided_at").
 		Where("channel_id = ? AND account_external_id = ? AND thread_type = ? AND thread_id = ? AND status = ? AND present = ?",
 			req.ChannelID, req.AccountExternalID, req.ThreadType, req.ThreadID, personalZaloApproved, true).
 		Take(&approval).Error

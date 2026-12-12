@@ -428,6 +428,37 @@ func HandleZaloWebhookTaskWithDongNghiep(cfg *config.Config, langflowClient *eng
 	return handleZaloWebhookTask(cfg, langflowClient, nil, handleDongNghiep, promotionLookup...)
 }
 
+// exactZaloOAStaffUser is intentionally narrower than the legacy whitelist
+// lookup used by the generic staff chatbot. Security-sensitive OA inbox grants
+// require one current channel-bound identity that is still a tenant member.
+func exactZaloOAStaffUser(ctx context.Context, channel models.Channel, zaloUserID string) (string, error) {
+	var staff []models.ZaloWhitelist
+	if err := db.DB.WithContext(ctx).Model(&models.ZaloWhitelist{}).Select("user_id").
+		Where("tenant_id = ? AND channel_id = ? AND zalo_user_id = ? AND status = ?",
+			channel.TenantID, channel.ID, zaloUserID, "active").Find(&staff).Error; err != nil {
+		return "", err
+	}
+	userIDs := map[string]struct{}{}
+	for _, row := range staff {
+		if userID := strings.TrimSpace(row.UserID); userID != "" {
+			userIDs[userID] = struct{}{}
+		}
+	}
+	if len(userIDs) != 1 {
+		return "", nil
+	}
+	var userID string
+	for candidate := range userIDs {
+		userID = candidate
+	}
+	var member models.UserTenant
+	err := db.DB.WithContext(ctx).Where("tenant_id = ? AND user_id = ?", channel.TenantID, userID).Take(&member).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	return userID, err
+}
+
 type HandoverOrderAction func(ctx context.Context, tenantID, agentToken, permissionToken, text string,
 	sentAt time.Time) orderactions.ZaloHandoverOutcome
 
@@ -835,7 +866,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		}
 		inboxSentAt, inboxMessageID, verifiedInbox := verifiedZaloOAInboxTurn(payload, *matchedChannel, zaloCreds)
-		if handleDongNghiep != nil && isWhitelisted && verifiedInbox && resolvedGroup == nil {
+		verifiedInboxStaffUser := ""
+		if verifiedInbox && isWhitelisted {
+			var err error
+			verifiedInboxStaffUser, err = exactZaloOAStaffUser(ctx, *matchedChannel, payload.Sender.ID)
+			if err != nil {
+				return fmt.Errorf("verify Zalo OA inbox staff: %w", err)
+			}
+		}
+		if handleDongNghiep != nil && verifiedInboxStaffUser != "" && resolvedGroup == nil {
 			turn := ZaloOAInboxTurn{
 				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, AccountExternalID: matchedChannel.ExternalID,
 				SenderID: payload.Sender.ID, MessageID: inboxMessageID, Text: messageText, SentAt: inboxSentAt,
@@ -2462,7 +2501,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// and into this conversation (group or 1:1), and land under workKey.
 		permCtx.ChannelID = matchedChannel.ID
 		permCtx.ZaloGroupID = matchedGroup.ZaloGroupID
-		permCtx.VerifiedZaloOAInbox = verifiedInbox && isWhitelisted && matchedGroup.ZaloGroupID == ""
+		permCtx.VerifiedZaloOAInbox = verifiedInboxStaffUser != "" && matchedGroup.ZaloGroupID == ""
 		permCtx.GroupGuest = groupGuest
 		nativeRuntime, nativeTurn := agentPlan.NativeRuntime()
 		kiotVietRuntime := nativeTurn || (lfCfg.APIURLSource == engine.LangflowSourceTenant && lfCfg.APIKeySource == engine.LangflowSourceTenant)

@@ -145,15 +145,21 @@ func ZaloWebhookHandler(cfg *config.Config) gin.HandlerFunc {
 const zaloWebhookDedupeWindow = 2 * time.Hour
 
 // zaloTaskOptions returns the enqueue options for one Zalo message. When the
-// payload carries a msg_id the task gets a deterministic TaskID (scoped by OA)
-// and is retained after completion, so asynq rejects a second enqueue of the
-// same message with ErrTaskIDConflict for zaloWebhookDedupeWindow. Payloads
-// without a msg_id keep the old behaviour (no dedupe).
+// payload carries a message ID the task gets a deterministic account-scoped
+// TaskID retained for zaloWebhookDedupeWindow after completion.
 func zaloTaskOptions(payload workers.ZaloWebhookPayload) []asynq.Option {
 	opts := []asynq.Option{asynq.MaxRetry(3)}
-	if msgID := strings.TrimSpace(payload.Message.MsgID); msgID != "" {
+	msgID := strings.TrimSpace(payload.Message.MsgID)
+	if msgID == "" {
+		msgID = strings.TrimSpace(payload.Message.AlternateID)
+	}
+	account := strings.TrimSpace(payload.OAID)
+	if account == "" {
+		account = strings.TrimSpace(payload.Recipient.ID)
+	}
+	if msgID != "" {
 		opts = append(opts,
-			asynq.TaskID("zalo:"+payload.OAID+":"+msgID),
+			asynq.TaskID("zalo:"+account+":"+msgID),
 			asynq.Retention(zaloWebhookDedupeWindow),
 		)
 	}
