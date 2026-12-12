@@ -27,6 +27,18 @@ export interface ChatMemoryChannel {
   kind: ChannelKind
 }
 
+export interface ManagedReminderChannel {
+  id: string
+  name: string
+  channel_type: 'zalo_oa' | 'personal_zalo_import'
+}
+
+export const inheritedReminderChannelLabel = 'Theo kênh giao việc'
+
+export function managedReminderChannelLabel(channel: ManagedReminderChannel) {
+  return `${channel.name} · ${channel.channel_type === 'zalo_oa' ? 'Zalo OA' : 'Zalo cá nhân'}`
+}
+
 export function channelKindColor(kind?: string) {
   if (kind === 'internbot') return 'deep-purple'
   if (kind === 'personal_zalo') return 'teal'

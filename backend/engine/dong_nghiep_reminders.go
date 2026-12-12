@@ -100,14 +100,14 @@ func (s *Scheduler) deliverDongNghiepReminder(ctx context.Context, schedule mode
 	if err != nil || stop {
 		return err
 	}
-	destination, err := resolveDongNghiepDestination(ctx, work, managed)
+	destination, err := resolveDongNghiepDestination(ctx, work, managed, schedule.Kind)
 	if err != nil {
 		if delivery.Status == "sent" {
 			return finishDongNghiepOccurrence(ctx, schedule, now)
 		}
 		return skipChangedDongNghiepDelivery(ctx, schedule, delivery, now)
 	}
-	sender, err := dongNghiepReminderSenderFor(destination.channel)
+	sender, err := s.dongNghiepSender(destination.channel, delivery.ID)
 	if err != nil {
 		if delivery.Status == "sent" {
 			return releaseDongNghiepClaim(ctx, schedule, now)
@@ -153,6 +153,12 @@ func (s *Scheduler) deliverDongNghiepReminder(ctx context.Context, schedule mode
 	var messageID string
 	if destination.isGroup() {
 		messageID, err = sender.(dongNghiepGroupSender).SendInternalWorkMention(ctx, destination.id, destination.mentionUID, body, authorize)
+	} else if personal, ok := sender.(dongNghiepPersonalSender); ok {
+		if err = authorize(ctx); err == nil {
+			messageID, err = personal.send(ctx, channels.PersonalZaloInternalWorkMessage{
+				RecipientID: destination.id, DeliveryID: delivery.ID, Text: boundedDongNghiepPersonalText(body, work.TenantID, work.ID),
+			})
+		}
 	} else {
 		err = sender.SendTextMessage(ctx, destination.id, body)
 	}

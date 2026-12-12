@@ -258,6 +258,38 @@ func TestPersonalZaloDongNghiepAgentToolsMySQL(t *testing.T) {
 		t.Fatalf("assignee changed the reminders: %v", body)
 	}
 
+	directDraft, refused := callDongNghiepTool(t, ctx, tenant, signed(managerZalo), agents.ToolInternalWorkPlan, map[string]any{
+		"assignees": []string{"Châu Châu"}, "title": "Báo Châu qua Đồng nghiệp",
+		"remind_at": "2026-12-12 14:45", "reminder_channel": "OA nội bộ",
+	})
+	directSummary, _ := directDraft["summary"].(map[string]any)
+	if refused || directDraft["ready"] != true || directSummary["assignment_channel"] != channel.Name ||
+		directSummary["report_channel"] != channel.Name || directSummary["reminder_channel"] != "OA nội bộ" {
+		t.Fatalf("direct plan with alternate reminder channel = %v", directDraft)
+	}
+	directWork, refused := callDongNghiepTool(t, ctx, tenant, signed(managerZalo), agents.ToolInternalWorkCommit,
+		map[string]any{"plan_id": directDraft["plan_id"]})
+	if refused || directWork["count"] != float64(1) {
+		t.Fatalf("direct commit = %v", directWork)
+	}
+	var directCard models.ManagedInternalWork
+	must(db.DB.Where("tenant_id = ? AND batch_id = ?", tenant, directWork["batch_id"]).Take(&directCard).Error)
+	if directCard.AssignmentTarget == nil || directCard.AssignmentTarget.ChannelID != channelID || directCard.AssignmentTarget.RecipientID != chauZalo ||
+		directCard.ReminderTarget == nil || directCard.ReminderTarget.ChannelID != oaID {
+		t.Fatalf("direct card targets = assignment %+v, reminder %+v", directCard.AssignmentTarget, directCard.ReminderTarget)
+	}
+	var directBatch models.InternalWorkBatch
+	must(db.DB.Where("tenant_id = ? AND id = ?", tenant, directWork["batch_id"]).Take(&directBatch).Error)
+	if directBatch.ReportTarget == nil || directBatch.ReportTarget.ChannelID != channelID || directBatch.ReportTarget.RecipientID != managerZalo {
+		t.Fatalf("direct batch report target = %+v", directBatch.ReportTarget)
+	}
+	directRef := directWork["created"].([]any)[0].(map[string]any)["ref"]
+	if result, refused := callDongNghiepTool(t, ctx, tenant, signed(managerZalo), agents.ToolInternalWorkReminder,
+		map[string]any{"ref": directRef, "reminder_channel": "default"}); refused || result["reminder_channel"] != "default" ||
+		!strings.Contains(dongNghiepJSON(t, result["updated"]), "14:45 12/12/2026") {
+		t.Fatalf("resetting the channel preserved the scheduled reminder = %v", result)
+	}
+
 	create(&models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: "chatbot_active", ValuePlain: "false"})
 	if _, enabled, err := loadDongNghiepScope(ctx, turn(managerZalo, "Giao việc")); err != nil || enabled {
 		t.Fatalf("disabled personal chatbot enabled=%v err=%v", enabled, err)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
 	"path"
 	"strings"
 	"time"
@@ -32,6 +33,7 @@ type dongNghiepMediaSender interface {
 type dongNghiepDestination struct {
 	channel        models.Channel
 	id             string
+	target         *models.ManagedWorkDeliveryTarget
 	mentionUID     string
 	allowedMembers map[string]bool
 }
@@ -46,7 +48,18 @@ var errDongNghiepMediaRetry = errors.New("internal work attachment was not sent 
 
 const dongNghiepMediaMaxAttempts = 3
 
-func resolveDongNghiepDestination(ctx context.Context, work models.CustomerCase, managed models.ManagedInternalWork) (dongNghiepDestination, error) {
+func resolveDongNghiepDestination(ctx context.Context, work models.CustomerCase, managed models.ManagedInternalWork, kind string) (dongNghiepDestination, error) {
+	target := managed.AssignmentTarget
+	if kind != "assigned" && managed.ReminderTarget != nil {
+		target = managed.ReminderTarget
+	}
+	if target != nil {
+		channel, err := casework.CurrentManagedWorkDeliveryTarget(ctx, work.TenantID, work.AssigneeID, *target)
+		if err != nil {
+			return dongNghiepDestination{}, errDongNghiepDestinationChanged
+		}
+		return dongNghiepDestination{channel: channel, id: target.RecipientID, target: target}, nil
+	}
 	if managed.DeliveryGroupID == "" {
 		target := internalWorkAlertTarget{Kind: "assignee", StaffID: work.AssigneeWhitelistID, UserID: work.AssigneeID}
 		oa, id, err := resolveInternalWorkStaff(ctx, work.TenantID, work.ChannelID, target)
@@ -76,7 +89,7 @@ func authorizeDongNghiepOutbound(ctx context.Context, sender dongNghiepReminderS
 		if !ok {
 			return errDongNghiepDestinationChanged
 		}
-		fresh, err := resolveDongNghiepDestination(ctx, work, managed)
+		fresh, err := resolveDongNghiepDestination(ctx, work, managed, schedule.Kind)
 		if err != nil || !sameDongNghiepGroup(fresh, destination) {
 			return errDongNghiepDestinationChanged
 		}
@@ -86,7 +99,7 @@ func authorizeDongNghiepOutbound(ctx context.Context, sender dongNghiepReminderS
 		// The remote roster read can take multiple requests. Recheck CRM
 		// eligibility, the actor's group access and the full verified set
 		// before giving the adapter a grant to proceed.
-		current, err := resolveDongNghiepDestination(ctx, work, managed)
+		current, err := resolveDongNghiepDestination(ctx, work, managed, schedule.Kind)
 		if err != nil || !sameDongNghiepGroup(current, fresh) || !maps.Equal(current.allowedMembers, fresh.allowedMembers) {
 			return errDongNghiepDestinationChanged
 		}
@@ -95,6 +108,16 @@ func authorizeDongNghiepOutbound(ctx context.Context, sender dongNghiepReminderS
 		return errDongNghiepDestinationChanged
 	}
 	// Completion, reassignment and schedule cancellation can race a roster read.
+	if destination.target != nil {
+		if !currentDongNghiepBoundSchedule(ctx, schedule, work) {
+			return errDongNghiepDestinationChanged
+		}
+		_, err := casework.CurrentManagedWorkDeliveryTarget(ctx, work.TenantID, work.AssigneeID, *destination.target)
+		if err != nil {
+			return errDongNghiepDestinationChanged
+		}
+		return nil
+	}
 	if !currentDongNghiepDeliveryTarget(ctx, schedule, work, destination.channel.ID, id) {
 		return errDongNghiepDestinationChanged
 	}
@@ -194,8 +217,9 @@ func sendDongNghiepMediaParts(ctx context.Context, sender dongNghiepReminderSend
 	if schedule.Kind != "assigned" {
 		return nil
 	}
-	mediaSender, supportsMedia := sender.(dongNghiepMediaSender)
-	if !supportsMedia {
+	_, supportsMedia := sender.(dongNghiepMediaSender)
+	_, personal := sender.(dongNghiepPersonalSender)
+	if !supportsMedia && !personal {
 		return nil
 	}
 	var attachments []models.InternalWorkAttachment
@@ -211,7 +235,7 @@ func sendDongNghiepMediaParts(ctx context.Context, sender dongNghiepReminderSend
 		if attachment.Type == "file" && !strings.EqualFold(path.Ext(attachment.Name), ".pdf") {
 			continue
 		}
-		err := sendDongNghiepMediaPart(ctx, mediaSender, destination, schedule, work, managed, attachment, authorize, now)
+		err := sendDongNghiepMediaPart(ctx, sender, destination, schedule, work, managed, attachment, authorize, now)
 		if errors.Is(err, errDongNghiepMediaRetry) {
 			retry = err
 		} else if err != nil {
@@ -221,7 +245,7 @@ func sendDongNghiepMediaParts(ctx context.Context, sender dongNghiepReminderSend
 	return retry
 }
 
-func sendDongNghiepMediaPart(ctx context.Context, sender dongNghiepMediaSender, destination dongNghiepDestination,
+func sendDongNghiepMediaPart(ctx context.Context, sender dongNghiepReminderSender, destination dongNghiepDestination,
 	schedule models.InternalWorkReminderSchedule, work models.CustomerCase, managed models.ManagedInternalWork,
 	attachment models.InternalWorkAttachment, authorize func(context.Context) error, now time.Time) error {
 	// Earlier versions keyed receipts by the downloaded bytes. Honor those
@@ -272,7 +296,16 @@ func sendDongNghiepMediaPart(ctx context.Context, sender dongNghiepMediaSender, 
 	var messageID string
 	var sendErr error
 	if readErr == nil {
-		messageID, sendErr = sender.SendInternalWorkMedia(ctx, destination.id, destination.isGroup(), attachment.Name, data, authorize)
+		if personal, ok := sender.(dongNghiepPersonalSender); ok {
+			if sendErr = authorize(ctx); sendErr == nil {
+				messageID, sendErr = personal.send(ctx, channels.PersonalZaloInternalWorkMessage{
+					RecipientID: destination.id, DeliveryID: previous.ID,
+					Filename: attachment.Name, ContentType: http.DetectContentType(data), Data: data,
+				})
+			}
+		} else {
+			messageID, sendErr = sender.(dongNghiepMediaSender).SendInternalWorkMedia(ctx, destination.id, destination.isGroup(), attachment.Name, data, authorize)
+		}
 	}
 	status, reason := dongNghiepMediaOutcome(readErr, sendErr, messageID, attempt)
 	return saveDongNghiepMediaAttempt(ctx, previous.ID, attempt, status, reason, messageID)

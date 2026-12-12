@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log"
@@ -13,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 )
@@ -42,7 +44,35 @@ func ManagedInternalWorkOptions(c *gin.Context) {
 		writeManagedWorkError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"can_create": len(employees) > 0, "employees": employees, "groups": groups})
+	channels, err := listManagedReminderChannels(c.Request.Context(), scope.TenantID)
+	if err != nil {
+		writeManagedWorkError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"can_create": len(employees) > 0, "employees": employees, "groups": groups, "reminder_channels": channels})
+}
+
+type managedReminderChannel struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ChannelType string `json:"channel_type"`
+}
+
+func listManagedReminderChannels(ctx context.Context, tenantID string) ([]managedReminderChannel, error) {
+	var channels []models.Channel
+	err := db.DB.WithContext(ctx).Select("id", "name", "channel_type", "external_id", "is_active", "auto_reply_enabled", "personal_zalo_auto_reply_enabled", "metadata").
+		Where("tenant_id = ? AND is_active = ? AND channel_type IN ?", tenantID, true, []string{"zalo_oa", "personal_zalo_import"}).
+		Order("name, id").Find(&channels).Error
+	if err != nil {
+		return nil, err
+	}
+	options := make([]managedReminderChannel, 0, len(channels))
+	for _, channel := range channels {
+		if casework.ManagedWorkDeliveryChannelEligible(channel) {
+			options = append(options, managedReminderChannel{ID: channel.ID, Name: channel.Name, ChannelType: channel.ChannelType})
+		}
+	}
+	return options, nil
 }
 
 func CreateManagedInternalWork(c *gin.Context) {
@@ -103,6 +133,9 @@ func parseManagedWorkForm(form *multipart.Form, scope casework.ManagedWorkScope)
 	if requestID == "" || len(requestID) > 100 || len(form.Value["assignee_ids"]) == 0 || len(form.Value["assignee_ids"]) > 20 {
 		return input, casework.ErrManagedInvalid
 	}
+	if len(form.Value["reminder_channel_id"]) > 1 || len(value("reminder_channel_id")) > 36 {
+		return input, casework.ErrManagedInvalid
+	}
 	due, err := optionalManagedTime(value("due_at"))
 	if err != nil {
 		return input, err
@@ -121,7 +154,7 @@ func parseManagedWorkForm(form *multipart.Form, scope casework.ManagedWorkScope)
 	return casework.ManagedCreateInput{
 		TenantID: scope.TenantID, CreatorUserID: scope.UserID, IdempotencyKey: "web:" + requestID,
 		Title: value("title"), Detail: value("detail"), AssigneeUserIDs: form.Value["assignee_ids"], DeliveryGroupID: value("delivery_group_id"),
-		DueAt: due, RemindAt: remind, ReminderEveryMinutes: interval,
+		DueAt: due, RemindAt: remind, ReminderEveryMinutes: interval, ReminderChannelID: value("reminder_channel_id"),
 	}, nil
 }
 
@@ -186,10 +219,11 @@ func UpdateManagedInternalWork(c *gin.Context) {
 
 func SaveManagedInternalWorkReminder(c *gin.Context) {
 	var request struct {
-		Version      uint64     `json:"version"`
-		RemindAt     *time.Time `json:"reminder_at"`
-		EveryMinutes int        `json:"every_minutes"`
-		Now          bool       `json:"now"`
+		Version           uint64     `json:"version"`
+		RemindAt          *time.Time `json:"reminder_at"`
+		EveryMinutes      int        `json:"every_minutes"`
+		Now               bool       `json:"now"`
+		ReminderChannelID *string    `json:"reminder_channel_id"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
 	if err := c.ShouldBindJSON(&request); err != nil || request.Version == 0 ||
@@ -197,10 +231,19 @@ func SaveManagedInternalWorkReminder(c *gin.Context) {
 		writeManagedWorkError(c, casework.ErrManagedInvalid)
 		return
 	}
+	if request.ReminderChannelID != nil {
+		id := strings.TrimSpace(*request.ReminderChannelID)
+		if len(id) > 36 {
+			writeManagedWorkError(c, casework.ErrManagedInvalid)
+			return
+		}
+		request.ReminderChannelID = &id
+	}
 	scope := managedWorkScope(c)
 	item, err := casework.UpdateManagedReminder(c.Request.Context(), casework.ManagedReminderInput{
 		TenantID: scope.TenantID, UserID: scope.UserID, CaseID: c.Param("caseId"), Version: request.Version,
 		RemindAt: request.RemindAt, EveryMinutes: request.EveryMinutes, Now: request.Now,
+		ReminderChannelID: request.ReminderChannelID,
 	})
 	if err != nil {
 		writeManagedWorkError(c, err)
@@ -261,7 +304,7 @@ func writeManagedWorkError(c *gin.Context, err error) {
 	case errors.Is(err, casework.ErrManagedForbidden):
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied", "message": "Bạn không có quyền thực hiện thao tác này."})
 	case errors.Is(err, casework.ErrManagedRecipient):
-		c.JSON(http.StatusBadRequest, gin.H{"error": "recipient_unverified", "message": "Người nhận cần có tài khoản Zalo whitelist đã liên kết và hoạt động."})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "recipient_unverified", "message": "Người nhận cần có danh tính Zalo đã liên kết và có thể nhận tin trên kênh đã chọn."})
 	case errors.Is(err, casework.ErrManagedGroupDestination):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "group_unverified", "message": "Chọn nhóm Zalo nội bộ đã liên kết và có đủ người phụ trách trong whitelist."})
 	case errors.Is(err, casework.ErrManagedUpload):

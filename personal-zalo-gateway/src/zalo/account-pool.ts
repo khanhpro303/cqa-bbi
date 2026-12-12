@@ -131,6 +131,7 @@ interface ChatbotSession {
   internbotRetryTimer?: ReturnType<typeof setTimeout>;
   internbotRetryAt?: number;
   guards: AccountChatbotGuards;
+  internalWorkEchoes?: Map<string, { matches: (message: ChatbotSelfMessage) => boolean; candidates: ChatbotSelfMessage[] }>;
 }
 
 interface AccountChatbotGuards {
@@ -149,6 +150,29 @@ interface AccountChatbotGuards {
 }
 
 export type SessionNoticeOutcome = 'sent' | 'skipped_busy' | 'skipped_manual' | 'unavailable';
+export interface InternalWorkMedia {
+  filename: string;
+  data: Buffer;
+  width?: number;
+  height?: number;
+}
+
+export interface InternalWorkDelivery {
+  tenantId: string;
+  channelId: string;
+  accountExternalId: string;
+  recipientId: string;
+  deliveryId: string;
+  digest: string;
+  expiresAt: number;
+  text: string;
+  media?: InternalWorkMedia;
+}
+
+type InternalWorkDeliveryOutcome =
+  | { status: 'sent'; messageId: string }
+  | { status: 'in_progress' | 'unknown' | 'unavailable' | 'binding_mismatch' | 'delivery_conflict' };
+
 type ReconciliationDeliveryOutcome = { status: 'sent'; messageId: string } | { status: 'unknown' | 'unavailable' };
 export type ScheduledFileOutcome =
   | 'sent'
@@ -608,6 +632,11 @@ export class ZaloAccountPool {
   ): Promise<void> {
     const threadKey = chatbotThreadKey(threadType, threadId);
     if (chatbot.guards.directEchoIds.isEcho(threadKey, message.id)) return;
+    const workEcho = chatbot.internalWorkEchoes?.get(threadKey);
+    if (workEcho?.matches(message) && outboundMessageId.test(message.id) && workEcho.candidates.length < 8) {
+      workEcho.candidates.push(message);
+      return;
+    }
     if (message.contentType === 'file' && message.text.length <= 4_096 && chatbot.guards.fileEchoes) {
       try {
         const content: unknown = JSON.parse(message.text);
@@ -1032,6 +1061,98 @@ export class ZaloAccountPool {
       outcome = 'sent';
     });
     return outcome;
+  }
+
+  async sendInternalWork(
+    accountId: string,
+    input: InternalWorkDelivery,
+    requestClosed: () => boolean = () => false,
+  ): Promise<InternalWorkDeliveryOutcome> {
+    const instance = this.instances.get(accountId);
+    const chatbot = instance?.chatbot;
+    if (!instance?.api || !chatbot || this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) return { status: 'unavailable' };
+    const bound = await this.store.getAccount(accountId);
+    if (!this.chatbotAccountMatches(bound, input.accountExternalId) ||
+        bound.tenantId !== input.tenantId || bound.channelId !== input.channelId ||
+        chatbot.guards.ownId !== input.accountExternalId || input.recipientId === input.accountExternalId) {
+      return { status: 'binding_mismatch' };
+    }
+
+    // The scheduled file endpoint only accepts hex IDs. The prefix gives
+    // internal work its own namespace in the existing durable receipt store.
+    const key = `internal-work:${input.deliveryId}`;
+    const owner = this.orderDraftAttemptOwner;
+    const reservation = await this.store.reserveScheduledFileDelivery(accountId, key, input.digest, owner);
+    if (reservation === 'sent') {
+      const latest = await this.store.getAccount(accountId);
+      const messageId = latest?.scheduledFileDeliveries?.[key]?.messageId ?? '';
+      return outboundMessageId.test(messageId) ? { status: 'sent', messageId } : { status: 'unknown' };
+    }
+    if (reservation === 'in_progress' || reservation === 'unknown') return { status: reservation };
+    if (reservation !== 'reserved') return { status: reservation === 'conflict' ? 'delivery_conflict' : 'unavailable' };
+
+    const threadKey = chatbotThreadKey('user', input.recipientId);
+    let invoked = false;
+    let bindingChanged = false;
+    let messageId = '';
+    try {
+      await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
+        const latest = await this.store.getAccount(accountId);
+        if (requestClosed() || Date.now() >= input.expiresAt || this.shuttingDown || !this.canSendChatbotReply(accountId, instance)) return;
+        if (!this.chatbotAccountMatches(latest, input.accountExternalId) ||
+            latest.tenantId !== input.tenantId || latest.channelId !== input.channelId || latest.importSecret !== bound.importSecret) {
+          bindingChanged = true;
+          return;
+        }
+
+        const media = input.media;
+        const echoes = chatbot.internalWorkEchoes ??= new Map();
+        const pending = {
+          candidates: [] as ChatbotSelfMessage[],
+          matches: (message: ChatbotSelfMessage) => media
+            ? message.contentType === (media.width ? 'image' : 'file')
+            : message.contentType === 'text' && message.text === input.text,
+        };
+        echoes.set(threadKey, pending);
+        try {
+          recordAttempt();
+          invoked = true;
+          const sent: ZaloSendReceipt | undefined = await instance.api.sendMessage(media ? {
+            msg: '',
+            attachments: [{
+              data: media.data,
+              filename: media.filename,
+              metadata: { totalSize: media.data.length, ...(media.width && { width: media.width, height: media.height }) },
+            }],
+          } : input.text, input.recipientId, 0);
+          const attachment = sent?.attachment?.length === 1 ? sent.attachment[0] : undefined;
+          const receipt = media ? attachment : sent?.message;
+          const id = String(receipt?.msgId ?? '');
+          if (outboundMessageId.test(id)) {
+            messageId = id;
+            chatbot.guards.directEchoIds.recordSent(threadKey, id);
+          }
+        } finally {
+          echoes.delete(threadKey);
+          for (const echo of pending.candidates) {
+            if (echo.id !== messageId) await this.handleSelfMessage(accountId, chatbot, input.recipientId, 'user', echo);
+          }
+        }
+      });
+    } catch {
+      if (invoked) logger.warn(`[zalo:${accountId}] internal work delivery is ambiguous`);
+    }
+
+    if (!invoked) {
+      await this.store.releaseScheduledFileDelivery(accountId, key, owner);
+      return { status: bindingChanged ? 'binding_mismatch' : 'unavailable' };
+    }
+    try {
+      await this.store.completeScheduledFileDelivery(accountId, key, owner, messageId ? 'sent' : 'unknown', messageId);
+    } catch {
+      return { status: 'unknown' };
+    }
+    return messageId ? { status: 'sent', messageId } : { status: 'unknown' };
   }
 
   async sendReconciliationPDF(input: PersonalReconciliationDelivery, requestClosed: () => boolean): Promise<ReconciliationDeliveryOutcome> {

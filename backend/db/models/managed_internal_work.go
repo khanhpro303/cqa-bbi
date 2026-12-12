@@ -20,34 +20,49 @@ type InternalWorkAssignmentGrant struct {
 	CreatedAt      time.Time `gorm:"not null" json:"created_at"`
 }
 
+// ManagedWorkDeliveryTarget is the confirmed private destination for a managed
+// message. The recipient is scoped to both the channel and the bot account.
+type ManagedWorkDeliveryTarget struct {
+	ChannelID         string `json:"channel_id"`
+	ChannelType       string `json:"channel_type"`
+	AccountExternalID string `json:"account_external_id"`
+	RecipientID       string `json:"recipient_id"`
+	IdentityKind      string `json:"identity_kind"`
+	IdentityID        string `json:"identity_id"`
+	WhitelistID       string `json:"whitelist_id"`
+}
+
 type InternalWorkBatch struct {
-	ID              string     `gorm:"type:char(36);primaryKey" json:"id"`
-	TenantID        string     `gorm:"type:char(36);not null;uniqueIndex:uidx_managed_work_batch_key,priority:1;index" json:"tenant_id"`
-	IdempotencyKey  string     `gorm:"type:varchar(160);not null;uniqueIndex:uidx_managed_work_batch_key,priority:2" json:"-"`
-	CreatorUserID   string     `gorm:"type:char(36);not null;index" json:"creator_user_id"`
-	SourceChannelID string     `gorm:"type:char(36)" json:"-"`
-	SourceThreadID  string     `gorm:"type:varchar(255)" json:"-"`
-	SourceMessageID string     `gorm:"type:varchar(128)" json:"-"`
-	Title           string     `gorm:"type:varchar(255);not null" json:"title"`
-	Detail          string     `gorm:"type:text" json:"detail"`
-	DueAt           *time.Time `gorm:"index" json:"due_at,omitempty"`
-	CreatedAt       time.Time  `gorm:"not null" json:"created_at"`
+	ID              string                     `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID        string                     `gorm:"type:char(36);not null;uniqueIndex:uidx_managed_work_batch_key,priority:1;index" json:"tenant_id"`
+	IdempotencyKey  string                     `gorm:"type:varchar(160);not null;uniqueIndex:uidx_managed_work_batch_key,priority:2" json:"-"`
+	CreatorUserID   string                     `gorm:"type:char(36);not null;index" json:"creator_user_id"`
+	SourceChannelID string                     `gorm:"type:char(36)" json:"-"`
+	SourceThreadID  string                     `gorm:"type:varchar(255)" json:"-"`
+	SourceMessageID string                     `gorm:"type:varchar(128)" json:"-"`
+	ReportTarget    *ManagedWorkDeliveryTarget `gorm:"serializer:json;type:text" json:"-"`
+	Title           string                     `gorm:"type:varchar(255);not null" json:"title"`
+	Detail          string                     `gorm:"type:text" json:"detail"`
+	DueAt           *time.Time                 `gorm:"index" json:"due_at,omitempty"`
+	CreatedAt       time.Time                  `gorm:"not null" json:"created_at"`
 }
 
 type ManagedInternalWork struct {
-	CaseID              string     `gorm:"type:char(36);primaryKey" json:"case_id"`
-	TenantID            string     `gorm:"type:char(36);not null;index:idx_managed_work_board,priority:1" json:"tenant_id"`
-	BatchID             string     `gorm:"type:char(36);not null;index" json:"batch_id"`
-	CreatorUserID       string     `gorm:"type:char(36);not null;index" json:"creator_user_id"`
-	DeliveryGroupID     string     `gorm:"type:char(36);not null;default:'';index" json:"delivery_group_id,omitempty"`
-	DeliveryGroupZaloID string     `gorm:"type:varchar(255);not null;default:''" json:"-"`
-	DeliveryGroupOAID   string     `gorm:"type:char(36);not null;default:''" json:"-"`
-	DueAt               *time.Time `gorm:"index" json:"due_at,omitempty"`
-	ETA                 *time.Time `json:"eta,omitempty"`
-	Position            int64      `gorm:"not null;default:0" json:"position"`
-	Version             uint64     `gorm:"not null;default:1" json:"version"`
-	CreatedAt           time.Time  `gorm:"not null" json:"created_at"`
-	UpdatedAt           time.Time  `gorm:"not null" json:"updated_at"`
+	CaseID              string                     `gorm:"type:char(36);primaryKey" json:"case_id"`
+	TenantID            string                     `gorm:"type:char(36);not null;index:idx_managed_work_board,priority:1" json:"tenant_id"`
+	BatchID             string                     `gorm:"type:char(36);not null;index" json:"batch_id"`
+	CreatorUserID       string                     `gorm:"type:char(36);not null;index" json:"creator_user_id"`
+	DeliveryGroupID     string                     `gorm:"type:char(36);not null;default:'';index" json:"delivery_group_id,omitempty"`
+	DeliveryGroupZaloID string                     `gorm:"type:varchar(255);not null;default:''" json:"-"`
+	DeliveryGroupOAID   string                     `gorm:"type:char(36);not null;default:''" json:"-"`
+	AssignmentTarget    *ManagedWorkDeliveryTarget `gorm:"serializer:json;type:text" json:"-"`
+	ReminderTarget      *ManagedWorkDeliveryTarget `gorm:"serializer:json;type:text" json:"-"`
+	DueAt               *time.Time                 `gorm:"index" json:"due_at,omitempty"`
+	ETA                 *time.Time                 `json:"eta,omitempty"`
+	Position            int64                      `gorm:"not null;default:0" json:"position"`
+	Version             uint64                     `gorm:"not null;default:1" json:"version"`
+	CreatedAt           time.Time                  `gorm:"not null" json:"created_at"`
+	UpdatedAt           time.Time                  `gorm:"not null" json:"updated_at"`
 }
 
 type InternalWorkReminderSchedule struct {

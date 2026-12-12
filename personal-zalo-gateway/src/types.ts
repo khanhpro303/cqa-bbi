@@ -90,6 +90,7 @@ export interface GatewayAccountRecord {
 export interface GatewayOrderDraftDeliveryRecord {
   digest: string;
   status: 'sending' | 'sent' | 'unknown';
+  messageId?: string;
   attemptOwner: string;
   createdAt: string;
   updatedAt: string;
