@@ -35,16 +35,19 @@ type InternalWorkBatch struct {
 }
 
 type ManagedInternalWork struct {
-	CaseID        string     `gorm:"type:char(36);primaryKey" json:"case_id"`
-	TenantID      string     `gorm:"type:char(36);not null;index:idx_managed_work_board,priority:1" json:"tenant_id"`
-	BatchID       string     `gorm:"type:char(36);not null;index" json:"batch_id"`
-	CreatorUserID string     `gorm:"type:char(36);not null;index" json:"creator_user_id"`
-	DueAt         *time.Time `gorm:"index" json:"due_at,omitempty"`
-	ETA           *time.Time `json:"eta,omitempty"`
-	Position      int64      `gorm:"not null;default:0" json:"position"`
-	Version       uint64     `gorm:"not null;default:1" json:"version"`
-	CreatedAt     time.Time  `gorm:"not null" json:"created_at"`
-	UpdatedAt     time.Time  `gorm:"not null" json:"updated_at"`
+	CaseID              string     `gorm:"type:char(36);primaryKey" json:"case_id"`
+	TenantID            string     `gorm:"type:char(36);not null;index:idx_managed_work_board,priority:1" json:"tenant_id"`
+	BatchID             string     `gorm:"type:char(36);not null;index" json:"batch_id"`
+	CreatorUserID       string     `gorm:"type:char(36);not null;index" json:"creator_user_id"`
+	DeliveryGroupID     string     `gorm:"type:char(36);not null;default:'';index" json:"delivery_group_id,omitempty"`
+	DeliveryGroupZaloID string     `gorm:"type:varchar(255);not null;default:''" json:"-"`
+	DeliveryGroupOAID   string     `gorm:"type:char(36);not null;default:''" json:"-"`
+	DueAt               *time.Time `gorm:"index" json:"due_at,omitempty"`
+	ETA                 *time.Time `json:"eta,omitempty"`
+	Position            int64      `gorm:"not null;default:0" json:"position"`
+	Version             uint64     `gorm:"not null;default:1" json:"version"`
+	CreatedAt           time.Time  `gorm:"not null" json:"created_at"`
+	UpdatedAt           time.Time  `gorm:"not null" json:"updated_at"`
 }
 
 type InternalWorkReminderSchedule struct {
@@ -70,6 +73,7 @@ type InternalWorkReminderDelivery struct {
 	ScheduleID         string     `gorm:"type:char(36);not null;index" json:"schedule_id"`
 	CaseID             string     `gorm:"type:char(36);not null;index" json:"case_id"`
 	OccurrenceKey      string     `gorm:"type:varchar(160);not null;uniqueIndex:uidx_work_reminder_occurrence,priority:2" json:"occurrence_key"`
+	AttachmentName     string     `gorm:"type:varchar(255);not null;default:''" json:"attachment_name,omitempty"`
 	RecipientChannelID string     `gorm:"type:char(36);not null;default:''" json:"recipient_channel_id"`
 	RecipientZaloID    string     `gorm:"type:varchar(128);not null;default:''" json:"recipient_zalo_id"`
 	Status             string     `gorm:"type:varchar(20);not null;default:'pending';index" json:"status"`

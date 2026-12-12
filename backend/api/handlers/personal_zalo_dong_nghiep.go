@@ -53,6 +53,10 @@ type dongNghiepDraft struct {
 	Attachments            []models.WorkAttachmentSource `json:"attachments"`
 	DueAt                  *time.Time                    `json:"due_at,omitempty"`
 	RemindAt               *time.Time                    `json:"remind_at,omitempty"`
+	GroupRequested         string                        `json:"group_requested,omitempty"`
+	DeliveryGroupID        string                        `json:"delivery_group_id,omitempty"`
+	DeliveryGroupZaloID    string                        `json:"delivery_group_zalo_id,omitempty"`
+	DeliveryGroupOAID      string                        `json:"delivery_group_oa_id,omitempty"`
 }
 
 func loadDongNghiepScope(ctx context.Context, req personalZaloChatbotRequest) (dongNghiepScope, bool, error) {
@@ -247,7 +251,8 @@ func handlePersonalZaloDongNghiep(c *gin.Context, ctx context.Context, cfg *conf
 				Title:          draft.Title, Detail: draft.Detail, Evidence: draft.Detail,
 				DueAt: draft.DueAt, RemindAt: draft.RemindAt,
 				AssigneeWhitelistIDs: draft.AssigneeWhitelistIDs, ExpectedWhitelistUsers: draft.ExpectedWhitelistUsers,
-				Attachments: draft.Attachments, At: now,
+				Attachments: draft.Attachments, At: now, DeliveryGroupID: draft.DeliveryGroupID,
+				ExpectedDeliveryGroupZaloID: draft.DeliveryGroupZaloID, ExpectedDeliveryGroupOAID: draft.DeliveryGroupOAID,
 				Confirm: func(tx *gorm.DB, created casework.ManagedBatchResult) error {
 					var channel models.Channel
 					if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
@@ -426,6 +431,8 @@ func continueDongNghiepDraft(ctx context.Context, req personalZaloChatbotRequest
 		return draft, question
 	}
 	text = strings.TrimSpace(text)
+	text, draft.GroupRequested = dongNghiepGroupInstruction(text, draft.GroupRequested)
+	draft.DeliveryGroupID, draft.DeliveryGroupZaloID, draft.DeliveryGroupOAID = "", "", ""
 	if draft.Title == "" {
 		draft.Title = summarizeDongNghiepTitle(text)
 		draft.Detail = text
@@ -446,6 +453,13 @@ func continueDongNghiepDraft(ctx context.Context, req personalZaloChatbotRequest
 	}
 	if len(draft.AssigneeWhitelistIDs) == 0 {
 		return ask("Bạn giao việc cho ai? Hãy tag hoặc ghi đúng tên nhân viên đã liên kết whitelist.")
+	}
+	if draft.GroupRequested != "" {
+		group, question := selectDongNghiepGroup(ctx, req.TenantID, actorUserID, draft)
+		if question != "" {
+			return ask(question)
+		}
+		draft.DeliveryGroupID, draft.DeliveryGroupZaloID, draft.DeliveryGroupOAID = group.CRMGroupID, group.ZaloGroupID, group.Channel.ID
 	}
 	if draft.Title == "" || strings.EqualFold(draft.Title, "giao việc") {
 		if text == "" || strings.EqualFold(text, "giao việc") || len(req.Mentions) > 0 {
@@ -621,8 +635,12 @@ func dongNghiepPreview(draft dongNghiepDraft) string {
 	if draft.RemindAt != nil {
 		reminder = "nhắc lúc " + draft.RemindAt.Format("15:04 02/01")
 	}
-	return fmt.Sprintf("Việc: %s. Mình sẽ tạo %d thẻ cho %s, hạn %s, kèm %s, %s. Trả lời “giao việc” để xác nhận hoặc “hủy” để bỏ.",
-		draft.Title, len(draft.AssigneeWhitelistIDs), strings.Join(draft.AssigneeNames, ", "), due, files, reminder)
+	destination := "gửi riêng từng người"
+	if draft.DeliveryGroupID != "" {
+		destination = "gửi vào nhóm nội bộ " + draft.GroupRequested + " và tag người phụ trách"
+	}
+	return fmt.Sprintf("Việc: %s. Mình sẽ tạo %d thẻ cho %s, hạn %s, kèm %s, %s, %s. Trả lời “giao việc” để xác nhận hoặc “hủy” để bỏ.",
+		draft.Title, len(draft.AssigneeWhitelistIDs), strings.Join(draft.AssigneeNames, ", "), due, files, destination, reminder)
 }
 
 func nextDongNghiepSession(previous models.DongNghiepSession, req personalZaloChatbotRequest,

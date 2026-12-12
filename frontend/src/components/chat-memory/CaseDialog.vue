@@ -56,10 +56,11 @@
                 <span><v-icon size="15">mdi-calendar-clock</v-icon> Hạn: {{ managed.due_at ? formatDateTime(managed.due_at) : 'Chưa có hạn' }}</span>
                 <span><v-icon size="15">mdi-timer-outline</v-icon> Dự kiến: {{ managed.eta ? formatDateTime(managed.eta) : 'Chưa cập nhật' }}</span>
                 <span><v-icon size="15">mdi-bell-outline</v-icon> Nhắc tiếp: {{ managed.next_reminder_at ? formatDateTime(managed.next_reminder_at) : 'Không có lịch' }}</span>
+                <span><v-icon size="15">mdi-send-outline</v-icon> Gửi qua: {{ managed.delivery_group_id ? (managed.delivery_group_name || 'Nhóm nội bộ có tag') : 'Nhắn riêng' }}</span>
               </div>
               <ul v-if="reminders.length" class="text-caption mt-2 pl-4">
                 <li v-for="delivery in reminders" :key="delivery.id">
-                  {{ reminderStatusLabels[delivery.status] || delivery.status }} · {{ formatDateTime(delivery.sent_at || delivery.attempted_at || delivery.created_at) }}
+                  <span v-if="delivery.attachment_name">{{ delivery.attachment_name }} · </span><span v-else-if="delivery.kind">{{ reminderKindLabels[delivery.kind] || delivery.kind }} · </span>{{ reminderStatusLabels[delivery.status] || delivery.status }} · {{ formatDateTime(delivery.sent_at || delivery.attempted_at || delivery.created_at) }}
                 </li>
               </ul>
             </v-sheet>
@@ -443,9 +444,9 @@ const activeWorkAttachmentId = ref('')
 const activeWorkAttachmentUrl = ref('')
 const workAttachmentLoadingId = ref('')
 const workAttachmentErrorId = ref('')
-type ManagedWorkDetail = { version: number; can_manage?: boolean; can_progress?: boolean; due_at?: string | null; eta?: string | null; next_reminder_at?: string | null }
+type ManagedWorkDetail = { version: number; can_manage?: boolean; can_progress?: boolean; due_at?: string | null; eta?: string | null; next_reminder_at?: string | null; delivery_group_id?: string; delivery_group_name?: string }
 const managed = ref<ManagedWorkDetail>({ version: 0 })
-type ManagedReminderReceipt = { id: string; status: string; sent_at?: string; attempted_at?: string; created_at: string }
+type ManagedReminderReceipt = { id: string; status: string; kind?: string; attachment_name?: string; sent_at?: string; attempted_at?: string; created_at: string }
 const reminders = ref<ManagedReminderReceipt[]>([])
 const managedEta = ref('')
 const managedReminderAt = ref('')
@@ -454,6 +455,7 @@ const reminderIntervals = [{ title: 'Một lần', value: 0 }, { title: 'Mỗi n
 const reminderStatusLabels: Record<string, string> = {
   sent: 'Đã gửi', pending: 'Đang chờ', sending: 'Đang gửi', failed: 'Gửi lỗi', unconfirmed: 'Chưa xác nhận', skipped: 'Đã bỏ qua',
 }
+const reminderKindLabels: Record<string, string> = { message: 'Tin nhắn', mention: 'Tag nhóm', image: 'Ảnh', file: 'Tệp', pdf: 'PDF' }
 let workAttachmentRequest: AbortController | undefined
 let handledAttachmentKey = ''
 const internalWork = computed(() => props.caseKind === 'internal_work' || item.value?.case_kind === 'internal_work')

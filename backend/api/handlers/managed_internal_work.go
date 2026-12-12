@@ -37,7 +37,12 @@ func ManagedInternalWorkOptions(c *gin.Context) {
 		writeManagedWorkError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"can_create": len(employees) > 0, "employees": employees})
+	groups, err := casework.ListManagedWorkDeliveryGroups(c.Request.Context(), scope.TenantID, scope.UserID)
+	if err != nil {
+		writeManagedWorkError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"can_create": len(employees) > 0, "employees": employees, "groups": groups})
 }
 
 func CreateManagedInternalWork(c *gin.Context) {
@@ -115,7 +120,7 @@ func parseManagedWorkForm(form *multipart.Form, scope casework.ManagedWorkScope)
 	}
 	return casework.ManagedCreateInput{
 		TenantID: scope.TenantID, CreatorUserID: scope.UserID, IdempotencyKey: "web:" + requestID,
-		Title: value("title"), Detail: value("detail"), AssigneeUserIDs: form.Value["assignee_ids"],
+		Title: value("title"), Detail: value("detail"), AssigneeUserIDs: form.Value["assignee_ids"], DeliveryGroupID: value("delivery_group_id"),
 		DueAt: due, RemindAt: remind, ReminderEveryMinutes: interval,
 	}, nil
 }
@@ -228,15 +233,22 @@ func managedWorkDetails(c *gin.Context, conn *gorm.DB, work models.CustomerCase,
 		return err
 	}
 	var deliveries []struct {
-		ID          string     `json:"id"`
-		Status      string     `json:"status"`
-		AttemptedAt *time.Time `json:"attempted_at"`
-		SentAt      *time.Time `json:"sent_at"`
-		CreatedAt   time.Time  `json:"created_at"`
+		ID             string     `json:"id"`
+		Status         string     `json:"status"`
+		AttachmentName string     `json:"attachment_name,omitempty"`
+		AttemptedAt    *time.Time `json:"attempted_at"`
+		SentAt         *time.Time `json:"sent_at"`
+		CreatedAt      time.Time  `json:"created_at"`
 	}
-	if err := conn.Model(&models.InternalWorkReminderDelivery{}).
-		Select("id", "status", "attempted_at", "sent_at", "created_at").
-		Where("tenant_id = ? AND case_id = ?", work.TenantID, work.ID).
+	query := conn.Model(&models.InternalWorkReminderDelivery{}).
+		Select("id", "status", "attachment_name", "attempted_at", "sent_at", "created_at").
+		Where("tenant_id = ?", work.TenantID)
+	if view.DeliveryGroupID != "" {
+		query = query.Where("(case_id = ? OR occurrence_key LIKE ?)", work.ID, view.BatchID+":group-media:%")
+	} else {
+		query = query.Where("case_id = ?", work.ID)
+	}
+	if err := query.
 		Order("created_at DESC").Limit(100).Find(&deliveries).Error; err != nil {
 		return err
 	}
@@ -250,6 +262,8 @@ func writeManagedWorkError(c *gin.Context, err error) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied", "message": "Bạn không có quyền thực hiện thao tác này."})
 	case errors.Is(err, casework.ErrManagedRecipient):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "recipient_unverified", "message": "Người nhận cần có tài khoản Zalo whitelist đã liên kết và hoạt động."})
+	case errors.Is(err, casework.ErrManagedGroupDestination):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "group_unverified", "message": "Chọn nhóm Zalo nội bộ đã liên kết và có đủ người phụ trách trong whitelist."})
 	case errors.Is(err, casework.ErrManagedUpload):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_attachment", "message": "Tệp phải là PDF hoặc ảnh hợp lệ, tối đa 5 MB mỗi tệp."})
 	case errors.Is(err, casework.ErrManagedInvalid):

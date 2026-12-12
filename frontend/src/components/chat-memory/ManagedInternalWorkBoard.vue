@@ -58,6 +58,7 @@
           <v-text-field v-model="draft.title" label="Tên việc" maxlength="200" :rules="requiredRules" autofocus />
           <v-textarea v-model="draft.detail" label="Kết quả cần bàn giao" maxlength="2000" rows="3" />
           <v-autocomplete v-model="draft.assigneeIds" :items="employeeOptions" item-title="title" item-value="value" label="Người phụ trách" multiple chips closable-chips :rules="[value => value.length > 0 || 'Chọn ít nhất một người']" />
+          <v-select v-model="draft.deliveryGroupId" :items="deliveryGroupOptions" item-title="title" item-value="value" label="Gửi qua" :hint="deliveryHint" persistent-hint />
           <v-row><v-col cols="12" md="6"><v-text-field v-model="draft.dueAt" label="Hạn hoàn thành" type="datetime-local" /></v-col><v-col cols="12" md="6"><v-text-field v-model="draft.reminderAt" label="Nhắc lúc" type="datetime-local" :disabled="!draft.dueAt" /></v-col></v-row>
           <v-select v-model="draft.reminderEveryMinutes" :items="recurrenceOptions" label="Lặp lại tới khi hoàn thành" :disabled="!draft.reminderAt" />
           <v-file-input v-model="draft.attachments" label="PDF hoặc ảnh (tối đa 3 tệp)" accept="application/pdf,image/jpeg,image/png,image/webp" multiple show-size :rules="attachmentRules" />
@@ -80,16 +81,17 @@ export interface ManagedWorkItem {
   creator_user_id?: string; assignee_id?: string; assignee_name?: string; due_at?: string | null; eta?: string | null; position?: number; version: number; next_reminder_at?: string | null; attachment_count?: number
 }
 interface EmployeeOption { user_id: string; whitelist_id: string; name: string; job_title?: string; department?: string }
-interface WorkOptions { can_create: boolean; employees: EmployeeOption[] }
+interface DeliveryGroupOption { id: string; name: string }
+interface WorkOptions { can_create: boolean; employees: EmployeeOption[]; groups: DeliveryGroupOption[] }
 const props = defineProps<{ tenantId: string }>()
 const authStore = useAuthStore()
 const items = ref<ManagedWorkItem[]>([])
-const options = ref<WorkOptions>({ can_create: false, employees: [] })
+const options = ref<WorkOptions>({ can_create: false, employees: [], groups: [] })
 const loading = ref(false), loadError = ref(''), search = ref(''), assigneeFilter = ref(''), scopeFilter = ref('all'), overdueOnly = ref(false)
 const draggedId = ref(''), dropStatus = ref(''), detailDialog = ref(false), selectedId = ref(''), selectedVersion = ref(0), createDialog = ref(false), creating = ref(false), createError = ref('')
 const createFormRef = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
 const clientRequestId = ref(''), snack = ref(false), snackText = ref(''), snackColor = ref('success')
-const emptyDraft = () => ({ title: '', detail: '', assigneeIds: [] as string[], dueAt: '', reminderAt: '', reminderEveryMinutes: 0, attachments: [] as File[] })
+const emptyDraft = () => ({ title: '', detail: '', assigneeIds: [] as string[], deliveryGroupId: '', dueAt: '', reminderAt: '', reminderEveryMinutes: 0, attachments: [] as File[] })
 const draft = ref(emptyDraft())
 const columns = [{ status: 'open' as const, title: 'Cần làm' }, { status: 'in_progress' as const, title: 'Đang làm' }, { status: 'resolved' as const, title: 'Đã xong' }]
 const scopeOptions = [{ title: 'Tất cả được xem', value: 'all' }, { title: 'Việc của tôi', value: 'mine' }, { title: 'Tôi đã giao', value: 'created' }]
@@ -101,6 +103,9 @@ const attachmentRules = [
   (value: File[]) => value.every(file => ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type)) || 'Chỉ hỗ trợ PDF, JPEG, PNG hoặc WebP',
 ]
 const employeeOptions = computed(() => options.value.employees.map(employee => ({ title: [employee.name, employee.job_title, employee.department].filter(Boolean).join(' · '), value: employee.user_id })))
+const deliveryGroupOptions = computed(() => [{ title: 'Nhắn riêng từng người', value: '' }, ...options.value.groups.map(group => ({ title: group.name, value: group.id }))])
+const selectedDeliveryGroup = computed(() => options.value.groups.find(group => group.id === draft.value.deliveryGroupId))
+const deliveryHint = computed(() => selectedDeliveryGroup.value ? 'Đồng nghiệp sẽ tag người phụ trách và gửi tệp trực tiếp trong nhóm.' : 'Đồng nghiệp sẽ nhắn riêng và gửi tệp trực tiếp cho từng người.')
 const assigneeOptions = computed(() => [...new Map(items.value.filter(item => item.assignee_id).map(item => [item.assignee_id, { title: item.assignee_name || item.assignee_id, value: item.assignee_id }])).values()])
 const filteredItems = computed(() => {
   const query = search.value.trim().toLocaleLowerCase('vi'), currentUserId = authStore.user?.id || ''
@@ -119,7 +124,11 @@ async function load() {
     const [listResponse, optionsResponse] = await Promise.all([api.get(`/tenants/${props.tenantId}/managed-internal-work`), api.get(`/tenants/${props.tenantId}/managed-internal-work/options`)])
     if (seq !== loadSeq) return
     items.value = Array.isArray(listResponse.data?.items) ? listResponse.data.items : []
-    options.value = { can_create: Boolean(optionsResponse.data?.can_create), employees: Array.isArray(optionsResponse.data?.employees) ? optionsResponse.data.employees : [] }
+    options.value = {
+      can_create: Boolean(optionsResponse.data?.can_create),
+      employees: Array.isArray(optionsResponse.data?.employees) ? optionsResponse.data.employees : [],
+      groups: Array.isArray(optionsResponse.data?.groups) ? optionsResponse.data.groups : [],
+    }
   } catch (error) { if (seq === loadSeq) loadError.value = apiError(error, 'Không tải được bảng việc nội bộ.') }
   finally { if (seq === loadSeq) loading.value = false }
 }
@@ -146,11 +155,13 @@ function openCreate() { draft.value = emptyDraft(); createError.value = ''; clie
 async function createWork() {
   const validation = await createFormRef.value?.validate(); if (!validation?.valid || creating.value) return
   if (draft.value.reminderAt && !draft.value.dueAt) { createError.value = 'Cần chọn hạn hoàn thành trước khi đặt lịch nhắc.'; return }
+  if (draft.value.deliveryGroupId && !selectedDeliveryGroup.value) { createError.value = 'Nhóm nội bộ không còn khả dụng. Chọn lại nơi gửi.'; return }
   creating.value = true; createError.value = ''
   try {
     const body = new FormData(); body.append('title', draft.value.title.trim()); body.append('detail', draft.value.detail.trim()); body.append('client_request_id', clientRequestId.value)
-    draft.value.assigneeIds.forEach(id => body.append('assignee_ids', id)); if (draft.value.dueAt) body.append('due_at', new Date(draft.value.dueAt).toISOString()); if (draft.value.reminderAt) body.append('reminder_at', new Date(draft.value.reminderAt).toISOString()); if (draft.value.reminderEveryMinutes) body.append('reminder_every_minutes', String(draft.value.reminderEveryMinutes)); draft.value.attachments.forEach(file => body.append('attachments', file))
-    await api.post(`/tenants/${props.tenantId}/managed-internal-work`, body); createDialog.value = false; showSnack('Đã tạo việc và lịch nhắc.', 'success'); await load()
+    draft.value.assigneeIds.forEach(id => body.append('assignee_ids', id)); if (draft.value.deliveryGroupId) body.append('delivery_group_id', draft.value.deliveryGroupId); if (draft.value.dueAt) body.append('due_at', new Date(draft.value.dueAt).toISOString()); if (draft.value.reminderAt) body.append('reminder_at', new Date(draft.value.reminderAt).toISOString()); if (draft.value.reminderEveryMinutes) body.append('reminder_every_minutes', String(draft.value.reminderEveryMinutes)); draft.value.attachments.forEach(file => body.append('attachments', file))
+    const deliveryName = selectedDeliveryGroup.value?.name
+    await api.post(`/tenants/${props.tenantId}/managed-internal-work`, body); createDialog.value = false; showSnack(deliveryName ? `Đã tạo việc và sẽ gửi trong nhóm ${deliveryName}.` : 'Đã tạo việc và sẽ nhắn riêng người phụ trách.', 'success'); await load()
   } catch (error) { createError.value = apiError(error, 'Không tạo được việc.') } finally { creating.value = false }
 }
 function apiError(error: unknown, fallback: string) { if (!isAxiosError(error)) return fallback; const message = error.response?.data?.message || error.response?.data?.error; if (error.response?.status === 403) return 'Bạn không có quyền thực hiện thao tác này.'; if (error.response?.status === 409) return 'Việc vừa được người khác cập nhật. Vui lòng thử lại.'; return typeof message === 'string' && message ? message : fallback }

@@ -25,6 +25,7 @@ func TestPersonalZaloDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 12, 7, 0, 0, 0, time.UTC)
 	channelID, oaID := uuid.NewString(), uuid.NewString()
+	group := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: oaID, ZaloGroupID: "gmf-mia-chau", Name: "Nhóm khuyến mãi nội bộ"}
 	manager, mia, chau := uuid.NewString(), uuid.NewString(), uuid.NewString()
 	const account, managerZalo, miaZalo, chauZalo = "99222", "99111", "99112", "99113"
 	must := func(err error) {
@@ -35,6 +36,8 @@ func TestPersonalZaloDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 	}
 	create := func(row any) { t.Helper(); must(db.DB.Create(row).Error) }
 	t.Cleanup(func() {
+		db.DB.Where("group_id = ?", group.ID).Delete(&models.CRMGroupEmployee{})
+		db.DB.Unscoped().Delete(&group)
 		for _, model := range []any{&models.DongNghiepSession{}, &models.InternalWorkReminderSchedule{},
 			&models.InternalWorkAttachment{}, &models.CustomerCaseEvent{}, &models.ManagedInternalWork{},
 			&models.InternalWorkBatch{}, &models.CustomerCase{}, &models.ZaloWhitelist{},
@@ -47,6 +50,7 @@ func TestPersonalZaloDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 		ExternalID: account, IsActive: true, PersonalZaloAutoReplyEnabled: true, Metadata: `{"sync_scope":"direct"}`, CredentialsEncrypted: []byte("fixture")}
 	create(&channel)
 	create(&models.Channel{ID: oaID, TenantID: tenant, Name: "OA nội bộ", ChannelType: "zalo_oa", IsActive: true, Metadata: "{}", CredentialsEncrypted: []byte("fixture")})
+	create(&group)
 	for _, staff := range []struct{ id, zalo, name, role string }{
 		{manager, managerZalo, "Quản lý fixture", "owner"}, {mia, miaZalo, "Bbi Mia Mỹ Anh", "member"}, {chau, chauZalo, "Bbi - Châu Châu", "member"},
 	} {
@@ -54,7 +58,9 @@ func TestPersonalZaloDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 		create(&models.UserTenant{TenantID: tenant, UserID: staff.id, Role: staff.role})
 		create(&models.ZaloWhitelist{ID: uuid.NewString(), TenantID: tenant, ChannelID: channelID, UserID: staff.id, ZaloUserID: staff.zalo, Name: staff.name, Status: "active"})
 		if staff.id != manager {
-			create(&models.ZaloWhitelist{ID: uuid.NewString(), TenantID: tenant, ChannelID: oaID, UserID: staff.id, ZaloUserID: staff.zalo, Name: staff.name, Status: "active"})
+			whitelist := models.ZaloWhitelist{ID: uuid.NewString(), TenantID: tenant, ChannelID: oaID, UserID: staff.id, ZaloUserID: staff.zalo, Name: staff.name, Status: "active"}
+			create(&whitelist)
+			create(&models.CRMGroupEmployee{GroupID: group.ID, ZaloWhitelistID: whitelist.ID})
 		}
 		create(&models.PersonalZaloThreadApproval{ChannelID: channelID,
 			AccountExternalID: account, ThreadType: personalZaloThreadUser, ThreadID: staff.zalo, Present: true,
@@ -135,6 +141,11 @@ func TestPersonalZaloDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 		!strings.Contains(preview["reply"], "15:00") || !strings.Contains(preview["reply"], "14:30") {
 		t.Fatalf("preview = %v", preview)
 	}
+	groupPreview := send(turn(managerZalo, "Gửi vào nhóm: Nhóm khuyến mãi nội bộ"))
+	if !strings.Contains(groupPreview["reply"], "gửi vào nhóm nội bộ Nhóm khuyến mãi nội bộ") ||
+		!strings.Contains(groupPreview["reply"], "tag người phụ trách") {
+		t.Fatalf("group preview = %v", groupPreview)
+	}
 	var cards int64
 	must(db.DB.Model(&models.ManagedInternalWork{}).Where("tenant_id = ?", tenant).Count(&cards).Error)
 	if cards != 0 {
@@ -157,7 +168,7 @@ func TestPersonalZaloDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 	}
 	byAssignee := map[string]casework.ManagedWorkView{}
 	for _, item := range items {
-		if item.AttachmentCount != 3 || item.BatchID != items[0].BatchID {
+		if item.AttachmentCount != 3 || item.BatchID != items[0].BatchID || item.DeliveryGroupID != group.ID {
 			t.Fatalf("group+files = %+v", item)
 		}
 		byAssignee[item.AssigneeID] = item

@@ -28,16 +28,17 @@ var (
 )
 
 type ManagedCreateInput struct {
-	TenantID, CreatorUserID, IdempotencyKey                            string
-	SourceChannelID, SourceThreadType, SourceThreadID, SourceMessageID string
-	Title, Detail, Evidence                                            string
-	AssigneeUserIDs, AssigneeWhitelistIDs                              []string
-	ExpectedWhitelistUsers                                             map[string]string
-	Attachments                                                        []models.WorkAttachmentSource
-	ArchivedFiles                                                      []ManagedArchivedFile
-	At                                                                 time.Time
-	DueAt, RemindAt                                                    *time.Time
-	ReminderEveryMinutes                                               int
+	TenantID, CreatorUserID, IdempotencyKey                                 string
+	SourceChannelID, SourceThreadType, SourceThreadID, SourceMessageID      string
+	Title, Detail, Evidence                                                 string
+	DeliveryGroupID, ExpectedDeliveryGroupZaloID, ExpectedDeliveryGroupOAID string
+	AssigneeUserIDs, AssigneeWhitelistIDs                                   []string
+	ExpectedWhitelistUsers                                                  map[string]string
+	Attachments                                                             []models.WorkAttachmentSource
+	ArchivedFiles                                                           []ManagedArchivedFile
+	At                                                                      time.Time
+	DueAt, RemindAt                                                         *time.Time
+	ReminderEveryMinutes                                                    int
 	// Confirm runs in the write transaction for verified chat confirmations.
 	// It can check and consume the expected draft revision.
 	Confirm func(*gorm.DB, ManagedBatchResult) error
@@ -53,6 +54,7 @@ type ManagedWorkView struct {
 	models.CustomerCase
 	BatchID         string     `json:"batch_id,omitempty"`
 	CreatorUserID   string     `json:"creator_user_id,omitempty"`
+	DeliveryGroupID string     `json:"delivery_group_id,omitempty"`
 	DueAt           *time.Time `json:"due_at,omitempty"`
 	ETA             *time.Time `json:"eta,omitempty"`
 	Position        int64      `json:"position"`
@@ -178,14 +180,14 @@ func managedCreationRecipients(tx *gorm.DB, input ManagedCreateInput) ([]models.
 		if input.ExpectedWhitelistUsers != nil && input.ExpectedWhitelistUsers[id] != identity.UserID {
 			return nil, ErrManagedRecipient
 		}
-		recipient, err := managedRecipient(tx, input.TenantID, identity.UserID, "", true)
+		recipient, err := managedBatchRecipient(tx, input, identity.UserID)
 		if err != nil {
 			return nil, err
 		}
 		byUser[identity.UserID] = recipient
 	}
 	for _, id := range input.AssigneeUserIDs {
-		recipient, err := managedRecipient(tx, input.TenantID, id, "", true)
+		recipient, err := managedBatchRecipient(tx, input, id)
 		if err != nil {
 			return nil, err
 		}
@@ -199,6 +201,20 @@ func managedCreationRecipients(tx *gorm.DB, input ManagedCreateInput) ([]models.
 		recipients = append(recipients, recipient)
 	}
 	return recipients, nil
+}
+
+func managedBatchRecipient(tx *gorm.DB, input ManagedCreateInput, userID string) (models.ZaloWhitelist, error) {
+	if input.DeliveryGroupID == "" {
+		return managedRecipient(tx, input.TenantID, userID, "", true)
+	}
+	group, err := ManagedWorkGroupDestinationTx(tx, input.TenantID, input.DeliveryGroupID, userID, "", true)
+	if err != nil {
+		return models.ZaloWhitelist{}, err
+	}
+	if input.ExpectedDeliveryGroupZaloID != "" && (group.ZaloGroupID != input.ExpectedDeliveryGroupZaloID || group.Channel.ID != input.ExpectedDeliveryGroupOAID) {
+		return models.ZaloWhitelist{}, ErrManagedGroupDestination
+	}
+	return managedRecipient(tx, input.TenantID, userID, group.WhitelistID, true)
 }
 
 func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.InternalWorkBatch, recipient models.ZaloWhitelist) (ManagedWorkView, error) {
@@ -226,9 +242,17 @@ func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.Inter
 		AssigneeID: recipient.UserID, AssigneeWhitelistID: recipient.ID, AssigneeZaloID: recipient.ZaloUserID, AssigneeName: name,
 		CreatedAt: input.At, UpdatedAt: input.At,
 	}
-	managed := models.ManagedInternalWork{CaseID: work.ID, TenantID: work.TenantID, BatchID: batch.ID,
+	managed := models.ManagedInternalWork{CaseID: work.ID, TenantID: work.TenantID, BatchID: batch.ID, DeliveryGroupID: input.DeliveryGroupID,
 		CreatorUserID: actor.ID, DueAt: batch.DueAt, Version: 1, Position: input.At.UnixMilli(),
 		CreatedAt: input.At, UpdatedAt: input.At}
+	if input.DeliveryGroupID != "" {
+		var group models.CRMGroup
+		if err := tx.Select("channel_id", "zalo_group_id").
+			Where("tenant_id = ? AND id = ?", input.TenantID, input.DeliveryGroupID).Take(&group).Error; err != nil {
+			return view, err
+		}
+		managed.DeliveryGroupZaloID, managed.DeliveryGroupOAID = strings.TrimSpace(group.ZaloGroupID), group.ChannelID
+	}
 	if err := tx.Create(&work).Error; err != nil {
 		return view, err
 	}
@@ -256,7 +280,7 @@ func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.Inter
 			return view, err
 		}
 	}
-	return ManagedWorkView{CustomerCase: work, BatchID: batch.ID, CreatorUserID: actor.ID, DueAt: batch.DueAt,
+	return ManagedWorkView{CustomerCase: work, BatchID: batch.ID, CreatorUserID: actor.ID, DueAt: batch.DueAt, DeliveryGroupID: input.DeliveryGroupID,
 		Version: 1, Position: managed.Position, NextReminderAt: managedUTC(input.RemindAt), CanManage: true, CanProgress: true,
 		AttachmentCount: len(input.Attachments) + len(input.ArchivedFiles)}, nil
 }
@@ -283,7 +307,7 @@ func loadRepeatedManagedBatch(tx *gorm.DB, batch models.InternalWorkBatch, resul
 
 func managedBoardRows(tx *gorm.DB, tenantID string) *gorm.DB {
 	return tx.Model(&models.CustomerCase{}).
-		Select(`customer_cases.*, m.batch_id, m.creator_user_id, m.due_at, m.eta,
+		Select(`customer_cases.*, m.batch_id, m.creator_user_id, m.delivery_group_id, m.due_at, m.eta,
 			COALESCE(m.position, 0) AS position, COALESCE(m.version, 0) AS version,
 			(SELECT MIN(s.next_run_at) FROM internal_work_reminder_schedules s WHERE s.tenant_id = customer_cases.tenant_id AND s.case_id = customer_cases.id AND s.kind <> 'assigned' AND s.is_active = 1) AS next_reminder_at,
 			(SELECT COUNT(*) FROM internal_work_attachments a WHERE a.tenant_id = customer_cases.tenant_id AND a.case_id = customer_cases.id) AS attachment_count`).

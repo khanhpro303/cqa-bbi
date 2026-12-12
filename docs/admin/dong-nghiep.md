@@ -8,8 +8,12 @@
 
 ## Sử dụng
 
-- Nhắn riêng Đồng nghiệp, ví dụ «Giao việc cho @Bbi Mia Mỹ Anh và @Bbi - Châu Châu thông báo KM2702, KM2701 và KM2612, hạn 15:00 hôm nay, gửi kèm PDF». Có thể gửi file trong lượt chat tiếp theo. Kiểm tra bản tóm tắt và trả lời **Giao việc** để tạo thẻ.
+- Nhắn riêng Đồng nghiệp, ví dụ «Giao việc cho @Bbi Mia Mỹ Anh và @Bbi - Châu Châu thông báo KM2702, KM2701 và KM2612, hạn 15:00 hôm nay, gửi kèm PDF». Có thể gửi file trong lượt chat tiếp theo. Để giao trong nhóm, nhắn `Gửi vào nhóm: <tên nhóm CRM>` trước khi xác nhận. Kiểm tra bản tóm tắt và trả lời **Giao việc** để tạo thẻ.
 - Vào **Ghi nhớ hội thoại → Việc nội bộ** để xem Kanban hoặc Danh sách. Dùng nút **Tạo việc** để giao thủ công. Tại thẻ có thể chọn lịch nhắc một lần, hằng ngày hoặc hằng tuần, xem trạng thái gửi, kéo thả và cập nhật giờ dự kiến.
 - Tra theo mã việc hoặc mã chương trình, ví dụ «Việc KM2702 tới đâu rồi?». Khi cập nhật từ chat riêng, gửi mã trên tin nhắc, ví dụ «T123456789012 đang làm, dự kiến 14:50 hôm nay». Trạng thái **Đã xong** dừng những lịch còn chờ của thẻ đó.
 
-Lịch được lưu trong CQA và kiểm tra mỗi phút. Tin giao việc và tin nhắc gửi riêng qua OA đến nhân viên đã liên kết. PDF và ảnh đi kèm dưới dạng liên kết riêng tư, cần đăng nhập CQA và có quyền xem thẻ. Công cụ MCP trong lượt model dùng để tra cứu và kiểm tra người nhận. Thao tác ghi được thực hiện qua lượt chat đã xác thực hoặc giao diện CQA. Bản đầu xử lý chat riêng. Tag thực trong nhóm, tệp đính kèm trực tiếp qua Zalo và chuyển tiếp phản hồi từ OA thuộc phần cần kiểm chứng thêm trên kênh.
+Lịch được lưu trong CQA và kiểm tra mỗi phút. Mặc định, OA gửi riêng từng nhân viên đã liên kết. Người giao có thể đổi **Gửi qua** sang nhóm Zalo nội bộ khi tạo việc trên Kanban. Nhóm phải là GMF do OA quản lý, có liên kết CRM và danh sách thành viên trùng với danh sách nhân viên whitelist đang hoạt động trên OA đó. Khi nguồn nhóm hoặc thành viên thay đổi, CQA ghi lý do dừng trong lịch sử.
+
+Tin giao việc gửi trực tiếp PDF tối đa 5 MB và ảnh JPG/PNG tối đa 1 MB. Nếu giao chung một đợt trong nhóm, mỗi tài liệu giống nhau chỉ gửi một lần. Tin giao và tin nhắc tag UID của người phụ trách. Với tệp kênh từ chối hoặc không hỗ trợ, có thể mở liên kết trên tin để xem bản gốc sau khi đăng nhập CQA. Tin nhắc định kỳ kèm liên kết thẻ. Lịch sử hiển thị kết quả từng tệp.
+
+Công cụ MCP trong lượt model dùng để tra cứu và kiểm tra người nhận. Thao tác ghi được thực hiện qua lượt chat đã xác thực hoặc giao diện CQA. Nhân viên cập nhật tiến độ bằng cách nhắn riêng chatbot Đồng nghiệp kèm mã việc.

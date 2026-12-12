@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
@@ -95,24 +96,30 @@ func (s *Scheduler) deliverDongNghiepReminder(ctx context.Context, schedule mode
 	if err != nil || stop {
 		return err
 	}
-	target := internalWorkAlertTarget{
-		Kind:    "assignee",
-		StaffID: work.AssigneeWhitelistID,
-		UserID:  work.AssigneeID,
-	}
-	oa, recipient, err := resolveInternalWorkStaff(ctx, schedule.TenantID, work.ChannelID, target)
+	destination, err := resolveDongNghiepDestination(ctx, work, managed)
 	if err != nil {
+		if delivery.Status == "sent" {
+			return finishDongNghiepOccurrence(ctx, schedule, now)
+		}
+		return skipChangedDongNghiepDelivery(ctx, schedule, delivery, now)
+	}
+	sender, err := dongNghiepReminderSenderFor(destination.channel)
+	if err != nil {
+		if delivery.Status == "sent" {
+			return releaseDongNghiepClaim(ctx, schedule, now)
+		}
 		return failDongNghiepDelivery(ctx, schedule, delivery, now, err, false)
 	}
-	if recipient == "" || !currentDongNghiepRecipient(ctx, schedule.TenantID, work.AssigneeID, oa.ID, recipient) {
-		return failDongNghiepDelivery(ctx, schedule, delivery, now, errors.New("assignee has no active Zalo OA identity"), false)
+	authorize := func(sendCtx context.Context) error {
+		return authorizeDongNghiepOutbound(sendCtx, sender, destination, schedule, work, managed)
 	}
-
+	if delivery.Status == "sent" {
+		if err := sendDongNghiepMediaParts(ctx, sender, destination, schedule, work, managed, authorize, now); err != nil {
+			return err
+		}
+		return finishDongNghiepOccurrence(ctx, schedule, now)
+	}
 	body := dongNghiepReminderBody(ctx, schedule, work, managed)
-	sender, err := dongNghiepReminderSenderFor(oa)
-	if err != nil {
-		return failDongNghiepDelivery(ctx, schedule, delivery, now, err, false)
-	}
 	// Reauthorize and verify the exact work/schedule/recipient tuple immediately
 	// before changing the durable receipt to sending. This closes the common
 	// race where the task is completed or staff access is revoked while the
@@ -120,14 +127,17 @@ func (s *Scheduler) deliverDongNghiepReminder(ctx context.Context, schedule mode
 	if err := casework.CanAssignManagedWork(ctx, schedule.TenantID, managed.CreatorUserID, work.AssigneeID); err != nil {
 		return skipUnauthorizedDongNghiepDelivery(ctx, schedule, delivery, now)
 	}
-	if !currentDongNghiepDeliveryTarget(ctx, schedule, work, oa.ID, recipient) {
-		return skipChangedDongNghiepDelivery(ctx, schedule, delivery, now)
+	if err := authorize(ctx); err != nil {
+		if errors.Is(err, errDongNghiepDestinationChanged) {
+			return skipChangedDongNghiepDelivery(ctx, schedule, delivery, now)
+		}
+		return failDongNghiepDelivery(ctx, schedule, delivery, now, err, false)
 	}
 	sending := db.DB.WithContext(ctx).Model(&models.InternalWorkReminderDelivery{}).
 		Where("id = ? AND status IN ?", delivery.ID, []string{"pending", "failed"}).
 		Updates(map[string]any{
-			"recipient_channel_id": oa.ID,
-			"recipient_zalo_id":    recipient,
+			"recipient_channel_id": destination.channel.ID,
+			"recipient_zalo_id":    destination.id,
 			"status":               "sending",
 			"attempted_at":         now,
 			"error":                "",
@@ -139,10 +149,25 @@ func (s *Scheduler) deliverDongNghiepReminder(ctx context.Context, schedule mode
 	if sending.RowsAffected != 1 {
 		return releaseDongNghiepClaim(ctx, schedule, now)
 	}
-	if err := sender.SendTextMessage(ctx, recipient, body); err != nil {
+	var messageID string
+	if destination.isGroup() {
+		messageID, err = sender.(dongNghiepGroupSender).SendInternalWorkMention(ctx, destination.id, destination.mentionUID, body, authorize)
+	} else {
+		err = sender.SendTextMessage(ctx, destination.id, body)
+	}
+	if errors.Is(err, errDongNghiepDestinationChanged) {
+		return skipChangedDongNghiepDelivery(ctx, schedule, delivery, now)
+	}
+	if err != nil {
 		return failDongNghiepDelivery(ctx, schedule, delivery, now, err, dongNghiepDeliveryUnconfirmed(err))
 	}
-	return completeDongNghiepDelivery(ctx, schedule, delivery, work, now)
+	if err := completeDongNghiepDelivery(ctx, schedule, delivery, work, messageID, now); err != nil {
+		return err
+	}
+	if err := sendDongNghiepMediaParts(ctx, sender, destination, schedule, work, managed, authorize, now); err != nil {
+		return err
+	}
+	return finishDongNghiepOccurrence(ctx, schedule, now)
 }
 
 func currentDongNghiepDeliveryTarget(ctx context.Context, schedule models.InternalWorkReminderSchedule,
@@ -213,10 +238,13 @@ func prepareDongNghiepDelivery(ctx context.Context, schedule models.InternalWork
 			return err
 		}
 		if work.Status == "resolved" || work.Status == "cancelled" {
+			if delivery.Status == "sent" {
+				return deactivateDongNghiepSchedule(tx, schedule, now)
+			}
 			return skipDongNghiepDelivery(tx, schedule, delivery, now, "work is "+work.Status)
 		}
 		switch delivery.Status {
-		case "sent", "skipped":
+		case "skipped":
 			return advanceDongNghiepSchedule(tx, schedule, now)
 		case "unconfirmed":
 			return deactivateDongNghiepSchedule(tx, schedule, now)
@@ -239,7 +267,7 @@ func prepareDongNghiepDelivery(ctx context.Context, schedule models.InternalWork
 		return work, managed, delivery, true, err
 	}
 	stop := work.ID == "" || managed.CaseID == "" || work.Status == "resolved" || work.Status == "cancelled" ||
-		delivery.Status == "sent" || delivery.Status == "skipped" || delivery.Status == "unconfirmed" || delivery.Status == "sending"
+		delivery.Status == "skipped" || delivery.Status == "unconfirmed" || delivery.Status == "sending"
 	return work, managed, delivery, stop, nil
 }
 
@@ -257,6 +285,9 @@ func dongNghiepReminderBody(ctx context.Context, schedule models.InternalWorkRem
 		fmt.Fprintf(&b, "⏰ Nhắc việc %s\n%s", work.DisplayRef(), strings.TrimSpace(work.Title))
 	}
 	if detail := strings.TrimSpace(work.Detail); detail != "" && detail != strings.TrimSpace(work.Title) {
+		if managed.DeliveryGroupID != "" {
+			detail = zaloHandoverPhrase(detail, 600)
+		}
 		fmt.Fprintf(&b, "\n\n%s", detail)
 	}
 	if managed.DueAt != nil {
@@ -271,6 +302,12 @@ func dongNghiepReminderBody(ctx context.Context, schedule models.InternalWorkRem
 		b.WriteString("\n\nBạn đã xong chưa? Nếu chưa, cho mình biết dự kiến khi nào xong nhé.")
 	}
 	fmt.Fprintf(&b, "\nNhắn riêng chatbot Đồng nghiệp kèm mã %s để cập nhật.", work.DisplayRef())
+	if managed.DeliveryGroupID != "" {
+		base := strings.TrimRight(notifications.AppBaseURL(work.TenantID), "/")
+		query := url.Values{"tab": {"internal-work"}, "case": {work.ID}}
+		fmt.Fprintf(&b, "\n\nXem việc và tài liệu: %s/%s/chat-memory?%s", base, url.PathEscape(work.TenantID), query.Encode())
+		return b.String()
+	}
 
 	var attachments []models.InternalWorkAttachment
 	if db.DB != nil && db.DB.WithContext(ctx).Where("tenant_id = ? AND case_id = ?", work.TenantID, work.ID).
@@ -295,15 +332,15 @@ func dongNghiepReminderBody(ctx context.Context, schedule models.InternalWorkRem
 }
 
 func completeDongNghiepDelivery(ctx context.Context, schedule models.InternalWorkReminderSchedule,
-	delivery models.InternalWorkReminderDelivery, work models.CustomerCase, now time.Time,
+	delivery models.InternalWorkReminderDelivery, work models.CustomerCase, messageID string, now time.Time,
 ) error {
-	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&models.InternalWorkReminderDelivery{}).Where("id = ? AND status = ?", delivery.ID, "sending").
-			Updates(map[string]any{"status": "sent", "sent_at": now, "updated_at": now}).Error; err != nil {
-			return err
-		}
-		if err := advanceDongNghiepSchedule(tx, schedule, now); err != nil {
-			return err
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return db.DB.WithContext(saveCtx).Transaction(func(tx *gorm.DB) error {
+		saved := tx.Model(&models.InternalWorkReminderDelivery{}).Where("id = ? AND status = ?", delivery.ID, "sending").
+			Updates(map[string]any{"status": "sent", "sent_at": now, "updated_at": now, "message_id": messageID})
+		if saved.Error != nil || saved.RowsAffected != 1 {
+			return saved.Error
 		}
 		text := "Đồng nghiệp đã gửi nhắc việc cho " + firstNonEmpty(work.AssigneeName, "người phụ trách")
 		return tx.Create(&models.CustomerCaseEvent{
@@ -432,6 +469,9 @@ func markStaleDongNghiepDeliveries(ctx context.Context, now time.Time) {
 
 func dongNghiepDeliveryUnconfirmed(err error) bool {
 	if err == nil {
+		return false
+	}
+	if errors.Is(err, channels.ErrInternalWorkUnavailable) || errors.Is(err, errDongNghiepRosterUnavailable) {
 		return false
 	}
 	text := strings.ToLower(err.Error())
