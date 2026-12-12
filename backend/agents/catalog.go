@@ -19,6 +19,7 @@ const (
 	ToolGroupComplaints     = "complaints"
 	ToolGroupReconciliation = "reconciliation"
 	ToolGroupSales          = "sales"
+	ToolGroupInternalWork   = "internal_work"
 )
 
 // ToolInfo describes one MCP tool of /mcp/erp/:tenantId for agent settings.
@@ -74,6 +75,11 @@ var toolCatalog = []ToolInfo{
 	{Name: ToolSalesMissionOffer, Group: ToolGroupSales, Tiers: bothTiers, Writes: true},
 	{Name: ToolSalesMissionClose, Group: ToolGroupSales, Tiers: bothTiers, Writes: true},
 	{Name: ToolSalesMissionAsk, Group: ToolGroupSales, Tiers: bothTiers, Writes: true},
+	{Name: ToolInternalWorkFind, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}},
+	{Name: ToolInternalWorkPlan, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
+	{Name: ToolInternalWorkCommit, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
+	{Name: ToolInternalWorkProgress, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
+	{Name: ToolInternalWorkReminder, Group: ToolGroupInternalWork, Tiers: []string{TierPrivate}, Writes: true},
 }
 
 // Tool names the prompt composer and the worker look for.
@@ -94,9 +100,14 @@ const (
 	ToolPurchaseHistory   = "customer_purchase_history"
 	toolCartPrefix        = "order_cart_"
 	// Sales missions (package salesmissions).
-	ToolSalesMissionOffer = "sales_mission_offer"
-	ToolSalesMissionClose = "sales_mission_close"
-	ToolSalesMissionAsk   = "sales_mission_ask_manager"
+	ToolSalesMissionOffer    = "sales_mission_offer"
+	ToolSalesMissionClose    = "sales_mission_close"
+	ToolSalesMissionAsk      = "sales_mission_ask_manager"
+	ToolInternalWorkFind     = "internal_work_find"
+	ToolInternalWorkPlan     = "internal_work_plan"
+	ToolInternalWorkCommit   = "internal_work_commit"
+	ToolInternalWorkProgress = "internal_work_progress"
+	ToolInternalWorkReminder = "internal_work_reminder"
 )
 
 // SalesRequiredTools are ticked on every sales agent and on no other agent.
@@ -134,7 +145,7 @@ func ToolWrites(name string) bool {
 func AllToolNames() []string {
 	names := make([]string, 0, len(toolCatalog))
 	for _, t := range toolCatalog {
-		if t.Group == ToolGroupSales || !toolServesTier(t, TierPublic) || !toolServesTier(t, TierPrivate) {
+		if t.Group == ToolGroupSales || t.Group == ToolGroupInternalWork || !toolServesTier(t, TierPublic) || !toolServesTier(t, TierPrivate) {
 			continue
 		}
 		names = append(names, t.Name)

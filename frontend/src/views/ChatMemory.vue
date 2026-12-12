@@ -17,7 +17,15 @@
     </v-card>
 
     <v-card v-if="tab === 'internal-work' && canInternalWork" class="pa-4">
+      <div class="d-flex justify-end mb-3">
+        <v-btn-toggle v-model="internalWorkView" mandatory density="compact" variant="outlined" color="primary">
+          <v-btn value="board" prepend-icon="mdi-view-column-outline">Kanban</v-btn>
+          <v-btn value="list" prepend-icon="mdi-format-list-bulleted">Danh sách</v-btn>
+        </v-btn-toggle>
+      </div>
+      <ManagedInternalWorkBoard v-show="internalWorkView === 'board'" :tenant-id="tenantId" />
       <CasesPanel
+        v-show="internalWorkView === 'list'"
         :tenant-id="tenantId"
         case-kind="internal_work"
         :can-manage-assignees="isAdmin"
@@ -335,6 +343,7 @@ import { hasTenantPermission, useAuthStore } from '../stores/auth'
 import SessionTable from '../components/chat-memory/SessionTable.vue'
 import ChannelBadge from '../components/chat-memory/ChannelBadge.vue'
 import CasesPanel from '../components/chat-memory/CasesPanel.vue'
+import ManagedInternalWorkBoard from '../components/chat-memory/ManagedInternalWorkBoard.vue'
 import EvidenceTranscript from '../components/EvidenceTranscript.vue'
 import CustomerMemoryCard from '../components/chat-memory/CustomerMemoryCard.vue'
 import RecommendationInsightsPanel from '../components/chat-memory/RecommendationInsightsPanel.vue'
@@ -348,6 +357,7 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const tenantId = computed(() => route.params.tenantId as string)
+const internalWorkView = ref<'board' | 'list'>('board')
 const perPage = 20
 
 const authStore = useAuthStore()

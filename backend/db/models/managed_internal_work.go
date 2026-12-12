@@ -1,0 +1,82 @@
+package models
+
+import "time"
+
+type InternalWorkStaffProfile struct {
+	TenantID      string    `gorm:"type:char(36);primaryKey" json:"tenant_id"`
+	UserID        string    `gorm:"type:char(36);primaryKey" json:"user_id"`
+	JobTitle      string    `gorm:"type:varchar(120);not null;default:''" json:"job_title"`
+	Department    string    `gorm:"type:varchar(120);not null;default:''" json:"department"`
+	ManagerUserID string    `gorm:"type:char(36);not null;default:'';index" json:"manager_user_id"`
+	CanAssignAll  bool      `gorm:"not null;default:false" json:"can_assign_all"`
+	CreatedAt     time.Time `gorm:"not null" json:"created_at"`
+	UpdatedAt     time.Time `gorm:"not null" json:"updated_at"`
+}
+
+type InternalWorkAssignmentGrant struct {
+	TenantID       string    `gorm:"type:char(36);primaryKey" json:"tenant_id"`
+	GrantorUserID  string    `gorm:"type:char(36);primaryKey" json:"grantor_user_id"`
+	AssigneeUserID string    `gorm:"type:char(36);primaryKey" json:"assignee_user_id"`
+	CreatedAt      time.Time `gorm:"not null" json:"created_at"`
+}
+
+type InternalWorkBatch struct {
+	ID              string     `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID        string     `gorm:"type:char(36);not null;uniqueIndex:uidx_managed_work_batch_key,priority:1;index" json:"tenant_id"`
+	IdempotencyKey  string     `gorm:"type:varchar(160);not null;uniqueIndex:uidx_managed_work_batch_key,priority:2" json:"-"`
+	CreatorUserID   string     `gorm:"type:char(36);not null;index" json:"creator_user_id"`
+	SourceChannelID string     `gorm:"type:char(36)" json:"-"`
+	SourceThreadID  string     `gorm:"type:varchar(255)" json:"-"`
+	SourceMessageID string     `gorm:"type:varchar(128)" json:"-"`
+	Title           string     `gorm:"type:varchar(255);not null" json:"title"`
+	Detail          string     `gorm:"type:text" json:"detail"`
+	DueAt           *time.Time `gorm:"index" json:"due_at,omitempty"`
+	CreatedAt       time.Time  `gorm:"not null" json:"created_at"`
+}
+
+type ManagedInternalWork struct {
+	CaseID        string     `gorm:"type:char(36);primaryKey" json:"case_id"`
+	TenantID      string     `gorm:"type:char(36);not null;index:idx_managed_work_board,priority:1" json:"tenant_id"`
+	BatchID       string     `gorm:"type:char(36);not null;index" json:"batch_id"`
+	CreatorUserID string     `gorm:"type:char(36);not null;index" json:"creator_user_id"`
+	DueAt         *time.Time `gorm:"index" json:"due_at,omitempty"`
+	ETA           *time.Time `json:"eta,omitempty"`
+	Position      int64      `gorm:"not null;default:0" json:"position"`
+	Version       uint64     `gorm:"not null;default:1" json:"version"`
+	CreatedAt     time.Time  `gorm:"not null" json:"created_at"`
+	UpdatedAt     time.Time  `gorm:"not null" json:"updated_at"`
+}
+
+type InternalWorkReminderSchedule struct {
+	ID              string     `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID        string     `gorm:"type:char(36);not null;uniqueIndex:uidx_work_reminder_case,priority:1;index" json:"tenant_id"`
+	CaseID          string     `gorm:"type:char(36);not null;uniqueIndex:uidx_work_reminder_case,priority:2" json:"case_id"`
+	Kind            string     `gorm:"type:varchar(12);not null;uniqueIndex:uidx_work_reminder_case,priority:3" json:"kind"`
+	NextRunAt       *time.Time `gorm:"index:idx_work_reminder_due,priority:2" json:"next_run_at,omitempty"`
+	IntervalMinutes int        `gorm:"not null;default:0" json:"interval_minutes"`
+	MaxRuns         int        `gorm:"not null;default:1" json:"max_runs"`
+	RunCount        int        `gorm:"not null;default:0" json:"run_count"`
+	IsActive        bool       `gorm:"not null;default:true;index:idx_work_reminder_due,priority:1" json:"is_active"`
+	Version         uint64     `gorm:"not null;default:1" json:"version"`
+	ClaimToken      string     `gorm:"type:char(36);not null;default:'';index" json:"-"`
+	ClaimedUntil    *time.Time `gorm:"index" json:"-"`
+	CreatedAt       time.Time  `gorm:"not null" json:"created_at"`
+	UpdatedAt       time.Time  `gorm:"not null" json:"updated_at"`
+}
+
+type InternalWorkReminderDelivery struct {
+	ID                 string     `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID           string     `gorm:"type:char(36);not null;uniqueIndex:uidx_work_reminder_occurrence,priority:1;index" json:"tenant_id"`
+	ScheduleID         string     `gorm:"type:char(36);not null;index" json:"schedule_id"`
+	CaseID             string     `gorm:"type:char(36);not null;index" json:"case_id"`
+	OccurrenceKey      string     `gorm:"type:varchar(160);not null;uniqueIndex:uidx_work_reminder_occurrence,priority:2" json:"occurrence_key"`
+	RecipientChannelID string     `gorm:"type:char(36);not null;default:''" json:"recipient_channel_id"`
+	RecipientZaloID    string     `gorm:"type:varchar(128);not null;default:''" json:"recipient_zalo_id"`
+	Status             string     `gorm:"type:varchar(20);not null;default:'pending';index" json:"status"`
+	MessageID          string     `gorm:"type:varchar(255);not null;default:''" json:"message_id,omitempty"`
+	Error              string     `gorm:"type:varchar(1000);not null;default:''" json:"error,omitempty"`
+	AttemptedAt        *time.Time `json:"attempted_at,omitempty"`
+	SentAt             *time.Time `json:"sent_at,omitempty"`
+	CreatedAt          time.Time  `gorm:"not null" json:"created_at"`
+	UpdatedAt          time.Time  `gorm:"not null" json:"updated_at"`
+}

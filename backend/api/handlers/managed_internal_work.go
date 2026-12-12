@@ -1,0 +1,265 @@
+package handlers
+
+import (
+	"errors"
+	"io"
+	"log"
+	"mime/multipart"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm"
+)
+
+func managedWorkScope(c *gin.Context) casework.ManagedWorkScope {
+	return casework.ManagedWorkScope{TenantID: middleware.GetTenantID(c), UserID: middleware.GetUserID(c)}
+}
+
+func ListManagedInternalWork(c *gin.Context) {
+	items, err := casework.ListManagedWork(c.Request.Context(), managedWorkScope(c))
+	if err != nil {
+		writeManagedWorkError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+}
+
+func ManagedInternalWorkOptions(c *gin.Context) {
+	scope := managedWorkScope(c)
+	employees, err := casework.ListAssignableManagedStaff(c.Request.Context(), scope.TenantID, scope.UserID)
+	if err != nil {
+		writeManagedWorkError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"can_create": len(employees) > 0, "employees": employees})
+}
+
+func CreateManagedInternalWork(c *gin.Context) {
+	requestLimit := int64(casework.ManagedUploadMaxFiles*casework.ManagedUploadMaxBytes + (64 << 10))
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, requestLimit)
+	if err := c.Request.ParseMultipartForm(1 << 20); err != nil {
+		writeManagedWorkError(c, casework.ErrManagedInvalid)
+		return
+	}
+	defer c.Request.MultipartForm.RemoveAll()
+	scope := managedWorkScope(c)
+	input, err := parseManagedWorkForm(c.Request.MultipartForm, scope)
+	if err != nil {
+		writeManagedWorkError(c, err)
+		return
+	}
+	for _, assignee := range input.AssigneeUserIDs {
+		if err := casework.CanAssignManagedWork(c.Request.Context(), scope.TenantID, scope.UserID, assignee); err != nil {
+			writeManagedWorkError(c, err)
+			return
+		}
+	}
+	uploads, err := readManagedUploads(c.Request.MultipartForm.File["attachments"])
+	if err != nil {
+		writeManagedWorkError(c, err)
+		return
+	}
+	archived, cleanup, err := casework.StageManagedUploads(scope.TenantID, uploads)
+	if err != nil {
+		writeManagedWorkError(c, err)
+		return
+	}
+	input.ArchivedFiles = archived
+	result, err := casework.CreateManagedBatch(c.Request.Context(), input)
+	if err != nil || result.Repeated {
+		cleanup()
+	}
+	if err != nil {
+		writeManagedWorkError(c, err)
+		return
+	}
+	status := http.StatusCreated
+	if result.Repeated {
+		status = http.StatusOK
+	}
+	c.JSON(status, result)
+}
+
+func parseManagedWorkForm(form *multipart.Form, scope casework.ManagedWorkScope) (casework.ManagedCreateInput, error) {
+	var input casework.ManagedCreateInput
+	value := func(key string) string {
+		if values := form.Value[key]; len(values) == 1 {
+			return strings.TrimSpace(values[0])
+		}
+		return ""
+	}
+	requestID := value("client_request_id")
+	if requestID == "" || len(requestID) > 100 || len(form.Value["assignee_ids"]) == 0 || len(form.Value["assignee_ids"]) > 20 {
+		return input, casework.ErrManagedInvalid
+	}
+	due, err := optionalManagedTime(value("due_at"))
+	if err != nil {
+		return input, err
+	}
+	remind, err := optionalManagedTime(value("reminder_at"))
+	if err != nil {
+		return input, err
+	}
+	interval := 0
+	if raw := value("reminder_every_minutes"); raw != "" {
+		interval, err = strconv.Atoi(raw)
+		if err != nil {
+			return input, casework.ErrManagedInvalid
+		}
+	}
+	return casework.ManagedCreateInput{
+		TenantID: scope.TenantID, CreatorUserID: scope.UserID, IdempotencyKey: "web:" + requestID,
+		Title: value("title"), Detail: value("detail"), AssigneeUserIDs: form.Value["assignee_ids"],
+		DueAt: due, RemindAt: remind, ReminderEveryMinutes: interval,
+	}, nil
+}
+
+func optionalManagedTime(raw string) (*time.Time, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	value, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return nil, casework.ErrManagedInvalid
+	}
+	return &value, nil
+}
+
+func readManagedUploads(files []*multipart.FileHeader) ([]casework.ManagedUpload, error) {
+	if len(files) > casework.ManagedUploadMaxFiles {
+		return nil, casework.ErrManagedUpload
+	}
+	uploads := make([]casework.ManagedUpload, 0, len(files))
+	for _, file := range files {
+		if file.Size <= 0 || file.Size > casework.ManagedUploadMaxBytes {
+			return nil, casework.ErrManagedUpload
+		}
+		part, err := file.Open()
+		if err != nil {
+			return nil, err
+		}
+		data, err := io.ReadAll(io.LimitReader(part, casework.ManagedUploadMaxBytes+1))
+		_ = part.Close()
+		if err != nil {
+			return nil, err
+		}
+		uploads = append(uploads, casework.ManagedUpload{Name: file.Filename, Data: data})
+	}
+	return uploads, nil
+}
+
+func UpdateManagedInternalWork(c *gin.Context) {
+	var request struct {
+		Version  uint64     `json:"version"`
+		Status   string     `json:"status"`
+		ETA      *time.Time `json:"eta"`
+		Note     string     `json:"note"`
+		Position *int64     `json:"position"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
+	if err := c.ShouldBindJSON(&request); err != nil {
+		writeManagedWorkError(c, casework.ErrManagedInvalid)
+		return
+	}
+	scope := managedWorkScope(c)
+	item, err := casework.UpdateManagedProgress(c.Request.Context(), casework.ManagedProgressInput{
+		TenantID: scope.TenantID, UserID: scope.UserID, CaseID: c.Param("caseId"),
+		Version: request.Version, Status: request.Status, ETA: request.ETA, Note: request.Note, Position: request.Position,
+	})
+	if err != nil {
+		writeManagedWorkError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"item": item})
+}
+
+func SaveManagedInternalWorkReminder(c *gin.Context) {
+	var request struct {
+		Version      uint64     `json:"version"`
+		RemindAt     *time.Time `json:"reminder_at"`
+		EveryMinutes int        `json:"every_minutes"`
+		Now          bool       `json:"now"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<10)
+	if err := c.ShouldBindJSON(&request); err != nil || request.Version == 0 ||
+		(request.Now && (request.RemindAt != nil || request.EveryMinutes != 0)) {
+		writeManagedWorkError(c, casework.ErrManagedInvalid)
+		return
+	}
+	scope := managedWorkScope(c)
+	item, err := casework.UpdateManagedReminder(c.Request.Context(), casework.ManagedReminderInput{
+		TenantID: scope.TenantID, UserID: scope.UserID, CaseID: c.Param("caseId"), Version: request.Version,
+		RemindAt: request.RemindAt, EveryMinutes: request.EveryMinutes, Now: request.Now,
+	})
+	if err != nil {
+		writeManagedWorkError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"item": item})
+}
+
+func readInternalWorkOrLegacyCase(c *gin.Context, conn *gorm.DB, work *models.CustomerCase) error {
+	tenantID, caseID := middleware.GetTenantID(c), c.Param("caseId")
+	err := caseAccessQuery(c, conn.Where("tenant_id = ? AND id = ?", tenantID, caseID)).Take(work).Error
+	if !c.GetBool(internalWorkOnlyKey) || !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	var candidate models.CustomerCase
+	if err := conn.Select("id").Where("tenant_id = ? AND id = ? AND case_kind = ? AND work_source = ?",
+		tenantID, caseID, casework.Kind, casework.ManagedWorkSource).Take(&candidate).Error; err != nil {
+		return err
+	}
+	view, err := casework.GetManagedWork(c.Request.Context(), managedWorkScope(c), caseID)
+	if err == nil {
+		*work = view.CustomerCase
+	}
+	return err
+}
+
+func managedWorkDetails(c *gin.Context, conn *gorm.DB, work models.CustomerCase, response gin.H) error {
+	view, err := casework.GetManagedWork(c.Request.Context(), managedWorkScope(c), work.ID)
+	if err != nil {
+		return err
+	}
+	var deliveries []struct {
+		ID          string     `json:"id"`
+		Status      string     `json:"status"`
+		AttemptedAt *time.Time `json:"attempted_at"`
+		SentAt      *time.Time `json:"sent_at"`
+		CreatedAt   time.Time  `json:"created_at"`
+	}
+	if err := conn.Model(&models.InternalWorkReminderDelivery{}).
+		Select("id", "status", "attempted_at", "sent_at", "created_at").
+		Where("tenant_id = ? AND case_id = ?", work.TenantID, work.ID).
+		Order("created_at DESC").Limit(100).Find(&deliveries).Error; err != nil {
+		return err
+	}
+	response["managed"], response["reminders"] = view, deliveries
+	return nil
+}
+
+func writeManagedWorkError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, casework.ErrManagedForbidden):
+		c.JSON(http.StatusForbidden, gin.H{"error": "permission_denied", "message": "Bạn không có quyền thực hiện thao tác này."})
+	case errors.Is(err, casework.ErrManagedRecipient):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "recipient_unverified", "message": "Người nhận cần có tài khoản Zalo whitelist đã liên kết và hoạt động."})
+	case errors.Is(err, casework.ErrManagedUpload):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_attachment", "message": "Tệp phải là PDF hoặc ảnh hợp lệ, tối đa 5 MB mỗi tệp."})
+	case errors.Is(err, casework.ErrManagedInvalid):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_managed_work", "message": "Kiểm tra tên việc, người nhận và thời gian nhắc."})
+	case errors.Is(err, casework.ErrManagedConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": "managed_work_conflict", "message": "Việc vừa được cập nhật. Vui lòng thử lại."})
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+	default:
+		log.Printf("[dong-nghiep] dashboard operation failed (%T)", err)
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "managed_work_unavailable"})
+	}
+}

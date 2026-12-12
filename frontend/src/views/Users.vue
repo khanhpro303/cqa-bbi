@@ -117,6 +117,15 @@
                 </td>
                 <td>
                   <v-btn
+                    v-if="canManageMembers"
+                    icon="mdi-clipboard-account-outline"
+                    size="small"
+                    variant="text"
+                    title="Cấu hình giao việc"
+                    :data-testid="`staff-task-settings-${u.user_id}`"
+                    @click="openStaffTaskSettings(u)"
+                  />
+                  <v-btn
                     v-if="canManageMembers && u.role === 'member' && u.user_id !== authStore.user?.id"
                     icon="mdi-shield-edit"
                     size="small"
@@ -533,6 +542,13 @@
     </v-dialog>
 
     <v-snackbar v-model="snack" :color="snackColor" timeout="3000">{{ snackText }}</v-snackbar>
+    <InternalWorkStaffDialog
+      v-model="staffTaskDialog"
+      :tenant-id="tenantId"
+      :user="staffTaskTarget"
+      :users="userStore.users"
+      @saved="showSnack('Đã lưu cấu hình giao việc.', 'success')"
+    />
   </div>
 </template>
 
@@ -547,6 +563,7 @@ import { useAuthStore } from '../stores/auth'
 import { useI18n } from 'vue-i18n'
 import { useTenantEvents } from '../composables/useTenantEvents'
 import { assigneeInitial, buildSystemUserOptions, matchesFoldedSearch, safeZaloAvatarUrl, type SystemUserOption } from '../components/chat-memory/labels'
+import InternalWorkStaffDialog from '../components/users/InternalWorkStaffDialog.vue'
 
 const { t } = useI18n()
 
@@ -578,6 +595,13 @@ const qrDialog = ref(false)
 const whitelistFormRef = ref<any>(null)
 const savingWhitelistUser = ref<Record<string, boolean>>({})
 const savingUserWhitelist = ref<Record<string, boolean>>({})
+const staffTaskDialog = ref(false)
+const staffTaskTarget = ref<TenantUser | null>(null)
+
+function openStaffTaskSettings(user: TenantUser) {
+  staffTaskTarget.value = user
+  staffTaskDialog.value = true
+}
 
 const systemUserOptions = computed(() => buildSystemUserOptions(userStore.users))
 

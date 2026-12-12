@@ -51,6 +51,19 @@
               </span>
             </div>
 
+            <v-sheet v-if="internalWork && managed.version" class="case-info-card pa-3 mb-3 rounded-lg" data-testid="managed-work-schedule">
+              <div class="d-flex flex-wrap ga-x-5 ga-y-2 text-body-2">
+                <span><v-icon size="15">mdi-calendar-clock</v-icon> Hạn: {{ managed.due_at ? formatDateTime(managed.due_at) : 'Chưa có hạn' }}</span>
+                <span><v-icon size="15">mdi-timer-outline</v-icon> Dự kiến: {{ managed.eta ? formatDateTime(managed.eta) : 'Chưa cập nhật' }}</span>
+                <span><v-icon size="15">mdi-bell-outline</v-icon> Nhắc tiếp: {{ managed.next_reminder_at ? formatDateTime(managed.next_reminder_at) : 'Không có lịch' }}</span>
+              </div>
+              <ul v-if="reminders.length" class="text-caption mt-2 pl-4">
+                <li v-for="delivery in reminders" :key="delivery.id">
+                  {{ reminderStatusLabels[delivery.status] || delivery.status }} · {{ formatDateTime(delivery.sent_at || delivery.attempted_at || delivery.created_at) }}
+                </li>
+              </ul>
+            </v-sheet>
+
             <v-sheet
               v-if="item.channel_name || item.source_group_name || item.zalo_group_id || (canOpenSource && (item.conversation_id || item.opened_session_id))"
               class="case-info-card pa-3 mb-3 rounded-lg"
@@ -235,7 +248,19 @@
           </v-col>
 
           <v-col cols="12" md="5" class="case-dialog-fields">
-            <v-select v-model="form.status" :items="statusOptions" :label="$t('cm_status')" variant="outlined" density="compact" class="mb-2" hide-details data-testid="case-status" />
+            <v-select v-model="form.status" :items="statusOptions" :disabled="managed.version > 0 && managed.can_progress === false" :label="$t('cm_status')" variant="outlined" density="compact" class="mb-2" hide-details data-testid="case-status" />
+            <template v-if="managed.version">
+              <v-text-field v-if="managed.can_progress" v-model="managedEta" type="datetime-local" label="Dự kiến hoàn thành" variant="outlined" density="compact" class="mb-2" />
+              <template v-if="managed.can_manage && (item.status === 'open' || item.status === 'in_progress')">
+                <v-text-field v-model="managedReminderAt" type="datetime-local" label="Đặt lại lịch nhắc" variant="outlined" density="compact" hide-details />
+                <v-select v-model="managedReminderEvery" :items="reminderIntervals" label="Chu kỳ nhắc" density="compact" variant="outlined" hide-details class="mt-2" />
+                <div class="d-flex flex-wrap ga-1 my-2">
+                  <v-btn :disabled="!managedReminderAt || saving" size="small" variant="tonal" @click="saveManagedReminder('schedule')">Lưu lịch</v-btn>
+                  <v-btn :disabled="saving" size="small" variant="text" @click="saveManagedReminder('now')">Nhắc ngay</v-btn>
+                  <v-btn :disabled="!managed.next_reminder_at || saving" size="small" variant="text" @click="saveManagedReminder('pause')">Dừng nhắc</v-btn>
+                </div>
+              </template>
+            </template>
             <v-row v-if="!internalWork" dense class="mb-2">
               <v-col cols="6"><v-select v-model="form.severity" :items="severityOptions" :label="$t('cc_severity')" variant="outlined" density="compact" hide-details /></v-col>
               <v-col cols="6"><v-select v-model="form.type" :items="typeOptions" :label="$t('cc_type')" variant="outlined" density="compact" hide-details /></v-col>
@@ -253,7 +278,7 @@
               data-testid="case-stream"
             />
             <v-autocomplete
-              v-if="internalWork && canManageAssignees"
+              v-if="internalWork && canManageAssignees && !managed.version"
               v-model="form.whitelistAssignee"
               v-model:search="assigneeSearch"
               :items="whitelistAssigneeOptions"
@@ -347,7 +372,7 @@
               class="mb-3"
               data-testid="case-customer-update"
             />
-            <v-textarea v-model="form.resolution" :label="$t(internalWork ? 'iw_resolution' : 'cc_resolution')" rows="2" auto-grow variant="outlined" density="compact" class="mb-2" hide-details />
+            <v-textarea v-if="!managed.version" v-model="form.resolution" :label="$t(internalWork ? 'iw_resolution' : 'cc_resolution')" rows="2" auto-grow variant="outlined" density="compact" class="mb-2" hide-details />
             <v-textarea v-model="form.note" :label="$t('cc_note')" rows="2" auto-grow variant="outlined" density="compact" hide-details />
           </v-col>
         </v-row>
@@ -355,7 +380,7 @@
       <v-card-actions>
         <v-spacer />
         <v-btn variant="text" @click="$emit('update:modelValue', false)">{{ $t('cm_close') }}</v-btn>
-        <v-btn color="primary" variant="flat" :loading="saving" data-testid="case-save" @click="save">{{ $t('cc_save') }}</v-btn>
+        <v-btn color="primary" variant="flat" :loading="saving" :disabled="managed.version > 0 && managed.can_progress === false" data-testid="case-save" @click="save">{{ $t('cc_save') }}</v-btn>
       </v-card-actions>
     </v-card>
     <v-card v-else class="pa-8 text-center"><v-progress-circular indeterminate /></v-card>
@@ -379,6 +404,7 @@ const props = withDefaults(defineProps<{
   caseId: string
   caseKind?: 'complaint' | 'internal_work'
   canManageAssignees?: boolean
+  managedVersion?: number
   canOpenSource?: boolean
   deletedSessionId?: string
   requestedAttachmentId?: string
@@ -417,6 +443,17 @@ const activeWorkAttachmentId = ref('')
 const activeWorkAttachmentUrl = ref('')
 const workAttachmentLoadingId = ref('')
 const workAttachmentErrorId = ref('')
+type ManagedWorkDetail = { version: number; can_manage?: boolean; can_progress?: boolean; due_at?: string | null; eta?: string | null; next_reminder_at?: string | null }
+const managed = ref<ManagedWorkDetail>({ version: 0 })
+type ManagedReminderReceipt = { id: string; status: string; sent_at?: string; attempted_at?: string; created_at: string }
+const reminders = ref<ManagedReminderReceipt[]>([])
+const managedEta = ref('')
+const managedReminderAt = ref('')
+const managedReminderEvery = ref(0)
+const reminderIntervals = [{ title: 'Một lần', value: 0 }, { title: 'Mỗi ngày', value: 1440 }, { title: 'Mỗi tuần', value: 10080 }]
+const reminderStatusLabels: Record<string, string> = {
+  sent: 'Đã gửi', pending: 'Đang chờ', sending: 'Đang gửi', failed: 'Gửi lỗi', unconfirmed: 'Chưa xác nhận', skipped: 'Đã bỏ qua',
+}
 let workAttachmentRequest: AbortController | undefined
 let handledAttachmentKey = ''
 const internalWork = computed(() => props.caseKind === 'internal_work' || item.value?.case_kind === 'internal_work')
@@ -761,10 +798,12 @@ async function load(refreshSessionEvidence = false) {
   streams.value = []
   alerts.value = []
   alertsUnavailable.value = false
+  managed.value = { version: props.managedVersion || 0 }
+  reminders.value = []
   workAttachments.value = []
   attachmentsUnavailable.value = false
   try {
-    const { data } = await api.get<{ case: CustomerCase; events: CaseEvent[]; streams: CaseStream[]; alerts: CaseAlert[]; alerts_unavailable?: boolean }>(
+    const { data } = await api.get<{ case: CustomerCase; events: CaseEvent[]; streams: CaseStream[]; alerts: CaseAlert[]; alerts_unavailable?: boolean; managed?: ManagedWorkDetail; reminders?: ManagedReminderReceipt[] }>(
       `${caseEndpoint.value}/${props.caseId}`,
     )
     if (seq !== loadSeq) return
@@ -779,6 +818,11 @@ async function load(refreshSessionEvidence = false) {
     streams.value = Array.isArray(data.streams) ? data.streams : []
     alerts.value = Array.isArray(data.alerts) ? data.alerts : []
     alertsUnavailable.value = data.alerts_unavailable === true
+    managed.value = data.managed?.version ? data.managed : { version: props.managedVersion || 0 }
+    managedEta.value = ''
+    managedReminderAt.value = ''
+    managedReminderEvery.value = 0
+    reminders.value = Array.isArray(data.reminders) ? data.reminders : []
     await loadWorkAttachments(seq)
   } catch {
     notify(t('cm_load_failed'), 'error')
@@ -849,12 +893,45 @@ async function save() {
   if (!item.value) return
   saving.value = true
   try {
+    if (internalWork.value && (managed.value.version || props.managedVersion)) {
+      const changed = changedFields(item.value)
+      if (!changed.status && !changed.note && !managedEta.value) return
+      const { data } = await api.patch(`/tenants/${props.tenantId}/managed-internal-work/${item.value.id}`, {
+        version: managed.value.version || props.managedVersion,
+        ...(changed.status ? { status: changed.status } : {}),
+        ...(changed.note ? { note: changed.note } : {}),
+        ...(managedEta.value ? { eta: new Date(managedEta.value).toISOString() } : {}),
+      })
+      emit('saved', data.item)
+      emit('update:modelValue', false)
+      return
+    }
     const { data } = await api.patch(`${caseEndpoint.value}/${item.value.id}`, changedFields(item.value))
     notify(t('cc_saved'))
     emit('saved', data.case)
     await load()
   } catch {
     notify(t('cc_save_failed'), 'error')
+  } finally {
+    saving.value = false
+  }
+}
+
+async function saveManagedReminder(action: 'schedule' | 'now' | 'pause') {
+  if (!item.value || saving.value) return
+  saving.value = true
+  try {
+    const { data } = await api.put(`/tenants/${props.tenantId}/managed-internal-work/${item.value.id}/reminder`, {
+      version: managed.value.version,
+      ...(action === 'now' ? { now: true } : {}),
+      ...(action === 'schedule' ? { reminder_at: new Date(managedReminderAt.value).toISOString(), every_minutes: managedReminderEvery.value } : {}),
+    })
+    managed.value = data.item
+    managedReminderAt.value = ''
+    emit('saved', data.item)
+    notify(t('cc_saved'))
+  } catch {
+    notify('Không cập nhật được lịch nhắc. Tải lại thông tin việc rồi thử lại.', 'error')
   } finally {
     saving.value = false
   }

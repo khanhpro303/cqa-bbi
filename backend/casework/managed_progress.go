@@ -1,0 +1,238 @@
+package casework
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+type ManagedProgressInput struct {
+	TenantID, UserID, CaseID, Status, Note string
+	Version                                uint64
+	ETA                                    *time.Time
+	Position                               *int64
+	At                                     time.Time
+}
+
+func UpdateManagedProgress(ctx context.Context, input ManagedProgressInput) (ManagedWorkView, error) {
+	note := strings.TrimSpace(input.Note)
+	if utf8.RuneCountInString(note) > 4000 || input.Version == 0 || !validManagedStatus(input.Status) ||
+		(input.Status == "" && input.ETA == nil && input.Position == nil && note == "") {
+		return ManagedWorkView{}, ErrManagedInvalid
+	}
+	at := input.At
+	if at.IsZero() {
+		at = time.Now()
+	}
+	at = at.UTC()
+	if input.ETA != nil && !input.ETA.After(at) {
+		return ManagedWorkView{}, ErrManagedInvalid
+	}
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		work, managed, actor, canManage, err := managedWriteTarget(tx, input.TenantID, input.UserID, input.CaseID)
+		if err != nil {
+			return err
+		}
+		if managed.Version != input.Version {
+			return ErrManagedConflict
+		}
+		if !canManage && (input.Status == "cancelled" || work.Status == "resolved" || work.Status == "cancelled") {
+			return ErrManagedForbidden
+		}
+		workUpdates := map[string]any{"updated_at": at}
+		managedUpdates := map[string]any{"version": gorm.Expr("version + 1"), "updated_at": at}
+		if input.Position != nil {
+			managedUpdates["position"] = *input.Position
+		}
+		if input.ETA != nil {
+			managedUpdates["eta"] = managedUTC(input.ETA)
+			if err := addManagedEvent(tx, work, actor, "update", "Dự kiến xong "+input.ETA.Format(time.RFC3339), at); err != nil {
+				return err
+			}
+		}
+		if input.Status != "" && input.Status != work.Status {
+			workUpdates["status"] = input.Status
+			workUpdates["resolved_at"] = nil
+			if input.Status == "resolved" || input.Status == "cancelled" {
+				workUpdates["resolved_at"] = at
+				if err := stopManagedSchedules(tx, input.TenantID, work.ID, false); err != nil {
+					return err
+				}
+			}
+			if err := addManagedEvent(tx, work, actor, "status", managedStatusLabel(work.Status)+" → "+managedStatusLabel(input.Status), at); err != nil {
+				return err
+			}
+		}
+		if note != "" {
+			if err := addManagedEvent(tx, work, actor, "note", note, at); err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&work).Updates(workUpdates).Error; err != nil {
+			return err
+		}
+		return tx.Model(&managed).Updates(managedUpdates).Error
+	})
+	if err != nil {
+		return ManagedWorkView{}, err
+	}
+	return GetManagedWork(ctx, ManagedWorkScope{TenantID: input.TenantID, UserID: input.UserID}, input.CaseID)
+}
+
+func validManagedStatus(status string) bool {
+	switch status {
+	case "", "open", "in_progress", "resolved", "cancelled":
+		return true
+	default:
+		return false
+	}
+}
+
+func managedStatusLabel(status string) string {
+	switch status {
+	case "open":
+		return "Cần làm"
+	case "in_progress":
+		return "Đang làm"
+	case "resolved":
+		return "Đã xong"
+	case "cancelled":
+		return "Đã hủy"
+	default:
+		return status
+	}
+}
+
+func managedWriteTarget(tx *gorm.DB, tenantID, userID, caseID string) (models.CustomerCase, models.ManagedInternalWork, string, bool, error) {
+	var work models.CustomerCase
+	var managed models.ManagedInternalWork
+	var tenant models.Tenant
+	if err := tx.Select("id").Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", tenantID).Take(&tenant).Error; err != nil {
+		return work, managed, "", false, err
+	}
+	member, err := managedMember(tx, tenantID, userID, true)
+	if err != nil {
+		return work, managed, "", false, err
+	}
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND id = ? AND case_kind = ? AND work_source = ?",
+		tenantID, caseID, Kind, ManagedWorkSource).Take(&work).Error; err != nil {
+		return work, managed, "", false, err
+	}
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND case_id = ?", tenantID, caseID).Take(&managed).Error; err != nil {
+		return work, managed, "", false, err
+	}
+	canManage := managedAdmin(member) || managed.CreatorUserID == userID
+	if !canManage && work.AssigneeID != userID {
+		var count int64
+		if err := tx.Model(&models.InternalWorkStaffProfile{}).
+			Where("tenant_id = ? AND user_id = ? AND manager_user_id = ?", tenantID, work.AssigneeID, userID).Count(&count).Error; err != nil {
+			return work, managed, "", false, err
+		}
+		if count == 0 {
+			return work, managed, "", false, gorm.ErrRecordNotFound
+		}
+		canManage = true
+	}
+	var actor models.User
+	err = tx.Select("id", "name", "email").Where("id = ?", userID).Take(&actor).Error
+	name := actor.Name
+	if name == "" {
+		name = actor.Email
+	}
+	return work, managed, name, canManage, err
+}
+
+func stopManagedSchedules(tx *gorm.DB, tenantID, caseID string, remindersOnly bool) error {
+	query := tx.Model(&models.InternalWorkReminderSchedule{}).
+		Where("tenant_id = ? AND case_id = ? AND is_active = ?", tenantID, caseID, true)
+	if remindersOnly {
+		query = query.Where("kind = ?", "reminder")
+	}
+	return query.Updates(map[string]any{"is_active": false, "next_run_at": nil, "version": gorm.Expr("version + 1")}).Error
+}
+
+type ManagedReminderInput struct {
+	TenantID, UserID, CaseID string
+	Version                  uint64
+	At                       time.Time
+	RemindAt                 *time.Time
+	EveryMinutes             int
+	Now                      bool
+}
+
+func UpdateManagedReminder(ctx context.Context, input ManagedReminderInput) (ManagedWorkView, error) {
+	if input.At.IsZero() {
+		input.At = time.Now()
+	}
+	now := input.At.UTC()
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		work, managed, actor, canManage, err := managedWriteTarget(tx, input.TenantID, input.UserID, input.CaseID)
+		if err != nil {
+			return err
+		}
+		if !canManage || !validManagedOpen(work.Status) {
+			return ErrManagedForbidden
+		}
+		if err := allowedManagedAssignee(tx, input.TenantID, input.UserID, work.AssigneeID, true); err != nil {
+			return err
+		}
+		if managed.Version != input.Version {
+			return ErrManagedConflict
+		}
+		if err := validateManagedSchedule(now, managed.DueAt, input.RemindAt, input.EveryMinutes); err != nil {
+			return err
+		}
+		note := "Đã dừng lịch nhắc"
+		if input.Now {
+			if err := upsertManagedSchedule(tx, work, "manual", now, 0); err != nil {
+				return err
+			}
+			note = "Đã yêu cầu nhắc ngay"
+		} else if input.RemindAt != nil {
+			if err := upsertManagedSchedule(tx, work, "reminder", *managedUTC(input.RemindAt), input.EveryMinutes); err != nil {
+				return err
+			}
+			note = "Đã đổi lịch nhắc"
+		} else if err := stopManagedSchedules(tx, input.TenantID, input.CaseID, true); err != nil {
+			return err
+		}
+		if err := tx.Model(&managed).Update("version", gorm.Expr("version + 1")).Error; err != nil {
+			return err
+		}
+		return addManagedEvent(tx, work, actor, "reminder", note, now)
+	})
+	if err != nil {
+		return ManagedWorkView{}, err
+	}
+	return GetManagedWork(ctx, ManagedWorkScope{TenantID: input.TenantID, UserID: input.UserID}, input.CaseID)
+}
+
+func validManagedOpen(status string) bool {
+	return status == "open" || status == "in_progress"
+}
+
+func upsertManagedSchedule(tx *gorm.DB, work models.CustomerCase, kind string, at time.Time, interval int) error {
+	var schedule models.InternalWorkReminderSchedule
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("tenant_id = ? AND case_id = ? AND kind = ?", work.TenantID, work.ID, kind).Take(&schedule).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return createManagedSchedule(tx, work, kind, at, interval)
+	}
+	if err != nil {
+		return err
+	}
+	maxRuns := 1
+	if interval != 0 {
+		maxRuns = 30
+	}
+	return tx.Model(&schedule).Updates(map[string]any{"next_run_at": at, "interval_minutes": interval,
+		"run_count": 0, "max_runs": maxRuns, "is_active": true, "version": gorm.Expr("version + 1"),
+		"claim_token": "", "claimed_until": nil}).Error
+}

@@ -195,10 +195,16 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		ctx, cancel := context.WithTimeout(c.Request.Context(), personalZaloRequestTimeout)
 		defer cancel()
 		if req.ThreadType == personalZaloThreadUser && req.DeliveryReceipt == "" {
+			if preflight && checkPersonalZaloDongNghiepDelivery(c, ctx, cfg.EncryptionKey, req) {
+				return
+			}
 			if preflight && checkPersonalZaloSalesAssignmentDelivery(c, ctx, cfg.EncryptionKey, req) {
 				return
 			}
 			if !preflight && !internbotOnly && req.TurnCollectionMode == "" && handlePersonalZaloSalesAssignment(c, ctx, cfg, req, currentText, now()) {
+				return
+			}
+			if !preflight && !internbotOnly && req.TurnCollectionMode == "" && handlePersonalZaloDongNghiep(c, ctx, cfg, req, currentText, now()) {
 				return
 			}
 		}
