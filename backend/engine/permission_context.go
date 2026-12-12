@@ -45,7 +45,8 @@ type GroupPermissionContext struct {
 	GroupChat bool `json:"group_chat,omitempty"`
 	// PersonalZalo keeps ERP prompts on the personal gateway and identifies
 	// which transport authorizes draft tools.
-	PersonalZalo bool `json:"personal_zalo,omitempty"`
+	PersonalZalo        bool `json:"personal_zalo,omitempty"`
+	VerifiedZaloOAInbox bool `json:"verified_zalo_oa_inbox,omitempty"`
 	// PersonalZaloOrderScope opts an eligible Personal Zalo chat into draft tools and
 	// identifies its current chatbot mode. The gateway handles confirmation.
 	PersonalZaloOrderScope string `json:"personal_zalo_order_scope,omitempty"`

@@ -420,7 +420,12 @@ var agentRouterAsk = agents.TenantAsk
 type PromotionPromptLookup func(context.Context, *engine.GroupPermissionContext) engine.PromotionTurnGuidance
 
 func HandleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient, promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
-	return handleZaloWebhookTask(cfg, langflowClient, nil, promotionLookup...)
+	return handleZaloWebhookTask(cfg, langflowClient, nil, nil, promotionLookup...)
+}
+
+func HandleZaloWebhookTaskWithDongNghiep(cfg *config.Config, langflowClient *engine.LangflowClient,
+	handleDongNghiep ZaloOAInboxAction, promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
+	return handleZaloWebhookTask(cfg, langflowClient, nil, handleDongNghiep, promotionLookup...)
 }
 
 type HandoverOrderAction func(ctx context.Context, tenantID, agentToken, permissionToken, text string,
@@ -429,11 +434,11 @@ type HandoverOrderAction func(ctx context.Context, tenantID, agentToken, permiss
 func HandleZaloWebhookTaskWithHandoverOrder(cfg *config.Config, langflowClient *engine.LangflowClient,
 	handleHandoverOrder HandoverOrderAction,
 	promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
-	return handleZaloWebhookTask(cfg, langflowClient, handleHandoverOrder, promotionLookup...)
+	return handleZaloWebhookTask(cfg, langflowClient, handleHandoverOrder, nil, promotionLookup...)
 }
 
 func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient,
-	handleHandoverOrder HandoverOrderAction,
+	handleHandoverOrder HandoverOrderAction, handleDongNghiep ZaloOAInboxAction,
 	promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
 	guestLangflow := engine.NewLangflowPreviewClient(cfg)
 	var asynqClient *asynq.Client
@@ -827,6 +832,23 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					_ = db.DB.Model(&whitelistRec).UpdateColumn("avatar", profile.Avatar).Error
 					whitelistRec.Avatar = profile.Avatar
 				}
+			}
+		}
+		inboxSentAt, inboxMessageID, verifiedInbox := verifiedZaloOAInboxTurn(payload, *matchedChannel, zaloCreds)
+		if handleDongNghiep != nil && isWhitelisted && verifiedInbox && resolvedGroup == nil {
+			turn := ZaloOAInboxTurn{
+				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID, AccountExternalID: matchedChannel.ExternalID,
+				SenderID: payload.Sender.ID, MessageID: inboxMessageID, Text: messageText, SentAt: inboxSentAt,
+				Attachments: zaloOAWorkAttachments(payload), Mentions: zaloOAInboxMentions(payload.Message.Text),
+			}
+			handled, err := handleDongNghiep(ctx, turn, func(sendCtx context.Context, reply string) error {
+				return adapter.SendInternalWorkInboxReply(sendCtx, payload.Sender.ID, reply)
+			})
+			if err != nil {
+				return fmt.Errorf("handle Zalo OA Đồng nghiệp turn: %w", err)
+			}
+			if handled {
+				return nil
 			}
 		}
 
@@ -2440,6 +2462,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// and into this conversation (group or 1:1), and land under workKey.
 		permCtx.ChannelID = matchedChannel.ID
 		permCtx.ZaloGroupID = matchedGroup.ZaloGroupID
+		permCtx.VerifiedZaloOAInbox = verifiedInbox && isWhitelisted && matchedGroup.ZaloGroupID == ""
 		permCtx.GroupGuest = groupGuest
 		nativeRuntime, nativeTurn := agentPlan.NativeRuntime()
 		kiotVietRuntime := nativeTurn || (lfCfg.APIURLSource == engine.LangflowSourceTenant && lfCfg.APIKeySource == engine.LangflowSourceTenant)

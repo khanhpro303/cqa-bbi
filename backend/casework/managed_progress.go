@@ -19,6 +19,8 @@ type ManagedProgressInput struct {
 	ETA                                    *time.Time
 	Position                               *int64
 	At                                     time.Time
+	// Confirm can consume an authenticated chat turn in the same transaction.
+	Confirm func(tx *gorm.DB, status string, eta *time.Time) error
 }
 
 func UpdateManagedProgress(ctx context.Context, input ManagedProgressInput) (ManagedWorkView, error) {
@@ -78,7 +80,19 @@ func UpdateManagedProgress(ctx context.Context, input ManagedProgressInput) (Man
 		if err := tx.Model(&work).Updates(workUpdates).Error; err != nil {
 			return err
 		}
-		return tx.Model(&managed).Updates(managedUpdates).Error
+		if err := tx.Model(&managed).Updates(managedUpdates).Error; err != nil {
+			return err
+		}
+		if input.Confirm == nil {
+			return nil
+		}
+		if input.Status != "" {
+			work.Status = input.Status
+		}
+		if input.ETA != nil {
+			managed.ETA = managedUTC(input.ETA)
+		}
+		return input.Confirm(tx, work.Status, managed.ETA)
 	})
 	if err != nil {
 		return ManagedWorkView{}, err

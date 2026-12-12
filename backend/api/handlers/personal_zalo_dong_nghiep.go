@@ -63,19 +63,41 @@ type dongNghiepDraft struct {
 }
 
 func loadDongNghiepScope(ctx context.Context, req personalZaloChatbotRequest) (dongNghiepScope, bool, error) {
-	var scope dongNghiepScope
-	err := db.DB.WithContext(ctx).Where(
-		"id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ? AND external_id = ?",
-		req.ChannelID, req.TenantID, "personal_zalo_import", true, req.AccountExternalID,
-	).Take(&scope.channel).Error
+	channel, err := loadDongNghiepChannel(db.DB.WithContext(ctx), req, "personal_zalo_import")
+	if err != nil || channel.ID == "" {
+		return dongNghiepScope{}, false, err
+	}
+	return dongNghiepScopeForChannel(ctx, channel)
+}
+
+func loadDongNghiepChannel(database *gorm.DB, req personalZaloChatbotRequest, channelType string) (models.Channel, error) {
+	var channel models.Channel
+	err := database.Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ? AND external_id = ?",
+		req.ChannelID, req.TenantID, channelType, true, req.AccountExternalID).Take(&channel).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return scope, false, nil
+		return models.Channel{}, nil
 	}
-	if err != nil || !personalZaloIdentityAccountMatches(scope.channel, req) ||
-		!scope.channel.PersonalZaloAutoReplyEnabled || req.SenderID != req.ThreadID {
-		return scope, false, err
+	if err != nil || !dongNghiepChannelEnabled(channel) {
+		return models.Channel{}, err
 	}
-	plan, err := agents.PlanTurn(ctx, req.TenantID, req.ChannelID, agents.TierPrivate)
+	if channelType == "personal_zalo_import" && !personalZaloIdentityAccountMatches(channel, req) {
+		return models.Channel{}, nil
+	}
+	if channelType == "zalo_oa" && (req.ThreadType != personalZaloThreadUser || req.ThreadID != req.SenderID ||
+		!personalZaloUIDPattern.MatchString(req.SenderID) || req.SenderID == req.AccountExternalID) {
+		return models.Channel{}, nil
+	}
+	return channel, nil
+}
+
+func dongNghiepChannelEnabled(channel models.Channel) bool {
+	return channel.IsActive && (channel.ChannelType == "personal_zalo_import" && channel.PersonalZaloAutoReplyEnabled ||
+		channel.ChannelType == "zalo_oa" && channel.AutoReplyEnabled)
+}
+
+func dongNghiepScopeForChannel(ctx context.Context, channel models.Channel) (dongNghiepScope, bool, error) {
+	scope := dongNghiepScope{channel: channel}
+	plan, err := agents.PlanTurn(ctx, channel.TenantID, channel.ID, agents.TierPrivate)
 	if err != nil || plan.Mode != agents.ModeAgent {
 		return scope, false, err
 	}
@@ -117,7 +139,7 @@ func dongNghiepStaffUser(database *gorm.DB, channel models.Channel, sender strin
 	if err != nil {
 		return "", err
 	}
-	if len(staff) == 0 {
+	if len(staff) == 0 && channel.ChannelType == "personal_zalo_import" {
 		var targetIDs []string
 		err = lockRows(personalZaloIdentityLinks(database, channel)).
 			Where("kind = ? AND sender_id = ? AND verified_at IS NOT NULL", personalZaloStaffIdentity, sender).
@@ -153,6 +175,12 @@ func dongNghiepStaffUser(database *gorm.DB, channel models.Channel, sender strin
 	return userID, err
 }
 
+type dongNghiepTurnResult struct {
+	handled bool
+	userID  string
+	reply   string
+}
+
 func handlePersonalZaloDongNghiep(c *gin.Context, ctx context.Context, cfg *config.Config,
 	req personalZaloChatbotRequest, text string, now time.Time) bool {
 	scope, enabled, err := loadDongNghiepScope(ctx, req)
@@ -163,94 +191,107 @@ func handlePersonalZaloDongNghiep(c *gin.Context, ctx context.Context, cfg *conf
 	if !enabled {
 		return false
 	}
+	result, err := handleDongNghiepTurn(ctx, req, scope, text, now, func() (bool, error) {
+		return personalZaloThreadApproved(ctx, req)
+	})
+	switch {
+	case err != nil:
+		c.Status(http.StatusServiceUnavailable)
+	case !result.handled:
+		return false
+	case result.reply == "":
+		c.Status(http.StatusNoContent)
+	default:
+		writeDongNghiepReply(c, cfg.EncryptionKey, req, scope.binding, result.userID, result.reply)
+	}
+	return true
+}
+
+func handleDongNghiepTurn(ctx context.Context, req personalZaloChatbotRequest, scope dongNghiepScope,
+	text string, now time.Time, approve func() (bool, error)) (dongNghiepTurnResult, error) {
+	silent := dongNghiepTurnResult{handled: true}
 	database := db.DB.WithContext(ctx)
 	var row models.DongNghiepSession
-	err = database.Where("id = ?", dongNghiepSessionID(req)).Take(&row).Error
+	err := database.Where("id = ?", dongNghiepSessionID(req)).Take(&row).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		c.Status(http.StatusServiceUnavailable)
-		return true
+		return silent, err
 	}
 	active := row.Binding == scope.binding && row.Draft != "" && now.Before(row.ExpiresAt)
 	replay := row.Binding == scope.binding && req.MessageID == row.LastMessageID && now.Before(row.ExpiresAt)
 	lookup := looksLikeDongNghiepLookup(text)
 	if !active && !replay && !lookup && !dongNghiepLooksLikeAssignment(req, text) && !dongNghiepLooksLikeProgress(text) {
-		return false
+		return dongNghiepTurnResult{}, nil
 	}
-	approved, err := personalZaloThreadApproved(ctx, req)
-	if err != nil {
-		c.Status(http.StatusServiceUnavailable)
-		return true
-	}
-	if !approved {
-		c.Status(http.StatusNoContent)
-		return true
+	if approve != nil {
+		approved, err := approve()
+		if err != nil || !approved {
+			return silent, err
+		}
 	}
 	userID, err := dongNghiepStaffUser(database, scope.channel, req.SenderID, false)
 	if err != nil {
-		c.Status(http.StatusServiceUnavailable)
-		return true
+		return silent, err
 	}
 	if userID == "" || (row.UserID != "" && row.UserID != userID && active) {
-		c.Status(http.StatusNoContent)
-		return true
+		return silent, nil
+	}
+	replyFor := func(reply string) dongNghiepTurnResult {
+		return dongNghiepTurnResult{handled: true, userID: userID, reply: reply}
 	}
 	if replay && row.UserID == userID {
-		writeDongNghiepReply(c, cfg.EncryptionKey, req, scope.binding, userID, row.LastReply)
-		return true
+		return replyFor(row.LastReply), nil
 	}
 	if !row.LastSentAt.IsZero() && req.SentAt.Truncate(time.Millisecond).Before(row.LastSentAt) {
-		c.Status(http.StatusNoContent)
-		return true
+		return silent, nil
 	}
 	if !active && dongNghiepLooksLikeProgress(text) {
-		reply := updateDongNghiepProgress(ctx, req.TenantID, userID, text, now)
-		next := nextDongNghiepSession(row, req, scope, userID, now)
-		next.LastReply = reply
-		if err := saveDongNghiepSession(database, row.Revision, next); err != nil {
-			c.Status(http.StatusServiceUnavailable)
-			return true
+		reply, persisted, err := updateDongNghiepProgress(ctx, req.TenantID, userID, text, now, func(tx *gorm.DB, reply string) error {
+			if err := confirmDongNghiepStaff(tx, req, scope, userID); err != nil {
+				return err
+			}
+			next := nextDongNghiepSession(row, req, scope, userID, now)
+			next.LastReply = reply
+			return saveDongNghiepSession(tx, row.Revision, next)
+		})
+		if err != nil {
+			return silent, err
 		}
-		writeDongNghiepReply(c, cfg.EncryptionKey, req, scope.binding, userID, reply)
-		return true
+		if persisted {
+			return replyFor(reply), nil
+		}
+		return persistDongNghiepReply(database, req, scope, row, userID, now, dongNghiepDraft{}, reply)
 	}
 
 	if !active && lookup {
 		reply, found, err := lookupDongNghiepProgress(ctx, req.TenantID, userID, text)
 		if err != nil {
-			c.Status(http.StatusServiceUnavailable)
-			return true
+			return silent, err
 		}
 		if found || !dongNghiepLooksLikeAssignment(req, text) {
-			persistDongNghiepReply(c, database, cfg, req, scope, row, userID, now, dongNghiepDraft{}, reply)
-			return true
+			return persistDongNghiepReply(database, req, scope, row, userID, now, dongNghiepDraft{}, reply)
 		}
 	}
 
 	if active {
 		var draft dongNghiepDraft
-		if json.Unmarshal([]byte(row.Draft), &draft) != nil {
-			c.Status(http.StatusServiceUnavailable)
-			return true
+		if err := json.Unmarshal([]byte(row.Draft), &draft); err != nil {
+			return silent, err
 		}
 		switch dongNghiepCommand(text) {
 		case "cancel":
 			next := nextDongNghiepSession(row, req, scope, userID, now)
 			next.LastReply = "Đã hủy bản nháp giao việc."
 			if err := saveDongNghiepSession(database, row.Revision, next); err != nil {
-				c.Status(http.StatusServiceUnavailable)
-				return true
+				return silent, err
 			}
-			writeDongNghiepReply(c, cfg.EncryptionKey, req, scope.binding, userID, next.LastReply)
-			return true
+			return replyFor(next.LastReply), nil
 		case "confirm":
 			if draft.Question != "" {
-				persistDongNghiepReply(c, database, cfg, req, scope, row, userID, now, draft, draft.Question)
-				return true
+				return persistDongNghiepReply(database, req, scope, row, userID, now, draft, draft.Question)
 			}
 			if draft.DeliveryGroupID != "" && len(draft.DeliveryGroupAssignees) == 0 {
-				updated, reply := continueDongNghiepDraft(ctx, req, userID, "", now, draft)
-				persistDongNghiepReply(c, database, cfg, req, scope, row, userID, now, updated, reply)
-				return true
+				updated, reply := continueDongNghiepDraft(ctx, req, scope.channel, userID, "", now, draft)
+				return persistDongNghiepReply(database, req, scope, row, userID, now, updated, reply)
 			}
 			_, err := casework.CreateManagedBatch(ctx, casework.ManagedCreateInput{
 				TenantID: req.TenantID, CreatorUserID: userID, SourceChannelID: req.ChannelID,
@@ -263,18 +304,8 @@ func handlePersonalZaloDongNghiep(c *gin.Context, ctx context.Context, cfg *conf
 				ExpectedDeliveryGroupZaloID: draft.DeliveryGroupZaloID, ExpectedDeliveryGroupOAID: draft.DeliveryGroupOAID,
 				ExpectedDeliveryGroupAssignees: draft.DeliveryGroupAssignees,
 				Confirm: func(tx *gorm.DB, created casework.ManagedBatchResult) error {
-					var channel models.Channel
-					if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
-						Where("id = ? AND tenant_id = ? AND external_id = ? AND is_active = ? AND personal_zalo_auto_reply_enabled = ?",
-							req.ChannelID, req.TenantID, req.AccountExternalID, true, true).Take(&channel).Error; err != nil {
+					if err := confirmDongNghiepStaff(tx, req, scope, userID); err != nil {
 						return err
-					}
-					linkedUser, err := dongNghiepStaffUser(tx, channel, req.SenderID, true)
-					if err != nil {
-						return err
-					}
-					if linkedUser != userID {
-						return casework.ErrManagedForbidden
 					}
 					next := nextDongNghiepSession(row, req, scope, userID, now)
 					next.LastReply = fmt.Sprintf("Đã giao %d việc trong đợt %s. Mình sẽ theo dõi và nhắc theo lịch đã xác nhận.", len(created.Work), created.BatchID)
@@ -283,30 +314,43 @@ func handlePersonalZaloDongNghiep(c *gin.Context, ctx context.Context, cfg *conf
 			})
 			if err != nil {
 				draft.Question = "Chưa thể giao việc. Kiểm tra lại người nhận hoặc hạn, rồi gửi thông tin cần sửa giúp mình."
-				persistDongNghiepReply(c, database, cfg, req, scope, row, userID, now, draft, draft.Question)
-				return true
+				return persistDongNghiepReply(database, req, scope, row, userID, now, draft, draft.Question)
 			}
 			var saved models.DongNghiepSession
-			if err := database.Where("id = ?", row.ID).Take(&saved).Error; err != nil || saved.LastReply == "" {
-				c.Status(http.StatusServiceUnavailable)
-				return true
+			if err := database.Where("id = ? AND last_message_id = ?", row.ID, req.MessageID).Take(&saved).Error; err != nil {
+				return silent, err
 			}
-			writeDongNghiepReply(c, cfg.EncryptionKey, req, scope.binding, userID, saved.LastReply)
-			return true
+			return replyFor(saved.LastReply), nil
 		default:
-			updated, reply := continueDongNghiepDraft(ctx, req, userID, text, now, draft)
-			persistDongNghiepReply(c, database, cfg, req, scope, row, userID, now, updated, reply)
-			return true
+			updated, reply := continueDongNghiepDraft(ctx, req, scope.channel, userID, text, now, draft)
+			return persistDongNghiepReply(database, req, scope, row, userID, now, updated, reply)
 		}
 	}
 
-	draft, reply := continueDongNghiepDraft(ctx, req, userID, text, now, dongNghiepDraft{})
-	persistDongNghiepReply(c, database, cfg, req, scope, row, userID, now, draft, reply)
-	return true
+	draft, reply := continueDongNghiepDraft(ctx, req, scope.channel, userID, text, now, dongNghiepDraft{})
+	return persistDongNghiepReply(database, req, scope, row, userID, now, draft, reply)
 }
 
-func persistDongNghiepReply(c *gin.Context, database *gorm.DB, cfg *config.Config, req personalZaloChatbotRequest,
-	scope dongNghiepScope, row models.DongNghiepSession, userID string, now time.Time, draft dongNghiepDraft, reply string) {
+func confirmDongNghiepStaff(tx *gorm.DB, req personalZaloChatbotRequest, scope dongNghiepScope, userID string) error {
+	channel, err := loadDongNghiepChannel(tx.Clauses(clause.Locking{Strength: "SHARE"}), req, scope.channel.ChannelType)
+	if err != nil {
+		return err
+	}
+	if channel.ID == "" {
+		return casework.ErrManagedForbidden
+	}
+	linkedUser, err := dongNghiepStaffUser(tx, channel, req.SenderID, true)
+	if err != nil {
+		return err
+	}
+	if linkedUser != userID {
+		return casework.ErrManagedForbidden
+	}
+	return nil
+}
+
+func persistDongNghiepReply(database *gorm.DB, req personalZaloChatbotRequest,
+	scope dongNghiepScope, row models.DongNghiepSession, userID string, now time.Time, draft dongNghiepDraft, reply string) (dongNghiepTurnResult, error) {
 	next := nextDongNghiepSession(row, req, scope, userID, now)
 	next.LastReply = reply
 	if draft.Title != "" || draft.Question != "" {
@@ -314,10 +358,9 @@ func persistDongNghiepReply(c *gin.Context, database *gorm.DB, cfg *config.Confi
 		next.Draft = string(encoded)
 	}
 	if err := saveDongNghiepSession(database, row.Revision, next); err != nil {
-		c.Status(http.StatusServiceUnavailable)
-		return
+		return dongNghiepTurnResult{handled: true}, err
 	}
-	writeDongNghiepReply(c, cfg.EncryptionKey, req, scope.binding, userID, next.LastReply)
+	return dongNghiepTurnResult{handled: true, userID: userID, reply: reply}, nil
 }
 
 func dongNghiepLooksLikeAssignment(req personalZaloChatbotRequest, text string) bool {
@@ -348,14 +391,14 @@ func dongNghiepLooksLikeProgress(text string) bool {
 	return false
 }
 
-func updateDongNghiepProgress(ctx context.Context, tenantID, userID, text string, now time.Time) string {
+func updateDongNghiepProgress(ctx context.Context, tenantID, userID, text string, now time.Time, persist func(*gorm.DB, string) error) (string, bool, error) {
 	ref := strings.ToUpper(dongNghiepWorkRef.FindString(text))
 	if ref == "" {
-		return "Bạn ghi kèm mã việc dạng Txxxxxxxxxxxx trong tin nhắn giúp mình nhé."
+		return "Bạn ghi kèm mã việc dạng Txxxxxxxxxxxx trong tin nhắn giúp mình nhé.", false, nil
 	}
 	items, err := casework.FindManagedWork(ctx, casework.ManagedWorkScope{TenantID: tenantID, UserID: userID}, ref)
 	if err != nil || len(items) != 1 || items[0].DisplayRef() != ref {
-		return "Mình không tìm thấy đúng một việc bạn được phép cập nhật với mã " + ref + "."
+		return "Mình không tìm thấy đúng một việc bạn được phép cập nhật với mã " + ref + ".", false, nil
 	}
 	lower := strings.ToLower(text)
 	status := ""
@@ -369,28 +412,34 @@ func updateDongNghiepProgress(ctx context.Context, tenantID, userID, text string
 	}
 	eta := parseDongNghiepDue(text, tenantID, now)
 	if eta != nil && !eta.After(now) {
-		return "Mốc dự kiến đã qua. Bạn gửi lại một thời gian ở tương lai giúp mình nhé."
+		return "Mốc dự kiến đã qua. Bạn gửi lại một thời gian ở tương lai giúp mình nhé.", false, nil
 	}
 	if eta != nil && status == "" {
 		status = "in_progress"
 	}
-	updated, err := casework.UpdateManagedProgress(ctx, casework.ManagedProgressInput{
+	var reply string
+	_, err = casework.UpdateManagedProgress(ctx, casework.ManagedProgressInput{
 		TenantID: tenantID, UserID: userID, CaseID: items[0].ID, Version: items[0].Version,
 		Status: status, ETA: eta, Note: strings.TrimSpace(text), At: now,
+		Confirm: func(tx *gorm.DB, status string, eta *time.Time) error {
+			switch {
+			case status == "resolved":
+				reply = "Đã ghi nhận " + ref + " hoàn thành."
+			case eta != nil:
+				reply = "Đã cập nhật " + ref + " đang làm, dự kiến xong lúc " + dongNghiepLocal(*eta, tenantID).Format("15:04 02/01") + "."
+			default:
+				reply = "Đã cập nhật " + ref + " sang trạng thái đang làm."
+			}
+			return persist(tx, reply)
+		},
 	})
+	if reply != "" {
+		return reply, true, err
+	}
 	if errors.Is(err, casework.ErrManagedConflict) {
-		return "Việc " + ref + " vừa được cập nhật ở nơi khác. Bạn xem trạng thái mới rồi gửi lại giúp mình."
+		return "Việc " + ref + " vừa được cập nhật ở nơi khác. Bạn xem trạng thái mới rồi gửi lại giúp mình.", false, nil
 	}
-	if err != nil {
-		return "Chưa thể cập nhật việc " + ref + ". Bạn kiểm tra quyền và nội dung rồi thử lại giúp mình."
-	}
-	if updated.Status == "resolved" {
-		return "Đã ghi nhận " + ref + " hoàn thành."
-	}
-	if updated.ETA != nil {
-		return "Đã cập nhật " + ref + " đang làm, dự kiến xong lúc " + dongNghiepLocal(*updated.ETA, tenantID).Format("15:04 02/01") + "."
-	}
-	return "Đã cập nhật " + ref + " sang trạng thái đang làm."
+	return "Chưa thể cập nhật việc " + ref + ". Bạn kiểm tra quyền và nội dung rồi thử lại giúp mình.", false, nil
 }
 
 func looksLikeDongNghiepLookup(text string) bool {
@@ -434,7 +483,7 @@ func dongNghiepCommand(text string) string {
 	return ""
 }
 
-func continueDongNghiepDraft(ctx context.Context, req personalZaloChatbotRequest, actorUserID, text string, now time.Time, draft dongNghiepDraft) (dongNghiepDraft, string) {
+func continueDongNghiepDraft(ctx context.Context, req personalZaloChatbotRequest, channel models.Channel, actorUserID, text string, now time.Time, draft dongNghiepDraft) (dongNghiepDraft, string) {
 	ask := func(question string) (dongNghiepDraft, string) {
 		draft.Question = question
 		return draft, question
@@ -446,7 +495,7 @@ func continueDongNghiepDraft(ctx context.Context, req personalZaloChatbotRequest
 		draft.Title = summarizeDongNghiepTitle(text)
 		draft.Detail = text
 	}
-	assignees, expectedUsers, names, err := resolveDongNghiepAssignees(ctx, req, actorUserID, text)
+	assignees, expectedUsers, names, err := resolveDongNghiepAssignees(ctx, req, channel, actorUserID, text)
 	if err != nil {
 		return ask(err.Error())
 	}
@@ -497,7 +546,7 @@ func continueDongNghiepDraft(ctx context.Context, req personalZaloChatbotRequest
 	return draft, dongNghiepPreview(draft)
 }
 
-func resolveDongNghiepAssignees(ctx context.Context, req personalZaloChatbotRequest, actorUserID, text string) ([]string, map[string]string, []string, error) {
+func resolveDongNghiepAssignees(ctx context.Context, req personalZaloChatbotRequest, channel models.Channel, actorUserID, text string) ([]string, map[string]string, []string, error) {
 	database := db.DB.WithContext(ctx)
 	eligible, err := casework.ListAssignableManagedStaff(ctx, req.TenantID, actorUserID)
 	if err != nil {
@@ -522,14 +571,6 @@ func resolveDongNghiepAssignees(ctx context.Context, req personalZaloChatbotRequ
 		return nil
 	}
 	if len(req.Mentions) > 0 {
-		var channel models.Channel
-		if err := database.Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ? AND external_id = ?",
-			req.ChannelID, req.TenantID, "personal_zalo_import", true, req.AccountExternalID).Take(&channel).Error; err != nil {
-			return nil, nil, nil, err
-		}
-		if !personalZaloIdentityAccountMatches(channel, req) {
-			return nil, nil, nil, errors.New("Kênh tag người nhận chưa được xác minh. Bạn thử lại giúp mình nhé.")
-		}
 		for _, mention := range req.Mentions {
 			userID, err := dongNghiepStaffUser(database, channel, mention.UserID, false)
 			if err != nil {
@@ -730,7 +771,7 @@ func saveDongNghiepSession(database *gorm.DB, previous uint64, row models.DongNg
 		saved = database.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 	} else {
 		saved = database.Model(&models.DongNghiepSession{}).Where("id = ? AND revision = ?", row.ID, previous).
-			Select("channel_id", "agent_id", "binding", "user_id", "revision", "expires_at", "last_message_id", "last_sent_at", "draft", "last_reply").
+			Select("channel_id", "agent_id", "binding", "user_id", "revision", "expires_at", "last_message_id", "last_sent_at", "draft", "last_reply", "oa_reply_attempted").
 			Updates(&row)
 	}
 	if saved.Error != nil {

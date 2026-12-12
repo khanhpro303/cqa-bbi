@@ -51,29 +51,25 @@ func isDongNghiepMCPTool(name string) bool {
 func dongNghiepMCPScope(ctx context.Context, tenantID, agentType string, permission *engine.GroupPermissionContext) (string, bool) {
 	if permission == nil || permission.DryRun || permission.Simulate ||
 		agentType != agents.TierPrivate || permission.AgentType != agents.TierPrivate ||
-		permission.TenantID != tenantID || !permission.PersonalZalo || permission.GroupChat || permission.ZaloGroupID != "" ||
+		permission.TenantID != tenantID || permission.GroupChat || permission.ZaloGroupID != "" ||
 		permission.ChannelID == "" || permission.ZaloUserID == "" || permission.AgentKey == "" {
 		return "", false
 	}
-	var channel models.Channel
-	err := db.DB.WithContext(ctx).Where(
-		"id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ? AND personal_zalo_auto_reply_enabled = ?",
-		permission.ChannelID, tenantID, "personal_zalo_import", true, true,
-	).Take(&channel).Error
-	if err != nil {
-		return "", false
-	}
-	plan, err := agents.PlanTurn(ctx, tenantID, channel.ID, agents.TierPrivate)
-	if err != nil || plan.Mode != agents.ModeAgent {
-		return "", false
-	}
-	var eligible []string
-	for _, agent := range plan.Selection.Candidates {
-		if agent.Audience == agents.AudienceStaff && agent.HasTool(agents.ToolInternalWorkCommit) {
-			eligible = append(eligible, agent.Key)
+	channelType := "personal_zalo_import"
+	if !permission.PersonalZalo {
+		if !permission.VerifiedZaloOAInbox {
+			return "", false
 		}
+		channelType = "zalo_oa"
 	}
-	if len(eligible) != 1 || eligible[0] != permission.AgentKey {
+	var channel models.Channel
+	err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ?",
+		permission.ChannelID, tenantID, channelType, true).Take(&channel).Error
+	if err != nil || !dongNghiepChannelEnabled(channel) {
+		return "", false
+	}
+	scope, enabled, err := dongNghiepScopeForChannel(ctx, channel)
+	if err != nil || !enabled || scope.agent.Key != permission.AgentKey {
 		return "", false
 	}
 	userID, err := dongNghiepStaffUser(db.DB.WithContext(ctx), channel, permission.ZaloUserID, false)

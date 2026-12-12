@@ -63,7 +63,7 @@ func ListManagedWorkDeliveryGroups(ctx context.Context, tenantID, actorID string
 
 	var groups []ManagedWorkDeliveryGroup
 	err = visibleManagedWorkGroups(tx, actor).
-		Select("crm_groups.id, crm_groups.name").
+		Distinct("crm_groups.id", "crm_groups.name").
 		Where(`EXISTS (
 			SELECT 1
 			FROM crm_group_employees candidate

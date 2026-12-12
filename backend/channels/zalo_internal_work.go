@@ -106,6 +106,35 @@ func (z *ZaloOAAdapter) SendInternalWorkMedia(ctx context.Context, recipientID s
 	return confirmedInternalWorkMessage(sent, recipientID, isGroup)
 }
 
+// SendInternalWorkInboxReply sends a direct reply without replaying an
+// ambiguous POST. This method is used after the inbox has claimed the reply.
+func (z *ZaloOAAdapter) SendInternalWorkInboxReply(ctx context.Context, userID, text string) error {
+	if z == nil || z.client == nil || !personalReconciliationZaloID.MatchString(userID) ||
+		strings.TrimSpace(text) == "" || !utf8.ValidString(text) || strings.ContainsRune(text, '\x00') {
+		return ErrInternalWorkUnavailable
+	}
+	text = strings.ReplaceAll(text, "[@", "(@")
+	// Keep the reply within the provider cap, including a long status list.
+	if runes := []rune(text); len(runes) > zaloMaxTextRunes {
+		text = string(runes[:zaloMaxTextRunes-1]) + "…"
+	}
+	payload, err := json.Marshal(map[string]any{
+		"recipient": map[string]string{"user_id": userID},
+		"message":   map[string]string{"text": text},
+	})
+	if err != nil {
+		return ErrInternalWorkUnavailable
+	}
+	sent, err := z.postInternalWorkOA(ctx, zaloAPIBaseV3+"/message/cs", "application/json", payload, func(context.Context) error {
+		return nil
+	}, true)
+	if err != nil {
+		return err
+	}
+	_, err = confirmedInternalWorkMessage(sent, userID, false)
+	return err
+}
+
 // SendInternalWorkMention sends one real GMF mention. The mentioned UID must
 // be supplied by trusted backend configuration; mention-like text in the body
 // is neutralized so it cannot tag additional group members.
