@@ -109,8 +109,20 @@ func NewScheduler(cfg *config.Config) (*Scheduler, error) {
 
 // Start begins the scheduler. Call this once at app startup.
 func (s *Scheduler) Start() {
-	// Check channels for sync every 5 minutes (per-channel interval in metadata)
+	// Internal task reminders use a durable database claim, so this lightweight
+	// dispatcher can safely run on every application replica.
 	_, err := s.scheduler.NewJob(
+		gocron.DurationJob(time.Minute),
+		gocron.NewTask(s.dispatchDongNghiepReminders),
+		gocron.WithName("dispatch-dong-nghiep-reminders"),
+		gocron.WithSingletonMode(gocron.LimitModeReschedule),
+	)
+	if err != nil {
+		log.Printf("[scheduler] failed to create Đồng nghiệp reminder dispatcher: %v", err)
+	}
+
+	// Check channels for sync every 5 minutes (per-channel interval in metadata)
+	_, err = s.scheduler.NewJob(
 		gocron.DurationJob(5*time.Minute),
 		gocron.NewTask(s.syncAllChannelsTask),
 		gocron.WithName("sync-all-channels"),

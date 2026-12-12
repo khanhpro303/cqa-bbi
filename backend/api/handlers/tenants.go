@@ -222,6 +222,23 @@ func DeleteTenant(c *gin.Context) {
 				return err
 			}
 		}
+		managedCases := tx.Model(&models.ManagedInternalWork{}).Select("case_id").Where("tenant_id = ?", tenantID)
+		if err := tx.Where("tenant_id = ? AND case_id IN (?)", tenantID, managedCases).Delete(&models.CustomerCaseEvent{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("tenant_id = ? AND case_kind = ? AND work_source = ?", tenantID, casework.Kind, casework.ManagedWorkSource).
+			Delete(&models.CustomerCase{}).Error; err != nil {
+			return err
+		}
+		for _, model := range []any{
+			&models.DongNghiepSession{}, &models.InternalWorkReminderDelivery{}, &models.InternalWorkReminderSchedule{},
+			&models.ManagedInternalWork{}, &models.InternalWorkBatch{},
+			&models.InternalWorkAssignmentGrant{}, &models.InternalWorkStaffProfile{},
+		} {
+			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
+				return err
+			}
+		}
 		for _, model := range []interface{}{&models.JobRun{}, &models.AIUsageLog{}, &models.NotificationLog{}, &models.ActivityLog{}, &models.Job{}, &models.AppSetting{}, &models.Channel{}, &models.UserTenant{}, &models.InternalWorkAttachment{}} {
 			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
 				return err

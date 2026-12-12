@@ -226,6 +226,7 @@ func ERPMCP(c *gin.Context) {
 		reply(gin.H{})
 	case "tools/list":
 		listed := turn.filter(erpMCPListedTools(tenantID, agentType, preview, personalComplaint))
+		listed = append(listed, visibleDongNghiepMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		if turn.permissions != nil && !engine.IncomingStockToolAllowed(turn.permissions) {
 			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool { return tool.Name == engine.ToolLookupIncomingStock })
 		}
@@ -305,6 +306,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if preview {
 			fail(-32602, "Tool unavailable in knowledge preview")
+			return
+		}
+		if isDongNghiepMCPTool(params.Name) {
+			reply(handleDongNghiepMCPTool(c.Request.Context(), tenantID, agentType, turn.permissions, params.Name, params.Arguments))
 			return
 		}
 		if isCustomerDebtTool(params.Name) {

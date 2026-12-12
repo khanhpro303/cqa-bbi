@@ -1,0 +1,421 @@
+package casework
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/vietbui/chat-quality-agent/caselink"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
+)
+
+const ManagedWorkSource = "dong_nghiep"
+
+var (
+	ErrManagedForbidden = errors.New("managed work permission denied")
+	ErrManagedRecipient = errors.New("managed work recipient unverified")
+	ErrManagedInvalid   = errors.New("invalid managed work input")
+	ErrManagedConflict  = errors.New("managed work version conflict")
+)
+
+type ManagedCreateInput struct {
+	TenantID, CreatorUserID, IdempotencyKey                                 string
+	SourceChannelID, SourceThreadType, SourceThreadID, SourceMessageID      string
+	Title, Detail, Evidence                                                 string
+	DeliveryGroupID, ExpectedDeliveryGroupZaloID, ExpectedDeliveryGroupOAID string
+	ExpectedDeliveryGroupAssignees                                          map[string]ManagedGroupAssignee
+	AssigneeUserIDs, AssigneeWhitelistIDs                                   []string
+	ExpectedWhitelistUsers                                                  map[string]string
+	Attachments                                                             []models.WorkAttachmentSource
+	ArchivedFiles                                                           []ManagedArchivedFile
+	At                                                                      time.Time
+	DueAt, RemindAt                                                         *time.Time
+	ReminderEveryMinutes                                                    int
+	// Confirm runs in the write transaction for verified chat confirmations.
+	// It can check and consume the expected draft revision.
+	Confirm func(*gorm.DB, ManagedBatchResult) error
+}
+
+type ManagedBatchResult struct {
+	BatchID  string            `json:"batch_id"`
+	Work     []ManagedWorkView `json:"items"`
+	Repeated bool              `json:"repeated"`
+}
+
+type ManagedWorkView struct {
+	models.CustomerCase
+	BatchID         string     `json:"batch_id,omitempty"`
+	CreatorUserID   string     `json:"creator_user_id,omitempty"`
+	DeliveryGroupID string     `json:"delivery_group_id,omitempty"`
+	DueAt           *time.Time `json:"due_at,omitempty"`
+	ETA             *time.Time `json:"eta,omitempty"`
+	Position        int64      `json:"position"`
+	Version         uint64     `json:"version"`
+	NextReminderAt  *time.Time `json:"next_reminder_at,omitempty"`
+	AttachmentCount int        `json:"attachment_count"`
+	CanManage       bool       `json:"can_manage"`
+	CanProgress     bool       `json:"can_progress"`
+}
+
+type ManagedWorkScope struct {
+	TenantID, UserID string
+}
+
+func CreateManagedBatch(ctx context.Context, input ManagedCreateInput) (ManagedBatchResult, error) {
+	var result ManagedBatchResult
+	input.Title = strings.TrimSpace(input.Title)
+	input.Detail = strings.TrimSpace(input.Detail)
+	if input.At.IsZero() {
+		input.At = time.Now()
+	}
+	input.At = input.At.UTC()
+	if input.IdempotencyKey == "" || len(input.IdempotencyKey) > 200 {
+		return result, ErrManagedInvalid
+	}
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(input.CreatorUserID+"\x00"+input.IdempotencyKey)))
+	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var tenant models.Tenant
+		if err := tx.Select("id").Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", input.TenantID).Take(&tenant).Error; err != nil {
+			return err
+		}
+		if _, err := managedMember(tx, input.TenantID, input.CreatorUserID, true); err != nil {
+			return err
+		}
+		var prior models.InternalWorkBatch
+		existing := tx.Where("tenant_id = ? AND idempotency_key = ?", input.TenantID, key).Take(&prior).Error
+		if existing == nil {
+			return loadRepeatedManagedBatch(tx, prior, &result)
+		}
+		if !errors.Is(existing, gorm.ErrRecordNotFound) {
+			return existing
+		}
+		if err := validateManagedCreation(input); err != nil {
+			return err
+		}
+		batch := models.InternalWorkBatch{
+			ID: pkg.NewUUID(), TenantID: input.TenantID, CreatorUserID: input.CreatorUserID,
+			IdempotencyKey: key, Title: input.Title, Detail: input.Detail,
+			DueAt: managedUTC(input.DueAt), SourceChannelID: input.SourceChannelID,
+			SourceThreadID: input.SourceThreadID, SourceMessageID: input.SourceMessageID, CreatedAt: input.At,
+		}
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&batch).Error; err != nil {
+			return err
+		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND idempotency_key = ?", input.TenantID, key).Take(&prior).Error; err != nil {
+			return err
+		}
+		if prior.ID != batch.ID {
+			return loadRepeatedManagedBatch(tx, prior, &result)
+		}
+		recipients, err := managedCreationRecipients(tx, input)
+		if err != nil {
+			return err
+		}
+		result.BatchID = batch.ID
+		for _, recipient := range recipients {
+			view, err := createManagedCard(tx, input, batch, recipient)
+			if err != nil {
+				return err
+			}
+			result.Work = append(result.Work, view)
+		}
+		if input.Confirm != nil {
+			return input.Confirm(tx, result)
+		}
+		return nil
+	})
+	if err != nil {
+		return ManagedBatchResult{}, err
+	}
+	return result, nil
+}
+
+func managedUTC(value *time.Time) *time.Time {
+	if value == nil {
+		return nil
+	}
+	at := value.UTC().Truncate(time.Second)
+	return &at
+}
+
+func validateManagedCreation(input ManagedCreateInput) error {
+	n := len(input.AssigneeUserIDs) + len(input.AssigneeWhitelistIDs)
+	if n == 0 || n > 20 || input.Title == "" || utf8.RuneCountInString(input.Title) > 200 ||
+		utf8.RuneCountInString(input.Detail) > 4000 || (input.DueAt != nil && !input.DueAt.After(input.At)) ||
+		len(input.Attachments)+len(input.ArchivedFiles) > maxWorkAttachmentsPerTurn ||
+		len(NormalizeAttachments(input.Attachments)) != len(input.Attachments) {
+		return ErrManagedInvalid
+	}
+	return validateManagedSchedule(input.At, input.DueAt, input.RemindAt, input.ReminderEveryMinutes)
+}
+
+func validateManagedSchedule(now time.Time, due, at *time.Time, interval int) error {
+	if (at == nil && interval != 0) || (at != nil && (!at.After(now) || at.After(now.AddDate(1, 0, 0)))) ||
+		(interval != 0 && (interval < 60 || interval > 7*24*60)) || (due != nil && at != nil && at.After(*due) && interval == 0) {
+		return ErrManagedInvalid
+	}
+	return nil
+}
+
+func managedCreationRecipients(tx *gorm.DB, input ManagedCreateInput) ([]models.ZaloWhitelist, error) {
+	byUser := make(map[string]models.ZaloWhitelist)
+	for _, id := range input.AssigneeWhitelistIDs {
+		var identity models.ZaloWhitelist
+		err := tx.Where("tenant_id = ? AND id = ? AND status = ?", input.TenantID, id, "active").
+			Clauses(clause.Locking{Strength: "SHARE"}).Take(&identity).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && identity.UserID == "") {
+			return nil, ErrManagedRecipient
+		}
+		if err != nil {
+			return nil, err
+		}
+		if input.ExpectedWhitelistUsers != nil && input.ExpectedWhitelistUsers[id] != identity.UserID {
+			return nil, ErrManagedRecipient
+		}
+		recipient, err := managedBatchRecipient(tx, input, identity.UserID)
+		if err != nil {
+			return nil, err
+		}
+		byUser[identity.UserID] = recipient
+	}
+	for _, id := range input.AssigneeUserIDs {
+		recipient, err := managedBatchRecipient(tx, input, id)
+		if err != nil {
+			return nil, err
+		}
+		byUser[id] = recipient
+	}
+	recipients := make([]models.ZaloWhitelist, 0, len(byUser))
+	for id, recipient := range byUser {
+		if err := allowedManagedAssignee(tx, input.TenantID, input.CreatorUserID, id, true); err != nil {
+			return nil, err
+		}
+		recipients = append(recipients, recipient)
+	}
+	return recipients, nil
+}
+
+func managedBatchRecipient(tx *gorm.DB, input ManagedCreateInput, userID string) (models.ZaloWhitelist, error) {
+	if input.DeliveryGroupID == "" {
+		return managedRecipient(tx, input.TenantID, userID, "", true)
+	}
+	group, err := ManagedWorkGroupDestinationTx(tx, input.TenantID, input.DeliveryGroupID, input.CreatorUserID, userID, "", true)
+	if err != nil {
+		return models.ZaloWhitelist{}, err
+	}
+	if input.ExpectedDeliveryGroupZaloID != "" && (group.ZaloGroupID != input.ExpectedDeliveryGroupZaloID || group.Channel.ID != input.ExpectedDeliveryGroupOAID) {
+		return models.ZaloWhitelist{}, ErrManagedGroupDestination
+	}
+	if input.ExpectedDeliveryGroupAssignees != nil &&
+		input.ExpectedDeliveryGroupAssignees[userID] != (ManagedGroupAssignee{WhitelistID: group.WhitelistID, ZaloUserID: group.MentionUserID}) {
+		return models.ZaloWhitelist{}, ErrManagedRecipient
+	}
+	return managedRecipient(tx, input.TenantID, userID, group.WhitelistID, true)
+}
+
+func createManagedCard(tx *gorm.DB, input ManagedCreateInput, batch models.InternalWorkBatch, recipient models.ZaloWhitelist) (ManagedWorkView, error) {
+	var view ManagedWorkView
+	var actor models.User
+	if err := tx.Select("id", "name").Where("id = ?", input.CreatorUserID).Take(&actor).Error; err != nil {
+		return view, err
+	}
+	var assignee models.User
+	if err := tx.Select("id", "name", "email").Where("id = ?", recipient.UserID).Take(&assignee).Error; err != nil {
+		return view, err
+	}
+	name := strings.TrimSpace(recipient.Name)
+	if name == "" {
+		name = strings.TrimSpace(assignee.Name)
+	}
+	if name == "" {
+		name = assignee.Email
+	}
+	work := models.CustomerCase{
+		ID: pkg.NewUUID(), TenantID: input.TenantID, CaseKind: Kind, WorkSource: ManagedWorkSource,
+		ReceiptCode: caselink.NewReceiptCode(Kind), Title: input.Title, Detail: input.Detail,
+		Evidence: clip(input.Evidence, 4000), Images: "[]", Type: "staff_request", Severity: "medium",
+		Status: "open", Source: "staff", ReporterName: actor.Name, Private: true,
+		AssigneeID: recipient.UserID, AssigneeWhitelistID: recipient.ID, AssigneeZaloID: recipient.ZaloUserID, AssigneeName: name,
+		CreatedAt: input.At, UpdatedAt: input.At,
+	}
+	managed := models.ManagedInternalWork{CaseID: work.ID, TenantID: work.TenantID, BatchID: batch.ID, DeliveryGroupID: input.DeliveryGroupID,
+		CreatorUserID: actor.ID, DueAt: batch.DueAt, Version: 1, Position: input.At.UnixMilli(),
+		CreatedAt: input.At, UpdatedAt: input.At}
+	if input.DeliveryGroupID != "" {
+		var group models.CRMGroup
+		if err := tx.Select("channel_id", "zalo_group_id").
+			Where("tenant_id = ? AND id = ?", input.TenantID, input.DeliveryGroupID).Take(&group).Error; err != nil {
+			return view, err
+		}
+		managed.DeliveryGroupZaloID, managed.DeliveryGroupOAID = strings.TrimSpace(group.ZaloGroupID), group.ChannelID
+	}
+	if err := tx.Create(&work).Error; err != nil {
+		return view, err
+	}
+	if err := tx.Create(&managed).Error; err != nil {
+		return view, err
+	}
+	if err := saveManagedBatchAttachments(tx, work, batch.ID, input); err != nil {
+		return view, err
+	}
+	if err := addManagedEvent(tx, work, actor.Name, "opened", "Đã giao việc cho "+name, input.At); err != nil {
+		return view, err
+	}
+	if err := createManagedSchedule(tx, work, "assigned", input.At, 0); err != nil {
+		return view, err
+	}
+	if input.RemindAt != nil {
+		if err := createManagedSchedule(tx, work, "reminder", *managedUTC(input.RemindAt), input.ReminderEveryMinutes); err != nil {
+			return view, err
+		}
+	}
+	return ManagedWorkView{CustomerCase: work, BatchID: batch.ID, CreatorUserID: actor.ID, DueAt: batch.DueAt, DeliveryGroupID: input.DeliveryGroupID,
+		Version: 1, Position: managed.Position, NextReminderAt: managedUTC(input.RemindAt), CanManage: true, CanProgress: true,
+		AttachmentCount: len(input.Attachments) + len(input.ArchivedFiles)}, nil
+}
+
+func saveManagedBatchAttachments(tx *gorm.DB, work models.CustomerCase, batchID string, input ManagedCreateInput) error {
+	rows := workAttachmentRows(work, input.Attachments, input.At)
+	for _, file := range input.ArchivedFiles {
+		rows = append(rows, models.InternalWorkAttachment{ID: strings.ReplaceAll(pkg.NewUUID(), "-", ""), TenantID: work.TenantID,
+			CaseID: work.ID, Type: file.Type, Name: file.Name, LocalPath: file.LocalPath, CreatedAt: input.At})
+	}
+	for i := range rows {
+		// Sibling cards have different attachment row IDs but share the same
+		// original attachment at this position in the confirmed batch.
+		digest := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", batchID, i)))
+		rows[i].BatchPartID = fmt.Sprintf("%x", digest[:16])
+	}
+	return persistWorkAttachmentRows(tx, rows)
+}
+
+func createManagedSchedule(tx *gorm.DB, work models.CustomerCase, kind string, at time.Time, interval int) error {
+	maxRuns := 1
+	if interval != 0 {
+		maxRuns = 30
+	}
+	return tx.Create(&models.InternalWorkReminderSchedule{ID: pkg.NewUUID(), TenantID: work.TenantID, CaseID: work.ID,
+		Kind: kind, NextRunAt: &at, IntervalMinutes: interval, MaxRuns: maxRuns, IsActive: true, Version: 1}).Error
+}
+
+func addManagedEvent(tx *gorm.DB, work models.CustomerCase, actor, kind, text string, at time.Time) error {
+	return tx.Create(&models.CustomerCaseEvent{ID: pkg.NewUUID(), TenantID: work.TenantID, CaseID: work.ID,
+		Actor: "staff", ActorName: actor, Kind: kind, Text: clip(text, 4000), Images: "[]", CreatedAt: at}).Error
+}
+
+func loadRepeatedManagedBatch(tx *gorm.DB, batch models.InternalWorkBatch, result *ManagedBatchResult) error {
+	result.BatchID, result.Repeated = batch.ID, true
+	return managedBoardRows(tx, batch.TenantID).Clauses(clause.Locking{Strength: "SHARE"}).
+		Where("m.batch_id = ?", batch.ID).Order("customer_cases.id").Find(&result.Work).Error
+}
+
+func managedBoardRows(tx *gorm.DB, tenantID string) *gorm.DB {
+	return tx.Model(&models.CustomerCase{}).
+		Select(`customer_cases.*, m.batch_id, m.creator_user_id, m.delivery_group_id, m.due_at, m.eta,
+			COALESCE(m.position, 0) AS position, COALESCE(m.version, 0) AS version,
+			(SELECT MIN(s.next_run_at) FROM internal_work_reminder_schedules s WHERE s.tenant_id = customer_cases.tenant_id AND s.case_id = customer_cases.id AND s.kind <> 'assigned' AND s.is_active = 1) AS next_reminder_at,
+			(SELECT COUNT(*) FROM internal_work_attachments a WHERE a.tenant_id = customer_cases.tenant_id AND a.case_id = customer_cases.id) AS attachment_count`).
+		Joins("LEFT JOIN managed_internal_works m ON m.tenant_id = customer_cases.tenant_id AND m.case_id = customer_cases.id").
+		Where("customer_cases.tenant_id = ? AND customer_cases.case_kind = ?", tenantID, Kind)
+}
+
+func scopedManagedBoard(tx *gorm.DB, scope ManagedWorkScope, legacy bool) (*gorm.DB, models.UserTenant, error) {
+	actor, err := managedMember(tx, scope.TenantID, scope.UserID, false)
+	if err != nil {
+		return nil, actor, err
+	}
+	query := managedBoardRows(tx, scope.TenantID)
+	if !legacy {
+		query = query.Where("m.case_id IS NOT NULL")
+	}
+	if !managedAdmin(actor) {
+		query = query.Where(`(customer_cases.assignee_id = ? OR m.creator_user_id = ?
+			OR (m.case_id IS NOT NULL AND EXISTS (SELECT 1 FROM internal_work_staff_profiles p
+			WHERE p.tenant_id = customer_cases.tenant_id AND p.user_id = customer_cases.assignee_id AND p.manager_user_id = ?)))`,
+			actor.UserID, actor.UserID, actor.UserID)
+	}
+	return query, actor, nil
+}
+
+func managedWorkFlags(tx *gorm.DB, actor models.UserTenant, items []ManagedWorkView) error {
+	var reports []string
+	if !managedAdmin(actor) {
+		if err := tx.Model(&models.InternalWorkStaffProfile{}).
+			Where("tenant_id = ? AND manager_user_id = ?", actor.TenantID, actor.UserID).Pluck("user_id", &reports).Error; err != nil {
+			return err
+		}
+	}
+	direct := make(map[string]bool, len(reports))
+	for _, id := range reports {
+		direct[id] = true
+	}
+	for i := range items {
+		item := &items[i]
+		item.CanManage = managedAdmin(actor) || item.Version != 0 && (item.CreatorUserID == actor.UserID || direct[item.AssigneeID])
+		item.CanProgress = item.CanManage || item.AssigneeID == actor.UserID
+	}
+	return nil
+}
+
+func ListManagedWork(ctx context.Context, scope ManagedWorkScope) ([]ManagedWorkView, error) {
+	tx := db.DB.WithContext(ctx)
+	query, actor, err := scopedManagedBoard(tx, scope, true)
+	if err != nil {
+		return nil, err
+	}
+	rows := []ManagedWorkView{}
+	if err := query.Order("customer_cases.updated_at DESC, customer_cases.id").Limit(500).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, managedWorkFlags(tx, actor, rows)
+}
+
+func GetManagedWork(ctx context.Context, scope ManagedWorkScope, caseID string) (ManagedWorkView, error) {
+	tx := db.DB.WithContext(ctx)
+	query, actor, err := scopedManagedBoard(tx, scope, false)
+	if err != nil {
+		return ManagedWorkView{}, err
+	}
+	rows := make([]ManagedWorkView, 0, 1)
+	if err := query.Where("customer_cases.id = ?", caseID).Limit(1).Scan(&rows).Error; err != nil {
+		return ManagedWorkView{}, err
+	}
+	if len(rows) == 0 {
+		return ManagedWorkView{}, gorm.ErrRecordNotFound
+	}
+	if err := managedWorkFlags(tx, actor, rows); err != nil {
+		return ManagedWorkView{}, err
+	}
+	return rows[0], nil
+}
+
+func FindManagedWork(ctx context.Context, scope ManagedWorkScope, text string) ([]ManagedWorkView, error) {
+	tx := db.DB.WithContext(ctx)
+	query, actor, err := scopedManagedBoard(tx, scope, false)
+	if err != nil {
+		return nil, err
+	}
+	text = strings.TrimSpace(text)
+	if utf8.RuneCountInString(text) > 200 {
+		return nil, ErrManagedInvalid
+	}
+	if text != "" {
+		pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(text) + "%"
+		query = query.Where(`(customer_cases.id = ? OR customer_cases.receipt_code = ? OR m.batch_id = ?
+			OR customer_cases.title LIKE ? ESCAPE '!' OR customer_cases.detail LIKE ? ESCAPE '!')`, text, text, text, pattern, pattern)
+	}
+	rows := []ManagedWorkView{}
+	if err := query.Order("customer_cases.updated_at DESC, customer_cases.id").Limit(20).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, managedWorkFlags(tx.Session(&gorm.Session{Logger: tx.Logger.LogMode(logger.Silent)}), actor, rows)
+}

@@ -69,6 +69,10 @@ func attachmentID(caseID string, source models.WorkAttachmentSource) string {
 }
 
 func saveWorkAttachments(tx *gorm.DB, work models.CustomerCase, sources []models.WorkAttachmentSource, at time.Time) error {
+	return persistWorkAttachmentRows(tx, workAttachmentRows(work, sources, at))
+}
+
+func workAttachmentRows(work models.CustomerCase, sources []models.WorkAttachmentSource, at time.Time) []models.InternalWorkAttachment {
 	var rows []models.InternalWorkAttachment
 	for _, source := range NormalizeAttachments(sources) {
 		rows = append(rows, models.InternalWorkAttachment{
@@ -76,6 +80,10 @@ func saveWorkAttachments(tx *gorm.DB, work models.CustomerCase, sources []models
 			Type: source.Type, Name: source.Name, SourceURL: source.URL, ArchiveAfter: &at, CreatedAt: at,
 		})
 	}
+	return rows
+}
+
+func persistWorkAttachmentRows(tx *gorm.DB, rows []models.InternalWorkAttachment) error {
 	if len(rows) == 0 {
 		return nil
 	}

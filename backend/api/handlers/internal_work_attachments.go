@@ -24,7 +24,7 @@ func workAttachmentAccess(c *gin.Context) (*gorm.DB, bool) {
 	tenantID, caseID := middleware.GetTenantID(c), c.Param("caseId")
 	conn := db.DB.WithContext(c.Request.Context())
 	var work models.CustomerCase
-	err := caseAccessQuery(c, conn.Model(&work).Select("id").Where("tenant_id = ? AND id = ?", tenantID, caseID)).Take(&work).Error
+	err := readInternalWorkOrLegacyCase(c, conn, &work)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return nil, false

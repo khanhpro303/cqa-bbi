@@ -173,7 +173,7 @@ func GetCustomerCase(c *gin.Context) {
 	ctx := c.Request.Context()
 	conn := db.DB.WithContext(ctx)
 	var cc models.CustomerCase
-	if err := caseAccessQuery(c, conn.Where("tenant_id = ? AND id = ?", tenantID, c.Param("caseId"))).First(&cc).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := readInternalWorkOrLegacyCase(c, conn, &cc); errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	} else if err != nil {
@@ -207,6 +207,12 @@ func GetCustomerCase(c *gin.Context) {
 		streams = complaintStreamOptions(channel)
 	}
 	response := gin.H{"case": cases[0], "events": events, "streams": streams}
+	if c.GetBool(internalWorkOnlyKey) && cc.WorkSource == casework.ManagedWorkSource {
+		if err := managedWorkDetails(c, conn, cc, response); err != nil {
+			writeManagedWorkError(c, err)
+			return
+		}
+	}
 	if cc.CaseKind == customercases.CaseKindComplaint {
 		if alerts, err := customercases.CaseAlerts(ctx, tenantID, cc.ID); err == nil {
 			response["alerts"] = alerts
@@ -246,6 +252,10 @@ func UpdateCustomerCase(c *gin.Context) {
 	conn := db.DB.WithContext(c.Request.Context())
 	if err := caseAccessQuery(c, conn.Where("tenant_id = ? AND id = ?", tenantID, c.Param("caseId"))).First(&cc).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
+		return
+	}
+	if cc.CaseKind == casework.Kind && cc.WorkSource == casework.ManagedWorkSource {
+		c.JSON(http.StatusConflict, gin.H{"error": "managed_work_version_required"})
 		return
 	}
 	if cc.CaseKind == casework.Kind && !middleware.IsTenantManager(c) &&

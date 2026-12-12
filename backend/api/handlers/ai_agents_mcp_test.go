@@ -46,6 +46,12 @@ func TestAgentCatalogMatchesMCPTools(t *testing.T) {
 		served[tool.Name] = true
 		listed[tool.Name] = true
 	}
+	for _, tool := range dongNghiepMCPTools() {
+		served[tool.Name] = true
+		// The configuration catalog includes the workflows that use a
+		// verified human turn. Runtime discovery is tested separately.
+		listed[tool.Name] = true
+	}
 	names := make([]string, 0, len(served))
 	for name := range served {
 		names = append(names, name)
@@ -162,6 +168,9 @@ func TestERPMCPAgentToolAllowlist(t *testing.T) {
 	legacy := listNames(signed("", nil, false))
 	var wantLegacy []string
 	for _, tool := range agents.Catalog() {
+		if tool.Group == agents.ToolGroupInternalWork {
+			continue // Requires a signed, verified Personal Zalo staff turn.
+		}
 		if !tool.Hidden && tool.Name != agents.ToolB2BPromotions && tool.Name != agents.ToolSearchProductByImage &&
 			tool.Name != agents.ToolReconcileKiotVietInvoices && !isCustomerDebtTool(tool.Name) && !isOrderApprovalTool(tool.Name) && tool.Group != agents.ToolGroupReconciliation && tool.Group != agents.ToolGroupSales {
 			wantLegacy = append(wantLegacy, tool.Name)

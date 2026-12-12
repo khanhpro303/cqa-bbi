@@ -35,6 +35,19 @@ func TestZaloTaskOptionsDedupesByMsgID(t *testing.T) {
 	}
 }
 
+func TestZaloTaskOptionsScopesDirectAlternateIDToRecipient(t *testing.T) {
+	a := zaloPayload("", "")
+	a.Message.AlternateID = "bubble-1"
+	a.Recipient.ID = "oa-inbox-a"
+	b := a
+	b.Recipient.ID = "oa-inbox-b"
+	first := optionValues(zaloTaskOptions(a))
+	second := optionValues(zaloTaskOptions(b))
+	if first[asynq.TaskIDOpt] != "zalo:oa-inbox-a:bubble-1" || second[asynq.TaskIDOpt] != "zalo:oa-inbox-b:bubble-1" {
+		t.Fatalf("wrong direct dedupe keys: %v, %v", first[asynq.TaskIDOpt], second[asynq.TaskIDOpt])
+	}
+}
+
 func TestZaloTaskOptionsWithoutMsgIDKeepsOldBehaviour(t *testing.T) {
 	got := optionValues(zaloTaskOptions(zaloPayload("oa1", "  ")))
 	if _, ok := got[asynq.TaskIDOpt]; ok {

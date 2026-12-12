@@ -15,6 +15,7 @@ type InternalWorkAttachment struct {
 	TenantID     string     `gorm:"type:char(36);not null;index:idx_work_media_case,priority:1" json:"-"`
 	CaseID       string     `gorm:"type:char(36);not null;index:idx_work_media_case,priority:2" json:"-"`
 	MessageID    string     `gorm:"type:varchar(255);not null" json:"-"`
+	BatchPartID  string     `gorm:"type:char(32);not null;default:''" json:"-"`
 	Type         string     `gorm:"type:varchar(10);not null" json:"type"`
 	Name         string     `gorm:"type:varchar(255);not null" json:"name"`
 	SourceURL    string     `gorm:"type:text;not null" json:"-"`
