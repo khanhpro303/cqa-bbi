@@ -21,6 +21,8 @@ type WorkCalendar struct {
 	WS              string   `json:"ws"`     // Start of the workday.
 	WE              string   `json:"we"`     // End of the workday.
 	LTBBI           *float64 `json:"lt_bbi"` // Delivery lead time in work hours.
+
+	extraDeliveryDays int // Calendar days added after the base date is determined.
 }
 
 func defaultWorkCalendar() WorkCalendar {
@@ -126,7 +128,7 @@ func (c WorkCalendar) deliveryDate(approvedAt time.Time) string {
 	if local.After(cutoff) || slices.Contains(daysOff, int(date.Weekday())) || slices.Contains(c.HolidayDates, date.Format(time.DateOnly)) {
 		days++
 	}
-	due := c.addWorkdays(date, days)
+	due := c.addWorkdays(date, days).AddDate(0, 0, c.extraDeliveryDays)
 	if due.Year() > 9999 {
 		return unknownDate
 	}

@@ -55,7 +55,7 @@ var AllKeys = []string{
 	KeyWatchEnabled, KeyNotifyEnabled, KeyNotifyKinds, KeyWindowDays, KeyPollSeconds,
 	KeyTplCreated, KeyTplStatus, KeyTplUpdated, KeyTplOrderApproved, KeyTplOrderPacked,
 	KeyPaymentBankBIN, KeyPaymentAccountNo, KeyPaymentAccountName,
-	KeyWorkCalendar, KeyPaymentProfiles, KeyDeliveryWatchEnabled, KeyDeliveryNotifyEnabled, KeyDeliveryNotifyKinds,
+	KeyWorkCalendar, KeyDeliveryGeography, KeyPaymentProfiles, KeyDeliveryWatchEnabled, KeyDeliveryNotifyEnabled, KeyDeliveryNotifyKinds,
 	KeyDeliveryTplStarted, KeyDeliveryTplCompleted, KeyDeliveryTplStatus, KeyDeliveryEndpoint,
 	KeyOwnerNotifyEnabled, KeyTplOwnerCreated, KeyTplOwnerUpdated, KeyTplGroupCreated, KeyTplGroupUpdated,
 }
@@ -106,6 +106,7 @@ type Settings struct {
 	PollInterval            time.Duration
 	Templates               map[string]string
 	WorkCalendar            WorkCalendar
+	DeliveryGeography       DeliveryGeography
 	PaymentAccount          PaymentAccount
 	PaymentProfileConfig    PaymentProfileConfig
 	PaymentProfilesRevision string
@@ -153,6 +154,7 @@ func ParseSettings(values map[string]string) Settings {
 		WindowDays:              clampInt(values[KeyWindowDays], DefaultWindowDays, 1, MaxWindowDays),
 		PollInterval:            time.Duration(clampInt(values[KeyPollSeconds], DefaultPollSeconds, MinPollSeconds, MaxPollSeconds)) * time.Second,
 		WorkCalendar:            calendar,
+		DeliveryGeography:       parseDeliveryGeography(values[KeyDeliveryGeography]),
 		PaymentAccount:          profiles.ReceiptAccount(),
 		PaymentProfileConfig:    profiles,
 		PaymentProfilesRevision: revision,
@@ -289,7 +291,9 @@ func (s Settings) renderNoticeTemplate(ctx context.Context, tpl string, event mo
 			approvedAt = *event.ApprovalConfirmedAt
 		}
 	}
-	tpl, err := s.WorkCalendar.resolveDates(ctx, tpl, now, approvedAt)
+	calendar := s.WorkCalendar
+	calendar.extraDeliveryDays = s.DeliveryGeography.extraDays(event.DeliveryProvinceCode)
+	tpl, err := calendar.resolveDates(ctx, tpl, now, approvedAt)
 	if err != nil {
 		return "", err
 	}
