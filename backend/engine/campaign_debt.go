@@ -109,7 +109,7 @@ func NormalizeCampaignDebt(cfg *models.CampaignDebtConfig) string {
 	}
 	for _, template := range []*string{&cfg.UpcomingTemplate, &cfg.DueTemplate, &cfg.OverdueTemplate} {
 		*template = strings.TrimSpace(*template)
-		if customerdebt.ValidateTemplate(*template) != nil {
+		if customerdebt.ValidateNoticeTemplate(*template) != nil {
 			return "debt_invalid_template"
 		}
 	}
