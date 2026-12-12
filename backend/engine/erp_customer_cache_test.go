@@ -218,3 +218,31 @@ func TestMySQLCustomerCacheClassifiesAddressWithConfiguredModel(t *testing.T) {
 		t.Fatalf("unexpected model usage: %+v", rows)
 	}
 }
+
+func TestMySQLCustomerCacheKeepsExistingRegionWhileAIIsPending(t *testing.T) {
+	tenantID := connectAIUsageMySQL(t)
+	previous := []models.CachedCustomer{
+		{ID: pkg.NewUUID(), TenantID: tenantID, MA: "KEEP", DIA_CHI: "Hải Phòng", REGION: regionNorth},
+		{ID: pkg.NewUUID(), TenantID: tenantID, MA: "MOVED", DIA_CHI: "Hải Phòng", REGION: regionNorth},
+	}
+	if err := db.DB.Create(&previous).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DB.Where("tenant_id = ?", tenantID).Delete(&models.CachedCustomer{}) })
+
+	customers := []models.CachedCustomer{
+		{MA: "KEEP", DIA_CHI: "Hải Phòng"},
+		{MA: "MOVED", DIA_CHI: "Đà Nẵng"},
+		{MA: "NEW", DIA_CHI: "Hải Phòng"},
+	}
+	analyzer := NewAnalyzer(&config.Config{})
+	if err := analyzer.enrichCustomerCacheLocations(t.Context(), tenantID, customers); err == nil {
+		t.Fatal("expected AI enrichment to report missing credentials")
+	}
+	for i, want := range []string{regionNorth, "", ""} {
+		if got := customers[i]; got.REGION != want || got.Province != nil {
+			t.Errorf("%s: region = %q, province = %v; want region %q and pending province",
+				got.MA, got.REGION, got.Province, want)
+		}
+	}
+}

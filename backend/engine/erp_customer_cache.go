@@ -114,7 +114,7 @@ func (a *Analyzer) runERPCustomerCacheJob(ctx context.Context, job models.Job) (
 	}
 	var locationsEnriched, coordinatesEnriched, locationsPending int
 	for _, customer := range customers {
-		if customer.REGION != "" {
+		if customer.Province != nil && customer.REGION != "" {
 			locationsEnriched++
 		}
 		if customer.Lat != nil && customer.Long != nil {

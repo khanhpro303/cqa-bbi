@@ -195,15 +195,24 @@ func (a *Analyzer) enrichCustomerCacheLocations(ctx context.Context, tenantID st
 		return nil
 	}
 
+	type customerAddress struct {
+		code, address string
+	}
+	previousRegions := make(map[customerAddress]string)
 	var previous []models.CachedCustomer
-	if err := db.DB.WithContext(ctx).Select("dia_chi", "province", "region", "lat", "long").
-		Where("tenant_id = ? AND province IS NOT NULL", tenantID).Find(&previous).Error; err != nil {
+	if err := db.DB.WithContext(ctx).Select("ma", "dia_chi", "province", "region", "lat", "long").
+		Where("tenant_id = ? AND (province IS NOT NULL OR region <> '')", tenantID).Find(&previous).Error; err != nil {
 		return fmt.Errorf("read previous address decisions: %w", err)
 	}
 	for _, customer := range previous {
 		address := UntrustedText(customer.DIA_CHI)
-		if _, exists := locationByAddress[address]; exists {
+		if _, exists := locationByAddress[address]; !exists {
+			continue
+		}
+		if customer.Province != nil {
 			locationByAddress[address] = customerCacheLocation{customer.Province, customer.REGION, customer.Lat, customer.Long}
+		} else if customer.MA != "" {
+			previousRegions[customerAddress{customer.MA, customer.DIA_CHI}] = customer.REGION
 		}
 	}
 	pending := addresses[:0]
@@ -230,9 +239,14 @@ func (a *Analyzer) enrichCustomerCacheLocations(ctx context.Context, tenantID st
 		}
 	}
 	for i := range customers {
-		location := locationByAddress[UntrustedText(customers[i].DIA_CHI)]
-		customers[i].Province, customers[i].REGION = location.province, location.region
-		customers[i].Lat, customers[i].Long = location.lat, location.long
+		customer := &customers[i]
+		location := locationByAddress[UntrustedText(customer.DIA_CHI)]
+		customer.Province, customer.REGION = location.province, location.region
+		customer.Lat, customer.Long = location.lat, location.long
+		// Keep the prior region for this customer's unchanged address until AI processes it.
+		if location.province == nil {
+			customer.REGION = previousRegions[customerAddress{customer.MA, customer.DIA_CHI}]
+		}
 	}
 	return decisionErr
 }
