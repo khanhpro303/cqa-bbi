@@ -19,6 +19,9 @@ import (
 
 const maxWorkAttachmentsPerTurn = 12
 
+// ManagedMaxAttachments is how many files one assignment can carry.
+const ManagedMaxAttachments = maxWorkAttachmentsPerTurn
+
 // NormalizeAttachments accepts only original Zalo photo, video and file references.
 func NormalizeAttachments(sources []models.WorkAttachmentSource) []models.WorkAttachmentSource {
 	var valid []models.WorkAttachmentSource

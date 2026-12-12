@@ -26,6 +26,9 @@ const (
 	dongNghiepReminderRetry    = 5 * time.Minute
 	dongNghiepReminderTimeout  = 45 * time.Second
 	dongNghiepReminderBatch    = 50
+	// dongNghiepReminderMaxAttempts bounds retries of one message the
+	// provider refused. Recurring schedules move on to their next occurrence.
+	dongNghiepReminderMaxAttempts = 3
 )
 
 type dongNghiepReminderSender interface {
@@ -357,15 +360,33 @@ func failDongNghiepDelivery(ctx context.Context, schedule models.InternalWorkRem
 		status = "unconfirmed"
 	}
 	message := clipDongNghiepError(sendErr)
+	attempts := delivery.AttemptCount + 1
+	// A refusal that keeps coming back (blocked OA, staff never followed the
+	// OA, wrong UID) must not call Zalo every 5 minutes forever.
+	exhausted := !unconfirmed && attempts >= dongNghiepReminderMaxAttempts
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if delivery.ID != "" {
 			if err := tx.Model(&models.InternalWorkReminderDelivery{}).Where("id = ?", delivery.ID).
-				Updates(map[string]any{"status": status, "error": message, "updated_at": now}).Error; err != nil {
+				Updates(map[string]any{"status": status, "error": message, "attempt_count": attempts, "updated_at": now}).Error; err != nil {
 				return err
 			}
 		}
 		if unconfirmed {
 			return deactivateDongNghiepSchedule(tx, schedule, now)
+		}
+		if exhausted {
+			if err := advanceDongNghiepSchedule(tx, schedule, now); err != nil {
+				return err
+			}
+			what := "tin nhắc việc"
+			if schedule.Kind == "assigned" {
+				what = "tin giao việc"
+			}
+			return tx.Create(&models.CustomerCaseEvent{
+				ID: uuid.NewString(), TenantID: schedule.TenantID, CaseID: schedule.CaseID, Kind: "note", Actor: "bot",
+				ActorName: "Đồng nghiệp", Images: "[]", CreatedAt: now,
+				Text: fmt.Sprintf("Không gửi được %s sau %d lần thử: %s", what, attempts, message),
+			}).Error
 		}
 		retryAt := now.Add(dongNghiepReminderRetry)
 		return tx.Model(&models.InternalWorkReminderSchedule{}).

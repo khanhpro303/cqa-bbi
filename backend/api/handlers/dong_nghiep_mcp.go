@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
@@ -18,8 +19,14 @@ import (
 func dongNghiepMCPTools() []erpMCPTool {
 	return []erpMCPTool{
 		newERPMCPTool(agents.ToolInternalWorkFind,
-			"Tra việc nội bộ người nhắn được xem. query là mã việc hoặc từ khóa.",
-			"internal_work", nil, "query"),
+			"Tra việc nội bộ (giao việc, nhắc việc) mà người nhắn được xem: việc mình giao, việc được giao cho mình và việc của cấp dưới trực tiếp. "+
+				"query là mã việc (T + 12 số), mã chương trình (KM...) hoặc từ khóa trong nội dung việc; để trống để xem các việc gần nhất. "+
+				"assignee là tên người phụ trách, một phần tên cũng được (ví dụ Mia). "+
+				"scope: open (chỉ việc chưa xong, mặc định), all (cả việc đã xong/hủy). "+
+				"mine: assigned_by_me (việc người nhắn giao), assigned_to_me (việc người nhắn phải làm), để trống là tất cả. "+
+				"Kết quả có trạng thái, hạn, dự kiến xong, quá hạn và lỗi gửi tin theo giờ Việt Nam. "+
+				"Tool chỉ đọc. Để tạo việc, người quản lý nhắn bắt đầu bằng “Giao việc …”; để báo tiến độ, nhân viên nhắn mã việc kèm “đã xong” hoặc “dự kiến 15:00”.",
+			"internal_work", nil, "query", "assignee", "scope", "mine", "limit"),
 		newERPMCPTool(agents.ToolInternalWorkPlan,
 			"Kiểm tra danh sách user_id người nhận trước khi giao việc. Không tạo thẻ.",
 			"internal_work", []string{"assignee_user_ids"}, "assignee_user_ids"),
@@ -128,7 +135,34 @@ func runDongNghiepMCPTool(ctx context.Context, tenantID, userID, name string, ra
 		if err != nil {
 			return nil, err
 		}
-		return casework.FindManagedWork(ctx, casework.ManagedWorkScope{TenantID: tenantID, UserID: userID}, query)
+		scope, err := mcpString(raw, "scope", false)
+		if err != nil || (scope != "" && scope != "open" && scope != "all") {
+			return nil, casework.ErrManagedInvalid
+		}
+		mine, err := mcpString(raw, "mine", false)
+		if err != nil || (mine != "" && mine != "assigned_by_me" && mine != "assigned_to_me") {
+			return nil, casework.ErrManagedInvalid
+		}
+		limit := 0
+		if data := raw["limit"]; len(data) > 0 && json.Unmarshal(data, &limit) != nil {
+			return nil, casework.ErrManagedInvalid
+		}
+		assignee, err := mcpString(raw, "assignee", false)
+		if err != nil {
+			return nil, err
+		}
+		filter := casework.ManagedWorkQuery{Text: query, AssigneeName: assignee, ActiveOnly: scope != "all", Limit: limit}
+		switch mine {
+		case "assigned_by_me":
+			filter.CreatedBy = userID
+		case "assigned_to_me":
+			filter.AssigneeID = userID
+		}
+		items, err := casework.SearchManagedWork(ctx, casework.ManagedWorkScope{TenantID: tenantID, UserID: userID}, filter)
+		if err != nil {
+			return nil, err
+		}
+		return dongNghiepWorkBriefs(ctx, tenantID, items, time.Now())
 	case agents.ToolInternalWorkPlan:
 		ids, err := mcpStrings(raw, "assignee_user_ids")
 		if err != nil || len(ids) == 0 || len(ids) > 20 {
@@ -142,6 +176,59 @@ func runDongNghiepMCPTool(ctx context.Context, tenantID, userID, name string, ra
 		return gin.H{"valid": true, "assignee_user_ids": ids}, nil
 	}
 	return nil, casework.ErrManagedInvalid
+}
+
+// dongNghiepWorkBrief is the model's view of one card: local times and
+// plain labels, without evidence or internal identifiers it cannot use.
+type dongNghiepWorkBrief struct {
+	Ref         string `json:"ref"`
+	Title       string `json:"title"`
+	Detail      string `json:"detail,omitempty"`
+	Assignee    string `json:"assignee"`
+	AssignedBy  string `json:"assigned_by,omitempty"`
+	Status      string `json:"status"`
+	Due         string `json:"due,omitempty"`
+	ETA         string `json:"eta,omitempty"`
+	Overdue     bool   `json:"overdue,omitempty"`
+	NextRemind  string `json:"next_reminder,omitempty"`
+	Delivery    string `json:"delivery_problem,omitempty"`
+	BatchID     string `json:"batch_id,omitempty"`
+	LastUpdated string `json:"last_updated"`
+}
+
+func dongNghiepWorkBriefs(ctx context.Context, tenantID string, items []casework.ManagedWorkView, now time.Time) (any, error) {
+	problems, err := casework.LatestManagedDeliveryProblems(ctx, tenantID, managedWorkIDs(items))
+	if err != nil {
+		return nil, err
+	}
+	format := func(at *time.Time) string {
+		if at == nil {
+			return ""
+		}
+		return dongNghiepLocal(*at, tenantID).Format("15:04 02/01/2006")
+	}
+	briefs := make([]dongNghiepWorkBrief, 0, len(items))
+	done := 0
+	for _, item := range items {
+		active := item.Status == "open" || item.Status == "in_progress"
+		if item.Status == "resolved" {
+			done++
+		}
+		brief := dongNghiepWorkBrief{
+			Ref: item.DisplayRef(), Title: item.Title, Detail: dongNghiepShort(item.Detail, 300), Assignee: item.AssigneeName,
+			AssignedBy: item.ReporterName, Status: dongNghiepStatusLabels[item.Status], Due: format(item.DueAt),
+			Overdue: active && item.DueAt != nil && item.DueAt.Before(now), BatchID: item.BatchID,
+			LastUpdated: format(&item.UpdatedAt),
+		}
+		if item.Detail == item.Title {
+			brief.Detail = ""
+		}
+		if active {
+			brief.ETA, brief.NextRemind, brief.Delivery = format(item.ETA), format(item.NextReminderAt), problems[item.ID]
+		}
+		briefs = append(briefs, brief)
+	}
+	return gin.H{"count": len(briefs), "done": done, "now": dongNghiepLocal(now, tenantID).Format("15:04 02/01/2006"), "items": briefs}, nil
 }
 
 func mcpString(raw map[string]json.RawMessage, key string, required bool) (string, error) {

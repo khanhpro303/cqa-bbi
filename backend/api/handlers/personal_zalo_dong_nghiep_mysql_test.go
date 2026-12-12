@@ -133,7 +133,7 @@ func TestPersonalZaloDongNghiepMiaChauThreePDFsMySQL(t *testing.T) {
 	create(&foreignUID)
 	foreignMention := start
 	foreignMention.Mentions = []engine.InternalWorkMention{{UserID: foreignUID.ZaloUserID, DisplayName: foreignUID.Name}}
-	if _, _, _, err := resolveDongNghiepAssignees(ctx, foreignMention, channel, manager, ""); err == nil {
+	if _, _, _, _, err := resolveDongNghiepAssignees(ctx, foreignMention, channel, manager, "", false); err == nil {
 		t.Fatal("OA UID used as a Personal Zalo UID")
 	}
 	must(db.DB.Delete(&foreignUID).Error)
