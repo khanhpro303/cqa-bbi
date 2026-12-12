@@ -15,6 +15,7 @@ const (
 	AITaskProductGrouping       = "product_grouping"
 	AITaskCRMAnalysis           = "crm_analysis"
 	AITaskOrderApproval         = "cloudify_order_approval"
+	AITaskCustomerLocation      = "erp_customer_location"
 	AITaskKnowledgeSummary      = "knowledge_document_summary"
 	AITaskKnowledgeImageCaption = "knowledge_image_caption"
 	AITaskModelSettingPrefix    = "ai_task_model_"
@@ -58,6 +59,7 @@ func AITaskModelOptions() []AITaskModelOption {
 		{AITaskModelSetting{Key: PromptComplaintMatch}, "Phân loại và gom khiếu nại", "Chatbot", "text"},
 		{AITaskModelSetting{Key: PromptChatMemorySummary}, "Tóm tắt bộ nhớ khách hàng", "Chatbot", "text"},
 		{AITaskModelSetting{Key: AITaskOrderApproval}, "Nhận diện duyệt đơn Cloudify", "ERP", "text"},
+		{AITaskModelSetting{Key: AITaskCustomerLocation}, "Phân loại miền, tỉnh và tọa độ khách hàng", "ERP", "text"},
 		{AITaskModelSetting{Key: PromptInventoryKeyword}, "Trích từ khóa tồn kho", "ERP", "text"},
 		{AITaskModelSetting{Key: PromptProductCodeMatch}, "Đối chiếu mã sản phẩm", "ERP", "text"},
 		{AITaskModelSetting{Key: PromptAttributeMatch}, "Đối chiếu thuộc tính sản phẩm", "ERP", "text"},

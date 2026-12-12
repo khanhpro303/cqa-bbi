@@ -586,6 +586,9 @@
                   <th class="text-no-wrap">Điện thoại</th>
                   <th class="text-no-wrap" style="min-width: 180px;">Email</th>
                   <th class="text-no-wrap" style="min-width: 200px;">Địa chỉ</th>
+                  <th class="text-no-wrap">Miền</th>
+                  <th class="text-no-wrap">Tỉnh/thành phố</th>
+                  <th class="text-no-wrap">Vĩ độ, kinh độ (AI ước tính)</th>
                 </tr>
               </thead>
               <tbody>
@@ -595,6 +598,9 @@
                   <td class="text-caption text-no-wrap">{{ p.DIEN_THOAI || '—' }}</td>
                   <td class="text-caption" style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="p.EMAIL">{{ p.EMAIL || '—' }}</td>
                   <td class="text-caption" style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="p.DIA_CHI">{{ p.DIA_CHI || '—' }}</td>
+                  <td class="text-caption text-no-wrap">{{ p.region || '—' }}</td>
+                  <td class="text-caption text-no-wrap">{{ p.province || '—' }}</td>
+                  <td class="text-caption text-no-wrap">{{ p.lat != null && p.long != null ? `${p.lat}, ${p.long}` : '—' }}</td>
                 </tr>
               </tbody>
             </v-table>
@@ -1522,7 +1528,9 @@ const erpCustomerCacheFiltered = computed(() => {
     (p.HO_VA_TEN || '').toLowerCase().includes(q) ||
     (p.DIEN_THOAI || '').toLowerCase().includes(q) ||
     (p.EMAIL || '').toLowerCase().includes(q) ||
-    (p.DIA_CHI || '').toLowerCase().includes(q)
+    (p.DIA_CHI || '').toLowerCase().includes(q) ||
+    (p.region || '').toLowerCase().includes(q) ||
+    (p.province || '').toLowerCase().includes(q)
   )
 })
 const erpCustomerCacheTotalPages = computed(() => Math.ceil(erpCustomerCacheFiltered.value.length / erpCustomerCachePerPage))
