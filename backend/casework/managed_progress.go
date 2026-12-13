@@ -2,6 +2,7 @@ package casework
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -25,6 +26,12 @@ type ManagedProgressInput struct {
 }
 
 func UpdateManagedProgress(ctx context.Context, input ManagedProgressInput) (ManagedWorkView, error) {
+	return updateManagedProgress(ctx, input)
+}
+
+// updateManagedProgress lets the board run the update at another isolation
+// level, so its Confirm step reads what other moves committed.
+func updateManagedProgress(ctx context.Context, input ManagedProgressInput, opts ...*sql.TxOptions) (ManagedWorkView, error) {
 	note := strings.TrimSpace(input.Note)
 	if utf8.RuneCountInString(note) > 4000 || input.Version == 0 || !validManagedStatus(input.Status) ||
 		(input.Status == "" && input.ETA == nil && input.Position == nil && note == "") {
@@ -100,7 +107,7 @@ func UpdateManagedProgress(ctx context.Context, input ManagedProgressInput) (Man
 			managed.ETA = managedUTC(input.ETA)
 		}
 		return input.Confirm(tx, work.Status, managed.ETA)
-	})
+	}, opts...)
 	if err != nil {
 		return ManagedWorkView{}, err
 	}

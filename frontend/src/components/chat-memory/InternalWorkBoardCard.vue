@@ -1,0 +1,294 @@
+<template>
+  <!-- Mouse: the whole card drags and opens on click. Keyboard and screen
+       readers: the title is a native button, and the menu moves the card. -->
+  <article
+    :draggable="!saving"
+    class="work-card"
+    :class="{ 'work-card--overdue': overdue, 'work-card--done': done, 'work-card--lifted': lifted, 'work-card--saving': saving }"
+    :aria-busy="saving ? 'true' : undefined"
+    :data-testid="`managed-work-${item.id}`"
+    @click="$emit('open')"
+    @dragstart="$emit('dragstart', $event)"
+    @dragend="$emit('dragend', $event)"
+  >
+    <div v-if="overdue || item.batch_id" class="work-card-labels">
+      <span v-if="overdue" class="work-label work-label--overdue">Quá hạn</span>
+      <span v-if="item.batch_id" class="work-label work-label--batch">Cùng đợt</span>
+    </div>
+    <h3 class="work-card-title" :title="item.title">
+      <button type="button" class="work-card-open" :aria-label="`${item.title}, ${item.assignee_name || 'chưa giao'}, cột ${listName}. Mở chi tiết`"
+        @click.stop="$emit('open')">{{ item.title }}</button>
+    </h3>
+    <p v-if="item.detail" class="work-card-detail" :title="item.detail">{{ item.detail }}</p>
+    <div class="work-card-badges">
+      <span class="work-badge" :class="{ 'work-badge--overdue': overdue, 'work-badge--done': done && item.due_at }" :title="item.due_at ? `Hạn hoàn thành: ${fullDate(item.due_at)}` : 'Chưa có hạn'">
+        <v-icon size="14">{{ done ? 'mdi-check-circle-outline' : 'mdi-clock-outline' }}</v-icon>{{ item.due_at ? shortDate(item.due_at) : 'Chưa có hạn' }}
+      </span>
+      <span v-if="item.eta" class="work-badge" :title="`Dự kiến xong: ${fullDate(item.eta)}`">
+        <v-icon size="14">mdi-flag-checkered</v-icon>{{ shortDate(item.eta) }}
+      </span>
+      <span v-if="showReminder" class="work-badge" :title="`Nhắc lúc: ${fullDate(item.next_reminder_at)}`">
+        <v-icon size="14">mdi-bell-ring-outline</v-icon>{{ shortDate(item.next_reminder_at) }}
+      </span>
+      <span v-if="item.attachment_count" class="work-badge" :title="`${item.attachment_count} tệp đính kèm`">
+        <v-icon size="14">mdi-paperclip</v-icon>{{ item.attachment_count }} tệp
+      </span>
+    </div>
+    <footer class="work-card-footer">
+      <code class="work-card-ref" :title="reference">#{{ reference }}</code>
+      <span class="work-card-assignee" :title="item.assignee_name || 'Chưa giao'">
+        <span class="work-card-assignee-name">{{ item.assignee_name || 'Chưa giao' }}</span>
+        <span class="work-avatar" :style="{ background: avatarColor }" aria-hidden="true">{{ initials }}</span>
+      </span>
+    </footer>
+    <v-progress-circular v-if="saving" class="work-card-saving" indeterminate size="16" width="2" aria-label="Đang lưu" />
+    <v-menu v-else location="bottom end">
+      <template #activator="{ props: menuProps }">
+        <v-btn v-bind="menuProps" class="work-card-menu" icon="mdi-dots-horizontal" size="x-small" variant="flat"
+          :ripple="false" :aria-label="`Thao tác với thẻ ${item.title}`" @click.stop @keydown.stop />
+      </template>
+      <v-list density="compact" class="work-card-menu-list">
+        <v-list-item prepend-icon="mdi-open-in-app" @click="$emit('open')">Mở chi tiết</v-list-item>
+        <v-divider />
+        <v-list-subheader>Chuyển tới cột</v-list-subheader>
+        <v-list-item v-for="list in lists" :key="list.id" :disabled="list.id === listId" @click="$emit('move-to', list.id)">
+          <template #prepend><span class="work-menu-dot" :style="{ background: boardColorHex(list.color) }" /></template>
+          {{ list.name }}
+        </v-list-item>
+        <v-divider />
+        <v-list-item prepend-icon="mdi-arrow-up" :disabled="!canMoveUp" @click="$emit('move-up')">Lên một vị trí</v-list-item>
+        <v-list-item prepend-icon="mdi-arrow-down" :disabled="!canMoveDown" @click="$emit('move-down')">Xuống một vị trí</v-list-item>
+      </v-list>
+    </v-menu>
+  </article>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { boardColorHex, type BoardList } from './internal-work-board'
+
+export interface BoardCardItem {
+  id: string; status: string; title: string; detail?: string; receipt_code?: string; work_ref?: string; batch_id?: string
+  assignee_name?: string; due_at?: string | null; eta?: string | null; next_reminder_at?: string | null; attachment_count?: number
+}
+
+const props = defineProps<{
+  item: BoardCardItem
+  lists: BoardList[]
+  listId: string
+  listName: string
+  overdue: boolean
+  lifted?: boolean
+  saving?: boolean
+  canMoveUp: boolean
+  canMoveDown: boolean
+}>()
+defineEmits<{
+  open: []
+  'move-to': [listId: string]
+  'move-up': []
+  'move-down': []
+  dragstart: [event: DragEvent]
+  dragend: [event: DragEvent]
+}>()
+
+const done = computed(() => props.item.status === 'resolved' || props.item.status === 'cancelled')
+const showReminder = computed(() => Boolean(props.item.next_reminder_at) && !done.value)
+const reference = computed(() => props.item.receipt_code || props.item.work_ref || props.item.id.slice(0, 8))
+const initials = computed(() => (props.item.assignee_name || '?').trim().split(/\s+/).filter(part => /[\p{L}\p{N}]/u.test(part)).slice(-2)
+  .map(part => part.match(/[\p{L}\p{N}]/u)?.[0] ?? '').join('').toUpperCase() || '?')
+const avatarPalette = ['#0F766E', '#1D4ED8', '#7C3AED', '#BE185D', '#B45309', '#15803D', '#0369A1', '#9333EA']
+const avatarColor = computed(() => {
+  const name = props.item.assignee_name || ''
+  let hash = 0
+  for (const char of name) hash = (hash * 31 + char.codePointAt(0)!) >>> 0
+  return avatarPalette[hash % avatarPalette.length]
+})
+
+function sameDay(a: Date, b: Date) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+}
+function shortDate(value?: string | null) {
+  if (!value) return ''
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const time = date.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+  const today = new Date()
+  const offset = (days: number) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + days)
+  if (sameDay(date, today)) return `Hôm nay ${time}`
+  if (sameDay(date, offset(1))) return `Mai ${time}`
+  if (sameDay(date, offset(-1))) return `Hôm qua ${time}`
+  return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')} ${time}`
+}
+function fullDate(value?: string | null) {
+  return value ? new Date(value).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' }) : ''
+}
+</script>
+
+<style scoped>
+.work-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  color: rgb(var(--v-theme-on-surface));
+  background: rgb(var(--v-theme-surface));
+  border: 1px solid rgba(var(--v-border-color), 0.08);
+  border-radius: 10px;
+  box-shadow: 0 1px 1px rgba(9, 30, 66, 0.12), 0 0 1px rgba(9, 30, 66, 0.16);
+  cursor: grab;
+  transition: box-shadow 120ms ease, transform 120ms ease;
+}
+.work-card:hover {
+  box-shadow: 0 4px 10px rgba(9, 30, 66, 0.16), 0 0 1px rgba(9, 30, 66, 0.2);
+}
+.work-card--saving { cursor: progress; opacity: 0.78; }
+.work-card:has(.work-card-open:focus-visible) {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 1px;
+}
+.work-card--overdue { box-shadow: inset 3px 0 0 rgb(var(--v-theme-error)), 0 1px 1px rgba(9, 30, 66, 0.12), 0 0 1px rgba(9, 30, 66, 0.16); }
+.work-card--done .work-card-title { color: rgba(var(--v-theme-on-surface), 0.66); }
+/* The browser keeps the drag preview; the card itself stays mounted but takes no room. */
+.work-card--lifted {
+  opacity: 0;
+  block-size: 0;
+  min-block-size: 0;
+  padding-block: 0;
+  border-width: 0;
+  overflow: hidden;
+}
+
+.work-card-labels { display: flex; flex-wrap: wrap; gap: 4px; padding-inline-end: 28px; }
+.work-label {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.work-label--overdue { color: rgb(var(--v-theme-error)); background: rgba(var(--v-theme-error), 0.12); }
+.work-label--batch { color: #6D28D9; background: rgba(124, 58, 237, 0.12); }
+
+.work-card-title {
+  margin: 0;
+  padding-inline-end: 24px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.work-card-labels + .work-card-title { padding-inline-end: 0; }
+/* Mouse clicks and drags go through to the card; the button serves keyboards and screen readers. */
+.work-card-open {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  text-align: start;
+  color: inherit;
+  background: none;
+  border: 0;
+  pointer-events: none;
+}
+.work-card-open:focus-visible { outline: none; }
+.work-card-detail {
+  margin: -2px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: rgba(var(--v-theme-on-surface), 0.62);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.work-card-badges { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.work-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.75rem;
+  line-height: 1.6;
+  color: rgba(var(--v-theme-on-surface), 0.66);
+  white-space: nowrap;
+}
+.work-badge--overdue {
+  padding-inline: 6px;
+  border-radius: 6px;
+  color: #fff;
+  background: rgb(var(--v-theme-error));
+  font-weight: 600;
+}
+.work-badge--done {
+  padding-inline: 6px;
+  border-radius: 6px;
+  color: rgb(var(--v-theme-success));
+  background: rgba(var(--v-theme-success), 0.12);
+}
+
+.work-card-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.work-card-ref {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.6875rem;
+  color: rgba(var(--v-theme-on-surface), 0.5);
+  background: none;
+  padding: 0;
+}
+.work-card-assignee {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  margin-inline-start: auto;
+  font-size: 0.75rem;
+  color: rgba(var(--v-theme-on-surface), 0.78);
+}
+.work-card-assignee-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-avatar {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 0.625rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.work-card-menu {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
+  opacity: 0;
+  background: rgba(var(--v-theme-surface), 0.92) !important;
+}
+.work-card-saving {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 10px;
+  color: rgb(var(--v-theme-primary));
+}
+.work-card:hover .work-card-menu,
+.work-card:focus-within .work-card-menu,
+.work-card-menu[aria-expanded='true'] { opacity: 1; }
+@media (hover: none) { .work-card-menu { opacity: 1; } }
+.work-menu-dot { inline-size: 10px; block-size: 10px; margin-inline-end: 12px; border-radius: 3px; }
+</style>

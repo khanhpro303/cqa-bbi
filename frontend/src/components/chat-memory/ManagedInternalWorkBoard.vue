@@ -1,110 +1,184 @@
 <template>
-  <section class="managed-work" aria-label="Bảng việc nội bộ">
-    <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-3">
+  <section
+    ref="rootRef"
+    class="work-board"
+    :style="boardHeight ? { '--board-height': `${boardHeight}px` } : undefined"
+    aria-label="Bảng việc nội bộ"
+  >
+    <div class="work-board-toolbar">
+      <v-text-field v-model="search" placeholder="Tìm việc, mã hoặc nhân viên" prepend-inner-icon="mdi-magnify" clearable hide-details
+        density="compact" variant="solo-filled" flat class="board-search" aria-label="Tìm việc, mã hoặc nhân viên" />
+      <v-menu v-model="filterMenu" :close-on-content-click="false" location="bottom start">
+        <template #activator="{ props: menuProps }">
+          <v-btn v-bind="menuProps" variant="tonal" class="board-filter-button" aria-label="Bộ lọc" data-testid="managed-work-filters">
+            <v-icon>mdi-filter-variant</v-icon><span class="board-label ml-2">Bộ lọc</span>
+            <span v-if="activeFilterCount" class="board-filter-count">{{ activeFilterCount }}</span>
+          </v-btn>
+        </template>
+        <v-card min-width="300" class="pa-3">
+          <v-select v-model="scopeFilter" :items="scopeOptions" label="Phạm vi" hide-details density="compact" class="mb-3" />
+          <v-select v-model="assigneeFilter" :items="assigneeOptions" label="Người phụ trách" hide-details density="compact" clearable />
+          <div class="d-flex justify-end mt-3">
+            <v-btn variant="text" size="small" :disabled="!activeFilterCount" @click="assigneeFilter = ''; scopeFilter = 'all'">Bỏ lọc</v-btn>
+          </div>
+        </v-card>
+      </v-menu>
+      <v-btn :color="overdueOnly ? 'error' : undefined" :variant="overdueOnly ? 'flat' : 'tonal'" prepend-icon="mdi-alarm"
+        class="board-overdue" :aria-pressed="overdueOnly ? 'true' : 'false'" data-testid="managed-work-overdue" @click="overdueOnly = !overdueOnly">
+        Quá hạn<span v-if="overdueCount" class="ml-1 font-weight-bold">{{ overdueCount }}</span>
+      </v-btn>
+      <div class="board-summary">
+        <span>{{ filteredItems.length }} việc</span>
+        <v-progress-circular v-if="loading" indeterminate size="14" width="2" />
+      </div>
+      <v-spacer class="board-spacer" />
+      <slot name="view-switch" />
+      <v-btn v-if="options.can_create" color="primary" aria-label="Tạo việc" data-testid="managed-work-create" class="board-create" @click="openCreate()">
+        <v-icon>mdi-plus</v-icon><span class="board-label ml-2">Tạo việc</span>
+      </v-btn>
+    </div>
+    <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-2 flex-0-0">
       {{ loadError }}
       <template #append><v-btn size="small" variant="text" @click="load">Thử lại</v-btn></template>
     </v-alert>
-    <div class="d-flex flex-wrap align-center ga-2 mb-3">
-      <v-text-field v-model="search" label="Tìm việc, mã hoặc nhân viên" prepend-inner-icon="mdi-magnify" clearable hide-details density="compact" class="board-search" />
-      <v-select v-model="assigneeFilter" :items="assigneeOptions" label="Người phụ trách" hide-details density="compact" clearable class="board-filter" />
-      <v-select v-model="scopeFilter" :items="scopeOptions" label="Phạm vi" hide-details density="compact" class="board-filter" />
-      <v-checkbox v-model="overdueOnly" label="Quá hạn" hide-details density="compact" />
-      <v-spacer />
-      <v-btn v-if="options.can_create" color="primary" prepend-icon="mdi-plus" data-testid="managed-work-create" @click="openCreate">Tạo việc</v-btn>
-    </div>
-    <div class="d-flex align-center ga-2 mb-3 text-caption text-medium-emphasis">
-      <span>{{ filteredItems.length }} việc</span><span v-if="overdueCount">· {{ overdueCount }} quá hạn</span>
-      <v-progress-circular v-if="loading" indeterminate size="16" width="2" />
-    </div>
-    <div class="managed-board" :class="{ 'managed-board--dragging': activeDrag?.lifted }" data-testid="managed-work-board">
+
+    <div
+      ref="canvasRef"
+      class="work-board-canvas"
+      :class="{ 'work-board-canvas--dragging': drag?.lifted }"
+      data-testid="managed-work-board"
+      @dragenter="onDragOver"
+      @dragover="onDragOver"
+      @drop="onDrop"
+    >
       <section
-        v-for="column in columns"
-        :key="column.status"
-        class="managed-column"
-        :class="{ 'managed-column--over': dropTarget?.status === column.status && activeDrag?.status !== column.status }"
-        :data-status="column.status"
-        @dragenter="dragOver($event, column.status)"
-        @dragover="dragOver($event, column.status)"
-        @dragleave="leaveColumn($event, column.status)"
-        @drop="dropOn($event, column.status)"
+        v-for="list in lists"
+        :key="list.id"
+        class="work-list"
+        :class="{
+          'work-list--collapsed': isCollapsed(list.id),
+          'work-list--over': drag?.kind === 'card' && dropTarget?.listId === list.id,
+          'work-list--lifted': drag?.kind === 'list' && drag.id === list.id && drag.lifted,
+          'work-list--drop-before': listDropBefore === list.id,
+        }"
+        :data-list-id="list.id"
+        :data-status="list.status"
+        :style="{ '--list-color': boardColorHex(list.color) }"
+        :aria-label="list.name"
       >
-        <header class="managed-column-header">
-          <v-icon class="managed-column-icon" size="17">{{ column.icon }}</v-icon>
-          <h2 class="text-subtitle-2 font-weight-bold">{{ column.title }}</h2>
-          <v-chip class="ml-auto" size="x-small" variant="tonal">{{ visibleCards[column.status].length }}</v-chip>
+        <header
+          class="work-list-header"
+          :draggable="canEditLists && renamingId !== list.id"
+          :class="{ 'work-list-header--draggable': canEditLists }"
+          @dragstart="startListDrag($event, list)"
+          @dragend="stopDrag"
+        >
+          <template v-if="isCollapsed(list.id)">
+            <v-btn icon="mdi-arrow-expand-horizontal" size="x-small" variant="text" :aria-label="`Mở rộng cột ${list.name}`" @click="toggleCollapse(list.id)" />
+            <span class="work-list-count">{{ visibleCards[list.id]?.length ?? 0 }}</span>
+            <h2 class="work-list-vertical-title" @click="toggleCollapse(list.id)">{{ list.name }}</h2>
+          </template>
+          <template v-else>
+            <div class="work-list-heading">
+              <input
+                v-if="renamingId === list.id"
+                ref="renameInputRef"
+                v-model="renameDraft"
+                class="work-list-rename"
+                maxlength="60"
+                aria-label="Tên cột"
+                @keydown.enter.prevent="commitRename(list)"
+                @keydown.esc.prevent="renamingId = ''"
+                @blur="commitRename(list)"
+              >
+              <h2 v-else class="work-list-title" :class="{ 'work-list-title--editable': canEditLists }" :title="canEditLists ? 'Bấm để đổi tên' : list.name"
+                @click="startRename(list)">{{ list.name }}</h2>
+              <div v-if="list.name !== statusLabels[list.status]" class="work-list-status">{{ statusLabels[list.status] }}</div>
+            </div>
+            <span class="work-list-count" :aria-label="`${visibleCards[list.id]?.length ?? 0} việc`">{{ visibleCards[list.id]?.length ?? 0 }}</span>
+            <v-btn icon="mdi-arrow-collapse-horizontal" size="x-small" variant="text" class="work-list-action" :aria-label="`Thu gọn cột ${list.name}`"
+              @click="toggleCollapse(list.id)" />
+            <v-menu location="bottom end">
+              <template #activator="{ props: menuProps }">
+                <v-btn v-bind="menuProps" icon="mdi-dots-horizontal" size="x-small" variant="text" class="work-list-action" :aria-label="`Thao tác với cột ${list.name}`" />
+              </template>
+              <v-list density="compact" min-width="240">
+                <v-list-item v-if="list.status === 'open' && options.can_create" prepend-icon="mdi-plus" @click="openCreate(list)">Thêm việc vào cột này</v-list-item>
+                <template v-if="canEditLists">
+                  <v-list-item prepend-icon="mdi-pencil-outline" @click="startRename(list)">Đổi tên cột</v-list-item>
+                  <v-list-item prepend-icon="mdi-arrow-left" :disabled="lists[0]?.id === list.id" @click="shiftList(list, -1)">Chuyển cột sang trái</v-list-item>
+                  <v-list-item prepend-icon="mdi-arrow-right" :disabled="lists.at(-1)?.id === list.id" @click="shiftList(list, 1)">Chuyển cột sang phải</v-list-item>
+                  <v-divider />
+                  <v-list-subheader>Màu cột</v-list-subheader>
+                  <div class="work-color-grid px-4 pb-2">
+                    <button v-for="color in boardColors" :key="color.value" type="button" class="work-color-swatch"
+                      :class="{ 'work-color-swatch--active': list.color === color.value }" :style="{ background: color.hex }"
+                      :title="color.title" :aria-label="`Màu ${color.title}`" @click="recolorList(list, color.value)" />
+                  </div>
+                  <v-divider />
+                  <v-list-item prepend-icon="mdi-delete-outline" base-color="error" @click="askDeleteList(list)">Xóa cột</v-list-item>
+                </template>
+                <v-list-item v-else disabled prepend-icon="mdi-lock-outline">Chủ sở hữu hoặc quản trị viên sửa cột</v-list-item>
+              </v-list>
+            </v-menu>
+          </template>
         </header>
-        <div class="managed-cards" role="list" :aria-label="column.title">
-          <div
-            v-for="(item, index) in visibleCards[column.status]"
-            :key="item.id"
-            :data-work-id="item.id"
-            class="managed-card-slot"
-            :class="{
-              'managed-card-slot--before': dropTarget?.anchorId === item.id && !dropTarget.after,
-              'managed-card-slot--after': dropTarget?.anchorId === item.id && dropTarget.after,
-            }"
-            role="listitem"
-          >
-            <article
-              tabindex="0"
-              draggable="true"
-              class="managed-card"
-              :class="{ 'managed-card--overdue': isOverdue(item), 'managed-card--lifted': activeDrag?.id === item.id && activeDrag.lifted }"
-              :aria-label="`${item.title}, ${item.assignee_name || 'chưa giao'}, ${column.title}`"
-              :data-testid="`managed-work-${item.id}`"
-              @click="openDetail(item)"
-              @keydown.enter.self.prevent="openDetail(item)"
-              @keydown.space.self.prevent="openDetail(item)"
-              @dragstart="startDrag($event, item.id, column.status)"
-              @dragend="stopDrag"
-            >
-              <div class="managed-card-top">
-                <code class="managed-card-ref text-truncate" :title="item.receipt_code || item.work_ref">#{{ item.receipt_code || item.work_ref || item.id.slice(0, 8) }}</code>
-                <v-chip v-if="item.batch_id" size="x-small" color="deep-purple" variant="tonal">Cùng đợt</v-chip>
-                <span v-if="item.attachment_count" class="managed-attachments text-caption text-medium-emphasis">
-                  <v-icon size="14">mdi-paperclip</v-icon> {{ item.attachment_count }} tệp
-                </span>
-                <v-menu>
-                  <template #activator="{ props: menuProps }">
-                    <v-btn v-bind="menuProps" class="managed-card-menu" icon="mdi-dots-horizontal" size="x-small" variant="text"
-                      :ripple="false" aria-label="Thao tác với thẻ" @click.stop />
-                  </template>
-                  <v-list density="compact">
-                    <v-list-item v-for="target in columns" :key="target.status" :disabled="target.status === item.status" @click="move(item, target.status)">{{ target.title }}</v-list-item>
-                    <v-divider />
-                    <v-list-item prepend-icon="mdi-arrow-up" :disabled="index === 0"
-                      @click="reorderCard(column.status, item.id, visibleCards[column.status][index - 1]?.id, false)">Lên một vị trí</v-list-item>
-                    <v-list-item prepend-icon="mdi-arrow-down" :disabled="index === visibleCards[column.status].length - 1"
-                      @click="reorderCard(column.status, item.id, visibleCards[column.status][index + 1]?.id, true)">Xuống một vị trí</v-list-item>
-                  </v-list>
-                </v-menu>
-              </div>
-              <div class="managed-card-summary">
-                <h3 class="managed-card-title" :title="item.title">{{ item.title }}</h3>
-                <p v-if="item.detail" class="managed-detail text-caption text-medium-emphasis" :title="item.detail">{{ item.detail }}</p>
-              </div>
-              <footer class="managed-card-footer">
-                <div class="managed-card-assignment text-caption">
-                  <v-avatar size="26" color="teal-lighten-4"><span class="text-caption font-weight-bold">{{ initials(item.assignee_name) }}</span></v-avatar>
-                  <span class="text-truncate" :title="item.assignee_name">{{ item.assignee_name || 'Chưa giao' }}</span>
-                  <span class="managed-card-due" :class="{ 'text-error font-weight-bold': isOverdue(item) }">
-                    <v-icon size="13">mdi-clock-outline</v-icon> {{ formatDateTime(item.due_at, 'Chưa có hạn') }}
-                  </span>
-                </div>
-                <div v-if="item.eta || (item.next_reminder_at && isActive(item.status))" class="managed-card-schedule text-caption text-medium-emphasis">
-                  <div v-if="item.eta">Dự kiến xong {{ formatDateTime(item.eta) }}</div>
-                  <div v-if="item.next_reminder_at && isActive(item.status)">Nhắc {{ formatDateTime(item.next_reminder_at) }}</div>
-                </div>
-              </footer>
-            </article>
-          </div>
-          <div v-if="!visibleCards[column.status].length" class="empty-column text-caption text-medium-emphasis">Chưa có việc</div>
+
+        <div v-if="!isCollapsed(list.id)" class="work-list-cards" role="list" :aria-label="list.name" :data-list-cards="list.id">
+          <template v-for="(item, index) in visibleCards[list.id]" :key="item.id">
+            <div v-if="placeholderBefore(list.id, item.id)" class="work-card-placeholder" :style="{ blockSize: `${placeholderHeight}px` }" aria-hidden="true" />
+            <div class="work-card-slot" :data-work-id="item.id" role="listitem">
+              <InternalWorkBoardCard
+                :item="item"
+                :lists="lists"
+                :list-id="list.id"
+                :list-name="list.name"
+                :overdue="isOverdue(item)"
+                :lifted="drag?.kind === 'card' && drag.id === item.id && drag.lifted"
+                :saving="Boolean(saving[item.id])"
+                :can-move-up="index > 0"
+                :can-move-down="index < (visibleCards[list.id]?.length ?? 0) - 1"
+                @open="openDetail(item)"
+                @move-to="listId => moveToList(item, listId)"
+                @move-up="shiftCard(item, list, -1)"
+                @move-down="shiftCard(item, list, 1)"
+                @dragstart="startCardDrag($event, item, list.id)"
+                @dragend="stopDrag"
+              />
+            </div>
+          </template>
+          <div v-if="placeholderBefore(list.id, null)" class="work-card-placeholder" :style="{ blockSize: `${placeholderHeight}px` }" aria-hidden="true" />
+          <div v-if="!visibleCards[list.id]?.length && !placeholderBefore(list.id, null)" class="work-list-empty">Chưa có việc</div>
         </div>
+        <footer v-if="!isCollapsed(list.id) && list.status === 'open' && options.can_create" class="work-list-footer">
+          <v-btn variant="text" prepend-icon="mdi-plus" class="work-list-add-card" block @click="openCreate(list)">Thêm việc</v-btn>
+        </footer>
+      </section>
+
+      <section v-if="canEditLists" class="work-list-new" :class="{ 'work-list--drop-before': listDropBefore === 'end' }">
+        <v-btn v-if="!newList.open" variant="tonal" prepend-icon="mdi-plus" block class="work-list-new-button" data-testid="board-add-list" @click="openNewList">Thêm cột</v-btn>
+        <v-form v-else class="work-list-new-form" @submit.prevent="addList">
+          <v-text-field v-model="newList.name" label="Tên cột" maxlength="60" density="compact" hide-details="auto" autofocus
+            :error-messages="newList.error" data-testid="board-new-list-name" @keydown.esc="newList.open = false" />
+          <v-select v-model="newList.status" :items="statusOptions" label="Thẻ trong cột này là việc" density="compact" hide-details class="mt-2" />
+          <div class="work-color-grid mt-2">
+            <button v-for="color in boardColors" :key="color.value" type="button" class="work-color-swatch"
+              :class="{ 'work-color-swatch--active': newList.color === color.value }" :style="{ background: color.hex }"
+              :title="color.title" :aria-label="`Màu ${color.title}`" @click="newList.color = color.value" />
+          </div>
+          <p class="work-list-new-hint">Kéo thẻ vào cột này sẽ chuyển việc sang “{{ statusLabels[newList.status] }}”.</p>
+          <div class="d-flex ga-2">
+            <v-btn type="submit" color="primary" :loading="newList.saving" data-testid="board-new-list-save">Thêm cột</v-btn>
+            <v-btn variant="text" @click="newList.open = false">Hủy</v-btn>
+          </div>
+        </v-form>
       </section>
     </div>
+
     <CaseDialog v-model="detailDialog" :tenant-id="tenantId" :case-id="selectedId" case-kind="internal_work" :can-manage-assignees="false" :managed-version="selectedVersion" @saved="load" />
     <v-dialog v-model="createDialog" max-width="720" persistent>
       <v-card><v-card-title>Tạo việc nội bộ</v-card-title><v-card-text>
+        <v-alert v-if="createTarget" type="info" variant="tonal" density="compact" class="mb-3">Việc mới sẽ nằm ở cột “{{ createTarget.name }}”.</v-alert>
         <v-alert v-if="createError" type="error" variant="tonal" density="compact" class="mb-3">{{ createError }}</v-alert>
         <v-form ref="createFormRef" @submit.prevent="createWork">
           <v-text-field v-model="draft.title" label="Tên việc" maxlength="200" :rules="requiredRules" autofocus />
@@ -120,62 +194,75 @@
         </v-form>
       </v-card-text><v-card-actions><v-spacer /><v-btn :disabled="creating" @click="createDialog = false">Hủy</v-btn><v-btn color="primary" :loading="creating" data-testid="managed-work-create-submit" @click="createWork">Tạo việc</v-btn></v-card-actions></v-card>
     </v-dialog>
+    <v-dialog v-model="confirm.open" max-width="440">
+      <v-card>
+        <v-card-title class="text-wrap">{{ confirm.title }}</v-card-title>
+        <v-card-text>{{ confirm.text }}</v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn @click="answerConfirm(false)">Không</v-btn>
+          <v-btn color="error" variant="flat" data-testid="board-confirm" @click="answerConfirm(true)">{{ confirm.action }}</v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
     <v-snackbar v-model="snack" :color="snackColor" timeout="3500">{{ snackText }}</v-snackbar>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
 import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { readJsonStorage, writeJsonStorage } from '../../utils/storage'
 import CaseDialog from './CaseDialog.vue'
+import InternalWorkBoardCard from './InternalWorkBoardCard.vue'
 import { inheritedReminderChannelLabel, managedReminderChannelLabel, type ManagedReminderChannel } from './labels'
+import {
+  arrangeBoard, boardColorHex, boardColors, defaultBoardLists, normalizeBoardLists, normalizeRanks, pinCard, positionBetween,
+  setCardRanks, statusLabels, statusOptions, type BoardList, type BoardRanks, type WorkStatus,
+} from './internal-work-board'
 
 export interface ManagedWorkItem {
-  id: string; status: 'open' | 'in_progress' | 'resolved' | 'cancelled'; title: string; detail?: string; receipt_code?: string; work_ref?: string; batch_id?: string
-  creator_user_id?: string; assignee_id?: string; assignee_name?: string; due_at?: string | null; eta?: string | null; position?: number; version: number; next_reminder_at?: string | null; attachment_count?: number
+  id: string; status: WorkStatus; title: string; detail?: string; receipt_code?: string; work_ref?: string; batch_id?: string
+  creator_user_id?: string; assignee_id?: string; assignee_name?: string; due_at?: string | null; eta?: string | null; position?: number; version: number
+  next_reminder_at?: string | null; attachment_count?: number; created_at?: string
 }
 interface EmployeeOption { user_id: string; whitelist_id: string; name: string; job_title?: string; department?: string }
 interface DeliveryGroupOption { id: string; name: string }
 interface WorkOptions { can_create: boolean; employees: EmployeeOption[]; groups: DeliveryGroupOption[]; reminder_channels: ManagedReminderChannel[] }
-type BoardStatus = Exclude<ManagedWorkItem['status'], 'cancelled'>
-type BoardOrder = Partial<Record<BoardStatus, string[]>>
-type DropTarget = { status: BoardStatus; anchorId?: string; after?: boolean }
+// originBefore is where the card was, so a drop outside every list puts it back.
+type DragState = { kind: 'card'; id: string; fromList: string; originBefore: string | null; height: number; lifted: boolean } | { kind: 'list'; id: string; lifted: boolean }
+// beforeId is the card the dragged card goes above; null means the end of the list.
+type CardDropTarget = { listId: string; beforeId: string | null }
+
 const props = defineProps<{ tenantId: string }>()
 const authStore = useAuthStore()
 const items = ref<ManagedWorkItem[]>([])
+const lists = ref<BoardList[]>(defaultBoardLists.map(list => ({ ...list })))
+const ranks = ref<BoardRanks>({})
+// Cards with a move on its way to the server; they cannot be moved again until it answers.
+const saving = ref<Record<string, true>>({})
+const canEditLists = ref(false)
 const options = ref<WorkOptions>({ can_create: false, employees: [], groups: [], reminder_channels: [] })
 const loading = ref(false), loadError = ref(''), search = ref(''), assigneeFilter = ref(''), scopeFilter = ref('all'), overdueOnly = ref(false)
 const detailDialog = ref(false), selectedId = ref(''), selectedVersion = ref(0), createDialog = ref(false), creating = ref(false), createError = ref('')
-const activeDrag = ref<{ id: string; status: BoardStatus; lifted: boolean } | null>(null)
-const dropTarget = ref<DropTarget | null>(null)
-const boardOrder = ref<BoardOrder>({})
-let liftFrame = 0
+const createTarget = ref<BoardList | null>(null)
+const drag = ref<DragState | null>(null)
+const dropTarget = ref<CardDropTarget | null>(null)
+const listDropBefore = ref<string | null>(null)
+const renamingId = ref(''), renameDraft = ref('')
+const renameInputRef = ref<HTMLInputElement[] | HTMLInputElement | null>(null)
+const newList = ref({ open: false, name: '', status: 'open' as WorkStatus, color: 'blue', saving: false, error: '' })
+const confirm = ref({ open: false, title: '', text: '', action: 'Đồng ý' })
+let confirmResolve: ((value: boolean) => void) | null = null
+const rootRef = ref<HTMLElement | null>(null), canvasRef = ref<HTMLElement | null>(null)
+const boardHeight = ref(0)
 const createFormRef = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
 const clientRequestId = ref(''), snack = ref(false), snackText = ref(''), snackColor = ref('success')
 const emptyDraft = () => ({ title: '', detail: '', assigneeIds: [] as string[], deliveryGroupId: '', reminderChannelId: '', dueAt: '', reminderAt: '', reminderEveryMinutes: 0, attachments: [] as File[] })
 const draft = ref(emptyDraft())
-const columns = [
-  { status: 'open', title: 'Cần làm', icon: 'mdi-clipboard-list-outline' },
-  { status: 'in_progress', title: 'Đang làm', icon: 'mdi-progress-clock' },
-  { status: 'resolved', title: 'Đã xong', icon: 'mdi-check-circle-outline' },
-] as const
-const orderStorageKey = computed(() => {
-  const userId = authStore.user?.id
-  return userId ? `cqa:internal-work:order:${props.tenantId}:${userId}` : ''
-})
-watch(orderStorageKey, key => {
-  stopDrag()
-  const saved = key ? readJsonStorage<Partial<Record<BoardStatus, unknown>>>(key) : null
-  const order: BoardOrder = {}
-  for (const { status } of columns) {
-    const ids = saved?.[status]
-    if (Array.isArray(ids)) order[status] = ids.filter(id => typeof id === 'string')
-  }
-  boardOrder.value = order
-}, { immediate: true })
+
 const scopeOptions = [{ title: 'Tất cả được xem', value: 'all' }, { title: 'Việc của tôi', value: 'mine' }, { title: 'Tôi đã giao', value: 'created' }]
 // The backend accepts 60 minutes to 7 days between reminders.
 const recurrenceOptions = [{ title: 'Không lặp', value: 0 }, { title: 'Mỗi giờ', value: 60 }, { title: 'Mỗi ngày', value: 1440 }, { title: 'Mỗi tuần', value: 10080 }]
@@ -197,47 +284,55 @@ const reminderChannelOptions = computed(() => [
 const selectedDeliveryGroup = computed(() => options.value.groups.find(group => group.id === draft.value.deliveryGroupId))
 const deliveryHint = computed(() => selectedDeliveryGroup.value ? 'Đồng nghiệp sẽ tag người phụ trách và gửi tệp trực tiếp trong nhóm.' : 'Đồng nghiệp sẽ nhắn riêng và gửi tệp trực tiếp cho từng người.')
 const assigneeOptions = computed(() => [...new Map(items.value.filter(item => item.assignee_id).map(item => [item.assignee_id, { title: item.assignee_name || item.assignee_id, value: item.assignee_id }])).values()])
+
+// Cards of every status the board has a list for; cancelled work only shows with a "cancelled" list.
+const boardStatuses = computed(() => new Set(lists.value.map(list => list.status)))
 const filteredItems = computed(() => {
   const query = search.value.trim().toLocaleLowerCase('vi'), currentUserId = authStore.user?.id || ''
-  return items.value.filter(item => item.status !== 'cancelled'
+  return items.value.filter(item => boardStatuses.value.has(item.status)
     && (!query || [item.title, item.detail, item.receipt_code, item.work_ref, item.assignee_name].join(' ').toLocaleLowerCase('vi').includes(query))
     && (!assigneeFilter.value || item.assignee_id === assigneeFilter.value)
     && (scopeFilter.value !== 'mine' || item.assignee_id === currentUserId)
     && (scopeFilter.value !== 'created' || item.creator_user_id === currentUserId)
     && (!overdueOnly.value || isOverdue(item)))
 })
+const filterMenu = ref(false)
+const activeFilterCount = computed(() => Number(Boolean(assigneeFilter.value)) + Number(scopeFilter.value !== 'all'))
 const overdueCount = computed(() => filteredItems.value.filter(isOverdue).length)
-const orderedCards = computed(() => {
-  const grouped: Record<BoardStatus, ManagedWorkItem[]> = { open: [], in_progress: [], resolved: [] }
-  for (const item of items.value) {
-    if (item.status !== 'cancelled') grouped[item.status].push(item)
-  }
-  for (const { status } of columns) {
-    const cards = grouped[status].sort((a, b) => (a.position || 0) - (b.position || 0) || dateNumber(a.due_at) - dateNumber(b.due_at))
-    const ranks = new Map(boardOrder.value[status]?.map((id, index) => [id, index]))
-    const ranked = cards.filter(card => ranks.has(card.id)).sort((a, b) => ranks.get(a.id)! - ranks.get(b.id)!)
-    // Keep new cards in their default slots, while restoring the order of previously arranged cards.
-    let index = 0
-    grouped[status] = cards.map(card => ranks.has(card.id) ? ranked[index++]! : card)
-  }
-  return grouped
-})
+const arrangement = computed(() => arrangeBoard(items.value, lists.value, ranks.value))
 const visibleCards = computed(() => {
   const visible = new Set(filteredItems.value.map(item => item.id))
-  const { open, in_progress, resolved } = orderedCards.value
-  return {
-    open: open.filter(item => visible.has(item.id)),
-    in_progress: in_progress.filter(item => visible.has(item.id)),
-    resolved: resolved.filter(item => visible.has(item.id)),
-  }
+  const cards: Record<string, ManagedWorkItem[]> = {}
+  for (const list of lists.value) cards[list.id] = (arrangement.value.cards[list.id] ?? []).filter(item => visible.has(item.id))
+  return cards
 })
-let loadSeq = 0
+const serverLists = computed(() => lists.value.length > 0 && !lists.value.some(list => list.id.startsWith('default-')))
+
+// Collapsed columns are a personal view setting.
+const collapsedKey = computed(() => authStore.user?.id ? `cqa:internal-work:collapsed:${props.tenantId}:${authStore.user.id}` : '')
+const collapsed = ref<string[]>([])
+watch(collapsedKey, key => {
+  const saved = key ? readJsonStorage<unknown>(key) : null
+  collapsed.value = Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : []
+}, { immediate: true })
+function isCollapsed(id: string) { return collapsed.value.includes(id) }
+function toggleCollapse(id: string) {
+  collapsed.value = isCollapsed(id) ? collapsed.value.filter(other => other !== id) : [...collapsed.value, id]
+  if (collapsedKey.value) writeJsonStorage(collapsedKey.value, collapsed.value)
+}
+
+let loadSeq = 0, loadedSeq = 0
 async function load() {
   const seq = ++loadSeq; loading.value = true; loadError.value = ''
   try {
     const [listResponse, optionsResponse] = await Promise.all([api.get(`/tenants/${props.tenantId}/managed-internal-work`), api.get(`/tenants/${props.tenantId}/managed-internal-work/options`)])
     if (seq !== loadSeq) return
     items.value = Array.isArray(listResponse.data?.items) ? listResponse.data.items : []
+    const savedLists = normalizeBoardLists(listResponse.data?.lists)
+    lists.value = savedLists.length ? savedLists : defaultBoardLists.map(list => ({ ...list }))
+    ranks.value = normalizeRanks(listResponse.data?.placements)
+    loadedSeq = seq
+    canEditLists.value = savedLists.length > 0 && listResponse.data?.can_edit_lists === true
     options.value = {
       can_create: Boolean(optionsResponse.data?.can_create),
       employees: Array.isArray(optionsResponse.data?.employees) ? optionsResponse.data.employees : [],
@@ -245,97 +340,379 @@ async function load() {
       reminder_channels: Array.isArray(optionsResponse.data?.reminder_channels) ? optionsResponse.data.reminder_channels : [],
     }
   } catch (error) { if (seq === loadSeq) loadError.value = apiError(error, 'Không tải được bảng việc nội bộ.') }
-  finally { if (seq === loadSeq) loading.value = false }
+  finally { if (seq === loadSeq) { loading.value = false; void nextTick(measure) } }
 }
 function isActive(status: string) { return status === 'open' || status === 'in_progress' }
-function isOverdue(item: ManagedWorkItem) { return isActive(item.status) && Boolean(item.due_at) && dateNumber(item.due_at) < Date.now() }
-function dateNumber(value?: string | null) { const parsed = value ? Date.parse(value) : Number.MAX_SAFE_INTEGER; return Number.isFinite(parsed) ? parsed : Number.MAX_SAFE_INTEGER }
-function initials(name?: string) { return (name || '?').trim().split(/\s+/).slice(-2).map(part => part[0]).join('').toUpperCase() }
-function formatDateTime(value?: string | null, fallback = '—') { return value ? new Date(value).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : fallback }
-function startDrag(event: DragEvent, id: string, status: BoardStatus) {
+function isOverdue(item: ManagedWorkItem) { return isActive(item.status) && Boolean(item.due_at) && Date.parse(item.due_at!) < Date.now() }
+
+// ---- Fit the board inside the window: the page stops scrolling and lists scroll on their own.
+function measure() {
+  const root = rootRef.value
+  if (!root || !root.offsetParent) return
+  const top = root.getBoundingClientRect().top + window.scrollY
+  const below = Math.max(0, document.documentElement.scrollHeight - (top + root.offsetHeight))
+  // A short window still gets a usable board; the page scrolls only below this floor.
+  const height = Math.max(240, Math.floor(window.innerHeight - top - Math.min(below, 48)))
+  if (Math.abs(height - boardHeight.value) > 1) boardHeight.value = height
+}
+let measureFrame = 0
+function scheduleMeasure() {
+  cancelAnimationFrame(measureFrame)
+  measureFrame = requestAnimationFrame(measure)
+}
+let resizeObserver: ResizeObserver | null = null
+
+// ---- Drag and drop
+let liftFrame = 0, scrollFrame = 0
+const pointer = { x: 0, y: 0, cards: null as HTMLElement | null }
+function startCardDrag(event: DragEvent, item: ManagedWorkItem, listId: string) {
   if (!event.dataTransfer) return
-  event.dataTransfer.setData('application/x-cqa-internal-work', id)
+  event.stopPropagation()
+  if (saving.value[item.id]) {
+    event.preventDefault()
+    return
+  }
+  event.dataTransfer.setData('application/x-cqa-internal-work', item.id)
   event.dataTransfer.effectAllowed = 'move'
-  activeDrag.value = { id, status, lifted: false }
-  // The browser captures its preview after dragstart. Keep the source mounted for dragend.
+  const height = event.currentTarget instanceof HTMLElement ? event.currentTarget.getBoundingClientRect().height : 72
+  const nextId = nextVisibleId(listId, item.id)
+  drag.value = { kind: 'card', id: item.id, fromList: listId, originBefore: nextId, height: Math.round(height) || 72, lifted: false }
+  dropTarget.value = { listId, beforeId: nextId }
+  lift(item.id)
+}
+function startListDrag(event: DragEvent, list: BoardList) {
+  if (!canEditLists.value || !event.dataTransfer || renamingId.value === list.id) return
+  event.dataTransfer.setData('application/x-cqa-board-list', list.id)
+  event.dataTransfer.effectAllowed = 'move'
+  drag.value = { kind: 'list', id: list.id, lifted: false }
+  lift(list.id)
+}
+function lift(id: string) {
+  // The browser captures its drag preview after dragstart, so hide the source one frame later.
+  cancelAnimationFrame(liftFrame)
   liftFrame = requestAnimationFrame(() => {
-    if (activeDrag.value?.id === id) activeDrag.value.lifted = true
+    if (drag.value?.id === id) drag.value.lifted = true
     liftFrame = 0
   })
+  cancelAnimationFrame(scrollFrame)
+  scrollFrame = requestAnimationFrame(autoScroll)
 }
 function stopDrag() {
   cancelAnimationFrame(liftFrame)
-  liftFrame = 0
-  activeDrag.value = null
+  cancelAnimationFrame(scrollFrame)
+  liftFrame = scrollFrame = 0
+  drag.value = null
   dropTarget.value = null
+  listDropBefore.value = null
+  pointer.cards = null
 }
-function getDropTarget(event: DragEvent, status: BoardStatus): DropTarget {
-  if (activeDrag.value?.status !== status || !(event.target instanceof Element)) return { status }
-  const list = event.target.closest('.managed-cards')
-  const slot = event.target.closest('.managed-card-slot')
-    || Array.from(list?.children ?? []).find(child => event.clientY < child.getBoundingClientRect().bottom)
-    || list?.lastElementChild
-  if (!(slot instanceof HTMLElement) || !slot.dataset.workId || slot.dataset.workId === activeDrag.value.id) return { status }
-  const rect = slot.getBoundingClientRect()
-  return { status, anchorId: slot.dataset.workId, after: event.clientY > rect.top + rect.height / 2 }
+// Scrolls the board sideways, and a list up or down, while a dragged item nears an edge.
+function autoScroll() {
+  const canvas = canvasRef.value
+  if (!drag.value || !canvas) return
+  const edge = 72, maxStep = 22
+  const rect = canvas.getBoundingClientRect()
+  const step = (distance: number) => Math.ceil(maxStep * (1 - Math.max(0, distance) / edge))
+  if (pointer.x && pointer.x < rect.left + edge) canvas.scrollLeft -= step(pointer.x - rect.left)
+  else if (pointer.x && pointer.x > rect.right - edge) canvas.scrollLeft += step(rect.right - pointer.x)
+  const cards = pointer.cards
+  if (cards && drag.value.kind === 'card') {
+    const box = cards.getBoundingClientRect()
+    if (pointer.y < box.top + 48) cards.scrollTop -= step(pointer.y - box.top) / 2
+    else if (pointer.y > box.bottom - 48) cards.scrollTop += step(box.bottom - pointer.y) / 2
+  }
+  scrollFrame = requestAnimationFrame(autoScroll)
 }
-function dragOver(event: DragEvent, status: BoardStatus) {
-  if (!activeDrag.value) return
+function onDragOver(event: DragEvent) {
+  if (!drag.value) return
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-  const target = getDropTarget(event, status)
-  const previous = dropTarget.value
-  if (previous?.status !== target.status || previous.anchorId !== target.anchorId || previous.after !== target.after) {
-    dropTarget.value = target
-  }
-}
-function leaveColumn(event: DragEvent, status: BoardStatus) {
-  if (dropTarget.value?.status !== status) return
-  if (event.currentTarget instanceof Element && event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
-  dropTarget.value = null
-}
-function dropOn(event: DragEvent, status: BoardStatus) {
-  if (!activeDrag.value) return
-  event.preventDefault()
-  const id = activeDrag.value.id
-  const target = getDropTarget(event, status)
-  const item = items.value.find(candidate => candidate.id === id)
-  stopDrag()
-  if (!item) return
-  if (item.status !== status) {
-    void move(item, status)
+  pointer.x = event.clientX
+  pointer.y = event.clientY
+  if (drag.value.kind === 'list') {
+    listDropBefore.value = listDropTargetAt(event.clientX)
     return
   }
-  reorderCard(status, id, target.anchorId, Boolean(target.after))
+  const over = listUnder(event)
+  pointer.cards = over ? listElement(over)?.querySelector<HTMLElement>('[data-list-cards]') ?? null : null
+  const next = cardDropTarget(over, event.clientY)
+  if (dropTarget.value?.listId !== next?.listId || dropTarget.value?.beforeId !== next?.beforeId) dropTarget.value = next
 }
-function reorderCard(status: BoardStatus, id: string, anchorId: string | undefined, after: boolean) {
-  if (!anchorId || id === anchorId) return
-  const visibleIds = visibleCards.value[status].map(card => card.id)
-  const visibleIndex = visibleIds.indexOf(id)
-  const visibleAnchor = visibleIds.indexOf(anchorId)
-  const visibleInsertion = visibleAnchor + (after ? 1 : 0)
-  if (visibleIndex < 0 || visibleAnchor < 0 || visibleInsertion === visibleIndex || visibleInsertion === visibleIndex + 1) return
-  const ids = orderedCards.value[status].map(card => card.id)
-  const oldIndex = ids.indexOf(id)
-  ids.splice(oldIndex, 1)
-  const anchorIndex = ids.indexOf(anchorId)
-  const newIndex = anchorIndex + (after ? 1 : 0)
-  ids.splice(newIndex, 0, id)
-  boardOrder.value[status] = ids
-  if (orderStorageKey.value) writeJsonStorage(orderStorageKey.value, boardOrder.value)
+function listElement(listId: string) {
+  return [...(canvasRef.value?.querySelectorAll<HTMLElement>('.work-list[data-list-id]') ?? [])].find(column => column.dataset.listId === listId)
 }
-async function move(item: ManagedWorkItem, status: ManagedWorkItem['status']) {
-  if (item.status === status) return
+// The list under the pointer: the column it is on, else the column within half
+// the gap of it. Outside every list (past the last column, or on "Thêm cột") a
+// drop does nothing.
+function listUnder(event: DragEvent): string | null {
+  const column = event.target instanceof Element ? event.target.closest<HTMLElement>('.work-list[data-list-id]') : null
+  if (column) return column.dataset.listId!
+  for (const other of canvasRef.value?.querySelectorAll<HTMLElement>('.work-list[data-list-id]') ?? []) {
+    const rect = other.getBoundingClientRect()
+    if (event.clientX >= rect.left - 6 && event.clientX <= rect.right + 6) return other.dataset.listId!
+  }
+  return null
+}
+function cardDropTarget(listId: string | null, clientY: number): CardDropTarget | null {
+  if (drag.value?.kind !== 'card') return null
+  // Outside the lists the placeholder goes back to where the card was.
+  if (!listId) return { listId: drag.value.fromList, beforeId: drag.value.originBefore }
+  return { listId, beforeId: isCollapsed(listId) ? null : cardDropBefore(listId, clientY) }
+}
+function cardDropBefore(listId: string, clientY: number): string | null {
+  const container = [...(canvasRef.value?.querySelectorAll<HTMLElement>('[data-list-cards]') ?? [])].find(element => element.dataset.listCards === listId)
+  if (!container || drag.value?.kind !== 'card') return null
+  const draggedId = drag.value.id
+  // Only a rendered placeholder moves the cards below it.
+  const current = drag.value.lifted && dropTarget.value?.listId === listId ? dropTarget.value.beforeId : undefined
+  // Cards under the placeholder sit lower by its height; measure them as if it were gone.
+  const space = drag.value.height + 8
+  let shifted = false
+  for (const slot of container.querySelectorAll<HTMLElement>('[data-work-id]')) {
+    const id = slot.dataset.workId!
+    if (id === draggedId) continue
+    if (current === id) shifted = true
+    const rect = slot.getBoundingClientRect()
+    if (clientY < rect.top + rect.height / 2 - (shifted ? space : 0)) return id
+  }
+  return null
+}
+function listDropTargetAt(clientX: number): string | null {
+  const draggedId = drag.value?.id
+  const columns = [...(canvasRef.value?.querySelectorAll<HTMLElement>('.work-list[data-list-id]') ?? [])].filter(column => column.dataset.listId !== draggedId)
+  for (const column of columns) {
+    const rect = column.getBoundingClientRect()
+    if (clientX < rect.left + rect.width / 2) return column.dataset.listId!
+  }
+  return 'end'
+}
+function nextVisibleId(listId: string, id: string) {
+  const cards = visibleCards.value[listId] ?? []
+  const index = cards.findIndex(card => card.id === id)
+  return index >= 0 ? cards[index + 1]?.id ?? null : null
+}
+const placeholderHeight = computed(() => drag.value?.kind === 'card' ? drag.value.height : 72)
+function placeholderBefore(listId: string, beforeId: string | null) {
+  return drag.value?.kind === 'card' && drag.value.lifted && dropTarget.value?.listId === listId && dropTarget.value.beforeId === beforeId
+}
+function onDrop(event: DragEvent) {
+  const current = drag.value
+  if (!current) return
+  event.preventDefault()
+  if (current.kind === 'list') {
+    const before = listDropBefore.value
+    stopDrag()
+    if (before) void reorderLists(current.id, before === 'end' ? null : before)
+    return
+  }
+  // Hit-test the drop itself: the last dragover may have been over another list.
+  const over = listUnder(event)
+  const target = !over ? null : dropTarget.value?.listId === over ? dropTarget.value : cardDropTarget(over, event.clientY)
+  stopDrag()
+  const item = items.value.find(candidate => candidate.id === current.id)
+  const list = target && lists.value.find(candidate => candidate.id === target.listId)
+  if (!item || !list || !target) return
+  void placeCard(item, list, target.beforeId)
+}
+
+// ---- Card moves
+/**
+ * Puts a card above beforeId (null: at the end) of a list. A list of another
+ * status changes the work's status in the same request, so the status and the
+ * card's place are saved together or not at all.
+ */
+async function placeCard(item: ManagedWorkItem, list: BoardList, beforeId: string | null) {
+  if (saving.value[item.id]) return
+  const cards = (visibleCards.value[list.id] ?? []).filter(card => card.id !== item.id)
+  let index = beforeId ? cards.findIndex(card => card.id === beforeId) : cards.length
+  if (index < 0) index = cards.length
+  const prev = cards[index - 1], next = cards[index]
+  const fromList = arrangement.value.listOf[item.id]
+  if (fromList === list.id) {
+    const own = visibleCards.value[list.id] ?? []
+    const at = own.findIndex(card => card.id === item.id)
+    if (at >= 0 && own[at - 1]?.id === prev?.id && own[at + 1]?.id === next?.id) return
+  }
+  if (list.status === 'cancelled' && item.status !== 'cancelled') {
+    const yes = await ask('Hủy việc này?', `“${item.title}” sẽ chuyển sang Đã hủy và bot ngừng nhắc việc này.`, 'Hủy việc')
+    if (!yes) return
+  }
+  // Without saved lists the board only changes status.
+  if (!serverLists.value) {
+    if (item.status !== list.status) await move(item, list.status, list.name)
+    return
+  }
+  const keys = arrangement.value.keyOf
+  const previousItem = { ...item }, previousRanks = ranks.value[item.id]
+  const loadedBefore = loadedSeq
+  saving.value = { ...saving.value, [item.id]: true }
+  ranks.value = pinCard(ranks.value, item.id, list.id, positionBetween(prev && keys[prev.id], next && keys[next.id]))
+  item.status = list.status
+  try {
+    const { data } = await api.put(`/tenants/${props.tenantId}/internal-work-board/cards/${item.id}`, {
+      list_id: list.id, before_id: next?.id ?? '', from_status: previousItem.status, version: previousItem.version,
+    })
+    // A reload while saving replaced the item; update the one on the board.
+    const current = items.value.find(candidate => candidate.id === item.id)
+    if (current && data?.item) Object.assign(current, data.item)
+    ranks.value = setCardRanks(ranks.value, item.id, data?.ranks)
+    if (previousItem.status !== list.status) showSnack(`Đã chuyển sang ${list.name}`, 'success')
+    if (data?.renumbered) await load()
+  } catch (error) {
+    // Roll back only what this move changed; a newer load already shows the server's state.
+    if (loadedSeq === loadedBefore) {
+      Object.assign(item, previousItem)
+      const rest = { ...ranks.value }
+      if (previousRanks) rest[item.id] = previousRanks
+      else delete rest[item.id]
+      ranks.value = rest
+    }
+    if (isAxiosError(error) && error.response?.status === 409) await load()
+    showSnack(apiError(error, 'Không lưu được thẻ. Bảng đã được khôi phục.'), 'error')
+  } finally {
+    const rest = { ...saving.value }
+    delete rest[item.id]
+    saving.value = rest
+  }
+}
+function moveToList(item: ManagedWorkItem, listId: string) {
+  const list = lists.value.find(candidate => candidate.id === listId)
+  if (list) void placeCard(item, list, null)
+}
+function shiftCard(item: ManagedWorkItem, list: BoardList, delta: -1 | 1) {
+  const cards = visibleCards.value[list.id] ?? []
+  const index = cards.findIndex(card => card.id === item.id)
+  if (index < 0) return
+  const before = delta < 0 ? cards[index - 1]?.id : cards[index + 2]?.id ?? null
+  if (before === undefined) return
+  void placeCard(item, list, before)
+}
+/** Changes only the work's status, through its usual versioned update. Returns whether it was saved. */
+async function move(item: ManagedWorkItem, status: WorkStatus, listName = statusLabels[status]) {
+  if (item.status === status) return true
   const previous = { ...item }; item.status = status
   try {
     const endpoint = previous.version > 0 ? `/tenants/${props.tenantId}/managed-internal-work/${item.id}` : `/tenants/${props.tenantId}/internal-work/${item.id}`
     const body = previous.version > 0 ? { version: previous.version, status } : { status }
-    const { data } = await api.patch(endpoint, body); Object.assign(item, data?.item || data); showSnack(`Đã chuyển sang ${columns.find(column => column.status === status)?.title || status}`, 'success')
+    const { data } = await api.patch(endpoint, body); Object.assign(item, data?.item || data)
+    showSnack(`Đã chuyển sang ${listName}`, 'success')
+    return true
+  } catch (error) {
+    Object.assign(item, previous)
+    if (isAxiosError(error) && error.response?.status === 409) await load()
+    showSnack(apiError(error, 'Không lưu được trạng thái. Bảng đã được khôi phục.'), 'error')
+    return false
   }
-  catch (error) { Object.assign(item, previous); if (isAxiosError(error) && error.response?.status === 409) await load(); showSnack(apiError(error, 'Không lưu được trạng thái. Bảng đã được khôi phục.'), 'error') }
 }
+
+// ---- List changes (owners and admins)
+const listsBase = () => `/tenants/${props.tenantId}/internal-work-board/lists`
+function startRename(list: BoardList) {
+  if (!canEditLists.value) return
+  renamingId.value = list.id
+  renameDraft.value = list.name
+  void nextTick(() => {
+    const input = Array.isArray(renameInputRef.value) ? renameInputRef.value[0] : renameInputRef.value
+    input?.focus(); input?.select()
+  })
+}
+async function commitRename(list: BoardList) {
+  if (renamingId.value !== list.id) return
+  renamingId.value = ''
+  const name = renameDraft.value.trim().replace(/\s+/g, ' ')
+  if (!name || name === list.name) return
+  await saveList(list, { name })
+}
+function recolorList(list: BoardList, color: string) {
+  if (list.color !== color) void saveList(list, { color })
+}
+async function saveList(list: BoardList, changes: { name?: string; color?: string }) {
+  const previous = { ...list }
+  Object.assign(list, changes)
+  try {
+    const { data } = await api.patch(`${listsBase()}/${list.id}`, changes)
+    const [saved] = normalizeBoardLists([data?.list])
+    if (saved) Object.assign(list, saved)
+  } catch (error) {
+    Object.assign(list, previous)
+    showSnack(apiError(error, 'Không lưu được cột.'), 'error')
+  }
+}
+async function reorderLists(id: string, beforeId: string | null) {
+  const order = lists.value.filter(list => list.id !== id)
+  const moving = lists.value.find(list => list.id === id)
+  if (!moving) return
+  const index = beforeId ? order.findIndex(list => list.id === beforeId) : order.length
+  order.splice(index < 0 ? order.length : index, 0, moving)
+  if (order.every((list, i) => list.id === lists.value[i]?.id)) return
+  const previous = lists.value
+  lists.value = order
+  try {
+    const { data } = await api.put(`${listsBase()}/order`, { list_ids: order.map(list => list.id) })
+    const saved = normalizeBoardLists(data?.lists)
+    if (saved.length) lists.value = saved
+  } catch (error) {
+    lists.value = previous
+    if (isAxiosError(error) && error.response?.status === 409) await load()
+    showSnack(apiError(error, 'Không lưu được thứ tự cột.'), 'error')
+  }
+}
+function shiftList(list: BoardList, delta: -1 | 1) {
+  const index = lists.value.findIndex(candidate => candidate.id === list.id)
+  const target = index + delta
+  if (index < 0 || target < 0 || target >= lists.value.length) return
+  void reorderLists(list.id, delta < 0 ? lists.value[target]!.id : lists.value[target + 1]?.id ?? null)
+}
+function openNewList() {
+  newList.value = { open: true, name: '', status: 'open', color: boardColors[(lists.value.length + 1) % boardColors.length]!.value, saving: false, error: '' }
+  void nextTick(() => canvasRef.value?.scrollTo({ left: canvasRef.value.scrollWidth, behavior: 'smooth' }))
+}
+async function addList() {
+  const name = newList.value.name.trim().replace(/\s+/g, ' ')
+  if (!name) { newList.value.error = 'Nhập tên cột'; return }
+  newList.value.saving = true; newList.value.error = ''
+  try {
+    const { data } = await api.post(listsBase(), { name, status: newList.value.status, color: newList.value.color })
+    const [saved] = normalizeBoardLists([data?.list])
+    if (saved) lists.value = [...lists.value, saved]
+    newList.value.open = false
+    showSnack(`Đã thêm cột ${name}`, 'success')
+  } catch (error) {
+    newList.value.error = apiError(error, 'Không thêm được cột.')
+  } finally { newList.value.saving = false }
+}
+async function askDeleteList(list: BoardList) {
+  const fallback = lists.value.find(other => other.id !== list.id && other.status === list.status)
+  const where = fallback ? `Các thẻ trong cột sẽ về cột “${fallback.name}”.` : 'Các việc đã hủy sẽ không còn hiện trên bảng.'
+  if (!(await ask(`Xóa cột “${list.name}”?`, `${where} Việc và trạng thái của việc không thay đổi.`, 'Xóa cột'))) return
+  try {
+    await api.delete(`${listsBase()}/${list.id}`)
+    lists.value = lists.value.filter(other => other.id !== list.id)
+    showSnack(`Đã xóa cột ${list.name}`, 'success')
+  } catch (error) {
+    showSnack(apiError(error, 'Không xóa được cột.'), 'error')
+  }
+  await load()
+}
+
+// ---- Dialogs
+function ask(title: string, text: string, action: string) {
+  confirmResolve?.(false)
+  confirm.value = { open: true, title, text, action }
+  return new Promise<boolean>(resolve => { confirmResolve = resolve })
+}
+function answerConfirm(value: boolean) {
+  confirm.value.open = false
+  confirmResolve?.(value)
+  confirmResolve = null
+}
+watch(() => confirm.value.open, open => { if (!open && confirmResolve) answerConfirm(false) })
 function openDetail(item: ManagedWorkItem) { selectedId.value = item.id; selectedVersion.value = item.version || 0; detailDialog.value = true }
-function openCreate() { draft.value = emptyDraft(); createError.value = ''; clientRequestId.value = crypto.randomUUID(); createDialog.value = true }
+function openCreate(list?: BoardList) {
+  draft.value = emptyDraft(); createError.value = ''; clientRequestId.value = crypto.randomUUID()
+  createTarget.value = list && serverLists.value && list.status === 'open' ? list : null
+  createDialog.value = true
+}
 async function createWork() {
   const validation = await createFormRef.value?.validate(); if (!validation?.valid || creating.value) return
   if (draft.value.reminderAt && !draft.value.dueAt) { createError.value = 'Cần chọn hạn hoàn thành trước khi đặt lịch nhắc.'; return }
@@ -358,177 +735,272 @@ async function createWork() {
     if (draft.value.reminderEveryMinutes) body.append('reminder_every_minutes', String(draft.value.reminderEveryMinutes))
     draft.value.attachments.forEach(file => body.append('attachments', file))
     const deliveryName = selectedDeliveryGroup.value?.name
-    await api.post(`/tenants/${props.tenantId}/managed-internal-work`, body); createDialog.value = false; showSnack(deliveryName ? `Đã tạo việc và sẽ gửi trong nhóm ${deliveryName}.` : 'Đã tạo việc và sẽ nhắn riêng người phụ trách.', 'success'); await load()
-  } catch (error) { createError.value = apiError(error, 'Không tạo được việc.') } finally { creating.value = false }
+    // New work goes to the end of the list it was added from, in the same request.
+    if (createTarget.value) body.append('board_list_id', createTarget.value.id)
+    await api.post(`/tenants/${props.tenantId}/managed-internal-work`, body); createDialog.value = false
+    showSnack(deliveryName ? `Đã tạo việc và sẽ gửi trong nhóm ${deliveryName}.` : 'Đã tạo việc và sẽ nhắn riêng người phụ trách.', 'success')
+    await load()
+  } catch (error) {
+    createError.value = apiError(error, 'Không tạo được việc.')
+    if (isAxiosError(error) && error.response?.data?.error === 'board_stale' && createTarget.value) {
+      // The list was deleted or changed meanwhile; nothing was created.
+      createTarget.value = null
+      createError.value = 'Cột vừa bị xóa hoặc thay đổi nên chưa tạo việc. Bấm Tạo việc lần nữa để tạo ở cột Cần làm đầu tiên.'
+      void load()
+    }
+  } finally { creating.value = false }
 }
-function apiError(error: unknown, fallback: string) { if (!isAxiosError(error)) return fallback; const message = error.response?.data?.message || error.response?.data?.error; if (error.response?.status === 403) return 'Bạn không có quyền thực hiện thao tác này.'; if (error.response?.status === 409) return 'Việc vừa được người khác cập nhật. Vui lòng thử lại.'; return typeof message === 'string' && message ? message : fallback }
+function apiError(error: unknown, fallback: string) { if (!isAxiosError(error)) return fallback; const message = error.response?.data?.message || error.response?.data?.error; if (error.response?.status === 403) return 'Bạn không có quyền thực hiện thao tác này.'; if (error.response?.status === 409 && !error.response?.data?.message) return 'Việc vừa được người khác cập nhật. Vui lòng thử lại.'; return typeof message === 'string' && message ? message : fallback }
 function showSnack(message: string, color: string) { snackText.value = message; snackColor.value = color; snack.value = true }
+
 watch(() => props.tenantId, () => {
   stopDrag()
   items.value = []
+  ranks.value = {}
+  saving.value = {}
   void load()
 })
-onMounted(() => void load())
-onBeforeUnmount(stopDrag)
-defineExpose({ load, items, options, move, createWork, draft })
+onMounted(() => {
+  void load()
+  window.addEventListener('resize', scheduleMeasure)
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(scheduleMeasure)
+    resizeObserver.observe(document.body)
+    if (rootRef.value) resizeObserver.observe(rootRef.value)
+  }
+  scheduleMeasure()
+})
+onBeforeUnmount(() => {
+  stopDrag()
+  cancelAnimationFrame(measureFrame)
+  window.removeEventListener('resize', scheduleMeasure)
+  resizeObserver?.disconnect()
+})
+defineExpose({ load, items, lists, ranks, options, move, placeCard, reorderLists, createWork, draft, search })
 </script>
 
 <style scoped>
-.managed-work {
-  container: managed-work / inline-size;
-}
-.board-search { flex: 1 1 280px; max-width: 440px; }
-.board-filter { flex: 0 1 220px; }
-
-.managed-board {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-}
-.managed-column {
-  --column-accent: var(--v-theme-on-surface);
+.work-board {
   display: flex;
   flex-direction: column;
-  min-inline-size: 0;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 16px;
-  background: rgba(var(--v-theme-on-surface), 0.035);
+  gap: 10px;
+  block-size: var(--board-height, auto);
+  min-block-size: 240px;
 }
-.managed-column[data-status="in_progress"] { --column-accent: var(--v-theme-warning); }
-.managed-column[data-status="resolved"] { --column-accent: var(--v-theme-success); }
-.managed-column--over {
-  border-color: rgb(var(--v-theme-primary));
-  background: rgba(var(--v-theme-primary), 0.06);
-}
-.managed-column-header {
+.work-board-toolbar {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
-.managed-column-header h2 { margin: 0; }
-.managed-column-icon {
-  box-sizing: content-box;
-  padding: 6px;
-  border-radius: 8px;
-  color: rgb(var(--column-accent));
-  background: rgba(var(--column-accent), 0.12);
+.board-search { flex: 1 1 220px; max-width: 340px; }
+.board-filter-button { flex: none; text-transform: none; letter-spacing: 0; }
+.board-filter-count {
+  display: inline-grid;
+  place-items: center;
+  min-inline-size: 18px;
+  block-size: 18px;
+  margin-inline-start: 6px;
+  padding-inline: 5px;
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  color: rgb(var(--v-theme-on-primary));
+  background: rgb(var(--v-theme-primary));
 }
-.managed-cards {
-  flex: 1;
+.board-overdue { flex: none; text-transform: none; letter-spacing: 0; }
+.board-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  color: rgba(var(--v-theme-on-surface), 0.62);
+  white-space: nowrap;
+}
+.board-spacer { min-inline-size: 0; }
+
+/* The canvas scrolls sideways; each list scrolls its own cards. */
+.work-board-canvas {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: flex-start;
+  gap: 12px;
   min-block-size: 0;
-  max-block-size: min(29rem, 58dvh);
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-  padding: 8px 4px 0 8px;
+  padding: 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 0 0, rgba(var(--v-theme-primary), 0.035), transparent 40%),
+    rgba(var(--v-theme-on-surface), 0.035);
+  scrollbar-color: rgba(var(--v-theme-on-surface), 0.25) transparent;
+  overscroll-behavior-x: contain;
 }
-.managed-card-slot {
+
+.work-list {
   position: relative;
-  padding-bottom: 10px;
+  display: flex;
+  flex: 0 0 288px;
+  flex-direction: column;
+  max-block-size: 100%;
+  min-block-size: 0;
+  border-radius: 12px;
+  background: rgb(var(--v-theme-surface));
+  box-shadow: 0 1px 2px rgba(9, 30, 66, 0.1), inset 0 3px 0 var(--list-color);
+  transition: box-shadow 120ms ease, background-color 120ms ease;
 }
-.managed-card-slot--before::before,
-.managed-card-slot--after::after {
+.work-list--over { box-shadow: 0 0 0 2px var(--list-color), 0 6px 16px rgba(9, 30, 66, 0.12); }
+.work-list--lifted { opacity: 0.35; }
+.work-list--drop-before::before {
   content: '';
   position: absolute;
-  z-index: 1;
-  inset-inline: 4px;
-  height: 3px;
-  border-radius: 3px;
+  inset-block: 0;
+  inset-inline-start: -8px;
+  inline-size: 4px;
+  border-radius: 4px;
   background: rgb(var(--v-theme-primary));
-  pointer-events: none;
 }
-.managed-card-slot--before::before { top: -6px; }
-.managed-card-slot--after::after { bottom: 4px; }
+.work-list--collapsed {
+  flex-basis: 48px;
+  align-self: stretch;
+  max-block-size: 100%;
+}
 
-.managed-card {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
-  gap: 8px;
-  block-size: 14rem;
-  padding: 12px;
-  color: rgb(var(--v-theme-on-surface));
-  background: rgb(var(--v-theme-surface));
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 12px;
-  box-shadow: 0 1px 3px rgba(var(--v-theme-on-surface), 0.06);
-  cursor: grab;
-}
-.managed-card:hover { box-shadow: 0 2px 8px rgba(var(--v-theme-on-surface), 0.12); }
-.managed-card:focus-visible {
-  outline: 2px solid rgb(var(--v-theme-primary));
-  outline-offset: -2px;
-}
-.managed-card--overdue { border-inline-start: 3px solid rgb(var(--v-theme-error)); }
-.managed-board--dragging .managed-card { pointer-events: none; }
-.managed-card--lifted { visibility: hidden; }
-
-.managed-card-top,
-.managed-card-assignment {
+.work-list-header {
   display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 8px 8px 12px;
+  border-radius: 12px 12px 0 0;
+  background: color-mix(in srgb, var(--list-color) 9%, transparent);
+}
+.work-list-header--draggable { cursor: grab; }
+.work-list--collapsed .work-list-header {
+  flex: 1;
+  flex-direction: column;
   align-items: center;
-  min-inline-size: 0;
-  gap: 6px;
+  padding: 10px 4px;
+  border-radius: 12px;
+  cursor: pointer;
 }
-.managed-card-ref {
-  font-size: 0.75rem;
-  color: rgba(var(--v-theme-on-surface), 0.72);
-}
-.managed-attachments {
-  flex: none;
-  white-space: nowrap;
-}
-.managed-card-menu {
-  flex: none;
-  margin-inline-start: auto;
-}
-.managed-card-summary {
-  min-inline-size: 0;
-  overflow: hidden;
-}
-.managed-card-title,
-.managed-detail {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
-.managed-card-title {
+.work-list-heading { flex: 1; min-inline-size: 0; padding-block: 3px; }
+.work-list-title {
   margin: 0;
+  overflow: hidden;
   font-size: 0.9375rem;
   font-weight: 700;
-  line-height: 1.28;
-}
-.managed-detail {
-  margin: 4px 0 0;
-  line-height: 1.4;
-}
-.managed-card-footer {
-  min-inline-size: 0;
-  padding-top: 8px;
-  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-}
-.managed-card-assignment > :first-child { flex: none; }
-.managed-card-due {
-  flex: none;
-  margin-inline-start: auto;
+  line-height: 1.3;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.managed-card-schedule {
-  margin-top: 2px;
-  line-height: 1.4;
+.work-list-title--editable { cursor: text; border-radius: 4px; }
+.work-list-title--editable:hover { background: rgba(var(--v-theme-on-surface), 0.06); }
+.work-list-rename {
+  inline-size: 100%;
+  padding: 2px 6px;
+  margin: -3px 0;
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: inherit;
+  border: 2px solid rgb(var(--v-theme-primary));
+  border-radius: 6px;
+  background: rgb(var(--v-theme-surface));
+  outline: none;
 }
-.empty-column {
-  display: grid;
-  min-block-size: 6rem;
-  place-items: center;
+.work-list-status {
+  margin-top: 2px;
+  font-size: 0.75rem;
+  color: rgba(var(--v-theme-on-surface), 0.58);
+}
+.work-list-count {
+  flex: none;
+  min-inline-size: 24px;
+  margin-top: 3px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 22px;
+  text-align: center;
+  color: var(--list-color);
+  background: color-mix(in srgb, var(--list-color) 16%, transparent);
+}
+.work-list-action { flex: none; color: rgba(var(--v-theme-on-surface), 0.6); }
+.work-list-vertical-title {
+  margin: 4px 0 0;
+  overflow: hidden;
+  font-size: 0.875rem;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  writing-mode: vertical-rl;
 }
 
-@container managed-work (min-width: 51rem) {
-  .managed-board { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .managed-column { block-size: clamp(23rem, calc(100dvh - 17rem), 48rem); }
-  .managed-cards { max-block-size: none; }
+.work-list-cards {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  min-block-size: 56px;
+  padding: 8px 8px 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.work-card-slot { flex: none; }
+.work-board-canvas--dragging .work-card-slot :deep(.work-card) { pointer-events: none; }
+.work-card-placeholder {
+  flex: none;
+  border: 2px dashed color-mix(in srgb, var(--list-color) 55%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--list-color) 8%, transparent);
+}
+.work-list-empty {
+  display: grid;
+  min-block-size: 56px;
+  place-items: center;
+  font-size: 0.8125rem;
+  color: rgba(var(--v-theme-on-surface), 0.5);
+  border: 1px dashed rgba(var(--v-border-color), 0.24);
+  border-radius: 10px;
+}
+.work-list-footer { flex: none; padding: 0 8px 8px; }
+.work-list-add-card { justify-content: flex-start; color: rgba(var(--v-theme-on-surface), 0.7); text-transform: none; letter-spacing: 0; }
+
+.work-list-new {
+  position: relative;
+  flex: 0 0 288px;
+}
+.work-list-new-button { justify-content: flex-start; min-block-size: 44px; text-transform: none; letter-spacing: 0; }
+.work-list-new-form {
+  padding: 12px;
+  border-radius: 12px;
+  background: rgb(var(--v-theme-surface));
+  box-shadow: 0 1px 2px rgba(9, 30, 66, 0.1);
+}
+.work-list-new-hint { margin: 8px 0; font-size: 0.75rem; color: rgba(var(--v-theme-on-surface), 0.62); }
+.work-color-grid { display: grid; grid-template-columns: repeat(5, 28px); gap: 6px; }
+.work-color-swatch {
+  inline-size: 28px;
+  block-size: 20px;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.work-color-swatch--active { outline: 2px solid rgb(var(--v-theme-on-surface)); outline-offset: 2px; }
+.work-color-swatch:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
+
+.board-create { text-transform: none; letter-spacing: 0; }
+@media (max-width: 600px) {
+  .board-search { flex: 1 1 100%; max-width: none; }
+  .board-label, .board-summary, .board-spacer { display: none; }
+  .board-filter-button, .board-create { min-inline-size: 0; padding-inline: 12px; }
+  .board-filter-count { margin-inline-start: 4px; }
+  .work-board-canvas { padding: 8px; scroll-snap-type: x mandatory; }
+  .work-list:not(.work-list--collapsed), .work-list-new { flex-basis: min(84vw, 300px); }
+  .work-list, .work-list-new { scroll-snap-align: start; }
 }
 </style>

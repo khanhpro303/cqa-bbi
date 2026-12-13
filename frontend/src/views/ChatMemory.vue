@@ -16,14 +16,21 @@
       <CasesPanel :tenant-id="tenantId" :deleted-session-id="deletedSessionId" @open-session="openSessionById" @open-conversation="openConversation" />
     </v-card>
 
-    <v-card v-if="tab === 'internal-work' && canInternalWork" class="pa-4">
-      <div class="d-flex justify-end mb-3">
+    <v-card v-if="tab === 'internal-work' && canInternalWork" class="pa-3 pa-md-4">
+      <div v-if="internalWorkView === 'list'" class="d-flex justify-end mb-3">
         <v-btn-toggle v-model="internalWorkView" mandatory density="compact" variant="outlined" color="primary">
           <v-btn value="board" prepend-icon="mdi-view-column-outline">Kanban</v-btn>
           <v-btn value="list" prepend-icon="mdi-format-list-bulleted">Danh sách</v-btn>
         </v-btn-toggle>
       </div>
-      <ManagedInternalWorkBoard v-show="internalWorkView === 'board'" :tenant-id="tenantId" />
+      <ManagedInternalWorkBoard v-show="internalWorkView === 'board'" :tenant-id="tenantId">
+        <template #view-switch>
+          <v-btn-toggle v-model="internalWorkView" mandatory density="compact" variant="outlined" color="primary" class="internal-work-view-switch">
+            <v-btn value="board" aria-label="Kanban"><v-icon>mdi-view-column-outline</v-icon><span class="d-none d-sm-inline ml-2">Kanban</span></v-btn>
+            <v-btn value="list" aria-label="Danh sách"><v-icon>mdi-format-list-bulleted</v-icon><span class="d-none d-sm-inline ml-2">Danh sách</span></v-btn>
+          </v-btn-toggle>
+        </template>
+      </ManagedInternalWorkBoard>
       <CasesPanel
         v-show="internalWorkView === 'list'"
         :tenant-id="tenantId"
@@ -799,6 +806,9 @@ defineExpose({ loadProfiles, loadSessions, profileRows, openSession, openSession
 </script>
 
 <style scoped>
+@media (max-width: 600px) {
+  .internal-work-view-switch .v-btn { min-width: 0; padding-inline: 12px; }
+}
 .code-list {
   max-width: 260px;
   white-space: nowrap;
