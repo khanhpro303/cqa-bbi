@@ -41,8 +41,20 @@
     <template v-if="draft">
       <div class="geography-body">
         <section class="geography-map" :aria-label="words.map">
-          <div ref="mapContainer" class="map-canvas" />
-          <div class="map-legend" @mouseleave="hoverZone = null">
+          <p v-if="mapError" class="map-feedback" role="status">{{ words.mapError }}</p>
+          <div class="map-viewport">
+            <div ref="mapContainer" class="map-canvas" />
+            <v-btn
+              v-if="mapReady"
+              class="map-fit"
+              size="small"
+              icon="mdi-fit-to-screen-outline"
+              :aria-label="words.fitMap"
+              :title="words.fitMap"
+              @click="fitMap"
+            />
+          </div>
+          <div class="map-legend" role="group" :aria-label="words.legend" @mouseleave="hoverZone = null">
             <strong>{{ words.legend }}</strong>
             <button
               v-for="zone in draft.zones"
@@ -61,18 +73,8 @@
               <span class="legend-name">{{ words.zones[zone.id] }}</span>
               <b>+{{ zone.extra_days || 0 }}</b>
             </button>
-            <span v-if="mapError" class="legend-help">{{ words.mapError }}</span>
-            <span v-else-if="canEdit" class="legend-help">{{ words.mapHelp }}</span>
+            <span v-if="!mapError && canEdit" class="legend-help">{{ words.mapHelp }}</span>
           </div>
-          <v-btn
-            v-if="mapReady"
-            class="map-fit"
-            size="small"
-            icon="mdi-fit-to-screen-outline"
-            :aria-label="words.fitMap"
-            :title="words.fitMap"
-            @click="fitMap"
-          />
           <div class="map-credit">
             <a href="https://github.com/truongdinh018/GeoVN/tree/da3c58c3a0dc21dcb651fa08200aff57492e5a9f" target="_blank" rel="noopener noreferrer">GeoVN</a>
             · <a href="https://github.com/thanglequoc/vietnamese-provinces-database" target="_blank" rel="noopener noreferrer">Vietnamese Provinces Database</a>
@@ -484,7 +486,10 @@ async function revealProvince(code: string) {
   }
   await nextTick()
   const row = listEl.value?.$el?.querySelector<HTMLElement>(`[data-code="${code}"]`)
-  row?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+  row?.scrollIntoView?.({
+    block: 'nearest',
+    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+  })
 }
 
 function selectProvince(code: string, reveal = false) {
@@ -682,18 +687,19 @@ onBeforeUnmount(() => {
 
 /* Map */
 .geography-map {
-  grid-area: map; position: relative; isolation: isolate; min-width: 0; overflow: hidden; border-radius: 18px;
+  grid-area: map; display: flex; flex-direction: column; min-width: 0; overflow: hidden; border-radius: 18px;
   background:
     radial-gradient(circle at 80% 12%, #2b4d7255, transparent 45%),
     radial-gradient(ellipse at 15% 5%, #244364, #0a1e35 66%);
 }
+.map-viewport { position: relative; isolation: isolate; flex: 1; min-height: 0; }
 .map-canvas { position: absolute; inset: 0; z-index: 0; background: transparent; }
 .map-legend {
-  position: absolute; inset: auto 12px 26px auto; z-index: 550; display: grid; gap: 2px; width: min(220px, 62%);
-  padding: 10px; color: #f2f7ff; background: #0f1d31e6; border: 1px solid #65789255; border-radius: 12px;
-  backdrop-filter: blur(6px); font-size: .8rem;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px;
+  margin: 0 8px; padding: 8px; color: #f2f7ff; background: #0f1d31e6;
+  border: 1px solid #65789255; border-radius: 12px; font-size: .8rem;
 }
-.map-legend > strong { padding: 0 4px 4px; font-size: .78rem; letter-spacing: .02em; color: #c9d7ea; }
+.map-legend > strong { grid-column: 1 / -1; padding: 0 4px 4px; font-size: .78rem; letter-spacing: .02em; color: #c9d7ea; }
 .legend-row {
   display: flex; align-items: center; gap: 8px; padding: 5px 6px; border: 0; border-radius: 8px;
   background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
@@ -703,9 +709,10 @@ onBeforeUnmount(() => {
 .legend-row[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--zone-color); }
 .legend-name { flex: 1; }
 .legend-row b { font-variant-numeric: tabular-nums; }
-.legend-help { padding: 4px 4px 0; color: #b5c6dc; font-size: .7rem; line-height: 1.35; }
+.legend-help { grid-column: 1 / -1; padding: 4px 4px 0; color: #b5c6dc; font-size: .7rem; line-height: 1.35; }
+.map-feedback { margin: 0; padding: 12px; color: #e3edfa; font-size: .8rem; }
 .map-fit { position: absolute; z-index: 550; top: 79px; right: 10px; border-radius: 6px; }
-.map-credit { position: absolute; z-index: 550; bottom: 3px; right: 5px; padding: 2px 5px; border-radius: 4px; background: #102034e8; color: #e3edfa; font-size: .64rem; text-align: right; }
+.map-credit { padding: 4px 8px; color: #e3edfa; font-size: .64rem; text-align: right; }
 .map-credit a { color: inherit; }
 .geography-map :deep(.geo-tooltip-wrap) { padding: 6px 9px; border-radius: 8px; border: 0; box-shadow: 0 6px 18px #0b203a40; }
 .geography-map :deep(.geo-tooltip) { display: grid; gap: 1px; font-size: .78rem; }
@@ -839,7 +846,7 @@ onBeforeUnmount(() => {
     height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: none;
     grid-template-areas: "zones" "map" "list";
   }
-  .geography-map { height: 440px; }
+  .map-viewport { flex: none; height: 440px; }
   .province-panel { max-height: 520px; }
   .geography-loading { grid-template-columns: minmax(0, 1fr); }
 }
@@ -854,7 +861,7 @@ onBeforeUnmount(() => {
   .save-bar-text { flex: 1 1 calc(100% - 40px); }
   .save-bar .v-btn:first-of-type { margin-left: auto; }
   .geography-body { padding: 0 16px 16px; }
-  .geography-map { height: 380px; }
+  .map-viewport { height: 380px; }
   .province-panel { max-height: 440px; }
   .save-bar { margin-inline: 12px; }
   .geography-loading { padding: 0 16px 16px; }
