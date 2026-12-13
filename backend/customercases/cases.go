@@ -504,6 +504,10 @@ func join(ctx context.Context, caseID string, r Report) (Outcome, error) {
 		if len(candidates) != 1 || candidates[0].ID != caseID {
 			return errNoCase
 		}
+		staff, err := mentionedStaff(tx, r)
+		if err != nil {
+			return err
+		}
 		var c models.CustomerCase
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND id = ?", r.TenantID, caseID).First(&c).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -536,11 +540,7 @@ func join(ctx context.Context, caseID string, r Report) (Outcome, error) {
 		now := time.Now()
 		material := r.materialUpdate
 		updates := map[string]interface{}{"updated_at": now}
-		assigned, err := assignMentionedStaff(tx, &c, r)
-		if err != nil {
-			return err
-		}
-		if assigned {
+		if applyMentionedStaff(&c, r, staff) {
 			material = true
 			updates["assignee_id"] = c.AssigneeID
 			updates["assignee_whitelist_id"] = c.AssigneeWhitelistID

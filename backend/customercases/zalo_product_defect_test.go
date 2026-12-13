@@ -17,7 +17,7 @@ func TestRecordZaloProductDefectRequiresTurnID(t *testing.T) {
 	}
 }
 
-func TestComplaintAssignsOnlyOneVerifiedNativeMentionMySQL(t *testing.T) {
+func TestComplaintAssignsFirstVerifiedNativeMentionMySQL(t *testing.T) {
 	connectTestMySQL(t)
 	for _, tc := range []struct {
 		name     string
@@ -26,7 +26,8 @@ func TestComplaintAssignsOnlyOneVerifiedNativeMentionMySQL(t *testing.T) {
 	}{
 		{name: "typed name only"},
 		{name: "unknown native tag", mentions: []engine.InternalWorkMention{{UserID: "20099"}}},
-		{name: "two verified staff", mentions: []engine.InternalWorkMention{{UserID: "20001"}, {UserID: "20002"}}},
+		{name: "two verified staff", mentions: []engine.InternalWorkMention{{UserID: "20001"}, {UserID: "20002"}}, want: "20001"},
+		{name: "second tag is the first staff", mentions: []engine.InternalWorkMention{{UserID: "20099"}, {UserID: "20002"}, {UserID: "20001"}}, want: "20002"},
 		{name: "one verified staff", mentions: []engine.InternalWorkMention{{UserID: "20001", DisplayName: "Bbi - Châu"}, {UserID: "20099"}, {UserID: "20001"}}, want: "20001"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -51,7 +52,11 @@ func TestComplaintAssignsOnlyOneVerifiedNativeMentionMySQL(t *testing.T) {
 				t.Fatalf("follow-up should retain the saved case and assignee %q: %+v, %v", tc.want, followup, err)
 			}
 			if tc.want != "" {
-				report.Mentions = []engine.InternalWorkMention{{UserID: "20002"}}
+				other := "20002"
+				if tc.want == other {
+					other = "20001"
+				}
+				report.Mentions = []engine.InternalWorkMention{{UserID: other}}
 				report.TurnID = pkg.NewUUID()
 				next, err := Record(t.Context(), reportWithReceipt(report, opened.Case))
 				if err != nil || next.Case.ID != opened.Case.ID || next.Case.AssigneeZaloID != tc.want {
