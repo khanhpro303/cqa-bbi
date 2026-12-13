@@ -5,7 +5,7 @@ import ManagedInternalWorkBoard from '../components/chat-memory/ManagedInternalW
 import CaseDialog from '../components/chat-memory/CaseDialog.vue'
 import InternalWorkStaffDialog from '../components/users/InternalWorkStaffDialog.vue'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ user: { id: 'manager-1' } }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
@@ -42,8 +42,28 @@ describe('managed internal work board', () => {
   })
   afterEach(() => vi.unstubAllGlobals())
 
+  const mountBoard = () => shallowMount(ManagedInternalWorkBoard, {
+    props: { tenantId: 't1' },
+    global: { renderStubDefaultSlot: true, stubs: { InternalWorkBoardCard: false } },
+  })
+  const boardLists = [
+    { id: 'l-new', name: 'Việc mới', status: 'open', color: 'slate', position: 0 },
+    { id: 'l-today', name: 'Làm hôm nay', status: 'open', color: 'blue', position: 1 },
+    { id: 'l-doing', name: 'Đang làm', status: 'in_progress', color: 'amber', position: 2 },
+    { id: 'l-done', name: 'Đã xong', status: 'resolved', color: 'green', position: 3 },
+    { id: 'l-cancel', name: 'Đã hủy', status: 'cancelled', color: 'red', position: 4 },
+  ]
+  const cardsIn = (wrapper: ReturnType<typeof mountBoard>, listId: string) =>
+    wrapper.findAll(`[data-list-cards="${listId}"] [data-work-id]`).map(slot => slot.attributes('data-work-id'))
+  function serveBoard(cards: object[], placements: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
+    mocks.get.mockImplementation(async (url: string) => {
+      if (url.endsWith('/options')) return { data: { can_create: true, employees: [], groups: [], reminder_channels: [] } }
+      return { data: { items: structuredClone(cards), lists: boardLists, placements, can_edit_lists: true, ...extra } }
+    })
+  }
+
   it('shows the Mia and Châu cards with three attachments and performs versioned status updates', async () => {
-    const wrapper = shallowMount(ManagedInternalWorkBoard, { props: { tenantId: 't1' }, global: { renderStubDefaultSlot: true } })
+    const wrapper = mountBoard()
     await flushPromises()
     expect((wrapper.vm as any).items).toHaveLength(2)
     expect(wrapper.get('[data-testid="managed-work-mia"]').text()).toContain('Bbi Mia Mỹ Anh')
@@ -52,73 +72,145 @@ describe('managed internal work board', () => {
     expect(mocks.patch).toHaveBeenCalledWith('/tenants/t1/managed-internal-work/chau', { version: 2, status: 'in_progress' })
   })
 
-  it('restores reordered legacy cards after remount without changing filtered-out cards on a no-op drop', async () => {
-    const storage = new Map<string, string>()
-    vi.stubGlobal('localStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) })
-    const cards = [
-      { ...items[1], id: 'legacy', title: 'Hiển thị: việc cũ', version: 0, position: 0 },
-      { ...items[1], id: 'hidden', title: 'Việc khác', position: 1 },
-      { ...items[1], title: 'Hiển thị: việc mới' },
-    ]
-    mocks.get.mockImplementation(async (url: string) => ({
-      data: url.endsWith('/options') ? {} : { items: structuredClone(cards) },
-    }))
-    const mountBoard = () => shallowMount(ManagedInternalWorkBoard, { props: { tenantId: 't1' }, global: { renderStubDefaultSlot: true } })
-    const openOrder = (board: ReturnType<typeof mountBoard>) =>
-      board.findAll('[data-status="open"] [data-work-id]').map(slot => slot.attributes('data-work-id'))
+  it('falls back to one list per status when the server sends no lists, without saving placements', async () => {
     const wrapper = mountBoard()
     await flushPromises()
-    const source = wrapper.get('[data-testid="managed-work-legacy"]').element
-    const target = wrapper.get('[data-testid="managed-work-chau"]').element
-    const vm = wrapper.vm as typeof wrapper.vm & { search: string }
-    vm.search = 'Hiển thị'
-    await vm.$nextTick()
-    const transfer = new DataTransfer()
-
-    dispatchDrag(source, 'dragstart', transfer)
-    dispatchDrag(target, 'drop', transfer)
-    expect(storage.size).toBe(0)
-    expect(openOrder(wrapper)).toEqual(['legacy', 'chau'])
-
-    dispatchDrag(source, 'dragstart', transfer)
-    dispatchDrag(target, 'dragover', transfer, 10)
-    await wrapper.vm.$nextTick()
-    expect(wrapper.get('[data-work-id="chau"]').classes()).toContain('managed-card-slot--after')
-    dispatchDrag(target, 'drop', transfer, 10)
-    await wrapper.vm.$nextTick()
-    expect(openOrder(wrapper)).toEqual(['chau', 'legacy'])
-    expect(mocks.patch).not.toHaveBeenCalled()
-    wrapper.unmount()
-
-    const reopened = mountBoard()
-    await flushPromises()
-    expect(openOrder(reopened)).toEqual(['hidden', 'chau', 'legacy'])
-    reopened.unmount()
+    expect(cardsIn(wrapper, 'default-open')).toEqual(['chau'])
+    expect(cardsIn(wrapper, 'default-in_progress')).toEqual(['mia'])
+    expect(wrapper.find('[data-testid="board-add-list"]').exists()).toBe(false)
+    const vm = wrapper.vm as any
+    await vm.placeCard(vm.items[1], vm.lists[1], null)
+    expect(mocks.patch).toHaveBeenCalledExactlyOnceWith('/tenants/t1/managed-internal-work/chau', { version: 2, status: 'in_progress' })
+    expect(mocks.put).not.toHaveBeenCalled()
   })
 
-  it('clears a cancelled drag and only patches a status on a cross-column drop', async () => {
-    const wrapper = shallowMount(ManagedInternalWorkBoard, { props: { tenantId: 't1' }, global: { renderStubDefaultSlot: true } })
+  it('shows cards in their saved lists, and in the first list of their status once a bot changed the status', async () => {
+    const cards = [
+      { ...items[1], id: 'a', title: 'A', position: 30 },
+      { ...items[1], id: 'b', title: 'B', position: 10 },
+      { ...items[1], id: 'c', title: 'C', position: 20 },
+      { ...items[1], id: 'legacy', title: 'Việc Internbot', version: 0, position: 0, created_at: '2026-12-12T00:00:00Z' },
+      { ...items[0], id: 'moved', title: 'Bot đã chuyển', status: 'in_progress' },
+      { ...items[1], id: 'gone', title: 'Đã hủy', status: 'cancelled' },
+    ]
+    serveBoard(cards, {
+      c: { list_id: 'l-today', position: 5 },
+      a: { list_id: 'l-today', position: 1 },
+      moved: { list_id: 'l-today', position: 3 },
+    })
+    const wrapper = mountBoard()
     await flushPromises()
-    const source = wrapper.get('[data-testid="managed-work-chau"]').element
-    const destination = wrapper.get('[data-status="in_progress"]').element
-    const dataTransfer = new DataTransfer()
+    expect(cardsIn(wrapper, 'l-new')).toEqual(['b', 'legacy'])
+    expect(cardsIn(wrapper, 'l-today')).toEqual(['a', 'c'])
+    expect(cardsIn(wrapper, 'l-doing')).toEqual(['moved'])
+    expect(cardsIn(wrapper, 'l-cancel')).toEqual(['gone'])
+    expect(wrapper.get('[data-list-id="l-today"]').text()).toContain('Cần làm')
+    expect(wrapper.find('[data-testid="board-add-list"]').exists()).toBe(true)
+  })
 
-    dispatchDrag(source, 'dragstart', dataTransfer)
-    dispatchDrag(destination, 'dragover', dataTransfer)
-    await wrapper.vm.$nextTick()
-    expect(wrapper.get('[data-status="in_progress"]').classes()).toContain('managed-column--over')
-    dispatchDrag(source, 'dragend', dataTransfer)
-    dispatchDrag(destination, 'drop', dataTransfer)
-    await wrapper.vm.$nextTick()
-    expect(wrapper.get('[data-status="in_progress"]').classes()).not.toContain('managed-column--over')
-    expect(mocks.patch).not.toHaveBeenCalled()
-
-    dispatchDrag(source, 'dragstart', dataTransfer)
-    dispatchDrag(destination, 'drop', dataTransfer)
+  it('moves a card to a list of another status with a versioned update, then saves its place between visible neighbours', async () => {
+    serveBoard([
+      { ...items[1], id: 'chau' },
+      { ...items[0], id: 'x1', position: 1 },
+      { ...items[0], id: 'x2', position: 2 },
+    ])
+    mocks.put.mockResolvedValue({ data: { placement: { list_id: 'l-doing', position: 1.5 }, renumbered: false } })
+    const wrapper = mountBoard()
     await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.placeCard(vm.items[0], vm.lists[2], 'x2')
     expect(mocks.patch).toHaveBeenCalledExactlyOnceWith('/tenants/t1/managed-internal-work/chau', { version: 2, status: 'in_progress' })
-    expect(wrapper.find('[data-status="in_progress"] [data-testid="managed-work-chau"]').exists()).toBe(true)
-    wrapper.unmount()
+    expect(mocks.put).toHaveBeenCalledExactlyOnceWith('/tenants/t1/internal-work-board/cards/chau', { list_id: 'l-doing', prev_id: 'x1', next_id: 'x2' })
+    expect(cardsIn(wrapper, 'l-doing')).toEqual(['x1', 'chau', 'x2'])
+  })
+
+  it('drops a dragged card at the end of another list and skips a drop back in place', async () => {
+    serveBoard([{ ...items[1], id: 'chau' }, { ...items[1], id: 'other', position: 9 }])
+    mocks.put.mockResolvedValue({ data: { placement: { list_id: 'l-today', position: 99 }, renumbered: false } })
+    const wrapper = mountBoard()
+    await flushPromises()
+    const board = wrapper.get('[data-testid="managed-work-board"]').element
+    const source = wrapper.get('[data-testid="managed-work-chau"]').element
+    const transfer = new DataTransfer()
+
+    // Dropped where it started: nothing is saved.
+    dispatchDrag(source, 'dragstart', transfer)
+    dispatchDrag(wrapper.get('[data-list-cards="l-new"]').element, 'dragover', transfer, -1)
+    dispatchDrag(board, 'drop', transfer)
+    await flushPromises()
+    expect(mocks.put).not.toHaveBeenCalled()
+
+    dispatchDrag(source, 'dragstart', transfer)
+    dispatchDrag(wrapper.get('[data-list-id="l-today"]').element, 'dragover', transfer)
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('[data-list-id="l-today"]').classes()).toContain('work-list--over')
+    dispatchDrag(board, 'drop', transfer)
+    await flushPromises()
+    expect(mocks.patch).not.toHaveBeenCalled()
+    expect(mocks.put).toHaveBeenCalledExactlyOnceWith('/tenants/t1/internal-work-board/cards/chau', { list_id: 'l-today', prev_id: '', next_id: '' })
+    expect(cardsIn(wrapper, 'l-today')).toEqual(['chau'])
+    expect(wrapper.get('[data-list-id="l-today"]').classes()).not.toContain('work-list--over')
+  })
+
+  it('restores the card and reloads when the board changed underneath', async () => {
+    serveBoard([{ ...items[1], id: 'chau' }])
+    mocks.put.mockRejectedValue(Object.assign(new Error('stale'), { isAxiosError: true, response: { status: 409, data: { message: 'Bảng vừa được người khác sắp xếp lại. Bảng đã được tải lại.' } } }))
+    const wrapper = mountBoard()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    mocks.get.mockClear()
+    await vm.placeCard(vm.items[0], vm.lists[1], null)
+    await flushPromises()
+    expect(cardsIn(wrapper, 'l-new')).toEqual(['chau'])
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/managed-internal-work')
+    expect(wrapper.text()).toContain('Bảng vừa được người khác sắp xếp lại')
+  })
+
+  it('uses the legacy endpoint for Internbot work and asks before cancelling', async () => {
+    serveBoard([{ ...items[1], id: 'legacy', version: 0 }])
+    mocks.patch.mockResolvedValue({ data: { ...items[1], id: 'legacy', version: 0, status: 'cancelled' } })
+    mocks.put.mockResolvedValue({ data: { placement: { list_id: 'l-cancel', position: 1 }, renumbered: false } })
+    const wrapper = mountBoard()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const pending = vm.placeCard(vm.items[0], vm.lists[4], null)
+    await flushPromises()
+    expect(mocks.patch).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="board-confirm"]').trigger('click')
+    await pending
+    expect(mocks.patch).toHaveBeenCalledExactlyOnceWith('/tenants/t1/internal-work/legacy', { status: 'cancelled' })
+    expect(mocks.put).toHaveBeenCalledWith('/tenants/t1/internal-work-board/cards/legacy', { list_id: 'l-cancel', prev_id: '', next_id: '' })
+  })
+
+  it('saves a new list order and puts it back when saving fails', async () => {
+    serveBoard([])
+    const wrapper = mountBoard()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    mocks.put.mockResolvedValueOnce({ data: { lists: [boardLists[0], boardLists[2], boardLists[1], boardLists[3], boardLists[4]] } })
+    await vm.reorderLists('l-doing', 'l-today')
+    expect(mocks.put).toHaveBeenCalledWith('/tenants/t1/internal-work-board/lists/order', { list_ids: ['l-new', 'l-doing', 'l-today', 'l-done', 'l-cancel'] })
+    expect(vm.lists.map((list: { id: string }) => list.id)).toEqual(['l-new', 'l-doing', 'l-today', 'l-done', 'l-cancel'])
+    mocks.put.mockRejectedValueOnce(new Error('offline'))
+    await vm.reorderLists('l-cancel', 'l-new')
+    expect(vm.lists.map((list: { id: string }) => list.id)).toEqual(['l-new', 'l-doing', 'l-today', 'l-done', 'l-cancel'])
+  })
+
+  it('keeps work created from a list in that list', async () => {
+    serveBoard([{ ...items[1], id: 'chau' }], { chau: { list_id: 'l-today', position: 1 } })
+    mocks.post.mockResolvedValue({ data: { items: [{ id: 'new-1' }, { id: 'new-2' }] } })
+    mocks.put.mockResolvedValue({ data: { placement: { list_id: 'l-today', position: 2 }, renumbered: false } })
+    const wrapper = mountBoard()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    wrapper.findAll('.work-list-add-card').at(1)!.trigger('click')
+    await flushPromises()
+    vm.draft.title = 'Gọi lại khách'
+    vm.draft.assigneeIds = ['mia']
+    vm.createFormRef = { validate: vi.fn().mockResolvedValue({ valid: true }) }
+    await vm.createWork()
+    expect(mocks.put).toHaveBeenNthCalledWith(1, '/tenants/t1/internal-work-board/cards/new-1', { list_id: 'l-today', prev_id: 'chau', next_id: '' })
+    expect(mocks.put).toHaveBeenNthCalledWith(2, '/tenants/t1/internal-work-board/cards/new-2', { list_id: 'l-today', prev_id: 'new-1', next_id: '' })
   })
 
   it('keeps group delivery and an explicit private reminder channel separate when creating a batch', async () => {

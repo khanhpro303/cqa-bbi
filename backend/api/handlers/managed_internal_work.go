@@ -24,12 +24,30 @@ func managedWorkScope(c *gin.Context) casework.ManagedWorkScope {
 }
 
 func ListManagedInternalWork(c *gin.Context) {
-	items, err := casework.ListManagedWork(c.Request.Context(), managedWorkScope(c))
+	ctx, scope := c.Request.Context(), managedWorkScope(c)
+	items, err := casework.ListManagedWork(ctx, scope)
 	if err != nil {
 		writeManagedWorkError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+	lists, err := casework.ListBoardLists(ctx, scope.TenantID)
+	if err != nil {
+		writeManagedWorkError(c, err)
+		return
+	}
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.ID)
+	}
+	placements, err := casework.BoardPlacements(ctx, scope.TenantID, ids)
+	if err != nil {
+		writeManagedWorkError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"items": items, "total": len(items), "lists": lists, "placements": placements,
+		"can_edit_lists": middleware.IsTenantManager(c),
+	})
 }
 
 func ManagedInternalWorkOptions(c *gin.Context) {

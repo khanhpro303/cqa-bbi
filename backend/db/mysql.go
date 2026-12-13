@@ -150,6 +150,8 @@ func AutoMigrate() error {
 		&models.ChatOrderNumber{},
 		&models.CustomerCase{},
 		&models.ManagedInternalWork{},
+		&models.InternalWorkBoardList{},
+		&models.InternalWorkBoardCard{},
 		&models.InternalWorkBatch{},
 		&models.InternalWorkStaffProfile{},
 		&models.InternalWorkAssignmentGrant{},
