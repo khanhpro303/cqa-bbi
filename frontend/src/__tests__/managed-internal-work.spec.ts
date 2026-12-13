@@ -209,6 +209,38 @@ describe('managed internal work board', () => {
     expect(wrapper.get('[data-testid="managed-work-chau"]').attributes('draggable')).toBe('true')
   })
 
+  it('reads the board again instead of applying a late answer over a newer reload', async () => {
+    serveBoard([{ ...items[1], id: 'chau' }])
+    let succeed!: (value: unknown) => void
+    mocks.put.mockReturnValue(new Promise(resolve => { succeed = resolve }))
+    const wrapper = mountBoard()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const pending = vm.placeCard(vm.items[0], vm.lists[1], null)
+    await flushPromises()
+    // Someone else moved it on after this move; the reload shows their move.
+    serveBoard([{ ...items[1], id: 'chau', status: 'resolved', version: 9 }])
+    await vm.load()
+    mocks.get.mockClear()
+    succeed({ data: { item: { ...items[1], id: 'chau', version: 2 }, ranks: [{ case_id: 'chau', list_id: 'l-today', position: 1024, pinned: true }], renumbered: false } })
+    await pending
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledWith('/tenants/t1/managed-internal-work')
+    expect(cardsIn(wrapper, 'l-done')).toEqual(['chau'])
+    expect(vm.items[0].version).toBe(9)
+  })
+
+  it('does not guess a place when the card it was dropped above has left the list', async () => {
+    serveBoard([{ ...items[1], id: 'chau' }, { ...items[1], id: 'other', position: 9 }])
+    const wrapper = mountBoard()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.placeCard(vm.items[0], vm.lists[1], 'gone')
+    await flushPromises()
+    expect(mocks.put).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('Bảng vừa thay đổi')
+  })
+
   it('moves Internbot work in the same request and asks before cancelling', async () => {
     serveBoard([{ ...items[1], id: 'legacy', version: 0 }])
     mocks.put.mockResolvedValue({ data: {

@@ -267,14 +267,14 @@ func appendBoardCards(tx *gorm.DB, tenantID string, layout boardLayout, from, to
 	if err != nil {
 		return err
 	}
-	base := 0.0
-	if len(staying) > 0 {
-		base = staying[len(staying)-1].key
+	keys, err := appendBoardKeys(tx, tenantID, to, staying, len(moving), at)
+	if err != nil {
+		return err
 	}
 	ranks := make([]models.InternalWorkBoardRank, 0, len(moving))
 	for i, card := range moving {
 		ranks = append(ranks, models.InternalWorkBoardRank{TenantID: tenantID, CaseID: card.ID, ListID: to.ID,
-			Position: base + float64(i+1)*boardStep, UpdatedAt: at})
+			Position: keys[i], UpdatedAt: at})
 	}
 	return saveBoardRanks(tx, ranks)
 }
@@ -367,52 +367,105 @@ func boardBefore(a, b boardCardRow) bool {
 // otherwise in the first list of the status; inside a list it sorts by its
 // rank there, else the work's own position (creation time), then by id.
 func boardListCards(tx *gorm.DB, tenantID string, layout boardLayout, list models.InternalWorkBoardList) ([]boardCardRow, error) {
-	var rows []boardCardRow
-	if err := tx.Table("customer_cases AS cc").
-		Select("cc.id, cc.status, cc.created_at, COALESCE(m.position, 0) AS work_position").
-		Joins("LEFT JOIN managed_internal_works m ON m.tenant_id = cc.tenant_id AND m.case_id = cc.id").
-		Where("cc.tenant_id = ? AND cc.case_kind = ? AND cc.status = ?", tenantID, Kind, list.Status).
-		Scan(&rows).Error; err != nil {
-		return nil, err
-	}
 	sameStatus := []string{}
 	for id, other := range layout.byID {
 		if other.Status == list.Status {
 			sameStatus = append(sameStatus, id)
 		}
 	}
-	var saved []models.InternalWorkBoardRank
-	if len(rows) > 0 && len(sameStatus) > 0 {
-		if err := tx.Select("case_id, list_id, position, pinned").
-			Where("tenant_id = ? AND list_id IN ?", tenantID, sameStatus).Find(&saved).Error; err != nil {
-			return nil, err
-		}
+	// One statement reads the cards and their ranks, so a status change that
+	// commits meanwhile cannot pair one with the other's older state.
+	var rows []struct {
+		ID           string
+		Status       string
+		CreatedAt    time.Time
+		WorkPosition int64
+		RankList     *string
+		RankPosition *float64
+		RankPinned   *bool
 	}
-	ranks := make(map[boardRankKey]float64, len(saved))
+	if err := tx.Table("customer_cases AS cc").
+		Select(`cc.id, cc.status, cc.created_at, COALESCE(m.position, 0) AS work_position,
+			r.list_id AS rank_list, r.position AS rank_position, r.pinned AS rank_pinned`).
+		Joins("LEFT JOIN managed_internal_works m ON m.tenant_id = cc.tenant_id AND m.case_id = cc.id").
+		Joins("LEFT JOIN internal_work_board_ranks r ON r.tenant_id = cc.tenant_id AND r.case_id = cc.id AND r.list_id IN ?", sameStatus).
+		Where("cc.tenant_id = ? AND cc.case_kind = ? AND cc.status = ?", tenantID, Kind, list.Status).
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	ranks := map[boardRankKey]float64{}
 	pins := map[string]string{}
-	for _, rank := range saved {
-		ranks[boardRankKey{rank.CaseID, rank.ListID}] = rank.Position
-		if rank.Pinned {
-			pins[rank.CaseID] = rank.ListID
+	seen := map[string]bool{}
+	cards := []boardCardRow{}
+	for _, row := range rows {
+		if row.RankList != nil && row.RankPosition != nil {
+			ranks[boardRankKey{row.ID, *row.RankList}] = *row.RankPosition
+			if row.RankPinned != nil && *row.RankPinned {
+				pins[row.ID] = *row.RankList
+			}
+		}
+		if !seen[row.ID] {
+			seen[row.ID] = true
+			cards = append(cards, boardCardRow{ID: row.ID, Status: row.Status, CreatedAt: row.CreatedAt, WorkPosition: row.WorkPosition})
 		}
 	}
-	cards := rows[:0]
-	for _, row := range rows {
-		shown := layout.firstByStat[row.Status]
-		if pin, ok := pins[row.ID]; ok {
-			shown = pin
+	shown := cards[:0]
+	for _, card := range cards {
+		in := layout.firstByStat[card.Status]
+		if pin, ok := pins[card.ID]; ok {
+			in = pin
 		}
-		if shown != list.ID {
+		if in != list.ID {
 			continue
 		}
-		row.key = defaultBoardKey(row)
-		if rank, ok := ranks[boardRankKey{row.ID, list.ID}]; ok {
-			row.key = rank
+		card.key = defaultBoardKey(card)
+		if rank, ok := ranks[boardRankKey{card.ID, list.ID}]; ok {
+			card.key = rank
 		}
-		cards = append(cards, row)
+		shown = append(shown, card)
 	}
-	sort.Slice(cards, func(i, j int) bool { return boardBefore(cards[i], cards[j]) })
-	return cards, nil
+	sort.Slice(shown, func(i, j int) bool { return boardBefore(shown[i], shown[j]) })
+	return shown, nil
+}
+
+// appendBoardKeys returns n ranks after the cards of a list. When a rank can
+// no longer grow (a very large position), it first spreads the list's cards
+// to steps of 1024 and saves them.
+func appendBoardKeys(tx *gorm.DB, tenantID string, list models.InternalWorkBoardList, cards []boardCardRow, n int, at time.Time) ([]float64, error) {
+	keys := func() []float64 {
+		last := 0.0
+		if len(cards) > 0 {
+			last = cards[len(cards)-1].key
+		}
+		out := make([]float64, 0, n)
+		for i := 0; i < n; i++ {
+			next := last + boardStep
+			if !(next > last) {
+				return nil
+			}
+			out, last = append(out, next), next
+		}
+		return out
+	}
+	if out := keys(); out != nil {
+		return out, nil
+	}
+	if err := spreadBoardCards(tx, tenantID, list, cards, at); err != nil {
+		return nil, err
+	}
+	return keys(), nil
+}
+
+// spreadBoardCards gives the cards of a list ranks 1024, 2048, … in their
+// order, without touching pins.
+func spreadBoardCards(tx *gorm.DB, tenantID string, list models.InternalWorkBoardList, cards []boardCardRow, at time.Time) error {
+	spread := make([]models.InternalWorkBoardRank, 0, len(cards))
+	for i := range cards {
+		cards[i].key = float64(i+1) * boardStep
+		spread = append(spread, models.InternalWorkBoardRank{TenantID: tenantID, CaseID: cards[i].ID,
+			ListID: list.ID, Position: cards[i].key, UpdatedAt: at})
+	}
+	return saveBoardRanks(tx, spread)
 }
 
 // lockBoardListRows locks every list of the tenant, in one order, for a card
@@ -461,7 +514,7 @@ func boardSlot(cards []boardCardRow, i int) (float64, bool) {
 // dialog uses, and both commit together or not at all.
 func MoveBoardCard(ctx context.Context, input BoardMoveInput) (BoardMoveResult, error) {
 	var result BoardMoveResult
-	if input.CaseID == "" || input.ListID == "" || input.BeforeID == input.CaseID {
+	if input.CaseID == "" || input.ListID == "" || input.BeforeID == input.CaseID || !validBoardStatus(input.FromStatus) {
 		return result, ErrManagedInvalid
 	}
 	if input.At.IsZero() {
@@ -491,7 +544,7 @@ func MoveBoardCard(ctx context.Context, input BoardMoveInput) (BoardMoveResult, 
 		return err
 	}
 	if work.WorkSource == ManagedWorkSource && work.Status != list.Status {
-		if input.Version == 0 {
+		if input.Version == 0 || work.Status != input.FromStatus {
 			return BoardMoveResult{}, ErrManagedConflict
 		}
 		item, err := updateManagedProgress(ctx, ManagedProgressInput{
@@ -518,9 +571,13 @@ func MoveBoardCard(ctx context.Context, input BoardMoveInput) (BoardMoveResult, 
 		if err := requireVisibleWork(tx, scope, input.CaseID); err != nil {
 			return err
 		}
+		// The person moved the card as they saw it; a newer status wins.
+		if locked.Status != input.FromStatus {
+			return ErrBoardStale
+		}
 		if locked.Status != list.Status {
 			// Managed work changes status only through the versioned update.
-			if locked.WorkSource == ManagedWorkSource || locked.Status != input.FromStatus {
+			if locked.WorkSource == ManagedWorkSource {
 				return ErrBoardStale
 			}
 			if input.LegacyStatus == nil {
@@ -607,13 +664,7 @@ func placeBoardCard(tx *gorm.DB, scope ManagedWorkScope, input BoardMoveInput, s
 	key, ok := boardSlot(others, slot)
 	renumbered := false
 	if !ok {
-		spread := make([]models.InternalWorkBoardRank, 0, len(others))
-		for i := range others {
-			others[i].key = float64(i+1) * boardStep
-			spread = append(spread, models.InternalWorkBoardRank{TenantID: input.TenantID, CaseID: others[i].ID,
-				ListID: list.ID, Position: others[i].key, UpdatedAt: input.At})
-		}
-		if err := saveBoardRanks(tx, spread); err != nil {
+		if err := spreadBoardCards(tx, input.TenantID, list, others, input.At); err != nil {
 			return nil, false, err
 		}
 		renumbered = true
@@ -659,19 +710,23 @@ func placeNewBoardCards(tx *gorm.DB, tenantID, listID string, caseIDs []string, 
 	for _, id := range caseIDs {
 		fresh[id] = true
 	}
-	base := 0.0
+	staying := cards[:0]
 	for _, card := range cards {
 		if !fresh[card.ID] {
-			base = card.key
+			staying = append(staying, card)
 		}
+	}
+	if len(caseIDs) == 0 {
+		return nil
+	}
+	keys, err := appendBoardKeys(tx, tenantID, list, staying, len(caseIDs), at)
+	if err != nil {
+		return err
 	}
 	ranks := make([]models.InternalWorkBoardRank, 0, len(caseIDs))
 	for i, id := range caseIDs {
 		ranks = append(ranks, models.InternalWorkBoardRank{TenantID: tenantID, CaseID: id, ListID: list.ID,
-			Position: base + float64(i+1)*boardStep, Pinned: true, UpdatedAt: at})
-	}
-	if len(ranks) == 0 {
-		return nil
+			Position: keys[i], Pinned: true, UpdatedAt: at})
 	}
 	return tx.Create(&ranks).Error
 }

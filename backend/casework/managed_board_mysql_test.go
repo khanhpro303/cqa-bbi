@@ -25,7 +25,7 @@ func TestInternalWorkBoardListsAndMovesMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	tenant, owner, member, oa := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
+	tenant, owner, member, second, oa := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -40,10 +40,10 @@ func TestInternalWorkBoardListsAndMovesMySQL(t *testing.T) {
 			db.DB.Where("tenant_id = ?", tenant).Delete(row)
 		}
 		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
-		db.DB.Where("id IN ?", []string{owner, member}).Delete(&models.User{})
+		db.DB.Where("id IN ?", []string{owner, member, second}).Delete(&models.User{})
 	})
 	must(db.DB.Create(&models.Tenant{ID: tenant, Name: "Bảng việc", Slug: "board-" + tenant, Settings: "{}"}).Error)
-	for id, role := range map[string]string{owner: "owner", member: "member"} {
+	for id, role := range map[string]string{owner: "owner", member: "member", second: "member"} {
 		must(db.DB.Create(&models.User{ID: id, Name: role, Email: id + "@example.test"}).Error)
 		must(db.DB.Create(&models.UserTenant{TenantID: tenant, UserID: id, Role: role}).Error)
 	}
@@ -51,6 +51,8 @@ func TestInternalWorkBoardListsAndMovesMySQL(t *testing.T) {
 		Metadata: "{}", CredentialsEncrypted: []byte("test"), IsActive: true}).Error)
 	must(db.DB.Create(&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: oa, UserID: member,
 		ZaloUserID: "board-member", Name: "Châu", Status: "active"}).Error)
+	must(db.DB.Create(&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: oa, UserID: second,
+		ZaloUserID: "board-second", Name: "Mia", Status: "active"}).Error)
 
 	// Work recorded by Internbot (no managed row). Cards that share a
 	// creation time, as cards of one batch do, leave no room between them.
@@ -152,6 +154,13 @@ func TestInternalWorkBoardListsAndMovesMySQL(t *testing.T) {
 	if _, err := move(owner, b, doing.ID, "", "in_progress"); !errors.Is(err, casework.ErrBoardStale) || statusOf(b) != "open" {
 		t.Fatalf("stale status error = %v, status %s", err, statusOf(b))
 	}
+	// A move within the card's status still needs the status the person saw.
+	if _, err := move(owner, b, todo.ID, "", "in_progress"); !errors.Is(err, casework.ErrBoardStale) {
+		t.Fatalf("stale same-status move error = %v", err)
+	}
+	if _, err := move(owner, b, todo.ID, "", ""); !errors.Is(err, casework.ErrManagedInvalid) {
+		t.Fatalf("move without the seen status error = %v", err)
+	}
 	if _, err := move(member, b, waiting.ID, "", "open"); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("member moving someone else's work error = %v", err)
 	}
@@ -218,7 +227,7 @@ func TestInternalWorkBoardListsAndMovesMySQL(t *testing.T) {
 	// creating transaction; a list of another status refuses it.
 	batch := func(key, listID string) (casework.ManagedBatchResult, error) {
 		return casework.CreateManagedBatch(ctx, casework.ManagedCreateInput{TenantID: tenant, CreatorUserID: owner,
-			IdempotencyKey: key, Title: "Gửi báo giá", AssigneeUserIDs: []string{member}, BoardListID: listID})
+			IdempotencyKey: key, Title: "Gửi báo giá", AssigneeUserIDs: []string{second, member, second}, BoardListID: listID})
 	}
 	if _, err := batch("wrong-list", doing.ID); !errors.Is(err, casework.ErrBoardStale) {
 		t.Fatalf("create into an in-progress list error = %v", err)
@@ -230,11 +239,13 @@ func TestInternalWorkBoardListsAndMovesMySQL(t *testing.T) {
 	}
 	createdBatch, err := batch("todo", todo.ID)
 	must(err)
-	if len(createdBatch.Work) != 1 {
+	// Cards keep the order the assignees were given in.
+	if len(createdBatch.Work) != 2 || createdBatch.Work[0].AssigneeID != second || createdBatch.Work[1].AssigneeID != member {
 		t.Fatalf("batch = %+v", createdBatch)
 	}
-	m := createdBatch.Work[0].ID
-	wantRank("new work in todo", m, todo.ID, 1024, true)
+	m2, m := createdBatch.Work[0].ID, createdBatch.Work[1].ID
+	wantRank("first new work in todo", m2, todo.ID, 1024, true)
+	wantRank("second new work in todo", m, todo.ID, 2048, true)
 
 	// Managed work: a refused placement rolls back its status change, the
 	// version bump, the history line and the manager report.
@@ -267,6 +278,11 @@ func TestInternalWorkBoardListsAndMovesMySQL(t *testing.T) {
 		}
 	}
 	unchanged("stale version")
+	if _, err := casework.MoveBoardCard(ctx, casework.BoardMoveInput{TenantID: tenant, UserID: member, CaseID: m,
+		ListID: doing.ID, FromStatus: "in_progress", Version: 1}); !errors.Is(err, casework.ErrManagedConflict) {
+		t.Fatalf("stale seen status error = %v", err)
+	}
+	unchanged("stale seen status")
 	if _, err := managedMove(cancelled.ID, "", 1); !errors.Is(err, casework.ErrManagedForbidden) {
 		t.Fatalf("assignee cancelling error = %v", err)
 	}
@@ -277,7 +293,7 @@ func TestInternalWorkBoardListsAndMovesMySQL(t *testing.T) {
 		t.Fatalf("managed move = %+v", moved)
 	}
 	wantRank("m at the end of doing", m, doing.ID, 4096, true)
-	wantRank("m unpinned from todo", m, todo.ID, 1024, false)
+	wantRank("m unpinned from todo", m, todo.ID, 2048, false)
 	var reports int64
 	must(db.DB.Model(&models.InternalWorkManagerReport{}).Where("tenant_id = ?", tenant).Count(&reports).Error)
 	if reports != 1 {
@@ -321,16 +337,29 @@ func TestInternalWorkBoardListsAndMovesMySQL(t *testing.T) {
 
 	// Deleting a list moves its cards, in order, to the end of the first
 	// remaining list of the same status.
+	// A rank too large to grow by a step spreads the list first.
+	setRank := func(caseID, listID string, position float64) {
+		must(db.DB.Model(&models.InternalWorkBoardRank{}).Where("tenant_id = ? AND case_id = ? AND list_id = ?", tenant, caseID, listID).
+			Update("position", position).Error)
+	}
+	setRank(m2, todo.ID, 1e20)
 	moved, err = move(owner, g, todo.ID, "", "open")
 	must(err)
-	wantRank("g alone in todo", g, todo.ID, 1024, true)
+	if !moved.Renumbered {
+		t.Fatalf("append after a huge rank = %+v", moved)
+	}
+	wantRank("m2 spread", m2, todo.ID, 1024, true)
+	wantRank("g after m2", g, todo.ID, 2048, true)
+	setRank(g, todo.ID, 1e20)
 	if err := casework.DeleteBoardList(ctx, tenant, doing.ID); !errors.Is(err, casework.ErrBoardLastList) {
 		t.Fatalf("delete last in-progress list error = %v", err)
 	}
 	must(casework.DeleteBoardList(ctx, tenant, cancelled.ID))
 	must(casework.DeleteBoardList(ctx, tenant, waiting.ID))
-	wantRank("a after g", a, todo.ID, 2048, false)
-	wantRank("c after a", c, todo.ID, 3072, false)
+	wantRank("m2 spread again", m2, todo.ID, 1024, true)
+	wantRank("g spread", g, todo.ID, 2048, true)
+	wantRank("a after g", a, todo.ID, 3072, false)
+	wantRank("c after a", c, todo.ID, 4096, false)
 	var left int64
 	must(db.DB.Model(&models.InternalWorkBoardRank{}).Where("tenant_id = ? AND list_id IN ?", tenant, []string{waiting.ID, cancelled.ID}).Count(&left).Error)
 	final, err := casework.ListBoardLists(ctx, tenant)
