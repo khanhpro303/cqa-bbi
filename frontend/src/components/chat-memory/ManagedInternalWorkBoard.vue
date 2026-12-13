@@ -524,8 +524,12 @@ function onDrop(event: DragEvent) {
 async function placeCard(item: ManagedWorkItem, list: BoardList, beforeId: string | null) {
   if (saving.value[item.id]) return
   const cards = (visibleCards.value[list.id] ?? []).filter(card => card.id !== item.id)
-  let index = beforeId ? cards.findIndex(card => card.id === beforeId) : cards.length
-  if (index < 0) index = cards.length
+  const index = beforeId ? cards.findIndex(card => card.id === beforeId) : cards.length
+  // The card it was dropped above left the list meanwhile: do not guess another place.
+  if (index < 0) {
+    showSnack('Bảng vừa thay đổi. Hãy kéo lại thẻ.', 'error')
+    return
+  }
   const prev = cards[index - 1], next = cards[index]
   const fromList = arrangement.value.listOf[item.id]
   if (fromList === list.id) {
@@ -537,27 +541,39 @@ async function placeCard(item: ManagedWorkItem, list: BoardList, beforeId: strin
     const yes = await ask('Hủy việc này?', `“${item.title}” sẽ chuyển sang Đã hủy và bot ngừng nhắc việc này.`, 'Hủy việc')
     if (!yes) return
   }
-  // Without saved lists the board only changes status.
-  if (!serverLists.value) {
-    if (item.status !== list.status) await move(item, list.status, list.name)
-    return
+  saving.value = { ...saving.value, [item.id]: true }
+  try {
+    // Without saved lists the board only changes status.
+    if (!serverLists.value) {
+      if (item.status !== list.status) await move(item, list.status, list.name)
+      return
+    }
+    await saveCardMove(item, list, prev, next)
+  } finally {
+    const rest = { ...saving.value }
+    delete rest[item.id]
+    saving.value = rest
   }
+}
+async function saveCardMove(item: ManagedWorkItem, list: BoardList, prev?: ManagedWorkItem, next?: ManagedWorkItem) {
   const keys = arrangement.value.keyOf
   const previousItem = { ...item }, previousRanks = ranks.value[item.id]
   const loadedBefore = loadedSeq
-  saving.value = { ...saving.value, [item.id]: true }
   ranks.value = pinCard(ranks.value, item.id, list.id, positionBetween(prev && keys[prev.id], next && keys[next.id]))
   item.status = list.status
   try {
     const { data } = await api.put(`/tenants/${props.tenantId}/internal-work-board/cards/${item.id}`, {
       list_id: list.id, before_id: next?.id ?? '', from_status: previousItem.status, version: previousItem.version,
     })
-    // A reload while saving replaced the item; update the one on the board.
-    const current = items.value.find(candidate => candidate.id === item.id)
-    if (current && data?.item) Object.assign(current, data.item)
-    ranks.value = setCardRanks(ranks.value, item.id, data?.ranks)
     if (previousItem.status !== list.status) showSnack(`Đã chuyển sang ${list.name}`, 'success')
-    if (data?.renumbered) await load()
+    // A reload finished while saving may already show later changes by
+    // others; read the board again rather than put this answer over it.
+    if (loadedSeq !== loadedBefore || data?.renumbered) {
+      await load()
+      return
+    }
+    if (data?.item) Object.assign(item, data.item)
+    ranks.value = setCardRanks(ranks.value, item.id, data?.ranks)
   } catch (error) {
     // Roll back only what this move changed; a newer load already shows the server's state.
     if (loadedSeq === loadedBefore) {
@@ -569,10 +585,6 @@ async function placeCard(item: ManagedWorkItem, list: BoardList, beforeId: strin
     }
     if (isAxiosError(error) && error.response?.status === 409) await load()
     showSnack(apiError(error, 'Không lưu được thẻ. Bảng đã được khôi phục.'), 'error')
-  } finally {
-    const rest = { ...saving.value }
-    delete rest[item.id]
-    saving.value = rest
   }
 }
 function moveToList(item: ManagedWorkItem, listId: string) {

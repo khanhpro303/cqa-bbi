@@ -209,7 +209,16 @@ type managedCreationRecipient struct {
 }
 
 func managedCreationRecipients(tx *gorm.DB, input ManagedCreateInput) ([]managedCreationRecipient, error) {
-	userIDs := make(map[string]bool, len(input.AssigneeUserIDs)+len(input.AssigneeWhitelistIDs))
+	// Keep the order the assignees were given in: the board ranks new cards
+	// in this order, so it must not depend on map iteration.
+	seen := make(map[string]bool, len(input.AssigneeUserIDs)+len(input.AssigneeWhitelistIDs))
+	userIDs := make([]string, 0, len(input.AssigneeUserIDs)+len(input.AssigneeWhitelistIDs))
+	add := func(id string) {
+		if !seen[id] {
+			seen[id] = true
+			userIDs = append(userIDs, id)
+		}
+	}
 	for _, id := range input.AssigneeWhitelistIDs {
 		var identity models.ZaloWhitelist
 		err := tx.Where("tenant_id = ? AND id = ? AND status = ?", input.TenantID, id, "active").
@@ -223,13 +232,13 @@ func managedCreationRecipients(tx *gorm.DB, input ManagedCreateInput) ([]managed
 		if input.ExpectedWhitelistUsers != nil && input.ExpectedWhitelistUsers[id] != identity.UserID {
 			return nil, ErrManagedRecipient
 		}
-		userIDs[identity.UserID] = true
+		add(identity.UserID)
 	}
 	for _, id := range input.AssigneeUserIDs {
-		userIDs[id] = true
+		add(id)
 	}
 	recipients := make([]managedCreationRecipient, 0, len(userIDs))
-	for id := range userIDs {
+	for _, id := range userIDs {
 		if err := allowedManagedAssignee(tx, input.TenantID, input.CreatorUserID, id, true); err != nil {
 			return nil, err
 		}

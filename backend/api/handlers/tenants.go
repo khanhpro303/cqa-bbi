@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/recommend"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type CreateTenantRequest struct {
@@ -183,6 +184,13 @@ func DeleteTenant(c *gin.Context) {
 	defer release()
 	var convIDs []string
 	err = db.DB.Transaction(func(tx *gorm.DB) error {
+		// Lock the tenant first. Writers (work updates, board moves) take it
+		// in share mode before their rows; locking it last, after deleting
+		// those rows, could deadlock with them.
+		var tenant models.Tenant
+		if err := tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", tenantID).Take(&tenant).Error; err != nil {
+			return err
+		}
 		channelIDs, err := tenantJourneyChannelIDs(tx, tenantID)
 		if err != nil {
 			return err
