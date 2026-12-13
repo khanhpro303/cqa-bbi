@@ -81,7 +81,7 @@
           <div class="text-body-2 mt-1 memo-mobile">{{ row.content || '(trống)' }}</div>
           <div v-if="row.code" class="text-caption text-medium-emphasis">Mã thanh toán: {{ row.code }}</div>
           <div v-if="row.delivery?.error && row.delivery.status !== 'sent'" class="text-caption text-error mt-1">{{ row.delivery.error }}</div>
-          <div v-if="canEdit && (!row.delivery || row.delivery.status !== 'sent')" class="mt-2">
+          <div v-if="canEdit && (!row.delivery || row.delivery.status === 'failed' || row.delivery.status === 'partial')" class="mt-2">
             <v-btn v-if="row.delivery" size="small" variant="tonal" color="primary" :loading="busy === row.id" @click="resend(row)">Gửi lại</v-btn>
             <v-btn v-else size="small" variant="tonal" :loading="busy === row.id" @click="notifyNow(row)">Báo ngay</v-btn>
           </div>
@@ -115,7 +115,7 @@
             </td>
             <td v-if="canEdit" class="text-right text-no-wrap">
               <v-btn
-                v-if="row.delivery && row.delivery.status !== 'sent'"
+                v-if="row.delivery?.status === 'failed' || row.delivery?.status === 'partial'"
                 size="small"
                 variant="text"
                 color="primary"

@@ -35,6 +35,7 @@ gửi lại, nhật ký và realtime là dùng chung. SePay là loại đầu ti
 2. **Tác vụ AI › Tạo mới › Báo tiền chuyển khoản (SePay)**: chọn tiền vào/ra, tài khoản
    (để trống = mọi tài khoản), số tiền tối thiểu, có ghi tên khách khi mã thanh toán trùng mã KH;
    chọn nơi nhận rồi lưu. Trang tác vụ có "Gửi thử", danh sách giao dịch, "Gửi lại", "Báo ngay".
+   "Gửi lại" áp dụng cho lần gửi đã báo lỗi. Nếu chưa rõ kết quả, hãy kiểm tra nơi nhận trước khi báo lại.
 3. Mẫu tin báo: **AI Engine › Prompt cho các tác vụ AI › Cảnh báo › Báo tiền vào tài khoản (SePay)**.
 
 ## Cấu hình trên my.sepay.vn

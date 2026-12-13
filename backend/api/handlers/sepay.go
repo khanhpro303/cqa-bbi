@@ -80,7 +80,7 @@ func SePayWebhookHandler(cfg *config.Config) gin.HandlerFunc {
 		}
 		tx, inserted, err := sepay.Store(ctx, db.DB, payload.Transaction(tenantID, raw, now))
 		if err != nil {
-			log.Printf("[sepay] tenant %s: store transaction %d failed: %v", tenantID, tx.SePayID, err)
+			log.Printf("[sepay] tenant %s: store transaction %d failed (%T)", tenantID, tx.SePayID, err)
 			c.JSON(http.StatusInternalServerError, gin.H{"success": false})
 			return
 		}
@@ -383,7 +383,7 @@ func TestSePayJob(c *gin.Context) {
 	c.JSON(code, sepayOutcomeJSON(outcome))
 }
 
-// ResendSePayDelivery sends a failed or unconfirmed notice again.
+// ResendSePayDelivery retries a notice that failed for at least one output.
 // POST /tenants/:tenantId/jobs/:jobId/sepay/deliveries/:deliveryId/resend
 func ResendSePayDelivery(c *gin.Context) {
 	job, ok := loadSePayJob(c)
@@ -394,6 +394,9 @@ func ResendSePayDelivery(c *gin.Context) {
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "Không tìm thấy thông báo này."})
+		return
+	case errors.Is(err, jobevents.ErrDeliveryUnconfirmed):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	case err != nil:
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

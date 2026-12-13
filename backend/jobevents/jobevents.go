@@ -292,16 +292,22 @@ func (d *Dispatcher) sendTo(ctx context.Context, spec Spec, job models.Job, ev E
 // ErrNotResendable is returned for a delivery that already reached every output.
 var ErrNotResendable = errors.New("thông báo này đã gửi đủ, không cần gửi lại")
 
-// Resend sends a failed, partly failed or unconfirmed delivery again, to the
-// outputs that did not get it (every output when the outcome is unknown).
+// ErrDeliveryUnconfirmed covers an ongoing send or a send interrupted before its outcome was recorded.
+var ErrDeliveryUnconfirmed = errors.New("chưa xác nhận được lượt gửi trước, hãy kiểm tra nơi nhận trước khi báo lại")
+
+// Resend retries the outputs of a failed or partly failed delivery.
 // Only a person starts it, from the job page.
 func (d *Dispatcher) Resend(ctx context.Context, tenantID, jobID, deliveryID string) (Outcome, error) {
 	var row models.JobEventDelivery
 	if err := d.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND job_id = ?", deliveryID, tenantID, jobID).First(&row).Error; err != nil {
 		return Outcome{}, err
 	}
-	if row.Status == StatusSent {
+	switch row.Status {
+	case StatusSent:
 		return Outcome{}, ErrNotResendable
+	case StatusFailed, StatusPartial:
+	default:
+		return Outcome{}, ErrDeliveryUnconfirmed
 	}
 	var job models.Job
 	if err := d.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", jobID, tenantID).First(&job).Error; err != nil {
@@ -320,7 +326,7 @@ func (d *Dispatcher) Resend(ctx context.Context, tenantID, jobID, deliveryID str
 		return Outcome{}, err
 	}
 	var indexes []int
-	if row.Status == StatusSending || row.FailedOutputs == "" {
+	if row.FailedOutputs == "" {
 		for i := range outputs {
 			indexes = append(indexes, i)
 		}
@@ -346,7 +352,7 @@ func (d *Dispatcher) Resend(ctx context.Context, tenantID, jobID, deliveryID str
 		return Outcome{}, claim.Error
 	}
 	if claim.RowsAffected == 0 {
-		return Outcome{}, errors.New("thông báo đang được gửi lại, hãy tải lại trang")
+		return Outcome{}, ErrDeliveryUnconfirmed
 	}
 	row.Attempts++
 	outcome := d.sendTo(ctx, spec, job, ev, row, outputs, indexes)

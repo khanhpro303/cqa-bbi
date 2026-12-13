@@ -233,17 +233,46 @@ func TestSePayFailedNoticeCanBeResentMySQL(t *testing.T) {
 		t.Fatalf("webhook: %d", w.Code)
 	}
 	var row models.JobEventDelivery
-	waitFor(t, "failed delivery", func() bool {
-		return db.DB.Where("job_id = ?", job.ID).First(&row).Error == nil && row.Status == jobevents.StatusFailed
-	})
 	var reloaded models.Job
-	db.DB.First(&reloaded, "id = ?", job.ID)
-	if reloaded.LastRunStatus != "error" {
-		t.Fatalf("job status %q", reloaded.LastRunStatus)
-	}
+	waitFor(t, "failed delivery and job status", func() bool {
+		return db.DB.Where("job_id = ?", job.ID).First(&row).Error == nil && row.Status == jobevents.StatusFailed &&
+			db.DB.First(&reloaded, "id = ?", job.ID).Error == nil && reloaded.LastRunStatus == "error"
+	})
+	fake.mu.Lock()
 	fake.fail = nil
+	fake.mu.Unlock()
 	d := jobevents.NewDispatcher(db.DB)
-	outcome, err := d.Resend(context.Background(), tenant, job.ID, row.ID)
+	started, resume := make(chan struct{}), make(chan struct{})
+	d.Send = func(ctx context.Context, tenantID string, output notifications.OutputConfig, msg jobevents.Message) (string, error) {
+		close(started)
+		<-resume
+		return fake.send(ctx, tenantID, output, msg)
+	}
+	type resendResult struct {
+		outcome jobevents.Outcome
+		err     error
+	}
+	completed := make(chan resendResult, 1)
+	go func() {
+		outcome, err := d.Resend(context.Background(), tenant, job.ID, row.ID)
+		completed <- resendResult{outcome, err}
+	}()
+	select {
+	case <-started:
+	case result := <-completed:
+		close(resume)
+		t.Fatalf("resend stopped before sending: %+v %v", result.outcome, result.err)
+	case <-time.After(5 * time.Second):
+		close(resume)
+		t.Fatal("resend did not start")
+	}
+	_, concurrentErr := jobevents.NewDispatcher(db.DB).Resend(context.Background(), tenant, job.ID, row.ID)
+	close(resume)
+	result := <-completed
+	if !errors.Is(concurrentErr, jobevents.ErrDeliveryUnconfirmed) {
+		t.Fatalf("resend while sending: %v", concurrentErr)
+	}
+	outcome, err := result.outcome, result.err
 	if err != nil || outcome.Status != jobevents.StatusSent || fake.count() != 1 {
 		t.Fatalf("resend: %+v %v (sent %d)", outcome, err, fake.count())
 	}

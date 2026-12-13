@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/gorm/logger"
 )
 
 // EventTransaction is the job event fired for each stored transaction.
@@ -173,14 +174,16 @@ func (p Payload) Transaction(tenantID string, raw []byte, now time.Time) models.
 // same transaction before (a retry or a manual replay); stored is the row
 // that is in the database either way.
 func Store(ctx context.Context, database *gorm.DB, row models.SePayTransaction) (stored models.SePayTransaction, inserted bool, err error) {
-	res := database.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+	// The row contains bank details and the raw webhook body. Keep SQL traces out of application logs.
+	query := database.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+	res := query.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 	if res.Error != nil {
 		return row, false, res.Error
 	}
 	if res.RowsAffected == 1 {
 		return row, true, nil
 	}
-	if err := database.WithContext(ctx).Where("tenant_id = ? AND sepay_id = ?", row.TenantID, row.SePayID).First(&stored).Error; err != nil {
+	if err := query.Where("tenant_id = ? AND sepay_id = ?", row.TenantID, row.SePayID).First(&stored).Error; err != nil {
 		return row, false, err
 	}
 	return stored, false, nil

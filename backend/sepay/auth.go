@@ -59,8 +59,8 @@ type Auth struct {
 	Secret string
 }
 
-// Status is what the settings page shows about the connection.
-type Status struct {
+// WebhookStatus is the webhook authentication status shown in settings.
+type WebhookStatus struct {
 	AuthType   string     `json:"auth_type"`
 	HasSecret  bool       `json:"has_secret"`
 	SecretHint string     `json:"secret_hint"` // last 4 characters
@@ -101,12 +101,12 @@ func LoadAuth(ctx context.Context, database *gorm.DB, tenantID, encryptionKey st
 }
 
 // LoadStatus returns the connection state without the secret.
-func LoadStatus(ctx context.Context, database *gorm.DB, tenantID, encryptionKey string) (Status, error) {
+func LoadStatus(ctx context.Context, database *gorm.DB, tenantID, encryptionKey string) (WebhookStatus, error) {
 	auth, err := LoadAuth(ctx, database, tenantID, encryptionKey)
 	if err != nil {
-		return Status{}, err
+		return WebhookStatus{}, err
 	}
-	st := Status{AuthType: auth.Type, HasSecret: auth.Secret != ""}
+	st := WebhookStatus{AuthType: auth.Type, HasSecret: auth.Secret != ""}
 	if r := []rune(auth.Secret); len(r) >= 4 {
 		st.SecretHint = string(r[len(r)-4:])
 	}
