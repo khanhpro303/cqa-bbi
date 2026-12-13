@@ -55,6 +55,13 @@ func RecordReply(ctx context.Context, input ReplyInput) (ReplyResult, error) {
 
 	var result ReplyResult
 	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Staff are resolved before the work row is locked: the channel row
+		// is always locked before work rows, as in the assignee mapping update.
+		assignee, err := firstVerifiedAssignee(tx, Input{TenantID: input.TenantID, ChannelID: input.ChannelID, Source: input.Source},
+			input.AssigneeCandidates)
+		if err != nil {
+			return err
+		}
 		work, found, err := linkedReplyWork(tx, input)
 		if err != nil {
 			return err
@@ -111,8 +118,10 @@ func RecordReply(ctx context.Context, input ReplyInput) (ReplyResult, error) {
 			TenantID: input.TenantID, SenderID: input.SenderID, TurnID: normalizedReplyTurn(input), Source: input.Source,
 			Detail: input.Text, At: input.At,
 		}
-		if _, err := assignIfUnassigned(tx, &work, Input{Source: input.Source, At: input.At}, input.AssigneeCandidates); err != nil {
-			return err
+		if unassigned(work) && !assignee.empty() {
+			if err := setAssignee(tx, &work, assignee, input.Source, "", input.At); err != nil {
+				return err
+			}
 		}
 		result.Event, err = addEvent(tx, work, eventInput, "followup")
 		if err != nil {
@@ -167,7 +176,7 @@ func normalizeReplyInput(input ReplyInput) ReplyInput {
 	}
 	input.MessageIDs = normalizeMessageIDs(input.MessageIDs)
 	input.Attachments = NormalizeAttachments(input.Attachments)
-	input.AssigneeCandidates = assigneeCandidates("", "", input.AssigneeCandidates)
+	input.AssigneeCandidates = assigneeCandidates("", "", input.AssigneeCandidates, maxAssigneeCandidates)
 	if input.At.IsZero() {
 		input.At = time.Now()
 	}

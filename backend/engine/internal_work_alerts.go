@@ -275,6 +275,11 @@ func InternalWorkNotice(result casework.Result) string {
 	if result.Event.ID == "" || result.Event.CaseID != result.Work.ID || ref == "" {
 		return ""
 	}
+	// Only new work and new facts are announced; an automatic assignment from
+	// a tag is visible in the work history.
+	if result.Event.Kind != "opened" && result.Event.Kind != "followup" {
+		return ""
+	}
 	heading := "Việc #" + ref
 	if result.Event.Kind == "followup" {
 		heading = "Cập nhật việc #" + ref

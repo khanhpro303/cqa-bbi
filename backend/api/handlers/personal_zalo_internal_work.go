@@ -109,27 +109,52 @@ func personalZaloTrackInternalWork(ctx context.Context, cfg *config.Config, chan
 	return result.Work
 }
 
+// personalZaloTurnMentions lists the sender's tags in the order the messages
+// were sent. In a collected turn the anchor is the last message; its
+// top-level tags stand in only where its entry carries none.
 func personalZaloTurnMentions(req personalZaloChatbotRequest) []engine.InternalWorkMention {
-	mentions := append([]engine.InternalWorkMention(nil), req.Mentions...)
+	var mentions []engine.InternalWorkMention
+	anchorSeen := false
 	for _, message := range req.InternbotTurnMessages {
-		if message.SenderID == req.SenderID && !message.FromAccount {
-			mentions = append(mentions, message.Mentions...)
+		if message.SenderID != req.SenderID || message.FromAccount {
+			continue
 		}
+		if message.MessageID == req.MessageID {
+			anchorSeen = true
+			if len(message.Mentions) == 0 {
+				mentions = append(mentions, req.Mentions...)
+				continue
+			}
+		}
+		mentions = append(mentions, message.Mentions...)
+	}
+	if !anchorSeen {
+		mentions = append(mentions, req.Mentions...)
 	}
 	return mentions
 }
+
+// personalZaloComplaintMentionLimit bounds the distinct tags a complaint
+// grant carries; later tags are dropped, never the whole list.
+const personalZaloComplaintMentionLimit = 20
 
 func personalZaloComplaintMentions(req personalZaloChatbotRequest) []engine.InternalWorkMention {
 	if req.ThreadType != personalZaloThreadGroup {
 		return nil
 	}
-	mentions := personalZaloTurnMentions(req)
-	if len(mentions) > 20 {
-		return nil
+	var mentions []engine.InternalWorkMention
+	seen := map[string]bool{}
+	for _, mention := range personalZaloTurnMentions(req) {
+		if mention.UserID == req.AccountExternalID || !engine.ValidInternalWorkZaloID(mention.UserID) || seen[mention.UserID] {
+			continue
+		}
+		seen[mention.UserID] = true
+		mentions = append(mentions, mention)
+		if len(mentions) == personalZaloComplaintMentionLimit {
+			break
+		}
 	}
-	return slices.DeleteFunc(mentions, func(mention engine.InternalWorkMention) bool {
-		return mention.UserID == req.AccountExternalID || !engine.ValidInternalWorkZaloID(mention.UserID)
-	})
+	return mentions
 }
 
 func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, source, ref, history, action string, options personalZaloInternalWorkOptions) (casework.Result, error) {
@@ -285,6 +310,9 @@ func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, r
 		member.ImageAttachments, member.SourceAttachments = message.ImageAttachments, message.SourceAttachments
 		member.InternbotTurnMessages, member.TurnMessages = nil, nil
 		if member.MessageID == req.MessageID {
+			if len(member.Mentions) == 0 {
+				member.Mentions = req.Mentions
+			}
 			if len(member.ImageAttachments) == 0 {
 				member.ImageAttachments = req.ImageAttachments
 			}

@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/caselink"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -168,6 +170,13 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 				ChannelType: channelType, Metadata: metadata, CredentialsEncrypted: []byte("test")}).Error; err != nil {
 				t.Fatal(err)
 			}
+			if source == "zalo_oa" {
+				// The admin mapping only names the CQA user of whitelisted staff.
+				if err := db.DB.Create(&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID,
+					ZaloUserID: "20003", Name: "Bbi - Châu", Status: "active"}).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
 			// One tenant holds one channel per account (uq_channel_tenant_type_ext),
 			// so the next source's channel for account 10003 needs this one gone.
 			t.Cleanup(func() {
@@ -195,9 +204,10 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 			if source == "zalo_oa" {
 				turn.TurnID = "oa-native-only"
 				turn.Mentions = []InternalWorkMention{{UserID: "20004", DisplayName: "Bbi - Châu"}}
+				// A tag of someone the OA does not whitelist is not staff evidence.
 				nativeOnly, err := TrackInternalWork(ctx, turn)
 				if err != nil || nativeOnly.ID == "" || nativeOnly.AssigneeID != "" ||
-					nativeOnly.AssigneeZaloID != "20004" || nativeOnly.AssigneeName != "Bbi - Châu" {
+					nativeOnly.AssigneeZaloID != "" || nativeOnly.AssigneeName != "" {
 					t.Fatalf("native-only = %+v, error = %v", nativeOnly, err)
 				}
 				return
@@ -233,7 +243,8 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 				{"wrong account link", wrongAccountSender, "", "", ""},
 				{"OA ID without personal link", "20008", "", "", ""},
 				{"unknown UID with same display name", "20010", "", "", ""},
-				{"existing CQA work link", "20011", "20011", userID, "Châu"},
+				// The admin mapping names a CQA user; it does not make the tag staff.
+				{"CQA user mapping without verified staff", "20011", "", "", ""},
 				{"unverified link", unverifiedSender, "", "", ""},
 				{"customer link", customerSender, "", "", ""},
 				{"pending personal whitelist", "20014", "", "", ""},
@@ -336,6 +347,77 @@ func TestInternalWorkAssignsTaggedStaffWithoutModelChoiceMySQL(t *testing.T) {
 			}
 			if len(seen) != 2 || seen[0].UserID != "21001" || seen[1].UserID != "21002" {
 				t.Fatalf("the model saw tags that are not verified staff: %+v", seen)
+			}
+		})
+	}
+
+	t.Run("staff tagged after twelve other people", func(t *testing.T) {
+		var crowd []InternalWorkMention
+		for i := range 12 {
+			crowd = append(crowd, InternalWorkMention{UserID: strconv.Itoa(22001 + i), DisplayName: "Khách " + strconv.Itoa(i)})
+		}
+		crowd = append(crowd, InternalWorkMention{UserID: "21002", DisplayName: "Hue Vi"})
+		classifyInternalWork = func(_ context.Context, turn InternalWorkTurn, candidates []models.CustomerCase, staff []InternalWorkMention) (internalWorkDecision, error) {
+			return parseInternalWorkDecision(`{"action":"create","assignee":0,"title":"Thanh toán đơn","detail":"Thanh toán đơn","evidence":"tt đơn này"}`, turn.Text, candidates, staff)
+		}
+		work, err := TrackInternalWork(ctx, InternalWorkTurn{
+			TenantID: tenantID, ChannelID: channelID, ThreadType: "group", ThreadID: "s062",
+			SenderID: "customer", TurnID: pkg.NewUUID(), Source: "internbot", Text: "cả nhà ơi tt đơn này giúp em @Hue Vi",
+			Mentions: crowd, EvaluateNew: true, At: now,
+		})
+		if err != nil || work.ID == "" || work.AssigneeZaloID != "21002" {
+			t.Fatalf("work = %+v, error = %v", work, err)
+		}
+	})
+
+	t.Run("tag-only message on verified work", func(t *testing.T) {
+		open, err := casework.Save(ctx, casework.Input{
+			TenantID: tenantID, ChannelID: channelID, ThreadType: "group", ThreadID: "s062", SenderID: "customer",
+			TurnID: pkg.NewUUID(), Source: "internbot", Title: "Xác nhận cashback", Detail: "Xác nhận đơn cashback", At: now,
+		})
+		if err != nil || open.AssigneeZaloID != "" {
+			t.Fatalf("open work = %+v, %v", open, err)
+		}
+		classifyInternalWork = func(context.Context, InternalWorkTurn, []models.CustomerCase, []InternalWorkMention) (internalWorkDecision, error) {
+			return internalWorkDecision{Action: "ignore"}, nil
+		}
+		content := "@Hue Vi xử lý giúp chị #" + open.DisplayRef()
+		turn := InternalWorkTurn{
+			TenantID: tenantID, ChannelID: channelID, ThreadType: "group", ThreadID: "s062",
+			SenderID: "customer", TurnID: "tag-only", Source: "internbot", Text: content, At: now.Add(time.Minute),
+			Mentions: []InternalWorkMention{{UserID: "21002", DisplayName: "Hue Vi"}}, MessageIDs: []string{"tag-only"},
+			LinkEvidence: caselink.Evidence{Messages: []caselink.Message{{ID: "tag-only", Text: content}}},
+		}
+		assigned, err := TrackInternalWorkOutcome(ctx, turn)
+		if err != nil || assigned.Event.Kind != "assign" || assigned.Work.ID != open.ID || assigned.Work.AssigneeZaloID != "21002" {
+			t.Fatalf("tag-only = %+v, error = %v", assigned, err)
+		}
+		if notice := InternalWorkNotice(assigned); notice != "" {
+			t.Fatalf("an automatic assignment was announced as new work: %q", notice)
+		}
+		replay, err := TrackInternalWorkOutcome(ctx, turn)
+		if err != nil || !replay.Repeated || replay.Event.ID != assigned.Event.ID {
+			t.Fatalf("replay = %+v, error = %v", replay, err)
+		}
+	})
+}
+
+// Work saved before text was composed keeps combining marks; a model that
+// quotes it in precomposed form, or with JSON-escaped marks, still matches.
+func TestInternalWorkUpdateMatchesDecomposedSavedWork(t *testing.T) {
+	decomposed, err := strconv.Unquote(`"Xa\u0301c nhâ\u0323n cashback cho đơn Mia Hue\u0302\u0323"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates := []models.CustomerCase{{ID: "old", Title: decomposed, Detail: decomposed}}
+	for name, raw := range map[string]string{
+		"precomposed quote":   `{"action":"update","existing":1,"prior_evidence":"Xác nhận cashback","title":"Xác nhận cashback","detail":"Thêm mã đơn","evidence":"mã đơn 123"}`,
+		"escaped marks quote": `{"action":"update","existing":1,"prior_evidence":"Xa\u0301c nha\u0302\u0323n cashback","title":"Xác nhận cashback","detail":"Thêm mã đơn","evidence":"ma\u0303 đơn 123"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			decision, err := parseInternalWorkDecision(raw, "thêm mã đơn 123 nhé", candidates, nil)
+			if err != nil || decision.Action != "update" || decision.Existing != 1 {
+				t.Fatalf("decision = %+v, error = %v", decision, err)
 			}
 		})
 	}

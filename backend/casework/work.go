@@ -149,7 +149,7 @@ func SaveOutcome(ctx context.Context, input Input) (Result, error) {
 			return nil
 		}
 
-		candidates := assigneeCandidates(input.AssigneeZaloID, input.AssigneeName, input.AssigneeCandidates)
+		candidates := assigneeCandidates(input.AssigneeZaloID, input.AssigneeName, input.AssigneeCandidates, maxAssigneeCandidates)
 		assignee, err := firstVerifiedAssignee(tx, input, candidates)
 		if err != nil {
 			return err
@@ -194,7 +194,7 @@ func SaveOutcome(ctx context.Context, input Input) (Result, error) {
 				return err
 			}
 			if unassigned(current) && !assignee.empty() {
-				if err := setAssignee(tx, &current, assignee, input.Source, input.At); err != nil {
+				if err := setAssignee(tx, &current, assignee, input.Source, "", input.At); err != nil {
 					return err
 				}
 			}
@@ -274,7 +274,7 @@ func normalize(input Input) Input {
 	input.ReporterName = clip(strings.TrimSpace(input.ReporterName), 250)
 	input.AssigneeZaloID = clip(strings.TrimSpace(input.AssigneeZaloID), 128)
 	input.AssigneeName = clip(strings.TrimSpace(input.AssigneeName), 250)
-	input.AssigneeCandidates = assigneeCandidates("", "", input.AssigneeCandidates)
+	input.AssigneeCandidates = assigneeCandidates("", "", input.AssigneeCandidates, maxAssigneeCandidates)
 	input.MessageIDs = normalizeMessageIDs(input.MessageIDs)
 	if input.At.IsZero() {
 		input.At = time.Now()

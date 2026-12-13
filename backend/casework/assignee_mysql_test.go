@@ -109,6 +109,54 @@ func TestTaggedStaffBecomesPersonInChargeMySQL(t *testing.T) {
 		t.Fatalf("reply assignment = %+v, %v", reply, err)
 	}
 
+	// A message that only tags staff on verified work names the person in
+	// charge once; replaying the turn returns the same event.
+	tagOnlyWork := base
+	tagOnlyWork.TurnID = "tag-only-target"
+	tagOnlyTarget, err := casework.Save(ctx, tagOnlyWork)
+	if err != nil || tagOnlyTarget.AssigneeZaloID != "" {
+		t.Fatalf("tag-only target = %+v, %v", tagOnlyTarget, err)
+	}
+	tagOnly := base
+	tagOnly.TurnID, tagOnly.ExistingID, tagOnly.At = "tag-only", tagOnlyTarget.ID, at.Add(3*time.Hour)
+	tagOnly.AssigneeCandidates = []casework.AssigneeCandidate{{ZaloID: "21009"}, {ZaloID: "21002", Name: "Hue Vi"}}
+	tagged, err := casework.AssignFromTurn(ctx, tagOnly)
+	if err != nil || tagged.Repeated || tagged.Event.Kind != "assign" || tagged.Event.TurnID == "" ||
+		tagged.Work.ID != tagOnlyTarget.ID || tagged.Work.AssigneeZaloID != "21002" {
+		t.Fatalf("tag-only assignment = %+v, %v", tagged, err)
+	}
+	if replay, err := casework.AssignFromTurn(ctx, tagOnly); err != nil || !replay.Repeated || replay.Event.ID != tagged.Event.ID {
+		t.Fatalf("replayed tag-only assignment = %+v, %v", replay, err)
+	}
+	if prior, err := casework.FindTurnOutcome(ctx, tagOnly); err != nil || prior.Event.ID != tagged.Event.ID {
+		t.Fatalf("tag-only turn outcome = %+v, %v", prior, err)
+	}
+	again := tagOnly
+	again.TurnID = "tag-only-again"
+	again.AssigneeCandidates = []casework.AssigneeCandidate{{ZaloID: "21001", Name: "Mia Huệ"}}
+	if kept, err := casework.AssignFromTurn(ctx, again); err != nil || kept.Event.ID != "" {
+		t.Fatalf("tag-only replaced the person in charge: %+v, %v", kept, err)
+	}
+
+	// Staff verified when the model read the turn can lose the whitelist
+	// before the work is saved: the save checks again and assigns nobody.
+	revoked := base
+	revoked.TurnID = "revoked"
+	revoked.AssigneeCandidates = []casework.AssigneeCandidate{{ZaloID: "21003", Name: "Hậu"}}
+	revokedRow := models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channelID, ZaloUserID: "21003", Name: "Hậu", Status: "active"}
+	if err := db.DB.Create(&revokedRow).Error; err != nil {
+		t.Fatal(err)
+	}
+	if staff, err := casework.VerifiedMentionStaff(ctx, tenant, channelID, "internbot", revoked.AssigneeCandidates); err != nil || len(staff) != 1 {
+		t.Fatalf("staff before revoke = %+v, %v", staff, err)
+	}
+	if err := db.DB.Model(&revokedRow).Update("status", "pending").Error; err != nil {
+		t.Fatal(err)
+	}
+	if work, err := casework.Save(ctx, revoked); err != nil || work.ID == "" || work.AssigneeZaloID != "" || work.AssigneeWhitelistID != "" {
+		t.Fatalf("revoked staff was assigned: %+v, %v", work, err)
+	}
+
 	missing, err := casework.VerifiedMentionStaff(ctx, tenant, pkg.NewUUID(), "internbot", []casework.AssigneeCandidate{{ZaloID: "21001"}})
 	if err != nil || len(missing) != 0 {
 		t.Fatalf("staff on a missing channel = %+v, %v", missing, err)

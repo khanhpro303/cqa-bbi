@@ -211,6 +211,12 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 	}
 	unverified := errors.Is(err, errUnverifiedInternalWorkUpdate) ||
 		decision.Action == "update" && (turn.verifiedWorkIndex == 0 || decision.Existing != turn.verifiedWorkIndex)
+	if err == nil && decision.Action == "ignore" && turn.verifiedWorkIndex > 0 && len(staff) > 0 &&
+		(onlyCaseID == "" || target.ID == onlyCaseID) {
+		// A message on verified work that only tags staff ("@Vi xử lý giúp")
+		// adds no facts, but still names the person in charge.
+		return assignInternalWorkFromTurn(ctx, input, target, staff)
+	}
 	if onlyCaseID != "" && (err != nil || unverified || decision.Action != "update") {
 		return casework.Result{}, nil
 	}
@@ -293,6 +299,25 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		input.ExistingID, input.FollowupText, input.CreateOnly = "", "", true
 	}
 	return saveInternalWorkOutcome(ctx, turn, input)
+}
+
+func assignInternalWorkFromTurn(ctx context.Context, input casework.Input, target models.CustomerCase, staff []InternalWorkMention) (casework.Result, error) {
+	if target.AssigneeID != "" || target.AssigneeWhitelistID != "" || target.AssigneeZaloID != "" || target.AssigneeName != "" {
+		return casework.Result{}, nil
+	}
+	input.ExistingID, input.Title = target.ID, target.Title
+	if strings.TrimSpace(input.Title) == "" {
+		input.Title = target.DisplayRef()
+	}
+	input.AssigneeCandidates = internalWorkAssigneeCandidates(staff, 0)
+	saved, err := casework.AssignFromTurn(ctx, input)
+	if err != nil {
+		return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
+	}
+	if saved.Event.ID == "" {
+		return casework.Result{}, nil
+	}
+	return saved, nil
 }
 
 // verifyInternalWorkStaff is casework.VerifiedMentionStaff; replaced in tests.
@@ -584,6 +609,10 @@ func looksLikeRawInternalWorkText(candidate, rawText string) bool {
 	return false
 }
 
+// internalWorkMentionLookups bounds the distinct tags checked against staff
+// for one turn; the staff found are capped again after verification.
+const internalWorkMentionLookups = 40
+
 func usableInternalWorkMentions(turn InternalWorkTurn) []InternalWorkMention {
 	var mentions []InternalWorkMention
 	text := UntrustedText(turn.Text)
@@ -597,7 +626,7 @@ func usableInternalWorkMentions(turn InternalWorkTurn) []InternalWorkMention {
 			continue
 		}
 		mentions = append(mentions, mention)
-		if len(mentions) == 12 {
+		if len(mentions) == internalWorkMentionLookups {
 			break
 		}
 	}
@@ -725,10 +754,15 @@ func sanitizeInternalWorkTitle(raw string) string {
 
 func parseInternalWorkDecision(raw, current string, candidates []models.CustomerCase, mentions []InternalWorkMention) (internalWorkDecision, error) {
 	var decision internalWorkDecision
-	raw, current = norm.NFC.String(raw), norm.NFC.String(current)
+	current = norm.NFC.String(current)
 	extracted := extractJSONObject(raw)
 	if err := json.Unmarshal([]byte(extracted), &decision); err != nil {
 		return internalWorkDecision{}, err
+	}
+	// After decoding, so escaped combining marks are composed too.
+	for _, field := range []*string{&decision.Title, &decision.Detail, &decision.Evidence,
+		&decision.PriorEvidence, &decision.AssignmentEvidence} {
+		*field = norm.NFC.String(*field)
 	}
 	current = UntrustedText(current)
 	decision.Evidence = UntrustedText(decision.Evidence)
@@ -826,10 +860,14 @@ func extractJSONObject(raw string) string {
 }
 
 func normalizeInternalWorkMatch(value string) string {
-	return strings.ToLower(strings.Join(strings.Fields(UntrustedText(value)), " "))
+	return strings.ToLower(strings.Join(strings.Fields(UntrustedText(norm.NFC.String(value))), " "))
 }
 
+// groundedInternalWorkEvidence reports whether a quote occurs in the source
+// text. Both sides are composed (NFC), so work saved with combining marks
+// still matches a quote in precomposed form and the other way round.
 func groundedInternalWorkEvidence(current, evidence string) bool {
+	current, evidence = norm.NFC.String(current), norm.NFC.String(evidence)
 	if strings.Contains(current, evidence) {
 		return true
 	}

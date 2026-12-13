@@ -2,10 +2,12 @@ package handlers
 
 import (
 	"context"
-	"github.com/vietbui/chat-quality-agent/casework"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vietbui/chat-quality-agent/casework"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -183,5 +185,46 @@ func TestPersonalZaloRecordQuotedWorkKeepsTextlessAnchorSeparate(t *testing.T) {
 	if err != nil || matched || request.WorkMessageID != "901" || request.Text != "Nhờ kiểm tra đơn khác" ||
 		len(personalZaloWorkAttachments(request)) != 0 {
 		t.Fatalf("unmatched reply remainder = %+v, handled=%t, error=%v", request, matched, err)
+	}
+}
+
+// A collected turn keeps tags in the order the customer sent them, so the
+// first bubble's staff is the default person in charge.
+func TestPersonalZaloTurnMentionsFollowTheCollectedTurn(t *testing.T) {
+	mia := engine.InternalWorkMention{UserID: "21001", DisplayName: "Bbi Mia Huệ"}
+	vi := engine.InternalWorkMention{UserID: "21002", DisplayName: "Hue Vi"}
+	other := engine.InternalWorkMention{UserID: "21003", DisplayName: "Người khác"}
+	req := personalZaloChatbotRequest{
+		MessageID: "second", SenderID: "customer", ThreadType: personalZaloThreadGroup, AccountExternalID: "10003",
+		Mentions: []engine.InternalWorkMention{vi},
+		InternbotTurnMessages: []personalZaloRecentMessage{
+			{MessageID: "first", SenderID: "customer", Mentions: []engine.InternalWorkMention{mia}},
+			{MessageID: "staff", SenderID: "staff", Mentions: []engine.InternalWorkMention{other}},
+			{MessageID: "bot", SenderID: "customer", FromAccount: true, Mentions: []engine.InternalWorkMention{other}},
+			{MessageID: "second", SenderID: "customer"},
+		},
+	}
+	got := personalZaloTurnMentions(req)
+	if len(got) != 2 || got[0].UserID != "21001" || got[1].UserID != "21002" {
+		t.Fatalf("turn mentions = %+v", got)
+	}
+	// The anchor is not in the collected list: its tags come last.
+	req.InternbotTurnMessages = req.InternbotTurnMessages[:1]
+	if got := personalZaloTurnMentions(req); len(got) != 2 || got[0].UserID != "21001" || got[1].UserID != "21002" {
+		t.Fatalf("turn mentions without anchor = %+v", got)
+	}
+}
+
+// A complaint with many or repeated tags keeps the first distinct ones.
+func TestPersonalZaloComplaintMentionsKeepTheFirstDistinctTags(t *testing.T) {
+	req := personalZaloChatbotRequest{MessageID: "anchor", SenderID: "customer", ThreadType: personalZaloThreadGroup, AccountExternalID: "10003"}
+	req.Mentions = append(req.Mentions, engine.InternalWorkMention{UserID: "10003", DisplayName: "Shop"})
+	for i := range 25 {
+		id := strconv.Itoa(30001 + i)
+		req.Mentions = append(req.Mentions, engine.InternalWorkMention{UserID: id}, engine.InternalWorkMention{UserID: id})
+	}
+	got := personalZaloComplaintMentions(req)
+	if len(got) != personalZaloComplaintMentionLimit || got[0].UserID != "30001" || got[len(got)-1].UserID != "30020" {
+		t.Fatalf("complaint mentions = %+v", got)
 	}
 }
