@@ -637,7 +637,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 			managedWork.PUT("/:caseId/reminder", middleware.RateLimit(12), handlers.SaveManagedInternalWorkReminder)
 			// Kanban board lists and card placement; work status stays the source of truth.
 			workBoard := tenant.Group("/internal-work-board", handlers.InternalWorkOnly)
-			workBoard.PUT("/cards/:caseId", middleware.RateLimit(120), handlers.PlaceInternalWorkBoardCard)
+			workBoard.PUT("/cards/:caseId", middleware.RateLimit(120), handlers.MoveInternalWorkBoardCard)
 			workBoardLists := workBoard.Group("/lists", middleware.RequireRole("owner", "admin"))
 			workBoardLists.POST("", middleware.RateLimit(30), handlers.CreateInternalWorkBoardList)
 			workBoardLists.PUT("/order", middleware.RateLimit(60), handlers.ReorderInternalWorkBoardLists)

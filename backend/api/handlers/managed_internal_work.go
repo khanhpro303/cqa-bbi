@@ -39,7 +39,7 @@ func ListManagedInternalWork(c *gin.Context) {
 	for _, item := range items {
 		ids = append(ids, item.ID)
 	}
-	placements, err := casework.BoardPlacements(ctx, scope.TenantID, ids)
+	placements, err := casework.BoardRanks(ctx, scope.TenantID, ids)
 	if err != nil {
 		writeManagedWorkError(c, err)
 		return
@@ -129,7 +129,7 @@ func CreateManagedInternalWork(c *gin.Context) {
 		cleanup()
 	}
 	if err != nil {
-		writeManagedWorkError(c, err)
+		writeBoardError(c, err)
 		return
 	}
 	status := http.StatusCreated
@@ -151,7 +151,8 @@ func parseManagedWorkForm(form *multipart.Form, scope casework.ManagedWorkScope)
 	if requestID == "" || len(requestID) > 100 || len(form.Value["assignee_ids"]) == 0 || len(form.Value["assignee_ids"]) > 20 {
 		return input, casework.ErrManagedInvalid
 	}
-	if len(form.Value["reminder_channel_id"]) > 1 || len(value("reminder_channel_id")) > 36 {
+	if len(form.Value["reminder_channel_id"]) > 1 || len(value("reminder_channel_id")) > 36 ||
+		len(form.Value["board_list_id"]) > 1 || len(value("board_list_id")) > 36 {
 		return input, casework.ErrManagedInvalid
 	}
 	due, err := optionalManagedTime(value("due_at"))
@@ -173,6 +174,7 @@ func parseManagedWorkForm(form *multipart.Form, scope casework.ManagedWorkScope)
 		TenantID: scope.TenantID, CreatorUserID: scope.UserID, IdempotencyKey: "web:" + requestID,
 		Title: value("title"), Detail: value("detail"), AssigneeUserIDs: form.Value["assignee_ids"], DeliveryGroupID: value("delivery_group_id"),
 		DueAt: due, RemindAt: remind, ReminderEveryMinutes: interval, ReminderChannelID: value("reminder_channel_id"),
+		BoardListID: value("board_list_id"),
 	}, nil
 }
 

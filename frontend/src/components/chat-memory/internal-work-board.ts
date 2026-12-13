@@ -1,7 +1,9 @@
 // Layout rules of the internal work Kanban board. They mirror
-// backend/casework/managed_board.go: each list belongs to one work status; a
-// saved placement counts only while the list's status equals the card's,
-// otherwise the card shows in the first list of its status.
+// boardListCards in backend/casework/managed_board.go: each list belongs to
+// one work status. A card shows in the list it is pinned to while that list's
+// status equals the card's, otherwise in the first list of its status. Inside
+// a list it sorts by its rank there, else by its own position (creation
+// time), then by id.
 
 export type WorkStatus = 'open' | 'in_progress' | 'resolved' | 'cancelled'
 
@@ -13,10 +15,21 @@ export interface BoardList {
   position: number
 }
 
-export interface BoardPlacement {
+/** A card's saved order in one list, as the server sends it. */
+export interface BoardRank {
+  case_id: string
   list_id: string
   position: number
+  pinned: boolean
 }
+
+/** One card's ranks: the list it is pinned to, and its rank in each list. */
+export interface CardRanks {
+  pin?: string
+  ranks: Record<string, number>
+}
+
+export type BoardRanks = Record<string, CardRanks>
 
 export interface BoardCardLike {
   id: string
@@ -72,16 +85,38 @@ export function normalizeBoardLists(raw: unknown): BoardList[] {
   })
 }
 
-export function normalizePlacements(raw: unknown): Record<string, BoardPlacement> {
-  const placements: Record<string, BoardPlacement> = {}
-  if (!raw || typeof raw !== 'object') return placements
-  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
-    const placement = value as Partial<BoardPlacement> | null
-    if (placement && typeof placement.list_id === 'string' && typeof placement.position === 'number' && Number.isFinite(placement.position)) {
-      placements[id] = { list_id: placement.list_id, position: placement.position }
-    }
+function cardRanksOf(rows: unknown, caseId?: string): BoardRanks {
+  const all: BoardRanks = {}
+  if (!Array.isArray(rows)) return all
+  for (const raw of rows) {
+    const row = raw as Partial<BoardRank> | null
+    if (!row || typeof row.case_id !== 'string' || typeof row.list_id !== 'string'
+      || typeof row.position !== 'number' || !Number.isFinite(row.position)) continue
+    if (caseId !== undefined && row.case_id !== caseId) continue
+    const card = all[row.case_id] ??= { ranks: {} }
+    card.ranks[row.list_id] = row.position
+    if (row.pinned === true) card.pin = row.list_id
   }
-  return placements
+  return all
+}
+
+export function normalizeRanks(raw: unknown): BoardRanks {
+  return cardRanksOf(raw)
+}
+
+/** Replaces one card's ranks with the rows the server saved for it. */
+export function setCardRanks(all: BoardRanks, caseId: string, rows: unknown): BoardRanks {
+  const next = { ...all }
+  const card = cardRanksOf(rows, caseId)[caseId]
+  if (card) next[caseId] = card
+  else delete next[caseId]
+  return next
+}
+
+/** Pins a card to a list at a rank, as a drop does before the server answers. */
+export function pinCard(all: BoardRanks, caseId: string, listId: string, position: number): BoardRanks {
+  const card = all[caseId]
+  return { ...all, [caseId]: { pin: listId, ranks: { ...card?.ranks, [listId]: position } } }
 }
 
 /** The work's own order key: its managed position, else its creation time. */
@@ -97,7 +132,7 @@ export interface BoardArrangement<T extends BoardCardLike> {
   keyOf: Record<string, number>
 }
 
-export function arrangeBoard<T extends BoardCardLike>(items: T[], lists: BoardList[], placements: Record<string, BoardPlacement>): BoardArrangement<T> {
+export function arrangeBoard<T extends BoardCardLike>(items: T[], lists: BoardList[], ranks: BoardRanks): BoardArrangement<T> {
   const byId = new Map(lists.map(list => [list.id, list]))
   const firstOf = new Map<string, string>()
   const cards: Record<string, T[]> = {}
@@ -108,18 +143,13 @@ export function arrangeBoard<T extends BoardCardLike>(items: T[], lists: BoardLi
   const listOf: Record<string, string> = {}
   const keyOf: Record<string, number> = {}
   for (const item of items) {
-    let listId = firstOf.get(item.status)
-    let key = defaultCardKey(item)
-    const placement = placements[item.id]
-    const placed = placement && byId.get(placement.list_id)
-    if (placed && placed.status === item.status) {
-      listId = placed.id
-      key = placement.position
-    }
+    const card = ranks[item.id]
+    const pinned = card?.pin ? byId.get(card.pin) : undefined
+    const listId = pinned && pinned.status === item.status ? pinned.id : firstOf.get(item.status)
     // Cancelled work stays off the board unless the board has a list for it.
     if (!listId) continue
     listOf[item.id] = listId
-    keyOf[item.id] = key
+    keyOf[item.id] = card?.ranks[listId] ?? defaultCardKey(item)
     cards[listId]!.push(item)
   }
   for (const list of lists) {
@@ -128,7 +158,7 @@ export function arrangeBoard<T extends BoardCardLike>(items: T[], lists: BoardLi
   return { cards, listOf, keyOf }
 }
 
-/** Where a dropped card lands between two neighbours; the server decides the final value. */
+/** Where a dropped card shows until the server answers with its saved rank. */
 export function positionBetween(prev?: number, next?: number, now = Date.now()) {
   if (prev !== undefined && next !== undefined) return prev + (next - prev) / 2
   if (prev !== undefined) return prev + 1024

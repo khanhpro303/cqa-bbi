@@ -3,6 +3,7 @@ package casework
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -43,6 +44,9 @@ type ManagedCreateInput struct {
 	At                                                                      time.Time
 	DueAt, RemindAt                                                         *time.Time
 	ReminderEveryMinutes                                                    int
+	// BoardListID, when set, pins the new cards to the end of that open
+	// board list in the same transaction.
+	BoardListID string
 	// Confirm runs in the write transaction for verified chat confirmations.
 	// It can check and consume the expected draft revision.
 	Confirm func(*gorm.DB, ManagedBatchResult) error
@@ -87,6 +91,10 @@ func CreateManagedBatch(ctx context.Context, input ManagedCreateInput) (ManagedB
 		return result, ErrManagedInvalid
 	}
 	key := fmt.Sprintf("%x", sha256.Sum256([]byte(input.CreatorUserID+"\x00"+input.IdempotencyKey)))
+	var opts []*sql.TxOptions
+	if input.BoardListID != "" {
+		opts = append(opts, boardTxOptions)
+	}
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var tenant models.Tenant
 		if err := tx.Select("id").Clauses(clause.Locking{Strength: "SHARE"}).Where("id = ?", input.TenantID).Take(&tenant).Error; err != nil {
@@ -147,11 +155,20 @@ func CreateManagedBatch(ctx context.Context, input ManagedCreateInput) (ManagedB
 		if err := scheduleManagedDueReport(tx, batch, input.At); err != nil {
 			return err
 		}
+		if input.BoardListID != "" {
+			ids := make([]string, 0, len(result.Work))
+			for _, work := range result.Work {
+				ids = append(ids, work.ID)
+			}
+			if err := placeNewBoardCards(tx, input.TenantID, input.BoardListID, ids, input.At); err != nil {
+				return err
+			}
+		}
 		if input.Confirm != nil {
 			return input.Confirm(tx, result)
 		}
 		return nil
-	})
+	}, opts...)
 	if err != nil {
 		return ManagedBatchResult{}, err
 	}
@@ -460,8 +477,14 @@ func ListManagedWork(ctx context.Context, scope ManagedWorkScope) ([]ManagedWork
 }
 
 func GetManagedWork(ctx context.Context, scope ManagedWorkScope, caseID string) (ManagedWorkView, error) {
+	return getScopedWork(ctx, scope, caseID, false)
+}
+
+// getScopedWork reads one card as the board shows it; legacy also finds
+// older work without a managed row.
+func getScopedWork(ctx context.Context, scope ManagedWorkScope, caseID string, legacy bool) (ManagedWorkView, error) {
 	tx := db.DB.WithContext(ctx)
-	query, actor, err := scopedManagedBoard(tx, scope, false)
+	query, actor, err := scopedManagedBoard(tx, scope, legacy)
 	if err != nil {
 		return ManagedWorkView{}, err
 	}

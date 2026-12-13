@@ -235,7 +235,7 @@ func DeleteTenant(c *gin.Context) {
 			&models.InternalWorkManagerReport{},
 			&models.ManagedInternalWork{}, &models.InternalWorkBatch{},
 			&models.InternalWorkAssignmentGrant{}, &models.InternalWorkStaffProfile{},
-			&models.InternalWorkBoardCard{}, &models.InternalWorkBoardList{},
+			&models.InternalWorkBoardRank{}, &models.InternalWorkBoardList{},
 		} {
 			if err := tx.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
 				return err

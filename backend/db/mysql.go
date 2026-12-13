@@ -151,7 +151,7 @@ func AutoMigrate() error {
 		&models.CustomerCase{},
 		&models.ManagedInternalWork{},
 		&models.InternalWorkBoardList{},
-		&models.InternalWorkBoardCard{},
+		&models.InternalWorkBoardRank{},
 		&models.InternalWorkBatch{},
 		&models.InternalWorkStaffProfile{},
 		&models.InternalWorkAssignmentGrant{},

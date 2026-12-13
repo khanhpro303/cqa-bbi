@@ -17,15 +17,17 @@ type InternalWorkBoardList struct {
 	UpdatedAt time.Time `gorm:"not null" json:"updated_at"`
 }
 
-// InternalWorkBoardCard keeps where a person put a work card on the board.
-// It is shared by everyone in the tenant and only counts while the list's
-// status equals the work's status; otherwise the card shows in the first list
-// of its status.
-type InternalWorkBoardCard struct {
-	TenantID  string    `gorm:"type:char(36);primaryKey" json:"-"`
+// InternalWorkBoardRank orders a work card inside one board list and is
+// shared by everyone in the tenant. A card keeps one rank per list it was
+// ordered in. At most one of them is pinned: the list a person put the card
+// in. The pin only counts while the list's status equals the work's status;
+// otherwise the card shows in the first list of its status.
+type InternalWorkBoardRank struct {
+	TenantID  string    `gorm:"type:char(36);primaryKey;index:idx_work_board_rank_list,priority:1" json:"-"`
 	CaseID    string    `gorm:"type:char(36);primaryKey" json:"case_id"`
-	ListID    string    `gorm:"type:char(36);not null;index" json:"list_id"`
+	ListID    string    `gorm:"type:char(36);primaryKey;index:idx_work_board_rank_list,priority:2" json:"list_id"`
 	Position  float64   `gorm:"type:double;not null;default:0" json:"position"`
+	Pinned    bool      `gorm:"not null;default:false" json:"pinned"`
 	UpdatedBy string    `gorm:"type:char(36);not null;default:''" json:"-"`
 	UpdatedAt time.Time `gorm:"not null" json:"updated_at"`
 }

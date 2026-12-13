@@ -1,14 +1,13 @@
 <template>
+  <!-- Mouse: the whole card drags and opens on click. Keyboard and screen
+       readers: the title is a native button, and the menu moves the card. -->
   <article
-    tabindex="0"
-    draggable="true"
+    :draggable="!saving"
     class="work-card"
-    :class="{ 'work-card--overdue': overdue, 'work-card--done': done, 'work-card--lifted': lifted }"
-    :aria-label="`${item.title}, ${item.assignee_name || 'chưa giao'}, ${listName}`"
+    :class="{ 'work-card--overdue': overdue, 'work-card--done': done, 'work-card--lifted': lifted, 'work-card--saving': saving }"
+    :aria-busy="saving ? 'true' : undefined"
     :data-testid="`managed-work-${item.id}`"
     @click="$emit('open')"
-    @keydown.enter.self.prevent="$emit('open')"
-    @keydown.space.self.prevent="$emit('open')"
     @dragstart="$emit('dragstart', $event)"
     @dragend="$emit('dragend', $event)"
   >
@@ -16,7 +15,10 @@
       <span v-if="overdue" class="work-label work-label--overdue">Quá hạn</span>
       <span v-if="item.batch_id" class="work-label work-label--batch">Cùng đợt</span>
     </div>
-    <h3 class="work-card-title" :title="item.title">{{ item.title }}</h3>
+    <h3 class="work-card-title" :title="item.title">
+      <button type="button" class="work-card-open" :aria-label="`${item.title}, ${item.assignee_name || 'chưa giao'}, cột ${listName}. Mở chi tiết`"
+        @click.stop="$emit('open')">{{ item.title }}</button>
+    </h3>
     <p v-if="item.detail" class="work-card-detail" :title="item.detail">{{ item.detail }}</p>
     <div class="work-card-badges">
       <span class="work-badge" :class="{ 'work-badge--overdue': overdue, 'work-badge--done': done && item.due_at }" :title="item.due_at ? `Hạn hoàn thành: ${fullDate(item.due_at)}` : 'Chưa có hạn'">
@@ -39,10 +41,11 @@
         <span class="work-avatar" :style="{ background: avatarColor }" aria-hidden="true">{{ initials }}</span>
       </span>
     </footer>
-    <v-menu location="bottom end">
+    <v-progress-circular v-if="saving" class="work-card-saving" indeterminate size="16" width="2" aria-label="Đang lưu" />
+    <v-menu v-else location="bottom end">
       <template #activator="{ props: menuProps }">
         <v-btn v-bind="menuProps" class="work-card-menu" icon="mdi-dots-horizontal" size="x-small" variant="flat"
-          :ripple="false" aria-label="Thao tác với thẻ" @click.stop @keydown.stop />
+          :ripple="false" :aria-label="`Thao tác với thẻ ${item.title}`" @click.stop @keydown.stop />
       </template>
       <v-list density="compact" class="work-card-menu-list">
         <v-list-item prepend-icon="mdi-open-in-app" @click="$emit('open')">Mở chi tiết</v-list-item>
@@ -76,6 +79,7 @@ const props = defineProps<{
   listName: string
   overdue: boolean
   lifted?: boolean
+  saving?: boolean
   canMoveUp: boolean
   canMoveDown: boolean
 }>()
@@ -139,7 +143,8 @@ function fullDate(value?: string | null) {
 .work-card:hover {
   box-shadow: 0 4px 10px rgba(9, 30, 66, 0.16), 0 0 1px rgba(9, 30, 66, 0.2);
 }
-.work-card:focus-visible {
+.work-card--saving { cursor: progress; opacity: 0.78; }
+.work-card:has(.work-card-open:focus-visible) {
   outline: 2px solid rgb(var(--v-theme-primary));
   outline-offset: 1px;
 }
@@ -179,6 +184,18 @@ function fullDate(value?: string | null) {
   overflow: hidden;
 }
 .work-card-labels + .work-card-title { padding-inline-end: 0; }
+/* Mouse clicks and drags go through to the card; the button serves keyboards and screen readers. */
+.work-card-open {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  text-align: start;
+  color: inherit;
+  background: none;
+  border: 0;
+  pointer-events: none;
+}
+.work-card-open:focus-visible { outline: none; }
 .work-card-detail {
   margin: -2px 0 0;
   font-size: 0.75rem;
@@ -262,6 +279,12 @@ function fullDate(value?: string | null) {
   inset-inline-end: 6px;
   opacity: 0;
   background: rgba(var(--v-theme-surface), 0.92) !important;
+}
+.work-card-saving {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 10px;
+  color: rgb(var(--v-theme-primary));
 }
 .work-card:hover .work-card-menu,
 .work-card:focus-within .work-card-menu,

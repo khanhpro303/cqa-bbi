@@ -23,10 +23,10 @@
           </div>
         </v-card>
       </v-menu>
-      <v-chip :color="overdueOnly ? 'error' : undefined" :variant="overdueOnly ? 'flat' : 'tonal'" prepend-icon="mdi-alarm"
-        class="board-overdue" :aria-pressed="overdueOnly" data-testid="managed-work-overdue" @click="overdueOnly = !overdueOnly">
+      <v-btn :color="overdueOnly ? 'error' : undefined" :variant="overdueOnly ? 'flat' : 'tonal'" prepend-icon="mdi-alarm"
+        class="board-overdue" :aria-pressed="overdueOnly ? 'true' : 'false'" data-testid="managed-work-overdue" @click="overdueOnly = !overdueOnly">
         Quá hạn<span v-if="overdueCount" class="ml-1 font-weight-bold">{{ overdueCount }}</span>
-      </v-chip>
+      </v-btn>
       <div class="board-summary">
         <span>{{ filteredItems.length }} việc</span>
         <v-progress-circular v-if="loading" indeterminate size="14" width="2" />
@@ -135,6 +135,7 @@
                 :list-name="list.name"
                 :overdue="isOverdue(item)"
                 :lifted="drag?.kind === 'card' && drag.id === item.id && drag.lifted"
+                :saving="Boolean(saving[item.id])"
                 :can-move-up="index > 0"
                 :can-move-down="index < (visibleCards[list.id]?.length ?? 0) - 1"
                 @open="openDetail(item)"
@@ -218,8 +219,8 @@ import CaseDialog from './CaseDialog.vue'
 import InternalWorkBoardCard from './InternalWorkBoardCard.vue'
 import { inheritedReminderChannelLabel, managedReminderChannelLabel, type ManagedReminderChannel } from './labels'
 import {
-  arrangeBoard, boardColorHex, boardColors, defaultBoardLists, normalizeBoardLists, normalizePlacements, positionBetween,
-  statusLabels, statusOptions, type BoardList, type BoardPlacement, type WorkStatus,
+  arrangeBoard, boardColorHex, boardColors, defaultBoardLists, normalizeBoardLists, normalizeRanks, pinCard, positionBetween,
+  setCardRanks, statusLabels, statusOptions, type BoardList, type BoardRanks, type WorkStatus,
 } from './internal-work-board'
 
 export interface ManagedWorkItem {
@@ -230,7 +231,8 @@ export interface ManagedWorkItem {
 interface EmployeeOption { user_id: string; whitelist_id: string; name: string; job_title?: string; department?: string }
 interface DeliveryGroupOption { id: string; name: string }
 interface WorkOptions { can_create: boolean; employees: EmployeeOption[]; groups: DeliveryGroupOption[]; reminder_channels: ManagedReminderChannel[] }
-type DragState = { kind: 'card'; id: string; fromList: string; height: number; lifted: boolean } | { kind: 'list'; id: string; lifted: boolean }
+// originBefore is where the card was, so a drop outside every list puts it back.
+type DragState = { kind: 'card'; id: string; fromList: string; originBefore: string | null; height: number; lifted: boolean } | { kind: 'list'; id: string; lifted: boolean }
 // beforeId is the card the dragged card goes above; null means the end of the list.
 type CardDropTarget = { listId: string; beforeId: string | null }
 
@@ -238,7 +240,9 @@ const props = defineProps<{ tenantId: string }>()
 const authStore = useAuthStore()
 const items = ref<ManagedWorkItem[]>([])
 const lists = ref<BoardList[]>(defaultBoardLists.map(list => ({ ...list })))
-const placements = ref<Record<string, BoardPlacement>>({})
+const ranks = ref<BoardRanks>({})
+// Cards with a move on its way to the server; they cannot be moved again until it answers.
+const saving = ref<Record<string, true>>({})
 const canEditLists = ref(false)
 const options = ref<WorkOptions>({ can_create: false, employees: [], groups: [], reminder_channels: [] })
 const loading = ref(false), loadError = ref(''), search = ref(''), assigneeFilter = ref(''), scopeFilter = ref('all'), overdueOnly = ref(false)
@@ -295,7 +299,7 @@ const filteredItems = computed(() => {
 const filterMenu = ref(false)
 const activeFilterCount = computed(() => Number(Boolean(assigneeFilter.value)) + Number(scopeFilter.value !== 'all'))
 const overdueCount = computed(() => filteredItems.value.filter(isOverdue).length)
-const arrangement = computed(() => arrangeBoard(items.value, lists.value, placements.value))
+const arrangement = computed(() => arrangeBoard(items.value, lists.value, ranks.value))
 const visibleCards = computed(() => {
   const visible = new Set(filteredItems.value.map(item => item.id))
   const cards: Record<string, ManagedWorkItem[]> = {}
@@ -317,7 +321,7 @@ function toggleCollapse(id: string) {
   if (collapsedKey.value) writeJsonStorage(collapsedKey.value, collapsed.value)
 }
 
-let loadSeq = 0
+let loadSeq = 0, loadedSeq = 0
 async function load() {
   const seq = ++loadSeq; loading.value = true; loadError.value = ''
   try {
@@ -326,7 +330,8 @@ async function load() {
     items.value = Array.isArray(listResponse.data?.items) ? listResponse.data.items : []
     const savedLists = normalizeBoardLists(listResponse.data?.lists)
     lists.value = savedLists.length ? savedLists : defaultBoardLists.map(list => ({ ...list }))
-    placements.value = normalizePlacements(listResponse.data?.placements)
+    ranks.value = normalizeRanks(listResponse.data?.placements)
+    loadedSeq = seq
     canEditLists.value = savedLists.length > 0 && listResponse.data?.can_edit_lists === true
     options.value = {
       can_create: Boolean(optionsResponse.data?.can_create),
@@ -346,7 +351,8 @@ function measure() {
   if (!root || !root.offsetParent) return
   const top = root.getBoundingClientRect().top + window.scrollY
   const below = Math.max(0, document.documentElement.scrollHeight - (top + root.offsetHeight))
-  const height = Math.max(420, Math.floor(window.innerHeight - top - Math.min(below, 48)))
+  // A short window still gets a usable board; the page scrolls only below this floor.
+  const height = Math.max(240, Math.floor(window.innerHeight - top - Math.min(below, 48)))
   if (Math.abs(height - boardHeight.value) > 1) boardHeight.value = height
 }
 let measureFrame = 0
@@ -362,11 +368,15 @@ const pointer = { x: 0, y: 0, cards: null as HTMLElement | null }
 function startCardDrag(event: DragEvent, item: ManagedWorkItem, listId: string) {
   if (!event.dataTransfer) return
   event.stopPropagation()
+  if (saving.value[item.id]) {
+    event.preventDefault()
+    return
+  }
   event.dataTransfer.setData('application/x-cqa-internal-work', item.id)
   event.dataTransfer.effectAllowed = 'move'
   const height = event.currentTarget instanceof HTMLElement ? event.currentTarget.getBoundingClientRect().height : 72
-  drag.value = { kind: 'card', id: item.id, fromList: listId, height: Math.round(height) || 72, lifted: false }
   const nextId = nextVisibleId(listId, item.id)
+  drag.value = { kind: 'card', id: item.id, fromList: listId, originBefore: nextId, height: Math.round(height) || 72, lifted: false }
   dropTarget.value = { listId, beforeId: nextId }
   lift(item.id)
 }
@@ -419,18 +429,35 @@ function onDragOver(event: DragEvent) {
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
   pointer.x = event.clientX
   pointer.y = event.clientY
-  const target = event.target instanceof Element ? event.target : null
-  const listEl = target?.closest<HTMLElement>('[data-list-id]')
   if (drag.value.kind === 'list') {
     listDropBefore.value = listDropTargetAt(event.clientX)
     return
   }
-  pointer.cards = listEl?.querySelector<HTMLElement>('[data-list-cards]') ?? null
-  const listId = listEl?.dataset.listId
-  // Between lists the placeholder stays where it was, as on paper boards.
-  if (!listId) return
-  const next = { listId, beforeId: isCollapsed(listId) ? null : cardDropBefore(listId, event.clientY) }
-  if (dropTarget.value?.listId !== next.listId || dropTarget.value.beforeId !== next.beforeId) dropTarget.value = next
+  const over = listUnder(event)
+  pointer.cards = over ? listElement(over)?.querySelector<HTMLElement>('[data-list-cards]') ?? null : null
+  const next = cardDropTarget(over, event.clientY)
+  if (dropTarget.value?.listId !== next?.listId || dropTarget.value?.beforeId !== next?.beforeId) dropTarget.value = next
+}
+function listElement(listId: string) {
+  return [...(canvasRef.value?.querySelectorAll<HTMLElement>('.work-list[data-list-id]') ?? [])].find(column => column.dataset.listId === listId)
+}
+// The list under the pointer: the column it is on, else the column within half
+// the gap of it. Outside every list (past the last column, or on "Thêm cột") a
+// drop does nothing.
+function listUnder(event: DragEvent): string | null {
+  const column = event.target instanceof Element ? event.target.closest<HTMLElement>('.work-list[data-list-id]') : null
+  if (column) return column.dataset.listId!
+  for (const other of canvasRef.value?.querySelectorAll<HTMLElement>('.work-list[data-list-id]') ?? []) {
+    const rect = other.getBoundingClientRect()
+    if (event.clientX >= rect.left - 6 && event.clientX <= rect.right + 6) return other.dataset.listId!
+  }
+  return null
+}
+function cardDropTarget(listId: string | null, clientY: number): CardDropTarget | null {
+  if (drag.value?.kind !== 'card') return null
+  // Outside the lists the placeholder goes back to where the card was.
+  if (!listId) return { listId: drag.value.fromList, beforeId: drag.value.originBefore }
+  return { listId, beforeId: isCollapsed(listId) ? null : cardDropBefore(listId, clientY) }
 }
 function cardDropBefore(listId: string, clientY: number): string | null {
   const container = [...(canvasRef.value?.querySelectorAll<HTMLElement>('[data-list-cards]') ?? [])].find(element => element.dataset.listCards === listId)
@@ -478,7 +505,9 @@ function onDrop(event: DragEvent) {
     if (before) void reorderLists(current.id, before === 'end' ? null : before)
     return
   }
-  const target = dropTarget.value
+  // Hit-test the drop itself: the last dragover may have been over another list.
+  const over = listUnder(event)
+  const target = !over ? null : dropTarget.value?.listId === over ? dropTarget.value : cardDropTarget(over, event.clientY)
   stopDrag()
   const item = items.value.find(candidate => candidate.id === current.id)
   const list = target && lists.value.find(candidate => candidate.id === target.listId)
@@ -487,8 +516,13 @@ function onDrop(event: DragEvent) {
 }
 
 // ---- Card moves
-/** Puts a card above beforeId (null: at the end) of a list, changing its status when the list's differs. */
+/**
+ * Puts a card above beforeId (null: at the end) of a list. A list of another
+ * status changes the work's status in the same request, so the status and the
+ * card's place are saved together or not at all.
+ */
 async function placeCard(item: ManagedWorkItem, list: BoardList, beforeId: string | null) {
+  if (saving.value[item.id]) return
   const cards = (visibleCards.value[list.id] ?? []).filter(card => card.id !== item.id)
   let index = beforeId ? cards.findIndex(card => card.id === beforeId) : cards.length
   if (index < 0) index = cards.length
@@ -503,31 +537,42 @@ async function placeCard(item: ManagedWorkItem, list: BoardList, beforeId: strin
     const yes = await ask('Hủy việc này?', `“${item.title}” sẽ chuyển sang Đã hủy và bot ngừng nhắc việc này.`, 'Hủy việc')
     if (!yes) return
   }
-  const keys = arrangement.value.keyOf
-  const previous = placements.value[item.id]
-  if (serverLists.value) {
-    placements.value = { ...placements.value, [item.id]: { list_id: list.id, position: positionBetween(prev && keys[prev.id], next && keys[next.id]) } }
-  }
-  const restore = () => {
-    const rest = { ...placements.value }
-    if (previous) rest[item.id] = previous
-    else delete rest[item.id]
-    placements.value = rest
-  }
-  if (item.status !== list.status && !(await move(item, list.status, list.name))) {
-    restore()
+  // Without saved lists the board only changes status.
+  if (!serverLists.value) {
+    if (item.status !== list.status) await move(item, list.status, list.name)
     return
   }
-  if (!serverLists.value) return
+  const keys = arrangement.value.keyOf
+  const previousItem = { ...item }, previousRanks = ranks.value[item.id]
+  const loadedBefore = loadedSeq
+  saving.value = { ...saving.value, [item.id]: true }
+  ranks.value = pinCard(ranks.value, item.id, list.id, positionBetween(prev && keys[prev.id], next && keys[next.id]))
+  item.status = list.status
   try {
-    const { data } = await api.put(`/tenants/${props.tenantId}/internal-work-board/cards/${item.id}`, { list_id: list.id, prev_id: prev?.id ?? '', next_id: next?.id ?? '' })
-    const saved = normalizePlacements({ [item.id]: data?.placement })[item.id]
-    if (saved) placements.value = { ...placements.value, [item.id]: saved }
+    const { data } = await api.put(`/tenants/${props.tenantId}/internal-work-board/cards/${item.id}`, {
+      list_id: list.id, before_id: next?.id ?? '', from_status: previousItem.status, version: previousItem.version,
+    })
+    // A reload while saving replaced the item; update the one on the board.
+    const current = items.value.find(candidate => candidate.id === item.id)
+    if (current && data?.item) Object.assign(current, data.item)
+    ranks.value = setCardRanks(ranks.value, item.id, data?.ranks)
+    if (previousItem.status !== list.status) showSnack(`Đã chuyển sang ${list.name}`, 'success')
     if (data?.renumbered) await load()
   } catch (error) {
-    restore()
+    // Roll back only what this move changed; a newer load already shows the server's state.
+    if (loadedSeq === loadedBefore) {
+      Object.assign(item, previousItem)
+      const rest = { ...ranks.value }
+      if (previousRanks) rest[item.id] = previousRanks
+      else delete rest[item.id]
+      ranks.value = rest
+    }
     if (isAxiosError(error) && error.response?.status === 409) await load()
-    showSnack(apiError(error, 'Không lưu được vị trí thẻ.'), 'error')
+    showSnack(apiError(error, 'Không lưu được thẻ. Bảng đã được khôi phục.'), 'error')
+  } finally {
+    const rest = { ...saving.value }
+    delete rest[item.id]
+    saving.value = rest
   }
 }
 function moveToList(item: ManagedWorkItem, listId: string) {
@@ -542,7 +587,7 @@ function shiftCard(item: ManagedWorkItem, list: BoardList, delta: -1 | 1) {
   if (before === undefined) return
   void placeCard(item, list, before)
 }
-/** Changes the work's status through its usual versioned update. Returns whether it was saved. */
+/** Changes only the work's status, through its usual versioned update. Returns whether it was saved. */
 async function move(item: ManagedWorkItem, status: WorkStatus, listName = statusLabels[status]) {
   if (item.status === status) return true
   const previous = { ...item }; item.status = status
@@ -690,21 +735,20 @@ async function createWork() {
     if (draft.value.reminderEveryMinutes) body.append('reminder_every_minutes', String(draft.value.reminderEveryMinutes))
     draft.value.attachments.forEach(file => body.append('attachments', file))
     const deliveryName = selectedDeliveryGroup.value?.name
-    const target = createTarget.value
-    let prevId = target ? (visibleCards.value[target.id] ?? []).at(-1)?.id ?? '' : ''
-    const { data } = await api.post(`/tenants/${props.tenantId}/managed-internal-work`, body); createDialog.value = false
+    // New work goes to the end of the list it was added from, in the same request.
+    if (createTarget.value) body.append('board_list_id', createTarget.value.id)
+    await api.post(`/tenants/${props.tenantId}/managed-internal-work`, body); createDialog.value = false
     showSnack(deliveryName ? `Đã tạo việc và sẽ gửi trong nhóm ${deliveryName}.` : 'Đã tạo việc và sẽ nhắn riêng người phụ trách.', 'success')
-    if (target && Array.isArray(data?.items)) {
-      // New work lands in the first "Cần làm" list; keep it in the list it was added from.
-      for (const created of data.items as ManagedWorkItem[]) {
-        try {
-          await api.put(`/tenants/${props.tenantId}/internal-work-board/cards/${created.id}`, { list_id: target.id, prev_id: prevId, next_id: '' })
-          prevId = created.id
-        } catch { break }
-      }
-    }
     await load()
-  } catch (error) { createError.value = apiError(error, 'Không tạo được việc.') } finally { creating.value = false }
+  } catch (error) {
+    createError.value = apiError(error, 'Không tạo được việc.')
+    if (isAxiosError(error) && error.response?.data?.error === 'board_stale' && createTarget.value) {
+      // The list was deleted or changed meanwhile; nothing was created.
+      createTarget.value = null
+      createError.value = 'Cột vừa bị xóa hoặc thay đổi nên chưa tạo việc. Bấm Tạo việc lần nữa để tạo ở cột Cần làm đầu tiên.'
+      void load()
+    }
+  } finally { creating.value = false }
 }
 function apiError(error: unknown, fallback: string) { if (!isAxiosError(error)) return fallback; const message = error.response?.data?.message || error.response?.data?.error; if (error.response?.status === 403) return 'Bạn không có quyền thực hiện thao tác này.'; if (error.response?.status === 409 && !error.response?.data?.message) return 'Việc vừa được người khác cập nhật. Vui lòng thử lại.'; return typeof message === 'string' && message ? message : fallback }
 function showSnack(message: string, color: string) { snackText.value = message; snackColor.value = color; snack.value = true }
@@ -712,7 +756,8 @@ function showSnack(message: string, color: string) { snackText.value = message; 
 watch(() => props.tenantId, () => {
   stopDrag()
   items.value = []
-  placements.value = {}
+  ranks.value = {}
+  saving.value = {}
   void load()
 })
 onMounted(() => {
@@ -731,7 +776,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', scheduleMeasure)
   resizeObserver?.disconnect()
 })
-defineExpose({ load, items, lists, placements, options, move, placeCard, reorderLists, createWork, draft, search })
+defineExpose({ load, items, lists, ranks, options, move, placeCard, reorderLists, createWork, draft, search })
 </script>
 
 <style scoped>
@@ -740,7 +785,7 @@ defineExpose({ load, items, lists, placements, options, move, placeCard, reorder
   flex-direction: column;
   gap: 10px;
   block-size: var(--board-height, auto);
-  min-block-size: 420px;
+  min-block-size: 240px;
 }
 .work-board-toolbar {
   display: flex;
@@ -764,7 +809,7 @@ defineExpose({ load, items, lists, placements, options, move, placeCard, reorder
   color: rgb(var(--v-theme-on-primary));
   background: rgb(var(--v-theme-primary));
 }
-.board-overdue { flex: none; }
+.board-overdue { flex: none; text-transform: none; letter-spacing: 0; }
 .board-summary {
   display: inline-flex;
   align-items: center;
@@ -955,6 +1000,7 @@ defineExpose({ load, items, lists, placements, options, move, placeCard, reorder
   .board-filter-button, .board-create { min-inline-size: 0; padding-inline: 12px; }
   .board-filter-count { margin-inline-start: 4px; }
   .work-board-canvas { padding: 8px; scroll-snap-type: x mandatory; }
-  .work-list, .work-list-new { flex-basis: min(84vw, 300px); scroll-snap-align: start; }
+  .work-list:not(.work-list--collapsed), .work-list-new { flex-basis: min(84vw, 300px); }
+  .work-list, .work-list-new { scroll-snap-align: start; }
 }
 </style>

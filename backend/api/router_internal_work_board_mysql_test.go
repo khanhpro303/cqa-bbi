@@ -39,7 +39,7 @@ func TestInternalWorkBoardRoutesMySQL(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() {
-		for _, row := range []any{&models.InternalWorkBoardCard{}, &models.InternalWorkBoardList{}, &models.CustomerCase{}, &models.UserTenant{}} {
+		for _, row := range []any{&models.InternalWorkBoardRank{}, &models.InternalWorkBoardList{}, &models.CustomerCaseEvent{}, &models.CustomerCase{}, &models.UserTenant{}} {
 			db.DB.Where("tenant_id = ?", tenant).Delete(row)
 		}
 		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
@@ -109,16 +109,43 @@ func TestInternalWorkBoardRoutesMySQL(t *testing.T) {
 		t.Fatalf("last list message = %v", last)
 	}
 
-	placed := request(member, http.MethodPut, "/internal-work-board/cards/"+mine, `{"list_id":"`+waiting+`"}`, http.StatusOK)
-	if placed["placement"].(map[string]any)["list_id"] != waiting {
+	placed := request(member, http.MethodPut, "/internal-work-board/cards/"+mine, `{"list_id":"`+waiting+`","from_status":"open"}`, http.StatusOK)
+	ranks, _ := placed["ranks"].([]any)
+	if len(ranks) != 1 || ranks[0].(map[string]any)["list_id"] != waiting || ranks[0].(map[string]any)["pinned"] != true || placed["status_changed"] != false {
 		t.Fatalf("placement = %v", placed)
 	}
-	request(member, http.MethodPut, "/internal-work-board/cards/"+theirs, `{"list_id":"`+waiting+`"}`, http.StatusNotFound)
-	request(member, http.MethodPut, "/internal-work-board/cards/"+mine, `{"list_id":"`+doing+`"}`, http.StatusConflict)
+	request(member, http.MethodPut, "/internal-work-board/cards/"+theirs, `{"list_id":"`+waiting+`","from_status":"open"}`, http.StatusNotFound)
+	request(owner, http.MethodPut, "/internal-work-board/cards/"+theirs, `{"list_id":"`+waiting+`","from_status":"open"}`, http.StatusOK)
+	// Another person's card is no anchor for this member.
+	request(member, http.MethodPut, "/internal-work-board/cards/"+mine, `{"list_id":"`+waiting+`","before_id":"`+theirs+`","from_status":"open"}`, http.StatusConflict)
 
+	// Older work changes status with the drop, written like the case editor.
+	moved := request(member, http.MethodPut, "/internal-work-board/cards/"+mine, `{"list_id":"`+doing+`","from_status":"open"}`, http.StatusOK)
+	if moved["status_changed"] != true || moved["item"].(map[string]any)["status"] != "in_progress" {
+		t.Fatalf("status move = %v", moved)
+	}
+	var event models.CustomerCaseEvent
+	if err := db.DB.Where("case_id = ? AND kind = ?", mine, "status").Take(&event).Error; err != nil ||
+		event.Text != "Mới, chưa xử lý → Đang xử lý" || event.ActorName != "member" {
+		t.Fatalf("status event = %+v, %v", event, err)
+	}
+	stale := request(member, http.MethodPut, "/internal-work-board/cards/"+mine, `{"list_id":"`+todo+`","from_status":"open"}`, http.StatusConflict)
+	if stale["error"] != "board_stale" {
+		t.Fatalf("stale status move = %v", stale)
+	}
+
+	memberBoard := request(member, http.MethodGet, "/managed-internal-work", "", http.StatusOK)
+	for _, raw := range memberBoard["placements"].([]any) {
+		if raw.(map[string]any)["case_id"] != mine {
+			t.Fatalf("member sees ranks of hidden work: %v", memberBoard["placements"])
+		}
+	}
 	ownerBoard := request(owner, http.MethodGet, "/managed-internal-work", "", http.StatusOK)
-	placements, _ := ownerBoard["placements"].(map[string]any)
-	if ownerBoard["can_edit_lists"] != true || len(ownerBoard["lists"].([]any)) != 4 || placements[mine] == nil || placements[theirs] != nil {
+	seen := map[string]int{}
+	for _, raw := range ownerBoard["placements"].([]any) {
+		seen[raw.(map[string]any)["case_id"].(string)]++
+	}
+	if ownerBoard["can_edit_lists"] != true || len(ownerBoard["lists"].([]any)) != 4 || seen[mine] != 2 || seen[theirs] != 1 {
 		t.Fatalf("owner board = %v", ownerBoard)
 	}
 }
