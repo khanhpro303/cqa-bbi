@@ -354,7 +354,7 @@ func customerDeliveryProvince(database *gorm.DB, event models.CloudifyOrderEvent
 	if event.CustomerERPID > 0 {
 		recent = recent.Where("customer_erp_id = ?", event.CustomerERPID)
 	} else {
-		recent = recent.Where("customer_erp_label = ?", event.CustomerERPLabel)
+		recent = recent.Where("CAST(TRIM(customer_erp_label) AS BINARY) = CAST(TRIM(?) AS BINARY)", event.CustomerERPLabel)
 	}
 	if err := recent.Order("created_at DESC").Limit(1).Find(&latest).Error; err == nil && latest.ID != "" {
 		return latest.DeliveryProvinceCode

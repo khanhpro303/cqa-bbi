@@ -221,3 +221,35 @@ func TestDeliveryGeographyCapturedAtApprovalMySQL(t *testing.T) {
 		t.Fatalf("an already approved order was sent to AI: %v", calls[before:])
 	}
 }
+
+func TestDeliveryGeographyHistoryUsesExactERPLabelMySQL(t *testing.T) {
+	database := testDatabase(t)
+	if err := database.AutoMigrate(&models.CachedCustomer{}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 11, 10, 0, 0, 0, vietnamTime)
+	haNoi, daNang := "Hà Nội", "Đà Nẵng"
+	customers := []models.CachedCustomer{
+		{ID: "hanoi", TenantID: "dealer", MA: "S123", Province: &haNoi, ProvinceCode: "01", UpdatedAt: now},
+		{ID: "danang", TenantID: "dealer", MA: "S123", Province: &daNang, ProvinceCode: "48", UpdatedAt: now.Add(-time.Hour)},
+	}
+	if err := database.Create(&customers).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	history := []models.CloudifyOrderEvent{
+		{ID: "exact-label", TenantID: "dealer", DedupKey: "history-a", Kind: KindOrderApproved, CustomerERPLabel: " S123 ", DeliveryProvinceCode: "48", DeliveryProvinceSource: DeliveryProvinceFromOrder, CreatedAt: now.Add(-time.Hour)},
+		{ID: "different-label", TenantID: "dealer", DedupKey: "history-b", Kind: KindOrderApproved, CustomerERPLabel: "s123", DeliveryProvinceCode: "01", DeliveryProvinceSource: DeliveryProvinceFromOrder, CreatedAt: now},
+		{ID: "other-tenant", TenantID: "other", DedupKey: "history-c", Kind: KindOrderApproved, CustomerERPLabel: "S123", DeliveryProvinceCode: "01", DeliveryProvinceSource: DeliveryProvinceFromOrder, CreatedAt: now},
+	}
+	if err := database.Create(&history).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	event := models.CloudifyOrderEvent{TenantID: "dealer", CustomerERPLabel: "S123"}
+	code, source := resolveDeliveryProvince(database, event, nil, nil)
+	if code != "48" || source != DeliveryProvinceFromCustomer {
+		t.Fatalf("ERP label S123: got province %q from %q, want Đà Nẵng from its own approval history", code, source)
+	}
+}
