@@ -178,7 +178,6 @@ func withProvincePoint(location customerCacheLocation, code int) customerCacheLo
 func roundCoordinate(value float64) float64 { return math.Round(value*10000) / 10000 }
 
 type customerLocationDecision struct {
-	ID        int      `json:"id"`
 	Code      *int     `json:"province_code"`
 	Province  string   `json:"province"`
 	Precision string   `json:"precision"`
@@ -200,19 +199,24 @@ func parseCustomerLocations(content string, count int) ([]customerCacheLocation,
 	locations := make([]customerCacheLocation, count)
 	seen := make(map[int]int, count)
 	for _, raw := range response.Locations {
-		var decision customerLocationDecision
-		if json.Unmarshal(raw, &decision) != nil || decision.ID < 1 || decision.ID > count {
+		var item struct {
+			ID int `json:"id"`
+		}
+		if json.Unmarshal(raw, &item) != nil || item.ID < 1 || item.ID > count {
 			continue
 		}
-		seen[decision.ID]++
-		if location, ok := decideCustomerLocation(decision); ok {
-			locations[decision.ID-1] = location
+		seen[item.ID]++
+		if seen[item.ID] > 1 {
+			// Count the ID even if another field in this entry cannot be decoded.
+			locations[item.ID-1] = customerCacheLocation{}
+			continue
 		}
-	}
-	for id, times := range seen {
-		if times > 1 {
-			// Two answers for one address: trust neither.
-			locations[id-1] = customerCacheLocation{}
+		var decision customerLocationDecision
+		if json.Unmarshal(raw, &decision) != nil {
+			continue
+		}
+		if location, ok := decideCustomerLocation(decision); ok {
+			locations[item.ID-1] = location
 		}
 	}
 	return locations, nil
@@ -256,9 +260,10 @@ func decideCustomerLocation(decision customerLocationDecision) (customerCacheLoc
 }
 
 // resolveCustomerCacheLocations asks the model for every address. Batches
-// run in parallel and never cancel each other: a failed call or a bad item
-// only sends those addresses to the next, smaller pass. Addresses still
-// undecided at the end have a nil province and the returned error says why.
+// run in parallel. A transient failure or bad item sends only those addresses
+// to the next, smaller pass. A permanent provider failure ends scheduling, and
+// batches already underway can still save their answers. Addresses still
+// undecided have a nil province and the returned error says why.
 func resolveCustomerCacheLocations(ctx context.Context, tenantID string, resolved TenantAIProvider, prompt string, addresses []string) ([]customerCacheLocation, error) {
 	ctx, cancel := context.WithTimeout(WithAIUsageScope(ctx, AIUsageScope{Source: "job"}), customerLocationBudget)
 	defer cancel()
@@ -268,11 +273,12 @@ func resolveCustomerCacheLocations(ctx context.Context, tenantID string, resolve
 		pending[i] = i
 	}
 	var (
-		mu      sync.Mutex
-		lastErr error
+		mu           sync.Mutex
+		lastErr      error
+		permanentErr error
 	)
 	for _, size := range customerLocationPassSizes {
-		if len(pending) == 0 || ctx.Err() != nil {
+		if len(pending) == 0 || ctx.Err() != nil || permanentErr != nil {
 			break
 		}
 		var wg sync.WaitGroup
@@ -280,6 +286,13 @@ func resolveCustomerCacheLocations(ctx context.Context, tenantID string, resolve
 		for start := 0; start < len(pending) && ctx.Err() == nil; start += size {
 			batch := pending[start:min(start+size, len(pending))]
 			slots <- struct{}{}
+			mu.Lock()
+			stopped := permanentErr != nil
+			mu.Unlock()
+			if stopped {
+				<-slots
+				break
+			}
 			wg.Add(1)
 			go func() {
 				defer func() { <-slots; wg.Done() }()
@@ -287,7 +300,13 @@ func resolveCustomerCacheLocations(ctx context.Context, tenantID string, resolve
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {
-					lastErr = err
+					if isPermanentCustomerLocationFailure(err) {
+						if permanentErr == nil {
+							permanentErr = err
+						}
+					} else {
+						lastErr = err
+					}
 					return
 				}
 				for i, index := range batch {
@@ -309,7 +328,10 @@ func resolveCustomerCacheLocations(ctx context.Context, tenantID string, resolve
 	if len(pending) == 0 {
 		return locations, nil
 	}
-	reason := lastErr
+	reason := permanentErr
+	if reason == nil {
+		reason = lastErr
+	}
 	if ctx.Err() != nil {
 		reason = errors.Join(reason, fmt.Errorf("time budget of %s used up", customerLocationBudget))
 	}
@@ -317,6 +339,26 @@ func resolveCustomerCacheLocations(ctx context.Context, tenantID string, resolve
 		reason = errors.New("the model did not answer them in a usable form")
 	}
 	return locations, fmt.Errorf("%d addresses still waiting for AI: %w", len(pending), reason)
+}
+
+func isPermanentCustomerLocationFailure(err error) bool {
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		// An error from a provider chain is permanent only when every
+		// attempted provider failed permanently.
+		if joined, ok := cause.(interface{ Unwrap() []error }); ok {
+			for _, failure := range joined.Unwrap() {
+				if !isPermanentCustomerLocationFailure(failure) {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	message := strings.ToLower(err.Error())
+	if strings.Contains(message, "429") && !strings.Contains(message, "insufficient_quota") {
+		return false
+	}
+	return IsPermanentAIError(err)
 }
 
 func classifyCustomerLocationBatch(ctx context.Context, tenantID string, resolved TenantAIProvider, prompt string, addresses []string, batch []int) ([]customerCacheLocation, error) {

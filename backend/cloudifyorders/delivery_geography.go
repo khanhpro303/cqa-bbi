@@ -223,10 +223,8 @@ func resolveDeliveryProvince(database *gorm.DB, event models.CloudifyOrderEvent,
 	if isDeliveryProvince(location.ProvinceCode) {
 		return location.ProvinceCode
 	}
-	if location.Province != nil && *location.Province != "" {
-		if code := provinceAliases[normalizeProvinceName(*location.Province)]; code != "" {
-			return code
-		}
+	if location.Province != nil {
+		return provinceAliases[normalizeProvinceName(*location.Province)]
 	}
 	return provinceFromAddress(location.DIA_CHI)
 }

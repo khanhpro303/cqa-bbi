@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -90,6 +91,17 @@ func TestParseCustomerLocationsRejectsNonJSON(t *testing.T) {
 	result, err := parseCustomerLocations(`{"locations":[{"id":1,"province_code":99,"province":"Không có"}]}`, 1)
 	if err != nil || result[0].decided() {
 		t.Fatalf("unknown province must stay undecided without failing the batch: %+v, %v", result, err)
+	}
+}
+
+func TestParseCustomerLocationsRejectsDuplicateIDWithMalformedDecision(t *testing.T) {
+	valid := `{"id":1,"province_code":79,"province":"Hồ Chí Minh"}`
+	malformed := `{"id":1,"province_code":"invalid","province":"Hà Nội"}`
+	for _, rows := range []string{valid + "," + malformed, malformed + "," + valid} {
+		result, err := parseCustomerLocations(`{"locations":[`+rows+`,{"id":2,"province_code":1,"province":"Hà Nội"}]}`, 2)
+		if err != nil || result[0].decided() || result[1].provinceCode != "01" {
+			t.Fatalf("malformed duplicate must invalidate only its own address: %+v, %v", result, err)
+		}
 	}
 }
 
@@ -183,6 +195,72 @@ func TestResolveCustomerCacheLocationsReportsAddressesLeftUndecided(t *testing.T
 		if location.decided() {
 			t.Fatalf("nothing should be decided: %+v", location)
 		}
+	}
+}
+
+type customerLocationCallbackProvider struct {
+	stubAIProvider
+	analyze func(context.Context, string, string) (ai.AIResponse, error)
+}
+
+func (p customerLocationCallbackProvider) AnalyzeChat(ctx context.Context, prompt, input string) (ai.AIResponse, error) {
+	return p.analyze(ctx, prompt, input)
+}
+
+func TestResolveCustomerCacheLocationsStopsOnPermanentProviderFailure(t *testing.T) {
+	addresses := make([]string, 100)
+	var calls atomic.Int64
+	var denyOnce sync.Once
+	denied := make(chan struct{})
+	unauthorized := errors.New("provider HTTP 401: unauthorized")
+	provider := customerLocationCallbackProvider{analyze: func(ctx context.Context, prompt, input string) (ai.AIResponse, error) {
+		if calls.Add(1) == 1 {
+			select {
+			case <-denied:
+			case <-ctx.Done():
+				return ai.AIResponse{}, ctx.Err()
+			}
+			return (customerLocationTestProvider{mu: &sync.Mutex{}}).AnalyzeChat(ctx, prompt, input)
+		}
+		denyOnce.Do(func() { close(denied) })
+		return ai.AIResponse{}, unauthorized
+	}}
+	locations, err := resolveCustomerCacheLocations(t.Context(), "", TenantAIProvider{Client: provider}, "prompt", addresses)
+	if !errors.Is(err, unauthorized) {
+		t.Fatalf("expected permanent provider failure, got %v", err)
+	}
+	if got := calls.Load(); got > customerLocationWorkers+1 {
+		t.Errorf("expected only the successful call and at most %d failed calls, got %d total", customerLocationWorkers, got)
+	}
+	var decided int
+	for _, location := range locations {
+		if location.provinceCode == "01" {
+			decided++
+		}
+	}
+	if decided != customerLocationBatchSize {
+		t.Errorf("expected the successful in-flight batch to be kept, got %d addresses", decided)
+	}
+}
+
+func TestResolveCustomerCacheLocationsRetriesTransientFallbackFailure(t *testing.T) {
+	for _, transient := range []error{
+		context.DeadlineExceeded,
+		errors.New("provider HTTP 429: rate quota exceeded"),
+	} {
+		t.Run(transient.Error(), func(t *testing.T) {
+			var calls atomic.Int64
+			provider := customerLocationCallbackProvider{analyze: func(ctx context.Context, prompt, input string) (ai.AIResponse, error) {
+				if calls.Add(1) == 1 {
+					return ai.AIResponse{}, errors.Join(errors.New("primary HTTP 401: unauthorized"), transient)
+				}
+				return (customerLocationTestProvider{mu: &sync.Mutex{}}).AnalyzeChat(ctx, prompt, input)
+			}}
+			locations, err := resolveCustomerCacheLocations(t.Context(), "", TenantAIProvider{Client: provider}, "prompt", []string{"address"})
+			if err != nil || locations[0].provinceCode != "01" || calls.Load() != 2 {
+				t.Fatalf("expected the transient fallback error to be retried: %+v, %v, %d calls", locations, err, calls.Load())
+			}
+		})
 	}
 }
 
