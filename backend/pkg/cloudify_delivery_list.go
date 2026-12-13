@@ -65,6 +65,20 @@ func (c *CloudifyClient) CallKW(ctx context.Context, model, method string, args 
 	}
 }
 
+// CallKWOnce runs a single ORM request without replay on ambiguous responses.
+// Callers performing writes must reconcile the result by reading the record.
+func (c *CloudifyClient) CallKWOnce(ctx context.Context, model, method string, args []any, kwargs map[string]any) (json.RawMessage, error) {
+	session, err := c.getSessionContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: get session: %w", ErrCloudifyWriteNotSent, err)
+	}
+	result, err := c.callKW(ctx, session, model, method, args, kwargs)
+	if errors.Is(err, errCloudifySessionExpired) {
+		c.InvalidateSession()
+	}
+	return result, err
+}
+
 func (c *CloudifyClient) callKW(ctx context.Context, session, model, method string, args []any, kwargs map[string]any) (json.RawMessage, error) {
 	if args == nil {
 		args = []any{}
@@ -78,18 +92,21 @@ func (c *CloudifyClient) callKW(ctx context.Context, session, model, method stri
 		Params:  map[string]any{"model": model, "method": method, "args": args, "kwargs": kwargs},
 	})
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrCloudifyWriteNotSent, err)
 	}
 	url := strings.TrimRight(c.BaseURL, "/") + "/web/dataset/call_kw/" + model + "/" + method
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrCloudifyWriteNotSent, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Cookie", session)
 	client := &http.Client{
 		Timeout:       60 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCloudifyWriteNotSent, err)
 	}
 	resp, err := client.Do(req)
 	if err != nil {

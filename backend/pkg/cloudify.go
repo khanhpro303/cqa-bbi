@@ -3,6 +3,7 @@ package pkg
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,9 +25,11 @@ var (
 )
 
 type cloudifySessionKey struct {
-	baseURL  string
-	database string
-	login    string
+	baseURL    string
+	database   string
+	login      string
+	scope      string
+	credential [sha256.Size]byte
 }
 
 type cloudifySessionEntry struct {
@@ -46,10 +49,18 @@ type CloudifyClient struct {
 	DB       string // Cloudify database name, e.g., "demobienla"
 	Login    string // e.g., "bien.la@cloudify.vn"
 	Password string
+
+	// SessionScope isolates sessions for callers performing financial writes.
+	// When set, a credential change also forces fresh authentication.
+	SessionScope string
 }
 
 func (c *CloudifyClient) cacheKey() cloudifySessionKey {
-	return cloudifySessionKey{baseURL: c.BaseURL, database: c.DB, login: c.Login}
+	key := cloudifySessionKey{baseURL: c.BaseURL, database: c.DB, login: c.Login, scope: c.SessionScope}
+	if c.SessionScope != "" {
+		key.credential = sha256.Sum256([]byte(c.Password))
+	}
+	return key
 }
 
 func (c *CloudifyClient) getDataBaseURL() string {

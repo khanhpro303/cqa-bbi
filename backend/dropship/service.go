@@ -1,0 +1,549 @@
+package dropship
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/cloudifyorders"
+	"github.com/vietbui/chat-quality-agent/crmowners"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/notifications"
+	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+type Service struct {
+	DB     *gorm.DB
+	Key    string
+	Client *http.Client
+}
+
+func New(database *gorm.DB, key string) *Service {
+	return &Service{DB: database, Key: key, Client: carrierClient}
+}
+
+type Fault struct {
+	Status int
+	Code   string
+}
+
+func (f *Fault) Error() string { return f.Code }
+
+var (
+	errInvalid           = &Fault{400, "invalid_input"}
+	errGroup             = &Fault{409, "crm_group_binding_required"}
+	errBank              = &Fault{409, "vietqr_account_required"}
+	errReference         = &Fault{409, "reference_already_used"}
+	errState             = &Fault{409, "shipment_state_conflict"}
+	errBusy              = &Fault{409, "refresh_conflict"}
+	errConnect           = &Fault{409, "carrier_connection_required"}
+	errLookup            = &Fault{502, "carrier_lookup_unconfirmed"}
+	errMissing           = &Fault{404, "not_found"}
+	errUnsupportedTenant = &Fault{409, "dropship_tenant_unsupported"}
+	errProvider          = &Fault{409, "carrier_contract_unavailable"}
+)
+
+var (
+	safeRef = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 /_.-]{0,79}$`)
+	phone   = regexp.MustCompile(`^\+?[0-9]{8,15}$`)
+)
+
+type ConnectionInput struct {
+	Token         string `json:"token"`
+	ShopID        string `json:"shop_id"`
+	PartnerCode   string `json:"partner_code"`
+	WebhookSecret string `json:"webhook_secret"`
+	Enabled       bool   `json:"enabled"`
+	Sandbox       bool   `json:"sandbox"`
+}
+
+type ConnectionView struct {
+	SandboxOnly       bool   `json:"sandbox_only"`
+	Provider          string `json:"provider"`
+	Available         bool   `json:"available"`
+	Configured        bool   `json:"configured"`
+	Enabled           bool   `json:"enabled"`
+	Sandbox           bool   `json:"sandbox"`
+	ShopID            string `json:"shop_id"`
+	PartnerConfigured bool   `json:"partner_configured"`
+	WebhookConfigured bool   `json:"webhook_configured"`
+	WebhookURL        string `json:"webhook_url,omitempty"`
+}
+
+func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([]ConnectionView, error) {
+	var rows []models.DropshipConnection
+	if err := s.DB.WithContext(ctx).Where("tenant_id = ?", tenant).Order("enabled DESC, updated_at DESC, id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	views := make([]ConnectionView, 0, len(providers))
+	for _, provider := range providers {
+		view := ConnectionView{Provider: provider, Available: available(provider), Sandbox: available(provider), SandboxOnly: provider == "vnpost"}
+		for _, row := range rows {
+			if row.Provider != provider {
+				continue
+			}
+			view.Configured, view.Enabled, view.Sandbox = len(row.Token) != 0, row.Enabled, row.Sandbox
+			if admin {
+				view.ShopID = row.ShopID
+				view.PartnerConfigured = len(row.PartnerCode) != 0
+				view.WebhookConfigured = len(row.WebhookSecret) != 0
+				if view.WebhookConfigured {
+					view.WebhookURL = strings.TrimRight(notifications.AppBaseURL(tenant), "/") + "/api/v1/dropship/webhook/" + row.ID
+				}
+			}
+			break
+		}
+		views = append(views, view)
+	}
+	return views, nil
+}
+
+func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, input ConnectionInput) error {
+	if !available(provider) {
+		return errProvider
+	}
+	input.ShopID, input.Token = strings.TrimSpace(input.ShopID), strings.TrimSpace(input.Token)
+	if provider == "vnpost" && !input.Sandbox {
+		return errProvider
+	}
+	if provider == "ghn" {
+		value, err := strconv.ParseInt(input.ShopID, 10, 64)
+		if err != nil || value <= 0 {
+			return errInvalid
+		}
+		input.ShopID = strconv.FormatInt(value, 10)
+	} else if provider == "vnpost" {
+		if len(input.ShopID) > 40 || !validToken(input.ShopID) {
+			return errInvalid
+		}
+	} else if input.ShopID != "" {
+		return errInvalid
+	}
+	var encrypted, partner, webhook []byte
+	if input.WebhookSecret != "" {
+		if len(input.WebhookSecret) < 24 || len(input.WebhookSecret) > 200 || !validToken(input.WebhookSecret) {
+			return errInvalid
+		}
+		var err error
+		webhook, err = pkg.Encrypt([]byte(input.WebhookSecret), s.Key)
+		if err != nil {
+			return err
+		}
+	}
+	input.PartnerCode = strings.TrimSpace(input.PartnerCode)
+	if input.PartnerCode != "" {
+		if provider != "ghtk" && provider != "vnpost" || len(input.PartnerCode) > 200 || !validToken(input.PartnerCode) {
+			return errInvalid
+		}
+		var err error
+		partner, err = pkg.Encrypt([]byte(input.PartnerCode), s.Key)
+		if err != nil {
+			return err
+		}
+	}
+	if input.Token != "" {
+		if !validToken(input.Token) {
+			return errInvalid
+		}
+		var err error
+		encrypted, err = pkg.Encrypt([]byte(input.Token), s.Key)
+		if err != nil {
+			return err
+		}
+	}
+	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var scope models.Tenant
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id = ?", tenant).Take(&scope).Error; err != nil {
+			return err
+		}
+		if input.Enabled {
+			if err := tx.Model(&models.DropshipConnection{}).Where("tenant_id = ? AND provider = ? AND sandbox <> ? AND enabled = ?", tenant, provider, input.Sandbox, true).Update("enabled", false).Error; err != nil {
+				return err
+			}
+		}
+		var row models.DropshipConnection
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("tenant_id = ? AND provider = ? AND sandbox = ?", tenant, provider, input.Sandbox).Take(&row).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			if len(encrypted) == 0 || provider == "viettelpost" && len(webhook) == 0 {
+				return errConnect
+			}
+			return tx.Create(&models.DropshipConnection{
+				ID: uuid.NewString(), TenantID: tenant, Provider: provider, Token: encrypted,
+				ShopID: input.ShopID, PartnerCode: partner, WebhookSecret: webhook, Sandbox: input.Sandbox, Enabled: input.Enabled,
+			}).Error
+		}
+		if err != nil {
+			return err
+		}
+		if row.ShopID != input.ShopID {
+			var count int64
+			if err := tx.Model(&models.DropshipShipment{}).Where("connection_id = ?", row.ID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count != 0 {
+				return errState
+			}
+			if len(encrypted) == 0 {
+				return errConnect
+			}
+		}
+		fields := map[string]any{"enabled": input.Enabled, "sandbox": input.Sandbox, "shop_id": input.ShopID}
+		if len(encrypted) != 0 {
+			fields["token"] = encrypted
+		}
+		if len(partner) != 0 {
+			fields["partner_code"] = partner
+		}
+		if len(webhook) != 0 {
+			fields["webhook_secret"] = webhook
+		}
+		return tx.Model(&row).Updates(fields).Error
+	})
+}
+
+type GroupView struct {
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	CustomerCodes []string `json:"customer_codes"`
+}
+
+func activeGroups(database *gorm.DB, tenant string) *gorm.DB {
+	oa := database.Model(&models.Channel{}).Select("id").
+		Where("tenant_id = ? AND is_active = ? AND channel_type = ?", tenant, true, "zalo_oa")
+	return database.Model(&models.CRMGroup{}).Where("tenant_id = ? AND channel_id IN (?) AND TRIM(zalo_group_id) <> ''", tenant, oa)
+}
+
+func (s *Service) Groups(ctx context.Context, tenant string) ([]GroupView, error) {
+	return loadGroups(s.DB.WithContext(ctx), tenant, true)
+}
+
+func loadGroups(database *gorm.DB, tenant string, financialOnly bool) ([]GroupView, error) {
+	var groups []models.CRMGroup
+	if err := activeGroups(database, tenant).Select("id", "name", "customer_code").Order("name, id").Find(&groups).Error; err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(groups))
+	for _, group := range groups {
+		ids = append(ids, group.ID)
+	}
+	var links []models.CRMGroupCustomerCode
+	if len(ids) != 0 {
+		if err := database.Where("tenant_id = ? AND group_id IN ?", tenant, ids).Order("customer_code").Find(&links).Error; err != nil {
+			return nil, err
+		}
+	}
+	codes := make(map[string][]string, len(groups))
+	for _, link := range links {
+		codes[link.GroupID] = append(codes[link.GroupID], link.CustomerCode)
+	}
+	result := make([]GroupView, 0, len(groups))
+	for _, group := range groups {
+		all := uniqueCodes(append([]string{group.CustomerCode}, codes[group.ID]...))
+		if len(all) == 1 || !financialOnly && len(all) > 0 {
+			result = append(result, GroupView{group.ID, group.Name, all})
+		}
+	}
+	return result, nil
+}
+
+func uniqueCodes(values []string) []string {
+	out := make([]string, 0, len(values))
+	seen := map[string]bool{}
+	for _, code := range values {
+		code = strings.TrimSpace(code)
+		if code != "" && !seen[code] {
+			seen[code] = true
+			out = append(out, code)
+		}
+	}
+	return out
+}
+
+func resolveGroup(database *gorm.DB, tenant, groupID, code string, financial bool) (models.CRMGroup, error) {
+	var group models.CRMGroup
+	if err := activeGroups(database, tenant).Where("id = ?", groupID).Take(&group).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return group, errGroup
+		}
+		return group, err
+	}
+	values := []string{group.CustomerCode}
+	var codes []string
+	if err := database.Model(&models.CRMGroupCustomerCode{}).Where("tenant_id = ? AND group_id = ?", tenant, groupID).
+		Pluck("customer_code", &codes).Error; err != nil {
+		return group, err
+	}
+	all := uniqueCodes(append(values, codes...))
+	if !financial {
+		for _, linked := range all {
+			if linked == code {
+				return group, nil
+			}
+		}
+	}
+	if len(all) == 1 && all[0] == code {
+		return group, nil
+	}
+	return group, errGroup
+}
+
+func validateAddress(a *Address) bool {
+	values := []*string{&a.Name, &a.Phone, &a.Address, &a.Province, &a.District, &a.Ward, &a.Street}
+	for _, value := range values {
+		*value = strings.TrimSpace(*value)
+		if len(*value) > 500 || strings.ContainsAny(*value, "\x00\r\n") {
+			return false
+		}
+	}
+	return a.Name != "" && a.Address != "" && a.Province != "" && a.Ward != "" && phone.MatchString(a.Phone)
+}
+
+func validateInput(input *Input) error {
+	id, err := uuid.Parse(input.RequestID)
+	if err != nil || id.Version() != 4 || input.Sandbox == nil {
+		return errInvalid
+	}
+	input.RequestID = id.String()
+	input.CustomerCode, input.OrderReference = strings.TrimSpace(input.CustomerCode), strings.TrimSpace(input.OrderReference)
+	input.Parcel.Description = strings.TrimSpace(input.Parcel.Description)
+	p := input.Parcel
+	if input.CustomerCode == "" || len(input.CustomerCode) > 50 || strings.ContainsAny(input.CustomerCode, "\x00\r\n") ||
+		!safeRef.MatchString(input.OrderReference) || !validateAddress(&input.Recipient) ||
+		p.Description == "" || len(p.Description) > 250 || p.WeightGrams < 1 || p.WeightGrams > 50000 ||
+		p.LengthCM < 1 || p.WidthCM < 1 || p.HeightCM < 1 || p.LengthCM > 200 || p.WidthCM > 200 || p.HeightCM > 200 ||
+		p.DeclaredValue < 0 || p.DeclaredValue > 5000000 {
+		return errInvalid
+	}
+	if (input.Provider == "ghtk" || input.Provider == "viettelpost" || input.Provider == "vnpost" || input.Sender != (Address{})) && !validateAddress(&input.Sender) {
+		return errInvalid
+	}
+	if input.Provider == "viettelpost" {
+		input.Parcel.ServiceCode = strings.TrimSpace(input.Parcel.ServiceCode)
+		if !safeRef.MatchString(input.Parcel.ServiceCode) || len(input.Parcel.ServiceCode) > 20 ||
+			input.Sender.ProvinceID <= 0 || input.Sender.WardID <= 0 || input.Recipient.ProvinceID <= 0 || input.Recipient.WardID <= 0 ||
+			input.Sender.DistrictID < 0 || input.Recipient.DistrictID < 0 ||
+			len(input.Sender.Address) > 150 || len(input.Recipient.Address) > 150 {
+			return errInvalid
+		}
+	}
+	if input.Provider == "vnpost" {
+		input.Parcel.ServiceCode = strings.TrimSpace(input.Parcel.ServiceCode)
+		if !validToken(input.Parcel.ServiceCode) || len(input.Parcel.ServiceCode) > 20 {
+			return errInvalid
+		}
+		for _, address := range []Address{input.Sender, input.Recipient} {
+			if !validToken(address.ProvinceCode) || !validToken(address.WardCode) ||
+				len(address.ProvinceCode) > 20 || len(address.WardCode) > 20 ||
+				address.DistrictCode != "" && (!validToken(address.DistrictCode) || len(address.DistrictCode) > 20) {
+				return errInvalid
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Service) List(ctx context.Context, tenant string) ([]models.DropshipShipment, error) {
+	rows := make([]models.DropshipShipment, 0)
+	err := s.DB.WithContext(ctx).Where("tenant_id = ?", tenant).Order("created_at DESC, id DESC").Limit(250).Find(&rows).Error
+	return rows, err
+}
+
+// TenantEnabled restricts the dropship routes and UI to the configured BBI tenant.
+func TenantEnabled(tenant string) bool {
+	return bbiProductionTenant(tenant)
+}
+
+// The BBI accounting profile may only be used by its server-configured CQA tenant.
+func bbiProductionTenant(tenant string) bool {
+	configured := strings.TrimSpace(os.Getenv("CQA_DROPSHIP_BBI_TENANT_ID"))
+	id, err := uuid.Parse(configured)
+	return err == nil && id != uuid.Nil && id.String() == tenant
+}
+
+func (s *Service) Create(ctx context.Context, tenant, user string, input Input) (models.DropshipShipment, error) {
+	var row models.DropshipShipment
+	if !available(input.Provider) {
+		return row, errProvider
+	}
+	if err := validateInput(&input); err != nil {
+		return row, err
+	}
+	var accounting accountingScope
+	var accountingErr error
+	if !*input.Sandbox && bbiProductionTenant(tenant) {
+		accounting, accountingErr = prepareDropshipAccounting(ctx, s.DB, tenant, s.Key)
+	}
+	var connection models.DropshipConnection
+	var token string
+	var send bool
+	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Serializes booking admission against a change of shop or environment.
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("tenant_id = ? AND provider = ? AND enabled = ?", tenant, input.Provider, true).Take(&connection).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && !connection.Enabled {
+			return errConnect
+		}
+		if err != nil {
+			return err
+		}
+		if connection.Sandbox != *input.Sandbox {
+			return &Fault{409, "carrier_environment_changed"}
+		}
+		err = tx.Where("tenant_id = ? AND ((sandbox = ? AND order_reference = ?) OR request_id = ?)", tenant, connection.Sandbox, input.OrderReference, input.RequestID).Take(&row).Error
+		exists := err == nil
+		if exists && (row.OrderReference != input.OrderReference ||
+			row.Provider != input.Provider || row.ConnectionID != connection.ID || row.CRMGroupID != input.CRMGroupID || row.CustomerCode != input.CustomerCode) {
+			return errReference
+		}
+		if exists && row.State != "rejected" {
+			return nil
+		}
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		group, err := resolveGroup(tx, tenant, input.CRMGroupID, input.CustomerCode, true)
+		if err != nil {
+			return err
+		}
+		if !connection.Sandbox {
+			if !bbiProductionTenant(tenant) {
+				return errUnsupportedTenant
+			}
+			if crmowners.ChatHidesPrices(ctx, tx, tenant, group.ChannelID, group.ZaloGroupID) {
+				return &Fault{409, "debt_group_hides_prices"}
+			}
+			if accountingErr != nil || checkDropshipAccountingScope(ctx, tx, tenant, s.Key, accounting) != nil {
+				return &Fault{409, "dropship_erp_required"}
+			}
+			if _, err := paymentAccount(tx, tenant); err != nil {
+				return err
+			}
+		}
+		token, err = s.carrierToken(connection)
+		if err != nil {
+			return errConnect
+		}
+		send = true
+		if exists {
+			if row.AccountingBranch != accounting.Branch || row.AccountingScope != accounting.Fingerprint {
+				return &Fault{409, "dropship_erp_required"}
+			}
+			if row.ZaloGroupID != group.ZaloGroupID || row.ChannelID != group.ChannelID {
+				return errGroup
+			}
+			row.State = "creating"
+			return tx.Model(&row).Update("state", row.State).Error
+		}
+		row = models.DropshipShipment{
+			ID: uuid.NewString(), TenantID: tenant, ConnectionID: connection.ID, RequestID: input.RequestID, ClientRef: "DS" + strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:24]), Sandbox: connection.Sandbox,
+			OrderReference: input.OrderReference, Provider: input.Provider, CRMGroupID: group.ID, ChannelID: group.ChannelID,
+			ZaloGroupID: group.ZaloGroupID, CustomerCode: input.CustomerCode, CreatedBy: user, State: "creating", DebtState: "awaiting_fee",
+			AccountingBranch: accounting.Branch, AccountingScope: accounting.Fingerprint,
+		}
+		return tx.Create(&row).Error
+	})
+	if err != nil || !send {
+		return row, err
+	}
+	order, carrierErr := s.createOrder(ctx, connection, token, row.ClientRef, input)
+	// The booking can have succeeded even if the request disconnected. Persist
+	// the result with a separate bounded context to retain its reference.
+	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if carrierErr == nil {
+		updated, err := s.syncCarrier(persistCtx, row, order, true, nil)
+		if errors.Is(err, errBusy) {
+			return s.shipment(persistCtx, tenant, row.ID)
+		}
+		if err == nil {
+			return updated, nil
+		}
+	}
+	row.State = "unconfirmed"
+	if errors.Is(carrierErr, errCarrierRejected) {
+		row.State = "rejected"
+	}
+	if err := s.DB.WithContext(persistCtx).Model(&row).Where("state = ? AND version = ?", "creating", row.Version).
+		Update("state", row.State).Error; err != nil {
+		return row, err
+	}
+	return s.shipment(persistCtx, tenant, row.ID)
+}
+
+func (s *Service) shipment(ctx context.Context, tenant, id string) (models.DropshipShipment, error) {
+	var row models.DropshipShipment
+	err := s.DB.WithContext(ctx).Where("tenant_id = ? AND id = ?", tenant, id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return row, errMissing
+	}
+	return row, err
+}
+
+func validCarrierOrder(order CarrierOrder) bool {
+	return order.Code != "" && len(order.Code) <= 100 && !strings.ContainsAny(order.Code, "\r\n\x00") &&
+		len(order.Status) <= 100 && !strings.ContainsAny(order.Status, "\r\n\x00") &&
+		(order.Fee == nil || *order.Fee >= 0 && *order.Fee <= 9999999999999)
+}
+
+// A changed carrier charge requires a finance decision before another accounting
+// or QR action. Preserve the original job and its ERP document for that decision.
+func needsCarrierFeeReview(row models.DropshipShipment, order CarrierOrder) bool {
+	if row.Sandbox || row.FeeReview {
+		return false
+	}
+	if cancelledShipment(row.Provider, order.Status) || cancelledShipment(row.Provider, row.CarrierStatus) {
+		return true
+	}
+	return row.DebtState != "awaiting_fee" && order.Fee != nil && row.CarrierFee != nil && *order.Fee != *row.CarrierFee
+}
+
+func viettelTerminal(status string) bool {
+	switch status {
+	case "101", "107", "201", "501", "503", "504":
+		return true
+	}
+	return false
+}
+
+func (s *Service) Refresh(ctx context.Context, tenant, id, hint string) (models.DropshipShipment, error) {
+	row, err := s.shipment(ctx, tenant, id)
+	if err != nil {
+		return row, err
+	}
+	var connection models.DropshipConnection
+	if err := s.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", row.ConnectionID, tenant).Take(&connection).Error; err != nil {
+		return row, errConnect
+	}
+	code := row.CarrierCode
+	if code == "" {
+		code = hint
+	}
+	ref := row.ClientRef
+	if row.Origin == carrierOrigin {
+		ref = row.CarrierReference
+	}
+	order, err := s.lookupOrder(ctx, connection, ref, code)
+	if err != nil {
+		return row, errLookup
+	}
+	return s.saveCarrier(ctx, row, order)
+}
+
+func paymentAccount(database *gorm.DB, tenant string) (cloudifyorders.PaymentAccount, error) {
+	settings, err := cloudifyorders.LoadSettings(database, tenant)
+	if err != nil {
+		return cloudifyorders.PaymentAccount{}, err
+	}
+	if err := settings.PaymentAccount.Validate(); err != nil {
+		return cloudifyorders.PaymentAccount{}, errBank
+	}
+	return settings.PaymentAccount, nil
+}

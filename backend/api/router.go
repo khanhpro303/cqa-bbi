@@ -248,6 +248,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 		// Tenant-scoped routes
 		tenant := authed.Group("/tenants/:tenantId")
 		tenant.Use(middleware.TenantContext())
+		handlers.RegisterDropshipRoutes(api, tenant, cfg.EncryptionKey)
 		{
 			tenant.GET("", handlers.GetTenant)
 			tenant.GET("/me", handlers.GetTenantMe)

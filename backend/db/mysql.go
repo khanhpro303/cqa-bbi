@@ -54,6 +54,11 @@ func AutoMigrate() error {
 
 	err := DB.AutoMigrate(
 		&models.User{},
+		&models.DropshipConnection{},
+		&models.DropshipShipment{},
+		&models.DropshipDocument{},
+		&models.DropshipNotice{},
+		&models.DropshipVoucherJob{},
 		&models.FacebookIdentity{},
 		&models.FacebookAccountOAuthSession{},
 		&models.FacebookLoginOAuthSession{},

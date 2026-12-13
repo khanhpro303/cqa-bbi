@@ -86,3 +86,31 @@ it.each([
     clearTenantCache()
   }
 })
+
+it('requires server-enabled dropship and orders access through the existing tenant permissions response', async () => {
+  setActivePinia(createPinia())
+  clearTenantCache()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'cqa_access_token' ? 'local-test-token' : null })
+  api.get.mockImplementation(async (path: string) => {
+    if (path === '/tenants/tenant-off/me') return { data: { role: 'owner', permissions: '{}' } }
+    if (path === '/tenants/tenant-on/me') {
+      return { data: { role: 'member', permissions: '{"orders":"r"}', dropship_enabled: true } }
+    }
+    if (path === '/tenants/tenant-no-orders/me') {
+      return { data: { role: 'member', permissions: '{}', dropship_enabled: true } }
+    }
+    return { data: {} }
+  })
+
+  try {
+    await router.push('/tenant-off/dropship')
+    expect(router.currentRoute.value.path).toBe('/tenant-off')
+    await router.push('/tenant-on/dropship')
+    expect(router.currentRoute.value.name).toBe('dropship')
+    await router.push('/tenant-no-orders/dropship')
+    expect(router.currentRoute.value.path).toBe('/tenant-no-orders')
+  } finally {
+    vi.unstubAllGlobals()
+    clearTenantCache()
+  }
+})

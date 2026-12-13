@@ -156,6 +156,12 @@ const router = createRouter({
           meta: { anyPerm: ['crm', 'orders'] },
         },
         {
+          path: 'dropship',
+          name: 'dropship',
+          component: () => import('../views/Dropship.vue'),
+          meta: { perm: 'orders', requiresDropship: true },
+        },
+        {
           path: 'users',
           name: 'users',
           component: () => import('../views/Users.vue'),
@@ -233,6 +239,10 @@ router.beforeEach(async (to) => {
       validTenantIds.add(tid)
     } catch {
       return { name: 'not-found' }
+    }
+
+    if (to.meta.requiresDropship && !permissions.dropshipEnabled) {
+      return { path: `/${tid}` }
     }
 
     // Check permission for tenant routes

@@ -36,6 +36,7 @@ jobs:
         image: mysql:8.0
         env:
           MYSQL_ROOT_PASSWORD: cqa-ci-test
+          MYSQL_DATABASE: cqa_dropship_test
           MYSQL_ROOT_HOST: '%'
         ports:
           - 3306:3306
@@ -69,6 +70,7 @@ jobs:
       - name: Test backend and MySQL integration
         working-directory: backend
         env:
+          CQA_DROPSHIP_TEST_MYSQL_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/cqa_dropship_test?parseTime=true&loc=UTC&charset=utf8mb4
           MESSENGER_LABELS_TEST_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/?parseTime=true
           MESSENGER_JOURNEY_TEST_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/?parseTime=true
         run: |
