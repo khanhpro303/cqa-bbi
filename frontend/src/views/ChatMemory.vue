@@ -12,8 +12,30 @@
     </v-tabs>
 
     <!-- Complaint cases -->
-    <v-card v-if="tab === 'cases' && canCases" class="pa-4">
-      <CasesPanel :tenant-id="tenantId" :deleted-session-id="deletedSessionId" @open-session="openSessionById" @open-conversation="openConversation" />
+    <v-card v-if="tab === 'cases' && canCases" class="pa-3 pa-md-4">
+      <div v-if="complaintView === 'list'" class="d-flex justify-end mb-3">
+        <v-btn-toggle v-model="complaintView" mandatory density="compact" variant="outlined" color="primary">
+          <v-btn value="board" prepend-icon="mdi-view-column-outline">Kanban</v-btn>
+          <v-btn value="list" prepend-icon="mdi-format-list-bulleted">Danh sách</v-btn>
+        </v-btn-toggle>
+      </div>
+      <ManagedInternalWorkBoard
+        v-if="complaintView === 'board'"
+        :tenant-id="tenantId"
+        case-kind="complaint"
+        :can-move-cards="canEditCases"
+        :deleted-session-id="deletedSessionId"
+        @open-session="openSessionById"
+        @open-conversation="openConversation"
+      >
+        <template #view-switch>
+          <v-btn-toggle v-model="complaintView" mandatory density="compact" variant="outlined" color="primary" class="internal-work-view-switch">
+            <v-btn value="board" aria-label="Kanban"><v-icon>mdi-view-column-outline</v-icon><span class="d-none d-sm-inline ml-2">Kanban</span></v-btn>
+            <v-btn value="list" aria-label="Danh sách"><v-icon>mdi-format-list-bulleted</v-icon><span class="d-none d-sm-inline ml-2">Danh sách</span></v-btn>
+          </v-btn-toggle>
+        </template>
+      </ManagedInternalWorkBoard>
+      <CasesPanel v-else :tenant-id="tenantId" :deleted-session-id="deletedSessionId" @open-session="openSessionById" @open-conversation="openConversation" />
     </v-card>
 
     <v-card v-if="tab === 'internal-work' && canInternalWork" class="pa-3 pa-md-4">
@@ -364,12 +386,14 @@ const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
 const tenantId = computed(() => route.params.tenantId as string)
+const complaintView = ref<'board' | 'list'>('board')
 const internalWorkView = ref<'board' | 'list'>('board')
 const perPage = 20
 
 const authStore = useAuthStore()
 // Complaint cases, chat history, and product recommendation insights have separate permissions.
 const canCases = computed(() => authStore.canView('cases'))
+const canEditCases = computed(() => hasTenantPermission(authStore.tenantPerms, 'cases', 'w'))
 const canInternalWork = computed(() => !!authStore.tenantPerms?.role)
 const canMessages = computed(() => authStore.canView('messages'))
 const canDeleteMemory = computed(() => hasTenantPermission(authStore.tenantPerms, 'messages', 'd'))

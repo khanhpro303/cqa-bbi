@@ -130,6 +130,47 @@ describe('managed internal work board', () => {
     expect(wrapper.text()).toContain('Đã chuyển sang Đang làm')
   })
 
+  it('uses the shared board and complaint API for complaint cards', async () => {
+    const base = '/tenants/t1/customer-cases/board'
+    const complaint = {
+      id: 'case-1', title: 'Giao thiếu hàng', status: 'open', receipt_code: 'KN0001',
+      attachment_count: 2, customer_name: 'Chị An', customer_code: 'KH001', created_at: '2020-01-01T00:00:00Z',
+    }
+    mocks.get.mockResolvedValue({ data: { data: [complaint], lists: boardLists, placements: [], can_edit_lists: true } })
+    mocks.put.mockResolvedValue({ data: {
+      item: { ...complaint, status: 'in_progress' },
+      ranks: [{ case_id: complaint.id, list_id: 'l-doing', position: 1, pinned: true }],
+    } })
+    const complaintBoard = shallowMount(ManagedInternalWorkBoard, {
+      props: { tenantId: 't1', caseKind: 'complaint' },
+      global: { renderStubDefaultSlot: true, stubs: { InternalWorkBoardCard: false } },
+    })
+    await flushPromises()
+    expect(mocks.get).toHaveBeenCalledExactlyOnceWith(base)
+    expect(cardsIn(complaintBoard, 'l-new')).toEqual(['case-1'])
+    expect(complaintBoard.get('[data-testid="managed-work-case-1"]').text()).toContain('2 tệp')
+    expect(complaintBoard.get('[data-testid="managed-work-case-1"]').text()).toContain('Quá hạn')
+    expect(complaintBoard.find('[data-testid="managed-work-create"]').exists()).toBe(false)
+
+    const vm = complaintBoard.vm as any
+    vm.search = '#KN0001'
+    await flushPromises()
+    expect(cardsIn(complaintBoard, 'l-new')).toEqual(['case-1'])
+    await vm.placeCard(vm.items[0], vm.lists[2], null)
+    expect(mocks.put).toHaveBeenCalledExactlyOnceWith(`${base}/cards/case-1`,
+      { list_id: 'l-doing', before_id: '', from_status: 'open', version: 0 })
+    expect(cardsIn(complaintBoard, 'l-doing')).toEqual(['case-1'])
+
+    await complaintBoard.get('[data-testid="managed-work-case-1"] button').trigger('click')
+    expect(complaintBoard.getComponent(CaseDialog).props()).toMatchObject({
+      caseKind: 'complaint', caseId: 'case-1', modelValue: true,
+    })
+    await complaintBoard.setProps({ canMoveCards: false })
+    expect(complaintBoard.get('[data-testid="managed-work-case-1"]').attributes('draggable')).toBe('false')
+    await vm.placeCard(vm.items[0], vm.lists[0], null)
+    expect(mocks.put).toHaveBeenCalledTimes(1)
+  })
+
   it('drops a dragged card at the end of another list, and does nothing for a drop back in place or outside the lists', async () => {
     serveBoard([{ ...items[1], id: 'chau' }, { ...items[1], id: 'other', position: 9 }])
     mocks.put.mockResolvedValue({ data: { item: { ...items[1], id: 'chau' }, ranks: [{ case_id: 'chau', list_id: 'l-today', position: 1024, pinned: true }], renumbered: false } })

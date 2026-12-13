@@ -51,9 +51,15 @@ var boardDefaultLists = []struct{ Name, Status, Color string }{
 	{"Đã xong", "resolved", "green"},
 }
 
+var complaintBoardDefaultLists = []struct{ Name, Status, Color string }{
+	{"Mới", "open", "slate"},
+	{"Đang xử lý", "in_progress", "amber"},
+	{"Đã xử lý", "resolved", "green"},
+}
+
 type BoardListInput struct {
-	TenantID, UserID, ListID string
-	Name, Status, Color      *string
+	TenantID, UserID, ListID, CaseKind string
+	Name, Status, Color                *string
 }
 
 // BoardRank is a card's saved order in one list. Pinned marks the list a
@@ -69,7 +75,7 @@ type BoardRank struct {
 // when BeforeID is empty. A list of another status changes the work's status
 // in the same transaction as the move.
 type BoardMoveInput struct {
-	TenantID, UserID, CaseID, ListID, BeforeID string
+	TenantID, UserID, CaseID, ListID, BeforeID, CaseKind string
 	// FromStatus is the status the person saw. Version is the managed work's
 	// version. They keep a status change from overwriting a newer edit.
 	FromStatus string
@@ -78,7 +84,9 @@ type BoardMoveInput struct {
 	// LegacyStatus changes the status of work that has no managed row (older
 	// Internbot work), the way the case editor does. Without it such work
 	// can only move between lists of its own status.
-	LegacyStatus func(tx *gorm.DB, work models.CustomerCase, status string, at time.Time) error
+	LegacyStatus   func(tx *gorm.DB, work models.CustomerCase, status string, at time.Time) error
+	RequireVisible func(tx *gorm.DB, caseID string) error
+	LoadItem       func(ctx context.Context, caseID string) (ManagedWorkView, error)
 }
 
 // BoardMoveResult is the moved work, the card's ranks after the move, and
@@ -110,21 +118,33 @@ func cleanBoardListName(name string) (string, bool) {
 	return name, count > 0 && count <= BoardListNameMaxRunes
 }
 
-func boardListOrder(tx *gorm.DB, tenantID string) *gorm.DB {
-	return tx.Where("tenant_id = ?", tenantID).Order("position, created_at, id")
+func boardCaseKind(caseKind string) string {
+	if caseKind == "" {
+		return Kind
+	}
+	return caseKind
+}
+
+func boardListOrder(tx *gorm.DB, tenantID, caseKind string) *gorm.DB {
+	return tx.Where("tenant_id = ? AND case_kind = ?", tenantID, boardCaseKind(caseKind)).Order("position, created_at, id")
 }
 
 // ListBoardLists returns the tenant's lists in order and creates the three
 // default lists the first time a tenant opens the board.
 func ListBoardLists(ctx context.Context, tenantID string) ([]models.InternalWorkBoardList, error) {
+	return ListBoardListsFor(ctx, tenantID, Kind)
+}
+
+func ListBoardListsFor(ctx context.Context, tenantID, caseKind string) ([]models.InternalWorkBoardList, error) {
 	lists := []models.InternalWorkBoardList{}
 	conn := db.DB.WithContext(ctx)
-	if err := boardListOrder(conn, tenantID).Find(&lists).Error; err != nil || len(lists) > 0 {
+	caseKind = boardCaseKind(caseKind)
+	if err := boardListOrder(conn, tenantID, caseKind).Find(&lists).Error; err != nil || len(lists) > 0 {
 		return lists, err
 	}
 	err := conn.Transaction(func(tx *gorm.DB) error {
 		var err error
-		lists, err = lockBoardLists(tx, tenantID)
+		lists, err = lockBoardLists(tx, tenantID, caseKind)
 		return err
 	})
 	return lists, err
@@ -132,19 +152,24 @@ func ListBoardLists(ctx context.Context, tenantID string) ([]models.InternalWork
 
 // lockBoardLists serializes list changes on the tenant row, seeds the default
 // lists when none exist, and returns the lists in order.
-func lockBoardLists(tx *gorm.DB, tenantID string) ([]models.InternalWorkBoardList, error) {
+func lockBoardLists(tx *gorm.DB, tenantID, caseKind string) ([]models.InternalWorkBoardList, error) {
+	caseKind = boardCaseKind(caseKind)
 	var tenant models.Tenant
 	if err := tx.Select("id").Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", tenantID).Take(&tenant).Error; err != nil {
 		return nil, err
 	}
 	lists := []models.InternalWorkBoardList{}
-	if err := boardListOrder(tx, tenantID).Find(&lists).Error; err != nil || len(lists) > 0 {
+	if err := boardListOrder(tx, tenantID, caseKind).Find(&lists).Error; err != nil || len(lists) > 0 {
 		return lists, err
 	}
 	now := time.Now().UTC()
-	for i, list := range boardDefaultLists {
+	defaults := boardDefaultLists
+	if caseKind == "complaint" {
+		defaults = complaintBoardDefaultLists
+	}
+	for i, list := range defaults {
 		lists = append(lists, models.InternalWorkBoardList{
-			ID: pkg.NewUUID(), TenantID: tenantID, Name: list.Name, Status: list.Status, Color: list.Color,
+			ID: pkg.NewUUID(), TenantID: tenantID, CaseKind: caseKind, Name: list.Name, Status: list.Status, Color: list.Color,
 			Position: i, CreatedAt: now, UpdatedAt: now,
 		})
 	}
@@ -167,8 +192,9 @@ func CreateBoardList(ctx context.Context, input BoardListInput) (models.Internal
 		}
 		color = *input.Color
 	}
+	input.CaseKind = boardCaseKind(input.CaseKind)
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		lists, err := lockBoardLists(tx, input.TenantID)
+		lists, err := lockBoardLists(tx, input.TenantID, input.CaseKind)
 		if err != nil {
 			return err
 		}
@@ -177,7 +203,7 @@ func CreateBoardList(ctx context.Context, input BoardListInput) (models.Internal
 		}
 		now := time.Now().UTC()
 		list = models.InternalWorkBoardList{
-			ID: pkg.NewUUID(), TenantID: input.TenantID, Name: name, Status: *input.Status, Color: color,
+			ID: pkg.NewUUID(), TenantID: input.TenantID, CaseKind: input.CaseKind, Name: name, Status: *input.Status, Color: color,
 			Position: lists[len(lists)-1].Position + 1, CreatedBy: input.UserID, CreatedAt: now, UpdatedAt: now,
 		}
 		return tx.Create(&list).Error
@@ -206,17 +232,18 @@ func UpdateBoardList(ctx context.Context, input BoardListInput) (models.Internal
 		}
 		updates["color"] = *input.Color
 	}
+	input.CaseKind = boardCaseKind(input.CaseKind)
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := lockBoardLists(tx, input.TenantID); err != nil {
+		if _, err := lockBoardLists(tx, input.TenantID, input.CaseKind); err != nil {
 			return err
 		}
-		if err := tx.Where("tenant_id = ? AND id = ?", input.TenantID, input.ListID).Take(&list).Error; err != nil {
+		if err := tx.Where("tenant_id = ? AND case_kind = ? AND id = ?", input.TenantID, input.CaseKind, input.ListID).Take(&list).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&list).Updates(updates).Error; err != nil {
 			return err
 		}
-		return tx.Where("tenant_id = ? AND id = ?", input.TenantID, input.ListID).Take(&list).Error
+		return tx.Where("tenant_id = ? AND case_kind = ? AND id = ?", input.TenantID, input.CaseKind, input.ListID).Take(&list).Error
 	})
 	return list, err
 }
@@ -224,8 +251,13 @@ func UpdateBoardList(ctx context.Context, input BoardListInput) (models.Internal
 // DeleteBoardList removes a list. Its cards move, in order, to the end of the
 // first remaining list of the same status; their work is not changed.
 func DeleteBoardList(ctx context.Context, tenantID, listID string) error {
+	return DeleteBoardListFor(ctx, tenantID, Kind, listID)
+}
+
+func DeleteBoardListFor(ctx context.Context, tenantID, caseKind, listID string) error {
+	caseKind = boardCaseKind(caseKind)
 	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		lists, err := lockBoardLists(tx, tenantID)
+		lists, err := lockBoardLists(tx, tenantID, caseKind)
 		if err != nil {
 			return err
 		}
@@ -249,10 +281,10 @@ func DeleteBoardList(ctx context.Context, tenantID, listID string) error {
 		} else if target.Status != "cancelled" {
 			return ErrBoardLastList
 		}
-		if err := tx.Where("tenant_id = ? AND list_id = ?", tenantID, listID).Delete(&models.InternalWorkBoardRank{}).Error; err != nil {
+		if err := tx.Where("tenant_id = ? AND case_kind = ? AND list_id = ?", tenantID, caseKind, listID).Delete(&models.InternalWorkBoardRank{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("tenant_id = ? AND id = ?", tenantID, listID).Delete(&models.InternalWorkBoardList{}).Error
+		return tx.Where("tenant_id = ? AND case_kind = ? AND id = ?", tenantID, caseKind, listID).Delete(&models.InternalWorkBoardList{}).Error
 	}, boardTxOptions)
 }
 
@@ -273,7 +305,7 @@ func appendBoardCards(tx *gorm.DB, tenantID string, layout boardLayout, from, to
 	}
 	ranks := make([]models.InternalWorkBoardRank, 0, len(moving))
 	for i, card := range moving {
-		ranks = append(ranks, models.InternalWorkBoardRank{TenantID: tenantID, CaseID: card.ID, ListID: to.ID,
+		ranks = append(ranks, models.InternalWorkBoardRank{TenantID: tenantID, CaseKind: to.CaseKind, CaseID: card.ID, ListID: to.ID,
 			Position: keys[i], UpdatedAt: at})
 	}
 	return saveBoardRanks(tx, ranks)
@@ -281,9 +313,14 @@ func appendBoardCards(tx *gorm.DB, tenantID string, layout boardLayout, from, to
 
 // ReorderBoardLists saves the column order. ids must name every list once.
 func ReorderBoardLists(ctx context.Context, tenantID string, ids []string) ([]models.InternalWorkBoardList, error) {
+	return ReorderBoardListsFor(ctx, tenantID, Kind, ids)
+}
+
+func ReorderBoardListsFor(ctx context.Context, tenantID, caseKind string, ids []string) ([]models.InternalWorkBoardList, error) {
+	caseKind = boardCaseKind(caseKind)
 	var result []models.InternalWorkBoardList
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		lists, err := lockBoardLists(tx, tenantID)
+		lists, err := lockBoardLists(tx, tenantID, caseKind)
 		if err != nil {
 			return err
 		}
@@ -300,25 +337,40 @@ func ReorderBoardLists(ctx context.Context, tenantID string, ids []string) ([]mo
 				return ErrBoardStale
 			}
 			delete(known, id)
-			if err := tx.Model(&models.InternalWorkBoardList{}).Where("tenant_id = ? AND id = ?", tenantID, id).
+			if err := tx.Model(&models.InternalWorkBoardList{}).Where("tenant_id = ? AND case_kind = ? AND id = ?", tenantID, caseKind, id).
 				Updates(map[string]any{"position": i, "updated_at": now}).Error; err != nil {
 				return err
 			}
 		}
-		return boardListOrder(tx, tenantID).Find(&result).Error
+		return boardListOrder(tx, tenantID, caseKind).Find(&result).Error
 	})
 	return result, err
 }
 
 // BoardRanks returns the saved ranks of the listed cards.
 func BoardRanks(ctx context.Context, tenantID string, caseIDs []string) ([]BoardRank, error) {
+	return BoardRanksFor(ctx, tenantID, Kind, caseIDs)
+}
+
+func BoardRanksFor(ctx context.Context, tenantID, caseKind string, caseIDs []string) ([]BoardRank, error) {
 	ranks := []BoardRank{}
 	if len(caseIDs) == 0 {
 		return ranks, nil
 	}
 	err := db.DB.WithContext(ctx).Model(&models.InternalWorkBoardRank{}).
 		Select("case_id, list_id, position, pinned").
-		Where("tenant_id = ? AND case_id IN ?", tenantID, caseIDs).
+		Where("tenant_id = ? AND case_kind = ? AND case_id IN ?", tenantID, boardCaseKind(caseKind), caseIDs).
+		Order("case_id, list_id").Scan(&ranks).Error
+	return ranks, err
+}
+
+// BoardRanksForVisibleCases avoids a large IN list while preserving the
+// caller's visibility query as a database subquery.
+func BoardRanksForVisibleCases(ctx context.Context, tenantID, caseKind string, visibleCases *gorm.DB) ([]BoardRank, error) {
+	ranks := []BoardRank{}
+	err := db.DB.WithContext(ctx).Model(&models.InternalWorkBoardRank{}).
+		Select("case_id, list_id, position, pinned").
+		Where("tenant_id = ? AND case_kind = ? AND case_id IN (?)", tenantID, boardCaseKind(caseKind), visibleCases).
 		Order("case_id, list_id").Scan(&ranks).Error
 	return ranks, err
 }
@@ -389,7 +441,7 @@ func boardListCards(tx *gorm.DB, tenantID string, layout boardLayout, list model
 			r.list_id AS rank_list, r.position AS rank_position, r.pinned AS rank_pinned`).
 		Joins("LEFT JOIN managed_internal_works m ON m.tenant_id = cc.tenant_id AND m.case_id = cc.id").
 		Joins("LEFT JOIN internal_work_board_ranks r ON r.tenant_id = cc.tenant_id AND r.case_id = cc.id AND r.list_id IN ?", sameStatus).
-		Where("cc.tenant_id = ? AND cc.case_kind = ? AND cc.status = ?", tenantID, Kind, list.Status).
+		Where("cc.tenant_id = ? AND cc.case_kind = ? AND cc.status = ?", tenantID, list.CaseKind, list.Status).
 		Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -462,7 +514,7 @@ func spreadBoardCards(tx *gorm.DB, tenantID string, list models.InternalWorkBoar
 	spread := make([]models.InternalWorkBoardRank, 0, len(cards))
 	for i := range cards {
 		cards[i].key = float64(i+1) * boardStep
-		spread = append(spread, models.InternalWorkBoardRank{TenantID: tenantID, CaseID: cards[i].ID,
+		spread = append(spread, models.InternalWorkBoardRank{TenantID: tenantID, CaseKind: list.CaseKind, CaseID: cards[i].ID,
 			ListID: list.ID, Position: cards[i].key, UpdatedAt: at})
 	}
 	return saveBoardRanks(tx, spread)
@@ -472,9 +524,9 @@ func spreadBoardCards(tx *gorm.DB, tenantID string, list models.InternalWorkBoar
 // move. Callers already hold the tenant row in share mode and the moved
 // work's row; list changes hold the tenant row exclusively instead, so moves
 // and list changes never interleave and two moves queue here.
-func lockBoardListRows(tx *gorm.DB, tenantID string) (boardLayout, error) {
+func lockBoardListRows(tx *gorm.DB, tenantID, caseKind string) (boardLayout, error) {
 	lists := []models.InternalWorkBoardList{}
-	if err := boardListOrder(tx.Clauses(clause.Locking{Strength: "UPDATE"}), tenantID).Find(&lists).Error; err != nil {
+	if err := boardListOrder(tx.Clauses(clause.Locking{Strength: "UPDATE"}), tenantID, caseKind).Find(&lists).Error; err != nil {
 		return boardLayout{}, err
 	}
 	return newBoardLayout(lists), nil
@@ -521,19 +573,34 @@ func MoveBoardCard(ctx context.Context, input BoardMoveInput) (BoardMoveResult, 
 		input.At = time.Now()
 	}
 	input.At = input.At.UTC()
+	input.CaseKind = boardCaseKind(input.CaseKind)
 	conn := db.DB.WithContext(ctx)
 	scope := ManagedWorkScope{TenantID: input.TenantID, UserID: input.UserID}
+	if input.RequireVisible == nil {
+		if input.CaseKind != Kind {
+			return result, ErrManagedInvalid
+		}
+		input.RequireVisible = func(tx *gorm.DB, caseID string) error { return requireVisibleWork(tx, scope, caseID) }
+	}
+	if input.LoadItem == nil {
+		if input.CaseKind != Kind {
+			return result, ErrManagedInvalid
+		}
+		input.LoadItem = func(ctx context.Context, caseID string) (ManagedWorkView, error) {
+			return getScopedWork(ctx, scope, caseID, true)
+		}
+	}
 	// Hidden work answers "not found" before anything else can tell it apart.
-	if err := requireVisibleWork(conn, scope, input.CaseID); err != nil {
+	if err := input.RequireVisible(conn, input.CaseID); err != nil {
 		return result, err
 	}
 	var work models.CustomerCase
 	if err := conn.Select("id", "status", "work_source").
-		Where("tenant_id = ? AND id = ? AND case_kind = ?", input.TenantID, input.CaseID, Kind).Take(&work).Error; err != nil {
+		Where("tenant_id = ? AND id = ? AND case_kind = ?", input.TenantID, input.CaseID, input.CaseKind).Take(&work).Error; err != nil {
 		return result, err
 	}
 	var list models.InternalWorkBoardList
-	if err := conn.Where("tenant_id = ? AND id = ?", input.TenantID, input.ListID).Take(&list).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := conn.Where("tenant_id = ? AND case_kind = ? AND id = ?", input.TenantID, input.CaseKind, input.ListID).Take(&list).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return result, ErrBoardStale
 	} else if err != nil {
 		return result, err
@@ -543,7 +610,7 @@ func MoveBoardCard(ctx context.Context, input BoardMoveInput) (BoardMoveResult, 
 		result.Ranks, result.Renumbered = ranks, renumbered
 		return err
 	}
-	if work.WorkSource == ManagedWorkSource && work.Status != list.Status {
+	if input.CaseKind == Kind && work.WorkSource == ManagedWorkSource && work.Status != list.Status {
 		if input.Version == 0 || work.Status != input.FromStatus {
 			return BoardMoveResult{}, ErrManagedConflict
 		}
@@ -565,10 +632,10 @@ func MoveBoardCard(ctx context.Context, input BoardMoveInput) (BoardMoveResult, 
 		}
 		var locked models.CustomerCase
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "tenant_id", "status", "work_source").
-			Where("tenant_id = ? AND id = ? AND case_kind = ?", input.TenantID, input.CaseID, Kind).Take(&locked).Error; err != nil {
+			Where("tenant_id = ? AND id = ? AND case_kind = ?", input.TenantID, input.CaseID, input.CaseKind).Take(&locked).Error; err != nil {
 			return err
 		}
-		if err := requireVisibleWork(tx, scope, input.CaseID); err != nil {
+		if err := input.RequireVisible(tx, input.CaseID); err != nil {
 			return err
 		}
 		// The person moved the card as they saw it; a newer status wins.
@@ -593,7 +660,7 @@ func MoveBoardCard(ctx context.Context, input BoardMoveInput) (BoardMoveResult, 
 	if err != nil {
 		return BoardMoveResult{}, err
 	}
-	item, err := getScopedWork(ctx, scope, input.CaseID, true)
+	item, err := input.LoadItem(ctx, input.CaseID)
 	result.Item = item
 	return result, err
 }
@@ -618,7 +685,7 @@ func requireVisibleWork(tx *gorm.DB, scope ManagedWorkScope, caseID string) erro
 // BeforeID or at the end. The card already has status; the caller holds the
 // tenant row (share) and the card's row.
 func placeBoardCard(tx *gorm.DB, scope ManagedWorkScope, input BoardMoveInput, status string) ([]BoardRank, bool, error) {
-	layout, err := lockBoardListRows(tx, input.TenantID)
+	layout, err := lockBoardListRows(tx, input.TenantID, input.CaseKind)
 	if err != nil {
 		return nil, false, err
 	}
@@ -632,7 +699,7 @@ func placeBoardCard(tx *gorm.DB, scope ManagedWorkScope, input BoardMoveInput, s
 	// The anchor is a card this person can see; hidden work answers the same
 	// as a card that has moved away, so its existence does not leak.
 	if input.BeforeID != "" {
-		if err := requireVisibleWork(tx, scope, input.BeforeID); errors.Is(err, gorm.ErrRecordNotFound) {
+		if err := input.RequireVisible(tx, input.BeforeID); errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, false, ErrBoardStale
 		} else if err != nil {
 			return nil, false, err
@@ -673,11 +740,11 @@ func placeBoardCard(tx *gorm.DB, scope ManagedWorkScope, input BoardMoveInput, s
 		}
 	}
 	if err := tx.Model(&models.InternalWorkBoardRank{}).
-		Where("tenant_id = ? AND case_id = ? AND list_id <> ? AND pinned = ?", input.TenantID, input.CaseID, list.ID, true).
+		Where("tenant_id = ? AND case_kind = ? AND case_id = ? AND list_id <> ? AND pinned = ?", input.TenantID, input.CaseKind, input.CaseID, list.ID, true).
 		Update("pinned", false).Error; err != nil {
 		return nil, false, err
 	}
-	pinned := models.InternalWorkBoardRank{TenantID: input.TenantID, CaseID: input.CaseID, ListID: list.ID,
+	pinned := models.InternalWorkBoardRank{TenantID: input.TenantID, CaseKind: input.CaseKind, CaseID: input.CaseID, ListID: list.ID,
 		Position: key, Pinned: true, UpdatedBy: input.UserID, UpdatedAt: input.At}
 	if err := tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "case_id"}, {Name: "list_id"}},
@@ -687,14 +754,14 @@ func placeBoardCard(tx *gorm.DB, scope ManagedWorkScope, input BoardMoveInput, s
 	}
 	ranks := []BoardRank{}
 	err = tx.Model(&models.InternalWorkBoardRank{}).Select("case_id, list_id, position, pinned").
-		Where("tenant_id = ? AND case_id = ?", input.TenantID, input.CaseID).Order("list_id").Scan(&ranks).Error
+		Where("tenant_id = ? AND case_kind = ? AND case_id = ?", input.TenantID, input.CaseKind, input.CaseID).Order("list_id").Scan(&ranks).Error
 	return ranks, renumbered, err
 }
 
 // placeNewBoardCards pins work created from a list's "add" button to the end
 // of that list, in creation order, inside the creating transaction.
 func placeNewBoardCards(tx *gorm.DB, tenantID, listID string, caseIDs []string, at time.Time) error {
-	layout, err := lockBoardListRows(tx, tenantID)
+	layout, err := lockBoardListRows(tx, tenantID, Kind)
 	if err != nil {
 		return err
 	}
@@ -725,7 +792,7 @@ func placeNewBoardCards(tx *gorm.DB, tenantID, listID string, caseIDs []string, 
 	}
 	ranks := make([]models.InternalWorkBoardRank, 0, len(caseIDs))
 	for i, id := range caseIDs {
-		ranks = append(ranks, models.InternalWorkBoardRank{TenantID: tenantID, CaseID: id, ListID: list.ID,
+		ranks = append(ranks, models.InternalWorkBoardRank{TenantID: tenantID, CaseKind: Kind, CaseID: id, ListID: list.ID,
 			Position: keys[i], Pinned: true, UpdatedAt: at})
 	}
 	return tx.Create(&ranks).Error

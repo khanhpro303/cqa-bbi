@@ -2,7 +2,7 @@
   <!-- Mouse: the whole card drags and opens on click. Keyboard and screen
        readers: the title is a native button, and the menu moves the card. -->
   <article
-    :draggable="!saving"
+    :draggable="canMove && !saving"
     class="work-card"
     :class="{ 'work-card--overdue': overdue, 'work-card--done': done, 'work-card--lifted': lifted, 'work-card--saving': saving }"
     :aria-busy="saving ? 'true' : undefined"
@@ -20,8 +20,8 @@
         @click.stop="$emit('open')">{{ item.title }}</button>
     </h3>
     <p v-if="item.detail" class="work-card-detail" :title="item.detail">{{ item.detail }}</p>
-    <div class="work-card-badges">
-      <span class="work-badge" :class="{ 'work-badge--overdue': overdue, 'work-badge--done': done && item.due_at }" :title="item.due_at ? `Hạn hoàn thành: ${fullDate(item.due_at)}` : 'Chưa có hạn'">
+    <div v-if="showDueDate || item.eta || showReminder || item.attachment_count" class="work-card-badges">
+      <span v-if="showDueDate" class="work-badge" :class="{ 'work-badge--overdue': overdue, 'work-badge--done': done && item.due_at }" :title="item.due_at ? `Hạn hoàn thành: ${fullDate(item.due_at)}` : 'Chưa có hạn'">
         <v-icon size="14">{{ done ? 'mdi-check-circle-outline' : 'mdi-clock-outline' }}</v-icon>{{ item.due_at ? shortDate(item.due_at) : 'Chưa có hạn' }}
       </span>
       <span v-if="item.eta" class="work-badge" :title="`Dự kiến xong: ${fullDate(item.eta)}`">
@@ -42,7 +42,7 @@
       </span>
     </footer>
     <v-progress-circular v-if="saving" class="work-card-saving" indeterminate size="16" width="2" aria-label="Đang lưu" />
-    <v-menu v-else location="bottom end">
+    <v-menu v-else-if="canMove" location="bottom end">
       <template #activator="{ props: menuProps }">
         <v-btn v-bind="menuProps" class="work-card-menu" icon="mdi-dots-horizontal" size="x-small" variant="flat"
           :ripple="false" :aria-label="`Thao tác với thẻ ${item.title}`" @click.stop @keydown.stop />
@@ -72,7 +72,7 @@ export interface BoardCardItem {
   assignee_name?: string; due_at?: string | null; eta?: string | null; next_reminder_at?: string | null; attachment_count?: number
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   item: BoardCardItem
   lists: BoardList[]
   listId: string
@@ -82,7 +82,9 @@ const props = defineProps<{
   saving?: boolean
   canMoveUp: boolean
   canMoveDown: boolean
-}>()
+  canMove?: boolean
+  showDueDate?: boolean
+}>(), { canMove: true, showDueDate: true })
 defineEmits<{
   open: []
   'move-to': [listId: string]
