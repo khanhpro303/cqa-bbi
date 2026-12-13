@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,30 +20,61 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func TestInternalWorkAssignsOnlyAGroundedNativeTag(t *testing.T) {
-	mentions := []InternalWorkMention{{UserID: "20003", DisplayName: "Bbi - Châu"}}
+func TestInternalWorkDecisionKeepsTheModelsStaffChoice(t *testing.T) {
+	staff := []InternalWorkMention{{UserID: "20003", DisplayName: "Bbi Mia Huệ"}, {UserID: "20004", DisplayName: "Hue Vi"}}
 	for _, tc := range []struct {
-		name, message, quote string
-		mentions             []InternalWorkMention
-		want                 int
+		name     string
+		assignee int
+		mentions []InternalWorkMention
+		want     int
 	}{
-		{"direct request", "@Bbi - Châu\nnhờ kho soạn giúp chị", "@Bbi - Châu nhờ kho soạn giúp chị", mentions, 1},
-		{"bare name", "Nhắc @Bbi - Châu, nhờ kho soạn", "Bbi - Châu", mentions, 0},
-		{"invented quote", "Nhờ kho soạn áo", "@Bbi - Châu nhờ kho soạn áo", mentions, 0},
-		{"typed name without native tag", "@Bbi - Châu nhờ kho soạn áo", "@Bbi - Châu nhờ kho soạn áo", nil, 0},
+		{"second staff without an exact quote", 2, staff, 2},
+		{"first staff", 1, staff, 1},
+		{"no choice", 0, staff, 0},
+		{"index past the list", 3, staff, 0},
+		{"no verified staff", 1, nil, 0},
+		{"two staff share a name", 1, []InternalWorkMention{{UserID: "20003", DisplayName: "Vi"}, {UserID: "20004", DisplayName: "Vi"}}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw := `{"action":"create","assignee":1,"assignment_evidence":"` + tc.quote +
-				`","title":"Soạn đồ","detail":"Nhờ kho soạn hàng","evidence":"nhờ kho soạn"}`
-			if tc.name == "invented quote" {
-				raw = `{"action":"create","assignee":1,"assignment_evidence":"` + tc.quote +
-					`","title":"Soạn đồ","detail":"Nhờ kho soạn hàng","evidence":"Nhờ kho soạn"}`
-			}
-			decision, err := parseInternalWorkDecision(raw, tc.message, nil, tc.mentions)
+			raw := fmt.Sprintf(`{"action":"create","assignee":%d,"assignment_evidence":"thanh toán giúp","title":"Thanh toán đơn",`+
+				`"detail":"Thanh toán đơn và xác nhận cashback","evidence":"tt đơn này"}`, tc.assignee)
+			decision, err := parseInternalWorkDecision(raw, "@Bbi Mia Huệ ơi tt đơn này hộ c nhé, với xác nhận đơn cashback nhé @Hue Vi", nil, tc.mentions)
 			if err != nil || decision.Assignee != tc.want {
 				t.Fatalf("decision = %+v, error = %v, wanted %d", decision, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestInternalWorkAssigneeCandidatesPutTheChoiceFirst(t *testing.T) {
+	staff := []InternalWorkMention{{UserID: "1", DisplayName: "A"}, {UserID: "2", DisplayName: "B"}, {UserID: "3", DisplayName: "C"}}
+	ids := func(chosen int) string {
+		var out []string
+		for _, candidate := range internalWorkAssigneeCandidates(staff, chosen) {
+			out = append(out, candidate.ZaloID)
+		}
+		return strings.Join(out, ",")
+	}
+	for chosen, want := range map[int]string{0: "1,2,3", 2: "2,1,3", 3: "3,1,2", 4: "1,2,3"} {
+		if got := ids(chosen); got != want {
+			t.Fatalf("chosen %d: candidates %s, want %s", chosen, got, want)
+		}
+	}
+}
+
+// Zalo can send Vietnamese with combining marks while the model answers in
+// precomposed form; both must still match.
+func TestInternalWorkDecisionMatchesDecomposedVietnamese(t *testing.T) {
+	name, _ := strconv.Unquote(`"Bbi Mia Hue\u0302\u0323"`)
+	rest, _ := strconv.Unquote(`" o\u031bi thanh toa\u0301n đơn"`)
+	text := "@" + name + rest
+	turn := composedInternalWorkTurn(InternalWorkTurn{Text: text, Mentions: []InternalWorkMention{{UserID: "20003", DisplayName: name}}})
+	if len(usableInternalWorkMentions(InternalWorkTurn{Text: turn.Text, Mentions: turn.Mentions})) != 1 {
+		t.Fatalf("composed mention not found in %q: %+v", turn.Text, turn.Mentions)
+	}
+	decision, err := parseInternalWorkDecision(`{"action":"create","title":"Thanh toán đơn","detail":"Thanh toán đơn hàng","evidence":"Huệ ơi thanh toán đơn"}`, text, nil, nil)
+	if err != nil || decision.Action != "create" {
+		t.Fatalf("decision = %+v, error = %v", decision, err)
 	}
 }
 
@@ -215,6 +247,95 @@ func TestTrackInternalWorkUsesLinkedCQAUserMySQL(t *testing.T) {
 						t.Fatalf("work = %+v, error = %v", work, err)
 					}
 				})
+			}
+		})
+	}
+}
+
+// Thanh toán đơn và xác nhận trừ cashback (12/12/2026): the customer tagged two
+// staff and the work stayed unassigned. A verified staff tag must always put
+// someone in charge, even when the model picks nobody or fails.
+func TestInternalWorkAssignsTaggedStaffWithoutModelChoiceMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	if db.DB == nil {
+		if err := db.Connect(dsn, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.DB.AutoMigrate(&models.Channel{}, &models.Tenant{}, &models.User{}, &models.UserTenant{},
+		&models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.InternalWorkMessageLink{},
+		&models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tenantID, channelID := pkg.NewUUID(), pkg.NewUUID()
+	cleanup := func() {
+		for _, row := range []any{&models.InternalWorkMessageLink{}, &models.CustomerCaseEvent{}, &models.CustomerCase{},
+			&models.PersonalZaloIdentityLink{}, &models.ZaloWhitelist{}, &models.Channel{}} {
+			db.DB.Where("tenant_id = ?", tenantID).Delete(row)
+		}
+		db.DB.Where("id = ?", tenantID).Delete(&models.Tenant{})
+	}
+	t.Cleanup(cleanup)
+	now := time.Now()
+	linkedVi := "21002"
+	oaID, viStaffID := pkg.NewUUID(), pkg.NewUUID()
+	for _, row := range []any{
+		&models.Tenant{ID: tenantID, Name: tenantID, Slug: tenantID, Settings: "{}"},
+		&models.Channel{ID: oaID, TenantID: tenantID, Name: "OA", ChannelType: "zalo_oa", Metadata: "{}", CredentialsEncrypted: []byte("test")},
+		&models.Channel{ID: channelID, TenantID: tenantID, Name: "karien đoàn", ExternalID: "10003",
+			ChannelType: "personal_zalo_import", Metadata: "{}", CredentialsEncrypted: []byte("test")},
+		&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, ZaloUserID: "21001", Name: "Mia Huệ", Status: "active"},
+		// Hue Vi is OA staff linked to this personal Zalo account.
+		&models.ZaloWhitelist{ID: viStaffID, TenantID: tenantID, ChannelID: oaID, ZaloUserID: "oa-vi", Name: "Hue Vi", Status: "active"},
+		&models.PersonalZaloIdentityLink{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, AccountExternalID: "10003",
+			Kind: "staff", TargetID: viStaffID, SenderID: &linkedVi, VerifiedAt: &now, ExpiresAt: now},
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	previousClassify, previousTitle, previousCopy := classifyInternalWork, nameInternalWorkTitle, summarizeInternalWorkCopy
+	t.Cleanup(func() {
+		classifyInternalWork, nameInternalWorkTitle, summarizeInternalWorkCopy = previousClassify, previousTitle, previousCopy
+	})
+	nameInternalWorkTitle = func(context.Context, InternalWorkTurn) string { return "Thanh toán đơn và xác nhận cashback" }
+	summarizeInternalWorkCopy = func(context.Context, InternalWorkTurn, bool) internalWorkCopySummary {
+		return internalWorkCopySummary{Title: "Thanh toán đơn và xác nhận cashback", Detail: "Thanh toán đơn, xác nhận trừ cashback."}
+	}
+	text := "@Khách Lan xem nhé. @Bbi Mia Huệ ơi tt đơn này hộ c nhé, với xác nhận đơn cashback để trừ trong đơn order chuẩn bị gửi nhé @Hue Vi"
+	mentions := []InternalWorkMention{{UserID: "21009", DisplayName: "Khách Lan"}, {UserID: "21001", DisplayName: "Bbi Mia Huệ"}, {UserID: "21002", DisplayName: "Hue Vi"}}
+	for _, tc := range []struct {
+		name, answer string
+		fail         bool
+		want         string
+	}{
+		{name: "model picks nobody", answer: `{"action":"create","assignee":0,"title":"Thanh toán đơn","detail":"Thanh toán đơn và xác nhận cashback","evidence":"tt đơn này hộ c"}`, want: "21001"},
+		{name: "model picks the second staff", answer: `{"action":"create","assignee":2,"assignment_evidence":"xác nhận đơn cashback","title":"Xác nhận cashback","detail":"Xác nhận đơn cashback","evidence":"xác nhận đơn cashback"}`, want: "21002"},
+		{name: "model fails on a handover", fail: true, want: "21001"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen []InternalWorkMention
+			classifyInternalWork = func(_ context.Context, turn InternalWorkTurn, candidates []models.CustomerCase, staff []InternalWorkMention) (internalWorkDecision, error) {
+				seen = staff
+				if tc.fail {
+					return internalWorkDecision{}, context.DeadlineExceeded
+				}
+				return parseInternalWorkDecision(tc.answer, turn.Text, candidates, staff)
+			}
+			work, err := TrackInternalWork(ctx, InternalWorkTurn{
+				TenantID: tenantID, ChannelID: channelID, ThreadType: "group", ThreadID: "s062",
+				SenderID: "customer", TurnID: pkg.NewUUID(), Source: "internbot", Text: text, Mentions: mentions,
+				EvaluateNew: true, Handover: tc.fail, At: now,
+			})
+			if err != nil || work.ID == "" || work.AssigneeZaloID != tc.want {
+				t.Fatalf("work = %+v, error = %v, want assignee %s", work, err, tc.want)
+			}
+			if len(seen) != 2 || seen[0].UserID != "21001" || seen[1].UserID != "21002" {
+				t.Fatalf("the model saw tags that are not verified staff: %+v", seen)
 			}
 		})
 	}

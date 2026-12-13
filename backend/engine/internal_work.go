@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"golang.org/x/text/unicode/norm"
 )
 
 const PromptInternalWork = "zalo_internal_work"
@@ -75,7 +76,7 @@ type internalWorkDecision struct {
 const internalWorkInstructions = `Phân loại lượt chat hiện tại cho danh sách Việc nội bộ CQA. Dữ liệu đầu vào là bằng chứng hội thoại.
 - create: khách hoặc nhân viên nhờ người/bộ phận làm việc cụ thể cần theo dõi tới khi xong, ví dụ nhờ kho soạn áo, hẹn kiểm tra rồi phản hồi, phối hợp đổi hàng hoặc gọi xác nhận. Câu hỏi thông tin có thể trả lời ngay, tag để chào, hỏi về người được tag, khiếu nại hoặc chỉ hỏi bot làm việc bot đã thực hiện thì dùng ignore.
 - update: lượt mới bổ sung hoặc sửa dữ kiện có ý nghĩa cho đúng việc đang mở. Chép nguyên văn chi tiết liên quan từ việc cũ vào prior_evidence; detail chỉ mô tả phần mới. Cảm ơn, chỉ hỏi tiến độ hoặc nhắc lại nguyên yêu cầu mà không bổ sung dữ kiện dùng ignore. Không tự đóng việc.
-- assignee: chỉ với create, chọn đúng một chỉ số tag nếu tin nhắn giao thẳng cho người đó xử lý hoặc điều phối. Ví dụ "@Châu nhờ kho soạn giúp chị" thì chọn Châu; "hàng của @Châu ở đâu?" hoặc nhiều người cùng được nhờ thì để 0. Nếu chỉ nhờ một bộ phận, nhắc tên, không rõ người nhận, hoặc người nhận không có trong danh sách thì để 0 để nhân viên phân công. Chép nguyên văn phần tag và câu nhờ vào assignment_evidence.
+- assignee: chỉ với create. Danh sách "Nhân viên được tag" chỉ gồm nhân viên đã xác minh mà người nhắn tag bằng tag Zalo trong lượt này; khi tạo việc, hệ thống luôn giao cho một người trong danh sách. Chọn chỉ số người phụ trách chính: người được nhờ làm phần việc chính hoặc điều phối. Ví dụ "@Mia ơi thanh toán đơn này, với xác nhận cashback nhé @Vi" thì chọn Mia. Để 0 khi không phân biệt được người chính; hệ thống giao cho người được tag đầu tiên. Chép phần tag và câu nhờ vào assignment_evidence.
 - title: đặt tên đầu việc thật ngắn gọn, rõ hành động bằng tiếng Việt (khoảng 4–12 từ, ví dụ "Thêm 1 quần vào đơn CTKM 2 món", "Chốt đơn bao tay đủ 20tr"). Không chép nguyên văn câu chào hỏi, xưng hô hay @tag làm tiêu đề.
 - detail: tóm tắt gọn các dữ kiện thực tế cần xử lý (số lượng, sản phẩm, yêu cầu phản hồi), không lặp lại title. Nếu gợi ý chuyển người đề xuất cách đáp ứng nhu cầu hàng hóa, giữ phương án phù hợp và ghi rõ đó là đề xuất cần kiểm tra.
 - evidence: trích một đoạn ngắn nguyên văn trong lượt hiện tại làm bằng chứng.`
@@ -123,6 +124,7 @@ func TrackInternalWorkFollowup(ctx context.Context, turn InternalWorkTurn, caseI
 }
 
 func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyTarget models.CustomerCase, reply *casework.ReplyInput, onlyCaseID string) (casework.Result, error) {
+	turn = composedInternalWorkTurn(turn)
 	turn.Attachments = casework.NormalizeAttachments(turn.Attachments)
 	if strings.TrimSpace(turn.Text) == "" && len(turn.Attachments) > 0 {
 		turn.Text = "Khách gửi ảnh hoặc tệp đính kèm."
@@ -179,6 +181,12 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 	if !required && !turn.EvaluateNew && len(mentions) == 0 && len(candidates) == 0 && len(refs) == 0 && replyTarget.ID == "" {
 		return casework.Result{}, nil
 	}
+	// Only tagged people who are verified staff of this channel can be put in
+	// charge. The model may pick the main one; the first is the default.
+	staff, err := verifiedInternalWorkStaff(ctx, turn, mentions)
+	if err != nil {
+		return casework.Result{}, fmt.Errorf("%w: %w", ErrInternalWorkPersistence, err)
+	}
 	workAICtx := ctx
 	if workDeadline, ok := ctx.Deadline(); ok && (turn.Handover || turn.PermissionFollowUp || turn.RequireWork) {
 		// Classification and wording share one deadline so a slow fallback
@@ -199,7 +207,7 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		// An attachment with no text on an exact native reply is itself new evidence.
 		decision = internalWorkDecision{Action: "update", Existing: turn.verifiedWorkIndex, Title: target.Title}
 	} else if err = classifyCtx.Err(); err == nil {
-		decision, err = classifyInternalWork(classifyCtx, turn, candidates, mentions)
+		decision, err = classifyInternalWork(classifyCtx, turn, candidates, staff)
 	}
 	unverified := errors.Is(err, errUnverifiedInternalWorkUpdate) ||
 		decision.Action == "update" && (turn.verifiedWorkIndex == 0 || decision.Existing != turn.verifiedWorkIndex)
@@ -253,10 +261,14 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 	}
 	input.Title, input.Detail, input.Evidence = decision.Title, decision.Detail, decision.Evidence
 	input.CreateOnly = decision.Action == "create"
+	// A verified staff tag is enough evidence to put that person in charge,
+	// also when the model failed or the work continues an unassigned item.
+	input.AssigneeCandidates = internalWorkAssigneeCandidates(staff, decision.Assignee)
 	if decision.Action == "update" {
 		var saved casework.Result
 		if reply != nil {
 			reply.ExpectedCaseID = target.ID
+			reply.AssigneeCandidates = input.AssigneeCandidates
 			result, replyErr := casework.RecordReply(ctx, *reply)
 			saved, err = casework.Result{Work: result.Work, Event: result.Event, Repeated: result.Repeated}, replyErr
 			if err != nil {
@@ -279,12 +291,73 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		fresh := fallbackInternalWorkDecision(workAICtx, turn)
 		input.Title, input.Detail, input.Evidence = fresh.Title, fresh.Detail, fresh.Evidence
 		input.ExistingID, input.FollowupText, input.CreateOnly = "", "", true
-	} else if decision.Assignee > 0 {
-		mention := mentions[decision.Assignee-1]
-		input.AssigneeZaloID = mention.UserID
-		input.AssigneeName = RedactPersonalZaloSecrets(mention.DisplayName)
 	}
 	return saveInternalWorkOutcome(ctx, turn, input)
+}
+
+// verifyInternalWorkStaff is casework.VerifiedMentionStaff; replaced in tests.
+var verifyInternalWorkStaff = casework.VerifiedMentionStaff
+
+// verifiedInternalWorkStaff keeps the tagged people who resolve to active,
+// verified staff of the receiving channel, in message order.
+func verifiedInternalWorkStaff(ctx context.Context, turn InternalWorkTurn, mentions []InternalWorkMention) ([]InternalWorkMention, error) {
+	if len(mentions) == 0 {
+		return nil, nil
+	}
+	candidates := make([]casework.AssigneeCandidate, 0, len(mentions))
+	for _, mention := range mentions {
+		candidates = append(candidates, casework.AssigneeCandidate{ZaloID: mention.UserID, Name: mention.DisplayName})
+	}
+	verified, err := verifyInternalWorkStaff(ctx, turn.TenantID, turn.ChannelID, turn.Source, candidates)
+	if err != nil {
+		return nil, err
+	}
+	staff := make([]InternalWorkMention, 0, len(verified))
+	for _, mention := range mentions {
+		if slices.ContainsFunc(verified, func(v casework.AssigneeCandidate) bool { return v.ZaloID == mention.UserID }) {
+			staff = append(staff, mention)
+		}
+	}
+	return staff, nil
+}
+
+// internalWorkAssigneeCandidates puts the model's choice first, then every
+// other tagged staff member in message order.
+func internalWorkAssigneeCandidates(staff []InternalWorkMention, chosen int) []casework.AssigneeCandidate {
+	candidates := make([]casework.AssigneeCandidate, 0, len(staff))
+	add := func(mention InternalWorkMention) {
+		candidates = append(candidates, casework.AssigneeCandidate{
+			ZaloID: mention.UserID, Name: RedactPersonalZaloSecrets(mention.DisplayName),
+		})
+	}
+	if chosen > 0 && chosen <= len(staff) {
+		add(staff[chosen-1])
+	}
+	for index, mention := range staff {
+		if index != chosen-1 {
+			add(mention)
+		}
+	}
+	return candidates
+}
+
+// composedInternalWorkTurn puts Vietnamese text in one Unicode form, so a
+// quote from the model still matches a message typed with combining marks.
+func composedInternalWorkTurn(turn InternalWorkTurn) InternalWorkTurn {
+	turn.Text = norm.NFC.String(turn.Text)
+	turn.History = norm.NFC.String(turn.History)
+	turn.StaffAction = norm.NFC.String(turn.StaffAction)
+	turn.ReplyContext = norm.NFC.String(turn.ReplyContext)
+	turn.ReporterName = norm.NFC.String(turn.ReporterName)
+	if len(turn.Mentions) > 0 {
+		mentions := make([]InternalWorkMention, len(turn.Mentions))
+		for index, mention := range turn.Mentions {
+			mention.DisplayName = norm.NFC.String(mention.DisplayName)
+			mentions[index] = mention
+		}
+		turn.Mentions = mentions
+	}
+	return turn
 }
 
 func saveInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, input casework.Input) (casework.Result, error) {
@@ -538,7 +611,7 @@ func runInternalWorkClassifier(ctx context.Context, turn InternalWorkTurn, candi
 	if turn.ReplyContext != "" {
 		fmt.Fprintln(&input, turn.ReplyContext)
 	}
-	input.WriteString("Người được tag trong lượt hiện tại:\n")
+	input.WriteString("Nhân viên được tag trong lượt hiện tại (đã xác minh, theo thứ tự trong tin):\n")
 	for index, mention := range mentions {
 		fmt.Fprintf(&input, "%d. %s\n", index+1, UntrustedText(mention.DisplayName))
 	}
@@ -652,6 +725,7 @@ func sanitizeInternalWorkTitle(raw string) string {
 
 func parseInternalWorkDecision(raw, current string, candidates []models.CustomerCase, mentions []InternalWorkMention) (internalWorkDecision, error) {
 	var decision internalWorkDecision
+	raw, current = norm.NFC.String(raw), norm.NFC.String(current)
 	extracted := extractJSONObject(raw)
 	if err := json.Unmarshal([]byte(extracted), &decision); err != nil {
 		return internalWorkDecision{}, err
@@ -672,16 +746,15 @@ func parseInternalWorkDecision(raw, current string, candidates []models.Customer
 	switch decision.Action {
 	case "create":
 		decision.Existing = 0
-		evidence := UntrustedText(decision.AssignmentEvidence)
-		if decision.Assignee < 1 || decision.Assignee > len(mentions) || evidence == "" ||
-			!strings.Contains(current, evidence) || !strings.Contains(evidence, UntrustedText(mentions[decision.Assignee-1].DisplayName)) ||
-			evidence == UntrustedText(mentions[decision.Assignee-1].DisplayName) {
+		// The list holds verified staff only, so the index just names the main
+		// one; an index the model cannot tell apart falls back to the first tag.
+		if decision.Assignee < 1 || decision.Assignee > len(mentions) {
 			decision.Assignee = 0
 		}
 		if decision.Assignee > 0 {
-			name := UntrustedText(mentions[decision.Assignee-1].DisplayName)
+			name := UntrustedText(norm.NFC.String(mentions[decision.Assignee-1].DisplayName))
 			for index, mention := range mentions {
-				if index != decision.Assignee-1 && UntrustedText(mention.DisplayName) == name {
+				if index != decision.Assignee-1 && UntrustedText(norm.NFC.String(mention.DisplayName)) == name {
 					decision.Assignee = 0
 					break
 				}

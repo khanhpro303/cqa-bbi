@@ -315,6 +315,7 @@ func personalZaloRecordQuotedWork(ctx context.Context, channel models.Channel, r
 			ThreadType: quoted.req.ThreadType, ThreadID: quoted.req.ThreadID,
 			SenderID: quoted.req.SenderID, TurnID: quoted.req.MessageID, Source: source,
 			Text: text, ReporterName: quoted.req.SenderName, Attachments: attachments,
+			Mentions:   quoted.req.Mentions,
 			MessageIDs: []string{quoted.req.MessageID}, At: quoted.req.SentAt,
 			LinkEvidence: caselink.Evidence{Messages: []caselink.Message{{ID: quoted.req.MessageID, Text: strings.TrimSpace(redactPersonalZaloInternbotSecrets(quoted.req.Text)), QuoteID: quoted.original}}},
 		}, quoted.original, "")

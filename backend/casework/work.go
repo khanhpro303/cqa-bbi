@@ -43,9 +43,13 @@ type Input struct {
 	SenderID, TurnID, Source, Ref, ExistingID  string
 	Title, Detail, Evidence                    string
 	AssigneeName, AssigneeZaloID, ReporterName string
-	At                                         time.Time
-	Attachments                                []models.WorkAttachmentSource
-	MessageIDs                                 []string
+	// AssigneeCandidates are the other tagged people, in message order. The
+	// first one that verifies as staff is the person in charge when
+	// AssigneeZaloID does not verify.
+	AssigneeCandidates []AssigneeCandidate
+	At                 time.Time
+	Attachments        []models.WorkAttachmentSource
+	MessageIDs         []string
 	// CreateOnly prevents a transient handover reference from selecting an existing row.
 	CreateOnly bool
 	// A bot follow-up appends this delta and leaves staff-edited summary fields intact.
@@ -145,7 +149,8 @@ func SaveOutcome(ctx context.Context, input Input) (Result, error) {
 			return nil
 		}
 
-		assignee, err := linkedAssignee(tx, input)
+		candidates := assigneeCandidates(input.AssigneeZaloID, input.AssigneeName, input.AssigneeCandidates)
+		assignee, err := firstVerifiedAssignee(tx, input, candidates)
 		if err != nil {
 			return err
 		}
@@ -187,6 +192,11 @@ func SaveOutcome(ctx context.Context, input Input) (Result, error) {
 			}
 			if err := tx.Model(&current).Updates(updates).Error; err != nil {
 				return err
+			}
+			if unassigned(current) && !assignee.empty() {
+				if err := setAssignee(tx, &current, assignee, input.Source, input.At); err != nil {
+					return err
+				}
 			}
 			outcome.Event, err = addEvent(tx, current, input, "followup")
 			if err != nil {
@@ -264,6 +274,7 @@ func normalize(input Input) Input {
 	input.ReporterName = clip(strings.TrimSpace(input.ReporterName), 250)
 	input.AssigneeZaloID = clip(strings.TrimSpace(input.AssigneeZaloID), 128)
 	input.AssigneeName = clip(strings.TrimSpace(input.AssigneeName), 250)
+	input.AssigneeCandidates = assigneeCandidates("", "", input.AssigneeCandidates)
 	input.MessageIDs = normalizeMessageIDs(input.MessageIDs)
 	if input.At.IsZero() {
 		input.At = time.Now()

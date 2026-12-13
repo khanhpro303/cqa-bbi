@@ -30,10 +30,10 @@ func assignMentionedStaff(tx *gorm.DB, c *models.CustomerCase, r Report) (bool, 
 		if staff.AssigneeZaloID == "" {
 			continue
 		}
-		if resolved.AssigneeZaloID != "" {
-			return false, nil
-		}
+		// The first verified staff tag in the message is the person in
+		// charge; staff can still change it on the case.
 		resolved = staff
+		break
 	}
 	if resolved.AssigneeZaloID == "" {
 		return false, nil

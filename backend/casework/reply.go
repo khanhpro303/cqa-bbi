@@ -25,7 +25,10 @@ type ReplyInput struct {
 	ExpectedCaseID                            string
 	MessageIDs                                []string
 	Attachments                               []models.WorkAttachmentSource
-	At                                        time.Time
+	// AssigneeCandidates are the people tagged in the reply, in message order.
+	// Open work without a person in charge goes to the first verified staff.
+	AssigneeCandidates []AssigneeCandidate
+	At                 time.Time
 }
 
 type ReplyResult struct {
@@ -108,6 +111,9 @@ func RecordReply(ctx context.Context, input ReplyInput) (ReplyResult, error) {
 			TenantID: input.TenantID, SenderID: input.SenderID, TurnID: normalizedReplyTurn(input), Source: input.Source,
 			Detail: input.Text, At: input.At,
 		}
+		if _, err := assignIfUnassigned(tx, &work, Input{Source: input.Source, At: input.At}, input.AssigneeCandidates); err != nil {
+			return err
+		}
 		result.Event, err = addEvent(tx, work, eventInput, "followup")
 		if err != nil {
 			return err
@@ -161,6 +167,7 @@ func normalizeReplyInput(input ReplyInput) ReplyInput {
 	}
 	input.MessageIDs = normalizeMessageIDs(input.MessageIDs)
 	input.Attachments = NormalizeAttachments(input.Attachments)
+	input.AssigneeCandidates = assigneeCandidates("", "", input.AssigneeCandidates)
 	if input.At.IsZero() {
 		input.At = time.Now()
 	}
