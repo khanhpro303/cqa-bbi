@@ -242,6 +242,18 @@
       </v-window-item>
 
       <v-window-item value="shipments">
+        <v-form class="d-flex align-start ga-2 mb-3" @submit.prevent="searchShipments">
+          <v-text-field
+            v-model="shipmentSearch"
+            :label="t('dropship_search_reference')"
+            maxlength="100"
+            density="compact"
+            hide-details
+            clearable
+            @click:clear="resetShipmentSearch"
+          />
+          <v-btn type="submit" variant="tonal" prepend-icon="mdi-magnify">{{ t('dropship_search_submit') }}</v-btn>
+        </v-form>
         <v-alert type="info" variant="tonal" class="mb-4">
           {{ t('dropship_accounting_flow_help') }}
         </v-alert>
@@ -579,6 +591,8 @@ const shipments = ref<Shipment[]>([])
 const loading = ref(false)
 const loadingShipments = ref(false)
 const awaitingOnly = ref(false)
+const shipmentSearch = ref<string | null>('')
+const appliedShipmentSearch = ref('')
 const pendingCount = computed(() => shipments.value.filter(awaitingIdentity).length)
 const visibleShipments = computed(() => awaitingOnly.value ? shipments.value.filter(awaitingIdentity) : shipments.value)
 let shipmentRequest = 0
@@ -673,11 +687,31 @@ async function loadShipments(showLoading = true) {
   const request = ++shipmentRequest
   if (showLoading) loadingShipments.value = true
   try {
-    const { data } = await api.get(`${baseURL.value}/shipments`)
+    const { data } = await api.get(`${baseURL.value}/shipments`, appliedShipmentSearch.value
+      ? { params: { q: appliedShipmentSearch.value } }
+      : undefined)
     if (request === shipmentRequest) shipments.value = data.shipments || []
+  } catch (err) {
+    if (request === shipmentRequest) throw err
   } finally {
     if (request === shipmentRequest) loadingShipments.value = false
   }
+}
+
+async function searchShipments() {
+  appliedShipmentSearch.value = shipmentSearch.value?.trim() || ''
+  awaitingOnly.value = false
+  shipments.value = []
+  try {
+    await loadShipments()
+  } catch (err) {
+    notify(errorText(err, t('dropship_search_failed')), 'error')
+  }
+}
+
+function resetShipmentSearch() {
+  shipmentSearch.value = ''
+  void searchShipments()
 }
 
 function awaitingIdentity(shipment: Shipment) {
@@ -824,12 +858,16 @@ async function createShipment() {
       },
     })
     const shipment = (data.shipment || data) as Shipment
-    if (shipment.id) shipments.value = [shipment, ...shipments.value.filter(item => item.id !== shipment.id)]
     if (shipment.state === 'rejected') {
+      replaceShipment(shipment.id ? shipment : undefined)
       failedRequests.add(requestKey)
       notify(t('dropship_rejected_hint'), 'error')
       return
     }
+    if (appliedShipmentSearch.value) {
+      resetShipmentSearch()
+    }
+    if (shipment.id) shipments.value = [shipment, ...shipments.value.filter(item => item.id !== shipment.id)]
     if (shipment.state !== 'created') {
       failedRequests.add(requestKey)
       notify(t('dropship_unconfirmed_hint'), 'warning')
@@ -986,8 +1024,8 @@ async function savePayment() {
 }
 
 function replaceShipment(next?: Shipment) {
-  if (!next) {
-    void loadShipments()
+  if (!next || appliedShipmentSearch.value) {
+    void loadShipments(false).catch(() => undefined)
     return
   }
   const index = shipments.value.findIndex(item => item.id === next.id)

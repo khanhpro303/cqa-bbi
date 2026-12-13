@@ -210,7 +210,7 @@ func applyCarrierUpdate(tx *gorm.DB, row models.DropshipShipment, order CarrierO
 			return false, err
 		}
 	}
-	if assigned && billable && !row.Sandbox && row.DebtState == "awaiting_fee" && !needsReview && !row.FeeReview {
+	if assigned && billable && !row.Sandbox && row.DebtState == "awaiting_fee" && !needsReview && !row.FeeReview && !order.BillingTermsUnknown {
 		if err := addShippingExpense(tx, row, fee, fields); err != nil {
 			return false, err
 		}

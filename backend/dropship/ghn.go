@@ -34,7 +34,6 @@ func createGHN(ctx context.Context, client *http.Client, base, token, shopID, re
 		Code int `json:"code"`
 		Data struct {
 			OrderCode string `json:"order_code"`
-			Fee       *int64 `json:"total_fee"`
 		} `json:"data"`
 	}
 	headers := map[string]string{"Token": token, "ShopId": shopID}
@@ -48,7 +47,7 @@ func createGHN(ctx context.Context, client *http.Client, base, token, shopID, re
 	if reply.Code != http.StatusOK || reply.Data.OrderCode == "" {
 		return CarrierOrder{}, errCarrier
 	}
-	return CarrierOrder{Code: reply.Data.OrderCode, Status: "ready_to_pick", Fee: reply.Data.Fee}, nil
+	return CarrierOrder{Code: reply.Data.OrderCode, Status: "ready_to_pick"}, nil
 }
 
 func ghnRejectedBeforeCreation(failure *carrierHTTPError) bool {
@@ -82,6 +81,9 @@ func readGHN(ctx context.Context, client *http.Client, base, token, shopID, ref,
 			ShopID    int64      `json:"shop_id"`
 			Status    string     `json:"status"`
 			UpdatedAt *time.Time `json:"updated_date"`
+			Payer     *int64     `json:"payment_type_id"`
+			COD       *int64     `json:"cod_amount"`
+			FailedCOD *int64     `json:"cod_failed_amount"`
 		} `json:"data"`
 	}
 	path := "/detail-by-client-code?" + url.Values{"client_order_code": {ref}}.Encode()
@@ -96,6 +98,13 @@ func readGHN(ctx context.Context, client *http.Client, base, token, shopID, ref,
 		return CarrierOrder{}, errCarrier
 	}
 	order := CarrierOrder{Code: detail.Data.OrderCode, Reference: detail.Data.ClientRef, Status: detail.Data.Status, UpdatedAt: detail.Data.UpdatedAt}
+	order.BillingTermsUnknown = detail.Data.Payer == nil || detail.Data.COD == nil
+	order.BillingTermsMismatch = (detail.Data.Payer != nil && *detail.Data.Payer != 1) ||
+		(detail.Data.COD != nil && *detail.Data.COD != 0) ||
+		(detail.Data.FailedCOD != nil && *detail.Data.FailedCOD != 0)
+	if order.BillingTermsUnknown || order.BillingTermsMismatch {
+		return order, nil
+	}
 	var fees struct {
 		Code int `json:"code"`
 		Data struct {
