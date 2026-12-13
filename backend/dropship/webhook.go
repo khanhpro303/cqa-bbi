@@ -19,7 +19,7 @@ import (
 )
 
 // Callbacks identify a shipment to read back. Their status and money are untrusted.
-func (s *Service) Webhook(ctx context.Context, connectionID, contentType, authorization string, body []byte) error {
+func (s *Service) Webhook(ctx context.Context, connectionID, contentType, authorization, sharedSecret string, body []byte) error {
 	if _, err := uuid.Parse(connectionID); err != nil {
 		return errMissing
 	}
@@ -32,14 +32,17 @@ func (s *Service) Webhook(ctx context.Context, connectionID, contentType, author
 	if err != nil {
 		return err
 	}
-	if !available(connection.Provider) {
+	if !available(connection.Provider) || !bbiProductionTenant(connection.TenantID) {
 		return errMissing
-	}
-	if connection.Provider == "vnpost" {
-		return webhookUpdateError(s.vnpostWebhook(ctx, connection, contentType, body))
 	}
 	if connection.Provider == "viettelpost" {
 		return webhookUpdateError(s.viettelWebhook(ctx, connection, contentType, authorization, body))
+	}
+	if !s.matchesWebhookSecret(connection, sharedSecret) {
+		return errWebhookUnauthorized
+	}
+	if connection.Provider == "vnpost" {
+		return webhookUpdateError(s.vnpostWebhook(ctx, connection, contentType, body))
 	}
 	ref, code, err := callbackReference(connection.Provider, contentType, body)
 	if err != nil {
@@ -51,6 +54,16 @@ func (s *Service) Webhook(ctx context.Context, connectionID, contentType, author
 	}
 	_, err = s.syncCarrier(ctx, carrierHint(connection), order, false, &connection)
 	return webhookUpdateError(err)
+}
+
+var errWebhookUnauthorized = &Fault{http.StatusUnauthorized, "webhook_unauthorized"}
+
+func (s *Service) matchesWebhookSecret(connection models.DropshipConnection, proposed string) bool {
+	if len(proposed) < 24 || len(proposed) > 200 || !validToken(proposed) {
+		return false
+	}
+	secret, err := pkg.Decrypt(connection.WebhookSecret, s.Key)
+	return err == nil && subtle.ConstantTimeCompare(secret, []byte(proposed)) == 1
 }
 
 // An optimistic conflict needs another delivery. GHN discards most 4xx
@@ -115,9 +128,8 @@ func (s *Service) viettelWebhook(ctx context.Context, connection models.Dropship
 	if kind != "application/json" || json.Unmarshal(body, &event) != nil {
 		return errInvalid
 	}
-	secret, err := pkg.Decrypt(connection.WebhookSecret, s.Key)
-	if err != nil || strings.TrimSpace(authorization) == "" || len(secret) < 24 || subtle.ConstantTimeCompare(secret, []byte(event.Token)) != 1 {
-		return &Fault{401, "webhook_unauthorized"}
+	if strings.TrimSpace(authorization) == "" || !s.matchesWebhookSecret(connection, event.Token) {
+		return errWebhookUnauthorized
 	}
 	data := event.Data
 	if data.Ref == "" && data.Code == "" && data.Status == 0 {

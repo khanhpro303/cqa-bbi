@@ -22,6 +22,8 @@ type DropshipShipment struct {
 	CarrierReference     string     `gorm:"size:100" json:"carrier_reference,omitempty"`
 	AssignedAt           *time.Time `json:"assigned_at,omitempty"`
 	AssignedBy           string     `gorm:"type:char(36)" json:"-"`
+	AccountingBranch     string     `gorm:"size:160" json:"-"`
+	AccountingScope      string     `gorm:"size:64" json:"-"`
 	BillShipping         bool       `gorm:"not null;default:false" json:"bill_shipping"`
 	ID                   string     `gorm:"type:char(36);primaryKey" json:"id"`
 	TenantID             string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_reference;uniqueIndex:uq_dropship_request" json:"-"`

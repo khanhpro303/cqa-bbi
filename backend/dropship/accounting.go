@@ -216,15 +216,24 @@ func updateVoucherJob(tx *gorm.DB, job *models.DropshipVoucherJob, fields map[st
 	return nil
 }
 
-func (s *Service) openVoucherGateway(ctx context.Context, tenant string) (voucherGateway, error) {
-	if !bbiProductionTenant(tenant) {
-		return nil, errUnsupportedTenant
+func (s *Service) openVoucherGateway(ctx context.Context, row models.DropshipShipment) (voucherGateway, error) {
+	return s.openPinnedVoucherGateway(ctx, row)
+}
+
+func (s *Service) openPinnedVoucherGateway(ctx context.Context, row models.DropshipShipment) (*cloudifyVoucherGateway, error) {
+	gateway, err := loadVoucherGateway(ctx, s.DB, row.TenantID, s.Key)
+	if err != nil {
+		return nil, err
 	}
-	return loadVoucherGateway(ctx, s.DB, tenant, s.Key)
+	if row.Origin == carrierOrigin || row.AccountingScope == "" || row.AccountingScope != gateway.scope.Fingerprint ||
+		row.AccountingBranch != gateway.scope.Branch {
+		return nil, fmt.Errorf("%w: shipment accounting scope does not match the current configuration", errVoucherUnverified)
+	}
+	return gateway, nil
 }
 
 func (s *Service) advanceAccounting(ctx context.Context, job models.DropshipVoucherJob,
-	openGateway func(context.Context, string) (voucherGateway, error),
+	openGateway func(context.Context, models.DropshipShipment) (voucherGateway, error),
 	readMovement func(context.Context, models.DropshipShipment, models.DropshipVoucherJob, voucherProof) (int64, error),
 ) error {
 	database := s.DB.WithContext(ctx)
@@ -244,7 +253,7 @@ func (s *Service) advanceAccounting(ctx context.Context, job models.DropshipVouc
 		return s.moveVoucher(ctx, row, &job, phaseHeld, job.Kind+"_review", 0)
 	}
 	input := voucherJobInput(row, job)
-	gateway, err := openGateway(ctx, row.TenantID)
+	gateway, err := openGateway(ctx, row)
 	if err != nil {
 		return s.deferVoucher(ctx, row, job, false)
 	}
@@ -259,9 +268,13 @@ func (s *Service) advanceAccounting(ctx context.Context, job models.DropshipVouc
 		if err := database.Where("shipment_id = ? AND kind = ? AND phase = ?", row.ID, "expense", phaseDone).Take(&expense).Error; err != nil {
 			return s.deferVoucher(ctx, row, job, true)
 		}
-		matches, err := verifyExpense(ctx, gateway, row, expense, readMovement)
+		expenseProof, matches, err := verifyExpense(ctx, gateway, row, expense, readMovement)
 		if err != nil || !matches {
 			return s.deferVoucher(ctx, row, job, err == nil)
+		}
+		conflict, err := gateway.ReceiptConflict(ctx, input, expenseProof, proof.ID)
+		if err != nil || conflict {
+			return s.deferVoucher(ctx, row, job, conflict)
 		}
 	}
 	switch {
@@ -444,37 +457,42 @@ func (s *Service) expenseMovement(ctx context.Context, row models.DropshipShipme
 	if err != nil {
 		return 0, err
 	}
-	return customerdebt.VerifyPostedExpense(reportCtx, s.DB, row.TenantID, s.Key, customerdebt.ExpenseMovementQuery{
+	gateway, err := s.openPinnedVoucherGateway(reportCtx, row)
+	if err != nil {
+		return 0, err
+	}
+	return customerdebt.VerifyPostedExpense(reportCtx, gateway.client, row.AccountingBranch, customerdebt.ExpenseMovementQuery{
 		CustomerCode: row.CustomerCode, ExpenseRef: proof.Number, ExpenseID: proof.ID, From: date,
 	}, time.Now())
 }
 
 func (s *Service) verifyNoticeExpense(ctx context.Context, row models.DropshipShipment, job models.DropshipVoucherJob) (bool, error) {
-	gateway, err := s.openVoucherGateway(ctx, row.TenantID)
+	gateway, err := s.openVoucherGateway(ctx, row)
 	if err != nil {
 		return false, err
 	}
-	return verifyExpense(ctx, gateway, row, job, s.expenseMovement)
+	_, matches, err := verifyExpense(ctx, gateway, row, job, s.expenseMovement)
+	return matches, err
 }
 
 func verifyExpense(ctx context.Context, gateway voucherGateway, row models.DropshipShipment, job models.DropshipVoucherJob,
 	readMovement func(context.Context, models.DropshipShipment, models.DropshipVoucherJob, voucherProof) (int64, error),
-) (bool, error) {
+) (voucherProof, bool, error) {
 	if row.ExpenseRef == nil || row.DebtERPID != job.ExternalID || row.DebtERPModel != voucherModel || row.DebtAmount != job.Amount {
-		return false, nil
+		return voucherProof{}, false, nil
 	}
 	proof, found, err := gateway.FindVoucher(ctx, voucherJobInput(row, job), job.ExternalID)
 	if err != nil {
-		return false, err
+		return voucherProof{}, false, err
 	}
 	if !found || !proof.Posted || proof.ID != row.DebtERPID || proof.Number != *row.ExpenseRef {
-		return false, nil
+		return voucherProof{}, false, nil
 	}
 	amount, err := readMovement(ctx, row, job, proof)
 	if expenseMovementChanged(err) || errors.Is(err, customerdebt.ErrExpenseMovementNotFound) {
-		return false, nil
+		return voucherProof{}, false, nil
 	}
-	return amount == row.DebtAmount, err
+	return proof, amount == row.DebtAmount, err
 }
 
 func expenseMovementChanged(err error) bool {

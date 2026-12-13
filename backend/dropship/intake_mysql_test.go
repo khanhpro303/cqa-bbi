@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
@@ -78,7 +77,8 @@ func TestCarrierInboxMySQL(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&models.DropshipConnection{}, &models.DropshipShipment{}, &models.DropshipNotice{},
-		&models.DropshipVoucherJob{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupOwner{}, &models.AppSetting{}); err != nil {
+		&models.DropshipVoucherJob{}, &models.Tenant{}, &models.Channel{}, &models.ZaloCustomer{}, &models.CRMGroup{},
+		&models.CRMGroupCustomerCode{}, &models.CRMGroupOwner{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -89,6 +89,11 @@ func TestCarrierInboxMySQL(t *testing.T) {
 	operator := uuid.NewString()
 	connection := models.DropshipConnection{ID: uuid.NewString(), TenantID: tenant, Provider: "ghn", ShopID: "36", Enabled: true}
 	connection.Token, err = pkg.Encrypt([]byte(uuid.NewString()), service.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	webhookKey := uuid.NewString()
+	connection.WebhookSecret, err = pkg.Encrypt([]byte(webhookKey), service.Key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +140,9 @@ func TestCarrierInboxMySQL(t *testing.T) {
 	var spoofShop atomic.Bool
 	var earlyBookingWithRef atomic.Bool
 	var sandboxConnectionID string
+	var upstreamCalls atomic.Int64
 	service.Client = &http.Client{Transport: inboxTransport(func(req *http.Request) (*http.Response, error) {
+		upstreamCalls.Add(1)
 		path := req.URL.Path
 		switch {
 		case strings.HasSuffix(path, "/create"):
@@ -151,7 +158,7 @@ func TestCarrierInboxMySQL(t *testing.T) {
 				ref, code = body.Ref, "CQA-WITH-REF"
 			}
 			payload, _ := json.Marshal(map[string]string{"OrderCode": code, "ClientOrderCode": ref})
-			if err := service.Webhook(req.Context(), sandboxConnectionID, "application/json", "", payload); err != nil {
+			if err := service.Webhook(req.Context(), sandboxConnectionID, "application/json", "", webhookKey, payload); err != nil {
 				return nil, err
 			}
 			return inboxJSON(map[string]any{"code": 200, "data": map[string]any{"order_code": code, "total_fee": 14000}})
@@ -202,8 +209,23 @@ func TestCarrierInboxMySQL(t *testing.T) {
 	})}
 	send := func(code string) error {
 		body, _ := json.Marshal(map[string]any{"OrderCode": code, "Status": "delivered", "Fee": map[string]int{"Total": 99999}})
-		return service.Webhook(ctx, connection.ID, "application/json", "", body)
+		return service.Webhook(ctx, connection.ID, "application/json", "", webhookKey, body)
 	}
+	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", uuid.NewString())
+	if err := send("APP-001"); !errors.Is(err, errMissing) {
+		t.Fatalf("callbacks must stay unavailable outside the enabled tenant: %v", err)
+	}
+	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", tenant)
+	for _, credential := range []string{"", uuid.NewString()} {
+		err := service.Webhook(ctx, connection.ID, "application/json", "", credential, []byte(`{"OrderCode":"APP-001"}`))
+		if !errors.Is(err, errWebhookUnauthorized) {
+			t.Fatalf("GHN accepted callback without a valid secret: %v", err)
+		}
+	}
+	if upstreamCalls.Load() != 0 {
+		t.Fatalf("rejected callbacks made %d upstream requests", upstreamCalls.Load())
+	}
+	noEvent()
 	spoofShop.Store(true)
 	if err := send("OTHER-SHOP"); !errors.Is(err, errLookup) {
 		t.Fatalf("accepted order from wrong GHN shop: %v", err)
@@ -287,31 +309,19 @@ func TestCarrierInboxMySQL(t *testing.T) {
 	if err := db.Where("connection_id = ? AND carrier_code = ?", connection.ID, "APP-BILLED").Take(&billed).Error; err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", tenant)
-	for key, value := range map[string]string{
-		"erp_api_url": "https://bbiapi.cloudify.vn", "erp_api_db": "fixture", "erp_api_username": "cqa-fixture",
-		"erp_api_password":                 uuid.NewString(),
-		cloudifyorders.KeyPaymentAccountNo: "123456789", cloudifyorders.KeyPaymentBankBIN: "970422",
-		cloudifyorders.KeyPaymentAccountName: "CONG TY BBI",
-	} {
-		setting := models.AppSetting{ID: uuid.NewString(), TenantID: tenant, SettingKey: key, ValuePlain: value}
-		if err := db.Create(&setting).Error; err != nil {
-			t.Fatal(err)
-		}
+	if _, err := service.AssignIdentity(ctx, tenant, operator, billed.ID, IdentityInput{CRMGroupID: group.ID, BillShipping: true}); err == nil {
+		t.Fatal("accepted billing an imported shipment with unverified payer and COD")
 	}
+	noEvent()
 	for range 2 {
-		result, err := service.AssignIdentity(ctx, tenant, operator, billed.ID, IdentityInput{CRMGroupID: group.ID, BillShipping: true})
-		if err != nil || result.DebtState != "expense_queued" {
-			t.Fatalf("confirmed advance didn't queue expense: %s, %v", result.DebtState, err)
+		result, err := service.AssignIdentity(ctx, tenant, operator, billed.ID, IdentityInput{CRMGroupID: group.ID})
+		if err != nil || result.DebtState != trackingOnly {
+			t.Fatalf("imported shipment not linked for tracking: %s, %v", result.DebtState, err)
 		}
 	}
 	expectEvent()
 	noEvent()
-	var expenses []models.DropshipVoucherJob
-	if err := db.Where("shipment_id = ?", billed.ID).Find(&expenses).Error; err != nil || len(expenses) != 1 ||
-		expenses[0].Kind != "expense" || expenses[0].Amount != 15000 {
-		t.Fatalf("repeated assignment queued wrong expense: %+v, %v", expenses, err)
-	}
+	assertCount(&models.DropshipVoucherJob{}, 0)
 
 	// Test the authenticated Viettel format independently, including no user reference.
 	viettel := models.DropshipConnection{ID: uuid.NewString(), TenantID: tenant, Provider: "viettelpost", Enabled: true}
@@ -326,14 +336,53 @@ func TestCarrierInboxMySQL(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{"TOKEN": callbackCredential, "DATA": map[string]any{
 		"ORDER_NUMBER": "VTP-APP-01", "ORDER_STATUS": -100, "ORDER_STATUSDATE": "13/12/2026 10:30:00",
 	}})
-	if err := service.Webhook(ctx, viettel.ID, "application/json", "configured-header", body); err != nil {
+	if err := service.Webhook(ctx, viettel.ID, "application/json", "configured-header", "", body); err != nil {
 		t.Fatal(err)
 	}
 	expectEvent()
-	if err := service.Webhook(ctx, viettel.ID, "application/json", "configured-header", body); err != nil {
+	if err := service.Webhook(ctx, viettel.ID, "application/json", "configured-header", "", body); err != nil {
 		t.Fatal(err)
 	}
 	noEvent()
+
+	// A missing create response cannot establish ownership of a later callback.
+	pending := models.DropshipShipment{
+		ID: uuid.NewString(), TenantID: tenant, ConnectionID: viettel.ID, RequestID: uuid.NewString(),
+		ClientRef: "DS-VIETTEL-MISSING-RESPONSE", OrderReference: "TEST-VIETTEL-REPLAY",
+		Provider: viettel.Provider, State: "unconfirmed", DebtState: "awaiting_fee",
+		CRMGroupID: group.ID, ChannelID: group.ChannelID, ZaloGroupID: group.ZaloGroupID, CustomerCode: group.CustomerCode,
+	}
+	if err := db.Create(&pending).Error; err != nil {
+		t.Fatal(err)
+	}
+	viettelEvent := func(orderReference string) error {
+		body, err := json.Marshal(map[string]any{"TOKEN": callbackCredential, "DATA": map[string]any{
+			"ORDER_NUMBER": "VTP-APP-02", "ORDER_REFERENCE": orderReference,
+			"ORDER_STATUS": 500, "ORDER_STATUSDATE": "13/12/2026 10:31:00",
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return service.Webhook(ctx, viettel.ID, "application/json", "configured-header", "", body)
+	}
+	var callbackFault *Fault
+	if err := viettelEvent(""); !errors.As(err, &callbackFault) || callbackFault.Status != http.StatusServiceUnavailable {
+		t.Fatalf("ambiguous callback must request redelivery, got %v", err)
+	}
+	noEvent()
+	if err := viettelEvent(pending.ClientRef); err != nil {
+		t.Fatal(err)
+	}
+	expectEvent()
+	if err := viettelEvent(""); err != nil {
+		t.Fatalf("known carrier code must reconcile without a reference: %v", err)
+	}
+	noEvent()
+	var reconciled []models.DropshipShipment
+	if err := db.Where("connection_id = ? AND carrier_code = ?", viettel.ID, "VTP-APP-02").Find(&reconciled).Error; err != nil ||
+		len(reconciled) != 1 || reconciled[0].ID != pending.ID || reconciled[0].State != "created" {
+		t.Fatalf("Viettel callback created a separate inbox shipment: %+v, %v", reconciled, err)
+	}
 
 	for _, test := range []struct {
 		provider, shop, body, code string
@@ -343,7 +392,7 @@ func TestCarrierInboxMySQL(t *testing.T) {
 		{"vnpost", "VNPOST-FIXTURE", `{"signature":"fixture","data":[{"saleOrderCode":"VNPOST-APP-REF","itemCode":"VNPOST-APP-01"}]}`, "VNPOST-APP-01", true},
 	} {
 		channel := models.DropshipConnection{ID: uuid.NewString(), TenantID: tenant, Provider: test.provider, Enabled: true,
-			ShopID: test.shop, Token: connection.Token, Sandbox: test.sandbox}
+			ShopID: test.shop, Token: connection.Token, WebhookSecret: connection.WebhookSecret, Sandbox: test.sandbox}
 		if err := db.Create(&channel).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -351,8 +400,13 @@ func TestCarrierInboxMySQL(t *testing.T) {
 		if test.provider == "ghtk" {
 			contentType = "application/x-www-form-urlencoded"
 		}
+		before := upstreamCalls.Load()
+		err := service.Webhook(ctx, channel.ID, contentType, "", "", []byte(test.body))
+		if !errors.Is(err, errWebhookUnauthorized) || upstreamCalls.Load() != before {
+			t.Fatalf("%s callback without a secret reached the carrier: %v", test.provider, err)
+		}
 		for range 2 {
-			if err := service.Webhook(ctx, channel.ID, contentType, "", []byte(test.body)); err != nil {
+			if err := service.Webhook(ctx, channel.ID, contentType, "", webhookKey, []byte(test.body)); err != nil {
 				t.Fatalf("%s import: %v", test.provider, err)
 			}
 		}
@@ -366,7 +420,7 @@ func TestCarrierInboxMySQL(t *testing.T) {
 	}
 
 	sandbox := models.DropshipConnection{ID: uuid.NewString(), TenantID: tenant, Provider: "ghn", Enabled: true, Sandbox: true,
-		ShopID: connection.ShopID, Token: connection.Token}
+		ShopID: connection.ShopID, Token: connection.Token, WebhookSecret: connection.WebhookSecret}
 	if err := db.Model(&connection).Update("enabled", false).Error; err != nil {
 		t.Fatal(err)
 	}

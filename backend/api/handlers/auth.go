@@ -12,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/dropship"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -445,8 +446,9 @@ func GetTenantMe(c *gin.Context) {
 	role := middleware.GetTenantRole(c)
 	perms := c.GetString("tenant_permissions")
 	c.JSON(http.StatusOK, gin.H{
-		"role":        role,
-		"permissions": perms,
+		"role":             role,
+		"permissions":      perms,
+		"dropship_enabled": dropship.TenantEnabled(middleware.GetTenantID(c)),
 	})
 }
 

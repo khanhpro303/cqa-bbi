@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/pkg"
-	"gorm.io/gorm"
 )
 
 var (
@@ -34,7 +33,7 @@ type ExpenseMovementQuery struct {
 
 // VerifyPostedExpense returns the exact positive receivables movement posted by
 // one cash expense. Customer closing balances cannot attribute this movement.
-func VerifyPostedExpense(ctx context.Context, database *gorm.DB, tenantID, key string, query ExpenseMovementQuery, now time.Time) (int64, error) {
+func VerifyPostedExpense(ctx context.Context, client *pkg.CloudifyClient, branch string, query ExpenseMovementQuery, now time.Time) (int64, error) {
 	query.CustomerCode = strings.TrimSpace(query.CustomerCode)
 	query.ExpenseRef = strings.TrimSpace(query.ExpenseRef)
 	start, end := pkg.ToVN(query.From).Format(dateLayout), pkg.ToVN(now).Format(dateLayout)
@@ -44,16 +43,14 @@ func VerifyPostedExpense(ctx context.Context, database *gorm.DB, tenantID, key s
 		return 0, ErrExpenseMovementNotFound
 	}
 
-	// This report follows the ERP connection's accounting branch. The tenant's
-	// scheduled debt reminder can use its own filters and currency.
-	client, branch, err := loadSource(ctx, database, tenantID, key, "")
-	if err != nil {
-		return 0, err
+	// Use the exact client and branch authorized for this shipment.
+	branch = strings.TrimSpace(branch)
+	if client == nil || branch == "" {
+		return 0, ErrExpenseMovementMismatch
 	}
-	client.SessionScope = "dropship:" + tenantID
 	rows, err := client.FetchReceivableDetail(ctx, pkg.CloudifyReceivableDetailRequest{
 		Branch: branch, StartDate: start, EndDate: end,
-		IncludeDependentBranches: true,
+		IncludeDependentBranches: false,
 		CustomerCodes:            query.CustomerCode, Account: receivableAccount, Currency: "VND",
 		ViewByAccounting: true, CombineSimilarEntries: false,
 	})

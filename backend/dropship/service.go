@@ -95,7 +95,9 @@ func (s *Service) Connections(ctx context.Context, tenant string, admin bool) ([
 				view.ShopID = row.ShopID
 				view.PartnerConfigured = len(row.PartnerCode) != 0
 				view.WebhookConfigured = len(row.WebhookSecret) != 0
-				view.WebhookURL = strings.TrimRight(notifications.AppBaseURL(tenant), "/") + "/api/v1/dropship/webhook/" + row.ID
+				if view.WebhookConfigured {
+					view.WebhookURL = strings.TrimRight(notifications.AppBaseURL(tenant), "/") + "/api/v1/dropship/webhook/" + row.ID
+				}
 			}
 			break
 		}
@@ -127,7 +129,7 @@ func (s *Service) SaveConnection(ctx context.Context, tenant, provider string, i
 	}
 	var encrypted, partner, webhook []byte
 	if input.WebhookSecret != "" {
-		if provider != "viettelpost" || len(input.WebhookSecret) < 24 || len(input.WebhookSecret) > 200 || !validToken(input.WebhookSecret) {
+		if len(input.WebhookSecret) < 24 || len(input.WebhookSecret) > 200 || !validToken(input.WebhookSecret) {
 			return errInvalid
 		}
 		var err error
@@ -354,6 +356,11 @@ func (s *Service) List(ctx context.Context, tenant string) ([]models.DropshipShi
 	return rows, err
 }
 
+// TenantEnabled restricts the dropship routes and UI to the configured BBI tenant.
+func TenantEnabled(tenant string) bool {
+	return bbiProductionTenant(tenant)
+}
+
 // The BBI accounting profile may only be used by its server-configured CQA tenant.
 func bbiProductionTenant(tenant string) bool {
 	configured := strings.TrimSpace(os.Getenv("CQA_DROPSHIP_BBI_TENANT_ID"))
@@ -368,6 +375,11 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 	}
 	if err := validateInput(&input); err != nil {
 		return row, err
+	}
+	var accounting accountingScope
+	var accountingErr error
+	if !*input.Sandbox && bbiProductionTenant(tenant) {
+		accounting, accountingErr = prepareDropshipAccounting(ctx, s.DB, tenant, s.Key)
 	}
 	var connection models.DropshipConnection
 	var token string
@@ -408,7 +420,7 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 			if crmowners.ChatHidesPrices(ctx, tx, tenant, group.ChannelID, group.ZaloGroupID) {
 				return &Fault{409, "debt_group_hides_prices"}
 			}
-			if _, err := loadVoucherGateway(ctx, tx, tenant, s.Key); err != nil {
+			if accountingErr != nil || checkDropshipAccountingScope(ctx, tx, tenant, s.Key, accounting) != nil {
 				return &Fault{409, "dropship_erp_required"}
 			}
 			if _, err := paymentAccount(tx, tenant); err != nil {
@@ -421,6 +433,9 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 		}
 		send = true
 		if exists {
+			if row.AccountingBranch != accounting.Branch || row.AccountingScope != accounting.Fingerprint {
+				return &Fault{409, "dropship_erp_required"}
+			}
 			if row.ZaloGroupID != group.ZaloGroupID || row.ChannelID != group.ChannelID {
 				return errGroup
 			}
@@ -431,6 +446,7 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 			ID: uuid.NewString(), TenantID: tenant, ConnectionID: connection.ID, RequestID: input.RequestID, ClientRef: "DS" + strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", "")[:24]), Sandbox: connection.Sandbox,
 			OrderReference: input.OrderReference, Provider: input.Provider, CRMGroupID: group.ID, ChannelID: group.ChannelID,
 			ZaloGroupID: group.ZaloGroupID, CustomerCode: input.CustomerCode, CreatedBy: user, State: "creating", DebtState: "awaiting_fee",
+			AccountingBranch: accounting.Branch, AccountingScope: accounting.Fingerprint,
 		}
 		return tx.Create(&row).Error
 	})

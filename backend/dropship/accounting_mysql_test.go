@@ -21,6 +21,7 @@ type testVoucherGateway struct {
 	created         map[string]int
 	posted          map[string]int
 	postUnavailable bool
+	receiptConflict bool
 }
 
 func (f *testVoucherGateway) FindVoucher(_ context.Context, input voucherInput, _ int64) (voucherProof, bool, error) {
@@ -44,6 +45,10 @@ func (f *testVoucherGateway) PostVoucher(_ context.Context, input voucherInput, 
 	proof.Posted = true
 	f.proofs[input.Kind] = proof
 	return errors.New("response lost after posting")
+}
+
+func (f *testVoucherGateway) ReceiptConflict(context.Context, voucherInput, voucherProof, int64) (bool, error) {
+	return f.receiptConflict, nil
 }
 
 func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
@@ -134,9 +139,9 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 		proofs: make(map[string]voucherProof), inputs: make(map[string]voucherInput),
 		created: make(map[string]int), posted: make(map[string]int),
 	}
-	openGateway := func(_ context.Context, tenant string) (voucherGateway, error) {
-		if tenant != row.TenantID {
-			t.Fatalf("opened ERP for wrong tenant %s", tenant)
+	openGateway := func(_ context.Context, current models.DropshipShipment) (voucherGateway, error) {
+		if current.TenantID != row.TenantID {
+			t.Fatalf("opened ERP for wrong tenant %s", current.TenantID)
 		}
 		return gateway, nil
 	}
@@ -220,6 +225,12 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 		t.Fatal("must not create a receipt when the source expense has been unposted")
 	}
 	gateway.proofs["expense"] = expenseProof
+	gateway.receiptConflict = true
+	step("receipt")
+	if gateway.created["receipt"] != 0 || state().DebtState != "receipt_review" {
+		t.Fatal("must hold when a bank receipt exists for this dealer, date and account")
+	}
+	gateway.receiptConflict = false
 	step("receipt") // Create once after payment confirmation and independent revalidation.
 	movement = 3000
 	step("receipt")

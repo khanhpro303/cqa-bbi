@@ -2,12 +2,14 @@ package dropship
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -36,6 +38,7 @@ type voucherInput struct {
 type voucherProof struct {
 	ID            int64
 	Number        string
+	PartnerID     int64
 	Posted        bool
 	verifiedInput voucherInput
 	verifiedBy    *cloudifyVoucherGateway
@@ -45,15 +48,57 @@ type voucherGateway interface {
 	FindVoucher(ctx context.Context, input voucherInput, id int64) (voucherProof, bool, error)
 	CreateVoucher(ctx context.Context, input voucherInput) (int64, error)
 	PostVoucher(ctx context.Context, input voucherInput, draft voucherProof) error
+	ReceiptConflict(ctx context.Context, input voucherInput, expense voucherProof, ownReceiptID int64) (bool, error)
 }
 
-type cloudifyVoucherGateway struct{ client *pkg.CloudifyClient }
+type cloudifyVoucherGateway struct {
+	client *pkg.CloudifyClient
+	scope  accountingScope
+}
 
-func loadVoucherGateway(ctx context.Context, database *gorm.DB, tenant, key string) (voucherGateway, error) {
+type accountingScope struct {
+	Branch      string
+	Fingerprint string
+	field       string
+	branchID    int64
+}
+
+var branchFieldPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,79}$`)
+
+func prepareDropshipAccounting(ctx context.Context, database *gorm.DB, tenant, key string) (accountingScope, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	gateway, err := loadVoucherGateway(ctx, database, tenant, key)
+	if err != nil {
+		return accountingScope{}, err
+	}
+	for _, kind := range []string{"expense", "receipt"} {
+		if err := gateway.verifyBranchDefault(ctx, kind); err != nil {
+			return accountingScope{}, err
+		}
+	}
+	return gateway.scope, nil
+}
+
+func checkDropshipAccountingScope(ctx context.Context, database *gorm.DB, tenant, key string, expected accountingScope) error {
+	gateway, err := loadVoucherGateway(ctx, database, tenant, key)
+	if err != nil {
+		return err
+	}
+	if gateway.scope != expected || expected.Fingerprint == "" {
+		return fmt.Errorf("%w: accounting setup changed", errVoucherUnverified)
+	}
+	return nil
+}
+
+func loadVoucherGateway(ctx context.Context, database *gorm.DB, tenant, key string) (*cloudifyVoucherGateway, error) {
 	if database == nil || strings.TrimSpace(tenant) == "" {
 		return nil, errors.New("missing voucher tenant")
 	}
-	keys := []string{"erp_api_url", "erp_api_db", "erp_api_username", "erp_api_password"}
+	if os.Getenv("CQA_DROPSHIP_ACCOUNTING_ENABLED") != "true" || !bbiProductionTenant(tenant) {
+		return nil, errors.New("dropship accounting requires explicitly enabled BBI single-writer operation")
+	}
+	keys := []string{"erp_api_url", "erp_api_db", "erp_api_username", "erp_api_password", "erp_branch_name"}
 	var rows []models.AppSetting
 	if err := database.WithContext(ctx).Where("tenant_id = ? AND setting_key IN ?", tenant, keys).Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load Cloudify voucher settings: %w", err)
@@ -78,13 +123,23 @@ func loadVoucherGateway(ctx context.Context, database *gorm.DB, tenant, key stri
 		Password:     plainPassword,
 		SessionScope: "dropship:" + tenant,
 	}
-	if client.BaseURL == "" || client.Login == "" || client.Password == "" {
+	if client.BaseURL == "" || client.DB == "" || client.Login == "" || client.Password == "" {
 		return nil, errors.New("Cloudify voucher connection is not configured")
 	}
 	if !isBBICloudifyHost(client.BaseURL) {
 		return nil, errors.New("Cloudify voucher accounting is only configured for BBI")
 	}
-	return &cloudifyVoucherGateway{client: client}, nil
+	branch := strings.TrimSpace(values["erp_branch_name"].ValuePlain)
+	field := strings.TrimSpace(os.Getenv("CQA_DROPSHIP_ERP_BRANCH_FIELD"))
+	branchID, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("CQA_DROPSHIP_ERP_BRANCH_ID")), 10, 64)
+	if branch == "" || len(branch) > 160 || strings.ContainsAny(branch, "\x00\r\n") ||
+		!branchFieldPattern.MatchString(field) || err != nil || branchID <= 0 {
+		return nil, errors.New("verified Cloudify voucher branch is not configured")
+	}
+	fingerprint := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{
+		strings.TrimRight(client.BaseURL, "/"), client.DB, client.Login, branch, field, strconv.FormatInt(branchID, 10),
+	}, "\x00"))))
+	return &cloudifyVoucherGateway{client: client, scope: accountingScope{Branch: branch, Fingerprint: fingerprint, field: field, branchID: branchID}}, nil
 }
 
 func isBBICloudifyHost(baseURL string) bool {
@@ -99,6 +154,11 @@ func isBBICloudifyHost(baseURL string) bool {
 func (g *cloudifyVoucherGateway) CreateVoucher(ctx context.Context, input voucherInput) (int64, error) {
 	if err := validateVoucherInput(input); err != nil {
 		return 0, fmt.Errorf("%w: %w", errVoucherWriteNotSent, err)
+	}
+	if g.scope.branchID > 0 {
+		if err := g.verifyBranchDefault(ctx, input.Kind); err != nil {
+			return 0, fmt.Errorf("%w: %w", errVoucherWriteNotSent, err)
+		}
 	}
 	body := map[string]any{
 		// Create a draft first. Posting is a separate, UI-confirmed ORM action
@@ -153,13 +213,11 @@ func (g *cloudifyVoucherGateway) PostVoucher(ctx context.Context, input voucherI
 	if draft.ID <= 0 || draft.Posted || draft.verifiedInput != input || draft.verifiedBy != g {
 		return fmt.Errorf("%w: missing verified draft", errVoucherWriteNotSent)
 	}
-	formContext := map[string]any{"import_enabled": true}
-	if input.Kind == "expense" {
-		formContext["default_LOAI_PHIEU"], formContext["LOAI_PHIEU"] = "PHIEU_CHI", "PHIEU_CHI"
-		formContext["default_TYPE_NH_Q"], formContext["TYPE_NH_Q"] = "QUY", "QUY"
-	} else {
-		formContext["default_LOAI_PHIEU"], formContext["LOAI_PHIEU"] = "PHIEU_THU", "PHIEU_THU"
-		formContext["default_TYPE_NH_Q"], formContext["TYPE_NH_Q"] = "NGAN_HANG", "NGAN_HANG"
+	formContext := voucherFormContext(input.Kind)
+	if g.scope.branchID > 0 {
+		if err := g.verifyBranchDefault(ctx, input.Kind); err != nil {
+			return fmt.Errorf("%w: %w", errVoucherWriteNotSent, err)
+		}
 	}
 	_, err := g.client.CallKWOnce(ctx, voucherModel, "action_ghi_so", []any{[]int64{draft.ID}}, map[string]any{"context": formContext})
 	switch {
@@ -229,6 +287,12 @@ func (g *cloudifyVoucherGateway) FindVoucher(ctx context.Context, input voucherI
 	if bankField != "" {
 		fields = append(fields, bankField)
 	}
+	if g.scope.branchID > 0 {
+		if field := headerMeta[g.scope.field]; field.Type != "many2one" || field.Relation == "" {
+			return voucherProof{}, false, fmt.Errorf("%w: voucher branch field unavailable", errVoucherUnverified)
+		}
+		fields = append(fields, g.scope.field)
+	}
 	raw, err := g.client.CallKW(ctx, voucherModel, "read", []any{[]int64{resolvedID}}, map[string]any{"fields": fields})
 	if err != nil {
 		return voucherProof{}, false, err
@@ -244,6 +308,9 @@ func (g *cloudifyVoucherGateway) FindVoucher(ctx context.Context, input voucherI
 		return voucherProof{}, false, fmt.Errorf("%w: ambiguous voucher header", errVoucherUnverified)
 	}
 	header := rows[0]
+	if g.scope.branchID > 0 && relationID(header[g.scope.field]) != g.scope.branchID {
+		return voucherProof{}, false, fmt.Errorf("%w: voucher belongs to another branch", errVoucherUnverified)
+	}
 	headerID := recordID(header["id"])
 	number := exactString(header[numberField])
 	state := exactString(header[stateField])
@@ -274,7 +341,7 @@ func (g *cloudifyVoucherGateway) FindVoucher(ctx context.Context, input voucherI
 	if err := g.verifyLines(ctx, lineModel, lineIDs, headerID, partnerID, input); err != nil {
 		return voucherProof{}, false, err
 	}
-	return voucherProof{ID: headerID, Number: number, Posted: state == "da_ghi_so", verifiedInput: input, verifiedBy: g}, true, nil
+	return voucherProof{ID: headerID, Number: number, PartnerID: partnerID, Posted: state == "da_ghi_so", verifiedInput: input, verifiedBy: g}, true, nil
 }
 
 func (g *cloudifyVoucherGateway) bankAccount(ctx context.Context, id int64) (string, error) {

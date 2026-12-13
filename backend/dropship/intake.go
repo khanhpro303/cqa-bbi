@@ -93,6 +93,20 @@ func (s *Service) syncCarrier(ctx context.Context, hint models.DropshipShipment,
 			if !connection.Enabled {
 				return nil
 			}
+			if connection.Provider == "viettelpost" {
+				// Viettel has no verified lookup of a timed-out booking. A callback
+				// without a matching reference may be that booking. Require redelivery
+				// after the existing reservation is reconciled before importing it.
+				var pending models.DropshipShipment
+				err := tx.Select("id").Where("connection_id = ? AND origin <> ? AND state IN ? AND (carrier_code IS NULL OR carrier_code = '')",
+					connection.ID, carrierOrigin, []string{"creating", "unconfirmed"}).Take(&pending).Error
+				if err == nil {
+					return errBusy
+				}
+				if !errors.Is(err, gorm.ErrRecordNotFound) {
+					return err
+				}
+			}
 			if order.Status == "" {
 				return errLookup
 			}

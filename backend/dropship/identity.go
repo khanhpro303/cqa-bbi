@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 )
@@ -85,36 +84,18 @@ func (s *Service) AssignIdentity(ctx context.Context, tenant, user, id string, i
 		if err != nil {
 			return err
 		}
-		group, err := resolveGroup(tx, tenant, groupID, code, input.BillShipping)
+		if input.BillShipping {
+			return &Fault{409, "dropship_carrier_fee_unverified"}
+		}
+		group, err := resolveGroup(tx, tenant, groupID, code, false)
 		if err != nil {
 			return err
 		}
 		fields := map[string]any{
 			"crm_group_id": group.ID, "customer_code": code, "channel_id": group.ChannelID,
 			"zalo_group_id": group.ZaloGroupID, "assigned_by": user, "assigned_at": time.Now(),
-			"bill_shipping": input.BillShipping, "debt_state": trackingOnly,
+			"bill_shipping": false, "debt_state": trackingOnly,
 			"version": gorm.Expr("version + 1"),
-		}
-		if input.BillShipping {
-			if row.Sandbox || !bbiProductionTenant(tenant) {
-				return errUnsupportedTenant
-			}
-			if cancelledShipment(row.Provider, row.CarrierStatus) {
-				return errState
-			}
-			if crmowners.ChatHidesPrices(ctx, tx, tenant, group.ChannelID, group.ZaloGroupID) {
-				return &Fault{409, "debt_group_hides_prices"}
-			}
-			if _, err := loadVoucherGateway(ctx, tx, tenant, s.Key); err != nil {
-				return &Fault{409, "dropship_erp_required"}
-			}
-			if _, err := paymentAccount(tx, tenant); err != nil {
-				return err
-			}
-			fields["debt_state"] = "awaiting_fee"
-			if err := addShippingExpense(tx, row, row.CarrierFee, fields); err != nil {
-				return err
-			}
 		}
 		if !row.Sandbox {
 			fields["tracking_notice"] = "queued"

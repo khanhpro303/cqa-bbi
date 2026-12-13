@@ -19,11 +19,18 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_input"})
 			return
 		}
-		err = service().Webhook(c.Request.Context(), c.Param("connectionID"), c.GetHeader("Content-Type"), c.GetHeader("Authorization"), body)
+		err = service().Webhook(c.Request.Context(), c.Param("connectionID"), c.GetHeader("Content-Type"), c.GetHeader("Authorization"), c.GetHeader("X-CQA-Webhook-Secret"), body)
 		dropshipReply(c, gin.H{"success": true}, err)
 	})
 
 	shipping := tenant.Group("/dropship")
+	shipping.Use(func(c *gin.Context) {
+		if !dropship.TenantEnabled(middleware.GetTenantID(c)) {
+			c.AbortWithStatusJSON(http.StatusNotFound, gin.H{"error": "not_found"})
+			return
+		}
+		c.Next()
+	})
 	read := middleware.RequirePermission("orders", "r")
 	write := middleware.RequirePermission("orders", "w")
 	admin := middleware.RequireRole("owner", "admin")

@@ -216,7 +216,7 @@
             </v-card-text>
           </v-card>
 
-          <v-alert v-if="connections.some(connection => connection.provider === draft.provider && connection.sandbox)" type="info" variant="tonal" class="mt-4">
+          <v-alert v-if="selectedConnection?.sandbox" type="info" variant="tonal" class="mt-4">
             {{ t('dropship_sandbox_hint') }}
           </v-alert>
 
@@ -340,7 +340,7 @@
       <v-window-item value="connections">
         <v-alert v-if="!isAdmin" type="warning" variant="tonal">{{ t('dropship_admin_only') }}</v-alert>
         <v-row v-else>
-          <v-col v-for="connection in connections" :key="connection.provider" cols="12" md="6">
+          <v-col v-for="connection in connectionDrafts" :key="connection.provider" cols="12" md="6">
             <v-card height="100%" :class="{ 'opacity-70': !connection.available }">
               <v-card-title class="d-flex flex-wrap align-center ga-2">
                 <CarrierLogo :provider="connection.provider" />
@@ -377,11 +377,11 @@
                   autocomplete="off"
                 />
                 <v-text-field
-                  v-if="connection.provider === 'viettelpost'"
                   v-model="connection.webhook_secret"
-                  :label="t('dropship_webhook_secret')"
+                  :label="t(connection.provider === 'viettelpost' ? 'dropship_vtp_webhook_secret' : 'dropship_webhook_secret')"
                   :placeholder="connection.webhook_configured ? t('dropship_webhook_secret_saved') : undefined"
-                  :hint="t('dropship_vtp_webhook_secret_hint')"
+                  :hint="t(connection.provider === 'viettelpost' ? 'dropship_vtp_webhook_secret_hint' : 'dropship_webhook_secret_hint')"
+                  :disabled="!connection.available"
                   :rules="webhookSecretRules"
                   type="password"
                   autocomplete="new-password"
@@ -402,7 +402,7 @@
                 <v-btn
                   color="primary"
                   variant="tonal"
-                  :disabled="!connection.available"
+                  :disabled="!connection.available || !!savingProvider"
                   :loading="savingProvider === connection.provider"
                   @click="saveConnection(connection)"
                 >
@@ -433,8 +433,7 @@
           <v-autocomplete v-model="identity.groupId" :items="matchingIdentityGroups" item-title="name" item-value="id"
             :label="t('dropship_group')" :loading="loadingIdentity" clearable />
           <p v-if="identityMatches.length > 1" class="text-body-2 mb-3">{{ t('dropship_error_dropship_identity_choice_required') }}</p>
-          <v-checkbox v-if="identityShipment && !identityShipment.sandbox" v-model="identity.billShipping"
-            :label="t('dropship_confirm_shipping_advance')" hide-details />
+          <p class="text-body-2 mb-0">{{ t('dropship_import_tracking_only') }}</p>
         </v-card-text>
         <v-card-actions>
           <v-spacer />
@@ -471,9 +470,7 @@
           <v-text-field
             v-model.trim="payment.accountSuffix"
             :label="t('dropship_payment_account_suffix')"
-            :hint="paymentShipment?.payment_account_suffix
-              ? t('dropship_payment_account_suffix_expected', { suffix: paymentShipment.payment_account_suffix })
-              : t('dropship_payment_account_suffix_hint')"
+            :hint="t('dropship_payment_account_suffix_hint')"
             :rules="paymentAccountRules"
             maxlength="4"
             autocomplete="off"
@@ -558,7 +555,6 @@ interface Shipment {
   receipt_ref?: string
   expense_ref?: string
   payment_ref?: string
-  payment_account_suffix?: string
 }
 
 const providerLabels: Record<Provider, string> = {
@@ -577,6 +573,7 @@ const canWrite = computed(() => authStore.canEdit('orders'))
 const baseURL = computed(() => `/tenants/${tenantId.value}/dropship`)
 const tab = ref('shipments')
 const connections = ref<Connection[]>([])
+const connectionDrafts = ref<Connection[]>([])
 const groups = ref<CRMGroup[]>([])
 const shipments = ref<Shipment[]>([])
 const loading = ref(false)
@@ -656,9 +653,15 @@ function errorText(error: unknown, fallback: string) {
   return message?.message || fallback
 }
 
-async function loadConnections() {
-  const { data } = await api.get(`${baseURL.value}/connections`)
-  connections.value = (data.connections || []).map((connection: Connection) => ({ ...connection, token: '', webhook_secret: '' }))
+async function loadConnections(savedProvider?: Provider) {
+  const { data } = await api.get<{ connections: Connection[] }>(`${baseURL.value}/connections`)
+  connections.value = data.connections || []
+  connectionDrafts.value = connections.value.map(connection => {
+    const draft = savedProvider && savedProvider !== connection.provider
+      ? connectionDrafts.value.find(item => item.provider === connection.provider)
+      : undefined
+    return draft ?? { ...connection, token: '', webhook_secret: '' }
+  })
 }
 
 async function loadGroups() {
@@ -687,10 +690,9 @@ const identityGroups = ref<CRMGroup[]>([])
 const loadingIdentity = ref(false)
 const savingIdentity = ref(false)
 const identityOptionsFailed = ref(false)
-const identity = reactive<{ customerCode: string | null; groupId: string | null; billShipping: boolean }>({
+const identity = reactive<{ customerCode: string | null; groupId: string | null }>({
   customerCode: null,
   groupId: null,
-  billShipping: false,
 })
 const matchingIdentityGroups = computed(() => identityGroups.value.filter(group =>
   !identity.customerCode || group.customer_codes.includes(identity.customerCode)))
@@ -722,7 +724,6 @@ function openIdentity(shipment: Shipment) {
   identityShipment.value = shipment
   identity.customerCode = null
   identity.groupId = null
-  identity.billShipping = false
   identityGroups.value = []
   identityDialog.value = true
   void loadIdentityGroups()
@@ -735,7 +736,7 @@ async function saveIdentity() {
     const { data } = await api.patch(`${baseURL.value}/shipments/${identityShipment.value.id}/identity`, {
       customer_code: identity.customerCode || '',
       crm_group_id: identity.groupId || '',
-      bill_shipping: identity.billShipping,
+      bill_shipping: false,
     })
     replaceShipment(data.shipment)
     identityDialog.value = false
@@ -863,6 +864,7 @@ async function refreshShipment(shipment: Shipment) {
 }
 
 async function saveConnection(connection: Connection) {
+  if (savingProvider.value) return
   savingProvider.value = connection.provider
   try {
     const payload: Record<string, unknown> = {
@@ -872,11 +874,11 @@ async function saveConnection(connection: Connection) {
       partner_code: trimmedOptional(connection.partner_code || ''),
     }
     if (connection.token?.trim()) payload.token = connection.token.trim()
-    if (connection.provider === 'viettelpost' && connection.webhook_secret?.trim()) {
+    if (connection.webhook_secret?.trim()) {
       payload.webhook_secret = connection.webhook_secret.trim()
     }
     await api.put(`${baseURL.value}/connections/${connection.provider}`, payload)
-    await loadConnections()
+    await loadConnections(connection.provider)
     notify(t('dropship_connection_saved'))
   } catch (error) {
     notify(errorText(error, t('dropship_action_error')), 'error')
@@ -909,7 +911,12 @@ async function refreshAccounting(shipment: Shipment) {
 const paymentDialog = ref(false)
 const paymentShipment = ref<Shipment | null>(null)
 const maxPaymentDate = ref(vietnamToday())
-const payment = reactive({ reference: '', accountSuffix: '', amount: 0, date: maxPaymentDate.value })
+const payment = reactive<{ reference: string; accountSuffix: string; amount: number | null; date: string }>({
+  reference: '',
+  accountSuffix: '',
+  amount: null,
+  date: '',
+})
 const paymentAccountSuffix = computed(() => payment.accountSuffix.trim().toUpperCase())
 const paymentAccountSuffixFormat = /^[A-Z0-9]{3,4}$/
 const paymentAccountRules = computed(() => [
@@ -952,9 +959,9 @@ function openPayment(shipment: Shipment) {
   paymentShipment.value = shipment
   payment.reference = ''
   payment.accountSuffix = ''
-  payment.amount = Number(shipment.debt_amount)
+  payment.amount = null
   maxPaymentDate.value = vietnamToday()
-  payment.date = maxPaymentDate.value
+  payment.date = ''
   paymentDialog.value = true
 }
 
