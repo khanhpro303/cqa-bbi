@@ -14,6 +14,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -147,9 +148,16 @@ func handleZaloOAGuestKnowledge(
 		log.Printf("[agents] OA guest channel %s: coordinator %s -> %s (%s) %s", channel.ID, from, plan.Selection.Agent.Key, plan.Selection.Reason, reason)
 		plan.Remember(ctx, chatKey, ttl)
 	}
+	handoverGroupID := engine.ParseHandoverAlertGroupID(channel.Metadata)
+	guestHandoverEnabled := canAnswer && payload.SignatureVerified && meta.UnansweredHandoverEnabled && handoverGroupID != ""
+	turnID := complaintTurnID(channel.ID, payload)
 	var permission, prompt string
+	var scope engine.GroupPermissionContext
 	if canAnswer {
-		scope := engine.GroupPermissionContext{TenantID: channel.TenantID, ChannelID: channel.ID, AgentType: agents.TierPublic, DryRun: true}
+		scope = engine.GroupPermissionContext{TenantID: channel.TenantID, ChannelID: channel.ID, AgentType: agents.TierPublic, DryRun: true}
+		if guestHandoverEnabled {
+			scope.ZaloUserID, scope.TurnID, scope.UnansweredLookupID = payload.Sender.ID, turnID, uuid.NewString()
+		}
 		plan.Sign(&scope)
 		scope.RestrictToKnowledge()
 		permission, err = engine.SignPermissionToken(scope, cfg.EncryptionKey)
@@ -157,6 +165,12 @@ func handleZaloOAGuestKnowledge(
 			return fmt.Errorf("sign OA guest agent scope: %w", err)
 		}
 		prompt = plan.BasePrompt("")
+	}
+	// Only advertise the mandatory unresolved-question marker when this
+	// channel has both the capability and a concrete staff destination.
+	if guestHandoverEnabled {
+		prompt = strings.TrimSpace(prompt + "\n\n" + engine.TaskPromptText(channel.TenantID, engine.PromptUnansweredHandover) +
+			"\n\nPhiên khách OA: nếu câu hỏi rõ nhưng tài liệu không đủ căn cứ, chỉ trả đúng marker " + engine.HumanReviewMarker + " trên một dòng; không tự suy đoán.")
 	}
 	scopeWait, canWaitForStaff := zaloScopeWaitForEvent(queue, channel, creds, models.CRMGroup{}, payload)
 	if canWaitForStaff {
@@ -207,13 +221,33 @@ func handleZaloOAGuestKnowledge(
 
 	reply, imageIDs := engine.ParseKnowledgeImageReply(result.Text, engine.MaxKnowledgeReplyImages)
 	reply = strings.TrimSpace(normalizeLangflowReply(reply))
+	// A configured guest handover is an explicit channel capability. Consume
+	// the model marker here so it becomes a staff alert and never leaks to the
+	// customer as an internal control token.
+	if reply == engine.HumanReviewMarker && guestHandoverEnabled && engine.HasUnansweredLookup(ctx, &scope) {
+		alert := engine.HandoverAlert{
+			TenantID:   channel.TenantID,
+			Channel:    channel,
+			ZaloUserID: payload.Sender.ID,
+			Message:    text,
+			Reason:     "Bot đã tra cứu và chưa xác nhận được câu trả lời.",
+		}
+		staffAdapter := zalotoken.NewAdapter(channel.ID, creds, cfg.EncryptionKey)
+		staffAdapter.SetSentObserver(nil)
+		delivered, hasDestination := engine.NotifyUnansweredHandover(ctx, staffAdapter, channel,
+			handoverGroupID, "", turnID, alert)
+		reply, imageIDs = unansweredCustomerReply(delivered, hasDestination), nil
+	} else if strings.Contains(reply, engine.HumanReviewMarker) || isUnansweredHandoverAction(reply) {
+		// Malformed or unverified handovers must never expose the internal marker.
+		reply, imageIDs = engine.GuestKnowledgeUnavailableReply, nil
+	}
 	waitForStaff := engine.IsZaloScopeWaitReply(reply)
 	if canWaitForStaff && !canAnswer && reply == engine.GuestKnowledgeUnavailableReply {
 		waitForStaff = GuestScopeWaitNeedsStaff(ctx, channel.TenantID, text, replyContext)
 	}
 	if waitForStaff {
 		if canWaitForStaff {
-			return enqueueZaloScopeWait(ctx, queue, scopeWait, complaintTurnID(channel.ID, payload))
+			return enqueueZaloScopeWait(ctx, queue, scopeWait, turnID)
 		}
 		reply = engine.GuestKnowledgeUnavailableReply
 	}

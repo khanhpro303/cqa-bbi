@@ -3318,6 +3318,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				log.Printf("[product-advisory] catalog lookup for channel %s failed: %v", matchedChannel.ID, adviceErr)
 			}
 			rules.Advice, adviceImages = productAdviceContext(advice, payload.SignatureVerified)
+			if adviceErr == nil && rules.Advice != "" {
+				engine.RecordUnansweredLookup(ctx, &permCtx)
+			}
 		}
 
 		if replyHistory = strings.TrimSpace(replyHistory); replyHistory != "" {

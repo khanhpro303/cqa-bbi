@@ -233,7 +233,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 	}
 	staffAction := permissionAction
-	productRequest := false
+	productRequest, modelStaffWork := false, false
 	if permissionAction != "" {
 		handover = true
 		result.reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
@@ -303,6 +303,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		modelHandover, customerReply, action := parsePersonalZaloInternbotHandover(result.reply)
 		handover = simulationErr != nil || result.handover || modelHandover
 		staffAction = action
+		modelStaffWork = modelHandover && action != ""
 		if next, ok := engine.ZaloProductRequestAction(action); ok && modelHandover && !lookupBlocked && simulationErr == nil && len(simulated) == 0 {
 			if engine.HasZaloProductLookupMiss(ctx, result.grant.erpPermissions) {
 				staffAction, productRequest = next, true
@@ -377,15 +378,16 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			return http.StatusServiceUnavailable
 		}
 	}
+	requireWork := productRequest || (handover && modelStaffWork && len(simulated) == 0 && len(personalZaloTurnMentions(originalRequest)) > 0)
 	provisionalRef := internbotWorkTurn(originalRequest, internbotWorkKey(originalRequest))[:12]
 	tracked, workErr := recordPersonalZaloInternalWork(ctx, latest, originalRequest, "internbot", provisionalRef,
 		strings.Join(lines, "\n"), staffAction, personalZaloInternalWorkOptions{
 			handover:           handover && len(simulated) == 0,
 			permissionFollowUp: permissionAction != "",
-			requireWork:        productRequest,
+			requireWork:        requireWork,
 		})
 	if errors.Is(workErr, engine.ErrInternalWorkPersistence) ||
-		((productRequest || permissionAction != "") && tracked.Work.ID == "") {
+		((requireWork || permissionAction != "") && tracked.Work.ID == "") {
 		return http.StatusServiceUnavailable
 	}
 	if permissionAction != "" && complaints {

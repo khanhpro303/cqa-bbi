@@ -290,8 +290,10 @@ func ERPMCP(c *gin.Context) {
 		}
 		if params.Name == knowledgeMCPToolName {
 			result := handleKnowledgeTool(c.Request.Context(), tenantID, agentType, turn.knowledgeTags(), params.Arguments)
-			if !preview && result["isError"] == false {
-				recordUnansweredLookup(c.Request.Context(), tenantID, agentType, c.GetHeader("X-Permission-Token"))
+			if result["isError"] == false && (!preview || turn.permissions != nil && turn.permissions.DryRun && !turn.permissions.PersonalZalo) {
+				// A live OA guest uses a document-only preview credential, but
+				// only a signed turn with a handover lookup ID gets a receipt.
+				engine.RecordUnansweredLookup(c.Request.Context(), turn.permissions)
 			}
 			reply(result)
 			return

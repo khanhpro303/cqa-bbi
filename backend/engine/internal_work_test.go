@@ -399,6 +399,17 @@ func TestInternalWorkAssignsTaggedStaffWithoutModelChoiceMySQL(t *testing.T) {
 		if err != nil || !replay.Repeated || replay.Event.ID != assigned.Event.ID {
 			t.Fatalf("replay = %+v, error = %v", replay, err)
 		}
+
+		turn.TurnID = "tag-required"
+		turn.Text = "@Bbi Mia Huệ xem giúp chị #" + open.DisplayRef()
+		turn.Mentions = []InternalWorkMention{{UserID: "21001", DisplayName: "Bbi Mia Huệ"}}
+		turn.MessageIDs = []string{turn.TurnID}
+		turn.LinkEvidence = caselink.Evidence{Messages: []caselink.Message{{ID: turn.TurnID, Text: turn.Text}}}
+		turn.Handover, turn.RequireWork = true, true
+		addition, err := TrackInternalWorkOutcome(ctx, turn)
+		if err != nil || addition.Work.ID != open.ID || addition.Work.AssigneeZaloID != "21002" || addition.Event.ID != "" {
+			t.Fatalf("required handover for assigned work = %+v, error = %v", addition, err)
+		}
 	})
 }
 

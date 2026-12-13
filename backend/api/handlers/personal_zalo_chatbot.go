@@ -605,7 +605,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		scopeWaitEligible := !groupTurn.Staff && identity.AgentType != agents.TierPrivate
 		canHandOverERPRefusal := identity.AgentType == agents.TierPublic && (staffRequest ||
 			(!groupTurn.Staff && personalZaloHasHandoverDestination(channel)))
-		permissionFollowUp, scopeWaitRequested, productRequest := false, false, false
+		permissionFollowUp, scopeWaitRequested, productRequest, modelStaffWork := false, false, false, false
 		if turn.RunFlow && !handover {
 			if addressed {
 				req.ImageContext = personalZaloImageContext(ctx, cfg, &req)
@@ -706,6 +706,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 						}
 					} else if generation.complaint || staffRequest || personalZaloHasHandoverDestination(channel) {
 						generation.handover = true
+						modelStaffWork = action != "" && len(personalZaloTurnMentions(req)) > 0
 					}
 				}
 			}
@@ -869,6 +870,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		// Explicit handovers use the handover recipient. An ordinary classified
 		// task can use its configured assignee or stream instead.
 		deliverStaffWork := staffWork && (handover || !engine.ParseInternalWorkAlertSettings(latestChannel.Metadata).Enabled)
+		requireWork := productRequest || (handover && (staffWork || modelStaffWork))
 		if workOutcome.Event.ID == "" && !complaintTurn && !(staffRequest && generation.orderSummary != "") {
 			ref := existingWork.Ref
 			if ref == "" {
@@ -878,10 +880,10 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			workOutcome, workErr = recordPersonalZaloInternalWork(ctx, latestChannel, req, "personal_zalo", ref,
 				personalZaloHandoverHistory(ctx, latestChannel, req), staffAction,
 				personalZaloInternalWorkOptions{handover: handover, permissionFollowUp: permissionFollowUp,
-					requireWork: productRequest || (staffWork && handover), suppressAlert: deliverStaffWork || (productRequest && personalZaloHasHandoverDestination(latestChannel))})
+					requireWork: requireWork, suppressAlert: deliverStaffWork || (productRequest && personalZaloHasHandoverDestination(latestChannel))})
 			trackedWork = workOutcome.Work
 			hasSavedWork := trackedWork.ID != "" && trackedWork.DisplayRef() != ""
-			if (!hasSavedWork && (productRequest || permissionFollowUp || (staffWork && handover))) ||
+			if (!hasSavedWork && (requireWork || permissionFollowUp)) ||
 				(staffWork && errors.Is(workErr, engine.ErrInternalWorkPersistence)) {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internal_work_unavailable"})
 				return

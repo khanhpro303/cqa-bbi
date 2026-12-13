@@ -70,6 +70,10 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		IsActive: true, AutoReplyEnabled: true, CredentialsEncrypted: credentials,
 		Metadata: `{"session_keyword":"Chào Bull;Hi Bull","session_end_keyword":"Bye Bull","session_welcome_message":"Em chào anh/chị ạ","session_goodbye_message":"Em chào anh/chị ạ","session_timeout_minutes":30}`,
 	}
+	managerGroupID := strconv.FormatInt(time.Now().UnixMicro(), 10)
+	var staffAlerts int
+	var recordLookup bool
+	flowAnswer := answer
 	settings := []models.AppSetting{
 		{TenantID: tenantID, SettingKey: "chatbot_active", ValuePlain: "true"},
 		{TenantID: tenantID, SettingKey: "ai_engine_langflow_url", ValuePlain: "https://langflow.test"},
@@ -85,7 +89,13 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		switch row := tx.Statement.Dest.(type) {
 		case *[]models.Channel:
 			*row = []models.Channel{channel}
-		case *models.CRMGroup, *models.ZaloWhitelist:
+		case *models.CRMGroup:
+			if slices.Contains(tx.Statement.Vars, any("fixture-manager")) {
+				*row = models.CRMGroup{ID: "fixture-manager", TenantID: tenantID, ChannelID: channelID, ZaloGroupID: managerGroupID}
+			} else {
+				_ = tx.AddError(gorm.ErrRecordNotFound)
+			}
+		case *models.ZaloWhitelist:
 			_ = tx.AddError(gorm.ErrRecordNotFound)
 		case *models.ZaloCustomer:
 			if approvedCustomer {
@@ -156,6 +166,12 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			} else if !agentsOn && (scope.AgentKey == "" || len(scope.KnowledgeTags) != 0) {
 				t.Errorf("legacy guest scope must be limited without filtering knowledge tags: %+v", scope)
 			}
+			if recordLookup {
+				if scope == nil || scope.UnansweredLookupID == "" || scope.ZaloUserID != senderID {
+					t.Error("handover requires a signed lookup scope for the guest")
+				}
+				engine.RecordUnansweredLookup(req.Context(), scope)
+			}
 			if got := req.Header.Get("X-Langflow-Global-Var-CQA_ERP_AGENT_TOKEN"); !strings.HasPrefix(got, "kb-preview:") {
 				t.Errorf("guest agent token = %q, want public knowledge preview token", got)
 			}
@@ -191,9 +207,24 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			if agentsOn && !strings.Contains(prompt, "Tư vấn bảo hành.") {
 				t.Error("guest specialist prompt missing")
 			}
-			body = fmt.Sprintf(`{"outputs":[{"outputs":[{"results":{"message":{"text":%q,"run_id":"%s","properties":{"usage":{"input_tokens":23794,"output_tokens":163}}}}}]}]}`, answer, langflowRunID)
+			body = fmt.Sprintf(`{"outputs":[{"outputs":[{"results":{"message":{"text":%q,"run_id":"%s","properties":{"usage":{"input_tokens":23794,"output_tokens":163}}}}}]}]}`, flowAnswer, langflowRunID)
 		case "langflow.test/api/v1/monitor/traces/" + langflowRunID:
 			body = `{"id":"019b9890-6c77-7357-b491-e27f8307b59f","flowId":"public","spans":[{"type":"agent","outputs":{"logs":[{"message":{"inputs":{"response_metadata":{"model_provider":"openai","model_name":"gpt-5.4-2026-03-05","token_usage":{"prompt_tokens":11408,"completion_tokens":41,"prompt_tokens_details":{"cached_tokens":10880}}}}}},{"message":{"inputs":{"response_metadata":{"model_provider":"openai","model_name":"gpt-5.4-2026-03-05","token_usage":{"prompt_tokens":12386,"completion_tokens":122,"prompt_tokens_details":{"cached_tokens":10880}}}}}}]}}]}`
+		case "openapi.zalo.me/v3.0/oa/group/message":
+			var notice struct {
+				Recipient struct {
+					GroupID string `json:"group_id"`
+				}
+				Message struct{ Text string }
+			}
+			if err := json.NewDecoder(req.Body).Decode(&notice); err != nil {
+				return nil, err
+			}
+			if notice.Recipient.GroupID != managerGroupID || !strings.Contains(notice.Message.Text, question) {
+				t.Errorf("handover did not reach the configured staff group: %+v", notice)
+			}
+			staffAlerts++
+			body = fmt.Sprintf(`{"error":0,"data":{"group_id":%q,"message_id":"fixture-receipt"}}`, managerGroupID)
 		case "openapi.zalo.me/v3.0/oa/message/cs":
 			var reply struct {
 				Message struct{ Text string }
@@ -389,6 +420,35 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	}
 
 	agentsOn, audience, agentTools = false, agents.AudienceCustomer, nil
+	t.Run("guest handover requires a lookup receipt", func(t *testing.T) {
+		metadata := channel.Metadata
+		channel.Metadata = strings.TrimSuffix(metadata, "}") + `,"unanswered_handover_enabled":true,"handover_alert_group_id":"fixture-manager"}`
+		defer func() { channel.Metadata, flowAnswer, recordLookup = metadata, answer, false }()
+		for _, tc := range []struct {
+			model, want string
+			lookup      bool
+			alerts      int
+		}{
+			{engine.HumanReviewMarker, engine.GuestKnowledgeUnavailableReply, false, 0},
+			{engine.HumanReviewMarker + "\nCâu thêm của model", engine.GuestKnowledgeUnavailableReply, true, 0},
+			{"Anh/chị hỏi mẫu nón nào ạ?", "Anh/chị hỏi mẫu nón nào ạ?", false, 0},
+			{engine.HumanReviewMarker, unansweredCustomerReply(true, true), true, 1},
+			{engine.HumanReviewMarker, unansweredCustomerReply(true, true), true, 1},
+		} {
+			flowAnswer, recordLookup = tc.model, tc.lookup
+			resetResult()
+			send(question, "user_send_text", true)
+			assertResult(question, tc.want, 1)
+			if staffAlerts != tc.alerts {
+				t.Fatalf("staff alerts = %d, want %d", staffAlerts, tc.alerts)
+			}
+			select {
+			case <-usageLogs:
+			case <-time.After(time.Second):
+				t.Fatal("guest answer did not log AI usage")
+			}
+		}
+	})
 	resetResult()
 	closedAt := time.Now()
 	sendAt("Bye Bull", "user_send_text", true, closedAt)

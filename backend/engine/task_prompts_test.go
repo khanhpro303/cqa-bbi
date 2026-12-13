@@ -35,11 +35,31 @@ func TestInternbotDraftRulesSurviveTenantStyle(t *testing.T) {
 		"ít từ nhất có thể", "lễ phép, chừng mực", "chỉ nhắc phần cần xác nhận trong một câu hỏi ngắn",
 		"chỉ gồm một câu hỏi ngắn", "bỏ lời dẫn", "hỏi để xác định món trước khi áp dụng luồng đặt hàng chưa chốt SKU",
 		"Đây là lót XXL của mã hàng nào vậy chị?", "Nếu đủ căn cứ, trả lời trực tiếp", "Không hỏi thêm chỉ để trì hoãn",
-		"nguồn BBI không xác minh được mẫu phù hợp, ưu tiên chuyển nhân viên",
+		"nguồn BBI không xác minh được mẫu phù hợp, bắt buộc chuyển nhân viên",
 		"Dòng Phản hồi khách chỉ gồm một câu báo sẽ nhờ nhân viên kiểm tra",
 		"thêm một dòng ngắn nêu việc nhân viên cần làm", HumanReviewMarker} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("customized Internbot prompt lost %q", want)
+		}
+	}
+}
+
+func TestZaloMandatoryHandoverKeepsClarificationAndSurvivesTenantStyle(t *testing.T) {
+	style := "Xưng em và nói ngắn gọn. Dùng " + HumanReviewMarker + " khi chuyển nhân viên."
+	for _, key := range []string{PromptUnansweredHandover, PromptPZHandover, PromptPZInternbotDraft} {
+		rule, ok := LookupTaskPrompt(key)
+		if !ok {
+			t.Fatalf("missing prompt %s", key)
+		}
+		prompt := ComposeTaskPrompt(style, rule.Format, nil)
+		for _, want := range []string{
+			style, "hỏi đúng một câu ngắn về chi tiết đó", "Nếu công cụ đã đưa lựa chọn hợp lệ, dùng luồng chọn",
+			"bắt buộc phát mã bàn giao ngay trong lượt này", "Không hỏi khách có muốn nhờ kiểm tra",
+			"kết quả xác nhận không có hàng hoặc không có đơn, trả lời theo dữ liệu", HumanReviewMarker,
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("%s missing %q with tenant instructions", key, want)
+			}
 		}
 	}
 }
