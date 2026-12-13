@@ -66,7 +66,10 @@ var errCarrier = errors.New("carrier response could not be verified")
 // CQA reference to be edited and resubmitted.
 var errCarrierRejected = errors.New("carrier rejected shipment creation")
 
-type carrierHTTPError struct{ Status int }
+type carrierHTTPError struct {
+	Status int
+	code   string
+}
 
 func (e *carrierHTTPError) Error() string { return fmt.Sprintf("carrier HTTP status %d", e.Status) }
 
@@ -101,7 +104,23 @@ func carrierJSON(ctx context.Context, client *http.Client, method, target string
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &carrierHTTPError{Status: resp.StatusCode}
+		failure := &carrierHTTPError{Status: resp.StatusCode}
+		if resp.StatusCode == http.StatusBadRequest {
+			// Read only machine-readable rejection metadata. The response body
+			// can contain order details and must never be retained or logged.
+			const maxErrorBytes = 16 << 10
+			var rejection struct {
+				Status int             `json:"code"`
+				Code   string          `json:"code_message"`
+				Data   json.RawMessage `json:"data"`
+			}
+			data, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBytes+1))
+			if err == nil && len(data) <= maxErrorBytes && json.Unmarshal(data, &rejection) == nil &&
+				rejection.Status == resp.StatusCode && bytes.Equal(rejection.Data, []byte("null")) {
+				failure.code = rejection.Code
+			}
+		}
+		return failure
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil || len(data) > 1<<20 || json.Unmarshal(data, result) != nil {

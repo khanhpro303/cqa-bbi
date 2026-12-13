@@ -21,6 +21,10 @@ const CloudifyWriteTimeout = 60 * time.Second
 // written and the caller may report a plain failure.
 var ErrCloudifyRejected = errors.New("cloudify rejected the write")
 
+// ErrCloudifyWriteNotSent indicates a local or authentication failure before
+// Cloudify could receive the write request. Transport failures are ambiguous.
+var ErrCloudifyWriteNotSent = errors.New("cloudify write was not sent")
+
 // WriteJSON sends one write request (POST create/update) to
 // /rest_api/private/<endpoint> and returns the raw response body.
 //
@@ -61,13 +65,47 @@ func (c *CloudifyClient) WriteJSON(ctx context.Context, method, endpoint string,
 	return raw, nil
 }
 
+// WriteJSONOnce submits a write without replay or redirects. Any response or
+// failure after sending is reported to the caller for record reconciliation.
+func (c *CloudifyClient) WriteJSONOnce(ctx context.Context, method, endpoint string, body any) (json.RawMessage, error) {
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("%w: marshal body: %w", ErrCloudifyWriteNotSent, err)
+	}
+	session, err := c.getSessionContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: get session: %w", ErrCloudifyWriteNotSent, err)
+	}
+	client := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	raw, status, err := c.doWriteWithClient(ctx, client, method, endpoint, payload, session)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		c.InvalidateSession()
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("cloudify write returned HTTP %d", status)
+	}
+	if _, failed := cloudifyBodyError(raw); failed {
+		return nil, errors.New("cloudify write returned an error response")
+	}
+	return raw, nil
+}
+
 func (c *CloudifyClient) doWrite(ctx context.Context, method, endpoint string, payload []byte, session string) (json.RawMessage, int, error) {
+	return c.doWriteWithClient(ctx, http.DefaultClient, method, endpoint, payload, session)
+}
+
+func (c *CloudifyClient) doWriteWithClient(ctx context.Context, client *http.Client, method, endpoint string, payload []byte, session string) (json.RawMessage, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, CloudifyWriteTimeout)
 	defer cancel()
 	apiURL := fmt.Sprintf("%s/rest_api/private/%s", strings.TrimRight(c.BaseURL, "/"), strings.TrimLeft(endpoint, "/"))
 	req, err := http.NewRequestWithContext(ctx, method, apiURL, bytes.NewReader(payload))
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: create request: %v", ErrCloudifyRejected, err)
+		return nil, 0, fmt.Errorf("%w: %w: create request: %w", ErrCloudifyRejected, ErrCloudifyWriteNotSent, err)
 	}
 	q := req.URL.Query()
 	if c.DB != "" {
@@ -80,7 +118,10 @@ func (c *CloudifyClient) doWrite(ctx context.Context, method, endpoint string, p
 	req.Header.Set("Cookie", session)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
+	if err := ctx.Err(); err != nil {
+		return nil, 0, fmt.Errorf("%w: %w", ErrCloudifyWriteNotSent, err)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("cloudify write to %s: %w", endpoint, err)
 	}

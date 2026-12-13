@@ -17,7 +17,15 @@ func TestCreateGHTKBBIPaysShippingWithoutCOD(t *testing.T) {
 		if got := r.Header.Get("Token"); got != "ghtk-token" {
 			t.Fatalf("Token = %q", got)
 		}
-		var request ghtkCreateRequest
+		var request struct {
+			Order    ghtkOrder `json:"order"`
+			Products []struct {
+				Weight float64 `json:"weight"`
+				Length int     `json:"length"`
+				Width  int     `json:"width"`
+				Height int     `json:"height"`
+			} `json:"products"`
+		}
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Fatal(err)
 		}
@@ -26,6 +34,10 @@ func TestCreateGHTKBBIPaysShippingWithoutCOD(t *testing.T) {
 		}
 		if len(request.Products) != 1 || request.Products[0].Weight != 0.75 {
 			t.Fatalf("unexpected product weight: %+v", request.Products)
+		}
+		product := request.Products[0]
+		if product.Length != 20 || product.Width != 15 || product.Height != 10 {
+			t.Errorf("unexpected product dimensions: %+v", product)
 		}
 		if request.Order.Street != "12 Nguyen Trai" {
 			t.Fatalf("street fallback = %q", request.Order.Street)

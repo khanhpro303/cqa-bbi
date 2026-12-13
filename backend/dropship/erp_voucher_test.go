@@ -1,12 +1,14 @@
 package dropship
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -105,24 +107,123 @@ func TestFindVoucherRejectsWrongAccountingAndDealer(t *testing.T) {
 	}
 }
 
-func TestPostVoucherCallsGhiSoThenRequiresPostedProof(t *testing.T) {
+func TestPostVoucherSubmitsVerifiedDraftOnce(t *testing.T) {
 	server := voucherORMServer(t, 15905, "PC03757", "CQA dropship REF-1", "chua_ghi_so", "1020", "131", "11112", false)
 	defer server.Close()
 	gateway := &cloudifyVoucherGateway{client: voucherTestClient(server.URL)}
-	input := voucherInput{Kind: "expense", Number: "PC03757", Memo: "CQA dropship REF-1", Date: "2026-12-13", CustomerCode: "DL01", Amount: 48500}
-	if err := gateway.PostVoucher(t.Context(), input, 15905); err != nil {
-		t.Fatalf("PostVoucher() error=%v", err)
+	input := sampleExpenseInput()
+	draft, found, err := gateway.FindVoucher(t.Context(), input, 15905)
+	if err != nil || !found || draft.Posted {
+		t.Fatalf("FindVoucher() draft = %+v, found = %v, error = %v", draft, found, err)
+	}
+	if err := gateway.PostVoucher(t.Context(), input, draft); err != nil {
+		t.Fatalf("PostVoucher() error = %v", err)
+	}
+	posted, found, err := gateway.FindVoucher(t.Context(), input, draft.ID)
+	if err != nil || !found || !posted.Posted {
+		t.Fatalf("FindVoucher() posted = %+v, found = %v, error = %v", posted, found, err)
 	}
 }
 
-func TestPostVoucherRejectsUnknownStateBeforeAction(t *testing.T) {
-	server := voucherORMServer(t, 15905, "PC03757", "CQA dropship REF-1", "huy", "1020", "131", "11112", false)
-	defer server.Close()
-	gateway := &cloudifyVoucherGateway{client: voucherTestClient(server.URL)}
-	input := voucherInput{Kind: "expense", Number: "PC03757", Memo: "CQA dropship REF-1", Date: "2026-12-13", CustomerCode: "DL01", Amount: 48500}
-	if err := gateway.PostVoucher(t.Context(), input, 15905); !errors.Is(err, errVoucherPostingUnverified) {
-		t.Fatalf("PostVoucher() error=%v", err)
+func TestPostVoucherRejectsUnverifiedDraft(t *testing.T) {
+	gateway := &cloudifyVoucherGateway{}
+	input := sampleExpenseInput()
+	tests := map[string]voucherProof{
+		"unverified":       {ID: 15905},
+		"wrong input":      {ID: 15905, verifiedInput: voucherInput{Kind: "receipt"}, verifiedBy: gateway},
+		"wrong connection": {ID: 15905, verifiedInput: input, verifiedBy: &cloudifyVoucherGateway{}},
+		"already posted":   {ID: 15905, Posted: true, verifiedInput: input, verifiedBy: gateway},
 	}
+	for name, draft := range tests {
+		t.Run(name, func(t *testing.T) {
+			if err := gateway.PostVoucher(t.Context(), input, draft); !errors.Is(err, errVoucherWriteNotSent) {
+				t.Fatalf("PostVoucher() error = %v", err)
+			}
+		})
+	}
+}
+
+func TestVoucherWritesDoNotReplayRedirects(t *testing.T) {
+	for _, kind := range []string{"create", "post"} {
+		t.Run(kind, func(t *testing.T) {
+			var writes, redirects atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/web/session/authenticate":
+					writeRPC(w, map[string]any{"uid": 1, "session_id": "fixture"})
+				case "/rest_api/private/phieuchiquy/create", "/web/dataset/call_kw/" + voucherModel + "/action_ghi_so":
+					writes.Add(1)
+					http.Redirect(w, r, "/unexpected-redirect", http.StatusTemporaryRedirect)
+				default:
+					redirects.Add(1)
+					http.Error(w, "unexpected request", http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+			gateway := &cloudifyVoucherGateway{client: voucherTestClient(server.URL)}
+			input := sampleExpenseInput()
+			var err error
+			if kind == "create" {
+				_, err = gateway.CreateVoucher(t.Context(), input)
+			} else {
+				err = gateway.PostVoucher(t.Context(), input, voucherProof{ID: 15905, verifiedInput: input, verifiedBy: gateway})
+			}
+			if err == nil || errors.Is(err, errVoucherWriteNotSent) || writes.Load() != 1 || redirects.Load() != 0 {
+				t.Fatalf("writes = %d, redirected = %d, error = %v", writes.Load(), redirects.Load(), err)
+			}
+		})
+	}
+}
+
+func TestVoucherWritesRecognizeCancelledContextBeforeSend(t *testing.T) {
+	gateway := &cloudifyVoucherGateway{client: voucherTestClient("http://unused.invalid")}
+	input := sampleExpenseInput()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := gateway.CreateVoucher(ctx, input); !errors.Is(err, errVoucherWriteNotSent) {
+		t.Fatalf("CreateVoucher() error = %v", err)
+	}
+	draft := voucherProof{ID: 15905, verifiedInput: input, verifiedBy: gateway}
+	if err := gateway.PostVoucher(ctx, input, draft); !errors.Is(err, errVoucherWriteNotSent) {
+		t.Fatalf("PostVoucher() error = %v", err)
+	}
+}
+
+func TestVoucherSessionsAreIsolatedByScopeAndCredentials(t *testing.T) {
+	var authentications atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/web/session/authenticate" {
+			session := jsonNumber(int64(authentications.Add(1)))
+			writeRPC(w, map[string]any{"uid": 1, "session_id": session})
+			return
+		}
+		writeRPC(w, true)
+	}))
+	defer server.Close()
+	for _, step := range []struct {
+		scope, credential string
+		wantAuth          int32
+	}{
+		{"", "fixture", 1},
+		{"dropship:tenant-a", "fixture", 2},
+		{"dropship:tenant-a", "fixture", 2},
+		{"dropship:tenant-b", "fixture", 3},
+		{"dropship:tenant-a", "replacement", 4},
+	} {
+		client := voucherTestClient(server.URL)
+		client.SessionScope = step.scope
+		client.Password = step.credential
+		if _, err := client.CallKW(t.Context(), voucherModel, "read", nil, nil); err != nil {
+			t.Fatalf("Cloudify read: %v", err)
+		}
+		if got := authentications.Load(); got != step.wantAuth {
+			t.Fatalf("authentications = %d, want %d", got, step.wantAuth)
+		}
+	}
+}
+
+func sampleExpenseInput() voucherInput {
+	return voucherInput{Kind: "expense", Number: "PC03757", Memo: "CQA dropship REF-1", Date: "2026-12-13", CustomerCode: "DL01", Amount: 48500}
 }
 
 func TestFindReceiptRequiresExactBankAccount(t *testing.T) {

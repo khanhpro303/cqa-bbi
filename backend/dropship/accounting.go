@@ -16,19 +16,29 @@ import (
 )
 
 const (
-	voucherDateLayout = "2006-01-02"
-	phaseQueued       = "queued"
-	phaseCreated      = "create_started"
-	phasePosting      = "post_started"
-	phaseLedger       = "check_ledger"
-	phaseDone         = "done"
-	phaseHeld         = "held"
+	voucherDateLayout    = "2006-01-02"
+	voucherClaimDuration = 3 * time.Minute
+	phaseQueued          = "queued"
+	phaseCreated         = "create_started"
+	phasePosting         = "post_started"
+	phaseLedger          = "check_ledger"
+	phaseDone            = "done"
+	phaseHeld            = "held"
 )
 
 type PaymentInput struct {
-	Reference string `json:"payment_ref"`
-	Amount    int64  `json:"amount"`
-	Date      string `json:"payment_date"`
+	Reference     string `json:"payment_ref"`
+	Amount        int64  `json:"amount"`
+	Date          string `json:"payment_date"`
+	AccountSuffix string `json:"payment_account_suffix"`
+}
+
+func paymentAccountSuffix(account string) string {
+	account = strings.ToUpper(strings.TrimSpace(account))
+	if len(account) > 4 {
+		return account[len(account)-4:]
+	}
+	return account
 }
 
 func newVoucherJob(row models.DropshipShipment, kind string, amount int64, date time.Time, account cloudifyorders.PaymentAccount, reference string) models.DropshipVoucherJob {
@@ -50,6 +60,7 @@ func cancelledShipment(provider, status string) bool {
 
 func (s *Service) MarkPaid(ctx context.Context, tenant, user, id string, input PaymentInput) error {
 	reference := strings.TrimSpace(input.Reference)
+	accountSuffix := strings.ToUpper(strings.TrimSpace(input.AccountSuffix))
 	paidOn, err := time.Parse(voucherDateLayout, input.Date)
 	if err != nil || paidOn.Format(voucherDateLayout) != input.Date || input.Date > pkg.ToVN(time.Now()).Format(voucherDateLayout) ||
 		!safeRef.MatchString(reference) || input.Amount <= 0 {
@@ -60,7 +71,7 @@ func (s *Service) MarkPaid(ctx context.Context, tenant, user, id string, input P
 		if err != nil {
 			return err
 		}
-		if row.Sandbox || row.ExpenseRef == nil || row.DebtERPID <= 0 {
+		if row.Sandbox || row.FeeReview || row.ExpenseRef == nil || row.DebtERPID <= 0 {
 			return errState
 		}
 		if row.PaymentRef != nil {
@@ -71,7 +82,8 @@ func (s *Service) MarkPaid(ctx context.Context, tenant, user, id string, input P
 				}
 				return err
 			}
-			if strings.EqualFold(*row.PaymentRef, reference) && receipt.Amount == input.Amount && receipt.Date == input.Date {
+			if strings.EqualFold(*row.PaymentRef, reference) && receipt.Amount == input.Amount && receipt.Date == input.Date &&
+				accountSuffix == paymentAccountSuffix(receipt.BankAccount) {
 				return nil
 			}
 			return errState
@@ -90,6 +102,9 @@ func (s *Service) MarkPaid(ctx context.Context, tenant, user, id string, input P
 				return errState
 			}
 			return err
+		}
+		if accountSuffix == "" || accountSuffix != paymentAccountSuffix(expense.BankAccount) {
+			return &Fault{409, "payment_account_mismatch"}
 		}
 		var sending int64
 		if err := tx.Model(&models.DropshipNotice{}).Where("shipment_id = ? AND kind IN ? AND state = ?", row.ID,
@@ -120,15 +135,28 @@ func (s *Service) RefreshAccounting(ctx context.Context, tenant, id string) erro
 		}
 		switch row.DebtState {
 		case "expense_check", "expense_review", "receipt_check", "receipt_review":
+		case "qr_debt_changed", "qr_recipient_review":
+			if row.FeeReview || row.PaymentRef != nil {
+				return errState
+			}
+			result := tx.Model(&models.DropshipNotice{}).
+				Where("shipment_id = ? AND kind IN ? AND state = ?", id, []string{"debt_text", "debt_image"}, "skipped").
+				Updates(map[string]any{"state": "queued", "next_attempt": time.Now()})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				return errState
+			}
+			return tx.Model(&row).Update("debt_state", "qr_queued").Error
 		default:
 			return errState
 		}
-		// No queued or held job is admitted here. A recent timestamp also protects
-		// the claim of a worker still completing a write.
+		// A recent timestamp protects the claim of a worker still doing ERP I/O.
 		now := time.Now()
 		result := tx.Model(&models.DropshipVoucherJob{}).
 			Where("shipment_id = ? AND phase IN ? AND updated_at <= ?", row.ID,
-				[]string{phaseCreated, phasePosting, phaseLedger}, now.Add(-time.Minute)).
+				[]string{phaseQueued, phaseCreated, phasePosting, phaseLedger}, now.Add(-2*time.Minute)).
 			Update("next_attempt", now)
 		return result.Error
 	})
@@ -160,7 +188,7 @@ func (s *Service) drainAccounting(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		jobCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+		jobCtx, cancel := context.WithTimeout(ctx, 75*time.Second)
 		err := s.advanceAccounting(jobCtx, job, s.openVoucherGateway, s.expenseMovement)
 		cancel()
 		if err != nil && ctx.Err() == nil && !errors.Is(err, errBusy) {
@@ -189,6 +217,9 @@ func updateVoucherJob(tx *gorm.DB, job *models.DropshipVoucherJob, fields map[st
 }
 
 func (s *Service) openVoucherGateway(ctx context.Context, tenant string) (voucherGateway, error) {
+	if !bbiProductionTenant(tenant) {
+		return nil, errUnsupportedTenant
+	}
 	return loadVoucherGateway(ctx, s.DB, tenant, s.Key)
 }
 
@@ -199,12 +230,15 @@ func (s *Service) advanceAccounting(ctx context.Context, job models.DropshipVouc
 	database := s.DB.WithContext(ctx)
 	// A durable lease covers the entire bounded iteration. Claiming bumps the
 	// version so a worker holding a stale query result cannot perform a write.
-	if err := updateVoucherJob(database, &job, map[string]any{"next_attempt": time.Now().Add(2 * time.Minute)}); err != nil {
+	if err := updateVoucherJob(database, &job, map[string]any{"next_attempt": time.Now().Add(voucherClaimDuration)}); err != nil {
 		return err
 	}
 	var row models.DropshipShipment
 	if err := database.Where("id = ?", job.ShipmentID).Take(&row).Error; err != nil {
 		return err
+	}
+	if row.FeeReview {
+		return s.moveVoucher(ctx, row, &job, phaseHeld, "shipment_fee_review", 0)
 	}
 	if !validVoucherShipment(row, job) {
 		return s.moveVoucher(ctx, row, &job, phaseHeld, job.Kind+"_review", 0)
@@ -218,13 +252,25 @@ func (s *Service) advanceAccounting(ctx context.Context, job models.DropshipVouc
 	if err != nil {
 		return s.deferVoucher(ctx, row, job, false)
 	}
+	willWrite := (!found && job.Phase == phaseQueued) ||
+		(found && !proof.Posted && (job.Phase == phaseQueued || job.Phase == phaseCreated))
+	if willWrite && job.Kind == "receipt" {
+		var expense models.DropshipVoucherJob
+		if err := database.Where("shipment_id = ? AND kind = ? AND phase = ?", row.ID, "expense", phaseDone).Take(&expense).Error; err != nil {
+			return s.deferVoucher(ctx, row, job, true)
+		}
+		matches, err := verifyExpense(ctx, gateway, row, expense, readMovement)
+		if err != nil || !matches {
+			return s.deferVoucher(ctx, row, job, err == nil)
+		}
+	}
 	switch {
 	case !found && job.Phase == phaseQueued:
-		return s.writeVoucher(ctx, gateway, row, job, input, 0)
+		return s.writeVoucher(ctx, gateway, row, job, input, voucherProof{})
 	case !found:
 		return s.deferVoucher(ctx, row, job, false)
 	case !proof.Posted && (job.Phase == phaseQueued || job.Phase == phaseCreated):
-		return s.writeVoucher(ctx, gateway, row, job, input, proof.ID)
+		return s.writeVoucher(ctx, gateway, row, job, input, proof)
 	case !proof.Posted:
 		return s.deferVoucher(ctx, row, job, true)
 	case job.Kind == "receipt":
@@ -241,7 +287,7 @@ func (s *Service) advanceAccounting(ctx context.Context, job models.DropshipVouc
 }
 
 func validVoucherShipment(row models.DropshipShipment, job models.DropshipVoucherJob) bool {
-	if row.Sandbox || row.State != "created" || row.CarrierCode == "" || job.Amount <= 0 {
+	if row.Sandbox || row.FeeReview || row.State != "created" || row.CarrierCode == "" || job.Amount <= 0 {
 		return false
 	}
 	if job.Kind == "receipt" {
@@ -261,7 +307,9 @@ func voucherJobInput(row models.DropshipShipment, job models.DropshipVoucherJob)
 	}
 }
 
-func (s *Service) writeVoucher(ctx context.Context, gateway voucherGateway, row models.DropshipShipment, job models.DropshipVoucherJob, input voucherInput, externalID int64) error {
+func (s *Service) writeVoucher(ctx context.Context, gateway voucherGateway, row models.DropshipShipment, job models.DropshipVoucherJob, input voucherInput, draft voucherProof) error {
+	externalID := draft.ID
+	priorPhase := job.Phase
 	nextPhase := phaseCreated
 	if externalID > 0 {
 		nextPhase = phasePosting
@@ -272,11 +320,13 @@ func (s *Service) writeVoucher(ctx context.Context, gateway voucherGateway, row 
 	if job.Phase == phaseHeld {
 		return nil
 	}
+	writeCtx, stopWrite := context.WithTimeout(context.WithoutCancel(ctx), 35*time.Second)
+	defer stopWrite()
 	var err error
 	if externalID > 0 {
-		err = gateway.PostVoucher(ctx, input, externalID)
+		err = gateway.PostVoucher(writeCtx, input, draft)
 	} else {
-		externalID, err = gateway.CreateVoucher(ctx, input)
+		externalID, err = gateway.CreateVoucher(writeCtx, input)
 	}
 	// A timeout or disconnect may follow a successful ERP write. The persisted
 	// phase permits lookups of the same reference, so a second create/post can
@@ -290,6 +340,9 @@ func (s *Service) writeVoucher(ctx context.Context, gateway voucherGateway, row 
 		next = time.Now()
 	}
 	fields := map[string]any{"next_attempt": next}
+	if errors.Is(err, errVoucherWriteNotSent) {
+		fields["phase"] = priorPhase
+	}
 	if externalID > 0 {
 		fields["external_id"] = externalID
 	}
@@ -304,12 +357,15 @@ func (s *Service) moveVoucher(ctx context.Context, row models.DropshipShipment, 
 		}
 		writing := phase == phaseCreated || phase == phasePosting
 		fields := map[string]any{"phase": phase, "next_attempt": time.Now()}
-		if writing {
+		if current.FeeReview {
+			phase, status = phaseHeld, "shipment_fee_review"
+			fields["phase"] = phase
+		} else if writing {
 			if !validVoucherShipment(current, *job) || job.Kind == "expense" && cancelledShipment(current.Provider, current.CarrierStatus) {
 				phase, status = phaseHeld, job.Kind+"_review"
 				fields["phase"] = phase
 			} else {
-				fields["next_attempt"] = time.Now().Add(2 * time.Minute)
+				fields["next_attempt"] = time.Now().Add(voucherClaimDuration)
 			}
 		}
 		if id > 0 {
@@ -333,8 +389,12 @@ func (s *Service) deferVoucher(ctx context.Context, row models.DropshipShipment,
 		delay = 10 * time.Minute
 	}
 	return s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := lockedShipment(tx, row.TenantID, row.ID); err != nil {
+		current, err := lockedShipment(tx, row.TenantID, row.ID)
+		if err != nil {
 			return err
+		}
+		if current.FeeReview {
+			return updateVoucherJob(tx, &job, map[string]any{"phase": phaseHeld})
 		}
 		if err := updateVoucherJob(tx, &job, map[string]any{"next_attempt": time.Now().Add(delay)}); err != nil {
 			return err
@@ -351,6 +411,9 @@ func (s *Service) completeVoucher(ctx context.Context, row models.DropshipShipme
 		current, err := lockedShipment(tx, row.TenantID, row.ID)
 		if err != nil {
 			return err
+		}
+		if current.FeeReview {
+			return updateVoucherJob(tx, &job, map[string]any{"phase": phaseHeld, "external_id": proof.ID})
 		}
 		if !validVoucherShipment(current, job) {
 			return errState
@@ -387,12 +450,18 @@ func (s *Service) expenseMovement(ctx context.Context, row models.DropshipShipme
 }
 
 func (s *Service) verifyNoticeExpense(ctx context.Context, row models.DropshipShipment, job models.DropshipVoucherJob) (bool, error) {
-	if row.ExpenseRef == nil || row.DebtERPID != job.ExternalID || row.DebtERPModel != voucherModel || row.DebtAmount != job.Amount {
-		return false, nil
-	}
-	gateway, err := loadVoucherGateway(ctx, s.DB.WithContext(ctx), row.TenantID, s.Key)
+	gateway, err := s.openVoucherGateway(ctx, row.TenantID)
 	if err != nil {
 		return false, err
+	}
+	return verifyExpense(ctx, gateway, row, job, s.expenseMovement)
+}
+
+func verifyExpense(ctx context.Context, gateway voucherGateway, row models.DropshipShipment, job models.DropshipVoucherJob,
+	readMovement func(context.Context, models.DropshipShipment, models.DropshipVoucherJob, voucherProof) (int64, error),
+) (bool, error) {
+	if row.ExpenseRef == nil || row.DebtERPID != job.ExternalID || row.DebtERPModel != voucherModel || row.DebtAmount != job.Amount {
+		return false, nil
 	}
 	proof, found, err := gateway.FindVoucher(ctx, voucherJobInput(row, job), job.ExternalID)
 	if err != nil {
@@ -401,7 +470,7 @@ func (s *Service) verifyNoticeExpense(ctx context.Context, row models.DropshipSh
 	if !found || !proof.Posted || proof.ID != row.DebtERPID || proof.Number != *row.ExpenseRef {
 		return false, nil
 	}
-	amount, err := s.expenseMovement(ctx, row, job, proof)
+	amount, err := readMovement(ctx, row, job, proof)
 	if expenseMovementChanged(err) || errors.Is(err, customerdebt.ErrExpenseMovementNotFound) {
 		return false, nil
 	}

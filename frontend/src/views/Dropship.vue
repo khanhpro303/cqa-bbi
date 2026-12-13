@@ -36,7 +36,7 @@
           {{ t('dropship_no_provider') }}
         </v-alert>
 
-        <v-form ref="createFormRef" @submit.prevent="createShipment">
+        <v-form ref="createFormRef" :disabled="creating" @submit.prevent="createShipment">
           <v-card class="mb-4">
             <v-card-title class="text-subtitle-1 font-weight-bold">{{ t('dropship_create_tab') }}</v-card-title>
             <v-card-text>
@@ -386,10 +386,30 @@
       <v-card>
         <v-card-title>{{ t('dropship_mark_paid') }}</v-card-title>
         <v-card-text>
-          <v-alert v-if="paymentShipment" type="warning" variant="tonal" density="compact" class="mb-4">
-            {{ t('dropship_payment_help', { amount: money(paymentShipment.debt_amount) }) }}
-          </v-alert>
+          <template v-if="paymentShipment">
+            <dl class="mb-3">
+              <dt class="field-label">{{ t('dropship_customer_code') }}</dt>
+              <dd class="mb-2">{{ paymentShipment.customer_code }}</dd>
+              <dt class="field-label">{{ t('dropship_order_ref') }}</dt>
+              <dd>{{ paymentShipment.order_reference }}</dd>
+            </dl>
+            <v-alert type="warning" variant="tonal" density="compact" class="mb-4">
+              {{ t('dropship_payment_help', { amount: money(paymentShipment.debt_amount) }) }}
+            </v-alert>
+          </template>
           <v-text-field v-model.trim="payment.reference" :label="t('dropship_payment_ref')" :rules="requiredRules" />
+          <v-text-field
+            v-model.trim="payment.accountSuffix"
+            :label="t('dropship_payment_account_suffix')"
+            :hint="paymentShipment?.payment_account_suffix
+              ? t('dropship_payment_account_suffix_expected', { suffix: paymentShipment.payment_account_suffix })
+              : t('dropship_payment_account_suffix_hint')"
+            :rules="paymentAccountRules"
+            maxlength="4"
+            autocomplete="off"
+            autocapitalize="characters"
+            persistent-hint
+          />
           <v-text-field
             v-model.number="payment.amount"
             :label="t('dropship_payment_amount')"
@@ -463,6 +483,7 @@ interface Shipment {
   receipt_ref?: string
   expense_ref?: string
   payment_ref?: string
+  payment_account_suffix?: string
 }
 
 const providerLabels: Record<Provider, string> = {
@@ -486,7 +507,6 @@ const shipments = ref<Shipment[]>([])
 const loading = ref(false)
 const loadingShipments = ref(false)
 const creating = ref(false)
-const lastCreateFailed = ref(false)
 const busyShipmentId = ref('')
 const busyAccountingId = ref('')
 const savingProvider = ref('')
@@ -494,20 +514,33 @@ const savingPayment = ref(false)
 const createFormRef = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
 const snackbar = reactive({ show: false, text: '', color: 'success' })
 
-function newRequestId() {
-  return crypto.randomUUID()
+function emptyRecipient() {
+  return {
+    name: '', phone: '', address: '', province: '', district: '', ward: '', street: '',
+    province_code: '', district_code: '', ward_code: '',
+    province_id: null as number | null, district_id: null as number | null, ward_id: null as number | null,
+  }
 }
 
-const requestId = ref(newRequestId())
+function defaultParcel() {
+  return { description: '', weight_grams: 500, length_cm: 20, width_cm: 15, height_cm: 10, declared_value: 0, service_code: '' }
+}
+
+const requestIds = new Map<string, string>()
+const failedRequests = reactive(new Set<string>())
 const draft = reactive({
   provider: '' as Provider | '',
   crm_group_id: '',
   customer_code: '',
   order_reference: '',
   sender: { name: '', phone: '', address: '', province: '', district: '', ward: '', province_code: '', district_code: '', ward_code: '', province_id: null as number | null, district_id: null as number | null, ward_id: null as number | null },
-  recipient: { name: '', phone: '', address: '', province: '', district: '', ward: '', street: '', province_code: '', district_code: '', ward_code: '', province_id: null as number | null, district_id: null as number | null, ward_id: null as number | null },
-  parcel: { description: '', weight_grams: 500, length_cm: 20, width_cm: 15, height_cm: 10, declared_value: 0, service_code: '' },
+  recipient: emptyRecipient(),
+  parcel: defaultParcel(),
 })
+
+const selectedConnection = computed(() => connections.value.find(connection => connection.provider === draft.provider))
+const draftRequestKey = computed(() => JSON.stringify([selectedConnection.value?.sandbox, draft.order_reference.trim().toUpperCase()]))
+const lastCreateFailed = computed(() => failedRequests.has(draftRequestKey.value))
 
 const selectedGroup = computed(() => groups.value.find(group => group.id === draft.crm_group_id))
 const availableProviders = computed(() => connections.value
@@ -586,13 +619,17 @@ function positiveOrNull(value: number | null) {
 
 async function createShipment() {
   const validation = await createFormRef.value?.validate()
-  if (!validation?.valid || creating.value) return
+  const connection = selectedConnection.value
+  if (!validation?.valid || creating.value || !connection) return
+  const requestKey = draftRequestKey.value
+  const requestId = requestIds.get(requestKey) ?? crypto.randomUUID()
+  requestIds.set(requestKey, requestId)
   creating.value = true
   try {
     const { data } = await api.post(`${baseURL.value}/shipments`, {
-      request_id: requestId.value,
+      request_id: requestId,
       provider: draft.provider,
-      sandbox: connections.value.find(connection => connection.provider === draft.provider)?.sandbox,
+      sandbox: connection.sandbox,
       crm_group_id: draft.crm_group_id,
       customer_code: draft.customer_code,
       order_reference: draft.order_reference,
@@ -638,23 +675,24 @@ async function createShipment() {
     const shipment = (data.shipment || data) as Shipment
     if (shipment.id) shipments.value = [shipment, ...shipments.value.filter(item => item.id !== shipment.id)]
     if (shipment.state === 'rejected') {
-      lastCreateFailed.value = true
+      failedRequests.add(requestKey)
       notify(t('dropship_rejected_hint'), 'error')
       return
     }
     if (shipment.state !== 'created') {
-      lastCreateFailed.value = true
+      failedRequests.add(requestKey)
       notify(t('dropship_unconfirmed_hint'), 'warning')
       tab.value = 'shipments'
       return
     }
-    lastCreateFailed.value = false
-    requestId.value = newRequestId()
+    failedRequests.delete(requestKey)
     draft.order_reference = ''
+    draft.recipient = emptyRecipient()
+    draft.parcel = defaultParcel()
     notify(t('dropship_created'))
     tab.value = 'shipments'
   } catch (error) {
-    lastCreateFailed.value = true
+    failedRequests.add(requestKey)
     await loadShipments().catch(() => undefined)
     notify(errorText(error, t('dropship_create_error')), 'error')
   } finally {
@@ -697,7 +735,9 @@ async function saveConnection(connection: Connection) {
   }
 }
 
-const accountingReviewStates = new Set(['expense_check', 'expense_review', 'receipt_check', 'receipt_review'])
+const accountingReviewStates = new Set([
+  'expense_check', 'expense_review', 'receipt_check', 'receipt_review', 'qr_debt_changed', 'qr_recipient_review',
+])
 
 function canRefreshAccounting(shipment: Shipment) {
   return isAdmin.value && !shipment.sandbox && accountingReviewStates.has(shipment.debt_state)
@@ -718,23 +758,29 @@ async function refreshAccounting(shipment: Shipment) {
 
 const paymentDialog = ref(false)
 const paymentShipment = ref<Shipment | null>(null)
-const maxPaymentDate = vietnamToday()
-const payment = reactive({ reference: '', amount: 0, date: maxPaymentDate })
+const maxPaymentDate = ref(vietnamToday())
+const payment = reactive({ reference: '', accountSuffix: '', amount: 0, date: maxPaymentDate.value })
+const paymentAccountSuffix = computed(() => payment.accountSuffix.trim().toUpperCase())
+const paymentAccountSuffixFormat = /^[A-Z0-9]{3,4}$/
+const paymentAccountRules = computed(() => [
+  () => paymentAccountSuffixFormat.test(paymentAccountSuffix.value) || t('dropship_payment_account_suffix_required'),
+])
 const paymentAmountRules = computed(() => [
   (value: unknown) => Number.isInteger(Number(value)) && Number(value) > 0 || t('dropship_payment_integer'),
   (value: unknown) => Number(value) === Number(paymentShipment.value?.debt_amount) || t('dropship_payment_exact'),
 ])
 const paymentDateRules = computed(() => [
   (value: unknown) => /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) || t('dropship_payment_date_required'),
-  (value: unknown) => String(value || '') <= maxPaymentDate || t('dropship_payment_date_future'),
+  (value: unknown) => String(value || '') <= maxPaymentDate.value || t('dropship_payment_date_future'),
 ])
 const paymentValid = computed(() =>
   !!payment.reference.trim() &&
+  paymentAccountSuffixFormat.test(paymentAccountSuffix.value) &&
   Number.isInteger(Number(payment.amount)) &&
   Number(payment.amount) > 0 &&
   Number(payment.amount) === Number(paymentShipment.value?.debt_amount) &&
   /^\d{4}-\d{2}-\d{2}$/.test(payment.date) &&
-  payment.date <= maxPaymentDate,
+  payment.date <= maxPaymentDate.value,
 )
 
 function vietnamToday() {
@@ -755,17 +801,20 @@ function canMarkPaid(shipment: Shipment) {
 function openPayment(shipment: Shipment) {
   paymentShipment.value = shipment
   payment.reference = ''
+  payment.accountSuffix = ''
   payment.amount = Number(shipment.debt_amount)
-  payment.date = maxPaymentDate
+  maxPaymentDate.value = vietnamToday()
+  payment.date = maxPaymentDate.value
   paymentDialog.value = true
 }
 
 async function savePayment() {
-  if (!paymentShipment.value || !paymentValid.value) return
+  if (!paymentShipment.value || !paymentValid.value || savingPayment.value) return
   savingPayment.value = true
   try {
     await api.post(`${baseURL.value}/shipments/${paymentShipment.value.id}/paid`, {
       payment_ref: payment.reference.trim(),
+      payment_account_suffix: paymentAccountSuffix.value,
       amount: Number(payment.amount),
       payment_date: payment.date,
     })

@@ -38,8 +38,8 @@ func createGHN(ctx context.Context, client *http.Client, base, token, shopID, re
 	}
 	headers := map[string]string{"Token": token, "ShopId": shopID}
 	if err := carrierJSON(ctx, client, http.MethodPost, base+"/create", headers, body, &reply); err != nil {
-		var status *carrierHTTPError
-		if errors.As(err, &status) && (status.Status == 401 || status.Status == 403 || status.Status == 422) {
+		var failure *carrierHTTPError
+		if errors.As(err, &failure) && ghnRejectedBeforeCreation(failure) {
 			return CarrierOrder{}, errCarrierRejected
 		}
 		return CarrierOrder{}, err
@@ -48,6 +48,19 @@ func createGHN(ctx context.Context, client *http.Client, base, token, shopID, re
 		return CarrierOrder{}, errCarrier
 	}
 	return CarrierOrder{Code: reply.Data.OrderCode, Status: "ready_to_pick", Fee: reply.Data.Fee}, nil
+}
+
+func ghnRejectedBeforeCreation(failure *carrierHTTPError) bool {
+	switch failure.Status {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return true
+	case http.StatusBadRequest:
+		switch failure.code {
+		case "USER_ERR_COMMON", "PHONE_INVALID", "CLIENT_NOT_OWNER_OF_SHOP", "ROUTE_NOT_FOUND_SERVICE", "SERVICE_NOT_FOUND_CONFIG_FEE":
+			return true
+		}
+	}
+	return false
 }
 
 func lookupGHN(ctx context.Context, client *http.Client, base, token, shopID, ref string) (CarrierOrder, error) {

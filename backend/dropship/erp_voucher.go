@@ -21,6 +21,7 @@ import (
 const voucherModel = "account.ex.phieu.thu.chi"
 
 var (
+	errVoucherWriteNotSent      = errors.New("voucher write was not sent")
 	errVoucherPostingUnverified = errors.New("cloudify voucher posting method is unverified")
 	errVoucherUnverified        = errors.New("cloudify voucher could not be verified")
 	voucherNumberPattern        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,79}$`)
@@ -33,15 +34,17 @@ type voucherInput struct {
 }
 
 type voucherProof struct {
-	ID     int64
-	Number string
-	Posted bool
+	ID            int64
+	Number        string
+	Posted        bool
+	verifiedInput voucherInput
+	verifiedBy    *cloudifyVoucherGateway
 }
 
 type voucherGateway interface {
 	FindVoucher(ctx context.Context, input voucherInput, id int64) (voucherProof, bool, error)
 	CreateVoucher(ctx context.Context, input voucherInput) (int64, error)
-	PostVoucher(ctx context.Context, input voucherInput, id int64) error
+	PostVoucher(ctx context.Context, input voucherInput, draft voucherProof) error
 }
 
 type cloudifyVoucherGateway struct{ client *pkg.CloudifyClient }
@@ -69,10 +72,11 @@ func loadVoucherGateway(ctx context.Context, database *gorm.DB, tenant, key stri
 		plainPassword = string(cleartext)
 	}
 	client := &pkg.CloudifyClient{
-		BaseURL:  strings.TrimSpace(values["erp_api_url"].ValuePlain),
-		DB:       strings.TrimSpace(values["erp_api_db"].ValuePlain),
-		Login:    strings.TrimSpace(values["erp_api_username"].ValuePlain),
-		Password: strings.TrimSpace(plainPassword),
+		BaseURL:      strings.TrimSpace(values["erp_api_url"].ValuePlain),
+		DB:           strings.TrimSpace(values["erp_api_db"].ValuePlain),
+		Login:        strings.TrimSpace(values["erp_api_username"].ValuePlain),
+		Password:     plainPassword,
+		SessionScope: "dropship:" + tenant,
 	}
 	if client.BaseURL == "" || client.Login == "" || client.Password == "" {
 		return nil, errors.New("Cloudify voucher connection is not configured")
@@ -94,7 +98,7 @@ func isBBICloudifyHost(baseURL string) bool {
 
 func (g *cloudifyVoucherGateway) CreateVoucher(ctx context.Context, input voucherInput) (int64, error) {
 	if err := validateVoucherInput(input); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%w: %w", errVoucherWriteNotSent, err)
 	}
 	body := map[string]any{
 		// Create a draft first. Posting is a separate, UI-confirmed ORM action
@@ -129,7 +133,10 @@ func (g *cloudifyVoucherGateway) CreateVoucher(ctx context.Context, input vouche
 			"SO_TIEN": input.Amount, "DON_VI": "", "DOI_TUONG": input.CustomerCode,
 		}}
 	}
-	raw, err := g.client.WriteJSON(ctx, http.MethodPost, endpoint, body)
+	raw, err := g.client.WriteJSONOnce(ctx, http.MethodPost, endpoint, body)
+	if errors.Is(err, pkg.ErrCloudifyWriteNotSent) {
+		return 0, fmt.Errorf("%w: %w", errVoucherWriteNotSent, err)
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -140,16 +147,11 @@ func (g *cloudifyVoucherGateway) CreateVoucher(ctx context.Context, input vouche
 	return id, nil
 }
 
-func (g *cloudifyVoucherGateway) PostVoucher(ctx context.Context, input voucherInput, id int64) error {
-	if validateVoucherInput(input) != nil || id <= 0 {
-		return fmt.Errorf("%w: invalid voucher", errVoucherPostingUnverified)
-	}
-	before, found, err := g.FindVoucher(ctx, input, id)
-	if err != nil || !found {
-		return fmt.Errorf("%w: voucher preflight failed: %v", errVoucherPostingUnverified, err)
-	}
-	if before.Posted {
-		return nil
+// PostVoucher uses a proof from FindVoucher and submits one state transition.
+// The caller reconciles the new state by reading the same document afterward.
+func (g *cloudifyVoucherGateway) PostVoucher(ctx context.Context, input voucherInput, draft voucherProof) error {
+	if draft.ID <= 0 || draft.Posted || draft.verifiedInput != input || draft.verifiedBy != g {
+		return fmt.Errorf("%w: missing verified draft", errVoucherWriteNotSent)
 	}
 	formContext := map[string]any{"import_enabled": true}
 	if input.Kind == "expense" {
@@ -159,17 +161,15 @@ func (g *cloudifyVoucherGateway) PostVoucher(ctx context.Context, input voucherI
 		formContext["default_LOAI_PHIEU"], formContext["LOAI_PHIEU"] = "PHIEU_THU", "PHIEU_THU"
 		formContext["default_TYPE_NH_Q"], formContext["TYPE_NH_Q"] = "NGAN_HANG", "NGAN_HANG"
 	}
-	if _, err := g.client.CallKWOnce(ctx, voucherModel, "action_ghi_so", []any{[]int64{id}}, map[string]any{"context": formContext}); err != nil {
-		return fmt.Errorf("%w: %v", errVoucherPostingUnverified, err)
+	_, err := g.client.CallKWOnce(ctx, voucherModel, "action_ghi_so", []any{[]int64{draft.ID}}, map[string]any{"context": formContext})
+	switch {
+	case errors.Is(err, pkg.ErrCloudifyWriteNotSent):
+		return fmt.Errorf("%w: %w", errVoucherWriteNotSent, err)
+	case err != nil:
+		return fmt.Errorf("%w: %w", errVoucherPostingUnverified, err)
+	default:
+		return nil
 	}
-	proof, found, err := g.FindVoucher(ctx, input, id)
-	if err != nil {
-		return fmt.Errorf("%w: %v", errVoucherPostingUnverified, err)
-	}
-	if !found || !proof.Posted {
-		return errVoucherPostingUnverified
-	}
-	return nil
 }
 
 func (g *cloudifyVoucherGateway) FindVoucher(ctx context.Context, input voucherInput, id int64) (voucherProof, bool, error) {
@@ -274,7 +274,7 @@ func (g *cloudifyVoucherGateway) FindVoucher(ctx context.Context, input voucherI
 	if err := g.verifyLines(ctx, lineModel, lineIDs, headerID, partnerID, input); err != nil {
 		return voucherProof{}, false, err
 	}
-	return voucherProof{ID: headerID, Number: number, Posted: state == "da_ghi_so"}, true, nil
+	return voucherProof{ID: headerID, Number: number, Posted: state == "da_ghi_so", verifiedInput: input, verifiedBy: g}, true, nil
 }
 
 func (g *cloudifyVoucherGateway) bankAccount(ctx context.Context, id int64) (string, error) {

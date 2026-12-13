@@ -108,10 +108,14 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	if err := database.Where("id = ?", job.ShipmentID).Take(&row).Error; err != nil {
 		return err
 	}
-	if row.Sandbox || row.PaymentRef != nil && strings.HasPrefix(job.Kind, "debt_") {
+	debtNotice := strings.HasPrefix(job.Kind, "debt_")
+	if row.Sandbox || debtNotice && (row.FeeReview || row.PaymentRef != nil || row.DebtState != "qr_queued") {
 		return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
 	}
 	if err := checkBinding(database, row); err != nil {
+		if debtNotice {
+			return s.holdDebtNotice(database, row, job, "qr_recipient_review")
+		}
 		return s.delayNotice(database, job)
 	}
 	notifier, err := notifications.BuildZaloGroupNotifier(row.TenantID, row.ChannelID, row.CRMGroupID)
@@ -120,10 +124,7 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	}
 
 	var account cloudifyorders.PaymentAccount
-	if strings.HasPrefix(job.Kind, "debt_") {
-		if row.DebtState != "qr_queued" || row.PaymentRef != nil {
-			return database.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
-		}
+	if debtNotice {
 		var expense models.DropshipVoucherJob
 		if err := database.Where("shipment_id = ? AND kind = ? AND phase = ?", row.ID, "expense", phaseDone).
 			Take(&expense).Error; err != nil {
@@ -131,14 +132,14 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 		}
 		account, err = paymentAccount(database, row.TenantID)
 		if err != nil || strings.TrimSpace(account.AccountNo) != expense.BankAccount || strings.TrimSpace(account.BankBIN) != expense.BankBIN {
-			return s.delayNotice(database, job)
+			return s.holdDebtNotice(database, row, job, "qr_recipient_review")
 		}
 		matches, err := s.verifyNoticeExpense(ctx, row, expense)
 		if err != nil {
 			return s.delayNotice(database, job)
 		}
 		if !matches {
-			return s.markNoticeDebtChanged(database, row, job)
+			return s.holdDebtNotice(database, row, job, "qr_debt_changed")
 		}
 	}
 	amountMemo := "SHIP" + strings.ToUpper(strings.ReplaceAll(row.ID, "-", "")[:20])
@@ -166,10 +167,13 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 			return tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped").Error
 		}
 		if err := checkBinding(tx, current); err != nil {
+			if debtNotice {
+				return markDebtNoticeHeld(tx, current, job, "qr_recipient_review")
+			}
 			return s.delayNotice(tx, job)
 		}
-		if strings.HasPrefix(job.Kind, "debt_") && crmowners.ChatHidesPrices(ctx, tx, current.TenantID, current.ChannelID, current.ZaloGroupID) {
-			return s.delayNotice(tx, job)
+		if debtNotice && crmowners.ChatHidesPrices(ctx, tx, current.TenantID, current.ChannelID, current.ZaloGroupID) {
+			return markDebtNoticeHeld(tx, current, job, "qr_recipient_review")
 		}
 		result := tx.Model(&job).Where("state = ? AND next_attempt <= ?", "queued", time.Now()).Update("state", "sending")
 		claimed = result.RowsAffected == 1
@@ -199,18 +203,22 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	return s.finishNotice(recordCtx, job, messageID, err == nil && messageID != "")
 }
 
-func (s *Service) markNoticeDebtChanged(database *gorm.DB, row models.DropshipShipment, job models.DropshipNotice) error {
+func (s *Service) holdDebtNotice(database *gorm.DB, row models.DropshipShipment, job models.DropshipNotice, state string) error {
 	return database.Transaction(func(tx *gorm.DB) error {
 		current, err := lockedShipment(tx, row.TenantID, row.ID)
 		if err != nil {
 			return err
 		}
-		result := tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped")
-		if result.Error != nil || result.RowsAffected != 1 || current.DebtState != "qr_queued" {
-			return result.Error
-		}
-		return tx.Model(&current).Update("debt_state", "qr_debt_changed").Error
+		return markDebtNoticeHeld(tx, current, job, state)
 	})
+}
+
+func markDebtNoticeHeld(tx *gorm.DB, row models.DropshipShipment, job models.DropshipNotice, state string) error {
+	result := tx.Model(&job).Where("state = ?", "queued").Update("state", "skipped")
+	if result.Error != nil || result.RowsAffected != 1 || row.DebtState != "qr_queued" {
+		return result.Error
+	}
+	return tx.Model(&row).Update("debt_state", state).Error
 }
 
 func (s *Service) delayNotice(tx *gorm.DB, job models.DropshipNotice) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
+	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -36,16 +38,17 @@ type Fault struct {
 func (f *Fault) Error() string { return f.Code }
 
 var (
-	errInvalid   = &Fault{400, "invalid_input"}
-	errGroup     = &Fault{409, "crm_group_binding_required"}
-	errBank      = &Fault{409, "vietqr_account_required"}
-	errReference = &Fault{409, "reference_already_used"}
-	errState     = &Fault{409, "shipment_state_conflict"}
-	errBusy      = &Fault{409, "refresh_conflict"}
-	errConnect   = &Fault{409, "carrier_connection_required"}
-	errLookup    = &Fault{502, "carrier_lookup_unconfirmed"}
-	errMissing   = &Fault{404, "not_found"}
-	errProvider  = &Fault{409, "carrier_contract_unavailable"}
+	errInvalid           = &Fault{400, "invalid_input"}
+	errGroup             = &Fault{409, "crm_group_binding_required"}
+	errBank              = &Fault{409, "vietqr_account_required"}
+	errReference         = &Fault{409, "reference_already_used"}
+	errState             = &Fault{409, "shipment_state_conflict"}
+	errBusy              = &Fault{409, "refresh_conflict"}
+	errConnect           = &Fault{409, "carrier_connection_required"}
+	errLookup            = &Fault{502, "carrier_lookup_unconfirmed"}
+	errMissing           = &Fault{404, "not_found"}
+	errUnsupportedTenant = &Fault{409, "dropship_tenant_unsupported"}
+	errProvider          = &Fault{409, "carrier_contract_unavailable"}
 )
 
 var (
@@ -348,6 +351,13 @@ func (s *Service) List(ctx context.Context, tenant string) ([]models.DropshipShi
 	return rows, err
 }
 
+// The BBI accounting profile may only be used by its server-configured CQA tenant.
+func bbiProductionTenant(tenant string) bool {
+	configured := strings.TrimSpace(os.Getenv("CQA_DROPSHIP_BBI_TENANT_ID"))
+	id, err := uuid.Parse(configured)
+	return err == nil && id != uuid.Nil && id.String() == tenant
+}
+
 func (s *Service) Create(ctx context.Context, tenant, user string, input Input) (models.DropshipShipment, error) {
 	var row models.DropshipShipment
 	if !available(input.Provider) {
@@ -389,6 +399,15 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 			return err
 		}
 		if !connection.Sandbox {
+			if !bbiProductionTenant(tenant) {
+				return errUnsupportedTenant
+			}
+			if crmowners.ChatHidesPrices(ctx, tx, tenant, group.ChannelID, group.ZaloGroupID) {
+				return &Fault{409, "debt_group_hides_prices"}
+			}
+			if _, err := loadVoucherGateway(ctx, tx, tenant, s.Key); err != nil {
+				return &Fault{409, "dropship_erp_required"}
+			}
 			if _, err := paymentAccount(tx, tenant); err != nil {
 				return err
 			}
@@ -475,6 +494,11 @@ func (s *Service) saveCarrier(ctx context.Context, row models.DropshipShipment, 
 		if order.Fee != nil {
 			fields["carrier_fee"] = *order.Fee
 		}
+		needsReview := needsCarrierFeeReview(row, order)
+		if needsReview {
+			fields["fee_review"] = true
+			fields["debt_state"] = "shipment_fee_review"
+		}
 		newNotice := row.CarrierCode == "" && !row.Sandbox
 		if newNotice {
 			fields["tracking_notice"] = "queued"
@@ -487,14 +511,16 @@ func (s *Service) saveCarrier(ctx context.Context, row models.DropshipShipment, 
 			return errBusy
 		}
 		if !row.Sandbox && row.DebtState == "awaiting_fee" && order.Fee != nil && *order.Fee > 0 &&
-			!cancelledShipment(row.Provider, order.Status) && !cancelledShipment(row.Provider, row.CarrierStatus) {
+			!needsReview && !row.FeeReview {
 			account, err := paymentAccount(tx, row.TenantID)
 			if err == nil {
 				job := newVoucherJob(row, "expense", *order.Fee, pkg.ToVN(time.Now()), account, "")
 				if err := tx.Create(&job).Error; err != nil {
 					return err
 				}
-				if err := tx.Model(&row).Update("debt_state", "expense_queued").Error; err != nil {
+				if err := tx.Model(&row).Updates(map[string]any{
+					"debt_state": "expense_queued", "payment_account_suffix": paymentAccountSuffix(job.BankAccount),
+				}).Error; err != nil {
 					return err
 				}
 			}
@@ -513,6 +539,18 @@ func (s *Service) saveCarrier(ctx context.Context, row models.DropshipShipment, 
 		return row, err
 	}
 	return s.shipment(ctx, row.TenantID, row.ID)
+}
+
+// A changed carrier charge requires a finance decision before another accounting
+// or QR action. Preserve the original job and its ERP document for that decision.
+func needsCarrierFeeReview(row models.DropshipShipment, order CarrierOrder) bool {
+	if row.Sandbox || row.FeeReview {
+		return false
+	}
+	if cancelledShipment(row.Provider, order.Status) || cancelledShipment(row.Provider, row.CarrierStatus) {
+		return true
+	}
+	return row.DebtState != "awaiting_fee" && order.Fee != nil && row.CarrierFee != nil && *order.Fee != *row.CarrierFee
 }
 
 func viettelTerminal(status string) bool {

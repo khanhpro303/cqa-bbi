@@ -22,6 +22,9 @@ type ghtkProduct struct {
 	Name     string  `json:"name"`
 	Weight   float64 `json:"weight"`
 	Quantity int     `json:"quantity"`
+	Length   int     `json:"length"`
+	Width    int     `json:"width"`
+	Height   int     `json:"height"`
 }
 
 type ghtkOrder struct {
@@ -112,6 +115,9 @@ func createGHTK(ctx context.Context, client *http.Client, base string, headers m
 			Name:     strings.TrimSpace(input.Parcel.Description),
 			Weight:   float64(input.Parcel.WeightGrams) / 1000,
 			Quantity: 1,
+			Length:   input.Parcel.LengthCM,
+			Width:    input.Parcel.WidthCM,
+			Height:   input.Parcel.HeightCM,
 		}},
 		Order: ghtkOrder{
 			ID:           strings.TrimSpace(clientRef),

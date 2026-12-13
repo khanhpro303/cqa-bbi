@@ -2,6 +2,8 @@ package dropship
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/google/uuid"
@@ -9,6 +11,20 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
+
+func TestWebhookRespondsWithRetryableStatusOnRefreshConflict(t *testing.T) {
+	var fault *Fault
+	err := webhookUpdateError(fmt.Errorf("save shipment: %w", errBusy))
+	if !errors.As(err, &fault) || fault.Status != http.StatusServiceUnavailable || fault.Code != errBusy.Code {
+		t.Fatalf("webhook conflict error = %#v", err)
+	}
+	if errBusy.Status != http.StatusConflict {
+		t.Fatalf("authenticated refresh conflict status changed to %d", errBusy.Status)
+	}
+	if webhookUpdateError(errInvalid) != errInvalid || webhookUpdateError(nil) != nil {
+		t.Fatal("unrelated webhook results changed")
+	}
+}
 
 func TestViettelWebhookRejectsMissingOrWrongSecretBeforeLookingUpShipment(t *testing.T) {
 	fixture := uuid.NewString()

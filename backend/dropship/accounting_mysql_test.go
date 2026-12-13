@@ -16,10 +16,11 @@ import (
 )
 
 type testVoucherGateway struct {
-	proofs  map[string]voucherProof
-	inputs  map[string]voucherInput
-	created map[string]int
-	posted  map[string]int
+	proofs          map[string]voucherProof
+	inputs          map[string]voucherInput
+	created         map[string]int
+	posted          map[string]int
+	postUnavailable bool
 }
 
 func (f *testVoucherGateway) FindVoucher(_ context.Context, input voucherInput, _ int64) (voucherProof, bool, error) {
@@ -34,7 +35,10 @@ func (f *testVoucherGateway) CreateVoucher(_ context.Context, input voucherInput
 	return 0, errors.New("response lost after draft creation")
 }
 
-func (f *testVoucherGateway) PostVoucher(_ context.Context, input voucherInput, _ int64) error {
+func (f *testVoucherGateway) PostVoucher(_ context.Context, input voucherInput, _ voucherProof) error {
+	if f.postUnavailable {
+		return errVoucherWriteNotSent
+	}
 	f.posted[input.Kind]++
 	proof := f.proofs[input.Kind]
 	proof.Posted = true
@@ -111,7 +115,7 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 	}
 	fee := int64(4024)
 	row, err = service.saveCarrier(ctx, row, CarrierOrder{Code: row.CarrierCode, Status: "ready_to_pick", Fee: &fee})
-	if err != nil || row.DebtState != "expense_queued" || count(&models.DropshipVoucherJob{}, "expense") != 1 {
+	if err != nil || row.DebtState != "expense_queued" || row.PaymentAccountSuffix != "0234" || count(&models.DropshipVoucherJob{}, "expense") != 1 {
 		t.Fatalf("verified carrier fee must queue one expense: %v", err)
 	}
 	job := loadJob("expense")
@@ -146,7 +150,7 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 		}
 	}
 
-	payment := PaymentInput{Reference: "BANK-TX-01", Amount: 4024, Date: now.Format(voucherDateLayout)}
+	payment := PaymentInput{Reference: "BANK-TX-01", Amount: 4024, AccountSuffix: "0234", Date: now.Format(voucherDateLayout)}
 	if err := service.MarkPaid(ctx, row.TenantID, "admin", row.ID, payment); !errors.Is(err, errState) {
 		t.Fatalf("accepted money before expense verification: %v", err)
 	}
@@ -154,6 +158,12 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 	if err := service.advanceAccounting(ctx, job, openGateway, readMovement); !errors.Is(err, errBusy) {
 		t.Fatalf("stale worker was admitted: %v", err)
 	}
+	gateway.postUnavailable = true
+	step("expense") // Authentication fails before sending the post.
+	if loadJob("expense").Phase != phaseCreated || gateway.posted["expense"] != 0 {
+		t.Fatal("a provably unsent post must return to the prior reconciliation state")
+	}
+	gateway.postUnavailable = false
 	step("expense") // Reconcile the same draft and post once.
 	step("expense") // Read back posted state.
 	step("expense") // Find a mismatched ledger amount.
@@ -179,6 +189,12 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 	if !errors.As(amountErr, &fault) || fault.Code != "payment_amount_mismatch" {
 		t.Fatalf("wrong amount should be rejected: %v", amountErr)
 	}
+	wrongAccount := payment
+	wrongAccount.AccountSuffix = "4321"
+	accountErr := service.MarkPaid(ctx, row.TenantID, "admin", row.ID, wrongAccount)
+	if !errors.As(accountErr, &fault) || fault.Code != "payment_account_mismatch" {
+		t.Fatalf("wrong bank account should be rejected: %v", accountErr)
+	}
 	if err := service.MarkPaid(ctx, uuid.NewString(), "admin", row.ID, payment); !errors.Is(err, errMissing) {
 		t.Fatalf("cross-tenant payment should be rejected: %v", err)
 	}
@@ -191,7 +207,22 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 		count(&models.DropshipVoucherJob{}, "receipt") != 1 {
 		t.Fatalf("confirmation must queue one receipt without marking it paid: %+v", got)
 	}
-	step("receipt") // Create once after payment confirmation.
+	expenseProof := gateway.proofs["expense"]
+	unposted := expenseProof
+	unposted.Posted = false
+	gateway.proofs["expense"] = unposted
+	step("receipt")
+	if gateway.created["receipt"] != 0 || state().DebtState != "receipt_review" {
+		t.Fatal("must not create a receipt when the source expense has been unposted")
+	}
+	gateway.proofs["expense"] = expenseProof
+	step("receipt") // Create once after payment confirmation and independent revalidation.
+	movement = 3000
+	step("receipt")
+	if gateway.posted["receipt"] != 0 || state().DebtState != "receipt_review" {
+		t.Fatal("must not post the receipt if the expense movement is now different")
+	}
+	movement = 4024
 	step("receipt") // Post the matched receipt once.
 	step("receipt") // Verify the posted receipt.
 	if got := state(); got.DebtState != "paid" || got.ReceiptRef == nil || *got.ReceiptRef != gateway.proofs["receipt"].Number {
@@ -201,5 +232,39 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 	if gateway.created["receipt"] != 1 || gateway.posted["receipt"] != 1 || input.Amount != 4024 ||
 		input.CustomerCode != "S148" || input.BankAccount != "1000234" || input.Date != payment.Date {
 		t.Fatalf("unexpected receipt creation: %+v", input)
+	}
+}
+
+func TestChangedCarrierFeeRequiresReview(t *testing.T) {
+	initial, changed, zero := int64(4024), int64(5300), int64(0)
+	row := models.DropshipShipment{Provider: "ghn", DebtState: "qr_queued", CarrierFee: &initial}
+	for _, test := range []struct {
+		name  string
+		order CarrierOrder
+		want  bool
+	}{
+		{"same fee", CarrierOrder{Fee: &initial}, false},
+		{"status without fee", CarrierOrder{Status: "delivering"}, false},
+		{"increase", CarrierOrder{Fee: &changed}, true},
+		{"zero refund", CarrierOrder{Fee: &zero}, true},
+		{"cancelled without fee", CarrierOrder{Status: "cancel"}, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := needsCarrierFeeReview(row, test.order); got != test.want {
+				t.Fatalf("review=%v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestBBIProductionTenantUsesServerAllowlist(t *testing.T) {
+	tenantID := uuid.NewString()
+	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", tenantID)
+	if !bbiProductionTenant(tenantID) || bbiProductionTenant(uuid.NewString()) {
+		t.Fatal("only the configured BBI tenant can use production accounting")
+	}
+	t.Setenv("CQA_DROPSHIP_BBI_TENANT_ID", "")
+	if bbiProductionTenant(tenantID) {
+		t.Fatal("missing BBI tenant authorization must fail closed")
 	}
 }

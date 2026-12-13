@@ -44,20 +44,16 @@ func VerifyPostedExpense(ctx context.Context, database *gorm.DB, tenantID, key s
 		return 0, ErrExpenseMovementNotFound
 	}
 
-	cfg, err := LoadJobConfig(ctx, database, tenantID)
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0, err
-	}
-	if cfg.Currency != "" && !strings.EqualFold(strings.TrimSpace(cfg.Currency), "VND") {
-		return 0, ErrExpenseMovementInvalid
-	}
-	client, branch, err := loadSource(ctx, database, tenantID, key, cfg.Branch)
+	// This report follows the ERP connection's accounting branch. The tenant's
+	// scheduled debt reminder can use its own filters and currency.
+	client, branch, err := loadSource(ctx, database, tenantID, key, "")
 	if err != nil {
 		return 0, err
 	}
+	client.SessionScope = "dropship:" + tenantID
 	rows, err := client.FetchReceivableDetail(ctx, pkg.CloudifyReceivableDetailRequest{
 		Branch: branch, StartDate: start, EndDate: end,
-		IncludeDependentBranches: cfg.IncludeDependentBranches == nil || *cfg.IncludeDependentBranches,
+		IncludeDependentBranches: true,
 		CustomerCodes:            query.CustomerCode, Account: receivableAccount, Currency: "VND",
 		ViewByAccounting: true, CombineSimilarEntries: false,
 	})

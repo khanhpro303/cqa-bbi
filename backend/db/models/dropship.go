@@ -17,37 +17,39 @@ type DropshipConnection struct {
 }
 
 type DropshipShipment struct {
-	ID               string     `gorm:"type:char(36);primaryKey" json:"id"`
-	TenantID         string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_reference;uniqueIndex:uq_dropship_request" json:"-"`
-	ConnectionID     string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_connection_ref;index:idx_dropship_connection_code" json:"-"`
-	RequestID        string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_request" json:"-"`
-	ClientRef        string     `gorm:"size:36;not null;uniqueIndex:uq_dropship_connection_ref" json:"client_ref"`
-	Provider         string     `gorm:"size:24;not null" json:"provider"`
-	Sandbox          bool       `gorm:"not null;uniqueIndex:uq_dropship_reference" json:"sandbox"`
-	OrderReference   string     `gorm:"size:80;not null;uniqueIndex:uq_dropship_reference" json:"order_reference"`
-	CRMGroupID       string     `gorm:"type:char(36);not null" json:"crm_group_id"`
-	ChannelID        string     `gorm:"type:char(36);not null" json:"-"`
-	ZaloGroupID      string     `gorm:"size:255;not null" json:"-"`
-	CustomerCode     string     `gorm:"size:50;not null" json:"customer_code"`
-	CreatedBy        string     `gorm:"type:char(36);not null" json:"-"`
-	State            string     `gorm:"size:24;not null" json:"state"`
-	CarrierCode      string     `gorm:"size:100;index:idx_dropship_connection_code" json:"carrier_code"`
-	CarrierStatus    string     `gorm:"size:100" json:"carrier_status"`
-	CarrierFee       *int64     `json:"carrier_fee"`
-	CarrierUpdatedAt *time.Time `json:"-"`
-	Version          uint64     `json:"-"`
-	TrackingNotice   string     `gorm:"size:24" json:"tracking_notice"`
-	DebtState        string     `gorm:"size:24;not null" json:"debt_state"`
-	DebtAmount       int64      `json:"debt_amount"`
-	ReceiptRef       *string    `gorm:"size:80" json:"receipt_ref,omitempty"`
-	ExpenseRef       *string    `gorm:"size:80" json:"expense_ref,omitempty"`
-	PaymentRef       *string    `gorm:"size:80" json:"payment_ref,omitempty"`
-	DebtERPModel     string     `gorm:"size:50" json:"-"`
-	DebtERPID        int64      `json:"-"`
-	AccountingBy     string     `gorm:"type:char(36)" json:"-"`
-	PaidBy           string     `gorm:"type:char(36)" json:"-"`
-	CreatedAt        time.Time  `json:"created_at"`
-	UpdatedAt        time.Time  `json:"updated_at"`
+	ID                   string     `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID             string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_reference;uniqueIndex:uq_dropship_request" json:"-"`
+	ConnectionID         string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_connection_ref;index:idx_dropship_connection_code" json:"-"`
+	RequestID            string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_request" json:"-"`
+	ClientRef            string     `gorm:"size:36;not null;uniqueIndex:uq_dropship_connection_ref" json:"client_ref"`
+	Provider             string     `gorm:"size:24;not null" json:"provider"`
+	Sandbox              bool       `gorm:"not null;uniqueIndex:uq_dropship_reference" json:"sandbox"`
+	OrderReference       string     `gorm:"size:80;not null;uniqueIndex:uq_dropship_reference" json:"order_reference"`
+	CRMGroupID           string     `gorm:"type:char(36);not null" json:"crm_group_id"`
+	ChannelID            string     `gorm:"type:char(36);not null" json:"-"`
+	ZaloGroupID          string     `gorm:"size:255;not null" json:"-"`
+	CustomerCode         string     `gorm:"size:50;not null" json:"customer_code"`
+	CreatedBy            string     `gorm:"type:char(36);not null" json:"-"`
+	State                string     `gorm:"size:24;not null" json:"state"`
+	CarrierCode          string     `gorm:"size:100;index:idx_dropship_connection_code" json:"carrier_code"`
+	CarrierStatus        string     `gorm:"size:100" json:"carrier_status"`
+	FeeReview            bool       `gorm:"not null;default:false" json:"-"`
+	PaymentAccountSuffix string     `gorm:"size:4" json:"payment_account_suffix,omitempty"`
+	CarrierFee           *int64     `json:"carrier_fee"`
+	CarrierUpdatedAt     *time.Time `json:"-"`
+	Version              uint64     `json:"-"`
+	TrackingNotice       string     `gorm:"size:24" json:"tracking_notice"`
+	DebtState            string     `gorm:"size:24;not null" json:"debt_state"`
+	DebtAmount           int64      `json:"debt_amount"`
+	ReceiptRef           *string    `gorm:"size:80" json:"receipt_ref,omitempty"`
+	ExpenseRef           *string    `gorm:"size:80" json:"expense_ref,omitempty"`
+	PaymentRef           *string    `gorm:"size:80" json:"payment_ref,omitempty"`
+	DebtERPModel         string     `gorm:"size:50" json:"-"`
+	DebtERPID            int64      `json:"-"`
+	AccountingBy         string     `gorm:"type:char(36)" json:"-"`
+	PaidBy               string     `gorm:"type:char(36)" json:"-"`
+	CreatedAt            time.Time  `json:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
 }
 
 // DropshipDocument prevents applying the same posted document to multiple shipments.

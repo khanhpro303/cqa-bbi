@@ -2,8 +2,10 @@ package dropship
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -43,6 +45,45 @@ func TestGHNBooksSenderPaidAndReadsVerifiedOrder(t *testing.T) {
 	verified, err := lookupGHN(t.Context(), server.Client(), server.URL, "fixture-token", "36", "ref")
 	if err != nil || verified.Status != "delivered" || verified.Fee == nil || *verified.Fee != 21200 {
 		t.Fatalf("lookupGHN() = %+v, %v", verified, err)
+	}
+}
+
+func TestGHNOnlyAllowsResubmissionAfterDefiniteCreateRejection(t *testing.T) {
+	tests := []struct {
+		name     string
+		status   int
+		body     string
+		rejected bool
+	}{
+		{"validated input", 400, `{"code":400,"code_message":"PHONE_INVALID","data":null,"message":"private sample detail"}`, true},
+		{"invalid note", 400, `{"code":400,"code_message":"USER_ERR_COMMON","data":null}`, true},
+		{"wrong shop", 400, `{"code":400,"code_message":"CLIENT_NOT_OWNER_OF_SHOP","data":null}`, true},
+		{"route unavailable", 400, `{"code":400,"code_message":"ROUTE_NOT_FOUND_SERVICE","data":null}`, true},
+		{"duplicate", 400, `{"code":400,"code_message":"DUPLICATE_CLIENT_ORDER_CODE","data":null}`, false},
+		{"order present", 400, `{"code":400,"code_message":"USER_ERR_COMMON","data":{"order_code":"B044"}}`, false},
+		{"wrong envelope", 400, `{"code":409,"code_message":"USER_ERR_COMMON","data":null}`, false},
+		{"unknown bad request", 400, `{"code":400,"message":"private sample detail"}`, false},
+		{"bad request without JSON", 400, `private sample detail`, false},
+		{"oversized bad request", 400, `{"code":400,"code_message":"PHONE_INVALID","data":null,"message":"` + strings.Repeat("x", 17<<10) + `"}`, false},
+		{"conflict", 409, `{"code":409,"code_message":"ORDER_EXISTS","data":null}`, false},
+		{"unclassified unprocessable", 422, `{}`, false},
+		{"server error", 500, `{"code":500,"code_message":"SERVER_ERROR_COMMON","data":null}`, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(test.status)
+				_, _ = w.Write([]byte(test.body))
+			}))
+			defer server.Close()
+			_, err := createGHN(t.Context(), server.Client(), server.URL, "fixture-token", "36", "ref", Input{})
+			if err == nil || errors.Is(err, errCarrierRejected) != test.rejected {
+				t.Fatalf("error = %v, definite rejection wanted = %t", err, test.rejected)
+			}
+			if strings.Contains(err.Error(), "private sample detail") {
+				t.Fatal("carrier response details leaked in error text")
+			}
+		})
 	}
 }
 

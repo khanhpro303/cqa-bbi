@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"mime"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -35,10 +36,10 @@ func (s *Service) Webhook(ctx context.Context, connectionID, contentType, author
 		return errMissing
 	}
 	if connection.Provider == "vnpost" {
-		return s.vnpostWebhook(ctx, connection, contentType, body)
+		return webhookUpdateError(s.vnpostWebhook(ctx, connection, contentType, body))
 	}
 	if connection.Provider == "viettelpost" {
-		return s.viettelWebhook(ctx, connection, contentType, authorization, body)
+		return webhookUpdateError(s.viettelWebhook(ctx, connection, contentType, authorization, body))
 	}
 	ref, code, err := callbackReference(connection.Provider, contentType, body)
 	if err != nil {
@@ -62,6 +63,15 @@ func (s *Service) Webhook(ctx context.Context, connectionID, contentType, author
 		return errInvalid
 	}
 	_, err = s.Refresh(ctx, connection.TenantID, row.ID, code)
+	return webhookUpdateError(err)
+}
+
+// An optimistic conflict needs another delivery. GHN discards most 4xx
+// responses and will retry a 503.
+func webhookUpdateError(err error) error {
+	if errors.Is(err, errBusy) {
+		return &Fault{http.StatusServiceUnavailable, errBusy.Code}
+	}
 	return err
 }
 
