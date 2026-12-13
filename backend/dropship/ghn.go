@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 func createGHN(ctx context.Context, client *http.Client, base, token, shopID, ref string, input Input) (CarrierOrder, error) {
@@ -64,37 +65,50 @@ func ghnRejectedBeforeCreation(failure *carrierHTTPError) bool {
 }
 
 func lookupGHN(ctx context.Context, client *http.Client, base, token, shopID, ref string) (CarrierOrder, error) {
+	return readGHN(ctx, client, base, token, shopID, ref, "")
+}
+
+func lookupGHNByCode(ctx context.Context, client *http.Client, base, token, shopID, code string) (CarrierOrder, error) {
+	return readGHN(ctx, client, base, token, shopID, "", code)
+}
+
+func readGHN(ctx context.Context, client *http.Client, base, token, shopID, ref, code string) (CarrierOrder, error) {
 	headers := map[string]string{"Token": token, "ShopId": shopID}
 	var detail struct {
 		Code int `json:"code"`
 		Data struct {
-			OrderCode string `json:"order_code"`
-			ClientRef string `json:"client_order_code"`
-			ShopID    int64  `json:"shop_id"`
-			Status    string `json:"status"`
+			OrderCode string     `json:"order_code"`
+			ClientRef string     `json:"client_order_code"`
+			ShopID    int64      `json:"shop_id"`
+			Status    string     `json:"status"`
+			UpdatedAt *time.Time `json:"updated_date"`
 		} `json:"data"`
 	}
-	path := base + "/detail-by-client-code?" + url.Values{"client_order_code": {ref}}.Encode()
-	if err := carrierJSON(ctx, client, http.MethodGet, path, headers, nil, &detail); err != nil {
+	path := "/detail-by-client-code?" + url.Values{"client_order_code": {ref}}.Encode()
+	if code != "" {
+		path = "/detail?" + url.Values{"order_code": {code}}.Encode()
+	}
+	if err := carrierJSON(ctx, client, http.MethodGet, base+path, headers, nil, &detail); err != nil {
 		return CarrierOrder{}, err
 	}
-	if detail.Code != http.StatusOK || detail.Data.OrderCode == "" || detail.Data.ClientRef != ref || strconv.FormatInt(detail.Data.ShopID, 10) != shopID {
+	if detail.Code != http.StatusOK || detail.Data.OrderCode == "" || strconv.FormatInt(detail.Data.ShopID, 10) != shopID ||
+		ref != "" && detail.Data.ClientRef != ref || code != "" && detail.Data.OrderCode != code {
 		return CarrierOrder{}, errCarrier
 	}
-	order := CarrierOrder{Code: detail.Data.OrderCode, Status: detail.Data.Status}
+	order := CarrierOrder{Code: detail.Data.OrderCode, Reference: detail.Data.ClientRef, Status: detail.Data.Status, UpdatedAt: detail.Data.UpdatedAt}
 	var fees struct {
 		Code int `json:"code"`
 		Data struct {
 			OrderCode string `json:"order_code"`
 			Detail    *struct {
-				Total int64 `json:"total"`
+				Total *int64 `json:"total"`
 			} `json:"detail"`
 		} `json:"data"`
 	}
 	path = base + "/soc?" + url.Values{"order_code": {order.Code}}.Encode()
 	if err := carrierJSON(ctx, client, http.MethodGet, path, headers, nil, &fees); err == nil &&
 		fees.Code == http.StatusOK && fees.Data.OrderCode == order.Code && fees.Data.Detail != nil {
-		order.Fee = &fees.Data.Detail.Total
+		order.Fee = fees.Data.Detail.Total
 	}
 	return order, nil
 }

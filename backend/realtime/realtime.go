@@ -27,6 +27,7 @@ const EventZaloWhitelistUpdated = "zalo_whitelist_updated"
 const (
 	EventPersonalZaloApprovalsUpdated = "personal_zalo_approvals_updated"
 	EventCloudifyOrdersUpdated        = "cloudify_orders_updated"
+	EventDropshipShipmentsUpdated     = "dropship_shipments_updated"
 	EventCRMGroupMembersUpdated       = "crm_group_members_updated"
 	EventCRMPersonalZaloGroupsUpdated = "crm_personal_zalo_groups_updated"
 	EventSalesMissionsUpdated         = "sales_missions_updated"

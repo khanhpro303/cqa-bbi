@@ -45,6 +45,18 @@ func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey strin
 		rows, err := service().Groups(c.Request.Context(), middleware.GetTenantID(c))
 		dropshipReply(c, gin.H{"groups": rows}, err)
 	})
+	shipping.GET("/identity-options", write, func(c *gin.Context) {
+		rows, err := service().IdentityGroups(c.Request.Context(), middleware.GetTenantID(c))
+		dropshipReply(c, gin.H{"groups": rows}, err)
+	})
+	shipping.PATCH("/shipments/:id/identity", write, func(c *gin.Context) {
+		var input dropship.IdentityInput
+		if !bindDropship(c, &input) {
+			return
+		}
+		row, err := service().AssignIdentity(c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c), c.Param("id"), input)
+		dropshipReply(c, gin.H{"shipment": row}, err)
+	})
 	shipping.GET("/shipments", read, func(c *gin.Context) {
 		rows, err := service().List(c.Request.Context(), middleware.GetTenantID(c))
 		dropshipReply(c, gin.H{"shipments": rows}, err)

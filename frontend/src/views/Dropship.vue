@@ -231,18 +231,26 @@
         <v-alert type="info" variant="tonal" class="mb-4">
           {{ t('dropship_accounting_flow_help') }}
         </v-alert>
+        <div class="d-flex flex-wrap ga-2 mb-3">
+          <v-btn size="small" :variant="awaitingOnly ? 'text' : 'tonal'" @click="awaitingOnly = false">
+            {{ t('dropship_all_shipments') }}
+          </v-btn>
+          <v-btn size="small" :variant="awaitingOnly ? 'tonal' : 'text'" prepend-icon="mdi-tag-outline" @click="awaitingOnly = true">
+            {{ t('dropship_waiting_filter', { count: pendingCount }) }}
+          </v-btn>
+        </div>
         <v-card :loading="loadingShipments">
-          <v-card-text v-if="!shipments.length && !loadingShipments" class="text-center text-medium-emphasis py-10">
+          <v-card-text v-if="!visibleShipments.length && !loadingShipments" class="text-center text-medium-emphasis py-10">
             <v-icon size="42" class="mb-2">mdi-package-variant-closed</v-icon>
-            <div>{{ t('dropship_empty') }}</div>
+            <div>{{ t(awaitingOnly ? 'dropship_no_waiting_shipments' : 'dropship_empty') }}</div>
           </v-card-text>
           <v-expansion-panels v-else variant="accordion">
-            <v-expansion-panel v-for="shipment in shipments" :key="shipment.id">
+            <v-expansion-panel v-for="shipment in visibleShipments" :key="shipment.id">
               <v-expansion-panel-title>
                 <div class="shipment-heading">
                   <div>
                     <div class="font-weight-bold">{{ providerName(shipment.provider) }} · {{ shipment.carrier_code || shipment.client_ref }}</div>
-                    <div class="text-caption text-medium-emphasis">{{ shipment.order_reference }} · {{ shipment.customer_code }}</div>
+                    <div class="text-caption text-medium-emphasis">{{ shipment.origin === 'carrier' ? t('dropship_source_carrier') : shipment.order_reference }}<template v-if="shipment.customer_code"> · {{ shipment.customer_code }}</template></div>
                   </div>
                   <div class="d-flex flex-wrap ga-2 justify-end">
                     <v-chip size="small" :color="shipmentStateColor(shipment.state)" variant="tonal">{{ shipment.sandbox ? t('dropship_sandbox') + ' · ' : '' }}{{ shippingStatus(shipment) }}</v-chip>
@@ -254,6 +262,10 @@
               <v-expansion-panel-text>
                 <v-row dense>
                   <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_client_ref') }}</div><div class="font-monospace">{{ shipment.client_ref }}</div></v-col>
+                  <v-col v-if="shipment.carrier_reference && shipment.origin === 'carrier'" cols="12" sm="6" md="3">
+                    <div class="field-label">{{ t('dropship_carrier_reference') }}</div>
+                    <div>{{ shipment.carrier_reference }}</div>
+                  </v-col>
                   <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_carrier_code') }}</div><div>{{ shipment.carrier_code || '—' }}</div></v-col>
                   <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_fee') }}</div><div>{{ money(shipment.carrier_fee) }}</div></v-col>
                   <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_debt') }}</div><div>{{ money(shipment.debt_amount) }}</div></v-col>
@@ -263,6 +275,10 @@
                   <v-col cols="12" sm="6" md="3"><div class="field-label">{{ t('dropship_payment_ref') }}</div><div class="font-monospace">{{ shipment.payment_ref || '—' }}</div></v-col>
                 </v-row>
                 <div class="d-flex flex-wrap ga-2 mt-4">
+                  <v-btn v-if="canWrite && awaitingIdentity(shipment)" color="primary" size="small" variant="tonal"
+                    prepend-icon="mdi-tag-plus-outline" @click="openIdentity(shipment)">
+                    {{ t('dropship_assign_identity') }}
+                  </v-btn>
                   <v-btn
                     v-if="canWrite && shipment.state !== 'rejected' && shipment.provider !== 'viettelpost'"
                     size="small"
@@ -382,6 +398,37 @@
       </v-window-item>
     </v-window>
 
+    <v-dialog v-model="identityDialog" max-width="520">
+      <v-card>
+        <v-card-title>{{ t('dropship_assign_identity') }}</v-card-title>
+        <v-card-subtitle v-if="identityShipment">
+          {{ providerName(identityShipment.provider) }} · {{ identityShipment.carrier_code }}
+        </v-card-subtitle>
+        <v-card-text>
+          <p class="text-body-2 mb-4">{{ t('dropship_assign_identity_help') }}</p>
+          <v-alert v-if="identityOptionsFailed" type="error" variant="tonal" class="mb-3">
+            {{ t('dropship_load_error') }}
+            <v-btn size="small" variant="text" @click="loadIdentityGroups">{{ t('dropship_refresh') }}</v-btn>
+          </v-alert>
+          <v-autocomplete v-model="identity.customerCode" :items="identityCodes" :label="t('dropship_customer_code')"
+            :loading="loadingIdentity" clearable />
+          <v-autocomplete v-model="identity.groupId" :items="matchingIdentityGroups" item-title="name" item-value="id"
+            :label="t('dropship_group')" :loading="loadingIdentity" clearable />
+          <p v-if="identityMatches.length > 1" class="text-body-2 mb-3">{{ t('dropship_error_dropship_identity_choice_required') }}</p>
+          <v-checkbox v-if="identityShipment && !identityShipment.sandbox" v-model="identity.billShipping"
+            :label="t('dropship_confirm_shipping_advance')" hide-details />
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn variant="text" :disabled="savingIdentity" @click="identityDialog = false">{{ t('cancel') }}</v-btn>
+          <v-btn color="primary" :loading="savingIdentity"
+            :disabled="loadingIdentity || identityMatches.length !== 1 || savingIdentity" @click="saveIdentity">
+            {{ t('dropship_assign_identity') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
+
     <v-dialog v-model="paymentDialog" max-width="480">
       <v-card>
         <v-card-title>{{ t('dropship_mark_paid') }}</v-card-title>
@@ -391,7 +438,7 @@
               <dt class="field-label">{{ t('dropship_customer_code') }}</dt>
               <dd class="mb-2">{{ paymentShipment.customer_code }}</dd>
               <dt class="field-label">{{ t('dropship_order_ref') }}</dt>
-              <dd>{{ paymentShipment.order_reference }}</dd>
+              <dd>{{ paymentShipment.origin === 'carrier' ? paymentShipment.carrier_reference || paymentShipment.carrier_code : paymentShipment.order_reference }}</dd>
             </dl>
             <v-alert type="warning" variant="tonal" density="compact" class="mb-4">
               {{ t('dropship_payment_help', { amount: money(paymentShipment.debt_amount) }) }}
@@ -439,6 +486,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import api from '../api'
+import { useTenantEventRefresh } from '../composables/useTenantEvents'
 import { useAuthStore } from '../stores/auth'
 
 type Provider = 'ghn' | 'ghtk' | 'viettelpost' | 'vnpost'
@@ -468,6 +516,9 @@ interface CRMGroup {
 interface Shipment {
   id: string
   client_ref: string
+  origin?: string
+  assigned_at?: string
+  carrier_reference?: string
   provider: Provider
   crm_group_id: string
   customer_code: string
@@ -500,12 +551,16 @@ const tenantId = computed(() => String(route.params.tenantId || ''))
 const isAdmin = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 const canWrite = computed(() => authStore.canEdit('orders'))
 const baseURL = computed(() => `/tenants/${tenantId.value}/dropship`)
-const tab = ref(canWrite.value ? 'create' : 'shipments')
+const tab = ref('shipments')
 const connections = ref<Connection[]>([])
 const groups = ref<CRMGroup[]>([])
 const shipments = ref<Shipment[]>([])
 const loading = ref(false)
 const loadingShipments = ref(false)
+const awaitingOnly = ref(false)
+const pendingCount = computed(() => shipments.value.filter(awaitingIdentity).length)
+const visibleShipments = computed(() => awaitingOnly.value ? shipments.value.filter(awaitingIdentity) : shipments.value)
+let shipmentRequest = 0
 const creating = ref(false)
 const busyShipmentId = ref('')
 const busyAccountingId = ref('')
@@ -587,13 +642,84 @@ async function loadGroups() {
   groups.value = data.groups || []
 }
 
-async function loadShipments() {
-  loadingShipments.value = true
+async function loadShipments(showLoading = true) {
+  const request = ++shipmentRequest
+  if (showLoading) loadingShipments.value = true
   try {
     const { data } = await api.get(`${baseURL.value}/shipments`)
-    shipments.value = data.shipments || []
+    if (request === shipmentRequest) shipments.value = data.shipments || []
   } finally {
-    loadingShipments.value = false
+    if (request === shipmentRequest) loadingShipments.value = false
+  }
+}
+
+function awaitingIdentity(shipment: Shipment) {
+  return shipment.origin === 'carrier' && !shipment.assigned_at
+}
+
+const identityDialog = ref(false)
+const identityShipment = ref<Shipment | null>(null)
+const identityGroups = ref<CRMGroup[]>([])
+const loadingIdentity = ref(false)
+const savingIdentity = ref(false)
+const identityOptionsFailed = ref(false)
+const identity = reactive<{ customerCode: string | null; groupId: string | null; billShipping: boolean }>({
+  customerCode: null,
+  groupId: null,
+  billShipping: false,
+})
+const matchingIdentityGroups = computed(() => identityGroups.value.filter(group =>
+  !identity.customerCode || group.customer_codes.includes(identity.customerCode)))
+const identityCodes = computed(() => [...new Set(identityGroups.value
+  .filter(group => !identity.groupId || group.id === identity.groupId)
+  .flatMap(group => group.customer_codes))].sort())
+const identityMatches = computed(() => {
+  if (!identity.customerCode && !identity.groupId) return []
+  return matchingIdentityGroups.value.filter(group => !identity.groupId || group.id === identity.groupId)
+    .flatMap(group => group.customer_codes.filter(code => !identity.customerCode || code === identity.customerCode)
+      .map(code => ({ groupId: group.id, code })))
+})
+
+async function loadIdentityGroups() {
+  if (loadingIdentity.value) return
+  loadingIdentity.value = true
+  identityOptionsFailed.value = false
+  try {
+    const { data } = await api.get(`${baseURL.value}/identity-options`)
+    identityGroups.value = data.groups || []
+  } catch {
+    identityOptionsFailed.value = true
+  } finally {
+    loadingIdentity.value = false
+  }
+}
+
+function openIdentity(shipment: Shipment) {
+  identityShipment.value = shipment
+  identity.customerCode = null
+  identity.groupId = null
+  identity.billShipping = false
+  identityGroups.value = []
+  identityDialog.value = true
+  void loadIdentityGroups()
+}
+
+async function saveIdentity() {
+  if (!identityShipment.value || identityMatches.value.length !== 1 || savingIdentity.value) return
+  try {
+    savingIdentity.value = true
+    const { data } = await api.patch(`${baseURL.value}/shipments/${identityShipment.value.id}/identity`, {
+      customer_code: identity.customerCode || '',
+      crm_group_id: identity.groupId || '',
+      bill_shipping: identity.billShipping,
+    })
+    replaceShipment(data.shipment)
+    identityDialog.value = false
+    notify(t('dropship_identity_saved'))
+  } catch (error) {
+    notify(errorText(error, t('dropship_action_error')), 'error')
+  } finally {
+    savingIdentity.value = false
   }
 }
 
@@ -906,6 +1032,9 @@ async function copy(value: string) {
   await navigator.clipboard.writeText(value)
 }
 
+useTenantEventRefresh(() => tenantId.value, 'dropship_shipments_updated', async () => {
+  await loadShipments(false).catch(() => undefined)
+})
 onMounted(loadAll)
 </script>
 

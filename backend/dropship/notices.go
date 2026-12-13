@@ -47,7 +47,7 @@ func reserveDocument(tx *gorm.DB, row models.DropshipShipment, kind, reference s
 }
 
 func checkBinding(database *gorm.DB, row models.DropshipShipment) error {
-	group, err := resolveGroup(database, row.TenantID, row.CRMGroupID, row.CustomerCode, true)
+	group, err := resolveGroup(database, row.TenantID, row.CRMGroupID, row.CustomerCode, row.Origin != carrierOrigin || row.BillShipping)
 	if err != nil {
 		return err
 	}
@@ -143,6 +143,13 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 		}
 	}
 	amountMemo := "SHIP" + strings.ToUpper(strings.ReplaceAll(row.ID, "-", "")[:20])
+	orderReference := row.OrderReference
+	if row.Origin == carrierOrigin {
+		orderReference = row.CarrierReference
+		if orderReference == "" {
+			orderReference = row.CarrierCode
+		}
+	}
 	var image bytes.Buffer
 	switch job.Kind {
 	case "debt_image":
@@ -185,18 +192,23 @@ func (s *Service) sendNotice(ctx context.Context, job models.DropshipNotice) err
 	var messageID string
 	switch job.Kind {
 	case "tracking":
-		messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
-			"BBI đã tạo vận đơn %s qua %s cho đơn %s. BBI thanh toán phí vận chuyển với hãng. Khách lẻ không cần trả tiền khi nhận hàng.",
-			row.CarrierCode, carrierName(row.Provider), row.OrderReference))
+		if row.Origin == carrierOrigin {
+			messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
+				"BBI đã liên kết vận đơn %s qua %s với nhóm để theo dõi hành trình.", row.CarrierCode, carrierName(row.Provider)))
+		} else {
+			messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
+				"BBI đã tạo vận đơn %s qua %s cho đơn %s. BBI thanh toán phí vận chuyển với hãng. Khách lẻ không cần trả tiền khi nhận hàng.",
+				row.CarrierCode, carrierName(row.Provider), orderReference))
+		}
 	case "debt_text":
 		messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
 			"BBI vừa ghi nhận %d ₫ phí giao hàng chi hộ cho đại lý %s, vận đơn %s (đơn %s). Vui lòng thanh toán đúng %d ₫ ngay bằng VietQR gửi kèm. Nội dung chuyển khoản %s.",
-			row.DebtAmount, row.CustomerCode, row.CarrierCode, row.OrderReference, row.DebtAmount, amountMemo))
+			row.DebtAmount, row.CustomerCode, row.CarrierCode, orderReference, row.DebtAmount, amountMemo))
 	case "debt_image":
 		messageID, err = notifier.SendTrackedImage(ctx, image.Bytes(), "vietqr-"+amountMemo+".png")
 	default:
 		messageID, err = notifier.SendTrackedText(ctx, fmt.Sprintf(
-			"Vận đơn %s qua %s (đơn %s) %s.", row.CarrierCode, carrierName(row.Provider), row.OrderReference, statusNotice(job.Kind)))
+			"Vận đơn %s qua %s (đơn %s) %s.", row.CarrierCode, carrierName(row.Provider), orderReference, statusNotice(job.Kind)))
 	}
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()

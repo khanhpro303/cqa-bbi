@@ -17,6 +17,12 @@ type DropshipConnection struct {
 }
 
 type DropshipShipment struct {
+	Origin               string     `gorm:"size:12;not null;default:cqa" json:"origin"`
+	CarrierKey           *string    `gorm:"size:64;uniqueIndex" json:"-"`
+	CarrierReference     string     `gorm:"size:100" json:"carrier_reference,omitempty"`
+	AssignedAt           *time.Time `json:"assigned_at,omitempty"`
+	AssignedBy           string     `gorm:"type:char(36)" json:"-"`
+	BillShipping         bool       `gorm:"not null;default:false" json:"bill_shipping"`
 	ID                   string     `gorm:"type:char(36);primaryKey" json:"id"`
 	TenantID             string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_reference;uniqueIndex:uq_dropship_request" json:"-"`
 	ConnectionID         string     `gorm:"type:char(36);not null;uniqueIndex:uq_dropship_connection_ref;index:idx_dropship_connection_code" json:"-"`

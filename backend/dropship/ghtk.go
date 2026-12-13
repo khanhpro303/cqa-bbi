@@ -9,6 +9,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 const ghtkProductionBaseURL = "https://services.giaohangtietkiem.vn"
@@ -70,12 +73,13 @@ type ghtkLookupResponse struct {
 	Success bool   `json:"success"`
 	Message string `json:"message"`
 	Order   struct {
-		LabelID    string        `json:"label_id"`
-		PartnerID  string        `json:"partner_id"`
-		Status     string        `json:"status"`
-		StatusText string        `json:"status_text"`
-		ShipMoney  flexibleInt64 `json:"ship_money"`
-		Insurance  flexibleInt64 `json:"insurance"`
+		LabelID    string         `json:"label_id"`
+		PartnerID  string         `json:"partner_id"`
+		Status     string         `json:"status"`
+		StatusText string         `json:"status_text"`
+		Modified   string         `json:"modified"`
+		ShipMoney  *flexibleInt64 `json:"ship_money"`
+		Insurance  flexibleInt64  `json:"insurance"`
 		ExtraFees  []struct {
 			Amount flexibleInt64 `json:"amount"`
 		} `json:"ext_fees"`
@@ -175,15 +179,26 @@ func lookupGHTK(ctx context.Context, client *http.Client, base string, headers m
 	if !response.Success {
 		return CarrierOrder{}, fmt.Errorf("GHTK lookup failed: %s", carrierMessage(response.Message))
 	}
-	if strings.TrimSpace(response.Order.PartnerID) != strings.TrimSpace(clientRef) {
+	ref := strings.TrimSpace(response.Order.PartnerID)
+	if response.Order.LabelID == "" || code != "" && response.Order.LabelID != strings.TrimSpace(code) ||
+		clientRef != "" && ref != strings.TrimSpace(clientRef) {
 		return CarrierOrder{}, errors.New("GHTK order does not match the requested BBI reference")
 	}
-	fee := int64(response.Order.ShipMoney) + int64(response.Order.Insurance)
-	for _, extra := range response.Order.ExtraFees {
-		fee += int64(extra.Amount)
+	order := CarrierOrder{Code: response.Order.LabelID, Reference: ref, Status: strings.TrimSpace(response.Order.Status)}
+	if response.Order.ShipMoney != nil {
+		fee := int64(*response.Order.ShipMoney) + int64(response.Order.Insurance)
+		for _, extra := range response.Order.ExtraFees {
+			fee += int64(extra.Amount)
+		}
+		order.Fee = &fee
 	}
-	status := strings.TrimSpace(response.Order.Status)
-	return CarrierOrder{Code: response.Order.LabelID, Status: status, Fee: &fee}, nil
+	for _, layout := range []string{time.RFC3339, "2006-01-02 15:04:05", "06-01-02 15:04:05"} {
+		if at, err := time.ParseInLocation(layout, response.Order.Modified, pkg.VNLocation); err == nil {
+			order.UpdatedAt = &at
+			break
+		}
+	}
+	return order, nil
 }
 
 func ghtkStreet(address Address) string {

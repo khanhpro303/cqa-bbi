@@ -72,13 +72,14 @@ func lookupVNPost(ctx context.Context, client *http.Client, base, token, custome
 	var result CarrierOrder
 	for _, group := range reply {
 		for _, row := range group.Results {
-			if !row.matches(customerCode, ref) || code != "" && row.ItemCode != code {
+			if row.SenderCode != customerCode || row.SaleOrderCode != ref || row.ItemCode == "" || row.Status <= 0 ||
+				code != "" && row.ItemCode != code {
 				continue
 			}
 			if result.Code != "" {
 				return CarrierOrder{}, errCarrier
 			}
-			result = CarrierOrder{Code: row.ItemCode, Status: strconv.Itoa(row.Status), Fee: row.TotalFee}
+			result = CarrierOrder{Code: row.ItemCode, Reference: row.SaleOrderCode, Status: strconv.Itoa(row.Status), Fee: row.TotalFee}
 		}
 	}
 	if result.Code == "" {

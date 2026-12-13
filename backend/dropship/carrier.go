@@ -55,6 +55,7 @@ type Input struct {
 
 type CarrierOrder struct {
 	Code      string
+	Reference string
 	Status    string
 	Fee       *int64
 	UpdatedAt *time.Time
@@ -218,6 +219,13 @@ func (s *Service) lookupOrder(ctx context.Context, connection models.DropshipCon
 	base := carrierBase(connection)
 	switch connection.Provider {
 	case "ghn":
+		if code != "" {
+			order, err := lookupGHNByCode(ctx, s.Client, base, token, connection.ShopID, code)
+			if err != nil || ref != "" && order.Reference != ref {
+				return CarrierOrder{}, errCarrier
+			}
+			return order, nil
+		}
 		return lookupGHN(ctx, s.Client, base, token, connection.ShopID, ref)
 	case "vnpost":
 		if !connection.Sandbox {

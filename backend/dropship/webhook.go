@@ -45,24 +45,11 @@ func (s *Service) Webhook(ctx context.Context, connectionID, contentType, author
 	if err != nil {
 		return err
 	}
-	query := database.Where("tenant_id = ? AND connection_id = ?", connection.TenantID, connection.ID)
-	if ref != "" {
-		query = query.Where("client_ref = ?", ref)
-	} else {
-		query = query.Where("carrier_code = ?", code)
-	}
-	var row models.DropshipShipment
-	err = query.Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil
-	}
+	order, err := s.lookupOrder(ctx, connection, ref, code)
 	if err != nil {
-		return err
+		return errLookup
 	}
-	if row.CarrierCode != "" && code != "" && !strings.EqualFold(row.CarrierCode, code) {
-		return errInvalid
-	}
-	_, err = s.Refresh(ctx, connection.TenantID, row.ID, code)
+	_, err = s.syncCarrier(ctx, carrierHint(connection), order, false, &connection)
 	return webhookUpdateError(err)
 }
 
@@ -136,7 +123,7 @@ func (s *Service) viettelWebhook(ctx context.Context, connection models.Dropship
 	if data.Ref == "" && data.Code == "" && data.Status == 0 {
 		return nil
 	}
-	if data.Ref == "" || data.Code == "" || len(data.Ref) > 100 || len(data.Code) > 100 || data.Status <= 0 {
+	if data.Code == "" || len(data.Ref) > 100 || len(data.Code) > 100 || data.Status == 0 {
 		return errInvalid
 	}
 	loc := time.FixedZone("ICT", 7*60*60)
@@ -145,24 +132,12 @@ func (s *Service) viettelWebhook(ctx context.Context, connection models.Dropship
 		return errInvalid
 	}
 	updatedAt = updatedAt.UTC()
-	var row models.DropshipShipment
-	err = s.DB.WithContext(ctx).Where("tenant_id = ? AND connection_id = ? AND client_ref = ?",
-		connection.TenantID, connection.ID, data.Ref).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if row.ClientRef != data.Ref || row.CarrierCode != "" && row.CarrierCode != data.Code {
-		return errInvalid
-	}
-	order := CarrierOrder{Code: data.Code, Status: strconv.Itoa(data.Status), UpdatedAt: &updatedAt}
+	order := CarrierOrder{Code: strings.TrimSpace(data.Code), Reference: strings.TrimSpace(data.Ref), Status: strconv.Itoa(data.Status), UpdatedAt: &updatedAt}
 	if data.Fee != nil && data.VAT != nil && *data.Fee >= 0 && *data.Fee <= 9999999999999 && *data.VAT >= 0 && *data.VAT <= 9999999999999 {
 		fee := *data.Fee + *data.VAT
 		order.Fee = &fee
 	}
-	_, err = s.saveCarrier(ctx, row, order)
+	_, err = s.syncCarrier(ctx, carrierHint(connection), order, false, &connection)
 	return err
 }
 
@@ -186,25 +161,21 @@ func (s *Service) vnpostWebhook(ctx context.Context, connection models.DropshipC
 	}
 	refreshed := map[string]bool{}
 	for _, item := range event.Data {
-		if len(item.Ref) != 26 || item.Code == "" || len(item.Code) > 20 || refreshed[item.Ref] {
+		if item.Ref == "" || len(item.Ref) > 100 || item.Code == "" || len(item.Code) > 100 || refreshed[item.Code] {
 			continue
 		}
-		refreshed[item.Ref] = true
-		var row models.DropshipShipment
-		err := s.DB.WithContext(ctx).Where("tenant_id = ? AND connection_id = ? AND client_ref = ?",
-			connection.TenantID, connection.ID, item.Ref).Take(&row).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			continue
-		}
+		refreshed[item.Code] = true
+		order, err := s.lookupOrder(ctx, connection, item.Ref, item.Code)
 		if err != nil {
-			return err
+			return errLookup
 		}
-		if row.ClientRef != item.Ref || row.CarrierCode != "" && row.CarrierCode != item.Code {
-			continue
-		}
-		if _, err := s.Refresh(ctx, row.TenantID, row.ID, item.Code); err != nil {
+		if _, err := s.syncCarrier(ctx, carrierHint(connection), order, false, &connection); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func carrierHint(connection models.DropshipConnection) models.DropshipShipment {
+	return models.DropshipShipment{TenantID: connection.TenantID, ConnectionID: connection.ID}
 }

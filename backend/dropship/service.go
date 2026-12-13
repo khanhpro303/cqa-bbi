@@ -220,7 +220,10 @@ func activeGroups(database *gorm.DB, tenant string) *gorm.DB {
 }
 
 func (s *Service) Groups(ctx context.Context, tenant string) ([]GroupView, error) {
-	database := s.DB.WithContext(ctx)
+	return loadGroups(s.DB.WithContext(ctx), tenant, true)
+}
+
+func loadGroups(database *gorm.DB, tenant string, financialOnly bool) ([]GroupView, error) {
 	var groups []models.CRMGroup
 	if err := activeGroups(database, tenant).Select("id", "name", "customer_code").Order("name, id").Find(&groups).Error; err != nil {
 		return nil, err
@@ -242,7 +245,7 @@ func (s *Service) Groups(ctx context.Context, tenant string) ([]GroupView, error
 	result := make([]GroupView, 0, len(groups))
 	for _, group := range groups {
 		all := uniqueCodes(append([]string{group.CustomerCode}, codes[group.ID]...))
-		if len(all) == 1 {
+		if len(all) == 1 || !financialOnly && len(all) > 0 {
 			result = append(result, GroupView{group.ID, group.Name, all})
 		}
 	}
@@ -440,7 +443,7 @@ func (s *Service) Create(ctx context.Context, tenant, user string, input Input) 
 	persistCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	if carrierErr == nil {
-		updated, err := s.saveCarrier(persistCtx, row, order)
+		updated, err := s.syncCarrier(persistCtx, row, order, true, nil)
 		if errors.Is(err, errBusy) {
 			return s.shipment(persistCtx, tenant, row.ID)
 		}
@@ -472,73 +475,6 @@ func validCarrierOrder(order CarrierOrder) bool {
 	return order.Code != "" && len(order.Code) <= 100 && !strings.ContainsAny(order.Code, "\r\n\x00") &&
 		len(order.Status) <= 100 && !strings.ContainsAny(order.Status, "\r\n\x00") &&
 		(order.Fee == nil || *order.Fee >= 0 && *order.Fee <= 9999999999999)
-}
-
-func (s *Service) saveCarrier(ctx context.Context, row models.DropshipShipment, order CarrierOrder) (models.DropshipShipment, error) {
-	if !validCarrierOrder(order) || row.CarrierCode != "" && row.CarrierCode != order.Code {
-		return row, errLookup
-	}
-	if row.CarrierUpdatedAt != nil && order.UpdatedAt != nil &&
-		(order.UpdatedAt.Before(*row.CarrierUpdatedAt) ||
-			order.UpdatedAt.Equal(*row.CarrierUpdatedAt) && row.CarrierStatus == order.Status || viettelTerminal(row.CarrierStatus)) {
-		return row, nil
-	}
-	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		fields := map[string]any{"state": "created", "carrier_code": order.Code, "version": gorm.Expr("version + 1")}
-		if order.UpdatedAt != nil {
-			fields["carrier_updated_at"] = *order.UpdatedAt
-		}
-		if order.Status != "" {
-			fields["carrier_status"] = order.Status
-		}
-		if order.Fee != nil {
-			fields["carrier_fee"] = *order.Fee
-		}
-		needsReview := needsCarrierFeeReview(row, order)
-		if needsReview {
-			fields["fee_review"] = true
-			fields["debt_state"] = "shipment_fee_review"
-		}
-		newNotice := row.CarrierCode == "" && !row.Sandbox
-		if newNotice {
-			fields["tracking_notice"] = "queued"
-		}
-		result := tx.Model(&row).Where("version = ?", row.Version).Updates(fields)
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return errBusy
-		}
-		if !row.Sandbox && row.DebtState == "awaiting_fee" && order.Fee != nil && *order.Fee > 0 &&
-			!needsReview && !row.FeeReview {
-			account, err := paymentAccount(tx, row.TenantID)
-			if err == nil {
-				job := newVoucherJob(row, "expense", *order.Fee, pkg.ToVN(time.Now()), account, "")
-				if err := tx.Create(&job).Error; err != nil {
-					return err
-				}
-				if err := tx.Model(&row).Updates(map[string]any{
-					"debt_state": "expense_queued", "payment_account_suffix": paymentAccountSuffix(job.BankAccount),
-				}).Error; err != nil {
-					return err
-				}
-			}
-		}
-		if newNotice {
-			if err := queueNotice(tx, row.ID, "tracking"); err != nil {
-				return err
-			}
-		}
-		if kind := carrierMilestone(row.Provider, order.Status); kind != "" && !row.Sandbox {
-			return queueNotice(tx, row.ID, kind)
-		}
-		return nil
-	})
-	if err != nil {
-		return row, err
-	}
-	return s.shipment(ctx, row.TenantID, row.ID)
 }
 
 // A changed carrier charge requires a finance decision before another accounting
@@ -574,7 +510,11 @@ func (s *Service) Refresh(ctx context.Context, tenant, id, hint string) (models.
 	if code == "" {
 		code = hint
 	}
-	order, err := s.lookupOrder(ctx, connection, row.ClientRef, code)
+	ref := row.ClientRef
+	if row.Origin == carrierOrigin {
+		ref = row.CarrierReference
+	}
+	order, err := s.lookupOrder(ctx, connection, ref, code)
 	if err != nil {
 		return row, errLookup
 	}

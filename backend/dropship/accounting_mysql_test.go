@@ -60,7 +60,7 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	if err := database.AutoMigrate(&models.DropshipShipment{}, &models.DropshipVoucherJob{},
+	if err := database.AutoMigrate(&models.DropshipConnection{}, &models.DropshipShipment{}, &models.DropshipVoucherJob{},
 		&models.DropshipDocument{}, &models.DropshipNotice{}, &models.AppSetting{}); err != nil {
 		t.Fatal(err)
 	}
@@ -71,6 +71,10 @@ func TestDropshipAccountingLifecycleMySQL(t *testing.T) {
 		ID: uuid.NewString(), TenantID: uuid.NewString(), ConnectionID: uuid.NewString(),
 		RequestID: uuid.NewString(), ClientRef: "DS" + uuid.NewString()[:24], OrderReference: "DHWS-TEST",
 		State: "creating", Provider: "ghn", CustomerCode: "S148", DebtState: "awaiting_fee",
+	}
+	connection := models.DropshipConnection{ID: row.ConnectionID, TenantID: row.TenantID, Provider: row.Provider, Enabled: true}
+	if err := database.Create(&connection).Error; err != nil {
+		t.Fatal(err)
 	}
 	if err := database.Create(&row).Error; err != nil {
 		t.Fatal(err)
