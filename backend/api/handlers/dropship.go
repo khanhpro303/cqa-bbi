@@ -1,0 +1,98 @@
+package handlers
+
+import (
+	"errors"
+	"io"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/dropship"
+)
+
+func RegisterDropshipRoutes(public, tenant *gin.RouterGroup, encryptionKey string) {
+	service := func() *dropship.Service { return dropship.New(db.DB, encryptionKey) }
+	public.POST("/dropship/webhook/:connectionID", func(c *gin.Context) {
+		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, 64<<10))
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_input"})
+			return
+		}
+		err = service().Webhook(c.Request.Context(), c.Param("connectionID"), c.GetHeader("Content-Type"), c.GetHeader("Authorization"), body)
+		dropshipReply(c, gin.H{"success": true}, err)
+	})
+
+	shipping := tenant.Group("/dropship")
+	read := middleware.RequirePermission("orders", "r")
+	write := middleware.RequirePermission("orders", "w")
+	admin := middleware.RequireRole("owner", "admin")
+	shipping.GET("/connections", read, func(c *gin.Context) {
+		role := middleware.GetTenantRole(c)
+		rows, err := service().Connections(c.Request.Context(), middleware.GetTenantID(c), role == "owner" || role == "admin")
+		c.Header("Cache-Control", "no-store")
+		dropshipReply(c, gin.H{"connections": rows}, err)
+	})
+	shipping.PUT("/connections/:provider", admin, func(c *gin.Context) {
+		var input dropship.ConnectionInput
+		if !bindDropship(c, &input) {
+			return
+		}
+		err := service().SaveConnection(c.Request.Context(), middleware.GetTenantID(c), c.Param("provider"), input)
+		dropshipReply(c, gin.H{"success": true}, err)
+	})
+	shipping.GET("/groups", read, func(c *gin.Context) {
+		rows, err := service().Groups(c.Request.Context(), middleware.GetTenantID(c))
+		dropshipReply(c, gin.H{"groups": rows}, err)
+	})
+	shipping.GET("/shipments", read, func(c *gin.Context) {
+		rows, err := service().List(c.Request.Context(), middleware.GetTenantID(c))
+		dropshipReply(c, gin.H{"shipments": rows}, err)
+	})
+	shipping.POST("/shipments", write, func(c *gin.Context) {
+		var input dropship.Input
+		if !bindDropship(c, &input) {
+			return
+		}
+		row, err := service().Create(c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c), input)
+		dropshipReply(c, gin.H{"shipment": row}, err)
+	})
+	shipping.POST("/shipments/:id/refresh", write, func(c *gin.Context) {
+		row, err := service().Refresh(c.Request.Context(), middleware.GetTenantID(c), c.Param("id"), "")
+		dropshipReply(c, gin.H{"shipment": row}, err)
+	})
+	shipping.POST("/shipments/:id/accounting/refresh", admin, func(c *gin.Context) {
+		err := service().RefreshAccounting(c.Request.Context(), middleware.GetTenantID(c), c.Param("id"))
+		dropshipReply(c, gin.H{"success": true}, err)
+	})
+	shipping.POST("/shipments/:id/paid", admin, func(c *gin.Context) {
+		var input dropship.PaymentInput
+		if !bindDropship(c, &input) {
+			return
+		}
+		err := service().MarkPaid(c.Request.Context(), middleware.GetTenantID(c), middleware.GetUserID(c), c.Param("id"), input)
+		dropshipReply(c, gin.H{"success": true}, err)
+	})
+}
+
+func bindDropship(c *gin.Context, input any) bool {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
+	if err := c.ShouldBindJSON(input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_input"})
+		return false
+	}
+	return true
+}
+
+func dropshipReply(c *gin.Context, payload gin.H, err error) {
+	if err == nil {
+		c.JSON(http.StatusOK, payload)
+		return
+	}
+	var failure *dropship.Fault
+	if errors.As(err, &failure) {
+		c.JSON(failure.Status, gin.H{"error": failure.Code})
+		return
+	}
+	c.JSON(http.StatusInternalServerError, gin.H{"error": "dropship_unavailable"})
+}

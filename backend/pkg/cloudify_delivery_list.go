@@ -65,6 +65,16 @@ func (c *CloudifyClient) CallKW(ctx context.Context, model, method string, args 
 	}
 }
 
+// CallKWOnce runs a single ORM request without replay on ambiguous responses.
+// Callers performing writes must reconcile the result by reading the record.
+func (c *CloudifyClient) CallKWOnce(ctx context.Context, model, method string, args []any, kwargs map[string]any) (json.RawMessage, error) {
+	session, err := c.getSessionContext(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get session: %w", err)
+	}
+	return c.callKW(ctx, session, model, method, args, kwargs)
+}
+
 func (c *CloudifyClient) callKW(ctx context.Context, session, model, method string, args []any, kwargs map[string]any) (json.RawMessage, error) {
 	if args == nil {
 		args = []any{}

@@ -156,6 +156,12 @@ const router = createRouter({
           meta: { anyPerm: ['crm', 'orders'] },
         },
         {
+          path: 'dropship',
+          name: 'dropship',
+          component: () => import('../views/Dropship.vue'),
+          meta: { perm: 'orders' },
+        },
+        {
           path: 'users',
           name: 'users',
           component: () => import('../views/Users.vue'),

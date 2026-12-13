@@ -20,6 +20,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/dropship"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/knowledge"
 	"github.com/vietbui/chat-quality-agent/opsreport"
@@ -91,6 +92,9 @@ func main() {
 
 	importCtx, stopImports := context.WithCancel(context.Background())
 	defer stopImports()
+	dropshipService := dropship.New(db.DB, cfg.EncryptionKey)
+	go dropshipService.RunNotices(importCtx)
+	go dropshipService.RunAccounting(importCtx)
 	go handlers.RunProductAdvisoryImportWorker(importCtx, cfg)
 	go handlers.RunZaloWhitelistAvatarSync(importCtx, cfg.EncryptionKey)
 	go engine.RunPersonalZaloAttachmentArchive(importCtx)
