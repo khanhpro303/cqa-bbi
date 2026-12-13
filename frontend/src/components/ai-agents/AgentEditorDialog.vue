@@ -197,12 +197,12 @@
               <div class="section-title mb-0">
                 <v-icon size="18" class="mr-2 text-medium-emphasis">mdi-tools</v-icon>
                 {{ $t('ag_field_tools') }}
-                <v-chip size="x-small" class="ml-2 tabular" variant="tonal" color="primary">{{ draft.tools.length }}</v-chip>
+                <v-chip size="x-small" class="ml-2 tabular" variant="tonal" color="primary">{{ draft.tools.length + Number(draft.options.sepay_lookup === true) }}</v-chip>
               </div>
               <v-spacer />
               <div v-if="!readonly" class="d-flex align-center ga-2">
-                <v-btn size="small" variant="tonal" density="comfortable" @click="selectAllTools">{{ $t('ag_tools_all') }}</v-btn>
-                <v-btn size="small" variant="outlined" density="comfortable" :disabled="draft.tools.length === 0" @click="draft.tools = []">{{ $t('ag_tools_none') }}</v-btn>
+                <v-btn size="small" variant="tonal" density="comfortable" @click="selectAllTools">{{ $t('ag_tools_all_listed') }}</v-btn>
+                <v-btn size="small" variant="outlined" density="comfortable" :disabled="draft.tools.length === 0" @click="draft.tools = []">{{ $t('ag_tools_clear_listed') }}</v-btn>
               </div>
             </div>
             <div class="field-hint mb-1">{{ $t('ag_tools_hint') }}</div>
@@ -213,7 +213,7 @@
               </v-btn>
             </div>
             <v-alert v-if="errors.tools" type="error" variant="tonal" density="compact" class="mb-3">{{ errors.tools }}</v-alert>
-            <v-alert v-if="draft.tools.length === 0" type="info" variant="tonal" density="compact" class="mb-3">{{ $t('ag_tools_empty') }}</v-alert>
+            <v-alert v-if="draft.tools.length === 0 && !draft.options.sepay_lookup" type="info" variant="tonal" density="compact" class="mb-3">{{ $t('ag_tools_empty') }}</v-alert>
             <!-- A sales agent reads the customer's history and suggestions through these tools -->
             <v-alert v-if="isSales && missingSalesContextTools.length" type="info" variant="tonal" density="compact" class="mb-3"
               icon="mdi-account-search-outline" data-testid="agent-sales-context-tip">
@@ -266,6 +266,19 @@
                 </v-card>
               </v-col>
             </v-row>
+            <v-card variant="outlined" class="tool-group-card pa-3 mt-3">
+              <v-switch
+                v-model="draft.options.sepay_lookup"
+                :disabled="readonly || !sepayEligible"
+                :label="$t('ag_sepay_lookup')"
+                :error-messages="errors['options.sepay_lookup']"
+                color="primary"
+                density="compact"
+                hide-details="auto"
+                data-testid="agent-sepay-lookup"
+              />
+              <div class="field-hint">{{ $t(sepayEligible ? 'ag_sepay_lookup_hint' : 'ag_sepay_lookup_unavailable') }}</div>
+            </v-card>
           </div>
 
           <!-- Runtime and flow -->
@@ -598,6 +611,10 @@ const promptLength = computed(() => [...(draft.value.system_prompt || '')].lengt
 // them, and a Sales agent always has the required ones.
 const toolGroups = computed(() => groupTools(props.catalog, draft.value.tools, draft.value.audience)
   .filter(g => isSales.value || g.group !== SALES_TOOL_GROUP))
+const sepayEligible = computed(() => !isSales.value && draft.value.audience === 'staff' && draft.value.runtime === 'native')
+watch(sepayEligible, eligible => {
+  if (!eligible) delete draft.value.options.sepay_lookup
+})
 watch(() => [draft.value.kind, draft.value.tools.length] as const, () => applyKind(draft.value))
 function applyKind(a: Agent) {
   if (a.kind === 'sales') {
@@ -809,6 +826,7 @@ function validate(): boolean {
 function payload(): Agent {
   const a = draft.value
   const options = { ...a.options }
+  if (!sepayEligible.value || !options.sepay_lookup) delete options.sepay_lookup
   if (options.temperature === null || (options.temperature as unknown) === '') delete options.temperature
   if ((options.max_tool_calls as unknown) === '' || options.max_tool_calls == null) delete options.max_tool_calls
   return {

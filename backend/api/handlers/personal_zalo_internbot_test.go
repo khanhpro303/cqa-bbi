@@ -343,7 +343,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		case "Khách gửi ảnh đính kèm.":
 			if strings.Contains(prompt, photoQuestion) {
 				if !strings.Contains(prompt, "KHI KHÁCH HỎI SẢN PHẨM QUA ẢNH") ||
-					!strings.Contains(prompt, "nguồn BBI không xác minh được mẫu phù hợp, ưu tiên chuyển nhân viên") {
+					!strings.Contains(prompt, "nguồn BBI không xác minh được mẫu phù hợp, bắt buộc chuyển nhân viên") {
 					t.Error("the S084 draft prompt lost catalog grounding or its handover rule")
 				}
 				reply = engine.HumanReviewMarker + "\nPhản hồi khách: " + photoCustomerReply + "\nViệc cần làm: " + photoStaffAction

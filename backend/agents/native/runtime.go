@@ -1,7 +1,7 @@
 // Package native runs specialist agents without Langflow: the agent's own
 // model (its provider and model, with the tenant's key for that provider)
-// calls the agent's MCP tools on the ERP MCP server directly, in a loop,
-// until it answers. Install it with agents.RegisterRuntime(agents.RuntimeNative, …).
+// calls MCP tools in a loop until it answers. Install it with
+// agents.RegisterRuntime(agents.RuntimeNative, …).
 package native
 
 import (
@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/sepay"
 )
 
 const (
@@ -53,13 +54,19 @@ type Runtime struct {
 	// Tools is the ERP MCP server the agent's tools live on.
 	Tools ToolServer
 	// Models builds the agent's model client (TenantModels in production).
-	Models ModelResolver
+	Models     ModelResolver
+	sepay      sepay.Client
+	sepayKey   string
+	sepayStaff func(context.Context, engine.GroupPermissionContext) bool
 }
 
 // New returns the runtime that calls tools on tools and resolves models
 // with the tenant's AI settings.
-func New(cfg *config.Config, tools ToolServer) *Runtime {
-	return &Runtime{Tools: tools, Models: TenantModels(cfg)}
+func New(cfg *config.Config, tools ToolServer, sepayStaff func(context.Context, engine.GroupPermissionContext) bool) *Runtime {
+	return &Runtime{
+		Tools: tools, Models: TenantModels(cfg),
+		sepay: sepay.Client{Tokens: sepay.NewConnectionStore(cfg.EncryptionKey)}, sepayKey: cfg.EncryptionKey, sepayStaff: sepayStaff,
+	}
 }
 
 // TenantModels resolves an agent's model with the tenant's key and base URL
@@ -109,6 +116,12 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 	if err != nil {
 		return agents.RunResult{}, err
 	}
+	if r.sepayAuthorized(ctx, in) {
+		in.SystemPrompt += sePayGuide
+		if r.sepayConnected(ctx, agent.TenantID) {
+			tools = append(tools, sepay.Tools()...)
+		}
+	}
 	allowed := make(map[string]bool, len(tools))
 	for _, t := range tools {
 		allowed[t.Name] = true
@@ -139,6 +152,7 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 	allCosts := true
 	var called []string
 	calls := 0
+	sepayRead := false
 	for round := 0; ; round++ {
 		req := ai.ToolChatRequest{
 			System: in.SystemPrompt, Messages: messages, Tools: tools,
@@ -174,9 +188,12 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 		messages = append(messages, resp.Message)
 		for _, call := range resp.ToolCalls {
 			var result ToolResult
+			sepayTool := sepay.IsTool(call.Name)
 			switch {
 			case !allowed[call.Name]:
 				result = refusal("tool_not_allowed", "Công cụ này không thuộc phạm vi của trợ lý đang trả lời.")
+			case sepayRead && !sepayTool && agents.ToolWrites(call.Name):
+				result = refusal("sepay_read_only", "Lượt tra cứu SePay chỉ được đọc dữ liệu và trả lời trong cuộc trò chuyện này.")
 			case !json.Valid(call.Arguments):
 				result = refusal("invalid_arguments", "Tham số công cụ không phải JSON hợp lệ.")
 			case calls >= budget:
@@ -186,7 +203,8 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 			default:
 				calls++
 				called = append(called, call.Name)
-				result, err = r.Tools.CallTool(toolCtx, agent.TenantID, Auth{AgentToken: in.AgentToken, PermissionToken: in.PermissionToken}, call.Name, call.Arguments)
+				result, err = r.callTool(toolCtx, in, call)
+				sepayRead = sepayRead || sepayTool
 				if err != nil {
 					log.Printf("[agents/native] agent=%s tool %s failed: %v", agent.Key, call.Name, err)
 					result = refusal("tool_unavailable", "Chưa gọi được công cụ. Vui lòng thử lại sau.")

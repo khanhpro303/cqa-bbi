@@ -215,7 +215,12 @@ func trackInternalWorkOutcome(ctx context.Context, turn InternalWorkTurn, replyT
 		(onlyCaseID == "" || target.ID == onlyCaseID) {
 		// A message on verified work that only tags staff ("@Vi xử lý giúp")
 		// adds no facts, but still names the person in charge.
-		return assignInternalWorkFromTurn(ctx, input, target, staff)
+		assigned, err := assignInternalWorkFromTurn(ctx, input, target, staff)
+		if err == nil && turn.RequireWork && assigned.Work.ID == "" {
+			// The verified work already covers this turn; keep its current owner.
+			assigned.Work = target
+		}
+		return assigned, err
 	}
 	if onlyCaseID != "" && (err != nil || unverified || decision.Action != "update") {
 		return casework.Result{}, nil

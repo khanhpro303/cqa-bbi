@@ -3318,6 +3318,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				log.Printf("[product-advisory] catalog lookup for channel %s failed: %v", matchedChannel.ID, adviceErr)
 			}
 			rules.Advice, adviceImages = productAdviceContext(advice, payload.SignatureVerified)
+			if adviceErr == nil && rules.Advice != "" {
+				engine.RecordUnansweredLookup(ctx, &permCtx)
+			}
 		}
 
 		if replyHistory = strings.TrimSpace(replyHistory); replyHistory != "" {
@@ -3387,7 +3390,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				historySender = payload.Sender.ID
 			}
 			var runRes agents.RunResult
-			runRes, err = nativeRuntime.Run(ctx, agents.RunInput{
+			nativeCtx := ctx
+			if turnTier == agents.TierPrivate && matchedGroup.ZaloGroupID == "" {
+				nativeCtx = withSePayCollectedOAInbox(ctx, payload, *matchedChannel, zaloCreds, activeSessionID)
+			}
+			runRes, err = nativeRuntime.Run(nativeCtx, agents.RunInput{
 				Agent: agentPlan.Selection.Agent, Tier: turnTier, SessionID: langflowSessionID, SenderID: payload.Sender.ID,
 				Input: langflowInput, SystemPrompt: systemPromptToUse,
 				History:         chatmemory.ConversationTurns(ctx, sessionID, msgID, input, historySender),

@@ -127,6 +127,7 @@ func AutoMigrate() error {
 		&models.PersonalZaloIdentityLink{},
 		&models.ERPEndpoint{},
 		&models.KiotVietConnection{},
+		&models.SePayMCPConnection{},
 		&models.ZaloCustomer{},
 		&models.ZaloCustomerCode{},
 		&models.CRMGroup{},
