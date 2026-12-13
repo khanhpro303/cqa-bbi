@@ -1317,6 +1317,7 @@ func GetJobERPCustomerCache(c *gin.Context) {
 			"province":    p.Province,
 			"lat":         p.Lat,
 			"long":        p.Long,
+			"precision":   p.LocationPrecision,
 		})
 	}
 

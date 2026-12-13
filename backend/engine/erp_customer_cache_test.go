@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -15,61 +16,109 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/geo"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 func TestParseCustomerLocations(t *testing.T) {
 	result, err := parseCustomerLocations(`{"locations":[
-		{"id":3,"province_code":0,"lat":11,"long":108},
-		{"id":1,"province_code":79,"lat":10.76256,"long":106.66017},
-		{"id":4,"province_code":1,"lat":105,"long":21},
-		{"id":2,"province_code":48,"lat":16,"long":null}]}`, 4)
+		{"id":3,"province_code":0,"province":"","precision":"none","lat":null,"long":null},
+		{"id":1,"province_code":79,"province":"Hồ Chí Minh","precision":"street","lat":10.776912,"long":106.700912},
+		{"id":4,"province_code":1,"province":"Thành phố Hà Nội","precision":"street","lat":10.7769,"long":106.7009},
+		{"id":2,"province_code":48,"province":"Đà Nẵng","precision":"province","lat":null,"long":null},
+		{"id":5,"province_code":74,"province":"Bình Dương","precision":"ward","lat":10.98,"long":106.65},
+		{"id":6,"province_code":79,"province":"Hà Nội","precision":"street","lat":21.03,"long":105.85},
+		{"id":7,"province_code":31,"province":"Hải Phòng"},
+		{"id":7,"province_code":31,"province":"Hải Phòng"},
+		{"id":99,"province_code":31,"province":"Hải Phòng"}]}`, 8)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for index, expected := range []struct{ province, region string }{
-		{"Hồ Chí Minh", regionSouth}, {"Đà Nẵng", regionCentral}, {"", ""}, {"Hà Nội", regionNorth},
+	for index, want := range []struct {
+		decided           bool
+		province, code    string
+		region, precision string
+		lat, long         float64
+	}{
+		{true, "Hồ Chí Minh", "79", regionSouth, LocationPrecisionStreet, 10.7769, 106.7009},
+		{true, "Đà Nẵng", "48", regionCentral, LocationPrecisionProvince, 0, 0},
+		{true, "", "", "", "", 0, 0},
+		// Coordinates outside the chosen province fall back to its point.
+		{true, "Hà Nội", "01", regionNorth, LocationPrecisionProvince, 0, 0},
+		// An old province code is resolved through the merged name.
+		{true, "Hồ Chí Minh", "79", regionSouth, LocationPrecisionWard, 10.98, 106.65},
+		// Code and name disagree: undecided, asked again.
+		{false, "", "", "", "", 0, 0},
+		// Two answers for one address: undecided.
+		{false, "", "", "", "", 0, 0},
+		// Missing from the answer: undecided.
+		{false, "", "", "", "", 0, 0},
 	} {
-		location := result[index]
-		if location.province == nil || *location.province != expected.province || location.region != expected.region {
-			t.Fatalf("unexpected province or region at index %d: %+v", index, location)
+		got := result[index]
+		if got.decided() != want.decided {
+			t.Fatalf("index %d: decided = %v, want %v (%+v)", index, got.decided(), want.decided, got)
 		}
-	}
-	if first := result[0]; first.lat == nil || first.long == nil || *first.lat != 10.763 || *first.long != 106.66 {
-		t.Fatalf("missing or incorrect estimated coordinates: %+v", first)
-	}
-	for _, location := range result[1:] {
-		if location.lat != nil || location.long != nil {
-			t.Fatalf("invalid coordinate pair was accepted: %+v", location)
+		if !want.decided {
+			continue
 		}
-	}
-}
-
-func TestParseCustomerLocationsRejectsBadResponse(t *testing.T) {
-	for _, input := range []string{
-		`{"locations":[{"id":1,"province_code":99}]}`,
-		`{"locations":[{"id":1}]}`,
-		`{"locations":[{"id":2,"province_code":79}]}`,
-		`{"locations":[{"id":1,"province_code":79},{"id":1,"province_code":1}]}`,
-		`{"locations":[]}`,
-	} {
-		t.Run(input, func(t *testing.T) {
-			if _, err := parseCustomerLocations(input, 1); err == nil {
-				t.Fatal("expected error")
+		if *got.province != want.province || got.provinceCode != want.code || got.region != want.region || got.precision != want.precision {
+			t.Fatalf("index %d: got %q %q %q %q, want %+v", index, *got.province, got.provinceCode, got.region, got.precision, want)
+		}
+		switch {
+		case want.province == "":
+			if got.lat != nil || got.long != nil {
+				t.Fatalf("index %d: unknown province must have no coordinates", index)
 			}
-		})
-	}
-	if _, err := parseCustomerLocations(`{"locations":[{"id":1,"province_code":79},{"id":1,"province_code":1}]}`, 2); err == nil {
-		t.Fatal("duplicate ID was accepted")
+		case want.precision == LocationPrecisionProvince:
+			code, _ := strconv.Atoi(want.code)
+			lat, long, _ := geo.RepresentativePoint(code)
+			if got.lat == nil || *got.lat != roundCoordinate(lat) || *got.long != roundCoordinate(long) {
+				t.Fatalf("index %d: want the province's representative point, got %v,%v", index, got.lat, got.long)
+			}
+		default:
+			if got.lat == nil || *got.lat != want.lat || *got.long != want.long {
+				t.Fatalf("index %d: coordinates %v,%v, want %v,%v", index, got.lat, got.long, want.lat, want.long)
+			}
+		}
 	}
 }
 
-type customerLocationTestProvider struct{}
-
-func (customerLocationTestProvider) AnalyzeChat(_ context.Context, prompt, input string) (ai.AIResponse, error) {
-	if !strings.Contains(prompt, "Bình Dương") || !strings.Contains(prompt, "lat") {
-		return ai.AIResponse{}, fmt.Errorf("location prompt is missing consolidation or coordinate instructions")
+func TestParseCustomerLocationsRejectsNonJSON(t *testing.T) {
+	if _, err := parseCustomerLocations(`Xin lỗi, tôi không thể`, 1); err == nil {
+		t.Fatal("expected error")
 	}
+	result, err := parseCustomerLocations(`{"locations":[{"id":1,"province_code":99,"province":"Không có"}]}`, 1)
+	if err != nil || result[0].decided() {
+		t.Fatalf("unknown province must stay undecided without failing the batch: %+v, %v", result, err)
+	}
+}
+
+func TestCustomerLocationPromptIsEditableTaskPrompt(t *testing.T) {
+	p, ok := LookupTaskPrompt(AITaskCustomerLocation)
+	if !ok || p.Group != "erp" || !p.AllowsCustomRules() {
+		t.Fatalf("customer location prompt must be an editable ERP task prompt: %+v", p)
+	}
+	prompt := customerLocationPrompt("")
+	for _, want := range []string{"Bình Dương", "precision", "79 | Hồ Chí Minh", p.Instructions} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(prompt, "{{provinces}}") {
+		t.Fatal("province directory was not filled in")
+	}
+}
+
+// customerLocationTestProvider answers "1" style addresses with Hà Nội and
+// misbehaves on purpose: the first time it sees a batch with "Bỏ qua" it
+// leaves that address out, "Lỗi" makes the whole call fail once, and
+// "Không rõ" gets province code 0.
+type customerLocationTestProvider struct {
+	mu     *sync.Mutex
+	failed map[string]bool
+}
+
+func (p customerLocationTestProvider) AnalyzeChat(_ context.Context, prompt, input string) (ai.AIResponse, error) {
 	var batch []struct {
 		ID      int    `json:"id"`
 		Address string `json:"address"`
@@ -77,15 +126,22 @@ func (customerLocationTestProvider) AnalyzeChat(_ context.Context, prompt, input
 	if err := json.Unmarshal([]byte(input), &batch); err != nil {
 		return ai.AIResponse{}, err
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	var outputs []string
 	for _, item := range batch {
-		code := 1
-		if item.Address == "Địa chỉ không rõ" {
-			code = 0
-		} else if _, err := strconv.Atoi(item.Address); err != nil {
-			return ai.AIResponse{}, err
+		switch {
+		case item.Address == "Lỗi" && !p.failed[item.Address]:
+			p.failed[item.Address] = true
+			return ai.AIResponse{}, fmt.Errorf("provider timeout")
+		case item.Address == "Bỏ qua" && !p.failed[item.Address]:
+			p.failed[item.Address] = true
+			continue
+		case item.Address == "Không rõ":
+			outputs = append(outputs, fmt.Sprintf(`{"id":%d,"province_code":0,"province":"","precision":"none"}`, item.ID))
+		default:
+			outputs = append(outputs, fmt.Sprintf(`{"id":%d,"province_code":1,"province":"Hà Nội","precision":"district","lat":21.03,"long":105.85}`, item.ID))
 		}
-		outputs = append(outputs, fmt.Sprintf(`{"id":%d,"province_code":%d}`, item.ID, code))
 	}
 	return ai.AIResponse{Content: `{"locations":[` + strings.Join(outputs, ",") + `]}`}, nil
 }
@@ -94,23 +150,38 @@ func (customerLocationTestProvider) AnalyzeChatBatch(context.Context, string, []
 	return ai.AIResponse{}, fmt.Errorf("unexpected call to AnalyzeChatBatch")
 }
 
-func TestResolveCustomerCacheLocationsAcrossBatches(t *testing.T) {
-	addresses := make([]string, customerLocationBatchSize+2)
+func TestResolveCustomerCacheLocationsRetriesOnlyFailedAddresses(t *testing.T) {
+	addresses := make([]string, customerLocationBatchSize*3)
 	for i := range addresses {
 		addresses[i] = strconv.Itoa(i)
 	}
-	addresses[customerLocationBatchSize] = "Địa chỉ không rõ"
-	locations, err := resolveCustomerCacheLocations(t.Context(), "test-tenant", TenantAIProvider{Client: customerLocationTestProvider{}}, addresses)
+	addresses[3] = "Bỏ qua"
+	addresses[customerLocationBatchSize+1] = "Lỗi"
+	addresses[2*customerLocationBatchSize] = "Không rõ"
+	provider := customerLocationTestProvider{mu: &sync.Mutex{}, failed: map[string]bool{}}
+	locations, err := resolveCustomerCacheLocations(t.Context(), "", TenantAIProvider{Client: provider}, "prompt", addresses)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i, location := range locations {
 		want := "Hà Nội"
-		if i == customerLocationBatchSize {
+		if addresses[i] == "Không rõ" {
 			want = ""
 		}
 		if location.province == nil || *location.province != want {
-			t.Fatalf("wrong result at index %d: %+v", i, location)
+			t.Fatalf("wrong result at index %d (%s): %+v", i, addresses[i], location)
+		}
+	}
+}
+
+func TestResolveCustomerCacheLocationsReportsAddressesLeftUndecided(t *testing.T) {
+	locations, err := resolveCustomerCacheLocations(t.Context(), "", TenantAIProvider{Client: stubAIProvider{content: "không phải JSON"}}, "prompt", []string{"a", "b"})
+	if err == nil || !strings.Contains(err.Error(), "2 addresses") {
+		t.Fatalf("want an error naming the undecided addresses, got %v", err)
+	}
+	for _, location := range locations {
+		if location.decided() {
+			t.Fatalf("nothing should be decided: %+v", location)
 		}
 	}
 }
@@ -125,6 +196,8 @@ func TestMySQLCustomerCacheClassifiesAddressWithConfiguredModel(t *testing.T) {
 		InputChannelIDs: "[]", RulesConfig: "[]", Outputs: "[]"}
 	var addressChanged atomic.Bool
 	var modelCalls atomic.Int32
+	var wantModel atomic.Value
+	wantModel.Store("vendor/location-decision")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/web/session/authenticate":
@@ -143,15 +216,15 @@ func TestMySQLCustomerCacheClassifiesAddressWithConfiguredModel(t *testing.T) {
 				Model    string                           `json:"model"`
 				Messages []struct{ Role, Content string } `json:"messages"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Model != "vendor/location-decision" || len(request.Messages) != 2 {
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Model != wantModel.Load().(string) || len(request.Messages) != 2 {
 				http.Error(w, "unexpected model request", http.StatusBadRequest)
 				return
 			}
-			content := `{"locations":[{"id":1,"province_code":79,"lat":10.98,"long":106.65}]}`
+			content := `{"locations":[{"id":1,"province_code":79,"province":"Hồ Chí Minh","precision":"ward","lat":10.98,"long":106.65}]}`
 			address := "Thủ Dầu Một, Bình Dương"
 			if addressChanged.Load() {
 				address = "Hải Dương"
-				content = `{"locations":[{"id":1,"province_code":31,"lat":null,"long":null}]}`
+				content = `{"locations":[{"id":1,"province_code":31,"province":"Hải Phòng","precision":"province","lat":null,"long":null}]}`
 			}
 			expectedInput, _ := json.Marshal([]map[string]any{{"id": 1, "address": address}})
 			var requestAddresses []map[string]any
@@ -189,13 +262,33 @@ func TestMySQLCustomerCacheClassifiesAddressWithConfiguredModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	analyzer := NewAnalyzer(&config.Config{})
-	for i := 0; i < 3; i++ {
-		wantProvince, wantRegion := "Hồ Chí Minh", regionSouth
-		wantCalls := int32(1)
+	haiPhongLat, haiPhongLong, _ := geo.RepresentativePoint(31)
+	// Runs: 0 asks the model; 1 reuses the ward-level decision; 2 sees a
+	// changed address; 3 reuses the weak (province-level) decision under the
+	// same prompt and model; 4 switches model, so the weak decision is asked again.
+	for i, step := range []struct {
+		calls     int32
+		province  string
+		region    string
+		code      string
+		precision string
+		lat, long float64
+	}{
+		{1, "Hồ Chí Minh", regionSouth, "79", LocationPrecisionWard, 10.98, 106.65},
+		{1, "Hồ Chí Minh", regionSouth, "79", LocationPrecisionWard, 10.98, 106.65},
+		{2, "Hải Phòng", regionNorth, "31", LocationPrecisionProvince, roundCoordinate(haiPhongLat), roundCoordinate(haiPhongLong)},
+		{2, "Hải Phòng", regionNorth, "31", LocationPrecisionProvince, roundCoordinate(haiPhongLat), roundCoordinate(haiPhongLong)},
+		{3, "Hải Phòng", regionNorth, "31", LocationPrecisionProvince, roundCoordinate(haiPhongLat), roundCoordinate(haiPhongLong)},
+	} {
 		if i == 2 {
 			addressChanged.Store(true)
-			wantProvince, wantRegion = "Hải Phòng", regionNorth
-			wantCalls = 2
+		}
+		if i == 4 {
+			if err := db.DB.Model(&models.AppSetting{}).Where("tenant_id = ? AND setting_key = ?", tenantID, AITaskModelSettingPrefix+AITaskCustomerLocation).
+				Update("value_plain", `{"provider":"openrouter","model":"vendor/location-decision-2"}`).Error; err != nil {
+				t.Fatal(err)
+			}
+			wantModel.Store("vendor/location-decision-2")
 		}
 		if _, err := analyzer.RunJob(t.Context(), job); err != nil {
 			t.Fatal(err)
@@ -204,26 +297,29 @@ func TestMySQLCustomerCacheClassifiesAddressWithConfiguredModel(t *testing.T) {
 		if err := db.DB.First(&cached, "tenant_id = ?", tenantID).Error; err != nil {
 			t.Fatal(err)
 		}
-		if cached.Province == nil || *cached.Province != wantProvince || cached.REGION != wantRegion || modelCalls.Load() != wantCalls {
-			t.Fatalf("run %d: unexpected saved province, region or number of model calls: %+v, calls=%d", i, cached, modelCalls.Load())
+		if cached.Province == nil || *cached.Province != step.province || cached.REGION != step.region || cached.ProvinceCode != step.code ||
+			cached.LocationPrecision != step.precision || cached.LocationVersion == "" || modelCalls.Load() != step.calls {
+			t.Fatalf("run %d: unexpected saved location or number of model calls: %+v, calls=%d", i, cached, modelCalls.Load())
 		}
-		if i < 2 && (cached.Lat == nil || cached.Long == nil || *cached.Lat != 10.98 || *cached.Long != 106.65) {
-			t.Fatalf("run %d: expected saved AI coordinates: %+v", i, cached)
-		}
-		if i == 2 && (cached.Lat != nil || cached.Long != nil) {
-			t.Fatalf("expected no coordinates for the changed address: %+v", cached)
+		if cached.Lat == nil || cached.Long == nil || *cached.Lat != step.lat || *cached.Long != step.long {
+			t.Fatalf("run %d: coordinates %v,%v, want %v,%v", i, cached.Lat, cached.Long, step.lat, step.long)
 		}
 	}
-	if rows := usageRows(t, tenantID); len(rows) != 2 || rows[0].Task != AITaskCustomerLocation || rows[0].Source != "job" {
+	if rows := usageRows(t, tenantID); len(rows) != 3 || rows[0].Task != AITaskCustomerLocation || rows[0].Source != "job" {
 		t.Fatalf("unexpected model usage: %+v", rows)
 	}
 }
 
-func TestMySQLCustomerCacheKeepsExistingRegionWhileAIIsPending(t *testing.T) {
+// The old Miền copied from the external Postgres is not carried over: region
+// only comes from a province decided by AI. Earlier AI decisions are reused
+// even when the model is unavailable.
+func TestMySQLCustomerCacheDropsLegacyRegionAndReusesDecisions(t *testing.T) {
 	tenantID := connectAIUsageMySQL(t)
+	haiPhong := "Hải Phòng"
+	farLat, farLong := 10.77, 106.70 // TP.HCM, not Hải Phòng
 	previous := []models.CachedCustomer{
-		{ID: pkg.NewUUID(), TenantID: tenantID, MA: "KEEP", DIA_CHI: "Hải Phòng", REGION: regionNorth},
-		{ID: pkg.NewUUID(), TenantID: tenantID, MA: "MOVED", DIA_CHI: "Hải Phòng", REGION: regionNorth},
+		{ID: pkg.NewUUID(), TenantID: tenantID, MA: "LEGACY", DIA_CHI: "Ngõ 5, Lê Chân", REGION: regionNorth},
+		{ID: pkg.NewUUID(), TenantID: tenantID, MA: "DECIDED", DIA_CHI: "Hải Phòng", REGION: regionNorth, Province: &haiPhong, Lat: &farLat, Long: &farLong},
 	}
 	if err := db.DB.Create(&previous).Error; err != nil {
 		t.Fatal(err)
@@ -231,18 +327,32 @@ func TestMySQLCustomerCacheKeepsExistingRegionWhileAIIsPending(t *testing.T) {
 	t.Cleanup(func() { db.DB.Where("tenant_id = ?", tenantID).Delete(&models.CachedCustomer{}) })
 
 	customers := []models.CachedCustomer{
-		{MA: "KEEP", DIA_CHI: "Hải Phòng"},
-		{MA: "MOVED", DIA_CHI: "Đà Nẵng"},
+		{MA: "LEGACY", DIA_CHI: "Ngõ 5, Lê Chân"},
+		{MA: "DECIDED", DIA_CHI: "Hải Phòng"},
 		{MA: "NEW", DIA_CHI: "Hải Phòng"},
 	}
 	analyzer := NewAnalyzer(&config.Config{})
 	if err := analyzer.enrichCustomerCacheLocations(t.Context(), tenantID, customers); err == nil {
 		t.Fatal("expected AI enrichment to report missing credentials")
 	}
-	for i, want := range []string{regionNorth, "", ""} {
-		if got := customers[i]; got.REGION != want || got.Province != nil {
-			t.Errorf("%s: region = %q, province = %v; want region %q and pending province",
-				got.MA, got.REGION, got.Province, want)
+	if got := customers[0]; got.REGION != "" || got.Province != nil || got.Lat != nil {
+		t.Errorf("legacy region must be dropped while AI is pending: %+v", got)
+	}
+	lat, long, _ := geo.RepresentativePoint(31)
+	for _, got := range customers[1:] {
+		if got.Province == nil || *got.Province != haiPhong || got.REGION != regionNorth || got.ProvinceCode != "31" ||
+			got.LocationPrecision != LocationPrecisionProvince || got.Lat == nil || *got.Lat != roundCoordinate(lat) || *got.Long != roundCoordinate(long) {
+			t.Errorf("%s: want the earlier decision with the province point instead of coordinates outside it: %+v", got.MA, got)
 		}
 	}
+}
+
+type stubAIProvider struct{ content string }
+
+func (s stubAIProvider) AnalyzeChat(context.Context, string, string) (ai.AIResponse, error) {
+	return ai.AIResponse{Content: s.content}, nil
+}
+
+func (stubAIProvider) AnalyzeChatBatch(context.Context, string, []ai.BatchItem) (ai.AIResponse, error) {
+	return ai.AIResponse{}, fmt.Errorf("unexpected call to AnalyzeChatBatch")
 }

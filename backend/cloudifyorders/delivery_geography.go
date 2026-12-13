@@ -210,19 +210,23 @@ func resolveDeliveryProvince(database *gorm.DB, event models.CloudifyOrderEvent,
 		return ""
 	}
 	var locations []models.CachedCustomer
-	if err := query.Distinct("dia_chi", "province").Limit(2).Find(&locations).Error; err != nil {
+	if err := query.Distinct("dia_chi", "province", "province_code").Limit(2).Find(&locations).Error; err != nil {
 		log.Printf("[cloudify-orders] could not read cached customer geography for tenant %s: %v", event.TenantID, err)
 		return ""
 	}
 	if len(locations) != 1 {
 		return ""
 	}
+	// The customer cache job's AI decision wins; reading the address text is
+	// only a stopgap while that address still waits for AI.
 	location := locations[0]
-	if code := provinceFromAddress(location.DIA_CHI); code != "" {
-		return code
+	if isDeliveryProvince(location.ProvinceCode) {
+		return location.ProvinceCode
 	}
-	if location.Province != nil {
-		return provinceAliases[normalizeProvinceName(*location.Province)]
+	if location.Province != nil && *location.Province != "" {
+		if code := provinceAliases[normalizeProvinceName(*location.Province)]; code != "" {
+			return code
+		}
 	}
-	return ""
+	return provinceFromAddress(location.DIA_CHI)
 }

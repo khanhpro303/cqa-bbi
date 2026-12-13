@@ -589,6 +589,7 @@
                   <th class="text-no-wrap">Miền</th>
                   <th class="text-no-wrap">Tỉnh/thành phố</th>
                   <th class="text-no-wrap">Vĩ độ, kinh độ (AI ước tính)</th>
+                  <th class="text-no-wrap">Mức chính xác</th>
                 </tr>
               </thead>
               <tbody>
@@ -601,6 +602,7 @@
                   <td class="text-caption text-no-wrap">{{ p.region || '—' }}</td>
                   <td class="text-caption text-no-wrap">{{ p.province || '—' }}</td>
                   <td class="text-caption text-no-wrap">{{ p.lat != null && p.long != null ? `${p.lat}, ${p.long}` : '—' }}</td>
+                  <td class="text-caption text-no-wrap">{{ locationPrecisionLabel(p) }}</td>
                 </tr>
               </tbody>
             </v-table>
@@ -1520,6 +1522,19 @@ const clearERPCustomerCacheDialog = ref(false)
 const erpCustomerCacheClearing = ref(false)
 const erpCustomerEndpoint = ref('khach_hang/search')
 
+// Customer cache: what the coordinates point at (backend LocationPrecision*).
+function locationPrecisionLabel(p: { lat?: number | null; long?: number | null; precision?: string; province?: string | null; DIA_CHI?: string }) {
+  if (p.lat == null || p.long == null) {
+    if (p.province === '') return 'Không xác định được tỉnh'
+    return p.DIA_CHI && p.province == null ? 'Chờ AI xử lý' : '—'
+  }
+  return ({
+    street: 'Số nhà/đường',
+    ward: 'Phường/xã',
+    district: 'Quận/huyện',
+    province: 'Điểm đại diện của tỉnh',
+  } as Record<string, string>)[p.precision || ''] || 'Ước tính cũ'
+}
 const erpCustomerCacheFiltered = computed(() => {
   const q = erpCustomerCacheSearch.value?.toLowerCase().trim()
   if (!q) return erpCustomerCacheRows.value
