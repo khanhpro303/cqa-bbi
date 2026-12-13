@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 func TestDeliveryGeographyDefaultsAndValidation(t *testing.T) {
@@ -33,31 +34,63 @@ func TestDeliveryGeographyDefaultsAndValidation(t *testing.T) {
 	}
 }
 
-func TestDeliveryGeographyProvinceFromAddress(t *testing.T) {
-	for _, tc := range []struct{ address, want string }{
-		{"10 Đường A, P. X, TP. HCM, Việt Nam", "79"},
-		{"Xã Thái Hòa - Huyện Ba Vì - Hà Nội", "01"},
-		{"Ngô Quyền, Hải Phòng", "31"},
-		{"Phường X, Thành phố Đà Nẵng", "48"},
-		{"Xã X, tỉnh Khánh Hoà", "56"},
-		{"Tuy Hòa, Phú Yên", "66"},
-		{"Thủ Dầu Một, Bình Dương", "79"},
-		{"Đường Đà Nẵng, phường X", ""},
-		{"12 đường Cà Mau", ""},
-		{"", ""},
+func TestDeliveryGeographyUnknownProvinceUsesLongestAllowance(t *testing.T) {
+	g := DefaultDeliveryGeography()
+	for _, tc := range []struct {
+		event models.CloudifyOrderEvent
+		want  int
+	}{
+		{models.CloudifyOrderEvent{DeliveryProvinceCode: "48", DeliveryProvinceSource: DeliveryProvinceFromOrder}, 5},
+		{models.CloudifyOrderEvent{DeliveryProvinceCode: "79", DeliveryProvinceSource: DeliveryProvinceFromCustomer}, 0},
+		{models.CloudifyOrderEvent{DeliveryProvinceSource: DeliveryProvinceUnknown}, 7},
+		// Events from before the province source existed keep their old result.
+		{models.CloudifyOrderEvent{}, 0},
 	} {
-		if got := provinceFromAddress(tc.address); got != tc.want {
-			t.Errorf("address %q: got %q, want %q", tc.address, got, tc.want)
+		if got := g.eventExtraDays(tc.event); got != tc.want {
+			t.Errorf("%+v: got %d days, want %d", tc.event, got, tc.want)
 		}
 	}
-	withShipping := map[string]any{"DIA_CHI_GIAO_HANG": "Đường A, Cà Mau"}
-	if got := resolveDeliveryProvince(nil, models.CloudifyOrderEvent{}, withShipping); got != "96" {
-		t.Fatalf("order shipping address resolved to %q", got)
+}
+
+func TestOrderDeliveryTextCombinesProvinceFieldAndAddress(t *testing.T) {
+	row := map[string]any{"TINH_THANH_GIAO_HANG": []any{5, "Hà Nội"}, "DIA_CHI_GIAO_HANG": " Đường A,  Cà Mau "}
+	if got := orderDeliveryText(row); got != "Tỉnh/thành giao hàng: Hà Nội. Địa chỉ giao hàng: Đường A,  Cà Mau" {
+		t.Fatalf("text = %q", got)
 	}
-	withProvince := map[string]any{"TINH_THANH_GIAO_HANG": []any{5, "Hà Nội"}, "DIA_CHI_GIAO_HANG": "Đường A, Cà Mau"}
-	if got := resolveDeliveryProvince(nil, models.CloudifyOrderEvent{}, withProvince); got != "01" {
-		t.Fatalf("structured shipping province resolved to %q", got)
+	if deliveryTextHash("Địa chỉ  A") != deliveryTextHash("địa chỉ a") {
+		t.Fatal("hash must ignore case and spacing")
 	}
+	if got := orderDeliveryText(map[string]any{"DIA_CHI_GIAO_HANG": false}); got != "" {
+		t.Fatalf("empty ERP value gave %q", got)
+	}
+	code, source := resolveDeliveryProvince(nil, models.CloudifyOrderEvent{}, row, map[string]string{deliveryTextHash(orderDeliveryText(row)): "01"})
+	if code != "01" || source != DeliveryProvinceFromOrder {
+		t.Fatalf("got %q from %q", code, source)
+	}
+	if code, source := resolveDeliveryProvince(nil, models.CloudifyOrderEvent{}, row, nil); code != "" || source != DeliveryProvinceUnknown {
+		t.Fatalf("got %q from %q without an AI decision", code, source)
+	}
+}
+
+// fakeAddressLocator stands in for the AI: a text containing a province
+// name gets its code, "Không Rõ" gets "no province", "Treo" no answer.
+type fakeAddressLocator struct{ calls *[]string }
+
+func (f fakeAddressLocator) Resolve(_ context.Context, addresses []string) ([]engine.AddressProvince, error) {
+	out := make([]engine.AddressProvince, len(addresses))
+	for i, address := range addresses {
+		*f.calls = append(*f.calls, address)
+		switch {
+		case strings.Contains(address, "Treo"):
+		case strings.Contains(address, "Không Rõ"):
+			out[i] = engine.AddressProvince{Decided: true}
+		case strings.Contains(address, "Cà Mau"):
+			out[i] = engine.AddressProvince{Decided: true, Code: "96"}
+		case strings.Contains(address, "Huế"):
+			out[i] = engine.AddressProvince{Decided: true, Code: "46"}
+		}
+	}
+	return out, nil
 }
 
 func TestDeliveryGeographyOffsetsApprovalNoticeAfterWorkCalendar(t *testing.T) {
@@ -97,14 +130,22 @@ func TestDeliveryGeographyCapturedAtApprovalMySQL(t *testing.T) {
 	if err := database.AutoMigrate(&models.CachedCustomer{}); err != nil {
 		t.Fatal(err)
 	}
-	enrichedProvince, vinhLong, unknown := "Đà Nẵng", "Vĩnh Long", ""
+	var calls []string
+	previous := NewAddressLocator
+	NewAddressLocator = func(string) (AddressLocator, string, error) { return fakeAddressLocator{&calls}, "v1", nil }
+	t.Cleanup(func() { NewAddressLocator = previous })
+
+	haNoi, daNang, vinhLong, unknown := "Hà Nội", "Đà Nẵng", "Vĩnh Long", ""
 	cached := []models.CachedCustomer{
-		{ID: "local", TenantID: "dealer", ERP_ID: 395, MA: "KH125", DIA_CHI: "Ba Đình, Hà Nội"},
-		{ID: "enriched", TenantID: "dealer", ERP_ID: 396, MA: "KH126", DIA_CHI: "Số 17 Quốc lộ 1A", Province: &enrichedProvince},
-		{ID: "other", TenantID: "other", ERP_ID: 395, MA: "KH125", DIA_CHI: "Đà Nẵng"},
-		// AI placed an address without a province name; its code is used as is.
+		{ID: "local", TenantID: "dealer", ERP_ID: 395, MA: "KH125", DIA_CHI: "Ba Đình, Hà Nội", Province: &haNoi, ProvinceCode: "01"},
+		// Cached before province codes existed: the name is enough.
+		{ID: "enriched", TenantID: "dealer", ERP_ID: 396, MA: "KH126", DIA_CHI: "Số 17 Quốc lộ 1A", Province: &daNang},
+		{ID: "other", TenantID: "other", ERP_ID: 395, MA: "KH125", DIA_CHI: "Đà Nẵng", Province: &daNang, ProvinceCode: "48"},
 		{ID: "coded", TenantID: "dealer", ERP_ID: 397, MA: "KH127", DIA_CHI: "Ấp 3, xã Long Hòa", Province: &vinhLong, ProvinceCode: "86"},
-		{ID: "unknown", TenantID: "dealer", ERP_ID: 398, MA: "KH128", DIA_CHI: "Đường A, Cà Mau", Province: &unknown},
+		{ID: "unknown", TenantID: "dealer", ERP_ID: 398, MA: "KH128", DIA_CHI: "Đường A", Province: &unknown},
+		// A customer with stores in two provinces.
+		{ID: "two-a", TenantID: "dealer", ERP_ID: 399, MA: "KH129", DIA_CHI: "Cửa hàng 1", Province: &haNoi, ProvinceCode: "01", UpdatedAt: time.Now()},
+		{ID: "two-b", TenantID: "dealer", ERP_ID: 399, MA: "KH129-2", DIA_CHI: "Cửa hàng 2", Province: &daNang, ProvinceCode: "48", UpdatedAt: time.Now().Add(-time.Hour)},
 	}
 	if err := database.Create(&cached).Error; err != nil {
 		t.Fatal(err)
@@ -112,17 +153,35 @@ func TestDeliveryGeographyCapturedAtApprovalMySQL(t *testing.T) {
 	approved := time.Date(2026, 12, 11, 10, 0, 0, 0, vietnamTime)
 	options := DiffOptions{CreatedCutoff: approved.AddDate(0, -1, 0)}
 	for _, tc := range []struct {
-		id, erpID     int
-		address, want string
+		id, erpID             int
+		address, code, source string
+		newCalls              int
 	}{
-		{51, 395, "Đường A, Cà Mau", "96"},
-		{52, 395, "", "01"},
-		{53, 395, "Đường A, phường Không Rõ", ""},
-		{54, 396, "", "48"},
-		{55, 397, "", "86"},
-		{56, 398, "", ""},
-		{57, 398, "Đường A, Cà Mau", "96"},
+		{51, 395, "Đường A, Cà Mau", "96", DeliveryProvinceFromOrder, 1},
+		{52, 395, "", "01", DeliveryProvinceFromCustomer, 0},
+		// AI found no province in the order: fall back to the customer.
+		{53, 395, "Đường A, phường Không Rõ", "01", DeliveryProvinceFromCustomer, 1},
+		{54, 396, "", "48", DeliveryProvinceFromCustomer, 0},
+		{55, 397, "", "86", DeliveryProvinceFromCustomer, 0},
+		{56, 398, "", "", DeliveryProvinceUnknown, 0},
+		// Same text as order 51: answered from the cache, no AI call.
+		{57, 398, "đường a,  cà mau", "96", DeliveryProvinceFromOrder, 0},
+		// AI gave no answer: customer's province, unknown here.
+		{58, 398, "Xóm Treo", "", DeliveryProvinceUnknown, 1},
+		// Two stores: newest cache row until an order names one of them.
+		{59, 399, "", "01", DeliveryProvinceFromCustomer, 0},
+		{60, 399, "Nhà sách, TP Huế", "46", DeliveryProvinceFromOrder, 1},
+		{61, 399, "", "01", DeliveryProvinceFromCustomer, 0},
 	} {
+		if tc.id == 61 {
+			// The customer's latest order shipped to their Đà Nẵng store.
+			if err := database.Model(&models.CloudifyOrderEvent{}).Where("order_id = ?", 60).
+				Update("delivery_province_code", "48").Error; err != nil {
+				t.Fatal(err)
+			}
+			tc.code = "48"
+		}
+		before := len(calls)
 		row := sampleRow(tc.id, "DH"+itoa(tc.id), "1")
 		row["MA_KHACH_HANG"] = []any{tc.erpID, "Mã KH"}
 		row["TRANG_THAI_DUYET"] = approvalApproved
@@ -134,8 +193,31 @@ func TestDeliveryGeographyCapturedAtApprovalMySQL(t *testing.T) {
 		if err := database.Where("tenant_id = ? AND order_id = ? AND kind = ?", "dealer", tc.id, KindOrderApproved).First(&event).Error; err != nil {
 			t.Fatal(err)
 		}
-		if event.DeliveryProvinceCode != tc.want {
-			t.Errorf("order %d province = %q, want %q", tc.id, event.DeliveryProvinceCode, tc.want)
+		if event.DeliveryProvinceCode != tc.code || event.DeliveryProvinceSource != tc.source || len(calls)-before != tc.newCalls {
+			t.Errorf("order %d: province %q from %q after %d AI reads, want %q from %q after %d",
+				tc.id, event.DeliveryProvinceCode, event.DeliveryProvinceSource, len(calls)-before, tc.code, tc.source, tc.newCalls)
 		}
+	}
+	var stored []models.DeliveryAddressProvince
+	database.Where("tenant_id = ?", "dealer").Find(&stored)
+	if len(stored) != 3 {
+		t.Fatalf("want 3 cached shipping texts (Cà Mau, Không Rõ, Huế), got %+v", stored)
+	}
+	for _, row := range stored {
+		if strings.Contains(row.AddressHash, " ") || len(row.AddressHash) != 64 {
+			t.Fatalf("only a hash of the address may be stored: %+v", row)
+		}
+	}
+	// Re-polling an approved order asks nothing again.
+	before := len(calls)
+	row := sampleRow(51, "DH51", "1")
+	row["MA_KHACH_HANG"] = []any{395, "Mã KH"}
+	row["TRANG_THAI_DUYET"] = approvalApproved
+	row["DIA_CHI_GIAO_HANG"] = "Xóm Treo 2"
+	if _, err := Ingest(t.Context(), database, "dealer", []map[string]any{row}, SourcePoll, options, approved); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != before {
+		t.Fatalf("an already approved order was sent to AI: %v", calls[before:])
 	}
 }

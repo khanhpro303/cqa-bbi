@@ -1104,6 +1104,7 @@ func ListCloudifyCustomers(cfg *config.Config) gin.HandlerFunc {
 				Name:         cc.HO_VA_TEN,
 				Address:      cc.DIA_CHI,
 				Region:       cc.REGION,
+				Province:     cachedProvince(cc.Province),
 				PhoneNumber:  cc.DIEN_THOAI,
 			})
 		}
@@ -1138,6 +1139,7 @@ func ListCloudifyCustomers(cfg *config.Config) gin.HandlerFunc {
 			Name          string `json:"name"`
 			Address       string `json:"address"`
 			Region        string `json:"region"`
+			Province      string `json:"province"`
 			CloudifyPhone string `json:"cloudify_phone"`
 			CqaPhone      string `json:"cqa_phone"`
 			ZaloUserID    string `json:"zalo_user_id"`
@@ -1154,6 +1156,7 @@ func ListCloudifyCustomers(cfg *config.Config) gin.HandlerFunc {
 				Name:          p.Name,
 				Address:       p.Address,
 				Region:        p.Region,
+				Province:      p.Province,
 				CloudifyPhone: p.PhoneNumber,
 			}
 
@@ -1985,4 +1988,11 @@ func fetchUniqueGroupsFromAstraDB(ctx context.Context, tenantID string) ([]strin
 	}
 
 	return uniqueGroups, nil
+}
+
+func cachedProvince(province *string) string {
+	if province == nil {
+		return ""
+	}
+	return *province
 }

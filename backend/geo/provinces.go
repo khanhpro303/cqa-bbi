@@ -10,7 +10,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Regions (Miền) used across the app.
@@ -242,4 +246,45 @@ func distanceToRingKm(p point, ring []point) float64 {
 		best = math.Min(best, math.Hypot(ax+t*dx, ay+t*dy))
 	}
 	return best
+}
+
+// foldName compares province names without accents, case, punctuation or
+// the "Thành phố"/"Tỉnh" prefix.
+func foldName(value string) string {
+	folded := strings.Map(func(r rune) rune {
+		switch {
+		case unicode.Is(unicode.Mn, r):
+			return -1
+		case r == 'đ' || r == 'Đ':
+			return 'd'
+		case unicode.IsLetter(r) || unicode.IsDigit(r):
+			return unicode.ToLower(r)
+		default:
+			return ' '
+		}
+	}, norm.NFD.String(value))
+	name := strings.Join(strings.Fields(folded), " ")
+	for _, prefix := range []string{"thanh pho ", "tinh ", "tp "} {
+		name = strings.TrimPrefix(name, prefix)
+	}
+	return name
+}
+
+var provincesByName = sync.OnceValue(func() map[string]Province {
+	byName := make(map[string]Province)
+	for _, p := range Provinces {
+		byName[foldName(p.Name)] = p
+		for _, legacy := range p.LegacyNames {
+			byName[foldName(legacy)] = p
+		}
+	}
+	return byName
+})
+
+// ProvinceByName finds a province by its current or merged (pre-2025) name,
+// as written in the directory. It is a lookup of a name an AI model or ERP
+// already chose, not a parser of free-text addresses.
+func ProvinceByName(name string) (Province, bool) {
+	p, ok := provincesByName()[foldName(name)]
+	return p, ok
 }

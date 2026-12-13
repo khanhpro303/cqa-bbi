@@ -240,6 +240,10 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 			"path":       "/api/v1/webhooks/cloudify/" + tenantID,
 		},
 		"events": events,
+		// For the approval rows: province names and the allowance added when
+		// no province was found.
+		"delivery_provinces":          deliveryProvinceNames(),
+		"delivery_unknown_extra_days": settings.DeliveryGeography.MaxExtraDays(),
 	})
 }
 
@@ -472,4 +476,12 @@ func upsertPlainSetting(tenantID, key, value string) error {
 		Columns:   []clause.Column{{Name: "tenant_id"}, {Name: "setting_key"}},
 		DoUpdates: clause.Assignments(map[string]any{"value_plain": value, "value_encrypted": nil, "updated_at": now}),
 	}).Create(&row).Error
+}
+
+func deliveryProvinceNames() map[string]string {
+	names := map[string]string{}
+	for _, province := range cloudifyorders.DeliveryProvinces() {
+		names[province.Code] = province.Name
+	}
+	return names
 }

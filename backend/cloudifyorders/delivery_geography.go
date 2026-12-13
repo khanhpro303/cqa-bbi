@@ -1,16 +1,21 @@
 package cloudifyorders
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
 	"slices"
 	"strings"
-	"unicode"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"golang.org/x/text/unicode/norm"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/geo"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const KeyDeliveryGeography = "cloudify_order_delivery_geography"
@@ -122,85 +127,191 @@ func (g DeliveryGeography) extraDays(provinceCode string) int {
 	return 0
 }
 
+// MaxExtraDays is the longest zone allowance, used when the province of an
+// approved order is unknown so the promised date is not too early.
+func (g DeliveryGeography) MaxExtraDays() int {
+	most := 0
+	for _, zone := range g.Zones {
+		most = max(most, zone.ExtraDays)
+	}
+	return most
+}
+
+// eventExtraDays is the allowance added to an approval's delivery date.
+func (g DeliveryGeography) eventExtraDays(event models.CloudifyOrderEvent) int {
+	if event.DeliveryProvinceSource == DeliveryProvinceUnknown {
+		return g.MaxExtraDays()
+	}
+	return g.extraDays(event.DeliveryProvinceCode)
+}
+
 func isDeliveryProvince(code string) bool {
 	return slices.ContainsFunc(deliveryProvinces, func(province DeliveryProvince) bool { return province.Code == code })
 }
 
-// Legacy ERP addresses can still use the names of the pre-2025 provinces.
-var provinceAliases = func() map[string]string {
-	aliases := map[string]string{
-		"hcm": "79", "tphcm": "79", "sai gon": "79", "sg": "79",
-		"binh duong": "79", "ba ria vung tau": "79", "vung tau": "79",
-		"ha giang": "08", "yen bai": "15", "bac kan": "19", "bac giang": "24",
-		"vinh phuc": "25", "hoa binh": "25", "hai duong": "31", "thai binh": "33",
-		"ha nam": "37", "nam dinh": "37", "quang binh": "44", "thua thien hue": "46",
-		"quang nam": "48", "kon tum": "51", "binh dinh": "52", "ninh thuan": "56",
-		"phu yen": "66", "dak nong": "68", "binh thuan": "68", "binh phuoc": "75",
-		"long an": "80", "tien giang": "82", "ben tre": "86", "tra vinh": "86",
-		"kien giang": "91", "hau giang": "92", "soc trang": "92", "bac lieu": "96",
-	}
-	for _, province := range deliveryProvinces {
-		aliases[normalizeProvinceName(province.Name)] = province.Code
-	}
-	return aliases
-}()
+// Where an approval's delivery province came from.
+const (
+	DeliveryProvinceFromOrder    = "order"
+	DeliveryProvinceFromCustomer = "customer"
+	DeliveryProvinceUnknown      = "unknown"
+)
 
-func normalizeProvinceName(value string) string {
-	folded := strings.Map(func(r rune) rune {
-		switch {
-		case unicode.Is(unicode.Mn, r):
-			return -1
-		case r == 'đ':
-			return 'd'
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			return r
-		default:
-			return ' '
-		}
-	}, norm.NFD.String(strings.ToLower(value)))
-	name := strings.Join(strings.Fields(folded), " ")
-	for _, prefix := range []string{"thanh pho ", "tinh ", "tp "} {
-		if rest, found := strings.CutPrefix(name, prefix); found {
-			return rest
-		}
-	}
-	return name
-}
-
-func provinceFromAddress(address string) string {
-	parts := strings.FieldsFunc(strings.ReplaceAll(address, " - ", ","), func(r rune) bool { return r == ',' || r == ';' || r == '\n' })
-	for i := len(parts) - 1; i >= 0; i-- {
-		part := normalizeProvinceName(parts[i])
-		switch part {
-		case "", "viet nam", "vietnam", "vn":
-			continue
-		}
-		if code := provinceAliases[part]; code != "" {
-			return code
-		}
-		// Accept a marked province at the end of an address without commas.
-		for _, marker := range []string{" thanh pho ", " tinh ", " tp "} {
-			if pos := strings.LastIndex(part, marker); pos >= 0 {
-				return provinceAliases[part[pos+len(marker):]]
-			}
-		}
-		return ""
-	}
-	return ""
-}
-
-// Capture a province code only. Shipping addresses can contain personal data.
-func resolveDeliveryProvince(database *gorm.DB, event models.CloudifyOrderEvent, orderRow map[string]any) string {
+// orderDeliveryText is what AI reads for an order's province: the ERP's
+// shipping province field and the shipping address, as written.
+func orderDeliveryText(orderRow map[string]any) string {
 	province, _ := customerERPReference(orderRow["TINH_THANH_GIAO_HANG"])
 	address := firstString(orderRow, "DIA_CHI_GIAO_HANG", "DIA_CHI_NHAN_HANG")
-	if province != "" || address != "" {
-		if code := provinceAliases[normalizeProvinceName(province)]; code != "" {
-			return code
-		}
-		return provinceFromAddress(address)
+	var parts []string
+	if province = strings.TrimSpace(province); province != "" {
+		parts = append(parts, "Tỉnh/thành giao hàng: "+province)
 	}
+	if address = strings.TrimSpace(address); address != "" {
+		parts = append(parts, "Địa chỉ giao hàng: "+address)
+	}
+	return strings.Join(parts, ". ")
+}
 
-	query := database.Model(&models.CachedCustomer{}).Where("tenant_id = ? AND (TRIM(dia_chi) <> '' OR TRIM(province) <> '')", event.TenantID)
+func deliveryTextHash(text string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.Join(strings.Fields(text), " "))))
+	return hex.EncodeToString(sum[:])
+}
+
+// AddressLocator reads provinces from free text; engine.AddressLocator in
+// production, a stub in tests.
+type AddressLocator interface {
+	Resolve(ctx context.Context, addresses []string) ([]engine.AddressProvince, error)
+}
+
+// NewAddressLocator returns the tenant's locator and the version of its
+// prompt and model. Tests replace it.
+var NewAddressLocator = func(tenantID string) (AddressLocator, string, error) {
+	locator, err := engine.NewAddressLocator(tenantID)
+	if err != nil {
+		return nil, "", err
+	}
+	return locator, locator.Version, nil
+}
+
+// orderProvinceTimeout bounds the AI call made while ingesting orders, so a
+// slow model delays a webhook by seconds, not minutes. Addresses it misses
+// fall back to the customer's province and are asked again next time.
+const orderProvinceTimeout = 30 * time.Second
+
+// readOrderProvinces asks AI for the province of every newly approved
+// order's shipping text that is not cached yet, before the ingest
+// transaction opens. It returns hash -> province code ("" = AI found none)
+// for every text with a decision.
+func readOrderProvinces(ctx context.Context, database *gorm.DB, tenantID string, orders []Order, rawByFingerprint map[string]map[string]any) map[string]string {
+	textByHash := map[string]string{}
+	var ids []int64
+	for _, order := range orders {
+		if order.ApprovalStatus != approvalApproved {
+			continue
+		}
+		if text := orderDeliveryText(rawByFingerprint[order.Fingerprint]); text != "" {
+			textByHash[deliveryTextHash(text)] = text
+			ids = append(ids, order.ID)
+		}
+	}
+	decided := map[string]string{}
+	if len(textByHash) == 0 {
+		return decided
+	}
+	// Orders already approved before this poll create no approval event.
+	var known []int64
+	if err := database.WithContext(ctx).Model(&models.CloudifyOrderSnapshot{}).
+		Where("tenant_id = ? AND order_id IN ? AND approval_status = ?", tenantID, ids, approvalApproved).
+		Pluck("order_id", &known).Error; err == nil && len(known) > 0 {
+		textByHash = map[string]string{}
+		for _, order := range orders {
+			if order.ApprovalStatus == approvalApproved && !slices.Contains(known, order.ID) {
+				if text := orderDeliveryText(rawByFingerprint[order.Fingerprint]); text != "" {
+					textByHash[deliveryTextHash(text)] = text
+				}
+			}
+		}
+		if len(textByHash) == 0 {
+			return decided
+		}
+	}
+	hashes := make([]string, 0, len(textByHash))
+	for hash := range textByHash {
+		hashes = append(hashes, hash)
+	}
+	var cached []models.DeliveryAddressProvince
+	if err := database.WithContext(ctx).Where("tenant_id = ? AND address_hash IN ?", tenantID, hashes).Find(&cached).Error; err != nil {
+		log.Printf("[cloudify-orders] tenant %s: read cached shipping provinces: %v", tenantID, err)
+	}
+	locator, version, locatorErr := NewAddressLocator(tenantID)
+	for _, row := range cached {
+		// An "unknown" answer from another prompt or model is asked again.
+		if row.ProvinceCode != "" || locatorErr != nil || row.Version == version {
+			decided[row.AddressHash] = row.ProvinceCode
+		}
+	}
+	var missing []string
+	for _, hash := range hashes {
+		if _, ok := decided[hash]; !ok {
+			missing = append(missing, hash)
+		}
+	}
+	if len(missing) == 0 {
+		return decided
+	}
+	if locatorErr != nil {
+		log.Printf("[cloudify-orders] tenant %s: shipping province AI unavailable, using customer provinces: %v", tenantID, locatorErr)
+		return decided
+	}
+	texts := make([]string, len(missing))
+	for i, hash := range missing {
+		texts[i] = textByHash[hash]
+	}
+	aiCtx, cancel := context.WithTimeout(ctx, orderProvinceTimeout)
+	defer cancel()
+	answers, err := locator.Resolve(aiCtx, texts)
+	if err != nil {
+		log.Printf("[cloudify-orders] tenant %s: %v", tenantID, err)
+	}
+	now := time.Now()
+	var rows []models.DeliveryAddressProvince
+	for i, answer := range answers {
+		if !answer.Decided || (answer.Code != "" && !isDeliveryProvince(answer.Code)) {
+			continue
+		}
+		decided[missing[i]] = answer.Code
+		rows = append(rows, models.DeliveryAddressProvince{TenantID: tenantID, AddressHash: missing[i], ProvinceCode: answer.Code, Version: version, CreatedAt: now})
+	}
+	if len(rows) > 0 {
+		if err := database.WithContext(ctx).Clauses(clause.OnConflict{
+			DoUpdates: clause.AssignmentColumns([]string{"province_code", "version", "created_at"}),
+		}).Create(&rows).Error; err != nil {
+			log.Printf("[cloudify-orders] tenant %s: cache shipping provinces: %v", tenantID, err)
+		}
+	}
+	return decided
+}
+
+// resolveDeliveryProvince picks an approval's province: the province AI read
+// from the order's shipping text, else the customer's AI-located province
+// (the most recently shipped-to province when the customer has several),
+// else unknown. Only a province code is kept: addresses are personal data.
+func resolveDeliveryProvince(database *gorm.DB, event models.CloudifyOrderEvent, orderRow map[string]any, orderProvinces map[string]string) (string, string) {
+	if text := orderDeliveryText(orderRow); text != "" {
+		if code := orderProvinces[deliveryTextHash(text)]; code != "" {
+			return code, DeliveryProvinceFromOrder
+		}
+	}
+	if code := customerDeliveryProvince(database, event); code != "" {
+		return code, DeliveryProvinceFromCustomer
+	}
+	return "", DeliveryProvinceUnknown
+}
+
+func customerDeliveryProvince(database *gorm.DB, event models.CloudifyOrderEvent) string {
+	if database == nil {
+		return ""
+	}
+	query := database.Model(&models.CachedCustomer{}).Where("tenant_id = ? AND province IS NOT NULL AND province <> ''", event.TenantID)
 	switch {
 	case event.CustomerERPID > 0:
 		query = query.Where("erp_id = ?", event.CustomerERPID)
@@ -209,22 +320,44 @@ func resolveDeliveryProvince(database *gorm.DB, event models.CloudifyOrderEvent,
 	default:
 		return ""
 	}
-	var locations []models.CachedCustomer
-	if err := query.Distinct("dia_chi", "province", "province_code").Limit(2).Find(&locations).Error; err != nil {
+	var rows []models.CachedCustomer
+	if err := query.Select("province", "province_code", "updated_at").Order("updated_at DESC").Find(&rows).Error; err != nil {
 		log.Printf("[cloudify-orders] could not read cached customer geography for tenant %s: %v", event.TenantID, err)
 		return ""
 	}
-	if len(locations) != 1 {
+	var codes []string
+	for _, row := range rows {
+		code := row.ProvinceCode
+		if !isDeliveryProvince(code) {
+			// Rows cached before province codes existed carry the name only.
+			code = ""
+			if province, ok := geo.ProvinceByName(*row.Province); ok {
+				code = province.CodeString()
+			}
+		}
+		if code != "" && !slices.Contains(codes, code) {
+			codes = append(codes, code)
+		}
+	}
+	if len(codes) <= 1 {
+		if len(codes) == 1 {
+			return codes[0]
+		}
 		return ""
 	}
-	// The customer cache job's AI decision wins; reading the address text is
-	// only a stopgap while that address still waits for AI.
-	location := locations[0]
-	if isDeliveryProvince(location.ProvinceCode) {
-		return location.ProvinceCode
+	// Several addresses in different provinces: use the province of the
+	// customer's latest order whose own shipping text named one.
+	var latest models.CloudifyOrderEvent
+	recent := database.Model(&models.CloudifyOrderEvent{}).
+		Where("tenant_id = ? AND kind = ? AND delivery_province_source = ? AND delivery_province_code IN ?",
+			event.TenantID, KindOrderApproved, DeliveryProvinceFromOrder, codes)
+	if event.CustomerERPID > 0 {
+		recent = recent.Where("customer_erp_id = ?", event.CustomerERPID)
+	} else {
+		recent = recent.Where("customer_erp_label = ?", event.CustomerERPLabel)
 	}
-	if location.Province != nil {
-		return provinceAliases[normalizeProvinceName(*location.Province)]
+	if err := recent.Order("created_at DESC").Limit(1).Find(&latest).Error; err == nil && latest.ID != "" {
+		return latest.DeliveryProvinceCode
 	}
-	return provinceFromAddress(location.DIA_CHI)
+	return codes[0] // the most recently updated cache row
 }
