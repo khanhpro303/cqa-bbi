@@ -665,7 +665,11 @@
       <v-divider class="my-4" />
 
       <h3 class="text-subtitle-2 font-weight-bold mb-2">5. Thay đổi gần đây</h3>
-      <CloudifyOrderWatchEvents :events="data?.events ?? []" />
+      <CloudifyOrderWatchEvents
+        :events="data?.events ?? []"
+        :provinces="data?.delivery_provinces ?? {}"
+        :unknown-extra-days="data?.delivery_unknown_extra_days ?? 0"
+      />
 
       <!-- Footer actions inside panel -->
       <div class="d-flex justify-end ga-2 mt-6 pt-3 border-t">
@@ -705,6 +709,8 @@ interface WatchData {
   delivery_status?: WatchStatus
   webhook: { has_secret: boolean; path: string }
   events: CloudifyWatchEvent[]
+  delivery_provinces?: Record<string, string>
+  delivery_unknown_extra_days?: number
 }
 
 interface DebtHoldSettings {

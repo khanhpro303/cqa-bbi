@@ -292,7 +292,7 @@ func (s Settings) renderNoticeTemplate(ctx context.Context, tpl string, event mo
 		}
 	}
 	calendar := s.WorkCalendar
-	calendar.extraDeliveryDays = s.DeliveryGeography.extraDays(event.DeliveryProvinceCode)
+	calendar.extraDeliveryDays = s.DeliveryGeography.eventExtraDays(event)
 	tpl, err := calendar.resolveDates(ctx, tpl, now, approvedAt)
 	if err != nil {
 		return "", err

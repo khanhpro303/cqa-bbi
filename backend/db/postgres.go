@@ -60,7 +60,9 @@ type CloudifyCustomerProfile struct {
 	Name         string `json:"name"`
 	Address      string `json:"address"`
 	Region       string `json:"region"`
-	PhoneNumber  string `json:"phone_number"`
+	// Province is set only from the local customer cache (AI-located).
+	Province    string `json:"province,omitempty"`
+	PhoneNumber string `json:"phone_number"`
 }
 
 // GetCloudifyCustomerProfiles connects to the external PostgreSQL database, queries customer profiles, and returns them.

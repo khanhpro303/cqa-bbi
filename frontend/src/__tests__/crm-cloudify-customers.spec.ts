@@ -118,6 +118,7 @@ const sampleCustomers = [
     name: 'Đại lý mẫu',
     address: 'Địa chỉ kiểm thử dài, Phường Mẫu, Tỉnh Mẫu, toàn bộ nội dung cần hiển thị',
     region: 'Miền Nam',
+    province: 'Hồ Chí Minh',
     cloudify_phone: '0000000002',
     cqa_phone: '',
     zalo_user_id: '',
@@ -196,7 +197,7 @@ describe('Cloudify customers tab UI/UX', () => {
 
     const headers = w.findAll('.cloudify-table thead th').map(th => th.text())
     expect(headers).toEqual([
-      'Mã KH', 'Tên KH', 'Địa chỉ', 'Miền', 'SĐT Cloudify', 'SĐT CQA', 'Trạng thái', 'Verify', 'Hành động',
+      'Mã KH', 'Tên KH', 'Địa chỉ', 'Tỉnh/thành', 'SĐT Cloudify', 'SĐT CQA', 'Trạng thái', 'Verify', 'Hành động',
     ])
 
     const codeChips = w.findAll('.cloudify-code-chip')

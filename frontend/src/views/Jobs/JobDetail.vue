@@ -586,7 +586,6 @@
                   <th class="text-no-wrap">Điện thoại</th>
                   <th class="text-no-wrap" style="min-width: 180px;">Email</th>
                   <th class="text-no-wrap" style="min-width: 200px;">Địa chỉ</th>
-                  <th class="text-no-wrap">Miền</th>
                   <th class="text-no-wrap">Tỉnh/thành phố</th>
                   <th class="text-no-wrap">Vĩ độ, kinh độ (AI ước tính)</th>
                   <th class="text-no-wrap">Mức chính xác</th>
@@ -599,7 +598,6 @@
                   <td class="text-caption text-no-wrap">{{ p.DIEN_THOAI || '—' }}</td>
                   <td class="text-caption" style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="p.EMAIL">{{ p.EMAIL || '—' }}</td>
                   <td class="text-caption" style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" :title="p.DIA_CHI">{{ p.DIA_CHI || '—' }}</td>
-                  <td class="text-caption text-no-wrap">{{ p.region || '—' }}</td>
                   <td class="text-caption text-no-wrap">{{ p.province || '—' }}</td>
                   <td class="text-caption text-no-wrap">{{ p.lat != null && p.long != null ? `${p.lat}, ${p.long}` : '—' }}</td>
                   <td class="text-caption text-no-wrap">{{ locationPrecisionLabel(p) }}</td>

@@ -90,7 +90,12 @@ type CloudifyOrderEvent struct {
 	ExportSlipCodes  string `gorm:"type:text"`
 	// ApprovalConfirmedAt records when CQA read the approved state from Cloudify.
 	ApprovalConfirmedAt  *time.Time `json:"-"`
-	DeliveryProvinceCode string     `gorm:"type:char(2);not null;default:''" json:"-"`
+	DeliveryProvinceCode string     `gorm:"type:char(2);not null;default:''" json:"DeliveryProvinceCode,omitempty"`
+	// DeliveryProvinceSource says where an approval's province came from:
+	// order (AI read the order's shipping province/address), customer (the
+	// customer's AI-located address), unknown (none: the longest zone allowance
+	// is added). Empty on other kinds and on events from before it existed.
+	DeliveryProvinceSource string `gorm:"type:varchar(16);not null;default:''" json:"DeliveryProvinceSource,omitempty"`
 	// DeliveryStatus: pending | sent | skipped | failed.
 	DeliveryStatus string `gorm:"type:varchar(16);not null;default:'pending';index:idx_coe_tenant_status,priority:2"`
 	DeliveryNote   string `gorm:"type:varchar(255);not null;default:''"`
@@ -114,6 +119,20 @@ type CloudifyOrderEvent struct {
 }
 
 func (CloudifyOrderEvent) TableName() string { return "cloudify_order_events" }
+
+// DeliveryAddressProvince caches the province AI read from an order's
+// shipping province and address, keyed by a hash of that text so the
+// address itself (personal data) is not kept. ProvinceCode is "" when AI
+// found no province; Version is the prompt and model that decided it.
+type DeliveryAddressProvince struct {
+	TenantID     string    `gorm:"type:char(36);primaryKey"`
+	AddressHash  string    `gorm:"type:char(64);primaryKey"`
+	ProvinceCode string    `gorm:"type:varchar(4);not null;default:''"`
+	Version      string    `gorm:"type:varchar(32);not null;default:''"`
+	CreatedAt    time.Time `gorm:"not null"`
+}
+
+func (DeliveryAddressProvince) TableName() string { return "delivery_address_provinces" }
 
 // CloudifyDeliverySnapshot is the last observed state of one line of a
 // Cloudify delivery list (Bảng kê giao hàng): one export slip of one

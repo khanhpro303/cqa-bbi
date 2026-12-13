@@ -11,13 +11,11 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/geo"
-	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -122,40 +120,6 @@ func (l customerCacheLocation) weak() bool {
 		(l.precision != LocationPrecisionStreet && l.precision != LocationPrecisionWard && l.precision != LocationPrecisionDistrict)
 }
 
-// foldProvinceName compares directory names without accents, case or the
-// "Thành phố"/"Tỉnh" prefix. It only checks a name the model returned against
-// the directory; it never reads the customer's address.
-func foldProvinceName(value string) string {
-	folded := strings.Map(func(r rune) rune {
-		switch {
-		case unicode.Is(unicode.Mn, r):
-			return -1
-		case r == 'đ' || r == 'Đ':
-			return 'd'
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			return unicode.ToLower(r)
-		default:
-			return ' '
-		}
-	}, norm.NFD.String(value))
-	name := strings.Join(strings.Fields(folded), " ")
-	for _, prefix := range []string{"thanh pho ", "tinh ", "tp "} {
-		name = strings.TrimPrefix(name, prefix)
-	}
-	return name
-}
-
-var provinceByFoldedName = sync.OnceValue(func() map[string]geo.Province {
-	byName := make(map[string]geo.Province)
-	for _, province := range geo.Provinces {
-		byName[foldProvinceName(province.Name)] = province
-		for _, legacy := range province.LegacyNames {
-			byName[foldProvinceName(legacy)] = province
-		}
-	}
-	return byName
-})
-
 // provinceLocation builds the location for a province without coordinates.
 func provinceLocation(province geo.Province) customerCacheLocation {
 	name := province.Name
@@ -235,7 +199,7 @@ func decideCustomerLocation(decision customerLocationDecision) (customerCacheLoc
 			byCode, codeOK = geo.ProvinceByCode(*decision.Code)
 		}
 	}
-	byName, nameOK := provinceByFoldedName()[foldProvinceName(decision.Province)]
+	byName, nameOK := geo.ProvinceByName(decision.Province)
 	switch {
 	case codeOK && nameOK && byCode.Code != byName.Code:
 		// The code and the name point at different provinces.
@@ -476,7 +440,7 @@ func previousCustomerLocation(customer models.CachedCustomer) customerCacheLocat
 		empty := ""
 		return customerCacheLocation{province: &empty, version: customer.LocationVersion}
 	}
-	province, ok := provinceByFoldedName()[foldProvinceName(*customer.Province)]
+	province, ok := geo.ProvinceByName(*customer.Province)
 	if !ok {
 		return customerCacheLocation{}
 	}

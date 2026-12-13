@@ -15,6 +15,19 @@
           <span>{{ event.OrderCode }}</span>
           <span v-if="event.ExportSlipCodes" class="d-block text-medium-emphasis" data-testid="event-export-slips">{{ event.ExportSlipCodes }}</span>
           <span v-if="event.DeliveryListCode" class="d-block text-medium-emphasis" data-testid="event-delivery-list">{{ event.DeliveryListCode }}</span>
+          <v-tooltip v-if="event.province" location="top" max-width="320" open-on-focus open-on-click>
+            <template #activator="{ props: activator }">
+              <span
+                v-bind="activator"
+                class="d-block event-province"
+                :class="{ 'text-warning font-weight-medium': event.province.unknown, 'text-medium-emphasis': !event.province.unknown }"
+                tabindex="0"
+                data-testid="event-province"
+                :data-province-source="event.DeliveryProvinceSource"
+              >{{ event.province.label }}</span>
+            </template>
+            {{ event.province.detail }}
+          </v-tooltip>
         </td>
         <td>{{ event.CustomerCode }}</td>
         <td>
@@ -66,6 +79,8 @@ export interface CloudifyWatchEvent {
   DeliveryNote: string
   DeliveryListCode?: string
   ExportSlipCodes?: string
+  DeliveryProvinceCode?: string
+  DeliveryProvinceSource?: string
   CreatedAt: string
 }
 </script>
@@ -73,7 +88,11 @@ export interface CloudifyWatchEvent {
 <script setup lang="ts">
 import { computed } from 'vue'
 
-const props = defineProps<{ events: CloudifyWatchEvent[] }>()
+const props = withDefaults(defineProps<{
+  events: CloudifyWatchEvent[]
+  provinces?: Record<string, string>
+  unknownExtraDays?: number
+}>(), { provinces: () => ({}), unknownExtraDays: 0 })
 
 const statusMeta: Record<string, { label: string; color: string }> = {
   '0': { label: 'Chưa thực hiện', color: 'blue-grey' },
@@ -130,8 +149,26 @@ const rows = computed(() => props.events.map(event => {
     date: validDate ? dateFormat.format(date) : '',
     change: eventChange(event),
     delivery: deliveryBadge(event),
+    province: provinceLine(event),
   }
 }))
+
+// Where the approval's delivery date got its province (backend DeliveryProvince*).
+function provinceLine(event: CloudifyWatchEvent) {
+  const source = event.DeliveryProvinceSource
+  if (event.Kind !== 'order_approved' || !source) return null
+  if (source === 'unknown') {
+    return {
+      unknown: true,
+      label: `Chưa rõ tỉnh · +${props.unknownExtraDays} ngày`,
+      detail: `AI không đọc được tỉnh từ địa chỉ giao trên đơn và khách chưa có tỉnh, nên ngày giao dự kiến cộng ${props.unknownExtraDays} ngày (vùng xa nhất). Hãy điền tỉnh/thành giao hàng hoặc địa chỉ khách trên Cloudify.`,
+    }
+  }
+  const name = props.provinces[event.DeliveryProvinceCode ?? ''] ?? event.DeliveryProvinceCode ?? ''
+  return source === 'order'
+    ? { unknown: false, label: `${name} · từ đơn`, detail: 'Tỉnh do AI đọc từ tỉnh/thành và địa chỉ giao hàng trên đơn.' }
+    : { unknown: false, label: `${name} · từ khách`, detail: 'Đơn không ghi rõ nơi giao nên lấy tỉnh AI đã xác định cho địa chỉ của khách.' }
+}
 
 function eventChange(event: CloudifyWatchEvent) {
   if (event.Kind === 'created') return { label: 'Đơn mới', color: 'info' }

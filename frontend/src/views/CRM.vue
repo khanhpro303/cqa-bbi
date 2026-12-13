@@ -619,7 +619,7 @@
                   <th scope="col" class="cloudify-col-code">Mã KH</th>
                   <th scope="col" class="cloudify-col-name">Tên KH</th>
                   <th scope="col" class="cloudify-col-address">Địa chỉ</th>
-                  <th scope="col" class="cloudify-col-region">Miền</th>
+                  <th scope="col" class="cloudify-col-region">Tỉnh/thành</th>
                   <th scope="col" class="cloudify-col-phone">SĐT Cloudify</th>
                   <th scope="col" class="cloudify-col-phone">SĐT CQA</th>
                   <th scope="col" class="cloudify-col-status">Trạng thái</th>
@@ -651,14 +651,15 @@
                   </td>
                   <td class="cloudify-col-region">
                     <v-chip
-                      v-if="c.region"
+                      v-if="c.province"
                       size="small"
                       density="comfortable"
                       color="blue-grey"
                       variant="outlined"
                       class="cloudify-region-chip"
+                      :title="c.region || undefined"
                     >
-                      {{ c.region }}
+                      {{ c.province }}
                     </v-chip>
                     <span v-else class="text-medium-emphasis">—</span>
                   </td>
@@ -2384,6 +2385,7 @@ const filteredCloudifyCustomers = computed(() => {
       (c.name && String(c.name).toLowerCase().includes(query)) ||
       (c.address && String(c.address).toLowerCase().includes(query)) ||
       (c.region && String(c.region).toLowerCase().includes(query)) ||
+      (c.province && String(c.province).toLowerCase().includes(query)) ||
       (c.cloudify_phone && String(c.cloudify_phone).includes(query)) ||
       (c.cqa_phone && String(c.cqa_phone).includes(query)) ||
       (c.verify_token && String(c.verify_token).toLowerCase().includes(query))
