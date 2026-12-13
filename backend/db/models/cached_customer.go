@@ -13,11 +13,21 @@ type CachedCustomer struct {
 	EMAIL      string `gorm:"type:varchar(255)" json:"email"`
 	DIA_CHI    string `gorm:"type:varchar(500)" json:"dia_chi"`
 	DIEN_THOAI string `gorm:"type:varchar(50);index:idx_cc_phone" json:"dien_thoai"`
-	REGION     string `gorm:"type:varchar(255);index:idx_cc_region" json:"region"`
+	// REGION (Miền) is derived from Province by the national directory; it is
+	// empty while the address waits for AI or when no province was found.
+	REGION string `gorm:"type:varchar(255);index:idx_cc_region" json:"region"`
 	// Province is nil until AI processes the address, and empty when AI could not identify a province.
-	Province        *string   `gorm:"type:varchar(100)" json:"province"`
-	Lat             *float64  `json:"lat"`
-	Long            *float64  `json:"long"`
+	Province *string `gorm:"type:varchar(100)" json:"province"`
+	// ProvinceCode is the two-digit national code ("79") of Province.
+	ProvinceCode string   `gorm:"type:varchar(4)" json:"province_code"`
+	Lat          *float64 `json:"lat"`
+	Long         *float64 `json:"long"`
+	// LocationPrecision says what Lat/Long point at: street, ward, district,
+	// or province (the province's representative point). Empty without coordinates.
+	LocationPrecision string `gorm:"type:varchar(20)" json:"location_precision"`
+	// LocationVersion fingerprints the prompt and model that decided the
+	// location, so an edited prompt or a new model retries weak decisions.
+	LocationVersion string    `gorm:"type:varchar(32)" json:"location_version"`
 	ERP_CREATE_DATE string    `gorm:"type:varchar(50)" json:"erp_create_date"`
 	CreatedAt       time.Time `gorm:"not null" json:"created_at"`
 	UpdatedAt       time.Time `gorm:"not null" json:"updated_at"`

@@ -97,11 +97,14 @@ func TestDeliveryGeographyCapturedAtApprovalMySQL(t *testing.T) {
 	if err := database.AutoMigrate(&models.CachedCustomer{}); err != nil {
 		t.Fatal(err)
 	}
-	enrichedProvince := "Đà Nẵng"
+	enrichedProvince, vinhLong, unknown := "Đà Nẵng", "Vĩnh Long", ""
 	cached := []models.CachedCustomer{
 		{ID: "local", TenantID: "dealer", ERP_ID: 395, MA: "KH125", DIA_CHI: "Ba Đình, Hà Nội"},
 		{ID: "enriched", TenantID: "dealer", ERP_ID: 396, MA: "KH126", DIA_CHI: "Số 17 Quốc lộ 1A", Province: &enrichedProvince},
 		{ID: "other", TenantID: "other", ERP_ID: 395, MA: "KH125", DIA_CHI: "Đà Nẵng"},
+		// AI placed an address without a province name; its code is used as is.
+		{ID: "coded", TenantID: "dealer", ERP_ID: 397, MA: "KH127", DIA_CHI: "Ấp 3, xã Long Hòa", Province: &vinhLong, ProvinceCode: "86"},
+		{ID: "unknown", TenantID: "dealer", ERP_ID: 398, MA: "KH128", DIA_CHI: "Đường A, Cà Mau", Province: &unknown},
 	}
 	if err := database.Create(&cached).Error; err != nil {
 		t.Fatal(err)
@@ -111,7 +114,15 @@ func TestDeliveryGeographyCapturedAtApprovalMySQL(t *testing.T) {
 	for _, tc := range []struct {
 		id, erpID     int
 		address, want string
-	}{{51, 395, "Đường A, Cà Mau", "96"}, {52, 395, "", "01"}, {53, 395, "Đường A, phường Không Rõ", ""}, {54, 396, "", "48"}} {
+	}{
+		{51, 395, "Đường A, Cà Mau", "96"},
+		{52, 395, "", "01"},
+		{53, 395, "Đường A, phường Không Rõ", ""},
+		{54, 396, "", "48"},
+		{55, 397, "", "86"},
+		{56, 398, "", ""},
+		{57, 398, "Đường A, Cà Mau", "96"},
+	} {
 		row := sampleRow(tc.id, "DH"+itoa(tc.id), "1")
 		row["MA_KHACH_HANG"] = []any{tc.erpID, "Mã KH"}
 		row["TRANG_THAI_DUYET"] = approvalApproved

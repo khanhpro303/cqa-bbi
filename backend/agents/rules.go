@@ -166,6 +166,7 @@ var standalonePrompts = []string{
 	engine.PromptSalesMissionOpening,
 	engine.PromptSalesOpeningChoice,
 	engine.PromptSalesCustomerSummary,
+	engine.AITaskCustomerLocation,
 }
 
 // TaskPromptRunWhen describes the task's existing runtime conditions for the

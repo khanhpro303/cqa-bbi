@@ -112,18 +112,7 @@ func (a *Analyzer) runERPCustomerCacheJob(ctx context.Context, job models.Job) (
 	if locationErr != nil {
 		log.Printf("[customer_cache] job %s: address enrichment incomplete: %v", job.Name, locationErr)
 	}
-	var locationsEnriched, coordinatesEnriched, locationsPending int
-	for _, customer := range customers {
-		if customer.Province != nil && customer.REGION != "" {
-			locationsEnriched++
-		}
-		if customer.Lat != nil && customer.Long != nil {
-			coordinatesEnriched++
-		}
-		if customer.Province == nil && UntrustedText(customer.DIA_CHI) != "" {
-			locationsPending++
-		}
-	}
+	stats := summarizeCustomerLocations(customers)
 
 	// 6. Replace the tenant cache atomically so a failed insert preserves the old rows.
 	if err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -149,18 +138,18 @@ func (a *Analyzer) runERPCustomerCacheJob(ctx context.Context, job models.Job) (
 
 	finishedAt := time.Now()
 	runStatus := "success"
-	summaryMsg := fmt.Sprintf("Đã đồng bộ %d khách hàng từ ERP, xác định miền và tỉnh cho %d khách hàng, có tọa độ ước tính cho %d khách hàng", len(customers), locationsEnriched, coordinatesEnriched)
-	if locationsPending > 0 {
-		summaryMsg += fmt.Sprintf(". Còn %d khách hàng chờ AI xử lý địa chỉ", locationsPending)
-	}
+	summaryMsg := stats.message(len(customers))
 	summaryFields := map[string]interface{}{
 		"message":                summaryMsg,
 		"conversations_analyzed": len(customers),
 		"conversations_found":    len(customers),
 		"conversations_passed":   len(customers),
-		"regions_enriched":       locationsEnriched,
-		"coordinates_enriched":   coordinatesEnriched,
-		"locations_pending":      locationsPending,
+		"customers_with_address": stats.withAddress,
+		"regions_enriched":       stats.provinces,
+		"coordinates_enriched":   stats.coordinates,
+		"coordinates_by_level":   stats.byPrecision,
+		"provinces_unknown":      stats.unknown,
+		"locations_pending":      stats.pending,
 	}
 	if locationErr != nil {
 		summaryFields["location_enrichment_error"] = locationErr.Error()
@@ -185,6 +174,58 @@ func (a *Analyzer) runERPCustomerCacheJob(ctx context.Context, job models.Job) (
 		fmt.Sprintf("Job '%s': completed, %s", job.Name, summaryMsg), "", "")
 
 	return &run, nil
+}
+
+type customerLocationStats struct {
+	withAddress, provinces, coordinates, unknown, pending int
+	byPrecision                                           map[string]int
+}
+
+func summarizeCustomerLocations(customers []models.CachedCustomer) customerLocationStats {
+	stats := customerLocationStats{byPrecision: map[string]int{}}
+	for _, customer := range customers {
+		if UntrustedText(customer.DIA_CHI) == "" {
+			continue
+		}
+		stats.withAddress++
+		switch {
+		case customer.Province == nil:
+			stats.pending++
+		case *customer.Province == "":
+			stats.unknown++
+		default:
+			stats.provinces++
+		}
+		if customer.Lat != nil && customer.Long != nil {
+			stats.coordinates++
+			stats.byPrecision[customer.LocationPrecision]++
+		}
+	}
+	return stats
+}
+
+func (s customerLocationStats) message(total int) string {
+	msg := fmt.Sprintf("Đã đồng bộ %d khách hàng từ ERP. %d khách có địa chỉ: xác định được tỉnh/thành và miền cho %d khách, có tọa độ cho %d khách", total, s.withAddress, s.provinces, s.coordinates)
+	if s.coordinates > 0 {
+		var levels []string
+		for _, level := range []struct{ key, label string }{
+			{LocationPrecisionStreet, "theo số nhà/đường"}, {LocationPrecisionWard, "theo phường/xã"},
+			{LocationPrecisionDistrict, "theo quận/huyện"}, {LocationPrecisionProvince, "lấy điểm đại diện của tỉnh"},
+			{"", "ước tính cũ chưa rõ mức chính xác"},
+		} {
+			if n := s.byPrecision[level.key]; n > 0 {
+				levels = append(levels, fmt.Sprintf("%d %s", n, level.label))
+			}
+		}
+		msg += " (" + strings.Join(levels, ", ") + ")"
+	}
+	if s.unknown > 0 {
+		msg += fmt.Sprintf(". %d địa chỉ AI không đủ căn cứ để xác định tỉnh", s.unknown)
+	}
+	if s.pending > 0 {
+		msg += fmt.Sprintf(". Còn %d khách chờ AI xử lý địa chỉ ở lần chạy sau", s.pending)
+	}
+	return msg
 }
 
 // coalesceFalse normalizes Cloudify's "empty" sentinels to "". Empty fields can
