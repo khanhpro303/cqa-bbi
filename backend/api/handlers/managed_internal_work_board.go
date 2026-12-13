@@ -26,61 +26,77 @@ type boardListRequest struct {
 }
 
 func CreateInternalWorkBoardList(c *gin.Context) {
+	createBoardList(c, casework.Kind, writeBoardListError)
+}
+
+func createBoardList(c *gin.Context, caseKind string, writeError func(*gin.Context, error)) {
 	var request boardListRequest
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
 	if err := c.ShouldBindJSON(&request); err != nil {
-		writeBoardListError(c, casework.ErrManagedInvalid)
+		writeError(c, casework.ErrManagedInvalid)
 		return
 	}
 	list, err := casework.CreateBoardList(c.Request.Context(), casework.BoardListInput{
 		TenantID: middleware.GetTenantID(c), UserID: middleware.GetUserID(c),
-		Name: request.Name, Status: request.Status, Color: request.Color,
+		CaseKind: caseKind, Name: request.Name, Status: request.Status, Color: request.Color,
 	})
 	if err != nil {
-		writeBoardListError(c, err)
+		writeError(c, err)
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"list": list})
 }
 
 func UpdateInternalWorkBoardList(c *gin.Context) {
+	updateBoardList(c, casework.Kind, writeBoardListError)
+}
+
+func updateBoardList(c *gin.Context, caseKind string, writeError func(*gin.Context, error)) {
 	var request boardListRequest
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
 	if err := c.ShouldBindJSON(&request); err != nil {
-		writeBoardListError(c, casework.ErrManagedInvalid)
+		writeError(c, casework.ErrManagedInvalid)
 		return
 	}
 	list, err := casework.UpdateBoardList(c.Request.Context(), casework.BoardListInput{
 		TenantID: middleware.GetTenantID(c), UserID: middleware.GetUserID(c), ListID: c.Param("listId"),
-		Name: request.Name, Status: request.Status, Color: request.Color,
+		CaseKind: caseKind, Name: request.Name, Status: request.Status, Color: request.Color,
 	})
 	if err != nil {
-		writeBoardListError(c, err)
+		writeError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"list": list})
 }
 
 func DeleteInternalWorkBoardList(c *gin.Context) {
-	if err := casework.DeleteBoardList(c.Request.Context(), middleware.GetTenantID(c), c.Param("listId")); err != nil {
-		writeBoardListError(c, err)
+	deleteBoardList(c, casework.Kind, writeBoardListError)
+}
+
+func deleteBoardList(c *gin.Context, caseKind string, writeError func(*gin.Context, error)) {
+	if err := casework.DeleteBoardListFor(c.Request.Context(), middleware.GetTenantID(c), caseKind, c.Param("listId")); err != nil {
+		writeError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
 func ReorderInternalWorkBoardLists(c *gin.Context) {
+	reorderBoardLists(c, casework.Kind, writeBoardListError)
+}
+
+func reorderBoardLists(c *gin.Context, caseKind string, writeError func(*gin.Context, error)) {
 	var request struct {
 		ListIDs []string `json:"list_ids"`
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
 	if err := c.ShouldBindJSON(&request); err != nil || len(request.ListIDs) == 0 || len(request.ListIDs) > casework.BoardMaxLists {
-		writeBoardListError(c, casework.ErrManagedInvalid)
+		writeError(c, casework.ErrManagedInvalid)
 		return
 	}
-	lists, err := casework.ReorderBoardLists(c.Request.Context(), middleware.GetTenantID(c), request.ListIDs)
+	lists, err := casework.ReorderBoardListsFor(c.Request.Context(), middleware.GetTenantID(c), caseKind, request.ListIDs)
 	if err != nil {
-		writeBoardListError(c, err)
+		writeError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"lists": lists})

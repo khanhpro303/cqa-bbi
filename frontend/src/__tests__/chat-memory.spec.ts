@@ -56,7 +56,14 @@ describe('ChatMemory page', () => {
   it('opens on the complaints tab', async () => {
     const wrapper = shallowMount(ChatMemory, { global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true } })
     await flushPromises()
-    expect((wrapper.vm as any).tab).toBe('cases')
+    const vm = wrapper.vm as any
+    expect(vm.tab).toBe('cases')
+    expect(wrapper.getComponent({ name: 'ManagedInternalWorkBoard' }).props('caseKind')).toBe('complaint')
+    expect(wrapper.findComponent({ name: 'CasesPanel' }).exists()).toBe(false)
+    vm.complaintView = 'list'
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'ManagedInternalWorkBoard' }).exists()).toBe(false)
+    expect(wrapper.findComponent({ name: 'CasesPanel' }).exists()).toBe(true)
     expect(mocks.get).not.toHaveBeenCalledWith('/tenants/tenant-1/chat-memory/profiles', expect.anything())
   })
 
@@ -270,7 +277,7 @@ describe('ChatMemory page', () => {
     expect(wrapper.text()).toContain('cm_delete_search_cleanup_pending')
     expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/chat-memory/profiles', expect.anything())
     expect(mocks.get).toHaveBeenCalledWith('/tenants/tenant-1/chat-memory/sessions', expect.anything())
-    expect(wrapper.getComponent({ name: 'CasesPanel' }).props('deletedSessionId')).toBe('s1')
+    expect(wrapper.getComponent({ name: 'ManagedInternalWorkBoard' }).props('deletedSessionId')).toBe('s1')
   })
 
   it('shows a status conflict without clearing the retained session', async () => {

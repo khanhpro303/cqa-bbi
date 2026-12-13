@@ -3,11 +3,11 @@
     ref="rootRef"
     class="work-board"
     :style="boardHeight ? { '--board-height': `${boardHeight}px` } : undefined"
-    aria-label="Bảng việc nội bộ"
+    :aria-label="isComplaint ? 'Bảng khiếu nại' : 'Bảng việc nội bộ'"
   >
     <div class="work-board-toolbar">
-      <v-text-field v-model="search" placeholder="Tìm việc, mã hoặc nhân viên" prepend-inner-icon="mdi-magnify" clearable hide-details
-        density="compact" variant="solo-filled" flat class="board-search" aria-label="Tìm việc, mã hoặc nhân viên" />
+      <v-text-field v-model="search" :placeholder="searchLabel" prepend-inner-icon="mdi-magnify" clearable hide-details
+        density="compact" variant="solo-filled" flat class="board-search" :aria-label="searchLabel" />
       <v-menu v-model="filterMenu" :close-on-content-click="false" location="bottom start">
         <template #activator="{ props: menuProps }">
           <v-btn v-bind="menuProps" variant="tonal" class="board-filter-button" aria-label="Bộ lọc" data-testid="managed-work-filters">
@@ -16,7 +16,7 @@
           </v-btn>
         </template>
         <v-card min-width="300" class="pa-3">
-          <v-select v-model="scopeFilter" :items="scopeOptions" label="Phạm vi" hide-details density="compact" class="mb-3" />
+          <v-select v-model="scopeFilter" :items="availableScopes" label="Phạm vi" hide-details density="compact" class="mb-3" />
           <v-select v-model="assigneeFilter" :items="assigneeOptions" label="Người phụ trách" hide-details density="compact" clearable />
           <div class="d-flex justify-end mt-3">
             <v-btn variant="text" size="small" :disabled="!activeFilterCount" @click="assigneeFilter = ''; scopeFilter = 'all'">Bỏ lọc</v-btn>
@@ -28,7 +28,7 @@
         Quá hạn<span v-if="overdueCount" class="ml-1 font-weight-bold">{{ overdueCount }}</span>
       </v-btn>
       <div class="board-summary">
-        <span>{{ filteredItems.length }} việc</span>
+        <span>{{ filteredItems.length }} {{ itemLabel }}</span>
         <v-progress-circular v-if="loading" indeterminate size="14" width="2" />
       </div>
       <v-spacer class="board-spacer" />
@@ -93,9 +93,9 @@
               >
               <h2 v-else class="work-list-title" :class="{ 'work-list-title--editable': canEditLists }" :title="canEditLists ? 'Bấm để đổi tên' : list.name"
                 @click="startRename(list)">{{ list.name }}</h2>
-              <div v-if="list.name !== statusLabels[list.status]" class="work-list-status">{{ statusLabels[list.status] }}</div>
+              <div v-if="list.name !== columnStatusLabels[list.status]" class="work-list-status">{{ columnStatusLabels[list.status] }}</div>
             </div>
-            <span class="work-list-count" :aria-label="`${visibleCards[list.id]?.length ?? 0} việc`">{{ visibleCards[list.id]?.length ?? 0 }}</span>
+            <span class="work-list-count" :aria-label="`${visibleCards[list.id]?.length ?? 0} ${itemLabel}`">{{ visibleCards[list.id]?.length ?? 0 }}</span>
             <v-btn icon="mdi-arrow-collapse-horizontal" size="x-small" variant="text" class="work-list-action" :aria-label="`Thu gọn cột ${list.name}`"
               @click="toggleCollapse(list.id)" />
             <v-menu location="bottom end">
@@ -136,6 +136,8 @@
                 :overdue="isOverdue(item)"
                 :lifted="drag?.kind === 'card' && drag.id === item.id && drag.lifted"
                 :saving="Boolean(saving[item.id])"
+                :can-move="canMoveCard"
+                :show-due-date="!isComplaint"
                 :can-move-up="index > 0"
                 :can-move-down="index < (visibleCards[list.id]?.length ?? 0) - 1"
                 @open="openDetail(item)"
@@ -148,7 +150,7 @@
             </div>
           </template>
           <div v-if="placeholderBefore(list.id, null)" class="work-card-placeholder" :style="{ blockSize: `${placeholderHeight}px` }" aria-hidden="true" />
-          <div v-if="!visibleCards[list.id]?.length && !placeholderBefore(list.id, null)" class="work-list-empty">Chưa có việc</div>
+          <div v-if="!visibleCards[list.id]?.length && !placeholderBefore(list.id, null)" class="work-list-empty">Chưa có {{ itemLabel }}</div>
         </div>
         <footer v-if="!isCollapsed(list.id) && list.status === 'open' && options.can_create" class="work-list-footer">
           <v-btn variant="text" prepend-icon="mdi-plus" class="work-list-add-card" block @click="openCreate(list)">Thêm việc</v-btn>
@@ -160,13 +162,13 @@
         <v-form v-else class="work-list-new-form" @submit.prevent="addList">
           <v-text-field v-model="newList.name" label="Tên cột" maxlength="60" density="compact" hide-details="auto" autofocus
             :error-messages="newList.error" data-testid="board-new-list-name" @keydown.esc="newList.open = false" />
-          <v-select v-model="newList.status" :items="statusOptions" label="Thẻ trong cột này là việc" density="compact" hide-details class="mt-2" />
+          <v-select v-model="newList.status" :items="columnStatusOptions" :label="`Thẻ trong cột này là ${itemLabel}`" density="compact" hide-details class="mt-2" />
           <div class="work-color-grid mt-2">
             <button v-for="color in boardColors" :key="color.value" type="button" class="work-color-swatch"
               :class="{ 'work-color-swatch--active': newList.color === color.value }" :style="{ background: color.hex }"
               :title="color.title" :aria-label="`Màu ${color.title}`" @click="newList.color = color.value" />
           </div>
-          <p class="work-list-new-hint">Kéo thẻ vào cột này sẽ chuyển việc sang “{{ statusLabels[newList.status] }}”.</p>
+          <p class="work-list-new-hint">Kéo thẻ vào cột này sẽ chuyển {{ itemLabel }} sang “{{ columnStatusLabels[newList.status] }}”.</p>
           <div class="d-flex ga-2">
             <v-btn type="submit" color="primary" :loading="newList.saving" data-testid="board-new-list-save">Thêm cột</v-btn>
             <v-btn variant="text" @click="newList.open = false">Hủy</v-btn>
@@ -175,7 +177,18 @@
       </section>
     </div>
 
-    <CaseDialog v-model="detailDialog" :tenant-id="tenantId" :case-id="selectedId" case-kind="internal_work" :can-manage-assignees="false" :managed-version="selectedVersion" @saved="load" />
+    <CaseDialog
+      v-model="detailDialog"
+      :tenant-id="tenantId"
+      :case-id="selectedId"
+      :case-kind="caseKind"
+      :can-manage-assignees="false"
+      :managed-version="selectedVersion"
+      :deleted-session-id="deletedSessionId"
+      @saved="load"
+      @open-session="emit('open-session', $event)"
+      @open-conversation="emit('open-conversation', $event)"
+    />
     <v-dialog v-model="createDialog" max-width="720" persistent>
       <v-card><v-card-title>Tạo việc nội bộ</v-card-title><v-card-text>
         <v-alert v-if="createTarget" type="info" variant="tonal" density="compact" class="mb-3">Việc mới sẽ nằm ở cột “{{ createTarget.name }}”.</v-alert>
@@ -212,12 +225,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { isAxiosError } from 'axios'
+import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { readJsonStorage, writeJsonStorage } from '../../utils/storage'
 import CaseDialog from './CaseDialog.vue'
 import InternalWorkBoardCard from './InternalWorkBoardCard.vue'
-import { inheritedReminderChannelLabel, managedReminderChannelLabel, type ManagedReminderChannel } from './labels'
+import { inheritedReminderChannelLabel, managedReminderChannelLabel, waitingHours, type CustomerCase, type ManagedReminderChannel } from './labels'
 import {
   arrangeBoard, boardColorHex, boardColors, defaultBoardLists, normalizeBoardLists, normalizeRanks, pinCard, positionBetween,
   setCardRanks, statusLabels, statusOptions, type BoardList, type BoardRanks, type WorkStatus,
@@ -227,6 +241,7 @@ export interface ManagedWorkItem {
   id: string; status: WorkStatus; title: string; detail?: string; receipt_code?: string; work_ref?: string; batch_id?: string
   creator_user_id?: string; assignee_id?: string; assignee_name?: string; due_at?: string | null; eta?: string | null; position?: number; version: number
   next_reminder_at?: string | null; attachment_count?: number; created_at?: string
+  customer_name?: string; customer_code?: string
 }
 interface EmployeeOption { user_id: string; whitelist_id: string; name: string; job_title?: string; department?: string }
 interface DeliveryGroupOption { id: string; name: string }
@@ -236,10 +251,33 @@ type DragState = { kind: 'card'; id: string; fromList: string; originBefore: str
 // beforeId is the card the dragged card goes above; null means the end of the list.
 type CardDropTarget = { listId: string; beforeId: string | null }
 
-const props = defineProps<{ tenantId: string }>()
+const props = withDefaults(defineProps<{
+  tenantId: string
+  caseKind?: 'internal_work' | 'complaint'
+  canMoveCards?: boolean
+  deletedSessionId?: string
+}>(), { caseKind: 'internal_work', canMoveCards: true })
+const emit = defineEmits<{
+  'open-session': [id: string]
+  'open-conversation': [item: CustomerCase]
+}>()
 const authStore = useAuthStore()
+const { t } = useI18n()
+const isComplaint = computed(() => props.caseKind === 'complaint')
+const itemLabel = computed(() => isComplaint.value ? 'khiếu nại' : 'việc')
+const searchLabel = computed(() => isComplaint.value ? t('cc_search') : 'Tìm việc, mã hoặc nhân viên')
+const columnStatusOptions = computed(() => isComplaint.value
+  ? statusOptions.map(option => ({ ...option, title: t(`cc_status_${option.value}`) }))
+  : statusOptions)
+const columnStatusLabels = computed(() => isComplaint.value
+  ? Object.fromEntries(columnStatusOptions.value.map(option => [option.value, option.title]))
+  : statusLabels)
+const initialLists = () => defaultBoardLists.map(list => ({
+  ...list, name: columnStatusLabels.value[list.status] ?? list.name,
+}))
+const boardBase = computed(() => `/tenants/${props.tenantId}/${isComplaint.value ? 'customer-cases/board' : 'internal-work-board'}`)
 const items = ref<ManagedWorkItem[]>([])
-const lists = ref<BoardList[]>(defaultBoardLists.map(list => ({ ...list })))
+const lists = ref<BoardList[]>(initialLists())
 const ranks = ref<BoardRanks>({})
 // Cards with a move on its way to the server; they cannot be moved again until it answers.
 const saving = ref<Record<string, true>>({})
@@ -264,6 +302,9 @@ const emptyDraft = () => ({ title: '', detail: '', assigneeIds: [] as string[], 
 const draft = ref(emptyDraft())
 
 const scopeOptions = [{ title: 'Tất cả được xem', value: 'all' }, { title: 'Việc của tôi', value: 'mine' }, { title: 'Tôi đã giao', value: 'created' }]
+const availableScopes = computed(() => isComplaint.value
+  ? [scopeOptions[0]!, { title: 'Khiếu nại của tôi', value: 'mine' }]
+  : scopeOptions)
 // The backend accepts 60 minutes to 7 days between reminders.
 const recurrenceOptions = [{ title: 'Không lặp', value: 0 }, { title: 'Mỗi giờ', value: 60 }, { title: 'Mỗi ngày', value: 1440 }, { title: 'Mỗi tuần', value: 10080 }]
 const requiredRules = [(value: string) => Boolean(value.trim()) || 'Thông tin này là bắt buộc']
@@ -288,9 +329,16 @@ const assigneeOptions = computed(() => [...new Map(items.value.filter(item => it
 // Cards of every status the board has a list for; cancelled work only shows with a "cancelled" list.
 const boardStatuses = computed(() => new Set(lists.value.map(list => list.status)))
 const filteredItems = computed(() => {
-  const query = search.value.trim().toLocaleLowerCase('vi'), currentUserId = authStore.user?.id || ''
+  const searchValue = search.value?.trim() || ''
+  const query = (isComplaint.value ? searchValue.replace(/^#\s*/, '') : searchValue).toLocaleLowerCase('vi')
+  const currentUserId = authStore.user?.id || ''
+  const searchText = (item: ManagedWorkItem) => {
+    const fields = [item.title, item.detail, item.receipt_code, item.work_ref, item.assignee_name]
+    if (isComplaint.value) fields.push(item.customer_name, item.customer_code)
+    return fields.join(' ').toLocaleLowerCase('vi')
+  }
   return items.value.filter(item => boardStatuses.value.has(item.status)
-    && (!query || [item.title, item.detail, item.receipt_code, item.work_ref, item.assignee_name].join(' ').toLocaleLowerCase('vi').includes(query))
+    && (!query || searchText(item).includes(query))
     && (!assigneeFilter.value || item.assignee_id === assigneeFilter.value)
     && (scopeFilter.value !== 'mine' || item.assignee_id === currentUserId)
     && (scopeFilter.value !== 'created' || item.creator_user_id === currentUserId)
@@ -309,7 +357,10 @@ const visibleCards = computed(() => {
 const serverLists = computed(() => lists.value.length > 0 && !lists.value.some(list => list.id.startsWith('default-')))
 
 // Collapsed columns are a personal view setting.
-const collapsedKey = computed(() => authStore.user?.id ? `cqa:internal-work:collapsed:${props.tenantId}:${authStore.user.id}` : '')
+const canMoveCard = computed(() => !isComplaint.value || (props.canMoveCards && serverLists.value))
+const collapsedKey = computed(() => authStore.user?.id
+  ? `cqa:${isComplaint.value ? 'complaint' : 'internal-work'}:collapsed:${props.tenantId}:${authStore.user.id}`
+  : '')
 const collapsed = ref<string[]>([])
 watch(collapsedKey, key => {
   const saved = key ? readJsonStorage<unknown>(key) : null
@@ -325,25 +376,32 @@ let loadSeq = 0, loadedSeq = 0
 async function load() {
   const seq = ++loadSeq; loading.value = true; loadError.value = ''
   try {
-    const [listResponse, optionsResponse] = await Promise.all([api.get(`/tenants/${props.tenantId}/managed-internal-work`), api.get(`/tenants/${props.tenantId}/managed-internal-work/options`)])
+    const [listResponse, optionsResponse] = await Promise.all([
+      api.get(isComplaint.value ? boardBase.value : `/tenants/${props.tenantId}/managed-internal-work`),
+      isComplaint.value ? undefined : api.get(`/tenants/${props.tenantId}/managed-internal-work/options`),
+    ])
     if (seq !== loadSeq) return
-    items.value = Array.isArray(listResponse.data?.items) ? listResponse.data.items : []
+    const cards = isComplaint.value ? listResponse.data?.data : listResponse.data?.items
+    items.value = Array.isArray(cards) ? cards : []
     const savedLists = normalizeBoardLists(listResponse.data?.lists)
-    lists.value = savedLists.length ? savedLists : defaultBoardLists.map(list => ({ ...list }))
+    lists.value = savedLists.length ? savedLists : initialLists()
     ranks.value = normalizeRanks(listResponse.data?.placements)
     loadedSeq = seq
     canEditLists.value = savedLists.length > 0 && listResponse.data?.can_edit_lists === true
-    options.value = {
+    if (optionsResponse) options.value = {
       can_create: Boolean(optionsResponse.data?.can_create),
       employees: Array.isArray(optionsResponse.data?.employees) ? optionsResponse.data.employees : [],
       groups: Array.isArray(optionsResponse.data?.groups) ? optionsResponse.data.groups : [],
       reminder_channels: Array.isArray(optionsResponse.data?.reminder_channels) ? optionsResponse.data.reminder_channels : [],
     }
-  } catch (error) { if (seq === loadSeq) loadError.value = apiError(error, 'Không tải được bảng việc nội bộ.') }
+  } catch (error) { if (seq === loadSeq) loadError.value = apiError(error, isComplaint.value ? 'Không tải được bảng khiếu nại.' : 'Không tải được bảng việc nội bộ.') }
   finally { if (seq === loadSeq) { loading.value = false; void nextTick(measure) } }
 }
 function isActive(status: string) { return status === 'open' || status === 'in_progress' }
-function isOverdue(item: ManagedWorkItem) { return isActive(item.status) && Boolean(item.due_at) && Date.parse(item.due_at!) < Date.now() }
+function isOverdue(item: ManagedWorkItem) {
+  if (isComplaint.value) return isActive(item.status) && Boolean(item.created_at) && waitingHours(item.created_at!) >= 24
+  return isActive(item.status) && Boolean(item.due_at) && Date.parse(item.due_at!) < Date.now()
+}
 
 // ---- Fit the board inside the window: the page stops scrolling and lists scroll on their own.
 function measure() {
@@ -522,7 +580,7 @@ function onDrop(event: DragEvent) {
  * card's place are saved together or not at all.
  */
 async function placeCard(item: ManagedWorkItem, list: BoardList, beforeId: string | null) {
-  if (saving.value[item.id]) return
+  if (!canMoveCard.value || saving.value[item.id]) return
   const cards = (visibleCards.value[list.id] ?? []).filter(card => card.id !== item.id)
   const index = beforeId ? cards.findIndex(card => card.id === beforeId) : cards.length
   // The card it was dropped above left the list meanwhile: do not guess another place.
@@ -538,7 +596,9 @@ async function placeCard(item: ManagedWorkItem, list: BoardList, beforeId: strin
     if (at >= 0 && own[at - 1]?.id === prev?.id && own[at + 1]?.id === next?.id) return
   }
   if (list.status === 'cancelled' && item.status !== 'cancelled') {
-    const yes = await ask('Hủy việc này?', `“${item.title}” sẽ chuyển sang Đã hủy và bot ngừng nhắc việc này.`, 'Hủy việc')
+    const yes = isComplaint.value
+      ? await ask('Đóng khiếu nại này?', `“${item.title}” sẽ chuyển sang ${columnStatusLabels.value.cancelled}.`, 'Đóng khiếu nại')
+      : await ask('Hủy việc này?', `“${item.title}” sẽ chuyển sang Đã hủy và bot ngừng nhắc việc này.`, 'Hủy việc')
     if (!yes) return
   }
   saving.value = { ...saving.value, [item.id]: true }
@@ -562,8 +622,8 @@ async function saveCardMove(item: ManagedWorkItem, list: BoardList, prev?: Manag
   ranks.value = pinCard(ranks.value, item.id, list.id, positionBetween(prev && keys[prev.id], next && keys[next.id]))
   item.status = list.status
   try {
-    const { data } = await api.put(`/tenants/${props.tenantId}/internal-work-board/cards/${item.id}`, {
-      list_id: list.id, before_id: next?.id ?? '', from_status: previousItem.status, version: previousItem.version,
+    const { data } = await api.put(`${boardBase.value}/cards/${item.id}`, {
+      list_id: list.id, before_id: next?.id ?? '', from_status: previousItem.status, version: isComplaint.value ? 0 : previousItem.version,
     })
     if (previousItem.status !== list.status) showSnack(`Đã chuyển sang ${list.name}`, 'success')
     // A reload finished while saving may already show later changes by
@@ -618,7 +678,7 @@ async function move(item: ManagedWorkItem, status: WorkStatus, listName = status
 }
 
 // ---- List changes (owners and admins)
-const listsBase = () => `/tenants/${props.tenantId}/internal-work-board/lists`
+const listsBase = () => `${boardBase.value}/lists`
 function startRename(list: BoardList) {
   if (!canEditLists.value) return
   renamingId.value = list.id
@@ -695,8 +755,11 @@ async function addList() {
 }
 async function askDeleteList(list: BoardList) {
   const fallback = lists.value.find(other => other.id !== list.id && other.status === list.status)
-  const where = fallback ? `Các thẻ trong cột sẽ về cột “${fallback.name}”.` : 'Các việc đã hủy sẽ không còn hiện trên bảng.'
-  if (!(await ask(`Xóa cột “${list.name}”?`, `${where} Việc và trạng thái của việc không thay đổi.`, 'Xóa cột'))) return
+  const where = fallback
+    ? `Các thẻ trong cột sẽ về cột “${fallback.name}”.`
+    : isComplaint.value ? 'Các khiếu nại đã đóng sẽ không còn hiện trên bảng.' : 'Các việc đã hủy sẽ không còn hiện trên bảng.'
+  const statusHint = isComplaint.value ? 'Khiếu nại và trạng thái của khiếu nại vẫn giữ nguyên.' : 'Việc và trạng thái của việc không thay đổi.'
+  if (!(await ask(`Xóa cột “${list.name}”?`, `${where} ${statusHint}`, 'Xóa cột'))) return
   try {
     await api.delete(`${listsBase()}/${list.id}`)
     lists.value = lists.value.filter(other => other.id !== list.id)
