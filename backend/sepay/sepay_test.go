@@ -1,0 +1,184 @@
+package sepay
+
+import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+)
+
+const samplePayload = `{"id":92704,"gateway":"Vietcombank","transactionDate":"2024-07-02 11:08:33","accountNumber":"1017588888","subAccount":"","code":"KH0123","content":"KH0123 chuyen tien","transferType":"in","description":"NGUYEN VAN A chuyen tien","transferAmount":5000000,"accumulated":105000000,"referenceCode":"FT24012345678"}`
+
+func sign(secret string, ts int64, body string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(strconv.FormatInt(ts, 10) + "." + body))
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func TestVerifyHMAC(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	secret := "0123456789abcdef0123"
+	auth := Auth{Type: AuthHMAC, Secret: secret}
+	ts := now.Unix()
+	good := Headers{Signature: sign(secret, ts, samplePayload), Timestamp: strconv.FormatInt(ts, 10)}
+	if err := Verify(auth, good, []byte(samplePayload), now); err != nil {
+		t.Fatalf("valid signature rejected: %v", err)
+	}
+	// One byte of the body changed: the signature no longer matches.
+	tampered := strings.Replace(samplePayload, "5000000", "9000000", 1)
+	if err := Verify(auth, good, []byte(tampered), now); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("tampered body: got %v", err)
+	}
+	wrongKey := Headers{Signature: sign("another-secret-0000", ts, samplePayload), Timestamp: good.Timestamp}
+	if err := Verify(auth, wrongKey, []byte(samplePayload), now); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("wrong key: got %v", err)
+	}
+	old := ts - 6*60
+	stale := Headers{Signature: sign(secret, old, samplePayload), Timestamp: strconv.FormatInt(old, 10)}
+	if err := Verify(auth, stale, []byte(samplePayload), now); !errors.Is(err, ErrExpired) {
+		t.Fatalf("stale timestamp: got %v", err)
+	}
+	if err := Verify(auth, Headers{}, []byte(samplePayload), now); !errors.Is(err, ErrMissingAuth) {
+		t.Fatalf("no headers: got %v", err)
+	}
+}
+
+func TestVerifyFailsClosedWithoutSecret(t *testing.T) {
+	now := time.Now()
+	h := Headers{Signature: sign("", now.Unix(), samplePayload), Timestamp: strconv.FormatInt(now.Unix(), 10)}
+	for _, typ := range []string{AuthHMAC, AuthAPIKey} {
+		if err := Verify(Auth{Type: typ}, h, []byte(samplePayload), now); !errors.Is(err, ErrNotConfigured) {
+			t.Fatalf("%s with empty secret: got %v", typ, err)
+		}
+	}
+}
+
+func TestVerifyAPIKey(t *testing.T) {
+	auth := Auth{Type: AuthAPIKey, Secret: "key-1234567890abcd"}
+	now := time.Now()
+	if err := Verify(auth, Headers{Authorization: "Apikey key-1234567890abcd"}, nil, now); err != nil {
+		t.Fatalf("valid key rejected: %v", err)
+	}
+	if err := Verify(auth, Headers{Authorization: "Apikey nope"}, nil, now); !errors.Is(err, ErrBadAPIKey) {
+		t.Fatalf("wrong key: got %v", err)
+	}
+	if err := Verify(auth, Headers{Authorization: "Bearer key-1234567890abcd"}, nil, now); !errors.Is(err, ErrMissingAuth) {
+		t.Fatalf("wrong scheme: got %v", err)
+	}
+}
+
+func TestParsePayload(t *testing.T) {
+	p, err := ParsePayload([]byte(samplePayload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx := p.Transaction("t1", []byte(samplePayload), time.Now())
+	if tx.SePayID != 92704 || tx.TransferAmount != 5000000 || tx.TransferType != "in" || tx.Code != "KH0123" {
+		t.Fatalf("unexpected row: %+v", tx)
+	}
+	// transactionDate is Vietnam time; stored in UTC.
+	if got := tx.TransactionDate.Format(time.RFC3339); got != "2024-07-02T04:08:33Z" {
+		t.Fatalf("transaction date = %s", got)
+	}
+	// null code, numbers as strings.
+	if p, err := ParsePayload([]byte(`{"id":"7","transferType":"out","transferAmount":"1200","code":null}`)); err != nil || p.ID != 7 || p.TransferAmount != 1200 || p.Code != "" {
+		t.Fatalf("lenient parse: %+v %v", p, err)
+	}
+	for _, bad := range []string{`{}`, `{"id":1,"transferType":"sideways","transferAmount":1}`, `not json`} {
+		if _, err := ParsePayload([]byte(bad)); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+}
+
+func TestConfigFilters(t *testing.T) {
+	cfg, err := NormalizeConfig([]byte(`{"directions":["in","IN"],"accounts":[{"number":"1017 588 888","label":"VCB công ty"},{"number":"VA-001"}],"min_amount":100000}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Directions) != 1 || len(cfg.Accounts) != 2 || cfg.Accounts[0].Number != "1017588888" || cfg.Accounts[1].Number != "VA001" {
+		t.Fatalf("normalized %+v", cfg)
+	}
+	base := models.SePayTransaction{TransferType: "in", TransferAmount: 500000, AccountNumber: "1017588888"}
+	if !cfg.Accepts(base) {
+		t.Fatal("matching transfer rejected")
+	}
+	out := base
+	out.TransferType = "out"
+	small := base
+	small.TransferAmount = 99999
+	other := base
+	other.AccountNumber = "999"
+	va := other
+	va.SubAccount = "VA001"
+	for name, tx := range map[string]models.SePayTransaction{"out": out, "small": small, "other account": other} {
+		if cfg.Accepts(tx) {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+	if !cfg.Accepts(va) {
+		t.Fatal("VA in the list rejected")
+	}
+	if _, err := NormalizeConfig([]byte(`{"directions":[]}`)); err == nil {
+		t.Fatal("no direction accepted")
+	}
+	if !ParseConfig("").Accepts(base) {
+		t.Fatal("default config should take money in on every account")
+	}
+}
+
+func TestRenderNotice(t *testing.T) {
+	p, _ := ParsePayload([]byte(samplePayload))
+	tx := p.Transaction("t1", []byte(samplePayload), time.Now())
+	tpl, _ := engine.LookupTaskPrompt(engine.PromptSePayTransferAlert)
+	cfg := Config{Directions: []string{"in"}, Accounts: []Account{{Number: "1017588888", Label: "VCB công ty"}}}
+	got := RenderNotice(tpl.Instructions, cfg, tx, "Cửa hàng An (KH0123)", false)
+	for _, want := range []string{"Tiền vào 5.000.000đ", "VCB công ty (••8888)", "KH0123 chuyen tien", "Mã thanh toán: KH0123", "Khách: Cửa hàng An (KH0123)", "105.000.000đ", "11:08 02/07/2024", "FT24012345678"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("notice lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "1017588888") {
+		t.Fatalf("full account number in notice:\n%s", got)
+	}
+	tx.Code, tx.Accumulated, tx.ReferenceCode = "", 0, ""
+	got = RenderNotice(tpl.Instructions, Config{}, tx, "", true)
+	for _, gone := range []string{"Mã thanh toán", "Khách:", "Số dư", "tham chiếu"} {
+		if strings.Contains(got, gone) {
+			t.Fatalf("empty line %q kept:\n%s", gone, got)
+		}
+	}
+	if !strings.HasPrefix(got, TestNotice) || !strings.Contains(got, "Vietcombank ••8888") {
+		t.Fatalf("test notice:\n%s", got)
+	}
+}
+
+func TestFormatForEscapesHTMLOutputs(t *testing.T) {
+	text := "💰 Tiền vào 1đ\nNội dung CK: <b>x</b> & y"
+	if m := FormatFor("zalo", text); m.Body != text || m.Subject != "" {
+		t.Fatalf("zalo: %+v", m)
+	}
+	if m := FormatFor("telegram", text); strings.Contains(m.Body, "<b>") {
+		t.Fatalf("telegram not escaped: %s", m.Body)
+	}
+	m := FormatFor("email", text)
+	if strings.Contains(m.Body, "<b>x") || !strings.Contains(m.Body, "<br>") || m.Subject != "💰 Tiền vào 1đ" {
+		t.Fatalf("email: %+v", m)
+	}
+}
+
+func TestFormatVNDAndMask(t *testing.T) {
+	if FormatVND(5000000) != "5.000.000đ" || FormatVND(999) != "999đ" || FormatVND(0) != "0đ" {
+		t.Fatal(FormatVND(5000000), FormatVND(999))
+	}
+	if MaskAccount("1017588888") != "••8888" || MaskAccount("12") != "12" {
+		t.Fatal(MaskAccount("1017588888"))
+	}
+}

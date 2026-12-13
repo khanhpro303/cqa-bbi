@@ -20,11 +20,13 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/jobevents"
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"github.com/vietbui/chat-quality-agent/opsreport"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/vietbui/chat-quality-agent/reconciliationjob"
+	"github.com/vietbui/chat-quality-agent/sepay"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -34,7 +36,7 @@ var jobCancelFuncs sync.Map
 type CreateJobRequest struct {
 	Name            string          `json:"name" binding:"required,min=2,max=255"`
 	Description     string          `json:"description"`
-	JobType         string          `json:"job_type" binding:"required,oneof=qc_analysis classification chatbot_toggle erp_product_cache erp_customer_cache ops_daily_report reconciliation_send customer_debt_report"`
+	JobType         string          `json:"job_type" binding:"required,oneof=qc_analysis classification chatbot_toggle erp_product_cache erp_customer_cache ops_daily_report reconciliation_send customer_debt_report sepay_transfer_notify"`
 	InputChannelIDs []string        `json:"input_channel_ids"`
 	RulesContent    string          `json:"rules_content"`
 	RulesConfig     json.RawMessage `json:"rules_config"`
@@ -46,7 +48,7 @@ type CreateJobRequest struct {
 	OutputCron      string          `json:"output_cron"`
 	OutputAt        *time.Time      `json:"output_at"`
 	NotifyOnError   *bool           `json:"notify_on_error"`
-	ScheduleType    string          `json:"schedule_type" binding:"required,oneof=cron after_sync manual"`
+	ScheduleType    string          `json:"schedule_type" binding:"required,oneof=cron after_sync manual event"`
 	ScheduleCron    string          `json:"schedule_cron"`
 }
 
@@ -112,6 +114,26 @@ func CreateJob(c *gin.Context) {
 		req.OutputSchedule, req.OutputCron, req.OutputAt = "none", "", nil
 		req.InputChannelIDs = nil
 		_ = json.Unmarshal([]byte(inputChannels), &req.InputChannelIDs)
+	}
+
+	if req.JobType == sepay.JobType {
+		cfg, err := sepay.NormalizeConfig(req.RulesConfig)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
+			return
+		}
+		if req.Outputs == nil || len(req.Outputs) == 0 || string(req.Outputs) == "null" || string(req.Outputs) == "[]" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "Chọn ít nhất một nơi nhận thông báo (nhóm Zalo, Telegram hoặc email)."})
+			return
+		}
+		req.RulesConfig = json.RawMessage(cfg.JSON())
+		req.ScheduleType, req.ScheduleCron = jobevents.ScheduleType, ""
+		req.OutputSchedule, req.OutputCron, req.OutputAt = "instant", "", nil
+		req.InputChannelIDs = nil
+		req.RulesContent, req.SkipConditions, req.AIProvider, req.AIModel = "", "", "", ""
+	} else if req.ScheduleType == jobevents.ScheduleType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "Loại tác vụ này không chạy theo sự kiện."})
+		return
 	}
 
 	if req.JobType == CustomerDebtJobType {
@@ -299,6 +321,37 @@ func UpdateJob(c *gin.Context) {
 		}
 	}
 
+	if job.JobType == sepay.JobType || requestedType == sepay.JobType {
+		if job.JobType != sepay.JobType {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "Không đổi được sang loại tác vụ này; hãy tạo tác vụ mới."})
+			return
+		}
+		for _, key := range []string{"type", "schedule_type", "schedule_cron", "input_channel_ids", "rules_content", "skip_conditions", "ai_provider", "ai_model"} {
+			delete(req, key)
+		}
+		if v, ok := req["rules_config"]; ok {
+			encoded, _ := json.Marshal(v)
+			if s, isString := v.(string); isString {
+				encoded = []byte(s)
+			}
+			cfg, err := sepay.NormalizeConfig(encoded)
+			if err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
+				return
+			}
+			req["rules_config"] = cfg.JSON()
+		}
+		if v, ok := req["outputs"]; ok {
+			if list, isList := v.([]interface{}); isList && len(list) == 0 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "Chọn ít nhất một nơi nhận thông báo (nhóm Zalo, Telegram hoặc email)."})
+				return
+			}
+		}
+	} else if st, _ := req["schedule_type"].(string); st == jobevents.ScheduleType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": "Loại tác vụ này không chạy theo sự kiện."})
+		return
+	}
+
 	if job.JobType == CustomerDebtJobType || requestedType == CustomerDebtJobType {
 		if job.JobType != CustomerDebtJobType {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "customer_debt_job_type_fixed"})
@@ -421,6 +474,7 @@ func DeleteJob(c *gin.Context) {
 	db.DB.Where("job_id = ? AND tenant_id = ?", jobID, tenantID).Delete(&models.JobRun{})
 	db.DB.Where("job_id = ? AND tenant_id = ?", jobID, tenantID).Delete(&models.AIUsageLog{})
 	db.DB.Where("job_id = ? AND tenant_id = ?", jobID, tenantID).Delete(&models.NotificationLog{})
+	db.DB.Where("job_id = ? AND tenant_id = ?", jobID, tenantID).Delete(&models.JobEventDelivery{})
 	db.DB.Where("id = ? AND tenant_id = ?", jobID, tenantID).Delete(&models.Job{})
 
 	// Reload cron jobs after deletion
@@ -526,6 +580,11 @@ func TestRunJob(c *gin.Context) {
 		return
 	}
 
+	if job.JobType == sepay.JobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Tác vụ này tự chạy khi SePay báo có giao dịch. Hãy dùng nút \"Gửi thử\" trong trang tác vụ."})
+		return
+	}
+
 	if job.JobType == CustomerDebtJobType {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy chạy từ trang tác vụ công nợ khách hàng."})
 		return
@@ -576,6 +635,11 @@ func TriggerJob(c *gin.Context) {
 	}
 	if job.JobType == reconciliationjob.JobType {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Hãy dùng nút \"Gửi ngay\" trong trang tác vụ."})
+		return
+	}
+
+	if job.JobType == sepay.JobType {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Tác vụ này tự chạy khi SePay báo có giao dịch. Hãy dùng nút \"Gửi thử\" trong trang tác vụ."})
 		return
 	}
 

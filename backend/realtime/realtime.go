@@ -31,6 +31,10 @@ const (
 	EventCRMGroupMembersUpdated       = "crm_group_members_updated"
 	EventCRMPersonalZaloGroupsUpdated = "crm_personal_zalo_groups_updated"
 	EventSalesMissionsUpdated         = "sales_missions_updated"
+	// EventJobEventsUpdated fires when an event-triggered job handled or
+	// re-sent an event (e.g. a SePay transfer notice), and when a new SePay
+	// transaction arrives.
+	EventJobEventsUpdated = "job_events_updated"
 )
 
 func channelName(tenantID string) string {

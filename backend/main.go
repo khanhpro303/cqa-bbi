@@ -22,6 +22,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/dropship"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/jobevents"
 	"github.com/vietbui/chat-quality-agent/knowledge"
 	"github.com/vietbui/chat-quality-agent/opsreport"
 	"github.com/vietbui/chat-quality-agent/pancakelabels"
@@ -29,7 +30,9 @@ import (
 	"github.com/vietbui/chat-quality-agent/recommend"
 	"github.com/vietbui/chat-quality-agent/reconciliationjob"
 	"github.com/vietbui/chat-quality-agent/salesmissions"
+	"github.com/vietbui/chat-quality-agent/sepay"
 	"github.com/vietbui/chat-quality-agent/workers"
+	"gorm.io/gorm"
 )
 
 var version = "v1"
@@ -190,6 +193,14 @@ func main() {
 	recSendRunner := reconciliationjob.NewRunner(cfg, handlers.NewPersonalZaloReconciliationSender(cfg))
 	engine.RegisterJobRunner(reconciliationjob.JobType, recSendRunner.RunScheduled)
 	handlers.SetReconciliationSendRunner(recSendRunner)
+
+	// "Báo tiền chuyển khoản (SePay)": jobs whose schedule is an event. SePay
+	// webhooks store each bank transaction and fire it at these jobs; the
+	// re-drive loop finishes transactions a restart interrupted.
+	jobevents.Register(sepay.Spec(func() *gorm.DB { return db.DB }))
+	sepayCtx, stopSePay := context.WithCancel(context.Background())
+	defer stopSePay()
+	go sepay.NewProcessor(db.DB).RunRedrive(sepayCtx)
 
 	// Product recommendations: nightly refresh of taste vectors (Jobs page
 	// type product_recommendations) and the page's manual refresh.

@@ -15,6 +15,7 @@
         </template>
         <template #[`item.2`]>
           <CustomerDebtConfigFields v-if="isCustomerDebt" v-model="form.debt_config" />
+          <SePayNotifyConfig v-else-if="isSePay" v-model:config="form.sepay_config" :tenant-id="tenantId" />
           <RecSendRecipients v-else-if="isRecSend" v-model:config="form.rec_config" :tenant-id="tenantId" />
           <StepRules v-else-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
           <StepOutputSchedule v-else-if="isErpCache" v-model:form="form" />
@@ -22,6 +23,12 @@
         </template>
         <template #[`item.3`]>
           <CustomerDebtSchedule v-if="isCustomerDebt" v-model:schedule-type="form.schedule_type" v-model:schedule-cron="form.schedule_cron" />
+          <div v-else-if="isSePay">
+            <div class="text-body-2 text-medium-emphasis mb-4">
+              Nhóm Zalo cần là nhóm GMF đã liên kết với Zalo OA (mục CRM): bot của OA sẽ gửi tin vào nhóm đó.
+            </div>
+            <StepOutput v-model:form="form" event-mode />
+          </div>
           <RecSendFileMessage v-else-if="isRecSend" v-model:config="form.rec_config" :tenant-id="tenantId" />
           <StepChatbotChannels v-else-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
           <StepConfirm v-else-if="isErpCache" v-model:form="form" />
@@ -37,6 +44,17 @@
             <p>{{ $t('debt_refresh_schedule') }} · {{ form.schedule_type === 'cron' ? form.schedule_cron : $t('schedule_manual') }}</p>
           </div>
           <RecSendSchedule v-else-if="isRecSend" v-model:config="form.rec_config" :tenant-id="tenantId" />
+          <div v-else-if="isSePay" class="text-body-2">
+            <h3 class="text-subtitle-1 font-weight-bold mb-2">{{ form.name }}</h3>
+            <p>Chạy khi nào · Ngay khi SePay báo có giao dịch</p>
+            <p>Loại giao dịch · {{ form.sepay_config.directions.map((d: string) => d === 'in' ? 'Tiền vào' : 'Tiền ra').join(', ') }}</p>
+            <p>Tài khoản · {{ form.sepay_config.accounts.length ? form.sepay_config.accounts.length + ' tài khoản đã chọn' : 'Mọi tài khoản SePay gửi về' }}</p>
+            <p>Từ số tiền · {{ form.sepay_config.min_amount > 0 ? formatVND(form.sepay_config.min_amount) : 'Mọi số tiền' }}</p>
+            <p>Nơi nhận · {{ sepayOutputCount }} nơi nhận</p>
+            <v-alert type="info" variant="tonal" density="compact" class="mt-2">
+              Sau khi tạo, mở tác vụ và bấm "Gửi thử" để xem tin mẫu trong nhóm.
+            </v-alert>
+          </div>
           <StepOutputSchedule v-else-if="form.job_type === 'chatbot_toggle'" v-model:form="form" />
           <StepOutput v-else v-model:form="form" />
         </template>
@@ -94,6 +112,8 @@ import RecSendRecipients from '../../components/ReconciliationSend/RecSendRecipi
 import RecSendFileMessage from '../../components/ReconciliationSend/RecSendFileMessage.vue'
 import RecSendSchedule from '../../components/ReconciliationSend/RecSendSchedule.vue'
 import RecSendReview from '../../components/ReconciliationSend/RecSendReview.vue'
+import SePayNotifyConfig from '../../components/SePayNotify/SePayNotifyConfig.vue'
+import { EVENT_SCHEDULE, SEPAY_TRANSFER_NOTIFY, defaultSePayConfig, formatVND, sepayConfigProblem } from '../../utils/sepay-notify'
 import CustomerDebtConfigFields from '../../components/CustomerDebt/CustomerDebtConfigFields.vue'
 import CustomerDebtSchedule from '../../components/CustomerDebt/CustomerDebtSchedule.vue'
 import { CUSTOMER_DEBT_REPORT, customerDebtConfigProblem, defaultCustomerDebtConfig } from '../../utils/customer-debt'
@@ -115,14 +135,26 @@ const isErpCache = computed(() => form.value.job_type === 'erp_product_cache' ||
 
 const isRecSend = computed(() => form.value.job_type === RECONCILIATION_SEND_JOB)
 const isCustomerDebt = computed(() => form.value.job_type === CUSTOMER_DEBT_REPORT)
+const isSePay = computed(() => form.value.job_type === SEPAY_TRANSFER_NOTIFY)
+const sepayOutputCount = computed(() => {
+  try { return JSON.parse(form.value.outputs || '[]').length } catch { return 0 }
+})
 const debtProblem = computed(() => isCustomerDebt.value ? customerDebtConfigProblem(form.value.debt_config) : '')
 const lastStep = computed(() => {
   if (isErpCache.value) return 3
-  if (isCustomerDebt.value) return 4
+  if (isCustomerDebt.value || isSePay.value) return 4
   return form.value.job_type === 'chatbot_toggle' || isRecSend.value ? 5 : 6
 })
 
 const canProceed = computed(() => {
+  if (isSePay.value) {
+    switch (step.value) {
+      case 1: return form.value.name.trim().length >= 2
+      case 2: return !sepayConfigProblem(form.value.sepay_config)
+      case 3: return sepayOutputCount.value > 0 && form.value.outputs_validated === true
+      default: return true
+    }
+  }
   if (isCustomerDebt.value) {
     if (step.value === 1) return form.value.name.trim().length >= 2
     if (step.value === 2) return !debtProblem.value
@@ -190,6 +222,14 @@ const canProceed = computed(() => {
 })
 
 const validationMessage = computed(() => {
+  if (isSePay.value) {
+    switch (step.value) {
+      case 1: return t('validation_min_chars', { min: 2 })
+      case 2: return sepayConfigProblem(form.value.sepay_config)
+      case 3: return sepayOutputCount.value === 0 ? 'Thêm ít nhất một nơi nhận tin' : 'Bấm Test ở từng nơi nhận trước khi tiếp tục'
+      default: return ''
+    }
+  }
   if (isCustomerDebt.value) {
     if (step.value === 1) return t('validation_min_chars', { min: 2 })
     return t(debtProblem.value || 'debt_validation_schedule')
@@ -248,6 +288,7 @@ const form = ref({
   schedule_cron: '0 7 * * *',
   rec_config: defaultRecConfig(),
   debt_config: defaultCustomerDebtConfig(),
+  sepay_config: defaultSePayConfig(),
 })
 
 watch(() => form.value.job_type, (type, previous) => {
@@ -260,6 +301,9 @@ watch(() => form.value.job_type, (type, previous) => {
     if (!form.value.description) form.value.description = 'Báo cáo vận hành hằng ngày cho trưởng phòng Sale và CS.'
   } else if (previous === 'ops_daily_report') {
     form.value.rules_config = '[]'
+  }
+  if (type === SEPAY_TRANSFER_NOTIFY && !form.value.description) {
+    form.value.description = 'Báo vào nhóm ngay khi có tiền chuyển vào tài khoản công ty.'
   }
   if (type === RECONCILIATION_SEND_JOB && !form.value.description) {
     form.value.description = 'Gửi file đối soát hằng tháng cho khách.'
@@ -275,6 +319,14 @@ if (route.query.template === 'messenger-insights') {
 }
 
 const stepItems = computed(() => {
+  if (isSePay.value) {
+    return [
+      { title: t('job_wizard_step_type'), value: 1 },
+      { title: 'Báo giao dịch nào', value: 2 },
+      { title: 'Gửi vào đâu', value: 3 },
+      { title: t('job_wizard_step_confirm'), value: 4 },
+    ]
+  }
   if (isCustomerDebt.value) {
     return [
       { title: t('job_wizard_step_type'), value: 1 },
@@ -334,6 +386,22 @@ async function submitJob() {
         output_schedule: 'none',
         schedule_type: form.value.schedule_type,
         schedule_cron: form.value.schedule_type === 'cron' ? form.value.schedule_cron : '',
+      })
+      await router.push(`/${tenantId.value}/jobs/${job.id}`)
+      return
+    }
+    if (isSePay.value) {
+      const job = await jobStore.createJob(tenantId.value, {
+        name: form.value.name,
+        description: form.value.description,
+        job_type: SEPAY_TRANSFER_NOTIFY,
+        input_channel_ids: [],
+        rules_config: form.value.sepay_config,
+        outputs: JSON.parse(form.value.outputs || '[]'),
+        notify_on_error: false,
+        output_schedule: 'instant',
+        schedule_type: EVENT_SCHEDULE,
+        schedule_cron: '',
       })
       await router.push(`/${tenantId.value}/jobs/${job.id}`)
       return

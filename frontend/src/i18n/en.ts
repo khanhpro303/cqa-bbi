@@ -422,6 +422,7 @@ export default {
   ai_config: 'AI Configuration',
   analysis_settings: 'Analysis',
   work_calendar_tab: 'Work calendar',
+  sepay_tab: 'Bank (SePay)',
   delivery_geography_tab: 'Delivery geography',
   work_calendar_title: 'Work calendar',
   work_calendar_intro: 'Choose working days and holidays used to calculate the estimated delivery date for approved Cloudify orders.',

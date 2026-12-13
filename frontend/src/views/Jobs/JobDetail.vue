@@ -3,6 +3,7 @@
   <RecommendationJob v-else-if="job?.job_type === 'product_recommendations'" :job="job" :tenant-id="tenantId" @updated="job = $event" />
   <CustomerDebtJob v-else-if="job?.job_type === CUSTOMER_DEBT_REPORT" :key="job.id" :job="job as Job" :tenant-id="tenantId" />
   <ReconciliationSendJob v-else-if="job?.job_type === 'reconciliation_send'" :job="job" :tenant-id="tenantId" @updated="job = $event" />
+  <SePayNotifyJob v-else-if="job?.job_type === 'sepay_transfer_notify'" :job="job" :tenant-id="tenantId" @updated="job = $event" />
   <div v-else>
     <!-- Header -->
     <div class="d-flex align-center mb-4 flex-wrap ga-1" style="min-width: 0;">
@@ -1289,6 +1290,7 @@
 import ProductGroupingJob from '../../components/ProductGroupingJob.vue'
 import RecommendationJob from '../../components/RecommendationJob.vue'
 import ReconciliationSendJob from '../../components/ReconciliationSend/ReconciliationSendJob.vue'
+import SePayNotifyJob from '../../components/SePayNotify/SePayNotifyJob.vue'
 import CustomerDebtJob from '../../components/CustomerDebt/CustomerDebtJob.vue'
 import { CUSTOMER_DEBT_REPORT } from '../../utils/customer-debt'
 import OpsReportJobCard from '../../components/ops-report/OpsReportJobCard.vue'
