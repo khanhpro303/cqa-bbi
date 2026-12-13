@@ -3390,7 +3390,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				historySender = payload.Sender.ID
 			}
 			var runRes agents.RunResult
-			runRes, err = nativeRuntime.Run(ctx, agents.RunInput{
+			nativeCtx := ctx
+			if turnTier == agents.TierPrivate && matchedGroup.ZaloGroupID == "" {
+				nativeCtx = withSePayCollectedOAInbox(ctx, payload, *matchedChannel, zaloCreds, activeSessionID)
+			}
+			runRes, err = nativeRuntime.Run(nativeCtx, agents.RunInput{
 				Agent: agentPlan.Selection.Agent, Tier: turnTier, SessionID: langflowSessionID, SenderID: payload.Sender.ID,
 				Input: langflowInput, SystemPrompt: systemPromptToUse,
 				History:         chatmemory.ConversationTurns(ctx, sessionID, msgID, input, historySender),

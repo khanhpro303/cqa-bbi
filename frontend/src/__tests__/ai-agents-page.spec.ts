@@ -8,6 +8,7 @@ import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import ToolHelp from '../components/ai-agents/ToolHelp.vue'
+import SePayConnectionCard from '../components/ai-agents/SePayConnectionCard.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import AIEngines from '../views/AIEngines.vue'
 import { useAuthStore } from '../stores/auth'
@@ -108,6 +109,33 @@ beforeEach(() => {
 })
 
 describe('Agents AI page', () => {
+  it('shows the SePay connection only to workspace administrators', async () => {
+    const admin = shallowMount(AIAgents, stubs)
+    await flushPromises()
+    expect(admin.getComponent(SePayConnectionCard).props('tenantId')).toBe('tenant-1')
+    admin.unmount()
+
+    setRole('member')
+    useAuthStore().tenantPerms.permissions = { ai_agents: 'r' }
+    const member = shallowMount(AIAgents, stubs)
+    await flushPromises()
+    expect(member.find('[data-testid="panel-agents"]').exists()).toBe(true)
+    expect(member.findComponent(SePayConnectionCard).exists()).toBe(false)
+    member.unmount()
+  })
+
+  it('shows SePay as a configured capability for an agent with no ERP tools', async () => {
+    mocks.get.mockImplementation(routeGet({
+      '/tenants/tenant-1/ai-agents': { agents: [{ ...staffAgent, runtime: 'native', tools: [], options: { sepay_lookup: true } }] },
+    }))
+    const wrapper = shallowMount(AIAgents, stubs)
+    await flushPromises()
+    const agent = wrapper.get('[data-testid="agent-row-tro-ly-noi-bo"]')
+    expect(agent.text()).toContain('SePay')
+    expect(agent.text()).not.toContain('ag_no_tools')
+    wrapper.unmount()
+  })
+
   it('lists agents, teams and every chat channel with who answers', async () => {
     const wrapper = shallowMount(AIAgents, stubs)
     await flushPromises()
@@ -349,6 +377,53 @@ describe('Agent editor', () => {
     mocks.post.mockResolvedValue({ data: { id: 'n1', name: 'Bot native' } })
     await vm.save()
     expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/ai-agents', expect.objectContaining({ runtime: 'native', provider: '9router', model: 'cx/gpt-5' }))
+  })
+
+  it('enables SePay only for native staff agents and saves it as an agent option', async () => {
+    const wrapper = shallowMount(AgentEditorDialog, {
+      props: { ...base, runtimes: ['langflow', 'native'], modelValue: true, agentId: '' },
+      global: {
+        ...stubs.global,
+        stubs: {
+          VSwitch: {
+            props: ['modelValue', 'disabled'],
+            emits: ['update:modelValue'],
+            template: `<input type="checkbox" :disabled="disabled" :checked="modelValue" @change="$emit('update:modelValue', $event.target.checked)" />`,
+          },
+        },
+      },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    const sepay = () => wrapper.get<HTMLInputElement>('[data-testid="agent-sepay-lookup"]')
+
+    expect(sepay().element.disabled).toBe(true)
+    vm.draft.audience = 'staff'
+    await flushPromises()
+    expect(sepay().element.disabled).toBe(true)
+    vm.draft.runtime = 'native'
+    await flushPromises()
+    expect(sepay().element.disabled).toBe(false)
+    expect(sepay().element.checked).toBe(false)
+    await sepay().setValue(true)
+
+    vm.draft.name = 'Bot nội bộ'
+    vm.draft.key = 'bot-noi-bo'
+    vm.draft.provider = '9router'
+    vm.draft.model = 'cx/gpt-5'
+    vm.draft.system_prompt = 'Trả lời ngắn.'
+    vm.draft.options.max_tool_calls = 3
+    mocks.post.mockResolvedValue({ data: { id: 'staff-native', name: 'Bot nội bộ' } })
+    await vm.save()
+    expect(mocks.post.mock.calls[0][1].options).toEqual({ sepay_lookup: true, max_tool_calls: 3 })
+
+    vm.draft.audience = 'all'
+    await flushPromises()
+    expect(sepay().element.disabled).toBe(true)
+    expect(sepay().element.checked).toBe(false)
+    await vm.save()
+    expect(mocks.post.mock.calls[1][1].options).toEqual({ max_tool_calls: 3 })
+    wrapper.unmount()
   })
 
   it('offers the document tags and saves them in their stored form', async () => {

@@ -62,6 +62,8 @@ type Options struct {
 	MaxToolCalls int `json:"max_tool_calls,omitempty"`
 	// Temperature for the native runtime; nil = provider default.
 	Temperature *float64 `json:"temperature,omitempty"`
+	// SePayLookup enables read-only SePay tools on verified staff turns.
+	SePayLookup bool `json:"sepay_lookup,omitempty"`
 	// LegacySource names the AI Engine setting the prompt was copied from
 	// when the tenant moved to agents (see MigrateLegacy).
 	LegacySource string `json:"legacy_source,omitempty"`
@@ -96,6 +98,11 @@ func (a Agent) IsSales() bool { return a.Kind == KindSales }
 // Serves reports whether the agent may answer someone of audience.
 func (a Agent) Serves(audience string) bool {
 	return a.Audience == AudienceAll || a.Audience == audience
+}
+
+// SePayLookupEnabled is limited to agents that serve staff exclusively.
+func (a Agent) SePayLookupEnabled() bool {
+	return a.Options.SePayLookup && a.Audience == AudienceStaff && a.Runtime == RuntimeNative && a.Kind == ""
 }
 
 // HasTool reports whether the agent may call the MCP tool name.
@@ -308,6 +315,7 @@ func Normalize(a Agent) (Agent, error) {
 	if t := a.Options.Temperature; t != nil && (*t < 0 || *t > 2) {
 		return a, invalid("options.temperature", "từ 0 đến 2")
 	}
+	a.Options.SePayLookup = a.SePayLookupEnabled()
 	return a, nil
 }
 
