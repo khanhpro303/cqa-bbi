@@ -49,7 +49,21 @@
                     item-value="value"
                     :label="t('dropship_provider')"
                     :rules="requiredRules"
-                  />
+                  >
+                    <template #selection="{ item }">
+                      <div class="d-flex align-center ga-2">
+                        <CarrierLogo :provider="item.value" />
+                        <span>{{ item.label }}</span>
+                      </div>
+                    </template>
+                    <template #item="{ props: itemProps, item }">
+                      <v-list-item v-bind="itemProps" role="option">
+                        <template #prepend>
+                          <CarrierLogo :provider="item.value" class="mr-3" />
+                        </template>
+                      </v-list-item>
+                    </template>
+                  </v-select>
                 </v-col>
                 <v-col cols="12" md="4">
                   <v-select
@@ -248,9 +262,12 @@
             <v-expansion-panel v-for="shipment in visibleShipments" :key="shipment.id">
               <v-expansion-panel-title>
                 <div class="shipment-heading">
-                  <div>
-                    <div class="font-weight-bold">{{ providerName(shipment.provider) }} · {{ shipment.carrier_code || shipment.client_ref }}</div>
-                    <div class="text-caption text-medium-emphasis">{{ shipment.origin === 'carrier' ? t('dropship_source_carrier') : shipment.order_reference }}<template v-if="shipment.customer_code"> · {{ shipment.customer_code }}</template></div>
+                  <div class="d-flex align-center ga-3">
+                    <CarrierLogo :provider="shipment.provider" />
+                    <div class="text-break">
+                      <div class="font-weight-bold">{{ providerName(shipment.provider) }} · {{ shipment.carrier_code || shipment.client_ref }}</div>
+                      <div class="text-caption text-medium-emphasis">{{ shipment.origin === 'carrier' ? t('dropship_source_carrier') : shipment.order_reference }}<template v-if="shipment.customer_code"> · {{ shipment.customer_code }}</template></div>
+                    </div>
                   </div>
                   <div class="d-flex flex-wrap ga-2 justify-end">
                     <v-chip size="small" :color="shipmentStateColor(shipment.state)" variant="tonal">{{ shipment.sandbox ? t('dropship_sandbox') + ' · ' : '' }}{{ shippingStatus(shipment) }}</v-chip>
@@ -325,8 +342,8 @@
         <v-row v-else>
           <v-col v-for="connection in connections" :key="connection.provider" cols="12" md="6">
             <v-card height="100%" :class="{ 'opacity-70': !connection.available }">
-              <v-card-title class="d-flex align-center ga-2">
-                <v-icon>mdi-truck-outline</v-icon>
+              <v-card-title class="d-flex flex-wrap align-center ga-2">
+                <CarrierLogo :provider="connection.provider" />
                 <span>{{ providerName(connection.provider) }}</span>
                 <v-spacer />
                 <v-chip size="small" :color="connectionStatusColor(connection)" variant="tonal">
@@ -401,8 +418,9 @@
     <v-dialog v-model="identityDialog" max-width="520">
       <v-card>
         <v-card-title>{{ t('dropship_assign_identity') }}</v-card-title>
-        <v-card-subtitle v-if="identityShipment">
-          {{ providerName(identityShipment.provider) }} · {{ identityShipment.carrier_code }}
+        <v-card-subtitle v-if="identityShipment" class="d-flex align-center ga-2">
+          <CarrierLogo :provider="identityShipment.provider" />
+          <span>{{ providerName(identityShipment.provider) }} · {{ identityShipment.carrier_code }}</span>
         </v-card-subtitle>
         <v-card-text>
           <p class="text-body-2 mb-4">{{ t('dropship_assign_identity_help') }}</p>
@@ -438,7 +456,12 @@
               <dt class="field-label">{{ t('dropship_customer_code') }}</dt>
               <dd class="mb-2">{{ paymentShipment.customer_code }}</dd>
               <dt class="field-label">{{ t('dropship_order_ref') }}</dt>
-              <dd>{{ paymentShipment.origin === 'carrier' ? paymentShipment.carrier_reference || paymentShipment.carrier_code : paymentShipment.order_reference }}</dd>
+              <dd class="mb-2">{{ paymentShipment.origin === 'carrier' ? paymentShipment.carrier_reference || paymentShipment.carrier_code : paymentShipment.order_reference }}</dd>
+              <dt class="text-caption text-medium-emphasis">{{ t('dropship_provider') }}</dt>
+              <dd class="d-flex align-center ga-2">
+                <CarrierLogo :provider="paymentShipment.provider" />
+                <span>{{ providerName(paymentShipment.provider) }}</span>
+              </dd>
             </dl>
             <v-alert type="warning" variant="tonal" density="compact" class="mb-4">
               {{ t('dropship_payment_help', { amount: money(paymentShipment.debt_amount) }) }}
@@ -486,6 +509,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import api from '../api'
+import CarrierLogo from '../components/CarrierLogo.vue'
 import { useTenantEventRefresh } from '../composables/useTenantEvents'
 import { useAuthStore } from '../stores/auth'
 
