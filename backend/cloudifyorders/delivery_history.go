@@ -85,8 +85,8 @@ func PersonalZaloDeliverySummary(event models.CloudifyOrderEvent) []PersonalZalo
 	return deliveries
 }
 
-// Old delivery-list rows can show the shared event setting recorded by OA
-// when neither sender proceeded. Other OA reasons are not personal Zalo evidence.
+// For older delivery-list rows, surface OA's recorded setting as context.
+// The personal Zalo worker may have processed the event on a different tick.
 func personalZaloEventSkipReason(event models.CloudifyOrderEvent) string {
 	if event.InternbotDraftStatus != DeliverySkipped {
 		return ""
@@ -96,7 +96,7 @@ func personalZaloEventSkipReason(event models.CloudifyOrderEvent) string {
 	}
 	if IsDeliveryKind(event.Kind) && event.InternbotDraftProgress == "" && event.InternbotDraftAttempts == 0 &&
 		event.DeliveryStatus == DeliverySkipped && event.DeliveryNote == "kind_off" {
-		return "legacy_shared_kind_off"
+		return "legacy_oa_kind_off"
 	}
 	return ""
 }

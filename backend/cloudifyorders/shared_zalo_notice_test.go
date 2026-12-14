@@ -254,11 +254,11 @@ func TestDeliverySkipReasonsUseSettingsWhenProcessed(t *testing.T) {
 	}
 }
 
-func TestPersonalHistoryShowsLegacySharedSettingOnlyWhenSupported(t *testing.T) {
+func TestPersonalHistoryShowsLegacyOASettingAsContext(t *testing.T) {
 	event := models.CloudifyOrderEvent{Kind: KindDeliveryCompleted, DeliveryStatus: DeliverySkipped, DeliveryNote: "kind_off",
 		InternbotDraftStatus: DeliverySkipped}
 	got := PersonalZaloDeliverySummary(event)
-	if len(got) != 1 || !slices.Equal(got[0].Reasons, []string{"legacy_shared_kind_off"}) {
+	if len(got) != 1 || !slices.Equal(got[0].Reasons, []string{"legacy_oa_kind_off"}) {
 		t.Fatalf("legacy TB4 history = %+v", got)
 	}
 	unknown := ""
@@ -284,6 +284,41 @@ func TestPersonalHistoryKeepsTargetReasonsInTheirOwnRoute(t *testing.T) {
 		{Route: "chatbot", Status: DeliverySkipped, Reasons: []string{"empty_template", "personal_target_changed"}},
 		{Route: "internbot", Status: DeliverySkipped, Reasons: []string{"personal_target_changed"}},
 	}
+	if got := PersonalZaloDeliverySummary(event); !reflect.DeepEqual(got, want) {
+		t.Fatalf("history = %+v, want %+v", got, want)
+	}
+}
+
+func TestDisabledNewOrderNoticeRecordsKnownChatbotTarget(t *testing.T) {
+	database := internbotDraftTestDatabase(t)
+	const tenant = "dealer"
+	setSetting(t, database, tenant, KeyNotifyEnabled, "true")
+	setSetting(t, database, tenant, KeyNotifyKinds, KindOrderApproved)
+	settings, err := LoadSettings(database, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	event := models.CloudifyOrderEvent{ID: "created-disabled", TenantID: tenant, DedupKey: "created-disabled",
+		Kind: KindCreated, OrderCode: "DH900004", CustomerCode: "S084", CustomerERPLabel: "S084", Status: "1",
+		DeliveryStatus: DeliverySkipped, DeliveryNote: "kind_off", InternbotDraftStatus: DeliveryPending, CreatedAt: now}
+	if err := database.Create(&event).Error; err != nil {
+		t.Fatal(err)
+	}
+	sender := &fakeNoticeSender{fakeInternbotDraftSender: fakeInternbotDraftSender{t: t,
+		targets: []InternbotDraftRecipient{{GroupID: "customer-group", CustomerDelivery: true}}}}
+	for range 2 {
+		if err := deliverInternbotDrafts(t.Context(), database, tenant, settings, sender, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sender.lookups != 1 || len(sender.notices) != 0 || len(sender.sends) != 0 {
+		t.Fatalf("disabled Chatbot route should be recorded once without sending: %+v", sender)
+	}
+	if err := database.First(&event).Error; err != nil {
+		t.Fatal(err)
+	}
+	want := []PersonalZaloDelivery{{Route: "chatbot", Status: DeliverySkipped, Reasons: []string{"kind_off"}}}
 	if got := PersonalZaloDeliverySummary(event); !reflect.DeepEqual(got, want) {
 		t.Fatalf("history = %+v, want %+v", got, want)
 	}

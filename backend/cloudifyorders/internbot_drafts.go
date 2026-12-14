@@ -175,17 +175,28 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 		if err != nil {
 			return "", "", false, err
 		}
-		seen := map[string]bool{}
+		type recipientKey struct {
+			groupID string
+			skipped bool
+		}
+		seen := map[recipientKey]bool{}
 		usesReceipt := customerNoticeUsesReceipt(settings, event)
 		for _, recipient := range recipients {
-			if (recipient.CustomerDelivery && !customerEnabled) || (!recipient.CustomerDelivery && !draftEnabled) || seen[recipient.GroupID] {
+			if !recipient.CustomerDelivery && !draftEnabled {
 				continue
 			}
-			progress.Targets = append(progress.Targets, internbotDraftTarget{
-				Recipient: recipient,
-				TextOnly:  recipient.CustomerDelivery && !usesReceipt,
-			})
-			seen[recipient.GroupID] = true
+			skipCustomer := recipient.CustomerDelivery && !customerEnabled
+			// A history-only target must not consume the dedup key of an eligible send.
+			key := recipientKey{groupID: recipient.GroupID, skipped: skipCustomer}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			target := internbotDraftTarget{Recipient: recipient, TextOnly: recipient.CustomerDelivery && !usesReceipt}
+			if skipCustomer {
+				target.Stopped, target.SkipReason = DeliverySkipped, customerReason
+			}
+			progress.Targets = append(progress.Targets, target)
 		}
 		if len(progress.Targets) == 0 {
 			return DeliverySkipped, "no_personal_recipient", false, nil

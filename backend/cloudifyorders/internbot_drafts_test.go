@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image/png"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -132,6 +133,13 @@ func TestWatcherSendsInternbotDraftWithoutOANotifications(t *testing.T) {
 	got := events(t, database, "dealer")
 	if len(got) != 1 || got[0].DeliveryStatus != DeliverySkipped || got[0].InternbotDraftStatus != DeliverySent {
 		t.Fatalf("unexpected outbox state: %+v", got)
+	}
+	want := []PersonalZaloDelivery{
+		{Route: "chatbot", Status: DeliverySkipped, Reasons: []string{"notify_off"}},
+		{Route: "internbot", Status: DeliverySent},
+	}
+	if summary := PersonalZaloDeliverySummary(got[0]); !reflect.DeepEqual(summary, want) {
+		t.Fatalf("history = %+v, want %+v", summary, want)
 	}
 }
 

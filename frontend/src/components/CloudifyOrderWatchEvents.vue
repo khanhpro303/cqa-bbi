@@ -7,7 +7,7 @@
             v-if="event.orderCodes.length"
             :codes="event.orderCodes"
             :possibly-truncated="event.possiblyTruncated"
-            label="mã đơn"
+            :label="event.orderCodesLabel"
             data-testid="event-orders"
           />
           <span v-else>{{ event.DeliveryListCode || '—' }}</span>
@@ -208,14 +208,14 @@ function splitSavedCodes(value: string) {
 const rows = computed(() => props.events.map(event => {
   const date = new Date(event.CreatedAt)
   const validDate = Number.isFinite(date.getTime())
+  const isDelivery = deliveryNoticeKinds.some(kind => kind.value === event.Kind)
   return {
     ...event,
     orderCodes: event.OrderCodes?.length ? event.OrderCodes : splitSavedCodes(event.OrderCode),
     slipCodes: splitSavedCodes(event.ExportSlipCodes ?? ''),
+    orderCodesLabel: isDelivery ? 'mã đơn hoặc phiếu xuất' : 'mã đơn',
     // Legacy delivery events may have only the 64-character database preview.
-    possiblyTruncated: !event.OrderCodes?.length
-      && deliveryNoticeKinds.some(kind => kind.value === event.Kind)
-      && [...event.OrderCode].length === 64,
+    possiblyTruncated: !event.OrderCodes?.length && isDelivery && [...event.OrderCode].length === 64,
     time: validDate ? timeFormat.format(date) : '',
     date: validDate ? dateFormat.format(date) : '',
     change: eventChange(event),
@@ -283,14 +283,18 @@ function deliveryBadge(event: CloudifyWatchEvent) {
 
 function skipBadge(kind: string, reasons: string[]) {
   const details = reasons.flatMap(reason => {
-    if (reason === 'kind_off' || reason === 'legacy_shared_kind_off') {
+    if (reason === 'kind_off' || reason === 'legacy_oa_kind_off') {
       const option = [...orderNoticeKinds, ...deliveryNoticeKinds].find(item => item.value === kind)
       const name = option ? `mốc “${option.title}”` : 'mốc này'
+      if (reason === 'legacy_oa_kind_off') {
+        return [{
+          label: 'Bỏ qua',
+          detail: `Lịch sử Zalo cá nhân chưa ghi lý do. Khi xử lý qua OA, ${name} chưa được bật thông báo.`,
+        }]
+      }
       return [{
         label: option ? `Chưa bật báo ${option.badgeTitle}` : 'Chưa bật báo mốc này',
-        detail: reason === 'legacy_shared_kind_off'
-          ? `Lịch sử OA ghi nhận ${name} chưa bật. OA và Zalo cá nhân dùng chung cài đặt mốc.`
-          : `Khi xử lý, ${name} chưa được bật thông báo.`,
+        detail: `Khi xử lý, ${name} chưa được bật thông báo.`,
       }]
     }
     return Object.hasOwn(skipReasons, reason) ? [skipReasons[reason]] : []

@@ -242,7 +242,9 @@ describe('Cloudify order watch card', () => {
     snapshot.settings.delivery_notify_kinds = ['delivery_started', 'delivery_completed']
     snapshot.events = [
       { ...event, ID: 'tb4', Kind: 'delivery_completed', DeliveryNote: 'kind_off',
-        PersonalZaloDeliveries: [{ route: 'personal_zalo', status: 'skipped', reasons: ['legacy_shared_kind_off'] }] },
+        PersonalZaloDeliveries: [{ route: 'personal_zalo', status: 'skipped', reasons: ['kind_off'] }] },
+      { ...event, ID: 'tb4-legacy', Kind: 'delivery_completed', DeliveryNote: 'kind_off',
+        PersonalZaloDeliveries: [{ route: 'personal_zalo', status: 'skipped', reasons: ['legacy_oa_kind_off'] }] },
       { ...event, ID: 'tb3', Kind: 'delivery_started', DeliveryNote: 'kind_off',
         PersonalZaloDeliveries: [{ route: 'chatbot', status: 'skipped', reasons: ['kind_off'] }] },
       { ...event, ID: 'split', DeliveryNote: 'no_zalo_group',
@@ -256,11 +258,15 @@ describe('Cloudify order watch card', () => {
 
     wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
     await flushPromises()
-    const [tb4, tb3, split, unknown] = wrapper.findAll('[data-testid="watch-event"]')
+    const [tb4, legacy, tb3, split, unknown] = wrapper.findAll('[data-testid="watch-event"]')
     expect(tb4!.get('[data-delivery-status]').text()).toBe('Chưa bật báo đã giao')
     const personal = tb4!.get('[data-personal-zalo-status]')
     expect(personal.text()).toBe('Chưa bật báo đã giao')
-    expect(personal.attributes('aria-label')).toContain('Lịch sử OA ghi nhận mốc “Bảng kê hoàn thành (đã giao)” chưa bật')
+    expect(personal.attributes('aria-label')).toContain('mốc “Bảng kê hoàn thành (đã giao)” chưa được bật')
+    expect(legacy!.get('[data-delivery-status]').text()).toBe('Chưa bật báo đã giao')
+    const legacyPersonal = legacy!.get('[data-personal-zalo-status]')
+    expect(legacyPersonal.text()).toBe('Bỏ qua')
+    expect(legacyPersonal.attributes('aria-label')).toContain('Lịch sử Zalo cá nhân chưa ghi lý do. Khi xử lý qua OA')
     expect(personal.attributes('tabindex')).toBe('0')
     expect(personal.attributes('tag')).toBe('button')
     expect(tb3!.get('[data-delivery-status]').text()).toBe('Chưa bật báo đang giao')
@@ -290,7 +296,7 @@ describe('Cloudify order watch card', () => {
     const orders = full!.get('details[data-testid="event-orders"]')
     expect(orders.get('summary').text()).toContain('DH0566033')
     expect(orders.get('summary').text()).toContain('+6')
-    expect(orders.get('summary').attributes('aria-label')).toContain('xem thêm 6 mã đơn')
+    expect(orders.get('summary').attributes('aria-label')).toContain('xem thêm 6 mã đơn hoặc phiếu xuất')
     expect(orders.attributes('open')).toBeUndefined()
     expect(orders.findAll('li').map(node => node.text())).toContain('DH0566088')
     const slips = full!.get('[data-testid="event-export-slips"]')
