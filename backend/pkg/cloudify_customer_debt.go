@@ -109,9 +109,7 @@ func fetchCloudifyCustomerDebt(ctx context.Context, method string, target *url.U
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Cookie", session)
-	client := &http.Client{
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := cloudifyHTTPClient(0, true)
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {

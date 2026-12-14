@@ -101,10 +101,7 @@ func (c *CloudifyClient) callKW(ctx context.Context, session, model, method stri
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Cookie", session)
-	client := &http.Client{
-		Timeout:       60 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := cloudifyHTTPClient(60*time.Second, true)
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrCloudifyWriteNotSent, err)
 	}

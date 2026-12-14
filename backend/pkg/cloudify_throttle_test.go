@@ -1,0 +1,224 @@
+package pkg
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func textResponse(status int, body string) *http.Response {
+	return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}
+}
+
+func TestCloudifyEndpointName(t *testing.T) {
+	cases := map[string]string{
+		"/rest_api/private/danhmucvattuhanghoa/search":               "danhmucvattuhanghoa/search",
+		"/rest_api/private/saorders/25458/update":                    "saorders/:id/update",
+		"/web/dataset/call_kw/account.ex.don.dat.hang/search_read":   "call_kw/account.ex.don.dat.hang/search_read",
+		"/web/session/authenticate":                                  "web/session/authenticate",
+		"/rest_api/private/danhmucvattuhanghoa/lay_ton_kho_san_pham": "danhmucvattuhanghoa/lay_ton_kho_san_pham",
+	}
+	for path, want := range cases {
+		if got := cloudifyEndpointName(path); got != want {
+			t.Errorf("cloudifyEndpointName(%q) = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestCloudifyThrottle_CapsConcurrency(t *testing.T) {
+	gate := newCloudifyThrottle(1000, 1000, 2)
+	var inFlight, peak int32
+	rt := &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		n := atomic.AddInt32(&inFlight, 1)
+		for {
+			p := atomic.LoadInt32(&peak)
+			if n <= p || atomic.CompareAndSwapInt32(&peak, p, n) {
+				break
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+		atomic.AddInt32(&inFlight, -1)
+		return textResponse(200, `{"data":[]}`), nil
+	})}
+	client := &http.Client{Transport: rt}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, err := client.Post("https://erp.example/rest_api/private/danhmucvattuhanghoa/lay_ton_kho_san_pham", "application/json", strings.NewReader(`{}`))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}()
+	}
+	wg.Wait()
+	if peak > 2 {
+		t.Fatalf("expected at most 2 requests in flight, saw %d", peak)
+	}
+}
+
+func TestCloudifyThrottle_RateLimits(t *testing.T) {
+	gate := newCloudifyThrottle(20, 1, 10)
+	rt := &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return textResponse(200, `{}`), nil
+	})}
+	client := &http.Client{Transport: rt}
+	start := time.Now()
+	for i := 0; i < 5; i++ {
+		resp, err := client.Get("https://erp.example/rest_api/private/x/search")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	// 1 burst token + 4 more at 20/s ≈ 200ms.
+	if elapsed := time.Since(start); elapsed < 150*time.Millisecond {
+		t.Fatalf("5 requests at 20 rps with burst 1 took only %s", elapsed)
+	}
+}
+
+func TestCloudifyThrottle_RetriesBusyReadWithSameBody(t *testing.T) {
+	gate := newCloudifyThrottle(1000, 1000, 4)
+	var calls int32
+	var bodies []string
+	var mu sync.Mutex
+	rt := &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(b))
+		mu.Unlock()
+		if atomic.AddInt32(&calls, 1) == 1 {
+			resp := textResponse(http.StatusTooManyRequests, "busy")
+			resp.Header.Set("Retry-After", "0")
+			return resp, nil
+		}
+		return textResponse(200, `{"data":[]}`), nil
+	})}
+	client := &http.Client{Transport: rt}
+	req, _ := http.NewRequest(http.MethodPost, "https://erp.example/rest_api/private/danhmucvattuhanghoa/lay_ton_kho_san_pham", bytes.NewReader([]byte(`{"MA_HANG":"A"}`)))
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || calls != 2 {
+		t.Fatalf("expected one retry ending in 200, got status %d after %d calls", resp.StatusCode, calls)
+	}
+	if bodies[0] != bodies[1] || bodies[1] != `{"MA_HANG":"A"}` {
+		t.Fatalf("retry must resend the same body, got %q", bodies)
+	}
+}
+
+func TestCloudifyThrottle_DoesNotRetryOverloadedRead(t *testing.T) {
+	gate := newCloudifyThrottle(1000, 1000, 4)
+	var calls int32
+	rt := &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		atomic.AddInt32(&calls, 1)
+		return textResponse(http.StatusServiceUnavailable, "down"), nil
+	})}
+	resp, err := (&http.Client{Transport: rt}).Get("https://erp.example/rest_api/private/saorders/search")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if calls != 1 {
+		t.Fatalf("an overloaded ERP must not be asked again at once, got %d calls", calls)
+	}
+}
+
+func TestCloudifyThrottle_NeverRetriesWrites(t *testing.T) {
+	gate := newCloudifyThrottle(1000, 1000, 4)
+	var calls int32
+	rt := &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		atomic.AddInt32(&calls, 1)
+		resp := textResponse(http.StatusTooManyRequests, "busy")
+		resp.Header.Set("Retry-After", "0")
+		return resp, nil
+	})}
+	client := &http.Client{Transport: rt}
+	resp, err := client.Post("https://erp.example/rest_api/private/saorders/create", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if calls != 1 || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("a write must be sent once, got %d calls (status %d)", calls, resp.StatusCode)
+	}
+}
+
+func TestCloudifyThrottle_BusyAnswerPausesEveryone(t *testing.T) {
+	gate := newCloudifyThrottle(1000, 1000, 4)
+	now := time.Now()
+	gate.busy("erp.example", 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := gate.acquire(ctx, "other.example"); err != nil {
+		t.Fatal(err)
+	}
+	gate.release()
+	if waited := time.Since(now); waited > 100*time.Millisecond {
+		t.Fatalf("a pause for one host must not hold another host, waited %s", waited)
+	}
+	if err := gate.acquire(ctx, "erp.example"); err != nil {
+		t.Fatal(err)
+	}
+	gate.release()
+	if waited := time.Since(now); waited < 120*time.Millisecond {
+		t.Fatalf("expected callers to wait out the pause, waited %s", waited)
+	}
+	short, cancelShort := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancelShort()
+	gate.busy("erp.example", time.Second)
+	if err := gate.acquire(short, "erp.example"); err == nil {
+		gate.release()
+		t.Fatal("a caller whose deadline ends inside the pause must give up")
+	}
+}
+
+func TestCloudifyThrottle_HourlyCountLog(t *testing.T) {
+	gate := newCloudifyThrottle(1000, 1000, 4)
+	var logged []string
+	gate.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	clock := time.Date(2026, 12, 14, 9, 10, 0, 0, time.UTC)
+	gate.now = func() time.Time { return clock }
+	gate.count("danhmucvattuhanghoa/lay_ton_kho_san_pham")
+	gate.count("danhmucvattuhanghoa/lay_ton_kho_san_pham")
+	gate.count("danhmucvattuhanghoa/search")
+	if len(logged) != 0 {
+		t.Fatalf("nothing should be logged within the hour, got %q", logged)
+	}
+	clock = clock.Add(time.Hour)
+	gate.count("saorders/search")
+	want := "[cloudify] calls 2026-12-14 09:00: total=3 danhmucvattuhanghoa/lay_ton_kho_san_pham=2 danhmucvattuhanghoa/search=1"
+	if len(logged) != 1 || logged[0] != want {
+		t.Fatalf("unexpected hourly log %q", logged)
+	}
+}
+
+func TestCloudifyTransport_SkipsOnlyTestHosts(t *testing.T) {
+	for _, host := range []string{"127.0.0.1", "localhost", "::1", "erp.example.test", "erp.example"} {
+		if !isTestHost(host) {
+			t.Errorf("%s should count as a test host", host)
+		}
+	}
+	for _, host := range []string{"bbiapi.cloudify.vn", "bbi.cloudify.vn", "10.0.0.5", "example.com"} {
+		if isTestHost(host) {
+			t.Errorf("%s must be throttled", host)
+		}
+	}
+}
