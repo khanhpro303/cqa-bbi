@@ -83,13 +83,11 @@ func Ingest(ctx context.Context, database *gorm.DB, tenantID string, rows []map[
 				CustomerERPLabel: change.Order.CustomerERPLabel, CustomerERPID: change.Order.CustomerERPID,
 				CustomerName: truncate(change.Order.CustomerName, 255), PrevStatus: truncate(change.PrevStatus, 16),
 				Status: truncate(change.Order.Status, 16), OrderDate: truncate(change.Order.Date, 32),
-				Total: change.Order.Total, DeliveryStatus: DeliveryPending, CreatedAt: now,
+				Total: change.Order.Total, DeliveryStatus: DeliveryPending,
+				InternbotDraftStatus: DeliveryPending, CreatedAt: now,
 			}
 			if change.Kind == KindCreated {
 				event.ReceiptData = captureReceipt(rawByFingerprint[change.Order.Fingerprint])
-				if isDealerOrderDraft(event) {
-					event.InternbotDraftStatus = DeliveryPending
-				}
 			}
 			if change.Kind == KindUpdated {
 				// The lines of an edited order, for the group's priceless

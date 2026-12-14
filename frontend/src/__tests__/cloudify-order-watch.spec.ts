@@ -37,14 +37,14 @@ const payload = () => ({
   webhook: { has_secret: false, path: '/api/v1/webhooks/cloudify/tenant' },
   events: [
     { ID: 'e1', Kind: 'status_changed', OrderCode: 'ĐH1', CustomerCode: 'KH1', PrevStatus: '1', Status: '5', DeliveryStatus: 'skipped', DeliveryNote: 'notify_off', CreatedAt: '2026-11-18T06:10:00Z' },
-    { ID: 'e2', Kind: 'created', OrderCode: 'ĐH2', CustomerCode: 'KH2', PrevStatus: '', Status: '1', DeliveryStatus: 'sent', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
+    { ID: 'e2', Kind: 'created', OrderCode: 'ĐH2', CustomerCode: 'KH2', PrevStatus: '', Status: '1', DeliveryStatus: 'sent', DeliveryNote: '', PersonalZaloDeliveries: [{ route: 'chatbot', status: 'sent' }], CreatedAt: '2026-11-18T06:10:00Z' },
     { ID: 'e3', Kind: 'status_changed', OrderCode: 'ĐH3', CustomerCode: 'KH3', PrevStatus: '1', Status: '2', DeliveryStatus: 'sent', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
     { ID: 'e4', Kind: 'status_changed', OrderCode: 'ĐH4', CustomerCode: 'KH4', PrevStatus: '0', Status: '4', DeliveryStatus: 'pending', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
     { ID: 'e5', Kind: 'status_changed', OrderCode: 'ĐH5', CustomerCode: 'KH5', PrevStatus: '1', Status: '3', DeliveryStatus: 'failed', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
-    { ID: 'e6', Kind: 'updated', OrderCode: 'ĐH6', CustomerCode: 'KH6', PrevStatus: '1', Status: '1', DeliveryStatus: 'skipped', DeliveryNote: 'kind_off', CreatedAt: '2026-11-18T06:10:00Z' },
-    { ID: 'e7', Kind: 'order_approved', OrderCode: 'ĐH7', CustomerCode: 'KH7', PrevStatus: '', Status: '1', DeliveryStatus: 'sent', DeliveryNote: '', CreatedAt: '2026-11-18T06:10:00Z' },
+    { ID: 'e6', Kind: 'updated', OrderCode: 'ĐH6', CustomerCode: 'KH6', PrevStatus: '1', Status: '1', DeliveryStatus: 'skipped', DeliveryNote: 'no_zalo_group', CreatedAt: '2026-11-18T06:10:00Z' },
+    { ID: 'e7', Kind: 'order_approved', OrderCode: 'ĐH7', CustomerCode: 'KH7', PrevStatus: '', Status: '1', DeliveryStatus: 'sent', DeliveryNote: '', PersonalZaloDeliveries: [{ route: 'internbot', status: 'sent' }], CreatedAt: '2026-11-18T06:10:00Z' },
     { ID: 'e8', Kind: 'order_packed', OrderCode: 'ĐH8', CustomerCode: 'KH8', PrevStatus: '', Status: '1', DeliveryStatus: 'sent', DeliveryNote: '', ExportSlipCodes: 'PXK008', CreatedAt: '2026-11-18T06:10:00Z' },
-  ] as Array<Record<string, string>>,
+  ] as Array<Record<string, unknown>>,
 })
 let snapshot: ReturnType<typeof payload>
 let saveResponse: Promise<{ data: ReturnType<typeof payload> }> | undefined
@@ -226,6 +226,10 @@ describe('Cloudify order watch card', () => {
     expect(events).toContain('Tắt thông báo')
     expect(wrapper.get('[data-delivery-status="skipped"]').attributes('aria-label')).toContain('Chưa bật nhắn khách')
     expect(events).toContain('Đã gửi')
+    expect(events).toContain('Không có nhóm OA')
+    expect(wrapper.get('[data-personal-zalo-route="chatbot"]').text()).toBe('Chatbot · Đã gửi')
+    expect(wrapper.get('[data-personal-zalo-route="internbot"]').text()).toBe('Internbot · Đã gửi')
+    expect(wrapper.findAll('[data-testid="watch-events"] tbody tr td:nth-child(6)').some(cell => cell.text() === '—')).toBe(true)
     await wrapper.get('[data-testid="save-watch"]').trigger('click')
     await flushPromises()
     expect(puts).toHaveLength(1)

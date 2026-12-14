@@ -40,14 +40,18 @@ func TestOrderProgressPersonalNoticePolicy(t *testing.T) {
 		KeyDeliveryNotifyEnabled: "true",
 		KeyDeliveryNotifyKinds:   KindDeliveryStarted,
 	})
-	for _, kind := range []string{KindOrderApproved, KindOrderPacked, KindDeliveryStarted} {
-		if !personalNoticeEnabled(settings, kind) {
-			t.Fatalf("%s notice unexpectedly disabled", kind)
+	now := time.Now()
+	order := models.CloudifyOrderEvent{Kind: KindOrderApproved, CreatedAt: now}
+	packed := models.CloudifyOrderEvent{Kind: KindOrderPacked, CreatedAt: now}
+	delivery := models.CloudifyOrderEvent{Kind: KindDeliveryStarted, CreatedAt: now}
+	for _, event := range []models.CloudifyOrderEvent{order, packed, delivery} {
+		if reason := customerNoticeSkipReason(settings, event, now); reason != "" {
+			t.Fatalf("%s notice unexpectedly disabled: %s", event.Kind, reason)
 		}
 	}
 	settings.WatchEnabled = false
-	if personalNoticeEnabled(settings, KindOrderApproved) || personalNoticeEnabled(settings, KindOrderPacked) ||
-		!personalNoticeEnabled(settings, KindDeliveryStarted) {
+	if customerNoticeSkipReason(settings, order, now) != "watch_off" || customerNoticeSkipReason(settings, packed, now) != "watch_off" ||
+		customerNoticeSkipReason(settings, delivery, now) != "" {
 		t.Fatalf("order and delivery watch switches leaked across notice kinds: %+v", settings)
 	}
 	for kind, want := range map[string]string{
@@ -521,7 +525,8 @@ func TestStatusChangedGroupsMatchingTransitionsByParent(t *testing.T) {
 		t.Fatalf("status delivery = %d, %v", done, err)
 	}
 	want := "STATUS DH1234567 Đang thực hiện>Hủy bỏ 30đ\nCác đơn con: DH1234567-2"
-	if len(sender.sent) != 2 || sender.sent[0] != (sentMessage{"oa", want}) || sender.sent[1] != (sentMessage{"oa-owned", want}) {
+	wantOwned := "STATUS DH1234567 Đang thực hiện>Hủy bỏ\nCác đơn con: DH1234567-2"
+	if len(sender.sent) != 2 || sender.sent[0] != (sentMessage{"oa", want}) || sender.sent[1] != (sentMessage{"oa-owned", wantOwned}) {
 		t.Fatalf("status notices = %+v", sender.sent)
 	}
 }

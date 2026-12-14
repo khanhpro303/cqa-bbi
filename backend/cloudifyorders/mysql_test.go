@@ -171,7 +171,7 @@ func TestDeliverPending(t *testing.T) {
 	database.Create(&models.OrderAction{ID: pkg.NewUUID(), TenantID: tenant, Kind: "create", Status: "done", OrderCode: "CQA-261119-ABCDEF", ExpiresAt: now})
 	sender := &fakeSender{recipients: map[string][]Recipient{"KH1": {{GroupID: "g1", ChannelID: "c1", Name: "Shop"}}}}
 
-	off := ParseSettings(map[string]string{})
+	off := ParseSettings(map[string]string{KeyWatchEnabled: "true"})
 	if _, err := DeliverPending(ctx, database, tenant, off, sender, now); err != nil {
 		t.Fatal(err)
 	}
@@ -182,7 +182,7 @@ func TestDeliverPending(t *testing.T) {
 	}
 
 	database.Model(&models.CloudifyOrderEvent{}).Where("tenant_id = ?", tenant).Updates(map[string]any{"delivery_status": DeliveryPending, "delivery_note": ""})
-	on := ParseSettings(map[string]string{KeyNotifyEnabled: "true"})
+	on := ParseSettings(map[string]string{KeyWatchEnabled: "true", KeyNotifyEnabled: "true"})
 	if _, err := DeliverPending(ctx, database, tenant, on, sender, now); err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestDeliverRetriesThenFails(t *testing.T) {
 	database.Create(&models.CloudifyOrderEvent{ID: "e1", TenantID: tenant, DedupKey: "k1", Kind: KindCreated, Source: SourcePoll,
 		OrderCode: "ĐH1", CustomerCode: "KH1", CustomerERPLabel: "KH1", DeliveryStatus: DeliveryPending, CreatedAt: now})
 	sender := &fakeSender{recipients: map[string][]Recipient{"KH1": {{GroupID: "g1"}}}, fail: errors.New("zalo down")}
-	on := ParseSettings(map[string]string{KeyNotifyEnabled: "true"})
+	on := ParseSettings(map[string]string{KeyWatchEnabled: "true", KeyNotifyEnabled: "true"})
 	at := now
 	for i := 0; i < maxAttempts; i++ {
 		DeliverPending(ctx, database, tenant, on, sender, at)

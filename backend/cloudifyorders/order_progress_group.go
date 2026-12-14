@@ -49,7 +49,7 @@ func orderProgressEventGroups(events []models.CloudifyOrderEvent, now time.Time,
 }
 
 func stableInternbotProgressGroups(ctx context.Context, database *gorm.DB, events []models.CloudifyOrderEvent, now time.Time) ([][]models.CloudifyOrderEvent, error) {
-	queue := orderProgressEventGroups(events, now, false)
+	queue := orderProgressEventGroups(events, now, true)
 	groups := make([][]models.CloudifyOrderEvent, 0, len(queue))
 	seen := make(map[string]bool, len(events))
 	for len(queue) > 0 {
@@ -89,7 +89,7 @@ func stableInternbotProgressGroups(ctx context.Context, database *gorm.DB, event
 			groups = append(groups, []models.CloudifyOrderEvent{event})
 			seen[event.ID] = true
 			extras := append(remaining[:isolated:isolated], remaining[isolated+1:]...)
-			queue = append(orderProgressEventGroups(extras, now, false), queue...)
+			queue = append(orderProgressEventGroups(extras, now, true), queue...)
 			continue
 		}
 		if len(frozenIDs) == 0 {
@@ -122,7 +122,7 @@ func stableInternbotProgressGroups(ctx context.Context, database *gorm.DB, event
 					extras = append(extras, event)
 				}
 			}
-			queue = append(orderProgressEventGroups(extras, now, false), queue...)
+			queue = append(orderProgressEventGroups(extras, now, true), queue...)
 			continue
 		}
 		sort.SliceStable(frozen, func(i, j int) bool {
@@ -140,7 +140,7 @@ func stableInternbotProgressGroups(ctx context.Context, database *gorm.DB, event
 				extras = append(extras, event)
 			}
 		}
-		queue = append(orderProgressEventGroups(extras, now, false), queue...)
+		queue = append(orderProgressEventGroups(extras, now, true), queue...)
 	}
 	return groups, nil
 }
