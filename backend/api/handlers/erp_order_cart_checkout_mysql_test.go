@@ -79,7 +79,7 @@ func TestMySQLCartCheckoutGatheringS062(t *testing.T) {
 				catalog: cartCatalog{bySKU: func(_ context.Context, sku string) (models.CachedProduct, bool) {
 					return visor, sku == visor.MA
 				}},
-				freshStock: func(context.Context) (map[string]float64, bool) { return stock, true },
+				freshStock: fixedStock(stock),
 				notify: func(_ context.Context, _ *engine.GroupPermissionContext, text string) error {
 					if !strings.Contains(text, visor.TEN) {
 						t.Errorf("summary lacks visor: %s", text)
@@ -247,7 +247,7 @@ func TestMySQLCartCheckoutGatheringS062(t *testing.T) {
 			reopenText := "Em lấy vậy thôi, gửi lại hết để em duyệt ạ"
 			reopen := turn(reopenText)
 			unavailableStock := deps
-			unavailableStock.freshStock = func(context.Context) (map[string]float64, bool) { return nil, false }
+			unavailableStock.freshStock = func(context.Context, []string) (engine.AvailableStock, bool) { return engine.AvailableStock{}, false }
 			if reply, failed := runCartTool(ctx, reopen, checkout, cartArgs{}, unavailableStock); !failed || !strings.Contains(fmt.Sprint(reply["message"]), "Chưa kiểm tra được tồn kho") {
 				t.Fatalf("checkout proceeded without a stock report: %v", reply)
 			}

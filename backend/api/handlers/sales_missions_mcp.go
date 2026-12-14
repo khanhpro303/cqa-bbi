@@ -150,9 +150,9 @@ type salesMissionArgs struct {
 
 // salesMissionDeps are the outside calls closing a deal makes.
 type salesMissionDeps struct {
-	// freshStock re-reads main-warehouse stock; ok=false when unknown. Used
-	// only when lotStock is not set.
-	freshStock func(ctx context.Context) (map[string]float64, bool)
+	// freshStock re-reads the available main-warehouse stock of skus;
+	// ok=false when unknown. Used only when lotStock is not set.
+	freshStock func(ctx context.Context, skus []string) (engine.AvailableStock, bool)
 	// lotStock re-reads every warehouse's stock of skus now; a SKU missing
 	// from the answer could not be read.
 	lotStock func(ctx context.Context, skus []string) map[string]pkg.SKUWarehouseStock
@@ -168,17 +168,11 @@ func handleSalesMissionTool(ctx context.Context, tenantID string, p *engine.Grou
 		notify: func(ctx context.Context, p *engine.GroupPermissionContext, text string) error {
 			return sendPrivateOrdersPrompt(ctx, tenantID, p, text)
 		},
-		freshStock: func(ctx context.Context) (map[string]float64, bool) {
+		freshStock: func(ctx context.Context, skus []string) (engine.AvailableStock, bool) {
 			if cfg == nil {
-				return nil, false
+				return engine.AvailableStock{}, false
 			}
-			erpURL, erpDB, erpLogin, erpPassword, err := loadCloudifyCredentials(tenantID, cfg)
-			if err != nil || erpURL == "" || erpLogin == "" || erpPassword == "" {
-				return nil, false
-			}
-			client := &pkg.CloudifyClient{BaseURL: erpURL, DB: erpDB, Login: erpLogin, Password: erpPassword}
-			cartStock.forget(tenantID)
-			return cartStock.get(ctx, tenantID, client)
+			return freshAvailableStock(ctx, cloudifyStockClient(tenantID, cfg), skus)
 		},
 		lotStock: func(ctx context.Context, skus []string) map[string]pkg.SKUWarehouseStock {
 			stock, err := salesMissionLiveStock(ctx, tenantID, skus, true)
@@ -429,7 +423,7 @@ func buildSalesMissionDraft(ctx context.Context, p *engine.GroupPermissionContex
 			}
 		}
 	} else if deps.freshStock != nil && !salesmissions.IsLine(m) {
-		if stock, ok := deps.freshStock(ctx); ok && float64(m.AgreedQuantity) > stock[m.SKU] {
+		if stock, ok := deps.freshStock(ctx, []string{m.SKU}); ok && float64(m.AgreedQuantity) > stock.Quantities[m.SKU] {
 			return nil, refuse("kho tổng không đủ %d %s", m.AgreedQuantity, unit(bySKU[m.SKU]))
 		}
 	}

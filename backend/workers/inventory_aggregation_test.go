@@ -2,7 +2,6 @@ package workers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -85,23 +84,25 @@ func TestParentInventoryIncludesSiblingWebNames(t *testing.T) {
 	http.DefaultTransport = stockTestTransport(func(req *http.Request) (*http.Response, error) {
 		status, body := http.StatusOK, `{"result":{"uid":1,"session_id":"fixture"}}`
 		if req.URL.Path != "/web/session/authenticate" {
-			reports.Add(1)
-			if req.Method != http.MethodPost || req.URL.Path != "/rest_api/private/danhmucvattuhanghoa/lay_ton_kho_san_pham" {
+			// One LIST_MA_HANG request carries every SKU; reports counts SKUs.
+			if req.Method != http.MethodGet || req.URL.Path != "/rest_api/private/danhmucvattuhanghoa/lay_ton_kho_san_pham" {
 				t.Errorf("unexpected stock request: %s %s", req.Method, req.URL.Path)
 			}
-			var input struct {
-				SKU string `json:"MA_HANG"`
+			var rows []string
+			for _, sku := range strings.Split(req.URL.Query().Get("LIST_MA_HANG"), ",") {
+				reports.Add(1)
+				qty, found := map[string]int{"fixture-visible": 5, "fixture-sibling": 376, "fixture-copy": 7, "fixture-zero": 0}[sku]
+				if !found {
+					t.Errorf("unexpected warehouse SKU %q", sku)
+				}
+				if failSibling && sku == "fixture-sibling" {
+					status = http.StatusServiceUnavailable
+				}
+				rows = append(rows, fmt.Sprintf(`{"MA_HANG":%q,"TON_KHO_CHI_TIET":[{"TEN_KHO":"KHO-TONG","SO_LUONG_TON":999,"SO_LUONG_TON_KHA_DUNG":%d}]}`, sku, qty))
 			}
-			if err := json.NewDecoder(req.Body).Decode(&input); err != nil || input.SKU == "" {
-				t.Errorf("missing SKU in inventory request: %v", err)
-			}
-			qty, found := map[string]int{"fixture-visible": 5, "fixture-sibling": 376, "fixture-copy": 7, "fixture-zero": 0}[input.SKU]
-			if !found {
-				t.Errorf("unexpected warehouse SKU %q", input.SKU)
-			}
-			body = fmt.Sprintf(`{"code":200,"data":[{"MA_HANG":%q,"TON_KHO_CHI_TIET":[{"TEN_KHO":"KHO-TONG","SO_LUONG_TON":999,"SO_LUONG_TON_KHA_DUNG":%d}]}]}`, input.SKU, qty)
-			if failSibling && input.SKU == "fixture-sibling" {
-				status, body = http.StatusServiceUnavailable, "fixture inventory unavailable"
+			body = `{"code":200,"data":[` + strings.Join(rows, ",") + `],"MA_KHONG_TIM_THAY":[]}`
+			if status != http.StatusOK {
+				body = "fixture inventory unavailable"
 			}
 		}
 		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil

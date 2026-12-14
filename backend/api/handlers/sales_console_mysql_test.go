@@ -229,7 +229,7 @@ func TestSalesConsoleSandboxMySQL(t *testing.T) {
 			t.Fatal("console sent a confirmation")
 			return nil
 		},
-		freshStock: func(context.Context) (map[string]float64, bool) { return map[string]float64{"FF800-2205": 140}, true },
+		freshStock: fixedStock(map[string]float64{"FF800-2205": 140}),
 	}
 	closing := turn("c3")
 	raw := map[string]json.RawMessage{}

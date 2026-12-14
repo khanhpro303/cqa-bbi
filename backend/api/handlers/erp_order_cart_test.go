@@ -282,9 +282,7 @@ func TestBuildCartDraft(t *testing.T) {
 		{SKU: "SP462694", Name: "LS2 FF818 Black XL", Line: "LS2 FF818", Color: "Black", Size: "XL", Unit: "Cái", Quantity: 2, Price: 1},
 		{SKU: "KINH01", Name: "Kính", Line: "Kính FF818", Unit: "Cái", Quantity: 1, Price: 1},
 	}}
-	deps := cartDeps{freshStock: func(context.Context) (map[string]float64, bool) {
-		return map[string]float64{"SP462694": 5, "KINH01": 5}, true
-	}}
+	deps := cartDeps{freshStock: fixedStock(map[string]float64{"SP462694": 5, "KINH01": 5})}
 	action, err := buildCartDraft(context.Background(), permissions, "own", cart, state, deps)
 	if err != nil {
 		t.Fatal(err)
@@ -331,21 +329,30 @@ func TestBuildCartDraft(t *testing.T) {
 	refused(permissions, "own", cart, orderactions.CartState{Lines: state.Lines, Pending: []orderactions.CartPending{{ID: "p1", Request: "FF901"}}}, deps, "Còn sản phẩm chờ")
 	refused(permissions, "own", cart, orderactions.CartState{}, deps, "Giỏ hàng đang trống")
 	// Public customer: hide remaining warehouse stock when short or zero.
-	refused(permissions, "own", cart, state, cartDeps{freshStock: func(context.Context) (map[string]float64, bool) {
-		return map[string]float64{"SP462694": 1, "KINH01": 5}, true
-	}}, "Kho tổng không đủ: LS2 FF818 Black XL (SKU SP462694) đặt 2 nhưng kho tổng không đủ số lượng", "kho tổng còn 1")
-	refused(permissions, "own", cart, state, cartDeps{freshStock: func(context.Context) (map[string]float64, bool) {
-		return map[string]float64{"SP462694": 0, "KINH01": 5}, true
-	}}, "Kho tổng không đủ: LS2 FF818 Black XL (SKU SP462694) hiện hết hàng ở kho tổng", "kho tổng còn 0")
+	refused(permissions, "own", cart, state, cartDeps{freshStock: fixedStock(map[string]float64{"SP462694": 1, "KINH01": 5})}, "Kho tổng không đủ: LS2 FF818 Black XL (SKU SP462694) đặt 2 nhưng kho tổng không đủ số lượng", "kho tổng còn 1")
+	refused(permissions, "own", cart, state, cartDeps{freshStock: fixedStock(map[string]float64{"SP462694": 0, "KINH01": 5})}, "Kho tổng không đủ: LS2 FF818 Black XL (SKU SP462694) hiện hết hàng ở kho tổng", "kho tổng còn 0")
+	// A SKU Cloudify no longer knows (MA_KHONG_TIM_THAY) is named as such.
+	refused(permissions, "own", cart, state, cartDeps{freshStock: func(_ context.Context, skus []string) (engine.AvailableStock, bool) {
+		return engine.AvailableStock{Quantities: map[string]float64{"SP462694": 0, "KINH01": 5}, NotFound: map[string]bool{"SP462694": true}}, true
+	}}, "LS2 FF818 Black XL (SKU SP462694) không còn trên hệ thống ERP")
+	// The final check asks for exactly the cart's SKUs, in one call.
+	var asked [][]string
+	if _, err := buildCartDraft(context.Background(), permissions, "own", cart, state, cartDeps{freshStock: func(_ context.Context, skus []string) (engine.AvailableStock, bool) {
+		asked = append(asked, append([]string(nil), skus...))
+		return engine.AvailableStock{Quantities: map[string]float64{"SP462694": 5, "KINH01": 5}}, true
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || strings.Join(asked[0], ",") != "SP462694,KINH01" {
+		t.Errorf("final stock check should ask once for the cart SKUs, asked %v", asked)
+	}
 	// Private staff: keeps exact remaining stock count.
 	privatePermissions := draftPermissions("private",
 		engine.ResourcePermission{Resource: resourceOrderCreate, IsEnabled: true, ScopeType: "all"},
 	)
 	privateCart := *cart
 	privateCart.CustomerCode = "KH125"
-	refused(privatePermissions, "all", &privateCart, state, cartDeps{freshStock: func(context.Context) (map[string]float64, bool) {
-		return map[string]float64{"SP462694": 1, "KINH01": 5}, true
-	}}, "Kho tổng không đủ: LS2 FF818 Black XL (SKU SP462694) đặt 2, kho tổng còn 1")
+	refused(privatePermissions, "all", &privateCart, state, cartDeps{freshStock: fixedStock(map[string]float64{"SP462694": 1, "KINH01": 5})}, "Kho tổng không đủ: LS2 FF818 Black XL (SKU SP462694) đặt 2, kho tổng còn 1")
 }
 
 func TestGroupCartLinesSkipsDKCopies(t *testing.T) {
@@ -477,5 +484,12 @@ func TestCartVisorByModelAndColour(t *testing.T) {
 		if !strings.HasPrefix(o.SKU, "SP458") && !strings.HasPrefix(o.SKU, "SP460") {
 			t.Fatalf("unexpected option %+v", o)
 		}
+	}
+}
+
+// fixedStock is a final stock check that answers the same quantities.
+func fixedStock(quantities map[string]float64) func(context.Context, []string) (engine.AvailableStock, bool) {
+	return func(context.Context, []string) (engine.AvailableStock, bool) {
+		return engine.AvailableStock{Quantities: quantities}, true
 	}
 }

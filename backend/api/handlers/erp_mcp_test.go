@@ -156,27 +156,22 @@ func setupWarehouseFixture(t *testing.T) (*pkg.CloudifyClient, *atomic.Int32) {
 		body := `{"result":{"uid":1,"session_id":"fixture"}}`
 		if req.URL.Path != "/web/session/authenticate" {
 			calls.Add(1)
-			if req.URL.Path != "/rest_api/private/danhmucvattuhanghoa/lay_ton_kho_san_pham" || req.Method != http.MethodPost || req.Body == nil {
+			// Stock is read with one LIST_MA_HANG request for all SKUs.
+			if req.URL.Path != "/rest_api/private/danhmucvattuhanghoa/lay_ton_kho_san_pham" || req.Method != http.MethodGet {
 				return nil, fmt.Errorf("unexpected warehouse request: %s %s", req.Method, req.URL.Path)
 			}
-			defer req.Body.Close()
-			var input map[string]string
-			if err := json.NewDecoder(req.Body).Decode(&input); err != nil {
-				return nil, fmt.Errorf("decode warehouse request: %w", err)
+			var rows []string
+			for _, sku := range strings.Split(req.URL.Query().Get("LIST_MA_HANG"), ",") {
+				if sku == zeroStock.MA {
+					rows = append(rows, fmt.Sprintf(`{"MA_HANG":%q,"SO_LUONG_TON_TONG":2,"SO_LUONG_TON_KHA_DUNG":1,"TON_KHO_CHI_TIET":[{"TEN_KHO":"Kho MKT","SO_LUONG_TON":2,"SO_LUONG_TON_KHA_DUNG":1}]}`, sku))
+				} else if row, ok := warehouseRows[sku]; ok {
+					rows = append(rows, fmt.Sprintf(`{"MA_HANG":%q,"SO_LUONG_TON_TONG":999,"TON_KHO_CHI_TIET":[{"TEN_KHO":"KHO-TONG",%s},{"TEN_KHO":"KHO-KHAC","SO_LUONG_TON_KHA_DUNG":500}]}`, sku, row))
+				} else {
+					t.Errorf("unexpected warehouse SKU %q", sku)
+					return nil, fmt.Errorf("unrecognized warehouse request for SKU %q", sku)
+				}
 			}
-			sku := input["MA_HANG"]
-			if len(input) != 1 {
-				t.Errorf("unexpected warehouse payload: %v", input)
-				return nil, fmt.Errorf("unrecognized warehouse request for SKU %q", sku)
-			}
-			if sku == zeroStock.MA {
-				body = fmt.Sprintf(`{"code":200,"count":1,"data":[{"MA_HANG":%q,"SO_LUONG_TON_TONG":2,"SO_LUONG_TON_KHA_DUNG":1,"TON_KHO_CHI_TIET":[{"TEN_KHO":"Kho MKT","SO_LUONG_TON":2,"SO_LUONG_TON_KHA_DUNG":1}]}]}`, sku)
-			} else if row, ok := warehouseRows[sku]; ok {
-				body = fmt.Sprintf(`[{"MA_HANG":%q,"SO_LUONG_TON_TONG":999,"TON_KHO_CHI_TIET":[{"TEN_KHO":"KHO-TONG",%s},{"TEN_KHO":"KHO-KHAC","SO_LUONG_TON_KHA_DUNG":500}]}]`, sku, row)
-			} else {
-				t.Errorf("unexpected warehouse payload: %v", input)
-				return nil, fmt.Errorf("unrecognized warehouse request for SKU %q", sku)
-			}
+			body = `{"code":200,"data":[` + strings.Join(rows, ",") + `],"MA_KHONG_TIM_THAY":[]}`
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
@@ -240,8 +235,8 @@ func TestERPMCPWarehouseAndPermission(t *testing.T) {
 		{signed("other-tenant", true), line, "forbidden_token", true, 0},
 		{signed(stockFixtureTenant, false), sku, "forbidden_scope", true, 0},
 		{signed(stockFixtureTenant, true), sku, `"ton_kho":32`, false, 1},
-		{signed(stockFixtureTenant, true), line, `"ton_kho":37`, false, 4},
-		{signed(stockFixtureTenant, true), parent, `"ton_kho":36`, false, 2},
+		{signed(stockFixtureTenant, true), line, `"ton_kho":37`, false, 1},
+		{signed(stockFixtureTenant, true), parent, `"ton_kho":36`, false, 1},
 		{signed(stockFixtureTenant, true), zero, `"ton_kho":0`, false, 1},
 		{signed(stockFixtureTenant, true), missing, "erp_data_unavailable", true, 1},
 		{signed(stockFixtureTenant, true), incompleteLine, "erp_data_unavailable", true, -1},
@@ -329,7 +324,7 @@ func TestERPMCPWarehousePublicHidesStockQuantity(t *testing.T) {
 			wantStatus: `"stock_status":"còn hàng"`,
 			wantIn:     `"in_stock":true`,
 			forbid:     []string{`"ton_kho"`, `"TON_KHO"`, `"sku_count"`, `:37`},
-			wantCalls:  4,
+			wantCalls:  1,
 		},
 		{
 			name:       "in-stock parent",
@@ -337,7 +332,7 @@ func TestERPMCPWarehousePublicHidesStockQuantity(t *testing.T) {
 			wantStatus: `"stock_status":"còn hàng"`,
 			wantIn:     `"in_stock":true`,
 			forbid:     []string{`"ton_kho"`, `"TON_KHO"`, `"sku_count"`, `:36`},
-			wantCalls:  2,
+			wantCalls:  1,
 		},
 		{
 			name:       "zero-stock sku",
@@ -446,8 +441,8 @@ func TestERPMCPProductVariantsFiltersSizeAliasesBeforePublicStockLookup(t *testi
 			t.Errorf("variant response leaked excluded size or stock quantity %q: %s", leaked, body)
 		}
 	}
-	if got := calls.Load(); got != 2 {
-		t.Errorf("warehouse requests = %d, want 2 matching 3XL aliases only", got)
+	if got := calls.Load(); got != 1 {
+		t.Errorf("warehouse requests = %d, want 1 list of the matching 3XL aliases only", got)
 	}
 }
 

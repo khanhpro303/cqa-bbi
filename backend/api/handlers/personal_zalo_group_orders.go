@@ -451,11 +451,13 @@ func confirmPersonalZaloOrder(ctx context.Context, cfg *config.Config, req perso
 		return temporarilyUnavailable
 	}
 	if len(needed) > 0 {
-		stock, err := engine.MainWarehouseStock(ctx, req.TenantID, client)
-		if err != nil {
+		// Available stock of just these SKUs, read now in one LIST_MA_HANG
+		// request, so the order never takes more than Cloudify can promise.
+		stock, ok := freshAvailableStock(ctx, client, personalZaloOrderStockSKUs(action.Payload, needed))
+		if !ok {
 			return temporarilyUnavailable
 		}
-		if sku := personalZaloOrderShortSKU(needed, stock); sku != "" {
+		if sku := personalZaloOrderShortSKU(needed, stock.Quantities); sku != "" {
 			orderactions.Decline(ctx, action.ID, req.SenderID)
 			return fmt.Sprintf("Dạ kho tổng hiện chưa đủ cho mã %s theo bản nháp. Anh/chị muốn điều chỉnh như thế nào ạ?", sku)
 		}
@@ -533,6 +535,31 @@ func personalZaloOrderStockNeeded(payload string, existing []orderLine) (map[str
 		}
 	}
 	return totals, nil
+}
+
+// personalZaloOrderStockSKUs are the SKUs of needed as the draft writes them
+// (needed folds them to upper case; Cloudify matches the exact code).
+func personalZaloOrderStockSKUs(payload string, needed map[string]float64) []string {
+	var body struct {
+		Lines []orderLine `json:"DON_DAT_HANG_CHI_TIET"`
+	}
+	_ = json.Unmarshal([]byte(payload), &body)
+	skus := make([]string, 0, len(needed))
+	seen := map[string]bool{}
+	for _, line := range body.Lines {
+		sku := strings.TrimSpace(line.SKU)
+		key := strings.ToUpper(sku)
+		if _, want := needed[key]; want && !seen[key] {
+			seen[key] = true
+			skus = append(skus, sku)
+		}
+	}
+	for key := range needed {
+		if !seen[key] {
+			skus = append(skus, key)
+		}
+	}
+	return skus
 }
 
 func personalZaloOrderShortSKU(needed, stock map[string]float64) string {

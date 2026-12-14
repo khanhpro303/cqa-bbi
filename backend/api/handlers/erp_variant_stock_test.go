@@ -31,8 +31,8 @@ func TestEnrichVariantRowsWithStock(t *testing.T) {
 			t.Errorf("row %d stock = %v, want %v", i, got, want)
 		}
 	}
-	if got := calls.Load(); got != 5 {
-		t.Errorf("warehouse requests = %d, want one per distinct SKU (5)", got)
+	if got := calls.Load(); got != 1 {
+		t.Errorf("warehouse requests = %d, want one LIST_MA_HANG request for the 5 distinct SKUs", got)
 	}
 }
 

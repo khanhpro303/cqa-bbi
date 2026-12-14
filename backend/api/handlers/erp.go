@@ -2291,12 +2291,13 @@ func resolveVariantStockDirect(
 	variantRows []map[string]interface{},
 ) bool {
 	var variantData []map[string]interface{}
+	stocks := loadInventoryStock(c.Request.Context(), client, variantRows, "MA", "ma", "ma_hang")
 	for _, child := range variantRows {
 		childSKU := getMapString(child, "MA", "ma", "ma_hang")
 		if childSKU == "" {
 			continue
 		}
-		skuStock, errQuery := fetchInventoryStockForSKU(c.Request.Context(), client, childSKU)
+		skuStock, errQuery := stocks.get(childSKU)
 		if errQuery != nil {
 			log.Printf("[inventory_query] variant stock error for SKU %s: %v", childSKU, errQuery)
 			writeAuditLog(tenantID, permCtx, "inventory", scopeType, productGroups, search, http.StatusBadGateway, 0, c.ClientIP())
@@ -2369,13 +2370,14 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			if errSearch == nil && len(matchedProducts) > 0 {
 				matchedProducts = filterWarehouseProducts(matchedProducts, productGroups, brandFilter, allBrands)
 				variantData := make([]map[string]interface{}, 0, len(matchedProducts))
+				stocks := loadInventoryStock(c.Request.Context(), client, matchedProducts, "MA", "ma", "ma_hang")
 				for _, child := range matchedProducts {
 					childSKU := getMapString(child, "MA", "ma", "ma_hang")
 					if childSKU == "" {
 						continue
 					}
 
-					skuStock, errQuery := fetchInventoryStockForSKU(c.Request.Context(), client, childSKU)
+					skuStock, errQuery := stocks.get(childSKU)
 					if errQuery != nil {
 						log.Printf("[inventory_query_filtered] error querying stock for SKU %s: %v", childSKU, errQuery)
 						writeAuditLog(tenantID, permCtx, "inventory", scopeType, productGroups, search, http.StatusBadGateway, 0, c.ClientIP())
@@ -2681,13 +2683,14 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 
 				// Sum stocks for each child variant
 				var variantData []map[string]interface{}
+				stocks := loadInventoryStock(c.Request.Context(), client, childProducts, "MA", "ma", "ma_hang")
 				for _, child := range childProducts {
 					childSKU := getMapString(child, "MA", "ma", "ma_hang")
 					if childSKU == "" {
 						continue
 					}
 
-					skuStock, errQuery := fetchInventoryStockForSKU(c.Request.Context(), client, childSKU)
+					skuStock, errQuery := stocks.get(childSKU)
 					if errQuery != nil {
 						err = errQuery
 						break
@@ -2721,9 +2724,10 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 			data, err = getProductByMaFromCache(c.Request.Context(), tenantID, search)
 			if err == nil {
 				data = filterWarehouseProducts(data, productGroups, brandFilter, allBrands)
+				stocks := loadInventoryStock(c.Request.Context(), client, data, "ma", "MA")
 				for _, product := range data {
 					sku := getMapString(product, "ma", "MA")
-					total, stockErr := fetchInventoryStockForSKU(c.Request.Context(), client, sku)
+					total, stockErr := stocks.get(sku)
 					if stockErr != nil {
 						err = stockErr
 						break
@@ -3657,13 +3661,33 @@ func respondWithLiveDataV2(c *gin.Context, client *pkg.CloudifyClient, resource,
 	c.JSON(http.StatusOK, response)
 }
 
-func fetchInventoryStockForSKU(ctx context.Context, client *pkg.CloudifyClient, sku string) (float64, error) {
-	totals, err := engine.WarehouseAvailableStock(ctx, client, []string{sku})
-	if err != nil {
-		return 0, err
+// inventoryStockSet is the available stock of a list of SKUs read in one go
+// (LIST_MA_HANG) before a handler walks the list.
+type inventoryStockSet struct {
+	totals map[string]float64
+	err    error
+}
+
+// loadInventoryStock reads the stock of the SKU field of rows in as few
+// Cloudify requests as possible.
+func loadInventoryStock(ctx context.Context, client *pkg.CloudifyClient, rows []map[string]interface{}, keys ...string) inventoryStockSet {
+	skus := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if sku := strings.TrimSpace(getMapString(row, keys...)); sku != "" {
+			skus = append(skus, sku)
+		}
 	}
-	if stock, ok := totals[strings.TrimSpace(sku)]; ok {
+	totals, err := engine.WarehouseAvailableStock(ctx, client, skus)
+	return inventoryStockSet{totals: totals, err: err}
+}
+
+// get is the stock of one SKU, or why it could not be read.
+func (s inventoryStockSet) get(sku string) (float64, error) {
+	if stock, ok := s.totals[strings.TrimSpace(sku)]; ok {
 		return stock, nil
+	}
+	if s.err != nil {
+		return 0, s.err
 	}
 	return 0, fmt.Errorf("no available stock data for SKU")
 }
@@ -3676,7 +3700,7 @@ func fetchInventoryStockForSKU(ctx context.Context, client *pkg.CloudifyClient, 
 const maxVariantStockEnrichment = 12
 
 // enrichVariantsWithLiveStock attaches a "ton_kho" field to each variant row in
-// place by resolving its live ERP stock via fetchInventoryStockForSKU. It powers
+// place by resolving its live ERP stock in one batched read. It powers
 // the colour-only "còn size nào / tồn các size" answer: one product_variants call
 // returns every size already paired with its quantity, so the agent needs no
 // per-SKU inventory round trips. A per-SKU lookup error is logged and that row is

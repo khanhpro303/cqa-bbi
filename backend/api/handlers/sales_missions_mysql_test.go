@@ -207,7 +207,7 @@ func TestSalesMissionNegotiationMySQL(t *testing.T) {
 			pushed = text
 			return nil
 		},
-		freshStock: func(context.Context) (map[string]float64, bool) { return map[string]float64{"FF800-2205": 140}, true },
+		freshStock: fixedStock(map[string]float64{"FF800-2205": 140}),
 	}
 	closeCall := func(turn string, args map[string]any) map[string]any {
 		t.Helper()
