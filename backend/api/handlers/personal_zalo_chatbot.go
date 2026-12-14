@@ -576,14 +576,15 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		directSessionRequired := req.ThreadType == personalZaloThreadUser &&
 			strings.TrimSpace(strings.ReplaceAll(sessionConfig.SessionKeyword, ";", "")) != ""
 		var turn personalZaloTurn
+		// A customer in a sales negotiation: a bare counter-offer is part of
+		// the deal, and it opens the 1:1 session without the keyword, as on
+		// the OA.
+		negotiating := req.ThreadType == personalZaloThreadUser && identity.AgentType == agents.TierPublic &&
+			salesmissions.Negotiating(ctx, req.TenantID, personalZaloIdentityCodes(req.TenantID, identity))
 		if guest && !directSessionRequired {
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
 		} else if directSessionRequired || !handover {
-			// A customer in a sales negotiation answers the bot's offer
-			// without the opening keyword, as on the OA.
-			negotiating := directSessionRequired && identity.AgentType == agents.TierPublic &&
-				salesmissions.Negotiating(ctx, req.TenantID, personalZaloIdentityCodes(req.TenantID, identity))
-			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, negotiating)
+			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, directSessionRequired && negotiating)
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_session_unavailable"})
 				return
@@ -600,10 +601,16 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			// A session keyword takes precedence if it also matches a handover phrase.
 			handover = false
 		}
+		// 1:1 small talk: the same classifier and budget as the OA.
+		var smallTalk workers.DirectSmallTalkResult
+		if turn.RunFlow && !handover && !guest && !negotiating && !existingWork.Matched && choiceEvidence == "" {
+			smallTalk = personalZaloDirectSmallTalk(ctx, channel, sessionConfig, req, identity)
+		}
+		smallTalkHandled := smallTalk.Quiet || smallTalk.Reply != ""
 		promoteComplaint := !existingWork.Matched && !guest && canRouteComplaint && addressed && !turn.RunFlow && turn.Reply == "" &&
 			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword) &&
 			(requestedHandover || workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text))
-		if addressed && canRouteGuest && !handover && (turn.RunFlow || promoteComplaint) {
+		if addressed && canRouteGuest && !handover && !smallTalkHandled && (turn.RunFlow || promoteComplaint) {
 			agentPlan = routePersonalZaloAgent(ctx, cfg, req, agentPlan, sessionConfig.SessionTimeoutMinutes)
 		}
 		complaints := complaintEligible && agentPlan.Allows(agents.ToolComplaintRecord)
@@ -624,7 +631,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		canHandOverERPRefusal := identity.AgentType == agents.TierPublic && (staffRequest ||
 			(!groupTurn.Staff && personalZaloHasHandoverDestination(channel)))
 		permissionFollowUp, scopeWaitRequested, productRequest, modelStaffWork := false, false, false, false
-		if turn.RunFlow && !handover {
+		if smallTalkHandled && !handover {
+			generation = personalZaloAIResult{reply: smallTalk.Reply}
+		} else if turn.RunFlow && !handover {
 			if addressed {
 				req.ImageContext = personalZaloImageContext(ctx, cfg, &req)
 			}

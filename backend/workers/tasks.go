@@ -2262,55 +2262,32 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Only a task's first attempt applies the budget: a retry answers as
 		// before this feature, so it can never skew or wipe a newer run.
 		if matchedGroup.ZaloGroupID == "" && turnContext == "" && casualBudgetActive(ctx) {
-			switch intent {
-			case "IN_SCOPE", "OUT_OF_SCOPE":
-				engine.ResetCasualStreak(ctx, workKey)
-			case "CASUAL":
-				turnID := casualTurnID(ctx, payload.Message.MsgID)
-				streak := engine.BumpCasualStreak(ctx, workKey, turnID, meta.SessionTimeout)
-				budget := casualBudgetFrom(matchedChannel.Metadata)
-				route := routeCasualTurn(streak, budget)
-				if route == casualToAgent {
-					break
+			casual := runCasualBudget(ctx, casualBudgetTurn{
+				TenantID: matchedChannel.TenantID, ChannelMetadata: matchedChannel.Metadata, WorkKey: workKey,
+				TurnID: casualTurnID(ctx, payload.Message.MsgID), Who: payload.Sender.ID, TimeoutMinutes: meta.SessionTimeout,
+				Intent: intent, Recent: history, Message: userText, Staff: isWhitelisted,
+				Deadline: func() time.Time { return casualCallDeadline(turnStart, time.Now()) },
+			})
+			if casual.Called && (casual.Reply.Result.HasUsage || casual.Reply.Result.ReportedCostUSD != nil) {
+				casualAgentType := "public"
+				if isWhitelisted {
+					casualAgentType = "private"
 				}
-				reply, err := replyToCasualTurn(ctx, matchedChannel.TenantID, history(), userText, isWhitelisted,
-					casualModeFor(route, streak, budget), casualCallDeadline(turnStart, time.Now()))
-				if err == nil && (reply.Result.HasUsage || reply.Result.ReportedCostUSD != nil) {
-					casualAgentType := "public"
-					if isWhitelisted {
-						casualAgentType = "private"
-					}
-					go logChatbotAIUsage(matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, whitelistRec.Name, casualAgentType, "", "", engine.PromptCasualReply, reply.Result, reply.Prompt, reply.Text)
+				go logChatbotAIUsage(matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, whitelistRec.Name, casualAgentType, "", "", engine.PromptCasualReply, casual.Reply.Result, casual.Reply.Prompt, casual.Reply.Text)
+			}
+			switch casual.Decision {
+			case casualDecisionBusiness:
+				// Business from here on, including the variant-line lock.
+				intent, classified = "IN_SCOPE", "IN_SCOPE"
+			case casualDecisionQuiet:
+				return nil
+			case casualDecisionSend:
+				// Always as plain text: never let model output become a
+				// Zalo message template.
+				if err := adapter.SendTextMessage(ctx, payload.Sender.ID, casual.Reply.Text); err != nil {
+					return fmt.Errorf("failed to send small-talk reply to Zalo: %w", err)
 				}
-				switch {
-				case err != nil:
-					// No answer (no provider, timeout, no time left): the main
-					// bot answers, in quiet mode too, so a business turn the
-					// classifier mislabelled is never dropped unchecked.
-					log.Printf("[casual-budget] sender %s: small-talk call failed on turn %d (%v); using the main bot", payload.Sender.ID, streak, err)
-				case reply.Outcome == casualHandoff:
-					// The second look says this needs the main bot after all
-					// (a lookup, a reply to the bot's question): treat it as
-					// business from here on, including the variant-line lock.
-					log.Printf("[casual-budget] sender %s: small-talk model handed turn %d to the main bot", payload.Sender.ID, streak)
-					engine.ResetCasualStreak(ctx, workKey)
-					intent, classified = "IN_SCOPE", "IN_SCOPE"
-				case route == casualToQuiet && reply.Outcome == casualQuietAck:
-					log.Printf("[casual-budget] sender %s: small-talk turn %d in a row (quiet after %d); no reply", payload.Sender.ID, streak, budget.QuietAfter)
-					return nil
-				case route == casualToLite && reply.Outcome == casualSend:
-					log.Printf("[casual-budget] sender %s: small-talk turn %d in a row answered with the short prompt", payload.Sender.ID, streak)
-					// Always as plain text: never let model output become a
-					// Zalo message template.
-					if err := adapter.SendTextMessage(ctx, payload.Sender.ID, reply.Text); err != nil {
-						return fmt.Errorf("failed to send small-talk reply to Zalo: %w", err)
-					}
-					return nil
-				default:
-					// Unusable or off-format answer: the main bot answers,
-					// still as small talk (no variant-line lock, no reset).
-					log.Printf("[casual-budget] sender %s: small-talk model answer unusable on turn %d (outcome %d); using the main bot", payload.Sender.ID, streak, reply.Outcome)
-				}
+				return nil
 			}
 		}
 
