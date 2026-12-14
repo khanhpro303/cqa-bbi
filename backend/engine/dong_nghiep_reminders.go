@@ -222,7 +222,8 @@ func prepareDongNghiepDelivery(ctx context.Context, schedule models.InternalWork
 	var managed models.ManagedInternalWork
 	var delivery models.InternalWorkReminderDelivery
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ? AND tenant_id = ? AND case_kind = ?", schedule.CaseID, schedule.TenantID, "internal_work").
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).
+			Where("id = ? AND tenant_id = ? AND case_kind = ?", schedule.CaseID, schedule.TenantID, casework.Kind).
 			Take(&work).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return deactivateDongNghiepSchedule(tx, schedule, now)
@@ -388,6 +389,10 @@ func failDongNghiepDelivery(ctx context.Context, schedule models.InternalWorkRem
 	// OA, wrong UID) must not call Zalo every 5 minutes forever.
 	exhausted := !unconfirmed && attempts >= dongNghiepReminderMaxAttempts
 	err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		exists, err := lockDongNghiepDeliveryCase(tx, schedule.TenantID, schedule.CaseID)
+		if err != nil || !exists {
+			return err
+		}
 		if delivery.ID != "" {
 			if err := tx.Model(&models.InternalWorkReminderDelivery{}).Where("id = ?", delivery.ID).
 				Updates(map[string]any{"status": status, "error": message, "attempt_count": attempts, "updated_at": now}).Error; err != nil {
@@ -436,6 +441,10 @@ func skipUnauthorizedDongNghiepDelivery(ctx context.Context, schedule models.Int
 	delivery models.InternalWorkReminderDelivery, now time.Time,
 ) error {
 	return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		exists, err := lockDongNghiepDeliveryCase(tx, schedule.TenantID, schedule.CaseID)
+		if err != nil || !exists {
+			return err
+		}
 		if err := tx.Model(&models.InternalWorkReminderDelivery{}).Where("id = ?", delivery.ID).
 			Updates(map[string]any{
 				"status": "skipped", "error": "assignment authorization revoked", "updated_at": now,
@@ -451,6 +460,17 @@ func skipUnauthorizedDongNghiepDelivery(ctx context.Context, schedule models.Int
 			Text: "Đã dừng gửi vì quyền giao việc không còn hợp lệ", Images: "[]", CreatedAt: now,
 		}).Error
 	})
+}
+
+// Serialize case-owned background writes with permanent deletion.
+func lockDongNghiepDeliveryCase(tx *gorm.DB, tenantID, caseID string) (bool, error) {
+	var work models.CustomerCase
+	err := tx.Select("id").Clauses(clause.Locking{Strength: "SHARE"}).
+		Take(&work, "id = ? AND tenant_id = ? AND case_kind = ?", caseID, tenantID, casework.Kind).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func skipChangedDongNghiepDelivery(ctx context.Context, schedule models.InternalWorkReminderSchedule,

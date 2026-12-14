@@ -125,8 +125,11 @@ func MoveCustomerCaseBoardCard(c *gin.Context) {
 			if err := tx.Model(&models.CustomerCase{}).Where("tenant_id = ? AND case_kind = ? AND id = ?", tenantID, customercases.CaseKindComplaint, work.ID).Updates(updates).Error; err != nil {
 				return err
 			}
-			return customercases.AddEventTx(tx, work, "status", actor,
-				fmt.Sprintf("%s → %s", customercases.StatusLabel(work.Status), customercases.StatusLabel(status)))
+			if err := customercases.AddEventTx(tx, work, "status", actor,
+				fmt.Sprintf("%s → %s", customercases.StatusLabel(work.Status), customercases.StatusLabel(status))); err != nil {
+				return err
+			}
+			return appendCustomerCaseAudit(tx, c, work.ID, work.Title, at)
 		},
 	})
 	if err != nil {
@@ -136,10 +139,6 @@ func MoveCustomerCaseBoardCard(c *gin.Context) {
 		}
 		writeComplaintBoardError(c, err)
 		return
-	}
-	if result.StatusChanged {
-		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c),
-			"customer_case.updated", "customer_case", result.Item.ID, result.Item.Title, "", c.ClientIP())
 	}
 	c.JSON(http.StatusOK, result)
 }

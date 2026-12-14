@@ -18,6 +18,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 // ListCustomerCases lists complaint cases for the Insights khách page.
@@ -420,12 +421,13 @@ func UpdateCustomerCase(c *gin.Context) {
 	}
 	updates["updated_at"] = now
 	err := conn.Transaction(func(tx *gorm.DB) error {
-		if cc.CaseKind == casework.Kind {
-			var visible models.CustomerCase
-			if err := caseAccessQuery(c, tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-				Select("id").Where("tenant_id = ? AND id = ?", tenantID, cc.ID)).Take(&visible).Error; err != nil {
-				return err
-			}
+		// Recheck visibility under the same row lock that deletion takes.
+		// An UPDATE of a missing complaint can succeed with zero affected rows.
+		var visible models.CustomerCase
+		if err := caseAccessQuery(c, tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id", "title").Where("tenant_id = ? AND id = ? AND case_kind = ?", tenantID, cc.ID, cc.CaseKind)).
+			Take(&visible).Error; err != nil {
+			return err
 		}
 		if err := tx.Model(&models.CustomerCase{}).Where("tenant_id = ? AND id = ?", tenantID, cc.ID).Updates(updates).Error; err != nil {
 			return err
@@ -435,7 +437,11 @@ func UpdateCustomerCase(c *gin.Context) {
 				return err
 			}
 		}
-		return nil
+		auditTitle := visible.Title
+		if title, ok := updates["title"].(string); ok {
+			auditTitle = title
+		}
+		return appendCustomerCaseAudit(tx, c, cc.ID, auditTitle, now)
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
@@ -453,7 +459,6 @@ func UpdateCustomerCase(c *gin.Context) {
 		// The new stream's group hears about the case it now owns.
 		customercases.AlertStreamMoved(c.Request.Context(), cc, actor)
 	}
-	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "customer_case.updated", "customer_case", cc.ID, cc.Title, "", c.ClientIP())
 	var channel complaintChannel
 	if cc.ChannelID != "" {
 		_ = conn.Model(&models.Channel{}).Select("id, name, channel_type, external_id, metadata").Where("tenant_id = ? AND id = ?", tenantID, cc.ChannelID).First(&channel).Error
@@ -463,6 +468,15 @@ func UpdateCustomerCase(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"case": cc})
+}
+
+// appendCustomerCaseAudit must run in the transaction that holds the case lock.
+func appendCustomerCaseAudit(tx *gorm.DB, c *gin.Context, caseID, title string, at time.Time) error {
+	return tx.Create(&models.ActivityLog{
+		ID: pkg.NewUUID(), TenantID: middleware.GetTenantID(c), UserID: middleware.GetUserID(c), UserEmail: middleware.GetUserEmail(c),
+		Action: "customer_case.updated", ResourceType: "customer_case", ResourceID: caseID, Detail: title,
+		IPAddress: c.ClientIP(), CreatedAt: at,
+	}).Error
 }
 
 func validCaseStatus(s string) bool {

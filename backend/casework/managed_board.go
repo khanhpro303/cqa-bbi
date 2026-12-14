@@ -631,7 +631,7 @@ func MoveBoardCard(ctx context.Context, input BoardMoveInput) (BoardMoveResult, 
 			return err
 		}
 		var locked models.CustomerCase
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "tenant_id", "status", "work_source").
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "tenant_id", "status", "work_source", "title").
 			Where("tenant_id = ? AND id = ? AND case_kind = ?", input.TenantID, input.CaseID, input.CaseKind).Take(&locked).Error; err != nil {
 			return err
 		}

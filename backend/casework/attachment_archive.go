@@ -26,6 +26,9 @@ func RunAttachmentArchive(ctx context.Context) {
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
+		if err := purgeDeletedWorkAttachments(ctx, workAttachmentRoot, time.Now()); err != nil && ctx.Err() == nil {
+			log.Printf("[internal-work] attachment deletion will retry: %v", err)
+		}
 		var pending []models.InternalWorkAttachment
 		err := db.DB.WithContext(ctx).Where("archive_after <= ?", time.Now()).
 			Order("archive_after, id").Limit(8).Find(&pending).Error

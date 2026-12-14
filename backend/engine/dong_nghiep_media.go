@@ -268,11 +268,23 @@ func sendDongNghiepMediaPart(ctx context.Context, sender dongNghiepReminderSende
 		RecipientChannelID: destination.channel.ID, RecipientZaloID: destination.id,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := conn.Clauses(clause.OnConflict{DoNothing: true}).Create(&part).Error; err != nil {
+	var current bool
+	err := conn.Transaction(func(tx *gorm.DB) error {
+		var err error
+		current, err = lockDongNghiepDeliveryCase(tx, work.TenantID, work.ID)
+		if err != nil || !current {
+			return err
+		}
+		return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&part).Error
+	})
+	if err != nil || !current {
 		return err
 	}
 	var previous models.InternalWorkReminderDelivery
 	if err := conn.Where("tenant_id = ? AND occurrence_key = ?", part.TenantID, key).Take(&previous).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
 		return err
 	}
 	// A sibling may take over after this particular card was cancelled.
@@ -286,12 +298,21 @@ func sendDongNghiepMediaPart(ctx context.Context, sender dongNghiepReminderSende
 		return ctx.Err()
 	}
 	attempt := previous.AttemptCount + 1
-	claimed := conn.Model(&models.InternalWorkReminderDelivery{}).
-		Where("id = ? AND status = ? AND attempt_count = ?", previous.ID, previous.Status, previous.AttemptCount).
-		Updates(map[string]any{"status": "sending", "attempted_at": time.Now().UTC(), "attempt_count": attempt,
-			"case_id": work.ID, "schedule_id": schedule.ID})
-	if claimed.Error != nil || claimed.RowsAffected != 1 {
-		return claimed.Error
+	var claimed bool
+	err = conn.Transaction(func(tx *gorm.DB) error {
+		current, err := lockDongNghiepDeliveryCase(tx, work.TenantID, work.ID)
+		if err != nil || !current {
+			return err
+		}
+		result := tx.Model(&models.InternalWorkReminderDelivery{}).
+			Where("id = ? AND status = ? AND attempt_count = ?", previous.ID, previous.Status, previous.AttemptCount).
+			Updates(map[string]any{"status": "sending", "attempted_at": time.Now().UTC(), "attempt_count": attempt,
+				"case_id": work.ID, "schedule_id": schedule.ID})
+		claimed = result.RowsAffected == 1
+		return result.Error
+	})
+	if err != nil || !claimed {
+		return err
 	}
 	var messageID string
 	var sendErr error
