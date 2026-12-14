@@ -218,6 +218,28 @@ func TestMySQLPersonalZaloQuoteArchiveUsesExactConversation(t *testing.T) {
 		if !ok || !personalZaloQuoteDeleted(row) {
 			return fmt.Errorf("quote archive did not recognize the recall")
 		}
+		t.Run("recent photo recall takes precedence", func(t *testing.T) {
+			testRedis(t)
+			req.MessageID, req.SentAt = "80", now
+			req.RecentMessages = []personalZaloRecentMessage{{
+				MessageID: "70", Text: "[ảnh]", SentAt: now.Add(-time.Minute),
+				ImageAttachments: []personalZaloPhoto{{URL: testPhotoURL}},
+			}}
+			rememberPersonalZaloImageReads(t.Context(), req, map[string]string{"70": "archived photo description"})
+			if got := cachedPersonalZaloImageReads(t.Context(), req, req.RecentMessages); len(got) != 0 {
+				t.Fatalf("recalled photo reappeared from cache: %v", got)
+			}
+			savedDescribe := describePersonalZaloPhotos
+			called := false
+			describePersonalZaloPhotos = func(context.Context, *config.Config, string, string, []zaloimage.PersonalPhoto) []string {
+				called = true
+				return nil
+			}
+			t.Cleanup(func() { describePersonalZaloPhotos = savedDescribe })
+			if got := readPersonalZaloRecentImages(t.Context(), &config.Config{}, req); called || len(got) != 0 {
+				t.Fatalf("recalled photo was read from a stale URL: called=%t, reads=%v", called, got)
+			}
+		})
 		return errPersonalZaloQuoteFixtureRollback
 	})
 	if err != errPersonalZaloQuoteFixtureRollback {

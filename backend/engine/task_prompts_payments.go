@@ -4,9 +4,32 @@ package engine
 // job sends to its outputs for each bank transaction.
 const PromptSePayTransferAlert = "sepay_transfer_alert"
 
-// paymentTaskPrompts are messages about money arriving on the company's bank
-// accounts. They are message templates, not prompts for an AI.
+// PromptPaymentAccountTool is the description of the lookup_payment_account
+// MCP tool: the company's bank account(s) customers transfer to. Editable in
+// AI Engine like the other tool descriptions.
+const PromptPaymentAccountTool = "chatbot_payment_account_tool"
+
+// paymentTaskPrompts are about money paid to the company's bank accounts:
+// the transfer notice template and the payment account tool description.
 var paymentTaskPrompts = []TaskPrompt{
+	{
+		Key:         PromptPaymentAccountTool,
+		Group:       "chatbot",
+		Title:       "Tra số tài khoản nhận chuyển khoản",
+		Description: "Mô tả công cụ lookup_payment_account mà trợ lý đọc: khi nào đưa số tài khoản công ty cho khách và cách ghi số tiền. Tài khoản lấy từ cài đặt VietQR của phiếu xác nhận đơn Cloudify. Công cụ chỉ hiện với trợ lý được gán lookup_payment_account.",
+		Instructions: `Lấy tài khoản ngân hàng công ty đã cài để khách chuyển khoản, đúng tài khoản in trên phiếu xác nhận đơn. Mỗi tài khoản có ten, mo_ta (dùng khi nào), ngan_hang, so_tai_khoan, chu_tai_khoan và dung_cho_don_hang (tài khoản của phiếu xác nhận đơn).
+
+Khi nào gọi:
+- Khách xin số tài khoản, STK, thông tin chuyển khoản hoặc hỏi chuyển tiền vào đâu.
+- Khách hỏi số tiền cần chuyển của một đơn: xác định đơn từ đoạn chat hoặc lookup_order để lấy tổng tiền, rồi gọi công cụ này để lấy tài khoản.
+
+Cách trả lời:
+- Ghi đúng ngân hàng, số tài khoản và chủ tài khoản như kết quả. Không sửa, không thêm tài khoản nào khác.
+- Có nhiều tài khoản thì chọn theo mo_ta. Chưa rõ thì dùng tài khoản dung_cho_don_hang.
+- Số tiền chỉ lấy từ kết quả tra đơn hoặc chứng từ trong đoạn chat, không tự tính hay đoán. Kết quả tra đơn ẩn giá thì không nêu số tiền.
+- Gợi ý khách ghi mã đơn vào nội dung chuyển khoản.
+- Không có tài khoản nào: nói sẽ nhờ nhân viên gửi thông tin chuyển khoản.`,
+	},
 	{
 		Key:         PromptSePayTransferAlert,
 		Group:       "alerts",

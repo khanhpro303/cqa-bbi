@@ -444,6 +444,7 @@ export interface RecentThreadMessage {
   mentions?: ZaloPersonMention[];
   zalo_reply?: ZaloReplyContext;
   zalo_reply_chain?: ZaloReplyContext[];
+  reply_to?: string;
 }
 
 function storedZaloReplyID(rawData: Record<string, unknown> | undefined): string | undefined {
@@ -624,6 +625,11 @@ export function recentThreadMessages(
       text,
       sent_at: new Date(sentAt).toISOString(),
     };
+    // The message this one replies to (id only), so the bot can follow who
+    // answered what, such as a customer replying to a staff photo. Not a
+    // zalo_reply: history replies are context, not quoted work.
+    const replyID = storedZaloReplyID(record.rawData);
+    if (replyID) entry.reply_to = replyID;
     const ordinaryImageEligible = !entry.from_account && senderId === message.senderUid &&
       sentAt >= message.timestamp - recentImageWindowMs && sentAt <= message.timestamp && remainingRecentImages > 0;
     const catalogImageEligible = catalogImageEnabled &&

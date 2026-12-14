@@ -195,7 +195,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	requestedHandover := personalZaloHandoverRequested(req.Text)
 
 	resolvePersonalZaloQuoteSources(ctx, &req)
-	req.ImageContext = personalZaloImageContext(ctx, ai.cfg, &req)
+	readPersonalZaloTurnImages(ctx, ai.cfg, &req)
 	originalRequest.CurrentVideoContext = req.CurrentVideoContext
 	// With complaint handling on, the draft runs the chatbot's complaint
 	// flow (complaint_record and its guide), simulated: nothing is written
@@ -385,7 +385,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if permissionAction != "" && savedWork == nil {
 		// Retry an already evaluated permission handoff without repeating the
 		// draft/tool call. This receipt does not create or link a work item.
-		if _, _, err := internbotRecordWorkItem(ctx, originalRequest, internbotWorkDecision{}, false, "", permissionAction); err != nil {
+		if _, _, err := internbotRecordWorkItem(ctx, originalRequest, internbotWorkDecision{}, false, "", permissionAction, ""); err != nil {
 			return http.StatusServiceUnavailable
 		}
 	}
@@ -415,7 +415,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 		// Store a draft receipt only after CRM has committed the work. Cached
 		// matches never suppress generation or update another work item's brief.
-		work, _, err = internbotRecordWorkItem(ctx, originalRequest, decision, tracked.Event.Kind == "opened", staffAction, permissionAction)
+		savedRef := ""
+		if tracked.Event.Kind == "opened" {
+			savedRef = tracked.Work.WorkRef
+		}
+		work, _, err = internbotRecordWorkItem(ctx, originalRequest, decision, tracked.Event.Kind == "opened", staffAction, permissionAction, savedRef)
 		if err != nil {
 			log.Printf("[internbot] could not cache saved work %s: %v", tracked.Work.ID, err)
 		}

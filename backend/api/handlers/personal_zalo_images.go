@@ -51,8 +51,10 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 	var photos []zaloimage.PersonalPhoto
 	var timestamps []time.Time
 	var sourceIDs []string
+	// messageIDs: the message each photo came from, to remember what it says.
+	var messageIDs []string
 	seen := make(map[string]bool, maxPhotos)
-	add := func(attachments []personalZaloPhoto, caption string, sentAt time.Time) {
+	add := func(attachments []personalZaloPhoto, caption string, sentAt time.Time, messageID string) {
 		if strings.TrimSpace(caption) == "[ảnh]" {
 			caption = ""
 		}
@@ -67,6 +69,7 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 			seen[url] = true
 			timestamps = append(timestamps, sentAt)
 			sourceIDs = append(sourceIDs, "")
+			messageIDs = append(messageIDs, messageID)
 			photos = append(photos, zaloimage.PersonalPhoto{URL: url, Caption: caption})
 		}
 	}
@@ -74,10 +77,10 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 	if n := len(req.InternbotTurnMessages); n > 0 {
 		caption = req.InternbotTurnMessages[n-1].Text
 	}
-	add(req.ImageAttachments, caption, req.SentAt)
+	add(req.ImageAttachments, caption, req.SentAt, req.MessageID)
 	for i := len(req.InternbotTurnMessages) - 1; i >= 0; i-- {
 		message := req.InternbotTurnMessages[i]
-		add(message.ImageAttachments, message.Text, message.SentAt)
+		add(message.ImageAttachments, message.Text, message.SentAt, message.MessageID)
 	}
 	var videoSources []models.WorkAttachmentSource
 	for _, source := range personalZaloWorkAttachments(req) {
@@ -115,6 +118,7 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 			seen[key] = true
 			timestamps = append(timestamps, source.SentAt)
 			sourceIDs = append(sourceIDs, source.MessageID)
+			messageIDs = append(messageIDs, source.MessageID)
 			photos = append(photos, photo)
 		}
 		for _, document := range source.Documents {
@@ -129,7 +133,7 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 		message := req.RecentMessages[i]
 		if !message.FromAccount && message.SenderID == req.SenderID && message.MessageID != req.MessageID &&
 			!message.SentAt.Before(req.SentAt.Add(-10*time.Minute)) && !message.SentAt.After(req.SentAt) {
-			add(message.ImageAttachments, message.Text, message.SentAt)
+			add(message.ImageAttachments, message.Text, message.SentAt, message.MessageID)
 		}
 	}
 	if len(photos) == 0 && len(documents) == 0 && len(videoSources) == 0 {
@@ -140,6 +144,15 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 	var descriptions []string
 	if len(photos) > 0 {
 		descriptions = describePersonalZaloPhotos(readCtx, cfg, req.TenantID, req.ChannelID, photos)
+		// Later turns see these photos as "[ảnh]" in the recent chat; keep
+		// what they say so those turns can use it (an order code, a total).
+		reads := map[string]string{}
+		for i, description := range descriptions {
+			if description = strings.TrimSpace(engine.RedactPersonalZaloSecrets(description)); description != "" && messageIDs[i] != "" {
+				reads[messageIDs[i]] = strings.TrimSpace(reads[messageIDs[i]] + " " + description)
+			}
+		}
+		rememberPersonalZaloImageReads(ctx, req, reads)
 	}
 	var lines []string
 	for i, description := range descriptions {

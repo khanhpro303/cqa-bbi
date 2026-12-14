@@ -210,13 +210,20 @@ func internbotConversationLines(ctx context.Context, channel models.Channel, req
 	for _, message := range req.InternbotTurnMessages {
 		turnMessages[message.MessageID] = struct{}{}
 	}
+	// Photos show what an earlier turn, or this one, read from them.
+	imageReads := req.RecentImageReads
+	if imageReads == nil {
+		imageReads = cachedPersonalZaloImageReads(ctx, req, personalZaloRecentImageMessages(req))
+	}
 	lines := make([]string, 0, len(messages))
+	shown := make(map[string]string, len(messages))
 	for _, m := range messages {
 		_, inCurrentTurn := turnMessages[m.MessageID]
 		if m.MessageID == req.MessageID || inCurrentTurn || m.SentAt.Before(since) || m.SentAt.After(through) {
 			continue
 		}
 		text := clipPersonalZaloInternbotText(strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(m.Text)), " "), internbotRecentChars)
+		text = personalZaloRecentLineText(text, imageReads[m.MessageID])
 		if text == "" {
 			continue
 		}
@@ -241,7 +248,14 @@ func internbotConversationLines(ctx context.Context, channel models.Channel, req
 		if name != "" {
 			speaker += " " + name
 		}
-		lines = append(lines, fmt.Sprintf("%s %s: %s", m.SentAt.In(location).Format("15:04"), speaker, text))
+		at := m.SentAt.In(location).Format("15:04")
+		// A Zalo reply names the message it answers, so the agent can follow
+		// who replied to what (a photo, a staff question) between people.
+		if parent, ok := shown[m.ReplyTo]; ok && m.ReplyTo != "" {
+			text = "(trả lời tin " + parent + ") " + text
+		}
+		shown[m.MessageID] = at + " của " + speaker
+		lines = append(lines, fmt.Sprintf("%s %s: %s", at, speaker, text))
 	}
 	return lines
 }

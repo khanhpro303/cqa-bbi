@@ -319,8 +319,10 @@ test('Chatbot and Internbot collection carry reply context for the anchor, membe
     [{ message_id: '30002', text: 'Tin gốc thứ hai', sender_name: 'Châu', sent_at: oldAt }],
   ]);
   assert.deepEqual(payload.internbot_turn_messages, payload.turn_messages);
-  assert.equal(payload.recent_messages.find((message: { message_id: string }) => message.message_id === '39000').zalo_reply,
-    undefined);
+  const history = payload.recent_messages.find((message: { message_id: string }) => message.message_id === '39000');
+  assert.equal(history.zalo_reply, undefined);
+  // History keeps only the id of the message it replied to.
+  assert.equal(history.reply_to, '30001');
 });
 
 test('oversized collected reply previews are reduced to IDs before rejecting the signed request', () => {

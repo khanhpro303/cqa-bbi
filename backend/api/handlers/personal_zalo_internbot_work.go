@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -242,7 +243,9 @@ func summarizeInternbotWork(request, action string) string {
 	return internbotWorkText(request+" | "+clipPersonalZaloInternbotText(action, 220), 550)
 }
 
-func internbotRecordWorkItem(ctx context.Context, req personalZaloChatbotRequest, decision internbotWorkDecision, handover bool, staffAction, permissionAction string) (internbotWorkNotice, bool, error) {
+// savedRef is the WorkRef of the CRM work this turn opened, if any: the new
+// item takes it, so later turns match the cached item to the same CRM work.
+func internbotRecordWorkItem(ctx context.Context, req personalZaloChatbotRequest, decision internbotWorkDecision, handover bool, staffAction, permissionAction, savedRef string) (internbotWorkNotice, bool, error) {
 	if !internbotTracksWork(req) {
 		return internbotWorkNotice{}, false, nil
 	}
@@ -267,6 +270,7 @@ func internbotRecordWorkItem(ctx context.Context, req personalZaloChatbotRequest
 			}
 		}
 		next, receipt := applyInternbotWorkDecision(items, req, turn, now, handover, staffAction, decision)
+		next, receipt = adoptInternbotSavedRef(next, receipt, savedRef)
 		receipt.PermissionAction = permissionAction
 		if receipt.Notice.Text == "" && !receipt.Skip && permissionAction == "" {
 			return internbotWorkNotice{}, false, nil
@@ -351,5 +355,20 @@ func applyInternbotWorkDecision(items []internbotWorkItem, req personalZaloChatb
 	}
 	receipt.Ref = item.Ref
 	receipt.Notice = internbotWorkNotice{Text: "Việc #" + item.Ref + " — " + noticeBrief}
+	return items, receipt
+}
+
+// adoptInternbotSavedRef renames the item a turn just opened to the WorkRef
+// CRM saved for it. The cached ref and the CRM ref then agree, which the
+// follow-up and update checks rely on (decision.Ref == tracked.Work.WorkRef).
+func adoptInternbotSavedRef(items []internbotWorkItem, receipt internbotWorkReceipt, savedRef string) ([]internbotWorkItem, internbotWorkReceipt) {
+	savedRef = strings.TrimSpace(savedRef)
+	if savedRef == "" || receipt.Ref == "" || receipt.Ref == savedRef || receipt.Notice.Update || len(items) == 0 ||
+		items[len(items)-1].Ref != receipt.Ref || slices.ContainsFunc(items[:len(items)-1], func(item internbotWorkItem) bool { return item.Ref == savedRef }) {
+		return items, receipt
+	}
+	items[len(items)-1].Ref = savedRef
+	receipt.Notice.Text = strings.Replace(receipt.Notice.Text, "#"+receipt.Ref, "#"+savedRef, 1)
+	receipt.Ref = savedRef
 	return items, receipt
 }

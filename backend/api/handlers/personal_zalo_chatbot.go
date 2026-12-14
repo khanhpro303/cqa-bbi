@@ -77,6 +77,10 @@ type personalZaloChatbotRequest struct {
 	WorkEvent            *casework.Result              `json:"-"`
 	WorkRawText          *string                       `json:"-"`
 
+	// RecentImageReads is what was read from photos in RecentMessages, by
+	// message ID (personal_zalo_recent_images.go).
+	RecentImageReads map[string]string `json:"-"`
+
 	// RecentMessages contains the group history or direct chat, oldest first.
 	// A collected turn can include replies sent while Internbot was waiting.
 	RecentMessages []personalZaloRecentMessage `json:"recent_messages,omitempty" binding:"omitempty,max=30,dive"`
@@ -108,6 +112,9 @@ type personalZaloRecentMessage struct {
 
 	ImageAttachments  []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
 	SourceAttachments []models.WorkAttachmentSource `json:"source_attachments,omitempty" binding:"omitempty,max=8,dive"`
+
+	// ReplyTo is the message a history message replied to (Zalo reply), id only.
+	ReplyTo string `json:"reply_to,omitempty" binding:"max=128"`
 }
 
 // NewPersonalZaloChatbotHandler receives live turns from the
