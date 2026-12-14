@@ -135,6 +135,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	}
 	rawText := req.Text
 	req.WorkRawText = &rawText
+	if req.ThreadType == personalZaloThreadGroup && identity.CRMGroupID != "" {
+		// Everyone on the customer side of a group linked to a mã KH speaks
+		// for that customer: work one member opened is that customer's work.
+		req.WorkParticipant = "crm-group:" + identity.CRMGroupID
+	}
 	originalRequest := req
 	hasTaggedPeople := req.ThreadType == personalZaloThreadGroup && req.InternbotText != ""
 	if hasTaggedPeople {
@@ -195,7 +200,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	requestedHandover := personalZaloHandoverRequested(req.Text)
 
 	resolvePersonalZaloQuoteSources(ctx, &req)
-	req.ImageContext = personalZaloImageContext(ctx, ai.cfg, &req)
+	readPersonalZaloTurnImages(ctx, ai.cfg, &req)
 	originalRequest.CurrentVideoContext = req.CurrentVideoContext
 	// With complaint handling on, the draft runs the chatbot's complaint
 	// flow (complaint_record and its guide), simulated: nothing is written
@@ -219,7 +224,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		permissionAction = savedWork.PermissionAction
 	}
 	linked := savedWork != nil && permissionAction != ""
-	workContext := formatInternbotWorkContext(items, req.SenderID)
+	workContext := formatInternbotWorkContext(items, internbotWorkSender(req))
 	classifyGroup := !linked && req.ThreadType == personalZaloThreadGroup && !req.BotMentioned && !requestedHandover
 	label := ""
 	if classifyGroup {

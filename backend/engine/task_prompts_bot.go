@@ -293,10 +293,12 @@ var personalZaloPrompts = []TaskPrompt{
 		Group: "personal_zalo",
 		Title: "Internbot: đoạn chat gần đây",
 		Description: "Zalo cá nhân, chế độ Internbot: nối vào prompt khi soạn nháp, kèm các tin gần nhất của cuộc trò chuyện như thật sự đã diễn ra " +
-			"(khách, thành viên nhóm và câu nhân viên đã trả lời), để bản nháp đúng mạch. Bản nháp cũ của bot không có ở đây vì khách chưa thấy chúng.",
+			"(khách, thành viên nhóm và câu nhân viên đã trả lời), để bản nháp đúng mạch. Ảnh trong đoạn chat kèm nội dung bot đã đọc được, dạng [ảnh: …]. Bản nháp cũ của bot không có ở đây vì khách chưa thấy chúng.",
 		Instructions: `Dưới đây là các tin gần nhất trong cuộc trò chuyện, đúng như khách đã thấy. Dòng "Nhân viên" là câu nhân viên của shop đã thật sự gửi.
 - Đọc để hiểu khách đang hỏi tiếp về điều gì (sản phẩm, đơn, mã, số lượng đã nói trước đó) và trả lời đúng mạch.
-- Tin nhân viên xác nhận những gì đã nói với khách về đúng đối tượng và thời điểm trong tin đó. Nếu lượt khách mở rộng phạm vi hoặc hỏi trạng thái hiện tại, dùng công cụ được phép để kiểm tra yêu cầu mới trước khi soạn nháp. Chỉ bổ sung điều khách đang hỏi.`,
+- Tin nhân viên xác nhận những gì đã nói với khách về đúng đối tượng và thời điểm trong tin đó. Nếu lượt khách mở rộng phạm vi hoặc hỏi trạng thái hiện tại, dùng công cụ được phép để kiểm tra yêu cầu mới trước khi soạn nháp. Chỉ bổ sung điều khách đang hỏi.
+- Dòng có [ảnh: …] là nội dung hệ thống đã đọc từ ảnh trong đoạn chat (phiếu xuất kho, hoá đơn, ảnh sản phẩm…). Dùng mã đơn, số tiền, sản phẩm đọc được ở đó như thông tin đã có trong cuộc trò chuyện.
+- Khi khách nói tới "đơn này", số tiền hoặc thanh toán mà không nêu mã, xác định đơn từ đoạn chat và ảnh trước. Nếu vẫn chưa rõ và được phép tra đơn, dùng công cụ tra đơn của khách trước khi hỏi lại.`,
 		Format: `<doan_chat_gan_day>
 {{doan_chat}}
 </doan_chat_gan_day>

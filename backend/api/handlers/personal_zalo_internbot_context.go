@@ -210,6 +210,11 @@ func internbotConversationLines(ctx context.Context, channel models.Channel, req
 	for _, message := range req.InternbotTurnMessages {
 		turnMessages[message.MessageID] = struct{}{}
 	}
+	// Photos show what an earlier turn, or this one, read from them.
+	imageReads := req.RecentImageReads
+	if imageReads == nil {
+		imageReads = cachedPersonalZaloImageReads(ctx, req, personalZaloRecentImageMessages(req))
+	}
 	lines := make([]string, 0, len(messages))
 	for _, m := range messages {
 		_, inCurrentTurn := turnMessages[m.MessageID]
@@ -217,6 +222,7 @@ func internbotConversationLines(ctx context.Context, channel models.Channel, req
 			continue
 		}
 		text := clipPersonalZaloInternbotText(strings.Join(strings.Fields(redactPersonalZaloInternbotSecrets(m.Text)), " "), internbotRecentChars)
+		text = personalZaloRecentLineText(text, imageReads[m.MessageID])
 		if text == "" {
 			continue
 		}
