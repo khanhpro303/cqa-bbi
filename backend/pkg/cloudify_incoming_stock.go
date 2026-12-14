@@ -80,7 +80,7 @@ func (c *CloudifyClient) fetchPurchaseProgress(ctx context.Context, session stri
 	}
 	req.Header.Set("Cookie", session)
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := cloudifyHTTPClient(0, true)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, errors.New("Cloudify purchase progress request failed")

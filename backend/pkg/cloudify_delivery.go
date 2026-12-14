@@ -54,12 +54,7 @@ func (c *CloudifyClient) SearchOrderAppointments(ctx context.Context, orderCodes
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Cookie", entry.Cookie)
 
-	client := &http.Client{
-		Timeout: 4 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	client := cloudifyHTTPClient(4*time.Second, true)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

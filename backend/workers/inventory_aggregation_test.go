@@ -74,6 +74,11 @@ func TestParentInventoryIncludesSiblingWebNames(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Every step below changes the fixture stock, so read it live each time.
+	originalStockTTL := engine.WarehouseAvailableStockTTL
+	engine.WarehouseAvailableStockTTL = 0
+	t.Cleanup(func() { engine.WarehouseAvailableStockTTL = originalStockTTL })
+
 	originalTransport := http.DefaultTransport
 	failSibling := false
 	var reports atomic.Int32

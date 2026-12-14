@@ -3,12 +3,14 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/config"
@@ -21,6 +23,13 @@ import (
 // runERPProductCacheJob connects to Cloudify ERP, pulls danhmucvattuhanghoa/search data,
 // and caches it to Astra DB keyspace cache_product and collection erp_product_bbi.
 func (a *Analyzer) runERPProductCacheJob(ctx context.Context, job models.Job) (*models.JobRun, error) {
+	release, err := claimProductCatalogSync(ctx, job)
+	if err != nil {
+		log.Printf("[erp_cache] job %s: %v", job.Name, err)
+		return nil, err
+	}
+	defer release()
+
 	now := time.Now()
 	run := models.JobRun{
 		ID:        pkg.NewUUID(),
@@ -241,6 +250,85 @@ func (a *Analyzer) runERPProductCacheJob(ctx context.Context, job models.Job) (*
 		fmt.Sprintf("Job '%s': completed, %s", job.Name, summaryMsg), "", "")
 
 	return &run, nil
+}
+
+// The product catalogue (danhmucvattuhanghoa/search) changes rarely and one
+// pull returns every product, so it is pulled at most once per
+// ProductCatalogSyncMinInterval by the schedule, and at most once per
+// ProductCatalogManualMinInterval when someone presses "Chạy ngay". Chat
+// turns, carts, sales missions and recommendations read the local cache; only
+// stock goes to Cloudify live.
+var (
+	ProductCatalogSyncMinInterval   = envDuration("ERP_PRODUCT_SYNC_MIN_INTERVAL", time.Hour)
+	ProductCatalogManualMinInterval = envDuration("ERP_PRODUCT_SYNC_MANUAL_MIN_INTERVAL", 10*time.Minute)
+)
+
+// ErrProductCatalogSyncSkipped means the catalogue was pulled recently or is
+// being pulled now, so this run did not call Cloudify.
+var ErrProductCatalogSyncSkipped = errors.New("product catalogue sync skipped")
+
+func envDuration(key string, fallback time.Duration) time.Duration {
+	if d, err := time.ParseDuration(strings.TrimSpace(os.Getenv(key))); err == nil && d >= 0 {
+		return d
+	}
+	return fallback
+}
+
+type manualJobRunKey struct{}
+
+// WithManualJobRun marks a run that a person started from the Jobs page.
+func WithManualJobRun(ctx context.Context) context.Context {
+	return context.WithValue(ctx, manualJobRunKey{}, true)
+}
+
+func isManualJobRun(ctx context.Context) bool {
+	manual, _ := ctx.Value(manualJobRunKey{}).(bool)
+	return manual
+}
+
+var productCatalogSyncs = struct {
+	sync.Mutex
+	running map[string]bool
+}{running: map[string]bool{}}
+
+// claimProductCatalogSync lets one catalogue pull per tenant run at a time and
+// refuses a pull that comes too soon after the last one.
+func claimProductCatalogSync(ctx context.Context, job models.Job) (func(), error) {
+	productCatalogSyncs.Lock()
+	if productCatalogSyncs.running[job.TenantID] {
+		productCatalogSyncs.Unlock()
+		return nil, fmt.Errorf("%w: another catalogue pull is running", ErrProductCatalogSyncSkipped)
+	}
+	productCatalogSyncs.running[job.TenantID] = true
+	productCatalogSyncs.Unlock()
+	release := func() {
+		productCatalogSyncs.Lock()
+		delete(productCatalogSyncs.running, job.TenantID)
+		productCatalogSyncs.Unlock()
+	}
+
+	minInterval := ProductCatalogSyncMinInterval
+	if isManualJobRun(ctx) {
+		minInterval = ProductCatalogManualMinInterval
+	}
+	if minInterval > 0 && db.DB != nil {
+		var last models.JobRun
+		err := db.DB.WithContext(ctx).
+			Joins("JOIN jobs ON jobs.id = job_runs.job_id").
+			Where("job_runs.tenant_id = ? AND jobs.job_type = ? AND job_runs.status IN ?", job.TenantID, "erp_product_cache", []string{"success", "running"}).
+			Order("job_runs.started_at DESC").
+			First(&last).Error
+		if err == nil {
+			if since := time.Since(last.StartedAt); since < minInterval {
+				release()
+				return nil, fmt.Errorf("%w: last pull started %s ago (minimum %s)", ErrProductCatalogSyncSkipped, since.Round(time.Second), minInterval)
+			}
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			release()
+			return nil, fmt.Errorf("check last catalogue pull: %w", err)
+		}
+	}
+	return release, nil
 }
 
 // loadCloudifyCredentials load ERP credentials from settings

@@ -165,7 +165,7 @@ func (c *CloudifyClient) authenticateContext(ctx context.Context) (string, error
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := cloudifyHTTPClient(15*time.Second, false)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("auth HTTP request failed: %w", err)
@@ -281,7 +281,7 @@ func (c *CloudifyClient) doRESTGet(endpoint string, params map[string]string, se
 	req.Header.Set("Cookie", session)
 	req.Header.Set("Content-Type", "application/json")
 
-	httpClient := &http.Client{Timeout: 5 * time.Minute}
+	httpClient := cloudifyHTTPClient(5*time.Minute, false)
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("Cloudify API request to %s failed: %w", endpoint, err)
@@ -461,7 +461,7 @@ func (c *CloudifyClient) doRESTPost(ctx context.Context, endpoint string, params
 
 	req.Header.Set("Cookie", session)
 
-	httpClient := &http.Client{Timeout: 10 * time.Minute}
+	httpClient := cloudifyHTTPClient(10*time.Minute, false)
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		if requestErr, ok := err.(*url.Error); ok {
@@ -629,7 +629,7 @@ func (c *CloudifyClient) doRESTPostWithBodyContext(ctx context.Context, endpoint
 	req.Header.Set("Cookie", session)
 	req.Header.Set("Content-Type", "application/json")
 
-	httpClient := &http.Client{Timeout: 10 * time.Minute}
+	httpClient := cloudifyHTTPClient(10*time.Minute, false)
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		if requestErr, ok := err.(*url.Error); ok {

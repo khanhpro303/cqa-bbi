@@ -76,9 +76,7 @@ func (c *CloudifyClient) WriteJSONOnce(ctx context.Context, method, endpoint str
 	if err != nil {
 		return nil, fmt.Errorf("%w: get session: %w", ErrCloudifyWriteNotSent, err)
 	}
-	client := &http.Client{
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	client := cloudifyHTTPClient(0, true)
 	raw, status, err := c.doWriteWithClient(ctx, client, method, endpoint, payload, session)
 	if err != nil {
 		return nil, err
@@ -96,7 +94,7 @@ func (c *CloudifyClient) WriteJSONOnce(ctx context.Context, method, endpoint str
 }
 
 func (c *CloudifyClient) doWrite(ctx context.Context, method, endpoint string, payload []byte, session string) (json.RawMessage, int, error) {
-	return c.doWriteWithClient(ctx, http.DefaultClient, method, endpoint, payload, session)
+	return c.doWriteWithClient(ctx, cloudifyHTTPClient(0, false), method, endpoint, payload, session)
 }
 
 func (c *CloudifyClient) doWriteWithClient(ctx context.Context, client *http.Client, method, endpoint string, payload []byte, session string) (json.RawMessage, int, error) {
