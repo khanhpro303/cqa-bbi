@@ -277,6 +277,11 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 				target.NextPage++
 				target.Completed = target.NextPage == len(pages)
 				advanced = true
+				if target.Completed {
+					if err := trackPersonalOrderNotice(ctx, database, event, ma, target.Recipient, time.Now()); err != nil {
+						log.Printf("[cloudify-orders] could not track personal Zalo receipt %s: %v", event.ID, err)
+					}
+				}
 			case errors.Is(err, ErrInternbotDraftTargetChanged):
 				target.Stopped = DeliverySkipped
 			case errors.Is(err, ErrInternbotDraftDeliveryUnknown):
@@ -353,6 +358,9 @@ func sendPersonalOrderText(ctx context.Context, database *gorm.DB, sender Intern
 	case err == nil:
 		target.NextPage = 1
 		target.Completed = true
+		if err := trackPersonalOrderNotice(ctx, database, event, ma, target.Recipient, time.Now()); err != nil {
+			log.Printf("[cloudify-orders] could not track personal Zalo notice %s: %v", event.ID, err)
+		}
 	case errors.Is(err, ErrInternbotDraftTargetChanged):
 		target.Stopped = DeliverySkipped
 	case errors.Is(err, ErrInternbotDraftDeliveryUnknown):

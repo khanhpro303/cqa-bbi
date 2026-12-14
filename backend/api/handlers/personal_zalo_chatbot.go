@@ -371,6 +371,22 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return
 			}
 		}
+		// A customer approving a new-order notice sent to this CRM group is
+		// recorded as on OA, before the agent sees the message.
+		if req.ThreadType == personalZaloThreadGroup && groupStaffKnown && !groupStaff && identity.CRMGroupID != "" {
+			confirmation, err := workers.CapturePersonalOrderConfirmation(ctx, cfg, personalZaloOrderReply(channel, req, identity.CRMGroupID))
+			if err != nil {
+				log.Printf("[cloudify-orders] could not record personal Zalo confirmation for channel %s: %v", channel.ID, err)
+			}
+			if confirmation.Handled {
+				if confirmation.Reply == "" {
+					c.Status(http.StatusNoContent)
+				} else {
+					c.JSON(http.StatusOK, gin.H{"reply": confirmation.Reply})
+				}
+				return
+			}
+		}
 		canCheckDefect := groupStaffKnown && !groupStaff && identity.AgentType != agents.TierPrivate &&
 			!personalZaloLegacyOrderCommand.MatchString(currentText) &&
 			!orderactions.IsZaloHandoverOrderChoice(currentText) &&
