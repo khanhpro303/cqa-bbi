@@ -34,10 +34,34 @@ func validateCampaignFollowUpForm(c *gin.Context, tenantID string, body *campaig
 	}
 
 	var channel models.Channel
-	if err := db.DB.WithContext(c.Request.Context()).Select("id").
+	if err := db.DB.WithContext(c.Request.Context()).
 		Where("id = ? AND tenant_id = ? AND channel_type IN ?", body.ChannelID, tenantID, []string{"zalo_oa", "personal_zalo_import"}).
 		Take(&channel).Error; err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "channel_not_found"})
+		return false
+	}
+	if body.FollowUp.Trigger == cloudifyorders.KindDeliveryListCreated {
+		body.FollowUp.InternalGroupID = strings.TrimSpace(body.FollowUp.InternalGroupID)
+		if body.FollowUp.InternalGroupID == "" || len(body.Segments) != 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "follow_up_invalid_internal_target"})
+			return false
+		}
+		if !authorizeInternalDeliveryCampaign(c, channel, body.FollowUp) {
+			return false
+		}
+		eligible, err := ValidateCampaignInternalDeliveryTarget(c.Request.Context(), channel, body.FollowUp.InternalGroupID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "follow_up_internal_target_unavailable"})
+			return false
+		}
+		if !eligible {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "follow_up_internal_target_unavailable"})
+			return false
+		}
+		return true
+	}
+	if strings.TrimSpace(body.FollowUp.InternalGroupID) != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "follow_up_invalid_internal_target"})
 		return false
 	}
 
@@ -75,12 +99,27 @@ func validateCampaignFollowUpForm(c *gin.Context, tenantID string, body *campaig
 	return true
 }
 
+func authorizeInternalDeliveryCampaign(c *gin.Context, channel models.Channel, followUp *models.CampaignFollowUpConfig) bool {
+	if channel.ChannelType != "personal_zalo_import" {
+		return true
+	}
+	if !canManagePersonalZaloBotMode(c) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "follow_up_internal_target_unavailable"})
+		return false
+	}
+	if !followUp.InternalGroupConfirmed {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "follow_up_internal_group_confirmation_required"})
+		return false
+	}
+	return true
+}
+
 func campaignFollowUpWatchEnabled(tenantID, trigger string) bool {
 	settings, err := cloudifyorders.LoadSettings(db.DB, tenantID)
 	if err != nil {
 		return false
 	}
-	if cloudifyorders.IsDeliveryKind(trigger) {
+	if cloudifyorders.IsDeliveryKind(trigger) || trigger == cloudifyorders.KindDeliveryListCreated {
 		return settings.Delivery.WatchEnabled
 	}
 	return settings.WatchEnabled
@@ -118,12 +157,16 @@ func campaignFollowUpHistory(tenantID, campaignID string, from, to time.Time) []
 	var rows []models.CampaignFollowUpDelivery
 	db.DB.Where("tenant_id = ? AND campaign_id = ?", tenantID, campaignID).
 		Where("due_at BETWEEN ? AND ? OR delivered_at BETWEEN ? AND ?", from, to, from, to).
-		Select("id", "order_code", "due_at", "status", "reply_status").
+		Select("id", "order_code", "delivery_list_code", "due_at", "status", "reply_status").
 		Order("due_at DESC, id").Limit(50).Find(&rows)
 	history := make([]gin.H, 0, len(rows))
 	for _, row := range rows {
+		reference := row.OrderCode
+		if row.DeliveryListCode != "" {
+			reference = row.DeliveryListCode
+		}
 		history = append(history, gin.H{
-			"id": row.ID, "orderCode": row.OrderCode, "dueAt": row.DueAt,
+			"id": row.ID, "orderCode": reference, "dueAt": row.DueAt,
 			"status": row.Status, "replyStatus": row.ReplyStatus,
 		})
 	}

@@ -49,7 +49,12 @@
               <td class="campaign-col-groups">
                 <v-chip size="small" color="teal" variant="tonal">
                   <v-icon start size="14">mdi-account-group</v-icon>
-                  {{ c.followUp && c.segments.length === 0 ? $t('campaign_follow_up_all_linked_groups') : `${c.segments.length} ${$t('campaign_groups_unit')}` }}
+                  <template v-if="c.followUp?.trigger === 'delivery_created'">
+                    {{ groups.find(group => group.channelId === c.channelId && group.zaloGroupId === c.followUp?.internalGroupId)?.name || $t('campaign_follow_up_one_internal_group') }}
+                  </template>
+                  <template v-else>
+                    {{ c.followUp && c.segments.length === 0 ? $t('campaign_follow_up_all_linked_groups') : `${c.segments.length} ${$t('campaign_groups_unit')}` }}
+                  </template>
                 </v-chip>
               </td>
               <td class="campaign-col-next text-body-2">{{ nextRunLabel(c) }}</td>
@@ -390,6 +395,10 @@ async function onToggle(c: Campaign, status: CampaignStatus) {
       emit('notify', t('campaign_activate_channel_inactive'), 'error')
     } else if (c.followUp && code === 'follow_up_watch_disabled') {
       emit('notify', t('campaign_follow_up_watch_disabled'), 'error')
+    } else if (c.followUp?.trigger === 'delivery_created' && code === 'follow_up_internal_group_confirmation_required') {
+      emit('notify', t('campaign_follow_up_error_internal_group_confirmation_required'), 'error')
+    } else if (c.followUp?.trigger === 'delivery_created' && code === 'follow_up_internal_target_unavailable') {
+      emit('notify', t('campaign_follow_up_error_internal_target_unavailable'), 'error')
     } else if (c.offer && code === 'offer_invalid_schedule') {
       emit('notify', t('campaign_offer_error_invalid_schedule'), 'error')
     } else {

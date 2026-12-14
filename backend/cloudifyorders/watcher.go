@@ -32,6 +32,8 @@ type Watcher struct {
 	InternbotDraftSender InternbotDraftSender
 	// OwnerSender sends the priced order privately to group owners.
 	OwnerSender OwnerNoticeSender
+	// OnDeliveryListCreated wakes the CRM runner after a list-level event commits.
+	OnDeliveryListCreated func()
 
 	owner   string
 	mu      sync.Mutex
@@ -221,6 +223,9 @@ func (w *Watcher) pollDeliveries(ctx context.Context, tenantID string, watch mod
 	if err != nil {
 		fail(err)
 		return
+	}
+	if err := w.pollDeliveryListCreations(ctx, fetcher, tenantID, watch, now); err != nil {
+		log.Printf("[cloudify-delivery-creations] tenant %s poll failed: %v", tenantID, err)
 	}
 	lists, ok := fetcher.(DeliveryFetcher)
 	if !ok {

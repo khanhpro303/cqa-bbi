@@ -21,18 +21,27 @@ func ValidateFollowUpConfig(cfg *models.CampaignFollowUpConfig, template string)
 		return errors.New("missing follow-up configuration")
 	}
 	switch cfg.Trigger {
-	case KindCreated, KindStatusChanged, KindUpdated, KindOrderApproved, KindOrderPacked:
+	case KindCreated, KindStatusChanged, KindUpdated, KindOrderApproved, KindOrderPacked, KindDeliveryListCreated:
 	default:
 		if !IsDeliveryKind(cfg.Trigger) {
 			return errors.New("invalid Cloudify trigger")
 		}
 	}
-	if cfg.Days < 1 || cfg.Days > 365 {
-		return errors.New("days must be between 1 and 365")
-	}
-	at, err := time.Parse("15:04", cfg.Time)
-	if err != nil || at.Format("15:04") != cfg.Time {
-		return errors.New("invalid send time")
+	if cfg.Trigger == KindDeliveryListCreated {
+		if strings.TrimSpace(cfg.InternalGroupID) == "" || utf8.RuneCountInString(cfg.InternalGroupID) > 80 || cfg.Days != 0 || cfg.Time != "" {
+			return errors.New("new delivery lists require one internal group and immediate delivery")
+		}
+	} else {
+		if cfg.InternalGroupID != "" || cfg.InternalGroupConfirmed {
+			return errors.New("internal groups require the new delivery list trigger")
+		}
+		if cfg.Days < 1 || cfg.Days > 365 {
+			return errors.New("days must be between 1 and 365")
+		}
+		at, err := time.Parse("15:04", cfg.Time)
+		if err != nil || at.Format("15:04") != cfg.Time {
+			return errors.New("invalid send time")
+		}
 	}
 	for _, value := range []string{cfg.FromStatus, cfg.ToStatus} {
 		if value == "" {
@@ -55,7 +64,9 @@ func ValidateFollowUpConfig(cfg *models.CampaignFollowUpConfig, template string)
 		return errors.New("follow-up text must contain 1 to 1800 characters")
 	}
 	allowed := []string{"{ma_don}", "{khach_hang}", "{ngay_moc}", "{ngay}", "{trang_thai}", "{trang_thai_cu}"}
-	if IsDeliveryKind(cfg.Trigger) {
+	if cfg.Trigger == KindDeliveryListCreated {
+		allowed = []string{"{so_bang_ke}", "{ngay}"}
+	} else if IsDeliveryKind(cfg.Trigger) {
 		allowed = append(allowed, "{so_bang_ke}", "{phieu_xuat}")
 	} else if cfg.Trigger == KindOrderPacked {
 		allowed = append(allowed, "{phieu_xuat}")
@@ -79,6 +90,9 @@ func HasActiveFollowUp(ctx context.Context, database *gorm.DB, tenantID, trigger
 }
 
 func followUpDueAt(cfg models.CampaignFollowUpConfig, observedAt time.Time) time.Time {
+	if cfg.Trigger == KindDeliveryListCreated {
+		return observedAt
+	}
 	clock, _ := time.Parse("15:04", cfg.Time)
 	date := observedAt.In(vietnamTime).AddDate(0, 0, cfg.Days)
 	return time.Date(date.Year(), date.Month(), date.Day(), clock.Hour(), clock.Minute(), 0, 0, vietnamTime).UTC()

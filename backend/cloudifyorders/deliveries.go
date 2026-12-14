@@ -27,6 +27,8 @@ import (
 
 // Delivery event kinds.
 const (
+	// KindDeliveryListCreated is reserved for CRM notifications to internal staff groups.
+	KindDeliveryListCreated = "delivery_created"
 	// KindDeliveryStarted: a customer's goods appeared on a delivery list.
 	KindDeliveryStarted = "delivery_started"
 	// KindDeliveryCompleted: the delivery list moved to completed.

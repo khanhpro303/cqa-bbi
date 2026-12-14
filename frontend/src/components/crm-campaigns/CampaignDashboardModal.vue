@@ -16,14 +16,14 @@
           {{ lastOfferRunError }}
         </v-alert>
         <template v-if="stats?.followUpDeliveries">
-          <h3 class="text-subtitle-2 mb-2">{{ $t('campaign_follow_up_history') }}</h3>
+          <h3 class="text-subtitle-2 mb-2">{{ $t(isInternalDelivery ? 'campaign_follow_up_internal_history' : 'campaign_follow_up_history') }}</h3>
           <v-table density="compact" class="mb-4">
             <thead>
               <tr>
-                <th scope="col">{{ $t('campaign_follow_up_order') }}</th>
-                <th scope="col">{{ $t('campaign_follow_up_due_at') }}</th>
+                <th scope="col">{{ $t(isInternalDelivery ? 'campaign_follow_up_delivery_list_code' : 'campaign_follow_up_order') }}</th>
+                <th scope="col">{{ $t(isInternalDelivery ? 'campaign_follow_up_detected_at' : 'campaign_follow_up_due_at') }}</th>
                 <th scope="col">{{ $t('status') }}</th>
-                <th scope="col">{{ $t('campaign_follow_up_reply') }}</th>
+                <th v-if="!isInternalDelivery" scope="col">{{ $t('campaign_follow_up_reply') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -31,10 +31,10 @@
                 <td>{{ item.orderCode }}</td>
                 <td>{{ followUpDate.format(new Date(item.dueAt)) }}</td>
                 <td>{{ $t('campaign_follow_up_run_' + item.status) }}</td>
-                <td>{{ item.replyStatus ? $t('campaign_follow_up_reply_' + item.replyStatus) : '—' }}</td>
+                <td v-if="!isInternalDelivery">{{ item.replyStatus ? $t('campaign_follow_up_reply_' + item.replyStatus) : '—' }}</td>
               </tr>
               <tr v-if="!stats.followUpDeliveries.length">
-                <td colspan="4">{{ $t('no_data') }}</td>
+                <td :colspan="isInternalDelivery ? 3 : 4">{{ $t('no_data') }}</td>
               </tr>
             </tbody>
           </v-table>
@@ -66,12 +66,13 @@ import type { Campaign, CampaignStats } from './types'
 
 const props = defineProps<{
   modelValue: boolean
-  campaign: Pick<Campaign, 'id' | 'name' | 'offer'> | null
+  campaign: Pick<Campaign, 'id' | 'name' | 'offer' | 'followUp'> | null
 }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean] }>()
 
 const { dateFrom, dateTo, datePreset, presets, applyPreset, setFrom, setTo } = useCampaignDateRange()
 const { t, te, locale } = useI18n()
+const isInternalDelivery = computed(() => props.campaign?.followUp?.trigger === 'delivery_created')
 const followUpDate = computed(() => new Intl.DateTimeFormat(locale.value, {
   timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short',
 }))

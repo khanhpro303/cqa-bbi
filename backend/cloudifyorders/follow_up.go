@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -18,25 +19,31 @@ import (
 )
 
 const (
-	followUpPending = "pending"
-	followUpSending = "sending"
-	followUpSent    = "sent"
-	followUpDrafted = "drafted"
-	followUpSkipped = "skipped"
-	followUpUnknown = "unknown"
-	followUpBatch   = 40
-	followUpRetry   = 5 * time.Minute
-	followUpGrace   = 24 * time.Hour
+	followUpPending  = "pending"
+	followUpSending  = "sending"
+	followUpSent     = "sent"
+	followUpDrafted  = "drafted"
+	followUpSkipped  = "skipped"
+	followUpUnknown  = "unknown"
+	followUpBatch    = 40
+	followUpRetry    = 5 * time.Minute
+	followUpGrace    = 24 * time.Hour
+	followUpClaimTTL = 10 * time.Minute
 )
 
 var errFollowUpDestination = errors.New("follow-up destination no longer eligible")
 
+// ErrInternalDeliveryDestination marks a channel or group that no longer qualifies.
+var ErrInternalDeliveryDestination = errors.New("internal delivery destination no longer eligible")
+
 // FollowUpRunner advances CRM campaigns from Cloudify events and claims due
-// messages in MySQL. It uses the same customer-group routing as order notices.
+// messages in MySQL. Customer campaigns retain the same routing as order notices.
 type FollowUpRunner struct {
-	db         *gorm.DB
-	newFetcher func(string) (*cloudifyFetcher, error)
-	personal   interface {
+	SendInternalDelivery func(context.Context, models.Channel, string, string, string) (string, error)
+	wake                 chan struct{}
+	db                   *gorm.DB
+	newFetcher           func(string) (*cloudifyFetcher, error)
+	personal             interface {
 		InternbotDraftSender
 		PersonalNoticeSender
 	}
@@ -45,7 +52,7 @@ type FollowUpRunner struct {
 }
 
 func NewFollowUpRunner(database *gorm.DB, encryptionKey string, personal InternbotDraftSender) *FollowUpRunner {
-	r := &FollowUpRunner{db: database, newFetcher: func(tenantID string) (*cloudifyFetcher, error) {
+	r := &FollowUpRunner{db: database, wake: make(chan struct{}, 1), newFetcher: func(tenantID string) (*cloudifyFetcher, error) {
 		return newCloudifyFetcher(database, tenantID, encryptionKey)
 	}}
 	if sender, ok := personal.(interface {
@@ -56,6 +63,14 @@ func NewFollowUpRunner(database *gorm.DB, encryptionKey string, personal Internb
 	}
 	r.checkOrder, r.send = r.verifyOrder, r.sendNotice
 	return r
+}
+
+// Wake checks for due jobs after the watcher commits a new delivery list.
+func (r *FollowUpRunner) Wake() {
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (r *FollowUpRunner) Run(ctx context.Context) {
@@ -71,6 +86,7 @@ func (r *FollowUpRunner) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-r.wake:
 		}
 	}
 }
@@ -90,7 +106,7 @@ func (r *FollowUpRunner) tick(ctx context.Context, now time.Time) error {
 		settings, err := LoadSettings(r.db.WithContext(ctx), campaign.TenantID)
 		if err == nil {
 			watching := settings.WatchEnabled
-			if IsDeliveryKind(campaign.FollowUp.Trigger) {
+			if IsDeliveryKind(campaign.FollowUp.Trigger) || campaign.FollowUp.Trigger == KindDeliveryListCreated {
 				watching = settings.Delivery.WatchEnabled
 			}
 			if watching {
@@ -123,6 +139,9 @@ func (r *FollowUpRunner) enqueue(ctx context.Context, campaign models.Campaign, 
 			failures = errors.Join(failures, err)
 		}
 	}
+	if followUp.Trigger == KindDeliveryListCreated && len(events) == followUpBatch && failures == nil {
+		r.Wake()
+	}
 	return failures
 }
 
@@ -130,7 +149,8 @@ func (r *FollowUpRunner) enqueueEvent(ctx context.Context, campaign models.Campa
 	var jobs []models.CampaignFollowUpDelivery
 	var retryAt *time.Time
 	due := followUpDueAt(*campaign.FollowUp, event.CreatedAt)
-	if followUpMatches(*campaign.FollowUp, event) && now.Before(due.Add(followUpGrace)) {
+	if followUpMatches(*campaign.FollowUp, event) && now.Before(due.Add(followUpGrace)) &&
+		(event.Kind != KindDeliveryListCreated || deliveryListCreatedDuringCampaign(*campaign.FollowUp, event)) {
 		var err error
 		jobs, err = r.eventJobs(ctx, campaign, event, due)
 		if err != nil {
@@ -194,6 +214,18 @@ func advanceFollowUpCompletions(tx *gorm.DB, jobs []models.CampaignFollowUpDeliv
 }
 
 func (r *FollowUpRunner) eventJobs(ctx context.Context, campaign models.Campaign, event models.CloudifyOrderEvent, due time.Time) ([]models.CampaignFollowUpDelivery, error) {
+	if event.Kind == KindDeliveryListCreated {
+		groupID := campaign.FollowUp.InternalGroupID
+		if groupID == "" || event.OrderID <= 0 {
+			return nil, nil
+		}
+		return []models.CampaignFollowUpDelivery{{
+			ID: uuid.NewString(), TenantID: campaign.TenantID, CampaignID: campaign.ID, EventID: event.ID,
+			Trigger: event.Kind, OrderID: event.OrderID, OrderCode: strconv.FormatInt(event.OrderID, 10),
+			DeliveryListCode: event.DeliveryListCode, GroupID: uuid.NewSHA1(uuid.NameSpaceOID, []byte(groupID)).String(), ZaloGroupID: groupID,
+			ChannelID: campaign.ChannelID, DueAt: due, Status: followUpPending,
+		}}, nil
+	}
 	ma, err := exactOrderCustomerMA(ctx, r.db, event)
 	if err != nil {
 		return nil, err
@@ -295,7 +327,7 @@ func (r *FollowUpRunner) processDue(ctx context.Context, campaign models.Campaig
 	var jobs []models.CampaignFollowUpDelivery
 	err := r.db.WithContext(ctx).Where("tenant_id = ? AND campaign_id = ?", campaign.TenantID, campaign.ID).
 		Where("(status = ? AND due_at <= ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?)) OR (status = ? AND claimed_at < ?)",
-			followUpPending, now, now, followUpSending, now.Add(-10*time.Minute)).
+			followUpPending, now, now, followUpSending, now.Add(-followUpClaimTTL)).
 		Order("due_at, id").Limit(followUpBatch).Find(&jobs).Error
 	if err != nil {
 		return err
@@ -333,6 +365,15 @@ func (r *FollowUpRunner) sendDue(ctx context.Context, campaign models.Campaign, 
 		(len(campaign.Segments) > 0 && !slices.ContainsFunc(campaign.Segments, func(seg models.CampaignSegment) bool { return seg.GroupID == job.GroupID })) {
 		return r.finish(ctx, job, followUpSkipped, "campaign_scope_changed", "", now)
 	}
+	if job.Trigger == KindDeliveryListCreated {
+		if campaign.FollowUp.InternalGroupID != job.ZaloGroupID || event.OrderID != job.OrderID ||
+			!deliveryListCreatedDuringCampaign(*campaign.FollowUp, event) {
+			return r.finish(ctx, job, followUpSkipped, "campaign_scope_changed", "", now)
+		}
+		body := strings.TrimSpace(strings.NewReplacer("{so_bang_ke}", event.DeliveryListCode,
+			"{ngay}", FormatListDate(event.OrderDate)).Replace(campaign.MessageText))
+		return r.dispatchDue(ctx, campaign, job, body, event.CreatedAt, now)
+	}
 	lines, lookupErr := r.resolveFollowUpDeliveryLines(ctx, *campaign.FollowUp, event)
 	slips := slices.DeleteFunc(lines, func(line DeliveryLine) bool { return !strings.EqualFold(line.OrderCode, job.OrderCode) })
 	if IsDeliveryKind(event.Kind) && len(slips) == 0 {
@@ -358,15 +399,22 @@ func (r *FollowUpRunner) sendDue(ctx context.Context, campaign models.Campaign, 
 	if reason != "" {
 		return r.finish(ctx, job, followUpSkipped, reason, "", now)
 	}
+	job.OrderID = orderID
+	return r.dispatchDue(ctx, campaign, job, renderFollowUp(campaign.MessageText, event, job.OrderCode, slips), event.CreatedAt, now)
+}
+
+func (r *FollowUpRunner) dispatchDue(ctx context.Context, campaign models.Campaign, job models.CampaignFollowUpDelivery, body string, observedAt, now time.Time) error {
 	var channel models.Channel
-	err = r.db.WithContext(ctx).Where("tenant_id = ? AND id = ? AND is_active = ?", job.TenantID, job.ChannelID, true).Take(&channel).Error
+	err := r.db.WithContext(ctx).Where("tenant_id = ? AND id = ? AND is_active = ?", job.TenantID, job.ChannelID, true).Take(&channel).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return r.retry(ctx, job, "channel_unavailable", now)
 	}
 	if err != nil {
 		return err
 	}
-	body := renderFollowUp(campaign.MessageText, event, job.OrderCode, slips)
+	if job.Trigger == KindDeliveryListCreated && channel.ChannelType == "personal_zalo_import" && !campaign.FollowUp.InternalGroupConfirmed {
+		return r.finish(ctx, job, followUpSkipped, "internal_group_unconfirmed", "", now)
+	}
 	if body == "" || utf8.RuneCountInString(body) > 1800 {
 		return r.finish(ctx, job, followUpSkipped, "invalid_rendered_message", "", now)
 	}
@@ -375,14 +423,13 @@ func (r *FollowUpRunner) sendDue(ctx context.Context, campaign models.Campaign, 
 	claimedAt := now.Truncate(time.Second)
 	result := followUpJobVersion(r.db.WithContext(ctx), job).
 		Where("EXISTS (?) AND (next_attempt_at IS NULL OR next_attempt_at <= ?)", active, now).
-		Updates(map[string]any{"status": followUpSending, "claimed_at": claimedAt, "order_id": orderID, "message_text": body})
+		Updates(map[string]any{"status": followUpSending, "claimed_at": claimedAt, "order_id": job.OrderID, "message_text": body})
 	if result.Error != nil || result.RowsAffected == 0 {
 		return result.Error
 	}
 	job.Status = followUpSending
 	job.ClaimedAt = &claimedAt
-	job.OrderID = orderID
-	outcome, id, sendErr := r.send(ctx, channel, job, body, event.CreatedAt)
+	outcome, id, sendErr := r.sendJob(ctx, channel, job, body, observedAt)
 	switch {
 	case outcome == followUpUnknown:
 		return r.finish(ctx, job, outcome, "zalo_outcome_unknown", "", time.Now().UTC())
@@ -390,12 +437,46 @@ func (r *FollowUpRunner) sendDue(ctx context.Context, campaign models.Campaign, 
 		return r.finish(ctx, job, followUpSkipped, "duplicate_destination", "", time.Now().UTC())
 	case errors.Is(sendErr, errFollowUpTransportBusy):
 		return r.retry(ctx, job, "destination_send_pending", time.Now().UTC())
+	case errors.Is(sendErr, ErrInternalDeliveryDestination):
+		return r.finish(ctx, job, followUpSkipped, "internal_group_changed", "", time.Now().UTC())
 	case errors.Is(sendErr, errFollowUpDestination):
 		return r.finish(ctx, job, followUpSkipped, "customer_group_changed", "", time.Now().UTC())
 	case sendErr != nil:
 		return r.retry(ctx, job, "zalo_retry", time.Now().UTC())
 	default:
 		return r.finish(ctx, job, outcome, "", id, time.Now().UTC())
+	}
+}
+
+func deliveryListCreatedDuringCampaign(cfg models.CampaignFollowUpConfig, event models.CloudifyOrderEvent) bool {
+	if cfg.ActiveSince == nil || event.CreatedAt.Before(*cfg.ActiveSince) {
+		return false
+	}
+	created, ok := ListTime(event.OrderDate)
+	// Cloudify exposes create_date with second precision.
+	return ok && !created.Before(cfg.ActiveSince.Truncate(time.Second))
+}
+
+func (r *FollowUpRunner) sendJob(ctx context.Context, channel models.Channel, job models.CampaignFollowUpDelivery, body string, observedAt time.Time) (string, string, error) {
+	if job.Trigger != KindDeliveryListCreated {
+		return r.send(ctx, channel, job, body, observedAt)
+	}
+	if r.SendInternalDelivery == nil {
+		return "", "", errors.New("internal delivery sender unavailable")
+	}
+	id, err := r.reserveFollowUpTransport(ctx, job, job.ZaloGroupID)
+	if err != nil {
+		return "", "", err
+	}
+	messageID, err := r.SendInternalDelivery(ctx, channel, job.ZaloGroupID, id, body)
+	var uncertain *PersonalNoticeDeliveryUncertain
+	switch {
+	case errors.Is(err, ErrInternbotDraftDeliveryUnknown), errors.As(err, &uncertain):
+		return followUpUnknown, "", err
+	case err != nil:
+		return "", "", err
+	default:
+		return followUpSent, messageID, nil
 	}
 }
 

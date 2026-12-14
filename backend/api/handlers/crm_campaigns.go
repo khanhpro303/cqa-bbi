@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/robfig/cron/v3"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -225,7 +226,8 @@ func UpdateCampaign(c *gin.Context) {
 	if body.FollowUp != nil && campaign.FollowUp != nil {
 		body.FollowUp.ActiveSince = campaign.FollowUp.ActiveSince
 		if campaign.Status == "active" && (body.FollowUp.Trigger != campaign.FollowUp.Trigger ||
-			body.FollowUp.FromStatus != campaign.FollowUp.FromStatus || body.FollowUp.ToStatus != campaign.FollowUp.ToStatus) {
+			body.FollowUp.FromStatus != campaign.FollowUp.FromStatus || body.FollowUp.ToStatus != campaign.FollowUp.ToStatus ||
+			body.FollowUp.InternalGroupID != campaign.FollowUp.InternalGroupID || body.ChannelID != campaign.ChannelID) {
 			changedAt := time.Now().UTC()
 			body.FollowUp.ActiveSince = &changedAt
 		}
@@ -339,7 +341,11 @@ func DeleteCampaign(c *gin.Context) {
 			if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignFollowUpEvent{}).Error; e != nil {
 				return e
 			}
-			if e := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).Delete(&models.CampaignFollowUpDelivery{}).Error; e != nil {
+			// Retain a reserved internal send even after the campaign changes trigger
+			// or is deleted, so another campaign cannot resend the same notice.
+			deliveries := tx.Where("campaign_id = ? AND tenant_id = ?", id, tenantID).
+				Where("NOT (trigger = ? AND transport_key IS NOT NULL)", cloudifyorders.KindDeliveryListCreated)
+			if e := deliveries.Delete(&models.CampaignFollowUpDelivery{}).Error; e != nil {
 				return e
 			}
 		}
@@ -394,6 +400,25 @@ func SetCampaignStatus(c *gin.Context) {
 		if campaign.FollowUp != nil && !campaignFollowUpWatchEnabled(tenantID, campaign.FollowUp.Trigger) {
 			c.JSON(http.StatusConflict, gin.H{"error": "follow_up_watch_disabled"})
 			return
+		}
+		if campaign.FollowUp != nil && campaign.FollowUp.Trigger == cloudifyorders.KindDeliveryListCreated {
+			var channel models.Channel
+			if err := db.DB.WithContext(c.Request.Context()).Where("id = ? AND tenant_id = ?", campaign.ChannelID, tenantID).Take(&channel).Error; err != nil {
+				c.JSON(http.StatusConflict, gin.H{"error": "follow_up_internal_target_unavailable"})
+				return
+			}
+			if !authorizeInternalDeliveryCampaign(c, channel, campaign.FollowUp) {
+				return
+			}
+			eligible, err := ValidateCampaignInternalDeliveryTarget(c.Request.Context(), channel, campaign.FollowUp.InternalGroupID)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "follow_up_internal_target_unavailable"})
+				return
+			}
+			if !eligible {
+				c.JSON(http.StatusConflict, gin.H{"error": "follow_up_internal_target_unavailable"})
+				return
+			}
 		}
 		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil || campaign.FollowUp != nil); err != nil {
 			switch {
