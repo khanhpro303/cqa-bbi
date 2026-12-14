@@ -182,6 +182,16 @@ func validateCampaignOfferForm(c *gin.Context, tenantID string, body *campaignFo
 		groupIDs = append(groupIDs, seg.GroupID)
 	}
 	ctx := c.Request.Context()
+	// Offers go out through a Zalo OA or a personal Zalo channel (Chatbot
+	// into the customer's group, Internbot as a supervisor draft).
+	var channel models.Channel
+	if err := db.DB.WithContext(ctx).Select("id", "channel_type").
+		Where("id = ? AND tenant_id = ? AND channel_type IN ?", body.ChannelID, tenantID, []string{"zalo_oa", "personal_zalo_import"}).
+		Take(&channel).Error; err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "channel_not_found"})
+		return false
+	}
+	personal := channel.ChannelType == "personal_zalo_import"
 	var destinations []models.CRMGroup
 	if err := db.DB.WithContext(ctx).Select("id", "channel_id", "zalo_group_id").
 		Where("tenant_id = ? AND id IN ?", tenantID, groupIDs).Find(&destinations).Error; err != nil {
@@ -190,7 +200,8 @@ func validateCampaignOfferForm(c *gin.Context, tenantID string, body *campaignFo
 	}
 	validGroups := make(map[string]bool, len(destinations))
 	for _, group := range destinations {
-		validGroups[group.ID] = group.ZaloGroupID != "" && (group.ChannelID == "" || group.ChannelID == body.ChannelID)
+		sameChannel := group.ChannelID == body.ChannelID || (!personal && group.ChannelID == "")
+		validGroups[group.ID] = strings.TrimSpace(group.ZaloGroupID) != "" && sameChannel
 	}
 	for _, id := range groupIDs {
 		if !validGroups[id] {
@@ -246,7 +257,7 @@ func PreviewCampaignOffer(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		tenantID := middleware.GetTenantID(c)
-		if err := assertCampaignChannelActive(body.ChannelID, tenantID, false); err != nil {
+		if err := assertCampaignChannelActive(body.ChannelID, tenantID, true); err != nil {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "offer_group_unavailable"})
 			return
 		}
@@ -260,6 +271,10 @@ func PreviewCampaignOffer(cfg *config.Config) gin.HandlerFunc {
 		}
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "offer_preview_failed"})
+			return
+		}
+		if group.ChannelID != "" && group.ChannelID != body.ChannelID {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "offer_group_unavailable"})
 			return
 		}
 		preview, err := engine.PreviewCampaignOffer(ctx, cfg, group, body.ChannelID, *body.Offer, body.Link)

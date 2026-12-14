@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -124,40 +125,59 @@ func sendCampaignDebtPersonalNotice(cfg *config.Config) func(context.Context, en
 		if !ok || sender == nil {
 			return engine.CampaignDebtFailed, errors.New("debt_personal_gateway_unavailable")
 		}
-		recipients, err := sender.Recipients(ctx, notice.TenantID, notice.CustomerCode, notice.At)
-		if err != nil {
-			return engine.CampaignDebtFailed, errors.New("debt_personal_send_failed")
-		}
-		outcome := engine.CampaignDebtSkipped
-		for _, to := range recipients {
-			if to.ChannelID != notice.ChannelID || (to.CustomerDelivery && to.GroupID != notice.ZaloGroupID) {
-				continue
-			}
-			text := notice.Text
-			if !to.CustomerDelivery {
-				text = "[Internbot] BẢN NHÁP NHẮC CÔNG NỢ · KH " + notice.CustomerCode + "\n" + text
-			}
-			sum := sha256.Sum256([]byte(notice.DeliveryID + ":" + to.GroupID))
-			err := sender.SendNotice(ctx, notice.TenantID, notice.CustomerCode, notice.At, to, hex.EncodeToString(sum[:]), text)
-			switch {
-			case err == nil:
-				outcome = engine.CampaignDebtSent
-			case errors.Is(err, cloudifyorders.ErrInternbotDraftTargetChanged):
-			case errors.Is(err, cloudifyorders.ErrInternbotDraftDeliveryUnknown):
-				return engine.CampaignDebtUnknown, nil
-			default:
-				if outcome == engine.CampaignDebtSent {
-					return outcome, nil
+		outcome, _, err := sendPersonalCampaignText(ctx, sender, personalCampaignText{
+			TenantID: notice.TenantID, ChannelID: notice.ChannelID, ZaloGroupID: notice.ZaloGroupID,
+			CustomerCode: notice.CustomerCode, DeliveryID: notice.DeliveryID, At: notice.At, ErrorPrefix: "debt",
+			Text: func(to cloudifyorders.InternbotDraftRecipient) string {
+				if to.CustomerDelivery {
+					return notice.Text
 				}
-				return engine.CampaignDebtFailed, errors.New("debt_personal_send_failed")
-			}
-			// One notice per customer: the Chatbot group or one Internbot draft.
-			if outcome == engine.CampaignDebtSent {
-				break
-			}
-		}
-		return outcome, nil
+				return "[Internbot] BẢN NHÁP NHẮC CÔNG NỢ · KH " + notice.CustomerCode + "\n" + notice.Text
+			},
+		})
+		return outcome, err
 	}
+}
+
+// personalCampaignText is one campaign text for one customer through a
+// personal Zalo channel. Text picks the words for the destination found.
+type personalCampaignText struct {
+	TenantID, ChannelID, ZaloGroupID, CustomerCode, DeliveryID string
+	At                                                         time.Time
+	ErrorPrefix                                                string
+	Text                                                       func(cloudifyorders.InternbotDraftRecipient) string
+}
+
+// sendPersonalCampaignText sends to the first allowed destination of the
+// customer on the campaign's channel: its own group (Chatbot) or one
+// Internbot draft. It returns the destination that received the text.
+func sendPersonalCampaignText(ctx context.Context, sender *personalZaloOrderDraftSender, msg personalCampaignText) (string, *cloudifyorders.InternbotDraftRecipient, error) {
+	recipients, err := sender.Recipients(ctx, msg.TenantID, msg.CustomerCode, msg.At)
+	if err != nil {
+		return engine.CampaignDebtFailed, nil, errors.New(msg.ErrorPrefix + "_personal_send_failed")
+	}
+	for _, to := range recipients {
+		if to.ChannelID != msg.ChannelID || (to.CustomerDelivery && to.GroupID != msg.ZaloGroupID) {
+			continue
+		}
+		err := sender.SendNotice(ctx, msg.TenantID, msg.CustomerCode, msg.At, to, personalCampaignDeliveryID(msg.DeliveryID, to.GroupID), msg.Text(to))
+		switch {
+		case err == nil:
+			// One text per customer: the Chatbot group or one Internbot draft.
+			return engine.CampaignDebtSent, &to, nil
+		case errors.Is(err, cloudifyorders.ErrInternbotDraftTargetChanged):
+		case errors.Is(err, cloudifyorders.ErrInternbotDraftDeliveryUnknown):
+			return engine.CampaignDebtUnknown, nil, nil
+		default:
+			return engine.CampaignDebtFailed, nil, errors.New(msg.ErrorPrefix + "_personal_send_failed")
+		}
+	}
+	return engine.CampaignDebtSkipped, nil, nil
+}
+
+func personalCampaignDeliveryID(deliveryID, groupID string) string {
+	sum := sha256.Sum256([]byte(deliveryID + ":" + groupID))
+	return hex.EncodeToString(sum[:])
 }
 
 // RegisterCampaignDebtSender wires the personal Zalo sender into the

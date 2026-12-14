@@ -134,6 +134,8 @@ var messageTemplates = []string{
 	engine.PromptOrderDebtHoldClosing,
 	engine.PromptOrderDebtHoldStaff,
 	engine.PromptOrderClosing,
+	engine.PromptCRMCampaignOfferDraft,
+	engine.PromptCRMCampaignOfferImageCaption,
 }
 
 var standalonePrompts = []string{
@@ -163,6 +165,7 @@ var standalonePrompts = []string{
 	engine.PromptOpsReportZaloOverview,
 	engine.PromptOpsReportMessengerNote,
 	engine.PromptCRMGroupCustomerMatch,
+	engine.PromptCRMCampaignOffer,
 	engine.PromptReconSendZaloAI,
 	engine.PromptReconSendEmailAI,
 	engine.PromptSalesMissionFollowup,

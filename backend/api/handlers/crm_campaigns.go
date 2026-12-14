@@ -255,7 +255,7 @@ func UpdateCampaign(c *gin.Context) {
 	autoPaused := false
 	autoPauseReason := ""
 	if campaign.Status == "active" {
-		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil || campaign.FollowUp != nil); err != nil &&
+		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil || campaign.Offer != nil || campaign.FollowUp != nil); err != nil &&
 			(errors.Is(err, engine.ErrCampaignChannelInactive) || errors.Is(err, engine.ErrCampaignChannelNotFound)) {
 			campaign.Status = "paused"
 			autoPaused = true
@@ -420,7 +420,7 @@ func SetCampaignStatus(c *gin.Context) {
 				return
 			}
 		}
-		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil || campaign.FollowUp != nil); err != nil {
+		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil || campaign.Offer != nil || campaign.FollowUp != nil); err != nil {
 			switch {
 			case errors.Is(err, engine.ErrCampaignChannelNotFound):
 				c.JSON(http.StatusConflict, gin.H{"error": "channel_not_found"})
@@ -771,7 +771,8 @@ func buildSegments(campaignID string, in []campaignFormSegment, tenantID string,
 func assertCampaignChannelActive(channelID, tenantID string, allowPersonal bool) error {
 	channelTypes := []string{"zalo_oa"}
 	if allowPersonal {
-		// Debt notices may go out through a personal Zalo channel.
+		// Debt notices, product offers and follow-ups may go out through a
+		// personal Zalo channel.
 		channelTypes = append(channelTypes, "personal_zalo_import")
 	}
 	var channel models.Channel
