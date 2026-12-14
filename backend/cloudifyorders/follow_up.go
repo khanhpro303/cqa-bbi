@@ -49,6 +49,10 @@ type FollowUpRunner struct {
 	}
 	checkOrder func(context.Context, models.CampaignFollowUpDelivery, models.CloudifyOrderEvent, time.Time) (int64, string, error)
 	send       func(context.Context, models.Channel, models.CampaignFollowUpDelivery, string, time.Time) (string, string, error)
+	// deliveryListLines and orderValues read what is on a new delivery list
+	// for the internal notice.
+	deliveryListLines func(context.Context, string, int64) ([]DeliveryLine, error)
+	orderValues       func(context.Context, string, []string) (map[string]float64, error)
 }
 
 func NewFollowUpRunner(database *gorm.DB, encryptionKey string, personal InternbotDraftSender) *FollowUpRunner {
@@ -62,6 +66,7 @@ func NewFollowUpRunner(database *gorm.DB, encryptionKey string, personal Internb
 		r.personal = sender
 	}
 	r.checkOrder, r.send = r.verifyOrder, r.sendNotice
+	r.deliveryListLines, r.orderValues = r.cloudifyDeliveryListLines, r.cloudifyOrderValues
 	return r
 }
 
@@ -370,9 +375,20 @@ func (r *FollowUpRunner) sendDue(ctx context.Context, campaign models.Campaign, 
 			!deliveryListCreatedDuringCampaign(*campaign.FollowUp, event) {
 			return r.finish(ctx, job, followUpSkipped, "campaign_scope_changed", "", now)
 		}
-		body := strings.TrimSpace(strings.NewReplacer("{so_bang_ke}", event.DeliveryListCode,
-			"{ngay}", FormatListDate(event.OrderDate)).Replace(campaign.MessageText))
-		return r.dispatchDue(ctx, campaign, job, body, event.CreatedAt, now)
+		var summary *deliveryListSummary
+		if needsDeliveryListContent(campaign.MessageText) {
+			read, err := r.deliveryListSummary(ctx, event)
+			switch {
+			case errors.Is(err, errDeliveryListEmpty):
+				return r.retry(ctx, job, "delivery_list_empty", now)
+			case err != nil:
+				return r.retry(ctx, job, "cloudify_check_pending", now)
+			case read.Unread > 0 && now.Before(job.DueAt.Add(internalDeliveryValueWait)):
+				return r.retry(ctx, job, "order_value_pending", now)
+			}
+			summary = read
+		}
+		return r.dispatchDue(ctx, campaign, job, renderInternalDelivery(campaign.MessageText, event, summary), event.CreatedAt, now)
 	}
 	lines, lookupErr := r.resolveFollowUpDeliveryLines(ctx, *campaign.FollowUp, event)
 	slips := slices.DeleteFunc(lines, func(line DeliveryLine) bool { return !strings.EqualFold(line.OrderCode, job.OrderCode) })

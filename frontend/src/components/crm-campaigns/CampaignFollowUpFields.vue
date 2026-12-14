@@ -90,7 +90,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { campaignFollowUpTriggers, deliveryStatusOptions, orderStatusOptions } from './followUpOptions'
+import { campaignFollowUpTriggers, deliveryStatusOptions, orderStatusOptions, renderInternalDeliveryPreview } from './followUpOptions'
+import type { InternalDeliveryPreview } from './followUpOptions'
 import type { CampaignFollowUp, CampaignFollowUpTrigger } from './types'
 
 const props = defineProps<{ messageText: string }>()
@@ -148,7 +149,20 @@ const daysRules = [
     || t('campaign_follow_up_days_rule'),
 ]
 
-const previewText = computed(() => (props.messageText || t(isInternalDelivery.value ? 'campaign_follow_up_internal_default_message' : 'campaign_follow_up_default_message'))
+const internalPreviewSample: InternalDeliveryPreview = {
+  listCode: 'BKGH01212',
+  date: '09/12/2026',
+  value: '18.750.000đ',
+  collect: '2.500.000đ',
+  customers: [
+    { code: 'S062', name: 'Đại lý Minh Phát', orders: ['DHWS606343', 'DHWS606350'], value: '12.500.000đ', collect: '2.500.000đ' },
+    { code: 'K010', name: 'Cửa hàng An Khang', orders: ['DHWS606361'], value: '6.250.000đ', collect: '0đ' },
+  ],
+}
+
+const previewText = computed(() => isInternalDelivery.value
+  ? renderInternalDeliveryPreview(props.messageText || t('campaign_follow_up_internal_default_message'), internalPreviewSample)
+  : (props.messageText || t('campaign_follow_up_default_message'))
   .replaceAll('{ma_don}', 'DHWS606343')
   .replaceAll('{khach_hang}', 'Anh/chị')
   .replaceAll('{so_bang_ke}', 'BKGH01212')
