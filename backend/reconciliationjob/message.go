@@ -67,6 +67,28 @@ type letter struct {
 
 func (l letter) period() string { return fmt.Sprintf("%02d/%d", l.Month, l.Year) }
 
+// personalZaloMessageLimit is the gateway's limit for the message sent with a file.
+const personalZaloMessageLimit = 2000
+
+// internbotDraftMessage frames the customer's message for the Internbot
+// supervisor group with the editable template, within the gateway's limit.
+// The customer's message itself is never dropped by the template.
+func internbotDraftMessage(l letter, customerIsGroup bool, content string) string {
+	where := "chat riêng của khách"
+	if customerIsGroup {
+		where = "nhóm Zalo của khách"
+	}
+	text := strings.TrimSpace(engine.FillMessageTemplate(engine.TaskPromptText(l.TenantID, engine.PromptReconSendInternbotDraft),
+		map[string]string{"ma_kh": l.Code, "khach": l.Name, "ky": l.period(), "noi_nhan": where, "noi_dung": content}, nil))
+	if !strings.Contains(text, content) {
+		text = strings.TrimSpace(text + "\n\n" + content)
+	}
+	if r := []rune(text); len(r) > personalZaloMessageLimit {
+		text = strings.TrimSpace(string(r[:personalZaloMessageLimit-1])) + "…"
+	}
+	return text
+}
+
 func (l letter) vars() map[string]string {
 	name := l.Name
 	if name == "" {

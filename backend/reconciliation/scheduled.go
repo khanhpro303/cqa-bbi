@@ -42,10 +42,31 @@ type ScheduledRecipient struct {
 // ScheduledDestination is where one file may go right now.
 type ScheduledDestination struct {
 	Channel      models.Channel
-	Mode         string // ModeOA or ModeChatbot
+	Mode         string // ModeOA, ModeChatbot or ModeInternbot
 	ThreadID     string // OA user id, personal Zalo user id, or Zalo group id
 	IsGroup      bool
 	CustomerCode string
+	// SupervisorDraft: ThreadID is the Internbot supervisor group, which
+	// gets the file as a draft for staff to pass on. CustomerThreadID and
+	// CustomerIsGroup name the customer's chat the draft is for.
+	SupervisorDraft  bool
+	CustomerThreadID string
+	CustomerIsGroup  bool
+}
+
+// supervisorDraft turns a customer destination on an Internbot channel into
+// the supervisor-group draft that carries it.
+func (d ScheduledDestination) supervisorDraft() (ScheduledDestination, error) {
+	if d.Mode != ModeInternbot {
+		return d, nil
+	}
+	group := internbotSupervisorGroup(d.Channel)
+	if group == "" {
+		return ScheduledDestination{}, scheduledErr("internbot_not_ready", "Kênh Internbot chưa cấu hình nhóm giám thị.")
+	}
+	d.CustomerThreadID, d.CustomerIsGroup = d.ThreadID, d.IsGroup
+	d.ThreadID, d.IsGroup, d.SupervisorDraft = group, true, true
+	return d, nil
 }
 
 // ScheduledError explains in plain Vietnamese why a customer cannot receive
@@ -73,8 +94,9 @@ func ScheduledReason(err error) (string, string) {
 func SourceReady(tenantID string) bool { return Discoverable(tenantID) }
 
 // ScheduledSenderMode is the reconciliation mode a sending channel uses, or
-// a reason it cannot send. Personal Zalo channels must run the chatbot (not
-// Internbot) with auto-reply on, like the chatbot tool requires.
+// a reason it cannot send. A personal Zalo channel running the chatbot needs
+// auto-reply on, like the chatbot tool; one running Internbot sends each
+// file as a draft to its supervisor group, as Internbot does with replies.
 func ScheduledSenderMode(ctx context.Context, database *gorm.DB, channel models.Channel) (string, error) {
 	if !channel.IsActive {
 		return "", scheduledErr("channel_inactive", "Kênh đang tắt.")
@@ -95,7 +117,14 @@ func ScheduledSenderMode(ctx context.Context, database *gorm.DB, channel models.
 			return "", scheduledErr("channel_config", "Cấu hình kênh bị lỗi.")
 		}
 		if metadata.Mode == "internbot" {
-			return "", scheduledErr("internbot_mode", "Kênh đang chạy Internbot. Chỉ kênh chạy Chatbot mới gửi được.")
+			if !personalIDPattern.MatchString(channel.ExternalID) {
+				return "", scheduledErr("not_connected", "Kênh Zalo cá nhân chưa đăng nhập tài khoản.")
+			}
+			if !internbotDraftReady(channel) {
+				return "", scheduledErr("internbot_not_ready", "Kênh Internbot chưa bật hoặc chưa cấu hình nhóm giám thị.")
+			}
+			mode = ModeInternbot
+			break
 		}
 		if metadata.Mode != "" && metadata.Mode != "chatbot" {
 			return "", scheduledErr("channel_config", "Kênh không ở chế độ Chatbot.")
@@ -167,7 +196,13 @@ func AuthorizeScheduledCustomerDebtGroup(ctx context.Context, database *gorm.DB,
 	if err != nil {
 		return ScheduledDestination{}, err
 	}
-	return authorizeScheduledGroup(tx, channel, mode, groupID, code, true)
+	dest, err := authorizeScheduledGroup(tx, channel, mode, groupID, code, true)
+	if err == nil && dest.SupervisorDraft {
+		// Staff pick the customer's group for a debt workbook by hand: it
+		// is never redirected to the supervisors.
+		return ScheduledDestination{}, scheduledErr("internbot_mode", "Kênh đang chạy Internbot: file công nợ chỉ gửi thẳng vào nhóm khách qua kênh chạy Chatbot.")
+	}
+	return dest, err
 }
 
 func authorizeScheduledDirect(ctx context.Context, database *gorm.DB, channel models.Channel, mode, customerID, code string) (ScheduledDestination, error) {
@@ -206,7 +241,7 @@ func authorizeScheduledDirect(ctx context.Context, database *gorm.DB, channel mo
 	}
 	target := Target{
 		TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
-		SenderID: senderID, Mode: mode, RequestedCode: code,
+		SenderID: senderID, Mode: mode, RequestedCode: code, SupervisorDraft: mode == ModeInternbot,
 	}
 	// Specific reasons first, then the chatbot tool's own check decides.
 	if mode == ModeChatbot {
@@ -243,7 +278,7 @@ func authorizeScheduledDirect(ctx context.Context, database *gorm.DB, channel mo
 		}
 		return ScheduledDestination{}, scheduledErr("access_denied", "Không đủ điều kiện gửi đối soát cho khách này (kiểm tra nhãn Cần quản lý, mã KH và liên kết Zalo).")
 	}
-	return ScheduledDestination{Channel: access.Channel, Mode: mode, ThreadID: senderID, CustomerCode: code}, nil
+	return ScheduledDestination{Channel: access.Channel, Mode: mode, ThreadID: senderID, CustomerCode: code}.supervisorDraft()
 }
 
 func managedViaGroup(tx *gorm.DB, tenantID, customerID string) (bool, error) {
@@ -273,7 +308,7 @@ func authorizeScheduledGroup(tx *gorm.DB, channel models.Channel, mode, groupID,
 	if zaloGroupID == "" || zaloGroupID != group.ZaloGroupID {
 		return ScheduledDestination{}, scheduledErr("group_not_linked", "Nhóm CRM chưa gắn với nhóm Zalo thật.")
 	}
-	if mode == ModeChatbot && (!personalIDPattern.MatchString(zaloGroupID) || zaloGroupID == channel.ExternalID) {
+	if (mode == ModeChatbot || mode == ModeInternbot) && (!personalIDPattern.MatchString(zaloGroupID) || zaloGroupID == channel.ExternalID) {
 		return ScheduledDestination{}, scheduledErr("group_not_linked", "Nhóm CRM chưa gắn với nhóm Zalo thật.")
 	}
 	if mode == ModeOA && !oaRecipientPattern.MatchString(zaloGroupID) {
@@ -290,7 +325,8 @@ func authorizeScheduledGroup(tx *gorm.DB, channel models.Channel, mode, groupID,
 	if !group.NeedsManagementExplicit {
 		return ScheduledDestination{}, scheduledErr("group_not_managed", "Nhóm CRM chưa bật nhãn \"Cần quản lý\".")
 	}
-	target := Target{TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID, GroupID: zaloGroupID, Mode: mode}
+	target := Target{TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID, GroupID: zaloGroupID, Mode: mode,
+		SupervisorDraft: mode == ModeInternbot}
 	if !channelAllowsReconciliation(channel, target) {
 		if mode == ModeOA {
 			return ScheduledDestination{}, scheduledErr("oa_bot_off", "Kênh Zalo OA đang tắt chatbot (tự động trả lời).")
@@ -328,7 +364,7 @@ func authorizeScheduledGroup(tx *gorm.DB, channel models.Channel, mode, groupID,
 			return ScheduledDestination{}, scheduledErr("code_not_linked", "Mã KH "+code+" không còn gắn với nhóm này.")
 		}
 	}
-	return ScheduledDestination{Channel: channel, Mode: mode, ThreadID: zaloGroupID, IsGroup: true, CustomerCode: code}, nil
+	return ScheduledDestination{Channel: channel, Mode: mode, ThreadID: zaloGroupID, IsGroup: true, CustomerCode: code}.supervisorDraft()
 }
 
 // DocumentInfo describes the file that would be sent, without its content.
