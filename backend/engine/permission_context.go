@@ -47,6 +47,8 @@ type GroupPermissionContext struct {
 	// which transport authorizes draft tools.
 	PersonalZalo        bool `json:"personal_zalo,omitempty"`
 	VerifiedZaloOAInbox bool `json:"verified_zalo_oa_inbox,omitempty"`
+	// WebDealerPromotionOAStaffID binds this signed OA 1:1 turn to the active whitelist record for its sender.
+	WebDealerPromotionOAStaffID string `json:"web_dealer_promotion_oa_staff_id,omitempty"`
 	// PersonalZaloOrderScope opts an eligible Personal Zalo chat into draft tools and
 	// identifies its current chatbot mode. The gateway handles confirmation.
 	PersonalZaloOrderScope string `json:"personal_zalo_order_scope,omitempty"`
