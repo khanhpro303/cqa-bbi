@@ -67,7 +67,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 import api from '../../api'
+import { sepayOAuthCallbackKeys } from '../../utils/sepay-oauth'
 
 interface ConnectionStatus {
   connected: boolean
@@ -76,7 +78,8 @@ interface ConnectionStatus {
 }
 
 const props = defineProps<{ tenantId: string }>()
-const emit = defineEmits<{ callback: [] }>()
+const route = useRoute()
+const router = useRouter()
 const { t } = useI18n({
   useScope: 'local',
   messages: {
@@ -132,6 +135,7 @@ const { t } = useI18n({
 })
 
 const endpoint = `/tenants/${encodeURIComponent(props.tenantId)}/ai-agents/sepay`
+// Keep the callback URL already registered in SePay.
 const redirectURI = `${window.location.origin}/${encodeURIComponent(props.tenantId)}/ai-agents`
 const canAuthorize = window.location.protocol === 'https:'
 const connection = ref<ConnectionStatus>()
@@ -166,26 +170,27 @@ async function loadConnection() {
 }
 
 async function completeCallback() {
-  const page = new URL(window.location.href)
-  const callbackKeys = ['code', 'state', 'iss', 'error', 'error_description', 'error_uri']
-  if (!callbackKeys.some(key => page.searchParams.has(key))) return false
+  const query = { ...route.query }
+  if (!sepayOAuthCallbackKeys.some(key => key in query)) return false
 
-  const code = page.searchParams.getAll('code')
-  const state = page.searchParams.getAll('state')
-  const issuer = page.searchParams.getAll('iss')
-  const error = page.searchParams.get('error')
-  for (const key of callbackKeys) page.searchParams.delete(key)
-  window.history.replaceState(window.history.state, '', page.href)
-  emit('callback')
-
-  if (error !== null || code.length !== 1 || !code[0] || state.length !== 1 || !state[0] || issuer.length !== 1 || issuer[0] !== 'https://my.sepay.vn/oauth') {
-    actionError.value = error === 'access_denied' ? 'consentCancelled' : 'callbackFailed'
-    return false
-  }
+  const { code, state, iss, error } = query
+  for (const key of sepayOAuthCallbackKeys) delete query[key]
 
   pending.value = 'callback'
   try {
-    const { data } = await api.post<ConnectionStatus>(`${endpoint}/callback`, { code: code[0], state: state[0], iss: issuer[0] })
+    const callbackPath = route.path
+    if (await router.replace({ path: callbackPath, query, hash: route.hash }) || route.path !== callbackPath) {
+      actionError.value = 'callbackFailed'
+      return false
+    }
+
+    if (error !== undefined || typeof code !== 'string' || !code ||
+        typeof state !== 'string' || !state || iss !== 'https://my.sepay.vn/oauth') {
+      actionError.value = error === 'access_denied' ? 'consentCancelled' : 'callbackFailed'
+      return false
+    }
+
+    const { data } = await api.post<ConnectionStatus>(`${endpoint}/callback`, { code, state, iss })
     connection.value = data
     return true
   } catch {

@@ -5,6 +5,7 @@ import AIEngines from '../views/AIEngines.vue'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ tenantPerms: { role: 'owner' } }) }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { tenantId: 'tenant-1' } }) }))
 vi.mock('vuetify', () => ({ useTheme: () => ({ global: { current: { value: { dark: false } } } }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
