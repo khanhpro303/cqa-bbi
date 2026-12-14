@@ -94,6 +94,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 
 	roster := `[{"id":"777","name":"Giám thị"}]`
 	staff := false
+	const staffDirectReply = "Dạ, mẫu mũ đang còn hàng ở kho chính ạ."
 	var classifierCalls, orderClassifierCalls atomic.Int32
 	const staffWait = "Để chị liên hệ bên giao hàng rồi báo em sau nhé"
 	const staffQuestion = "Em xác nhận gửi về địa chỉ cũ giúp chị nhé"
@@ -314,7 +315,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		if changeOnNextCall.Swap(false) {
 			changedDuringAI.Store(true)
 		}
-		if r.URL.Path != "/api/v1/run/tenant-public" || r.Header.Get("X-API-Key") != "tenant-flow-key" {
+		if (r.URL.Path != "/api/v1/run/tenant-public" && r.URL.Path != "/api/v1/run/internal-flow") || r.Header.Get("X-API-Key") != "tenant-flow-key" {
 			t.Error("Internbot did not resolve the existing tenant Langflow configuration")
 		}
 		var requestBody struct {
@@ -328,6 +329,16 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		agent, _ := requestBody.Tweaks["Agent-fixture"].(map[string]any)
 		prompt, _ := agent["system_prompt"].(string)
 		flowPrompt.Store(prompt)
+		if r.URL.Path == "/api/v1/run/internal-flow" {
+			// A linked staff member's 1:1 turn: the internal flow with the
+			// same Internbot draft rules, answered to the staff member.
+			if !staff || !strings.Contains(prompt+requestBody.Input, "Nếu xác định được đầu việc, thêm một dòng ngắn") ||
+				strings.Contains(prompt+requestBody.Input, "123456") {
+				t.Error("staff 1:1 turn did not run the Internbot draft on the internal flow")
+			}
+			_, _ = fmt.Fprintf(w, `{"provider":"openai","model":%q,"input_tokens":1,"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, usageModel, staffDirectReply)
+			return
+		}
 		if !strings.Contains(prompt, "Hướng dẫn tiếng Việt của tenant") ||
 			!strings.Contains(prompt, "Nếu xác định được đầu việc, thêm một dòng ngắn") {
 			t.Error("draft prompt omitted tenant instructions or the handover rule")
@@ -612,10 +623,38 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	post("", supervisor, "", http.StatusNoContent)
 
 	staff = true
-	post("", direct, "", http.StatusNoContent)
+	// Linked staff 1:1: Internbot answers the staff member directly, as a
+	// Chatbot reply with the staff role, never through the supervisor group.
+	staffDirect := direct
+	staffDirect.MessageID = "staff-direct-1"
+	var staffAnswer struct {
+		Reply         string `json:"reply"`
+		DeliveryToken string `json:"delivery_token"`
+		Internbot     any    `json:"internbot_delivery"`
+	}
+	if err := json.Unmarshal(post("", staffDirect, "", http.StatusOK).Body.Bytes(), &staffAnswer); err != nil ||
+		staffAnswer.Reply != staffDirectReply || staffAnswer.DeliveryToken == "" || staffAnswer.Internbot != nil {
+		t.Fatalf("staff 1:1 turn must get a direct reply: %+v (%v)", staffAnswer, err)
+	}
+	var staffClaims personalZaloDeliveryClaims
+	if _, _, err := jwt.NewParser().ParseUnverified(staffAnswer.DeliveryToken, &staffClaims); err != nil || staffClaims.Role != "private" {
+		t.Fatalf("staff reply must be signed for the staff role: %+v (%v)", staffClaims, err)
+	}
+	wantFlowCalls++
+	staffPreflight := staffDirect
+	staffPreflight.DeliveryToken, staffPreflight.DeliveryPart = staffAnswer.DeliveryToken, "text"
+	staffPreflight.DeliveryDigest = personalZaloIdentityDigest(staffAnswer.Reply)
+	if allowed := post("", staffPreflight, "", http.StatusOK); !strings.Contains(allowed.Body.String(), `"allowed":true`) {
+		t.Fatalf("staff reply delivery was not authorized: %s", allowed.Body)
+	}
+	changedPreflight := staffPreflight
+	changedPreflight.DeliveryDigest = personalZaloIdentityDigest("changed text")
+	post("", changedPreflight, "", http.StatusNoContent)
 	post("", group, "", http.StatusNoContent)
 	checkDelivery(direct, draft, "777", digest, http.StatusNoContent)
 	staff = false
+	// The sender is no longer linked staff: the reply is not sent.
+	post("", staffPreflight, "", http.StatusNoContent)
 	roster = `[]`
 	checkDelivery(direct, draft, "777", digest, http.StatusNoContent)
 	roster = `[{"id":"777","name":"Giám thị"}]`

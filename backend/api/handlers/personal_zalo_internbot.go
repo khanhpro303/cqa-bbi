@@ -102,8 +102,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	}
 	if staff {
 		// The person in charge of a sales mission answering the bot: the
-		// answer is taken and acknowledged here too (Internbot drafts
-		// nothing for staff).
+		// answer is taken and acknowledged here too.
 		if req.ThreadType == personalZaloThreadUser {
 			if reply := personalZaloSalesManagerReply(ctx, req, identity); reply.Handled {
 				go func(ctx context.Context) {
@@ -114,8 +113,13 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 					}
 					reply.FollowUp(ctx)
 				}(context.WithoutCancel(ctx))
+				return http.StatusNoContent
 			}
+			// A linked staff member chatting 1:1 gets the same draft,
+			// answered to them directly (personal_zalo_internbot_staff.go).
+			return ai.replyInternbotStaff(c, ctx, req, currentText, channel, mode, identity, settings)
 		}
+		// Staff in a group chat: Internbot stays silent.
 		return http.StatusNoContent
 	}
 	// Internbot previews have no confirmation command or write path.

@@ -97,7 +97,9 @@ func GetPersonalZaloInternbotCapabilities(c *gin.Context) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internbot_capabilities_unavailable"})
 		return
 	}
-	// Internbot answers customers only (staff are left alone): the public tier.
+	// The customer audiences below are the public tier. Linked staff in a 1:1
+	// chat get the Internbot draft as a direct reply with their own internal
+	// access, as in Chatbot mode (personal_zalo_internbot_staff.go).
 	plan, err := agents.PlanTurn(ctx, channel.TenantID, channel.ID, agents.TierPublic)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "internbot_capabilities_unavailable"})

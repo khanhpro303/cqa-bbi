@@ -235,6 +235,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			return
 		}
 		if !enabled {
+			if preflight {
+				// Internbot answers linked staff 1:1 directly.
+				ai.checkPersonalZaloInternbotStaffDelivery(c, ctx, req)
+				return
+			}
 			c.Status(http.StatusNoContent)
 			return
 		}

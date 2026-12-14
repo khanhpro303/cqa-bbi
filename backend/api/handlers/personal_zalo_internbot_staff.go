@@ -1,0 +1,197 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/customercases"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
+)
+
+// A staff member linked to the channel (personal_zalo_identity_links, or the
+// account owner) who chats 1:1 with an Internbot account gets the Internbot
+// draft as a direct reply, like an internal assistant. Everything else is the
+// Internbot draft as it is: the same identity and ERP grant (the staff
+// member's own, as in Chatbot mode), the same prompts from AI Engine
+// (PromptPZInternbotDraft, PromptPZInternbotRecent, PromptPZInternbotHandover),
+// the same tools, and the same simulation: order and complaint writes are
+// only simulated, cancel stays refused. Staff in group chats stay silent.
+
+// replyInternbotStaff runs the Internbot draft for a staff member's 1:1 turn
+// and answers them in the same chat. The gateway sends it like a Chatbot
+// reply, after checkPersonalZaloInternbotStaffDelivery.
+func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context, req personalZaloChatbotRequest, currentText string,
+	channel models.Channel, mode personalZaloInternbotConfig, identity personalZaloERPIdentity, settings map[string]models.AppSetting) int {
+	// A collected Internbot turn only accepts a supervisor delivery, and
+	// Internbot previews have no confirmation command.
+	if len(req.InternbotTurnMessages) > 0 || identity.AgentType != agents.TierPrivate ||
+		personalZaloLegacyOrderCommand.MatchString(strings.TrimSpace(currentText)) {
+		return http.StatusNoContent
+	}
+	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: agents.TierPrivate}
+	ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
+
+	resolvePersonalZaloQuoteSources(ctx, &req)
+	req.ImageContext = personalZaloImageContext(ctx, ai.cfg, &req)
+	plan := personalZaloAgentPlan(ctx, req, identity)
+	complaints := customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
+	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
+	lines := internbotConversationLines(ctx, channel, req)
+	scope, err := ai.internbotScope(ctx, channel, req, mode)
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	conversation := strings.TrimSpace(personalZaloReplyConversation(req, true, nil, nil) + "\n\n" + internbotConversation(req.TenantID, lines))
+	if !req.SentAt.IsZero() {
+		conversation += "\n\nNgày tin nhắn cần xử lý theo giờ Việt Nam: " + pkg.ToVN(req.SentAt).Format(time.DateOnly)
+	}
+	flowCtx := ctx
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancelFlow context.CancelFunc
+		flowCtx, cancelFlow = context.WithDeadline(ctx, deadline.Add(-internbotDeliveryReserve))
+		defer cancelFlow()
+	}
+	result, err := ai.generate(ctx, flowCtx, channel, req, settings, personalZaloAIOptions{
+		scope: scope, identity: identity, draft: true, complaint: complaints, plan: plan,
+		conversation: conversation, memory: memory, currentText: currentText,
+		reconciliationMode: personalZaloReconciliationInternbot,
+	})
+	if errors.Is(err, errPersonalZaloReconciliationHandled) {
+		return http.StatusNoContent
+	}
+	if result.settingsError {
+		return http.StatusServiceUnavailable
+	}
+	if err != nil {
+		reportPersonalZaloAIFailure(ctx, req, err)
+		return http.StatusBadGateway
+	}
+	var simulated string
+	if complaints {
+		sims, simErr := takeInternbotSimulations(ctx, personalZaloComplaintTurnID(req))
+		if simErr != nil {
+			log.Printf("[internbot] read simulated complaints: %v", simErr)
+		}
+		simulated = formatInternbotSimulations(sims)
+	}
+
+	reply := result.orderSummary
+	handover := false
+	if reply == "" {
+		modelHandover, handoverReply, staffAction := parsePersonalZaloInternbotHandover(result.reply)
+		reply = result.reply
+		if result.handover || modelHandover || engine.ZaloERPReadBlocked(ctx, result.grant.erpPermissions) {
+			// What the supervisors would read: the handover line and the
+			// work the model named.
+			handover = true
+			reply = handoverReply
+			if reply == "" {
+				reply = engine.TaskPromptText(req.TenantID, engine.PromptPZInternbotHandover)
+			}
+			if staffAction != "" {
+				reply += "\n\nViệc cần làm: " + staffAction
+			}
+		}
+	}
+	reply = strings.TrimSpace(redactPersonalZaloInternbotSecrets(customercases.StripRefs(personalZaloStripHandoverMarker(reply))))
+	if simulated != "" {
+		reply = strings.TrimSpace(reply + "\n\n" + simulated)
+	}
+	if reply == "" || engine.IsZaloQuietReply(reply) {
+		return http.StatusNoContent
+	}
+	reply = clipPersonalZaloInternbotText(reply, personalZaloTextLimit)
+
+	// Repeat the Internbot checks right before answering.
+	latest, latestMode, err := personalZaloInternbotChannel(ctx, req)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return http.StatusNoContent
+	}
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	if latestMode.Version != mode.Version {
+		return http.StatusNoContent
+	}
+	if eligible, err := personalZaloInternbotEligible(ctx, latest, req, latestMode); err != nil {
+		return http.StatusServiceUnavailable
+	} else if !eligible {
+		return http.StatusNoContent
+	}
+
+	response := gin.H{"reply": reply}
+	if !handover && result.orderSummary == "" {
+		if len(result.images.sepayReportPNG) > 0 {
+			if image, ok := personalZaloSePayImage(ctx, ai.cfg.EncryptionKey, req, identity.AgentType, plan.Selection.Agent.ID, result.images.sepayReportPNG); ok {
+				response["images"] = []personalZaloKnowledgeImage{image}
+			}
+		} else {
+			images := personalZaloProductReplyImages(ctx, result.grant.advicePermissions, result.images.products)
+			if len(images) == 0 {
+				images = personalZaloKnowledgeReplyImages(ctx, req.TenantID, identity.AgentType, result.images.knowledgeIDs)
+			}
+			if len(images) > 0 {
+				response["images"] = images
+			}
+		}
+	}
+	writePersonalZaloDirectReply(c, ai.cfg.EncryptionKey, req, response, identity, result.grant)
+	return c.Writer.Status()
+}
+
+// checkPersonalZaloInternbotStaffDelivery authorizes the gateway to send, on
+// an Internbot channel, a reply that replyInternbotStaff wrote: the channel
+// must still be in Internbot mode and the sender still linked staff. The
+// signed delivery token is then checked as for a Chatbot reply.
+func (ai personalZaloAI) checkPersonalZaloInternbotStaffDelivery(c *gin.Context, ctx context.Context, req personalZaloChatbotRequest) {
+	if req.ThreadType != personalZaloThreadUser {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	channel, mode, err := personalZaloInternbotChannel(ctx, req)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	eligible, err := personalZaloInternbotEligible(ctx, channel, req, mode)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	if !eligible {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	_, staff, err := personalZaloInternbotIdentity(ctx, channel, req)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	if !staff {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, ai.settingKeys...)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	if !personalZaloChatbotMasterEnabled(settings) {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	checkPersonalZaloDelivery(c, ctx, ai.cfg.EncryptionKey, channel, req, settings)
+}
