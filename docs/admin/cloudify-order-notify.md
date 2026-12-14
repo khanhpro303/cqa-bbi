@@ -133,6 +133,35 @@ Biến dùng được trong câu báo: `{ma_don}`, `{khach_hang}`, `{so_bang_ke}
 
 AI cũng tra được bảng kê bằng công cụ MCP `lookup_delivery` (Langflow và agent native), cùng phạm vi khách như `lookup_order`. Mô tả công cụ sửa trong AI Engine › prompt **Tra bảng kê giao hàng (đơn đang đi giao)**.
 
+## Báo nhóm nội bộ khi có bảng kê mới (chiến dịch CRM)
+
+Chiến dịch CRM loại "Chăm sóc sau mốc Cloudify" với mốc **Bảng kê giao hàng mới** gửi ngay một tin vào nhóm nội bộ của chatbot trợ lý nội bộ. Nội dung tin do nhân viên viết trong chiến dịch, CRM chỉ điền biến:
+
+| Biến | Ý nghĩa |
+|---|---|
+| `{so_bang_ke}`, `{ngay}` | Số bảng kê, ngày lập |
+| `{so_khach}`, `{so_don}` | Số khách, số đơn trên bảng kê (một đơn đi trên 2 phiếu xuất vẫn tính 1) |
+| `{tong_gia_tri}` | Tổng giá trị các đơn, lấy từ đơn bán Cloudify (SO_LUONG × DON_GIA trừ giảm giá) |
+| `{tong_tien_thu}` | Tổng tiền thu khi giao (SO_TIEN_PHAI_THU của bảng kê) |
+| `{danh_sach_ma_khach}` | Mã khách, cách nhau dấu phẩy |
+| `{ma_khach}`, `{ten_khach}`, `{so_don_khach}`, `{ma_don_khach}`, `{gia_tri_khach}`, `{tien_thu_khach}` | Biến của từng khách |
+
+Dòng nào trong mẫu có biến của từng khách sẽ được lặp lại cho mỗi khách, theo thứ tự trên bảng kê. Ví dụ:
+
+```
+Có bảng kê giao hàng mới {so_bang_ke} lập ngày {ngay}: {so_khach} khách, {so_don} đơn, tổng giá trị {tong_gia_tri}.
+• {ma_khach} – {ten_khach}: {so_don_khach} đơn ({ma_don_khach}), {gia_tri_khach}
+```
+
+Cách lấy số liệu khi gửi:
+
+- Chỉ khi mẫu có biến ngoài `{so_bang_ke}`/`{ngay}`, CRM mới đọc dòng của bảng kê từ Cloudify (JSON-RPC `giao.hang.bang.ke.chi.tiet`, theo id bảng kê).
+- Giá trị đơn lấy từ bản chụp đơn của bộ theo dõi đơn; đơn chưa có thì đọc thẳng Cloudify (tối đa 40 đơn một tin).
+- Cloudify lỗi: thử lại sau 5 phút (lý do `cloudify_check_pending`). Bảng kê chưa có dòng nào: chờ và thử lại (`delivery_list_empty`).
+- Còn đơn chưa đọc được giá trị: chờ tối đa 30 phút (`order_value_pending`), sau đó vẫn gửi và ghi "chưa rõ" hoặc "(chưa tính N đơn)".
+- Tin dài quá 1.800 ký tự: bớt khách cuối danh sách và thêm dòng "… và N khách khác".
+- Dòng thêm vào bảng kê sau khi đã gửi tin không được báo lại.
+
 ## Báo tiến độ từ lúc duyệt đến lúc giao
 
 Trong thẻ **Báo đơn hàng Cloudify cho khách qua Zalo**, bật **Theo dõi đơn hàng Cloudify** và **Nhắn Zalo cho khách**. Chọn **Đã duyệt, bắt đầu soạn** và **Đã đóng gói** trong các sự kiện gửi thông báo. Để gửi TB3 và TB4, bật thêm **Theo dõi bảng kê giao hàng** và **Nhắn khách theo tiến độ bảng kê**, rồi chọn các mốc cần gửi.

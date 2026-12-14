@@ -65,7 +65,7 @@ func ValidateFollowUpConfig(cfg *models.CampaignFollowUpConfig, template string)
 	}
 	allowed := []string{"{ma_don}", "{khach_hang}", "{ngay_moc}", "{ngay}", "{trang_thai}", "{trang_thai_cu}"}
 	if cfg.Trigger == KindDeliveryListCreated {
-		allowed = []string{"{so_bang_ke}", "{ngay}"}
+		allowed = InternalDeliveryVariables()
 	} else if IsDeliveryKind(cfg.Trigger) {
 		allowed = append(allowed, "{so_bang_ke}", "{phieu_xuat}")
 	} else if cfg.Trigger == KindOrderPacked {

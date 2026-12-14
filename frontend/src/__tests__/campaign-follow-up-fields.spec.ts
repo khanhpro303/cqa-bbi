@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 import CampaignFollowUpFields from '../components/crm-campaigns/CampaignFollowUpFields.vue'
+import { followUpVariables } from '../components/crm-campaigns/followUpOptions'
 import type { CampaignFollowUp } from '../components/crm-campaigns/types'
 import viMessages from '../i18n/vi'
 
@@ -56,6 +57,24 @@ describe('CRM Cloudify follow-up fields', () => {
     expect(wrapper.text()).toContain('BKGH01212')
     expect(wrapper.text()).not.toContain('Sau 0 ngày')
     expect(wrapper.findAllComponents(Field).some((field) => field.props('label') === 'Gửi sau bao nhiêu ngày *')).toBe(false)
+  })
+
+  it('previews a new delivery list with one line per customer', () => {
+    const wrapper = mountFields({ trigger: 'delivery_created', days: 0, time: '' },
+      'Bảng kê {so_bang_ke}: {so_khach} khách, {so_don} đơn, {tong_gia_tri}\n• {ma_khach}: {so_don_khach} đơn ({ma_don_khach}), {gia_tri_khach}')
+    const preview = wrapper.find('.follow-up-preview').text()
+    expect(preview).toContain('Bảng kê BKGH01212: 2 khách, 3 đơn, 18.750.000đ')
+    expect(preview).toContain('• S062: 2 đơn (DHWS606343, DHWS606350), 12.500.000đ')
+    expect(preview).toContain('• K010: 1 đơn (DHWS606361), 6.250.000đ')
+  })
+
+  it('offers the delivery list content variables and a default that uses them', () => {
+    expect(followUpVariables('delivery_created')).toEqual(expect.arrayContaining(['{so_khach}', '{so_don}', '{tong_gia_tri}', '{ma_khach}', '{so_don_khach}']))
+    expect(followUpVariables('created')).not.toContain('{so_khach}')
+    const wrapper = mountFields({ trigger: 'delivery_created', days: 0, time: '' }, '')
+    const preview = wrapper.find('.follow-up-preview').text()
+    expect(preview).toContain('2 khách, 3 đơn, tổng giá trị 18.750.000đ')
+    expect(preview).toContain('S062 – Đại lý Minh Phát: 2 đơn')
   })
 
   it('shows the matching status filters for order and delivery transitions', async () => {

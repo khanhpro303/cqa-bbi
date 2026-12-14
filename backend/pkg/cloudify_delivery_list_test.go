@@ -99,4 +99,14 @@ func TestSearchDeliveryListsReadsLinesListsAndOrders(t *testing.T) {
 	if _, ok := lines[0]["BANG_KE_ID"]; ok {
 		t.Fatal("line keeps the raw list reference")
 	}
+
+	// The internal new-list notice reads one list by its record id.
+	if _, err := client.SearchDeliveryLists(ctx, DeliveryListFilter{ListID: 5}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(domain) != 1 || fmt.Sprint(domain[0]) != "[BANG_KE_ID = 5]" {
+		t.Fatalf("list id domain = %v", domain)
+	}
 }

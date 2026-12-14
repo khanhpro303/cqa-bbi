@@ -42,6 +42,8 @@ type DeliveryListFilter struct {
 	PartnerIDs []int64
 	// ListCode keeps the lines of one list (for example BKGH01212).
 	ListCode string
+	// ListID keeps the lines of one list by its record id.
+	ListID int64
 	// Limit caps the lines read; 0 or above MaxDeliveryListLines means the cap.
 	Limit int
 }
@@ -213,6 +215,9 @@ func (c *CloudifyClient) SearchDeliveryLists(ctx context.Context, filter Deliver
 	}
 	if code := strings.TrimSpace(filter.ListCode); code != "" {
 		domain = append(domain, []any{"BANG_KE_ID.name", "=", code})
+	}
+	if filter.ListID > 0 {
+		domain = append(domain, []any{"BANG_KE_ID", "=", filter.ListID})
 	}
 	limit := filter.Limit
 	if limit <= 0 || limit > MaxDeliveryListLines {
