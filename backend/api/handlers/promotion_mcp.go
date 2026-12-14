@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
@@ -20,6 +21,8 @@ func promotionMCPTool() erpMCPTool {
 	tool := newERPMCPTool(agents.ToolB2BPromotions, promotionAdviceGuide, "products", nil, "search", "customer_code")
 	properties := tool.InputSchema["properties"].(map[string]any)
 	properties["source"] = gin.H{"type": "string", "enum": []string{promotions.SourceMiniApp, promotions.SourceWebDealer}, "description": "Kênh đặt hàng khách muốn tra. Bỏ trống để tra các nguồn đã kết nối."}
+	properties["list_current"] = gin.H{"type": "boolean", "description": "Chỉ cho chat riêng của nhân viên whitelist: true để liệt kê CTKM đang chạy trên Web Dealer, không gửi mã khách hay thông tin đơn."}
+	properties["catalog_offset"] = gin.H{"type": "integer", "minimum": 0, "description": "Chỉ dùng với list_current=true. Bỏ trống ở lượt đầu; sau đó dùng next_offset do công cụ trả về."}
 	properties["items"] = gin.H{"type": "array", "description": "Các dòng mua đã xác định đúng SKU và số lượng", "maxItems": 50,
 		"items": gin.H{"type": "object", "additionalProperties": false, "required": []string{"sku", "quantity"},
 			"properties": gin.H{"sku": gin.H{"type": "string"}, "quantity": gin.H{"type": "integer", "minimum": 1}}}}
@@ -112,11 +115,13 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 		return result(gin.H{"error": "promotion_tool_disabled", "message": "Kênh này chưa thể tra khuyến mãi. Em nhờ nhân viên kiểm tra giúp mình."}, true)
 	}
 	var args struct {
-		Search       string            `json:"search"`
-		Source       string            `json:"source"`
-		CustomerCode string            `json:"customer_code"`
-		Items        []promotions.Item `json:"items"`
-		SubtotalVND  *int64            `json:"subtotal_vnd"`
+		Search        string            `json:"search"`
+		Source        string            `json:"source"`
+		CustomerCode  string            `json:"customer_code"`
+		Items         []promotions.Item `json:"items"`
+		SubtotalVND   *int64            `json:"subtotal_vnd"`
+		ListCurrent   bool              `json:"list_current"`
+		CatalogOffset *int              `json:"catalog_offset"`
 	}
 	data, _ := json.Marshal(raw)
 	if json.Unmarshal(data, &args) != nil || len(args.Search) > 300 || len(args.CustomerCode) > 100 || len(args.Items) > 50 ||
@@ -127,6 +132,23 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 		if strings.TrimSpace(item.SKU) == "" || len(item.SKU) > 150 || item.Quantity <= 0 || item.Quantity > 1000000 {
 			return result(gin.H{"error": "invalid_items", "message": "Cần SKU và số lượng hợp lệ cho mỗi dòng mua."}, true)
 		}
+	}
+	if args.ListCurrent {
+		if !webDealerPromotionCatalogStaff(ctx, permissions) {
+			return result(gin.H{"error": "forbidden_catalog", "message": "Chỉ nhân viên đã xác thực trong chat riêng được xem danh sách chung."}, true)
+		}
+		if args.Source != promotions.SourceWebDealer || strings.TrimSpace(args.CustomerCode) != "" ||
+			len(args.Items) != 0 || args.SubtotalVND != nil || (args.CatalogOffset != nil && *args.CatalogOffset < 0) {
+			return result(gin.H{"error": "invalid_arguments", "message": "Danh sách CTKM chỉ dùng nguồn Web Dealer và không nhận mã khách hay thông tin đơn."}, true)
+		}
+		offset := 0
+		if args.CatalogOffset != nil {
+			offset = *args.CatalogOffset
+		}
+		return result(activeWebDealerPromotionCatalog(ctx, permissions, strings.TrimSpace(args.Search), offset), false)
+	}
+	if args.CatalogOffset != nil {
+		return result(gin.H{"error": "invalid_arguments", "message": "Chỉ dùng catalog_offset khi tra danh sách CTKM Web Dealer."}, true)
 	}
 	code, err := promotionCustomerCode(permissions, args.CustomerCode)
 	if err != nil {
@@ -177,6 +199,86 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 	}
 	engine.RecordZaloERPReadOutcome(ctx, permissions, agents.ToolB2BPromotions, raw, false)
 	return erpMCPResult(payload, false)
+}
+
+func webDealerPromotionCatalogStaff(ctx context.Context, p *engine.GroupPermissionContext) bool {
+	if p.AgentType != agents.TierPrivate || p.ChannelID == "" || p.ZaloUserID == "" ||
+		p.GroupChat || p.ZaloGroupID != "" || p.GroupGuest || p.DryRun {
+		return false
+	}
+	database := db.DB.WithContext(ctx)
+	if p.PersonalZalo {
+		// The direct ERP grant is signed by the gateway. Re-resolve the active
+		// whitelist or verified staff link for exactly this tenant, account and sender.
+		// Internbot uses a draft grant to keep writes simulated even in a real
+		// staff DM. The same live whitelist check controls this read-only tool.
+		internbotStaffRead := strings.HasPrefix(p.TurnID, internbotERPReadPrefix)
+		if p.PersonalZaloSessionID == "" ||
+			(!internbotStaffRead && (p.Simulate || !strings.HasPrefix(p.TurnID, "personal-zalo-erp:"))) {
+			return false
+		}
+		var channel models.Channel
+		if err := database.Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ?",
+			p.ChannelID, p.TenantID, "personal_zalo_import", true).Take(&channel).Error; err != nil {
+			return false
+		}
+		identity, err := resolvePersonalZaloERPIdentity(ctx, channel, personalZaloChatbotRequest{
+			TenantID: p.TenantID, ChannelID: p.ChannelID, AccountExternalID: channel.ExternalID,
+			SenderID: p.ZaloUserID, ThreadID: p.ZaloUserID, ThreadType: personalZaloThreadUser,
+		})
+		return err == nil && identity.AgentType == agents.TierPrivate && identity.ID != ""
+	}
+	// The OA worker includes this ID only for a signature-verified message.
+	// Recheck the exact record so a revoked or reassigned grant fails closed.
+	if p.Simulate || p.WebDealerPromotionOAStaffID == "" {
+		return false
+	}
+	var staff models.ZaloWhitelist
+	return database.Select("id").Where(
+		"id = ? AND tenant_id = ? AND (channel_id = ? OR channel_id = '' OR channel_id IS NULL) AND zalo_user_id = ? AND status = ?",
+		p.WebDealerPromotionOAStaffID, p.TenantID, p.ChannelID, p.ZaloUserID, "active",
+	).Take(&staff).Error == nil
+}
+
+func activeWebDealerPromotionCatalog(ctx context.Context, permissions *engine.GroupPermissionContext, search string, offset int) gin.H {
+	unavailable := gin.H{"state": promotions.StateUnavailable, "message": "Em chưa xác nhận được các chương trình đang chạy trên Web Dealer."}
+	if !isERPActive(permissions.TenantID, permissions.AgentType) {
+		return unavailable
+	}
+	programs, states := lookupPromotionSources(ctx, permissions.TenantID, promotions.SourceWebDealer, promotions.LookupRequest{
+		Search: search, IncludeActiveCatalog: true,
+	})
+	if states[promotions.SourceWebDealer] != promotions.StateCurrent {
+		unavailable["source_states"] = states
+		return unavailable
+	}
+	programs, err := scopePromotionProducts(ctx, permissions, programs)
+	if err != nil {
+		return unavailable
+	}
+	// Keep the audience type, without disclosing any allowed dealer's identity.
+	type entry struct {
+		ProgramCode  string    `json:"program_code"`
+		ProgramName  string    `json:"program_name"`
+		EndsAt       time.Time `json:"ends_at,omitzero"`
+		AllCustomers bool      `json:"all_customers"`
+	}
+	const pageSize = 20
+	start := min(offset, len(programs))
+	end := min(start+pageSize, len(programs))
+	entries := make([]entry, 0, end-start)
+	for _, program := range programs[start:end] {
+		entries = append(entries, entry{
+			ProgramCode: program.ProgramCode, ProgramName: program.ProgramName, EndsAt: program.EndsAt,
+			AllCustomers: program.Audience != nil && program.Audience.AllCustomers,
+		})
+	}
+	body := gin.H{"state": promotions.StateCurrent, "source": promotions.SourceWebDealer, "source_states": states,
+		"programs": entries, "total": len(programs)}
+	if end < len(programs) {
+		body["next_offset"] = end
+	}
+	return body
 }
 
 func lookupPromotionSources(ctx context.Context, tenantID, requested string, request promotions.LookupRequest) ([]promotions.Program, map[string]string) {

@@ -56,13 +56,14 @@ type Item struct {
 }
 
 type LookupRequest struct {
-	CustomerCode    string
-	Search          string
-	Items           []Item
-	SubtotalVND     *int64
-	IncludeStale    bool
-	IncludePending  bool // CRM managers only
-	IncludeUpcoming bool // CRM only
+	CustomerCode         string
+	Search               string
+	Items                []Item
+	SubtotalVND          *int64
+	IncludeStale         bool
+	IncludePending       bool // CRM managers only
+	IncludeUpcoming      bool // CRM only
+	IncludeActiveCatalog bool // Web Dealer staff catalog without a customer code
 }
 
 type Catalog struct {

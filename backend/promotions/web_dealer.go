@@ -34,7 +34,7 @@ func selectWebDealerPrograms(programs []Program, request LookupRequest, now time
 	code, search := normalizedCode(request.CustomerCode), searchText(request.Search)
 	quantities := itemQuantities(request.Items)
 	visible := make([]Program, 0, len(programs))
-	if code == "" && !request.IncludeUpcoming {
+	if code == "" && !request.IncludeUpcoming && !(request.IncludeActiveCatalog && current) {
 		return visible
 	}
 	for _, program := range programs {
