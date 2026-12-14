@@ -188,7 +188,7 @@
               <div v-if="showInitialSkeleton" class="text-h5 font-weight-bold mt-1 dash-skel-line" aria-hidden="true">
                 <span class="dash-skel" style="width: 88px; height: 0.85em;" />
               </div>
-              <div v-else class="text-h5 font-weight-bold mt-1">{{ Math.round(costToday * exchangeRate).toLocaleString('vi-VN') }}đ</div>
+              <div v-else class="text-h5 font-weight-bold mt-1">{{ Math.round(costPeriod * exchangeRate).toLocaleString('vi-VN') }}đ</div>
             </div>
             <v-icon color="warning" size="32" class="opacity-50">mdi-currency-usd</v-icon>
           </div>
@@ -472,6 +472,7 @@ const recentActivity = computed(() =>
   allRecentActivity.value.slice(0, activityLimit.value)
 )
 
+const costPeriod = ref(0)
 const costToday = ref(0)
 const costMonth = ref(0)
 const costByDay = ref<any[]>([])
@@ -580,6 +581,7 @@ async function loadDashboard() {
     stats.value[2].value = data.active_jobs
     stats.value[3].value = data.active_channels
 
+    costPeriod.value = data.cost_period ?? data.cost_today ?? 0
     costToday.value = data.cost_today || 0
     costMonth.value = data.cost_this_month || 0
     costByDay.value = data.cost_by_day || []
@@ -644,6 +646,7 @@ watch(tenantId, (id) => {
   demoStatus.value = readCachedDemoStatus(id)
   dashboardLoaded.value = false
   for (const stat of stats.value) stat.value = 0
+  costPeriod.value = 0
   costToday.value = 0
   costMonth.value = 0
   costByDay.value = []

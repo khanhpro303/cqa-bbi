@@ -171,6 +171,7 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
         issues_today: 3,
         active_jobs: 2,
         active_channels: 5,
+        cost_period: 25,
         cost_today: 1,
         cost_this_month: 10,
         cost_by_day: [{ date: '2026-11-25', input_tokens: 100, output_tokens: 50, total_cost: 1 }],
@@ -196,6 +197,13 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
     expect(wrapper.text()).toContain('Chậm phản hồi')
     expect(localStorage.getItem('cqa_banner_offsets:tenant-a')).toBe('[15,0,75]')
 
+    const costValue = (label: string) => wrapper.findAll('.text-grey')
+      .find(element => element.text() === label)?.element.nextElementSibling?.textContent
+    expect(costValue('ai_cost')).toBe('650.000đ')
+    expect(costValue('cost_today')).toBe('26.000đ')
+    expect(costValue('cost_this_month')).toBe('260.000đ')
+    expect(wrapper.get('tbody tr td:last-child').text()).toBe('26.000đ')
+
     // Switching presets keeps existing content visible with subtle refresh bar (no return to initial skeletons)
     ;(wrapper.vm as any).applyPreset('7days')
     await nextTick()
@@ -209,7 +217,8 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
         issues_today: 1,
         active_jobs: 2,
         active_channels: 5,
-        cost_today: 0.5,
+        cost_period: 5,
+        cost_today: 1,
         cost_this_month: 10,
         cost_by_day: [],
         exchange_rate: 26000,
@@ -222,6 +231,9 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
     })
     await flushPromises()
     expect(wrapper.text()).toContain('10')
+    expect(costValue('ai_cost')).toBe('130.000đ')
+    expect(costValue('cost_today')).toBe('26.000đ')
+    expect(costValue('cost_this_month')).toBe('260.000đ')
   })
 
   it('hydrates cached banner offsets synchronously on repeat visit with zero pending flash', async () => {
