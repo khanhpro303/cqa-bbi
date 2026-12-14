@@ -137,7 +137,7 @@
                 :lifted="drag?.kind === 'card' && drag.id === item.id && drag.lifted"
                 :saving="Boolean(saving[item.id])"
                 :can-move="canMoveCard"
-                :show-due-date="!isComplaint"
+                :show-due-date="!isComplaint || !!item.complaint_due_at"
                 :can-move-up="index > 0"
                 :can-move-down="index < (visibleCards[list.id]?.length ?? 0) - 1"
                 @open="openDetail(item)"
@@ -233,7 +233,7 @@ import { useAuthStore } from '../../stores/auth'
 import { readJsonStorage, writeJsonStorage } from '../../utils/storage'
 import CaseDialog from './CaseDialog.vue'
 import InternalWorkBoardCard from './InternalWorkBoardCard.vue'
-import { inheritedReminderChannelLabel, managedReminderChannelLabel, waitingHours, type CustomerCase, type ManagedReminderChannel } from './labels'
+import { inheritedReminderChannelLabel, isCaseOverdue, managedReminderChannelLabel, type CustomerCase, type ManagedReminderChannel } from './labels'
 import {
   arrangeBoard, boardColorHex, boardColors, defaultBoardLists, normalizeBoardLists, normalizeRanks, pinCard, positionBetween,
   setCardRanks, statusLabels, statusOptions, type BoardList, type BoardRanks, type WorkStatus,
@@ -245,6 +245,7 @@ export interface ManagedWorkItem {
   next_reminder_at?: string | null; attachment_count?: number; created_at?: string
   assignee_avatar?: string
   customer_name?: string; customer_code?: string
+  complaint_due_at?: string | null
 }
 interface EmployeeOption { user_id: string; whitelist_id: string; name: string; job_title?: string; department?: string }
 interface DeliveryGroupOption { id: string; name: string }
@@ -403,10 +404,8 @@ async function load() {
   } catch (error) { if (seq === loadSeq) loadError.value = apiError(error, isComplaint.value ? 'Không tải được bảng khiếu nại.' : 'Không tải được bảng việc nội bộ.') }
   finally { if (seq === loadSeq) { loading.value = false; void nextTick(measure) } }
 }
-function isActive(status: string) { return status === 'open' || status === 'in_progress' }
 function isOverdue(item: ManagedWorkItem) {
-  if (isComplaint.value) return isActive(item.status) && Boolean(item.created_at) && waitingHours(item.created_at!) >= 24
-  return isActive(item.status) && Boolean(item.due_at) && Date.parse(item.due_at!) < Date.now()
+  return isCaseOverdue(item, !isComplaint.value)
 }
 
 // ---- Fit the board inside the window: the page stops scrolling and lists scroll on their own.
@@ -638,7 +637,10 @@ async function saveCardMove(item: ManagedWorkItem, list: BoardList, prev?: Manag
       await load()
       return
     }
-    if (data?.item) Object.assign(item, data.item)
+    if (data?.item) {
+      Object.assign(item, data.item)
+      if (isComplaint.value) item.complaint_due_at = data.item.complaint_due_at ?? null
+    }
     ranks.value = setCardRanks(ranks.value, item.id, data?.ranks)
   } catch (error) {
     // Roll back only what this move changed; a newer load already shows the server's state.

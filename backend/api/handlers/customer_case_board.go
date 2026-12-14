@@ -32,6 +32,7 @@ type complaintBoardItem struct {
 	Type            string     `json:"type,omitempty"`
 	Stream          string     `json:"stream,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
+	ComplaintDueAt  *time.Time `json:"complaint_due_at,omitempty"`
 	ResolvedAt      *time.Time `json:"resolved_at,omitempty"`
 	AttachmentCount int        `json:"attachment_count"`
 }
@@ -49,7 +50,7 @@ func ListCustomerCaseBoard(c *gin.Context) {
 	conn := db.DB.WithContext(c.Request.Context())
 	var rows []complaintBoardRow
 	if err := caseAccessQuery(c, conn.Model(&models.CustomerCase{})).
-		Select("id, status, title, detail, receipt_code, assignee_id, assignee_name, customer_name, customer_code, severity, type, stream, created_at, resolved_at, images, channel_id, assignee_whitelist_id, assignee_zalo_id").
+		Select("id, status, title, detail, receipt_code, assignee_id, assignee_name, customer_name, customer_code, severity, type, stream, created_at, complaint_due_at, resolved_at, images, channel_id, assignee_whitelist_id, assignee_zalo_id").
 		Where("tenant_id = ? AND case_kind = ?", tenantID, customercases.CaseKindComplaint).
 		Order("created_at, id").Find(&rows).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_cases_failed"})

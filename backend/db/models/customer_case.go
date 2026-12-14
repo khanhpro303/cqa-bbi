@@ -64,6 +64,7 @@ type CustomerCase struct {
 	FollowupCount  int        `gorm:"not null;default:0" json:"followup_count"`
 	LastFollowupAt *time.Time `json:"last_followup_at"`
 	LastAlertAt    *time.Time `json:"last_alert_at"`
+	ComplaintDueAt *time.Time `json:"complaint_due_at,omitempty"`
 	ResolvedAt     *time.Time `json:"resolved_at"`
 	CreatedAt      time.Time  `gorm:"not null" json:"created_at"`
 	UpdatedAt      time.Time  `gorm:"not null;index:idx_ccase_tenant_status,priority:3" json:"updated_at"`

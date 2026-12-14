@@ -1970,6 +1970,8 @@ export default {
   task_prompt_try_agents: "Mở Agents AI để Thử",
   cc_status_active: "Đang mở",
   cc_status_open: "Mới",
+  cc_due_at: "Hạn xử lý",
+  cc_due_at_hint: "Để trống để tính quá hạn sau 24 giờ kể từ lúc tạo.",
   cc_status_in_progress: "Đang xử lý",
   cc_status_resolved: "Đã xử lý",
   cc_status_cancelled: "Đã đóng",

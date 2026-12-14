@@ -130,6 +130,7 @@ describe('Complaint cases panel', () => {
       case_kind: 'internal_work' as const,
       status: 'open',
       created_at: new Date(Date.now() - (70 * 3_600_000)).toISOString(),
+      due_at: new Date(Date.now() - 3_600_000).toISOString(),
     }
     const freshWork = {
       ...sampleCase,
@@ -138,7 +139,11 @@ describe('Complaint cases panel', () => {
       status: 'in_progress',
       created_at: new Date(Date.now() - (3 * 3_600_000)).toISOString(),
     }
-    mocks.get.mockResolvedValue({ data: { data: [overdueWork, freshWork], total: 2, counts: { open: 1, in_progress: 1 }, channels: [] } })
+    const undatedWork = { ...overdueWork, id: 'iw-undated', due_at: undefined }
+    const workStillInTime = { ...overdueWork, id: 'iw-in-time', due_at: new Date(Date.now() + 3_600_000).toISOString() }
+    mocks.get.mockResolvedValue({
+      data: { data: [overdueWork, freshWork, undatedWork, workStillInTime], total: 4, counts: { open: 3, in_progress: 1 }, channels: [] },
+    })
     const wrapper = shallowMount(CasesPanel, {
       props: { tenantId: 't1', caseKind: 'internal_work' },
       global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true },
@@ -156,6 +161,7 @@ describe('Complaint cases panel', () => {
     expect(freshBadge.attributes('title')).toBe('iw_processing')
     expect(freshBadge.text()).toContain('cc_hours')
     expect(freshBadge.html()).toContain('mdi-timer-outline')
+    expect(wrapper.findAll('.iw-duration-badge--overdue')).toHaveLength(1)
   })
 
   it('does not label a cancelled internal work item as resolved', async () => {

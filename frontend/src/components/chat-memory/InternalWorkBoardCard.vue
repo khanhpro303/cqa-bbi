@@ -21,8 +21,8 @@
     </h3>
     <p v-if="item.detail" class="work-card-detail" :title="item.detail">{{ item.detail }}</p>
     <div v-if="showDueDate || item.eta || showReminder || item.attachment_count" class="work-card-badges">
-      <span v-if="showDueDate" class="work-badge" :class="{ 'work-badge--overdue': overdue, 'work-badge--done': done && item.due_at }" :title="item.due_at ? `Hạn hoàn thành: ${fullDate(item.due_at)}` : 'Chưa có hạn'">
-        <v-icon size="14">{{ done ? 'mdi-check-circle-outline' : 'mdi-clock-outline' }}</v-icon>{{ item.due_at ? shortDate(item.due_at) : 'Chưa có hạn' }}
+      <span v-if="showDueDate" class="work-badge" :class="{ 'work-badge--overdue': overdue, 'work-badge--done': done && dueAt }" :title="dueAt ? `Hạn hoàn thành: ${fullDate(dueAt)}` : 'Chưa có hạn'">
+        <v-icon size="14">{{ done ? 'mdi-check-circle-outline' : 'mdi-clock-outline' }}</v-icon>{{ dueAt ? shortDate(dueAt) : 'Chưa có hạn' }}
       </span>
       <span v-if="item.eta" class="work-badge" :title="`Dự kiến xong: ${fullDate(item.eta)}`">
         <v-icon size="14">mdi-flag-checkered</v-icon>{{ shortDate(item.eta) }}
@@ -76,7 +76,7 @@ import { safeZaloAvatarUrl } from './labels'
 export interface BoardCardItem {
   id: string; status: string; title: string; detail?: string; receipt_code?: string; work_ref?: string; batch_id?: string
   assignee_name?: string; assignee_avatar?: string; due_at?: string | null; eta?: string | null
-  next_reminder_at?: string | null; attachment_count?: number
+  next_reminder_at?: string | null; attachment_count?: number; complaint_due_at?: string | null
 }
 
 const props = withDefaults(defineProps<{
@@ -102,6 +102,7 @@ defineEmits<{
 }>()
 
 const done = computed(() => props.item.status === 'resolved' || props.item.status === 'cancelled')
+const dueAt = computed(() => props.item.complaint_due_at || props.item.due_at)
 const showReminder = computed(() => Boolean(props.item.next_reminder_at) && !done.value)
 const reference = computed(() => props.item.receipt_code || props.item.work_ref || props.item.id.slice(0, 8))
 const avatarUrl = computed(() => safeZaloAvatarUrl(props.item.assignee_avatar))

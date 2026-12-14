@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -25,11 +26,12 @@ type complaintStreamOption struct {
 
 type customerCaseView struct {
 	models.CustomerCase
-	ChannelName     string `json:"channel_name,omitempty"`
-	StreamName      string `json:"stream_name,omitempty"`
-	SourceGroupName string `json:"source_group_name,omitempty"`
-	ConversationID  string `json:"conversation_id,omitempty"`
-	AssigneeAvatar  string `json:"assignee_avatar,omitempty"`
+	ChannelName     string     `json:"channel_name,omitempty"`
+	StreamName      string     `json:"stream_name,omitempty"`
+	SourceGroupName string     `json:"source_group_name,omitempty"`
+	ConversationID  string     `json:"conversation_id,omitempty"`
+	AssigneeAvatar  string     `json:"assignee_avatar,omitempty"`
+	DueAt           *time.Time `json:"due_at,omitempty"`
 }
 
 func listComplaintChannels(conn *gorm.DB, tenantID string) ([]complaintChannel, error) {

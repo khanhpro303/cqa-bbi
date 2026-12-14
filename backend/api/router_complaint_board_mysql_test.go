@@ -178,6 +178,30 @@ func TestComplaintKanbanRoutesMySQL(t *testing.T) {
 		t.Fatalf("complaint status event = %+v, %v", statusEvent, err)
 	}
 
+	caseURL := "/customer-cases/" + complaint
+	deadline := now.Add(48 * time.Hour)
+	deadlineJSON := `{"complaint_due_at":"` + deadline.Format(time.RFC3339) + `"}`
+	request(reader, http.MethodPatch, caseURL, deadlineJSON, http.StatusForbidden, nil)
+	request(editor, http.MethodPatch, caseURL, `{"complaint_due_at":"invalid"}`, http.StatusBadRequest, nil)
+	request(editor, http.MethodPatch, caseURL, deadlineJSON, http.StatusOK, nil)
+	var detail struct {
+		Case models.CustomerCase
+	}
+	request(reader, http.MethodGet, caseURL, "", http.StatusOK, &detail)
+	if detail.Case.ComplaintDueAt == nil || !detail.Case.ComplaintDueAt.Equal(deadline) {
+		t.Fatalf("complaint detail deadline = %v", detail.Case.ComplaintDueAt)
+	}
+	request(reader, http.MethodGet, base, "", http.StatusOK, &board)
+	if board.Data[0]["complaint_due_at"] != deadline.Format(time.RFC3339) {
+		t.Fatalf("complaint board deadline = %v", board.Data[0]["complaint_due_at"])
+	}
+	request(editor, http.MethodPatch, caseURL, `{"complaint_due_at":""}`, http.StatusOK, nil)
+	board.Data = nil
+	request(reader, http.MethodGet, base, "", http.StatusOK, &board)
+	if _, exists := board.Data[0]["complaint_due_at"]; exists {
+		t.Fatalf("cleared deadline remains on card: %v", board.Data[0])
+	}
+
 	retiredCase := pkg.NewUUID()
 	insert(&models.CustomerCase{ID: retiredCase, TenantID: tenant, CaseKind: "complaint", Status: "open",
 		Title: "Khiếu nại từ kênh đã xóa", Images: "[]", ChannelID: pkg.NewUUID(), AssigneeZaloID: "staff",
