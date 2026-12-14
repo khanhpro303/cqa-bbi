@@ -29,7 +29,11 @@ const (
 // archived. Network and storage failures are reported separately for retry.
 var ErrPersonalZaloAttachmentUnavailable = errors.New("personal Zalo attachment unavailable")
 
-var personalZaloFileHost = regexp.MustCompile(`^(file-stal-|do)[0-9]+\.dlfl\.(vn|me)$`)
+var (
+	personalZaloFileHost           = regexp.MustCompile(`^(file-stal-|do)[0-9]+\.dlfl\.(vn|me)$`)
+	personalZaloFileRedirectSource = regexp.MustCompile(`^(file-stal-[0-9]+)\.dlfl\.vn$`)
+	personalZaloFileRedirectTarget = regexp.MustCompile(`^(file-stal-[0-9]+)(?:-te-[a-z0-9]+(?:-[a-z0-9]+)*-[0-9]+)?\.flchat\.vn$`)
+)
 
 var personalZaloImageExtensions = map[string]string{
 	"image/jpeg": ".jpg",
@@ -66,7 +70,7 @@ func NewPersonalZaloAttachmentArchive(root string) *PersonalZaloAttachmentArchiv
 				ResponseHeaderTimeout: 10 * time.Second,
 			},
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 4 || !allowedPersonalZaloAttachmentURL(req.URL) {
+				if len(via) >= 4 || !allowedPersonalZaloAttachmentRedirect(req.URL, via[0].URL) {
 					return ErrPersonalZaloAttachmentUnavailable
 				}
 				req.Header.Del("Referer")
@@ -94,6 +98,21 @@ func allowedPersonalZaloAttachmentURL(u *url.URL) bool {
 		}
 	}
 	return personalZaloFileHost.MatchString(host)
+}
+
+func allowedPersonalZaloAttachmentRedirect(target, original *url.URL) bool {
+	if allowedPersonalZaloAttachmentURL(target) {
+		return true
+	}
+	if target.Scheme != "https" || target.User != nil || target.Fragment != "" || (target.Port() != "" && target.Port() != "443") {
+		return false
+	}
+
+	// A dlfl.vn file host can hand off to its flchat.vn shard and edge.
+	// Keep these hosts redirect-only and match the shard of the initial URL.
+	source := personalZaloFileRedirectSource.FindStringSubmatch(strings.ToLower(original.Hostname()))
+	destination := personalZaloFileRedirectTarget.FindStringSubmatch(strings.ToLower(target.Hostname()))
+	return len(source) != 0 && len(destination) != 0 && source[1] == destination[1]
 }
 
 // Store copies the attachment to disk and returns a path relative to the

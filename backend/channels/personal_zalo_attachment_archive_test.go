@@ -68,6 +68,89 @@ func TestPersonalZaloAttachmentArchiveStoresAndReusesCopies(t *testing.T) {
 	}
 }
 
+func TestPersonalZaloAttachmentArchiveFollowsFileCDNRedirects(t *testing.T) {
+	root := t.TempDir()
+	archive := NewPersonalZaloAttachmentArchive(root)
+	const document = "PK\x03\x04 workbook bytes"
+	redirects := map[string]string{
+		"file-stal-15.dlfl.vn":   "https://file-stal-15.flchat.vn/file?sign=redirect-token",
+		"file-stal-15.flchat.vn": "https://file-stal-15-te-vnso-tt-60.flchat.vn/file?sign=edge-token",
+	}
+	var hosts []string
+	archive.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		hosts = append(hosts, req.URL.Host)
+		if req.Header.Get("Referer") != "" {
+			t.Fatal("file CDN request carried a Referer")
+		}
+		if next, ok := redirects[req.URL.Host]; ok {
+			return &http.Response{
+				StatusCode: http.StatusMovedPermanently, Header: http.Header{"Location": {next}},
+				Body: io.NopCloser(strings.NewReader("")),
+			}, nil
+		}
+		if req.URL.Host != "file-stal-15-te-vnso-tt-60.flchat.vn" || req.URL.RawQuery != "sign=edge-token" {
+			t.Fatalf("unexpected final request: %v", req.URL)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(document)),
+			ContentLength: int64(len(document)),
+		}, nil
+	})
+	name, err := archive.Store(context.Background(), "tenant", "conversation", "message", 0, Attachment{
+		Type: "file", URL: "https://file-stal-15.dlfl.vn/file?sign=source-token", Name: "cong-no.xlsx",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(hosts, ","); got != "file-stal-15.dlfl.vn,file-stal-15.flchat.vn,file-stal-15-te-vnso-tt-60.flchat.vn" {
+		t.Fatalf("unexpected redirect chain: %s", got)
+	}
+	data, err := os.ReadFile(filepath.Join(root, name))
+	if err != nil || string(data) != document {
+		t.Fatalf("archived workbook = %q, err = %v", data, err)
+	}
+}
+
+func TestPersonalZaloAttachmentArchiveRejectsOtherFileCDNRedirects(t *testing.T) {
+	const original = "https://file-stal-15.dlfl.vn/file"
+	for _, tt := range []struct {
+		name     string
+		source   string
+		location string
+		requests int
+	}{
+		{"different shard", original, "https://file-stal-16.flchat.vn/file", 1},
+		{"different subdomain", original, "https://other.flchat.vn/file", 1},
+		{"similar domain", original, "https://file-stal-15.flchat.vn.example.com/file", 1},
+		{"insecure scheme", original, "http://file-stal-15.flchat.vn/file", 1},
+		{"nonstandard port", original, "https://file-stal-15.flchat.vn:8443/file", 1},
+		{"userinfo", original, "https://user@file-stal-15.flchat.vn/file", 1},
+		{"unrelated source", "https://photo.zdn.vn/file", "https://file-stal-15.flchat.vn/file", 1},
+		{"direct target", "https://file-stal-15.flchat.vn/file", "", 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			archive := NewPersonalZaloAttachmentArchive(t.TempDir())
+			requests := 0
+			archive.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				requests++
+				if requests > tt.requests {
+					t.Fatalf("unexpected request to %s", req.URL.Host)
+				}
+				return &http.Response{
+					StatusCode: http.StatusFound, Header: http.Header{"Location": {tt.location}},
+					Body: io.NopCloser(strings.NewReader("")),
+				}, nil
+			})
+			_, err := archive.Store(context.Background(), "tenant", "conversation", "message", 0, Attachment{
+				Type: "file", URL: tt.source,
+			})
+			if !errors.Is(err, ErrPersonalZaloAttachmentUnavailable) || requests != tt.requests {
+				t.Fatalf("requests = %d, want %d, err = %v", requests, tt.requests, err)
+			}
+		})
+	}
+}
+
 func TestAllowedPersonalZaloAttachmentFileCDN(t *testing.T) {
 	for _, source := range []string{
 		"https://file-stal-1.dlfl.vn/file",
