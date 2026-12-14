@@ -58,7 +58,7 @@ func TestInternbotCapabilitiesLegacy(t *testing.T) {
 		"search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line",
 		engine.ToolLookupIncomingStock,
 		"find_customer", "lookup_order", "lookup_debt", "search_knowledge",
-		"recommend_products", "customer_purchase_history", "lookup_delivery",
+		"recommend_products", "customer_purchase_history", "lookup_delivery", agents.ToolLookupPaymentAccount,
 	}
 	wantVerified = append(wantVerified, "order_cart_update", "order_cart_view",
 		"order_cart_checkout", "order_cart_clear", "draft_order_update")
