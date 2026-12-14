@@ -87,18 +87,22 @@
         </v-chip>
       </v-chip-group>
       <!-- Desktop: inline with chips -->
-      <v-text-field v-model="dateFrom" type="date" density="compact" hide-details style="max-width: 160px" class="d-none d-md-block" @change="loadDashboard" />
-      <v-text-field v-model="dateTo" type="date" density="compact" hide-details style="max-width: 160px" class="d-none d-md-block" @change="loadDashboard" />
+      <v-text-field v-model="dateFrom" type="date" :aria-label="$t('date_from')" density="compact" hide-details style="max-width: 160px" class="d-none d-md-block" @change="applyCustomDates" />
+      <v-text-field v-model="dateTo" type="date" :aria-label="$t('date_to')" density="compact" hide-details style="max-width: 160px" class="d-none d-md-block" @change="applyCustomDates" />
     </div>
     <!-- Mobile: separate row -->
     <v-row dense class="mb-4 d-md-none">
       <v-col cols="6">
-        <v-text-field v-model="dateFrom" type="date" density="compact" hide-details @change="loadDashboard" />
+        <v-text-field v-model="dateFrom" type="date" :aria-label="$t('date_from')" density="compact" hide-details @change="applyCustomDates" />
       </v-col>
       <v-col cols="6">
-        <v-text-field v-model="dateTo" type="date" density="compact" hide-details @change="loadDashboard" />
+        <v-text-field v-model="dateTo" type="date" :aria-label="$t('date_to')" density="compact" hide-details @change="applyCustomDates" />
       </v-col>
     </v-row>
+
+    <p v-if="dateRangeInvalid" class="text-body-2 text-error mb-3" role="status">
+      {{ $t('dashboard_date_range_invalid') }}
+    </p>
 
     <div class="dashboard-refresh-slot" aria-hidden="true">
       <v-progress-linear v-if="isRefreshing" indeterminate color="primary" height="2" rounded />
@@ -346,7 +350,7 @@
 
     <!-- Charts Row -->
     <v-row class="mt-4">
-      <v-col cols="12" lg="6">
+      <v-col cols="12" :lg="showSePay && authStore.canView('logs') ? 4 : 6">
         <v-card class="dashboard-chart">
           <div class="dashboard-chart__heading">
             <span class="dashboard-chart__icon" aria-hidden="true">
@@ -372,7 +376,15 @@
           </div>
         </v-card>
       </v-col>
-      <v-col v-if="authStore.canView('logs')" cols="12" lg="6">
+      <v-col v-if="showSePay && dashboardRange" cols="12" :lg="authStore.canView('logs') ? 4 : 6">
+        <SePayCashflowCard
+          :key="tenantId"
+          :tenant-id="tenantId"
+          :range="dashboardRange"
+          :can-configure="authStore.canView('settings')"
+        />
+      </v-col>
+      <v-col v-if="authStore.canView('logs')" cols="12" :lg="showSePay ? 4 : 6">
         <AiCostCarousel :tenant-id="tenantId" :exchange-rate="exchangeRate" />
       </v-col>
     </v-row>
@@ -390,6 +402,7 @@ import AiCostCarousel from '../components/dashboard/AiCostCarousel.vue'
 import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
 import DailyTrendChart from '../components/dashboard/DailyTrendChart.vue'
 import DashboardChartSkeleton from '../components/dashboard/DashboardChartSkeleton.vue'
+import SePayCashflowCard from '../components/dashboard/SePayCashflowCard.vue'
 import {
   BASE_ACTIVITY_ROW_GAP,
   DEFAULT_ACTIVITY_LIMIT,
@@ -414,6 +427,7 @@ const { t } = useI18n()
 const tenantId = computed(() => route.params.tenantId as string)
 
 const authStore = useAuthStore()
+const showSePay = computed(() => !!tenantId.value && authStore.canView('jobs'))
 const chatbotStore = useChatbotStore()
 const isAdmin = computed(() => {
   const role = authStore.tenantPerms.role
@@ -503,7 +517,9 @@ function onBannerOffsetsUpdated(value: string) {
 const now = new Date()
 const dateFrom = ref(formatDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 27)))
 const dateTo = ref(formatDate(now))
-const datePreset = ref('28days')
+const datePreset = ref<string | null>('28days')
+const dashboardRange = ref<{ from?: string; to?: string } | null>(null)
+const dateRangeInvalid = computed(() => !!dateFrom.value && !!dateTo.value && dateFrom.value > dateTo.value)
 
 const datePresets = [
   { label: 'Hôm nay', value: 'today' },
@@ -554,6 +570,11 @@ function applyPreset(preset: string) {
   loadDashboard()
 }
 
+function applyCustomDates() {
+  datePreset.value = null
+  if (!dateRangeInvalid.value) loadDashboard()
+}
+
 const messageDates = computed(() => messagesByDay.value.map(day => day.date))
 const messageSeries = computed(() => [
   { label: t('total_messages'), values: messagesByDay.value.map(day => day.count) },
@@ -569,9 +590,12 @@ async function loadDashboard() {
   const requestId = ++dashboardRequestId
   dashboardLoading.value = true
   try {
-    const params: Record<string, string> = {}
-    if (dateFrom.value) params.from = dateFrom.value
-    if (dateTo.value) params.to = dateTo.value
+    const params: { from?: string; to?: string } = dateRangeInvalid.value ? { ...dashboardRange.value } : {}
+    if (!dateRangeInvalid.value) {
+      if (dateFrom.value) params.from = dateFrom.value
+      if (dateTo.value) params.to = dateTo.value
+    }
+    dashboardRange.value = params
 
     const { data } = await api.get(`/tenants/${id}/dashboard`, { params })
     if (requestId !== dashboardRequestId || tenantId.value !== id) return

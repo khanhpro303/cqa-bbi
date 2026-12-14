@@ -143,17 +143,56 @@ type sepayAccountSeen struct {
 	LastAt        time.Time `json:"last_at"`
 }
 
-func sepayAccountsSeen(ctx context.Context, tenantID string) []sepayAccountSeen {
+func querySePayAccountsSeen(ctx context.Context, tenantID string, limit, offset int) ([]sepayAccountSeen, error) {
 	var rows []sepayAccountSeen
-	db.DB.WithContext(ctx).Model(&models.SePayTransaction{}).
+	query := db.DB.WithContext(ctx).Model(&models.SePayTransaction{}).
 		Select("gateway, account_number, sub_account, COUNT(*) AS count, MAX(transaction_date) AS last_at").
 		Where("tenant_id = ?", tenantID).
 		Group("gateway, account_number, sub_account").
-		Order("last_at DESC").Limit(100).Scan(&rows)
+		Order("last_at DESC, gateway ASC, account_number ASC, sub_account ASC")
+	if limit > 0 {
+		query = query.Limit(limit)
+	}
+	if offset > 0 {
+		query = query.Offset(offset)
+	}
+	if err := query.Scan(&rows).Error; err != nil {
+		return nil, err
+	}
 	if rows == nil {
 		rows = []sepayAccountSeen{}
 	}
+	return rows, nil
+}
+
+func sepayAccountsSeen(ctx context.Context, tenantID string) []sepayAccountSeen {
+	rows, _ := querySePayAccountsSeen(ctx, tenantID, 100, 0)
+	if rows == nil {
+		return []sepayAccountSeen{}
+	}
 	return rows
+}
+
+func sepayAccountsPage(ctx context.Context, tenantID string, page int) ([]sepayAccountSeen, int64, int, error) {
+	grouped := db.DB.WithContext(ctx).Model(&models.SePayTransaction{}).
+		Select("1").
+		Where("tenant_id = ?", tenantID).
+		Group("gateway, account_number, sub_account")
+	var total int64
+	if err := db.DB.WithContext(ctx).Table("(?) AS sepay_account_groups", grouped).Count(&total).Error; err != nil {
+		return nil, 0, 0, err
+	}
+
+	const pageSize = 10
+	lastPage := int((total + pageSize - 1) / pageSize)
+	if lastPage < 1 {
+		lastPage = 1
+	}
+	if page > lastPage {
+		page = lastPage
+	}
+	rows, err := querySePayAccountsSeen(ctx, tenantID, pageSize, (page-1)*pageSize)
+	return rows, total, page, err
 }
 
 func sepayLastReceived(ctx context.Context, tenantID string) *time.Time {
@@ -183,14 +222,32 @@ func GetSePaySettings(cfg *config.Config) gin.HandlerFunc {
 		if base := strings.TrimRight(notifications.AppBaseURL(tenantID), "/"); base != "" && !strings.Contains(base, "localhost") {
 			webhookURL = base + sepayWebhookPathPrefix + tenantID
 		}
-		c.JSON(http.StatusOK, gin.H{
+		response := gin.H{
 			"webhook_path":     sepayWebhookPathPrefix + tenantID,
 			"webhook_url":      webhookURL,
 			"status":           status,
 			"last_received_at": sepayLastReceived(ctx, tenantID),
-			"accounts":         sepayAccountsSeen(ctx, tenantID),
 			"active_jobs":      jobs,
-		})
+		}
+		pageText := strings.TrimSpace(c.Query("page"))
+		if pageText == "" {
+			response["accounts"] = sepayAccountsSeen(ctx, tenantID)
+		} else {
+			page, err := strconv.Atoi(pageText)
+			if err != nil || page < 1 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_page"})
+				return
+			}
+			accounts, total, actualPage, err := sepayAccountsPage(ctx, tenantID, page)
+			if err != nil {
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Không đọc được danh sách tài khoản SePay."})
+				return
+			}
+			response["accounts"] = accounts
+			response["accounts_total"] = total
+			response["accounts_page"] = actualPage
+		}
+		c.JSON(http.StatusOK, response)
 	}
 }
 

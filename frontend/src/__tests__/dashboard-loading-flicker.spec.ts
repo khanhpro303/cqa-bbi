@@ -8,6 +8,7 @@ import BannerCarousel from '../components/dashboard/BannerCarousel.vue'
 import AiCostCarousel from '../components/dashboard/AiCostCarousel.vue'
 import OnboardingWizard from '../components/OnboardingWizard.vue'
 import DashboardChartSkeleton from '../components/dashboard/DashboardChartSkeleton.vue'
+import { useAuthStore } from '../stores/auth'
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -264,6 +265,54 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
     expect(banner.findAll('.banner-img')[0]!.attributes('style')).toContain('50% 18%')
     expect(banner.findAll('.banner-img')[1]!.attributes('style')).toContain('50% 0%')
     expect(banner.findAll('.banner-img')[2]!.attributes('style')).toContain('50% 62%')
+  })
+
+  it('shares the applied Home range with the SePay chart for presets and custom dates', async () => {
+    const pinia = createPinia()
+    useAuthStore(pinia).tenantPerms = { role: 'member', permissions: { jobs: 'r' } }
+    mocks.get.mockImplementation((url: string) => Promise.resolve({
+      data: url.endsWith('/dashboard/sepay')
+        ? { connected: true, totals: { transaction_count: 0 }, daily: [], banks: [] }
+        : {},
+    }))
+    const wrapper = track(mount(Dashboard, {
+      global: {
+        plugins: [pinia],
+        mocks: { $t: (key: string) => key },
+        stubs: { ...vuetifyStubs, AiCostCarousel: true },
+      },
+    }))
+    await flushPromises()
+
+    const vm = wrapper.vm as unknown as {
+      applyPreset: (preset: string) => void
+      applyCustomDates: () => void
+      dateFrom: string
+      dateTo: string
+    }
+    vm.applyPreset('year')
+    await flushPromises()
+    vm.dateFrom = '2026-10-12'
+    vm.dateTo = '2026-11-30'
+    vm.applyCustomDates()
+    await flushPromises()
+
+    const ranges = (endpoint: string) => mocks.get.mock.calls
+      .filter(([url]) => url.endsWith(endpoint))
+      .map(([, config]) => config.params)
+    expect(ranges('/dashboard/sepay')).toEqual(ranges('/dashboard'))
+    expect(ranges('/dashboard/sepay')).toHaveLength(3)
+    expect(ranges('/dashboard/sepay')[2]).toEqual({ from: '2026-10-12', to: '2026-11-30' })
+    const card = wrapper.get('[data-testid="sepay-cashflow"]')
+    expect(card.classes()).toContain('dashboard-chart')
+    expect(card.text()).not.toContain('7 ngày')
+
+    vm.dateFrom = '2026-12-01'
+    vm.applyCustomDates()
+    await flushPromises()
+    expect(wrapper.text()).toContain('dashboard_date_range_invalid')
+    expect(ranges('/dashboard')).toHaveLength(3)
+    expect(ranges('/dashboard/sepay')).toHaveLength(3)
   })
 
   it('preserves 0% focal offset and caches saved offsets on BannerCarousel edit', async () => {

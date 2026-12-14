@@ -43,6 +43,17 @@ func dashboardDateRange(now time.Time, fromDate, toDate string, loc *time.Locati
 	return from.UTC(), to.UTC(), nil
 }
 
+func dashboardLocation(database *gorm.DB, tenantID string) *time.Location {
+	loc := pkg.VNLocation
+	var timezone models.AppSetting
+	if database.Where("tenant_id = ? AND setting_key = ?", tenantID, "timezone").First(&timezone).Error == nil {
+		if configured, err := time.LoadLocation(timezone.ValuePlain); err == nil {
+			loc = configured
+		}
+	}
+	return loc
+}
+
 const dashboardRecentActivityLimit = 25
 
 func dashboardQCResults(database *gorm.DB, tenantID string, from, to time.Time) *gorm.DB {
@@ -123,13 +134,7 @@ func dashboardAICosts(database *gorm.DB, tenantID string, today, from, to time.T
 func GetDashboard(c *gin.Context) {
 	tenantID := middleware.GetTenantID(c)
 
-	loc := pkg.VNLocation
-	var timezone models.AppSetting
-	if db.DB.Where("tenant_id = ? AND setting_key = ?", tenantID, "timezone").First(&timezone).Error == nil {
-		if configured, err := time.LoadLocation(timezone.ValuePlain); err == nil {
-			loc = configured
-		}
-	}
+	loc := dashboardLocation(db.DB, tenantID)
 	now := time.Now().In(loc)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 	from, to, err := dashboardDateRange(now, c.Query("from"), c.Query("to"), loc)

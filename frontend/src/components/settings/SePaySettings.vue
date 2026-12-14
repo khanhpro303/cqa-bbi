@@ -118,6 +118,19 @@
           </tr>
         </tbody>
       </v-table>
+      <div v-if="accountPageCount > 1" class="account-pagination mt-3">
+        <div class="text-caption text-medium-emphasis">
+          {{ accountRangeText }}
+        </div>
+        <v-pagination
+          :model-value="accountPage"
+          :length="accountPageCount"
+          :total-visible="5"
+          density="compact"
+          aria-label="Chuyển trang tài khoản SePay"
+          @update:model-value="loadAccountsPage"
+        />
+      </div>
     </template>
     <v-snackbar v-model="copied" timeout="1500" color="success">Đã sao chép</v-snackbar>
   </v-card>
@@ -135,7 +148,18 @@ const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
 
 interface Status { auth_type: 'hmac' | 'apikey'; has_secret: boolean; secret_hint: string; last_error?: { at: string; reason: string } | null }
 interface SeenAccount { gateway: string; account_number: string; sub_account?: string; count: number; last_at: string }
-interface SettingsData { webhook_path: string; webhook_url: string; status: Status; last_received_at: string | null; accounts: SeenAccount[]; active_jobs: number }
+interface SettingsData {
+  webhook_path: string
+  webhook_url: string
+  status: Status
+  last_received_at: string | null
+  accounts: SeenAccount[]
+  active_jobs: number
+  accounts_total?: number
+  accounts_page?: number
+}
+
+const accountPageSize = 10
 
 const data = ref<SettingsData | null>(null)
 const loading = ref(false)
@@ -147,8 +171,17 @@ const saving = ref(false)
 const generating = ref(false)
 const saveMessage = ref('')
 const copied = ref(false)
+const accountPage = ref(1)
+let loadRequestId = 0
 
 const webhookURL = computed(() => data.value?.webhook_url || (data.value ? sepayWebhookURL(data.value.webhook_path) : ''))
+const accountTotal = computed(() => data.value?.accounts_total ?? data.value?.accounts.length ?? 0)
+const accountPageCount = computed(() => Math.max(1, Math.ceil(accountTotal.value / accountPageSize)))
+const accountRangeText = computed(() => {
+  const start = (accountPage.value - 1) * accountPageSize + 1
+  const end = Math.min(accountPage.value * accountPageSize, accountTotal.value)
+  return `${start}–${end} trong ${accountTotal.value} tài khoản`
+})
 
 function formatTime(iso: string) {
   if (!iso) return '—'
@@ -163,16 +196,44 @@ async function copy(text: string) {
 }
 
 async function load() {
+  const requestId = ++loadRequestId
+  const tenantId = props.tenantId
   loading.value = true
   error.value = ''
   try {
-    const { data: d } = await api.get(`/tenants/${props.tenantId}/settings/sepay`)
+    const { data: d } = await api.get(`/tenants/${tenantId}/settings/sepay`, { params: { page: 1 } })
+    if (requestId !== loadRequestId || tenantId !== props.tenantId) return
     data.value = d
+    accountPage.value = d.accounts_page || 1
     authType.value = d.status.auth_type || 'hmac'
   } catch (err: any) {
+    if (requestId !== loadRequestId || tenantId !== props.tenantId) return
     error.value = err?.response?.data?.error || 'Không tải được cài đặt SePay.'
   } finally {
-    loading.value = false
+    if (requestId === loadRequestId) loading.value = false
+  }
+}
+
+async function loadAccountsPage(page: number) {
+  const requestId = ++loadRequestId
+  const tenantId = props.tenantId
+  loading.value = true
+  error.value = ''
+  try {
+    const { data: d } = await api.get(`/tenants/${tenantId}/settings/sepay`, { params: { page } })
+    if (requestId !== loadRequestId || tenantId !== props.tenantId || !data.value) return
+    data.value = {
+      ...data.value,
+      accounts: d.accounts,
+      accounts_total: d.accounts_total,
+      accounts_page: d.accounts_page,
+    }
+    accountPage.value = d.accounts_page || page
+  } catch (err: any) {
+    if (requestId !== loadRequestId || tenantId !== props.tenantId) return
+    error.value = err?.response?.data?.error || 'Không tải được danh sách tài khoản SePay.'
+  } finally {
+    if (requestId === loadRequestId) loading.value = false
   }
 }
 
@@ -208,7 +269,11 @@ async function save() {
   }
 }
 
-watch(() => props.tenantId, load)
+watch(() => props.tenantId, () => {
+  accountPage.value = 1
+  data.value = null
+  load()
+})
 onMounted(load)
 </script>
 
@@ -216,4 +281,9 @@ onMounted(load)
 .steps { padding-left: 20px; }
 .steps li { margin-bottom: 4px; }
 .secret { word-break: break-all; font-size: 0.85rem; }
+.account-pagination { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+@media (max-width: 599px) {
+  .account-pagination { justify-content: center; }
+  .account-pagination > div:first-child { width: 100%; text-align: center; }
+}
 </style>
