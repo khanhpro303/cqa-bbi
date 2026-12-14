@@ -350,7 +350,7 @@
 
     <!-- Charts Row -->
     <v-row class="mt-4">
-      <v-col cols="12" :lg="showSePay && authStore.canView('logs') ? 4 : 6">
+      <v-col cols="12" lg="6">
         <v-card class="dashboard-chart">
           <div class="dashboard-chart__heading">
             <span class="dashboard-chart__icon" aria-hidden="true">
@@ -376,16 +376,19 @@
           </div>
         </v-card>
       </v-col>
-      <v-col v-if="showSePay && dashboardRange" cols="12" :lg="authStore.canView('logs') ? 4 : 6">
+      <v-col v-if="authStore.canView('logs')" cols="12" lg="6">
+        <AiCostCarousel :tenant-id="tenantId" :exchange-rate="exchangeRate" />
+      </v-col>
+    </v-row>
+
+    <v-row v-if="showSePay && dashboardRange" class="mt-4">
+      <v-col cols="12">
         <SePayCashflowCard
           :key="tenantId"
           :tenant-id="tenantId"
           :range="dashboardRange"
           :can-configure="authStore.canView('settings')"
         />
-      </v-col>
-      <v-col v-if="authStore.canView('logs')" cols="12" :lg="showSePay ? 4 : 6">
-        <AiCostCarousel :tenant-id="tenantId" :exchange-rate="exchangeRate" />
       </v-col>
     </v-row>
   </div>
