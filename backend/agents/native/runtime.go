@@ -119,7 +119,9 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 	if r.sepayAuthorized(ctx, in) {
 		in.SystemPrompt += sePayGuide
 		if r.sepayConnected(ctx, agent.TenantID) {
+			in.SystemPrompt += "\nNgày hiện tại của báo cáo theo giờ Việt Nam: " + started.In(time.FixedZone("Asia/Ho_Chi_Minh", 7*60*60)).Format(time.DateOnly)
 			tools = append(tools, sepay.Tools()...)
+			tools = append(tools, sePayReportTool)
 		}
 	}
 	allowed := make(map[string]bool, len(tools))
@@ -153,6 +155,7 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 	var called []string
 	calls := 0
 	sepayRead := false
+	var sepayReport sePayReportDraft
 	for round := 0; ; round++ {
 		req := ai.ToolChatRequest{
 			System: in.SystemPrompt, Messages: messages, Tools: tools,
@@ -183,16 +186,24 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 				meter.ElapsedMS = time.Since(started).Milliseconds()
 				meter.ToolCalls = calls
 			}
-			return agents.RunResult{Text: strings.TrimSpace(resp.Content), Usage: usage, Meter: meter}, nil
+			answer := strings.TrimSpace(resp.Content)
+			if answer == "" && len(sepayReport.png) != 0 {
+				answer = "Em gửi báo cáo tổng hợp SePay theo kỳ đã tra cứu."
+			}
+			return agents.RunResult{Text: answer, Usage: usage, Meter: meter, SePayReportPNG: sepayReport.png}, nil
 		}
 		messages = append(messages, resp.Message)
 		for _, call := range resp.ToolCalls {
 			var result ToolResult
 			sepayTool := sepay.IsTool(call.Name)
+			reportTool := call.Name == sePayRenderReport
+			if allowed[call.Name] && call.Name == sePayCashflowReport {
+				sepayReport = sePayReportDraft{}
+			}
 			switch {
 			case !allowed[call.Name]:
 				result = refusal("tool_not_allowed", "Công cụ này không thuộc phạm vi của trợ lý đang trả lời.")
-			case sepayRead && !sepayTool && agents.ToolWrites(call.Name):
+			case sepayRead && !sepayTool && !reportTool && agents.ToolWrites(call.Name):
 				result = refusal("sepay_read_only", "Lượt tra cứu SePay chỉ được đọc dữ liệu và trả lời trong cuộc trò chuyện này.")
 			case !json.Valid(call.Arguments):
 				result = refusal("invalid_arguments", "Tham số công cụ không phải JSON hợp lệ.")
@@ -203,14 +214,22 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 			default:
 				calls++
 				called = append(called, call.Name)
-				result, err = r.callTool(toolCtx, in, call)
+				var toolErr error
+				if reportTool {
+					result = r.renderSePayReport(toolCtx, in, &sepayReport, call.Arguments)
+				} else {
+					result, toolErr = r.callTool(toolCtx, in, call)
+				}
 				sepayRead = sepayRead || sepayTool
-				if err != nil {
-					log.Printf("[agents/native] agent=%s tool %s failed: %v", agent.Key, call.Name, err)
+				if toolErr != nil {
+					log.Printf("[agents/native] agent=%s tool %s failed: %v", agent.Key, call.Name, toolErr)
 					result = refusal("tool_unavailable", "Chưa gọi được công cụ. Vui lòng thử lại sau.")
 				}
 				if feedback && result.IsError && toolCtx.Err() != nil && ctx.Err() == nil {
 					result = refusal("tool_deadline", "Công cụ không trả kết quả kịp. Chỉ dùng các kết quả đã xác minh và nói rõ phần chưa xác minh.")
+				}
+				if call.Name == sePayCashflowReport {
+					sepayReport = sePayReportDraft{source: result, arguments: call.Arguments}
 				}
 			}
 			messages = append(messages, ai.ToolChatMessage{

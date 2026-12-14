@@ -232,8 +232,9 @@ func (g personalZaloDirectGrant) stillAuthorized(ctx context.Context, req person
 }
 
 type personalZaloImageSelection struct {
-	knowledgeIDs []string
-	products     []models.ProductAdvisoryImage
+	knowledgeIDs   []string
+	products       []models.ProductAdvisoryImage
+	sepayReportPNG []byte
 }
 
 func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRunner, channel models.Channel, req personalZaloChatbotRequest) (string, personalZaloImageSelection, error) {
@@ -325,7 +326,7 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 		return personalZaloERPUnavailable, personalZaloImageSelection{}, nil
 	}
 	text, productImages := workers.ParsePersonalZaloProductAdviceImages(result.Text, productCandidates)
-	images := personalZaloImageSelection{products: productImages}
+	images := personalZaloImageSelection{products: productImages, sepayReportPNG: result.SePayReportPNG}
 	if g.showImages {
 		text, images.knowledgeIDs = engine.ParsePersonalZaloKnowledgeImageReply(text)
 	} else {

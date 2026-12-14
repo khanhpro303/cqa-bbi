@@ -85,6 +85,8 @@ type TurnMeter struct {
 // RunResult is a runtime's answer.
 type RunResult struct {
 	Text string
+	// SePayReportPNG travels only in memory to a verified staff DM.
+	SePayReportPNG []byte `json:"-"`
 	// Handoff is the key of the teammate the agent passed the turn to, or "".
 	Handoff string
 	Usage   Usage

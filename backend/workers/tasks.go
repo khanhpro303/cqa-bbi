@@ -3381,6 +3381,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// conversation; everything else calls Langflow (passing Zalo Sender ID
 		// as zaloUserID, customerCode, and permissionToken).
 		var lfRes engine.LangflowResult
+		nativeCtx := ctx
+		var nativeInput agents.RunInput
 		if nativeTurn {
 			flowIDToUse, flowSource = "", "native:"+agentPlan.Selection.Agent.Key
 			// A group's conversation is this sender's thread in it, as for
@@ -3390,16 +3392,16 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				historySender = payload.Sender.ID
 			}
 			var runRes agents.RunResult
-			nativeCtx := ctx
 			if turnTier == agents.TierPrivate && matchedGroup.ZaloGroupID == "" {
 				nativeCtx = withSePayCollectedOAInbox(ctx, payload, *matchedChannel, zaloCreds, activeSessionID)
 			}
-			runRes, err = nativeRuntime.Run(nativeCtx, agents.RunInput{
+			nativeInput = agents.RunInput{
 				Agent: agentPlan.Selection.Agent, Tier: turnTier, SessionID: langflowSessionID, SenderID: payload.Sender.ID,
 				Input: langflowInput, SystemPrompt: systemPromptToUse,
 				History:         chatmemory.ConversationTurns(ctx, sessionID, msgID, input, historySender),
 				PermissionToken: permissionToken, AgentToken: erpAgentToken, CustomerCode: customerCode,
-			})
+			}
+			runRes, err = nativeRuntime.Run(nativeCtx, nativeInput)
 			lfRes = langflowResultFromRun(runRes)
 		} else {
 			lfRes, err = langflowClient.RunFlowWithCustomerUsage(ctx, langflowSessionID, payload.Sender.ID, langflowInput, lfCfg.APIURL, lfCfg.APIKey, flowIDToUse, customerCode, permissionToken, erpAgentToken, systemPromptToUse)
@@ -3451,7 +3453,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		knowledgeText, knowledgeImageIDs := engine.ParseKnowledgeImageReply(lfRes.Text, engine.MaxKnowledgeReplyImages)
 		modelText, adviceImage := parseAdviceImage(knowledgeText, adviceImages)
-		replyText := normalizeLangflowReply(modelText)
+		modelReplyText := normalizeLangflowReply(modelText)
+		replyText := modelReplyText
 		if groupAssistant {
 			markGroupLinesSeen(ctx, sessionKey, unseenGroupRaw)
 		}
@@ -3675,6 +3678,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		if sendErr != nil {
 			return fmt.Errorf("failed to send reply to Zalo: %w", sendErr)
+		}
+		if len(lfRes.SePayReportPNG) > 0 && !action && !permissionHandover && replyText == modelReplyText {
+			if err := sendZaloOASePayReport(nativeCtx, adapter, nativeRuntime, nativeInput, matchedGroup.ZaloGroupID, lfRes.SePayReportPNG); err != nil {
+				log.Printf("[sepay] OA report image delivery unavailable for channel %s", matchedChannel.ID)
+			}
+			return nil
 		}
 		knowledgeImageAttempted := false
 		if rules.KnowledgeImages && replyText != botEmptyAnswerMessage && len(knowledgeImageIDs) > 0 {

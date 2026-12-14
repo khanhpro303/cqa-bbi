@@ -66,7 +66,7 @@ func writePersonalZaloDirectReply(c *gin.Context, key string, req personalZaloCh
 	if !req.MultipleImages && len(images) > 1 {
 		images = images[:1]
 	}
-	if len(images) == 1 && (!req.MultipleImages || !images[0].product) {
+	if len(images) == 1 && !images[0].Ephemeral && (!req.MultipleImages || !images[0].product) {
 		imageHash := sha256.Sum256(images[0].Data)
 		claims.ImageID, claims.ImageDigest = images[0].ID, hex.EncodeToString(imageHash[:])
 		if images[0].product {
@@ -84,7 +84,9 @@ func writePersonalZaloDirectReply(c *gin.Context, key string, req personalZaloCh
 		imageClaims.ImageSource = ""
 		imageHash := sha256.Sum256(images[i].Data)
 		imageClaims.ImageID, imageClaims.ImageDigest = images[i].ID, hex.EncodeToString(imageHash[:])
-		if images[i].product {
+		if images[i].Ephemeral {
+			imageClaims.ImageSource = personalZaloSePayImageSource
+		} else if images[i].product {
 			imageClaims.ImageSource = "product"
 		}
 		images[i].DeliveryToken, err = signPersonalZaloDeliveryClaims(key, imageClaims)
@@ -146,6 +148,14 @@ func checkPersonalZaloDelivery(c *gin.Context, ctx context.Context, key string, 
 		}
 	}
 	if req.DeliveryPart == "image" {
+		if claims.ImageSource == personalZaloSePayImageSource {
+			if !personalZaloSePayReportAllowed(ctx, key, req, claims.Role, claims.ImageID) {
+				c.Status(http.StatusNoContent)
+				return
+			}
+			c.JSON(http.StatusOK, gin.H{"allowed": true})
+			return
+		}
 		if claims.ImageSource == "product" {
 			if currentPermissions == nil {
 				c.Status(http.StatusNoContent)
