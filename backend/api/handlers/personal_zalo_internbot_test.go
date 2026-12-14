@@ -702,6 +702,41 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		request.TurnCollectionMode = ""
 		checkDelivery(request, delivery, "777", personalZaloIdentityDigest(delivery.Text), http.StatusOK)
 	})
+	t.Run("linked staff 1:1 turn is collected, then answered directly", func(t *testing.T) {
+		staff = true
+		t.Cleanup(func() { staff = false })
+		first := direct
+		first.MessageID, first.Text, first.SupportsTurnCollection = "741", "Kiểm tra giúp em mẫu mũ FF399", true
+		var deferred struct {
+			Defer struct {
+				Mode string `json:"mode"`
+				Idle int64  `json:"idle_ms"`
+			} `json:"conversation_defer"`
+		}
+		if err := json.Unmarshal(post("", first, "", http.StatusAccepted).Body.Bytes(), &deferred); err != nil ||
+			deferred.Defer.Mode != "chatbot" || deferred.Defer.Idle < 1000 {
+			t.Fatalf("staff turn must be collected like a customer's, in the mode that allows a direct reply: %+v (%v)", deferred, err)
+		}
+		second := first
+		second.MessageID, second.Text, second.TurnCollectionMode = "742", "size L còn không ạ", "chatbot"
+		second.TurnMessages = []personalZaloRecentMessage{
+			{MessageID: first.MessageID, SenderID: first.SenderID, SentAt: first.SentAt, Text: first.Text},
+			{MessageID: second.MessageID, SenderID: second.SenderID, SentAt: second.SentAt, Text: second.Text},
+		}
+		var answer struct {
+			Reply         string `json:"reply"`
+			DeliveryToken string `json:"delivery_token"`
+		}
+		if err := json.Unmarshal(post("", second, "", http.StatusOK).Body.Bytes(), &answer); err != nil ||
+			answer.Reply != staffDirectReply || answer.DeliveryToken == "" {
+			t.Fatalf("collected staff turn must get a direct reply: %+v (%v)", answer, err)
+		}
+		if input, _ := flowInput.Load().(string); !strings.Contains(input, first.Text) || !strings.Contains(input, second.Text) {
+			t.Fatalf("collected staff turn lost a bubble: %q", input)
+		}
+		staff = false
+		post("", second, "", http.StatusNoContent)
+	})
 	t.Run("S084 product photo without a confirmed match", func(t *testing.T) {
 		installZaloHandoverNoteRedis(t)
 		stubPersonalPhotoReader(t, `Ảnh chụp hội thoại có ảnh vật hình nón nhiều màu. Khách hỏi: `+photoQuestion, nil)

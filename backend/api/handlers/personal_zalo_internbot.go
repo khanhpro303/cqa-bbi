@@ -60,7 +60,9 @@ func (ai personalZaloAI) handleInternbotTurn(c *gin.Context, ctx context.Context
 	if settings.Mode != "internbot" {
 		return false
 	}
-	if req.TurnCollectionMode != "" && req.TurnCollectionMode != "internbot" {
+	// "chatbot" collection is the turn of a linked staff member 1:1, which
+	// Internbot answers directly (replyInternbotStaff).
+	if req.TurnCollectionMode != "" && req.TurnCollectionMode != "internbot" && req.TurnCollectionMode != "chatbot" {
 		c.Status(http.StatusNoContent)
 		return true
 	}
@@ -120,6 +122,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			return ai.replyInternbotStaff(c, ctx, req, currentText, channel, mode, identity, settings)
 		}
 		// Staff in a group chat: Internbot stays silent.
+		return http.StatusNoContent
+	}
+	if req.TurnCollectionMode == "chatbot" {
+		// A staff turn collected for a direct reply; the sender is no
+		// longer staff.
 		return http.StatusNoContent
 	}
 	// Internbot previews have no confirmation command or write path.

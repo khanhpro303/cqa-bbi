@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/agents"
+	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -23,22 +24,33 @@ import (
 // Internbot draft as it is: the same identity and ERP grant (the staff
 // member's own, as in Chatbot mode), the same prompts from AI Engine
 // (PromptPZInternbotDraft, PromptPZInternbotRecent, PromptPZInternbotHandover),
-// the same tools, and the same simulation: order and complaint writes are
-// only simulated, cancel stays refused. Staff in group chats stay silent.
+// the same tools, the same wait for a turn written in several bubbles, and
+// the same simulation: order and complaint writes are only simulated, cancel
+// stays refused. Staff in group chats stay silent.
 
 // replyInternbotStaff runs the Internbot draft for a staff member's 1:1 turn
 // and answers them in the same chat. The gateway sends it like a Chatbot
 // reply, after checkPersonalZaloInternbotStaffDelivery.
 func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context, req personalZaloChatbotRequest, currentText string,
 	channel models.Channel, mode personalZaloInternbotConfig, identity personalZaloERPIdentity, settings map[string]models.AppSetting) int {
-	// A collected Internbot turn only accepts a supervisor delivery, and
-	// Internbot previews have no confirmation command.
-	if len(req.InternbotTurnMessages) > 0 || identity.AgentType != agents.TierPrivate ||
+	// A turn collected in Internbot mode only accepts a supervisor delivery,
+	// and Internbot previews have no confirmation command.
+	if req.TurnCollectionMode == "internbot" || identity.AgentType != agents.TierPrivate ||
 		personalZaloLegacyOrderCommand.MatchString(strings.TrimSpace(currentText)) {
 		return http.StatusNoContent
 	}
 	usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: agents.TierPrivate}
 	ctx = engine.WithLangflowUsageLog(engine.WithAIUsageScope(ctx, usage), req.TenantID, usage)
+	if req.SupportsTurnCollection && len(req.InternbotTurnMessages) == 0 {
+		// Staff write in several bubbles like customers: wait for the turn
+		// as Internbot does for a customer. The gateway collects it in
+		// "chatbot" mode, whose collected turn may get a direct reply.
+		c.JSON(http.StatusAccepted, gin.H{"conversation_defer": gin.H{
+			"mode": "chatbot", "idle_ms": personalZaloCollectionWait(ctx, channel, req).Milliseconds(),
+			"max_wait_ms": conversationturn.MaxWait.Milliseconds(),
+		}})
+		return http.StatusAccepted
+	}
 
 	resolvePersonalZaloQuoteSources(ctx, &req)
 	req.ImageContext = personalZaloImageContext(ctx, ai.cfg, &req)
