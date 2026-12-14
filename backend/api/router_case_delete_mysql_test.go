@@ -33,7 +33,8 @@ func TestPermanentCaseDeletionMySQL(t *testing.T) {
 	}
 	tenant, otherTenant, owner, reader, deleter := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	complaint, otherComplaint, work, sibling := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
-	deletedWhileEditing := pkg.NewUUID()
+	deletedWhileEditing, deletedAfterMove, legacyWork := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
+	complaintList, workList := pkg.NewUUID(), pkg.NewUUID()
 	exclusive, shared, batch, schedule := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	group, siblingSchedule, sharedDelivery := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	file := tenant + "/" + pkg.NewUUID() + "/document.pdf"
@@ -53,7 +54,7 @@ func TestPermanentCaseDeletionMySQL(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() {
-		for _, model := range []any{&models.InternalWorkBoardRank{}, &models.InternalWorkReminderDelivery{},
+		for _, model := range []any{&models.InternalWorkBoardRank{}, &models.InternalWorkBoardList{}, &models.InternalWorkReminderDelivery{},
 			&models.InternalWorkReminderSchedule{}, &models.InternalWorkAttachment{}, &models.InternalWorkAttachmentDeletion{},
 			&models.ManagedInternalWork{}, &models.InternalWorkManagerReport{}, &models.InternalWorkBatch{},
 			&models.CustomerCaseEvent{}, &models.CustomerCase{}, &models.ActivityLog{}, &models.UserTenant{}} {
@@ -74,6 +75,12 @@ func TestPermanentCaseDeletionMySQL(t *testing.T) {
 	insert(&models.UserTenant{UserID: deleter, TenantID: tenant, Role: "member", Permissions: `{"cases":"rd"}`})
 	for _, id := range []string{complaint, otherComplaint, deletedWhileEditing} {
 		insert(&models.CustomerCase{ID: id, TenantID: tenant, CaseKind: "complaint", Title: "Complaint", Status: "resolved", Images: "[]"})
+	}
+	insert(&models.CustomerCase{ID: deletedAfterMove, TenantID: tenant, CaseKind: "complaint", Title: "Moving complaint", Status: "open", Images: "[]"})
+	insert(&models.CustomerCase{ID: legacyWork, TenantID: tenant, CaseKind: "internal_work", WorkSource: "internbot",
+		Title: "Moving legacy work", AssigneeID: reader, Status: "open", Images: "[]"})
+	for id, kind := range map[string]string{complaintList: "complaint", workList: "internal_work"} {
+		insert(&models.InternalWorkBoardList{ID: id, TenantID: tenant, CaseKind: kind, Name: "In progress", Status: "in_progress", Color: "blue"})
 	}
 	for _, id := range []string{work, sibling} {
 		insert(&models.CustomerCase{ID: id, TenantID: tenant, CaseKind: "internal_work", WorkSource: "dong_nghiep",
@@ -166,16 +173,19 @@ func TestPermanentCaseDeletionMySQL(t *testing.T) {
 	count(&models.InternalWorkBatch{}, 0, "id = ?", batch)
 	count(&models.InternalWorkManagerReport{}, 0, "batch_id = ?", batch)
 
-	// Delete the complaint after PATCH reads its initial snapshot but before
-	// it acquires the write lock, matching a concurrent delete and save.
-	const callback = "test:delete-complaint-before-write"
-	deleted := false
+	// Interrupt PATCH after its initial snapshot and the board move after
+	// it commits but before its handler responds.
+	const callback = "test:delete-during-case-requests"
+	deleted := make(map[string]bool)
 	if err := db.DB.Callback().Query().After("gorm:query").Register(callback, func(query *gorm.DB) {
 		record, ok := query.Statement.Dest.(*models.CustomerCase)
-		if !deleted && ok && record.ID == deletedWhileEditing {
-			deleted = true
-			if err := casework.DeleteCase(context.Background(), tenant, deletedWhileEditing, "complaint"); err != nil {
-				t.Errorf("delete before edit: %v", err)
+		if !ok || deleted[record.ID] {
+			return
+		}
+		if record.ID == deletedWhileEditing || (record.ID == deletedAfterMove && record.Status == "in_progress") {
+			deleted[record.ID] = true
+			if err := casework.DeleteCase(context.Background(), tenant, record.ID, "complaint"); err != nil {
+				t.Errorf("delete during request: %v", err)
 			}
 		}
 	}); err != nil {
@@ -183,9 +193,22 @@ func TestPermanentCaseDeletionMySQL(t *testing.T) {
 	}
 	defer db.DB.Callback().Query().Remove(callback)
 	request(reader, tenant, http.MethodPatch, "/customer-cases/"+deletedWhileEditing, http.StatusNotFound, `{"note":"must not be saved"}`)
-	if !deleted {
+	if !deleted[deletedWhileEditing] {
 		t.Fatal("did not exercise delete before edit")
 	}
 	count(&models.CustomerCaseEvent{}, 0, "case_id = ?", deletedWhileEditing)
 	count(&models.ActivityLog{}, 0, "tenant_id = ? AND resource_id = ?", tenant, deletedWhileEditing)
+
+	moveTo := func(list string) string { return `{"list_id":"` + list + `","from_status":"open"}` }
+	request(reader, tenant, http.MethodPut, "/customer-cases/board/cards/"+deletedAfterMove, http.StatusOK, moveTo(complaintList))
+	if !deleted[deletedAfterMove] {
+		t.Fatal("did not exercise delete after a committed board move")
+	}
+	count(&models.CustomerCase{}, 0, "id = ?", deletedAfterMove)
+	count(&models.ActivityLog{}, 1, "tenant_id = ? AND resource_id = ? AND detail = ?", tenant, deletedAfterMove, "")
+
+	request(reader, tenant, http.MethodPut, "/internal-work-board/cards/"+legacyWork, http.StatusOK, moveTo(workList))
+	count(&models.ActivityLog{}, 1, "tenant_id = ? AND resource_id = ? AND detail = ?", tenant, legacyWork, "Moving legacy work")
+	request(owner, tenant, http.MethodDelete, "/internal-work/"+legacyWork, http.StatusNoContent)
+	count(&models.ActivityLog{}, 1, "tenant_id = ? AND resource_id = ? AND detail = ?", tenant, legacyWork, "")
 }

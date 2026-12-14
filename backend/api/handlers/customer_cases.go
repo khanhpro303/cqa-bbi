@@ -441,11 +441,7 @@ func UpdateCustomerCase(c *gin.Context) {
 		if title, ok := updates["title"].(string); ok {
 			auditTitle = title
 		}
-		return tx.Create(&models.ActivityLog{
-			ID: pkg.NewUUID(), TenantID: tenantID, UserID: middleware.GetUserID(c), UserEmail: middleware.GetUserEmail(c),
-			Action: "customer_case.updated", ResourceType: "customer_case", ResourceID: cc.ID, Detail: auditTitle,
-			IPAddress: c.ClientIP(), CreatedAt: now,
-		}).Error
+		return appendCustomerCaseAudit(tx, c, cc.ID, auditTitle, now)
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
@@ -472,6 +468,15 @@ func UpdateCustomerCase(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"case": cc})
+}
+
+// appendCustomerCaseAudit must run in the transaction that holds the case lock.
+func appendCustomerCaseAudit(tx *gorm.DB, c *gin.Context, caseID, title string, at time.Time) error {
+	return tx.Create(&models.ActivityLog{
+		ID: pkg.NewUUID(), TenantID: middleware.GetTenantID(c), UserID: middleware.GetUserID(c), UserEmail: middleware.GetUserEmail(c),
+		Action: "customer_case.updated", ResourceType: "customer_case", ResourceID: caseID, Detail: title,
+		IPAddress: c.ClientIP(), CreatedAt: at,
+	}).Error
 }
 
 func validCaseStatus(s string) bool {
