@@ -123,24 +123,23 @@ func TestInternbotVariantNameSearchFiltersBeforeLimitAndChecksMatchingStock(t *t
 	http.DefaultTransport = warehouseFixtureTransport(func(req *http.Request) (*http.Response, error) {
 		body := `{"result":{"uid":1,"session_id":"mx436-fixture"}}`
 		if req.URL.Path != "/web/session/authenticate" {
-			if req.URL.Path != "/rest_api/private/danhmucvattuhanghoa/lay_ton_kho_san_pham" || req.Body == nil {
+			if req.URL.Path != "/rest_api/private/danhmucvattuhanghoa/lay_ton_kho_san_pham" || req.Method != http.MethodGet {
 				return nil, fmt.Errorf("unexpected MX436 stock request: %s %s", req.Method, req.URL.Path)
 			}
-			defer req.Body.Close()
-			var input map[string]string
-			if err := json.NewDecoder(req.Body).Decode(&input); err != nil {
-				return nil, err
+			// One LIST_MA_HANG request; stockCalls counts the SKUs it carries.
+			var rows []string
+			for _, sku := range strings.Split(req.URL.Query().Get("LIST_MA_HANG"), ",") {
+				available, ok := stock[sku]
+				if !ok {
+					return nil, fmt.Errorf("stock lookup escaped matching MX436 SKUs: %q", sku)
+				}
+				stockCalls.Add(1)
+				requestedMu.Lock()
+				requested[sku]++
+				requestedMu.Unlock()
+				rows = append(rows, fmt.Sprintf(`{"MA_HANG":%q,"TON_KHO_CHI_TIET":[{"TEN_KHO":"KHO-TONG","SO_LUONG_TON_KHA_DUNG":%v}]}`, sku, available))
 			}
-			sku := input["MA_HANG"]
-			available, ok := stock[sku]
-			if !ok {
-				return nil, fmt.Errorf("stock lookup escaped matching MX436 SKUs: %q", sku)
-			}
-			stockCalls.Add(1)
-			requestedMu.Lock()
-			requested[sku]++
-			requestedMu.Unlock()
-			body = fmt.Sprintf(`[{"MA_HANG":%q,"TON_KHO_CHI_TIET":[{"TEN_KHO":"KHO-TONG","SO_LUONG_TON_KHA_DUNG":%v}]}]`, sku, available)
+			body = `{"code":200,"data":[` + strings.Join(rows, ",") + `],"MA_KHONG_TIM_THAY":[]}`
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})

@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"golang.org/x/sync/errgroup"
 
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -123,29 +123,32 @@ func salesMissionLiveStock(ctx context.Context, tenantID string, skus []string, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, salesMissionLotTimeout)
 	defer cancel()
-	var mu sync.Mutex
-	var failed []string
-	var group errgroup.Group
-	group.SetLimit(6)
-	for _, sku := range want {
-		group.Go(func() error {
-			s, err := client.WarehouseStock(ctx, sku)
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				log.Printf("[sales-missions] stock of %s: %v", sku, err)
-				failed = append(failed, sku)
-				return nil
-			}
-			out[sku] = s
-			salesStockCache.Lock()
-			salesStockCache.entries[tenantID+"|"+sku] = salesStockEntry{stock: s, at: time.Now()}
-			salesStockCache.Unlock()
-			return nil
-		})
+	// One LIST_MA_HANG request per 50 SKUs. A SKU Cloudify does not know
+	// (MA_KHONG_TIM_THAY) holds nothing in any warehouse.
+	read, notFound, readErr := client.WarehouseStocks(ctx, want)
+	for _, sku := range notFound {
+		read[sku] = pkg.SKUWarehouseStock{SKU: sku}
 	}
-	_ = group.Wait()
-	if len(failed) > 0 {
+	if len(notFound) > 0 {
+		log.Printf("[sales-missions] Cloudify does not know SKU(s) %s", strings.Join(notFound, ", "))
+	}
+	now := time.Now()
+	salesStockCache.Lock()
+	for sku, s := range read {
+		out[sku] = s
+		salesStockCache.entries[tenantID+"|"+sku] = salesStockEntry{stock: s, at: now}
+	}
+	salesStockCache.Unlock()
+	if readErr != nil {
+		log.Printf("[sales-missions] %v", readErr)
+		var failed []string
+		var batchErr *pkg.InventoryReadError
+		if errors.As(readErr, &batchErr) {
+			for sku := range batchErr.Failed {
+				failed = append(failed, sku)
+			}
+			sort.Strings(failed)
+		}
 		return out, fmt.Errorf("stock not read for %d SKU(s): %s", len(failed), strings.Join(failed, ", "))
 	}
 	return out, nil

@@ -16,7 +16,8 @@ func TestPersonalZaloStockLineUsesSignedPermissionAndVisibility(t *testing.T) {
 	_, calls := setupWarehouseFixture(t)
 	privateGrant := newPersonalZaloStockTestGrant(t, "private", true)
 	reply, ok := privateGrant.lookupPersonalZaloStockLine(t.Context(), stockFixtureTenant, "Bulldog DOGO")
-	if !ok || !strings.Contains(reply, "37 chiếc") || calls.Load() != 4 {
+	// The line's 4 SKUs are read in one LIST_MA_HANG request.
+	if !ok || !strings.Contains(reply, "37 chiếc") || calls.Load() != 1 {
 		t.Fatalf("private stock reply = %q, ok = %v, calls = %d", reply, ok, calls.Load())
 	}
 	publicGrant := newPersonalZaloStockTestGrant(t, "public", true)
@@ -26,7 +27,7 @@ func TestPersonalZaloStockLineUsesSignedPermissionAndVisibility(t *testing.T) {
 	}
 	deniedGrant := newPersonalZaloStockTestGrant(t, "private", false)
 	reply, ok = deniedGrant.lookupPersonalZaloStockLine(t.Context(), stockFixtureTenant, "Bulldog DOGO")
-	if ok || strings.Contains(reply, "37") || calls.Load() != 8 {
+	if ok || strings.Contains(reply, "37") || calls.Load() != 2 {
 		t.Fatalf("denied stock reply = %q, ok = %v, calls = %d", reply, ok, calls.Load())
 	}
 }
@@ -69,7 +70,7 @@ func TestPersonalZaloStockMenuResolvesNumberWithoutLangflow(t *testing.T) {
 	}
 	req.Text = "1"
 	if reply, _, err := grant.run(t.Context(), nil, models.Channel{}, req); err != nil ||
-		!strings.Contains(reply, "Bulldog DOGO") || !strings.Contains(reply, "37 chiếc") || calls.Load() != 4 {
+		!strings.Contains(reply, "Bulldog DOGO") || !strings.Contains(reply, "37 chiếc") || calls.Load() != 1 {
 		t.Fatalf("selection reply = %q, err = %v, calls = %d", reply, err, calls.Load())
 	}
 	if got := grant.answerPersonalZaloStockPick(t.Context(), req); got != "" {

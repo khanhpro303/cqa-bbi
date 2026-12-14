@@ -1257,8 +1257,9 @@ type cartDeps struct {
 	notify           func(ctx context.Context, permissions *engine.GroupPermissionContext, text string) error
 	checkOrderFamily orderFamilyCheck
 	checkoutIntent   func(context.Context, string, bool) (cartCheckoutIntent, error)
-	// freshStock re-reads stock before the final confirmation.
-	freshStock func(ctx context.Context) (map[string]float64, bool)
+	// freshStock re-reads the available main-warehouse stock of the cart's
+	// SKUs right before the final confirmation, in one LIST_MA_HANG request.
+	freshStock func(ctx context.Context, skus []string) (engine.AvailableStock, bool)
 }
 
 func handleCartTool(ctx context.Context, tenantID, agentType, permissionToken string, tool erpMCPTool, rawArgs map[string]json.RawMessage) gin.H {
@@ -1302,12 +1303,8 @@ func handleCartTool(ctx context.Context, tenantID, agentType, permissionToken st
 		notify: func(ctx context.Context, permissions *engine.GroupPermissionContext, text string) error {
 			return sendPrivateOrdersPrompt(ctx, tenantID, permissions, text)
 		},
-		freshStock: func(ctx context.Context) (map[string]float64, bool) {
-			if client == nil {
-				return nil, false
-			}
-			cartStock.forget(tenantID)
-			return cartStock.get(ctx, tenantID, client)
+		freshStock: func(ctx context.Context, skus []string) (engine.AvailableStock, bool) {
+			return freshAvailableStock(ctx, client, skus)
 		},
 	}
 	body, failed := runCartTool(ctx, permissions, tool, args, deps)
@@ -1625,13 +1622,21 @@ func buildCartDraft(ctx context.Context, permissions *engine.GroupPermissionCont
 	lines, _ := body["DON_DAT_HANG_CHI_TIET"].([]orderLine)
 
 	if deps.freshStock != nil {
-		stock, ok := deps.freshStock(ctx)
+		skus := make([]string, 0, len(lines))
+		for _, line := range lines {
+			skus = append(skus, line.SKU)
+		}
+		stock, ok := deps.freshStock(ctx, skus)
 		if !ok {
 			return nil, refuse("Chưa kiểm tra được tồn kho lúc này. Giỏ vẫn được giữ, vui lòng thử chốt lại sau.")
 		}
 		var short []string
 		for _, line := range lines {
-			if available := stock[line.SKU]; line.Quantity > available {
+			if stock.NotFound[line.SKU] {
+				short = append(short, fmt.Sprintf("%s (SKU %s) không còn trên hệ thống ERP", line.Name, line.SKU))
+				continue
+			}
+			if available := stock.Quantities[line.SKU]; line.Quantity > available {
 				if permissions.AgentType != "private" {
 					if available <= 0 {
 						short = append(short, fmt.Sprintf("%s (SKU %s) hiện hết hàng ở kho tổng", line.Name, line.SKU))
