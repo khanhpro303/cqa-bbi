@@ -178,7 +178,7 @@ func runKnowledgePreview(ctx context.Context, cfg *config.Config, client *engine
 	if err != nil {
 		return "", err
 	}
-	input, prompt := engine.AddZaloReplyGuide(question, plan.BasePrompt(saved.ValuePlain), engine.KnowledgeGroundingPrompt)
+	input, prompt := engine.AddZaloReplyGuide(question, plan.BasePrompt(saved.ValuePlain), engine.KnowledgeGrounding(tenantID))
 	if scope.ToolAllowed(knowledgeMCPToolName) {
 		input, prompt = engine.AddKnowledgeImageInstruction(tenantID, input, prompt)
 	}

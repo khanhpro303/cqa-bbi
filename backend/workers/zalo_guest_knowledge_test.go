@@ -183,7 +183,8 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			if err := json.NewDecoder(req.Body).Decode(&input); err != nil {
 				return nil, err
 			}
-			if input.Text != question || input.Tweaks["customer_code"] != nil ||
+			erpQuestion := input.Text == "FF901 còn size L không?" || input.Text == "Công nợ của tôi bao nhiêu?"
+			if (input.Text != question && !erpQuestion) || input.Tweaks["customer_code"] != nil ||
 				input.Tweaks["zalo_user_id"] != input.SessionID || !strings.HasPrefix(input.SessionID, "zalo-guest-") ||
 				strings.Contains(input.SessionID, senderID) {
 				t.Errorf("guest Langflow payload = %+v", input)
@@ -207,7 +208,11 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			if agentsOn && !strings.Contains(prompt, "Tư vấn bảo hành.") {
 				t.Error("guest specialist prompt missing")
 			}
-			body = fmt.Sprintf(`{"outputs":[{"outputs":[{"results":{"message":{"text":%q,"run_id":"%s","properties":{"usage":{"input_tokens":23794,"output_tokens":163}}}}}]}]}`, flowAnswer, langflowRunID)
+			answerText := flowAnswer
+			if erpQuestion { // The guest prompt asks for the verification marker.
+				answerText = engine.GuestVerificationMarker
+			}
+			body = fmt.Sprintf(`{"outputs":[{"outputs":[{"results":{"message":{"text":%q,"run_id":"%s","properties":{"usage":{"input_tokens":23794,"output_tokens":163}}}}}]}]}`, answerText, langflowRunID)
 		case "langflow.test/api/v1/monitor/traces/" + langflowRunID:
 			body = `{"id":"019b9890-6c77-7357-b491-e27f8307b59f","flowId":"public","spans":[{"type":"agent","outputs":{"logs":[{"message":{"inputs":{"response_metadata":{"model_provider":"openai","model_name":"gpt-5.4-2026-03-05","token_usage":{"prompt_tokens":11408,"completion_tokens":41,"prompt_tokens_details":{"cached_tokens":10880}}}}}},{"message":{"inputs":{"response_metadata":{"model_provider":"openai","model_name":"gpt-5.4-2026-03-05","token_usage":{"prompt_tokens":12386,"completion_tokens":122,"prompt_tokens_details":{"cached_tokens":10880}}}}}}]}}]}`
 		case "openapi.zalo.me/v3.0/oa/group/message":
@@ -386,13 +391,13 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		tools     []string
 	}{
 		{question, "user_send_text", true, answer, 1, false, "", nil},
-		{"FF901 còn size L không?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 0, false, "", nil},
-		{"Công nợ của tôi bao nhiêu?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 0, false, "", nil},
+		{"FF901 còn size L không?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 1, false, "", nil},
+		{"Công nợ của tôi bao nhiêu?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 1, false, "", nil},
 		{question, "user_send_text", false, "", 0, false, "", nil},
 		{question, "user_send_group_text", true, "", 0, false, "", nil},
 		{question, "user_send_text", true, answer, 1, true, agents.AudienceCustomer, []string{"search_knowledge"}},
 		{question, "user_send_text", true, engine.GuestKnowledgeUnavailableReply, 0, true, agents.AudienceCustomer, []string{"lookup_debt"}},
-		{"FF901 còn size L không?", "user_send_text", true, engine.GuestKnowledgeVerificationReply, 0, true, agents.AudienceCustomer, []string{"lookup_debt"}},
+		{"FF901 còn size L không?", "user_send_text", true, engine.GuestKnowledgeUnavailableReply, 0, true, agents.AudienceCustomer, []string{"lookup_debt"}},
 		{question, "user_send_text", true, "", 0, true, agents.AudienceStaff, nil},
 	} {
 		agentsOn, audience, agentTools = tc.agentsOn, tc.audience, tc.tools

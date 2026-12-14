@@ -30,6 +30,7 @@ const (
 	PromptReconciliationSkill = "chatbot_reconciliation_skill"
 	PromptKnowledgeImages     = "chatbot_knowledge_images"
 	PromptGuestKnowledge      = "chatbot_guest_knowledge"
+	PromptKnowledgeGrounding  = "chatbot_knowledge_grounding"
 	PromptOrderApproval       = AITaskOrderApproval
 
 	PromptPZDirectTurn            = "personal_zalo_direct_turn"
@@ -67,6 +68,13 @@ func TaskPromptText(tenantID, key string) string {
 // chatbotRulePrompts are added to the bot's system prompt on a chat turn, or
 // to a classifier, when their condition holds (see each description).
 var chatbotRulePrompts = []TaskPrompt{
+	{
+		Key:          PromptKnowledgeGrounding,
+		Group:        "chatbot",
+		Title:        "Trả lời dựa trên tài liệu",
+		Description:  "Quy tắc trả lời có căn cứ, nối vào lượt của khách và khách chưa xác thực khi Agent được tra tài liệu (Zalo OA, Zalo cá nhân, Internbot và ô thử tài liệu).",
+		Instructions: KnowledgeGroundingPrompt,
+	},
 	{
 		Key:          PromptReconciliationSkill,
 		Group:        "chatbot",

@@ -7,19 +7,14 @@ import (
 	"testing"
 )
 
-func TestGuestKnowledgeVerificationBypassesLangflow(t *testing.T) {
-	for _, text := range []string{"FF901 giá?", "BAO GIA FF901", "Còn size L không?", "Đơn nào sắp giao?", "Xem công nợ"} {
+// ERP-looking guest questions are not caught by keywords before the agent:
+// the guest prompt decides and answers with GuestVerificationMarker.
+func TestGuestKnowledgeLeavesERPQuestionsToTheAgent(t *testing.T) {
+	for _, text := range []string{"FF901 giá?", "Còn size L không?", "Xem công nợ"} {
 		t.Run(text, func(t *testing.T) {
-			result, err := RunGuestKnowledge(context.Background(), nil, LangflowConfig{}, "", "", "", text)
-			if err != nil || result.Text != GuestKnowledgeVerificationReply {
-				t.Fatalf("got %q, %v", result.Text, err)
-			}
-		})
-	}
-	for _, text := range []string{"Hướng dẫn đổi size?", "Chính sách báo giá thế nào?", "Chính sách xử lý đơn hết hàng thế nào?", "Các trạng thái đơn hàng nghĩa là gì?"} {
-		t.Run(text, func(t *testing.T) {
-			if guestKnowledgeRequiresVerification(text) {
-				t.Fatal("general advice should go to the public knowledge flow")
+			_, err := RunGuestKnowledge(context.Background(), nil, LangflowConfig{}, "", "", "", text)
+			if !errors.Is(err, ErrGuestKnowledgeNotConfigured) {
+				t.Fatalf("got %v, want the agent path", err)
 			}
 		})
 	}
@@ -31,7 +26,7 @@ func TestGuestKnowledgeWithoutAnEligibleAgentBypassesLangflow(t *testing.T) {
 		want string
 	}{
 		{"Hướng dẫn đổi size?", GuestKnowledgeUnavailableReply},
-		{"Đơn nào sắp giao?", GuestKnowledgeVerificationReply},
+		{"Đơn nào sắp giao?", GuestKnowledgeUnavailableReply},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			result, err := RunGuestKnowledgeWithScope(context.Background(), nil, LangflowConfig{}, "", "", "", tc.text, "", "", GuestKnowledgeRules{})
@@ -49,9 +44,8 @@ func TestInternbotGuestDraftWithoutFlowNeedsStaff(t *testing.T) {
 	if err != nil || draft.Text != HumanReviewMarker {
 		t.Fatalf("guest draft without a flow got %q, %v", draft.Text, err)
 	}
-	reply, err := RunPersonalZaloGuestKnowledge(t.Context(), nil, LangflowConfig{}, "", "", "", text, "", "", "", "", false, rules)
-	if err != nil || reply.Text != GuestKnowledgeVerificationReply {
-		t.Fatalf("ordinary guest turn got %q, %v", reply.Text, err)
+	if _, err := RunPersonalZaloGuestKnowledge(t.Context(), nil, LangflowConfig{}, "", "", "", text, "", "", "", "", false, rules); !errors.Is(err, ErrGuestKnowledgeNotConfigured) {
+		t.Fatalf("ordinary guest turn got %v, want the agent path", err)
 	}
 }
 

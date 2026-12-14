@@ -52,6 +52,9 @@ func TestAnswerDirectSmallTalkSharesOABudgetMySQL(t *testing.T) {
 			content = "Dạ không có gì ạ"
 		} else {
 			classifierCalls.Add(1)
+			if strings.Contains(string(body), "FF805") {
+				content = `{"label":"IN_SCOPE"}`
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"model":   "openai/small-talk",
@@ -95,14 +98,14 @@ func TestAnswerDirectSmallTalkSharesOABudgetMySQL(t *testing.T) {
 	if got := turn("m2", "haha ok em"); got.Reply != "Dạ không có gì ạ" || !got.Called || !got.Usage.HasUsage {
 		t.Fatalf("second small talk = %+v, want the short prompt's reply", got)
 	}
-	// An obvious lookup skips the model and ends the run.
+	// A lookup (the classifier's call, no keyword shortcut) ends the run.
 	if got := turn("m3", "FF805 còn hàng không"); got.Label != "IN_SCOPE" || got.Reply != "" {
 		t.Fatalf("business turn = %+v", got)
 	}
 	if got := turn("m4", "dạ vâng"); got.Reply != "" || got.Called {
 		t.Fatalf("small talk after business = %+v, want the main bot again", got)
 	}
-	if classifierCalls.Load() != 3 || casualCalls.Load() != 1 {
+	if classifierCalls.Load() != 4 || casualCalls.Load() != 1 {
 		t.Fatalf("classifier calls = %d, small-talk calls = %d", classifierCalls.Load(), casualCalls.Load())
 	}
 }

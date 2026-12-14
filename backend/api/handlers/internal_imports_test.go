@@ -152,8 +152,10 @@ func TestPersonalZaloFirstDirectTurnRequiresRosterBeforeSync(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if reply := check(req, http.StatusOK, "101"); !strings.Contains(reply, "cần xác thực tài khoản Zalo") {
-		t.Fatal("a first-time unknown sender asking for ERP data should receive verification guidance before the first sync")
+	// No keyword list answers before the agent: without a configured guest
+	// agent the sender gets the same "unavailable" reply as on the OA.
+	if reply := check(req, http.StatusOK, "101"); !strings.Contains(reply, jsonQuotedText(t, engine.GuestKnowledgeUnavailableReply)) {
+		t.Fatalf("a first-time unknown sender should get an answer before the first sync: %s", reply)
 	}
 	req.AccountExternalID = "202"
 	check(req, http.StatusNoContent, "101")
@@ -248,4 +250,13 @@ func TestToSyncedMessages(t *testing.T) {
 	if len(synced[0].Attachments) != 1 || synced[0].Attachments[0].LocalPath != "tenant/conv/a.jpg" {
 		t.Fatalf("expected attachment local path to be preserved")
 	}
+}
+
+func jsonQuotedText(t *testing.T, text string) string {
+	t.Helper()
+	encoded, err := json.Marshal(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Trim(string(encoded), `"`)
 }

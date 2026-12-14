@@ -15,11 +15,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customerdebt"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -69,6 +71,16 @@ func TestMySQLCloudifyReceiptConfirmationDebtReminder(t *testing.T) {
 	); err != nil {
 		t.Fatal(err)
 	}
+
+	// The tenant's AI reads the customer's "OK" (no keyword shortcut).
+	approvalAI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"model":   "openai/approval",
+			"choices": []any{map[string]any{"message": map[string]any{"content": "CONFIRMED"}}},
+			"usage":   map[string]any{"prompt_tokens": 10, "completion_tokens": 1},
+		})
+	}))
+	defer approvalAI.Close()
 
 	const modeOn, staffOnly = customerdebt.HoldModeOn, customerdebt.HoldModeStaffOnly
 	for _, tc := range []struct {
@@ -149,7 +161,7 @@ func TestMySQLCloudifyReceiptConfirmationDebtReminder(t *testing.T) {
 			var staffCalls atomic.Int32
 			transport := http.DefaultTransport
 			http.DefaultTransport = stockTestTransport(func(req *http.Request) (*http.Response, error) {
-				if req.URL.Host == strings.TrimPrefix(erp.URL, "http://") {
+				if req.URL.Host == strings.TrimPrefix(erp.URL, "http://") || req.URL.Host == strings.TrimPrefix(approvalAI.URL, "http://") {
 					return transport.RoundTrip(req)
 				}
 				accessToken := req.Header["access_token"]
@@ -207,7 +219,10 @@ func TestMySQLCloudifyReceiptConfirmationDebtReminder(t *testing.T) {
 			}
 			for key, value := range map[string]string{
 				"erp_api_url": erp.URL, "erp_api_username": "fixture", "erp_api_password": "fixture",
-				"ai_prompt_order_debt_hold_closing": "Đơn hàng chưa được duyệt để soạn. Vui lòng thanh toán.\nSố tiền: {so_tien_qua_han}",
+				"ai_prompt_order_debt_hold_closing":                          "Đơn hàng chưa được duyệt để soạn. Vui lòng thanh toán.\nSố tiền: {so_tien_qua_han}",
+				ai.ProviderAPIKeySettingKey("openrouter"):                    "key",
+				ai.ProviderBaseURLSettingKey("openrouter"):                   approvalAI.URL + "/v1",
+				engine.AITaskModelSettingPrefix + engine.PromptOrderApproval: `{"provider":"openrouter","model":"openai/approval"}`,
 			} {
 				if err := database.Create(&models.AppSetting{ID: pkg.NewUUID(), TenantID: tenant, SettingKey: key, ValuePlain: value}).Error; err != nil {
 					t.Fatal(err)

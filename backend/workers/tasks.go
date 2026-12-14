@@ -47,34 +47,6 @@ import (
 // throwaway acknowledgements ("ok", "dạ") the prompt teaches it to skip.
 var disambiguationReplyPattern = regexp.MustCompile(`^\s*(?:[1-9]|SP\d{6}[a-zA-Z_]{0,4})\s*$`)
 
-// productCodePattern matches model/SKU-like tokens: letters followed by digits
-// (FF805, SP000123, LS2), optionally with a trailing letter suffix.
-var productCodePattern = regexp.MustCompile(`(?i)(^|[^\p{L}\d])\p{L}{1,5}\d{2,7}\p{L}{0,4}([^\p{L}\d]|$)`)
-
-// businessKeywords are lowercase phrases that only appear in ERP lookups.
-var businessKeywords = []string{
-	"tồn", "còn hàng", "hết hàng", "giá", "bao nhiêu tiền", "đơn hàng", "công nợ",
-	"mã sp", "mã sản phẩm", "sku", "size", "màu",
-}
-
-// isObviousBusinessQuery reports whether text is unmistakably an ERP question,
-// so the intent classifier can skip the LLM.
-func isObviousBusinessQuery(text string) bool {
-	t := strings.ToLower(strings.TrimSpace(text))
-	if t == "" {
-		return false
-	}
-	if productCodePattern.MatchString(t) {
-		return true
-	}
-	for _, kw := range businessKeywords {
-		if strings.Contains(t, kw) {
-			return true
-		}
-	}
-	return false
-}
-
 // isDisambiguationReply reports whether the given user text should bypass
 // the CASUAL/HANDOVER intent classifier and be treated as IN_SCOPE because
 // it is structurally a follow-up to an earlier product disambiguation list.
@@ -3309,7 +3281,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		rules.ReplyContext += turnContext + catalogImageGuide
 		if !isWhitelisted && agentType == agents.TierPublic && agentPlan.UsesRule(engine.PromptGuestKnowledge) && !complaintHandover {
-			rules.ReplyContext += "\n\n" + engine.KnowledgeGroundingPrompt
+			rules.ReplyContext += "\n\n" + engine.KnowledgeGrounding(matchedChannel.TenantID)
 		}
 		if staffHandoverEligible && !complaintHandover {
 			rules.ReplyContext += "\n\nKhi nhân viên gọi bot giao việc và trợ lý thiếu quyền, công cụ hoặc khả năng xử lý, chỉ trả đúng " +
@@ -4206,18 +4178,10 @@ func classifyMessageIntent(ctx context.Context, tenantID, message string, histor
 	if isDisambiguationReply(message) {
 		return "IN_SCOPE", nil
 	}
-	// Ambiguous lookup words ("giá", "size") can also appear in unrelated
-	// questions, so only relatively specific ERP cues bypass classification.
-	if (businessRouting && isExplicitERPLookup(message)) || (!businessRouting && isObviousBusinessQuery(message)) {
-		return "IN_SCOPE", nil
-	}
-
+	// Everything else is the classifier's call (MCP-first: no keyword lists).
 	var recent []chatmemory.RecentTurn
 	if history != nil {
 		recent = history()
-	}
-	if businessRouting && isCurrentOrderFollowup(message, recent) {
-		return "IN_SCOPE", nil
 	}
 	content, err := classifyWithTaskPrompt(ctx, tenantID, engine.PromptIntentClassifier, intentClassifierInput(recent, message)+batchContext, businessRouting)
 	if err != nil || content == "" {
@@ -4269,13 +4233,10 @@ func classifyGroupMessage(ctx context.Context, tenantID, workKey string, recent 
 	}
 	content, err := classifyWithTaskPrompt(ctx, tenantID, engine.PromptGroupClassifier, groupClassifierInput(recent, name, role, message)+batchContext, businessRouting)
 	if err != nil {
-		log.Printf("[group-assistant] classifier error: %v; using keyword fallback", err)
+		log.Printf("[group-assistant] classifier error: %v; staying silent", err)
 	}
 	if label := parseGroupIntent(content); label != "" {
 		return label
-	}
-	if isObviousBusinessQuery(message) {
-		return "IN_SCOPE"
 	}
 	return "CASUAL"
 }

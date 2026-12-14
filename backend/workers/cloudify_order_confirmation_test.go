@@ -65,19 +65,6 @@ func TestOrderConfirmationRequiresSignedMatchingGMFReply(t *testing.T) {
 	}
 }
 
-func TestDirectOrderApprovalRequiresClearAffirmative(t *testing.T) {
-	for _, msg := range []string{"OK", "Duyệt ĐH000016.", "Đồng ý!", "ok ạ"} {
-		if !isDirectOrderApproval(msg, "ĐH000016") {
-			t.Errorf("did not recognize %q", msg)
-		}
-	}
-	for _, msg := range []string{"ok chưa?", "không duyệt", "ok nếu đổi số lượng", "ok ĐH000017", "cảm ơn", "ok, đã nhận tin"} {
-		if isDirectOrderApproval(msg, "ĐH000016") {
-			t.Errorf("wrongly recognized %q", msg)
-		}
-	}
-}
-
 func TestOrderDraftReplyTimeRequiresSignedLiveBubble(t *testing.T) {
 	at := time.Now().Truncate(time.Millisecond)
 	p := ZaloWebhookPayload{EventName: "user_send_group_text", SignatureVerified: true, Timestamp: strconv.FormatInt(at.UnixMilli(), 10)}

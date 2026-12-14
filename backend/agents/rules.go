@@ -67,6 +67,8 @@ var toolRules = map[string]ruleNeed{
 	engine.PromptKnowledgeImages:   needKnowledge,
 	engine.PromptPZKnowledgeImages: needKnowledge,
 	engine.PromptGuestKnowledge:    needKnowledge,
+	// Evidence rules for document answers: only agents that search documents.
+	engine.PromptKnowledgeGrounding: needKnowledge,
 	// The search_knowledge tool description: the MCP server lists the tool
 	// only to agents that have it.
 	engine.PromptKnowledgeTool: needKnowledge,
@@ -136,6 +138,10 @@ var messageTemplates = []string{
 	engine.PromptOrderClosing,
 	engine.PromptCRMCampaignOfferDraft,
 	engine.PromptCRMCampaignOfferImageCaption,
+	engine.PromptCRMCampaignBroadcastDraft,
+	engine.PromptCRMCampaignBroadcastImageCaption,
+	engine.PromptCRMCampaignDebtDraft,
+	engine.PromptReconSendInternbotDraft,
 }
 
 var standalonePrompts = []string{

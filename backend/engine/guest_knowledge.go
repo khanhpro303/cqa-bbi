@@ -5,12 +5,9 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
-	"unicode"
 
 	"github.com/google/uuid"
-	"golang.org/x/text/unicode/norm"
 )
 
 const (
@@ -19,35 +16,6 @@ const (
 )
 
 var ErrGuestKnowledgeNotConfigured = errors.New("public knowledge flow is not configured")
-
-// Match common direct ERP questions before Langflow runs. Indirect questions and
-// follow-ups are handled by the guest prompt, with the same knowledge-only grant.
-var (
-	guestERPLookup = regexp.MustCompile(`\b(?:` +
-		`(?:tra|xem|hoi|xin) gia|gia bao nhieu|bao nhieu tien|gia$` +
-		`|ton bao nhieu|so luong ton|con (?:hang|size|mau|san hang)` +
-		`|(?:tra|xem|kiem tra) don|don (?:hang )?(?:cua|hom nay|den dau|toi dau|sap giao)|don nao sap giao` +
-		`|(?:tra|xem|kiem tra) cong no|cong no cua|no bao nhieu)\b`)
-	guestERPTopic = regexp.MustCompile(`\b(?:bao gia|don gia|gia (?:ban|si|le)|ton kho|het hang|trang thai don|cong no)\b`)
-	guestPolicy   = regexp.MustCompile(`\b(?:chinh sach|quy trinh|quy dinh|nghia la gi)\b`)
-)
-
-func guestKnowledgeRequiresVerification(text string) bool {
-	normalized := strings.Map(func(r rune) rune {
-		if unicode.Is(unicode.Mn, r) {
-			return -1
-		}
-		if r == 'đ' {
-			return 'd'
-		}
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			return r
-		}
-		return ' '
-	}, norm.NFD.String(strings.ToLower(text)))
-	text = strings.Join(strings.Fields(normalized), " ")
-	return guestERPLookup.MatchString(text) || (guestERPTopic.MatchString(text) && !guestPolicy.MatchString(text))
-}
 
 // RunGuestKnowledge calls the tenant's public flow with an MCP credential that
 // exposes only public documents. It supplies no ERP grant or customer identity.
@@ -80,7 +48,7 @@ func PreviewOAGuestKnowledge(ctx context.Context, client FlowRunner, flow Langfl
 
 func runOAGuestKnowledge(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, sessionID, text, permission, prompt, memory string, rules GuestKnowledgeRules) (LangflowResult, error) {
 	if rules.Knowledge {
-		prompt = WithKnowledgeGrounding(prompt)
+		prompt = WithKnowledgeGrounding(tenantID, prompt)
 	}
 	return runGuestKnowledgeWithMemory(ctx, client, flow, key, tenantID, sessionID, text, permission, "", PromptKnowledgeImages, prompt, memory, false, false, rules)
 }
@@ -127,9 +95,6 @@ func guestKnowledgePrompt(tenantID string, rules GuestKnowledgeRules) string {
 }
 
 func runGuestKnowledgeWithMemory(ctx context.Context, client FlowRunner, flow LangflowConfig, key, tenantID, session, text, permission, guide, imagePromptKey, publicPrompt, memory string, complaints, draft bool, rules GuestKnowledgeRules) (LangflowResult, error) {
-	if !complaints && !draft && guestKnowledgeRequiresVerification(text) {
-		return LangflowResult{Text: GuestKnowledgeVerificationReply}, nil
-	}
 	unavailable := GuestKnowledgeUnavailableReply
 	if draft {
 		unavailable = HumanReviewMarker

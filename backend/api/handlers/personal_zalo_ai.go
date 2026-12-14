@@ -232,10 +232,10 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.ZaloScopeWaitGuide)
 	}
 	// Customer and guest turns answered from documents follow the same
-	// evidence rules as on the OA (engine.KnowledgeGroundingPrompt).
+	// evidence rules as on the OA (AI Engine "Trả lời dựa trên tài liệu").
 	if !options.staffRequest && options.identity.AgentType != agents.TierPrivate &&
 		plan.UsesRule(engine.PromptGuestKnowledge) {
-		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.KnowledgeGroundingPrompt)
+		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.KnowledgeGrounding(req.TenantID))
 	}
 	if req.Text == "" {
 		if personalZaloTurnHasPhoto(req) {
