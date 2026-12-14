@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -93,15 +94,6 @@ func internbotWorkKey(req personalZaloChatbotRequest) string {
 	}
 	id := strings.Join(parts, "\x00")
 	return "personal_zalo_internbot_work:" + personalZaloIdentityDigest(id)
-}
-
-// internbotWorkSender is who takes part in a work item: the sender, or the
-// customer of the CRM group the chat is linked to (WorkParticipant).
-func internbotWorkSender(req personalZaloChatbotRequest) string {
-	if req.WorkParticipant != "" {
-		return req.WorkParticipant
-	}
-	return req.SenderID
 }
 
 func internbotTracksWork(req personalZaloChatbotRequest) bool {
@@ -225,7 +217,7 @@ func decideInternbotWork(ctx context.Context, req personalZaloChatbotRequest, li
 	}
 	history := personalZaloQuotedContext(req) + "\n\n" + strings.Join(lines, "\n") +
 		"\nNgười nhắn lượt hiện tại: " + personalZaloCurrentSpeaker(req, false) + internbotCollectedContext(req) + req.ImageContext
-	decision := engine.AssessConversationWork(ctx, req.TenantID, engine.PromptPZInternbotWork, req.Text, history, internbotWorkCandidates(items), internbotWorkSender(req), previousWork)
+	decision := engine.AssessConversationWork(ctx, req.TenantID, engine.PromptPZInternbotWork, req.Text, history, internbotWorkCandidates(items), req.SenderID, previousWork)
 	decision.Brief = internbotWorkText(decision.Brief, 550)
 	decision.CustomerReply = internbotWorkText(customercases.StripRefs(decision.CustomerReply), 500)
 	return decision
@@ -251,7 +243,9 @@ func summarizeInternbotWork(request, action string) string {
 	return internbotWorkText(request+" | "+clipPersonalZaloInternbotText(action, 220), 550)
 }
 
-func internbotRecordWorkItem(ctx context.Context, req personalZaloChatbotRequest, decision internbotWorkDecision, handover bool, staffAction, permissionAction string) (internbotWorkNotice, bool, error) {
+// savedRef is the WorkRef of the CRM work this turn opened, if any: the new
+// item takes it, so later turns match the cached item to the same CRM work.
+func internbotRecordWorkItem(ctx context.Context, req personalZaloChatbotRequest, decision internbotWorkDecision, handover bool, staffAction, permissionAction, savedRef string) (internbotWorkNotice, bool, error) {
 	if !internbotTracksWork(req) {
 		return internbotWorkNotice{}, false, nil
 	}
@@ -269,13 +263,14 @@ func internbotRecordWorkItem(ctx context.Context, req personalZaloChatbotRequest
 		items := state.active(now)
 		if decision.Ref != "" {
 			decision.PreviousWork = state.previousWork(req, key)
-			match := engine.ValidateConversationWorkMatch(decision, req.Text, internbotWorkCandidates(items), internbotWorkSender(req))
+			match := engine.ValidateConversationWorkMatch(decision, req.Text, internbotWorkCandidates(items), req.SenderID)
 			if match.Ref == "" || match.PriorBrief != decision.PriorBrief {
 				// Another turn changed the context since classification. Retry the turn with fresh evidence.
 				return internbotWorkNotice{}, false, redis.TxFailedErr
 			}
 		}
 		next, receipt := applyInternbotWorkDecision(items, req, turn, now, handover, staffAction, decision)
+		next, receipt = adoptInternbotSavedRef(next, receipt, savedRef)
 		receipt.PermissionAction = permissionAction
 		if receipt.Notice.Text == "" && !receipt.Skip && permissionAction == "" {
 			return internbotWorkNotice{}, false, nil
@@ -329,13 +324,12 @@ func applyInternbotWorkDecision(items []internbotWorkItem, req personalZaloChatb
 			receipt.Skip = true
 			return items, receipt
 		}
-		participant := internbotWorkSender(req)
 		known := false
 		for _, sender := range item.Senders {
-			known = known || sender == participant
+			known = known || sender == req.SenderID
 		}
 		if !known && len(item.Senders) < internbotWorkLimit {
-			item.Senders = append(item.Senders, participant)
+			item.Senders = append(item.Senders, req.SenderID)
 		}
 		if decision.Brief != "" {
 			item.Brief = decision.Brief
@@ -354,12 +348,27 @@ func applyInternbotWorkDecision(items []internbotWorkItem, req personalZaloChatb
 		noticeBrief = strings.TrimSpace(brief + " | " + action)
 		brief = summarizeInternbotWork(brief, action)
 	}
-	item := internbotWorkItem{Ref: turn[:12], Senders: []string{internbotWorkSender(req)}, Brief: brief, LastAt: now}
+	item := internbotWorkItem{Ref: turn[:12], Senders: []string{req.SenderID}, Brief: brief, LastAt: now}
 	items = append(items, item)
 	if len(items) > internbotWorkLimit {
 		items = items[len(items)-internbotWorkLimit:]
 	}
 	receipt.Ref = item.Ref
 	receipt.Notice = internbotWorkNotice{Text: "Việc #" + item.Ref + " — " + noticeBrief}
+	return items, receipt
+}
+
+// adoptInternbotSavedRef renames the item a turn just opened to the WorkRef
+// CRM saved for it. The cached ref and the CRM ref then agree, which the
+// follow-up and update checks rely on (decision.Ref == tracked.Work.WorkRef).
+func adoptInternbotSavedRef(items []internbotWorkItem, receipt internbotWorkReceipt, savedRef string) ([]internbotWorkItem, internbotWorkReceipt) {
+	savedRef = strings.TrimSpace(savedRef)
+	if savedRef == "" || receipt.Ref == "" || receipt.Ref == savedRef || receipt.Notice.Update || len(items) == 0 ||
+		items[len(items)-1].Ref != receipt.Ref || slices.ContainsFunc(items[:len(items)-1], func(item internbotWorkItem) bool { return item.Ref == savedRef }) {
+		return items, receipt
+	}
+	items[len(items)-1].Ref = savedRef
+	receipt.Notice.Text = strings.Replace(receipt.Notice.Text, "#"+receipt.Ref, "#"+savedRef, 1)
+	receipt.Ref = savedRef
 	return items, receipt
 }

@@ -10,7 +10,6 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
-	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/zaloimage"
 )
 
@@ -47,7 +46,7 @@ func TestRecentChatShowsWhatEarlierPhotosSaid(t *testing.T) {
 	staffPhoto := personalZaloRecentMessage{MessageID: "7002", SenderID: "30003", SenderName: "Bbi Mia",
 		Text: "[ảnh]", SentAt: now.Add(-8 * time.Minute)}
 	quote := personalZaloRecentMessage{MessageID: "7003", SenderID: "20002", SenderName: "Mỹ Nữ",
-		Text: "@Bbi Mia đơn này c thanh toán nhanh e nhé, gửi bill nha e", SentAt: now.Add(-5 * time.Minute)}
+		Text: "@Bbi Mia đơn này c thanh toán nhanh e nhé, gửi bill nha e", SentAt: now.Add(-5 * time.Minute), ReplyTo: "7002"}
 	req := personalZaloChatbotRequest{TenantID: "t", ChannelID: "c", AccountExternalID: "10001",
 		ThreadType: personalZaloThreadGroup, ThreadID: thread, SenderID: "20004", SenderName: "Trung Trực",
 		MessageID: "7004", SentAt: now, Text: "Xin lại stk . Số tiền em nha",
@@ -64,7 +63,8 @@ func TestRecentChatShowsWhatEarlierPhotosSaid(t *testing.T) {
 	quoted.MessageID, quoted.SenderID, quoted.SentAt = quote.MessageID, quote.SenderID, quote.SentAt
 	rememberPersonalZaloImageReads(t.Context(), quoted, map[string]string{staffPhoto.MessageID: "Phiếu xuất kho đơn DHWS060488, tổng cộng 12.880.000"})
 	lines = internbotConversationLines(t.Context(), models.Channel{}, req)
-	if got := strings.Join(lines, "\n"); !strings.Contains(got, "Nhân viên Bbi Mia: [ảnh: Phiếu xuất kho đơn DHWS060488, tổng cộng 12.880.000]") {
+	if got := strings.Join(lines, "\n"); !strings.Contains(got, "Nhân viên Bbi Mia: [ảnh: Phiếu xuất kho đơn DHWS060488, tổng cộng 12.880.000]") ||
+		!strings.Contains(got, "Khách Mỹ Nữ: (trả lời tin 09:47 của Nhân viên Bbi Mia) @Bbi Mia đơn này") {
 		t.Fatalf("lines after the quoted read:\n%s", got)
 	}
 	prompt := internbotConversation(req.TenantID, lines)
@@ -133,32 +133,23 @@ func TestRecentImageMessagesSkipTheTurnAndItsQuotes(t *testing.T) {
 	}
 }
 
-// In a group linked to a CRM group, work one member opened is the customer's
-// work: another member of that customer continues it (S052: Mỹ Nữ asked to pay
-// order DHWS060488 fast, then Trung Trực asked for the account and amount).
-func TestCRMGroupMembersShareInternbotWork(t *testing.T) {
-	opener := personalZaloChatbotRequest{SenderID: "838401", MessageID: "701", Text: "đơn này c thanh toán nhanh e nhé",
-		WorkParticipant: "crm-group:g1"}
-	items, receipt := applyInternbotWorkDecision(nil, opener, "a9d6298f7357aaaa", time.Now(), true,
-		"Hỗ trợ thanh toán nhanh và gửi bill đơn DHWS060488", internbotWorkDecision{})
-	if receipt.Ref == "" || len(items) != 1 || strings.Join(items[0].Senders, ",") != "crm-group:g1" {
-		t.Fatalf("opened work = %#v, receipt %#v", items, receipt)
+// The cached work item takes the WorkRef CRM saved (S052: Redis had
+// dfab822b4d1b, CRM a9d6298f7357), so a later turn's match names the CRM work.
+func TestInternbotWorkItemAdoptsTheSavedRef(t *testing.T) {
+	req := personalZaloChatbotRequest{SenderID: "838401", MessageID: "701", Text: "đơn này c thanh toán nhanh e nhé"}
+	items, receipt := applyInternbotWorkDecision(nil, req, "dfab822b4d1baaaa", time.Now(), true, "Gửi bill đơn DHWS060488", internbotWorkDecision{})
+	items, receipt = adoptInternbotSavedRef(items, receipt, "a9d6298f7357")
+	if items[0].Ref != "a9d6298f7357" || receipt.Ref != "a9d6298f7357" || !strings.HasPrefix(receipt.Notice.Text, "Việc #a9d6298f7357 — ") ||
+		internbotNoticeReference(receipt.Notice) != "a9d6298f7357" {
+		t.Fatalf("items = %+v, receipt = %+v", items, receipt)
 	}
-	member := personalZaloChatbotRequest{SenderID: "148401", MessageID: "702", Text: "Xin lại stk . Số tiền em nha",
-		WorkParticipant: "crm-group:g1"}
-	if got := formatInternbotWorkContext(items, internbotWorkSender(member)); !strings.Contains(got, "người nhắn lượt này đã tham gia việc") ||
-		!strings.Contains(got, "DHWS060488") {
-		t.Fatalf("work context for another member of the customer:\n%s", got)
+	// An update keeps the item's ref; a ref already used by another item is not taken.
+	update := internbotWorkReceipt{Ref: "a9d6298f7357", Notice: internbotWorkNotice{Text: "Cập nhật việc #a9d6298f7357 — x", Update: true}}
+	if _, got := adoptInternbotSavedRef(items, update, "other"); got.Ref != "a9d6298f7357" {
+		t.Fatalf("update renamed: %+v", got)
 	}
-	match := engine.ValidateConversationWorkMatch(engine.ConversationWorkMatch{Ref: items[0].Ref, ContextOnly: true,
-		Evidence: "thanh toán nhanh e nhé", CurrentEvidence: "Xin lại stk"}, member.Text, internbotWorkCandidates(items), internbotWorkSender(member))
-	if match.Ref != items[0].Ref {
-		t.Fatalf("another member of the customer could not continue the work: %#v", match)
-	}
-
-	// Outside a linked group, members stay separate people.
-	member.WorkParticipant = ""
-	if got := formatInternbotWorkContext(items, internbotWorkSender(member)); !strings.Contains(got, "chưa tham gia việc") {
-		t.Fatalf("unlinked member joined the work:\n%s", got)
+	two := append([]internbotWorkItem{{Ref: "taken"}}, internbotWorkItem{Ref: "fresh"})
+	if _, got := adoptInternbotSavedRef(two, internbotWorkReceipt{Ref: "fresh", Notice: internbotWorkNotice{Text: "Việc #fresh — y"}}, "taken"); got.Ref != "fresh" {
+		t.Fatalf("took another item's ref: %+v", got)
 	}
 }

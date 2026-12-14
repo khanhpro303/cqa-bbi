@@ -135,11 +135,6 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	}
 	rawText := req.Text
 	req.WorkRawText = &rawText
-	if req.ThreadType == personalZaloThreadGroup && identity.CRMGroupID != "" {
-		// Everyone on the customer side of a group linked to a mã KH speaks
-		// for that customer: work one member opened is that customer's work.
-		req.WorkParticipant = "crm-group:" + identity.CRMGroupID
-	}
 	originalRequest := req
 	hasTaggedPeople := req.ThreadType == personalZaloThreadGroup && req.InternbotText != ""
 	if hasTaggedPeople {
@@ -224,7 +219,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		permissionAction = savedWork.PermissionAction
 	}
 	linked := savedWork != nil && permissionAction != ""
-	workContext := formatInternbotWorkContext(items, internbotWorkSender(req))
+	workContext := formatInternbotWorkContext(items, req.SenderID)
 	classifyGroup := !linked && req.ThreadType == personalZaloThreadGroup && !req.BotMentioned && !requestedHandover
 	label := ""
 	if classifyGroup {
@@ -390,7 +385,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	if permissionAction != "" && savedWork == nil {
 		// Retry an already evaluated permission handoff without repeating the
 		// draft/tool call. This receipt does not create or link a work item.
-		if _, _, err := internbotRecordWorkItem(ctx, originalRequest, internbotWorkDecision{}, false, "", permissionAction); err != nil {
+		if _, _, err := internbotRecordWorkItem(ctx, originalRequest, internbotWorkDecision{}, false, "", permissionAction, ""); err != nil {
 			return http.StatusServiceUnavailable
 		}
 	}
@@ -420,7 +415,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 		// Store a draft receipt only after CRM has committed the work. Cached
 		// matches never suppress generation or update another work item's brief.
-		work, _, err = internbotRecordWorkItem(ctx, originalRequest, decision, tracked.Event.Kind == "opened", staffAction, permissionAction)
+		savedRef := ""
+		if tracked.Event.Kind == "opened" {
+			savedRef = tracked.Work.WorkRef
+		}
+		work, _, err = internbotRecordWorkItem(ctx, originalRequest, decision, tracked.Event.Kind == "opened", staffAction, permissionAction, savedRef)
 		if err != nil {
 			log.Printf("[internbot] could not cache saved work %s: %v", tracked.Work.ID, err)
 		}

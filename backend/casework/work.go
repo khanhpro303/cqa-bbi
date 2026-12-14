@@ -224,6 +224,9 @@ func SaveOutcome(ctx context.Context, input Input) (Result, error) {
 		}
 		if input.ThreadType == "group" {
 			current.ZaloGroupID = input.ThreadID
+			// Work in a customer's group belongs to that customer: it then
+			// shows when staff filter cases by mã KH.
+			current.CustomerCode = groupCustomerCode(tx, input.TenantID, input.ChannelID, input.ThreadID)
 		}
 		if err := tx.Create(&current).Error; err != nil {
 			return err
@@ -388,4 +391,39 @@ func lock(ctx context.Context, key string) (func(), error) {
 		}
 		conn.Close()
 	}, nil
+}
+
+// groupCustomerCode is the mã KH of the CRM group linked to a Zalo group chat
+// when it serves exactly one customer; "" otherwise (no CRM group, several
+// codes, or several CRM groups on the same chat).
+func groupCustomerCode(tx *gorm.DB, tenantID, channelID, groupID string) string {
+	var links []struct {
+		ID, CustomerCode, LinkedCode string
+	}
+	if tx.Model(&models.CRMGroup{}).
+		Select("crm_groups.id, crm_groups.customer_code, COALESCE(codes.customer_code, '') AS linked_code").
+		Joins("LEFT JOIN crm_group_customer_codes AS codes ON codes.tenant_id = crm_groups.tenant_id AND codes.group_id = crm_groups.id").
+		Where("crm_groups.tenant_id = ? AND crm_groups.channel_id = ? AND crm_groups.zalo_group_id = ?", tenantID, channelID, groupID).
+		Find(&links).Error != nil || len(links) == 0 {
+		return ""
+	}
+	codes := map[string]bool{}
+	for _, link := range links {
+		if link.ID != links[0].ID {
+			return ""
+		}
+		if code := strings.TrimSpace(link.LinkedCode); code != "" {
+			codes[code] = true
+		}
+	}
+	if legacy := strings.TrimSpace(links[0].CustomerCode); legacy != "" {
+		codes[legacy] = true
+	}
+	if len(codes) != 1 {
+		return ""
+	}
+	for code := range codes {
+		return code
+	}
+	return ""
 }
