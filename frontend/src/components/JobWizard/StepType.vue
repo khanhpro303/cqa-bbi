@@ -15,6 +15,7 @@
 
     <div class="text-subtitle-2 mb-2">{{ $t('jobs_job_type_label') }}</div>
     <p v-if="editing && form.job_type === CUSTOMER_DEBT_REPORT" class="text-body-2">{{ $t('debt_job_title') }}</p>
+    <p v-else-if="editing && form.job_type === SEPAY_TRANSFER_NOTIFY" class="text-body-2">Báo tiền chuyển khoản (SePay)</p>
     <v-radio-group v-else v-model="form.job_type" class="mt-0">
       <v-radio value="qc_analysis">
         <template #label>
@@ -64,6 +65,14 @@
           </div>
         </template>
       </v-radio>
+      <v-radio v-if="!editing" :value="SEPAY_TRANSFER_NOTIFY">
+        <template #label>
+          <div>
+            <div class="font-weight-medium">Báo tiền chuyển khoản (SePay)</div>
+            <div class="text-caption text-grey">Ngay khi khách chuyển tiền vào tài khoản ngân hàng của công ty, bot tự gửi tin vào nhóm Zalo (hoặc Telegram, email): số tiền, tài khoản, nội dung chuyển khoản. Thay cho việc kế toán tổng hợp tay.</div>
+          </div>
+        </template>
+      </v-radio>
       <v-radio v-if="!editing && authStore.canView('crm')" :value="CUSTOMER_DEBT_REPORT">
         <template #label>
           <div>
@@ -87,6 +96,7 @@
 <script setup lang="ts">
 import { useAuthStore } from '../../stores/auth'
 import { CUSTOMER_DEBT_REPORT } from '../../utils/customer-debt'
+import { SEPAY_TRANSFER_NOTIFY } from '../../utils/sepay-notify'
 
 const authStore = useAuthStore()
 defineProps<{ namePlaceholder?: string; editing?: boolean }>()

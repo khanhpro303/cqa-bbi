@@ -1,0 +1,51 @@
+# Báo tiền chuyển khoản vào nhóm (SePay)
+
+Khi khách chuyển tiền vào tài khoản ngân hàng của công ty, SePay gửi webhook về CQA.
+CQA lưu giao dịch (mỗi giao dịch SePay chỉ lưu một lần) rồi chạy các **Tác vụ AI** loại
+"Báo tiền chuyển khoản (SePay)" đang bật: mỗi tác vụ gửi một tin vào nơi nhận đã chọn
+(nhóm Zalo GMF của OA, Telegram, email). Kế toán không phải tổng hợp tay.
+
+## Luồng
+
+```
+SePay ──POST /api/v1/webhooks/sepay/<tenantId>──▶ kiểm tra chữ ký (HMAC hoặc API Key)
+      ◀── 200 {"success": true} ─────────────── lưu sepay_transactions (unique tenant + id SePay)
+                                                 └▶ jobevents.Fire("sepay.transaction")
+                                                     ├ lọc theo cấu hình từng tác vụ
+                                                     ├ job_event_deliveries: mỗi (tác vụ, giao dịch) gửi 1 lần
+                                                     ├ gửi qua nơi nhận của tác vụ (notifications)
+                                                     └ Lịch sử thông báo + realtime "job_events_updated"
+```
+
+- Chữ ký sai/thiếu → 401, không lưu gì. Chưa có khoá → từ chối mọi webhook.
+- SePay gửi lại cùng giao dịch → trả 200, không báo lần hai.
+- Giao dịch đã lưu nhưng chưa báo (server khởi động lại giữa chừng) được xử lý lại sau 1 phút.
+- Nội dung chuyển khoản chỉ được chèn vào tin báo như chữ thường; không đưa vào AI, SQL hay lệnh.
+
+## Cơ chế dùng chung: tác vụ chạy theo sự kiện
+
+`backend/jobevents` thêm `schedule_type = "event"` cho Tác vụ AI. Loại tác vụ mới chỉ cần
+`jobevents.Register(Spec{JobType, EventType, Match, Render})`; phần gửi, chống trùng,
+gửi lại, nhật ký và realtime là dùng chung. SePay là loại đầu tiên (`backend/sepay/job.go`).
+
+## Cấu hình trong CQA
+
+1. **Cài đặt › Ngân hàng (SePay)** (chủ tài khoản): copy địa chỉ webhook, bấm "Tạo khoá mới"
+   (HMAC-SHA256, khuyên dùng) rồi lưu. Khoá chỉ hiện một lần, lưu mã hoá.
+2. **Tác vụ AI › Tạo mới › Báo tiền chuyển khoản (SePay)**: chọn tiền vào/ra, tài khoản
+   (để trống = mọi tài khoản), số tiền tối thiểu, có ghi tên khách khi mã thanh toán trùng mã KH;
+   chọn nơi nhận rồi lưu. Trang tác vụ có "Gửi thử", danh sách giao dịch, "Gửi lại", "Báo ngay".
+   "Gửi lại" áp dụng cho lần gửi đã báo lỗi. Nếu chưa rõ kết quả, hãy kiểm tra nơi nhận trước khi báo lại.
+3. Mẫu tin báo: **AI Engine › Prompt cho các tác vụ AI › Cảnh báo › Báo tiền vào tài khoản (SePay)**.
+
+## Cấu hình trên my.sepay.vn
+
+1. Kết nối tài khoản ngân hàng công ty (nên làm trước ở chế độ Test/Sandbox).
+2. **Webhooks › Thêm webhook**:
+   - Sự kiện: Tiền vào (thêm Tiền ra nếu cần), chọn các tài khoản muốn báo.
+   - **Dùng để xác thực thanh toán: TẮT** (đây chỉ là tin báo).
+   - Bỏ qua lọc theo mã thanh toán (để mọi giao dịch đều về).
+   - URL: địa chỉ ở bước 1 (`https://<app>/api/v1/webhooks/sepay/<tenantId>`), kiểu `application/json`.
+   - Chứng thực: **HMAC-SHA256**, dán khoá vừa tạo (hoặc API Key nếu chọn API Key trong CQA).
+3. Bấm **Mô phỏng giao dịch** (Sandbox) và xem tin báo vào nhóm.
+4. Khi chạy thật: bật "Tự động gửi lại khi server trả lỗi" và cảnh báo khi webhook lỗi liên tiếp.

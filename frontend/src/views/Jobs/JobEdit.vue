@@ -43,6 +43,28 @@
           </v-expansion-panel>
         </template>
 
+        <template v-else-if="isSePay">
+          <v-expansion-panel value="sepay_config">
+            <v-expansion-panel-title>
+              <v-icon start size="small">mdi-bank-transfer</v-icon>
+              Báo giao dịch nào
+            </v-expansion-panel-title>
+            <v-expansion-panel-text>
+              <SePayNotifyConfig v-model:config="form.sepay_config" :tenant-id="tenantId" />
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+          <v-expansion-panel value="output">
+            <v-expansion-panel-title>
+              <v-icon start size="small">mdi-send</v-icon>
+              Gửi vào đâu
+              <v-chip size="x-small" variant="tonal" class="ml-2">{{ outputCount }}</v-chip>
+            </v-expansion-panel-title>
+            <v-expansion-panel-text>
+              <StepOutput v-model:form="form" event-mode />
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+        </template>
+
         <template v-else-if="isRecSend">
           <v-expansion-panel value="rec_recipients">
             <v-expansion-panel-title>
@@ -145,6 +167,7 @@
         </template>
       </v-expansion-panels>
 
+      <v-alert v-if="sepayProblem" type="error" variant="tonal" density="compact" class="mt-4">{{ sepayProblem }}</v-alert>
       <v-alert v-if="debtProblem" type="error" variant="tonal" density="compact" class="mt-4">{{ $t(debtProblem) }}</v-alert>
       <v-alert v-if="saveError" type="error" variant="tonal" density="compact" class="mt-4">{{ saveError }}</v-alert>
 
@@ -152,7 +175,7 @@
         <v-btn variant="text" :to="`/${tenantId}/jobs/${jobId}`" class="mr-2">
           {{ $t('cancel') }}
         </v-btn>
-        <v-btn color="primary" :loading="saving" :disabled="form.outputs_validated === false || !!debtProblem || (isRecSend && !!recProblem)" @click="saveJob">
+        <v-btn color="primary" :loading="saving" :disabled="form.outputs_validated === false || !!debtProblem || (isRecSend && !!recProblem) || !!sepayProblem" @click="saveJob">
           <v-icon start>mdi-content-save</v-icon>
           {{ $t('save_job') }}
         </v-btn>
@@ -179,6 +202,8 @@ import StepOutputSchedule from '../../components/JobWizard/StepOutputSchedule.vu
 import RecSendRecipients from '../../components/ReconciliationSend/RecSendRecipients.vue'
 import RecSendFileMessage from '../../components/ReconciliationSend/RecSendFileMessage.vue'
 import RecSendSchedule from '../../components/ReconciliationSend/RecSendSchedule.vue'
+import SePayNotifyConfig from '../../components/SePayNotify/SePayNotifyConfig.vue'
+import { SEPAY_TRANSFER_NOTIFY, parseSePayConfig, sepayConfigProblem } from '../../utils/sepay-notify'
 import CustomerDebtConfigFields from '../../components/CustomerDebt/CustomerDebtConfigFields.vue'
 import CustomerDebtSchedule from '../../components/CustomerDebt/CustomerDebtSchedule.vue'
 import { CUSTOMER_DEBT_REPORT, customerDebtConfigProblem, parseCustomerDebtConfig } from '../../utils/customer-debt'
@@ -204,6 +229,11 @@ const debtProblem = computed(() => {
     || (form.value.schedule_type === 'cron' && !form.value.schedule_cron.trim() ? 'debt_validation_schedule' : '')
 })
 const isRecSend = computed(() => form.value.job_type === RECONCILIATION_SEND_JOB)
+const isSePay = computed(() => form.value.job_type === SEPAY_TRANSFER_NOTIFY)
+const sepayProblem = computed(() => {
+  if (!isSePay.value) return ''
+  return sepayConfigProblem(form.value.sepay_config) || (outputCount.value === 0 ? 'Thêm ít nhất một nơi nhận tin' : '')
+})
 const recProblem = computed(() => (isRecSend.value ? (recConfigProblem(form.value.rec_config) || recScheduleProblem(form.value.rec_config.schedule)) : ''))
 
 const form = ref<Record<string, any>>({
@@ -257,7 +287,9 @@ onMounted(async () => {
       schedule_cron: job.schedule_cron || '0 7 * * *',
       rec_config: parseRecConfig(job.job_type === RECONCILIATION_SEND_JOB ? job.rules_config : '{}'),
       debt_config: parseCustomerDebtConfig(job.job_type === CUSTOMER_DEBT_REPORT ? job.rules_config : '{}'),
+      sepay_config: parseSePayConfig(job.job_type === SEPAY_TRANSFER_NOTIFY ? job.rules_config : '{}'),
     }
+    if (job.job_type === SEPAY_TRANSFER_NOTIFY) openPanels.value = ['info', 'sepay_config', 'output']
     if (job.job_type === RECONCILIATION_SEND_JOB) openPanels.value = ['info', 'rec_recipients']
     if (job.job_type === CUSTOMER_DEBT_REPORT) openPanels.value = ['debt_config']
   } finally {
@@ -279,6 +311,17 @@ async function saveJob() {
         schedule_cron: form.value.schedule_type === 'cron' ? form.value.schedule_cron : '',
       })
       await router.push(`/${tenantId.value}/jobs/${jobId.value}`)
+      return
+    }
+    if (isSePay.value) {
+      await jobStore.updateJob(tenantId.value, jobId.value, {
+        name: form.value.name,
+        description: form.value.description,
+        rules_config: form.value.sepay_config,
+        outputs: typeof form.value.outputs === 'string' ? JSON.parse(form.value.outputs || '[]') : form.value.outputs || [],
+      })
+      showSuccess.value = true
+      setTimeout(() => router.push(`/${tenantId.value}/jobs/${jobId.value}`), 1200)
       return
     }
     if (isRecSend.value) {

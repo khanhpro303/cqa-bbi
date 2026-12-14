@@ -1,9 +1,11 @@
 <template>
   <div>
     <h3 class="text-h6 mb-2">{{ $t('job_wizard_step_output') }}</h3>
-    <div class="text-body-2 text-grey-darken-1 mb-4">Cấu hình nơi nhận kết quả phân tích. Bỏ qua nếu chỉ muốn xem trên hệ thống.</div>
+    <div v-if="eventMode" class="text-body-2 text-grey-darken-1 mb-4">Chọn nơi nhận tin báo. Bấm "Test gửi" ở từng nơi nhận để chắc chắn gửi được.</div>
+    <div v-else class="text-body-2 text-grey-darken-1 mb-4">Cấu hình nơi nhận kết quả phân tích. Bỏ qua nếu chỉ muốn xem trên hệ thống.</div>
 
     <v-switch
+      v-if="!eventMode"
       v-model="notifyOnError"
       label="Gửi thông báo khi tác vụ chạy lỗi"
       color="primary"
@@ -11,7 +13,7 @@
       hide-details
       class="mb-2"
     />
-    <div class="text-caption text-grey mb-4">Khi tác vụ chạy lỗi, gửi cảnh báo tới tất cả đầu ra đã cấu hình bên dưới (Telegram / Email / Zalo).</div>
+    <div v-if="!eventMode" class="text-caption text-grey mb-4">Khi tác vụ chạy lỗi, gửi cảnh báo tới tất cả đầu ra đã cấu hình bên dưới (Telegram / Email / Zalo).</div>
     <NotificationRouteStatus :tenant-id="tenantId" :statuses="providerStatuses" :loading="routesLoading" :failed="routeLoadError" @retry="loadRoutes" />
 
     <v-card v-for="(output, idx) in outputs" :key="idx" variant="outlined" class="pa-4 mb-3">
@@ -94,6 +96,7 @@
       <!-- Template -->
       <v-divider class="my-3" />
       <v-select
+        v-if="!eventMode"
         v-model="output.template"
         :items="[{ title: 'Mặc định — Gửi tóm tắt kết quả + danh sách vấn đề', value: 'default' }, { title: 'Tùy chỉnh — Tự soạn nội dung gửi', value: 'custom' }]"
         label="Template gửi"
@@ -101,7 +104,7 @@
         class="mb-2"
         @update:model-value="(val: string) => { if (val === 'custom' && !output.custom_template) output.custom_template = getDefaultTemplate(output.type) }"
       />
-      <template v-if="output.template === 'custom'">
+      <template v-if="!eventMode && output.template === 'custom'">
         <v-textarea
           v-model="output.custom_template"
           label="Nội dung template tùy chỉnh"
@@ -162,6 +165,9 @@ const route = useRoute()
 const { t } = useI18n()
 const tenantId = computed(() => route.params.tenantId as string)
 const form = defineModel<Record<string, any>>('form', { required: true })
+// eventMode: outputs of an event job (e.g. SePay transfer notices), whose
+// text comes from an AI Engine message template, not from per-output templates.
+defineProps<{ eventMode?: boolean }>()
 const { routes, availableRoutes, providerStatuses, loading: routesLoading, loadError: routeLoadError, loadRoutes } = useNotificationRoutes(tenantId)
 
 // Notify-on-error toggle (defaults to true when the job has no explicit value).

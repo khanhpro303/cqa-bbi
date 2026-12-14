@@ -108,6 +108,7 @@ var messageTemplates = []string{
 	engine.PromptPZInternbotFrame,
 	engine.PromptPZInternbotHandover,
 	engine.PromptAIFailureAlert,
+	engine.PromptSePayTransferAlert,
 	engine.PromptInternalWorkAlert,
 	engine.PromptInternalWorkAssignedMessage,
 	engine.PromptInternalWorkReminderMessage,

@@ -165,6 +165,8 @@ func AutoMigrate() error {
 		&models.CaseMessageLink{},
 		&models.OpsReport{},
 		&models.ReconciliationSend{},
+		&models.SePayTransaction{},
+		&models.JobEventDelivery{},
 		&models.CustomerCaseEvent{},
 		&models.CustomerCaseAlert{},
 		&models.SalesMission{},

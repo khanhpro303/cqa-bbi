@@ -267,6 +267,7 @@
         </v-card>
 
         <NotificationRoutesSettings v-if="activeTab === 'notifications'" :tenant-id="tenantId" />
+        <SePaySettings v-if="activeTab === 'sepay'" :tenant-id="tenantId" />
         <DeliveryGeographySettings
           v-if="activeTab === 'delivery-geography'"
           :tenant-id="tenantId"
@@ -312,6 +313,7 @@ import {
   useAIModelCatalog,
 } from '../composables/aiModelCatalog'
 
+const SePaySettings = defineAsyncComponent(() => import('../components/settings/SePaySettings.vue'))
 const DeliveryGeographySettings = defineAsyncComponent(() => import('../components/settings/DeliveryGeographySettings.vue'))
 
 const route = useRoute()
@@ -322,7 +324,7 @@ const t = i18n.t
 const locale = i18n.locale ?? ref('vi')
 const tenantId = computed(() => route.params.tenantId as string)
 
-const settingsTabs = ['ai', 'analysis', 'notifications', 'work-calendar', 'delivery-geography', 'general', 'facebook']
+const settingsTabs = ['ai', 'analysis', 'notifications', 'sepay', 'work-calendar', 'delivery-geography', 'general', 'facebook']
 const requestedTab = typeof route.query.tab === 'string' && settingsTabs.includes(route.query.tab) ? route.query.tab : ''
 const activeTab = ref(typeof route.query.facebook_link === 'string' ? 'facebook' : requestedTab || 'ai')
 const providerPriorities = ref<HTMLElement | null>(null)
@@ -337,6 +339,7 @@ const tabs = [
   { label: 'ai_config', value: 'ai', icon: 'mdi-robot' },
   { label: 'analysis_settings', value: 'analysis', icon: 'mdi-chart-bar' },
   { label: '', value: 'notifications', icon: 'mdi-bell-cog-outline' },
+  { label: 'sepay_tab', value: 'sepay', icon: 'mdi-bank-transfer' },
   { label: 'work_calendar_tab', value: 'work-calendar', icon: 'mdi-calendar-week' },
   { label: 'delivery_geography_tab', value: 'delivery-geography', icon: 'mdi-map-marker-radius-outline' },
   { label: 'general', value: 'general', icon: 'mdi-cog' },
