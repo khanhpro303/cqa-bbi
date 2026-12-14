@@ -329,6 +329,7 @@ func SetupRouter(cfg *config.Config) *gin.Engine {
 
 			tenant.GET("/messenger-intake/:channelId", middleware.RequirePermission("messages", "r"), handlers.GetMessengerIntakeAttributions)
 			tenant.GET("/dashboard", handlers.GetDashboard)
+			tenant.GET("/dashboard/sepay", middleware.RequirePermission("jobs", "r"), handlers.GetSePayDashboard(cfg))
 			tenant.GET("/analytics/ai-cost", middleware.RequirePermission("logs", "r"), handlers.GetAICostAnalytics)
 
 			// Jobs
