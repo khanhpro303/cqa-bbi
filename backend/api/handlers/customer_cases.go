@@ -499,23 +499,24 @@ func UpdateCustomerCase(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
 		return
 	}
-	if err := caseAccessQuery(c, conn.Where("tenant_id = ? AND id = ?", tenantID, cc.ID)).First(&cc).Error; err != nil {
+	var updated models.CustomerCase
+	if err := caseAccessQuery(c, conn.Where("tenant_id = ? AND id = ?", tenantID, cc.ID)).First(&updated).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
-	if cc.CaseKind == customercases.CaseKindComplaint && streamMoved && customercases.IsOpen(cc.Status) {
+	if updated.CaseKind == customercases.CaseKindComplaint && streamMoved && customercases.IsOpen(updated.Status) {
 		// The new stream's group hears about the case it now owns.
-		customercases.AlertStreamMoved(c.Request.Context(), cc, actor)
+		customercases.AlertStreamMoved(c.Request.Context(), updated, actor)
 	}
 	var channel complaintChannel
-	if cc.ChannelID != "" {
-		_ = conn.Model(&models.Channel{}).Select("id, name, channel_type, external_id, metadata").Where("tenant_id = ? AND id = ?", tenantID, cc.ChannelID).First(&channel).Error
+	if updated.ChannelID != "" {
+		_ = conn.Model(&models.Channel{}).Select("id, name, channel_type, external_id, metadata").Where("tenant_id = ? AND id = ?", tenantID, updated.ChannelID).First(&channel).Error
 	}
-	if views, err := buildCustomerCaseViews(conn, tenantID, []models.CustomerCase{cc}, []complaintChannel{channel}); err == nil && len(views) == 1 {
+	if views, err := buildCustomerCaseViews(conn, tenantID, []models.CustomerCase{updated}, []complaintChannel{channel}); err == nil && len(views) == 1 {
 		c.JSON(http.StatusOK, gin.H{"case": views[0]})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"case": cc})
+	c.JSON(http.StatusOK, gin.H{"case": updated})
 }
 
 // appendCustomerCaseAudit must run in the transaction that holds the case lock.

@@ -15,7 +15,7 @@ import (
 
 func TestInternalWorkVisibilityAndLinkingMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.CustomerCase{},
+	if err := database.AutoMigrate(&models.CustomerCase{}, &models.ManagedInternalWork{},
 		&models.CustomerCaseEvent{}, &models.CustomerCaseAlert{}, &models.CRMGroup{}, &models.Conversation{}, &models.ActivityLog{}); err != nil {
 		t.Fatal(err)
 	}

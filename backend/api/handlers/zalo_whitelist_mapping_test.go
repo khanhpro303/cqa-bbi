@@ -211,7 +211,7 @@ func TestUpdateCustomerCaseRejectsMemberAndUnmappedWhitelist(t *testing.T) {
 func TestWhitelistUserMappingAndInternalWorkPermissionsMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(
-		&models.ZaloWhitelist{},
+		&models.ZaloWhitelist{}, &models.ManagedInternalWork{},
 		&models.PersonalZaloIdentityLink{}, &models.CustomerCase{}, &models.CustomerCaseEvent{},
 		&models.CustomerCaseAlert{}, &models.CRMGroup{}, &models.Conversation{}, &models.ActivityLog{},
 	); err != nil {

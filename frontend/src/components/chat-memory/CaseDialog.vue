@@ -251,9 +251,11 @@
 
           <v-col cols="12" md="5" class="case-dialog-fields">
             <v-select v-model="form.status" :items="statusOptions" :disabled="managed.version > 0 && managed.can_progress === false" :label="$t('cm_status')" variant="outlined" density="compact" class="mb-2" hide-details data-testid="case-status" />
-            <v-text-field v-if="!internalWork" v-model="form.complaintDueAt" type="datetime-local"
-              :label="$t('cc_due_at')" :hint="$t('cc_due_at_hint')" persistent-hint clearable
-              variant="outlined" density="compact" class="mb-2" data-testid="complaint-due-at" />
+            <div v-if="!internalWork" ref="complaintDueAtField">
+              <v-text-field v-model="form.complaintDueAt" type="datetime-local"
+                :label="$t('cc_due_at')" :hint="$t('cc_due_at_hint')" persistent-hint clearable
+                variant="outlined" density="compact" class="mb-2" data-testid="complaint-due-at" />
+            </div>
             <template v-if="managed.version">
               <v-text-field v-if="managed.can_progress" v-model="managedEta" type="datetime-local" label="Dự kiến hoàn thành" variant="outlined" density="compact" class="mb-2" />
               <template v-if="canManageReminder">
@@ -612,6 +614,7 @@ const form = reactive({
   whitelistAssignee: null as WhitelistAssigneePickerItem | null,
   customer_update: '', resolution: '', note: '',
 })
+const complaintDueAtField = ref<HTMLElement | null>(null)
 
 const images = computed(() => mergeCaseImages(
   parseCaseImages(item.value?.images),
@@ -1012,6 +1015,7 @@ function changedFields(c: CustomerCase) {
 
 async function save() {
   if (!item.value) return
+  if (complaintDueAtField.value?.querySelector('input')?.reportValidity() === false) return
   saving.value = true
   try {
     if (internalWork.value && (managed.value.version || props.managedVersion)) {

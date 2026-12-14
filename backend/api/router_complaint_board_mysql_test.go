@@ -195,7 +195,13 @@ func TestComplaintKanbanRoutesMySQL(t *testing.T) {
 	if board.Data[0]["complaint_due_at"] != deadline.Format(time.RFC3339) {
 		t.Fatalf("complaint board deadline = %v", board.Data[0]["complaint_due_at"])
 	}
-	request(editor, http.MethodPatch, caseURL, `{"complaint_due_at":""}`, http.StatusOK, nil)
+	var cleared struct {
+		Case models.CustomerCase
+	}
+	request(editor, http.MethodPatch, caseURL, `{"complaint_due_at":""}`, http.StatusOK, &cleared)
+	if cleared.Case.ID != complaint || cleared.Case.ComplaintDueAt != nil {
+		t.Fatalf("cleared deadline response = %+v", cleared.Case)
+	}
 	board.Data = nil
 	request(reader, http.MethodGet, base, "", http.StatusOK, &board)
 	if _, exists := board.Data[0]["complaint_due_at"]; exists {

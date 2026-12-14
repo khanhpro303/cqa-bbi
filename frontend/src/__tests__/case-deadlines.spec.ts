@@ -49,7 +49,7 @@ describe('case deadlines', () => {
     wrapper.unmount()
   })
 
-  it('saves and clears the complaint deadline from the detail form', async () => {
+  it('saves and clears a deadline but blocks saving an incomplete date', async () => {
     const deadline = '2027-01-15T13:45'
     const iso = new Date(deadline).toISOString()
     let saved = { ...oldCase, id: 'complaint', complaint_due_at: '' }
@@ -73,7 +73,14 @@ describe('case deadlines', () => {
     const endpoint = '/tenants/t1/customer-cases/complaint'
     expect(mocks.patch).toHaveBeenNthCalledWith(1, endpoint, { complaint_due_at: iso })
     expect((wrapper.get('[data-testid="complaint-due-at"]').element as HTMLInputElement).value).toBe(deadline)
-    await wrapper.get('[data-testid="complaint-due-at"]').setValue('')
+    const input = wrapper.get<HTMLInputElement>('[data-testid="complaint-due-at"]')
+    await input.setValue('')
+    const reportValidity = vi.spyOn(input.element, 'reportValidity').mockReturnValueOnce(false)
+    await wrapper.get('[data-testid="case-save"]').trigger('click')
+    await flushPromises()
+    expect(mocks.patch).toHaveBeenCalledTimes(1)
+    reportValidity.mockRestore()
+
     await wrapper.get('[data-testid="case-save"]').trigger('click')
     await flushPromises()
     expect(mocks.patch).toHaveBeenNthCalledWith(2, endpoint, { complaint_due_at: '' })
