@@ -110,7 +110,7 @@ func stableInternbotProgressGroups(ctx context.Context, database *gorm.DB, event
 			// replay a differently shaped notice or block the tenant's queue.
 			if err := database.WithContext(ctx).Model(&models.CloudifyOrderEvent{}).
 				Where("tenant_id = ? AND id IN ? AND internbot_draft_status = ?", remaining[0].TenantID, frozenIDs, DeliveryPending).
-				Updates(map[string]any{"internbot_draft_status": DeliverySkipped, "internbot_draft_next_attempt_at": nil}).Error; err != nil {
+				Updates(map[string]any{"internbot_draft_status": DeliverySkipped, "internbot_draft_skip_reason": "incomplete_notice_group", "internbot_draft_next_attempt_at": nil}).Error; err != nil {
 				return nil, err
 			}
 			for _, id := range frozenIDs {

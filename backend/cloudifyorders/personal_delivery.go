@@ -22,26 +22,29 @@ type PersonalNoticeSender interface {
 
 // deliverPersonalDeliveryNotice uses the same settings as OA for customer
 // notices. Internbot makes supervisor drafts for order and delivery milestones.
-func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, settings Settings, sender InternbotDraftSender, event models.CloudifyOrderEvent, now time.Time) (string, bool, error) {
+func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, settings Settings, sender InternbotDraftSender, event models.CloudifyOrderEvent, now time.Time) (status, reason string, advanced bool, err error) {
 	notices, ok := sender.(PersonalNoticeSender)
-	if !ok || customerNoticeSkipReason(settings, event, now) != "" {
-		return DeliverySkipped, false, nil
+	if !ok {
+		return DeliverySkipped, "personal_notice_unavailable", false, nil
+	}
+	if reason := customerNoticeSkipReason(settings, event, now); reason != "" {
+		return DeliverySkipped, reason, false, nil
 	}
 	if needsCurrentOrderSnapshot(event.Kind) {
 		skip, err := checkOrderNoticeSnapshot(ctx, database, event.TenantID, event)
 		if err != nil || skip != "" {
-			return DeliverySkipped, false, err
+			return DeliverySkipped, skip, false, err
 		}
 	}
 	ma, err := exactOrderCustomerMA(ctx, database, event)
 	if err != nil || ma == "" {
-		return DeliverySkipped, false, err
+		return DeliverySkipped, "missing_exact_customer_ma", false, err
 	}
 	var progress internbotDraftProgress
 	if event.InternbotDraftProgress == "" {
 		recipients, err := sender.Recipients(ctx, event.TenantID, ma, event.CreatedAt)
 		if err != nil {
-			return "", false, err
+			return "", "", false, err
 		}
 		seen := map[string]bool{}
 		for _, recipient := range recipients {
@@ -56,7 +59,7 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 			}
 		}
 		if len(progress.Targets) == 0 {
-			return DeliverySkipped, false, nil
+			return DeliverySkipped, "no_personal_recipient", false, nil
 		}
 		if group, _ := ctx.Value(orderProgressGroupContextKey{}).([]models.CloudifyOrderEvent); len(group) > 1 {
 			for _, child := range group {
@@ -64,10 +67,10 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 			}
 		}
 		if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
-			return "", false, err
+			return "", "", false, err
 		}
 	} else if err := json.Unmarshal([]byte(event.InternbotDraftProgress), &progress); err != nil {
-		return "", false, fmt.Errorf("read personal Zalo delivery notice progress: %w", err)
+		return "", "", false, fmt.Errorf("read personal Zalo delivery notice progress: %w", err)
 	}
 	if len(progress.GroupEventIDs) == 0 {
 		if group, _ := ctx.Value(orderProgressGroupContextKey{}).([]models.CloudifyOrderEvent); len(group) > 1 {
@@ -75,11 +78,11 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 				progress.GroupEventIDs = append(progress.GroupEventIDs, child.ID)
 			}
 			if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
-				return "", false, err
+				return "", "", false, err
 			}
 		}
 	}
-	var advanced, sent, uncertain bool
+	var sent, uncertain bool
 	var retryErr error
 	for i := range progress.Targets {
 		target := &progress.Targets[i]
@@ -90,18 +93,18 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		}
 		current, err := LoadSettings(database.WithContext(ctx), event.TenantID)
 		if err != nil {
-			return "", advanced, err
+			return "", "", advanced, err
 		}
-		if customerNoticeSkipReason(current, event, now) != "" {
-			return DeliverySkipped, advanced, nil
+		if reason := customerNoticeSkipReason(current, event, now); reason != "" {
+			return DeliverySkipped, reason, advanced, nil
 		}
 		if needsCurrentOrderSnapshot(event.Kind) {
 			skip, err := checkOrderNoticeSnapshot(ctx, database, event.TenantID, event)
 			if err != nil {
-				return "", advanced, err
+				return "", "", advanced, err
 			}
 			if skip != "" {
-				return DeliverySkipped, advanced, nil
+				return DeliverySkipped, skip, advanced, nil
 			}
 		}
 		noticeEvent := event
@@ -113,12 +116,12 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		}
 		body, err := renderCustomerGroupNotice(ctx, current, noticeEvent, now, target.Recipient.HidePrices)
 		if err != nil {
-			return "", advanced, err
+			return "", "", advanced, err
 		}
 		if body == "" {
-			target.Stopped = DeliverySkipped
+			target.Stopped, target.SkipReason = DeliverySkipped, "empty_template"
 			if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
-				return "", advanced, err
+				return "", "", advanced, err
 			}
 			continue
 		}
@@ -136,7 +139,7 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 			target.Completed = true
 			advanced, sent = true, true
 		case errors.Is(err, ErrInternbotDraftTargetChanged):
-			target.Stopped = DeliverySkipped
+			target.Stopped, target.SkipReason = DeliverySkipped, "personal_target_changed"
 		case errors.Is(err, ErrInternbotDraftDeliveryUnknown):
 			target.Stopped = DeliveryFailed
 			uncertain = true
@@ -145,18 +148,18 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 			retryErr = err
 		}
 		if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
-			return "", advanced, err
+			return "", "", advanced, err
 		}
 	}
 	switch {
 	case retryErr != nil:
-		return "", advanced, retryErr
+		return "", "", advanced, retryErr
 	case uncertain:
-		return DeliveryFailed, advanced, nil
+		return DeliveryFailed, "", advanced, nil
 	case sent:
-		return DeliverySent, advanced, nil
+		return DeliverySent, "", advanced, nil
 	default:
-		return DeliverySkipped, advanced, nil
+		return DeliverySkipped, "", advanced, nil
 	}
 }
 

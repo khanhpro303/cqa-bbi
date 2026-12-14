@@ -689,6 +689,7 @@ import { ref, shallowRef, reactive, computed, onMounted } from 'vue'
 import { isAxiosError } from 'axios'
 import api from '../api'
 import CloudifyOrderWatchEvents, { type CloudifyWatchEvent } from './CloudifyOrderWatchEvents.vue'
+import { orderNoticeKinds as kindItems, deliveryNoticeKinds as deliveryKindItems } from './cloudifyOrderWatchKinds'
 import CloudifyPaymentProfiles, { type CloudifyPaymentProfile } from './CloudifyPaymentProfiles.vue'
 import CloudifySettingsHelp from './CloudifySettingsHelp.vue'
 import { useTenantEventRefresh } from '../composables/useTenantEvents'
@@ -744,18 +745,6 @@ interface DebtHoldResult {
   estimated: boolean
 }
 
-const kindItems = [
-  { title: 'Đơn mới', value: 'created' },
-  { title: 'Đã duyệt, bắt đầu soạn', value: 'order_approved' },
-  { title: 'Đã đóng gói', value: 'order_packed' },
-  { title: 'Đổi trạng thái', value: 'status_changed' },
-  { title: 'Đơn được sửa', value: 'updated' },
-]
-const deliveryKindItems = [
-  { title: 'Đơn lên bảng kê (đang giao)', value: 'delivery_started' },
-  { title: 'Bảng kê hoàn thành (đã giao)', value: 'delivery_completed' },
-  { title: 'Đổi trạng thái giao', value: 'delivery_status' },
-]
 const debtHoldModes = [
   { title: 'Tắt', value: 'off' },
   { title: 'Chạy thử · chỉ cảnh báo nhân viên', value: 'staff_only' },

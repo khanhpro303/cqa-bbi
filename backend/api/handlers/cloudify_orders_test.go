@@ -1,8 +1,12 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
+	"reflect"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -203,3 +207,49 @@ func TestApplyCloudifyDeliverySettings(t *testing.T) {
 }
 
 func deliveryEndpointText(s string) *string { return &s }
+
+func TestCloudifyWatchHistoryIncludesCompleteDeliveryOrderCodes(t *testing.T) {
+	database := facebookOAuthTestDatabase(t)
+	if err := database.AutoMigrate(&models.AppSetting{}, &models.CloudifyOrderWatch{}, &models.CloudifyOrderEvent{}); err != nil {
+		t.Fatal(err)
+	}
+	const tenant = "cloudify-history-codes"
+	const savedCodes = "DH0566033, DH0566062, DH0566067, DH0566070, DH0566071, DH0566072"
+	want := append(strings.Split(savedCodes, ", "), "DH0566088", "PXK008")
+	var lines []cloudifyorders.DeliveryLine
+	for _, code := range want[:len(want)-1] {
+		lines = append(lines, cloudifyorders.DeliveryLine{OrderCode: code, Address: "fixture-private-address"})
+	}
+	lines = append(lines, lines[0], cloudifyorders.DeliveryLine{SlipCode: "PXK008"})
+	data, err := json.Marshal(lines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	events := []models.CloudifyOrderEvent{
+		{ID: "history-full", TenantID: tenant, DedupKey: "full", Kind: cloudifyorders.KindDeliveryCompleted,
+			OrderCode: savedCodes, DeliveryData: string(data), CreatedAt: now},
+		{ID: "history-legacy", TenantID: tenant, DedupKey: "legacy", Kind: cloudifyorders.KindDeliveryCompleted,
+			OrderCode: savedCodes, CreatedAt: now.Add(-time.Minute)},
+	}
+	if err := database.Create(&events).Error; err != nil {
+		t.Fatal(err)
+	}
+	w, result := agentsTestRequest(t, GetCloudifyOrderWatch, http.MethodGet, "", tenant, "owner", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET history: %d %s", w.Code, w.Body.String())
+	}
+	var response struct {
+		Events []struct {
+			OrderCode  string
+			OrderCodes []string
+		}
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Events) != 2 || !reflect.DeepEqual(response.Events[0].OrderCodes, want) || response.Events[1].OrderCodes != nil ||
+		response.Events[1].OrderCode != savedCodes || strings.Contains(w.Body.String(), "fixture-private-address") {
+		t.Fatalf("history should expose full order aliases and keep private delivery lines out: %v", result["events"])
+	}
+}
