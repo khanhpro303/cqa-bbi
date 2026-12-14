@@ -80,7 +80,7 @@ export default {
   ag_field_tools: 'Công cụ MCP được gọi',
   ag_sepay_lookup: 'Tra cứu SePay',
   ag_sepay_lookup_hint: 'Tra cứu chỉ đọc giao dịch, dòng tiền và webhook trong chat riêng của nhân viên đã xác minh. Kết nối SePay tại Agents AI → Agent chuyên môn.',
-  ag_sepay_lookup_unavailable: 'Chỉ dùng cho agent chạy native có đối tượng phục vụ là Nhân viên.',
+  ag_sepay_lookup_unavailable: 'Chỉ dùng cho agent phục vụ riêng Nhân viên.',
   ag_group_internal_work: 'Việc nội bộ',
   ag_group_internal_work_hint: 'Dùng cho agent nhân viên (Đồng nghiệp) trong Bộ điều phối của kênh nội bộ. Đúng một agent nhân viên trong bộ được có công cụ Xác nhận giao việc; agent đó nhận mọi tin của nhân viên và tự quyết khi nào gọi công cụ.',
   ag_tools_all: 'Chọn hết',

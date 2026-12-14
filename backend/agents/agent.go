@@ -102,7 +102,8 @@ func (a Agent) Serves(audience string) bool {
 
 // SePayLookupEnabled is limited to agents that serve staff exclusively.
 func (a Agent) SePayLookupEnabled() bool {
-	return a.Options.SePayLookup && a.Audience == AudienceStaff && a.Runtime == RuntimeNative && a.Kind == ""
+	return a.Options.SePayLookup && a.Audience == AudienceStaff &&
+		(a.Runtime == RuntimeNative || a.Runtime == RuntimeLangflow) && a.Kind == ""
 }
 
 // HasTool reports whether the agent may call the MCP tool name.

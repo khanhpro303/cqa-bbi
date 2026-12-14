@@ -1364,6 +1364,50 @@ test('sends every selected product photo in order with its own delivery authoriz
   assert.deepEqual(authorizedTokens, [deliveryToken, deliveryToken, secondImageToken]);
 });
 
+test('sends the SePay report to the original direct chat without persisting its image bytes', { timeout: 9000 }, async (t) => {
+  configureTestChatbot(t);
+  const report = { ...knowledgeImage, filename: 'bao-cao-sepay.png', delivery_token: secondImageToken, ephemeral: true };
+  const data = Buffer.from(report.data_base64, 'base64');
+  const messages: unknown[] = [];
+  const authorized: string[] = [];
+  const messageID = '83001';
+  const turnKey = `user:20002:20002:${messageID}`;
+  const { account, listener, store } = await connectFixture(t, { ownId: '10001',
+    sendMessage: async (outbound: unknown, threadId: string, type: number) => {
+      assert.equal(threadId, '20002');
+      assert.equal(type, 0);
+      messages.push(outbound);
+      return typeof outbound === 'string' ? { message: { msgId: 83002 }, attachment: [] }
+        : { message: null, attachment: [{ msgId: 83003 }] };
+    },
+  });
+  t.mock.method(globalThis, 'fetch', async (_url: string, request: RequestInit) => {
+    const payload = JSON.parse(String(request.body));
+    if (!payload.delivery_part) {
+      assert.equal(payload.ephemeral_images, true);
+      return directReply({ reply: 'Báo cáo SePay', images: [report] });
+    }
+    const stored = (await store.getAccount(account.id))?.chatbotTurns?.[turnKey];
+    assert.equal(stored?.reply?.reply, 'Báo cáo SePay');
+    assert.equal(stored?.reply?.images, undefined);
+    if (payload.delivery_part === 'image') {
+      assert.equal(payload.delivery_digest, createHash('sha256').update(data).digest('hex'));
+    }
+    authorized.push(payload.delivery_token);
+    return Response.json({ allowed: true });
+  });
+
+  await listener.message(directMessage(messageID));
+
+  assert.deepEqual(authorized, [deliveryToken, secondImageToken]);
+  assert.deepEqual(messages, [
+    'Báo cáo SePay',
+    { msg: 'Báo cáo dòng tiền SePay', attachments: [{ filename: report.filename, data, metadata: { totalSize: data.length, width: 1, height: 1 } }] },
+  ]);
+  const stored = (await store.getAccount(account.id))?.chatbotTurns?.[turnKey];
+  assert.equal(stored?.reply?.images, undefined);
+});
+
 test('skips a denied product photo and still sends a later authorized photo', { timeout: 9000 }, async (t) => {
   configureTestChatbot(t);
   const deniedToken = 'denied-delivery-token-at-least-16';

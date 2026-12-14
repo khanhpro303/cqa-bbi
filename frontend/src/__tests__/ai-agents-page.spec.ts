@@ -379,7 +379,7 @@ describe('Agent editor', () => {
     expect(mocks.post).toHaveBeenCalledWith('/tenants/tenant-1/ai-agents', expect.objectContaining({ runtime: 'native', provider: '9router', model: 'cx/gpt-5' }))
   })
 
-  it('enables SePay only for native staff agents and saves it as an agent option', async () => {
+  it('preserves the SePay option across runtimes for staff-only agents', async () => {
     const wrapper = shallowMount(AgentEditorDialog, {
       props: { ...base, runtimes: ['langflow', 'native'], modelValue: true, agentId: '' },
       global: {
@@ -400,12 +400,13 @@ describe('Agent editor', () => {
     expect(sepay().element.disabled).toBe(true)
     vm.draft.audience = 'staff'
     await flushPromises()
-    expect(sepay().element.disabled).toBe(true)
-    vm.draft.runtime = 'native'
-    await flushPromises()
     expect(sepay().element.disabled).toBe(false)
     expect(sepay().element.checked).toBe(false)
     await sepay().setValue(true)
+    vm.draft.runtime = 'native'
+    await flushPromises()
+    expect(sepay().element.disabled).toBe(false)
+    expect(sepay().element.checked).toBe(true)
 
     vm.draft.name = 'Bot nội bộ'
     vm.draft.key = 'bot-noi-bo'

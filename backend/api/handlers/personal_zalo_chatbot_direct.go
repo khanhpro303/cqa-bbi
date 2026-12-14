@@ -61,6 +61,8 @@ type personalZaloDirectGrant struct {
 	reconciliationGuide   string
 	reconciliationCurrent string
 	reconciliationConfig  *config.Config
+	sepayAgent            agents.Agent
+	sepaySigningKey       string
 }
 
 // preparePersonalZaloDirectGrant builds a verified 1:1 turn. plan says who
@@ -182,6 +184,12 @@ func preparePersonalZaloDirectGrant(ctx context.Context, cfg *config.Config, req
 		}
 		grant.showImages = plan.UsesRule(engine.PromptPZKnowledgeImages)
 	}
+	if !draft && !native && plan.Mode == agents.ModeAgent && identity.AgentType == agents.TierPrivate &&
+		req.SchemaVersion == personalZaloDirectProtocol && req.ThreadType == personalZaloThreadUser &&
+		req.SenderID != "" && req.SenderID == req.ThreadID && req.SenderID != req.AccountExternalID && plan.Selection.Agent.SePayLookupEnabled() {
+		grant.sepayAgent = plan.Selection.Agent
+		grant.sepaySigningKey = cfg.EncryptionKey
+	}
 	if plan.Mode == agents.ModeAgent && grant.agentToken == "" {
 		return grant, errors.New("specialist scoped agent token is unavailable")
 	}
@@ -232,8 +240,9 @@ func (g personalZaloDirectGrant) stillAuthorized(ctx context.Context, req person
 }
 
 type personalZaloImageSelection struct {
-	knowledgeIDs []string
-	products     []models.ProductAdvisoryImage
+	knowledgeIDs   []string
+	products       []models.ProductAdvisoryImage
+	sepayReportPNG []byte
 }
 
 func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRunner, channel models.Channel, req personalZaloChatbotRequest) (string, personalZaloImageSelection, error) {
@@ -307,8 +316,11 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 	}
 	input, prompt = engine.AddERPLookupInstructions(input, prompt, g.erpPermissions, strings.HasPrefix(g.turnID, internbotERPReadPrefix), promotion.Lookup)
 	input, prompt = promotion.AddFallback(input, prompt)
-	result, err := langflow.RunFlowWithCustomerUsage(ctx, g.flowScope, g.flowScope, input, g.flow.APIURL, g.flow.APIKey, g.flowID,
-		g.customer, g.permission, g.agentToken, prompt)
+	result, err := agents.RunZaloSePayLangflow(ctx, langflow, g.flow, agents.RunInput{
+		Agent: g.sepayAgent, Tier: agents.TierPrivate, SessionID: g.flowScope, SenderID: g.flowScope,
+		Input: input, SystemPrompt: prompt, PermissionToken: g.permission, AgentToken: g.agentToken,
+		CustomerCode: g.customer, FlowID: g.flowID,
+	}, g.sepaySigningKey)
 	if _, handled := finishPersonalZaloReconciliation(context.WithoutCancel(ctx), g.reconciliationConfig, g.reconciliationID); handled {
 		return "", personalZaloImageSelection{}, errPersonalZaloReconciliationHandled
 	}
@@ -325,7 +337,7 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 		return personalZaloERPUnavailable, personalZaloImageSelection{}, nil
 	}
 	text, productImages := workers.ParsePersonalZaloProductAdviceImages(result.Text, productCandidates)
-	images := personalZaloImageSelection{products: productImages}
+	images := personalZaloImageSelection{products: productImages, sepayReportPNG: result.SePayReportPNG}
 	if g.showImages {
 		text, images.knowledgeIDs = engine.ParsePersonalZaloKnowledgeImageReply(text)
 	} else {

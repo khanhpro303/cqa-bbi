@@ -1,6 +1,13 @@
 import type { GatewayAttachment } from '../types.js';
 
 const maxAttachmentURLLength = 2_048;
+export const sePayReportImageCaption = 'Báo cáo dòng tiền SePay';
+
+export function isSePayReportImage(content: unknown): boolean {
+  if (!content || typeof content !== 'object') return false;
+  const { description, caption, desc } = content as Record<string, unknown>;
+  return [description, caption, desc].includes(sePayReportImageCaption);
+}
 const reconciliationPDF = /^DoiSoat_Thang(?:[1-9]|1[0-2])_[A-Z0-9]{4}_XuatNgay_\d{8}_\d{4}\.pdf$/;
 
 export function detectContentType(msgType: string | undefined, content: unknown): string {

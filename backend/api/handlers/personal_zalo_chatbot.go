@@ -49,6 +49,7 @@ type personalZaloChatbotRequest struct {
 	GroupWakeText     *string   `json:"group_wake_text,omitempty"`
 	InternbotText     string    `json:"internbot_text,omitempty"` // Group question after interpreting native Zalo tags.
 	MultipleImages    bool      `json:"multiple_images,omitempty"`
+	EphemeralImages   bool      `json:"ephemeral_images,omitempty"`
 	SupportsInternbot bool      `json:"supports_internbot,omitempty"`
 	SourceName        string    `json:"source_name,omitempty" binding:"max=128"`
 	SenderName        string    `json:"sender_name,omitempty" binding:"max=128"`
@@ -946,7 +947,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			reply = strings.TrimSpace(reply[:personalZaloTextBoundary(reply, personalZaloTextLimit-1)]) + "…"
 		}
 		response := gin.H{"reply": reply}
-		if !handover {
+		if !handover && !complaintTurn && len(imageSelection.sepayReportPNG) > 0 {
+			if image, ok := personalZaloSePayImage(ctx, cfg.EncryptionKey, req, identity.AgentType, agentPlan.Selection.Agent.ID, imageSelection.sepayReportPNG); ok {
+				response["images"] = []personalZaloKnowledgeImage{image}
+			}
+		} else if !handover {
 			images := personalZaloProductReplyImages(ctx, directGrant.advicePermissions, imageSelection.products)
 			if len(images) == 0 {
 				images = personalZaloKnowledgeReplyImages(ctx, req.TenantID, identity.AgentType, imageSelection.knowledgeIDs)
@@ -1039,6 +1044,7 @@ func personalZaloWorkReplyHasNoPendingInteraction(ctx context.Context, req perso
 type personalZaloKnowledgeImage struct {
 	ID            string `json:"id"`
 	DeliveryToken string `json:"delivery_token,omitempty"`
+	Ephemeral     bool   `json:"ephemeral,omitempty"`
 	channels.ZaloImage
 	product bool
 }

@@ -2,8 +2,10 @@ package handlers
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -59,6 +61,63 @@ func dashboardRecentClassificationQuery(database *gorm.DB, tenantID string, from
 		Joins("LEFT JOIN conversations ON conversations.id = job_results.conversation_id").
 		Where("job_results.tenant_id = ? AND job_results.result_type = 'classification_tag' AND job_results.created_at >= ? AND job_results.created_at < ?", tenantID, from, to).
 		Order("job_results.created_at DESC").Limit(dashboardRecentActivityLimit)
+}
+
+type dashboardDayCost struct {
+	Date         string  `json:"date"`
+	TotalCost    float64 `json:"total_cost"`
+	InputTokens  int64   `json:"input_tokens"`
+	OutputTokens int64   `json:"output_tokens"`
+	CallCount    int64   `json:"call_count"`
+}
+
+type dashboardCostSummary struct {
+	Period float64
+	Today  float64
+	Month  float64
+	ByDay  []dashboardDayCost
+}
+
+func dashboardAICosts(database *gorm.DB, tenantID string, today, from, to time.Time) (dashboardCostSummary, error) {
+	var costs dashboardCostSummary
+	if err := database.Model(&models.AIUsageLog{}).
+		Where("tenant_id = ? AND created_at >= ? AND created_at < ?", tenantID, from, to).
+		Select("COALESCE(SUM(cost_usd), 0)").Scan(&costs.Period).Error; err != nil {
+		return costs, err
+	}
+
+	// Bind tenant midnights as time values so the driver uses the same timezone
+	// as it does when writing created_at. Calendar days can be 23 or 25 hours.
+	const daysBack = 30
+	var columns strings.Builder
+	columns.WriteString("CASE")
+	var args []any
+	for offset := -daysBack; offset <= 0; offset++ {
+		columns.WriteString(" WHEN created_at < ? THEN ?")
+		args = append(args, today.AddDate(0, 0, offset+1), today.AddDate(0, 0, offset).Format(time.DateOnly))
+	}
+	columns.WriteString(" END AS date, SUM(cost_usd) AS total_cost, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens, COUNT(*) AS call_count")
+	if err := database.Model(&models.AIUsageLog{}).
+		Where("tenant_id = ? AND created_at >= ? AND created_at < ?", tenantID, today.AddDate(0, 0, -daysBack), today.AddDate(0, 0, 1)).
+		Select(columns.String(), args...).Group("date").Order("date DESC").Find(&costs.ByDay).Error; err != nil {
+		return costs, err
+	}
+
+	// The daily window covers the whole current month. Use the same rows for
+	// the headline totals and the table so new usage cannot make them disagree.
+	todayDate := today.Format(time.DateOnly)
+	monthStart := today.Format("2006-01") + "-01"
+	for _, day := range costs.ByDay {
+		if day.Date == todayDate {
+			costs.Today = day.TotalCost
+		}
+		if day.Date >= monthStart {
+			costs.Month += day.TotalCost
+		}
+	}
+	// Match the precision of the cost_usd decimal column after summing floats.
+	costs.Month = math.Round(costs.Month*1_000_000) / 1_000_000
+	return costs, nil
 }
 
 func GetDashboard(c *gin.Context) {
@@ -117,32 +176,11 @@ func GetDashboard(c *gin.Context) {
 	var classRecent []ClassificationItem
 	dashboardRecentClassificationQuery(db.DB, tenantID, from, to).Find(&classRecent)
 
-	// AI cost
-	var costPeriod float64
-	db.DB.Model(&models.AIUsageLog{}).Where("tenant_id = ? AND created_at >= ? AND created_at < ?", tenantID, from, to).
-		Select("COALESCE(SUM(cost_usd), 0)").Scan(&costPeriod)
-
-	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
-	var costMonth float64
-	db.DB.Model(&models.AIUsageLog{}).Where("tenant_id = ? AND created_at >= ?", tenantID, monthStart).
-		Select("COALESCE(SUM(cost_usd), 0)").Scan(&costMonth)
-
-	// Cost by day
-	type DayCost struct {
-		Date         string  `json:"date"`
-		TotalCost    float64 `json:"total_cost"`
-		InputTokens  int64   `json:"input_tokens"`
-		OutputTokens int64   `json:"output_tokens"`
-		CallCount    int64   `json:"call_count"`
+	costs, err := dashboardAICosts(db.DB, tenantID, today, from, to)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "dashboard_query_failed"})
+		return
 	}
-	var costByDay []DayCost
-	thirtyDaysAgo := today.Add(-30 * 24 * time.Hour)
-	db.DB.Model(&models.AIUsageLog{}).
-		Where("tenant_id = ? AND created_at >= ?", tenantID, thirtyDaysAgo).
-		Select("DATE(created_at) as date, SUM(cost_usd) as total_cost, SUM(input_tokens) as input_tokens, SUM(output_tokens) as output_tokens, COUNT(*) as call_count").
-		Group("DATE(created_at)").
-		Order("date DESC").
-		Scan(&costByDay)
 
 	// Messages by day (with chat count + reply count)
 	type DayMessages struct {
@@ -152,6 +190,7 @@ func GetDashboard(c *gin.Context) {
 		ReplyCount int64  `json:"reply_count"` // agent replies
 	}
 	var messagesByDay []DayMessages
+	thirtyDaysAgo := today.Add(-30 * 24 * time.Hour)
 	db.DB.Model(&models.Message{}).
 		Where("tenant_id = ? AND sent_at >= ?", tenantID, thirtyDaysAgo).
 		Select(`DATE(sent_at) as date,
@@ -187,9 +226,10 @@ func GetDashboard(c *gin.Context) {
 		"conversations_by_channel": channelCounts,
 		"qc_alerts":                qcAlerts,
 		"classification_recent":    classRecent,
-		"cost_today":               costPeriod,
-		"cost_this_month":          costMonth,
-		"cost_by_day":              costByDay,
+		"cost_period":              costs.Period,
+		"cost_today":               costs.Today,
+		"cost_this_month":          costs.Month,
+		"cost_by_day":              costs.ByDay,
 		"messages_by_day":          messagesByDay,
 		"exchange_rate":            exchangeRate,
 		"banner_offsets":           bannerOffsets,

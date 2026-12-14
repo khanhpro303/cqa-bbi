@@ -28,7 +28,7 @@ import {
   type PersonalZaloInternbotReply,
 } from '../chatbot/cqa-chatbot-client.js';
 import { FloodDetector, RateLimiter, SelfEchoShield } from '../chatbot/zalo-message-guards.js';
-import { customerDebtDeliveryFilenameFromContent, reconciliationDeliveryFilename, reconciliationDeliveryFilenameFromContent } from './helpers.js';
+import { customerDebtDeliveryFilenameFromContent, reconciliationDeliveryFilename, reconciliationDeliveryFilenameFromContent, sePayReportImageCaption } from './helpers.js';
 import { attachZaloListener, type ChatbotSelfMessage } from './listener.js';
 import {
   cachedRosterThreadName, captureRoster, hasGroupMembership, lookupRosterDisplayName, normalizeRosterDisplayName, probeRoster,
@@ -220,7 +220,7 @@ function noteManualActivity(guards: AccountChatbotGuards, threadKey: string, now
 }
 
 type ChatbotOutboundMessage = string | {
-  msg: '';
+  msg: '' | typeof sePayReportImageCaption;
   attachments: [{
     data: Buffer;
     filename: ChatbotReplyImage['filename'];
@@ -1632,7 +1632,9 @@ export class ZaloAccountPool {
       } catch (error) {
         if (invoked) {
           await this.store.updateChatbotTurn(accountId, messageId, workReceiptPending ? 'internbot_receipt' : 'unknown', {
-            lastError: String(error), ...retainReply(),
+            lastError: typeof outbound !== 'string' && outbound.msg === sePayReportImageCaption
+              ? 'sepay_report_delivery_unconfirmed' : String(error),
+            ...retainReply(),
           });
           return 'unknown';
         }
@@ -1648,7 +1650,7 @@ export class ZaloAccountPool {
       for (const image of images) {
         if (active.cancelled) return { outcome: 'cancelled' };
         const imageOutcome = await send({
-          msg: '',
+          msg: image.ephemeral ? sePayReportImageCaption : '',
           attachments: [{
             data: image.data,
             filename: image.filename,
@@ -1687,7 +1689,7 @@ export class ZaloAccountPool {
       candidates: new Set(),
       matches: typeof outbound === 'string'
         ? (event) => event.contentType === 'text' && event.text === outbound
-        : (event) => event.contentType === 'image' && !event.description,
+        : (event) => event.contentType === 'image' && (event.description ?? '') === outbound.msg,
     };
     active.pendingEcho = pending;
     let messageId = '';
@@ -2062,11 +2064,12 @@ function restoreInternbotReply(reply: GatewayInternbotReply): PersonalZaloIntern
 }
 
 function storeChatbotReply(reply: PersonalZaloChatbotReply, includeImages = true): GatewayChatbotReply {
+  const images = includeImages ? reply.images?.filter((image) => !image.ephemeral) : undefined;
   return {
     reply: reply.reply,
     deliveryToken: reply.deliveryToken,
     deliveryReceipt: reply.deliveryReceipt,
-    images: includeImages ? reply.images?.map((image) => ({
+    images: images?.length ? images.map((image) => ({
       filename: image.filename,
       mediaType: image.filename.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg',
       width: image.width,

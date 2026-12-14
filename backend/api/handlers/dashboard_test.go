@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +28,79 @@ func TestDashboardDateRangeVietnam(t *testing.T) {
 		if _, _, err := dashboardDateRange(now, dates[0], dates[1], pkg.VNLocation); err == nil {
 			t.Fatalf("accepted invalid dates: %v", dates)
 		}
+	}
+}
+
+func TestDashboardAICostsMySQL(t *testing.T) {
+	dsn := os.Getenv("CQA_TEST_MYSQL_DSN")
+	if dsn == "" {
+		t.Skip("CQA_TEST_MYSQL_DSN not set")
+	}
+	database, err := gorm.Open(mysql.Open(dsn), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := database.AutoMigrate(&models.AIUsageLog{}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct{ timezone, date string }{
+		{"Asia/Ho_Chi_Minh", "2026-12-14"},
+		{"America/New_York", "2026-03-08"}, // 23-hour day
+	} {
+		t.Run(tc.timezone, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.timezone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			today, err := time.ParseInLocation(time.DateOnly, tc.date, loc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			monthStart := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, loc)
+			tomorrow := today.AddDate(0, 0, 1)
+			tenant, otherTenant := pkg.NewUUID(), pkg.NewUUID()
+			rows := []models.AIUsageLog{
+				{TenantID: tenant, CreatedAt: today.AddDate(0, 0, -30).Add(-time.Millisecond), CostUSD: 64},
+				{TenantID: tenant, CreatedAt: monthStart.Add(-time.Millisecond), CostUSD: 16},
+				{TenantID: tenant, CreatedAt: monthStart, CostUSD: 8.2},
+				{TenantID: tenant, CreatedAt: today.Add(-time.Millisecond), CostUSD: 4.1},
+				{TenantID: tenant, CreatedAt: today, CostUSD: 1},
+				{TenantID: tenant, CreatedAt: tomorrow.Add(-time.Millisecond), CostUSD: 2},
+				{TenantID: tenant, CreatedAt: tomorrow, CostUSD: 32},
+				{TenantID: otherTenant, CreatedAt: today, CostUSD: 64},
+			}
+			for i := range rows {
+				rows[i].ID = pkg.NewUUID()
+				rows[i].InputTokens, rows[i].OutputTokens = 10, 5
+			}
+			t.Cleanup(func() {
+				if err := database.Where("tenant_id IN ?", []string{tenant, otherTenant}).Delete(&models.AIUsageLog{}).Error; err != nil {
+					t.Error(err)
+				}
+			})
+			if err := database.Create(&rows).Error; err != nil {
+				t.Fatal(err)
+			}
+
+			// A historical filter stops before today. The day and month totals still include it.
+			got, err := dashboardAICosts(database, tenant, today, today.AddDate(0, 0, -27).UTC(), today.UTC())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Period != 28.3 || got.Today != 3 || got.Month != 15.3 {
+				t.Fatalf("unexpected totals: %+v", got)
+			}
+			want := []dashboardDayCost{
+				{Date: tc.date, TotalCost: 3, InputTokens: 20, OutputTokens: 10, CallCount: 2},
+				{Date: today.AddDate(0, 0, -1).Format(time.DateOnly), TotalCost: 4.1, InputTokens: 10, OutputTokens: 5, CallCount: 1},
+				{Date: monthStart.Format(time.DateOnly), TotalCost: 8.2, InputTokens: 10, OutputTokens: 5, CallCount: 1},
+				{Date: monthStart.AddDate(0, 0, -1).Format(time.DateOnly), TotalCost: 16, InputTokens: 10, OutputTokens: 5, CallCount: 1},
+			}
+			if !slices.Equal(got.ByDay, want) {
+				t.Fatalf("daily rows: got %+v, want %+v", got.ByDay, want)
+			}
+		})
 	}
 }
 

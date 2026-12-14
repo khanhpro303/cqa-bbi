@@ -80,7 +80,7 @@ export default {
   ag_field_tools: 'MCP tools it may call',
   ag_sepay_lookup: 'SePay lookup',
   ag_sepay_lookup_hint: 'Read transactions, cash flow and webhook history in private chats with verified employees. Connect SePay under Agents AI → Agents.',
-  ag_sepay_lookup_unavailable: 'Available to native agents with the Staff audience.',
+  ag_sepay_lookup_unavailable: 'Available to agents that serve staff exclusively.',
   ag_group_internal_work: 'Internal work',
   ag_group_internal_work_hint: 'For the staff agent (Đồng nghiệp) in an internal channel team. Exactly one staff agent in that team may hold Confirm an assignment; it gets every staff message and decides when to call tools.',
   ag_tools_all: 'Select all',

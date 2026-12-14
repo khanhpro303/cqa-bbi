@@ -18,7 +18,7 @@ import (
 // a turn (reply parsing, cost logs) works with.
 func (r RunResult) LangflowResult() engine.LangflowResult {
 	return engine.LangflowResult{
-		Text: r.Text, Provider: r.Usage.Provider, Model: r.Usage.Model,
+		Text: r.Text, Provider: r.Usage.Provider, Model: r.Usage.Model, SePayReportPNG: r.SePayReportPNG,
 		InputTokens: r.Usage.InputTokens, OutputTokens: r.Usage.OutputTokens,
 		HasUsage: r.Usage.HasUsage, ReportedCostUSD: r.Usage.ReportedCostUSD,
 	}

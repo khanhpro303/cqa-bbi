@@ -386,3 +386,30 @@ test('skill PDF links are redacted on live and replay while manually sent PDFs r
     assert.deepEqual(thread?.messages[id].attachments, [{ type: 'file', url: manualContent.href, name: filename }]);
   }
 });
+
+test('private SePay photo links are redacted in live echoes and history', async (t) => {
+  const { store, account } = await fixture(t);
+  const socket = Object.assign(new EventEmitter(), { start: () => undefined });
+  attachZaloListener({ accountId: account.id, ownId: '10001', api: { listener: socket }, store,
+    onDisconnected: async () => undefined });
+  const report = { description: 'Báo cáo dòng tiền SePay', href: 'https://files.example.invalid/private-sepay' };
+  const manual = { description: 'Ảnh sản phẩm', href: 'https://files.example.invalid/manual-photo' };
+  const message = { isSelf: true, type: 0, threadId: '20002', data: {
+    msgId: '71001', uidFrom: '10001', msgType: 'share.photo', ts: String(Date.now()), content: report,
+  } };
+  for (const onMessage of socket.listeners('message')) {
+    await onMessage(message);
+    await onMessage({ ...message, data: { ...message.data, msgId: '71003', content: manual } });
+  }
+  for (const onHistory of socket.listeners('old_messages')) {
+    await onHistory([{ ...message, data: { ...message.data, msgId: '71002',
+      content: { desc: report.description, href: report.href } } }]);
+  }
+  const thread = (await store.getAccount(account.id))?.threads['user:20002'];
+  for (const id of ['71001', '71002']) {
+    assert.equal(thread?.messages[id].content, '[Ảnh báo cáo SePay]');
+    assert.deepEqual(thread?.messages[id].attachments, []);
+  }
+  assert.ok(!JSON.stringify(thread).includes('private-sepay'));
+  assert.deepEqual(thread?.messages['71003'].attachments, [{ type: 'image', url: manual.href }]);
+});

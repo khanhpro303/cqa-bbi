@@ -10,8 +10,10 @@ import {
   fileLabelFromContent,
   imageAttachmentsFromContent,
   imageCaptionFromContent,
+  isSePayReportImage,
   messageContentToString,
   reconciliationDeliveryFilenameFromContent,
+  sePayReportImageCaption,
   videoAttachmentsFromContent,
   videoCaptionFromContent,
 } from './helpers.js';
@@ -192,11 +194,15 @@ async function persistMessage(
     if (customerDebtDeliveryFilenameFromContent(rawContent)) privateReport = '[Tệp công nợ]';
     else if (reconciliationDeliveryFilenameFromContent(rawContent)) privateReport = '[Tệp đối soát]';
   }
-  const attachments = contentType === 'image' ? imageAttachmentsFromContent(rawContent) :
+  const imageCaption = contentType === 'image' ? imageCaptionFromContent(rawContent) : '';
+  if (message.isSelf && message.type === 0 && contentType === 'image' && isSePayReportImage(rawContent)) {
+    privateReport = '[Ảnh báo cáo SePay]';
+  }
+  const attachments = privateReport ? [] : contentType === 'image' ? imageAttachmentsFromContent(rawContent) :
     contentType === 'video' ? videoAttachmentsFromContent(rawContent) :
-    contentType === 'file' && !privateReport ? fileAttachmentsFromContent(rawContent) : [];
+    contentType === 'file' ? fileAttachmentsFromContent(rawContent) : [];
   const content = privateReport ? privateReport : contentType === 'image'
-    ? imageCaptionFromContent(rawContent)
+    ? imageCaption
     : contentType === 'video'
       ? videoCaptionFromContent(rawContent)
     : contentType === 'file'
@@ -282,11 +288,13 @@ export function attachZaloListener(ctx: ListenerContext): void {
       if (!isCurrent()) return;
       if (onSelfMessage && message.isSelf && (message.type === 0 || message.type === 1)) {
         const content = message.data?.content;
+        const contentType = detectContentType(message.data?.msgType, content);
+        const sePayReport = message.type === 0 && contentType === 'image' && isSePayReportImage(content);
         await onSelfMessage(String(message.threadId || ''), message.type === 1 ? 'group' : 'user', {
           id: String(message.data?.msgId ?? ''),
-          contentType: detectContentType(message.data?.msgType, content),
-          text: messageContentToString(content),
-          description: typeof content?.description === 'string' ? content.description : undefined,
+          contentType,
+          text: sePayReport ? sePayReportImageCaption : messageContentToString(content),
+          description: sePayReport ? sePayReportImageCaption : typeof content?.description === 'string' ? content.description : undefined,
         });
       }
       const persisted = await persistMessage(store, accountId, ownId, api, message, Boolean(onLiveMessage), isCurrent);

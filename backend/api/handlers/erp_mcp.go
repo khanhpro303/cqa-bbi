@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/reconciliation"
+	"github.com/vietbui/chat-quality-agent/sepay"
 )
 
 type erpMCPTool struct {
@@ -226,6 +227,7 @@ func ERPMCP(c *gin.Context) {
 		reply(gin.H{})
 	case "tools/list":
 		listed := turn.filter(erpMCPListedTools(tenantID, agentType, preview, personalComplaint))
+		listed = append(listed, visibleSePayLangflowTools(c.Request.Context(), turn.permissions)...)
 		listed = append(listed, visibleDongNghiepMCPTools(c.Request.Context(), tenantID, agentType, turn)...)
 		if turn.permissions != nil && !engine.IncomingStockToolAllowed(turn.permissions) {
 			listed = slices.DeleteFunc(listed, func(tool erpMCPTool) bool { return tool.Name == engine.ToolLookupIncomingStock })
@@ -276,6 +278,14 @@ func ERPMCP(c *gin.Context) {
 		timing = startERPToolTiming(c, started, params.Name, "mcp", turn.permissions)
 		if timing != nil {
 			defer timing.log()
+		}
+		if sepay.IsTool(params.Name) || params.Name == agents.SePayReportTool {
+			reply(handleSePayLangflowTool(c.Request.Context(), turn.permissions, params.Name, params.Arguments))
+			return
+		}
+		if agents.ToolWrites(params.Name) && agents.SePayLangflowWritesBlocked(c.Request.Context(), turn.permissions) {
+			reply(erpMCPResult([]byte(`{"error":"sepay_read_only","message":"Lượt tra cứu SePay chỉ được đọc dữ liệu và trả lời trong cuộc trò chuyện này."}`), true))
+			return
 		}
 		if refusal := turn.refuse(params.Name); refusal != "" {
 			toolStatus = "blocked"

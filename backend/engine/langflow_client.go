@@ -317,7 +317,9 @@ func (l *LangflowClient) runFlowWithOverrides(ctx context.Context, sessionID, za
 // parsed from the Langflow response. HasUsage is true only when real usage
 // figures were found; callers should fall back to estimation otherwise.
 type LangflowResult struct {
-	Text            string
+	Text string
+	// SePayReportPNG stays in memory for the verified staff reply.
+	SePayReportPNG  []byte `json:"-"`
 	InputTokens     int
 	OutputTokens    int
 	Model           string

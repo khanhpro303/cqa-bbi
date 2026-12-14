@@ -48,6 +48,7 @@ export interface ChatbotReplyImage {
   height: number;
   data: Buffer;
   deliveryToken?: string;
+  ephemeral?: true;
 }
 
 export interface PersonalZaloChatbotReply {
@@ -308,7 +309,10 @@ export function buildChatbotRequest(
     const sourceName = message.threadType === 'group' ? chatbotDisplayName(message.groupName) : senderName;
     if (senderName) payload.sender_name = senderName;
     if (sourceName) payload.source_name = sourceName;
-    if (message.threadType === 'user') payload.multiple_images = true;
+    if (message.threadType === 'user') {
+      payload.multiple_images = true;
+      if (!internbotOnly) payload.ephemeral_images = true;
+    }
     const zaloReply = resolvedZaloReply(account, message);
     if (zaloReply) payload.zalo_reply = zaloReply;
     const zaloReplyChain = resolvedZaloReplyChain(account, message);
@@ -982,7 +986,7 @@ function decodeInternbotReply(
       typeof text !== 'string' || !text.trim() || text.length > 2_000) return null;
   const deliveries = Array.isArray(images) ? images.flatMap((value) => {
     const image = decodeReplyImage(value);
-    if (!image?.deliveryToken) return [];
+    if (!image?.deliveryToken || image.ephemeral) return [];
     return [{ ...image, deliveryToken: image.deliveryToken }];
   }) : [];
   return { groupId: group_id, text, token, images: deliveries, ...(work_event_receipt === true && { workEventReceipt: true }) };
@@ -1121,7 +1125,7 @@ export async function authorizePersonalZaloGroupAccess(
 
 function decodeReplyImage(value: unknown): ChatbotReplyImage | null {
   if (!value || typeof value !== 'object') return null;
-  const { filename, media_type, width, height, data_base64, delivery_token } = value as Record<string, unknown>;
+  const { filename, media_type, width, height, data_base64, delivery_token, ephemeral } = value as Record<string, unknown>;
   if (typeof filename !== 'string' || filename.trim() !== filename || !/^[a-z\d_-]{1,80}\.(?:jpe?g|png)$/i.test(filename) ||
       typeof width !== 'number' || !Number.isSafeInteger(width) || width <= 0 ||
       typeof height !== 'number' || !Number.isSafeInteger(height) || height <= 0 ||
@@ -1140,8 +1144,10 @@ function decodeReplyImage(value: unknown): ChatbotReplyImage | null {
   if (!isPNG && !isJPEG) return null;
   if (delivery_token !== undefined &&
       (typeof delivery_token !== 'string' || delivery_token.length < 16 || delivery_token.length > 4_096)) return null;
+  if (ephemeral === true && (!isPNG || typeof delivery_token !== 'string')) return null;
   return { filename: filename as ChatbotReplyImage['filename'], width, height, data,
-    ...(typeof delivery_token === 'string' ? { deliveryToken: delivery_token } : {}) };
+    ...(typeof delivery_token === 'string' ? { deliveryToken: delivery_token } : {}),
+    ...(ephemeral === true ? { ephemeral } : {}) };
 }
 
 export async function acknowledgePersonalZaloChatbotDelivery(
