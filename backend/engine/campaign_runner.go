@@ -63,9 +63,10 @@ func prepareCampaignBroadcast(ctx context.Context, campaignID, tenantID string) 
 	}
 
 	// Guard: the channel must exist and be active, otherwise webhook/automation is off.
-	// Debt notices may also go out through a personal Zalo channel.
+	// Debt notices and product offers may also go out through a personal
+	// Zalo channel.
 	channelTypes := []string{"zalo_oa"}
-	if campaign.Debt != nil {
+	if campaign.Debt != nil || campaign.Offer != nil {
 		channelTypes = append(channelTypes, personalZaloChannelType)
 	}
 	var channel models.Channel

@@ -146,6 +146,7 @@ func main() {
 	// Start scheduler
 	engine.RegisterCampaignOfferSources(recommend.MatchSalesOffer, handlers.LoadCampaignOfferDocumentText)
 	handlers.RegisterCampaignDebtSender(cfg)
+	handlers.RegisterCampaignOfferSender(cfg)
 	scheduler, err := engine.NewScheduler(cfg)
 	if err != nil {
 		log.Fatalf("Failed to create scheduler: %v", err)

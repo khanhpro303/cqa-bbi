@@ -51,8 +51,8 @@
                 density="comfortable"
                 prepend-inner-icon="mdi-message-text"
                 :rules="[v => !!v || $t('required')]"
-                :hint="form.debt ? $t('campaign_debt_channel_hint') : undefined"
-                :persistent-hint="!!form.debt"
+                :hint="form.debt ? $t('campaign_debt_channel_hint') : form.offer ? $t('campaign_offer_channel_hint') : undefined"
+                :persistent-hint="!!form.debt || !!form.offer"
               />
             </v-form>
           </template>
@@ -385,9 +385,9 @@ const campaignKind = computed<CampaignKind>({
     }
   },
 })
-// Broadcasts and offers go through Zalo OA; debt notices may also use personal Zalo.
+// Broadcasts go through Zalo OA; offers and debt notices may also use personal Zalo.
 const isInternalDelivery = computed(() => form.value.followUp?.trigger === 'delivery_created')
-const channelOptions = computed(() => form.value.debt || form.value.followUp
+const channelOptions = computed(() => form.value.debt || form.value.offer || form.value.followUp
   ? props.channels
   : props.channels.filter((channel) => channel.channelType === 'zalo_oa'))
 const selectedChannel = computed(() => channelOptions.value.find((channel) => channel.id === form.value.channelId))
@@ -427,7 +427,10 @@ const scheduleGroups = computed(() => {
       (group.channelId === form.value.channelId || (!personal && !group.channelId)))
   }
   if (!form.value.offer) return props.groups
-  return props.groups.filter((group) => group.zaloGroupId && (!group.channelId || group.channelId === form.value.channelId))
+  // A personal Zalo account only reaches the groups synced from it.
+  const personal = selectedChannel.value?.channelType === 'personal_zalo_import'
+  return props.groups.filter((group) => group.zaloGroupId &&
+    (group.channelId === form.value.channelId || (!personal && !group.channelId)))
 })
 const followUpGroupIds = computed<string[]>({
   get: () => form.value.segments.map((segment) => segment.groupId).filter(Boolean),
