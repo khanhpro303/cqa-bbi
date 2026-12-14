@@ -101,9 +101,14 @@ func cachedPersonalZaloImageReads(ctx context.Context, req personalZaloChatbotRe
 	if err != nil {
 		return reads
 	}
+	lookup := personalZaloQuoteArchive(ctx, req)
 	for i, value := range values {
 		if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
-			reads[messages[i].MessageID] = text
+			id := messages[i].MessageID
+			if row, found := lookup(id); found && personalZaloQuoteDeleted(row) {
+				continue
+			}
+			reads[id] = text
 		}
 	}
 	return reads
@@ -128,7 +133,10 @@ func readPersonalZaloRecentImages(ctx context.Context, cfg *config.Config, req p
 			continue
 		}
 		var photo zaloimage.PersonalPhoto
-		if row, found := lookup(m.MessageID); found && !personalZaloQuoteDeleted(row) {
+		if row, found := lookup(m.MessageID); found {
+			if personalZaloQuoteDeleted(row) {
+				continue
+			}
 			if _, archived, _, _ := personalZaloArchivedQuoteMedia(row); len(archived) > 0 {
 				photo = archived[0]
 			}
