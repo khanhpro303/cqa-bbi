@@ -183,9 +183,11 @@
       :case-id="selectedId"
       :case-kind="caseKind"
       :can-manage-assignees="false"
+      :can-delete="canDelete"
       :managed-version="selectedVersion"
       :deleted-session-id="deletedSessionId"
       @saved="load"
+      @deleted="caseDeleted"
       @open-session="emit('open-session', $event)"
       @open-conversation="emit('open-conversation', $event)"
     />
@@ -255,9 +257,12 @@ const props = withDefaults(defineProps<{
   tenantId: string
   caseKind?: 'internal_work' | 'complaint'
   canMoveCards?: boolean
+  canDelete?: boolean
+  deletedCaseId?: string
   deletedSessionId?: string
 }>(), { caseKind: 'internal_work', canMoveCards: true })
 const emit = defineEmits<{
+  'deleted': [id: string]
   'open-session': [id: string]
   'open-conversation': [item: CustomerCase]
 }>()
@@ -782,6 +787,27 @@ function answerConfirm(value: boolean) {
   confirmResolve = null
 }
 watch(() => confirm.value.open, open => { if (!open && confirmResolve) answerConfirm(false) })
+function removeDeletedCase(id: string) {
+  if (selectedId.value === id) {
+    detailDialog.value = false
+    selectedId.value = ''
+    selectedVersion.value = 0
+  }
+  items.value = items.value.filter(item => item.id !== id)
+  delete ranks.value[id]
+  void load()
+}
+
+function caseDeleted(id: string) {
+  removeDeletedCase(id)
+  showSnack(t(isComplaint.value ? 'cc_deleted' : 'iw_deleted'), 'success')
+  emit('deleted', id)
+}
+
+watch(() => props.deletedCaseId, id => {
+  if (id) removeDeletedCase(id)
+})
+
 function openDetail(item: ManagedWorkItem) { selectedId.value = item.id; selectedVersion.value = item.version || 0; detailDialog.value = true }
 function openCreate(list?: BoardList) {
   draft.value = emptyDraft(); createError.value = ''; clientRequestId.value = crypto.randomUUID()

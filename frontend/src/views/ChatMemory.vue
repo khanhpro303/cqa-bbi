@@ -24,6 +24,7 @@
         :tenant-id="tenantId"
         case-kind="complaint"
         :can-move-cards="canEditCases"
+        :can-delete="canDeleteCases"
         :deleted-session-id="deletedSessionId"
         @open-session="openSessionById"
         @open-conversation="openConversation"
@@ -35,7 +36,7 @@
           </v-btn-toggle>
         </template>
       </ManagedInternalWorkBoard>
-      <CasesPanel v-else :tenant-id="tenantId" :deleted-session-id="deletedSessionId" @open-session="openSessionById" @open-conversation="openConversation" />
+      <CasesPanel v-else :tenant-id="tenantId" :can-delete="canDeleteCases" :deleted-session-id="deletedSessionId" @open-session="openSessionById" @open-conversation="openConversation" />
     </v-card>
 
     <v-card v-if="tab === 'internal-work' && canInternalWork" class="pa-3 pa-md-4">
@@ -45,7 +46,13 @@
           <v-btn value="list" prepend-icon="mdi-format-list-bulleted">Danh sách</v-btn>
         </v-btn-toggle>
       </div>
-      <ManagedInternalWorkBoard v-show="internalWorkView === 'board'" :tenant-id="tenantId">
+      <ManagedInternalWorkBoard
+        v-show="internalWorkView === 'board'"
+        :tenant-id="tenantId"
+        :can-delete="isAdmin"
+        :deleted-case-id="workDeletedFromList"
+        @deleted="workDeletedFromBoard = $event"
+      >
         <template #view-switch>
           <v-btn-toggle v-model="internalWorkView" mandatory density="compact" variant="outlined" color="primary" class="internal-work-view-switch">
             <v-btn value="board" aria-label="Kanban"><v-icon>mdi-view-column-outline</v-icon><span class="d-none d-sm-inline ml-2">Kanban</span></v-btn>
@@ -58,6 +65,9 @@
         :tenant-id="tenantId"
         case-kind="internal_work"
         :can-manage-assignees="isAdmin"
+        :can-delete="isAdmin"
+        :deleted-case-id="workDeletedFromBoard"
+        @deleted="workDeletedFromList = $event"
         :can-open-source="canMessages"
         :initial-case-id="internalWorkCaseId"
         :initial-attachment-id="internalWorkAttachmentId"
@@ -394,6 +404,9 @@ const authStore = useAuthStore()
 // Complaint cases, chat history, and product recommendation insights have separate permissions.
 const canCases = computed(() => authStore.canView('cases'))
 const canEditCases = computed(() => hasTenantPermission(authStore.tenantPerms, 'cases', 'w'))
+const canDeleteCases = computed(() => hasTenantPermission(authStore.tenantPerms, 'cases', 'd'))
+const workDeletedFromList = ref('')
+const workDeletedFromBoard = ref('')
 const canInternalWork = computed(() => !!authStore.tenantPerms?.role)
 const canMessages = computed(() => authStore.canView('messages'))
 const canDeleteMemory = computed(() => hasTenantPermission(authStore.tenantPerms, 'messages', 'd'))

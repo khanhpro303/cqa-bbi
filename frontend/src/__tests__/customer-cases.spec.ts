@@ -7,7 +7,7 @@ import CaseDialog from '../components/chat-memory/CaseDialog.vue'
 import InternalWorkAssigneesDialog from '../components/chat-memory/InternalWorkAssigneesDialog.vue'
 import { buildSystemUserOptions, elapsedMinutes, formatCaseDuration, matchesFoldedSearch, mergeCaseImages, parseCaseImages, waitingHours } from '../components/chat-memory/labels'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), put: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }))
 vi.mock('../api', () => ({ default: mocks }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 
@@ -29,6 +29,46 @@ describe('Complaint cases panel', () => {
     })
     mocks.patch.mockReset()
     mocks.put.mockReset()
+  })
+
+  it.each([
+    ['complaint', 'customer-cases'],
+    ['internal_work', 'internal-work'],
+  ] as const)('confirms permanent deletion in the %s dialog and closes on success', async (caseKind, resource) => {
+    mocks.get.mockImplementation(async (url: string) => url.endsWith('/c1')
+      ? { data: { case: { ...sampleCase, case_kind: caseKind }, events: [] } }
+      : { data: [] })
+    mocks.delete.mockReset().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({})
+    const wrapper = shallowMount(CaseDialog, {
+      props: { modelValue: true, tenantId: 't1', caseId: 'c1', caseKind },
+      global: { mocks: { $t: (k: string) => k }, renderStubDefaultSlot: true },
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="case-delete"]').exists()).toBe(false)
+    await wrapper.setProps({ canDelete: true })
+    await wrapper.get('[data-testid="case-delete"]').trigger('click')
+    expect(mocks.delete).not.toHaveBeenCalled()
+    await wrapper.get('[data-testid="case-delete-confirm"]').trigger('click')
+    await flushPromises()
+    expect(mocks.delete).toHaveBeenCalledWith(`/tenants/t1/${resource}/c1`)
+    expect(wrapper.text()).toContain('cc_delete_failed')
+    expect(wrapper.emitted('deleted')).toBeUndefined()
+    await wrapper.get('[data-testid="case-delete-confirm"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
+    expect(wrapper.emitted('deleted')).toEqual([['c1']])
+  })
+
+  it('refreshes the list after its detail dialog deletes a case', async () => {
+    const wrapper = shallowMount(CasesPanel, { props: { tenantId: 't1', canDelete: true }, global: { mocks: { $t: (k: string) => k } } })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="case-c1"]').exists()).toBe(true)
+    mocks.get.mockResolvedValueOnce({ data: { data: [], total: 0 } })
+    wrapper.getComponent(CaseDialog).vm.$emit('deleted', 'c1')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="case-c1"]').exists()).toBe(false)
+    expect(wrapper.getComponent(CaseDialog).props('caseId')).toBe('')
+    expect(wrapper.emitted('deleted')).toEqual([['c1']])
   })
 
   it('lists open cases first and filters by status', async () => {

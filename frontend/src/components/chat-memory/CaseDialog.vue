@@ -385,12 +385,45 @@
         </v-row>
       </v-card-text>
       <v-card-actions>
+        <v-btn
+          v-if="canDelete"
+          color="error"
+          variant="text"
+          prepend-icon="mdi-delete-outline"
+          :disabled="saving || deleting"
+          data-testid="case-delete"
+          @click="deleteError = false; confirmDelete = true"
+        >{{ $t('cc_delete') }}</v-btn>
         <v-spacer />
         <v-btn variant="text" @click="$emit('update:modelValue', false)">{{ $t('cm_close') }}</v-btn>
         <v-btn color="primary" variant="flat" :loading="saving" :disabled="managed.version > 0 && managed.can_progress === false" data-testid="case-save" @click="save">{{ $t('cc_save') }}</v-btn>
       </v-card-actions>
     </v-card>
     <v-card v-else class="pa-8 text-center"><v-progress-circular indeterminate /></v-card>
+    <v-dialog
+      v-model="confirmDelete"
+      :persistent="deleting"
+      :aria-label="$t('cc_delete')"
+      max-width="440"
+    >
+      <v-card v-if="item">
+        <v-card-title>{{ $t('cc_delete') }}</v-card-title>
+        <v-card-text>
+          <p class="font-weight-medium mb-2 text-break">{{ item.title }}</p>
+          <p>{{ $t(internalWork ? 'iw_delete_confirm' : 'cc_delete_confirm') }}</p>
+          <v-alert v-if="deleteError" type="error" density="compact" variant="tonal" class="mt-3" role="alert">
+            {{ $t('cc_delete_failed') }}
+          </v-alert>
+        </v-card-text>
+        <v-card-actions>
+          <v-spacer />
+          <v-btn autofocus :disabled="deleting" @click="confirmDelete = false">{{ $t('cancel') }}</v-btn>
+          <v-btn color="error" variant="flat" :loading="deleting" data-testid="case-delete-confirm" @click="deleteCase">
+            {{ $t('cc_delete') }}
+          </v-btn>
+        </v-card-actions>
+      </v-card>
+    </v-dialog>
     <v-snackbar v-model="snack" :color="snackColor" timeout="2500">{{ snackText }}</v-snackbar>
   </v-dialog>
 </template>
@@ -413,6 +446,7 @@ const props = withDefaults(defineProps<{
   caseId: string
   caseKind?: 'complaint' | 'internal_work'
   canManageAssignees?: boolean
+  canDelete?: boolean
   managedVersion?: number
   canOpenSource?: boolean
   deletedSessionId?: string
@@ -421,6 +455,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void
   (e: 'saved', c: CustomerCase): void
+  (e: 'deleted', id: string): void
   (e: 'open-session', id: string): void
   (e: 'open-conversation', c: CustomerCase): void
 }>()
@@ -437,6 +472,9 @@ const assigneeSearch = ref('')
 const failedDialogAvatars = ref<Record<string, boolean>>({})
 const initialWhitelistKey = ref('')
 const saving = ref(false)
+const confirmDelete = ref(false)
+const deleting = ref(false)
+const deleteError = ref(false)
 const snack = ref(false)
 const snackText = ref('')
 const snackColor = ref('success')
@@ -1056,7 +1094,34 @@ function formatDateTime(v?: string | null) {
   return new Date(v).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' })
 }
 
+async function deleteCase() {
+  const id = item.value?.id
+  const tenant = props.tenantId
+  if (!id || id !== props.caseId || !props.modelValue || !props.canDelete || !confirmDelete.value || deleting.value) return
+  const endpoint = caseEndpoint.value
+  deleting.value = true
+  deleteError.value = false
+  try {
+    await api.delete(`${endpoint}/${encodeURIComponent(id)}`)
+  } catch (error) {
+    if (!isAxiosError(error) || error.response?.status !== 404) {
+      if (tenant === props.tenantId && id === props.caseId) deleteError.value = true
+      return
+    }
+  } finally {
+    deleting.value = false
+  }
+  if (tenant !== props.tenantId) return
+  if (id === props.caseId) {
+    confirmDelete.value = false
+    emit('update:modelValue', false)
+  }
+  emit('deleted', id)
+}
+
 watch(() => [props.modelValue, props.tenantId, props.caseId], ([open]) => {
+  confirmDelete.value = false
+  deleteError.value = false
   clearCaseImage()
   clearWorkAttachment()
   handledAttachmentKey = ''

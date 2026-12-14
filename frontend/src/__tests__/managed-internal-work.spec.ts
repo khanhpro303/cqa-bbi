@@ -72,6 +72,19 @@ describe('managed internal work board', () => {
     expect(mocks.patch).toHaveBeenCalledWith('/tenants/t1/managed-internal-work/chau', { version: 2, status: 'in_progress' })
   })
 
+  it('removes a deleted card when the list view updates the board', async () => {
+    const wrapper = mountBoard()
+    await wrapper.setProps({ canDelete: true })
+    await flushPromises()
+    await wrapper.get('[data-testid="managed-work-chau"] button').trigger('click')
+    expect(wrapper.getComponent(CaseDialog).props()).toMatchObject({ caseId: 'chau', canDelete: true, modelValue: true })
+    serveBoard([items[0]])
+    await wrapper.setProps({ deletedCaseId: 'chau' })
+    await flushPromises()
+    expect(wrapper.find('[data-testid="managed-work-chau"]').exists()).toBe(false)
+    expect(wrapper.getComponent(CaseDialog).props('modelValue')).toBe(false)
+  })
+
   it('falls back to one list per status when the server sends no lists, changing only the status', async () => {
     const wrapper = mountBoard()
     await flushPromises()

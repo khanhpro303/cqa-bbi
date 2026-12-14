@@ -246,10 +246,12 @@
       :case-id="selectedId"
       :case-kind="caseKind"
       :can-manage-assignees="canManageAssignees"
+      :can-delete="canDelete"
       :can-open-source="canOpenSource"
       :deleted-session-id="deletedSessionId"
       :requested-attachment-id="selectedId === initialCaseId ? initialAttachmentId : ''"
       @saved="load()"
+      @deleted="caseDeleted"
       @open-session="id => emit('open-session', id)"
       @open-conversation="c => emit('open-conversation', c)"
     />
@@ -288,11 +290,14 @@ const props = withDefaults(defineProps<{
   deletedSessionId?: string
   caseKind?: 'complaint' | 'internal_work'
   canManageAssignees?: boolean
+  canDelete?: boolean
+  deletedCaseId?: string
   canOpenSource?: boolean
   initialCaseId?: string
   initialAttachmentId?: string
 }>(), { canOpenSource: true })
 const emit = defineEmits<{
+  (e: 'deleted', id: string): void
   (e: 'open-session', id: string): void
   (e: 'open-conversation', c: CustomerCase): void
 }>()
@@ -395,6 +400,35 @@ async function load(p = page.value) {
     if (seq === requestSeq) loading.value = false
   }
 }
+
+function removeDeletedCase(id: string) {
+  if (selectedId.value === id) {
+    dialog.value = false
+    selectedId.value = ''
+  }
+  if (undoTarget.value?.id === id) undoTarget.value = null
+  if (cases.value.some(row => row.id === id)) {
+    cases.value = cases.value.filter(row => row.id !== id)
+    total.value--
+  }
+}
+
+function refreshAfterDeletion(id: string) {
+  removeDeletedCase(id)
+  void load(Math.min(page.value, Math.max(1, Math.ceil(total.value / perPage))))
+}
+
+function caseDeleted(id: string) {
+  refreshAfterDeletion(id)
+  snackText.value = t(internalWork.value ? 'iw_deleted' : 'cc_deleted')
+  snackColor.value = 'success'
+  snack.value = true
+  emit('deleted', id)
+}
+
+watch(() => props.deletedCaseId, id => {
+  if (id) refreshAfterDeletion(id)
+})
 
 let timer: ReturnType<typeof setTimeout> | undefined
 function debouncedLoad() {

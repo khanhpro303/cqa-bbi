@@ -161,6 +161,7 @@ func AutoMigrate() error {
 		&models.InternalWorkManagerReport{},
 		&models.DongNghiepSession{},
 		&models.InternalWorkAttachment{},
+		&models.InternalWorkAttachmentDeletion{},
 		&models.InternalWorkMessageLink{},
 		&models.CaseMessageLink{},
 		&models.OpsReport{},
