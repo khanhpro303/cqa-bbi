@@ -231,7 +231,7 @@ onMounted(() => { void load() })
     box-shadow 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.internbot-caps:hover {
+.internbot-caps:hover:not(.internbot-caps--open) {
   border-color: rgba(var(--v-theme-on-surface), 0.22);
 }
 

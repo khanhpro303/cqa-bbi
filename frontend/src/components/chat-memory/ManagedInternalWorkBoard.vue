@@ -243,6 +243,7 @@ export interface ManagedWorkItem {
   id: string; status: WorkStatus; title: string; detail?: string; receipt_code?: string; work_ref?: string; batch_id?: string
   creator_user_id?: string; assignee_id?: string; assignee_name?: string; due_at?: string | null; eta?: string | null; position?: number; version: number
   next_reminder_at?: string | null; attachment_count?: number; created_at?: string
+  assignee_avatar?: string
   customer_name?: string; customer_code?: string
 }
 interface EmployeeOption { user_id: string; whitelist_id: string; name: string; job_title?: string; department?: string }
@@ -948,10 +949,10 @@ defineExpose({ load, items, lists, ranks, options, move, placeCard, reorderLists
   min-block-size: 0;
   border-radius: 12px;
   background: rgb(var(--v-theme-surface));
-  box-shadow: 0 1px 2px rgba(9, 30, 66, 0.1), inset 0 3px 0 var(--list-color);
+  box-shadow: inset 0 3px 0 var(--list-color), 0 0 0 2px transparent, 0 1px 2px rgba(9, 30, 66, 0.1);
   transition: box-shadow 120ms ease, background-color 120ms ease;
 }
-.work-list--over { box-shadow: 0 0 0 2px var(--list-color), 0 6px 16px rgba(9, 30, 66, 0.12); }
+.work-list--over { box-shadow: inset 0 3px 0 var(--list-color), 0 0 0 2px var(--list-color), 0 6px 16px rgba(9, 30, 66, 0.12); }
 .work-list--lifted { opacity: 0.35; }
 .work-list--drop-before::before {
   content: '';

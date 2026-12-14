@@ -686,9 +686,11 @@ defineExpose({ run, check, quantities, toggleWarehouse, toggleColor, setQuantity
   transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
   min-width: 0;
 }
-.swatch:hover {
+.swatch:hover:not(.swatch--on) {
   border-color: rgba(var(--v-theme-primary), 0.45);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+}
+.swatch:hover {
   transform: translateY(-1px);
 }
 .swatch:focus-visible {
@@ -779,7 +781,7 @@ defineExpose({ run, check, quantities, toggleWarehouse, toggleColor, setQuantity
   transition: border-color 0.15s, background 0.15s;
   min-width: 0;
 }
-.wh:hover {
+.wh:hover:not(.wh--on) {
   border-color: rgba(var(--v-theme-primary), 0.45);
 }
 .wh:focus-visible {
