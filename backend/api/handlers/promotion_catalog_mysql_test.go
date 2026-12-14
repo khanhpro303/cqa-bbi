@@ -38,16 +38,20 @@ func TestWebDealerPromotionCatalogAndCustomerLookupMySQL(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = pool.Close() })
 	if err := database.AutoMigrate(&models.Tenant{}, &models.Channel{}, &models.ZaloWhitelist{},
-		&models.PersonalZaloIdentityLink{}, &models.AppSetting{}, &models.ERPEndpoint{}, &models.WebDealerPromotionSync{}); err != nil {
+		&models.PersonalZaloIdentityLink{}, &models.ZaloCustomer{}, &models.ZaloCustomerCode{}, &models.CRMGroup{},
+		&models.CRMGroupCustomer{}, &models.AppSetting{}, &models.ERPEndpoint{}, &models.WebDealerPromotionSync{}); err != nil {
 		t.Fatal(err)
 	}
 	previousDB, previousWebDealer := db.DB, webDealerPromotionService
 	db.DB = database
-	tenantID := uuid.NewString()
+	tenantID, groupID := uuid.NewString(), uuid.NewString()
 	t.Cleanup(func() {
-		for _, model := range []any{&models.PersonalZaloIdentityLink{}, &models.ZaloWhitelist{}, &models.Channel{},
-			&models.AppSetting{}, &models.WebDealerPromotionSync{}} {
-			if err := database.Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
+		if err := database.Where("group_id = ?", groupID).Delete(&models.CRMGroupCustomer{}).Error; err != nil {
+			t.Error(err)
+		}
+		for _, model := range []any{&models.PersonalZaloIdentityLink{}, &models.ZaloCustomerCode{}, &models.ZaloCustomer{},
+			&models.CRMGroup{}, &models.ZaloWhitelist{}, &models.Channel{}, &models.ERPEndpoint{}, &models.AppSetting{}, &models.WebDealerPromotionSync{}} {
+			if err := database.Unscoped().Where("tenant_id = ?", tenantID).Delete(model).Error; err != nil {
 				t.Error(err)
 			}
 		}
@@ -64,12 +68,15 @@ func TestWebDealerPromotionCatalogAndCustomerLookupMySQL(t *testing.T) {
 	}
 	now := time.Now()
 	create(&models.Tenant{ID: tenantID, Name: "Catalog fixture", Slug: "promo-" + tenantID[:8], Settings: "{}"})
+	create(&models.ERPEndpoint{ID: uuid.NewString(), TenantID: tenantID, GroupID: groupID,
+		Resource: "products", IsEnabled: true, ScopeType: "own", AllBrands: true})
 	oaChannel := models.Channel{ID: uuid.NewString(), TenantID: tenantID, ChannelType: "zalo_oa", ExternalID: "1000",
 		Name: "OA fixture", CredentialsEncrypted: []byte("fixture"), Metadata: "{}"}
 	personalChannel := models.Channel{ID: uuid.NewString(), TenantID: tenantID, ChannelType: "personal_zalo_import", ExternalID: "2000",
 		Name: "Personal fixture", CredentialsEncrypted: []byte("fixture"), Metadata: "{}"}
 	create(&oaChannel)
 	create(&personalChannel)
+	create(&models.CRMGroup{ID: groupID, TenantID: tenantID, ChannelID: oaChannel.ID, Name: "Fixture customers"})
 	staff := models.ZaloWhitelist{ID: uuid.NewString(), TenantID: tenantID, ChannelID: oaChannel.ID, Status: "active", ZaloUserID: "3000"}
 	create(&staff)
 	linkedSender := "4000"
@@ -158,34 +165,42 @@ func TestWebDealerPromotionCatalogAndCustomerLookupMySQL(t *testing.T) {
 		ZaloUserID: staff.ZaloUserID, WebDealerPromotionOAStaffID: staff.ID}
 	personalRequest := personalZaloChatbotRequest{TenantID: tenantID, ChannelID: personalChannel.ID,
 		AccountExternalID: personalChannel.ExternalID, SenderID: linkedSender, ThreadID: linkedSender, ThreadType: personalZaloThreadUser}
-	identity, err := personalZaloOrderIdentity(t.Context(), personalChannel, personalRequest)
-	if err != nil || identity.AgentType != agents.TierPrivate {
-		t.Fatalf("resolve linked staff identity: %v, %v", identity, err)
-	}
-	directGrant := func(draft bool) engine.GroupPermissionContext {
+	directGrant := func(req personalZaloChatbotRequest, tier string, draft bool) engine.GroupPermissionContext {
 		t.Helper()
+		identity, err := personalZaloOrderIdentity(t.Context(), personalChannel, req)
+		if err != nil || identity.AgentType != tier {
+			t.Fatalf("resolve linked Personal Zalo identity: %v, %v", identity, err)
+		}
 		settings := map[string]models.AppSetting{
-			"erp_integration_active": {ValuePlain: "true"}, "ai_agent_erp_token": {ValuePlain: "promo-private-fixture"},
+			"erp_integration_active":    {ValuePlain: "true"},
+			"ai_agent_erp_token":        {ValuePlain: "promo-private-fixture"},
+			"ai_agent_erp_token_public": {ValuePlain: "promo-public-fixture"},
 		}
 		flow := engine.LangflowConfig{APIURL: "http://127.0.0.1", FlowID: "private", PublicFlowID: "public"}
 		grant, err := preparePersonalZaloDirectGrant(t.Context(), &config.Config{EncryptionKey: stockFixtureSigningKey},
-			personalRequest, identity, flow, "fixture", settings, agents.Plan{}, draft)
+			req, identity, flow, "fixture", settings, agents.Plan{}, draft)
 		if err != nil || grant.erpPermissions == nil {
-			t.Fatalf("prepare linked staff ERP grant: %v", err)
+			t.Fatalf("prepare linked Personal Zalo ERP grant: %v", err)
 		}
 		p := *grant.erpPermissions
 		// Internbot also signs Simulate when complaint drafts are enabled.
 		p.Simulate = draft
 		return p
 	}
-	personal, internbot := directGrant(false), directGrant(true)
+	personal := directGrant(personalRequest, agents.TierPrivate, false)
+	internbot := directGrant(personalRequest, agents.TierPrivate, true)
 	customer := engine.GroupPermissionContext{TenantID: tenantID, AgentType: agents.TierPublic, ChannelID: oaChannel.ID,
 		ZaloUserID: "5000", CustomerCodes: []string{"S052"}, Groups: []engine.GroupPermission{{Resources: []engine.ResourcePermission{
 			{Resource: "products", ScopeType: "own", IsEnabled: true, AllBrands: true},
 		}}}}
 	const list = `{"source":"web_dealer","list_current":true}`
+	const byDealer = `{"source":"web_dealer","search":"ONLY-SOME"}`
 	for name, p := range map[string]engine.GroupPermissionContext{"verified OA": oa, "linked Personal Zalo staff": personal, "live Internbot staff DM": internbot} {
 		t.Run(name, func(t *testing.T) {
+			guide := PromotionPromptForTurn(t.Context(), &p)
+			if !strings.Contains(guide.Lookup, "source=web_dealer, list_current=true") {
+				t.Fatal("staff did not get the Web Dealer catalog instruction")
+			}
 			first, body := call(p, list)
 			if first.State != "current" || first.Source != "web_dealer" || first.Total != 21 || first.NextOffset != 20 ||
 				len(first.Programs) != 20 || !first.Programs[0].AllCustomers || first.Programs[1].AllCustomers ||
@@ -195,6 +210,13 @@ func TestWebDealerPromotionCatalogAndCustomerLookupMySQL(t *testing.T) {
 			second, body := call(p, `{"source":"web_dealer","list_current":true,"catalog_offset":20}`)
 			if len(second.Programs) != 1 || second.Programs[0].Code != "EXTRA-19" || second.NextOffset != 0 {
 				t.Fatalf("unexpected final catalog page: %s", body)
+			}
+			if result, body := call(p, byDealer); result.State != "customer_code_required" {
+				t.Fatalf("dealer-specific staff lookup did not require code: %s", body)
+			}
+			if result, body := call(p, `{"source":"web_dealer","search":"ONLY-SOME","customer_code":"S052"}`); result.State != "current" ||
+				result.CustomerCode != "S052" || len(result.Programs) != 1 {
+				t.Fatalf("dealer-specific staff lookup did not find the authorized promotion: %s", body)
 			}
 		})
 	}
@@ -212,10 +234,7 @@ func TestWebDealerPromotionCatalogAndCustomerLookupMySQL(t *testing.T) {
 			}
 		})
 	}
-	const byDealer = `{"source":"web_dealer","search":"ONLY-SOME"}`
-	if result, body := call(oa, byDealer); result.State != "customer_code_required" {
-		t.Fatalf("dealer-specific staff lookup did not require code: %s", body)
-	}
+	buyerNumber := 5100
 	for name, tc := range map[string]struct {
 		codes                     []string
 		args, wantState, wantCode string
@@ -228,10 +247,35 @@ func TestWebDealerPromotionCatalogAndCustomerLookupMySQL(t *testing.T) {
 		"reject another dealer's code":                    {[]string{"S999"}, `{"source":"web_dealer","search":"ONLY-SOME","customer_code":"S052"}`, "customer_code_required", "", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := customer
-			p.CustomerCodes = tc.codes
-			if result, body := call(p, tc.args); result.State != tc.wantState || result.CustomerCode != tc.wantCode || len(result.Programs) != tc.programCount {
-				t.Fatalf("unexpected customer lookup: %s", body)
+			buyerNumber++
+			buyer := models.ZaloCustomer{ID: uuid.NewString(), TenantID: tenantID, Status: "approved",
+				Name: "Fixture dealer", ZaloUserID: fmt.Sprint(buyerNumber), CustomerCode: tc.codes[0]}
+			create(&buyer)
+			create(&models.CRMGroupCustomer{GroupID: groupID, ZaloCustomerID: buyer.ID})
+			for i, code := range tc.codes {
+				create(&models.ZaloCustomerCode{ID: uuid.NewString(), TenantID: tenantID, ZaloCustomerID: buyer.ID,
+					CustomerCode: code, IsPrimary: i == 0})
+			}
+			pOA := engine.ResolvePermissions(tenantID, buyer.ZaloUserID, buyer.CustomerCode, agents.TierPublic)
+			pOA.ChannelID = oaChannel.ID
+			pOA.CustomerCodes = db.GetZaloCustomerCodes(tenantID, buyer.ID, buyer.CustomerCode)
+			create(&models.PersonalZaloIdentityLink{ID: uuid.NewString(), TenantID: tenantID, ChannelID: personalChannel.ID,
+				AccountExternalID: personalChannel.ExternalID, Kind: personalZaloCustomerIdentity, TargetID: buyer.ID,
+				SenderID: &buyer.ZaloUserID, VerifiedAt: &now, ExpiresAt: now.Add(time.Hour)})
+			request := personalRequest
+			request.SenderID, request.ThreadID = buyer.ZaloUserID, buyer.ZaloUserID
+			pPersonal := directGrant(request, agents.TierPublic, false)
+
+			oaGuide := PromotionPromptForTurn(t.Context(), &pOA)
+			personalGuide := PromotionPromptForTurn(t.Context(), &pPersonal)
+			if oaGuide != personalGuide || !strings.Contains(oaGuide.Lookup, "bỏ trống customer_code") ||
+				strings.Contains(oaGuide.Lookup, "list_current=true") {
+				t.Fatal("customer promotion instructions should match on both channels and use the linked code")
+			}
+			_, oaBody := call(pOA, tc.args)
+			result, personalBody := call(pPersonal, tc.args)
+			if oaBody != personalBody || result.State != tc.wantState || result.CustomerCode != tc.wantCode || len(result.Programs) != tc.programCount {
+				t.Fatalf("unexpected or unequal customer lookup:\nOA: %s\nPersonal: %s", oaBody, personalBody)
 			}
 		})
 	}
