@@ -1,55 +1,69 @@
 <template>
-  <v-table v-if="events.length" density="compact" class="watch-events" aria-label="Thay đổi gần đây" data-testid="watch-events">
-    <thead>
-      <tr><th scope="col">Lúc</th><th scope="col">Đơn</th><th scope="col">Khách</th><th scope="col">Thay đổi</th><th scope="col">Gửi Zalo OA</th><th scope="col">Zalo cá nhân</th></tr>
-    </thead>
-    <tbody>
-      <tr v-for="event in rows" :key="event.ID">
-        <td class="event-time">
-          <time :datetime="event.CreatedAt">
-            <span>{{ event.time }}</span>
-            <span class="text-medium-emphasis">{{ event.date }}</span>
-          </time>
-        </td>
-        <td>
-          <span>{{ event.OrderCode }}</span>
-          <span v-if="event.ExportSlipCodes" class="d-block text-medium-emphasis" data-testid="event-export-slips">{{ event.ExportSlipCodes }}</span>
-          <span v-if="event.DeliveryListCode" class="d-block text-medium-emphasis" data-testid="event-delivery-list">{{ event.DeliveryListCode }}</span>
-          <v-tooltip v-if="event.province" location="top" max-width="320" open-on-focus open-on-click>
+  <ol v-if="events.length" class="watch-events" role="list" aria-label="Thay đổi gần đây" data-testid="watch-events">
+    <li v-for="event in rows" :key="event.ID" class="watch-event" data-testid="watch-event">
+      <div class="event-main">
+        <div class="event-order">
+          <CloudifyEventCodes
+            v-if="event.orderCodes.length"
+            :codes="event.orderCodes"
+            :possibly-truncated="event.possiblyTruncated"
+            label="mã đơn"
+            data-testid="event-orders"
+          />
+          <span v-else>{{ event.DeliveryListCode || '—' }}</span>
+        </div>
+        <div class="event-change" data-testid="event-change">
+          <v-tooltip v-if="event.change.current" location="top" max-width="320" open-on-hover open-on-focus open-on-click>
             <template #activator="{ props: activator }">
-              <span
+              <v-chip
                 v-bind="activator"
-                class="d-block event-province"
-                :class="{ 'text-warning font-weight-medium': event.province.unknown, 'text-medium-emphasis': !event.province.unknown }"
-                tabindex="0"
-                data-testid="event-province"
-                :data-province-source="event.DeliveryProvinceSource"
-              >{{ event.province.label }}</span>
-            </template>
-            {{ event.province.detail }}
-          </v-tooltip>
-        </td>
-        <td>{{ event.CustomerCode }}</td>
-        <td>
-          <v-tooltip v-if="event.change.current" location="top" max-width="320" open-on-focus open-on-click>
-            <template #activator="{ props: activator }">
-              <v-chip v-bind="activator" size="x-small" :color="event.change.color" variant="tonal" tabindex="0" :aria-label="event.change.label">
-                <span class="event-transition">{{ event.change.label }}</span>
-                <span class="event-current">{{ event.change.current }}</span>
-              </v-chip>
+                size="x-small"
+                :color="event.change.color"
+                variant="tonal"
+                tag="button"
+                type="button"
+                :aria-label="event.change.label"
+              >{{ event.change.current }}</v-chip>
             </template>
             {{ event.change.label }}
           </v-tooltip>
           <v-chip v-else size="x-small" :color="event.change.color" variant="tonal">{{ event.change.label }}</v-chip>
-        </td>
-        <td>
-          <v-tooltip v-if="event.delivery.detail" location="top" max-width="320" open-on-focus open-on-click>
+        </div>
+      </div>
+      <div class="event-meta text-medium-emphasis">
+        <span v-if="event.CustomerCode">KH <strong>{{ event.CustomerCode }}</strong></span>
+        <time v-if="event.time" :datetime="event.CreatedAt">{{ event.time }} · {{ event.date }}</time>
+        <span v-if="event.DeliveryListCode && event.orderCodes.length" data-testid="event-delivery-list">{{ event.DeliveryListCode }}</span>
+        <div v-if="event.slipCodes.length" class="event-slips">
+          <span>Phiếu xuất</span>
+          <CloudifyEventCodes :codes="event.slipCodes" label="phiếu xuất" data-testid="event-export-slips" />
+        </div>
+        <v-tooltip v-if="event.province" location="top" max-width="320" open-on-hover open-on-focus open-on-click>
+          <template #activator="{ props: activator }">
+            <button
+              v-bind="activator"
+              type="button"
+              class="event-province"
+              :class="{ 'text-warning font-weight-medium': event.province.unknown }"
+              data-testid="event-province"
+              :data-province-source="event.DeliveryProvinceSource"
+            >{{ event.province.label }}</button>
+          </template>
+          {{ event.province.detail }}
+        </v-tooltip>
+      </div>
+      <div v-if="event.delivery.label !== '—' || event.personalDeliveries.length" class="event-deliveries">
+        <div v-if="event.delivery.label !== '—'" class="event-channel" data-testid="event-oa">
+          <span class="event-channel-label">Zalo OA</span>
+          <v-tooltip v-if="event.delivery.detail" location="top" max-width="320" open-on-hover open-on-focus open-on-click>
             <template #activator="{ props: activator }">
               <v-chip
                 v-bind="activator"
                 size="x-small"
                 :color="event.delivery.color"
                 variant="tonal"
+                tag="button"
+                type="button"
                 tabindex="0"
                 :aria-label="`${event.delivery.label}. ${event.delivery.detail}`"
                 :data-delivery-status="event.DeliveryStatus"
@@ -60,26 +74,41 @@
             {{ event.delivery.detail }}
           </v-tooltip>
           <v-chip v-else size="x-small" :color="event.delivery.color" variant="tonal" :data-delivery-status="event.DeliveryStatus">{{ event.delivery.label }}</v-chip>
-        </td>
-        <td>
-          <span v-if="!event.personalDeliveries.length" class="text-medium-emphasis">—</span>
-          <div v-else class="d-flex flex-column align-start ga-1">
-            <v-chip
-              v-for="(delivery, index) in event.personalDeliveries"
-              :key="`${delivery.route}-${index}`"
-              size="x-small"
-              :color="delivery.color"
-              variant="tonal"
-              :data-personal-zalo-route="delivery.route"
-              :data-personal-zalo-status="delivery.status"
-            >
-              {{ delivery.label }} · {{ delivery.statusLabel }}
-            </v-chip>
-          </div>
-        </td>
-      </tr>
-    </tbody>
-  </v-table>
+        </div>
+        <div v-if="event.personalDeliveries.length" class="event-channel" data-testid="event-personal">
+          <span class="event-channel-label">Zalo cá nhân</span>
+          <v-tooltip
+            v-for="delivery in event.personalDeliveries"
+            :key="delivery.route"
+            :disabled="!delivery.detail"
+            location="top"
+            max-width="320"
+            open-on-hover
+            open-on-focus
+            open-on-click
+          >
+            <template #activator="{ props: activator }">
+              <v-chip
+                v-bind="delivery.detail ? activator : {}"
+                size="x-small"
+                :color="delivery.color"
+                variant="tonal"
+                :tag="delivery.detail ? 'button' : 'span'"
+                :type="delivery.detail ? 'button' : undefined"
+                :tabindex="delivery.detail ? 0 : undefined"
+                :aria-label="delivery.detail ? `${delivery.label}. ${delivery.detail}` : undefined"
+                :data-personal-zalo-route="delivery.route"
+                :data-personal-zalo-status="delivery.status"
+              >
+                {{ delivery.label }}
+              </v-chip>
+            </template>
+            {{ delivery.detail }}
+          </v-tooltip>
+        </div>
+      </div>
+    </li>
+  </ol>
   <p v-else class="text-caption text-medium-emphasis">Chưa có thay đổi nào.</p>
 </template>
 
@@ -88,6 +117,7 @@ export interface CloudifyWatchEvent {
   ID: string
   Kind: string
   OrderCode: string
+  OrderCodes?: string[]
   CustomerCode: string
   PrevStatus: string
   Status: string
@@ -100,6 +130,7 @@ export interface CloudifyWatchEvent {
   PersonalZaloDeliveries?: Array<{
     route: 'chatbot' | 'internbot' | 'personal_zalo'
     status: 'sent' | 'pending' | 'failed' | 'skipped' | 'partial'
+    reasons?: string[]
   }>
   CreatedAt: string
 }
@@ -107,6 +138,8 @@ export interface CloudifyWatchEvent {
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import CloudifyEventCodes from './CloudifyEventCodes.vue'
+import { deliveryNoticeKinds, orderNoticeKinds } from './cloudifyOrderWatchKinds'
 
 const props = withDefaults(defineProps<{
   events: CloudifyWatchEvent[]
@@ -144,9 +177,8 @@ const deliveryStatusNames: Record<string, string> = {
 const skipReasons: Record<string, { label: string; detail: string }> = {
   watch_off: { label: 'Tắt theo dõi', detail: 'Đã tắt theo dõi nên không gửi' },
   notify_off: { label: 'Tắt thông báo', detail: 'Chưa bật nhắn khách' },
-  kind_off: { label: 'Loại không báo', detail: 'Loại sự kiện này chưa được bật thông báo' },
   stale: { label: 'Quá cũ', detail: 'Thay đổi quá cũ nên đã bỏ qua' },
-  no_zalo_group: { label: 'Không có nhóm OA', detail: 'Không tìm thấy nhóm CRM liên kết mã KH thuộc kênh Zalo OA. Nhóm Zalo cá nhân được hiển thị ở cột bên cạnh.' },
+  no_zalo_group: { label: 'Không có nhóm OA', detail: 'Không tìm thấy nhóm CRM liên kết mã KH thuộc kênh Zalo OA.' },
   missing_exact_customer_ma: { label: 'Thiếu mã KH', detail: 'Thiếu mã khách hàng chính xác trên Cloudify' },
   empty_template: { label: 'Mẫu tin trống', detail: 'Mẫu tin không có nội dung' },
   order_customer_changed: { label: 'Đổi khách', detail: 'Đơn đã đổi khách hàng' },
@@ -154,17 +186,36 @@ const skipReasons: Record<string, { label: string; detail: string }> = {
   order_cancelled: { label: 'Đơn đã hủy', detail: 'Đơn đã bị hủy' },
   order_approval_changed: { label: 'Đã hủy duyệt', detail: 'Cloudify đã hủy duyệt trước khi gửi' },
   order_total_changed: { label: 'Đổi tổng tiền', detail: 'Đơn đã đổi tổng tiền' },
-  chatbot_order: { label: 'Đơn chatbot', detail: 'Đơn do chatbot tạo' },
+  chatbot_order: { label: 'Đơn chatbot', detail: 'Đơn do chatbot tạo nên CQA bỏ qua thông báo đơn mới tự động.' },
+  covered_by_delivery_completed: { label: 'Gộp vào báo đã giao', detail: 'Trạng thái dòng hàng này được xử lý trong mốc Bảng kê hoàn thành (đã giao).' },
+  follow_up_delivery_corrected: { label: 'Điều chỉnh bảng kê', detail: 'Bảng kê đã hoàn thành được cập nhật để theo dõi nội bộ.' },
+  internal_follow_up_only: { label: 'Chỉ theo dõi nội bộ', detail: 'Sự kiện bảng kê này chỉ dùng để theo dõi nội bộ.' },
+  no_personal_recipient: { label: 'Không có nhóm nhận', detail: 'Không tìm thấy nhóm Zalo cá nhân đủ điều kiện nhận thông báo này.' },
+  personal_notice_unavailable: { label: 'Kênh gửi chưa sẵn sàng', detail: 'Luồng gửi thông báo qua Zalo cá nhân chưa sẵn sàng khi xử lý sự kiện.' },
+  personal_target_changed: { label: 'Nhóm nhận đã thay đổi', detail: 'Nhóm nhận hoặc cấu hình của tài khoản Zalo đã thay đổi trước khi gửi.' },
+  receipt_config_changed: { label: 'Đổi cấu hình phiếu', detail: 'Cấu hình VietQR của phiếu xác nhận đã thay đổi hoặc bị gỡ trước khi gửi.' },
+  draft_unavailable: { label: 'Không đủ điều kiện tạo nháp', detail: 'Đơn không còn đủ điều kiện để tạo bản nháp xác nhận cho Internbot.' },
+  incomplete_notice_group: { label: 'Thiếu đơn trong thông báo gộp', detail: 'Các đơn trong thông báo gộp không còn đầy đủ để gửi cùng nhau.' },
 }
 
 const timeFormat = new Intl.DateTimeFormat('vi-VN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 const dateFormat = new Intl.DateTimeFormat('vi-VN', { day: '2-digit', month: '2-digit', year: '2-digit' })
+
+function splitSavedCodes(value: string) {
+  return [...new Set(value.split(',').map(code => code.trim()).filter(Boolean))]
+}
 
 const rows = computed(() => props.events.map(event => {
   const date = new Date(event.CreatedAt)
   const validDate = Number.isFinite(date.getTime())
   return {
     ...event,
+    orderCodes: event.OrderCodes?.length ? event.OrderCodes : splitSavedCodes(event.OrderCode),
+    slipCodes: splitSavedCodes(event.ExportSlipCodes ?? ''),
+    // Legacy delivery events may have only the 64-character database preview.
+    possiblyTruncated: !event.OrderCodes?.length
+      && deliveryNoticeKinds.some(kind => kind.value === event.Kind)
+      && [...event.OrderCode].length === 64,
     time: validDate ? timeFormat.format(date) : '',
     date: validDate ? dateFormat.format(date) : '',
     change: eventChange(event),
@@ -224,17 +275,37 @@ function deliveryBadge(event: CloudifyWatchEvent) {
     case 'failed':
       return { label: 'Gửi lỗi', color: 'error', detail }
     case 'skipped':
-      return { color: 'default', ...(skipReasons[detail] ?? { label: 'Bỏ qua', detail }) }
+      return { color: 'default', ...skipBadge(event.Kind, detail ? [detail] : []) }
     default:
       return { label: '—', color: 'default', detail }
   }
+}
+
+function skipBadge(kind: string, reasons: string[]) {
+  const details = reasons.flatMap(reason => {
+    if (reason === 'kind_off' || reason === 'legacy_shared_kind_off') {
+      const option = [...orderNoticeKinds, ...deliveryNoticeKinds].find(item => item.value === kind)
+      const name = option ? `mốc “${option.title}”` : 'mốc này'
+      return [{
+        label: option ? `Chưa bật báo ${option.badgeTitle}` : 'Chưa bật báo mốc này',
+        detail: reason === 'legacy_shared_kind_off'
+          ? `Lịch sử OA ghi nhận ${name} chưa bật. OA và Zalo cá nhân dùng chung cài đặt mốc.`
+          : `Khi xử lý, ${name} chưa được bật thông báo.`,
+      }]
+    }
+    return Object.hasOwn(skipReasons, reason) ? [skipReasons[reason]] : []
+  })
+  if (details.length === 1) return details[0]!
+  if (details.length > 1) {
+    return { label: 'Nhiều lý do bỏ qua', detail: details.map(({ detail }) => detail.endsWith('.') ? detail : `${detail}.`).join(' ') }
+  }
+  return { label: 'Bỏ qua', detail: '' }
 }
 
 function personalDeliveryBadges(event: CloudifyWatchEvent) {
   const routes = {
     chatbot: 'Chatbot',
     internbot: 'Internbot',
-    personal_zalo: 'Zalo cá nhân',
   }
   const statuses = {
     sent: { label: 'Đã gửi', color: 'success' },
@@ -243,74 +314,125 @@ function personalDeliveryBadges(event: CloudifyWatchEvent) {
     skipped: { label: 'Bỏ qua', color: 'default' },
     partial: { label: 'Gửi một phần', color: 'warning' },
   }
-  return (event.PersonalZaloDeliveries ?? []).map(delivery => ({
-    ...delivery,
-    label: routes[delivery.route],
-    statusLabel: statuses[delivery.status].label,
-    color: statuses[delivery.status].color,
-  }))
+  return (event.PersonalZaloDeliveries ?? []).map(delivery => {
+    const status = statuses[delivery.status]
+    const badge = delivery.status === 'skipped' ? skipBadge(event.Kind, delivery.reasons ?? []) : status
+    return {
+      ...delivery,
+      label: delivery.route === 'personal_zalo'
+        ? badge.label
+        : `${routes[delivery.route]} · ${badge.label}`,
+      detail: 'detail' in badge ? badge.detail : '',
+      color: status.color,
+    }
+  })
 }
 </script>
 
 <style scoped>
 .watch-events {
-  --v-table-header-height: 32px;
-  --v-table-row-height: 34px;
-  font-size: 0.75rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border-top: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+  list-style: none;
+  font-size: 0.78rem;
 }
 
-.watch-events :deep(td),
-.watch-events :deep(th) {
-  padding-inline: 5px;
+.watch-event {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  padding: 7px 0;
+  border-bottom: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+  overflow-wrap: anywhere;
+}
+
+.event-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(46%);
+  align-items: start;
+  gap: 8px;
+}
+
+.event-order {
+  min-width: 0;
+  font-weight: 600;
+}
+
+.event-change {
+  min-width: 0;
+  justify-self: end;
+  text-align: right;
+}
+
+.event-meta, .event-slips, .event-deliveries, .event-channel {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+}
+
+.event-meta, .event-channel-label {
+  font-size: 0.72rem;
+}
+
+.event-slips, .event-channel {
+  gap: 2px 5px;
+}
+
+.event-deliveries {
+  column-gap: 12px;
+}
+
+.event-channel-label {
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.event-meta time {
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
+.event-province {
+  appearance: none;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
 .watch-events :deep(.v-chip) {
-  font-size: 0.69rem;
-  height: 21px;
-  max-width: 190px;
+  max-width: 100%;
+  height: auto;
+  min-height: 20px;
+  padding: 2px 6px;
+  font-size: 0.71rem;
+  line-height: 1.18;
+  white-space: normal;
 }
 
 .watch-events :deep(.v-chip__content) {
+  min-width: 0;
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
-.event-time time {
-  display: grid;
-  line-height: 1.12;
-  font-variant-numeric: tabular-nums;
+.watch-events :deep(button.v-chip) {
+  min-height: 24px;
 }
 
-.event-current {
-  display: none;
-}
-
-@media (max-width: 520px) {
-  .watch-events :deep(table) {
-    min-width: 540px;
-    font-size: 0.7rem;
-  }
-
-  .watch-events :deep(td),
-  .watch-events :deep(th) {
-    padding-inline: 3px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .event-transition {
-    display: none;
-  }
-
-  .event-current {
-    display: inline;
-  }
-
-  .watch-events :deep(.v-chip) {
-    max-width: 100%;
-    padding-inline: 5px;
-  }
+.watch-events :deep(button:focus-visible) {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
 }
 </style>

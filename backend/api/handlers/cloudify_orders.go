@@ -175,11 +175,16 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 		Order("created_at DESC").Limit(50).Find(&events)
 	type historyEvent struct {
 		models.CloudifyOrderEvent
+		OrderCodes             []string                              `json:"OrderCodes,omitempty"`
 		PersonalZaloDeliveries []cloudifyorders.PersonalZaloDelivery `json:"PersonalZaloDeliveries,omitempty"`
 	}
 	history := make([]historyEvent, 0, len(events))
 	for _, event := range events {
-		history = append(history, historyEvent{event, cloudifyorders.PersonalZaloDeliverySummary(event)})
+		history = append(history, historyEvent{
+			CloudifyOrderEvent:     event,
+			OrderCodes:             cloudifyorders.DeliveryEventOrderCodes(event),
+			PersonalZaloDeliveries: cloudifyorders.PersonalZaloDeliverySummary(event),
+		})
 	}
 	kinds := []string{}
 	for _, k := range []string{

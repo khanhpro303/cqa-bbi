@@ -202,7 +202,7 @@ func TestOrderReceiptKeepsERPIdentityForSharedCustomerPrefix(t *testing.T) {
 	for i, customer := range []any{[]any{2.0, "Chợ Bảo Hộ"}, "S084 - Chợ Bảo Hộ"} {
 		event := putOrder(10+i, customer)
 		sender := &fakeInternbotDraftSender{t: t, customerMA: "S084 - Chợ Bảo Hộ", targets: []InternbotDraftRecipient{{GroupID: "supervisor"}}}
-		if status, _, err := deliverInternbotDraft(ctx, database, settings, sender, event, now); err != nil || status != DeliverySent || len(sender.sends) != 1 {
+		if status, _, _, err := deliverInternbotDraft(ctx, database, settings, sender, event, now); err != nil || status != DeliverySent || len(sender.sends) != 1 {
 			t.Fatalf("valid ERP reference delivery = %s, error = %v, sends = %v", status, err, sender.sends)
 		}
 		if !strings.Contains(sender.sends[0].caption, "S084 - Chợ Bảo Hộ") {
@@ -225,7 +225,7 @@ func TestOrderReceiptKeepsERPIdentityForSharedCustomerPrefix(t *testing.T) {
 	}
 	unresolved := putOrder(20, []any{99.0, "S084 - Chợ Bảo Hộ"})
 	sender := &fakeInternbotDraftSender{t: t}
-	if _, _, err := deliverInternbotDraft(ctx, database, settings, sender, unresolved, now); err == nil || sender.lookups != 0 {
+	if _, _, _, err := deliverInternbotDraft(ctx, database, settings, sender, unresolved, now); err == nil || sender.lookups != 0 {
 		t.Fatalf("unresolved ID attempted to route via its label: err = %v, lookups = %d", err, sender.lookups)
 	}
 	changed := putOrder(21, []any{2.0, "S084"})
@@ -234,7 +234,7 @@ func TestOrderReceiptKeepsERPIdentityForSharedCustomerPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	sender = &fakeInternbotDraftSender{t: t, customerMA: "S084 - Chợ Bảo Hộ", targets: []InternbotDraftRecipient{{GroupID: "supervisor"}}}
-	if status, _, err := deliverInternbotDraft(ctx, database, settings, sender, changed, now); err != nil || status != DeliverySkipped || len(sender.sends) != 0 {
+	if status, _, _, err := deliverInternbotDraft(ctx, database, settings, sender, changed, now); err != nil || status != DeliverySkipped || len(sender.sends) != 0 {
 		t.Fatalf("customer change sharing the same prefix reached a group: %s, %v, %v", status, err, sender.sends)
 	}
 }

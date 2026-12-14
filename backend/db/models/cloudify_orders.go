@@ -109,7 +109,9 @@ type CloudifyOrderEvent struct {
 	InternbotDraftStatus        string     `gorm:"type:varchar(16);not null;default:'';index:idx_coe_internbot_drafts,priority:2" json:"-"`
 	InternbotDraftAttempts      int        `gorm:"not null;default:0" json:"-"`
 	InternbotDraftNextAttemptAt *time.Time `json:"-"`
-	InternbotDraftProgress      string     `gorm:"type:text" json:"-"`
+	// NULL marks historical results written before personal Zalo recorded a reason.
+	InternbotDraftSkipReason *string `gorm:"type:varchar(64)" json:"-"`
+	InternbotDraftProgress   string  `gorm:"type:text" json:"-"`
 	// Owner notices: the priced order and the payment QR sent privately to
 	// the owners of the customer's CRM groups. Own outbox state, with a
 	// checkpoint for each owner.

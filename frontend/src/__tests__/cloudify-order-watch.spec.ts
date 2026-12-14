@@ -213,15 +213,16 @@ describe('Cloudify order watch card', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="watch-status"]').text()).toContain('12 đơn')
     const events = wrapper.get('[data-testid="watch-events"]').text()
-    expect(events).toContain('Đang thực hiện → Đang giao')
-    expect(events).toContain('Đang thực hiện → Hoàn thành')
-    expect(events).toContain('Chưa thực hiện → Chờ giao')
-    expect(events).toContain('Đang thực hiện → Hủy bỏ')
+    expect(events).toContain('Đang giao')
+    expect(events).toContain('Hoàn thành')
+    expect(events).toContain('Chờ giao')
+    expect(events).toContain('Hủy bỏ')
+    expect(wrapper.get('[data-testid="event-change"] [aria-label]').attributes('aria-label')).toBe('Đang thực hiện → Đang giao')
     expect(events).toContain('Đơn được sửa')
-    expect(events).toContain('Đã duyệt · Bắt đầu soạn')
-    expect(events).toContain('Đã đóng gói · Sẵn sàng giao')
+    expect(events).toContain('Đã duyệt')
+    expect(events).toContain('Đã đóng gói')
     expect(wrapper.get('[data-testid="event-export-slips"]').text()).toBe('PXK008')
-    const changeChips = wrapper.findAll('[data-testid="watch-events"] tbody tr td:nth-child(4) v-chip-stub')
+    const changeChips = wrapper.findAll('[data-testid="event-change"] v-chip-stub')
     expect(changeChips.map(chip => chip.attributes('color'))).toEqual(['teal', 'info', 'success', 'indigo', 'error', 'purple', 'primary', 'deep-purple'])
     expect(events).toContain('Tắt thông báo')
     expect(wrapper.get('[data-delivery-status="skipped"]').attributes('aria-label')).toContain('Chưa bật nhắn khách')
@@ -229,11 +230,76 @@ describe('Cloudify order watch card', () => {
     expect(events).toContain('Không có nhóm OA')
     expect(wrapper.get('[data-personal-zalo-route="chatbot"]').text()).toBe('Chatbot · Đã gửi')
     expect(wrapper.get('[data-personal-zalo-route="internbot"]').text()).toBe('Internbot · Đã gửi')
-    expect(wrapper.findAll('[data-testid="watch-events"] tbody tr td:nth-child(6)').some(cell => cell.text() === '—')).toBe(true)
+    expect(wrapper.get('[data-testid="watch-event"]').find('[data-testid="event-personal"]').exists()).toBe(false)
     await wrapper.get('[data-testid="save-watch"]').trigger('click')
     await flushPromises()
     expect(puts).toHaveLength(1)
     expect(puts[0]).toMatchObject({ watch_enabled: true, notify_enabled: false, poll_seconds: 30, window_days: 7 })
+  })
+
+  it('shows the recorded reason for each channel and the event configured at send time', async () => {
+    const event = { ...snapshot.events[0], DeliveryStatus: 'skipped' }
+    snapshot.settings.delivery_notify_kinds = ['delivery_started', 'delivery_completed']
+    snapshot.events = [
+      { ...event, ID: 'tb4', Kind: 'delivery_completed', DeliveryNote: 'kind_off',
+        PersonalZaloDeliveries: [{ route: 'personal_zalo', status: 'skipped', reasons: ['legacy_shared_kind_off'] }] },
+      { ...event, ID: 'tb3', Kind: 'delivery_started', DeliveryNote: 'kind_off',
+        PersonalZaloDeliveries: [{ route: 'chatbot', status: 'skipped', reasons: ['kind_off'] }] },
+      { ...event, ID: 'split', DeliveryNote: 'no_zalo_group',
+        PersonalZaloDeliveries: [
+          { route: 'chatbot', status: 'skipped', reasons: ['personal_target_changed'] },
+          { route: 'internbot', status: 'skipped', reasons: ['empty_template'] },
+        ] },
+      { ...event, ID: 'unknown', DeliveryNote: '',
+        PersonalZaloDeliveries: [{ route: 'personal_zalo', status: 'skipped' }] },
+    ]
+
+    wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
+    await flushPromises()
+    const [tb4, tb3, split, unknown] = wrapper.findAll('[data-testid="watch-event"]')
+    expect(tb4!.get('[data-delivery-status]').text()).toBe('Chưa bật báo đã giao')
+    const personal = tb4!.get('[data-personal-zalo-status]')
+    expect(personal.text()).toBe('Chưa bật báo đã giao')
+    expect(personal.attributes('aria-label')).toContain('Lịch sử OA ghi nhận mốc “Bảng kê hoàn thành (đã giao)” chưa bật')
+    expect(personal.attributes('tabindex')).toBe('0')
+    expect(personal.attributes('tag')).toBe('button')
+    expect(tb3!.get('[data-delivery-status]').text()).toBe('Chưa bật báo đang giao')
+    expect(tb3!.get('[data-personal-zalo-status]').text()).toBe('Chatbot · Chưa bật báo đang giao')
+    expect(split!.get('[data-delivery-status]').text()).toBe('Không có nhóm OA')
+    expect(split!.get('[data-personal-zalo-route="chatbot"]').text()).toBe('Chatbot · Nhóm nhận đã thay đổi')
+    expect(split!.get('[data-personal-zalo-route="internbot"]').text()).toBe('Internbot · Mẫu tin trống')
+    expect(unknown!.get('[data-delivery-status]').text()).toBe('Bỏ qua')
+    expect(unknown!.get('[data-personal-zalo-status]').text()).toBe('Bỏ qua')
+    expect(unknown!.get('[data-personal-zalo-status]').attributes('aria-label')).toBeUndefined()
+  })
+
+  it('uses full delivery codes for the count and reveals the remaining saved codes', async () => {
+    const event = { ...snapshot.events[0], Kind: 'delivery_completed', DeliveryListCode: 'BKGH01220' }
+    const saved = 'DH0566033, DH0566062, DH0566067, DH0566070, DH0566071, DH0566072'
+    snapshot.events = [
+      {
+        ...event, ID: 'full', OrderCode: saved, OrderCodes: saved.split(', ').concat('DH0566088'),
+        ExportSlipCodes: 'PXK001, PXK002',
+      },
+      { ...event, ID: 'legacy', OrderCode: saved },
+    ]
+
+    wrapper = mount(CloudifyOrderWatchCard, { props: { tenantId: 'tenant' }, global: { stubs, renderStubDefaultSlot: true } })
+    await flushPromises()
+    const [full, legacy] = wrapper.findAll('[data-testid="watch-event"]')
+    const orders = full!.get('details[data-testid="event-orders"]')
+    expect(orders.get('summary').text()).toContain('DH0566033')
+    expect(orders.get('summary').text()).toContain('+6')
+    expect(orders.get('summary').attributes('aria-label')).toContain('xem thêm 6 mã đơn')
+    expect(orders.attributes('open')).toBeUndefined()
+    expect(orders.findAll('li').map(node => node.text())).toContain('DH0566088')
+    const slips = full!.get('[data-testid="event-export-slips"]')
+    expect(slips.get('summary').text()).toContain('+1')
+    expect(slips.get('li').text()).toBe('PXK002')
+    const savedOrders = legacy!.get('[data-testid="event-orders"]')
+    expect(savedOrders.get('summary').text()).toContain('…')
+    expect(savedOrders.get('summary').text()).not.toContain('+5')
+    expect(savedOrders.text()).toContain('Lịch sử cũ có thể thiếu mã')
   })
 
   it('saves configurable approved and packed milestone notices', async () => {
