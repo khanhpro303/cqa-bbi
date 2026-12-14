@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
 	"gorm.io/gorm"
@@ -98,9 +99,15 @@ func (s ZaloGroupSender) trackedNotifier(ctx context.Context, tenantID string, t
 
 func (s ZaloGroupSender) checkRecipient(ctx context.Context, tenantID string, to Recipient) error {
 	var group models.CRMGroup
-	return OrderCustomerGroups(s.DB.WithContext(ctx), tenantID, to.customerMA).
+	if err := OrderCustomerGroups(s.DB.WithContext(ctx), tenantID, to.customerMA).
 		Where("id = ? AND channel_id = ? AND CAST(zalo_group_id AS BINARY) = CAST(? AS BINARY)", to.GroupID, to.ChannelID, to.zaloGroupID).
-		Select("id").Take(&group).Error
+		Select("id").Take(&group).Error; err != nil {
+		return err
+	}
+	if !to.HidePrices && crmowners.ChatHidesPrices(ctx, s.DB, tenantID, to.ChannelID, to.zaloGroupID) {
+		return errors.New("CRM group price visibility changed during order delivery")
+	}
+	return nil
 }
 
 // Store the recipient before sending so a database failure cannot send a

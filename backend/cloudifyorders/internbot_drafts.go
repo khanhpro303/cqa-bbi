@@ -40,11 +40,12 @@ type InternbotDraftSender interface {
 }
 
 type internbotDraftTarget struct {
-	Recipient InternbotDraftRecipient
-	NextPage  int
-	Stopped   string
-	TextOnly  bool `json:",omitempty"`
-	Completed bool `json:",omitempty"`
+	Recipient   InternbotDraftRecipient
+	NextPage    int
+	Stopped     string
+	TextOnly    bool `json:",omitempty"`
+	Completed   bool `json:",omitempty"`
+	RetryFailed bool `json:",omitempty"`
 }
 
 type internbotDraftProgress struct {
@@ -78,7 +79,7 @@ func deliverInternbotDrafts(ctx context.Context, database *gorm.DB, tenantID str
 		}) {
 			continue
 		}
-		if len(group) > 1 && (hasFrozenInternbotProgress(group) || !IsOrderProgressKind(group[0].Kind) || orderProgressGroupReady(ctx, database, group)) {
+		if len(group) > 1 && (hasFrozenInternbotProgress(group) || orderNoticeGroupReady(ctx, database, group)) {
 			event, groupedSettings := aggregateOrderProgress(group, settings)
 			groupCtx := withOrderProgressGroup(ctx, group)
 			status, advanced, deliveryErr := deliverPersonalDeliveryNotice(groupCtx, database, groupedSettings, sender, event, now)
@@ -144,7 +145,7 @@ func updateInternbotDeliveryResult(ctx context.Context, database *gorm.DB, event
 }
 
 func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Settings, sender InternbotDraftSender, event models.CloudifyOrderEvent, now time.Time) (string, bool, error) {
-	if !settings.WatchEnabled || now.Sub(event.CreatedAt) > staleAfter || NormalizeStatus(event.Status) == "3" {
+	if !settings.WatchEnabled || now.Sub(event.CreatedAt) > staleAfter {
 		return DeliverySkipped, false, nil
 	}
 	customerEnabled := customerNoticeSkipReason(settings, event, now) == "" && !createdByChatbot(ctx, database, event.TenantID, event.OrderCode)
@@ -191,6 +192,11 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 			continue
 		}
 		usesImage := !target.Recipient.HidePrices && !target.TextOnly
+		if !usesImage && target.NextPage > 0 {
+			target.Completed = true
+			updatedTargets = true
+			continue
+		}
 		if (target.Recipient.CustomerDelivery && !customerEnabled) ||
 			(!target.Recipient.CustomerDelivery && !draftEnabled) || (usesImage && settings.PaymentAccount.IsEmpty()) {
 			target.Stopped = DeliverySkipped
@@ -235,7 +241,6 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 			advanced = advanced || ok
 			if err != nil {
 				retryErr = err
-				break
 			}
 			if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
 				return "", advanced, err
@@ -277,13 +282,14 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 			case errors.Is(err, ErrInternbotDraftDeliveryUnknown):
 				target.Stopped = DeliveryFailed
 			default:
+				target.RetryFailed = true
 				retryErr = err
-			}
-			if err != nil && target.Stopped == "" {
-				break
 			}
 			if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
 				return "", advanced, err
+			}
+			if err != nil {
+				break
 			}
 		}
 		sent = sent || (len(pages) > 0 && target.NextPage == len(pages))
@@ -352,6 +358,7 @@ func sendPersonalOrderText(ctx context.Context, database *gorm.DB, sender Intern
 	case errors.Is(err, ErrInternbotDraftDeliveryUnknown):
 		target.Stopped = DeliveryFailed
 	default:
+		target.RetryFailed = true
 		return false, err
 	}
 	return err == nil, nil

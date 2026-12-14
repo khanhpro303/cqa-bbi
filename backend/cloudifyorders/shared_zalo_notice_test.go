@@ -73,6 +73,24 @@ func TestCloudifyOrderWatchSendsAllCommonEventsToPersonalChatbot(t *testing.T) {
 			t.Errorf("incorrect delivery history for %s: %s / %s / %+v", event.Kind, event.DeliveryStatus, event.DeliveryNote, PersonalZaloDeliverySummary(event))
 		}
 	}
+
+	setSetting(t, database, tenant, KeyNotifyKinds, KindOrderApproved+","+KindOrderPacked)
+	updated["GHI_CHU"] = "Đã cập nhật lại ghi chú"
+	fetcher.set(row(1, "DH901", "5"), updated, row(3, "DH903", "1"), row(4, "DH904", "1"))
+	now = now.Add(time.Minute)
+	watcher.Tick(t.Context(), tenant)
+	if len(personal.notices) != 6 {
+		t.Fatalf("TB1/TB2-only configuration sent a generic customer notice: %+v", personal.notices)
+	}
+	got := events(t, database, tenant)
+	if len(got) != 6 {
+		t.Fatalf("TB1/TB2-only second poll must still record three disabled events, got %d total", len(got))
+	}
+	for _, event := range got[3:] {
+		if event.DeliveryNote != "kind_off" || event.InternbotDraftStatus != DeliverySkipped {
+			t.Errorf("disabled event was not skipped by both channels: %+v", event)
+		}
+	}
 }
 
 func TestPersonalZaloHistorySeparatesCustomerAndSupervisorDelivery(t *testing.T) {
@@ -84,5 +102,104 @@ func TestPersonalZaloHistorySeparatesCustomerAndSupervisorDelivery(t *testing.T)
 	}
 	if got := PersonalZaloDeliverySummary(models.CloudifyOrderEvent{}); len(got) != 0 {
 		t.Fatalf("legacy OA-only event shows a personal delivery: %+v", got)
+	}
+}
+
+func TestQueuedOrderChangesDoNotReachTheFormerCustomer(t *testing.T) {
+	database := testDatabase(t)
+	const tenant = "dealer"
+	setSetting(t, database, tenant, KeyWatchEnabled, "true")
+	setSetting(t, database, tenant, KeyNotifyEnabled, "true")
+	setSetting(t, database, tenant, KeyNotifyKinds, "status_changed,updated")
+	settings, err := LoadSettings(database, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	for i, kind := range []string{KindStatusChanged, KindUpdated} {
+		id := int64(i + 1)
+		event := models.CloudifyOrderEvent{ID: kind, TenantID: tenant, DedupKey: kind, Kind: kind, OrderID: id,
+			OrderCode: "DH901", CustomerERPLabel: "S084", CreatedAt: now, DeliveryStatus: DeliveryPending, InternbotDraftStatus: DeliveryPending}
+		if err := database.Create(&event).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := database.Create(&models.CloudifyOrderSnapshot{TenantID: tenant, OrderID: id, OrderCode: event.OrderCode, CustomerERPLabel: "S085", FirstSeenAt: now, UpdatedAt: now}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	personal := &fakeNoticeSender{fakeInternbotDraftSender: fakeInternbotDraftSender{t: t, targets: []InternbotDraftRecipient{
+		{GroupID: "former-customer", CustomerDelivery: true},
+	}}}
+	oa := &fakeSender{recipients: map[string][]Recipient{"S084": {{GroupID: "former-customer"}}}}
+	if _, err := DeliverPending(t.Context(), database, tenant, settings, oa, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := deliverInternbotDrafts(t.Context(), database, tenant, settings, personal, now); err != nil {
+		t.Fatal(err)
+	}
+	if len(oa.sent) != 0 || len(personal.notices) != 0 || personal.lookups != 0 {
+		t.Fatalf("former customer still eligible: OA %v, personal %v", oa.sent, personal.notices)
+	}
+	for _, event := range events(t, database, tenant) {
+		if event.DeliveryNote != "order_customer_changed" || event.InternbotDraftStatus != DeliverySkipped {
+			t.Errorf("incorrect stop reason after reassignment: %+v", event)
+		}
+	}
+}
+
+func TestFrozenStatusTransitionsKeepLeadAndDeliverToHealthyGroups(t *testing.T) {
+	database := testDatabase(t)
+	const tenant = "dealer"
+	setSetting(t, database, tenant, KeyWatchEnabled, "true")
+	setSetting(t, database, tenant, KeyNotifyEnabled, "true")
+	setSetting(t, database, tenant, KeyNotifyKinds, KindStatusChanged)
+	settings, err := LoadSettings(database, tenant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	const code = "DH1234567-2"
+	if err := database.Create(&models.CloudifyOrderSnapshot{TenantID: tenant, OrderID: 1, OrderCode: code, CustomerERPLabel: "S084", Status: "3", FirstSeenAt: now, UpdatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range []string{"z-first-chronologically", "a-second-chronologically"} {
+		if err := database.Create(&models.CloudifyOrderEvent{ID: id, TenantID: tenant, DedupKey: id,
+			Kind: KindStatusChanged, OrderID: 1, OrderCode: code, PrevStatus: "1", Status: "3", CustomerERPLabel: "S084",
+			CreatedAt: now.Add(time.Duration(i) * time.Second), InternbotDraftStatus: DeliveryPending}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	sender := &flakyProgressNoticeSender{fakeInternbotDraftSender: fakeInternbotDraftSender{t: t, targets: []InternbotDraftRecipient{
+		{GroupID: "disconnected", CustomerDelivery: true}, {GroupID: "healthy", CustomerDelivery: true},
+	}}, failGroup: "disconnected"}
+	if err := deliverInternbotDrafts(t.Context(), database, tenant, settings, sender, now.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.notices) != 1 || sender.notices[0].group != "healthy" || !strings.Contains(sender.notices[0].text, "Hủy bỏ") {
+		t.Fatalf("a disconnected account blocked a valid cancellation notice: %+v", sender.notices)
+	}
+	pending := events(t, database, tenant)
+	groups, err := stableInternbotProgressGroups(t.Context(), database, pending, now.Add(time.Minute))
+	if err != nil || len(groups) != 1 || len(groups[0]) != 2 || groups[0][0].ID != "z-first-chronologically" {
+		t.Fatalf("retry changed the original delivery anchor: %+v, %v", groups, err)
+	}
+	if err := deliverInternbotDrafts(t.Context(), database, tenant, settings, sender, now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.notices) != 2 || sender.notices[1].group != "disconnected" {
+		t.Fatalf("retry should send only to the outstanding group: %+v", sender.notices)
+	}
+}
+
+func TestPersonalHistoryRequiresEvidenceOfSendAttempt(t *testing.T) {
+	pending := models.CloudifyOrderEvent{InternbotDraftStatus: DeliveryPending}
+	if got := PersonalZaloDeliverySummary(pending); len(got) != 0 {
+		t.Fatalf("an unprocessed event without an available sender appears queued: %+v", got)
+	}
+	failed := models.CloudifyOrderEvent{Kind: KindOrderPacked, InternbotDraftStatus: DeliveryFailed,
+		InternbotDraftProgress: `{"Targets":[{"Recipient":{"CustomerDelivery":true},"RetryFailed":true},{"Recipient":{"CustomerDelivery":false}}]}`}
+	want := []PersonalZaloDelivery{{"chatbot", DeliveryFailed}, {"internbot", DeliverySkipped}}
+	if got := PersonalZaloDeliverySummary(failed); !slices.Equal(got, want) {
+		t.Fatalf("history = %+v, want %+v", got, want)
 	}
 }

@@ -160,8 +160,18 @@ func TestDeliverPending(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	tenant := "tenant-1"
 	mk := func(kind, code, customer string, created time.Time) {
-		database.Create(&models.CloudifyOrderEvent{ID: pkg.NewUUID(), TenantID: tenant, DedupKey: pkg.NewUUID(), Kind: kind, Source: SourcePoll,
-			OrderCode: code, CustomerCode: customer, CustomerERPLabel: customer, Status: "5", PrevStatus: "1", DeliveryStatus: DeliveryPending, CreatedAt: created})
+		event := models.CloudifyOrderEvent{ID: pkg.NewUUID(), TenantID: tenant, DedupKey: pkg.NewUUID(), Kind: kind, Source: SourcePoll,
+			OrderCode: code, CustomerCode: customer, CustomerERPLabel: customer, Status: "5", PrevStatus: "1", DeliveryStatus: DeliveryPending, CreatedAt: created}
+		if kind == KindStatusChanged {
+			event.OrderID = 1
+			if err := database.Create(&models.CloudifyOrderSnapshot{TenantID: tenant, OrderID: event.OrderID, OrderCode: code,
+				CustomerCode: customer, CustomerERPLabel: customer, Status: event.Status, FirstSeenAt: now, UpdatedAt: now}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := database.Create(&event).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	mk(KindStatusChanged, "ĐH1", "KH1", now)
 	mk(KindUpdated, "ĐH2", "KH1", now)                   // kind off by default
@@ -343,6 +353,7 @@ func TestZaloGroupSenderRecipients(t *testing.T) {
 		{ID: "g-primary", TenantID: tenant, Name: "A", ZaloGroupID: "z1", ChannelID: "c1", CustomerCode: "KH1", CreatedAt: now, UpdatedAt: now},
 		{ID: "g-multi", TenantID: tenant, Name: "B", ZaloGroupID: "z2", ChannelID: "c1", CustomerCode: "KH5", CreatedAt: now, UpdatedAt: now},
 		{ID: "g-unlinked", TenantID: tenant, Name: "C", CustomerCode: "KH1", CreatedAt: now, UpdatedAt: now},
+		{ID: "g-owner-alias", TenantID: tenant, Name: "Other CRM record for the same Zalo group", ChannelID: "c1", ZaloGroupID: "z1", CreatedAt: now, UpdatedAt: now},
 		{ID: "g-other", TenantID: "tenant-2", Name: "D", ZaloGroupID: "z3", ChannelID: "c2", CustomerCode: "KH1", CreatedAt: now, UpdatedAt: now},
 		{ID: "g-personal", TenantID: tenant, Name: "E", ZaloGroupID: "z4", ChannelID: "c-personal", CustomerCode: "KH1", CreatedAt: now, UpdatedAt: now},
 	}
@@ -352,6 +363,12 @@ func TestZaloGroupSenderRecipients(t *testing.T) {
 		}
 	}
 	database.Create(&models.CRMGroupCustomerCode{ID: "x", TenantID: tenant, GroupID: "g-multi", CustomerCode: "KH1", CreatedAt: now, UpdatedAt: now})
+	if err := database.Create(&models.ZaloCustomer{ID: "group-owner", TenantID: tenant, Name: "Owner", Status: "approved"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&models.CRMGroupOwner{GroupID: "g-owner-alias", ZaloCustomerID: "group-owner", TenantID: tenant, CreatedAt: now}).Error; err != nil {
+		t.Fatal(err)
+	}
 	sender := ZaloGroupSender{DB: database}
 	got, err := sender.Recipients(tenant, "KH1")
 	if err != nil {
@@ -365,6 +382,9 @@ func TestZaloGroupSenderRecipients(t *testing.T) {
 		t.Fatalf("recipients = %+v", got)
 	}
 	for _, recipient := range got {
+		if recipient.HidePrices != (recipient.GroupID == "g-primary") {
+			t.Fatalf("recipient did not inherit the Zalo group's visibility: %+v", recipient)
+		}
 		if err := sender.checkRecipient(t.Context(), tenant, recipient); err != nil {
 			t.Fatalf("selected recipient failed revalidation: %v", err)
 		}

@@ -125,15 +125,17 @@ func stableInternbotProgressGroups(ctx context.Context, database *gorm.DB, event
 			queue = append(orderProgressEventGroups(extras, now, true), queue...)
 			continue
 		}
-		sort.SliceStable(frozen, func(i, j int) bool {
-			_, left, _ := SplitOrderCode(frozen[i].OrderCode)
-			_, right, _ := SplitOrderCode(frozen[j].OrderCode)
-			return left < right
-		})
-		groups = append(groups, frozen)
+		// Preserve the original lead event ID used by the gateway's idempotency
+		// key, even when multiple transitions share the same order code.
+		byID := make(map[string]models.CloudifyOrderEvent, len(frozen))
 		for _, event := range frozen {
-			seen[event.ID] = true
+			byID[event.ID] = event
 		}
+		for i, id := range frozenIDs {
+			frozen[i] = byID[id]
+			seen[id] = true
+		}
+		groups = append(groups, frozen)
 		var extras []models.CloudifyOrderEvent
 		for _, event := range remaining {
 			if !seen[event.ID] {
@@ -155,9 +157,9 @@ func orderProgressCustomerKey(event models.CloudifyOrderEvent) string {
 	return "code:" + strings.ToUpper(strings.TrimSpace(event.CustomerCode))
 }
 
-func orderProgressGroupReady(ctx context.Context, database *gorm.DB, group []models.CloudifyOrderEvent) bool {
+func orderNoticeGroupReady(ctx context.Context, database *gorm.DB, group []models.CloudifyOrderEvent) bool {
 	for _, event := range group {
-		if skip, err := checkOrderProgressSnapshot(ctx, database, event.TenantID, event); err != nil || skip != "" {
+		if skip, err := checkOrderNoticeCurrentSnapshot(ctx, database, event.TenantID, event); err != nil || skip != "" {
 			return false
 		}
 	}
@@ -181,13 +183,13 @@ func withOrderProgressGroup(ctx context.Context, group []models.CloudifyOrderEve
 	return context.WithValue(ctx, orderProgressGroupContextKey{}, group)
 }
 
-func checkOrderProgressGroupSnapshot(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent) (string, error) {
+func checkOrderNoticeSnapshot(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent) (string, error) {
 	group, _ := ctx.Value(orderProgressGroupContextKey{}).([]models.CloudifyOrderEvent)
 	if len(group) == 0 {
-		return checkOrderProgressSnapshot(ctx, database, tenantID, event)
+		return checkOrderNoticeCurrentSnapshot(ctx, database, tenantID, event)
 	}
 	for _, child := range group {
-		skip, err := checkOrderProgressSnapshot(ctx, database, tenantID, child)
+		skip, err := checkOrderNoticeCurrentSnapshot(ctx, database, tenantID, child)
 		if err != nil || skip != "" {
 			return skip, err
 		}

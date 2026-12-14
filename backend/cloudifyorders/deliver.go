@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 )
@@ -69,17 +70,10 @@ func (s ZaloGroupSender) Recipients(tenantID, customerCode string) ([]Recipient,
 	if err != nil {
 		return nil, err
 	}
-	ids := make([]string, 0, len(groups))
-	for _, g := range groups {
-		ids = append(ids, g.ID)
-	}
-	owned, err := GroupsWithOwners(context.Background(), s.DB, tenantID, ids)
-	if err != nil {
-		return nil, err
-	}
 	out := make([]Recipient, 0, len(groups))
 	for _, g := range groups {
-		out = append(out, Recipient{GroupID: g.ID, ChannelID: g.ChannelID, Name: g.Name, HidePrices: owned[g.ID], zaloGroupID: g.ZaloGroupID, customerMA: code})
+		hidePrices := crmowners.ChatHidesPrices(context.Background(), s.DB, tenantID, g.ChannelID, g.ZaloGroupID)
+		out = append(out, Recipient{GroupID: g.ID, ChannelID: g.ChannelID, Name: g.Name, HidePrices: hidePrices, zaloGroupID: g.ZaloGroupID, customerMA: code})
 	}
 	return out, nil
 }
@@ -124,8 +118,8 @@ func DeliverPending(ctx context.Context, database *gorm.DB, tenantID string, set
 			break
 		}
 		ready := len(group) > 1
-		if ready && IsOrderProgressKind(group[0].Kind) {
-			ready = orderProgressGroupReady(ctx, database, group)
+		if ready {
+			ready = orderNoticeGroupReady(ctx, database, group)
 		}
 		if ready {
 			event, groupedSettings := aggregateOrderProgress(group, settings)
@@ -191,8 +185,8 @@ func deliverOne(ctx context.Context, database *gorm.DB, tenantID string, event m
 	if reason := customerNoticeSkipReason(settings, event, now); reason != "" {
 		return DeliverySkipped, reason
 	}
-	if IsOrderProgressKind(event.Kind) {
-		skip, err := checkOrderProgressGroupSnapshot(ctx, database, tenantID, event)
+	if needsCurrentOrderSnapshot(event.Kind) {
+		skip, err := checkOrderNoticeSnapshot(ctx, database, tenantID, event)
 		if err != nil {
 			return retryOrFail(event, "order snapshot: "+err.Error())
 		}
@@ -347,10 +341,13 @@ func renderCustomerGroupNotice(ctx context.Context, settings Settings, event mod
 	return settings.renderNotice(ctx, event, now)
 }
 
-// checkOrderProgressSnapshot prevents a queued milestone from reaching the
-// former customer or describing an order that was cancelled before delivery.
-// Price changes are irrelevant to progress notices and intentionally ignored.
-func checkOrderProgressSnapshot(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent) (string, error) {
+func needsCurrentOrderSnapshot(kind string) bool {
+	return IsOrderProgressKind(kind) || kind == KindStatusChanged || kind == KindUpdated
+}
+
+// checkOrderNoticeCurrentSnapshot protects customer and order identity for
+// queued changes. A cancellation is a valid generic status transition.
+func checkOrderNoticeCurrentSnapshot(ctx context.Context, database *gorm.DB, tenantID string, event models.CloudifyOrderEvent) (string, error) {
 	var current models.CloudifyOrderSnapshot
 	if err := database.WithContext(ctx).
 		Select("order_code", "customer_code", "customer_erp_label", "customer_erp_id", "status", "approval_status").
@@ -365,7 +362,7 @@ func checkOrderProgressSnapshot(ctx context.Context, database *gorm.DB, tenantID
 	if current.OrderCode != event.OrderCode {
 		return "order_code_changed", nil
 	}
-	if NormalizeStatus(current.Status) == "3" {
+	if IsOrderProgressKind(event.Kind) && NormalizeStatus(current.Status) == "3" {
 		return "order_cancelled", nil
 	}
 	if event.Kind == KindOrderApproved && current.ApprovalStatus != approvalApproved {

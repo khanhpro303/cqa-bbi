@@ -520,6 +520,13 @@ func TestStatusChangedGroupsMatchingTransitionsByParent(t *testing.T) {
 	if err := database.Create(&events).Error; err != nil {
 		t.Fatal(err)
 	}
+	snapshots := []models.CloudifyOrderSnapshot{
+		{TenantID: "dealer", OrderID: 31, OrderCode: "DH1234567", CustomerERPLabel: "S084", Status: "3", FirstSeenAt: now, UpdatedAt: now},
+		{TenantID: "dealer", OrderID: 32, OrderCode: "DH1234567-2", CustomerERPLabel: "S084", Status: "3", FirstSeenAt: now, UpdatedAt: now},
+	}
+	if err := database.Create(&snapshots).Error; err != nil {
+		t.Fatal(err)
+	}
 	sender := &fakeSender{recipients: map[string][]Recipient{"S084": {{GroupID: "oa"}, {GroupID: "oa-owned", HidePrices: true}}}}
 	if done, err := DeliverPending(t.Context(), database, "dealer", settings, sender, now.Add(3*time.Second)); err != nil || done != 3 {
 		t.Fatalf("status delivery = %d, %v", done, err)

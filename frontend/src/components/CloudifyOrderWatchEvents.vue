@@ -289,15 +289,9 @@ function personalDeliveryBadges(event: CloudifyWatchEvent) {
 
 @media (max-width: 520px) {
   .watch-events :deep(table) {
-    table-layout: fixed;
+    min-width: 540px;
     font-size: 0.7rem;
   }
-
-  .watch-events :deep(th:nth-child(1)) { width: 14%; }
-  .watch-events :deep(th:nth-child(2)) { width: 27%; }
-  .watch-events :deep(th:nth-child(3)) { width: 11%; }
-  .watch-events :deep(th:nth-child(4)),
-  .watch-events :deep(th:nth-child(5)) { width: 24%; }
 
   .watch-events :deep(td),
   .watch-events :deep(th) {

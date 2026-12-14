@@ -20,16 +20,15 @@ type PersonalNoticeSender interface {
 	SendNotice(ctx context.Context, tenantID, customerCode string, detectedAt time.Time, recipient InternbotDraftRecipient, deliveryID, text string) error
 }
 
-// deliverPersonalDeliveryNotice tells a customer on personal Zalo about an
-// order or delivery milestone with the same text, switches and recipients as
-// the OA notice. Internbot accounts get the text as a draft for staff.
+// deliverPersonalDeliveryNotice uses the same settings as OA for customer
+// notices. Internbot makes supervisor drafts for order and delivery milestones.
 func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, settings Settings, sender InternbotDraftSender, event models.CloudifyOrderEvent, now time.Time) (string, bool, error) {
 	notices, ok := sender.(PersonalNoticeSender)
 	if !ok || customerNoticeSkipReason(settings, event, now) != "" {
 		return DeliverySkipped, false, nil
 	}
-	if IsOrderProgressKind(event.Kind) {
-		skip, err := checkOrderProgressGroupSnapshot(ctx, database, event.TenantID, event)
+	if needsCurrentOrderSnapshot(event.Kind) {
+		skip, err := checkOrderNoticeSnapshot(ctx, database, event.TenantID, event)
 		if err != nil || skip != "" {
 			return DeliverySkipped, false, err
 		}
@@ -96,8 +95,8 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		if customerNoticeSkipReason(current, event, now) != "" {
 			return DeliverySkipped, advanced, nil
 		}
-		if IsOrderProgressKind(event.Kind) {
-			skip, err := checkOrderProgressGroupSnapshot(ctx, database, event.TenantID, event)
+		if needsCurrentOrderSnapshot(event.Kind) {
+			skip, err := checkOrderNoticeSnapshot(ctx, database, event.TenantID, event)
 			if err != nil {
 				return "", advanced, err
 			}
@@ -142,13 +141,11 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 			target.Stopped = DeliveryFailed
 			uncertain = true
 		default:
+			target.RetryFailed = true
 			retryErr = err
 		}
 		if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
 			return "", advanced, err
-		}
-		if retryErr != nil {
-			break
 		}
 	}
 	switch {

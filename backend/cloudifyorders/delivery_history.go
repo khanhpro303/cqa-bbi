@@ -15,7 +15,7 @@ type PersonalZaloDelivery struct {
 
 func PersonalZaloDeliverySummary(event models.CloudifyOrderEvent) []PersonalZaloDelivery {
 	status := event.InternbotDraftStatus
-	if status == "" {
+	if status == "" || (status == DeliveryPending && event.InternbotDraftProgress == "" && event.InternbotDraftAttempts == 0) {
 		return nil
 	}
 	var progress internbotDraftProgress
@@ -23,6 +23,7 @@ func PersonalZaloDeliverySummary(event models.CloudifyOrderEvent) []PersonalZalo
 		return []PersonalZaloDelivery{{Route: "personal_zalo", Status: status}}
 	}
 	var deliveries []PersonalZaloDelivery
+	knownFailure := false
 	for _, route := range []string{"chatbot", "internbot"} {
 		var total, sent int
 		var pending, failed, partial bool
@@ -38,7 +39,8 @@ func PersonalZaloDeliverySummary(event models.CloudifyOrderEvent) []PersonalZalo
 				continue
 			}
 			pending = pending || (target.Stopped == "" && status == DeliveryPending)
-			failed = failed || target.Stopped == DeliveryFailed || (target.Stopped == "" && status == DeliveryFailed)
+			failed = failed || target.Stopped == DeliveryFailed ||
+				(target.Stopped == "" && target.RetryFailed && status == DeliveryFailed)
 			partial = partial || target.NextPage > 0
 		}
 		if total == 0 {
@@ -55,7 +57,12 @@ func PersonalZaloDeliverySummary(event models.CloudifyOrderEvent) []PersonalZalo
 		case failed:
 			result = DeliveryFailed
 		}
+		knownFailure = knownFailure || failed
 		deliveries = append(deliveries, PersonalZaloDelivery{Route: route, Status: result})
+	}
+	if status == DeliveryFailed && !knownFailure {
+		// Older checkpoints and failures before sending do not identify a route.
+		deliveries = append(deliveries, PersonalZaloDelivery{Route: "personal_zalo", Status: DeliveryFailed})
 	}
 	return deliveries
 }
