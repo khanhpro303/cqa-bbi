@@ -113,39 +113,46 @@ func TestPersonalZaloAttachmentArchiveFollowsFileCDNRedirects(t *testing.T) {
 
 func TestPersonalZaloAttachmentArchiveRejectsOtherFileCDNRedirects(t *testing.T) {
 	const original = "https://file-stal-15.dlfl.vn/file"
+	const shard = "https://file-stal-15.flchat.vn/file"
+	const edge = "https://file-stal-15-te-vnso-tt-60.flchat.vn/file"
 	for _, tt := range []struct {
-		name     string
-		source   string
-		location string
-		requests int
+		name      string
+		source    string
+		locations []string
 	}{
-		{"different shard", original, "https://file-stal-16.flchat.vn/file", 1},
-		{"different subdomain", original, "https://other.flchat.vn/file", 1},
-		{"similar domain", original, "https://file-stal-15.flchat.vn.example.com/file", 1},
-		{"insecure scheme", original, "http://file-stal-15.flchat.vn/file", 1},
-		{"nonstandard port", original, "https://file-stal-15.flchat.vn:8443/file", 1},
-		{"userinfo", original, "https://user@file-stal-15.flchat.vn/file", 1},
-		{"unrelated source", "https://photo.zdn.vn/file", "https://file-stal-15.flchat.vn/file", 1},
-		{"direct target", "https://file-stal-15.flchat.vn/file", "", 0},
+		{"different shard", original, []string{"https://file-stal-16.flchat.vn/file"}},
+		{"different edge shard", original, []string{shard, "https://file-stal-16-te-vnso-tt-60.flchat.vn/file"}},
+		{"different subdomain", original, []string{"https://other.flchat.vn/file"}},
+		{"similar domain", original, []string{"https://file-stal-15.flchat.vn.example.com/file"}},
+		{"insecure scheme", original, []string{"http://file-stal-15.flchat.vn/file"}},
+		{"nonstandard port", original, []string{"https://file-stal-15.flchat.vn:8443/file"}},
+		{"userinfo", original, []string{"https://@file-stal-15.flchat.vn/file"}},
+		{"unrelated source", "https://photo.zdn.vn/file", []string{shard}},
+		{"unrelated intermediary", original, []string{"https://zbox.zadn.vn/file", shard}},
+		{"unrelated intermediary before edge", original, []string{shard, "https://zbox.zadn.vn/file", edge}},
+		{"different shard intermediary", original, []string{"https://file-stal-16.dlfl.vn/file", shard}},
+		{"direct edge redirect", original, []string{edge}},
+		{"direct target", shard, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			archive := NewPersonalZaloAttachmentArchive(t.TempDir())
 			requests := 0
 			archive.client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				requests++
-				if requests > tt.requests {
+				if requests == len(tt.locations) {
 					t.Fatalf("unexpected request to %s", req.URL.Host)
 				}
+				location := tt.locations[requests]
+				requests++
 				return &http.Response{
-					StatusCode: http.StatusFound, Header: http.Header{"Location": {tt.location}},
+					StatusCode: http.StatusFound, Header: http.Header{"Location": {location}},
 					Body: io.NopCloser(strings.NewReader("")),
 				}, nil
 			})
 			_, err := archive.Store(context.Background(), "tenant", "conversation", "message", 0, Attachment{
 				Type: "file", URL: tt.source,
 			})
-			if !errors.Is(err, ErrPersonalZaloAttachmentUnavailable) || requests != tt.requests {
-				t.Fatalf("requests = %d, want %d, err = %v", requests, tt.requests, err)
+			if !errors.Is(err, ErrPersonalZaloAttachmentUnavailable) || requests != len(tt.locations) {
+				t.Fatalf("requests = %d, want %d, err = %v", requests, len(tt.locations), err)
 			}
 		})
 	}

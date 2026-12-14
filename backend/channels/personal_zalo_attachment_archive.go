@@ -70,7 +70,7 @@ func NewPersonalZaloAttachmentArchive(root string) *PersonalZaloAttachmentArchiv
 				ResponseHeaderTimeout: 10 * time.Second,
 			},
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 4 || !allowedPersonalZaloAttachmentRedirect(req.URL, via[0].URL) {
+				if len(via) >= 4 || !allowedPersonalZaloAttachmentRedirect(req.URL, via) {
 					return ErrPersonalZaloAttachmentUnavailable
 				}
 				req.Header.Del("Referer")
@@ -100,7 +100,7 @@ func allowedPersonalZaloAttachmentURL(u *url.URL) bool {
 	return personalZaloFileHost.MatchString(host)
 }
 
-func allowedPersonalZaloAttachmentRedirect(target, original *url.URL) bool {
+func allowedPersonalZaloAttachmentRedirect(target *url.URL, via []*http.Request) bool {
 	if allowedPersonalZaloAttachmentURL(target) {
 		return true
 	}
@@ -108,11 +108,22 @@ func allowedPersonalZaloAttachmentRedirect(target, original *url.URL) bool {
 		return false
 	}
 
-	// A dlfl.vn file host can hand off to its flchat.vn shard and edge.
-	// Keep these hosts redirect-only and match the shard of the initial URL.
-	source := personalZaloFileRedirectSource.FindStringSubmatch(strings.ToLower(original.Hostname()))
-	destination := personalZaloFileRedirectTarget.FindStringSubmatch(strings.ToLower(target.Hostname()))
-	return len(source) != 0 && len(destination) != 0 && source[1] == destination[1]
+	// The file CDN redirects from dlfl.vn to its flchat.vn shard, then to a
+	// same-shard edge. Require each hop to come from the expected host.
+	sourceHost := strings.ToLower(via[0].URL.Hostname())
+	targetHost := strings.ToLower(target.Hostname())
+	source := personalZaloFileRedirectSource.FindStringSubmatch(sourceHost)
+	destination := personalZaloFileRedirectTarget.FindStringSubmatch(targetHost)
+	if len(source) == 0 || len(destination) == 0 || source[1] != destination[1] {
+		return false
+	}
+
+	shardHost := source[1] + ".flchat.vn"
+	previousHost := strings.ToLower(via[len(via)-1].URL.Hostname())
+	if targetHost == shardHost {
+		return previousHost == sourceHost
+	}
+	return previousHost == shardHost
 }
 
 // Store copies the attachment to disk and returns a path relative to the
