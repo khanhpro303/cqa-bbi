@@ -69,7 +69,11 @@
                   :groups="groups"
                   :media-only="!!form.offer"
                   :text-only="!!form.followUp"
+                  :no-mentions="personalChannel"
                 />
+                <v-alert v-if="personalChannel && !form.offer && !form.debt && !form.followUp" variant="tonal" color="info" density="compact" class="mt-3 text-body-2">
+                  {{ $t('campaign_broadcast_personal_hint') }}
+                </v-alert>
                 <v-alert v-if="form.followUp" variant="tonal" color="primary" density="compact" class="mt-3 text-body-2">
                   {{ $t('campaign_follow_up_message_hint', { variables: followUpVariables(form.followUp.trigger).join(', ') }) }}
                 </v-alert>
@@ -385,12 +389,11 @@ const campaignKind = computed<CampaignKind>({
     }
   },
 })
-// Broadcasts go through Zalo OA; offers and debt notices may also use personal Zalo.
+// Every campaign kind can go through Zalo OA or a personal Zalo account.
 const isInternalDelivery = computed(() => form.value.followUp?.trigger === 'delivery_created')
-const channelOptions = computed(() => form.value.debt || form.value.offer || form.value.followUp
-  ? props.channels
-  : props.channels.filter((channel) => channel.channelType === 'zalo_oa'))
+const channelOptions = computed(() => props.channels)
 const selectedChannel = computed(() => channelOptions.value.find((channel) => channel.id === form.value.channelId))
+const personalChannel = computed(() => selectedChannel.value?.channelType === 'personal_zalo_import')
 const selectedInternalChannel = computed(() => internalOptions.value.find((channel) => channel.id === form.value.channelId))
 const internalGroups = computed(() => selectedInternalChannel.value?.groups ?? [])
 const requiresInternalGroupConfirmation = computed(() => selectedInternalChannel.value?.channelType === 'personal_zalo_import')
@@ -426,7 +429,12 @@ const scheduleGroups = computed(() => {
     return props.groups.filter((group) => group.zaloGroupId && (group.customerCodes?.length ?? 0) > 0 &&
       (group.channelId === form.value.channelId || (!personal && !group.channelId)))
   }
-  if (!form.value.offer) return props.groups
+  if (!form.value.offer) {
+    // A personal Zalo account reaches only its own groups, found by mã KH.
+    if (!personalChannel.value) return props.groups
+    return props.groups.filter((group) => group.zaloGroupId && (group.customerCodes?.length ?? 0) > 0 &&
+      group.channelId === form.value.channelId)
+  }
   // A personal Zalo account only reaches the groups synced from it.
   const personal = selectedChannel.value?.channelType === 'personal_zalo_import'
   return props.groups.filter((group) => group.zaloGroupId &&
@@ -632,7 +640,7 @@ async function submit(target: 'draft' | 'active') {
     // apply it per-segment. Mirror the message-level mode/members onto every
     // segment so the contract is unchanged. "selected" IDs only resolve in the
     // group they belong to; other groups simply tag no one for those IDs.
-    const tagMode = offer || debt || followUp ? 'none' : form.value.message.mentionMode ?? 'none'
+    const tagMode = offer || debt || followUp || personalChannel.value ? 'none' : form.value.message.mentionMode ?? 'none'
     const tagIds = tagMode === 'selected' ? (form.value.message.mentionUserIds ?? []) : []
     const payload: CampaignFormState = {
       ...form.value,
@@ -711,7 +719,9 @@ async function submit(target: 'draft' | 'active') {
       ? `campaign_offer_error_${code.slice(6)}`
       : code?.startsWith('debt_')
         ? `campaign_debt_error_${code.slice(5)}`
-        : code?.startsWith('follow_up_') ? `campaign_follow_up_error_${code.slice(10)}` : ''
+        : code?.startsWith('follow_up_')
+          ? `campaign_follow_up_error_${code.slice(10)}`
+          : code?.startsWith('broadcast_') ? `campaign_broadcast_error_${code.slice(10)}` : ''
     emit('error', key && te(key) ? key : 'campaign_save_error')
   } finally {
     saving.value = false

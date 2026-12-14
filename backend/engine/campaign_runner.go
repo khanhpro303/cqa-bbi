@@ -65,10 +65,8 @@ func prepareCampaignBroadcast(ctx context.Context, campaignID, tenantID string) 
 	// Guard: the channel must exist and be active, otherwise webhook/automation is off.
 	// Debt notices and product offers may also go out through a personal
 	// Zalo channel.
-	channelTypes := []string{"zalo_oa"}
-	if campaign.Debt != nil || campaign.Offer != nil {
-		channelTypes = append(channelTypes, personalZaloChannelType)
-	}
+	// Every campaign kind may also go out through a personal Zalo channel.
+	channelTypes := []string{"zalo_oa", personalZaloChannelType}
 	var channel models.Channel
 	if err := db.DB.Where("id = ? AND tenant_id = ? AND channel_type IN ?", campaign.ChannelID, tenantID, channelTypes).First(&channel).Error; err != nil {
 		return nil, ErrCampaignChannelNotFound
@@ -83,7 +81,8 @@ func prepareCampaignBroadcast(ctx context.Context, campaignID, tenantID string) 
 	}
 	if channel.ChannelType == personalZaloChannelType {
 		// The personal Zalo gateway sends; there is no OA adapter.
-		return &campaignBroadcast{campaign: &campaign, channel: &channel, tenantID: tenantID, cfg: cfg}, nil
+		return &campaignBroadcast{campaign: &campaign, channel: &channel, tenantID: tenantID, cfg: cfg,
+			content: buildBroadcastContent(&campaign), reminderContent: strings.TrimSpace(campaign.MessageReminderText)}, nil
 	}
 	credBytes, err := pkg.Decrypt(channel.CredentialsEncrypted, cfg.EncryptionKey)
 	if err != nil {
@@ -178,6 +177,9 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 		sent, fail = run.SentCount, run.FailCount
 	case b.campaign.Offer != nil:
 		b.fireOffer(ctx, group, seg, &run)
+		sent, fail = run.SentCount, run.FailCount
+	case b.channel.ChannelType == personalZaloChannelType:
+		b.fireBroadcastPersonal(ctx, group, seg, &run)
 		sent, fail = run.SentCount, run.FailCount
 	default:
 		content, attachmentIDs := pickContent(b.content, b.attachmentIDs, b.reminderContent,

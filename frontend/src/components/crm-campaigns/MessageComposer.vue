@@ -97,14 +97,14 @@
     </v-expand-transition>
 
     <!-- Tag thành viên — gom toàn bộ cấu hình tag tại đây; mock render bên dưới -->
-    <v-divider v-if="!mediaOnly && !textOnly" class="my-3" />
-    <div v-if="!mediaOnly && !textOnly" class="d-flex align-center flex-wrap ga-2 mb-2">
+    <v-divider v-if="showMentions" class="my-3" />
+    <div v-if="showMentions" class="d-flex align-center flex-wrap ga-2 mb-2">
       <v-icon size="18" class="text-primary">mdi-at</v-icon>
       <span class="text-subtitle-2 font-weight-medium">{{ $t('campaign_mention_mode_title') }}</span>
     </div>
 
     <v-btn-toggle
-      v-if="!mediaOnly && !textOnly"
+      v-if="showMentions"
       v-model="mentionMode"
       mandatory
       divided
@@ -125,7 +125,7 @@
 
     <!-- Khi 'Không tag' thì ẩn toàn bộ phần vị trí/lời chào/nhóm xem trước -->
     <v-expand-transition>
-      <div v-if="!mediaOnly && !textOnly && mentionMode !== 'none'" class="tag-config mt-3">
+      <div v-if="showMentions && mentionMode !== 'none'" class="tag-config mt-3">
         <!-- Nhóm xem trước: tải thành viên thật để render mock đúng tên -->
         <div class="d-flex align-center ga-2">
           <v-select
@@ -359,7 +359,9 @@ const MAX_IMAGE_BYTES = 2 * 1024 * 1024
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 
 const model = defineModel<CampaignMessage>({ required: true })
-const props = defineProps<{ groups: SelectOption[]; mediaOnly?: boolean; textOnly?: boolean }>()
+const props = defineProps<{ groups: SelectOption[]; mediaOnly?: boolean; textOnly?: boolean; noMentions?: boolean }>()
+// Zalo OA @tags: personal Zalo sends have no equivalent.
+const showMentions = computed(() => !props.mediaOnly && !props.textOnly && !props.noMentions)
 const { t } = useI18n()
 
 const fileInput = ref<HTMLInputElement | null>(null)

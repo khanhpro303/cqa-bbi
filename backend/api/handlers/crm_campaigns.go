@@ -149,7 +149,7 @@ func CreateCampaign(c *gin.Context) {
 	if !validateCampaignOfferForm(c, tenantID, &body) || !validateCampaignDebtForm(c, tenantID, &body) {
 		return
 	}
-	if !validateCampaignFollowUpForm(c, tenantID, &body) {
+	if !validateCampaignFollowUpForm(c, tenantID, &body) || !validateCampaignBroadcastPersonalForm(c, tenantID, &body) {
 		return
 	}
 
@@ -220,7 +220,7 @@ func UpdateCampaign(c *gin.Context) {
 	if !validateCampaignOfferForm(c, tenantID, &body) || !validateCampaignDebtForm(c, tenantID, &body) {
 		return
 	}
-	if !validateCampaignFollowUpForm(c, tenantID, &body) {
+	if !validateCampaignFollowUpForm(c, tenantID, &body) || !validateCampaignBroadcastPersonalForm(c, tenantID, &body) {
 		return
 	}
 	if body.FollowUp != nil && campaign.FollowUp != nil {
@@ -255,7 +255,7 @@ func UpdateCampaign(c *gin.Context) {
 	autoPaused := false
 	autoPauseReason := ""
 	if campaign.Status == "active" {
-		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil || campaign.Offer != nil || campaign.FollowUp != nil); err != nil &&
+		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, true); err != nil &&
 			(errors.Is(err, engine.ErrCampaignChannelInactive) || errors.Is(err, engine.ErrCampaignChannelNotFound)) {
 			campaign.Status = "paused"
 			autoPaused = true
@@ -420,7 +420,7 @@ func SetCampaignStatus(c *gin.Context) {
 				return
 			}
 		}
-		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, campaign.Debt != nil || campaign.Offer != nil || campaign.FollowUp != nil); err != nil {
+		if err := assertCampaignChannelActive(campaign.ChannelID, tenantID, true); err != nil {
 			switch {
 			case errors.Is(err, engine.ErrCampaignChannelNotFound):
 				c.JSON(http.StatusConflict, gin.H{"error": "channel_not_found"})
@@ -787,6 +787,58 @@ func assertCampaignChannelActive(channelID, tenantID string, allowPersonal bool)
 		return engine.ErrCampaignChannelInactive
 	}
 	return nil
+}
+
+// validateCampaignBroadcastPersonalForm checks a plain campaign on a
+// personal Zalo channel: each group must be synced from that account and
+// carry a mã KH, the key the personal Zalo route finds its destination by.
+// Zalo OA @tags have no personal Zalo equivalent, so they are cleared.
+func validateCampaignBroadcastPersonalForm(c *gin.Context, tenantID string, body *campaignFormBody) bool {
+	if body.Offer != nil || body.Debt != nil || body.FollowUp != nil {
+		return true
+	}
+	ctx := c.Request.Context()
+	var channel models.Channel
+	if err := db.DB.WithContext(ctx).Select("id", "channel_type").
+		Where("id = ? AND tenant_id = ?", body.ChannelID, tenantID).Take(&channel).Error; err != nil ||
+		channel.ChannelType != "personal_zalo_import" {
+		return true
+	}
+	groupIDs := make([]string, 0, len(body.Segments))
+	for i := range body.Segments {
+		body.Segments[i].MentionMode, body.Segments[i].MentionUserIds = "none", nil
+		groupIDs = append(groupIDs, body.Segments[i].GroupID)
+	}
+	if len(groupIDs) == 0 {
+		return true
+	}
+	var groups []models.CRMGroup
+	if err := db.DB.WithContext(ctx).Select("id", "channel_id", "zalo_group_id").
+		Where("tenant_id = ? AND id IN ?", tenantID, groupIDs).Find(&groups).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "broadcast_group_unavailable"})
+		return false
+	}
+	var coded []string
+	if err := db.DB.WithContext(ctx).Model(&models.CRMGroupCustomerCode{}).
+		Where("tenant_id = ? AND group_id IN ?", tenantID, groupIDs).Distinct().Pluck("group_id", &coded).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "broadcast_group_unavailable"})
+		return false
+	}
+	hasCode := make(map[string]bool, len(coded))
+	for _, id := range coded {
+		hasCode[id] = true
+	}
+	valid := make(map[string]bool, len(groups))
+	for _, group := range groups {
+		valid[group.ID] = group.ChannelID == body.ChannelID && strings.TrimSpace(group.ZaloGroupID) != "" && hasCode[group.ID]
+	}
+	for _, id := range groupIDs {
+		if !valid[id] {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "broadcast_personal_group_unavailable"})
+			return false
+		}
+	}
+	return true
 }
 
 // reloadCampaignScheduler re-registers campaign segment jobs after a mutation.

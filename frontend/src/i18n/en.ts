@@ -1391,6 +1391,8 @@ export default {
   campaign_follow_up_error_internal_group_confirmation_required: 'Confirm that this group contains only company employees.',
   campaign_follow_up_error_internal_target_unavailable: 'This channel or group no longer qualifies for the internal staff assistant.',
   campaign_follow_up_watch_disabled: 'Cannot activate yet. Enable the matching Cloudify order or delivery-list watcher in AI Engine.',
+  campaign_broadcast_personal_hint: "Personal Zalo posts into the customer's group when the account runs the Chatbot, or sends a draft to the supervisor group when it runs Internbot. Only groups synced from this account and linked to a customer code can be picked. Personal Zalo cannot tag members.",
+  campaign_broadcast_error_personal_group_unavailable: "Some groups are not on the selected personal Zalo account or have no customer code.",
   campaign_channel_personal_suffix: "(personal Zalo)",
   campaign_debt_section: "Debt reminders",
   campaign_debt_intro: "At each scheduled time, CRM reads the debt of every customer code linked to the group (using the Debt report task settings) and sends at most one message per customer per run: overdue first, then due today, then upcoming. A personal Zalo channel in Internbot mode sends drafts to its supervisor group instead.",

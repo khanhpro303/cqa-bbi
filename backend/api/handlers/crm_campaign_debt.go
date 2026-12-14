@@ -132,7 +132,7 @@ func sendCampaignDebtPersonalNotice(cfg *config.Config) func(context.Context, en
 				if to.CustomerDelivery {
 					return notice.Text
 				}
-				return "[Internbot] BẢN NHÁP NHẮC CÔNG NỢ · KH " + notice.CustomerCode + "\n" + notice.Text
+				return engine.CampaignDebtDraftText(notice.TenantID, notice.CustomerCode, notice.Text)
 			},
 		})
 		return outcome, err
