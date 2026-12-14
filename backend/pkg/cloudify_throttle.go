@@ -23,9 +23,14 @@ import (
 //
 //   - a process-wide token bucket caps the request rate (CLOUDIFY_MAX_RPS,
 //     CLOUDIFY_BURST);
-//   - at most CLOUDIFY_MAX_CONCURRENT requests are in flight at once;
-//   - when Cloudify answers 429/502/503/504, every caller of that host pauses
-//     (honouring Retry-After, exponential otherwise) before the next request;
+//   - at most CLOUDIFY_MAX_CONCURRENT quick requests (lookups, writes) and
+//     CLOUDIFY_MAX_HEAVY_CONCURRENT whole-table pulls and reports are in
+//     flight at once. The two lanes are separate, so a catalogue pull or a
+//     slow report that takes minutes never holds up a chat turn's lookup;
+//   - when Cloudify explicitly answers busy (429/503), every caller of that
+//     host pauses (honouring Retry-After, exponential otherwise) before the
+//     next request. A slow or failed single request (502/504, timeouts) does
+//     not pause anyone;
 //   - only reads (search/read endpoints) are retried, at most twice and only
 //     after an explicit "too many requests" (429). Writes are never replayed,
 //     and an overloaded or offline ERP (5xx) is not asked again at once.
@@ -35,17 +40,19 @@ import (
 // app logs ("[cloudify] calls ...").
 
 const (
-	defaultCloudifyMaxRPS        = 4.0
-	defaultCloudifyBurst         = 8
-	defaultCloudifyMaxConcurrent = 4
-	cloudifyMaxReadRetries       = 2
-	cloudifyMaxPause             = 60 * time.Second
-	cloudifyBaseBackoff          = 2 * time.Second
+	defaultCloudifyMaxRPS             = 8.0
+	defaultCloudifyBurst              = 20
+	defaultCloudifyMaxConcurrent      = 8
+	defaultCloudifyMaxHeavyConcurrent = 2
+	cloudifyMaxReadRetries            = 2
+	cloudifyMaxPause                  = 30 * time.Second
+	cloudifyBaseBackoff               = time.Second
 )
 
 type cloudifyThrottle struct {
 	limiter *rate.Limiter
-	slots   chan struct{}
+	slots   chan struct{} // quick lane
+	heavy   chan struct{} // whole-table pulls and reports
 
 	mu          sync.Mutex
 	pausedUntil map[string]time.Time // per host
@@ -58,7 +65,7 @@ type cloudifyThrottle struct {
 	now       func() time.Time
 }
 
-func newCloudifyThrottle(rps float64, burst, concurrent int) *cloudifyThrottle {
+func newCloudifyThrottle(rps float64, burst, concurrent, heavyConcurrent int) *cloudifyThrottle {
 	if rps <= 0 {
 		rps = defaultCloudifyMaxRPS
 	}
@@ -68,9 +75,13 @@ func newCloudifyThrottle(rps float64, burst, concurrent int) *cloudifyThrottle {
 	if concurrent <= 0 {
 		concurrent = defaultCloudifyMaxConcurrent
 	}
+	if heavyConcurrent <= 0 {
+		heavyConcurrent = defaultCloudifyMaxHeavyConcurrent
+	}
 	return &cloudifyThrottle{
 		limiter: rate.NewLimiter(rate.Limit(rps), burst),
 		slots:   make(chan struct{}, concurrent),
+		heavy:   make(chan struct{}, heavyConcurrent),
 		counts:  map[string]int{},
 
 		pausedUntil: map[string]time.Time{},
@@ -98,7 +109,28 @@ var cloudifyGate = newCloudifyThrottle(
 	envFloat("CLOUDIFY_MAX_RPS", defaultCloudifyMaxRPS),
 	envInt("CLOUDIFY_BURST", defaultCloudifyBurst),
 	envInt("CLOUDIFY_MAX_CONCURRENT", defaultCloudifyMaxConcurrent),
+	envInt("CLOUDIFY_MAX_HEAVY_CONCURRENT", defaultCloudifyMaxHeavyConcurrent),
 )
+
+// cloudifyHeavyEndpoints return whole tables or period reports and can take
+// minutes on Cloudify. They run in their own lane.
+var cloudifyHeavyEndpoints = map[string]bool{
+	"danhmucvattuhanghoa/search": true, // product catalogue (daily cache job)
+	"khach_hang/search":          true, // customer list (daily cache job)
+	"tong_hop_ton_kho/search":    true, // closing stock report, every SKU
+	"xuatkho/search":             true, // export slips
+	"th_cong_no_phai_thu/search": true, // receivable summary report
+	"ct_cong_no_phai_thu/search": true, // receivable detail report
+	"thth_don_mua_hang/search":   true, // purchase order progress report
+	"chi_tiet_ban_hang/search":   true, // sales detail report
+}
+
+func (g *cloudifyThrottle) lane(heavy bool) chan struct{} {
+	if heavy {
+		return g.heavy
+	}
+	return g.slots
+}
 
 // cloudifyTransport is the RoundTripper every Cloudify http.Client uses.
 // Test hosts (loopback, and the reserved .test/.example/.invalid/.localhost
@@ -117,7 +149,7 @@ func cloudifyHTTPClient(timeout time.Duration, noRedirect bool) *http.Client {
 }
 
 // acquire waits for any pause, a rate token and an in-flight slot.
-func (g *cloudifyThrottle) acquire(ctx context.Context, host string) error {
+func (g *cloudifyThrottle) acquire(ctx context.Context, host string, heavy bool) error {
 	for {
 		g.mu.Lock()
 		wait := g.pausedUntil[host].Sub(g.now())
@@ -140,14 +172,14 @@ func (g *cloudifyThrottle) acquire(ctx context.Context, host string) error {
 		return err
 	}
 	select {
-	case g.slots <- struct{}{}:
+	case g.lane(heavy) <- struct{}{}:
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 }
 
-func (g *cloudifyThrottle) release() { <-g.slots }
+func (g *cloudifyThrottle) release(heavy bool) { <-g.lane(heavy) }
 
 // busy records an overload answer and pauses every caller.
 func (g *cloudifyThrottle) busy(host string, retryAfter time.Duration) time.Duration {
@@ -288,10 +320,12 @@ func (t *cloudifyRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 	ctx := req.Context()
 	host := req.URL.Host
 	endpoint := cloudifyEndpointName(req.URL.Path)
+	heavy := cloudifyHeavyEndpoints[endpoint]
+	release := func() { t.gate.release(heavy) }
 	canRetry := cloudifyIsRead(req) && (req.Body == nil || req.Body == http.NoBody || req.GetBody != nil)
 	current := req
 	for attempt := 0; ; attempt++ {
-		if err := t.gate.acquire(ctx, host); err != nil {
+		if err := t.gate.acquire(ctx, host, heavy); err != nil {
 			if current.Body != nil {
 				current.Body.Close()
 			}
@@ -300,11 +334,11 @@ func (t *cloudifyRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 		t.gate.count(endpoint)
 		resp, err := base.RoundTrip(current)
 		if err != nil {
-			t.gate.release()
+			release()
 			return nil, err
 		}
 		switch resp.StatusCode {
-		case http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusBadGateway, http.StatusGatewayTimeout:
+		case http.StatusTooManyRequests, http.StatusServiceUnavailable:
 			pause := t.gate.busy(host, cloudifyRetryAfter(resp))
 			if canRetry && resp.StatusCode == http.StatusTooManyRequests && attempt < cloudifyMaxReadRetries {
 				next := req.Clone(ctx)
@@ -317,16 +351,18 @@ func (t *cloudifyRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 				}
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
 				resp.Body.Close()
-				t.gate.release()
+				release()
 				log.Printf("[cloudify] %s answered HTTP %d, pausing %s before retry %d", endpoint, resp.StatusCode, pause.Round(time.Millisecond), attempt+1)
 				current = next
 				continue
 			}
 			log.Printf("[cloudify] %s answered HTTP %d, pausing Cloudify calls for %s", endpoint, resp.StatusCode, pause.Round(time.Millisecond))
 		default:
-			t.gate.ok(host)
+			if resp.StatusCode < 500 {
+				t.gate.ok(host)
+			}
 		}
-		resp.Body = &cloudifyReleaseBody{ReadCloser: resp.Body, release: t.gate.release}
+		resp.Body = &cloudifyReleaseBody{ReadCloser: resp.Body, release: release}
 		return resp, nil
 	}
 }

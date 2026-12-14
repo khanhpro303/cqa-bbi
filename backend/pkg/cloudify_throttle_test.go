@@ -37,7 +37,7 @@ func TestCloudifyEndpointName(t *testing.T) {
 }
 
 func TestCloudifyThrottle_CapsConcurrency(t *testing.T) {
-	gate := newCloudifyThrottle(1000, 1000, 2)
+	gate := newCloudifyThrottle(1000, 1000, 2, 2)
 	var inFlight, peak int32
 	rt := &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		n := atomic.AddInt32(&inFlight, 1)
@@ -73,7 +73,7 @@ func TestCloudifyThrottle_CapsConcurrency(t *testing.T) {
 }
 
 func TestCloudifyThrottle_RateLimits(t *testing.T) {
-	gate := newCloudifyThrottle(20, 1, 10)
+	gate := newCloudifyThrottle(20, 1, 10, 2)
 	rt := &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return textResponse(200, `{}`), nil
 	})}
@@ -93,7 +93,7 @@ func TestCloudifyThrottle_RateLimits(t *testing.T) {
 }
 
 func TestCloudifyThrottle_RetriesBusyReadWithSameBody(t *testing.T) {
-	gate := newCloudifyThrottle(1000, 1000, 4)
+	gate := newCloudifyThrottle(1000, 1000, 4, 2)
 	var calls int32
 	var bodies []string
 	var mu sync.Mutex
@@ -125,7 +125,7 @@ func TestCloudifyThrottle_RetriesBusyReadWithSameBody(t *testing.T) {
 }
 
 func TestCloudifyThrottle_DoesNotRetryOverloadedRead(t *testing.T) {
-	gate := newCloudifyThrottle(1000, 1000, 4)
+	gate := newCloudifyThrottle(1000, 1000, 4, 2)
 	var calls int32
 	rt := &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		atomic.AddInt32(&calls, 1)
@@ -142,7 +142,7 @@ func TestCloudifyThrottle_DoesNotRetryOverloadedRead(t *testing.T) {
 }
 
 func TestCloudifyThrottle_NeverRetriesWrites(t *testing.T) {
-	gate := newCloudifyThrottle(1000, 1000, 4)
+	gate := newCloudifyThrottle(1000, 1000, 4, 2)
 	var calls int32
 	rt := &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		atomic.AddInt32(&calls, 1)
@@ -162,36 +162,36 @@ func TestCloudifyThrottle_NeverRetriesWrites(t *testing.T) {
 }
 
 func TestCloudifyThrottle_BusyAnswerPausesEveryone(t *testing.T) {
-	gate := newCloudifyThrottle(1000, 1000, 4)
+	gate := newCloudifyThrottle(1000, 1000, 4, 2)
 	now := time.Now()
 	gate.busy("erp.example", 150*time.Millisecond)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := gate.acquire(ctx, "other.example"); err != nil {
+	if err := gate.acquire(ctx, "other.example", false); err != nil {
 		t.Fatal(err)
 	}
-	gate.release()
+	gate.release(false)
 	if waited := time.Since(now); waited > 100*time.Millisecond {
 		t.Fatalf("a pause for one host must not hold another host, waited %s", waited)
 	}
-	if err := gate.acquire(ctx, "erp.example"); err != nil {
+	if err := gate.acquire(ctx, "erp.example", false); err != nil {
 		t.Fatal(err)
 	}
-	gate.release()
+	gate.release(false)
 	if waited := time.Since(now); waited < 120*time.Millisecond {
 		t.Fatalf("expected callers to wait out the pause, waited %s", waited)
 	}
 	short, cancelShort := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancelShort()
 	gate.busy("erp.example", time.Second)
-	if err := gate.acquire(short, "erp.example"); err == nil {
-		gate.release()
+	if err := gate.acquire(short, "erp.example", false); err == nil {
+		gate.release(false)
 		t.Fatal("a caller whose deadline ends inside the pause must give up")
 	}
 }
 
 func TestCloudifyThrottle_HourlyCountLog(t *testing.T) {
-	gate := newCloudifyThrottle(1000, 1000, 4)
+	gate := newCloudifyThrottle(1000, 1000, 4, 2)
 	var logged []string
 	gate.logf = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
 	clock := time.Date(2026, 12, 14, 9, 10, 0, 0, time.UTC)
@@ -220,5 +220,66 @@ func TestCloudifyTransport_SkipsOnlyTestHosts(t *testing.T) {
 		if isTestHost(host) {
 			t.Errorf("%s must be throttled", host)
 		}
+	}
+}
+
+func TestCloudifyThrottle_HeavyPullsDoNotBlockLookups(t *testing.T) {
+	gate := newCloudifyThrottle(1000, 1000, 2, 1)
+	pullStarted := make(chan struct{})
+	finishPull := make(chan struct{})
+	rt := &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "danhmucvattuhanghoa/search") {
+			close(pullStarted)
+			<-finishPull
+		}
+		return textResponse(200, `{"data":[]}`), nil
+	})}
+	client := &http.Client{Transport: rt}
+	pullDone := make(chan struct{})
+	go func() {
+		defer close(pullDone)
+		resp, err := client.Post("https://erp.example/rest_api/private/danhmucvattuhanghoa/search", "application/json", nil)
+		if err == nil {
+			resp.Body.Close()
+		}
+	}()
+	<-pullStarted
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	for i := 0; i < 3; i++ {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "https://erp.example/rest_api/private/danhmucvattuhanghoa/lay_ton_kho_san_pham", strings.NewReader(`{}`))
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("a stock lookup must not wait for a catalogue pull: %v", err)
+		}
+		resp.Body.Close()
+	}
+	// A second heavy pull waits for the first.
+	if err := gate.acquire(ctx, "erp.example", true); err == nil {
+		t.Fatal("the heavy lane is full while the first pull runs")
+	}
+	close(finishPull)
+	<-pullDone
+}
+
+func TestCloudifyThrottle_SlowGatewayDoesNotPause(t *testing.T) {
+	gate := newCloudifyThrottle(1000, 1000, 2, 1)
+	rt := &cloudifyRoundTripper{gate: gate, base: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return textResponse(http.StatusGatewayTimeout, "slow"), nil
+	})}
+	resp, err := (&http.Client{Transport: rt}).Get("https://erp.example/rest_api/private/xuatkho/search")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := gate.acquire(ctx, "erp.example", false); err != nil {
+		t.Fatal(err)
+	}
+	gate.release(false)
+	if waited := time.Since(start); waited > 100*time.Millisecond {
+		t.Fatalf("one slow request must not pause other calls, waited %s", waited)
 	}
 }
