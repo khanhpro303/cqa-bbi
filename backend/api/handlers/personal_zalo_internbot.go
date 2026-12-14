@@ -60,7 +60,9 @@ func (ai personalZaloAI) handleInternbotTurn(c *gin.Context, ctx context.Context
 	if settings.Mode != "internbot" {
 		return false
 	}
-	if req.TurnCollectionMode != "" && req.TurnCollectionMode != "internbot" {
+	// "chatbot" collection is the turn of a linked staff member 1:1, which
+	// Internbot answers directly (replyInternbotStaff).
+	if req.TurnCollectionMode != "" && req.TurnCollectionMode != "internbot" && req.TurnCollectionMode != "chatbot" {
 		c.Status(http.StatusNoContent)
 		return true
 	}
@@ -102,8 +104,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	}
 	if staff {
 		// The person in charge of a sales mission answering the bot: the
-		// answer is taken and acknowledged here too (Internbot drafts
-		// nothing for staff).
+		// answer is taken and acknowledged here too.
 		if req.ThreadType == personalZaloThreadUser {
 			if reply := personalZaloSalesManagerReply(ctx, req, identity); reply.Handled {
 				go func(ctx context.Context) {
@@ -114,8 +115,18 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 					}
 					reply.FollowUp(ctx)
 				}(context.WithoutCancel(ctx))
+				return http.StatusNoContent
 			}
+			// A linked staff member chatting 1:1 gets the same draft,
+			// answered to them directly (personal_zalo_internbot_staff.go).
+			return ai.replyInternbotStaff(c, ctx, req, currentText, channel, mode, identity, settings)
 		}
+		// Staff in a group chat: Internbot stays silent.
+		return http.StatusNoContent
+	}
+	if req.TurnCollectionMode == "chatbot" {
+		// A staff turn collected for a direct reply; the sender is no
+		// longer staff.
 		return http.StatusNoContent
 	}
 	// Internbot previews have no confirmation command or write path.
