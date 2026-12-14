@@ -2503,9 +2503,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		permCtx.ChannelID = matchedChannel.ID
 		permCtx.ZaloGroupID = matchedGroup.ZaloGroupID
 		permCtx.VerifiedZaloOAInbox = verifiedInboxStaffUser != "" && matchedGroup.ZaloGroupID == ""
-		if payload.SignatureVerified && agentType == agents.TierPrivate && isWhitelisted &&
-			matchedGroup.ZaloGroupID == "" && !groupMessageEvent {
-			permCtx.WebDealerPromotionOAStaffID = whitelistRec.ID
+		if agentType == agents.TierPrivate && isWhitelisted {
+			permCtx.WebDealerPromotionOAStaffID = zaloOAPromotionCatalogStaffID(payload, *matchedChannel,
+				zaloCreds, matchedGroup.ZaloGroupID, whitelistRec)
 		}
 		permCtx.GroupGuest = groupGuest
 		nativeRuntime, nativeTurn := agentPlan.NativeRuntime()
