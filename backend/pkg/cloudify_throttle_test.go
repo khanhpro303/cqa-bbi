@@ -92,6 +92,56 @@ func TestCloudifyThrottle_RateLimits(t *testing.T) {
 	}
 }
 
+func TestCloudifyThrottle_QueuedRequestsStillRateLimited(t *testing.T) {
+	gate := newCloudifyThrottle(10, 1, 1, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := gate.acquire(ctx, "erp.example", false); err != nil {
+		t.Fatal(err)
+	}
+
+	const queued = 4
+	ready := make(chan struct{}, queued)
+	dispatched := make(chan time.Time, queued)
+	failures := make(chan error, queued)
+	for range queued {
+		go func() {
+			ready <- struct{}{}
+			if err := gate.acquire(ctx, "erp.example", false); err != nil {
+				failures <- err
+				return
+			}
+			dispatched <- time.Now()
+			gate.release(false)
+		}()
+	}
+	for range queued {
+		<-ready
+	}
+	// Long enough for all waiters to receive a token if they take one
+	// before they wait for the occupied slot.
+	time.Sleep(550 * time.Millisecond)
+	gate.release(false)
+
+	var first, last time.Time
+	for i := range queued {
+		select {
+		case at := <-dispatched:
+			if i == 0 {
+				first = at
+			}
+			last = at
+		case err := <-failures:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if elapsed := last.Sub(first); elapsed < 240*time.Millisecond {
+		t.Fatalf("%d queued requests were dispatched in %s at 10 requests/second", queued, elapsed)
+	}
+}
+
 func TestCloudifyThrottle_RetriesBusyReadWithSameBody(t *testing.T) {
 	gate := newCloudifyThrottle(1000, 1000, 4, 2)
 	var calls int32

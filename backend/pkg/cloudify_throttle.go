@@ -148,34 +148,45 @@ func cloudifyHTTPClient(timeout time.Duration, noRedirect bool) *http.Client {
 	return client
 }
 
-// acquire waits for any pause, a rate token and an in-flight slot.
-func (g *cloudifyThrottle) acquire(ctx context.Context, host string, heavy bool) error {
+// acquire reserves a lane slot before waiting for the rate token. Queued
+// requests must not accumulate tokens and send together when a slot opens.
+func (g *cloudifyThrottle) acquire(ctx context.Context, host string, heavy bool) (err error) {
+	select {
+	case g.lane(heavy) <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() {
+		if err != nil {
+			g.release(heavy)
+		}
+	}()
 	for {
 		g.mu.Lock()
 		wait := g.pausedUntil[host].Sub(g.now())
 		g.mu.Unlock()
-		if wait <= 0 {
-			break
+		if wait > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+				continue
+			}
 		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if err := g.limiter.Wait(ctx); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return err
+		}
+		g.mu.Lock()
+		paused := g.pausedUntil[host].After(g.now())
+		g.mu.Unlock()
+		if !paused {
 			return ctx.Err()
-		case <-timer.C:
 		}
-	}
-	if err := g.limiter.Wait(ctx); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return err
-	}
-	select {
-	case g.lane(heavy) <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
 	}
 }
 
