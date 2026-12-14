@@ -102,6 +102,10 @@ type GroupPermissionContext struct {
 	// the single-bot behaviour where the tier's tools are all available.
 	AgentKey   string   `json:"agent_key,omitempty"`
 	AgentTools []string `json:"agent_tools,omitempty"`
+	// SePayLangflow fields are set only for the live verified staff turn that
+	// owns the Langflow execution. No model argument can set them.
+	SePayLangflowTurnID  string `json:"sepay_langflow_turn_id,omitempty"`
+	SePayLangflowAgentID string `json:"sepay_langflow_agent_id,omitempty"`
 	// KnowledgeTags limits search_knowledge to documents with one of these
 	// tags. Empty searches every document the tier may read.
 	KnowledgeTags []string `json:"knowledge_tags,omitempty"`

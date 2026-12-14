@@ -116,12 +116,11 @@ func (r *Runtime) Run(ctx context.Context, in agents.RunInput) (agents.RunResult
 	if err != nil {
 		return agents.RunResult{}, err
 	}
-	if r.sepayAuthorized(ctx, in) {
-		in.SystemPrompt += sePayGuide
+	if agent.Runtime == agents.RuntimeNative && r.sepayAuthorized(ctx, in) {
+		in.SystemPrompt += agents.SePayPrompt(started)
 		if r.sepayConnected(ctx, agent.TenantID) {
-			in.SystemPrompt += "\nNgày hiện tại của báo cáo theo giờ Việt Nam: " + started.In(time.FixedZone("Asia/Ho_Chi_Minh", 7*60*60)).Format(time.DateOnly)
 			tools = append(tools, sepay.Tools()...)
-			tools = append(tools, sePayReportTool)
+			tools = append(tools, agents.SePayReportToolSpec())
 		}
 	}
 	allowed := make(map[string]bool, len(tools))

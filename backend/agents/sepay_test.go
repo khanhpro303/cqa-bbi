@@ -6,14 +6,16 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
-func TestSePayCapabilityOnlyForStaffNativeAgent(t *testing.T) {
+func TestSePayCapabilityOnlyForStaffAgents(t *testing.T) {
 	for _, tc := range []struct {
 		name, audience, runtime, kind string
 		selected, want                bool
 	}{
 		{name: "staff native allowed", audience: AudienceStaff, runtime: RuntimeNative, selected: true, want: true},
 		{name: "staff native defaults off", audience: AudienceStaff, runtime: RuntimeNative},
-		{name: "staff Langflow", audience: AudienceStaff, runtime: RuntimeLangflow, selected: true},
+		{name: "staff Langflow", audience: AudienceStaff, runtime: RuntimeLangflow, selected: true, want: true},
+		{name: "staff Langflow defaults off", audience: AudienceStaff, runtime: RuntimeLangflow},
+		{name: "customer Langflow", audience: AudienceCustomer, runtime: RuntimeLangflow, selected: true},
 		{name: "customers", audience: AudienceCustomer, runtime: RuntimeNative, selected: true},
 		{name: "mixed audience", audience: AudienceAll, runtime: RuntimeNative, selected: true},
 		{name: "sales", audience: AudienceStaff, runtime: RuntimeNative, kind: KindSales, selected: true},

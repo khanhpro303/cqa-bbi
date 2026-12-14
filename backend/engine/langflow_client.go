@@ -318,7 +318,7 @@ func (l *LangflowClient) runFlowWithOverrides(ctx context.Context, sessionID, za
 // figures were found; callers should fall back to estimation otherwise.
 type LangflowResult struct {
 	Text string
-	// SePayReportPNG is populated only by the native runtime.
+	// SePayReportPNG stays in memory for the verified staff reply.
 	SePayReportPNG  []byte `json:"-"`
 	InputTokens     int
 	OutputTokens    int

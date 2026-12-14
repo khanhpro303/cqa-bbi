@@ -16,7 +16,7 @@ func withSePayCollectedOAInbox(ctx context.Context, payload ZaloWebhookPayload, 
 		return ctx
 	}
 	// Only eligible signed messages enter the collection queue. Reuse the
-	// original inbox checks on the copy while keeping this grant native-only.
+	// original inbox checks on the copy for the shared SePay capability.
 	payload.CollectedTurn = false
 	if _, _, ok := verifiedZaloOAInboxTurn(payload, channel, credentials); ok {
 		return sepay.WithVerifiedOAInbox(ctx, channel.TenantID, channel.ID, payload.Sender.ID)
@@ -24,7 +24,7 @@ func withSePayCollectedOAInbox(ctx context.Context, payload ZaloWebhookPayload, 
 	return ctx
 }
 
-// Send only to the sender bound to the original native turn. The OA adapter
+// Send only to the sender bound to the original turn. The OA adapter
 // checks authorization before upload and again before the provider sends.
 func sendZaloOASePayReport(ctx context.Context, adapter *channels.ZaloOAAdapter, runtime agents.Runtime, in agents.RunInput, groupID string, data []byte) error {
 	authorizer, ok := runtime.(interface {

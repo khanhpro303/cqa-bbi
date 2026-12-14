@@ -611,7 +611,7 @@ const promptLength = computed(() => [...(draft.value.system_prompt || '')].lengt
 // them, and a Sales agent always has the required ones.
 const toolGroups = computed(() => groupTools(props.catalog, draft.value.tools, draft.value.audience)
   .filter(g => isSales.value || g.group !== SALES_TOOL_GROUP))
-const sepayEligible = computed(() => !isSales.value && draft.value.audience === 'staff' && draft.value.runtime === 'native')
+const sepayEligible = computed(() => !isSales.value && draft.value.audience === 'staff')
 watch(sepayEligible, eligible => {
   if (!eligible) delete draft.value.options.sepay_lookup
 })

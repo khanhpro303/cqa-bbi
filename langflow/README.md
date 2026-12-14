@@ -99,6 +99,20 @@ codes, SKUs, customer codes, endpoint paths, HTTP methods, warehouse names, or
 tenant IDs. Inventory tool results use the backend's fixed `1.KHO-TONG` report
 semantics.
 
+## SePay for the staff flow
+
+Enable **Tra cứu SePay** on a staff-only agent and connect the workspace to
+SePay in **Agents AI**. Native AI and Langflow share this setting and the
+workspace connection. For Langflow, the API URL and key come from the
+workspace settings. The existing ERP MCP Tools node exposes the SePay reads
+and `sepay_render_report_png` only for a verified staff direct message. Keep
+tool caching off so the node discovers the tools for each signed turn.
+
+Both runtimes use the same prompt and draw the same cash flow PNG from
+SePay's report for that turn. The app sends it back through the originating
+Zalo OA or personal Zalo direct chat. Group messages, customer and mixed
+audience agents, and preview runs have no SePay tools.
+
 Never commit a raw `GET /api/v1/flows/{id}` dump: custom MCP and AstraDB nodes
 can hold literal keys. Always go through the export script.
 

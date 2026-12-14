@@ -5,22 +5,13 @@ import (
 	"encoding/json"
 
 	"github.com/vietbui/chat-quality-agent/agents"
-	"github.com/vietbui/chat-quality-agent/ai"
-	"github.com/vietbui/chat-quality-agent/opsreport"
 	"github.com/vietbui/chat-quality-agent/sepay"
 )
 
 const (
-	sePayCashflowReport = "sepay_get_cashflow_report"
-	sePayRenderReport   = "sepay_render_report_png"
+	sePayCashflowReport = agents.SePayCashflowTool
+	sePayRenderReport   = agents.SePayReportTool
 )
-
-var sePayReportTool = ai.ToolSpec{
-	Name: sePayRenderReport,
-	Description: "Tạo ảnh PNG gồm bảng và biểu đồ từ lần tra báo cáo dòng tiền SePay gần nhất trong lượt này. " +
-		"Chỉ dùng khi nhân viên yêu cầu báo cáo tổng hợp. Ảnh được đính kèm cho chính nhân viên trong cuộc trò chuyện này.",
-	Parameters: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
-}
 
 type sePayReportDraft struct {
 	source    ToolResult
@@ -31,7 +22,7 @@ type sePayReportDraft struct {
 // AuthorizeSePayReport is also called by live channel delivery before sending.
 func (r *Runtime) AuthorizeSePayReport(ctx context.Context, in agents.RunInput) bool {
 	current, err := agents.GetAgent(ctx, in.Agent.TenantID, in.Agent.ID)
-	if err != nil || !current.IsActive || current.Key != in.Agent.Key || !current.SePayLookupEnabled() {
+	if err != nil || !current.IsActive || current.Key != in.Agent.Key || current.Runtime != in.Agent.Runtime || !current.SePayLookupEnabled() {
 		return false
 	}
 	return r.sepayAuthorized(ctx, in) && r.sepayConnected(ctx, in.Agent.TenantID)
@@ -55,14 +46,7 @@ func (r *Runtime) renderSePayReport(ctx context.Context, in agents.RunInput, dra
 	if err != nil {
 		return refusal("sepay_report_invalid", "Chưa xác minh được dữ liệu để vẽ báo cáo dòng tiền. Kiểm tra kỳ và phạm vi tra cứu.")
 	}
-	rows := make([]opsreport.SePayReportRow, len(data.Rows))
-	for i, row := range data.Rows {
-		rows[i] = opsreport.SePayReportRow{Label: row.Label, Primary: row.Primary, Secondary: row.Secondary}
-	}
-	png, err := opsreport.SePayChart(opsreport.SePayReport{
-		Title: data.Title, Scope: data.Scope, Unit: data.Unit, PrimaryLabel: data.PrimaryLabel, SecondaryLabel: data.SecondaryLabel,
-		Total: data.Total, SecondaryTotal: data.SecondaryTotal, Rows: rows, Omitted: data.Omitted,
-	})
+	png, err := agents.RenderSePayReport(data)
 	if err != nil {
 		return refusal("sepay_report_unavailable", "Chưa tạo được ảnh báo cáo SePay cho kỳ này.")
 	}
