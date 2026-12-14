@@ -187,6 +187,13 @@ func resolveBoardAssigneeAvatars(conn *gorm.DB, tenantID string, views []custome
 		for _, channel := range channels {
 			channelsByID[channel.ID] = channel
 		}
+		for i := range views {
+			channelID := views[i].ChannelID
+			// A retained case can have a sender ID scoped to a deleted channel.
+			if channelID != "" && channelsByID[channelID].ID == "" {
+				views[i].AssigneeZaloID = ""
+			}
+		}
 	}
 	if err := resolveCaseAssigneeAvatars(conn, tenantID, views, channelsByID); err != nil {
 		log.Printf("[Board] load assignee avatars: %v", err)

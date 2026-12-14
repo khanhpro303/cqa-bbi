@@ -177,4 +177,15 @@ func TestComplaintKanbanRoutesMySQL(t *testing.T) {
 		statusEvent.Text != "Mới, chưa xử lý → Đang xử lý" || statusEvent.ActorName != "Nhân viên xử lý" {
 		t.Fatalf("complaint status event = %+v, %v", statusEvent, err)
 	}
+
+	retiredCase := pkg.NewUUID()
+	insert(&models.CustomerCase{ID: retiredCase, TenantID: tenant, CaseKind: "complaint", Status: "open",
+		Title: "Khiếu nại từ kênh đã xóa", Images: "[]", ChannelID: pkg.NewUUID(), AssigneeZaloID: "staff",
+		CreatedAt: now.Add(time.Minute), UpdatedAt: now.Add(time.Minute)})
+	board.Data = nil
+	request(reader, http.MethodGet, base, "", http.StatusOK, &board)
+	if len(board.Data) != 2 || board.Data[0]["assignee_avatar"] != assigneeAvatar ||
+		board.Data[1]["id"] != retiredCase || board.Data[1]["assignee_avatar"] != nil {
+		t.Fatalf("complaint board with a retired source = %+v", board.Data)
+	}
 }
