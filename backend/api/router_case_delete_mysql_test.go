@@ -1,17 +1,21 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/api/middleware"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"gorm.io/gorm"
 )
 
 func TestPermanentCaseDeletionMySQL(t *testing.T) {
@@ -29,6 +33,7 @@ func TestPermanentCaseDeletionMySQL(t *testing.T) {
 	}
 	tenant, otherTenant, owner, reader, deleter := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	complaint, otherComplaint, work, sibling := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
+	deletedWhileEditing := pkg.NewUUID()
 	exclusive, shared, batch, schedule := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	group, siblingSchedule, sharedDelivery := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	file := tenant + "/" + pkg.NewUUID() + "/document.pdf"
@@ -51,7 +56,7 @@ func TestPermanentCaseDeletionMySQL(t *testing.T) {
 		for _, model := range []any{&models.InternalWorkBoardRank{}, &models.InternalWorkReminderDelivery{},
 			&models.InternalWorkReminderSchedule{}, &models.InternalWorkAttachment{}, &models.InternalWorkAttachmentDeletion{},
 			&models.ManagedInternalWork{}, &models.InternalWorkManagerReport{}, &models.InternalWorkBatch{},
-			&models.CustomerCaseEvent{}, &models.CustomerCase{}, &models.UserTenant{}} {
+			&models.CustomerCaseEvent{}, &models.CustomerCase{}, &models.ActivityLog{}, &models.UserTenant{}} {
 			db.DB.Where("tenant_id IN ?", []string{tenant, otherTenant}).Delete(model)
 		}
 		db.DB.Where("id IN ?", []string{tenant, otherTenant}).Delete(&models.Tenant{})
@@ -67,7 +72,7 @@ func TestPermanentCaseDeletionMySQL(t *testing.T) {
 	insert(&models.UserTenant{UserID: owner, TenantID: otherTenant, Role: "admin"})
 	insert(&models.UserTenant{UserID: reader, TenantID: tenant, Role: "member", Permissions: `{"cases":"rw"}`})
 	insert(&models.UserTenant{UserID: deleter, TenantID: tenant, Role: "member", Permissions: `{"cases":"rd"}`})
-	for _, id := range []string{complaint, otherComplaint} {
+	for _, id := range []string{complaint, otherComplaint, deletedWhileEditing} {
 		insert(&models.CustomerCase{ID: id, TenantID: tenant, CaseKind: "complaint", Title: "Complaint", Status: "resolved", Images: "[]"})
 	}
 	for _, id := range []string{work, sibling} {
@@ -103,14 +108,15 @@ func TestPermanentCaseDeletionMySQL(t *testing.T) {
 
 	middleware.SetJWTSecret("permanent-case-deletion-testing-secret")
 	router := SetupRouter(&config.Config{RateLimitPerIP: 100})
-	request := func(user, scope, method, path string, want int) {
+	request := func(user, scope, method, path string, want int, bodies ...string) {
 		t.Helper()
 		token, err := middleware.GenerateAccessToken(user, user+"@example.test", false)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest(method, "/api/v1/tenants/"+scope+path, nil)
+		req := httptest.NewRequest(method, "/api/v1/tenants/"+scope+path, strings.NewReader(strings.Join(bodies, "")))
 		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
 		res := httptest.NewRecorder()
 		router.ServeHTTP(res, req)
 		if res.Code != want {
@@ -124,7 +130,10 @@ func TestPermanentCaseDeletionMySQL(t *testing.T) {
 	request(owner, tenant, http.MethodDelete, "/internal-work/"+complaint, http.StatusNotFound)
 	request(owner, otherTenant, http.MethodDelete, "/customer-cases/"+complaint, http.StatusNotFound)
 
+	request(reader, tenant, http.MethodPatch, "/customer-cases/"+complaint, http.StatusOK, `{"title":"Edited complaint"}`)
+	count(&models.ActivityLog{}, 1, "tenant_id = ? AND resource_id = ? AND detail = ?", tenant, complaint, "Edited complaint")
 	request(deleter, tenant, http.MethodDelete, "/customer-cases/"+complaint, http.StatusNoContent)
+	count(&models.ActivityLog{}, 1, "tenant_id = ? AND resource_id = ? AND detail = ?", tenant, complaint, "")
 	request(owner, tenant, http.MethodGet, "/customer-cases/"+complaint, http.StatusNotFound)
 	request(owner, tenant, http.MethodDelete, "/customer-cases/"+complaint, http.StatusNotFound)
 	count(&models.CustomerCase{}, 0, "id = ?", complaint)
@@ -156,4 +165,27 @@ func TestPermanentCaseDeletionMySQL(t *testing.T) {
 	count(&models.InternalWorkReminderDelivery{}, 0, "id = ?", sharedDelivery)
 	count(&models.InternalWorkBatch{}, 0, "id = ?", batch)
 	count(&models.InternalWorkManagerReport{}, 0, "batch_id = ?", batch)
+
+	// Delete the complaint after PATCH reads its initial snapshot but before
+	// it acquires the write lock, matching a concurrent delete and save.
+	const callback = "test:delete-complaint-before-write"
+	deleted := false
+	if err := db.DB.Callback().Query().After("gorm:query").Register(callback, func(query *gorm.DB) {
+		record, ok := query.Statement.Dest.(*models.CustomerCase)
+		if !deleted && ok && record.ID == deletedWhileEditing {
+			deleted = true
+			if err := casework.DeleteCase(context.Background(), tenant, deletedWhileEditing, "complaint"); err != nil {
+				t.Errorf("delete before edit: %v", err)
+			}
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	defer db.DB.Callback().Query().Remove(callback)
+	request(reader, tenant, http.MethodPatch, "/customer-cases/"+deletedWhileEditing, http.StatusNotFound, `{"note":"must not be saved"}`)
+	if !deleted {
+		t.Fatal("did not exercise delete before edit")
+	}
+	count(&models.CustomerCaseEvent{}, 0, "case_id = ?", deletedWhileEditing)
+	count(&models.ActivityLog{}, 0, "tenant_id = ? AND resource_id = ?", tenant, deletedWhileEditing)
 }

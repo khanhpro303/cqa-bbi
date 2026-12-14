@@ -40,6 +40,12 @@ func DeleteCase(ctx context.Context, tenantID, caseID, kind string) error {
 				return err
 			}
 		}
+		// Keep the audit entry and erase the case title it recorded.
+		if err := tx.Model(&models.ActivityLog{}).
+			Where("tenant_id = ? AND resource_type = ? AND resource_id = ?", tenantID, "customer_case", caseID).
+			Update("detail", "").Error; err != nil {
+			return err
+		}
 		// Foreign keys cascade to case alerts and native-message links.
 		return tx.Where("tenant_id = ? AND id = ? AND case_kind = ?", tenantID, caseID, kind).
 			Delete(&models.CustomerCase{}).Error
