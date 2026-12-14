@@ -171,7 +171,8 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 	var watch models.CloudifyOrderWatch
 	db.DB.Where("tenant_id = ?", tenantID).First(&watch)
 	var events []models.CloudifyOrderEvent
-	db.DB.Omit("receipt_data").Where("tenant_id = ?", tenantID).Order("created_at DESC").Limit(50).Find(&events)
+	db.DB.Omit("receipt_data").Where("tenant_id = ? AND kind <> ?", tenantID, cloudifyorders.KindDeliveryListCreated).
+		Order("created_at DESC").Limit(50).Find(&events)
 	kinds := []string{}
 	for _, k := range []string{
 		cloudifyorders.KindCreated, cloudifyorders.KindStatusChanged, cloudifyorders.KindUpdated,

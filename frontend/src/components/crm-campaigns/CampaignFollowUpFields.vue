@@ -1,7 +1,7 @@
 <template>
   <div>
     <v-alert type="info" variant="tonal" density="compact" class="mb-4 text-body-2">
-      {{ $t('campaign_follow_up_intro') }}
+      {{ $t(isInternalDelivery ? 'campaign_follow_up_internal_intro' : 'campaign_follow_up_intro') }}
     </v-alert>
 
     <v-select
@@ -46,7 +46,7 @@
       </v-col>
     </v-row>
 
-    <v-row dense>
+    <v-row v-if="!isInternalDelivery" dense>
       <v-col cols="12" sm="6">
         <v-text-field
           v-model.number="days"
@@ -75,14 +75,14 @@
     </v-row>
 
     <v-alert variant="tonal" color="primary" density="comfortable" class="mb-2">
-      <div class="font-weight-medium mb-1">{{ $t('campaign_follow_up_preview_title') }}</div>
-      <div class="text-body-2 mb-2">
+      <div class="font-weight-medium mb-1">{{ $t(isInternalDelivery ? 'campaign_follow_up_internal_preview_title' : 'campaign_follow_up_preview_title') }}</div>
+      <div v-if="!isInternalDelivery" class="text-body-2 mb-2">
         {{ $t('campaign_follow_up_preview_schedule', { days: model.days, time: model.time }) }}
       </div>
       <div class="text-body-2 follow-up-preview">{{ previewText }}</div>
     </v-alert>
     <div class="text-caption text-medium-emphasis">
-      {{ $t('campaign_follow_up_variables') }}
+      {{ $t(isInternalDelivery ? 'campaign_follow_up_internal_variables' : 'campaign_follow_up_variables') }}
     </div>
   </div>
 </template>
@@ -108,11 +108,22 @@ const statusItems = computed(() => {
     : model.value.trigger === 'delivery_status' ? deliveryStatusOptions : []
   return source.map((item) => ({ value: item.value, title: t(item.titleKey) }))
 })
+const isInternalDelivery = computed(() => model.value.trigger === 'delivery_created')
 
 const trigger = computed({
   get: () => model.value.trigger,
   set: (value: CampaignFollowUpTrigger) => {
-    model.value = { ...model.value, trigger: value, fromStatus: undefined, toStatus: undefined }
+    const leavingInternalDelivery = model.value.trigger === 'delivery_created' && value !== 'delivery_created'
+    model.value = {
+      ...model.value,
+      trigger: value,
+      days: value === 'delivery_created' ? 0 : leavingInternalDelivery ? 2 : model.value.days,
+      time: value === 'delivery_created' ? '' : leavingInternalDelivery ? '09:00' : model.value.time,
+      fromStatus: undefined,
+      toStatus: undefined,
+      internalGroupId: value === 'delivery_created' ? model.value.internalGroupId : undefined,
+      internalGroupConfirmed: value === 'delivery_created' ? model.value.internalGroupConfirmed : undefined,
+    }
   },
 })
 const fromStatus = computed({
@@ -137,7 +148,7 @@ const daysRules = [
     || t('campaign_follow_up_days_rule'),
 ]
 
-const previewText = computed(() => (props.messageText || t('campaign_follow_up_default_message'))
+const previewText = computed(() => (props.messageText || t(isInternalDelivery.value ? 'campaign_follow_up_internal_default_message' : 'campaign_follow_up_default_message'))
   .replaceAll('{ma_don}', 'DHWS606343')
   .replaceAll('{khach_hang}', 'Anh/chị')
   .replaceAll('{so_bang_ke}', 'BKGH01212')

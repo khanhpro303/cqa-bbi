@@ -172,8 +172,11 @@ func main() {
 		// Groups with an owner: the priced order and the payment QR go to
 		// the owner privately.
 		watcher.OwnerSender = handlers.NewOwnerNoticeSender(cfg)
+		followUp := cloudifyorders.NewFollowUpRunner(db.DB, cfg.EncryptionKey, watcher.InternbotDraftSender)
+		followUp.SendInternalDelivery = handlers.NewCampaignInternalDeliverySender(cfg)
+		watcher.OnDeliveryListCreated = followUp.Wake
 		go watcher.Run(watcherCtx)
-		go cloudifyorders.NewFollowUpRunner(db.DB, cfg.EncryptionKey, watcher.InternbotDraftSender).Run(watcherCtx)
+		go followUp.Run(watcherCtx)
 		log.Println("[cloudify-orders] order watcher enabled")
 	}
 

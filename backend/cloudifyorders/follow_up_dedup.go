@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -39,9 +40,12 @@ func followUpJobVersion(db *gorm.DB, job models.CampaignFollowUpDelivery) *gorm.
 // CRM group IDs can alias the same thread. Several distinct customer groups
 // can also resolve to one Internbot supervisor thread.
 func (r *FollowUpRunner) reserveFollowUpTransport(ctx context.Context, job models.CampaignFollowUpDelivery, destination string) (string, error) {
-	key := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{
-		"crm-follow-up", job.TenantID, job.CampaignID, strings.ToUpper(strings.TrimSpace(job.OrderCode)), destination,
-	}, "\x00"))))
+	parts := []string{"crm-follow-up", job.TenantID, job.CampaignID, strings.ToUpper(strings.TrimSpace(job.OrderCode)), destination}
+	if job.Trigger == KindDeliveryListCreated {
+		// Across campaigns and channel aliases, one notice per list and actual group.
+		parts = []string{KindDeliveryListCreated, job.TenantID, job.OrderCode, destination}
+	}
+	key := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(parts, "\x00"))))
 	query := r.db.WithContext(ctx)
 	claim := followUpJobVersion(query, job).Where("transport_key IS NULL").Update("transport_key", key)
 	if claim.Error == nil {
@@ -55,14 +59,19 @@ func (r *FollowUpRunner) reserveFollowUpTransport(ctx context.Context, job model
 		return "", claim.Error
 	}
 	var owner models.CampaignFollowUpDelivery
-	err := query.Select("status").Where("transport_key = ?", key).Take(&owner).Error
+	err := query.Select("status", "claimed_at").Where("transport_key = ?", key).Take(&owner).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", err
 	}
 	switch owner.Status {
 	case followUpSent, followUpDrafted, followUpUnknown:
 		return "", errFollowUpAlreadyDelivered
-	default:
-		return "", errFollowUpTransportBusy
+	case followUpSending:
+		// Deleting a campaign retains reserved internal sends. A stale claim for
+		// a deleted campaign may already have called Zalo before its worker stopped.
+		if job.Trigger == KindDeliveryListCreated && owner.ClaimedAt != nil && time.Since(*owner.ClaimedAt) >= followUpClaimTTL {
+			return "", errFollowUpAlreadyDelivered
+		}
 	}
+	return "", errFollowUpTransportBusy
 }
