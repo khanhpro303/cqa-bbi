@@ -54,7 +54,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 
 	resolvePersonalZaloQuoteSources(ctx, &req)
 	readPersonalZaloTurnImages(ctx, ai.cfg, &req)
-	plan := personalZaloAgentPlan(ctx, req, identity)
+	plan := ai.routeDraftAgent(ctx, channel, req, personalZaloAgentPlan(ctx, req, identity))
 	complaints := customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
 	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
 	lines := internbotConversationLines(ctx, channel, req)

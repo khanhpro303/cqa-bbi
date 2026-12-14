@@ -141,6 +141,22 @@ func routePersonalZaloAgent(ctx context.Context, cfg *config.Config, req persona
 	return plan
 }
 
+// routeDraftAgent is routePersonalZaloAgent for an Internbot turn: the
+// coordinator picks the agent of a draft by the same rule and stickiness as
+// for a Chatbot reply, with the channel's session timeout.
+func (ai personalZaloAI) routeDraftAgent(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, plan agents.Plan) agents.Plan {
+	if !plan.NeedsRouting() {
+		return plan
+	}
+	minutes := 30
+	if ai.cfg != nil {
+		if session, err := parsePersonalZaloSessionConfig(channel, ai.cfg); err == nil {
+			minutes = session.SessionTimeoutMinutes
+		}
+	}
+	return routePersonalZaloAgent(ctx, ai.cfg, req, plan, minutes)
+}
+
 // personalZaloAgentScope signs only the selected specialist's tool and
 // knowledge scope. It deliberately carries no ERP groups or customer code.
 // Legacy turns return empty values and keep their existing preview behavior.
@@ -215,6 +231,12 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 	if options.scopeWait && !options.draft {
 		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.ZaloScopeWaitGuide)
 	}
+	// Customer and guest turns answered from documents follow the same
+	// evidence rules as on the OA (engine.KnowledgeGroundingPrompt).
+	if !options.staffRequest && options.identity.AgentType != agents.TierPrivate &&
+		plan.UsesRule(engine.PromptGuestKnowledge) {
+		replyGuide = strings.TrimSpace(replyGuide + "\n\n" + engine.KnowledgeGroundingPrompt)
+	}
 	if req.Text == "" {
 		if personalZaloTurnHasPhoto(req) {
 			req.Text = "Khách gửi ảnh đính kèm."
@@ -277,12 +299,9 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 		}
 		return result, err
 	case options.identity.AgentType != "":
-		if personalZaloMatchesKeyword(req.Text, "hello;hi;xin chào;chào;alo") {
-			result.reply = personalZaloDirectGreeting(options.identity.AgentType)
-			result.complaint = false
-			return result, nil
-		}
-
+		// A greeting reaches the agent like any other message, as on the
+		// OA: how to answer it is in the prompt (personal_zalo_direct_turn),
+		// not a word list here.
 		var target personalZaloComplaintTarget
 		staffComplaint := options.complaint && !options.draft && options.identity.AgentType == "private" && req.ThreadType == personalZaloThreadUser
 		if staffComplaint {

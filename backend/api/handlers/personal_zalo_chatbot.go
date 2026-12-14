@@ -22,6 +22,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
+	"github.com/vietbui/chat-quality-agent/salesmissions"
 	"github.com/vietbui/chat-quality-agent/workers"
 	"gorm.io/gorm"
 )
@@ -578,7 +579,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if guest && !directSessionRequired {
 			turn = personalZaloTurn{RunFlow: true, FlowScope: personalZaloLegacyFlowScope(req)}
 		} else if directSessionRequired || !handover {
-			turn, err = planPersonalZaloTurn(ctx, sessionConfig, req, groupTurn.Inferred)
+			// A customer in a sales negotiation answers the bot's offer
+			// without the opening keyword, as on the OA.
+			negotiating := directSessionRequired && identity.AgentType == agents.TierPublic &&
+				salesmissions.Negotiating(ctx, req.TenantID, personalZaloIdentityCodes(req.TenantID, identity))
+			turn, err = planPersonalZaloTurnFor(ctx, sessionConfig, req, groupTurn.Inferred, negotiating)
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_session_unavailable"})
 				return

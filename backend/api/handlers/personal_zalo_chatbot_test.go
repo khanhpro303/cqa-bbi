@@ -371,7 +371,8 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				t.Error("Langflow did not get the input photo description")
 			}
 		} else if token != "" || (!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nTra giúp sản phẩm") &&
-			!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nĐúng rồi ạ")) ||
+			!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nĐúng rồi ạ") &&
+			!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nHello")) ||
 			!strings.Contains(input.Text, "XỬ LÝ TIN NỐI TIẾP TRÊN ZALO") {
 			t.Error("legacy Langflow turn unexpectedly changed")
 		}
@@ -590,9 +591,11 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	tenantCredentials.Store(false)
 	customerVerified.Store(true)
 	fresh.RequestID, fresh.Text = "public-greeting", "Hello"
+	// A greeting reaches the agent like any other message, as on the OA:
+	// no word list answers it with a fixed text.
 	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusOK ||
-		!strings.Contains(response.Body.String(), personalZaloDirectGreeting("public")) || flowCalls.Load() != 1 {
-		t.Fatalf("a greeting must receive the public welcome without calling Langflow (status=%d, calls=%d)", response.Code, flowCalls.Load())
+		strings.Contains(response.Body.String(), personalZaloDirectGreeting("public")) || flowCalls.Load() != 2 {
+		t.Fatalf("a greeting must be answered by the agent (status=%d, calls=%d, body=%s)", response.Code, flowCalls.Load(), response.Body)
 	}
 	fresh.Text = "Đúng rồi ạ"
 	fresh.RequestID = "valid-turn"
@@ -606,14 +609,14 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"reply":"Dạ, em ghi nhận anh/chị chọn màu đen ạ."`) || strings.Contains(response.Body.String(), `"images"`) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusConflict || flowCalls.Load() != 2 {
+	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusConflict || flowCalls.Load() != 3 {
 		t.Fatalf("replay status=%d, Langflow calls=%d", response.Code, flowCalls.Load())
 	}
 	fresh.RecentMessages = nil
 	fresh.Text = "Tra giúp sản phẩm"
 	pauseOnNextTurn.Store(true)
 	fresh.RequestID, fresh.MessageID = "paused-turn", "msg-2"
-	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusNoContent || flowCalls.Load() != 3 {
+	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusNoContent || flowCalls.Load() != 4 {
 		t.Fatalf("paused status=%d, Langflow calls=%d", response.Code, flowCalls.Load())
 	}
 

@@ -230,6 +230,12 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		label = workers.ClassifyPersonalZaloGroupTurn(ctx, req.TenantID,
 			internbotGroupClassifierInput(req, classifierLines))
 	}
+	if !linked && label != "CASUAL" {
+		// The channel's coordinator picks the agent for the draft, as it
+		// does for a Chatbot reply and on the OA.
+		plan = ai.routeDraftAgent(ctx, channel, req, plan)
+		complaints = customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
+	}
 	handover := !linked && !complaints && (requestedHandover || label == "HANDOVER")
 	if !linked && label != "CASUAL" && !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
 		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)

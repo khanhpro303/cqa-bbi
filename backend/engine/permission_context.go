@@ -79,7 +79,8 @@ type GroupPermissionContext struct {
 	// Staff reporting in personal Zalo 1:1 uses a verified customer target
 	// independent of the code and permissions used for ERP lookups.
 	ComplaintCustomerCode string `json:"complaint_customer_code,omitempty"`
-	// ComplaintCRMGroupID pins an Internbot simulation to the CRM group.
+	// ComplaintCRMGroupID pins a personal Zalo group complaint (Chatbot reply or
+	// Internbot simulation) to the CRM group the chat is linked to.
 	ComplaintCRMGroupID string `json:"complaint_crm_group_id,omitempty"`
 	ComplaintStaffID    string `json:"complaint_staff_id,omitempty"`
 	// InternalWorkTurnID is the stable ID of the verified staff message this
