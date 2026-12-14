@@ -150,17 +150,7 @@ func cloudifyHTTPClient(timeout time.Duration, noRedirect bool) *http.Client {
 
 // acquire reserves a lane slot before waiting for the rate token. Queued
 // requests must not accumulate tokens and send together when a slot opens.
-func (g *cloudifyThrottle) acquire(ctx context.Context, host string, heavy bool) (err error) {
-	select {
-	case g.lane(heavy) <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	defer func() {
-		if err != nil {
-			g.release(heavy)
-		}
-	}()
+func (g *cloudifyThrottle) acquire(ctx context.Context, host string, heavy bool) error {
 	for {
 		g.mu.Lock()
 		wait := g.pausedUntil[host].Sub(g.now())
@@ -175,7 +165,13 @@ func (g *cloudifyThrottle) acquire(ctx context.Context, host string, heavy bool)
 				continue
 			}
 		}
+		select {
+		case g.lane(heavy) <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 		if err := g.limiter.Wait(ctx); err != nil {
+			g.release(heavy)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -184,7 +180,11 @@ func (g *cloudifyThrottle) acquire(ctx context.Context, host string, heavy bool)
 		g.mu.Lock()
 		paused := g.pausedUntil[host].After(g.now())
 		g.mu.Unlock()
-		if !paused {
+		if !paused && ctx.Err() == nil {
+			return nil
+		}
+		g.release(heavy)
+		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
