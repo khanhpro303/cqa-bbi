@@ -173,6 +173,14 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 	var events []models.CloudifyOrderEvent
 	db.DB.Omit("receipt_data").Where("tenant_id = ? AND kind <> ?", tenantID, cloudifyorders.KindDeliveryListCreated).
 		Order("created_at DESC").Limit(50).Find(&events)
+	type historyEvent struct {
+		models.CloudifyOrderEvent
+		PersonalZaloDeliveries []cloudifyorders.PersonalZaloDelivery `json:"PersonalZaloDeliveries,omitempty"`
+	}
+	history := make([]historyEvent, 0, len(events))
+	for _, event := range events {
+		history = append(history, historyEvent{event, cloudifyorders.PersonalZaloDeliverySummary(event)})
+	}
 	kinds := []string{}
 	for _, k := range []string{
 		cloudifyorders.KindCreated, cloudifyorders.KindStatusChanged, cloudifyorders.KindUpdated,
@@ -240,7 +248,7 @@ func GetCloudifyOrderWatch(c *gin.Context) {
 			"has_secret": hasSecret,
 			"path":       "/api/v1/webhooks/cloudify/" + tenantID,
 		},
-		"events": events,
+		"events": history,
 		// For the approval rows: province names and the allowance added when
 		// no province was found.
 		"delivery_provinces":          deliveryProvinceNames(),

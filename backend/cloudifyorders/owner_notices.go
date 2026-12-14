@@ -111,7 +111,7 @@ func RenderForPricelessGroup(ctx context.Context, settings Settings, event model
 		}
 		return renderOrderNotice(tpl, event, "", true), nil
 	}
-	if IsDeliveryKind(event.Kind) || IsOrderProgressKind(event.Kind) {
+	if IsDeliveryKind(event.Kind) || IsOrderProgressKind(event.Kind) || event.Kind == KindStatusChanged {
 		// Hide the order total and the amount the shipper collects.
 		priceless := event
 		priceless.Total = 0

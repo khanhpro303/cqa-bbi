@@ -44,7 +44,7 @@ func TestCloudifyLegacyConfirmationKeepsText(t *testing.T) {
 	now := time.Now()
 	sender := &fakeSender{recipients: map[string][]Recipient{"KH125": {{GroupID: "group"}}}}
 	settings := ParseSettings(map[string]string{
-		KeyNotifyEnabled: "true", KeyPaymentBankBIN: "970415", KeyPaymentAccountNo: "0012345678", KeyPaymentAccountName: "Công ty mẫu",
+		KeyWatchEnabled: "true", KeyNotifyEnabled: "true", KeyPaymentBankBIN: "970415", KeyPaymentAccountNo: "0012345678", KeyPaymentAccountName: "Công ty mẫu",
 	})
 	legacy := models.CloudifyOrderEvent{Kind: KindCreated, OrderCode: "ĐH16", CustomerCode: "KH125", CustomerERPLabel: "KH125", CreatedAt: now}
 	status, note := deliverOne(context.Background(), nil, "tenant", legacy, settings, sender, now)

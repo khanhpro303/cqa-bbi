@@ -17,6 +17,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
@@ -83,7 +84,8 @@ func (s *personalZaloOrderDraftSender) Recipients(ctx context.Context, tenantID,
 				if allowed {
 					recipients = append(recipients, cloudifyorders.InternbotDraftRecipient{
 						ChannelID: channel.ID, AccountExternalID: channel.ExternalID, GroupID: group.ZaloGroupID,
-						CustomerDelivery: true, HidePrices: owned[group.ID],
+						CustomerDelivery: true,
+						HidePrices:       crmowners.ChatHidesPrices(ctx, s.database, tenantID, channel.ID, group.ZaloGroupID),
 					})
 				}
 			}
@@ -148,8 +150,7 @@ func (s *personalZaloOrderDraftSender) SendPage(ctx context.Context, tenantID, c
 	return postPersonalZaloOrderDraft(ctx, s.cfg.PersonalZaloGatewayBaseURL, path, payload)
 }
 
-// SendNotice posts a text notice (a delivery list notice) to the same
-// destinations as order receipts, after the same checks.
+// SendNotice posts a text notice using the same destination checks as receipts.
 func (s *personalZaloOrderDraftSender) SendNotice(ctx context.Context, tenantID, customerCode string, detectedAt time.Time,
 	to cloudifyorders.InternbotDraftRecipient, deliveryID, text string) error {
 	text = strings.TrimSpace(text)
@@ -239,6 +240,11 @@ func (s *personalZaloOrderDraftSender) checkOrderTarget(ctx context.Context, ten
 		return "", channel, errPersonalZaloGatewayDisconnected
 	}
 	if account.ZaloUID != channel.ExternalID {
+		return "", channel, cloudifyorders.ErrInternbotDraftTargetChanged
+	}
+	// A previously priced payload may have been prepared before a CRM owner
+	// was added. Drop it rather than sending prices to the protected group.
+	if to.CustomerDelivery && !to.HidePrices && crmowners.ChatHidesPrices(ctx, s.database, tenantID, channel.ID, to.GroupID) {
 		return "", channel, cloudifyorders.ErrInternbotDraftTargetChanged
 	}
 	return account.ID, channel, nil

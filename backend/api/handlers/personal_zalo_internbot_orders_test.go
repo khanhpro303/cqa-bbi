@@ -13,6 +13,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
 
@@ -270,6 +271,26 @@ func TestPersonalZaloOrderReceiptRoutesToApprovedCustomerGroupMySQL(t *testing.T
 	if err := sender.SendNotice(t.Context(), tenantID, "S084", now, recipient, strings.Repeat("c", 64), notice); err != nil || notices.Load() != 1 {
 		t.Fatalf("notice = %v, notices = %d", err, notices.Load())
 	}
+	owner := models.ZaloCustomer{ID: "new-owner", TenantID: tenantID, Name: "Shop owner", Status: crmowners.Approved}
+	if err := database.Create(&owner).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := crmowners.Set(t.Context(), database, tenantID, groups[0].ID, []string{owner.ID}, ""); err != nil {
+		t.Fatal(err)
+	}
+	err = sender.SendNotice(t.Context(), tenantID, "S084", now, recipient, strings.Repeat("e", 64), "Old notice with prices")
+	if !errors.Is(err, cloudifyorders.ErrInternbotDraftTargetChanged) || notices.Load() != 1 {
+		t.Fatalf("notice from a previously priced checkpoint = %v, gateway posts = %d", err, notices.Load())
+	}
+	err = sender.SendPage(t.Context(), tenantID, "S084", now, recipient, strings.Repeat("f", 64), "receipt.png", []byte{1}, "Xác nhận đơn")
+	if !errors.Is(err, cloudifyorders.ErrInternbotDraftTargetChanged) || posts.Load() != 1 {
+		t.Fatalf("receipt from a previously priced checkpoint = %v, gateway posts = %d", err, posts.Load())
+	}
+	recipients, err = sender.Recipients(t.Context(), tenantID, "S084", now)
+	if err != nil || len(recipients) != 1 || !recipients[0].HidePrices {
+		t.Fatalf("rediscovered recipients = %+v, error = %v", recipients, err)
+	}
+	recipient = recipients[0]
 	if err := database.Model(&approvals[0]).Update("status", personalZaloRejected).Error; err != nil {
 		t.Fatal(err)
 	}

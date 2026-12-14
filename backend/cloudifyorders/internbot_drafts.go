@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
 )
 
@@ -39,9 +40,12 @@ type InternbotDraftSender interface {
 }
 
 type internbotDraftTarget struct {
-	Recipient InternbotDraftRecipient
-	NextPage  int
-	Stopped   string
+	Recipient   InternbotDraftRecipient
+	NextPage    int
+	Stopped     string
+	TextOnly    bool `json:",omitempty"`
+	Completed   bool `json:",omitempty"`
+	RetryFailed bool `json:",omitempty"`
 }
 
 type internbotDraftProgress struct {
@@ -64,6 +68,7 @@ func deliverInternbotDrafts(ctx context.Context, database *gorm.DB, tenantID str
 	if err != nil {
 		return err
 	}
+	updated := false
 	for _, group := range groups {
 		if ctx.Err() != nil {
 			break
@@ -74,7 +79,7 @@ func deliverInternbotDrafts(ctx context.Context, database *gorm.DB, tenantID str
 		}) {
 			continue
 		}
-		if len(group) > 1 && (hasFrozenInternbotProgress(group) || orderProgressGroupReady(ctx, database, group)) {
+		if len(group) > 1 && (hasFrozenInternbotProgress(group) || orderNoticeGroupReady(ctx, database, group)) {
 			event, groupedSettings := aggregateOrderProgress(group, settings)
 			groupCtx := withOrderProgressGroup(ctx, group)
 			status, advanced, deliveryErr := deliverPersonalDeliveryNotice(groupCtx, database, groupedSettings, sender, event, now)
@@ -89,6 +94,7 @@ func deliverInternbotDrafts(ctx context.Context, database *gorm.DB, tenantID str
 			if err != nil {
 				return err
 			}
+			updated = true
 			continue
 		}
 		for _, event := range group {
@@ -98,15 +104,19 @@ func deliverInternbotDrafts(ctx context.Context, database *gorm.DB, tenantID str
 			var status string
 			var advanced bool
 			var deliveryErr error
-			if IsDeliveryKind(event.Kind) || IsOrderProgressKind(event.Kind) {
-				status, advanced, deliveryErr = deliverPersonalDeliveryNotice(ctx, database, settings, sender, event, now)
-			} else {
+			if event.Kind == KindCreated {
 				status, advanced, deliveryErr = deliverInternbotDraft(ctx, database, settings, sender, event, now)
+			} else {
+				status, advanced, deliveryErr = deliverPersonalDeliveryNotice(ctx, database, settings, sender, event, now)
 			}
 			if err := updateInternbotDeliveryResult(ctx, database, event, status, advanced, deliveryErr, now); err != nil {
 				return err
 			}
+			updated = true
 		}
+	}
+	if updated {
+		realtime.Publish(ctx, tenantID, realtime.EventCloudifyOrdersUpdated)
 	}
 	return nil
 }
@@ -135,7 +145,12 @@ func updateInternbotDeliveryResult(ctx context.Context, database *gorm.DB, event
 }
 
 func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Settings, sender InternbotDraftSender, event models.CloudifyOrderEvent, now time.Time) (string, bool, error) {
-	if now.Sub(event.CreatedAt) > staleAfter || settings.PaymentAccount.IsEmpty() || !isDealerOrderDraft(event) {
+	if !settings.WatchEnabled || now.Sub(event.CreatedAt) > staleAfter {
+		return DeliverySkipped, false, nil
+	}
+	customerEnabled := customerNoticeSkipReason(settings, event, now) == "" && !createdByChatbot(ctx, database, event.TenantID, event.OrderCode)
+	draftEnabled := !settings.PaymentAccount.IsEmpty() && isDealerOrderDraft(event)
+	if !customerEnabled && !draftEnabled && event.InternbotDraftProgress == "" {
 		return DeliverySkipped, false, nil
 	}
 	ma, err := exactOrderCustomerMA(ctx, database, event)
@@ -149,27 +164,54 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 			return "", false, err
 		}
 		seen := map[string]bool{}
+		usesReceipt := customerNoticeUsesReceipt(settings, event)
 		for _, recipient := range recipients {
-			if recipient.CustomerDelivery && !customerOrderNoticeEnabled(settings) {
+			if (recipient.CustomerDelivery && !customerEnabled) || (!recipient.CustomerDelivery && !draftEnabled) || seen[recipient.GroupID] {
 				continue
 			}
-			if !seen[recipient.GroupID] {
-				progress.Targets = append(progress.Targets, internbotDraftTarget{Recipient: recipient})
-				seen[recipient.GroupID] = true
-			}
+			progress.Targets = append(progress.Targets, internbotDraftTarget{
+				Recipient: recipient,
+				TextOnly:  recipient.CustomerDelivery && !usesReceipt,
+			})
+			seen[recipient.GroupID] = true
 		}
 		if len(progress.Targets) == 0 {
 			return DeliverySkipped, false, nil
 		}
+		if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
+			return "", false, err
+		}
 	} else if err := json.Unmarshal([]byte(event.InternbotDraftProgress), &progress); err != nil {
 		return "", false, fmt.Errorf("read personal Zalo receipt progress: %w", err)
 	}
-	priced := false
-	for _, target := range progress.Targets {
-		priced = priced || !target.Recipient.HidePrices
+	needsReceipt := false
+	updatedTargets := false
+	for i := range progress.Targets {
+		target := &progress.Targets[i]
+		if target.Stopped != "" || target.Completed {
+			continue
+		}
+		usesImage := !target.Recipient.HidePrices && !target.TextOnly
+		if !usesImage && target.NextPage > 0 {
+			target.Completed = true
+			updatedTargets = true
+			continue
+		}
+		if (target.Recipient.CustomerDelivery && !customerEnabled) ||
+			(!target.Recipient.CustomerDelivery && !draftEnabled) || (usesImage && settings.PaymentAccount.IsEmpty()) {
+			target.Stopped = DeliverySkipped
+			updatedTargets = true
+			continue
+		}
+		needsReceipt = needsReceipt || usesImage
+	}
+	if updatedTargets {
+		if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
+			return "", false, err
+		}
 	}
 	var pages []receiptPage
-	if priced {
+	if needsReceipt {
 		rendered, err := prepareReceipt(ctx, database, event.TenantID, event, ma, settings.PaymentAccount)
 		if err != nil {
 			return "", false, err
@@ -189,12 +231,16 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 	var retryErr error
 	for i := range progress.Targets {
 		target := &progress.Targets[i]
-		if target.Recipient.HidePrices {
-			ok, err := sendPricelessPersonalOrder(ctx, database, sender, event, ma, target, now)
+		if target.Completed || target.Stopped != "" {
+			sent = sent || target.Completed
+			uncertain = uncertain || target.Stopped == DeliveryFailed
+			continue
+		}
+		if target.Recipient.HidePrices || target.TextOnly {
+			ok, err := sendPersonalOrderText(ctx, database, sender, event, ma, target, now)
 			advanced = advanced || ok
 			if err != nil {
 				retryErr = err
-				break
 			}
 			if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
 				return "", advanced, err
@@ -229,22 +275,24 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 			switch {
 			case err == nil:
 				target.NextPage++
+				target.Completed = target.NextPage == len(pages)
 				advanced = true
 			case errors.Is(err, ErrInternbotDraftTargetChanged):
 				target.Stopped = DeliverySkipped
 			case errors.Is(err, ErrInternbotDraftDeliveryUnknown):
 				target.Stopped = DeliveryFailed
 			default:
+				target.RetryFailed = true
 				retryErr = err
-			}
-			if err != nil && target.Stopped == "" {
-				break
 			}
 			if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
 				return "", advanced, err
 			}
+			if err != nil {
+				break
+			}
 		}
-		sent = sent || target.NextPage == len(pages)
+		sent = sent || (len(pages) > 0 && target.NextPage == len(pages))
 		uncertain = uncertain || target.Stopped == DeliveryFailed
 	}
 	switch {
@@ -259,10 +307,9 @@ func deliverInternbotDraft(ctx context.Context, database *gorm.DB, settings Sett
 	}
 }
 
-// sendPricelessPersonalOrder posts the order without prices to a personal
-// Zalo group with an owner, or as a draft of that message to an Internbot
-// supervisor group. NextPage 1 marks it sent.
-func sendPricelessPersonalOrder(ctx context.Context, database *gorm.DB, sender InternbotDraftSender, event models.CloudifyOrderEvent, ma string, target *internbotDraftTarget, now time.Time) (bool, error) {
+// sendPersonalOrderText handles the common text fallback and the price-free
+// notice for groups with an owner. NextPage 1 marks the notice sent.
+func sendPersonalOrderText(ctx context.Context, database *gorm.DB, sender InternbotDraftSender, event models.CloudifyOrderEvent, ma string, target *internbotDraftTarget, now time.Time) (bool, error) {
 	if target.Stopped != "" || target.NextPage > 0 {
 		return false, nil
 	}
@@ -285,7 +332,7 @@ func sendPricelessPersonalOrder(ctx context.Context, database *gorm.DB, sender I
 		}
 		return false, err
 	}
-	text, err := RenderForPricelessGroup(ctx, current, event, now)
+	text, err := renderCustomerGroupNotice(ctx, current, event, now, target.Recipient.HidePrices)
 	if err != nil {
 		return false, err
 	}
@@ -296,16 +343,22 @@ func sendPricelessPersonalOrder(ctx context.Context, database *gorm.DB, sender I
 	if !target.Recipient.CustomerDelivery {
 		text = fmt.Sprintf("[Internbot] BẢN NHÁP XÁC NHẬN ĐƠN HÀNG · %s · KH %s\nNhóm có chủ nhóm: gửi vào nhóm bản không giá dưới đây; chủ nhóm nhận riêng bản có giá.\n\n%s", event.OrderCode, ma, text)
 	}
-	deliveryID := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:priceless", event.ID, target.Recipient.GroupID))))
+	format := "text"
+	if target.Recipient.HidePrices {
+		format = "priceless" // Preserve the delivery ID for already queued notices.
+	}
+	deliveryID := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s:%s:%s", event.ID, target.Recipient.GroupID, format))))
 	err = notices.SendNotice(ctx, event.TenantID, ma, event.CreatedAt, target.Recipient, deliveryID, text)
 	switch {
 	case err == nil:
 		target.NextPage = 1
+		target.Completed = true
 	case errors.Is(err, ErrInternbotDraftTargetChanged):
 		target.Stopped = DeliverySkipped
 	case errors.Is(err, ErrInternbotDraftDeliveryUnknown):
 		target.Stopped = DeliveryFailed
 	default:
+		target.RetryFailed = true
 		return false, err
 	}
 	return err == nil, nil

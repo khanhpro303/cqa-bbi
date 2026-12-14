@@ -1,7 +1,7 @@
 <template>
   <v-table v-if="events.length" density="compact" class="watch-events" aria-label="Thay đổi gần đây" data-testid="watch-events">
     <thead>
-      <tr><th scope="col">Lúc</th><th scope="col">Đơn</th><th scope="col">Khách</th><th scope="col">Thay đổi</th><th scope="col">Gửi Zalo OA</th></tr>
+      <tr><th scope="col">Lúc</th><th scope="col">Đơn</th><th scope="col">Khách</th><th scope="col">Thay đổi</th><th scope="col">Gửi Zalo OA</th><th scope="col">Zalo cá nhân</th></tr>
     </thead>
     <tbody>
       <tr v-for="event in rows" :key="event.ID">
@@ -61,6 +61,22 @@
           </v-tooltip>
           <v-chip v-else size="x-small" :color="event.delivery.color" variant="tonal" :data-delivery-status="event.DeliveryStatus">{{ event.delivery.label }}</v-chip>
         </td>
+        <td>
+          <span v-if="!event.personalDeliveries.length" class="text-medium-emphasis">—</span>
+          <div v-else class="d-flex flex-column align-start ga-1">
+            <v-chip
+              v-for="(delivery, index) in event.personalDeliveries"
+              :key="`${delivery.route}-${index}`"
+              size="x-small"
+              :color="delivery.color"
+              variant="tonal"
+              :data-personal-zalo-route="delivery.route"
+              :data-personal-zalo-status="delivery.status"
+            >
+              {{ delivery.label }} · {{ delivery.statusLabel }}
+            </v-chip>
+          </div>
+        </td>
       </tr>
     </tbody>
   </v-table>
@@ -81,6 +97,10 @@ export interface CloudifyWatchEvent {
   ExportSlipCodes?: string
   DeliveryProvinceCode?: string
   DeliveryProvinceSource?: string
+  PersonalZaloDeliveries?: Array<{
+    route: 'chatbot' | 'internbot' | 'personal_zalo'
+    status: 'sent' | 'pending' | 'failed' | 'skipped' | 'partial'
+  }>
   CreatedAt: string
 }
 </script>
@@ -126,7 +146,7 @@ const skipReasons: Record<string, { label: string; detail: string }> = {
   notify_off: { label: 'Tắt thông báo', detail: 'Chưa bật nhắn khách' },
   kind_off: { label: 'Loại không báo', detail: 'Loại sự kiện này chưa được bật thông báo' },
   stale: { label: 'Quá cũ', detail: 'Thay đổi quá cũ nên đã bỏ qua' },
-  no_zalo_group: { label: 'Chưa gắn nhóm', detail: 'Mã KH chưa gắn nhóm Zalo' },
+  no_zalo_group: { label: 'Không có nhóm OA', detail: 'Không tìm thấy nhóm CRM liên kết mã KH thuộc kênh Zalo OA. Nhóm Zalo cá nhân được hiển thị ở cột bên cạnh.' },
   missing_exact_customer_ma: { label: 'Thiếu mã KH', detail: 'Thiếu mã khách hàng chính xác trên Cloudify' },
   empty_template: { label: 'Mẫu tin trống', detail: 'Mẫu tin không có nội dung' },
   order_customer_changed: { label: 'Đổi khách', detail: 'Đơn đã đổi khách hàng' },
@@ -149,6 +169,7 @@ const rows = computed(() => props.events.map(event => {
     date: validDate ? dateFormat.format(date) : '',
     change: eventChange(event),
     delivery: deliveryBadge(event),
+    personalDeliveries: personalDeliveryBadges(event),
     province: provinceLine(event),
   }
 }))
@@ -208,6 +229,27 @@ function deliveryBadge(event: CloudifyWatchEvent) {
       return { label: '—', color: 'default', detail }
   }
 }
+
+function personalDeliveryBadges(event: CloudifyWatchEvent) {
+  const routes = {
+    chatbot: 'Chatbot',
+    internbot: 'Internbot',
+    personal_zalo: 'Zalo cá nhân',
+  }
+  const statuses = {
+    sent: { label: 'Đã gửi', color: 'success' },
+    pending: { label: 'Chờ gửi', color: 'info' },
+    failed: { label: 'Gửi lỗi', color: 'error' },
+    skipped: { label: 'Bỏ qua', color: 'default' },
+    partial: { label: 'Gửi một phần', color: 'warning' },
+  }
+  return (event.PersonalZaloDeliveries ?? []).map(delivery => ({
+    ...delivery,
+    label: routes[delivery.route],
+    statusLabel: statuses[delivery.status].label,
+    color: statuses[delivery.status].color,
+  }))
+}
 </script>
 
 <style scoped>
@@ -247,15 +289,9 @@ function deliveryBadge(event: CloudifyWatchEvent) {
 
 @media (max-width: 520px) {
   .watch-events :deep(table) {
-    table-layout: fixed;
+    min-width: 540px;
     font-size: 0.7rem;
   }
-
-  .watch-events :deep(th:nth-child(1)) { width: 14%; }
-  .watch-events :deep(th:nth-child(2)) { width: 27%; }
-  .watch-events :deep(th:nth-child(3)) { width: 11%; }
-  .watch-events :deep(th:nth-child(4)),
-  .watch-events :deep(th:nth-child(5)) { width: 24%; }
 
   .watch-events :deep(td),
   .watch-events :deep(th) {

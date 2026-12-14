@@ -20,22 +20,18 @@ type PersonalNoticeSender interface {
 	SendNotice(ctx context.Context, tenantID, customerCode string, detectedAt time.Time, recipient InternbotDraftRecipient, deliveryID, text string) error
 }
 
-// deliverPersonalDeliveryNotice tells a customer on personal Zalo about an
-// order or delivery milestone with the same text, switches and recipients as
-// the OA notice. Internbot accounts get the text as a draft for staff.
+// deliverPersonalDeliveryNotice uses the same settings as OA for customer
+// notices. Internbot makes supervisor drafts for order and delivery milestones.
 func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, settings Settings, sender InternbotDraftSender, event models.CloudifyOrderEvent, now time.Time) (string, bool, error) {
 	notices, ok := sender.(PersonalNoticeSender)
-	if !ok || now.Sub(event.CreatedAt) > staleAfter || !personalNoticeEnabled(settings, event.Kind) {
+	if !ok || customerNoticeSkipReason(settings, event, now) != "" {
 		return DeliverySkipped, false, nil
 	}
-	if IsOrderProgressKind(event.Kind) {
-		skip, err := checkOrderProgressGroupSnapshot(ctx, database, event.TenantID, event)
+	if needsCurrentOrderSnapshot(event.Kind) {
+		skip, err := checkOrderNoticeSnapshot(ctx, database, event.TenantID, event)
 		if err != nil || skip != "" {
 			return DeliverySkipped, false, err
 		}
-	}
-	if strings.TrimSpace(settings.Templates[event.Kind]) == "" {
-		return DeliverySkipped, false, nil
 	}
 	ma, err := exactOrderCustomerMA(ctx, database, event)
 	if err != nil || ma == "" {
@@ -49,6 +45,11 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		}
 		seen := map[string]bool{}
 		for _, recipient := range recipients {
+			// Generic order changes are customer notifications. Existing
+			// supervisor drafts still cover milestones and the delivery list.
+			if !recipient.CustomerDelivery && (event.Kind == KindStatusChanged || event.Kind == KindUpdated) {
+				continue
+			}
 			if !seen[recipient.GroupID] {
 				progress.Targets = append(progress.Targets, internbotDraftTarget{Recipient: recipient})
 				seen[recipient.GroupID] = true
@@ -91,11 +92,11 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		if err != nil {
 			return "", advanced, err
 		}
-		if !personalNoticeEnabled(current, event.Kind) {
+		if customerNoticeSkipReason(current, event, now) != "" {
 			return DeliverySkipped, advanced, nil
 		}
-		if IsOrderProgressKind(event.Kind) {
-			skip, err := checkOrderProgressGroupSnapshot(ctx, database, event.TenantID, event)
+		if needsCurrentOrderSnapshot(event.Kind) {
+			skip, err := checkOrderNoticeSnapshot(ctx, database, event.TenantID, event)
 			if err != nil {
 				return "", advanced, err
 			}
@@ -110,18 +111,16 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 			noticeEvent.OrderCode, subject = personalApprovalDraftOrder(ctx, event)
 			heading = personalDeliveryDraftHeading(event, ma, subject)
 		}
-		var body string
-		if target.Recipient.HidePrices {
-			// The amount the shipper collects stays out of a group with an owner.
-			body, err = RenderForPricelessGroup(ctx, current, noticeEvent, now)
-		} else {
-			body, err = settings.renderNotice(ctx, noticeEvent, now)
-		}
+		body, err := renderCustomerGroupNotice(ctx, current, noticeEvent, now, target.Recipient.HidePrices)
 		if err != nil {
 			return "", advanced, err
 		}
 		if body == "" {
-			return DeliverySkipped, advanced, nil
+			target.Stopped = DeliverySkipped
+			if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
+				return "", advanced, err
+			}
+			continue
 		}
 		if noticeEvent.OrderCode == event.OrderCode {
 			body = appendOrderGroupCodes(ctx, body)
@@ -134,6 +133,7 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 		switch {
 		case err == nil:
 			target.NextPage = 1
+			target.Completed = true
 			advanced, sent = true, true
 		case errors.Is(err, ErrInternbotDraftTargetChanged):
 			target.Stopped = DeliverySkipped
@@ -141,13 +141,11 @@ func deliverPersonalDeliveryNotice(ctx context.Context, database *gorm.DB, setti
 			target.Stopped = DeliveryFailed
 			uncertain = true
 		default:
+			target.RetryFailed = true
 			retryErr = err
 		}
 		if err := saveInternbotDraftProgress(ctx, database, event, progress); err != nil {
 			return "", advanced, err
-		}
-		if retryErr != nil {
-			break
 		}
 	}
 	switch {
@@ -202,11 +200,4 @@ func personalDeliveryDraftHeading(event models.CloudifyOrderEvent, customerMA, o
 		heading += " · " + event.DeliveryListCode
 	}
 	return heading
-}
-
-func personalNoticeEnabled(settings Settings, kind string) bool {
-	if IsDeliveryKind(kind) {
-		return settings.Delivery.WatchEnabled && settings.Notifies(kind)
-	}
-	return IsOrderProgressKind(kind) && settings.WatchEnabled && settings.Notifies(kind)
 }

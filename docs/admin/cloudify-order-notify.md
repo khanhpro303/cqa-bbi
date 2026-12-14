@@ -34,7 +34,7 @@ Vào **AI Engine**, mục **Báo đơn hàng Cloudify cho khách qua Zalo**:
 | Mục | Mặc định | Ghi chú |
 |---|---|---|
 | Theo dõi đơn hàng Cloudify | tắt | Bật để bắt đầu quét. |
-| Nhắn Zalo cho khách | tắt | Điều khiển gửi phiếu cho khách qua OA và Chatbot Zalo cá nhân. Tắt thì bộ quét vẫn ghi nhận thay đổi. |
+| Nhắn Zalo cho khách | tắt | Áp dụng các mốc đã chọn cho nhóm khách qua OA và Chatbot Zalo cá nhân. Tắt thì bộ quét vẫn ghi nhận thay đổi. |
 | Chu kỳ quét | 30 giây | 15 đến 3600 giây. |
 | Quét đơn trong | 7 ngày | Đơn tạo trước khoảng này sẽ không được theo dõi đổi trạng thái. |
 | Báo khi | Đơn mới, Đổi trạng thái | |
@@ -76,14 +76,15 @@ Biến môi trường `CQA_CLOUDIFY_ORDER_WATCH_ENABLED` (mặc định `true`) 
 
 Mã trạng thái gồm `0` Chưa thực hiện, `1` Đang thực hiện, `2` Hoàn thành, `3` Hủy bỏ, `4` Chờ giao và `5` Đang giao.
 
-## Phiếu xác nhận qua Zalo cá nhân
+## Thông báo qua Zalo cá nhân
 
-Khi bộ quét phát hiện đơn mới có mã dạng `DH...` hoặc `ĐH...`, Chatbot và Internbot dùng cùng mẫu ảnh xác nhận và cấu hình VietQR.
+Zalo OA và Chatbot dùng chung các mốc và mẫu tin trong thẻ báo đơn hàng. Các lựa chọn đã lưu như **Đơn mới**, **Đổi trạng thái** và **Đơn được sửa** áp dụng cho cả hai kênh. Nếu gửi phiếu đơn mới, CQA dùng VietQR đã chọn hoặc mẫu tin chữ khi chưa chọn VietQR.
 
 Zalo OA, Chatbot và Internbot cùng đối chiếu mã MA đầy đủ trong ERP với mã đã gán cho nhóm trong CRM. Nếu đơn chứa ID khách ERP, CQA tra đúng ID đó trong cache khách hàng. Các mã cùng tiền tố như `S084` và `S084 - Chợ Bảo Hộ` có thể là hai khách ERP riêng.
 
-- **Chatbot** gửi trực tiếp vào nhóm khách đã duyệt, được liên kết đúng mã khách trên đơn trong CRM và do kênh Zalo cá nhân đó phụ trách. Cần bật **Theo dõi đơn hàng Cloudify**, **Nhắn Zalo cho khách**, loại sự kiện **Đơn mới** và trả lời nhóm trên kênh. Nhóm do Zalo OA phụ trách tiếp tục nhận phiếu qua OA.
-- **Internbot** gửi ảnh có chú thích **BẢN NHÁP** vào nhóm giám thị đã chọn. Cần bật **Theo dõi đơn hàng Cloudify** và chế độ **Internbot**. Tài khoản phải có mặt trong nhóm CRM liên kết đúng mã khách, đồng thời nhóm giám thị phải là nhóm nội bộ. Luồng này vẫn chạy khi công tắc **Nhắn Zalo cho khách** tắt.
+- **Chatbot** gửi thẳng vào nhóm do kênh Zalo cá nhân phụ trách, đã được duyệt trước khi phát sinh sự kiện và gắn đúng mã khách trên đơn. Bật Chatbot tổng, Tự động trả lời của kênh, trả lời nhóm và mốc thông báo muốn gửi. Nhóm do OA phụ trách nhận qua OA.
+- **Internbot** gửi bản nháp các mốc duyệt, đóng gói và bảng kê vào nhóm giám thị. Nếu có VietQR cho phiếu xác nhận, Internbot còn tạo bản nháp cho đơn mới mã `DH...` hoặc `ĐH...`, kể cả khi tắt **Nhắn Zalo cho khách**. Tài khoản phải tham gia nhóm của khách và nhóm giám thị phải là nhóm nội bộ.
+- Mục **Thay đổi gần đây** ghi riêng kết quả OA và Zalo cá nhân. **Không có nhóm OA** cho biết không tìm được nhóm OA đủ điều kiện ở lượt gửi đó.
 
 ## Nhóm có chủ nhóm: gửi đơn 2 luồng
 
@@ -171,7 +172,7 @@ Trong thẻ **Báo đơn hàng Cloudify cho khách qua Zalo**, bật **Theo dõi
 3. **Đang giao** khi phiếu xuất lên bảng kê giao hàng.
 4. **Đã giao** khi bảng kê chuyển sang **Hoàn thành**. Mỗi khách nhận tối đa một tin TB4 cho một bảng kê. Đơn có phiếu xuất giao không thành công trên cùng bảng kê được bỏ khỏi tin này, kể cả khi một phần đã giao. Mẫu mặc định là `Dạ đơn hàng {ma_don} của anh/chị đã được giao ạ.`
 
-Sửa bốn mẫu trong **Cấu hình chi tiết**. Hai mốc đầu có thể bật riêng và mỗi mốc được ghi nhận một lần cho mỗi đơn. Nếu các đơn cùng mã cha, đúng cùng tài khoản ERP và cùng mốc đến hạn trong một lượt gửi, chatbot gửi một tin theo mã cha và liệt kê các mã con có trong lượt đó. Zalo OA cũng gộp các tin đổi trạng thái có cùng trạng thái cũ và mới. Phiếu xác nhận và thanh toán vẫn ghi theo mã đơn cụ thể để đối chiếu đúng số tiền. TB4 mặc định tắt và cần quan sát thấy bảng kê chuyển trạng thái trước khi gửi. Thông báo gửi theo nhịp quét Cloudify, mặc định 30 giây. Webhook khi có cấu hình giúp CQA đọc lại trạng thái duyệt sớm hơn. Chatbot gửi đến nhóm khách đã liên kết trong CRM. Internbot gửi bản nháp vào nhóm giám thị.
+Sửa bốn mẫu trong **Cấu hình chi tiết**. Hai mốc đầu có thể bật riêng và mỗi mốc được ghi nhận một lần cho mỗi đơn. Nếu các đơn cùng mã cha, đúng cùng tài khoản ERP và cùng mốc đến hạn trong một lượt gửi, chatbot gửi một tin theo mã cha và liệt kê các mã con có trong lượt đó. OA và Chatbot cũng gộp các đơn cùng mã cha và khách khi chuyển từ cùng trạng thái cũ sang cùng trạng thái mới. Phiếu xác nhận và thanh toán vẫn ghi theo mã đơn cụ thể để đối chiếu đúng số tiền. TB4 mặc định tắt và cần quan sát thấy bảng kê chuyển trạng thái trước khi gửi. Thông báo gửi theo nhịp quét Cloudify, mặc định 30 giây. Webhook khi có cấu hình giúp CQA đọc lại trạng thái duyệt sớm hơn. Chatbot gửi đến nhóm khách đã liên kết trong CRM. Internbot gửi bản nháp vào nhóm giám thị.
 
 ## Webhook (tuỳ chọn, độ trễ khoảng 1 giây)
 
@@ -190,7 +191,7 @@ CQA không tin nội dung webhook. Nó chỉ dùng mã đơn để đọc lại 
 
 ## Theo dõi khách xác nhận đơn hàng
 
-Mở **CRM khách hàng → Theo dõi Đơn hàng**. Tab hiển thị mỗi lượt gửi phiếu đến một nhóm Zalo đã liên kết từ khi tính năng được bật. Trạng thái Cloudify và trạng thái khách xác nhận được hiển thị riêng. Khi mở một đơn, CRM gọi trực tiếp Cloudify theo mã đơn để đọc trạng thái, chi tiết sản phẩm, chiết khấu và tổng tiền hiện tại.
+Mở **CRM khách hàng → Theo dõi Đơn hàng**. Tab hiển thị các lượt gửi phiếu xác nhận qua nhóm Zalo OA. Kết quả gửi qua Zalo cá nhân nằm trong lịch sử **Thay đổi gần đây** của thẻ báo đơn hàng. Trạng thái Cloudify và trạng thái khách xác nhận được hiển thị riêng. Khi mở một đơn, CRM gọi trực tiếp Cloudify theo mã đơn để đọc trạng thái, chi tiết sản phẩm, chiết khấu và tổng tiền hiện tại.
 
 Khách có thể dùng **Trả lời** trên phiếu trong nhóm rồi nhắn “OK”, “duyệt”, hoặc ghi rõ mã đơn trong tin nhắn. Với tin nhắn không có trích dẫn hay mã đơn, bot chỉ ghi nhận khi lịch sử GMF cho thấy khách nhắn ngay sau phiếu. Tài khoản Zalo của khách cần được duyệt trong CRM, có trong nhóm và được gắn đúng mã khách hàng. LLM của tenant phân loại câu xác nhận tự nhiên. CRM lưu nguyên văn, người gửi, thời điểm và mã tin nhắn từ webhook đã xác thực.
 
