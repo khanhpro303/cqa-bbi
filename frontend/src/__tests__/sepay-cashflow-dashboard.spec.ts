@@ -27,6 +27,7 @@ function response(moneyIn: number) {
         { gateway: 'MB Bank', ...transactionAmounts(300_000, 100_000) },
         { gateway: 'Vietcombank', ...transactionAmounts(900_000, 0) },
         { gateway: 'Unknown bank', ...transactionAmounts(50_000, 0) },
+        { gateway: 'BIDV', ...transactionAmounts(75_000, 0) },
       ],
     },
   }
@@ -37,7 +38,7 @@ const initialRange = { from: '2026-11-17', to: '2026-12-14' }
 function mountCard() {
   wrapper = mount(SePayCashflowCard, {
     props: { tenantId: 'tenant-a', range: initialRange, canConfigure: true },
-    global: { stubs: { SePayCashflowChart: true, VCard: true, VTable: true, VIcon: true, VBtn: true }, renderStubDefaultSlot: true },
+    global: { stubs: { SePayCashflowChart: true, VCard: true, VIcon: true, VBtn: true }, renderStubDefaultSlot: true },
   })
   return wrapper
 }
@@ -53,17 +54,14 @@ describe('SePay cash flow on home', () => {
     const card = mountCard()
     await flushPromises()
 
-    const banks = card.findAll('.cashflow-banks li')
-    expect(banks.map(bank => bank.get('.cashflow-bank-name').text())).toEqual(['MB Bank', 'Vietcombank', 'Unknown bank'])
+    const banks = card.findAll('.cashflow-banks tbody tr')
+    expect(banks.map(bank => bank.get('.cashflow-bank-name').text())).toEqual(['MB Bank', 'Vietcombank', 'BIDV', 'Unknown bank'])
     expect(banks[0].text()).toContain('2.300.000')
     expect(banks[0].get('img').attributes('src')).toMatch(/mbb[^/]*\.svg/)
     expect(banks[1].get('img').attributes('src')).toMatch(/vcb[^/]*\.png/)
-    expect(banks[2].find('img').exists()).toBe(false)
-    expect(card.find('tbody').exists()).toBe(false)
-    const details = card.get('details')
-    details.element.open = true
-    await details.trigger('toggle')
-    expect(card.get('tbody').text()).toContain('12/12/2026 – 14/12/2026')
+    expect(banks[3].find('img').exists()).toBe(false)
+    expect(card.find('details').exists()).toBe(false)
+    expect(card.get('.cashflow-periods tbody').text()).toContain('12/12/2026 – 14/12/2026')
   })
 
   it('uses the shared date bounds and discards responses for older filters', async () => {

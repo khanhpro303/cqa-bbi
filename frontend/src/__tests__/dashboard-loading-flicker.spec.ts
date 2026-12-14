@@ -269,7 +269,7 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
 
   it('shares the applied Home range with the SePay chart for presets and custom dates', async () => {
     const pinia = createPinia()
-    useAuthStore(pinia).tenantPerms = { role: 'member', permissions: { jobs: 'r' } }
+    useAuthStore(pinia).tenantPerms = { role: 'member', permissions: { jobs: 'r', logs: 'r' } }
     mocks.get.mockImplementation((url: string) => Promise.resolve({
       data: url.endsWith('/dashboard/sepay')
         ? { connected: true, totals: { transaction_count: 0 }, daily: [], banks: [] }
@@ -306,6 +306,15 @@ describe('Dashboard initial loading skeletons and zero-flicker banner', () => {
     const card = wrapper.get('[data-testid="sepay-cashflow"]')
     expect(card.classes()).toContain('dashboard-chart')
     expect(card.text()).not.toContain('7 ngày')
+    const messagesCol = wrapper.get('.dashboard-chart:not([data-testid])').element.parentElement!
+    const aiCostCol = wrapper.findComponent(AiCostCarousel).element.parentElement!
+    const sepayCol = card.element.parentElement!
+    expect(messagesCol.getAttribute('lg')).toBe('6')
+    expect(aiCostCol.getAttribute('lg')).toBe('6')
+    expect(aiCostCol.parentElement).toBe(messagesCol.parentElement)
+    expect(sepayCol.getAttribute('cols')).toBe('12')
+    expect(sepayCol.parentElement?.children).toHaveLength(1)
+    expect(sepayCol.parentElement?.previousElementSibling).toBe(messagesCol.parentElement)
 
     vm.dateFrom = '2026-12-01'
     vm.applyCustomDates()
