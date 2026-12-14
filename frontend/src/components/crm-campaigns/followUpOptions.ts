@@ -1,6 +1,7 @@
 import type { CampaignFollowUpTrigger } from './types'
 
 export const campaignFollowUpTriggers: { value: CampaignFollowUpTrigger; titleKey: string }[] = [
+  { value: 'delivery_created', titleKey: 'campaign_follow_up_trigger_delivery_created' },
   { value: 'created', titleKey: 'campaign_follow_up_trigger_created' },
   { value: 'order_approved', titleKey: 'campaign_follow_up_trigger_order_approved' },
   { value: 'order_packed', titleKey: 'campaign_follow_up_trigger_order_packed' },
@@ -29,6 +30,7 @@ export const deliveryStatusOptions = [
 
 
 export function followUpVariables(trigger: CampaignFollowUpTrigger): string[] {
+  if (trigger === 'delivery_created') return ['{so_bang_ke}', '{ngay}']
   const variables = ['{ma_don}', '{khach_hang}', '{ngay_moc}', '{ngay}', '{trang_thai}', '{trang_thai_cu}']
   const delivery = trigger.startsWith('delivery_')
   if (delivery) variables.push('{so_bang_ke}')

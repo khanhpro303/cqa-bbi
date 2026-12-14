@@ -8,7 +8,7 @@ import TeamEditorDialog from '../components/ai-agents/TeamEditorDialog.vue'
 import AgentSwitchCard from '../components/ai-agents/AgentSwitchCard.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import ToolHelp from '../components/ai-agents/ToolHelp.vue'
-import SePayConnectionCard from '../components/ai-agents/SePayConnectionCard.vue'
+import SePayConnectionCard from '../components/settings/SePayConnectionCard.vue'
 import ChannelAvatar from '../components/channels/ChannelAvatar.vue'
 import AIEngines from '../views/AIEngines.vue'
 import { useAuthStore } from '../stores/auth'
@@ -109,19 +109,12 @@ beforeEach(() => {
 })
 
 describe('Agents AI page', () => {
-  it('shows the SePay connection only to workspace administrators', async () => {
-    const admin = shallowMount(AIAgents, stubs)
+  it('keeps workspace connection management off the Agents AI page', async () => {
+    const wrapper = shallowMount(AIAgents, stubs)
     await flushPromises()
-    expect(admin.getComponent(SePayConnectionCard).props('tenantId')).toBe('tenant-1')
-    admin.unmount()
-
-    setRole('member')
-    useAuthStore().tenantPerms.permissions = { ai_agents: 'r' }
-    const member = shallowMount(AIAgents, stubs)
-    await flushPromises()
-    expect(member.find('[data-testid="panel-agents"]').exists()).toBe(true)
-    expect(member.findComponent(SePayConnectionCard).exists()).toBe(false)
-    member.unmount()
+    expect(wrapper.find('[data-testid="panel-agents"]').exists()).toBe(true)
+    expect(wrapper.findComponent(SePayConnectionCard).exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('shows SePay as a configured capability for an agent with no ERP tools', async () => {
@@ -585,7 +578,22 @@ describe('Agent switch', () => {
   })
 })
 
-describe('AI Engine page while agents are on', () => {
+describe('AI Engines page', () => {
+  it.each(['owner', 'admin'])('shows the workspace SePay connection to %s', (role) => {
+    setRole(role)
+    const wrapper = shallowMount(AIEngines, stubs)
+    expect(wrapper.getComponent(SePayConnectionCard).props('tenantId')).toBe('tenant-1')
+    wrapper.unmount()
+  })
+
+  it('hides the SePay connection from members with settings access', () => {
+    setRole('member')
+    useAuthStore().tenantPerms.permissions = { settings: 'r' }
+    const wrapper = shallowMount(AIEngines, stubs)
+    expect(wrapper.findComponent(SePayConnectionCard).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows the two chatbot prompts read-only and keeps them on save', async () => {
     mocks.get.mockImplementation(async (url: string) => ({
       data: url.endsWith('/settings/ai-agents') ? { enabled: true } : url.endsWith('/settings') ? { settings: {

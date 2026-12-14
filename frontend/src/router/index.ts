@@ -2,6 +2,7 @@ import { createRouter, createWebHistory, type RouteLocationNormalized } from 'vu
 import { hasTenantPermission, useAuthStore, type TenantPermissions } from '../stores/auth'
 import api from '../api'
 import { rememberInternalWorkReturnTarget } from '../utils/internal-work-return'
+import { sepayOAuthCallbackKeys } from '../utils/sepay-oauth'
 
 // Permission denied message (set by guard, consumed by layout)
 export let permissionDeniedMsg = ''
@@ -148,6 +149,11 @@ const router = createRouter({
           name: 'ai-agents',
           component: () => import('../views/AIAgents.vue'),
           meta: { anyPerm: ['ai_agents', 'sales_agents', 'sales_missions'] },
+          beforeEnter: (to) => {
+            // SePay returns to the URL registered before the connection moved to AI Engines.
+            if (!sepayOAuthCallbackKeys.some(key => key in to.query)) return
+            return { name: 'ai-engines', params: to.params, query: to.query, hash: to.hash, replace: true }
+          },
         },
         {
           path: 'crm',

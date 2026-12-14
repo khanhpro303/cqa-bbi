@@ -6,6 +6,7 @@ import router from '../../router'
 import type {
   Campaign,
   CampaignDebtDefaults,
+  CampaignInternalDeliveryOptions,
   CampaignFormState,
   CampaignOffer,
   CampaignOfferPreview,
@@ -59,6 +60,11 @@ export async function listGroupMembers(groupId: string): Promise<GroupMembersRes
 export async function listCampaigns(): Promise<Campaign[]> {
   const { data } = await api.get<Campaign[]>(base())
   return data ?? []
+}
+
+export async function getCampaignInternalDeliveryOptions(signal: AbortSignal): Promise<CampaignInternalDeliveryOptions> {
+  const { data } = await api.get<CampaignInternalDeliveryOptions>(`${base()}/internal-delivery-options`, { signal })
+  return { channels: data.channels ?? [] }
 }
 
 export async function listCampaignOfferDocuments(query: string, signal: AbortSignal, id?: string) {

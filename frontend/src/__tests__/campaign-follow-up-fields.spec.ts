@@ -41,13 +41,21 @@ describe('CRM Cloudify follow-up fields', () => {
   it('offers every supported Cloudify trigger and previews the order variable', () => {
     const wrapper = mountFields({ trigger: 'delivery_completed', days: 2, time: '09:00' })
     const selects = wrapper.findAllComponents(Field)
-    expect(selects[0]?.props('items')).toHaveLength(8)
+    expect(selects[0]?.props('items')).toHaveLength(9)
     expect(selects[0]?.props('items').map((item: { value: string }) => item.value)).toEqual([
-      'created', 'order_approved', 'order_packed', 'status_changed', 'updated',
+      'delivery_created', 'created', 'order_approved', 'order_packed', 'status_changed', 'updated',
       'delivery_started', 'delivery_completed', 'delivery_status',
     ])
     expect(wrapper.text()).toContain('DHWS606343')
     expect(wrapper.text()).toContain('Sau 2 ngày, lúc 09:00')
+  })
+
+  it('sends new delivery-list notifications immediately without day or time fields', async () => {
+    const wrapper = mountFields({ trigger: 'delivery_created', days: 0, time: '' }, 'Bảng kê {so_bang_ke} lập ngày {ngay}')
+    expect(wrapper.text()).toContain('gửi ngay đúng một tin')
+    expect(wrapper.text()).toContain('BKGH01212')
+    expect(wrapper.text()).not.toContain('Sau 0 ngày')
+    expect(wrapper.findAllComponents(Field).some((field) => field.props('label') === 'Gửi sau bao nhiêu ngày *')).toBe(false)
   })
 
   it('shows the matching status filters for order and delivery transitions', async () => {

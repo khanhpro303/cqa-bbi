@@ -73,10 +73,6 @@
     <!-- Sales test console: role-play a customer with a sandbox mission -->
     <SalesConsolePanel v-if="tab === 'sales-test' && canTestSales" :key="`console-${tenantId}`" :tenant-id="tenantId" />
 
-    <div v-if="canSwitch && canViewAgentsCore" :hidden="tab !== 'agents'" id="agent-sepay-connection" class="mb-4">
-      <SePayConnectionCard :key="tenantId" :tenant-id="tenantId" @callback="showSePayConnection" />
-    </div>
-
     <!-- Agents -->
     <v-card v-if="tab === 'agents' && canViewAgents" class="pa-4 pa-sm-5" data-testid="panel-agents">
       <div class="d-flex align-center flex-wrap ga-3 mb-4">
@@ -331,7 +327,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -348,7 +344,6 @@ import { pickAgent } from '../components/ai-agents/agentRules'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
 import SalesMissionsPanel from '../components/ai-agents/SalesMissionsPanel.vue'
 import SalesConsolePanel from '../components/ai-agents/SalesConsolePanel.vue'
-import SePayConnectionCard from '../components/ai-agents/SePayConnectionCard.vue'
 import { useChannelAvatarRefresh } from '../composables/useChannelAvatarRefresh'
 
 const route = useRoute()
@@ -379,7 +374,6 @@ function canEditTeam(team: Team): boolean {
 
 type Tab = 'agents' | 'teams' | 'channels' | 'models' | 'missions' | 'sales-test'
 const tab = ref<Tab>('agents')
-let handlingSePayCallback = false
 const loading = ref(false)
 const loaded = ref(false)
 const loadError = ref('')
@@ -619,24 +613,8 @@ async function loadAll() {
 
 // Keep the selected tab in the URL so a link opens the same tab.
 watch(tab, v => {
-  if (!handlingSePayCallback && route.query?.tab !== v) router.replace({ query: { ...route.query, tab: v } })
+  if (route.query?.tab !== v) router.replace({ query: { ...route.query, tab: v } })
 })
-
-async function showSePayConnection() {
-  handlingSePayCallback = true
-  tab.value = 'agents'
-  try {
-    // The card has already removed the OAuth parameters from browser history.
-    // Use that URL instead of the router's previous query with the code.
-    const page = new URL(window.location.href)
-    page.searchParams.set('tab', 'agents')
-    await router.replace(page.pathname + page.search + page.hash)
-    await nextTick()
-    document.getElementById('agent-sepay-connection')?.scrollIntoView({ block: 'nearest' })
-  } finally {
-    handlingSePayCallback = false
-  }
-}
 
 onMounted(() => {
   const visible: Tab[] = [
@@ -647,7 +625,7 @@ onMounted(() => {
     ...(authStore.canView('settings') ? ['models'] as Tab[] : []),
   ]
   const q = route.query?.tab as Tab | undefined
-  if (!handlingSePayCallback) tab.value = q && visible.includes(q) ? q : visible[0] || 'agents'
+  tab.value = q && visible.includes(q) ? q : visible[0] || 'agents'
   loadAll()
 })
 

@@ -158,6 +158,43 @@ var deliveryListLineFields = []string{
 	"TEN_VAN_CHUYEN", "sequence", "create_date", "write_date",
 }
 
+// SearchCreatedDeliveryListHeaders reads actual creation times directly from
+// Cloudify. Unlike line-based delivery lookups it also finds empty lists.
+func (c *CloudifyClient) SearchCreatedDeliveryListHeaders(ctx context.Context, since, until time.Time) ([]map[string]any, error) {
+	const pageSize = 250
+	sinceUTC, untilUTC := since.UTC().Format(odooDateTime), until.UTC().Format(odooDateTime)
+	var headers []map[string]any
+	var afterID int64
+	for {
+		domain := []any{
+			[]any{"create_date", ">=", sinceUTC},
+			[]any{"create_date", "<=", untilUTC},
+			[]any{"id", ">", afterID},
+		}
+		raw, err := c.CallKW(ctx, deliveryListModel, "search_read", []any{domain}, map[string]any{
+			"fields": []string{"name", "create_date"}, "order": "id asc", "limit": pageSize,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("read created delivery list headers: %w", err)
+		}
+		var page []map[string]any
+		if err := json.Unmarshal(raw, &page); err != nil {
+			return nil, fmt.Errorf("decode created delivery list headers: %w", err)
+		}
+		for _, row := range page {
+			id, _ := many2oneRef([]any{row["id"], ""})
+			if id <= afterID {
+				return nil, errors.New("delivery list header scan returned unordered IDs")
+			}
+			afterID = id
+		}
+		headers = append(headers, page...)
+		if len(page) < pageSize {
+			return headers, nil
+		}
+	}
+}
+
 // SearchDeliveryLists reads delivery list lines through JSON-RPC and returns
 // them grouped by list, in the REST document's shape. Each line also carries
 // SO_DON_HANG, the order its export slip was made from, when Cloudify has it.

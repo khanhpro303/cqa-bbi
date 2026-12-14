@@ -3,6 +3,8 @@
     <h1 class="text-h5 font-weight-bold mb-6">{{ $t('ai_engines') }}</h1>
     <div class="text-grey-darken-1 mb-6">{{ $t('ai_engines_desc') }}</div>
 
+    <SePayConnectionCard v-if="canManageSePay" :key="tenantId" :tenant-id="tenantId" class="mb-6" />
+
     <!-- Chatbot health: effective runtime config per channel -->
     <ChatbotHealthCard ref="healthCard" :tenant-id="tenantId" />
     <CloudifyOrderWatchCard :tenant-id="tenantId" />
@@ -547,6 +549,8 @@ import ProductGroupRequiredModal from '../components/erp-permissions/ProductGrou
 import ChatbotHealthCard from '../components/ChatbotHealthCard.vue'
 import CloudifyOrderWatchCard from '../components/CloudifyOrderWatchCard.vue'
 import KiotVietSettingsCard from '../components/settings/KiotVietSettingsCard.vue'
+import SePayConnectionCard from '../components/settings/SePayConnectionCard.vue'
+import { useAuthStore } from '../stores/auth'
 import TaskPromptsCard from '../components/TaskPromptsCard.vue'
 import DocumentParserCard from '../components/DocumentParserCard.vue'
 import FirecrawlCard from '../components/FirecrawlCard.vue'
@@ -555,6 +559,8 @@ import { findEndpointsMissingGroups, findEndpointsMissingBrands } from '../utils
 const route = useRoute()
 const { t } = useI18n()
 const tenantId = computed(() => route.params.tenantId as string)
+const authStore = useAuthStore()
+const canManageSePay = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 
 const theme = useTheme()
 const isDark = computed(() => theme.global.current.value.dark)

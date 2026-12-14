@@ -33,6 +33,8 @@ type CloudifyOrderWatch struct {
 	DeliveryLastOKAt   *time.Time
 	DeliveryLastError  string `gorm:"type:varchar(255);not null;default:''"`
 	DeliveryLastCount  int    `gorm:"not null;default:0"`
+	// DeliveryCreationLastOKAt tracks successful CRM header scans separately from customer lookups.
+	DeliveryCreationLastOKAt *time.Time
 }
 
 func (CloudifyOrderWatch) TableName() string { return "cloudify_order_watches" }

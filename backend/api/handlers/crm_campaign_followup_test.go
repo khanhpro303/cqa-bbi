@@ -137,3 +137,27 @@ func TestCampaignFollowUpActivationMySQL(t *testing.T) {
 		t.Fatal("activation marker exposed in API response")
 	}
 }
+
+func TestAuthorizedInternalDeliveryGroupConfirmation(t *testing.T) {
+	for _, test := range []struct {
+		name, channelType, role string
+		confirmed, wantAllowed  bool
+		wantStatus              int
+	}{
+		{"OA internal group", "zalo_oa", "member", false, true, http.StatusOK},
+		{"personal roster requires permission", "personal_zalo_import", "member", true, false, http.StatusForbidden},
+		{"personal group requires confirmation", "personal_zalo_import", "admin", false, false, http.StatusBadRequest},
+		{"confirmed personal group", "personal_zalo_import", "owner", true, true, http.StatusOK},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(response)
+			c.Set("tenant_role", test.role)
+			channel := models.Channel{ChannelType: test.channelType}
+			cfg := models.CampaignFollowUpConfig{InternalGroupConfirmed: test.confirmed}
+			if allowed := authorizeInternalDeliveryCampaign(c, channel, &cfg); allowed != test.wantAllowed || response.Code != test.wantStatus {
+				t.Fatalf("allowed=%t, status=%d, body=%s", allowed, response.Code, response.Body.String())
+			}
+		})
+	}
+}

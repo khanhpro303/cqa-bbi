@@ -41,6 +41,7 @@
                 class="mb-1"
               />
               <v-select
+                v-if="!isInternalDelivery"
                 v-model="form.channelId"
                 :items="channelOptions"
                 item-title="name"
@@ -85,7 +86,57 @@
                   :message-text="form.message.text"
                   class="mb-5"
                 />
+                <template v-if="isInternalDelivery">
+                  <v-select
+                    v-model="internalChannelId"
+                    :items="internalOptions"
+                    item-title="name"
+                    item-value="id"
+                    :label="$t('campaign_channel') + ' *'"
+                    :hint="$t('campaign_follow_up_internal_channel_hint')"
+                    persistent-hint
+                    variant="outlined"
+                    density="comfortable"
+                    :rules="[v => !!v || $t('required')]"
+                    :loading="internalOptionsLoading"
+                    :disabled="internalOptionsLoading"
+                    :no-data-text="$t('campaign_follow_up_internal_no_channels')"
+                  />
+                  <v-select
+                    v-model="internalGroupId"
+                    :items="internalGroups"
+                    item-title="name"
+                    item-value="id"
+                    :label="$t(requiresInternalGroupConfirmation ? 'campaign_follow_up_personal_group' : 'campaign_follow_up_internal_group') + ' *'"
+                    :hint="$t(requiresInternalGroupConfirmation ? 'campaign_follow_up_personal_group_hint' : 'campaign_follow_up_internal_group_hint')"
+                    persistent-hint
+                    variant="outlined"
+                    density="comfortable"
+                    prepend-inner-icon="mdi-account-group"
+                    :rules="[v => !!v || $t('campaign_follow_up_internal_group_required')]"
+                    :disabled="!selectedInternalChannel || internalOptionsLoading"
+                    :no-data-text="$t('campaign_follow_up_internal_no_groups')"
+                  />
+                  <v-checkbox
+                    v-if="requiresInternalGroupConfirmation && internalGroupId"
+                    v-model="internalGroupConfirmed"
+                    :label="$t('campaign_follow_up_internal_group_confirm')"
+                    :rules="[v => v || $t('campaign_follow_up_internal_group_confirm_required')]"
+                    density="comfortable"
+                  />
+                  <v-alert
+                    v-if="internalOptionsError"
+                    type="error"
+                    variant="tonal"
+                    density="compact"
+                    class="mt-3 text-body-2"
+                  >
+                    {{ $t('campaign_follow_up_internal_options_error') }}
+                    <v-btn variant="text" size="small" @click="internalOptionsRevision++">{{ $t('retry') }}</v-btn>
+                  </v-alert>
+                </template>
                 <v-autocomplete
+                  v-else
                   v-model="followUpGroupIds"
                   :items="scheduleGroups"
                   item-title="name"
@@ -101,7 +152,7 @@
                   prepend-inner-icon="mdi-account-multiple"
                   :no-data-text="$t('campaign_follow_up_no_groups')"
                 />
-                <v-alert v-if="followUpGroupIds.length === 0" type="info" variant="tonal" density="compact" class="mt-3 text-body-2">
+                <v-alert v-if="!isInternalDelivery && followUpGroupIds.length === 0" type="info" variant="tonal" density="compact" class="mt-3 text-body-2">
                   {{ $t('campaign_follow_up_all_groups') }}
                 </v-alert>
               </template>
@@ -212,8 +263,8 @@ import CampaignOfferFields from './CampaignOfferFields.vue'
 import CampaignOfferPreview from './CampaignOfferPreview.vue'
 import MessageComposer from './MessageComposer.vue'
 import SegmentScheduleRow from './SegmentScheduleRow.vue'
-import { saveCampaign, setCampaignStatus } from './campaignsApi'
-import type { Campaign, CampaignChannelOption, CampaignDebt, CampaignFollowUp, CampaignFormState, CampaignGroupOption, CampaignSegment } from './types'
+import { getCampaignInternalDeliveryOptions, saveCampaign, setCampaignStatus } from './campaignsApi'
+import type { Campaign, CampaignChannelOption, CampaignDebt, CampaignFollowUp, CampaignFormState, CampaignGroupOption, CampaignInternalDeliveryChannel, CampaignSegment } from './types'
 
 const { t, te } = useI18n()
 
@@ -242,6 +293,10 @@ const form2Ref = ref<any>(null)
 const form3Ref = ref<any>(null)
 const composerRef = ref<{ commit: () => Promise<void> } | null>(null)
 const saving = ref<false | 'draft' | 'active'>(false)
+const internalOptions = ref<CampaignInternalDeliveryChannel[]>([])
+const internalOptionsLoading = ref(false)
+const internalOptionsError = ref(false)
+const internalOptionsRevision = ref(0)
 
 const stepLabels = computed(() => [
   t('campaign_section_general'),
@@ -331,10 +386,36 @@ const campaignKind = computed<CampaignKind>({
   },
 })
 // Broadcasts and offers go through Zalo OA; debt notices may also use personal Zalo.
+const isInternalDelivery = computed(() => form.value.followUp?.trigger === 'delivery_created')
 const channelOptions = computed(() => form.value.debt || form.value.followUp
   ? props.channels
   : props.channels.filter((channel) => channel.channelType === 'zalo_oa'))
-const selectedChannel = computed(() => props.channels.find((channel) => channel.id === form.value.channelId))
+const selectedChannel = computed(() => channelOptions.value.find((channel) => channel.id === form.value.channelId))
+const selectedInternalChannel = computed(() => internalOptions.value.find((channel) => channel.id === form.value.channelId))
+const internalGroups = computed(() => selectedInternalChannel.value?.groups ?? [])
+const requiresInternalGroupConfirmation = computed(() => selectedInternalChannel.value?.channelType === 'personal_zalo_import')
+const internalChannelId = computed({
+  get: () => selectedInternalChannel.value?.id ?? '',
+  set: (id: string) => {
+    if (id === form.value.channelId) return
+    form.value.channelId = id
+    internalGroupId.value = ''
+  },
+})
+const internalGroupId = computed({
+  get: () => form.value.followUp?.internalGroupId ?? '',
+  set: (id: string) => {
+    if (form.value.followUp) {
+      form.value.followUp = { ...form.value.followUp, internalGroupId: id || undefined, internalGroupConfirmed: undefined }
+    }
+  },
+})
+const internalGroupConfirmed = computed({
+  get: () => form.value.followUp?.internalGroupConfirmed === true,
+  set: (confirmed: boolean) => {
+    if (form.value.followUp) form.value.followUp = { ...form.value.followUp, internalGroupConfirmed: confirmed || undefined }
+  },
+})
 const scheduleGroups = computed(() => {
   if (form.value.followUp) {
     return props.groups.filter((group) => group.zaloGroupId && (group.customerCodes?.length ?? 0) > 0 &&
@@ -363,6 +444,36 @@ const followUpGroupIds = computed<string[]>({
       }
     })
   },
+})
+watch(isInternalDelivery, (internal) => {
+  if (!open.value || !form.value.followUp) return
+  const formerDefault = t(internal ? 'campaign_follow_up_default_message' : 'campaign_follow_up_internal_default_message')
+  if (!form.value.message.text.trim() || form.value.message.text === formerDefault) {
+    form.value.message.text = t(internal ? 'campaign_follow_up_internal_default_message' : 'campaign_follow_up_default_message')
+  }
+  if (internal) form.value.segments = []
+})
+watch([open, isInternalDelivery, internalOptionsRevision], async ([dialogOpen, internal], _, onCleanup) => {
+  internalOptions.value = []
+  internalOptionsError.value = false
+  internalOptionsLoading.value = dialogOpen && internal
+  if (!dialogOpen || !internal) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const { channels } = await getCampaignInternalDeliveryOptions(controller.signal)
+    if (controller.signal.aborted || !open.value || !isInternalDelivery.value) return
+    internalOptions.value = channels
+    if (!selectedInternalChannel.value) {
+      internalChannelId.value = channels.length === 1 ? channels[0]!.id : ''
+    } else if (internalGroupId.value && !internalGroups.value.some((group) => group.id === internalGroupId.value)) {
+      internalGroupId.value = ''
+    }
+  } catch {
+    if (!controller.signal.aborted) internalOptionsError.value = true
+  } finally {
+    if (!controller.signal.aborted) internalOptionsLoading.value = false
+  }
 })
 const missingDebtGroups = computed(() => scheduleGroups.value
   .filter((group) => !form.value.segments.some((segment) => segment.groupId === group.id)))
@@ -459,7 +570,7 @@ async function submit(target: 'draft' | 'active') {
   try {
     const { valid } = (await form3Ref.value?.validate()) || { valid: false }
     if (!valid) return
-    const segments = form.value.segments
+    const segments = isInternalDelivery.value ? [] : form.value.segments
     if (!form.value.followUp && segments.length === 0) {
       emit('error', 'campaign_no_segment_error')
       return
@@ -467,6 +578,17 @@ async function submit(target: 'draft' | 'active') {
     const offer = form.value.offer
     const debt = form.value.debt
     const followUp = form.value.followUp
+    if (followUp?.trigger === 'delivery_created') {
+      if (internalOptionsLoading.value || !selectedInternalChannel.value ||
+        !internalGroups.value.some((group) => group.id === followUp.internalGroupId)) {
+        emit('error', 'campaign_follow_up_error_internal_target_required')
+        return
+      }
+      if (requiresInternalGroupConfirmation.value && !followUp.internalGroupConfirmed) {
+        emit('error', 'campaign_follow_up_internal_group_confirm_required')
+        return
+      }
+    }
     if (followUp && form.value.message.text.match(/\{[^{}]*\}/g)?.some((token) => !followUpVariables(followUp.trigger).includes(token))) {
       emit('error', 'campaign_follow_up_invalid_variable')
       return
@@ -524,9 +646,13 @@ async function submit(target: 'draft' | 'active') {
       } : undefined,
       followUp: followUp ? {
         ...followUp,
-        days: Number(followUp.days),
+        days: followUp.trigger === 'delivery_created' ? 0 : Number(followUp.days),
+        time: followUp.trigger === 'delivery_created' ? '' : followUp.time,
         fromStatus: followUp.fromStatus || undefined,
         toStatus: followUp.toStatus || undefined,
+        internalGroupConfirmed: isInternalDelivery.value && requiresInternalGroupConfirmation.value
+          ? followUp.internalGroupConfirmed
+          : undefined,
       } : undefined,
       offer: offer ? {
         ...offer,
@@ -534,7 +660,7 @@ async function submit(target: 'draft' | 'active') {
         maxReminders: Number(offer.maxReminders || 0),
         reminderPrompt: offer.maxReminders ? offer.reminderPrompt : undefined,
       } : undefined,
-      segments: form.value.segments.map((s) => ({
+      segments: segments.map((s) => ({
         ...s,
         mentionMode: tagMode,
         mentionUserIds: tagIds,
@@ -564,8 +690,10 @@ async function submit(target: 'draft' | 'active') {
           open.value = false
           return
         }
-        if (code === 'follow_up_watch_disabled') {
-          emit('saved', saved, 'campaign_follow_up_saved_watch_disabled')
+        if (code === 'follow_up_watch_disabled' || code === 'follow_up_internal_target_unavailable' || code === 'follow_up_internal_group_confirmation_required') {
+          emit('saved', saved, code === 'follow_up_watch_disabled'
+            ? 'campaign_follow_up_saved_watch_disabled'
+            : 'campaign_follow_up_saved_internal_target_unavailable')
           open.value = false
           return
         }

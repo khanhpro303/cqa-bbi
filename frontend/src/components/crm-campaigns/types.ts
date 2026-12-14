@@ -18,6 +18,7 @@ export type CampaignFollowUpTrigger =
   | 'delivery_started'
   | 'delivery_completed'
   | 'delivery_status'
+  | 'delivery_created'
 
 export interface CampaignFollowUp {
   trigger: CampaignFollowUpTrigger
@@ -25,6 +26,16 @@ export interface CampaignFollowUp {
   time: string
   fromStatus?: string
   toStatus?: string
+  internalGroupId?: string
+  internalGroupConfirmed?: boolean
+}
+
+export interface CampaignInternalDeliveryChannel extends CampaignChannelOption {
+  groups: SelectOption[]
+}
+
+export interface CampaignInternalDeliveryOptions {
+  channels: CampaignInternalDeliveryChannel[]
 }
 
 // Per-segment tag mode (WHO gets @mentioned in the GMF group message).
