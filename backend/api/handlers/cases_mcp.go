@@ -273,7 +273,8 @@ func complaintPhotoChatOfPermission(p *engine.GroupPermissionContext) customerca
 func complaintToolPhotoCandidates(ctx context.Context, p *engine.GroupPermissionContext, chat customercases.PhotoChat, turnID string) ([]customercases.ComplaintPhoto, string) {
 	if p.PersonalZalo {
 		stash, _ := customercases.ReadComplaintPhotoStash(ctx, p.TenantID, p.ComplaintTurnID)
-		return stash.Photos, stash.Chat
+		// Another complaint may have claimed a photo since the stash.
+		return customercases.UnclaimedPhotos(ctx, chat, turnID, stash.Photos), stash.Chat
 	}
 	photos := customercases.ArchivedPhotoCandidates(ctx, chat, p.ZaloUserID, turnID)
 	if len(photos) == 0 {

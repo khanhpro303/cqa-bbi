@@ -42,13 +42,15 @@ const (
 	ComplaintPhotoPeerWindow = 15 * time.Minute
 	// ComplaintOwnPhotoWindow bounds how far back the sender's own photos
 	// can be evidence, unless they reported something since.
-	ComplaintOwnPhotoWindow  = 2 * time.Hour
-	complaintChatLines       = 12
-	complaintPhotoLimit      = 8
-	complaintPhotoStashTTL   = 15 * time.Minute
-	complaintPhotoClaimTTL   = 8 * time.Hour
-	complaintPhotoPickBudget = 8 * time.Second
-	complaintPhotoReadBudget = 8 * time.Second
+	ComplaintOwnPhotoWindow = 2 * time.Hour
+	complaintChatLines      = 12
+	complaintPhotoLimit     = 8
+	complaintPhotoStashTTL  = 15 * time.Minute
+	complaintPhotoClaimTTL  = 8 * time.Hour
+	// The read and the pick run before the complaint is saved: together
+	// they stay well under the callers' own timeouts.
+	complaintPhotoPickBudget = 6 * time.Second
+	complaintPhotoReadBudget = 5 * time.Second
 	// complaintPhotoReads bounds the unread photos read for the picker.
 	complaintPhotoReads = 2
 	complaintPhotoChars = 600
@@ -300,7 +302,12 @@ func ComplaintPhotoPickInput(complaint, chat string, peers []ComplaintPhoto) str
 func ParseComplaintPhotoPick(answer string, count int) []int {
 	var line string
 	for _, candidate := range strings.Split(answer, "\n") {
-		if after, ok := strings.CutPrefix(strings.ToUpper(strings.TrimSpace(candidate)), "ANH:"); ok {
+		upper := strings.ToUpper(strings.TrimSpace(candidate))
+		if after, ok := strings.CutPrefix(upper, "ANH:"); ok {
+			line = after
+			break
+		}
+		if after, ok := strings.CutPrefix(upper, "ẢNH:"); ok {
 			line = after
 			break
 		}
@@ -351,15 +358,23 @@ func FinishComplaintPhotos(ctx context.Context, chat PhotoChat, turnID, source s
 		}
 		cancel()
 	}
-	ids := make([]string, len(photos))
-	described := make([]string, len(photos))
-	for i, photo := range photos {
-		ids[i] = photo.MessageID
+	// Only other members' photos, which the model tied to this complaint,
+	// come off a work. The sender's own photos may rightly belong to a work
+	// they asked for earlier (an exchange of the same item, say).
+	var ids, described []string
+	for _, photo := range photos {
+		if photo.Own {
+			continue
+		}
+		ids = append(ids, photo.MessageID)
 		who := strings.TrimSpace(photo.SenderName)
 		if who == "" {
 			who = "khách"
 		}
-		described[i] = "ảnh " + pkg.ToVN(photo.At).Format("15:04") + " của " + who
+		described = append(described, "ảnh "+pkg.ToVN(photo.At).Format("15:04")+" của "+who)
+	}
+	if len(ids) == 0 {
+		return ""
 	}
 	note := "Bot xác định " + strings.Join(described, ", ") + " là bằng chứng của khiếu nại #" + ref +
 		", không phải của việc này, nên đã gỡ ảnh khỏi việc và gắn vào khiếu nại. Kiểm tra lại tên và nội dung việc nếu việc được tạo từ ảnh đó."

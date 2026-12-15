@@ -60,6 +60,13 @@ func DetachPhotosBelongingElsewhere(ctx context.Context, note PhotoNote) ([]mode
 	var moved []models.CustomerCase
 	for _, work := range works {
 		err := conn.Transaction(func(tx *gorm.DB) error {
+			// Lock the work first: two deliveries of the same turn then
+			// add one note between them.
+			var locked models.CustomerCase
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+				Where("tenant_id = ? AND id = ?", note.TenantID, work.ID).Take(&locked).Error; err != nil {
+				return err
+			}
 			// Lock the rows so an archive worker either sees them deleted or
 			// its path is queued for removal here.
 			var attachments []models.InternalWorkAttachment

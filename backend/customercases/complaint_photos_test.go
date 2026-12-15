@@ -20,6 +20,8 @@ func TestParseComplaintPhotoPick(t *testing.T) {
 		"anh: 2":              {1},
 		"Lý do...\nANH: 3, 1": {2, 0},
 		"ANH: 0":              nil,
+		"Ảnh: 1":              {0},
+		"ẢNH: 2":              {1},
 		"ANH: 9, 2, 2":        {1},
 		"không chắc":          nil,
 	} {

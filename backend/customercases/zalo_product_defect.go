@@ -49,7 +49,8 @@ func IsZaloProductDefectInContext(ctx context.Context, tenantID, turnID, text, c
 	}
 	input := "Tin của khách: " + engine.UntrustedText(truncate(text, 4000))
 	if chatContext = strings.TrimSpace(engine.RedactPersonalZaloSecrets(chatContext)); chatContext != "" {
-		input = "Đoạn chat gần đây (chỉ để hiểu ngữ cảnh):\n" + truncate(chatContext, 4000) + "\n\n" + input
+		// The newest lines matter most: keep the end of the chat.
+		input = "Đoạn chat gần đây (chỉ để hiểu ngữ cảnh):\n" + keepTail(chatContext, 4000) + "\n\n" + input
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -74,4 +75,13 @@ func RecordZaloProductDefect(ctx context.Context, report Report) (Outcome, error
 	report.Detail = engine.RedactPersonalZaloSecrets(report.Detail)
 	report.Evidence = engine.RedactPersonalZaloSecrets(report.Evidence)
 	return Record(ctx, report)
+}
+
+// keepTail keeps the last n runes of s.
+func keepTail(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return "…" + string(r[len(r)-n:])
 }
