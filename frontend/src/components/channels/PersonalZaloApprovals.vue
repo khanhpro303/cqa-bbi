@@ -193,7 +193,9 @@ async function loadApprovals() {
     })
     if (request !== latestRequest || requestedStatus !== status.value || requestedPage !== page.value) return
 
-    total.value = data.total
+    // New rows can arrive between the server's count and list queries.
+    const minimumTotal = data.items.length ? offset.value + data.items.length : 0
+    total.value = Math.max(data.total, minimumTotal)
     if (requestedPage > pageCount.value) {
       page.value = pageCount.value
       return

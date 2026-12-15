@@ -151,6 +151,24 @@ it('returns to the last available page when a decision empties the current page'
   expect(wrapper.findComponent({ name: 'VPagination' }).exists()).toBe(false)
 })
 
+it('keeps the range consistent if the list includes a row added after the total was counted', async () => {
+  api.get.mockResolvedValueOnce({ data: { items: [group], total: 11 } })
+  const wrapper = mountApprovals()
+  await flushPromises()
+
+  api.get.mockResolvedValueOnce({
+    data: {
+      items: [group, { ...group, thread_id: '5678', display_name: 'New group' }],
+      total: 11,
+    },
+  })
+  wrapper.getComponent({ name: 'VPagination' }).vm.$emit('update:modelValue', 2)
+  await flushPromises()
+
+  expect(wrapper.findAll('.approval-list li')).toHaveLength(2)
+  expect(wrapper.get('[role=status]').text()).toBe('Showing 11–12 of 12')
+})
+
 it('ignores late results from the previous tab and refreshes the current page', async () => {
   const wrapper = mountApprovals()
   await flushPromises()
