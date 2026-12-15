@@ -35,7 +35,8 @@ type Stream struct {
 	Description string `json:"description,omitempty"`
 	// AlertGroupID is the CRM group that gets this stream's alerts; empty
 	// means the channel's handover alert group.
-	AlertGroupID string `json:"alert_group_id,omitempty"`
+	AlertGroupID        string `json:"alert_group_id,omitempty"`
+	PersonalZaloGroupID string `json:"personal_zalo_group_id,omitempty"`
 }
 
 // Settings are a channel's complaint case settings.
@@ -123,6 +124,10 @@ func NormalizeStreams(raw interface{}) ([]Stream, error) {
 		s.Name = truncate(strings.TrimSpace(s.Name), 60)
 		s.Description = truncate(strings.TrimSpace(s.Description), 400)
 		s.AlertGroupID = strings.TrimSpace(s.AlertGroupID)
+		s.PersonalZaloGroupID = strings.TrimSpace(s.PersonalZaloGroupID)
+		if s.AlertGroupID != "" && s.PersonalZaloGroupID != "" {
+			return nil, fmt.Errorf("choose one alert group for complaint stream %q", s.Name)
+		}
 		if s.Name == "" {
 			return nil, fmt.Errorf("every complaint stream needs a name")
 		}

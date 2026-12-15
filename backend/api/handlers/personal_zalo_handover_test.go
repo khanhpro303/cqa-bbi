@@ -121,12 +121,15 @@ func TestPersonalZaloChatbotMetadataValidation(t *testing.T) {
 		{"complaint_resolved_days": float64(0)},
 		{"session_keyword": "Xin chào; Gọi bot", "session_end_keyword": "GỌI BOT"},
 		{"handover_alert_group_id": "group", "personal_zalo_handover_staff_id": "staff"},
+		{"handover_alert_group_id": "group", "personal_zalo_handover_group_id": "123"},
+		{"personal_zalo_handover_staff_id": "staff", "personal_zalo_handover_group_id": "123"},
+		{"personal_zalo_handover_group_id": true},
 	} {
-		if err := validatePersonalZaloChatbotMetadata(t.Context(), "tenant", settings); err == nil {
+		if err := validatePersonalZaloChatbotMetadata(t.Context(), models.Channel{TenantID: "tenant"}, settings); err == nil {
 			t.Errorf("accepted invalid settings: %#v", settings)
 		}
 	}
-	if err := validatePersonalZaloChatbotMetadata(t.Context(), "tenant", map[string]any{
+	if err := validatePersonalZaloChatbotMetadata(t.Context(), models.Channel{TenantID: "tenant"}, map[string]any{
 		"sync_scope": "direct", "group_bot_names": "Bull;bot",
 		"session_keyword": "Xin chào;Gọi bot", "session_end_keyword": "Tạm biệt",
 		"session_timeout_minutes": float64(5), "personal_zalo_group_reply_enabled": false,
@@ -167,7 +170,7 @@ func TestPersonalZaloHandoverDestinationsMySQL(t *testing.T) {
 	if err != nil || !target.isGroup || target.id != "123" || target.channel.ID != oa.ID {
 		t.Fatalf("unexpected group destination: %#v, %v", target, err)
 	}
-	if err := validatePersonalZaloChatbotMetadata(ctx, "source", map[string]any{
+	if err := validatePersonalZaloChatbotMetadata(ctx, models.Channel{TenantID: "source"}, map[string]any{
 		"complaint_cases":         true,
 		"handover_alert_group_id": "staff-group",
 		"complaint_resolved_days": float64(14),
@@ -177,7 +180,7 @@ func TestPersonalZaloHandoverDestinationsMySQL(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("valid personal complaint settings rejected: %v", err)
 	}
-	if err := validatePersonalZaloChatbotMetadata(ctx, "source", map[string]any{
+	if err := validatePersonalZaloChatbotMetadata(ctx, models.Channel{TenantID: "source"}, map[string]any{
 		"complaint_cases": true, "handover_alert_group_id": "staff-group",
 		"complaint_streams": []any{map[string]any{"key": "x", "name": "X", "alert_group_id": "customer-group"}},
 	}); err == nil {

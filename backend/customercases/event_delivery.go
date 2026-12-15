@@ -44,11 +44,18 @@ func (out Outcome) StaffAction() string {
 	return engine.ComplaintStaffAction(out.Case.DisplayRef(), out.Case.AssigneeName)
 }
 
+// An unconfirmed Personal Zalo send may have reached staff. Leave it
+// visible in alert history and keep other pending events eligible for fallback.
 func pendingComplaintAlerts(ctx context.Context, tenantID, turnID string) *gorm.DB {
 	return db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).
 		Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id AND customer_cases.tenant_id = customer_case_events.tenant_id").
 		Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_case_events.actor = ? AND customer_case_events.staff_notified = ? AND customer_cases.case_kind = ?",
-			tenantID, turnID, SourceBot, false, CaseKindComplaint)
+			tenantID, turnID, SourceBot, false, CaseKindComplaint).
+		Where(`NOT EXISTS (
+            SELECT 1 FROM customer_case_alerts AS attempt
+            WHERE attempt.tenant_id = customer_case_events.tenant_id AND attempt.event_id = customer_case_events.id
+                AND attempt.group_id = '' AND attempt.zalo_group_id <> '' AND attempt.error = ?
+        )`, engine.PersonalZaloCaseDeliveryUnconfirmed)
 }
 
 // A native turn can file more than one complaint. The most recent record is

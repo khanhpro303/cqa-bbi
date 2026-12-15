@@ -1,0 +1,191 @@
+package personalzaloalerts
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"gorm.io/gorm"
+)
+
+// HandoverGroupKey stores a personal Zalo thread ID rather than a CRM group ID.
+const HandoverGroupKey = "personal_zalo_handover_group_id"
+
+// ConfirmedGroupsKey contains staff-only destinations confirmed by an owner or admin.
+const ConfirmedGroupsKey = "personal_zalo_alert_confirmed_groups"
+
+// HandoverGroup reads the selected personal Zalo alert destination.
+func HandoverGroup(metadata string) string {
+	var settings struct {
+		GroupID string `json:"personal_zalo_handover_group_id"`
+	}
+	if json.Unmarshal([]byte(metadata), &settings) != nil {
+		return ""
+	}
+	return strings.TrimSpace(settings.GroupID)
+}
+
+const fallbackCustomerKey = "complaint_group_customers"
+
+var (
+	ErrConfirmationRequired = errors.New("confirm that the personal Zalo alert group contains only staff")
+	ErrGroupUnavailable     = errors.New("choose an approved internal group in this personal Zalo channel")
+	personalZaloID          = regexp.MustCompile("^[0-9]{1,64}$")
+)
+
+type Group struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func ListGroups(ctx context.Context, channel models.Channel, confirmedOnly bool) ([]Group, error) {
+	groups := make([]Group, 0)
+	if !validChannelBinding(channel) {
+		return groups, nil
+	}
+	if db.DB == nil {
+		return nil, errors.New("personal Zalo alert groups are unavailable")
+	}
+
+	candidates := eligibleGroups(db.DB.WithContext(ctx), channel, false)
+	if confirmedOnly {
+		candidates = withConfirmedGroup(candidates)
+	}
+	err := candidates.Order("name, id").Scan(&groups).Error
+	return groups, err
+}
+
+// ValidateGroup uses the same recipient policy for configuration and delivery.
+// When a patch changes the channel's fallback customer mappings, pendingMetadata
+// is the merged metadata that would take effect with the selected alert group.
+func ValidateGroup(ctx context.Context, channel models.Channel, groupID string, pendingMetadata map[string]any) (Group, error) {
+	if !validChannelBinding(channel) || !personalZaloID.MatchString(groupID) || groupID == channel.ExternalID {
+		return Group{}, ErrGroupUnavailable
+	}
+	if db.DB == nil {
+		return Group{}, errors.New("personal Zalo alert groups are unavailable")
+	}
+	query := eligibleGroups(db.DB.WithContext(ctx), channel, pendingMetadata != nil).
+		Where("approval.thread_id = ?", groupID)
+	if pendingMetadata == nil {
+		query = withConfirmedGroup(query).Where("channel.is_active = ?", true)
+	} else {
+		confirmed, err := ConfirmedGroups(pendingMetadata[ConfirmedGroupsKey])
+		if err != nil || !slices.Contains(confirmed, groupID) {
+			return Group{}, ErrConfirmationRequired
+		}
+		conversationIDs, err := mappedConversationIDs(pendingMetadata)
+		if err != nil {
+			return Group{}, err
+		}
+		if len(conversationIDs) > 0 {
+			query = query.Where(`NOT EXISTS (
+				SELECT 1 FROM conversations AS pending
+				WHERE pending.tenant_id = channel.tenant_id AND pending.channel_id = channel.id
+					AND pending.external_conversation_id = CONCAT('group:', approval.thread_id)
+					AND pending.id IN ?
+			)`, conversationIDs)
+		}
+	}
+
+	var group Group
+	result := query.Limit(1).Scan(&group)
+	if result.Error != nil {
+		return Group{}, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return Group{}, ErrGroupUnavailable
+	}
+	return group, nil
+}
+
+func validChannelBinding(channel models.Channel) bool {
+	return channel.ChannelType == "personal_zalo_import" && channel.TenantID != "" && channel.ID != "" &&
+		personalZaloID.MatchString(channel.ExternalID)
+}
+
+func eligibleGroups(database *gorm.DB, channel models.Channel, replaceChannelMapping bool) *gorm.DB {
+	// Eligibility is keyed by the raw group ID. A second CRM alias, including
+	// an archived one, may identify an apparently unlinked group as a customer chat.
+	query := database.Table("personal_zalo_thread_approvals AS approval").
+		Select("approval.thread_id AS id, COALESCE(NULLIF(TRIM(approval.display_name), ''), approval.thread_id) AS name").
+		Joins("JOIN channels AS channel ON channel.id = approval.channel_id AND channel.external_id = approval.account_external_id").
+		Where("channel.tenant_id = ? AND channel.id = ? AND channel.external_id = ? AND channel.channel_type = ?",
+			channel.TenantID, channel.ID, channel.ExternalID, "personal_zalo_import").
+		Where("approval.thread_type = ? AND approval.status = ? AND approval.present = ?", "group", "approved", true).
+		Where("REGEXP_LIKE(approval.thread_id, ?, 'c') AND approval.thread_id <> channel.external_id", "^[0-9]{1,64}$").
+		Where(`NOT EXISTS (
+			SELECT 1 FROM crm_groups AS crm_group
+			WHERE crm_group.tenant_id = channel.tenant_id AND TRIM(crm_group.zalo_group_id) = approval.thread_id
+				AND (crm_group.archived_at IS NOT NULL OR COALESCE(TRIM(crm_group.customer_code), '') <> ''
+					OR EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_group.id)
+					OR EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = crm_group.id)
+                    OR EXISTS (SELECT 1 FROM crm_group_owners WHERE group_id = crm_group.id AND tenant_id = crm_group.tenant_id))
+		)`)
+
+	// A fallback customer code is also a customer assignment, even if there
+	// is no CRM group row and another personal account already mapped it.
+	mapping := database.Session(&gorm.Session{NewDB: true}).Table("conversations AS mapped").
+		Select("1").
+		Joins("JOIN channels AS binding ON binding.id = mapped.channel_id AND binding.tenant_id = mapped.tenant_id AND binding.channel_type = ?", "personal_zalo_import").
+		Where("mapped.tenant_id = channel.tenant_id AND mapped.external_conversation_id = CONCAT('group:', approval.thread_id)").
+		Where(`COALESCE(TRIM(JSON_UNQUOTE(JSON_EXTRACT(binding.metadata, CONCAT('$.complaint_group_customers.', JSON_QUOTE(mapped.id))))), '') <> ''`)
+	if replaceChannelMapping {
+		mapping = mapping.Where("binding.id <> channel.id")
+	}
+	return query.Where("NOT EXISTS (?)", mapping)
+}
+
+func withConfirmedGroup(query *gorm.DB) *gorm.DB {
+	return query.Where(`JSON_CONTAINS(
+        IF(JSON_VALID(channel.metadata), channel.metadata, '{}'),
+        JSON_QUOTE(approval.thread_id), ?
+    ) = 1`, "$."+ConfirmedGroupsKey)
+}
+
+func ConfirmedGroups(raw any) ([]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, ErrConfirmationRequired
+	}
+	var ids []string
+	if err := json.Unmarshal(encoded, &ids); err != nil {
+		return nil, ErrConfirmationRequired
+	}
+	for _, id := range ids {
+		if !personalZaloID.MatchString(id) {
+			return nil, ErrConfirmationRequired
+		}
+	}
+	return ids, nil
+}
+
+func mappedConversationIDs(metadata map[string]any) ([]string, error) {
+	value := metadata[fallbackCustomerKey]
+	if value == nil {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	var mappings map[string]string
+	if err := json.Unmarshal(encoded, &mappings); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(mappings))
+	for id, code := range mappings {
+		if id = strings.TrimSpace(id); id != "" && strings.TrimSpace(code) != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}

@@ -14,9 +14,12 @@
           class="flex-1-1"
         />
         <v-select
-          v-model="s.alert_group_id"
+          :model-value="s.personal_zalo_group_id ? personalZaloGroupChoicePrefix + s.personal_zalo_group_id : s.alert_group_id || null"
           :items="groupOptions"
+          :loading="loadingGroups"
+          :no-data-text="noGroupsText"
           :label="$t('complaint_stream_group')"
+          @update:model-value="selectGroup(s, $event)"
           density="compact"
           hide-details
           clearable
@@ -46,10 +49,21 @@
 </template>
 
 <script setup lang="ts">
+import { personalZaloGroupChoicePrefix } from './personalZaloGroupSettings'
 import type { ComplaintStream } from './zaloGroupSettings'
 
-defineProps<{ groupOptions: Array<{ title: string; value: string }> }>()
+defineProps<{
+  groupOptions: Array<{ title: string; value: string }>
+  loadingGroups: boolean
+  noGroupsText: string
+}>()
 const streams = defineModel<ComplaintStream[]>({ required: true })
+
+function selectGroup(stream: ComplaintStream, value: string | null) {
+  const personal = value?.startsWith(personalZaloGroupChoicePrefix) ? value : ''
+  stream.personal_zalo_group_id = personal.slice(personalZaloGroupChoicePrefix.length) || undefined
+  stream.alert_group_id = personal ? '' : value || ''
+}
 
 function add() {
   streams.value.push({ key: '', name: '', description: '', alert_group_id: '' })

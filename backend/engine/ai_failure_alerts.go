@@ -19,6 +19,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/notifications"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
@@ -66,7 +67,8 @@ type AIFailure struct {
 	// error will not go away by itself (refused key, unknown model).
 	Urgent bool
 	// Customer is who was waiting for the answer, when there was someone.
-	Customer string
+	Customer      string
+	SourceGroupID string
 }
 
 // aiFailureSender is the slice of the Zalo OA adapter the alert needs.
@@ -267,12 +269,12 @@ func deliverAIFailureAlert(ctx context.Context, f AIFailure) bool {
 	}, map[string]bool{"neu_khach": strings.TrimSpace(f.Customer) != ""})
 
 	delivered := false
-	if oa, recipient, isGroup, err := aiFailureZaloDestination(ctx, channel); err != nil {
+	recipient, err := sendChannelHandoverAlert(ctx, channel, f.SourceGroupID, "ai-failure:"+uuid.NewString(), body)
+	if recipient == "" {
 		log.Printf("[ai-failure] channel %s: no Zalo alert destination: %v", channel.ID, err)
 	} else {
-		sendErr := sendAIFailureZalo(ctx, oa, recipient, isGroup, body)
-		recordAIFailureLog(ctx, f.TenantID, "zalo", recipient, body, sendErr)
-		delivered = sendErr == nil
+		recordAIFailureLog(ctx, f.TenantID, "zalo", recipient, body, err)
+		delivered = err == nil
 	}
 	for _, out := range parseAlertOutputs(channel.Metadata, MetaAIFailureOutputs) {
 		text := body
@@ -287,6 +289,32 @@ func deliverAIFailureAlert(ctx context.Context, f AIFailure) bool {
 		delivered = delivered || err == nil
 	}
 	return delivered
+}
+
+// sendChannelHandoverAlert routes operational notices that share the
+// channel's handover destination.
+func sendChannelHandoverAlert(ctx context.Context, channel models.Channel, sourceGroupID, deliveryKey, body string) (string, error) {
+	if groupID := personalzaloalerts.HandoverGroup(channel.Metadata); channel.ChannelType == "personal_zalo_import" && groupID != "" {
+		if groupID == sourceGroupID {
+			return "", errors.New("handover alert group is the source chat")
+		}
+		if _, err := personalzaloalerts.ValidateGroup(ctx, channel, groupID, nil); err != nil {
+			return "", err
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			return groupID, err
+		}
+		return groupID, personalzaloalerts.SendGroupNotice(ctx, cfg, channel, groupID, deliveryKey, body)
+	}
+	oa, recipient, isGroup, err := aiFailureZaloDestination(ctx, channel)
+	if err != nil {
+		return "", err
+	}
+	if isGroup && recipient == sourceGroupID {
+		return "", errors.New("handover alert group is the source chat")
+	}
+	return recipient, sendAIFailureZalo(ctx, oa, recipient, isGroup, body)
 }
 
 func sendAIFailureZalo(ctx context.Context, oa models.Channel, recipient string, isGroup bool, body string) error {

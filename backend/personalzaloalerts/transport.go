@@ -1,0 +1,180 @@
+package personalzaloalerts
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db/models"
+)
+
+// ErrUnconfirmed means the gateway may have sent the notice. Do not send a
+// substitute notice with a different key or to another destination.
+var ErrUnconfirmed = errors.New("personal Zalo group notice delivery unconfirmed")
+
+const (
+	maxGroupNoticeRunes = 4000
+	maxAccountsResponse = 4 << 20
+)
+
+var (
+	zaloNoticeID     = regexp.MustCompile(`^[0-9]{1,64}$`)
+	gatewayAccountID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+	noticeHTTPClient = &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+)
+
+type groupNotice struct {
+	TenantID          string `json:"tenantId"`
+	ChannelID         string `json:"channelId"`
+	AccountExternalID string `json:"accountExternalId"`
+	GroupID           string `json:"groupId"`
+	DeliveryID        string `json:"deliveryId"`
+	Text              string `json:"text"`
+}
+
+// SendGroupNotice sends text to a group that the caller has checked is an
+// internal recipient. The gateway checks the account's live membership and
+// retains a receipt for this delivery key.
+func SendGroupNotice(ctx context.Context, cfg *config.Config, channel models.Channel, groupID, deliveryKey, text string) error {
+	text = strings.TrimSpace(text)
+	if channel.ChannelType != "personal_zalo_import" || !channel.IsActive ||
+		channel.TenantID == "" || channel.ID == "" ||
+		!zaloNoticeID.MatchString(channel.ExternalID) || !zaloNoticeID.MatchString(groupID) ||
+		groupID == channel.ExternalID || strings.TrimSpace(deliveryKey) == "" ||
+		text == "" || strings.ContainsRune(text, '\x00') || utf8.RuneCountInString(text) > maxGroupNoticeRunes {
+		return errors.New("invalid personal Zalo group notice")
+	}
+	secret := strings.TrimSpace(os.Getenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET"))
+	if cfg == nil || len(secret) < 32 {
+		return errors.New("personal Zalo gateway is not configured")
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(cfg.PersonalZaloGatewayBaseURL), "/")
+	base, err := url.Parse(baseURL)
+	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") ||
+		base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
+		return errors.New("invalid personal Zalo gateway address")
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	accountID, err := findNoticeAccount(ctx, baseURL, secret, channel)
+	if err != nil {
+		return err
+	}
+
+	// The order notice route also transports internal CRM notices. Give
+	// complaint and handover alerts their own scope in its receipt store.
+	key := strings.Join([]string{"cqa-personal-zalo-group-alert-v1", channel.TenantID, channel.ID, channel.ExternalID, groupID, deliveryKey}, "\x00")
+	id := sha256.Sum256([]byte(key))
+	payload, err := json.Marshal(groupNotice{
+		TenantID: channel.TenantID, ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
+		GroupID: groupID, DeliveryID: hex.EncodeToString(id[:]), Text: text,
+	})
+	if err != nil {
+		return err
+	}
+	resp, err := requestNoticeGateway(ctx, http.MethodPost, baseURL+"/api/v1/accounts/"+url.PathEscape(accountID)+"/orders/notice", secret, bytes.NewReader(payload))
+	if err != nil {
+		// A transport error can occur after the gateway has accepted the notice.
+		return fmt.Errorf("%w: gateway request failed", ErrUnconfirmed)
+	}
+	defer resp.Body.Close()
+	return noticeResponseError(resp)
+}
+
+func findNoticeAccount(ctx context.Context, baseURL, secret string, channel models.Channel) (string, error) {
+	resp, err := requestNoticeGateway(ctx, http.MethodGet, baseURL+"/api/v1/accounts", secret, nil)
+	if err != nil {
+		return "", fmt.Errorf("look up personal Zalo gateway account: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("personal Zalo gateway account lookup returned HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxAccountsResponse+1))
+	if err != nil || len(raw) > maxAccountsResponse {
+		return "", errors.New("unable to read personal Zalo gateway accounts")
+	}
+	var result struct {
+		Accounts []struct {
+			ID                string `json:"id"`
+			TenantID          string `json:"tenantId"`
+			ChannelID         string `json:"channelId"`
+			AccountExternalID string `json:"accountExternalId"`
+			ZaloUID           string `json:"zaloUid"`
+			Status            string `json:"status"`
+		} `json:"accounts"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil {
+		return "", errors.New("invalid personal Zalo gateway account response")
+	}
+	id := ""
+	for _, account := range result.Accounts {
+		if account.Status != "connected" || account.TenantID != channel.TenantID || account.ChannelID != channel.ID ||
+			account.AccountExternalID != channel.ExternalID || account.ZaloUID != channel.ExternalID || !gatewayAccountID.MatchString(account.ID) {
+			continue
+		}
+		if id != "" {
+			return "", errors.New("personal Zalo channel has ambiguous gateway accounts")
+		}
+		id = account.ID
+	}
+	if id == "" {
+		return "", errors.New("no connected gateway account matches the personal Zalo channel")
+	}
+	return id, nil
+}
+
+func requestNoticeGateway(ctx context.Context, method, endpoint, secret string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+secret)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return noticeHTTPClient.Do(req)
+}
+
+func noticeResponseError(resp *http.Response) error {
+	status := resp.StatusCode
+	if status == http.StatusNoContent {
+		return nil
+	}
+	detail := fmt.Errorf("personal Zalo group notice gateway returned HTTP %d", status)
+	if status == http.StatusConflict || status == http.StatusServiceUnavailable {
+		var response struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&response)
+		switch response.Error {
+		case "delivery_id_conflict":
+			return fmt.Errorf("%w: %v", ErrUnconfirmed, detail)
+		case "order_notice_transport_unavailable", "account_not_connected", "group_roster_unavailable":
+			if status == http.StatusServiceUnavailable {
+				return detail
+			}
+		}
+	}
+	if status == http.StatusUnprocessableEntity || status == http.StatusRequestTimeout ||
+		(status >= http.StatusOK && status < http.StatusMultipleChoices) || status >= http.StatusInternalServerError {
+		return fmt.Errorf("%w: %v", ErrUnconfirmed, detail)
+	}
+	return detail
+}
