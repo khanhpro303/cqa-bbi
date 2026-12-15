@@ -162,6 +162,8 @@ var standalonePrompts = []string{
 	engine.PromptInventoryKeyword,
 	engine.PromptImageReader,
 	engine.PromptComplaintMatch,
+	engine.PromptZaloProductDefect,
+	engine.PromptComplaintPhotos,
 	engine.PromptProductCodeMatch,
 	engine.PromptAttributeMatch,
 	engine.PromptOrderApproval,
