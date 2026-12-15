@@ -31,6 +31,8 @@ export interface PersonalZaloGroupSettings {
   chat_memory_issue_zalo_recipient: ZaloRecipient
   complaint_cases: boolean
   complaint_resolved_days: number
+  complaint_fallback_group_id: string
+  complaint_fallback_personal_zalo_group_id: string
   complaint_streams: ComplaintStream[]
   complaint_group_customers: Record<string, string>
   internal_work_alerts: InternalWorkAlertSettings
@@ -114,6 +116,10 @@ export function readPersonalZaloGroupSettings(metadata: Record<string, unknown> 
     chat_memory_issue_zalo_recipient: readZaloRecipient(metadata.chat_memory_issue_zalo_recipient),
     complaint_cases: metadata.complaint_cases === true,
     complaint_resolved_days: readComplaintResolvedDays(metadata.complaint_resolved_days),
+    complaint_fallback_group_id: typeof metadata.complaint_fallback_group_id === 'string'
+      ? metadata.complaint_fallback_group_id : '',
+    complaint_fallback_personal_zalo_group_id: typeof metadata.complaint_fallback_personal_zalo_group_id === 'string'
+      ? metadata.complaint_fallback_personal_zalo_group_id : '',
     complaint_streams: readComplaintStreams(metadata.complaint_streams),
     complaint_group_customers: readComplaintGroupCustomers(metadata.complaint_group_customers),
     internal_work_alerts: readInternalWorkAlertSettings(metadata.internal_work_alerts),
@@ -141,6 +147,8 @@ export function personalZaloGroupSettingsPatch(settings: PersonalZaloGroupSettin
     chat_memory_issue_zalo_recipient: settings.chat_memory_issue_zalo_recipient,
     complaint_cases: settings.complaint_cases,
     complaint_resolved_days: readComplaintResolvedDays(Number(settings.complaint_resolved_days)),
+    complaint_fallback_group_id: settings.complaint_fallback_group_id || '',
+    complaint_fallback_personal_zalo_group_id: settings.complaint_fallback_personal_zalo_group_id || '',
     complaint_streams: normalizeStreams(settings.complaint_streams),
     complaint_group_customers: complaintGroupCustomersPatch(settings.complaint_group_customers),
     internal_work_alerts: normalizeInternalWorkAlertSettings(settings.internal_work_alerts),

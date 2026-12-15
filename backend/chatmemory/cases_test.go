@@ -19,15 +19,15 @@ func TestSessionAlertIssuesSkipsCaseIssues(t *testing.T) {
 		{Type: "bot_failure", Severity: "high", Detail: "bot trả lời sai giá", NeedsCase: true},
 		{Type: "price", Severity: "medium", Detail: "hỏi giá"},
 	}}
-	// The defect's case reached staff: it is not alerted again.
+	// A saved case is excluded even when its own notification failed.
 	got := sessionAlertIssues(r, map[int]bool{0: true})
 	if len(got) != 1 || got[0].Type != "bot_failure" {
 		t.Fatalf("case notified: %+v", got)
 	}
-	// Its case was written but the alert failed (or the write failed): the
+	// The case write failed: the
 	// session alert still carries it.
 	if got := sessionAlertIssues(r, map[int]bool{0: false}); len(got) != 2 {
-		t.Fatalf("case not notified, issue must stay in the session alert: %+v", got)
+		t.Fatalf("case not recorded, issue must stay in the session alert: %+v", got)
 	}
 	if got := sessionAlertIssues(r, nil); len(got) != 2 {
 		t.Fatalf("with cases off every high issue is a session alert: %+v", got)
@@ -124,6 +124,20 @@ func TestSessionIssuesBecomeCasesMySQL(t *testing.T) {
 	}
 	if len(r.Images) != 0 || len(r.LinkEvidence.Messages) != 1 || r.LinkEvidence.Messages[0].ID != "c1" {
 		t.Fatalf("summary attached unrelated media or lost the signed source: %+v", r)
+	}
+
+	// A stored case whose alert failed must not leak to the session recipient.
+	var sess models.ChatSession
+	if err := db.DB.Where("id = ?", sessionID).First(&sess).Error; err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := SessionMessages(t.Context(), sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := SummaryResult{Issues: []SummaryIssue{{Type: "product_defect", NeedsCase: true, Severity: "high", Detail: r.Title, Evidence: r.Evidence}}}
+	if handled := s.recordCases(t.Context(), sess, msgs, result); !handled[0] || len(sessionAlertIssues(result, handled)) != 0 {
+		t.Fatalf("saved case incorrectly included in session alert: %v", handled)
 	}
 
 	// Switching complaint cases off on the channel stops it.

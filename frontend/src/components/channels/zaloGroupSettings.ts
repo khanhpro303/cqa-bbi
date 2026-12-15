@@ -89,6 +89,10 @@ export function readZaloGroupSettings(metadata: Record<string, unknown> = {}) {
     chat_memory_profile_in_prompt: metadata.chat_memory_profile_in_prompt === true,
     complaint_cases: metadata.complaint_cases === true,
     complaint_resolved_days: readComplaintResolvedDays(metadata.complaint_resolved_days),
+    complaint_fallback_group_id: typeof metadata.complaint_fallback_group_id === 'string'
+      ? metadata.complaint_fallback_group_id : '',
+    complaint_fallback_personal_zalo_group_id: typeof metadata.complaint_fallback_personal_zalo_group_id === 'string'
+      ? metadata.complaint_fallback_personal_zalo_group_id : '',
     complaint_streams: readComplaintStreams(metadata.complaint_streams),
     internal_work_alerts: readInternalWorkAlertSettings(metadata.internal_work_alerts),
   }
@@ -104,6 +108,8 @@ export function zaloGroupSettingsPatch(settings: ZaloGroupSettings, metadata: Re
     campaign_alert_outputs: settings.campaign_alerts_enabled ? settings.campaign_alert_outputs : [],
     handover_alert_group_id: settings.handover_alert_group_id || '',
     complaint_resolved_days: readComplaintResolvedDays(Number(settings.complaint_resolved_days)),
+    complaint_fallback_group_id: settings.complaint_fallback_group_id || '',
+    complaint_fallback_personal_zalo_group_id: settings.complaint_fallback_personal_zalo_group_id || '',
     complaint_streams: normalizeStreams(settings.complaint_streams),
     internal_work_alerts: normalizeInternalWorkAlertSettings(settings.internal_work_alerts),
   }

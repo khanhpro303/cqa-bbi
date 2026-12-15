@@ -83,9 +83,24 @@
           {{ $t('personal_zalo_complaint_add_mapping') }}
         </v-btn>
       </section>
+    </template>
+    <template v-if="settings.complaint_cases || selectedFallbackGroup || settings.complaint_streams.length">
       <div v-if="channelType === 'personal_zalo_import' && personalAlertGroups.status === 'unavailable' && groupOptions.length" class="text-caption">
         {{ $t('personal_zalo_alert_groups_load_error') }}
       </div>
+      <v-select
+        :model-value="selectedFallbackGroup"
+        :items="alertGroupChoices"
+        :loading="loadingGroups || (channelType === 'personal_zalo_import' && personalAlertGroups.status === 'loading')"
+        :no-data-text="$t(groupOptionsMessage)"
+        :label="$t('complaint_fallback_group')"
+        :hint="$t('complaint_fallback_group_hint')"
+        persistent-hint
+        clearable
+        data-testid="complaint-fallback-group"
+        class="mt-3"
+        @update:model-value="selectFallbackGroup"
+      />
       <ComplaintStreams
         v-model="settings.complaint_streams"
         :group-options="alertGroupChoices"
@@ -103,6 +118,7 @@ import api from '../../api'
 import type { Conversation } from '../../stores/conversations'
 import ComplaintStreams from './ComplaintStreams.vue'
 import {
+  personalZaloGroupChoicePrefix,
   personalZaloGroupChoices,
   personalZaloHandoverGroupOptions,
   type PersonalZaloAlertGroupDirectory,
@@ -121,6 +137,8 @@ const emit = defineEmits<{ validity: [valid: boolean] }>()
 const settings = defineModel<{
   complaint_cases: boolean
   complaint_resolved_days: number
+  complaint_fallback_group_id: string
+  complaint_fallback_personal_zalo_group_id: string
   complaint_streams: ComplaintStream[]
   complaint_group_customers?: Record<string, string>
 }>({ required: true })
@@ -133,6 +151,9 @@ const alertGroupChoices = computed(() => props.channelType === 'personal_zalo_im
     ...groupOptions.value,
   ]
   : groupOptions.value)
+const selectedFallbackGroup = computed(() => settings.value.complaint_fallback_personal_zalo_group_id
+  ? personalZaloGroupChoicePrefix + settings.value.complaint_fallback_personal_zalo_group_id
+  : settings.value.complaint_fallback_group_id || null)
 const groupOptionsMessage = computed(() => {
   const personalStatus = props.channelType === 'personal_zalo_import' ? props.personalAlertGroups.status : 'ready'
   if (loadingGroups.value || personalStatus === 'loading') return 'loading'
@@ -169,6 +190,12 @@ const conversationItems = computed(() => {
   })
   return Object.values(items)
 })
+
+function selectFallbackGroup(value: string | null) {
+  const personal = value?.startsWith(personalZaloGroupChoicePrefix) ? value : ''
+  settings.value.complaint_fallback_personal_zalo_group_id = personal.slice(personalZaloGroupChoicePrefix.length)
+  settings.value.complaint_fallback_group_id = personal ? '' : value || ''
+}
 
 watch(customerMappingsValid, (valid) => emit('validity', valid), { immediate: true })
 
@@ -240,11 +267,16 @@ onMounted(async () => {
   if (props.channelType === 'personal_zalo_import') void loadConversations()
   try {
     const { data } = await api.get(`/tenants/${props.tenantId}/crm/groups`)
-    const groups = Array.isArray(data) ? data : []
+    const groups = Array.isArray(data) ? data.filter(group => !group.owner_count) : []
     groupOptions.value = props.channelType === 'personal_zalo_import'
       ? personalZaloHandoverGroupOptions(groups as PersonalZaloHandoverGroup[])
       : groups
-        .filter((group) => group.zalo_group_id && (!group.channel_id || group.channel_id === props.channelId))
+        .filter((group) => {
+          const hasCustomerLinks = Boolean(group.customer_code) ||
+            (Array.isArray(group.customer_codes) && group.customer_codes.length > 0) ||
+            (Array.isArray(group.customers) && group.customers.length > 0)
+          return group.zalo_group_id && !hasCustomerLinks && (!group.channel_id || group.channel_id === props.channelId)
+        })
         .map((group) => ({ title: group.name, value: group.id }))
   } catch {
     groupLoadError.value = true

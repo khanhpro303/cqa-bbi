@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 )
@@ -382,9 +384,7 @@ type CaseAlert struct {
 	// FromSummary: the problem was found when the session was summarized,
 	// not recorded by the bot while chatting.
 	FromSummary bool
-	// StreamName is the complaint stream (bảo hành, marketing...) and
-	// GroupID its alert group; an empty or unusable GroupID falls back to
-	// the channel's handover alert group.
+	// StreamName identifies the case stream, even when using its fallback.
 	StreamName          string
 	GroupID             string
 	PersonalZaloGroupID string
@@ -487,45 +487,10 @@ func BuildCaseAlertMessage(a CaseAlert, at time.Time) string {
 	return b.String()
 }
 
-// NotifyCase sends a case alert to the case's stream group, or else the
-// channel's handover alert group. It reports whether the alert was sent.
-func NotifyCase(ctx context.Context, sender HandoverGroupSender, a CaseAlert) bool {
-	handover := ParseHandoverAlertGroupID(a.Channel.Metadata)
-	groupID := strings.TrimSpace(a.GroupID)
-	if groupID == "" {
-		groupID = handover
-	}
-	if groupID == "" {
-		log.Printf("[case-alert] channel %s has no alert group configured; case not alerted", a.Channel.ID)
-		RecordCaseAlertAttempt(a, "", "", "failed", "alert_group_not_configured")
-		return false
-	}
-	logAlert := func(body, status, errMsg string) {
-		recordHandoverAlertLog(HandoverAlert{TenantID: a.TenantID}, groupID, body, status, errMsg)
-	}
-	var group models.CRMGroup
-	err := db.DB.Where("id = ? AND tenant_id = ?", groupID, a.TenantID).First(&group).Error
-	if (err != nil || strings.TrimSpace(group.ZaloGroupID) == "") && groupID != handover && handover != "" {
-		// The stream's group is gone or unlinked: staff still hear about
-		// the case in the handover group.
-		log.Printf("[case-alert] channel %s stream group %s unusable (%v); using the handover group", a.Channel.ID, groupID, err)
-		groupID = handover
-		group = models.CRMGroup{}
-		err = db.DB.Where("id = ? AND tenant_id = ?", groupID, a.TenantID).First(&group).Error
-	}
-	if err != nil || strings.TrimSpace(group.ZaloGroupID) == "" {
-		log.Printf("[case-alert] channel %s alert group %s misconfigured: %v", a.Channel.ID, groupID, err)
-		logAlert("", "failed", "alert_group_misconfigured")
-		RecordCaseAlertAttempt(a, groupID, strings.TrimSpace(group.ZaloGroupID), "failed", "alert_group_misconfigured")
-		return false
-	}
-	return NotifyCaseToGroup(ctx, sender, a, groupID, group.ZaloGroupID)
-}
-
-// NotifyCaseToGroup sends a case alert to one already validated CRM group.
-// It is used by personal Zalo, where the source channel has no OA credentials
-// and the sender must be the OA linked to this exact recipient group.
-func NotifyCaseToGroup(ctx context.Context, sender HandoverGroupSender, a CaseAlert, groupID, zaloGroupID string) bool {
+// NotifyCaseToGroup sends a case alert to one validated group using its OA.
+func NotifyCaseToGroup(ctx context.Context, sender interface {
+	SendTrackedStaffText(context.Context, string, string, bool) error
+}, a CaseAlert, groupID, zaloGroupID string) string {
 	groupID = strings.TrimSpace(groupID)
 	zaloGroupID = strings.TrimSpace(zaloGroupID)
 	logAlert := func(body, status, errMsg string) {
@@ -535,31 +500,35 @@ func NotifyCaseToGroup(ctx context.Context, sender HandoverGroupSender, a CaseAl
 		log.Printf("[case-alert] exact alert destination is missing")
 		logAlert("", "failed", "alert_group_misconfigured")
 		RecordCaseAlertAttempt(a, groupID, zaloGroupID, "failed", "alert_group_misconfigured")
-		return false
+		return "alert_group_misconfigured"
 	}
 	if source := strings.TrimSpace(a.SourceGroupID); source != "" && source == zaloGroupID {
 		log.Printf("[case-alert] refusing to send case alert back to source group %s", source)
 		logAlert("", "failed", "alert_group_is_source_chat")
 		RecordCaseAlertAttempt(a, groupID, zaloGroupID, "failed", "alert_group_is_source_chat")
-		return false
+		return "alert_group_is_source_chat"
 	}
 	loc, err := time.LoadLocation(tenantTimezone(a.TenantID))
 	if err != nil || loc == nil {
 		loc = time.Local
 	}
 	msg := BuildCaseAlertMessage(a, time.Now().In(loc))
-	if err := sender.SendGroupMessage(ctx, zaloGroupID, msg); err != nil {
+	if err := sender.SendTrackedStaffText(ctx, zaloGroupID, msg, true); err != nil {
 		log.Printf("[case-alert] send to group %s failed: %v", zaloGroupID, err)
 		logAlert(msg, "failed", err.Error())
 		// The staff-facing case API exposes this row. Keep provider errors in
 		// server logs and the restricted notification log because they can
 		// contain URLs or credential-bearing transport details.
-		RecordCaseAlertAttempt(a, groupID, zaloGroupID, "failed", "delivery_failed")
-		return false
+		code := "delivery_failed"
+		if errors.Is(err, channels.ErrInternalWorkSendUnconfirmed) || errors.Is(err, context.DeadlineExceeded) {
+			code = PersonalZaloCaseDeliveryUnconfirmed
+		}
+		RecordCaseAlertAttempt(a, groupID, zaloGroupID, "failed", code)
+		return code
 	}
 	logAlert(msg, "sent", "")
 	RecordCaseAlertAttempt(a, groupID, zaloGroupID, "sent", "")
-	return true
+	return ""
 }
 
 // RecordCaseAlertAttempt persists the delivery result independently from the

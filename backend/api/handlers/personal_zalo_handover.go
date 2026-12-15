@@ -421,27 +421,8 @@ func validatePersonalZaloChatbotMetadata(ctx context.Context, channel models.Cha
 			return err
 		}
 	}
-	if errKey, err := normalizeComplaintSettings(tenantID, metadata, true); err != nil {
+	if errKey, err := normalizeComplaintSettings(ctx, channel, metadata); err != nil {
 		return fmt.Errorf("%s: %w", errKey, err)
-	}
-	complaints, _ := metadata[customercases.MetaEnabled].(bool)
-	// If classification or stream delivery fails, complaints still need a group.
-	if complaints && groupID == "" && personalGroupID == "" {
-		return errors.New("complaint cases require an internal handover alert group")
-	}
-	streams, _ := metadata[customercases.MetaStreams].([]customercases.Stream)
-	for _, stream := range streams {
-		if stream.PersonalZaloGroupID != "" {
-			if _, err := personalzaloalerts.ValidateGroup(ctx, channel, stream.PersonalZaloGroupID, metadata); err != nil {
-				return fmt.Errorf("complaint stream %s: %w", stream.Name, err)
-			}
-		}
-		if stream.AlertGroupID == "" {
-			continue
-		}
-		if _, err := resolvePersonalZaloHandoverDestination(ctx, tenantID, stream.AlertGroupID, ""); err != nil {
-			return fmt.Errorf("complaint stream %s: %w", stream.Name, err)
-		}
 	}
 	return nil
 }

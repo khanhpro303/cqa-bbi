@@ -22,6 +22,12 @@ const (
 	// The decision model files each new case under one, and a stream's
 	// alert group receives its alerts.
 	MetaStreams = "complaint_streams"
+	// MetaFallbackGroup is the optional internal CRM group used when a stream
+	// has no usable destination. It is independent from the channel handover group.
+	MetaFallbackGroup = "complaint_fallback_group_id"
+	// MetaFallbackPersonalGroup is the equivalent approved staff-only group on
+	// the channel's own personal Zalo account.
+	MetaFallbackPersonalGroup = "complaint_fallback_personal_zalo_group_id"
 
 	DefaultResolvedDays = 14
 	MaxResolvedDays     = 90
@@ -34,15 +40,17 @@ type Stream struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	// AlertGroupID is the CRM group that gets this stream's alerts; empty
-	// means the channel's handover alert group.
+	// uses the optional complaint fallback.
 	AlertGroupID        string `json:"alert_group_id,omitempty"`
 	PersonalZaloGroupID string `json:"personal_zalo_group_id,omitempty"`
 }
 
 // Settings are a channel's complaint case settings.
 type Settings struct {
-	ResolvedDays int
-	Streams      []Stream
+	ResolvedDays                int
+	Streams                     []Stream
+	FallbackGroupID             string
+	FallbackPersonalZaloGroupID string
 }
 
 // ResolvedWindow is how long a resolved case stays visible to the bot and
@@ -82,6 +90,10 @@ func ParseSettings(metadata string) Settings {
 	if streams, err := NormalizeStreams(m[MetaStreams]); err == nil {
 		out.Streams = streams
 	}
+	out.FallbackGroupID, _ = m[MetaFallbackGroup].(string)
+	out.FallbackGroupID = strings.TrimSpace(out.FallbackGroupID)
+	out.FallbackPersonalZaloGroupID, _ = m[MetaFallbackPersonalGroup].(string)
+	out.FallbackPersonalZaloGroupID = strings.TrimSpace(out.FallbackPersonalZaloGroupID)
 	return out
 }
 

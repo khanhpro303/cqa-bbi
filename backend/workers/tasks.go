@@ -1550,7 +1550,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if err != nil {
 				return err
 			}
-			movedNote := customercases.FinishComplaintPhotos(ctx, photoChat, turnID, "zalo_oa", casePhotos, complaint.Case)
+			customercases.FinishComplaintPhotos(ctx, photoChat, turnID, "zalo_oa", casePhotos, complaint.Case)
 			if !payload.CollectedTurn {
 				if activeSessionID == "" {
 					archiveClosedTurn()
@@ -1561,24 +1561,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 			}
 			sent := complaint.DeliveryStatus == "sent"
-			if !complaint.StaffNotified {
-				alert := newHandoverAlert(userText, "Khách báo lỗi sản phẩm")
-				alert.DedupeKey = "turn:" + turnID
-				alert.StaffAction = complaint.StaffAction()
-				if movedNote != "" {
-					alert.StaffAction += " " + movedNote
-				}
-				sent = customercases.DeliverComplaintFallback(ctx, matchedChannel.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
-					alert.DedupeKey = deliveryKey
-					if liveHandoverEligible && len(rawNativeMentions) > 0 {
-						confirmed, _ := deliverTaggedCustomerHandover(ctx, alert, deliveryKey, observe)
-						return confirmed
-					}
-					return engine.NotifyHandover(ctx, adapter, alert, engine.HandoverTracking{
-						SourceGroupID: matchedGroup.ZaloGroupID, Observe: observe,
-					})
-				})
-			}
 			if activeSessionID != "" {
 				reply := "Dạ, em đã ghi nhận vấn đề anh/chị báo ạ."
 				if sent {
@@ -2151,6 +2133,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// An explicit customer request has its own recipient when configured.
 		// Keep complaint classification for all other HANDOVER intents so
 		// trusted product-defect/case fallback remains unchanged.
+		var caseState customercases.ComplaintTurn
+		var caseLookupErr error
 		complaintHandover := intent == "HANDOVER" && !explicitCustomerStaffRequest
 		if complaintCases {
 			handover := complaintHandover
@@ -2172,27 +2156,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// This turn's own alert, not deduplicated against the user's
 			// earlier handover alerts.
 			alert.DedupeKey = "turn:" + turnID
-			// Staff must hear about this turn's complaint: if the bot did not
-			// record one (on a HANDOVER turn), or recorded one whose alert did
-			// not go out, the handover alert goes instead.
+			// Only unrecorded requests may need a general handover. Saved
+			// complaints have already exhausted their own notification route.
 			defer func() {
-				bg := context.WithoutCancel(ctx)
-				recorded, notified := customercases.TurnCaseState(bg, matchedChannel.TenantID, turnID)
-				if notified || (!recorded && (!handover || staffHandoverEligible)) {
+				if !handover || staffHandoverEligible || caseState.Recorded || caseLookupErr != nil {
 					return
 				}
-				if recorded {
-					customercases.DeliverComplaintFallback(bg, matchedChannel.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
-						alert.DedupeKey = deliveryKey
-						alert.StaffAction = joinHandoverEvidence(customercases.PendingComplaintStaffAction(bg, matchedChannel.TenantID, turnID), alert.StaffAction)
-						if liveHandoverEligible && len(rawNativeMentions) > 0 {
-							confirmed, _ := deliverTaggedCustomerHandover(bg, alert, deliveryKey, observe)
-							return confirmed
-						}
-						return engine.NotifyHandover(bg, adapter, alert, engine.HandoverTracking{
-							SourceGroupID: matchedGroup.ZaloGroupID, Observe: observe,
-						})
-					})
+				bg := context.WithoutCancel(ctx)
+				if state, err := customercases.LookupComplaintTurn(bg, matchedChannel.TenantID, turnID); err != nil || state.Recorded {
 					return
 				}
 				outcome := runHandoverOrderAction(bg, userText, &agentPlan)
@@ -3492,6 +3463,18 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			lfRes.Text = EnforceArrivalHandover(ctx, userText, lfRes.Text, rules.ERP, permissionToken, erpAgentToken)
 		}
 		permissionHandover := engine.ZaloERPReadBlocked(ctx, &permCtx)
+		if complaintCases {
+			caseState, caseLookupErr = customercases.LookupComplaintTurn(ctx, matchedChannel.TenantID, turnID)
+			if caseLookupErr != nil {
+				return fmt.Errorf("check complaint before handover: %w", caseLookupErr)
+			}
+		}
+		if err != nil && caseState.Recorded {
+			// Use the normal, verified receipt path after a successful tool call.
+			lfRes.Text = caseRecordedReply
+			lfRes.SePayReportPNG = nil
+			err = nil
+		}
 		if err != nil && !permissionHandover {
 			// Retry transient failures, but never leave the customer in silence:
 			// on the last attempt tell them the bot could not answer.
@@ -3564,14 +3547,17 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			engine.StoreAwaitingFollowup(ctx, workKey, meta.SessionTimeout)
 			return nil
 		}
+		if caseState.Recorded && (!caseState.Notified || strings.TrimSpace(replyText) == "" || engine.IsZaloScopeWaitReply(replyText)) {
+			replyText = caseRecordedReply
+			adviceImage = models.ProductAdvisoryImage{}
+			knowledgeImageIDs = nil
+			recentArrivalImages = nil
+			lfRes.SePayReportPNG = nil
+		}
 		if permissionHandover {
 			adviceImage = models.ProductAdvisoryImage{}
 			knowledgeImageIDs = nil
-			recorded := false
-			if complaintCases {
-				recorded, _ = customercases.TurnCaseState(ctx, matchedChannel.TenantID, turnID)
-			}
-			if recorded {
+			if caseState.Recorded {
 				replyText = caseRecordedReply
 			} else {
 				var handoverErr error
@@ -3619,42 +3605,26 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			replyText = botEmptyAnswerMessage
 			adviceImage = models.ProductAdvisoryImage{}
 			knowledgeImageIDs = nil
-			if lookupMiss || engine.HasUnansweredLookup(ctx, &permCtx) {
-				recorded := false
-				if complaintCases {
-					recorded, _ = customercases.TurnCaseState(ctx, matchedChannel.TenantID, turnID)
+			if caseState.Recorded {
+				replyText = caseRecordedReply
+				actionResolved = true
+			} else if lookupMiss {
+				if productAction == "" {
+					productAction = engine.ZaloProductRequestFallback
 				}
-				if recorded {
-					replyText = caseRecordedReply
-					actionResolved = true
-				} else if lookupMiss {
-					if productAction == "" {
-						productAction = engine.ZaloProductRequestFallback
-					}
-					var err error
-					replyText, err = notifyUnansweredHelp(handoverQuestion(), "Chưa xác minh được hàng đáp ứng nhu cầu khách.", "", productAction, false)
-					if err != nil {
-						return err
-					}
-					actionResolved = true
-				} else {
-					replyText = requestUnansweredHelp("", nil)
-					actionResolved = true
+				var err error
+				replyText, err = notifyUnansweredHelp(handoverQuestion(), "Chưa xác minh được hàng đáp ứng nhu cầu khách.", "", productAction, false)
+				if err != nil {
+					return err
 				}
+				actionResolved = true
+			} else if engine.HasUnansweredLookup(ctx, &permCtx) {
+				replyText = requestUnansweredHelp("", nil)
+				actionResolved = true
 			} else if unansweredEnabled {
-				// The agent can request staff before trying any tool. Check
-				// scoped order notes even when there is no lookup receipt.
-				recorded := false
-				if complaintCases {
-					recorded, _ = customercases.TurnCaseState(ctx, matchedChannel.TenantID, turnID)
-				}
-				if !recorded {
-					outcome := runHandoverOrderAction(ctx, userText, &agentPlan)
-					if outcome.Handled || outcome.StaffEvidence != "" {
-						replyText = requestUnansweredHelp("", &outcome)
-						actionResolved = true
-					}
-				} else {
+				outcome := runHandoverOrderAction(ctx, userText, &agentPlan)
+				if outcome.Handled || outcome.StaffEvidence != "" {
+					replyText = requestUnansweredHelp("", &outcome)
 					actionResolved = true
 				}
 			}
@@ -3670,7 +3640,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return requiredStaffHandoverErr
 		}
 		arrivalAnswered = arrivalMatched && !permissionHandover && !action && !complaintHandover && replyText == modelReplyText && replyText != botEmptyAnswerMessage
-		if !arrivalAnswered && staffHandoverEligible && !action && !complaintHandover && strings.TrimSpace(replyText) != "" {
+		if !caseState.Recorded && !arrivalAnswered && staffHandoverEligible && !action && !complaintHandover && strings.TrimSpace(replyText) != "" {
 			// A tagged staff request can describe human work even when the model
 			// returned an ordinary answer instead of the handover marker. Let the
 			// internal-work classifier decide; when it creates work, use the

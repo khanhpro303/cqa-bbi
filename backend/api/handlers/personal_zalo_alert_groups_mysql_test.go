@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -132,9 +133,9 @@ func TestPersonalZaloAlertGroupsMySQL(t *testing.T) {
 	}
 
 	validSettings := map[string]any{
-		"complaint_cases":                 true,
-		"personal_zalo_handover_group_id": "309",
-		"complaint_streams":               []any{map[string]any{"key": "bao_hanh", "name": "Bảo hành", "personal_zalo_group_id": "301"}},
+		"complaint_cases":                       true,
+		customercases.MetaFallbackPersonalGroup: "309",
+		"complaint_streams":                     []any{map[string]any{"key": "bao_hanh", "name": "Bảo hành", "personal_zalo_group_id": "301"}},
 	}
 	if err := validatePersonalZaloChatbotMetadata(t.Context(), channel, validSettings); !errors.Is(err, personalzaloalerts.ErrConfirmationRequired) {
 		t.Fatalf("an unconfirmed group should fail save validation, got %v", err)

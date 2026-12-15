@@ -35,11 +35,11 @@ func (sender personalZaloHandoverSender) SendTextMessage(context.Context, string
 
 const PersonalZaloCaseDeliveryUnconfirmed = "delivery_unconfirmed"
 
-func NotifyPersonalZaloCaseAlert(ctx context.Context, cfg *config.Config, alert CaseAlert, group personalzaloalerts.Group, deliveryKey string) bool {
+func NotifyPersonalZaloCaseAlert(ctx context.Context, cfg *config.Config, alert CaseAlert, group personalzaloalerts.Group, deliveryKey string) string {
 	alert.AlertGroupName = group.Name
 	if group.ID == "" || group.ID == strings.TrimSpace(alert.SourceGroupID) {
 		RecordCaseAlertAttempt(alert, "", group.ID, "failed", "alert_group_is_source_chat")
-		return false
+		return "alert_group_is_source_chat"
 	}
 	location, err := time.LoadLocation(tenantTimezone(alert.TenantID))
 	if err != nil || location == nil {
@@ -54,11 +54,11 @@ func NotifyPersonalZaloCaseAlert(ctx context.Context, cfg *config.Config, alert 
 		}
 		recordHandoverAlertLog(HandoverAlert{TenantID: alert.TenantID}, group.ID, body, "failed", err.Error())
 		RecordCaseAlertAttempt(alert, "", group.ID, "failed", code)
-		return false
+		return code
 	}
 	recordHandoverAlertLog(HandoverAlert{TenantID: alert.TenantID}, group.ID, body, "sent", "")
 	RecordCaseAlertAttempt(alert, "", group.ID, "sent", "")
-	return true
+	return ""
 }
 
 func NotifyPersonalZaloGroupHandover(ctx context.Context, cfg *config.Config, alert HandoverAlert, groupID, deliveryKey string, onAttempt ...func(error)) bool {

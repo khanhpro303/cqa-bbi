@@ -461,7 +461,7 @@ func UpdateChannel(c *gin.Context) {
 					return
 				}
 			}
-			if errKey, err := normalizeComplaintSettings(tenantID, merged, false); err != nil {
+			if errKey, err := normalizeComplaintSettings(c.Request.Context(), channel, merged); err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": errKey, "details": err.Error()})
 				return
 			}
@@ -555,7 +555,7 @@ func mergeChannelMetadata(existingRaw, incomingRaw string) (map[string]interface
 // normalizeComplaintSettings checks the complaint case settings in merged
 // Zalo channel metadata: complaint_resolved_days is a whole number of days
 // (1-90) and every complaint stream is valid and alerts a usable group.
-func normalizeComplaintSettings(tenantID string, merged map[string]interface{}, allowPersonalGroups bool) (string, error) {
+func normalizeComplaintSettings(ctx context.Context, channel models.Channel, merged map[string]interface{}) (string, error) {
 	if v, ok := merged[customercases.MetaResolvedDays]; ok && v != nil {
 		days, isNum := v.(float64)
 		if !isNum || days != float64(int(days)) || days < 1 || days > customercases.MaxResolvedDays {
@@ -568,13 +568,10 @@ func normalizeComplaintSettings(tenantID string, merged map[string]interface{}, 
 			return "invalid_complaint_streams", err
 		}
 		for _, s := range streams {
-			if s.PersonalZaloGroupID != "" && !allowPersonalGroups {
-				return "invalid_complaint_stream_group", errors.New("personal Zalo complaint groups require a personal Zalo channel")
-			}
-			if s.AlertGroupID == "" {
+			if s.AlertGroupID == "" && s.PersonalZaloGroupID == "" {
 				continue
 			}
-			if err := validateAlertGroup(tenantID, s.AlertGroupID); err != nil {
+			if _, err := customercases.ResolveComplaintGroup(ctx, channel, s.AlertGroupID, s.PersonalZaloGroupID, "", merged); err != nil {
 				return "invalid_complaint_stream_group", fmt.Errorf("%s: %w", s.Name, err)
 			}
 		}
@@ -583,7 +580,40 @@ func normalizeComplaintSettings(tenantID string, merged map[string]interface{}, 
 		}
 		merged[customercases.MetaStreams] = streams
 	}
+	fallbackGroup, err := normalizeOptionalMetadataID(merged, customercases.MetaFallbackGroup, 36)
+	if err != nil {
+		return "invalid_complaint_fallback_group", err
+	}
+	fallbackPersonalGroup, err := normalizeOptionalMetadataID(merged, customercases.MetaFallbackPersonalGroup, 64)
+	if err != nil {
+		return "invalid_complaint_fallback_group", err
+	}
+	if fallbackGroup != "" && fallbackPersonalGroup != "" {
+		return "invalid_complaint_fallback_group", errors.New("choose one complaint fallback group")
+	}
+	if fallbackGroup != "" || fallbackPersonalGroup != "" {
+		if _, err := customercases.ResolveComplaintGroup(ctx, channel, fallbackGroup, fallbackPersonalGroup, "", merged); err != nil {
+			return "invalid_complaint_fallback_group", err
+		}
+	}
 	return "", nil
+}
+
+func normalizeOptionalMetadataID(metadata map[string]interface{}, key string, maxLen int) (string, error) {
+	raw, exists := metadata[key]
+	if !exists {
+		return "", nil
+	}
+	value, ok := raw.(string)
+	if !ok {
+		return "", fmt.Errorf("%s must be text up to %d characters", key, maxLen)
+	}
+	value = strings.TrimSpace(value)
+	if len(value) > maxLen {
+		return "", fmt.Errorf("%s must be text up to %d characters", key, maxLen)
+	}
+	metadata[key] = value
+	return value, nil
 }
 
 // validateAlertGroup ensures the campaign-alert recipient group exists for the

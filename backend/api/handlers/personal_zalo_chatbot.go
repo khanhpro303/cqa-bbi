@@ -853,15 +853,19 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			sessionConfig = latestSession
 		}
 		permissionFollowUp = permissionFollowUp && (staffRequest || personalZaloHasHandoverDestination(latestChannel))
-		if complaintTurn && (permissionFollowUp || (staffRequest && (handover || requestedHandover))) {
-			caseTurnID := generation.caseTurnID
+		var caseState customercases.ComplaintTurn
+		caseTurnID := generation.caseTurnID
+		if complaintTurn {
 			if caseTurnID == "" {
 				caseTurnID = personalZaloComplaintTurnID(req)
 			}
-			recorded, _ := customercases.TurnCaseState(ctx, req.TenantID, caseTurnID)
-			// A recorded complaint already owns this handover.
-			permissionFollowUp = permissionFollowUp && !recorded
-			if staffRequest && (handover || requestedHandover) && !recorded {
+			caseState, err = customercases.LookupComplaintTurn(ctx, req.TenantID, caseTurnID)
+			if err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "complaint_status_unavailable"})
+				return
+			}
+			permissionFollowUp = permissionFollowUp && !caseState.Recorded
+			if staffRequest && (handover || requestedHandover) && !caseState.Recorded {
 				handover, complaintTurn = true, false
 			}
 		}
@@ -871,11 +875,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			imageSelection = personalZaloImageSelection{}
 		}
 		if productRequest && complaintTurn && !inferredComplaint {
-			caseTurnID := generation.caseTurnID
-			if caseTurnID == "" {
-				caseTurnID = personalZaloComplaintTurnID(req)
-			}
-			complaintTurn, _ = customercases.TurnCaseState(ctx, req.TenantID, caseTurnID)
+			complaintTurn = caseState.Recorded
 		}
 		if complaintTurn {
 			if !customercases.EnabledFor(latestChannel.Metadata) {
@@ -888,16 +888,12 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			if generation.caseText != "" {
 				caseReq.Text = generation.caseText
 			}
-			reply, discardImages, complaintGrant, complaintOrderDraft = finishPersonalZaloComplaint(ctx, cfg, latestChannel, caseReq, generation.caseTurnID, reply, staffAction,
+			reply, discardImages, complaintGrant, complaintOrderDraft = finishPersonalZaloComplaint(ctx, cfg, latestChannel, caseReq, caseState, reply, staffAction,
 				inferredComplaint || requestedHandover || handover, staffGroupComplaint, arrivalAnswered, func(lookupCtx context.Context) (personalZaloDirectGrant, orderactions.ZaloHandoverOutcome) {
 					return personalZaloHandoverOrderAction(lookupCtx, cfg, req, identity, settings, agentPlan, directGrant, false)
 				})
 			if req.ThreadType == personalZaloThreadUser && identity.Customer.ID != "" && reply != "" {
-				turnID := generation.caseTurnID
-				if turnID == "" {
-					turnID = personalZaloComplaintTurnID(req)
-				}
-				if code := customercases.TurnReceiptCode(ctx, req.TenantID, latestChannel.ID, req.SenderID, turnID); code != "" {
+				if code := customercases.TurnReceiptCode(ctx, req.TenantID, latestChannel.ID, req.SenderID, caseTurnID); code != "" {
 					suffix := "\nMã tiếp nhận #" + code + "."
 					limit := personalZaloTextLimit - len([]rune(suffix))
 					if cut := personalZaloTextBoundary(reply, limit); cut < len(reply) {
@@ -918,12 +914,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			} else if staffRequest {
 				// A normal request on a complaint-enabled channel can still be
 				// classified as internal work when no complaint was recorded.
-				caseTurnID := generation.caseTurnID
-				if caseTurnID == "" {
-					caseTurnID = personalZaloComplaintTurnID(req)
-				}
-				recorded, _ := customercases.TurnCaseState(ctx, req.TenantID, caseTurnID)
-				complaintTurn = recorded
+				complaintTurn = caseState.Recorded
 			}
 		}
 		productRequest = productRequest && handover && !complaintTurn && !permissionFollowUp && !scopeWaitRequested

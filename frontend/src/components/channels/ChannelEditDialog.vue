@@ -193,9 +193,6 @@
       </v-card-actions>
     </v-card>
   </v-dialog>
-  <v-snackbar v-model="showComplaintGroupError" color="error" :timeout="6000" data-testid="complaint-group-save-error">
-    {{ $t('personal_zalo_complaint_handover_group_required') }}
-  </v-snackbar>
   <v-snackbar v-model="showSaved" color="success" :timeout="3000">{{ $t('success') }}</v-snackbar>
 </template>
 
@@ -250,7 +247,6 @@ const casualQuietRule = (v: unknown) => {
 
 const saving = ref(false)
 const saveError = ref('')
-const showComplaintGroupError = ref(false)
 const editTab = ref('general')
 const initialChannel = shallowRef<Channel>()
 const editChannelId = computed(() => initialChannel.value?.id)
@@ -276,6 +272,7 @@ const selectedPersonalGroupIds = computed(() => {
   const settings = editPersonalGroupSettings.value
   const ids = [
     settings.personal_zalo_handover_group_id,
+    settings.complaint_fallback_personal_zalo_group_id,
     ...settings.complaint_streams.filter(stream => stream.name.trim()).map(stream => stream.personal_zalo_group_id),
   ]
   return [...new Set(ids.filter((id): id is string => !!id))].sort()
@@ -367,7 +364,6 @@ watch(open, (isOpen, _, onCleanup) => {
   const metadata = readMetadata(channel.metadata)
   editTab.value = 'general'
   saveError.value = ''
-  showComplaintGroupError.value = false
   complaintSettingsValid.value = true
   initialChannel.value = { ...channel }
   personalAlertGroups.value = { groups: [], status: 'ready' }
@@ -484,8 +480,6 @@ async function saveEdit() {
   const channel = initialChannel.value
   if (!channel || saving.value) return
   saveError.value = ''
-  showComplaintGroupError.value = false
-
   if (channel.channel_type === 'personal_zalo_import' && !complaintSettingsValid.value) {
     editTab.value = 'complaints'
     saveError.value = t('personal_zalo_complaint_mapping_incomplete')
@@ -545,11 +539,6 @@ async function saveEdit() {
     emit('saved', channel.id)
   } catch (error: unknown) {
     const response = isAxiosError<{ error?: string; details?: string }>(error) ? error.response?.data : undefined
-    if (response?.error === 'invalid_personal_zalo_chatbot_settings' &&
-        response.details === 'complaint cases require an internal handover alert group') {
-      showComplaintGroupError.value = true
-      return
-    }
     const errorLabels = {
       internbot_enable_separately: 'personal_zalo_internbot_save_mode_first',
       internbot_supervisor_unavailable: 'personal_zalo_internbot_group_unavailable',
