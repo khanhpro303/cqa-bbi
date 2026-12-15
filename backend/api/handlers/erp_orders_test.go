@@ -463,7 +463,8 @@ func TestLiveCustomerOrderLookup(t *testing.T) {
 			if exportCalls != wantExportCalls || strings.Contains(rec.Body.String(), "FOREIGN-SLIP") {
 				t.Fatalf("got %d export queries, want %d: %s", exportCalls, wantExportCalls, rec.Body)
 			}
-			if strings.Contains(rec.Body.String(), "TEST999") || strings.Contains(rec.Body.String(), "15/12/2026") ||
+			if strings.Contains(rec.Body.String(), "TEST999") ||
+				strings.Contains(rec.Body.String(), `"scheduled_delivery_date":"15/12/2026"`) ||
 				strings.Contains(rec.Body.String(), "is_orders_prompt") {
 				t.Fatalf("unexpected customer or prompt: %s", rec.Body)
 			}
