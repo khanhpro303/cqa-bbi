@@ -976,6 +976,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if productRequest && req.ThreadType == personalZaloThreadUser {
 			reply = engine.ZaloProductRequestReply(reply, trackedWork)
 		}
+		reply, recentArrivalImagesRequested := workers.ParseRecentArrivalImageRequest(reply)
 		if reply == "" {
 			if flowErr != nil {
 				c.JSON(http.StatusBadGateway, gin.H{"error": "chatbot_reply_failed"})
@@ -994,8 +995,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				response["images"] = []personalZaloKnowledgeImage{image}
 			}
 		} else if !handover {
-			images := personalZaloProductReplyImages(ctx, directGrant.advicePermissions, imageSelection.products)
-			if len(images) == 0 {
+			images := personalZaloRecentArrivalReplyImages(ctx, directGrant.erpPermissions, recentArrivalImagesRequested)
+			if len(images) == 0 && !recentArrivalImagesRequested {
+				images = personalZaloProductReplyImages(ctx, directGrant.advicePermissions, imageSelection.products)
+			}
+			if len(images) == 0 && !recentArrivalImagesRequested {
 				images = personalZaloKnowledgeReplyImages(ctx, req.TenantID, identity.AgentType, imageSelection.knowledgeIDs)
 			}
 			if len(images) > 0 {

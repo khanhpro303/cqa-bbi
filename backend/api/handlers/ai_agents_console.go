@@ -207,6 +207,7 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		answer, _ := engine.ParseKnowledgeImageReply(result.Text, engine.MaxKnowledgeReplyImages)
+		answer, _ = workers.ParseRecentArrivalImageRequest(answer)
 		usage := agentConsoleUsage{
 			Provider: result.Usage.Provider, Model: result.Usage.Model,
 			InputTokens: result.Usage.InputTokens, OutputTokens: result.Usage.OutputTokens,

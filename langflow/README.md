@@ -75,6 +75,13 @@ the typed tools exported by CQA and chooses between them from their schemas:
 - `search_product_variants` after a product parent has been resolved.
 - `inventory_by_sku` only for an exact SKU or a concrete colour/size variant.
 - `inventory_by_line` when the customer asks for stock of a whole named line.
+- `lookup_incoming_stock` for both planned and recently received stock. Use
+  `mode=planned` with one exact `sku` or `line_name` for goods that have not
+  arrived yet. Use `mode=recently_received` with `category`, `line_name`, or
+  `sku` for goods received on posted Cloudify purchase receipts. The receipt
+  window defaults to 14 days and can be set with `days` from 1 through 31.
+  Use `mode=all` only when the customer asks about both states in one turn.
+  `category` is intentionally unavailable in planned mode.
 - `find_customer`, `lookup_order`, and `lookup_debt` for customer-specific ERP
   questions.
 - `draft_order_approve` and `draft_order_unapprove` for an internal specialist
@@ -98,6 +105,22 @@ The Agent must copy identifiers returned by tools. It must not invent parent
 codes, SKUs, customer codes, endpoint paths, HTTP methods, warehouse names, or
 tenant IDs. Inventory tool results use the backend's fixed `1.KHO-TONG` report
 semantics.
+
+When the customer asks for recently received products, call
+`lookup_incoming_stock` before answering or handing over. A receipt can represent a restock. Only claim a new launch when separately verified. Prefer rows with `in_stock=true`. A missing `in_stock` field
+means availability was not confirmed. When the result is empty, say that no
+matching receipt was confirmed in the checked window; do not say that the item
+is out of stock. For a photo request with positive `photo_count`, end the
+reply with a standalone `[RECENT_ARRIVAL_IMAGES]` marker. The shared Zalo
+handler checks the latest signed result and can attach up to six approved
+photos. If no photos are available, follow the channel handover policy.
+
+This behavior belongs to the shared ERP MCP contract. Keep both public and
+private Langflow flows connected to the same dynamic MCP Toolset as Native AI.
+Do not recreate `lookup_incoming_stock` in `ERPGatewayCaller.py`, since that
+legacy component cannot preserve the per-turn MCP permission contract. After
+deploying a schema change, refresh the MCP Tools node in both flows and export
+the sanitized flows so the checked-in snapshot matches production.
 
 ## SePay for the staff flow
 

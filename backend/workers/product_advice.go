@@ -319,6 +319,140 @@ func PersonalZaloProductAdvice(ctx context.Context, perm *engine.GroupPermission
 	return personalZaloProductAdviceContext(profiles, message)
 }
 
+// RecentArrivalProductImages resolves one approved representative image for
+// each exact SKU returned by the current receipt lookup. It preserves SKU
+// order, deduplicates product lines and batches all database reads.
+func RecentArrivalProductImages(ctx context.Context, perm *engine.GroupPermissionContext, skus []string, limit int) ([]models.ProductAdvisoryImage, error) {
+	if perm == nil {
+		return nil, nil
+	}
+	allowed, _, groups := perm.IsResourceAllowed("products")
+	if !allowed || db.DB == nil || perm.TenantID == "" || len(skus) == 0 {
+		return nil, nil
+	}
+	limit = min(max(limit, 1), adviceImageLimit)
+	normalized := make([]string, 0, min(len(skus), 50))
+	seenSKUs := make(map[string]bool, len(skus))
+	for _, raw := range skus {
+		key := strings.ToLower(strings.TrimSpace(raw))
+		if key == "" || seenSKUs[key] {
+			continue
+		}
+		seenSKUs[key] = true
+		normalized = append(normalized, key)
+		if len(normalized) == 50 {
+			break
+		}
+	}
+	if len(normalized) == 0 {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	query := db.DB.WithContext(ctx)
+	type catalogLine struct{ GroupKey, SKU, Brand, GroupNames string }
+	var matched []catalogLine
+	if err := query.Model(&models.CachedProduct{}).
+		Select(models.ProductAdvisoryGroupKeySQL+" AS group_key, LOWER(TRIM(ma)) AS sku").
+		Where("tenant_id = ? AND LOWER(TRIM(ma)) IN ?", perm.TenantID, normalized).
+		Scopes(engine.ExcludeDKCopies).Scan(&matched).Error; err != nil {
+		return nil, err
+	}
+	skuGroups := make(map[string]string, len(matched))
+	var groupKeys []string
+	for _, row := range matched {
+		skuGroups[row.SKU] = row.GroupKey
+		if !slices.Contains(groupKeys, row.GroupKey) {
+			groupKeys = append(groupKeys, row.GroupKey)
+		}
+	}
+	if len(groupKeys) == 0 {
+		return nil, nil
+	}
+	var variants []catalogLine
+	if err := query.Model(&models.CachedProduct{}).
+		Select(models.ProductAdvisoryGroupKeySQL+" AS group_key, nhan_hieu_name AS brand, list_ten_nhom_vthh AS group_names").
+		Where("tenant_id = ? AND "+models.ProductAdvisoryGroupKeySQL+" IN ?", perm.TenantID, groupKeys).
+		Scopes(engine.ExcludeDKCopies).Scan(&variants).Error; err != nil {
+		return nil, err
+	}
+	brands, allBrands := perm.ResolveBrandFilter("products")
+	visible := make(map[string]bool, len(groupKeys))
+	denied := make(map[string]bool, len(groupKeys))
+	for _, row := range variants {
+		if !engine.WarehouseProductAllowed(row.GroupNames, row.Brand, groups, brands, allBrands) {
+			visible[row.GroupKey] = false
+			denied[row.GroupKey] = true
+		} else if !denied[row.GroupKey] {
+			visible[row.GroupKey] = true
+		}
+	}
+	var profiles []models.ProductAdvisory
+	if err := query.Select("id", "group_key").Where("tenant_id = ? AND group_key IN ?", perm.TenantID, groupKeys).Find(&profiles).Error; err != nil {
+		return nil, err
+	}
+	profilesByGroup := make(map[string]string, len(profiles))
+	var profileIDs []string
+	for _, profile := range profiles {
+		profilesByGroup[profile.GroupKey] = profile.ID
+		profileIDs = append(profileIDs, profile.ID)
+	}
+	if len(profileIDs) == 0 {
+		return nil, nil
+	}
+	var approved []models.ProductAdvisoryImage
+	if err := query.Select("id", "product_advisory_id").Where("tenant_id = ? AND product_advisory_id IN ? AND enabled = ?", perm.TenantID, profileIDs, true).
+		Order("sort_order ASC, id ASC").Find(&approved).Error; err != nil {
+		return nil, err
+	}
+	firstImage := make(map[string]models.ProductAdvisoryImage, len(profileIDs))
+	for _, image := range approved {
+		if _, exists := firstImage[image.ProductAdvisoryID]; !exists {
+			firstImage[image.ProductAdvisoryID] = image
+		}
+	}
+	images := make([]models.ProductAdvisoryImage, 0, min(len(groupKeys), limit))
+	seenGroups := make(map[string]bool, len(groupKeys))
+	for _, sku := range normalized {
+		groupKey := skuGroups[sku]
+		if groupKey == "" || seenGroups[groupKey] || !visible[groupKey] {
+			continue
+		}
+		seenGroups[groupKey] = true
+		if image, ok := firstImage[profilesByGroup[groupKey]]; ok {
+			images = append(images, image)
+			if len(images) == limit {
+				break
+			}
+		}
+	}
+	return images, nil
+}
+
+// RecentArrivalImageLimit is the shared maximum for one recent-arrival reply.
+const RecentArrivalImageLimit = 6
+
+// RecentArrivalImagesForTurn consumes only the SKUs recorded by this signed
+// MCP turn. A request without a matching lookup result returns no images.
+func RecentArrivalImagesForTurn(ctx context.Context, perm *engine.GroupPermissionContext, requested bool) ([]models.ProductAdvisoryImage, error) {
+	if !requested || perm == nil {
+		return nil, nil
+	}
+	skus := engine.TakeRecentArrivalSKUs(ctx, perm)
+	if len(skus) == 0 {
+		return nil, nil
+	}
+	return RecentArrivalProductImages(ctx, perm, skus, RecentArrivalImageLimit)
+}
+
+// ParseRecentArrivalImageRequest strips the internal model marker in every
+// case. Only a standalone marker with reply text authorizes image delivery.
+func ParseRecentArrivalImageRequest(reply string) (string, bool) {
+	requested := recentArrivalImageLine.MatchString(reply)
+	clean := strings.TrimSpace(recentArrivalImageMarker.ReplaceAllString(reply, ""))
+	return clean, requested && clean != ""
+}
+
 func personalZaloProductAdviceContext(profiles []productAdvice, message string) (string, []models.ProductAdvisoryImage, error) {
 	if len(profiles) > 1 && adviceComparison.MatchString(strings.Join(adviceTokens(message), " ")) {
 		prompt, _ := productAdviceContext(profiles, false)
@@ -480,6 +614,8 @@ var (
 	adviceImageLine          = regexp.MustCompile(`(?i)^\[PRODUCT_IMAGE\b[^\]]*\]?$`)
 	adviceKnowledgeImageLine = regexp.MustCompile(`(?i)^\[\s*KB_IMAGE\s*:\s*[0-9a-f-]{36}\s*\]$`)
 	adviceImageChoice        = regexp.MustCompile(`(?i)^\[PRODUCT_IMAGE:([1-9][0-9]*)\]$`)
+	recentArrivalImageMarker = regexp.MustCompile(`(?i)\[RECENT_ARRIVAL_IMAGES\]`)
+	recentArrivalImageLine   = regexp.MustCompile(`(?im)^\s*\[RECENT_ARRIVAL_IMAGES\]\s*$`)
 )
 
 func parseAdviceImage(reply string, photos []models.ProductAdvisoryImage) (string, models.ProductAdvisoryImage) {

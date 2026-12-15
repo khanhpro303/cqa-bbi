@@ -15,6 +15,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/workers"
 	"gorm.io/gorm"
 )
 
@@ -129,6 +130,7 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 		}
 	}
 	reply = strings.TrimSpace(redactPersonalZaloInternbotSecrets(customercases.StripRefs(personalZaloStripHandoverMarker(reply))))
+	reply, recentArrivalImagesRequested := workers.ParseRecentArrivalImageRequest(reply)
 	if simulated != "" {
 		reply = strings.TrimSpace(reply + "\n\n" + simulated)
 	}
@@ -148,8 +150,11 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 				response["images"] = []personalZaloKnowledgeImage{image}
 			}
 		} else {
-			images := personalZaloProductReplyImages(ctx, result.grant.advicePermissions, result.images.products)
-			if len(images) == 0 {
+			images := personalZaloRecentArrivalReplyImages(ctx, result.grant.erpPermissions, recentArrivalImagesRequested)
+			if len(images) == 0 && !recentArrivalImagesRequested {
+				images = personalZaloProductReplyImages(ctx, result.grant.advicePermissions, result.images.products)
+			}
+			if len(images) == 0 && !recentArrivalImagesRequested {
 				images = personalZaloKnowledgeReplyImages(ctx, req.TenantID, identity.AgentType, result.images.knowledgeIDs)
 			}
 			if len(images) > 0 {

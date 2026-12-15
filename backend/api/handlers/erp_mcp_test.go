@@ -72,6 +72,14 @@ func setupWarehouseFixture(t *testing.T) (*pkg.CloudifyClient, *atomic.Int32) {
 		case *[]models.CachedProduct:
 			sql, vars := q.Statement.SQL.String(), q.Statement.Vars
 			switch {
+			case strings.Contains(sql, "list_ten_nhom_vthh LIKE") && containsFixtureVar(vars, "%túi%"):
+				if vars[0] != stockFixtureTenant {
+					t.Fatal("missing receipt tenant scope")
+				}
+				bag, other := variantInStock, variantOutOfStock
+				bag.TEN_DONG_BO_WEB, other.TEN_DONG_BO_WEB = "Túi A", "Túi B"
+				bag.LIST_TEN_NHOM_VTHH, other.LIST_TEN_NHOM_VTHH = "Túi", "Túi"
+				*result = []models.CachedProduct{bag, other, zeroStock}
 			case strings.Contains(sql, "LOWER(TRIM(thuoc_tinh_2)) IN") && containsFixtureVar(vars, "TAIDAT-LINE"):
 				for _, alias := range []string{"3xl", "xxxl", "3x"} {
 					if !containsFixtureVar(vars, alias) {

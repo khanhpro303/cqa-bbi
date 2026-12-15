@@ -90,6 +90,8 @@ type GroupPermissionContext struct {
 	InternalWorkTurnID string `json:"internal_work_turn_id,omitempty"`
 	// UnansweredLookupID is unique to the current signed chatbot attempt.
 	UnansweredLookupID string `json:"unanswered_lookup_id,omitempty"`
+	// ArrivalAttemptID isolates OA image candidates even when handover tracking is disabled.
+	ArrivalAttemptID string `json:"arrival_attempt_id,omitempty"`
 	// ERPReadAttemptID opts this signed chatbot attempt into ERP refusal tracking.
 	ERPReadAttemptID string `json:"erp_read_attempt_id,omitempty"`
 	// Complaints: complaint handling is on for this turn (channel switch and

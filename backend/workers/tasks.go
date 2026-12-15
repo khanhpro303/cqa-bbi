@@ -2505,6 +2505,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// The token names the answering agent: the ERP MCP server then lists
 		// and serves only its tools.
 		agentPlan.Sign(&permCtx)
+		if payload.SignatureVerified && engine.IncomingStockToolAllowed(&permCtx) {
+			permCtx.ArrivalAttemptID = uuid.NewString()
+		}
 		// Đồng nghiệp: a verified staff member chatting with the agent that
 		// holds the internal work tools.
 		if permCtx.VerifiedZaloOAInbox && agentPlan.Mode == agents.ModeAgent && agentPlan.UsesRule(engine.PromptInternalWorkGuide) {
@@ -3409,7 +3412,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return fmt.Errorf("langflow error: %w", err)
 		}
 		knowledgeText, knowledgeImageIDs := engine.ParseKnowledgeImageReply(lfRes.Text, engine.MaxKnowledgeReplyImages)
+		knowledgeText, recentArrivalImagesRequested := ParseRecentArrivalImageRequest(knowledgeText)
 		modelText, adviceImage := parseAdviceImage(knowledgeText, adviceImages)
+		recentArrivalImages, recentArrivalImagesErr := RecentArrivalImagesForTurn(ctx, &permCtx, recentArrivalImagesRequested)
+		if recentArrivalImagesErr != nil {
+			log.Printf("[recent-arrival] could not resolve product images for channel %s: %v", matchedChannel.ID, recentArrivalImagesErr)
+		}
 		modelReplyText := normalizeLangflowReply(modelText)
 		replyText := modelReplyText
 		if groupAssistant {
@@ -3643,15 +3651,22 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return nil
 		}
+		if payload.SignatureVerified && !action && !permissionHandover && replyText == modelReplyText && replyText != botEmptyAnswerMessage {
+			for _, image := range recentArrivalImages {
+				if err := sendAdviceImage(ctx, adapter, matchedChannel.TenantID, payload.Sender.ID, matchedGroup.ZaloGroupID, image); err != nil {
+					log.Printf("[recent-arrival] image %s failed for channel %s: %v", image.ID, matchedChannel.ID, err)
+				}
+			}
+		}
 		knowledgeImageAttempted := false
-		if rules.KnowledgeImages && replyText != botEmptyAnswerMessage && len(knowledgeImageIDs) > 0 {
+		if !recentArrivalImagesRequested && rules.KnowledgeImages && replyText != botEmptyAnswerMessage && len(knowledgeImageIDs) > 0 {
 			var err error
 			knowledgeImageAttempted, err = sendKnowledgeImage(ctx, adapter, matchedChannel.TenantID, agentType, payload.Sender.ID, matchedGroup.ZaloGroupID, knowledgeImageIDs)
 			if err != nil {
 				log.Printf("[knowledge] image delivery failed for channel %s: %v", matchedChannel.ID, err)
 			}
 		}
-		if !knowledgeImageAttempted && adviceImage.ID != "" && replyText != botEmptyAnswerMessage {
+		if !recentArrivalImagesRequested && !knowledgeImageAttempted && adviceImage.ID != "" && replyText != botEmptyAnswerMessage {
 			if err := sendAdviceImage(ctx, adapter, matchedChannel.TenantID, payload.Sender.ID, matchedGroup.ZaloGroupID, adviceImage); err != nil {
 				log.Printf("[product-advisory] image %s failed for channel %s: %v", adviceImage.ID, matchedChannel.ID, err)
 			}

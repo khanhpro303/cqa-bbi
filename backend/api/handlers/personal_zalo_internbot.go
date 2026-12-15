@@ -465,8 +465,10 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			text = formatPersonalZaloInternbotDraft(originalRequest, work.CustomerReply, true, "", work.Text)
 		}
 	} else {
+		var recentArrivalImagesRequested bool
 		result.reply = strings.TrimSpace(redactPersonalZaloInternbotSecrets(
 			customercases.StripRefs(personalZaloStripHandoverMarker(result.reply))))
+		result.reply, recentArrivalImagesRequested = workers.ParseRecentArrivalImageRequest(result.reply)
 		if result.reply == "" || engine.IsZaloQuietReply(result.reply) {
 			note := strings.TrimSpace(strings.Join([]string{updateNotes, work.Text}, "\n"))
 			if note == "" {
@@ -483,8 +485,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			}
 		}
 		if !handover {
-			images = personalZaloProductReplyImages(ctx, result.grant.advicePermissions, result.images.products)
-			if len(images) == 0 {
+			images = personalZaloRecentArrivalReplyImages(ctx, result.grant.erpPermissions, recentArrivalImagesRequested)
+			if len(images) == 0 && !recentArrivalImagesRequested {
+				images = personalZaloProductReplyImages(ctx, result.grant.advicePermissions, result.images.products)
+			}
+			if len(images) == 0 && !recentArrivalImagesRequested {
 				images = personalZaloKnowledgeReplyImages(ctx, req.TenantID, identity.AgentType, result.images.knowledgeIDs)
 			}
 		}
