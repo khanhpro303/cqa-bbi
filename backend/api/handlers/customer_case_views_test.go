@@ -13,7 +13,10 @@ import (
 
 func TestCustomerCasesKeepStreamsAndSourceConversationsScopedMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.CustomerCase{}, &models.CustomerCaseEvent{}, &models.CRMGroup{}, &models.Conversation{}, &models.CustomerCaseAlert{}, &models.ActivityLog{}); err != nil {
+	if err := database.AutoMigrate(
+		&models.CustomerCase{}, &models.ManagedInternalWork{}, &models.CustomerCaseEvent{},
+		&models.CRMGroup{}, &models.Conversation{}, &models.CustomerCaseAlert{}, &models.ActivityLog{},
+	); err != nil {
 		t.Fatal(err)
 	}
 	createFacebookOAuthTenant(t, database, "case-views")
