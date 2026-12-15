@@ -159,6 +159,8 @@ func ListCustomerCases(c *gin.Context) {
 	streams := make([]complaintStreamOption, 0)
 	if caseKind == customercases.CaseKindComplaint {
 		streams, err = listComplaintStreamFilters(conn, tenantID, channelID, channels)
+	} else if len(cases) > 0 {
+		err = loadInternalWorkCaseDeadlines(conn, tenantID, cases)
 	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_cases_failed"})
@@ -166,6 +168,29 @@ func ListCustomerCases(c *gin.Context) {
 	}
 	c.JSON(http.StatusOK, gin.H{"data": cases, "total": total, "page": page, "per_page": perPage, "counts": byStatus,
 		"channels": channels, "streams": streams})
+}
+
+func loadInternalWorkCaseDeadlines(conn *gorm.DB, tenantID string, cases []customerCaseView) error {
+	ids := make([]string, 0, len(cases))
+	for _, item := range cases {
+		ids = append(ids, item.ID)
+	}
+	var deadlines []struct {
+		CaseID string
+		DueAt  *time.Time
+	}
+	if err := conn.Model(&models.ManagedInternalWork{}).Select("case_id", "due_at").
+		Where("tenant_id = ? AND case_id IN ? AND due_at IS NOT NULL", tenantID, ids).Find(&deadlines).Error; err != nil {
+		return err
+	}
+	byCase := make(map[string]*time.Time, len(deadlines))
+	for _, deadline := range deadlines {
+		byCase[deadline.CaseID] = deadline.DueAt
+	}
+	for i := range cases {
+		cases[i].DueAt = byCase[cases[i].ID]
+	}
+	return nil
 }
 
 // GetCustomerCase returns a case with its history, newest last.
@@ -235,6 +260,7 @@ type caseUpdateRequest struct {
 	AssigneeName        *string `json:"assignee_name"`
 	AssigneeWhitelistID *string `json:"assignee_whitelist_id"`
 	CustomerUpdate      *string `json:"customer_update"`
+	ComplaintDueAt      *string `json:"complaint_due_at"`
 	Resolution          *string `json:"resolution"`
 	Note                string  `json:"note"`
 }
@@ -271,6 +297,28 @@ func UpdateCustomerCase(c *gin.Context) {
 	var events []models.CustomerCaseEvent
 	event := func(kind, text string) {
 		events = append(events, models.CustomerCaseEvent{Kind: kind, Text: text})
+	}
+
+	if req.ComplaintDueAt != nil {
+		if cc.CaseKind != customercases.CaseKindComplaint {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_complaint_due_at"})
+			return
+		}
+		if value := strings.TrimSpace(*req.ComplaintDueAt); value != "" {
+			due, err := time.Parse(time.RFC3339, value)
+			due = due.UTC().Truncate(time.Millisecond)
+			if err != nil || due.Year() < 1000 || due.Year() > 9999 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_complaint_due_at"})
+				return
+			}
+			if cc.ComplaintDueAt == nil || !cc.ComplaintDueAt.Equal(due) {
+				updates["complaint_due_at"] = due
+				event("edit", "Hạn xử lý: "+due.Format("02/01/2006 15:04 MST"))
+			}
+		} else if cc.ComplaintDueAt != nil {
+			updates["complaint_due_at"] = nil
+			event("edit", "Bỏ hạn xử lý riêng")
+		}
 	}
 
 	if req.Status != nil && *req.Status != cc.Status {
@@ -451,23 +499,24 @@ func UpdateCustomerCase(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "update_failed"})
 		return
 	}
-	if err := caseAccessQuery(c, conn.Where("tenant_id = ? AND id = ?", tenantID, cc.ID)).First(&cc).Error; err != nil {
+	var updated models.CustomerCase
+	if err := caseAccessQuery(c, conn.Where("tenant_id = ? AND id = ?", tenantID, cc.ID)).First(&updated).Error; err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "not_found"})
 		return
 	}
-	if cc.CaseKind == customercases.CaseKindComplaint && streamMoved && customercases.IsOpen(cc.Status) {
+	if updated.CaseKind == customercases.CaseKindComplaint && streamMoved && customercases.IsOpen(updated.Status) {
 		// The new stream's group hears about the case it now owns.
-		customercases.AlertStreamMoved(c.Request.Context(), cc, actor)
+		customercases.AlertStreamMoved(c.Request.Context(), updated, actor)
 	}
 	var channel complaintChannel
-	if cc.ChannelID != "" {
-		_ = conn.Model(&models.Channel{}).Select("id, name, channel_type, external_id, metadata").Where("tenant_id = ? AND id = ?", tenantID, cc.ChannelID).First(&channel).Error
+	if updated.ChannelID != "" {
+		_ = conn.Model(&models.Channel{}).Select("id, name, channel_type, external_id, metadata").Where("tenant_id = ? AND id = ?", tenantID, updated.ChannelID).First(&channel).Error
 	}
-	if views, err := buildCustomerCaseViews(conn, tenantID, []models.CustomerCase{cc}, []complaintChannel{channel}); err == nil && len(views) == 1 {
+	if views, err := buildCustomerCaseViews(conn, tenantID, []models.CustomerCase{updated}, []complaintChannel{channel}); err == nil && len(views) == 1 {
 		c.JSON(http.StatusOK, gin.H{"case": views[0]})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"case": cc})
+	c.JSON(http.StatusOK, gin.H{"case": updated})
 }
 
 // appendCustomerCaseAudit must run in the transaction that holds the case lock.

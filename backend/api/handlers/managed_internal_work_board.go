@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/customercases"
+	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"gorm.io/gorm"
 )
@@ -141,7 +143,61 @@ func MoveInternalWorkBoardCard(c *gin.Context) {
 		writeBoardError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, result)
+	c.JSON(http.StatusOK, boardMoveWithAssigneeAvatar(c, result))
+}
+
+type managedWorkBoardItem struct {
+	casework.ManagedWorkView
+	AssigneeAvatar string `json:"assignee_avatar"`
+}
+
+type boardMoveResponse struct {
+	casework.BoardMoveResult
+	Item managedWorkBoardItem `json:"item"`
+}
+
+func boardMoveWithAssigneeAvatar(c *gin.Context, result casework.BoardMoveResult) boardMoveResponse {
+	views := []customerCaseView{{CustomerCase: result.Item.CustomerCase}}
+	resolveBoardAssigneeAvatars(db.DB.WithContext(c.Request.Context()), middleware.GetTenantID(c), views)
+	return boardMoveResponse{
+		BoardMoveResult: result,
+		Item:            managedWorkBoardItem{ManagedWorkView: result.Item, AssigneeAvatar: views[0].AssigneeAvatar},
+	}
+}
+
+func resolveBoardAssigneeAvatars(conn *gorm.DB, tenantID string, views []customerCaseView) {
+	channelIDs := make(map[string]struct{})
+	for _, view := range views {
+		if view.AssigneeZaloID != "" && view.ChannelID != "" {
+			channelIDs[view.ChannelID] = struct{}{}
+		}
+	}
+	channelsByID := make(map[string]complaintChannel, len(channelIDs))
+	if len(channelIDs) > 0 {
+		ids := make([]string, 0, len(channelIDs))
+		for id := range channelIDs {
+			ids = append(ids, id)
+		}
+		var channels []complaintChannel
+		if err := conn.Model(&models.Channel{}).Select("id", "channel_type", "external_id").
+			Where("tenant_id = ? AND id IN ?", tenantID, ids).Find(&channels).Error; err != nil {
+			log.Printf("[Board] load assignee channels: %v", err)
+			return
+		}
+		for _, channel := range channels {
+			channelsByID[channel.ID] = channel
+		}
+		for i := range views {
+			channelID := views[i].ChannelID
+			// A retained case can have a sender ID scoped to a deleted channel.
+			if channelID != "" && channelsByID[channelID].ID == "" {
+				views[i].AssigneeZaloID = ""
+			}
+		}
+	}
+	if err := resolveCaseAssigneeAvatars(conn, tenantID, views, channelsByID); err != nil {
+		log.Printf("[Board] load assignee avatars: %v", err)
+	}
 }
 
 func writeBoardError(c *gin.Context, err error) {

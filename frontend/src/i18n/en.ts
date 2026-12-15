@@ -1972,6 +1972,8 @@ export default {
   task_prompt_try_agents: "Open AI Agents to Test",
   cc_status_active: "Open",
   cc_status_open: "New",
+  cc_due_at: "Resolution deadline",
+  cc_due_at_hint: "Leave blank to mark as overdue 24 hours after creation.",
   cc_status_in_progress: "In progress",
   cc_status_resolved: "Resolved",
   cc_status_cancelled: "Closed",

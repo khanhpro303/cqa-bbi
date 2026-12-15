@@ -39,7 +39,7 @@ func TestInternalWorkBoardRoutesMySQL(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() {
-		for _, row := range []any{&models.InternalWorkBoardRank{}, &models.InternalWorkBoardList{}, &models.CustomerCaseEvent{}, &models.CustomerCase{}, &models.UserTenant{}} {
+		for _, row := range []any{&models.InternalWorkBoardRank{}, &models.InternalWorkBoardList{}, &models.ManagedInternalWork{}, &models.CustomerCaseEvent{}, &models.CustomerCase{}, &models.UserTenant{}} {
 			db.DB.Where("tenant_id = ?", tenant).Delete(row)
 		}
 		db.DB.Where("id = ?", tenant).Delete(&models.Tenant{})
@@ -147,5 +147,20 @@ func TestInternalWorkBoardRoutesMySQL(t *testing.T) {
 	}
 	if ownerBoard["can_edit_lists"] != true || len(ownerBoard["lists"].([]any)) != 4 || seen[mine] != 2 || seen[theirs] != 1 {
 		t.Fatalf("owner board = %v", ownerBoard)
+	}
+
+	due := now.Add(24 * time.Hour)
+	insert(&models.ManagedInternalWork{CaseID: mine, TenantID: tenant, BatchID: pkg.NewUUID(), CreatorUserID: owner, DueAt: &due})
+	workList := request(owner, http.MethodGet, "/internal-work", "", http.StatusOK)
+	if items, _ := workList["data"].([]any); len(items) != 2 {
+		t.Fatalf("expected two visible work items: %v", workList)
+	} else {
+		for _, raw := range items {
+			work := raw.(map[string]any)
+			if got := work["due_at"]; (work["id"] == mine && got != due.Format(time.RFC3339)) ||
+				(work["id"] == theirs && got != nil) {
+				t.Errorf("wrong list deadline: %v", work)
+			}
+		}
 	}
 }

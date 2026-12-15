@@ -750,7 +750,7 @@ onBeforeUnmount(() => {
   text-align: center; font-size: 1.45rem; font-weight: 800; font-variant-numeric: tabular-nums; -moz-appearance: textfield;
 }
 .offset-field::-webkit-inner-spin-button, .offset-field::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.offset-field:hover { border-color: rgba(var(--v-border-color), var(--v-border-opacity)); }
+.offset-field:hover:not(.offset-invalid) { border-color: rgba(var(--v-border-color), var(--v-border-opacity)); }
 .offset-invalid { border-color: rgb(var(--v-theme-error)); color: rgb(var(--v-theme-error)); }
 .days-static { min-width: 32px; font-size: 1.45rem; font-weight: 800; font-variant-numeric: tabular-nums; }
 .days-unit { font-size: .84rem; color: rgba(var(--v-theme-on-surface), .72); }

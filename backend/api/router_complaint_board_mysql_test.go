@@ -35,6 +35,8 @@ func TestComplaintKanbanRoutesMySQL(t *testing.T) {
 	tenant, otherTenant := pkg.NewUUID(), pkg.NewUUID()
 	owner, editor, reader := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
 	complaint, work, foreignCase := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
+	channel, otherChannel, whitelist := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
+	const assigneeAvatar = "https://avatar.example.test/staff.png"
 	insert := func(row any) {
 		t.Helper()
 		if err := db.DB.Create(row).Error; err != nil {
@@ -42,7 +44,7 @@ func TestComplaintKanbanRoutesMySQL(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() {
-		for _, row := range []any{&models.InternalWorkBoardRank{}, &models.InternalWorkBoardList{}, &models.CustomerCaseEvent{}, &models.CustomerCase{}, &models.UserTenant{}} {
+		for _, row := range []any{&models.InternalWorkBoardRank{}, &models.InternalWorkBoardList{}, &models.CustomerCaseEvent{}, &models.CustomerCase{}, &models.ZaloWhitelist{}, &models.Channel{}, &models.UserTenant{}} {
 			db.DB.Where("tenant_id IN ?", []string{tenant, otherTenant}).Delete(row)
 		}
 		db.DB.Where("id IN ?", []string{tenant, otherTenant}).Delete(&models.Tenant{})
@@ -69,7 +71,12 @@ func TestComplaintKanbanRoutesMySQL(t *testing.T) {
 	}
 
 	now := time.Now().UTC().Truncate(time.Second)
+	insert(&models.Channel{ID: channel, TenantID: tenant, Name: "Zalo OA", ChannelType: "zalo_oa", CredentialsEncrypted: []byte("fixture"), Metadata: "{}"})
+	insert(&models.Channel{ID: otherChannel, TenantID: otherTenant, Name: "Other OA", ChannelType: "zalo_oa", CredentialsEncrypted: []byte("fixture"), Metadata: "{}"})
+	insert(&models.ZaloWhitelist{ID: whitelist, TenantID: tenant, ChannelID: channel, UserID: editor, ZaloUserID: "staff", Avatar: assigneeAvatar, Status: "active"})
+	insert(&models.ZaloWhitelist{ID: pkg.NewUUID(), TenantID: otherTenant, ChannelID: otherChannel, UserID: editor, Avatar: "https://avatar.example.test/other.png", Status: "active", UpdatedAt: now.Add(time.Hour)})
 	insert(&models.CustomerCase{ID: complaint, TenantID: tenant, CaseKind: "complaint", Status: "open", Title: "Giao thiếu hàng",
+		ChannelID: channel, AssigneeWhitelistID: whitelist, AssigneeZaloID: "staff", AssigneeName: "Nhân viên xử lý",
 		Images: `[{"image_id":"proof-1","description":"Ảnh kiện hàng"}]`, Evidence: "Bằng chứng chi tiết",
 		CustomerUpdate: "Nội dung nhắn khách", CreatedAt: now, UpdatedAt: now})
 	insert(&models.CustomerCase{ID: work, TenantID: tenant, CaseKind: "internal_work", Status: "open", Title: "Việc nội bộ",
@@ -107,10 +114,11 @@ func TestComplaintKanbanRoutesMySQL(t *testing.T) {
 		CanEditLists bool `json:"can_edit_lists"`
 	}
 	request(reader, http.MethodGet, base, "", http.StatusOK, &board)
-	if board.CanEditLists || len(board.Data) != 1 || board.Data[0]["id"] != complaint || board.Data[0]["attachment_count"] != float64(1) {
+	if board.CanEditLists || len(board.Data) != 1 || board.Data[0]["id"] != complaint ||
+		board.Data[0]["attachment_count"] != float64(1) || board.Data[0]["assignee_avatar"] != assigneeAvatar {
 		t.Fatalf("complaint board = %+v", board)
 	}
-	for _, key := range []string{"images", "evidence", "customer_update", "resolution"} {
+	for _, key := range []string{"images", "evidence", "customer_update", "resolution", "assignee_whitelist_id", "assignee_zalo_id"} {
 		if _, ok := board.Data[0][key]; ok {
 			t.Errorf("complaint card payload includes %q", key)
 		}
@@ -122,10 +130,14 @@ func TestComplaintKanbanRoutesMySQL(t *testing.T) {
 
 	var workBoard struct {
 		Lists []models.InternalWorkBoardList
+		Items []map[string]any
 	}
 	request(owner, http.MethodGet, "/managed-internal-work", "", http.StatusOK, &workBoard)
 	if len(workBoard.Lists) != 3 || workBoard.Lists[0].ID == todo || workBoard.Lists[0].Name != "Cần làm" {
 		t.Fatalf("internal work columns = %+v", workBoard.Lists)
+	}
+	if len(workBoard.Items) != 1 || workBoard.Items[0]["id"] != work || workBoard.Items[0]["assignee_avatar"] != assigneeAvatar {
+		t.Fatalf("internal work cards = %+v", workBoard.Items)
 	}
 
 	addList := `{"name":"Chờ khách","status":"open","color":"purple"}`
@@ -143,9 +155,15 @@ func TestComplaintKanbanRoutesMySQL(t *testing.T) {
 	if err := db.DB.Model(&models.CustomerCaseEvent{}).Where("case_id = ? AND kind = ?", complaint, "status").Count(&events).Error; err != nil || events != 0 {
 		t.Fatalf("rejected moves wrote %d status events: %v", events, err)
 	}
-	var moved casework.BoardMoveResult
+	var moved struct {
+		casework.BoardMoveResult
+		Item struct {
+			casework.ManagedWorkView
+			AssigneeAvatar string `json:"assignee_avatar"`
+		} `json:"item"`
+	}
 	request(editor, http.MethodPut, base+"/cards/"+complaint, drop, http.StatusOK, &moved)
-	if !moved.StatusChanged || moved.Item.Status != "in_progress" || moved.Item.AttachmentCount != 1 ||
+	if !moved.StatusChanged || moved.Item.Status != "in_progress" || moved.Item.AttachmentCount != 1 || moved.Item.AssigneeAvatar != assigneeAvatar ||
 		len(moved.Ranks) != 1 || moved.Ranks[0].ListID != doing || !moved.Ranks[0].Pinned {
 		t.Fatalf("moved complaint = %+v", moved)
 	}
@@ -158,5 +176,46 @@ func TestComplaintKanbanRoutesMySQL(t *testing.T) {
 	if err := db.DB.Where("case_id = ? AND kind = ?", complaint, "status").Take(&statusEvent).Error; err != nil ||
 		statusEvent.Text != "Mới, chưa xử lý → Đang xử lý" || statusEvent.ActorName != "Nhân viên xử lý" {
 		t.Fatalf("complaint status event = %+v, %v", statusEvent, err)
+	}
+
+	caseURL := "/customer-cases/" + complaint
+	deadline := now.Add(48 * time.Hour)
+	deadlineJSON := `{"complaint_due_at":"` + deadline.Format(time.RFC3339) + `"}`
+	request(reader, http.MethodPatch, caseURL, deadlineJSON, http.StatusForbidden, nil)
+	request(editor, http.MethodPatch, caseURL, `{"complaint_due_at":"invalid"}`, http.StatusBadRequest, nil)
+	request(editor, http.MethodPatch, caseURL, deadlineJSON, http.StatusOK, nil)
+	var detail struct {
+		Case models.CustomerCase
+	}
+	request(reader, http.MethodGet, caseURL, "", http.StatusOK, &detail)
+	if detail.Case.ComplaintDueAt == nil || !detail.Case.ComplaintDueAt.Equal(deadline) {
+		t.Fatalf("complaint detail deadline = %v", detail.Case.ComplaintDueAt)
+	}
+	request(reader, http.MethodGet, base, "", http.StatusOK, &board)
+	if board.Data[0]["complaint_due_at"] != deadline.Format(time.RFC3339) {
+		t.Fatalf("complaint board deadline = %v", board.Data[0]["complaint_due_at"])
+	}
+	var cleared struct {
+		Case models.CustomerCase
+	}
+	request(editor, http.MethodPatch, caseURL, `{"complaint_due_at":""}`, http.StatusOK, &cleared)
+	if cleared.Case.ID != complaint || cleared.Case.ComplaintDueAt != nil {
+		t.Fatalf("cleared deadline response = %+v", cleared.Case)
+	}
+	board.Data = nil
+	request(reader, http.MethodGet, base, "", http.StatusOK, &board)
+	if _, exists := board.Data[0]["complaint_due_at"]; exists {
+		t.Fatalf("cleared deadline remains on card: %v", board.Data[0])
+	}
+
+	retiredCase := pkg.NewUUID()
+	insert(&models.CustomerCase{ID: retiredCase, TenantID: tenant, CaseKind: "complaint", Status: "open",
+		Title: "Khiếu nại từ kênh đã xóa", Images: "[]", ChannelID: pkg.NewUUID(), AssigneeZaloID: "staff",
+		CreatedAt: now.Add(time.Minute), UpdatedAt: now.Add(time.Minute)})
+	board.Data = nil
+	request(reader, http.MethodGet, base, "", http.StatusOK, &board)
+	if len(board.Data) != 2 || board.Data[0]["assignee_avatar"] != assigneeAvatar ||
+		board.Data[1]["id"] != retiredCase || board.Data[1]["assignee_avatar"] != nil {
+		t.Fatalf("complaint board with a retired source = %+v", board.Data)
 	}
 }

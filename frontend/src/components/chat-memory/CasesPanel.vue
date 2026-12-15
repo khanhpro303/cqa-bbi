@@ -278,7 +278,7 @@ import api from '../../api'
 import CaseDialog from './CaseDialog.vue'
 import InternalWorkAssigneesDialog from './InternalWorkAssigneesDialog.vue'
 import {
-  assigneeInitial, type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, formatCaseDuration, issueTypeLabelKey, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName, waitingHours, workSourceIcon, workSourceText,
+  assigneeInitial, type CaseChannel, type CaseStream, type CustomerCase, caseTypes, caseStatusColor, formatCaseDuration, isCaseOverdue, issueTypeLabelKey, parseCaseImages, safeZaloAvatarUrl, severityColor, streamName, workSourceIcon, workSourceText,
 } from './labels'
 
 const props = withDefaults(defineProps<{
@@ -477,7 +477,7 @@ function workOriginTitle(c: CustomerCase) {
 
 function isActive(s: string) { return s === 'open' || s === 'in_progress' }
 function severityLabel(s: string) { const k = `cm_severity_${s}`; const v = t(k); return v === k ? s : v }
-function isOverdue(c: CustomerCase) { return waitingHours(c.created_at) >= 24 }
+function isOverdue(c: CustomerCase) { return isCaseOverdue(c, internalWork.value) }
 function durationLabel(createdAt: string, endedAt?: string | null) {
   return formatCaseDuration(createdAt, t, { endedAt })
 }

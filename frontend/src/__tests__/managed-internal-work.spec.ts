@@ -72,6 +72,25 @@ describe('managed internal work board', () => {
     expect(mocks.patch).toHaveBeenCalledWith('/tenants/t1/managed-internal-work/chau', { version: 2, status: 'in_progress' })
   })
 
+  it('shows the assignee photo and falls back for a broken or invalid URL', async () => {
+    const avatar = 'https://example.test/mia.png'
+    serveBoard([
+      { ...items[0], assignee_avatar: avatar },
+      { ...items[1], assignee_avatar: 'http://example.test/chau.png' },
+    ])
+    const wrapper = mountBoard()
+    await flushPromises()
+    const mia = wrapper.get('[data-testid="managed-work-mia"] .work-avatar')
+    const chau = wrapper.get('[data-testid="managed-work-chau"] .work-avatar')
+    const image = mia.get('img')
+    expect(image.attributes()).toMatchObject({ src: avatar, referrerpolicy: 'no-referrer', draggable: 'false' })
+    expect(chau.find('img').exists()).toBe(false)
+    expect(chau.text()).toBe('CC')
+    await image.trigger('error')
+    expect(mia.find('img').exists()).toBe(false)
+    expect(mia.text()).toBe('MA')
+  })
+
   it('removes a deleted card when the list view updates the board', async () => {
     const wrapper = mountBoard()
     await wrapper.setProps({ canDelete: true })
@@ -148,10 +167,11 @@ describe('managed internal work board', () => {
     const complaint = {
       id: 'case-1', title: 'Giao thiếu hàng', status: 'open', receipt_code: 'KN0001',
       attachment_count: 2, customer_name: 'Chị An', customer_code: 'KH001', created_at: '2020-01-01T00:00:00Z',
+      assignee_name: 'Bbi Mia Mỹ Anh', assignee_avatar: 'https://example.test/mia.png',
     }
     mocks.get.mockResolvedValue({ data: { data: [complaint], lists: boardLists, placements: [], can_edit_lists: true } })
     mocks.put.mockResolvedValue({ data: {
-      item: { ...complaint, status: 'in_progress' },
+      item: { ...complaint, status: 'in_progress', assignee_avatar: 'https://example.test/mia-updated.png' },
       ranks: [{ case_id: complaint.id, list_id: 'l-doing', position: 1, pinned: true }],
     } })
     const complaintBoard = shallowMount(ManagedInternalWorkBoard, {
@@ -163,6 +183,7 @@ describe('managed internal work board', () => {
     expect(cardsIn(complaintBoard, 'l-new')).toEqual(['case-1'])
     expect(complaintBoard.get('[data-testid="managed-work-case-1"]').text()).toContain('2 tệp')
     expect(complaintBoard.get('[data-testid="managed-work-case-1"]').text()).toContain('Quá hạn')
+    expect(complaintBoard.get('[data-testid="managed-work-case-1"] .work-avatar img').attributes('src')).toBe(complaint.assignee_avatar)
     expect(complaintBoard.find('[data-testid="managed-work-create"]').exists()).toBe(false)
 
     const vm = complaintBoard.vm as any
@@ -173,6 +194,7 @@ describe('managed internal work board', () => {
     expect(mocks.put).toHaveBeenCalledExactlyOnceWith(`${base}/cards/case-1`,
       { list_id: 'l-doing', before_id: '', from_status: 'open', version: 0 })
     expect(cardsIn(complaintBoard, 'l-doing')).toEqual(['case-1'])
+    expect(complaintBoard.get('[data-testid="managed-work-case-1"] .work-avatar img').attributes('src')).toBe('https://example.test/mia-updated.png')
 
     await complaintBoard.get('[data-testid="managed-work-case-1"] button').trigger('click')
     expect(complaintBoard.getComponent(CaseDialog).props()).toMatchObject({

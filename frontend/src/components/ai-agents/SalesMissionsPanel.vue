@@ -897,7 +897,7 @@ defineExpose({ load, missions, openEditor, save, draft, errors, facts, priceWarn
   transition: border-color 0.15s, box-shadow 0.15s;
   cursor: pointer;
 }
-.scope:hover {
+.scope:hover:not(.scope--on) {
   border-color: rgba(var(--v-theme-primary), 0.5);
 }
 .scope--on {

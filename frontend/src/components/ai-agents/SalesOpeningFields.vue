@@ -137,7 +137,7 @@ defineExpose({ contacts, load, labelOf })
   transition: border-color 0.15s, box-shadow 0.15s;
   cursor: pointer;
 }
-.contact:hover:not(:disabled) {
+.contact:hover:not(:disabled, .contact--on) {
   border-color: rgba(var(--v-theme-primary), 0.5);
 }
 .contact--on {

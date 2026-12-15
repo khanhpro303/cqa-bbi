@@ -21,8 +21,8 @@
     </h3>
     <p v-if="item.detail" class="work-card-detail" :title="item.detail">{{ item.detail }}</p>
     <div v-if="showDueDate || item.eta || showReminder || item.attachment_count" class="work-card-badges">
-      <span v-if="showDueDate" class="work-badge" :class="{ 'work-badge--overdue': overdue, 'work-badge--done': done && item.due_at }" :title="item.due_at ? `Hạn hoàn thành: ${fullDate(item.due_at)}` : 'Chưa có hạn'">
-        <v-icon size="14">{{ done ? 'mdi-check-circle-outline' : 'mdi-clock-outline' }}</v-icon>{{ item.due_at ? shortDate(item.due_at) : 'Chưa có hạn' }}
+      <span v-if="showDueDate" class="work-badge" :class="{ 'work-badge--overdue': overdue, 'work-badge--done': done && dueAt }" :title="dueAt ? `Hạn hoàn thành: ${fullDate(dueAt)}` : 'Chưa có hạn'">
+        <v-icon size="14">{{ done ? 'mdi-check-circle-outline' : 'mdi-clock-outline' }}</v-icon>{{ dueAt ? shortDate(dueAt) : 'Chưa có hạn' }}
       </span>
       <span v-if="item.eta" class="work-badge" :title="`Dự kiến xong: ${fullDate(item.eta)}`">
         <v-icon size="14">mdi-flag-checkered</v-icon>{{ shortDate(item.eta) }}
@@ -38,7 +38,12 @@
       <code class="work-card-ref" :title="reference">#{{ reference }}</code>
       <span class="work-card-assignee" :title="item.assignee_name || 'Chưa giao'">
         <span class="work-card-assignee-name">{{ item.assignee_name || 'Chưa giao' }}</span>
-        <span class="work-avatar" :style="{ background: avatarColor }" aria-hidden="true">{{ initials }}</span>
+        <span class="work-avatar" :style="{ background: avatarColor }" aria-hidden="true">
+          <img v-if="avatarUrl && failedAvatar !== avatarUrl" :key="avatarUrl" :src="avatarUrl"
+            alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" draggable="false"
+            @error="failedAvatar = ($event.currentTarget as HTMLImageElement).getAttribute('src') || ''" />
+          <template v-else>{{ initials }}</template>
+        </span>
       </span>
     </footer>
     <v-progress-circular v-if="saving" class="work-card-saving" indeterminate size="16" width="2" aria-label="Đang lưu" />
@@ -64,12 +69,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { boardColorHex, type BoardList } from './internal-work-board'
+import { safeZaloAvatarUrl } from './labels'
 
 export interface BoardCardItem {
   id: string; status: string; title: string; detail?: string; receipt_code?: string; work_ref?: string; batch_id?: string
-  assignee_name?: string; due_at?: string | null; eta?: string | null; next_reminder_at?: string | null; attachment_count?: number
+  assignee_name?: string; assignee_avatar?: string; due_at?: string | null; eta?: string | null
+  next_reminder_at?: string | null; attachment_count?: number; complaint_due_at?: string | null
 }
 
 const props = withDefaults(defineProps<{
@@ -95,8 +102,11 @@ defineEmits<{
 }>()
 
 const done = computed(() => props.item.status === 'resolved' || props.item.status === 'cancelled')
+const dueAt = computed(() => props.item.complaint_due_at || props.item.due_at)
 const showReminder = computed(() => Boolean(props.item.next_reminder_at) && !done.value)
 const reference = computed(() => props.item.receipt_code || props.item.work_ref || props.item.id.slice(0, 8))
+const avatarUrl = computed(() => safeZaloAvatarUrl(props.item.assignee_avatar))
+const failedAvatar = ref('')
 const initials = computed(() => (props.item.assignee_name || '?').trim().split(/\s+/).filter(part => /[\p{L}\p{N}]/u.test(part)).slice(-2)
   .map(part => part.match(/[\p{L}\p{N}]/u)?.[0] ?? '').join('').toUpperCase() || '?')
 const avatarPalette = ['#0F766E', '#1D4ED8', '#7C3AED', '#BE185D', '#B45309', '#15803D', '#0369A1', '#9333EA']
@@ -129,6 +139,7 @@ function fullDate(value?: string | null) {
 
 <style scoped>
 .work-card {
+  --work-card-elevation: 0 1px 1px rgba(9, 30, 66, 0.12), 0 0 1px rgba(9, 30, 66, 0.16);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -138,19 +149,19 @@ function fullDate(value?: string | null) {
   background: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-border-color), 0.08);
   border-radius: 10px;
-  box-shadow: 0 1px 1px rgba(9, 30, 66, 0.12), 0 0 1px rgba(9, 30, 66, 0.16);
+  box-shadow: inset 3px 0 0 var(--work-card-accent, transparent), var(--work-card-elevation);
   cursor: grab;
   transition: box-shadow 120ms ease, transform 120ms ease;
 }
 .work-card:hover {
-  box-shadow: 0 4px 10px rgba(9, 30, 66, 0.16), 0 0 1px rgba(9, 30, 66, 0.2);
+  --work-card-elevation: 0 4px 10px rgba(9, 30, 66, 0.16), 0 0 1px rgba(9, 30, 66, 0.2);
 }
 .work-card--saving { cursor: progress; opacity: 0.78; }
 .work-card:has(.work-card-open:focus-visible) {
   outline: 2px solid rgb(var(--v-theme-primary));
   outline-offset: 1px;
 }
-.work-card--overdue { box-shadow: inset 3px 0 0 rgb(var(--v-theme-error)), 0 1px 1px rgba(9, 30, 66, 0.12), 0 0 1px rgba(9, 30, 66, 0.16); }
+.work-card--overdue { --work-card-accent: rgb(var(--v-theme-error)); }
 .work-card--done .work-card-title { color: rgba(var(--v-theme-on-surface), 0.66); }
 /* The browser keeps the drag preview; the card itself stays mounted but takes no room. */
 .work-card--lifted {
@@ -269,10 +280,17 @@ function fullDate(value?: string | null) {
   inline-size: 24px;
   block-size: 24px;
   border-radius: 50%;
+  overflow: hidden;
   color: #fff;
   font-size: 0.625rem;
   font-weight: 700;
   letter-spacing: 0.02em;
+}
+.work-avatar img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  pointer-events: none;
 }
 
 .work-card-menu {

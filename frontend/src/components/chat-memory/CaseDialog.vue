@@ -251,6 +251,11 @@
 
           <v-col cols="12" md="5" class="case-dialog-fields">
             <v-select v-model="form.status" :items="statusOptions" :disabled="managed.version > 0 && managed.can_progress === false" :label="$t('cm_status')" variant="outlined" density="compact" class="mb-2" hide-details data-testid="case-status" />
+            <div v-if="!internalWork" ref="complaintDueAtField">
+              <v-text-field v-model="form.complaintDueAt" type="datetime-local"
+                :label="$t('cc_due_at')" :hint="$t('cc_due_at_hint')" persistent-hint clearable
+                variant="outlined" density="compact" class="mb-2" data-testid="complaint-due-at" />
+            </div>
             <template v-if="managed.version">
               <v-text-field v-if="managed.can_progress" v-model="managedEta" type="datetime-local" label="Dự kiến hoàn thành" variant="outlined" density="compact" class="mb-2" />
               <template v-if="canManageReminder">
@@ -604,10 +609,12 @@ type WhitelistAssigneePickerItem = {
 }
 const form = reactive({
   status: '', severity: '', type: '', stream: '',
+  complaintDueAt: null as string | null,
   assignee: null as AssigneeOption | string | null,
   whitelistAssignee: null as WhitelistAssigneePickerItem | null,
   customer_update: '', resolution: '', note: '',
 })
+const complaintDueAtField = ref<HTMLElement | null>(null)
 
 const images = computed(() => mergeCaseImages(
   parseCaseImages(item.value?.images),
@@ -722,12 +729,20 @@ function syncWhitelistAssigneeSelection(c: CustomerCase) {
   form.whitelistAssignee = null
 }
 
+function deadlineInputValue(value?: string | null): string {
+  if (!value) return ''
+  const date = new Date(value)
+  if (!Number.isFinite(date.getTime())) return ''
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+
 function fill(c: CustomerCase) {
   item.value = c
   form.status = c.status
   form.severity = c.severity
   form.type = c.type
   form.stream = c.stream || ''
+  form.complaintDueAt = deadlineInputValue(c.complaint_due_at)
   form.assignee = c.assignee_name ? { title: c.assignee_name, value: c.assignee_id } : null
   syncWhitelistAssigneeSelection(c)
   form.customer_update = c.customer_update || ''
@@ -987,6 +1002,10 @@ function changedFields(c: CustomerCase) {
   if (form.severity !== c.severity) body.severity = form.severity
   if (form.type !== c.type) body.type = form.type
   if (form.stream !== (c.stream || '')) body.stream = form.stream
+  const deadline = form.complaintDueAt || ''
+  if (!internalWork.value && deadline !== deadlineInputValue(c.complaint_due_at)) {
+    body.complaint_due_at = deadline ? new Date(deadline).toISOString() : ''
+  }
   if ((!internalWork.value || props.canManageAssignees) && assigneeChanged(c)) Object.assign(body, assigneeFields())
   if (form.customer_update !== (c.customer_update || '')) body.customer_update = form.customer_update
   if (form.resolution !== (c.resolution || '')) body.resolution = form.resolution
@@ -996,6 +1015,7 @@ function changedFields(c: CustomerCase) {
 
 async function save() {
   if (!item.value) return
+  if (complaintDueAtField.value?.querySelector('input')?.reportValidity() === false) return
   saving.value = true
   try {
     if (internalWork.value && (managed.value.version || props.managedVersion)) {

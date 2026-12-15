@@ -25,19 +25,24 @@ type complaintBoardItem struct {
 	ReceiptCode     *string    `json:"receipt_code,omitempty"`
 	AssigneeID      string     `json:"assignee_id,omitempty"`
 	AssigneeName    string     `json:"assignee_name,omitempty"`
+	AssigneeAvatar  string     `json:"assignee_avatar,omitempty" gorm:"-"`
 	CustomerName    string     `json:"customer_name,omitempty"`
 	CustomerCode    string     `json:"customer_code,omitempty"`
 	Severity        string     `json:"severity,omitempty"`
 	Type            string     `json:"type,omitempty"`
 	Stream          string     `json:"stream,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
+	ComplaintDueAt  *time.Time `json:"complaint_due_at,omitempty"`
 	ResolvedAt      *time.Time `json:"resolved_at,omitempty"`
 	AttachmentCount int        `json:"attachment_count"`
 }
 
 type complaintBoardRow struct {
-	Card   complaintBoardItem `gorm:"embedded"`
-	Images string             `json:"-"`
+	Card                complaintBoardItem `gorm:"embedded"`
+	Images              string
+	ChannelID           string
+	AssigneeWhitelistID string
+	AssigneeZaloID      string
 }
 
 func ListCustomerCaseBoard(c *gin.Context) {
@@ -45,17 +50,26 @@ func ListCustomerCaseBoard(c *gin.Context) {
 	conn := db.DB.WithContext(c.Request.Context())
 	var rows []complaintBoardRow
 	if err := caseAccessQuery(c, conn.Model(&models.CustomerCase{})).
-		Select("id, status, title, detail, receipt_code, assignee_id, assignee_name, customer_name, customer_code, severity, type, stream, created_at, resolved_at, images").
+		Select("id, status, title, detail, receipt_code, assignee_id, assignee_name, customer_name, customer_code, severity, type, stream, created_at, complaint_due_at, resolved_at, images, channel_id, assignee_whitelist_id, assignee_zalo_id").
 		Where("tenant_id = ? AND case_kind = ?", tenantID, customercases.CaseKindComplaint).
 		Order("created_at, id").Find(&rows).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "load_cases_failed"})
 		return
 	}
 	items := make([]complaintBoardItem, 0, len(rows))
+	views := make([]customerCaseView, 0, len(rows))
 	for _, row := range rows {
 		item := row.Card
 		item.AttachmentCount = len(customercases.ParseImages(row.Images))
 		items = append(items, item)
+		views = append(views, customerCaseView{CustomerCase: models.CustomerCase{
+			ChannelID: row.ChannelID, AssigneeID: item.AssigneeID,
+			AssigneeWhitelistID: row.AssigneeWhitelistID, AssigneeZaloID: row.AssigneeZaloID,
+		}})
+	}
+	resolveBoardAssigneeAvatars(conn, tenantID, views)
+	for i := range items {
+		items[i].AssigneeAvatar = views[i].AssigneeAvatar
 	}
 	lists, err := casework.ListBoardListsFor(c.Request.Context(), tenantID, customercases.CaseKindComplaint)
 	if err != nil {
@@ -140,7 +154,7 @@ func MoveCustomerCaseBoardCard(c *gin.Context) {
 		writeComplaintBoardError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, result)
+	c.JSON(http.StatusOK, boardMoveWithAssigneeAvatar(c, result))
 }
 
 func writeComplaintBoardError(c *gin.Context, err error) {

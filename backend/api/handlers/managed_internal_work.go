@@ -36,16 +36,23 @@ func ListManagedInternalWork(c *gin.Context) {
 		return
 	}
 	ids := make([]string, 0, len(items))
-	for _, item := range items {
+	views := make([]customerCaseView, len(items))
+	for i, item := range items {
 		ids = append(ids, item.ID)
+		views[i].CustomerCase = item.CustomerCase
 	}
 	placements, err := casework.BoardRanks(ctx, scope.TenantID, ids)
 	if err != nil {
 		writeManagedWorkError(c, err)
 		return
 	}
+	resolveBoardAssigneeAvatars(db.DB.WithContext(ctx), scope.TenantID, views)
+	cards := make([]managedWorkBoardItem, len(items))
+	for i, item := range items {
+		cards[i] = managedWorkBoardItem{ManagedWorkView: item, AssigneeAvatar: views[i].AssigneeAvatar}
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"items": items, "total": len(items), "lists": lists, "placements": placements,
+		"items": cards, "total": len(cards), "lists": lists, "placements": placements,
 		"can_edit_lists": middleware.IsTenantManager(c),
 	})
 }

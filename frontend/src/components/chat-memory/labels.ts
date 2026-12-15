@@ -179,6 +179,8 @@ export interface CustomerCase {
   resolution: string
   followup_count: number
   last_followup_at: string | null
+  complaint_due_at?: string | null
+  due_at?: string | null
   resolved_at: string | null
   created_at: string
   updated_at: string
@@ -388,6 +390,17 @@ export function caseEventIcon(kind: string): string {
 // waitingHours is how long a case has waited since it was opened, in hours.
 export function waitingHours(createdAt: string, now = Date.now()): number {
   return Math.max(0, (now - new Date(createdAt).getTime()) / 3_600_000)
+}
+
+export function isCaseOverdue(
+  item: Pick<CustomerCase, 'status'> & Partial<Pick<CustomerCase, 'created_at' | 'due_at' | 'complaint_due_at'>>,
+  internalWork: boolean,
+  now = Date.now(),
+): boolean {
+  if (item.status !== 'open' && item.status !== 'in_progress') return false
+  const dueAt = internalWork ? item.due_at : item.complaint_due_at
+  if (dueAt) return Date.parse(dueAt) < now
+  return !internalWork && !!item.created_at && waitingHours(item.created_at, now) >= 24
 }
 
 // elapsedMinutes uses exact timestamps, so a completed item reports its actual
