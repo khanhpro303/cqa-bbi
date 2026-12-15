@@ -59,16 +59,24 @@ func channelAlertsToGroup(metadata, groupID string) bool {
 	if strings.TrimSpace(metadata) == "" || groupID == "" {
 		return false
 	}
-	var m map[string]interface{}
+	var m map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(metadata), &m); err != nil {
 		return false
 	}
-	if v, _ := m["handover_alert_group_id"].(string); strings.TrimSpace(v) == groupID {
-		return true
+	for _, key := range []string{
+		engine.MetaStaffRequestZaloRecipient, engine.MetaAIFailureZaloRecipient, engine.MetaSessionIssueZaloRecipient,
+	} {
+		recipient, _, err := engine.ParseZaloStaffRecipient(m[key])
+		if err == nil && recipient.Kind == "group" && recipient.ID == groupID {
+			return true
+		}
 	}
-	enabled, _ := m["campaign_alerts_enabled"].(bool)
-	v, _ := m["campaign_alert_group_id"].(string)
-	return enabled && strings.TrimSpace(v) == groupID
+	var handoverGroup, campaignGroup string
+	var campaignEnabled bool
+	_ = json.Unmarshal(m["handover_alert_group_id"], &handoverGroup)
+	_ = json.Unmarshal(m["campaign_alerts_enabled"], &campaignEnabled)
+	_ = json.Unmarshal(m["campaign_alert_group_id"], &campaignGroup)
+	return strings.TrimSpace(handoverGroup) == groupID || (campaignEnabled && strings.TrimSpace(campaignGroup) == groupID)
 }
 
 func refuseIfAlertTarget(c *gin.Context, tenantID, groupID string) bool {

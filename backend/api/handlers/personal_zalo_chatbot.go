@@ -400,7 +400,15 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if canCheckDefect && !deferDefectCheck && handlePersonalZaloProductDefect(c, ctx, cfg, channel, req, identity, sessionConfig) {
 			return
 		}
-		if personalZaloHasQuotedWorkCandidate(req) && !orderactions.IsZaloHandoverOrderChoice(currentText) &&
+		guest := req.ThreadType == personalZaloThreadUser && identity.AgentType == ""
+		addressed := req.ThreadType == personalZaloThreadUser || personalZaloGroupMessageAddressed(req, sessionConfig)
+		_, hasStaffRequestRecipient := engine.ReadZaloStaffRecipient(channel.Metadata, engine.MetaStaffRequestZaloRecipient)
+		staffRequestCandidate := hasStaffRequestRecipient && !guest && groupStaffKnown && !groupStaff &&
+			identity.AgentType != agents.TierPrivate && (addressed || sessionConfig.GroupAssistantMode) &&
+			personalZaloHandoverRequested(req.Text) &&
+			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionKeyword) &&
+			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword)
+		if !staffRequestCandidate && personalZaloHasQuotedWorkCandidate(req) && !orderactions.IsZaloHandoverOrderChoice(currentText) &&
 			!personalZaloReplyIsOperational(req, sessionConfig) &&
 			personalZaloWorkReplyHasNoPendingInteraction(ctx, req) {
 			checkGroupStaff()
@@ -424,7 +432,6 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				currentText = strings.TrimSpace(req.Text)
 			}
 		}
-		guest := req.ThreadType == personalZaloThreadUser && identity.AgentType == ""
 		// Specialist agents: the channel's team picks who answers. A team
 		// with no agent for this sender leaves the chat to people.
 		agentPlan := personalZaloAgentPlan(ctx, req, identity)
@@ -538,7 +545,6 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		}
 		resolvePersonalZaloQuoteSources(ctx, &req)
 		ctx = engine.WithLangflowUsageLog(ctx, req.TenantID, usage)
-		addressed := req.ThreadType == personalZaloThreadUser || personalZaloGroupMessageAddressed(req, sessionConfig)
 		checkGroupStaff()
 		if !groupStaffKnown {
 			log.Printf("[personal-zalo] could not check staff before matching work for channel %s: %v", channel.ID, err)
@@ -551,7 +557,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return existingOutcome.Event.ID != ""
 			}
 			workChecked = true
-			if !groupStaffKnown || !personalZaloMayMatchExistingWork(ctx, sessionConfig, req, guest, groupStaff, addressed) {
+			if staffRequestCandidate || !groupStaffKnown || !personalZaloMayMatchExistingWork(ctx, sessionConfig, req, guest, groupStaff, addressed) {
 				return false
 			}
 			target, err := engine.VerifiedInternalWorkTarget(ctx, engine.InternalWorkTurn{
@@ -597,7 +603,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		}
 		canRouteComplaint := complaintEligible && (agentPlan.Allows(agents.ToolComplaintRecord) || (addressed && agentPlan.NeedsRouting()))
 		requestedHandover := personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff))
-		handover := existingWork.Matched || choiceEvidence != "" || (!canRouteComplaint && !guest && requestedHandover)
+		explicitStaffRequest := requestedHandover && staffRequestCandidate
+		handover := existingWork.Matched || choiceEvidence != "" || ((!canRouteComplaint || explicitStaffRequest) && !guest && requestedHandover)
 		directSessionRequired := req.ThreadType == personalZaloThreadUser &&
 			strings.TrimSpace(strings.ReplaceAll(sessionConfig.SessionKeyword, ";", "")) != ""
 		var turn personalZaloTurn
@@ -632,13 +639,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			smallTalk = personalZaloDirectSmallTalk(ctx, channel, sessionConfig, req, identity)
 		}
 		smallTalkHandled := smallTalk.Quiet || smallTalk.Reply != ""
-		promoteComplaint := !existingWork.Matched && !guest && canRouteComplaint && addressed && !turn.RunFlow && turn.Reply == "" &&
+		promoteComplaint := !existingWork.Matched && !explicitStaffRequest && !guest && canRouteComplaint && addressed && !turn.RunFlow && turn.Reply == "" &&
 			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword) &&
 			(requestedHandover || workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text))
 		if addressed && canRouteGuest && !handover && !smallTalkHandled && (turn.RunFlow || promoteComplaint) {
 			agentPlan = routePersonalZaloAgent(ctx, cfg, req, agentPlan, sessionConfig.SessionTimeoutMinutes)
 		}
-		complaints := complaintEligible && agentPlan.Allows(agents.ToolComplaintRecord)
+		complaints := !explicitStaffRequest && complaintEligible && agentPlan.Allows(agents.ToolComplaintRecord)
 		if !complaints && !guest && requestedHandover && (!directSessionRequired || turn.RunFlow) {
 			handover = true
 		}
@@ -919,6 +926,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				staffAction = joinZaloHandoverOrderEvidence(staffAction, outcome.StaffEvidence)
 			}
 		}
+		recipient, configured := engine.ReadZaloStaffRecipient(latestChannel.Metadata, engine.MetaStaffRequestZaloRecipient)
+		deliverStaffRequest := handover && explicitStaffRequest && configured
 		workOutcome := existingOutcome
 		trackedWork := existingOutcome.Work
 		staffWork := staffRequest && (turn.RunFlow || handover) && generation.orderSummary == ""
@@ -935,7 +944,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			workOutcome, workErr = recordPersonalZaloInternalWork(ctx, latestChannel, req, "personal_zalo", ref,
 				personalZaloHandoverHistory(ctx, latestChannel, req), staffAction,
 				personalZaloInternalWorkOptions{handover: handover, permissionFollowUp: permissionFollowUp,
-					requireWork: requireWork, suppressAlert: deliverStaffWork || (productRequest && personalZaloHasHandoverDestination(latestChannel))})
+					requireWork: requireWork, suppressAlert: deliverStaffWork || deliverStaffRequest ||
+						(productRequest && personalZaloHasHandoverDestination(latestChannel))})
 			trackedWork = workOutcome.Work
 			hasSavedWork := trackedWork.ID != "" && trackedWork.DisplayRef() != ""
 			if (!hasSavedWork && (requireWork || permissionFollowUp)) ||
@@ -948,7 +958,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				handover = true
 			}
 		}
-		if workOutcome.Event.Kind == "followup" {
+		if workOutcome.Event.Kind == "followup" && !deliverStaffRequest {
 			notifyPersonalZaloWorkEvent(ctx, cfg, latestChannel, req, workOutcome)
 			if existingWork.Matched {
 				reply = customercases.StripRefs(existingWork.CustomerReply)
@@ -966,7 +976,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			} else {
 				closePersonalZaloSession(ctx, req)
 				clearPersonalZaloStaffFollowup(ctx, req)
-				reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req, trackedWork, handoverReason, staffAction, permissionFollowUp)
+				if deliverStaffRequest {
+					// Send this request even if the work it refers to already
+					// has a receipt from the channel's old handover recipient.
+					reply = sendPersonalZaloHandoverWorkTo(ctx, cfg, latestChannel, req, handoverReason, staffAction, nil, trackedWork, false, &recipient)
+				} else {
+					reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req, trackedWork, handoverReason, staffAction, permissionFollowUp)
+				}
 			}
 		}
 		if permissionFollowUp && !staffWork {

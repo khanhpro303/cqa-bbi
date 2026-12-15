@@ -1,5 +1,6 @@
 import type { AlertOutput } from './CampaignAlertOutputs.vue'
 import { normalizeInternalWorkAlertSettings, readInternalWorkAlertSettings } from './internalWorkAlertSettings'
+import { readZaloRecipient } from './zaloRecipient'
 
 export interface ComplaintStream {
   key: string
@@ -77,11 +78,14 @@ export function readZaloGroupSettings(metadata: Record<string, unknown> = {}) {
     campaign_alert_group_id: typeof metadata.campaign_alert_group_id === 'string' ? metadata.campaign_alert_group_id : '',
     campaign_alert_outputs: readAlertOutputs(metadata.campaign_alert_outputs),
     handover_alert_group_id: typeof metadata.handover_alert_group_id === 'string' ? metadata.handover_alert_group_id : '',
+    staff_request_zalo_recipient: readZaloRecipient(metadata.staff_request_zalo_recipient),
     unanswered_handover_enabled: metadata.unanswered_handover_enabled === true,
     ai_failure_alerts_enabled: metadata.ai_failure_alerts_enabled !== false,
     ai_failure_handover_enabled: metadata.ai_failure_handover_enabled !== false,
     ai_failure_alert_outputs: readAlertOutputs(metadata.ai_failure_alert_outputs),
+    ai_failure_zalo_recipient: readZaloRecipient(metadata.ai_failure_zalo_recipient),
     chat_memory_issue_alerts: metadata.chat_memory_issue_alerts !== false,
+    chat_memory_issue_zalo_recipient: readZaloRecipient(metadata.chat_memory_issue_zalo_recipient),
     chat_memory_profile_in_prompt: metadata.chat_memory_profile_in_prompt === true,
     complaint_cases: metadata.complaint_cases === true,
     complaint_resolved_days: readComplaintResolvedDays(metadata.complaint_resolved_days),

@@ -169,6 +169,12 @@ func CreateChannel(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "personal_zalo_alert_confirmation_required"})
 			return
 		}
+		if req.ChannelType == "personal_zalo_import" || req.ChannelType == "zalo_oa" {
+			if err := validateChannelZaloRecipients(c.Request.Context(), tenantID, metadata); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_zalo_notification_recipient", "details": err.Error()})
+				return
+			}
+		}
 		if req.ChannelType == "personal_zalo_import" && !validPersonalZaloSyncInterval(metadata) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_sync_interval"})
 			return
@@ -385,6 +391,12 @@ func UpdateChannel(c *gin.Context) {
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_personal_zalo_internbot_settings"})
 			return
+		}
+		if channel.ChannelType == "personal_zalo_import" || channel.ChannelType == "zalo_oa" {
+			if err := validateChannelZaloRecipients(c.Request.Context(), tenantID, incoming); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_zalo_notification_recipient", "details": err.Error()})
+				return
+			}
 		}
 		metadata := req.Metadata
 		switch channel.ChannelType {

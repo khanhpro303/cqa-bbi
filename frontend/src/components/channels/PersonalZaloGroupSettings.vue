@@ -52,7 +52,7 @@
     <v-select
       :model-value="selectedHandoverGroup"
       :items="handoverGroupChoices"
-      :loading="loadingGroups || personalAlertGroups.status === 'loading'"
+      :loading="loadingRecipients || personalAlertGroups.status === 'loading'"
       :no-data-text="$t(handoverGroupMessage)"
       :label="$t('personal_zalo_handover_group_label')"
       :hint="$t('personal_zalo_handover_group_hint')"
@@ -62,15 +62,15 @@
       data-testid="personal-zalo-handover-group"
       @update:model-value="selectGroup"
     />
-    <div v-if="personalAlertGroups.status === 'unavailable' && handoverGroupOptions.length" class="text-caption">
+    <div v-if="personalAlertGroups.status === 'unavailable' && recipientGroupOptions.length" class="text-caption">
       {{ $t('personal_zalo_alert_groups_load_error') }}
     </div>
     <div class="text-caption text-medium-emphasis text-center my-2">{{ $t('or') }}</div>
     <v-select
       v-model="settings.personal_zalo_handover_staff_id"
-      :items="handoverStaffOptions"
-      :loading="loadingStaff"
-      :no-data-text="loadingStaff ? $t('loading') : $t('personal_zalo_handover_no_staff')"
+      :items="recipientStaffOptions"
+      :loading="loadingRecipients"
+      :no-data-text="loadingRecipients ? $t('loading') : $t('personal_zalo_handover_no_staff')"
       :label="$t('personal_zalo_handover_staff_label')"
       :hint="$t('personal_zalo_handover_staff_hint')"
       persistent-hint
@@ -79,6 +79,16 @@
       data-testid="personal-zalo-handover-staff"
       @update:model-value="selectStaff"
     />
+    <ZaloRecipientPicker
+      v-model="settings.staff_request_zalo_recipient"
+      :group-options="recipientGroupOptions"
+      :staff-options="recipientStaffOptions"
+      :loading="loadingRecipients"
+      :load-failed="recipientOptionsLoadFailed"
+      label-key="staff_request_recipient_label"
+      class="mt-4"
+      test-id="personal-zalo-staff-request-recipient"
+    />
 
     <v-divider class="my-4" />
     <AIFailureAlertSettings
@@ -86,6 +96,17 @@
       v-model:handover-enabled="settings.ai_failure_handover_enabled"
       v-model:outputs="settings.ai_failure_alert_outputs"
       :tenant-id="props.tenantId"
+    />
+    <ZaloRecipientPicker
+      v-model="settings.ai_failure_zalo_recipient"
+      :group-options="recipientGroupOptions"
+      :staff-options="recipientStaffOptions"
+      :loading="loadingRecipients"
+      :load-failed="recipientOptionsLoadFailed"
+      hint-key="ai_failure_recipient_hint"
+      label-key="ai_failure_recipient_label"
+      class="mt-3"
+      test-id="personal-zalo-ai-failure-recipient"
     />
 
     <v-divider class="my-4" />
@@ -100,6 +121,16 @@
       class="mb-2"
       data-testid="personal-zalo-chat-memory-issue-alerts"
     />
+    <ZaloRecipientPicker
+      v-model="settings.chat_memory_issue_zalo_recipient"
+      :group-options="recipientGroupOptions"
+      :staff-options="recipientStaffOptions"
+      :loading="loadingRecipients"
+      :load-failed="recipientOptionsLoadFailed"
+      class="mb-3"
+      label-key="session_issue_recipient_label"
+      test-id="personal-zalo-session-issue-recipient"
+    />
     <v-switch
       v-model="settings.chat_memory_profile_in_prompt"
       :label="$t('chat_memory_profile_in_prompt')"
@@ -113,41 +144,39 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, toRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import api from '../../api'
 import AIFailureAlertSettings from './AIFailureAlertSettings.vue'
-import type { Channel } from '../../stores/channels'
+import ZaloRecipientPicker from './ZaloRecipientPicker.vue'
 import {
   personalZaloGroupChoicePrefix,
   personalZaloGroupChoices,
-  personalZaloHandoverGroupOptions,
   type PersonalZaloAlertGroupDirectory,
-  personalZaloHandoverStaffOptions,
   type PersonalZaloGroupSettings,
-  type PersonalZaloHandoverGroup,
-  type PersonalZaloHandoverStaff,
 } from './personalZaloGroupSettings'
+import { useZaloRecipientOptions } from './useZaloRecipientOptions'
 
 const props = defineProps<{ tenantId: string; personalAlertGroups: PersonalZaloAlertGroupDirectory }>()
 const { t } = useI18n()
 const settings = defineModel<PersonalZaloGroupSettings>({ required: true })
-const handoverGroupOptions = ref<Array<{ title: string; value: string }>>([])
-const handoverStaffOptions = ref<Array<{ title: string; value: string }>>([])
-const loadingGroups = ref(true)
-const groupLoadError = ref(false)
-const loadingStaff = ref(true)
+const {
+  groupOptions: recipientGroupOptions,
+  defaultGroupOptions: legacyHandoverGroupOptions,
+  staffOptions: recipientStaffOptions,
+  loading: loadingRecipients,
+  loadFailed: recipientOptionsLoadFailed,
+} = useZaloRecipientOptions(toRef(props, 'tenantId'))
 
 const handoverGroupChoices = computed(() => [
   ...personalZaloGroupChoices(props.personalAlertGroups.groups, name => t('personal_zalo_alert_group_option', { name })),
-  ...handoverGroupOptions.value,
+  ...legacyHandoverGroupOptions.value,
 ])
 const selectedHandoverGroup = computed(() => settings.value.personal_zalo_handover_group_id
   ? personalZaloGroupChoicePrefix + settings.value.personal_zalo_handover_group_id
   : settings.value.handover_alert_group_id || null)
 const handoverGroupMessage = computed(() => {
-  if (loadingGroups.value || props.personalAlertGroups.status === 'loading') return 'loading'
-  if (groupLoadError.value || props.personalAlertGroups.status === 'unavailable') return 'complaint_stream_groups_load_error'
+  if (loadingRecipients.value || props.personalAlertGroups.status === 'loading') return 'loading'
+  if (recipientOptionsLoadFailed.value || props.personalAlertGroups.status === 'unavailable') return 'complaint_stream_groups_load_error'
   return 'personal_zalo_handover_no_groups'
 })
 
@@ -163,29 +192,4 @@ function selectStaff(value: string | null) {
   settings.value.handover_alert_group_id = ''
   settings.value.personal_zalo_handover_group_id = ''
 }
-
-onMounted(async () => {
-  await Promise.all([
-    api.get(`/tenants/${props.tenantId}/crm/groups`)
-      .then(({ data }) => {
-        handoverGroupOptions.value = personalZaloHandoverGroupOptions(
-          Array.isArray(data) ? data as PersonalZaloHandoverGroup[] : [],
-        )
-      })
-      .catch(() => { groupLoadError.value = true })
-      .finally(() => { loadingGroups.value = false }),
-    Promise.all([
-      api.get<PersonalZaloHandoverStaff[]>(`/tenants/${props.tenantId}/zalo-whitelist`),
-      api.get<Channel[]>(`/tenants/${props.tenantId}/channels`),
-    ])
-      .then(([{ data: staff }, { data: channels }]) => {
-        const activeOAChannelIds = channels
-          .filter((channel) => channel.channel_type === 'zalo_oa' && channel.is_active)
-          .map((channel) => channel.id)
-        handoverStaffOptions.value = personalZaloHandoverStaffOptions(staff, activeOAChannelIds)
-      })
-      .catch(() => { handoverStaffOptions.value = [] })
-      .finally(() => { loadingStaff.value = false }),
-  ])
-})
 </script>

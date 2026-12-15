@@ -308,13 +308,16 @@ func issueTypeLabel(t string) string {
 	}
 }
 
-// NotifySessionIssues sends a session's serious issues to the channel's
-// handover alert group (same destination as handover alerts). It reports
+// NotifySessionIssues sends serious issues to the session alert recipient.
+// The channel's handover alert group is used for existing configurations. It reports
 // whether the alert was sent; the caller records that so a session is
 // alerted at most once.
 func NotifySessionIssues(ctx context.Context, sender HandoverGroupSender, a SessionIssueAlert) bool {
 	if len(a.Issues) == 0 {
 		return false
+	}
+	if sent, configured := NotifyConfiguredZaloSessionIssues(ctx, a); configured {
+		return sent
 	}
 	groupID := ParseHandoverAlertGroupID(a.Channel.Metadata)
 	if groupID == "" {
