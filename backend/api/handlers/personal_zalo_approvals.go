@@ -133,6 +133,9 @@ func DecidePersonalZaloApproval(c *gin.Context) {
 		c.JSON(http.StatusConflict, gin.H{"error": "personal_zalo_approval_changed"})
 	default:
 		realtime.Publish(ctx, tenantID, realtime.EventPersonalZaloApprovalsUpdated)
+		if threadType == personalZaloThreadGroup {
+			realtime.Publish(ctx, tenantID, realtime.EventCRMPersonalZaloGroupsUpdated)
+		}
 		c.Status(http.StatusNoContent)
 	}
 }

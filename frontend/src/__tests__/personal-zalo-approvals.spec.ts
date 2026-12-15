@@ -25,16 +25,12 @@ function mountApprovals() {
       stubs: {
         VBtn: { template: '<button><slot /></button>' },
         VCard: { template: '<section><slot /></section>' },
-        VTabs: { template: '<div><slot /></div>' },
+        VTabs: { name: 'VTabs', template: '<div><slot /></div>' },
         VTab: { template: '<span><slot /></span>' },
         VAlert: { template: '<div role="alert"><slot /></div>' },
         VIcon: true,
-        VSpacer: true,
         VProgressLinear: true,
-        VList: { template: '<div><slot /></div>' },
-        VListItem: { template: '<div><slot /><slot name="append" /></div>' },
-        VListItemTitle: { template: '<div><slot /></div>' },
-        VListItemSubtitle: { template: '<div><slot /></div>' },
+        VPagination: { name: 'VPagination', template: '<nav />' },
       },
     },
   })
@@ -48,7 +44,7 @@ beforeEach(() => {
 it('loads pending approvals, refreshes on SSE, and submits an explicit decision', async () => {
   const wrapper = mountApprovals()
   await flushPromises()
-  expect(api.get).toHaveBeenCalledWith(endpoint, { params: { status: 'pending', limit: 50, offset: 0 } })
+  expect(api.get).toHaveBeenCalledWith(endpoint, { params: { status: 'pending', limit: 10, offset: 0 } })
   expect(wrapper.text()).toContain(group.display_name)
   const [tenant, signal, refresh] = eventRefresh.mock.calls[0]!
   expect(tenant()).toBe('tenant')
@@ -98,4 +94,103 @@ it('focuses the review heading when opened from a notification', async () => {
   expect(focus).toHaveBeenCalledOnce()
   expect(scroll).toHaveBeenCalledWith({ block: 'center' })
   expect(wrapper.emitted('reviewFocused')).toHaveLength(1)
+})
+
+it.each(['pending', 'approved', 'rejected'] as const)('requests and displays one %s page at a time', async (status) => {
+  api.get.mockImplementation((_url, { params }) => Promise.resolve({
+    data: {
+      total: 25,
+      items: Array.from({ length: Math.min(10, 25 - params.offset) }, (_, index) => ({
+        ...group,
+        status: params.status,
+        thread_id: String(params.offset + index + 1),
+        display_name: `${params.status} ${params.offset + index + 1}`,
+      })),
+    },
+  }))
+  const wrapper = mountApprovals()
+  await flushPromises()
+  const tabs = wrapper.getComponent({ name: 'VTabs' })
+  tabs.vm.$emit('update:modelValue', status)
+  await flushPromises()
+
+  expect(api.get).toHaveBeenLastCalledWith(endpoint, { params: { status, limit: 10, offset: 0 } })
+  expect(wrapper.findAll('.approval-list li')).toHaveLength(10)
+  expect(wrapper.get('[role=status]').text()).toBe('Showing 1–10 of 25')
+  wrapper.getComponent({ name: 'VPagination' }).vm.$emit('update:modelValue', 3)
+  await flushPromises()
+
+  expect(api.get).toHaveBeenLastCalledWith(endpoint, { params: { status, limit: 10, offset: 20 } })
+  expect(wrapper.findAll('.approval-list li')).toHaveLength(5)
+  expect(wrapper.get('[role=status]').text()).toBe('Showing 21–25 of 25')
+
+  tabs.vm.$emit('update:modelValue', status === 'pending' ? 'approved' : 'pending')
+  await flushPromises()
+  expect(api.get).toHaveBeenLastCalledWith(endpoint, {
+    params: { status: status === 'pending' ? 'approved' : 'pending', limit: 10, offset: 0 },
+  })
+})
+
+it('returns to the last available page when a decision empties the current page', async () => {
+  api.get.mockResolvedValue({ data: { items: [group], total: 11 } })
+  const wrapper = mountApprovals()
+  await flushPromises()
+  wrapper.getComponent({ name: 'VPagination' }).vm.$emit('update:modelValue', 2)
+  await flushPromises()
+
+  api.put.mockResolvedValue({ status: 204 })
+  api.get
+    .mockResolvedValueOnce({ data: { items: [], total: 10 } })
+    .mockResolvedValueOnce({ data: { items: [{ ...group, display_name: 'Remaining group' }], total: 10 } })
+  await wrapper.findAll('button').find((button) => button.text() === en.personal_zalo_approval_approve)!.trigger('click')
+  await flushPromises()
+
+  expect(api.get).toHaveBeenNthCalledWith(3, endpoint, { params: { status: 'pending', limit: 10, offset: 10 } })
+  expect(api.get).toHaveBeenNthCalledWith(4, endpoint, { params: { status: 'pending', limit: 10, offset: 0 } })
+  expect(wrapper.text()).toContain('Remaining group')
+  expect(wrapper.findComponent({ name: 'VPagination' }).exists()).toBe(false)
+})
+
+it('keeps the range consistent if the list includes a row added after the total was counted', async () => {
+  api.get.mockResolvedValueOnce({ data: { items: [group], total: 11 } })
+  const wrapper = mountApprovals()
+  await flushPromises()
+
+  api.get.mockResolvedValueOnce({
+    data: {
+      items: [group, { ...group, thread_id: '5678', display_name: 'New group' }],
+      total: 11,
+    },
+  })
+  wrapper.getComponent({ name: 'VPagination' }).vm.$emit('update:modelValue', 2)
+  await flushPromises()
+
+  expect(wrapper.findAll('.approval-list li')).toHaveLength(2)
+  expect(wrapper.get('[role=status]').text()).toBe('Showing 11–12 of 12')
+})
+
+it('ignores late results from the previous tab and refreshes the current page', async () => {
+  const wrapper = mountApprovals()
+  await flushPromises()
+  let finishApproved!: (response: { data: { items: typeof group[]; total: number } }) => void
+  api.get.mockImplementationOnce(() => new Promise((resolve) => { finishApproved = resolve }))
+  const tabs = wrapper.getComponent({ name: 'VTabs' })
+  tabs.vm.$emit('update:modelValue', 'approved')
+  await flushPromises()
+  expect(wrapper.text()).not.toContain(group.display_name)
+
+  api.get.mockResolvedValue({ data: { items: [{ ...group, status: 'rejected', display_name: 'Rejected group' }], total: 12 } })
+  tabs.vm.$emit('update:modelValue', 'rejected')
+  await flushPromises()
+  wrapper.getComponent({ name: 'VPagination' }).vm.$emit('update:modelValue', 2)
+  await flushPromises()
+
+  finishApproved({ data: { items: [{ ...group, status: 'approved', display_name: 'Late approval' }], total: 1 } })
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('Late approval')
+  expect(wrapper.text()).toContain('Rejected group')
+
+  const [, , refresh] = eventRefresh.mock.calls[0]!
+  await refresh()
+  expect(api.get).toHaveBeenLastCalledWith(endpoint, { params: { status: 'rejected', limit: 10, offset: 10 } })
 })

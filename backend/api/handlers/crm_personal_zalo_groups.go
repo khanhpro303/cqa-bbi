@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const personalZaloGroupConversationPrefix = "group:"
@@ -37,8 +38,23 @@ func personalZaloCRMConversations(database *gorm.DB, tenantID string) *gorm.DB {
 		Where("REGEXP_LIKE(conversation.external_conversation_id, ?, 'c')", "^"+personalZaloGroupConversationPrefix+"[0-9]{1,64}$")
 }
 
-// ListUnlinkedPersonalZaloCRMConversations lists synced groups that do not
-// already have a CRM identity, including groups whose identities are archived.
+// withPersonalZaloCRMGroupApproval uses the current account's decision when
+// one exists. Direct-reply Chatbot needs explicit approval. Import-only channels
+// and existing Internbot groups can have a roster entry without an approval row.
+func withPersonalZaloCRMGroupApproval(query *gorm.DB, groupID any) *gorm.DB {
+	return query.Joins(`LEFT JOIN personal_zalo_thread_approvals AS approval
+		ON approval.channel_id = channel.id
+		AND approval.account_external_id = channel.external_id
+		AND approval.thread_type = ? AND approval.thread_id = ?`, personalZaloThreadGroup, groupID).
+		Where(`((approval.status = ? AND approval.present = ?)
+			OR (approval.channel_id IS NULL AND (
+				channel.personal_zalo_auto_reply_enabled = ?
+				OR COALESCE(JSON_UNQUOTE(JSON_EXTRACT(channel.metadata, '$.chatbot_mode')), '') = ?
+			)))`, personalZaloApproved, true, false, personalZaloInternbotMode)
+}
+
+// ListUnlinkedPersonalZaloCRMConversations lists eligible synced groups that
+// do not have a CRM identity. An archived identity still counts as linked.
 func ListUnlinkedPersonalZaloCRMConversations(c *gin.Context) {
 	search := strings.TrimSpace(c.Query("search"))
 	if utf8.RuneCountInString(search) > 128 {
@@ -57,11 +73,12 @@ func ListUnlinkedPersonalZaloCRMConversations(c *gin.Context) {
 	c.JSON(http.StatusOK, conversations)
 }
 
-// unlinkedPersonalZaloConversations lists synced personal Zalo group chats
-// with no CRM group (archived ones included), newest first.
+// unlinkedPersonalZaloConversations lists eligible synced personal Zalo group
+// chats with no CRM identity, newest first.
 func unlinkedPersonalZaloConversations(database *gorm.DB, tenantID, search string, limit int) ([]personalZaloCRMConversation, error) {
-	query := personalZaloCRMConversations(database, tenantID).
-		Where(`NOT EXISTS (
+	query := withPersonalZaloCRMGroupApproval(personalZaloCRMConversations(database, tenantID), clause.Expr{
+		SQL: "SUBSTRING(conversation.external_conversation_id, ?)", Vars: []any{len(personalZaloGroupConversationPrefix) + 1},
+	}).Where(`NOT EXISTS (
 			SELECT 1 FROM crm_groups AS crm_group
 			WHERE crm_group.tenant_id = conversation.tenant_id
 			AND crm_group.zalo_group_id = SUBSTRING(conversation.external_conversation_id, ?)
@@ -99,8 +116,8 @@ func listUnlinkedPersonalZaloRosterGroups(c *gin.Context, search string) {
 	c.JSON(http.StatusOK, groups)
 }
 
-// unlinkedPersonalZaloRosterGroups lists the groups the tenant's personal
-// Zalo accounts are in (fresh rosters only) that have no CRM group.
+// unlinkedPersonalZaloRosterGroups lists eligible groups from the tenant's
+// fresh personal Zalo rosters that have no CRM identity.
 func unlinkedPersonalZaloRosterGroups(database *gorm.DB, tenantID, search string, limit int) ([]personalZaloCRMRosterGroup, error) {
 	ranked := database.Table("personal_zalo_internbot_rosters AS roster").
 		Select(`pg.zalo_group_id, COALESCE(NULLIF(pg.name, ''), pg.zalo_group_id) AS name,
@@ -114,6 +131,7 @@ func unlinkedPersonalZaloRosterGroups(database *gorm.DB, tenantID, search string
 		Where("roster.captured_at >= ?", time.Now().UTC().Add(-internbotRosterMaxAge)).
 		Where(`NOT EXISTS (SELECT 1 FROM crm_groups AS crm_group
 			WHERE crm_group.tenant_id = channel.tenant_id AND crm_group.zalo_group_id = CAST(pg.zalo_group_id AS BINARY))`)
+	ranked = withPersonalZaloCRMGroupApproval(ranked, clause.Expr{SQL: "CAST(pg.zalo_group_id AS BINARY)"})
 	if search != "" {
 		pattern := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(search) + "%"
 		ranked = ranked.Where("pg.name LIKE ? ESCAPE '!' OR pg.zalo_group_id = ?", pattern, search)
@@ -170,7 +188,9 @@ func createPersonalZaloCRMGroup(c *gin.Context, tenantID, conversationID, channe
 			return err
 		}
 		if conversationID != "" {
-			if err := personalZaloCRMConversations(tx, tenantID).Where("conversation.id = ?", conversationID).Take(&conversation).Error; err != nil {
+			if err := personalZaloCRMConversations(tx, tenantID).
+				Clauses(clause.Locking{Strength: "UPDATE", Table: clause.Table{Name: "channel"}}).
+				Where("conversation.id = ?", conversationID).Take(&conversation).Error; err != nil {
 				return err
 			}
 		} else {
@@ -199,6 +219,20 @@ func createPersonalZaloCRMGroup(c *gin.Context, tenantID, conversationID, channe
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
+		// Both paths hold the channel lock used by the approval and roster writers.
+		// Read current approval status even if a prior query opened a transaction snapshot.
+		var eligible models.Channel
+		err = withPersonalZaloCRMGroupApproval(tx.Table("channels AS channel"), conversation.ZaloGroupID).
+			Select("channel.id").Where("channel.id = ? AND channel.tenant_id = ?", conversation.ChannelID, tenantID).
+			Clauses(clause.Locking{Strength: "UPDATE"}).Take(&eligible).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return &personalZaloLinkError{http.StatusConflict, "personal_zalo_group_approval_required",
+				"Nhóm Zalo cần được duyệt trong Kênh chat trước khi gắn mã khách."}
+		}
+		if err != nil {
+			return err
+		}
+
 		group = models.CRMGroup{
 			ID: uuid.NewString(), TenantID: tenantID, Name: name, Description: description,
 			ZaloGroupID: conversation.ZaloGroupID, ChannelID: conversation.ChannelID, CustomerCode: codes[0],
