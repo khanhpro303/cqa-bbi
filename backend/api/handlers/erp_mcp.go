@@ -30,7 +30,7 @@ func newERPMCPTool(name, description, resource string, required []string, fields
 	for _, field := range fields {
 		typ := "string"
 		switch field {
-		case "limit", "requested_quantity":
+		case "limit", "requested_quantity", "days":
 			typ = "integer"
 		case "exact_web_name", "include_stock":
 			typ = "boolean"
@@ -57,7 +57,7 @@ var erpMCPTools = []erpMCPTool{
 	newERPMCPTool("search_product_variants", erpVariantToolDescription+" include_stock đính kèm tồn khả dụng 1.KHO-TONG khi tra được. Biến thể thiếu ton_kho chưa có kết quả tồn."+erpLookupToolInstruction, "product_variants", []string{"parent_code"}, "search", "parent_code", "limit", "color", "size", "brand", "include_stock", "exact_web_name"),
 	newERPMCPTool("inventory_by_sku", "Tra tồn khả dụng 1.KHO-TONG của MỘT biến thể. Khi khách đã cho biết số lượng cần mua, truyền requested_quantity để chỉ nhận trạng thái sufficient, insufficient hoặc unconfirmed; không suy ra hay nêu số tồn thực tế. Khi chỉ có tên dòng và thuộc tính màu/size, dùng search cùng exact_web_name=true và color/size/brand để phân giải đúng một SKU. Hỏi tồn của cả dòng thì dùng inventory_by_line."+erpLookupToolInstruction, "inventory", nil, "sku", "search", "limit", "parent_code", "exact_web_name", "color", "size", "brand", "requested_quantity"),
 	newERPMCPTool("inventory_by_line", "Cộng tồn khả dụng 1.KHO-TONG của các SKU được phép xem thuộc dòng đã xác nhận (line_name là web_name chính xác, ví dụ LS2 FF818). Nếu tên còn mơ hồ, dùng search_products trước."+erpLookupToolInstruction, "inventory", []string{"line_name"}, "line_name"),
-	newERPMCPTool(engine.ToolLookupIncomingStock, "Tra kế hoạch nhập của một SKU hoặc dòng sản phẩm từ đơn mua còn chờ nhập. Truyền đúng một trong sku hoặc line_name (tên dòng chính xác). Với line_name, truyền thêm color và size nếu khách nêu. incoming_status=planned xác nhận kế hoạch nhập cho SKU đã hỏi hoặc các biến thể trong variants của dòng. Khi có customer_message, dùng nội dung đó. "+engine.IncomingStockGuard, "inventory", nil, "sku", "line_name", "color", "size"),
+	newERPMCPTool(engine.ToolLookupIncomingStock, "Chọn đúng một trong sku, line_name (tên dòng chính xác) hoặc category (loại hàng, chỉ cho recently_received/all). Riêng recently_received có thể bỏ bộ lọc khi hỏi chung hàng mới về. Có thể lọc brand, color, size theo dòng hoặc loại. days là số ngày tra phiếu nhập, 1–31, mặc định 14. "+engine.IncomingStockGuard, "inventory", nil, "sku", "line_name", "color", "size", "brand", "mode", "category", "days"),
 	newERPMCPTool("find_customer", "Tra thông tin khách hàng theo tên hoặc mã trong phạm vi được phép.", "customers", nil, "search", "limit", "partner_id"),
 	newERPMCPTool("lookup_order", "Tra đơn trong phạm vi được phép. Khi khách hỏi còn đơn nào chưa đi/chưa gửi/chưa xuất phát hoặc chờ giao, truyền status_filter=not_dispatched, để trống search và partner_id. Chế độ này tra cả đơn cũ đang chờ xử lý hoặc chờ giao, bao gồm đơn chưa duyệt, và loại đơn đang giao, hoàn thành, đã hủy. customer_code là mã tài khoản cụ thể đã được cấp quyền, dùng khi khách chỉ rõ chi nhánh hoặc nhân viên tra đơn chưa đi theo khách. Chỉ truyền from_date và to_date theo YYYY-MM-DD khi người nhắn yêu cầu lọc ngày tạo đơn theo giờ Việt Nam, gồm hai đầu mốc và tối đa 31 ngày mỗi lần. Dùng search cho mã đơn, tên/mã khách khi là nhân viên, hoặc cách tra cũ. Câu hỏi chung về đơn phát sinh không có ngày hoặc mã đơn dùng search ‘đơn hàng’ để xem đơn tạo hôm nay. Kết quả có ngày hẹn giao khi ERP có dữ liệu.", "orders", nil, "search", "limit", "partner_id", "from_date", "to_date", "customer_code", "status_filter"),
 	newERPMCPTool("lookup_debt", "Tra công nợ theo kỳ và khách hàng trong phạm vi được phép.", "debt", nil, "search", "limit", "partner_id"),
@@ -377,6 +377,22 @@ func ERPMCP(c *gin.Context) {
 			if tool.Name != params.Name {
 				continue
 			}
+			recentLookupID := ""
+			if tool.Name == engine.ToolLookupIncomingStock {
+				if raw, ok := params.Arguments["mode"]; ok {
+					var mode string
+					modeErr := json.Unmarshal(raw, &mode)
+					if modeErr != nil || mode != "planned" {
+						// Clear older photo candidates before validating the new
+						// request. Its lookup ID prevents a slow older request from
+						// writing after this one.
+						if trace != nil {
+							trace.receiptRead.Store(false)
+						}
+						recentLookupID = engine.BeginRecentArrivalLookup(c.Request.Context(), turn.permissions)
+					}
+				}
+			}
 			body, err := erpMCPQuery(tool, params.Arguments)
 			if err != nil {
 				fail(-32602, err.Error())
@@ -399,6 +415,7 @@ func ERPMCP(c *gin.Context) {
 			query.Request.Body = io.NopCloser(bytes.NewReader(body))
 			query.Request.ContentLength = int64(len(body))
 			query.Set(erpMCPToolContextKey, tool.Name)
+			query.Set(recentArrivalLookupIDKey, recentLookupID)
 			ERPQuery(query)
 			if rec.Code >= 500 {
 				reply(erpMCPResult([]byte(`{"error":"erp_data_unavailable","message":"Chưa thể lấy dữ liệu ERP. Vui lòng thử lại sau."}`), true))

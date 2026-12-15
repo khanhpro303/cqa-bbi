@@ -207,6 +207,7 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 			return
 		}
 		answer, _ := engine.ParseKnowledgeImageReply(result.Text, engine.MaxKnowledgeReplyImages)
+		answer, _ = workers.ParseRecentArrivalImageRequest(answer)
 		usage := agentConsoleUsage{
 			Provider: result.Usage.Provider, Model: result.Usage.Model,
 			InputTokens: result.Usage.InputTokens, OutputTokens: result.Usage.OutputTokens,
@@ -312,6 +313,12 @@ func runConsoleTurn(ctx context.Context, cfg *config.Config, client *engine.Lang
 	if input == "" {
 		input = message
 	}
+	finish := func(res agents.RunResult, source string, err error) (agents.RunResult, string, error) {
+		if trace := agentConsoleTraceForTurn(&scope); err == nil && trace != nil && !trace.receiptRead.Load() {
+			res.Text = workers.EnforceArrivalHandover(ctx, message, res.Text, &scope, permission, agentToken)
+		}
+		return res, source, err
+	}
 	in := agents.RunInput{
 		Agent: plan.Selection.Agent, Tier: tier, SessionID: sessionID, SenderID: sessionID,
 		Input: input, SystemPrompt: prompt, PermissionToken: permission, AgentToken: agentToken,
@@ -321,7 +328,7 @@ func runConsoleTurn(ctx context.Context, cfg *config.Config, client *engine.Lang
 	if rt, ok := plan.NativeRuntime(); ok {
 		in.Meter = t.meter
 		res, err := rt.Run(ctx, in)
-		return res, "native", err
+		return finish(res, "native", err)
 	}
 	if t.meter != nil && t.meter.Feedback {
 		return agents.RunResult{}, "", errBudgetFeedbackRequiresNative
@@ -356,5 +363,5 @@ func runConsoleTurn(ctx context.Context, cfg *config.Config, client *engine.Lang
 	}
 	in.LangflowURL, in.LangflowAPIKey, in.FlowID = lf.APIURL, lf.APIKey, flowID
 	res, err := agents.LangflowRuntime{Client: client}.Run(ctx, in)
-	return res, source, err
+	return finish(res, source, err)
 }

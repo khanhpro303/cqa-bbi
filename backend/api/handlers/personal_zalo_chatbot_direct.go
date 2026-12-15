@@ -336,6 +336,9 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 	if strings.Contains(result.Text, "[RICH_MESSAGE_SENT]") {
 		return personalZaloERPUnavailable, personalZaloImageSelection{}, nil
 	}
+	if len(result.SePayReportPNG) == 0 {
+		result.Text = workers.EnforceArrivalHandover(ctx, req.Text, result.Text, g.erpPermissions, g.permission, g.agentToken)
+	}
 	text, productImages := workers.ParsePersonalZaloProductAdviceImages(result.Text, productCandidates)
 	images := personalZaloImageSelection{products: productImages, sepayReportPNG: result.SePayReportPNG}
 	if g.showImages {

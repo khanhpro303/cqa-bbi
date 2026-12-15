@@ -764,6 +764,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 		}
 		reply, imageSelection, directGrant := generation.reply, generation.images, generation.grant
+		inferredComplaint = inferredComplaint || smallTalk.Label == "HANDOVER"
+		arrivalAnswered := !inferredComplaint && !requestedHandover && !generation.handover && !permissionFollowUp &&
+			!scopeWaitRequested && generation.orderSummary == "" && workers.ArrivalAnswered(ctx, directGrant.erpPermissions, reply)
 		handover, complaintTurn := generation.handover, generation.complaint
 		if generation.orderSummary != "" {
 			reply, handover, complaintTurn = generation.orderSummary, false, false
@@ -862,7 +865,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				caseReq.Text = generation.caseText
 			}
 			reply, discardImages, complaintGrant, complaintOrderDraft = finishPersonalZaloComplaint(ctx, cfg, latestChannel, caseReq, generation.caseTurnID, reply, staffAction,
-				inferredComplaint || requestedHandover || handover, staffGroupComplaint, func(lookupCtx context.Context) (personalZaloDirectGrant, orderactions.ZaloHandoverOutcome) {
+				inferredComplaint || requestedHandover || handover, staffGroupComplaint, arrivalAnswered, func(lookupCtx context.Context) (personalZaloDirectGrant, orderactions.ZaloHandoverOutcome) {
 					return personalZaloHandoverOrderAction(lookupCtx, cfg, req, identity, settings, agentPlan, directGrant, false)
 				})
 			if req.ThreadType == personalZaloThreadUser && identity.Customer.ID != "" && reply != "" {
@@ -923,7 +926,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		// task can use its configured assignee or stream instead.
 		deliverStaffWork := staffWork && (handover || !engine.ParseInternalWorkAlertSettings(latestChannel.Metadata).Enabled)
 		requireWork := productRequest || (handover && (staffWork || modelStaffWork))
-		if workOutcome.Event.ID == "" && !complaintTurn && !(staffRequest && generation.orderSummary != "") {
+		if !arrivalAnswered && workOutcome.Event.ID == "" && !complaintTurn && !(staffRequest && generation.orderSummary != "") {
 			ref := existingWork.Ref
 			if ref == "" {
 				ref = personalZaloHandoverScope(latestChannel, req).InternalWorkReference()
@@ -985,6 +988,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		if productRequest && req.ThreadType == personalZaloThreadUser {
 			reply = engine.ZaloProductRequestReply(reply, trackedWork)
 		}
+		reply, recentArrivalImagesRequested := workers.ParseRecentArrivalImageRequest(reply)
 		if reply == "" {
 			if flowErr != nil {
 				c.JSON(http.StatusBadGateway, gin.H{"error": "chatbot_reply_failed"})
@@ -1003,8 +1007,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				response["images"] = []personalZaloKnowledgeImage{image}
 			}
 		} else if !handover {
-			images := personalZaloProductReplyImages(ctx, directGrant.advicePermissions, imageSelection.products)
-			if len(images) == 0 {
+			images := personalZaloRecentArrivalReplyImages(ctx, directGrant.erpPermissions, recentArrivalImagesRequested)
+			if len(images) == 0 && !recentArrivalImagesRequested {
+				images = personalZaloProductReplyImages(ctx, directGrant.advicePermissions, imageSelection.products)
+			}
+			if len(images) == 0 && !recentArrivalImagesRequested {
 				images = personalZaloKnowledgeReplyImages(ctx, req.TenantID, identity.AgentType, imageSelection.knowledgeIDs)
 			}
 			if len(images) > 0 {

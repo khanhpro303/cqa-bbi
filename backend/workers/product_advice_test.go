@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -28,6 +29,18 @@ func TestProductAdviceSearchTerms(t *testing.T) {
 	}
 	if !adviceIsFollowup("Cho em xem hình mẫu này") || adviceIsFollowup("Cho em xem hình FF399") || adviceIsFollowup("Anh hỏi công nợ") {
 		t.Fatal("unexpected follow-up decision")
+	}
+	clean, requested := ParseRecentArrivalImageRequest("Dạ, em gửi ảnh các mẫu mới về ạ.\n[RECENT_ARRIVAL_IMAGES]")
+	if clean != "Dạ, em gửi ảnh các mẫu mới về ạ." || !requested {
+		t.Fatalf("recent-arrival image marker parsed as (%q, %t)", clean, requested)
+	}
+	clean, requested = ParseRecentArrivalImageRequest("Dạ em kiểm tra. [RECENT_ARRIVAL_IMAGES]")
+	if clean != "Dạ em kiểm tra." || requested {
+		t.Fatalf("inline marker parsed as (%q, %t)", clean, requested)
+	}
+	clean, requested = ParseRecentArrivalImageRequest("[RECENT_ARRIVAL_IMAGES]")
+	if clean != "" || requested {
+		t.Fatalf("marker-only reply parsed as (%q, %t)", clean, requested)
 	}
 }
 
@@ -202,7 +215,46 @@ func TestFindProductAdviceMySQL(t *testing.T) {
 			t.Fatalf("query %q returned unexpected profiles: %+v", query, found)
 		}
 	}
+	recent, err := RecentArrivalProductImages(context.Background(), &perm, []string{"SKU901", "sku901", "SKU902"}, 5)
+	if err != nil || len(recent) != 1 || recent[0].ID != photos[0].ID {
+		t.Fatalf("recent arrivals returned wrong approved representative photos: %+v (%v)", recent, err)
+	}
+	limited, err := RecentArrivalProductImages(context.Background(), &perm, []string{"SKU901", "SKU902"}, 0)
+	if err != nil || len(limited) != 1 || limited[0].ID != photos[0].ID {
+		t.Fatalf("recent arrival limit was not enforced: %+v (%v)", limited, err)
+	}
 	perm.Groups[0].Resources[0].ProductGroups = []string{"giày"}
+	t.Run("RecentArrivalPhotoParity", func(t *testing.T) {
+		addr := os.Getenv("TEST_REDIS_ADDR")
+		if addr == "" {
+			t.Skip("TEST_REDIS_ADDR not set")
+		}
+		old := db.RedisClient
+		cache := redis.NewClient(&redis.Options{Addr: addr})
+		db.RedisClient = cache
+		t.Cleanup(func() { db.RedisClient = old; _ = cache.Close() })
+		for _, surface := range []string{"OA", "Personal", "Internbot"} {
+			grant := engine.GroupPermissionContext{
+				TenantID: tenant, ChannelID: surface, ZaloUserID: "customer", AgentType: "public",
+				PersonalZalo: surface != "OA", Simulate: surface == "Internbot", TurnID: pkg.NewUUID(),
+				Groups: []engine.GroupPermission{{Resources: []engine.ResourcePermission{perm.Groups[0].Resources[0], {Resource: "inventory", IsEnabled: true}}}},
+			}
+			if !grant.PersonalZalo {
+				grant.ArrivalAttemptID = pkg.NewUUID()
+			}
+			if !engine.RecordRecentArrivalSKUs(t.Context(), &grant, []string{"SP457663", "SP457662", "SP457663", "SKU902"}) {
+				t.Fatal("missing signed attempt")
+			}
+			_, requested := ParseRecentArrivalImageRequest("Dạ, có hai mẫu ạ.\n[RECENT_ARRIVAL_IMAGES]")
+			got, err := RecentArrivalImagesForTurn(t.Context(), &grant, requested)
+			if err != nil || len(got) != 2 || got[0].ID != photos[5].ID || got[1].ID != photos[2].ID {
+				t.Fatalf("%s: wrong image order or scope: %v %v", surface, got, err)
+			}
+			if again, err := RecentArrivalImagesForTurn(t.Context(), &grant, true); err != nil || len(again) != 0 {
+				t.Fatalf("%s reused images", surface)
+			}
+		}
+	})
 	found, err := productAdviceForTurn(context.Background(), &perm, gobyQuestion, nil)
 	if err != nil || len(found) < 1 || found[0].ID != goby {
 		t.Fatalf("OA lookup for %q returned %d profiles, error: %v", gobyQuestion, len(found), err)

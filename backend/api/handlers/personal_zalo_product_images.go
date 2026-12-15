@@ -49,6 +49,18 @@ func personalZaloProductReplyImages(ctx context.Context, perm *engine.GroupPermi
 	return slices.DeleteFunc(images, func(image personalZaloKnowledgeImage) bool { return image.ID == "" })
 }
 
+// personalZaloRecentArrivalReplyImages consumes the receipt lookup made by this
+// turn and resolves its exact SKUs to approved catalog photos. Both Langflow and
+// native agents reach this point with the same signed permission context.
+func personalZaloRecentArrivalReplyImages(ctx context.Context, perm *engine.GroupPermissionContext, requested bool) []personalZaloKnowledgeImage {
+	chosen, err := workers.RecentArrivalImagesForTurn(ctx, perm, requested)
+	if err != nil {
+		log.Printf("[personal-zalo] could not resolve recent-arrival product images: %v", err)
+		return nil
+	}
+	return personalZaloProductReplyImages(ctx, perm, chosen)
+}
+
 func preparePersonalZaloProductImage(ctx context.Context, row models.ProductAdvisoryImage) (channels.ZaloImage, error) {
 	switch row.Source {
 	case "upload":

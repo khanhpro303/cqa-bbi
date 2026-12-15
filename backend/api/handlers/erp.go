@@ -101,6 +101,9 @@ func ERPQuery(c *gin.Context) {
 		Color             string  `json:"color" form:"color"`
 		Size              string  `json:"size" form:"size"`
 		Brand             string  `json:"brand" form:"brand"`
+		Mode              string  `json:"mode"`
+		Category          string  `json:"category"`
+		Days              int     `json:"days"`
 		RequestedQuantity *int    `json:"requested_quantity" form:"requested_quantity"`
 		// Intent is the Agent's price-vs-stock classification of the ORIGINAL
 		// product question (price|stock; anything else folds to stock). It is
@@ -753,6 +756,7 @@ func ERPQuery(c *gin.Context) {
 	if incomingStock {
 		respondWithIncomingStock(c, client, permCtx, scopeType, productGroups, brandFilter, allBrands, incomingStockQuery{
 			Search: req.Search, ByLine: req.ExactWebName, Color: req.Color, Size: req.Size,
+			Mode: req.Mode, Category: req.Category, Days: req.Days, Brand: req.Brand,
 		})
 		return
 	}

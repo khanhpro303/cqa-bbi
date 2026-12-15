@@ -176,7 +176,7 @@ func resolveAgentConsoleERP(ctx context.Context, tenantID, contextType, contextI
 
 func agentConsoleCatalogTool(name string) bool {
 	switch name {
-	case "search_knowledge", "search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line":
+	case "search_knowledge", "search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", engine.ToolLookupIncomingStock:
 		return true
 	default:
 		return false

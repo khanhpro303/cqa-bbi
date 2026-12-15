@@ -219,7 +219,8 @@ func handleZaloOAGuestKnowledge(
 		return fmt.Errorf("guest knowledge error: %w", err)
 	}
 
-	reply, imageIDs := engine.ParseKnowledgeImageReply(result.Text, engine.MaxKnowledgeReplyImages)
+	clean, _ := ParseRecentArrivalImageRequest(result.Text)
+	reply, imageIDs := engine.ParseKnowledgeImageReply(clean, engine.MaxKnowledgeReplyImages)
 	reply = strings.TrimSpace(normalizeLangflowReply(reply))
 	// A configured guest handover is an explicit channel capability. Consume
 	// the model marker here so it becomes a staff alert and never leaks to the

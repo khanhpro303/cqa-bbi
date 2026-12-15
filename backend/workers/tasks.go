@@ -2224,8 +2224,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// An explicitly tagged employee request can need tracking even when the
 		// assistant also replies. The work classifier checks the actual request.
+		arrivalAnswered := false
 		if !complaintHandover && len(nativeMentions) > 0 {
-			defer trackInternalWork("", userText, handoverHistory, "", zaloOAInternalWorkOptions{})
+			defer func() {
+				if !arrivalAnswered {
+					trackInternalWork("", userText, handoverHistory, "", zaloOAInternalWorkOptions{})
+				}
+			}()
 		}
 
 		if quietGroupCasualTurn(intent, matchedGroup.ZaloGroupID) {
@@ -2517,6 +2522,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// The token names the answering agent: the ERP MCP server then lists
 		// and serves only its tools.
 		agentPlan.Sign(&permCtx)
+		if payload.SignatureVerified && engine.IncomingStockToolAllowed(&permCtx) {
+			permCtx.ArrivalAttemptID = uuid.NewString()
+		}
 		// Đồng nghiệp: a verified staff member chatting with the agent that
 		// holds the internal work tools.
 		if permCtx.VerifiedZaloOAInbox && agentPlan.Mode == agents.ModeAgent && agentPlan.UsesRule(engine.PromptInternalWorkGuide) {
@@ -3399,6 +3407,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return nil
 			}
 		}
+		if err == nil && len(lfRes.SePayReportPNG) == 0 {
+			lfRes.Text = EnforceArrivalHandover(ctx, userText, lfRes.Text, rules.ERP, permissionToken, erpAgentToken)
+		}
 		permissionHandover := engine.ZaloERPReadBlocked(ctx, &permCtx)
 		if err != nil && !permissionHandover {
 			// Retry transient failures, but never leave the customer in silence:
@@ -3421,7 +3432,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			return fmt.Errorf("langflow error: %w", err)
 		}
 		knowledgeText, knowledgeImageIDs := engine.ParseKnowledgeImageReply(lfRes.Text, engine.MaxKnowledgeReplyImages)
+		knowledgeText, recentArrivalImagesRequested := ParseRecentArrivalImageRequest(knowledgeText)
 		modelText, adviceImage := parseAdviceImage(knowledgeText, adviceImages)
+		arrivalMatched := ArrivalAnswered(ctx, &permCtx, modelText)
+		recentArrivalImages, recentArrivalImagesErr := RecentArrivalImagesForTurn(ctx, &permCtx, recentArrivalImagesRequested)
+		if recentArrivalImagesErr != nil {
+			log.Printf("[recent-arrival] could not resolve product images for channel %s: %v", matchedChannel.ID, recentArrivalImagesErr)
+		}
 		modelReplyText := normalizeLangflowReply(modelText)
 		replyText := modelReplyText
 		if groupAssistant {
@@ -3571,7 +3588,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if requiredStaffHandoverErr != nil {
 			return requiredStaffHandoverErr
 		}
-		if staffHandoverEligible && !action && !complaintHandover && strings.TrimSpace(replyText) != "" {
+		arrivalAnswered = arrivalMatched && !permissionHandover && !action && !complaintHandover && replyText == modelReplyText && replyText != botEmptyAnswerMessage
+		if !arrivalAnswered && staffHandoverEligible && !action && !complaintHandover && strings.TrimSpace(replyText) != "" {
 			// A tagged staff request can describe human work even when the model
 			// returned an ordinary answer instead of the handover marker. Let the
 			// internal-work classifier decide; when it creates work, use the
@@ -3655,15 +3673,22 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			return nil
 		}
+		if payload.SignatureVerified && !action && !permissionHandover && replyText == modelReplyText && replyText != botEmptyAnswerMessage {
+			for _, image := range recentArrivalImages {
+				if err := sendAdviceImage(ctx, adapter, matchedChannel.TenantID, payload.Sender.ID, matchedGroup.ZaloGroupID, image); err != nil {
+					log.Printf("[recent-arrival] image %s failed for channel %s: %v", image.ID, matchedChannel.ID, err)
+				}
+			}
+		}
 		knowledgeImageAttempted := false
-		if rules.KnowledgeImages && replyText != botEmptyAnswerMessage && len(knowledgeImageIDs) > 0 {
+		if !recentArrivalImagesRequested && rules.KnowledgeImages && replyText != botEmptyAnswerMessage && len(knowledgeImageIDs) > 0 {
 			var err error
 			knowledgeImageAttempted, err = sendKnowledgeImage(ctx, adapter, matchedChannel.TenantID, agentType, payload.Sender.ID, matchedGroup.ZaloGroupID, knowledgeImageIDs)
 			if err != nil {
 				log.Printf("[knowledge] image delivery failed for channel %s: %v", matchedChannel.ID, err)
 			}
 		}
-		if !knowledgeImageAttempted && adviceImage.ID != "" && replyText != botEmptyAnswerMessage {
+		if !recentArrivalImagesRequested && !knowledgeImageAttempted && adviceImage.ID != "" && replyText != botEmptyAnswerMessage {
 			if err := sendAdviceImage(ctx, adapter, matchedChannel.TenantID, payload.Sender.ID, matchedGroup.ZaloGroupID, adviceImage); err != nil {
 				log.Printf("[product-advisory] image %s failed for channel %s: %v", adviceImage.ID, matchedChannel.ID, err)
 			}
@@ -4220,7 +4245,7 @@ func classifyWithTaskPrompt(ctx context.Context, tenantID, promptKey, input stri
 		systemPrompt += "\n\n" + engine.TaskPromptText(tenantID, engine.PromptBusinessScope)
 	}
 	if promptKey == engine.PromptIntentClassifier || promptKey == engine.PromptGroupClassifier {
-		systemPrompt += "\n\n" + engine.ZaloTurnClassificationGuide
+		systemPrompt += "\n\n" + engine.ZaloTurnClassificationGuide + "\n\n" + arrivalClassificationGuide
 	}
 
 	testCtx, cancel := context.WithTimeout(ctx, 15*time.Second)

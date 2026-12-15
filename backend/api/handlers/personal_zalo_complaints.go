@@ -169,7 +169,7 @@ func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *co
 		req.Text, permission, guide, memory, handoverGuide, complaints, rules)
 }
 
-func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, turnID, reply, staffAction string, forceHandover, staffGroup bool,
+func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, turnID, reply, staffAction string, forceHandover, staffGroup, arrivalAnswered bool,
 	orderAction func(context.Context) (personalZaloDirectGrant, orderactions.ZaloHandoverOutcome),
 ) (string, bool, personalZaloDirectGrant, bool) {
 	if turnID == "" {
@@ -183,7 +183,7 @@ func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channe
 		}
 		return cleaned, false, personalZaloDirectGrant{}, false
 	}
-	if !recorded && !forceHandover && !workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text) {
+	if !recorded && !forceHandover && (arrivalAnswered || !workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)) {
 		return cleaned, false, personalZaloDirectGrant{}, false
 	}
 	if staffGroup && !recorded {

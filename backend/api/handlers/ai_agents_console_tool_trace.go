@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -27,9 +28,10 @@ type agentConsoleToolCall struct {
 type agentConsoleToolTraceKey struct{ tenantID, turnID string }
 
 type agentConsoleToolTrace struct {
-	key   agentConsoleToolTraceKey
-	mu    sync.Mutex
-	items []agentConsoleToolCall
+	key         agentConsoleToolTraceKey
+	mu          sync.Mutex
+	items       []agentConsoleToolCall
+	receiptRead atomic.Bool // dry runs have no live Redis evidence
 }
 
 // Native and Langflow invoke the same MCP handler in cqa-app. Join their tool
@@ -81,7 +83,7 @@ func (trace *agentConsoleToolTrace) record(name, status string, result gin.H) {
 	}
 	call := agentConsoleToolCall{Name: name, Status: status}
 	switch name {
-	case "search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line":
+	case "search_products", "search_product_variants", "inventory_by_sku", "inventory_by_line", engine.ToolLookupIncomingStock:
 		if status == "ok" {
 			call.SKUs = agentConsoleResultSKUs(result)
 		}
@@ -102,18 +104,22 @@ func agentConsoleResultSKUs(result gin.H) []string {
 		return nil
 	}
 	body, _ := content[0]["text"].(string)
+	type identity struct {
+		SKU    string `json:"sku"`
+		MA     string `json:"ma"`
+		MAHang string `json:"ma_hang"`
+	}
 	var payload struct {
-		Data []struct {
-			SKU    string `json:"sku"`
-			MA     string `json:"ma"`
-			MAHang string `json:"ma_hang"`
-		} `json:"data"`
+		Data     []identity `json:"data"`
+		Received []identity `json:"recently_received"`
+		Planned  []identity `json:"planned"`
+		Variants []identity `json:"variants"`
 	}
 	if json.Unmarshal([]byte(body), &payload) != nil {
 		return nil
 	}
 	var skus []string
-	for _, row := range payload.Data {
+	for _, row := range slices.Concat(payload.Data, payload.Received, payload.Planned, payload.Variants) {
 		for _, value := range []string{row.SKU, row.MA, row.MAHang} {
 			if sku := strings.TrimSpace(value); sku != "" {
 				if !slices.Contains(skus, sku) {

@@ -258,10 +258,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		plan = ai.routeDraftAgent(ctx, channel, req, plan)
 		complaints = customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
 	}
-	handover := !linked && !complaints && (requestedHandover || label == "HANDOVER")
-	if !linked && label != "CASUAL" && !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
+	handover := !linked && !complaints && (requestedHandover || label == "HANDOVER" || smallTalk.Label == "HANDOVER" && customercases.EnabledFor(channel.Metadata))
+	if !linked && label == "" && smallTalk.Label == "" && !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
 		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)
 	}
+	arrivalAnswered := false
 	var result personalZaloAIResult
 	var simulated []internbotSimulation
 	var simulationErr error
@@ -365,8 +366,9 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 		// As the chatbot does after its complaint flow: a complaint the bot
 		// did not record, or a request for a person, is handed over.
+		arrivalAnswered = !requestedHandover && !handover && len(simulated) == 0 && workers.ArrivalAnswered(ctx, result.grant.erpPermissions, result.reply)
 		if complaints && !handover && len(simulated) == 0 &&
-			(requestedHandover || label == "HANDOVER" || workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)) {
+			(requestedHandover || label == "HANDOVER" || smallTalk.Label == "HANDOVER" || (!arrivalAnswered && workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text))) {
 			handover = true
 		}
 		if handover {
@@ -420,12 +422,16 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	}
 	requireWork := productRequest || (handover && modelStaffWork && len(simulated) == 0 && len(personalZaloTurnMentions(originalRequest)) > 0)
 	provisionalRef := internbotWorkTurn(originalRequest, internbotWorkKey(originalRequest))[:12]
-	tracked, workErr := recordPersonalZaloInternalWork(ctx, latest, originalRequest, "internbot", provisionalRef,
-		strings.Join(lines, "\n"), staffAction, personalZaloInternalWorkOptions{
-			handover:           handover && len(simulated) == 0,
-			permissionFollowUp: permissionAction != "",
-			requireWork:        requireWork,
-		})
+	var tracked casework.Result
+	var workErr error
+	if !arrivalAnswered || handover || savedWork != nil || decision.Ref != "" {
+		tracked, workErr = recordPersonalZaloInternalWork(ctx, latest, originalRequest, "internbot", provisionalRef,
+			strings.Join(lines, "\n"), staffAction, personalZaloInternalWorkOptions{
+				handover:           handover && len(simulated) == 0,
+				permissionFollowUp: permissionAction != "",
+				requireWork:        requireWork,
+			})
+	}
 	if errors.Is(workErr, engine.ErrInternalWorkPersistence) ||
 		((requireWork || permissionAction != "") && tracked.Work.ID == "") {
 		return http.StatusServiceUnavailable
@@ -471,8 +477,10 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			text = formatPersonalZaloInternbotDraft(originalRequest, work.CustomerReply, true, "", work.Text)
 		}
 	} else {
+		var recentArrivalImagesRequested bool
 		result.reply = strings.TrimSpace(redactPersonalZaloInternbotSecrets(
 			customercases.StripRefs(personalZaloStripHandoverMarker(result.reply))))
+		result.reply, recentArrivalImagesRequested = workers.ParseRecentArrivalImageRequest(result.reply)
 		if result.reply == "" || engine.IsZaloQuietReply(result.reply) {
 			note := strings.TrimSpace(strings.Join([]string{updateNotes, work.Text}, "\n"))
 			if note == "" {
@@ -489,8 +497,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			}
 		}
 		if !handover {
-			images = personalZaloProductReplyImages(ctx, result.grant.advicePermissions, result.images.products)
-			if len(images) == 0 {
+			images = personalZaloRecentArrivalReplyImages(ctx, result.grant.erpPermissions, recentArrivalImagesRequested)
+			if len(images) == 0 && !recentArrivalImagesRequested {
+				images = personalZaloProductReplyImages(ctx, result.grant.advicePermissions, result.images.products)
+			}
+			if len(images) == 0 && !recentArrivalImagesRequested {
 				images = personalZaloKnowledgeReplyImages(ctx, req.TenantID, identity.AgentType, result.images.knowledgeIDs)
 			}
 		}
