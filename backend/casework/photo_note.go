@@ -5,6 +5,9 @@ import (
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
@@ -24,11 +27,12 @@ type PhotoNote struct {
 	At     time.Time
 }
 
-// NotePhotosBelongElsewhere adds a bot note to every open internal work of
-// the chat that holds one of the photos and returns those works. The photos
-// stay attached: the note tells staff the work may have been opened or
-// named from the wrong evidence, and they decide what to change.
-func NotePhotosBelongElsewhere(ctx context.Context, note PhotoNote) ([]models.CustomerCase, error) {
+// DetachPhotosBelongingElsewhere takes the photos off every open internal
+// work of the chat that holds one of them, adds a bot note saying where they
+// went, and returns those works. Only media the bot captured from Zalo is
+// removed; files staff uploaded to an assignment are never touched. The
+// work itself stays open: the request it was named after may still be real.
+func DetachPhotosBelongingElsewhere(ctx context.Context, note PhotoNote) ([]models.CustomerCase, error) {
 	if db.DB == nil || note.TenantID == "" || note.ChannelID == "" || note.ThreadID == "" ||
 		strings.TrimSpace(note.TurnID) == "" || len(note.MessageIDs) == 0 || strings.TrimSpace(note.Text) == "" {
 		return nil, nil
@@ -42,31 +46,56 @@ func NotePhotosBelongElsewhere(ctx context.Context, note PhotoNote) ([]models.Cu
 	err := conn.Model(&models.CustomerCase{}).
 		Where("tenant_id = ? AND case_kind = ? AND channel_id = ? AND subject_type = ? AND subject_id = ? AND status IN ?",
 			note.TenantID, Kind, note.ChannelID, note.ThreadType, note.ThreadID, []string{"open", "in_progress"}).
-		Where("id IN (?)", conn.Model(&models.InternalWorkAttachment{}).Select("case_id").
-			Where("tenant_id = ? AND message_id IN ?", note.TenantID, note.MessageIDs)).
+		Where("id IN (?) OR id IN (?)",
+			conn.Model(&models.InternalWorkAttachment{}).Select("case_id").
+				Where("tenant_id = ? AND batch_part_id = '' AND message_id IN ?", note.TenantID, note.MessageIDs),
+			// A retried turn whose photos are already gone still reports
+			// the works it noted.
+			conn.Model(&models.CustomerCaseEvent{}).Select("case_id").
+				Where("tenant_id = ? AND kind = ? AND turn_id = ?", note.TenantID, "note", note.TurnID)).
 		Order("created_at, id").Find(&works).Error
 	if err != nil || len(works) == 0 {
 		return nil, err
 	}
-	var noted []models.CustomerCase
+	var moved []models.CustomerCase
 	for _, work := range works {
-		var existing int64
-		if err := conn.Model(&models.CustomerCaseEvent{}).
-			Where("tenant_id = ? AND case_id = ? AND kind = ? AND turn_id = ?", note.TenantID, work.ID, "note", note.TurnID).
-			Count(&existing).Error; err != nil {
-			return noted, err
-		}
-		if existing == 0 {
-			event := models.CustomerCaseEvent{
+		err := conn.Transaction(func(tx *gorm.DB) error {
+			// Lock the rows so an archive worker either sees them deleted or
+			// its path is queued for removal here.
+			var attachments []models.InternalWorkAttachment
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("tenant_id = ? AND case_id = ? AND batch_part_id = '' AND message_id IN ?", note.TenantID, work.ID, note.MessageIDs).
+				Find(&attachments).Error; err != nil {
+				return err
+			}
+			if len(attachments) > 0 {
+				ids := make([]string, len(attachments))
+				for i, attachment := range attachments {
+					ids[i] = attachment.ID
+				}
+				if err := tx.Where("tenant_id = ? AND id IN ?", note.TenantID, ids).Delete(&models.InternalWorkAttachment{}).Error; err != nil {
+					return err
+				}
+				if err := queueUnreferencedWorkFiles(tx, note.TenantID, attachments); err != nil {
+					return err
+				}
+			}
+			var existing int64
+			if err := tx.Model(&models.CustomerCaseEvent{}).
+				Where("tenant_id = ? AND case_id = ? AND kind = ? AND turn_id = ?", note.TenantID, work.ID, "note", note.TurnID).
+				Count(&existing).Error; err != nil || existing > 0 {
+				return err
+			}
+			return tx.Create(&models.CustomerCaseEvent{
 				ID: pkg.NewUUID(), TenantID: work.TenantID, CaseID: work.ID, Kind: "note",
 				Actor: "bot", ActorName: note.Source, TurnID: note.TurnID,
 				Text: clip(note.Text, 2000), Images: "[]", CreatedAt: note.At,
-			}
-			if err := conn.Create(&event).Error; err != nil {
-				return noted, err
-			}
+			}).Error
+		})
+		if err != nil {
+			return moved, err
 		}
-		noted = append(noted, work)
+		moved = append(moved, work)
 	}
-	return noted, nil
+	return moved, nil
 }

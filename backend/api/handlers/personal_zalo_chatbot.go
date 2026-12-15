@@ -530,6 +530,12 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}})
 			return
 		}
+		if req.ThreadType == personalZaloThreadGroup && personalZaloPhotoTurnClaimed(ctx, req) {
+			// Uncaptioned photos that a complaint recorded from another
+			// member's message already carries: that turn answered for them.
+			c.Status(http.StatusNoContent)
+			return
+		}
 		resolvePersonalZaloQuoteSources(ctx, &req)
 		ctx = engine.WithLangflowUsageLog(ctx, req.TenantID, usage)
 		addressed := req.ThreadType == personalZaloThreadUser || personalZaloGroupMessageAddressed(req, sessionConfig)

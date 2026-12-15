@@ -33,7 +33,7 @@ import (
 // ones that show what the complaint is about. The chosen photos are then
 // claimed for the complaint: an uncaptioned photo turn whose photos all went
 // to a complaint stays quiet, and an internal work that an earlier photo turn
-// opened with those photos gets a note that they belong to the complaint.
+// opened with those photos loses them, with a note saying where they went.
 
 const (
 	// personalZaloCasePhotoPeerWindow bounds how far back photos of other
@@ -406,7 +406,7 @@ func personalZaloCasePhotoClaims(ctx context.Context, chat personalZaloCasePhoto
 
 // finishPersonalZaloCasePhotos runs after a complaint is saved with photos:
 // they are claimed for it, and an open internal work of the chat that holds
-// one of them gets a note that the photo belongs to the complaint. It
+// one of them loses it, with a note that it belongs to the complaint. It
 // returns a line for the staff about such works ("" when none).
 func finishPersonalZaloCasePhotos(ctx context.Context, chat personalZaloCasePhotoChat, turnID, source string, photos []personalZaloCasePhoto, complaint models.CustomerCase) string {
 	if len(photos) == 0 || turnID == "" {
@@ -438,10 +438,10 @@ func finishPersonalZaloCasePhotos(ctx context.Context, chat personalZaloCasePhot
 		described = append(described, "ảnh "+pkg.ToVN(photo.At).Format("15:04")+" của "+who)
 	}
 	note := "Bot xác định " + strings.Join(described, ", ") + " là bằng chứng của khiếu nại #" + ref +
-		", không phải của việc này. Ảnh đã được gắn vào khiếu nại; kiểm tra lại nội dung việc nếu việc được tạo từ ảnh đó."
+		", không phải của việc này, nên đã gỡ ảnh khỏi việc và gắn vào khiếu nại. Kiểm tra lại tên và nội dung việc nếu việc được tạo từ ảnh đó."
 	noteCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	works, err := casework.NotePhotosBelongElsewhere(noteCtx, casework.PhotoNote{
+	works, err := casework.DetachPhotosBelongingElsewhere(noteCtx, casework.PhotoNote{
 		TenantID: chat.TenantID, ChannelID: chat.ChannelID, ThreadType: chat.ThreadType, ThreadID: chat.ThreadID,
 		MessageIDs: ids, TurnID: turnID, Source: source, Text: note, At: time.Now(),
 	})
@@ -455,7 +455,7 @@ func finishPersonalZaloCasePhotos(ctx context.Context, chat personalZaloCasePhot
 	for i, work := range works {
 		refs[i] = "#" + work.DisplayRef()
 	}
-	return "Ảnh của khiếu nại này trước đó đã bị gắn vào việc " + strings.Join(refs, ", ") + "; bot đã ghi chú vào việc đó."
+	return "Ảnh của khiếu nại này trước đó đã bị gắn vào việc " + strings.Join(refs, ", ") + "; bot đã gỡ ảnh khỏi việc đó và ghi chú lại."
 }
 
 // personalZaloPhotoTurnClaimed reports an uncaptioned photo turn whose
