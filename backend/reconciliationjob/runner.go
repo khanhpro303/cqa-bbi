@@ -328,7 +328,7 @@ func (r *round) prepareSender() error {
 			_, text := reconciliation.ScheduledReason(err)
 			return errors.New("kênh gửi đi chưa sẵn sàng: " + text)
 		}
-		if mode == reconciliation.ModeChatbot && r.rn.Personal == nil {
+		if (mode == reconciliation.ModeChatbot || mode == reconciliation.ModeInternbot) && r.rn.Personal == nil {
 			return errors.New("máy chủ chưa kết nối cổng Zalo cá nhân")
 		}
 		r.senderMode = mode
@@ -531,7 +531,13 @@ func (r *round) viaZalo(rc Recipient, keyHash string) outcome {
 	if r.mode == ModeCheck {
 		return outcome{status: StatusReady, filename: info.Filename}
 	}
-	msg := r.rn.compose(r.ctx, r.cfg.Message.Mode, r.cfg.Message.ExtraInstructions, r.letter(rc, false))
+	l := r.letter(rc, false)
+	msg := r.rn.compose(r.ctx, r.cfg.Message.Mode, r.cfg.Message.ExtraInstructions, l)
+	if dest.SupervisorDraft {
+		// Internbot: the supervisors get the file with a draft to pass on,
+		// framed even without a customer message so they know whose it is.
+		msg.Text = internbotDraftMessage(l, dest.CustomerIsGroup, msg.Text)
+	}
 	doc, err := r.rn.fetch(r.ctx, rc.Code, r.year, r.month)
 	if err != nil {
 		out := r.fileProblem(rc.Code, err)

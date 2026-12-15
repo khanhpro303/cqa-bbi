@@ -236,6 +236,13 @@ func personalZaloSessionFlowScope(req personalZaloChatbotRequest, sessionID stri
 }
 
 func planPersonalZaloTurn(ctx context.Context, session personalZaloSessionConfig, req personalZaloChatbotRequest, groupAssistantReply bool) (personalZaloTurn, error) {
+	return planPersonalZaloTurnFor(ctx, session, req, groupAssistantReply, false)
+}
+
+// planPersonalZaloTurnFor is planPersonalZaloTurn. openWithoutKeyword opens
+// a closed 1:1 session without the opening keyword: a customer answering a
+// sales mission's offer, as on the OA (zaloSessionSalesMission).
+func planPersonalZaloTurnFor(ctx context.Context, session personalZaloSessionConfig, req personalZaloChatbotRequest, groupAssistantReply, openWithoutKeyword bool) (personalZaloTurn, error) {
 	group := req.ThreadType == personalZaloThreadGroup
 	if group && !groupAssistantReply && !personalZaloGroupMessageAddressed(req, session) {
 		return personalZaloTurn{}, nil
@@ -272,7 +279,7 @@ func planPersonalZaloTurn(ctx context.Context, session personalZaloSessionConfig
 		return personalZaloTurn{}, err
 	}
 	if active == "" {
-		if !group && strings.Trim(session.SessionKeyword, "; \t\n\r") != "" {
+		if !group && !openWithoutKeyword && strings.Trim(session.SessionKeyword, "; \t\n\r") != "" {
 			return personalZaloTurn{}, nil
 		}
 		active, err = replacePersonalZaloSession(ctx, key, ttl)

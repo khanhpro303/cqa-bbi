@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"math"
 	"strings"
 	"sync"
@@ -317,4 +318,168 @@ func onceTurns(load func() []chatmemory.RecentTurn) func() []chatmemory.RecentTu
 		once.Do(func() { turns = load() })
 		return turns
 	}
+}
+
+// casualDecision is what a 1:1 turn does after the small-talk budget.
+type casualDecision int
+
+const (
+	casualDecisionAgent    casualDecision = iota // the main bot answers
+	casualDecisionBusiness                       // the main bot answers; the turn is business after all
+	casualDecisionSend                           // send the short small-talk reply instead
+	casualDecisionQuiet                          // send nothing
+)
+
+// casualBudgetTurn is one labelled 1:1 turn, from any Zalo channel.
+type casualBudgetTurn struct {
+	TenantID        string
+	ChannelMetadata string
+	WorkKey         string
+	TurnID          string
+	Who             string // sender, for logs
+	TimeoutMinutes  int
+	Intent          string
+	Recent          func() []chatmemory.RecentTurn
+	Message         string
+	Staff           bool
+	Deadline        func() time.Time
+}
+
+// casualBudgetResult is the budget's answer for one turn. Called reports a
+// small-talk model call whose cost the channel logs.
+type casualBudgetResult struct {
+	Decision casualDecision
+	Reply    casualReply
+	Called   bool
+}
+
+// runCasualBudget applies the channel's small-talk budget to a labelled 1:1
+// turn. It is the one implementation behind the OA worker and the personal
+// Zalo bots, so a run of small talk costs and reads the same on every channel.
+func runCasualBudget(ctx context.Context, t casualBudgetTurn) casualBudgetResult {
+	switch t.Intent {
+	case "IN_SCOPE", "OUT_OF_SCOPE":
+		engine.ResetCasualStreak(ctx, t.WorkKey)
+		return casualBudgetResult{}
+	case "CASUAL":
+	default:
+		return casualBudgetResult{}
+	}
+	streak := engine.BumpCasualStreak(ctx, t.WorkKey, t.TurnID, t.TimeoutMinutes)
+	budget := casualBudgetFrom(t.ChannelMetadata)
+	route := routeCasualTurn(streak, budget)
+	if route == casualToAgent {
+		return casualBudgetResult{}
+	}
+	var recent []chatmemory.RecentTurn
+	if t.Recent != nil {
+		recent = t.Recent()
+	}
+	var deadline time.Time
+	if t.Deadline != nil {
+		deadline = t.Deadline()
+	}
+	reply, err := replyToCasualTurn(ctx, t.TenantID, recent, t.Message, t.Staff, casualModeFor(route, streak, budget), deadline)
+	out := casualBudgetResult{Reply: reply, Called: err == nil}
+	switch {
+	case err != nil:
+		// No answer (no provider, timeout, no time left): the main bot
+		// answers, in quiet mode too, so a business turn the classifier
+		// mislabelled is never dropped unchecked.
+		log.Printf("[casual-budget] sender %s: small-talk call failed on turn %d (%v); using the main bot", t.Who, streak, err)
+	case reply.Outcome == casualHandoff:
+		// The second look says this needs the main bot after all (a lookup,
+		// a reply to the bot's question): business from here on.
+		log.Printf("[casual-budget] sender %s: small-talk model handed turn %d to the main bot", t.Who, streak)
+		engine.ResetCasualStreak(ctx, t.WorkKey)
+		out.Decision = casualDecisionBusiness
+	case route == casualToQuiet && reply.Outcome == casualQuietAck:
+		log.Printf("[casual-budget] sender %s: small-talk turn %d in a row (quiet after %d); no reply", t.Who, streak, budget.QuietAfter)
+		out.Decision = casualDecisionQuiet
+	case route == casualToLite && reply.Outcome == casualSend:
+		log.Printf("[casual-budget] sender %s: small-talk turn %d in a row answered with the short prompt", t.Who, streak)
+		out.Decision = casualDecisionSend
+	default:
+		// Unusable or off-format answer: the main bot answers, still as
+		// small talk (no reset).
+		log.Printf("[casual-budget] sender %s: small-talk model answer unusable on turn %d (outcome %d); using the main bot", t.Who, streak, reply.Outcome)
+	}
+	return out
+}
+
+// DirectSmallTalk is a personal Zalo 1:1 turn (Chatbot reply or Internbot
+// draft) checked the way the OA checks its 1:1 turns: the editable 1:1
+// classifier labels it, and a long run of small talk is answered with the
+// short small-talk prompt or not at all, per the channel's budget.
+type DirectSmallTalk struct {
+	TenantID        string
+	ChannelMetadata string
+	WorkKey         string // engine.BuildSessionKey(channel, sender, "")
+	TurnID          string // the Zalo message id
+	SenderID        string
+	TimeoutMinutes  int
+	Recent          []chatmemory.RecentTurn
+	Message         string
+	Context         string // quoted message and the like, appended to the classifier input
+	Staff           bool
+	Deadline        time.Time // latest end of a small-talk call; zero skips the call
+}
+
+// DirectSmallTalkResult says how to answer. Reply set: send it instead of the
+// main bot. Quiet: send nothing. Otherwise the main bot answers. Usage and
+// Prompt describe a small-talk model call (Called) for the cost log.
+type DirectSmallTalkResult struct {
+	Label  string
+	Reply  string
+	Quiet  bool
+	Called bool
+	Usage  engine.LangflowResult
+	Prompt string
+}
+
+// AnswerDirectSmallTalk classifies a 1:1 turn and applies the small-talk
+// budget. Without a classifier answer the turn is business (main bot).
+func AnswerDirectSmallTalk(ctx context.Context, t DirectSmallTalk) DirectSmallTalkResult {
+	recent := func() []chatmemory.RecentTurn { return t.Recent }
+	label, err := classifyMessageIntent(ctx, t.TenantID, t.Message, recent, t.Context, false)
+	if err != nil || label == "" {
+		label = "IN_SCOPE"
+	}
+	if keepOrderConversation(ctx, t.TenantID, t.WorkKey, label) {
+		label = "IN_SCOPE"
+	}
+	res := runCasualBudget(ctx, casualBudgetTurn{
+		TenantID: t.TenantID, ChannelMetadata: t.ChannelMetadata, WorkKey: t.WorkKey, TurnID: t.TurnID,
+		Who: t.SenderID, TimeoutMinutes: t.TimeoutMinutes, Intent: label, Recent: recent,
+		Message: t.Message, Staff: t.Staff, Deadline: func() time.Time { return t.Deadline },
+	})
+	out := DirectSmallTalkResult{Label: label, Called: res.Called}
+	if res.Called {
+		out.Usage, out.Prompt = res.Reply.Result, res.Reply.Prompt
+	}
+	switch res.Decision {
+	case casualDecisionBusiness:
+		out.Label = "IN_SCOPE"
+	case casualDecisionSend:
+		out.Reply = res.Reply.Text
+	case casualDecisionQuiet:
+		out.Quiet = true
+	}
+	return out
+}
+
+// DirectSmallTalkDeadline is the latest a personal Zalo small-talk call may
+// end: casualReplyTimeout from now, and early enough that the main bot still
+// fits before ctx's deadline if the call does not settle the turn.
+func DirectSmallTalkDeadline(ctx context.Context, now time.Time, reserve time.Duration) time.Time {
+	deadline := now.Add(casualReplyTimeout)
+	if end, ok := ctx.Deadline(); ok {
+		if limit := end.Add(-reserve); limit.Before(deadline) {
+			deadline = limit
+		}
+	}
+	if !deadline.After(now.Add(time.Second)) {
+		return time.Time{}
+	}
+	return deadline
 }

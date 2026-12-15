@@ -201,6 +201,11 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 			writeModel(`{"existing_order":false}`)
 			return
 		}
+		if strings.Contains(system, "Chatbot doanh nghiệp BBI") {
+			// The OA's 1:1 small-talk check: these 1:1 turns are business.
+			writeModel(`{"label":"IN_SCOPE"}`)
+			return
+		}
 		classifierCalls.Add(1)
 		if !strings.Contains(system, "Xác định tin mới đang đáp lại ai") {
 			t.Error("the classifier prompt did not include the contextual decision rule")

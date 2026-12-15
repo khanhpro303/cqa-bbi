@@ -54,9 +54,24 @@ func personalZaloComplaintGuide(ctx context.Context, req personalZaloChatbotRequ
 	return guide
 }
 
+// personalZaloCRMGroupComplaintGuide is the complaint guide of a chat linked
+// to a CRM group: the open cases listed are the group's own, as the OA lists
+// them for the group's members (the reply goes to that customer's group).
+func personalZaloCRMGroupComplaintGuide(ctx context.Context, req personalZaloChatbotRequest, customerCode string) string {
+	guide := customercases.BotContext(ctx, req.TenantID, req.ChannelID, "group", req.ThreadID, customerCode, func(cases string) string {
+		return engine.BuildTaskPrompt(req.TenantID, engine.PromptComplaintBot, map[string]string{"cases": cases})
+	})
+	guide += "\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZComplaintRules)
+	return guide + "\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZComplaintGroup)
+}
+
 func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key string, req personalZaloChatbotRequest, identity personalZaloERPIdentity, target personalZaloComplaintTarget, staffGroupComplaint bool) error {
+	// A native agent records complaints in process, as on the OA; a
+	// Langflow flow needs the tenant's own flow and key.
 	_, source := g.flow.FlowFor(identity.AgentType)
-	if g.flowID == "" || key == "" || source != engine.LangflowSourceTenant || g.flow.APIKeySource != engine.LangflowSourceTenant {
+	native := g.flowID == agents.RuntimeNative
+	if g.flowID == "" || key == "" ||
+		(!native && (source != engine.LangflowSourceTenant || g.flow.APIKeySource != engine.LangflowSourceTenant)) {
 		return nil
 	}
 	p := engine.GroupPermissionContext{
@@ -74,16 +89,20 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 		identity.AgentType == "public" && identity.CRMGroupID != ""
 	attachPersonalZaloComplaintGrant(&p, req, staffGroup)
 	p.Simulate = g.simulate
-	if p.Simulate && identity.CRMGroupID != "" {
+	// A chat linked to a CRM group files its complaints under the group and
+	// its mã KH, as the OA does for a CRM group's members. Chatbot replies
+	// and Internbot simulations alike.
+	if identity.CRMGroupID != "" && req.ThreadType == personalZaloThreadGroup && !staffGroup {
 		group, err := resolvePersonalZaloIdentityPermissions(ctx, req, identity)
 		if err != nil {
 			return err
 		}
-		if group.CustomerCode == "" {
+		if group.CustomerCode != "" {
+			p.ComplaintCRMGroupID, p.ComplaintCustomerCode = identity.CRMGroupID, group.CustomerCode
+			g.complaintCRMCode = group.CustomerCode
+		} else if p.Simulate {
 			return nil
 		}
-		p.ComplaintCRMGroupID, p.ComplaintCustomerCode = identity.CRMGroupID, group.CustomerCode
-		g.complaintCRMCode = group.CustomerCode
 	}
 	if identity.AgentType == "private" && req.ThreadType == personalZaloThreadUser {
 		p.ComplaintStaffID = identity.ID
@@ -111,6 +130,8 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 			// target.code passed complaintCodeFormat, so it is a plain code.
 			g.complaintGuide += "\n" + engine.BuildTaskPrompt(req.TenantID, engine.PromptPZStaffCode, map[string]string{"customer_code": target.code})
 		}
+	} else if p.ComplaintCRMGroupID != "" {
+		g.complaintGuide = personalZaloCRMGroupComplaintGuide(ctx, req, p.ComplaintCustomerCode)
 	} else {
 		g.complaintGuide = personalZaloComplaintGuide(ctx, req, p.CustomerCode)
 	}

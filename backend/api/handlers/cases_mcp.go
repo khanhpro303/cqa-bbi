@@ -159,7 +159,7 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		}
 		r.TurnID, r.Retry = p.ComplaintTurnID, true
 	}
-	if p.Simulate && p.ComplaintCRMGroupID != "" {
+	if p.PersonalZalo && p.ComplaintCRMGroupID != "" && p.ZaloGroupID != "" {
 		current, err := engine.ResolvePersonalZaloGroupERPPermissions(ctx, p.TenantID, p.ChannelID, p.ZaloUserID, p.ZaloGroupID, p.ComplaintCRMGroupID)
 		if err != nil || current.CustomerCode == "" || current.CustomerCode != p.ComplaintCustomerCode {
 			return customercases.Report{}, "Liên kết khách hàng của nhóm đã thay đổi."

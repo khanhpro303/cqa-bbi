@@ -35,6 +35,10 @@ type Target struct {
 	GroupID           string
 	Mode              string
 	RequestedCode     string // Optional code from the authenticated current message.
+	// SupervisorDraft marks a scheduled send through an Internbot channel:
+	// the file goes to the supervisor group as a draft, never to the
+	// customer, so the customer's chat need not accept bot replies.
+	SupervisorDraft bool `json:",omitempty"`
 }
 
 type Access struct {
@@ -160,6 +164,9 @@ func channelAllowsReconciliation(channel models.Channel, target Target) bool {
 	if channel.Metadata != "" && json.Unmarshal([]byte(channel.Metadata), &metadata) != nil {
 		return false
 	}
+	if target.Mode == ModeInternbot && target.SupervisorDraft {
+		return internbotDraftReady(channel)
+	}
 	if target.Mode == ModeInternbot {
 		// The reconciliation skill delivers to the source thread. Internbot
 		// group turns use supervisor-only replies, so that delivery is denied.
@@ -176,6 +183,25 @@ func channelAllowsReconciliation(channel models.Channel, target Target) bool {
 	}
 	return metadata.SyncScope != "group"
 }
+
+// internbotSupervisorGroup is the supervisor group of a channel running
+// Internbot, or "" when the channel does not run it or is not set up.
+func internbotSupervisorGroup(channel models.Channel) string {
+	var metadata struct {
+		Mode              string `json:"chatbot_mode"`
+		InternbotEnabled  bool   `json:"internbot_enabled"`
+		InternbotVersion  string `json:"internbot_config_version"`
+		SupervisorGroupID string `json:"supervisor_group_id"`
+	}
+	if channel.Metadata == "" || json.Unmarshal([]byte(channel.Metadata), &metadata) != nil ||
+		metadata.Mode != "internbot" || !metadata.InternbotEnabled || metadata.InternbotVersion == "" ||
+		!personalIDPattern.MatchString(metadata.SupervisorGroupID) || metadata.SupervisorGroupID == channel.ExternalID {
+		return ""
+	}
+	return metadata.SupervisorGroupID
+}
+
+func internbotDraftReady(channel models.Channel) bool { return internbotSupervisorGroup(channel) != "" }
 
 func checkChatbotApproval(tx *gorm.DB, target Target) error {
 	threadType, threadID := "user", target.SenderID

@@ -15,6 +15,15 @@ const (
 	PromptCRMCampaignOfferImageCaption = "crm_campaign_offer_image_caption"
 )
 
+// Message templates for the other CRM campaigns sent through personal Zalo
+// in Internbot mode (and the image captions of a broadcast), so personal
+// Zalo delivers every campaign kind the OA does.
+const (
+	PromptCRMCampaignBroadcastDraft        = "crm_campaign_broadcast_internbot_draft"
+	PromptCRMCampaignBroadcastImageCaption = "crm_campaign_broadcast_image_caption"
+	PromptCRMCampaignDebtDraft             = "crm_campaign_debt_internbot_draft"
+)
+
 // CRMCampaignOfferFormat is the fixed part of the offer prompt: the code
 // checks the length and plain-text shape of the answer.
 const CRMCampaignOfferFormat = `Trả về đúng phần thân tin nhắn bằng văn bản thường: không lời chào (hệ thống tự thêm), không @tag, không Markdown, không ngoặc nhọn, tối đa 900 ký tự.
@@ -92,6 +101,56 @@ Nhân viên gửi nội dung dưới đây vào nhóm "{nhom}" của khách.
 			{Name: "san_pham", Description: "Mã và dòng sản phẩm đang chào", Example: "FF800 · Mũ fullface"},
 			{Name: "so", Description: "Thứ tự ảnh", Example: "1"},
 			{Name: "tong", Description: "Tổng số ảnh", Example: "2"},
+		},
+	},
+	{
+		Key:   PromptCRMCampaignBroadcastDraft,
+		Group: "crm",
+		Kind:  TaskKindMessage,
+		Title: "Chiến dịch thường qua Internbot: khung bản nháp",
+		Description: "Chiến dịch gửi tin thường qua Zalo cá nhân đang chạy Internbot: bot không nhắn khách mà gửi bản nháp này vào nhóm giám thị để nhân viên chuyển vào nhóm khách. " +
+			"Đây là tin gửi nhân viên, không phải prompt cho AI. Phải giữ {noi_dung}. Ảnh của chiến dịch (nếu có) được gửi thành tin riêng ngay sau bản nháp.",
+		Instructions: `[Internbot] BẢN NHÁP CHIẾN DỊCH · {chien_dich} · KH {ma_kh}
+Nhân viên gửi nội dung dưới đây vào nhóm "{nhom}" của khách.
+{neu_co_anh}Kèm {so_anh} ảnh ngay sau tin này.
+
+{noi_dung}`,
+		Required: []string{"{noi_dung}"},
+		Placeholders: []TaskPlaceholder{
+			{Name: "chien_dich", Description: "Tên chiến dịch", Example: "Khuyến mãi tháng 12"},
+			{Name: "ma_kh", Description: "Mã khách (mã KH) của nhóm", Example: "S062"},
+			{Name: "nhom", Description: "Tên nhóm CRM của khách", Example: "BBI - Minh Phát"},
+			{Name: "so_anh", Description: "Số ảnh gửi kèm", Example: "2"},
+			{Name: "neu_co_anh", Description: "Đặt ở đầu một dòng: dòng đó chỉ hiện khi có ảnh gửi kèm (mã này không in ra)", Line: true},
+			{Name: "noi_dung", Description: "Nội dung tin của chiến dịch (hoặc tin nhắc lại)", Example: "BBI gửi anh chị chương trình tháng 12..."},
+		},
+	},
+	{
+		Key:          PromptCRMCampaignBroadcastImageCaption,
+		Group:        "crm",
+		Kind:         TaskKindMessage,
+		Title:        "Chiến dịch thường qua Zalo cá nhân: chú thích ảnh",
+		Description:  "Zalo cá nhân gửi mỗi ảnh của chiến dịch thường thành một tin riêng, có dòng chú thích này. Không được để trống. Zalo OA gửi ảnh không chú thích.",
+		Instructions: `{chien_dich} ({so}/{tong})`,
+		Placeholders: []TaskPlaceholder{
+			{Name: "chien_dich", Description: "Tên chiến dịch", Example: "Khuyến mãi tháng 12"},
+			{Name: "so", Description: "Thứ tự ảnh", Example: "1"},
+			{Name: "tong", Description: "Tổng số ảnh", Example: "2"},
+		},
+	},
+	{
+		Key:   PromptCRMCampaignDebtDraft,
+		Group: "crm",
+		Kind:  TaskKindMessage,
+		Title: "Nhắc công nợ qua Internbot: khung bản nháp",
+		Description: "Chiến dịch nhắc công nợ gửi qua Zalo cá nhân đang chạy Internbot: bot gửi bản nháp này vào nhóm giám thị để nhân viên chuyển cho khách. " +
+			"Đây là tin gửi nhân viên, không phải prompt cho AI. Phải giữ {noi_dung}.",
+		Instructions: `[Internbot] BẢN NHÁP NHẮC CÔNG NỢ · KH {ma_kh}
+{noi_dung}`,
+		Required: []string{"{noi_dung}"},
+		Placeholders: []TaskPlaceholder{
+			{Name: "ma_kh", Description: "Mã khách (mã KH) nhận tin", Example: "S062"},
+			{Name: "noi_dung", Description: "Tin nhắc công nợ đã soạn", Example: "Dạ BBI xin gửi anh chị công nợ đến ngày..."},
 		},
 	},
 }

@@ -239,13 +239,28 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var flowCalls atomic.Int32
+	var flowCalls, guestERPCalls atomic.Int32
+	guestERPQuestions := map[string]bool{"Báo giá LS2 FF901": true, "Còn hàng không?": true,
+		"Đơn hàng của tôi tới đâu?": true, "Xem công nợ": true, "Kiểm tra đơn hàng giúp em ạ": true}
 	var sessionDuringERP atomic.Value
 	var pauseOnNextTurn atomic.Bool
 	mcp := ERPMCPHandler()
 	flow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			_, _ = fmt.Fprint(w, `{"data":{"nodes":[{"id":"Agent-fixture","data":{"node":{"template":{"system_prompt":{}}}}}]}}`)
+			return
+		}
+		// The guest prompt, not a keyword list, turns an ERP question into
+		// the verification marker. Those calls are counted on their own.
+		raw, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		var peek struct {
+			Text string `json:"input_value"`
+		}
+		_ = json.Unmarshal(raw, &peek)
+		if !staffVerified.Load() && !customerVerified.Load() && guestERPQuestions[peek.Text] {
+			guestERPCalls.Add(1)
+			_, _ = fmt.Fprintf(w, `{"outputs":[{"outputs":[{"results":{"message":{"text":%q}}}]}]}`, engine.GuestVerificationMarker)
 			return
 		}
 		flowCalls.Add(1)
@@ -371,7 +386,8 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				t.Error("Langflow did not get the input photo description")
 			}
 		} else if token != "" || (!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nTra giúp sản phẩm") &&
-			!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nĐúng rồi ạ")) ||
+			!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nĐúng rồi ạ") &&
+			!strings.HasSuffix(input.Text, "Tin nhắn hiện tại:\nHello")) ||
 			!strings.Contains(input.Text, "XỬ LÝ TIN NỐI TIẾP TRÊN ZALO") {
 			t.Error("legacy Langflow turn unexpectedly changed")
 		}
@@ -573,8 +589,9 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	for i, question := range []string{"Báo giá LS2 FF901", "Còn hàng không?", "Đơn hàng của tôi tới đâu?", "Xem công nợ"} {
 		fresh.RequestID, fresh.Text = fmt.Sprintf("guest-erp-%d", i), question
 		if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusOK ||
-			!strings.Contains(response.Body.String(), engine.GuestKnowledgeVerificationReply) || flowCalls.Load() != 0 {
-			t.Fatalf("guest ERP request %q: status=%d calls=%d body=%s", question, response.Code, flowCalls.Load(), response.Body)
+			!strings.Contains(response.Body.String(), engine.GuestKnowledgeVerificationReply) || flowCalls.Load() != 0 ||
+			guestERPCalls.Load() != int32(i+1) {
+			t.Fatalf("guest ERP request %q: status=%d calls=%d/%d body=%s", question, response.Code, flowCalls.Load(), guestERPCalls.Load(), response.Body)
 		}
 	}
 	channel.Metadata = `{"session_keyword":" ; \u00a0 ","session_timeout_minutes":7}`
@@ -590,9 +607,11 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	tenantCredentials.Store(false)
 	customerVerified.Store(true)
 	fresh.RequestID, fresh.Text = "public-greeting", "Hello"
+	// A greeting reaches the agent like any other message, as on the OA:
+	// no word list answers it with a fixed text.
 	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusOK ||
-		!strings.Contains(response.Body.String(), personalZaloDirectGreeting("public")) || flowCalls.Load() != 1 {
-		t.Fatalf("a greeting must receive the public welcome without calling Langflow (status=%d, calls=%d)", response.Code, flowCalls.Load())
+		strings.Contains(response.Body.String(), personalZaloDirectGreeting("public")) || flowCalls.Load() != 2 {
+		t.Fatalf("a greeting must be answered by the agent (status=%d, calls=%d, body=%s)", response.Code, flowCalls.Load(), response.Body)
 	}
 	fresh.Text = "Đúng rồi ạ"
 	fresh.RequestID = "valid-turn"
@@ -606,14 +625,14 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"reply":"Dạ, em ghi nhận anh/chị chọn màu đen ạ."`) || strings.Contains(response.Body.String(), `"images"`) {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusConflict || flowCalls.Load() != 2 {
+	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusConflict || flowCalls.Load() != 3 {
 		t.Fatalf("replay status=%d, Langflow calls=%d", response.Code, flowCalls.Load())
 	}
 	fresh.RecentMessages = nil
 	fresh.Text = "Tra giúp sản phẩm"
 	pauseOnNextTurn.Store(true)
 	fresh.RequestID, fresh.MessageID = "paused-turn", "msg-2"
-	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusNoContent || flowCalls.Load() != 3 {
+	if response := submit(fresh, secret, gatewaySecret); response.Code != http.StatusNoContent || flowCalls.Load() != 4 {
 		t.Fatalf("paused status=%d, Langflow calls=%d", response.Code, flowCalls.Load())
 	}
 
@@ -701,10 +720,11 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	customerVerified.Store(false)
 	guestERP := fresh
 	guestERP.RequestID, guestERP.MessageID, guestERP.Text = "guest-erp-with-handover", "msg-guest-erp", "Kiểm tra đơn hàng giúp em ạ"
-	beforeGuestERP := flowCalls.Load()
+	beforeGuestERP, beforeGuestAgent := flowCalls.Load(), guestERPCalls.Load()
 	if response := submit(guestERP, secret, gatewaySecret); response.Code != http.StatusOK ||
-		!strings.Contains(response.Body.String(), engine.GuestKnowledgeVerificationReply) || flowCalls.Load() != beforeGuestERP {
-		t.Fatalf("guest ERP must ask for verification before calling Langflow: status=%d body=%s", response.Code, response.Body.String())
+		!strings.Contains(response.Body.String(), engine.GuestKnowledgeVerificationReply) || flowCalls.Load() != beforeGuestERP ||
+		guestERPCalls.Load() != beforeGuestAgent+1 {
+		t.Fatalf("guest ERP must get the agent's verification answer: status=%d body=%s", response.Code, response.Body.String())
 	}
 	guestHandover := fresh
 	guestHandover.RequestID, guestHandover.MessageID, guestHandover.Text = "guest-handover", "msg-guest-handover", gobyQuestion

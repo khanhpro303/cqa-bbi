@@ -1,12 +1,10 @@
 package workers
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
 
-	"github.com/vietbui/chat-quality-agent/chatmemory"
 )
 
 func TestUnansweredHandoverAction(t *testing.T) {
@@ -47,26 +45,10 @@ func TestUnansweredCustomerReplyDistinguishesNoStaffFromFailedDelivery(t *testin
 	}
 }
 
-func TestCurrentOrderFollowupUsesSenderOrderContext(t *testing.T) {
-	recent := []chatmemory.RecentTurn{
-		{Speaker: "Khách", Text: "Mình có đang có đơn hàng nào sắp giao không?"},
-		{Speaker: "Bot", Text: "Chọn khoảng thời gian cần tra."},
-		{Speaker: "Khách", Text: "3 ngày gần đây"},
-		{Speaker: "Bot", Text: "Anh/chị không có đơn hàng nào trong 3 ngày gần đây."},
-	}
-	const followup = "Luôn mặc định trả lời kết quả của hiện tại"
-	if !isCurrentOrderFollowup(followup, recent) || isCurrentOrderFollowup(followup, nil) {
-		t.Fatal("the preference needs the sender's recent order question")
-	}
-	if isCurrentOrderFollowup(followup, []chatmemory.RecentTurn{{Speaker: "Bot", Text: "Có đơn hàng nào?"}}) {
-		t.Fatal("a bot-only mention must not establish the sender's order context")
-	}
-	if got, err := classifyMessageIntent(context.Background(), "", followup, func() []chatmemory.RecentTurn { return recent }, "", true); err != nil || got != "IN_SCOPE" {
-		t.Fatalf("order followup got %q, %v", got, err)
-	}
-	if isCurrentOrderFollowup("Luôn mặc định xem giá Bitcoin hiện tại", recent) ||
-		isExplicitERPLookup("Giá Bitcoin hiện tại bao nhiêu?") ||
-		parseMessageIntent("{\"label\":\"OUT_OF_SCOPE\"}", "giá Bitcoin") != "OUT_OF_SCOPE" {
+// Whether a message is in scope is the classifier's answer (no keyword
+// shortcut), and an unrelated pricing question can still be OUT_OF_SCOPE.
+func TestUnrelatedPricingQuestionCanBeOutOfScope(t *testing.T) {
+	if parseMessageIntent("{\"label\":\"OUT_OF_SCOPE\"}", "giá Bitcoin") != "OUT_OF_SCOPE" {
 		t.Fatal("an unrelated pricing question must remain eligible for OUT_OF_SCOPE")
 	}
 }

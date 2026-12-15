@@ -54,7 +54,21 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 
 	resolvePersonalZaloQuoteSources(ctx, &req)
 	readPersonalZaloTurnImages(ctx, ai.cfg, &req)
-	plan := personalZaloAgentPlan(ctx, req, identity)
+	// Staff small talk costs and reads as it does with the OA bot.
+	session, err := parsePersonalZaloSessionConfig(channel, ai.cfg)
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	if smallTalk := personalZaloDirectSmallTalk(ctx, channel, session, req, identity); smallTalk.Quiet {
+		return http.StatusNoContent
+	} else if smallTalk.Reply != "" {
+		if status := recheckInternbotStaffReply(ctx, req, mode); status != http.StatusOK {
+			return status
+		}
+		writePersonalZaloDirectReply(c, ai.cfg.EncryptionKey, req, gin.H{"reply": clipPersonalZaloInternbotText(smallTalk.Reply, personalZaloTextLimit)}, identity, personalZaloDirectGrant{})
+		return c.Writer.Status()
+	}
+	plan := ai.routeDraftAgent(ctx, channel, req, personalZaloAgentPlan(ctx, req, identity))
 	complaints := customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
 	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
 	lines := internbotConversationLines(ctx, channel, req)
@@ -123,21 +137,8 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	}
 	reply = clipPersonalZaloInternbotText(reply, personalZaloTextLimit)
 
-	// Repeat the Internbot checks right before answering.
-	latest, latestMode, err := personalZaloInternbotChannel(ctx, req)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return http.StatusNoContent
-	}
-	if err != nil {
-		return http.StatusServiceUnavailable
-	}
-	if latestMode.Version != mode.Version {
-		return http.StatusNoContent
-	}
-	if eligible, err := personalZaloInternbotEligible(ctx, latest, req, latestMode); err != nil {
-		return http.StatusServiceUnavailable
-	} else if !eligible {
-		return http.StatusNoContent
+	if status := recheckInternbotStaffReply(ctx, req, mode); status != http.StatusOK {
+		return status
 	}
 
 	response := gin.H{"reply": reply}
@@ -158,6 +159,27 @@ func (ai personalZaloAI) replyInternbotStaff(c *gin.Context, ctx context.Context
 	}
 	writePersonalZaloDirectReply(c, ai.cfg.EncryptionKey, req, response, identity, result.grant)
 	return c.Writer.Status()
+}
+
+// recheckInternbotStaffReply repeats the Internbot checks right before
+// answering: http.StatusOK when the reply may still go out.
+func recheckInternbotStaffReply(ctx context.Context, req personalZaloChatbotRequest, mode personalZaloInternbotConfig) int {
+	latest, latestMode, err := personalZaloInternbotChannel(ctx, req)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return http.StatusNoContent
+	}
+	if err != nil {
+		return http.StatusServiceUnavailable
+	}
+	if latestMode.Version != mode.Version {
+		return http.StatusNoContent
+	}
+	if eligible, err := personalZaloInternbotEligible(ctx, latest, req, latestMode); err != nil {
+		return http.StatusServiceUnavailable
+	} else if !eligible {
+		return http.StatusNoContent
+	}
+	return http.StatusOK
 }
 
 // checkPersonalZaloInternbotStaffDelivery authorizes the gateway to send, on

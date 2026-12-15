@@ -1391,6 +1391,8 @@ export default {
   campaign_follow_up_error_internal_group_confirmation_required: 'Xác nhận nhóm chỉ có nhân viên công ty.',
   campaign_follow_up_error_internal_target_unavailable: 'Kênh hoặc nhóm này không còn đủ điều kiện cho chatbot trợ lý nội bộ.',
   campaign_follow_up_watch_disabled: 'Chưa thể kích hoạt: hãy bật theo dõi đơn hàng hoặc bảng kê Cloudify tương ứng trong AI Engine.',
+  campaign_broadcast_personal_hint: "Zalo cá nhân gửi tin vào nhóm của khách khi tài khoản chạy Chatbot, hoặc gửi bản nháp vào nhóm giám thị khi chạy Internbot. Chỉ chọn được nhóm đồng bộ từ tài khoản này và đã gắn mã KH. Zalo cá nhân không hỗ trợ tag thành viên.",
+  campaign_broadcast_error_personal_group_unavailable: "Có nhóm không thuộc tài khoản Zalo cá nhân đã chọn hoặc chưa gắn mã KH.",
   campaign_channel_personal_suffix: "(Zalo cá nhân)",
   campaign_debt_section: "Nhắc công nợ",
   campaign_debt_intro: "Đến giờ trong lịch gửi, CRM đọc công nợ của từng mã khách hàng gắn với nhóm (theo cấu hình tác vụ Báo cáo công nợ) và gửi tối đa một tin cho mỗi khách mỗi lần: ưu tiên quá hạn, rồi đến hạn hôm nay, rồi sắp đến hạn. Kênh Zalo cá nhân ở chế độ Internbot sẽ gửi bản nháp vào nhóm giám sát.",

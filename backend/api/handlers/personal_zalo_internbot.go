@@ -22,6 +22,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/orderactions"
 	"github.com/vietbui/chat-quality-agent/pkg"
+	"github.com/vietbui/chat-quality-agent/salesmissions"
 	"github.com/vietbui/chat-quality-agent/workers"
 	"gorm.io/gorm"
 )
@@ -230,6 +231,27 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		label = workers.ClassifyPersonalZaloGroupTurn(ctx, req.TenantID,
 			internbotGroupClassifierInput(req, classifierLines))
 	}
+	// A 1:1 customer turn gets the OA's small-talk check, as a Chatbot reply
+	// does: a long run of small talk is drafted with the short prompt, or
+	// not drafted at all.
+	var smallTalk workers.DirectSmallTalkResult
+	if !linked && req.ThreadType == personalZaloThreadUser && !requestedHandover && identity.AgentType == agents.TierPublic &&
+		!salesmissions.Negotiating(ctx, req.TenantID, personalZaloIdentityCodes(req.TenantID, identity)) {
+		session, err := parsePersonalZaloSessionConfig(channel, ai.cfg)
+		if err != nil {
+			return http.StatusServiceUnavailable
+		}
+		smallTalk = personalZaloDirectSmallTalk(ctx, channel, session, req, identity)
+		if smallTalk.Quiet || smallTalk.Reply != "" {
+			label = "CASUAL"
+		}
+	}
+	if !linked && label != "CASUAL" {
+		// The channel's coordinator picks the agent for the draft, as it
+		// does for a Chatbot reply and on the OA.
+		plan = ai.routeDraftAgent(ctx, channel, req, plan)
+		complaints = customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
+	}
 	handover := !linked && !complaints && (requestedHandover || label == "HANDOVER")
 	if !linked && label != "CASUAL" && !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
 		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)
@@ -243,6 +265,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 			log.Printf("[internbot] read simulated complaints: %v", simulationErr)
 		}
 	}
+	result.reply = smallTalk.Reply
 	staffAction := permissionAction
 	productRequest, modelStaffWork := false, false
 	if permissionAction != "" {

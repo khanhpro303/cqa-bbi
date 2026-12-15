@@ -280,9 +280,6 @@ func includesCustomerCode(codes []string, primary, want string, exactMA bool) bo
 
 func classifyOrderApproval(ctx context.Context, cfg *config.Config, tenantID, code, text string) (bool, error) {
 	text = channels.NormalizeGMFMessageText(text)
-	if isDirectOrderApproval(text, code) {
-		return true, nil
-	}
 	resolved, err := engine.ResolveTenantAIProvider(tenantID, cfg, engine.AITaskOrderApproval)
 	if err != nil || resolved.Client == nil {
 		return false, err
@@ -302,19 +299,4 @@ func classifyOrderApproval(ctx context.Context, cfg *config.Config, tenantID, co
 		return false, err
 	}
 	return strings.TrimSpace(result.Content) == "CONFIRMED", nil
-}
-
-func isDirectOrderApproval(text, code string) bool {
-	text = strings.ToLower(strings.TrimSpace(text))
-	text = strings.TrimRight(text, ".!")
-	text = strings.TrimSpace(text)
-	// Exact short forms also work when the tenant has no available LLM.
-	if code != "" {
-		text = strings.TrimSpace(strings.TrimSuffix(text, " "+strings.ToLower(code)))
-	}
-	switch text {
-	case "ok", "okay", "oke", "ok ạ", "ok em", "ok nha", "duyệt", "duyệt đơn", "đồng ý", "chốt đơn":
-		return true
-	}
-	return false
 }

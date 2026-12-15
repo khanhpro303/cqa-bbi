@@ -47,34 +47,6 @@ import (
 // throwaway acknowledgements ("ok", "dạ") the prompt teaches it to skip.
 var disambiguationReplyPattern = regexp.MustCompile(`^\s*(?:[1-9]|SP\d{6}[a-zA-Z_]{0,4})\s*$`)
 
-// productCodePattern matches model/SKU-like tokens: letters followed by digits
-// (FF805, SP000123, LS2), optionally with a trailing letter suffix.
-var productCodePattern = regexp.MustCompile(`(?i)(^|[^\p{L}\d])\p{L}{1,5}\d{2,7}\p{L}{0,4}([^\p{L}\d]|$)`)
-
-// businessKeywords are lowercase phrases that only appear in ERP lookups.
-var businessKeywords = []string{
-	"tồn", "còn hàng", "hết hàng", "giá", "bao nhiêu tiền", "đơn hàng", "công nợ",
-	"mã sp", "mã sản phẩm", "sku", "size", "màu",
-}
-
-// isObviousBusinessQuery reports whether text is unmistakably an ERP question,
-// so the intent classifier can skip the LLM.
-func isObviousBusinessQuery(text string) bool {
-	t := strings.ToLower(strings.TrimSpace(text))
-	if t == "" {
-		return false
-	}
-	if productCodePattern.MatchString(t) {
-		return true
-	}
-	for _, kw := range businessKeywords {
-		if strings.Contains(t, kw) {
-			return true
-		}
-	}
-	return false
-}
-
 // isDisambiguationReply reports whether the given user text should bypass
 // the CASUAL/HANDOVER intent classifier and be treated as IN_SCOPE because
 // it is structurally a follow-up to an earlier product disambiguation list.
@@ -2262,55 +2234,32 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// Only a task's first attempt applies the budget: a retry answers as
 		// before this feature, so it can never skew or wipe a newer run.
 		if matchedGroup.ZaloGroupID == "" && turnContext == "" && casualBudgetActive(ctx) {
-			switch intent {
-			case "IN_SCOPE", "OUT_OF_SCOPE":
-				engine.ResetCasualStreak(ctx, workKey)
-			case "CASUAL":
-				turnID := casualTurnID(ctx, payload.Message.MsgID)
-				streak := engine.BumpCasualStreak(ctx, workKey, turnID, meta.SessionTimeout)
-				budget := casualBudgetFrom(matchedChannel.Metadata)
-				route := routeCasualTurn(streak, budget)
-				if route == casualToAgent {
-					break
+			casual := runCasualBudget(ctx, casualBudgetTurn{
+				TenantID: matchedChannel.TenantID, ChannelMetadata: matchedChannel.Metadata, WorkKey: workKey,
+				TurnID: casualTurnID(ctx, payload.Message.MsgID), Who: payload.Sender.ID, TimeoutMinutes: meta.SessionTimeout,
+				Intent: intent, Recent: history, Message: userText, Staff: isWhitelisted,
+				Deadline: func() time.Time { return casualCallDeadline(turnStart, time.Now()) },
+			})
+			if casual.Called && (casual.Reply.Result.HasUsage || casual.Reply.Result.ReportedCostUSD != nil) {
+				casualAgentType := "public"
+				if isWhitelisted {
+					casualAgentType = "private"
 				}
-				reply, err := replyToCasualTurn(ctx, matchedChannel.TenantID, history(), userText, isWhitelisted,
-					casualModeFor(route, streak, budget), casualCallDeadline(turnStart, time.Now()))
-				if err == nil && (reply.Result.HasUsage || reply.Result.ReportedCostUSD != nil) {
-					casualAgentType := "public"
-					if isWhitelisted {
-						casualAgentType = "private"
-					}
-					go logChatbotAIUsage(matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, whitelistRec.Name, casualAgentType, "", "", engine.PromptCasualReply, reply.Result, reply.Prompt, reply.Text)
+				go logChatbotAIUsage(matchedChannel.TenantID, matchedChannel.ID, payload.Sender.ID, whitelistRec.Name, casualAgentType, "", "", engine.PromptCasualReply, casual.Reply.Result, casual.Reply.Prompt, casual.Reply.Text)
+			}
+			switch casual.Decision {
+			case casualDecisionBusiness:
+				// Business from here on, including the variant-line lock.
+				intent, classified = "IN_SCOPE", "IN_SCOPE"
+			case casualDecisionQuiet:
+				return nil
+			case casualDecisionSend:
+				// Always as plain text: never let model output become a
+				// Zalo message template.
+				if err := adapter.SendTextMessage(ctx, payload.Sender.ID, casual.Reply.Text); err != nil {
+					return fmt.Errorf("failed to send small-talk reply to Zalo: %w", err)
 				}
-				switch {
-				case err != nil:
-					// No answer (no provider, timeout, no time left): the main
-					// bot answers, in quiet mode too, so a business turn the
-					// classifier mislabelled is never dropped unchecked.
-					log.Printf("[casual-budget] sender %s: small-talk call failed on turn %d (%v); using the main bot", payload.Sender.ID, streak, err)
-				case reply.Outcome == casualHandoff:
-					// The second look says this needs the main bot after all
-					// (a lookup, a reply to the bot's question): treat it as
-					// business from here on, including the variant-line lock.
-					log.Printf("[casual-budget] sender %s: small-talk model handed turn %d to the main bot", payload.Sender.ID, streak)
-					engine.ResetCasualStreak(ctx, workKey)
-					intent, classified = "IN_SCOPE", "IN_SCOPE"
-				case route == casualToQuiet && reply.Outcome == casualQuietAck:
-					log.Printf("[casual-budget] sender %s: small-talk turn %d in a row (quiet after %d); no reply", payload.Sender.ID, streak, budget.QuietAfter)
-					return nil
-				case route == casualToLite && reply.Outcome == casualSend:
-					log.Printf("[casual-budget] sender %s: small-talk turn %d in a row answered with the short prompt", payload.Sender.ID, streak)
-					// Always as plain text: never let model output become a
-					// Zalo message template.
-					if err := adapter.SendTextMessage(ctx, payload.Sender.ID, reply.Text); err != nil {
-						return fmt.Errorf("failed to send small-talk reply to Zalo: %w", err)
-					}
-					return nil
-				default:
-					// Unusable or off-format answer: the main bot answers,
-					// still as small talk (no variant-line lock, no reset).
-					log.Printf("[casual-budget] sender %s: small-talk model answer unusable on turn %d (outcome %d); using the main bot", payload.Sender.ID, streak, reply.Outcome)
-				}
+				return nil
 			}
 		}
 
@@ -3332,7 +3281,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		rules.ReplyContext += turnContext + catalogImageGuide
 		if !isWhitelisted && agentType == agents.TierPublic && agentPlan.UsesRule(engine.PromptGuestKnowledge) && !complaintHandover {
-			rules.ReplyContext += "\n\n" + engine.KnowledgeGroundingPrompt
+			rules.ReplyContext += "\n\n" + engine.KnowledgeGrounding(matchedChannel.TenantID)
 		}
 		if staffHandoverEligible && !complaintHandover {
 			rules.ReplyContext += "\n\nKhi nhân viên gọi bot giao việc và trợ lý thiếu quyền, công cụ hoặc khả năng xử lý, chỉ trả đúng " +
@@ -4229,18 +4178,10 @@ func classifyMessageIntent(ctx context.Context, tenantID, message string, histor
 	if isDisambiguationReply(message) {
 		return "IN_SCOPE", nil
 	}
-	// Ambiguous lookup words ("giá", "size") can also appear in unrelated
-	// questions, so only relatively specific ERP cues bypass classification.
-	if (businessRouting && isExplicitERPLookup(message)) || (!businessRouting && isObviousBusinessQuery(message)) {
-		return "IN_SCOPE", nil
-	}
-
+	// Everything else is the classifier's call (MCP-first: no keyword lists).
 	var recent []chatmemory.RecentTurn
 	if history != nil {
 		recent = history()
-	}
-	if businessRouting && isCurrentOrderFollowup(message, recent) {
-		return "IN_SCOPE", nil
 	}
 	content, err := classifyWithTaskPrompt(ctx, tenantID, engine.PromptIntentClassifier, intentClassifierInput(recent, message)+batchContext, businessRouting)
 	if err != nil || content == "" {
@@ -4292,13 +4233,10 @@ func classifyGroupMessage(ctx context.Context, tenantID, workKey string, recent 
 	}
 	content, err := classifyWithTaskPrompt(ctx, tenantID, engine.PromptGroupClassifier, groupClassifierInput(recent, name, role, message)+batchContext, businessRouting)
 	if err != nil {
-		log.Printf("[group-assistant] classifier error: %v; using keyword fallback", err)
+		log.Printf("[group-assistant] classifier error: %v; staying silent", err)
 	}
 	if label := parseGroupIntent(content); label != "" {
 		return label
-	}
-	if isObviousBusinessQuery(message) {
-		return "IN_SCOPE"
 	}
 	return "CASUAL"
 }

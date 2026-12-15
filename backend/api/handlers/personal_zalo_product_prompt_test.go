@@ -281,6 +281,10 @@ func TestPersonalZaloProductLookupPromptUsesVerifiedLangflowGrant(t *testing.T) 
 		if err != nil || result.reply != taiDatClarify {
 			t.Fatalf("clarifying both questions: got %q, err=%v", result.reply, err)
 		}
+		// Customer turns follow the OA's document evidence rules.
+		if got := strings.Count(captured.prompt, "TRẢ LỜI DỰA TRÊN TÀI LIỆU"); got != 1 {
+			t.Errorf("knowledge grounding rule count = %d, want 1", got)
+		}
 		for _, want := range []string{previous[0], "tra giá mái che, không báo giá mũ", "Khi khách xác nhận, tiếp tục tất cả phần còn chờ", "Sơ đồ có linh kiện"} {
 			if !strings.Contains(captured.prompt, want) {
 				t.Errorf("clarification prompt lost %q", want)

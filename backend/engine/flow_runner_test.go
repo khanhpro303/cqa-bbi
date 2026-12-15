@@ -28,10 +28,11 @@ func TestGuestKnowledgeRunsOnFlowlessRunner(t *testing.T) {
 	if runner.permission != "permission" || runner.token == "" {
 		t.Fatalf("tokens = %q %q", runner.permission, runner.token)
 	}
-	// The verification guard still answers ERP questions first.
-	res, _ = RunGuestKnowledgeWithScope(context.Background(), runner, LangflowConfig{}, "k", "tenant", "scope", "giá bao nhiêu", "", "", GuestKnowledgeRules{Knowledge: true})
-	if res.Text != GuestKnowledgeVerificationReply {
-		t.Fatalf("ERP question = %q", res.Text)
+	// ERP questions reach the agent too: the guest prompt decides and
+	// answers with GuestVerificationMarker (no keyword guard first).
+	res, err = RunGuestKnowledgeWithScope(context.Background(), runner, LangflowConfig{}, "01234567890123456789012345678901", "tenant", "scope", "giá bao nhiêu", "permission", "", GuestKnowledgeRules{Knowledge: true})
+	if err != nil || res.Text == "" || res.Text == GuestKnowledgeVerificationReply {
+		t.Fatalf("ERP question = %+v %v", res, err)
 	}
 }
 

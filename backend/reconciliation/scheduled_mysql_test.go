@@ -121,22 +121,47 @@ func TestAuthorizeScheduledFollowsChatbotRulesMySQL(t *testing.T) {
 	}
 }
 
-func TestAuthorizeScheduledRefusesInternbotSenderMySQL(t *testing.T) {
+// An Internbot channel sends each customer's file as a draft to its
+// supervisor group, after the same customer checks as the Chatbot; an
+// Internbot channel without a supervisor group cannot send.
+func TestAuthorizeScheduledInternbotDraftsToSupervisorsMySQL(t *testing.T) {
 	connectScheduledMySQL(t)
 	ctx := context.Background()
-	f := seedScheduled(t, `{"chatbot_mode":"internbot","internbot_enabled":true}`)
-	for _, r := range []ScheduledRecipient{
-		{Via: ViaDirect, CustomerID: f.customerID, CustomerCode: "KH01"},
-		{Via: ViaGroup, CRMGroupID: f.groupID, CustomerCode: "KH01"},
-	} {
-		if _, err := AuthorizeScheduled(ctx, db.DB, f.tenantID, f.channelID, r); reasonOf(t, err) != "internbot_mode" {
-			t.Fatalf("%s via Internbot channel: %v", r.Via, err)
-		}
+	unready := seedScheduled(t, `{"chatbot_mode":"internbot","internbot_enabled":true}`)
+	direct := ScheduledRecipient{Via: ViaDirect, CustomerID: unready.customerID, CustomerCode: "KH01"}
+	if _, err := AuthorizeScheduled(ctx, db.DB, unready.tenantID, unready.channelID, direct); reasonOf(t, err) != "internbot_not_ready" {
+		t.Fatalf("Internbot without supervisor group: %v", err)
 	}
+
+	f := seedScheduled(t, `{"chatbot_mode":"internbot","internbot_enabled":true,"internbot_config_version":"v1","supervisor_group_id":"800001"}`)
+	// Internbot runs with auto-reply off and unapproved customer chats.
+	db.DB.Model(&models.Channel{}).Where("id = ?", f.channelID).Update("personal_zalo_auto_reply_enabled", false)
+	db.DB.Model(&models.PersonalZaloThreadApproval{}).Where("channel_id = ?", f.channelID).Update("status", "pending")
 	var channel models.Channel
 	db.DB.Where("id = ?", f.channelID).Take(&channel)
-	if _, err := ScheduledSenderMode(ctx, db.DB, channel); reasonOf(t, err) != "internbot_mode" {
-		t.Fatalf("sender mode: %v", err)
+	if mode, err := ScheduledSenderMode(ctx, db.DB, channel); err != nil || mode != ModeInternbot {
+		t.Fatalf("sender mode: %q %v", mode, err)
+	}
+	direct.CustomerID = f.customerID
+	dest, err := AuthorizeScheduled(ctx, db.DB, f.tenantID, f.channelID, direct)
+	if err != nil || !dest.SupervisorDraft || dest.ThreadID != "800001" || !dest.IsGroup ||
+		dest.CustomerThreadID != "700001" || dest.CustomerIsGroup || dest.Mode != ModeInternbot {
+		t.Fatalf("direct: %+v %v", dest, err)
+	}
+	group := ScheduledRecipient{Via: ViaGroup, CRMGroupID: f.groupID, CustomerCode: "KH01"}
+	dest, err = AuthorizeScheduled(ctx, db.DB, f.tenantID, f.channelID, group)
+	if err != nil || dest.ThreadID != "800001" || dest.CustomerThreadID != "900001" || !dest.CustomerIsGroup {
+		t.Fatalf("group: %+v %v", dest, err)
+	}
+	// Customer checks still apply.
+	db.DB.Model(&models.CRMGroup{}).Where("id = ?", f.groupID).Update("needs_management", false)
+	if _, err := AuthorizeScheduled(ctx, db.DB, f.tenantID, f.channelID, group); reasonOf(t, err) != "group_not_managed" {
+		t.Fatalf("unlabelled group: %v", err)
+	}
+	// A debt workbook picked for the customer's group is never redirected.
+	db.DB.Model(&models.CRMGroup{}).Where("id = ?", f.groupID).Update("needs_management", true)
+	if _, err := AuthorizeScheduledCustomerDebtGroup(ctx, db.DB, f.tenantID, f.channelID, f.groupID, "KH01"); reasonOf(t, err) != "internbot_mode" {
+		t.Fatalf("debt workbook via Internbot: %v", err)
 	}
 }
 

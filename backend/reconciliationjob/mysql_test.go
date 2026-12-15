@@ -301,6 +301,40 @@ func TestRunnerFailsWithoutUsableSenderMySQL(t *testing.T) {
 	}
 }
 
+// An Internbot sender gets the same file and message, framed as a draft for
+// the supervisor group.
+func TestRunnerInternbotSendsSupervisorDraftMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	job := seedJob(t, Config{
+		Recipients: []Recipient{{Code: "KH01", Via: "direct", CustomerID: "aaaaaaaa-0000-0000-0000-000000000001"}},
+		Schedule:   Schedule{Repeat: "weekly", Weekdays: []int{1}},
+		Period:     Period{MonthsBack: 1},
+	})
+	w := &fakeWorld{files: map[string]bool{"KH01": true}}
+	rn := w.runner(time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC))
+	rn.senderMode = func(context.Context, *gorm.DB, models.Channel) (string, error) {
+		return reconciliation.ModeInternbot, nil
+	}
+	chatbotAuthorize := rn.authorize
+	rn.authorize = func(ctx context.Context, database *gorm.DB, tenantID, channelID string, r reconciliation.ScheduledRecipient) (reconciliation.ScheduledDestination, error) {
+		dest, err := chatbotAuthorize(ctx, database, tenantID, channelID, r)
+		dest.Mode, dest.SupervisorDraft = reconciliation.ModeInternbot, true
+		dest.CustomerThreadID, dest.CustomerIsGroup = dest.ThreadID, dest.IsGroup
+		dest.ThreadID, dest.IsGroup = "800001", true
+		return dest, err
+	}
+	run, err := rn.Run(context.Background(), job, RunOptions{Mode: ModeNow})
+	if err != nil || run.Status != "success" || len(w.sent) != 1 {
+		t.Fatalf("run: %+v %v, sends %d", run, err, len(w.sent))
+	}
+	sent := w.sent[0]
+	if sent.Destination.ThreadID != "800001" || !strings.HasPrefix(sent.Message, "[Internbot] BẢN NHÁP ĐỐI SOÁT") ||
+		!strings.Contains(sent.Message, "KH KH01") || !strings.Contains(sent.Message, "chat riêng của khách") ||
+		!strings.Contains(sent.Message, "bảng đối soát tháng 11/2026") {
+		t.Fatalf("draft: %+v", sent)
+	}
+}
+
 func TestRunnerEmailMySQL(t *testing.T) {
 	connectTestMySQL(t)
 	job := seedJob(t, Config{
