@@ -49,6 +49,14 @@ func TestZaloOAHandoverScopeKeepsS062FollowupsInOneBusinessThread(t *testing.T) 
 }
 
 func TestZaloOANativeMentionsRequiresLinkedStaff(t *testing.T) {
+	raw := zaloOARawMentions("[@10001] nhờ [@20003] xử lý với [@99999] và [@20003]", "10001")
+	if len(raw) != 2 || raw[0].UserID != "20003" || raw[1].UserID != "99999" {
+		t.Fatalf("raw mentions = %+v, want native employee IDs in first-seen order", raw)
+	}
+	if raw := zaloOARawMentions("@Bbi - Châu xử lý giúp"); len(raw) != 0 {
+		t.Fatalf("typed display name must not establish a native OA tag: %+v", raw)
+	}
+
 	database, err := gorm.Open(mysql.New(mysql.Config{
 		DSN: "fixture@tcp(127.0.0.1:3306)/fixture", SkipInitializeWithVersion: true,
 	}), &gorm.Config{DryRun: true, DisableAutomaticPing: true, SkipDefaultTransaction: true})

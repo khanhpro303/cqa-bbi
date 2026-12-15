@@ -64,9 +64,9 @@
               </td>
               <td class="text-body-2">{{ log.recipient }}</td>
               <td>
-                <v-chip size="x-small" :color="log.status === 'sent' ? 'success' : 'error'" variant="tonal">
+                <v-chip size="x-small" :color="log.status === 'sent' ? 'success' : log.status === 'unconfirmed' ? 'warning' : 'error'" variant="tonal">
                   <v-icon v-if="log.status !== 'sent'" start size="x-small">mdi-alert-circle</v-icon>
-                  {{ log.status === 'sent' ? 'Đã gửi' : 'Lỗi' }}
+                  {{ log.status === 'sent' ? 'Đã gửi' : log.status === 'unconfirmed' ? 'Chưa xác nhận' : 'Lỗi' }}
                 </v-chip>
               </td>
               <td>

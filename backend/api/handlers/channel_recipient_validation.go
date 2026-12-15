@@ -25,6 +25,12 @@ func validateChannelZaloRecipients(ctx context.Context, tenantID string, incomin
 			return fmt.Errorf("%s: %w", key, err)
 		}
 		if recipient.Kind != "none" {
+			if key == engine.MetaStaffRequestZaloRecipient {
+				if _, _, _, err := engine.ResolveZaloStaffRecipientChannel(ctx, tenantID, recipient); err != nil {
+					return fmt.Errorf("%s: %w", key, err)
+				}
+				continue
+			}
 			if _, _, _, err := engine.ResolveZaloStaffRecipient(ctx, tenantID, recipient); err != nil {
 				return fmt.Errorf("%s: %w", key, err)
 			}

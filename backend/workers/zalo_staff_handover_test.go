@@ -70,19 +70,30 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	}
 	suffix := uuid.NewString()
 	channel := models.Channel{ID: suffix, TenantID: "fixture-tenant", ChannelType: "zalo_oa",
-		AutoReplyEnabled: true, CredentialsEncrypted: credentials,
+		AutoReplyEnabled: true, IsActive: true, CredentialsEncrypted: credentials,
 		Metadata: `{"session_keyword":"Chào Bull","unanswered_handover_enabled":true,"handover_alert_group_id":"management","internal_work_alerts":{"enabled":true,"default_group_id":"management"}}`}
 	source := models.CRMGroup{ID: "customer-chat", TenantID: channel.TenantID, ChannelID: channel.ID,
 		ZaloGroupID: "customer-chat-" + suffix, CustomerCode: "S079"}
 	wrongGroup := source
 	wrongGroup.ChannelID, wrongGroup.CustomerCode = "other-channel", "WRONG"
+	fallbackOA := channel
+	fallbackOA.ID, fallbackOA.ExternalID = "fallback-oa", "fallback-account"
+	fallbackOA.CredentialsEncrypted, err = pkg.Encrypt([]byte(`{"access_token":"fallback-fixture","oa_id":"fallback-account","app_id":"app"}`), key)
+	if err != nil {
+		t.Fatal(err)
+	}
 	manager := models.CRMGroup{ID: "management", TenantID: channel.TenantID, ChannelID: channel.ID,
 		ZaloGroupID: "staff-chat-" + suffix}
 	support := models.CRMGroup{ID: "selected-support", TenantID: channel.TenantID, ChannelID: channel.ID,
 		ZaloGroupID: "support-chat-" + suffix}
-	var silentAgent, duplicateOA, customerTurn bool
+	var silentAgent, duplicateOA, customerTurn, verifyTaggedStaff bool
 	err = database.Callback().Query().After("gorm:query").Register("test:oa-erp-handoff", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
+		case *models.Channel:
+			*row = channel
+			if slices.Contains(tx.Statement.Vars, any(fallbackOA.ID)) {
+				*row = fallbackOA
+			}
 		case *[]models.Channel:
 			*row = []models.Channel{channel}
 			if duplicateOA {
@@ -132,6 +143,10 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 				*row = 1
 				tx.RowsAffected = 1
 			}
+		case *[]string:
+			if customerTurn && verifyTaggedStaff && tx.Statement.Table == "zalo_whitelist" {
+				*row = []string{"20003"}
+			}
 		}
 	})
 	if err != nil {
@@ -151,7 +166,9 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	const recentArrivalReply = "Dạ, em đã kiểm tra phiếu nhập và thấy các mẫu túi mới về ạ."
 	const workRef = "saved-work"
 	var outgoing = map[string]string{}
-	var denied, escalate, outsideScope, saveWork, failInternalDelivery, classifyWork, recentArrivalEvidence bool
+	var supportSender string
+	var missingFallbackReceipt bool
+	var denied, escalate, outsideScope, saveWork, failInternalDelivery, failTaggedDelivery, taggedTimeout, classifyWork, recentArrivalEvidence, modelTaggedHandover bool
 	var tracked []engine.InternalWorkTurn
 	var notified []models.CustomerCase
 	saveWork = true
@@ -188,6 +205,9 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 			if recentArrivalEvidence && !engine.RecordRecentArrivalSKUs(req.Context(), permissions, []string{"BAG-FIXTURE"}) {
 				t.Fatal("expected signed recent-arrival evidence")
 			}
+			if modelTaggedHandover {
+				engine.RecordUnansweredLookup(req.Context(), permissions)
+			}
 			if denied {
 				engine.RecordZaloERPReadOutcome(req.Context(), permissions, "search_products", question, true)
 			}
@@ -214,11 +234,37 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 				t.Errorf("staff delivery attempted without saved work: %q", outbound.Message.Text)
 			}
 			outgoing[outbound.Recipient.GroupID] += outbound.Message.Text
+			if outbound.Recipient.GroupID == support.ZaloGroupID {
+				supportSender = strings.Join(req.Header["access_token"], "")
+				if missingFallbackReceipt {
+					body = `{"error":0,"data":{}}`
+					break
+				}
+			}
 			if failInternalDelivery && outbound.Recipient.GroupID == manager.ZaloGroupID {
 				body = `{"error":-1,"message":"fixture delivery failed"}`
 				break
 			}
 			body = fmt.Sprintf(`{"error":0,"data":{"group_id":%q,"message_id":"outbound-fixture"}}`, outbound.Recipient.GroupID)
+		case "openapi.zalo.me/v3.0/oa/message/cs":
+			var outbound struct {
+				Recipient struct {
+					UserID string `json:"user_id"`
+				}
+				Message struct{ Text string }
+			}
+			if err := json.NewDecoder(req.Body).Decode(&outbound); err != nil {
+				return nil, err
+			}
+			outgoing[outbound.Recipient.UserID] += outbound.Message.Text
+			if taggedTimeout {
+				return nil, context.DeadlineExceeded
+			}
+			if failTaggedDelivery {
+				body = `{"error":-1,"message":"fixture tagged delivery failed"}`
+				break
+			}
+			body = fmt.Sprintf(`{"error":0,"data":{"message_id":"tagged-outbound-fixture","user_id":%q}}`, outbound.Recipient.UserID)
 		default:
 			return nil, fmt.Errorf("unexpected fixture request: %s %s", req.Method, req.URL)
 		}
@@ -333,6 +379,77 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 		if err := run("customer-tagged-disabled", "nhân viên"); err != nil || len(outgoing) != 1 ||
 			outgoing[source.ZaloGroupID] != handoverNoStaffMessage {
 			t.Fatalf("disabled Zalo route sent a staff notice or promised a handoff: outgoing=%v err=%v", outgoing, err)
+		}
+
+		channel.Metadata = `{"handover_alert_group_id":"management","complaint_cases":true,
+			"staff_request_zalo_recipient":{"kind":"group","id":"selected-support"}}`
+		verifyTaggedStaff = true
+		if err := run("customer-native-tag", "cho em gặp [@20003]"); err != nil ||
+			!strings.Contains(outgoing["20003"], "cho em gặp") || outgoing[support.ZaloGroupID] != "" ||
+			outgoing[source.ZaloGroupID] != handoverStaffNotifiedMessage {
+			t.Fatalf("verified native tag did not receive the first direct OA handover: outgoing=%v err=%v", outgoing, err)
+		}
+
+		verifyTaggedStaff = false
+		if err := run("customer-unverified-tag", "cho em gặp [@20003]"); err != nil || outgoing["20003"] != "" ||
+			!strings.Contains(outgoing[support.ZaloGroupID], "cho em gặp") ||
+			outgoing[source.ZaloGroupID] != handoverStaffNotifiedMessage {
+			t.Fatalf("unverified native tag did not use the configured fallback: outgoing=%v err=%v", outgoing, err)
+		}
+
+		verifyTaggedStaff, failTaggedDelivery = true, true
+		if err := run("customer-tag-send-failure", "cho em gặp [@20003]"); err != nil ||
+			!strings.Contains(outgoing["20003"], "cho em gặp") ||
+			!strings.Contains(outgoing[support.ZaloGroupID], "cho em gặp") ||
+			outgoing[source.ZaloGroupID] != handoverStaffNotifiedMessage {
+			t.Fatalf("definite tagged delivery failure did not use the configured fallback: outgoing=%v err=%v", outgoing, err)
+		}
+		failTaggedDelivery, taggedTimeout = false, true
+		if err := run("customer-tag-send-timeout", "cho em gặp [@20003]"); err != nil ||
+			outgoing["20003"] == "" || outgoing[support.ZaloGroupID] != "" ||
+			outgoing[source.ZaloGroupID] == handoverStaffNotifiedMessage {
+			t.Fatalf("unconfirmed tagged delivery should not fall back or promise success: outgoing=%v err=%v", outgoing, err)
+		}
+		taggedTimeout = false
+		channel.Metadata = `{"staff_request_zalo_recipient":{"kind":"group","id":"selected-support"}}`
+		if err := run("customer-tag-send-timeout", "cho em gặp nhân viên"); err != nil ||
+			len(outgoing) != 0 {
+			t.Fatalf("retry sent another handover after an unconfirmed delivery: outgoing=%v err=%v", outgoing, err)
+		}
+
+		channel.Metadata = `{"unanswered_handover_enabled":true,"staff_request_zalo_recipient":{"kind":"group","id":"selected-support"}}`
+		outsideScope, escalate, modelTaggedHandover = false, true, true
+		if err := run("customer-model-handover", "Kiểm tra mẫu kính này giúp em [@20003]"); err != nil ||
+			outgoing["20003"] == "" || outgoing[support.ZaloGroupID] != "" {
+			t.Fatalf("business model handover bypassed the first tagged employee: outgoing=%v err=%v", outgoing, err)
+		}
+		select {
+		case <-usageDone:
+		case <-time.After(3 * time.Second):
+			t.Fatal("business handover did not call the model")
+		}
+
+		verifyTaggedStaff, modelTaggedHandover, escalate = false, false, false
+		support.ChannelID = fallbackOA.ID
+		if err := run("cross-channel-fallback", "cho em gặp [@20003]"); err != nil ||
+			outgoing[support.ZaloGroupID] == "" || supportSender != "fallback-fixture" {
+			t.Fatalf("fallback did not use the configured group's OA: outgoing=%v sender=%q err=%v", outgoing, supportSender, err)
+		}
+		missingFallbackReceipt = true
+		if err := run("fallback-missing-receipt", "cho em gặp [@20003]"); err != nil ||
+			outgoing[support.ZaloGroupID] == "" || outgoing[source.ZaloGroupID] == handoverStaffNotifiedMessage {
+			t.Fatalf("fallback without a receipt promised successful delivery: outgoing=%v err=%v", outgoing, err)
+		}
+		missingFallbackReceipt = false
+		if err := run("fallback-missing-receipt", "cho em gặp [@20003]"); err != nil || len(outgoing) != 0 {
+			t.Fatalf("retry after uncertain fallback sent another notice: outgoing=%v err=%v", outgoing, err)
+		}
+
+		support.ChannelID = ""
+		channel.Metadata = `{"handover_alert_group_id":"selected-support"}`
+		if err := run("legacy-unbound-fallback", "cho em gặp [@20003]"); err != nil ||
+			outgoing[support.ZaloGroupID] == "" || supportSender != "fixture" {
+			t.Fatalf("unbound legacy fallback did not use the originating OA: outgoing=%v sender=%q err=%v", outgoing, supportSender, err)
 		}
 	})
 

@@ -81,8 +81,8 @@
     />
     <ZaloRecipientPicker
       v-model="settings.staff_request_zalo_recipient"
-      :group-options="recipientGroupOptions"
-      :staff-options="recipientStaffOptions"
+      :group-options="recipientStaffRequestGroupOptions"
+      :staff-options="recipientStaffRequestOptions"
       :loading="loadingRecipients"
       :load-failed="recipientOptionsLoadFailed"
       label-key="staff_request_recipient_label"
@@ -163,6 +163,8 @@ const {
   groupOptions: recipientGroupOptions,
   defaultGroupOptions: legacyHandoverGroupOptions,
   staffOptions: recipientStaffOptions,
+  staffRequestOptions: recipientStaffRequestOptions,
+  staffRequestGroupOptions: recipientStaffRequestGroupOptions,
   loading: loadingRecipients,
   loadFailed: recipientOptionsLoadFailed,
 } = useZaloRecipientOptions(toRef(props, 'tenantId'))

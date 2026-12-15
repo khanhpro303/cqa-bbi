@@ -98,22 +98,19 @@ func alertStaff(ctx context.Context, out *Outcome, r Report) bool {
 		// If transmission succeeded but recording it on the case event
 		// was interrupted, recover the durable send receipt before retrying.
 		var attempts []models.CustomerCaseAlert
-		err := db.DB.WithContext(ctx).Model(&models.CustomerCaseAlert{}).
-			Where("tenant_id = ? AND event_id = ? AND (status IN ? OR (group_id = '' AND zalo_group_id <> '' AND error = ?))",
+		err := db.DB.WithContext(ctx).Table("customer_case_alerts AS attempt").
+			Where("attempt.tenant_id = ? AND attempt.event_id = ? AND (attempt.status IN ? OR ("+unconfirmedComplaintAlert+"))",
 				c.TenantID, out.EventID, []string{"sent", "suppressed"}, engine.PersonalZaloCaseDeliveryUnconfirmed).
-			Order("created_at DESC, id DESC").Limit(1).Select("status, error").Find(&attempts).Error
+			Order("attempt.created_at DESC, attempt.id DESC").Limit(1).Select("attempt.status, attempt.error").Find(&attempts).Error
 		if err != nil {
 			log.Printf("[cases] check event delivery %s: %v", out.EventID, err)
 			out.DeliveryStatus = "pending"
 			return false
 		}
 		if len(attempts) != 0 {
-			if attempts[0].Error == engine.PersonalZaloCaseDeliveryUnconfirmed {
-				out.DeliveryStatus = "failed"
-				return false
-			}
-			out.DeliveryStatus = attempts[0].Status
-			return true
+			attempt := attempts[0]
+			out.DeliveryStatus = attempt.Status
+			return attempt.Error != engine.PersonalZaloCaseDeliveryUnconfirmed
 		}
 	}
 	trace := engine.CaseAlert{TenantID: c.TenantID, CaseID: c.ID, EventID: out.EventID, Kind: out.Action}

@@ -14,7 +14,7 @@ const secret = randomBytes(32).toString('hex');
 process.env.PERSONAL_ZALO_GATEWAY_ADMIN_SECRET = secret;
 const { registerAccountRoutes } = await import('../src/routes/accounts.js');
 const { ZaloAccountPool } = await import('../src/zalo/account-pool.js');
-const { Zalo } = createRequire(import.meta.url)('zca-js');
+const { Zalo, ZaloApiError } = createRequire(import.meta.url)('zca-js');
 const url = '/api/v1/internal-work/delivery';
 const binding = { tenantId: 'tenant-1', channelId: 'channel-1', accountExternalId: '10001' };
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jStUAAAAASUVORK5CYII=', 'base64');
@@ -157,6 +157,15 @@ test('internal work text needs a confirmed private receipt even after a recent m
   assert.equal(reopened?.scheduledFileDeliveries?.['internal-work:notice-1'].messageId, '90001');
 });
 
+test('a zero private receipt stays unconfirmed on replay', async (t) => {
+  const send = t.mock.fn(async () => ({ message: { msgId: '0' } }));
+  const { pool, account } = await connected(t, send);
+  const input = delivery();
+  assert.deepEqual(await pool.sendInternalWork(account.id, input), { status: 'unknown' });
+  assert.deepEqual(await pool.sendInternalWork(account.id, input), { status: 'unknown' });
+  assert.equal(send.mock.callCount(), 1);
+});
+
 test('media goes to the private chat and a reply without a Zalo receipt is never retried', async (t) => {
   const send = t.mock.fn(async (..._args: unknown[]) => ({ message: null, attachment: [] }));
   const { pool, account, file } = await connected(t, send);
@@ -169,6 +178,31 @@ test('media goes to the private chat and a reply without a Zalo receipt is never
   ]]);
   const reopened = await new GatewayStore(file).getAccount(account.id);
   assert.equal(reopened?.scheduledFileDeliveries?.['internal-work:notice-1'].status, 'unknown');
+});
+
+test('a coded Zalo rejection is unavailable, while an uncoded transport failure remains terminal', async (t) => {
+  const rejectedSend = t.mock.fn(async () => { throw new ZaloApiError('recipient rejected', 201); });
+  const rejected = await connected(t, rejectedSend);
+  const rejectedInput = delivery();
+  assert.deepEqual(await rejected.pool.sendInternalWork(rejected.account.id, rejectedInput), { status: 'unavailable' });
+  assert.deepEqual(await rejected.pool.sendInternalWork(rejected.account.id, rejectedInput), { status: 'unavailable' });
+  assert.equal(rejectedSend.mock.callCount(), 2, 'a confirmed non-delivery can be safely retried');
+
+  const timeoutSend = t.mock.fn(async () => { throw new Error('socket timed out after request upload'); });
+  const ambiguous = await connected(t, timeoutSend);
+  const ambiguousInput = delivery({ deliveryId: 'notice-timeout', digest: 'e'.repeat(64) });
+  assert.deepEqual(await ambiguous.pool.sendInternalWork(ambiguous.account.id, ambiguousInput), { status: 'unknown' });
+  assert.deepEqual(await ambiguous.pool.sendInternalWork(ambiguous.account.id, ambiguousInput), { status: 'unknown' });
+  assert.equal(timeoutSend.mock.callCount(), 1, 'an ambiguous send is never retried');
+});
+
+test('a coded media rejection preserves the existing unknown and no-retry behavior', async (t) => {
+  const send = t.mock.fn(async () => { throw new ZaloApiError('media rejected', 202); });
+  const { pool, account } = await connected(t, send);
+  const input = delivery({ text: '', media: { filename: 'ảnh.png', data: png, width: 1, height: 1 } });
+  assert.deepEqual(await pool.sendInternalWork(account.id, input), { status: 'unknown' });
+  assert.deepEqual(await pool.sendInternalWork(account.id, input), { status: 'unknown' });
+  assert.equal(send.mock.callCount(), 1);
 });
 
 test('a concurrent retry is held while its first Zalo send is in flight', { timeout: 5_000 }, async (t) => {

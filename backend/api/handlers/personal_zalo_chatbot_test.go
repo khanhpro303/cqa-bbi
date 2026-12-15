@@ -103,6 +103,10 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	if err := database.Callback().Query().After("gorm:query").Register("test:personal_zalo_chatbot", func(q *gorm.DB) {
 		switch row := q.Statement.Dest.(type) {
 		case *models.Channel:
+			if slices.Contains(q.Statement.Vars, any("fixture-oa")) && slices.Contains(q.Statement.Vars, any(channel.TenantID)) {
+				*row = models.Channel{ID: "fixture-oa", TenantID: channel.TenantID, ChannelType: "zalo_oa", IsActive: true, CredentialsEncrypted: oaCredentials}
+				return
+			}
 			tenantMatches := slices.Contains(q.Statement.Vars, any(channel.TenantID))
 			channelMatches := slices.Contains(q.Statement.Vars, any(channel.ID))
 			eligible := channel.IsActive && channel.PersonalZaloAutoReplyEnabled && !pauseDuringFlow.Load()
@@ -487,6 +491,19 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 			channel.Metadata = `{"personal_zalo_group_reply_enabled":true,"sync_scope":"direct"}`
 			return func() { channel.Metadata = "" }
 		}},
+		{name: "native staff request skips call and collection", signingSecret: secret, want: http.StatusOK, setup: func(req *personalZaloChatbotRequest) func() {
+			req.SchemaVersion, req.ThreadType, req.SenderID, req.Text = "personal-zalo-chatbot-v2", "group", "789", "Cho em gặp nhân viên @Lan"
+			req.SupportsTurnCollection = true
+			req.Mentions = []engine.InternalWorkMention{{UserID: "20003", DisplayName: "Lan"}}
+			channel.Metadata = `{"personal_zalo_group_reply_enabled":true}`
+			return func() { channel.Metadata = "" }
+		}},
+		{name: "a staff tag without a request is ordinary group talk", signingSecret: secret, want: http.StatusNoContent, setup: func(req *personalZaloChatbotRequest) func() {
+			req.SchemaVersion, req.ThreadType, req.SenderID, req.Text = "personal-zalo-chatbot-v2", "group", "789", "@Lan kiểm tra giúp em"
+			req.Mentions = []engine.InternalWorkMention{{UserID: "20003", DisplayName: "Lan"}}
+			channel.Metadata = `{"personal_zalo_group_reply_enabled":true}`
+			return func() { channel.Metadata = "" }
+		}},
 		{name: "ambient group talk", signingSecret: secret, want: http.StatusNoContent, setup: func(req *personalZaloChatbotRequest) func() {
 			req.SchemaVersion, req.ThreadType, req.SenderID, req.Text = "personal-zalo-chatbot-v2", "group", "789", "Cho tôi gặp nhân viên"
 			channel.Metadata = `{"personal_zalo_group_reply_enabled":true}`
@@ -700,6 +717,34 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 
 	imagePrivate = false
 	requestHandover.Store(true)
+	t.Run("claimed customer handover skips reclassification on retry", func(t *testing.T) {
+		addr := os.Getenv("TEST_REDIS_ADDR")
+		if addr == "" {
+			t.Skip("TEST_REDIS_ADDR not set")
+		}
+		client := redis.NewClient(&redis.Options{Addr: addr})
+		originalRedis := db.RedisClient
+		db.RedisClient = client
+		t.Cleanup(func() { db.RedisClient = originalRedis; _ = client.Close() })
+
+		req := fresh
+		req.SchemaVersion, req.ThreadType, req.ThreadID, req.SenderID = "personal-zalo-chatbot-v2", "group", "retry-group", "789"
+		req.RequestID, req.MessageID, req.Text, req.BotMentioned = uuid.NewString(), uuid.NewString(), "Nội dung đã đổi phân loại", true
+		previousMetadata := channel.Metadata
+		channel.Metadata = `{"personal_zalo_group_reply_enabled":true}`
+		t.Cleanup(func() { channel.Metadata = previousMetadata })
+		confirmed, _ := engine.DeliverTaggedZaloHandover(t.Context(), cfg, engine.HandoverAlert{
+			TenantID: channel.TenantID, Channel: channel,
+		}, personalZaloTaggedHandoverTurnID(req), nil, func(context.Context) (bool, bool) { return true, true })
+		if !confirmed {
+			t.Fatal("fixture could not claim the original customer handover")
+		}
+		calls := flowCalls.Load()
+		response := submit(req, secret, gatewaySecret)
+		if response.Code != http.StatusNoContent || response.Body.Len() != 0 || flowCalls.Load() != calls {
+			t.Fatalf("retry was reprocessed: status=%d body=%s flow calls %d -> %d", response.Code, response.Body.String(), calls, flowCalls.Load())
+		}
+	})
 	channel.Metadata = `{"handover_alert_group_id":"unavailable-group"}`
 	fresh.RequestID, fresh.MessageID = "handover-with-image", "msg-5"
 	readsBeforeHandover := imageReads

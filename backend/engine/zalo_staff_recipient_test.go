@@ -185,4 +185,17 @@ func TestMySQLIndependentZaloAlertRecipients(t *testing.T) {
 			t.Fatal("a disabled request sent a message")
 		}
 	})
+
+	t.Run("rejects duplicate physical group aliases", func(t *testing.T) {
+		duplicate := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: oa.ID,
+			Name: "Customer alias", ZaloGroupID: quality.ZaloGroupID, CustomerCode: "CUSTOMER-1"}
+		if err := db.DB.Create(&duplicate).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.DB.Unscoped().Delete(&duplicate) })
+		if _, _, _, err := ResolveZaloStaffRecipientChannel(ctx, tenant,
+			ZaloStaffRecipient{Kind: "group", ID: quality.ID}); err == nil {
+			t.Fatal("duplicate raw Zalo group ID must not be used for a configured fallback")
+		}
+	})
 }

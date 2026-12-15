@@ -215,10 +215,10 @@
                   :data-testid="`case-alert-${alert.status}`"
                 >
                   <div class="d-flex align-center ga-2">
-                    <v-chip size="x-small" variant="tonal" :color="alert.status === 'sent' ? 'success' : 'error'">
-                      {{ $t(alert.status === 'sent' ? 'cc_alert_sent' : 'cc_alert_failed') }}
+                    <v-chip size="x-small" variant="tonal" :color="alert.status === 'sent' ? 'success' : alert.status === 'unconfirmed' ? 'warning' : 'error'">
+                      {{ $t(alert.status === 'sent' ? 'cc_alert_sent' : alert.status === 'unconfirmed' ? 'cc_alert_unconfirmed' : 'cc_alert_failed') }}
                     </v-chip>
-                    <span class="text-body-2">{{ alert.group_name || alert.zalo_group_id || alert.group_id || $t(alert.kind === 'fallback_staff' ? 'cc_alert_staff' : 'cc_alert_group_unknown') }}</span>
+                    <span class="text-body-2">{{ alert.group_name || alert.zalo_group_id || alert.group_id || $t(alert.kind === 'tagged_staff' ? 'cc_alert_tagged_staff' : alert.kind === 'fallback_staff' ? 'cc_alert_staff' : 'cc_alert_group_unknown') }}</span>
                     <v-spacer />
                     <span class="text-caption text-medium-emphasis">{{ formatDateTime(alert.created_at) }}</span>
                   </div>
