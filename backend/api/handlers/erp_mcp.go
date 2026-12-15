@@ -377,6 +377,22 @@ func ERPMCP(c *gin.Context) {
 			if tool.Name != params.Name {
 				continue
 			}
+			recentLookupID := ""
+			if tool.Name == engine.ToolLookupIncomingStock {
+				if raw, ok := params.Arguments["mode"]; ok {
+					var mode string
+					modeErr := json.Unmarshal(raw, &mode)
+					if modeErr != nil || mode != "planned" {
+						// Clear older photo candidates before validating the new
+						// request. Its lookup ID prevents a slow older request from
+						// writing after this one.
+						if trace != nil {
+							trace.receiptRead.Store(false)
+						}
+						recentLookupID = engine.BeginRecentArrivalLookup(c.Request.Context(), turn.permissions)
+					}
+				}
+			}
 			body, err := erpMCPQuery(tool, params.Arguments)
 			if err != nil {
 				fail(-32602, err.Error())
@@ -399,6 +415,7 @@ func ERPMCP(c *gin.Context) {
 			query.Request.Body = io.NopCloser(bytes.NewReader(body))
 			query.Request.ContentLength = int64(len(body))
 			query.Set(erpMCPToolContextKey, tool.Name)
+			query.Set(recentArrivalLookupIDKey, recentLookupID)
 			ERPQuery(query)
 			if rec.Code >= 500 {
 				reply(erpMCPResult([]byte(`{"error":"erp_data_unavailable","message":"Chưa thể lấy dữ liệu ERP. Vui lòng thử lại sau."}`), true))

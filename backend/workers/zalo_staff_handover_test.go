@@ -107,6 +107,8 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 			} else {
 				*row = []models.CRMGroup{wrongGroup, source}
 			}
+		case *[]models.ERPEndpoint:
+			*row = []models.ERPEndpoint{{Resource: "inventory", IsEnabled: true, ScopeType: "own"}}
 		case *models.ZaloWhitelist:
 			*row = models.ZaloWhitelist{ID: "whitelist-staff", TenantID: channel.TenantID, ChannelID: channel.ID, ZaloUserID: "sender", Status: "active", Name: "Nhân viên thử"}
 		case *models.ZaloCustomer:
@@ -132,9 +134,10 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	}
 
 	const modelReply = "Dạ, em chưa có thông tin ạ."
+	const recentArrivalReply = "Dạ, em đã kiểm tra phiếu nhập và thấy các mẫu túi mới về ạ."
 	const workRef = "saved-work"
 	var outgoing = map[string]string{}
-	var denied, escalate, outsideScope, saveWork, failInternalDelivery, classifyWork bool
+	var denied, escalate, outsideScope, saveWork, failInternalDelivery, classifyWork, recentArrivalEvidence bool
 	var tracked []engine.InternalWorkTurn
 	var notified []models.CustomerCase
 	saveWork = true
@@ -161,11 +164,16 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 			if verifyErr != nil || permissions.ERPReadAttemptID == "" || permissions.UnansweredLookupID == "" || permissions.AgentType != "public" || permissions.ChannelID != channel.ID || permissions.ZaloGroupID != source.ZaloGroupID || permissions.CustomerCode != source.CustomerCode {
 				t.Fatalf("expected an opted-in signed and addressed OA staff group attempt, got %+v, %v", permissions, verifyErr)
 			}
+			if recentArrivalEvidence && !engine.RecordRecentArrivalSKUs(req.Context(), permissions, []string{"BAG-FIXTURE"}) {
+				t.Fatal("expected signed recent-arrival evidence")
+			}
 			if denied {
 				engine.RecordZaloERPReadOutcome(req.Context(), permissions, "search_products", question, true)
 			}
 			reply := modelReply
-			if escalate {
+			if recentArrivalEvidence {
+				reply = recentArrivalReply
+			} else if escalate {
 				reply = unansweredHandoverAction
 			} else if outsideScope {
 				reply = engine.ZaloScopeWaitMarker
@@ -246,6 +254,12 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 		t.Fatalf("failed internal delivery must not claim a successful handover: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
 	}
 	failInternalDelivery, denied, escalate, classifyWork = false, false, false, true
+	recentArrivalEvidence = true
+	if err := run("recent-arrival-answered", "Cho c xin ảnh mấy sản phẩm túi mới về nhé"); err != nil || len(tracked) != 4 ||
+		len(notified) != 0 || outgoing[manager.ZaloGroupID] != "" || outgoing[source.ZaloGroupID] != recentArrivalReply {
+		t.Fatalf("answered recent-arrival lookup must not create staff work or replace the answer: tracked=%+v notified=%+v outgoing=%v err=%v", tracked, notified, outgoing, err)
+	}
+	recentArrivalEvidence = false
 	if err := run("classified-actionable"); err != nil || len(tracked) != 5 || tracked[4].RequireWork || !tracked[4].EvaluateNew || !tracked[4].SuppressAlert ||
 		len(notified) != 1 || notified[0].WorkRef != workRef || outgoing[manager.ZaloGroupID] != "" ||
 		!strings.Contains(outgoing[source.ZaloGroupID], "đã lưu") {

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -14,6 +15,8 @@ import (
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
+
+const recentArrivalLookupIDKey = "recent_arrival_lookup_id"
 
 type incomingStockQuery struct {
 	Search, Color, Size, Brand string
@@ -73,6 +76,17 @@ func respondWithIncomingStock(c *gin.Context, client *pkg.CloudifyClient, permis
 		term = strings.TrimSpace(query.Category)
 	}
 	recent := query.Mode == "recently_received" || query.Mode == "all"
+	if recent {
+		if trace := agentConsoleTraceForTurn(permissions); trace != nil {
+			trace.receiptRead.Store(true)
+		}
+		if lookupID := c.GetString(recentArrivalLookupIDKey); lookupID != "" {
+			engine.AuthorizeRecentArrivalLookup(ctx, permissions, lookupID)
+			// A valid signed lookup is sufficient evidence for a handover,
+			// including an empty result or an unavailable upstream ERP.
+			engine.RecordUnansweredLookup(ctx, permissions)
+		}
+	}
 	if query.Days == 0 {
 		query.Days = 14
 	}
@@ -80,12 +94,11 @@ func respondWithIncomingStock(c *gin.Context, client *pkg.CloudifyClient, permis
 		writeAuditLog(permissions.TenantID, permissions, engine.ToolLookupIncomingStock, scope, groups, term, code, count, c.ClientIP())
 		c.JSON(code, body)
 	}
-	if recent {
-		// A failed second lookup must not authorize photos from the previous category.
-		engine.RecordRecentArrivalSKUs(ctx, permissions, nil)
-	}
 	var cached []models.CachedProduct
 	catalog := db.DB.WithContext(ctx).Where("tenant_id = ?", permissions.TenantID)
+	if recent {
+		catalog = catalog.Scopes(engine.ExcludeDKCopies)
+	}
 	if query.Category != "" {
 		pattern := "%" + escapeLike(term) + "%"
 		catalog = catalog.Where("(ten_dong_bo_web LIKE ? ESCAPE '!' OR ten LIKE ? ESCAPE '!' OR list_ten_nhom_vthh LIKE ? ESCAPE '!')", pattern, pattern, pattern)
@@ -107,6 +120,7 @@ func respondWithIncomingStock(c *gin.Context, client *pkg.CloudifyClient, permis
 	products := requestedStockProducts(rows)
 	if len(products) == 0 {
 		if recent {
+			completeRecentArrivalLookup(ctx, c, permissions, nil)
 			reply(http.StatusOK, 0, incomingLists(query, nil, nil, nil, nil))
 			return
 		}
@@ -147,7 +161,8 @@ func respondWithIncomingStock(c *gin.Context, client *pkg.CloudifyClient, permis
 		for _, row := range result["recently_received"].([]gin.H) {
 			visible = append(visible, row["sku"].(string))
 		}
-		if len(visible) > 0 && (isAgentConsoleERPTurn(permissions) || engine.RecordRecentArrivalSKUs(ctx, permissions, visible)) {
+		completed := completeRecentArrivalLookup(ctx, c, permissions, visible)
+		if len(visible) > 0 && (isAgentConsoleERPTurn(permissions) || completed) {
 			if photos, err := workers.RecentArrivalProductImages(ctx, permissions, visible, workers.RecentArrivalImageLimit); err == nil {
 				result["photo_count"] = len(photos)
 			}
@@ -176,6 +191,14 @@ func respondWithIncomingStock(c *gin.Context, client *pkg.CloudifyClient, permis
 		}
 	}
 	reply(http.StatusOK, len(variants), gin.H{"incoming_status": "planned", "variants": variants})
+}
+
+func completeRecentArrivalLookup(ctx context.Context, c *gin.Context, permissions *engine.GroupPermissionContext, skus []string) bool {
+	lookupID := c.GetString(recentArrivalLookupIDKey)
+	if lookupID == "" {
+		return false
+	}
+	return engine.CompleteRecentArrivalLookup(ctx, permissions, lookupID, skus)
 }
 
 // Products arrive sorted by SKU. Keep ties stable and cap the live stock read

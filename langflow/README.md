@@ -106,12 +106,14 @@ codes, SKUs, customer codes, endpoint paths, HTTP methods, warehouse names, or
 tenant IDs. Inventory tool results use the backend's fixed `1.KHO-TONG` report
 semantics.
 
-For a recognized recent-arrival request, the shared backend calls
-`lookup_incoming_stock` with the signed turn permissions before inference.
-Use the current `<ket_qua_nhap_kho>` result directly. For a narrower request,
-refine the lookup before choosing photos. A general recently_received query
-can omit the category. If no matching result was supplied, call the tool
-before handing over. A receipt can represent a restock. Only claim a new
+The agent decides intent and lookup arguments from the conversation. Call
+`lookup_incoming_stock` before answering or escalating a recent-arrival request.
+Use `sku` for an exact code. A general recently_received query can omit the
+category. Before accepting an agent handover without signed receipt evidence,
+the shared harness asks the tenant intent model whether a receipt read is
+needed. It can execute that one scoped read and ask for a grounded answer
+without replaying the agent or any write tool. Explicit requests for a person
+and complaints retain their own routing. A receipt can represent a restock. Only claim a new
 launch when separately verified. Prefer rows with `in_stock=true`.
 A missing `in_stock` field
 means availability was not confirmed. When the result is empty, say that no

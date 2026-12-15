@@ -86,6 +86,7 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 		&models.CRMGroup{ID: "internal", TenantID: tenant, ChannelID: oa, ZaloGroupID: team, Name: "Điều phối thử"},
 		&models.PersonalZaloThreadApproval{ChannelID: channel, AccountExternalID: account, ThreadType: "group", ThreadID: group, Status: personalZaloApproved, Present: true, FirstSeenAt: now.Add(-time.Hour)},
 		&models.ERPEndpoint{ID: "products", TenantID: tenant, GroupID: "dealers", Resource: "products", ScopeType: "own", IsEnabled: true},
+		&models.ERPEndpoint{ID: "inventory", TenantID: tenant, GroupID: "dealers", Resource: "inventory", ScopeType: "own", IsEnabled: true},
 		&models.ERPEndpoint{ID: "debt", TenantID: tenant, GroupID: "dealers", Resource: "debt", ScopeType: "own", IsEnabled: true},
 	} {
 		if err := database.Create(row).Error; err != nil {
@@ -133,6 +134,9 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 			payload, _ := io.ReadAll(r.Body)
 			input := strings.ReplaceAll(string(payload), "\\u003e", ">")
 			content := `{"action":"ignore"}`
+			if strings.Contains(input, "assignment_evidence") && strings.Contains(input, "Ảnh túi lô vừa nhập") {
+				t.Error("ordinary receipt answer was classified as a staff task")
+			}
 			if strings.Contains(input, "assignment_evidence") && strings.Contains(input, taskText) {
 				content = `{"action":"create","title":"Soạn hai áo mẫu thử","detail":"Soạn hai áo mẫu thử trước 15h.","evidence":"Nhờ soạn 2 áo mẫu thử trước 15h"}`
 			}
@@ -161,6 +165,11 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 		}
 		reply := "Dạ đã rõ."
 		switch {
+		case strings.Contains(payload.Input, "Ảnh túi lô vừa nhập"):
+			if !engine.RecordRecentArrivalSKUs(r.Context(), grant, []string{product.MA}) {
+				t.Error("expected signed personal Zalo arrival scope")
+			}
+			reply = "Dạ em tìm thấy túi trong lô này."
 		case strings.Contains(payload.Input, "Giá mẫu giả lập"):
 			args := fmt.Sprintf(`{"search":%q,"intent":"price","exact_web_name":true}`, product.TEN_DONG_BO_WEB)
 			result := mcpCall(r, permission, "search_products", args)
@@ -282,6 +291,12 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 		}
 		if workCount(t) != 0 || sendAttempts.Load() != 0 {
 			t.Fatal("a successful lookup created work or a staff alert")
+		}
+	})
+	t.Run("answered arrival avoids redundant work classification", func(t *testing.T) {
+		res := submit(t, "Ảnh túi lô vừa nhập?", true)
+		if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "tìm thấy túi") || workCount(t) != 0 || sendAttempts.Load() != 0 {
+			t.Fatalf("recent arrival result: %d %s", res.Code, res.Body)
 		}
 	})
 	assertDeliveredWork := func(t *testing.T, count int64) string {

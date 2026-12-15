@@ -231,10 +231,6 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		label = workers.ClassifyPersonalZaloGroupTurn(ctx, req.TenantID,
 			internbotGroupClassifierInput(req, classifierLines))
 	}
-	arrivalRequest := workers.RecentArrivalRequest(req.Text)
-	if label == "HANDOVER" && arrivalRequest {
-		label = "IN_SCOPE"
-	}
 	// A 1:1 customer turn gets the OA's small-talk check, as a Chatbot reply
 	// does: a long run of small talk is drafted with the short prompt, or
 	// not drafted at all.
@@ -256,10 +252,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		plan = ai.routeDraftAgent(ctx, channel, req, plan)
 		complaints = customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
 	}
-	handover := !linked && !complaints && (requestedHandover || label == "HANDOVER")
-	if !arrivalRequest && !linked && label != "CASUAL" && !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
+	handover := !linked && !complaints && (requestedHandover || label == "HANDOVER" || smallTalk.Label == "HANDOVER" && customercases.EnabledFor(channel.Metadata))
+	if !linked && label == "" && smallTalk.Label == "" && !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
 		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)
 	}
+	arrivalAnswered := false
 	var result personalZaloAIResult
 	var simulated []internbotSimulation
 	var simulationErr error
@@ -363,8 +360,9 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 		// As the chatbot does after its complaint flow: a complaint the bot
 		// did not record, or a request for a person, is handed over.
-		if !arrivalRequest && complaints && !handover && len(simulated) == 0 &&
-			(requestedHandover || label == "HANDOVER" || workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)) {
+		arrivalAnswered = !requestedHandover && !handover && len(simulated) == 0 && workers.ArrivalAnswered(ctx, result.grant.erpPermissions, result.reply)
+		if complaints && !handover && len(simulated) == 0 &&
+			(requestedHandover || label == "HANDOVER" || smallTalk.Label == "HANDOVER" || (!arrivalAnswered && workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text))) {
 			handover = true
 		}
 		if handover {
@@ -418,12 +416,16 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	}
 	requireWork := productRequest || (handover && modelStaffWork && len(simulated) == 0 && len(personalZaloTurnMentions(originalRequest)) > 0)
 	provisionalRef := internbotWorkTurn(originalRequest, internbotWorkKey(originalRequest))[:12]
-	tracked, workErr := recordPersonalZaloInternalWork(ctx, latest, originalRequest, "internbot", provisionalRef,
-		strings.Join(lines, "\n"), staffAction, personalZaloInternalWorkOptions{
-			handover:           handover && len(simulated) == 0,
-			permissionFollowUp: permissionAction != "",
-			requireWork:        requireWork,
-		})
+	var tracked casework.Result
+	var workErr error
+	if !arrivalAnswered || handover || savedWork != nil || decision.Ref != "" {
+		tracked, workErr = recordPersonalZaloInternalWork(ctx, latest, originalRequest, "internbot", provisionalRef,
+			strings.Join(lines, "\n"), staffAction, personalZaloInternalWorkOptions{
+				handover:           handover && len(simulated) == 0,
+				permissionFollowUp: permissionAction != "",
+				requireWork:        requireWork,
+			})
+	}
 	if errors.Is(workErr, engine.ErrInternalWorkPersistence) ||
 		((requireWork || permissionAction != "") && tracked.Work.ID == "") {
 		return http.StatusServiceUnavailable

@@ -575,7 +575,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 			req.ImageContext = personalZaloImageContext(ctx, cfg, &req)
 			reply, handover := workers.PersonalZaloGroupNeedsReply(ctx, tenantID, input+req.ImageContext)
-			inferredComplaint = handover && !workers.RecentArrivalRequest(req.Text)
+			inferredComplaint = handover
 			return reply
 		})
 		staffGroupComplaint := groupTurn.Staff && addressed
@@ -755,6 +755,9 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 		}
 		reply, imageSelection, directGrant := generation.reply, generation.images, generation.grant
+		inferredComplaint = inferredComplaint || smallTalk.Label == "HANDOVER"
+		arrivalAnswered := !inferredComplaint && !requestedHandover && !generation.handover && !permissionFollowUp &&
+			!scopeWaitRequested && generation.orderSummary == "" && workers.ArrivalAnswered(ctx, directGrant.erpPermissions, reply)
 		handover, complaintTurn := generation.handover, generation.complaint
 		if generation.orderSummary != "" {
 			reply, handover, complaintTurn = generation.orderSummary, false, false
@@ -853,7 +856,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				caseReq.Text = generation.caseText
 			}
 			reply, discardImages, complaintGrant, complaintOrderDraft = finishPersonalZaloComplaint(ctx, cfg, latestChannel, caseReq, generation.caseTurnID, reply, staffAction,
-				inferredComplaint || requestedHandover || handover, staffGroupComplaint, func(lookupCtx context.Context) (personalZaloDirectGrant, orderactions.ZaloHandoverOutcome) {
+				inferredComplaint || requestedHandover || handover, staffGroupComplaint, arrivalAnswered, func(lookupCtx context.Context) (personalZaloDirectGrant, orderactions.ZaloHandoverOutcome) {
 					return personalZaloHandoverOrderAction(lookupCtx, cfg, req, identity, settings, agentPlan, directGrant, false)
 				})
 			if req.ThreadType == personalZaloThreadUser && identity.Customer.ID != "" && reply != "" {
@@ -914,7 +917,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		// task can use its configured assignee or stream instead.
 		deliverStaffWork := staffWork && (handover || !engine.ParseInternalWorkAlertSettings(latestChannel.Metadata).Enabled)
 		requireWork := productRequest || (handover && (staffWork || modelStaffWork))
-		if workOutcome.Event.ID == "" && !complaintTurn && !(staffRequest && generation.orderSummary != "") {
+		if !arrivalAnswered && workOutcome.Event.ID == "" && !complaintTurn && !(staffRequest && generation.orderSummary != "") {
 			ref := existingWork.Ref
 			if ref == "" {
 				ref = personalZaloHandoverScope(latestChannel, req).InternalWorkReference()

@@ -292,6 +292,22 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("recent arrival answer only skips redundant complaint classification", func(t *testing.T) {
+		// This fixture classifier always returns HANDOVER. An already classified
+		// complaint must still win when the same turn also answered a lookup.
+		const answer = "Dạ kho vừa nhập mẫu túi này ạ."
+		for _, force := range []bool{false, true} {
+			req := personalZaloChatbotRequest{TenantID: tenant, Text: "Túi mới về có ảnh không?"}
+			if force {
+				req.Text = "Túi mới về có ảnh không? Còn đơn hôm qua chị nhận sai màu."
+			}
+			got, discard, _, _ := finishPersonalZaloComplaint(t.Context(), nil, ch, req, uuid.NewString(), answer, "", force, true, true, nil)
+			if discard != force || (got == answer) == force {
+				t.Fatalf("complaint=%t reply=%q discard=%t", force, got, discard)
+			}
+		}
+	})
+
 	const path = "/api/internal/chatbot/personal-zalo"
 	router := gin.New()
 	router.POST(path, middleware.InternalHMACAuth(middleware.PersonalZaloChatbotSecretResolver(key, gatewaySecret), 5*time.Minute),

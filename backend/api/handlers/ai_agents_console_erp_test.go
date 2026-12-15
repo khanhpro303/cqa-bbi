@@ -97,6 +97,8 @@ func TestAIAgentConsoleERPReadOnlyMySQL(t *testing.T) {
 	} {
 		create(&models.ERPEndpoint{ID: pkg.NewUUID(), TenantID: tenant, GroupID: tc.group, Resource: "products",
 			IsEnabled: true, ScopeType: "own", Brands: tc.brand, CreatedAt: now, UpdatedAt: now})
+		create(&models.ERPEndpoint{ID: pkg.NewUUID(), TenantID: tenant, GroupID: tc.group, Resource: "inventory",
+			IsEnabled: true, ScopeType: "own", Brands: tc.brand, CreatedAt: now, UpdatedAt: now})
 		// AllBrands defaults to true in GORM, so persist the explicit restriction.
 		if err := db.DB.Model(&models.ERPEndpoint{}).Where("tenant_id = ? AND group_id = ?", tenant, tc.group).
 			Update("all_brands", false).Error; err != nil {
@@ -201,12 +203,20 @@ func TestAIAgentConsoleERPReadOnlyMySQL(t *testing.T) {
 		if got := rpc("tools/call", "order_cart_checkout", map[string]any{}); !strings.Contains(got, "dry_run") && !strings.Contains(got, "tool_not_allowed") {
 			t.Fatalf("order checkout was not blocked by dry run: %s", got)
 		}
+		trace := agentConsoleTraceForTurn(scope)
+		if trace == nil || trace.receiptRead.Load() {
+			t.Fatal("unexpected prior receipt")
+		}
+		raw = rpc("tools/call", engine.ToolLookupIncomingStock, map[string]any{"mode": "recently_received", "category": "fixture-no-match"})
+		if !trace.receiptRead.Load() || !strings.Contains(raw, "recently_received") {
+			t.Fatalf("console did not record a scoped empty receipt read: %s", raw)
+		}
 		return agents.RunResult{Text: "Agent có thể nhắc MODEL-ONLY."}, nil
 	})
 	agents.RegisterRuntime(agents.RuntimeNative, runTools)
 	agent, err := agents.SaveAgent(ctx, tenant, "admin", agents.Agent{Key: "console-erp", Name: "Console ERP",
 		Audience: agents.AudienceCustomer, Runtime: agents.RuntimeNative, Provider: "openai", Model: "gpt-5-mini",
-		SystemPrompt: "Hãy tra danh mục.", Tools: []string{"search_product_variants", "order_cart_checkout"}, IsActive: true})
+		SystemPrompt: "Hãy tra danh mục.", Tools: []string{"search_product_variants", engine.ToolLookupIncomingStock, "order_cart_checkout"}, IsActive: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +302,7 @@ func TestAIAgentConsoleERPReadOnlyMySQL(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
 			t.Fatal(err)
 		}
-		if len(response.ToolCalls) != 2 || response.ToolCalls[0].Name != "search_product_variants" ||
+		if len(response.ToolCalls) != 3 || response.ToolCalls[2].Name != engine.ToolLookupIncomingStock || response.ToolCalls[2].Status != "ok" || response.ToolCalls[0].Name != "search_product_variants" ||
 			response.ToolCalls[0].Status != "ok" || !slices.Equal(response.ToolCalls[0].SKUs, []string{tc.expectedSKU}) ||
 			response.ToolCalls[1].Name != "order_cart_checkout" || response.ToolCalls[1].Status != "blocked" || len(response.ToolCalls[1].SKUs) != 0 {
 			t.Fatalf("trace does not match the actual MCP calls: %+v", response.ToolCalls)

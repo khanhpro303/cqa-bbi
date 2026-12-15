@@ -2027,9 +2027,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				intent = "IN_SCOPE"
 			}
 		}
-		if classified == "HANDOVER" && payload.SignatureVerified && RecentArrivalRequest(userText) {
-			intent, classified = "IN_SCOPE", "IN_SCOPE"
-		}
 		// A customer the agents are negotiating with: a bare counter-offer
 		// ("1tr6 được không", "ok lấy") is part of the deal, not small talk.
 		if (intent == "CASUAL" || intent == "OUT_OF_SCOPE") && turnTier == agents.TierPublic && payload.SignatureVerified &&
@@ -2215,8 +2212,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// An explicitly tagged employee request can need tracking even when the
 		// assistant also replies. The work classifier checks the actual request.
+		arrivalAnswered := false
 		if !complaintHandover && len(nativeMentions) > 0 {
-			defer trackInternalWork("", userText, handoverHistory, "", zaloOAInternalWorkOptions{})
+			defer func() {
+				if !arrivalAnswered {
+					trackInternalWork("", userText, handoverHistory, "", zaloOAInternalWorkOptions{})
+				}
+			}()
 		}
 
 		if quietGroupCasualTurn(intent, matchedGroup.ZaloGroupID) {
@@ -3294,7 +3296,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				engine.ZaloScopeWaitMarker + ". Không dùng ký hiệu này khi có thể xử lý, cần hỏi thêm dữ kiện hoặc nhận được lời cảm ơn."
 		}
 		langflowInput, systemPromptToUse = AddTurnRules(langflowInput, systemPromptToUse, rules, nil)
-		langflowInput = WithArrivalLookup(ctx, userText, langflowInput, rules.ERP, permissionToken, erpAgentToken)
 		// botFailureReply tells staff the bot failed this customer (an error
 		// on the last attempt, or an empty answer) and, when the channel
 		// hands such turns over, passes the question to them; it returns
@@ -3394,6 +3395,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				return nil
 			}
 		}
+		if err == nil && len(lfRes.SePayReportPNG) == 0 {
+			lfRes.Text = EnforceArrivalHandover(ctx, userText, lfRes.Text, rules.ERP, permissionToken, erpAgentToken)
+		}
 		permissionHandover := engine.ZaloERPReadBlocked(ctx, &permCtx)
 		if err != nil && !permissionHandover {
 			// Retry transient failures, but never leave the customer in silence:
@@ -3418,6 +3422,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		knowledgeText, knowledgeImageIDs := engine.ParseKnowledgeImageReply(lfRes.Text, engine.MaxKnowledgeReplyImages)
 		knowledgeText, recentArrivalImagesRequested := ParseRecentArrivalImageRequest(knowledgeText)
 		modelText, adviceImage := parseAdviceImage(knowledgeText, adviceImages)
+		arrivalMatched := ArrivalAnswered(ctx, &permCtx, modelText)
 		recentArrivalImages, recentArrivalImagesErr := RecentArrivalImagesForTurn(ctx, &permCtx, recentArrivalImagesRequested)
 		if recentArrivalImagesErr != nil {
 			log.Printf("[recent-arrival] could not resolve product images for channel %s: %v", matchedChannel.ID, recentArrivalImagesErr)
@@ -3571,7 +3576,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if requiredStaffHandoverErr != nil {
 			return requiredStaffHandoverErr
 		}
-		if staffHandoverEligible && !action && !complaintHandover && strings.TrimSpace(replyText) != "" {
+		arrivalAnswered = arrivalMatched && !permissionHandover && !action && !complaintHandover && replyText == modelReplyText && replyText != botEmptyAnswerMessage
+		if !arrivalAnswered && staffHandoverEligible && !action && !complaintHandover && strings.TrimSpace(replyText) != "" {
 			// A tagged staff request can describe human work even when the model
 			// returned an ordinary answer instead of the handover marker. Let the
 			// internal-work classifier decide; when it creates work, use the
@@ -4227,7 +4233,7 @@ func classifyWithTaskPrompt(ctx context.Context, tenantID, promptKey, input stri
 		systemPrompt += "\n\n" + engine.TaskPromptText(tenantID, engine.PromptBusinessScope)
 	}
 	if promptKey == engine.PromptIntentClassifier || promptKey == engine.PromptGroupClassifier {
-		systemPrompt += "\n\n" + engine.ZaloTurnClassificationGuide
+		systemPrompt += "\n\n" + engine.ZaloTurnClassificationGuide + "\n\n" + arrivalClassificationGuide
 	}
 
 	testCtx, cancel := context.WithTimeout(ctx, 15*time.Second)

@@ -73,6 +73,9 @@ func setupWarehouseFixture(t *testing.T) (*pkg.CloudifyClient, *atomic.Int32) {
 			sql, vars := q.Statement.SQL.String(), q.Statement.Vars
 			switch {
 			case strings.Contains(sql, "list_ten_nhom_vthh LIKE") && containsFixtureVar(vars, "%túi%"):
+				if !strings.Contains(sql, "UPPER(TRIM(COALESCE(ma") {
+					t.Error("recent-arrival catalog query did not exclude internal _DK copies")
+				}
 				if vars[0] != stockFixtureTenant {
 					t.Fatal("missing receipt tenant scope")
 				}
@@ -96,7 +99,7 @@ func setupWarehouseFixture(t *testing.T) (*pkg.CloudifyClient, *atomic.Int32) {
 				*result = products
 			case strings.Contains(sql, "ma_cha IN") && len(vars) == 4 && vars[0] == stockFixtureTenant && vars[1] == stockFixtureTenant && vars[2] == "Dòng thiếu dữ liệu" && vars[3] == "Dòng thiếu dữ liệu":
 				*result = []models.CachedProduct{products[0], missingStock}
-			case len(vars) == 2 && vars[0] == stockFixtureTenant && vars[1] == "SP457996":
+			case (len(vars) == 2 || len(vars) == 4 && strings.Contains(sql, "UPPER(TRIM(COALESCE(ma")) && vars[0] == stockFixtureTenant && vars[1] == "SP457996":
 				*result = products[:1]
 			case len(vars) == 2 && vars[0] == stockFixtureTenant && vars[1] == zeroStock.MA:
 				*result = []models.CachedProduct{zeroStock}

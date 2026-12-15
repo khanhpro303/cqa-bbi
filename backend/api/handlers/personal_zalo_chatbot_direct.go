@@ -316,7 +316,6 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 	}
 	input, prompt = engine.AddERPLookupInstructions(input, prompt, g.erpPermissions, strings.HasPrefix(g.turnID, internbotERPReadPrefix), promotion.Lookup)
 	input, prompt = promotion.AddFallback(input, prompt)
-	input = workers.WithArrivalLookup(ctx, req.Text, input, g.erpPermissions, g.permission, g.agentToken)
 	result, err := agents.RunZaloSePayLangflow(ctx, langflow, g.flow, agents.RunInput{
 		Agent: g.sepayAgent, Tier: agents.TierPrivate, SessionID: g.flowScope, SenderID: g.flowScope,
 		Input: input, SystemPrompt: prompt, PermissionToken: g.permission, AgentToken: g.agentToken,
@@ -336,6 +335,9 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 	}
 	if strings.Contains(result.Text, "[RICH_MESSAGE_SENT]") {
 		return personalZaloERPUnavailable, personalZaloImageSelection{}, nil
+	}
+	if len(result.SePayReportPNG) == 0 {
+		result.Text = workers.EnforceArrivalHandover(ctx, req.Text, result.Text, g.erpPermissions, g.permission, g.agentToken)
 	}
 	text, productImages := workers.ParsePersonalZaloProductAdviceImages(result.Text, productCandidates)
 	images := personalZaloImageSelection{products: productImages, sepayReportPNG: result.SePayReportPNG}

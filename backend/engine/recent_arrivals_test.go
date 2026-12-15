@@ -1,10 +1,11 @@
 package engine
 
 import (
-	"github.com/google/uuid"
-	"github.com/vietbui/chat-quality-agent/db"
 	"slices"
 	"testing"
+
+	"github.com/google/uuid"
+	"github.com/vietbui/chat-quality-agent/db"
 )
 
 func TestRecentArrivalPhotosStayInSignedAttempt(t *testing.T) {
@@ -29,5 +30,40 @@ func TestRecentArrivalPhotosStayInSignedAttempt(t *testing.T) {
 		if !slices.Equal(TakeRecentArrivalSKUs(ctx, &p), []string{"A", "B"}) || len(TakeRecentArrivalSKUs(ctx, &p)) != 0 {
 			t.Fatal("expected one use of latest result")
 		}
+	}
+}
+
+func TestRecentArrivalLookupNewestAttemptWins(t *testing.T) {
+	old := db.RedisClient
+	db.RedisClient = unansweredHandoverTestRedis(t)
+	t.Cleanup(func() { db.RedisClient = old })
+	p := GroupPermissionContext{
+		TenantID: "tenant", ChannelID: "channel", ZaloUserID: "customer",
+		TurnID: uuid.NewString(), ArrivalAttemptID: uuid.NewString(), AgentType: "public",
+		Groups: []GroupPermission{{Resources: []ResourcePermission{{Resource: "inventory", IsEnabled: true}}}},
+	}
+	ctx := t.Context()
+	older := BeginRecentArrivalLookup(ctx, &p)
+	if older == "" || !AuthorizeRecentArrivalLookup(ctx, &p, older) {
+		t.Fatal("could not authorize older lookup")
+	}
+	newer := BeginRecentArrivalLookup(ctx, &p)
+	if newer == "" || newer == older || HasRecentArrivalLookup(ctx, &p) {
+		t.Fatal("a new unvalidated lookup must clear earlier evidence")
+	}
+	if CompleteRecentArrivalLookup(ctx, &p, older, []string{"STALE"}) {
+		t.Fatal("an older request restored stale candidates")
+	}
+	if !AuthorizeRecentArrivalLookup(ctx, &p, newer) || !HasRecentArrivalLookup(ctx, &p) {
+		t.Fatal("valid newest lookup did not record evidence")
+	}
+	if !CompleteRecentArrivalLookup(ctx, &p, newer, []string{"CURRENT"}) || !RecentArrivalMatched(ctx, &p) {
+		t.Fatal("newest lookup did not complete")
+	}
+	if got := TakeRecentArrivalSKUs(ctx, &p); !slices.Equal(got, []string{"CURRENT"}) {
+		t.Fatalf("candidates=%v", got)
+	}
+	if !HasRecentArrivalLookup(ctx, &p) || RecentArrivalMatched(ctx, &p) {
+		t.Fatal("consuming photos removed handover evidence or left reusable candidates")
 	}
 }

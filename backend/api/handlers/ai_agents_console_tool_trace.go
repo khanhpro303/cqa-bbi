@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -27,9 +28,10 @@ type agentConsoleToolCall struct {
 type agentConsoleToolTraceKey struct{ tenantID, turnID string }
 
 type agentConsoleToolTrace struct {
-	key   agentConsoleToolTraceKey
-	mu    sync.Mutex
-	items []agentConsoleToolCall
+	key         agentConsoleToolTraceKey
+	mu          sync.Mutex
+	items       []agentConsoleToolCall
+	receiptRead atomic.Bool // dry runs have no live Redis evidence
 }
 
 // Native and Langflow invoke the same MCP handler in cqa-app. Join their tool

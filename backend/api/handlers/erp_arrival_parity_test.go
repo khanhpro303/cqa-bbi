@@ -6,16 +6,22 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/agents"
 	"github.com/vietbui/chat-quality-agent/agents/native"
 	"github.com/vietbui/chat-quality-agent/ai"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/workers"
+	"gorm.io/gorm"
 )
 
 const arrivalArgs = `{"mode":"recently_received","category":"túi","days":7}`
@@ -24,7 +30,7 @@ type arrivalModel struct{}
 
 func (arrivalModel) ChatWithTools(_ context.Context, req ai.ToolChatRequest) (ai.ToolChatResponse, error) {
 	last := req.Messages[len(req.Messages)-1]
-	if strings.Contains(last.Text, "<ket_qua_nhap_kho>") && strings.Contains(last.Text, "Túi A") {
+	if strings.Contains(last.Text, "7 ngày qua") {
 		return ai.ToolChatResponse{AIResponse: ai.AIResponse{Content: engine.HumanReviewMarker}}, nil
 	}
 	if last.Role == ai.RoleTool {
@@ -41,14 +47,48 @@ func (arrivalModel) ChatWithTools(_ context.Context, req ai.ToolChatRequest) (ai
 // remote flow and Cloudify are doubles. Both paths call the real MCP handler.
 func TestRecentArrivalRuntimeParity(t *testing.T) {
 	setupWarehouseFixture(t)
+	if addr := os.Getenv("TEST_REDIS_ADDR"); addr != "" {
+		cache := redis.NewClient(&redis.Options{Addr: addr})
+		if err := cache.Ping(t.Context()).Err(); err != nil {
+			t.Fatal(err)
+		}
+		old := db.RedisClient
+		db.RedisClient = cache
+		t.Cleanup(func() { db.RedisClient = old; _ = cache.Close() })
+	}
+	if err := db.DB.Callback().Query().After("fixture:warehouse").Register("fixture:arrival-intent", func(q *gorm.DB) {
+		if rows, ok := q.Statement.Dest.(*[]models.AppSetting); ok && containsFixtureVar(q.Statement.Vars, "ai_provider") {
+			*rows = append(*rows, models.AppSetting{SettingKey: "ai_provider", ValuePlain: "openai"}, models.AppSetting{SettingKey: "ai_api_key", ValuePlain: "fixture-key"}, models.AppSetting{SettingKey: "ai_base_url", ValuePlain: "https://intent.test"})
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
 	previous := http.DefaultTransport
 	mcp := native.MCPClient{Handler: ERPMCPHandler()}
 	workers.RegisterArrivalMCP(mcp)
 	t.Cleanup(func() { workers.RegisterArrivalMCP(native.MCPClient{}) })
-	receiptCalls := 0
+	receiptCalls, reviewCalls := 0, 0
+	askForPhotos := true
 	http.DefaultTransport = warehouseFixtureTransport(func(r *http.Request) (*http.Response, error) {
 		var body string
 		switch {
+		case r.URL.Host == "intent.test":
+			reviewCalls++
+			data, err := io.ReadAll(r.Body)
+			if err != nil {
+				return nil, err
+			}
+			output := fmt.Sprintf(`{"lookup":%s,"photos":%t}`, arrivalArgs, askForPhotos)
+			if strings.Contains(string(data), "ket_qua_nhap_kho") {
+				if !strings.Contains(string(data), "Túi A") {
+					return nil, fmt.Errorf("missing evidence")
+				}
+				output = `{"answer":"Dạ có Túi A ạ."}`
+			} else if !strings.Contains(string(data), "7 ngày qua") || !strings.Contains(string(data), "lookup_incoming_stock") {
+				return nil, fmt.Errorf("missing handover classification input")
+			}
+			encoded, _ := json.Marshal(output)
+			body = `{"output_text":` + string(encoded) + "}"
 		case r.URL.Host == "flow.test":
 			var payload struct {
 				Input string `json:"input_value"`
@@ -56,7 +96,7 @@ func TestRecentArrivalRuntimeParity(t *testing.T) {
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || !strings.Contains(payload.Input, engine.IncomingStockGuard) {
 				return nil, fmt.Errorf("missing Langflow guidance: %v", err)
 			}
-			if strings.Contains(payload.Input, "<ket_qua_nhap_kho>") && strings.Contains(payload.Input, "Túi A") {
+			if strings.Contains(payload.Input, "7 ngày qua") {
 				body = `{"outputs":[{"outputs":[{"results":{"message":{"text":"` + engine.HumanReviewMarker + `"}}}]}]}`
 				break
 			}
@@ -102,17 +142,61 @@ func TestRecentArrivalRuntimeParity(t *testing.T) {
 				if err != nil || !strings.Contains(res.Text, "Túi A") || !strings.Contains(res.Text, `"days":7`) {
 					t.Fatalf("arrival result=%s err=%v", res.Text, err)
 				}
-				// Both doubles hand over immediately when they see prefetched data.
-				// No model-initiated tool call is made in this second turn.
-				before := receiptCalls
-				const message = "Cho c xin ảnh túi mới về trong 7 ngày qua"
-				prepared := workers.WithArrivalLookup(t.Context(), message, input, &p, token, "fixture-public-token")
-				if receiptCalls != before+1 || !strings.Contains(prepared, "Túi A") {
-					t.Fatal("required read did not precede inference")
-				}
-				draft, err := runner.RunFlowWithCustomerUsage(t.Context(), "draft", p.ZaloUserID, prepared, "https://flow.test", "fixture", "flow", "", token, "fixture-public-token", prompt)
-				if err != nil || draft.Text != engine.HumanReviewMarker || receiptCalls != before+1 {
-					t.Fatalf("unexpected handover %q %v calls=%d", draft.Text, err, receiptCalls-before)
+				// Simulate a model that hands over without calling any tool. A
+				// fresh signed attempt must be checked before accepting its draft.
+				for _, photos := range []bool{true, false} {
+					askForPhotos = photos
+					before, reviews := receiptCalls, reviewCalls
+					p.TurnID = uuid.NewString()
+					p.UnansweredLookupID = uuid.NewString()
+					if p.PersonalZalo {
+						if p.Simulate {
+							p.TurnID = internbotERPReadPrefix + p.TurnID
+						}
+					} else {
+						p.ArrivalAttemptID = uuid.NewString()
+					}
+					token, err = engine.SignPermissionToken(p, stockFixtureSigningKey)
+					if err != nil {
+						t.Fatal(err)
+					}
+					message := "Túi nào mới về trong 7 ngày qua?"
+					if photos {
+						message = "Cho c xin ảnh túi mới về trong 7 ngày qua"
+					}
+					var reply string
+					if p.PersonalZalo {
+						grant := personalZaloDirectGrant{flowID: "flow", flowScope: "draft", flow: engine.LangflowConfig{APIURL: "https://flow.test", APIKey: "fixture"}, permission: token, agentToken: "fixture-public-token", erpPermissions: &p, turnID: p.TurnID, skipStockPick: true}
+						reply, _, err = grant.run(t.Context(), runner, models.Channel{}, personalZaloChatbotRequest{Text: message, TenantID: p.TenantID})
+					} else {
+						input, prompt := engine.AddERPLookupInstructions(message, "", &p, false, "")
+						draft, runErr := runner.RunFlowWithCustomerUsage(t.Context(), "draft", p.ZaloUserID, input, "https://flow.test", "fixture", "flow", "", token, "fixture-public-token", prompt)
+						if runErr != nil || draft.Text != engine.HumanReviewMarker {
+							t.Fatalf("expected immediate model handover %q %v", draft.Text, runErr)
+						}
+						reply = workers.EnforceArrivalHandover(t.Context(), message, draft.Text, &p, token, "fixture-public-token")
+					}
+					want, wantReviews := "Dạ có Túi A ạ.", 2
+					if photos {
+						want, wantReviews = engine.HumanReviewMarker, 1
+					}
+					if err != nil || reply != want || receiptCalls != before+1 || reviewCalls != reviews+wantReviews {
+						t.Fatalf("photos=%v reply=%q err=%v receipts=%d reviews=%d", photos, reply, err, receiptCalls-before, reviewCalls-reviews)
+					}
+					if db.RedisClient != nil {
+						if !engine.HasUnansweredLookup(t.Context(), &p) || !engine.HasRecentArrivalLookup(t.Context(), &p) || workers.ArrivalAnswered(t.Context(), &p, reply) == photos {
+							t.Fatal("wrong evidence after recovery")
+						}
+						for _, detail := range []string{"", "\nNhu cầu hàng hóa: kiểm tra ảnh", "\nViệc cần làm: Nhu cầu hàng hóa: kiểm tra ảnh"} {
+							got := workers.EnforceArrivalHandover(t.Context(), message, engine.HumanReviewMarker+detail, &p, token, "fixture-public-token")
+							if got != engine.HumanReviewMarker {
+								t.Fatalf("missing photo must allow ordinary handover, got %q", got)
+							}
+						}
+						if receiptCalls != before+1 || reviewCalls != reviews+wantReviews {
+							t.Fatal("repeated a signed lookup")
+						}
+					}
 				}
 				if expected == "" {
 					expected = res.Text

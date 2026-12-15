@@ -1,6 +1,7 @@
 package workers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,65 +12,83 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 )
 
-func TestRecentArrivalRequest(t *testing.T) {
-	for _, message := range []string{"@Bbi Mia và cho c xin ảnh của mấy sản phẩm túi mới về nhé", "tui moi ve co mau nao", "Hàng vừa về kho có gì?", "Mẫu FF800 mới nhập chưa?", "new arrivals", "Cho xem hình những mẫu vừa mới về"} {
-		if !RecentArrivalRequest(message) {
-			t.Errorf("missed %q", message)
-		}
-	}
-	for _, message := range []string{"Hàng sắp về khi nào?", "Còn túi nào không?", "Cho gặp nhân viên hỏi túi mới về", "Mũ mới về bị lỗi", "Em mới về nhà", "Đơn hàng mới về bị thiếu", "Xem phiếu nhập kho gần đây"} {
-		if RecentArrivalRequest(message) {
-			t.Errorf("unexpected read for %q", message)
-		}
+func TestArrivalLookupBeforeHandover(t *testing.T) {
+	const handover = engine.HumanReviewMarker + "\nViệc cần làm: kiểm tra hàng"
+	const sku = `{"mode":"recently_received","sku":"SP457996"}`
+	const category = `{"mode":"recently_received","category":"túi","days":7}`
+	const found = `{"recently_received":[{"sku":"SP457996"}],"photo_count":1}`
+	const answer = `{"answer":"Dạ có mẫu này ạ."}`
+	for _, tc := range []struct {
+		name, message, decision, args, result, second, want string
+	}{
+		{"new category in another language", "show me the new bags", `{"lookup":` + category + `,"photos":true}`, category, found, answer, "Dạ có mẫu này ạ.\n[RECENT_ARRIVAL_IMAGES]"},
+		{"sku", "Mã SP457996 đã về chưa?", `{"lookup":` + sku + `,"photos":false}`, sku, found, answer, "Dạ có mẫu này ạ."},
+		{"markdown JSON", "SKU?", "```json\n" + `{"lookup":` + sku + `}` + "\n```", sku, found, "```json\n" + answer + "\n```", "Dạ có mẫu này ạ."},
+		{"complaint", "Túi mới về sai màu, đổi giúp chị", `{"lookup":null}`, "", "", "", handover},
+		{"human", "Cho gặp nhân viên hỏi túi mới về", `{"lookup":null}`, "", "", "", handover},
+		{"no inference from text", "Cho chị xin ảnh túi mới về", `{"lookup":null}`, "", "", "", handover},
+		{"invalid decision", "ảnh túi", "invalid", "", "", "", handover},
+		{"planned does not count", "túi", `{"lookup":{"mode":"planned","sku":"SP457996"}}`, "", "", "", handover},
+		{"missing photo", "ảnh túi", `{"lookup":` + category + `,"photos":true}`, category, `{"recently_received":[{"sku":"A"}],"photo_count":0}`, "", handover},
+		{"empty", "ảnh túi", `{"lookup":` + category + `}`, category, `{"recently_received":[]}`, "", handover},
+		{"upstream failure", "ảnh túi", `{"lookup":` + category + `}`, category, "", "", handover},
+		{"answer still needs staff", "ảnh túi", `{"lookup":` + category + `}`, category, found, `{"handover":true}`, handover},
+		{"no other control markers", "ảnh túi", `{"lookup":` + category + `}`, category, found, `{"answer":"[RICH_MESSAGE_SENT]"}`, handover},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls, asks := 0, 0
+			mcp := native.MCPClient{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				var req struct {
+					Method string
+					Params struct {
+						Name      string
+						Arguments json.RawMessage
+					}
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Fatal(err)
+				}
+				if req.Method != "tools/call" || req.Params.Name != engine.ToolLookupIncomingStock || string(req.Params.Arguments) != tc.args || r.Header.Get("X-Permission-Token") != "signed" || r.Header.Get("X-Agent-Token") != "agent" {
+					t.Fatalf("unexpected MCP call %+v", req)
+				}
+				if tc.result == "" {
+					http.Error(w, "private details", 500)
+					return
+				}
+				fmt.Fprintf(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":%q}]}}`, tc.result)
+			})}
+			ask := func(ctx context.Context, prompt, input string) (string, error) {
+				asks++
+				if asks == 1 {
+					if prompt != arrivalReviewPrompt || !strings.Contains(input, tc.message) || strings.Contains(input, "Việc cần làm") {
+						t.Fatal(input)
+					}
+					return tc.decision, nil
+				}
+				if prompt != arrivalAnswerPrompt || calls != 1 || !strings.Contains(input, "SP457996") {
+					t.Fatal(input)
+				}
+				return tc.second, nil
+			}
+			got := reviewArrivalHandover(t.Context(), tc.message, handover, "tenant", native.Auth{PermissionToken: "signed", AgentToken: "agent"}, ask, mcp)
+			if got != tc.want || calls > 1 || (calls == 1) != (tc.args != "") || asks > 2 || (asks == 2) != (tc.second != "") {
+				t.Fatalf("reply %q, calls %d, AI passes %d", got, calls, asks)
+			}
+		})
 	}
 }
 
-func TestArrivalLookupBeforeHandover(t *testing.T) {
-	old := arrivalMCP
-	t.Cleanup(func() { arrivalMCP = old })
-	calls := 0
-	failed := false
-	RegisterArrivalMCP(native.MCPClient{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		var req struct {
-			Method string
-			Params struct {
-				Name      string
-				Arguments struct {
-					Category, Mode string
-					Days           int
-				}
-			}
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Fatal(err)
-		}
-		if req.Method != "tools/call" || req.Params.Name != engine.ToolLookupIncomingStock || req.Params.Arguments.Category != "túi" || req.Params.Arguments.Mode != "recently_received" || req.Params.Arguments.Days != 7 || r.Header.Get("X-Permission-Token") != "signed" || r.Header.Get("X-Agent-Token") != "agent" {
-			t.Fatalf("wrong MCP call %+v", req)
-		}
-		if failed {
-			http.Error(w, "private details", 500)
-			return
-		}
-		fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"recently_received\":[{\"sku\":\"BAG1\"}],\"photo_count\":1}"}]}}`)
-	})})
+func TestArrivalReviewOnlyOnEligibleHandover(t *testing.T) {
 	p := engine.GroupPermissionContext{TenantID: "tenant", AgentKey: "stock", AgentTools: []string{engine.ToolLookupIncomingStock}, Groups: []engine.GroupPermission{{Resources: []engine.ResourcePermission{{Resource: "inventory", IsEnabled: true}}}}}
-	const message = "Cho c xin ảnh túi mới về 7 ngày qua"
 	for _, other := range []engine.GroupPermissionContext{{}, {GroupGuest: true, Groups: p.Groups}, {AgentKey: "orders", Groups: p.Groups}} {
-		if got := WithArrivalLookup(t.Context(), message, "input", &other, "signed", "agent"); got != "input" {
+		if got := EnforceArrivalHandover(t.Context(), "túi mới về", engine.HumanReviewMarker, &other, "signed", "agent"); got != engine.HumanReviewMarker {
 			t.Fatal(got)
 		}
 	}
-	if got := WithArrivalLookup(t.Context(), "xin chào", message, &p, "signed", "agent"); got != message || calls != 0 {
-		t.Fatalf("prompt example triggered lookup: %s", got)
-	}
-	got := WithArrivalLookup(t.Context(), message, "input", &p, "signed", "agent")
-	if calls != 1 || !strings.Contains(got, "BAG1") || !strings.Contains(got, "photo_count") {
-		t.Fatalf("no evidence before handover: %s", got)
-	}
-	failed = true
-	got = WithArrivalLookup(t.Context(), message, "input", &p, "signed", "agent")
-	if calls != 2 || !strings.Contains(got, "chưa lấy được") || strings.Contains(got, "private details") {
-		t.Fatal(got)
+	for _, text := range []string{"Xin chào", "Dạ em gửi ảnh ạ.\n[RECENT_ARRIVAL_IMAGES]", engine.ZaloQuietReply} {
+		if got := EnforceArrivalHandover(t.Context(), "túi mới về", text, &p, "signed", "agent"); got != text {
+			t.Fatal(got)
+		}
 	}
 }
