@@ -313,6 +313,9 @@ func runConsoleTurn(ctx context.Context, cfg *config.Config, client *engine.Lang
 	if input == "" {
 		input = message
 	}
+	if scopedERP {
+		input = workers.WithArrivalLookup(ctx, message, input, &scope, permission, agentToken)
+	}
 	in := agents.RunInput{
 		Agent: plan.Selection.Agent, Tier: tier, SessionID: sessionID, SenderID: sessionID,
 		Input: input, SystemPrompt: prompt, PermissionToken: permission, AgentToken: agentToken,

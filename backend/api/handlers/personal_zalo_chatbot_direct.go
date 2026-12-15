@@ -316,6 +316,7 @@ func (g personalZaloDirectGrant) run(ctx context.Context, langflow engine.FlowRu
 	}
 	input, prompt = engine.AddERPLookupInstructions(input, prompt, g.erpPermissions, strings.HasPrefix(g.turnID, internbotERPReadPrefix), promotion.Lookup)
 	input, prompt = promotion.AddFallback(input, prompt)
+	input = workers.WithArrivalLookup(ctx, req.Text, input, g.erpPermissions, g.permission, g.agentToken)
 	result, err := agents.RunZaloSePayLangflow(ctx, langflow, g.flow, agents.RunInput{
 		Agent: g.sepayAgent, Tier: agents.TierPrivate, SessionID: g.flowScope, SenderID: g.flowScope,
 		Input: input, SystemPrompt: prompt, PermissionToken: g.permission, AgentToken: g.agentToken,

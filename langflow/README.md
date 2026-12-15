@@ -106,11 +106,16 @@ codes, SKUs, customer codes, endpoint paths, HTTP methods, warehouse names, or
 tenant IDs. Inventory tool results use the backend's fixed `1.KHO-TONG` report
 semantics.
 
-When the customer asks for recently received products, call
-`lookup_incoming_stock` before answering or handing over. A receipt can represent a restock. Only claim a new launch when separately verified. Prefer rows with `in_stock=true`. A missing `in_stock` field
+For a recognized recent-arrival request, the shared backend calls
+`lookup_incoming_stock` with the signed turn permissions before inference.
+Use the current `<ket_qua_nhap_kho>` result directly. For a narrower request,
+refine the lookup before choosing photos. A general recently_received query
+can omit the category. If no matching result was supplied, call the tool
+before handing over. A receipt can represent a restock. Only claim a new
+launch when separately verified. Prefer rows with `in_stock=true`.
+A missing `in_stock` field
 means availability was not confirmed. When the result is empty, say that no
-matching receipt was confirmed in the checked window; do not say that the item
-is out of stock. For a photo request with positive `photo_count`, end the
+matching receipt was confirmed in the checked window. Availability is separate. For a photo request with positive `photo_count`, end the
 reply with a standalone `[RECENT_ARRIVAL_IMAGES]` marker. The shared Zalo
 handler checks the latest signed result and can attach up to six approved
 photos. If no photos are available, follow the channel handover policy.

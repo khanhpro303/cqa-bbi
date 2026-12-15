@@ -44,6 +44,9 @@ func prepareIncomingStockQuery(args map[string]json.RawMessage, payload map[stri
 			field = key
 		}
 	}
+	if field == "" && mode == "recently_received" {
+		return nil
+	}
 	if field == "" {
 		return &erpMCPArgumentError{"sku, line_name hoặc category"}
 	}
@@ -86,6 +89,10 @@ func respondWithIncomingStock(c *gin.Context, client *pkg.CloudifyClient, permis
 	if query.Category != "" {
 		pattern := "%" + escapeLike(term) + "%"
 		catalog = catalog.Where("(ten_dong_bo_web LIKE ? ESCAPE '!' OR ten LIKE ? ESCAPE '!' OR list_ten_nhom_vthh LIKE ? ESCAPE '!')", pattern, pattern, pattern)
+	} else if recent && term == "" {
+		// A general request for recent arrivals has no category. Scope is
+		// still restricted by the signed tenant, groups and brands below.
+		catalog = catalog.Select("ma", "ten", "ten_dong_bo_web", "thuoc_tinh_1", "thuoc_tinh_2", "nhan_hieu_name", "list_ten_nhom_vthh")
 	} else if query.ByLine {
 		catalog = catalog.Where("ten_dong_bo_web = ?", term)
 	} else {

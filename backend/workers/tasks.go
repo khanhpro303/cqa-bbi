@@ -2027,6 +2027,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				intent = "IN_SCOPE"
 			}
 		}
+		if classified == "HANDOVER" && payload.SignatureVerified && RecentArrivalRequest(userText) {
+			intent, classified = "IN_SCOPE", "IN_SCOPE"
+		}
 		// A customer the agents are negotiating with: a bare counter-offer
 		// ("1tr6 được không", "ok lấy") is part of the deal, not small talk.
 		if (intent == "CASUAL" || intent == "OUT_OF_SCOPE") && turnTier == agents.TierPublic && payload.SignatureVerified &&
@@ -3291,6 +3294,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				engine.ZaloScopeWaitMarker + ". Không dùng ký hiệu này khi có thể xử lý, cần hỏi thêm dữ kiện hoặc nhận được lời cảm ơn."
 		}
 		langflowInput, systemPromptToUse = AddTurnRules(langflowInput, systemPromptToUse, rules, nil)
+		langflowInput = WithArrivalLookup(ctx, userText, langflowInput, rules.ERP, permissionToken, erpAgentToken)
 		// botFailureReply tells staff the bot failed this customer (an error
 		// on the last attempt, or an empty answer) and, when the channel
 		// hands such turns over, passes the question to them; it returns

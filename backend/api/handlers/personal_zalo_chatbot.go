@@ -575,7 +575,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 			req.ImageContext = personalZaloImageContext(ctx, cfg, &req)
 			reply, handover := workers.PersonalZaloGroupNeedsReply(ctx, tenantID, input+req.ImageContext)
-			inferredComplaint = handover
+			inferredComplaint = handover && !workers.RecentArrivalRequest(req.Text)
 			return reply
 		})
 		staffGroupComplaint := groupTurn.Staff && addressed

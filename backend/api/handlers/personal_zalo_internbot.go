@@ -231,6 +231,10 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		label = workers.ClassifyPersonalZaloGroupTurn(ctx, req.TenantID,
 			internbotGroupClassifierInput(req, classifierLines))
 	}
+	arrivalRequest := workers.RecentArrivalRequest(req.Text)
+	if label == "HANDOVER" && arrivalRequest {
+		label = "IN_SCOPE"
+	}
 	// A 1:1 customer turn gets the OA's small-talk check, as a Chatbot reply
 	// does: a long run of small talk is drafted with the short prompt, or
 	// not drafted at all.
@@ -253,7 +257,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		complaints = customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
 	}
 	handover := !linked && !complaints && (requestedHandover || label == "HANDOVER")
-	if !linked && label != "CASUAL" && !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
+	if !arrivalRequest && !linked && label != "CASUAL" && !handover && !complaints && customercases.EnabledFor(channel.Metadata) {
 		handover = workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)
 	}
 	var result personalZaloAIResult
@@ -359,7 +363,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 		}
 		// As the chatbot does after its complaint flow: a complaint the bot
 		// did not record, or a request for a person, is handed over.
-		if complaints && !handover && len(simulated) == 0 &&
+		if !arrivalRequest && complaints && !handover && len(simulated) == 0 &&
 			(requestedHandover || label == "HANDOVER" || workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)) {
 			handover = true
 		}

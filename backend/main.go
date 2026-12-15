@@ -184,7 +184,9 @@ func main() {
 	// Specialist agents on runtime "native" call their model and their MCP
 	// tools directly (no Langflow). Registered before the worker starts so
 	// no turn of a native agent falls back to Langflow at boot.
-	agents.RegisterRuntime(agents.RuntimeNative, native.New(cfg, native.MCPClient{Handler: handlers.ERPMCPHandler()}, handlers.SePayMCPStaffAllowed))
+	erpMCP := native.MCPClient{Handler: handlers.ERPMCPHandler()}
+	workers.RegisterArrivalMCP(erpMCP)
+	agents.RegisterRuntime(agents.RuntimeNative, native.New(cfg, erpMCP, handlers.SePayMCPStaffAllowed))
 	// Daily operations report job (Jobs page type ops_daily_report).
 	opsRunner := opsreport.NewRunner(cfg)
 	engine.RegisterJobRunner(opsreport.JobType, func(ctx context.Context, job models.Job) (*models.JobRun, error) {
