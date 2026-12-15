@@ -57,6 +57,13 @@ func (s *caseAlertSender) SendGroupMessage(_ context.Context, groupID, _ string)
 	return s.err
 }
 
+func (s *caseAlertSender) SendTrackedStaffText(ctx context.Context, groupID, text string, group bool) error {
+	if !group {
+		return errors.New("expected group")
+	}
+	return s.SendGroupMessage(ctx, groupID, text)
+}
+
 func (f *fakeModel) call(_ context.Context, _, _, _ string, input string) (string, error) {
 	f.inputs = append(f.inputs, input)
 	if f.err != nil {
@@ -242,7 +249,7 @@ func TestPersonalZaloCaseAlertUsesRecipientOA(t *testing.T) {
 	personal := models.Channel{
 		ID: personalID, TenantID: tenantID, ChannelType: "personal_zalo_import", Name: "Personal", IsActive: true,
 		CredentialsEncrypted: []byte("fixture"),
-		Metadata:             fmt.Sprintf(`{"complaint_cases":true,"handover_alert_group_id":%q,"complaint_streams":[{"key":"bao_hanh","name":"Bảo hành","alert_group_id":%q}]}`, groupID, streamID),
+		Metadata:             fmt.Sprintf(`{"complaint_cases":true,"complaint_fallback_group_id":%q,"complaint_streams":[{"key":"bao_hanh","name":"Bảo hành","alert_group_id":%q}]}`, groupID, streamID),
 		CreatedAt:            now, UpdatedAt: now,
 	}
 	if err := db.DB.Create(&personal).Error; err != nil {
@@ -256,18 +263,21 @@ func TestPersonalZaloCaseAlertUsesRecipientOA(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	destination, err := personalCaseAlertDestination(t.Context(), personal, engine.CaseAlert{GroupID: streamID})
+	destination, err := ResolveComplaintGroup(t.Context(), personal, streamID, "", "", nil)
 	if err != nil || destination.oa.ID != oaID || destination.groupID != streamID || destination.zaloGroupID != "staff-stream" {
 		t.Fatalf("stream destination = %+v, %v", destination, err)
 	}
 	if err := db.DB.Model(&groups[1]).Update("customer_code", "S001").Error; err != nil {
 		t.Fatal(err)
 	}
-	destination, err = personalCaseAlertDestination(t.Context(), personal, engine.CaseAlert{GroupID: streamID})
+	if _, err := ResolveComplaintGroup(t.Context(), personal, streamID, "", "", nil); err == nil {
+		t.Fatal("group linked to a customer remained eligible")
+	}
+	destination, err = ResolveComplaintGroup(t.Context(), personal, ParseSettings(personal.Metadata).FallbackGroupID, "", "", nil)
 	if err != nil || destination.oa.ID != oaID || destination.groupID != groupID || destination.zaloGroupID != "staff-fallback" {
 		t.Fatalf("fallback destination = %+v, %v", destination, err)
 	}
-	if _, err := personalCaseAlertDestination(t.Context(), personal, engine.CaseAlert{GroupID: streamID, SourceGroupID: "staff-fallback"}); err == nil {
+	if _, err := ResolveComplaintGroup(t.Context(), personal, groupID, "", "staff-fallback", nil); err == nil {
 		t.Fatal("source chat must never receive the complaint alert")
 	}
 
@@ -287,7 +297,7 @@ func TestPersonalZaloCaseAlertSendsViaBotMySQL(t *testing.T) {
 	channel := models.Channel{
 		ID: pkg.NewUUID(), TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Personal", IsActive: true,
 		ExternalID: "101", CredentialsEncrypted: []byte("fixture"),
-		Metadata: `{"complaint_cases":true,"personal_zalo_handover_group_id":"201","personal_zalo_alert_confirmed_groups":["201","202"]}`,
+		Metadata: `{"complaint_cases":true,"complaint_fallback_personal_zalo_group_id":"201","personal_zalo_alert_confirmed_groups":["201","202"]}`,
 	}
 	create := func(value any) {
 		t.Helper()
@@ -437,7 +447,7 @@ func TestCaseAlertHistoryRecordsResolvedDestinationAndFailureMySQL(t *testing.T)
 	}
 	sender := &caseAlertSender{}
 	a := engine.CaseAlert{TenantID: tenantID, CaseID: caseID, Channel: channel, Kind: ActionCreated, Title: cc.Title}
-	if !engine.NotifyCase(t.Context(), sender, a) {
+	if engine.NotifyCaseToGroup(t.Context(), sender, a, group.ID, group.ZaloGroupID) != "" {
 		t.Fatal("expected case alert to be delivered")
 	}
 	rows, err := CaseAlerts(t.Context(), tenantID, caseID)
@@ -448,7 +458,7 @@ func TestCaseAlertHistoryRecordsResolvedDestinationAndFailureMySQL(t *testing.T)
 
 	sender.err = errors.New("fixture Zalo send failed")
 	a.Kind = ActionFollowup
-	if engine.NotifyCase(t.Context(), sender, a) {
+	if engine.NotifyCaseToGroup(t.Context(), sender, a, group.ID, group.ZaloGroupID) == "" {
 		t.Fatal("expected case alert to fail")
 	}
 	rows, err = CaseAlerts(t.Context(), tenantID, caseID)
@@ -561,8 +571,7 @@ func TestRecentImagesMySQL(t *testing.T) {
 	}
 }
 
-// An alert that does not go out leaves the report unnotified, so the worker
-// and the summarizer fall back to their own alerts.
+// An alert failure leaves the report saved but unnotified.
 func TestRecordAlertFailureMySQL(t *testing.T) {
 	connectTestMySQL(t)
 	ctx := context.Background()

@@ -35,7 +35,7 @@ func normalizePersonalZaloAlertConfirmations(channel models.Channel, merged map[
 		return nil
 	}
 	confirmed, err := personalzaloalerts.ConfirmedGroups(raw)
-	if err != nil || len(confirmed) > customercases.MaxStreams+1 {
+	if err != nil || len(confirmed) > customercases.MaxStreams+2 {
 		return personalzaloalerts.ErrConfirmationRequired
 	}
 	previous, _ := decodeMetadataObject(channel.Metadata)
@@ -44,10 +44,14 @@ func normalizePersonalZaloAlertConfirmations(channel models.Channel, merged map[
 	if id := personalzaloalerts.HandoverGroup(channel.Metadata); slices.Contains(previousConfirmed, id) {
 		prior[id] = true
 	}
-	for _, stream := range customercases.ParseSettings(channel.Metadata).Streams {
+	settings := customercases.ParseSettings(channel.Metadata)
+	for _, stream := range settings.Streams {
 		if slices.Contains(previousConfirmed, stream.PersonalZaloGroupID) {
 			prior[stream.PersonalZaloGroupID] = true
 		}
+	}
+	if fallback := settings.FallbackPersonalZaloGroupID; slices.Contains(previousConfirmed, fallback) {
+		prior[fallback] = true
 	}
 
 	selected := make(map[string]bool)
@@ -59,6 +63,9 @@ func normalizePersonalZaloAlertConfirmations(channel models.Channel, merged map[
 		if stream.PersonalZaloGroupID != "" {
 			selected[stream.PersonalZaloGroupID] = true
 		}
+	}
+	if id, ok := merged[customercases.MetaFallbackPersonalGroup].(string); ok && strings.TrimSpace(id) != "" {
+		selected[strings.TrimSpace(id)] = true
 	}
 	confirmed = slices.DeleteFunc(confirmed, func(id string) bool { return !selected[id] })
 	for _, id := range confirmed {

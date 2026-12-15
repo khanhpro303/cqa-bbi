@@ -62,7 +62,7 @@ func IsZaloProductDefectInContext(ctx context.Context, tenantID, turnID, text, c
 // RecordZaloProductDefect records a defect on an already authorized Zalo turn.
 // The channel's complaint switch still controls the complaint tool and its
 // alerts. This server-side path also keeps defects filed as complaints when
-// that switch is off and a general staff handoff is required.
+// that switch is off, without using the general handover recipient.
 func RecordZaloProductDefect(ctx context.Context, report Report) (Outcome, error) {
 	report.TurnID = strings.TrimSpace(report.TurnID)
 	if report.TurnID == "" {

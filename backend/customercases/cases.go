@@ -390,23 +390,36 @@ func OpenCases(ctx context.Context, tenantID, subjectType, subjectID, customerCo
 }
 
 // TurnCaseState reports what the bot recorded in one chat turn: whether it
-// recorded any report, and whether staff know about every one of them. A
-// turn that recorded nothing on a complaint, or any report whose alert
-// failed, still needs the handover alert.
+// recorded any report, and whether staff know about every one of them.
 func TurnCaseState(ctx context.Context, tenantID, turnID string) (recorded, notified bool) {
+	state, _ := LookupComplaintTurn(ctx, tenantID, turnID)
+	return state.Recorded, state.Notified
+}
+
+type ComplaintTurn struct {
+	Recorded bool
+	Notified bool
+}
+
+// LookupComplaintTurn distinguishes an unrecorded turn from a failed lookup.
+// The latter must never authorize a general handover.
+func LookupComplaintTurn(ctx context.Context, tenantID, turnID string) (ComplaintTurn, error) {
 	if db.DB == nil || turnID == "" {
-		return false, false
+		return ComplaintTurn{}, errors.New("complaint turn unavailable")
 	}
 	var rows []struct{ StaffNotified bool }
-	db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).Select("customer_case_events.staff_notified").
-		Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id").
+	err := db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).Select("customer_case_events.staff_notified").
+		Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id AND customer_cases.tenant_id = customer_case_events.tenant_id").
 		Where("customer_case_events.tenant_id = ? AND customer_case_events.turn_id = ? AND customer_case_events.actor = ? AND customer_cases.case_kind = ?",
-			tenantID, turnID, SourceBot, CaseKindComplaint).Scan(&rows)
-	notified = len(rows) > 0
-	for _, row := range rows {
-		notified = notified && row.StaffNotified
+			tenantID, turnID, SourceBot, CaseKindComplaint).Find(&rows).Error
+	if err != nil {
+		return ComplaintTurn{}, err
 	}
-	return len(rows) > 0, notified
+	state := ComplaintTurn{Recorded: len(rows) > 0, Notified: len(rows) > 0}
+	for _, row := range rows {
+		state.Notified = state.Notified && row.StaffNotified
+	}
+	return state, nil
 }
 
 // priorTurnOutcome is what a turn already recorded (its latest report), for

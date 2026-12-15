@@ -73,8 +73,9 @@ func TestDecisionStreams(t *testing.T) {
 }
 
 func TestParseSettings(t *testing.T) {
-	s := ParseSettings(`{"complaint_resolved_days":30,"complaint_streams":[{"key":"bao_hanh","name":"Bảo hành","alert_group_id":"g1"}]}`)
-	if s.ResolvedDays != 30 || s.ResolvedWindow() != 30*24*time.Hour || len(s.Streams) != 1 || s.Streams[0].AlertGroupID != "g1" {
+	s := ParseSettings(`{"complaint_resolved_days":30,"complaint_streams":[{"key":"bao_hanh","name":"Bảo hành","alert_group_id":"g1"}],"complaint_fallback_group_id":" fallback ","complaint_fallback_personal_zalo_group_id":" 301 "}`)
+	if s.ResolvedDays != 30 || s.ResolvedWindow() != 30*24*time.Hour || len(s.Streams) != 1 || s.Streams[0].AlertGroupID != "g1" ||
+		s.FallbackGroupID != "fallback" || s.FallbackPersonalZaloGroupID != "301" {
 		t.Fatalf("settings = %+v", s)
 	}
 	if d := ParseSettings(`{}`); d.ResolvedDays != DefaultResolvedDays || d.Streams != nil {

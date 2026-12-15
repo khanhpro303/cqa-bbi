@@ -266,11 +266,20 @@ describe.each([false, true])('channel editor on detail page = %s', (detail) => {
 })
 
 it('shows the dedicated complaint settings tab for a Zalo OA channel', async () => {
+  const get = api.get.getMockImplementation()!
+  api.get.mockImplementation((url: string) => url === tenant + '/crm/groups'
+    ? Promise.resolve({ data: [
+      { id: 'internal', name: 'Internal team', channel_id: 'personal', zalo_group_id: '100' },
+      { id: 'shared', name: 'Shared internal team', zalo_group_id: '101' },
+      { id: 'owner', name: 'Group with owner', channel_id: 'personal', zalo_group_id: '103', owner_count: 1 },
+      { id: 'customer', name: 'Customer group', channel_id: 'personal', zalo_group_id: '102', customer_code: 'KH001' },
+    ] })
+    : get(url))
   storedChannel = {
     ...personal,
     channel_type: 'zalo_oa',
     name: 'Zalo OA',
-    metadata: JSON.stringify({ complaint_cases: false }),
+    metadata: JSON.stringify({ complaint_cases: false, handover_alert_group_id: 'shared' }),
   }
   const { wrapper } = await mountPage(true)
   await wrapper.get(editButton).trigger('click')
@@ -281,9 +290,21 @@ it('shows the dedicated complaint settings tab for a Zalo OA channel', async () 
   await tabs.find(tab => tab.text() === en.complaint_settings_tab)!.trigger('click')
   await flushPromises()
   expect(dialog.get('[data-testid="complaint-cases"]').attributes('aria-label')).toBe(en.complaint_cases_switch)
+  await dialog.get('[data-testid="complaint-cases"]').setValue(true)
+  const fallback = dialog.get('[data-testid="complaint-fallback-group"]')
+  expect(fallback.text()).toContain('Internal team')
+  expect(fallback.text()).toContain('Shared internal team')
+  expect(fallback.text()).not.toContain('Customer group')
+  expect(fallback.text()).not.toContain('Group with owner')
+  await fallback.setValue('internal')
+  await dialog.findAll('button').find(button => button.text() === en.save_settings)!.trigger('click')
+  await flushPromises()
+  expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({
+    complaint_cases: true, complaint_fallback_group_id: 'internal',
+  })
 })
 
-it('requires staff-only confirmation before saving personal Zalo groups for the fallback and a complaint stream', async () => {
+it('requires staff-only confirmation before saving a personal Zalo complaint fallback and stream', async () => {
   const get = api.get.getMockImplementation()!
   const path = channelPath + '/personal-zalo/alert-groups'
   api.get.mockImplementation((url: string) => url === path ? Promise.resolve({
@@ -297,14 +318,12 @@ it('requires staff-only confirmation before saving personal Zalo groups for the 
   await wrapper.get(editButton).trigger('click')
   const dialog = wrapper.get('[role="dialog"]')
   const tabs = dialog.findAll('button[role="tab"]')
-  await tabs.find(tab => tab.text() === en.zalo_group_settings_tab)!.trigger('click')
+  await tabs.find(tab => tab.text() === en.complaint_settings_tab)!.trigger('click')
   await flushPromises()
-  const fallback = dialog.get('[data-testid="personal-zalo-handover-group"]')
+  await dialog.get('[data-testid="personal-zalo-complaint-cases"]').setValue(true)
+  const fallback = dialog.get('[data-testid="complaint-fallback-group"]')
   expect(fallback.text()).toContain('Đội CSKH · Personal Zalo')
   await fallback.setValue('personal:123')
-
-  await tabs.find(tab => tab.text() === en.complaint_settings_tab)!.trigger('click')
-  await dialog.get('[data-testid="personal-zalo-complaint-cases"]').setValue(true)
   await dialog.get('[data-testid="complaint-stream-add"]').trigger('click')
   await dialog.get(field(en.complaint_stream_name)).setValue('Warranty')
   await dialog.get(field(en.complaint_stream_group)).setValue('personal:456')
@@ -321,8 +340,7 @@ it('requires staff-only confirmation before saving personal Zalo groups for the 
 
   expect(api.get.mock.calls.filter(([url]) => url === path)).toHaveLength(1)
   expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({
-    handover_alert_group_id: '', personal_zalo_handover_group_id: '123', personal_zalo_handover_staff_id: '',
-    personal_zalo_alert_confirmed_groups: ['123', '456'], complaint_cases: true,
+    complaint_fallback_personal_zalo_group_id: '123', personal_zalo_alert_confirmed_groups: ['123', '456'], complaint_cases: true,
     complaint_streams: [{ key: 'warranty', name: 'Warranty', description: '', alert_group_id: '', personal_zalo_group_id: '456' }],
   })
 })
@@ -388,17 +406,7 @@ it('allows a channel editor to retain a confirmed group without offering new per
   expect(api.put).toHaveBeenCalledExactlyOnceWith(channelPath, { name: 'Updated channel' })
 })
 
-it('shows a temporary localized error when the server requires a complaint handover group', async () => {
-  api.put.mockRejectedValueOnce({
-    isAxiosError: true,
-    response: {
-      status: 400,
-      data: {
-        error: 'invalid_personal_zalo_chatbot_settings',
-        details: 'complaint cases require an internal handover alert group',
-      },
-    },
-  })
+it('allows complaint recording without a fallback group', async () => {
   const { wrapper } = await mountPage(true)
   await wrapper.get(editButton).trigger('click')
   const dialog = wrapper.get('[role="dialog"]')
@@ -407,11 +415,10 @@ it('shows a temporary localized error when the server requires a complaint hando
   await dialog.findAll('button').find(button => button.text() === en.save_settings)!.trigger('click')
   await flushPromises()
 
-  const notice = wrapper.get('[data-testid="complaint-group-save-error"]')
-  expect(notice.text()).toBe(en.personal_zalo_complaint_handover_group_required)
-  expect(notice.attributes('data-timeout')).toBe('6000')
-  expect(dialog.find('[role="alert"]').exists()).toBe(false)
-  expect(dialog.get<HTMLInputElement>('[data-testid="personal-zalo-complaint-cases"]').element.checked).toBe(true)
+  expect(api.put).toHaveBeenCalledExactlyOnceWith(channelPath, {
+    metadata: JSON.stringify({ complaint_cases: true }),
+  })
+  expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
 })
 
 it.each([

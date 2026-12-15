@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -117,7 +118,6 @@ func TestPersonalZaloChatbotMetadataValidation(t *testing.T) {
 		{"session_timeout_minutes": float64(1441)},
 		{"personal_zalo_group_reply_enabled": "true"},
 		{"complaint_cases": "true"},
-		{"complaint_cases": true},
 		{"complaint_resolved_days": float64(0)},
 		{"session_keyword": "Xin chào; Gọi bot", "session_end_keyword": "GỌI BOT"},
 		{"handover_alert_group_id": "group", "personal_zalo_handover_staff_id": "staff"},
@@ -132,7 +132,7 @@ func TestPersonalZaloChatbotMetadataValidation(t *testing.T) {
 	if err := validatePersonalZaloChatbotMetadata(t.Context(), models.Channel{TenantID: "tenant"}, map[string]any{
 		"sync_scope": "direct", "group_bot_names": "Bull;bot",
 		"session_keyword": "Xin chào;Gọi bot", "session_end_keyword": "Tạm biệt",
-		"session_timeout_minutes": float64(5), "personal_zalo_group_reply_enabled": false,
+		"session_timeout_minutes": float64(5), "personal_zalo_group_reply_enabled": false, "complaint_cases": true,
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestPersonalZaloChatbotMetadataValidation(t *testing.T) {
 
 func TestPersonalZaloHandoverDestinationsMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}); err != nil {
+	if err := database.AutoMigrate(&models.ZaloWhitelist{}, &models.ZaloCustomer{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupCustomer{}, &models.CRMGroupOwner{}, &models.Conversation{}); err != nil {
 		t.Fatal(err)
 	}
 	createFacebookOAuthTenant(t, database, "source")
@@ -196,6 +196,22 @@ func TestPersonalZaloHandoverDestinationsMySQL(t *testing.T) {
 		if _, err := resolvePersonalZaloHandoverDestination(ctx, tc.tenant, tc.group, tc.staff); err == nil {
 			t.Errorf("accepted invalid recipient %#v", tc)
 		}
+	}
+	if err := database.Model(&oa).Update("is_active", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	settings := map[string]any{"complaint_cases": true, customercases.MetaFallbackGroup: groups[0].ID}
+	if _, err := normalizeComplaintSettings(ctx, oa, settings); err != nil {
+		t.Fatalf("should allow configuring a disabled OA before activation: %v", err)
+	}
+	if _, err := customercases.ResolveComplaintGroup(ctx, oa, groups[0].ID, "", "", nil); err == nil {
+		t.Fatal("inactive OA must not deliver")
+	}
+	if _, err := normalizeComplaintSettings(ctx, models.Channel{TenantID: oa.TenantID, ChannelType: "personal_zalo_import"}, settings); err == nil {
+		t.Fatal("another channel must not select a disabled OA")
+	}
+	if err := database.Model(&oa).Update("is_active", true).Error; err != nil {
+		t.Fatal(err)
 	}
 	if err := database.Delete(&groups[0]).Error; err != nil {
 		t.Fatal(err)

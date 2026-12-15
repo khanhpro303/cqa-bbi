@@ -398,10 +398,8 @@ func (s *Service) recordPublishedCases(ctx context.Context, sess models.ChatSess
 	return handled
 }
 
-// recordCases sends the session's issues that need staff follow-up to the
-// complaint cases. It returns the indexes of the issues staff already know
-// about through a case (recorded, and alerted now or before); only those are
-// left out of the session alert, so a failed write or alert never loses one.
+// A saved case owns its notifications, including failures. Only issues that
+// did not become cases remain eligible for the general session alert.
 func (s *Service) recordCases(ctx context.Context, sess models.ChatSession, msgs []models.Message, r SummaryResult) map[int]bool {
 	handled := map[int]bool{}
 	if IsPersonal(sess) {
@@ -455,7 +453,7 @@ func (s *Service) recordCases(ctx context.Context, sess models.ChatSession, msgs
 			continue
 		}
 		log.Printf("[chat-memory] session %s issue → case %s (%s, staff_notified=%t)", sess.ID, out.Case.ID, out.Action, out.StaffNotified)
-		handled[i] = out.StaffNotified
+		handled[i] = out.Case.ID != ""
 	}
 	return handled
 }
@@ -937,7 +935,7 @@ func upsertProfile(tx *gorm.DB, sess models.ChatSession, existing models.ChatCus
 }
 
 // sessionAlertIssues are the issues alerted as a session alert: high ones,
-// except those staff already know about through a case (handled).
+// except those already recorded as cases (handled).
 func sessionAlertIssues(r SummaryResult, handled map[int]bool) []engine.SessionIssue {
 	var serious []engine.SessionIssue
 	for i, is := range r.Issues {

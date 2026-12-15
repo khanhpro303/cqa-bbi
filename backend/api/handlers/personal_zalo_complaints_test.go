@@ -20,6 +20,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
+	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -56,7 +57,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.ZaloCustomer{},
 		&models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.Conversation{}, &models.CustomerCase{},
 		&models.CustomerCaseEvent{}, &models.CaseMessageLink{}, &models.CustomerCaseAlert{}, &models.ERPAuditLog{}, &models.NotificationLog{}, &models.CRMGroupCustomerCode{},
-		&models.CRMGroupCustomer{}, &models.CachedCustomer{}, &models.InternalWorkMessageLink{}, &models.AIUsageLog{}); err != nil {
+		&models.CRMGroupCustomer{}, &models.CRMGroupOwner{}, &models.CachedCustomer{}, &models.InternalWorkMessageLink{}, &models.AIUsageLog{}); err != nil {
 		t.Fatal(err)
 	}
 	previousRedis := db.RedisClient
@@ -93,7 +94,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 	}
 	ch := models.Channel{ID: uuid.NewString(), TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "123",
 		Name: "Personal", CredentialsEncrypted: credentials, IsActive: true, PersonalZaloAutoReplyEnabled: true,
-		Metadata: fmt.Sprintf(`{"complaint_cases":true,"personal_zalo_group_reply_enabled":true,"group_assistant_mode":true,"handover_alert_group_id":%q}`, staff.ID)}
+		Metadata: fmt.Sprintf(`{"complaint_cases":true,"personal_zalo_group_reply_enabled":true,"group_assistant_mode":true,"complaint_fallback_group_id":%q}`, staff.ID)}
 	if err := database.Create(&ch).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +218,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 			len(tokens) != 1 || tokens[0] != "fixture-oa-token" {
 			t.Error("case alert did not use the staff group and its linked OA")
 		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"error":0,"data":{"message_id":"fixture-alert"}}`))}, nil
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"error":0,"data":{"message_id":"fixture-alert","group_id":"654"}}`))}, nil
 	})
 	t.Cleanup(func() { http.DefaultTransport = originalTransport })
 
@@ -311,7 +312,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 			if force {
 				req.Text = "Túi mới về có ảnh không? Còn đơn hôm qua chị nhận sai màu."
 			}
-			got, discard, _, _ := finishPersonalZaloComplaint(t.Context(), nil, ch, req, uuid.NewString(), answer, "", force, true, true, nil)
+			got, discard, _, _ := finishPersonalZaloComplaint(t.Context(), nil, ch, req, customercases.ComplaintTurn{}, answer, "", force, true, true, nil)
 			if discard != force || (got == answer) == force {
 				t.Fatalf("complaint=%t reply=%q discard=%t", force, got, discard)
 			}

@@ -44,13 +44,8 @@ func (out Outcome) StaffAction() string {
 	return engine.ComplaintStaffAction(out.Case.DisplayRef(), out.Case.AssigneeName)
 }
 
-// A legacy personal group alert records ambiguity using an unbound Zalo
-// group ID. One-attempt handovers record it explicitly, including direct
-// messages with no group ID. A definite rejection remains eligible for replay.
-const unconfirmedComplaintAlert = `attempt.error = ? AND (
-	(attempt.group_id = '' AND attempt.zalo_group_id <> '') OR
-	(attempt.status = 'unconfirmed' AND attempt.kind IN ('tagged_staff', 'fallback_staff', 'fallback'))
-)`
+// Both Zalo transports can lose the acknowledgement after delivery.
+const unconfirmedComplaintAlert = `attempt.error = ? AND attempt.status IN ('failed', 'unconfirmed')`
 
 // An unconfirmed send may have reached staff. Keep other pending events on
 // the same turn eligible for fallback.

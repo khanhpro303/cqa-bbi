@@ -115,6 +115,16 @@ describe('complaint days and streams', () => {
     expect(readZaloGroupSettings({ complaint_resolved_days: 30 }).complaint_resolved_days).toBe(30)
     expect(readZaloGroupSettings({ complaint_resolved_days: 500 }).complaint_resolved_days).toBe(90)
     expect(readZaloGroupSettings({}).complaint_streams).toEqual([])
+    expect(readZaloGroupSettings({}).complaint_fallback_group_id).toBe('')
+    expect(readZaloGroupSettings({ complaint_fallback_group_id: 'fallback' }).complaint_fallback_group_id).toBe('fallback')
+  })
+
+  it('saves and clears the complaint fallback independently', () => {
+    const original = { handover_alert_group_id: 'handover', complaint_fallback_group_id: 'old' }
+    const settings = readZaloGroupSettings(original)
+    settings.complaint_fallback_group_id = ''
+
+    expect(zaloGroupSettingsPatch(settings, original)).toEqual({ complaint_fallback_group_id: '' })
   })
 
   it('keys new streams from their name and keeps saved keys', () => {

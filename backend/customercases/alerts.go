@@ -39,40 +39,64 @@ func EnabledFor(metadata string) bool {
 	return v
 }
 
-// sendAlert delivers a case alert; replaced in tests.
+// Both Zalo surfaces use this single route, under the report's delivery lock.
+// Only a definite rejection permits another send. The gateway may already
+// have delivered a notice whose receipt was lost.
 var sendAlert = func(ctx context.Context, ch models.Channel, a engine.CaseAlert) bool {
-	if ch.ChannelType != "personal_zalo_import" {
-		adapter, err := channelAdapter(ch)
-		if err != nil {
-			log.Printf("[cases] alert: adapter for channel %s: %v", ch.ID, err)
-			groupID := strings.TrimSpace(a.GroupID)
-			if groupID == "" {
-				groupID = engine.ParseHandoverAlertGroupID(ch.Metadata)
-			}
-			engine.RecordCaseAlertAttempt(a, groupID, "", "failed", "sender_unavailable")
-			return false
+	settings := ParseSettings(ch.Metadata)
+	type recipient struct{ crm, personal string }
+	primary := recipient{a.GroupID, a.PersonalZaloGroupID}
+	fallback := recipient{settings.FallbackGroupID, settings.FallbackPersonalZaloGroupID}
+	code := ""
+	for i, dest := range []recipient{primary, fallback} {
+		if dest == (recipient{}) || (i == 1 && dest == primary) {
+			continue
 		}
-		return engine.NotifyCase(ctx, adapter, a)
+		a.GroupID, a.PersonalZaloGroupID = dest.crm, dest.personal
+		if i == 0 && fallback != (recipient{}) && fallback != primary {
+			first, cancel := context.WithTimeout(ctx, alertTimeout/2)
+			code = sendComplaintNotice(first, ch, a)
+			cancel()
+		} else {
+			code = sendComplaintNotice(ctx, ch, a)
+		}
+		if code == "" {
+			return true
+		}
+		if code == engine.PersonalZaloCaseDeliveryUnconfirmed {
+			break
+		}
 	}
-	destination, err := personalCaseAlertDestination(ctx, ch, a)
+	if code == "" {
+		code = "alert_group_not_configured"
+		engine.RecordCaseAlertAttempt(a, "", "", "failed", code)
+	}
+	logComplaintFailure(a, code)
+	return false
+}
+
+func logComplaintFailure(a engine.CaseAlert, code string) {
+	ref := a.ReceiptCode
+	if ref == "" {
+		ref = a.CaseID
+	}
+	detail := fmt.Sprintf("Không gửi được thông báo khiếu nại #%s (kênh %s)", ref, a.Channel.ID)
+	db.LogActivity(a.TenantID, "", "", "notification.complaint_error", "customer_case", a.CaseID, detail, code, "")
+}
+
+// A nonempty result is a safe, staff-facing failure code, never a provider response.
+func sendComplaintNotice(ctx context.Context, ch models.Channel, a engine.CaseAlert) string {
+	destination, err := ResolveComplaintGroup(ctx, ch, a.GroupID, a.PersonalZaloGroupID, a.SourceGroupID, nil)
 	if err != nil {
-		log.Printf("[cases] alert: destination for personal channel %s: %v", ch.ID, err)
-		groupID := strings.TrimSpace(a.GroupID)
-		personalID := strings.TrimSpace(a.PersonalZaloGroupID)
-		if fallback := personalzaloalerts.HandoverGroup(ch.Metadata); fallback != "" {
-			groupID, personalID = "", fallback
-		} else if fallback := engine.ParseHandoverAlertGroupID(ch.Metadata); fallback != "" {
-			groupID, personalID = fallback, ""
-		}
-		engine.RecordCaseAlertAttempt(a, groupID, personalID, "failed", "destination_unavailable")
-		return false
+		engine.RecordCaseAlertAttempt(a, a.GroupID, a.PersonalZaloGroupID, "failed", "destination_unavailable")
+		return "destination_unavailable"
 	}
 	if destination.personal.ID != "" {
 		cfg, err := config.Load()
 		if err != nil {
 			a.AlertGroupName = destination.personal.Name
 			engine.RecordCaseAlertAttempt(a, "", destination.personal.ID, "failed", "sender_unavailable")
-			return false
+			return "sender_unavailable"
 		}
 		deliveryKey := a.EventID
 		if deliveryKey == "" {
@@ -83,9 +107,8 @@ var sendAlert = func(ctx context.Context, ch models.Channel, a engine.CaseAlert)
 	}
 	adapter, err := channelAdapter(destination.oa)
 	if err != nil {
-		log.Printf("[cases] alert: adapter for channel %s: %v", destination.oa.ID, err)
 		engine.RecordCaseAlertAttempt(a, destination.groupID, destination.zaloGroupID, "failed", "sender_unavailable")
-		return false
+		return "sender_unavailable"
 	}
 	return engine.NotifyCaseToGroup(ctx, adapter, a, destination.groupID, destination.zaloGroupID)
 }
@@ -113,7 +136,7 @@ func alertStaff(ctx context.Context, out *Outcome, r Report) bool {
 			return attempt.Error != engine.PersonalZaloCaseDeliveryUnconfirmed
 		}
 	}
-	trace := engine.CaseAlert{TenantID: c.TenantID, CaseID: c.ID, EventID: out.EventID, Kind: out.Action}
+	trace := engine.CaseAlert{TenantID: c.TenantID, CaseID: c.ID, ReceiptCode: c.DisplayRef(), Channel: models.Channel{ID: c.ChannelID}, EventID: out.EventID, Kind: out.Action}
 	switch out.Action {
 	case ActionCreated, ActionReopened:
 	case ActionFollowup:
@@ -134,6 +157,7 @@ func alertStaff(ctx context.Context, out *Outcome, r Report) bool {
 	out.DeliveryStatus = "failed"
 	if c.ChannelID == "" {
 		engine.RecordCaseAlertAttempt(trace, "", "", "failed", "case_channel_missing")
+		logComplaintFailure(trace, "case_channel_missing")
 		return false
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertTimeout)
@@ -142,6 +166,7 @@ func alertStaff(ctx context.Context, out *Outcome, r Report) bool {
 	if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", c.ChannelID, c.TenantID).First(&ch).Error; err != nil {
 		log.Printf("[cases] alert: load channel %s: %v", c.ChannelID, err)
 		engine.RecordCaseAlertAttempt(trace, "", "", "failed", "case_channel_unavailable")
+		logComplaintFailure(trace, "case_channel_unavailable")
 		return false
 	}
 	if !EnabledFor(ch.Metadata) {
@@ -198,9 +223,10 @@ func AlertStreamMoved(ctx context.Context, c models.CustomerCase, actor string) 
 	if c.Stream == "" {
 		return
 	}
-	baseAlert := engine.CaseAlert{TenantID: c.TenantID, CaseID: c.ID, Kind: "moved"}
+	baseAlert := engine.CaseAlert{TenantID: c.TenantID, CaseID: c.ID, ReceiptCode: c.DisplayRef(), Channel: models.Channel{ID: c.ChannelID}, Kind: "moved"}
 	if c.ChannelID == "" {
 		engine.RecordCaseAlertAttempt(baseAlert, "", "", "failed", "case_channel_missing")
+		logComplaintFailure(baseAlert, "case_channel_missing")
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), alertTimeout)
@@ -208,19 +234,16 @@ func AlertStreamMoved(ctx context.Context, c models.CustomerCase, actor string) 
 	var ch models.Channel
 	if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", c.ChannelID, c.TenantID).First(&ch).Error; err != nil {
 		engine.RecordCaseAlertAttempt(baseAlert, "", "", "failed", "case_channel_unavailable")
+		logComplaintFailure(baseAlert, "case_channel_unavailable")
 		return
 	}
 	if !EnabledFor(ch.Metadata) {
 		engine.RecordCaseAlertAttempt(baseAlert, "", "", "failed", "complaint_alerts_disabled")
 		return
 	}
-	st, ok := ParseSettings(ch.Metadata).Stream(c.Stream)
-	if !ok {
-		engine.RecordCaseAlertAttempt(baseAlert, "", "", "failed", "complaint_stream_unavailable")
-		return
-	}
+	st, _ := ParseSettings(ch.Metadata).Stream(c.Stream)
 	a := engine.CaseAlert{
-		TenantID: c.TenantID, CaseID: c.ID, Channel: ch, Kind: "moved", ZaloUserID: c.ZaloUserID,
+		TenantID: c.TenantID, CaseID: c.ID, Channel: ch, Kind: "moved", ReceiptCode: c.DisplayRef(), ZaloUserID: c.ZaloUserID,
 		ReporterName: c.ReporterName, CustomerName: c.CustomerName, CustomerCode: c.CustomerCode,
 		TypeLabel: TypeLabel(c.Type), Severity: c.Severity, Title: c.Title, Detail: c.Detail, Evidence: c.Evidence,
 		StatusLabel: StatusLabel(c.Status), ImageCount: len(parseImages(c.Images)),
@@ -319,65 +342,31 @@ func joinNonEmpty(a, b string) string {
 	return a + ". " + b
 }
 
-// The recipient and credentials are resolved together so a fallback OA can
-// only send to the matching fallback group.
-type personalCaseDestination struct {
+type complaintDestination struct {
 	oa          models.Channel
 	groupID     string
 	zaloGroupID string
 	personal    personalzaloalerts.Group
 }
 
-func personalCaseAlertDestination(ctx context.Context, ch models.Channel, a engine.CaseAlert) (personalCaseDestination, error) {
-	oaFallback := engine.ParseHandoverAlertGroupID(ch.Metadata)
-	personalFallback := personalzaloalerts.HandoverGroup(ch.Metadata)
-	groupID, personalID := strings.TrimSpace(a.GroupID), strings.TrimSpace(a.PersonalZaloGroupID)
-	resolve := func(oaID, personalID string) (personalCaseDestination, error) {
-		if personalID == "" {
-			return loadPersonalCaseDestination(ctx, ch.TenantID, oaID, a.SourceGroupID)
+// ResolveComplaintGroup applies the same internal-group policy when saving a
+// channel and immediately before sending. Only the transport needs credentials.
+func ResolveComplaintGroup(ctx context.Context, ch models.Channel, groupID, personalID, sourceGroupID string, pending map[string]any) (complaintDestination, error) {
+	if personalID != "" {
+		if groupID != "" || ch.ChannelType != "personal_zalo_import" || personalID == strings.TrimSpace(sourceGroupID) {
+			return complaintDestination{}, personalzaloalerts.ErrGroupUnavailable
 		}
-		if oaID != "" || personalID == strings.TrimSpace(a.SourceGroupID) {
-			return personalCaseDestination{}, personalzaloalerts.ErrGroupUnavailable
-		}
-		group, err := personalzaloalerts.ValidateGroup(ctx, ch, personalID, nil)
-		return personalCaseDestination{personal: group}, err
+		group, err := personalzaloalerts.ValidateGroup(ctx, ch, personalID, pending)
+		return complaintDestination{personal: group}, err
 	}
-	if groupID != "" || personalID != "" {
-		destination, err := resolve(groupID, personalID)
-		if err == nil || (oaFallback == "" && personalFallback == "") ||
-			(groupID == oaFallback && personalID == personalFallback) {
-			return destination, err
-		}
-	}
-	return resolve(oaFallback, personalFallback)
-}
-
-func loadPersonalCaseDestination(ctx context.Context, tenantID, groupID, sourceGroupID string) (personalCaseDestination, error) {
-	if groupID == "" {
-		return personalCaseDestination{}, fmt.Errorf("personal Zalo channel has no complaint alert group")
-	}
-	var group models.CRMGroup
-	err := db.DB.WithContext(ctx).
-		Where("id = ? AND tenant_id = ?", groupID, tenantID).
-		Where("COALESCE(TRIM(zalo_group_id), '') <> '' AND COALESCE(TRIM(channel_id), '') <> ''").
-		Where("COALESCE(TRIM(customer_code), '') = ''").
-		Where("NOT EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_groups.id)").
-		Where("NOT EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = crm_groups.id)").
-		First(&group).Error
+	oa, zaloID, err := engine.ResolveInternalOAGroup(ctx, ch, groupID, pending != nil)
 	if err != nil {
-		return personalCaseDestination{}, err
+		return complaintDestination{}, err
 	}
-	if strings.TrimSpace(sourceGroupID) != "" && strings.TrimSpace(sourceGroupID) == strings.TrimSpace(group.ZaloGroupID) {
-		return personalCaseDestination{}, fmt.Errorf("complaint alert group is the source customer chat")
+	if strings.TrimSpace(sourceGroupID) == zaloID {
+		return complaintDestination{}, fmt.Errorf("complaint alert group is the source customer chat")
 	}
-	var oa models.Channel
-	err = db.DB.WithContext(ctx).
-		Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ?", group.ChannelID, tenantID, "zalo_oa", true).
-		First(&oa).Error
-	if err != nil {
-		return personalCaseDestination{}, err
-	}
-	return personalCaseDestination{oa: oa, groupID: group.ID, zaloGroupID: strings.TrimSpace(group.ZaloGroupID)}, nil
+	return complaintDestination{oa: oa, groupID: groupID, zaloGroupID: zaloID}, nil
 }
 
 func channelAdapter(ch models.Channel) (*channels.ZaloOAAdapter, error) {

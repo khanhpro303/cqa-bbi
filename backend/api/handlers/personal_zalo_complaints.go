@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"log"
 	"strings"
 	"time"
 
@@ -169,41 +168,28 @@ func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *co
 		req.Text, permission, guide, memory, handoverGuide, complaints, rules)
 }
 
-func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, turnID, reply, staffAction string, forceHandover, staffGroup, arrivalAnswered bool,
+func finishPersonalZaloComplaint(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, state customercases.ComplaintTurn, reply, staffAction string, forceHandover, staffGroup, arrivalAnswered bool,
 	orderAction func(context.Context) (personalZaloDirectGrant, orderactions.ZaloHandoverOutcome),
 ) (string, bool, personalZaloDirectGrant, bool) {
-	if turnID == "" {
-		turnID = personalZaloComplaintTurnID(req)
-	}
-	recorded, notified := customercases.TurnCaseState(ctx, req.TenantID, turnID)
 	cleaned := customercases.StripRefs(personalZaloStripHandoverMarker(reply))
-	if notified {
+	if state.Notified {
 		if cleaned == "" {
 			return personalZaloCaseRecorded, true, personalZaloDirectGrant{}, false
 		}
 		return cleaned, false, personalZaloDirectGrant{}, false
 	}
-	if !recorded && !forceHandover && (arrivalAnswered || !workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)) {
-		return cleaned, false, personalZaloDirectGrant{}, false
-	}
-	if staffGroup && !recorded {
-		return "Dạ, em chưa ghi nhận được khiếu nại thay khách. Anh/chị kiểm tra giúp liên kết và mã khách của nhóm trong CRM → Nhóm Zalo.", true, personalZaloDirectGrant{}, false
-	}
-	log.Printf("[cases] personal Zalo turn channel=%s recorded=%t; sending fallback handover", channel.ID, recorded)
-	alertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	if recorded {
-		sent := customercases.DeliverComplaintFallback(alertCtx, req.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
-			req.ComplaintDeliveryKey = deliveryKey
-			action := joinZaloHandoverOrderEvidence(customercases.PendingComplaintStaffAction(alertCtx, req.TenantID, turnID), staffAction)
-			reply := sendPersonalZaloComplaintHandover(alertCtx, cfg, channel, req, "", action, observe)
-			return reply != personalZaloHandoverUnavailable && reply != ""
-		})
-		if sent {
-			return personalZaloCaseRecorded + " Em đã chuyển thông tin cho nhân viên phụ trách ạ.", true, personalZaloDirectGrant{}, false
-		}
+	if state.Recorded {
+		// The shared case pipeline owns all notification attempts.
 		return personalZaloCaseRecorded, true, personalZaloDirectGrant{}, false
 	}
+	if !forceHandover && (arrivalAnswered || !workers.PersonalZaloComplaintNeedsHandover(ctx, req.TenantID, req.Text)) {
+		return cleaned, false, personalZaloDirectGrant{}, false
+	}
+	if staffGroup {
+		return "Dạ, em chưa ghi nhận được khiếu nại thay khách. Anh/chị kiểm tra giúp liên kết và mã khách của nhóm trong CRM → Nhóm Zalo.", true, personalZaloDirectGrant{}, false
+	}
+	alertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
 	if orderAction != nil {
 		grant, outcome := orderAction(alertCtx)
 		if outcome.Handled {

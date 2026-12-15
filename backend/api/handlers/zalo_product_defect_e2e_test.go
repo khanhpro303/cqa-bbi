@@ -66,7 +66,7 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 	oa := models.Channel{ID: uuid.NewString(), TenantID: tenant, ChannelType: "zalo_oa", ExternalID: "100",
 		IsActive: true, AutoReplyEnabled: true, CredentialsEncrypted: oaCredentials}
 	staffGroup := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: oa.ID, ZaloGroupID: "888", Name: "Nhóm xử lý"}
-	oa.Metadata = fmt.Sprintf(`{"handover_alert_group_id":%q}`, staffGroup.ID)
+	oa.Metadata = fmt.Sprintf(`{"complaint_cases":true,"complaint_fallback_group_id":%q,"handover_alert_group_id":"unrelated"}`, staffGroup.ID)
 	save(&oa)
 	save(&staffGroup)
 	oaCustomerGroup := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: oa.ID, ZaloGroupID: "777", Name: "Nhóm khách OA"}
