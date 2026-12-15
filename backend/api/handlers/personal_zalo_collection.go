@@ -15,7 +15,7 @@ func personalZaloCollectionWait(ctx context.Context, channel models.Channel, req
 	if req.ThreadType == personalZaloThreadGroup {
 		// The collection prompt waits for a caption after an uncaptioned
 		// photo in a group, which another member may write.
-		conversation = "Loại cuộc trò chuyện: nhóm Zalo nhiều người.\n" + conversation
+		conversation = engine.ZaloGroupCollectionContext + conversation
 	}
 	return engine.ZaloCollectionWait(ctx, req.TenantID, conversation, redactPersonalZaloPairingCodes(req.Text), hasAttachment)
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -39,14 +38,11 @@ func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbo
 			}
 		}
 	}
-	since := time.Now().Add(-complaintImageWindow)
-	if last := customercases.LastBotReportAt(ctx, report.TenantID, report.SubjectType, report.SubjectID, report.ZaloUserID); last.After(since) {
-		since = last
-	}
 	// The archive of a personal Zalo chat has no sender ids and lags
-	// behind, so the photos come from the live turn (personal_zalo_case_photos.go).
-	photos := selectPersonalZaloCasePhotos(ctx, req.TenantID, req.Text, chat, personalZaloCasePhotoCandidates(ctx, req), since)
-	report.Images = personalZaloCaseImages(photos)
+	// behind, so the candidates come from the live turn
+	// (personal_zalo_case_photos.go); the choice is the shared core's.
+	photos := customercases.ReportPhotos(ctx, report, chat, personalZaloCasePhotoCandidates(ctx, req))
+	report.Images = customercases.ComplaintPhotoImages(photos)
 	return report, photos
 }
 
@@ -81,7 +77,7 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "complaint_record_unavailable"})
 		return true
 	}
-	finishPersonalZaloCasePhotos(ctx, personalZaloCasePhotoChatOf(req), turnID, "chatbot", photos, out.Case)
+	customercases.FinishComplaintPhotos(ctx, personalZaloCasePhotoChatOf(req), turnID, "chatbot", photos, out.Case)
 	sent := out.DeliveryStatus == "sent"
 	if !out.StaffNotified && personalZaloHasHandoverDestination(latest) {
 		sent = customercases.DeliverComplaintFallback(ctx, req.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
@@ -135,7 +131,7 @@ func (ai personalZaloAI) handleInternbotProductDefect(c *gin.Context, ctx contex
 	if err != nil {
 		return true, http.StatusServiceUnavailable
 	}
-	movedNote := finishPersonalZaloCasePhotos(ctx, personalZaloCasePhotoChatOf(req), turnID, "internbot", photos, out.Case)
+	movedNote := customercases.FinishComplaintPhotos(ctx, personalZaloCasePhotoChatOf(req), turnID, "internbot", photos, out.Case)
 	if out.StaffNotified {
 		return true, http.StatusNoContent
 	}

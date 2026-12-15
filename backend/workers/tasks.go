@@ -1130,6 +1130,14 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				botAccountID, matchedChannel.ExternalID, payload.OAID)
 		}
 		workAttachments := zaloOAWorkAttachments(payload)
+		// Photo evidence for complaints comes from the same shared core as
+		// personal Zalo (customercases/complaint_photos.go). An uncaptioned
+		// group photo turn whose photos another member's complaint took is
+		// part of that complaint: it opens no work and gets no reply.
+		photoChat := zaloOAPhotoChat(*matchedChannel, matchedGroup.ZaloGroupID, payload.Sender.ID)
+		photoTurnClaimed := func() bool {
+			return zaloOAPhotoTurnClaimed(ctx, photoChat, payload, workAttachments, turnID)
+		}
 		workTracked := false
 		var trackedWork models.CustomerCase
 		var trackWorkErr error
@@ -1144,7 +1152,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 			if (!liveHandoverEligible && !staffHandoverEligible) || strings.TrimSpace(text) == "" ||
 				(payload.EventName != "user_send_text" && !groupMessageEvent && payload.EventName != "user_send_image" &&
-					payload.EventName != "user_send_video" && payload.EventName != "user_send_file") {
+					payload.EventName != "user_send_video" && payload.EventName != "user_send_file") || photoTurnClaimed() {
 				return models.CustomerCase{}
 			}
 			workTracked = true
@@ -1457,23 +1465,16 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			ChannelID: matchedChannel.ID, SenderExternalID: payload.Sender.ID, SenderName: memSenderName,
 			AgentType: "public", GroupID: matchedGroup.ZaloGroupID,
 		})
-		if payload.SignatureVerified && isCustomer && !isWhitelisted &&
+		if payload.SignatureVerified && isCustomer && !isWhitelisted && strings.TrimSpace(userText) != "" &&
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
-			customercases.IsZaloProductDefect(complaintCtx, matchedChannel.TenantID, turnID, userText) {
+			customercases.IsZaloProductDefectInContext(complaintCtx, matchedChannel.TenantID, turnID, userText,
+				customercases.ArchivedChatText(ctx, photoChat)) {
 			groupGuest := matchedGroup.ZaloGroupID != "" && !groupMember
 			subjectType, subjectID := "user", payload.Sender.ID
 			if matchedGroup.ZaloGroupID != "" && !groupGuest {
 				subjectType, subjectID = "group", matchedGroup.ZaloGroupID
 			}
-			conversationID := matchedGroup.ZaloGroupID
-			if conversationID == "" {
-				conversationID = payload.Sender.ID
-			}
-			since := time.Now().Add(-15 * time.Minute)
-			if last := customercases.LastBotReportAt(ctx, matchedChannel.TenantID, subjectType, subjectID, payload.Sender.ID); last.After(since) {
-				since = last
-			}
-			complaint, err := customercases.RecordZaloProductDefect(complaintCtx, customercases.Report{
+			report := customercases.Report{
 				TenantID: matchedChannel.TenantID, ChannelID: matchedChannel.ID,
 				SubjectType: subjectType, SubjectID: subjectID, SubjectOnly: groupGuest,
 				ZaloUserID: payload.Sender.ID, ZaloGroupID: matchedGroup.ZaloGroupID,
@@ -1481,12 +1482,16 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				CustomerCode: customerCode, ChatGroup: matchedGroup.Name,
 				TurnID: turnID, SessionID: activeSessionID, Detail: userText,
 				Mentions:     nativeMentions,
-				Images:       customercases.RecentImages(ctx, matchedChannel.TenantID, matchedChannel.ID, conversationID, payload.Sender.ID, since),
 				LinkEvidence: zaloOACaseEvidence(payload),
-			})
+			}
+			casePhotos := customercases.ReportPhotos(complaintCtx, report, customercases.ArchivedChatText(ctx, photoChat),
+				customercases.ArchivedPhotoCandidates(ctx, photoChat, payload.Sender.ID, turnID))
+			report.Images = customercases.ComplaintPhotoImages(casePhotos)
+			complaint, err := customercases.RecordZaloProductDefect(complaintCtx, report)
 			if err != nil {
 				return err
 			}
+			movedNote := customercases.FinishComplaintPhotos(ctx, photoChat, turnID, "zalo_oa", casePhotos, complaint.Case)
 			if !payload.CollectedTurn {
 				if activeSessionID == "" {
 					archiveClosedTurn()
@@ -1501,6 +1506,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				alert := newHandoverAlert(userText, "Khách báo lỗi sản phẩm")
 				alert.DedupeKey = "turn:" + turnID
 				alert.StaffAction = complaint.StaffAction()
+				if movedNote != "" {
+					alert.StaffAction += " " + movedNote
+				}
 				sent = customercases.DeliverComplaintFallback(ctx, matchedChannel.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
 					alert.DedupeKey = deliveryKey
 					return engine.NotifyHandover(ctx, adapter, alert, engine.HandoverTracking{
@@ -1780,6 +1788,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			ctx = chatmemory.WithTurn(ctx, memTurn)
 		} else {
 			ctx = startChatMemoryTurn(ctx, memTurn, payload, userText, memSenderName, imageAttachments(images)...)
+		}
+		if photoTurnClaimed() {
+			log.Printf("[zalo-drop] reason=photos_in_complaint sender=%s key=%s", payload.Sender.ID, sessionKey)
+			return nil
 		}
 
 		// Has session. Check for end word.
