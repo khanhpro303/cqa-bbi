@@ -23,6 +23,7 @@ func promotionMCPTool() erpMCPTool {
 	properties["source"] = gin.H{"type": "string", "enum": []string{promotions.SourceMiniApp, promotions.SourceWebDealer}, "description": "Kênh đặt hàng khách muốn tra. Bỏ trống để tra các nguồn đã kết nối."}
 	properties["list_current"] = gin.H{"type": "boolean", "description": "Chỉ cho chat riêng của nhân viên whitelist: true để liệt kê CTKM đang chạy trên Web Dealer, không gửi mã khách hay thông tin đơn."}
 	properties["catalog_offset"] = gin.H{"type": "integer", "minimum": 0, "description": "Chỉ dùng với list_current=true. Bỏ trống ở lượt đầu; sau đó dùng next_offset do công cụ trả về."}
+	properties["details"] = gin.H{"type": "boolean", "description": "Chỉ dùng với list_current=true: true để xem thể lệ đầy đủ (điều kiện, ưu đãi, quà, hạn) của các CTKM khớp search, không cần mã khách. Có thể kèm items hoặc subtotal_vnd để ước tính bậc đạt chung."}
 	properties["items"] = gin.H{"type": "array", "description": "Các dòng mua đã xác định đúng SKU và số lượng", "maxItems": 50,
 		"items": gin.H{"type": "object", "additionalProperties": false, "required": []string{"sku", "quantity"},
 			"properties": gin.H{"sku": gin.H{"type": "string"}, "quantity": gin.H{"type": "integer", "minimum": 1}}}}
@@ -121,6 +122,7 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 		Items         []promotions.Item `json:"items"`
 		SubtotalVND   *int64            `json:"subtotal_vnd"`
 		ListCurrent   bool              `json:"list_current"`
+		Details       bool              `json:"details"`
 		CatalogOffset *int              `json:"catalog_offset"`
 	}
 	data, _ := json.Marshal(raw)
@@ -138,8 +140,14 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 			return result(gin.H{"error": "forbidden_catalog", "message": "Chỉ nhân viên đã xác thực trong chat riêng được xem danh sách chung."}, true)
 		}
 		if args.Source != promotions.SourceWebDealer || strings.TrimSpace(args.CustomerCode) != "" ||
-			len(args.Items) != 0 || args.SubtotalVND != nil || (args.CatalogOffset != nil && *args.CatalogOffset < 0) {
-			return result(gin.H{"error": "invalid_arguments", "message": "Danh sách CTKM chỉ dùng nguồn Web Dealer và không nhận mã khách hay thông tin đơn."}, true)
+			(!args.Details && (len(args.Items) != 0 || args.SubtotalVND != nil)) || (args.CatalogOffset != nil && *args.CatalogOffset < 0) {
+			return result(gin.H{"error": "invalid_arguments", "message": "Danh sách CTKM chỉ dùng nguồn Web Dealer và không nhận mã khách; thông tin đơn chỉ dùng khi xem thể lệ (details=true)."}, true)
+		}
+		if args.Details {
+			if args.CatalogOffset != nil {
+				return result(gin.H{"error": "invalid_arguments", "message": "Khi xem thể lệ, tra theo mã hoặc tên CTKM thay cho catalog_offset."}, true)
+			}
+			return result(webDealerPromotionDetails(ctx, permissions, strings.TrimSpace(args.Search), args.Items, args.SubtotalVND), false)
 		}
 		offset := 0
 		if args.CatalogOffset != nil {
@@ -147,12 +155,19 @@ func handlePromotionTool(ctx context.Context, permissions *engine.GroupPermissio
 		}
 		return result(activeWebDealerPromotionCatalog(ctx, permissions, strings.TrimSpace(args.Search), offset), false)
 	}
-	if args.CatalogOffset != nil {
-		return result(gin.H{"error": "invalid_arguments", "message": "Chỉ dùng catalog_offset khi tra danh sách CTKM Web Dealer."}, true)
+	if args.CatalogOffset != nil || args.Details {
+		return result(gin.H{"error": "invalid_arguments", "message": "Chỉ dùng catalog_offset hoặc details khi tra danh sách CTKM Web Dealer (list_current=true)."}, true)
 	}
 	code, err := promotionCustomerCode(permissions, args.CustomerCode)
 	if err != nil {
-		return result(gin.H{"state": "customer_code_required", "message": err.Error()}, true)
+		body := gin.H{"state": "customer_code_required", "message": err.Error()}
+		// A staff member asking in general ("tất cả") needs no dealer code:
+		// point the model at the staff catalog instead of asking again.
+		if permissions.AgentType == agents.TierPrivate && leadingCustomerCode(args.CustomerCode) == "" &&
+			args.Source != promotions.SourceMiniApp && webDealerPromotionCatalogStaff(ctx, permissions) {
+			body["staff_catalog"] = "Nếu nhân viên hỏi chung, không theo một đại lý (vd. “tất cả”, “chi tiết” một CTKM trong danh sách), đừng hỏi mã khách: gọi lại với source=web_dealer, list_current=true, details=true và search là mã hoặc tên CTKM."
+		}
+		return result(body, true)
 	}
 	unavailable := gin.H{"state": "unavailable", "message": "Em nhờ nhân viên kiểm tra chương trình này cho mình."}
 	if !hasPromotionSource(permissions.TenantID) || !isERPActive(permissions.TenantID, permissions.AgentType) {
@@ -277,6 +292,52 @@ func activeWebDealerPromotionCatalog(ctx context.Context, permissions *engine.Gr
 		"programs": entries, "total": len(programs)}
 	if end < len(programs) {
 		body["next_offset"] = end
+	}
+	return body
+}
+
+// webDealerPromotionDetails returns the full current rules of the Web Dealer
+// programs matching search for a verified staff 1:1 turn. It never names an
+// allowed dealer: the audience is reduced to the all_customers flag.
+func webDealerPromotionDetails(ctx context.Context, permissions *engine.GroupPermissionContext, search string, items []promotions.Item, subtotal *int64) gin.H {
+	unavailable := gin.H{"state": promotions.StateUnavailable, "message": "Em chưa xác nhận được thể lệ CTKM trên Web Dealer."}
+	if !isERPActive(permissions.TenantID, permissions.AgentType) {
+		return unavailable
+	}
+	programs, states := lookupPromotionSources(ctx, permissions.TenantID, promotions.SourceWebDealer, promotions.LookupRequest{
+		Search: search, Items: items, SubtotalVND: subtotal, IncludeActiveCatalog: true,
+	})
+	if states[promotions.SourceWebDealer] != promotions.StateCurrent {
+		unavailable["source_states"] = states
+		return unavailable
+	}
+	programs, err := scopePromotionProducts(ctx, permissions, programs)
+	if err != nil {
+		return unavailable
+	}
+	type entry struct {
+		promotions.Program
+		AllCustomers bool `json:"all_customers"`
+	}
+	const maxPrograms = 10
+	entries := make([]entry, 0, min(len(programs), maxPrograms))
+	for _, program := range programs[:min(len(programs), maxPrograms)] {
+		all := program.Audience != nil && program.Audience.AllCustomers
+		program.Audience = nil
+		entries = append(entries, entry{Program: program, AllCustomers: all})
+	}
+	body := gin.H{"state": promotions.StateCurrent, "source": promotions.SourceWebDealer, "source_states": states,
+		"programs": entries, "total": len(programs),
+		"message": "Thể lệ chung, chưa xác nhận quyền hưởng của một đại lý cụ thể. all_customers=false là giới hạn đối tượng."}
+	if len(programs) == 0 {
+		body["message"] = "Không có CTKM đang chạy trên Web Dealer khớp với tìm kiếm này."
+	}
+	if len(programs) > maxPrograms {
+		body["has_more"] = true
+	}
+	if payload, _ := json.Marshal(body); len(payload) > 30<<10 {
+		return gin.H{"state": "search_required", "source": promotions.SourceWebDealer, "total": len(programs),
+			"message": "Thể lệ quá dài cho một lần tra. Hãy tra theo một mã CTKM cụ thể."}
 	}
 	return body
 }

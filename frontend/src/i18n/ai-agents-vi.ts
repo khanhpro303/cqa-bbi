@@ -179,7 +179,7 @@ export default {
   ag_tool_help_lookup_customer_debt: 'Đọc số phải thu, đến hạn hôm nay, quá hạn và sắp đến hạn từ Cloudify trong phạm vi khách được phép xem.',
   ag_tool_help_draft_debt_reminder: 'Dùng số liệu Cloudify và mẫu trong Tác vụ AI để soạn bản nháp lời nhắc theo một khách hàng. Nhân viên xem trước và xác nhận gửi kèm Excel từ báo cáo công nợ.',
   ag_tool_help_lookup_debt: 'Bot tra công nợ, tức số tiền khách còn nợ, theo từng kỳ. Bot chỉ thấy công nợ mà người đang chat được phép xem.',
-  ag_tool_help_lookup_b2b_promotions: 'Bot tra ưu đãi đang áp dụng cho mã đại lý đã xác minh, gồm điều kiện mua, số lượng còn thiếu và quà tặng. Khi thể lệ cần đối chiếu, bot đề nghị nhân viên xác nhận.',
+  ag_tool_help_lookup_b2b_promotions: 'Bot tra ưu đãi cho mã đại lý đã xác minh: điều kiện mua, số lượng còn thiếu, quà tặng. Nhân viên chat riêng xem được danh sách và thể lệ CTKM Web Dealer mà không cần mã khách.',
   ag_tool_help_order_cart_update: 'Bot ghi món khách muốn đặt vào giỏ hàng: thêm món, đổi số lượng, bỏ món, hỏi lại khi chưa rõ mẫu. Giá lấy từ phần mềm bán hàng, bot không tự đặt giá.',
   ag_tool_help_order_cart_view: 'Bot xem lại giỏ hàng đang có: những món nào, mỗi món bao nhiêu cái và tạm tính bao nhiêu tiền.',
   ag_tool_help_order_cart_checkout: 'Khi khách muốn chốt đơn, bot gửi bản tóm tắt cả giỏ hàng để khách xem lại. Đơn chỉ được tạo thật khi chính khách trả lời xác nhận.',

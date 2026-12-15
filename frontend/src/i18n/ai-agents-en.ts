@@ -179,7 +179,7 @@ export default {
   ag_tool_help_lookup_customer_debt: 'Reads outstanding, due-today, overdue and upcoming payments from Cloudify for customers in the current permission scope.',
   ag_tool_help_draft_debt_reminder: 'Drafts a reminder for one customer using Cloudify balances and templates saved in AI Jobs. Staff preview and confirm sending with Excel in the receivables report.',
   ag_tool_help_lookup_debt: 'The bot looks up debt, the amount a customer still owes, by period. It only sees debt the person chatting is allowed to see.',
-  ag_tool_help_lookup_b2b_promotions: 'Looks up current offers for a verified dealer code, including purchase conditions, missing quantities, and gifts. The bot asks staff to verify terms when needed.',
+  ag_tool_help_lookup_b2b_promotions: 'Looks up offers for a verified dealer code: purchase conditions, missing quantities, gifts. Staff in a private chat can see the list and full terms of Web Dealer promotions without a customer code.',
   ag_tool_help_order_cart_update: 'The bot puts what the customer wants to order in a cart: add items, change quantities, remove items, and ask when the item is unclear. Prices come from the sales software; the bot never sets them.',
   ag_tool_help_order_cart_view: 'The bot shows the current cart: which items, how many of each, and the running total.',
   ag_tool_help_order_cart_checkout: 'When the customer wants to place the order, the bot sends a summary of the whole cart to review. The order is only created once the customer replies to confirm.',

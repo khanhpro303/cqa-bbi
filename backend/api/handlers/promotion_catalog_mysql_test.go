@@ -125,10 +125,12 @@ func TestWebDealerPromotionCatalogAndCustomerLookupMySQL(t *testing.T) {
 		State, Error, Source string
 		CustomerCode         string `json:"customer_code"`
 		NextOffset           int    `json:"next_offset"`
+		StaffCatalog         string `json:"staff_catalog"`
 		Total                int
 		Programs             []struct {
 			Code         string `json:"program_code"`
 			AllCustomers bool   `json:"all_customers"`
+			Conditions   []promotions.Condition
 		}
 	}
 	call := func(p engine.GroupPermissionContext, args string) (response, string) {
@@ -211,8 +213,30 @@ func TestWebDealerPromotionCatalogAndCustomerLookupMySQL(t *testing.T) {
 			if len(second.Programs) != 1 || second.Programs[0].Code != "EXTRA-19" || second.NextOffset != 0 {
 				t.Fatalf("unexpected final catalog page: %s", body)
 			}
-			if result, body := call(p, byDealer); result.State != "customer_code_required" {
-				t.Fatalf("dealer-specific staff lookup did not require code: %s", body)
+			if result, body := call(p, byDealer); result.State != "customer_code_required" || !strings.Contains(result.StaffCatalog, "details=true") {
+				t.Fatalf("dealer-specific staff lookup did not require code or offer the staff catalog: %s", body)
+			}
+			// "chi tiết 1" / "tất cả": full rules without a dealer code.
+			detail, body := call(p, `{"source":"web_dealer","list_current":true,"details":true,"search":"ALL-DEALERS"}`)
+			if detail.State != "current" || detail.Total != 1 || len(detail.Programs) != 1 || !detail.Programs[0].AllCustomers ||
+				len(detail.Programs[0].Conditions) != 1 || detail.Programs[0].Conditions[0].DiscountValue != 5 ||
+				detail.Programs[0].Conditions[0].MinInvoiceAmount != 500000 || strings.Contains(body, "audience") {
+				t.Fatalf("unexpected staff promotion details: %s", body)
+			}
+			detail, body = call(p, `{"source":"web_dealer","list_current":true,"details":true,"search":"ONLY-SOME"}`)
+			if detail.State != "current" || len(detail.Programs) != 1 || detail.Programs[0].AllCustomers ||
+				strings.Contains(body, "S052") || strings.Contains(body, "customer_code") {
+				t.Fatalf("restricted promotion details leaked its audience: %s", body)
+			}
+			detail, body = call(p, `{"source":"web_dealer","list_current":true,"details":true,"search":"ALL-DEALERS","subtotal_vnd":600000}`)
+			if len(detail.Programs) != 1 || detail.Programs[0].Conditions[0].ThresholdMet == nil || !*detail.Programs[0].Conditions[0].ThresholdMet {
+				t.Fatalf("staff details did not estimate the invoice tier: %s", body)
+			}
+			if result, body := call(p, `{"source":"web_dealer","list_current":true,"subtotal_vnd":600000}`); result.Error != "invalid_arguments" {
+				t.Fatalf("plain catalog accepted order details: %s", body)
+			}
+			if result, body := call(p, `{"source":"web_dealer","details":true,"search":"ALL-DEALERS"}`); result.Error != "invalid_arguments" {
+				t.Fatalf("details without list_current was accepted: %s", body)
 			}
 			if result, body := call(p, `{"source":"web_dealer","search":"ONLY-SOME","customer_code":"S052"}`); result.State != "current" ||
 				result.CustomerCode != "S052" || len(result.Programs) != 1 {
@@ -231,6 +255,9 @@ func TestWebDealerPromotionCatalogAndCustomerLookupMySQL(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if result, body := call(p, list); result.Error != "forbidden_catalog" || len(result.Programs) != 0 {
 				t.Fatalf("catalog allowed without a verified staff 1:1 turn: %s", body)
+			}
+			if result, body := call(p, `{"source":"web_dealer","list_current":true,"details":true,"search":"ONLY-SOME"}`); result.Error != "forbidden_catalog" || len(result.Programs) != 0 {
+				t.Fatalf("details allowed without a verified staff 1:1 turn: %s", body)
 			}
 		})
 	}
