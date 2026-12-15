@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"time"
 
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -158,88 +157,121 @@ func NotifyConfiguredZaloStaffHandover(ctx context.Context, cfg *config.Config, 
 	selection ZaloStaffRecipient, sourceGroupID, deliveryID string,
 	observers ...HandoverDeliveryObserver,
 ) (confirmed, configured bool) {
-	if selection.Kind == "" || selection.Kind == "none" {
+	return notifyConfiguredZaloStaffTarget(ctx, cfg, alert, selection, sourceGroupID, deliveryID, "", observers...)
+}
+
+// NotifyInheritedOAHandoverGroup preserves the legacy OA default for CRM
+// groups without an explicit channel binding. A bound group uses its own account.
+func NotifyInheritedOAHandoverGroup(ctx context.Context, cfg *config.Config, alert HandoverAlert,
+	groupID, sourceGroupID, deliveryID string, observers ...HandoverDeliveryObserver,
+) (confirmed, configured bool) {
+	sourceOA := ""
+	if alert.Channel.ChannelType == "zalo_oa" {
+		sourceOA = alert.Channel.ID
+	}
+	return notifyConfiguredZaloStaffTarget(ctx, cfg, alert, ZaloStaffRecipient{Kind: "group", ID: groupID},
+		sourceGroupID, deliveryID, sourceOA, observers...)
+}
+
+func notifyConfiguredZaloStaffTarget(ctx context.Context, cfg *config.Config, alert HandoverAlert, selection ZaloStaffRecipient,
+	sourceGroupID, deliveryID, inheritedOA string, observers ...HandoverDeliveryObserver,
+) (confirmed, configured bool) {
+	if selection.Kind == "" || selection.Kind == "none" || strings.TrimSpace(selection.ID) == "" {
 		return false, false
 	}
-	groupID, zaloGroupID, kind := "", "", "fallback_staff"
+	groupID, kind := "", "fallback_staff"
 	if selection.Kind == "group" {
 		groupID, kind = selection.ID, "fallback"
 	}
-	observe := func(status, code string) {
-		for _, observer := range observers {
-			if observer != nil {
-				observer(groupID, zaloGroupID, kind, status, code)
-			}
-		}
-	}
-	target, recipient, isGroup, err := ResolveZaloStaffRecipientChannel(ctx, alert.Channel.TenantID, selection)
+	target, recipient, isGroup, err := resolveZaloStaffRecipientChannel(ctx, alert.Channel.TenantID, selection, inheritedOA)
 	if err != nil {
 		log.Printf("[staff-request] channel %s cannot resolve configured recipient: %v", alert.Channel.ID, err)
-		observe("failed", "destination_unavailable")
+		observeZaloHandover(observers, groupID, "", kind, "failed", "destination_unavailable")
 		return false, true
 	}
+	return notifyConfiguredZaloHandoverDestination(ctx, cfg, alert, target, recipient, isGroup, groupID, kind,
+		sourceGroupID, deliveryID, observers...), true
+}
+
+// NotifyConfiguredPersonalZaloHandoverGroup handles the personal channel's
+// inherited, admin-confirmed group, which may not have a CRM group record.
+func NotifyConfiguredPersonalZaloHandoverGroup(ctx context.Context, cfg *config.Config, alert HandoverAlert,
+	groupID, sourceGroupID, deliveryID string, observers ...HandoverDeliveryObserver,
+) (confirmed, configured bool) {
+	if strings.TrimSpace(groupID) == "" {
+		return false, false
+	}
+	if _, err := personalzaloalerts.ValidateGroup(ctx, alert.Channel, groupID, nil); err != nil {
+		observeZaloHandover(observers, "", groupID, "fallback", "failed", "destination_unavailable")
+		return false, true
+	}
+	return notifyConfiguredZaloHandoverDestination(ctx, cfg, alert, alert.Channel, groupID, true, "", "fallback",
+		sourceGroupID, deliveryID, observers...), true
+}
+
+func observeZaloHandover(observers []HandoverDeliveryObserver, groupID, zaloGroupID, kind, status, code string) {
+	for _, observer := range observers {
+		if observer != nil {
+			observer(groupID, zaloGroupID, kind, status, code)
+		}
+	}
+}
+
+func notifyConfiguredZaloHandoverDestination(ctx context.Context, cfg *config.Config, alert HandoverAlert,
+	target models.Channel, recipient string, isGroup bool, groupID, kind, sourceGroupID, deliveryID string,
+	observers ...HandoverDeliveryObserver,
+) bool {
+	zaloGroupID := ""
 	if isGroup {
 		zaloGroupID = recipient
 	}
 	if (isGroup && recipient == strings.TrimSpace(sourceGroupID)) ||
-		(!isGroup && (recipient == strings.TrimSpace(alert.ZaloUserID) || recipient == target.ExternalID)) {
-		observe("failed", "alert_group_is_source_chat")
-		return false, true
+		(!isGroup && (recipient == target.ExternalID ||
+			(target.ID == alert.Channel.ID && recipient == strings.TrimSpace(alert.ZaloUserID)))) {
+		observeZaloHandover(observers, groupID, zaloGroupID, kind, "failed", "alert_group_is_source_chat")
+		return false
 	}
-	onAttempt := func(err error) {
-		if err == nil {
-			observe("sent", "")
-		} else {
-			observe("failed", "delivery_unconfirmed")
-		}
+	key := "configured_zalo_handover:" + zaloWorkDigest(alert.TenantID, alert.Channel.ID, target.ID, deliveryID, recipient)
+	return deliverUnansweredHandover(ctx, db.RedisClient, key, func() error {
+		body := taggedZaloHandoverBody(alert)
+		err := sendConfiguredZaloHandover(ctx, cfg, target, recipient, isGroup, zaloWorkDigest(key), body)
+		status, code := taggedZaloHandoverAttemptStatus(err)
+		recordHandoverAlertLog(alert, recipient, body, status, code)
+		observeZaloHandover(observers, groupID, zaloGroupID, kind, status, code)
+		return err
+	})
+}
+
+func sendConfiguredZaloHandover(ctx context.Context, cfg *config.Config, channel models.Channel, recipient string,
+	isGroup bool, deliveryID, body string,
+) error {
+	if !isGroup {
+		return sendTaggedZaloStaff(ctx, cfg, channel, recipient, deliveryID, body)
 	}
-	if target.ChannelType == "personal_zalo_import" {
-		// Build the same body on every surface and keep the origin's receipts
-		// even when a different personal account sends the configured notice.
-		sender := personalZaloHandoverSender{cfg: cfg, channel: target, deliveryKey: zaloWorkDigest(alert.TenantID, alert.Channel.ID, deliveryID)}
-		if isGroup {
-			return NotifyPersonalZaloHandover(ctx, sender, alert, recipient, true, deliveryID, onAttempt), true
-		}
-		location, err := time.LoadLocation(tenantTimezone(alert.TenantID))
-		if err != nil {
-			location = time.Local
-		}
-		body := BuildHandoverAlertMessage(alert, time.Now().In(location))
-		if reason := strings.TrimSpace(alert.Reason); reason != "" {
-			body += "\nLý do: " + reason
-		}
-		key := "configured_zalo_handover:" + zaloWorkDigest(alert.TenantID, alert.Channel.ID, target.ID, deliveryID, recipient)
-		confirmed := deliverUnansweredHandover(ctx, db.RedisClient, key, func() error {
-			err := sendTaggedZaloStaff(ctx, cfg, target, recipient, sender.deliveryKey, body)
-			status, code := "sent", ""
-			if err != nil {
-				status, code = "unconfirmed", "delivery_unconfirmed"
-				if errors.Is(err, channels.ErrInternalWorkUnavailable) {
-					status, code = "failed", "delivery_failed"
-				}
-			}
-			recordHandoverAlertLog(alert, recipient, body, status, code)
-			observe(status, code)
+	if channel.ChannelType == "personal_zalo_import" {
+		err := personalzaloalerts.SendGroupNotice(ctx, cfg, channel, recipient, "handover:"+deliveryID, body)
+		if err == nil || errors.Is(err, personalzaloalerts.ErrUnconfirmed) {
 			return err
-		})
-		return confirmed, true
+		}
+		return fmt.Errorf("%w: %v", channels.ErrInternalWorkUnavailable, err)
 	}
-	var sender unansweredHandoverSender
-	if cfg != nil {
-		sender, err = newZaloStaffAdapter(target, cfg.EncryptionKey)
-	} else {
-		sender, err = zaloStaffRequestSenderFor(target)
+	if cfg == nil {
+		return channels.ErrInternalWorkUnavailable
 	}
+	sender, err := newZaloStaffAdapter(channel, cfg.EncryptionKey)
 	if err != nil {
-		observe("failed", "sender_unavailable")
-		return false, true
+		return channels.ErrInternalWorkUnavailable
 	}
-	return NotifyPersonalZaloHandover(ctx, sender, alert, recipient, isGroup, deliveryID, onAttempt), true
+	return sender.SendTrackedStaffText(ctx, recipient, body, true)
 }
 
 // ResolveZaloStaffRecipientChannel validates the exact configured active Zalo
 // account and staff destination for customer handover.
 func ResolveZaloStaffRecipientChannel(ctx context.Context, tenantID string, recipient ZaloStaffRecipient) (models.Channel, string, bool, error) {
+	return resolveZaloStaffRecipientChannel(ctx, tenantID, recipient, "")
+}
+
+func resolveZaloStaffRecipientChannel(ctx context.Context, tenantID string, recipient ZaloStaffRecipient, inheritedOA string) (models.Channel, string, bool, error) {
 	if db.DB == nil || tenantID == "" || recipient.ID == "" {
 		return models.Channel{}, "", false, errors.New("no Zalo recipient configured")
 	}
@@ -247,7 +279,7 @@ func ResolveZaloStaffRecipientChannel(ctx context.Context, tenantID string, reci
 	isGroup := recipient.Kind == "group"
 	if isGroup {
 		var group models.CRMGroup
-		if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND COALESCE(TRIM(channel_id), '') <> ''", recipient.ID, tenantID).
+		if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ?", recipient.ID, tenantID).
 			Where("COALESCE(TRIM(zalo_group_id), '') <> '' AND COALESCE(TRIM(customer_code), '') = ''").
 			Where("NOT EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_groups.id)").
 			Where("NOT EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = crm_groups.id)").
@@ -256,6 +288,15 @@ func ResolveZaloStaffRecipientChannel(ctx context.Context, tenantID string, reci
 			return models.Channel{}, "", false, err
 		}
 		channelID, zaloID = group.ChannelID, strings.TrimSpace(group.ZaloGroupID)
+		if strings.TrimSpace(channelID) == "" {
+			channelID = inheritedOA
+			if channelID == "" {
+				return models.Channel{}, "", false, errors.New("configured Zalo group is missing its channel")
+			}
+		}
+		if err := verifyZaloHandoverGroupAliases(ctx, tenantID, group.ID, zaloID); err != nil {
+			return models.Channel{}, "", false, err
+		}
 	} else if recipient.Kind == "staff" {
 		var staff models.ZaloWhitelist
 		if err := db.DB.WithContext(ctx).Where("id = ? AND tenant_id = ? AND status = ?", recipient.ID, tenantID, "active").
@@ -285,4 +326,35 @@ func ResolveZaloStaffRecipientChannel(ctx context.Context, tenantID string, reci
 		}
 	}
 	return channel, zaloID, isGroup, nil
+}
+
+// The channel binding belongs to the selected CRM row, but the same Zalo
+// group can also appear under a customer-linked CRM or Personal Zalo alias.
+func verifyZaloHandoverGroupAliases(ctx context.Context, tenantID, groupID, zaloID string) error {
+	database := db.DB.WithContext(ctx)
+	var linked int64
+	err := database.Table("crm_groups AS other").
+		Where("other.tenant_id = ? AND other.id <> ? AND TRIM(other.zalo_group_id) = ?", tenantID, groupID, zaloID).
+		Where(`other.archived_at IS NOT NULL OR COALESCE(TRIM(other.customer_code), '') <> ''
+			OR EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = other.id)
+			OR EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = other.id)
+			OR EXISTS (SELECT 1 FROM crm_group_owners WHERE group_id = other.id AND tenant_id = other.tenant_id)`).
+		Count(&linked).Error
+	if err != nil {
+		return err
+	}
+	if linked == 0 {
+		err = database.Table("conversations AS mapped").
+			Joins("JOIN channels AS binding ON binding.id = mapped.channel_id AND binding.tenant_id = mapped.tenant_id AND binding.channel_type = ?", "personal_zalo_import").
+			Where("mapped.tenant_id = ? AND mapped.external_conversation_id = CONCAT('group:', ?)", tenantID, zaloID).
+			Where(`COALESCE(TRIM(JSON_UNQUOTE(JSON_EXTRACT(binding.metadata, CONCAT('$.complaint_group_customers.', JSON_QUOTE(mapped.id))))), '') <> ''`).
+			Count(&linked).Error
+		if err != nil {
+			return err
+		}
+	}
+	if linked != 0 {
+		return errors.New("configured Zalo group is also linked to a customer or archived group")
+	}
+	return nil
 }

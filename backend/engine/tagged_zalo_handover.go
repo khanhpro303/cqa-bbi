@@ -27,22 +27,33 @@ const (
 	taggedHandoverSendBudget = 6 * time.Second
 )
 
+func taggedZaloHandoverKey(tenantID, channelID, turnID string) string {
+	return "tagged_zalo_handover:" + zaloWorkDigest(tenantID, channelID, turnID)
+}
+
+// TaggedZaloHandoverAttempted checks the same receipt before replaying a turn
+// through classifiers or complaint handling that might choose a different route.
+func TaggedZaloHandoverAttempted(ctx context.Context, channel models.Channel, turnID string) (bool, error) {
+	if db.RedisClient == nil || channel.TenantID == "" || channel.ID == "" || turnID == "" {
+		return false, nil
+	}
+	count, err := db.RedisClient.Exists(ctx, taggedZaloHandoverKey(channel.TenantID, channel.ID, turnID)).Result()
+	return count != 0, err
+}
+
 // DeliverTaggedZaloHandover sends to the first verified staff tag using the
-// originating account. A receipt protects the entire routing decision, even
-// if staff verification or the configured destination changes before a retry.
+// originating account. A receipt protects both sends, including a configured
+// fallback when a retry arrives without tags or with a different classification.
 func DeliverTaggedZaloHandover(ctx context.Context, cfg *config.Config, alert HandoverAlert, deliveryID string,
 	mentions []InternalWorkMention, fallback func(context.Context) (confirmed, configured bool),
 	observers ...HandoverDeliveryObserver,
 ) (confirmed, hasDestination bool) {
-	if len(mentions) == 0 {
-		return fallback(ctx)
-	}
 	client := db.RedisClient
 	if client == nil || strings.TrimSpace(deliveryID) == "" {
 		log.Printf("[tagged-zalo-handover] channel %s: delivery claim unavailable", alert.Channel.ID)
 		return false, true
 	}
-	key := "tagged_zalo_handover:" + zaloWorkDigest(alert.TenantID, alert.Channel.ID, deliveryID)
+	key := taggedZaloHandoverKey(alert.TenantID, alert.Channel.ID, deliveryID)
 	owner := "pending:" + uuid.NewString()
 	acquired, err := client.SetNX(ctx, key, owner, taggedHandoverReceiptTTL).Result()
 	if err != nil {
@@ -59,24 +70,11 @@ func DeliverTaggedZaloHandover(ctx context.Context, cfg *config.Config, alert Ha
 		log.Printf("[tagged-zalo-handover] channel %s: cannot verify tagged staff: %v", alert.Channel.ID, err)
 	}
 	state := routeTaggedZaloHandover(ctx, recipient, func(ctx context.Context, id string) error {
-		location, err := time.LoadLocation(tenantTimezone(alert.TenantID))
-		if err != nil {
-			location = time.Local
-		}
-		body := BuildHandoverAlertMessage(alert, time.Now().In(location))
-		if reason := strings.TrimSpace(alert.Reason); reason != "" {
-			body += "\nLý do: " + reason
-		}
+		body := taggedZaloHandoverBody(alert)
 		sendCtx, cancel := context.WithTimeout(ctx, taggedHandoverSendBudget)
-		err = sendTaggedZaloStaff(sendCtx, cfg, alert.Channel, id, zaloWorkDigest(key), body)
+		err := sendTaggedZaloStaff(sendCtx, cfg, alert.Channel, id, zaloWorkDigest(key), body)
 		cancel()
-		status, code := "sent", ""
-		if err != nil {
-			status, code = "failed", "delivery_failed"
-			if !errors.Is(err, channels.ErrInternalWorkUnavailable) {
-				status, code = string(taggedHandoverUnconfirmed), "delivery_unconfirmed"
-			}
-		}
+		status, code := taggedZaloHandoverAttemptStatus(err)
 		recordHandoverAlertLog(alert, id, body, status, code)
 		for _, observe := range observers {
 			if observe != nil {
@@ -92,6 +90,29 @@ func DeliverTaggedZaloHandover(ctx context.Context, cfg *config.Config, alert Ha
 		log.Printf("[tagged-zalo-handover] channel %s: cannot store delivery result: %v", alert.Channel.ID, err)
 	}
 	return state == taggedHandoverSent, state != taggedHandoverNoDestination
+}
+
+func taggedZaloHandoverBody(alert HandoverAlert) string {
+	location, err := time.LoadLocation(tenantTimezone(alert.TenantID))
+	if err != nil {
+		location = time.Local
+	}
+	body := BuildHandoverAlertMessage(alert, time.Now().In(location))
+	if reason := strings.TrimSpace(alert.Reason); reason != "" {
+		body += "\nLý do: " + reason
+	}
+	return body
+}
+
+func taggedZaloHandoverAttemptStatus(err error) (string, string) {
+	switch {
+	case err == nil:
+		return "sent", ""
+	case errors.Is(err, channels.ErrInternalWorkUnavailable):
+		return "failed", "delivery_failed"
+	default:
+		return string(taggedHandoverUnconfirmed), "delivery_unconfirmed"
+	}
 }
 
 func routeTaggedZaloHandover(ctx context.Context, recipient string,

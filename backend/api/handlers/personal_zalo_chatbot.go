@@ -345,16 +345,6 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				return
 			}
 		}
-		if reply, grant, handled := readPersonalZaloOrderReply(ctx, cfg, req, identity, settings, currentText); handled {
-			if reply == "" {
-				c.Status(http.StatusNoContent)
-			} else if req.ThreadType == personalZaloThreadUser {
-				writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, gin.H{"reply": reply}, identity, grant)
-			} else {
-				c.JSON(http.StatusOK, gin.H{"reply": reply})
-			}
-			return
-		}
 		groupStaff, groupStaffKnown, groupStaffChecked := false, true, false
 		checkGroupStaff := func() {
 			if groupStaffChecked {
@@ -370,6 +360,27 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		// internal-work handlers can attach it to a staff task.
 		checkGroupStaff()
 		req.taggedHandoverEligible = req.ThreadType == personalZaloThreadGroup && groupStaffKnown && !groupStaff && identity.AgentType != agents.TierPrivate
+		if req.taggedHandoverEligible {
+			attempted, attemptErr := engine.TaggedZaloHandoverAttempted(ctx, channel, personalZaloTaggedHandoverTurnID(req))
+			if attemptErr != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_handover_receipt_unavailable"})
+				return
+			}
+			if attempted {
+				c.Status(http.StatusNoContent)
+				return
+			}
+		}
+		if reply, grant, handled := readPersonalZaloOrderReply(ctx, cfg, req, identity, settings, currentText); handled {
+			if reply == "" {
+				c.Status(http.StatusNoContent)
+			} else if req.ThreadType == personalZaloThreadUser {
+				writePersonalZaloDirectReply(c, cfg.EncryptionKey, req, gin.H{"reply": reply}, identity, grant)
+			} else {
+				c.JSON(http.StatusOK, gin.H{"reply": reply})
+			}
+			return
+		}
 		if timeoutQueue != nil && groupStaffKnown && groupStaff && !req.BotMentioned {
 			if err := notePersonalZaloScopeWaitStaff(ctx, req); err != nil {
 				log.Printf("[personal-zalo] could not record group staff activity for channel %s: %v", channel.ID, err)
@@ -763,13 +774,13 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				if canHandover {
 					staffAction = action
 					if next, ok := engine.ZaloProductRequestAction(action); ok {
-						if !permissionFollowUp && (staffRequest || personalZaloHasHandoverDestination(channel)) &&
+						if !permissionFollowUp && (staffRequest || hasStaffTags || personalZaloHasHandoverDestination(channel)) &&
 							engine.HasZaloProductLookupMiss(ctx, generation.grant.erpPermissions) {
 							staffAction, productRequest, generation.handover = next, true, true
 						} else {
 							staffAction, generation.reply = "", engine.ZaloProductRequestUnconfirmed
 						}
-					} else if generation.complaint || staffRequest || personalZaloHasHandoverDestination(channel) {
+					} else if generation.complaint || staffRequest || hasStaffTags || personalZaloHasHandoverDestination(channel) {
 						generation.handover = true
 						modelStaffWork = action != "" && len(personalZaloTurnMentions(req)) > 0
 					}

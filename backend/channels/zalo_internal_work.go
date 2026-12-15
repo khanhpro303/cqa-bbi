@@ -109,29 +109,39 @@ func (z *ZaloOAAdapter) SendInternalWorkMedia(ctx context.Context, recipientID s
 // SendInternalWorkInboxReply sends a direct reply without replaying an
 // ambiguous POST. This method is used after the inbox has claimed the reply.
 func (z *ZaloOAAdapter) SendInternalWorkInboxReply(ctx context.Context, userID, text string) error {
-	if z == nil || z.client == nil || !personalReconciliationZaloID.MatchString(userID) ||
+	return z.SendTrackedStaffText(ctx, userID, text, false)
+}
+
+// SendTrackedStaffText requires a matching single-message receipt. A network
+// error or a missing receipt cannot be treated as a definitive rejection.
+func (z *ZaloOAAdapter) SendTrackedStaffText(ctx context.Context, recipientID, text string, group bool) error {
+	endpoint, recipientKey, validRecipient := "/message/cs", "user_id", personalReconciliationZaloID
+	if group {
+		endpoint, recipientKey, validRecipient = "/group/message", "group_id", zaloReconciliationID
+	}
+	if z == nil || z.client == nil || !validRecipient.MatchString(recipientID) ||
 		strings.TrimSpace(text) == "" || !utf8.ValidString(text) || strings.ContainsRune(text, '\x00') {
 		return ErrInternalWorkUnavailable
 	}
 	text = strings.ReplaceAll(text, "[@", "(@")
-	// Keep the reply within the provider cap, including a long status list.
+	// Send one message within the provider cap, even for a long summary.
 	if runes := []rune(text); len(runes) > zaloMaxTextRunes {
 		text = string(runes[:zaloMaxTextRunes-1]) + "…"
 	}
 	payload, err := json.Marshal(map[string]any{
-		"recipient": map[string]string{"user_id": userID},
+		"recipient": map[string]string{recipientKey: recipientID},
 		"message":   map[string]string{"text": text},
 	})
 	if err != nil {
 		return ErrInternalWorkUnavailable
 	}
-	sent, err := z.postInternalWorkOA(ctx, zaloAPIBaseV3+"/message/cs", "application/json", payload, func(context.Context) error {
+	sent, err := z.postInternalWorkOA(ctx, zaloAPIBaseV3+endpoint, "application/json", payload, func(context.Context) error {
 		return nil
 	}, true)
 	if err != nil {
 		return err
 	}
-	_, err = confirmedInternalWorkMessage(sent, userID, false)
+	_, err = confirmedInternalWorkMessage(sent, recipientID, group)
 	return err
 }
 

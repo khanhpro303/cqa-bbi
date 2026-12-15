@@ -2052,6 +2052,8 @@ export default {
   cc_alert_history: "Cảnh báo nhân viên",
   cc_alert_sent: "Đã gửi",
   cc_alert_failed: "Gửi lỗi",
+  cc_alert_unconfirmed: "Chưa xác nhận",
+  cc_alert_tagged_staff: "Nhân viên được tag",
   cc_alert_group_unknown: "Chưa xác định nhóm nhận",
   cc_alert_none: "Chưa có lịch sử gửi cảnh báo cho case này.",
   cc_alert_unavailable: "Không tải được lịch sử cảnh báo.",

@@ -44,8 +44,16 @@ func (out Outcome) StaffAction() string {
 	return engine.ComplaintStaffAction(out.Case.DisplayRef(), out.Case.AssigneeName)
 }
 
-// An unconfirmed Personal Zalo send may have reached staff. Leave it
-// visible in alert history and keep other pending events eligible for fallback.
+// A legacy personal group alert records ambiguity using an unbound Zalo
+// group ID. One-attempt handovers record it explicitly, including direct
+// messages with no group ID. A definite rejection remains eligible for replay.
+const unconfirmedComplaintAlert = `attempt.error = ? AND (
+	(attempt.group_id = '' AND attempt.zalo_group_id <> '') OR
+	(attempt.status = 'unconfirmed' AND attempt.kind IN ('tagged_staff', 'fallback_staff', 'fallback'))
+)`
+
+// An unconfirmed send may have reached staff. Keep other pending events on
+// the same turn eligible for fallback.
 func pendingComplaintAlerts(ctx context.Context, tenantID, turnID string) *gorm.DB {
 	return db.DB.WithContext(ctx).Model(&models.CustomerCaseEvent{}).
 		Joins("JOIN customer_cases ON customer_cases.id = customer_case_events.case_id AND customer_cases.tenant_id = customer_case_events.tenant_id").
@@ -54,7 +62,7 @@ func pendingComplaintAlerts(ctx context.Context, tenantID, turnID string) *gorm.
 		Where(`NOT EXISTS (
             SELECT 1 FROM customer_case_alerts AS attempt
             WHERE attempt.tenant_id = customer_case_events.tenant_id AND attempt.event_id = customer_case_events.id
-                AND attempt.group_id = '' AND attempt.zalo_group_id <> '' AND attempt.error = ?
+                AND `+unconfirmedComplaintAlert+`
         )`, engine.PersonalZaloCaseDeliveryUnconfirmed)
 }
 

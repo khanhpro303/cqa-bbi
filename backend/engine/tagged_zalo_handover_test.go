@@ -72,8 +72,9 @@ func TestTaggedZaloHandoverRedisClaim(t *testing.T) {
 	t.Cleanup(func() { db.RedisClient = original })
 
 	alert := HandoverAlert{TenantID: pkg.NewUUID(), Channel: models.Channel{ID: "channel"}}
+	alert.Channel.TenantID = alert.TenantID
 	turn := "tagged-turn"
-	key := "tagged_zalo_handover:" + zaloWorkDigest(alert.TenantID, alert.Channel.ID, turn)
+	key := taggedZaloHandoverKey(alert.TenantID, alert.Channel.ID, turn)
 	t.Cleanup(func() { client.Del(context.Background(), key) })
 	mentions := []InternalWorkMention{{UserID: "123", DisplayName: "Lan"}}
 	started, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -97,13 +98,14 @@ func TestTaggedZaloHandoverRedisClaim(t *testing.T) {
 		close(release)
 		t.Fatal("timed out waiting for the fallback")
 	}
-	confirmed, configured := DeliverTaggedZaloHandover(t.Context(), nil, alert, turn, mentions, fallback)
+	attempted, err := TaggedZaloHandoverAttempted(t.Context(), alert.Channel, turn)
+	confirmed, configured := DeliverTaggedZaloHandover(t.Context(), nil, alert, turn, nil, fallback)
 	close(release)
 	<-done
-	if confirmed || !configured {
+	if err != nil || !attempted || confirmed || !configured {
 		t.Fatal("a concurrent retry must treat the original attempt as unconfirmed")
 	}
-	if confirmed, _ := DeliverTaggedZaloHandover(t.Context(), nil, alert, turn, mentions, fallback); !confirmed || sends.Load() != 1 {
+	if confirmed, _ := DeliverTaggedZaloHandover(t.Context(), nil, alert, turn, nil, fallback); !confirmed || sends.Load() != 1 {
 		t.Fatalf("confirmed replay delivered again, sends = %d", sends.Load())
 	}
 }
@@ -200,11 +202,15 @@ func TestMySQLFirstTaggedZaloStaff(t *testing.T) {
 				}
 				mentions := []InternalWorkMention{{UserID: staff.ZaloUserID}, {UserID: lan}, {UserID: hau}}
 				cfg := &config.Config{PersonalZaloGatewayBaseURL: gateway.URL}
-				for range 2 {
-					confirmed, hasDestination := DeliverTaggedZaloHandover(t.Context(), cfg, alert, turn, mentions, fallback)
+				for _, attemptMentions := range [][]InternalWorkMention{mentions, nil} {
+					confirmed, hasDestination := DeliverTaggedZaloHandover(t.Context(), cfg, alert, turn, attemptMentions, fallback)
 					if confirmed != test.wantConfirmed || !hasDestination {
 						t.Fatalf("confirmed = %t, hasDestination = %t", confirmed, hasDestination)
 					}
+				}
+				attempted, err := TaggedZaloHandoverAttempted(t.Context(), personal, turn)
+				if err != nil || !attempted {
+					t.Fatalf("retry guard did not find the original attempt: %t, %v", attempted, err)
 				}
 				if attempts.Load() != 1 || fallbacks != test.wantFallback {
 					t.Fatalf("sent %d DMs and %d fallbacks", attempts.Load(), fallbacks)

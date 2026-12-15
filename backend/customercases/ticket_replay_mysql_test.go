@@ -210,3 +210,62 @@ func TestReplayComplaintNoticeAfterCommitMySQL(t *testing.T) {
 	}
 
 }
+
+func TestReplayComplaintAfterUnconfirmedTaggedHandoverMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	tenantID, channelID := setupTenant(t)
+	stubModel(t, &fakeModel{})
+	originalSend := sendAlert
+	t.Cleanup(func() { sendAlert = originalSend })
+
+	for _, test := range []struct {
+		name, kind, crmGroupID, zaloGroupID string
+	}{
+		{name: "tagged employee", kind: "tagged_staff"},
+		{name: "configured employee", kind: "fallback_staff"},
+		{name: "configured OA group", kind: "fallback", crmGroupID: pkg.NewUUID(), zaloGroupID: "213"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			primarySends := 0
+			sendAlert = func(_ context.Context, _ models.Channel, alert engine.CaseAlert) bool {
+				primarySends++
+				if primarySends != 1 {
+					t.Fatal("replaying an ambiguous handover sent a second primary complaint alert")
+				}
+				engine.RecordCaseAlertAttempt(alert, "", "", "failed", "delivery_failed")
+				return false
+			}
+			customer := pkg.NewUUID()
+			report := Report{
+				TenantID: tenantID, ChannelID: channelID, SubjectType: "user", SubjectID: customer, ZaloUserID: customer,
+				Title: "Kính nón bị nứt", TurnID: pkg.NewUUID(), Source: SourceBot, Type: "product_defect",
+			}
+			initial, err := Record(ctx, report)
+			if err != nil || initial.EventID == "" || initial.StaffNotified || primarySends != 1 {
+				t.Fatalf("initial complaint: %+v, %v, primary sends %d", initial, err, primarySends)
+			}
+
+			attempted := false
+			if confirmed := DeliverComplaintFallback(ctx, tenantID, report.TurnID, func(_ string, observe engine.HandoverDeliveryObserver) bool {
+				attempted = true
+				observe(test.crmGroupID, test.zaloGroupID, test.kind, "unconfirmed", engine.PersonalZaloCaseDeliveryUnconfirmed)
+				return false
+			}); confirmed || !attempted {
+				t.Fatalf("expected one unconfirmed fallback, attempted=%t confirmed=%t", attempted, confirmed)
+			}
+
+			report.Retry = true
+			replay, err := Record(ctx, report)
+			if err != nil || replay.EventID != initial.EventID || replay.StaffNotified || replay.DeliveryStatus != "unconfirmed" || primarySends != 1 {
+				t.Fatalf("retry after timeout: %+v, %v, primary sends %d", replay, err, primarySends)
+			}
+			if DeliverComplaintFallback(ctx, tenantID, report.TurnID, func(string, engine.HandoverDeliveryObserver) bool {
+				t.Fatal("replaying an ambiguous handover sent a second fallback complaint alert")
+				return false
+			}) {
+				t.Fatal("ambiguous handover must not report confirmed delivery")
+			}
+		})
+	}
+}

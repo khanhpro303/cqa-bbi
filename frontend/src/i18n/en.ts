@@ -2052,6 +2052,8 @@ export default {
   cc_alert_history: "Staff alerts",
   cc_alert_sent: "Sent",
   cc_alert_failed: "Failed",
+  cc_alert_unconfirmed: "Unconfirmed",
+  cc_alert_tagged_staff: "Tagged staff member",
   cc_alert_group_unknown: "Recipient group unavailable",
   cc_alert_none: "No alert delivery history is available for this case.",
   cc_alert_unavailable: "Could not load alert delivery history.",

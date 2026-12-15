@@ -717,6 +717,34 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 
 	imagePrivate = false
 	requestHandover.Store(true)
+	t.Run("claimed customer handover skips reclassification on retry", func(t *testing.T) {
+		addr := os.Getenv("TEST_REDIS_ADDR")
+		if addr == "" {
+			t.Skip("TEST_REDIS_ADDR not set")
+		}
+		client := redis.NewClient(&redis.Options{Addr: addr})
+		originalRedis := db.RedisClient
+		db.RedisClient = client
+		t.Cleanup(func() { db.RedisClient = originalRedis; _ = client.Close() })
+
+		req := fresh
+		req.SchemaVersion, req.ThreadType, req.ThreadID, req.SenderID = "personal-zalo-chatbot-v2", "group", "retry-group", "789"
+		req.RequestID, req.MessageID, req.Text, req.BotMentioned = uuid.NewString(), uuid.NewString(), "Nội dung đã đổi phân loại", true
+		previousMetadata := channel.Metadata
+		channel.Metadata = `{"personal_zalo_group_reply_enabled":true}`
+		t.Cleanup(func() { channel.Metadata = previousMetadata })
+		confirmed, _ := engine.DeliverTaggedZaloHandover(t.Context(), cfg, engine.HandoverAlert{
+			TenantID: channel.TenantID, Channel: channel,
+		}, personalZaloTaggedHandoverTurnID(req), nil, func(context.Context) (bool, bool) { return true, true })
+		if !confirmed {
+			t.Fatal("fixture could not claim the original customer handover")
+		}
+		calls := flowCalls.Load()
+		response := submit(req, secret, gatewaySecret)
+		if response.Code != http.StatusNoContent || response.Body.Len() != 0 || flowCalls.Load() != calls {
+			t.Fatalf("retry was reprocessed: status=%d body=%s flow calls %d -> %d", response.Code, response.Body.String(), calls, flowCalls.Load())
+		}
+	})
 	channel.Metadata = `{"handover_alert_group_id":"unavailable-group"}`
 	fresh.RequestID, fresh.MessageID = "handover-with-image", "msg-5"
 	readsBeforeHandover := imageReads

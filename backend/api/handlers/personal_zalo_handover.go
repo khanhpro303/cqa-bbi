@@ -26,6 +26,11 @@ const personalZaloHandoverUnavailable = "Dạ, em chưa chuyển được tin n�
 
 var preparePersonalZaloHandoverWork = engine.PrepareZaloHandoverWork
 
+func personalZaloTaggedHandoverTurnID(req personalZaloChatbotRequest) string {
+	turnHash := sha256.Sum256([]byte(strings.Join([]string{req.AccountExternalID, req.ThreadType, req.ThreadID, req.MessageID}, "\x00")))
+	return hex.EncodeToString(turnHash[:])
+}
+
 func personalZaloHandoverRequested(text string) bool {
 	return conversationturn.HumanRequested(text)
 }
@@ -229,6 +234,10 @@ func notifyPersonalZaloConfiguredHandover(ctx context.Context, cfg *config.Confi
 
 	selection := engine.ZaloStaffRecipient{}
 	personalGroupID := ""
+	sourceGroupID := ""
+	if req.ThreadType == personalZaloThreadGroup {
+		sourceGroupID = req.ThreadID
+	}
 	if recipient != nil {
 		selection = *recipient
 		if selection.Kind == "none" {
@@ -266,32 +275,10 @@ func notifyPersonalZaloConfiguredHandover(ctx context.Context, cfg *config.Confi
 	}
 
 	if personalGroupID != "" {
-		zaloGroupID = personalGroupID
-		if req.ThreadType == personalZaloThreadGroup && personalGroupID == req.ThreadID {
-			trace("failed", "alert_group_is_source_chat")
-			return false, true
-		}
-		if _, err := personalzaloalerts.ValidateGroup(ctx, channel, personalGroupID, nil); err != nil {
-			trace("failed", "destination_unavailable")
-			return false, true
-		}
-		var sendErr error
-		confirmed = engine.NotifyPersonalZaloGroupHandover(ctx, cfg, alert, personalGroupID, deliveryID, func(err error) {
-			sendErr = err
-		})
-		if confirmed {
-			trace("sent", "")
-		} else {
-			code := "delivery_failed"
-			if errors.Is(sendErr, personalzaloalerts.ErrUnconfirmed) {
-				code = "delivery_unconfirmed"
-			}
-			trace("failed", code)
-		}
-		return confirmed, true
+		return engine.NotifyConfiguredPersonalZaloHandoverGroup(ctx, cfg, alert, personalGroupID, sourceGroupID, deliveryID, observers...)
 	}
 
-	return engine.NotifyConfiguredZaloStaffHandover(ctx, cfg, alert, selection, req.ThreadID, deliveryID, observers...)
+	return engine.NotifyConfiguredZaloStaffHandover(ctx, cfg, alert, selection, sourceGroupID, deliveryID, observers...)
 }
 
 func sendPersonalZaloHandoverWorkTo(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest,
@@ -334,13 +321,12 @@ func sendPersonalZaloHandoverWorkTo(ctx context.Context, cfg *config.Config, cha
 	if req.ThreadType == "group" {
 		alert.ChatGroup = req.ThreadID
 	}
-	turnHash := sha256.Sum256([]byte(strings.Join([]string{req.AccountExternalID, req.ThreadType, req.ThreadID, req.MessageID}, "\x00")))
-	turnID := hex.EncodeToString(turnHash[:])
+	turnID := personalZaloTaggedHandoverTurnID(req)
 	deliveryID := work.DeliveryID(turnID)
 	if req.ComplaintDeliveryKey != "" {
 		deliveryID = req.ComplaintDeliveryKey
 	} else if req.WorkAttachmentNotice != "" {
-		deliveryID = "work-attachment:" + hex.EncodeToString(turnHash[:])
+		deliveryID = "work-attachment:" + turnID
 	}
 	sendConfigured := func(sendCtx context.Context, key string) (bool, bool) {
 		return notifyPersonalZaloConfiguredHandover(sendCtx, cfg, channel, req, alert, key, recipient, observers...)

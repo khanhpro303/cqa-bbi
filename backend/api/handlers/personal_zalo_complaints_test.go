@@ -35,6 +35,16 @@ func TestPersonalZaloStaffRequestKeepsHandoverPromptWithoutDestination(t *testin
 	if !strings.Contains(guide, engine.HumanReviewMarker) {
 		t.Fatalf("staff request lost durable handover marker: %q", guide)
 	}
+	tagged := personalZaloChatbotRequest{
+		taggedHandoverEligible: true,
+		Mentions:               []engine.InternalWorkMention{{UserID: "staff-1", DisplayName: "Lan"}},
+	}
+	if !personalZaloAIHandoverGuideEligible(tagged, false) {
+		t.Fatal("tagged chatbot customer was not eligible for the handover guide")
+	}
+	if personalZaloAIHandoverGuideEligible(personalZaloChatbotRequest{}, false) {
+		t.Fatal("ordinary chatbot turn became eligible for the handover guide")
+	}
 }
 
 func TestPersonalZaloComplaintsMySQL(t *testing.T) {

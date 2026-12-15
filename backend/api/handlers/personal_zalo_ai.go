@@ -203,6 +203,10 @@ func personalZaloAIHandoverGuide(channel models.Channel, staffRequest bool) stri
 	return guide
 }
 
+func personalZaloAIHandoverGuideEligible(req personalZaloChatbotRequest, staffRequest bool) bool {
+	return staffRequest || (req.taggedHandoverEligible && len(personalZaloTurnMentions(req)) > 0)
+}
+
 func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.Channel, req personalZaloChatbotRequest,
 	settings map[string]models.AppSetting, options personalZaloAIOptions) (personalZaloAIResult, error) {
 	result := personalZaloAIResult{complaint: options.complaint}
@@ -224,7 +228,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 
 	handoverGuide := ""
 	if !options.draft && options.canHandover {
-		handoverGuide = personalZaloAIHandoverGuide(channel, options.staffRequest)
+		handoverGuide = personalZaloAIHandoverGuide(channel, personalZaloAIHandoverGuideEligible(req, options.staffRequest))
 	}
 	replyGuide := strings.TrimSpace(plan.ReplyGuide(req.TenantID, options.draft || req.ThreadType == personalZaloThreadGroup, true) + "\n\n" +
 		options.conversation)
