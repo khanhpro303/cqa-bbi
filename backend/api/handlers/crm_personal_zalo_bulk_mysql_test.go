@@ -21,7 +21,7 @@ import (
 func TestBulkLinkPersonalZaloGroupsMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.PersonalZaloInternbotRoster{},
-		&models.Conversation{}, &models.ActivityLog{}, &models.CachedCustomer{}); err != nil {
+		&models.Conversation{}, &models.PersonalZaloThreadApproval{}, &models.ActivityLog{}, &models.CachedCustomer{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant = "bulk-crm"

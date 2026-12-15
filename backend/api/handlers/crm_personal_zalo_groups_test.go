@@ -20,7 +20,7 @@ import (
 
 func TestCRMLinksPersonalZaloGroupOnceByZaloIDMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.Conversation{}, &models.ActivityLog{}); err != nil {
+	if err := database.AutoMigrate(&models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.Conversation{}, &models.PersonalZaloThreadApproval{}, &models.ActivityLog{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant, other = "group-crm", "group-crm-other"
