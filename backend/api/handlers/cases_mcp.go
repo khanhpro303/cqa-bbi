@@ -26,9 +26,6 @@ const complaintsOffMessage = "Kênh này chưa bật ghi nhận khiếu nại. H
 const (
 	complaintMCPToolName = "complaint_record"
 	resourceComplaints   = "complaints"
-	// complaintImageWindow: images the person sent this recently, and after
-	// the chat's last recorded report, are attached to the case.
-	complaintImageWindow = 2 * time.Hour
 )
 
 // complaintMCPTool records a problem the person in the chat reports. The
@@ -98,6 +95,13 @@ func handleComplaintTool(ctx context.Context, tenantID, agentType, permissionTok
 		}
 		return result(gin.H{"status": "error", "message": refusal}, true)
 	}
+	// Photo evidence: the same choice on every surface and runtime
+	// (customercases/complaint_photos.go); only where the candidates come
+	// from differs.
+	photoChat := complaintPhotoChatOfPermission(permissions)
+	candidates, chatText := complaintToolPhotoCandidates(ctx, permissions, photoChat, report.TurnID)
+	casePhotos := customercases.ReportPhotos(ctx, report, chatText, candidates)
+	report.Images = customercases.ComplaintPhotoImages(casePhotos)
 	out, err := recordComplaint(ctx, report)
 	if err != nil {
 		log.Printf("[cases] complaint_record failed for %s/%s: %v", report.SubjectType, report.SubjectID, err)
@@ -105,6 +109,13 @@ func handleComplaintTool(ctx context.Context, tenantID, agentType, permissionTok
 		return result(gin.H{"error": "complaint_unavailable", "message": "Chưa ghi nhận được lúc này. Hãy xin lỗi khách và nói em sẽ chuyển ngay cho nhân viên."}, true)
 	}
 	auditComplaint(tenantID, permissions, 200, 1)
+	if len(casePhotos) > 0 {
+		source := "zalo_oa"
+		if permissions.PersonalZalo {
+			source = "chatbot"
+		}
+		customercases.FinishComplaintPhotos(ctx, photoChat, report.TurnID, source, casePhotos, out.Case)
+	}
 	log.Printf("[cases] %s case %s for %s/%s (staff_notified=%t, %s)", out.Action, out.Case.ID, report.SubjectType, report.SubjectID, out.StaffNotified, out.Reason)
 	body := gin.H{"status": "success", "action": out.Action, "staff_notified": out.StaffNotified}
 	groupReply := permissions.GroupGuest || (permissions.PersonalZalo && permissions.ZaloGroupID != "")
@@ -243,20 +254,33 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 	if !p.PersonalZalo {
 		r.SessionID = engine.ResolveActiveSessionID(ctx, p.ChannelID, p.ZaloUserID, p.ZaloGroupID)
 	}
-
-	since := time.Now().Add(-complaintImageWindow)
-	if last := customercases.LastBotReportAt(ctx, r.TenantID, r.SubjectType, r.SubjectID, p.ZaloUserID); last.After(since) {
-		since = last
-	}
-	r.Images = customercases.RecentImages(ctx, r.TenantID, r.ChannelID, conversationExtID(r), p.ZaloUserID, since)
 	return r, ""
 }
 
-func conversationExtID(r customercases.Report) string {
-	if r.ZaloGroupID != "" {
-		return r.ZaloGroupID
+// complaintPhotoChatOfPermission is the chat a complaint_record token pins:
+// the group, or the 1:1 chat with the sender.
+func complaintPhotoChatOfPermission(p *engine.GroupPermissionContext) customercases.PhotoChat {
+	if p.ZaloGroupID != "" {
+		return customercases.PhotoChat{TenantID: p.TenantID, ChannelID: p.ChannelID, ThreadType: "group", ThreadID: p.ZaloGroupID}
 	}
-	return r.ZaloUserID
+	return customercases.PhotoChat{TenantID: p.TenantID, ChannelID: p.ChannelID, ThreadType: "user", ThreadID: p.ZaloUserID}
+}
+
+// complaintToolPhotoCandidates lists the photos a complaint_record call may
+// attach and the recent chat the picker reads. Personal Zalo turns stash
+// them when the token is signed (their archive lags and has no sender ids);
+// Zalo OA reads them from the message archive.
+func complaintToolPhotoCandidates(ctx context.Context, p *engine.GroupPermissionContext, chat customercases.PhotoChat, turnID string) ([]customercases.ComplaintPhoto, string) {
+	if p.PersonalZalo {
+		stash, _ := customercases.ReadComplaintPhotoStash(ctx, p.TenantID, p.ComplaintTurnID)
+		// Another complaint may have claimed a photo since the stash.
+		return customercases.UnclaimedPhotos(ctx, chat, turnID, stash.Photos), stash.Chat
+	}
+	photos := customercases.ArchivedPhotoCandidates(ctx, chat, p.ZaloUserID, turnID)
+	if len(photos) == 0 {
+		return nil, ""
+	}
+	return photos, customercases.ArchivedChatText(ctx, chat)
 }
 
 // zaloPersonName is the CRM name of a Zalo user: an approved customer or a

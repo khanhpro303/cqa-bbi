@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/config"
@@ -14,7 +13,9 @@ import (
 	"gorm.io/gorm"
 )
 
-func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbotRequest, channel models.Channel, identity personalZaloERPIdentity, supervisorOnly bool) customercases.Report {
+// personalZaloProductDefectReport builds the report and returns the photos
+// attached to it, for finishPersonalZaloCasePhotos once it is saved.
+func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbotRequest, channel models.Channel, identity personalZaloERPIdentity, supervisorOnly bool, chat string) (customercases.Report, []personalZaloCasePhoto) {
 	report := customercases.Report{
 		TenantID: req.TenantID, ChannelID: channel.ID, SubjectType: "user", SubjectID: req.SenderID,
 		ZaloUserID: req.SenderID, ReporterName: req.SenderName, CustomerName: req.SenderName,
@@ -37,18 +38,19 @@ func personalZaloProductDefectReport(ctx context.Context, req personalZaloChatbo
 			}
 		}
 	}
-	since := time.Now().Add(-complaintImageWindow)
-	if last := customercases.LastBotReportAt(ctx, report.TenantID, report.SubjectType, report.SubjectID, report.ZaloUserID); last.After(since) {
-		since = last
-	}
-	report.Images = customercases.RecentImages(ctx, report.TenantID, report.ChannelID, req.ThreadID, req.SenderID, since)
-	return report
+	// The archive of a personal Zalo chat has no sender ids and lags
+	// behind, so the candidates come from the live turn
+	// (personal_zalo_case_photos.go); the choice is the shared core's.
+	photos := customercases.ReportPhotos(ctx, report, chat, personalZaloCasePhotoCandidates(ctx, req))
+	report.Images = customercases.ComplaintPhotoImages(photos)
+	return report, photos
 }
 
 func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest, identity personalZaloERPIdentity, session personalZaloSessionConfig) bool {
 	ctx = engine.WithAIUsageScope(ctx, engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName, AgentType: "public"})
 	turnID := personalZaloComplaintTurnID(req)
-	if !customercases.IsZaloProductDefect(ctx, req.TenantID, turnID, req.Text) {
+	chat := personalZaloCasePhotoChatText(ctx, req)
+	if !customercases.IsZaloProductDefectInContext(ctx, req.TenantID, turnID, req.Text, chat) {
 		return false
 	}
 	latest, enabled, err := personalZaloChatbotChannel(ctx, req)
@@ -69,12 +71,13 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 		c.Status(http.StatusNoContent)
 		return true
 	}
-	report := personalZaloProductDefectReport(ctx, req, latest, identity, false)
+	report, photos := personalZaloProductDefectReport(ctx, req, latest, identity, false, chat)
 	out, err := customercases.RecordZaloProductDefect(ctx, report)
 	if err != nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "complaint_record_unavailable"})
 		return true
 	}
+	customercases.FinishComplaintPhotos(ctx, personalZaloCasePhotoChatOf(req), turnID, "chatbot", photos, out.Case)
 	sent := out.DeliveryStatus == "sent"
 	if !out.StaffNotified && personalZaloHasHandoverDestination(latest) {
 		sent = customercases.DeliverComplaintFallback(ctx, req.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
@@ -102,7 +105,8 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 
 func (ai personalZaloAI) handleInternbotProductDefect(c *gin.Context, ctx context.Context, req personalZaloChatbotRequest, mode personalZaloInternbotConfig, identity personalZaloERPIdentity) (bool, int) {
 	turnID := personalZaloComplaintTurnID(req)
-	if !customercases.IsZaloProductDefect(ctx, req.TenantID, turnID, req.Text) {
+	chat := personalZaloCasePhotoChatText(ctx, req)
+	if !customercases.IsZaloProductDefectInContext(ctx, req.TenantID, turnID, req.Text, chat) {
 		return false, 0
 	}
 	latest, currentMode, err := personalZaloInternbotChannel(ctx, req)
@@ -122,16 +126,20 @@ func (ai personalZaloAI) handleInternbotProductDefect(c *gin.Context, ctx contex
 	if !eligible {
 		return true, http.StatusNoContent
 	}
-	report := personalZaloProductDefectReport(ctx, req, latest, identity, true)
+	report, photos := personalZaloProductDefectReport(ctx, req, latest, identity, true, chat)
 	out, err := customercases.RecordZaloProductDefect(ctx, report)
 	if err != nil {
 		return true, http.StatusServiceUnavailable
 	}
+	movedNote := customercases.FinishComplaintPhotos(ctx, personalZaloCasePhotoChatOf(req), turnID, "internbot", photos, out.Case)
 	if out.StaffNotified {
 		return true, http.StatusNoContent
 	}
-	text := formatPersonalZaloInternbotDraft(req, personalZaloCaseRecorded, true, "",
-		out.StaffAction()+" Kiểm tra lỗi sản phẩm và phản hồi khách.")
+	action := out.StaffAction() + " Kiểm tra lỗi sản phẩm và phản hồi khách."
+	if movedNote != "" {
+		action += " " + movedNote
+	}
+	text := formatPersonalZaloInternbotDraft(req, personalZaloCaseRecorded, true, "", action)
 	delivery, err := buildPersonalZaloInternbotDelivery(ai.cfg.EncryptionKey, req, currentMode, identity, personalZaloDirectGrant{}, text, nil, out.EventID)
 	if err != nil {
 		return true, http.StatusServiceUnavailable

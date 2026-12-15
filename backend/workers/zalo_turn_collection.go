@@ -123,7 +123,11 @@ func zaloOACollectionWait(ctx context.Context, tenantID, sessionID, groupID stri
 		}
 		conversation.WriteString("</tin_gan_day>")
 	}
-	return engine.ZaloCollectionWait(ctx, tenantID, conversation.String(), message.Text, len(message.Attachments) > 0)
+	conversationText := conversation.String()
+	if groupID != "" {
+		conversationText = engine.ZaloGroupCollectionContext + conversationText
+	}
+	return engine.ZaloCollectionWait(ctx, tenantID, conversationText, message.Text, len(message.Attachments) > 0)
 }
 
 var errZaloCollectionNeedsWait = errors.New("first Zalo message needs a collection wait")

@@ -46,6 +46,7 @@ func personalZaloTurnHasPhoto(req personalZaloChatbotRequest) bool {
 func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *personalZaloChatbotRequest) string {
 	req := *request
 	request.CurrentVideoContext = ""
+	request.CurrentImageContext = ""
 	const maxPhotos = 4
 	const maxVideos = 1
 	var photos []zaloimage.PersonalPhoto
@@ -171,7 +172,11 @@ func personalZaloImageContext(ctx context.Context, cfg *config.Config, request *
 			description = "chưa đọc được nội dung ảnh"
 		}
 		timestamp := timestamps[i].In(time.FixedZone("ICT", 7*60*60)).Format("15:04:05")
-		lines = append(lines, fmt.Sprintf("%s [Ảnh khách gửi: %s]", timestamp, description))
+		line := fmt.Sprintf("%s [Ảnh khách gửi: %s]", timestamp, description)
+		lines = append(lines, line)
+		if i < currentCount {
+			request.CurrentImageContext = strings.TrimSpace(request.CurrentImageContext + "\n" + line)
+		}
 	}
 	for i, content := range zaloquote.DescribeDocuments(readCtx, req.TenantID, documents, channels.AllowedPersonalZaloAttachmentURL) {
 		name := clipPersonalZaloInternbotText(engine.UntrustedText(engine.RedactPersonalZaloSecrets(documents[i].Name)), 120)

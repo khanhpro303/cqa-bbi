@@ -24,9 +24,11 @@ func personalZaloComplaintTurnID(req personalZaloChatbotRequest) string {
 	}, "\x00"))).String()
 }
 
-func attachPersonalZaloComplaintGrant(p *engine.GroupPermissionContext, req personalZaloChatbotRequest, staffGroup bool) {
+func attachPersonalZaloComplaintGrant(ctx context.Context, p *engine.GroupPermissionContext, req personalZaloChatbotRequest, staffGroup bool) {
 	p.Complaints = true
 	p.ComplaintTurnID = personalZaloComplaintTurnID(req)
+	// complaint_record gets only the token: it finds the turn's photos here.
+	stashPersonalZaloCasePhotos(ctx, req, p.ComplaintTurnID)
 	p.ComplaintMentions = personalZaloComplaintMentions(req)
 	if evidence := personalZaloCaseEvidence(req).ForPermissionToken(); len(evidence.Messages) > 0 {
 		p.ComplaintEvidence = &evidence
@@ -87,7 +89,7 @@ func (g *personalZaloDirectGrant) allowComplaints(ctx context.Context, key strin
 	}
 	staffGroup := staffGroupComplaint && req.ThreadType == personalZaloThreadGroup &&
 		identity.AgentType == "public" && identity.CRMGroupID != ""
-	attachPersonalZaloComplaintGrant(&p, req, staffGroup)
+	attachPersonalZaloComplaintGrant(ctx, &p, req, staffGroup)
 	p.Simulate = g.simulate
 	// A chat linked to a CRM group files its complaints under the group and
 	// its mã KH, as the OA does for a CRM group's members. Chatbot replies
@@ -148,7 +150,7 @@ func runPersonalZaloGuest(ctx context.Context, client engine.FlowRunner, cfg *co
 	}
 	guide := ""
 	if complaints {
-		attachPersonalZaloComplaintGrant(&p, req, staffGroup)
+		attachPersonalZaloComplaintGrant(ctx, &p, req, staffGroup)
 		guide = personalZaloComplaintGuide(ctx, req, "")
 		if staffGroup && req.ThreadType == personalZaloThreadGroup {
 			guide += "\n" + engine.TaskPromptText(req.TenantID, engine.PromptPZStaffGroup)

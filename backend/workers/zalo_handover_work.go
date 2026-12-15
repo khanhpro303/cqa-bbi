@@ -9,6 +9,7 @@ import (
 
 	"github.com/vietbui/chat-quality-agent/caselink"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -120,6 +121,34 @@ func trackZaloOAInternalWork(ctx context.Context, channel models.Channel, groupI
 		return casework.Result{}, err
 	}
 	return work, nil
+}
+
+// zaloOAPhotoChat is the chat whose photos a complaint can take: the group,
+// or the 1:1 chat with the sender (the same thread an internal work of the
+// chat is filed under).
+func zaloOAPhotoChat(channel models.Channel, groupID, senderID string) customercases.PhotoChat {
+	if groupID = strings.TrimSpace(groupID); groupID != "" {
+		return customercases.PhotoChat{TenantID: channel.TenantID, ChannelID: channel.ID, ThreadType: "group", ThreadID: groupID}
+	}
+	return customercases.PhotoChat{TenantID: channel.TenantID, ChannelID: channel.ID, ThreadType: "user", ThreadID: strings.TrimSpace(senderID)}
+}
+
+// zaloOAPhotoTurnClaimed reports an uncaptioned group photo turn whose
+// photos were all claimed by a complaint another turn recorded (typically
+// another member's caption written while this turn was collected).
+func zaloOAPhotoTurnClaimed(ctx context.Context, chat customercases.PhotoChat, payload ZaloWebhookPayload,
+	media []models.WorkAttachmentSource, turnID string) bool {
+	if chat.ThreadType != "group" || strings.TrimSpace(payload.Message.Text) != "" || len(media) == 0 {
+		return false
+	}
+	ids := make([]string, 0, len(media))
+	for _, item := range media {
+		if item.Type != "image" || item.MessageID == "" {
+			return false
+		}
+		ids = append(ids, item.MessageID)
+	}
+	return customercases.PhotoTurnClaimed(ctx, chat, turnID, ids)
 }
 
 func newZaloOAInternalWorkTurn(channel models.Channel, groupID, senderID, turnID, reporterName,

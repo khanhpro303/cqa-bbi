@@ -68,15 +68,18 @@ type personalZaloChatbotRequest struct {
 	ZaloReplyChain       []personalZaloQuoteSource   `json:"zalo_reply_chain,omitempty" binding:"omitempty,max=8,dive"`
 	ResolvedQuoteSources []personalZaloResolvedQuote `json:"-"`
 
-	ImageAttachments     []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
-	SourceAttachments    []models.WorkAttachmentSource `json:"source_attachments,omitempty" binding:"omitempty,max=8,dive"`
-	ImageContext         string                        `json:"-"`
-	CurrentVideoContext  string                        `json:"-"`
-	WorkAttachmentNotice string                        `json:"-"`
-	WorkMessageID        string                        `json:"-"`
-	ComplaintDeliveryKey string                        `json:"-"`
-	WorkEvent            *casework.Result              `json:"-"`
-	WorkRawText          *string                       `json:"-"`
+	ImageAttachments    []personalZaloPhoto           `json:"image_attachments,omitempty" binding:"omitempty,max=4,dive"`
+	SourceAttachments   []models.WorkAttachmentSource `json:"source_attachments,omitempty" binding:"omitempty,max=8,dive"`
+	ImageContext        string                        `json:"-"`
+	CurrentVideoContext string                        `json:"-"`
+	// CurrentImageContext is what the bot read from this turn's own photos,
+	// so the work recorder knows what an uncaptioned photo shows.
+	CurrentImageContext  string           `json:"-"`
+	WorkAttachmentNotice string           `json:"-"`
+	WorkMessageID        string           `json:"-"`
+	ComplaintDeliveryKey string           `json:"-"`
+	WorkEvent            *casework.Result `json:"-"`
+	WorkRawText          *string          `json:"-"`
 
 	// RecentImageReads is what was read from photos in RecentMessages, by
 	// message ID (personal_zalo_recent_images.go).
@@ -525,6 +528,12 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				"max_wait_ms":        conversationturn.MaxWait.Milliseconds(),
 				"immediate_keywords": strings.Split(sessionConfig.SessionKeyword+";"+sessionConfig.SessionEndKeyword, ";"),
 			}})
+			return
+		}
+		if req.ThreadType == personalZaloThreadGroup && personalZaloPhotoTurnClaimed(ctx, req) {
+			// Uncaptioned photos that a complaint recorded from another
+			// member's message already carries: that turn answered for them.
+			c.Status(http.StatusNoContent)
 			return
 		}
 		resolvePersonalZaloQuoteSources(ctx, &req)
