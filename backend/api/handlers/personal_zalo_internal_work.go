@@ -177,6 +177,11 @@ func recordPersonalZaloInternalWork(ctx context.Context, channel models.Channel,
 	if hasVideo && req.CurrentVideoContext != "" {
 		text += "\n" + req.CurrentVideoContext
 	}
+	// What the turn's photos show: without it an uncaptioned photo is only
+	// "[Ảnh đính kèm]" and the work is named after older chat lines.
+	if req.CurrentImageContext != "" && slices.ContainsFunc(attachments, func(attachment models.WorkAttachmentSource) bool { return attachment.Type == "image" }) {
+		text += "\n" + req.CurrentImageContext
+	}
 	workParent := context.WithoutCancel(ctx)
 	if options.permissionFollowUp || options.requireWork || options.suppressAlert {
 		workParent = ctx

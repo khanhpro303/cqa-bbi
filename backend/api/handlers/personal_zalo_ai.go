@@ -258,7 +258,7 @@ func (ai personalZaloAI) generate(ctx, flowCtx context.Context, channel models.C
 					TenantID: req.TenantID, ChannelID: req.ChannelID, ZaloUserID: req.SenderID, AgentType: "public",
 					PersonalZalo: true, Simulate: true,
 				}
-				attachPersonalZaloComplaintGrant(&p, req, false)
+				attachPersonalZaloComplaintGrant(ctx, &p, req, false)
 				plan.Sign(&p)
 				var signErr error
 				if permission, signErr = engine.SignPermissionToken(p, ai.cfg.EncryptionKey); signErr != nil {

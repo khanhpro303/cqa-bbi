@@ -198,6 +198,7 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	resolvePersonalZaloQuoteSources(ctx, &req)
 	readPersonalZaloTurnImages(ctx, ai.cfg, &req)
 	originalRequest.CurrentVideoContext = req.CurrentVideoContext
+	originalRequest.CurrentImageContext = req.CurrentImageContext
 	// With complaint handling on, the draft runs the chatbot's complaint
 	// flow (complaint_record and its guide), simulated: nothing is written
 	// and the supervisors see what would have been recorded. A bot that
@@ -206,6 +207,11 @@ func (ai personalZaloAI) generateInternbotDelivery(c *gin.Context, ctx context.C
 	complaints := customercases.EnabledFor(channel.Metadata) && plan.Allows(agents.ToolComplaintRecord)
 	// Mark the collected customer turn even when it needs no draft.
 	memory := personalZaloChatMemory(ctx, ai.cfg, channel, req, identity, models.ChatSessionSourceInternbot)
+	if req.ThreadType == personalZaloThreadGroup && personalZaloPhotoTurnClaimed(ctx, originalRequest) {
+		// Uncaptioned photos that a complaint recorded from another
+		// member's message already carries: that draft covered them.
+		return http.StatusNoContent
+	}
 	lines := internbotConversationLines(ctx, channel, req)
 	items, savedWork, previousWork, err := internbotTurnWork(ctx, req)
 	if err != nil {

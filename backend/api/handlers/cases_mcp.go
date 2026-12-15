@@ -98,6 +98,10 @@ func handleComplaintTool(ctx context.Context, tenantID, agentType, permissionTok
 		}
 		return result(gin.H{"status": "error", "message": refusal}, true)
 	}
+	var casePhotos []personalZaloCasePhoto
+	if permissions.PersonalZalo {
+		report.Images, casePhotos = personalZaloComplaintToolPhotos(ctx, permissions, report)
+	}
 	out, err := recordComplaint(ctx, report)
 	if err != nil {
 		log.Printf("[cases] complaint_record failed for %s/%s: %v", report.SubjectType, report.SubjectID, err)
@@ -105,6 +109,9 @@ func handleComplaintTool(ctx context.Context, tenantID, agentType, permissionTok
 		return result(gin.H{"error": "complaint_unavailable", "message": "Chưa ghi nhận được lúc này. Hãy xin lỗi khách và nói em sẽ chuyển ngay cho nhân viên."}, true)
 	}
 	auditComplaint(tenantID, permissions, 200, 1)
+	if len(casePhotos) > 0 {
+		finishPersonalZaloCasePhotos(ctx, personalZaloCasePhotoChatOfPermission(permissions), permissions.ComplaintTurnID, "chatbot", casePhotos, out.Case)
+	}
 	log.Printf("[cases] %s case %s for %s/%s (staff_notified=%t, %s)", out.Action, out.Case.ID, report.SubjectType, report.SubjectID, out.StaffNotified, out.Reason)
 	body := gin.H{"status": "success", "action": out.Action, "staff_notified": out.StaffNotified}
 	groupReply := permissions.GroupGuest || (permissions.PersonalZalo && permissions.ZaloGroupID != "")
