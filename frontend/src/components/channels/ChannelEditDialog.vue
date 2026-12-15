@@ -144,6 +144,7 @@
                 :key="editChannelId"
                 v-model="editPersonalGroupSettings"
                 :tenant-id="tenantId"
+                :personal-alert-groups="selectablePersonalAlertGroups"
               />
             </v-window-item>
             <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-complaints'" value="complaints" role="tabpanel" :aria-labelledby="dialogId + '-complaints-tab'" class="px-1 pt-3 pb-1">
@@ -154,6 +155,7 @@
                 :tenant-id="tenantId"
                 :channel-id="initialChannel.id"
                 :channel-type="initialChannel.channel_type"
+                :personal-alert-groups="selectablePersonalAlertGroups"
                 @validity="complaintSettingsValid = $event"
               />
             </v-window-item>
@@ -169,6 +171,17 @@
         </div>
       </v-card-text>
 
+      <v-checkbox
+        v-if="canManageBotMode && unconfirmedPersonalGroupIds.length"
+        v-model="personalGroupsStaffOnly"
+        :label="$t('personal_zalo_alert_confirm_staff_only', { groups: unconfirmedPersonalGroupNames })"
+        :disabled="saving"
+        class="mx-6"
+        density="compact"
+        hide-details
+        data-testid="personal-zalo-alert-confirm-staff-only"
+      />
+
       <v-alert v-if="saveError" role="alert" type="error" variant="tonal" density="compact" class="mx-6 mb-2">
         {{ saveError }}
       </v-alert>
@@ -180,6 +193,9 @@
       </v-card-actions>
     </v-card>
   </v-dialog>
+  <v-snackbar v-model="showComplaintGroupError" color="error" :timeout="6000" data-testid="complaint-group-save-error">
+    {{ $t('personal_zalo_complaint_handover_group_required') }}
+  </v-snackbar>
   <v-snackbar v-model="showSaved" color="success" :timeout="3000">{{ $t('success') }}</v-snackbar>
 </template>
 
@@ -199,7 +215,11 @@ import PersonalZaloInternbotSettings from './PersonalZaloInternbotSettings.vue'
 import PersonalZaloInternbotCapabilities from './PersonalZaloInternbotCapabilities.vue'
 import ZaloGroupSettings from './ZaloGroupSettings.vue'
 import { readPersonalZaloBotSettings, type PersonalZaloBotMode } from './personalZaloBotSettings'
-import { personalZaloGroupSettingsPatch, readPersonalZaloGroupSettings } from './personalZaloGroupSettings'
+import {
+  personalZaloGroupSettingsPatch,
+  readPersonalZaloGroupSettings,
+  type PersonalZaloAlertGroupDirectory,
+} from './personalZaloGroupSettings'
 import { readZaloGroupSettings, zaloGroupSettingsPatch } from './zaloGroupSettings'
 
 const props = defineProps<{ tenantId: string; channel: Channel; activator?: HTMLElement }>()
@@ -230,6 +250,7 @@ const casualQuietRule = (v: unknown) => {
 
 const saving = ref(false)
 const saveError = ref('')
+const showComplaintGroupError = ref(false)
 const editTab = ref('general')
 const initialChannel = shallowRef<Channel>()
 const editChannelId = computed(() => initialChannel.value?.id)
@@ -247,6 +268,31 @@ const editForm = reactive({
 })
 const editGroupSettings = ref(readZaloGroupSettings())
 const editPersonalGroupSettings = ref(readPersonalZaloGroupSettings())
+const personalAlertGroups = ref<PersonalZaloAlertGroupDirectory>({ groups: [], status: 'ready' })
+const savedPersonalGroupIds = shallowRef<string[]>([])
+const personalGroupsStaffOnly = ref(false)
+const selectedPersonalGroupIds = computed(() => {
+  if (editChannelType.value !== 'personal_zalo_import') return []
+  const settings = editPersonalGroupSettings.value
+  const ids = [
+    settings.personal_zalo_handover_group_id,
+    ...settings.complaint_streams.filter(stream => stream.name.trim()).map(stream => stream.personal_zalo_group_id),
+  ]
+  return [...new Set(ids.filter((id): id is string => !!id))].sort()
+})
+const unconfirmedPersonalGroupIds = computed(() =>
+  selectedPersonalGroupIds.value.filter(id => !savedPersonalGroupIds.value.includes(id)))
+const unconfirmedPersonalGroupNames = computed(() => unconfirmedPersonalGroupIds.value.map(id =>
+  personalAlertGroups.value.groups.find(group => group.id === id)?.name || id).join(', '))
+const selectablePersonalAlertGroups = computed(() => canManageBotMode.value
+  ? personalAlertGroups.value
+  : {
+    status: personalAlertGroups.value.status,
+    groups: personalAlertGroups.value.groups.filter(group => savedPersonalGroupIds.value.includes(group.id)),
+  })
+watch(() => unconfirmedPersonalGroupIds.value.join(','), () => {
+  personalGroupsStaffOnly.value = false
+}, { flush: 'sync' })
 const editComplaintSettings = computed({
   get: () => editChannelType.value === 'zalo_oa' ? editGroupSettings.value : editPersonalGroupSettings.value,
   set: (settings) => {
@@ -314,15 +360,39 @@ const sessionTimeoutHint = computed(() => {
   return typeof minutes === 'number' && minutes > 0 ? t('session_timeout_default_hint', { minutes }) : undefined
 })
 
-watch(open, (isOpen) => {
+watch(open, (isOpen, _, onCleanup) => {
   if (!isOpen) return
 
   const channel = props.channel
   const metadata = readMetadata(channel.metadata)
   editTab.value = 'general'
   saveError.value = ''
+  showComplaintGroupError.value = false
   complaintSettingsValid.value = true
   initialChannel.value = { ...channel }
+  personalAlertGroups.value = { groups: [], status: 'ready' }
+  personalGroupsStaffOnly.value = false
+  const confirmedGroups = metadata.personal_zalo_alert_confirmed_groups
+  savedPersonalGroupIds.value = Array.isArray(confirmedGroups)
+    ? [...new Set(confirmedGroups.filter((id): id is string => typeof id === 'string'))].sort()
+    : []
+  if (channel.channel_type === 'personal_zalo_import') {
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    personalAlertGroups.value.status = 'loading'
+    void api.get<PersonalZaloAlertGroupDirectory['groups']>(
+      `/tenants/${props.tenantId}/channels/${channel.id}/personal-zalo/alert-groups`,
+      { signal: controller.signal },
+    ).then(({ data }) => {
+      if (!controller.signal.aborted) {
+        personalAlertGroups.value = Array.isArray(data)
+          ? { groups: data, status: 'ready' }
+          : { groups: [], status: 'unavailable' }
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) personalAlertGroups.value.status = 'unavailable'
+    })
+  }
   editOriginalMeta = metadata
   savedBotSettings.value = readPersonalZaloBotSettings(metadata)
   editBotSettings.value = { ...savedBotSettings.value }
@@ -353,6 +423,9 @@ watch(open, (isOpen) => {
   editGroupSettings.value = readZaloGroupSettings(metadata)
   editPersonalGroupSettings.value = readPersonalZaloGroupSettings(metadata)
   initialSettings = settingsMetadata()
+  if (editChannelType.value === 'personal_zalo_import') {
+    initialSettings.personal_zalo_alert_confirmed_groups = savedPersonalGroupIds.value
+  }
   if (isZaloChatbotChannel.value) void loadSessionDefaults(props.tenantId)
 }, { immediate: true })
 
@@ -387,6 +460,8 @@ function settingsMetadata(): Record<string, unknown> {
       sync_files: editForm.sync_files,
       ...sessionSettings,
       ...personalZaloGroupSettingsPatch(editPersonalGroupSettings.value),
+      personal_zalo_alert_confirmed_groups: selectedPersonalGroupIds.value.filter(id =>
+        savedPersonalGroupIds.value.includes(id) || (canManageBotMode.value && personalGroupsStaffOnly.value)),
       ...editBotSettings.value,
     }
   }
@@ -409,10 +484,18 @@ async function saveEdit() {
   const channel = initialChannel.value
   if (!channel || saving.value) return
   saveError.value = ''
+  showComplaintGroupError.value = false
 
   if (channel.channel_type === 'personal_zalo_import' && !complaintSettingsValid.value) {
     editTab.value = 'complaints'
     saveError.value = t('personal_zalo_complaint_mapping_incomplete')
+    return
+  }
+
+  if (unconfirmedPersonalGroupIds.value.length && (!canManageBotMode.value || !personalGroupsStaffOnly.value)) {
+    saveError.value = t(canManageBotMode.value
+      ? 'personal_zalo_alert_confirmation_required'
+      : 'personal_zalo_alert_confirmation_forbidden')
     return
   }
 
@@ -431,9 +514,11 @@ async function saveEdit() {
     .filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(initialSettings[key]))
   const changes = Object.fromEntries(changedSettings)
   if (channel.channel_type === 'personal_zalo_import' &&
-      ('handover_alert_group_id' in changes || 'personal_zalo_handover_staff_id' in changes)) {
-    // The server validates the two mutually exclusive destinations together.
+      ('handover_alert_group_id' in changes || 'personal_zalo_handover_staff_id' in changes ||
+        'personal_zalo_handover_group_id' in changes)) {
+    // Update all alternatives together so a channel has one fallback destination.
     changes.handover_alert_group_id = settings.handover_alert_group_id
+    changes.personal_zalo_handover_group_id = settings.personal_zalo_handover_group_id
     changes.personal_zalo_handover_staff_id = settings.personal_zalo_handover_staff_id
   }
   if (channel.channel_type === 'personal_zalo_import' && 'supervisor_group_id' in changes) {
@@ -460,10 +545,18 @@ async function saveEdit() {
     emit('saved', channel.id)
   } catch (error: unknown) {
     const response = isAxiosError<{ error?: string; details?: string }>(error) ? error.response?.data : undefined
+    if (response?.error === 'invalid_personal_zalo_chatbot_settings' &&
+        response.details === 'complaint cases require an internal handover alert group') {
+      showComplaintGroupError.value = true
+      return
+    }
     const errorLabels = {
       internbot_enable_separately: 'personal_zalo_internbot_save_mode_first',
       internbot_supervisor_unavailable: 'personal_zalo_internbot_group_unavailable',
       personal_zalo_roster_unavailable: 'personal_zalo_internbot_groups_unavailable',
+      personal_zalo_alert_group_unavailable: 'personal_zalo_alert_group_unavailable',
+      personal_zalo_alert_confirmation_required: 'personal_zalo_alert_confirmation_required',
+      personal_zalo_alert_confirmation_forbidden: 'personal_zalo_alert_confirmation_forbidden',
     } as const
     const label = response?.error && errorLabels[response.error as keyof typeof errorLabels]
     saveError.value = label ? t(label) : response?.details || t('error')

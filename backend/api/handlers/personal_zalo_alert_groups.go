@@ -1,0 +1,76 @@
+package handlers
+
+import (
+	"errors"
+	"log"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+	"github.com/vietbui/chat-quality-agent/customercases"
+	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
+)
+
+func GetPersonalZaloAlertGroups(c *gin.Context) {
+	channel, ok := getPersonalZaloImportChannel(c)
+	if !ok {
+		return
+	}
+	groups, err := personalzaloalerts.ListGroups(c.Request.Context(), channel, !canManagePersonalZaloBotMode(c))
+	if err != nil {
+		log.Printf("[personal-zalo-alert-groups] list for channel %s: %v", channel.ID, err)
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "personal_zalo_alert_groups_unavailable"})
+		return
+	}
+	c.JSON(http.StatusOK, groups)
+}
+
+var errPersonalZaloAlertConfirmationForbidden = errors.New("only an owner or admin can confirm a personal Zalo staff group")
+
+func normalizePersonalZaloAlertConfirmations(channel models.Channel, merged map[string]any, canConfirm bool) error {
+	raw, changed := merged[personalzaloalerts.ConfirmedGroupsKey]
+	if !changed {
+		return nil
+	}
+	confirmed, err := personalzaloalerts.ConfirmedGroups(raw)
+	if err != nil || len(confirmed) > customercases.MaxStreams+1 {
+		return personalzaloalerts.ErrConfirmationRequired
+	}
+	previous, _ := decodeMetadataObject(channel.Metadata)
+	previousConfirmed, _ := personalzaloalerts.ConfirmedGroups(previous[personalzaloalerts.ConfirmedGroupsKey])
+	prior := make(map[string]bool, len(previousConfirmed))
+	if id := personalzaloalerts.HandoverGroup(channel.Metadata); slices.Contains(previousConfirmed, id) {
+		prior[id] = true
+	}
+	for _, stream := range customercases.ParseSettings(channel.Metadata).Streams {
+		if slices.Contains(previousConfirmed, stream.PersonalZaloGroupID) {
+			prior[stream.PersonalZaloGroupID] = true
+		}
+	}
+
+	selected := make(map[string]bool)
+	if id, ok := merged[personalzaloalerts.HandoverGroupKey].(string); ok && strings.TrimSpace(id) != "" {
+		selected[strings.TrimSpace(id)] = true
+	}
+	streams, _ := merged[customercases.MetaStreams].([]customercases.Stream)
+	for _, stream := range streams {
+		if stream.PersonalZaloGroupID != "" {
+			selected[stream.PersonalZaloGroupID] = true
+		}
+	}
+	confirmed = slices.DeleteFunc(confirmed, func(id string) bool { return !selected[id] })
+	for _, id := range confirmed {
+		if !prior[id] && !canConfirm {
+			return errPersonalZaloAlertConfirmationForbidden
+		}
+	}
+	slices.Sort(confirmed)
+	if len(confirmed) == 0 {
+		delete(merged, personalzaloalerts.ConfirmedGroupsKey)
+	} else {
+		merged[personalzaloalerts.ConfirmedGroupsKey] = slices.Compact(confirmed)
+	}
+	return nil
+}

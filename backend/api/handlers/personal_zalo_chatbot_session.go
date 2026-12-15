@@ -161,11 +161,12 @@ func personalZaloGroupMessageAddressed(req personalZaloChatbotRequest, session p
 
 func personalZaloHasHandoverDestination(channel models.Channel) bool {
 	var metadata struct {
-		AlertGroupID string `json:"handover_alert_group_id"`
-		StaffID      string `json:"personal_zalo_handover_staff_id"`
+		AlertGroupID    string `json:"handover_alert_group_id"`
+		PersonalGroupID string `json:"personal_zalo_handover_group_id"`
+		StaffID         string `json:"personal_zalo_handover_staff_id"`
 	}
 	return json.Unmarshal([]byte(channel.Metadata), &metadata) == nil &&
-		(strings.TrimSpace(metadata.AlertGroupID) != "" || strings.TrimSpace(metadata.StaffID) != "")
+		(strings.TrimSpace(metadata.AlertGroupID) != "" || strings.TrimSpace(metadata.StaffID) != "" || strings.TrimSpace(metadata.PersonalGroupID) != "")
 }
 
 // personalZaloHandoverPrompt is the tenant's handover rule (task prompt

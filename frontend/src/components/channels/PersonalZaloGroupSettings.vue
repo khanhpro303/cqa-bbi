@@ -50,10 +50,10 @@
     <v-divider class="my-4" />
     <div class="text-body-2 font-weight-medium mb-1">{{ $t('handover_alert_settings_title') }}</div>
     <v-select
-      v-model="settings.handover_alert_group_id"
-      :items="handoverGroupOptions"
-      :loading="loadingGroups"
-      :no-data-text="loadingGroups ? $t('loading') : $t('personal_zalo_handover_no_groups')"
+      :model-value="selectedHandoverGroup"
+      :items="handoverGroupChoices"
+      :loading="loadingGroups || personalAlertGroups.status === 'loading'"
+      :no-data-text="$t(handoverGroupMessage)"
       :label="$t('personal_zalo_handover_group_label')"
       :hint="$t('personal_zalo_handover_group_hint')"
       persistent-hint
@@ -62,6 +62,9 @@
       data-testid="personal-zalo-handover-group"
       @update:model-value="selectGroup"
     />
+    <div v-if="personalAlertGroups.status === 'unavailable' && handoverGroupOptions.length" class="text-caption">
+      {{ $t('personal_zalo_alert_groups_load_error') }}
+    </div>
     <div class="text-caption text-medium-emphasis text-center my-2">{{ $t('or') }}</div>
     <v-select
       v-model="settings.personal_zalo_handover_staff_id"
@@ -110,31 +113,55 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import AIFailureAlertSettings from './AIFailureAlertSettings.vue'
 import type { Channel } from '../../stores/channels'
 import {
+  personalZaloGroupChoicePrefix,
+  personalZaloGroupChoices,
   personalZaloHandoverGroupOptions,
+  type PersonalZaloAlertGroupDirectory,
   personalZaloHandoverStaffOptions,
   type PersonalZaloGroupSettings,
   type PersonalZaloHandoverGroup,
   type PersonalZaloHandoverStaff,
 } from './personalZaloGroupSettings'
 
-const props = defineProps<{ tenantId: string }>()
+const props = defineProps<{ tenantId: string; personalAlertGroups: PersonalZaloAlertGroupDirectory }>()
+const { t } = useI18n()
 const settings = defineModel<PersonalZaloGroupSettings>({ required: true })
 const handoverGroupOptions = ref<Array<{ title: string; value: string }>>([])
 const handoverStaffOptions = ref<Array<{ title: string; value: string }>>([])
 const loadingGroups = ref(true)
+const groupLoadError = ref(false)
 const loadingStaff = ref(true)
 
+const handoverGroupChoices = computed(() => [
+  ...personalZaloGroupChoices(props.personalAlertGroups.groups, name => t('personal_zalo_alert_group_option', { name })),
+  ...handoverGroupOptions.value,
+])
+const selectedHandoverGroup = computed(() => settings.value.personal_zalo_handover_group_id
+  ? personalZaloGroupChoicePrefix + settings.value.personal_zalo_handover_group_id
+  : settings.value.handover_alert_group_id || null)
+const handoverGroupMessage = computed(() => {
+  if (loadingGroups.value || props.personalAlertGroups.status === 'loading') return 'loading'
+  if (groupLoadError.value || props.personalAlertGroups.status === 'unavailable') return 'complaint_stream_groups_load_error'
+  return 'personal_zalo_handover_no_groups'
+})
+
 function selectGroup(value: string | null) {
+  const personal = value?.startsWith(personalZaloGroupChoicePrefix) ? value : ''
+  settings.value.personal_zalo_handover_group_id = personal.slice(personalZaloGroupChoicePrefix.length)
+  settings.value.handover_alert_group_id = personal ? '' : value || ''
   if (value) settings.value.personal_zalo_handover_staff_id = ''
 }
 
 function selectStaff(value: string | null) {
-  if (value) settings.value.handover_alert_group_id = ''
+  if (!value) return
+  settings.value.handover_alert_group_id = ''
+  settings.value.personal_zalo_handover_group_id = ''
 }
 
 onMounted(async () => {
@@ -145,7 +172,7 @@ onMounted(async () => {
           Array.isArray(data) ? data as PersonalZaloHandoverGroup[] : [],
         )
       })
-      .catch(() => { handoverGroupOptions.value = [] })
+      .catch(() => { groupLoadError.value = true })
       .finally(() => { loadingGroups.value = false }),
     Promise.all([
       api.get<PersonalZaloHandoverStaff[]>(`/tenants/${props.tenantId}/zalo-whitelist`),

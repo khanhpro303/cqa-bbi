@@ -15,6 +15,7 @@ describe('personal Zalo group settings', () => {
       group_staff_call_only: false,
       group_bot_names: '',
       handover_alert_group_id: '',
+      personal_zalo_handover_group_id: '',
       personal_zalo_handover_staff_id: '',
       ai_failure_alerts_enabled: true,
       ai_failure_handover_enabled: true,
@@ -46,6 +47,7 @@ describe('personal Zalo group settings', () => {
       internal_work_alerts: { enabled: true, streams: [{ name: ' Kho ', description: ' Soạn hàng ', staff_id: 'staff-kho' }, { name: ' ' }] },
     })
     expect(personalZaloGroupSettingsPatch(settings)).toEqual({
+      personal_zalo_handover_group_id: '',
       personal_zalo_group_reply_enabled: true,
       group_assistant_mode: true,
       group_staff_call_only: true,

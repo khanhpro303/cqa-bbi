@@ -76,6 +76,10 @@ const stubs = {
     emits: ['update:modelValue'],
     template: '<select :aria-label="label" :value="modelValue" :disabled="disabled" @change="$emit(\'update:modelValue\', $event.target.value)"><option value=""></option><option v-for="item in items" :key="item.value" :value="item.value">{{ item.title }}</option></select>',
   },
+  VSnackbar: {
+    props: ['modelValue', 'timeout'],
+    template: '<div v-if="modelValue" :data-timeout="timeout"><slot /></div>',
+  },
   VSwitch: toggleStub,
   VCheckbox: toggleStub,
   FacebookPageConnect: true,
@@ -190,7 +194,11 @@ describe.each([false, true])('channel editor on detail page = %s', (detail) => {
     const { wrapper, channelStore } = await mountPage(detail)
     if (detail) expect(channelStore.channels).toEqual([])
 
-    await wrapper.get(editButton).trigger('click')
+    const settingsButton = wrapper.get(editButton)
+    expect(settingsButton.attributes(detail ? 'prepend-icon' : 'icon')).toBe('mdi-cog')
+    if (detail) expect(settingsButton.text()).toBe(en.edit_channel)
+    else expect(settingsButton.attributes('title')).toBe(en.edit_channel)
+    await settingsButton.trigger('click')
     const dialog = wrapper.get('[role="dialog"]')
     const tabs = dialog.findAll('button[role="tab"]')
     expect(tabs.map(tab => tab.text())).toEqual([en.general_settings, en.chatbot_session, en.zalo_group_settings_tab, en.complaint_settings_tab, en.iw_alert_tab])
@@ -234,6 +242,7 @@ describe.each([false, true])('channel editor on detail page = %s', (detail) => {
     expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({
       sync_scope: 'all', sync_files: true, session_keyword: 'Call Bull', session_timeout_minutes: 60,
       personal_zalo_group_reply_enabled: true, personal_zalo_handover_staff_id: 'staff', handover_alert_group_id: '',
+      personal_zalo_handover_group_id: '',
       complaint_cases: true, complaint_group_customers: { 'group-conversation': 'KH001' },
       internal_work_alerts: {
         enabled: true, notify_assignee: true, also_group: false, include_handover: false, default_group_id: '', default_staff_id: 'staff',
@@ -272,6 +281,160 @@ it('shows the dedicated complaint settings tab for a Zalo OA channel', async () 
   await tabs.find(tab => tab.text() === en.complaint_settings_tab)!.trigger('click')
   await flushPromises()
   expect(dialog.get('[data-testid="complaint-cases"]').attributes('aria-label')).toBe(en.complaint_cases_switch)
+})
+
+it('requires staff-only confirmation before saving personal Zalo groups for the fallback and a complaint stream', async () => {
+  const get = api.get.getMockImplementation()!
+  const path = channelPath + '/personal-zalo/alert-groups'
+  api.get.mockImplementation((url: string) => url === path ? Promise.resolve({
+    data: [{ id: '123', name: 'Đội CSKH' }, { id: '456', name: 'Bảo hành' }],
+  }) : get(url))
+  storedChannel = {
+    ...storedChannel,
+    metadata: JSON.stringify({ ...originalMetadata, handover_alert_group_id: 'old-oa' }),
+  }
+  const { wrapper } = await mountPage(true, true, undefined, 'admin')
+  await wrapper.get(editButton).trigger('click')
+  const dialog = wrapper.get('[role="dialog"]')
+  const tabs = dialog.findAll('button[role="tab"]')
+  await tabs.find(tab => tab.text() === en.zalo_group_settings_tab)!.trigger('click')
+  await flushPromises()
+  const fallback = dialog.get('[data-testid="personal-zalo-handover-group"]')
+  expect(fallback.text()).toContain('Đội CSKH · Personal Zalo')
+  await fallback.setValue('personal:123')
+
+  await tabs.find(tab => tab.text() === en.complaint_settings_tab)!.trigger('click')
+  await dialog.get('[data-testid="personal-zalo-complaint-cases"]').setValue(true)
+  await dialog.get('[data-testid="complaint-stream-add"]').trigger('click')
+  await dialog.get(field(en.complaint_stream_name)).setValue('Warranty')
+  await dialog.get(field(en.complaint_stream_group)).setValue('personal:456')
+  const save = dialog.findAll('button').find(button => button.text() === en.save_settings)!
+  const confirmation = dialog.get<HTMLInputElement>('[data-testid="personal-zalo-alert-confirm-staff-only"]')
+  expect(confirmation.attributes('aria-label')).toContain('Đội CSKH, Bảo hành')
+  await save.trigger('click')
+  expect(api.put).not.toHaveBeenCalled()
+  expect(dialog.get('[role="alert"]').text()).toBe(en.personal_zalo_alert_confirmation_required)
+
+  await confirmation.setValue(true)
+  await save.trigger('click')
+  await flushPromises()
+
+  expect(api.get.mock.calls.filter(([url]) => url === path)).toHaveLength(1)
+  expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({
+    handover_alert_group_id: '', personal_zalo_handover_group_id: '123', personal_zalo_handover_staff_id: '',
+    personal_zalo_alert_confirmed_groups: ['123', '456'], complaint_cases: true,
+    complaint_streams: [{ key: 'warranty', name: 'Warranty', description: '', alert_group_id: '', personal_zalo_group_id: '456' }],
+  })
+})
+
+it('asks staff-only confirmation again after choosing a different group and drops a removed confirmation', async () => {
+  const get = api.get.getMockImplementation()!
+  api.get.mockImplementation((url: string) => url === channelPath + '/personal-zalo/alert-groups'
+    ? Promise.resolve({ data: [{ id: '123', name: 'Old staff' }, { id: '456', name: 'New staff' }, { id: '789', name: 'Returns' }] })
+    : get(url))
+  storedChannel = {
+    ...storedChannel,
+    metadata: JSON.stringify({
+      ...originalMetadata, personal_zalo_handover_group_id: '123', personal_zalo_alert_confirmed_groups: ['123'],
+    }),
+  }
+  const { wrapper } = await mountPage(true, true, undefined, 'owner')
+  await wrapper.get(editButton).trigger('click')
+  const dialog = wrapper.get('[role="dialog"]')
+  await dialog.findAll('button[role="tab"]').find(tab => tab.text() === en.zalo_group_settings_tab)!.trigger('click')
+  await flushPromises()
+  const fallback = dialog.get('[data-testid="personal-zalo-handover-group"]')
+  const confirmation = '[data-testid="personal-zalo-alert-confirm-staff-only"]'
+  expect(dialog.find(confirmation).exists()).toBe(false)
+  await fallback.setValue('personal:456')
+  await dialog.get<HTMLInputElement>(confirmation).setValue(true)
+  await fallback.setValue('personal:789')
+  expect(dialog.get<HTMLInputElement>(confirmation).element.checked).toBe(false)
+  expect(dialog.get(confirmation).attributes('aria-label')).toContain('Returns')
+
+  const save = dialog.findAll('button').find(button => button.text() === en.save_settings)!
+  await save.trigger('click')
+  expect(api.put).not.toHaveBeenCalled()
+  await dialog.get<HTMLInputElement>(confirmation).setValue(true)
+  await save.trigger('click')
+  await flushPromises()
+
+  expect(JSON.parse(api.put.mock.calls[0]![1].metadata).personal_zalo_alert_confirmed_groups).toEqual(['789'])
+})
+
+it('allows a channel editor to retain a confirmed group without offering new personal groups', async () => {
+  const get = api.get.getMockImplementation()!
+  api.get.mockImplementation((url: string) => url === channelPath + '/personal-zalo/alert-groups'
+    ? Promise.resolve({ data: [{ id: '123', name: 'Existing staff' }, { id: '456', name: 'Unconfirmed staff' }] })
+    : get(url))
+  storedChannel = {
+    ...storedChannel,
+    metadata: JSON.stringify({
+      ...originalMetadata, personal_zalo_handover_group_id: '123', personal_zalo_alert_confirmed_groups: ['123'],
+    }),
+  }
+  const { wrapper } = await mountPage(true, true, undefined, 'member')
+  await wrapper.get(editButton).trigger('click')
+  const dialog = wrapper.get('[role="dialog"]')
+  await dialog.get(field(en.channel_name)).setValue('Updated channel')
+  await dialog.findAll('button[role="tab"]').find(tab => tab.text() === en.zalo_group_settings_tab)!.trigger('click')
+  await flushPromises()
+
+  const fallback = dialog.get('[data-testid="personal-zalo-handover-group"]')
+  expect(fallback.text()).toContain('Existing staff')
+  expect(fallback.text()).not.toContain('Unconfirmed staff')
+  await dialog.findAll('button').find(button => button.text() === en.save_settings)!.trigger('click')
+  await flushPromises()
+  expect(api.put).toHaveBeenCalledExactlyOnceWith(channelPath, { name: 'Updated channel' })
+})
+
+it('shows a temporary localized error when the server requires a complaint handover group', async () => {
+  api.put.mockRejectedValueOnce({
+    isAxiosError: true,
+    response: {
+      status: 400,
+      data: {
+        error: 'invalid_personal_zalo_chatbot_settings',
+        details: 'complaint cases require an internal handover alert group',
+      },
+    },
+  })
+  const { wrapper } = await mountPage(true)
+  await wrapper.get(editButton).trigger('click')
+  const dialog = wrapper.get('[role="dialog"]')
+  await dialog.findAll('button[role="tab"]').find(tab => tab.text() === en.complaint_settings_tab)!.trigger('click')
+  await dialog.get('[data-testid="personal-zalo-complaint-cases"]').setValue(true)
+  await dialog.findAll('button').find(button => button.text() === en.save_settings)!.trigger('click')
+  await flushPromises()
+
+  const notice = wrapper.get('[data-testid="complaint-group-save-error"]')
+  expect(notice.text()).toBe(en.personal_zalo_complaint_handover_group_required)
+  expect(notice.attributes('data-timeout')).toBe('6000')
+  expect(dialog.find('[role="alert"]').exists()).toBe(false)
+  expect(dialog.get<HTMLInputElement>('[data-testid="personal-zalo-complaint-cases"]').element.checked).toBe(true)
+})
+
+it.each([
+  { requestFails: false, message: en.personal_zalo_handover_no_groups },
+  { requestFails: true, message: en.complaint_stream_groups_load_error },
+])('explains empty complaint alert options (request fails = $requestFails)', async ({ requestFails, message }) => {
+  const get = api.get.getMockImplementation()!
+  api.get.mockImplementation(async (url: string) => {
+    if (url === tenant + '/crm/groups') {
+      if (requestFails) throw new Error('offline')
+      return { data: [] }
+    }
+    return get(url)
+  })
+  const { wrapper } = await mountPage(true)
+  await wrapper.get(editButton).trigger('click')
+  const dialog = wrapper.get('[role="dialog"]')
+  await dialog.findAll('button[role="tab"]').find(tab => tab.text() === en.complaint_settings_tab)!.trigger('click')
+  await dialog.get('[data-testid="personal-zalo-complaint-cases"]').setValue(true)
+  await dialog.get('[data-testid="complaint-stream-add"]').trigger('click')
+  await flushPromises()
+
+  expect(dialog.get(field(en.complaint_stream_group)).attributes('no-data-text')).toBe(message)
 })
 
 describe('session timeout message', () => {

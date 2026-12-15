@@ -2,11 +2,15 @@ package customercases
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -274,6 +278,131 @@ func TestPersonalZaloCaseAlertUsesRecipientOA(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("personal stream missing from tenant streams: %+v", streams)
+	}
+}
+
+func TestPersonalZaloCaseAlertSendsViaBotMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	tenant, _ := setupTenant(t)
+	channel := models.Channel{
+		ID: pkg.NewUUID(), TenantID: tenant, ChannelType: "personal_zalo_import", Name: "Personal", IsActive: true,
+		ExternalID: "101", CredentialsEncrypted: []byte("fixture"),
+		Metadata: `{"complaint_cases":true,"personal_zalo_handover_group_id":"201","personal_zalo_alert_confirmed_groups":["201","202"]}`,
+	}
+	create := func(value any) {
+		t.Helper()
+		if err := db.DB.Create(value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	create(&channel)
+	for _, groupID := range []string{"201", "202"} {
+		create(&models.PersonalZaloThreadApproval{
+			ChannelID: channel.ID, AccountExternalID: channel.ExternalID, ThreadType: "group", ThreadID: groupID,
+			DisplayName: "Đội hỗ trợ " + groupID, Status: "approved", Present: true, FirstSeenAt: time.Now(),
+		})
+	}
+	c := models.CustomerCase{
+		ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, SubjectType: "user", SubjectID: "500",
+		CaseKind: CaseKindComplaint, Type: "complaint", Severity: "medium", Title: "Giao thiếu", Images: "[]", Status: StatusOpen, Source: SourceBot,
+	}
+	create(&c)
+	event := models.CustomerCaseEvent{ID: pkg.NewUUID(), TenantID: tenant, CaseID: c.ID, Kind: "opened", Actor: SourceBot, TurnID: pkg.NewUUID(), Images: "[]"}
+	create(&event)
+
+	secret := strings.Repeat("x", 32)
+	var groupCalls = make(chan string, 10)
+	var code atomic.Int32
+	code.Store(http.StatusNoContent)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+secret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/accounts":
+			fmt.Fprintf(w, `{"accounts":[{"id":"fixture","tenantId":%q,"channelId":%q,"accountExternalId":"101","zaloUid":"101","status":"connected"}]}`, tenant, channel.ID)
+		case "/api/v1/accounts/fixture/orders/notice":
+			var body map[string]string
+			if json.NewDecoder(r.Body).Decode(&body) != nil || len(body["deliveryId"]) != 64 || !strings.Contains(body["text"], "Giao thiếu") {
+				t.Error("gateway notice missing its complaint, recipient, or delivery key")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			groupCalls <- body["groupId"]
+			w.WriteHeader(int(code.Load()))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer gateway.Close()
+	t.Setenv("PERSONAL_ZALO_GATEWAY_BASE_URL", gateway.URL)
+	t.Setenv("PERSONAL_ZALO_GATEWAY_ADMIN_SECRET", secret)
+	t.Setenv("JWT_SECRET", strings.Repeat("j", 32))
+	t.Setenv("ENCRYPTION_KEY", strings.Repeat("e", 32))
+	t.Setenv("DB_PASSWORD", "fixture")
+
+	alert := engine.CaseAlert{
+		TenantID: tenant, CaseID: c.ID, Channel: channel, Kind: ActionCreated, Title: c.Title, PersonalZaloGroupID: "202",
+	}
+	expectGroup := func(want string) {
+		t.Helper()
+		select {
+		case got := <-groupCalls:
+			if got != want {
+				t.Fatalf("gateway recipient = %q, want %q", got, want)
+			}
+		default:
+			t.Fatalf("gateway did not receive a notice for %q", want)
+		}
+	}
+	if !sendAlert(t.Context(), channel, alert) {
+		t.Fatal("expected confirmed stream notice")
+	}
+	expectGroup("202")
+	rows, err := CaseAlerts(t.Context(), tenant, c.ID)
+	if err != nil || len(rows) != 1 || rows[0].Status != "sent" || rows[0].GroupID != "" ||
+		rows[0].ZaloGroupID != "202" || rows[0].GroupName != "Đội hỗ trợ 202" {
+		t.Fatalf("personal group delivery history: %+v (%v)", rows, err)
+	}
+
+	alert.SourceGroupID = "202"
+	if !sendAlert(t.Context(), channel, alert) {
+		t.Fatal("expected the separate fallback group to receive the notice")
+	}
+	expectGroup("201")
+	alert.SourceGroupID = ""
+	create(&models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channel.ID, Name: "Customer", ZaloGroupID: "202", CustomerCode: "KH202"})
+	alert.EventID = event.ID
+	code.Store(http.StatusAccepted)
+	if sendAlert(t.Context(), channel, alert) {
+		t.Fatal("202 does not confirm delivery")
+	}
+	expectGroup("201")
+	if DeliverComplaintFallback(t.Context(), tenant, event.TurnID, func(string, engine.HandoverDeliveryObserver) bool {
+		t.Fatal("an unconfirmed personal Zalo notice must not send a second alert through fallback")
+		return true
+	}) || len(groupCalls) != 0 {
+		t.Fatal("a second alert followed an unconfirmed send")
+	}
+
+	another := event
+	another.ID = pkg.NewUUID()
+	create(&another)
+	if !DeliverComplaintFallback(t.Context(), tenant, event.TurnID, func(_ string, observe engine.HandoverDeliveryObserver) bool {
+		observe("", "201", "fallback", "sent", "")
+		return true
+	}) {
+		t.Fatal("other events on the same turn should still receive a fallback")
+	}
+	var events []models.CustomerCaseEvent
+	if err := db.DB.Where("id IN ?", []string{event.ID, another.ID}).Find(&events).Error; err != nil || len(events) != 2 {
+		t.Fatalf("load fallback outcome: %v (%v)", events, err)
+	}
+	for _, result := range events {
+		if result.StaffNotified != (result.ID == another.ID) {
+			t.Fatalf("incorrect staff notification result for event %s: %t", result.ID, result.StaffNotified)
+		}
 	}
 }
 

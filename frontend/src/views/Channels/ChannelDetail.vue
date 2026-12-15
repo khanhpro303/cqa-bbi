@@ -9,11 +9,11 @@
         <v-btn
           v-if="channel.id === channelId"
           variant="outlined"
-          prepend-icon="mdi-pencil"
+          prepend-icon="mdi-cog"
           size="small"
           :aria-label="$t('edit_channel')"
           @click="openChannelEditor"
-        >{{ $t('edit') }}</v-btn>
+        >{{ $t('edit_channel') }}</v-btn>
         <v-btn v-if="channel.channel_type !== 'personal_zalo_import'" color="primary" prepend-icon="mdi-sync" size="small" :loading="syncing" :disabled="!channel.is_active" @click="doSync">
           {{ $t('sync_now') }}
         </v-btn>

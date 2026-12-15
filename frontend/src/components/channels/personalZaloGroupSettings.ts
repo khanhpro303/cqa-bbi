@@ -18,6 +18,7 @@ export interface PersonalZaloGroupSettings {
   group_staff_call_only: boolean
   group_bot_names: string
   handover_alert_group_id: string
+  personal_zalo_handover_group_id: string
   personal_zalo_handover_staff_id: string
   ai_failure_alerts_enabled: boolean
   ai_failure_handover_enabled: boolean
@@ -29,6 +30,17 @@ export interface PersonalZaloGroupSettings {
   complaint_streams: ComplaintStream[]
   complaint_group_customers: Record<string, string>
   internal_work_alerts: InternalWorkAlertSettings
+}
+
+export interface PersonalZaloAlertGroupDirectory {
+  groups: Array<{ id: string; name: string }>
+  status: 'loading' | 'ready' | 'unavailable'
+}
+
+export const personalZaloGroupChoicePrefix = 'personal:'
+
+export function personalZaloGroupChoices(groups: PersonalZaloAlertGroupDirectory['groups'], title: (name: string) => string) {
+  return groups.map(({ id, name }) => ({ title: title(name), value: personalZaloGroupChoicePrefix + id }))
 }
 
 export interface PersonalZaloHandoverStaff {
@@ -80,6 +92,8 @@ export function readPersonalZaloGroupSettings(metadata: Record<string, unknown> 
     group_staff_call_only: metadata.group_staff_call_only === true,
     group_bot_names: typeof metadata.group_bot_names === 'string' ? metadata.group_bot_names : '',
     handover_alert_group_id: typeof metadata.handover_alert_group_id === 'string' ? metadata.handover_alert_group_id : '',
+    personal_zalo_handover_group_id: typeof metadata.personal_zalo_handover_group_id === 'string'
+      ? metadata.personal_zalo_handover_group_id : '',
     personal_zalo_handover_staff_id: typeof metadata.personal_zalo_handover_staff_id === 'string'
       ? metadata.personal_zalo_handover_staff_id
       : '',
@@ -103,7 +117,8 @@ export function personalZaloGroupSettingsPatch(settings: PersonalZaloGroupSettin
     group_staff_call_only: settings.group_staff_call_only,
     group_bot_names: settings.group_bot_names.trim(),
     handover_alert_group_id: settings.handover_alert_group_id || '',
-    personal_zalo_handover_staff_id: settings.handover_alert_group_id
+    personal_zalo_handover_group_id: settings.personal_zalo_handover_group_id || '',
+    personal_zalo_handover_staff_id: settings.handover_alert_group_id || settings.personal_zalo_handover_group_id
       ? ''
       : settings.personal_zalo_handover_staff_id || '',
     ai_failure_alerts_enabled: settings.ai_failure_alerts_enabled,

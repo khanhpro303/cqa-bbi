@@ -31,6 +31,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/messengerjourney"
 	"github.com/vietbui/chat-quality-agent/messengerlabels"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
 	"gorm.io/gorm"
@@ -162,6 +163,10 @@ func CreateChannel(c *gin.Context) {
 		metadata, err := decodeMetadataObject(req.Metadata)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_metadata"})
+			return
+		}
+		if _, exists := metadata[personalzaloalerts.ConfirmedGroupsKey]; exists {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "personal_zalo_alert_confirmation_required"})
 			return
 		}
 		if req.ChannelType == "personal_zalo_import" && !validPersonalZaloSyncInterval(metadata) {
@@ -393,12 +398,28 @@ func UpdateChannel(c *gin.Context) {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_metadata", "details": err.Error()})
 				return
 			}
-			if err := validatePersonalZaloChatbotMetadata(c.Request.Context(), tenantID, merged); err != nil {
+			if err := validatePersonalZaloComplaintCustomers(c.Request.Context(), channel, req.Metadata, merged); err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_personal_zalo_chatbot_settings", "details": err.Error()})
 				return
 			}
-			if err := validatePersonalZaloComplaintCustomers(c.Request.Context(), channel, req.Metadata, merged); err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_personal_zalo_chatbot_settings", "details": err.Error()})
+			if err := validatePersonalZaloChatbotMetadata(c.Request.Context(), channel, merged); err != nil {
+				code := "invalid_personal_zalo_chatbot_settings"
+				switch {
+				case errors.Is(err, personalzaloalerts.ErrGroupUnavailable):
+					code = "personal_zalo_alert_group_unavailable"
+				case errors.Is(err, personalzaloalerts.ErrConfirmationRequired):
+					code = "personal_zalo_alert_confirmation_required"
+				}
+				c.JSON(http.StatusBadRequest, gin.H{"error": code, "details": err.Error()})
+				return
+			}
+
+			if err := normalizePersonalZaloAlertConfirmations(channel, merged, canManagePersonalZaloBotMode(c)); err != nil {
+				if errors.Is(err, errPersonalZaloAlertConfirmationForbidden) {
+					c.JSON(http.StatusForbidden, gin.H{"error": "personal_zalo_alert_confirmation_forbidden"})
+				} else {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "personal_zalo_alert_confirmation_required"})
+				}
 				return
 			}
 			if errKey, err := normalizeInternalWorkAlertMetadata(c.Request.Context(), channel, merged); err != nil {
@@ -428,7 +449,7 @@ func UpdateChannel(c *gin.Context) {
 					return
 				}
 			}
-			if errKey, err := normalizeComplaintSettings(tenantID, merged); err != nil {
+			if errKey, err := normalizeComplaintSettings(tenantID, merged, false); err != nil {
 				c.JSON(http.StatusBadRequest, gin.H{"error": errKey, "details": err.Error()})
 				return
 			}
@@ -522,7 +543,7 @@ func mergeChannelMetadata(existingRaw, incomingRaw string) (map[string]interface
 // normalizeComplaintSettings checks the complaint case settings in merged
 // Zalo channel metadata: complaint_resolved_days is a whole number of days
 // (1-90) and every complaint stream is valid and alerts a usable group.
-func normalizeComplaintSettings(tenantID string, merged map[string]interface{}) (string, error) {
+func normalizeComplaintSettings(tenantID string, merged map[string]interface{}, allowPersonalGroups bool) (string, error) {
 	if v, ok := merged[customercases.MetaResolvedDays]; ok && v != nil {
 		days, isNum := v.(float64)
 		if !isNum || days != float64(int(days)) || days < 1 || days > customercases.MaxResolvedDays {
@@ -535,6 +556,9 @@ func normalizeComplaintSettings(tenantID string, merged map[string]interface{}) 
 			return "invalid_complaint_streams", err
 		}
 		for _, s := range streams {
+			if s.PersonalZaloGroupID != "" && !allowPersonalGroups {
+				return "invalid_complaint_stream_group", errors.New("personal Zalo complaint groups require a personal Zalo channel")
+			}
 			if s.AlertGroupID == "" {
 				continue
 			}

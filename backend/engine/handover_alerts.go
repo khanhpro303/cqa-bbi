@@ -382,8 +382,10 @@ type CaseAlert struct {
 	// StreamName is the complaint stream (bảo hành, marketing...) and
 	// GroupID its alert group; an empty or unusable GroupID falls back to
 	// the channel's handover alert group.
-	StreamName string
-	GroupID    string
+	StreamName          string
+	GroupID             string
+	PersonalZaloGroupID string
+	AlertGroupName      string
 	// SourceGroupID is the Zalo group where the customer reported the
 	// problem. Alerts must never be sent back into that customer chat.
 	SourceGroupID string
@@ -569,7 +571,7 @@ func RecordCaseAlertAttempt(a CaseAlert, groupID, zaloGroupID, status, errMsg st
 	conn := db.DB.WithContext(ctx)
 	groupID = strings.TrimSpace(groupID)
 	zaloGroupID = strings.TrimSpace(zaloGroupID)
-	groupName := ""
+	groupName := strings.TrimSpace(a.AlertGroupName)
 	if groupID != "" {
 		var group models.CRMGroup
 		if err := conn.Unscoped().Select("name, zalo_group_id").Where("id = ? AND tenant_id = ?", groupID, a.TenantID).First(&group).Error; err == nil {

@@ -83,24 +83,40 @@
           {{ $t('personal_zalo_complaint_add_mapping') }}
         </v-btn>
       </section>
-      <ComplaintStreams v-model="settings.complaint_streams" :group-options="groupOptions" />
+      <div v-if="channelType === 'personal_zalo_import' && personalAlertGroups.status === 'unavailable' && groupOptions.length" class="text-caption">
+        {{ $t('personal_zalo_alert_groups_load_error') }}
+      </div>
+      <ComplaintStreams
+        v-model="settings.complaint_streams"
+        :group-options="alertGroupChoices"
+        :loading-groups="loadingGroups || (channelType === 'personal_zalo_import' && personalAlertGroups.status === 'loading')"
+        :no-groups-text="$t(groupOptionsMessage)"
+      />
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import type { Conversation } from '../../stores/conversations'
 import ComplaintStreams from './ComplaintStreams.vue'
-import { personalZaloHandoverGroupOptions, type PersonalZaloHandoverGroup } from './personalZaloGroupSettings'
+import {
+  personalZaloGroupChoices,
+  personalZaloHandoverGroupOptions,
+  type PersonalZaloAlertGroupDirectory,
+  type PersonalZaloHandoverGroup,
+} from './personalZaloGroupSettings'
 import { MAX_COMPLAINT_RESOLVED_DAYS, type ComplaintStream } from './zaloGroupSettings'
 
 const props = defineProps<{
   tenantId: string
   channelId: string
   channelType: 'zalo_oa' | 'personal_zalo_import'
+  personalAlertGroups: PersonalZaloAlertGroupDirectory
 }>()
+const { t } = useI18n()
 const emit = defineEmits<{ validity: [valid: boolean] }>()
 const settings = defineModel<{
   complaint_cases: boolean
@@ -109,6 +125,22 @@ const settings = defineModel<{
   complaint_group_customers?: Record<string, string>
 }>({ required: true })
 const groupOptions = ref<Array<{ title: string; value: string }>>([])
+const loadingGroups = ref(true)
+const groupLoadError = ref(false)
+const alertGroupChoices = computed(() => props.channelType === 'personal_zalo_import'
+  ? [
+    ...personalZaloGroupChoices(props.personalAlertGroups.groups, name => t('personal_zalo_alert_group_option', { name })),
+    ...groupOptions.value,
+  ]
+  : groupOptions.value)
+const groupOptionsMessage = computed(() => {
+  const personalStatus = props.channelType === 'personal_zalo_import' ? props.personalAlertGroups.status : 'ready'
+  if (loadingGroups.value || personalStatus === 'loading') return 'loading'
+  if (groupLoadError.value || personalStatus === 'unavailable') return 'complaint_stream_groups_load_error'
+  return props.channelType === 'personal_zalo_import'
+    ? 'personal_zalo_handover_no_groups'
+    : 'complaint_stream_no_groups'
+})
 const MAX_COMPLAINT_CUSTOMER_MAPPINGS = 100
 type CustomerRow = { key: number; conversationId: string | null; customerCode: string }
 type ConversationItem = { title: string; value: string }
@@ -215,7 +247,9 @@ onMounted(async () => {
         .filter((group) => group.zalo_group_id && (!group.channel_id || group.channel_id === props.channelId))
         .map((group) => ({ title: group.name, value: group.id }))
   } catch {
-    groupOptions.value = []
+    groupLoadError.value = true
+  } finally {
+    loadingGroups.value = false
   }
 })
 

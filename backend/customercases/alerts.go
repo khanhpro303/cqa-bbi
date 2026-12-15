@@ -8,12 +8,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
@@ -55,12 +58,28 @@ var sendAlert = func(ctx context.Context, ch models.Channel, a engine.CaseAlert)
 	if err != nil {
 		log.Printf("[cases] alert: destination for personal channel %s: %v", ch.ID, err)
 		groupID := strings.TrimSpace(a.GroupID)
-		handoverID := engine.ParseHandoverAlertGroupID(ch.Metadata)
-		if handoverID != "" && groupID != handoverID {
-			groupID = handoverID
+		personalID := strings.TrimSpace(a.PersonalZaloGroupID)
+		if fallback := personalzaloalerts.HandoverGroup(ch.Metadata); fallback != "" {
+			groupID, personalID = "", fallback
+		} else if fallback := engine.ParseHandoverAlertGroupID(ch.Metadata); fallback != "" {
+			groupID, personalID = fallback, ""
 		}
-		engine.RecordCaseAlertAttempt(a, groupID, "", "failed", "destination_unavailable")
+		engine.RecordCaseAlertAttempt(a, groupID, personalID, "failed", "destination_unavailable")
 		return false
+	}
+	if destination.personal.ID != "" {
+		cfg, err := config.Load()
+		if err != nil {
+			a.AlertGroupName = destination.personal.Name
+			engine.RecordCaseAlertAttempt(a, "", destination.personal.ID, "failed", "sender_unavailable")
+			return false
+		}
+		deliveryKey := a.EventID
+		if deliveryKey == "" {
+			// A manual move can re-enter a stream and needs a separate notice each time.
+			deliveryKey = uuid.NewString()
+		}
+		return engine.NotifyPersonalZaloCaseAlert(ctx, cfg, a, destination.personal, deliveryKey)
 	}
 	adapter, err := channelAdapter(destination.oa)
 	if err != nil {
@@ -78,17 +97,22 @@ func alertStaff(ctx context.Context, out *Outcome, r Report) bool {
 	if out.repeated && out.EventID != "" {
 		// If transmission succeeded but recording it on the case event
 		// was interrupted, recover the durable send receipt before retrying.
-		var statuses []string
+		var attempts []models.CustomerCaseAlert
 		err := db.DB.WithContext(ctx).Model(&models.CustomerCaseAlert{}).
-			Where("tenant_id = ? AND event_id = ? AND status IN ?", c.TenantID, out.EventID, []string{"sent", "suppressed"}).
-			Order("created_at DESC, id DESC").Limit(1).Pluck("status", &statuses).Error
+			Where("tenant_id = ? AND event_id = ? AND (status IN ? OR (group_id = '' AND zalo_group_id <> '' AND error = ?))",
+				c.TenantID, out.EventID, []string{"sent", "suppressed"}, engine.PersonalZaloCaseDeliveryUnconfirmed).
+			Order("created_at DESC, id DESC").Limit(1).Select("status, error").Find(&attempts).Error
 		if err != nil {
 			log.Printf("[cases] check event delivery %s: %v", out.EventID, err)
 			out.DeliveryStatus = "pending"
 			return false
 		}
-		if len(statuses) != 0 {
-			out.DeliveryStatus = statuses[0]
+		if len(attempts) != 0 {
+			if attempts[0].Error == engine.PersonalZaloCaseDeliveryUnconfirmed {
+				out.DeliveryStatus = "failed"
+				return false
+			}
+			out.DeliveryStatus = attempts[0].Status
 			return true
 		}
 	}
@@ -147,7 +171,7 @@ func alertStaff(ctx context.Context, out *Outcome, r Report) bool {
 		AssigneeName:  c.AssigneeName,
 	}
 	if st, ok := ParseSettings(ch.Metadata).Stream(c.Stream); ok {
-		a.StreamName, a.GroupID = st.Name, st.AlertGroupID
+		a.StreamName, a.GroupID, a.PersonalZaloGroupID = st.Name, st.AlertGroupID, st.PersonalZaloGroupID
 	}
 	if out.Action == ActionCreated {
 		a.Detail, a.Evidence = c.Detail, c.Evidence
@@ -203,7 +227,7 @@ func AlertStreamMoved(ctx context.Context, c models.CustomerCase, actor string) 
 		ReporterName: c.ReporterName, CustomerName: c.CustomerName, CustomerCode: c.CustomerCode,
 		TypeLabel: TypeLabel(c.Type), Severity: c.Severity, Title: c.Title, Detail: c.Detail, Evidence: c.Evidence,
 		StatusLabel: StatusLabel(c.Status), ImageCount: len(parseImages(c.Images)),
-		StreamName: st.Name, GroupID: st.AlertGroupID, MovedBy: actor,
+		StreamName: st.Name, GroupID: st.AlertGroupID, PersonalZaloGroupID: st.PersonalZaloGroupID, MovedBy: actor,
 		SourceGroupID: c.ZaloGroupID,
 		AssigneeName:  c.AssigneeName,
 	}
@@ -304,22 +328,31 @@ type personalCaseDestination struct {
 	oa          models.Channel
 	groupID     string
 	zaloGroupID string
+	personal    personalzaloalerts.Group
 }
 
 func personalCaseAlertDestination(ctx context.Context, ch models.Channel, a engine.CaseAlert) (personalCaseDestination, error) {
-	groupID := strings.TrimSpace(a.GroupID)
-	handoverID := engine.ParseHandoverAlertGroupID(ch.Metadata)
-	if groupID == "" {
-		groupID = handoverID
+	oaFallback := engine.ParseHandoverAlertGroupID(ch.Metadata)
+	personalFallback := personalzaloalerts.HandoverGroup(ch.Metadata)
+	groupID, personalID := strings.TrimSpace(a.GroupID), strings.TrimSpace(a.PersonalZaloGroupID)
+	resolve := func(oaID, personalID string) (personalCaseDestination, error) {
+		if personalID == "" {
+			return loadPersonalCaseDestination(ctx, ch.TenantID, oaID, a.SourceGroupID)
+		}
+		if oaID != "" || personalID == strings.TrimSpace(a.SourceGroupID) {
+			return personalCaseDestination{}, personalzaloalerts.ErrGroupUnavailable
+		}
+		group, err := personalzaloalerts.ValidateGroup(ctx, ch, personalID, nil)
+		return personalCaseDestination{personal: group}, err
 	}
-	destination, err := loadPersonalCaseDestination(ctx, ch.TenantID, groupID, a.SourceGroupID)
-	if err != nil && groupID != handoverID && handoverID != "" {
-		destination, err = loadPersonalCaseDestination(ctx, ch.TenantID, handoverID, a.SourceGroupID)
+	if groupID != "" || personalID != "" {
+		destination, err := resolve(groupID, personalID)
+		if err == nil || (oaFallback == "" && personalFallback == "") ||
+			(groupID == oaFallback && personalID == personalFallback) {
+			return destination, err
+		}
 	}
-	if err != nil {
-		return personalCaseDestination{}, err
-	}
-	return destination, nil
+	return resolve(oaFallback, personalFallback)
 }
 
 func loadPersonalCaseDestination(ctx context.Context, tenantID, groupID, sourceGroupID string) (personalCaseDestination, error) {

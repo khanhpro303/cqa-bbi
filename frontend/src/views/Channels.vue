@@ -136,11 +136,12 @@
             <v-spacer />
             <v-btn
               v-if="authStore.canEdit('channels')"
-              icon="mdi-pencil"
+              icon="mdi-cog"
               size="small"
               variant="text"
               color="primary"
               :aria-label="$t('edit_channel')"
+              :title="$t('edit_channel')"
               @click="openChannelEditor(ch, $event)"
             />
             <v-btn icon="mdi-delete" size="small" variant="text" color="error" @click="remove(ch.id)" />

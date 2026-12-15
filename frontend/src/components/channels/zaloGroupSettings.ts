@@ -6,6 +6,7 @@ export interface ComplaintStream {
   name: string
   description: string
   alert_group_id: string
+  personal_zalo_group_id?: string
 }
 
 export const DEFAULT_COMPLAINT_RESOLVED_DAYS = 14
@@ -20,6 +21,8 @@ export function readComplaintStreams(raw: unknown): ComplaintStream[] {
       name: typeof s.name === 'string' ? s.name : '',
       description: typeof s.description === 'string' ? s.description : '',
       alert_group_id: typeof s.alert_group_id === 'string' ? s.alert_group_id : '',
+      ...(typeof s.personal_zalo_group_id === 'string' && s.personal_zalo_group_id
+        ? { personal_zalo_group_id: s.personal_zalo_group_id } : {}),
     }))
 }
 
@@ -48,7 +51,10 @@ export function normalizeStreams(streams: ComplaintStream[]): ComplaintStream[] 
   return named.map((s) => {
     const key = s.key || streamKey(s.name, taken)
     taken.add(key)
-    return { key, name: s.name.trim(), description: s.description.trim(), alert_group_id: s.alert_group_id || '' }
+    return {
+      key, name: s.name.trim(), description: s.description.trim(), alert_group_id: s.alert_group_id || '',
+      ...(s.personal_zalo_group_id ? { personal_zalo_group_id: s.personal_zalo_group_id } : {}),
+    }
   })
 }
 
