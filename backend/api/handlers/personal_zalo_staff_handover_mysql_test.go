@@ -55,6 +55,7 @@ func TestPersonalZaloWhitelistStaffHandoverMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.AITeam{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{},
 		&models.ERPEndpoint{}, &models.CachedProduct{}, &models.ERPGroupRateLimit{}, &models.ERPAuditLog{}, &models.ProductAdvisory{}, &models.PersonalZaloThreadApproval{},
+		&models.CRMGroupCustomer{}, &models.CRMGroupOwner{},
 		&models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.CustomerCase{},
 		&models.CustomerCaseEvent{}, &models.InternalWorkMessageLink{}, &models.NotificationLog{},
 		&models.Conversation{}, &models.Message{}, &models.AIUsageLog{}, &models.OrderAction{}); err != nil {

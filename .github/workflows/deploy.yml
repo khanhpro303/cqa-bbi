@@ -97,7 +97,7 @@ jobs:
           MESSENGER_LABELS_TEST_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/?parseTime=true
         run: >-
           go test -p 1 ./conversationturn ./channels ./engine ./customercases ./api/handlers ./workers
-          -run 'Test(TaggedHumanRequested|TaggedZaloHandoverRedisClaim|MySQLFirstTaggedZaloStaff|MySQLIndependentZaloAlertRecipients|ReplayComplaintAfterUnconfirmedTaggedHandoverMySQL|PersonalZaloChatbotSignedTurn|ZaloOAWhitelistStaffDurableHandover)$' -count=1
+          -run 'Test(TaggedHumanRequested|TaggedZaloHandoverRedisClaim|MySQLFirstTaggedZaloStaff|MySQLIndependentZaloAlertRecipients|ReplayComplaintAfterUnconfirmedTaggedHandoverMySQL|PersonalZaloChatbotSignedTurn|PersonalZaloWhitelistStaffHandoverMySQL|ZaloOAWhitelistStaffDurableHandover)$' -count=1
       - uses: actions/setup-node@v4
         with:
           node-version: 22
