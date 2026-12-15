@@ -103,6 +103,10 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	if err := database.Callback().Query().After("gorm:query").Register("test:personal_zalo_chatbot", func(q *gorm.DB) {
 		switch row := q.Statement.Dest.(type) {
 		case *models.Channel:
+			if slices.Contains(q.Statement.Vars, any("fixture-oa")) && slices.Contains(q.Statement.Vars, any(channel.TenantID)) {
+				*row = models.Channel{ID: "fixture-oa", TenantID: channel.TenantID, ChannelType: "zalo_oa", IsActive: true, CredentialsEncrypted: oaCredentials}
+				return
+			}
 			tenantMatches := slices.Contains(q.Statement.Vars, any(channel.TenantID))
 			channelMatches := slices.Contains(q.Statement.Vars, any(channel.ID))
 			eligible := channel.IsActive && channel.PersonalZaloAutoReplyEnabled && !pauseDuringFlow.Load()
@@ -485,6 +489,19 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		{name: "group with direct sync scope", signingSecret: secret, want: http.StatusNoContent, setup: func(req *personalZaloChatbotRequest) func() {
 			req.SchemaVersion, req.ThreadType, req.SenderID, req.Text = "personal-zalo-chatbot-v2", "group", "789", "Bot ơi"
 			channel.Metadata = `{"personal_zalo_group_reply_enabled":true,"sync_scope":"direct"}`
+			return func() { channel.Metadata = "" }
+		}},
+		{name: "native staff request skips call and collection", signingSecret: secret, want: http.StatusOK, setup: func(req *personalZaloChatbotRequest) func() {
+			req.SchemaVersion, req.ThreadType, req.SenderID, req.Text = "personal-zalo-chatbot-v2", "group", "789", "Cho em gặp nhân viên @Lan"
+			req.SupportsTurnCollection = true
+			req.Mentions = []engine.InternalWorkMention{{UserID: "20003", DisplayName: "Lan"}}
+			channel.Metadata = `{"personal_zalo_group_reply_enabled":true}`
+			return func() { channel.Metadata = "" }
+		}},
+		{name: "a staff tag without a request is ordinary group talk", signingSecret: secret, want: http.StatusNoContent, setup: func(req *personalZaloChatbotRequest) func() {
+			req.SchemaVersion, req.ThreadType, req.SenderID, req.Text = "personal-zalo-chatbot-v2", "group", "789", "@Lan kiểm tra giúp em"
+			req.Mentions = []engine.InternalWorkMention{{UserID: "20003", DisplayName: "Lan"}}
+			channel.Metadata = `{"personal_zalo_group_reply_enabled":true}`
 			return func() { channel.Metadata = "" }
 		}},
 		{name: "ambient group talk", signingSecret: secret, want: http.StatusNoContent, setup: func(req *personalZaloChatbotRequest) func() {

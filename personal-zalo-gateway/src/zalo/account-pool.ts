@@ -45,7 +45,10 @@ import {
 
 const require = createRequire(import.meta.url);
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { Zalo } = require('zca-js') as { Zalo: new (opts: { logging: boolean; selfListen?: boolean }) => any };
+const { Zalo, ZaloApiError } = require('zca-js') as {
+  Zalo: new (opts: { logging: boolean; selfListen?: boolean }) => any;
+  ZaloApiError: new (message: string, code?: number) => Error & { code: number | null };
+};
 const outboundMessageId = /^\d{1,128}$/;
 const retryableCloseCodes = new Set([1001, 1006, 1011, 1012, 1013]);
 const avatarRefreshIntervalMs = 5 * 60_000;
@@ -1086,7 +1089,7 @@ export class ZaloAccountPool {
     if (reservation === 'sent') {
       const latest = await this.store.getAccount(accountId);
       const messageId = latest?.scheduledFileDeliveries?.[key]?.messageId ?? '';
-      return outboundMessageId.test(messageId) ? { status: 'sent', messageId } : { status: 'unknown' };
+      return outboundMessageId.test(messageId) && /[1-9]/.test(messageId) ? { status: 'sent', messageId } : { status: 'unknown' };
     }
     if (reservation === 'in_progress' || reservation === 'unknown') return { status: reservation };
     if (reservation !== 'reserved') return { status: reservation === 'conflict' ? 'delivery_conflict' : 'unavailable' };
@@ -1095,6 +1098,7 @@ export class ZaloAccountPool {
     let invoked = false;
     let bindingChanged = false;
     let messageId = '';
+    let rejected = false;
     try {
       await chatbot.guards.rateLimiter.schedule(async (recordAttempt) => {
         const latest = await this.store.getAccount(accountId);
@@ -1117,18 +1121,27 @@ export class ZaloAccountPool {
         try {
           recordAttempt();
           invoked = true;
-          const sent: ZaloSendReceipt | undefined = await instance.api.sendMessage(media ? {
-            msg: '',
-            attachments: [{
-              data: media.data,
-              filename: media.filename,
-              metadata: { totalSize: media.data.length, ...(media.width && { width: media.width, height: media.height }) },
-            }],
-          } : input.text, input.recipientId, 0);
+          let sent: ZaloSendReceipt | undefined;
+          try {
+            sent = await instance.api.sendMessage(media ? {
+              msg: '',
+              attachments: [{
+                data: media.data,
+                filename: media.filename,
+                metadata: { totalSize: media.data.length, ...(media.width && { width: media.width, height: media.height }) },
+              }],
+            } : input.text, input.recipientId, 0);
+          } catch (error) {
+            if (!media && error instanceof ZaloApiError && typeof error.code === 'number' && Number.isSafeInteger(error.code) && error.code !== 0) {
+              rejected = true;
+              logger.warn(`[zalo:${accountId}] internal work delivery was rejected by Zalo (${error.code})`);
+            }
+            throw error;
+          }
           const attachment = sent?.attachment?.length === 1 ? sent.attachment[0] : undefined;
           const receipt = media ? attachment : sent?.message;
           const id = String(receipt?.msgId ?? '');
-          if (outboundMessageId.test(id)) {
+          if (outboundMessageId.test(id) && /[1-9]/.test(id)) {
             messageId = id;
             chatbot.guards.directEchoIds.recordSent(threadKey, id);
           }
@@ -1140,12 +1153,16 @@ export class ZaloAccountPool {
         }
       });
     } catch {
-      if (invoked) logger.warn(`[zalo:${accountId}] internal work delivery is ambiguous`);
+      if (invoked && !rejected && !messageId) logger.warn(`[zalo:${accountId}] internal work delivery is ambiguous`);
     }
 
     if (!invoked) {
       await this.store.releaseScheduledFileDelivery(accountId, key, owner);
       return { status: bindingChanged ? 'binding_mismatch' : 'unavailable' };
+    }
+    if (rejected) {
+      await this.store.releaseScheduledFileDelivery(accountId, key, owner);
+      return { status: 'unavailable' };
     }
     try {
       await this.store.completeScheduledFileDelivery(accountId, key, owner, messageId ? 'sent' : 'unknown', messageId);

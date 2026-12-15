@@ -17,6 +17,8 @@ export function useZaloRecipientOptions(tenantId: Ref<string>, channelId?: Ref<s
   const groupOptions = ref<ZaloRecipientOption[]>([])
   const defaultGroupOptions = ref<ZaloRecipientOption[]>([])
   const staffOptions = ref<ZaloRecipientOption[]>([])
+  const staffRequestOptions = ref<ZaloRecipientOption[]>([])
+  const staffRequestGroupOptions = ref<ZaloRecipientOption[]>([])
   const loading = ref(true)
   const loadFailed = ref(false)
 
@@ -24,7 +26,9 @@ export function useZaloRecipientOptions(tenantId: Ref<string>, channelId?: Ref<s
     const loadGroups = api.get<PersonalZaloHandoverGroup[]>(`/tenants/${tenantId.value}/crm/groups`)
       .then(({ data: groups }) => {
         const groupList = Array.isArray(groups) ? groups : []
-        groupOptions.value = personalZaloHandoverGroupOptions(groupList.filter((group) => !group.owner_count))
+        const internalGroups = groupList.filter((group) => !group.owner_count)
+        groupOptions.value = personalZaloHandoverGroupOptions(internalGroups)
+        staffRequestGroupOptions.value = personalZaloHandoverGroupOptions(internalGroups, true)
         defaultGroupOptions.value = channelId
           ? groupList
             .filter((group) => group.id && group.zalo_group_id &&
@@ -35,6 +39,7 @@ export function useZaloRecipientOptions(tenantId: Ref<string>, channelId?: Ref<s
       .catch(() => {
         loadFailed.value = true
         groupOptions.value = []
+        staffRequestGroupOptions.value = []
         defaultGroupOptions.value = []
       })
 
@@ -43,19 +48,22 @@ export function useZaloRecipientOptions(tenantId: Ref<string>, channelId?: Ref<s
       api.get<Channel[]>(`/tenants/${tenantId.value}/channels`),
     ])
       .then(([{ data: staff }, { data: channels }]) => {
-        const activeOAChannelIDs = channels
-          .filter((channel) => channel.channel_type === 'zalo_oa' && channel.is_active)
-          .map((channel) => channel.id)
-        staffOptions.value = personalZaloHandoverStaffOptions(Array.isArray(staff) ? staff : [], activeOAChannelIDs)
+        const active = channels.filter((channel) => channel.is_active)
+        const oaIDs = active.filter((channel) => channel.channel_type === 'zalo_oa').map((channel) => channel.id)
+        const personalIDs = active.filter((channel) => channel.channel_type === 'personal_zalo_import').map((channel) => channel.id)
+        const staffList = Array.isArray(staff) ? staff : []
+        staffOptions.value = personalZaloHandoverStaffOptions(staffList, oaIDs)
+        staffRequestOptions.value = personalZaloHandoverStaffOptions(staffList, oaIDs, personalIDs)
       })
       .catch(() => {
         loadFailed.value = true
         staffOptions.value = []
+        staffRequestOptions.value = []
       })
 
     await Promise.allSettled([loadGroups, loadStaff])
     loading.value = false
   })
 
-  return { groupOptions, defaultGroupOptions, staffOptions, loading, loadFailed }
+  return { groupOptions, defaultGroupOptions, staffOptions, staffRequestOptions, staffRequestGroupOptions, loading, loadFailed }
 }

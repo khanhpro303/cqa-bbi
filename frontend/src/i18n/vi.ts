@@ -248,7 +248,7 @@ export default {
   handover_alert_settings_title: 'Nơi nhận Zalo mặc định của kênh',
   handover_alert_group_label: 'Nhóm GMF mặc định',
   handover_alert_group_hint: "Dùng cho chuyển tiếp và cảnh báo kế thừa nơi nhận của kênh. Nếu để trống, cảnh báo lỗi AI và vấn đề từ tóm tắt phiên kế thừa nhóm cảnh báo chiến dịch khi đã bật.",
-  staff_request_recipient_label: "Người nhận khi khách yêu cầu gặp nhân viên",
+  staff_request_recipient_label: "Nơi nhận dự phòng khi khách yêu cầu gặp nhân viên",
   ai_failure_recipient_label: "Người nhận cảnh báo lỗi AI qua Zalo",
   session_issue_recipient_label: "Người nhận cảnh báo từ tóm tắt phiên qua Zalo",
   zalo_event_recipient_unavailable: "Người nhận đã lưu không còn khả dụng",

@@ -249,7 +249,7 @@ export default {
   handover_alert_settings_title: 'Channel default Zalo recipient',
   handover_alert_group_label: 'Default GMF group',
   handover_alert_group_hint: "Used for handovers and alerts that inherit the channel recipient. When empty, inherited AI failure and session issue alerts use the campaign alert group if enabled.",
-  staff_request_recipient_label: "Recipient when a customer asks for staff",
+  staff_request_recipient_label: "Fallback recipient when a customer asks for staff",
   ai_failure_recipient_label: "Zalo recipient for AI failure alerts",
   session_issue_recipient_label: "Zalo recipient for session issue alerts",
   zalo_event_recipient_unavailable: "Saved recipient is no longer available",

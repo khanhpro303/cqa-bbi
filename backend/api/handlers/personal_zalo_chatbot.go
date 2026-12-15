@@ -81,6 +81,8 @@ type personalZaloChatbotRequest struct {
 	WorkEvent            *casework.Result `json:"-"`
 	WorkRawText          *string          `json:"-"`
 
+	taggedHandoverEligible bool
+
 	// RecentImageReads is what was read from photos in RecentMessages, by
 	// message ID (personal_zalo_recent_images.go).
 	RecentImageReads map[string]string `json:"-"`
@@ -367,6 +369,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		// A product complaint owns this turn before quoted or general
 		// internal-work handlers can attach it to a staff task.
 		checkGroupStaff()
+		req.taggedHandoverEligible = req.ThreadType == personalZaloThreadGroup && groupStaffKnown && !groupStaff && identity.AgentType != agents.TierPrivate
 		if timeoutQueue != nil && groupStaffKnown && groupStaff && !req.BotMentioned {
 			if err := notePersonalZaloScopeWaitStaff(ctx, req); err != nil {
 				log.Printf("[personal-zalo] could not record group staff activity for channel %s: %v", channel.ID, err)
@@ -403,9 +406,11 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		guest := req.ThreadType == personalZaloThreadUser && identity.AgentType == ""
 		addressed := req.ThreadType == personalZaloThreadUser || personalZaloGroupMessageAddressed(req, sessionConfig)
 		_, hasStaffRequestRecipient := engine.ReadZaloStaffRecipient(channel.Metadata, engine.MetaStaffRequestZaloRecipient)
-		staffRequestCandidate := hasStaffRequestRecipient && !guest && groupStaffKnown && !groupStaff &&
-			identity.AgentType != agents.TierPrivate && (addressed || sessionConfig.GroupAssistantMode) &&
-			personalZaloHandoverRequested(req.Text) &&
+		hasStaffTags := req.taggedHandoverEligible && len(personalZaloTurnMentions(req)) > 0
+		taggedStaffRequest := hasStaffTags && conversationturn.TaggedHumanRequested(req.Text)
+		staffRequestCandidate := (hasStaffRequestRecipient || taggedStaffRequest) && !guest && groupStaffKnown && !groupStaff &&
+			identity.AgentType != agents.TierPrivate && (taggedStaffRequest || addressed || sessionConfig.GroupAssistantMode) &&
+			(personalZaloHandoverRequested(req.Text) || taggedStaffRequest) &&
 			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionKeyword) &&
 			!personalZaloMatchesKeyword(req.Text, sessionConfig.SessionEndKeyword)
 		if !staffRequestCandidate && personalZaloHasQuotedWorkCandidate(req) && !orderactions.IsZaloHandoverOrderChoice(currentText) &&
@@ -522,7 +527,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 		usage := engine.AIUsageScope{ChannelID: req.ChannelID, SenderExternalID: req.SenderID, SenderName: req.SenderName,
 			AgentType: usageAgentType, AgentKey: agentPlan.AgentKey()}
 		ctx = engine.WithAIUsageScope(ctx, usage)
-		if req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !conversationturn.HumanRequested(req.Text) && choiceEvidence == "" &&
+		if req.SupportsTurnCollection && len(req.TurnMessages) == 0 && !staffRequestCandidate && !conversationturn.HumanRequested(req.Text) && choiceEvidence == "" &&
 			personalZaloCanCollectTurn(ctx, sessionConfig, req) {
 			var wait time.Duration
 			if groupStaffKnown && !groupStaff && usageAgentType == "public" {
@@ -602,7 +607,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			log.Printf("[agents] personal Zalo channel %s: no agent of team %s can answer this guest", req.ChannelID, agentPlan.Selection.Team.ID)
 		}
 		canRouteComplaint := complaintEligible && (agentPlan.Allows(agents.ToolComplaintRecord) || (addressed && agentPlan.NeedsRouting()))
-		requestedHandover := personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff))
+		requestedHandover := (staffRequestCandidate && taggedStaffRequest) ||
+			(personalZaloHandoverRequested(req.Text) && (addressed || (groupTurn.Inferred && !groupTurn.Staff)))
 		explicitStaffRequest := requestedHandover && staffRequestCandidate
 		handover := existingWork.Matched || choiceEvidence != "" || ((!canRouteComplaint || explicitStaffRequest) && !guest && requestedHandover)
 		directSessionRequired := req.ThreadType == personalZaloThreadUser &&
@@ -927,7 +933,8 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			}
 		}
 		recipient, configured := engine.ReadZaloStaffRecipient(latestChannel.Metadata, engine.MetaStaffRequestZaloRecipient)
-		deliverStaffRequest := handover && explicitStaffRequest && configured
+		taggedHandover := handover && hasStaffTags && handoverReason != personalZaloAIFailureReason && !permissionFollowUp && !existingWork.Matched
+		deliverStaffRequest := handover && explicitStaffRequest && (configured || hasStaffTags)
 		workOutcome := existingOutcome
 		trackedWork := existingOutcome.Work
 		staffWork := staffRequest && (turn.RunFlow || handover) && generation.orderSummary == ""
@@ -944,7 +951,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			workOutcome, workErr = recordPersonalZaloInternalWork(ctx, latestChannel, req, "personal_zalo", ref,
 				personalZaloHandoverHistory(ctx, latestChannel, req), staffAction,
 				personalZaloInternalWorkOptions{handover: handover, permissionFollowUp: permissionFollowUp,
-					requireWork: requireWork, suppressAlert: deliverStaffWork || deliverStaffRequest ||
+					requireWork: requireWork, suppressAlert: deliverStaffWork || deliverStaffRequest || taggedHandover ||
 						(productRequest && personalZaloHasHandoverDestination(latestChannel))})
 			trackedWork = workOutcome.Work
 			hasSavedWork := trackedWork.ID != "" && trackedWork.DisplayRef() != ""
@@ -958,7 +965,7 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 				handover = true
 			}
 		}
-		if workOutcome.Event.Kind == "followup" && !deliverStaffRequest {
+		if workOutcome.Event.Kind == "followup" && !deliverStaffRequest && !taggedHandover {
 			notifyPersonalZaloWorkEvent(ctx, cfg, latestChannel, req, workOutcome)
 			if existingWork.Matched {
 				reply = customercases.StripRefs(existingWork.CustomerReply)
@@ -976,10 +983,12 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			} else {
 				closePersonalZaloSession(ctx, req)
 				clearPersonalZaloStaffFollowup(ctx, req)
-				if deliverStaffRequest {
-					// Send this request even if the work it refers to already
-					// has a receipt from the channel's old handover recipient.
-					reply = sendPersonalZaloHandoverWorkTo(ctx, cfg, latestChannel, req, handoverReason, staffAction, nil, trackedWork, false, &recipient)
+				if deliverStaffRequest || taggedHandover {
+					var selected *engine.ZaloStaffRecipient
+					if configured {
+						selected = &recipient
+					}
+					reply = sendPersonalZaloHandoverWorkTo(ctx, cfg, latestChannel, req, handoverReason, staffAction, nil, trackedWork, !deliverStaffRequest, selected)
 				} else {
 					reply = sendPersonalZaloHandover(ctx, cfg, latestChannel, req, trackedWork, handoverReason, staffAction, permissionFollowUp)
 				}
@@ -1158,7 +1167,7 @@ func personalZaloKnowledgeReplyImages(ctx context.Context, tenantID, audience st
 
 func personalZaloChatbotChannel(ctx context.Context, req personalZaloChatbotRequest) (models.Channel, bool, error) {
 	var channel models.Channel
-	err := db.DB.WithContext(ctx).Select("id", "tenant_id", "channel_type", "external_id", "metadata").
+	err := db.DB.WithContext(ctx).Select("id", "tenant_id", "channel_type", "external_id", "metadata", "is_active").
 		Where("id = ? AND tenant_id = ? AND channel_type = ? AND is_active = ? AND personal_zalo_auto_reply_enabled = ?",
 			req.ChannelID, req.TenantID, "personal_zalo_import", true, true).
 		Take(&channel).Error

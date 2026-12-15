@@ -23,20 +23,17 @@ var notifyZaloOAInternalWork = engine.NotifyNewInternalWork
 
 var zaloOAMentionMarker = regexp.MustCompile(`\[@([0-9]{5,32})\]`)
 
-// zaloOANativeMentions accepts only exact GMF marker IDs which are already
-// linked to an active staff identity for this tenant and OA channel. A typed
-// display name or an unknown UID cannot assign work.
-func zaloOANativeMentions(ctx context.Context, tenantID, channelID, text string, excludedIDs ...string) []engine.InternalWorkMention {
-	if db.DB == nil {
-		return nil
-	}
+// zaloOARawMentions extracts only native OA mention markers. Verification is
+// deliberately deferred to the delivery boundary so an unknown or stale tag
+// can still trigger the configured fallback instead of disappearing here.
+func zaloOARawMentions(text string, excludedIDs ...string) []engine.InternalWorkMention {
 	excluded := make(map[string]bool, len(excludedIDs))
 	for _, id := range excludedIDs {
 		if id = strings.TrimSpace(id); id != "" {
 			excluded[id] = true
 		}
 	}
-	var ids []string
+	mentions := make([]engine.InternalWorkMention, 0)
 	seen := map[string]bool{}
 	for _, match := range zaloOAMentionMarker.FindAllStringSubmatch(text, -1) {
 		id := match[1]
@@ -44,7 +41,22 @@ func zaloOANativeMentions(ctx context.Context, tenantID, channelID, text string,
 			continue
 		}
 		seen[id] = true
-		ids = append(ids, id)
+		mentions = append(mentions, engine.InternalWorkMention{UserID: id})
+	}
+	return mentions
+}
+
+// zaloOANativeMentions accepts only exact GMF marker IDs which are already
+// linked to an active staff identity for this tenant and OA channel. A typed
+// display name or an unknown UID cannot assign work.
+func zaloOANativeMentions(ctx context.Context, tenantID, channelID, text string, excludedIDs ...string) []engine.InternalWorkMention {
+	if db.DB == nil {
+		return nil
+	}
+	raw := zaloOARawMentions(text, excludedIDs...)
+	ids := make([]string, 0, len(raw))
+	for _, mention := range raw {
+		ids = append(ids, mention.UserID)
 	}
 	if len(ids) == 0 {
 		return nil

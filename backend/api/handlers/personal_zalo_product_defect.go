@@ -79,7 +79,7 @@ func handlePersonalZaloProductDefect(c *gin.Context, ctx context.Context, cfg *c
 	}
 	customercases.FinishComplaintPhotos(ctx, personalZaloCasePhotoChatOf(req), turnID, "chatbot", photos, out.Case)
 	sent := out.DeliveryStatus == "sent"
-	if !out.StaffNotified && personalZaloHasHandoverDestination(latest) {
+	if !out.StaffNotified && (personalZaloHasHandoverDestination(latest) || len(personalZaloComplaintMentions(req)) > 0) {
 		sent = customercases.DeliverComplaintFallback(ctx, req.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
 			req.ComplaintDeliveryKey = deliveryKey
 			handover := sendPersonalZaloComplaintHandover(ctx, cfg, latest, req, "Khách báo lỗi sản phẩm", out.StaffAction(), observe)

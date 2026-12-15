@@ -984,6 +984,34 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		var trackedResult casework.Result
 		var workFollowupNotified bool
 		var deliverStaffRequest bool
+		var taggedCustomerStaffRequest, suppressTaggedWorkAlerts bool
+		var rawNativeMentions []engine.InternalWorkMention
+		deliverConfiguredStaffRequest := func(sendCtx context.Context, alert engine.HandoverAlert, deliveryID string) (bool, bool) {
+			if !hasStaffRequestRecipient {
+				return false, false
+			}
+			return engine.NotifyConfiguredZaloStaffHandover(sendCtx, cfg, alert, staffRequestRecipient,
+				matchedGroup.ZaloGroupID, deliveryID)
+		}
+		deliverTaggedCustomerHandover := func(sendCtx context.Context, alert engine.HandoverAlert, deliveryID string,
+			observers ...engine.HandoverDeliveryObserver,
+		) (bool, bool) {
+			return engine.DeliverTaggedZaloHandover(sendCtx, cfg, alert, turnID, rawNativeMentions,
+				func(fallbackCtx context.Context) (bool, bool) {
+					if hasStaffRequestRecipient {
+						return engine.NotifyConfiguredZaloStaffHandover(fallbackCtx, cfg, alert, staffRequestRecipient,
+							matchedGroup.ZaloGroupID, deliveryID, observers...)
+					}
+					if strings.TrimSpace(meta.HandoverAlertGroupID) == "" {
+						// A tagged customer turn must never fall through to the OA
+						// whitelist broadcast used by the legacy generic route.
+						return false, false
+					}
+					return engine.NotifyConfiguredZaloStaffHandover(fallbackCtx, cfg, alert,
+						engine.ZaloStaffRecipient{Kind: "group", ID: meta.HandoverAlertGroupID},
+						matchedGroup.ZaloGroupID, deliveryID, observers...)
+				}, observers...)
+		}
 		notifyWorkEvent := func(result casework.Result) bool {
 			settings := engine.ParseInternalWorkAlertSettings(matchedChannel.Metadata)
 			if settings.Enabled {
@@ -1001,7 +1029,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			})
 		}
 		deliverHandoverWork := func(work *engine.ZaloHandoverWork, alert engine.HandoverAlert, saved models.CustomerCase, fallbackRoute, attachmentNotice string) (bool, bool) {
-			if !deliverStaffRequest && trackedResult.Event.Kind == "followup" && trackedResult.Work.ID == saved.ID {
+			if !deliverStaffRequest && !(liveHandoverEligible && len(rawNativeMentions) > 0 && fallbackRoute == "normal" && !work.Matched) && trackedResult.Event.Kind == "followup" && trackedResult.Work.ID == saved.ID {
 				return workFollowupNotified, true
 			}
 			alert = work.Apply(alert, saved)
@@ -1016,10 +1044,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if route == "" {
 				route = fallbackRoute
 			}
+			deliveryID := work.DeliveryID(turnID)
+			if attachmentNotice != "" {
+				deliveryID = alert.DedupeKey
+			}
 			if deliverStaffRequest {
-				notified := engine.NotifyZaloStaffRequest(ctx, alert, staffRequestRecipient,
-					matchedGroup.ZaloGroupID, turnID)
-				return notified, notified
+				if len(rawNativeMentions) > 0 {
+					return deliverTaggedCustomerHandover(ctx, alert, deliveryID)
+				}
+				return deliverConfiguredStaffRequest(ctx, alert, deliveryID)
 			}
 			if staffHandoverEligible {
 				if saved.ID == "" || strings.TrimSpace(saved.WorkRef) == "" {
@@ -1040,12 +1073,11 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				// coordinates token rotation through the same channel store.
 				staffAdapter := zalotoken.NewAdapter(matchedChannel.ID, zaloCreds, cfg.EncryptionKey)
 				staffAdapter.SetSentObserver(nil)
-				deliveryID := work.DeliveryID(turnID)
-				if attachmentNotice != "" {
-					deliveryID = alert.DedupeKey
-				}
 				return engine.NotifyUnansweredHandover(ctx, staffAdapter, *matchedChannel,
 					meta.HandoverAlertGroupID, matchedGroup.ZaloGroupID, deliveryID, alert)
+			}
+			if liveHandoverEligible && len(rawNativeMentions) > 0 && route == "normal" && !work.Matched {
+				return deliverTaggedCustomerHandover(ctx, alert, deliveryID)
 			}
 			return engine.NotifyHandover(ctx, adapter, alert, engine.HandoverTracking{
 				SourceGroupID: matchedGroup.ZaloGroupID,
@@ -1098,10 +1130,20 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 			}
 		}
+		var nativeMentions []engine.InternalWorkMention
+		if payload.SignatureVerified && (isCustomer || isWhitelisted) &&
+			groupMessageEvent && matchedGroup.ZaloGroupID != "" {
+			excludedMentionIDs := []string{botAccountID, matchedChannel.ExternalID, payload.OAID}
+			rawNativeMentions = zaloOARawMentions(messageText, excludedMentionIDs...)
+			nativeMentions = zaloOANativeMentions(ctx, matchedChannel.TenantID, matchedChannel.ID, messageText,
+				excludedMentionIDs...)
+		}
 		// Use the customer's caption after removing the native bot tag.
 		// Attachment descriptions are not requests to contact a person.
-		explicitCustomerStaffRequest := hasStaffRequestRecipient && liveHandoverEligible &&
-			conversationturn.HumanRequested(staffRequestText)
+		taggedCustomerStaffRequest = liveHandoverEligible && len(rawNativeMentions) > 0 &&
+			conversationturn.TaggedHumanRequested(staffRequestText)
+		explicitCustomerStaffRequest := liveHandoverEligible &&
+			((hasStaffRequestRecipient && conversationturn.HumanRequested(staffRequestText)) || taggedCustomerStaffRequest)
 
 		// Staff in a customer group mostly talk to the customer; their
 		// messages reach the bot only when they call it (group_staff.go).
@@ -1136,12 +1178,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			memSenderName = customerRec.Name
 		} else if isWhitelisted {
 			memSenderName = whitelistRec.Name
-		}
-		var nativeMentions []engine.InternalWorkMention
-		if payload.SignatureVerified && (isCustomer || isWhitelisted) &&
-			groupMessageEvent && matchedGroup.ZaloGroupID != "" {
-			nativeMentions = zaloOANativeMentions(ctx, matchedChannel.TenantID, matchedChannel.ID, messageText,
-				botAccountID, matchedChannel.ExternalID, payload.OAID)
 		}
 		workAttachments := zaloOAWorkAttachments(payload)
 		// Photo evidence for complaints comes from the same shared core as
@@ -1178,7 +1214,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				ref, text, history, replyContext, action, nativeMentions, workAttachments, zaloOAWorkMessageIDs(payload),
 				time.Now(), options, zaloOACaseEvidence(payload))
 			trackedWork = trackedResult.Work
-			if trackedResult.Event.Kind == "followup" && !deliverStaffRequest {
+			if trackedResult.Event.Kind == "followup" && !deliverStaffRequest && !suppressTaggedWorkAlerts {
 				workFollowupNotified = notifyWorkEvent(trackedResult)
 			}
 			return trackedWork
@@ -1525,6 +1561,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 				sent = customercases.DeliverComplaintFallback(ctx, matchedChannel.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
 					alert.DedupeKey = deliveryKey
+					if liveHandoverEligible && len(rawNativeMentions) > 0 {
+						confirmed, _ := deliverTaggedCustomerHandover(ctx, alert, deliveryKey, observe)
+						return confirmed
+					}
 					return engine.NotifyHandover(ctx, adapter, alert, engine.HandoverTracking{
 						SourceGroupID: matchedGroup.ZaloGroupID, Observe: observe,
 					})
@@ -1744,7 +1784,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			})
 			return zaloOACollectionWait(collectionCtx, matchedChannel.TenantID, activeSessionID, matchedGroup.ZaloGroupID, payload)
 		}
-		canCollect := !payload.CollectedTurn && !videoContextAdded && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
+		canCollect := !payload.CollectedTurn && !explicitCustomerStaffRequest && !videoContextAdded && !botAccountMentioned && !(matchedGroup.ZaloGroupID != "" && isWhitelisted) &&
 			len(payload.ResolvedReplies) == 0 &&
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
 			!zaloTurnHasInteractiveState(ctx, workKey, userText)
@@ -2136,6 +2176,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					customercases.DeliverComplaintFallback(bg, matchedChannel.TenantID, turnID, func(deliveryKey string, observe engine.HandoverDeliveryObserver) bool {
 						alert.DedupeKey = deliveryKey
 						alert.StaffAction = joinHandoverEvidence(customercases.PendingComplaintStaffAction(bg, matchedChannel.TenantID, turnID), alert.StaffAction)
+						if liveHandoverEligible && len(rawNativeMentions) > 0 {
+							confirmed, _ := deliverTaggedCustomerHandover(bg, alert, deliveryKey, observe)
+							return confirmed
+						}
 						return engine.NotifyHandover(bg, adapter, alert, engine.HandoverTracking{
 							SourceGroupID: matchedGroup.ZaloGroupID, Observe: observe,
 						})
@@ -2150,6 +2194,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					return
 				}
 				alert.StaffAction = joinHandoverEvidence(alert.StaffAction, outcome.StaffEvidence)
+				if liveHandoverEligible && len(rawNativeMentions) > 0 {
+					deliverTaggedCustomerHandover(bg, alert, "turn:"+turnID)
+					return
+				}
 				engine.NotifyHandover(bg, adapter, alert, engine.HandoverTracking{
 					SourceGroupID: matchedGroup.ZaloGroupID,
 				})
@@ -2206,8 +2254,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 			}
 			work.Context.StaffAction = joinHandoverEvidence(work.Context.StaffAction, outcome.StaffEvidence)
+			suppressTaggedWorkAlerts = liveHandoverEligible && len(rawNativeMentions) > 0 && !work.Matched
 			saved := trackInternalWork(work.Ref, userText, handoverHistory, work.Context.StaffAction, zaloOAInternalWorkOptions{
-				handover: true, requireWork: staffHandoverEligible, suppressAlert: staffHandoverEligible || deliverStaffRequest,
+				handover: true, requireWork: staffHandoverEligible, suppressAlert: staffHandoverEligible || deliverStaffRequest || suppressTaggedWorkAlerts,
 			})
 			if staffHandoverEligible && (saved.ID == "" || saved.WorkRef == "") {
 				if trackWorkErr != nil {

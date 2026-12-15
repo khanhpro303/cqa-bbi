@@ -87,7 +87,11 @@ func newZaloStaffSender(oa models.Channel) (*channels.ZaloOAAdapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := pkg.Decrypt(oa.CredentialsEncrypted, cfg.EncryptionKey)
+	return newZaloStaffAdapter(oa, cfg.EncryptionKey)
+}
+
+func newZaloStaffAdapter(oa models.Channel, key string) (*channels.ZaloOAAdapter, error) {
+	raw, err := pkg.Decrypt(oa.CredentialsEncrypted, key)
 	if err != nil {
 		return nil, errors.New("cannot decrypt the Zalo OA credentials")
 	}
@@ -95,7 +99,7 @@ func newZaloStaffSender(oa models.Channel) (*channels.ZaloOAAdapter, error) {
 	if err := json.Unmarshal(raw, &creds); err != nil {
 		return nil, errors.New("invalid Zalo OA credentials")
 	}
-	adapter := zalotoken.NewAdapter(oa.ID, creds, cfg.EncryptionKey)
+	adapter := zalotoken.NewAdapter(oa.ID, creds, key)
 	// Staff alerts are not part of any customer's conversation.
 	adapter.SetSentObserver(nil)
 	return adapter, nil

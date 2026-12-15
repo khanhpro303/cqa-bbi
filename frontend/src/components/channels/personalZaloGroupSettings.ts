@@ -55,6 +55,7 @@ export interface PersonalZaloHandoverStaff {
   status?: unknown
   channel?: {
     channel_type?: unknown
+    name?: unknown
     is_active?: unknown
   } | null
 }
@@ -146,29 +147,39 @@ export function personalZaloGroupSettingsPatch(settings: PersonalZaloGroupSettin
   }
 }
 
-export function personalZaloHandoverStaffOptions(staff: PersonalZaloHandoverStaff[], activeOAChannelIDs: string[]) {
+export function personalZaloHandoverStaffOptions(
+  staff: PersonalZaloHandoverStaff[],
+  activeOAChannelIDs: string[],
+  activePersonalChannelIDs: string[] = [],
+) {
   const activeOAIDs = new Set(activeOAChannelIDs)
+  const activePersonalIDs = new Set(activePersonalChannelIDs)
+  const showChannel = activePersonalIDs.size > 0
   return staff
     .filter((member) => {
       if (member.status !== 'active' || !member.id || !member.zalo_user_id) return false
       const channelID = typeof member.channel_id === 'string' ? member.channel_id : ''
-      if (channelID) return activeOAIDs.has(channelID) && member.channel?.channel_type === 'zalo_oa' && member.channel.is_active !== false
-      return activeOAChannelIDs.length === 1
+      if (!channelID) return activeOAIDs.size === 1
+      if (member.channel?.is_active === false) return false
+      return (member.channel?.channel_type === 'zalo_oa' && activeOAIDs.has(channelID)) ||
+        (member.channel?.channel_type === 'personal_zalo_import' && activePersonalIDs.has(channelID))
     })
     .map((member) => ({
-      title: `${String(member.name || member.zalo_user_id)} · ${String(member.zalo_user_id)}`,
+      title: [member.name || member.zalo_user_id, member.zalo_user_id, showChannel && member.channel?.name]
+        .filter(Boolean).map(String).join(' · '),
       value: String(member.id),
     }))
 }
 
-export function personalZaloHandoverGroupOptions(groups: PersonalZaloHandoverGroup[]) {
+export function personalZaloHandoverGroupOptions(groups: PersonalZaloHandoverGroup[], allowPersonal = false) {
   return groups
     .filter((group) => {
       const hasCustomerLinks = Boolean(group.customer_code) ||
         (Array.isArray(group.customer_codes) && group.customer_codes.length > 0) ||
         (Array.isArray(group.customers) && group.customers.length > 0)
       return Boolean(group.id) && Boolean(group.zalo_group_id) && !hasCustomerLinks &&
-        group.channel?.channel_type === 'zalo_oa' && group.channel.is_active !== false
+        (group.channel?.channel_type === 'zalo_oa' || (allowPersonal && group.channel?.channel_type === 'personal_zalo_import')) &&
+        group.channel.is_active !== false
     })
     .map((group) => ({
       title: typeof group.channel?.name === 'string' && group.channel.name
