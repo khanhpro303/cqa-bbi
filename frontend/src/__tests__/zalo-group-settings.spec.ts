@@ -65,6 +65,27 @@ describe('Zalo group settings', () => {
     })
   })
 
+  it('reads and saves independent Zalo recipients for each staff event', () => {
+    const original = {
+      staff_request_zalo_recipient: { kind: 'group', id: 'support' },
+      ai_failure_zalo_recipient: { kind: 'staff', id: 'admin' },
+    }
+    const settings = readZaloGroupSettings(original)
+    expect(settings).toMatchObject({
+      staff_request_zalo_recipient: { kind: 'group', id: 'support' },
+      ai_failure_zalo_recipient: { kind: 'staff', id: 'admin' },
+      chat_memory_issue_zalo_recipient: null,
+    })
+    expect(zaloGroupSettingsPatch(settings, original)).toEqual({})
+
+    settings.ai_failure_zalo_recipient = { kind: 'none' }
+    settings.chat_memory_issue_zalo_recipient = { kind: 'group', id: 'quality' }
+    expect(zaloGroupSettingsPatch(settings, original)).toEqual({
+      ai_failure_zalo_recipient: { kind: 'none' },
+      chat_memory_issue_zalo_recipient: { kind: 'group', id: 'quality' },
+    })
+  })
+
   it('treats a missing staff switch as on and only saves staff settings the user changed', () => {
     const original = { session_keyword: 'Chào Bull' }
     const settings = readZaloGroupSettings(original)

@@ -11,6 +11,7 @@ import {
   readInternalWorkAlertSettings,
   type InternalWorkAlertSettings,
 } from './internalWorkAlertSettings'
+import { readZaloRecipient, type ZaloRecipient } from './zaloRecipient'
 
 export interface PersonalZaloGroupSettings {
   personal_zalo_group_reply_enabled: boolean
@@ -20,11 +21,14 @@ export interface PersonalZaloGroupSettings {
   handover_alert_group_id: string
   personal_zalo_handover_group_id: string
   personal_zalo_handover_staff_id: string
+  staff_request_zalo_recipient: ZaloRecipient
   ai_failure_alerts_enabled: boolean
   ai_failure_handover_enabled: boolean
   ai_failure_alert_outputs: AlertOutput[]
+  ai_failure_zalo_recipient: ZaloRecipient
   chat_memory_profile_in_prompt: boolean
   chat_memory_issue_alerts: boolean
+  chat_memory_issue_zalo_recipient: ZaloRecipient
   complaint_cases: boolean
   complaint_resolved_days: number
   complaint_streams: ComplaintStream[]
@@ -57,6 +61,8 @@ export interface PersonalZaloHandoverStaff {
 
 export interface PersonalZaloHandoverGroup {
   id?: unknown
+  channel_id?: unknown
+  owner_count?: number
   name?: unknown
   zalo_group_id?: unknown
   customer_code?: unknown
@@ -97,11 +103,14 @@ export function readPersonalZaloGroupSettings(metadata: Record<string, unknown> 
     personal_zalo_handover_staff_id: typeof metadata.personal_zalo_handover_staff_id === 'string'
       ? metadata.personal_zalo_handover_staff_id
       : '',
+    staff_request_zalo_recipient: readZaloRecipient(metadata.staff_request_zalo_recipient),
     ai_failure_alerts_enabled: metadata.ai_failure_alerts_enabled !== false,
     ai_failure_handover_enabled: metadata.ai_failure_handover_enabled !== false,
     ai_failure_alert_outputs: readAlertOutputs(metadata.ai_failure_alert_outputs),
+    ai_failure_zalo_recipient: readZaloRecipient(metadata.ai_failure_zalo_recipient),
     chat_memory_profile_in_prompt: metadata.chat_memory_profile_in_prompt === true,
     chat_memory_issue_alerts: metadata.chat_memory_issue_alerts !== false,
+    chat_memory_issue_zalo_recipient: readZaloRecipient(metadata.chat_memory_issue_zalo_recipient),
     complaint_cases: metadata.complaint_cases === true,
     complaint_resolved_days: readComplaintResolvedDays(metadata.complaint_resolved_days),
     complaint_streams: readComplaintStreams(metadata.complaint_streams),
@@ -121,11 +130,14 @@ export function personalZaloGroupSettingsPatch(settings: PersonalZaloGroupSettin
     personal_zalo_handover_staff_id: settings.handover_alert_group_id || settings.personal_zalo_handover_group_id
       ? ''
       : settings.personal_zalo_handover_staff_id || '',
+    staff_request_zalo_recipient: settings.staff_request_zalo_recipient,
     ai_failure_alerts_enabled: settings.ai_failure_alerts_enabled,
     ai_failure_handover_enabled: settings.ai_failure_handover_enabled,
     ai_failure_alert_outputs: settings.ai_failure_alert_outputs,
+    ai_failure_zalo_recipient: settings.ai_failure_zalo_recipient,
     chat_memory_profile_in_prompt: settings.chat_memory_profile_in_prompt,
     chat_memory_issue_alerts: settings.chat_memory_issue_alerts,
+    chat_memory_issue_zalo_recipient: settings.chat_memory_issue_zalo_recipient,
     complaint_cases: settings.complaint_cases,
     complaint_resolved_days: readComplaintResolvedDays(Number(settings.complaint_resolved_days)),
     complaint_streams: normalizeStreams(settings.complaint_streams),

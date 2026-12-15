@@ -69,7 +69,7 @@ const stubs = {
   VSelect: {
     props: ['modelValue', 'label', 'items'],
     emits: ['update:modelValue'],
-    template: '<select :aria-label="label" :value="modelValue" @change="$emit(\'update:modelValue\', items[$event.target.selectedIndex].value)"><option v-for="item in items" :key="item.value" :value="item.value">{{ item.title }}</option></select>',
+    template: '<select :aria-label="label" :value="modelValue" @change="$emit(\'update:modelValue\', items[$event.target.selectedIndex].value)"><option v-for="item in items" :key="item.value" :value="item.value" :disabled="item.props?.disabled">{{ item.title }}</option></select>',
   },
   VAutocomplete: {
     props: ['modelValue', 'label', 'items', 'disabled'],
@@ -435,6 +435,75 @@ it.each([
   await flushPromises()
 
   expect(dialog.get(field(en.complaint_stream_group)).attributes('no-data-text')).toBe(message)
+})
+
+it.each([
+  ['personal_zalo_import', 'personal-zalo'],
+  ['zalo_oa', 'zalo-oa'],
+] as const)('saves and clears independent Zalo recipients for %s', async (channelType, prefix) => {
+  storedChannel = {
+    ...personal,
+    channel_type: channelType,
+    metadata: JSON.stringify({
+      ...originalMetadata,
+      staff_request_zalo_recipient: { kind: 'staff', id: 'no-longer-listed' },
+    }),
+  }
+  const get = api.get.getMockImplementation()!
+  api.get.mockImplementation(async (url: string) => {
+    if (url.endsWith('/crm/groups')) return { data: [{
+      id: 'tech-group', name: 'Technical support', channel_id: oa.id, zalo_group_id: '100',
+      channel: { ...oa, name: 'Support OA' },
+    }] }
+    if (url.endsWith('/zalo-whitelist')) return { data: [{
+      id: 'staff', name: 'An', zalo_user_id: '123', status: 'active', channel_id: oa.id, channel: oa,
+    }] }
+    return get(url)
+  })
+  const { wrapper } = await mountPage(true)
+
+  async function openGroups() {
+    await wrapper.get(editButton).trigger('click')
+    const dialog = wrapper.get('[role="dialog"]')
+    await dialog.findAll('button[role="tab"]').find(tab => tab.text() === en.zalo_group_settings_tab)!.trigger('click')
+    await flushPromises()
+    return dialog
+  }
+
+  const staffField = `[data-testid="${prefix}-staff-request-recipient"]`
+  const aiField = `[data-testid="${prefix}-ai-failure-recipient"]`
+  const summaryField = `[data-testid="${prefix}-session-issue-recipient"]`
+  const dialog = await openGroups()
+  const staffSelect = dialog.get<HTMLSelectElement>(staffField)
+  expect(staffSelect.attributes('aria-label')).toBe(en.staff_request_recipient_label)
+  expect(dialog.get(aiField).attributes('aria-label')).toBe(en.ai_failure_recipient_label)
+  expect(dialog.get(summaryField).attributes('aria-label')).toBe(en.session_issue_recipient_label)
+  const unavailableOption = staffSelect.get<HTMLOptionElement>('option[value="staff:no-longer-listed"]')
+  expect(unavailableOption.element.disabled).toBe(true)
+  expect(unavailableOption.text()).toBe(en.zalo_event_recipient_unavailable)
+  expect(staffSelect.element.value).toBe('staff:no-longer-listed')
+
+  await staffSelect.setValue('staff:staff')
+  await dialog.get(aiField).setValue('group:tech-group')
+  await dialog.get(summaryField).setValue('none')
+  await dialog.findAll('button').find(button => button.text() === en.save_settings)!.trigger('click')
+  await flushPromises()
+  expect(api.put).toHaveBeenCalledExactlyOnceWith(channelPath, { metadata: expect.any(String) })
+  expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({
+    staff_request_zalo_recipient: { kind: 'staff', id: 'staff' },
+    ai_failure_zalo_recipient: { kind: 'group', id: 'tech-group' },
+    chat_memory_issue_zalo_recipient: { kind: 'none' },
+  })
+
+  const reopened = await openGroups()
+  expect(reopened.get<HTMLSelectElement>(staffField).element.value).toBe('staff:staff')
+  expect(reopened.get<HTMLSelectElement>(aiField).element.value).toBe('group:tech-group')
+  expect(reopened.get<HTMLSelectElement>(summaryField).element.value).toBe('none')
+  await reopened.get(aiField).setValue('inherit')
+  await reopened.findAll('button').find(button => button.text() === en.save_settings)!.trigger('click')
+  await flushPromises()
+  expect(api.put).toHaveBeenCalledTimes(2)
+  expect(JSON.parse(api.put.mock.calls[1]![1].metadata)).toEqual({ ai_failure_zalo_recipient: null })
 })
 
 describe('session timeout message', () => {

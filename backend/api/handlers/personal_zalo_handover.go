@@ -18,7 +18,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
 	"github.com/vietbui/chat-quality-agent/customercases"
-	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
@@ -210,6 +209,12 @@ func notifyPersonalZaloWorkEvent(ctx context.Context, cfg *config.Config, channe
 func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest,
 	reason, staffAction string, prepared *engine.ZaloHandoverWork, saved models.CustomerCase, openWork bool,
 	observers ...engine.HandoverDeliveryObserver) string {
+	return sendPersonalZaloHandoverWorkTo(ctx, cfg, channel, req, reason, staffAction, prepared, saved, openWork, nil, observers...)
+}
+
+func sendPersonalZaloHandoverWorkTo(ctx context.Context, cfg *config.Config, channel models.Channel, req personalZaloChatbotRequest,
+	reason, staffAction string, prepared *engine.ZaloHandoverWork, saved models.CustomerCase, openWork bool,
+	recipient *engine.ZaloStaffRecipient, observers ...engine.HandoverDeliveryObserver) string {
 	if prepared != nil && prepared.Matched && !prepared.NeedsAlert {
 		return ""
 	}
@@ -232,31 +237,40 @@ func sendPersonalZaloHandoverWork(ctx context.Context, cfg *config.Config, chann
 			}
 		}
 	}
-	if err := json.Unmarshal([]byte(channel.Metadata), &metadata); err != nil {
-		trace("failed", "destination_unavailable")
-		return failureReply()
-	}
-	groupID, staffID := strings.TrimSpace(metadata.GroupID), strings.TrimSpace(metadata.StaffID)
-	if staffID != "" && groupID == "" {
-		kind = "fallback_staff"
-	}
-	personalGroupID := strings.TrimSpace(metadata.PersonalGroupID)
-	if groupID == "" && staffID == "" && personalGroupID == "" {
-		trace("failed", "alert_group_not_configured")
-		return failureReply()
-	}
 	var target personalZaloHandoverDestination
 	var err error
-	if personalGroupID != "" {
-		if groupID != "" || staffID != "" {
+	var personalGroupID string
+	if recipient == nil {
+		if err := json.Unmarshal([]byte(channel.Metadata), &metadata); err != nil {
 			trace("failed", "destination_unavailable")
 			return failureReply()
 		}
-		zaloGroupID = personalGroupID
-		_, err = personalzaloalerts.ValidateGroup(ctx, channel, personalGroupID, nil)
-		target = personalZaloHandoverDestination{channel: channel, id: personalGroupID, isGroup: true}
+		var staffID string
+		groupID, staffID = strings.TrimSpace(metadata.GroupID), strings.TrimSpace(metadata.StaffID)
+		personalGroupID = strings.TrimSpace(metadata.PersonalGroupID)
+		if staffID != "" && groupID == "" {
+			kind = "fallback_staff"
+		}
+		switch {
+		case personalGroupID != "":
+			if groupID != "" || staffID != "" {
+				trace("failed", "destination_unavailable")
+				return failureReply()
+			}
+			zaloGroupID = personalGroupID
+			_, err = personalzaloalerts.ValidateGroup(ctx, channel, personalGroupID, nil)
+			target = personalZaloHandoverDestination{channel: channel, id: personalGroupID, isGroup: true}
+		case groupID == "" && staffID == "":
+			trace("failed", "alert_group_not_configured")
+			return failureReply()
+		default:
+			target, err = resolvePersonalZaloHandoverDestination(ctx, channel.TenantID, groupID, staffID)
+		}
 	} else {
-		target, err = resolvePersonalZaloHandoverDestination(ctx, channel.TenantID, groupID, staffID)
+		if recipient.Kind == "none" {
+			return failureReply()
+		}
+		target.channel, target.id, target.isGroup, err = engine.ResolveZaloStaffRecipient(ctx, channel.TenantID, *recipient)
 	}
 	if err != nil {
 		log.Printf("[personal-zalo-handover] channel %s cannot resolve recipient: %v", channel.ID, err)

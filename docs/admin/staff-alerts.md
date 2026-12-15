@@ -5,13 +5,15 @@ Mọi tin báo cho nhân viên đều gửi qua **Zalo OA**: vào một nhóm CR
 | Sự kiện | Nơi nhận | Cài đặt (Sửa kênh) | Mặc định |
 |---|---|---|---|
 | Khiếu nại mới, khách hỏi lại, lỗi tái diễn, chuyển luồng | Nhóm của luồng khiếu nại, không có thì nhóm bàn giao | Khiếu nại › Ghi khiếu nại thành case | Tắt |
-| Khách đòi gặp nhân viên, bot không ghi được khiếu nại | Nhóm bàn giao | Nhóm Zalo › Báo nhân viên khi khách cần hỗ trợ | Bật khi đã chọn nhóm |
+| Khách yêu cầu gặp nhân viên | Người nhận Zalo của mục này hoặc nơi chuyển tiếp mặc định | Nhóm Zalo › Khi khách yêu cầu gặp nhân viên | Theo cấu hình |
 | Câu hỏi bot tra cứu mà chưa trả lời được | Nhóm bàn giao, không có nhóm thì nhắn riêng từng nhân viên whitelist | Nhóm Zalo › Chuyển câu hỏi bot chưa trả lời được cho nhân viên | Tắt |
-| AI bị lỗi | Nhóm bàn giao (Zalo cá nhân: hoặc nhân viên nhận chuyển tiếp), thêm Telegram/email nếu có | Nhóm Zalo › Khi AI bị lỗi | Bật |
-| Vấn đề nghiêm trọng khi tóm tắt phiên chat | Nhóm bàn giao (Zalo cá nhân và Internbot: hoặc nhân viên nhận chuyển tiếp) | Nhóm Zalo › Gửi cảnh báo vấn đề từ tóm tắt phiên | Bật |
+| AI bị lỗi | Người nhận Zalo của mục này hoặc nơi chuyển tiếp mặc định, thêm Telegram/email nếu có | Nhóm Zalo › Khi AI bị lỗi | Bật |
+| Vấn đề nghiêm trọng khi tóm tắt phiên chat | Người nhận Zalo của mục này hoặc nơi chuyển tiếp mặc định | Nhóm Zalo › Gửi cảnh báo vấn đề từ tóm tắt phiên | Bật |
 | Việc nội bộ mới | Người phụ trách, nhân viên của luồng, hoặc nhóm của luồng | Việc nội bộ › Báo việc nội bộ mới | Tắt |
 | Bản nháp Internbot | Nhóm giám thị | Chung › Internbot | Theo cài đặt Internbot |
 | Chiến dịch gửi lỗi | Nhóm cảnh báo chiến dịch | Nhóm Zalo › Cảnh báo chiến dịch | Tắt |
+
+Trên Zalo OA và Zalo cá nhân, mỗi mục trên có thể chọn riêng một nhóm CRM nội bộ hoặc một nhân viên trong whitelist OA. Với cấu hình cũ, mỗi mục dùng nơi chuyển tiếp mặc định. Nếu chọn **Không gửi qua Zalo** cho cảnh báo lỗi AI, các đường gửi Telegram/email đã cấu hình vẫn hoạt động. Nơi chuyển tiếp mặc định vẫn dùng cho các luồng hiện có, gồm cả chuyển tin khách khi bot lỗi.
 
 Tin báo đơn Cloudify, đối soát và chiến dịch gửi vào nhóm của **khách**, không phải nhóm nhân viên.
 

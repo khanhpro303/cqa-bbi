@@ -1039,6 +1039,25 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		send("handover-in-open-session", handoverRequest, http.StatusOK, personalZaloHandoverUnavailable, 0)
 		send("handover-after-session-closed", handoverRequest, http.StatusNoContent, "", 0)
 
+		t.Run("explicitly disabled request does not use complaint or work recipients", func(t *testing.T) {
+			oldTrack := trackPersonalZaloInternalWork
+			t.Cleanup(func() { trackPersonalZaloInternalWork = oldTrack })
+			trackPersonalZaloInternalWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
+				if turn.TurnID != "explicitly-disabled-request" {
+					return casework.Result{}, nil
+				}
+				if !turn.Handover || !turn.SuppressAlert {
+					t.Errorf("explicit customer request should suppress default work alerts: %+v", turn)
+				}
+				work := models.CustomerCase{ID: "existing-work", WorkRef: "existing-ref"}
+				return casework.Result{Work: work, Event: models.CustomerCaseEvent{ID: "follow-up", CaseID: work.ID, Kind: "followup"}}, nil
+			}
+			channel.Metadata = `{"session_keyword":"chào bull","session_welcome_message":"Mời anh/chị đặt câu hỏi",
+				"complaint_cases":true,"handover_alert_group_id":"unavailable-group","staff_request_zalo_recipient":{"kind":"none"}}`
+			send("open-for-disabled-request", "chào bull", http.StatusOK, "Mời anh/chị đặt câu hỏi", 0)
+			send("explicitly-disabled-request", handoverRequest, http.StatusOK, personalZaloHandoverUnavailable, 0)
+		})
+
 		agentsEnabled = true
 		customerVerified.Store(false)
 		if !personalZaloAgentPlan(t.Context(), req, personalZaloERPIdentity{}).NeedsRouting() {

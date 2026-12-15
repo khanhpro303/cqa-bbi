@@ -79,6 +79,10 @@ type aiFailureSender interface {
 
 // aiFailureSenderFor builds the OA sender for an alert; tests replace it.
 var aiFailureSenderFor = func(oa models.Channel) (aiFailureSender, error) {
+	return newZaloStaffSender(oa)
+}
+
+func newZaloStaffSender(oa models.Channel) (*channels.ZaloOAAdapter, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, err
@@ -269,12 +273,21 @@ func deliverAIFailureAlert(ctx context.Context, f AIFailure) bool {
 	}, map[string]bool{"neu_khach": strings.TrimSpace(f.Customer) != ""})
 
 	delivered := false
-	recipient, err := sendChannelHandoverAlert(ctx, channel, f.SourceGroupID, "ai-failure:"+uuid.NewString(), body)
-	if recipient == "" {
-		log.Printf("[ai-failure] channel %s: no Zalo alert destination: %v", channel.ID, err)
-	} else {
-		recordAIFailureLog(ctx, f.TenantID, "zalo", recipient, body, err)
-		delivered = err == nil
+	selection, configured := ReadZaloStaffRecipient(channel.Metadata, MetaAIFailureZaloRecipient)
+	if !configured || selection.Kind != "none" {
+		var recipient string
+		var err error
+		if configured {
+			recipient, err = sendConfiguredZaloAlert(ctx, channel, selection, f.SourceGroupID, "", body)
+		} else {
+			recipient, err = sendChannelHandoverAlert(ctx, channel, f.SourceGroupID, "ai-failure:"+uuid.NewString(), body)
+		}
+		if recipient == "" {
+			log.Printf("[ai-failure] channel %s: no Zalo alert destination: %v", channel.ID, err)
+		} else {
+			recordAIFailureLog(ctx, f.TenantID, "zalo", recipient, body, err)
+			delivered = err == nil
+		}
 	}
 	for _, out := range parseAlertOutputs(channel.Metadata, MetaAIFailureOutputs) {
 		text := body

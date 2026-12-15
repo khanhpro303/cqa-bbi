@@ -980,15 +980,19 @@ func (s *Service) alertIssues(ctx context.Context, sess models.ChatSession, r Su
 	var sent bool
 	if IsPersonal(sess) {
 		// Personal Zalo and Internbot have no OA of their own: the alert goes
-		// to the channel's handover group or employee through their OA.
+		// to the configured recipient through their OA.
 		sent = notifyPersonalSessionIssues(ctx, alert)
 	} else {
-		adapter, err := channelAdapter(ch, s.cfg.EncryptionKey)
-		if err != nil {
-			log.Printf("[chat-memory] alert: adapter for channel %s: %v", ch.ID, err)
-			return
+		var configured bool
+		sent, configured = engine.NotifyConfiguredZaloSessionIssues(ctx, alert)
+		if !configured {
+			adapter, err := channelAdapter(ch, s.cfg.EncryptionKey)
+			if err != nil {
+				log.Printf("[chat-memory] alert: adapter for channel %s: %v", ch.ID, err)
+				return
+			}
+			sent = engine.NotifySessionIssues(ctx, adapter, alert)
 		}
-		sent = engine.NotifySessionIssues(ctx, adapter, alert)
 	}
 	if sent {
 		now := time.Now()

@@ -82,6 +82,16 @@
       class="mt-2"
       data-testid="unanswered-handover-enabled"
     />
+    <ZaloRecipientPicker
+      v-model="settings.staff_request_zalo_recipient"
+      :group-options="recipientGroupOptions"
+      :staff-options="recipientStaffOptions"
+      :loading="loadingRecipients"
+      :load-failed="recipientOptionsLoadFailed"
+      label-key="staff_request_recipient_label"
+      class="mt-4"
+      test-id="zalo-oa-staff-request-recipient"
+    />
 
     <v-divider class="my-3" />
     <AIFailureAlertSettings
@@ -89,6 +99,17 @@
       v-model:handover-enabled="settings.ai_failure_handover_enabled"
       v-model:outputs="settings.ai_failure_alert_outputs"
       :tenant-id="props.tenantId"
+    />
+    <ZaloRecipientPicker
+      v-model="settings.ai_failure_zalo_recipient"
+      :group-options="recipientGroupOptions"
+      :staff-options="recipientStaffOptions"
+      :loading="loadingRecipients"
+      :load-failed="recipientOptionsLoadFailed"
+      hint-key="ai_failure_recipient_hint"
+      label-key="ai_failure_recipient_label"
+      class="mt-3"
+      test-id="zalo-oa-ai-failure-recipient"
     />
 
     <v-divider class="my-3" />
@@ -103,6 +124,16 @@
       class="mb-2"
       data-testid="chat-memory-issue-alerts"
     />
+    <ZaloRecipientPicker
+      v-model="settings.chat_memory_issue_zalo_recipient"
+      :group-options="recipientGroupOptions"
+      :staff-options="recipientStaffOptions"
+      :loading="loadingRecipients"
+      :load-failed="recipientOptionsLoadFailed"
+      class="mb-3"
+      label-key="session_issue_recipient_label"
+      test-id="zalo-oa-session-issue-recipient"
+    />
     <v-switch
       v-model="settings.chat_memory_profile_in_prompt"
       :label="$t('chat_memory_profile_in_prompt')"
@@ -116,27 +147,21 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import api from '../../api'
+import { toRef } from 'vue'
 import AIFailureAlertSettings from './AIFailureAlertSettings.vue'
 import CampaignAlertOutputs from './CampaignAlertOutputs.vue'
+import ZaloRecipientPicker from './ZaloRecipientPicker.vue'
+import { useZaloRecipientOptions } from './useZaloRecipientOptions'
 import type { ZaloGroupSettings } from './zaloGroupSettings'
 
 const props = defineProps<{ tenantId: string; channelId: string }>()
 const settings = defineModel<ZaloGroupSettings>({ required: true })
-const alertGroupOptions = ref<Array<{ title: string; value: string }>>([])
-const loadingAlertGroups = ref(true)
-
-onMounted(async () => {
-  try {
-    const { data } = await api.get(`/tenants/${props.tenantId}/crm/groups`)
-    alertGroupOptions.value = (Array.isArray(data) ? data : [])
-      .filter((group) => group.zalo_group_id && (!group.channel_id || group.channel_id === props.channelId))
-      .map((group) => ({ title: group.name, value: group.id }))
-  } catch {
-    alertGroupOptions.value = []
-  } finally {
-    loadingAlertGroups.value = false
-  }
-})
+const {
+  groupOptions: recipientGroupOptions,
+  defaultGroupOptions: alertGroupOptions,
+  staffOptions: recipientStaffOptions,
+  loading: loadingRecipients,
+  loadFailed: recipientOptionsLoadFailed,
+} = useZaloRecipientOptions(toRef(props, 'tenantId'), toRef(props, 'channelId'))
+const loadingAlertGroups = loadingRecipients
 </script>

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/vietbui/chat-quality-agent/casework"
 	"io"
 	"net/http"
 	"os"
@@ -20,6 +19,7 @@ import (
 	mysqlDriver "github.com/go-sql-driver/mysql"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+	"github.com/vietbui/chat-quality-agent/casework"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -78,7 +78,9 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	wrongGroup.ChannelID, wrongGroup.CustomerCode = "other-channel", "WRONG"
 	manager := models.CRMGroup{ID: "management", TenantID: channel.TenantID, ChannelID: channel.ID,
 		ZaloGroupID: "staff-chat-" + suffix}
-	var silentAgent, duplicateOA bool
+	support := models.CRMGroup{ID: "selected-support", TenantID: channel.TenantID, ChannelID: channel.ID,
+		ZaloGroupID: "support-chat-" + suffix}
+	var silentAgent, duplicateOA, customerTurn bool
 	err = database.Callback().Query().After("gorm:query").Register("test:oa-erp-handoff", func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
 		case *[]models.Channel:
@@ -101,6 +103,9 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 			if slices.Contains(tx.Statement.Vars, any(manager.ID)) {
 				*row = manager
 			}
+			if slices.Contains(tx.Statement.Vars, any(support.ID)) {
+				*row = support
+			}
 		case *[]models.CRMGroup:
 			if slices.Contains(tx.Statement.Vars, any(channel.ID)) {
 				*row = []models.CRMGroup{source}
@@ -110,11 +115,20 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 		case *[]models.ERPEndpoint:
 			*row = []models.ERPEndpoint{{Resource: "inventory", IsEnabled: true, ScopeType: "own"}}
 		case *models.ZaloWhitelist:
+			if customerTurn {
+				_ = tx.AddError(gorm.ErrRecordNotFound)
+				return
+			}
 			*row = models.ZaloWhitelist{ID: "whitelist-staff", TenantID: channel.TenantID, ChannelID: channel.ID, ZaloUserID: "sender", Status: "active", Name: "Nhân viên thử"}
 		case *models.ZaloCustomer:
-			_ = tx.AddError(gorm.ErrRecordNotFound)
+			if customerTurn {
+				*row = models.ZaloCustomer{ID: "customer", TenantID: channel.TenantID,
+					ZaloUserID: "sender", CustomerCode: source.CustomerCode, Name: "Khách thử", Status: "approved"}
+			} else {
+				_ = tx.AddError(gorm.ErrRecordNotFound)
+			}
 		case *int64:
-			if tx.Statement.Table == "crm_group_employees" {
+			if tx.Statement.Table == "crm_group_employees" || (customerTurn && tx.Statement.Table == "crm_group_customers") {
 				*row = 1
 				tx.RowsAffected = 1
 			}
@@ -142,6 +156,13 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	var notified []models.CustomerCase
 	saveWork = true
 	trackZaloOAWork = func(_ context.Context, turn engine.InternalWorkTurn) (casework.Result, error) {
+		if customerTurn {
+			if !turn.Handover || !turn.SuppressAlert {
+				t.Errorf("explicit customer request should suppress default work alerts: %+v", turn)
+			}
+			work := models.CustomerCase{ID: "existing-work", WorkRef: workRef}
+			return casework.Result{Work: work, Event: models.CustomerCaseEvent{ID: "follow-up-event", CaseID: work.ID, Kind: "followup"}}, nil
+		}
 		if !turn.RequireWork && !classifyWork {
 			return casework.Result{}, nil
 		}
@@ -220,7 +241,7 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 			t.Fatal(err)
 		}
 		err = handler(t.Context(), task)
-		if silentAgent {
+		if silentAgent || customerTurn {
 			return err
 		}
 		select {
@@ -294,6 +315,26 @@ func TestZaloOAWhitelistStaffDurableHandover(t *testing.T) {
 	if err := run("duplicate-oa", "Nhờ chuyển cho nhân viên xử lý"); err != nil || len(tracked) != 10 || len(outgoing) != 0 {
 		t.Fatalf("ambiguous OA account must not write or alert in either tenant: tracked=%+v outgoing=%v err=%v", tracked, outgoing, err)
 	}
+
+	t.Run("tagged customer request uses the explicit route even on existing work", func(t *testing.T) {
+		customerTurn, silentAgent, duplicateOA = true, false, false
+		t.Setenv("ENCRYPTION_KEY", key)
+		t.Setenv("JWT_SECRET", key)
+		t.Setenv("DB_PASSWORD", "test")
+		channel.Metadata = `{"handover_alert_group_id":"management","complaint_cases":true,
+			"staff_request_zalo_recipient":{"kind":"group","id":"selected-support"}}`
+		if err := run("customer-tagged", "nhân viên"); err != nil ||
+			!strings.Contains(outgoing[support.ZaloGroupID], "nhân viên") ||
+			outgoing[source.ZaloGroupID] != handoverStaffNotifiedMessage || outgoing[manager.ZaloGroupID] != "" {
+			t.Fatalf("customer request used the wrong delivery path: outgoing=%v err=%v", outgoing, err)
+		}
+		channel.Metadata = `{"handover_alert_group_id":"management","complaint_cases":true,
+			"staff_request_zalo_recipient":{"kind":"none"}}`
+		if err := run("customer-tagged-disabled", "nhân viên"); err != nil || len(outgoing) != 1 ||
+			outgoing[source.ZaloGroupID] != handoverNoStaffMessage {
+			t.Fatalf("disabled Zalo route sent a staff notice or promised a handoff: outgoing=%v err=%v", outgoing, err)
+		}
+	})
 
 	t.Log("confirmed ERP refusal, explicit marker, and positive work classification saved durable work before delivery; save and delivery failures did not claim completion")
 }
