@@ -27,27 +27,25 @@
       </dl>
 
       <div class="cashflow-overview">
-        <SePayCashflowChart :daily="report.daily" :colors="seriesColors" />
-        <div>
-          <h3 :id="`${headingId}-periods`" class="cashflow-table-heading">{{ t('sepay_home_period_table') }}</h3>
-          <div class="cashflow-table-scroll" role="region" tabindex="0" :aria-labelledby="`${headingId}-periods`">
-            <table class="cashflow-table cashflow-periods" :aria-labelledby="`${headingId}-periods`">
-              <thead>
-                <tr>
-                  <th scope="col">{{ t('sepay_home_date') }}</th>
-                  <th scope="col" class="text-right">{{ t('sepay_home_money_in') }}</th>
-                  <th scope="col" class="text-right">{{ t('sepay_home_money_out') }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="day in report.daily" :key="day.date">
-                  <th scope="row">{{ formatCashflowPeriod(day, true) }}</th>
-                  <td class="text-right">{{ money.format(day.money_in) }}</td>
-                  <td class="text-right">{{ money.format(day.money_out) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+        <SePayCashflowChart class="cashflow-overview-chart" :daily="report.daily" :colors="seriesColors" />
+        <h3 :id="`${headingId}-periods`" class="cashflow-table-heading cashflow-periods-heading">{{ t('sepay_home_period_table') }}</h3>
+        <div class="cashflow-table-scroll cashflow-periods-scroll" role="region" tabindex="0" :aria-labelledby="`${headingId}-periods`">
+          <table class="cashflow-table cashflow-periods" :aria-labelledby="`${headingId}-periods`">
+            <thead>
+              <tr>
+                <th scope="col">{{ t('sepay_home_date') }}</th>
+                <th scope="col" class="text-right">{{ t('sepay_home_money_in') }}</th>
+                <th scope="col" class="text-right">{{ t('sepay_home_money_out') }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="day in report.daily" :key="day.date">
+                <th scope="row">{{ formatCashflowPeriod(day, true) }}</th>
+                <td class="text-right">{{ money.format(day.money_in) }}</td>
+                <td class="text-right">{{ money.format(day.money_out) }}</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -55,7 +53,7 @@
         <h3 :id="`${headingId}-banks`" class="cashflow-table-heading">{{ t('sepay_home_banks') }}</h3>
         <span>{{ t('sepay_home_transaction_count', { count: count.format(report.totals.transaction_count) }) }}</span>
       </div>
-      <div class="cashflow-table-scroll" role="region" tabindex="0" :aria-labelledby="`${headingId}-banks`">
+      <div class="cashflow-table-scroll cashflow-banks-scroll" role="region" tabindex="0" :aria-labelledby="`${headingId}-banks`">
         <table class="cashflow-table cashflow-banks" :aria-labelledby="`${headingId}-banks`">
           <thead>
             <tr>
@@ -68,7 +66,7 @@
             <tr v-for="bank in bankRows" :key="bank.key">
               <th scope="row">
                 <div class="cashflow-bank">
-                  <div class="cashflow-bank-logo" :class="{ 'cashflow-bank-logo--brand': bank.logo && !failedLogos.has(bank.logo) }">
+                  <div class="cashflow-bank-logo">
                     <img
                       v-if="bank.logo && !failedLogos.has(bank.logo)"
                       :src="bank.logo"
@@ -248,24 +246,43 @@ onBeforeUnmount(() => request?.abort())
 
 .cashflow-overview {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-  align-items: start;
-  gap: clamp(16px, 2.5cqi, 28px);
+  grid-template:
+    ". periods-heading" auto
+    "chart periods" minmax(220px, auto)
+    / minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 8px clamp(16px, 2.5cqi, 28px);
 }
 
-.cashflow-overview > div {
-  min-width: 0;
+.cashflow-overview-chart {
+  grid-area: chart;
+  /* Let the scroll region size the row before Chart.js measures the canvas. */
+  contain: size;
 }
 
 .cashflow-table-heading {
-  margin: 0 0 8px;
+  margin: 0;
   font-size: 0.9rem;
   font-weight: 700;
+}
+
+.cashflow-periods-heading {
+  grid-area: periods-heading;
 }
 
 .cashflow-table-scroll {
   max-height: 288px;
   overflow: auto;
+}
+
+.cashflow-periods-scroll {
+  grid-area: periods;
+}
+
+.cashflow-periods tr > :first-child {
+  padding-inline-start: 0;
+}
+
+.cashflow-banks-scroll {
   border: 1px solid var(--cashflow-border);
   border-radius: 8px;
 }
@@ -328,10 +345,6 @@ onBeforeUnmount(() => request?.abort())
   margin: 18px 0 8px;
 }
 
-.cashflow-banks-heading .cashflow-table-heading {
-  margin: 0;
-}
-
 .cashflow-bank {
   display: flex;
   align-items: center;
@@ -341,20 +354,28 @@ onBeforeUnmount(() => request?.abort())
 .cashflow-bank-logo {
   display: grid;
   place-items: center;
-  width: 66px;
-  height: 34px;
+  width: 58px;
+  height: 23px;
   flex: none;
-  border: 1px solid var(--cashflow-border);
-  border-radius: 7px;
   color: var(--cashflow-muted);
 }
 
-.cashflow-bank-logo--brand { background: #fff; }
 .cashflow-bank-logo img { width: 58px; height: 23px; object-fit: contain; }
+
+:global(.v-theme--dark .cashflow-bank-logo img) {
+  filter: drop-shadow(0 0 1px #ffffffb3);
+}
+
 .cashflow-bank-name { overflow-wrap: anywhere; }
 
 @container (max-width: 680px) {
-  .cashflow-overview { grid-template-columns: minmax(0, 1fr); }
+  .cashflow-overview {
+    grid-template:
+      "chart" 275px
+      "periods-heading" auto
+      "periods" auto
+      / minmax(0, 1fr);
+  }
 }
 
 @container (max-width: 345px) {

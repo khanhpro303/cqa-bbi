@@ -72,6 +72,5 @@ const options = computed<ChartOptions<'bar'>>(() => {
 .cashflow-chart {
   position: relative;
   min-width: 0;
-  height: 275px;
 }
 </style>
