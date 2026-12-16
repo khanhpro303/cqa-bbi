@@ -68,8 +68,10 @@ func TestPersonalZaloChatMemoryMySQL(t *testing.T) {
 	if got := personalZaloChatMemory(ctx, cfg, off, req(off), personalZaloERPIdentity{}, models.ChatSessionSourceInternbot); !strings.Contains(got, "hay lấy FF399") {
 		t.Fatalf("Internbot memory = %q", got)
 	}
-	if got := personalZaloChatMemory(ctx, cfg, on, req(on), personalZaloERPIdentity{}, models.ChatSessionSourcePersonalZalo); !strings.Contains(got, "<ho_so_khach>") {
-		t.Fatalf("chatbot with the switch on = %q", got)
+	// Enabling the prompt cannot authorize a group with no CRM scope, even
+	// when a profile exists for this same native group ID and channel.
+	if got := personalZaloChatMemory(ctx, cfg, on, req(on), personalZaloERPIdentity{}, models.ChatSessionSourcePersonalZalo); got != "" {
+		t.Fatalf("unlinked group read a profile with the switch on: %q", got)
 	}
 	var sessions []models.ChatSession
 	database.Where("tenant_id = ?", tenant).Order("source, channel_id").Find(&sessions)
@@ -83,6 +85,13 @@ func TestPersonalZaloChatMemoryMySQL(t *testing.T) {
 		if wantCode := map[string]string{off.ID: "KH01", on.ID: ""}[s.ChannelID]; s.CustomerCode != wantCode {
 			t.Fatalf("session %s code = %q, want %q", s.ChannelID, s.CustomerCode, wantCode)
 		}
+	}
+	linked := off
+	linked.Metadata = on.Metadata
+	linkedReq := req(linked)
+	linkedReq.SentAt = now.Add(time.Second)
+	if got := personalZaloChatMemory(ctx, cfg, linked, linkedReq, personalZaloERPIdentity{}, models.ChatSessionSourcePersonalZalo); !strings.Contains(got, "<ho_so_khach>") || !strings.Contains(got, "hay lấy FF399") {
+		t.Fatalf("linked chatbot with the switch on = %q", got)
 	}
 	newGroup := models.CRMGroup{ID: "grp-mem-new", TenantID: tenant, Name: "Minh Phát mới", ZaloGroupID: "5002", ChannelID: off.ID, CustomerCode: "KH01"}
 	if err := database.Create(&newGroup).Error; err != nil {
@@ -127,11 +136,9 @@ func TestPersonalZaloChatMemoryMySQL(t *testing.T) {
 	if err := database.Create(&sharedProfile).Error; err != nil {
 		t.Fatal(err)
 	}
-	offWithSwitch := off
-	offWithSwitch.Metadata = on.Metadata
 	newReq.SentAt = now.Add(1500 * time.Millisecond)
 	for _, source := range []string{models.ChatSessionSourcePersonalZalo, models.ChatSessionSourceInternbot} {
-		if got := personalZaloChatMemory(ctx, cfg, offWithSwitch, newReq, personalZaloERPIdentity{}, source); !strings.Contains(got, "hay hỏi đổi size") {
+		if got := personalZaloChatMemory(ctx, cfg, linked, newReq, personalZaloERPIdentity{}, source); !strings.Contains(got, "hay hỏi đổi size") {
 			t.Fatalf("%s did not read the shared group's own memory: %q", source, got)
 		}
 	}
