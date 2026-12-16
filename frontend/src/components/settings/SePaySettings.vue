@@ -107,14 +107,18 @@
       <div class="text-subtitle-2 font-weight-bold mb-1">Tài khoản SePay đã gửi về</div>
       <div v-if="!data.accounts.length" class="text-body-2 text-medium-emphasis">Chưa có giao dịch nào.</div>
       <v-table v-else density="compact">
-        <thead><tr><th>Ngân hàng</th><th>Tài khoản</th><th>VA</th><th class="text-right">Số giao dịch</th><th>Gần nhất</th></tr></thead>
+        <thead><tr><th>Ngân hàng</th><th>Tài khoản</th><th>VA</th><th class="text-right">Số giao dịch</th><th>Gần nhất</th><th v-if="isOwner">Giao dịch</th></tr></thead>
         <tbody>
           <tr v-for="a in data.accounts" :key="a.gateway + a.account_number + (a.sub_account || '')">
-            <td>{{ a.gateway }}</td>
+            <td><BankLogo :gateway="a.gateway" /></td>
             <td>{{ a.account_number }}</td>
             <td>{{ a.sub_account || '—' }}</td>
             <td class="text-right">{{ a.count }}</td>
             <td>{{ formatTime(a.last_at) }}</td>
+            <td v-if="isOwner">
+              <v-btn size="small" variant="tonal" color="primary" class="text-none"
+                prepend-icon="mdi-format-list-bulleted" @click="selectedAccount = a">Xem giao dịch</v-btn>
+            </td>
           </tr>
         </tbody>
       </v-table>
@@ -132,12 +136,27 @@
         />
       </div>
     </template>
+    <v-dialog v-if="selectedAccount && isOwner" :model-value="true" max-width="1100"
+      @update:model-value="selectedAccount = null">
+      <v-card class="pa-3 pa-sm-6">
+        <div class="d-flex align-center flex-wrap ga-2 mb-4 account-heading">
+          <BankLogo :gateway="selectedAccount.gateway" />
+          <strong>{{ selectedAccount.account_number }}</strong>
+          <span v-if="selectedAccount.sub_account">VA {{ selectedAccount.sub_account }}</span>
+          <v-spacer />
+          <v-btn icon="mdi-close" variant="text" aria-label="Đóng" @click="selectedAccount = null" />
+        </div>
+        <SePayJournal :tenant-id="tenantId" :account="selectedAccount" @deleted="loadAccountsPage(accountPage)" />
+      </v-card>
+    </v-dialog>
     <v-snackbar v-model="copied" timeout="1500" color="success">Đã sao chép</v-snackbar>
   </v-card>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
+import BankLogo from '../ops-report/BankLogo.vue'
+import SePayJournal from '../ops-report/SePayJournal.vue'
 import api from '../../api'
 import { useAuthStore } from '../../stores/auth'
 import { sepayWebhookURL } from '../../utils/sepay-notify'
@@ -159,6 +178,7 @@ interface SettingsData {
   accounts_page?: number
 }
 
+const selectedAccount = ref<SeenAccount | null>(null)
 const accountPageSize = 10
 
 const data = ref<SettingsData | null>(null)
@@ -224,6 +244,7 @@ async function loadAccountsPage(page: number) {
     if (requestId !== loadRequestId || tenantId !== props.tenantId || !data.value) return
     data.value = {
       ...data.value,
+      last_received_at: d.last_received_at,
       accounts: d.accounts,
       accounts_total: d.accounts_total,
       accounts_page: d.accounts_page,
@@ -270,6 +291,7 @@ async function save() {
 }
 
 watch(() => props.tenantId, () => {
+  selectedAccount.value = null
   accountPage.value = 1
   data.value = null
   load()
@@ -278,6 +300,7 @@ onMounted(load)
 </script>
 
 <style scoped>
+.account-heading { overflow-wrap: anywhere; }
 .steps { padding-left: 20px; }
 .steps li { margin-bottom: 4px; }
 .secret { word-break: break-all; font-size: 0.85rem; }

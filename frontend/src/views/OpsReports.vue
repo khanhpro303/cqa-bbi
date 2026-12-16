@@ -1,5 +1,11 @@
 <template>
   <div>
+    <v-tabs v-model="tab" color="primary" class="mb-5 border-b" density="comfortable">
+      <v-tab value="reports" class="text-none">Báo cáo vận hành</v-tab>
+      <v-tab value="journal" class="text-none">Nhật ký thu chi</v-tab>
+    </v-tabs>
+    <SePayJournal v-if="tab === 'journal'" :key="tenantId" :tenant-id="tenantId" />
+    <section v-else>
     <div class="d-flex align-center flex-wrap ga-2 mb-4">
       <h1 class="text-h5 font-weight-bold">Báo cáo vận hành</h1>
       <v-spacer />
@@ -143,6 +149,7 @@
         </v-expansion-panel>
       </v-expansion-panels>
     </template>
+    </section>
   </div>
 </template>
 
@@ -151,6 +158,9 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../api'
 
+import SePayJournal from '../components/ops-report/SePayJournal.vue'
+
+const tab = ref('reports')
 const route = useRoute()
 const router = useRouter()
 const tenantId = computed(() => route.params.tenantId as string)
