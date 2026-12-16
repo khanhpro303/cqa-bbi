@@ -346,7 +346,7 @@ func personalZaloRosterContainsAny(roster personalZaloInternbotGroupSnapshot, gr
 
 var _ cloudifyorders.InternbotDraftSender = (*personalZaloOrderDraftSender)(nil)
 
-func postPersonalZaloOrderDraft(ctx context.Context, baseURL, path string, payload any) error {
+func postPersonalZaloOrderDraft(ctx context.Context, baseURL, path string, payload any, onSent ...func(string)) error {
 	encoded, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -378,6 +378,9 @@ func postPersonalZaloOrderDraft(ctx context.Context, baseURL, path string, paylo
 	_ = json.Unmarshal(raw, &response)
 	switch resp.StatusCode {
 	case http.StatusNoContent:
+		for _, notify := range onSent {
+			notify(resp.Header.Get("X-Zalo-Message-Id"))
+		}
 		return nil
 	case http.StatusUnprocessableEntity:
 		return cloudifyorders.ErrInternbotDraftDeliveryUnknown

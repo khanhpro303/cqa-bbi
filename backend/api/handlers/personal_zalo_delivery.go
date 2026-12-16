@@ -53,8 +53,12 @@ func writePersonalZaloDirectReply(c *gin.Context, key string, req personalZaloCh
 		c.Status(http.StatusServiceUnavailable)
 		return
 	}
+	bindingReq := req
+	if req.replyBindingMessageID != "" {
+		bindingReq.MessageID, bindingReq.SentAt = req.replyBindingMessageID, req.replyBindingSentAt
+	}
 	claims := personalZaloDeliveryClaims{
-		RegisteredClaims: jwt.RegisteredClaims{Subject: personalZaloDeliveryBinding(req), ExpiresAt: jwt.NewNumericDate(time.Now().Add(15 * time.Minute))},
+		RegisteredClaims: jwt.RegisteredClaims{Subject: personalZaloDeliveryBinding(bindingReq), ExpiresAt: jwt.NewNumericDate(time.Now().Add(15 * time.Minute))},
 		Role:             identity.AgentType, IdentityID: identity.ID, Permissions: grant.grantHash,
 		TextDigest: personalZaloIdentityDigest(response["reply"].(string)),
 	}

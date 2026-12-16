@@ -1443,8 +1443,9 @@ export class ZaloAccountPool {
         invoked = true;
         // zca-js thread types: 0 user, 1 group.
         const threadType = direct ? 0 : 1;
+        let sent: ZaloSendReceipt | undefined;
         if (input.image && input.filename) {
-          await instance.api.sendMessage({
+          sent = await instance.api.sendMessage({
             msg: input.caption,
             attachments: [{
               data: input.image,
@@ -1453,13 +1454,18 @@ export class ZaloAccountPool {
             }],
           }, input.groupId, threadType);
         } else {
-          await instance.api.sendMessage(input.caption, input.groupId, threadType);
+          sent = await instance.api.sendMessage(input.caption, input.groupId, threadType);
         }
+        const receipt = input.image ? sent?.attachment?.[0] : sent?.message;
+        const rawMessageId = direct ? String(receipt?.msgId ?? '') : '';
+        const messageId = outboundMessageId.test(rawMessageId) && /[1-9]/.test(rawMessageId) ? rawMessageId : undefined;
+        if (messageId) chatbot.guards.directEchoIds.recordSent(chatbotThreadKey('user', input.groupId), messageId);
         await this.store.completeOrderDraftDelivery(
           accountId,
           input.deliveryId,
           this.orderDraftAttemptOwner,
           'sent',
+          messageId,
         );
         outcome = 'sent';
       });

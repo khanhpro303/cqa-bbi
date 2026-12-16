@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"io"
 	"net/http"
 	"os"
@@ -83,6 +84,10 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	}
 	agentsOn := false
 	approvedCustomer := false
+	ownerScope := ""
+	ownerLookupChecks := 0
+	ownerNoticeReply := false
+	approvedOnOtherOA := false
 	audience := agents.AudienceCustomer
 	var agentTools []string
 	err = database.Callback().Query().After("gorm:query").Register("test:oa-guest-knowledge", func(tx *gorm.DB) {
@@ -98,7 +103,13 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		case *models.ZaloWhitelist:
 			_ = tx.AddError(gorm.ErrRecordNotFound)
 		case *models.ZaloCustomer:
-			if approvedCustomer {
+			if approvedOnOtherOA {
+				if sql := tx.Statement.SQL.String(); !strings.Contains(sql, "zalo_oa_channel_id = ? AND zalo_oa_account_id = ?") ||
+					!slices.Contains(tx.Statement.Vars, any(channelID)) || !slices.Contains(tx.Statement.Vars, any(oaID)) {
+					t.Errorf("customer lookup did not bind the exact OA: %s %v", sql, tx.Statement.Vars)
+				}
+				_ = tx.AddError(gorm.ErrRecordNotFound)
+			} else if approvedCustomer {
 				*row = models.ZaloCustomer{ID: "customer", TenantID: tenantID, ZaloUserID: senderID, Name: "Khách thử", Status: "approved"}
 			} else {
 				_ = tx.AddError(gorm.ErrRecordNotFound)
@@ -109,7 +120,11 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 					t.Errorf("OA original lookup missing scope value %q: %v", value, tx.Statement.Vars)
 				}
 			}
-			*row = models.Message{Content: originalText, ContentType: "text", SenderName: "Nhân viên thử"}
+			if ownerNoticeReply {
+				*row = models.Message{Content: cloudifyorders.OwnerNoticePrefix + " Đơn hàng mẫu", ContentType: "text", SenderExternalID: oaID, SenderName: "OA"}
+			} else {
+				*row = models.Message{Content: originalText, ContentType: "text", SenderName: "Nhân viên thử"}
+			}
 		case *[]models.AppSetting:
 			*row = settings
 		case *models.AppSetting:
@@ -128,6 +143,19 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 				SystemPrompt: "Tư vấn bảo hành.", Tools: agentTools, KnowledgeTags: []string{"bảo hành"}}.ApplyTo(&agent)
 			agent.ID, agent.TenantID = "agent", tenantID
 			*row = []models.AIAgent{agent}
+		case *int64:
+			sql := tx.Statement.SQL.String()
+			if strings.Contains(sql, "crm_group_owners") && ownerScope != "" {
+				ownerLookupChecks++
+				for _, value := range []string{tenantID, channelID, oaID, senderID} {
+					if !slices.Contains(tx.Statement.Vars, any(value)) {
+						t.Errorf("private-only owner lookup missing scope value %q: %v", value, tx.Statement.Vars)
+					}
+				}
+				if ownerScope == "same-oa" {
+					*row, tx.RowsAffected = 1, 1
+				}
+			}
 		}
 	})
 	if err != nil {
@@ -294,8 +322,8 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 			}
 			return casework.ReplyResult{Matched: true}, nil
 		}
-		approvedCustomer, failNetwork = true, true
-		defer func() { approvedCustomer, failNetwork = false, false }()
+		approvedCustomer, failNetwork, ownerScope, ownerLookupChecks = true, true, "same-oa", 0
+		defer func() { approvedCustomer, failNetwork, ownerScope = false, false, "" }()
 		flowCalls, replies = 0, nil
 		payload := ZaloWebhookPayload{
 			AppID: "app", Timestamp: strconv.FormatInt(time.Now().UnixMilli(), 10),
@@ -311,7 +339,7 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 		if err := handle(t.Context(), task); err != nil {
 			t.Fatal(err)
 		}
-		if gotOriginal != originalID || gotLegacyTurn == "" || flowCalls != 0 || len(replies) != 0 {
+		if gotOriginal != originalID || gotLegacyTurn == "" || flowCalls != 0 || len(replies) != 0 || ownerLookupChecks != 1 {
 			t.Fatalf("original=%q legacy=%q flow=%d replies=%v", gotOriginal, gotLegacyTurn, flowCalls, replies)
 		}
 	}
@@ -321,6 +349,44 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	// which answered before checking any session.
 	send(question, "user_send_text", true)
 	assertResult(question, "", 0)
+
+	for _, tc := range []struct {
+		name, scope string
+	}{
+		{"selected private recipient stays notification-only", "same-oa"},
+		{"same Zalo UID selected on another OA gets no scope here", "other-oa"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ownerScope, ownerLookupChecks = tc.scope, 0
+			defer func() { ownerScope = "" }()
+			resetResult()
+			send(question, "user_send_text", true)
+			assertResult(question, "", 0)
+			if ownerLookupChecks != 1 {
+				t.Fatalf("private-only owner lookups = %d, want 1", ownerLookupChecks)
+			}
+			select {
+			case row := <-usageLogs:
+				t.Fatalf("notification-only recipient logged AI usage: %+v", row)
+			default:
+			}
+		})
+	}
+	t.Run("an approved identity on another OA cannot unlock a selected recipient", func(t *testing.T) {
+		ownerScope, approvedOnOtherOA = "same-oa", true
+		defer func() { ownerScope, approvedOnOtherOA = "", false }()
+		resetResult()
+		send(question, "user_send_text", true)
+		assertResult(question, "", 0)
+	})
+
+	t.Run("approved customer reply to automated order notice stays silent", func(t *testing.T) {
+		approvedCustomer, ownerNoticeReply = true, true
+		defer func() { approvedCustomer, ownerNoticeReply = false, false }()
+		resetResult()
+		send("Dạ em thấy rồi", "user_send_text", true)
+		assertResult("Dạ em thấy rồi", "", 0)
+	})
 
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {
@@ -369,6 +435,13 @@ func TestZaloOAGuestDirectMessageUsesPublicKnowledgeOnly(t *testing.T) {
 	if ttl := client.PTTL(t.Context(), guestKey).Val(); ttl <= 0 || ttl > 30*time.Minute {
 		t.Fatalf("guest session TTL = %v", ttl)
 	}
+	t.Run("selected owner stays silent even in an open guest session", func(t *testing.T) {
+		ownerScope = "same-oa"
+		defer func() { ownerScope = "" }()
+		resetResult()
+		send(question, "user_send_text", true)
+		assertResult(question, "", 0)
+	})
 	resetResult()
 	sendAt(question, "user_send_text", true, openedAt.Add(-time.Second))
 	assertResult(question, "", 0)
