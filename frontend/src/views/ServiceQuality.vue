@@ -28,7 +28,7 @@
         >
           {{ t('sq_response_threshold') }}
         </v-btn>
-        <v-btn color="primary" prepend-icon="mdi-refresh" :loading="loading" @click="loadReport(true)">
+        <v-btn color="primary" prepend-icon="mdi-refresh" :loading="loading" @click="loadReport(true, reportScope)">
           {{ t('sq_refresh') }}
         </v-btn>
       </div>
@@ -48,8 +48,9 @@
             hide-details
             class="sq-channel-select"
           />
-          <v-text-field v-model="dateFrom" :label="t('sq_date_from')" type="date" density="compact" variant="outlined" hide-details class="sq-date-input" />
-          <v-text-field v-model="dateTo" :label="t('sq_date_to')" type="date" density="compact" variant="outlined" hide-details class="sq-date-input" />
+          <v-text-field v-model="dateFrom" :label="t('sq_date_from')" type="date" density="compact" variant="outlined" hide-details class="sq-date-input" :disabled="allTime" />
+          <v-text-field v-model="dateTo" :label="t('sq_date_to')" type="date" density="compact" variant="outlined" hide-details class="sq-date-input" :disabled="allTime" />
+          <v-switch v-model="allTime" :label="t('sq_all_time')" color="primary" density="compact" hide-details class="sq-all-time-switch" />
           <v-btn variant="tonal" color="primary" prepend-icon="mdi-filter" class="sq-apply-btn" :disabled="!dateRangeValid" @click="loadReport(true)">
             {{ t('sq_apply') }}
           </v-btn>
@@ -57,7 +58,7 @@
           <v-spacer />
           <div class="dashboard-filter-meta">
             <span v-if="report" class="text-caption text-medium-emphasis">
-              {{ t('sq_updated', { date: formatDateTime(report.generated_at), timezone: report.policy.timezone }) }}
+              {{ t(autoRefreshEnabled ? 'sq_updated' : 'sq_updated_manual', { date: formatDateTime(report.generated_at), timezone: report.policy.timezone }) }}
             </span>
             <div class="dashboard-notice-actions">
               <v-menu location="bottom end" :offset="8" :close-on-content-click="false">
@@ -118,10 +119,13 @@
     <MetaLabelsPanel class="mb-6" />
 
     <v-progress-linear v-if="loading && report" indeterminate color="primary" class="mb-3" />
+    <v-alert v-if="loading && loadedBatchCount" type="info" variant="tonal" density="compact" class="mb-3">
+      {{ t('sq_loading_batches', { count: loadedBatchCount }) }}
+    </v-alert>
 
     <v-alert v-if="errorMessage" type="error" variant="tonal" class="mb-4" closable @click:close="errorMessage = ''">
       <div>{{ errorMessage }}</div>
-      <v-btn class="mt-2" size="small" variant="outlined" @click="loadReport(true)">{{ t('sq_retry') }}</v-btn>
+      <v-btn class="mt-2" size="small" variant="outlined" @click="loadReport(true, reportScope)">{{ t('sq_retry') }}</v-btn>
     </v-alert>
 
     <template v-if="loading && !report">
@@ -179,7 +183,7 @@
           </v-card>
         </v-col>
         <v-col cols="12" md="6">
-          <ServiceQualityCharts :rows="report.rows" :from="report.from" :to="report.to" :tenant-id="tenantId" :report-version="report.generated_at" :product-grouping-enabled="report.product_grouping_enabled" :product-grouping-version="report.product_grouping_version" :scope="reportScope" @refresh-report="loadReport(true)" />
+          <ServiceQualityCharts :rows="report.rows" :from="report.from" :to="report.to" :tenant-id="tenantId" :report-version="report.generated_at" :product-grouping-enabled="report.product_grouping_enabled" :product-grouping-version="report.product_grouping_version" :scope="reportScope" :lead-quality="insightAggregates.leadQuality" :allow-report-refresh="autoRefreshEnabled && !scopeChanged && !loading" @refresh-report="refreshReportForChart" />
         </v-col>
       </v-row>
 
@@ -260,6 +264,7 @@
           :items="filteredRows"
           item-value="conversation_id"
           :items-per-page="20"
+          :items-per-page-options="[20, 50, 100]"
           :no-data-text="t('sq_no_conversations')"
           hover
         >
@@ -494,18 +499,24 @@
 
           <v-divider class="my-4" />
           <div class="text-subtitle-2 font-weight-bold mb-2">{{ t('sq_turns') }}</div>
+          <v-progress-linear v-if="loadingDeferredTurns" indeterminate color="primary" class="mb-2" />
+          <v-alert v-if="deferredTurnsError" type="error" variant="tonal" density="compact" class="mb-2">
+            {{ deferredTurnsError }}
+            <v-btn size="small" variant="text" @click="loadDeferredTurns(selectedRow)">{{ t('sq_retry') }}</v-btn>
+          </v-alert>
           <v-table density="compact">
             <thead><tr><th>{{ t('sq_started') }}</th><th>{{ t('sq_status') }}</th><th>{{ t('sq_working_time') }}</th><th>{{ t('sq_customer_messages') }}</th></tr></thead>
             <tbody>
-              <tr v-for="(turn, index) in selectedRow.turns" :key="index">
+              <tr v-for="(turn, index) in visibleTurns" :key="index">
                 <td>{{ formatDateTime(turn.started_at) }}</td>
                 <td>{{ statusLabel(turn.status) }}</td>
                 <td>{{ formatDuration(turn.seconds) }}</td>
                 <td>{{ turn.customer_messages }}</td>
               </tr>
-              <tr v-if="!selectedRow.turns.length"><td colspan="4" class="text-medium-emphasis text-center py-4">{{ t('sq_no_turns') }}</td></tr>
+              <tr v-if="!selectedRow.turns.length && !selectedRow.turns_deferred"><td colspan="4" class="text-medium-emphasis text-center py-4">{{ t('sq_no_turns') }}</td></tr>
             </tbody>
           </v-table>
+          <v-pagination v-if="selectedRow.turns.length > turnsPerPage" v-model="turnPage" :length="Math.ceil(selectedRow.turns.length / turnsPerPage)" density="compact" />
         </v-card-text>
         <v-card-actions>
           <span v-if="selectedRow.resolution_note" class="text-caption text-medium-emphasis px-2">{{ t('sq_resolution_note', { note: selectedRow.resolution_note }) }}</span>
@@ -584,7 +595,7 @@ import ServiceQualityCharts from '../components/ServiceQualityCharts.vue'
 import InsightWordcloudPanel from '../components/InsightWordcloudPanel.vue'
 import EvidenceTranscript from '../components/EvidenceTranscript.vue'
 import { useEvidenceChannels } from '../composables/useEvidenceChannels'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -634,6 +645,7 @@ interface Row {
   status: ServiceQualityStatus
   waiting?: Turn
   turns: Turn[]
+  turns_deferred?: boolean
   insight?: ConversationInsight
   insight_at?: string
   insight_job_id?: string
@@ -686,6 +698,10 @@ interface Report {
   rows: Row[]
   invalid_timestamps: number
   conversations_scanned: number
+  messages_scanned?: number
+  answer_seconds?: number[]
+  first_answer_seconds?: number[]
+  next_cursor?: string
 }
 
 const { t, locale } = useI18n()
@@ -695,7 +711,7 @@ const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
 const { ensureEvidenceChannels, evidenceChannel } = useEvidenceChannels(tenantId)
 const loading = ref(false)
-const report = ref<Report | null>(null)
+const report = shallowRef<Report | null>(null)
 const reportScope = ref({ from: '', to: '', channel_id: '' })
 const pageCatalog = ref<Page[]>([])
 const errorMessage = ref('')
@@ -735,7 +751,20 @@ function localDate(offsetDays = 0) {
 
 const dateFrom = ref(localDate(-6))
 const dateTo = ref(localDate())
-const dateRangeValid = computed(() => Boolean(dateFrom.value && dateTo.value && dateFrom.value <= dateTo.value))
+const allTime = ref(false)
+const loadedBatchCount = ref(0)
+const autoRefreshEnabled = ref(false)
+const draftScope = computed(() => ({
+  channel_id: channelId.value,
+  from: allTime.value ? 'all' : dateFrom.value,
+  to: allTime.value ? '' : dateTo.value,
+}))
+const scopeChanged = computed(() => draftScope.value.channel_id !== reportScope.value.channel_id
+  || draftScope.value.from !== reportScope.value.from || draftScope.value.to !== reportScope.value.to)
+function validRange({ from, to }: { from: string; to: string }) {
+  return from === 'all' ? !to : Boolean(from && to && from <= to)
+}
+const dateRangeValid = computed(() => validRange(draftScope.value))
 const canViewMessages = computed(() => authStore.canView('messages'))
 const canResolve = computed(() => authStore.canEdit('service_quality'))
 const canEditPolicy = computed(() => authStore.canEdit('settings'))
@@ -762,7 +791,7 @@ const headers = computed(() => [
 ])
 
 const filteredRows = computed(() => {
-  const term = search.value.trim().toLocaleLowerCase(locale.value)
+  const term = (search.value || '').trim().toLocaleLowerCase(locale.value)
   return (report.value?.rows || []).filter(row => {
     if (statusFilter.value !== 'all' && row.status !== statusFilter.value) return false
     if (!term) return true
@@ -829,33 +858,165 @@ const policyValid = computed(() => {
     && (p.all_day || p.work_start < p.work_end) && p.target_minutes >= 1 && p.overdue_minutes >= p.target_minutes && p.overdue_minutes <= 1440)
 })
 
-async function loadReport(force = false) {
-  if (!dateRangeValid.value) return
+async function loadReport(force = false, requestedScope = draftScope.value) {
+  if (!validRange(requestedScope)) return
   if (loading.value && !force) return
   if (force) activeController?.abort()
   const controller = new AbortController()
   activeController = controller
   const sequence = ++requestSequence
   loading.value = true
+  loadedBatchCount.value = 0
   errorMessage.value = ''
-  const scope = { channel_id: channelId.value, from: dateFrom.value, to: dateTo.value }
+  const scope = { ...requestedScope }
+  const targetTenant = tenantId.value
+  autoRefreshEnabled.value = false
+  const appliedScopeChanged = scope.channel_id !== reportScope.value.channel_id
+    || scope.from !== reportScope.value.from || scope.to !== reportScope.value.to
+  reportScope.value = scope
+  if (appliedScopeChanged) {
+    report.value = null
+    conversationPage.value = 1
+  }
   try {
-    const { data } = await api.get<Report>(`/tenants/${tenantId.value}/service-quality`, {
-      params: scope,
-      signal: controller.signal,
-    })
-    if (sequence !== requestSequence) return
-    reportScope.value = scope
+    const batches: Report[] = []
+    const seenCursors = new Set<string>()
+    let cursor = ''
+    let asOf = ''
+    do {
+      const data = await loadReportBatch(targetTenant, scope, cursor, asOf, controller.signal)
+      if (sequence !== requestSequence || controller.signal.aborted || targetTenant !== tenantId.value) return
+      const first = batches[0]
+      if (first && (first.generated_at !== data.generated_at || first.from !== data.from || first.to !== data.to
+        || JSON.stringify(first.policy) !== JSON.stringify(data.policy))) throw new Error('Report scope changed')
+      if (data.next_cursor) {
+        if (seenCursors.has(data.next_cursor)) throw new Error('Repeated report cursor')
+        seenCursors.add(data.next_cursor)
+      }
+      if ((first || data.next_cursor) && (data.answer_seconds?.length ?? 0) !== data.summary.answered) {
+        throw new Error('Incomplete response samples')
+      }
+      batches.push(data)
+      loadedBatchCount.value = batches.length
+      asOf ||= data.generated_at
+      cursor = data.next_cursor || ''
+    } while (cursor)
+    const data = mergeReportBatches(batches)
+    if (!data || sequence !== requestSequence) return
     report.value = data
     pageCatalog.value = data.pages
-    if (channelId.value && !data.pages.some(page => page.id === channelId.value)) channelId.value = ''
+    autoRefreshEnabled.value = batches.length === 1 && (data.messages_scanned ?? 0) < 100_000 && !isLongRange(scope.from, scope.to)
+    if (channelId.value === scope.channel_id && channelId.value && !data.pages.some(page => page.id === channelId.value)) channelId.value = ''
   } catch (error: any) {
     if (error?.code === 'ERR_CANCELED' || sequence !== requestSequence) return
     report.value = null
     if (Array.isArray(error?.response?.data?.pages)) pageCatalog.value = error.response.data.pages
     errorMessage.value = error?.response?.data?.error || t('sq_load_error')
   } finally {
-    if (sequence === requestSequence) loading.value = false
+    if (sequence === requestSequence) {
+      loading.value = false
+      loadedBatchCount.value = 0
+    }
+  }
+}
+
+const maxBatchRetryDelayMs = 65_000
+
+function retryDelayMs(error: any) {
+  const headers = error?.response?.headers
+  const value = headers?.['retry-after'] ?? headers?.get?.('retry-after')
+  if (typeof value !== 'string' && typeof value !== 'number') return 1_000
+  const seconds = Number(value)
+  if (Number.isFinite(seconds)) return Math.min(maxBatchRetryDelayMs, Math.max(0, seconds * 1_000))
+  const date = Date.parse(String(value))
+  return Number.isFinite(date) ? Math.min(maxBatchRetryDelayMs, Math.max(0, date - Date.now())) : 1_000
+}
+
+function abortableDelay(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'))
+      return
+    }
+    const onAbort = () => {
+      window.clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function loadReportBatch(targetTenant: string, scope: { from: string; to: string; channel_id: string }, cursor: string, asOf: string, signal: AbortSignal) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const { data } = await api.get<Report>(`/tenants/${targetTenant}/service-quality`, {
+        params: { ...scope, batch: 1, ...(cursor ? { cursor, as_of: asOf } : {}) },
+        signal,
+      })
+      return data
+    } catch (error: any) {
+      const status = error?.response?.status
+      if (attempt || (status !== 429 && status !== 503)) throw error
+      await abortableDelay(retryDelayMs(error), signal)
+    }
+  }
+  throw new Error('report batch retry exhausted')
+}
+
+function refreshReportForChart(manual = false) {
+  if (loading.value || (!manual && (scopeChanged.value || !autoRefreshEnabled.value))) return
+  void loadReport(true, reportScope.value)
+}
+
+function isLongRange(from: string, to: string) {
+  if (from === 'all') return true
+  const start = new Date(`${from}T00:00:00Z`).getTime()
+  const end = new Date(`${to}T00:00:00Z`).getTime()
+  return Number.isFinite(start) && Number.isFinite(end) && end - start >= 31 * 86_400_000
+}
+
+function nearestRank(values: number[], quantile: number): number | null {
+  if (!values.length) return null
+  return values[Math.ceil(quantile * values.length) - 1]!
+}
+
+function mergeReportBatches(batches: Report[]): Report | null {
+  if (!batches.length) return null
+  const first = batches[0]!
+  const base = { ...first, next_cursor: undefined, answer_seconds: undefined, first_answer_seconds: undefined }
+  if (batches.length === 1) return base
+  const rows = batches.flatMap(batch => batch.rows)
+  rows.sort((a, b) => {
+    if (a.waiting && b.waiting) return b.waiting.seconds - a.waiting.seconds || a.conversation_id.localeCompare(b.conversation_id)
+    if (a.waiting) return -1
+    if (b.waiting) return 1
+    return a.conversation_id.localeCompare(b.conversation_id)
+  })
+  const answerSeconds = batches.flatMap(batch => batch.answer_seconds || []).sort((a, b) => a - b)
+  const firstAnswerSeconds = batches.flatMap(batch => batch.first_answer_seconds || []).sort((a, b) => a - b)
+  const summary = batches.reduce((total, batch) => ({
+    ...total,
+    answered: total.answered + batch.summary.answered,
+    on_time: total.on_time + batch.summary.on_time,
+    waiting: total.waiting + batch.summary.waiting,
+    overdue: total.overdue + batch.summary.overdue,
+    resolved: total.resolved + batch.summary.resolved,
+  }), { ...first.summary, answered: 0, on_time: 0, waiting: 0, overdue: 0, resolved: 0 })
+  summary.on_time_percent = summary.answered ? summary.on_time * 100 / summary.answered : null
+  summary.median_seconds = nearestRank(answerSeconds, 0.5)
+  summary.p90_seconds = nearestRank(answerSeconds, 0.9)
+  summary.first_median_seconds = nearestRank(firstAnswerSeconds, 0.5)
+  return {
+    ...base,
+    rows,
+    summary,
+    invalid_timestamps: batches.reduce((total, batch) => total + batch.invalid_timestamps, 0),
+    conversations_scanned: batches.reduce((total, batch) => total + batch.conversations_scanned, 0),
+    messages_scanned: batches.reduce((total, batch) => total + (batch.messages_scanned ?? 0), 0),
   }
 }
 
@@ -869,34 +1030,93 @@ interface ConversationMsg {
 
 const detailMessages = ref<Record<string, ConversationMsg>>({})
 const loadingDetailMessages = ref(false)
+const loadingDeferredTurns = ref(false)
+const deferredTurnsError = ref('')
+const turnsPerPage = 30
+const turnPage = ref(1)
+const visibleTurns = computed(() => selectedRow.value?.turns.slice((turnPage.value - 1) * turnsPerPage, turnPage.value * turnsPerPage))
+let detailController: AbortController | undefined
+watch(detailDialog, open => {
+  if (!open) detailController?.abort()
+})
 
-async function fetchConversationMessagesForDetail(conversationId: string) {
-  if (!conversationId || !tenantId.value) return
+async function loadDeferredTurns(row: Row) {
+  if (!row.turns_deferred || !report.value) return
+  const signal = detailController?.signal
+  const targetTenant = tenantId.value
+  const targetConversation = row.conversation_id
+  const targetReport = report.value.generated_at
+  loadingDeferredTurns.value = true
+  deferredTurnsError.value = ''
+  try {
+    const { data } = await api.get<Report>(`/tenants/${targetTenant}/service-quality`, {
+      params: { ...reportScope.value, conversation_id: targetConversation, as_of: targetReport },
+      signal,
+    })
+    const fullRow = data.rows.find(item => item.conversation_id === targetConversation)
+    if (signal?.aborted || tenantId.value !== targetTenant || selectedRow.value?.conversation_id !== targetConversation) return
+    if (!fullRow || data.generated_at !== targetReport || JSON.stringify(data.policy) !== JSON.stringify(report.value?.policy)) {
+      throw new Error('Missing or outdated conversation details')
+    }
+    selectedRow.value = { ...selectedRow.value, turns: fullRow.turns, turns_deferred: false }
+  } catch {
+    if (!signal?.aborted && tenantId.value === targetTenant && selectedRow.value?.conversation_id === targetConversation) {
+      deferredTurnsError.value = t('sq_turns_load_error')
+    }
+  } finally {
+    if (!signal?.aborted) loadingDeferredTurns.value = false
+  }
+}
+
+function missingOrderEvidenceIDs(row: Row) {
+  const ids = new Set<string>()
+  for (const order of row.insight?.order_outcomes || []) {
+    if (!order.confirmation_evidence?.trim() && order.confirmation_message_id) ids.add(order.confirmation_message_id)
+    if (!order.amount_evidence?.trim() && order.amount_message_id) ids.add(order.amount_message_id)
+    if (!order.confirmation_evidence?.trim()) {
+      for (const id of order.evidence_message_ids || []) ids.add(id)
+    }
+  }
+  return [...ids]
+}
+
+async function fetchConversationMessagesForDetail(row: Row) {
+  const ids = missingOrderEvidenceIDs(row)
+  if (!row.conversation_id || !tenantId.value || !ids.length) return
+  const signal = detailController?.signal
   loadingDetailMessages.value = true
   try {
-    const { data } = await api.get<{ messages: ConversationMsg[] }>(
-      `/tenants/${tenantId.value}/conversations/${conversationId}/messages`
-    )
-    if (data?.messages) {
-      const map: Record<string, ConversationMsg> = {}
-      for (const msg of data.messages) {
+    const map: Record<string, ConversationMsg> = {}
+    for (let start = 0; start < ids.length; start += 50) {
+      const { data } = await api.get<{ messages: ConversationMsg[] }>(
+        `/tenants/${tenantId.value}/conversations/${row.conversation_id}/messages`,
+        { params: { message_ids: ids.slice(start, start + 50).join(',') }, signal },
+      )
+      if (signal?.aborted) return
+      for (const msg of data.messages || []) {
         map[msg.id] = msg
       }
-      detailMessages.value = map
     }
+    detailMessages.value = map
   } catch {
     // Non-blocking fallback
   } finally {
-    loadingDetailMessages.value = false
+    if (!signal?.aborted) loadingDetailMessages.value = false
   }
 }
 
 function openDetail(row: Row) {
-  selectedRow.value = row
+  detailController?.abort()
+  detailController = new AbortController()
+  turnPage.value = 1
+  selectedRow.value = { ...row }
   detailMessages.value = {}
+  deferredTurnsError.value = ''
+  loadingDeferredTurns.value = false
   detailDialog.value = true
-  if (canViewMessages.value && row.conversation_id) {
-    void fetchConversationMessagesForDetail(row.conversation_id)
+  if (row.turns_deferred) void loadDeferredTurns(row)
+  if (canViewMessages.value) {
+    void fetchConversationMessagesForDetail(row)
   }
 }
 
@@ -1045,14 +1265,14 @@ async function resolveConversation() {
     if (tenantId.value !== targetTenant) return
     resolveDialog.value = false
     showSnack(t('sq_resolve_success'), 'success')
-    await loadReport(true)
+    await loadReport(true, reportScope.value)
   } catch (error: any) {
     if (tenantId.value !== targetTenant) return
     const conflict = error?.response?.status === 409
     showSnack(error?.response?.data?.error || t('sq_resolve_error'), 'error')
     if (conflict) {
       resolveDialog.value = false
-      await loadReport(true)
+      await loadReport(true, reportScope.value)
     }
   } finally {
     resolving.value = false
@@ -1097,12 +1317,13 @@ async function reanalyseCurrentRow() {
       selectedRow.value.insight_at = data.insight_at
       selectedRow.value.insight_stale = data.insight_stale
 
-      const rowIndex = report.value?.rows.findIndex((r) => r.conversation_id === targetConversationId)
-      if (rowIndex != null && rowIndex >= 0 && report.value) {
-        report.value.rows[rowIndex].insight = data.insight
-        report.value.rows[rowIndex].insight_job_id = data.insight_job_id
-        report.value.rows[rowIndex].insight_at = data.insight_at
-        report.value.rows[rowIndex].insight_stale = data.insight_stale
+      if (report.value) {
+        report.value = {
+          ...report.value,
+          rows: report.value.rows.map(row => row.conversation_id === targetConversationId
+            ? { ...row, insight: data.insight, insight_job_id: data.insight_job_id, insight_at: data.insight_at, insight_stale: data.insight_stale }
+            : row),
+        }
       }
     }
     showSnack(t('sq_reanalyse_success'), 'success')
@@ -1129,7 +1350,7 @@ async function savePolicy() {
     if (tenantId.value !== targetTenant) return
     policyDialog.value = false
     showSnack(t('sq_policy_success'), 'success')
-    await loadReport(true)
+    await loadReport(true, reportScope.value)
   } catch (error: any) {
     if (tenantId.value !== targetTenant) return
     showSnack(error?.response?.data?.error || t('sq_policy_error'), 'error')
@@ -1240,18 +1461,25 @@ watch(tenantId, () => {
   resolveTarget.value = null
   channelId.value = ''
   statusFilter.value = 'all'
+  allTime.value = false
+  dateFrom.value = localDate(-6)
+  dateTo.value = localDate()
+  detailController?.abort()
   loadReport(true)
 })
 
 onMounted(() => {
   loadReport(true)
   ensureEvidenceChannels()
-  refreshTimer = window.setInterval(() => loadReport(false), 60_000)
+  refreshTimer = window.setInterval(() => {
+    if (autoRefreshEnabled.value && !scopeChanged.value && !detailDialog.value && !document.hidden) loadReport(false)
+  }, 60_000)
 })
 
 onBeforeUnmount(() => {
   requestSequence++
   activeController?.abort()
+  detailController?.abort()
   if (refreshTimer) window.clearInterval(refreshTimer)
 })
 </script>

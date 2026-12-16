@@ -102,14 +102,17 @@ describe('InsightWordcloudPanel', () => {
     expect(sourceIds(wrapper)).toEqual(['Khách a'])
   })
 
-  it('caps the cloud at 40 words but shows every keyword and its count in segment detail', async () => {
+  it('caps the cloud at 40 words and paginates every keyword with its count', async () => {
     const items = Array.from({ length: 43 }, (_, index) => keyword(`keyword-${index}`, `Keyword ${index}`, index === 42 ? ['a', 'b'] : ['a']))
     const { wrapper } = await render(items)
     expect(wrapper.findAll('.cloud-word')).toHaveLength(40)
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     await wrapper.get('.segment-heading').trigger('click')
-    expect(wrapper.findAll('.keyword-row')).toHaveLength(43)
-    const last = wrapper.findAll('.keyword-row')[42]!
+    expect(wrapper.findAll('.keyword-row')).toHaveLength(25)
+    expect(wrapper.get('.keyword-prev').attributes('disabled')).toBeDefined()
+    await wrapper.get('.keyword-next').trigger('click')
+    expect(wrapper.findAll('.keyword-row')).toHaveLength(18)
+    const last = wrapper.findAll('.keyword-row')[17]!
     expect(last.get('span').text()).toBe('Keyword 42')
     expect(last.get('strong').text()).toBe('2')
     await last.trigger('click')
@@ -124,6 +127,16 @@ describe('InsightWordcloudPanel', () => {
     const count = wrapper.get('.keyword-count')
     expect(count.text()).toBe('47')
     expect(insightWordcloudPanelSource).toMatch(/\.keyword-count\s*\{[^}]*flex:\s*0 0 auto;[^}]*white-space:\s*nowrap;/)
+  })
+
+  it('opens the keyword page containing a selected cloud word', async () => {
+    const items = Array.from({ length: 40 }, (_, index) => keyword(`keyword-${index}`, `Keyword ${index}`, ['a']))
+    const { wrapper } = await render(items)
+    await wrapper.findAll('.cloud-word')[39]!.trigger('click')
+
+    expect(wrapper.get('.keyword-row.selected').text()).toBe('Keyword 391')
+    expect(wrapper.findAll('.keyword-row')).toHaveLength(15)
+    expect(wrapper.get('.keyword-prev').attributes('disabled')).toBeUndefined()
   })
 
   it('keeps the keyword search field at its compact intrinsic height', () => {
@@ -171,8 +184,13 @@ describe('InsightWordcloudPanel', () => {
     await toggle.trigger('click')
     await flushPromises()
 
-    expect(api.get).toHaveBeenCalledWith('/tenants/tenant-one/conversations/a/messages')
-    expect(api.get).toHaveBeenCalledWith('/tenants/tenant-one/conversations/a/evaluations')
+    expect(api.get).toHaveBeenCalledWith('/tenants/tenant-one/conversations/a/messages', expect.objectContaining({
+      params: { transcript_page: 1 },
+      signal: expect.any(AbortSignal),
+    }))
+    expect(api.get).toHaveBeenCalledWith('/tenants/tenant-one/conversations/a/evaluations', expect.objectContaining({
+      signal: expect.any(AbortSignal),
+    }))
     expect(toggle.attributes('aria-expanded')).toBe('true')
     expect(wrapper.get('.chat-transcript').text()).toContain('Cho mình hỏi giá')
     expect(wrapper.get('.chat-transcript').text()).toContain('Dạ sản phẩm có giá 500.000đ')
@@ -182,7 +200,77 @@ describe('InsightWordcloudPanel', () => {
     await toggle.trigger('click')
     await toggle.trigger('click')
     await flushPromises()
-    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(api.get).toHaveBeenCalledTimes(4)
+  })
+
+  it('paginates source cards and collapses detail when moving to another page', async () => {
+    const conversations = Array.from({ length: 23 }, (_, index) => conversation(`c${index}`))
+    const { wrapper } = await render([keyword('order', 'Đặt hàng', conversations.map(row => row.conversation_id))], conversations)
+    await wrapper.get('.segment-heading').trigger('click')
+
+    expect(sourceIds(wrapper)).toEqual(conversations.slice(0, 10).map(row => row.customer_name))
+    await wrapper.get('.conversation-toggle').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.conversation-detail').exists()).toBe(true)
+
+    await wrapper.get('.conversation-next').trigger('click')
+    expect(sourceIds(wrapper)).toEqual(conversations.slice(10, 20).map(row => row.customer_name))
+    expect(wrapper.find('.conversation-detail').exists()).toBe(false)
+    await wrapper.get('.conversation-next').trigger('click')
+    expect(sourceIds(wrapper)).toEqual(conversations.slice(20).map(row => row.customer_name))
+  })
+
+  it('keeps one transcript page, navigates with has_more, and does not refetch evaluations', async () => {
+    vi.mocked(api.get).mockImplementation((url, config) => {
+      if (String(url).endsWith('/evaluations')) return Promise.resolve({ data: { groups: [] } })
+      const page = Number((config as any)?.params?.transcript_page || 1)
+      return Promise.resolve({
+        data: {
+          messages: [{ id: `m${page}`, sender_type: 'customer', sender_name: 'Khách a', content: `Trang ${page}`, content_type: 'text', sent_at: '2026-09-16T09:00:00+07:00' }],
+          has_more: page === 1,
+        },
+      })
+    })
+    const { wrapper } = await render([keyword('order', 'Đặt hàng', ['a'])])
+    await wrapper.get('.segment-heading').trigger('click')
+    await wrapper.get('.conversation-toggle').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.chat-transcript').text()).toContain('Trang 1')
+    expect(wrapper.get('.transcript-prev').attributes('disabled')).toBeDefined()
+    await wrapper.get('.transcript-next').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('.chat-transcript').text()).toContain('Trang 2')
+    expect(wrapper.get('.chat-transcript').text()).not.toContain('Trang 1')
+    expect(wrapper.get('.transcript-next').attributes('disabled')).toBeDefined()
+    expect(vi.mocked(api.get).mock.calls.filter(([url]) => String(url).endsWith('/evaluations'))).toHaveLength(1)
+    expect(api.get).toHaveBeenCalledWith('/tenants/tenant-one/conversations/a/messages', expect.objectContaining({
+      params: { transcript_page: 2 },
+    }))
+  })
+
+  it('ignores a stale transcript response after switching source conversations', async () => {
+    let resolveFirst!: (value: any) => void
+    vi.mocked(api.get).mockImplementation((url, config) => {
+      if (String(url).endsWith('/evaluations')) return Promise.resolve({ data: { groups: [] } })
+      if (String(url).includes('/a/messages')) {
+        return new Promise(resolve => {
+          resolveFirst = resolve
+          ;(config as any)?.signal?.addEventListener('abort', () => resolve({ data: { messages: [{ id: 'stale', content: 'Cũ' }] } }))
+        })
+      }
+      return Promise.resolve({ data: { messages: [{ id: 'fresh', sender_type: 'customer', sender_name: 'Khách b', content: 'Mới', content_type: 'text', sent_at: '2026-09-16T09:00:00+07:00' }], has_more: false } })
+    })
+    const { wrapper } = await render([keyword('order', 'Đặt hàng', ['a', 'b'])])
+    await wrapper.get('.segment-heading').trigger('click')
+    await wrapper.findAll('.conversation-toggle')[0]!.trigger('click')
+    await wrapper.findAll('.conversation-toggle')[1]!.trigger('click')
+    resolveFirst({ data: { messages: [{ id: 'stale', content: 'Cũ' }] } })
+    await flushPromises()
+
+    expect(wrapper.get('.chat-transcript').text()).toContain('Mới')
+    expect(wrapper.get('.chat-transcript').text()).not.toContain('Cũ')
   })
 
   it.each(['Nhu cầu - Hỏi giá/khuyến mãi', 'ask_price'])('renders the intent citation and source highlight for rule %s', async (ruleName) => {

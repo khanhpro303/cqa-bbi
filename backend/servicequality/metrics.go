@@ -46,21 +46,40 @@ func (p Policy) Validate() error {
 // WorkingSeconds counts only the overlapping daily work interval. Calendar days
 // (rather than 24-hour additions) preserve timezone/DST boundaries.
 func WorkingSeconds(start, end time.Time, p Policy) float64 {
+	return newWorkClock(p).seconds(start, end)
+}
+
+// Parse hours and load the time zone once per batch, not once per reply.
+type workClock struct {
+	allDay      bool
+	loc         *time.Location
+	open, close time.Time
+}
+
+func newWorkClock(p Policy) workClock {
+	if p.AllDay {
+		return workClock{allDay: true}
+	}
+	loc, err := time.LoadLocation(p.Timezone)
+	a, e1 := time.Parse("15:04", p.WorkStart)
+	b, e2 := time.Parse("15:04", p.WorkEnd)
+	if err != nil || e1 != nil || e2 != nil {
+		return workClock{}
+	}
+	return workClock{loc: loc, open: a, close: b}
+}
+
+func (w workClock) seconds(start, end time.Time) float64 {
 	if !end.After(start) {
 		return 0
 	}
-	if p.AllDay {
+	if w.allDay {
 		return end.Sub(start).Seconds()
 	}
-	loc, err := time.LoadLocation(p.Timezone)
-	if err != nil {
+	if w.loc == nil {
 		return 0
 	}
-	a, e1 := time.Parse("15:04", p.WorkStart)
-	b, e2 := time.Parse("15:04", p.WorkEnd)
-	if e1 != nil || e2 != nil {
-		return 0
-	}
+	loc, a, b := w.loc, w.open, w.close
 	s := start.In(loc)
 	day := time.Date(s.Year(), s.Month(), s.Day(), 0, 0, 0, 0, loc)
 	total := 0.0
@@ -114,96 +133,132 @@ func IsClosing(m models.Message) bool {
 // Calculate is independent of report dates: an unanswered turn can age without
 // further messages. Resolutions are events, not replies, and never add a sample.
 func Calculate(messages []models.Message, resolutions []models.ServiceResolution, now time.Time, p Policy) Timeline {
-	type event struct {
-		at         time.Time
-		msg        *models.Message
-		resolution *models.ServiceResolution
-	}
-	events := make([]event, 0, len(messages)+len(resolutions))
-	out := Timeline{Status: "no_request", Turns: []Turn{}}
+	ordered := make([]*models.Message, len(messages))
 	for i := range messages {
-		m := &messages[i]
-		if m.SentAt.IsZero() || m.SentAt.After(now) {
-			out.InvalidTimestamps++
-			continue
-		}
-		events = append(events, event{at: m.SentAt, msg: m})
+		ordered[i] = &messages[i]
 	}
-	for i := range resolutions {
-		if !resolutions[i].ResolvedAt.After(now) {
-			events = append(events, event{at: resolutions[i].ResolvedAt, resolution: &resolutions[i]})
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].SentAt.Equal(ordered[j].SentAt) {
+			return ordered[i].ID < ordered[j].ID
 		}
-	}
-	sort.SliceStable(events, func(i, j int) bool {
-		if !events[i].at.Equal(events[j].at) {
-			return events[i].at.Before(events[j].at)
-		}
-		if events[i].msg == nil {
-			return false
-		}
-		if events[j].msg == nil {
-			return true
-		}
-		// Facebook timestamp precision is seconds. For ties a customer turn is
-		// opened before the Page reply; this is a zero-second Page response.
-		if events[i].msg.SenderType != events[j].msg.SenderType {
-			return events[i].msg.SenderType == "customer"
-		}
-		return events[i].msg.ID < events[j].msg.ID
+		return ordered[i].SentAt.Before(ordered[j].SentAt)
 	})
-	var pending *Turn
-	var lastPageReplyAt time.Time
-	finish := func(status string, at time.Time) {
-		pending.Status = status
-		pending.Seconds = WorkingSeconds(pending.StartedAt, at, p)
+	resolutions = append([]models.ServiceResolution(nil), resolutions...)
+	sort.SliceStable(resolutions, func(i, j int) bool { return resolutions[i].ResolvedAt.Before(resolutions[j].ResolvedAt) })
+	b := newTimelineBuilder(resolutions, now, newWorkClock(p), p.OverdueMinutes)
+	for _, m := range ordered {
+		b.message(m)
+	}
+	return b.result()
+}
+
+// Messages arrive in (sent_at, id) order. Keep only the active turn and
+// windowed output. Earlier events still determine First and closing suppression.
+type timelineBuilder struct {
+	compact, hasTurn       bool
+	samples                *summarySamples
+	targetMinutes          int
+	out                    Timeline
+	now, from, to          time.Time
+	clock                  workClock
+	overdueMinutes         int
+	resolutions            []models.ServiceResolution
+	lastReply, queuedReply time.Time
+	historyFrom            *time.Time
+}
+
+func newTimelineBuilder(resolutions []models.ServiceResolution, now time.Time, clock workClock, overdueMinutes int) *timelineBuilder {
+	return &timelineBuilder{out: Timeline{Status: "no_request", Turns: []Turn{}}, now: now, clock: clock, overdueMinutes: overdueMinutes, resolutions: resolutions}
+}
+
+func (b *timelineBuilder) inWindow(t time.Time) bool {
+	return !t.Before(b.from) && (b.to.IsZero() || t.Before(b.to))
+}
+
+func (b *timelineBuilder) finish(status string, at time.Time) {
+	t := b.out.Pending
+	if b.inWindow(t.StartedAt) {
+		b.hasTurn = true
+		t.Status = status
+		t.Seconds = b.clock.seconds(t.StartedAt, at)
 		if status == "answered" {
-			t := at
-			pending.RepliedAt = &t
+			t.RepliedAt = &at
 		}
-		out.Turns = append(out.Turns, *pending)
-		pending = nil
-		out.Status = status
-	}
-	for _, e := range events {
-		if e.resolution != nil {
-			r := e.resolution
-			if pending != nil && (pending.LastCustomerAt.Before(r.ThroughAt) || (pending.LastCustomerAt.Equal(r.ThroughAt) && pending.LastCustomerID == r.ThroughMessageID)) {
-				finish("resolved", e.at)
-			}
-			continue
+		if b.samples != nil {
+			b.samples.addTurn(*t, b.targetMinutes)
 		}
-		m := e.msg
-		switch m.SenderType {
-		case "customer":
-			if pending == nil {
-				ackAfterReply := out.Status == "answered" && !lastPageReplyAt.IsZero() && m.SentAt.Sub(lastPageReplyAt) <= 30*time.Minute
-				initialSticker := len(out.Turns) == 0 && m.ContentType == "sticker"
-				if (ackAfterReply || initialSticker) && IsClosing(*m) {
-					continue
-				}
-				pending = &Turn{StartedAt: m.SentAt, First: len(out.Turns) == 0, Status: "waiting"}
-			}
-			pending.CustomerMessages++
-			pending.LastCustomerID = m.ID
-			pending.LastCustomerAt = m.SentAt
-		case "agent":
-			lastPageReplyAt = m.SentAt
-			if pending != nil {
-				finish("answered", m.SentAt)
-			}
+		if !b.compact {
+			b.out.Turns = append(b.out.Turns, *t)
 		}
 	}
-	if pending != nil {
-		pending.Seconds = WorkingSeconds(pending.StartedAt, now, p)
-		pending.Status = "waiting"
-		if pending.Seconds >= float64(p.OverdueMinutes*60) {
-			pending.Status = "overdue"
+	b.out.Pending = nil
+	b.out.Status = status
+}
+
+// At equal timestamps all customers precede the Page reply, then resolutions.
+// Deferring one timestamp avoids sorting the full text of a batch in MySQL.
+func (b *timelineBuilder) advance(before time.Time) {
+	if !b.queuedReply.IsZero() && b.queuedReply.Before(before) {
+		b.lastReply = b.queuedReply
+		b.queuedReply = time.Time{}
+		if b.out.Pending != nil {
+			b.finish("answered", b.lastReply)
 		}
-		out.Pending = pending
-		out.Status = pending.Status
-		out.Turns = append(out.Turns, *pending)
 	}
-	return out
+	for len(b.resolutions) > 0 && b.resolutions[0].ResolvedAt.Before(before) {
+		r := b.resolutions[0]
+		b.resolutions = b.resolutions[1:]
+		t := b.out.Pending
+		if t != nil && (t.LastCustomerAt.Before(r.ThroughAt) || (t.LastCustomerAt.Equal(r.ThroughAt) && t.LastCustomerID == r.ThroughMessageID)) {
+			b.finish("resolved", r.ResolvedAt)
+		}
+	}
+}
+
+func (b *timelineBuilder) message(m *models.Message) {
+	if m.SentAt.IsZero() || m.SentAt.After(b.now) {
+		b.out.InvalidTimestamps++
+		return
+	}
+	if b.historyFrom == nil {
+		at := m.SentAt
+		b.historyFrom = &at
+	}
+	b.advance(m.SentAt)
+	switch m.SenderType {
+	case "agent":
+		b.queuedReply = m.SentAt
+	case "customer":
+		if b.out.Pending == nil {
+			first := b.out.Status == "no_request"
+			afterReply := b.out.Status == "answered" && !b.lastReply.IsZero() && m.SentAt.Sub(b.lastReply) <= 30*time.Minute
+			if (afterReply || (first && m.ContentType == "sticker")) && IsClosing(*m) {
+				return
+			}
+			b.out.Pending = &Turn{StartedAt: m.SentAt, First: first, Status: "waiting"}
+		}
+		b.out.Pending.CustomerMessages++
+		b.out.Pending.LastCustomerID = m.ID
+		b.out.Pending.LastCustomerAt = m.SentAt
+	}
+}
+
+func (b *timelineBuilder) result() Timeline {
+	b.advance(b.now.Add(time.Nanosecond))
+	if t := b.out.Pending; t != nil {
+		t.Seconds = b.clock.seconds(t.StartedAt, b.now)
+		if t.Seconds >= float64(b.overdueMinutes*60) {
+			t.Status = "overdue"
+		}
+		b.out.Status = t.Status
+		if b.inWindow(t.StartedAt) {
+			b.hasTurn = true
+			if !b.compact {
+				b.out.Turns = append(b.out.Turns, *t)
+			}
+		}
+	}
+	return b.out
 }
 
 type Summary struct {
@@ -219,50 +274,68 @@ type Summary struct {
 }
 
 func Summarize(timelines []Timeline, from, to time.Time, p Policy) Summary {
-	s := Summary{}
-	var durations, first []float64
+	var samples summarySamples
 	for _, timeline := range timelines {
-		if timeline.Status == "waiting" {
-			s.Waiting++
-		}
-		if timeline.Status == "overdue" {
-			s.Overdue++
-		}
-		for _, t := range timeline.Turns {
-			if t.StartedAt.Before(from) || !t.StartedAt.Before(to) {
-				continue
-			}
-			if t.Status == "resolved" {
-				s.Resolved++
-			}
-			if t.Status != "answered" {
-				continue
-			}
-			s.Answered++
-			durations = append(durations, t.Seconds)
-			if t.First {
-				first = append(first, t.Seconds)
-			}
-			if t.Seconds <= float64(p.TargetMinutes*60) {
-				s.OnTime++
-			}
-		}
+		samples.add(timeline, from, to, p)
 	}
+	return samples.summary()
+}
+
+// Keep only numeric durations between batches for exact nearest-rank metrics.
+type summarySamples struct {
+	Summary
+	durations, first []float64
+}
+
+func (s *summarySamples) add(timeline Timeline, from, to time.Time, p Policy) {
+	if timeline.Status == "waiting" {
+		s.Waiting++
+	}
+	if timeline.Status == "overdue" {
+		s.Overdue++
+	}
+	for _, t := range timeline.Turns {
+		if t.StartedAt.Before(from) || !t.StartedAt.Before(to) {
+			continue
+		}
+		s.addTurn(t, p.TargetMinutes)
+	}
+}
+
+func (s *summarySamples) addTurn(t Turn, targetMinutes int) {
+	if t.Status == "resolved" {
+		s.Resolved++
+	}
+	if t.Status != "answered" {
+		return
+	}
+	s.Answered++
+	s.durations = append(s.durations, t.Seconds)
+	if t.First {
+		s.first = append(s.first, t.Seconds)
+	}
+	if t.Seconds <= float64(targetMinutes*60) {
+		s.OnTime++
+	}
+}
+
+func (s *summarySamples) summary() Summary {
+	sort.Float64s(s.durations)
+	sort.Float64s(s.first)
 	if s.Answered > 0 {
 		rate := float64(s.OnTime) * 100 / float64(s.Answered)
 		s.OnTimePercent = &rate
 	}
-	s.MedianSeconds = percentile(durations, 0.5)
-	s.P90Seconds = percentile(durations, 0.9)
-	s.FirstMedianSeconds = percentile(first, 0.5)
-	return s
+	s.MedianSeconds = percentile(s.durations, 0.5)
+	s.P90Seconds = percentile(s.durations, 0.9)
+	s.FirstMedianSeconds = percentile(s.first, 0.5)
+	return s.Summary
 }
 
 func percentile(values []float64, quantile float64) *float64 {
 	if len(values) == 0 {
 		return nil
 	}
-	sort.Float64s(values)
 	i := int(math.Ceil(quantile*float64(len(values)))) - 1
 	x := values[i]
 	return &x

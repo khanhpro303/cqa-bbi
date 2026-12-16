@@ -93,9 +93,9 @@ func GetProductGroupingResults(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	report, err := servicequality.Build(ctx, db.DB, tenantID, c.Query("channel_id"), now, from, to, policy)
-	if errors.Is(err, servicequality.ErrReportTooLarge) && report != nil {
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "pages": report.Pages})
+	report, err := servicequality.BuildInsights(ctx, db.DB, tenantID, c.Query("channel_id"), now, from, to, policy, nil)
+	if errors.Is(err, servicequality.ErrUsePagination) {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "Dữ liệu chi tiết quá lớn. Hãy chọn khoảng ngày ngắn hơn hoặc một Fanpage."})
 		return
 	}
 	if err != nil {

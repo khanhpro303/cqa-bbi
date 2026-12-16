@@ -174,9 +174,40 @@ func GetConversationMessages(c *gin.Context) {
 	}
 
 	var messages []models.Message
-	db.DB.Where("conversation_id = ? AND tenant_id = ?", conversationID, tenantID).
-		Order("sent_at ASC, created_at ASC, id ASC").
-		Find(&messages)
+	query := db.DB.WithContext(c.Request.Context()).Where("conversation_id = ? AND tenant_id = ?", conversationID, tenantID)
+	// The quality dashboard only needs a few evidence messages or one
+	// transcript page. Never include raw provider payloads in those queries.
+	ids, byID := c.GetQuery("message_ids")
+	page, paged := c.GetQuery("transcript_page")
+	const transcriptSize = 100
+	if byID || paged {
+		query = query.Select("id, sender_type, sender_name, sender_external_id, content, content_type, sent_at")
+		if byID {
+			values := strings.Split(ids, ",")
+			if paged || len(values) > 50 || ids == "" {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_message_ids"})
+				return
+			}
+			query = query.Where("id IN ?", values)
+		} else {
+			n, err := strconv.Atoi(page)
+			if err != nil || n < 1 || n > 1000000 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_transcript_page"})
+				return
+			}
+			query = query.Order("sent_at, id").Offset((n - 1) * transcriptSize).Limit(transcriptSize + 1)
+		}
+	} else {
+		query = query.Order("sent_at ASC, created_at ASC, id ASC")
+	}
+	if err := query.Find(&messages).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "messages_query_failed"})
+		return
+	}
+	hasMore := paged && len(messages) > transcriptSize
+	if hasMore {
+		messages = messages[:transcriptSize]
+	}
 	senderAvatars, err := conversationMessageStaffAvatars(db.DB.WithContext(c.Request.Context()), conv, messages)
 	if err != nil {
 		log.Printf("[messages] staff avatar lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
@@ -221,7 +252,10 @@ func GetConversationMessages(c *gin.Context) {
 		},
 		"messages": results,
 	}
-	if workID := strings.TrimSpace(c.Query("work_id")); workID != "" {
+	if paged {
+		response["has_more"] = hasMore
+	}
+	if workID := strings.TrimSpace(c.Query("work_id")); workID != "" && !byID && !paged {
 		ids, err := loadConversationWorkMessageIDs(c, db.DB.WithContext(c.Request.Context()), conv, workID, messages)
 		if err != nil {
 			log.Printf("[messages] work sources lookup failed: tenant=%s conversation=%s err=%v", tenantID, conversationID, err)
