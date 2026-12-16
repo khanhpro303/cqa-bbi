@@ -16,7 +16,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // Two flows for groups with an owner (CRM › Nhóm › Chủ nhóm):
@@ -46,14 +45,12 @@ var ErrOwnerUnreachable = errors.New("owner and staff fallback unreachable")
 // OwnerGroup is a CRM group of the order's customer that the owner owns.
 type OwnerGroup struct {
 	ID, Name, ChannelID string
-	Guest               models.GroupOwnerGuest
 }
 
 // OwnerTarget is one owner to notify about one order.
 type OwnerTarget struct {
 	CustomerID, CustomerName, ZaloUserID string
 	Groups                               []OwnerGroup
-	Guest                                bool
 }
 
 // GroupNames lists the target's groups for the notice text.
@@ -83,47 +80,6 @@ type OwnerNotice struct {
 	Text       string
 	StaffText  string // Same notice with overdue balance removed for staff routing.
 	Pages      []OwnerNoticePage
-}
-
-func ownerNoticePeerKey(channel models.Channel, peerID string) string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{channel.TenantID, channel.ID, channel.ExternalID, peerID}, "\x00"))))
-}
-
-func RecordOwnerNoticeMessage(ctx context.Context, database *gorm.DB, channel models.Channel, peerID, deliveryID, messageID string, sentAt time.Time) error {
-	peerKey := ownerNoticePeerKey(channel, peerID)
-	if engine.ValidZaloReplyID(messageID) {
-		deliveryID = fmt.Sprintf("%x", sha256.Sum256([]byte(peerKey+"\x00"+messageID)))
-	} else {
-		messageID = ""
-	}
-	row := models.CloudifyOwnerNoticeMessage{ID: deliveryID, PeerKey: peerKey, MessageID: messageID, SentAt: sentAt.UTC()}
-	return database.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error
-}
-
-// IsOwnerNoticeReply matches a native quote against an actual direct delivery.
-func IsOwnerNoticeReply(ctx context.Context, database *gorm.DB, channel models.Channel, peerID, quoteID string, at time.Time) (bool, error) {
-	if peerID == "" || at.IsZero() || !engine.ValidZaloReplyID(quoteID) {
-		return false, nil
-	}
-	var count int64
-	err := database.WithContext(ctx).Model(&models.CloudifyOwnerNoticeMessage{}).
-		Where("peer_key = ? AND message_id = ? AND BINARY message_id = ? AND sent_at <= ?",
-			ownerNoticePeerKey(channel, peerID), quoteID, quoteID, at.Add(3*time.Second).UTC()).Count(&count).Error
-	return count > 0, err
-}
-
-const OwnerNoticeReplyWindow = 15 * time.Minute
-
-// RecentOwnerNotice finds the latest recorded notice for this exact chat.
-func RecentOwnerNotice(ctx context.Context, database *gorm.DB, channel models.Channel, peerID string, at time.Time) (models.CloudifyOwnerNoticeMessage, error) {
-	var notice models.CloudifyOwnerNoticeMessage
-	err := database.WithContext(ctx).
-		Where("peer_key = ? AND sent_at BETWEEN ? AND ?", ownerNoticePeerKey(channel, peerID), at.Add(-OwnerNoticeReplyWindow).UTC(), at.UTC()).
-		Order("sent_at DESC, id DESC").Take(&notice).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return notice, nil
-	}
-	return notice, err
 }
 
 // OwnerNoticeSender delivers one private owner notice and reports the route
@@ -176,24 +132,6 @@ func RenderOwnerNotice(tpl string, event models.CloudifyOrderEvent, groupNames s
 		text = OwnerNoticePrefix + " " + text
 	}
 	return text
-}
-
-// PreviewOwnerNotices uses saved templates with an example order and no delivery calls.
-func PreviewOwnerNotices(ctx context.Context, settings Settings, groupName string, now time.Time) (map[string]string, error) {
-	event := models.CloudifyOrderEvent{
-		OrderCode: "DH-MAU-001", CustomerName: "Khách hàng mẫu", Status: "1",
-		OrderDate: now.Format(time.DateOnly), Total: 250000,
-		ReceiptData: `{"Lines":[{"SKU":"SP-MAU","Name":"Sản phẩm mẫu","Quantity":2,"UnitPrice":125000}]}`,
-	}
-	preview := make(map[string]string, 2)
-	for _, kind := range []string{KindCreated, KindUpdated} {
-		template, err := settings.WorkCalendar.resolveDates(ctx, settings.OwnerTemplates[kind], now, time.Time{})
-		if err != nil {
-			return nil, err
-		}
-		preview[kind] = RenderOwnerNotice(template, event, groupName)
-	}
-	return preview, nil
 }
 
 // renderOrderNotice fills the order placeholders plus {chi_tiet},
@@ -322,11 +260,10 @@ func ownerTargets(ctx context.Context, database *gorm.DB, tenantID, ma string) (
 			if !ok {
 				at = len(targets)
 				index[owner.CustomerID] = at
-				targets = append(targets, OwnerTarget{CustomerID: owner.CustomerID, CustomerName: owner.Name, ZaloUserID: owner.ZaloUserID,
-					Guest: owner.Guest.SenderID != ""})
+				targets = append(targets, OwnerTarget{CustomerID: owner.CustomerID, CustomerName: owner.Name, ZaloUserID: owner.ZaloUserID})
 			}
 			g := byID[id]
-			targets[at].Groups = append(targets[at].Groups, OwnerGroup{ID: g.ID, Name: g.Name, ChannelID: g.ChannelID, Guest: owner.Guest})
+			targets[at].Groups = append(targets[at].Groups, OwnerGroup{ID: g.ID, Name: g.Name, ChannelID: g.ChannelID})
 		}
 	}
 	return targets, nil
@@ -447,11 +384,7 @@ func deliverOwnerNotice(ctx context.Context, database *gorm.DB, settings Setting
 				staffTemplate = strings.ReplaceAll(staffTemplate, "{giu_don_cong_no}", staff)
 			}
 		}
-		directTemplate := ownerTemplate
-		if target.Guest {
-			directTemplate = staffTemplate
-		}
-		text := RenderOwnerNotice(directTemplate, event, target.GroupNames())
+		text := RenderOwnerNotice(ownerTemplate, event, target.GroupNames())
 		if text == "" {
 			return DeliverySkipped, "empty_template", advanced, nil
 		}

@@ -36,7 +36,7 @@ type CRMGroup struct {
 	// several shops), populated by list handlers from crm_group_customer_codes.
 	// Not a DB column.
 	CustomerCodes []string `gorm:"-" json:"customer_codes,omitempty"`
-	// OwnerCount is how many designated owners (crm_group_owners) the group
+	// OwnerCount is how many verified owners (crm_group_owners) the group
 	// has; such a group gets orders without prices. Not a DB column.
 	OwnerCount int `gorm:"-" json:"owner_count"`
 

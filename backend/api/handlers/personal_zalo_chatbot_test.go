@@ -89,7 +89,7 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 	var tenantCredentials atomic.Bool
 	var requestHandover atomic.Bool
 	var staffVerified atomic.Bool
-	var customerVerified, privateOnlyOwner, ownerNoticeQuote atomic.Bool
+	var customerVerified atomic.Bool
 	var customerERP atomic.Bool
 	var denyERPRead atomic.Bool
 	var erpPaused atomic.Bool
@@ -116,16 +116,6 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 				return
 			}
 			*row = channel
-		case *int64:
-			sql := q.Statement.SQL.String()
-			if privateOnlyOwner.Load() && strings.Contains(sql, "guest_sender_id") &&
-				slices.Contains(q.Statement.Vars, any("456")) && slices.Contains(q.Statement.Vars, any(channel.ExternalID)) {
-				*row, q.RowsAffected = 1, 1
-			}
-			if ownerNoticeQuote.Load() && strings.Contains(sql, "cloudify_owner_notice_messages") &&
-				slices.Contains(q.Statement.Vars, any("sent-owner-notice")) {
-				*row, q.RowsAffected = 1, 1
-			}
 		case *[]models.Channel:
 			if slices.Contains(q.Statement.Vars, any("fixture-oa")) {
 				*row = []models.Channel{{ID: "fixture-oa", CredentialsEncrypted: oaCredentials}}
@@ -1134,49 +1124,6 @@ func TestPersonalZaloChatbotSignedTurn(t *testing.T) {
 		send("agents-open-session", "chào bull", http.StatusOK, "Mời anh/chị đặt câu hỏi", 0)
 		if routerCalls != 0 {
 			t.Fatalf("coordinator called %d times before a flow was permitted", routerCalls)
-		}
-	})
-	t.Run("selected owner needs verification and verified care continues", func(t *testing.T) {
-		channel.Metadata = ""
-		privateOnlyOwner.Store(true)
-		customerVerified.Store(false)
-		staffVerified.Store(false)
-		tenantCredentials.Store(true)
-		requestHandover.Store(false)
-		customerERP.Store(false)
-		erpPaused.Store(false)
-		denyERPRead.Store(false)
-		beforeFlow, beforeGuest := flowCalls.Load(), guestERPCalls.Load()
-		req := fresh
-		req.SchemaVersion, req.ThreadType, req.ThreadID, req.SenderID = personalZaloDirectProtocol, personalZaloThreadUser, "456", "456"
-		req.Text, req.SentAt, req.RecentMessages = "Xem công nợ", time.Now(), nil
-		req.ZaloReply, req.ZaloReplyChain = nil, nil
-		req.DeliveryReceipt, req.DeliveryPart, req.DeliveryToken, req.DeliveryDigest = "", "", "", ""
-		req.SupportsTurnCollection, req.BotMentioned, req.GroupWakeText = false, false, nil
-		req.TurnCollectionMode, req.TurnMessages, req.InternbotTurnMessages = "", nil, nil
-		req.ImageAttachments, req.SourceAttachments = nil, nil
-		req.RequestID, req.MessageID = "owner-unverified", "owner-unverified-message"
-		if res := submit(req, secret, gatewaySecret); res.Code != http.StatusNoContent || flowCalls.Load() != beforeFlow || guestERPCalls.Load() != beforeGuest {
-			t.Fatalf("notification-only recipient reached the bot: status=%d body=%s", res.Code, res.Body)
-		}
-		group := req
-		group.SchemaVersion, group.ThreadType, group.ThreadID, group.BotMentioned = "personal-zalo-chatbot-v2", "group", "555", true
-		group.RequestID, group.MessageID = "owner-unverified-group", "owner-unverified-group-message"
-		if res := submit(group, secret, gatewaySecret); res.Code != http.StatusNoContent || flowCalls.Load() != beforeFlow || guestERPCalls.Load() != beforeGuest {
-			t.Fatalf("notification-only recipient reached the bot from a group: status=%d body=%s", res.Code, res.Body)
-		}
-		customerVerified.Store(true)
-		ownerNoticeQuote.Store(true)
-		req.RequestID, req.MessageID, req.Text = "owner-verify-quote", "owner-verify-quote-message", "Dạ em nhận rồi"
-		req.ZaloReply = &engine.ZaloReply{MessageID: "sent-owner-notice"}
-		if res := submit(req, secret, gatewaySecret); res.Code != http.StatusNoContent || flowCalls.Load() != beforeFlow {
-			t.Fatalf("verified recipient got a reply to the automated notice: status=%d body=%s", res.Code, res.Body)
-		}
-		req.RequestID, req.MessageID, req.Text = "owner-verify-care", "owner-verify-care-message", "Tra giúp sản phẩm"
-		req.ZaloReply = nil
-		if res := submit(req, secret, gatewaySecret); res.Code != http.StatusOK || flowCalls.Load() != beforeFlow+1 ||
-			!strings.Contains(res.Body.String(), "delivery_token") {
-			t.Fatalf("verified owner lost regular care: status=%d body=%s calls=%d", res.Code, res.Body, flowCalls.Load()-beforeFlow)
 		}
 	})
 }

@@ -91,13 +91,11 @@ Zalo OA, Chatbot và Internbot cùng đối chiếu mã MA đầy đủ trong ER
 Có chủ cửa hàng không muốn nhân viên của mình (cũng ở trong nhóm Zalo) thấy giá nhập. Khi đó gán **chủ nhóm** cho nhóm CRM và đơn được gửi theo 2 luồng:
 
 - **A. Vào nhóm:** chi tiết đơn **không có giá** (tên hàng, số lượng; không đơn giá, thành tiền, tổng tiền, tiền thu hộ).
-- **B. Riêng cho từng chủ nhóm:** chi tiết đơn **có giá**, tổng tiền và phiếu xác nhận kèm **QR thanh toán VietQR** (khi đã chọn tài khoản nhận tiền). Tin mở đầu bằng `[THÔNG BÁO TỰ ĐỘNG]`. Bot bỏ qua phản hồi về tin báo đơn và tiếp tục chăm sóc khách đã xác thực khi họ gửi yêu cầu khác.
-
-Khi khách trả lời trực tiếp tin báo đơn, CQA đối chiếu mã tin Zalo. Với tin nhắn không trích dẫn trong 15 phút sau thông báo, tác vụ **Phân loại tin nhắn 1:1** đọc thứ tự các tin gần đây để nhận ra câu trả lời ngắn và yêu cầu chăm sóc mới. Nếu ngữ cảnh chưa rõ hoặc bộ phân loại không trả kết quả, tin vẫn đi qua luồng chăm sóc thường.
+- **B. Riêng cho từng chủ nhóm:** chi tiết đơn **có giá**, tổng tiền và phiếu xác nhận kèm **QR thanh toán VietQR** (khi đã chọn tài khoản nhận tiền). Tin luôn mở đầu bằng `[THÔNG BÁO TỰ ĐỘNG]`. Bot không trò chuyện trong luồng riêng này.
 
 ### Cấu hình
 
-1. **CRM › Nhóm**, bấm nút chủ nhóm và chọn tối đa 10 người. Có thể chọn khách đã xác thực hoặc thành viên Zalo chưa xác thực của chính nhóm đó. Thành viên chưa xác thực chỉ nhận tin riêng qua tài khoản Zalo phục vụ nhóm. Hộp thoại hiển thị đường gửi và bản xem trước từ mẫu đã lưu ở AI Engines. Bỏ hết chủ nhóm thì nhóm thấy giá như trước.
+1. **CRM › Nhóm**, bấm nút chủ nhóm (biểu tượng người đeo cà vạt) ở dòng nhóm, chọn một hoặc nhiều khách **đã xác thực** (tối đa 10). Khách xác thực qua OA hay qua Zalo cá nhân đều chọn được. Hộp thoại cho biết mỗi chủ nhóm nhận tin riêng qua đường nào. Bỏ hết chủ nhóm thì nhóm thấy giá như trước.
 2. **AI Engine › Báo đơn hàng Cloudify**: công tắc "Gửi đơn có giá riêng cho chủ nhóm" (mặc định bật, chỉ tác dụng với nhóm có chủ) và 4 mẫu tin trong mục *Nhóm có chủ nhóm*:
    - Trong nhóm (không giá): đơn mới, đơn được sửa. Biến `{chi_tiet}` là danh sách hàng không giá. `{tong_tien}` và `{chi_tiet_co_gia}` luôn để trống ở đây, nên sửa mẫu cũng không lộ giá.
    - Tin riêng cho chủ nhóm (có giá): đơn mới, đơn được sửa. Thêm `{chi_tiet_co_gia}` (đơn giá, thành tiền) và `{nhom}` (tên nhóm). Thiếu tiền tố `[THÔNG BÁO TỰ ĐỘNG]` thì CQA tự thêm.
@@ -111,9 +109,9 @@ Giá sản phẩm khi khách hỏi giá (tra cứu sản phẩm) **vẫn hiện*
 
 ### Gửi tin riêng theo thứ tự
 
-1. Kênh đang phục vụ nhóm: Zalo OA hoặc Zalo cá nhân Chatbot nhắn 1:1. Với thành viên chưa xác thực, địa chỉ nhận lấy từ danh sách thành viên của nhóm trên đúng tài khoản Zalo đó.
+1. Kênh đang phục vụ nhóm: Zalo OA nhắn 1:1 (chủ nhóm phải đang quan tâm OA), hoặc Zalo cá nhân Chatbot nhắn 1:1 (chủ nhóm đã xác thực trên tài khoản đó).
 2. Nhóm chỉ chạy Internbot: gửi bản nháp cho nhóm giám sát để nhân viên chuyển tay.
-3. Với khách đã xác thực, thử tài khoản Zalo cá nhân Chatbot khác mà khách đã xác thực, rồi OA duy nhất của tenant.
+3. Tài khoản Zalo cá nhân Chatbot khác mà chủ nhóm đã xác thực, rồi OA duy nhất của tenant.
 4. Không nhắn được ai: CQA gửi nguyên tin (kèm phiếu QR) vào **nhóm/người nhận cảnh báo handoff** của kênh (`handover_alert_group_id` hoặc nhân viên handoff của Zalo cá nhân) để nhân viên tự gửi sau. Không có nơi nhận handoff thì sự kiện ghi `failed`.
 
 Mỗi chủ nhóm chỉ nhận một lần mỗi đơn, kể cả khi CQA phải thử lại.

@@ -355,12 +355,10 @@
       <div class="d-flex align-center ga-1 mb-2 mt-2">
         <h3 class="text-subtitle-2 font-weight-bold">Nhóm có chủ nhóm</h3>
         <CloudifySettingsHelp title="Nhóm có chủ nhóm">
-          Chọn chủ nhóm ở CRM › Nhóm. Có thể chọn khách đã xác thực hoặc thành viên chưa xác thực của chính nhóm đó.
-          Với nhóm có chủ, tin báo đơn trong nhóm dùng mẫu không giá,
+          Chọn chủ nhóm ở CRM › Nhóm (chỉ khách đã xác thực). Với nhóm có chủ, tin báo đơn trong nhóm dùng mẫu không giá,
           và mỗi chủ nhóm nhận riêng một tin có giá kèm phiếu QR thanh toán, qua Zalo OA hoặc Zalo cá nhân đang phục vụ nhóm.
-          Thành viên chưa xác thực chỉ nhận tin riêng và không được dùng bot. Khách đã xác thực vẫn được chăm sóc bình thường;
-          bot chỉ im lặng khi họ phản hồi tin báo đơn tự động. Tin riêng luôn mở đầu bằng <code>{{ ownerPrefix }}</code>.
-          Không nhắn riêng được (chủ nhóm không còn trong nhóm, chưa quan tâm OA hoặc chưa liên kết Zalo cá nhân) thì CQA báo nhân viên qua nhóm/người nhận
+          Tin riêng luôn mở đầu bằng <code>{{ ownerPrefix }}</code> và bot không trả lời trong luồng riêng này.
+          Không nhắn riêng được (chủ nhóm chưa quan tâm OA, chưa liên kết Zalo cá nhân) thì CQA báo nhân viên qua nhóm/người nhận
           cảnh báo handoff của kênh để xử lý tay. Biến thêm: <code v-pre>{chi_tiet}</code> (danh sách hàng không giá),
           <code v-pre>{chi_tiet_co_gia}</code> (có đơn giá, thành tiền), <code v-pre>{nhom}</code> (tên nhóm),
           <code v-pre>{giu_don_cong_no}</code> (cảnh báo giữ đơn trong tin riêng cho chủ nhóm khi có đơn mới).

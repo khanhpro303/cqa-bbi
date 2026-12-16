@@ -14,9 +14,6 @@ type ZaloCustomer struct {
 	CustomerCode string    `gorm:"type:varchar(50);index" json:"customer_code"`
 	CreatedAt    time.Time `gorm:"not null" json:"created_at"`
 	UpdatedAt    time.Time `gorm:"not null" json:"updated_at"`
-	// These fields scope new OA verifications to the account that received the code.
-	ZaloOAChannelID string `gorm:"type:char(36);not null;default:''" json:"-"`
-	ZaloOAAccountID string `gorm:"type:varchar(64);not null;default:''" json:"-"`
 
 	// Legacy customer bindings stay available for rollback. Branch access uses its own retailer ID.
 	NeedsManagement          bool   `gorm:"not null;default:false" json:"needs_management"`

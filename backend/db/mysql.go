@@ -90,7 +90,6 @@ func AutoMigrate() error {
 		&models.CloudifyDeliverySnapshot{},
 		&models.CloudifyDeliveryListSnapshot{},
 		&models.CloudifyOrderEvent{},
-		&models.CloudifyOwnerNoticeMessage{},
 		&models.DeliveryAddressProvince{},
 		&models.CloudifyOrderConfirmation{},
 		&models.MessengerIntakeAttribution{},

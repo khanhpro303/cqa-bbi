@@ -16,7 +16,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/channels/zalotoken"
 	"github.com/vietbui/chat-quality-agent/cloudifyorders"
 	"github.com/vietbui/chat-quality-agent/config"
-	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
@@ -26,8 +25,8 @@ import (
 
 // ownerNoticeSender delivers the private "[THÔNG BÁO TỰ ĐỘNG]" order notice
 // to a CRM group's owner. It tries the channel of the owner's group first,
-// then the owner's other verified channel for approved customers. A guest
-// only has the explicitly selected group's route. An Internbot account never messages
+// then the owner's other verified channel (Zalo OA and personal Zalo share
+// the same verified customer). An Internbot account never messages
 // customers: its supervisors get the notice as a draft. When nobody can
 // reach the owner, the channel's handover recipient (the same staff group or
 // person that gets handover and AI failure alerts) gets the notice to send
@@ -52,14 +51,12 @@ type ownerRoute struct {
 
 func (s *ownerNoticeSender) SendOwnerNotice(ctx context.Context, target cloudifyorders.OwnerTarget, notice cloudifyorders.OwnerNotice) (string, error) {
 	var customer models.ZaloCustomer
-	if !target.Guest {
-		if err := s.database.WithContext(ctx).Where("tenant_id = ? AND id = ? AND status = ?", notice.TenantID, target.CustomerID, crmowners.Approved).
-			Take(&customer).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return "", cloudifyorders.ErrOwnerUnreachable
-			}
-			return "", err
+	if err := s.database.WithContext(ctx).Where("tenant_id = ? AND id = ? AND status = ?", notice.TenantID, target.CustomerID, "approved").
+		Take(&customer).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", cloudifyorders.ErrOwnerUnreachable
 		}
+		return "", err
 	}
 	groupChannels, err := s.groupChannels(ctx, notice.TenantID, target)
 	if err != nil {
@@ -81,7 +78,7 @@ func (s *ownerNoticeSender) SendOwnerNotice(ctx context.Context, target cloudify
 		return "", fmt.Errorf("internbot supervisor draft: %s", strings.Join(reasons, "; "))
 	}
 	if len(reasons) == 0 {
-		reasons = append(reasons, "chủ nhóm chưa có kênh Zalo khả dụng để nhắn riêng")
+		reasons = append(reasons, "chủ nhóm chưa có kênh Zalo nào đã xác thực để nhắn riêng")
 	}
 	if err := s.alertStaff(ctx, notice, target, groupChannels, strings.Join(reasons, "; ")); err != nil {
 		log.Printf("[owner-notice] event %s owner %s: staff fallback failed: %v", notice.EventID, target.CustomerID, err)
@@ -129,8 +126,7 @@ func (s *ownerNoticeSender) routes(ctx context.Context, notice cloudifyorders.Ow
 	var direct, drafts []ownerRoute
 	seen := map[string]bool{}
 	addOA := func(channel models.Channel) {
-		if seen["oa:"+channel.ID] || strings.TrimSpace(customer.ZaloUserID) == "" ||
-			(customer.ZaloOAChannelID != "" && (customer.ZaloOAChannelID != channel.ID || customer.ZaloOAAccountID != channel.ExternalID)) {
+		if seen["oa:"+channel.ID] || strings.TrimSpace(customer.ZaloUserID) == "" {
 			return
 		}
 		seen["oa:"+channel.ID] = true
@@ -154,9 +150,7 @@ func (s *ownerNoticeSender) routes(ctx context.Context, notice cloudifyorders.Ow
 	for _, channel := range groupChannels {
 		switch channel.ChannelType {
 		case "zalo_oa":
-			if !target.Guest {
-				addOA(channel)
-			}
+			addOA(channel)
 		case "personal_zalo_import":
 			mode, err := decodePersonalZaloInternbotConfig(channel.Metadata)
 			if err != nil {
@@ -175,40 +169,8 @@ func (s *ownerNoticeSender) routes(ctx context.Context, notice cloudifyorders.Ow
 				}
 				continue
 			}
-			if !target.Guest {
-				addPersonal(channel)
-			}
+			addPersonal(channel)
 		}
-	}
-	if target.Guest {
-		for _, channel := range groupChannels {
-			for _, group := range target.Groups {
-				guest := group.Guest
-				if group.ChannelID != channel.ID || !ownerGuestChannelAvailable(channel, guest) {
-					continue
-				}
-				database := s.database.WithContext(ctx)
-				var crmGroup models.CRMGroup
-				if err := database.Take(&crmGroup, "id = ? AND tenant_id = ? AND channel_id = ? AND zalo_group_id = ?",
-					group.ID, notice.TenantID, channel.ID, guest.ZaloGroupID).Error; err != nil ||
-					!refreshCRMGroupOwnerRoster(ctx, s.cfg, database, crmGroup, channel) {
-					continue
-				}
-				members, err := db.CRMGroupOwnerRoster(database, notice.TenantID, group.ID)
-				if err != nil || !crmowners.GuestInRoster(guest, members) {
-					continue
-				}
-				if channel.ChannelType == "zalo_oa" {
-					return []ownerRoute{{name: cloudifyorders.OwnerRouteOA, send: func(ctx context.Context) error {
-						return s.sendOA(ctx, channel, guest.SenderID, notice)
-					}}}, false
-				}
-				return []ownerRoute{{name: cloudifyorders.OwnerRoutePersonalZalo, send: func(ctx context.Context) error {
-					return s.sendPersonalZalo(ctx, channel, guest.SenderID, notice)
-				}}}, false
-			}
-		}
-		return drafts, len(drafts) > 0
 	}
 	if len(direct) == 0 && len(drafts) > 0 {
 		return drafts, true
@@ -235,19 +197,6 @@ func (s *ownerNoticeSender) routes(ctx context.Context, notice cloudifyorders.Ow
 		addOA(oaChannels[0])
 	}
 	return direct, false
-}
-
-func ownerGuestChannelAvailable(channel models.Channel, guest models.GroupOwnerGuest) bool {
-	if !channel.IsActive || channel.ID != guest.ChannelID || channel.ExternalID != guest.AccountExternalID ||
-		!personalZaloUIDPattern.MatchString(guest.SenderID) || guest.SenderID == channel.ExternalID {
-		return false
-	}
-	if channel.ChannelType == "zalo_oa" {
-		return true
-	}
-	mode, err := decodePersonalZaloInternbotConfig(channel.Metadata)
-	return channel.ChannelType == "personal_zalo_import" && channel.PersonalZaloAutoReplyEnabled &&
-		personalZaloUIDPattern.MatchString(channel.ExternalID) && err == nil && mode.Mode != personalZaloInternbotMode
 }
 
 // personalZaloSender returns the owner's personal Zalo ID on this account,
@@ -308,21 +257,19 @@ func (s *ownerNoticeSender) sendPersonalZalo(ctx context.Context, channel models
 	if len([]rune(text)) > personalZaloNoticeMaxChars {
 		text = string([]rune(text)[:personalZaloNoticeMaxChars])
 	}
-	stepID := ownerStepID(notice.DeliveryID, "pz", channel.ID, 0)
 	if err := postPersonalZaloOrderDraft(ctx, s.cfg.PersonalZaloGatewayBaseURL, base+"notice", map[string]string{
 		"tenantId": channel.TenantID, "channelId": channel.ID, "accountExternalId": channel.ExternalID,
-		"userId": userID, "deliveryId": stepID, "text": strings.TrimSpace(text),
-	}, s.ownerNoticeRecorder(ctx, channel, userID, stepID)); err != nil {
+		"userId": userID, "deliveryId": ownerStepID(notice.DeliveryID, "pz", channel.ID, 0), "text": strings.TrimSpace(text),
+	}); err != nil {
 		return err
 	}
 	for i, page := range notice.Pages {
-		stepID := ownerStepID(notice.DeliveryID, "pz", channel.ID, i+1)
 		if err := postPersonalZaloOrderDraft(ctx, s.cfg.PersonalZaloGatewayBaseURL, base+"receipt", map[string]string{
 			"tenantId": channel.TenantID, "channelId": channel.ID, "accountExternalId": channel.ExternalID,
-			"userId": userID, "deliveryId": stepID,
+			"userId": userID, "deliveryId": ownerStepID(notice.DeliveryID, "pz", channel.ID, i+1),
 			"filename": page.Filename, "imageBase64": base64.StdEncoding.EncodeToString(page.PNG),
 			"caption": ownerPageCaption(notice, i+1, len(notice.Pages)),
-		}, s.ownerNoticeRecorder(ctx, channel, userID, stepID)); err != nil {
+		}); err != nil {
 			// The owner has the text; staff send the receipt by hand.
 			s.alertMissingPages(ctx, channel, notice, fmt.Sprintf("Zalo cá nhân chưa gửi được phiếu QR: %v", err))
 			return nil
@@ -354,7 +301,7 @@ func (s *ownerNoticeSender) sendInternbotDraft(ctx context.Context, recipient cl
 	return nil
 }
 
-func oaAdapterFor(cfg *config.Config, channel models.Channel, expectedOAID ...string) (*channels.ZaloOAAdapter, error) {
+func oaAdapterFor(cfg *config.Config, channel models.Channel) (*channels.ZaloOAAdapter, error) {
 	raw, err := pkg.Decrypt(channel.CredentialsEncrypted, cfg.EncryptionKey)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt OA credentials: %w", err)
@@ -362,9 +309,6 @@ func oaAdapterFor(cfg *config.Config, channel models.Channel, expectedOAID ...st
 	var credentials channels.ZaloOACredentials
 	if err := json.Unmarshal(raw, &credentials); err != nil {
 		return nil, fmt.Errorf("invalid OA credentials: %w", err)
-	}
-	if len(expectedOAID) > 0 && expectedOAID[0] != "" && credentials.OAId != "" && credentials.OAId != expectedOAID[0] {
-		return nil, errors.New("owner notice OA account binding changed")
 	}
 	adapter := zalotoken.NewAdapter(channel.ID, credentials, cfg.EncryptionKey)
 	adapter.SetSentObserver(nil)
@@ -375,16 +319,10 @@ func oaAdapterFor(cfg *config.Config, channel models.Channel, expectedOAID ...st
 // when the owner has not talked to the OA recently: the caller then tries
 // the next route, and finally staff.
 func (s *ownerNoticeSender) sendOA(ctx context.Context, channel models.Channel, userID string, notice cloudifyorders.OwnerNotice) error {
-	adapter, err := oaAdapterFor(s.cfg, channel, channel.ExternalID)
+	adapter, err := oaAdapterFor(s.cfg, channel)
 	if err != nil {
 		return err
 	}
-	step := 0
-	adapter.SetSentObserver(func(ctx context.Context, message channels.SentMessage) {
-		id := ownerStepID(notice.DeliveryID, "oa", channel.ID, step)
-		s.ownerNoticeRecorder(ctx, channel, userID, id)(message.MessageID)
-		step++
-	})
 	if err := adapter.SendTextMessage(ctx, userID, notice.Text); err != nil {
 		return err
 	}
@@ -399,16 +337,6 @@ func (s *ownerNoticeSender) sendOA(ctx context.Context, channel models.Channel, 
 		}
 	}
 	return nil
-}
-
-func (s *ownerNoticeSender) ownerNoticeRecorder(ctx context.Context, channel models.Channel, userID, stepID string) func(string) {
-	return func(messageID string) {
-		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		defer cancel()
-		if err := cloudifyorders.RecordOwnerNoticeMessage(writeCtx, s.database, channel, userID, stepID, messageID, s.now()); err != nil {
-			log.Printf("[owner-notice] could not save message reference on channel %s: %v", channel.ID, err)
-		}
-	}
 }
 
 // staffDestination resolves the handover recipient of the first group
