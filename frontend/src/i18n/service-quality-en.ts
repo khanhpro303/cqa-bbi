@@ -285,5 +285,7 @@ export default {
   "sq_turn_count": "{onTime}/{answered} turns",
   "sq_seconds": "{count} sec",
   "sq_minutes": "{count} min",
-  "sq_hours": "{count} hr"
+  "sq_hours": "{count} hr",
+  "sq_classification_btn": "Classification",
+  "sq_classification_badge_aria": "Active source: {source}"
 }

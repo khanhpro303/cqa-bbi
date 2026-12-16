@@ -51,7 +51,8 @@ describe('Pancake label source', () => {
     ;(wrapper.vm as any).channelId = 'page-a'
     await flushPromises()
     expect(calls.at(-1)).toBe('/tenants/tenant/pancake-labels?page-a')
-    expect(wrapper.text()).toContain('Phân loại thủ công theo tag Pancake')
+    expect(wrapper.text()).not.toContain('Phân loại thủ công theo tag Pancake')
+    expect(wrapper.text()).toContain('Phân loại Pancake')
     expect(wrapper.text()).toContain('Websocket đang kết nối')
     expect(wrapper.text()).toContain('2 khách có tag trên Pancake')
     expect(wrapper.findAll('th').map(th => th.text())).toContain('Tag trên Pancake')
