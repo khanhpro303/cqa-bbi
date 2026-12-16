@@ -290,15 +290,14 @@ func (s *Service) SummarizeSession(ctx context.Context, sessionID string) error 
 	var profile models.ChatCustomerProfile
 	profileQuery := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ?",
 		sess.TenantID, sess.ChannelID, sess.SubjectType, sess.SubjectID)
-	if IsPersonal(sess) {
+	if IsPersonal(sess) || sess.SubjectType == "group" {
 		profileQuery = personalCustomerScope(profileQuery, sess.CustomerCode, sess.CustomerCodes)
 	}
 	hasProfile := profileQuery.First(&profile).Error == nil
 	if !hasProfile {
 		// A new Zalo group for a customer who had one before (the old CRM
 		// group was archived or deleted) starts from that customer's profile.
-		if seed, ok := profileByCustomerCode(ctx, sess.TenantID, sess.SubjectType, sess.CustomerCode, sess.ChannelID, sess.SubjectID); ok &&
-			(!IsPersonal(sess) || seed.CustomerCode == sess.CustomerCode) {
+		if seed, ok := profileByCustomerCode(ctx, sess.TenantID, sess.SubjectType, sess.CustomerCode, sess.ChannelID, sess.SubjectID); ok {
 			profile = seed
 		}
 	}
@@ -918,10 +917,8 @@ func upsertProfile(tx *gorm.DB, sess models.ChatSession, existing models.ChatCus
 	if hasProfile && existing.CustomerName != "" && row.CustomerName == "" {
 		row.CustomerName = existing.CustomerName
 	}
-	// A Zalo OA chat keeps the code it had when a session carries none, but a
-	// shared group (several mã KH) drops it: its profile must not seed a
-	// single-code group by one of its codes.
-	if hasProfile && !IsPersonal(sess) && existing.CustomerCode != "" && row.CustomerCode == "" && len(sess.CustomerCodes) == 0 {
+	// Only a direct OA chat may keep its previous code across untagged sessions.
+	if hasProfile && !IsPersonal(sess) && sess.SubjectType == "user" && existing.CustomerCode != "" && row.CustomerCode == "" {
 		row.CustomerCode = existing.CustomerCode
 	}
 	return tx.Clauses(clause.OnConflict{
@@ -1124,12 +1121,10 @@ func (s *Service) ApplyVectorRetention(ctx context.Context) {
 // sessions: the profile card and the latest session summary. Empty when
 // nothing is known.
 //
-// customerCode is the group's single mã KH (GroupMemoryScope) when the
-// sender may use the group's data: a group chat with no memory of its own
-// then inherits the profile and last summary of earlier groups of the same
-// mã KH. "" reads only this chat's own memory.
-func PromptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string) string {
-	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, false, nil)
+// Groups require the exact scope returned by GroupMemoryScope. Only a
+// single-code group can inherit another group's profile for the same code.
+func PromptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, sharedCodes ...string) string {
+	return promptContext(ctx, tenantID, channelID, subjectType, subjectID, customerCode, false, sharedCodes)
 }
 
 // PersonalPromptContext reads memory under this chat's current customer scope.
@@ -1138,7 +1133,7 @@ func PersonalPromptContext(ctx context.Context, tenantID, channelID, subjectType
 }
 
 func promptContext(ctx context.Context, tenantID, channelID, subjectType, subjectID, customerCode string, personal bool, sharedCodes []string) string {
-	if db.DB == nil || subjectID == "" {
+	if db.DB == nil || subjectID == "" || (subjectType == "group" && customerCode == "" && len(sharedCodes) == 0) {
 		return ""
 	}
 	var p models.ChatCustomerProfile
@@ -1147,10 +1142,12 @@ func promptContext(ctx context.Context, tenantID, channelID, subjectType, subjec
 		tenantID, channelID, subjectType, subjectID)
 	lastQuery := db.DB.WithContext(ctx).Where("tenant_id = ? AND channel_id = ? AND subject_type = ? AND subject_id = ? AND status = 'summarized' AND summarized_at > ?",
 		tenantID, channelID, subjectType, subjectID, since)
-	if personal {
+	if personal || subjectType == "group" {
 		profileQuery = personalCustomerScope(profileQuery, customerCode, sharedCodes)
-		lastQuery = personalCustomerScope(lastQuery, customerCode, sharedCodes).
-			Where("agent_type = 'public' AND source IN ?", []string{models.ChatSessionSourcePersonalZalo, models.ChatSessionSourceInternbot})
+		lastQuery = personalCustomerScope(lastQuery, customerCode, sharedCodes).Where("agent_type <> 'private'")
+	}
+	if personal {
+		lastQuery = lastQuery.Where("agent_type = 'public' AND source IN ?", []string{models.ChatSessionSourcePersonalZalo, models.ChatSessionSourceInternbot})
 	}
 	hasCard := profileQuery.First(&p).Error == nil && strings.TrimSpace(p.Card) != ""
 	var last models.ChatSession
@@ -1159,14 +1156,12 @@ func promptContext(ctx context.Context, tenantID, channelID, subjectType, subjec
 		// Nothing known about this Zalo group yet: fall back to what earlier
 		// groups of the same mã KH taught (e.g. after a group was recreated).
 		if seed, ok := profileByCustomerCode(ctx, tenantID, subjectType, customerCode, channelID, subjectID); ok &&
-			(!personal || seed.CustomerCode == customerCode) && strings.TrimSpace(seed.Card) != "" {
+			strings.TrimSpace(seed.Card) != "" {
 			p, hasCard = seed, true
 		}
 		fallback := db.DB.WithContext(ctx).Where("tenant_id = ? AND subject_type = ? AND customer_code = ? AND status = 'summarized' AND summarized_at > ?",
 			tenantID, subjectType, strings.TrimSpace(customerCode), since)
-		if personal {
-			fallback = fallback.Where("BINARY customer_code = BINARY ? AND agent_type <> 'private'", customerCode)
-		}
+		fallback = personalCustomerScope(fallback, customerCode, nil).Where("agent_type <> 'private'")
 		hasLast = fallback.Order("last_activity_at DESC").First(&last).Error == nil
 	}
 	if !hasCard && !hasLast {
@@ -1315,7 +1310,7 @@ func profileByCustomerCode(ctx context.Context, tenantID, subjectType, customerC
 	if db.DB == nil || !inheritsByCustomerCode(subjectType, customerCode) {
 		return p, false
 	}
-	err := db.DB.WithContext(ctx).
+	err := personalCustomerScope(db.DB.WithContext(ctx), customerCode, nil).
 		Where("tenant_id = ? AND subject_type = ? AND customer_code = ?", tenantID, subjectType, strings.TrimSpace(customerCode)).
 		Where("NOT (channel_id = ? AND subject_id = ?)", channelID, subjectID).
 		Order("last_session_at DESC").First(&p).Error

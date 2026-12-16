@@ -99,8 +99,11 @@ func handleComplaintTool(ctx context.Context, tenantID, agentType, permissionTok
 	// (customercases/complaint_photos.go); only where the candidates come
 	// from differs.
 	photoChat := complaintPhotoChatOfPermission(permissions)
-	candidates, chatText := complaintToolPhotoCandidates(ctx, permissions, photoChat, report.TurnID)
-	casePhotos := customercases.ReportPhotos(ctx, report, chatText, candidates)
+	var casePhotos []customercases.ComplaintPhoto
+	if !isLimitedGroupGuest(permissions) {
+		candidates, chatText := complaintToolPhotoCandidates(ctx, permissions, photoChat, report.TurnID)
+		casePhotos = customercases.ReportPhotos(ctx, report, chatText, candidates)
+	}
 	report.Images = customercases.ComplaintPhotoImages(casePhotos)
 	out, err := recordComplaint(ctx, report)
 	if err != nil {
@@ -146,7 +149,7 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 	// The worker signs Complaints only when the channel switch is on and the
 	// complaint guide rides on the system prompt; a flow calling the tool
 	// outside that cannot write cases.
-	if !p.Complaints {
+	if !p.Complaints || p.DryRun || !p.ToolAllowed(complaintMCPToolName) {
 		return customercases.Report{}, complaintsOffMessage
 	}
 	if strings.TrimSpace(args.Title) == "" && strings.TrimSpace(args.Detail) == "" {
@@ -192,6 +195,9 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		if err := db.DB.WithContext(ctx).Select("id, tenant_id, external_id, metadata, channel_type, is_active, personal_zalo_auto_reply_enabled").Where("id = ? AND tenant_id = ?", p.ChannelID, p.TenantID).First(&ch).Error; err != nil || !customercases.EnabledFor(ch.Metadata) {
 			return customercases.Report{}, complaintsOffMessage
 		}
+		if p.ZaloGroupID != "" && !liveZaloGroupGrant(ctx, p, true) {
+			return customercases.Report{}, "Nhóm hoặc người gửi không còn quyền ghi nhận khiếu nại."
+		}
 		if p.PersonalZalo {
 			meta, _ := decodeMetadataObject(ch.Metadata)
 			scope, _ := meta["sync_scope"].(string)
@@ -222,7 +228,7 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 			if refusal := applyPersonalZaloDirectComplaintSource(ctx, ch, p, &r); refusal != "" {
 				return customercases.Report{}, refusal
 			}
-		} else {
+		} else if !isLimitedGroupGuest(p) {
 			r.ReporterName = zaloPersonName(p.TenantID, p.ZaloUserID)
 			r.CustomerName = r.ReporterName
 		}
@@ -251,7 +257,7 @@ func complaintReport(ctx context.Context, p *engine.GroupPermissionContext, args
 		}
 		r.CustomerCode, r.CustomerName = code, name
 	}
-	if !p.PersonalZalo {
+	if !p.PersonalZalo && !isLimitedGroupGuest(p) {
 		r.SessionID = engine.ResolveActiveSessionID(ctx, p.ChannelID, p.ZaloUserID, p.ZaloGroupID)
 	}
 	return r, ""

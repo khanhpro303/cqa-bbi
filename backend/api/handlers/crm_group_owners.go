@@ -81,6 +81,9 @@ func SetCRMGroupOwners(c *gin.Context) {
 	}
 	err := crmowners.Set(ctx, db.DB, tenantID, group.ID, req.CustomerIDs, middleware.GetUserID(c))
 	switch {
+	case errors.Is(err, crmowners.ErrInternalGroup):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Nhóm nội bộ không được gắn chủ nhóm là khách hàng."})
+		return
 	case errors.Is(err, crmowners.ErrTooMany):
 		c.JSON(http.StatusBadRequest, gin.H{"error": fmt.Sprintf("Mỗi nhóm có tối đa %d chủ nhóm.", crmowners.MaxOwnersPerGroup)})
 		return

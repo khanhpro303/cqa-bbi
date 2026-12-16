@@ -942,3 +942,23 @@ func TestRefineInternalWorkRecordUpdatesDatabaseAndSkipsManualEdits(t *testing.T
 		t.Fatalf("manual title edit should protect item from rename: updated=%t updates=%+v err=%v", updated, recordedUpdates, err)
 	}
 }
+
+func TestZaloWorkRevalidatesBeforePersistence(t *testing.T) {
+	for _, source := range []string{"zalo_oa", "personal_zalo", "internbot"} {
+		allowed := true
+		ctx := WithZaloGroupWorkCheck(context.Background(), func(_ context.Context, got string) bool {
+			if got != source {
+				t.Fatalf("wrong source %q", got)
+			}
+			return allowed
+		})
+		if !currentWorkAccess(ctx, source) {
+			t.Fatal("valid source denied")
+		}
+		allowed = false
+		result, err := saveInternalWorkOutcome(ctx, InternalWorkTurn{Source: source}, casework.Input{})
+		if err != nil || result.Work.ID != "" || result.Event.Kind != "" {
+			t.Fatalf("revoked %s wrote work: %+v, %v", source, result, err)
+		}
+	}
+}

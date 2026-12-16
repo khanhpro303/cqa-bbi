@@ -96,6 +96,10 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := database.Callback().Query().After("gorm:query").Register("test:catalog-internbot", func(q *gorm.DB) {
+		table := q.Statement.Table
+		if q.Statement.Schema != nil {
+			table = q.Statement.Schema.Table
+		}
 		switch row := q.Statement.Dest.(type) {
 		case *models.Channel:
 			*row = channel
@@ -135,11 +139,35 @@ func TestPersonalZaloInternbotCatalogImageFollowup(t *testing.T) {
 			}
 		case *models.ZaloWhitelist:
 			q.AddError(gorm.ErrRecordNotFound)
+		case *[]models.PersonalZaloIdentityLink:
+			sender := original.SenderID
+			*row = []models.PersonalZaloIdentityLink{{Kind: personalZaloCustomerIdentity, TargetID: "tai-dat-customer", SenderID: &sender, VerifiedAt: &now}}
+		case *models.ZaloCustomer:
+			*row = models.ZaloCustomer{ID: "tai-dat-customer", TenantID: channel.TenantID, Status: "approved", CustomerCode: "FIXTURE79"}
+		case *[]string:
+			switch {
+			case table == "zalo_customers" && slices.Contains(q.Statement.Vars, any("tai-dat-customer")):
+				*row = []string{"tai-dat-customer"}
+			case table == "crm_group_customer_codes" && slices.Contains(q.Statement.Vars, any("tai-dat-crm")):
+				*row = []string{"FIXTURE79"}
+			case table == "zalo_customer_codes" && slices.Contains(q.Statement.Vars, any("tai-dat-customer")):
+				*row = []string{"FIXTURE79"}
+			}
+		case *int64:
+			if slices.Contains(q.Statement.Vars, any("tai-dat-crm")) &&
+				(slices.Contains(q.Statement.Vars, any("tai-dat-customer")) || slices.Contains(q.Statement.Vars, any(original.SenderID))) {
+				*row = 1
+				q.RowsAffected = 1
+			}
+		case *models.PersonalZaloThreadApproval:
+			*row = models.PersonalZaloThreadApproval{Status: personalZaloApproved, Present: true, FirstSeenAt: now.Add(-time.Hour)}
+		case *models.CRMGroupZaloMember:
+			*row = models.CRMGroupZaloMember{GroupID: "tai-dat-crm", ChannelID: channel.ID, AccountExternalID: channel.ExternalID,
+				ZaloGroupID: original.ThreadID, SenderID: original.SenderID}
 		}
 	}); err != nil {
 		t.Fatal(err)
 	}
-
 	var workClassifierSawReply atomic.Bool
 	classifier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {

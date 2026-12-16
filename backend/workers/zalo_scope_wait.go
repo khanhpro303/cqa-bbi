@@ -187,20 +187,11 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 		}
 		threadType, recipient := "direct", payload.SenderID
 		if payload.GroupID != "" {
-			var groups []models.CRMGroup
-			if err := database.Unscoped().Select("id, tenant_id, channel_id, archived_at").
-				Where("zalo_group_id = ?", payload.GroupID).Find(&groups).Error; err != nil {
+			access, err := engine.ResolveZaloGroupAccess(ctx, channel, payload.GroupID, payload.SenderID)
+			if err != nil {
 				return err
 			}
-			allowed := len(groups) == 0 && payload.CRMGroupID == ""
-			for _, group := range groups {
-				if !group.ArchivedAt.Valid && group.TenantID == payload.TenantID && group.ChannelID == payload.ChannelID &&
-					(payload.CRMGroupID == "" || payload.CRMGroupID == group.ID) {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
+			if !zaloScopeWaitCustomerAllowed(access, payload.CRMGroupID) {
 				return nil
 			}
 			threadType, recipient = "group", payload.GroupID
@@ -260,6 +251,11 @@ func handleZaloScopeWait(cfg *config.Config) asynq.HandlerFunc {
 		}
 		return nil
 	}
+}
+
+func zaloScopeWaitCustomerAllowed(access engine.ZaloGroupAccess, queuedCRMGroupID string) bool {
+	return access.Allowed && !access.Guest && !access.Staff && !access.Internal &&
+		(queuedCRMGroupID == "" || queuedCRMGroupID == access.CRMGroupID)
 }
 
 func zaloScopeWaitVerifiedDirect(database *gorm.DB, payload zaloScopeWaitPayload) (bool, error) {

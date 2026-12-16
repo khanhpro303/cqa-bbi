@@ -399,7 +399,7 @@ func TestZaloOASharedGroupMemoryStaysInGroupMySQL(t *testing.T) {
 		&models.Tenant{ID: tenantID, Name: "t", Slug: "t-" + tenantID[:8], Settings: "{}", CreatedAt: now, UpdatedAt: now},
 		&models.Channel{ID: channelID, TenantID: tenantID, ChannelType: "zalo_oa", Name: "OA", CredentialsEncrypted: []byte("x"), Metadata: "{}", CreatedAt: now, UpdatedAt: now},
 		&models.ChatCustomerProfile{ID: pkg.NewUUID(), TenantID: tenantID, ChannelID: channelID, SubjectType: "group", SubjectID: shared,
-			CustomerCode: codeA, Profile: "{}", Card: "Nhóm chung xưng anh", SessionsCount: 1, LastSessionAt: &now, CreatedAt: now, UpdatedAt: now},
+			CustomerCode: codeA, Profile: `{"note":"old-private-shop-a"}`, Card: "Nhóm chung xưng anh", SessionsCount: 1, LastSessionAt: &now, CreatedAt: now, UpdatedAt: now},
 	}
 	for _, r := range rows {
 		if err := db.DB.Create(r).Error; err != nil {
@@ -420,7 +420,10 @@ func TestZaloOASharedGroupMemoryStaysInGroupMySQL(t *testing.T) {
 		t.Fatalf("shared session scope = %q, %q", sess.CustomerCode, sess.CustomerCodes)
 	}
 	s := &Service{cfg: &config.Config{ChatbotSessionTimeout: 30},
-		summarize: func(context.Context, string, string, string) (ai.AIResponse, string, string, error) {
+		summarize: func(_ context.Context, _, _, input string) (ai.AIResponse, string, string, error) {
+			if strings.Contains(input, "old-private-shop-a") {
+				t.Fatal("summary inherited a profile from a different group scope")
+			}
 			return ai.AIResponse{Content: `{"summary":"Shop B hỏi FF399.","intents":[],"products":["FF399"],"outcome":"answered","sentiment":"neutral","issues":[],"profile":{},"card":"Shop B hay lấy FF399 giá sỉ"}`}, "openai", "test-model", nil
 		}}
 	if !claim(ctx, sess) {
@@ -439,7 +442,35 @@ func TestZaloOASharedGroupMemoryStaysInGroupMySQL(t *testing.T) {
 	if pc := PromptContext(ctx, tenantID, channelID, "group", single, codeA); pc != "" {
 		t.Fatalf("a single-code group inherited the shared group's memory: %q", pc)
 	}
-	if pc := PromptContext(ctx, tenantID, channelID, "group", shared, code); !strings.Contains(pc, "Shop B hay lấy FF399") {
+	if pc := PromptContext(ctx, tenantID, channelID, "group", shared, code, codes...); !strings.Contains(pc, "Shop B hay lấy FF399") {
 		t.Fatalf("shared group lost its own memory: %q", pc)
+	}
+}
+
+func TestZaloGroupMemoryReclassificationMySQL(t *testing.T) {
+	connectTestMySQL(t)
+	tenant, ch, group := pkg.NewUUID(), pkg.NewUUID(), pkg.NewUUID()
+	now := time.Now()
+	for _, row := range []any{
+		&models.Tenant{ID: tenant, Name: "test", Slug: tenant, Settings: "{}"},
+		&models.Channel{ID: ch, TenantID: tenant, ChannelType: "zalo_oa", Name: "OA", CredentialsEncrypted: []byte("x"), Metadata: "{}"},
+		&models.ChatCustomerProfile{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: ch, SubjectType: "group", SubjectID: group, CustomerCode: "ShopA", Profile: "{}", Card: "private-card", LastSessionAt: &now},
+		&models.ChatSession{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: ch, SubjectType: "group", SubjectID: group, CustomerCode: "ShopA", AgentType: "public", Status: "summarized", Summary: "private-summary", SummarizedAt: &now, StartedAt: now, LastActivityAt: now, Intents: "[]", Products: "[]", Issues: "[]"},
+	} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(codes ...string) string {
+		one, many := GroupMemoryScope(codes)
+		return PromptContext(t.Context(), tenant, ch, "group", group, one, many...)
+	}
+	if got := read("ShopA"); !strings.Contains(got, "private-card") || !strings.Contains(got, "private-summary") {
+		t.Fatalf("missing own context: %q", got)
+	}
+	for _, next := range [][]string{nil, {"ShopB"}, {"shopa"}, {"ShopA", "ShopB"}} {
+		if got := read(next...); got != "" {
+			t.Errorf("context leaked after reclassification to %v: %q", next, got)
+		}
 	}
 }

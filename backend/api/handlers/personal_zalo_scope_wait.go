@@ -89,6 +89,10 @@ func HandlePersonalZaloScopeWaitTask(cfg *config.Config) asynq.HandlerFunc {
 		if err != nil || !enabled || channel.ExternalID != payload.AccountExternalID {
 			return err
 		}
+		allowed, err := personalZaloGroupAccessForSideEffect(ctx, channel, req)
+		if err != nil || !allowed {
+			return err
+		}
 		settings, err := loadPersonalZaloChatbotSettings(ctx, payload.TenantID, "chatbot_active")
 		if err != nil || !personalZaloChatbotMasterEnabled(settings) {
 			return err

@@ -10,7 +10,6 @@ import (
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/customercases"
-	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
 )
@@ -39,21 +38,13 @@ func chatMemoryTurn(tenantID, channelID, sessionID, zaloUserID, zaloGroupID, gro
 	}
 }
 
-// zaloOAMemoryScope is the mã KH scope a Zalo OA chat's memory is kept and
-// read under, the same rule as on personal Zalo: a 1:1 chat carries the
-// verified customer's code; a group chat carries the codes of its CRM group
-// whoever writes in it (none when the group is not in CRM). The sender's own
-// code never tags a group: a customer writing in someone else's group would
-// otherwise file that group's sessions under their shop, and a later group of
-// theirs would inherit what was said there.
-func zaloOAMemoryScope(tenantID, customerCode, zaloGroupID string, group *models.CRMGroup) (string, []string) {
+// Keep the scope authorized at ingress. Looking it up again here could
+// associate a message with a different customer after a concurrent edit.
+func zaloOAMemoryScope(customerCode, zaloGroupID string, codes []string) (string, []string) {
 	if zaloGroupID == "" {
 		return customerCode, nil
 	}
-	if group == nil || group.ID == "" || !chatmemory.Enabled() {
-		return "", nil
-	}
-	return chatmemory.GroupMemoryScope(db.GetGroupCustomerCodes(tenantID, []string{group.ID}))
+	return chatmemory.GroupMemoryScope(codes)
 }
 
 // startChatMemoryTurn records the received message and returns ctx carrying
@@ -109,10 +100,7 @@ func webhookTime(ts string) time.Time {
 // An empty base prompt means the flow uses its own prompt, which this tweak
 // would replace, so nothing is added then.
 //
-// inherit lets a group chat with no memory of its own start from earlier
-// groups of its mã KH. It follows the group's data permission: a customer
-// who is not a CRM member of the group (a group guest) does not get the
-// group's ERP data, so they read only what was said in this group.
+// Guests and internal groups never load a customer profile.
 func appendChatMemoryContext(ctx context.Context, cfg *config.Config, channelMetadata, systemPrompt string, turn chatmemory.Turn, inherit bool) string {
 	if cfg == nil || !cfg.ChatMemory.Enabled || strings.TrimSpace(systemPrompt) == "" {
 		return systemPrompt
@@ -121,11 +109,10 @@ func appendChatMemoryContext(ctx context.Context, cfg *config.Config, channelMet
 		return systemPrompt
 	}
 	subjectType, subjectID := turn.Subject()
-	code := turn.CustomerCode
-	if !inherit {
-		code = ""
+	if subjectType == "group" && !inherit {
+		return systemPrompt
 	}
-	memo := chatmemory.PromptContext(ctx, turn.TenantID, turn.ChannelID, subjectType, subjectID, code)
+	memo := chatmemory.PromptContext(ctx, turn.TenantID, turn.ChannelID, subjectType, subjectID, turn.CustomerCode, turn.CustomerCodes...)
 	if memo == "" {
 		return systemPrompt
 	}

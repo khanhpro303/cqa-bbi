@@ -180,7 +180,8 @@ func ERPQuery(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_resource"})
 		return
 	}
-	if permCtx.TenantID != tenantID || permCtx.AgentType != agentType {
+	if permCtx.TenantID != tenantID || permCtx.AgentType != agentType ||
+		(permCtx.ZaloGroupID != "" && (isLimitedGroupGuest(permCtx) || (!permCtx.DryRun && !liveZaloGroupGrant(c.Request.Context(), permCtx, false)))) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden_token"})
 		return
 	}
@@ -209,7 +210,7 @@ func ERPQuery(c *gin.Context) {
 		}
 	}
 	incomingStock := c.GetString(erpMCPToolContextKey) == engine.ToolLookupIncomingStock
-	if incomingStock && permCtx.GroupGuest {
+	if (incomingStock && permCtx.GroupGuest) || (permCtx.ZaloGroupID != "" && !engine.ZaloGroupResource(req.Resource)) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "forbidden_scope"})
 		return
 	}

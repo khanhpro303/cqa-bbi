@@ -7,7 +7,7 @@ import api from '../api'
 import { useAuthStore } from '../stores/auth'
 import CRM from '../views/CRM.vue'
 
-vi.mock('../api', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
+vi.mock('../api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() } }))
 vi.mock('vue-router', async (original) => ({
   ...await original(),
   useRoute: () => ({ params: { tenantId: 'tenant' }, query: {} }),
@@ -45,6 +45,7 @@ it('keeps linked CRM customer codes compact and opens the full list', async () =
     { id: 'many', name: 'Nhóm nhiều mã', customer_codes: codes },
     { id: 'legacy', name: 'Nhóm một mã', customer_code: 'S084' },
     { id: 'empty', name: 'Nhóm chưa gắn' },
+    { id: 'internal', name: 'Nhóm nội bộ', bot_internal: true },
   ] : [] }))
   vi.stubGlobal('localStorage', { getItem: () => null })
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
@@ -73,6 +74,8 @@ it('keeps linked CRM customer codes compact and opens the full list', async () =
   expect(wrapper.get('button[aria-label="Xem 1 mã khách hàng của Nhóm một mã"]').text()).toBe('S084')
   expect(wrapper.findAll('.crm-group-codes')).toHaveLength(2)
   expect(wrapper.text()).not.toContain(codes[18])
+  expect(wrapper.text()).toContain('Nội bộ')
+  expect(wrapper.text()).toContain('Chưa phân loại · Bot tắt')
 
   await summary.trigger('click')
   expect(wrapper.get('[role="dialog"]').findAll('li').map(item => item.text())).toEqual(codes)
@@ -265,16 +268,21 @@ it('links a synced personal Zalo group with the existing CRM customer code selec
     },
   })
   const autocomplete = defineComponent({
-    props: ['modelValue', 'items'],
+    props: ['modelValue', 'items', 'disabled'],
     emits: ['update:modelValue', 'update:search'],
     setup: props => () => h('div', { 'data-model': String(props.modelValue ?? '') }),
+  })
+  const checkbox = defineComponent({
+    props: ['modelValue'],
+    emits: ['update:modelValue'],
+    setup: props => () => h('div', { 'data-model': String(props.modelValue ?? false) }),
   })
   const pinia = createPinia()
   useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
   wrapper = mount(CRM, {
     global: {
       plugins: [pinia], mocks: { $t: (key: string) => key },
-      stubs: { ...stubs, VForm: form, VAutocomplete: autocomplete }, renderStubDefaultSlot: true,
+      stubs: { ...stubs, VForm: form, VAutocomplete: autocomplete, VCheckbox: checkbox }, renderStubDefaultSlot: true,
     },
   })
   await flushPromises()
@@ -285,11 +293,183 @@ it('links a synced personal Zalo group with the existing CRM customer code selec
   expect(pickGroup.props('items')).toEqual([{ value: source.id, title: `${source.name} · ${source.channel_name}` }])
   pickGroup.vm.$emit('update:modelValue', source.id)
   const pickCustomer = wrapper.findAllComponents(autocomplete).find(control => control.attributes('data-testid') === 'crm-group-customer-codes')!
+  const internal = wrapper.findAllComponents(checkbox).find(control => control.attributes('data-testid') === 'crm-group-bot-internal')!
   pickCustomer.vm.$emit('update:modelValue', ['S084'])
+  await wrapper.vm.$nextTick()
+  internal.vm.$emit('update:modelValue', true)
+  await wrapper.vm.$nextTick()
+  expect(pickCustomer.props('disabled')).toBe(true)
+  expect(pickCustomer.props('modelValue')).toEqual(['S084'])
+  expect(wrapper.find('[data-testid="crm-group-internal-code-warning"]').exists()).toBe(true)
+  internal.vm.$emit('update:modelValue', false)
   await wrapper.findAll('button').find(button => button.text() === 'Lưu lại')!.trigger('click')
   await flushPromises()
   expect(api.post).toHaveBeenCalledWith('/tenants/tenant/crm/groups', {
-    name: source.name, description: '', customer_codes: ['S084'], personal_conversation_id: source.id,
+    name: source.name, description: '', customer_codes: ['S084'], bot_internal: false, personal_conversation_id: source.id,
+  })
+})
+
+it('keeps draft customer codes visible but removes them when saving an internal group', async () => {
+  const group = { id: 'group-1', name: 'Nhóm khách', description: '', customer_codes: ['S084'], bot_internal: false }
+  vi.mocked(api.get).mockImplementation(async url => ({
+    data: url.endsWith('/crm/groups') ? [group] : url.endsWith('/crm/customer-profiles') ? ['S084'] : [],
+  }))
+  vi.mocked(api.put).mockResolvedValue({ data: {} })
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  const form = defineComponent({
+    setup(_, { expose, slots }) {
+      expose({ validate: async () => ({ valid: true }) })
+      return () => h('div', slots.default?.())
+    },
+  })
+  const autocomplete = defineComponent({
+    props: ['modelValue', 'disabled'],
+    emits: ['update:modelValue'],
+    setup: props => () => h('div', { 'data-model': JSON.stringify(props.modelValue) }),
+  })
+  const checkbox = defineComponent({
+    props: ['modelValue'],
+    emits: ['update:modelValue'],
+    setup: props => () => h('div', { 'data-model': String(props.modelValue ?? false) }),
+  })
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
+  wrapper = mount(CRM, {
+    global: {
+      plugins: [pinia], mocks: { $t: (key: string) => key },
+      stubs: { ...stubs, VForm: form, VAutocomplete: autocomplete, VCheckbox: checkbox }, renderStubDefaultSlot: true,
+    },
+  })
+  await flushPromises()
+  ;(wrapper.vm as any).openEditGroupDialog(group)
+  await wrapper.vm.$nextTick()
+  const internal = wrapper.findAllComponents(checkbox).find(control => control.attributes('data-testid') === 'crm-group-bot-internal')!
+  const customerCodes = wrapper.findAllComponents(autocomplete).find(control => control.attributes('data-testid') === 'crm-group-customer-codes')!
+  internal.vm.$emit('update:modelValue', true)
+  await wrapper.vm.$nextTick()
+  expect(customerCodes.props('modelValue')).toEqual(['S084'])
+  expect(wrapper.find('[data-testid="crm-group-internal-code-warning"]').exists()).toBe(true)
+  await wrapper.findAll('button').find(button => button.text() === 'Lưu lại')!.trigger('click')
+  await flushPromises()
+  expect(api.put).toHaveBeenCalledWith('/tenants/tenant/crm/groups/group-1', {
+    name: group.name,
+    description: '',
+    customer_codes: [],
+    bot_internal: true,
+  })
+})
+
+it('unlinks a CRM customer without removing the real Zalo member before internal reclassification', async () => {
+  const customer = { id: 'customer-1', name: 'Khách đã rời quy trình', zalo_user_id: '20001' }
+  const group = { id: 'group-1', name: 'Nhóm khách', customer_codes: ['S084'], customers: [customer], owner_count: 0, bot_internal: false }
+  const legacyInternal = { ...group, id: 'legacy-internal', name: 'Nhóm nội bộ cũ', bot_internal: true, customers: [customer] }
+  vi.mocked(api.get).mockImplementation(async url => ({ data: url.endsWith('/crm/groups') ? [group, legacyInternal] : [] }))
+  vi.mocked(api.delete).mockResolvedValue({ data: {} })
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  vi.stubGlobal('confirm', vi.fn(() => true))
+  const checkbox = defineComponent({
+    props: ['modelValue', 'disabled'], emits: ['update:modelValue'],
+    setup: props => () => h('div', { 'data-disabled': String(props.disabled) }),
+  })
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
+  wrapper = mount(CRM, {
+    global: { plugins: [pinia], mocks: { $t: (key: string) => key }, stubs: { ...stubs, VCheckbox: checkbox }, renderStubDefaultSlot: true },
+  })
+  await flushPromises()
+
+  ;(wrapper.vm as any).openEditGroupDialog(group)
+  await wrapper.vm.$nextTick()
+  let internal = wrapper.findAllComponents(checkbox).find(control => control.attributes('data-testid') === 'crm-group-bot-internal')!
+  expect(internal.props('disabled')).toBe(true)
+  await wrapper.get('[title="Gỡ liên kết CRM của Khách đã rời quy trình"]').trigger('click')
+  await flushPromises()
+  expect(api.delete).toHaveBeenCalledWith('/tenants/tenant/crm/groups/group-1/members', {
+    data: { customer_ids: ['customer-1'], crm_only: true },
+  })
+  expect(group.customers).toEqual([])
+  expect(internal.props('disabled')).toBe(false)
+
+  ;(wrapper.vm as any).openEditGroupDialog(legacyInternal)
+  await wrapper.vm.$nextTick()
+  internal = wrapper.findAllComponents(checkbox).find(control => control.attributes('data-testid') === 'crm-group-bot-internal')!
+  expect(internal.props('disabled')).toBe(false)
+})
+
+it('excludes internal groups from the customer approval picker', async () => {
+  const groups = [
+    { id: 'customer-group', name: 'Nhóm khách', customer_codes: ['S084'] },
+    { id: 'multi', name: 'Hai cửa hàng', customer_codes: ['S084', 'S085'] },
+    { id: 'internal-group', name: 'Nhóm nội bộ', bot_internal: true },
+  ]
+  vi.mocked(api.get).mockImplementation(async url => ({
+    data: url.endsWith('/crm/groups') ? groups : url.endsWith('/crm/customer-profiles') ? ['S084'] : [],
+  }))
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  const select = defineComponent({
+    props: ['modelValue', 'items', 'label'],
+    emits: ['update:modelValue'],
+    setup: props => () => h('div', { 'data-label': props.label }),
+  })
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
+  wrapper = mount(CRM, {
+    global: {
+      plugins: [pinia], mocks: { $t: (key: string) => key },
+      stubs: { ...stubs, VSelect: select }, renderStubDefaultSlot: true,
+    },
+  })
+  await flushPromises()
+  ;(wrapper.vm as any).openApproveDialog({ id: 'pending', name: 'Khách chờ', zalo_user_id: 'zalo-1' })
+  await wrapper.vm.$nextTick()
+  const groupPicker = wrapper.findAllComponents(select).find(control => control.props('label') === 'Gán vào các nhóm CRM (Tùy chọn)')!
+  expect(groupPicker.props('items')).toEqual([])
+  ;(wrapper.vm as any).approveForm.customer_codes = ['S084']
+  await wrapper.vm.$nextTick()
+  expect(groupPicker.props('items').map((group: { id: string }) => group.id)).toEqual(['customer-group'])
+  ;(wrapper.vm as any).approveForm.customer_codes = ['S084', 'S085']
+  ;(wrapper.vm as any).approveForm.group_ids = ['customer-group', 'multi']
+  await wrapper.vm.$nextTick()
+  ;(wrapper.vm as any).approveForm.customer_codes = ['S084']
+  await wrapper.vm.$nextTick()
+  expect((wrapper.vm as any).approveForm.group_ids).toEqual(['customer-group'])
+})
+
+it('adds an existing Zalo attendee to CRM without sending another invitation', async () => {
+  const customer = { id: 'customer', name: 'Khách có mặt', zalo_user_id: '20002', status: 'approved', customer_code: 'S084' }
+  const group = { id: 'group', name: 'Nhóm S084', zalo_group_id: 'gmf', customer_codes: ['S084'], customers: [], employees: [] }
+  vi.mocked(api.get).mockImplementation(async url => {
+    if (url.endsWith('/crm/groups')) return { data: [group] }
+    if (url.endsWith('/crm/customers')) return { data: [customer] }
+    if (url.endsWith('/members')) return { data: { customers: [customer], employees: [] } }
+    return { data: [] }
+  })
+  vi.mocked(api.post).mockResolvedValue({ data: {} })
+  vi.stubGlobal('localStorage', { getItem: () => null })
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 401 })))
+  const autocomplete = defineComponent({
+    props: ['modelValue', 'items', 'placeholder'], emits: ['update:modelValue'],
+    setup: props => () => h('div', { 'data-items': String(props.items?.length || 0) }),
+  })
+  const pinia = createPinia()
+  useAuthStore(pinia).tenantPerms = { role: 'admin', permissions: {} }
+  wrapper = mount(CRM, {
+    global: { plugins: [pinia], mocks: { $t: (key: string) => key }, stubs: { ...stubs, VAutocomplete: autocomplete }, renderStubDefaultSlot: true },
+  })
+  await flushPromises()
+  await wrapper.get('[title="Quản lý thành viên"]').trigger('click')
+  await flushPromises()
+  const picker = wrapper.findAllComponents(autocomplete).find(control => control.props('placeholder') === 'Tìm và chọn khách hàng...')!
+  expect(picker.props('items')).toEqual([customer])
+  picker.vm.$emit('update:modelValue', customer)
+  await wrapper.vm.$nextTick()
+  await wrapper.findAll('button').find(button => button.text() === 'Thêm' && button.attributes('disabled') === undefined)!.trigger('click')
+  await flushPromises()
+  expect(api.post).toHaveBeenCalledWith('/tenants/tenant/crm/groups/group/members', {
+    customer_ids: ['customer'], crm_only: true,
   })
 })
 
@@ -336,7 +516,7 @@ it('shows a newly discovered personal Zalo group in CRM and assigns a customer b
   for (const stream of streams) {
     stream.enqueue(new TextEncoder().encode('event: crm_personal_zalo_groups_updated\ndata: {}\n\n'))
   }
-  const action = '[aria-label="Gắn mã khách cho Nhóm vừa tạo"]'
+  const action = '[aria-label="Phân loại nhóm Nhóm vừa tạo"]'
   await vi.waitFor(() => expect(wrapper!.find(action).exists()).toBe(true))
   await wrapper.get(action).trigger('click')
   expect(wrapper.find('[data-testid="crm-personal-group-conversation"]').exists()).toBe(false)
@@ -344,7 +524,7 @@ it('shows a newly discovered personal Zalo group in CRM and assigns a customer b
   customer.vm.$emit('update:modelValue', ['S084'])
   await wrapper.findAll('button').find(button => button.text() === 'Lưu lại')!.trigger('click')
   expect(api.post).toHaveBeenLastCalledWith('/tenants/tenant/crm/groups', {
-    name: source.name, description: '', customer_codes: ['S084'], personal_zalo_group_id: source.zalo_group_id, channel_id: source.channel_id,
+    name: source.name, description: '', customer_codes: ['S084'], bot_internal: false, personal_zalo_group_id: source.zalo_group_id, channel_id: source.channel_id,
   })
   await vi.waitFor(() => expect(wrapper!.find(action).exists()).toBe(false))
 })

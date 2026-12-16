@@ -585,7 +585,9 @@ test('decodes all bounded CQA images with per-image delivery tokens and preserve
   const receipt = '123e4567-e89b-42d3-a456-426614174000';
   mock.mock.mockImplementation(async () => Response.json({ reply: text, delivery_receipt: receipt, images: [image] }));
   const group = { ...incoming, threadId: '50005', threadType: 'group' } as const;
-  assert.deepEqual(await requestPersonalZaloChatbotReply(account, group), { reply: text, deliveryReceipt: receipt });
+  assert.equal(await requestPersonalZaloChatbotReply(account, group), null, 'an unsigned group reply must never be delivered');
+  mock.mock.mockImplementation(async () => Response.json({ reply: text, delivery_token: deliveryToken, delivery_receipt: receipt, images: [image] }));
+  assert.deepEqual(await requestPersonalZaloChatbotReply(account, group), { reply: text, deliveryToken, deliveryReceipt: receipt });
 
   const oversized = Buffer.alloc((1 << 20) + 1);
   Buffer.from(base64, 'base64').copy(oversized);

@@ -18,6 +18,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/workers"
 )
 
@@ -122,6 +123,13 @@ func personalZaloTimeoutNoticeText(ctx context.Context, cfg *config.Config, payl
 	if err != nil || !enabled || channel.ExternalID != req.AccountExternalID {
 		return "", err
 	}
+	if req.ThreadType == personalZaloThreadGroup {
+		access, accessErr := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
+		bindPersonalGroupHistory(&req, &access)
+		if accessErr != nil || !personalZaloDelayedCustomerAllowed(access) || personalZaloSessionKey(req) != payload.SessionKey {
+			return "", accessErr
+		}
+	}
 	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, "chatbot_active")
 	if err != nil || !personalZaloChatbotMasterEnabled(settings) {
 		return "", err
@@ -165,6 +173,15 @@ func sendPersonalZaloSessionNotice(ctx context.Context, cfg *config.Config, payl
 }
 
 func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, payload workers.PersonalZaloSessionTimeoutPayload, text string, idleSince time.Time) (string, error) {
+	if payload.ThreadType == personalZaloThreadGroup {
+		current, err := personalZaloTimeoutNoticeText(ctx, cfg, payload)
+		if err != nil {
+			return "", err
+		}
+		if current == "" || current != text {
+			return "skipped_access", nil
+		}
+	}
 	if cfg.PersonalZaloGatewayBaseURL == "" {
 		return "", errors.New("PERSONAL_ZALO_GATEWAY_BASE_URL is not set")
 	}
@@ -192,6 +209,10 @@ func sendPersonalZaloSessionNoticeAt(ctx context.Context, cfg *config.Config, pa
 		return "", err
 	}
 	return resp.Status, nil
+}
+
+func personalZaloDelayedCustomerAllowed(access engine.ZaloGroupAccess) bool {
+	return access.Allowed && !access.Guest && !access.Staff && !access.Internal
 }
 
 // GetChannelSessionDefaults returns the session texts a Zalo channel uses

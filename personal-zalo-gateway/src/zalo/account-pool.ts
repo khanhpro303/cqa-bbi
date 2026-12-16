@@ -1559,61 +1559,47 @@ export class ZaloAccountPool {
               return;
             }
           }
-          if (internbot || message.threadType === 'user') {
-            if (!deliveryToken) {
-              cancelled = true;
-              return;
-            }
-            const part = typeof outbound === 'string' ? 'text' : 'image';
-            const digest = createHash('sha256')
-              .update(typeof outbound === 'string' ? Buffer.from(outbound, 'utf8') : outbound.attachments[0].data).digest('hex');
-            const authorization = internbot ?
-              await authorizePersonalZaloInternbotDelivery(account, message, targetID, deliveryToken, part, digest) :
-              await authorizePersonalZaloChatbotDelivery(account, message, deliveryToken, part, digest);
-            if (authorization === 'refresh' || authorization === 'busy') {
-              retry = authorization;
-              return;
-            }
-            if (authorization === 'denied') {
-              cancelled = true;
-              return;
-            }
-            if (authorization === 'retryable') {
-              await this.store.updateChatbotTurn(accountId, messageId, workReceiptPending ? 'internbot_receipt' : 'failed', {
-                lastError: `delivery_authorization_unavailable_${part}`, ...retainReply(),
-              });
-              failed = true;
-              return;
-            }
-            const authorizedAccount = await this.store.getAccount(accountId);
-            if (active.cancelled) {
-              cancelled = true;
-              return;
-            }
-            if (!this.canSendChatbotReply(accountId, instance) || authorizedAccount?.status !== 'connected') return;
-            if (authorizedAccount.zaloUid !== expectedAccount.zaloUid ||
-                authorizedAccount.tenantId !== expectedAccount.tenantId || authorizedAccount.channelId !== expectedAccount.channelId ||
-                authorizedAccount.accountExternalId !== expectedAccount.accountExternalId ||
-                authorizedAccount.importSecret !== expectedAccount.importSecret) {
-              cancelled = true;
-              return;
-            }
+          if (!deliveryToken) {
+            cancelled = true;
+            return;
           }
-          if (!internbot && message.threadType === 'group') {
-            const authorization = await authorizePersonalZaloGroupAccess(
-              expectedAccount, message, new Date(message.timestamp).toISOString(),
-            );
-            if (authorization === 'denied') {
-              cancelled = true;
-              return;
-            }
-            if (authorization === 'retryable') {
-              await this.store.updateChatbotTurn(accountId, messageId, 'failed', {
-                lastError: 'group_approval_unavailable', ...retainReply(),
-              });
-              failed = true;
-              return;
-            }
+          const part = typeof outbound === 'string' ? 'text' : 'image';
+          const digest = createHash('sha256')
+            .update(typeof outbound === 'string' ? Buffer.from(outbound, 'utf8') : outbound.attachments[0].data).digest('hex');
+          const authorization = internbot
+            ? await authorizePersonalZaloInternbotDelivery(account, message, targetID, deliveryToken, part, digest)
+            : message.threadType === 'group'
+              ? await authorizePersonalZaloGroupAccess(
+                expectedAccount, message, new Date(message.timestamp).toISOString(), deliveryToken, digest,
+              )
+              : await authorizePersonalZaloChatbotDelivery(account, message, deliveryToken, part, digest);
+          if (authorization === 'refresh' || authorization === 'busy') {
+            retry = authorization;
+            return;
+          }
+          if (authorization === 'denied') {
+            cancelled = true;
+            return;
+          }
+          if (authorization === 'retryable') {
+            await this.store.updateChatbotTurn(accountId, messageId, workReceiptPending ? 'internbot_receipt' : 'failed', {
+              lastError: `delivery_authorization_unavailable_${part}`, ...retainReply(),
+            });
+            failed = true;
+            return;
+          }
+          const authorizedAccount = await this.store.getAccount(accountId);
+          if (active.cancelled) {
+            cancelled = true;
+            return;
+          }
+          if (!this.canSendChatbotReply(accountId, instance) || authorizedAccount?.status !== 'connected') return;
+          if (authorizedAccount.zaloUid !== expectedAccount.zaloUid ||
+              authorizedAccount.tenantId !== expectedAccount.tenantId || authorizedAccount.channelId !== expectedAccount.channelId ||
+              authorizedAccount.accountExternalId !== expectedAccount.accountExternalId ||
+              authorizedAccount.importSecret !== expectedAccount.importSecret) {
+            cancelled = true;
+            return;
           }
           if (!await this.store.transitionChatbotTurn(accountId, messageId, expectedStatus, workReceiptPending ? 'internbot_receipt' : 'sending')) {
             cancelled = true;

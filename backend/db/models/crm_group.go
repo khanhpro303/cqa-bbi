@@ -16,6 +16,9 @@ type CRMGroup struct {
 	ZaloAssetID   string `gorm:"type:varchar(255)" json:"zalo_asset_id,omitempty"`
 	ChannelID     string `gorm:"type:char(36);index" json:"channel_id,omitempty"`
 	CustomerCode  string `gorm:"type:varchar(50);index" json:"customer_code,omitempty"`
+	// BotInternal explicitly classifies this as a staff-only chatbot group.
+	// It is mutually exclusive with customer codes.
+	BotInternal bool `gorm:"not null;default:false" json:"bot_internal"`
 	// NeedsManagementExplicit is the operator-controlled source of truth for
 	// group-level management. NeedsManagement is the effective value returned
 	// by list APIs after also considering manually managed customers.

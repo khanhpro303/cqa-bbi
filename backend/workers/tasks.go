@@ -440,6 +440,21 @@ func HandleZaloWebhookTaskWithHandoverOrder(cfg *config.Config, langflowClient *
 	return handleZaloWebhookTask(cfg, langflowClient, handleHandoverOrder, nil, promotionLookup...)
 }
 
+func zaloOAGroupMessageEvent(event string) bool {
+	switch event {
+	case "user_send_group_text", "user_send_group_image", "user_send_group_video", "user_send_group_file":
+		return true
+	default:
+		return false
+	}
+}
+
+// Guests must address the bot themselves, even during another member's session.
+func zaloOAGroupGuestAddressed(accountID, text string, meta ChannelMetadata) bool {
+	stripped, mentioned := stripGroupBotAccountMention(text, accountID)
+	return zaloSessionStartFor(meta, stripped, mentioned, true, false) != zaloSessionStayClosed
+}
+
 func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowClient,
 	handleHandoverOrder HandoverOrderAction, handleDongNghiep ZaloOAInboxAction,
 	promotionLookup ...PromotionPromptLookup) asynq.HandlerFunc {
@@ -584,19 +599,90 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			}
 		}
 
+		// Group traffic is classified before any callback, verification, session,
+		// collection, AI or write path. OA and personal Zalo share this policy:
+		// unclassified groups stay silent, internal groups admit only verified
+		// staff, and an unverified member of a customer group gets the bounded
+		// guest surface instead of the normal CRM/ERP pipeline.
+		groupEvent := strings.HasPrefix(payload.EventName, "user_send_group_")
+		groupMessageEvent := zaloOAGroupMessageEvent(payload.EventName)
+		var groupAccess engine.ZaloGroupAccess
+		if resolvedGroup != nil && !groupEvent {
+			log.Printf("[zalo-drop] reason=invalid_legacy_group_event channel=%s group=%s event=%s",
+				matchedChannel.ID, resolvedGroup.ZaloGroupID, payload.EventName)
+			return nil
+		}
+		if groupEvent {
+			groupID, senderID := strings.TrimSpace(payload.Recipient.ID), strings.TrimSpace(payload.Sender.ID)
+			if !payload.SignatureVerified || !groupMessageEvent || groupID == "" || senderID == "" {
+				log.Printf("[zalo-drop] reason=invalid_group_turn channel=%s group=%s sender=%s event=%s signed=%v",
+					matchedChannel.ID, groupID, senderID, payload.EventName, payload.SignatureVerified)
+				return nil
+			}
+			access, err := engine.ResolveZaloGroupAccess(ctx, *matchedChannel, groupID, senderID)
+			if err != nil {
+				return fmt.Errorf("resolve Zalo OA group access: %w", err)
+			}
+			if !access.Allowed {
+				log.Printf("[zalo-drop] reason=group_access_denied channel=%s group=%s sender=%s", matchedChannel.ID, groupID, senderID)
+				return nil
+			}
+			groupAccess = access
+			initialChannel := *matchedChannel
+			ctx = engine.WithZaloGroupWorkCheck(ctx, func(checkCtx context.Context, _ string) bool {
+				latest, enabled := engine.CurrentZaloGroupChannel(checkCtx, initialChannel, groupID)
+				return enabled && !access.Guest && access.StillMatches(checkCtx, latest, groupID, senderID)
+			})
+			if access.Guest {
+				if payload.CollectedTurn {
+					return nil
+				}
+				guestSettings := loadTenantSettings(matchedChannel.TenantID, "chatbot_active")
+				if active, ok := guestSettings["chatbot_active"]; (ok && active.ValuePlain != "true") || !matchedChannel.AutoReplyEnabled {
+					return nil
+				}
+				var guestMeta ChannelMetadata
+				if matchedChannel.Metadata != "" {
+					_ = json.Unmarshal([]byte(matchedChannel.Metadata), &guestMeta)
+				}
+				if guestMeta.SessionKeyword == "" {
+					guestMeta.SessionKeyword = cfg.ChatbotSessionKeyword
+				}
+				botAccountID := strings.TrimSpace(zaloCreds.OAId)
+				if botAccountID == "" {
+					botAccountID = strings.TrimSpace(matchedChannel.ExternalID)
+				}
+				addressed := zaloOAGroupGuestAddressed(botAccountID, payload.Message.Text, guestMeta)
+				reply, err := HandleZaloGroupGuest(ctx, cfg, *matchedChannel, ZaloGroupGuestTurn{
+					GroupID: groupID, SenderID: senderID, Text: payload.Message.Text,
+					TurnID: complaintTurnID(matchedChannel.ID, payload), Addressed: addressed,
+				})
+				if err != nil {
+					return fmt.Errorf("handle Zalo OA group guest: %w", err)
+				}
+				if strings.TrimSpace(reply) != "" {
+					adapter := zalotoken.NewAdapter(matchedChannel.ID, zaloCreds, cfg.EncryptionKey)
+					return sendChatReply(ctx, adapter, groupID, senderID, reply)
+				}
+				return nil
+			}
+		}
+
 		// Setup Zalo adapter for replies
 		adapter := zalotoken.NewAdapter(matchedChannel.ID, zaloCreds, cfg.EncryptionKey)
-		if err := captureCampaignFollowUpReply(ctx, payload, matchedChannel, resolvedGroup, zaloCreds); err != nil {
-			log.Printf("[campaign-follow-up] could not record customer reply for tenant %s: %v", matchedChannel.TenantID, err)
-		}
-		// Order confirmations are received even when conversational auto-reply
-		// is disabled. Only signed messages from linked customers can write them.
-		handled, err := captureOrderConfirmation(ctx, cfg, payload, matchedChannel, resolvedGroup, zaloCreds, adapter)
-		if err != nil {
-			log.Printf("[cloudify-orders] could not record confirmation for tenant %s: %v", matchedChannel.TenantID, err)
-		}
-		if handled {
-			return enqueueZaloOrderScreenshot(ctx, asynqClient, matchedChannel, resolvedGroup, payload.Message.MsgID)
+		if !groupAccess.Internal {
+			if err := captureCampaignFollowUpReply(ctx, payload, matchedChannel, resolvedGroup, zaloCreds); err != nil {
+				log.Printf("[campaign-follow-up] could not record customer reply for tenant %s: %v", matchedChannel.TenantID, err)
+			}
+			// Order confirmations are received even when conversational auto-reply
+			// is disabled. Only signed messages from linked customers can write them.
+			handled, err := captureOrderConfirmation(ctx, cfg, payload, matchedChannel, resolvedGroup, zaloCreds, adapter)
+			if err != nil {
+				log.Printf("[cloudify-orders] could not record confirmation for tenant %s: %v", matchedChannel.TenantID, err)
+			}
+			if handled {
+				return enqueueZaloOrderScreenshot(ctx, asynqClient, matchedChannel, resolvedGroup, payload.Message.MsgID)
+			}
 		}
 
 		messageText := strings.TrimSpace(payload.Message.Text)
@@ -614,6 +700,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// staff/customers link their Zalo account before any auto-reply is enabled, so
 		// this runs before the auto-reply gate below.
 		// 1. Check for verification token command: "verify <token>"
+		if groupEvent && strings.HasPrefix(strings.ToLower(userText), "verify ") {
+			return nil
+		}
 		if strings.HasPrefix(strings.ToLower(userText), "verify ") {
 			token := strings.TrimSpace(userText[7:])
 			if token != "" && verifyAttemptsExceeded(ctx, matchedChannel.TenantID, payload.Sender.ID) {
@@ -867,10 +956,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// permission token so scope="own" can aggregate debt/orders across shops.
 		var customerCodes []string
 		var customerRec models.ZaloCustomer
-		if err := db.DB.Where("tenant_id = ? AND zalo_user_id = ? AND status = ?", matchedChannel.TenantID, payload.Sender.ID, "approved").First(&customerRec).Error; err == nil {
-			isCustomer = true
-			customerCode = customerRec.CustomerCode
-			customerCodes = db.GetZaloCustomerCodes(matchedChannel.TenantID, customerRec.ID, customerRec.CustomerCode)
+		if !groupAccess.Internal {
+			if err := db.DB.Where("tenant_id = ? AND zalo_user_id = ? AND status = ?", matchedChannel.TenantID, payload.Sender.ID, "approved").First(&customerRec).Error; err == nil {
+				isCustomer = true
+				customerCode = customerRec.CustomerCode
+				customerCodes = db.GetZaloCustomerCodes(matchedChannel.TenantID, customerRec.ID, customerRec.CustomerCode)
+			}
 		}
 
 		// GMF Group Chat Context Detection & CustomerCode Override
@@ -885,40 +976,18 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			matchedGroup.ZaloGroupID = payload.Recipient.ID
 		}
 
-		// groupMember: the sender is a CRM member of this group (staff assigned
-		// to it, or one of its customers).
-		groupMember := false
-		if hasGroup {
-			// Verify membership
-			isMember := false
-			if isWhitelisted {
-				// Verify if the whitelisted staff is assigned to this group in crm_group_employees
-				var count int64
-				db.DB.Model(&models.CRMGroupEmployee{}).Where("group_id = ? AND zalo_whitelist_id = ?", matchedGroup.ID, whitelistRec.ID).Count(&count)
-				if count > 0 {
-					isMember = true
-				}
-			} else if isCustomer {
-				var count int64
-				db.DB.Model(&models.CRMGroupCustomer{}).Where("group_id = ? AND zalo_customer_id = ?", matchedGroup.ID, customerRec.ID).Count(&count)
-				if count > 0 {
-					isMember = true
-				}
+		// The shared resolver already checked membership and the full code set.
+		// Never use a sender's private shop set as a fallback inside a group.
+		groupMember := hasGroup && groupAccess.Allowed && !groupAccess.Guest
+		if groupEvent {
+			if !groupMember || matchedGroup.ID != groupAccess.CRMGroupID || groupAccess.Staff != isWhitelisted || (!isWhitelisted && !isCustomer) {
+				return nil
 			}
-
-			groupMember = isMember
-			if isMember && matchedGroup.CustomerCode != "" {
-				// Group context narrows to the group's shop(s): a group serving
-				// multiple mã KH overrides the personal set with the group's full set.
-				customerCode = matchedGroup.CustomerCode
-				customerCodes = db.GetGroupCustomerCodes(matchedChannel.TenantID, []string{matchedGroup.ID})
-				if len(customerCodes) == 0 {
-					customerCodes = []string{matchedGroup.CustomerCode}
-				}
-				log.Printf("[worker] GMF group chat detected: %s (ID: %s). Overriding customerCode to %s (codes=%v) for sender %s", matchedGroup.Name, matchedGroup.ZaloGroupID, customerCode, customerCodes, payload.Sender.ID)
-			} else if !isMember {
-				log.Printf("[worker] Zalo user %s is not a member of GMF group %s (ID: %s). Skipping override.", payload.Sender.ID, matchedGroup.Name, matchedGroup.ZaloGroupID)
+			customerCode, customerCodes = "", groupAccess.CustomerCodes
+			if len(customerCodes) > 0 {
+				customerCode = customerCodes[0]
 			}
+			matchedGroup.CustomerCode = customerCode
 		}
 		// Unverified 1:1 senders have their own trigger-gated public knowledge
 		// session, isolated from verified OA and ERP state.
@@ -931,11 +1000,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// The chat's memory scope: the group's mã KH in a group chat, whoever
 		// writes; the verified customer's in a 1:1 chat.
-		var memGroup *models.CRMGroup
-		if hasGroup {
-			memGroup = &matchedGroup
-		}
-		memCode, memCodes := zaloOAMemoryScope(matchedChannel.TenantID, customerCode, matchedGroup.ZaloGroupID, memGroup)
+		memCode, memCodes := zaloOAMemoryScope(customerCode, matchedGroup.ZaloGroupID, groupAccess.CustomerCodes)
 		if matchedGroup.ZaloGroupID == "" || (hasGroup && groupMember) {
 			attachZaloOAReplyContext(ctx, *matchedChannel, zaloCreds, matchedGroup.ZaloGroupID, &payload)
 		}
@@ -1099,8 +1164,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		groupName, groupRole := groupSpeaker(isWhitelisted, isCustomer, whitelistRec.Name, customerRec.Name)
 		botAccountMentioned := false
 		staffRequestText := messageText
-		groupMessageEvent := payload.EventName == "user_send_group_text" || payload.EventName == "user_send_group_image" ||
-			payload.EventName == "user_send_group_video" || payload.EventName == "user_send_group_file"
 		botAccountID := strings.TrimSpace(zaloCreds.OAId)
 		if botAccountID == "" {
 			botAccountID = strings.TrimSpace(matchedChannel.ExternalID)
@@ -1144,7 +1207,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// Staff in a customer group mostly talk to the customer; their
 		// messages reach the bot only when they call it (group_staff.go).
-		staffGated := staffCallOnlyOn(meta, matchedGroup.ZaloGroupID, hasGroup, matchedGroup.CustomerCode, groupRole)
+		staffGated := groupAccess.Internal || staffCallOnlyOn(meta, matchedGroup.ZaloGroupID, hasGroup, matchedGroup.CustomerCode, groupRole)
 		staffHandoverEligible = zaloOAStaffHandoverEligible(payload.SignatureVerified, isWhitelisted,
 			matchedGroup.ZaloGroupID, botAccountMentioned && userText != "")
 		// Concurrency control: sequential processing per lock key using a safe,
@@ -1329,6 +1392,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			permissions.ChannelID = matchedChannel.ID
 			permissions.ZaloGroupID = matchedGroup.ZaloGroupID
 			permissions.GroupChat = matchedGroup.ZaloGroupID != ""
+			if permissions.GroupChat {
+				engine.LimitZaloGroupResources(&permissions)
+			}
 			permissions.GroupGuest = matchedGroup.ZaloGroupID != "" && !groupMember && !isWhitelisted
 			permissions.TurnID = turnID
 			// The signed plan is authoritative for both lookup_order and
@@ -1524,7 +1590,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			ChannelID: matchedChannel.ID, SenderExternalID: payload.Sender.ID, SenderName: memSenderName,
 			AgentType: "public", GroupID: matchedGroup.ZaloGroupID,
 		})
-		if payload.SignatureVerified && isCustomer && !isWhitelisted && strings.TrimSpace(userText) != "" &&
+		if (matchedGroup.ZaloGroupID == "" || customercases.EnabledFor(matchedChannel.Metadata)) &&
+			payload.SignatureVerified && isCustomer && !isWhitelisted && strings.TrimSpace(userText) != "" &&
 			!matchesSessionKeyword(userText, meta.SessionKeyword) && !matchesSessionKeyword(userText, meta.SessionEndKeyword) &&
 			customercases.IsZaloProductDefectInContext(complaintCtx, matchedChannel.TenantID, turnID, userText,
 				customercases.ArchivedChatText(ctx, photoChat)) {
@@ -1546,6 +1613,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			casePhotos := customercases.ReportPhotos(complaintCtx, report, customercases.ArchivedChatText(ctx, photoChat),
 				customercases.ArchivedPhotoCandidates(ctx, photoChat, payload.Sender.ID, turnID))
 			report.Images = customercases.ComplaintPhotoImages(casePhotos)
+			if groupEvent {
+				latest, ok := engine.CurrentZaloGroupChannel(ctx, *matchedChannel, matchedGroup.ZaloGroupID)
+				if !ok || !ZaloGroupDefectAllowed(ctx, cfg, latest, userText) || !groupAccess.StillMatches(ctx, latest, matchedGroup.ZaloGroupID, payload.Sender.ID) {
+					return nil
+				}
+			}
 			complaint, err := customercases.RecordZaloProductDefect(complaintCtx, report)
 			if err != nil {
 				return err
@@ -1641,7 +1714,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			// reopening the bot or giving the sender access to other tools.
 			if (isCustomer || isWhitelisted) && orderactions.ParseShortReply(messageText) != orderactions.ReplyNone &&
 				!matchesSessionKeyword(userText, meta.SessionEndKeyword) {
-				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
+				if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
 					return err
 				}
 			}
@@ -1922,7 +1995,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		})
 		stockQuantityFollowup := stockQuantityReply && followsStockQuantityQuestion(history())
 		if !stockQuantityFollowup {
-			if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
+			if handled, err := handleOrderDraftReply(ctx, cfg, adapter, matchedChannel.TenantID, workKey, matchedGroup.ZaloGroupID, payload, *matchedChannel, mayConfirmHandoverNote, mayConfirmOrderApproval); handled {
 				if casualBudgetActive(ctx) {
 					engine.ResetCasualStreak(ctx, workKey)
 				}
@@ -2099,7 +2172,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// cost.
 		// A complaint (HANDOVER) is routed only when complaint cases send it
 		// to an agent; otherwise it goes to people whoever holds the chat.
-		routeComplaint := classified == "HANDOVER" && !explicitCustomerStaffRequest && customercases.EnabledFor(matchedChannel.Metadata) && payload.SignatureVerified
+		routeComplaint := !groupAccess.Internal && classified == "HANDOVER" && !explicitCustomerStaffRequest && customercases.EnabledFor(matchedChannel.Metadata) && payload.SignatureVerified
 		if agentPlan.NeedsRouting() && !continuation && (classified == "IN_SCOPE" || routeComplaint) {
 			from := agentPlan.Selection.Agent.Key
 			routeReason := agentPlan.Route(ctx, matchedChannel.TenantID, agentRouterAsk(cfg, matchedChannel.TenantID), intentClassifierInput(history(), userText)+turnContext)
@@ -2118,7 +2191,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// stays; an agent without complaint_record leaves complaints to it too.
 		// Only a webhook with a verified Zalo signature may write cases:
 		// otherwise anyone who knows the URL could file them as any customer.
-		complaintCases := customercases.EnabledFor(matchedChannel.Metadata) && payload.SignatureVerified &&
+		complaintCases := !groupAccess.Internal && customercases.EnabledFor(matchedChannel.Metadata) && payload.SignatureVerified &&
 			strings.TrimSpace(basePrompt) != "" && agentPlan.UsesRule(engine.PromptComplaintBot)
 		// A sender in a group chat who is not a CRM member of it (a customer
 		// in someone else's group) has their own cases, not the group's.
@@ -2503,18 +2576,15 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			systemPromptToUse = appendGroupAssistantContext(matchedChannel.TenantID, systemPromptToUse)
 		}
 
-		// A customer who sits in someone else's Zalo group without being a CRM
-		// member of it keeps their own permissions. The group's permissions
-		// would let the ERP fall back to the group's customer codes when the
-		// sender has none, i.e. show them the group owner's orders and debt.
-		permGroupID := matchedGroup.ID
-		if hasGroup && !groupMember && isCustomer {
-			permGroupID = ""
-		}
-		permCtx := engine.ResolvePermissionsWithGroup(matchedChannel.TenantID, payload.Sender.ID, customerCode, agentType, permGroupID)
+		permCtx := engine.ResolvePermissionsWithGroup(matchedChannel.TenantID, payload.Sender.ID, customerCode, agentType, matchedGroup.ID)
 		// Carry the full mã KH set (owners of multiple shops) into the signed token
 		// so scope="own" aggregates across shops. CustomerCode remains the primary.
 		permCtx.CustomerCodes = customerCodes
+		if groupAccess.Internal {
+			permCtx.Groups = nil
+		} else if groupEvent {
+			engine.LimitZaloGroupResources(&permCtx)
+		}
 		// Pin the exact chat so ERP-side pushed prompts go out through this OA
 		// and into this conversation (group or 1:1), and land under workKey.
 		permCtx.ChannelID = matchedChannel.ID
@@ -2524,6 +2594,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			permCtx.WebDealerPromotionOAStaffID = zaloOAPromotionCatalogStaffID(payload, *matchedChannel,
 				zaloCreds, matchedGroup.ZaloGroupID, whitelistRec)
 		}
+		permCtx.GroupChat = groupEvent
 		permCtx.GroupGuest = groupGuest
 		nativeRuntime, nativeTurn := agentPlan.NativeRuntime()
 		kiotVietRuntime := nativeTurn || (lfCfg.APIURLSource == engine.LangflowSourceTenant && lfCfg.APIKeySource == engine.LangflowSourceTenant)
@@ -2564,7 +2635,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		if n, ok := asynq.GetRetryCount(ctx); ok && n > 0 {
 			permCtx.Retry = true
 		}
-		if agentPlan.UsesRule(engine.PromptOrderCart) {
+		if !groupAccess.Internal && agentPlan.UsesRule(engine.PromptOrderCart) {
 			systemPromptToUse = appendOrderCartContext(ctx, matchedChannel.TenantID, workKey, &permCtx, systemPromptToUse)
 		}
 		if permCtx.VerifiedZaloOAInbox {
@@ -2573,6 +2644,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// The token names the answering agent: the ERP MCP server then lists
 		// and serves only its tools.
 		agentPlan.Sign(&permCtx)
+		if groupAccess.Internal {
+			permCtx.RestrictToKnowledge()
+		}
 		if payload.SignatureVerified && engine.IncomingStockToolAllowed(&permCtx) {
 			permCtx.ArrivalAttemptID = uuid.NewString()
 		}
@@ -2650,8 +2724,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		}
 		productAllowed, _, productGroups := permCtx.IsResourceAllowed("products")
 		productBrands, allProductBrands := permCtx.ResolveBrandFilter("products")
+		canReadVariants, variantPermissions := zaloOAProductVariantAccess(agentPlan, groupEvent, productAllowed, &permCtx)
 		filterAgentVariants := func(products []map[string]interface{}) []map[string]interface{} {
-			if agentPlan.Mode != agents.ModeAgent {
+			if variantPermissions == nil {
 				return products
 			}
 			visible := products[:0]
@@ -2663,11 +2738,6 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				}
 			}
 			return visible
-		}
-		canReadVariants := agentPlan.Allows("search_product_variants") && (agentPlan.Mode != agents.ModeAgent || productAllowed)
-		var variantPermissions *engine.GroupPermissionContext
-		if agentPlan.Mode == agents.ModeAgent {
-			variantPermissions = &permCtx
 		}
 		// A. Choose Flow Type: dongsp or skucuthe
 		if strings.HasPrefix(userText, "#choose_flow_type:dongsp:") {
@@ -3448,6 +3518,13 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 				lfCfg = lfTenantCfg
 			}
 		}
+		if groupEvent {
+			latest, ok := engine.CurrentZaloGroupChannel(ctx, *matchedChannel, matchedGroup.ZaloGroupID)
+			if !ok || !groupAccess.StillMatches(ctx, latest, matchedGroup.ZaloGroupID, payload.Sender.ID) {
+				return nil
+			}
+			matchedChannel = &latest
+		}
 		if reconciliationSkillID != "" {
 			skillResult := finishReconciliationSkill(ctx, cfg, reconciliationSkillID)
 			if skillResult.Handled {
@@ -3691,6 +3768,12 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			replyText = engine.ZaloProductRequestReply(replyText, savedProductRequest)
 		}
 
+		// Handover and work classification may have waited on another model.
+		// Recheck the sender and the ERP data used for this answer before storing or sending it.
+		if groupEvent && !currentOAGroupReplyAllowed(ctx, *matchedChannel, groupAccess, &permCtx) {
+			return nil
+		}
+
 		// Legacy raw history in Astra (see the user message above). The reply
 		// is recorded in chat memory by the adapter when it is sent.
 		if cfg.AstraRawChatHistoryWrite {
@@ -3879,22 +3962,35 @@ func HandleSessionTimeoutTask(cfg *config.Config) asynq.HandlerFunc {
 			return nil
 		}
 
+		// A delayed timeout must honor the group's current classification and
+		// sender access. The group may have been archived, reclassified, or the
+		// sender may have lost membership since the session opened.
+		var ch models.Channel
+		groupTimeoutAllowed := true
+		if payload.ZaloGroupID != "" {
+			ch, groupTimeoutAllowed, err = currentOAGroupTimeoutAccess(ctx, payload)
+			if err != nil {
+				return fmt.Errorf("revalidate Zalo OA timeout group access: %w", err)
+			}
+		}
+
 		// Close the session: delete the session key AND every sidecar flow-state
 		// key so an idle timeout leaves nothing for the next conversation to
 		// resume (matches the end-keyword / HANDOVER / CASUAL teardown). For a
 		// per-sender group session the per-user sidecars live off the per-user
 		// work key, so wipe the whole group rather than just the base key.
 		teardownSession(ctx, payload.SessionKey, payload.ZaloGroupID)
-		if payload.Quiet {
+		if payload.Quiet || !groupTimeoutAllowed {
 			log.Printf("[worker] closed session %s quietly after idle timeout", payload.SessionID)
 			return nil
 		}
 
 		// Find the channel to get credentials
-		var ch models.Channel
-		if err := db.DB.Where("id = ? AND is_active = true", payload.ChannelID).First(&ch).Error; err != nil {
-			log.Printf("[worker] channel not found or inactive: %v", err)
-			return nil
+		if ch.ID == "" {
+			if err := db.DB.Where("id = ? AND is_active = true", payload.ChannelID).First(&ch).Error; err != nil {
+				log.Printf("[worker] channel not found or inactive: %v", err)
+				return nil
+			}
 		}
 
 		credBytes, err := pkg.Decrypt(ch.CredentialsEncrypted, cfg.EncryptionKey)
@@ -4131,6 +4227,21 @@ func sendProductDetailsDirectly(ctx context.Context, adapter *channels.ZaloOAAda
 	} else {
 		_ = adapter.SendMessage(ctx, senderID, reply)
 	}
+}
+
+// zaloOAProductVariantAccess keeps legacy direct-chat behavior, while every
+// group path must carry the current CRM product grant into cached lookups.
+func zaloOAProductVariantAccess(plan agents.Plan, groupEvent, productAllowed bool, permissions *engine.GroupPermissionContext) (bool, *engine.GroupPermissionContext) {
+	if !plan.Allows("search_product_variants") {
+		return false, nil
+	}
+	if groupEvent || plan.Mode == agents.ModeAgent {
+		if !productAllowed {
+			return false, permissions
+		}
+		return true, permissions
+	}
+	return true, nil
 }
 
 // priceRangeReplyByWebName builds a price-range reply for ONE exact product-line
@@ -4785,4 +4896,25 @@ func getProductsByWebNameFromCache(ctx context.Context, tenantID, webName string
 		})
 	}
 	return results, nil
+}
+
+func currentOAGroupTimeoutAccess(ctx context.Context, payload SessionTimeoutPayload) (models.Channel, bool, error) {
+	var ch models.Channel
+	if err := db.DB.WithContext(ctx).Where("id = ? AND channel_type = ? AND is_active = true", payload.ChannelID, "zalo_oa").First(&ch).Error; err != nil {
+		return ch, false, nil
+	}
+	latest, enabled := engine.CurrentZaloGroupChannel(ctx, ch, payload.ZaloGroupID)
+	if !enabled {
+		return latest, false, nil
+	}
+	access, err := engine.ResolveZaloGroupAccess(ctx, latest, payload.ZaloGroupID, payload.ZaloUserID)
+	return latest, err == nil && access.Allowed && !access.Guest && !access.Staff && !access.Internal, err
+}
+
+func currentOAGroupReplyAllowed(ctx context.Context, ch models.Channel, access engine.ZaloGroupAccess, p *engine.GroupPermissionContext) bool {
+	latest, ok := engine.CurrentZaloGroupChannel(ctx, ch, p.ZaloGroupID)
+	if !ok || !access.StillMatches(ctx, latest, p.ZaloGroupID, p.ZaloUserID) {
+		return false
+	}
+	return len(p.Groups) == 0 || engine.CurrentZaloGroupERPGrant(ctx, p, access.CRMGroupID)
 }

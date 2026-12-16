@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -32,6 +33,7 @@ type personalZaloDeliveryClaims struct {
 	ImageID     string `json:"image_id,omitempty"`
 	ImageDigest string `json:"image_hash,omitempty"`
 	ImageSource string `json:"image_source,omitempty"`
+	GroupAccess string `json:"group_access,omitempty"`
 }
 
 func personalZaloDeliveryKey(key string) []byte {
@@ -46,6 +48,57 @@ func personalZaloDeliveryBinding(req personalZaloChatbotRequest) string {
 
 func signPersonalZaloDeliveryClaims(key string, claims personalZaloDeliveryClaims) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(personalZaloDeliveryKey(key))
+}
+
+func personalZaloGroupAccessHash(access engine.ZaloGroupAccess) string {
+	data, _ := json.Marshal(access)
+	return personalZaloIdentityDigest(string(data))
+}
+
+func writePersonalZaloGroupReply(c *gin.Context, ctx context.Context, key string, req personalZaloChatbotRequest,
+	response gin.H, identity personalZaloERPIdentity, grant personalZaloDirectGrant,
+) {
+	reply, _ := response["reply"].(string)
+	access := req.groupAccess
+	if key == "" || reply == "" || req.ThreadType != personalZaloThreadGroup || access == nil || !access.Allowed {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	channel, enabled, err := personalZaloChatbotChannel(ctx, req)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	approved, err := personalZaloThreadApproved(ctx, req)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	settings, err := loadPersonalZaloChatbotSettings(ctx, req.TenantID, "chatbot_active")
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	if !enabled || !approved || !personalZaloChatbotMasterEnabled(settings) || channel.ExternalID != req.AccountExternalID ||
+		!access.StillMatches(ctx, channel, req.ThreadID, req.SenderID) {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	claims := personalZaloDeliveryClaims{
+		RegisteredClaims: jwt.RegisteredClaims{Subject: personalZaloDeliveryBinding(req), ExpiresAt: jwt.NewNumericDate(time.Now().Add(15 * time.Minute))},
+		Role:             identity.AgentType, IdentityID: identity.ID, Permissions: grant.grantHash,
+		TextDigest: personalZaloIdentityDigest(reply), GroupAccess: personalZaloGroupAccessHash(*access),
+	}
+	if grant.turnID != "" {
+		claims.Credential = personalZaloIdentityDigest(grant.agentToken)
+	}
+	token, err := signPersonalZaloDeliveryClaims(key, claims)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	response["delivery_token"] = token
+	c.JSON(http.StatusOK, response)
 }
 
 func writePersonalZaloDirectReply(c *gin.Context, key string, req personalZaloChatbotRequest, response gin.H, identity personalZaloERPIdentity, grant personalZaloDirectGrant) {
@@ -105,19 +158,39 @@ func writePersonalZaloDirectReply(c *gin.Context, key string, req personalZaloCh
 func checkPersonalZaloDelivery(c *gin.Context, ctx context.Context, key string, channel models.Channel, req personalZaloChatbotRequest, settings map[string]models.AppSetting) {
 	var claims personalZaloDeliveryClaims
 	var currentPermissions *engine.GroupPermissionContext
-	if key == "" || !personalZaloIdentityAccountMatches(channel, req) {
+	group := req.ThreadType == personalZaloThreadGroup
+	accountMatches := personalZaloIdentityAccountMatches(channel, req) || (group &&
+		channel.ChannelType == "personal_zalo_import" && channel.TenantID == req.TenantID && channel.ID == req.ChannelID &&
+		channel.ExternalID == req.AccountExternalID && personalZaloUIDPattern.MatchString(req.SenderID) &&
+		req.SenderID != req.AccountExternalID && personalZaloUIDPattern.MatchString(req.ThreadID))
+	if key == "" || !accountMatches {
 		c.Status(http.StatusNoContent)
 		return
 	}
 	_, err := jwt.ParseWithClaims(req.DeliveryToken, &claims, func(*jwt.Token) (any, error) { return personalZaloDeliveryKey(key), nil },
 		jwt.WithValidMethods([]string{"HS256"}), jwt.WithExpirationRequired(), jwt.WithSubject(personalZaloDeliveryBinding(req)))
-	if err != nil || (req.DeliveryPart == "text" && req.DeliveryDigest != claims.TextDigest) ||
+	if err != nil || group != (claims.GroupAccess != "") || (req.DeliveryPart == "text" && req.DeliveryDigest != claims.TextDigest) ||
 		(req.DeliveryPart == "image" && (claims.ImageID == "" || req.DeliveryDigest != claims.ImageDigest)) {
 		c.Status(http.StatusNoContent)
 		return
 	}
+	if group {
+		if req.DeliveryPart != "text" || claims.GroupAccess == "" {
+			c.Status(http.StatusNoContent)
+			return
+		}
+		access, err := engine.ResolveZaloGroupAccess(ctx, channel, req.ThreadID, req.SenderID)
+		if err != nil {
+			c.Status(http.StatusServiceUnavailable)
+			return
+		}
+		if !access.Allowed || personalZaloGroupAccessHash(access) != claims.GroupAccess {
+			c.Status(http.StatusNoContent)
+			return
+		}
+	}
 	if claims.Role != "" {
-		identity, err := resolvePersonalZaloERPIdentity(ctx, channel, req)
+		identity, err := personalZaloOrderIdentity(ctx, channel, req)
 		if err != nil {
 			c.Status(http.StatusServiceUnavailable)
 			return

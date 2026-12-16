@@ -144,8 +144,8 @@ func unlinkedPersonalZaloRosterGroups(database *gorm.DB, tenantID, search string
 	return groups, nil
 }
 
-func linkPersonalZaloCRMGroup(c *gin.Context, tenantID, conversationID, channelID, zaloGroupID, name, description string, codes []string) {
-	group, err := createPersonalZaloCRMGroup(c, tenantID, conversationID, channelID, zaloGroupID, name, description, codes)
+func linkPersonalZaloCRMGroup(c *gin.Context, tenantID, conversationID, channelID, zaloGroupID, name, description string, codes []string, botInternal bool) {
+	group, err := createPersonalZaloCRMGroup(c, tenantID, conversationID, channelID, zaloGroupID, name, description, codes, botInternal)
 	if err != nil {
 		var linkErr *personalZaloLinkError
 		if errors.As(err, &linkErr) {
@@ -170,10 +170,10 @@ func (e *personalZaloLinkError) Error() string { return e.code }
 
 // createPersonalZaloCRMGroup links a synced group chat (conversationID) or a
 // group of a personal account's fresh roster (channelID + zaloGroupID) to a
-// new CRM group serving codes. The Zalo group itself is not changed.
-func createPersonalZaloCRMGroup(c *gin.Context, tenantID, conversationID, channelID, zaloGroupID, name, description string, codes []string) (models.CRMGroup, error) {
+// new customer or internal CRM group. The Zalo group itself is not changed.
+func createPersonalZaloCRMGroup(c *gin.Context, tenantID, conversationID, channelID, zaloGroupID, name, description string, codes []string, botInternal bool) (models.CRMGroup, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > 255 || len(conversationID) > 36 || len(codes) == 0 {
+	if name == "" || utf8.RuneCountInString(name) > 255 || len(conversationID) > 36 || (botInternal && len(codes) > 0) {
 		return models.CRMGroup{}, &personalZaloLinkError{http.StatusBadRequest, "invalid_request", ""}
 	}
 
@@ -235,12 +235,17 @@ func createPersonalZaloCRMGroup(c *gin.Context, tenantID, conversationID, channe
 
 		group = models.CRMGroup{
 			ID: uuid.NewString(), TenantID: tenantID, Name: name, Description: description,
-			ZaloGroupID: conversation.ZaloGroupID, ChannelID: conversation.ChannelID, CustomerCode: codes[0],
+			ZaloGroupID: conversation.ZaloGroupID, ChannelID: conversation.ChannelID, BotInternal: botInternal,
+		}
+		primary := ""
+		if len(codes) > 0 {
+			primary = codes[0]
+			group.CustomerCode = primary
 		}
 		if err := tx.Create(&group).Error; err != nil {
 			return err
 		}
-		_, err = db.SetGroupCustomerCodes(tx, tenantID, group.ID, codes, codes[0])
+		_, err = db.SetGroupCustomerCodes(tx, tenantID, group.ID, codes, primary)
 		return err
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -263,7 +268,7 @@ func createPersonalZaloCRMGroup(c *gin.Context, tenantID, conversationID, channe
 	group.CustomerCodes = codes
 	group.Channel = &models.Channel{ID: conversation.ChannelID, TenantID: tenantID, ChannelType: "personal_zalo_import", Name: conversation.ChannelName, IsActive: true}
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "crm_group.create", "crm_group", group.ID,
-		fmt.Sprintf("Liên kết nhóm Zalo cá nhân %q (zalo_group_id=%s, khách=%s)", group.Name, group.ZaloGroupID, group.CustomerCode), "", c.ClientIP())
+		fmt.Sprintf("Liên kết nhóm Zalo cá nhân %q (zalo_group_id=%s, nội bộ=%t, khách=%s)", group.Name, group.ZaloGroupID, group.BotInternal, group.CustomerCode), "", c.ClientIP())
 	realtime.Publish(context.WithoutCancel(c.Request.Context()), tenantID, realtime.EventCRMPersonalZaloGroupsUpdated)
 	return group, nil
 }

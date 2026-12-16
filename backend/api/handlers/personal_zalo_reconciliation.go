@@ -83,6 +83,18 @@ func personalZaloReconciliationPreflight(ctx context.Context, req personalZaloCh
 		}
 	case personalZaloThreadGroup:
 		target.GroupID = req.ThreadID
+		channel, _, err := personalZaloInternbotChannel(ctx, req)
+		if err != nil || channel.ExternalID != req.AccountExternalID {
+			return false
+		}
+		approved, err := personalZaloThreadApproved(ctx, req)
+		if err != nil || !approved {
+			return false
+		}
+		allowed, err := personalZaloGroupAccessForSideEffect(ctx, channel, req)
+		if err != nil || !allowed {
+			return false
+		}
 	default:
 		return false
 	}

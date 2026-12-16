@@ -187,7 +187,7 @@ func BulkLinkPersonalZaloGroups(c *gin.Context) {
 			res.Error, res.Details = "unknown_customer_code", "Có mã KH không nằm trong danh sách khách hàng ERP."
 		default:
 			codes = canonicalCodes(known, codes)
-			group, err := createPersonalZaloCRMGroup(c, tenantID, conversationID, channelID, zaloGroupID, item.Name, "", codes)
+			group, err := createPersonalZaloCRMGroup(c, tenantID, conversationID, channelID, zaloGroupID, item.Name, "", codes, false)
 			var linkErr *personalZaloLinkError
 			switch {
 			case err == nil:

@@ -44,10 +44,7 @@ func chatMemoryScopeTestDB(t *testing.T) *gorm.DB {
 	return testDB
 }
 
-// A Zalo OA group's memory carries its CRM group's mã KH whoever writes, as on
-// personal Zalo, and a customer who is not a CRM member of the group (a group
-// guest) reads only what was said in this group, never an earlier group's
-// memory found by the group's code.
+// The authorized CRM scope follows the group. A guest gets no profile.
 func TestZaloOAChatMemoryScopeMySQL(t *testing.T) {
 	testDB := chatMemoryScopeTestDB(t)
 	ctx := context.Background()
@@ -71,16 +68,16 @@ func TestZaloOAChatMemoryScopeMySQL(t *testing.T) {
 		}
 	}
 
-	if code, codes := zaloOAMemoryScope(tenant, "KH-SENDER", "", nil); code != "KH-SENDER" || codes != nil {
+	if code, codes := zaloOAMemoryScope("KH-SENDER", "", nil); code != "KH-SENDER" || codes != nil {
 		t.Fatalf("1:1 scope = %q, %q", code, codes)
 	}
-	if code, codes := zaloOAMemoryScope(tenant, "KH-SENDER", "zg-unknown", nil); code != "" || codes != nil {
+	if code, codes := zaloOAMemoryScope("KH-SENDER", "zg-unknown", nil); code != "" || codes != nil {
 		t.Fatalf("a group outside CRM took the sender's code: %q, %q", code, codes)
 	}
-	if code, codes := zaloOAMemoryScope(tenant, "KH-SENDER", legacy.ZaloGroupID, &legacy); code != codeA || codes != nil {
+	if code, codes := zaloOAMemoryScope("KH-SENDER", legacy.ZaloGroupID, []string{codeA}); code != codeA || codes != nil {
 		t.Fatalf("single-code group scope = %q, %q", code, codes)
 	}
-	if code, codes := zaloOAMemoryScope(tenant, "KH-SENDER", linked.ZaloGroupID, &linked); code != "" || !slices.Equal(codes, []string{codeA, codeB}) {
+	if code, codes := zaloOAMemoryScope("KH-SENDER", linked.ZaloGroupID, []string{codeB, codeA}); code != "" || !slices.Equal(codes, []string{codeA, codeB}) {
 		t.Fatalf("shared group scope = %q, %q", code, codes)
 	}
 

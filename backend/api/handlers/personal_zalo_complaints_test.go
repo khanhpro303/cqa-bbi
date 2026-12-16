@@ -57,7 +57,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 	if err := database.AutoMigrate(&models.AppSetting{}, &models.CRMGroup{}, &models.ZaloCustomer{},
 		&models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}, &models.PersonalZaloThreadApproval{}, &models.Conversation{}, &models.CustomerCase{},
 		&models.CustomerCaseEvent{}, &models.CaseMessageLink{}, &models.CustomerCaseAlert{}, &models.ERPAuditLog{}, &models.NotificationLog{}, &models.CRMGroupCustomerCode{},
-		&models.CRMGroupCustomer{}, &models.CRMGroupOwner{}, &models.CachedCustomer{}, &models.InternalWorkMessageLink{}, &models.AIUsageLog{}); err != nil {
+		&models.CRMGroupCustomer{}, &models.CRMGroupEmployee{}, &models.CRMGroupOwner{}, &models.CachedCustomer{}, &models.InternalWorkMessageLink{}, &models.AIUsageLog{}); err != nil {
 		t.Fatal(err)
 	}
 	previousRedis := db.RedisClient
@@ -100,7 +100,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 	}
 	const staffSender, ownerSender, customerGroup, fallbackGroup, missingMappingGroup = "791", "792", "988", "989", "990"
 	const staffName, groupCustomerCode, groupCustomerName = "Nhân viên Ánh", "S042", "Khách của nhóm"
-	const manualOverrideCode, fallbackCode, ambiguousCode = "S043", "S044", "S099"
+	const manualOverrideCode, fallbackCode, guestGroupCode, ambiguousCode = "S043", "S044", "S045", "S099"
 	staffUser := models.User{ID: uuid.NewString(), Email: "staff-complaints@example.test", Name: staffName, PasswordHash: "fixture"}
 	otherPersonalChannel := models.Channel{ID: uuid.NewString(), TenantID: tenant, ChannelType: "personal_zalo_import",
 		ExternalID: "124", Name: "Other personal", IsActive: true, CredentialsEncrypted: []byte("fixture"), Metadata: `{}`}
@@ -112,6 +112,10 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 		VerifiedAt: &linkedAt, ExpiresAt: linkedAt.Add(time.Hour)}
 	groupIdentity := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: ch.ID,
 		ZaloGroupID: customerGroup, Name: "Nhóm khách kiểm thử", CustomerCode: groupCustomerCode}
+	guestIdentity := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: ch.ID,
+		ZaloGroupID: "987", Name: "Nhóm khách chưa xác thực", CustomerCode: guestGroupCode}
+	fallbackIdentity := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: ch.ID,
+		ZaloGroupID: fallbackGroup, Name: "Nhóm khách fallback", CustomerCode: fallbackCode}
 	otherChannelGroup := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: otherPersonalChannel.ID,
 		ZaloGroupID: customerGroup, Name: "Nhóm trùng ở kênh khác", CustomerCode: "WRONG-CHANNEL"}
 	groupConversation := models.Conversation{ID: uuid.NewString(), TenantID: tenant, ChannelID: ch.ID,
@@ -123,7 +127,10 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 	foreignChannelConversation := models.Conversation{ID: uuid.NewString(), TenantID: tenant, ChannelID: oa.ID,
 		ExternalConversationID: composeImportConversationID(personalZaloThreadGroup, "foreign"), CustomerName: "Nhóm OA", Metadata: "{}"}
 	for _, row := range []any{
-		&staffUser, &otherPersonalChannel, &linkedStaff, &staffLink, &groupIdentity, &otherChannelGroup, &groupConversation, &fallbackConversation, &ambiguousConversation, &foreignChannelConversation,
+		&models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: ch.ID, ZaloGroupID: "991", Name: "Nội bộ", BotInternal: true},
+		&staffUser, &otherPersonalChannel, &linkedStaff, &staffLink, &groupIdentity, &guestIdentity, &fallbackIdentity, &otherChannelGroup, &groupConversation, &fallbackConversation, &ambiguousConversation, &foreignChannelConversation,
+		&models.CRMGroupEmployee{GroupID: groupIdentity.ID, ZaloWhitelistID: linkedStaff.ID},
+		&models.CRMGroupEmployee{GroupID: fallbackIdentity.ID, ZaloWhitelistID: linkedStaff.ID},
 		&models.CachedCustomer{ID: uuid.NewString(), TenantID: tenant, MA: groupCustomerCode, HO_VA_TEN: groupCustomerName},
 		&models.CachedCustomer{ID: uuid.NewString(), TenantID: tenant, MA: manualOverrideCode, HO_VA_TEN: "Khách manual không được ưu tiên"},
 		&models.CachedCustomer{ID: uuid.NewString(), TenantID: tenant, MA: fallbackCode, HO_VA_TEN: "Khách fallback"},
@@ -174,6 +181,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 		{ThreadType: personalZaloThreadUser, ThreadID: "456"},
 		{ThreadType: personalZaloThreadUser, ThreadID: "457"},
 		{ThreadType: personalZaloThreadGroup, ThreadID: "987"},
+		{ThreadType: personalZaloThreadGroup, ThreadID: "991"},
 		{ThreadType: personalZaloThreadGroup, ThreadID: customerGroup},
 		{ThreadType: personalZaloThreadGroup, ThreadID: fallbackGroup},
 		{ThreadType: personalZaloThreadGroup, ThreadID: missingMappingGroup},
@@ -231,6 +239,10 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 			if strings.Contains(string(input), "Vấn đề của khách trước đây") {
 				t.Error("complaint model received a case for the previous customer of this group")
 			}
+			if strings.Contains(string(input), "guest 790") && strings.Contains(string(input), "PRODUCT_DEFECT") {
+				_, _ = io.WriteString(w, `{"output_text":"PRODUCT_DEFECT"}`)
+				return
+			}
 			_, _ = io.WriteString(w, `{"output_text":"{\"label\":\"HANDOVER\"}"}`)
 			return
 		}
@@ -275,7 +287,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 			mcp.ServeHTTP(res, req)
 			return res.Body.String()
 		}
-		if out := callTool("lookup_order"); !strings.Contains(out, "Tool unavailable in knowledge preview") {
+		if out := callTool("lookup_order"); !strings.Contains(out, "Tool unavailable in knowledge preview") && !strings.Contains(out, "tool_not_allowed") {
 			t.Errorf("complaint grant allowed an ERP lookup: %s", out)
 		}
 		out := callTool(complaintMCPToolName)
@@ -328,18 +340,21 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 		customerCode string
 		customerName string
 		staffGroup   bool
-		unmapped     bool
 		silent       bool
+		deny         bool
+		text         string
 		turn         personalZaloChatbotRequest
 	}{
 		{name: "direct guest", turn: personalZaloChatbotRequest{SchemaVersion: personalZaloDirectProtocol, ThreadType: personalZaloThreadUser, SenderID: "456", ThreadID: "456"}},
 		{name: "direct verified", customerCode: customer.CustomerCode, turn: personalZaloChatbotRequest{SchemaVersion: personalZaloDirectProtocol, ThreadType: personalZaloThreadUser, SenderID: verifiedID, ThreadID: verifiedID}},
 		{name: "group mention", turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: "789", ThreadID: "987", BotMentioned: true}},
-		{name: "group assistant without mention", turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: "790", ThreadID: "987"}},
-		{name: "ordinary staff message without calling bot", staffGroup: true, silent: true, turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: staffSender, ThreadID: customerGroup}},
+		{name: "group assistant without mention", silent: true, text: "Kính guest 790 vừa giao bị nứt rồi em", turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: "790", ThreadID: "987"}},
+		{name: "ordinary staff message without calling bot", staffGroup: true, silent: true, deny: true, turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: staffSender, ThreadID: customerGroup}},
 		{name: "staff calls bot with group assistant off", customerCode: groupCustomerCode, customerName: groupCustomerName, staffGroup: true, turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: staffSender, ThreadID: customerGroup, BotMentioned: true}},
-		{name: "staff fallback mapping without CRM identity", customerCode: fallbackCode, customerName: "Khách fallback", staffGroup: true, turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: staffSender, ThreadID: fallbackGroup, BotMentioned: true}},
-		{name: "staff calls bot without a group mapping", staffGroup: true, unmapped: true, turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: staffSender, ThreadID: missingMappingGroup, BotMentioned: true}},
+		{name: "staff in second assigned customer group", customerCode: fallbackCode, customerName: "Khách fallback", staffGroup: true, turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: staffSender, ThreadID: fallbackGroup, BotMentioned: true}},
+		{name: "unverified sender defect in unclassified group", silent: true, deny: true, text: "Kính guest 790 vừa giao bị nứt rồi em", turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: "790", ThreadID: missingMappingGroup, BotMentioned: true}},
+		{name: "unverified sender defect in internal group", silent: true, deny: true, text: "Kính guest 790 vừa giao bị nứt rồi em", turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: "790", ThreadID: "991", BotMentioned: true}},
+		{name: "verified staff in an unclassified group is denied", staffGroup: true, silent: true, deny: true, turn: personalZaloChatbotRequest{SchemaVersion: "personal-zalo-chatbot-v2", ThreadType: personalZaloThreadGroup, SenderID: staffSender, ThreadID: missingMappingGroup, BotMentioned: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.staffGroup {
@@ -348,7 +363,11 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 			}
 			turn := tc.turn
 			turn.TenantID, turn.ChannelID, turn.AccountExternalID = tenant, ch.ID, ch.ExternalID
-			turn.SentAt, turn.MessageID, turn.Text = time.Now(), "same-message-id", "Kính vừa giao bị nứt rồi em"
+			turn.SentAt, turn.MessageID = time.Now(), personalZaloIdentityDigest(tc.name)[:32]
+			turn.Text = tc.text
+			if turn.Text == "" {
+				turn.Text = "Kính vừa giao bị nứt rồi em"
+			}
 			for attempt := range 2 {
 				turn.RequestID = uuid.NewString()
 				body, err := json.Marshal(turn)
@@ -372,17 +391,7 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 				router.ServeHTTP(res, req)
 				if tc.silent {
 					if res.Code != http.StatusNoContent {
-						t.Fatalf("unaddressed staff message returned status %d", res.Code)
-					}
-					continue
-				}
-				if tc.unmapped {
-					const savedWorkReply = "Dạ, em đã lưu việc trong CQA. Em chưa gửi được thông báo cho người phụ trách ạ."
-					var response struct {
-						Reply string `json:"reply"`
-					}
-					if err := json.Unmarshal(res.Body.Bytes(), &response); err != nil || res.Code != http.StatusOK || response.Reply != savedWorkReply {
-						t.Fatalf("unmapped group reply status=%d body=%s", res.Code, res.Body.String())
+						t.Fatalf("denied or unaddressed staff message returned status %d", res.Code)
 					}
 					continue
 				}
@@ -393,6 +402,9 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 					t.Fatalf("invalid reply status=%d body=%s", res.Code, res.Body.String())
 				}
 				wantReply := "Dạ đã ghi nhận."
+				if turn.ThreadType == personalZaloThreadGroup && !tc.staffGroup {
+					wantReply = personalZaloCaseRecorded
+				}
 				if !tc.staffGroup && attempt == 1 {
 					wantReply = personalZaloCaseRecorded
 				}
@@ -417,16 +429,9 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 			if err := database.Where("tenant_id = ? AND zalo_user_id = ? AND zalo_group_id = ?", tenant, turn.SenderID, groupID).Find(&cases).Error; err != nil {
 				t.Fatal(err)
 			}
-			if tc.silent {
+			if tc.deny {
 				if len(cases) != 0 {
-					t.Fatalf("ineligible staff message produced cases: %+v", cases)
-				}
-				return
-			}
-			if tc.unmapped {
-				if len(cases) != 1 || cases[0].CaseKind != "internal_work" || cases[0].WorkRef == "" ||
-					cases[0].SubjectType != personalZaloThreadGroup || cases[0].SubjectID != groupID || cases[0].ZaloGroupID != groupID {
-					t.Fatalf("unmapped staff request was not stored as durable group work: %+v", cases)
+					t.Fatalf("denied message produced cases: %+v", cases)
 				}
 				return
 			}
@@ -438,6 +443,9 @@ func TestPersonalZaloComplaintsMySQL(t *testing.T) {
 				cases[0].SubjectID != subjectID || cases[0].ZaloGroupID != groupID || cases[0].FollowupCount != 0 ||
 				cases[0].CustomerCode != tc.customerCode {
 				t.Fatalf("wrong or duplicate cases: %+v", cases)
+			}
+			if groupID != "" && !tc.staffGroup && !cases[0].Private {
+				t.Fatal("a guest complaint must stay private")
 			}
 			if tc.staffGroup && (cases[0].ReporterName != staffName || cases[0].CustomerName != tc.customerName || cases[0].Private) {
 				t.Fatalf("staff complaint has wrong reporter or customer: %+v", cases[0])

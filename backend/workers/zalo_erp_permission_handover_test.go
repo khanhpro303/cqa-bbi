@@ -63,7 +63,7 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 	}
 	suffix := uuid.NewString()
 	channel := models.Channel{ID: suffix, TenantID: "fixture-tenant", ChannelType: "zalo_oa",
-		AutoReplyEnabled: true, CredentialsEncrypted: credentials,
+		IsActive: true, AutoReplyEnabled: true, CredentialsEncrypted: credentials,
 		Metadata: `{"session_keyword":"Chào Bull","unanswered_handover_enabled":true,"handover_alert_group_id":"management"}`}
 	source := models.CRMGroup{ID: "customer-chat", TenantID: channel.TenantID, ChannelID: channel.ID,
 		ZaloGroupID: "customer-chat-" + suffix, CustomerCode: "S084"}
@@ -73,6 +73,15 @@ func TestZaloOAHandsOffConfirmedERPRefusalWithSavedWork(t *testing.T) {
 		switch row := tx.Statement.Dest.(type) {
 		case *[]models.Channel:
 			*row = []models.Channel{channel}
+		case *models.Channel:
+			*row = channel
+		case *[]string:
+			switch tx.Statement.Table {
+			case "zalo_customers":
+				*row = []string{"customer"}
+			case "crm_group_customer_codes", "zalo_customer_codes":
+				*row = []string{source.CustomerCode}
+			}
 		case *models.CRMGroup:
 			*row = source
 			if slices.Contains(tx.Statement.Vars, any(manager.ID)) {

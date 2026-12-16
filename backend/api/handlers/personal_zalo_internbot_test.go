@@ -109,6 +109,8 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	const packingUpdate = packingAction + " Khách nhắc cần ưu tiên soạn sớm."
 	const packingReply = "Dạ chị, em ghi nhận mình cần soạn gấp áo và quần Apollo đã nhờ. Em xin kiểm tra với kho và báo lại chị để chị đặt ship về CL ạ."
 	var workModelCalls atomic.Int32
+	var changedDuringAI, changeOnNextCall atomic.Bool
+	var defectClassifierCalls atomic.Int32
 	classifier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var requestBody struct {
 			Messages []struct {
@@ -123,6 +125,12 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		system, input := requestBody.Messages[0].Content, requestBody.Messages[1].Content
 		writeModel := func(content string) { _, _ = fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, content) }
 		if strings.Contains(system, "Chỉ trả về đúng một nhãn PRODUCT_DEFECT hoặc OTHER") {
+			defectClassifierCalls.Add(1)
+			if strings.Contains(input, "đổi quyền lúc phân loại") {
+				changedDuringAI.Store(true)
+				writeModel("PRODUCT_DEFECT")
+				return
+			}
 			writeModel("OTHER")
 			return
 		}
@@ -235,9 +243,13 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		writeModel(fmt.Sprintf(`{"label":%q}`, label))
 	}))
 	t.Cleanup(classifier.Close)
-	var changedDuringAI, changeOnNextCall atomic.Bool
 	var supervisorServesCustomer bool
+	var replayGroup, allowDefect bool
 	if err := database.Callback().Query().After("gorm:query").Register("test:internbot", func(q *gorm.DB) {
+		table := q.Statement.Table
+		if q.Statement.Schema != nil {
+			table = q.Statement.Schema.Table
+		}
 		switch row := q.Statement.Dest.(type) {
 		case *models.Channel:
 			if !slices.Contains(q.Statement.Vars, any(channel.ID)) || !slices.Contains(q.Statement.Vars, any(channel.TenantID)) {
@@ -258,17 +270,31 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				q.AddError(err)
 			}
 			row.Metadata = string(data)
+			if allowDefect {
+				row.Metadata = strings.Replace(row.Metadata, "{", `{"complaint_cases":true,`, 1)
+			}
 		case *models.PersonalZaloInternbotRoster:
 			if !slices.Contains(q.Statement.Vars, any(channel.ID)) || !slices.Contains(q.Statement.Vars, any(channel.ExternalID)) {
 				t.Error("supervisor membership query must be scoped to the channel and account")
 			}
 			*row = models.PersonalZaloInternbotRoster{ChannelID: channel.ID, AccountExternalID: channel.ExternalID, CapturedAt: now, Groups: roster}
 		case *[]models.CRMGroup:
-			if slices.Contains(q.Statement.Vars, any(stockThread)) {
+			switch {
+			case slices.Contains(q.Statement.Vars, any("62022")):
+				*row = []models.CRMGroup{{ID: "replay-group", CustomerCode: "S062"}}
+			case slices.Contains(q.Statement.Vars, any(stockThread)):
 				*row = []models.CRMGroup{{ID: "stock-fixture-group", CustomerCode: "S056"}}
+			case slices.Contains(q.Statement.Vars, any("789")):
+				*row = []models.CRMGroup{{ID: "fixture-group", CustomerCode: "S001"}}
 			}
 		case *models.CRMGroup:
-			*row = models.CRMGroup{ID: "stock-fixture-group", CustomerCode: "S056"}
+			if slices.Contains(q.Statement.Vars, any("replay-group")) {
+				*row = models.CRMGroup{ID: "replay-group", CustomerCode: "S062"}
+			} else if slices.Contains(q.Statement.Vars, any("fixture-group")) {
+				*row = models.CRMGroup{ID: "fixture-group", CustomerCode: "S001"}
+			} else {
+				*row = models.CRMGroup{ID: "stock-fixture-group", CustomerCode: "S056"}
+			}
 		case *[]models.ERPEndpoint:
 			*row = []models.ERPEndpoint{{Resource: "orders", IsEnabled: true, ScopeType: "own"}}
 		case *models.AppSetting:
@@ -293,15 +319,77 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 				return
 			}
 			*row = models.ZaloWhitelist{ID: "staff", Status: "active"}
+		case *[]models.PersonalZaloIdentityLink:
+			var target, sender string
+			switch {
+			case slices.Contains(q.Statement.Vars, any("345")):
+				target, sender = "replay-a", "345"
+			case slices.Contains(q.Statement.Vars, any("456")) && replayGroup:
+				target, sender = "replay-b", "456"
+			case slices.Contains(q.Statement.Vars, any("458")):
+				target, sender = "fixture-customer", "458"
+			case slices.Contains(q.Statement.Vars, any("56001")):
+				target, sender = "stock-customer", "56001"
+			}
+			if target != "" {
+				*row = []models.PersonalZaloIdentityLink{{Kind: personalZaloCustomerIdentity, TargetID: target, SenderID: &sender, VerifiedAt: &now}}
+			}
+		case *models.ZaloCustomer:
+			if slices.Contains(q.Statement.Vars, any("stock-customer")) {
+				*row = models.ZaloCustomer{ID: "stock-customer", TenantID: channel.TenantID, Status: "approved", CustomerCode: "S056"}
+			} else if slices.Contains(q.Statement.Vars, any("fixture-customer")) {
+				*row = models.ZaloCustomer{ID: "fixture-customer", TenantID: channel.TenantID, Status: "approved", CustomerCode: "S001"}
+			}
+		case *[]string:
+			switch {
+			case table == "zalo_customers" && slices.Contains(q.Statement.Vars, any("replay-a")):
+				*row = []string{"replay-a"}
+			case table == "zalo_customers" && slices.Contains(q.Statement.Vars, any("replay-b")):
+				*row = []string{"replay-b"}
+			case table == "zalo_customer_codes" && (slices.Contains(q.Statement.Vars, any("replay-a")) || slices.Contains(q.Statement.Vars, any("replay-b"))):
+				*row = []string{"S062"}
+			case table == "crm_group_customer_codes" && slices.Contains(q.Statement.Vars, any("replay-group")):
+				*row = []string{"S062"}
+			case table == "zalo_customers" && slices.Contains(q.Statement.Vars, any("stock-customer")):
+				*row = []string{"stock-customer"}
+			case table == "zalo_customers" && slices.Contains(q.Statement.Vars, any("fixture-customer")):
+				*row = []string{"fixture-customer"}
+			case table == "crm_group_customer_codes" && slices.Contains(q.Statement.Vars, any("stock-fixture-group")):
+				*row = []string{"S056"}
+			case table == "crm_group_customer_codes" && slices.Contains(q.Statement.Vars, any("fixture-group")):
+				*row = []string{"S001"}
+			case table == "zalo_customer_codes" && slices.Contains(q.Statement.Vars, any("stock-customer")):
+				*row = []string{"S056"}
+			case table == "zalo_customer_codes" && slices.Contains(q.Statement.Vars, any("fixture-customer")):
+				*row = []string{"S001"}
+			}
 		case *int64:
-			if supervisorServesCustomer && slices.Contains(q.Statement.Vars, any(mode.SupervisorGroupID)) {
+			switch {
+			case table == "crm_group_customers" && slices.Contains(q.Statement.Vars, any("replay-group")) && (slices.Contains(q.Statement.Vars, any("replay-a")) || slices.Contains(q.Statement.Vars, any("replay-b"))):
+				*row, q.RowsAffected = 1, 1
+			case slices.Contains(q.Statement.Vars, any("stock-fixture-group")) &&
+				(slices.Contains(q.Statement.Vars, any("stock-customer")) || slices.Contains(q.Statement.Vars, any("56001"))):
+				*row = 1
+				q.RowsAffected = 1
+			case slices.Contains(q.Statement.Vars, any("fixture-group")) &&
+				(slices.Contains(q.Statement.Vars, any("fixture-customer")) || slices.Contains(q.Statement.Vars, any("458"))):
+				*row = 1
+				q.RowsAffected = 1
+			case supervisorServesCustomer && slices.Contains(q.Statement.Vars, any(mode.SupervisorGroupID)):
 				*row = 1
 				q.RowsAffected = 1
 			}
 		case *models.OrderAction:
 			t.Error("Internbot must not look up a confirmable order action")
 		case *models.PersonalZaloThreadApproval:
-			t.Error("Internbot must not depend on Chatbot thread approval")
+			t.Error("Internbot must use its own enabled-mode guard instead of Chatbot thread approval")
+		case *models.CRMGroupZaloMember:
+			switch {
+			case slices.Contains(q.Statement.Vars, any(stockThread)):
+				*row = models.CRMGroupZaloMember{GroupID: "stock-fixture-group", ChannelID: channel.ID, AccountExternalID: channel.ExternalID, ZaloGroupID: stockThread, SenderID: "56001"}
+			default:
+				*row = models.CRMGroupZaloMember{GroupID: "fixture-group", ChannelID: channel.ID, AccountExternalID: channel.ExternalID, ZaloGroupID: "789", SenderID: "458"}
+			}
 		}
 	}); err != nil {
 		t.Fatal(err)
@@ -350,9 +438,14 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		}
 		token := r.Header.Get("X-LANGFLOW-GLOBAL-VAR-CQA_ERP_AGENT_TOKEN")
 		permission := r.Header.Get("X-LANGFLOW-GLOBAL-VAR-ERP_PERMISSION_TOKEN")
-		if requestBody.Input != stockQuestion && (resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" || permission != "" ||
-			!strings.Contains(prompt, "Khách trong phiên này chưa xác thực")) {
-			t.Error("unverified customer did not get a knowledge-only credential")
+		if requestBody.Input != stockQuestion {
+			if permission == "" {
+				if resolveKnowledgePreviewAgent(key, channel.TenantID, token) != "public" || !strings.Contains(prompt, "Khách trong phiên này chưa xác thực") {
+					t.Error("unverified direct customer did not get a knowledge-only credential")
+				}
+			} else if grant, err := engine.VerifyPermissionToken(permission, key); err != nil || !((grant.ZaloGroupID == "789" && grant.CustomerCode == "S001") || (grant.ZaloGroupID == "62022" && grant.CustomerCode == "S062")) {
+				t.Errorf("verified group turn did not get its scoped CRM grant: %+v / %v", grant, err)
+			}
 		}
 		reply := "Đây là phản hồi thử."
 		switch requestBody.Input {
@@ -505,7 +598,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	checkDelivery(differentSource, draft, "777", digest, http.StatusNoContent)
 
 	group := direct
-	group.SchemaVersion, group.ThreadType, group.ThreadID, group.MessageID = "personal-zalo-chatbot-v2", "group", "789", "group-1"
+	group.SchemaVersion, group.ThreadType, group.ThreadID, group.SenderID, group.MessageID = "personal-zalo-chatbot-v2", "group", "789", "458", "group-1"
 	group.Text, group.SourceName = "Nhờ gặp nhân viên", "Nhóm có OA"
 	for _, origin := range []personalZaloChatbotRequest{direct, group} {
 		origin.MessageID += "-old-order-confirmation"
@@ -677,6 +770,17 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 	changeOnNextCall.Store(true)
 	post("", direct, "", http.StatusNoContent)
 	checkDelivery(direct, draft, "777", digest, http.StatusNoContent)
+	changedDuringAI.Store(false)
+	allowDefect = true
+	defectRevoke := group
+	defectRevoke.RequestID, defectRevoke.MessageID = "defect-revoke", "defect-revoke"
+	defectRevoke.Text = "Kính bị nứt, đổi quyền lúc phân loại"
+	beforeDefect, beforeFlow := defectClassifierCalls.Load(), flowCalls.Load()
+	post("", defectRevoke, "", http.StatusNoContent)
+	allowDefect = false
+	if defectClassifierCalls.Load() != beforeDefect+1 || flowCalls.Load() != beforeFlow {
+		t.Fatalf("revoked product defect continued after classification: classifiers=%d flows=%d", defectClassifierCalls.Load()-beforeDefect, flowCalls.Load()-beforeFlow)
+	}
 	changedDuringAI.Store(false)
 	mode.Mode = personalZaloChatbotMode
 	mode.Enabled = false
@@ -853,6 +957,7 @@ func TestPersonalZaloInternbotSignedDelivery(t *testing.T) {
 		channel.PersonalZaloAutoReplyEnabled = false
 		anchor := now.Add(-210 * time.Second)
 		start := group
+		replayGroup = true
 		start.ThreadID, start.SenderID, start.MessageID = "62022", "345", "106"
 		start.SupportsTurnCollection = true
 		start.SourceName, start.Text, start.SentAt = "S062 - LS22 - BBI Scoyco VN", "Spx ý em", now

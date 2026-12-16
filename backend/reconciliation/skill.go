@@ -19,7 +19,7 @@ import (
 // agent and its tool allowlist. Call this only from authenticated Zalo ingress.
 func BeginSkill(ctx context.Context, target Target, messageID string, sentAt time.Time, p *engine.GroupPermissionContext) string {
 	age := time.Since(sentAt)
-	if p == nil || p.DryRun || p.Simulate || p.Retry || p.AgentType != "public" ||
+	if p == nil || target.GroupID != "" || p.GroupChat || p.ZaloGroupID != "" || p.DryRun || p.Simulate || p.Retry || p.AgentType != "public" ||
 		p.TenantID != target.TenantID || p.ChannelID != target.ChannelID || p.ZaloUserID != target.SenderID ||
 		(!p.ToolAllowed(SummaryToolName) && !p.ToolAllowed(ToolName)) ||
 		!readSettings().allows(target) || db.DB == nil || db.RedisClient == nil ||

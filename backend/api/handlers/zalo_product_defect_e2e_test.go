@@ -71,7 +71,9 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 	save(&staffGroup)
 	oaCustomerGroup := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: oa.ID, ZaloGroupID: "777", Name: "Nhóm khách OA"}
 	save(&oaCustomerGroup)
-	save(&models.ZaloCustomer{ID: uuid.NewString(), TenantID: tenant, ZaloUserID: "601", Name: "Khách OA", Status: "approved"})
+	oaCustomer := models.ZaloCustomer{ID: uuid.NewString(), TenantID: tenant, ZaloUserID: "601", Name: "Khách OA", Status: "approved", CustomerCode: "S077"}
+	save(&oaCustomer)
+	save(&models.CRMGroupCustomer{GroupID: oaCustomerGroup.ID, ZaloCustomerID: oaCustomer.ID})
 	personal := models.Channel{ID: uuid.NewString(), TenantID: tenant, ChannelType: "personal_zalo_import", ExternalID: "200",
 		IsActive: true, PersonalZaloAutoReplyEnabled: true, CredentialsEncrypted: []byte("fixture"), Metadata: oa.Metadata}
 	save(&personal)
@@ -80,7 +82,7 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 		ThreadType: personalZaloThreadUser, ThreadID: "602", Status: personalZaloApproved, Present: true, FirstSeenAt: now.Add(-time.Minute)})
 	mode := personalZaloInternbotConfig{Mode: "internbot", Enabled: true, SupervisorGroupID: "999", SupervisorAccountID: "300",
 		Version: uuid.NewString(), ActivatedAt: now.Add(-time.Minute)}
-	metadata := make(map[string]any)
+	metadata := map[string]any{"complaint_cases": true}
 	writePersonalZaloInternbotConfig(metadata, mode)
 	rawMetadata, err := json.Marshal(metadata)
 	if err != nil {
@@ -95,8 +97,16 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 	save(&models.PersonalZaloIdentityLink{ID: uuid.NewString(), TenantID: tenant, ChannelID: internbot.ID,
 		AccountExternalID: internbot.ExternalID, SenderID: &staffUID, Kind: "staff", TargetID: staff.ID,
 		VerifiedAt: &now, ExpiresAt: now.Add(time.Hour)})
-	save(&models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: internbot.ID,
-		ZaloGroupID: internbotCustomerGroup, Name: "S062", CustomerCode: "S062"})
+	internGroup := models.CRMGroup{ID: uuid.NewString(), TenantID: tenant, ChannelID: internbot.ID,
+		ZaloGroupID: internbotCustomerGroup, Name: "S062", CustomerCode: "S062"}
+	save(&internGroup)
+	internCustomer := models.ZaloCustomer{ID: uuid.NewString(), TenantID: tenant, Name: "Khách Internbot", Status: "approved", CustomerCode: internGroup.CustomerCode}
+	save(&internCustomer)
+	save(&models.CRMGroupCustomer{GroupID: internGroup.ID, ZaloCustomerID: internCustomer.ID})
+	sender := "603"
+	save(&models.PersonalZaloIdentityLink{ID: uuid.NewString(), TenantID: tenant, ChannelID: internbot.ID,
+		AccountExternalID: internbot.ExternalID, SenderID: &sender, Kind: "customer", TargetID: internCustomer.ID,
+		VerifiedAt: &now, ExpiresAt: now.Add(time.Hour)})
 	save(&models.PersonalZaloInternbotRoster{ChannelID: internbot.ID, AccountExternalID: internbot.ExternalID,
 		CapturedAt: now, Groups: `[{"id":"999","name":"Giám sát"}]`})
 
@@ -154,6 +164,21 @@ func TestZaloProductDefectRoutesMySQL(t *testing.T) {
 			t.Fatal(err)
 		}
 		handle := workers.HandleZaloWebhookTask(cfg, engine.NewLangflowClient(cfg), nil)
+		if err := handle(t.Context(), task); err != nil {
+			t.Fatal(err)
+		}
+		var cases int64
+		if err := database.Model(&models.CustomerCase{}).Where("tenant_id = ? AND channel_id = ?", tenant, oa.ID).Count(&cases).Error; err != nil || cases != 0 || staffSends != 0 || modelCalls != 0 {
+			t.Fatalf("unclassified group triggered work: cases=%d alerts=%d model=%d err=%v", cases, staffSends, modelCalls, err)
+		}
+		if err := database.Model(&oaCustomerGroup).Update("customer_code", oaCustomer.CustomerCode).Error; err != nil {
+			t.Fatal(err)
+		}
+		payload.Message.MsgID = "oa-defect-linked"
+		task, err = workers.NewZaloWebhookTask(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := handle(t.Context(), task); err != nil {
 			t.Fatal(err)
 		}

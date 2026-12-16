@@ -72,18 +72,24 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 		ID: "fixture-channel", TenantID: "fixture-tenant", ChannelType: "zalo_oa", ExternalID: "fixture-oa",
 		IsActive: true, AutoReplyEnabled: true, CredentialsEncrypted: creds, Metadata: `{"group_assistant_mode":true}`,
 	}
-	var expectBatch bool
+	var expectBatch, unclassified, internal bool
 	if err := database.Callback().Query().After("gorm:query").Register("fixture:oa-chatbot", func(q *gorm.DB) {
 		switch dest := q.Statement.Dest.(type) {
+		case *models.Channel:
+			*dest = channel
 		case *[]models.Channel:
 			*dest = []models.Channel{channel}
 		case *[]models.CRMGroup:
 			if slices.Contains(q.Statement.Vars, any(groupID)) && slices.Contains(q.Statement.Vars, any(channel.ID)) {
-				*dest = []models.CRMGroup{{ID: "fixture-crm-group", ChannelID: channel.ID, TenantID: channel.TenantID, ZaloGroupID: groupID, CustomerCode: "other-customer"}}
+				*dest = []models.CRMGroup{{ID: "fixture-crm-group", ChannelID: channel.ID, TenantID: channel.TenantID, ZaloGroupID: groupID, CustomerCode: customerCode}}
+				if unclassified || internal {
+					(*dest)[0].CustomerCode = ""
+					(*dest)[0].BotInternal = internal
+				}
 			}
 		case *models.CRMGroup:
 			if slices.Contains(q.Statement.Vars, any(groupID)) {
-				*dest = models.CRMGroup{ID: "fixture-crm-group", ChannelID: channel.ID, TenantID: channel.TenantID, ZaloGroupID: groupID, CustomerCode: "other-customer"}
+				*dest = models.CRMGroup{ID: "fixture-crm-group", ChannelID: channel.ID, TenantID: channel.TenantID, ZaloGroupID: groupID, CustomerCode: customerCode}
 			} else {
 				q.AddError(gorm.ErrRecordNotFound)
 			}
@@ -95,6 +101,22 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 			}
 		case *models.ZaloWhitelist:
 			q.AddError(gorm.ErrRecordNotFound)
+		case *[]string:
+			switch q.Statement.Table {
+			case "zalo_customers":
+				if slices.Contains(q.Statement.Vars, any(customer)) {
+					*dest = []string{"fixture-customer"}
+				}
+			case "crm_group_customer_codes", "zalo_customer_codes":
+				if !unclassified && !internal {
+					*dest = []string{customerCode}
+				}
+			}
+		case *int64:
+			if q.Statement.Table == "crm_group_customers" {
+				*dest = 1
+				q.RowsAffected = 1
+			}
 		case *[]models.AppSetting:
 			if expectBatch && slices.Contains(q.Statement.Vars, any("ai_provider")) {
 				*dest = []models.AppSetting{
@@ -174,7 +196,7 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 			permissions, err := engine.VerifyPermissionToken(token, cfg.EncryptionKey)
 			if err != nil || permissions.TenantID != channel.TenantID || permissions.ChannelID != channel.ID ||
 				permissions.ZaloUserID != customer || permissions.ZaloGroupID != groupID || permissions.AgentType != "public" ||
-				permissions.CustomerCode != customerCode || !permissions.GroupGuest {
+				permissions.CustomerCode != customerCode || permissions.GroupGuest {
 				return nil, fmt.Errorf("unexpected guest permissions: %+v, %v", permissions, err)
 			}
 			reply := answer
@@ -226,9 +248,13 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 	for _, tc := range []struct {
 		name, sender                                             string
 		badSignature, disabled, selfEcho, reject, runFlow, quiet bool
+		unclassified, internal                                   bool
 	}{
 		{name: "approved sender receives one reply in the source group", sender: customer, runFlow: true},
 		{name: "unlinked sender is ignored", sender: "fixture-unlinked"},
+		{name: "unclassified group blocks verified customer", sender: customer, unclassified: true},
+		{name: "unclassified group ignores defect", sender: "fixture-unlinked", unclassified: true},
+		{name: "internal group ignores non-staff defect", sender: "fixture-unlinked", internal: true},
 		{name: "disabled channel stays silent", sender: customer, disabled: true},
 		{name: "own outbound event does not trigger a response", sender: "fixture-oa", selfEcho: true},
 		{name: "invalid signature never reaches the worker", sender: customer, badSignature: true},
@@ -246,6 +272,13 @@ func TestOAGroupChatbotReplyEndToEnd(t *testing.T) {
 			event.Timestamp = strconv.FormatInt(time.Now().UnixMilli(), 10)
 			event.Sender.ID, event.Recipient.ID = tc.sender, groupID
 			event.Message.Text, event.Message.MsgID = question, tc.name
+			unclassified, internal = tc.unclassified, tc.internal
+			if unclassified || internal {
+				event.Message.Text = "[@fixture-oa] Hàng bị lỗi, ghi nhận khiếu nại giúp tôi"
+				old := channel.Metadata
+				channel.Metadata = `{"group_assistant_mode":true,"complaint_cases":true}`
+				defer func() { channel.Metadata = old; unclassified, internal = false, false }()
+			}
 			if tc.quiet {
 				event.Message.Text = "[@fixture-oa] " + acknowledgment
 			}

@@ -38,7 +38,7 @@ type personalZaloPendingReply struct {
 	Staff     bool
 }
 
-func preparePersonalZaloGroupTurn(ctx context.Context, channel models.Channel, session personalZaloSessionConfig, req personalZaloChatbotRequest, addressed bool, needsReply func(context.Context, string, string) bool) personalZaloGroupTurn {
+func preparePersonalZaloGroupTurn(ctx context.Context, channel models.Channel, session personalZaloSessionConfig, req personalZaloChatbotRequest, staff, addressed bool, needsReply func(context.Context, string, string) bool) personalZaloGroupTurn {
 	if req.ThreadType != personalZaloThreadGroup || (!session.GroupAssistantMode && !addressed) {
 		return personalZaloGroupTurn{}
 	}
@@ -51,11 +51,6 @@ func preparePersonalZaloGroupTurn(ctx context.Context, channel models.Channel, s
 		return personalZaloGroupTurn{}
 	}
 
-	staff, err := isPersonalZaloGroupStaff(ctx, channel, req.SenderID)
-	if err != nil {
-		log.Printf("[personal-zalo] could not check staff assignments for channel %s: %v", channel.ID, err)
-		return personalZaloGroupTurn{}
-	}
 	speaker := personalZaloGroupSpeaker(req, staff)
 	if !session.GroupAssistantMode || db.RedisClient == nil {
 		return personalZaloGroupTurn{Staff: staff, Speaker: speaker}

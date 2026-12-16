@@ -148,6 +148,7 @@ func TestCRMDiscoversPersonalZaloGroupsWithoutMessagesMySQL(t *testing.T) {
 	router.POST("/roster", IngestPersonalZaloRoster)
 	router.GET("/groups/personal", middleware.RequireRole("owner", "admin"), ListUnlinkedPersonalZaloCRMConversations)
 	router.POST("/groups", middleware.RequireRole("owner", "admin"), CreateCRMGroup)
+	router.PUT("/groups/:id", middleware.RequireRole("owner", "admin"), UpdateCRMGroup)
 	request := func(method, path, role, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -209,6 +210,8 @@ func TestCRMDiscoversPersonalZaloGroupsWithoutMessagesMySQL(t *testing.T) {
 		t.Fatalf("unexpected group search result: %+v", groups)
 	}
 	link("personal-a", "9002", http.StatusConflict)
+	request(http.MethodPost, "/groups", "admin",
+		`{"name":"Sai loại","bot_internal":true,"customer_codes":["S084"],"channel_id":"personal-a","personal_zalo_group_id":"9001"}`, http.StatusBadRequest)
 	link("personal-other", "9004", http.StatusNotFound)
 	link("personal-direct", "9005", http.StatusNotFound)
 	link("personal-a", "9999", http.StatusNotFound)
@@ -237,6 +240,26 @@ func TestCRMDiscoversPersonalZaloGroupsWithoutMessagesMySQL(t *testing.T) {
 	}
 	if blocked, err := personalZaloGroupBlocked(t.Context(), tenant, "9001"); err != nil || !blocked {
 		t.Fatalf("personal bot should defer to OA after ownership is recorded: blocked=%t, %v", blocked, err)
+	}
+	internalGroup := personalZaloRosterEntry{"group", "9006", "Nhóm nội bộ"}
+	unclassifiedGroup := personalZaloRosterEntry{"group", "9007", "Nhóm chưa phân loại"}
+	push(channels[0], start.Add(2*time.Millisecond), internalGroup, unclassifiedGroup)
+	request(http.MethodPost, "/groups", "admin",
+		`{"name":"Nhóm nội bộ","bot_internal":true,"channel_id":"personal-a","personal_zalo_group_id":"9006"}`, http.StatusCreated)
+	request(http.MethodPost, "/groups", "admin",
+		`{"name":"Nhóm chưa phân loại","channel_id":"personal-a","personal_zalo_group_id":"9007"}`, http.StatusCreated)
+	var internal models.CRMGroup
+	if err := database.Where("tenant_id = ? AND zalo_group_id = ?", tenant, "9006").Take(&internal).Error; err != nil ||
+		!internal.BotInternal || internal.CustomerCode != "" || len(db.GetGroupCustomerCodes(tenant, []string{internal.ID})) != 0 {
+		t.Fatalf("internal group classification was not saved exclusively: %+v, %v", internal, err)
+	}
+	request(http.MethodPut, "/groups/"+internal.ID, "admin",
+		`{"name":"Nhóm bỏ phân loại","bot_internal":false,"customer_codes":[]}`, http.StatusOK)
+	var unclassified []models.CRMGroup
+	if err := database.Where("tenant_id = ? AND zalo_group_id IN ?", tenant, []string{"9006", "9007"}).Find(&unclassified).Error; err != nil ||
+		len(unclassified) != 2 || unclassified[0].BotInternal || unclassified[1].BotInternal ||
+		unclassified[0].CustomerCode != "" || unclassified[1].CustomerCode != "" {
+		t.Fatalf("unclassified groups were not preserved: %+v, %v", unclassified, err)
 	}
 	for _, model := range []any{&models.Conversation{}, &models.PersonalZaloThreadApproval{}} {
 		var count int64

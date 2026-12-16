@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/realtime"
 )
@@ -71,7 +73,7 @@ func TestPersonalZaloRosterChangesTrackKnownGroupsInInternbot(t *testing.T) {
 
 func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.PersonalZaloRosterState{}, &models.PersonalZaloThreadApproval{}, &models.PersonalZaloInternbotRoster{}, &models.AppSetting{}, &models.CRMGroup{}); err != nil {
+	if err := database.AutoMigrate(&models.PersonalZaloRosterState{}, &models.PersonalZaloThreadApproval{}, &models.PersonalZaloInternbotRoster{}, &models.AppSetting{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}, &models.ZaloWhitelist{}, &models.PersonalZaloIdentityLink{}); err != nil {
 		t.Fatal(err)
 	}
 	const tenant, channelID, account = "zalo-approvals-tenant", "zalo-approvals-channel", "111"
@@ -191,11 +193,32 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 		send(http.MethodPut, path+"/approvals/"+kind+"/"+id, tenant, "admin",
 			gin.H{"status": status, "expected_status": expected}, want)
 	}
-	groupAccess := func(sentAt time.Time, want int) {
+	group := models.CRMGroup{ID: pkg.NewUUID(), TenantID: tenant, ChannelID: channelID, ZaloGroupID: newGroup.ThreadID, CustomerCode: "S001", Name: "Group"}
+	if err := database.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	signedReply := func(sentAt time.Time) personalZaloChatbotRequest {
 		t.Helper()
 		req := personalZaloChatbotRequest{RequestID: "fixture-request", TenantID: tenant, ChannelID: channelID,
-			AccountExternalID: account, ThreadID: newGroup.ThreadID, ThreadType: "group", SentAt: sentAt}
-		send(http.MethodPost, "/thread-access", tenant, "admin", req, want)
+			AccountExternalID: account, ThreadID: newGroup.ThreadID, ThreadType: "group", SentAt: sentAt, SenderID: "555", MessageID: "msg1",
+			DeliveryPart: "text", DeliveryDigest: personalZaloIdentityDigest("reply")}
+		var current models.CRMGroup
+		if err := database.First(&current, "id = ?", group.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		access := engine.ZaloGroupAccess{Allowed: true, Guest: true, CustomerCodes: []string{"S001"}, CRMGroupID: group.ID, GroupUpdatedMillis: current.UpdatedAt.UnixMilli()}
+		token, err := signPersonalZaloDeliveryClaims(key, personalZaloDeliveryClaims{
+			RegisteredClaims: jwt.RegisteredClaims{Subject: personalZaloDeliveryBinding(req), ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Minute))},
+			GroupAccess:      personalZaloGroupAccessHash(access), TextDigest: req.DeliveryDigest})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.DeliveryToken = token
+		return req
+	}
+	groupAccess := func(sentAt time.Time, want int) {
+		t.Helper()
+		send(http.MethodPost, "/thread-access", tenant, "admin", signedReply(sentAt), want)
 	}
 	events, err := realtime.Subscribe(t.Context(), tenant)
 	if err != nil {
@@ -242,6 +265,23 @@ func TestPersonalZaloRosterApprovalLifecycleMySQL(t *testing.T) {
 	expectEvent()
 	groupAccess(oldMessage, http.StatusNoContent)
 	groupAccess(time.Now(), http.StatusOK)
+	stored := signedReply(time.Now())
+	for _, alter := range []func(*personalZaloChatbotRequest){
+		func(r *personalZaloChatbotRequest) { r.SenderID = "666" },
+		func(r *personalZaloChatbotRequest) { r.MessageID = "different" },
+		func(r *personalZaloChatbotRequest) { r.DeliveryDigest = personalZaloIdentityDigest("edited") },
+	} {
+		changed := stored
+		alter(&changed)
+		send(http.MethodPost, "/thread-access", tenant, "admin", changed, http.StatusNoContent)
+	}
+	for _, code := range []string{"S002", "", "S001"} {
+		if err := database.Model(&group).Updates(map[string]any{"customer_code": code, "updated_at": time.Now().Add(time.Second)}).Error; err != nil {
+			t.Fatal(err)
+		}
+		// Restoring the old code must not restore the old delivery grant.
+		send(http.MethodPost, "/thread-access", tenant, "admin", stored, http.StatusNoContent)
+	}
 
 	setRoster(start.Add(2*time.Millisecond), oldFriend, newFriend)
 	push(*liveRoster.Load())

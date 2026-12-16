@@ -14,7 +14,8 @@ khách không điều khiển được bot vượt quyền.
    dev: khi đó ai biết URL cũng giả được tin nhắn của bất kỳ Zalo ID nào. Bot
    chỉ ghi khiếu nại (case) từ webhook đã xác thực.
 2. Worker tra Zalo ID người gửi ra nhân viên (whitelist) hoặc khách đã duyệt.
-   Người lạ bị bỏ qua.
+   Với tin nhóm, bot kiểm tra thêm phân loại nhóm, thành viên và phạm vi mã KH.
+   Tin nhóm OA phải có chữ ký hợp lệ. Mã xác thực chỉ dùng trong chat riêng.
 3. Mã xác thực (`verify <mã>`): 6 ký tự từ `crypto/rand`; mỗi mã chỉ liên kết
    được một tài khoản Zalo, đổi ngay sau khi dùng; sai 5 lần thì khoá 1 giờ.
    Khách đổi tài khoản Zalo: xoá rồi tạo lại khách để có mã mới.
@@ -24,10 +25,38 @@ khách không điều khiển được bot vượt quyền.
 
 ## Nhóm Zalo nhiều người
 
-Mỗi nhóm khách chăm một mã KH; chủ và nhân viên của khách cùng nói với bot.
+Zalo OA và Zalo cá nhân cùng kiểm tra quyền theo **nhóm và người gửi**.
+Bật trả lời trên kênh vẫn cần phân loại nhóm trong CRM. Zalo cá nhân còn cần
+duyệt nhóm đúng tài khoản khi dùng Chatbot.
+
+| Nhóm trong CRM | Bot xử lý thế nào |
+| --- | --- |
+| Có mã KH | Khách đã duyệt phải là thành viên và có đủ các mã KH của nhóm. Nhân viên cần whitelist và được phân công trong nhóm. Zalo cá nhân chấp nhận thành viên đã đồng bộ đúng tài khoản. |
+| Đánh dấu **Nhóm nội bộ** | Chỉ nhân viên có whitelist còn hiệu lực được gọi bot. Không cấp quyền ERP hay ghi khiếu nại khách. |
+| Chưa gắn mã và chưa đánh dấu nội bộ, chưa liên kết CRM hoặc đã lưu trữ | Bot im lặng, kể cả khi được gọi tên. Không tạo khiếu nại, đơn hay việc. |
+
+Trong nhóm khách, người chưa đủ điều kiện xác thực khách có thể gọi bot để hỏi
+tài liệu công khai hoặc báo vấn đề bằng chữ. Bot không cho họ tra giá, tồn kho,
+đơn, công nợ, lịch sử khiếu nại hoặc thao tác nghiệp vụ. Nhân viên có whitelist
+nhưng chưa có quan hệ với nhóm khách cũng không được dùng bot ở đó.
+
+Mọi người trong nhóm đều đọc được tin bot gửi. Vì vậy cả người đã xác thực chỉ
+được dùng tài nguyên sản phẩm, tồn kho và đơn hàng theo quyền CRM và bot đã cấp.
+Tra công nợ và hồ sơ khách trong chat riêng đã xác thực.
+
+Khi cập nhật phiên bản, các nhóm thiếu mã KH mặc định chưa phân loại. Rà soát
+các nhóm nhân viên trong CRM và đánh dấu **Nhóm nội bộ** nếu muốn dùng bot.
+Gỡ liên kết khách hàng và chủ nhóm trước khi chuyển sang nội bộ. Thao tác gỡ liên kết
+CRM vẫn giữ người đó trong nhóm Zalo. Kiểm tra thành viên thực tế trước khi bật bot nội bộ.
+Khi thêm khách vào nhóm, CRM yêu cầu khách đã xác thực đủ mã của nhóm. Các mã đã cấp
+trước khi cập nhật vẫn giữ nguyên và cần được rà soát riêng.
+
+Cập nhật backend và gateway Zalo cá nhân cùng đợt. Gateway kiểm tra lại chữ ký và
+quyền gửi từng phản hồi nhóm, kể cả khi khôi phục sau khởi động lại. Phản hồi nhóm
+cũ chưa có chữ ký sẽ bị bỏ qua.
 
 - Bật `CHATBOT_GROUP_PER_SENDER_SESSIONS=true`: khoá đồng thời, menu số, câu
-  hỏi kỳ công nợ, giỏ hàng và lịch sử Langflow tách theo từng người gửi. Một
+  hỏi tiếp theo, giỏ hàng và lịch sử Langflow tách theo từng người gửi. Một
   từ khoá kích hoạt mở phiên cho cả nhóm.
 - Đơn nháp chỉ người tạo được xác nhận bằng "1"; người khác gõ "1" không chốt
   đơn của họ.
@@ -50,8 +79,10 @@ Mỗi nhóm khách chăm một mã KH; chủ và nhân viên của khách cùng 
   ghi `all`/`assigned`. Đơn, công nợ, thông tin khách chỉ lấy theo mã KH ký trong
   token; `partner_id`, `customer_code` do AI truyền chỉ được chấp nhận nếu thuộc
   các mã đó. Công nợ không có mã KH bị từ chối (trước đây trả công nợ mọi khách).
-- Khách ngồi trong nhóm Zalo của khách khác mà không phải thành viên nhóm trên
-  CRM thì dùng quyền của chính mình, không dùng quyền và mã KH của nhóm.
+- Bot chỉ tra cứu công nợ, tóm tắt đối soát và gửi PDF đối soát trong chat riêng đã xác thực.
+  Cả Zalo OA và Zalo cá nhân đều từ chối yêu cầu này trong nhóm, kể cả nhóm có người phụ trách.
+- Khách thiếu liên kết với nhóm hoặc thiếu quyền trên một mã của nhóm chỉ
+  được dùng chức năng công khai. Quyền tra cứu trong chat riêng không đi theo họ vào nhóm.
 - Tạo/sửa/huỷ đơn: AI chỉ tạo bản nháp; giá lấy từ ERP; chỉ đúng người tạo nháp
   trả lời "1" mới ghi lên Cloudify.
 

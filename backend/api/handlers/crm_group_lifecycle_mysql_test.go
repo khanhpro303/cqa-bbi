@@ -173,7 +173,8 @@ func TestMySQLCRMGroupArchiveRestoreDelete(t *testing.T) {
 
 func TestMySQLAddGroupCustomersPublishesCommittedMembership(t *testing.T) {
 	database := facebookOAuthTestDatabase(t)
-	if err := database.AutoMigrate(&models.ZaloCustomer{}, &models.CRMGroup{}, &models.CRMGroupCustomerCode{}); err != nil {
+	if err := database.AutoMigrate(&models.ZaloCustomer{}, &models.ZaloCustomerCode{}, &models.CRMGroup{},
+		&models.CRMGroupCustomer{}, &models.CRMGroupCustomerCode{}, &models.CRMGroupOwner{}, &models.ZaloWhitelist{}, &models.CRMGroupEmployee{}); err != nil {
 		t.Fatal(err)
 	}
 	createFacebookOAuthTenant(t, database, "tenant-a")
@@ -184,10 +185,10 @@ func TestMySQLAddGroupCustomersPublishesCommittedMembership(t *testing.T) {
 	if err := database.Create(&channel).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := database.Create(&models.CRMGroup{ID: "grp-1", TenantID: "tenant-a", Name: "Nhóm thử", ChannelID: channel.ID}).Error; err != nil {
+	if err := database.Create(&models.CRMGroup{ID: "grp-1", TenantID: "tenant-a", Name: "Nhóm thử", ChannelID: channel.ID, CustomerCode: "KH01"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := database.Create(&models.ZaloCustomer{ID: "cus-1", TenantID: "tenant-a", Name: "Khách thử", Status: "approved"}).Error; err != nil {
+	if err := database.Create(&models.ZaloCustomer{ID: "cus-1", TenantID: "tenant-a", Name: "Khách thử", Status: "approved", CustomerCode: "KH01"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -224,6 +225,91 @@ func TestMySQLAddGroupCustomersPublishesCommittedMembership(t *testing.T) {
 	}
 	if n := countRows(t, database.Model(&models.CRMGroupCustomer{}).Where("group_id = ? AND zalo_customer_id = ?", "grp-1", "cus-1")); n != 1 {
 		t.Fatalf("expected one committed group member, got %d", n)
+	}
+	call := func(h gin.HandlerFunc, body string, status int, reason string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		g, _ := gin.CreateTestContext(w)
+		g.Request = httptest.NewRequest(http.MethodPost, "/groups/grp-1", strings.NewReader(body))
+		g.Params = gin.Params{{Key: "id", Value: "grp-1"}}
+		g.Set("tenant_id", "tenant-a")
+		h(g)
+		if w.Code != status || !strings.Contains(w.Body.String(), reason) {
+			t.Fatalf("%s got %d %s, want %d %s", body, w.Code, w.Body, status, reason)
+		}
+	}
+	const internal = `{"name":"Nhóm thử","bot_internal":true}`
+	call(UpdateCRMGroup, internal, http.StatusConflict, "internal_group_has_customers")
+	if err := database.Model(&models.CRMGroup{}).Where("id = ?", "grp-1").Update("zalo_group_id", "personal-or-gmf-group").Error; err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodDelete, "/groups/grp-1/members", strings.NewReader(`{"customer_ids":["cus-1"],"crm_only":true}`))
+	c.Params = gin.Params{{Key: "id", Value: "grp-1"}}
+	c.Set("tenant_id", "tenant-a")
+	RemoveGroupMembers(c)
+	if response.Code != http.StatusOK || countRows(t, database.Model(&models.CRMGroupCustomer{}).Where("group_id = ? AND zalo_customer_id = ?", "grp-1", "cus-1")) != 0 {
+		t.Fatalf("CRM-only removal reached Zalo or kept membership: %d %s", response.Code, response.Body)
+	}
+	call(AddGroupMembers, `{"customer_ids":["cus-1"],"crm_only":true}`, http.StatusOK, "")
+	if err := database.Where("group_id = ? AND zalo_customer_id = ?", "grp-1", "cus-1").Delete(&models.CRMGroupCustomer{}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetGroupCustomerCodes(database, "tenant-a", "grp-1", []string{"KH01", "KH02"}, "KH01"); err != nil {
+		t.Fatal(err)
+	}
+	const add = `{"customer_ids":["cus-1"]}`
+	call(AddGroupMembers, add, http.StatusBadRequest, "customer_missing_group_codes")
+	var existing models.ZaloCustomer
+	if err := database.First(&existing, "id = ?", "cus-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if n, err := linkEligibleCRMGroupCustomers(database, "tenant-a", models.CRMGroup{ID: "grp-1"}, []models.ZaloCustomer{existing}); err != nil || n != 0 {
+		t.Fatalf("partially verified pending invite linked: %d, %v", n, err)
+	}
+	if existing.CustomerCode != "KH01" || countRows(t, database.Model(&models.ZaloCustomerCode{}).Where("zalo_customer_id = ? AND customer_code = ?", "cus-1", "KH02")) != 0 {
+		t.Fatal("group membership expanded the customer's verification")
+	}
+	call(UpdateCRMGroup, internal, http.StatusOK, "")
+	call(AcceptGroupPendingInvite, `{"member_user_ids":["123"]}`, http.StatusBadRequest, "internal_group_customers_forbidden")
+	call(SetCRMGroupOwners, add, http.StatusBadRequest, "Nhóm nội bộ")
+	if err := database.Create(&models.ZaloWhitelist{ID: "emp-1", TenantID: "tenant-a", ChannelID: channel.ID, ZaloUserID: "staff1", Status: "active"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	call(AddGroupMembers, `{"employee_ids":["emp-1"]}`, http.StatusOK, "")
+	if countRows(t, database.Model(&models.CRMGroupEmployee{}).Where("group_id = ?", "grp-1")) != 1 {
+		t.Fatal("missing internal employee")
+	}
+	response = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodPost, "/groups/grp-1/members", strings.NewReader(`{"customer_ids":["cus-1"]}`))
+	c.Params = gin.Params{{Key: "id", Value: "grp-1"}}
+	c.Set("tenant_id", "tenant-a")
+	AddGroupMembers(c)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "internal_group_customers_forbidden") {
+		t.Fatalf("internal group accepted a customer: %d %s", response.Code, response.Body)
+	}
+	if n := countRows(t, database.Model(&models.CRMGroupCustomer{}).Where("group_id = ? AND zalo_customer_id = ?", "grp-1", "cus-1")); n != 0 {
+		t.Fatalf("internal group wrote %d customer memberships", n)
+	}
+
+	pending := models.ZaloCustomer{ID: "cus-pending", TenantID: "tenant-a", Name: "Khách chờ", Status: "pending"}
+	if err := database.Create(&pending).Error; err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(response)
+	c.Request = httptest.NewRequest(http.MethodPost, "/customers/cus-pending/approve",
+		strings.NewReader(`{"customer_codes":["KH02"],"group_ids":["grp-1"]}`))
+	c.Params = gin.Params{{Key: "id", Value: pending.ID}}
+	c.Set("tenant_id", "tenant-a")
+	ApproveZaloCustomer(c)
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "internal_group_customers_forbidden") {
+		t.Fatalf("customer approval accepted an internal group: %d %s", response.Code, response.Body)
+	}
+	if err := database.First(&pending, "id = ?", pending.ID).Error; err != nil || pending.Status != "pending" {
+		t.Fatalf("rejected approval changed customer: %+v, %v", pending, err)
 	}
 }
 

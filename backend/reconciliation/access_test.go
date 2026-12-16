@@ -2,11 +2,11 @@ package reconciliation
 
 import (
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 )
@@ -77,18 +77,10 @@ func TestReconciliationPersonalCustomerMustHaveCurrentVerifiedLink(t *testing.T)
 func TestReconciliationOARejectsAmbiguousCustomerAndUnlinkedGroup(t *testing.T) {
 	target := Target{TenantID: "tenant", ChannelID: "channel", AccountExternalID: "100", SenderID: "200", GroupID: "300", Mode: ModeOA}
 	customer := models.ZaloCustomer{ID: "customer", TenantID: target.TenantID, Status: "approved", ZaloUserID: target.SenderID}
-	group := models.CRMGroup{ID: "crm-group", TenantID: target.TenantID, ChannelID: target.ChannelID, ZaloGroupID: target.GroupID, NeedsManagementExplicit: true}
 	database := reconciliationAccessFixture(t, func(tx *gorm.DB) {
 		switch row := tx.Statement.Dest.(type) {
 		case *[]models.ZaloCustomer:
 			*row = []models.ZaloCustomer{customer, customer}
-		case *[]models.CRMGroup:
-			if !strings.Contains(tx.Statement.SQL.String(), "`crm_groups`.`archived_at` IS NULL") {
-				t.Fatalf("CRM lookup needs archived filter: %s", tx.Statement.SQL.String())
-			}
-			*row = []models.CRMGroup{group}
-		case *models.CRMGroupCustomer, *models.CRMGroupZaloMember:
-			tx.AddError(gorm.ErrRecordNotFound)
 		default:
 			t.Fatalf("unexpected query %s", tx.Statement.SQL.String())
 		}
@@ -96,7 +88,7 @@ func TestReconciliationOARejectsAmbiguousCustomerAndUnlinkedGroup(t *testing.T) 
 	if _, err := resolveReconciliationCustomer(database, target); !errors.Is(err, ErrAccessDenied) {
 		t.Fatalf("ambiguous OA identity: got %v", err)
 	}
-	if _, err := resolveReconciliationGroup(database, target, customer.ID); !errors.Is(err, ErrAccessDenied) {
+	if _, err := Authorize(t.Context(), database, target); !errors.Is(err, ErrAccessDenied) {
 		t.Fatalf("unlinked group membership: got %v", err)
 	}
 }
@@ -141,52 +133,22 @@ func TestReconciliationCurrentCodesDoNotFallbackOnReadErrorOrPartialMatch(t *tes
 	}
 }
 
-func TestReconciliationAuthorizeRechecksExplicitGroupAndCustomerCode(t *testing.T) {
-	target := Target{TenantID: "tenant", ChannelID: "channel", AccountExternalID: "100", SenderID: "200", GroupID: "300", Mode: ModeOA}
-	channel := models.Channel{ID: target.ChannelID, TenantID: target.TenantID, ExternalID: target.AccountExternalID, ChannelType: "zalo_oa", IsActive: true, AutoReplyEnabled: true}
-	customer := models.ZaloCustomer{ID: "customer", TenantID: target.TenantID, Status: "approved", ZaloUserID: target.SenderID, CustomerCode: "QA72", NeedsManagement: true}
-	group := models.CRMGroup{ID: "crm-group", TenantID: target.TenantID, ChannelID: target.ChannelID, ZaloGroupID: target.GroupID, CustomerCode: "QA71", NeedsManagementExplicit: true}
-	customerCodes := []string{"QA72", "QA71"}
+func TestReconciliationFinancialSkillRejectsGroupTurnsOnEveryZaloSurface(t *testing.T) {
 	database := reconciliationAccessFixture(t, func(tx *gorm.DB) {
-		switch row := tx.Statement.Dest.(type) {
-		case *models.Channel:
-			*row = channel
-		case *models.AppSetting:
-			tx.AddError(gorm.ErrRecordNotFound)
-		case *[]models.ZaloCustomer:
-			*row = []models.ZaloCustomer{customer}
-		case *[]models.CRMGroup:
-			*row = []models.CRMGroup{group}
-		case *models.CRMGroupCustomer:
-			tx.AddError(gorm.ErrRecordNotFound)
-		case *models.CRMGroupZaloMember:
-			*row = models.CRMGroupZaloMember{GroupID: group.ID, ZaloGroupID: target.GroupID, ChannelID: target.ChannelID, AccountExternalID: target.AccountExternalID, SenderID: target.SenderID}
-		case *[]string:
-			if tx.Statement.Table == "zalo_customer_codes" {
-				*row = customerCodes
-			}
-		default:
-			t.Fatalf("unexpected query %s", tx.Statement.SQL.String())
-		}
+		t.Fatalf("group financial access must fail before reading %s", tx.Statement.SQL.String())
 	})
-	access, err := Authorize(t.Context(), database, target)
-	if err != nil || access.CustomerCode != "QA71" || access.CRMGroupID != group.ID || access.CustomerID != customer.ID {
-		t.Fatalf("roster-linked customer in managed group denied: %#v, %v", access, err)
-	}
-	outsideGroup := target
-	outsideGroup.RequestedCode = "QA72"
-	if _, err := Authorize(t.Context(), database, outsideGroup); !errors.Is(err, ErrAccessDenied) {
-		t.Fatalf("customer code outside current group granted: %v", err)
-	}
-	group.NeedsManagement = true
-	group.NeedsManagementExplicit = false
-	if _, err := Authorize(t.Context(), database, target); !errors.Is(err, ErrAccessDenied) {
-		t.Fatalf("inherited group label granted attachment permission: %v", err)
-	}
-	group.NeedsManagementExplicit = true
-	customerCodes = []string{"QA72"}
-	if _, err := Authorize(t.Context(), database, target); !errors.Is(err, ErrAccessDenied) {
-		t.Fatalf("removed customer code still granted: %v", err)
+	for _, mode := range []string{ModeOA, ModeChatbot, ModeInternbot} {
+		t.Run(mode, func(t *testing.T) {
+			target := Target{TenantID: "tenant", ChannelID: "channel", AccountExternalID: "100", SenderID: "200", GroupID: "300", Mode: mode}
+			if _, err := Authorize(t.Context(), database, target); !errors.Is(err, ErrAccessDenied) {
+				t.Fatalf("group reconciliation granted on %s: %v", mode, err)
+			}
+			permissions := engine.GroupPermissionContext{TenantID: target.TenantID, ChannelID: target.ChannelID,
+				ZaloUserID: target.SenderID, AgentType: "public", AgentKey: "agent", AgentTools: []string{ToolName, SummaryToolName}}
+			if id := BeginSkill(t.Context(), target, "message", time.Now(), &permissions); id != "" || permissions.ReconciliationTurnID != "" {
+				t.Fatalf("group reconciliation skill started on %s", mode)
+			}
+		})
 	}
 }
 

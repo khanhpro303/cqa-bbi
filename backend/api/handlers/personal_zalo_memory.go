@@ -3,10 +3,12 @@ package handlers
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 )
 
 // personalZaloChatMemory gives a personal Zalo chat the Zalo OA bot's memory
@@ -55,19 +57,32 @@ func personalZaloChatMemory(ctx context.Context, cfg *config.Config, channel mod
 	return chatmemory.PersonalPromptContext(ctx, req.TenantID, req.ChannelID, subjectType, req.ThreadID, code, sharedCodes...)
 }
 
-// personalZaloChatScope is the chat's mã KH scope: the verified customer's
-// code in a 1:1 chat (none for a guest), and in a group chat the codes of the
-// CRM group linked to it, whoever writes (chatmemory.GroupMemoryScope). Any
-// sender in a linked group already gets that group's data from the bot
-// (personalZaloGroupIdentity), so the group's memory follows the same rule:
-// with one mã KH a group with no memory of its own starts from earlier
-// groups of that code; a group serving several codes reads only its own.
+func bindPersonalGroupHistory(req *personalZaloChatbotRequest, access *engine.ZaloGroupAccess) {
+	req.groupAccess = access
+	if access.GroupUpdatedMillis == 0 {
+		return
+	}
+	since := time.UnixMilli(access.GroupUpdatedMillis)
+	var scoped []personalZaloRecentMessage
+	for _, message := range req.RecentMessages {
+		if !message.SentAt.Before(since) {
+			scoped = append(scoped, message)
+		}
+	}
+	req.RecentMessages = scoped
+}
+
+// Use the original CRM scope, even if the group changes during the turn.
 func personalZaloChatScope(ctx context.Context, channel models.Channel, req personalZaloChatbotRequest, identity personalZaloERPIdentity) (string, []string, error) {
 	if req.ThreadType != personalZaloThreadGroup {
 		if identity.AgentType == "public" {
 			return strings.TrimSpace(identity.Customer.CustomerCode), nil, nil
 		}
 		return "", nil, nil
+	}
+	if req.groupAccess != nil {
+		code, shared := chatmemory.GroupMemoryScope(req.groupAccess.CustomerCodes)
+		return code, shared, nil
 	}
 	codes, err := chatmemory.PersonalGroupCustomerCodes(ctx, channel.TenantID, channel.ID, req.ThreadID)
 	if err != nil {
