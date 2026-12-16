@@ -1,115 +1,25 @@
 <template>
   <section class="meta-labels-panel">
-    <v-card variant="outlined" class="mb-4">
-      <v-card-title class="label-panel-header">
-        <div class="title-block">
-          <div class="text-subtitle-1 font-weight-bold">
-            <v-icon start color="primary">mdi-label-multiple-outline</v-icon>
-            {{ st('quality_meta_title') }}
-          </div>
-          <div class="panel-description text-medium-emphasis mt-1">
-            {{ st('quality_meta_description') }}
-          </div>
-        </div>
-        <v-spacer />
-        <div class="label-toolbar">
-          <v-btn-toggle
-            v-model="source"
-            class="source-toggle"
-            density="compact"
-            mandatory
-            :aria-label="t('quality_label_source')"
-          >
-            <v-btn
-              value="meta"
-              class="source-option source-option--meta"
-              :class="{ 'source-option--active': source === 'meta' }"
-              size="small"
-              :variant="source === 'meta' ? 'tonal' : 'text'"
-            >
-              <img class="source-logo" src="/assets/brand/meta-mark.svg" alt="" aria-hidden="true">
-              <span>Meta</span>
-            </v-btn>
-            <v-btn
-              value="pancake"
-              class="source-option source-option--pancake"
-              :class="{ 'source-option--active': source === 'pancake' }"
-              size="small"
-              :variant="source === 'pancake' ? 'tonal' : 'text'"
-            >
-              <img class="source-logo" src="/assets/brand/pancake-mark.svg" alt="" aria-hidden="true">
-              <span>Pancake</span>
-            </v-btn>
-          </v-btn-toggle>
-          <v-btn
-            v-if="canEditSettings"
-            class="label-action"
-            size="small"
-            variant="outlined"
-            prepend-icon="mdi-tune-variant"
-            :disabled="!channelId"
-            @click="openSettings"
-          >
-            {{ st('quality_meta_settings') }}
-          </v-btn>
-          <v-btn
-            v-if="canSync"
-            class="label-action"
-            size="small"
-            color="primary"
-            variant="tonal"
-            prepend-icon="mdi-cloud-sync-outline"
-            :loading="syncing"
-            :disabled="!channelId || data?.sync.status === 'syncing'"
-            @click="startSync"
-          >
-            {{ st('quality_meta_sync') }}
-          </v-btn>
-        </div>
-      </v-card-title>
-      <v-divider />
-      <v-card-text>
-        <div class="d-flex flex-wrap align-center ga-3">
-          <v-select
-            v-model="channelId"
-            :items="pageOptions"
-            item-title="title"
-            item-value="value"
-            :label="st('quality_meta_page')"
-            density="compact"
-            variant="outlined"
-            hide-details
-            :disabled="loading && !pages.length"
-            style="min-width: 240px; max-width: 360px"
-          />
-          <v-menu v-if="pancakeNotice" location="bottom start" :offset="8" :close-on-content-click="false">
-            <template #activator="{ props }">
-              <v-btn
-                v-bind="props"
-                class="source-notice-trigger"
-                :color="pancakeNotice.type"
-                icon="mdi-information-outline"
-                variant="text"
-                size="small"
-                :aria-label="pancakeNotice.text"
-              />
-            </template>
-            <v-card class="source-notice-content" elevation="8">
-              <v-alert :type="pancakeNotice.type" variant="tonal" density="compact">
-                {{ pancakeNotice.text }}
-              </v-alert>
-            </v-card>
-          </v-menu>
-          <v-btn prepend-icon="mdi-refresh" variant="text" :loading="loading" @click="loadData(true)">
-            {{ st('quality_meta_refresh') }}
-          </v-btn>
-          <v-spacer />
-          <span v-if="data?.generated_at" class="text-caption text-medium-emphasis">
-            {{ st('quality_meta_updated', { date: formatDateTime(data.generated_at), seconds: refreshSeconds }) }}
-          </span>
-        </div>
-      </v-card-text>
-    </v-card>
+    <ClassificationDrawer
+      :model-value="Boolean(drawerOpen)"
+      :tenant-id="tenantId"
+      :source="source"
+      :channel-id="channelId"
+      :data="data"
+      :pages="pages"
+      :parent-loading="loading"
+      :can-edit-settings="canEditSettings"
+      :can-edit-tokens="canEditTokens"
+      :can-sync="canSync"
+      :return-focus-el="returnFocusEl"
+      @update:model-value="setDrawerOpen"
+      @saved="handleDrawerSaved"
+      @apply-view="handleApplyView"
+      @synced="handleDrawerSynced"
+      @refreshed="handleDrawerRefreshed"
+      @catalog-refreshed="handleCatalogRefreshed"
+      @notify="showSnack"
+    />
 
     <v-alert v-if="errorMessage" type="error" variant="tonal" class="mb-4" closable @click:close="errorMessage = ''">
       {{ errorMessage }}
@@ -119,7 +29,35 @@
       {{ st('quality_meta_no_pages') }}
     </v-alert>
 
-    <template v-if="data">
+    <v-alert v-else-if="isPancake && !channelId && !loading" type="info" variant="tonal" density="compact" class="mb-4">
+      <div class="d-flex align-center justify-space-between flex-wrap ga-2">
+        <span>{{ t('quality_pancake_pick_page') }}</span>
+        <v-btn size="small" variant="outlined" @click="setDrawerOpen(true)">
+          {{ t('quality_drawer_open_btn') }}
+        </v-btn>
+      </div>
+    </v-alert>
+
+    <template v-else-if="loading && !data">
+      <v-row class="mb-2">
+        <v-col v-for="n in 4" :key="n" cols="12" sm="6" lg="3"><v-skeleton-loader type="article" /></v-col>
+      </v-row>
+      <v-skeleton-loader type="table" />
+    </template>
+
+    <template v-if="data && !(isPancake && !channelId)">
+      <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-3 text-caption text-medium-emphasis">
+        <div class="d-flex align-center flex-wrap ga-2">
+          <span>{{ t('quality_dashboard_scope_meta', { source: sourceDisplayName, page: activePageTitle }) }}</span>
+          <span v-if="isPancake && pancakeNotice" :class="pancakeNotice.type === 'warning' ? 'text-orange-darken-4 font-weight-medium' : ''">
+            · {{ pancakeNotice.text }}
+          </span>
+        </div>
+        <span v-if="data.generated_at">
+          {{ st('quality_meta_updated', { date: formatDateTime(data.generated_at), seconds: refreshSeconds }) }}
+        </span>
+      </div>
+
       <WarningBatch :warnings="labelWarnings" class="mb-4">
         <template #action="{ warning }">
           <v-btn v-if="warning.id === 'unclassified'" size="small" variant="outlined" @click="statusFilter = 'unclassified'">{{ st('quality_meta_view_unclassified') }}</v-btn>
@@ -143,14 +81,7 @@
 
       <v-progress-linear v-if="loading && data" indeterminate color="primary" class="mb-3" />
 
-      <template v-if="loading && !data">
-        <v-row class="mb-2">
-          <v-col v-for="n in 4" :key="n" cols="12" sm="6" lg="3"><v-skeleton-loader type="article" /></v-col>
-        </v-row>
-        <v-skeleton-loader type="table" />
-      </template>
-
-      <template v-else-if="data?.counts">
+      <template v-if="data?.counts">
         <v-row class="mb-2">
           <v-col v-for="kpi in kpis" :key="kpi.label" cols="12" sm="6" lg="3">
             <v-card variant="outlined" class="h-100 kpi-card">
@@ -280,222 +211,45 @@
       </template>
     </template>
 
-    <v-dialog v-model="settingsDialog" max-width="760" persistent>
-      <v-card>
-        <v-card-title class="d-flex align-center flex-wrap ga-2">
-          {{ st('quality_meta_settings_title') }}
-          <v-spacer />
-          <v-btn icon="mdi-close" variant="text" :disabled="savingPolicy || refreshingCatalog" @click="settingsDialog = false" />
-        </v-card-title>
-        <v-divider />
-        <v-card-text>
-          <v-alert type="info" variant="tonal" density="compact" class="mb-4">
-            {{ st('quality_meta_settings_description') }}
-          </v-alert>
-
-          <div v-if="isPancake" class="pancake-tokens mb-4">
-            <div class="text-subtitle-2 font-weight-bold mb-1">{{ t('quality_pancake_tokens_title') }}</div>
-            <div class="text-caption text-medium-emphasis mb-3">{{ t('quality_pancake_tokens_description') }}</div>
-            <div class="d-flex align-start ga-2 mb-3">
-              <v-text-field
-                v-model="pageTokenInput"
-                type="password"
-                autocomplete="off"
-                :label="t('quality_pancake_page_token')"
-                :hint="data?.has_page_token ? t('quality_pancake_token_saved') : t('quality_pancake_page_token_hint')"
-                persistent-hint
-                variant="outlined"
-                density="compact"
-              />
-              <v-btn variant="tonal" color="primary" class="token-save" :loading="savingToken === 'page'" :disabled="!pageTokenInput.trim()" @click="saveToken('page')">
-                {{ t('quality_pancake_save_token') }}
-              </v-btn>
-            </div>
-            <div class="d-flex align-start ga-2">
-              <v-text-field
-                v-model="userTokenInput"
-                type="password"
-                autocomplete="off"
-                :label="t('quality_pancake_user_token')"
-                :hint="data?.connection?.has_user_token ? t('quality_pancake_token_saved') : t('quality_pancake_user_token_hint')"
-                persistent-hint
-                variant="outlined"
-                density="compact"
-              />
-              <v-btn variant="tonal" color="primary" class="token-save" :loading="savingToken === 'user'" :disabled="!userTokenInput.trim()" @click="saveToken('user')">
-                {{ t('quality_pancake_save_token') }}
-              </v-btn>
-            </div>
-            <div class="text-caption text-medium-emphasis mt-2">{{ socketStatusText }}</div>
-          </div>
-
-          <v-alert v-if="intakeLabelIds.length" type="warning" variant="tonal" density="compact" class="mb-4">
-            {{ st('quality_meta_intake_locked', { count: formatNumber(intakeLabelIds.length) }) }}
-          </v-alert>
-
-          <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-4">
-            <v-switch v-model="policyEnabled" :label="st('quality_meta_enable_tracking')" color="primary" hide-details />
-            <div class="text-right">
-              <v-btn
-                variant="outlined"
-                prepend-icon="mdi-download-outline"
-                :loading="refreshingCatalog"
-                @click="refreshCatalog"
-              >
-                {{ st('quality_meta_fetch_catalog') }}
-              </v-btn>
-              <div class="text-caption text-medium-emphasis mt-1">
-                {{ catalogSyncedAt ? st('quality_meta_catalog_updated', { date: formatDateTime(catalogSyncedAt) }) : st('quality_meta_catalog_never') }}
-              </div>
-            </div>
-          </div>
-
-          <v-alert v-if="!catalog.length" type="warning" variant="tonal" density="compact" class="mb-4">
-            {{ st('quality_meta_catalog_empty') }}
-          </v-alert>
-
-          <v-select
-            v-model="policySelections.qualified"
-            :items="trackingCatalog"
-            item-title="page_label_name"
-            item-value="id"
-            :label="st('quality_meta_qualified')"
-            :hint="st('quality_meta_qualified_hint')"
-            persistent-hint
-            multiple
-            chips
-            closable-chips
-            variant="outlined"
-            class="mb-3"
-          />
-          <v-select
-            v-model="policySelections.unqualified"
-            :items="trackingCatalog"
-            item-title="page_label_name"
-            item-value="id"
-            :label="st('quality_meta_unqualified')"
-            :hint="st('quality_meta_unqualified_hint')"
-            persistent-hint
-            multiple
-            chips
-            closable-chips
-            variant="outlined"
-            class="mb-3"
-          />
-          <v-select
-            v-model="policySelections.potential"
-            :items="trackingCatalog"
-            item-title="page_label_name"
-            item-value="id"
-            :label="st('quality_meta_potential')"
-            :hint="st('quality_meta_potential_hint')"
-            persistent-hint
-            multiple
-            chips
-            closable-chips
-            variant="outlined"
-          />
-
-          <v-alert v-if="mappingValidation" type="error" variant="tonal" density="compact" class="mt-3">
-            {{ mappingValidation }}
-          </v-alert>
-        </v-card-text>
-        <v-card-actions class="px-6 pb-5">
-          <v-spacer />
-          <v-btn variant="text" :disabled="savingPolicy" @click="settingsDialog = false">{{ st('quality_meta_cancel') }}</v-btn>
-          <v-btn color="primary" :loading="savingPolicy" :disabled="Boolean(mappingValidation)" @click="savePolicy">{{ st('quality_meta_save') }}</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
-
     <v-snackbar v-model="snackbar" :color="snackColor" timeout="3500">{{ snackText }}</v-snackbar>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
+import ClassificationDrawer from './ClassificationDrawer.vue'
 import WarningBatch from './WarningBatch.vue'
 import { useAuthStore } from '../stores/auth'
+import type {
+  ClassificationRow,
+  LabelClassification,
+  LabelPage,
+  LabelSource,
+  LabelSyncStatus,
+  LabelsReport,
+  MetaLabel,
+} from '../utils/meta-labels'
 import {
-  buildMetaLabelRules,
   classifiedCount,
-  validateMetaLabelRules,
-  type MetaLabelCategory,
-  type MetaLabelCounts,
-  type MetaLabelRule,
+  readStoredLabelSource,
+  writeStoredLabelSource,
 } from '../utils/meta-labels'
 
-interface Page {
-  id: string
-  name: string
-  is_active: boolean
-}
+const props = withDefaults(defineProps<{
+  drawerOpen?: boolean
+  returnFocusEl?: HTMLElement | null
+}>(), {
+  drawerOpen: false,
+  returnFocusEl: null,
+})
 
-interface MetaLabel {
-  id: string
-  page_label_name: string
-}
-
-type Classification = 'unclassified' | MetaLabelCategory | 'conflict' | 'unknown'
-type SyncStatus = 'never' | 'syncing' | 'success' | 'partial' | 'error'
-
-interface ClassificationRow {
-  conversation_id: string
-  customer_name: string
-  channel_id: string
-  channel_name: string
-  classification: Classification
-  labels: MetaLabel[]
-  intake_labels: MetaLabel[]
-  intake_captured: boolean
-  intake_error: string
-  tracking_labels: MetaLabel[]
-  checked_at: string | null
-  error: string
-}
-
-interface LabelsReport {
-  generated_at: string
-  channel_id: string
-  pages: Page[]
-  enabled: boolean
-  rules: MetaLabelRule[]
-  catalog: MetaLabel[]
-  intake_label_ids: string[]
-  catalog_synced_at: string | null
-  sync: {
-    status: SyncStatus
-    started_at: string | null
-    finished_at: string | null
-    error: string
-  }
-  intake: {
-    total: number
-    captured: number
-    with_labels: number
-    failed: number
-    error: string
-  }
-  freshness_minutes: number
-  counts: MetaLabelCounts | null
-  rows: ClassificationRow[]
-  source?: LabelSource
-  meta_enabled?: boolean
-  has_page_token?: boolean
-  reconciled_at?: string | null
-  unmatched?: number
-  connection?: {
-    has_user_token: boolean
-    socket_enabled: boolean
-    socket_status: 'never' | 'connected' | 'disconnected' | 'error'
-    socket_error: string
-    socket_connected_at: string | null
-    socket_event_at: string | null
-  }
-}
+const emit = defineEmits<{
+  'update:drawerOpen': [value: boolean]
+  'source-change': [source: LabelSource]
+}>()
 
 const { t, te, locale } = useI18n()
 const formatLocale = computed(() => locale.value === 'en' ? 'en-US' : 'vi-VN')
@@ -503,27 +257,58 @@ const route = useRoute()
 const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
 const canEditSettings = computed(() => authStore.canEdit('settings'))
+const canEditTokens = computed(() => authStore.tenantPerms?.role === 'owner')
 const canViewMessages = computed(() => authStore.canView('messages'))
 const canSync = computed(() => authStore.canEdit('service_quality'))
 
-type LabelSource = 'meta' | 'pancake'
-const sourceStorageKey = 'cqa.labelSource'
-const source = ref<LabelSource>(localStorage.getItem(sourceStorageKey) === 'pancake' ? 'pancake' : 'meta')
+const source = ref<LabelSource>(readStoredLabelSource())
 const isPancake = computed(() => source.value === 'pancake')
 const apiBase = computed(() => isPancake.value ? 'pancake-labels' : 'messenger-labels')
+const sourceDisplayName = computed(() => isPancake.value ? 'Pancake' : 'Meta')
+
 // Pancake reuses every Meta text unless a quality_pancake_* override exists.
 function st(key: string, values?: Record<string, unknown>) {
   const override = key.replace('quality_meta_', 'quality_pancake_')
   const chosen = isPancake.value && te(override) ? override : key
   return values ? t(chosen, values) : t(chosen)
 }
-const pageTokenInput = ref('')
-const userTokenInput = ref('')
-const savingToken = ref<'' | 'page' | 'user'>('')
 
-const pages = ref<Page[]>([])
+const pages = ref<LabelPage[]>([])
 const channelId = ref('')
 const data = ref<LabelsReport | null>(null)
+const loading = ref(false)
+const errorMessage = ref('')
+const statusFilter = ref('all')
+const search = ref('')
+const snackbar = ref(false)
+const snackText = ref('')
+const snackColor = ref('success')
+let refreshTimer: number | undefined
+let intakeTimer: number | undefined
+let activeController: AbortController | null = null
+let requestSequence = 0
+let disposed = false
+let suppressWatchReload = false
+
+function clearIntakeTimer() {
+  if (intakeTimer) {
+    window.clearTimeout(intakeTimer)
+    intakeTimer = undefined
+  }
+}
+
+function setDrawerOpen(value: boolean) {
+  emit('update:drawerOpen', value)
+}
+
+const isAllPages = computed(() => channelId.value === '')
+const activePageTitle = computed(() => {
+  if (!channelId.value) return t('quality_meta_all_pages')
+  const match = pages.value.find(page => page.id === channelId.value)
+  return match ? `${match.name}${match.is_active ? '' : t('quality_meta_inactive_suffix')}` : t('quality_meta_all_pages')
+})
+const refreshSeconds = computed(() => data.value?.sync.status === 'syncing' ? 5 : 60)
+
 const labelWarnings = computed(() => {
   const report = data.value
   if (!report || !channelId.value) return []
@@ -540,65 +325,6 @@ const labelWarnings = computed(() => {
     warnings.push({ id: 'unclassified', title: t('quality_meta_unclassified_title', { count: formatNumber(report.counts.unclassified) }), detail: st('quality_meta_unclassified_detail') })
   }
   return warnings
-})
-const loading = ref(false)
-const syncing = ref(false)
-const errorMessage = ref('')
-const statusFilter = ref('all')
-const search = ref('')
-const settingsDialog = ref(false)
-const policyEnabled = ref(false)
-const policySelections = reactive<Record<MetaLabelCategory, string[]>>({ qualified: [], unqualified: [], potential: [] })
-const catalog = ref<MetaLabel[]>([])
-const catalogSyncedAt = ref<string | null>(null)
-const refreshingCatalog = ref(false)
-const savingPolicy = ref(false)
-const snackbar = ref(false)
-const snackText = ref('')
-const snackColor = ref('success')
-let refreshTimer: number | undefined
-let activeController: AbortController | null = null
-let requestSequence = 0
-let disposed = false
-const actionSequence = { catalog: 0, policy: 0, sync: 0 }
-
-function invalidateActions() {
-  actionSequence.catalog++
-  actionSequence.policy++
-  actionSequence.sync++
-  refreshingCatalog.value = false
-  savingPolicy.value = false
-  syncing.value = false
-}
-
-const isAllPages = computed(() => channelId.value === '')
-const pageOptions = computed(() => [
-  { title: t('quality_meta_all_pages'), value: '' },
-  ...pages.value.map(page => ({
-    title: `${page.name}${page.is_active ? '' : t('quality_meta_inactive_suffix')}`,
-    value: page.id,
-  })),
-])
-
-const refreshSeconds = computed(() => data.value?.sync.status === 'syncing' ? 5 : 60)
-const mappingRules = computed(() => buildMetaLabelRules(policySelections))
-const intakeLabelIds = computed(() => data.value?.intake_label_ids || [])
-const intakeLabelIdSet = computed(() => new Set(intakeLabelIds.value))
-const trackingCatalog = computed(() => catalog.value.filter(label => !intakeLabelIdSet.value.has(label.id)))
-const validationMessageKeys: Record<string, string> = {
-  "Chọn ít nhất một nhãn để bật theo dõi.": 'quality_meta_validation_select',
-  "Có nhãn không còn tồn tại trong danh mục Meta.": 'quality_meta_validation_missing',
-  "Nhãn mặc định đã có lúc tiếp nhận hội thoại không được dùng làm nhãn theo dõi.": 'quality_meta_validation_intake',
-  "Một nhãn chỉ được gán cho một nhóm trạng thái.": 'quality_meta_validation_duplicate',
-}
-const mappingValidation = computed(() => {
-  const message = validateMetaLabelRules(
-    policyEnabled.value,
-    mappingRules.value,
-    new Set(catalog.value.map(label => label.id)),
-    intakeLabelIdSet.value,
-  )
-  return message ? st(validationMessageKeys[message] || message) : ''
 })
 
 const kpis = computed(() => {
@@ -667,29 +393,6 @@ const pancakeNotice = computed<{ type: 'info' | 'warning'; text: string } | null
   return { type: warn ? 'warning' : 'info', text: parts.filter(Boolean).join(' · ') }
 })
 
-async function saveToken(kind: 'page' | 'user') {
-  const value = (kind === 'page' ? pageTokenInput.value : userTokenInput.value).trim()
-  if (!value || (kind === 'page' && !channelId.value)) return
-  savingToken.value = kind
-  const targetTenant = tenantId.value
-  try {
-    const path = kind === 'page'
-      ? `/tenants/${targetTenant}/pancake-labels/${channelId.value}/token`
-      : `/tenants/${targetTenant}/pancake-labels/connection`
-    await api.put(path, { token: value })
-    if (disposed || tenantId.value !== targetTenant) return
-    if (kind === 'page') pageTokenInput.value = ''
-    else userTokenInput.value = ''
-    showSnack(t('quality_pancake_token_saved_snack'), 'success')
-    await loadData(true)
-  } catch (error: any) {
-    if (disposed) return
-    showSnack(error?.response?.data?.error || t('quality_pancake_token_error'), 'error')
-  } finally {
-    savingToken.value = ''
-  }
-}
-
 function scheduleRefresh() {
   if (disposed) return
   if (refreshTimer) window.clearTimeout(refreshTimer)
@@ -709,7 +412,7 @@ async function loadData(force = false) {
       params: { channel_id: channelId.value || undefined },
       signal: controller.signal,
     })
-    if (sequence !== requestSequence) return
+    if (disposed || sequence !== requestSequence) return
     pages.value = response.pages || []
     if (channelId.value && !pages.value.some(page => page.id === channelId.value)) {
       channelId.value = pages.value[0]?.id || ''
@@ -718,10 +421,10 @@ async function loadData(force = false) {
     }
     data.value = response
   } catch (error: any) {
-    if (error?.code === 'ERR_CANCELED' || sequence !== requestSequence) return
+    if (disposed || error?.code === 'ERR_CANCELED' || sequence !== requestSequence) return
     data.value = null
     if (Array.isArray(error?.response?.data?.pages)) pages.value = error.response.data.pages
-    if (error?.response?.status === 422 && error.response.data.report?.channel_id === channelId.value) {
+    if (error?.response?.status === 422 && error?.response?.data?.report?.channel_id === channelId.value) {
       data.value = error.response.data.report
     }
     errorMessage.value = error?.response?.data?.error || t('quality_meta_load_error')
@@ -733,84 +436,63 @@ async function loadData(force = false) {
   }
 }
 
-function openSettings() {
-  if (!data.value) return
-  catalog.value = [...data.value.catalog]
-  catalogSyncedAt.value = data.value.catalog_synced_at
-  policyEnabled.value = data.value.enabled
-  policySelections.qualified = data.value.rules.filter(rule => rule.category === 'qualified').map(rule => rule.label_id)
-  policySelections.unqualified = data.value.rules.filter(rule => rule.category === 'unqualified').map(rule => rule.label_id)
-  policySelections.potential = data.value.rules.filter(rule => rule.category === 'potential').map(rule => rule.label_id)
-  settingsDialog.value = true
-}
-
-async function refreshCatalog() {
-  if (!channelId.value) return
-  const sequence = ++actionSequence.catalog
-  refreshingCatalog.value = true
-  const targetTenant = tenantId.value
-  const targetChannel = channelId.value
+function applySelectionAndReload(nextSource: LabelSource, nextChannelId: string) {
+  clearIntakeTimer()
+  suppressWatchReload = true
   try {
-    const { data: response } = await api.post(`/tenants/${targetTenant}/${apiBase.value}/${targetChannel}/catalog`)
-    if (disposed || sequence !== actionSequence.catalog || tenantId.value !== targetTenant || channelId.value !== targetChannel) return
-    catalog.value = response.catalog || []
-    catalogSyncedAt.value = response.catalog_synced_at || null
-    showSnack(st('quality_meta_catalog_success'), 'success')
-  } catch (error: any) {
-    if (disposed || sequence !== actionSequence.catalog || tenantId.value !== targetTenant || channelId.value !== targetChannel) return
-    showSnack(error?.response?.data?.error || st('quality_meta_catalog_error'), 'error')
-  } finally {
-    if (sequence === actionSequence.catalog) refreshingCatalog.value = false
-  }
-}
-
-async function savePolicy() {
-  if (!channelId.value || mappingValidation.value) return
-  const sequence = ++actionSequence.policy
-  savingPolicy.value = true
-  const targetTenant = tenantId.value
-  const targetChannel = channelId.value
-  try {
-    await api.put(`/tenants/${targetTenant}/${apiBase.value}/${targetChannel}/policy`, {
-      enabled: policyEnabled.value,
-      rules: mappingRules.value,
-    })
-    if (disposed || sequence !== actionSequence.policy || tenantId.value !== targetTenant || channelId.value !== targetChannel) return
-    settingsDialog.value = false
-    showSnack(t('quality_meta_save_success'), 'success')
-    await loadData(true)
-  } catch (error: any) {
-    if (disposed || sequence !== actionSequence.policy || tenantId.value !== targetTenant || channelId.value !== targetChannel) return
-    showSnack(error?.response?.data?.error || t('quality_meta_save_error'), 'error')
-  } finally {
-    if (sequence === actionSequence.policy) savingPolicy.value = false
-  }
-}
-
-async function startSync() {
-  if (!channelId.value) return
-  const sequence = ++actionSequence.sync
-  syncing.value = true
-  const targetTenant = tenantId.value
-  const targetChannel = channelId.value
-  try {
-    const { data: response } = await api.post(`/tenants/${targetTenant}/${apiBase.value}/${targetChannel}/sync`)
-    if (disposed || sequence !== actionSequence.sync || tenantId.value !== targetTenant || channelId.value !== targetChannel) return
-    if (data.value && response.status === 'syncing') {
-      data.value.sync.status = 'syncing'
-      data.value.counts = null
-      data.value.rows = []
+    if (source.value !== nextSource) {
+      source.value = nextSource
     }
-    showSnack(response.status === 'capturing_intake' ? t('quality_meta_backfill_started') : st('quality_meta_sync_started'), 'success')
-    if (response.status === 'capturing_intake') {
-      window.setTimeout(() => loadData(true), 3000)
-    }
-    scheduleRefresh()
-  } catch (error: any) {
-    if (disposed || sequence !== actionSequence.sync || tenantId.value !== targetTenant || channelId.value !== targetChannel) return
-    showSnack(error?.response?.data?.error || (error?.response?.status === 409 ? t('quality_meta_sync_busy') : t('quality_meta_sync_error')), 'error')
+    channelId.value = nextChannelId
+    statusFilter.value = 'all'
+    search.value = ''
+    data.value = null
   } finally {
-    if (sequence === actionSequence.sync) syncing.value = false
+    suppressWatchReload = false
+  }
+  requestSequence++
+  activeController?.abort()
+  void loadData(true)
+}
+
+function handleDrawerSaved(payload: { source: LabelSource; channelId: string; report: LabelsReport | null }) {
+  applySelectionAndReload(payload.source, payload.channelId)
+}
+
+function handleApplyView(payload: { source: LabelSource; channelId: string }) {
+  applySelectionAndReload(payload.source, payload.channelId)
+}
+
+function handleDrawerSynced(payload: { source: LabelSource; channelId: string; status: string }) {
+  if (payload.source !== source.value || payload.channelId !== channelId.value) return
+  if (data.value && payload.status === 'syncing') {
+    data.value.sync.status = 'syncing'
+    data.value.counts = null
+    data.value.rows = []
+  }
+  clearIntakeTimer()
+  if (payload.status === 'capturing_intake') {
+    intakeTimer = window.setTimeout(() => {
+      intakeTimer = undefined
+      if (!disposed) void loadData(true)
+    }, 3000)
+  }
+  scheduleRefresh()
+}
+
+function handleDrawerRefreshed(payload: { source: LabelSource; channelId: string; report: LabelsReport }) {
+  if (payload.source !== source.value || payload.channelId !== channelId.value) return
+  data.value = payload.report
+  if (payload.report.pages?.length) pages.value = payload.report.pages
+  scheduleRefresh()
+}
+
+function handleCatalogRefreshed(payload: { source: LabelSource; channelId: string; catalog: MetaLabel[]; catalogSyncedAt: string | null }) {
+  if (payload.source !== source.value || payload.channelId !== channelId.value || !data.value) return
+  data.value = {
+    ...data.value,
+    catalog: [...payload.catalog],
+    catalog_synced_at: payload.catalogSyncedAt,
   }
 }
 
@@ -822,7 +504,7 @@ function totalDescription(total: number) {
   return t(isAllPages.value ? 'quality_meta_total_description_all' : 'quality_meta_total_description', { total: formatNumber(total) })
 }
 
-function classificationLabel(status: Classification) {
+function classificationLabel(status: LabelClassification) {
   return ({
     unclassified: t('quality_meta_unclassified'),
     qualified: t('quality_meta_qualified'),
@@ -830,15 +512,15 @@ function classificationLabel(status: Classification) {
     potential: t('quality_meta_potential'),
     conflict: t('quality_meta_conflict'),
     unknown: t('quality_meta_unknown'),
-  } as Record<Classification, string>)[status]
+  } as Record<LabelClassification, string>)[status]
 }
 
-function classificationColor(status: Classification) {
-  return ({ unclassified: 'warning', qualified: 'success', unqualified: 'grey', potential: 'primary', conflict: 'error', unknown: 'grey' } as Record<Classification, string>)[status]
+function classificationColor(status: LabelClassification) {
+  return ({ unclassified: 'warning', qualified: 'success', unqualified: 'grey', potential: 'primary', conflict: 'error', unknown: 'grey' } as Record<LabelClassification, string>)[status]
 }
 
-function syncStatusLabel(status: SyncStatus) {
-  return ({ never: t('quality_meta_sync_never'), syncing: t('quality_meta_sync_running'), success: t('quality_meta_sync_success'), partial: t('quality_meta_sync_partial'), error: t('quality_meta_sync_failed') } as Record<SyncStatus, string>)[status]
+function syncStatusLabel(status: LabelSyncStatus) {
+  return ({ never: t('quality_meta_sync_never'), syncing: t('quality_meta_sync_running'), success: t('quality_meta_sync_success'), partial: t('quality_meta_sync_partial'), error: t('quality_meta_sync_failed') } as Record<LabelSyncStatus, string>)[status]
 }
 
 function formatNumber(value: number) {
@@ -861,50 +543,66 @@ function showSnack(message: string, color: string) {
 }
 
 watch(channelId, () => {
-  invalidateActions()
+  if (suppressWatchReload) return
+  clearIntakeTimer()
   requestSequence++
   activeController?.abort()
   data.value = null
   statusFilter.value = 'all'
   search.value = ''
-  settingsDialog.value = false
-  if (channelId.value) loadData(true)
-})
+  loadData(true)
+}, { flush: 'sync' })
 
 watch(source, value => {
-  localStorage.setItem(sourceStorageKey, value)
-  invalidateActions()
+  writeStoredLabelSource(value)
+  emit('source-change', value)
+  if (suppressWatchReload) return
+  clearIntakeTimer()
   requestSequence++
   activeController?.abort()
   data.value = null
   statusFilter.value = 'all'
   search.value = ''
-  settingsDialog.value = false
-  pageTokenInput.value = ''
-  userTokenInput.value = ''
   loadData(true)
-})
+}, { flush: 'sync' })
 
 watch(tenantId, () => {
-  invalidateActions()
+  clearIntakeTimer()
   requestSequence++
   activeController?.abort()
   if (refreshTimer) window.clearTimeout(refreshTimer)
-  pages.value = []
-  channelId.value = ''
-  data.value = null
-  settingsDialog.value = false
+  suppressWatchReload = true
+  try {
+    pages.value = []
+    channelId.value = ''
+    data.value = null
+    statusFilter.value = 'all'
+    search.value = ''
+  } finally {
+    suppressWatchReload = false
+  }
+  setDrawerOpen(false)
   loadData(true)
 })
 
-onMounted(() => loadData(true))
+onMounted(() => {
+  emit('source-change', source.value)
+  loadData(true)
+})
 
 onBeforeUnmount(() => {
   disposed = true
-  invalidateActions()
+  clearIntakeTimer()
   requestSequence++
   activeController?.abort()
   if (refreshTimer) window.clearTimeout(refreshTimer)
+})
+
+defineExpose({
+  source,
+  channelId,
+  data,
+  loadData,
 })
 </script>
 
@@ -918,20 +616,6 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-.label-panel-header {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 14px;
-}
-
-.label-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
 .panel-description {
   font-size: 13px;
   font-weight: 400;
@@ -939,69 +623,6 @@ onBeforeUnmount(() => {
   letter-spacing: normal;
   white-space: normal;
   overflow-wrap: anywhere;
-}
-
-.source-toggle {
-  height: 38px;
-  padding: 3px;
-  gap: 4px;
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 10px;
-  background: rgb(var(--v-theme-surface));
-  box-shadow: inset 0 0 0 1px rgba(var(--v-theme-on-surface), 0.02);
-}
-
-.source-option {
-  min-width: 96px;
-  height: 30px;
-  padding-inline: 12px;
-  border-radius: 7px !important;
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: 0.01em;
-  text-transform: none;
-  color: rgba(var(--v-theme-on-surface), 0.76);
-}
-
-.source-option--active {
-  color: rgb(var(--v-theme-on-surface));
-}
-
-.source-option--meta.source-option--active {
-  background: rgba(var(--v-theme-info), 0.14);
-}
-
-.source-option--pancake.source-option--active {
-  background: rgba(var(--v-theme-primary), 0.14);
-}
-
-.source-logo {
-  width: 19px;
-  height: 19px;
-  margin-inline-end: 7px;
-  object-fit: contain;
-  flex: 0 0 auto;
-}
-
-.source-notice-content {
-  width: min(400px, calc(100vw - 32px));
-  background: rgb(var(--v-theme-surface));
-  white-space: normal;
-}
-
-.token-save {
-  margin-top: 2px;
-}
-
-.label-action {
-  min-height: 36px;
-  padding-inline: 13px;
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.25;
-  letter-spacing: 0.01em;
-  text-transform: none;
 }
 
 .kpi-card {
@@ -1027,18 +648,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 600px) {
-  .label-toolbar {
-    width: 100%;
-  }
-
-  .source-toggle {
-    width: 100%;
-  }
-
-  .source-option {
-    flex: 1 1 50%;
-  }
-
   .meta-labels-panel :deep(.v-data-table__td),
   .meta-labels-panel :deep(.v-data-table__th) {
     white-space: nowrap;
