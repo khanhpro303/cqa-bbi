@@ -104,9 +104,11 @@ func stubAlerts(t *testing.T) *[]engine.CaseAlert {
 
 func stubModel(t *testing.T, f *fakeModel) {
 	t.Helper()
-	orig := callModel
+	orig, origName := callModel, nameComplaintTitle
 	callModel = f.call
-	t.Cleanup(func() { callModel = orig })
+	// Naming has its own tests; here a provisional title stays as is.
+	nameComplaintTitle = func(context.Context, engine.ComplaintTitleInput) string { return "" }
+	t.Cleanup(func() { callModel, nameComplaintTitle = orig, origName })
 }
 
 func reportWithReceipt(r Report, c models.CustomerCase) Report {

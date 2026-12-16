@@ -188,6 +188,11 @@ func Record(ctx context.Context, r Report) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
+	if !r.Retry || r.TurnID == "" || !hasPriorTurnOutcome(ctx, r.TenantID, r.TurnID) {
+		// Named before the lock: the model call must not hold other
+		// reports of the same chat. A replay keeps what it saved.
+		r = nameReport(ctx, r)
+	}
 	// The lock is held through the alert, so two reports cannot both find
 	// the follow-up cooldown expired and alert twice.
 	unlock, err := lockReport(ctx, r)
@@ -204,6 +209,10 @@ func Record(ctx context.Context, r Report) (Outcome, error) {
 		out, err = decideAndWrite(ctx, r)
 		if err != nil {
 			return Outcome{}, err
+		}
+		if out.Action == ActionCreated && engine.ComplaintTitleNeedsAI(out.Case.Title, out.Case.Detail, out.Case.Evidence) {
+			// The background naming pass retries what naming missed now.
+			engine.TriggerInternalWorkRefinement()
 		}
 	}
 	if out.StaffNotified {
@@ -235,6 +244,7 @@ func Preview(ctx context.Context, r Report) (Outcome, error) {
 	if err != nil {
 		return Outcome{}, err
 	}
+	r = nameReport(ctx, r)
 	r.settings = channelSettings(ctx, r.TenantID, r.ChannelID)
 	candidates, err := verifiedComplaintCandidates(db.DB.WithContext(ctx), r)
 	if err != nil {
@@ -291,6 +301,33 @@ func normalizeReport(r Report) (Report, error) {
 		return r, errors.New("database not initialised")
 	}
 	return r, nil
+}
+
+// nameComplaintTitle is engine.NameComplaintTitle; replaced in tests.
+var nameComplaintTitle = engine.NameComplaintTitle
+
+// nameReport gives the report a short name written by the model (prompt
+// complaint_title in AI Engine) when its title is missing or is only the
+// customer's words. Every path (complaint_record from Langflow or the native
+// agent, product defects on Zalo OA and personal Zalo, Internbot previews and
+// session summaries) goes through Record or Preview, so all get the same
+// names. Without an answer the provisional title stays.
+func nameReport(ctx context.Context, r Report) Report {
+	if ctx.Err() != nil || !engine.ComplaintTitleNeedsAI(r.Title, r.Detail, r.Evidence) {
+		return r
+	}
+	if title := strings.TrimSpace(nameComplaintTitle(ctx, engine.ComplaintTitleInput{
+		TenantID: r.TenantID, Title: r.Title, Detail: r.Detail, Evidence: r.Evidence,
+	})); title != "" {
+		r.Title = truncate(title, 200)
+	}
+	return r
+}
+
+// hasPriorTurnOutcome reports whether a retried turn already saved a report.
+func hasPriorTurnOutcome(ctx context.Context, tenantID, turnID string) bool {
+	_, ok := priorTurnOutcome(ctx, tenantID, turnID)
+	return ok
 }
 
 // decideAndWrite matches the report against the candidates and writes it,

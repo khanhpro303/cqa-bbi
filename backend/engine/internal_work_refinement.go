@@ -27,7 +27,7 @@ var (
 )
 
 // TriggerInternalWorkRefinement wakes the background naming worker immediately
-// after saving a work item that still needs AI title/detail cleanup.
+// after saving a work item or complaint that still needs AI title/detail cleanup.
 func TriggerInternalWorkRefinement() {
 	select {
 	case internalWorkRefinementWake <- struct{}{}:
@@ -36,7 +36,9 @@ func TriggerInternalWorkRefinement() {
 }
 
 // RunInternalWorkRefinement upgrades fallback/raw internal-work titles and
-// legacy duplicated details in the background using PromptGroupClassifier.
+// legacy duplicated details, and raw complaint titles, in the background
+// (PromptInternalWorkTitle and PromptComplaintTitle on the
+// PromptGroupClassifier model).
 func RunInternalWorkRefinement(ctx context.Context) {
 	select {
 	case <-ctx.Done():
@@ -47,6 +49,7 @@ func RunInternalWorkRefinement(ctx context.Context) {
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		RefinePendingInternalWork(ctx)
+		RefinePendingComplaintTitles(ctx)
 		select {
 		case <-ctx.Done():
 			return
