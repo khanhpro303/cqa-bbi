@@ -171,7 +171,7 @@ func TestMySQLInternalWorkAlertRouting(t *testing.T) {
 	}
 
 	// Saving the setting checks every recipient.
-	if err := ValidateInternalWorkAlertTargets(ctx, tenant, oa.ID, settings); err != nil {
+	if err := ValidateInternalWorkAlertTargets(ctx, oa, settings, map[string]any{}); err != nil {
 		t.Fatalf("valid setting rejected: %v", err)
 	}
 	for name, bad := range map[string]InternalWorkAlertSettings{
@@ -179,7 +179,7 @@ func TestMySQLInternalWorkAlertRouting(t *testing.T) {
 		"inactive employee": {Streams: []InternalWorkStream{{Key: "x", Name: "X", StaffID: off.ID}}},
 		"unknown group":     {DefaultGroupID: pkg.NewUUID()},
 	} {
-		if ValidateInternalWorkAlertTargets(ctx, tenant, oa.ID, bad) == nil {
+		if ValidateInternalWorkAlertTargets(ctx, oa, bad, map[string]any{}) == nil {
 			t.Errorf("%s accepted", name)
 		}
 	}

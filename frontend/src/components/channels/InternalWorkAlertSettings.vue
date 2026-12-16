@@ -26,12 +26,15 @@
 
       <div class="text-body-2 font-weight-medium mt-5">{{ $t('iw_alert_default_title') }}</div>
       <div class="text-caption text-medium-emphasis mb-2">{{ $t('iw_alert_default_hint') }}</div>
+      <div v-if="channelType === 'personal_zalo_import' && personalAlertGroups.status === 'unavailable' && groupOptions.length" class="text-caption">
+        {{ $t('personal_zalo_alert_groups_load_error') }}
+      </div>
       <div class="d-flex flex-wrap ga-2">
         <v-select
           v-model="settings.default_staff_id"
           :items="staffOptions"
-          :loading="loading"
-          :no-data-text="loading ? $t('loading') : $t('personal_zalo_handover_no_staff')"
+          :loading="loadingStaff"
+          :no-data-text="loadingStaff ? $t('loading') : $t('iw_alert_no_staff')"
           :label="$t('iw_alert_staff')"
           density="compact"
           hide-details
@@ -40,16 +43,17 @@
           data-testid="iw-alert-default-staff"
         />
         <v-select
-          v-model="settings.default_group_id"
-          :items="groupOptions"
-          :loading="loading"
-          :no-data-text="loading ? $t('loading') : $t('personal_zalo_handover_no_groups')"
+          :model-value="selectedGroup(settings.default_group_id, settings.default_personal_zalo_group_id)"
+          :items="groupChoices"
+          :loading="groupsLoading"
+          :no-data-text="$t(groupOptionsMessage)"
           :label="$t('iw_alert_group')"
           density="compact"
           hide-details
           clearable
           class="iw-field"
           data-testid="iw-alert-default-group"
+          @update:model-value="selectDefaultGroup"
         />
       </div>
 
@@ -86,6 +90,8 @@
           <v-select
             v-model="s.staff_id"
             :items="staffOptions"
+            :loading="loadingStaff"
+            :no-data-text="loadingStaff ? $t('loading') : $t('iw_alert_no_staff')"
             :label="$t('iw_alert_staff')"
             density="compact"
             hide-details
@@ -93,13 +99,17 @@
             class="iw-field"
           />
           <v-select
-            v-model="s.group_id"
-            :items="groupOptions"
+            :model-value="selectedGroup(s.group_id, s.personal_zalo_group_id)"
+            :items="groupChoices"
+            :loading="groupsLoading"
+            :no-data-text="$t(groupOptionsMessage)"
             :label="$t('iw_alert_group')"
             density="compact"
             hide-details
             clearable
             class="iw-field"
+            data-testid="iw-alert-stream-group"
+            @update:model-value="selectStreamGroup(s, $event)"
           />
         </div>
       </v-sheet>
@@ -138,51 +148,115 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import api from '../../api'
 import type { Channel } from '../../stores/channels'
 import { MAX_INTERNAL_WORK_STREAMS, type InternalWorkAlertSettings } from './internalWorkAlertSettings'
 import {
-  personalZaloHandoverGroupOptions,
+  internalZaloGroupOptions,
+  personalZaloGroupChoicePrefix,
+  personalZaloGroupChoices,
   personalZaloHandoverStaffOptions,
+  type PersonalZaloAlertGroupDirectory,
   type PersonalZaloHandoverGroup,
   type PersonalZaloHandoverStaff,
 } from './personalZaloGroupSettings'
 
-// Recipients are reached through a Zalo OA, as for the other staff alerts:
-// internal CRM groups linked to an active OA, and OA whitelist employees.
-const props = defineProps<{ tenantId: string }>()
+const props = defineProps<{
+  tenantId: string
+  channelId: string
+  channelType: 'zalo_oa' | 'personal_zalo_import'
+  personalAlertGroups: PersonalZaloAlertGroupDirectory
+}>()
+const { t } = useI18n()
 const settings = defineModel<InternalWorkAlertSettings>({ required: true })
 const groupOptions = ref<Array<{ title: string; value: string }>>([])
 const staffOptions = ref<Array<{ title: string; value: string }>>([])
-const loading = ref(true)
+const loadingGroups = ref(true)
+const loadingStaff = ref(true)
+const groupLoadError = ref(false)
+const groupsLoading = computed(() => loadingGroups.value ||
+  (props.channelType === 'personal_zalo_import' && props.personalAlertGroups.status === 'loading'))
+const groupChoices = computed(() => props.channelType === 'personal_zalo_import'
+  ? [
+    ...personalZaloGroupChoices(props.personalAlertGroups.groups, name => t('personal_zalo_alert_group_option', { name })),
+    ...groupOptions.value,
+  ]
+  : groupOptions.value)
+const groupOptionsMessage = computed(() => {
+  const personalStatus = props.channelType === 'personal_zalo_import' ? props.personalAlertGroups.status : 'ready'
+  if (loadingGroups.value || personalStatus === 'loading') return 'loading'
+  if (groupLoadError.value || personalStatus === 'unavailable') return 'complaint_stream_groups_load_error'
+  return 'iw_alert_no_groups'
+})
+
+function selectedGroup(groupID: string, personalGroupID: string) {
+  return personalGroupID ? personalZaloGroupChoicePrefix + personalGroupID : groupID || null
+}
+
+function splitGroup(value: string | null) {
+  const personal = value?.startsWith(personalZaloGroupChoicePrefix) ? value : ''
+  return {
+    groupID: personal ? '' : value || '',
+    personalGroupID: personal.slice(personalZaloGroupChoicePrefix.length),
+  }
+}
+
+function selectDefaultGroup(value: string | null) {
+  const selected = splitGroup(value)
+  settings.value.default_group_id = selected.groupID
+  settings.value.default_personal_zalo_group_id = selected.personalGroupID
+}
+
+function selectStreamGroup(stream: InternalWorkAlertSettings['streams'][number], value: string | null) {
+  const selected = splitGroup(value)
+  stream.group_id = selected.groupID
+  stream.personal_zalo_group_id = selected.personalGroupID
+}
 
 function addStream() {
-  settings.value.streams.push({ key: '', name: '', description: '', group_id: '', staff_id: '' })
+  settings.value.streams.push({ key: '', name: '', description: '', group_id: '', personal_zalo_group_id: '', staff_id: '' })
 }
 
 function removeStream(i: number) {
   settings.value.streams.splice(i, 1)
 }
 
-onMounted(async () => {
-  try {
-    const [groups, staff, channels] = await Promise.all([
-      api.get<PersonalZaloHandoverGroup[]>(`/tenants/${props.tenantId}/crm/groups`),
-      api.get<PersonalZaloHandoverStaff[]>(`/tenants/${props.tenantId}/zalo-whitelist`),
-      api.get<Channel[]>(`/tenants/${props.tenantId}/channels`),
-    ])
-    groupOptions.value = personalZaloHandoverGroupOptions(Array.isArray(groups.data) ? groups.data : [])
-    const activeOAChannelIds = (Array.isArray(channels.data) ? channels.data : [])
-      .filter((channel) => channel.channel_type === 'zalo_oa' && channel.is_active)
-      .map((channel) => channel.id)
-    staffOptions.value = personalZaloHandoverStaffOptions(Array.isArray(staff.data) ? staff.data : [], activeOAChannelIds)
-  } catch {
-    groupOptions.value = []
-    staffOptions.value = []
-  } finally {
-    loading.value = false
-  }
+onMounted(() => {
+  void (async () => {
+    try {
+      const { data } = await api.get<PersonalZaloHandoverGroup[]>(`/tenants/${props.tenantId}/crm/groups`)
+      groupOptions.value = internalZaloGroupOptions(Array.isArray(data) ? data : [], props.channelType, props.channelId)
+    } catch {
+      groupLoadError.value = true
+    } finally {
+      loadingGroups.value = false
+    }
+  })()
+  void (async () => {
+    try {
+      const [staff, channels] = await Promise.all([
+        api.get<PersonalZaloHandoverStaff[]>(`/tenants/${props.tenantId}/zalo-whitelist`),
+        api.get<Channel[]>(`/tenants/${props.tenantId}/channels`),
+      ])
+      const channelList = Array.isArray(channels.data) ? channels.data : []
+      const activeOAChannelIds = channelList
+        .filter((channel) => channel.channel_type === 'zalo_oa' && channel.is_active)
+        .map((channel) => channel.id)
+      const currentPersonalChannel = channelList.find((channel) =>
+        channel.channel_type === 'personal_zalo_import' && channel.is_active && channel.id === props.channelId)
+      const activePersonalChannelIds = currentPersonalChannel ? [currentPersonalChannel.id] : []
+      const staffRows = (Array.isArray(staff.data) ? staff.data : []).filter((member) =>
+        !currentPersonalChannel || member.channel_id !== currentPersonalChannel.id ||
+        member.zalo_user_id !== currentPersonalChannel.external_id)
+      staffOptions.value = personalZaloHandoverStaffOptions(staffRows, activeOAChannelIds, activePersonalChannelIds)
+    } catch {
+      staffOptions.value = []
+    } finally {
+      loadingStaff.value = false
+    }
+  })()
 })
 </script>
 

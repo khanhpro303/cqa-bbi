@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  internalZaloGroupOptions,
   personalZaloGroupSettingsPatch,
   personalZaloHandoverGroupOptions,
   personalZaloHandoverStaffOptions,
@@ -31,7 +32,10 @@ describe('personal Zalo group settings', () => {
       complaint_fallback_personal_zalo_group_id: '',
       complaint_streams: [],
       complaint_group_customers: {},
-      internal_work_alerts: { enabled: false, notify_assignee: true, also_group: false, include_handover: false, default_group_id: '', default_staff_id: '', streams: [] },
+      internal_work_alerts: {
+        enabled: false, notify_assignee: true, also_group: false, include_handover: false,
+        default_group_id: '', default_personal_zalo_group_id: '', default_staff_id: '', streams: [],
+      },
     })
 
     const settings = readPersonalZaloGroupSettings({
@@ -53,7 +57,10 @@ describe('personal Zalo group settings', () => {
       complaint_group_customers: { ' conversation-1 ': ' KH001 ' },
       chat_memory_issue_alerts: false,
       chat_memory_issue_zalo_recipient: { kind: 'none' },
-      internal_work_alerts: { enabled: true, streams: [{ name: ' Kho ', description: ' Soạn hàng ', staff_id: 'staff-kho' }, { name: ' ' }] },
+      internal_work_alerts: {
+        enabled: true, default_group_id: 'legacy-default', default_personal_zalo_group_id: '900',
+        streams: [{ name: ' Kho ', description: ' Soạn hàng ', group_id: 'legacy-kho', personal_zalo_group_id: '901', staff_id: 'staff-kho' }, { name: ' ' }],
+      },
     })
     expect(personalZaloGroupSettingsPatch(settings)).toEqual({
       personal_zalo_handover_group_id: '',
@@ -78,8 +85,9 @@ describe('personal Zalo group settings', () => {
       chat_memory_issue_alerts: false,
       chat_memory_issue_zalo_recipient: { kind: 'none' },
       internal_work_alerts: {
-        enabled: true, notify_assignee: true, also_group: false, include_handover: false, default_group_id: '', default_staff_id: '',
-        streams: [{ key: 'kho', name: 'Kho', description: 'Soạn hàng', group_id: '', staff_id: 'staff-kho' }],
+        enabled: true, notify_assignee: true, also_group: false, include_handover: false,
+        default_group_id: '', default_personal_zalo_group_id: '900', default_staff_id: '',
+        streams: [{ key: 'kho', name: 'Kho', description: 'Soạn hàng', group_id: '', personal_zalo_group_id: '901', staff_id: 'staff-kho' }],
       },
     })
 
@@ -110,6 +118,25 @@ describe('personal Zalo group settings', () => {
     expect(options).toEqual([{ title: 'Điều phối · BBI OA', value: 'staff' }])
   })
 
+  it('shares internal CRM group filtering across OA and personal channel settings', () => {
+    const groups = [
+      { id: 'current', name: 'Kho OA', channel_id: 'oa1', zalo_group_id: '100' },
+      { id: 'unbound', name: 'Điều phối', channel_id: '', zalo_group_id: '101' },
+      { id: 'other', name: 'OA khác', channel_id: 'oa2', zalo_group_id: '102' },
+      { id: 'owner', name: 'Có chủ nhóm', channel_id: 'oa1', zalo_group_id: '103', owner_count: 1 },
+      { id: 'customer', name: 'Khách hàng', channel_id: 'oa1', zalo_group_id: '104', customer_code: 'KH01' },
+      { id: 'personal-crm', name: 'Nhóm cá nhân', channel_id: 'personal', zalo_group_id: '105', channel: { channel_type: 'personal_zalo_import', is_active: true } },
+      { id: 'active-oa', name: 'Nhóm OA', channel_id: 'oa1', zalo_group_id: '106', channel: { channel_type: 'zalo_oa', is_active: true } },
+    ]
+
+    expect(internalZaloGroupOptions(groups, 'zalo_oa', 'oa1').map(option => option.value)).toEqual([
+      'current', 'unbound', 'active-oa',
+    ])
+    expect(internalZaloGroupOptions(groups, 'personal_zalo_import', 'personal')).toEqual([
+      { title: 'Nhóm OA', value: 'active-oa' },
+    ])
+  })
+
   it('offers active whitelist staff tied to an active OA', () => {
     expect(personalZaloHandoverStaffOptions([
       { id: 's1', name: 'An', zalo_user_id: '123', status: 'active', channel_id: 'oa1', channel: { channel_type: 'zalo_oa', is_active: true } },
@@ -119,6 +146,17 @@ describe('personal Zalo group settings', () => {
     ], ['oa1'])).toEqual([
       { title: 'An · 123', value: 's1' },
       { title: 'Dũng · 999', value: 'global' },
+    ])
+  })
+
+  it('offers staff tied to the current active personal Zalo channel', () => {
+    expect(personalZaloHandoverStaffOptions([
+      { id: 'oa', name: 'An', zalo_user_id: '123', status: 'active', channel_id: 'oa1', channel: { channel_type: 'zalo_oa', is_active: true, name: 'OA' } },
+      { id: 'personal', name: 'Bình', zalo_user_id: '456', status: 'active', channel_id: 'personal1', channel: { channel_type: 'personal_zalo_import', is_active: true, name: 'Zalo Bình' } },
+      { id: 'other', name: 'Chi', zalo_user_id: '789', status: 'active', channel_id: 'personal2', channel: { channel_type: 'personal_zalo_import', is_active: true, name: 'Zalo Chi' } },
+    ], ['oa1'], ['personal1'])).toEqual([
+      { title: 'An · 123 · OA', value: 'oa' },
+      { title: 'Bình · 456 · Zalo Bình', value: 'personal' },
     ])
   })
 })

@@ -30,6 +30,19 @@ type SePayTransaction struct {
 
 func (SePayTransaction) TableName() string { return "sepay_transactions" }
 
+// SePayTransactionDeletion remembers the external identity of a transaction
+// that an owner permanently deleted. It prevents a later SePay webhook replay
+// from recreating the deleted journal entry without retaining bank details.
+type SePayTransactionDeletion struct {
+	ID            string    `gorm:"type:char(36);primaryKey" json:"id"`
+	TenantID      string    `gorm:"type:char(36);not null;uniqueIndex:idx_sepay_deleted_txn" json:"tenant_id"`
+	SePayID       int64     `gorm:"column:sepay_id;not null;uniqueIndex:idx_sepay_deleted_txn" json:"sepay_id"`
+	TransactionID string    `gorm:"type:char(36);not null" json:"transaction_id"`
+	DeletedAt     time.Time `gorm:"not null;index" json:"deleted_at"`
+}
+
+func (SePayTransactionDeletion) TableName() string { return "sepay_transaction_deletions" }
+
 // JobEventDelivery records that an event-triggered job ("Tác vụ AI" whose
 // schedule is "khi có sự kiện") handled one event. The unique key (job, event
 // type, event key) makes each event notify each job at most once, however

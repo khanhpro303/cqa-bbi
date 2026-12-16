@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -15,8 +16,11 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/vietbui/chat-quality-agent/casework"
+	"github.com/vietbui/chat-quality-agent/channels"
+	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 )
 
 // Internal work alerts tell staff about a new item on the "Việc nội bộ"
@@ -56,19 +60,37 @@ type InternalWorkStream struct {
 	Description string `json:"description,omitempty"`
 	// GroupID is an internal CRM group linked to a Zalo OA.
 	GroupID string `json:"group_id,omitempty"`
+	// PersonalZaloGroupID is the raw thread ID on this personal account.
+	PersonalZaloGroupID string `json:"personal_zalo_group_id,omitempty"`
 	// StaffID is a Zalo whitelist employee (zalo_whitelist.id).
 	StaffID string `json:"staff_id,omitempty"`
 }
 
 // InternalWorkAlertSettings is a channel's internal work alert setting.
 type InternalWorkAlertSettings struct {
-	Enabled         bool                 `json:"enabled"`
-	NotifyAssignee  bool                 `json:"notify_assignee"`
-	AlsoGroup       bool                 `json:"also_group"`
-	IncludeHandover bool                 `json:"include_handover"`
-	DefaultGroupID  string               `json:"default_group_id"`
-	DefaultStaffID  string               `json:"default_staff_id"`
-	Streams         []InternalWorkStream `json:"streams"`
+	Enabled                    bool                 `json:"enabled"`
+	NotifyAssignee             bool                 `json:"notify_assignee"`
+	AlsoGroup                  bool                 `json:"also_group"`
+	IncludeHandover            bool                 `json:"include_handover"`
+	DefaultGroupID             string               `json:"default_group_id"`
+	DefaultPersonalZaloGroupID string               `json:"default_personal_zalo_group_id,omitempty"`
+	DefaultStaffID             string               `json:"default_staff_id"`
+	Streams                    []InternalWorkStream `json:"streams"`
+}
+
+// PersonalGroupIDs lists the distinct personal groups to validate and confirm.
+func (s InternalWorkAlertSettings) PersonalGroupIDs() []string {
+	var ids []string
+	add := func(id string) {
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	add(s.DefaultPersonalZaloGroupID)
+	for _, st := range s.Streams {
+		add(st.PersonalZaloGroupID)
+	}
+	return ids
 }
 
 // Stream returns the stream with key k.
@@ -127,8 +149,8 @@ func NormalizeInternalWorkAlertSettings(raw interface{}) (InternalWorkAlertSetti
 		*dst = b
 		return nil
 	}
-	readID := func(key string, dst *string) error {
-		v, present := m[key]
+	readID := func(fields map[string]any, key string, dst *string) error {
+		v, present := fields[key]
 		if !present || v == nil {
 			return nil
 		}
@@ -145,10 +167,16 @@ func NormalizeInternalWorkAlertSettings(raw interface{}) (InternalWorkAlertSetti
 			return out, err
 		}
 	}
-	if err := readID("default_group_id", &out.DefaultGroupID); err != nil {
+	if err := readID(m, "default_group_id", &out.DefaultGroupID); err != nil {
 		return out, err
 	}
-	if err := readID("default_staff_id", &out.DefaultStaffID); err != nil {
+	if err := readID(m, "default_personal_zalo_group_id", &out.DefaultPersonalZaloGroupID); err != nil {
+		return out, err
+	}
+	if out.DefaultGroupID != "" && out.DefaultPersonalZaloGroupID != "" {
+		return out, errors.New("choose one default internal work group")
+	}
+	if err := readID(m, "default_staff_id", &out.DefaultStaffID); err != nil {
 		return out, err
 	}
 	if v, present := m["streams"]; present && v != nil {
@@ -170,15 +198,24 @@ func NormalizeInternalWorkAlertSettings(raw interface{}) (InternalWorkAlertSetti
 				return strings.TrimSpace(s)
 			}
 			st := InternalWorkStream{Key: str("key"), Name: str("name"), Description: str("description"),
-				GroupID: str("group_id"), StaffID: str("staff_id")}
+				StaffID: str("staff_id")}
 			if st.Name == "" {
 				continue
+			}
+			if err := readID(sm, "group_id", &st.GroupID); err != nil {
+				return out, err
+			}
+			if err := readID(sm, "personal_zalo_group_id", &st.PersonalZaloGroupID); err != nil {
+				return out, err
+			}
+			if st.GroupID != "" && st.PersonalZaloGroupID != "" {
+				return out, fmt.Errorf("choose one group for stream %q", st.Name)
 			}
 			if !internalWorkStreamKey.MatchString(st.Key) || seen[st.Key] {
 				return out, fmt.Errorf("stream %q has an invalid key", st.Name)
 			}
 			if utf8.RuneCountInString(st.Name) > 60 || utf8.RuneCountInString(st.Description) > 400 ||
-				len(st.GroupID) > 64 || len(st.StaffID) > 64 {
+				len(st.StaffID) > 64 {
 				return out, fmt.Errorf("stream %q is too long", st.Name)
 			}
 			seen[st.Key] = true
@@ -223,33 +260,35 @@ var announceNewInternalWork = func(ctx context.Context, work models.CustomerCase
 
 // internalWorkAlertTarget is one person or group to tell.
 type internalWorkAlertTarget struct {
-	Kind    string // assignee | staff | group
-	StaffID string // zalo_whitelist.id (assignee, staff)
-	UserID  string // CQA user of the assignee, when the whitelist row is unknown
-	GroupID string // crm_groups.id (group)
+	Kind                string // assignee | staff | group
+	StaffID             string // zalo_whitelist.id (assignee, staff)
+	UserID              string // CQA user of the assignee, when the whitelist row is unknown
+	AssigneeZaloID      string // sender ID from a tag, verified again before delivery
+	GroupID             string // CRM group ID
+	PersonalZaloGroupID string // raw group ID on the personal account
 }
 
 // planInternalWorkAlert lists who to tell, best first, for a work item in
 // stream (nil: no stream). The first person target that can be reached is
-// used; group targets are tried as listed. Pure for unit tests.
-func planInternalWorkAlert(s InternalWorkAlertSettings, stream *InternalWorkStream, work models.CustomerCase) (people []internalWorkAlertTarget, group string) {
-	staffID, groupID := s.DefaultStaffID, s.DefaultGroupID
-	if stream != nil && (stream.StaffID != "" || stream.GroupID != "") {
-		staffID, groupID = stream.StaffID, stream.GroupID
+// used; the group is a fallback or an additional recipient.
+func planInternalWorkAlert(s InternalWorkAlertSettings, stream *InternalWorkStream, work models.CustomerCase) (people []internalWorkAlertTarget, group internalWorkAlertTarget) {
+	staffID, groupID, personalID := s.DefaultStaffID, s.DefaultGroupID, s.DefaultPersonalZaloGroupID
+	if stream != nil && (stream.StaffID != "" || stream.GroupID != "" || stream.PersonalZaloGroupID != "") {
+		staffID, groupID, personalID = stream.StaffID, stream.GroupID, stream.PersonalZaloGroupID
 	}
 	if s.NotifyAssignee && (work.AssigneeWhitelistID != "" || work.AssigneeID != "") {
-		people = append(people, internalWorkAlertTarget{Kind: "assignee", StaffID: work.AssigneeWhitelistID, UserID: work.AssigneeID})
+		people = append(people, internalWorkAlertTarget{Kind: "assignee", StaffID: work.AssigneeWhitelistID, UserID: work.AssigneeID, AssigneeZaloID: work.AssigneeZaloID})
 	}
 	if staffID != "" {
 		people = append(people, internalWorkAlertTarget{Kind: "staff", StaffID: staffID})
 	}
-	return people, groupID
+	return people, internalWorkAlertTarget{Kind: "group", GroupID: groupID, PersonalZaloGroupID: personalID}
 }
 
 // NotifyNewInternalWork tells staff about a new internal work item. It
 // claims the item first (last_alert_at), so a retried turn does not alert
-// twice, and releases it when nobody could be reached. It reports whether
-// anyone was told.
+// twice. Release it only after definite failure. An uncertain send may have
+// reached the recipient and a retry can select a different stream.
 func NotifyNewInternalWork(ctx context.Context, channel models.Channel, settings InternalWorkAlertSettings, work models.CustomerCase) bool {
 	if db.DB == nil || work.ID == "" {
 		return false
@@ -261,8 +300,8 @@ func NotifyNewInternalWork(ctx context.Context, channel models.Channel, settings
 	if claim.Error != nil || claim.RowsAffected != 1 {
 		return false
 	}
-	delivered := deliverInternalWorkAlert(ctx, channel, settings, work)
-	if !delivered {
+	delivered, unconfirmed := deliverInternalWorkAlert(ctx, channel, settings, work)
+	if !delivered && !unconfirmed {
 		db.DB.WithContext(context.WithoutCancel(ctx)).Model(&models.CustomerCase{}).
 			Where("id = ? AND tenant_id = ?", work.ID, work.TenantID).Update("last_alert_at", nil)
 	}
@@ -338,74 +377,142 @@ func NotifyInternalWorkFollowup(ctx context.Context, channel models.Channel, set
 		return false
 	}
 	return DeliverInternalWorkNotice(ctx, result, func() bool {
-		return deliverInternalWorkAlert(ctx, channel, settings, result.Work, result)
+		delivered, _ := deliverInternalWorkAlert(ctx, channel, settings, result.Work, result)
+		return delivered
 	})
 }
 
-func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, settings InternalWorkAlertSettings, work models.CustomerCase, updates ...casework.Result) bool {
+func deliverInternalWorkAlert(ctx context.Context, channel models.Channel, settings InternalWorkAlertSettings, work models.CustomerCase, updates ...casework.Result) (delivered, unconfirmed bool) {
+	if channel.TenantID != work.TenantID || channel.ID != work.ChannelID {
+		return false, false
+	}
 	var stream *InternalWorkStream
 	if key := pickInternalWorkStream(ctx, work, settings.Streams); key != "" {
 		if st, ok := settings.Stream(key); ok {
 			stream = &st
 		}
 	}
-	people, groupID := planInternalWorkAlert(settings, stream, work)
-	preferOA := ""
-	if channel.ChannelType == "zalo_oa" {
-		preferOA = channel.ID
+	people, group := planInternalWorkAlert(settings, stream, work)
+	groupID := group.GroupID
+	if group.PersonalZaloGroupID != "" {
+		groupID = group.PersonalZaloGroupID
 	}
 
-	send := func(oa models.Channel, recipient string, isGroup bool, kind string) bool {
+	send := func(target models.Channel, recipient string, isGroup bool, kind string) error {
+		deliver := func(body, deliveryKey string) error {
+			err := sendInternalWorkAlert(ctx, target, recipient, isGroup, deliveryKey, body)
+			recordInternalWorkAlertLog(ctx, work.TenantID, recipient, body, err)
+			return err
+		}
 		if len(updates) == 0 {
 			body := buildInternalWorkAlert(ctx, channel, work, stream, kind)
-			err := sendAIFailureZalo(ctx, oa, recipient, isGroup, body)
-			recordInternalWorkAlertLog(ctx, work.TenantID, recipient, body, err)
-			return err == nil
+			return deliver(body, "internal_work:"+work.ID)
 		}
 		result := updates[0]
 		body := InternalWorkNotice(result)
-		key := "internal_work_followup:" + zaloWorkDigest(work.TenantID, result.Event.ID, oa.ID, fmt.Sprint(isGroup), recipient)
-		return deliverUnansweredHandover(ctx, db.RedisClient, key, func() error {
-			err := sendAIFailureZalo(ctx, oa, recipient, isGroup, body)
-			recordInternalWorkAlertLog(ctx, work.TenantID, recipient, body, err)
-			return err
-		})
+		key := "internal_work_followup:" + zaloWorkDigest(work.TenantID, result.Event.ID, target.ID, fmt.Sprint(isGroup), recipient)
+		// A pending or uncertain receipt must not redirect this update to
+		// another employee or the fallback group on replay.
+		sendErr := channels.ErrInternalWorkSendUnconfirmed
+		if deliverUnansweredHandover(ctx, db.RedisClient, key, func() error {
+			sendErr = deliver(body, key)
+			return sendErr
+		}) {
+			return nil
+		}
+		return sendErr
 	}
-	var told *internalWorkAlertTarget
-	for i := range people {
-		target := people[i]
-		oa, recipient, err := resolveInternalWorkStaff(ctx, work.TenantID, preferOA, target)
+	for _, target := range people {
+		sender, recipient, err := resolveWorkAlertStaff(ctx, channel, target)
 		if err != nil {
 			log.Printf("[internal-work-alert] work %s: %s not reachable: %v", work.ID, target.Kind, err)
 			continue
 		}
-		if send(oa, recipient, false, target.Kind) {
-			told = &target
+		err = send(sender, recipient, false, target.Kind)
+		if errors.Is(err, channels.ErrInternalWorkSendUnconfirmed) {
+			return false, true
+		}
+		if err == nil {
+			delivered = true
 			break
 		}
 	}
-	delivered := told != nil
-	if groupID != "" && (told == nil || settings.AlsoGroup) {
+	if groupID != "" && (!delivered || settings.AlsoGroup) {
 		// When a saved update is meant to reach both destinations, keep it
 		// pending until the group is also covered. The person's receipt is
 		// checked separately on retry.
 		if len(updates) != 0 {
 			delivered = false
 		}
-		oa, recipient, err := resolveInternalWorkGroup(ctx, work.TenantID, groupID, work.ZaloGroupID)
+		sourceGroupID := work.ZaloGroupID
+		if sourceGroupID == "" && work.SubjectType == "group" {
+			sourceGroupID = work.SubjectID
+		}
+		target, recipient, err := ResolveInternalAlertGroup(ctx, channel, group.GroupID, group.PersonalZaloGroupID, sourceGroupID, nil)
 		if err != nil {
 			log.Printf("[internal-work-alert] work %s: group %s not usable: %v", work.ID, groupID, err)
 			recordInternalWorkAlertLog(ctx, work.TenantID, groupID, "", err)
 		} else {
-			groupDelivered := send(oa, recipient, true, "group")
-			delivered = delivered || groupDelivered
+			groupErr := send(target, recipient.ID, true, "group")
+			delivered = delivered || groupErr == nil
+			unconfirmed = errors.Is(groupErr, personalzaloalerts.ErrUnconfirmed) || errors.Is(groupErr, channels.ErrInternalWorkSendUnconfirmed)
 		}
 	}
 	if !delivered && len(people) == 0 && groupID == "" {
 		log.Printf("[internal-work-alert] channel %s: work %s has no assignee and no one is set to receive it", channel.ID, work.ID)
 	}
-	return delivered
+	return delivered, unconfirmed
 }
+
+// Only the transport varies by account. Both use the same routing, message
+// template, delivery claims and follow-up receipts.
+func sendInternalWorkAlert(ctx context.Context, target models.Channel, recipient string, isGroup bool, deliveryKey, body string) error {
+	if target.ChannelType == "zalo_oa" {
+		return sendAIFailureZalo(ctx, target, recipient, isGroup, body)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if isGroup {
+		return personalzaloalerts.SendGroupNotice(ctx, cfg, target, recipient, deliveryKey, body)
+	}
+	_, err = channels.SendPersonalZaloInternalWork(ctx, cfg, target, channels.PersonalZaloInternalWorkMessage{
+		RecipientID: recipient, DeliveryID: "work-" + zaloWorkDigest(deliveryKey, target.ID, recipient), Text: body,
+	})
+	return err
+}
+
+// A personal whitelist ID is scoped to its own sending account. Preserve
+// existing OA recipients and the OA mapping for assignees without a local DM.
+func resolveWorkAlertStaff(ctx context.Context, source models.Channel, target internalWorkAlertTarget) (models.Channel, string, error) {
+	preferOA := ""
+	if source.ChannelType == "zalo_oa" {
+		preferOA = source.ID
+	} else if source.ChannelType == "personal_zalo_import" && target.StaffID != "" && personalWorkZaloID.MatchString(source.ExternalID) {
+		// The whitelist row may belong to an OA. A verified link on this
+		// account lets us reach the tagged assignee using their local ID.
+		if id := target.AssigneeZaloID; personalWorkZaloID.MatchString(id) && id != source.ExternalID {
+			var active models.Channel
+			tx := db.DB.WithContext(ctx)
+			if err := tx.Where("tenant_id = ? AND id = ? AND channel_type = ? AND external_id = ? AND is_active = ?",
+				source.TenantID, source.ID, source.ChannelType, source.ExternalID, true).Take(&active).Error; err == nil {
+				verified, err := casework.VerifiedMentionAssignee(tx, source.TenantID, source.ID, id, "")
+				if err == nil && verified.AssigneeWhitelistID == target.StaffID && verified.AssigneeZaloID == id {
+					return active, id, nil
+				}
+			}
+		}
+		account, recipient, _, err := ResolveZaloStaffRecipientChannel(ctx, source.TenantID, ZaloStaffRecipient{Kind: "staff", ID: target.StaffID})
+		if err == nil && account.ChannelType == "personal_zalo_import" && account.ID == source.ID && account.ExternalID == source.ExternalID &&
+			personalWorkZaloID.MatchString(recipient) && (target.AssigneeZaloID == "" || target.AssigneeZaloID == recipient) {
+			return account, recipient, nil
+		}
+	}
+	return resolveInternalWorkStaff(ctx, source.TenantID, preferOA, target)
+}
+
+var personalWorkZaloID = regexp.MustCompile(`^[0-9]{1,64}$`)
 
 // resolveInternalWorkStaff finds the Zalo OA and the OA-scoped user id that
 // reach one employee. A whitelist row without an OA uses the work's OA, or the
@@ -458,30 +565,6 @@ func reachWhitelistStaff(ctx context.Context, tenantID, preferOA string, staff m
 		return oa, "", err
 	}
 	return oa, strings.TrimSpace(staff.ZaloUserID), nil
-}
-
-// resolveInternalWorkGroup checks the group is internal (no customer), linked
-// to a Zalo group of an active OA, and is not the chat the work came from.
-func resolveInternalWorkGroup(ctx context.Context, tenantID, groupID, sourceZaloGroupID string) (models.Channel, string, error) {
-	var group models.CRMGroup
-	err := db.DB.WithContext(ctx).
-		Where("id = ? AND tenant_id = ?", groupID, tenantID).
-		Where("COALESCE(TRIM(zalo_group_id), '') <> '' AND COALESCE(TRIM(customer_code), '') = ''").
-		Where("NOT EXISTS (SELECT 1 FROM crm_group_customer_codes WHERE group_id = crm_groups.id)").
-		Where("NOT EXISTS (SELECT 1 FROM crm_group_customers WHERE group_id = crm_groups.id)").
-		Take(&group).Error
-	if err != nil {
-		return models.Channel{}, "", errors.New("group is not an internal CRM group linked to Zalo")
-	}
-	zaloGroupID := strings.TrimSpace(group.ZaloGroupID)
-	if source := strings.TrimSpace(sourceZaloGroupID); source != "" && source == zaloGroupID {
-		return models.Channel{}, "", errors.New("group is the chat the work came from")
-	}
-	oa, err := singleActiveOA(ctx, tenantID, strings.TrimSpace(group.ChannelID))
-	if err != nil {
-		return oa, "", err
-	}
-	return oa, zaloGroupID, nil
 }
 
 func singleActiveOA(ctx context.Context, tenantID, oaID string) (models.Channel, error) {
@@ -630,13 +713,13 @@ func recordInternalWorkAlertLog(ctx context.Context, tenantID, recipient, body s
 }
 
 // ValidateInternalWorkAlertTargets checks every group and employee of the
-// setting can receive alerts. preferOA is the channel itself for a Zalo OA.
-func ValidateInternalWorkAlertTargets(ctx context.Context, tenantID, preferOA string, s InternalWorkAlertSettings) error {
-	checkGroup := func(label, id string) error {
-		if id == "" {
+// setting can receive alerts under the merged channel settings.
+func ValidateInternalWorkAlertTargets(ctx context.Context, channel models.Channel, s InternalWorkAlertSettings, pending map[string]any) error {
+	checkGroup := func(label, id, personalID string) error {
+		if id == "" && personalID == "" {
 			return nil
 		}
-		if _, _, err := resolveInternalWorkGroup(ctx, tenantID, id, ""); err != nil {
+		if _, _, err := ResolveInternalAlertGroup(ctx, channel, id, personalID, "", pending); err != nil {
 			return fmt.Errorf("%s: %w", label, err)
 		}
 		return nil
@@ -645,19 +728,19 @@ func ValidateInternalWorkAlertTargets(ctx context.Context, tenantID, preferOA st
 		if id == "" {
 			return nil
 		}
-		if _, _, err := resolveInternalWorkStaff(ctx, tenantID, preferOA, internalWorkAlertTarget{Kind: "staff", StaffID: id}); err != nil {
+		if _, _, err := resolveWorkAlertStaff(ctx, channel, internalWorkAlertTarget{Kind: "staff", StaffID: id}); err != nil {
 			return fmt.Errorf("%s: %w", label, err)
 		}
 		return nil
 	}
-	if err := checkGroup("default group", s.DefaultGroupID); err != nil {
+	if err := checkGroup("default group", s.DefaultGroupID, s.DefaultPersonalZaloGroupID); err != nil {
 		return err
 	}
 	if err := checkStaff("default employee", s.DefaultStaffID); err != nil {
 		return err
 	}
 	for _, st := range s.Streams {
-		if err := checkGroup(st.Name, st.GroupID); err != nil {
+		if err := checkGroup(st.Name, st.GroupID, st.PersonalZaloGroupID); err != nil {
 			return err
 		}
 		if err := checkStaff(st.Name, st.StaffID); err != nil {

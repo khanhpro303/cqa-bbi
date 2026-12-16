@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"context"
+	"errors"
 
 	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/engine"
+	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 )
 
 // normalizeInternalWorkAlertMetadata checks the "Báo việc nội bộ mới"
@@ -18,11 +20,13 @@ func normalizeInternalWorkAlertMetadata(ctx context.Context, channel models.Chan
 	if err != nil {
 		return "invalid_internal_work_alerts", err
 	}
-	preferOA := ""
-	if channel.ChannelType == "zalo_oa" {
-		preferOA = channel.ID
-	}
-	if err := engine.ValidateInternalWorkAlertTargets(ctx, channel.TenantID, preferOA, settings); err != nil {
+	if err := engine.ValidateInternalWorkAlertTargets(ctx, channel, settings, merged); err != nil {
+		switch {
+		case errors.Is(err, personalzaloalerts.ErrConfirmationRequired):
+			return "personal_zalo_alert_confirmation_required", err
+		case errors.Is(err, personalzaloalerts.ErrGroupUnavailable):
+			return "personal_zalo_alert_group_unavailable", err
+		}
 		return "invalid_internal_work_alert_target", err
 	}
 	merged[engine.MetaInternalWorkAlerts] = settings

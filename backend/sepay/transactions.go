@@ -32,6 +32,8 @@ const (
 // MaxBodyBytes caps the webhook body; a SePay payload is well under 2 KB.
 const MaxBodyBytes = 64 << 10
 
+var errSePayTransactionDeleted = errors.New("sepay transaction permanently deleted")
+
 var vietnam = func() *time.Location {
 	loc, err := time.LoadLocation("Asia/Ho_Chi_Minh")
 	if err != nil {
@@ -170,23 +172,57 @@ func (p Payload) Transaction(tenantID string, raw []byte, now time.Time) models.
 	}
 }
 
-// Store inserts the transaction once. inserted is false when SePay sent the
-// same transaction before (a retry or a manual replay); stored is the row
-// that is in the database either way.
+// Store inserts a transaction once and returns the existing row on retry.
+// For a deleted transaction, it returns the incoming row marked processed
+// without persisting it, so the webhook acknowledges it without notifying.
 func Store(ctx context.Context, database *gorm.DB, row models.SePayTransaction) (stored models.SePayTransaction, inserted bool, err error) {
 	// The row contains bank details and the raw webhook body. Keep SQL traces out of application logs.
 	query := database.WithContext(ctx).Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
-	res := query.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
-	if res.Error != nil {
-		return row, false, res.Error
-	}
-	if res.RowsAffected == 1 {
-		return row, true, nil
-	}
-	if err := query.Where("tenant_id = ? AND sepay_id = ?", row.TenantID, row.SePayID).First(&stored).Error; err != nil {
+	var deleted int64
+	if err := query.Model(&models.SePayTransactionDeletion{}).
+		Where("tenant_id = ? AND sepay_id = ?", row.TenantID, row.SePayID).
+		Count(&deleted).Error; err != nil {
 		return row, false, err
 	}
-	return stored, false, nil
+	if deleted > 0 {
+		row.Status = StatusProcessed
+		return row, false, nil
+	}
+	err = query.Transaction(func(tx *gorm.DB) error {
+		res := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+		if res.Error != nil {
+			return res.Error
+		}
+
+		// Use a locking read after the insert. If an owner deletion committed
+		// while the insert was waiting, returning the sentinel rolls this insert
+		// back before the webhook handler can publish it.
+		var tombstone models.SePayTransactionDeletion
+		tombstoneResult := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select("id").Where("tenant_id = ? AND sepay_id = ?", row.TenantID, row.SePayID).
+			First(&tombstone)
+		if tombstoneResult.Error == nil {
+			return errSePayTransactionDeleted
+		}
+		if !errors.Is(tombstoneResult.Error, gorm.ErrRecordNotFound) {
+			return tombstoneResult.Error
+		}
+		if res.RowsAffected == 1 {
+			stored = row
+			inserted = true
+			return nil
+		}
+		stored = models.SePayTransaction{}
+		return tx.Where("tenant_id = ? AND sepay_id = ?", row.TenantID, row.SePayID).First(&stored).Error
+	})
+	if errors.Is(err, errSePayTransactionDeleted) {
+		row.Status = StatusProcessed
+		return row, false, nil
+	}
+	if err != nil {
+		return row, false, err
+	}
+	return stored, inserted, nil
 }
 
 // Processor fires stored transactions at the notification jobs.

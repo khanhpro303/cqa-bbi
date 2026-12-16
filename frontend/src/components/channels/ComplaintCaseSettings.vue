@@ -120,7 +120,7 @@ import ComplaintStreams from './ComplaintStreams.vue'
 import {
   personalZaloGroupChoicePrefix,
   personalZaloGroupChoices,
-  personalZaloHandoverGroupOptions,
+  internalZaloGroupOptions,
   type PersonalZaloAlertGroupDirectory,
   type PersonalZaloHandoverGroup,
 } from './personalZaloGroupSettings'
@@ -267,17 +267,9 @@ onMounted(async () => {
   if (props.channelType === 'personal_zalo_import') void loadConversations()
   try {
     const { data } = await api.get(`/tenants/${props.tenantId}/crm/groups`)
-    const groups = Array.isArray(data) ? data.filter(group => !group.owner_count) : []
-    groupOptions.value = props.channelType === 'personal_zalo_import'
-      ? personalZaloHandoverGroupOptions(groups as PersonalZaloHandoverGroup[])
-      : groups
-        .filter((group) => {
-          const hasCustomerLinks = Boolean(group.customer_code) ||
-            (Array.isArray(group.customer_codes) && group.customer_codes.length > 0) ||
-            (Array.isArray(group.customers) && group.customers.length > 0)
-          return group.zalo_group_id && !hasCustomerLinks && (!group.channel_id || group.channel_id === props.channelId)
-        })
-        .map((group) => ({ title: group.name, value: group.id }))
+    groupOptions.value = internalZaloGroupOptions(
+      Array.isArray(data) ? data as PersonalZaloHandoverGroup[] : [], props.channelType, props.channelId,
+    )
   } catch {
     groupLoadError.value = true
   } finally {

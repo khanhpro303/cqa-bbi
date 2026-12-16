@@ -47,6 +47,10 @@ func TestNormalizeInternalWorkAlertSettings(t *testing.T) {
 		`{"streams":[{"key":"Kho Hàng","name":"Kho"}]}`,
 		`{"streams":[{"key":"kho","name":"Kho"},{"key":"kho","name":"Kho 2"}]}`,
 		`{"default_group_id":12}`,
+		`{"default_group_id":"oa","default_personal_zalo_group_id":"123"}`,
+		`{"default_personal_zalo_group_id":123}`,
+		`{"streams":[{"key":"kho","name":"Kho","group_id":"oa","personal_zalo_group_id":"123"}]}`,
+		`{"streams":[{"key":"kho","name":"Kho","personal_zalo_group_id":123}]}`,
 		`{"streams":[` + strings.Repeat(`{"key":"a","name":"A"},`, MaxInternalWorkStreams) + `{"key":"b","name":"B"}]}`,
 	} {
 		if _, err := NormalizeInternalWorkAlertSettings(decodeAny(t, bad)); err == nil {
@@ -55,6 +59,29 @@ func TestNormalizeInternalWorkAlertSettings(t *testing.T) {
 	}
 	if s, err := NormalizeInternalWorkAlertSettings(nil); err != nil || s.Enabled || s.Streams == nil {
 		t.Fatalf("nil = %+v, %v", s, err)
+	}
+}
+
+func TestInternalWorkAlertGroupParity(t *testing.T) {
+	for _, personal := range []bool{false, true} {
+		settings := InternalWorkAlertSettings{DefaultStaffID: "default-employee", NotifyAssignee: true}
+		stream := InternalWorkStream{Name: "Kho"}
+		if personal {
+			settings.DefaultPersonalZaloGroupID, stream.PersonalZaloGroupID = "101", "102"
+		} else {
+			settings.DefaultGroupID, stream.GroupID = "101", "102"
+		}
+		for _, chosen := range []*InternalWorkStream{nil, {}, &stream} {
+			people, group := planInternalWorkAlert(settings, chosen, models.CustomerCase{AssigneeWhitelistID: "tagged"})
+			expected, count := "101", 2
+			if chosen == &stream {
+				expected, count = "102", 1
+			}
+			if len(people) != count || people[0].StaffID != "tagged" || group.GroupID+group.PersonalZaloGroupID != expected ||
+				(group.PersonalZaloGroupID != "") != personal {
+				t.Fatalf("personal=%t, stream=%+v: got %+v, %+v", personal, chosen, people, group)
+			}
+		}
 	}
 }
 
@@ -86,8 +113,8 @@ func TestPlanInternalWorkAlert(t *testing.T) {
 		for _, p := range people {
 			got = append(got, p.Kind+":"+p.StaffID)
 		}
-		if strings.Join(got, ",") != strings.Join(tc.people, ",") || group != tc.group {
-			t.Errorf("%s: people=%v group=%q; want %v %q", tc.name, got, group, tc.people, tc.group)
+		if strings.Join(got, ",") != strings.Join(tc.people, ",") || group.GroupID != tc.group || group.Kind != "group" {
+			t.Errorf("%s: people=%v group=%+v; want %v %q", tc.name, got, group, tc.people, tc.group)
 		}
 	}
 }
@@ -95,11 +122,11 @@ func TestPlanInternalWorkAlert(t *testing.T) {
 func TestParseInternalWorkStream(t *testing.T) {
 	streams := []InternalWorkStream{{Key: "kho", Name: "Kho"}, {Key: "giao", Name: "Giao"}}
 	for raw, want := range map[string]string{
-		`{"stream":"giao"}`:                 "giao",
+		`{"stream":"giao"}`:                   "giao",
 		"```json\n{\"stream\": \"kho\"}\n```": "kho",
-		`{"stream":"ke_toan"}`:              "",
-		`{"stream":""}`:                     "",
-		`kho`:                               "",
+		`{"stream":"ke_toan"}`:                "",
+		`{"stream":""}`:                       "",
+		`kho`:                                 "",
 	} {
 		if got := parseInternalWorkStream(raw, streams); got != want {
 			t.Errorf("%q: got %q, want %q", raw, got, want)

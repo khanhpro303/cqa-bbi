@@ -94,6 +94,7 @@ const channelPath = tenant + '/channels/personal'
 const originalMetadata = { sync_scope: 'direct', session_keyword: 'Hello Bull', session_timeout_minutes: 45, account_owners: ['keep'] }
 const personal = {
   id: 'personal', tenant_id: 'tenant', name: 'Personal Zalo', channel_type: 'personal_zalo_import',
+  external_id: '999',
   is_active: true, auto_reply_enabled: true, supports_auto_reply: true,
   metadata: JSON.stringify(originalMetadata),
 } as Channel
@@ -109,7 +110,10 @@ beforeEach(() => {
     if (url === channelPath) return { data: { ...storedChannel } }
     if (url.endsWith('/account-owners')) return { data: { account_owners: [] } }
     if (url.endsWith('/personal-zalo-gateway')) return { data: { gateway_configured: true, gateway_reachable: true, account_exists: false } }
-    if (url.endsWith('/zalo-whitelist')) return { data: [{ id: 'staff', name: 'An', zalo_user_id: '123', status: 'active' }] }
+    if (url.endsWith('/zalo-whitelist')) return { data: [
+      { id: 'staff', name: 'An', zalo_user_id: '123', status: 'active' },
+      { id: 'self', name: 'Tài khoản gửi', zalo_user_id: '999', status: 'active', channel_id: 'personal', channel: { channel_type: 'personal_zalo_import', is_active: true, name: 'Personal Zalo' } },
+    ] }
     if (url.endsWith('/sync-history')) return { data: { data: [], total: 0 } }
     if (url === tenant + '/conversations') return { data: { data: [{ id: 'group-conversation', customer_name: 'Khách A' }], total: 1 } }
     return { data: [] }
@@ -245,8 +249,9 @@ describe.each([false, true])('channel editor on detail page = %s', (detail) => {
       personal_zalo_handover_group_id: '',
       complaint_cases: true, complaint_group_customers: { 'group-conversation': 'KH001' },
       internal_work_alerts: {
-        enabled: true, notify_assignee: true, also_group: false, include_handover: false, default_group_id: '', default_staff_id: 'staff',
-        streams: [{ key: 'kho', name: 'Kho', description: '', group_id: '', staff_id: '' }],
+        enabled: true, notify_assignee: true, also_group: false, include_handover: false,
+        default_group_id: '', default_personal_zalo_group_id: '', default_staff_id: 'staff',
+        streams: [{ key: 'kho', name: 'Kho', description: '', group_id: '', personal_zalo_group_id: '', staff_id: '' }],
       },
     })
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
@@ -342,6 +347,56 @@ it('requires staff-only confirmation before saving a personal Zalo complaint fal
   expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({
     complaint_fallback_personal_zalo_group_id: '123', personal_zalo_alert_confirmed_groups: ['123', '456'], complaint_cases: true,
     complaint_streams: [{ key: 'warranty', name: 'Warranty', description: '', alert_group_id: '', personal_zalo_group_id: '456' }],
+  })
+})
+
+it('offers approved personal Zalo groups for internal work even when CRM groups fail', async () => {
+  const get = api.get.getMockImplementation()!
+  const alertGroupsPath = channelPath + '/personal-zalo/alert-groups'
+  api.get.mockImplementation((url: string) => {
+    if (url === alertGroupsPath) {
+      return Promise.resolve({ data: [{ id: '123', name: 'Điều phối' }, { id: '456', name: 'Kho cá nhân' }] })
+    }
+    if (url === tenant + '/crm/groups') return Promise.reject(new Error('CRM unavailable'))
+    if (url.endsWith('/zalo-whitelist')) return Promise.resolve({ data: [
+      { id: 'self', name: 'Tài khoản gửi', zalo_user_id: '999', status: 'active', channel_id: 'personal', channel: personal },
+      { id: 'oa-staff', name: 'OA employee', zalo_user_id: '999', status: 'active', channel_id: 'oa', channel: oa },
+    ] })
+    return get(url)
+  })
+  const { wrapper } = await mountPage(true, true, undefined, 'admin')
+  await wrapper.get(editButton).trigger('click')
+  const dialog = wrapper.get('[role="dialog"]')
+  await dialog.findAll('button[role="tab"]').find(tab => tab.text() === en.iw_alert_tab)!.trigger('click')
+  await flushPromises()
+
+  await dialog.get('[data-testid="iw-alert-enabled"]').setValue(true)
+  const staff = dialog.get('[data-testid="iw-alert-default-staff"]').text()
+  expect(staff).not.toContain('Tài khoản gửi')
+  expect(staff).toContain('OA employee')
+  const defaultGroup = dialog.get('[data-testid="iw-alert-default-group"]')
+  expect(defaultGroup.text()).toContain('Điều phối · Personal Zalo')
+  expect(defaultGroup.text()).toContain('Kho cá nhân · Personal Zalo')
+  await defaultGroup.setValue('personal:123')
+  await dialog.get('[data-testid="iw-alert-stream-add"]').trigger('click')
+  await dialog.get(field(en.iw_alert_stream_name)).setValue('Warehouse')
+  await dialog.get('[data-testid="iw-alert-stream-group"]').setValue('personal:456')
+
+  const confirmation = dialog.get<HTMLInputElement>('[data-testid="personal-zalo-alert-confirm-staff-only"]')
+  expect(confirmation.attributes('aria-label')).toContain('Điều phối, Kho cá nhân')
+  await confirmation.setValue(true)
+  await dialog.findAll('button').find(button => button.text() === en.save_settings)!.trigger('click')
+  await flushPromises()
+
+  expect(JSON.parse(api.put.mock.calls[0]![1].metadata)).toEqual({
+    internal_work_alerts: {
+      enabled: true, notify_assignee: true, also_group: false, include_handover: false,
+      default_group_id: '', default_personal_zalo_group_id: '123', default_staff_id: '',
+      streams: [{
+        key: 'warehouse', name: 'Warehouse', description: '', group_id: '', personal_zalo_group_id: '456', staff_id: '',
+      }],
+    },
+    personal_zalo_alert_confirmed_groups: ['123', '456'],
   })
 })
 

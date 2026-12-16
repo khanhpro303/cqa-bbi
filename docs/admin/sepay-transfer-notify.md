@@ -5,6 +5,14 @@ CQA lưu giao dịch (mỗi giao dịch SePay chỉ lưu một lần) rồi ch�
 "Báo tiền chuyển khoản (SePay)" đang bật: mỗi tác vụ gửi một tin vào nơi nhận đã chọn
 (nhóm Zalo GMF của OA, Telegram, email). Kế toán không phải tổng hợp tay.
 
+## Nhật ký thu chi
+
+Mở **Báo cáo vận hành → Nhật ký thu chi** để xem giao dịch SePay đã gửi về CQA. Người có quyền đọc báo cáo có thể tìm theo ngân hàng, tài khoản, nội dung hoặc mã giao dịch và lọc theo thu, chi hoặc khoảng ngày (giờ Việt Nam). Tổng thu, tổng chi và chênh lệch tính trên tất cả các trang phù hợp với bộ lọc.
+
+Chủ workspace có thể chọn biểu tượng thùng rác cạnh từng giao dịch trong nhật ký hoặc mở **Cài đặt → SePay → Tài khoản SePay đã gửi về → Xem giao dịch**. Kiểm tra tài khoản, số tiền và mã SePay trước khi xác nhận **Xoá vĩnh viễn**.
+
+CQA xoá bản ghi giao dịch và nội dung webhook, đồng thời giữ mã định danh để chặn cùng giao dịch được gửi lại. Thao tác này được ghi vào nhật ký hoạt động. Giao dịch gốc tại ngân hàng và SePay, báo cáo đã tạo và thông báo đã gửi vẫn được giữ nguyên.
+
 ## Luồng
 
 ```

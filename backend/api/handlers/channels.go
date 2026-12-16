@@ -426,16 +426,16 @@ func UpdateChannel(c *gin.Context) {
 				return
 			}
 
+			if errKey, err := normalizeInternalWorkAlertMetadata(c.Request.Context(), channel, merged); err != nil {
+				c.JSON(http.StatusBadRequest, gin.H{"error": errKey, "details": err.Error()})
+				return
+			}
 			if err := normalizePersonalZaloAlertConfirmations(channel, merged, canManagePersonalZaloBotMode(c)); err != nil {
 				if errors.Is(err, errPersonalZaloAlertConfirmationForbidden) {
 					c.JSON(http.StatusForbidden, gin.H{"error": "personal_zalo_alert_confirmation_forbidden"})
 				} else {
 					c.JSON(http.StatusBadRequest, gin.H{"error": "personal_zalo_alert_confirmation_required"})
 				}
-				return
-			}
-			if errKey, err := normalizeInternalWorkAlertMetadata(c.Request.Context(), channel, merged); err != nil {
-				c.JSON(http.StatusBadRequest, gin.H{"error": errKey, "details": err.Error()})
 				return
 			}
 			out, _ := json.Marshal(merged)
