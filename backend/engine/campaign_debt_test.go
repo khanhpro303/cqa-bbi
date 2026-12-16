@@ -1,11 +1,14 @@
 package engine
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/vietbui/chat-quality-agent/customerdebt"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/pkg"
 )
 
 func debtHistory(kind string, keys ...string) []models.CampaignDebtDelivery {
@@ -138,5 +141,46 @@ func TestCampaignDebtOverduePresetUsesTheExistingRenderPath(t *testing.T) {
 	message, err := renderDebtNotice(report, customer, cfg, plan.Kind)
 	if err != nil || !strings.Contains(message, "DH1234567: 3.000 quá hạn 1 ngày") {
 		t.Fatalf("detailed campaign notice = %q, %v", message, err)
+	}
+}
+
+func TestCampaignDebtReportRetriesOnlyWithinRequestedCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		unknown    []string
+		remaining  []string
+		rejected   []string
+		wantError  bool
+		retryError bool
+	}{
+		{"partial", []string{"kh-old"}, []string{"KH-A", "KH-B"}, []string{"KH-OLD"}, false, false},
+		{"all rejected", []string{"KH-A", "KH-OLD", "KH-B"}, nil, []string{"KH-A", "KH-OLD", "KH-B"}, false, false},
+		{"unexpected upstream code", []string{"KH-OLD", "OTHER"}, nil, nil, true, false},
+		{"retry fails", []string{"KH-OLD"}, []string{"KH-A", "KH-B"}, []string{"KH-OLD"}, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := []string{"KH-A", "KH-OLD", "KH-B"}
+			var attempts [][]string
+			report, rejected, err := fetchCampaignDebtReport(original, func(codes []string) (customerdebt.Report, error) {
+				attempts = append(attempts, slices.Clone(codes))
+				if len(attempts) == 1 {
+					return customerdebt.Report{}, &pkg.CloudifyUnknownDebtCustomerCodesError{Codes: tc.unknown}
+				}
+				if tc.retryError {
+					return customerdebt.Report{}, errors.New("Cloudify unavailable")
+				}
+				return customerdebt.Report{AsOf: "2026-12-15"}, nil
+			})
+			wantAttempts := [][]string{original}
+			if tc.remaining != nil {
+				wantAttempts = append(wantAttempts, tc.remaining)
+			}
+			if !slices.EqualFunc(attempts, wantAttempts, slices.Equal[[]string]) || !slices.Equal(rejected, tc.rejected) || (err != nil) != tc.wantError {
+				t.Fatalf("attempts=%v rejected=%v err=%v", attempts, rejected, err)
+			}
+			if tc.remaining != nil && !tc.wantError && report.AsOf != "2026-12-15" {
+				t.Fatalf("missing successful retry report: %+v", report)
+			}
+		})
 	}
 }

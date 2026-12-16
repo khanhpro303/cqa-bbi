@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -51,13 +52,13 @@ func TestCampaignDebtPersonalDeliveryMySQL(t *testing.T) {
 	}}}
 	previousLoad, previousSend := loadCampaignDebtReport, sendCampaignDebtPersonal
 	t.Cleanup(func() { loadCampaignDebtReport, sendCampaignDebtPersonal = previousLoad, previousSend })
-	var requestedCodes []string
-	loadCampaignDebtReport = func(_ context.Context, _ *config.Config, gotTenant string, codes []string, days int, _ time.Time) (customerdebt.Report, error) {
+	var requestedCodes, rejectedCodes []string
+	loadCampaignDebtReport = func(_ context.Context, _ *config.Config, gotTenant string, codes []string, days int, _ time.Time) (customerdebt.Report, []string, error) {
 		if gotTenant != tenantID || days != 5 {
 			t.Fatalf("report for %s with %d days", gotTenant, days)
 		}
 		requestedCodes = codes
-		return report, nil
+		return report, rejectedCodes, nil
 	}
 	var sent []CampaignDebtNotice
 	outcome := CampaignDebtSent
@@ -114,5 +115,34 @@ func TestCampaignDebtPersonalDeliveryMySQL(t *testing.T) {
 	db.DB.Model(&models.CampaignDebtDelivery{}).Where("campaign_id = ?", campaign.ID).Count(&rows)
 	if rows != 3 {
 		t.Fatalf("reservations = %d, want 3", rows)
+	}
+
+	rejected := models.CRMGroupCustomerCode{ID: uuid.NewString(), TenantID: tenantID, GroupID: group.ID, CustomerCode: "KH-OLD"}
+	second := models.CRMGroupCustomerCode{ID: uuid.NewString(), TenantID: tenantID, GroupID: group.ID, CustomerCode: "S063"}
+	for _, row := range []*models.CRMGroupCustomerCode{&rejected, &second} {
+		if err := db.DB.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.DB.Delete(row) })
+	}
+
+	rejectedCodes = []string{rejected.CustomerCode}
+	report.AsOf = "2026-12-16"
+	report.Customers = append(report.Customers, customerdebt.Customer{
+		Code: second.CustomerCode, Name: "Shop B", ClosingBalance: 270000,
+		Totals: customerdebt.Totals{OverdueAmount: 270000},
+	})
+	report.Totals.OverdueAmount = 370000
+	campaign.Debt.OverdueTemplate = "{{customer_code}} · {{customer_name}} · Quá hạn {{overdue_amount}} {{currency}}"
+
+	if run := fire(); run.Status != "error" || run.SentCount != 2 || run.FailCount != 1 ||
+		!strings.Contains(run.ErrorMessage, rejected.CustomerCode) || len(sent) != calls+2 {
+		t.Fatalf("partial report run=%+v sends=%v", run, sent[calls:])
+	}
+	a, bNotice := sent[calls], sent[calls+1]
+	if a.CustomerCode != link.CustomerCode || a.Text != "S062 · Shop A · Quá hạn 1.000 VND" ||
+		bNotice.CustomerCode != second.CustomerCode || bNotice.Text != "S063 · Shop B · Quá hạn 2.700 VND" ||
+		a.DeliveryID == bNotice.DeliveryID {
+		t.Fatalf("expected separate code-specific notices, got %+v and %+v", a, bNotice)
 	}
 }

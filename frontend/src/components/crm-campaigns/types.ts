@@ -163,6 +163,7 @@ export interface CampaignStats {
   recent: CampaignRecentRow[]
   lastRunStatus?: string
   lastRunError?: string
+  lastDebtCustomerCodeError?: string
   followUpDeliveries?: {
     id: string
     orderCode: string

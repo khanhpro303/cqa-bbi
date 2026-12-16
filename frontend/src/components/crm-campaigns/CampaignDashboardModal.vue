@@ -12,8 +12,8 @@
       <v-divider />
 
       <v-card-text style="max-height: 74vh">
-        <v-alert v-if="lastOfferRunError && !loading" type="warning" variant="tonal" density="compact" class="mb-3">
-          {{ lastOfferRunError }}
+        <v-alert v-if="!loading && (lastOfferRunError || stats?.lastDebtCustomerCodeError)" type="warning" variant="tonal" density="compact" class="mb-3">
+          {{ lastOfferRunError || stats?.lastDebtCustomerCodeError }}
         </v-alert>
         <template v-if="stats?.followUpDeliveries">
           <h3 class="text-subtitle-2 mb-2">{{ $t(isInternalDelivery ? 'campaign_follow_up_internal_history' : 'campaign_follow_up_history') }}</h3>
