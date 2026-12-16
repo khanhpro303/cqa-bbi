@@ -352,21 +352,14 @@ type complaintDestination struct {
 // ResolveComplaintGroup applies the same internal-group policy when saving a
 // channel and immediately before sending. Only the transport needs credentials.
 func ResolveComplaintGroup(ctx context.Context, ch models.Channel, groupID, personalID, sourceGroupID string, pending map[string]any) (complaintDestination, error) {
-	if personalID != "" {
-		if groupID != "" || ch.ChannelType != "personal_zalo_import" || personalID == strings.TrimSpace(sourceGroupID) {
-			return complaintDestination{}, personalzaloalerts.ErrGroupUnavailable
-		}
-		group, err := personalzaloalerts.ValidateGroup(ctx, ch, personalID, pending)
-		return complaintDestination{personal: group}, err
-	}
-	oa, zaloID, err := engine.ResolveInternalOAGroup(ctx, ch, groupID, pending != nil)
+	target, group, err := engine.ResolveInternalAlertGroup(ctx, ch, groupID, personalID, sourceGroupID, pending)
 	if err != nil {
 		return complaintDestination{}, err
 	}
-	if strings.TrimSpace(sourceGroupID) == zaloID {
-		return complaintDestination{}, fmt.Errorf("complaint alert group is the source customer chat")
+	if personalID != "" {
+		return complaintDestination{personal: group}, nil
 	}
-	return complaintDestination{oa: oa, groupID: groupID, zaloGroupID: zaloID}, nil
+	return complaintDestination{oa: target, groupID: groupID, zaloGroupID: group.ID}, nil
 }
 
 func channelAdapter(ch models.Channel) (*channels.ZaloOAAdapter, error) {

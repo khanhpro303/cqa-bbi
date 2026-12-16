@@ -1,6 +1,6 @@
 # Tin báo nhân viên (nhóm nội bộ và tin nhắn riêng)
 
-Mọi tin báo cho nhân viên đều gửi qua **Zalo OA**: vào một nhóm CRM nội bộ đã liên kết với OA, hoặc nhắn riêng một nhân viên trong whitelist Zalo OA. Kênh Zalo cá nhân và Internbot cũng gửi qua OA của nhóm hoặc nhân viên được chọn.
+Tin báo cho nhân viên có thể gửi qua **Zalo OA** hoặc **Zalo cá nhân**. Mỗi mục trong cài đặt kênh có danh sách người nhận riêng.
 
 | Sự kiện | Nơi nhận | Cài đặt (Sửa kênh) | Mặc định |
 |---|---|---|---|
@@ -13,7 +13,7 @@ Mọi tin báo cho nhân viên đều gửi qua **Zalo OA**: vào một nhóm CR
 | Bản nháp Internbot | Nhóm giám thị | Chung › Internbot | Theo cài đặt Internbot |
 | Chiến dịch gửi lỗi | Nhóm cảnh báo chiến dịch | Nhóm Zalo › Cảnh báo chiến dịch | Tắt |
 
-Trên Zalo OA và Zalo cá nhân, mỗi mục trên có thể chọn riêng một nhóm CRM nội bộ hoặc một nhân viên trong whitelist OA. Với cấu hình cũ, mỗi mục dùng nơi chuyển tiếp mặc định. Nếu chọn **Không gửi qua Zalo** cho cảnh báo lỗi AI, các đường gửi Telegram/email đã cấu hình vẫn hoạt động. Nơi chuyển tiếp mặc định vẫn dùng cho các luồng hiện có, gồm cả chuyển tin khách khi bot lỗi.
+Nếu chọn **Không gửi qua Zalo** cho cảnh báo lỗi AI, các đường gửi Telegram/email đã cấu hình vẫn hoạt động. Nơi chuyển tiếp mặc định vẫn dùng cho các luồng hiện có, gồm cả chuyển tin khách khi bot lỗi.
 
 Tin báo đơn Cloudify, đối soát và chiến dịch gửi vào nhóm của **khách**, không phải nhóm nhân viên.
 
@@ -23,9 +23,11 @@ Việc nội bộ là các mục trên trang **Việc nội bộ**: nhân viên 
 
 Cài đặt ở tab **Việc nội bộ** của Sửa kênh, riêng với khiếu nại và bàn giao, nhưng một luồng có thể dùng chung nhóm với luồng khiếu nại.
 
-Khi có việc mới, ai được báo:
+Trên kênh Zalo cá nhân, ô **Nhóm nội bộ** hiển thị các nhóm đã duyệt của chính tài khoản này và nhóm nội bộ qua OA. Nhóm cá nhân cần được chủ workspace hoặc quản trị viên xác nhận chỉ có nhân viên. Nếu nhóm đã được xác nhận trong **Khiếu nại**, bạn có thể chọn lại ngay. Nhóm đã liên kết khách hàng hoặc tài khoản đã rời sẽ không nhận được tin.
 
-1. **Người phụ trách**: tin nhắn tag và giao việc cho một nhân viên thì người đó nhận tin riêng (công tắc *Nhắn riêng người phụ trách*, mặc định bật). Người đó phải có trong whitelist Zalo OA; người được biết trên Zalo cá nhân được nhắn qua mục whitelist OA của cùng tài khoản CQA.
+Quy tắc chọn người nhận giống nhau trên cả hai loại kênh.
+
+1. Khi bật *Nhắn riêng người phụ trách*, bot ưu tiên nhân viên được tag và giao việc. Trên Zalo cá nhân, bot kiểm tra danh tính nhân viên trên tài khoản đang dùng. Nếu không tìm được liên kết cá nhân phù hợp, bot có thể dùng whitelist OA của cùng nhân viên.
 2. Không nhắn được người phụ trách, hoặc việc chưa có người nhận: **nhân viên cụ thể** của luồng, không có thì **nhóm nội bộ** của luồng.
 3. Luồng không chọn ai, hoặc việc không thuộc luồng nào: nơi nhận ở mục *Khi việc không thuộc luồng nào*.
 
@@ -34,4 +36,4 @@ Có từ 2 luồng thì AI đọc tên và chi tiết việc rồi chọn luồn
 - *Luôn báo thêm vào nhóm của luồng*: nhóm cũng nhận tin khi đã nhắn riêng một người.
 - *Báo cả việc bot chuyển cho nhân viên*: việc sinh ra khi bot chuyển khách cho nhân viên đã được báo vào nhóm bàn giao, nên mặc định không báo lại ở đây.
 
-Mỗi việc chỉ báo một lần (ghi vào `last_alert_at` của việc). Gửi không được thì bỏ đánh dấu để lượt gửi lại của Zalo thử lại. Tin không bao giờ gửi ngược vào chính nhóm chat sinh ra việc. Mọi lần gửi được ghi vào nhật ký thông báo với nguồn `internal_work`.
+Mỗi việc chỉ báo một lần (ghi vào `last_alert_at` của việc). Nếu chắc chắn gửi thất bại, hệ thống bỏ đánh dấu để có thể thử lại. Nếu Zalo chưa xác nhận kết quả, hệ thống giữ đánh dấu để tránh báo trùng hoặc chuyển nhầm sang người khác. Tin không bao giờ gửi ngược vào chính nhóm chat sinh ra việc. Mọi lần gửi được ghi vào nhật ký thông báo với nguồn `internal_work`.

@@ -196,3 +196,21 @@ export function personalZaloHandoverGroupOptions(groups: PersonalZaloHandoverGro
       value: String(group.id),
     }))
 }
+
+export function internalZaloGroupOptions(
+  groups: PersonalZaloHandoverGroup[],
+  channelType: 'zalo_oa' | 'personal_zalo_import',
+  channelID: string,
+) {
+  const internal = groups.filter((group) => !group.owner_count)
+  if (channelType === 'personal_zalo_import') return personalZaloHandoverGroupOptions(internal)
+  return internal
+    .filter((group) => {
+      const hasCustomerLinks = Boolean(group.customer_code) ||
+        (Array.isArray(group.customer_codes) && group.customer_codes.length > 0) ||
+        (Array.isArray(group.customers) && group.customers.length > 0)
+      return Boolean(group.id) && Boolean(group.zalo_group_id) && !hasCustomerLinks &&
+        (!group.channel_id || group.channel_id === channelID)
+    })
+    .map((group) => ({ title: String(group.name || ''), value: String(group.id) }))
+}

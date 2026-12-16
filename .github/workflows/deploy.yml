@@ -89,7 +89,7 @@ jobs:
         env:
           TEST_REDIS_ADDR: 127.0.0.1:6379
         run: go test ./conversationturn ./api/handlers ./workers ./engine -run 'Test(Wait|PersonalZaloInternbotSignedDelivery|PersonalZalo.*Handover|PersonalZaloMayMatchExistingWork|PreparePersonalZaloExistingHandover|SendPersonalZaloPreparedHandover|ZaloTurn|ZaloHandover|ZaloOA.*Handover|ZaloOAGuestDirectMessage|ZaloScopeWait)' -count=1
-      - name: Verify tagged-staff handoff and complaint retries
+      - name: Verify Zalo staff handoff, complaints and internal work alerts
         working-directory: backend
         env:
           TEST_REDIS_ADDR: 127.0.0.1:6379
@@ -97,7 +97,7 @@ jobs:
           MESSENGER_LABELS_TEST_DSN: root:cqa-ci-test@tcp(127.0.0.1:3306)/?parseTime=true
         run: >-
           go test -p 1 ./conversationturn ./channels ./engine ./customercases ./api/handlers ./workers
-          -run 'Test(TaggedHumanRequested|TaggedZaloHandoverRedisClaim|MySQLFirstTaggedZaloStaff|MySQLIndependentZaloAlertRecipients|ReplayComplaintAfterUnconfirmedTaggedHandoverMySQL|PersonalZaloChatbotSignedTurn|PersonalZaloWhitelistStaffHandoverMySQL|ZaloOAWhitelistStaffDurableHandover)$' -count=1
+          -run 'Test(PersonalZaloInternalWorkAlertsMySQL|MySQLInternalWorkAlertRouting|TaggedHumanRequested|TaggedZaloHandoverRedisClaim|MySQLFirstTaggedZaloStaff|MySQLIndependentZaloAlertRecipients|ReplayComplaintAfterUnconfirmedTaggedHandoverMySQL|PersonalZaloChatbotSignedTurn|PersonalZaloWhitelistStaffHandoverMySQL|ZaloOAWhitelistStaffDurableHandover)$' -count=1
       - uses: actions/setup-node@v4
         with:
           node-version: 22

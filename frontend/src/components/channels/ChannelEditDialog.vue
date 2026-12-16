@@ -161,10 +161,13 @@
             </v-window-item>
             <v-window-item v-if="isZaloChatbotChannel" :id="dialogId + '-internal-work'" value="internal_work" role="tabpanel" :aria-labelledby="dialogId + '-internal-work-tab'" class="px-1 pt-3 pb-1">
               <InternalWorkAlertSettings
-                v-if="open && initialChannel"
+                v-if="open && initialChannel && (initialChannel.channel_type === 'zalo_oa' || initialChannel.channel_type === 'personal_zalo_import')"
                 :key="editChannelId"
                 v-model="editInternalWorkAlerts"
                 :tenant-id="tenantId"
+                :channel-id="initialChannel.id"
+                :channel-type="initialChannel.channel_type"
+                :personal-alert-groups="selectablePersonalAlertGroups"
               />
             </v-window-item>
           </v-window>
@@ -274,6 +277,8 @@ const selectedPersonalGroupIds = computed(() => {
     settings.personal_zalo_handover_group_id,
     settings.complaint_fallback_personal_zalo_group_id,
     ...settings.complaint_streams.filter(stream => stream.name.trim()).map(stream => stream.personal_zalo_group_id),
+    settings.internal_work_alerts.default_personal_zalo_group_id,
+    ...settings.internal_work_alerts.streams.filter(stream => stream.name.trim()).map(stream => stream.personal_zalo_group_id),
   ]
   return [...new Set(ids.filter((id): id is string => !!id))].sort()
 })

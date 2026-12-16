@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db/models"
+	"github.com/vietbui/chat-quality-agent/engine"
 	"github.com/vietbui/chat-quality-agent/personalzaloalerts"
 )
 
@@ -35,7 +36,8 @@ func normalizePersonalZaloAlertConfirmations(channel models.Channel, merged map[
 		return nil
 	}
 	confirmed, err := personalzaloalerts.ConfirmedGroups(raw)
-	if err != nil || len(confirmed) > customercases.MaxStreams+2 {
+	// Handover, complaint fallback, work default and one group per stream.
+	if err != nil || len(confirmed) > customercases.MaxStreams+engine.MaxInternalWorkStreams+3 {
 		return personalzaloalerts.ErrConfirmationRequired
 	}
 	previous, _ := decodeMetadataObject(channel.Metadata)
@@ -53,6 +55,11 @@ func normalizePersonalZaloAlertConfirmations(channel models.Channel, merged map[
 	if fallback := settings.FallbackPersonalZaloGroupID; slices.Contains(previousConfirmed, fallback) {
 		prior[fallback] = true
 	}
+	for _, id := range engine.ParseInternalWorkAlertSettings(channel.Metadata).PersonalGroupIDs() {
+		if slices.Contains(previousConfirmed, id) {
+			prior[id] = true
+		}
+	}
 
 	selected := make(map[string]bool)
 	if id, ok := merged[personalzaloalerts.HandoverGroupKey].(string); ok && strings.TrimSpace(id) != "" {
@@ -66,6 +73,10 @@ func normalizePersonalZaloAlertConfirmations(channel models.Channel, merged map[
 	}
 	if id, ok := merged[customercases.MetaFallbackPersonalGroup].(string); ok && strings.TrimSpace(id) != "" {
 		selected[strings.TrimSpace(id)] = true
+	}
+	work, _ := merged[engine.MetaInternalWorkAlerts].(engine.InternalWorkAlertSettings)
+	for _, id := range work.PersonalGroupIDs() {
+		selected[id] = true
 	}
 	confirmed = slices.DeleteFunc(confirmed, func(id string) bool { return !selected[id] })
 	for _, id := range confirmed {

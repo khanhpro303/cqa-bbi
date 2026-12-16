@@ -294,7 +294,25 @@ func internalGroupBinding(ctx context.Context, tenantID, groupID, inheritedOA st
 	return channelID, zaloID, nil
 }
 
-// ResolveInternalOAGroup validates a complaint group even when configuring an
+// ResolveInternalAlertGroup applies the same group policy to complaints and
+// internal work, both for pending settings and at delivery time.
+func ResolveInternalAlertGroup(ctx context.Context, source models.Channel, crmID, personalID, sourceGroupID string, pending map[string]any) (models.Channel, personalzaloalerts.Group, error) {
+	sourceGroupID = strings.TrimSpace(sourceGroupID)
+	if personalID != "" {
+		if crmID != "" || source.ChannelType != "personal_zalo_import" || personalID == sourceGroupID {
+			return models.Channel{}, personalzaloalerts.Group{}, personalzaloalerts.ErrGroupUnavailable
+		}
+		group, err := personalzaloalerts.ValidateGroup(ctx, source, personalID, pending)
+		return source, group, err
+	}
+	oa, id, err := ResolveInternalOAGroup(ctx, source, crmID, pending != nil)
+	if err == nil && id == sourceGroupID {
+		err = errors.New("internal alert group is the source chat")
+	}
+	return oa, personalzaloalerts.Group{ID: id}, err
+}
+
+// ResolveInternalOAGroup validates an internal group even when configuring an
 // inactive OA. Delivery and cross-account sends always require an active OA.
 func ResolveInternalOAGroup(ctx context.Context, source models.Channel, groupID string, configuring bool) (models.Channel, string, error) {
 	oaID := ""
