@@ -30,7 +30,7 @@
       <v-row>
         <v-col cols="12" md="6">
           <v-text-field
-            v-model="retailer"
+            :readonly="readonly" v-model="retailer"
             :disabled="busy"
             :label="t('kiotviet_retailer')"
             :hint="t('kiotviet_retailer_hint')"
@@ -40,7 +40,7 @@
         </v-col>
         <v-col cols="12" md="6">
           <v-text-field
-            v-model="clientId"
+            :readonly="readonly" v-model="clientId"
             :disabled="busy"
             :label="t('kiotviet_client_id')"
             autocomplete="off"
@@ -48,7 +48,7 @@
         </v-col>
       </v-row>
       <v-text-field
-        v-model="clientSecret"
+        :readonly="readonly" v-model="clientSecret"
         :disabled="busy"
         :label="t('kiotviet_client_secret')"
         :hint="connected && sameSavedIdentity ? t('kiotviet_secret_saved_hint') : t('kiotviet_secret_required_hint')"
@@ -67,7 +67,7 @@
           color="primary"
           :loading="saving"
           :disabled="!formReady || testing || disconnecting"
-          @click="save"
+          v-if="!readonly" @click="save"
         >
           {{ t('kiotviet_save_verify') }}
         </v-btn>
@@ -75,7 +75,7 @@
           variant="outlined"
           :loading="testing"
           :disabled="!formReady || saving || disconnecting"
-          @click="test"
+          v-if="!readonly" @click="test"
         >
           {{ t('test_connection') }}
         </v-btn>
@@ -84,7 +84,7 @@
           color="error"
           variant="text"
           :disabled="saving || testing || disconnecting"
-          @click="disconnectDialog = true"
+          v-show="!readonly" @click="disconnectDialog = true"
         >
           {{ t('kiotviet_disconnect') }}
         </v-btn>
@@ -118,7 +118,7 @@ interface KiotVietConfig {
   verified_at?: string
 }
 
-const props = defineProps<{ tenantId: string }>()
+const props = defineProps<{ tenantId: string; readonly?: boolean }>()
 const { t, locale } = useI18n()
 const authStore = useAuthStore()
 const canManage = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role || ''))
@@ -195,6 +195,7 @@ function payload() {
 }
 
 async function test() {
+  if (props.readonly) return
   if (!formReady.value || busy.value) return
   const version = ++requestVersion
   const tenant = props.tenantId
@@ -212,6 +213,7 @@ async function test() {
 }
 
 async function save() {
+  if (props.readonly) return
   if (!formReady.value || busy.value) return
   const version = ++requestVersion
   const tenant = props.tenantId
@@ -229,6 +231,7 @@ async function save() {
 }
 
 async function disconnect() {
+  if (props.readonly) return
   if (busy.value) return
   const version = ++requestVersion
   const tenant = props.tenantId

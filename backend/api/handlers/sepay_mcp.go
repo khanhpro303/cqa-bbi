@@ -14,6 +14,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/api/middleware"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/db"
+	"github.com/vietbui/chat-quality-agent/db/models"
 	"github.com/vietbui/chat-quality-agent/pkg"
 	"github.com/vietbui/chat-quality-agent/sepay"
 )
@@ -38,11 +39,12 @@ func RegisterSePayMCPAdminRoutes(tenant *gin.RouterGroup, cfg *config.Config) {
 	routes := tenant.Group("/ai-agents/sepay", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Next()
-	}, middleware.RequireRole("owner", "admin"))
+	}, middleware.RequireRole("owner", "admin"), middleware.RequirePermission(models.PermAIEngines, "r"))
 	routes.GET("", admin.get)
-	routes.POST("/authorize", middleware.RateLimit(6), admin.authorize)
-	routes.POST("/callback", middleware.RateLimit(6), admin.callback)
-	routes.DELETE("", middleware.RateLimit(6), admin.disconnect)
+	write := middleware.RequirePermission(models.PermAIEngines, "w")
+	routes.POST("/authorize", write, middleware.RateLimit(6), admin.authorize)
+	routes.POST("/callback", write, middleware.RateLimit(6), admin.callback)
+	routes.DELETE("", write, middleware.RateLimit(6), admin.disconnect)
 }
 
 func (a sepayMCPAdmin) get(c *gin.Context) {

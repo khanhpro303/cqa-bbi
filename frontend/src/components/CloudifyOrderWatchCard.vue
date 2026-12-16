@@ -12,7 +12,7 @@
         :loading="polling"
         :disabled="!form.watch_enabled && !form.delivery_watch_enabled"
         prepend-icon="mdi-refresh"
-        @click="pollNow"
+        v-if="!readonly" @click="pollNow"
       >
         Quét ngay
       </v-btn>
@@ -64,7 +64,7 @@
             color="primary"
             density="compact"
             hide-details
-            :disabled="saving"
+            :disabled="readonly || saving"
             @update:model-value="save()"
           />
         </div>
@@ -88,7 +88,7 @@
             color="primary"
             density="compact"
             hide-details
-            :disabled="saving"
+            :disabled="readonly || saving"
             data-testid="notify-switch"
             @update:model-value="save()"
           />
@@ -141,7 +141,7 @@
             color="primary"
             density="compact"
             hide-details
-            :disabled="saving"
+            :disabled="readonly || saving"
             data-testid="owner-notify-switch"
             @update:model-value="save()"
           />
@@ -170,7 +170,7 @@
             color="primary"
             density="compact"
             hide-details
-            :disabled="saving"
+            :disabled="readonly || saving"
             data-testid="delivery-watch-switch"
             @update:model-value="save()"
           />
@@ -198,7 +198,7 @@
             color="primary"
             density="compact"
             hide-details
-            :disabled="saving"
+            :disabled="readonly || saving"
             data-testid="delivery-notify-switch"
             @update:model-value="save()"
           />
@@ -253,7 +253,7 @@
       <v-row dense class="mb-3">
         <v-col cols="12" sm="6">
           <v-text-field
-            v-model.number="form.poll_seconds"
+            :readonly="readonly" v-model.number="form.poll_seconds"
             type="number"
             min="15"
             max="3600"
@@ -264,7 +264,7 @@
         </v-col>
         <v-col cols="12" sm="6">
           <v-text-field
-            v-model.number="form.window_days"
+            :readonly="readonly" v-model.number="form.window_days"
             type="number"
             min="1"
             max="60"
@@ -275,7 +275,7 @@
         </v-col>
         <v-col cols="12">
           <v-select
-            v-model="form.notify_kinds"
+            :readonly="readonly" v-model="form.notify_kinds"
             :items="kindItems"
             multiple
             chips
@@ -304,7 +304,7 @@
       </div>
 
       <v-textarea
-        v-model="form.template_created"
+        :readonly="readonly" v-model="form.template_created"
         rows="2"
         auto-grow
         label="Mẫu tin: đơn mới"
@@ -314,7 +314,7 @@
       />
       <div class="text-caption font-weight-bold text-medium-emphasis mb-2">Tiến độ thực hiện đơn hàng</div>
       <v-textarea
-        v-model="form.template_order_approved"
+        :readonly="readonly" v-model="form.template_order_approved"
         rows="2"
         auto-grow
         label="Thông báo 1 · Đơn đã duyệt, bắt đầu soạn"
@@ -324,7 +324,7 @@
         data-testid="template-order-approved"
       />
       <v-textarea
-        v-model="form.template_order_packed"
+        :readonly="readonly" v-model="form.template_order_packed"
         rows="2"
         auto-grow
         label="Thông báo 2 · Đã đóng gói, sẵn sàng giao"
@@ -334,7 +334,7 @@
         data-testid="template-order-packed"
       />
       <v-textarea
-        v-model="form.template_status_changed"
+        :readonly="readonly" v-model="form.template_status_changed"
         rows="2"
         auto-grow
         label="Mẫu tin: đổi trạng thái"
@@ -343,7 +343,7 @@
         class="mb-3"
       />
       <v-textarea
-        v-model="form.template_updated"
+        :readonly="readonly" v-model="form.template_updated"
         rows="2"
         auto-grow
         label="Mẫu tin: đơn được sửa"
@@ -366,7 +366,7 @@
         </CloudifySettingsHelp>
       </div>
       <v-textarea
-        v-model="form.template_group_created"
+        :readonly="readonly" v-model="form.template_group_created"
         rows="2"
         auto-grow
         label="Trong nhóm (không giá): đơn mới"
@@ -376,7 +376,7 @@
         data-testid="template-group-created"
       />
       <v-textarea
-        v-model="form.template_group_updated"
+        :readonly="readonly" v-model="form.template_group_updated"
         rows="2"
         auto-grow
         label="Trong nhóm (không giá): đơn được sửa"
@@ -385,7 +385,7 @@
         class="mb-3"
       />
       <v-textarea
-        v-model="form.template_owner_created"
+        :readonly="readonly" v-model="form.template_owner_created"
         rows="3"
         auto-grow
         label="Tin riêng cho chủ nhóm (có giá): đơn mới"
@@ -397,7 +397,7 @@
         data-testid="template-owner-created"
       />
       <v-textarea
-        v-model="form.template_owner_updated"
+        :readonly="readonly" v-model="form.template_owner_updated"
         rows="3"
         auto-grow
         label="Tin riêng cho chủ nhóm (có giá): đơn được sửa"
@@ -421,7 +421,7 @@
         </CloudifySettingsHelp>
       </div>
       <v-select
-        v-model="form.delivery_notify_kinds"
+        :readonly="readonly" v-model="form.delivery_notify_kinds"
         :items="deliveryKindItems"
         multiple
         chips
@@ -432,7 +432,7 @@
         data-testid="delivery-kinds"
       />
       <v-textarea
-        v-model="form.template_delivery_started"
+        :readonly="readonly" v-model="form.template_delivery_started"
         rows="2"
         auto-grow
         label="Thông báo 3 · Đơn lên bảng kê, hàng đang giao"
@@ -443,7 +443,7 @@
         data-testid="delivery-template-started"
       />
       <v-textarea
-        v-model="form.template_delivery_completed"
+        :readonly="readonly" v-model="form.template_delivery_completed"
         rows="2"
         auto-grow
         label="Thông báo 4 · Bảng kê hoàn thành, đơn đã được giao"
@@ -454,7 +454,7 @@
         data-testid="delivery-template-completed"
       />
       <v-textarea
-        v-model="form.template_delivery_status"
+        :readonly="readonly" v-model="form.template_delivery_status"
         rows="2"
         auto-grow
         label="Câu báo khách: đổi trạng thái giao"
@@ -463,7 +463,7 @@
         class="mb-3"
       />
       <v-text-field
-        v-model="form.delivery_endpoint"
+        :readonly="readonly" v-model="form.delivery_endpoint"
         label="API bảng kê (không bắt buộc)"
         hint="Để trống: CQA đọc bảng kê trực tiếp từ Cloudify. Chỉ điền khi Cloudify mở API REST riêng, ví dụ giao_hang_bang_ke/search."
         persistent-hint
@@ -518,7 +518,7 @@
           {{ debtHoldHealth?.unknown_due_last_24h }} lần kiểm tra trong 24 giờ qua có khoản chưa xác định được hạn thanh toán.
         </v-alert>
         <v-select
-          v-model="debtHoldForm.mode"
+          :readonly="readonly" v-model="debtHoldForm.mode"
           :items="debtHoldModes"
           label="Chế độ"
           density="compact"
@@ -529,7 +529,7 @@
         <v-row dense>
           <v-col cols="12" sm="6">
             <v-text-field
-              v-model.number="debtHoldForm.min_overdue_days"
+              :readonly="readonly" v-model.number="debtHoldForm.min_overdue_days"
               type="number"
               min="1"
               label="Cảnh báo từ số ngày quá hạn"
@@ -539,7 +539,7 @@
           </v-col>
           <v-col cols="12" sm="6">
             <v-text-field
-              v-model.number="debtHoldForm.min_overdue_amount"
+              :readonly="readonly" v-model.number="debtHoldForm.min_overdue_amount"
               type="number"
               min="0"
               label="Cảnh báo từ số tiền quá hạn (theo loại tiền báo cáo)"
@@ -549,7 +549,7 @@
           </v-col>
         </v-row>
         <v-text-field
-          v-model="debtHoldExemptCodes"
+          :readonly="readonly" v-model="debtHoldExemptCodes"
           label="Mã KH miễn cảnh báo"
           hint="Phân cách bằng dấu phẩy. Chỉ miễn cảnh báo lúc lên đơn. Khi bật, bước duyệt vẫn kiểm tra mọi khoản quá hạn."
           persistent-hint
@@ -564,7 +564,7 @@
             :loading="debtHoldSaving"
             :disabled="!debtHoldLoaded || debtHoldSaving"
             data-testid="save-debt-hold"
-            @click="saveDebtHold"
+            v-if="!readonly" @click="saveDebtHold"
           >
             Lưu giữ đơn
           </v-btn>
@@ -573,7 +573,7 @@
           <div class="text-body-2 font-weight-medium mb-2">Thử với mã khách Cloudify</div>
           <div class="d-flex ga-2 align-start">
             <v-text-field
-              v-model="debtHoldCustomerCode"
+              :readonly="readonly" v-model="debtHoldCustomerCode"
               label="Mã KH"
               density="compact"
               variant="outlined"
@@ -587,7 +587,7 @@
               :loading="debtHoldTesting"
               :disabled="!debtHoldCustomerCode.trim()"
               data-testid="test-debt-hold"
-              @click="testDebtHold"
+              v-if="!readonly" @click="testDebtHold"
             >
               Kiểm tra
             </v-btn>
@@ -623,7 +623,7 @@
         v-model:profiles="paymentProfiles"
         v-model:receipt-profile-id="receiptProfileId"
         :tenant-id="tenantId"
-        :disabled="!data || saving"
+        :disabled="readonly || !data || saving"
       />
 
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-3" role="alert">
@@ -633,7 +633,7 @@
         </v-btn>
       </v-alert>
       <div class="d-flex justify-end mt-3 mb-4">
-        <v-btn color="primary" :loading="saving" :disabled="!data || saving" @click="save(true)" data-testid="save-watch">
+        <v-btn color="primary" :loading="saving" :disabled="!data || saving" v-if="!readonly" @click="save(true)" data-testid="save-watch">
           Lưu cấu hình
         </v-btn>
       </div>
@@ -657,7 +657,7 @@
           :append-inner-icon="webhookUrl ? 'mdi-content-copy' : undefined"
           @click:append-inner="copy"
         />
-        <v-btn variant="tonal" :loading="rotating" @click="rotate">
+        <v-btn variant="tonal" :loading="rotating" v-if="canRotateWebhook" @click="rotate">
           {{ data?.webhook.has_secret ? 'Tạo lại' : 'Tạo URL' }}
         </v-btn>
       </div>
@@ -676,7 +676,7 @@
         <v-btn variant="tonal" color="grey" @click="panelOpen = false">
           Đóng
         </v-btn>
-        <v-btn color="primary" :loading="saving" :disabled="!data || saving" @click="save(true)">
+        <v-btn color="primary" :loading="saving" :disabled="!data || saving" v-if="!readonly" @click="save(true)">
           Lưu cấu hình
         </v-btn>
       </div>
@@ -695,7 +695,7 @@ import CloudifySettingsHelp from './CloudifySettingsHelp.vue'
 import { useTenantEventRefresh } from '../composables/useTenantEvents'
 import { useAuthStore } from '../stores/auth'
 
-const props = defineProps<{ tenantId: string }>()
+const props = defineProps<{ tenantId: string; readonly?: boolean }>()
 const authStore = useAuthStore()
 
 interface WatchStatus { seeded_at: string | null; last_poll_at: string | null; last_ok_at: string | null; last_error: string; last_count: number }
@@ -750,6 +750,7 @@ const debtHoldModes = [
   { title: 'Chạy thử · chỉ cảnh báo nhân viên', value: 'staff_only' },
   { title: 'Bật giữ đơn', value: 'on' },
 ]
+const canRotateWebhook = computed(() => !props.readonly && authStore.tenantPerms.role === 'owner')
 const canManageDebtHold = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 const data = ref<WatchData | null>(null)
 const form = reactive<Record<string, any>>({
@@ -813,6 +814,7 @@ async function loadDebtHold() {
 }
 
 async function saveDebtHold() {
+  if (props.readonly) return
   debtHoldSaving.value = true
   debtHoldError.value = ''
   try {
@@ -832,6 +834,7 @@ async function saveDebtHold() {
 }
 
 async function testDebtHold() {
+  if (props.readonly) return
   const customer_code = debtHoldCustomerCode.value.trim()
   if (!customer_code) return
   debtHoldTesting.value = true
@@ -973,6 +976,7 @@ async function load(syncForm = true) {
 useTenantEventRefresh(() => props.tenantId, 'cloudify_orders_updated', () => load(false))
 
 async function save(fromDialog = false) {
+  if (props.readonly) return
   if (saving.value) return
   const payment = normalizePayment(paymentProfiles.value, receiptProfileId.value)
   const includePayment = fromDialog && JSON.stringify(payment) !== savedPayment
@@ -1002,6 +1006,7 @@ async function save(fromDialog = false) {
 }
 
 async function pollNow() {
+  if (props.readonly) return
   polling.value = true
   try {
     await api.post(`/tenants/${props.tenantId}/cloudify-orders/poll`)
@@ -1013,6 +1018,7 @@ async function pollNow() {
 }
 
 async function rotate() {
+  if (props.readonly) return
   rotating.value = true
   try {
     const { data: d } = await api.post(`/tenants/${props.tenantId}/cloudify-orders/webhook-secret`)

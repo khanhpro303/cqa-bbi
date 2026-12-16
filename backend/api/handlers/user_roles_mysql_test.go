@@ -184,3 +184,38 @@ func TestAdminConnectionPolicySaveMySQL(t *testing.T) {
 		t.Fatal("admin policy save altered connection settings")
 	}
 }
+
+func TestOnlyOwnerCanDelegateSensitiveAIPermissionsMySQL(t *testing.T) {
+	f := newRoleFixture(t)
+	grant := func(caller, role, target, targetRole, permissions string, want int) {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]string{"role": targetRole, "permissions": permissions})
+		if code := f.call(UpdateUserRole, caller, role, f.users[target], string(payload)); code != want {
+			t.Fatalf("%s updating %s = %d, want %d", caller, target, code, want)
+		}
+	}
+	memberPermissions := func() string {
+		t.Helper()
+		var membership models.UserTenant
+		if err := db.DB.Where("user_id = ? AND tenant_id = ?", f.users["member"], f.tenant).First(&membership).Error; err != nil {
+			t.Fatal(err)
+		}
+		return membership.Permissions
+	}
+	grant("admin", "admin", "member", "member", `{"ai_engines":"rw"}`, http.StatusForbidden)
+	grant("primary", "owner", "member", "member", `{"messages":"r","ai_engines":"r"}`, http.StatusOK)
+	grant("primary", "owner", "admin", "admin", `{"ai_configuration":"rw"}`, http.StatusOK)
+	grant("admin", "admin", "member", "member", `{"messages":"rw"}`, http.StatusOK)
+	if got := permissionMap(memberPermissions()); got[models.PermAIEngines] != "r" || got[models.PermMessages] != "rw" {
+		t.Fatal("ordinary permission edit discarded the existing protected grant")
+	}
+	grant("admin", "admin", "member", "member", `{"ai_engines":""}`, http.StatusForbidden)
+	if code := f.call(ResetUserPassword, "admin", "admin", f.users["member"], `{"password":"Fixture-Pass-123!"}`); code != http.StatusForbidden {
+		t.Fatalf("resetting a protected member password returned %d, want 403", code)
+	}
+	grant("primary", "owner", "member", "member", `{"ai_engines":"w"}`, http.StatusBadRequest)
+	grant("primary", "owner", "member", "admin", "", http.StatusOK)
+	if hasProtectedPermission(memberPermissions()) {
+		t.Fatal("role change retained the old protected grant")
+	}
+}

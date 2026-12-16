@@ -14,6 +14,7 @@
     <form v-if="state" @submit.prevent="save(false)">
       <v-text-field
         v-model="apiKey"
+        :readonly="readonly"
         :label="t('dp_key')"
         :placeholder="state.has_key ? '••••••••' : ''"
         :hint="state.has_key ? t('dp_key_saved') : ''"
@@ -25,7 +26,7 @@
         data-testid="firecrawl-key"
       />
 
-      <div class="d-flex flex-wrap ga-2 mt-4">
+      <div v-if="!readonly" class="d-flex flex-wrap ga-2 mt-4">
         <v-btn v-if="state.has_key" type="button" variant="text" color="error" :disabled="!!operation" :loading="operation === 'clear'" data-testid="firecrawl-clear" @click="save(true)">{{ t('dp_clear_key') }}</v-btn>
         <v-spacer />
         <v-btn type="button" variant="outlined" :loading="operation === 'test'" :disabled="!state.enabled || !!operation || !!apiKey.trim()" data-testid="firecrawl-test" @click="test">{{ t('dp_test') }}</v-btn>
@@ -50,7 +51,7 @@ interface FirecrawlState {
   enabled: boolean
 }
 
-const props = defineProps<{ tenantId: string }>()
+const props = defineProps<{ tenantId: string; readonly?: boolean }>()
 const { t } = useI18n()
 const endpoint = computed(() => `/tenants/${props.tenantId}/knowledge/firecrawl`)
 const state = ref<FirecrawlState | null>(null)
@@ -76,6 +77,7 @@ async function load() {
 }
 
 async function save(clearKey: boolean) {
+  if (props.readonly) return
   const key = apiKey.value.trim()
   if (operation.value || !state.value || (!clearKey && !key)) return
   const request = version
@@ -95,6 +97,7 @@ async function save(clearKey: boolean) {
 }
 
 async function test() {
+  if (props.readonly) return
   if (operation.value || !state.value?.enabled || apiKey.value.trim()) return
   const request = version
   operation.value = 'test'

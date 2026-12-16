@@ -98,25 +98,75 @@ func normalizeMemberPermissions(raw, current string) (string, bool) {
 		known[g] = true
 	}
 	for key, value := range perms {
-		if !known[key] || strings.Trim(value, "rwd") != "" {
+		if !known[key] || strings.Trim(value, "rwd") != "" ||
+			(models.IsProtectedAIPermission(key) && value != "" && value != "r" && value != "rw") {
 			return "", false
 		}
 	}
-	// Older clients omit the new group when editing other permissions.
-	// Keep a Service Quality value that's already been set for this member.
-	if _, supplied := perms[models.PermServiceQuality]; !supplied && current != "" {
+	// Older clients omit newer groups when editing other permissions. Preserve
+	// explicitly stored values so a routine save cannot silently revoke them.
+	if current != "" {
 		var stored map[string]string
 		if err := json.Unmarshal([]byte(current), &stored); err == nil {
-			if grant, exists := stored[models.PermServiceQuality]; exists {
-				perms[models.PermServiceQuality] = grant
-				encoded, _ := json.Marshal(perms)
-				raw = string(encoded)
+			if _, supplied := perms[models.PermServiceQuality]; !supplied {
+				if grant, exists := stored[models.PermServiceQuality]; exists {
+					perms[models.PermServiceQuality] = grant
+				}
 			}
+			for _, key := range models.ProtectedAIPermissionGroups {
+				if _, supplied := perms[key]; supplied {
+					continue
+				}
+				if grant, exists := stored[key]; exists {
+					perms[key] = grant
+				}
+			}
+			encoded, _ := json.Marshal(perms)
+			raw = string(encoded)
 		}
 	}
 	expanded, _ := models.ExpandLegacyMemberPermissions(raw)
 	expanded, _ = models.ExpandServiceQualityPermission(expanded)
 	return expanded, true
+}
+
+func permissionMap(raw string) map[string]string {
+	perms := map[string]string{}
+	_ = json.Unmarshal([]byte(raw), &perms)
+	return perms
+}
+
+func protectedPermissions(raw string) map[string]string {
+	all := permissionMap(raw)
+	protected := make(map[string]string, len(models.ProtectedAIPermissionGroups))
+	for _, key := range models.ProtectedAIPermissionGroups {
+		if grant, supplied := all[key]; supplied {
+			protected[key] = grant
+		}
+	}
+	return protected
+}
+
+func applyProtectedPermissions(raw string, grants map[string]string) string {
+	perms := permissionMap(raw)
+	for _, key := range models.ProtectedAIPermissionGroups {
+		delete(perms, key)
+		if grant, supplied := grants[key]; supplied {
+			perms[key] = grant
+		}
+	}
+	encoded, _ := json.Marshal(perms)
+	return string(encoded)
+}
+
+func hasProtectedPermission(raw string) bool {
+	perms := permissionMap(raw)
+	for _, key := range models.ProtectedAIPermissionGroups {
+		if perms[key] != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func permissionsIf(show bool, permissions string) string {
@@ -134,7 +184,7 @@ func InviteUser(c *gin.Context) {
 		Email       string `json:"email" binding:"required,email"`
 		Password    string `json:"password" binding:"required"`
 		Role        string `json:"role" binding:"required,oneof=admin member"`
-		Permissions string `json:"permissions"` // JSON permissions for member role
+		Permissions string `json:"permissions"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "details": err.Error()})
@@ -149,13 +199,17 @@ func InviteUser(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_permissions"})
 		return
 	}
-	if req.Role != "member" {
-		permissions = ""
-	}
 	// Only owners create admins.
 	if req.Role == "admin" && middleware.GetTenantRole(c) != "owner" {
 		c.JSON(http.StatusForbidden, gin.H{"error": "admin_cannot_manage_owner_or_admin"})
 		return
+	}
+	if middleware.GetTenantRole(c) != "owner" && hasProtectedPermission(permissions) {
+		c.JSON(http.StatusForbidden, gin.H{"error": "owner_required_for_ai_permissions"})
+		return
+	}
+	if req.Role == "admin" {
+		permissions = applyProtectedPermissions("{}", protectedPermissions(permissions))
 	}
 
 	// Check if user already exists
@@ -191,16 +245,20 @@ func InviteUser(c *gin.Context) {
 		Role:        req.Role,
 		Permissions: permissions,
 	}
-	db.DB.Create(&ut)
+	if err := db.DB.Create(&ut).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed_to_add_user"})
+		return
+	}
 
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "user.invited", "user", user.ID,
 		fmt.Sprintf("Mời %s (%s) vào tenant với vai trò %s", user.Name, user.Email, req.Role), "", c.ClientIP())
 
 	c.JSON(http.StatusOK, TenantUserResponse{
-		UserID: user.ID,
-		Email:  user.Email,
-		Name:   user.Name,
-		Role:   req.Role,
+		UserID:      user.ID,
+		Email:       user.Email,
+		Name:        user.Name,
+		Role:        req.Role,
+		Permissions: permissions,
 	})
 }
 
@@ -240,26 +298,64 @@ func UpdateUserRole(c *gin.Context) {
 	if req.Role != "owner" && !protectPrimaryOwner(c, tenantID, userID) {
 		return
 	}
-	permissions, ok := normalizeMemberPermissions(req.Permissions, targetUT.Permissions)
+	requestedProtected := protectedPermissions(req.Permissions)
+	currentProtected := protectedPermissions(targetUT.Permissions)
+	if currentRole != "owner" {
+		for key, requested := range requestedProtected {
+			if currentProtected[key] != requested {
+				c.JSON(http.StatusForbidden, gin.H{"error": "owner_required_for_ai_permissions"})
+				return
+			}
+		}
+	}
+	requested := req.Permissions
+	if strings.TrimSpace(requested) == "" {
+		requested = targetUT.Permissions
+		if req.Role != targetUT.Role {
+			requested = applyProtectedPermissions(requested, nil)
+		}
+	}
+	permissions, ok := normalizeMemberPermissions(requested, targetUT.Permissions)
 	if !ok {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_permissions"})
 		return
 	}
-
-	updates := map[string]interface{}{"role": req.Role}
-	if permissions != "" {
-		updates["permissions"] = permissions
+	switch {
+	case req.Role == "owner":
+		permissions = applyProtectedPermissions(permissions, nil)
+	case req.Role != targetUT.Role:
+		permissions = applyProtectedPermissions(permissions, requestedProtected)
+	case currentRole != "owner":
+		permissions = applyProtectedPermissions(permissions, currentProtected)
 	}
-	db.DB.Model(&models.UserTenant{}).
-		Where("user_id = ? AND tenant_id = ?", userID, tenantID).
+	if req.Role == targetUT.Role && permissions == targetUT.Permissions {
+		c.JSON(http.StatusOK, gin.H{"message": "role_updated", "role": req.Role, "permissions": permissions})
+		return
+	}
+
+	updates := map[string]interface{}{"role": req.Role, "permissions": permissions}
+	result := db.DB.Model(&models.UserTenant{}).
+		Where("user_id = ? AND tenant_id = ? AND role = ? AND COALESCE(permissions, '') = ?", userID, tenantID, targetUT.Role, targetUT.Permissions).
 		Updates(updates)
+	if result.Error != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "role_update_failed"})
+		return
+	}
+	if result.RowsAffected == 0 {
+		c.JSON(http.StatusConflict, gin.H{"error": "user_permissions_changed"})
+		return
+	}
 
 	if req.Role != targetUT.Role {
 		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "user.role_changed", "user", userID,
 			fmt.Sprintf("Đổi vai trò user %s: %s→%s", userID, targetUT.Role, req.Role), "", c.ClientIP())
 	}
+	if permissions != targetUT.Permissions {
+		db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "user.permissions_changed", "user", userID,
+			fmt.Sprintf("Cập nhật quyền user %s", userID), "", c.ClientIP())
+	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "role_updated"})
+	c.JSON(http.StatusOK, gin.H{"message": "role_updated", "role": req.Role, "permissions": permissions})
 }
 
 func ResetUserPassword(c *gin.Context) {
@@ -290,6 +386,25 @@ func ResetUserPassword(c *gin.Context) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "admin_cannot_manage_owner_or_admin"})
 		return
 	}
+	if middleware.GetTenantRole(c) == "admin" && hasProtectedPermission(ut.Permissions) {
+		log.Printf("[security] password reset denied for protected account: user=%s target=%s tenant=%s", middleware.GetUserID(c), userID, tenantID)
+		c.JSON(http.StatusForbidden, gin.H{"error": "protected_account_password_reset_denied"})
+		return
+	}
+	if userID != middleware.GetUserID(c) {
+		var otherWorkspaceCount int64
+		if err := db.DB.Model(&models.UserTenant{}).
+			Where("user_id = ? AND tenant_id <> ?", userID, tenantID).
+			Count(&otherWorkspaceCount).Error; err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "membership_lookup_failed"})
+			return
+		}
+		if otherWorkspaceCount > 0 {
+			log.Printf("[security] cross-workspace password reset denied: user=%s target=%s tenant=%s", middleware.GetUserID(c), userID, tenantID)
+			c.JSON(http.StatusForbidden, gin.H{"error": "shared_account_password_reset_denied"})
+			return
+		}
+	}
 
 	// Validate password complexity (same rules as registration)
 	if err := validatePasswordComplexity(req.Password); err != nil {
@@ -303,7 +418,15 @@ func ResetUserPassword(c *gin.Context) {
 		return
 	}
 
-	result := db.DB.Model(&models.User{}).Where("id = ?", userID).Updates(map[string]interface{}{
+	update := db.DB.Model(&models.User{}).Where("id = ?", userID)
+	if userID != middleware.GetUserID(c) {
+		currentMembership := db.DB.Model(&models.UserTenant{}).Select("1").
+			Where("user_id = ? AND tenant_id = ? AND role = ? AND COALESCE(permissions, '') = ?", userID, tenantID, ut.Role, ut.Permissions)
+		otherMemberships := db.DB.Model(&models.UserTenant{}).Select("1").
+			Where("user_id = ? AND tenant_id <> ?", userID, tenantID)
+		update = update.Where("EXISTS (?) AND NOT EXISTS (?)", currentMembership, otherMemberships)
+	}
+	result := update.Updates(map[string]interface{}{
 		"password_hash": string(hash),
 		"token_version": db.DB.Raw("token_version + 1"), // invalidate existing sessions
 	})
@@ -312,6 +435,10 @@ func ResetUserPassword(c *gin.Context) {
 		return
 	}
 
+	if result.RowsAffected == 0 {
+		c.JSON(http.StatusConflict, gin.H{"error": "user_permissions_changed"})
+		return
+	}
 	log.Printf("[security] password reset: user=%s reset_by=%s tenant=%s", userID, middleware.GetUserID(c), tenantID)
 	db.LogActivity(tenantID, middleware.GetUserID(c), middleware.GetUserEmail(c), "user.password_reset", "user", userID,
 		fmt.Sprintf("Admin đặt lại mật khẩu cho user %s", userID), "", c.ClientIP())

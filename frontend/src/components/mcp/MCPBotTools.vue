@@ -35,7 +35,7 @@
         density="compact"
         hide-details
         :loading="saving.has(`${selectedBot.mode}/${tool.name}`)"
-        :disabled="saving.has(`${selectedBot.mode}/${tool.name}`)"
+        :disabled="!props.canEdit || saving.has(`${selectedBot.mode}/${tool.name}`)"
         :data-testid="`mcp-bot-tool-${tool.name}`"
         @update:model-value="enabled => saveTool(selectedBot!, tool, Boolean(enabled))"
       />
@@ -66,7 +66,7 @@ interface BotPolicy {
   tools: ToolPolicy[]
 }
 
-const props = defineProps<{ tenantId: string }>()
+const props = defineProps<{ tenantId: string; canEdit: boolean }>()
 const { t } = useI18n()
 const endpoint = `/tenants/${props.tenantId}/mcp/bot-tools`
 const bots = ref<BotPolicy[]>([])

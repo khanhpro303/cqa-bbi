@@ -43,7 +43,7 @@
         <p v-if="!canAuthorize" class="text-caption mt-1">{{ t('httpsRequired') }}</p>
       </div>
 
-      <div class="d-flex flex-wrap ga-2 mt-4">
+      <div v-if="!readonly" class="d-flex flex-wrap ga-2 mt-4">
         <v-btn
           color="primary"
           :loading="pending === 'authorize'"
@@ -77,7 +77,7 @@ interface ConnectionStatus {
   reconnect_required?: boolean
 }
 
-const props = defineProps<{ tenantId: string }>()
+const props = defineProps<{ tenantId: string; readonly?: boolean }>()
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n({
@@ -184,6 +184,8 @@ async function completeCallback() {
       return false
     }
 
+    if (props.readonly) return false
+
     if (error !== undefined || typeof code !== 'string' || !code ||
         typeof state !== 'string' || !state || iss !== 'https://my.sepay.vn/oauth') {
       actionError.value = error === 'access_denied' ? 'consentCancelled' : 'callbackFailed'
@@ -202,6 +204,7 @@ async function completeCallback() {
 }
 
 async function authorize() {
+  if (props.readonly) return
   if (!canAuthorize || pending.value !== null) return
   pending.value = 'authorize'
   actionError.value = undefined
@@ -217,6 +220,7 @@ async function authorize() {
 }
 
 async function disconnect() {
+  if (props.readonly) return
   if (pending.value !== null || !window.confirm(t('confirmDisconnect'))) return
   pending.value = 'disconnect'
   actionError.value = undefined

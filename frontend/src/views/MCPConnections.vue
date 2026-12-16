@@ -2,13 +2,13 @@
   <div>
     <div class="d-flex align-center justify-space-between mb-6">
       <h1 class="text-h5 font-weight-bold">{{ canManageBotTools ? 'MCP' : $t('mcp_connections') }}</h1>
-      <v-btn v-if="!showBotTools" color="primary" prepend-icon="mdi-plus" @click="createDialog = true">
+      <v-btn v-if="canViewConnections && !showBotTools" color="primary" prepend-icon="mdi-plus" @click="createDialog = true">
         {{ $t('create_connection') }}
       </v-btn>
     </div>
 
     <v-tabs v-if="canManageBotTools" v-model="tab" color="primary" class="mb-4" show-arrows>
-      <v-tab id="mcp-connections-tab" value="connections" aria-controls="mcp-connections-panel">
+      <v-tab v-if="canViewConnections" id="mcp-connections-tab" value="connections" aria-controls="mcp-connections-panel">
         <v-icon start size="small">mdi-connection</v-icon>{{ $t('mcp_connections') }}
       </v-tab>
       <v-tab id="mcp-bot-tools-tab" value="bot-tools" aria-controls="mcp-bot-tools-panel" data-testid="mcp-bot-tools-tab">
@@ -17,6 +17,7 @@
     </v-tabs>
 
     <div
+      v-if="canViewConnections"
       :hidden="showBotTools"
       id="mcp-connections-panel"
       :role="canManageBotTools ? 'tabpanel' : undefined"
@@ -65,7 +66,7 @@
     </div>
 
     <div v-if="canManageBotTools" :hidden="!showBotTools" id="mcp-bot-tools-panel" role="tabpanel" aria-labelledby="mcp-bot-tools-tab">
-      <MCPBotTools :key="tenantId" :tenant-id="tenantId" />
+      <MCPBotTools :key="tenantId" :tenant-id="tenantId" :can-edit="canEditBotTools" />
     </div>
 
     <!-- Create Dialog -->
@@ -137,8 +138,11 @@ const { t } = useI18n()
 const route = useRoute()
 const auth = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
-const canManageBotTools = computed(() => auth.tenantPerms.role === 'owner' || auth.tenantPerms.role === 'admin')
-const tab = ref('connections')
+const canManageBotTools = computed(() => auth.canView('ai_agent_management'))
+const canEditBotTools = computed(() =>
+  ['owner', 'admin'].includes(auth.tenantPerms.role) && auth.canEdit('ai_agent_management'))
+const canViewConnections = computed(() => auth.canView('settings'))
+const tab = ref(canViewConnections.value ? 'connections' : 'bot-tools')
 const showBotTools = computed(() => canManageBotTools.value && tab.value === 'bot-tools')
 const clients = ref<any[]>([])
 const createDialog = ref(false)
@@ -152,7 +156,7 @@ const creating = ref(false)
 const snackbar = ref(false)
 const snackText = ref('')
 
-onMounted(loadClients)
+onMounted(() => { if (canViewConnections.value) void loadClients() })
 
 function parseJSON(val: string): string[] {
   try {

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { reactive } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import Settings from '../views/Settings.vue'
 import TaskModelsPanel from '../components/ai-agents/TaskModelsPanel.vue'
@@ -7,11 +8,11 @@ import WorkCalendarSettings from '../components/settings/WorkCalendarSettings.vu
 import { resetAIModelCatalog, useAIModelCatalog } from '../composables/aiModelCatalog'
 
 const mocks = vi.hoisted(() => ({
-  get: vi.fn(), put: vi.fn(), post: vi.fn(), canEdit: vi.fn(), replace: vi.fn(),
+  get: vi.fn(), put: vi.fn(), post: vi.fn(), canEdit: vi.fn(), canView: vi.fn(), replace: vi.fn(),
   query: {} as Record<string, string>,
 }))
 vi.mock('../api', () => ({ default: mocks }))
-vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: mocks.canEdit }) }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({ canEdit: mocks.canEdit, canView: mocks.canView, tenantPerms: { role: 'owner' } }) }))
 vi.mock('vue-router', () => ({
   useRoute: () => ({ params: { tenantId: 'tenant-1' }, query: mocks.query, hash: '#section' }),
   useRouter: () => ({ replace: mocks.replace }),
@@ -23,6 +24,7 @@ vi.mock('vue-i18n', () => ({
 let settings: Record<string, string> = {}
 
 async function mountSettings() {
+  mocks.query = reactive(mocks.query)
   const wrapper = shallowMount(Settings, {
     global: {
       stubs: Object.fromEntries([
@@ -41,9 +43,10 @@ async function mountSettings() {
 describe('Settings > AI configuration', () => {
   beforeEach(() => {
     resetAIModelCatalog()
-    mocks.canEdit.mockReset().mockImplementation((resource: string) => resource === 'settings')
+    mocks.canEdit.mockReset().mockImplementation((resource: string) => ['ai_configuration', 'settings'].includes(resource))
+    mocks.canView.mockReset().mockReturnValue(true)
     mocks.query = {}
-    mocks.replace.mockReset().mockResolvedValue(undefined)
+    mocks.replace.mockReset().mockImplementation(async ({ query }) => { Object.assign(mocks.query, query) })
     settings = {
       ai_provider: 'openai',
       ai_model: 'gpt-5-mini',
@@ -65,7 +68,7 @@ describe('Settings > AI configuration', () => {
   it('shows the OpenRouter model field and mounts task priorities inline', async () => {
     const wrapper = await mountSettings()
     const priorities = wrapper.get('#ai-task-provider-priorities').getComponent(TaskModelsPanel)
-    expect(priorities.props()).toMatchObject({ tenantId: 'tenant-1', tasksOnly: true, canEdit: true })
+    expect(priorities.props()).toMatchObject({ tenantId: 'tenant-1', tasksOnly: false, canEdit: true })
     expect(priorities.props('credentials')?.apiKeys['9router']).toBe(settings.ai_api_key_9router)
     expect(wrapper.get('a[href="#ai-task-provider-priorities"]').text()).toBe('tm_priority_title')
     const modelInput = wrapper.get('[data-testid="ai-provider-openrouter"]').get('[data-testid="ai-model-openrouter"]')
@@ -76,7 +79,7 @@ describe('Settings > AI configuration', () => {
     wrapper.unmount()
   })
 
-  it('passes read-only settings permission to task priorities', async () => {
+  it('passes read-only AI configuration permission to task priorities', async () => {
     mocks.canEdit.mockReturnValue(false)
     const wrapper = await mountSettings()
     expect(wrapper.getComponent(TaskModelsPanel).props('canEdit')).toBe(false)

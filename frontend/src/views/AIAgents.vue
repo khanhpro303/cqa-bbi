@@ -1,12 +1,12 @@
 <template>
   <div>
     <div class="d-flex align-center flex-wrap ga-2 mb-2">
-      <h1 class="text-h5 font-weight-bold">{{ $t('nav_ai_agents') }}</h1>
-      <v-chip v-if="loaded" size="small" :color="settings.enabled ? 'success' : 'grey'" variant="tonal" data-testid="agents-state-chip">
+      <h1 class="text-h5 font-weight-bold">{{ $t(salesPage ? 'ag_tab_missions' : 'nav_ai_agents') }}</h1>
+      <v-chip v-if="loaded && canViewAgentsCore" size="small" :color="settings.enabled ? 'success' : 'grey'" variant="tonal" data-testid="agents-state-chip">
         {{ settings.enabled ? $t('ag_switch_on') : $t('ag_switch_off') }}
       </v-chip>
     </div>
-    <div class="text-grey-darken-1 mb-4">{{ $t('ag_page_desc') }}</div>
+    <div v-if="!salesPage" class="text-grey-darken-1 mb-4">{{ $t('ag_page_desc') }}</div>
 
     <v-alert v-if="loadError" type="error" variant="tonal" class="mb-4">
       {{ loadError }}
@@ -37,13 +37,13 @@
         <v-icon start size="small">mdi-connection</v-icon>{{ $t('ag_tab_channels') }}
         <v-chip size="x-small" class="ml-2" variant="tonal">{{ channelRows.length }}</v-chip>
       </v-tab>
-      <v-tab v-if="canViewMissions" value="missions" data-testid="tab-missions">
+      <v-tab v-if="salesPage && canViewMissions" value="missions" data-testid="tab-missions">
         <v-icon start size="small">mdi-flag-checkered</v-icon>{{ $t('ag_tab_missions') }}
       </v-tab>
       <v-tab v-if="canTestSales" value="sales-test" data-testid="tab-sales-test">
         <v-icon start size="small">mdi-chat-processing-outline</v-icon>{{ $t('ag_tab_sales_test') }}
       </v-tab>
-      <v-tab v-if="authStore.canView('settings')" value="models" data-testid="tab-models">
+      <v-tab v-if="!salesPage && authStore.canView('ai_configuration')" value="models" data-testid="tab-models">
         <v-icon start size="small">mdi-tune-variant</v-icon>{{ $t('ag_tab_models') }}
       </v-tab>
     </v-tabs>
@@ -52,10 +52,10 @@
 
     <!-- Task models: also used by the AI Engine bot, so it works with agents off -->
     <TaskModelsPanel
-      v-if="tab === 'models' && authStore.canView('settings')"
+      v-if="tab === 'models' && authStore.canView('ai_configuration')"
       :key="tenantId"
       :tenant-id="tenantId"
-      :can-edit="authStore.canEdit('settings')"
+      :can-edit="authStore.canEdit('ai_configuration')"
       :agents="agents"
       @notify="showSnack"
       @open-agent="openAgent"
@@ -293,6 +293,7 @@
     </v-card>
 
     <AgentEditorDialog
+      :can-preview="authStore.canView('ai_engines')"
       v-model="agentDialog"
       :tenant-id="tenantId"
       :agent-id="editingAgentId"
@@ -320,14 +321,14 @@
       @notify="showSnack"
     />
 
-    <TeamTestDialog v-model="testDialog" :tenant-id="tenantId" :team="testingTeam" :can-staff="canSwitch" />
+    <TeamTestDialog v-model="testDialog" :tenant-id="tenantId" :team="testingTeam" :can-staff="isManager && canEdit" />
 
     <v-snackbar v-model="snackbar" :color="snackColor" timeout="3500">{{ snackText }}</v-snackbar>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '../api'
@@ -352,13 +353,15 @@ const { t } = useI18n()
 const authStore = useAuthStore()
 const tenantId = computed(() => route.params.tenantId as string)
 
-const canEdit = computed(() => authStore.canEdit('ai_agents'))
-const canSwitch = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms?.role || ''))
+const salesPage = computed(() => route.name === 'sales-missions')
+const canEdit = computed(() => !salesPage.value && authStore.canEdit('ai_agent_management'))
+const isManager = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
+const canSwitch = computed(() => isManager.value && canEdit.value && authStore.canView('ai_engines'))
 // Sales agents and sales missions have their own permissions: a sales lead
 // may run them without seeing the other agents.
-const canViewAgentsCore = computed(() => authStore.canView('ai_agents'))
-const canEditSales = computed(() => authStore.canEdit('sales_agents'))
-const canViewAgents = computed(() => canViewAgentsCore.value || authStore.canView('sales_agents'))
+const canViewAgentsCore = computed(() => !salesPage.value && authStore.canView('ai_agent_management'))
+const canEditSales = computed(() => !salesPage.value && authStore.canEdit('sales_agent_management'))
+const canViewAgents = computed(() => !salesPage.value && (canViewAgentsCore.value || authStore.canView('sales_agent_management')))
 const canViewMissions = computed(() => authStore.canView('sales_missions'))
 const canEditMissions = computed(() => authStore.canEdit('sales_missions'))
 const canTestSales = computed(() => canEditSales.value || canEditMissions.value)
@@ -385,7 +388,7 @@ const runtimes = ref<string[]>(['langflow'])
 const agents = ref<Agent[]>([])
 const teams = ref<Team[]>([])
 const refreshChannelAvatars = computed(() =>
-  authStore.canView('ai_agents') && teams.value.some(team => team.channels.some(channel => channel.channel_type === 'personal_zalo_import')),
+  canViewAgentsCore.value && teams.value.some(team => team.channels.some(channel => channel.channel_type === 'personal_zalo_import')),
 )
 const refreshedChannelAvatarUrl = useChannelAvatarRefresh(tenantId, refreshChannelAvatars, 'ai-teams')
 const userNames = ref<Record<string, string>>({})
@@ -589,7 +592,7 @@ async function loadKnowledgeTags() {
 async function reloadData() {
   if (!canViewAgents.value) return
   try {
-    await Promise.all([loadSettings(), loadAgents(), loadTeams()])
+    await Promise.all([loadAgents(), loadTeams(), ...(canViewAgentsCore.value ? [loadSettings()] : [])])
   } catch {
     showSnack(t('ag_load_failed'), 'error')
   }
@@ -599,7 +602,10 @@ async function loadAll() {
   loading.value = true
   loadError.value = ''
   try {
-    await Promise.all(canViewAgents.value ? [loadSettings(), loadCatalog(), loadAgents(), loadTeams()] : [loadSettings()])
+    await Promise.all([
+      ...(canViewAgentsCore.value ? [loadSettings()] : []),
+      ...(canViewAgents.value ? [loadCatalog(), loadAgents(), loadTeams()] : []),
+    ])
     loaded.value = true
   } catch {
     loadError.value = t('ag_load_failed')
@@ -616,18 +622,19 @@ watch(tab, v => {
   if (route.query?.tab !== v) router.replace({ query: { ...route.query, tab: v } })
 })
 
-onMounted(() => {
+watch(() => [route.name, route.query?.tab, canViewAgents.value, canViewAgentsCore.value, canViewMissions.value, canTestSales.value,
+  authStore.canView('ai_configuration')], () => {
   const visible: Tab[] = [
-    ...(canViewAgents.value ? ['agents', 'teams'] as Tab[] : []),
+    ...(!salesPage.value && canViewAgents.value ? ['agents', 'teams'] as Tab[] : []),
     ...(canViewAgentsCore.value ? ['channels'] as Tab[] : []),
-    ...(canViewMissions.value ? ['missions'] as Tab[] : []),
+    ...(salesPage.value && canViewMissions.value ? ['missions'] as Tab[] : []),
     ...(canTestSales.value ? ['sales-test'] as Tab[] : []),
-    ...(authStore.canView('settings') ? ['models'] as Tab[] : []),
+    ...(!salesPage.value && authStore.canView('ai_configuration') ? ['models'] as Tab[] : []),
   ]
   const q = route.query?.tab as Tab | undefined
   tab.value = q && visible.includes(q) ? q : visible[0] || 'agents'
-  loadAll()
-})
+}, { immediate: true })
+watch(() => [route.name, canViewAgents.value, canViewAgentsCore.value], loadAll, { immediate: true })
 
 defineExpose({ settings, agents, teams, channelRows, teamItems, setChannelTeam, openAgent, openTeam, reloadData, tab })
 </script>

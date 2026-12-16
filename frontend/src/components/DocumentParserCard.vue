@@ -13,11 +13,11 @@
 
     <v-row dense>
       <v-col cols="12" md="7">
-        <v-text-field v-model="form.api_url" :label="$t('dp_url')" :placeholder="state.default_api_url" :hint="$t('dp_url_hint')" persistent-hint density="compact" />
+        <v-text-field :readonly="readonly" v-model="form.api_url" :label="$t('dp_url')" :placeholder="state.default_api_url" :hint="$t('dp_url_hint')" persistent-hint density="compact" />
       </v-col>
       <v-col cols="12" md="5">
         <v-text-field
-          v-model="form.api_key"
+          :readonly="readonly" v-model="form.api_key"
           :label="$t('dp_key')"
           :placeholder="state.has_key ? '••••••••' : ''"
           :hint="state.has_key ? $t('dp_key_saved') : ''"
@@ -28,10 +28,10 @@
         />
       </v-col>
       <v-col cols="12" md="6">
-        <v-select v-model="form.strategy" :items="strategies" :label="$t('dp_strategy')" density="compact" :hint="$t('dp_strategy_hint')" persistent-hint />
+        <v-select :readonly="readonly" v-model="form.strategy" :items="strategies" :label="$t('dp_strategy')" density="compact" :hint="$t('dp_strategy_hint')" persistent-hint />
       </v-col>
       <v-col cols="12" md="6">
-        <v-text-field v-model="form.languages" :label="$t('dp_languages')" placeholder="vie,eng" density="compact" :hint="$t('dp_languages_hint')" persistent-hint />
+        <v-text-field :readonly="readonly" v-model="form.languages" :label="$t('dp_languages')" placeholder="vie,eng" density="compact" :hint="$t('dp_languages_hint')" persistent-hint />
       </v-col>
     </v-row>
 
@@ -39,7 +39,7 @@
       {{ testResult.ok ? $t('dp_test_ok') : testResult.message }}
     </v-alert>
 
-    <div class="d-flex flex-wrap ga-2 mt-4">
+    <div v-if="!readonly" class="d-flex flex-wrap ga-2 mt-4">
       <v-btn v-if="state.has_key" variant="text" color="error" @click="save(true)">{{ $t('dp_clear_key') }}</v-btn>
       <v-spacer />
       <v-btn variant="outlined" :loading="testing" :disabled="!state.enabled" @click="test">{{ $t('dp_test') }}</v-btn>
@@ -52,7 +52,7 @@
 import { onMounted, ref } from 'vue'
 import api from '../api'
 
-const props = defineProps<{ tenantId: string }>()
+const props = defineProps<{ tenantId: string; readonly?: boolean }>()
 
 interface ParserState {
   api_url: string
@@ -87,6 +87,7 @@ async function load() {
 }
 
 async function save(clearKey: boolean) {
+  if (props.readonly) return
   saving.value = true
   testResult.value = null
   try {
@@ -100,6 +101,7 @@ async function save(clearKey: boolean) {
 }
 
 async function test() {
+  if (props.readonly) return
   testing.value = true
   testResult.value = null
   try {

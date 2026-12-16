@@ -619,15 +619,16 @@ const navItems = computed(() => {
     { icon: 'mdi-text-box-search', label: 'activity_logs', route: `${base}/activity-logs`, exact: false, perm: 'logs' },
     { icon: 'mdi-currency-usd', label: 'cost_logs', route: `${base}/cost-logs`, exact: false, perm: 'logs' },
     { icon: 'mdi-bell-ring', label: 'nav_notification_logs', route: `${base}/notifications`, exact: false, perm: null, anyPerm: ['jobs', 'logs'] },
-    { icon: 'mdi-api', label: 'nav_mcp', route: `${base}/mcp`, exact: false, perm: 'settings' },
-    { icon: 'mdi-brain', label: 'nav_ai_engines', route: `${base}/ai-engines`, exact: false, perm: 'settings' },
-    { icon: 'mdi-account-network-outline', label: 'nav_ai_agents', route: `${base}/ai-agents`, exact: false, perm: null, anyPerm: ['ai_agents', 'sales_agents', 'sales_missions'] },
+    { icon: 'mdi-api', label: 'nav_mcp', route: `${base}/mcp`, exact: false, perm: null, anyPerm: ['settings', 'ai_agent_management'] },
+    { icon: 'mdi-brain', label: 'nav_ai_engines', route: `${base}/ai-engines`, exact: false, perm: 'ai_engines' },
+    { icon: 'mdi-account-network-outline', label: 'nav_ai_agents', route: `${base}/ai-agents`, exact: false, perm: null, anyPerm: ['ai_agent_management', 'sales_agent_management'] },
+    { icon: 'mdi-flag-checkered', label: 'ag_tab_missions', route: `${base}/sales-missions`, exact: false, perm: 'sales_missions' },
     { icon: 'mdi-lightbulb-on-outline', label: 'nav_recommendations', route: `${base}/recommendations`, exact: false, perm: 'ai_agents' },
     { icon: 'mdi-book-open-variant', label: 'nav_knowledge', route: `${base}/knowledge`, exact: false, perm: 'knowledge' },
     { icon: 'mdi-account-box-multiple', label: 'nav_crm', route: `${base}/crm`, exact: false, perm: null, anyPerm: ['crm', 'orders'] },
     { icon: 'mdi-truck-fast-outline', label: 'nav_dropship', route: `${base}/dropship`, exact: false, perm: 'orders', requiresDropship: true },
     { icon: 'mdi-account-group', label: 'nav_users', route: `${base}/users`, exact: false, perm: 'settings' },
-    { icon: 'mdi-cog', label: 'nav_settings', route: `${base}/settings`, exact: false, perm: 'settings' },
+    { icon: 'mdi-cog', label: 'nav_settings', route: `${base}/settings`, exact: false, perm: null, anyPerm: ['settings', 'ai_configuration'] },
   ]
   return all.filter(item => (!item.requiresDropship || authStore.tenantPerms.dropshipEnabled) &&
     (!item.perm || authStore.canView(item.perm)) &&

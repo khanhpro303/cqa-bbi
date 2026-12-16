@@ -377,7 +377,7 @@
           <pre v-if="previewText" class="fixed-format pa-3 rounded" data-testid="task-prompt-full-preview">{{ previewText }}</pre>
         </v-card-text>
         <v-card-actions>
-          <v-btn v-if="canWrite" color="primary" variant="tonal" :to="`/${tenantId}/ai-agents`" prepend-icon="mdi-flask-outline">{{ $t('task_prompt_try_agents') }}</v-btn>
+          <v-btn v-if="canWrite && canOpenAgents" color="primary" variant="tonal" :to="`/${tenantId}/ai-agents`" prepend-icon="mdi-flask-outline">{{ $t('task_prompt_try_agents') }}</v-btn>
           <v-spacer /><v-btn variant="outlined" @click="previewOpen = false">{{ $t('cm_close') }}</v-btn>
         </v-card-actions>
       </v-card>
@@ -454,7 +454,7 @@ interface PromptRuleRevision {
   rule: CustomPromptRule
 }
 
-const props = defineProps<{ tenantId: string }>()
+const props = defineProps<{ tenantId: string; canOpenAgents?: boolean }>()
 const { t } = useI18n()
 
 const prompts = ref<TaskPrompt[]>([])

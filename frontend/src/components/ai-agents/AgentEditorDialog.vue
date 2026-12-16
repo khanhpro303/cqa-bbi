@@ -209,7 +209,7 @@
             <div class="field-hint mb-1">{{ $t('ag_tools_hint') }}</div>
             <div class="field-hint mb-3 d-flex align-center flex-wrap ga-2">
               <span>{{ $t('ag_tools_prompt_hint', { count: sharedRules.length }) }}</span>
-              <v-btn size="x-small" variant="tonal" color="primary" prepend-icon="mdi-eye-outline" data-testid="agent-prompt-preview" @click="promptPreviewOpen = true">
+              <v-btn size="x-small" variant="tonal" color="primary" prepend-icon="mdi-eye-outline" v-if="canPreview" data-testid="agent-prompt-preview" @click="promptPreviewOpen = true">
                 {{ $t('ag_prompt_preview_open') }}
               </v-btn>
             </div>
@@ -540,7 +540,7 @@
           </template>
           {{ $t('ag_delete_in_team', { teams: teamNames.join(', ') }) }}
         </v-tooltip>
-        <v-btn variant="text" prepend-icon="mdi-eye-outline" data-testid="agent-prompt-preview-footer" @click="promptPreviewOpen = true">{{ $t('ag_prompt_preview_open') }}</v-btn>
+        <v-btn variant="text" prepend-icon="mdi-eye-outline" v-if="canPreview" data-testid="agent-prompt-preview-footer" @click="promptPreviewOpen = true">{{ $t('ag_prompt_preview_open') }}</v-btn>
         <v-spacer />
         <v-btn variant="outlined" class="footer-btn" @click="requestClose">{{ readonly ? $t('ag_close') : $t('cancel') }}</v-btn>
         <v-btn v-if="!readonly" color="primary" variant="flat" class="footer-btn" :loading="saving" :disabled="loading" data-testid="agent-save" @click="save">{{ $t('save') }}</v-btn>
@@ -596,6 +596,7 @@ import {
 } from './agentRules'
 
 const props = defineProps<{
+  canPreview?: boolean
   modelValue: boolean
   tenantId: string
   // Empty for a new agent.

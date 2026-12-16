@@ -31,7 +31,7 @@ beforeEach(() => {
   mocks.auth.tenantPerms.role = 'admin'
   mocks.auth.canEdit.mockReturnValue(true)
   mocks.auth.canView.mockReturnValue(true)
-  mocks.get.mockReset().mockImplementation(async (url: string) => ({ data: url.endsWith('/runs') ? history : url.endsWith('/settings') ? { settings: { ai_provider: 'openai', ai_model: 'gpt-5-mini' } } : structuredClone(results) }))
+  mocks.get.mockReset().mockImplementation(async (url: string) => ({ data: url.endsWith('/runs') ? history : url.endsWith('/ai-status') ? { provider: 'openai', model: 'gpt-5-mini' } : structuredClone(results) }))
   mocks.jobs.jobs = reactive([])
   mocks.jobs.fetchJobs.mockReset().mockResolvedValue(undefined)
   mocks.jobs.deleteJob.mockReset().mockResolvedValue(undefined)
@@ -140,7 +140,7 @@ describe('product aggregation monitoring and provenance', () => {
     expect(wrapper.get('.history-table').text()).toContain('5 giây')
   })
   it('distinguishes pending results and runs with the current source snapshot', async () => {
-    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/runs') ? [] : url.endsWith('/settings') ? {} : { ...results, status: 'pending', grouping_ready: false, groups: [] } }))
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/runs') ? [] : url.endsWith('/ai-status') ? {} : { ...results, status: 'pending', grouping_ready: false, groups: [] } }))
     mocks.post.mockResolvedValue({ data: { enabled: true, groups: results.groups } })
     const wrapper = render(ProductGroupingJob, { job, tenantId: 'tenant-a' })
     await flushPromises()
@@ -179,7 +179,7 @@ describe('product aggregation monitoring and provenance', () => {
     expect(wrapper.get('.history-table').text()).toContain('run-error')
   })
   it('reports unavailable persisted results instead of a false run success', async () => {
-    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/runs') ? [] : url.endsWith('/settings') ? {} : { ...results, status: 'pending', grouping_ready: false, groups: [] } }))
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/runs') ? [] : url.endsWith('/ai-status') ? {} : { ...results, status: 'pending', grouping_ready: false, groups: [] } }))
     mocks.post.mockResolvedValue({ data: { enabled: true } })
     const wrapper = render(ProductGroupingJob, { job, tenantId: 'tenant-a' })
     await flushPromises()
@@ -190,7 +190,7 @@ describe('product aggregation monitoring and provenance', () => {
   })
   it('renders omitted keyword provenance while excluding it from product totals', async () => {
     const omitted = { name: '', members: ['LS2'], count: 1, sources: [{ ...results.groups[0]!.sources[0]!, matched_products: [{ name: 'LS2', evidence: 'Shop có mũ LS2 không?' }] }] }
-    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/runs') ? [] : url.endsWith('/settings') ? {} : { ...results, groups: [omitted] } }))
+    mocks.get.mockImplementation(async (url: string) => ({ data: url.endsWith('/runs') ? [] : url.endsWith('/ai-status') ? {} : { ...results, groups: [omitted] } }))
     const wrapper = render(ProductGroupingJob, { job, tenantId: 'tenant-a' })
     await flushPromises()
     expect(wrapper.get('.scorecards').text()).toContain('Sản phẩm đã tổng hợp0')
@@ -200,7 +200,7 @@ describe('product aggregation monitoring and provenance', () => {
   })
   it('discards stale results after switching tenant and task', async () => {
     let resolveOld!: (value: any) => void
-    mocks.get.mockImplementation((url: string) => url.includes('tenant-a') && url.endsWith('product-grouping-results') ? new Promise(resolve => { resolveOld = resolve }) : Promise.resolve({ data: url.endsWith('/runs') ? [] : url.endsWith('/settings') ? {} : { ...results, groups: [], product_names: [], excluded_product_names: [] } }))
+    mocks.get.mockImplementation((url: string) => url.includes('tenant-a') && url.endsWith('product-grouping-results') ? new Promise(resolve => { resolveOld = resolve }) : Promise.resolve({ data: url.endsWith('/runs') ? [] : url.endsWith('/ai-status') ? {} : { ...results, groups: [], product_names: [], excluded_product_names: [] } }))
     const wrapper = render(ProductGroupingJob, { job, tenantId: 'tenant-a' })
     await wrapper.setProps({ tenantId: 'tenant-b', job: { ...job, id: 'new-job' } })
     await flushPromises()

@@ -15,6 +15,7 @@ func TestSePayMCPAdminRoutesRequireTenantRole(t *testing.T) {
 	tenant := router.Group("/tenants/:tenantId", func(c *gin.Context) {
 		c.Set("tenant_id", c.Param("tenantId"))
 		c.Set("tenant_role", c.GetHeader("Role"))
+		c.Set("tenant_permissions", c.GetHeader("Permissions"))
 		c.Set("user_id", "admin-fixture")
 	})
 	RegisterSePayMCPAdminRoutes(tenant, &config.Config{})
@@ -38,6 +39,7 @@ func TestSePayMCPAdminRoutesRequireTenantRole(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/tenants/workspace/ai-agents/sepay/callback",
 		strings.NewReader(`{"code":"fixture","state":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","iss":"https://other.example.com"}`))
 	request.Header.Set("Role", "admin")
+	request.Header.Set("Permissions", `{"ai_engines":"rw"}`)
 	request.Header.Set("Content-Type", "application/json")
 	result := httptest.NewRecorder()
 	router.ServeHTTP(result, request)

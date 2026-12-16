@@ -79,14 +79,14 @@ func RequireRole(roles ...string) gin.HandlerFunc {
 	}
 }
 
-// HasPermission reports whether a tenant role + member permissions JSON grant
-// action on resource. Owner and admin always pass. resource is one of
-// models.MemberPermissionGroups; action is "r", "w" or "d".
+// HasPermission evaluates a workspace grant. Admin bypasses ordinary permissions;
+// protected AI resources require an explicit grant for both Admin and Member.
 func HasPermission(role, permissions, resource, action string) bool {
-	if role == "owner" || role == "admin" {
+	protected := models.IsProtectedAIPermission(resource)
+	if role == "owner" || (role == "admin" && !protected) {
 		return true
 	}
-	if role != "member" || permissions == "" {
+	if (role != "member" && role != "admin") || permissions == "" {
 		return false
 	}
 	var permMap map[string]string
@@ -94,6 +94,10 @@ func HasPermission(role, permissions, resource, action string) bool {
 		return false
 	}
 	resourcePerms, ok := permMap[resource]
+	if protected {
+		return (action == "r" && resourcePerms == "r") ||
+			((action == "r" || action == "w") && resourcePerms == "rw")
+	}
 	return ok && containsChar(resourcePerms, action)
 }
 
@@ -109,29 +113,10 @@ func IsTenantManager(c *gin.Context) bool {
 	return role == "owner" || role == "admin"
 }
 
-// RequirePermission checks role (owner/admin always pass) or member permission for a resource+action.
-// resource: one of models.MemberPermissionGroups
-// action: "r" (read), "w" (write), "d" (delete)
+// RequirePermission protects a route with the same policy as handler-level checks.
 func RequirePermission(resource, action string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		role := GetTenantRole(c)
-		// Owner and admin always have full access
-		if role == "owner" || role == "admin" {
-			c.Next()
-			return
-		}
-		// Member: check permissions JSON
-		perms := c.GetString("tenant_permissions")
-		if perms == "" {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "no_permissions"})
-			return
-		}
-		var permMap map[string]string
-		if err := json.Unmarshal([]byte(perms), &permMap); err != nil {
-			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "invalid_permissions"})
-			return
-		}
-		if !HasPermission(role, perms, resource, action) {
+		if !HasTenantPermission(c, resource, action) {
 			log.Printf("[security] permission denied: user=%s resource=%s action=%s path=%s", GetUserID(c), resource, action, c.Request.URL.Path)
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "permission_denied"})
 			return

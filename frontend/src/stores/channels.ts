@@ -12,6 +12,7 @@ export interface Channel {
   is_active: boolean
   supports_auto_reply: boolean
   auto_reply_enabled: boolean
+  has_legacy_langflow_override?: boolean
   metadata: string
   last_sync_at: string | null
   last_sync_status: string

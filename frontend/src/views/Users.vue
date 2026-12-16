@@ -126,10 +126,11 @@
                     @click="openStaffTaskSettings(u)"
                   />
                   <v-btn
-                    v-if="canManageMembers && u.role === 'member' && u.user_id !== authStore.user?.id"
+                    v-if="canManageMembers && (u.role === 'member' || (isOwner && u.role === 'admin')) && u.user_id !== authStore.user?.id"
                     icon="mdi-shield-edit"
                     size="small"
                     variant="text"
+                    :data-testid="`user-permissions-${u.user_id}`"
                     @click="openPermissions(u)"
                     title="Phân quyền"
                   />
@@ -301,10 +302,11 @@
             <v-text-field v-model="inviteForm.password" :label="$t('password')" type="password" class="mb-2" :rules="[v => !!v || $t('validation_required'), v => v.length >= 6 || $t('password_too_short')]" />
             <v-select v-model="inviteForm.role" :items="inviteRoleOptions" :label="$t('role')" class="mb-2" />
 
-            <!-- Member permissions -->
-            <div v-if="inviteForm.role === 'member'" class="mt-2">
+            <div v-if="inviteForm.role === 'member' || isOwner" class="mt-2">
               <div class="text-subtitle-2 mb-2">{{ $t('permissions') }}</div>
+              <p v-if="inviteForm.role === 'admin'" class="text-body-2 text-medium-emphasis mb-3">{{ $t('users_admin_ai_grants') }}</p>
               <v-select
+                v-if="inviteForm.role === 'member'"
                 :model-value="matchingPreset(inviteForm.permissions)"
                 :items="presetOptions"
                 label="Mẫu phân quyền"
@@ -316,10 +318,10 @@
               <v-table density="compact">
                 <thead><tr><th>{{ $t('feature') }}</th><th>{{ $t('view') }}</th><th>{{ $t('edit') }}</th></tr></thead>
                 <tbody>
-                  <tr v-for="feat in permissionFeatures" :key="feat.key">
+                  <tr v-for="feat in permissionFeatures(inviteForm.role)" :key="feat.key">
                     <td class="text-body-2" :title="feat.hint">{{ feat.label }}</td>
-                    <td><v-checkbox-btn v-model="inviteForm.permissions[feat.key]" true-value="r" false-value="" density="compact" /></td>
-                    <td><v-checkbox-btn v-model="inviteForm.permissions[feat.key]" true-value="rw" :false-value="inviteForm.permissions[feat.key] === 'rw' ? 'r' : ''" density="compact" /></td>
+                    <td><v-checkbox-btn :aria-label="`${feat.label} — ${$t('view')}`" :model-value="inviteForm.permissions[feat.key].includes('r')" @update:model-value="setPermission(inviteForm.permissions, feat.key, 'r', $event === true)" density="compact" /></td>
+                    <td><v-checkbox-btn :aria-label="`${feat.label} — ${$t('edit')}`" :model-value="inviteForm.permissions[feat.key].includes('w')" @update:model-value="setPermission(inviteForm.permissions, feat.key, 'w', $event === true)" density="compact" /></td>
                   </tr>
                 </tbody>
               </v-table>
@@ -493,7 +495,9 @@
       <v-card>
         <v-card-title>{{ $t('permissions') }} — {{ permTarget?.name }}</v-card-title>
         <v-card-text>
+          <p v-if="permTarget?.role === 'admin'" class="text-body-2 text-medium-emphasis mb-3">{{ $t('users_admin_ai_grants') }}</p>
           <v-select
+            v-if="permTarget?.role === 'member'"
             :model-value="matchingPreset(editPerms)"
             :items="presetOptions"
             label="Mẫu phân quyền"
@@ -505,10 +509,10 @@
           <v-table density="compact">
             <thead><tr><th>{{ $t('feature') }}</th><th>{{ $t('view') }}</th><th>{{ $t('edit') }}</th></tr></thead>
             <tbody>
-              <tr v-for="feat in permissionFeatures" :key="feat.key">
+              <tr v-for="feat in permissionFeatures(permTarget?.role)" :key="feat.key" :data-testid="`permission-${feat.key}`">
                 <td class="text-body-2" :title="feat.hint">{{ feat.label }}</td>
-                <td><v-checkbox-btn v-model="editPerms[feat.key]" true-value="r" false-value="" density="compact" /></td>
-                <td><v-checkbox-btn v-model="editPerms[feat.key]" true-value="rw" :false-value="editPerms[feat.key] === 'rw' ? 'r' : ''" density="compact" /></td>
+                <td><v-checkbox-btn :aria-label="`${feat.label} — ${$t('view')}`" :model-value="editPerms[feat.key].includes('r')" @update:model-value="setPermission(editPerms, feat.key, 'r', $event === true)" density="compact" /></td>
+                <td><v-checkbox-btn :aria-label="`${feat.label} — ${$t('edit')}`" :model-value="editPerms[feat.key].includes('w')" @update:model-value="setPermission(editPerms, feat.key, 'w', $event === true)" density="compact" /></td>
               </tr>
             </tbody>
           </v-table>
@@ -516,7 +520,7 @@
         <v-card-actions>
           <v-spacer />
           <v-btn @click="permDialog = false">{{ $t('cancel') }}</v-btn>
-          <v-btn color="primary" :loading="savingPerms" @click="savePermissions">{{ $t('save_settings') }}</v-btn>
+          <v-btn color="primary" :loading="savingPerms" data-testid="save-user-permissions" @click="savePermissions">{{ $t('save_settings') }}</v-btn>
         </v-card-actions>
       </v-card>
     </v-dialog>
@@ -576,7 +580,8 @@ const isOwner = computed(() => authStore.tenantPerms.role === 'owner')
 const canManageMembers = computed(() => ['owner', 'admin'].includes(authStore.tenantPerms.role))
 function canResetPassword(u: TenantUser): boolean {
   if (u.user_id === authStore.user?.id) return false
-  return isOwner.value || u.role === 'member'
+  return isOwner.value || (canManageMembers.value && u.role === 'member' &&
+    !PERMISSION_GROUPS.some(group => group.protected && parsePermissions(u.permissions)[group.key]))
 }
 const channelStore = useChannelStore()
 const tenantId = computed(() => route.params.tenantId as string)
@@ -682,10 +687,25 @@ const presetOptions = [
 ]
 function applyPreset(target: Record<string, string>, key: string | null) {
   const perms = key ? presetPermissions(key) : null
-  if (perms) Object.assign(target, perms)
+  if (!perms) return
+  for (const group of PERMISSION_GROUPS) {
+    if (!group.protected) target[group.key] = perms[group.key] || ''
+  }
 }
 const createFormRef = ref<any>(null)
-const permissionFeatures = PERMISSION_GROUPS
+function permissionFeatures(role: string | undefined) {
+  if (role !== 'member' && role !== 'admin') return []
+  return PERMISSION_GROUPS.filter(group => group.protected ? isOwner.value : role === 'member')
+}
+
+function editablePermissions(role: string, permissions: Record<string, string>) {
+  return Object.fromEntries(permissionFeatures(role).map(group => [group.key, permissions[group.key] || '']))
+}
+
+function setPermission(permissions: Record<string, string>, key: string, action: 'r' | 'w', enabled: boolean) {
+  if (action === 'w') permissions[key] = enabled ? 'rw' : permissions[key]?.includes('r') ? 'r' : ''
+  else permissions[key] = enabled ? (permissions[key]?.includes('w') ? 'rw' : 'r') : ''
+}
 
 const removeDialog = ref(false)
 const removeTarget = ref<TenantUser | null>(null)
@@ -874,7 +894,7 @@ async function doInvite() {
   try {
     const payload = {
       ...inviteForm.value,
-      permissions: inviteForm.value.role === 'member' ? JSON.stringify(inviteForm.value.permissions) : '',
+      permissions: JSON.stringify(editablePermissions(inviteForm.value.role, inviteForm.value.permissions)),
     }
     await userStore.inviteUser(tenantId.value, payload)
     inviteDialog.value = false
@@ -925,12 +945,9 @@ async function savePermissions() {
   if (!permTarget.value) return
   savingPerms.value = true
   try {
-    await api.put(`/tenants/${tenantId.value}/users/${permTarget.value.user_id}/role`, {
-      role: 'member',
-      permissions: JSON.stringify(editPerms.value),
-    })
-    // Update local
-    permTarget.value.permissions = JSON.stringify(editPerms.value)
+    const target = permTarget.value
+    await userStore.updateRole(tenantId.value, target.user_id, target.role,
+      JSON.stringify(editablePermissions(target.role, editPerms.value)))
     permDialog.value = false
     showSnack('Permissions updated', 'success')
   } catch (err: any) {

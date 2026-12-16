@@ -13,7 +13,11 @@ const { get, put, auth, route } = vi.hoisted(() => ({
   route: { params: { tenantId: 'tenant-a' } },
 }))
 vi.mock('../api', () => ({ default: { get, put } }))
-vi.mock('../stores/auth', () => ({ useAuthStore: () => auth }))
+vi.mock('../stores/auth', () => ({ useAuthStore: () => ({
+  ...auth,
+  canView: (key: string) => key === 'settings' || (key === 'ai_agent_management' && auth.tenantPerms.role === 'admin'),
+  canEdit: (key: string) => key === 'ai_agent_management' && auth.tenantPerms.role === 'admin',
+}) }))
 vi.mock('vue-router', () => ({ useRoute: () => route }))
 
 const stubs = {

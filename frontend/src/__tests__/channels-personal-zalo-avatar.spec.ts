@@ -113,8 +113,8 @@ function mountChannels(channels: Channel[]) {
     if (url === '/tenants/tenant-1/channels') {
       return Promise.resolve({ data: channels })
     }
-    if (url === '/tenants/tenant-1/settings') {
-      return Promise.resolve({ data: { settings: { chatbot_active: 'true' } } })
+    if (url === '/tenants/tenant-1/chatbot/status') {
+      return Promise.resolve({ data: { active: true } })
     }
     return Promise.resolve({ data: {} })
   })

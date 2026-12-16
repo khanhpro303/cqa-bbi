@@ -50,6 +50,7 @@
               </v-expansion-panel-title>
               <v-expansion-panel-text>
                 <v-text-field
+                  :readonly="!canEditProviderCredentials"
                   v-model="drafts[option.value].apiKey"
                   :label="$t(option.value === '9router' ? 'nine_router_api_key' : 'api_key')"
                   :type="drafts[option.value].showKey ? 'text' : 'password'"
@@ -62,6 +63,7 @@
 
                 <template v-if="option.value !== '9router'">
                   <v-switch
+                    :disabled="!canEditProviderCredentials"
                     v-model="drafts[option.value].customUrl"
                     :label="$t('custom_api_url')"
                     color="primary"
@@ -72,6 +74,7 @@
                   <div v-if="!drafts[option.value].customUrl" class="text-caption text-grey mb-2">{{ $t('custom_api_url_hint') }}</div>
                 </template>
                 <v-text-field
+                  :readonly="!canEditProviderCredentials"
                   v-if="option.value === '9router' || drafts[option.value].customUrl"
                   v-model="drafts[option.value].baseUrl"
                   label="Base URL"
@@ -86,6 +89,7 @@
 
                 <v-combobox
                   v-if="option.value === 'openrouter'"
+                  :readonly="!canEditProviderCredentials"
                   :model-value="drafts.openrouter.model"
                   :items="openRouterModelItems"
                   item-title="value"
@@ -111,14 +115,16 @@
                     color="primary"
                     variant="tonal"
                     :loading="drafts[option.value].saving"
-                    :disabled="drafts[option.value].testing"
+                    :disabled="!canEditProviderCredentials || drafts[option.value].testing"
+                    v-if="canEditProviderCredentials"
                     :data-testid="`ai-save-${option.value}`"
                     @click="saveProvider(option.value)"
                   >{{ $t(option.value === '9router' ? 'nine_router_save_connection' : option.value === 'openrouter' ? 'openrouter_save_connection' : 'save_ai_provider_credentials') }}</v-btn>
                   <v-btn
                     variant="outlined"
                     :loading="drafts[option.value].testing"
-                    :disabled="drafts[option.value].saving"
+                    v-if="canEditProviderCredentials"
+                    :disabled="!canEditProviderCredentials || drafts[option.value].saving"
                     :data-testid="`ai-test-${option.value}`"
                     @click="testProvider(option.value)"
                   >{{ $t(option.value === '9router' ? 'ai_test_token' : option.value === 'openrouter' ? 'openrouter_test_model' : 'test_api_key') }}</v-btn>
@@ -182,9 +188,8 @@
           <TaskModelsPanel
             :key="tenantId"
             :tenant-id="tenantId"
-            :can-edit="authStore.canEdit('settings')"
+            :can-edit="canEditAI"
             :credentials="creds"
-            tasks-only
             @notify="(text, color) => showSnack(text, color ?? 'success')"
           />
         </section>
@@ -200,6 +205,7 @@
           <div class="text-subtitle-2 mb-2">Chế độ Batch (tối ưu chi phí)</div>
           <v-switch
             v-model="analysisSettings.batchMode"
+            :disabled="!canEditAI"
             label="Bật chế độ Batch"
             hint="Gom nhiều cuộc chat vào 1 lần gọi AI. Tiết kiệm token nhưng có thể giảm độ chính xác."
             persistent-hint
@@ -210,6 +216,7 @@
           <v-select
             v-if="analysisSettings.batchMode"
             v-model="analysisSettings.batchSize"
+            :readonly="!canEditAI"
             label="Số cuộc chat / batch"
             :items="[3, 5, 10, 15, 20, 30]"
             density="compact"
@@ -217,7 +224,7 @@
             style="max-width: 200px"
           />
 
-          <v-btn color="primary" :loading="savingAnalysis" @click="saveAnalysis">Lưu cài đặt</v-btn>
+          <v-btn v-if="canEditAI" color="primary" :loading="savingAnalysis" @click="saveAnalysis">Lưu cài đặt</v-btn>
         </v-card>
 
         <!-- General -->
@@ -263,7 +270,7 @@
         </v-card>
 
         <v-card v-if="activeTab === 'facebook'" class="pa-4 pa-sm-6">
-          <FacebookAccountManager :active="activeTab === 'facebook'" show-unavailable />
+          <FacebookAccountManager :active="activeTab === 'facebook'" show-unavailable callback-tab="facebook" />
         </v-card>
 
         <NotificationRoutesSettings v-if="activeTab === 'notifications'" :tenant-id="tenantId" />
@@ -324,9 +331,9 @@ const t = i18n.t
 const locale = i18n.locale ?? ref('vi')
 const tenantId = computed(() => route.params.tenantId as string)
 
-const settingsTabs = ['ai', 'analysis', 'notifications', 'sepay', 'work-calendar', 'delivery-geography', 'general', 'facebook']
-const requestedTab = typeof route.query.tab === 'string' && settingsTabs.includes(route.query.tab) ? route.query.tab : ''
-const activeTab = ref(typeof route.query.facebook_link === 'string' ? 'facebook' : requestedTab || 'ai')
+const canViewAI = computed(() => authStore.canView('ai_configuration'))
+const canEditAI = computed(() => authStore.canEdit('ai_configuration'))
+const canEditProviderCredentials = computed(() => authStore.tenantPerms.role === 'owner' && canEditAI.value)
 const providerPriorities = ref<HTMLElement | null>(null)
 const notificationRoutesTabLabel = computed(() => notificationRoutesText(locale.value, 'tab'))
 const snackbar = ref(false)
@@ -335,7 +342,7 @@ const snackColor = ref('success')
 
 const savingGeneral = ref(false)
 
-const tabs = [
+const allTabs = [
   { label: 'ai_config', value: 'ai', icon: 'mdi-robot' },
   { label: 'analysis_settings', value: 'analysis', icon: 'mdi-chart-bar' },
   { label: '', value: 'notifications', icon: 'mdi-bell-cog-outline' },
@@ -345,9 +352,15 @@ const tabs = [
   { label: 'general', value: 'general', icon: 'mdi-cog' },
   { label: 'facebook_account', value: 'facebook', icon: 'mdi-facebook' },
 ]
+const tabs = computed(() => allTabs.filter(tab =>
+  tab.value === 'ai' || tab.value === 'analysis' ? canViewAI.value : authStore.canView('settings'),
+))
+const activeTab = computed(() => {
+  const requested = typeof route.query.facebook_link === 'string' ? 'facebook' : route.query.tab
+  return tabs.value.find(tab => tab.value === requested)?.value || tabs.value[0]?.value
+})
 
 function selectTab(tab: string) {
-  activeTab.value = tab
   void router.replace({ query: { ...route.query, tab }, hash: route.hash })
 }
 
@@ -416,6 +429,7 @@ function failureText(err: any) {
 }
 
 async function saveProvider(provider: AIProvider) {
+  if (!canEditProviderCredentials.value) return
   const draft = drafts[provider]
   const saveTenant = tenantId.value
   if (!draft.apiKey) {
@@ -471,6 +485,7 @@ async function saveProvider(provider: AIProvider) {
 // "Kiểm tra key": a one-line call to the provider. For 9router the check is
 // listing the routes of the saved connection, which needs no model ID.
 async function testProvider(provider: AIProvider) {
+  if (!canEditProviderCredentials.value) return
   const draft = drafts[provider]
   if (!draft.apiKey) {
     showSnack('Vui lòng nhập API Key', 'error')
@@ -663,7 +678,7 @@ function showSnack(text: string, color: string) {
 }
 
 async function loadTenantSettings() {
-  if (!await loadSettings()) return
+  if (!await loadSettings() || !canViewAI.value) return
   // Open the default provider so its key is one click away.
   openProviders.value = [creds.defaultProvider]
   loadOpenRouterModels(tenantId.value)

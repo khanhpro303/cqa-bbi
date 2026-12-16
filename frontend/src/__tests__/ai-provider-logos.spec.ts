@@ -263,9 +263,11 @@ describe('AI provider brand logos', () => {
       return { data: {} }
     })
 
+    const pinia = createPinia()
+    useAuthStore(pinia).tenantPerms = { role: 'owner', permissions: {} }
     const wrapper = mount(Settings, {
       global: {
-        plugins: [createPinia()],
+        plugins: [pinia],
         mocks: { $t: (key: string) => key },
         stubs: { ...commonStubs, FacebookAccountManager: PassThrough },
       },
@@ -497,7 +499,7 @@ describe('AI provider brand logos', () => {
       if (url.endsWith('/channels')) return { data: [] }
       if (url.endsWith('/users')) return { data: [] }
       if (url.endsWith('/knowledge/tags')) return { data: { tags: [] } }
-      if (url.endsWith('/settings')) return { data: { settings: { ai_provider: 'openrouter', ai_model: 'meta/llama:free' } } }
+      if (url.endsWith('/ai-status')) return { data: { provider: 'openrouter', model: 'meta/llama:free' } }
       if (url.endsWith('/runs')) return { data: [] }
       return {
         data: {
