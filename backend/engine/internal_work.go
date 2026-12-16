@@ -85,17 +85,6 @@ const internalWorkInstructions = `Phân loại lượt chat hiện tại cho dan
 const internalWorkDecisionFormat = `Chỉ dùng update khi hệ thống đã xác minh một việc đang mở qua mã tiếp nhận trong tin gốc hoặc reply Zalo đã lưu liên kết, và nội dung thực sự tiếp nối việc đó. Dùng đúng chỉ số được xác minh; cùng nhóm, người nhắn, chủ đề hay việc gần nhất chưa đủ căn cứ. Tin “gửi lại nón này” không nối tiếp việc “đổi áo Apollo Man XL”. Khi tin cần nhân viên xử lý nhưng không xác định được việc cũ hoặc nội dung mâu thuẫn, chọn create và chỉ dùng dữ kiện của lượt mới. Một lượt gom có vấn đề độc lập không được dùng để cập nhật việc cũ.
 Trả đúng một JSON object {"action":"create|update|ignore","existing":0,"assignee":0,"assignment_evidence":"","prior_evidence":"","title":"","detail":"","evidence":""}. Dùng 0 khi không chọn.`
 
-const internalWorkTitleInstructions = `Đặt tên ngắn gọn cho một đầu việc nội bộ CQA từ tin nhắn hội thoại.
-- Trả về DUY NHẤT một cụm tên việc tiếng Việt rõ nghĩa, dạng hành động/nhiệm vụ (4–12 từ, tối đa 90 ký tự), ví dụ: "Thêm 1 quần vào đơn CTKM 2 món", "Kiểm tra hỗ trợ đơn chờ lâu", "Chốt đơn đặt thêm bao tay đủ 20tr".
-- Chỉ dùng thông tin có thật trong tin nhắn hoặc gợi ý xử lý.
-- Tuyệt đối không chép nguyên văn câu trò chuyện, không giữ lời chào/xưng hô ("cho anh", "em ơi", "em xem", "mình", "bé", "nhé", "nha", "ạ") hay @tag, không thêm dấu ngoặc kép hay tiền tố như "Tên việc:".`
-
-const internalWorkCopyInstructions = `Tóm tắt ngắn gọn một đầu việc nội bộ CQA từ tin nhắn hội thoại.
-Trả về DUY NHẤT một JSON object {"title":"...","detail":"..."}:
-- "title": cụm tên đầu việc tiếng Việt rõ hành động (4–12 từ, tối đa 90 ký tự), ví dụ "Thêm 1 quần vào đơn CTKM 2 món", "Kiểm tra găng Rust Man mất 1 chiếc", "Chốt đơn bao tay đủ 20tr".
-- "detail": 1–2 câu rõ ràng mô tả việc nhân viên cần kiểm tra hoặc xử lý (giữ đủ tên sản phẩm, số lượng, mã hóa đơn/đơn hàng, tình trạng nếu có).
-- Chỉ dùng dữ kiện có thật trong tin nhắn; không giữ lời chào/xưng hô ("cho anh", "em ơi", "em xem", "mình", "nhé", "nha", "ạ") hay @tag.`
-
 type internalWorkCopySummary struct {
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
@@ -691,14 +680,15 @@ func runInternalWorkCopySummarizer(ctx context.Context, turn InternalWorkTurn, i
 		fmt.Fprintln(&input, turn.ReplyContext)
 	}
 	wantDetail := includeDetail && strings.TrimSpace(turn.StaffAction) == ""
-	instructions := internalWorkTitleInstructions
 	if wantDetail {
-		instructions = internalWorkCopyInstructions
+		fmt.Fprintln(&input, "Cần trả về: tên việc và chi tiết")
+	} else {
+		fmt.Fprintln(&input, "Cần trả về: chỉ tên việc")
 	}
 	modelCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	response, err := provider.Client.AnalyzeChat(modelCtx, instructions, input.String())
-	RecordAITask(ctx, turn.TenantID, PromptGroupClassifier, provider, response, err)
+	response, err := provider.Client.AnalyzeChat(modelCtx, TaskPromptText(turn.TenantID, PromptInternalWorkTitle), input.String())
+	RecordAITask(ctx, turn.TenantID, PromptInternalWorkTitle, provider, response, err)
 	if err != nil {
 		return internalWorkCopySummary{}
 	}
@@ -744,7 +734,7 @@ func sanitizeInternalWorkTitle(raw string) string {
 		line = strings.TrimSpace(line)
 		line = strings.TrimPrefix(line, "- ")
 		line = strings.TrimPrefix(line, "* ")
-		for _, prefix := range []string{"Tên việc:", "Tiêu đề:", "Việc cần làm:", "Title:"} {
+		for _, prefix := range []string{"Tên việc:", "Tên khiếu nại:", "Tên:", "Tiêu đề:", "Việc cần làm:", "Title:"} {
 			if len(line) >= len(prefix) && strings.EqualFold(line[:len(prefix)], prefix) {
 				line = strings.TrimSpace(line[len(prefix):])
 			}
