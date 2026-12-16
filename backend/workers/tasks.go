@@ -28,6 +28,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/chatmemory"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
+	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -586,6 +587,26 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 
 		// Setup Zalo adapter for replies
 		adapter := zalotoken.NewAdapter(matchedChannel.ID, zaloCreds, cfg.EncryptionKey)
+		boundOAID := firstNonBlank(zaloCreds.OAId, matchedChannel.ExternalID)
+		privateOnly, err := crmowners.PrivateOnlyGuest(ctx, db.DB, *matchedChannel, payload.Sender.ID)
+		if err != nil {
+			return fmt.Errorf("check private-only Zalo OA recipient: %w", err)
+		}
+		if privateOnly && resolvedGroup != nil {
+			if !payload.SignatureVerified || !validZaloOAReplyScope(zaloCreds, boundOAID, resolvedGroup.ZaloGroupID, payload) {
+				return nil
+			}
+			var approved int64
+			if err := db.DB.WithContext(ctx).Model(&models.ZaloCustomer{}).
+				Where("tenant_id = ? AND zalo_user_id = ? AND status = ? AND zalo_oa_channel_id = ? AND zalo_oa_account_id = ?",
+					matchedChannel.TenantID, payload.Sender.ID, crmowners.Approved, matchedChannel.ID, boundOAID).
+				Count(&approved).Error; err != nil {
+				return fmt.Errorf("verify private-only recipient for Zalo OA group: %w", err)
+			}
+			if approved == 0 {
+				return nil
+			}
+		}
 		if err := captureCampaignFollowUpReply(ctx, payload, matchedChannel, resolvedGroup, zaloCreds); err != nil {
 			log.Printf("[campaign-follow-up] could not record customer reply for tenant %s: %v", matchedChannel.TenantID, err)
 		}
@@ -615,6 +636,9 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// this runs before the auto-reply gate below.
 		// 1. Check for verification token command: "verify <token>"
 		if strings.HasPrefix(strings.ToLower(userText), "verify ") {
+			if privateOnly && (!payload.SignatureVerified || !validZaloOAReplyScope(zaloCreds, boundOAID, "", payload)) {
+				return nil
+			}
 			token := strings.TrimSpace(userText[7:])
 			if token != "" && verifyAttemptsExceeded(ctx, matchedChannel.TenantID, payload.Sender.ID) {
 				log.Printf("[verify] too many wrong codes from Zalo user %s (tenant %s); ignoring this attempt", payload.Sender.ID, matchedChannel.TenantID)
@@ -648,7 +672,8 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 						// A code links ONE Zalo account. Without this check anyone who
 						// got hold of an approved customer's code could send it and take
 						// over that customer's identity (orders, debt, profile).
-						if customerRec.ZaloUserID != "" && customerRec.ZaloUserID != payload.Sender.ID {
+						if (customerRec.ZaloUserID != "" && customerRec.ZaloUserID != payload.Sender.ID) ||
+							(customerRec.ZaloOAChannelID != "" && (customerRec.ZaloOAChannelID != matchedChannel.ID || customerRec.ZaloOAAccountID != boundOAID)) {
 							recordVerifyFailure(ctx, matchedChannel.TenantID, payload.Sender.ID)
 							log.Printf("[verify] refused: customer %s is already linked to another Zalo account (attempt from %s)", customerRec.ID, payload.Sender.ID)
 							_ = adapter.SendMessage(ctx, payload.Sender.ID, verifyAlreadyLinkedMessage)
@@ -663,6 +688,10 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 						}
 
 						customerRec.ZaloUserID = payload.Sender.ID
+						if payload.SignatureVerified && validZaloOAReplyScope(zaloCreds, boundOAID, "", payload) {
+							customerRec.ZaloOAChannelID = matchedChannel.ID
+							customerRec.ZaloOAAccountID = boundOAID
+						}
 						if avatarURL != "" {
 							customerRec.Avatar = avatarURL
 						}
@@ -678,7 +707,7 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 						updated := db.DB.WithContext(ctx).Model(&customerRec).
 							Where("tenant_id = ? AND verify_token = ? AND status = ?", matchedChannel.TenantID, token, statusWas).
 							Where("zalo_user_id IS NULL OR zalo_user_id IN ?", []string{"", payload.Sender.ID}).
-							Select("zalo_user_id", "name", "avatar", "status", "verify_token", "updated_at").Updates(&customerRec)
+							Select("zalo_user_id", "zalo_oa_channel_id", "zalo_oa_account_id", "name", "avatar", "status", "verify_token", "updated_at").Updates(&customerRec)
 						if updated.Error == nil && updated.RowsAffected == 1 {
 							if customerRec.Status == "approved" {
 								successMsg := "Xác thực thành công! Tài khoản Zalo của bạn đã được liên kết với hệ thống CRM."
@@ -713,6 +742,17 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 					_ = adapter.SendMessage(ctx, payload.Sender.ID, errorMsg)
 					return nil
 				}
+			}
+		}
+
+		if resolvedGroup == nil && payload.SignatureVerified && !payload.CollectedTurn &&
+			validZaloOAReplyScope(zaloCreds, boundOAID, "", payload) {
+			ignored, err := isZaloOAOwnerNoticeReply(ctx, *matchedChannel, boundOAID, payload)
+			if err != nil {
+				return fmt.Errorf("check automated order notice reply: %w", err)
+			}
+			if ignored {
+				return nil
 			}
 		}
 
@@ -867,10 +907,26 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 		// permission token so scope="own" can aggregate debt/orders across shops.
 		var customerCodes []string
 		var customerRec models.ZaloCustomer
-		if err := db.DB.Where("tenant_id = ? AND zalo_user_id = ? AND status = ?", matchedChannel.TenantID, payload.Sender.ID, "approved").First(&customerRec).Error; err == nil {
-			isCustomer = true
-			customerCode = customerRec.CustomerCode
-			customerCodes = db.GetZaloCustomerCodes(matchedChannel.TenantID, customerRec.ID, customerRec.CustomerCode)
+		customerQuery := db.DB.Where("tenant_id = ? AND zalo_user_id = ? AND status = ?", matchedChannel.TenantID, payload.Sender.ID, crmowners.Approved)
+		verifiedOwnerScope := false
+		if privateOnly && payload.SignatureVerified {
+			var groupID string
+			if resolvedGroup != nil {
+				groupID = resolvedGroup.ZaloGroupID
+			}
+			verifiedOwnerScope = validZaloOAReplyScope(zaloCreds, boundOAID, groupID, payload)
+		}
+		if !privateOnly || verifiedOwnerScope {
+			if privateOnly {
+				customerQuery = customerQuery.Where("zalo_oa_channel_id = ? AND zalo_oa_account_id = ?", matchedChannel.ID, boundOAID)
+			} else {
+				customerQuery = customerQuery.Where("(zalo_oa_channel_id = '' OR (zalo_oa_channel_id = ? AND zalo_oa_account_id = ?))", matchedChannel.ID, boundOAID)
+			}
+			if err := customerQuery.First(&customerRec).Error; err == nil {
+				isCustomer = true
+				customerCode = customerRec.CustomerCode
+				customerCodes = db.GetZaloCustomerCodes(matchedChannel.TenantID, customerRec.ID, customerRec.CustomerCode)
+			}
 		}
 
 		// GMF Group Chat Context Detection & CustomerCode Override
@@ -926,7 +982,18 @@ func handleZaloWebhookTask(cfg *config.Config, langflowClient *engine.LangflowCl
 			if !payload.SignatureVerified || payload.CollectedTurn || payload.EventName != "user_send_text" || payload.Sender.ID == "" || userText == "" {
 				return nil
 			}
+			if privateOnly {
+				return nil
+			}
 			return handleZaloOAGuestKnowledge(ctx, cfg, asynqClient, guestLangflow, adapter, *matchedChannel, zaloCreds, payload, lfTenantCfg, meta, userText)
+		}
+		if isCustomer && !isWhitelisted && !hasGroup && payload.SignatureVerified && !payload.CollectedTurn &&
+			payload.EventName == "user_send_text" && len(payload.Message.Attachments) == 0 &&
+			payload.Message.QuoteMsgID == "" && validZaloOAReplyScope(zaloCreds, boundOAID, "", payload) {
+			if at, ok := strictZaloWebhookTime(payload.Timestamp); ok &&
+				ClassifyZaloOwnerNoticeReply(ctx, *matchedChannel, payload.Sender.ID, messageText, at, nil) {
+				return nil
+			}
 		}
 
 		// The chat's memory scope: the group's mã KH in a group chat, whoever
@@ -4281,7 +4348,7 @@ func classifyMessageIntent(ctx context.Context, tenantID, message string, histor
 // classifyWithTaskPrompt asks the tenant's AI provider to label input with
 // the given task prompt and returns the raw answer. It returns "" without an
 // error when no provider is configured, so each caller picks its own fallback.
-func classifyWithTaskPrompt(ctx context.Context, tenantID, promptKey, input string, businessRouting bool) (string, error) {
+func classifyWithTaskPrompt(ctx context.Context, tenantID, promptKey, input string, businessRouting bool, guidance ...string) (string, error) {
 	// Resolve the tenant's AI provider (settings → key → model → base URL).
 	cfg, _ := config.Load()
 	resolved, err := engine.ResolveTenantAIProvider(tenantID, cfg, promptKey)
@@ -4297,6 +4364,9 @@ func classifyWithTaskPrompt(ctx context.Context, tenantID, promptKey, input stri
 	}
 	if promptKey == engine.PromptIntentClassifier || promptKey == engine.PromptGroupClassifier {
 		systemPrompt += "\n\n" + engine.ZaloTurnClassificationGuide + "\n\n" + arrivalClassificationGuide
+	}
+	for _, guide := range guidance {
+		systemPrompt += "\n\n" + guide
 	}
 
 	testCtx, cancel := context.WithTimeout(ctx, 15*time.Second)

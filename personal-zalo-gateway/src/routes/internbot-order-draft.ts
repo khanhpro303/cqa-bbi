@@ -9,6 +9,21 @@ const pngFilename = /^[\p{L}\p{N}_-][^<>:"/\\|?*\p{Cc}]{0,159}\.png$/u;
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const maxImageBytes = 2 << 20;
 const maxEncodedImageLength = Math.ceil(maxImageBytes / 3) * 4;
+const zaloMessageId = /^\d{1,128}$/;
+
+async function sendNoContentWithMessageId(
+  reply: { header(name: string, value: string): unknown; status(code: number): { send(): unknown } },
+  store: GatewayStore,
+  accountId: string,
+  deliveryId: string,
+  direct: boolean,
+) {
+  if (direct) {
+    const messageId = (await store.getAccount(accountId))?.orderDraftDeliveries?.[deliveryId]?.messageId ?? '';
+    if (zaloMessageId.test(messageId) && /[1-9]/.test(messageId)) reply.header('X-Zalo-Message-Id', messageId);
+  }
+  return reply.status(204).send();
+}
 
 interface OrderDraftBody {
   tenantId?: unknown;
@@ -47,7 +62,7 @@ export function registerInternbotOrderDraftRoute(
     }
     switch (outcome) {
       case 'sent':
-        return reply.status(204).send();
+        return sendNoContentWithMessageId(reply, store, accountId, decoded.deliveryId, decoded.threadType === 'user');
       case 'in_progress':
         return reply.status(202).send({ status: 'delivery_in_progress' });
       case 'binding_mismatch':
@@ -106,7 +121,7 @@ export function registerOrderNoticeRoute(
     }
     switch (outcome) {
       case 'sent':
-        return reply.status(204).send();
+        return sendNoContentWithMessageId(reply, store, accountId, decoded.deliveryId, decoded.threadType === 'user');
       case 'in_progress':
         return reply.status(202).send({ status: 'delivery_in_progress' });
       case 'binding_mismatch':

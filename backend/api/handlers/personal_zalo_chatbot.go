@@ -17,6 +17,7 @@ import (
 	"github.com/vietbui/chat-quality-agent/channels"
 	"github.com/vietbui/chat-quality-agent/config"
 	"github.com/vietbui/chat-quality-agent/conversationturn"
+	"github.com/vietbui/chat-quality-agent/crmowners"
 	"github.com/vietbui/chat-quality-agent/customercases"
 	"github.com/vietbui/chat-quality-agent/db"
 	"github.com/vietbui/chat-quality-agent/db/models"
@@ -82,6 +83,8 @@ type personalZaloChatbotRequest struct {
 	WorkRawText          *string          `json:"-"`
 
 	taggedHandoverEligible bool
+	replyBindingMessageID  string
+	replyBindingSentAt     time.Time
 
 	// RecentImageReads is what was read from photos in RecentMessages, by
 	// message ID (personal_zalo_recent_images.go).
@@ -208,7 +211,44 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 
 		ctx, cancel := context.WithTimeout(c.Request.Context(), personalZaloRequestTimeout)
 		defer cancel()
+		if req.ThreadType == personalZaloThreadGroup {
+			channel := models.Channel{ID: req.ChannelID, TenantID: req.TenantID, ExternalID: req.AccountExternalID, ChannelType: "personal_zalo_import"}
+			privateOnly, err := crmowners.PrivateOnlyGuest(ctx, db.DB, channel, req.SenderID)
+			if err != nil {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_verification_unavailable"})
+				return
+			}
+			if privateOnly {
+				peer := req
+				peer.ThreadType, peer.ThreadID = personalZaloThreadUser, req.SenderID
+				identity, err := resolvePersonalZaloERPIdentity(ctx, channel, peer)
+				if err != nil {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_verification_unavailable"})
+					return
+				}
+				if identity.AgentType == "" {
+					c.Status(http.StatusNoContent)
+					return
+				}
+			}
+		}
 		if req.ThreadType == personalZaloThreadUser && req.DeliveryReceipt == "" {
+			if !preflight {
+				originalMessageID := req.MessageID
+				channel := models.Channel{ID: req.ChannelID, TenantID: req.TenantID, ExternalID: req.AccountExternalID}
+				ignored, err := filterPersonalZaloOwnerNoticeReplies(ctx, channel, &req)
+				if err != nil {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "owner_notice_lookup_unavailable"})
+					return
+				}
+				if ignored {
+					c.Status(http.StatusNoContent)
+					return
+				}
+				if req.MessageID != originalMessageID {
+					currentText = strings.TrimSpace(req.InternbotTurnMessages[len(req.InternbotTurnMessages)-1].Text)
+				}
+			}
 			if preflight && checkPersonalZaloSalesAssignmentDelivery(c, ctx, cfg.EncryptionKey, req) {
 				return
 			}
@@ -323,6 +363,21 @@ func newPersonalZaloChatbotHandler(cfg *config.Config, now func() time.Time) gin
 			identity, err = personalZaloOrderIdentity(ctx, channel, req)
 			if err != nil {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_verification_unavailable"})
+				return
+			}
+			if identity.AgentType == "" {
+				privateOnly, err := crmowners.PrivateOnlyGuest(ctx, db.DB, channel, req.SenderID)
+				if err != nil {
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "chatbot_verification_unavailable"})
+					return
+				}
+				if privateOnly {
+					c.Status(http.StatusNoContent)
+					return
+				}
+			}
+			if identity.AgentType == agents.TierPublic && classifyPersonalZaloOwnerNoticeReply(ctx, channel, req) {
+				c.Status(http.StatusNoContent)
 				return
 			}
 			if sessionConfig.SessionWelcomeMessage == cfg.ChatbotSessionWelcomeMessage {

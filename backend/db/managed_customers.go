@@ -159,6 +159,32 @@ func managedIDSet(ids []string) map[string]bool {
 	return result
 }
 
+const CRMGroupOwnerRosterMaxAge = 5 * time.Minute
+
+// CRMGroupOwnerRoster returns non-staff addresses from one group's fresh, bound Zalo
+// roster, including whether the address already resolves to an approved customer.
+func CRMGroupOwnerRoster(database *gorm.DB, tenantID, groupID string) ([]CRMGroupOwnerRosterMember, error) {
+	var rows []CRMGroupOwnerRosterMember
+	err := database.Raw(managedMembershipCTE+`
+		SELECT m.channel_id, m.account_external_id, g.zalo_group_id, m.sender_id, m.name,
+		       CASE WHEN m.channel_type = 'zalo_oa' THEN EXISTS (
+		           SELECT 1 FROM zalo_customers c
+		           WHERE c.tenant_id = m.tenant_id AND c.status = 'approved' AND c.zalo_user_id = m.sender_id
+		             AND (c.zalo_oa_channel_id = '' OR (c.zalo_oa_channel_id = m.channel_id AND c.zalo_oa_account_id = m.account_external_id))
+		       ) ELSE EXISTS (SELECT 1 FROM roster_customers known
+		                      WHERE known.group_id = m.group_id AND known.sender_id = m.sender_id) END AS approved
+		FROM roster m JOIN active_groups g ON g.id = m.group_id
+		WHERE m.group_id IN (SELECT id FROM crm_groups WHERE id = ? AND management_roster_at >= ?)
+		ORDER BY m.name, m.sender_id
+	`, tenantID, groupID, time.Now().UTC().Add(-CRMGroupOwnerRosterMaxAge)).Scan(&rows).Error
+	return rows, err
+}
+
+type CRMGroupOwnerRosterMember struct {
+	Guest    models.GroupOwnerGuest `gorm:"embedded"`
+	Approved bool
+}
+
 // ListManagedUnverifiedCustomers returns exact roster members from explicitly
 // managed groups which do not resolve to verified customers. Staff and bot IDs
 // take priority and are excluded.

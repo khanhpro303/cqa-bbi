@@ -41,7 +41,7 @@ async function fixture(
       sendInternbotOrderDraft,
     } as never,
   });
-  return { app, account };
+  return { app, account, store };
 }
 
 test('management routes fail closed without a valid bearer token', async () => {
@@ -198,6 +198,29 @@ test('order notices can go to one person instead of a group', async () => {
     assert.notEqual(group.digest, forwarded.digest);
   } finally {
     await app.close();
+  }
+});
+
+test('direct owner notice and receipt responses return their durable Zalo message id', async () => {
+  const headers = { authorization: `Bearer ${adminSecret}` };
+  for (const kind of ['notice', 'receipt'] as const) {
+    const { app, account, store } = await fixture(undefined, async () => 'sent');
+    const id = kind === 'notice' ? '70001' : '70002';
+    const delivery = kind === 'notice' ? '7'.repeat(64) : '8'.repeat(64);
+    const owner = 'route-test';
+    await store.reserveOrderDraftDelivery(account.id, delivery, 'f'.repeat(64), owner);
+    await store.completeOrderDraftDelivery(account.id, delivery, owner, 'sent', id);
+    const { groupId: _group, ...base } = kind === 'notice' ? orderNoticePayload : orderDraftPayload;
+    try {
+      const response = await app.inject({
+        method: 'POST', url: `/api/v1/accounts/${account.id}/orders/${kind}`, headers,
+        payload: { ...base, userId: '70007', deliveryId: delivery },
+      });
+      assert.equal(response.statusCode, 204);
+      assert.equal(response.headers['x-zalo-message-id'], id);
+    } finally {
+      await app.close();
+    }
   }
 });
 
