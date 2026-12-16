@@ -28,8 +28,6 @@ type TurnRules struct {
 	Advice        string
 	// KnowledgeImages adds the document image rule.
 	KnowledgeImages bool
-	// KnowledgeGrounding adds the evidence rules when the agent can search documents.
-	KnowledgeGrounding bool
 	// AllowQuiet: the bot may stay quiet (group chats); see engine.ZaloReplyGuide.
 	AllowQuiet bool
 	// PersonalZalo adds the section rules of the personal Zalo section.
@@ -82,11 +80,6 @@ func AddTurnRules(input, prompt string, r TurnRules, record func(agents.PromptPa
 	if r.KnowledgeImages {
 		step(ruleStep(engine.PromptKnowledgeImages), func() {
 			input, prompt = engine.AddKnowledgeImageInstruction(r.TenantID, input, prompt)
-		})
-	}
-	if r.KnowledgeGrounding && r.Plan.UsesRule(engine.PromptKnowledgeGrounding) {
-		step(ruleStep(engine.PromptKnowledgeGrounding), func() {
-			input, prompt = engine.AddZaloReplyGuide(input, prompt, engine.KnowledgeGrounding(r.TenantID))
 		})
 	}
 	parts := r.Plan.ReplyGuideParts(r.TenantID, r.AllowQuiet, r.PersonalZalo)

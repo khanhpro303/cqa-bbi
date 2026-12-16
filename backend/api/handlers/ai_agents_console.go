@@ -250,10 +250,7 @@ func NewAIAgentTestConsole(cfg *config.Config) gin.HandlerFunc {
 // ("agent_flow" or "tier_flow").
 func runAgentConsoleReply(ctx context.Context, cfg *config.Config, client *engine.LangflowClient, scope engine.GroupPermissionContext,
 	plan agents.Plan, message string, budgetFeedback bool) (agents.RunResult, string, error) {
-	rules := workers.TurnRules{
-		TenantID: scope.TenantID, Plan: plan, AllowQuiet: scope.GroupChat,
-		KnowledgeImages: plan.UsesRule(engine.PromptKnowledgeImages), KnowledgeGrounding: true,
-	}
+	rules := workers.TurnRules{TenantID: scope.TenantID, Plan: plan, KnowledgeImages: plan.UsesRule(engine.PromptKnowledgeImages), AllowQuiet: scope.GroupChat}
 	if isAgentConsoleERPTurn(&scope) {
 		// A copy enables the standard product prompt rules. Only runConsoleTurn
 		// signs permissions, with DryRun still set on the actual grant.
