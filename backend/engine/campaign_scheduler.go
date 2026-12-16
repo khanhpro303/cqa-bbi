@@ -146,8 +146,8 @@ func (s *Scheduler) fireCampaignSegment(segmentID string) {
 		}
 	}
 
-	sent, fail, run := b.fireSegment(ctx, seg, claimed)
-	log.Printf("[scheduler] campaign %s segment %s fired: sent=%d fail=%d", campaign.ID, segmentID, sent, fail)
+	run, _ := b.fireSegment(ctx, seg, claimed)
+	log.Printf("[scheduler] campaign %s segment %s fired: sent=%d fail=%d", campaign.ID, segmentID, run.SentCount, run.FailCount)
 
 	// Proactively alert on failure. Each segment is its own job, so apply the
 	// dedupe window to collapse a burst of segments sharing one cron tick into

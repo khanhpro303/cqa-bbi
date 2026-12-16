@@ -273,21 +273,22 @@ func (b *campaignBroadcast) personalChannel() bool {
 	return b.channel.ChannelType == personalZaloChannelType
 }
 
-func (b *campaignBroadcast) fireDebt(ctx context.Context, group models.CRMGroup, seg models.CampaignSegment, run *models.CampaignRun) {
+// fireDebt reports whether the run completed with only unknown-code rejections.
+func (b *campaignBroadcast) fireDebt(ctx context.Context, group models.CRMGroup, seg models.CampaignSegment, run *models.CampaignRun) bool {
 	if (group.ChannelID != "" && group.ChannelID != b.channel.ID) || (b.personalChannel() && group.ChannelID != b.channel.ID) {
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "debt_group_unavailable"
-		return
+		return false
 	}
 	cfg := *b.campaign.Debt
 	query := db.DB.WithContext(ctx)
 	codes, err := campaignDebtGroupCodes(query, group)
 	if err != nil {
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "debt_delivery_state_failed"
-		return
+		return false
 	}
 	if len(codes) == 0 {
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "debt_group_no_customer_code"
-		return
+		return false
 	}
 	report, rejected, err := loadCampaignDebtReport(ctx, b.cfg, b.tenantID, codes, cfg.UpcomingDays, time.Now())
 	if len(rejected) > 0 {
@@ -303,11 +304,11 @@ func (b *campaignBroadcast) fireDebt(ctx context.Context, group models.CRMGroup,
 	if err != nil {
 		run.Status, run.ErrorMessage = "error", err.Error()
 		run.FailCount++
-		return
+		return false
 	}
 	if len(rejected) == len(codes) {
 		run.Status = "error"
-		return
+		return false
 	}
 	since := addDays(report.AsOf, -max(cfg.OverdueWindowDays, 1))
 	for _, code := range codes {
@@ -362,6 +363,9 @@ func (b *campaignBroadcast) fireDebt(ctx context.Context, group models.CRMGroup,
 	default:
 		run.Status = "success"
 	}
+	// A partial report can complete a one-time send when every remaining
+	// customer was processed without a report, delivery or destination error.
+	return len(rejected) > 0 && run.ErrorMessage == ""
 }
 
 func campaignDebtDeliveryID(tenantID, campaignID, code string, plan debtNoticePlan) string {

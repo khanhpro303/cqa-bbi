@@ -145,10 +145,10 @@ func uploadCampaignImages(ctx context.Context, adapter *channels.ZaloOAAdapter, 
 
 // fireSegment sends the campaign content to one segment's GMF group and writes a
 // CampaignRun row. Mirrors the inner loop of the original SendNow handler. It
-// also returns the persisted run so callers can drive failure alerts off
-// run.Status / run.ErrorMessage without re-querying.
-func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.CampaignSegment, claimed *models.CampaignRun) (sent, fail int, run models.CampaignRun) {
-	run = models.CampaignRun{
+// returns the run for failure alerts and whether it completed with only rejected debt codes.
+func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.CampaignSegment, claimed *models.CampaignRun) (models.CampaignRun, bool) {
+	completedWithRejectedCodes := false
+	run := models.CampaignRun{
 		ID:         uuid.New().String(),
 		TenantID:   b.tenantID,
 		CampaignID: b.campaign.ID,
@@ -165,22 +165,16 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 	switch {
 	case gErr != nil && crmGroupIsArchived(b.tenantID, seg.GroupID):
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "group_archived"
-		fail = 1
 	case gErr != nil:
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "group_not_found"
-		fail = 1
 	case group.ZaloGroupID == "":
 		run.Status, run.FailCount, run.ErrorMessage = "error", 1, "group_has_no_zalo_group"
-		fail = 1
 	case b.campaign.Debt != nil:
-		b.fireDebt(ctx, group, seg, &run)
-		sent, fail = run.SentCount, run.FailCount
+		completedWithRejectedCodes = b.fireDebt(ctx, group, seg, &run)
 	case b.campaign.Offer != nil:
 		b.fireOffer(ctx, group, seg, &run)
-		sent, fail = run.SentCount, run.FailCount
 	case b.channel.ChannelType == personalZaloChannelType:
 		b.fireBroadcastPersonal(ctx, group, seg, &run)
-		sent, fail = run.SentCount, run.FailCount
 	default:
 		content, attachmentIDs := pickContent(b.content, b.attachmentIDs, b.reminderContent,
 			segmentHasSuccessfulRun(b.tenantID, seg.ID))
@@ -192,10 +186,8 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 		content = applyMentions(content, tags, b.campaign.MentionPlacement, b.campaign.MentionGreeting)
 		if sErr := b.sendToGroup(ctx, group.ZaloGroupID, content, attachmentIDs); sErr != nil {
 			run.Status, run.FailCount, run.ErrorMessage = "error", 1, sErr.Error()
-			fail = 1
 		} else {
 			run.Status, run.SentCount = "success", 1
-			sent = 1
 		}
 	}
 	finished := time.Now()
@@ -208,7 +200,7 @@ func (b *campaignBroadcast) fireSegment(ctx context.Context, seg models.Campaign
 	}).Error; err != nil {
 		log.Printf("[campaign] finalize offer run %s: %v", run.ID, err)
 	}
-	return sent, fail, run
+	return run, completedWithRejectedCodes
 }
 
 // sendToGroup sends the campaign's text (if any) then each uploaded image in
@@ -275,15 +267,16 @@ func SendCampaignNow(ctx context.Context, campaignID, tenantID string) (sent, fa
 		if b.campaign.Personalized() && ctx.Err() != nil {
 			return sent, fail, ctx.Err()
 		}
-		s, f, run := b.fireSegment(ctx, seg, nil)
-		sent += s
-		fail += f
+		run, completedWithRejectedCodes := b.fireSegment(ctx, seg, nil)
+		sent += run.SentCount
+		fail += run.FailCount
 		if run.Status == "error" {
 			failedRuns = append(failedRuns, run)
 		}
 
 		if seg.ScheduleKind == "once" {
-			if b.campaign.Personalized() && (f > 0 || ctx.Err() != nil || run.ErrorMessage == "offer_destination_changed") {
+			incomplete := run.FailCount > 0 && !completedWithRejectedCodes
+			if b.campaign.Personalized() && (incomplete || ctx.Err() != nil || run.ErrorMessage == "offer_destination_changed") {
 				hasFutureRun = hasFutureRun || (seg.NextRunAt != nil && seg.NextRunAt.After(time.Now()))
 				continue
 			}

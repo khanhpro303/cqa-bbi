@@ -106,8 +106,8 @@ func TestCloudifyDebtReportRecognizesOnlyExplicitUnknownCodeError(t *testing.T) 
 		body string
 		want []string
 	}{
-		{"production shape", customerDebtReportPath, `{"code":400,"description":"Mã khách hàng không tồn tại: EG01 - Đạt, EG05 - EGO Store Q6","name":"Bad Request"}`,
-			[]string{"EG01 - Đạt", "EG05 - EGO Store Q6"}},
+		{"production shape", customerDebtReportPath, `{"code":400,"description":"Mã khách hàng không tồn tại: KH-GIA-01 - Mẫu Đỏ, KH-GIA-02 - Mẫu Xanh","name":"Bad Request"}`,
+			[]string{"KH-GIA-01 - Mẫu Đỏ", "KH-GIA-02 - Mẫu Xanh"}},
 		{"unrelated bad request", customerDebtReportPath, `{"code":400,"description":"Thiếu chi nhánh"}`, nil},
 		{"missing codes", customerDebtReportPath, `{"code":400,"description":"Mã khách hàng không tồn tại: ,"}`, nil},
 		{"other report endpoint", "/rest_api/private/ct_cong_no_phai_thu/search", `{"code":400,"description":"Mã khách hàng không tồn tại: KH-OLD"}`, nil},

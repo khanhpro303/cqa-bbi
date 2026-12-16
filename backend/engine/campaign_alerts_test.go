@@ -135,3 +135,14 @@ func TestParseCampaignAlertOutputsWithTenantRoutes(t *testing.T) {
 		t.Fatalf("expected both managed route references, got %+v", outputs)
 	}
 }
+
+func TestCampaignAlertContentEscapesEmailText(t *testing.T) {
+	message := "Cảnh báo\nMã KH <mẫu> & mã khác"
+	want := "Cảnh báo<br>Mã KH &lt;mẫu&gt; &amp; mã khác"
+	if got := campaignAlertContent("email", message); got != want {
+		t.Fatalf("email body = %q, want %q", got, want)
+	}
+	if got := campaignAlertContent("telegram", message); got != message {
+		t.Fatalf("Telegram body = %q, want %q", got, message)
+	}
+}

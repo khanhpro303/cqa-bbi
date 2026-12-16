@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log"
 	"strings"
 	"time"
@@ -234,11 +235,7 @@ func (b *campaignBroadcast) notifyFailures(ctx context.Context, failedRuns []mod
 			recordCampaignAlertLog(b.tenantID, b.campaign.ID, out.Type, destination.Recipient, subject, "", "failed", nErr.Error())
 			continue
 		}
-		// Email is HTML — convert newlines so the message renders.
-		body := msg
-		if out.Type == "email" {
-			body = strings.ReplaceAll(msg, "\n", "<br>")
-		}
+		body := campaignAlertContent(out.Type, msg)
 		status, errMsg := "sent", ""
 		if sErr := destination.Notifier.Send(ctx, subject, body); sErr != nil {
 			status, errMsg = "failed", sErr.Error()
@@ -246,6 +243,13 @@ func (b *campaignBroadcast) notifyFailures(ctx context.Context, failedRuns []mod
 		}
 		recordCampaignAlertLog(b.tenantID, b.campaign.ID, out.Type, destination.Recipient, subject, body, status, errMsg)
 	}
+}
+
+func campaignAlertContent(channelType, message string) string {
+	if channelType == "email" {
+		return strings.ReplaceAll(html.EscapeString(message), "\n", "<br>")
+	}
+	return message
 }
 
 // resolveSegmentGroupNames maps each failed run's SegmentID to its group's name,
